@@ -955,11 +955,52 @@ mod imp {
         Ok(recorders.iter().find(|s| s.session.name.eq_ignore_ascii_case(app)).and_then(|s| device_name(&items("sources").ok()?, s.device)))
     }
 
+    /// Whether a source is a sink's monitor (what the loudspeakers play): no microphone. (By its
+    /// name and class too: `pactl` has written the sink it listens to under more than one key.)
+    fn is_monitor(source: &Value) -> bool {
+        let text = |v: &Value| v.as_str().unwrap_or("").to_string();
+        text(&source["name"]).ends_with(".monitor") || text(&source["properties"]["device.class"]) == "monitor" || ["monitor_of_sink", "monitor_source"].iter().any(|key| !matches!(text(&source[*key]).as_str(), "" | "n/a"))
+    }
+
+    /// What makes Sir heard where nothing lets him choose a microphone before he is (J.A.I.OS:
+    /// its desktop has no sound settings in reach of someone who is not heard): `pactl`'s
+    /// arguments, in order. The default source stays when it is a microphone with something in
+    /// its jack; else the first such one becomes it, one on USB (a headset) before the board's
+    /// own. It is unmuted, and turned up when it stands under a third.
+    pub(super) fn heard_by(default: &str, sources: &[Value]) -> Vec<Vec<String>> {
+        let name = |s: &Value| s["name"].as_str().unwrap_or("").to_string();
+        let empty_jack = |s: &Value| s["ports"].as_array().into_iter().flatten().any(|p| p["name"] == s["active_port"] && p["availability"].as_str() == Some("not available"));
+        let mut microphones: Vec<&Value> = sources.iter().filter(|s| !is_monitor(s) && !empty_jack(s)).collect();
+        microphones.sort_by_key(|s| s["properties"]["device.bus"].as_str() != Some("usb"));
+        let Some(microphone) = microphones.iter().find(|s| name(s) == default.trim()).or(microphones.first()) else { return Vec::new() };
+        let step = |args: &[&str]| args.iter().map(|a| a.to_string()).collect::<Vec<_>>();
+        let (it, mut steps) = (name(microphone), Vec::new());
+        if it != default.trim() {
+            steps.push(step(&["set-default-source", &it]));
+        }
+        if microphone["mute"].as_bool() == Some(true) {
+            steps.push(step(&["set-source-mute", &it, "0"]));
+        }
+        if level_of(&microphone["volume"]) < 0.34 {
+            steps.push(step(&["set-source-volume", &it, "100%"]));
+        }
+        steps
+    }
+
+    /// Carries `heard_by` out; what was done, for the log.
+    pub fn make_heard() -> Result<Vec<String>, String> {
+        let steps = heard_by(&pactl(&["get-default-source"])?, &items("sources")?);
+        for step in &steps {
+            pactl(&step.iter().map(String::as_str).collect::<Vec<_>>())?;
+        }
+        Ok(steps.into_iter().map(|step| step.join(" ")).collect())
+    }
+
     /// The default source (never a sink's monitor): its name, level and mute. `peak` stays 0.
     pub fn microphone_state() -> Result<Option<MicState>, String> {
         let default = pactl(&["get-default-source"])?;
         let sources = items("sources")?;
-        let Some(source) = sources.iter().find(|s| s["name"].as_str() == Some(default.trim()) && s["monitor_of_sink"].is_null()) else { return Ok(None) };
+        let Some(source) = sources.iter().find(|s| s["name"].as_str() == Some(default.trim()) && !is_monitor(s)) else { return Ok(None) };
         Ok(Some(MicState { name: source["description"].as_str().unwrap_or("the default microphone").to_string(), level: level_of(&source["volume"]), muted: source["mute"].as_bool().unwrap_or(false), peak: 0.0 }))
     }
 
@@ -2008,6 +2049,13 @@ pub async fn microphone_state() -> Option<MicState> {
     com(imp::microphone_state).await.ok().flatten()
 }
 
+/// J.A.I.OS: the sound server's default microphone is one Sir can be heard by (`imp::heard_by`).
+/// What was changed, as `pactl`'s arguments.
+#[cfg(not(windows))]
+pub async fn make_heard() -> Result<Vec<String>, String> {
+    com(imp::make_heard).await
+}
+
 /// (process name, pid) of every app making sound right now (empty when unknown).
 pub async fn audible_apps() -> Vec<(String, u32)> {
     com(imp::audible).await.unwrap_or_default()
@@ -2677,6 +2725,31 @@ mod tests {
         assert_eq!(s.session.labels, vec!["Firefox".to_string(), "Musterlied".to_string()]);
         assert_eq!(imp::level_in_text("Volume: front-left: 26214 /  40% / -23.94 dB,   front-right: 26214 /  40% / -23.94 dB"), Some(0.4));
         assert_eq!(imp::level_in_text("nonsense"), None);
+    }
+
+    /// Sir on J.A.I.OS, 2026-11-27: "JAI doesn't even hear me". Nothing there lets him choose a
+    /// microphone before he is heard, so the default source is made one he can be heard by: not
+    /// the loudspeakers' monitor, not a jack with nothing in it, not muted, not turned down.
+    #[cfg(not(windows))]
+    #[test]
+    fn pactl_default_source_becomes_a_microphone_sir_is_heard_by() {
+        let volume = |percent: &str| serde_json::json!({"mono": {"value_percent": percent}});
+        let monitor = serde_json::json!({"name": "alsa_output.usb-Muster_Headset.analog-stereo.monitor", "mute": false, "volume": volume("100%"), "properties": {"device.class": "monitor"}});
+        let board = serde_json::json!({"name": "alsa_input.pci-0000_00_1f.3.analog-stereo", "mute": false, "volume": volume("100%"), "active_port": "analog-input-mic", "properties": {"device.bus": "pci"},
+            "ports": [{"name": "analog-input-mic", "availability": "not available"}]});
+        let headset = serde_json::json!({"name": "alsa_input.usb-Muster_Headset.mono-fallback", "mute": true, "volume": volume("20%"), "active_port": "analog-input-mic", "properties": {"device.bus": "usb"},
+            "ports": [{"name": "analog-input-mic", "availability": "availability unknown"}]});
+        let said = |steps: Vec<Vec<String>>| steps.into_iter().map(|s| s.join(" ")).collect::<Vec<_>>();
+        let it = "alsa_input.usb-Muster_Headset.mono-fallback";
+        // The loudspeakers' monitor as the default, or the board's empty jack: the headset is.
+        for default in ["alsa_output.usb-Muster_Headset.analog-stereo.monitor\n", "alsa_input.pci-0000_00_1f.3.analog-stereo\n"] {
+            let sources = [monitor.clone(), board.clone(), headset.clone()];
+            assert_eq!(said(imp::heard_by(default, &sources)), [format!("set-default-source {it}"), format!("set-source-mute {it} 0"), format!("set-source-volume {it} 100%")], "{default}");
+        }
+        // A microphone that is the default, heard and loud enough, is left as it is; with none there is nothing to do.
+        let fine = serde_json::json!({"name": it, "mute": false, "volume": volume("65%"), "properties": {"device.bus": "usb"}});
+        assert!(imp::heard_by(it, &[monitor.clone(), fine]).is_empty());
+        assert!(imp::heard_by("", &[monitor]).is_empty());
     }
 
     #[test]

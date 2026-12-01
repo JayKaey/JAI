@@ -373,9 +373,154 @@ fn clock(seconds: f64) -> String {
     format!("{}:{:02}", s / 60, s % 60)
 }
 
+// ------------------------------------------------------------------ the page's own Play ----
+
+/// What Sonora's Play button reads in each of its languages (upstream `assets/i18n/*/common.ftl`,
+/// `common-play`).
+const PLAY: &[&str] = &["Play", "Spielen", "Přehrát", "Reproducir", "Lire", "Putar", "Riproduci", "再生", "재생", "Odtwórz", "Tocar", "Играть", "Luaj", "Çal", "Відтворити", "Phát", "播放"];
+
+/// One piece of Sonora's window as it describes itself to the system's accessibility interface
+/// (a button with what it reads and whether it is a good deal wider than high).
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Piece {
+    Text(String),
+    Button(String, bool),
+    Other,
+}
+
+/// A button's shape from its size on screen: the page's Play button is a word in a frame; the
+/// player's own and the ones beside the lists in the sidebar are round.
+fn wide(width: i32, height: i32) -> bool {
+    height > 0 && width * 10 >= height * 16
+}
+
+/// The Play button of a list's page among the window's pieces, in their order: the first wide
+/// button that reads "Play" after the page's title, a text that is the list's name. (The
+/// list's name under the player is followed by round buttons, and in the sidebar it is a
+/// button itself.)
+pub(crate) fn play_button(pieces: &[Piece], list: &str) -> Option<usize> {
+    let titles = pieces.iter().enumerate().filter(|(_, p)| matches!(p, Piece::Text(text) if text.trim() == list.trim())).map(|(at, _)| at);
+    titles.into_iter().find_map(|at| {
+        // (Between the title and its button stand a few lines: who made it, how many songs.)
+        pieces[at + 1..].iter().take(12).position(|p| matches!(p, Piece::Button(name, true) if PLAY.contains(&name.trim()))).map(|after| at + 1 + after)
+    })
+}
+
+/// Presses the Play button of the page Sonora shows for the list `name` (the page it opens
+/// when it is handed that list's link). It is the one thing Sonora's remote control has no
+/// request for: a list it is told to play is queued by hand (upstream `control.rs`:
+/// `Place::Now` inserts), so shuffle cannot mix it; the page's button plays it as the list it
+/// is. Sonora describes its window to the accessibility interface, and the button is invoked
+/// there: no key is pressed (its arrow keys are the volume), the mouse stays where it is and
+/// the window need not be in front. Err: the page does not show the list (yet).
+#[cfg(windows)]
+pub fn press_play(name: &str) -> Result<(), String> {
+    use windows::Win32::Foundation::HWND;
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+    use windows::Win32::UI::Accessibility::{CUIAutomation, IUIAutomation, IUIAutomationElement, IUIAutomationInvokePattern, TreeScope_Descendants, UIA_ButtonControlTypeId, UIA_InvokePatternId, UIA_TextControlTypeId};
+    if crate::platform::hands_off() {
+        return Err("Sonora is left alone in a test".into());
+    }
+    let window = crate::win32::app_windows().into_iter().find(|w| w.process.eq_ignore_ascii_case("sonora") && !w.title.trim().is_empty()).ok_or("Sonora has no window")?;
+    let said = |e: windows::core::Error| format!("Sonora's window could not be read: {e}");
+    // SAFETY: COM calls on this thread, every result checked; the interfaces free themselves.
+    unsafe {
+        let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+        let automation: IUIAutomation = CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(said)?;
+        let all = automation.ElementFromHandle(HWND(window.hwnd)).map_err(said)?.FindAll(TreeScope_Descendants, &automation.CreateTrueCondition().map_err(said)?).map_err(said)?;
+        let elements: Vec<IUIAutomationElement> = (0..all.Length().map_err(said)?).filter_map(|i| all.GetElement(i).ok()).collect();
+        let pieces: Vec<Piece> = elements
+            .iter()
+            .map(|element| {
+                let text = element.CurrentName().map(|name| name.to_string()).unwrap_or_default();
+                match element.CurrentControlType() {
+                    Ok(kind) if kind == UIA_TextControlTypeId => Piece::Text(text),
+                    Ok(kind) if kind == UIA_ButtonControlTypeId => Piece::Button(text, element.CurrentBoundingRectangle().is_ok_and(|r| wide(r.right - r.left, r.bottom - r.top))),
+                    _ => Piece::Other,
+                }
+            })
+            .collect();
+        let at = play_button(&pieces, name).ok_or_else(|| format!("Sonora's page does not show \"{name}\" with its Play button"))?;
+        elements[at].GetCurrentPatternAs::<IUIAutomationInvokePattern>(UIA_InvokePatternId).and_then(|button| button.Invoke()).map_err(said)
+    }
+}
+
+/// The same on Linux, over the desktop's accessibility bus (AT-SPI): Sonora's pieces are read
+/// from its tree there, and the button's first action is its press.
+#[cfg(not(windows))]
+pub fn press_play(name: &str) -> Result<(), String> {
+    use zbus::blocking::{connection::Builder, Connection, Proxy};
+    use zbus::zvariant::OwnedObjectPath;
+    /// A piece on the bus: the program's name there, and the piece's path.
+    type Ref = (String, OwnedObjectPath);
+    // AT-SPI's roles: a push button; a label, static text, a heading, text, a paragraph.
+    const BUTTON: u32 = 43;
+    const TEXTS: [u32; 5] = [29, 116, 83, 61, 73];
+    if crate::platform::hands_off() {
+        return Err("Sonora is left alone in a test".into());
+    }
+    let said = |e: zbus::Error| format!("Sonora's window could not be read: {e}");
+    // The accessibility bus is one of its own; the session bus tells where it is.
+    let session = Connection::session().map_err(said)?;
+    let address: String = Proxy::new(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Bus").and_then(|bus| bus.call("GetAddress", &())).map_err(said)?;
+    let bus = Builder::address(address.as_str()).and_then(|builder| builder.build()).map_err(said)?;
+    let piece = |of: &Ref| Proxy::new(&bus, of.0.clone(), of.1.clone(), "org.a11y.atspi.Accessible");
+    let children = |of: &Ref| -> Vec<Ref> { piece(of).and_then(|p| p.call("GetChildren", &())).unwrap_or_default() };
+    let named = |of: &Ref| -> String { piece(of).and_then(|p| p.get_property("Name")).unwrap_or_default() };
+    let root: Ref = ("org.a11y.atspi.Registry".to_string(), OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root").map_err(|e| e.to_string())?);
+    let sonora = children(&root).into_iter().find(|program| named(program).eq_ignore_ascii_case("sonora")).ok_or("Sonora does not describe its window to the desktop")?;
+    // Its pieces in their order (depth first, as the window reads from top to bottom).
+    let (mut refs, mut pieces, mut open) = (Vec::new(), Vec::new(), vec![sonora]);
+    while let Some(at) = open.pop().filter(|_| refs.len() < 5_000) {
+        let role: u32 = piece(&at).and_then(|p| p.call("GetRole", &())).unwrap_or(0);
+        pieces.push(match role {
+            BUTTON => {
+                // (Its place and size on the screen: x, y, width, height.)
+                let size: (i32, i32, i32, i32) = Proxy::new(&bus, at.0.clone(), at.1.clone(), "org.a11y.atspi.Component").and_then(|c| c.call("GetExtents", &(0u32,))).unwrap_or_default();
+                Piece::Button(named(&at), wide(size.2, size.3))
+            }
+            role if TEXTS.contains(&role) => Piece::Text(named(&at)),
+            _ => Piece::Other,
+        });
+        open.extend(children(&at).into_iter().rev());
+        refs.push(at);
+    }
+    let at = play_button(&pieces, name).ok_or_else(|| format!("Sonora's page does not show \"{name}\" with its Play button"))?;
+    let pressed: bool = Proxy::new(&bus, refs[at].0.clone(), refs[at].1.clone(), "org.a11y.atspi.Action").and_then(|button| button.call("DoAction", &(0i32,))).map_err(said)?;
+    pressed.then_some(()).ok_or_else(|| "Sonora did not take the press of its Play button".to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sonora's window as it described itself on 2026-12-01 (0.51, the page of a playlist open,
+    /// two lists pinned in the sidebar, a song of another list playing): the page's Play button
+    /// is found by its title, never the sidebar's small ones, the cover or the player's own.
+    #[test]
+    fn the_pages_own_play_button_is_found_by_its_title() {
+        let text = |s: &str| Piece::Text(s.to_string());
+        // (A word in a frame, 93 by 32; a round one, 36 by 36.)
+        let (word, round) = (|s: &str| Piece::Button(s.to_string(), wide(93, 32)), |s: &str| Piece::Button(s.to_string(), wide(36, 36)));
+        let window = vec![
+            round("Toggle sidebar"), round("Back"), word("Playlists"), word("Pinned"),
+            word("Road Trip"), round("Play"), word("Evening"), round("Play"),
+            round("View cover"), text("Playlist"), text("Road Trip"), text("60 songs"), text("3h 29m"), word("Play"), round("Shuffle"),
+            Piece::Other, text("Some Song"), text("Some Band"), text("Evening"), round("Previous"), round("Play"), round("Next"),
+        ];
+        assert_eq!(play_button(&window, "Road Trip"), Some(13));
+        // A list the page does not show: nothing is pressed (its name under the player is the
+        // playing song's list, and the round button after it would resume that song).
+        assert_eq!(play_button(&window, "Evening"), None);
+        assert_eq!(play_button(&window, "Morning"), None);
+        // In Sonora's other languages the button reads otherwise; while the list plays it reads
+        // "Pause", and is left alone.
+        let german: Vec<Piece> = window.iter().map(|p| if *p == word("Play") { word("Spielen") } else { p.clone() }).collect();
+        assert_eq!(play_button(&german, "Road Trip"), Some(13));
+        let playing: Vec<Piece> = window.iter().enumerate().map(|(at, p)| if at == 13 { word("Pause") } else { p.clone() }).collect();
+        assert_eq!(play_button(&playing, "Road Trip"), None);
+        assert!(wide(93, 32) && !wide(36, 36) && !wide(170, 0));
+    }
 
     /// Every request as Sonora 0.50's `cli::commands::Request` reads it (serde, kebab-case,
     /// externally tagged; upstream `crates/cli/src/commands.rs`).

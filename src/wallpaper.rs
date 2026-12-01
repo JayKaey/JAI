@@ -516,9 +516,18 @@ pub fn covered_share(rect: [i32; 4]) -> f32 {
 /// The corner orb's window, by its title.
 pub const ORB_TITLE: &str = "J.A.I. // orb";
 
-/// Whether the background's emblem is hidden behind a window.
+/// Whether J.A.I.OS's shell draws the desktop, with his core on it: his own board then stands
+/// behind it, unseen.
+pub fn behind_shell() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::os_link::shell_has_desktop();
+    #[cfg(not(target_os = "linux"))]
+    false
+}
+
+/// Whether the background's emblem is hidden: behind a window, or behind J.A.I.OS's shell.
 pub fn hidden() -> bool {
-    HIDDEN.load(Ordering::Acquire)
+    behind_shell() || HIDDEN.load(Ordering::Acquire)
 }
 
 /// Whether the orb is called out of the background: its emblem is `covered` and he listens.

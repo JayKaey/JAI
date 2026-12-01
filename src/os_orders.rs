@@ -338,15 +338,57 @@ pub async fn run(args: &Value) -> Result<String, String> {
     }
 }
 
+/// NVIDIA's packages that hold its kernel module, among those installed (`pacman -Qq`).
+fn has_nvidia_module(installed: &str) -> bool {
+    installed.lines().map(str::trim).any(|p| matches!(p, "nvidia" | "nvidia-open" | "nvidia-dkms" | "nvidia-open-dkms") || (p.starts_with("linux-cachyos") && p.contains("nvidia")))
+}
+
+/// An NVIDIA card NVIDIA's driver does not drive is drawn for by the processor, and everything
+/// lags (Sir's RTX 3060 Ti on J.A.I.OS, 2026-11-27: "laggy and slow"; the installer of then
+/// gave it no driver). CachyOS's hardware check picks the driver, NVIDIA's open one follows
+/// where that left the card without, and Sir is told to restart: the system he has installed
+/// mends itself. Once a start, never during a game.
+async fn card_driver() {
+    if !crate::os_install_run::nvidia_without_its_driver() || crate::vram_guard::in_game() {
+        return;
+    }
+    tracing::warn!("[OS] The NVIDIA card runs without NVIDIA's driver: the root core installs it");
+    crate::announcements::say("Sir, your graphics card runs without its driver, which is why everything lags. I am installing it now.");
+    let ask = |order: Order| async move { tokio::task::spawn_blocking(move || crate::os_system::ask(&order, |line| tracing::info!("[OS] {line}"))).await.map_err(|e| e.to_string()).and_then(|done| done) };
+    // (Whatever the hardware check says of itself: what counts is the package it left behind.)
+    let _ = ask(Order::Run(vec!["chwd".into(), "-a".into()])).await;
+    let installed = crate::shell::run_helper(std::path::Path::new("pacman"), ["-Qq"], None, &[], std::time::Duration::from_secs(20)).await.map(|out| String::from_utf8_lossy(&out.stdout).into_owned()).unwrap_or_default();
+    let done = if has_nvidia_module(&installed) { Ok(String::new()) } else { ask(Order::Install(vec!["linux-cachyos-nvidia-open".into(), "nvidia-utils".into()])).await };
+    crate::announcements::say(match done {
+        Ok(_) => "The graphics driver is in, Sir. Restart the PC, and everything will run smoothly.",
+        Err(e) => {
+            tracing::warn!("[OS] The graphics driver did not go in: {e}");
+            "I could not install the graphics driver, Sir. Type update yourself into the menu, then restart."
+        }
+    });
+}
+
 /// Once a day, never during a game: what updates wait, told once. And once per state: how to
-/// finish Secure Boot when the firmware would not take the keys at the installation.
+/// finish Secure Boot when the firmware would not take the keys at the installation. First of
+/// all, once a start: the graphics card's driver where it is missing (`card_driver`).
 pub fn start(stop: tokio_util::sync::CancellationToken) {
     if cfg!(test) || crate::platform::in_test_session() || !crate::os_system::is_jaios() {
         return;
     }
     tokio::spawn(async move {
         let pause = |d: u64| tokio::time::sleep(std::time::Duration::from_secs(d));
-        tokio::select! { _ = stop.cancelled() => return, _ = pause(180) => {} }
+        tokio::select! { _ = stop.cancelled() => return, _ = pause(5) => {} }
+        // His ears: nothing on this system lets Sir choose or unmute a microphone before he is
+        // heard (2026-11-27, on a real PC: "JAI doesn't even hear me").
+        #[cfg(not(windows))]
+        match crate::audio_mixer::make_heard().await {
+            Ok(done) if !done.is_empty() => tracing::info!("[OS] So that Sir is heard: pactl {}", done.join("; pactl ")),
+            Ok(_) => {}
+            Err(e) => tracing::warn!("[OS] The microphone could not be looked after: {e}"),
+        }
+        tokio::select! { _ = stop.cancelled() => return, _ = pause(15) => {} }
+        card_driver().await;
+        tokio::select! { _ = stop.cancelled() => return, _ = pause(160) => {} }
         if let Ok(Ok(state)) = tokio::task::spawn_blocking(crate::os_system::secure_boot).await {
             let told = crate::kit::get("os_system", "secure_boot").and_then(|v| v.as_str().map(str::to_string));
             let now = format!("{state:?}");
@@ -379,6 +421,14 @@ mod tests {
 
     fn routed(said: &str) -> Option<(String, Value)> {
         crate::phrasings::route(&crate::wake::canon(said))
+    }
+
+    /// NVIDIA's kernel module is a package of its own: the driver's tools alone drive no card.
+    #[test]
+    fn nvidias_module_is_known_among_the_packages() {
+        assert!(has_nvidia_module("linux-cachyos\nlinux-cachyos-nvidia-open\nnvidia-utils\n"));
+        assert!(has_nvidia_module("nvidia-open-dkms\n") && has_nvidia_module("linux-cachyos-lts-nvidia\n"));
+        assert!(!has_nvidia_module("linux-cachyos\nlinux-cachyos-headers\nnvidia-utils\nlibva-nvidia-driver\nlinux-firmware-nvidia\n"));
     }
 
     /// Every order by the road the brain takes it (`phrasings::route`): English, German, with

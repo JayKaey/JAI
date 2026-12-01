@@ -141,13 +141,18 @@ fn untouchable(name: &str) -> bool {
     let n = name.to_lowercase();
     matches!(
         n.as_str(),
-        "system" | "registry" | "memory compression" | "dwm" | "csrss" | "svchost" | "explorer" | "jai" | "ollama" | "ollama_llama_server"
+        "system" | "registry" | "memory compression" | "dwm" | "csrss" | "svchost" | "explorer" | "jai"
             | "msmpeng" | "wininit" | "services" | "lsass" | "searchindexer" | "audiodg"
-    ) || n.starts_with("ollama")
+    ) || is_engine(&n)
+}
+
+/// His language engine's process (llama.cpp's server).
+fn is_engine(name: &str) -> bool {
+    name.to_lowercase().starts_with("llama-server")
 }
 
 /// The process behind an anomaly: top CPU for the CPU, top memory for RAM; for the GPU the
-/// language engine when it is loaded, otherwise the biggest GPU user Windows reports.
+/// biggest GPU user Windows reports.
 pub fn culprit(kind: &Kind, processes: &[ProcessUsage], gpu_pids: &[String]) -> Option<String> {
     let pick = |by_cpu: bool, only: Option<&[String]>| {
         processes
@@ -160,9 +165,6 @@ pub fn culprit(kind: &Kind, processes: &[ProcessUsage], gpu_pids: &[String]) -> 
         Kind::CpuPegged | Kind::CpuHot => pick(true, None),
         Kind::RamFull => pick(false, None),
         Kind::VramFull | Kind::GpuHot => {
-            if processes.iter().any(|p| p.name.to_lowercase().starts_with("ollama")) && gpu_pids.iter().any(|n| n.to_lowercase().starts_with("ollama")) {
-                return Some("ollama".into());
-            }
             let gpu_users: Vec<String> = gpu_pids.iter().filter(|n| !untouchable(n)).cloned().collect();
             if gpu_users.is_empty() {
                 return pick(kind == &Kind::GpuHot, None);
@@ -175,7 +177,7 @@ pub fn culprit(kind: &Kind, processes: &[ProcessUsage], gpu_pids: &[String]) -> 
 
 /// The spoken alert and what "yes" / "terminate it" will do.
 pub fn compose(a: &Anomaly, culprit: Option<&str>, t: &SystemTelemetry) -> (String, Offer) {
-    let who = culprit.map(|c| if c.eq_ignore_ascii_case("ollama") { "my own language model".to_string() } else { crate::apps::display_name(c) });
+    let who = culprit.map(|c| if is_engine(c) { "my own language model".to_string() } else { crate::apps::display_name(c) });
     let due = who.as_ref().map(|w| format!(" due to {w}")).unwrap_or_default();
     let terminate = culprit.filter(|c| !untouchable(c)).map(String::from);
     let ask_terminate = if terminate.is_some() { " or terminate background tasks" } else { "" };
@@ -209,14 +211,6 @@ pub fn compose(a: &Anomaly, culprit: Option<&str>, t: &SystemTelemetry) -> (Stri
     }
 }
 
-/// VRAM is full because JAI's own language model fills it (the engine loads as much of the
-/// model as fits): without the model the card would be far from full, so it is no anomaly.
-pub fn vram_is_ours(t: &SystemTelemetry, llm_vram_mb: Option<u64>) -> bool {
-    let (Some(g), Some(llm)) = (t.gpu.as_ref(), llm_vram_mb) else { return false };
-    let (Some(used), Some(total)) = (g.vram_used_mb, g.vram_total_mb.filter(|t| *t > 0)) else { return false };
-    used.saturating_sub(llm) * 100 / total < 70
-}
-
 /// Whether the culprit needs the process list (sampling it costs half a second).
 pub fn wants_processes(a: &[Anomaly]) -> bool {
     a.iter().any(|x| x.kind.needs_culprit())
@@ -226,26 +220,6 @@ pub fn wants_processes(a: &[Anomaly]) -> bool {
 fn nvml() -> Option<&'static nvml_wrapper::Nvml> {
     static NVML: std::sync::OnceLock<Option<nvml_wrapper::Nvml>> = std::sync::OnceLock::new();
     NVML.get_or_init(|| nvml_wrapper::Nvml::init().ok()).as_ref()
-}
-
-/// Free VRAM of the first GPU in MB (NVML; `None` without it).
-pub fn vram_free_mb() -> Option<u64> {
-    #[cfg(feature = "desktop-gpu")]
-    {
-        nvml()?.device_by_index(0).ok()?.memory_info().ok().map(|m| m.free / 1_048_576)
-    }
-    #[cfg(not(feature = "desktop-gpu"))]
-    None
-}
-
-/// The first GPU's VRAM in MB (NVML; `None` without it).
-pub fn vram_total_mb() -> Option<u64> {
-    #[cfg(feature = "desktop-gpu")]
-    {
-        nvml()?.device_by_index(0).ok()?.memory_info().ok().map(|m| m.total / 1_048_576)
-    }
-    #[cfg(not(feature = "desktop-gpu"))]
-    None
 }
 
 /// Names of the processes using the GPU (NVML; empty without it).
@@ -343,20 +317,11 @@ mod tests {
         let (msg, offer) = compose(&a, who.as_deref(), &hot_vram());
         assert_eq!(msg, "Pardon the interruption, Sir, but your GPU VRAM is at 96% capacity due to Cyberpunk2077. Shall I open a live telemetry window or terminate background tasks?");
         assert_eq!(offer.terminate.as_deref(), Some("Cyberpunk2077"));
-        // The language model itself is never offered for termination.
-        let (msg, offer) = compose(&a, Some("ollama"), &hot_vram());
+        // His language model, busy on the processor, is never offered for termination.
+        let (msg, offer) = compose(&Anomaly { kind: Kind::CpuPegged, value: 99.0 }, Some("llama-server"), &hot_vram());
         assert!(msg.contains("due to my own language model") && !msg.contains("terminate"), "{msg}");
         assert!(offer.terminate.is_none());
         assert_eq!(culprit(&Kind::RamFull, &procs, &[]).as_deref(), Some("Cyberpunk2077"));
-    }
-
-    #[test]
-    fn jai_own_model_filling_vram_is_no_anomaly() {
-        // 7.9 of 8 GB used, 5.6 GB of it JAI's model: the rest is a third of the card.
-        assert!(vram_is_ours(&hot_vram(), Some(5600)));
-        // A game holding 6.5 GB next to a small model is worth an alert.
-        assert!(!vram_is_ours(&hot_vram(), Some(1400)));
-        assert!(!vram_is_ours(&hot_vram(), None), "no model loaded");
     }
 
     #[test]

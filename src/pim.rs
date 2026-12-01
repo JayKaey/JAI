@@ -6,7 +6,6 @@
 
 use crate::calendar_client::{self, CalEvent, CalendarStore};
 use crate::change_notifier::Watchers;
-use crate::config::ConfigStore;
 use crate::email_client::{self, MailState};
 use crate::lms_client::{self, Lms};
 use crate::pim_config::{self, PimConfig, CALENDAR, EMAIL, FEEDS, LMS, WEBUNTIS};
@@ -36,7 +35,6 @@ pub enum PimEvent {
 
 struct Inner {
     config: PimConfig,
-    store: ConfigStore,
     llm: Option<Arc<LlmRuntime>>,
     events: broadcast::Sender<PimEvent>,
     mail: MailState,
@@ -53,7 +51,7 @@ pub struct Pim {
 }
 
 impl Pim {
-    pub fn open<P: AsRef<Path>>(db_path: P, store: ConfigStore, llm: Option<Arc<LlmRuntime>>) -> Self {
+    pub fn open<P: AsRef<Path>>(db_path: P, llm: Option<Arc<LlmRuntime>>) -> Self {
         let config = PimConfig::open(db_path.as_ref()).unwrap_or_else(|e| {
             warn!("[PIM] Settings cannot be persisted ({e}); they last for this session only.");
             PimConfig::in_memory()
@@ -63,20 +61,19 @@ impl Pim {
             CalendarStore::in_memory()
         });
         let watchers = Watchers::open(db_path.as_ref());
-        Self::with(config, calendar, watchers, store, llm)
+        Self::with(config, calendar, watchers, llm)
     }
 
     /// Everything for this session only (self-test).
-    pub fn in_memory(store: ConfigStore) -> Self {
-        Self::with(PimConfig::in_memory(), CalendarStore::in_memory(), Watchers::in_memory(), store, None)
+    pub fn in_memory() -> Self {
+        Self::with(PimConfig::in_memory(), CalendarStore::in_memory(), Watchers::in_memory(), None)
     }
 
-    fn with(config: PimConfig, calendar: CalendarStore, watchers: Watchers, store: ConfigStore, llm: Option<Arc<LlmRuntime>>) -> Self {
+    fn with(config: PimConfig, calendar: CalendarStore, watchers: Watchers, llm: Option<Arc<LlmRuntime>>) -> Self {
         let (events, _) = broadcast::channel(64);
         Self {
             inner: Arc::new(Inner {
                 config,
-                store,
                 llm,
                 events,
                 mail: MailState::default(),
@@ -144,9 +141,8 @@ impl Pim {
     /// A one-shot completion with room for longer answers (dossiers, reviews, quiz questions).
     pub async fn complete(&self, instruction: &str, text: &str, max_tokens: i32) -> Option<String> {
         let llm = self.inner.llm.as_ref()?;
-        let cfg = self.inner.store.snapshot();
         let excerpt: String = text.chars().take(12_000).collect();
-        crate::brain::one_shot(llm, &cfg, instruction, &excerpt, max_tokens).await
+        crate::brain::one_shot(llm, instruction, &excerpt, max_tokens).await
     }
 
     /// The language engine (diagnostics).

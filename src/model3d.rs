@@ -51,8 +51,9 @@ const MAX_DOWNLOAD: u64 = 150 << 20;
 const SKETCHFAB_PREFERRED: u64 = 50 << 20;
 /// The turntable's default speed (radians per second).
 pub const DEFAULT_SPIN: f32 = 0.35;
-/// What a composed model may take before the stand-in is shown instead.
-const COMPOSE_TIMEOUT: Duration = Duration::from_secs(60);
+/// What a composed model may take before the stand-in is shown instead (the processor writes
+/// some eighteen tokens a second, and a model is two thousand of them).
+const COMPOSE_TIMEOUT: Duration = Duration::from_secs(240);
 
 // ------------------------------------------------------------------------------- state ----
 
@@ -1981,10 +1982,10 @@ async fn enhance(ctx: &ToolContext) -> Result<String, String> {
         return Ok(reply("This model came from a file or Sketchfab and is shown in full.", "That one is already shown in full detail, Sir. I can compose my own, more detailed version if you name it again."));
     };
     let base = scene3d::doc_json(&doc);
-    let (llm, cfg, job) = (ctx.pim.llm().cloned(), ctx.config.snapshot(), studio().job);
+    let (llm, job) = (ctx.pim.llm().cloned(), studio().job);
     let q = if query.is_empty() { doc.name.clone() } else { query };
     tokio::spawn(async move {
-        match compose(job, &q, llm, &cfg, Some(base)).await {
+        match compose(job, &q, llm, Some(base)).await {
             Ok(line) => crate::announcements::say(line),
             Err(why) => {
                 fail(job, &format!("Not refined: {why}"));
@@ -2855,7 +2856,7 @@ async fn fetch_or_compose(job: u64, want: &Wanted, token: Option<String>, llm: O
         match from_photo(job, &q, &photo_query, &cfg).await {
             Some(done) => Ok(done),
             None if !current(job) => Err("cancelled".into()),
-            None => compose(job, &q, llm, &cfg, None).await,
+            None => compose(job, &q, llm, None).await,
         }
     };
     match token {
@@ -2992,7 +2993,7 @@ const REFINE_ASK: &str = "Make this 3D model of {q} more detailed and more accur
 
 /// The language model composes the object as a scene of primitives; parts appear as they are
 /// written.
-async fn compose(job: u64, query: &str, llm: Option<Arc<crate::runtime::LlmRuntime>>, cfg: &crate::config::JaiConfig, base: Option<Value>) -> Result<String, String> {
+async fn compose(job: u64, query: &str, llm: Option<Arc<crate::runtime::LlmRuntime>>, base: Option<Value>) -> Result<String, String> {
     use futures_util::StreamExt;
     let fallback = |why: &str| -> Result<String, String> {
         if base.is_some() {
@@ -3027,15 +3028,15 @@ async fn compose(job: u64, query: &str, llm: Option<Arc<crate::runtime::LlmRunti
         None => query.to_string(),
     };
     let resp = http()
-        .post(format!("{}/api/chat", llm.url()))
+        .post(format!("{}/v1/chat/completions", llm.url()))
         .json(&json!({
-            "model": cfg.primary_model,
             "messages": [{ "role": "system", "content": COMPOSE_PROMPT }, { "role": "user", "content": ask }],
-            "format": "json",
+            "response_format": { "type": "json_object" },
             "stream": true,
-            "think": false,
-            "keep_alive": crate::vram_guard::keep_alive_value(cfg),
-            "options": crate::brain::Brain::json_options(cfg, if refine { 4000 } else { 2200 }, 0.35)
+            "max_tokens": if refine { 4000 } else { 2200 },
+            "temperature": 0.35,
+            "cache_prompt": true,
+            "id_slot": crate::runtime::SLOT_SIDE,
         }))
         .timeout(if refine { COMPOSE_TIMEOUT * 3 } else { COMPOSE_TIMEOUT })
         .send()
@@ -3056,8 +3057,9 @@ async fn compose(job: u64, query: &str, llm: Option<Arc<crate::runtime::LlmRunti
                 line.push(b);
                 continue;
             }
-            if let Ok(v) = serde_json::from_slice::<Value>(&line) {
-                if let Some(c) = v["message"]["content"].as_str() {
+            // (Server-sent events: "data: {…}" a piece.)
+            if let Ok(v) = serde_json::from_slice::<Value>(line.strip_prefix(b"data: ").unwrap_or(&line)) {
+                if let Some(c) = v["choices"][0]["delta"]["content"].as_str() {
                     text.push_str(c);
                 }
             }

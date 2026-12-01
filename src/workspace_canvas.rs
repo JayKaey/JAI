@@ -832,6 +832,7 @@ fn frame_body(ctx: &egui::Context, class: ViewportClass, app: &Jai, rt: &Handle,
             painter.line_segment([grip.right_bottom() - vec2(o, 2.0), grip.right_bottom() - vec2(2.0, o)], Stroke::new(1.0_f32, holo::a(if g.hovered() { accent } else { holo::theme().ink() }, if g.hovered() { 0.9 } else { 0.4 })));
         }
         if g.drag_started() {
+            crate::gui::moved_by_sir(ctx);
             ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::SouthEast));
         }
     };
@@ -1609,7 +1610,6 @@ fn hardware_view(ui: &mut Ui, w: &SpatialWindow, app: &Jai, repaint: &mut Durati
     let compact = ui.available_height() < 260.0 || ui.available_width() < 330.0;
     let gpu = t.gpu.clone();
     let (used, total) = gpu.as_ref().map(|g| (g.vram_used_mb.unwrap_or(0), g.vram_total_mb.unwrap_or(0))).unwrap_or((0, 0));
-    let ollama_mb = crate::vram_guard::GUARD.lock().map(|g| g.ollama_vram_mb()).unwrap_or(0);
     let gb = |mb: u64| format!("{:.1} GB", mb as f32 / 1024.0);
     let (ping_now, procs) = {
         let d = hw();
@@ -1631,9 +1631,6 @@ fn hardware_view(ui: &mut Ui, w: &SpatialWindow, app: &Jai, repaint: &mut Durati
     bar(ui, "RAM", &format!("{:.1}/{:.0} GB", t.ram_used_gb, t.ram_total_gb), t.ram_usage_pct / 100.0, holo::theme().deep());
     if total > 0 {
         bar(ui, "VRAM", &format!("{}/{}", gb(used), gb(total)), used as f32 / total as f32, if dormant { holo::theme().deep() } else { live_c() });
-        if !compact {
-            bar(ui, "JAI", &format!("{ollama_mb} MB"), ollama_mb as f32 / total.max(1) as f32, holo::theme().deep());
-        }
     }
     if let Some(g) = &gpu {
         ui.label(mono(

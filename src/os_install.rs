@@ -369,9 +369,8 @@ pub struct Machine {
     pub uefi: bool,
     pub level: Level,
     pub secure_boot: SecureBoot,
-    pub vram_mb: Option<u64>,
-    /// The graphics card's maker ("nvidia", "amd", "intel"; the strongest of several): Arch's
-    /// ollama alone runs on the processor, its add-on for the card puts the brain on it.
+    /// The graphics card's maker ("nvidia", "amd", "intel"; the strongest of several): an NVIDIA
+    /// card chwd gives no driver gets NVIDIA's open one.
     pub card: Option<&'static str>,
     pub ids: Ids,
 }
@@ -707,7 +706,6 @@ pub fn plan(disks: &[Disk], c: &Choices, m: &Machine) -> Result<Plan, Said> {
         // (chwd may give an NVIDIA card nothing in the chroot; without its driver KWin draws on
         // the CPU and everything lags. Then NVIDIA's open driver: every card's since 2018.)
         .chain((m.card == Some("nvidia")).then(|| inside(&["sh", "-c", NVIDIA_DRIVER]).soft()))
-        .chain([inside(&["pacman", "-S", "--noconfirm", "--needed", match m.card { Some("nvidia") => "ollama-cuda", Some("amd") => "ollama-rocm", _ => "ollama-vulkan" }]).soft()])
         .collect(),
     );
 
@@ -756,11 +754,7 @@ pub fn plan(disks: &[Disk], c: &Choices, m: &Machine) -> Result<Plan, Said> {
     step("Making it start", "Startfähig machen", boot);
 
     // J.A.I. for the new user: his settings, the account from the installer, the shared models.
-    let brain = crate::installer::brain_for(m.vram_mb).unwrap_or(crate::installer::SMALL_BRAIN);
-    let mut settings = crate::config::JaiConfig::default();
-    settings.primary_model = brain.into();
-    settings.fallback_model = brain.into();
-    settings.main_pc = c.main_pc.clone();
+    let settings = crate::config::JaiConfig { main_pc: c.main_pc.clone(), ..Default::default() };
     let home = format!("/home/{user}");
     let data = format!("{home}/.local/share/jai");
     let mut jai = vec![file(&format!("{data}/{}", crate::config::CONFIG_FILE), serde_json::to_string_pretty(&settings).unwrap_or_default())];
@@ -810,7 +804,8 @@ pub fn plan(disks: &[Disk], c: &Choices, m: &Machine) -> Result<Plan, Said> {
         },
         false,
     ));
-    summary.push((said(format!("{} packages from CachyOS ({}), Arch and J.A.I.'s repository; his brain: {brain}.", packages().len(), m.level.name()), format!("{} Pakete von CachyOS ({}), Arch und aus J.A.I.s Paketquelle; sein Gehirn: {brain}.", packages().len(), m.level.name())), false));
+    let brain = crate::runtime::model_file(&settings.primary_model).trim_end_matches(".gguf");
+    summary.push((said(format!("{} packages from CachyOS ({}), Arch and J.A.I.'s repository; his brain: {brain}, on the processor.", packages().len(), m.level.name()), format!("{} Pakete von CachyOS ({}), Arch und aus J.A.I.s Paketquelle; sein Gehirn: {brain}, auf dem Prozessor.", packages().len(), m.level.name())), false));
     Ok(Plan { steps, summary, release })
 }
 
@@ -823,7 +818,7 @@ mod tests {
     }
 
     fn machine() -> Machine {
-        Machine { uefi: true, level: Level::V3, secure_boot: SecureBoot::Setup, vram_mb: Some(12 * 1024), card: Some("nvidia"), ids: ids() }
+        Machine { uefi: true, level: Level::V3, secure_boot: SecureBoot::Setup, card: Some("nvidia"), ids: ids() }
     }
 
     fn choices(target: Target) -> Choices {
@@ -872,7 +867,7 @@ mod tests {
         assert_eq!(plan.file("/mnt/etc/locale.conf"), Some("LANG=de_DE.UTF-8\n"));
         assert_eq!(plan.file("/mnt/etc/vconsole.conf"), Some("KEYMAP=de-latin1\n"));
         assert!(shown.contains(&"arch-chroot /mnt ln -sf /usr/share/zoneinfo/Europe/Berlin /etc/localtime".to_string()));
-        // J.A.I. for him: the brain his card takes, the account's files, the shared models.
+        // J.A.I. for him: the stock brain, the account's files, the shared models.
         let settings = plan.file("/mnt/home/max/.local/share/jai/jai_config.json").unwrap();
         let settings: Value = serde_json::from_str(settings).unwrap();
         assert_eq!((settings["primary_model"].as_str(), settings["main_pc"].as_str()), (Some(crate::config::PRIMARY_MODEL), Some("")));
@@ -1005,10 +1000,6 @@ mod tests {
         // The new system and the installation read the same configuration.
         let plan = plan(&disks(SAMPLE), &choices(free()), &machine()).unwrap();
         assert_eq!(plan.file("/run/jaios-install/pacman.conf"), plan.file("/mnt/etc/pacman.conf"));
-        // The brain's add-on for the card, after its driver.
-        let addon = |card| super::plan(&disks(SAMPLE), &choices(free()), &Machine { card, ..machine() }).unwrap().shown().into_iter().find(|l| l.contains("--needed ollama")).unwrap();
-        assert_eq!(addon(Some("nvidia")), format!("arch-chroot {ROOT} pacman -S --noconfirm --needed ollama-cuda"));
-        assert!(addon(Some("amd")).ends_with(" ollama-rocm") && addon(Some("intel")).ends_with(" ollama-vulkan") && addon(None).ends_with(" ollama-vulkan"));
         // An NVIDIA card chwd gave no driver gets NVIDIA's open one (without it KWin draws on the
         // CPU: Sir, 2026-11-27, "laggy and slow"); other cards are chwd's alone.
         let shown = |card| super::plan(&disks(SAMPLE), &choices(free()), &Machine { card, ..machine() }).unwrap().shown();
@@ -1018,8 +1009,8 @@ mod tests {
         assert!(!shown(Some("amd")).iter().any(|l| l.contains("nvidia")));
         // The list: one name a line, each once, what the owner asked for among them.
         let packages = packages();
-        // (Ollama, Tesseract and yt-dlp too: J.A.I.'s package leaves them optional for the stick.)
-        for wanted in ["base", "linux-cachyos", "linux-cachyos-headers", "limine", "limine-snapper-sync", "snapper", "snap-pac", "sbctl", "plymouth", "greetd", "kwin", "steam", "proton-cachyos", "firefox", "discover", "flatpak", "paru", "chwd", "jai", "jaios-settings", "jaios", "ollama", "tesseract", "tesseract-data-eng", "tesseract-data-deu", "yt-dlp"] {
+        // (Tesseract and yt-dlp too: J.A.I.'s package leaves them optional for the stick.)
+        for wanted in ["base", "linux-cachyos", "linux-cachyos-headers", "limine", "limine-snapper-sync", "snapper", "snap-pac", "sbctl", "plymouth", "greetd", "kwin", "steam", "proton-cachyos", "firefox", "discover", "flatpak", "paru", "chwd", "jai", "jaios-settings", "jaios", "tesseract", "tesseract-data-eng", "tesseract-data-deu", "yt-dlp"] {
             assert_eq!(packages.iter().filter(|p| **p == wanted).count(), 1, "{wanted}");
         }
         assert!(packages.iter().all(|p| !p.is_empty() && p.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || "-+._".contains(c))), "{packages:?}");

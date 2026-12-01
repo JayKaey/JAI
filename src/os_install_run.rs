@@ -61,18 +61,52 @@ pub fn look() -> Found {
     // (efivarfs: four bytes of attributes, then the value.)
     let firmware = |name: &str| std::fs::read(format!("/sys/firmware/efi/efivars/{name}-8be4df61-93ca-11d2-aa0d-00e098032b8c")).ok().and_then(|b| b.get(4).copied());
     let secure_boot = if real { SecureBoot::of(firmware("SetupMode"), firmware("SecureBoot")) } else { SecureBoot::of(Some(1), Some(0)) };
-    let machine = Machine { uefi: !real || Path::new("/sys/firmware/efi").exists(), level: Level::of_this_pc(&cpuinfo), secure_boot, vram_mb: crate::installer::vram_mb(), card: card(), ids: Ids::fresh() };
+    let machine = Machine { uefi: !real || Path::new("/sys/firmware/efi").exists(), level: Level::of_this_pc(&cpuinfo), secure_boot, card: card(), ids: Ids::fresh() };
     Found { disks, machine, zones: os_install::zones(&zones), layouts: os_install::layouts(&layouts), real }
 }
 
-/// The graphics card's maker, from the PCI bus' display controllers (class 03): NVIDIA before
-/// AMD before Intel, for a laptop's two. (None off Linux.)
+/// The PCI bus' display controllers (class 03): each one's maker ("0x10de"), its device number
+/// and the kernel driver that has it ("nvidia", "nouveau"; none: nothing drives it). (None off
+/// Linux.)
+fn display_cards() -> Vec<(String, u32, Option<String>)> {
+    std::fs::read_dir("/sys/bus/pci/devices")
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|d| {
+            let read = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default().trim().to_string();
+            let driver = std::fs::read_link(d.path().join("driver")).ok().and_then(|to| to.file_name().map(|name| name.to_string_lossy().into_owned()));
+            read("class").starts_with("0x03").then(|| (read("vendor"), u32::from_str_radix(read("device").trim_start_matches("0x"), 16).unwrap_or(0), driver))
+        })
+        .collect()
+}
+
+/// Whether NVIDIA's open driver drives a card of theirs by this device number: the cards from
+/// 2018 on (GeForce 16 and RTX 20, whose numbers begin at 0x1E00). An older one is left to
+/// CachyOS's hardware check alone: NVIDIA's package also switches off the driver it has.
+fn open_driver_has(device: u32) -> bool {
+    device >= 0x1E00
+}
+
+/// The graphics card's maker: NVIDIA (a card its open driver has) before AMD before Intel, for
+/// a laptop's two.
+fn maker(cards: &[(String, u32, Option<String>)]) -> Option<&'static str> {
+    let made_by = |id: &str| cards.iter().any(|(maker, device, _)| maker == id && (id != "0x10de" || open_driver_has(*device)));
+    [("0x10de", "nvidia"), ("0x1002", "amd"), ("0x8086", "intel")].into_iter().find(|(id, _)| made_by(id)).map(|(_, maker)| maker)
+}
+
 fn card() -> Option<&'static str> {
-    let makers: Vec<String> = std::fs::read_dir("/sys/bus/pci/devices").into_iter().flatten().flatten().filter_map(|d| {
-        let read = |f: &str| std::fs::read_to_string(d.path().join(f)).unwrap_or_default().trim().to_string();
-        read("class").starts_with("0x03").then(|| read("vendor"))
-    }).collect();
-    [("0x10de", "nvidia"), ("0x1002", "amd"), ("0x8086", "intel")].into_iter().find(|(id, _)| makers.iter().any(|m| m == id)).map(|(_, maker)| maker)
+    maker(&display_cards())
+}
+
+fn undriven(cards: &[(String, u32, Option<String>)]) -> bool {
+    cards.iter().any(|(maker, device, driver)| maker == "0x10de" && open_driver_has(*device) && driver.as_deref() != Some("nvidia"))
+}
+
+/// Whether this PC has an NVIDIA card that NVIDIA's driver does not drive (one its open driver
+/// has): what is drawn then is drawn by the processor, or by a driver far too slow for it.
+pub fn nvidia_without_its_driver() -> bool {
+    undriven(&display_cards())
 }
 
 /// The live session's keyboard takes the layout at once, so the test field and the passwords
@@ -198,6 +232,24 @@ pub fn run() -> ExitCode {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Sir's PC of 2026-11-27 (an RTX 3060 Ti and no other card): on J.A.I.OS without NVIDIA's
+    /// driver everything was drawn by the processor, "laggy and slow". Such a card is NVIDIA's
+    /// open driver's; one from before 2018 is left to the hardware check, as is one that has
+    /// its driver.
+    #[test]
+    fn an_nvidia_card_without_its_driver_is_seen() {
+        let card = |maker: &str, device: u32, driver: Option<&str>| (maker.to_string(), device, driver.map(String::from));
+        let rtx = |driver| vec![card("0x10de", 0x2489, driver)];
+        assert!(undriven(&rtx(None)) && undriven(&rtx(Some("nouveau"))) && !undriven(&rtx(Some("nvidia"))));
+        assert_eq!(maker(&rtx(None)), Some("nvidia"));
+        // (A GTX 1060 of 2016 beside the processor's own graphics.)
+        let old = vec![card("0x10de", 0x1C03, Some("nouveau")), card("0x8086", 0x3E92, Some("i915"))];
+        assert!(!undriven(&old));
+        assert_eq!(maker(&old), Some("intel"));
+        assert_eq!(maker(&[card("0x1002", 0x73BF, Some("amdgpu"))]), Some("amd"));
+        assert!(!nvidia_without_its_driver() || cfg!(target_os = "linux"));
+    }
 
     /// A test never installs: it gets the sample PC, and a plan carried out there only reads
     /// itself out, the letting go included.

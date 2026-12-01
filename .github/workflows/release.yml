@@ -175,7 +175,7 @@ jobs:
           - **Windows:** start `JAI-setup.exe`. It is not signed, so Windows warns the first time: *More info* → *Run anyway*.
           - **Linux** (made for KDE Plasma 6 on Arch): `chmod +x JAI-setup-linux`, then start it. It installs the packages J.A.I. needs with pacman and asks for your password for that. Linux has not yet been run on a real PC.
 
-          The setup installs J.A.I. on a PC beside the one he already runs on (the main PC): it asks for the main PC's address and an account there, and downloads nothing from that PC. J.A.I. comes in this file, his engine from Ollama's release on GitHub, then the voice, the ears and the brain that fits the graphics card (4 GB of graphics memory at least). Where J.A.I. is installed already, the same file updates him: he quits, this version comes in, and he starts again (a PC that runs another version than the main PC then takes the main PC's).
+          The setup installs J.A.I. on a PC beside the one he already runs on (the main PC): it asks for the main PC's address and an account there, and downloads nothing from that PC. J.A.I. comes in this file, his engine (llama.cpp's server) from its release on GitHub, then the voice, the ears and the brain. He answers on the processor: no graphics card is needed, and the brain takes about 2.3 GB of memory. Where J.A.I. is installed already, the same file updates him: he quits, this version comes in, and he starts again (a PC that runs another version than the main PC then takes the main PC's).
 
           `JAI.exe` and `jai-linux` are J.A.I. alone, for his own updates: J.A.I. on another PC with a valid account takes a newer release by itself, even while the main PC is off.
           EOF

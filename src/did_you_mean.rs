@@ -79,6 +79,11 @@ fn standing<R>(f: impl FnOnce(&mut Standing) -> R) -> R {
 
 // ------------------------------------------------------------------ the orders he knows ----
 
+/// The orders he offers, each with the other words people use for it (`examples` knows them too).
+pub fn known() -> &'static [(&'static str, &'static str)] {
+    KNOWN
+}
+
 /// The orders he knows, each in the wording the fast path reads (`{span}`, `{n}` and `{name}`
 /// are filled from the sentence), with other words people use for the same thing.
 const KNOWN: &[(&str, &str)] = &[
@@ -431,7 +436,7 @@ pub fn looks_like_an_order(text: &str) -> bool {
     // (Verbs of orders beside the ones the microphone listens for: `ears::COMMAND_VERBS`.)
     const MORE_VERBS: &[&str] = &[
         "throw", "push", "toss", "drop", "load", "apply", "use", "activate", "deactivate", "dim", "brighten", "darken", "snap", "scroll", "reload", "refresh", "paste", "press", "select", "type", "dictate",
-        "practise", "practice", "learn", "forget", "listen", "obey", "undo", "kill", "quit", "exit", "end", "clear", "wipe", "restore", "update", "change", "engage", "initiate", "nimm", "lade", "aktiviere",
+        "practise", "practice", "learn", "forget", "listen", "obey", "undo", "track", "watch", "follow", "note", "alert", "kill", "quit", "exit", "end", "clear", "wipe", "restore", "update", "change", "engage", "initiate", "nimm", "lade", "aktiviere",
         "deaktiviere", "beende", "dreh", "speichere", "speicher", "lösch", "vergiss", "übe", "hör", "pack", "schieb", "wirf",
     ];
     if crate::intents::only_asks(text) {

@@ -1,70 +1,17 @@
 //! The installer (Sir, 2026-11-19: "the installer should look JAI themed and automaticly download
-//! everything that is needed ... if it has less than 8GB of VRAM than it should download a smaller
-//! LLM. The minium VRAM needed to be able to install JAI should be 4GB"; 2026-11-20: "when
-//! installing JAI everything should get downloaded from the github repo"). It is JAI.exe itself,
-//! started by the setup from GitHub (`setup/`), on its own or with `--install`. Its window
-//! (`gui::run_installer`) logs in at Sir's PC like the phone page (for the account alone), puts
-//! this program into J.A.I.'s folder, unpacks eSpeak NG out of the setup, fetches the engine and
-//! the voice lock's model from GitHub, then the voice, the ears and the brain that fits the
-//! graphics card (`--download-models`), puts J.A.I. in the Start menu and starts him. Nothing is
+//! everything that is needed"; 2026-11-20: "when installing JAI everything should get downloaded
+//! from the github repo"). It is JAI.exe itself, started by the setup from GitHub (`setup/`), on
+//! its own or with `--install`. Its window (`gui::run_installer`) logs in at Sir's PC like the
+//! phone page (for the account alone), puts this program into J.A.I.'s folder, unpacks eSpeak NG
+//! out of the setup, fetches the engine (llama.cpp's server) and the voice lock's model from
+//! GitHub, then the voice, the ears and the brain (`--download-models`), puts J.A.I. in the Start
+//! menu and starts him. He answers on the processor: no graphics card is needed. Nothing is
 //! downloaded from Sir's PC.
 
 use crate::config::{ConfigStore, JaiConfig};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
-
-/// A graphics card needs this much memory for J.A.I., and this much for the full brain.
-const VRAM_AT_LEAST_MB: u64 = 4096;
-const VRAM_FULL_BRAIN_MB: u64 = 8192;
-/// The brain of a card under 8 GB: Qwen3.5 2B (about 3 GB instead of 4).
-pub const SMALL_BRAIN: &str = "qwen3.5:2b";
-
-/// The graphics memory of this PC's largest card in MB, from the display drivers' own entries
-/// (every maker's, not only NVIDIA's).
-#[cfg(windows)]
-pub fn vram_mb() -> Option<u64> {
-    use windows::core::HSTRING;
-    use windows::Win32::System::Registry::{RegGetValueW, HKEY_LOCAL_MACHINE, RRF_RT_REG_BINARY, RRF_RT_REG_DWORD, RRF_RT_REG_QWORD};
-    let class = r"SYSTEM\CurrentControlSet\Control\Class\{4d36e968-e325-11ce-bfc1-08002be10318}";
-    (0..16)
-        .filter_map(|i| {
-            let key = HSTRING::from(format!(r"{class}\{i:04}"));
-            let mut value = 0u64;
-            let mut size = 8u32;
-            // (The 64-bit entry; the 32-bit one stops at 4 GB.)
-            let wide = unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &key, &HSTRING::from("HardwareInformation.qwMemorySize"), RRF_RT_REG_QWORD, None, Some(std::ptr::addr_of_mut!(value).cast()), Some(&mut size)) };
-            if wide.is_ok() {
-                return Some(value);
-            }
-            let (mut narrow, mut size) = (0u32, 4u32);
-            unsafe { RegGetValueW(HKEY_LOCAL_MACHINE, &key, &HSTRING::from("HardwareInformation.MemorySize"), RRF_RT_REG_DWORD | RRF_RT_REG_BINARY, None, Some(std::ptr::addr_of_mut!(narrow).cast()), Some(&mut size)) }.is_ok().then_some(narrow as u64)
-        })
-        .max()
-        .map(|bytes| bytes / (1024 * 1024))
-}
-
-/// On Linux AMD's and Intel's drivers tell it in /sys, NVIDIA's through nvidia-smi.
-#[cfg(not(windows))]
-pub fn vram_mb() -> Option<u64> {
-    let sys = std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten().filter_map(|card| {
-        let bytes = std::fs::read_to_string(card.path().join("device").join("mem_info_vram_total")).ok()?;
-        bytes.trim().parse::<u64>().ok().map(|b| b / (1024 * 1024))
-    });
-    let smi = std::process::Command::new("nvidia-smi").args(["--query-gpu=memory.total", "--format=csv,noheader,nounits"]).output();
-    let nvidia = smi.map(|o| String::from_utf8_lossy(&o.stdout).lines().filter_map(|l| l.trim().parse::<u64>().ok()).collect::<Vec<_>>()).unwrap_or_default();
-    sys.chain(nvidia).max()
-}
-
-/// The brain for a card: the full one from 8 GB, the smaller one from 4 GB, none below.
-pub fn brain_for(vram_mb: Option<u64>) -> Result<&'static str, String> {
-    match vram_mb {
-        Some(mb) if mb >= VRAM_FULL_BRAIN_MB => Ok(crate::config::PRIMARY_MODEL),
-        Some(mb) if mb >= VRAM_AT_LEAST_MB => Ok(SMALL_BRAIN),
-        Some(mb) => Err(format!("J.A.I. needs a graphics card with 4 GB of memory or more; this PC's has {:.1} GB.", mb as f64 / 1024.0)),
-        None => Err("J.A.I. needs a graphics card with 4 GB of memory or more; this PC shows none.".into()),
-    }
-}
 
 /// The program's own name in its folder.
 const PROGRAM: &str = if cfg!(windows) { "JAI.exe" } else { "jai" };
@@ -84,11 +31,17 @@ pub(crate) fn data_home() -> Option<PathBuf> {
     std::env::var_os("XDG_DATA_HOME").map(PathBuf::from).or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".local").join("share")))
 }
 
-/// What a new PC fetches from GitHub (address, size, SHA-256): the engine, the Ollama this J.A.I.
-/// runs with, from Ollama's own release; and the voice lock's model from sherpa-onnx's (its tag
-/// is spelt so there).
+/// What a new PC fetches from GitHub (address, size, SHA-256): the engine, the llama.cpp server
+/// this J.A.I. runs with, from llama.cpp's own release (the processor's build for this system);
+/// and the voice lock's model from sherpa-onnx's (its tag is spelt so there).
 #[cfg(windows)]
-const ENGINE: (&str, u64, &str) = ("https://github.com/ollama/ollama/releases/download/v0.40.5/ollama-windows-amd64.zip", 1_471_226_485, "5134ce7e3bc8e94d0494721c799ec293b429450d0c52461b0ee3647dd3bb4bb7");
+const ENGINE: (&str, u64, &str) = ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip", 25_288_075, "44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836");
+#[cfg(not(windows))]
+const ENGINE: (&str, u64, &str) = if cfg!(target_arch = "aarch64") {
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-arm64.tar.gz", 19_014_279, "068e15b27cfaf2733855c313baad26fbce84952cbb770500e806073c41aa4214")
+} else {
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz", 23_454_685, "ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb")
+};
 const VOICE_LOCK: (&str, u64, &str) = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx", 26_530_550, "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012");
 
 /// The setup a new Windows PC starts with: the newest on J.A.I.'s releases page (the phone page's
@@ -141,7 +94,7 @@ fn tar() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("tar.exe"), |root| PathBuf::from(root).join("System32").join("tar.exe"))
 }
 
-/// Unpacks a zip (Windows) or a .tar.zst (Linux, with zstd installed) into `into`.
+/// Unpacks a zip (Windows) or the engine's .tar.gz (Linux, without its one top folder) into `into`.
 async fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     std::fs::create_dir_all(into).map_err(|e| e.to_string())?;
     #[cfg(windows)]
@@ -149,7 +102,7 @@ async fn unpack(archive: &Path, into: &Path) -> Result<(), String> {
     #[cfg(not(windows))]
     let mut command = tokio::process::Command::new("tar");
     #[cfg(not(windows))]
-    command.arg("--zstd");
+    command.arg("--strip-components=1");
     crate::shell::hide_console(&mut command);
     let status = command.arg("-xf").arg(archive).arg("-C").arg(into).status().await.map_err(|e| format!("tar did not start: {e}"))?;
     if status.success() {
@@ -225,51 +178,49 @@ fn start_menu(exe: &Path) -> Result<(), String> {
     }
 }
 
-/// Windows: eSpeak NG out of the setup (beside this program) and the engine from Ollama's
-/// release, each where it is missing.
-#[cfg(windows)]
+/// eSpeak NG out of the setup on Windows (beside this program; Linux has its own package), and
+/// the engine from llama.cpp's release, each where it is missing.
 async fn engines(http: &reqwest::Client, config: &ConfigStore, said: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let espeak = Path::new("runtime").join("espeak-ng");
-    if !espeak.join("libespeak-ng.dll").is_file() {
-        let zip = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("espeak-ng.zip");
-        if !zip.is_file() {
-            return Err(format!("eSpeak NG is missing: install J.A.I. with the setup from GitHub ({SETUP})."));
+    #[cfg(windows)]
+    {
+        let espeak = Path::new("runtime").join("espeak-ng");
+        if !espeak.join("libespeak-ng.dll").is_file() {
+            let zip = std::env::current_exe().map_err(|e| e.to_string())?.with_file_name("espeak-ng.zip");
+            if !zip.is_file() {
+                return Err(format!("eSpeak NG is missing: install J.A.I. with the setup from GitHub ({SETUP})."));
+            }
+            unpack(&zip, &espeak).await?;
         }
-        unpack(&zip, &espeak).await?;
     }
     let dir = PathBuf::from(config.read(|c| c.llm_runtime_dir.clone()));
     if crate::runtime::engine_binary(&dir).is_some() {
         return Ok(());
     }
-    let zip = dir.with_extension("zip");
-    fetch(http, ENGINE, &zip, "his engine (Ollama)", said).await?;
-    said("Unpacking his engine…".into());
-    let unpacked = unpack(&zip, &dir).await;
-    let _ = std::fs::remove_file(&zip);
-    unpacked?;
-    crate::runtime::engine_binary(&dir).map(|_| ()).ok_or("His engine came without its program. Start the installer again.".into())
-}
-
-/// Linux: the engine, when the folder has none, from Ollama's own releases (the newest).
-#[cfg(not(windows))]
-async fn engines(http: &reqwest::Client, config: &ConfigStore, said: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let dir = PathBuf::from(config.read(|c| c.llm_runtime_dir.clone()));
-    if crate::runtime::engine_binary(&dir).is_some() {
-        return Ok(());
-    }
-    let arch = if std::env::consts::ARCH == "aarch64" { "arm64" } else { "amd64" };
-    let url = format!("https://github.com/ollama/ollama/releases/latest/download/ollama-linux-{arch}.tar.zst");
-    let archive = dir.join("ollama.tar.zst");
-    crate::models::download_to(http, &url, &archive, None, &|got, of| said(format!("Fetching his engine (Ollama for Linux): {} of {} MB", got / 1_000_000, of.unwrap_or(0) / 1_000_000)))
-        .await
-        .map_err(|e| format!("His engine did not come ({e}). Check the internet connection and start the installer again; it goes on where it stopped."))?;
+    let archive = dir.with_extension(if cfg!(windows) { "zip" } else { "tar.gz" });
+    fetch(http, ENGINE, &archive, "his engine (llama.cpp)", said).await?;
     said("Unpacking his engine…".into());
     let unpacked = unpack(&archive, &dir).await;
     let _ = std::fs::remove_file(&archive);
-    match unpacked {
-        Ok(()) if crate::runtime::engine_binary(&dir).is_some() => Ok(()),
-        _ => Err("His engine could not be unpacked: install zstd (on Arch `sudo pacman -S zstd`, on Ubuntu `sudo apt install zstd`) and start the installer again.".into()),
+    unpacked?;
+    // The release's other tools are not his: only the server and what it loads stay (files alone
+    // go, so a folder of his own there is never touched).
+    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+        if !entry.file_type().is_ok_and(|t| t.is_dir()) && !engine_keeps(&entry.file_name().to_string_lossy()) {
+            let _ = std::fs::remove_file(entry.path());
+        }
     }
+    crate::runtime::engine_binary(&dir).map(|_| ()).ok_or("His engine came without its program. Start the installer again.".into())
+}
+
+/// Whether a file of llama.cpp's release is one his engine needs: the server, the libraries it
+/// loads (`….dll` on Windows, `lib….so…` on Linux, with the links by their shorter names) and
+/// the licences.
+fn engine_keeps(name: &str) -> bool {
+    if name.starts_with("LICENSE") || name == "llama-server" || name == "llama-server.exe" {
+        return true;
+    }
+    let library = name.strip_suffix(".dll").or_else(|| name.strip_prefix("lib").and_then(|rest| rest.split_once(".so")).map(|(library, _)| library));
+    library.map(|l| l.strip_prefix("lib").unwrap_or(l)).is_some_and(|l| l.starts_with("ggml-cpu") || ["llama-server-impl", "llama-common", "llama", "mtmd", "ggml", "ggml-base", "omp"].contains(&l))
 }
 
 /// J.A.I. in the applications menu.
@@ -310,18 +261,8 @@ pub fn run() -> ExitCode {
         eprintln!("J.A.I. cannot be installed into {}: {e}", into.display());
         return ExitCode::FAILURE;
     }
-    let vram = vram_mb();
-    let brain = brain_for(vram);
-    // (An update keeps the brain this PC has: it may be one Sir chose.)
-    let update = Path::new(crate::config::CONFIG_FILE).is_file();
-    let mut cfg = JaiConfig::load();
-    if let (Ok(brain), false) = (&brain, update) {
-        cfg.primary_model = (*brain).into();
-        cfg.fallback_model = (*brain).into();
-    }
-    let card = vram.map_or_else(|| "No graphics card found".to_string(), |mb| format!("Graphics memory {:.0} GB", mb as f64 / 1024.0));
     let Ok(rt) = tokio::runtime::Runtime::new() else { return ExitCode::FAILURE };
-    match crate::gui::run_installer(rt.handle().clone(), ConfigStore::new(cfg), card, brain, into) {
+    match crate::gui::run_installer(rt.handle().clone(), ConfigStore::new(JaiConfig::load()), into) {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("The installer's window did not open: {e}");
@@ -334,17 +275,18 @@ pub fn run() -> ExitCode {
 mod tests {
     use super::*;
 
+    /// Of llama.cpp's release his engine keeps the server, what it loads and the licences, on
+    /// either system; the release's other tools go.
     #[test]
-    fn the_brain_fits_the_graphics_card() {
-        assert_eq!(brain_for(Some(12 * 1024)), Ok(crate::config::PRIMARY_MODEL));
-        assert_eq!(brain_for(Some(8 * 1024)), Ok(crate::config::PRIMARY_MODEL));
-        assert_eq!(brain_for(Some(6 * 1024)), Ok(SMALL_BRAIN));
-        assert_eq!(brain_for(Some(4 * 1024)), Ok(SMALL_BRAIN));
-        assert!(brain_for(Some(2 * 1024)).unwrap_err().contains("2.0 GB"));
-        assert!(brain_for(None).is_err());
-        // (This PC's own card is read; GitHub's Linux runners have none.)
-        if cfg!(windows) || std::env::var_os("CI").is_none() {
-            assert!(vram_mb().is_some_and(|mb| mb >= 1024), "{:?}", vram_mb());
+    fn the_engine_keeps_only_the_server() {
+        let windows = ["llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-haswell.dll", "libomp.dll", "LICENSE", "LICENSE-curl"];
+        // (The names in release b12774's archives for x86-64 and ARM64.)
+        let linux = ["llama-server", "libllama-server-impl.so", "libllama-common.so", "libllama-common.so.1", "libllama-common.so.1.1.0", "libllama.so.1", "libllama.so.1.1.0", "libmtmd.so.1", "libggml.so.1.1.1", "libggml-base.so.1", "libggml-cpu-skylakex.so", "libggml-cpu-armv8.2_3.so"];
+        for kept in windows.into_iter().chain(linux) {
+            assert!(engine_keeps(kept), "{kept}");
+        }
+        for gone in ["llama.exe", "llama", "llama-cli.exe", "llama-cli-impl.dll", "llama-bench.exe", "llama-connect.exe", "ggml-rpc.dll", "rpc-server.exe", "llama-cli", "libggml-rpc.so", "llama-quantize", "libllama-cli-impl.so", "libllama-perplexity-impl.so"] {
+            assert!(!engine_keeps(gone), "{gone}");
         }
     }
 
@@ -366,11 +308,7 @@ mod tests {
     /// release on GitHub, held to its size and SHA-256.
     #[test]
     fn everything_a_new_pc_fetches_comes_from_github() {
-        #[cfg(windows)]
-        let all = [ENGINE, VOICE_LOCK];
-        #[cfg(not(windows))]
-        let all = [VOICE_LOCK];
-        for (url, size, sha) in all {
+        for (url, size, sha) in [ENGINE, VOICE_LOCK] {
             assert!(url.starts_with("https://github.com/") && url.contains("/releases/download/"), "{url}");
             assert!(size > 1_000_000, "{url}");
             assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{url}");

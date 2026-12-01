@@ -619,8 +619,9 @@ pub fn show_devices() {
 
 /// The installer's window (`installer::run`): the login of another PC in his look, then
 /// everything fetched.
-pub fn run_installer(rt: Handle, config: crate::config::ConfigStore, card: String, brain: Result<&'static str, String>, into: std::path::PathBuf) -> Result<(), String> {
-    login_view::installing(config.read(|c| c.main_pc.clone()), crate::installer::logged_in(&config), card, brain, &into);
+pub fn run_installer(rt: Handle, config: crate::config::ConfigStore, into: std::path::PathBuf) -> Result<(), String> {
+    let brain = config.read(|c| crate::runtime::model_file(&c.primary_model).trim_end_matches(".gguf").to_string());
+    login_view::installing(config.read(|c| c.main_pc.clone()), crate::installer::logged_in(&config), brain, &into);
     let viewport = egui::ViewportBuilder::default().with_title("Install J.A.I.").with_app_id("jai").with_inner_size([520.0, 560.0]).with_min_inner_size([440.0, 480.0]).with_decorations(false).with_icon(Arc::new(window_icon().unwrap_or_default()));
     let options = eframe::NativeOptions {
         viewport,
@@ -1090,29 +1091,52 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
     // their `Arc`, and with a fresh one per frame each window had its icon set anew sixty
     // times a second.)
     builder.icon = shared_icon();
-    // A piece of the board Sir has had before comes up where it last stood, at the size it had,
-    // unless an order of his placed it or another of his windows stands there; what the code
-    // asks of it later is done. (His choice of 2026-11-14: "Windows remember their place".)
-    // Where it would come up on another of his windows, it takes the nearest free spot instead.
+    // The corner orb places itself, frame by frame: it is no window that opens somewhere. (As
+    // one, it was placed anew every two seconds, off his windows until 3.5.1 and with them
+    // making way for it after: seen live 2026-12-01, "comes up at" again and again.)
+    if builder.title.as_deref() == Some(crate::wallpaper::ORB_TITLE) {
+        return builder;
+    }
+    // A piece of the board comes up where Sir himself last put it, at the size he gave it (his
+    // choice of 2026-11-14: "Windows remember their place"), else where the code puts it (a
+    // report's cards: in the middle, `to_the_middle`); what the code asks of it later is done.
+    // His windows standing there make way for it, as for every window that opens.
     let by_order = PLACED_BY_ORDER.with(|p| p.replace(false));
     let code = [builder.position.map(|p| [p.x, p.y]), builder.inner_size.map(|s| [s.x, s.y])];
     let piece = builder.position.is_some();
     let scale = points_scale();
-    let place = |title: &str, before: Option<[i32; 4]>| before.filter(|place| place_is_free(title, *place)).or_else(|| clear_of_his_windows(title, code));
-    if let Some([x, y, w, h]) = builder.title.as_deref().filter(|_| piece).and_then(|title| crate::own_windows::opening_place(title, code, by_order, |before| place(title, before))) {
+    let make_way = |title: &str, before: Option<[i32; 4]>| {
+        let comes_up = before.or_else(|| code[0].zip(code[1]).map(|([x, y], [w, h])| [x, y, w, h].map(|v| (v * scale).round() as i32)));
+        if let Some([x, y, w, h]) = comes_up {
+            info!("[HUD] '{title}' comes up at {x},{y} ({w}\u{d7}{h}){}", if before.is_some() { ", where Sir put it" } else { "" });
+            crate::own_windows::make_room([x, y, x + w, y + h], None);
+        }
+        before
+    };
+    if let Some([x, y, w, h]) = builder.title.as_deref().filter(|_| piece).and_then(|title| crate::own_windows::opening_place(title, code, by_order, |before| make_way(title, before))) {
         return builder.with_position(pos2(x as f32, y as f32) / scale).with_inner_size(vec2(w as f32, h as f32) / scale);
     }
     // Every other window opens in the middle of the monitor Sir is using, not always on his
-    // first one, at the size he last gave it. (His choices of 2026-11-13, "Windows open where
-    // you work", and 2026-11-26, "JAI should always try to open windows in the middle of the
-    // screen".)
+    // first one, at the size he last gave it, never larger than that monitor. (His choices of
+    // 2026-11-13, "Windows open where you work", and 2026-11-26, "JAI should always try to open
+    // windows in the middle of the screen".)
     let builder = match builder.title.as_deref().filter(|_| !piece).and_then(|title| crate::own_windows::opening_place(title, code, by_order, |before| before)) {
         Some([_, _, w, h]) => builder.with_inner_size(vec2(w as f32, h as f32) / scale),
         None => builder,
     };
     let placed = (!piece).then(|| place_where_sir_works(&builder)).flatten();
     match (placed, builder.position, start_monitor_points()) {
-        (Some(at), ..) => builder.with_position(at),
+        (Some(at), ..) => {
+            // (What the code asks of its size later is done, up to that monitor's room: a window
+            // made for a wide screen came up past the edges of an upright one.)
+            let middle = at.center() * scale;
+            let room = crate::monitors::recent().iter().find(|m| m.contains(middle.x as i32, middle.y as i32)).map(|m| vec2((m.work[2] - m.work[0]) as f32, (m.work[3] - m.work[1]) as f32) / scale);
+            let builder = builder.with_position(at.min);
+            match (builder.inner_size, room) {
+                (Some(size), Some(room)) => builder.with_inner_size(size.min(room)),
+                _ => builder,
+            }
+        }
         // (A scripted session whose monitor is not known yet: its middle, never Sir's screen.)
         (None, None, Some(m)) => {
             let size = builder.inner_size.unwrap_or(vec2(800.0, 600.0)).min(m.size());
@@ -1170,55 +1194,34 @@ fn stage_window_covers_centre(ctx: &egui::Context, screen: Rect) -> bool {
 /// for.
 static PLACES: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (Rect, Instant)>>> = std::sync::LazyLock::new(Default::default);
 
-/// What stands in the way of a window titled `title` (points): his other windows where they
-/// stand now, and those that have not shown themselves yet where they will come up (`placed` a
-/// moment ago, or at the place they had before).
-fn in_the_way(title: &str, placed: &std::collections::HashMap<String, (Rect, Instant)>) -> Vec<Rect> {
-    let scale = points_scale();
-    let points = |r: [i32; 4]| Rect::from_min_max(pos2(r[0] as f32, r[1] as f32) / scale, pos2(r[2] as f32, r[3] as f32) / scale);
-    let standing: Vec<(String, Rect)> = crate::own_windows::list().into_iter().map(|w| (w.title, points(w.rect))).collect();
-    let coming = placed.iter().map(|(t, (rect, _))| (t.clone(), *rect)).chain(crate::own_windows::opening_now().into_iter().map(|(t, [x, y, w, h])| (t, points([x, y, x + w, y + h]))));
-    coming.filter(|(t, _)| !standing.iter().any(|(shown, _)| shown == t)).chain(standing.iter().cloned()).filter(|(t, _)| t != title).map(|(_, rect)| rect).collect()
+/// Sir himself moves or sizes the window this viewport is (a drag of it, its grip): where it
+/// comes to rest is its place from then on (`own_windows::by_hand`).
+pub(crate) fn moved_by_sir(ctx: &egui::Context) {
+    if let Some(title) = ctx.input(|i| i.viewport().title.clone()) {
+        crate::own_windows::by_hand(&title);
+    }
 }
 
-/// Whether a window may come up at the place it had before (x, y, w, h): not where another of
-/// his windows stands or comes up with it, unless he said "overlap the windows". (Sir,
-/// 2026-11-19: "open 3 random windows" brought three up on one spot; each had last been open
-/// alone, in the first place beside the core.)
-fn place_is_free(title: &str, [x, y, w, h]: [i32; 4]) -> bool {
-    let scale = points_scale();
-    let place = Rect::from_min_size(pos2(x as f32, y as f32) / scale, vec2(w as f32, h as f32) / scale).shrink(1.0);
-    let free = crate::hud_dock::overlap_allowed() || !in_the_way(title, &lock(&PLACES)).iter().any(|other| other.intersects(place));
-    if !free {
-        info!("[HUD] '{title}' does not come up where it stood before: another of his windows stands there");
+/// How far a group of the board's pieces moves to open in the middle of `room`: `group` is
+/// what holds them all. Nothing where they do not fit there.
+fn middle_shift(group: Rect, room: Rect) -> Vec2 {
+    if group.width() <= room.width() && group.height() <= room.height() {
+        room.center() - group.center()
+    } else {
+        Vec2::ZERO
     }
-    free
 }
 
-/// Where a piece of the board comes up that has no free place of its own (x, y, w, h): where the
-/// code puts it (None), unless another of his windows stands or comes up there; then the
-/// nearest spot on that monitor clear of them all. (Sir's picture of 2026-11-27: the calendar's
-/// card came up over the system column's daily briefing.)
-fn clear_of_his_windows(title: &str, code: [Option<[f32; 2]>; 2]) -> Option<[i32; 4]> {
-    let [Some([x, y]), Some([w, h])] = code else { return None };
-    if crate::hud_dock::overlap_allowed() {
-        return None;
-    }
-    let want = Rect::from_min_size(pos2(x, y), vec2(w, h));
-    let taken = in_the_way(title, &lock(&PLACES));
-    let scale = points_scale();
+/// How far a report's cards (`group`: what holds them all, the board's points) move to open in
+/// the middle of the monitor Sir is using, as every window of his does: in the middle of the
+/// board's own `area` there (it keeps clear of his column and strips), of another monitor's work
+/// area else. (Sir's picture of 2026-11-27: the calendar's card came up in the board's top left
+/// corner, over the system column's daily briefing; 2026-12-01: "wrong places".)
+pub(crate) fn to_the_middle(ctx: &egui::Context, group: Rect, area: Rect) -> Vec2 {
+    let (origin, scale) = (board_to_screen(ctx, Pos2::ZERO).to_vec2(), points_scale());
     let monitors = crate::monitors::recent();
-    let middle = want.center() * scale;
-    let work = monitors.iter().find(|m| m.contains(middle.x as i32, middle.y as i32)).or_else(|| crate::monitors::primary(&monitors))?.work;
-    let to = clear_of(want, &taken, Rect::from_min_max(pos2(work[0] as f32, work[1] as f32) / scale, pos2(work[2] as f32, work[3] as f32) / scale))?;
-    info!("[HUD] '{title}' opens at {:.0},{:.0}: another of his windows stands where it would", to.min.x, to.min.y);
-    Some([to.min.x, to.min.y, to.width(), to.height()].map(|v| (v * scale).round() as i32))
-}
-
-/// `want` moved to the nearest spot in `work` that keeps the gap from every rect in `taken`,
-/// when it stands on one of them (`holo_stage::settle`). None: it stands clear.
-fn clear_of(want: Rect, taken: &[Rect], work: Rect) -> Option<Rect> {
-    taken.iter().any(|other| other.intersects(want.shrink(1.0))).then(|| crate::holo_stage::settle(work, want, taken, crate::holo_stage::GAP, WINDOW_TITLE_ROW))
+    let work = crate::wallpaper::monitor_in_use(&monitors).map(|m| Rect::from_min_max(pos2(m.work[0] as f32, m.work[1] as f32) / scale, pos2(m.work[2] as f32, m.work[3] as f32) / scale).translate(-origin));
+    middle_shift(group, work.filter(|work| !work.contains(area.center())).map_or(area, |work| work.shrink(crate::holo_stage::GAP)))
 }
 
 /// The window of his this viewport is (titled `title`) grows to `height` (points) where it
@@ -1238,11 +1241,11 @@ fn room_to_grow(ctx: &egui::Context, title: &str, height: f32) {
 }
 
 /// Where a window of JAI's own that has no place of its own opens (points): in the middle of
-/// the monitor Sir is using, and his windows that stand there make way for it ("overlap the
-/// windows" leaves them be); beside a game, on a monitor the game is not on ("A game is left
-/// alone"). The same place for as long as the window is asked for (by its title), so a window
-/// Sir has moved is never pulled back.
-fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Pos2> {
+/// the monitor Sir is using, no larger than its work area, and his windows that stand there
+/// make way for it ("overlap the windows" leaves them be); beside a game, on a monitor the game
+/// is not on ("A game is left alone"). The same place for as long as the window is asked for
+/// (by its title), so a window Sir has moved is never pulled back.
+fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Rect> {
     let title = builder.title.clone()?;
     let mut places = lock(&PLACES);
     let now = Instant::now();
@@ -1255,7 +1258,7 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Pos2> {
     });
     if let Some((at, seen)) = places.get_mut(&title) {
         *seen = now;
-        return Some(at.min);
+        return Some(*at);
     }
     let monitors = crate::monitors::recent();
     // (monitor_in_use already keeps off a game's monitor: a second swap here went back onto it.)
@@ -1276,7 +1279,7 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Pos2> {
     }
     info!("[HUD] '{title}' opens at {:.0},{:.0}, in the middle of the monitor in use", at.min.x, at.min.y);
     places.insert(title, (at, now));
-    Some(at.min)
+    Some(at)
 }
 
 fn open_window(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) -> Result<(), String> {
@@ -1569,11 +1572,6 @@ fn startup_geometry(iface: &InterfaceSettings, behind: Option<[i32; 4]>, windowe
 /// only the monitor that session was given (`--monitor`, or `JAI_BACKDROP_MONITOR`): never one
 /// Sir works on; without one it has no background.
 fn background_rect(iface: &InterfaceSettings) -> Option<[i32; 4]> {
-    // On J.A.I.OS the shell draws the desktop, with his core on it: he is no second one.
-    #[cfg(target_os = "linux")]
-    if crate::os_link::shell_has_desktop() {
-        return None;
-    }
     let monitors = crate::monitors::recent();
     if crate::platform::in_test_session() {
         let named = std::env::var("JAI_BACKDROP_MONITOR").ok().and_then(|n| n.trim().parse::<usize>().ok()).unwrap_or_else(|| START_MONITOR.load(Ordering::Acquire));
@@ -3305,7 +3303,6 @@ impl HudApp {
                     }
                 }
             });
-            row(ui, "Fallback", &cfg.fallback_model);
             row(ui, "Engine", &cfg.llm).on_hover_text(&cfg.llm);
             if crate::holo_ui::key(ui, "Clear conversation").on_hover_text("Forget the current conversation (long-term memory is kept)").clicked() {
                 self.command(HudCommand::ClearHistory);
@@ -4045,6 +4042,8 @@ struct HudApp {
     mic_verdict: Option<(&'static str, Instant)>,
     /// Where he stands as the desktop's background (`wallpaper::tick`), as the last frame saw it.
     backdrop: crate::wallpaper::Standing,
+    /// J.A.I.OS's shell draws the desktop: his board is not shown (`sync_background`).
+    behind_shell: bool,
     /// The orb that leaves the background for a corner of the monitor Sir is using.
     corner_orb: crate::wallpaper::Orb,
     /// The monitor the corner orb is out on (its work area) and how large it is there.
@@ -4538,6 +4537,7 @@ impl HudApp {
             voice_rim: 0.0,
             emblem_music: false,
             backdrop: crate::wallpaper::Standing::Off,
+            behind_shell: false,
             corner_orb: Default::default(),
             orb_out_on: None,
             orb_words: (String::new(), String::new(), now),
@@ -4568,6 +4568,24 @@ impl HudApp {
         // to give (`hud_dock::all_own`).
         crate::hud_dock::set_all_own(!ctx.embed_viewports());
         let rect = (self.hwnd != 0 && !ctx.embed_viewports()).then(|| background_rect(iface)).flatten();
+        // On J.A.I.OS the shell draws the desktop, with his core on it: his own board stands
+        // behind it unseen, and his views and cards are windows as everywhere. (Sir, 2026-11-27,
+        // J.A.I.OS on a real PC: "laggy and slow". There he was "no second desktop" and so came
+        // up as the fullscreen board instead, over the shell's desktop and its taskbar.)
+        let unseen = crate::wallpaper::behind_shell();
+        // (eframe shows its window once it has painted its first frame: asked again in the
+        // frames right after it, which follow at once, so the board is up for one frame at most.)
+        let starting = unseen && ctx.cumulative_pass_nr() < 8;
+        if unseen != self.behind_shell || starting {
+            if unseen != self.behind_shell {
+                info!("[DESKTOP] {}", if unseen { "J.A.I.OS's shell draws the desktop: my board stays behind it, unseen" } else { "No shell of J.A.I.OS's: my board is the desktop's background" });
+            }
+            self.behind_shell = unseen;
+            ctx.send_viewport_cmd(ViewportCommand::Visible(!unseen));
+            if starting {
+                ctx.request_repaint();
+            }
+        }
         let now = crate::wallpaper::tick(self.hwnd, rect, ctx.native_pixels_per_point().unwrap_or(1.0), crate::hud_feel::game_in_front());
         // Below full opacity the wallpaper shows through his black (`CANVAS_OPACITY`).
         #[cfg(windows)]
@@ -6142,7 +6160,8 @@ impl HudApp {
         if pieces_in_windows(ctx) {
             const MARGIN: f32 = 10.0;
             let place = Rect::from_min_size(board_to_screen(ctx, pos2(screen.left() + 24.0, top)), vec2(SYSTEM_COLUMN, 220.0)).expand(MARGIN);
-            piece_window(ctx, ViewportId::from_hash_of("jai_system_column"), "System \u{2014} J.A.I.", place, |ui| {
+            let viewport = ViewportId::from_hash_of("jai_system_column");
+            piece_window(ctx, viewport, "System \u{2014} J.A.I.", place, |ui| {
                 window_ground(ui);
                 let used = Frame::none().inner_margin(Margin::same(MARGIN)).show(ui, |ui| blocks(self, ui)).response.rect;
                 if (used.height() - ui.ctx().screen_rect().height()).abs() > 2.0 {
@@ -6151,7 +6170,10 @@ impl HudApp {
                 }
             });
             self.system_column_rect = None;
-            return false;
+            // The board keeps the column's strip free while its window stands in it, so a
+            // report's cards are laid out beside it (Sir's picture of 2026-11-27: a card on his
+            // daily briefing); moved elsewhere by Sir, the strip is the board's again.
+            return lock(&DETACHED_MOTIONS).rects.get(&viewport).is_none_or(|stands| stands.left() < place.right() && stands.right() > place.left());
         }
         let column = egui::Area::new(egui::Id::new("hud_system_column")).default_pos(pos2(screen.left() + 24.0, top)).order(egui::Order::Middle).show(ctx, |ui| blocks(self, ui));
         // (Where the column stands: new blocks open beside it, not over it. Seen live
@@ -6660,7 +6682,8 @@ impl HudApp {
         let fps = if active || !iface.animations { target_fps(iface.animations, active, attended, display_hz()) } else { rest_fps(nobody_watching()) };
         // (As the desktop's background: `background_fps`. The corner orb asks for its own
         // frames while it is out, the pointer over the desktop for one with every move.)
-        let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::hidden() && self.corner_orb.is_home(), crate::hud_feel::game_in_front()) } else { fps };
+        // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
+        let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::hidden() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         board_due_in(Duration::from_secs_f32(1.0 / fps));
     }
@@ -7796,6 +7819,7 @@ pub(crate) fn resize_grips(ctx: &egui::Context) {
                     ctx.set_cursor_icon(cursor);
                 }
                 if response.drag_started() {
+                    moved_by_sir(ctx);
                     ctx.send_viewport_cmd(ViewportCommand::BeginResize(dir));
                 }
             });
@@ -8049,6 +8073,7 @@ pub(super) fn window_ground(ui: &Ui) {
         return;
     }
     if ground.drag_started() {
+        moved_by_sir(ctx);
         ctx.send_viewport_cmd(ViewportCommand::StartDrag);
     } else {
         let maximized = ctx.input(|i| i.viewport().maximized == Some(true));
@@ -11620,20 +11645,24 @@ mod tests {
         assert_eq!(away[0], before);
     }
 
-    /// A piece of the board never comes up over another of his windows (Sir's picture of
-    /// 2026-11-27: the calendar's card over the system column's daily briefing): it takes the
-    /// nearest spot beside it. One that stands clear keeps the place the board gave it.
+    /// A report's cards open in the middle, as every window of his does (Sir's picture of
+    /// 2026-11-27: the calendar's one card in the board's top left cell, on the system column's
+    /// daily briefing; 2026-12-01: "wrong places"). The board's grid gives one block its first
+    /// cell; the cards move together so that the middle of them all is the room's.
     #[test]
-    fn a_piece_opens_clear_of_his_other_windows() {
-        let work = Rect::from_min_size(Pos2::ZERO, vec2(2560.0, 1400.0));
-        let column = Rect::from_min_size(pos2(24.0, 110.0), vec2(380.0, 600.0));
-        let card = Rect::from_min_size(pos2(60.0, 300.0), vec2(420.0, 260.0));
-        let to = clear_of(card, &[column], work).expect("it stood on the column");
-        assert!(!to.intersects(column.expand(crate::holo_stage::GAP / 2.0 - 1.0)), "{to:?}");
-        assert!(work.contains_rect(to) && to.size() == card.size(), "{to:?}");
-        assert!((to.min - card.min).length() < 500.0, "beside the column, not across the screen: {to:?}");
-        let free = Rect::from_min_size(pos2(1600.0, 300.0), card.size());
-        assert_eq!(clear_of(free, &[column], work), None);
+    fn a_reports_cards_open_in_the_middle() {
+        let area = board_area(Rect::from_min_size(Pos2::ZERO, vec2(2560.0, 1440.0)), 0.0, 0.0);
+        use crate::hud_board::{Block, BlockKind, Report};
+        let today = Block::new("CALENDAR // TODAY", "FACT", "", BlockKind::HeroFigure { header: "Dentist".into(), figure: "14:00".into(), note: String::new() });
+        let one = crate::hud_board::layout(&Report { topic: "Calendar".into(), created_at: String::new(), blocks: vec![today], sources: Vec::new(), id: None }, area, false);
+        let card = one[0].expect("its cell");
+        assert!(card.center().x < area.center().x - 300.0 && card.center().y < area.center().y - 150.0, "the grid's first cell is the top left one: {card:?}");
+        let moved = card.translate(middle_shift(card, area));
+        assert!((moved.center() - area.center()).length() < 1.0, "{moved:?}");
+        // Several keep their places to each other, and what does not fit stays where it is.
+        let pair = Rect::from_min_max(pos2(40.0, 120.0), pos2(1500.0, 520.0));
+        assert_eq!(pair.translate(middle_shift(pair, area)).center(), area.center());
+        assert_eq!(middle_shift(area.expand(40.0), area), Vec2::ZERO);
     }
 
     /// The board ties each of his windows to the core as it tied its blocks: where they stand

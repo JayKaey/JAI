@@ -25,22 +25,24 @@ license=('custom')
 depends=(
   'glibc' 'gcc-libs' 'alsa-lib' 'opus'
   'espeak-ng'
-  'zstd' 'libpulse'
+  'libpulse'
   'pacman-contrib' 'geoclue' 'xdg-utils' 'ffmpeg' 'wl-clipboard' 'polkit'
   'xorg-xwayland' 'libglvnd' 'libxkbcommon' 'wayland' 'dbus'
   'noto-fonts' 'ttf-dejavu'
 )
 optdepends=(
-  'ollama: the language model'
   'tesseract: reading the screen (with tesseract-data-eng and tesseract-data-deu)'
   'discover: the app updates'
   'yt-dlp: downloads from video sites'
-  'ollama-cuda: the language model on an NVIDIA card (the installer picks it)'
-  'ollama-rocm: the language model on an AMD card (the installer picks it)'
-  'ollama-vulkan: the language model on any other card (the installer picks it)'
   'nvidia-utils: nvidia-smi tells him the video memory'
   'cups: "print it twice"'
 )
+# His engine: llama.cpp's server, the processor's build of the release JAI's installer fetches
+# (`installer::ENGINE`).
+_llama=b12774
+source=("https://github.com/ggml-org/llama.cpp/releases/download/$_llama/llama-$_llama-bin-ubuntu-x64.tar.gz")
+noextract=("llama-$_llama-bin-ubuntu-x64.tar.gz")
+sha256sums=('ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb')
 options=('!strip' '!debug')
 
 package() {
@@ -49,10 +51,15 @@ package() {
   install -d "$pkgdir/usr/bin"
   ln -s /usr/lib/jai/jai "$pkgdir/usr/bin/jai"
 
-  # runtime/: he looks for his engine in runtime/ollama (`runtime::engine_binary`) and for
-  # eSpeak NG in runtime/espeak-ng (`models`, `phonemizer`). Both are Arch's own packages here.
-  install -d "$pkgdir/usr/lib/jai/runtime/ollama/bin" "$pkgdir/usr/lib/jai/runtime/espeak-ng"
-  ln -s /usr/bin/ollama "$pkgdir/usr/lib/jai/runtime/ollama/bin/ollama"
+  # runtime/: he looks for his engine in runtime/llama (`runtime::engine_binary`) and for eSpeak
+  # NG in runtime/espeak-ng (`models`, `phonemizer`). Of the engine's release only the server and
+  # what it loads stay (`installer::engine_keeps`); eSpeak NG is Arch's own package.
+  local engine="$pkgdir/usr/lib/jai/runtime/llama"
+  install -d "$engine" "$pkgdir/usr/lib/jai/runtime/espeak-ng"
+  tar -xzf "$srcdir/llama-$_llama-bin-ubuntu-x64.tar.gz" --strip-components=1 --no-same-owner -C "$engine"
+  find "$engine" -mindepth 1 -maxdepth 1 ! \( -name llama-server -o -name 'libllama-server-impl.so*' -o -name 'libllama-common.so*' \
+    -o -name 'libllama.so*' -o -name 'libmtmd.so*' -o -name 'libggml.so*' -o -name 'libggml-base.so*' -o -name 'libggml-cpu*.so*' \
+    -o -name 'LICENSE*' \) -exec rm -rf {} +
   ln -s /usr/lib/libespeak-ng.so.1 "$pkgdir/usr/lib/jai/runtime/espeak-ng/libespeak-ng.so.1"
   ln -s /usr/bin/espeak-ng "$pkgdir/usr/lib/jai/runtime/espeak-ng/espeak-ng"
   ln -s /usr/share/espeak-ng-data "$pkgdir/usr/lib/jai/runtime/espeak-ng/espeak-ng-data"

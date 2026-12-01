@@ -521,14 +521,6 @@ impl Jai {
         });
     }
 
-    /// VRAM (MB) the language engine's loaded models hold (`/api/ps`).
-    async fn llm_vram_mb(&self) -> Option<u64> {
-        let url = format!("{}/api/ps", self.inner.llm.url());
-        let resp = reqwest::Client::new().get(url).timeout(Duration::from_secs(2)).send().await.ok()?;
-        let v: serde_json::Value = resp.json().await.ok()?;
-        Some(v["models"].as_array()?.iter().filter_map(|m| m["size_vram"].as_u64()).sum::<u64>() / 1_048_576)
-    }
-
     /// "Good evening, Sir. All systems are online. You have 2 reminders today." (varied each start)
     pub fn startup_greeting(&self, restarted: bool) -> String {
         use chrono::Timelike;
@@ -582,7 +574,6 @@ impl Jai {
             noise_multiplier: multiplier,
             window_secs: cfg.active_conversation_window_secs,
             model: cfg.primary_model,
-            fallback_model: cfg.fallback_model,
             voice: self.inner.tts.voice(),
             voices: self.inner.tts.voices(),
             loudness_pct: self.inner.tts.volume(),
@@ -843,11 +834,7 @@ impl Jai {
                     continue;
                 }
                 let t = app.telemetry();
-                let mut due = guardian.check(&t, Instant::now());
-                if due.iter().any(|a| a.kind == crate::guardian::Kind::VramFull) && crate::guardian::vram_is_ours(&t, app.llm_vram_mb().await) {
-                    info!("[GUARDIAN] VRAM is full with my own language model; not an anomaly.");
-                    due.retain(|a| a.kind != crate::guardian::Kind::VramFull);
-                }
+                let due = guardian.check(&t, Instant::now());
                 if due.is_empty() {
                     continue;
                 }
@@ -2966,7 +2953,7 @@ impl Jai {
                 None
             }
             HudCommand::ListModels => Some(HudEvent::Models {
-                items: self.inner.llm.list_models().await,
+                items: self.inner.llm.list_models(),
                 current: self.inner.config.read(|c| c.primary_model.clone()),
             }),
             HudCommand::Shutdown => {

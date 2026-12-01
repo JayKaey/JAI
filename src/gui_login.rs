@@ -38,9 +38,8 @@ struct Form {
 }
 
 struct Setup {
-    /// The graphics card's memory, and the brain it allows (or why J.A.I. cannot run here).
-    card: String,
-    brain: Result<&'static str, String>,
+    /// His brain's name (it answers on the processor: any PC runs him).
+    brain: String,
     into: String,
     /// This PC is logged in at Sir's PC already (J.A.I. is installed here): UPDATE needs no login.
     update: bool,
@@ -48,9 +47,9 @@ struct Setup {
 }
 
 /// The installer's window opens with this form.
-pub(super) fn installing(main: String, update: bool, card: String, brain: Result<&'static str, String>, into: &std::path::Path) {
+pub(super) fn installing(main: String, update: bool, brain: String, into: &std::path::Path) {
     let own = main.trim().is_empty();
-    *lock() = Some(Form { main, own, setup: Some(Setup { card, brain, into: into.display().to_string(), update, finished: false }), ..Default::default() });
+    *lock() = Some(Form { main, own, setup: Some(Setup { brain, into: into.display().to_string(), update, finished: false }), ..Default::default() });
 }
 
 /// A step of the installer, for its window.
@@ -145,19 +144,11 @@ fn body(ui: &mut Ui, rt: &Handle, config: &ConfigStore) {
     };
     ui.label(RichText::new(about).font(crate::holo::font(Face::Body, 13.0)).color(strip_muted()));
     holo_ui::rule(ui);
-    let mut runs_here = true;
     if let Some(setup) = &form.setup {
-        let (line, colour) = match &setup.brain {
-            Ok(brain) => (format!("{} · his brain: {brain}", setup.card), strip_ink()),
-            Err(why) => (why.clone(), crate::holo::theme().alert()),
-        };
-        runs_here = setup.brain.is_ok();
-        ui.label(RichText::new(line).font(crate::holo::font(Face::Mono, 12.0)).color(colour));
+        let line = format!("His brain: {}. He answers on the processor and needs no graphics card.", setup.brain);
+        ui.label(RichText::new(line).font(crate::holo::font(Face::Mono, 12.0)).color(strip_ink()));
         ui.label(RichText::new(format!("Into {}", setup.into)).font(crate::holo::font(Face::Mono, 11.0)).color(strip_muted()));
         holo_ui::rule(ui);
-    }
-    if !runs_here {
-        return;
     }
     if form.setup.is_some() && !update {
         ui.horizontal(|ui| {
@@ -290,28 +281,28 @@ mod tests {
             assert!(!frame.find_text(shown).is_empty(), "'{shown}' is not in the login");
         }
         assert!(frame.find_text("secret").is_empty(), "the password is never shown");
-        // The installer, with the card and the brain it allows and where he goes: LOG IN with his
-        // admin account on a new PC (no other PC asked, Sir, 2026-11-25), REGISTER at his Main PC,
-        // a card too small for him (no keys at all), the UPDATE of a PC that holds its key, and
-        // that of one of his Main PCs (no login either).
+        // The installer, with his brain (on the processor: no card asked for) and where he goes:
+        // LOG IN with his admin account on a new PC (no other PC asked, Sir, 2026-11-25), REGISTER
+        // at his Main PC, the UPDATE of a PC that holds its key, and that of one of his Main PCs
+        // (no login either).
         let pc = "https://jai.example.ts.net";
-        let small = || Ok(crate::installer::SMALL_BRAIN);
-        let installer: [(&str, bool, Result<&'static str, String>, &str, &[&str], &[&str], &str); 5] = [
-            ("", false, small(), "panel_installer_login", &["LOG IN", "REGISTER", "ADMIN ACCOUNT", "PASSWORD", "INSTALL"], &["SIR'S PC", "NAME", "ASK FOR AN ACCOUNT"], "same"),
-            (pc, false, small(), "panel_installer", &["LOG IN", "REGISTER", "SIR'S PC", "NAME", "PASSWORD", "INSTALL", "ASK FOR AN ACCOUNT"], &["ADMIN ACCOUNT"], "himself"),
-            (pc, false, crate::installer::brain_for(Some(2048)), "panel_installer_refused", &[], &["REGISTER", "PASSWORD", "INSTALL"], "2.0 GB"),
-            (pc, true, small(), "panel_installer_update", &["SIR'S PC", "UPDATE"], &["REGISTER", "PASSWORD", "ASK FOR AN ACCOUNT"], "version"),
-            ("", true, small(), "panel_installer_update_main", &["UPDATE"], &["SIR'S PC", "REGISTER", "PASSWORD"], "newest"),
+        let installer: [(&str, bool, &str, &[&str], &[&str], &str); 4] = [
+            ("", false, "panel_installer_login", &["LOG IN", "REGISTER", "ADMIN ACCOUNT", "PASSWORD", "INSTALL"], &["SIR'S PC", "NAME", "ASK FOR AN ACCOUNT"], "same"),
+            (pc, false, "panel_installer", &["LOG IN", "REGISTER", "SIR'S PC", "NAME", "PASSWORD", "INSTALL", "ASK FOR AN ACCOUNT"], &["ADMIN ACCOUNT"], "himself"),
+            (pc, true, "panel_installer_update", &["SIR'S PC", "UPDATE"], &["REGISTER", "PASSWORD", "ASK FOR AN ACCOUNT"], "version"),
+            ("", true, "panel_installer_update_main", &["UPDATE"], &["SIR'S PC", "REGISTER", "PASSWORD"], "newest"),
         ];
-        for (main, update, brain, picture, shown, hidden, said) in installer {
-            installing(main.into(), update, "Graphics memory 6 GB".into(), brain, std::path::Path::new(r"C:\Users\Max\AppData\Local\Programs\JAI"));
+        for (main, update, picture, shown, hidden, said) in installer {
+            installing(main.into(), update, "Qwen3.5-2B-Q4_K_M".into(), std::path::Path::new(r"C:\Users\Max\AppData\Local\Programs\JAI"));
             let frame = stage.frames(4, &mut |ctx| {
                 egui::Window::new("login").title_bar(false).fixed_pos(egui::pos2(10.0, 10.0)).fixed_size(egui::vec2(440.0, 420.0)).show(ctx, |ui| body(ui, rt.handle(), &config));
             });
             stage.raster(&frame).save(picture);
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{picture}");
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{picture}");
-            assert!(!frame.find_text(said).is_empty(), "'{said}' is not in {picture}");
+            for said in [said, "Qwen3.5-2B-Q4_K_M", "graphics"] {
+                assert!(!frame.find_text(said).is_empty(), "'{said}' is not in {picture}");
+            }
             for label in shown {
                 assert!(!frame.find_exact(label).is_empty(), "'{label}' is not in {picture}");
             }
@@ -320,7 +311,7 @@ mod tests {
             }
         }
         // An update with the key this PC holds goes on without a name or a password.
-        let mut form = Form { setup: Some(Setup { card: String::new(), brain: Ok(crate::installer::SMALL_BRAIN), into: String::new(), update: true, finished: false }), ..Default::default() };
+        let mut form = Form { setup: Some(Setup { brain: String::new(), into: String::new(), update: true, finished: false }), ..Default::default() };
         send(rt.handle(), &config, &mut form, false);
         assert!(form.busy && !form.said.1, "{:?}", form.said);
         // Without it, a login needs both.

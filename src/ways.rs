@@ -2387,6 +2387,11 @@ fn of_sentence(s: &str, original: &str, whole: bool) -> Vec<(String, bool)> {
     found
 }
 
+/// The wording each order was written for, blanks and all (`examples` knows them too).
+pub fn canons() -> Vec<&'static str> {
+    WAYS.iter().map(|way| way.canon).collect()
+}
+
 /// Builds the patterns before the first order needs them: the ways themselves, and what a
 /// sentence is asked before them (whether it tells of something, who it is about).
 pub fn warm_up() {

@@ -369,6 +369,11 @@ async fn wait_until(limit: Duration, mut done: impl FnMut() -> bool) -> Option<f
 
 // ----------------------------------------------------------------------- the routes ----
 
+/// The sentences of the routing matrix (`examples` knows the orders among them).
+pub fn sentences() -> impl Iterator<Item = &'static str> {
+    ROUTES.iter().map(|route| route.say)
+}
+
 /// A sentence and what it must reach: a tool with (at least) these arguments, or one of
 /// "language_model", "time", "date", "answer", "listening_lock".
 struct Route {

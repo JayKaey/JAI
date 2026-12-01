@@ -25,7 +25,7 @@ futures-util = "0.3.30"
 # Native desktop HUD: egui rendered with OpenGL straight into a Win32/X11/Wayland window (no browser).
 eframe = { version = "0.29.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
 
-# Persistent keep-alive HTTP client (Ollama streaming, web search, model downloads). `cookies`
+# Persistent keep-alive HTTP client (the language engine's streaming, web search, model downloads). `cookies`
 # gives the Personal Manager's portal sessions (WebUntis, itslearning, any site) their cookie jars.
 reqwest = { version = "0.12.8", default-features = false, features = ["json", "stream", "rustls-tls", "cookies"] }
 
@@ -172,6 +172,8 @@ windows = { version = "0.54", features = [
     "Win32_System_Variant",
     # Room for J.A.I.OS: Windows' storage management API (MSFT_Disk, MSFT_Partition) over WMI.
     "Win32_System_Wmi",
+    # Sonora's own Play button on a list's page, pressed through UI Automation (`sonora::press_play`).
+    "Win32_UI_Accessibility",
     "Win32_UI_Input_KeyboardAndMouse",
     "Win32_UI_Shell",
     # Audio endpoints' friendly names (which output device Discord plays to).

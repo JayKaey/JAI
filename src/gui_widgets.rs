@@ -1062,6 +1062,7 @@ fn resize_grip(ctx: &egui::Context, p: &Palette, id: &str) {
             ui.painter().line_segment([pos2(rect.right() - k, rect.bottom()), pos2(rect.right(), rect.bottom() - k)], stroke(1.0, p.muted));
         }
         if response.drag_started() {
+            crate::gui::moved_by_sir(ctx);
             ctx.send_viewport_cmd(ViewportCommand::BeginResize(egui::ResizeDirection::SouthEast));
         }
         response.on_hover_cursor(egui::CursorIcon::ResizeSouthEast);

@@ -304,9 +304,9 @@ mod packages {
     use std::process::{Command, Stdio};
 
     /// What J.A.I. needs on Arch (the README's Linux section): the libraries he starts with, his
-    /// voice, Ollama's unpacking, the mixer, reading the screen, updates, where the PC is, links
-    /// and the media grabber.
-    pub const NEEDED: &[&str] = &["alsa-lib", "opus", "espeak-ng", "zstd", "libpulse", "tesseract", "tesseract-data-eng", "tesseract-data-deu", "pacman-contrib", "discover", "geoclue", "xdg-utils", "yt-dlp", "ffmpeg", "wl-clipboard", "polkit"];
+    /// voice, the mixer, reading the screen, updates, where the PC is, links and the media
+    /// grabber. (His engine's archive is unpacked by tar and gzip, which every Arch has.)
+    pub const NEEDED: &[&str] = &["alsa-lib", "opus", "espeak-ng", "libpulse", "tesseract", "tesseract-data-eng", "tesseract-data-deu", "pacman-contrib", "discover", "geoclue", "xdg-utils", "yt-dlp", "ffmpeg", "wl-clipboard", "polkit"];
 
     /// Installs those not installed yet (pacman as root asks for the password through polkit).
     pub fn install(check: bool) -> Result<(), String> {
@@ -357,14 +357,14 @@ mod tests {
         if cfg!(windows) {
             let folder = Path::new(r"C:\Users\Max\AppData\Local\Programs\JAI");
             assert!(inside(Path::new(r"C:\Users\Max\AppData\Local\Programs\JAI\JAI.exe"), folder));
-            assert!(inside(Path::new(r"c:\users\max\appdata\local\programs\jai\runtime\ollama\ollama.exe"), folder));
+            assert!(inside(Path::new(r"c:\users\max\appdata\local\programs\jai\runtime\llama\llama-server.exe"), folder));
             assert!(!inside(Path::new(r"C:\Users\Max\AppData\Local\Programs\JAI-old\JAI.exe"), folder));
             assert!(!inside(Path::new(r"D:\JAI\JAI.exe"), folder));
             assert!(super::folder().ends_with(r"Programs\JAI"));
         } else {
             let folder = Path::new("/home/max/.local/share/jai");
             assert!(inside(Path::new("/home/max/.local/share/jai/jai (deleted)"), folder));
-            assert!(inside(Path::new("/home/max/.local/share/jai/runtime/ollama/bin/ollama"), folder));
+            assert!(inside(Path::new("/home/max/.local/share/jai/runtime/llama/llama-server"), folder));
             assert!(!inside(Path::new("/home/max/.local/share/jai-old/jai"), folder));
             assert!(super::folder().ends_with("jai"));
         }

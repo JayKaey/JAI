@@ -15,21 +15,20 @@ use tracing::{error, info, warn};
 
 pub const CONFIG_FILE: &str = "jai_config.json";
 /// Bump whenever tuned defaults change and old persisted values must be migrated.
-pub const CONFIG_VERSION: u32 = 30;
+pub const CONFIG_VERSION: u32 = 31;
 
 /// His name as the settings list it (`wake::WakeWordMatcher` knows how it is misheard and spelt;
 /// further names may be added here).
 pub const DEFAULT_WAKE_WORDS: &[&str] = &["jai", "jay"];
 
-/// The language model since v23 (`migrate`): Qwen3.5 4B.
-pub const PRIMARY_MODEL: &str = "qwen3.5:4b";
-/// The stock primary model of v12-v22: a Qwen2.5 7B under the tag "qwen3:30b-a3b".
-const LEGACY_PRIMARY_MODEL: &str = "qwen3:30b-a3b";
-/// Qwen3.5's window: the whole prompt in its template (≈ 30k), the live context and a reasoned
-/// answer. Qwen2.5 (the fallback) only ever fills its own 32k positions of it.
-pub const QWEN35_NUM_CTX: u32 = 40_960;
+/// The language model since v31 (`migrate`): Qwen3.5 2B, a 1.3 GB file that answers on the
+/// processor alone. Named by where it is fetched from (`runtime::model_url`).
+pub const PRIMARY_MODEL: &str = "unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf";
+/// The window of each prompt the engine keeps (`runtime::SLOT_*`). His own prompts are a few
+/// hundred tokens; what a tool returned and a long conversation take the rest.
+pub const NUM_CTX: u32 = 8192;
 
-/// A Qwen3.5 model by its tag ("qwen3.5:4b"): its own sampling and the 40k window.
+/// A Qwen3.5 model by its name: its own sampling.
 pub fn is_qwen35(model: &str) -> bool {
     let m = model.to_lowercase();
     m.contains("qwen3.5") || m.contains("qwen3_5") || m.contains("qwen35")
@@ -136,22 +135,18 @@ pub struct JaiConfig {
     pub os_favourites: Vec<String>,
 
     // ---- LLM ----------------------------------------------------------------------------
-    /// Built-in engine shipped with JAI (a private copy of Ollama). Used whenever present.
+    /// The engine shipped with JAI (llama.cpp's server).
     pub llm_runtime_dir: String,
-    /// Private model store of the built-in engine.
+    /// Where the engine's model files are kept.
     pub llm_models_dir: String,
     /// Preferred localhost port of the built-in engine (the next free one is used if taken).
     pub llm_port: u16,
-    /// External Ollama, used only when the built-in engine is missing.
-    pub ollama_url: String,
+    /// The model: "owner/repository/file.gguf" on Hugging Face (fetched when it is missing), or
+    /// the name of a GGUF file in `llm_models_dir`.
     pub primary_model: String,
-    pub fallback_model: String,
+    /// Tokens of context for each prompt the engine keeps.
     pub num_ctx: u32,
-    /// Seconds to keep the model resident after a request; -1 = forever (the VRAM guard caps it).
-    pub keep_alive: i64,
-    /// -1 = let Ollama decide.
-    pub num_gpu: i32,
-    /// 0 = let Ollama decide.
+    /// Threads the engine may use; 0 = its own choice (the processor's cores).
     pub num_thread: u32,
     pub temperature: f32,
     pub top_p: f32,
@@ -159,7 +154,8 @@ pub struct JaiConfig {
     pub max_reply_tokens: i32,
     /// Sliding conversation window, in user turns.
     pub history_turns: usize,
-    /// Highest-importance memories injected into the (cache-stable) system prompt.
+    /// How many of the highest-importance memories ride on every message to the model (the
+    /// ones a request touches are found for it besides).
     pub core_memories_in_prompt: usize,
     /// Anti-repetition sampling for spoken/chat replies (JSON one-shots keep plain sampling).
     pub repeat_penalty: f32,
@@ -615,29 +611,17 @@ impl Default for JaiConfig {
             hud_maximized: false,
             os_favourites: Vec::new(),
 
-            llm_runtime_dir: "runtime/ollama".to_string(),
+            llm_runtime_dir: "runtime/llama".to_string(),
             llm_models_dir: "models/llm".to_string(),
             llm_port: 11435,
-            ollama_url: env("OLLAMA_URL", "http://127.0.0.1:11434"),
             primary_model: env("JAI_PRIMARY_MODEL", PRIMARY_MODEL),
-            fallback_model: env(
-                "JAI_FALLBACK_MODEL",
-                match profile {
-                    HardwareProfile::Desktop => "qwen2.5:7b-instruct",
-                    HardwareProfile::EdgePi5 => "qwen2.5:3b",
-                },
-            ),
-            // System prompt and tool schemas are ≈ 26k tokens (≈ 30k in Qwen3.5's template); its
-            // hybrid attention keeps the 40k window at 3.9 GB in all (2026-11-09 lab).
-            num_ctx: QWEN35_NUM_CTX,
-            keep_alive: crate::vram_guard::RESIDENT_SECS as i64,
-            num_gpu: -1,
+            num_ctx: NUM_CTX,
             num_thread: 0,
             temperature: 0.55,
             top_p: 0.9,
             max_reply_tokens: 384,
             history_turns: 20,
-            core_memories_in_prompt: 40,
+            core_memories_in_prompt: 8,
             repeat_penalty: 1.18,
             repeat_last_n: 256,
             presence_penalty: 0.5,
@@ -800,12 +784,6 @@ impl JaiConfig {
             self.silence_hangover_ms = self.silence_hangover_ms.max(defaults.silence_hangover_ms);
             self.whisper_beam_size = defaults.whisper_beam_size;
             self.history_turns = self.history_turns.max(defaults.history_turns);
-            self.num_ctx = self.num_ctx.max(defaults.num_ctx);
-        }
-        if self.config_version < 7 {
-            // v7: WhatsApp, location, hivemind and Simulation Lab tools plus the working-memory
-            // block need room; 12k tokens would truncate the system prompt.
-            self.num_ctx = self.num_ctx.max(defaults.num_ctx);
         }
         if self.config_version < 8 {
             // v8: a 45 s conversation window (Sir never repeats "JAI" mid-dialogue), and the
@@ -861,13 +839,6 @@ impl JaiConfig {
             }
             self.whisper_beam_size = self.whisper_beam_size.max(defaults.whisper_beam_size);
         }
-        if self.config_version < 13 {
-            // v13, zero-VRAM standby: the model is never pinned in VRAM forever; 90 s after the
-            // last request Ollama lets go of it (a shorter keep-alive Sir set stays).
-            if self.keep_alive < 0 || self.keep_alive > 90 {
-                self.keep_alive = defaults.keep_alive;
-            }
-        }
         if self.config_version < 14 {
             // v14, film cadence: the stock 1.05× voice speed becomes 1.06× (Sir's own speed stays).
             if (self.kokoro_speed - 1.05).abs() < 1e-3 {
@@ -907,24 +878,14 @@ impl JaiConfig {
                 self.whisper_model_path = "models/ggml-small.bin".to_string();
             }
         }
-        if self.config_version < 20 {
-            // v20: the prompt (≈ 21k tokens) had outgrown the 20k window and Ollama cut its start
-            // off; the model's full 32k window (8-bit KV cache, same VRAM).
-            self.num_ctx = self.num_ctx.max(defaults.num_ctx);
-        }
         if self.config_version < 21 {
-            // v21: the stock 90 s keep-alive and idle standby sent nearly every sentence to a cold
-            // model; it now stays resident for 30 minutes (a game or sleep still evicts it), and
-            // Batman: Arkham Knight counts as a game.
+            // v21: the stock 90 s idle standby sent nearly every sentence to cold engines; they
+            // now stay for 30 minutes (a game or sleep still clears the card), and Batman: Arkham
+            // Knight counts as a game.
             let stock = crate::vram_guard::VramGuardConfig::default();
-            if self.keep_alive == 90 {
-                self.keep_alive = defaults.keep_alive;
-            }
             let guard = &mut self.vram_guard;
-            for secs in [&mut guard.idle_secs, &mut guard.keep_alive_secs] {
-                if *secs == 90 {
-                    *secs = crate::vram_guard::RESIDENT_SECS;
-                }
+            if guard.idle_secs == 90 {
+                guard.idle_secs = crate::vram_guard::RESIDENT_SECS;
             }
             for game in stock.game_processes {
                 if !guard.game_processes.iter().any(|g| g.eq_ignore_ascii_case(&game)) {
@@ -932,18 +893,17 @@ impl JaiConfig {
                 }
             }
         }
-        if self.config_version < 23 {
-            // v23 (2026-11-09 lab, the same 21 requests on both): Qwen3.5 4B called the right tool
-            // where the old 7B wrote tool names as text, got the sums right, and answers at
-            // ≈ 65 tok/s in 3.9 GB instead of ≈ 45 tok/s in 5.5 GB. The stock "qwen3:30b-a3b" tag
-            // (really Qwen2.5 7B) gives way to it and stays as the fallback's weights; a model Sir
-            // chose himself stays.
-            if self.primary_model == LEGACY_PRIMARY_MODEL {
-                self.primary_model = defaults.primary_model.clone();
-            }
-            if is_qwen35(&self.primary_model) {
-                self.num_ctx = self.num_ctx.max(QWEN35_NUM_CTX);
-            }
+        if self.config_version < 31 {
+            // v31 (Sir, 2026-12-01: "way more lightweight … shouldn't even need any VRAM"): the
+            // language model answers on the processor (llama.cpp's server, a 1.3 GB model, prompts
+            // of a few hundred tokens). Ollama, its 26k-token prompt and 3.9 GB of the graphics
+            // card are gone, and a model named the old engine's way cannot be loaded by the new.
+            self.llm_runtime_dir = defaults.llm_runtime_dir.clone();
+            self.primary_model = defaults.primary_model.clone();
+            self.num_ctx = defaults.num_ctx;
+            // (The processor reads every memory in the prompt anew each turn: the few that
+            // matter always, the ones a request touches found for it.)
+            self.core_memories_in_prompt = self.core_memories_in_prompt.min(defaults.core_memories_in_prompt);
         }
         if self.config_version < 24 {
             // v24 (2026-11-11): his name is J.A.I. ("Jay"). The stock wake words of before leave
@@ -1047,7 +1007,7 @@ impl JaiConfig {
         self.loudness_pct = self.loudness_pct.min(200);
         self.kokoro_speed = self.kokoro_speed.clamp(0.5, 2.0);
         self.history_turns = self.history_turns.clamp(1, 50);
-        self.num_ctx = self.num_ctx.clamp(2048, 131_072);
+        self.num_ctx = self.num_ctx.clamp(2048, 32_768);
         self.max_reply_tokens = self.max_reply_tokens.clamp(32, 4096);
         if self.llm_port == 0 {
             self.llm_port = 11435;
@@ -1234,7 +1194,7 @@ mod tests {
         assert_eq!(cfg.vad_release_threshold, 0.35);
         assert_eq!((cfg.silence_hangover_ms, cfg.short_command_hangover_ms, cfg.short_command_max_ms), (450, 220, 1100));
         assert_eq!(cfg.max_utterance_secs, 20);
-        assert_eq!((cfg.primary_model.as_str(), cfg.num_ctx), (PRIMARY_MODEL, QWEN35_NUM_CTX), "the stock model gives way to Qwen3.5");
+        assert_eq!((cfg.primary_model.as_str(), cfg.num_ctx), (PRIMARY_MODEL, NUM_CTX), "the old engine's model gives way to the light one");
         assert_eq!(cfg.whisper_initial_prompt, WHISPER_DOMAIN_PROMPT, "the name and the short domain words");
         assert_eq!(cfg.whisper_beam_size, 2, "beam search for sentences");
         assert_eq!(cfg.active_conversation_window_secs, 5);
@@ -1245,44 +1205,40 @@ mod tests {
         assert_eq!(cfg.config_version, CONFIG_VERSION);
     }
 
+    /// v31: the settings of the old engine (its folder, a model named by its tag, the 40k
+    /// window, and the fields only it read) become the light engine's, whatever model was set.
     #[test]
-    fn v19_configs_get_the_full_32k_window() {
-        let mut cfg: JaiConfig = serde_json::from_str(r#"{ "config_version": 19, "num_ctx": 20480, "keep_alive": 90 }"#).unwrap();
+    fn v30_configs_move_to_the_engine_that_needs_no_card() {
+        for model in ["qwen3.5:4b", "llama3.1:8b"] {
+            let old = format!(
+                r#"{{ "config_version": 30, "llm_runtime_dir": "runtime/ollama", "primary_model": "{model}", "fallback_model": "qwen2.5:7b-instruct",
+                    "num_ctx": 40960, "keep_alive": 1800, "num_gpu": -1, "ollama_url": "http://127.0.0.1:11434" }}"#
+            );
+            let mut cfg: JaiConfig = serde_json::from_str(&old).unwrap();
+            cfg.migrate();
+            cfg.sanitize();
+            assert_eq!((cfg.llm_runtime_dir.as_str(), cfg.primary_model.as_str(), cfg.num_ctx, cfg.config_version), ("runtime/llama", PRIMARY_MODEL, NUM_CTX, CONFIG_VERSION), "{model}");
+        }
+        // A model he sets from now on is his.
+        let own = format!(r#"{{ "config_version": {CONFIG_VERSION}, "primary_model": "my-own.gguf", "num_ctx": 4096 }}"#);
+        let mut cfg: JaiConfig = serde_json::from_str(&own).unwrap();
         cfg.migrate();
         cfg.sanitize();
-        assert_eq!((cfg.num_ctx, cfg.config_version), (QWEN35_NUM_CTX, CONFIG_VERSION));
+        assert_eq!((cfg.primary_model.as_str(), cfg.num_ctx), ("my-own.gguf", 4096));
     }
 
-    /// v23: the stock model becomes Qwen3.5 4B with its 40k window; Sir's own choice stays.
     #[test]
-    fn v22_configs_move_to_qwen35_unless_sir_chose_a_model() {
-        let stock = r#"{ "config_version": 22, "primary_model": "qwen3:30b-a3b", "fallback_model": "qwen2.5:7b-instruct", "num_ctx": 32768 }"#;
-        let mut cfg: JaiConfig = serde_json::from_str(stock).unwrap();
-        cfg.migrate();
-        cfg.sanitize();
-        assert_eq!((cfg.primary_model.as_str(), cfg.fallback_model.as_str(), cfg.num_ctx), (PRIMARY_MODEL, "qwen2.5:7b-instruct", QWEN35_NUM_CTX));
-        let own = r#"{ "config_version": 22, "primary_model": "llama3.1:8b", "num_ctx": 32768 }"#;
-        let mut cfg: JaiConfig = serde_json::from_str(own).unwrap();
-        cfg.migrate();
-        cfg.sanitize();
-        assert_eq!((cfg.primary_model.as_str(), cfg.num_ctx), ("llama3.1:8b", 32_768));
-    }
-
-    #[test]
-    fn v20_configs_keep_the_model_resident_and_know_batman() {
-        let mut cfg: JaiConfig = serde_json::from_str(
-            r#"{ "config_version": 20, "keep_alive": 90, "vram_guard": { "idle_secs": 90, "keep_alive_secs": 90, "game_processes": ["GTA5.exe", "MyGame.exe"] } }"#,
-        )
-        .unwrap();
+    fn v20_configs_keep_the_engines_resident_and_know_batman() {
+        let mut cfg: JaiConfig = serde_json::from_str(r#"{ "config_version": 20, "vram_guard": { "idle_secs": 90, "game_processes": ["GTA5.exe", "MyGame.exe"] } }"#).unwrap();
         cfg.migrate();
         cfg.sanitize();
         let g = &cfg.vram_guard;
-        assert_eq!((cfg.keep_alive, g.idle_secs, g.keep_alive_secs), (1800, 1800, 1800));
+        assert_eq!(g.idle_secs, 1800);
         assert!(g.game_processes.iter().any(|p| p == "BatmanAK.exe") && g.game_processes.iter().any(|p| p == "MyGame.exe"));
-        // Sir's own shorter values stay.
-        let mut own: JaiConfig = serde_json::from_str(r#"{ "config_version": 20, "keep_alive": 45, "vram_guard": { "idle_secs": 600 } }"#).unwrap();
+        // Sir's own shorter value stays.
+        let mut own: JaiConfig = serde_json::from_str(r#"{ "config_version": 20, "vram_guard": { "idle_secs": 600 } }"#).unwrap();
         own.migrate();
-        assert_eq!((own.keep_alive, own.vram_guard.idle_secs), (45, 600));
+        assert_eq!(own.vram_guard.idle_secs, 600);
     }
 
     /// The stock values of earlier settings are known by fingerprint, so the name he had then
@@ -1340,7 +1296,7 @@ mod tests {
             cfg.sanitize();
             assert_eq!(cfg.interface.hud_palette, now);
         }
-        assert_eq!(CONFIG_VERSION, 30);
+        assert_eq!(CONFIG_VERSION, 31);
     }
 
     #[test]

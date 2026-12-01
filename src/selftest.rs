@@ -691,7 +691,7 @@ pub async fn run(cfg: &JaiConfig, speak: bool, bench: bool, llm_stage: bool) -> 
                 focus: crate::focus::FocusTracker::new(),
                 music: crate::music::MusicEngine::in_memory(),
                 workout: crate::workout_coach::WorkoutCoach::in_memory(),
-                pim: crate::pim::Pim::in_memory(store.clone()),
+                pim: crate::pim::Pim::in_memory(),
                 stark: crate::stark::StarkSystems::in_memory(),
                 caller: crate::accounts::Caller::Sir,
             };

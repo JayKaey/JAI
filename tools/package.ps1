@@ -36,17 +36,23 @@ if ($crt) {
 # SDK): on a PC without one JAI.exe would not start; without a card it hears on the CPU.
 Copy-Item (Join-Path $env:SystemRoot 'System32\vulkan-1.dll') $root -Force
 
-# 3. Built-in engines, copied once from local installs when missing.
-$engine = Join-Path $root 'runtime\ollama'
-if (-not (Test-Path (Join-Path $engine 'ollama.exe'))) {
-    $installed = Join-Path $env:LOCALAPPDATA 'Programs\Ollama'
-    if (Test-Path (Join-Path $installed 'ollama.exe')) {
-        # Without the tray app, the uninstaller and the AMD-only ROCm libraries.
-        robocopy $installed $engine /E /XF 'ollama app.exe' 'unins000.*' 'app.ico' /XD 'rocm*' /NFL /NDL /NJH /NJS /NP | Out-Null
-        Write-Host "runtime\ollama    copied from $installed"
-    } else {
-        Write-Warning 'runtime\ollama is missing: extract an Ollama Windows release (ollama.exe + lib\ollama) there.'
+# 3. Built-in engines when missing: llama.cpp's server from its pinned release (SHA-256 checked,
+#    as the installer fetches it), and eSpeak NG copied from a local install.
+$engine = Join-Path $root 'runtime\llama'
+if (-not (Test-Path (Join-Path $engine 'llama-server.exe'))) {
+    $zip = Join-Path $root 'runtime\llama.zip'
+    $ProgressPreference = 'SilentlyContinue'
+    Invoke-WebRequest 'https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-cpu-x64.zip' -OutFile $zip
+    if ((Get-FileHash $zip -Algorithm SHA256).Hash -ne '44b70b20f3374eec3d16a002beceefef33cc3565678caeb3eea5f6cacba61836') {
+        Remove-Item $zip
+        throw "llama.cpp's release came damaged (SHA-256); run build.bat again."
     }
+    Expand-Archive $zip $engine -Force
+    Remove-Item $zip
+    # Only the server and what it loads stay (installer::engine_keeps); the release's other tools go.
+    $keep = 'llama-server.exe', 'llama-server-impl.dll', 'llama-common.dll', 'llama.dll', 'mtmd.dll', 'ggml.dll', 'ggml-base.dll', 'ggml-cpu*.dll', 'libomp.dll', 'LICENSE*'
+    Get-ChildItem $engine -File | Where-Object { $name = $_.Name; -not ($keep | Where-Object { $name -like $_ }) } | Remove-Item -Force
+    Write-Host "runtime\llama     llama.cpp b12774 (processor build)"
 }
 $espeak = Join-Path $root 'runtime\espeak-ng'
 if (-not (Test-Path (Join-Path $espeak 'libespeak-ng.dll'))) {

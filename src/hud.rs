@@ -19,7 +19,6 @@ pub struct ConfigState {
     pub noise_multiplier: f32,
     pub window_secs: u64,
     pub model: String,
-    pub fallback_model: String,
     pub voice: String,
     pub voices: Vec<String>,
     pub loudness_pct: u8,

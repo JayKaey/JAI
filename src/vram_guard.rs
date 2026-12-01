@@ -1,50 +1,45 @@
-//! Zero-VRAM gaming hibernation and the on-demand model loader.
+//! Zero-VRAM gaming hibernation.
 //!
-//! The RTX card belongs to Sir's games: whenever a game is running and JAI has been silent for
-//! 15 s, Sir puts him to sleep or signs off, he has been idle for 30 minutes, or the card is full
-//! (other programs need it) and he has been quiet for two minutes, every model leaves the GPU:
-//! * Ollama unloads each resident model (`/api/generate` with `"keep_alive": 0`, verified with
-//!   `/api/ps`), and every normal chat request keeps the model for 30 minutes (`"30m"`),
-//! * the Whisper and Kokoro workers drop their engines (`Option::take` → `Drop` frees every
-//!   whisper.cpp / ONNX Runtime buffer, CPU or GPU) on their next idle tick.
+//! The RTX card belongs to Sir's games. The language model is never on it (it answers on the
+//! processor: `runtime`); what JAI may hold there are his ears and his voice. Whenever Sir puts
+//! him to sleep or signs off, or he has been idle for 30 minutes, the Whisper and Kokoro
+//! workers drop their engines (`Option::take` → `Drop` frees every whisper.cpp / ONNX Runtime
+//! buffer, CPU or GPU) on their next idle tick.
 //!
 //! While dormant only the light Silero VAD and a global hotkey (`Alt+J`; a KDE shortcut on
-//! Linux) are alive. A hotkey, the
-//! standby button (HUD, orb, tray) or Sir talking to JAI wakes him: the workers re-create their
-//! engines on the fly and the next language request loads the model again.
+//! Linux) are alive. A hotkey, the standby button (HUD, orb, tray) or Sir talking to JAI wakes
+//! him: the workers re-create their engines on the fly.
 //!
-//! Game mode (a game runs, or Sir said "game mode on"): the model leaves the GPU at once and is
-//! loaded into RAM to answer on the CPU (`num_gpu` 0, four threads, below-normal priority, a
-//! short prompt); Whisper and Kokoro stay loaded, they run on the CPU and hold no VRAM. A turn
-//! in a game never loads the GPU again: that was the lag (2026-11-15). 30 s after the game has
-//! closed the model goes back into VRAM.
+//! Game mode (a game runs, or Sir said "game mode on"): Whisper and Kokoro stay loaded, on the
+//! CPU, with four threads; JAI and his language engine drop below normal priority, so a turn
+//! takes the game's processor only where the game leaves it. A turn in a game never loads the
+//! GPU: that was the lag (2026-11-15).
 
 use crate::config::JaiConfig;
 use crate::ears::AudioControls;
 use chrono::Timelike;
-use crate::runtime::LlmRuntime;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, OnceLock};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
-use tracing::{info, warn};
+use tracing::info;
 
 /// A worker that served a job while dormant (Sir spoke during a game) keeps its engine this long
 /// before dropping it again, so a conversation does not reload Whisper on every sentence.
 const DORMANT_LINGER: Duration = Duration::from_secs(30);
 /// After a failed re-load a worker waits this long before trying again on its own.
 pub const RELOAD_BACKOFF: Duration = Duration::from_secs(30);
-/// While JAI is awake and no game runs, the model stays in VRAM this long after a request
-/// (and the idle standby waits as long): consecutive sentences always meet a warm model.
+/// While JAI is awake his ears and his voice stay loaded this long after the last word:
+/// consecutive sentences always meet warm engines.
 pub const RESIDENT_SECS: u64 = 30 * 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VramPowerState {
-    /// Models resident, Sir is talking to JAI.
+    /// Engines resident, Sir is talking to JAI.
     ActiveReady,
-    /// Models resident; they leave the GPU at this instant unless something happens.
+    /// Engines resident; they leave the GPU at this instant unless something happens.
     IdleCountdown(Instant),
     /// Nothing of JAI is on the GPU.
     ZeroVramDormant,
@@ -54,12 +49,10 @@ pub enum VramPowerState {
 #[serde(default)]
 pub struct VramGuardConfig {
     pub enabled: bool,
-    /// Seconds without an interaction before every model is evicted.
+    /// Seconds without an interaction before his ears and voice leave the GPU.
     pub idle_secs: u64,
     /// How often the game/idle check runs.
     pub poll_secs: u64,
-    /// `keep_alive` of every normal chat request (Ollama never pins the model forever).
-    pub keep_alive_secs: u64,
     /// Executables that count as a game (case-insensitive, with or without `.exe`).
     pub game_processes: Vec<String>,
     /// Global wake hotkeys ("Alt+J", "Ctrl+Shift+Space" …).
@@ -74,7 +67,6 @@ impl Default for VramGuardConfig {
             enabled: true,
             idle_secs: RESIDENT_SECS,
             poll_secs: 5,
-            keep_alive_secs: RESIDENT_SECS,
             game_processes: [
                 "javaw.exe",
                 "Minecraft.Windows.exe",
@@ -107,12 +99,8 @@ pub struct VramGuardState {
     pub game_since: Option<Instant>,
     /// When the last game closed (game mode lasts `GAME_GRACE` longer).
     pub game_left: Option<Instant>,
-    /// The most VRAM one model has taken (MB): what a load onto the GPU needs free.
-    pub model_vram_mb: u64,
     /// When and why the GPU was last cleared.
     pub last_flush: Option<(Instant, String)>,
-    /// Models Ollama holds right now (name, VRAM MB), from `/api/ps`.
-    pub resident_models: Vec<(String, u64)>,
     pub stt_loaded: bool,
     pub tts_loaded: bool,
     pub flushes: u64,
@@ -129,9 +117,7 @@ impl VramGuardState {
             game: None,
             game_since: None,
             game_left: None,
-            model_vram_mb: 0,
             last_flush: None,
-            resident_models: Vec::new(),
             stt_loaded: true,
             tts_loaded: true,
             flushes: 0,
@@ -139,12 +125,7 @@ impl VramGuardState {
         }
     }
 
-    /// Ollama's VRAM in MB.
-    pub fn ollama_vram_mb(&self) -> u64 {
-        self.resident_models.iter().map(|(_, mb)| mb).sum()
-    }
-
-    /// Seconds until the automatic eviction, while models are resident.
+    /// Seconds until the automatic eviction, while his engines are resident.
     pub fn seconds_to_clear(&self) -> Option<u64> {
         if self.power == VramPowerState::ZeroVramDormant || !self.config.enabled {
             return None;
@@ -152,27 +133,16 @@ impl VramGuardState {
         Some(self.config.idle_secs.saturating_sub(self.last_user_interaction.elapsed().as_secs()))
     }
 
-    /// A full GPU may switch game mode on: never against Sir's "off", never with the guard off.
-    fn may_squeeze(&self, manual: u8) -> bool {
-        self.config.enabled && manual != 2
-    }
-
     /// Whether game mode should be on (`manual`: Sir's switch, `playing`: game mode is on now).
-    fn wants_game(&self, manual: u8, squeezed: bool, playing: bool) -> bool {
+    fn wants_game(&self, manual: u8, playing: bool) -> bool {
         // The grace only keeps game mode on: after Sir's "off" it never switches it back on.
-        let auto = self.game.is_some() || (playing && self.game_left.is_some_and(|t| t.elapsed() < GAME_GRACE)) || squeezed;
+        let auto = self.game.is_some() || (playing && self.game_left.is_some_and(|t| t.elapsed() < GAME_GRACE));
         self.config.enabled
             && match manual {
                 1 => true,
                 2 => false,
                 _ => auto,
             }
-    }
-
-    /// The largest single model's VRAM is what a load needs: two models at once are no measure.
-    fn note_model_vram(&mut self) {
-        let largest = self.resident_models.iter().map(|(_, mb)| *mb).max().unwrap_or(0);
-        self.model_vram_mb = self.model_vram_mb.max(largest);
     }
 }
 
@@ -185,46 +155,12 @@ static FLUSH_EPOCH: AtomicU64 = AtomicU64::new(0);
 static GAME_MODE: AtomicBool = AtomicBool::new(false);
 /// Sir's own switch: 0 automatic, 1 on, 2 off (until the game closes).
 static MANUAL: AtomicU8 = AtomicU8::new(0);
-/// Free RAM fell under `RAM_FLOOR_MB` in game mode: the CPU brain stays out of RAM.
-static RAM_TIGHT: AtomicBool = AtomicBool::new(false);
-/// Free RAM at the last poll (MB; 0 until the first).
-static FREE_RAM_MB: AtomicU64 = AtomicU64::new(0);
 /// The running game's process (0: none), whose mixer channel dips under JAI's voice.
 static GAME_PID: AtomicU32 = AtomicU32::new(0);
-/// Game mode outlasts a game by this long, so restarting the game never bounces the model.
+/// Game mode outlasts a game by this long, so restarting the game never bounces it.
 const GAME_GRACE: Duration = Duration::from_secs(30);
-/// In a game the CPU brain needs this much free RAM, or it leaves (the game must never swap).
-const RAM_FLOOR_MB: u64 = 6 * 1024;
-/// The CPU brain: threads, context window (its short prompt fits easily).
-pub const GAME_THREADS: i32 = 4;
-pub const GAME_CTX: u32 = 8192;
-/// What a load onto the GPU needs free when the model has never been measured (MB).
-const MODEL_VRAM_GUESS_MB: u64 = 4500;
-/// Less free than this (MB) and the card is full: Windows starts moving memory out to RAM.
-const CARD_FULL_MB: u64 = 512;
-/// A full card sends the brain off it once JAI has been this quiet (a conversation keeps it).
-const CROWDED_QUIET: Duration = Duration::from_secs(120);
-
-/// MB free when the card is full (under `full_below` MB free) while the brain sits on it and JAI
-/// has been quiet: his other programs need the room (Sir, 2026-11-21: "my whole PC feels laggy
-/// when JAI is open"; Firefox and his 4.2 GB brain had filled the card, 1.3 GB spilled into RAM).
-fn crowded(free_mb: Option<u64>, resident_mb: u64, quiet: Duration, full_below: u64) -> Option<u64> {
-    free_mb.filter(|free| resident_mb > 0 && *free < full_below && quiet >= CROWDED_QUIET)
-}
-
-/// Under how many MB free the card is full: `CARD_FULL_MB`; while a wallpaper program shows
-/// through his black, the fifth of the card (`total_mb`) it keeps free, or it unloads its
-/// wallpaper (Wallpaper Engine's log, 2026-11-21: "VRAM exhausted (6717 of 8192)", again and
-/// again; Sir saw no wallpaper of it through JAI).
-fn full_below(total_mb: Option<u64>, wallpaper_shown: bool) -> u64 {
-    total_mb.filter(|_| wallpaper_shown).map_or(CARD_FULL_MB, |total| (total / 5).max(CARD_FULL_MB))
-}
-
-/// A program that draws the desktop's wallpaper itself (Wallpaper Engine, Lively).
-fn is_wallpaper_program(process: &str) -> bool {
-    let name = process.to_lowercase();
-    matches!(name.trim_end_matches(".exe"), "wallpaper32" | "wallpaper64" | "lively" | "linux-wallpaperengine")
-}
+/// Whisper's threads in a game.
+const GAME_THREADS: i32 = 4;
 
 pub fn in_game() -> bool {
     GAME_MODE.load(Ordering::Acquire)
@@ -239,29 +175,16 @@ pub fn ears_threads(threads: i32) -> i32 {
     }
 }
 
-/// The CPU brain may not load (RAM is short while a game runs).
-pub fn ram_tight() -> bool {
-    in_game() && RAM_TIGHT.load(Ordering::Acquire)
-}
-
-/// Room in RAM for the brain above the floor the game keeps.
-fn ram_has_room(free_mb: u64) -> bool {
-    // shortcut: the CPU brain is taken to need MODEL_VRAM_GUESS_MB of RAM; measure it (/api/ps `size`) if a bigger model or context flaps again.
-    free_mb > RAM_FLOOR_MB + MODEL_VRAM_GUESS_MB
-}
-
 /// Sir's switch: `Some(true)` "game mode on", `Some(false)` "game mode off" (holds until the
 /// game closes), `None` automatic again. Takes effect at once.
 pub fn set_game_mode(on: Option<bool>) {
-    // ("Off" holds until a game starts or ends: a card filled by something else never switches it
-    // back on, and the next game still counts.)
+    // ("Off" holds until a game starts or ends, and the next game still counts.)
     let manual = match on {
         Some(true) => 1,
         Some(false) => 2,
         None => 0,
     };
     MANUAL.store(manual, Ordering::Release);
-    SQUEEZED.store(false, Ordering::Release);
     match on {
         Some(true) => enter_game("Sir's order"),
         Some(false) => leave_game("Sir's order"),
@@ -275,47 +198,27 @@ pub fn game_now() -> Option<(String, Duration)> {
     Some((g.game.clone()?, g.game_since.map(|t| t.elapsed()).unwrap_or_default()))
 }
 
-struct Hooks {
-    llm: Arc<LlmRuntime>,
-    rt: tokio::runtime::Handle,
-    on_flush: Box<dyn Fn() + Send + Sync>,
-    on_wake: Box<dyn Fn() + Send + Sync>,
-}
-
-static HOOKS: OnceLock<Hooks> = OnceLock::new();
-
 fn guard() -> std::sync::MutexGuard<'static, VramGuardState> {
     GUARD.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Starts the idle/game watchdog (the wake keys are `hotkeys`'). `on_flush` runs after an
-/// eviction (the brain forgets its primed prompt), `on_wake` when Sir wakes JAI (the brain primes
-/// again).
-pub fn start(
-    cfg: &JaiConfig,
-    controls: Arc<AudioControls>,
-    llm: Arc<LlmRuntime>,
-    on_flush: impl Fn() + Send + Sync + 'static,
-    on_wake: impl Fn() + Send + Sync + 'static,
-) {
-    let rt = tokio::runtime::Handle::current();
+/// Starts the idle/game watchdog, once (the wake keys are `hotkeys`').
+pub fn start(cfg: &JaiConfig, controls: Arc<AudioControls>) {
+    static STARTED: AtomicBool = AtomicBool::new(false);
     guard().config = cfg.vram_guard.clone();
-    if HOOKS.set(Hooks { llm, rt: rt.clone(), on_flush: Box::new(on_flush), on_wake: Box::new(on_wake) }).is_err() {
+    if STARTED.swap(true, Ordering::AcqRel) {
         return;
     }
     let config = cfg.vram_guard.clone();
     if config.enabled {
-        info!(
-            "[VRAM] Guard armed: the model leaves the GPU after {} s idle, and for RAM the moment a game runs.",
-            config.idle_secs
-        );
+        info!("[VRAM] Guard armed: his ears and voice leave the GPU after {} s idle; in a game they run on the processor.", config.idle_secs);
     }
-    rt.spawn(game_voice(Arc::clone(&controls)));
-    rt.spawn(watchdog(controls, config));
+    tokio::spawn(game_voice(Arc::clone(&controls)));
+    tokio::spawn(watchdog(controls, config));
 }
 
 /// The morning warm-up: Sir's first word of each day is kept (minutes after midnight); ten
-/// minutes before the usual one (the middle of the last week's) the model loads, once a day.
+/// minutes before the usual one (the middle of the last week's) his engines load, once a day.
 fn note_first_use() {
     static NOTED: Mutex<String> = Mutex::new(String::new());
     let now = chrono::Local::now();
@@ -397,25 +300,6 @@ pub fn llm_allowed() -> bool {
     guard().game.is_none()
 }
 
-/// The `keep_alive` of a normal language request ("30m"): the model stays resident while JAI is
-/// awake, never "forever" while the guard is on (a game or sleep evicts it at once). In a game it
-/// waits in RAM for good: JAI evicts it himself when RAM runs short or the game is over.
-pub fn keep_alive_value(cfg: &JaiConfig) -> Value {
-    keep_alive_for(cfg, in_game())
-}
-
-fn keep_alive_for(cfg: &JaiConfig, game: bool) -> Value {
-    if game {
-        return json!(-1);
-    }
-    if !cfg.vram_guard.enabled {
-        return json!(cfg.keep_alive);
-    }
-    let cap = cfg.vram_guard.keep_alive_secs.max(1);
-    let secs = u64::try_from(cfg.keep_alive).map_or(cap, |s| s.min(cap));
-    json!(if secs > 0 && secs % 60 == 0 { format!("{}m", secs / 60) } else { format!("{secs}s") })
-}
-
 pub fn report_stt(loaded: bool) {
     guard().stt_loaded = loaded;
     if loaded {
@@ -473,11 +357,6 @@ pub fn apply_worker_action<T>(slot: &mut Option<T>, action: WorkerAction, load: 
     }
 }
 
-/// The request that makes Ollama drop a model from VRAM at once.
-pub fn eviction_payload(model: &str) -> Value {
-    json!({ "model": model, "prompt": "", "keep_alive": 0 })
-}
-
 /// Evicts everything JAI holds on the GPU right now.
 pub fn flush_all_vram_now() {
     flush_with_reason("requested by Sir");
@@ -489,55 +368,30 @@ pub fn flush_with_reason(reason: &str) {
         g.power = VramPowerState::ZeroVramDormant;
         g.last_flush = Some((Instant::now(), reason.to_string()));
         g.flushes += 1;
-        g.note_model_vram();
     }
-    // Step B: the STT/TTS workers drop their engines on their next idle tick (≤ 250 ms).
+    // The STT/TTS workers drop their engines on their next idle tick (≤ 250 ms).
     DORMANT.store(true, Ordering::Release);
     FLUSH_EPOCH.fetch_add(1, Ordering::AcqRel);
     if in_game() {
-        info!("[VRAM] Zero-VRAM ({reason}): evicting the language model; the ears and the voice stay.");
+        info!("[VRAM] Zero-VRAM ({reason}): the ears and the voice stay, on the processor.");
     } else {
-        info!("[VRAM] Zero-VRAM standby ({reason}): evicting the language model, Whisper and Kokoro.");
+        info!("[VRAM] Zero-VRAM standby ({reason}): Whisper and Kokoro leave the GPU.");
     }
-    let Some(hooks) = HOOKS.get() else { return };
-    (hooks.on_flush)();
-    // Step A: Ollama lets go of every resident model.
-    let llm = Arc::clone(&hooks.llm);
-    let models: Vec<String> = guard().resident_models.iter().map(|(name, _)| name.clone()).collect();
-    hooks.rt.spawn(async move {
-        let freed = evict_ollama(&llm).await;
-        let left = resident_models(&llm).await;
-        let left_mb: u64 = left.iter().map(|(_, mb)| mb).sum();
-        info!("[VRAM] Ollama released {freed} MB; {left_mb} MB still resident.");
-        guard().resident_models = left;
-        if in_game() {
-            // Game mode: the brain comes back into RAM, on the CPU (`Brain::options`).
-            if !ram_tight() {
-                (hooks.on_wake)();
-            }
-        } else if is_dormant() && ram_has_room(FREE_RAM_MB.load(Ordering::Acquire)) {
-            // Standby: the model waits in RAM (mapped, on no GPU), so waking reads it from RAM in
-            // seconds instead of 30-117 s from the disk.
-            for model in models {
-                let warm = client().post(format!("{}/api/generate", llm.url())).json(&crate::llm_reboot::warm_payload(&model, json!(-1))).send().await;
-                info!("[VRAM] '{model}' waits in RAM for the wake-up ({}).", if warm.is_ok_and(|r| r.status().is_success()) { "loaded" } else { "failed" });
-            }
-        }
-    });
     crate::gui::refresh();
 }
 
-/// A game started (or Sir said so): the model moves from VRAM to RAM, JAI drops below normal.
+/// A game started (or Sir said so): JAI and his language engine drop below normal priority,
+/// his ears and voice leave the GPU.
 fn enter_game(why: &str) {
     if GAME_MODE.swap(true, Ordering::AcqRel) {
         return;
     }
-    info!("[GAME] Game mode ({why}): the language model moves to RAM and answers on the CPU.");
+    info!("[GAME] Game mode ({why}): nothing of JAI on the GPU, and the game's processor first.");
     crate::platform::game_priority(true);
     flush_with_reason(&format!("game mode: {why}"));
 }
 
-/// Game mode is over: the model goes back into VRAM (from RAM, so in seconds).
+/// Game mode is over: his ears and voice may use the GPU again.
 fn leave_game(why: &str) {
     if !in_game() {
         return;
@@ -547,27 +401,14 @@ fn leave_game(why: &str) {
     if !GAME_MODE.swap(false, Ordering::AcqRel) {
         return;
     }
-    RAM_TIGHT.store(false, Ordering::Release);
     crate::platform::game_priority(false);
-    info!("[GAME] Game mode over ({why}): the language model goes back into VRAM.");
+    info!("[GAME] Game mode over ({why}).");
     wake("game mode over");
 }
 
-/// Leaves standby: the workers re-load, the brain primes the model again. In game mode the
-/// model stays in RAM (a wake never loads the GPU mid-game).
+/// Leaves standby: the workers re-load their engines (in game mode on the processor: a wake
+/// never loads the GPU mid-game).
 pub fn wake(source: &str) {
-    // (Standby is either flag: leaving game mode clears DORMANT before it calls this.)
-    let squeeze = {
-        let g = guard();
-        (g.power == VramPowerState::ZeroVramDormant || is_dormant()) && g.may_squeeze(MANUAL.load(Ordering::Acquire))
-    };
-    if !in_game() && squeeze {
-        if let Some(free) = vram_short() {
-            info!("[GAME] Only {free} MB of VRAM free ({source}): another program holds the GPU, so the language model stays in RAM.");
-            SQUEEZED.store(true, Ordering::Release);
-            enter_game("the GPU is full");
-        }
-    }
     if in_game() {
         let mut g = guard();
         g.last_user_interaction = Instant::now();
@@ -583,60 +424,9 @@ pub fn wake(source: &str) {
         DORMANT.swap(false, Ordering::AcqRel) || standby
     };
     if was_dormant {
-        info!("[VRAM] Waking from zero-VRAM standby ({source}): re-loading Whisper, Kokoro and the language model.");
-        if let Some(hooks) = HOOKS.get() {
-            (hooks.on_wake)();
-        }
+        info!("[VRAM] Waking from zero-VRAM standby ({source}): re-loading Whisper and Kokoro.");
     }
     crate::gui::refresh();
-}
-
-fn client() -> reqwest::Client {
-    static CLIENT: OnceLock<reqwest::Client> = OnceLock::new();
-    CLIENT
-        .get_or_init(|| {
-            reqwest::Client::builder()
-                .connect_timeout(Duration::from_secs(2))
-                .timeout(Duration::from_secs(20))
-                .no_proxy()
-                .build()
-                .unwrap_or_else(|_| reqwest::Client::new())
-        })
-        .clone()
-}
-
-/// (name, VRAM MB) of every model the engine holds.
-async fn resident_models(llm: &LlmRuntime) -> Vec<(String, u64)> {
-    let Ok(resp) = client().get(format!("{}/api/ps", llm.url())).timeout(Duration::from_secs(3)).send().await else {
-        return Vec::new();
-    };
-    let ps: Value = resp.json().await.unwrap_or_default();
-    ps["models"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| Some((m["name"].as_str()?.to_string(), m["size_vram"].as_u64().unwrap_or(0) / 1_048_576)))
-        .collect()
-}
-
-/// Unloads every resident model; returns the VRAM freed (MB). Only models `/api/ps` lists are
-/// addressed: an unload request for a model that is not loaded would load it first.
-async fn evict_ollama(llm: &LlmRuntime) -> u64 {
-    let mut freed = 0;
-    for (name, mb) in resident_models(llm).await {
-        let done = client()
-            .post(format!("{}/api/generate", llm.url()))
-            .json(&eviction_payload(&name))
-            .send()
-            .await
-            .is_ok_and(|r| r.status().is_success());
-        if done {
-            freed += mb;
-        } else {
-            warn!("[VRAM] Ollama did not unload '{name}'.");
-        }
-    }
-    freed
 }
 
 /// Where launchers install games: any program started from one of these folders is a game.
@@ -739,30 +529,6 @@ async fn game_voice(controls: Arc<AudioControls>) {
     }
 }
 
-/// What the brain still needs on the graphics card (MB): nothing while it is there, else what it
-/// took last time. Whisper goes onto the card only with this left free (`stt::Models`).
-pub fn brain_reserve_mb() -> u64 {
-    let g = guard();
-    if g.ollama_vram_mb() > 0 {
-        0
-    } else {
-        g.model_vram_mb.max(MODEL_VRAM_GUESS_MB)
-    }
-}
-
-/// The GPU is too full for the model (free VRAM under what it took last time): an unknown game
-/// or program holds it, so the brain stays in RAM.
-fn vram_short() -> Option<u64> {
-    if cfg!(test) {
-        return None;
-    }
-    let need = guard().model_vram_mb.max(MODEL_VRAM_GUESS_MB);
-    crate::guardian::vram_free_mb().filter(|free| *free < need)
-}
-
-/// Entered game mode because the GPU was full, not because of a game.
-static SQUEEZED: AtomicBool = AtomicBool::new(false);
-
 /// Once a second: notes when JAI speaks; every `poll_secs`: the game and idle checks.
 /// Input idle this long is "away" (the PC locked, a walk to the kitchen).
 const AWAY_SECS: u64 = 300;
@@ -795,23 +561,8 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
             continue;
         }
         let games = config.game_processes.clone();
-        let (found, wallpaper, free_ram_mb, back) = tokio::task::spawn_blocking(move || {
-            let found = detect_game(&mut sys, &games);
-            let wallpaper = sys.processes().values().any(|p| is_wallpaper_program(&p.name().to_string_lossy()));
-            sys.refresh_memory();
-            let free = sys.available_memory() / 1_048_576;
-            (found, wallpaper, free, sys)
-        })
-        .await
-        .unwrap_or_else(|_| (None, false, u64::MAX, System::new()));
+        let (found, back) = tokio::task::spawn_blocking(move || (detect_game(&mut sys, &games), sys)).await.unwrap_or_else(|_| (None, System::new()));
         sys = back;
-        FREE_RAM_MB.store(free_ram_mb, Ordering::Release);
-        let resident = match HOOKS.get() {
-            Some(h) if !is_dormant() => Some(resident_models(&h.llm).await),
-            _ => None,
-        };
-        let free_vram = crate::guardian::vram_free_mb();
-        let full = full_below(crate::guardian::vram_total_mb(), wallpaper && crate::gui::wallpaper_shows());
         let (decision, want_game, changed) = {
             let mut g = guard();
             let mut changed = None;
@@ -831,17 +582,11 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
                 changed = Some((g.game.take(), found.clone()));
                 g.game = found.clone();
             }
-            if let Some(models) = resident {
-                g.resident_models = models;
-                g.note_model_vram();
-            }
-            let want_game = g.wants_game(MANUAL.load(Ordering::Acquire), SQUEEZED.load(Ordering::Acquire), in_game());
+            let want_game = g.wants_game(MANUAL.load(Ordering::Acquire), in_game());
             let decision = if !g.config.enabled || g.power == VramPowerState::ZeroVramDormant || busy || want_game {
                 None
             } else if g.last_user_interaction.elapsed() >= Duration::from_secs(g.config.idle_secs) {
                 Some(format!("{} s idle", g.config.idle_secs))
-            } else if let Some(free) = crowded(free_vram, g.ollama_vram_mb(), g.last_user_interaction.elapsed().min(g.last_jai_activity.elapsed()), full) {
-                Some(format!("the graphics card is full, {free} MB free, and his other programs need it"))
             } else {
                 let left = g.seconds_to_clear().unwrap_or(0);
                 g.power = VramPowerState::IdleCountdown(Instant::now() + Duration::from_secs(left));
@@ -856,8 +601,8 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
         if is_dormant() && !in_game() && !crate::platform::in_test_session() && morning_due() {
             wake("the morning warm-up");
         }
-        // Back at the PC after a while away (an unlock, a hand on the mouse): the brain warms
-        // up while he sits down, not when he first speaks.
+        // Back at the PC after a while away (an unlock, a hand on the mouse): his ears and voice
+        // load while he sits down, not when he first speaks.
         let idle = crate::platform::idle_seconds().unwrap_or(0);
         let back;
         (away, back) = came_back(away, last_idle, idle);
@@ -872,24 +617,6 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
         } else if !want_game && in_game() {
             leave_game("the game has closed");
         }
-        if in_game() {
-            // A full GPU without a game: back to VRAM once the room is free again.
-            if SQUEEZED.load(Ordering::Acquire) && guard().game.is_none() && vram_short().is_none() {
-                SQUEEZED.store(false, Ordering::Release);
-                leave_game("the GPU has room again");
-            }
-            // The game must never swap: the CPU brain leaves RAM below the floor (and comes back
-            // once it fits above it again).
-            if free_ram_mb < RAM_FLOOR_MB && !RAM_TIGHT.swap(true, Ordering::AcqRel) {
-                warn!("[GAME] Only {free_ram_mb} MB of RAM free: the language model leaves RAM; commands still work.");
-                flush_with_reason("RAM is short in a game");
-            } else if ram_has_room(free_ram_mb) && RAM_TIGHT.swap(false, Ordering::AcqRel) {
-                info!("[GAME] {free_ram_mb} MB of RAM free again: the language model comes back into RAM.");
-                if let Some(h) = HOOKS.get() {
-                    (h.on_wake)();
-                }
-            }
-        }
         if let Some(reason) = decision {
             flush_with_reason(&reason);
         }
@@ -901,17 +628,13 @@ pub fn badge() -> (String, String, bool) {
     let g = guard();
     let wake = crate::hotkeys::first(crate::hotkeys::Act::Wake).map(|key| format!("CLICK OR PRESS {} TO WAKE", key.to_uppercase())).unwrap_or_else(|| "CLICK TO WAKE".into());
     let parts = format!(
-        "Whisper {} · Kokoro {} · Ollama {} MB{}",
+        "Whisper {} · Kokoro {} · language model on the processor{}",
         if g.stt_loaded { "loaded" } else { "unloaded" },
         if g.tts_loaded { "loaded" } else { "unloaded" },
-        g.ollama_vram_mb(),
         g.game.as_ref().map(|game| format!(" · game: {game}")).unwrap_or_default()
     );
     match g.power {
-        VramPowerState::ZeroVramDormant if in_game() => {
-            let brain = if ram_tight() { "BRAIN OUT (RAM SHORT)" } else { "BRAIN IN RAM" };
-            (format!("GAME MODE · VRAM 0 MB · {brain}"), format!("{parts}\nThe language model answers on the CPU until the game has closed."), true)
-        }
+        VramPowerState::ZeroVramDormant if in_game() => ("GAME MODE · VRAM 0 MB".to_string(), format!("{parts}\nNothing of JAI is on the GPU until the game has closed."), true),
         VramPowerState::ZeroVramDormant => {
             let why = g.last_flush.as_ref().map(|(at, why)| format!("\nCleared {} s ago ({why}).", at.elapsed().as_secs())).unwrap_or_default();
             (format!("VRAM: 0 MB (GAMING STANDBY — {wake})"), format!("{parts}{why}"), true)
@@ -929,16 +652,11 @@ pub fn status_line() -> String {
     let state = match g.power {
         VramPowerState::ActiveReady => "active".to_string(),
         VramPowerState::IdleCountdown(_) => format!("active, auto-clear in {} s", g.seconds_to_clear().unwrap_or(0)),
-        VramPowerState::ZeroVramDormant if in_game() => "game mode: 0 MB VRAM, the language model answers from RAM on the CPU".to_string(),
+        VramPowerState::ZeroVramDormant if in_game() => "game mode: 0 MB VRAM, everything of JAI on the processor".to_string(),
         VramPowerState::ZeroVramDormant => "zero-VRAM standby".to_string(),
     };
-    let models = if g.resident_models.is_empty() {
-        "no model resident".to_string()
-    } else {
-        g.resident_models.iter().map(|(n, mb)| format!("{n} {mb} MB")).collect::<Vec<_>>().join(", ")
-    };
     format!(
-        "VRAM guard: {state}. Ollama: {models}. Whisper {}, Kokoro {}.{} {} evictions so far.",
+        "VRAM guard: {state}. The language model answers on the processor and holds no VRAM. Whisper {}, Kokoro {}.{} {} evictions so far.",
         if g.stt_loaded { "loaded" } else { "unloaded" },
         if g.tts_loaded { "loaded" } else { "unloaded" },
         g.game.as_ref().map(|game| format!(" Game running: {game}.")).unwrap_or_default(),
@@ -953,7 +671,7 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": "manage_vram",
-        "description": "Zero-VRAM gaming standby: 'flush' evicts the language model, Whisper and Kokoro from the GPU right now (0 MB), 'wake' loads them again, 'status' reports what is resident and whether a game runs.",
+        "description": "Zero-VRAM gaming standby: 'flush' takes Whisper and Kokoro off the GPU right now (0 MB; the language model is never on it), 'wake' loads them again, 'status' reports what is resident and whether a game runs.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["status", "flush", "wake"]}
         }, "required": ["action"]}
@@ -965,25 +683,25 @@ pub fn run_tool(args: &Value) -> Result<String, String> {
         "flush" | "clear" | "free" | "sleep" | "hibernate" => {
             flush_all_vram_now();
             let wake = crate::hotkeys::first(crate::hotkeys::Act::Wake).map(|key| format!("Press {key}, click")).unwrap_or_else(|| "Click".into());
-            Ok(format!("GPU cleared: the language model, Whisper and Kokoro are unloaded (0 MB VRAM). {wake} or talk to me to wake me."))
+            Ok(format!("GPU cleared: Whisper and Kokoro are unloaded (0 MB VRAM). {wake} or talk to me to wake me."))
         }
         "wake" | "load" | "activate" => {
             wake("tool");
-            Ok("Waking up: Whisper, Kokoro and the language model are loading.".into())
+            Ok("Waking up: Whisper and Kokoro are loading.".into())
         }
         // (Phrase-only, not in the schema: "game mode on/off".)
         "game_on" => {
             set_game_mode(Some(true));
-            Ok("Game mode on: 0 MB of VRAM, my mind answers from RAM until you switch it off.".into())
+            Ok("Game mode on: nothing of me on the GPU, and your game's processor first, until you switch it off.".into())
         }
         "game_off" => {
             set_game_mode(Some(false));
-            Ok("Game mode off: the language model goes back onto the GPU.".into())
+            Ok("Game mode off: my ears and voice may use the GPU again.".into())
         }
         // ("Is game mode on?": a short answer, no model.)
         "game_status" => Ok(match (in_game(), game_now()) {
-            (true, Some((game, _))) => format!("Game mode is on for {}, Sir: 0 MB of VRAM, my mind answers from RAM.", game),
-            (true, None) => "Game mode is on, Sir: 0 MB of VRAM, my mind answers from RAM.".to_string(),
+            (true, Some((game, _))) => format!("Game mode is on for {game}, Sir: nothing of me is on the GPU."),
+            (true, None) => "Game mode is on, Sir: nothing of me is on the GPU.".to_string(),
             (false, _) => "Game mode is off, Sir. It switches itself on when a game starts.".to_string(),
         }),
         _ => Ok(status_line()),
@@ -993,24 +711,6 @@ pub fn run_tool(args: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// Sir's PC on 2026-11-21: 204 MB of 8 GB free, the brain holding 4,187 MB of it.
-    #[test]
-    fn a_full_card_sends_the_quiet_brain_off_it() {
-        assert_eq!(crowded(Some(204), 4187, CROWDED_QUIET, CARD_FULL_MB), Some(204));
-        assert_eq!(crowded(Some(204), 4187, Duration::from_secs(30), CARD_FULL_MB), None, "a conversation keeps it");
-        assert_eq!(crowded(Some(204), 0, CROWDED_QUIET, CARD_FULL_MB), None, "nothing of his is on the card");
-        assert_eq!(crowded(Some(2048), 4187, CROWDED_QUIET, CARD_FULL_MB), None, "room enough");
-        assert_eq!(crowded(None, 4187, CROWDED_QUIET, CARD_FULL_MB), None, "no driver to ask");
-        // Wallpaper Engine through his black: it unloaded its wallpaper at 6,579 MB of 8,192 used.
-        let shown = full_below(Some(8192), true);
-        assert_eq!(shown, 1638);
-        assert_eq!(crowded(Some(8192 - 6579), 4187, CROWDED_QUIET, shown), Some(1613), "the wallpaper's room");
-        assert_eq!(crowded(Some(8192 - 6579), 4187, CROWDED_QUIET, full_below(Some(8192), false)), None, "his black solid: only a full card counts");
-        assert_eq!(full_below(None, true), CARD_FULL_MB, "no driver to ask");
-        assert!(["wallpaper64.exe", "Wallpaper32.exe", "lively.exe", "linux-wallpaperengine"].iter().all(|p| is_wallpaper_program(p)));
-        assert!(!["explorer.exe", "wallpaper.exe", "jai.exe"].iter().any(|p| is_wallpaper_program(p)));
-    }
 
     #[test]
     fn he_is_back_when_input_comes_after_a_while_away() {
@@ -1024,12 +724,11 @@ mod tests {
         assert_eq!(came_back(false, 2, 0), (false, false));
     }
 
-    /// Repro 2026-11-03: every LLM turn after a pause hit a cold model (keep_alive 90 s, idle
-    /// eviction 90 s), and BatmanAK.exe filled the GPU without counting as a game.
+    /// Repro 2026-11-03: every turn after a pause hit cold engines (idle eviction 90 s), and
+    /// BatmanAK.exe filled the GPU without counting as a game.
     #[test]
-    fn the_model_stays_resident_for_30_minutes_and_batman_is_a_game() {
+    fn his_engines_stay_resident_for_30_minutes_and_batman_is_a_game() {
         let cfg = JaiConfig::default();
-        assert_eq!(keep_alive_for(&cfg, false), json!("30m"));
         assert!(cfg.vram_guard.idle_secs >= 1800, "idle eviction after {} s", cfg.vram_guard.idle_secs);
         assert!(cfg.vram_guard.game_processes.iter().any(|g| g.eq_ignore_ascii_case("BatmanAK.exe")));
     }
@@ -1042,19 +741,6 @@ mod tests {
         let days = [day(16, 300), day(15, 450), day(14, 460), day(13, 455), day(2, 100)];
         assert_eq!(usual_first_use(&days, today), Some(455));
         assert_eq!(usual_first_use(&days[..3], today), None, "two days are no habit");
-    }
-
-    #[test]
-    fn keep_alive_never_forever() {
-        let cfg = |keep_alive, enabled| {
-            let mut c = JaiConfig { keep_alive, ..JaiConfig::default() };
-            c.vram_guard.enabled = enabled;
-            c
-        };
-        assert_eq!(keep_alive_for(&cfg(-1, true), false), json!("30m"));
-        assert_eq!(keep_alive_for(&cfg(30, true), false), json!("30s"));
-        assert_eq!(keep_alive_for(&cfg(-1, false), false), json!(-1));
-        assert_eq!(keep_alive_for(&cfg(30, true), true), json!(-1), "in a game it waits in RAM");
     }
 
     /// Counts drops: the engine's buffers are freed the moment the slot becomes `None`.
@@ -1103,8 +789,7 @@ mod tests {
         assert!(badge().0.starts_with("VRAM: ACTIVE"));
 
         // 2026-11-15 repro: in a game the ears and the voice were unloaded although they run on
-        // the CPU (the next order waited ~8 s for Whisper), and every turn put the model back
-        // onto the GPU mid-game (the lag).
+        // the CPU (the next order waited ~8 s for Whisper).
         GAME_MODE.store(true, Ordering::Release);
         flush_with_reason("test game");
         assert!(is_dormant());
@@ -1114,9 +799,6 @@ mod tests {
         wake("orb");
         assert!(is_dormant(), "a turn or a click in a game never loads the GPU");
         assert!(badge().0.starts_with("GAME MODE · VRAM 0 MB"));
-        // Ollama dropped the RAM copy after 30 quiet minutes: the next answer, and the reload
-        // after the game, came from the disk (30-117 s).
-        assert_eq!(keep_alive_value(&JaiConfig::default()), json!(-1), "the brain stays in RAM the whole game");
         // 2026-11-15: leaving game mode ended "game" ~20 ms before "standby"; a worker that looked in
         // between dropped Whisper or Kokoro (~8 s to reload). Here a worker looks at every log line.
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -1132,13 +814,7 @@ mod tests {
         tracing::subscriber::with_default(worker, || leave_game("test"));
         let seen = seen.lock().unwrap().clone();
         assert!(!seen.is_empty() && !seen.contains(&WorkerAction::Unload), "leaving game mode keeps the ears and the voice: {seen:?}");
-        assert!(!is_dormant(), "after the game the model goes back to VRAM");
-    }
-
-    #[test]
-    fn eviction_payload_is_exact() {
-        assert_eq!(eviction_payload("qwen3:30b-a3b"), json!({ "model": "qwen3:30b-a3b", "prompt": "", "keep_alive": 0 }));
-        assert_eq!(eviction_payload("x")["keep_alive"], 0);
+        assert!(!is_dormant(), "after the game his ears and voice may use the GPU again");
     }
 
     #[test]
@@ -1178,51 +854,13 @@ mod tests {
         assert_eq!(t(r"D:\SteamLibrary\steamapps\common\readme.exe", "readme.exe"), None);
     }
 
-    /// 2026-11-15: "game mode off" in a heavy game looped every few seconds: each wake found the
-    /// GPU full and switched game mode back on, and the next poll, which obeys "off", left it again.
-    #[test]
-    fn a_full_gpu_never_overrules_game_mode_off() {
-        // Said with no game running (a card filled by another program): it holds all the same.
-        set_game_mode(Some(false));
-        assert_eq!(MANUAL.load(Ordering::Acquire), 2);
-        MANUAL.store(0, Ordering::Release);
-        let mut s = VramGuardState::new();
-        assert!(s.may_squeeze(0), "a full GPU keeps the brain in RAM");
-        assert!(!s.may_squeeze(2), "but never against Sir's \"game mode off\"");
-        s.config.enabled = false;
-        assert!(!s.may_squeeze(0), "nor with the guard switched off");
-    }
-
-    /// 2026-11-15: short on RAM in a game the brain left under 6 GB free and came back over 7 GB,
-    /// but leaving freed ~4 GB by itself: it loaded and unloaded every few seconds.
-    #[test]
-    fn the_brain_comes_back_into_ram_only_with_room_for_itself() {
-        let left_at = RAM_FLOOR_MB - 200;
-        assert!(!ram_has_room(left_at + 4_000), "the RAM it freed itself is no room to come back");
-        assert!(ram_has_room(RAM_FLOOR_MB + MODEL_VRAM_GUESS_MB + 500), "it comes back once the game gives RAM back");
-    }
-
     /// 2026-11-15: "game mode off" did not hold: when the game closed (or at once, said in the 30 s
     /// after one) the grace after a game switched game mode back on.
     #[test]
     fn the_grace_never_switches_game_mode_back_on() {
         let mut s = VramGuardState::new();
         s.game_left = Some(Instant::now());
-        assert!(s.wants_game(0, false, true), "game mode outlasts the game by the grace");
-        assert!(!s.wants_game(0, false, false), "but after Sir's \"off\" the grace never brings it back");
-    }
-
-    /// 2026-11-15: what a load onto the GPU needs was the most VRAM all models took at once (~10 GB
-    /// the time the fallback model ran beside the main one): a normal wake found the card "full"
-    /// and he answered on the CPU without a game.
-    #[test]
-    fn the_gpu_need_is_the_largest_single_model() {
-        let mut s = VramGuardState::new();
-        s.resident_models = vec![("main-model".into(), 5_000), ("fallback-model".into(), 5_200)];
-        s.note_model_vram();
-        assert_eq!(s.model_vram_mb, 5_200, "two models at once are no measure of one load");
-        s.resident_models = vec![("main-model".into(), 4_800)];
-        s.note_model_vram();
-        assert_eq!(s.model_vram_mb, 5_200, "the largest one is remembered");
+        assert!(s.wants_game(0, true), "game mode outlasts the game by the grace");
+        assert!(!s.wants_game(0, false), "but after Sir's \"off\" the grace never brings it back");
     }
 }

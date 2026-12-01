@@ -91,6 +91,31 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-01",
+        name: "A brain that needs no graphics card",
+        entries: &[
+            new("A brain on the processor", "He thinks on the processor alone: 1.3 GB on disk, 2.3 GB of memory, no video memory.", "brain"),
+            new("He understands by example", "An order said a new way is matched to orders he knows; the model writes its call.", "by_example"),
+            new("He learns your wording", "What he worked out once he knows at once next time. \"That's not what I meant\" undoes it.", "learnt_orders"),
+            better("A small engine", "The model is one 1.3 GB file and its engine 47 MB; the old engine alone was 1.9 GB."),
+            better("A short prompt", "For an order the model reads a few tools and examples, not all 140 tool descriptions."),
+            better("He gives way to what you do", "His engine runs below everything else: a game or a video keeps the processor."),
+            fixed("Sonora plays the playlist itself", "He presses the playlist's own Play in Sonora: it plays and shuffles as when you do it."),
+            fixed("Cards open in the middle", "A report's cards come up together in the middle of your screen, not in its top left."),
+            fixed("Only your own moves are remembered", "A window keeps the place you dragged it to, never one he pushed it to."),
+            fixed("Cards keep off the system column", "The board lays its cards out beside the system column while that stands in its place."),
+            fixed("Windows fit the monitor", "A window opens no larger than the monitor it opens on."),
+            fixed("The corner orb keeps its place", "The orb was placed anew every two seconds, off whatever window stood near it."),
+            fixed("\"Mach den Core zu\"", "It closes his core view, as \"put the core away\" does, not a program called core."),
+            fixed("\"Skip this track\"", "\"Skip this track\", \"skip the song\" and \"next one\" are the next song."),
+            fixed("J.A.I.OS: one desktop, not two", "His own board no longer opens fullscreen over J.A.I.OS's desktop and taskbar."),
+            fixed("J.A.I.OS: it mends its graphics driver", "An NVIDIA card without its driver gets it installed by itself; he tells you to restart."),
+            fixed("J.A.I.OS: old NVIDIA cards", "A card from before 2018 keeps the driver the hardware check chose for it."),
+            fixed("J.A.I.OS: a microphone he hears you by", "At the start a real, plugged-in microphone becomes the default, unmuted and turned up."),
+            better("J.A.I.OS: the brain is in the package", "llama.cpp's server comes with J.A.I.; no Ollama package or graphics add-on is needed."),
+        ],
+    },
+    Release {
         date: "2026-11-27",
         name: "Sonora plays lists, windows keep apart, J.A.I.OS hears",
         entries: &[
@@ -771,6 +796,27 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "brain",
+        title: "A brain on the processor",
+        what: "His language model runs on the processor alone: Qwen3.5 2B in 4 bits, one file of 1.3 GB, on llama.cpp's server, which he starts hidden and stops with himself. It takes about 2.3 GB of memory and no video memory, so a game or a wallpaper has the whole graphics card, and a PC without one runs him just the same. Most orders never reach the model at all: his own rules read them in milliseconds.",
+        say: &["Jay, how are you today?", "Jay, reboot your language model."],
+        know: "The model is fetched from Hugging Face at the first start and checked by its SHA-256. \"primary_model\" in jai_config.json names another GGUF file: \"owner/repo/file.gguf\" on Hugging Face, or a file in models\\llm. While the processor is busy with something else (a game, a build) he thinks more slowly.",
+    },
+    Explanation {
+        id: "by_example",
+        title: "He understands by example",
+        what: "An order no rule of his reads is carried out by example. He looks up the orders he knows that are nearest to your sentence (several hundred, in English, German and as they are misheard, each with the call that carries it out) and the tools whose own words your sentence shares. The model is shown those few and writes the one call for your sentence, or says that it is none; then he answers. So a new way of saying something works for every tool he has, without a rule for it.",
+        say: &["Jay, activate shuffle.", "Jay, could you put the core away?", "Jay, das Lied nervt, nächstes."],
+        know: "A plain question still only reads, and what cannot be taken back with a word is still asked first: the same checks as for every order. If he takes a sentence for the wrong order, say \"that's not what I meant\".",
+    },
+    Explanation {
+        id: "learnt_orders",
+        title: "He learns your wording",
+        what: "An order the model worked out and carried out is kept with its call. The next time you say it, he needs no model for it and does it at once; said a little differently, it is the nearest example the model sees. That is how he gets better at understanding you: nothing is trained, and nothing leaves the PC.",
+        say: &["Jay, what have you learnt?", "Jay, that's not what I meant.", "Jay, forget what you learnt."],
+        know: "Only everyday orders are replayed without the model: music, volume, programs, windows, his own views and whatever only reads. A message, a file or a command is worked out anew each time, behind its own checks. \"That's not what I meant\" takes back what he learnt or replayed in the last three minutes, and he never makes that call for that sentence again.",
+    },
     Explanation {
         id: "alarms",
         title: "Alarms",

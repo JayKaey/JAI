@@ -295,27 +295,20 @@ async fn check_llm(tools: &ToolContext) -> ServiceReport {
         Some(llm) => llm.url().to_string(),
         None => format!("http://127.0.0.1:{}", cfg.llm_port),
     };
-    let show = crate::websearch::HTTP.post(format!("{base}/api/show")).json(&json!({ "model": cfg.primary_model })).timeout(Duration::from_secs(8)).send().await;
-    match show {
+    // llama.cpp's server: `/health` answers 200 once the model is loaded (503 while it loads), and
+    // `/props` names the file it loaded.
+    let health = crate::websearch::HTTP.get(format!("{base}/health")).timeout(Duration::from_secs(8)).send().await;
+    let wanted = crate::runtime::model_file(&cfg.primary_model);
+    match health {
         Ok(r) if r.status().is_success() => {
-            let v: Value = r.json().await.unwrap_or_default();
-            let family = v["details"]["family"].as_str().unwrap_or("?").to_string();
-            let size = v["details"]["parameter_size"].as_str().unwrap_or("?").to_string();
-            let mismatch = cfg.primary_model.to_lowercase().contains("qwen3") && !family.starts_with("qwen3");
-            ServiceReport::new(
-                name,
-                "ok",
-                "HTTP 200",
-                format!(
-                    "'{}' is a {family} model with {size} parameters{}",
-                    cfg.primary_model,
-                    if mismatch { " — NOT Qwen3 despite its tag; small models skip tools, so JAI routes integrations himself" } else { "" }
-                ),
-                vec![format!("num_ctx {}", cfg.num_ctx)],
-                started,
-            )
+            let props: Value = match crate::websearch::HTTP.get(format!("{base}/props")).timeout(Duration::from_secs(8)).send().await {
+                Ok(r) => r.json().await.unwrap_or_default(),
+                Err(_) => Value::Null,
+            };
+            let model = crate::runtime::model_file(props["model_path"].as_str().unwrap_or(wanted));
+            ServiceReport::new(name, "ok", "HTTP 200", format!("'{model}' is loaded, on the processor"), vec![format!("num_ctx {}", cfg.num_ctx)], started)
         }
-        Ok(r) => ServiceReport::new(name, "error", format!("HTTP {}", r.status().as_u16()), format!("model '{}' not available", cfg.primary_model), Vec::new(), started),
+        Ok(r) => ServiceReport::new(name, "error", format!("HTTP {}", r.status().as_u16()), format!("model '{wanted}' not loaded yet"), Vec::new(), started),
         Err(_) => ServiceReport::new(name, "off", "not running", format!("the engine at {base} is not running (start JAI.exe)"), Vec::new(), started),
     }
 }
@@ -398,7 +391,7 @@ pub async fn cli(cfg: &crate::config::JaiConfig) -> std::process::ExitCode {
         focus: crate::focus::FocusTracker::new(),
         music: crate::music::MusicEngine::in_memory(),
         workout: crate::workout_coach::WorkoutCoach::in_memory(),
-        pim: crate::pim::Pim::open(&cfg.memory_db_path, store.clone(), None),
+        pim: crate::pim::Pim::open(&cfg.memory_db_path, None),
         stark: crate::stark::StarkSystems::open(&cfg.memory_db_path),
         caller: crate::accounts::Caller::Sir,
     };

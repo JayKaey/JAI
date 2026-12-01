@@ -1853,8 +1853,7 @@ fn hud_view_sentence(text: &str) -> Option<Intent> {
     let interface = |args: Value| Some(Intent::Tool { name: "configure_interface", args });
     if let Some(c) = HUD_CORE.captures(&s) {
         let verb = capture(&c)?;
-        let close = ["close", "hide", "exit", "leave", "schließ", "schliess", "versteck", "collapse", "minimi"].iter().any(|v| verb.starts_with(v));
-        return interface(json!({ "core_view": !close }));
+        return interface(json!({ "core_view": !CORE_CLOSES.iter().any(|v| verb.starts_with(v)) }));
     }
     if HUD_CORE_SCALE.is_match(&s) || HUD_CORE_SPIN.is_match(&s) {
         return interface_command(&s).and_then(interface);
@@ -3284,7 +3283,7 @@ static PLAY_PAUSE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(play|pause|resume|play music|pause music|pause the music|resume music|play pause|musik pausieren|musik pause|pausieren|pausiere|musik weiter|musik fortsetzen|fortsetzen|abspielen|spiel weiter)$")
 });
 static NEXT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(next|next track|next song|skip|skip song|skip this song|skip track|nächster titel|nächstes lied|nächster song|nächstes|überspringen|lied überspringen)$")
+    re(r"^(next|next (?:track|song|one)|skip|skip (?:this |that |the )?(?:song|track|one)|nächster titel|nächstes lied|nächster song|nächstes|überspringen|lied überspringen|überspring (?:das|dieses) lied)$")
 });
 static PREVIOUS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(previous|previous track|previous song|last song|go back a song|letzter titel|vorheriger titel|vorheriges lied|voriges lied|zurück)$")
@@ -3365,8 +3364,10 @@ static HUD_CONSOLE: LazyLock<Regex> = LazyLock::new(|| {
 /// "Show me your core", "open your core", "hide core", "core view", "Zeig mir deinen Kern" /
 /// "close your core" (Whisper's "close your car" is repaired to this by `typos::core_homophones`).
 static HUD_CORE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(show|open|display|bring up|pull up|bring back|close|hide|exit|leave|collapse|minimi[sz]e)\s+(?:me\s+)?(?:(?:your|the|my|ur)\s+)?core(?:\s+(?:view|architecture|sphere))?(?:\s+again)?$|^(core)\s+view$|^(zeig|zeige|öffne|oeffne|schließ|schließe|schliess|schliesse|versteck|verstecke)\s+(?:mir\s+)?(?:deinen|den|dein)\s+(?:kern|core)$")
+    re(r"^(show|open|display|bring up|pull up|bring back|close|hide|exit|leave|collapse|minimi[sz]e)\s+(?:me\s+)?(?:(?:your|the|my|ur)\s+)?core(?:\s+(?:view|architecture|sphere))?(?:\s+again)?$|^(core)\s+view$|^(zeig|zeige|öffne|oeffne|schließ|schließe|schliess|schliesse|versteck|verstecke)\s+(?:mir\s+)?(?:deinen|den|dein)\s+(?:kern|core)$|^(?:put|take)\s+(?:your|the|ur)\s+core\s+(away)$|^mache?\s+(?:mal\s+)?(?:deinen|den|dein)\s+(?:kern|core)\s+(zu|weg|aus|auf|an)$")
 });
+/// The words of `HUD_CORE` that close the core view ("mach den Core zu", "put the core away").
+const CORE_CLOSES: [&str; 13] = ["close", "hide", "exit", "leave", "schließ", "schliess", "versteck", "collapse", "minimi", "away", "zu", "weg", "aus"];
 /// "Show me the simpler version of your core", "show your core as dots", "zeig deinen Kern als
 /// Netz": which version of him the core view shows (`holo_mind::CoreKind`).
 static HUD_CORE_KIND: LazyLock<Regex> = LazyLock::new(|| {
@@ -3616,8 +3617,7 @@ fn interface_command(s: &str) -> Option<Value> {
     // "Show me your core": the 3D module sphere.
     if let Some(c) = HUD_CORE.captures(s) {
         let verb = capture(&c)?;
-        let close = ["close", "hide", "exit", "leave", "schließ", "schliess", "versteck", "collapse", "minimi"].iter().any(|v| verb.starts_with(v));
-        return Some(json!({ "core_view": !close }));
+        return Some(json!({ "core_view": !CORE_CLOSES.iter().any(|v| verb.starts_with(v)) }));
     }
     if let Some(c) = HUD_CORE_SCALE.captures(s) {
         let v = capture(&c)?;
@@ -6759,6 +6759,10 @@ mod tests {
         // What they were before: the next song, a bare skip, a step with no direction.
         assert_eq!(m("Next song"), json!({"action": "next_track"}));
         assert_eq!(m("Skip"), json!({"action": "next_track"}));
+        // (2026-12-01, live: the model took "skip this track please" for "skip ahead 30 seconds".)
+        for said in ["Skip this track please", "skip the song", "next one"] {
+            assert_eq!(m(said), json!({"action": "next_track"}), "{said}");
+        }
         for said in ["Queue up", "Play something next", "Wait 10 seconds"] {
             assert!(tool(said).is_none_or(|(_, a)| !matches!(a["action"].as_str(), Some("queue_add" | "play_next" | "seek"))), "{said}");
         }
@@ -6947,6 +6951,12 @@ mod tests {
         for heard in ["Show your car", "Open your call", "JAI, show me your core", "Show your corps", "open your kor", "Zeig mir deinen Kern"] {
             assert_eq!(routed(heard), open, "{heard}");
         }
+        // 2026-12-01: "mach mal den Core zu" was read as force-closing a program called "core"
+        // (the rule for "Mach Steam zu"), and "put the core away" by no rule at all.
+        for heard in ["Mach mal den Core zu", "mach den Core zu", "Mach deinen Kern weg", "Could you put the core away?", "put your core away"] {
+            assert_eq!(routed(heard), close, "{heard}");
+        }
+        assert_eq!(routed("Mach den Core auf"), open);
         // The fast path wins before the layout classifier or the model.
         assert_eq!(hud_view_command("Hide your core"), close);
         assert_eq!(hud_view_command(&crate::typos::normalize_user_input_typos("Close your car.")), close);

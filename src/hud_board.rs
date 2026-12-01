@@ -1890,6 +1890,9 @@ pub struct BoardView {
     /// (Making a window takes a quarter of a second; five in one frame froze the board for
     /// more than two. One a frame, they come up one after the other.)
     card_made: bool,
+    /// How far the cards of the board shown since that moment stand from the board's own
+    /// layout: they open in the middle of the monitor Sir is using (`gui::to_the_middle`).
+    middle: Option<(Instant, Vec2)>,
 }
 
 /// A block of the board in a window of its own.
@@ -2291,6 +2294,8 @@ impl BoardView {
         let pulse = shown.highlights[i].map(|h| h.elapsed().as_secs_f32()).filter(|s| *s < HIGHLIGHT_SECS);
         let found = !needle.is_empty() && crate::hud_dock::search_matches(needle, &block.label, &block.text());
         let (mut click, mut animating) = (None, pulse.is_some());
+        // (A card stands where the report opens, never where one by its title stood before.)
+        crate::gui::placed_by_order();
         let closed = crate::gui::piece_window(ctx, viewport, &title, place, |ui| {
             let ctx = ui.ctx().clone();
             // Its entrance (its plate unfolds, as on the board) counts from the frame its
@@ -2405,6 +2410,14 @@ impl BoardView {
         if let Some(shown) = &shown {
             self.added = added_label(now.saturating_duration_since(shown.at).as_secs());
             let rects = layout(&shown.report, area, research.is_some());
+            // In windows of their own they open in the middle, as every window of his does:
+            // decided once, as the board comes up (its cards follow one another, and a picture
+            // that loads later changes the layout, never where they stand).
+            if own && self.middle.map(|(of, _)| of) != Some(shown.at) {
+                let group = rects.iter().flatten().fold(Rect::NOTHING, |all, r| all.union(*r));
+                self.middle = Some((shown.at, if group.is_positive() { crate::gui::to_the_middle(ui.ctx(), group, area) } else { Vec2::ZERO }));
+            }
+            let middle = self.middle.filter(|_| own).map_or(Vec2::ZERO, |(_, shift)| shift);
             let spot = spotlight.filter(|(i, _)| *i < shown.report.blocks.len());
             // The spotlight grows out of its slot and, minimised, shrinks back into it (a new
             // board never inherits the old one's spotlight).
@@ -2440,7 +2453,7 @@ impl BoardView {
                 if own {
                     // (One after the other, as the cascade on the board.)
                     if now >= shown.at + CASCADE_STEP * i as u32 {
-                        let (did, moving) = self.card(ui, i, block, rect, shown, spot.is_some_and(|(s, _)| s == i), &needle, rt);
+                        let (did, moving) = self.card(ui, i, block, rect.translate(middle), shown, spot.is_some_and(|(s, _)| s == i), &needle, rt);
                         click = did.or(click);
                         animating |= moving;
                     } else {

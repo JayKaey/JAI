@@ -87,6 +87,7 @@ mod ears;
 mod email_client;
 mod english;
 mod exam_coach;
+mod examples;
 mod exhaustive_scenario_verifier;
 mod features;
 mod fish_zero_shot_tts;
@@ -551,7 +552,7 @@ USAGE: JAI.exe [OPTIONS]
                       the privacy lock, every Feature Lab button), n runs in a row (default 5), no
                       window, no sound, the settings file untouched; writes exhaustive_report.json
 
-ENV: JAI_LOG (e.g. jai=debug), JAI_PROFILE, OLLAMA_URL (external engine)";
+ENV: JAI_LOG (e.g. jai=debug), JAI_PROFILE, JAI_PRIMARY_MODEL (owner/repository/file.gguf on Hugging Face)";
 
 /// Finds the project folder (models/, runtime/) even when started from target\release. Whether
 /// there is one (JAI.exe on its own, downloaded, has none: it is the installer).
@@ -1061,12 +1062,12 @@ enum Started {
 
 async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     let engine = match runtime::engine_binary(Path::new(&cfg.llm_runtime_dir)) {
-        Some(_) => format!("built-in engine ({})", cfg.llm_runtime_dir),
-        None => format!("external Ollama at {}", cfg.ollama_url),
+        Some(_) => format!("built-in engine ({}), on the processor", cfg.llm_runtime_dir),
+        None => format!("built-in engine, which is missing from {}", cfg.llm_runtime_dir),
     };
     info!("═══════════════════════════════════════════════════════════════");
     info!(" J.A.I. v{} — {} ({})", env!("CARGO_PKG_VERSION"), cfg.hardware_profile.display_name(), std::env::consts::OS);
-    info!(" LLM {} (fallback {}) via the {engine}", cfg.primary_model, cfg.fallback_model);
+    info!(" LLM {} via the {engine}", runtime::model_file(&cfg.primary_model));
     info!(
         " VAD start {:.2} / release {:.2}, noise ×{:.1}, silence {} ms (+{} ms for unfinished thoughts, stitching {}), max {} s",
         cfg.vad_start_threshold,
@@ -1221,7 +1222,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     let (tts_tx, tts_rx) = tokio::sync::mpsc::unbounded_channel();
     let tts = tts::TtsController::start(&cfg, Arc::clone(&controls), tts_tx);
     let stt = stt::SttEngine::start(&cfg);
-    let pim = pim::Pim::open(&cfg.memory_db_path, store.clone(), Some(Arc::clone(&llm)));
+    let pim = pim::Pim::open(&cfg.memory_db_path, Some(Arc::clone(&llm)));
     let tools = tools::ToolContext {
         memory,
         skills,
@@ -1251,20 +1252,9 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     };
     let stark_tools = tools.clone();
     let brain = brain::Brain::new(store.clone(), tools, Arc::clone(&llm));
-    // Zero-VRAM standby: idle or gaming evicts every model; a hotkey or a word wakes JAI.
-    {
-        let (flushed, woken, rt) = (brain.clone(), brain.clone(), tokio::runtime::Handle::current());
-        vram_guard::start(
-            &cfg,
-            Arc::clone(&controls),
-            Arc::clone(&llm),
-            move || flushed.forget_primed_prefix(),
-            move || {
-                let brain = woken.clone();
-                rt.spawn(async move { brain.prime().await });
-            },
-        );
-    }
+    // Zero-VRAM standby: idle or gaming takes his ears and voice off the GPU; a hotkey or a word
+    // wakes JAI. (The language model is never on it.)
+    vram_guard::start(&cfg, Arc::clone(&controls));
     // Multi-hour research missions (interrupted ones resume) and the spatial mission profiles.
     deep_research_engine::start(&cfg.memory_db_path, stark_tools.clone());
     spatial_scenes::init(&cfg.memory_db_path);
@@ -1323,7 +1313,6 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
         llm_reboot::install(llm_reboot::RebootContext {
             llm: Arc::clone(&llm),
             brain: brain.clone(),
-            config: store.clone(),
             interrupt: Box::new(move || interrupting.interrupt("LLM reboot")),
             notice: Box::new(move |m| noticing.notice(m)),
             say: Box::new(move |line| saying.speak_standalone(line, false, modality::Trigger::Alert)),
@@ -1343,6 +1332,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     // Regex compilation for the fast path / speech filters, off the critical path.
     tokio::task::spawn_blocking(|| {
         intents::warm_up();
+        examples::warm_up();
         let _ = tts::normalize_for_speech("Warm-up: 5 GB at 40°C, e.g. J.A.I.");
         let _ = shell::blocked_reason("echo warm-up");
     });

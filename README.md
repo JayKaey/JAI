@@ -1,8 +1,8 @@
 # J.A.I.
 
 A local voice assistant for Windows (and Linux) in native Rust. Speech recognition (Whisper), voice
-activity detection (Silero), speech synthesis (Kokoro), the language model (a local Ollama
-engine) and the egui HUD all run on the PC; there is no cloud speech or text-to-speech.
+activity detection (Silero), speech synthesis (Kokoro), the language model (llama.cpp's server,
+on the processor) and the egui HUD all run on the PC; there is no cloud speech or text-to-speech.
 
 His name is J.A.I., said "Jay". He answers to it said or spelt a little wrong ("Jai", "Jae",
 "J A I", "Hey Jay"); what the letters stand for is yours to set (`name_meaning` in
@@ -31,14 +31,17 @@ The models and runtimes are too large for git and are not in this repository:
 - `models\`: Whisper, Kokoro and Silero. `JAI.exe --download-models` installs what is missing;
   `--check-models` only reports. Whisper hears on the CPU from the first second and moves to the
   graphics card (any make, through Vulkan) with the larger `ggml-large-v3-turbo-q5_0.bin` once
-  that has loaded, when the card has room for it beside the brain; a game sends it back to the
-  CPU until the game is closed. When the card is full (other programs need it) and he has been
-  quiet for two minutes, every model leaves it; his name brings him back, with the brain in RAM
-  while the card is still full.
+  that has loaded, when the card has room for it; a game sends it back to the CPU until the game
+  is closed. When the card is full (other programs need it) and he has been quiet for two
+  minutes, his models leave it; his name brings him back.
+- `models\llm\`: the language model, one file (`Qwen3.5-2B-Q4_K_M.gguf`, 1.3 GB), fetched from
+  Hugging Face at the first start and checked by its SHA-256. He answers on the processor: no
+  graphics card is needed, and the model takes about 2.3 GB of RAM.
 - Instant Replay ("clip that") records the screen only once its rolling buffer is
   switched on in the Integrations window.
-- `runtime\ollama` and `runtime\espeak-ng`: `tools\package.ps1` copies them from local installs of
-  Ollama and eSpeak NG when they are missing.
+- `runtime\llama` and `runtime\espeak-ng`: when they are missing, `tools\package.ps1` fetches
+  llama.cpp's server (release b12774, checked by its SHA-256; only the server and its libraries
+  are kept) and copies eSpeak NG from a local install.
 - `bin\cloudflared.exe`: downloaded on first use for the phone page's tunnel (SHA-256 verified).
 
 The app writes `jai_config.json` and `jai_memory.db` next to the executable. They hold
@@ -57,6 +60,41 @@ To have him start whenever you log in, say "start with Windows" ("starte mit Win
 entry of your own under Windows' Run key, so Task Manager's Startup page shows it too (on KDE:
 `~/.config/autostart/jai.desktop`). "Don't start with Windows any more" takes it out again.
 
+## How he understands you
+
+Most orders never reach the language model: his own rules read them in a few milliseconds, in
+English, in German and as they are misheard. An order no rule reads is carried out by example.
+He looks up the orders he knows that are nearest to the sentence (several hundred, each with
+the call that carries it out) and the tools whose own words the sentence shares, shows the
+model those few, and the model writes the one call for the sentence or says that it is none;
+then he answers. So "activate shuffle", "could you put the core away" or "das Lied nervt,
+nächstes" are carried out though no rule holds them, and a new way of saying something works
+for every tool he has. The checks are those of every order: a plain question only reads, and
+what cannot be taken back with a word is asked first.
+
+He learns your wording. An order the model worked out and carried out is kept with its call;
+the next time you say it he needs no model and does it at once (music, volume, programs,
+windows, his own views and whatever only reads; a message, a file or a command is worked out
+anew each time). "What have you learnt?" lists them, "that's not what I meant" takes back what
+he learnt or replayed in the last three minutes (that call is never made for that sentence
+again), and "forget what you learnt" all of it. Nothing is trained and nothing leaves the PC.
+
+What the model writes is checked before it is carried out: an argument the tool does not have
+is left out, a value outside a tool's fixed set is put right from the nearest order of that
+tool or the call is dropped, and a sentence that begins with a word of talking ("tell me a
+joke", "explain …") goes to the conversation unless a tool is plainly meant. Measured on
+2026-12-01 over twenty sentences no rule reads (thirteen orders, seven of small talk), on an
+eight-core desktop processor while a game ran beside it: the right tool, or rightly none, for
+seventeen; eight of the twelve calls written were right in every argument; two to three and a
+half seconds for a new order, none for a learnt one.
+
+The model is Qwen3.5 2B in 4 bits (one file of 1.3 GB) on llama.cpp's server, which he starts
+hidden on a port of its own and stops with himself. It runs on the processor alone: about
+2.3 GB of memory, no video memory. `primary_model` in `jai_config.json` names another GGUF
+file (`owner/repo/file.gguf` on Hugging Face, or a file in `models\llm`), `num_thread` how
+many threads it may take (0: as many as the processor has cores). While the processor is busy
+with something else he thinks more slowly.
+
 ## The look
 
 Everything he shows is light drawn on black glass: white structure, and one colour for what is
@@ -73,11 +111,15 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   "Switch to the complex core", "use the simple core", "make the orb bigger", "set the orb size
   to 150 percent".
 - **Windows.** Everything he opens is a window of Windows itself, never a block on the board
-  behind your icons. A new window takes a place about the core: beside
-  him, the next on the other side, later ones above and below ("overlap the windows" opens them
-  in the middle instead). A line ties each window to the core, and its header wears its number
-  among the open ones, its title and a lamp for what it is doing. A window you have had before
-  opens where it last stood. Every one of them is sized by hand at its edges and corners.
+  behind your icons. A new window opens in the middle of the monitor you are using, in front of
+  the others and never larger than that monitor; a report's cards come up there together. His
+  windows standing in its way glide aside to the nearest free spot, or on a full monitor to where
+  they cover least ("overlap the windows" leaves them where they are); nothing lines up until you
+  say "tidy the windows". A line ties each window to the core, and its header wears its number
+  among the open ones, its title and a lamp for what it is doing. Every one of them is sized by
+  hand at its edges and corners, and a view opens at the size you last gave it. The system
+  column, the history and the camera come up where you last dragged them; a place he himself
+  put or pushed a window to is never remembered.
 - **His extra windows** take the HUD's theme unless told otherwise: "make that window red",
   "make that window arc reactor", "make that window transparent", "pin that window".
 - **What steps back.** "Calm mode" lets the readouts at the top and bottom step back until the
@@ -307,6 +349,11 @@ real programs only, never for the PC or the sound.
 Sonora is the player he drives, through its own pipe (`sonora.rs`). A song, an album, an artist
 or one of Sir's playlists starts there at once, private and not downloaded ones too: by its link
 from the library, else by Sonora's own search. "Shuffle my playlist Gym" plays it with shuffle on.
+A playlist or an album plays as it does when you open it and press Play: he opens its page in
+Sonora and presses that page's own Play, through the accessibility interface (UI Automation on
+Windows, AT-SPI on KDE). Sonora's pipe can only put a list's songs into the queue by hand, where
+shuffle cannot mix them again. Sonora's window comes up for that moment, and the window you were
+in gets the keyboard back.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
 his own before others', then the one he played last.
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
@@ -413,10 +460,10 @@ them. The one-file setup below (`JAI-setup.exe` from GitHub's Releases page; the
 account, the same name and password as on his other Main PCs, and asks no other PC: this PC
 becomes one of his Main PCs, its admin account made with them (on a second try they must match).
 REGISTER is a friend's: the address of Sir's Main PC, then log in there with an account, or ask
-for one (a key appears on Sir's screen); that is all it takes from Sir's PC. Either way it needs a
-graphics card with 4 GB of memory (under 8 GB it takes the smaller brain, Qwen3.5 2B).
+for one (a key appears on Sir's screen); that is all it takes from Sir's PC. No graphics card is
+needed: he answers on the processor, and his brain (Qwen3.5 2B) takes about 2.3 GB of RAM.
 Everything else is downloaded from GitHub: JAI and eSpeak NG come inside the setup,
-his engine from Ollama's release (the version Sir's PC runs, checked by its SHA-256), the voice
+his engine from llama.cpp's release (the version Sir's PC runs, checked by its SHA-256), the voice
 lock's model from sherpa-onnx's. Then come the voice, ears and brain, from where every JAI fetches
 them; the setup adds JAI to the Start menu and starts him. A download the connection cuts off
 goes on where it stopped, by itself or when the setup is started again. Until it is logged in,
@@ -486,14 +533,13 @@ WHISPER_DONT_GENERATE_BINDINGS=1 cargo build --release
 fields of `whisper_full_params`. After a build without it, run `cargo clean -p whisper-rs-sys
 --release` once, as whisper's build script does not run again for the variable.)
 
-At run time he needs `espeak-ng` (his voice), `zstd` (the installer unpacks Ollama with it),
-`libpulse` (`pactl`: the volume of every app and the microphone), `tesseract` with its English and
-German data (reading the screen), `pacman-contrib` and `discover` (app updates), `geoclue` (where
-the PC is), `xdg-utils`, `yt-dlp` and `ffmpeg` (the media grabber), `wl-clipboard` (the
-selection in Dolphin) and `polkit` (`pkexec`: the rights to write a J.A.I.OS stick); the NVIDIA driver's `nvidia-smi` tells him the video memory:
+At run time he needs `espeak-ng` (his voice), `libpulse` (`pactl`: the volume of every app and
+the microphone), `tesseract` with its English and German data (reading the screen),
+`pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
+and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin) and `polkit` (`pkexec`: the rights to write a J.A.I.OS stick); the NVIDIA driver's `nvidia-smi` tells him the video memory:
 
 ```
-sudo pacman -S --needed espeak-ng zstd libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit
+sudo pacman -S --needed espeak-ng libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit
 ```
 
 The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
@@ -518,9 +564,13 @@ power-profiles-daemon, which Plasma's battery applet uses too. It is not in the 
 cannot stand beside TLP; without it he says so.
 
 Started on its own, `jai` is the installer, with the same LOG IN and REGISTER as on Windows: it
-fetches Ollama for Linux and the models, and installs into `~/.local/share/jai` with an entry in
-the applications menu. Only on Windows: WhatsApp Desktop (Linux opens WhatsApp
-Web) and the microphone's level meter.
+fetches llama.cpp's server for Linux (x86-64 or ARM64, checked by its SHA-256) into
+`runtime/llama` and the models, and installs into `~/.local/share/jai` with an entry in the
+applications menu. J.A.I. himself is built for x86-64 only so far: on a Raspberry Pi or a phone
+he does not run yet, though his engine and his model do. Only on Windows: WhatsApp Desktop
+(Linux opens WhatsApp Web) and the microphone's level meter. A playlist's Play in Sonora is
+pressed through AT-SPI, which needs KDE's accessibility service running (`at-spi2-core`, part of
+every Plasma); without it he says that he could not press it.
 
 "Make a J.A.I.OS stick" works on Linux too: polkit (`pkexec`) asks for the rights, the stick's
 partitions are unmounted and the device is written directly and read back; drives are read with
@@ -533,7 +583,9 @@ Windows.
 J.A.I.OS is an operating system made of J.A.I.: Arch Linux with CachyOS's repositories and kernel
 (`linux-cachyos`), KWin as the compositor, and J.A.I. in place of the Plasma shell, the login
 screen and the system's control. Everything for it lives in `os/` in this repository; the program
-is the same `jai`, started in other modes. Nothing of it has run on a real PC yet.
+is the same `jai`, started in other modes. It has been installed on one real PC (2026-11-27,
+where it lagged and did not hear; what was changed since has only run in the build's virtual
+machine).
 
 **From Windows.** "Is my PC ready for J.A.I.OS?" shows UEFI, Secure Boot, GPT, BitLocker, Fast
 Startup, the room after C: (40 GB needed) and the newest install image. "Make room for J.A.I.OS"
@@ -558,8 +610,12 @@ never taken. A summary lists every change before anything is touched. J.A.I.OS g
 4 GiB boot partition and a btrfs root (@, @home, @root, @srv, @cache, @tmp, @log), encrypted with
 LUKS2 if you switch that on. Packages come from CachyOS's repositories for your processor
 (x86-64-v3, v4, znver4), Arch's and `[jaios]`; the list is `os/packages/target.txt`. `chwd`
-installs the graphics driver, and the language model gets Ollama's add-on for the card
-(`ollama-cuda` for NVIDIA, `ollama-rocm` for AMD, `ollama-vulkan` for any other). Limine
+installs the graphics driver; an NVIDIA card from 2018 on that it leaves without one gets
+NVIDIA's open driver (`linux-cachyos-nvidia-open`), and an installed system whose NVIDIA card
+runs without NVIDIA's driver does the same by itself twenty seconds after the desktop is up and
+tells you to restart (without the driver everything is drawn by the processor and lags). His
+engine, llama.cpp's server, comes inside the `jai` package
+(`/usr/lib/jai/runtime/llama`), and the language model answers on the processor. Limine
 starts what was started last after 3 seconds and has an entry for Windows. Secure Boot: with the
 firmware in Setup Mode J.A.I. enrolls his own keys next to Microsoft's; otherwise he tells you at
 the first start how to finish. With Secure Boot on and the maker's keys, J.A.I.OS does not start
@@ -575,6 +631,12 @@ a middle click opens another), the tray, his lamp with what he is doing, and the
 key or the Meta key opens the menu: type to search programs; whatever matches none is an order
 for J.A.I. on Enter; a right click pins a program to the favourites; shut down, restart and log
 out ask for a second press. The desktop shows his core and the icons of your Desktop folder.
+The assistant has no board of his own there: it stays unseen behind the shell's desktop, and his
+views and cards open as windows, as everywhere. He hears through the sound server's default
+microphone. Five seconds after the desktop is up he looks at it (`pactl`): if the default is no
+microphone (the loudspeakers' monitor) or a jack with nothing in it, the first real one becomes
+the default, a headset on USB before the board's own; it is unmuted, and turned up when it
+stands under a third. System Settings → Sound chooses another.
 Notifications from every program appear as cards at the top right; the volume and brightness
 keys show their reading at the bottom. If the shell crashes it starts again; after three crashes
 in a minute KDE's own desktop opens as safe mode (`systemctl --user start jai-shell.service`

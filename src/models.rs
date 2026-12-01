@@ -192,26 +192,20 @@ pub fn report(cfg: &JaiConfig) -> bool {
         }
     }
 
-    // Built-in language engine and its private model store.
+    // Built-in language engine (llama.cpp's server) and its one model file.
     match crate::runtime::engine_binary(Path::new(&cfg.llm_runtime_dir)) {
-        Some(engine) => {
-            info!("[MODELS] OK   {:<26} {}", "LLM engine (built-in)", engine.display());
-            for (label, name, required) in [("LLM (primary)", &cfg.primary_model, true), ("LLM (fallback)", &cfg.fallback_model, false)] {
-                if name.is_empty() {
-                    continue;
-                }
-                if crate::runtime::has_local_manifest(Path::new(&cfg.llm_models_dir), name) {
-                    info!("[MODELS] OK   {label:<26} {name} ({})", cfg.llm_models_dir);
-                } else if required {
-                    ok = false;
-                    warn!("[MODELS] MISSING {label:<26} {name} (installed automatically on start)");
-                }
-            }
+        Some(engine) => info!("[MODELS] OK   {:<26} {}", "LLM engine (built-in)", engine.display()),
+        None => {
+            ok = false;
+            warn!("[MODELS] MISSING {:<26} {} (missing: without it he cannot answer)", "LLM engine (built-in)", cfg.llm_runtime_dir);
         }
-        None => warn!(
-            "[MODELS] MISSING {:<26} {} (missing; a separately installed Ollama is used instead)",
-            "LLM engine (built-in)", cfg.llm_runtime_dir
-        ),
+    }
+    let model = Path::new(&cfg.llm_models_dir).join(crate::runtime::model_file(&cfg.primary_model));
+    if model.is_file() {
+        info!("[MODELS] OK   {:<26} {}", "LLM (model)", model.display());
+    } else {
+        ok = false;
+        warn!("[MODELS] MISSING {:<26} {} (fetched automatically on start)", "LLM (model)", model.display());
     }
     let espeak = Path::new("runtime").join("espeak-ng").join(if cfg!(windows) { "libespeak-ng.dll" } else { "libespeak-ng.so.1" });
     if espeak.is_file() {

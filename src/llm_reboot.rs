@@ -1,18 +1,16 @@
 //! `[ ⟳ REBOOT LLM ]` / "JAI, reboot your language model": a hard reset of the language engine
-//! when it is stuck (a cold start that never finishes, a wedged generation, a poisoned
-//! conversation).
+//! when it is stuck (a wedged generation, a poisoned conversation, an engine that stopped
+//! answering).
 //!
 //! 1. Abort: the running turn is cancelled (from the button; a spoken request is itself the
 //!    running turn), so its `ThinkingStateGuard` drops, and the conversation history is cleared.
-//! 2. Flush: every model is unloaded from VRAM (`/api/generate` with `"keep_alive": 0`).
-//! 3. Health: `/api/version` must answer within 1.5 s; if it does not (or the flush could not
-//!    reach the engine), the built-in engine process is killed and started fresh.
-//! 4. Warm reload: a one-token generation (`"prompt": "ok"`, `num_predict` 1) loads the model
-//!    again; then the prompt prefix is re-primed in the background.
+//! 2. Restart: the engine process is killed and started fresh (two seconds: it reads its model
+//!    from RAM, and holds nothing on the graphics card that would need flushing first).
+//! 3. Warm reload: a one-token answer shows that it is back; then both prompts are read again
+//!    in the background.
 //!
 //! The HUD's header button shows the phase (amber while rebooting, the latency once online) and
-//! JAI confirms "Language model rebooted and online, Sir." How long the reload takes depends on
-//! the model: unloading is instant, loading an 18 GB model back into VRAM takes seconds.
+//! JAI confirms "Language model rebooted and online, Sir."
 
 use serde_json::{json, Value};
 use std::future::Future;
@@ -58,7 +56,7 @@ pub fn auto_recover() -> bool {
 pub enum Phase {
     Idle,
     Rebooting { since: Instant, step: &'static str },
-    Online { latency_ms: u64, restarted: bool },
+    Online { latency_ms: u64 },
     Failed(String),
 }
 
@@ -78,105 +76,54 @@ pub fn button_label(p: &Phase) -> (String, bool) {
     match p {
         Phase::Idle => ("REBOOT LLM".into(), false),
         Phase::Rebooting { step, .. } => (format!("{step}…"), true),
-        Phase::Online { latency_ms, .. } => (format!("LLM ONLINE · {:.1} S", *latency_ms as f32 / 1000.0), false),
+        Phase::Online { latency_ms } => (format!("LLM ONLINE · {:.1} S", *latency_ms as f32 / 1000.0), false),
         Phase::Failed(_) => ("REBOOT FAILED".into(), true),
     }
 }
 
-/// The unload request for one model.
-pub fn unload_payload(model: &str) -> Value {
-    json!({ "model": model, "keep_alive": 0 })
-}
-
-/// The one-token warm-up that loads the model back.
-pub fn warm_payload(model: &str, keep_alive: Value) -> Value {
-    let mut payload = json!({ "model": model, "prompt": "ok", "stream": false, "keep_alive": keep_alive, "options": { "num_predict": 1 } });
-    // (In a game or standby the model warms in RAM, mapped: the GPU stays free.)
-    if crate::vram_guard::in_game() || crate::vram_guard::is_dormant() {
-        payload["options"]["num_gpu"] = json!(0);
-        payload["options"]["use_mmap"] = json!(true);
-    }
-    payload
+/// The one-token answer that shows the engine is back.
+pub fn warm_payload() -> Value {
+    json!({ "messages": [{ "role": "user", "content": "ok" }], "max_tokens": 1, "stream": false, "id_slot": crate::runtime::SLOT_SIDE })
 }
 
 /// What a reboot did.
 #[derive(Debug, Clone, PartialEq)]
 pub struct CycleReport {
-    pub unloaded: Vec<String>,
-    pub restarted: bool,
     pub latency_ms: u64,
     pub warm_ms: u64,
-    /// The model that was warmed (the configured one, or an installed stand-in).
-    pub model: String,
 }
 
-/// Steps 2-4 against an engine at `url` (`restart`: kills and relaunches the engine process).
-pub async fn cycle_engine<F, Fut>(client: &reqwest::Client, url: &str, models: &[String], keep_alive: Value, restart: F, on_step: impl Fn(&'static str)) -> Result<CycleReport, String>
+/// Steps 2 and 3 against an engine at `url` (`restart`: kills and relaunches the engine process).
+pub async fn cycle_engine<F, Fut>(client: &reqwest::Client, url: &str, restart: F, on_step: impl Fn(&'static str)) -> Result<CycleReport, String>
 where
     F: FnOnce() -> Fut,
     Fut: Future<Output = Result<(), String>>,
 {
     let started = Instant::now();
-    on_step("FLUSHING VRAM");
-    let mut unloaded = Vec::new();
-    let mut unreachable = false;
-    for model in models.iter().filter(|m| !m.trim().is_empty()) {
-        match client.post(format!("{url}/api/generate")).json(&unload_payload(model)).timeout(Duration::from_secs(4)).send().await {
-            Ok(r) if r.status().is_success() => unloaded.push(model.clone()),
-            Ok(r) => warn!("[REBOOT] Unloading '{model}' answered HTTP {}", r.status()),
-            Err(e) => {
-                warn!("[REBOOT] The engine did not take the unload of '{model}': {e}");
-                unreachable = true;
-            }
-        }
-    }
-    on_step("HEALTH CHECK");
-    let healthy = !unreachable
-        && client.get(format!("{url}/api/version")).timeout(Duration::from_millis(1500)).send().await.is_ok_and(|r| r.status().is_success());
-    let mut restarted = false;
-    if !healthy {
-        on_step("RESTARTING ENGINE");
-        warn!("[REBOOT] The language engine is unresponsive; restarting it");
-        restart().await?;
-        restarted = true;
-    }
+    on_step("RESTARTING ENGINE");
+    restart().await?;
     on_step("WARM RELOAD");
-    // The configured model if it is installed, else whatever chat model is (a missing tag would
-    // 404 every request).
-    let tags: Value = match client.get(format!("{url}/api/tags")).timeout(Duration::from_secs(4)).send().await {
-        Ok(r) => r.json().await.unwrap_or_default(),
-        Err(_) => Value::Null,
-    };
-    let installed: Vec<String> = tags["models"].as_array().into_iter().flatten().filter_map(|m| m["name"].as_str().map(String::from)).collect();
-    let model = &match crate::runtime::pick_model(&installed, models) {
-        Some(m) => m,
-        None => models.first().filter(|m| !m.trim().is_empty()).cloned().ok_or("no language model is configured")?,
-    };
-    if !models.first().is_some_and(|m| m == model) {
-        warn!("[REBOOT] '{}' is not installed; ACTIVE LLM // {model}", models.first().map(String::as_str).unwrap_or(""));
-    }
     let warm = Instant::now();
     let resp = client
-        .post(format!("{url}/api/generate"))
-        .json(&warm_payload(model, keep_alive))
-        .timeout(Duration::from_secs(180))
+        .post(format!("{url}/v1/chat/completions"))
+        .json(&warm_payload())
+        .timeout(Duration::from_secs(120))
         .send()
         .await
-        .map_err(|e| format!("the warm-up of '{model}' failed: {e}"))?;
+        .map_err(|e| format!("the engine did not answer after its restart: {e}"))?;
     if !resp.status().is_success() {
         let status = resp.status();
         let body: String = resp.text().await.unwrap_or_default().chars().take(200).collect();
-        return Err(format!("the warm-up of '{model}' answered HTTP {status}: {body}"));
+        return Err(format!("the engine answered HTTP {status} after its restart: {body}"));
     }
     let _ = resp.bytes().await;
-    Ok(CycleReport { unloaded, restarted, latency_ms: started.elapsed().as_millis() as u64, warm_ms: warm.elapsed().as_millis() as u64, model: model.clone() })
+    Ok(CycleReport { latency_ms: started.elapsed().as_millis() as u64, warm_ms: warm.elapsed().as_millis() as u64 })
 }
 
 /// What the reboot needs from the running JAI (registered at startup).
 pub struct RebootContext {
     pub llm: Arc<crate::runtime::LlmRuntime>,
     pub brain: crate::brain::Brain,
-    pub config: crate::config::ConfigStore,
     /// Cancels the running turn and silences JAI.
     pub interrupt: Box<dyn Fn() + Send + Sync>,
     /// A notice in the HUD.
@@ -206,17 +153,17 @@ pub async fn reboot(trigger: Trigger) -> Result<CycleReport, String> {
     }
     ctx.brain.clear_history().await;
     crate::vram_guard::touch();
-    let (primary, fallback, keep_alive) = ctx.config.read(|c| (c.primary_model.clone(), c.fallback_model.clone(), crate::vram_guard::keep_alive_value(c)));
     let client = reqwest::Client::builder().no_proxy().connect_timeout(Duration::from_secs(2)).build().map_err(|e| e.to_string())?;
     let llm = Arc::clone(&ctx.llm);
     let url = llm.url().to_string();
-    let models = vec![primary, fallback];
-    let result = cycle_engine(&client, &url, &models, keep_alive, || async move { llm.restart_engine().await }, |step| set_phase(Phase::Rebooting { since, step })).await;
+    let result = cycle_engine(&client, &url, || async move { llm.restart_engine().await }, |step| set_phase(Phase::Rebooting { since, step })).await;
     match &result {
         Ok(report) => {
-            info!("[REBOOT] Online in {} ms (warm-up {} ms, unloaded {:?}, engine restarted: {}); ACTIVE LLM // {}", report.latency_ms, report.warm_ms, report.unloaded, report.restarted, report.model);
-            set_phase(Phase::Online { latency_ms: report.latency_ms, restarted: report.restarted });
+            info!("[REBOOT] Online in {} ms (warm-up {} ms); ACTIVE LLM // {}", report.latency_ms, report.warm_ms, crate::runtime::model_file(&ctx.llm.model()));
+            set_phase(Phase::Online { latency_ms: report.latency_ms });
             (ctx.notice)(format!("SYSTEM // LLM REBOOT COMPLETE — LATENCY: {} ms", report.latency_ms));
+            // (The fresh engine has read nothing yet.)
+            ctx.brain.forget_primed_prefix();
             ctx.brain.request_prime();
             if trigger == Trigger::Button {
                 (ctx.say)(CONFIRMATION);
@@ -247,7 +194,7 @@ pub fn definitions() -> Vec<Value> {
         "type": "function",
         "function": {
             "name": TOOL,
-            "description": "Hard-reset YOUR OWN language model when Sir asks to reboot or restart it (or your brain): cancels stuck work, clears the conversation, flushes VRAM, restarts an unresponsive engine and reloads the model.",
+            "description": "Hard-reset YOUR OWN language model when Sir asks to reboot or restart it (or your brain): cancels stuck work, clears the conversation, restarts the engine and has it read its prompts again.",
             "parameters": { "type": "object", "properties": {} }
         }
     })]
@@ -256,12 +203,7 @@ pub fn definitions() -> Vec<Value> {
 /// The tool: the result ends with the "Spoken:" line.
 pub async fn run_tool() -> Result<String, String> {
     let report = reboot(Trigger::Voice).await?;
-    Ok(format!(
-        "Language model rebooted in {} ms (warm-up {} ms{}).\nSpoken: {CONFIRMATION}",
-        report.latency_ms,
-        report.warm_ms,
-        if report.restarted { ", engine process restarted" } else { "" }
-    ))
+    Ok(format!("Language model rebooted in {} ms (warm-up {} ms, engine process restarted).\nSpoken: {CONFIRMATION}", report.latency_ms, report.warm_ms))
 }
 
 #[cfg(test)]
@@ -269,10 +211,9 @@ mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    /// A fake language engine: answers every request with `{}` and records (path, body). With
-    /// `installed` models it lists them on /api/tags and 404s a warm-up of any other, like Ollama.
-    async fn fake_engine(healthy: bool, installed: &[&str]) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
-        let installed: Vec<String> = installed.iter().map(|m| m.to_string()).collect();
+    /// A fake language engine: answers every request with `{}` (or 503 when `healthy` is
+    /// false) and records (path, body).
+    async fn fake_engine(healthy: bool) -> (String, Arc<Mutex<Vec<(String, Value)>>>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let seen = Arc::new(Mutex::new(Vec::new()));
@@ -281,7 +222,6 @@ mod tests {
             loop {
                 let Ok((mut sock, _)) = listener.accept().await else { return };
                 let log = Arc::clone(&log);
-                let installed = installed.clone();
                 tokio::spawn(async move {
                     let mut buf = Vec::new();
                     let mut chunk = [0u8; 4096];
@@ -297,11 +237,9 @@ mod tests {
                             if buf.len() >= head_end + 4 + len {
                                 let path = text.split_whitespace().nth(1).unwrap_or("").to_string();
                                 let body: Value = serde_json::from_slice(&buf[head_end + 4..head_end + 4 + len]).unwrap_or(Value::Null);
-                                let missing = !installed.is_empty() && body["prompt"] == "ok" && !installed.iter().any(|m| body["model"] == m.as_str());
-                                let status = if path == "/api/version" && !healthy { "503 Service Unavailable" } else if missing { "404 Not Found" } else { "200 OK" };
-                                let payload = if path == "/api/tags" { json!({ "models": installed.iter().map(|m| json!({ "name": m })).collect::<Vec<_>>() }).to_string() } else { "{}".to_string() };
+                                let status = if healthy { "200 OK" } else { "503 Service Unavailable" };
                                 log.lock().unwrap_or_else(|e| e.into_inner()).push((path, body));
-                                let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{payload}", payload.len());
+                                let reply = format!("HTTP/1.1 {status}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{{}}");
                                 let _ = sock.write_all(reply.as_bytes()).await;
                                 return;
                             }
@@ -314,74 +252,43 @@ mod tests {
     }
 
     #[test]
-    fn payloads_flush_vram_and_warm_with_one_token() {
-        assert_eq!(unload_payload("qwen3:30b-a3b"), json!({ "model": "qwen3:30b-a3b", "keep_alive": 0 }));
-        let warm = warm_payload("qwen3:30b-a3b", json!("90s"));
-        assert_eq!(warm["prompt"], "ok");
-        assert_eq!(warm["stream"], false);
-        assert_eq!(warm["options"]["num_predict"], 1);
-        assert_eq!(warm["keep_alive"], "90s");
-    }
-
-    #[test]
     fn button_labels_follow_the_phase() {
         assert_eq!(button_label(&Phase::Idle), ("REBOOT LLM".into(), false));
         let (label, amber) = button_label(&Phase::Rebooting { since: Instant::now(), step: "WARM RELOAD" });
         assert!(amber && label.contains("WARM RELOAD"));
-        assert_eq!(button_label(&Phase::Online { latency_ms: 2400, restarted: false }).0, "LLM ONLINE · 2.4 S");
+        assert_eq!(button_label(&Phase::Online { latency_ms: 2400 }).0, "LLM ONLINE · 2.4 S");
         assert!(button_label(&Phase::Failed("x".into())).1);
     }
 
+    /// The engine is restarted, then asked for one token on the slot that is no conversation's.
     #[tokio::test]
-    async fn a_healthy_engine_is_flushed_and_warmed_without_a_restart() {
-        let (url, seen) = fake_engine(true, &[]).await;
+    async fn the_engine_is_restarted_and_then_asked_for_one_token() {
+        let (url, seen) = fake_engine(true).await;
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let steps = Mutex::new(Vec::new());
-        let models = vec!["qwen3:30b-a3b".to_string(), "qwen3:8b".to_string()];
-        let report = cycle_engine(&client, &url, &models, json!("90s"), || async { Err::<(), _>("must not restart".to_string()) }, |s| steps.lock().unwrap_or_else(|e| e.into_inner()).push(s)).await.unwrap();
-        assert!(!report.restarted);
-        assert_eq!(report.unloaded, models);
-        let seen = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let unloads: Vec<&Value> = seen.iter().filter(|(p, b)| p == "/api/generate" && b["keep_alive"] == 0).map(|(_, b)| b).collect();
-        assert_eq!(unloads.len(), 2, "both models flushed: {seen:?}");
-        assert!(seen.iter().any(|(p, _)| p == "/api/version"));
-        let warm = seen.iter().find(|(p, b)| p == "/api/generate" && b["prompt"] == "ok").expect("warm-up sent");
-        assert_eq!(warm.1["model"], "qwen3:30b-a3b");
-        assert_eq!(*steps.lock().unwrap_or_else(|e| e.into_inner()), vec!["FLUSHING VRAM", "HEALTH CHECK", "WARM RELOAD"]);
-    }
-
-    #[tokio::test]
-    async fn an_unresponsive_engine_is_restarted_before_the_warm_up() {
-        let (url, _) = fake_engine(false, &[]).await;
-        let client = reqwest::Client::builder().no_proxy().build().unwrap();
         let restarted = Arc::new(Mutex::new(false));
         let flag = Arc::clone(&restarted);
-        let report = cycle_engine(&client, &url, &["m".to_string()], json!(-1), || async move {
+        let restart = || async move {
             *flag.lock().unwrap_or_else(|e| e.into_inner()) = true;
             Ok(())
-        }, |_| {})
-        .await
-        .unwrap();
-        assert!(report.restarted && *restarted.lock().unwrap_or_else(|e| e.into_inner()));
-        // No engine at all and no way to restart it: an honest error.
-        let dead = cycle_engine(&client, "http://127.0.0.1:9", &["m".to_string()], json!(0), || async { Err::<(), _>("external Ollama".to_string()) }, |_| {}).await;
-        assert_eq!(dead, Err("external Ollama".to_string()));
+        };
+        cycle_engine(&client, &url, restart, |s| steps.lock().unwrap_or_else(|e| e.into_inner()).push(s)).await.unwrap();
+        assert!(*restarted.lock().unwrap_or_else(|e| e.into_inner()));
+        let seen = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let (path, warm) = seen.first().expect("the warm-up was sent");
+        assert_eq!((path.as_str(), &warm["max_tokens"], &warm["id_slot"]), ("/v1/chat/completions", &json!(1), &json!(crate::runtime::SLOT_SIDE)));
+        assert_eq!(*steps.lock().unwrap_or_else(|e| e.into_inner()), vec!["RESTARTING ENGINE", "WARM RELOAD"]);
     }
 
+    /// An engine that cannot be restarted, or does not answer afterwards: an honest error.
     #[tokio::test]
-    async fn the_warm_up_locks_onto_an_installed_model_when_the_configured_tags_are_missing() {
-        let (url, seen) = fake_engine(true, &["llama3.2:3b", "nomic-embed-text"]).await;
+    async fn a_reboot_that_fails_says_why() {
         let client = reqwest::Client::builder().no_proxy().build().unwrap();
-        let models = vec!["qwen3:30b-a3b".to_string(), "qwen2.5:7b-instruct".to_string()];
-        let report = cycle_engine(&client, &url, &models, json!("90s"), || async { Ok(()) }, |_| {}).await.expect("an installed model warms up");
-        assert_eq!(report.model, "llama3.2:3b");
-        let seen = seen.lock().unwrap_or_else(|e| e.into_inner()).clone();
-        let warm = seen.iter().find(|(p, b)| p == "/api/generate" && b["prompt"] == "ok").expect("warm-up sent");
-        assert_eq!(warm.1["model"], "llama3.2:3b");
-        // The configured model wins whenever it is installed (":latest" spelled or not).
-        assert_eq!(crate::runtime::pick_model(&["qwen2.5:7b-instruct".into(), "qwen3:30b-a3b".into()], &models).as_deref(), Some("qwen3:30b-a3b"));
-        assert_eq!(crate::runtime::pick_model(&["llama3:latest".into()], &["llama3".into()]).as_deref(), Some("llama3:latest"));
-        assert_eq!(crate::runtime::pick_model(&["nomic-embed-text".into()], &models), None, "an embedding model cannot chat");
+        let dead = cycle_engine(&client, "http://127.0.0.1:9", || async { Err::<(), _>("the language engine is missing".to_string()) }, |_| {}).await;
+        assert_eq!(dead, Err("the language engine is missing".to_string()));
+        let (url, _) = fake_engine(false).await;
+        let unwell = cycle_engine(&client, &url, || async { Ok(()) }, |_| {}).await.unwrap_err();
+        assert!(unwell.contains("503"), "{unwell}");
     }
 
     #[tokio::test]

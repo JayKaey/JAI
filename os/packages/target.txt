@@ -77,7 +77,6 @@ paru
 
 # The tools J.A.I. uses that his package leaves optional (so that the install stick, which only
 # shows the installer, stays under 2 GiB)
-ollama
 tesseract
 tesseract-data-eng
 tesseract-data-deu

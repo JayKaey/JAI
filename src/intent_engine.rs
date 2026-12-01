@@ -29,9 +29,6 @@ pub const MAX_EXCHANGES: usize = 2;
 /// Said when every sentence of a reply was an unbacked claim.
 pub const GROUNDED_FALLBACK: &str = "Forgive me, Sir, I haven't done anything about that yet — tell me what you'd like and I'll do it.";
 
-/// The hard grounding rule, appended to the system prompt.
-pub const GROUNDING_RULE: &str = "CRITICAL RULE: You are ONLY allowed to say you performed an action (like changing opacity, opening a window, changing volume, or adding an event) if a [TOOL_EXECUTED: ...] result is explicitly present in THIS turn! Never invent actions, never mention widget opacity unless asked about opacity, and never ask 'shall I create this window now?'—just execute the requested tool immediately!";
-
 /// The first line of every tool result in the history.
 pub fn tool_marker(name: &str) -> String {
     format!("[TOOL_EXECUTED: {name}]")
@@ -394,49 +391,6 @@ pub fn reasoning_gear(text: &str) -> ReasoningGear {
     } else {
         ReasoningGear::Reflex
     }
-}
-
-/// Room for a thinking model's hidden reasoning, on top of the answer's own budget. The 2026-11-09
-/// lab run spent all 1024 Deep tokens of Qwen3.5 4B on reasoning for "write a four-line poem" and
-/// "3 apples …" and answered nothing.
-pub const THINK_TOKENS: i32 = 2048;
-
-/// Requests a thinking model reasons through before it answers: arithmetic, logic, proofs and
-/// explicit "think" requests. Writing, explanations and chat do not: a poem or a summary gains
-/// nothing from seconds of hidden reasoning, and Sir waits for every one of them.
-const THINK_CUES: &[&str] = &[
-    " think carefully ", " think hard ", " think it through ", " step by step ", " prove ", " proof ", " derive ", " calculate ",
-    " solve ", " equation ", " integral ", " derivative ", " riddle ", " puzzle ", " logic ", " debug ", " algorithm ",
-    " pros and cons ", " berechne ", " beweise ", " löse ", " rätsel ", " denk genau ", " schritt für schritt ",
-];
-
-/// Words that turn two numbers into a sum or a comparison ("which is bigger, 9.11 or 9.9?").
-const NUMBER_CUES: &[&str] = &[
-    " bigger ", " larger ", " smaller ", " more ", " less ", " fewer ", " plus ", " minus ", " times ", " divided ", " how many ",
-    " how much ", " how long ", " when ", " what time ", " percent ", " größer ", " kleiner ", " mehr ", " weniger ", " wie viele ",
-    " wie viel ", " wie lange ", " wann ", " prozent ",
-];
-
-const NUMBER_WORDS: &[&str] = &[
-    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "twenty", "hundred",
-    "thousand", "half", "twice", "double", "triple", "dozen", "eins", "zwei", "drei", "vier", "fünf", "sechs", "sieben", "acht",
-    "neun", "zehn", "zwanzig", "hundert", "tausend", "hälfte", "doppelt", "halb",
-];
-
-/// Whether a thinking model should reason before answering `text` (see `THINK_CUES`).
-pub fn wants_thinking(text: &str) -> bool {
-    let w = words(text);
-    let padded = format!(" {} ", w.join(" "));
-    if has_any(&padded, THINK_CUES) {
-        return true;
-    }
-    let digits = text
-        .split(|c: char| !(c.is_ascii_digit() || c == '.' || c == ':'))
-        .filter(|t| t.chars().any(|c| c.is_ascii_digit()))
-        .count();
-    // "eat one, then buy twice as many": numbers said as words count too.
-    let spelled = w.iter().filter(|x| NUMBER_WORDS.contains(&x.as_str())).count();
-    digits + spelled >= 2 && has_any(&padded, NUMBER_CUES)
 }
 
 // --------------------------------------------------------------- verification matrix ----
@@ -1696,31 +1650,6 @@ mod tests {
         }
     }
 
-    /// The 2026-11-09 lab run: arithmetic and comparisons reason first; writing and chat do not.
-    #[test]
-    fn only_sums_logic_and_think_requests_reason_first() {
-        for think in [
-            "I have 3 apples, eat one, then buy twice as many as I have left. How many now?",
-            "If I leave at 7:40 and the train takes 47 minutes, when do I arrive?",
-            "Which is bigger, 9.11 or 9.9?",
-            "Think carefully about whether I should buy a new GPU",
-            "Berechne das Integral von x²",
-            "Solve 3x + 4 = 19",
-        ] {
-            assert!(wants_thinking(think), "{think}");
-        }
-        for direct in [
-            "Write a four-line poem about Minecraft.",
-            "Explain in two sentences how a black hole forms.",
-            "I'm bored. Give me three quick ideas for tonight.",
-            "Translate 'see you tomorrow at the station' into German and French.",
-            "Remind me in 20 minutes to take the pizza out of the oven.",
-            "What's the capital of Australia, and roughly how far is it from Berlin?",
-        ] {
-            assert!(!wants_thinking(direct), "{direct}");
-        }
-    }
-
     #[test]
     fn screenshot_bug_close_the_windows_you_opened_is_deterministic() {
         // The patterns compile once at startup (`intents::warm_up`); the decision itself is timed.
@@ -1884,7 +1813,6 @@ mod tests {
         assert!(fulfilled(&IntentClass::Media, &["control_music".into()]));
         assert!(fulfilled(&IntentClass::Knowledge, &[]));
         assert_eq!(tool_marker("control_music"), "[TOOL_EXECUTED: control_music]");
-        assert!(GROUNDING_RULE.contains("[TOOL_EXECUTED: ...]"));
     }
 
     #[test]

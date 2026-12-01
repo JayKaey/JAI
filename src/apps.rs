@@ -289,7 +289,7 @@ pub static APPS: &[AppSpec] = &[
 const PROTECTED: &[&str] = &[
     "system", "idle", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost",
     "dwm", "explorer", "fontdrvhost", "sihost", "taskhostw", "ctfmon", "conhost", "runtimebroker",
-    "jai", "ollama", "ollama app", "ollama_llama_server", "systemd", "init", "kthreadd", "xorg",
+    "jai", "llama-server", "systemd", "init", "kthreadd", "xorg",
     "xwayland", "gnome-shell", "plasmashell", "kwin_x11", "kwin_wayland", "hyprland", "sway",
     "pipewire", "wireplumber", "pulseaudio", "dbus-daemon", "sshd", "login",
 ];
@@ -1359,7 +1359,7 @@ mod tests {
     #[test]
     fn protected_processes_are_refused() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let err = rt.block_on(close("ollama", true)).unwrap_err();
+        let err = rt.block_on(close("llama-server", true)).unwrap_err();
         assert!(err.contains("protected"));
     }
 }

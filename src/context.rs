@@ -1,7 +1,8 @@
-//! The live-system-context block injected into every LLM turn, so JAI can resolve "close
-//! that window", "move it to the left" or "put that in a widget": how Sir is talking to him, the
-//! reply mode, the foreground window and running apps, JAI's own windows and widgets, and
-//! memories relevant to what Sir just said.
+//! The live-system-context block that rides on Sir's message in every turn of the language
+//! model: the time, the reply language, and of everything else only what his words touch
+//! (his window and running apps, the music, JAI's own windows and widgets, reminders,
+//! protocols) plus the memories relevant to them. The model answers on the processor, which
+//! reads every token of this anew each turn: a line he did not ask about is time he waits.
 
 use crate::modality::{InputSource, VoiceGate};
 use crate::tools::ToolContext;
@@ -89,12 +90,11 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
         out.push_str("END OF LIVE SYSTEM CONTEXT");
         return out;
     }
-    let mode = tools.modality.get();
-    let delivery = match voice {
-        VoiceGate::Speak => "this reply is spoken aloud and shown in the chat",
-        VoiceGate::Silent => "this reply is shown as text in the chat only (Sir will not hear it); plain sentences, short lists allowed",
-        VoiceGate::SpeakIfAlert => "this reply is text only unless it is an alert",
-    };
+    // What his words touch: a section stands in the notes only when they do.
+    let said: BTreeSet<String> = crate::ear::words(request).into_iter().collect();
+    let about = |words: &[&str]| words.iter().any(|w| said.contains(*w));
+    let desktop_asked = about(&["window", "windows", "fenster", "screen", "bildschirm", "monitor", "monitors", "desktop", "app", "apps", "program", "programs", "programm", "programme", "tab", "browser", "running", "open", "offen"]);
+    let music_asked = about(&["music", "musik", "song", "songs", "lied", "track", "playing", "playlist", "album", "artist", "band", "singer", "listening", "läuft"]);
     // The desktop and the media session: read ahead while Sir was still speaking
     // (`hyper_cortex::prefetch_context`), else side by side now (the media session answers in
     // milliseconds, but is never allowed to hold the turn up).
@@ -109,9 +109,8 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
     // The window Sir was working in before this request (captured at the start of the turn); the
     // raw foreground is JAI's own HUD whenever Sir typed into it.
     let foreground = tools.focus.foreground().map(|w| (w.title, w.process)).or(desk.foreground.clone());
-    let (windows, widgets) = tools.widgets.describe();
-    // The core facts about Sir (per turn here, so the cached system prompt never changes) plus
-    // the ones relevant to this request.
+    // The few core facts about Sir (per turn here, so the cached system prompt never changes)
+    // plus the ones relevant to this request.
     let core = tools.memory.core_for_prompt(tools.config.read(|c| c.core_memories_in_prompt));
     let mut memories = core;
     for m in tools.memory.recall(Some(request), None, 5).unwrap_or_default() {
@@ -123,41 +122,41 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
     let mut out = String::from("LIVE SYSTEM CONTEXT (private notes for you; never read, quote or mention them):\n");
     out.push_str(&format!("Time: {}\n", now.format("%A %-d %B %Y, %H:%M")));
     out.push_str(&format!("Reply language: {}\n", language_rule(request)));
-    out.push_str(&format!(
-        "Input: {}. Response mode: {}{} → {delivery}.\n",
-        source.label(),
-        mode.display(),
-        if tools.modality.voice_muted() { " (voice muted)" } else { "" }
-    ));
+    // (Spoken aloud is what his persona takes for granted: only another delivery is said.)
+    match voice {
+        VoiceGate::Speak => {}
+        VoiceGate::Silent => out.push_str(&format!("Input: {}. This reply is shown as text in the chat only (Sir will not hear it); plain sentences, short lists allowed.\n", source.label())),
+        VoiceGate::SpeakIfAlert => out.push_str(&format!("Input: {}. This reply is text only unless it is an alert.\n", source.label())),
+    }
     if let Some((game, played)) = crate::vram_guard::game_now() {
         out.push_str(&format!("Sir is playing {game} (for {} min); a question about a game, level or item means this one.\n", played.as_secs() / 60));
     }
-    // Game mode: the CPU brain reads only these lines (every token costs it time).
-    if crate::vram_guard::in_game() {
-        out.push_str("END OF LIVE SYSTEM CONTEXT");
-        return out;
+    if desktop_asked || carry {
+        match &foreground {
+            Some((title, process)) if !title.is_empty() => out.push_str(&format!(
+                "Sir's window (before this request): \"{}\"{}\n",
+                title.chars().take(90).collect::<String>(),
+                if process.is_empty() { String::new() } else { format!(" ({process})") }
+            )),
+            _ => out.push_str("Sir's window (before this request): desktop\n"),
+        }
     }
-    match &foreground {
-        Some((title, process)) if !title.is_empty() => out.push_str(&format!(
-            "Sir's window (before this request): \"{}\"{}\n",
-            title.chars().take(90).collect::<String>(),
-            if process.is_empty() { String::new() } else { format!(" ({process})") }
-        )),
-        _ => out.push_str("Sir's window (before this request): desktop\n"),
+    if desktop_asked {
+        if !desk.apps.is_empty() {
+            out.push_str(&format!("Open apps: {}\n", desk.apps.join(", ")));
+        }
+        out.push_str(&crate::monitors::context_line(&crate::monitors::list()));
+        out.push('\n');
+        let (windows, widgets) = tools.widgets.describe();
+        out.push_str(&format!("JAI windows: {windows}\nWidgets: {widgets}\n"));
     }
-    if !desk.apps.is_empty() {
-        out.push_str(&format!("Open apps: {}\n", desk.apps.join(", ")));
-    }
-    out.push_str(&crate::monitors::context_line(&crate::monitors::list()));
-    out.push('\n');
-    if let Some(music) = playing {
+    if let Some(music) = playing.filter(|_| music_asked) {
         out.push_str(&format!("Music: {music}\n"));
     }
     if carry {
         out.push_str(&tools.focus.describe());
         out.push('\n');
     }
-    out.push_str(&format!("JAI windows: {windows}\nWidgets: {widgets}\n"));
     // The HUD board: what is on screen, block by block (Sir's questions about it are answered from
     // these figures), with the blocks the question is about pulsing.
     if crate::hud_board::is_active() {
@@ -171,7 +170,7 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
     out.push_str(&crate::away_mode::live_context());
     out.push_str(&crate::watch_and_tell::live_context());
     out.push_str(&crate::hud_feel::live_context());
-    let reminders = tools.reminders.list();
+    let reminders = if about(&["remind", "reminder", "reminders", "timer", "timers", "alarm", "erinnerung", "erinnerungen", "erinnere", "wecker"]) { tools.reminders.list() } else { Vec::new() };
     if !reminders.is_empty() {
         let list: Vec<String> = reminders
             .iter()
@@ -183,10 +182,9 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
     if let Some(ms) = tools.protocols.focus_remaining_ms() {
         out.push_str(&format!("Focus mode: active, {} min left\n", ms / 60_000 + 1));
     }
-    out.push_str(&format!(
-        "Protocols: {}\n",
-        tools.protocols.list().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")
-    ));
+    if about(&["protocol", "protocols", "protokoll", "protokolle", "routine", "routines", "mode", "modus"]) {
+        out.push_str(&format!("Protocols: {}\n", tools.protocols.list().iter().map(|p| p.name.as_str()).collect::<Vec<_>>().join(", ")));
+    }
     // Working memory (people, artifacts, location), WhatsApp, simulations, macros, nodes.
     if carry {
         out.push_str(&tools.stark.live_context());

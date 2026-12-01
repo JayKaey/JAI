@@ -440,8 +440,8 @@ struct WhisperEngine {
 /// How `SttEngine::model_name` says that Whisper runs on the graphics card.
 pub const ON_CARD: &str = "graphics card";
 
-/// Where Whisper runs: on the graphics card (Vulkan) when there is one with room beside the
-/// brain and no game runs, with its own model; on the CPU otherwise (`whisper_gpu`).
+/// Where Whisper runs: on the graphics card (Vulkan) when there is one with room and no game
+/// runs, with its own model; on the CPU otherwise (`whisper_gpu`).
 struct Models {
     cpu: Vec<String>,
     gpu: Vec<String>,
@@ -456,10 +456,10 @@ struct Models {
 }
 
 impl Models {
-    /// `on_gpu`: where it runs now. Onto the card only with room for itself and the brain; off it
-    /// only for a game (never for room, or it would see-saw with the brain).
+    /// `on_gpu`: where it runs now. Onto the card only with room for itself; off it only for a
+    /// game (never for room, or it would see-saw).
     fn wants_gpu(&self, on_gpu: bool) -> bool {
-        self.gpu_allowed && !crate::vram_guard::in_game() && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb + crate::vram_guard::brain_reserve_mb())
+        self.gpu_allowed && !crate::vram_guard::in_game() && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
     }
 
     /// The engine to hear with at once: the CPU's, ready in about a second as before (the card's

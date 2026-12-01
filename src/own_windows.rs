@@ -245,6 +245,7 @@ pub fn arrange(name: &str, position: Option<Position>, size: Option<Size>) -> Op
     if position.is_some() {
         make_room([x, y, x + w, y + h], Some(window.hwnd));
     }
+    by_hand(&window.title);
     glide(window.hwnd, [l, t, r - l, b - t], [x, y, w, h]);
     desk::raise(window.hwnd);
     Some(window.title)
@@ -267,6 +268,7 @@ pub fn to_monitor(name: &str, monitor: &serde_json::Value) -> Option<Result<Stri
     }
     let [x, y, w, h] = within(on.work, window.rect, Some(Position::Centre), None);
     make_room([x, y, x + w, y + h], Some(window.hwnd));
+    by_hand(&window.title);
     glide(window.hwnd, [l, t, r - l, b - t], [x, y, w, h]);
     desk::raise(window.hwnd);
     Some(Ok(format!("My window '{}' is on Monitor {index} now.\nSpoken: On monitor {index}, Sir.", called(&window.title))))
@@ -274,12 +276,25 @@ pub fn to_monitor(name: &str, monitor: &serde_json::Value) -> Option<Result<Stri
 
 // ------------------------------------------------------------ on top, and where they were ----
 
-/// The titles of the windows Sir pinned on top, and where each window last stood by its title
-/// (x, y, w, h), as the kit's store keeps them ("windows": "pinned", "places").
-/// (The newest last, `PLACES_KEPT` at most: cards are titled by what they show.)
+/// The titles of the windows Sir pinned on top, and where he himself last put each window, by
+/// its title (x, y, w, h), as the kit's store keeps them ("windows": "pinned", "by_hand").
+/// (The newest last, `PLACES_KEPT` at most.)
 static PINNED: Mutex<Option<Vec<String>>> = Mutex::new(None);
 static PLACES: Mutex<Option<Vec<(String, [i32; 4])>>> = Mutex::new(None);
 const PLACES_KEPT: usize = 48;
+/// The windows Sir is moving or sizing himself, by title, until where they come to rest is kept.
+static BY_HAND: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Sir himself moves or sizes the window titled `title` (a drag of it, its grip, an order that
+/// names a place): where it comes to rest is its place from then on. Where J.A.I. puts a window,
+/// as it opens or out of another's way, is never kept: each window came up wherever the last
+/// shuffle had left it. (Sir, 2026-12-01: his windows open in "wrong places".)
+pub fn by_hand(title: &str) {
+    let mut moving = lock(&BY_HAND);
+    if !moving.iter().any(|t| t == title) {
+        moving.push(title.to_string());
+    }
+}
 /// Each window of his as it opened (`opening_place`), by title: its code's own position and
 /// size for it then, and the place it opened at (none: it had none, an order placed it, or the
 /// code has moved or sized it since). Let go once the window is gone (`look_after`).
@@ -349,29 +364,33 @@ pub fn hold(title: &str, on: bool) {
     }
 }
 
-/// Where the window titled `title` last stood (x, y, w, h), when that is still on a monitor.
+/// Where Sir last put the window titled `title` (x, y, w, h), when that is still on a monitor.
 pub fn place_of(title: &str) -> Option<[i32; 4]> {
-    let place = lock(&PLACES).get_or_insert_with(|| if stored() { crate::kit::get("windows", "places").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default() } else { Vec::new() }).iter().find(|(t, _)| t == title)?.1;
+    let place = lock(&PLACES)
+        .get_or_insert_with(|| {
+            if !stored() {
+                return Vec::new();
+            }
+            // (What was kept until 3.5.1 held every spot J.A.I. himself had put a window at.)
+            crate::kit::remove("windows", "places");
+            crate::kit::get("windows", "by_hand").and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+        })
+        .iter()
+        .find(|(t, _)| t == title)?
+        .1;
     on_a_monitor(place, &crate::monitors::recent()).then_some(place)
 }
 
 /// Where the window titled `title` stands (x, y, w, h) as it opens and after: what `place` makes
-/// of where it last stood (None: it never stood anywhere yet), unless an order of Sir's placed
-/// it (`by_order`), for as long as the code asks no other place or size of it (`code`: its own
-/// position and size for it, as given each frame). None: where the code puts it.
+/// of where Sir last put it (None: he never did, or an order of his places it now, `by_order`),
+/// for as long as the code asks no other place or size of it (`code`: its own position and size
+/// for it, as given each frame). None: where the code puts it.
 /// (Given anew each frame, the place kept every move and size of the code's from the window.)
 pub fn opening_place(title: &str, code: [Option<[f32; 2]>; 2], by_order: bool, place: impl FnOnce(Option<[i32; 4]>) -> Option<[i32; 4]>) -> Option<[i32; 4]> {
-    // (Decided once, as it first opens, and outside the lock: `place` looks at the others.)
+    // (Decided once, as it first opens, and outside the lock: `place` moves the others.)
     let first = !lock(&OPENED).iter().any(|(t, _, _)| t == title);
-    let place = if first && !by_order { place(place_of(title)) } else { None };
+    let place = if first { place(place_of(title).filter(|_| !by_order)) } else { None };
     opened_at(&mut lock(&OPENED), title, code, || place)
-}
-
-/// The pieces of the board that came up at the place they had before and are still up, by
-/// title, with that place (x, y, w, h): before they have shown themselves, Windows does not
-/// list them yet. (A view takes only its size from there: it opens in the middle.)
-pub fn opening_now() -> Vec<(String, [i32; 4])> {
-    lock(&OPENED).iter().filter(|(_, code, _)| code[0].is_some()).filter_map(|(title, _, place)| place.map(|place| (title.clone(), place))).collect()
 }
 
 fn opened_at(opened: &mut Vec<(String, [Option<[f32; 2]>; 2], Option<[i32; 4]>)>, title: &str, code: [Option<[f32; 2]>; 2], place: impl FnOnce() -> Option<[i32; 4]>) -> Option<[i32; 4]> {
@@ -405,16 +424,17 @@ fn on_a_monitor([x, y, w, h]: [i32; 4], monitors: &[crate::monitors::Monitor]) -
     w >= 120 && h >= 80 && monitors.iter().any(|m| m.contains(x + w / 2, y + 12))
 }
 
-/// What a look at his windows changes in what is kept: a window that stands where it stood at
-/// the look before, and not where it is kept, is kept there. (One look is a window on its way.)
+/// What a look at his windows changes in what is kept: a window Sir moved himself (`by_hand`)
+/// that stands where it stood at the look before, and not where it is kept, is kept there. (One
+/// look is a window on its way.)
 /// (Two of his windows by one title have no place of their own: neither is kept.)
-fn settled(looked: &[(String, [i32; 4])], now: &[(String, [i32; 4])], kept: &[(String, [i32; 4])]) -> Vec<(String, [i32; 4])> {
+fn settled(looked: &[(String, [i32; 4])], now: &[(String, [i32; 4])], kept: &[(String, [i32; 4])], by_hand: &[String]) -> Vec<(String, [i32; 4])> {
     let at = |list: &[(String, [i32; 4])], title: &String, rect: &[i32; 4]| list.iter().any(|(t, r)| t == title && r == rect);
-    now.iter().filter(|(title, rect)| now.iter().filter(|(t, _)| t == title).count() == 1 && at(looked, title, rect) && !at(kept, title, rect)).cloned().collect()
+    now.iter().filter(|(title, rect)| by_hand.contains(title) && now.iter().filter(|(t, _)| t == title).count() == 1 && at(looked, title, rect) && !at(kept, title, rect)).cloned().collect()
 }
 
 /// Looks after his windows, every couple of seconds from the Win32 worker: those pinned on top
-/// stay there, and where each stands is kept by its title for the next time it opens. (Sir,
+/// stay there, and where Sir put each is kept by its title for the next time it opens. (Sir,
 /// 2026-11-14: "Windows remember their place", "Pin on top".)
 pub fn look_after() {
     let own = list();
@@ -434,7 +454,10 @@ pub fn look_after() {
     let saved = {
         let mut places = lock(&PLACES);
         let Some(places) = places.as_mut() else { return };
-        let moved = settled(&looked, &now, places);
+        let mut by_hand = lock(&BY_HAND);
+        let moved = settled(&looked, &now, places, &by_hand);
+        // (Come to rest, or gone: no longer on its way. Where he pushes it later is not Sir's.)
+        by_hand.retain(|t| own.iter().any(|w| w.title == *t) && !now.iter().any(|(title, rect)| title == t && looked.iter().any(|(was, at)| was == title && at == rect)));
         if moved.is_empty() {
             return;
         }
@@ -443,7 +466,7 @@ pub fn look_after() {
     };
     // (Written with the lock let go: a window that opens meanwhile asks for its place.)
     if stored() {
-        let _ = crate::kit::put("windows", "places", &saved);
+        let _ = crate::kit::put("windows", "by_hand", &saved);
     }
 }
 
@@ -529,18 +552,23 @@ mod tests {
         assert!(!a.intersects(b) && !a.intersects(px(room)) && !b.intersects(px(room)), "{a:?} {b:?}");
     }
 
+    /// Sir, 2026-12-01: his windows opened in "wrong places". Every spot a window had stood at
+    /// for two looks was kept as its place, also the one J.A.I. had pushed it to out of another's
+    /// way, and it came up there the next time. Only where Sir himself put it is kept.
     #[test]
-    fn where_a_window_stood_is_kept_once_it_has_stood_there_for_two_looks() {
+    fn where_sir_put_a_window_is_kept_once_it_has_stood_there_for_two_looks() {
         let at = |x: i32| [x, 100, 440, 640];
         let kept = vec![("Text Console \u{2014} J.A.I.".to_string(), at(100))];
         let console = |x: i32| vec![("Text Console \u{2014} J.A.I.".to_string(), at(x))];
-        assert!(settled(&console(100), &console(100), &kept).is_empty(), "where it is kept already");
-        assert!(settled(&console(100), &console(700), &kept).is_empty(), "on its way: one look is no place");
-        assert_eq!(settled(&console(700), &console(700), &kept), console(700), "it stands: kept");
-        assert_eq!(settled(&[], &console(700), &kept), vec![], "a window that has only just opened");
+        let his = ["Text Console \u{2014} J.A.I.".to_string(), "Projectile \u{2014} J.A.I. Simulation Lab".to_string()];
+        assert!(settled(&console(700), &console(700), &kept, &[]).is_empty(), "pushed there by J.A.I.: not its place");
+        assert!(settled(&console(100), &console(100), &kept, &his).is_empty(), "where it is kept already");
+        assert!(settled(&console(100), &console(700), &kept, &his).is_empty(), "on its way: one look is no place");
+        assert_eq!(settled(&console(700), &console(700), &kept, &his), console(700), "it stands: kept");
+        assert_eq!(settled(&[], &console(700), &kept, &his), vec![], "a window that has only just opened");
         // Two of his windows by one title (two simulations of a kind) have no place of their own.
         let two = vec![("Projectile \u{2014} J.A.I. Simulation Lab".to_string(), at(100)), ("Projectile \u{2014} J.A.I. Simulation Lab".to_string(), at(700))];
-        assert!(settled(&two, &two, &kept).is_empty(), "neither is kept");
+        assert!(settled(&two, &two, &kept, &his).is_empty(), "neither is kept");
         // A place is good for the next opening only while a monitor shows it.
         let monitors = vec![crate::monitors::Monitor { index: 1, name: "one".into(), rect: [0, 0, 2560, 1440], work: [0, 0, 2560, 1392], primary: true }];
         assert!(on_a_monitor([100, 100, 440, 640], &monitors));
@@ -576,40 +604,27 @@ mod tests {
         assert_eq!(opened_at(&mut opened, "Timer \u{2014} J.A.I.", bigger, || place), place);
     }
 
-    /// Sir, 2026-11-19: "i asked jai to open 3 random windows and he did but the windows are
-    /// all placed on top of each other". Each had last been open alone, in the first place
-    /// beside the core, and each came up there again. Now only the first piece does; the others
-    /// come up where the board puts them, off it and off each other.
+    /// A piece of the board Sir put somewhere himself (his system column) comes up there again;
+    /// one that is placed for him (a report's card: in the middle) comes up where it is put.
     #[test]
-    fn windows_coming_up_together_never_share_a_spot() {
+    fn a_piece_comes_up_where_sir_put_it_and_a_placed_one_where_it_is_put() {
         let _g = crate::hud_dock::test_lock();
         crate::monitors::pretend(Some(crate::visual_ui_verifier::desk()));
         let work = crate::monitors::recent()[0].work;
-        let spot = [work[0] + 200, work[1] + 150, 640, 480];
-        let titles = ["Spot probe one \u{2014} J.A.I.", "Spot probe two \u{2014} J.A.I.", "Spot probe three \u{2014} J.A.I."];
-        lock(&PLACES).get_or_insert_with(Vec::new).extend(titles.map(|t| (t.to_string(), spot)));
-        let came: Vec<eframe::egui::Rect> = titles
-            .iter()
-            .enumerate()
-            .map(|(k, title)| {
-                // (Pieces of the board: the board gives each its own place, well apart.)
-                let board_puts = [work[0] as f32 + 200.0 + 900.0 * k as f32, work[1] as f32 + 150.0];
-                let builder = crate::gui::for_test_session(eframe::egui::ViewportBuilder::default().with_title(*title).with_position(board_puts).with_inner_size([640.0, 480.0]));
-                eframe::egui::Rect::from_min_size(builder.position.expect("placed"), builder.inner_size.expect("sized"))
-            })
-            .collect();
-        let at_their_place: Vec<(String, [i32; 4])> = opening_now().into_iter().filter(|(t, _)| titles.contains(&t.as_str())).collect();
+        let titles = ["Place probe column \u{2014} J.A.I.", "Place probe card \u{2014} J.A.I."];
+        lock(&PLACES).get_or_insert_with(Vec::new).extend(titles.map(|t| (t.to_string(), [work[0] + 200, work[1] + 150, 640, 480])));
+        let board_puts = eframe::egui::pos2(work[0] as f32 + 900.0, work[1] as f32 + 500.0);
+        let piece = |title: &str| crate::gui::for_test_session(eframe::egui::ViewportBuilder::default().with_title(title).with_position(board_puts).with_inner_size([400.0, 300.0])).position;
+        let column = piece(titles[0]);
+        crate::gui::placed_by_order();
+        let card = piece(titles[1]);
         if let Some(places) = lock(&PLACES).as_mut() {
             places.retain(|(t, _)| !titles.contains(&t.as_str()));
         }
         lock(&OPENED).retain(|(t, _, _)| !titles.contains(&t.as_str()));
         crate::monitors::pretend(None);
-        assert_eq!(at_their_place, vec![(titles[0].to_string(), spot)], "only the first comes up where it stood");
-        for (k, a) in came.iter().enumerate() {
-            for b in &came[k + 1..] {
-                assert!(!a.shrink(1.0).intersects(*b), "two on one spot: {a:?} {b:?}");
-            }
-        }
+        assert!(column.is_some_and(|at| at != board_puts), "where Sir put it: {column:?}");
+        assert_eq!(card, Some(board_puts), "where it is put");
     }
 
     #[test]
