@@ -265,6 +265,8 @@ pub struct Screen {
     pub voice: f32,
     pub fault: f32,
     pub clock: f32,
+    /// Seconds spent busy: the core turns faster by them (`CoreLook::whirl`).
+    pub whirl: f32,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -313,7 +315,7 @@ pub fn draw(ctx: &egui::Context, s: &mut Screen, now: chrono::NaiveDateTime) -> 
         } else {
             "RECOGNISED"
         };
-        let look = CoreLook { clock: s.clock, day_secs: now.time().num_seconds_from_midnight() as f32, heard: s.heard, voice: s.voice, busy: if s.busy { 1.0 } else { 0.0 }, fault: s.fault, word, ..Default::default() };
+        let look = CoreLook { clock: s.clock, day_secs: now.time().num_seconds_from_midnight() as f32, heard: s.heard, voice: s.voice, busy: if s.busy { 1.0 } else { 0.0 }, fault: s.fault, word, whirl: s.whirl, ..Default::default() };
         crate::holo_core::paint(&p, egui::Id::new("greeter_core"), CoreStyle::Simple, centre, radius, &look);
         // Under it: his greeting, the users, the password, what went wrong.
         let mut y = centre.y + radius * 1.5 + 30.0;
@@ -515,6 +517,7 @@ mod live {
                 }
             }
             self.screen.clock += dt;
+            self.screen.whirl += if self.screen.busy { dt } else { 0.0 };
             self.screen.fault = (self.screen.fault - dt * 0.8).max(0.0);
             self.screen.voice = if self.tts.as_ref().is_some_and(|t| t.is_speaking()) { crate::tts::output_level().clamp(0.0, 1.0) } else { 0.0 };
             let power = |method: &'static str| drop(std::thread::spawn(move || drop(crate::system_power::logind(method))));

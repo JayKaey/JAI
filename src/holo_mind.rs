@@ -303,7 +303,8 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
     let mind = &*MIND;
     let view = View { centre: c, radius: r, focal: 3.4 };
     let stance = mul(hand, &mul(&stance(clock), &rot_y(yaw)));
-    let pace = 1.0 + 4.0 * look.busy;
+    // What turns faster while he thinks runs on the clock plus the time spent thinking.
+    let turned = clock + 4.0 * look.whirl;
     // Small, he is drawn with fewer wires: a corner orb is no place for six hundred of them.
     let detail = (r / 150.0).clamp(0.22, 1.0);
     let energy = ((0.70 + 0.30 * look.voice + 0.20 * look.busy) * alpha).min(1.0);
@@ -313,7 +314,7 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
     light.spill = (0.20 + 0.10 * look.voice + 0.05 * look.busy) * alpha;
 
     // The shells.
-    let turns: Vec<M3> = SHELL.iter().map(|s| mul(&stance, &mul(&mul(&rot_x(s.lean.0), &rot_z(s.lean.1)), &rot_y(clock * s.spin * pace)))).collect();
+    let turns: Vec<M3> = SHELL.iter().map(|s| mul(&stance, &mul(&mul(&rot_x(s.lean.0), &rot_z(s.lean.1)), &rot_y(turned * s.spin)))).collect();
     let mut screen: Vec<Pos2> = Vec::with_capacity(32);
     let mut colours: Vec<Color32> = Vec::with_capacity(32);
     for (k, wire) in mind.wires.iter().enumerate() {
@@ -340,8 +341,8 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
         light.ribbon(&screen, &colours, false, line * wire.weight);
         // A pulse runs the wire: one stretch at a time, bright.
         let n = screen.len();
-        let speed = (0.20 + 0.55 * look.busy + 0.9 * drive) * (0.6 + wire.phase * 0.8);
-        let at = (clock * speed + wire.phase * 7.0).fract();
+        let run = 0.20 * clock + 0.55 * look.whirl + 0.9 * look.runs[wire.shell];
+        let at = (run * (0.6 + wire.phase * 0.8) + wire.phase * 7.0).fract();
         if at < 0.5 && n >= 2 && wire.weight < 2.0 {
             let head = ((at / 0.5) * (n - 1) as f32) as usize;
             let seg = [screen[head], screen[(head + 1).min(n - 1)]];
@@ -368,7 +369,7 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
     // His voice: a platter of ticks in the equator's plane, long where the spectrum is loud.
     let plane = mul(&stance, &rot_x(PI / 2.0));
     let ticks = (220.0 * detail) as usize;
-    let spin = clock * 0.20 * pace;
+    let spin = turned * 0.20;
     for i in 0..ticks {
         let angle = spin + TAU * i as f32 / ticks as f32;
         let fold = ((i as f32 / ticks as f32 * 4.0).fract() - 0.5).abs() * 2.0;
@@ -386,7 +387,7 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
     while at < TAU {
         let run = 0.03 + 0.24 * rng.next() * rng.next();
         let bright = rng.next();
-        let from = at - clock * 0.11 * pace;
+        let from = at - turned * 0.11;
         let n = ((run * 60.0) as usize).max(2);
         screen.clear();
         colours.clear();
@@ -418,8 +419,8 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
     // The gyroscope: three bright bands swinging round the nucleus.
     for (k, (radius, sweep)) in [(0.19, 5.2), (0.27, 4.1), (0.345, 2.9)].into_iter().enumerate() {
         let k = k as f32;
-        let turn = mul(&stance, &mul(&rot_y(clock * (0.5 + 0.23 * k) * pace * 0.6 + k * 2.1), &rot_x(1.1 + k * 0.9 + (clock * 0.3 + k).sin() * 0.3)));
-        let start = clock * (0.9 - 0.25 * k) * pace * 0.5;
+        let turn = mul(&stance, &mul(&rot_y(turned * (0.5 + 0.23 * k) * 0.6 + k * 2.1), &rot_x(1.1 + k * 0.9 + (clock * 0.3 + k).sin() * 0.3)));
+        let start = turned * (0.9 - 0.25 * k) * 0.5;
         let n = 72;
         screen.clear();
         colours.clear();

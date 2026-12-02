@@ -70,11 +70,16 @@ pub struct CoreLook {
     /// The lines alone, without the light they throw. For a window whose black Windows sees
     /// through (the corner orb): faint light on black would stand there as a dark veil.
     pub crisp: bool,
+    /// Seconds spent thinking (`busy` summed over time) and seconds each layer of his mind has
+    /// worked: what turns faster while he thinks or a layer works runs on these, so its speed
+    /// changes smoothly (a clock times a changing speed jumps by turns at once).
+    pub whirl: f32,
+    pub runs: [f32; crate::holo_mind::SHELLS],
 }
 
 impl Default for CoreLook {
     fn default() -> Self {
-        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false }
+        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS] }
     }
 }
 
@@ -96,7 +101,9 @@ pub(crate) fn glow(p: &Painter, id: egui::Id, centre: Pos2, reach: f32, crisp: b
     Light::glowing(p, id, Rect::from_center_size(centre, vec2(reach * 2.0, reach * 2.0)), ((reach * 2.0 / 2.6) as usize).clamp(32, 230))
 }
 
-/// A ring standing in space: turned by `angle` about an axis lying in the screen at `axis`.
+/// A ring standing in space: turned by `angle` about an axis lying in the screen at `axis`, its
+/// plane `depth` in front of the core's, seen by an eye a little off the middle (`eye`: how far
+/// a point a unit in front slides on screen).
 pub(crate) struct Tilted {
     pub centre: Pos2,
     kx: f32,
@@ -104,34 +111,62 @@ pub(crate) struct Tilted {
     sin: f32,
     cos: f32,
     focal: f32,
+    depth: f32,
+    eye: Vec2,
 }
 
 impl Tilted {
     pub fn new(centre: Pos2, axis: f32, angle: f32, focal: f32) -> Self {
-        Self { centre, kx: axis.cos(), ky: axis.sin(), sin: angle.sin(), cos: angle.cos(), focal }
+        Self { centre, kx: axis.cos(), ky: axis.sin(), sin: angle.sin(), cos: angle.cos(), focal, depth: 0.0, eye: Vec2::ZERO }
+    }
+
+    /// The ring moved `depth` towards the viewer (away when negative), seen from `eye`.
+    pub fn lifted(self, depth: f32, eye: Vec2) -> Self {
+        Self { depth, eye, ..self }
     }
 
     /// Where the ring's point at `alpha` lands on screen, and how far it stands towards the
-    /// viewer (-radius … radius).
+    /// viewer (-radius … radius, plus its depth).
     pub fn at(&self, radius: f32, alpha: f32) -> (Pos2, f32) {
         let (x, y) = (radius * alpha.cos(), radius * alpha.sin());
         let along = self.kx * x + self.ky * y;
         let rx = x * self.cos + self.kx * along * (1.0 - self.cos);
         let ry = y * self.cos + self.ky * along * (1.0 - self.cos);
-        let z = (self.kx * y - self.ky * x) * self.sin;
-        let s = self.focal / (self.focal - z);
-        (pos2(self.centre.x + rx * s, self.centre.y + ry * s), z)
+        let z = (self.kx * y - self.ky * x) * self.sin + self.depth;
+        let s = self.scale(z);
+        (pos2(self.centre.x + (rx + self.eye.x * z) * s, self.centre.y + (ry + self.eye.y * z) * s), z)
     }
 
-    /// An arc of the ring in `n` steps: its points and how brightly each stands (the far side
-    /// dims).
-    pub fn arc(&self, radius: f32, from: f32, to: f32, n: usize, colour: Color32) -> (Vec<Pos2>, Vec<Color32>) {
-        (0..=n)
-            .map(|i| {
-                let (at, z) = self.at(radius, from + (to - from) * i as f32 / n as f32);
-                (at, a(colour, fog(z, radius)))
-            })
-            .unzip()
+    /// How much larger a point `z` in front looks (smaller behind).
+    pub fn scale(&self, z: f32) -> f32 {
+        self.focal / (self.focal - z).max(self.focal * 0.25)
+    }
+
+    /// An arc of the ring in `n` steps: its points, their light (by depth) and how large each
+    /// looks.
+    pub fn arc(&self, radius: f32, from: f32, to: f32, n: usize, colour: Color32) -> (Vec<Pos2>, Vec<Color32>, Vec<f32>) {
+        let (mut points, mut colours, mut sizes) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
+        for i in 0..=n {
+            let (at, z) = self.at(radius, from + (to - from) * i as f32 / n as f32);
+            points.push(at);
+            colours.push(by_depth(colour, z, radius));
+            sizes.push(self.scale(z));
+        }
+        (points, colours, sizes)
+    }
+
+    /// An arc of the ring as a filament `width` wide where it stands in the core's plane:
+    /// wider in front, thinner behind.
+    pub fn draw(&self, light: &mut Light, radius: f32, from: f32, to: f32, width: f32, colour: Color32) {
+        let full = (to - from).abs() >= TAU - 1e-4;
+        let (mut points, mut colours, sizes) = self.arc(radius, from, to, steps(radius, to - from), colour);
+        let mut widths: Vec<f32> = sizes.iter().map(|s| width * s * s).collect();
+        if full {
+            points.pop();
+            colours.pop();
+            widths.pop();
+        }
+        light.tapered(&points, &colours, full, &widths);
     }
 }
 
@@ -142,6 +177,28 @@ fn steps(radius: f32, sweep: f32) -> usize {
 /// What is behind the core's plane dims to 55 %.
 pub(crate) fn fog(z: f32, radius: f32) -> f32 {
     1.0 - 0.45 * (-z / radius.max(1.0)).clamp(0.0, 1.0)
+}
+
+/// Light at `z` in front of the core's plane, on a ring of `radius`: nearer it burns whiter,
+/// behind it dims and falls back into the deep tone (a dim accent would read as olive). The
+/// colour keeps its own strength and opacity, so additive light stays additive.
+pub(crate) fn by_depth(colour: Color32, z: f32, radius: f32) -> Color32 {
+    let t = holo::theme();
+    let k = (z / radius.max(1.0)).clamp(-1.0, 1.0);
+    let (tone, share) = if k >= 0.0 { (t.hot(), 0.5 * k) } else { (t.deep(), -0.85 * k) };
+    let strength = colour.r().max(colour.g()).max(colour.b()) as f32 / tone.r().max(tone.g()).max(tone.b()).max(1) as f32;
+    let turn = |c: u8, d: u8| (c as f32 + ((d as f32 * strength).min(255.0) - c as f32) * share).round() as u8;
+    a(Color32::from_rgba_premultiplied(turn(colour.r(), tone.r()), turn(colour.g(), tone.g()), turn(colour.b(), tone.b()), colour.a()), fog(z, radius))
+}
+
+/// How far the simple core's band and its orbits have turned: faster while he thinks, without
+/// a jump when he starts or stops.
+fn band_turn(look: &CoreLook) -> f32 {
+    look.clock * 0.16 + 1.25 * look.whirl
+}
+
+fn orbit_turn(look: &CoreLook) -> f32 {
+    look.clock + 5.0 * look.whirl
 }
 
 fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
@@ -162,7 +219,15 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     let thin = w.max(1.15 * u.min(1.6));
     let mut light = glow(p, id, c, r * 1.34, look.crisp);
     light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha;
-    let focal = r * 6.0;
+    // Thinking, he stands in depth: the rings part along the line of sight (one orbit swings to
+    // the front while the other falls back, the band comes forward, the clock goes back), the
+    // eye drifts round so they slide over each other, and the inner ring parts into two gimbals
+    // rocking against each other. Only the reach follows how hard he thinks; the phases run on
+    // the clock.
+    let depth = look.busy * look.tilt.clamp(0.0, 1.0);
+    let focal = r * (6.0 - 2.6 * depth);
+    let swing = |rest: f32, reach: f32, rate: f32, phase: f32| depth * (rest + reach * (clock * rate + phase).sin()) * u;
+    let eye = vec2((clock * 0.29).cos(), 0.6 * (clock * 0.29).sin()) * 0.16 * depth;
 
     // The outer reference ring with its four bearings; it never tilts.
     light.ring(c, 100.0 * u, w, a(ink, 0.22 * alpha));
@@ -184,78 +249,81 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     }
 
     // Two orbits in the deep tone, turning against each other: faster with thought.
-    let pace = 1.0 + 5.0 * look.busy;
-    for (radius, axis, lean, speed, spans) in [(93.0, 2.8, 1.10, 0.11, &[(0.0, 2.2), (3.4, 1.1)][..]), (86.0, 1.05, 0.75, -0.17, &[(0.6, 1.5), (2.9, 0.5), (4.4, 0.9)][..])] {
-        let tilted = Tilted::new(c, axis + clock * 0.05, look.tilt * lean, focal);
-        let spin = clock * speed * pace;
+    let turned = orbit_turn(look);
+    for (k, (radius, axis, lean, speed, spans)) in [(93.0, 2.8, 1.10, 0.11, &[(0.0, 2.2), (3.4, 1.1)][..]), (86.0, 1.05, 0.75, -0.17, &[(0.6, 1.5), (2.9, 0.5), (4.4, 0.9)][..])].into_iter().enumerate() {
+        let k = k as f32;
+        let rock = depth * 0.28 * (clock * 0.61 + k * 2.0).sin();
+        let tilted = Tilted::new(c, axis + clock * 0.05, look.tilt * lean + rock, focal).lifted(swing(8.0 - 20.0 * k, 26.0, 0.47, k * PI), eye);
+        let spin = turned * speed;
         for (start, sweep) in spans {
-            let (pts, cols) = tilted.arc(radius * u, spin + start, spin + start + sweep, steps(radius * u, *sweep), mix(deep, hot, 0.25).gamma_multiply(0.95 * alpha));
-            light.ribbon(&pts, &cols, false, thin);
+            tilted.draw(&mut light, radius * u, spin + start, spin + start + sweep, thin, mix(deep, hot, 0.25).gamma_multiply(0.95 * alpha));
             // An orbit ends in a bright head.
             let (head, z) = tilted.at(radius * u, spin + start + sweep);
-            light.spark(head, 2.4 * u.max(0.7), a(hot, fog(z, radius * u) * alpha));
+            light.spark(head, 2.4 * u.max(0.7) * tilted.scale(z), by_depth(a(hot, alpha), z, radius * u));
         }
     }
 
     // The scale: the clock. Sixty ticks, twelve of them long.
-    let scale = Tilted::new(c, 1.75 - clock * 0.031, look.tilt * 0.9, focal);
+    let scale = Tilted::new(c, 1.75 - clock * 0.031, look.tilt * 0.9 + depth * 0.2 * (clock * 0.43 + 1.0).sin(), focal).lifted(swing(-24.0, 8.0, 0.37, 0.5), eye);
     let ticks = if small { 12 } else { 60 };
     for i in 0..ticks {
         let angle = NORTH + TAU * i as f32 / ticks as f32;
         let long = small || i % 5 == 0;
         let (from, z) = scale.at(if long { 70.0 } else { 73.0 } * u, angle);
         let (to, _) = scale.at(77.0 * u, angle);
-        light.seg(from, to, w, a(ink, if long { 0.70 } else { 0.32 } * fog(z, r) * alpha));
+        light.seg(from, to, w, by_depth(a(ink, if long { 0.70 } else { 0.32 } * alpha), z, r));
     }
     let secs = look.day_secs.rem_euclid(86_400.0);
     let minute = (secs / 3600.0).fract() * TAU;
     let hour = (secs / 43_200.0).fract() * TAU;
     // The minutes: a line of light from twelve to the minute hand.
     if minute > 0.01 {
-        let (pts, cols) = scale.arc(80.0 * u, NORTH, NORTH + minute, steps(80.0 * u, minute), a(hot, 0.95 * alpha));
-        light.ribbon(&pts, &cols, false, thin);
+        scale.draw(&mut light, 80.0 * u, NORTH, NORTH + minute, thin, a(hot, 0.95 * alpha));
     }
     // The hour: a short block outside the scale.
-    let (pts, cols) = scale.arc(83.2 * u, NORTH + hour - 0.07, NORTH + hour + 0.07, 8, a(hot, alpha));
-    light.ribbon(&pts, &cols, false, 3.0 * u.max(0.5));
+    scale.draw(&mut light, 83.2 * u, NORTH + hour - 0.07, NORTH + hour + 0.07, 3.0 * u.max(0.5), a(hot, alpha));
     // The second: one bright tick that steps round.
     let second = NORTH + (secs % 60.0).floor() / 60.0 * TAU;
     let (from, z) = scale.at(66.0 * u, second);
     let (to, _) = scale.at(77.0 * u, second);
-    light.seg(from, to, thin * 1.3, a(hot, fog(z, r) * alpha));
+    light.seg(from, to, thin * 1.3, by_depth(a(hot, alpha), z, r));
 
     // The band: four segments of glass, lit from the filament on their inner edge. They open
     // while he listens and spin up while he thinks.
-    let band = Tilted::new(c, 0.35 + clock * 0.043, look.tilt, focal);
-    let spin = clock * (0.16 + 1.25 * look.busy);
+    let band = Tilted::new(c, 0.35 + clock * 0.043, look.tilt + depth * 0.25 * (clock * 0.71).sin(), focal).lifted(swing(16.0, 10.0, 0.53, 1.0), eye);
+    let spin = band_turn(look);
     let gap = 0.13 + 0.17 * look.heard.sqrt();
     let lit_glass = 0.30 + 0.14 * look.busy + 0.20 * look.voice;
     for k in 0..4 {
         let from = spin + k as f32 * TAU / 4.0 + gap;
         let to = spin + (k + 1) as f32 * TAU / 4.0 - gap;
         let n = steps(62.0 * u, to - from);
-        let (inner, inner_cols) = band.arc(52.6 * u, from, to, n, lit(accent, lit_glass * alpha));
-        let (outer, outer_cols) = band.arc(62.5 * u, from, to, n, lit(deep, 0.035 * alpha));
+        let (inner, inner_cols, _) = band.arc(52.6 * u, from, to, n, lit(accent, lit_glass * alpha));
+        let (outer, outer_cols, _) = band.arc(62.5 * u, from, to, n, lit(deep, 0.035 * alpha));
         light.sheet(&inner, &outer, &inner_cols, &outer_cols);
         // The filament: white-hot, a little uneven along its length like any real tube.
-        let (pts, mut cols) = band.arc(52.6 * u, from, to, n, a(hot, alpha));
+        let (pts, mut cols, sizes) = band.arc(52.6 * u, from, to, n, a(hot, alpha));
         for (i, col) in cols.iter_mut().enumerate() {
             *col = a(*col, 0.86 + 0.14 * (i as f32 * 0.37 + clock * 0.9 + k as f32 * 2.0).sin());
         }
-        light.ribbon(&pts, &cols, false, thin * 1.25);
+        light.tapered(&pts, &cols, false, &sizes.iter().map(|s| thin * 1.25 * s * s).collect::<Vec<_>>());
         if !small {
             // The segment's far edge: a dashed hairline.
             let dashes = 14;
             for d in 0..dashes {
                 let x0 = from + (to - from) * d as f32 / dashes as f32;
                 let x1 = x0 + (to - from) / dashes as f32 * 0.55;
-                let (pts, cols) = band.arc(62.5 * u, x0, x1, 3, a(ink, 0.42 * alpha));
+                let (pts, cols, _) = band.arc(62.5 * u, x0, x1, 3, a(ink, 0.42 * alpha));
                 light.ribbon(&pts, &cols, false, w);
             }
         }
     }
 
     // His voice: the inner ring. Still, it is a ring of dots; speaking, the dots grow into bars.
+    // Thinking, it rocks as the first gimbal and a white second one parts from it, rocking about
+    // the axis across.
+    let gimbal = |k: f32| Tilted::new(c, 0.5 + k * PI / 2.0 + clock * 0.09, depth * 1.45 * (clock * (1.05 - 0.22 * k) + 2.1 * k).sin(), focal).lifted(0.0, eye);
+    let (first, second) = (gimbal(0.0), gimbal(1.0));
     let bars = if small { 36 } else { 72 };
     for i in 0..bars {
         // The spectrum, dealt round the ring and mirrored left to right: loud all the way round.
@@ -265,18 +333,42 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         let len = (1.2 + 13.0 * level) * u;
         let angle = NORTH + TAU * (i as f32 + 0.5) / bars as f32;
         let colour = mix(a(accent, (0.60 + 0.40 * level) * alpha), a(hot, alpha), level);
-        light.seg(polar(c, 38.0 * u, angle), polar(c, 38.0 * u + len, angle), (1.5 * u).max(w), colour);
+        let ((from, z), (to, _)) = (first.at(38.0 * u, angle), first.at(38.0 * u + len, angle));
+        light.seg(from, to, (1.5 * u).max(w) * first.scale(z), by_depth(colour, z, 38.0 * u));
     }
-    light.ring(c, 35.0 * u, thin, a(mix(accent, hot, 0.3 + 0.5 * look.voice), (0.70 + 0.30 * look.voice) * alpha));
+    first.draw(&mut light, 35.0 * u, 0.0, TAU, thin, a(mix(accent, hot, 0.3 + 0.5 * look.voice), (0.70 + 0.30 * look.voice) * alpha));
+    if depth > 0.01 {
+        // The second gimbal: white structure in dashes, a bright bead running it.
+        for d in 0..24 {
+            let from = d as f32 * TAU / 24.0;
+            second.draw(&mut light, 35.0 * u, from, from + TAU / 24.0 * 0.6, w.max(0.8 * u), a(ink, 0.75 * depth * alpha));
+        }
+        let (bead, z) = second.at(35.0 * u, -clock * 1.9);
+        light.spark(bead, 2.2 * u.max(0.7) * second.scale(z), by_depth(a(hot, depth * alpha), z, 35.0 * u));
+    }
     // The air inside the ring: it fills with light as he speaks.
     light.haze(c, (0.5 + 5.0 * look.voice + 1.2 * look.busy) * alpha * u.max(0.4));
 
-    // Thinking: a sweep of light runs the inner ring.
+    // Thinking: a sweep of light runs the first gimbal.
     if look.busy > 0.02 {
-        let head = clock * 3.4;
-        for k in 0..18 {
-            let from = head - k as f32 * 0.07;
-            light.arc(c, 35.0 * u, from - 0.07, from, (2.2 * u).max(w), a(hot, (1.0 - k as f32 / 18.0).powi(2) * look.busy * alpha));
+        let (head, n) = (clock * 3.4, 40);
+        let (mut pts, mut cols, mut widths) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
+        for i in 0..=n {
+            let along = i as f32 / n as f32;
+            let (at, z) = first.at(35.0 * u, head - 1.26 * (1.0 - along));
+            pts.push(at);
+            cols.push(by_depth(a(hot, along * along * look.busy * alpha), z, 35.0 * u));
+            widths.push((2.2 * u).max(w) * first.scale(z).powi(2));
+        }
+        light.tapered(&pts, &cols, false, &widths);
+        // Edge on, the gimbal's light gathers into a streak along its axis, like a lens's flare.
+        let edge = crate::holo_motion::ease_in_out(crate::holo_motion::phase((depth * 1.45 * (clock * 1.05).sin()).sin().abs(), 0.86, 1.0)) * depth;
+        if edge > 0.01 {
+            let along = vec2((0.5 + clock * 0.09).cos(), (0.5 + clock * 0.09).sin()) * 128.0 * u;
+            let streak = [c - along, c - along * 0.3, c, c + along * 0.3, c + along];
+            let fade = [0.0, 0.25, 1.0, 0.25, 0.0].map(|k| a(hot, k * edge * alpha));
+            light.ribbon(&streak, &fade, false, thin * 0.9);
+            light.spark(c, 7.0 * u * edge, a(hot, 0.8 * edge * alpha));
         }
     }
     light.paint(p);
@@ -577,6 +669,9 @@ pub struct Core {
     wake: f32,
     bands: [f32; BANDS],
     layers: [f32; crate::holo_mind::SHELLS],
+    /// `CoreLook::whirl` and `CoreLook::runs`.
+    whirl: f32,
+    runs: [f32; crate::holo_mind::SHELLS],
     /// How far the text console has slid in: the docked core keeps left of it.
     console_width: f32,
     idle_morph: IdleMorph,
@@ -622,6 +717,8 @@ impl Core {
             wake: 1.0,
             bands: [0.0; BANDS],
             layers: [0.0; crate::holo_mind::SHELLS],
+            whirl: 0.0,
+            runs: [0.0; crate::holo_mind::SHELLS],
             console_width: 0.0,
             idle_morph: IdleMorph::new(0x9E37_79B9),
             custom_home: None,
@@ -755,9 +852,11 @@ impl Core {
         self.heard = rise(self.heard, feed.heard);
         self.busy = follow(self.busy, if feed.busy { 1.0 } else { 0.0 }, 3.7, dt);
         self.wake = follow(self.wake, if feed.asleep { 0.0 } else { 1.0 }, 3.0, dt);
-        for (now, target) in self.layers.iter_mut().zip(feed.layers) {
+        for ((now, run), target) in self.layers.iter_mut().zip(&mut self.runs).zip(feed.layers) {
             *now = rise(*now, target);
+            *run += *now * dt;
         }
+        self.whirl += self.busy * dt;
         let level = self.voice.max(self.heard);
         for (i, band) in self.bands.iter_mut().enumerate() {
             let target = match feed.bands {
@@ -827,6 +926,8 @@ impl Core {
             word: self.word,
             layers: self.layers,
             crisp: false,
+            whirl: self.whirl,
+            runs: self.runs,
         }
     }
 
@@ -1042,6 +1143,54 @@ mod tests {
         assert!((near.y - c.y).abs() < 70.0 && (far.y - c.y).abs() < 70.0);
         assert!(fog(z_far, 100.0) < fog(z_near, 100.0));
         assert_eq!(fog(z_near, 100.0), 1.0);
+    }
+
+    /// Reproduces the whirl: the band's turn was `clock × (0.16 + 1.25 × busy)`, so an hour in,
+    /// the half second in which `busy` rises jumped it by some 269 rad a frame (43 turns: the
+    /// rings flickered at random as he started and stopped thinking). Now it speeds up smoothly.
+    #[test]
+    fn thinking_speeds_the_rings_up_without_a_jump() {
+        let mut core = Core::new(Pose::Front);
+        core.clock = 3600.0;
+        core.follow(CoreInputs { thinking: true, ..Default::default() });
+        let (mut band, mut orbit) = (band_turn(&core.look()), orbit_turn(&core.look()));
+        let (mut first, mut last) = (None, 0.0);
+        for frame in 0..240 {
+            // Thinking for two seconds, then done.
+            core.step(1.0 / 60.0, &Feed { busy: frame < 120, ..Default::default() });
+            let look = core.look();
+            let step = band_turn(&look) - band;
+            assert!(step.abs() < 0.03 && (orbit_turn(&look) - orbit).abs() * 0.17 < 0.03, "frame {frame}: the band turned {step} rad");
+            first.get_or_insert(step);
+            if frame == 119 {
+                last = step;
+            }
+            (band, orbit) = (band_turn(&look), orbit_turn(&look));
+        }
+        assert!(last > first.unwrap() * 4.0, "thinking turns him faster: {first:?} → {last}");
+    }
+
+    /// Nearer is larger, brighter and whiter; behind is smaller, dimmer and falls back into the
+    /// deep tone; an eye off the middle slides what is in front one way and what is behind the
+    /// other.
+    #[test]
+    fn a_ring_in_front_looks_larger_and_whiter_one_behind_smaller_and_deeper() {
+        let c = pos2(500.0, 400.0);
+        let ring = |depth: f32, eye: Vec2| Tilted::new(c, 0.0, 0.0, 600.0).lifted(depth, eye);
+        let reach = |depth: f32| (ring(depth, Vec2::ZERO).at(100.0, 0.3).0 - c).length();
+        assert!(reach(60.0) > 108.0 && reach(-60.0) < 92.0 && (reach(0.0) - 100.0).abs() < 1e-3, "{} {}", reach(60.0), reach(-60.0));
+        let eye = vec2(0.1, 0.0);
+        let (front, back) = (ring(60.0, eye).at(100.0, PI / 2.0).0, ring(-60.0, eye).at(100.0, PI / 2.0).0);
+        assert!(front.x > c.x + 5.0 && back.x < c.x - 5.0, "parallax: {front:?} {back:?}");
+        let _look = crate::holo_theme::look_for_pictures();
+        let t = holo::theme();
+        let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;
+        let (near, flat, far) = (by_depth(t.accent(), 100.0, 100.0), by_depth(t.accent(), 0.0, 100.0), by_depth(t.accent(), -100.0, 100.0));
+        assert_eq!(flat, t.accent());
+        assert!(near.b() > flat.b() + 40 && lum(near) >= lum(flat), "whiter in front: {near:?}");
+        assert!(lum(far) * 10 < lum(flat) * 7 && (far.g() as f32 / far.r().max(1) as f32) < (flat.g() as f32 / flat.r() as f32) - 0.15, "deeper behind: {far:?}");
+        // Additive light stays additive: no opacity appears.
+        assert_eq!(by_depth(lit(t.accent(), 0.5), -50.0, 100.0).a(), 0);
     }
 
     #[test]

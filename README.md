@@ -109,7 +109,11 @@ live, selected or measured. The canvas is always black; the colour is the theme.
 - **Two cores.** The simple one is an instrument of rings whose scale is the clock; the complex
   one is a sphere of circuitry whose shells light up with the part of his mind that is working.
   "Switch to the complex core", "use the simple core", "make the orb bigger", "set the orb size
-  to 150 percent".
+  to 150 percent". While he thinks, the simple core stands in depth: its orbits trade places
+  front and back, the band comes forward and the clock goes back, nearer rings larger and whiter,
+  farther ones falling into the deep tone, and the inner ring parts into two rocking gimbals
+  that flare when one stands edge on. His icon is that core with "J.A.I." in its middle; on the
+  taskbar and in the tray it is a white "J" in his yellow rings.
 - **Windows.** Everything he opens is a window of Windows itself, never a block on the board
   behind your icons. A new window opens in the middle of the monitor you are using, in front of
   the others and never larger than that monitor; a report's cards come up there together. His

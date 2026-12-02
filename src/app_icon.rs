@@ -1,11 +1,13 @@
-//! The application icon: J.A.I.'s simple core as light on a black disc. It reads at 256 × 256 px
-//! and stays unmistakable at 16-24 px on the Windows taskbar.
+//! The application icon: J.A.I.'s simple core as his board shows it, his name written in its
+//! middle, as light on a black disc: the one picture that is him, from 256 px down to the tray.
 //!
-//! From the outside in: a hairline rim of ink with a 60-tick scale (the core's clock ring), two
-//! orbit arcs in the deep tone, the band of four glass segments with a white-hot filament on
-//! their inner edge, the fine voice ring and a white-hot nucleus in its glow. The fine parts
-//! (ticks, rim, voice ring) only appear from about 64 px up; at taskbar size the band is four
-//! solid arcs of his yellow round a bright dot.
+//! From the outside in: a bezel and a rim of ink crossed by the four compass marks, two orbit arcs
+//! in the deep tone with white-hot ends and a fine yellow arc beside the upper one, the 60-tick
+//! scale (the core's clock ring) with two solid yellow blocks, the band of four glass segments
+//! with a white-hot filament on their inner edge, a dashed ring, the voice ring, a dotted ring and
+//! "J.A.I." in white-hot wide capitals in his glow. Under 96 px the fine parts go and the name
+//! becomes a bold "J"; under 40 px (taskbar, tray) the band is four solid arcs of his yellow
+//! round that "J".
 //!
 //! Pure `std` on purpose: `build.rs` includes this file (`#[path]`) to write `assets/jai_icon.ico`
 //! (taskbar, Alt-Tab, Explorer and the tray load it from the executable's resources), and the HUD
@@ -40,12 +42,42 @@ const fn deg(d: f32) -> f32 {
 }
 /// The band: four segments of 62°, centred on the diagonals (three yellow arcs on black would
 /// read as a radiation sign at taskbar size).
-pub const BAND: Ring = Ring { radius: 0.56, half: 0.075, arcs: 4, span: deg(62.0), phase: deg(-45.0) };
-/// The orbit: two arcs in the deep tone, opposite each other.
-pub const ORBIT: Ring = Ring { radius: 0.80, half: 0.022, arcs: 2, span: deg(104.0), phase: deg(20.0) };
-/// The fine voice ring round the nucleus.
-pub const VOICE: Ring = Ring { radius: 0.34, half: 0.012, arcs: 1, span: TAU, phase: 0.0 };
-pub const NUCLEUS: f32 = 0.13;
+pub const BAND: Ring = Ring { radius: 0.575, half: 0.07, arcs: 4, span: deg(62.0), phase: deg(-45.0) };
+/// The band of the taskbar frames: wider and broader, round a larger "J".
+const BOLD_BAND: Ring = Ring { radius: 0.64, half: 0.1, ..BAND };
+/// The orbit: two arcs in the deep tone, opposite each other (upper right, lower left).
+pub const ORBIT: Ring = Ring { radius: 0.83, half: 0.017, arcs: 2, span: deg(112.0), phase: deg(-40.0) };
+/// The fine yellow arc beside the upper orbit (the core's double arc).
+const OUTER: Ring = Ring { radius: 0.872, half: 0.006, arcs: 1, span: deg(64.0), phase: deg(-52.0) };
+/// Two solid yellow blocks on the scale.
+const BLOCKS: Ring = Ring { radius: 0.725, half: 0.034, arcs: 2, span: deg(4.0), phase: deg(-152.0) };
+const DASHES: Ring = Ring { radius: 0.455, half: 0.0045, arcs: 60, span: deg(3.0), phase: 0.0 };
+/// The voice ring and the dotted ring inside it, round his name.
+pub const VOICE: Ring = Ring { radius: 0.405, half: 0.01, arcs: 1, span: TAU, phase: 0.0 };
+const DOTS: Ring = Ring { radius: 0.37, half: 0.0055, arcs: 90, span: deg(1.5), phase: 0.0 };
+/// Cap heights: his name in the middle, the lone "J" of the smaller frames, the taskbar's "J".
+pub const NAME_CAP: f32 = 0.16;
+pub const J_CAP: f32 = 0.5;
+pub const BOLD_J_CAP: f32 = 0.6;
+
+/// A stroke of a letter, in cap heights from the letter's top left (y down).
+#[derive(Clone, Copy)]
+enum Stroke {
+    Line([f32; 2], [f32; 2]),
+    /// Centre, radius, from and to angle (radians, y down).
+    Arc([f32; 2], f32, f32, f32),
+}
+use Stroke::{Arc, Line};
+
+/// Wide capitals of the Eurostile kind, as the core's label writes them.
+const J: &[Stroke] = &[Line([0.84, 0.0], [0.84, 0.66]), Arc([0.5, 0.66], 0.34, 0.0, PI / 2.0), Line([0.5, 1.0], [0.2, 1.0]), Arc([0.2, 0.8], 0.2, PI / 2.0, PI)];
+const A: &[Stroke] = &[Line([0.0, 1.0], [0.5, 0.0]), Line([0.5, 0.0], [1.0, 1.0]), Line([0.22, 0.6], [0.78, 0.6])];
+const I: &[Stroke] = &[Line([0.0, 0.0], [0.0, 1.0])];
+const DOT: &[Stroke] = &[Line([0.0, 1.0], [0.0, 1.0])];
+/// His name as the core writes it: (x offset in cap heights, letter), `NAME_WIDTH` wide.
+const NAME: [(f32, &[Stroke]); 6] = [(0.0, J), (1.14, DOT), (1.44, A), (2.74, DOT), (3.04, I), (3.34, DOT)];
+const NAME_WIDTH: f32 = 3.34;
+const J_WIDTH: f32 = 0.84;
 
 const VOID: [f32; 3] = rgb(0x020304);
 const YELLOW: [f32; 3] = rgb(0xFFD400);
@@ -101,6 +133,33 @@ fn glow(c: &mut [f32; 3], ring: &Ring, r: f32, theta: f32, reach: f32, strength:
     add(c, DEEP, (-d.powi(2)).exp() * 0.16 * strength * ends);
 }
 
+fn stroke_distance(stroke: &Stroke, x: f32, y: f32) -> f32 {
+    match *stroke {
+        Line(a, b) => {
+            let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+            let t = (((x - a[0]) * dx + (y - a[1]) * dy) / (dx * dx + dy * dy).max(1e-9)).clamp(0.0, 1.0);
+            (x - a[0] - t * dx).hypot(y - a[1] - t * dy)
+        }
+        Arc(c, r, from, to) if (from..=to).contains(&(y - c[1]).atan2(x - c[0])) => ((x - c[0]).hypot(y - c[1]) - r).abs(),
+        Arc(c, r, from, to) => [from, to].iter().map(|a| (x - c[0] - r * a.cos()).hypot(y - c[1] - r * a.sin())).fold(f32::MAX, f32::min),
+    }
+}
+
+/// Distance from (x, y) to `letters` written `cap` high, `width` wide, centred on the origin.
+fn writing(letters: &[(f32, &[Stroke])], width: f32, cap: f32, x: f32, y: f32) -> f32 {
+    let (u, v) = (x / cap + width / 2.0, y / cap + 0.5);
+    letters.iter().flat_map(|(dx, strokes)| strokes.iter().map(move |s| stroke_distance(s, u - dx, v))).fold(f32::MAX, f32::min) * cap
+}
+
+/// Letters of light at distance `d`: a white-hot stroke in a glow that falls off through his
+/// yellow into the deep tone.
+fn lettering(c: &mut [f32; 3], d: f32, half: f32, px: f32, strength: f32) {
+    add(c, YELLOW, (-(d / (half * 4.0)).powi(2)).exp() * 0.45 * strength);
+    add(c, DEEP, (-(d / (half * 10.0)).powi(2)).exp() * 0.18 * strength);
+    over(c, HOT, cover(d, half.max(px * 0.55), px));
+    over(c, WHITE, cover(d, (half * 0.5).max(px * 0.35), px));
+}
+
 /// Colour and alpha of one sample at unit coordinates (x, y), y down; `px` = one pixel.
 fn sample(x: f32, y: f32, px: f32) -> ([f32; 3], f32) {
     let (r, theta) = (x.hypot(y), y.atan2(x));
@@ -108,41 +167,74 @@ fn sample(x: f32, y: f32, px: f32) -> ([f32; 3], f32) {
     if alpha <= 0.0 {
         return ([0.0; 3], 0.0);
     }
-    // Taskbar frames (32 px and less) are drawn in bold shapes: no fine lines, little glow.
-    let fine = px < 0.03;
-    let strength = if fine { 1.0 } else { 0.4 };
+    // What shows depends on the pixels across: every part from 96 px, the orbit, the filament and
+    // a lone "J" from 40 px, bold shapes with little glow below (taskbar, tray).
+    let pixels = 2.0 / px;
+    let (full, bold) = (pixels >= 96.0, pixels < 40.0);
+    let strength = if bold { 0.4 } else { 1.0 };
+    let between = |lo: f32, hi: f32| cover((r - (lo + hi) / 2.0).abs(), (hi - lo) / 2.0, px);
+    // Black glass, a breath lighter at the top.
     let mut c = VOID;
-    if fine {
-        // The rim and its scale: 60 ticks, every fifth one longer and brighter.
-        over(&mut c, INK, cover((r - 0.93).abs(), 0.006, px) * 0.35);
+    add(&mut c, INK, 0.03 * (0.5 - 0.5 * y));
+    if full {
+        // The dot grid of the drafting table.
+        let (gx, gy) = (x - (x * 10.0).round() / 10.0, y - (y * 10.0).round() / 10.0);
+        over(&mut c, INK, cover(gx.hypot(gy), 0.006, px) * 0.14);
+        // Bezel, rim and the four compass marks crossing them.
+        over(&mut c, INK, cover((r - 0.952).abs(), 0.004, px) * 0.3);
+        over(&mut c, INK, cover((r - 0.905).abs(), 0.005, px) * 0.45);
+        let quarter = (theta / (PI / 2.0)).round() * PI / 2.0;
+        over(&mut c, INK, cover((theta - quarter).abs() * r, 0.007, px) * between(0.855, 0.955) * 0.9);
+        // The scale: 60 ticks, every fifth one longer and brighter, and two solid blocks on it.
         let step = TAU / 60.0;
         let nearest = (theta / step).round();
-        let across = (theta - nearest * step).abs() * r;
         let long = (nearest as i32).rem_euclid(5) == 0;
-        let (inner, outer) = if long { (0.865, 0.925) } else { (0.895, 0.925) };
-        let reach = cover((r - (inner + outer) / 2.0).abs(), (outer - inner) / 2.0, px);
-        over(&mut c, INK, cover(across, if long { 0.006 } else { 0.004 }, px) * reach * if long { 0.85 } else { 0.4 });
-        // The orbit arcs in the deep tone.
-        glow(&mut c, &ORBIT, r, theta, 0.07, 0.6);
-        over(&mut c, DEEP, on_ring(&ORBIT, r, theta, px));
+        let reach = if long { between(0.68, 0.77) } else { between(0.705, 0.77) };
+        over(&mut c, INK, cover((theta - nearest * step).abs() * r, if long { 0.006 } else { 0.004 }, px) * reach * if long { 0.8 } else { 0.4 });
+        glow(&mut c, &BLOCKS, r, theta, 0.05, 0.5);
+        over(&mut c, YELLOW, on_ring(&BLOCKS, r, theta, px));
+        glow(&mut c, &OUTER, r, theta, 0.04, 0.5);
+        over(&mut c, YELLOW, on_ring(&OUTER, r, theta, px) * 0.9);
+    }
+    if pixels >= 22.0 {
+        // The orbit in the deep tone, its ends white-hot at full size.
+        let orbit = Ring { half: if full { ORBIT.half } else { 0.035 }, ..ORBIT };
+        glow(&mut c, &orbit, r, theta, 0.07, 0.6 * strength);
+        over(&mut c, DEEP, on_ring(&orbit, r, theta, px));
+        for k in 0..ORBIT.arcs * usize::from(full) {
+            for side in [-1.0, 1.0] {
+                let a = ORBIT.phase + k as f32 * TAU / ORBIT.arcs as f32 + side * ORBIT.span / 2.0;
+                let d = (x - ORBIT.radius * a.cos()).hypot(y - ORBIT.radius * a.sin());
+                add(&mut c, YELLOW, (-(d / 0.04).powi(2)).exp() * 0.4);
+                over(&mut c, HOT, cover(d, 0.022, px));
+            }
+        }
     }
     // The band: glass lit from its inner edge, and the filament there.
-    glow(&mut c, &BAND, r, theta, 0.16, strength);
-    if fine {
-        let across = ((r - (BAND.radius - BAND.half)) / (2.0 * BAND.half)).clamp(0.0, 1.0);
-        over(&mut c, YELLOW, on_ring(&BAND, r, theta, px) * (0.42 - 0.34 * across));
-        let filament = Ring { radius: BAND.radius - BAND.half, half: 0.014, ..BAND };
-        over(&mut c, HOT, on_ring(&filament, r, theta, px));
-        over(&mut c, YELLOW, on_ring(&VOICE, r, theta, px) * 0.9);
+    let band = if bold { BOLD_BAND } else { BAND };
+    glow(&mut c, &band, r, theta, 0.16, strength);
+    if bold {
+        over(&mut c, YELLOW, on_ring(&band, r, theta, px));
     } else {
-        over(&mut c, YELLOW, on_ring(&BAND, r, theta, px));
+        let across = ((r - (band.radius - band.half)) / (2.0 * band.half)).clamp(0.0, 1.0);
+        over(&mut c, YELLOW, on_ring(&band, r, theta, px) * (0.24 - 0.22 * across));
+        let filament = Ring { radius: band.radius - band.half, half: if full { 0.014 } else { 0.022 }, ..BAND };
+        over(&mut c, HOT, on_ring(&filament, r, theta, px));
     }
-    // The nucleus: white-hot in its glow.
-    let off = (r - NUCLEUS).max(0.0);
-    add(&mut c, YELLOW, (-(off / 0.09).powi(2)).exp() * 0.55 * strength);
-    add(&mut c, DEEP, (-(off / 0.22).powi(2)).exp() * 0.20 * strength);
-    over(&mut c, HOT, cover(r, NUCLEUS.max(px * 1.1), px));
-    over(&mut c, WHITE, cover(r, (NUCLEUS * 0.62).max(px * 0.7), px));
+    // His light in the middle, and his name in it.
+    add(&mut c, DEEP, (-(r / 0.3).powi(2)).exp() * 0.12 * strength);
+    if full {
+        over(&mut c, INK, on_ring(&DASHES, r, theta, px) * 0.5);
+        glow(&mut c, &VOICE, r, theta, 0.05, 0.5);
+        over(&mut c, YELLOW, on_ring(&VOICE, r, theta, px) * 0.95);
+        over(&mut c, YELLOW, on_ring(&DOTS, r, theta, px) * 0.7);
+        if r < 0.42 {
+            lettering(&mut c, writing(&NAME, NAME_WIDTH, NAME_CAP, x, y), 0.0125, px, 1.0);
+        }
+    } else {
+        let (cap, half) = if bold { (BOLD_J_CAP, 0.08) } else { (J_CAP, 0.045) };
+        lettering(&mut c, writing(&[(0.0, J)], J_WIDTH, cap, x, y), half, px, strength);
+    }
     (c, alpha)
 }
 
@@ -323,14 +415,19 @@ mod tests {
     }
 
     #[test]
-    fn the_icon_is_the_simple_core_on_a_black_disc() {
+    fn the_icon_is_his_core_with_his_name_in_it() {
         let icon = window_icon();
         assert_eq!((icon.width, icon.height), (256, 256));
         let rgba = &icon.rgba;
         // A disc: clear in the corners, opaque black inside.
         assert_eq!(pixel(rgba, 256, 3, 3)[3], 0);
-        let edge = polar(rgba, 0.955, 45.0);
+        let edge = polar(rgba, 0.935, 45.0);
         assert!(edge[3] == 255 && is_dark(edge), "{edge:?}");
+        // "J.A.I." in white-hot capitals: the J's stem and the I's, with dark air under the name.
+        let white = |p: [u8; 4]| p[0] > 230 && p[1] > 220 && p[2] > 180;
+        let (j, i) = (pixel(rgba, 256, 111, 125), pixel(rgba, 256, 156, 128));
+        assert!(white(j) && white(i), "the name: J {j:?}, I {i:?}");
+        assert!(is_dark(polar(rgba, 0.33, 90.0)), "{:?}", polar(rgba, 0.33, 90.0));
         // The band's four segments, with gaps between them; the filament on their inner edge.
         for k in 0..4 {
             let arc = -45.0 + 90.0 * k as f32;
@@ -344,14 +441,11 @@ mod tests {
         // The glass of a segment is lit from its inner edge: brighter there than at its outer.
         let lum = |p: [u8; 4]| p[0] as u32 + p[1] as u32;
         assert!(lum(polar(rgba, BAND.radius - BAND.half * 0.5, -45.0)) > lum(polar(rgba, BAND.radius + BAND.half * 0.8, -45.0)) + 30);
-        // The orbit in the deep tone, the nucleus white-hot, dark air between.
-        assert!(is_deep(polar(rgba, ORBIT.radius, 20.0)), "{:?}", polar(rgba, ORBIT.radius, 20.0));
-        assert!(!is_deep(polar(rgba, ORBIT.radius, 110.0)));
-        let c = pixel(rgba, 256, 128, 128);
-        assert!(c[0] > 245 && c[1] > 245 && c[2] > 235, "{c:?}");
-        assert!(is_dark(polar(rgba, 0.45, 150.0)), "{:?}", polar(rgba, 0.45, 150.0));
-        // The fine parts exist at full size: a long tick of the scale at the top.
-        let tick = polar(rgba, 0.895, -90.0);
+        // The orbit in the deep tone with a gap; the fine parts exist at full size: a long tick
+        // of the scale at the top.
+        assert!(is_deep(polar(rgba, ORBIT.radius, -40.0)), "{:?}", polar(rgba, ORBIT.radius, -40.0));
+        assert!(is_dark(polar(rgba, ORBIT.radius, 50.0)), "{:?}", polar(rgba, ORBIT.radius, 50.0));
+        let tick = polar(rgba, 0.72, -90.0);
         assert!(tick[0] > 120 && tick[2] > 120, "tick {tick:?}");
     }
 
@@ -364,11 +458,11 @@ mod tests {
 
     #[test]
     fn snapshot_icon_frames() {
-        // The 256 px icon and the 16 / 24 / 32 px taskbar frames (nearest-neighbour, enlarged) as PNGs.
+        // The 256 px icon and the smaller frames (nearest-neighbour, enlarged) as PNGs.
         let dir = std::path::Path::new("target/ui-snapshots");
         let _ = std::fs::create_dir_all(dir);
         let _ = std::fs::write(dir.join("app_icon_256.png"), encode_png(256, 256, &render_icon_rgba(256)));
-        for (size, zoom) in [(16u32, 8u32), (24, 6), (32, 4)] {
+        for (size, zoom) in [(16u32, 8u32), (24, 6), (32, 4), (48, 3), (64, 2), (128, 1)] {
             let small = render_icon_rgba(size);
             let big = size * zoom;
             let mut up = vec![0u8; (big * big * 4) as usize];
@@ -384,18 +478,21 @@ mod tests {
     }
 
     #[test]
-    fn the_16_and_24_px_frames_still_read() {
-        for size in [16usize, 24] {
+    fn the_taskbar_frames_show_his_j_in_his_yellow() {
+        for size in [16usize, 24, 32] {
             let rgba = render_icon_rgba(size as u32);
             let px = |x: usize, y: usize| pixel(&rgba, size, x, y);
             assert!(px(0, 0)[3] < 16, "clear corner at {size} px: {:?}", px(0, 0));
-            let all: Vec<[u8; 4]> = (0..size).flat_map(|y| (0..size).map(move |x| (x, y))).map(|(x, y)| px(x, y)).collect();
-            // His yellow survives at taskbar size, the nucleus is bright, the dark dominates.
-            assert!(all.iter().filter(|p| p[0] > 170 && p[1] > 130 && p[2] < 120).count() >= 6, "yellow at {size} px");
-            let c = px(size / 2, size / 2).iter().take(3).map(|v| *v as u32).sum::<u32>().max(px(size / 2 - 1, size / 2 - 1).iter().take(3).map(|v| *v as u32).sum());
-            assert!(c > 450, "a bright nucleus at {size} px: {c}");
-            let dark = all.iter().filter(|p| p[3] == 255 && is_dark(**p)).count();
-            assert!(dark * 5 > size * size, "dark pixels at {size} px: {dark}");
+            let all: Vec<(usize, [u8; 4])> = (0..size * size).map(|i| (i, px(i % size, i / size))).collect();
+            // His yellow survives at taskbar size, the "J" is white in the middle, the dark dominates.
+            assert!(all.iter().filter(|(_, p)| p[0] > 170 && p[1] > 130 && p[2] < 120).count() >= size * 3 / 2, "yellow at {size} px");
+            let white: Vec<usize> = all.iter().filter(|(_, p)| p[0] > 170 && p[1] > 170 && p[2] > 130).map(|(i, _)| *i).collect();
+            assert!(white.len() >= size / 2, "a white J at {size} px: {} pixels", white.len());
+            let middle = |coord: fn(usize, usize) -> usize| white.iter().map(|i| coord(*i, size) as f32 + 0.5).sum::<f32>() / white.len() as f32 / size as f32;
+            let (x, y) = (middle(|i, n| i % n), middle(|i, n| i / n));
+            assert!((x - 0.5).abs() < 0.2 && (y - 0.5).abs() < 0.2, "the J stands in the middle at {size} px: ({x}, {y})");
+            let dark = all.iter().filter(|(_, p)| p[3] == 255 && is_dark(*p)).count();
+            assert!(dark * 6 > size * size, "dark pixels at {size} px: {dark}");
         }
     }
 

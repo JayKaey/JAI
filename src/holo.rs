@@ -437,13 +437,18 @@ impl Light {
 
     /// A ribbon through `points`, `width` wide, each point in its own colour.
     pub fn ribbon(&mut self, points: &[Pos2], colours: &[Color32], closed: bool, width: f32) {
+        self.tapered(points, colours, closed, &[width]);
+    }
+
+    /// A ribbon whose width changes along it: one width per point (the last stands for the
+    /// rest), as a ring in space is wider where it comes nearer.
+    pub fn tapered(&mut self, points: &[Pos2], colours: &[Color32], closed: bool, widths: &[f32]) {
         let n = points.len();
-        if n < 2 {
+        if n < 2 || widths.is_empty() {
             return;
         }
         let f = self.feather;
-        // (Thinner than a pixel: a pixel wide and fainter, or it would flicker as it moves.)
-        let (half, dim) = if width < f { (f / 2.0, (width / f).max(0.0)) } else { (width / 2.0, 1.0) };
+        let width = |i: usize| widths[i.min(widths.len() - 1)];
         let dir = |i: usize, j: usize| {
             let d = points[j] - points[i];
             let len = d.length();
@@ -461,6 +466,8 @@ impl Light {
             // A mitre keeps the width through a bend (capped: a hairpin would shoot out).
             let mitre = (1.0 / tangent.dot(after).abs().max(0.5)).min(2.0);
             let normal = vec2(-tangent.y, tangent.x) * mitre;
+            // (Thinner than a pixel: a pixel wide and fainter, or it would flicker as it moves.)
+            let (half, dim) = if width(i) < f { (f / 2.0, (width(i) / f).max(0.0)) } else { (width(i) / 2.0, 1.0) };
             let c = if dim < 1.0 { a(colours[i.min(colours.len() - 1)], dim) } else { colours[i.min(colours.len() - 1)] };
             let at = points[i];
             let row = [
@@ -483,13 +490,13 @@ impl Light {
         let _ = first;
         if let Some(bloom) = &mut self.bloom {
             // A wider line gives more light, a hairline its share.
-            let gain = (width / f).clamp(0.5, 5.0);
+            let gain = |i: usize, j: usize| ((width(i) + width(j)) / 2.0 / f).clamp(0.5, 5.0);
             let colour = |i: usize| brightness(colours[i.min(colours.len() - 1)]);
             for i in 0..n - 1 {
-                bloom.line(points[i], points[i + 1], (colour(i) + colour(i + 1)) / 2.0 * gain);
+                bloom.line(points[i], points[i + 1], (colour(i) + colour(i + 1)) / 2.0 * gain(i, i + 1));
             }
             if closed {
-                bloom.line(points[n - 1], points[0], (colour(n - 1) + colour(0)) / 2.0 * gain);
+                bloom.line(points[n - 1], points[0], (colour(n - 1) + colour(0)) / 2.0 * gain(n - 1, 0));
             }
         }
     }

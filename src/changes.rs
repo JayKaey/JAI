@@ -92,8 +92,11 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-02",
-        name: "Quick and right",
+        name: "Quick and right, and a face of his own",
         entries: &[
+            better("An icon that is him", "His core with \"J.A.I.\" in its middle; on the taskbar a white J in his yellow rings."),
+            new("He thinks in depth", "Thinking, his rings part to the front and back; two inner rings rock and flare edge on.", "thinking_in_depth"),
+            fixed("No flicker as he starts thinking", "His rings jumped by dozens of turns a frame as thinking began or ended, after a while."),
             better("Simple questions, answered at once", "The first word comes after about half a second, not one to three seconds as before."),
             better("Typed questions too", "Typed, muted and night-time questions carry the same one short note and answer as quickly."),
             better("Right more often", "One plain, exact sentence: 23 of 24 simple facts right in a test, up from 18."),
@@ -814,6 +817,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "thinking_in_depth",
+        title: "He thinks in depth",
+        what: "While he works on an answer, his core of rings stands up in space. One orbit swings to the front while the other falls back, the band comes forward, the clock ring goes back, and the eye drifts round so the rings slide over each other: what is nearer looks larger, wider and whiter, what is behind smaller, falling back into the deep tone. His inner ring parts into two gimbals rocking against each other; the sweep of light runs the first, a bead the white second one, and when the first stands edge on its light gathers into a streak across him.",
+        say: &["Jay, why is the sky blue?"],
+        know: "It is the simple core's way of thinking (the complex core is a sphere in space already), and the corner orb shows it too. The harder he thinks the deeper he stands; when the answer is done the rings come back into one plane and lie flat.",
+    },
     Explanation {
         id: "brain",
         title: "A brain on the processor",
@@ -1662,6 +1672,16 @@ mod tests {
             }
         }
         assert_eq!(day_words("2026-11-13"), "13 NOVEMBER 2026");
+    }
+
+    /// The TRY for thinking in depth is a question only his mind answers: it reaches the
+    /// language model, so he thinks while Sir watches.
+    #[test]
+    fn the_try_for_thinking_in_depth_makes_him_think() {
+        let feature = EXPLANATIONS.iter().find(|e| e.id == "thinking_in_depth").expect("explained");
+        for said in feature.say {
+            assert_eq!(crate::phrasings::route(&crate::wake::canon(said)), None, "\"{said}\"");
+        }
     }
 
     #[test]

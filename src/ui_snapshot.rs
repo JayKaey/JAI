@@ -397,6 +397,60 @@ mod tests {
         }
     }
 
+    /// The simple core going from rest into thinking, in depth: five moments side by side
+    /// (`core_thinking_depth.png`) and the motion itself (`core_thinking.avi`, Motion-JPEG at 30
+    /// frames a second). Thinking, parts come forward past the reference ring; at rest nothing
+    /// lit stands beyond its orbits.
+    #[test]
+    fn snapshot_core_thinking_in_depth() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let side = 520usize;
+        let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
+        let mut core = Core::new(Pose::Front);
+        let mut snap = Snapshot::new(vec2(side as f32, side as f32));
+        let id = egui::Id::new("thinking-core");
+        // How far out the hot light reaches, in radii.
+        let reach = |canvas: &Canvas| {
+            let mut far = 0.0f32;
+            for y in 0..side {
+                for x in 0..side {
+                    if canvas.pixel(x, y).iter().any(|v| *v > 200) {
+                        far = far.max(pos2(x as f32 + 0.5, y as f32 + 0.5).distance(centre) / radius);
+                    }
+                }
+            }
+            far
+        };
+        let (mut rest, mut thinking, mut jpegs, mut moments) = (0.0f32, 0.0f32, Vec::new(), Vec::new());
+        for frame in 0..150 {
+            let busy = frame >= 15;
+            if frame == 15 {
+                core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
+            }
+            core.tick(1.0 / 30.0, 0.0, busy);
+            let look = crate::holo_core::CoreLook { word: if busy { "THINKING" } else { "STANDING BY" }, day_secs: 37_800.0, ..core.look() };
+            let canvas = snap.render(1, |ctx| {
+                crate::gui::paint_canvas(ctx);
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| crate::holo_core::paint(ui.painter(), id, crate::holo_core::CoreStyle::Simple, centre, radius, &look));
+            });
+            if busy { thinking = thinking.max(reach(&canvas)) } else { rest = rest.max(reach(&canvas)) }
+            let rgb = image::RgbImage::from_fn(side as u32, side as u32, |x, y| image::Rgb(canvas.pixel(x as usize, y as usize)));
+            let mut jpeg = Vec::new();
+            image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&rgb).expect("a JPEG frame");
+            jpegs.push(jpeg);
+            if [10, 40, 70, 100, 130].contains(&frame) {
+                moments.push(rgb);
+            }
+        }
+        let dir = PathBuf::from("target").join("ui-snapshots").join(crate::holo_theme::picture_set().unwrap_or(""));
+        let _ = std::fs::create_dir_all(&dir);
+        let strip = image::RgbImage::from_fn((side * moments.len()) as u32, side as u32, |x, y| *moments[x as usize / side].get_pixel(x % side as u32, y));
+        strip.save(dir.join("core_thinking_depth.png")).expect("writing the strip");
+        std::fs::write(dir.join("core_thinking.avi"), crate::instant_replay::mjpeg_avi(&jpegs, 30.0).expect("an AVI")).expect("writing the AVI");
+        assert!(rest > 0.5 && rest < 1.0, "at rest the hot light stays inside the reference ring: {rest}");
+        assert!(thinking > 1.03, "thinking, parts come forward past the reference ring: {thinking}");
+    }
+
     /// The display's finish over the emblem: scan lines, grain and the glass (uneven light,
     /// darker edges, dust, hairline scratches). It darkens the corners and leaves the middle.
     #[test]
