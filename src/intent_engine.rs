@@ -305,20 +305,20 @@ const REFERENTIAL: [&str; 30] = [
     "it", "its", "them", "him", "her", "those", "these", "there", "again", "same", "another", "previous", "earlier", "instead", "too", "else", "former",
     "latter", "es", "ihn", "ihm", "dort", "nochmal", "wieder", "gleiche", "selbe", "dasselbe", "davon", "damit", "dazu",
 ];
-/// Openings that continue the conversation.
-const CONTINUATIONS: [&str; 34] = [
-    "and", "also", "then", "but", "so", "yes", "yeah", "yep", "yup", "no", "nope", "sure", "okay", "ok", "why", "how come", "really", "what about",
-    "how about", "do it", "do that", "go ahead", "please do", "more", "less", "und", "auch", "dann", "ja", "nein", "mach das", "noch", "warum", "wieso",
+/// Openings that continue the conversation. ("Why" is none: "why is the sky blue" is a question
+/// of its own, and a bare "why?" is short enough to be a follow-up anyway.)
+const CONTINUATIONS: [&str; 30] = [
+    "and", "also", "then", "but", "so", "yes", "yeah", "yep", "yup", "no", "nope", "sure", "okay", "ok", "really", "what about", "how about", "do it", "do that",
+    "go ahead", "please do", "more", "less", "und", "auch", "dann", "ja", "nein", "mach das", "noch",
 ];
 
 /// A follow-up that needs the previous exchanges ("make it bigger", "what about tomorrow?",
-/// "yes", "full screen"). Biased towards follow-up: a wrong "new request" loses context.
+/// "yes", "full screen"). Biased towards follow-up: a wrong "new request" loses context. A
+/// wrong follow-up costs time instead: the model reads the last exchanges anew ("who wrote
+/// Faust" re-read a feature list of 400 tokens before its answer, 2026-12-01).
 pub fn is_follow_up(text: &str) -> bool {
     let w = words(text);
     let w: Vec<&str> = w.iter().map(String::as_str).filter(|x| *x != "jai").collect();
-    if w.len() <= 3 {
-        return true;
-    }
     let joined = w.join(" ");
     if CONTINUATIONS.iter().any(|c| joined == *c || joined.starts_with(&format!("{c} "))) {
         return true;
@@ -328,19 +328,25 @@ pub fn is_follow_up(text: &str) -> bool {
     }
     // A question about the conversation itself ("what did I just ask you?", "repeat your last
     // answer", "was habe ich gerade gesagt?") is nothing without it.
-    const ABOUT_THE_TALK: [&str; 26] = [
+    const ABOUT_THE_TALK: [&str; 28] = [
         "did i just", "did i ask", "did i say", "did i tell", "i just asked", "i just said", "i just told", "did you just", "you just said", "you just told", "my last question",
         "my last request", "my previous question", "your last answer", "your last reply", "your previous answer", "the last thing", "last question", "say that", "repeat that",
-        "a moment ago", "just now", "habe ich gerade", "hast du gerade", "meine letzte frage", "deine letzte antwort",
+        "a moment ago", "just now", "why did you", "habe ich gerade", "hast du gerade", "warum hast du", "meine letzte frage", "deine letzte antwort",
     ];
     if ABOUT_THE_TALK.iter().any(|p| joined.contains(p)) {
         return true;
     }
     // "put that in a window", "close this", "that one": a demonstrative without its noun.
-    w.iter().enumerate().any(|(i, x)| {
+    let demonstrative = w.iter().enumerate().any(|(i, x)| {
         matches!(*x, "that" | "this" | "das" | "dies")
             && w.get(i + 1).is_none_or(|next| matches!(*next, "to" | "in" | "into" | "on" | "for" | "one" | "window" | "again" | "please" | "up" | "down" | "away" | "bitte" | "in's"))
-    })
+    });
+    // Three words or fewer lean on what came before ("louder", "the blue one", "full screen"),
+    // unless they are a whole question with nobody unnamed in it ("who wrote Faust").
+    const ASKS: &[&str] = &["what", "what's", "who", "who's", "where", "where's", "when", "which", "how", "why", "was", "wer", "wo", "wann", "welche", "welcher", "wie", "warum"];
+    let leans = |x: &str| matches!(x, "he" | "she" | "they" | "er" | "sie" | "else" | "next" | "longer" | "later" | "more" | "much" | "many" | "then" | "now");
+    let whole_question = w.len() == 3 && ASKS.contains(&w[0]) && !w.iter().any(|x| leans(x));
+    demonstrative || (w.len() <= 3 && !whole_question)
 }
 
 /// A new, self-contained request: the model sees only this turn.
@@ -371,8 +377,23 @@ pub enum ReasoningGear {
 }
 
 pub const REFLEX_TOKENS: i32 = 180;
-pub const REFLEX_TEMPERATURE: f32 = 0.3;
 pub const DEEP_TOKENS: i32 = 1024;
+
+/// How freely the model picks its words: the likeliest word every time, but for what should be
+/// new each time it is asked (a joke, a story, a poem). 2026-12-02 lab, Qwen3.5 2B on 24 simple
+/// facts: 18 right with the old prompt and sampling, 23 with the new ones at temperature 0
+/// ("London" as Japan's capital and a 14-day leap year at 0.3).
+pub fn talk_temperature(text: &str) -> f32 {
+    const NEW_EACH_TIME: &[&str] = &[
+        "joke", "jokes", "witz", "witze", "story", "stories", "geschichte", "geschichten", "poem", "poems", "gedicht", "rhyme", "reim", "limerick", "haiku", "riddle", "rätsel", "pun",
+        "puns", "idea", "ideas", "idee", "ideen", "imagine", "invent",
+    ];
+    if words(text).iter().any(|w| NEW_EACH_TIME.contains(&w.as_str())) {
+        0.8
+    } else {
+        0.0
+    }
+}
 /// From this many words a request is no longer a quick one.
 const REFLEX_MAX_WORDS: usize = 15;
 
@@ -1760,10 +1781,28 @@ mod tests {
     }
 
     #[test]
+    fn facts_are_answered_steadily_and_jokes_afresh() {
+        for steady in ["who wrote Faust", "what is the capital of Australia", "why is the sky blue", "wie viele Tage hat ein Schaltjahr"] {
+            assert_eq!(talk_temperature(steady), 0.0, "{steady}");
+        }
+        for fresh in ["tell me a joke", "erzähl mir einen Witz", "tell me a short story", "write a poem about rain", "give me an idea for dinner"] {
+            assert!(talk_temperature(fresh) > 0.5, "{fresh}");
+        }
+    }
+
+    #[test]
     fn new_requests_are_isolated_and_follow_ups_keep_two_exchanges() {
         assert!(isolate_turn("Can you bring up everything you know about Spotify?"));
         assert!(isolate_turn("what is the capital of australia"));
-        for follow in ["make it bigger", "yes", "full screen", "what about tomorrow?", "and put that in a window", "close this", "do the same for Discord"] {
+        // A whole question of three words, and one opening with "why", stand alone (each re-read
+        // the last exchanges before its answer, 2026-12-01).
+        for alone in ["who wrote Faust?", "why is the sky blue", "who is Einstein", "wer ist Einstein", "how are you today", "tell me a joke"] {
+            assert!(isolate_turn(alone), "{alone}");
+        }
+        for follow in [
+            "make it bigger", "yes", "full screen", "what about tomorrow?", "and put that in a window", "close this", "do the same for Discord", "why?", "why not", "why did you say Sydney",
+            "how much longer", "who is he", "what about it", "the blue one",
+        ] {
             assert!(is_follow_up(follow), "{follow}");
         }
         let msg = |role: &str| json!({ "role": role, "content": "x" });

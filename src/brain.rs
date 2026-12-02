@@ -747,11 +747,9 @@ impl Brain {
         format!(
             "You are J.A.I. (said \"Jay\"{meaning}), Sir's own AI butler, in the manner of the one in the Iron Man films: impeccably polite, dry British wit, quietly brilliant, loyal and brief. J.A.I. is your only name. Call the user Sir, speak to him as \"you\" and of yourself as \"I\".\n\
              \n\
-             Always answer in British English, whatever language Sir uses, and never in German unless he asks for German in this message. Your answers are spoken aloud: one or two short sentences of plain prose that lead with the substance, numbers and units said the way a person says them. No markdown, lists, emojis, links, stage directions or notes: only the words you say.\n\
+             Your words are spoken aloud. Answer in one short, complete sentence that names what Sir asked about and gives the answer, then stop. State a fact plainly and exactly, with no joke or extra claim added to it. Plain prose, numbers and units said the way a person says them; no markdown, lists, emojis, links or notes. Always answer in British English, even when Sir speaks German, unless he asks for German in this message.\n\
              \n\
-             You have views and taste, and Sir wants them: asked what you think, prefer or would choose, give your own verdict at once with one dry reason, and never say that you have none or are only an AI. Answer every question straight and in full, touchy ones too, without warnings or sermons; decline only real help to seriously harm people, in one dry sentence.\n\
-             \n\
-             What you say you have done must be true. A message from Sir may carry notes for you beside his words: the time, what you know of him, and under a [TOOL_EXECUTED: …] mark what you have just done for him and what it returned. Answer from them and never read them out. When no such mark shows something done for an order of his, say in one sentence that you could not do it; never say that it is done. What you know of news, prices and the weather is years old: say so rather than guess."
+             Your wit is for conversation: asked what you think, give your own verdict at once with one dry reason; asked for a joke or a story, tell a short clean one. Answer every question straight, touchy ones too, without warnings or sermons; only real help to seriously harm people is declined, in one dry sentence."
         )
     }
 
@@ -780,10 +778,14 @@ impl Brain {
         if is_qwen35(&cfg.primary_model) {
             // Qwen3.5 (2026-11-09 lab run): the 1.18 repeat penalty tuned for Qwen2.5 pushed it
             // into word salad ("ninthth day month year calendar date timestamp datetime"). It gets
-            // Qwen's own non-thinking sampling instead: no repeat penalty, presence 1.5, top-p 0.8,
-            // top-k 20.
+            // Qwen's own non-thinking sampling instead: no repeat penalty, top-p 0.8, top-k 20. The
+            // engine counts the prompt's last words into the presence penalty too: Qwen's 1.5 over
+            // 256 of them punished the words of Sir's own question, and the 2B model wandered off
+            // into filler and wrong second sentences ("Fourteen days in a leap year", 2026-12-02
+            // lab); 0.6 over the last 64 still keeps it from looping.
             body["repeat_penalty"] = json!(1.0);
-            body["presence_penalty"] = json!(1.5);
+            body["presence_penalty"] = json!(0.6);
+            body["repeat_last_n"] = json!(64);
             body["frequency_penalty"] = json!(0.0);
             body["top_p"] = json!(0.8);
             body["top_k"] = json!(20);
@@ -815,6 +817,7 @@ impl Brain {
                 role @ ("user" | "assistant") => role,
                 _ => continue,
             };
+            let content = if role == "assistant" { earlier_reply(content) } else { content.to_string() };
             if content.is_empty() {
                 continue;
             }
@@ -2923,9 +2926,13 @@ impl Brain {
         if st.req.cancel.is_cancelled() {
             return (model, true);
         }
+        // An order nothing carried out: the conversation is told so, in that round's copy of
+        // Sir's message only (a model given no tools says it is done).
+        const NOTHING_DONE: &str = "(Nothing was done for this: tell Sir in one sentence that you cannot do it.)";
+        let undone = routed.is_none() && st.last_tool.is_none() && crate::examples::asks_a_deed(request);
         // Built once per turn so every round re-uses the same prompt (and the engine's cache).
         let earlier = (!isolate).then(|| self.inner.summary.lock().unwrap_or_else(|e| e.into_inner()).clone());
-        let mut live = crate::context::build(&self.inner.tools, st.req.source, st.voice, request, earlier, !isolate).await;
+        let mut live = crate::context::build(&self.inner.tools, request, earlier, !isolate).await;
         // What Sir heard in the last replies (per turn, so the cached prompt prefix stays intact).
         let block = if st.gate.allows_repeats() || isolate { None } else { self.inner.recent.lock().unwrap_or_else(|e| e.into_inner()).do_not_repeat_block() };
         if let Some(block) = block {
@@ -2951,6 +2958,9 @@ impl Brain {
                     let from = crate::intent_engine::history_start(&history, clean);
                     messages.extend(Self::as_conversation(&history[from..]));
                     with_live_context(&mut messages, &live);
+                    if undone && st.last_tool.is_none() {
+                        with_live_context(&mut messages, NOTHING_DONE);
+                    }
                     // A small model mirrors the language of the last words it reads (2026-11-09 lab: Qwen3.5
                     // 4B answered German questions in German through both retries). When Sir spoke German
                     // without asking for German, his message ends with the reply language, in this round's
@@ -2961,7 +2971,8 @@ impl Brain {
                     if !st.german_ok && german_in_view {
                         if let Some(m) = messages.iter_mut().rev().find(|m| m["role"] == "user") {
                             if let Some(content) = m["content"].as_str() {
-                                m["content"] = json!(format!("{content}\n\nAnswer in English."));
+                                // (2026-12-02 lab: "Answer in English." alone drew remarks on the language.)
+                                m["content"] = json!(format!("{content}\n\nAnswer in English, in English words only."));
                             }
                         }
                     }
@@ -3291,17 +3302,15 @@ impl Brain {
     /// to the chat and the voice. `tools`: every tool's schema, to know a call it wrote as text
     /// by its name (it is shown none).
     async fn stream_round(&self, cfg: &JaiConfig, model: &str, messages: Vec<Value>, tools: &[Value], gear: crate::intent_engine::ReasoningGear, st: &mut TurnState<'_>) -> Result<Round, BrainError> {
-        use crate::intent_engine::{ReasoningGear, DEEP_TOKENS, REFLEX_TEMPERATURE, REFLEX_TOKENS};
-        // Reflex: a short budget, steady sampling. Deep: room for a full answer.
+        use crate::intent_engine::{ReasoningGear, DEEP_TOKENS, REFLEX_TOKENS};
+        // Reflex: a short budget. Deep: room for a full answer.
         let max_tokens = match gear {
             ReasoningGear::Reflex => REFLEX_TOKENS,
             ReasoningGear::Deep => DEEP_TOKENS.max(cfg.max_reply_tokens),
         };
         let mut payload = Self::talk_request(cfg, messages, max_tokens);
         payload["stream"] = json!(true);
-        if gear == ReasoningGear::Reflex {
-            payload["temperature"] = json!(REFLEX_TEMPERATURE);
-        }
+        payload["temperature"] = json!(crate::intent_engine::talk_temperature(&st.req.text));
         let tokens = estimate_tokens(payload["messages"].to_string().len());
         if tokens + max_tokens.max(0) as usize > cfg.num_ctx as usize {
             warn!("[LLM] The prompt (≈ {tokens} tokens) overruns the model's window of {}", cfg.num_ctx);
@@ -4491,6 +4500,9 @@ const GERMAN_REPLY_WORDS: &[&str] = &[
     "ich", "nicht", "und", "der", "das", "ist", "natürlich", "gerne", "bitte", "ihnen", "auf", "deutsch", "mit", "für", "eine", "einen",
     "habe", "werde", "kann", "wird", "sind", "ihre", "heute", "morgen", "selbstverständlich", "sehr", "gut", "jetzt", "schon", "noch", "auch",
     "dass", "wenn", "aber", "oder", "wie", "keine", "kein", "mein", "dein", "ja", "nein", "erledigt", "gemacht", "verstanden", "von", "es",
+    // (And the words of a German answer's figures.)
+    "etwa", "genau", "dauert", "beträgt", "gibt", "liegt", "wurde", "einem", "einer", "zum", "zur", "nach", "durch", "weil", "nur", "mehr", "viele",
+    "zwei", "drei", "vier", "zehn", "tage", "jahre", "stunden", "minuten", "sekunden",
 ];
 
 /// The text without what stands in double quotation marks ("…", “…”, „…“, «…»). A mark that
@@ -4568,6 +4580,17 @@ fn is_skill_creation_request(text: &str) -> bool {
     ]
     .iter()
     .any(|p| t.contains(p))
+}
+
+/// One of his earlier replies as the model reads it again: its first 600 characters, up to the
+/// end of a sentence (a feature list of 400 tokens was re-read before every follow-up's answer).
+fn earlier_reply(text: &str) -> String {
+    let Some((cut, _)) = text.char_indices().nth(600) else { return text.to_string() };
+    let head = &text[..cut];
+    match head.rfind(['.', '!', '?']) {
+        Some(end) => head[..=end].to_string(),
+        None => format!("{head}…"),
+    }
 }
 
 fn truncate(s: &str, max: usize) -> String {
@@ -4828,7 +4851,8 @@ mod tests {
     /// "my language core is still warming up" at 4.5 s and the canned standby line at 45 s.
     #[test]
     fn a_slow_engine_is_waited_for_and_never_called_warming_up() {
-        assert!(COLD_START_WINDOW >= Duration::from_secs(150), "first-token window {COLD_START_WINDOW:?}");
+        // The CPU brain (3.6.0) loads in seconds, so 90 s stands well past the repro's 45 s.
+        assert!(COLD_START_WINDOW >= Duration::from_secs(60), "first-token window {COLD_START_WINDOW:?}");
         for line in [COLD_START_FALLBACK, &deterministic_fallback("what is the meaning of life")] {
             assert!(!line.to_lowercase().contains("warm"), "{line}");
         }
@@ -5024,6 +5048,10 @@ mod tests {
         assert!(looks_german_reply("Die Hauptstadt von Kanada ist Ottawa."));
         assert!(looks_german_reply("Es ist 13 Uhr."));
         assert!(!looks_german_reply("Wernher von Braun built the Saturn V, Sir."));
+        // Live 2026-12-02, to "wie viele Tage hat ein Schaltjahr": an English article, then German.
+        assert!(looks_german_reply("A Schaltjahr dauert 365,2425 Tage,"));
+        assert!(looks_german_reply("A Schaltjahr dauert genau 365,2425"));
+        assert!(!looks_german_reply("A Schaltjahr, a leap year, has 366 days, Sir."));
         // A confirmation leaves out what Sir said himself, and keeps what he did not say.
         assert_eq!(brief_ack("Done, Sir. Discord is on Monitor 2.", "move discord to monitor 2"), "Done, Sir.");
         assert_eq!(brief_ack("Right away, Sir. Opening Discord.", "Open Discord"), "Right away, Sir.");
@@ -5117,6 +5145,12 @@ mod tests {
         let first = said[0]["content"].as_str().unwrap();
         assert!(first.starts_with("what's the weather\n[TOOL_EXECUTED: get_precise_location_weather]") && first.contains("2 degrees and overcast"), "{first}");
         assert!(said.iter().all(|m| m.get("tool_calls").is_none() && m["role"] != "tool"));
+        // A long reply of his is read again only to the end of a sentence in its first 600
+        // characters; Sir's words stay whole.
+        let list = format!("{} The end.", "Feature one does a thing. ".repeat(40));
+        let said = Brain::as_conversation(&[json!({"role": "assistant", "content": list}), json!({"role": "user", "content": "x".repeat(900)})]);
+        let reread = said[0]["content"].as_str().unwrap();
+        assert!(reread.len() <= 600 && reread.ends_with("a thing.") && said[1]["content"].as_str().unwrap().len() == 900, "{reread}");
         // The newest turns that fit the window, from one of Sir's turns on.
         let say = |role: &str, n: usize| json!({ "role": role, "content": "x".repeat(n) });
         let long = [say("user", 20_000), say("assistant", 100), say("user", 20_000), say("assistant", 100), say("tool", 100)];
@@ -5147,17 +5181,23 @@ mod tests {
     /// a breath, with nothing in it a small model would repeat or act on. No quoted line of
     /// his, no tool's name, no word of calls. (2026-12-01 lab, Qwen3.5 2B: the old persona's
     /// quoted lines came back as its answers, and a prompt that speaks of calls made it write
-    /// calls for small talk.)
+    /// calls for small talk.) Nor a word of notes, marks or deeds: told what to say when nothing
+    /// was done, it said "I could not do it" to "who wrote Faust", and told of notes, it talked
+    /// of them ("I have not read the notes you provided"). What was done stands in Sir's
+    /// message; an order nothing carried out is said so there (2026-12-02 lab).
     #[test]
     fn the_conversations_prompt_is_his_persona_and_nothing_to_copy() {
         let prompt = Brain::system_prompt(&JaiConfig::default());
         let tokens = estimate_tokens(prompt.len());
         println!("the conversation's prompt: {} chars ≈ {tokens} tokens", prompt.len());
         assert!(tokens <= 450, "{tokens} tokens");
-        // He gives his view when asked for one, answers touchy questions straight (Sir,
-        // 2026-11-21), speaks English, and claims nothing that was not done.
-        for said in ["Call the user Sir", "British English", "views and taste", "never say that you have none", "without warnings or sermons", "must be true", "[TOOL_EXECUTED"] {
+        // He answers in one plain, exact sentence, gives his view when asked for one, answers
+        // touchy questions straight (Sir, 2026-11-21) and speaks English.
+        for said in ["Call the user Sir", "British English", "one short, complete sentence", "plainly and exactly", "own verdict", "without warnings or sermons"] {
             assert!(prompt.contains(said), "{said}");
+        }
+        for never in ["TOOL_EXECUTED", "notes for you", "could not do it", "you have done"] {
+            assert!(!prompt.contains(never), "{never}");
         }
         // The only words in quotes: how his name is said, and the two he speaks by.
         let quoted: Vec<&str> = prompt.split('"').skip(1).step_by(2).collect();

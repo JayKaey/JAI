@@ -83,13 +83,27 @@ mod tests {
     }
 }
 
-/// Background scans (application index) must never compete with audio or speech recognition.
+/// Background scans (the application, file and track indexes, the disk map) must never compete
+/// with audio, speech recognition or an order: the thread goes to background mode, the disk's
+/// lowest priority as well as the processor's (2026-12-01: the first order after a start waited
+/// 8.6 s for a model read from the hard disk while the file index walked it).
 pub fn lower_thread_priority() {
     #[cfg(windows)]
     {
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_BELOW_NORMAL};
-        // SAFETY: adjusts only the current thread's priority.
-        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL) };
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_BEGIN};
+        // SAFETY: adjusts only the current thread's scheduling.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_BEGIN) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: plain system calls on the calling thread (its id), changing only its own
+        // niceness and its disk class (idle: it reads only when no one else does).
+        unsafe {
+            let tid = libc::syscall(libc::SYS_gettid);
+            libc::setpriority(libc::PRIO_PROCESS, tid as libc::id_t, 19);
+            // (IOPRIO_WHO_PROCESS takes a thread's id; class 3, idle, sits above bit 13.)
+            libc::syscall(libc::SYS_ioprio_set, 1 as libc::c_long, tid, (3 << 13) as libc::c_long);
+        }
     }
 }
 

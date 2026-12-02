@@ -175,6 +175,16 @@ pub fn available() -> bool {
     MODEL_PATH.get().is_some_and(|p| p.is_file())
 }
 
+/// Loads the model (and the ONNX runtime under it) in the background at start: loaded on first
+/// use from a busy hard disk, it held his first order of 2026-12-01 up for 8.6 s.
+pub fn preload() {
+    if available() {
+        let _ = std::thread::Builder::new().name("jai-voice-model".into()).spawn(|| {
+            let _ = print_of_samples(&vec![0.0; MIN_SAMPLES]);
+        });
+    }
+}
+
 /// The voice print of a clip of speech (16 kHz): 256 numbers of unit length. Loads the model on
 /// first use. Runs for a tenth of a second or two on the processor: never on the GUI thread.
 pub fn print_of(pcm: &[f32]) -> Result<Vec<f32>, String> {

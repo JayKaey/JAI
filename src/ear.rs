@@ -128,7 +128,32 @@ fn open(db: &str) -> rusqlite::Result<rusqlite::Connection> {
     Ok(conn)
 }
 
+/// Runs `f` on the one thread that writes what he learns down, after everything handed to it
+/// before. A write waits for the disk, seconds on a busy hard disk: never the turn (2026-12-01:
+/// "please close yourself" waited 3.4 s for one).
+fn in_order(f: impl FnOnce() + Send + 'static) {
+    type Job = Box<dyn FnOnce() + Send>;
+    static WRITER: std::sync::LazyLock<Option<std::sync::mpsc::Sender<Job>>> = std::sync::LazyLock::new(|| {
+        let (tx, rx) = std::sync::mpsc::channel::<Job>();
+        std::thread::Builder::new().name("jai-ear-store".into()).spawn(move || rx.into_iter().for_each(|job| job())).ok().map(|_| tx)
+    });
+    match WRITER.as_ref() {
+        Some(tx) => {
+            if let Err(lost) = tx.send(Box::new(f)) {
+                (lost.0)();
+            }
+        }
+        None => f(),
+    }
+}
+
 fn load(db: &str) -> Vec<Learnt> {
+    // What was handed to the writer is read back too.
+    let (done, written) = std::sync::mpsc::channel();
+    in_order(move || {
+        let _ = done.send(());
+    });
+    let _ = written.recv_timeout(std::time::Duration::from_secs(10));
     // (Read only: an older database has no such table yet, and looking never makes one.)
     let Ok(conn) = rusqlite::Connection::open_with_flags(db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { return Vec::new() };
     let Ok(mut rows) = conn.prepare("SELECT heard, kind, meant, seen, taken_back FROM ear_learnt ORDER BY last") else { return Vec::new() };
@@ -149,27 +174,33 @@ fn with<R>(f: impl FnOnce(&mut Store) -> R) -> R {
 }
 
 fn write(store: &Store, entry: &Learnt) {
-    let Some(db) = &store.db else { return };
-    let done = open(db).and_then(|conn| {
-        conn.execute(
-            "INSERT INTO ear_learnt (heard, kind, meant, seen, taken_back, last) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(heard, kind) DO UPDATE SET meant = ?3, seen = ?4, taken_back = ?5, last = ?6",
-            rusqlite::params![entry.heard, entry.kind.tag(), entry.meant, entry.seen as i64, entry.taken_back as i64, chrono::Utc::now().to_rfc3339()],
-        )
+    let Some(db) = store.db.clone() else { return };
+    let (entry, last) = (entry.clone(), chrono::Utc::now().to_rfc3339());
+    in_order(move || {
+        let done = open(&db).and_then(|conn| {
+            conn.execute(
+                "INSERT INTO ear_learnt (heard, kind, meant, seen, taken_back, last) VALUES (?1, ?2, ?3, ?4, ?5, ?6) ON CONFLICT(heard, kind) DO UPDATE SET meant = ?3, seen = ?4, taken_back = ?5, last = ?6",
+                rusqlite::params![entry.heard, entry.kind.tag(), entry.meant, entry.seen as i64, entry.taken_back as i64, last],
+            )
+        });
+        if let Err(e) = done {
+            tracing::warn!("[EAR] What was learnt was not written down: {e}");
+        }
     });
-    if let Err(e) = done {
-        tracing::warn!("[EAR] What was learnt was not written down: {e}");
-    }
 }
 
 fn erase(store: &Store, heard: Option<(&str, Kind)>) {
-    let Some(db) = &store.db else { return };
-    let done = open(db).and_then(|conn| match heard {
-        Some((heard, kind)) => conn.execute("DELETE FROM ear_learnt WHERE heard = ?1 AND kind = ?2", rusqlite::params![heard, kind.tag()]),
-        None => conn.execute("DELETE FROM ear_learnt WHERE kind != 'name'", []),
+    let Some(db) = store.db.clone() else { return };
+    let heard = heard.map(|(h, kind)| (h.to_string(), kind));
+    in_order(move || {
+        let done = open(&db).and_then(|conn| match &heard {
+            Some((heard, kind)) => conn.execute("DELETE FROM ear_learnt WHERE heard = ?1 AND kind = ?2", rusqlite::params![heard, kind.tag()]),
+            None => conn.execute("DELETE FROM ear_learnt WHERE kind != 'name'", []),
+        });
+        if let Err(e) = done {
+            tracing::warn!("[EAR] What was to be forgotten is still written down: {e}");
+        }
     });
-    if let Err(e) = done {
-        tracing::warn!("[EAR] What was to be forgotten is still written down: {e}");
-    }
 }
 
 /// Counts `heard` → `meant` (`by` sightings; another meaning for the same words starts over),
@@ -215,10 +246,13 @@ pub fn forget_everything() -> usize {
     with(|store| {
         let n = store.entries.len();
         store.entries.clear();
-        if let Some(db) = &store.db {
-            if let Err(e) = open(db).and_then(|conn| conn.execute("DELETE FROM ear_learnt", [])) {
-                tracing::warn!("[EAR] What was to be forgotten is still written down: {e}");
-            }
+        if let Some(db) = store.db.clone() {
+            // (In line behind the writes before it, or one of them would bring a word back.)
+            in_order(move || {
+                if let Err(e) = open(&db).and_then(|conn| conn.execute("DELETE FROM ear_learnt", [])) {
+                    tracing::warn!("[EAR] What was to be forgotten is still written down: {e}");
+                }
+            });
         }
         n
     })
@@ -1192,6 +1226,31 @@ mod tests {
         assert_eq!(forget_all(), 2);
         set_db(&db);
         assert_eq!(learnt().len(), 1, "the name stays, in the file too");
+        reset();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// His log of 2026-12-01: "please close yourself" waited 3.4 s between its route and its
+    /// answer, for a word counted into the memory database on a busy hard disk. Counting never
+    /// waits for the database (here held by another writer); it is written once it is free.
+    #[test]
+    fn learning_never_waits_for_the_disk() {
+        let _one = lock(&ONE);
+        reset();
+        let dir = std::env::temp_dir().join(format!("jai-ear-busy-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        let db = dir.join("ear.db").to_string_lossy().to_string();
+        set_db(&db);
+        assert!(learnt().is_empty());
+        let holder = open(&db).unwrap();
+        holder.execute_batch("BEGIN EXCLUSIVE;").unwrap();
+        let started = std::time::Instant::now();
+        count("sum out", "zoom out", Kind::Order, 1);
+        assert!(started.elapsed() < std::time::Duration::from_millis(300), "counting waited {:?} for the database", started.elapsed());
+        holder.execute_batch("COMMIT;").unwrap();
+        drop(holder);
+        set_db(&db);
+        assert!(learnt().iter().any(|e| e.heard == "sum out" && e.meant == "zoom out"), "written once the database was free");
         reset();
         let _ = std::fs::remove_dir_all(&dir);
     }

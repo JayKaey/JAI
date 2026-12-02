@@ -365,7 +365,10 @@ song to my playlist Gym" say so. When Sonora is not running he starts it and wai
 session never reaches it.
 
 "Pause", "play", "mute", "unmute", "continue" or "next song" said alone are carried out at once,
-without his name; while music plays, a sung line without his name is the song's, not an order. A
+without his name; while music plays, a sung line without his name is the song's, not an order.
+"Pause" and "stop" pause every player that plays: Sonora through its own pipe (looked at again a
+moment later, and paused once more should it still play), the others through their media
+sessions; he names only what took the pause. A
 song he starts he names, without the player's notes. The song beside his orb goes with "hide the
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
 

@@ -419,6 +419,24 @@ fn by_their_own_words<'a>(text: &str, defs: &'a [Value]) -> Vec<(f32, &'a Value)
         .collect()
 }
 
+/// Words of talking: what begins with one is said, not done ("tell me a joke").
+const TALKING: &[&str] = &["tell", "explain", "describe", "say", "define", "sing", "teach", "erzähl", "erklär", "erkläre", "sag", "beschreib"];
+
+/// Whether Sir asks for something to be done ("turn off the kitchen lights", "can you book me a
+/// flight"), not said ("tell me a joke", "can you write me a poem"). When no call carried it
+/// out, the conversation is told so: a small model given no tools says it is done (2026-12-02
+/// lab: "turn off the kitchen lights" → "I have turned off the kitchen lights").
+pub fn asks_a_deed(text: &str) -> bool {
+    const ASKING: &[&str] = &["can", "could", "would", "will", "you", "please", "hey", "jay", "jai", "kannst", "könntest", "du", "bitte", "mal"];
+    const SAYING: &[&str] = &[
+        "give", "recommend", "suggest", "summarize", "summarise", "translate", "guess", "imagine", "compare", "calculate", "write", "erzähle", "erkläre", "beschreibe", "gib", "empfiehl",
+        "übersetz", "übersetze", "schreib", "schreibe",
+    ];
+    let words = crate::ear::words(text);
+    let said = words.iter().find(|w| !ASKING.contains(&w.as_str())).is_some_and(|w| TALKING.contains(&w.as_str()) || SAYING.contains(&w.as_str()));
+    !said && text.split([',', ';', '.', '!']).any(crate::did_you_mean::looks_like_an_order)
+}
+
 impl Brief {
     /// Whether the sentence is worth the router's time (`WORTH`): small talk and what nothing
     /// of his is near go straight to the conversation. A question may be worth it: what the
@@ -427,7 +445,7 @@ impl Brief {
         // What begins with a word of talking is the conversation's unless a tool plainly is
         // meant ("tell me a joke" shared its "tell me" with an order and came back as a rule
         // for when he hears a joke; "tell me what is on my calendar" is a rule's anyway).
-        let talks = crate::ear::words(text).first().is_some_and(|first| ["tell", "explain", "describe", "say", "define", "sing", "teach", "erzähl", "erklär", "erkläre", "sag", "beschreib"].contains(&first.as_str()));
+        let talks = crate::ear::words(text).first().is_some_and(|first| TALKING.contains(&first.as_str()));
         // (An order may follow a remark: "I can't hear anything, make it louder".)
         if !talks && text.split([',', ';', '.', '!']).any(crate::did_you_mean::looks_like_an_order) {
             return self.likely >= WORTH_ORDER;
@@ -620,6 +638,21 @@ mod tests {
 
     fn tools_shown(said: &str) -> Vec<String> {
         brief(said, &crate::tools::definitions_with(Vec::new())).tools
+    }
+
+    /// What no call carried out is told to the conversation as not done; what is only said
+    /// ("can you tell me a joke") is never taken for a deed.
+    #[test]
+    fn deeds_and_words_are_told_apart() {
+        for deed in ["turn off the kitchen lights", "can you turn off the lights", "book me a flight to London", "please send Max a message", "Jay, close the garage"] {
+            assert!(asks_a_deed(deed), "{deed}");
+        }
+        for words in [
+            "tell me a joke", "can you tell me a joke", "write me a poem", "give me an idea for dinner", "erzähl mir einen Witz", "what is the capital of Australia", "who wrote Faust",
+            "how are you today", "can you explain gravity",
+        ] {
+            assert!(!asks_a_deed(words), "{words}");
+        }
     }
 
     /// The seeds are there: hundreds of sentences the fast path reads, each with its call,

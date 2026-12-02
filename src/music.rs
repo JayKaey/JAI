@@ -2247,13 +2247,42 @@ fn is_media_player(process: &str) -> bool {
     ].contains(&p)
 }
 
+/// Sonora paused through its own remote control (the very pause of its button): true when it
+/// was playing and took the pause. Its media session alone was not enough: on 2026-12-01 five
+/// stops in a row were taken for "Stopped Sonora" while it played on. A second look a moment
+/// later pauses it once more should it still play.
+async fn pause_sonora() -> bool {
+    let playing = |v: &Value| v["current"]["state"] == "playing";
+    let Ok(now) = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await else { return false };
+    if !playing(&now) || pipe(crate::sonora::playback("pause"), crate::sonora::QUICK).await.is_err() {
+        return false;
+    }
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_millis(900)).await;
+        if pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.is_ok_and(|v| playing(&v)) {
+            warn!("[MUSIC] Sonora still played after the pause: paused once more");
+            let _ = pipe(crate::sonora::playback("pause"), crate::sonora::QUICK).await;
+        }
+    });
+    true
+}
+
+/// The players still making sound that get a pause on their windows: never JAI, never a player
+/// already paused another way (its own remote control or its media session), and only media players.
+#[cfg(windows)]
+fn pause_by_window(audible: Vec<(String, u32)>, paused: &[String], own: u32) -> Vec<(String, u32)> {
+    audible.into_iter().filter(|(name, pid)| *pid != own && is_media_player(name) && !paused.contains(&player_name(name))).collect()
+}
+
 #[cfg(windows)]
 async fn stop_everything() -> MediaStop {
     const APPCOMMAND_MEDIA_PAUSE: u32 = 47;
-    let (paused, audible) = tokio::join!(tokio::task::spawn_blocking(smtc::pause_all), crate::audio_mixer::audible_apps());
-    let sessions: Vec<String> = paused.unwrap_or_default().iter().map(|app| player_name(app)).collect();
-    let own = std::process::id();
-    let targets: Vec<(String, u32)> = audible.into_iter().filter(|(name, pid)| *pid != own && is_media_player(name)).collect();
+    let (sonora, paused, audible) = tokio::join!(pause_sonora(), tokio::task::spawn_blocking(smtc::pause_all), crate::audio_mixer::audible_apps());
+    let mut sessions: Vec<String> = paused.unwrap_or_default().iter().map(|app| player_name(app)).collect();
+    if sonora {
+        sessions.push("Sonora".into());
+    }
+    let targets = pause_by_window(audible, &sessions, std::process::id());
     let windows = if targets.is_empty() {
         Vec::new()
     } else {
@@ -2271,12 +2300,17 @@ async fn stop_everything() -> MediaStop {
     if crate::platform::hands_off() {
         return MediaStop::default();
     }
-    let sessions = tokio::task::spawn_blocking(|| {
-        let names = crate::media::mpris::names().unwrap_or_default();
-        names.iter().filter(|n| crate::media::mpris::info(n).is_some_and(|i| i.playing) && crate::media::mpris::control(n, "Pause").is_ok()).map(|n| player_name(crate::media::mpris::short(n))).collect()
-    })
-    .await
-    .unwrap_or_default();
+    let (sonora, sessions) = tokio::join!(
+        pause_sonora(),
+        tokio::task::spawn_blocking(|| {
+            let names = crate::media::mpris::names().unwrap_or_default();
+            names.iter().filter(|n| crate::media::mpris::info(n).is_some_and(|i| i.playing) && crate::media::mpris::control(n, "Pause").is_ok()).map(|n| player_name(crate::media::mpris::short(n))).collect::<Vec<_>>()
+        })
+    );
+    let mut sessions = sessions.unwrap_or_default();
+    if sonora && !sessions.iter().any(|s| s == "Sonora") {
+        sessions.push("Sonora".into());
+    }
     MediaStop { sessions, windows: Vec::new() }
 }
 
@@ -2553,6 +2587,19 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// His log of 2026-12-01: five stops in a row said "Stopped Sonora" while it played on. The
+    /// claim came from a pause posted to its window, which no player confirms. A player paused
+    /// another way (Sonora through its remote control) gets no window pause, and the report names
+    /// only what was paused.
+    #[cfg(windows)]
+    #[test]
+    fn a_stop_tells_only_what_it_paused() {
+        let audible: Vec<(String, u32)> = [("sonora.exe", 10), ("firefox.exe", 11), ("discord.exe", 12), ("jai.exe", 13)].map(|(n, p)| (n.to_string(), p)).to_vec();
+        assert_eq!(pause_by_window(audible.clone(), &["Sonora".to_string()], 13), vec![("firefox.exe".to_string(), 11)]);
+        assert_eq!(pause_by_window(audible, &[], 13).len(), 2, "Sonora and Firefox; Discord is no player and JAI is himself");
+        assert_eq!(MediaStop { sessions: vec!["Sonora".into()], windows: vec!["Firefox".into()] }.describe(), "Stopped Sonora and Firefox.");
+    }
 
     /// A `downloaded_sets` row as Sonora writes it (state.sqlite).
     const JAYS_ROCK: &str = r#"{"head":{"Playlist":{"id":"ExamplePlaylistId00000","name":"Jays Rock","owner":"JayKaey","track_count":3}},

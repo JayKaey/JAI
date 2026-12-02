@@ -91,6 +91,24 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-02",
+        name: "Quick and right",
+        entries: &[
+            better("Simple questions, answered at once", "The first word comes after about half a second, not one to three seconds as before."),
+            better("Typed questions too", "Typed, muted and night-time questions carry the same one short note and answer as quickly."),
+            better("Right more often", "One plain, exact sentence: 23 of 24 simple facts right in a test, up from 18."),
+            better("Jokes stay fresh", "A joke, a story or a poem is still told a new way each time."),
+            better("He says what he cannot do", "An order nothing carried out is answered with that, never with \"done\"."),
+            fixed("Pause and stop reach Sonora", "\"Pause\" and \"stop\" pause Sonora through its own remote control, and check that it stopped."),
+            fixed("A stop names only what stopped", "A player is named as stopped only when it took the pause."),
+            fixed("No wait on the first order", "The voice model loads at the start, not with your first order (that took 8.6 s)."),
+            fixed("No wait while he learns", "What he learns of your wording is written down in the background (one order waited 3.4 s)."),
+            better("Scans keep out of the way", "His file, app and song indexes use the disk only when nothing else needs it."),
+            fixed("German slips are caught", "An answer that slips into German is caught in its first words and asked again in English."),
+            fixed("\"Who wrote Faust\" stands alone", "A short whole question is no longer taken for a follow-up and read with the last exchanges."),
+        ],
+    },
+    Release {
         date: "2026-12-01",
         name: "A brain that needs no graphics card",
         entries: &[

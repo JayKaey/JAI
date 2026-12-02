@@ -28,15 +28,6 @@ pub enum InputSource {
     TextGui,
 }
 
-impl InputSource {
-    pub fn label(self) -> &'static str {
-        match self {
-            Self::Voice => "Voice (Sir spoke into the microphone)",
-            Self::TextGui => "TextGui (Sir typed in the HUD chat)",
-        }
-    }
-}
-
 /// When JAI speaks his replies out loud.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Default)]
 pub enum VoiceResponseMode {

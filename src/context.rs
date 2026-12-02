@@ -4,7 +4,6 @@
 //! protocols) plus the memories relevant to them. The model answers on the processor, which
 //! reads every token of this anew each turn: a line he did not ask about is time he waits.
 
-use crate::modality::{InputSource, VoiceGate};
 use crate::tools::ToolContext;
 use std::collections::BTreeSet;
 
@@ -70,7 +69,7 @@ pub async fn desktop() -> Desktop {
 /// The block for one turn (built once per turn; it is not stored in the history). `carry` =
 /// a follow-up: the conversation focus and the working memory of earlier turns are included; a
 /// new, self-contained request gets the live state only.
-pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, request: &str, earlier: Option<String>, carry: bool) -> String {
+pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, carry: bool) -> String {
     let now = chrono::Local::now();
     // Someone other than Sir: the time, who is asking and where they are — nothing of Sir's own
     // (his desktop, memories, calendar, where he is).
@@ -110,24 +109,22 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
     // raw foreground is JAI's own HUD whenever Sir typed into it.
     let foreground = tools.focus.foreground().map(|w| (w.title, w.process)).or(desk.foreground.clone());
     // The few core facts about Sir (per turn here, so the cached system prompt never changes)
-    // plus the ones relevant to this request.
-    let core = tools.memory.core_for_prompt(tools.config.read(|c| c.core_memories_in_prompt));
-    let mut memories = core;
-    for m in tools.memory.recall(Some(request), None, 5).unwrap_or_default() {
-        if !memories.iter().any(|k| k.key == m.key) {
-            memories.push(m);
+    // plus the ones relevant to this request: when his words are about himself. A question
+    // about the world is answered better without them, and sooner.
+    let mut memories = Vec::new();
+    if about_sir(&crate::ear::words(request)) {
+        memories = tools.memory.core_for_prompt(tools.config.read(|c| c.core_memories_in_prompt));
+        for m in tools.memory.recall(Some(request), None, 5).unwrap_or_default() {
+            if !memories.iter().any(|k| k.key == m.key) {
+                memories.push(m);
+            }
         }
     }
-    // Plain headings: a bracketed block invites the model to write bracketed notes of its own.
-    let mut out = String::from("LIVE SYSTEM CONTEXT (private notes for you; never read, quote or mention them):\n");
-    out.push_str(&format!("Time: {}\n", now.format("%A %-d %B %Y, %H:%M")));
-    out.push_str(&format!("Reply language: {}\n", language_rule(request)));
-    // (Spoken aloud is what his persona takes for granted: only another delivery is said.)
-    match voice {
-        VoiceGate::Speak => {}
-        VoiceGate::Silent => out.push_str(&format!("Input: {}. This reply is shown as text in the chat only (Sir will not hear it); plain sentences, short lists allowed.\n", source.label())),
-        VoiceGate::SpeakIfAlert => out.push_str(&format!("Input: {}. This reply is text only unless it is an alert.\n", source.label())),
-    }
+    // The lines beside the time and the language (`notes`).
+    // (How the reply is delivered is no note: a typed, muted or night-time question then got the
+    // whole block, and the 2B model answered "wie viele Tage hat ein Schaltjahr" in German,
+    // 2026-12-02. Text or speech, the answer is the same one sentence.)
+    let mut out = String::new();
     if let Some((game, played)) = crate::vram_guard::game_now() {
         out.push_str(&format!("Sir is playing {game} (for {} min); a question about a game, level or item means this one.\n", played.as_secs() / 60));
     }
@@ -192,15 +189,65 @@ pub async fn build(tools: &ToolContext, source: InputSource, voice: VoiceGate, r
     if let Some(summary) = earlier.filter(|s| !s.trim().is_empty()) {
         out.push_str(&format!("Earlier in this conversation: {summary}\n"));
     }
+    // What the model knows of the world stops years back: said only where the words ask for
+    // news or prices (in the persona, the line came back as a remark in every other answer).
+    if about(&["news", "price", "prices", "cost", "costs", "stock", "stocks", "bitcoin", "crypto", "latest", "nachrichten", "neuigkeiten", "preis", "preise", "kurs", "aktie", "aktien"]) {
+        out.push_str("What you know of news and prices is years old: say so rather than guess.\n");
+    }
     if !memories.is_empty() {
         out.push_str("What you know about Sir:\n");
         for m in memories {
             out.push_str(&format!("- {}: {}\n", m.key, m.value));
         }
     }
-    out.push_str("END OF LIVE SYSTEM CONTEXT");
     tracing::debug!("[CORTEX] Live context fused in {} ms ({})", fusing.elapsed().as_millis(), if ahead { "desktop and media read ahead" } else { "read now" });
-    out
+    notes(&now.format("%A %-d %B %Y, %H:%M").to_string(), request, &out)
+}
+
+/// Whether Sir's words are about himself ("what's my name", "I'm hungry", "what do you know
+/// about me", "recommend a film"): what JAI knows of him then rides along. A bare "me" is only
+/// whom something is for ("tell me a joke").
+fn about_sir(words: &[String]) -> bool {
+    const SIR: &[&str] = &[
+        "i", "im", "ive", "id", "my", "mine", "myself", "we", "us", "our", "ich", "mein", "meine", "meinen", "meinem", "meiner", "wir", "uns", "unser", "unsere", "recommend", "suggest",
+        "empfiehl", "empfehle",
+    ];
+    words.iter().any(|w| SIR.contains(&w.as_str()))
+        || words.windows(2).any(|p| matches!(p[0].as_str(), "about" | "of" | "for" | "über" | "von" | "für") && matches!(p[1].as_str(), "me" | "mich" | "mir"))
+}
+
+/// The notes on Sir's message: with nothing beside the time to say, one short line (the model
+/// reads every token of them anew each turn: a 150-token block cost a second before each answer);
+/// else the block under plain headings (a bracketed block invites the model to write bracketed
+/// notes of its own). German beside it: `brain` ends his message with the reply language.
+fn notes(time: &str, request: &str, lines: &str) -> String {
+    if lines.is_empty() {
+        let german = if crate::brain::german_requested(request) { " Sir asked for German: answer in German." } else { "" };
+        return format!("(It is {time}.{german})");
+    }
+    format!("LIVE SYSTEM CONTEXT (private notes for you; never read, quote or mention them):\nTime: {time}\nReply language: {}\n{lines}END OF LIVE SYSTEM CONTEXT", language_rule(request))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_plain_question_carries_one_short_line() {
+        let time = "Wednesday 2 December 2026, 00:40";
+        assert_eq!(notes(time, "what is the capital of Australia", ""), "(It is Wednesday 2 December 2026, 00:40.)");
+        assert!(notes(time, "antworte auf Deutsch: wie spät ist es", "").ends_with("answer in German.)"));
+        let block = notes(time, "what's my name", "What you know about Sir:\n- name: Max Mustermann\n");
+        assert!(block.starts_with("LIVE SYSTEM CONTEXT") && block.contains("\nTime: Wednesday 2 December 2026, 00:40\nReply language: British English only\n"), "{block}");
+        assert!(block.ends_with("- name: Max Mustermann\nEND OF LIVE SYSTEM CONTEXT"), "{block}");
+        let about = |s: &str| about_sir(&crate::ear::words(s));
+        for s in ["what's my name?", "I'm hungry, what should I eat", "what do you know about me", "recommend a film", "wie heiße ich", "was weißt du über mich"] {
+            assert!(about(s), "{s}");
+        }
+        for s in ["what is the capital of Australia", "who wrote Faust", "tell me a joke", "erzähl mir einen Witz", "how far away is the moon"] {
+            assert!(!about(s), "{s}");
+        }
+    }
 }
 
 /// The language rule of this turn: British English, whatever language Sir used, unless he asked

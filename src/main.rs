@@ -840,6 +840,7 @@ fn main() -> ExitCode {
             // what fell due meanwhile is dropped and told once.
             later::load();
             ear::set_db(&db);
+            speaker_id::preload();
             // The last clips of his own orders, when Sir has them kept (`voice_clips`).
             let keeps = session.app.config().read(|c| c.keep_voice_clips);
             if keeps {
