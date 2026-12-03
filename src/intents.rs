@@ -2146,7 +2146,7 @@ pub fn says_3d(text: &str) -> bool {
 /// Tokyo", "show the earthquakes in this area", "show me the flights over New York", "where is
 /// the ISS?". A question opens its panel too: every opening action is a `show…` or a `check…`,
 /// which only looks. Closing one is the board's ("close the globe", `intent_engine::block_close`).
-fn panel_command(text: &str, up: PanelsUp) -> Option<Value> {
+pub(crate) fn panel_command(text: &str, up: PanelsUp) -> Option<Value> {
     // "Hey JAI, check check the network": a word said twice in a row counts once.
     let said = normalize(text);
     let mut words: Vec<&str> = Vec::new();

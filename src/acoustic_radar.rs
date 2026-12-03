@@ -21,8 +21,11 @@ use crate::dsp::Biquad;
 const RATE: f32 = 16_000.0;
 const BLOCK: usize = 128;
 const BLOCK_MS: f64 = 8.0;
-/// Blocks after an onset that decide whether it was an impulse.
+/// Blocks after an onset's loudest block that decide whether it was an impulse.
 const DECAY_BLOCKS: usize = 6;
+/// How far after an onset its loudest block may come: the hands rustle before a clap (Sir's double
+/// claps of 2026-12-03 came out as a "Sound" and a "Single", measured from the rustle).
+const PEAK_BLOCKS: usize = 16;
 /// How far apart the first two claps of a run may be (a deliberate, loud double clap is slow:
 /// Sir's of 2026-11-21 were over 500 ms apart and came out as two runs).
 const CLAP_GAP_MS: f64 = 900.0;
@@ -64,6 +67,11 @@ enum Kind {
 #[derive(Debug, Clone)]
 struct Onset {
     at: f64,
+    /// The onset block's own energy.
+    start: f32,
+    /// Its loudest block: when, and how many blocks after the onset.
+    peak_ms: f64,
+    peak_block: usize,
     peak: f32,
     peak_low: f32,
     peak_high: f32,
@@ -200,18 +208,17 @@ impl AcousticRadar {
         }
         let mut out = None;
         if let Some(on) = self.onset.as_mut() {
-            if e > on.peak {
-                on.peak = e;
-                on.peak_low = el;
-                on.peak_high = eh;
-            }
             on.after.push(e);
-            if on.after.len() >= DECAY_BLOCKS {
+            if e > on.peak && on.after.len() <= PEAK_BLOCKS {
+                (on.peak, on.peak_low, on.peak_high, on.peak_ms, on.peak_block) = (e, el, eh, self.now_ms, on.after.len());
+            }
+            if on.after.len() >= on.peak_block + DECAY_BLOCKS {
                 let on = self.onset.take().expect("onset present");
+                self.refractory_until = on.peak_ms + 60.0;
                 if let Some(kind) = classify(&on, self.personal) {
                     // (The loud stretch it began is its own echo.)
                     self.loud_impulse |= self.loud_since.is_some_and(|since| since >= on.at);
-                    out = self.pattern(kind, on.at);
+                    out = self.pattern(kind, on.peak_ms);
                 }
             }
         } else if listening && self.now_ms >= self.refractory_until {
@@ -227,8 +234,7 @@ impl AcousticRadar {
                 floor = floor.min(1e-6);
             }
             if e > self.background * k && e > floor && (!inside || e > self.prev * JUMP) {
-                self.onset = Some(Onset { at: self.now_ms, peak: e, peak_low: el, peak_high: eh, after: Vec::with_capacity(DECAY_BLOCKS) });
-                self.refractory_until = self.now_ms + 60.0;
+                self.onset = Some(Onset { at: self.now_ms, start: e, peak_ms: self.now_ms, peak_block: 0, peak: e, peak_low: el, peak_high: eh, after: Vec::with_capacity(DECAY_BLOCKS) });
             }
         }
         // A sound that lasts: loud for a while, short breaks inside it (the two tones of a bell)
@@ -343,11 +349,23 @@ impl AcousticRadar {
     }
 }
 
-/// An impulse that fell away fast: a clap (broadband, bright) or a knock (low, dull).
+/// An impulse that rose and fell away fast: a clap (broadband, bright) or a knock (low, dull).
 /// Taught (`personal`), more echo may follow and an impulse between bright and dull counts too:
 /// his snap through a headset's microphone.
 fn classify(on: &Onset, personal: Option<Personal>) -> Option<Kind> {
-    let tail: f32 = on.after[3..].iter().sum::<f32>() / (on.after.len() - 3).max(1) as f32;
+    // Its loudest block stands far over the block two before it: a swell of the hands that rises
+    // and falls is none, however fast it falls. (A peak in the first two blocks rose from under
+    // the onset's own threshold.)
+    let before = match on.peak_block {
+        0 | 1 => 0.0,
+        2 => on.start,
+        b => on.after[b - 3],
+    };
+    if on.peak < 4.0 * before {
+        return None;
+    }
+    let late = &on.after[on.peak_block + 3..];
+    let tail: f32 = late.iter().sum::<f32>() / late.len().max(1) as f32;
     if tail > on.peak * personal.map_or(0.25, |his| his.tail) {
         return None;
     }
@@ -575,6 +593,76 @@ mod tests {
             ("the room alone, however open", heard(&room(4000), Some(his)), vec![]),
         ];
         let wrong: Vec<String> = found.iter().filter(|(_, got, want)| got != want).map(|(what, got, want)| format!("{what}: {got:?}, not {want:?}")).collect();
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
+    }
+
+    /// Sir's double claps of 2026-12-03 came out as a "Sound" and a "Single" (the model: "Clapping
+    /// 45 %", "Clapping 37 %"): his hands rustled before the first clap, the onset was taken there,
+    /// and the clap itself, three blocks on, counted as the rustle's slow decay. Each clap is now
+    /// measured from its loudest block, whatever rustled first, taught or not, however it echoes.
+    #[test]
+    fn a_clap_after_a_rustle_of_the_hands_still_counts() {
+        // (Swelling into the clap, or rising and falling on its own.)
+        let rustle_shaped = |ms: usize, rms: f32, falls: bool| -> Vec<f32> {
+            let mut seed = 31u32;
+            let mut lp = crate::dsp::Biquad::low_pass(1200.0, RATE);
+            let n = ms * 16;
+            (0..n)
+                .map(|i| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    let at = i as f32 / n as f32;
+                    lp.process((((seed >> 16) as f32 / 32768.0) - 1.0) * rms * 3.0 * if falls { (std::f32::consts::PI * at).sin() } else { at })
+                })
+                .collect()
+        };
+        let rustle = |ms: usize, rms: f32| rustle_shaped(ms, rms, false);
+        let body_clap = |tau: f32, echo: f32| -> Vec<f32> {
+            let mut seed = 777u32;
+            (0..16 * 500)
+                .map(|i| {
+                    seed = seed.wrapping_mul(1_103_515_245).wrapping_add(12345);
+                    let t = i as f32;
+                    (((seed >> 16) as f32 / 32768.0) - 1.0) * 0.3 * ((-t / tau).exp() + echo * (-t / 3000.0).exp())
+                })
+                .collect()
+        };
+        let mut wrong = Vec::new();
+        for personal in [None, Some(Personal { gate: 12.0, tail: 0.6 })] {
+            let heard = |sounds: &[(usize, Vec<f32>)], ms: usize| {
+                let mut r = AcousticRadar::new(1.0);
+                r.set_personal(personal);
+                run(&mut r, &scene(ms, sounds))
+            };
+            for pre in [0usize, 20, 40, 60, 100] {
+                for rms in [0.002f32, 0.006] {
+                    for (tau, echo) in [(40.0f32, 0.15f32), (100.0, 0.25), (160.0, 0.4)] {
+                        let what = format!("taught {}, a rustle of {pre} ms at {rms}, a clap of {tau} with echo {echo}", personal.is_some());
+                        for gap in [450usize, 650, 850] {
+                            let mut sounds = vec![(1500, body_clap(tau, echo)), (1500 + gap, body_clap(tau, echo))];
+                            if pre > 0 {
+                                sounds.push((1500 - pre, rustle(pre, rms)));
+                            }
+                            let got = heard(&sounds, 1500 + gap + 2500);
+                            if got != [AcousticEvent::Claps { count: 2 }] {
+                                wrong.push(format!("{what}, {gap} ms apart: {got:?}"));
+                            }
+                        }
+                        // One clap after a rustle is one impulse, never a sound that lasts.
+                        let got = heard(&[(1500, body_clap(tau, echo)), (1500 - pre, rustle(pre.max(1), rms))], 4000);
+                        if got != [AcousticEvent::Single] {
+                            wrong.push(format!("{what}, one clap: {got:?}"));
+                        }
+                    }
+                }
+            }
+            // (A rustle alone, rising and falling as hands do, is no impulse.)
+            for (ms, rms) in [(150usize, 0.006f32), (300, 0.006), (300, 0.02)] {
+                let got = heard(&[(1500, rustle_shaped(ms, rms, true))], 4000);
+                if got.iter().any(|e| matches!(e, AcousticEvent::Claps { .. } | AcousticEvent::Single)) {
+                    wrong.push(format!("a rustle of {ms} ms at {rms} alone: {got:?}"));
+                }
+            }
+        }
         assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 

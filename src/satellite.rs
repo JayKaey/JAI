@@ -1054,13 +1054,10 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
          2. It runs through a secure HTTPS tunnel, so it works from anywhere in the world over 4G/5G mobile data or any Wi-Fi — no same Wi-Fi needed.\n\
          3. In Safari or Chrome tap Share → \"Add to Home Screen\", open it from there and allow Microphone and Location (GPS).";
     // Whether the address stays: a permanent one keeps the home-screen icon working for good.
-    let (stays, stays_spoken) = if tunnel.permanent {
-        ("This address is permanent: it is the same after every restart, so the home-screen icon keeps working.", "The address is permanent, so the icon on your phone keeps working.")
+    let stays = if tunnel.permanent {
+        "This address is permanent: it is the same after every restart, so the home-screen icon keeps working."
     } else {
-        (
-            "This is a quick-tunnel address: it changes whenever the tunnel restarts (ask me again for the new QR code). For one address that never changes, set a permanent address under Integrations → Quick Connections → Mobile satellite.",
-            "This address changes when I restart; a permanent one can be set in the integrations hub.",
-        )
+        "This is a quick-tunnel address: it changes whenever the tunnel restarts (ask me again for the new QR code). For one address that never changes, set a permanent address under Integrations → Quick Connections → Mobile satellite."
     };
     match worldwide {
         Some(link) => Ok(format!(
@@ -1068,12 +1065,12 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
              The pairing key is remembered on the phone. {stays}\n\
              At home you can also use the local link ({ip}): {local}\n\
              This PC and JAI must stay on.\n\
-             Spoken: The worldwide QR code is on your screen, Sir. Scan it with your phone, or open the link. It runs through a secure tunnel, so it works anywhere over 4G or 5G, no shared Wi-Fi required. {stays_spoken} Then tap Add to Home Screen and allow the microphone and location."
+             Spoken: The worldwide QR code is on your screen, Sir."
         )),
         None => Ok(format!(
             "J.A.I. on your phone, anywhere in the world:\nThe worldwide HTTPS tunnel is {} — {}. The pairing window shows its QR code the moment it is online.\n{steps}\n\
              Meanwhile, on this Wi-Fi ({ip}): {local}\n\
-             Spoken: I'm bringing the secure worldwide tunnel online, Sir; its QR code appears on your screen in a moment. Scan it, and it works anywhere over 4G or 5G, no shared Wi-Fi required. Then tap Add to Home Screen and allow the microphone and location.",
+             Spoken: I'm bringing the secure worldwide tunnel online, Sir; its QR code appears on your screen in a moment.",
             tunnel.state, tunnel.detail
         )),
     }

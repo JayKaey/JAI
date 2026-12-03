@@ -332,6 +332,52 @@ pub async fn execute(tools: &ToolContext, name: &str, args: &Value) -> ToolOutco
     first
 }
 
+/// `execute`, run to its end even when the turn that asked for it is superseded: "open the
+/// Earth" and, a breath later, "turn the music down" (Sir, 2026-12-03: "do multiple commands
+/// directly in a row"). The next order stops the last one's voice, never its work; a turn that
+/// stops waiting leaves the call running.
+pub async fn finish(tools: &ToolContext, name: &str, args: &Value) -> ToolOutcome {
+    let (tools, name, args) = (tools.clone(), name.to_string(), args.clone());
+    let (tool, called) = (name.clone(), args.clone());
+    tokio::spawn(crate::live_self_tester::carry(async move { execute(&tools, &name, &args).await })).await.unwrap_or_else(|e| {
+        warn!("[CORTEX] {tool} stopped: {e}");
+        stopped(tool, called)
+    })
+}
+
+/// Stages one after another, the lanes of each side by side (`run_lanes`), run to their end as
+/// `finish` runs one call.
+pub async fn finish_stages(tools: &ToolContext, stages: Vec<Vec<Lane>>) -> Vec<(usize, ToolOutcome)> {
+    let tools = tools.clone();
+    let work = tokio::spawn(crate::live_self_tester::carry(async move {
+        let mut done = Vec::new();
+        for lanes in stages {
+            done.extend(run_lanes(tools.clone(), lanes).await);
+        }
+        done
+    }));
+    work.await.unwrap_or_else(|e| {
+        warn!("[CORTEX] A run of stages stopped: {e}");
+        Vec::new()
+    })
+}
+
+/// The outcome of a call whose task stopped before it could answer.
+fn stopped(tool: String, args: Value) -> ToolOutcome {
+    ToolOutcome {
+        tool,
+        args,
+        output: "Error: the tool stopped unexpectedly.".to_string(),
+        success: false,
+        duration_ms: 0,
+        memories_changed: false,
+        skills_changed: false,
+        shutdown_requested: false,
+        modality_changed: false,
+        state_changed: false,
+    }
+}
+
 // ----------------------------------------------------------------------- side by side ----
 
 /// Whether these calls may run concurrently: more than one, and every one only reads.
@@ -359,24 +405,7 @@ pub async fn run_parallel(tools: &ToolContext, calls: Vec<(String, Value)>) -> V
     let slowest = outcomes.iter().flatten().map(|o| o.duration_ms).max().unwrap_or(0);
     let total: u64 = outcomes.iter().flatten().map(|o| o.duration_ms).sum();
     info!("[CORTEX] {} reads side by side in {} ms (slowest {slowest} ms; one after another: {total} ms)", calls.len(), started.elapsed().as_millis());
-    outcomes
-        .into_iter()
-        .zip(calls)
-        .map(|(outcome, (tool, args))| {
-            outcome.unwrap_or(ToolOutcome {
-                tool,
-                args,
-                output: "Error: the tool stopped unexpectedly.".to_string(),
-                success: false,
-                duration_ms: 0,
-                memories_changed: false,
-                skills_changed: false,
-                shutdown_requested: false,
-                modality_changed: false,
-                state_changed: false,
-            })
-        })
-        .collect()
+    outcomes.into_iter().zip(calls).map(|(outcome, (tool, args))| outcome.unwrap_or_else(|| stopped(tool, args))).collect()
 }
 
 /// One lane of a protocol: steps that keep their order, as (step index, tool, arguments).

@@ -3,8 +3,9 @@
 //! laid out … all existing protocols should get shown there too"). On the left his protocols and
 //! the built-in ones, the rules he said aloud ("whenever I clap twice, …") and J.A.I.'s own
 //! reactions to two claps and a knock. A protocol reads as 01 STARTS WHEN (a phrase he says, a
-//! sound, a program, a time, a friend's PC: any one of them) → 02 THEN I DO (its steps in order,
-//! "tell me" among them). The strip on top says how that works and what he heard last.
+//! sound, a program, a time, a friend's PC: any one of them) → 02 THEN I DO (its steps, all at
+//! once unless one says "wait", "tell me" among them; whether its line is said). The strip on top
+//! says how that works and what he heard last.
 //! `protocols` keeps and runs them, `kit_notes` watches the starts, `sound_sense` names sounds.
 
 use super::{strip_ink, strip_muted};
@@ -60,6 +61,8 @@ struct Form {
     say: Vec<String>,
     when: Vec<String>,
     steps: Vec<Step>,
+    /// It starts without its line ("Activating the …").
+    quiet: bool,
     /// The rule this protocol is made from: dropped once it is saved.
     from_rule: Option<String>,
     adding: Adding,
@@ -114,6 +117,7 @@ impl Form {
             say: p.trigger_phrases.clone(),
             when: p.when.clone(),
             steps: p.steps.clone(),
+            quiet: p.quiet,
             ..Form::default()
         });
     }
@@ -177,7 +181,7 @@ fn save(f: &mut Form, store: &ProtocolStore) -> Result<Protocol, String> {
         return Err(format!("There is a {} already: choose it on the left to change it.", protocols::display_name(&other.name)));
     }
     let description = store.get(&chosen).map(|p| p.description).unwrap_or_default();
-    let saved = store.save(Protocol { name: f.name.clone(), description, trigger_phrases: f.say.clone(), steps: f.steps.clone(), when: f.when.clone() })?;
+    let saved = store.save(Protocol { name: f.name.clone(), description, trigger_phrases: f.say.clone(), steps: f.steps.clone(), when: f.when.clone(), quiet: f.quiet })?;
     if !chosen.is_empty() && chosen != saved.name {
         store.delete(&chosen);
     }
@@ -205,7 +209,7 @@ fn how_it_works(ui: &mut Ui) {
     let t = holo::theme();
     for (n, head, words) in [
         ("01", "STARTS WHEN", "something sets it off: a phrase you say, a sound I hear, a program, a time of day or a friend's PC. Any one is enough."),
-        ("02", "THEN I DO", "its steps, top to bottom, as if you had said them. A step \"tell me\" has me say what happened."),
+        ("02", "THEN I DO", "its steps, all at once, as if you had said them; \"wait 10 seconds\" holds back the ones after it. A step \"tell me\" has me say what happened."),
         ("03", "BY VOICE", "\"whenever I clap twice, open Spotify\" or \"when you hear knocking, tell me\" makes a rule. Rules are listed here too."),
     ] {
         ui.horizontal_wrapped(|ui| {
@@ -506,7 +510,7 @@ fn then_i_do(ui: &mut Ui, f: &mut Form) {
             f.add_step("tell me");
         }
     });
-    ui.add(Label::new(RichText::new("A step is anything you would say to me: \"open Spotify\", \"play my rock playlist\", \"set the volume to 30\", \"tell Max's PC to open Minecraft\".").font(holo::font(Face::Body, 11.5)).color(t.faint())).wrap());
+    ui.add(Label::new(RichText::new("A step is anything you would say to me: \"open Spotify\", \"play my rock playlist\", \"set the volume to 30\", \"tell Max's PC to open Minecraft\". They all start at once; \"wait 10 seconds\" holds back the steps after it.").font(holo::font(Face::Body, 11.5)).color(t.faint())).wrap());
 }
 
 fn editor(ui: &mut Ui, f: &mut Form, desk: &Desk) {
@@ -522,8 +526,14 @@ fn editor(ui: &mut Ui, f: &mut Form, desk: &Desk) {
     holo_ui::head(ui, "01  STARTS WHEN  ·  ANY ONE OF THESE");
     starts_when(ui, f);
     ui.add_space(8.0);
-    holo_ui::head(ui, "02  THEN I DO  ·  IN THIS ORDER");
+    holo_ui::head(ui, "02  THEN I DO  ·  ALL AT ONCE");
     then_i_do(ui, f);
+    ui.add_space(6.0);
+    let mut speaks = !f.quiet;
+    let line = protocols::activating(if f.name.trim().is_empty() { "new" } else { &f.name });
+    if holo_ui::toggle(ui, &mut speaks, format!("I say \"{line}\" as it starts")).changed() {
+        f.quiet = !speaks;
+    }
     ui.add_space(10.0);
     ui.horizontal(|ui| {
         if holo_ui::key(ui, "SAVE").clicked() {
@@ -753,8 +763,10 @@ mod tests {
         f.add_step("open Spotify");
         f.add_step("tell me");
         f.step = "play my rock playlist".into();
+        // (His switch: it starts without its line.)
+        f.quiet = true;
         let p = save(&mut f, &store).unwrap();
-        assert_eq!((p.name.as_str(), p.trigger_phrases.as_slice(), p.when.as_slice(), p.steps.len()), ("wake up", ["lights up max is here".to_string()].as_slice(), ["Max comes online".to_string(), "Someone knocks".to_string()].as_slice(), 3));
+        assert_eq!((p.name.as_str(), p.trigger_phrases.as_slice(), p.when.as_slice(), p.steps.len(), p.quiet), ("wake up", ["lights up max is here".to_string()].as_slice(), ["Max comes online".to_string(), "Someone knocks".to_string()].as_slice(), 3, true));
         assert!(p.steps.iter().all(|s| s.tool == protocols::ORDER));
         assert!(f.step.is_empty(), "the typed step was added");
         f.name = "welcome".into();
@@ -764,7 +776,7 @@ mod tests {
         assert!(save(&mut f, &store).unwrap_err().contains("Gaming Protocol already"));
         let mut loaded = Form::default();
         loaded.load(store.get("welcome").as_ref());
-        assert_eq!((loaded.say.len(), loaded.when.len(), loaded.steps.iter().map(Step::words).collect::<Vec<_>>()), (1, 2, vec!["open Spotify".to_string(), "tell me".into(), "play my rock playlist".into()]));
+        assert_eq!((loaded.say.len(), loaded.when.len(), loaded.steps.iter().map(Step::words).collect::<Vec<_>>(), loaded.quiet), (1, 2, vec!["open Spotify".to_string(), "tell me".into(), "play my rock playlist".into()], true));
         assert!(store.delete("welcome"));
     }
 
@@ -802,6 +814,7 @@ mod tests {
             trigger_phrases: vec!["who is at the door".into()],
             when: vec!["Someone knocks".into(), "Max comes online".into()],
             steps: ["tell me", "pause the music", "tell Max's PC to open Minecraft"].iter().filter_map(|l| Step::of_line(l)).collect(),
+            quiet: false,
         }));
         form().said = ("Saved. Say \"engage the door watch protocol\" or \"who is at the door\".".into(), false);
         let mut stage = Stage::new(egui::vec2(940.0, 700.0));
@@ -816,7 +829,7 @@ mod tests {
         };
         let frame = draw(&mut stage, "panel_protocols");
         for text in [
-            "STARTS WHEN", "THEN I DO", "I HEAR", "knocking", "NEW PROTOCOL", "PROTOCOLS", "Gaming Protocol", "SAID ALOUD", "I clap twice", "MY OWN", "Two claps", "Knocking", "YOU SAY", "SOUND", "Someone knocks", "PC", "Tell me what happened", "pause the music", "A SOUND", "SAVE", "RUN NOW", "DELETE",
+            "STARTS WHEN", "THEN I DO", "ALL AT ONCE", "Activating the Door Watch Protocol", "I HEAR", "knocking", "NEW PROTOCOL", "PROTOCOLS", "Gaming Protocol", "SAID ALOUD", "I clap twice", "MY OWN", "Two claps", "Knocking", "YOU SAY", "SOUND", "Someone knocks", "PC", "Tell me what happened", "pause the music", "A SOUND", "SAVE", "RUN NOW", "DELETE",
         ] {
             assert!(!frame.find_text(text).is_empty(), "{text} is not in the protocol window");
         }
@@ -860,6 +873,7 @@ mod tests {
             trigger_phrases: vec!["long watch".into()],
             when: vec!["Someone knocks".into()],
             steps: lines.iter().filter_map(|l| Step::of_line(l)).collect(),
+            quiet: false,
         }));
         let window = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(720.0, 520.0));
         let mut stage = Stage::new(egui::vec2(740.0, 540.0));

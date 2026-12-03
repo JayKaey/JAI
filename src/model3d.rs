@@ -1512,7 +1512,7 @@ fn open_studio() -> String {
     let job = begin("Arc reactor", "Built-in", "", None);
     let model = scene3d::build(&arc_reactor_doc());
     deliver(job, model, Delivery { source: "Built-in".into(), title: Some("Arc reactor".into()), ..Delivery::default() });
-    reply("3D studio open with the arc reactor. Ask for anything: \"render me an Iron Man suit in 3D\".", "The studio is up, Sir. What shall I build?")
+    reply("3D studio open with the arc reactor.", "The 3D studio is open, Sir.")
 }
 
 fn arc_reactor_doc() -> scene3d::SceneDoc {

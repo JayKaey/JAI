@@ -388,7 +388,10 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
                 // A run counts only when the model hears clapping in it, more than ticking: while it
                 // was unsure the radar's run held, and two ticks of a clock, a keyboard or a mouse
                 // made a double clap (Sir, 2026-11-26; his real claps score 24-58 %, those ticks 0-5 %).
-                (clap >= if knows_his_claps { 0.3 } else { 0.2 } && clap > of(TICK)).then_some(Sound::Claps(count as u8))
+                // Clapping as the model's surest word counts too: his double clap of 2026-12-03 was
+                // "Clapping 22 %, Slap 21 %" and let go.
+                let surest = top(p, 1).first().is_some_and(|&(i, s)| CLAP.contains(&i) && s >= 0.15);
+                ((surest || clap >= if knows_his_claps { 0.3 } else { 0.2 }) && clap > of(TICK)).then_some(Sound::Claps(count as u8))
             }
         }
         AcousticEvent::Knock { .. } => (typing <= knock.max(0.1) && !(music > 0.5 && knock < 0.1)).then_some(Sound::Knock),
@@ -857,6 +860,11 @@ mod tests {
         assert_eq!(judge_by(claps, Some(&scores_with(&[])), &clicks, &[]), None, "nor anyone's: the model hears no clapping");
         assert_eq!(judge_by(claps, Some(&scores_with(&[(407, 0.5)])), &his_two, &taught), None, "a clock ticking over it");
         assert_eq!(judge_by(claps, Some(&scores_with(&[(386, 0.6)])), &his_two, &taught), None, "typing over it");
+        // A run the prints do not know counts when clapping is the model's surest word (Sir's log,
+        // 2026-12-03), never when it is only a little like clapping.
+        assert_eq!(judge_by(claps, Some(&scores_with(&[(63, 0.22), (467, 0.21)])), &[], &taught), Some(Sound::Claps(2)), "Clapping 22 %, Slap 21 %");
+        assert_eq!(judge_by(claps, Some(&scores_with(&[(63, 0.12)])), &[], &taught), None, "clapping, unsure");
+        assert_eq!(judge_by(claps, Some(&scores_with(&[(504, 0.25), (63, 0.22)])), &[], &taught), None, "a sound effect first");
         assert_eq!(judge_by(AcousticEvent::Single, None, &his(3, 0.2, CLAPPED, 40.0), &taught), None, "a lone clap of his is no gesture");
         // The radar opens to the softest of his, and to his echo.
         let open = opening(&taught).unwrap();

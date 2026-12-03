@@ -310,7 +310,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             if !outcome.success {
                 return Err(outcome.output.trim_start_matches("Error: ").to_string());
             }
-            Ok(format!("{}\nSpoken: The Simulation Lab is open{on}, Sir. Drag the sliders, or just tell me what to change.", outcome.output))
+            Ok(format!("{}\nSpoken: The Simulation Lab is open{on}, Sir.", outcome.output))
         }
         JaiSubWindow::MobileSatelliteQr => {
             let outcome = Box::pin(ctx.execute("show_mobile_satellite_instructions", &json!({}))).await;
@@ -319,7 +319,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             }
             // The satellite tool opens the pairing window (QR code + link) itself.
             let display = display_part(&outcome.output);
-            Ok(format!("{display}\nSpoken: Your pairing QR code is up{on}, Sir. Scan it with your phone's camera."))
+            Ok(format!("{display}\nSpoken: Your pairing QR code is up{on}, Sir."))
         }
         JaiSubWindow::WorkoutAndFinance => {
             crate::gui::open_workout();

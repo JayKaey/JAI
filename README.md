@@ -72,6 +72,11 @@ nächstes" are carried out though no rule holds them, and a new way of saying so
 for every tool he has. The checks are those of every order: a plain question only reads, and
 what cannot be taken back with a word is asked first.
 
+Several orders in one sentence run side by side ("open the earth and zoom into New York": a
+panel one of them opens is up for the ones after it), and orders said one right after another
+all happen: the next one stops his voice, never the work of the one before. Asked to open a
+window, he opens it and says that it is open, nothing more.
+
 He learns your wording. An order the model worked out and carried out is kept with its call;
 the next time you say it he needs no model and does it at once (music, volume, programs,
 windows, his own views and whatever only reads; a message, a file or a command is worked out
@@ -321,12 +326,15 @@ of yours on the same sound). A protocol reads in two steps. 01 STARTS WHEN, any 
 a phrase you SAY ("wake up, daddy's home": a protocol's phrase wins over every other reading of
 it), a sound, a program starting or closing, a time of day or a friend's PC ("whenever Max plays
 Minecraft", "whenever Max's PC comes online"), each added with its ADD key; "engage the gaming
-protocol" always works. 02 THEN I DO, the orders in order, as you would say them ("open the earth
-on Max's PC" runs on that PC), or TELL ME. A line he does not understand is refused when you save,
-with the reason; RUN NOW runs it; MAKE IT A PROTOCOL turns a rule said aloud into one. Every PC of
-the link tells the main PC which game it runs. As a protocol starts he says one line, "Activating
-the Gaming Protocol, Sir.", and runs its orders without a word: only an order that asks something
-("what's the weather") is answered aloud, and one that failed is told afterwards.
+protocol" always works. 02 THEN I DO, the orders as you would say them ("open the earth on Max's
+PC" runs on that PC), or TELL ME. They all start at once, the moment the protocol is engaged; only
+a step "wait 10 seconds" ("warte 2 Minuten") holds back the steps after it, which then run even if
+you speak meanwhile. A line he does not understand is refused when you save, with the reason; RUN
+NOW runs it; MAKE IT A PROTOCOL turns a rule said aloud into one. Every PC of the link tells the
+main PC which game it runs. As a protocol starts he says one line, "Activating the Gaming Protocol,
+Sir." (its switch under the steps leaves it out), and runs its orders without a word: only an order
+that asks something ("what's the weather") is answered aloud, after the rest, and one that failed
+is told afterwards.
 
 Sounds start rules and protocols too: "when I clap twice, open Spotify", "when someone knocks,
 tell me", "if the doorbell rings, pause the music", "wenn es klopft, sag mir Bescheid", "when

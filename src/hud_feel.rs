@@ -610,7 +610,7 @@ pub fn spoken(args: &Value) -> Option<String> {
         return Some(start_said(v, crate::kit_pc::starts_with_system()));
     }
     if on("show_board") == Some(true) {
-        return Some("The board, Sir. It goes again when we are done.".into());
+        return Some("The board is open, Sir.".into());
     }
     if let Some(v) = on("start_muted") {
         return say("From now on I start with the microphone off, Sir. Your mute key turns it on.", "From now on I start listening, Sir.", v);
@@ -659,13 +659,14 @@ pub fn spoken(args: &Value) -> Option<String> {
         return Some("My windows, Sir, in front of the rest.".to_string());
     }
     if on("background_window") == Some(true) {
-        return Some("Your background, Sir: a picture, a video or a folder, for every monitor or for each.".to_string());
+        return Some("The background window is open, Sir.".to_string());
     }
+    // (A window opened is said to be open, nothing more: what it does he sees. Sir, 2026-12-03.)
     if on("protocol_window") == Some(true) {
-        return Some("Your protocols, Sir. Say it, or when it happens, and what I do then.".to_string());
+        return Some("The protocol window is open, Sir.".to_string());
     }
     if on("hotkeys_window") == Some(true) {
-        return Some("My keys, Sir. Press SET beside one, then the new key.".to_string());
+        return Some("The key window is open, Sir.".to_string());
     }
     if let Some(v) = on("subtitles_translate").filter(|_| on("subtitles") != Some(false)) {
         return say("Subtitles in English, Sir.", "Subtitles in the language spoken, Sir.", v);
@@ -699,7 +700,7 @@ pub fn spoken(args: &Value) -> Option<String> {
         return say("From now on I answer to your voice alone, Sir.", "I'll answer to anyone again, Sir.", v);
     }
     if on("settings_panel") == Some(true) {
-        return Some("Everything I can be set to, Sir, in one place.".to_string());
+        return Some("The settings are open, Sir.".to_string());
     }
     if let Some(v) = on("orb_words") {
         return say("What is said stands beside the orb again, Sir.", "Just the orb from now on, Sir.", v);
@@ -717,7 +718,7 @@ pub fn spoken(args: &Value) -> Option<String> {
         return say("The date stands under the clock, Sir.", "The clock alone, Sir.", v);
     }
     if let Some(v) = on("desk_clock") {
-        return say("The clock is on your desktop, Sir. Drag it wherever you like.", "The clock is gone, Sir.", v);
+        return say("The clock is on your desktop, Sir.", "The clock is gone, Sir.", v);
     }
     if on("next_now") == Some(true) {
         return Some(next_now().unwrap_or_else(|| "I can't tell from here what comes next, Sir.".to_string()));

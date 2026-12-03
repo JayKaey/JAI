@@ -1731,7 +1731,8 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
         "show_world_tour" | "world_tour" | "tour" | "world_briefing" | "whats_happening" => Action::Tour,
         "stop_tour" | "end_tour" => Action::StopTour,
         "hide_layer" if text("layer").as_deref().and_then(Layer::parse).is_none() && text("layer").as_deref().and_then(Overlay::parse).is_some() => Action::Overlay(overlay(text("layer"))?, false),
-        "show" | "open" => Action::Show,
+        // ("Open the Earth at New York": the place is where it opens.)
+        "show" | "open" => place.map_or(Action::Show, Action::Place),
         "show_satellite" | "satellite" => Action::Satellite,
         "show_holo" | "holo" | "show_holographic" => Action::Holo,
         "show_place" | "fly_to" | "place" => Action::Place(place.ok_or("show_place needs a place to fly to")?),
@@ -4536,7 +4537,8 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         crate::flight_track::stop();
     }
     match action {
-        Action::Show => ("The Earth is open: the globe with earthquakes, storms, wildfires and the ISS.".into(), "The Earth is on your display, Sir. You can spin or zoom it as you like.".into()),
+        // (Opened and said so: what it can do he sees, Sir, 2026-12-03.)
+        Action::Show => ("The Earth is open.".into(), "The Earth is open, Sir.".into()),
         Action::Satellite => {
             let imagery = {
                 let mut st = state();
@@ -6119,6 +6121,7 @@ mod tests {
         assert_eq!(a(json!({"action": "show_place", "place": "Tokyo"})), Ok(Action::Place("Tokyo".into())));
         assert!(a(json!({"action": "show_place"})).is_err());
         assert_eq!(a(json!({"view": "earth", "place": "New York"})), Ok(Action::Place("New York".into())));
+        assert_eq!(a(json!({"view": "earth", "action": "show", "place": "New York"})), Ok(Action::Place("New York".into())), "opened at a place");
         assert_eq!(a(json!({"action": "show_quakes", "place": "here"})), Ok(Action::Quakes { place: Some("here".into()), radius_km: None }));
         assert_eq!(a(json!({"action": "show_quakes", "place": "Naples", "radius_km": 300})), Ok(Action::Quakes { place: Some("Naples".into()), radius_km: Some(300.0) }));
         assert_eq!(a(json!({"action": "show_quakes", "radius_km": "200"})), Ok(Action::Quakes { place: None, radius_km: Some(200.0) }));
@@ -6318,7 +6321,7 @@ mod tests {
         close();
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show"}))).unwrap();
         assert!(is_open());
-        assert!(out.ends_with("Spoken: The Earth is on your display, Sir. You can spin or zoom it as you like."), "{out}");
+        assert!(out.ends_with("Spoken: The Earth is open, Sir."), "{out}");
         assert!(state().demo);
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_satellite"}))).unwrap();
         assert!(out.ends_with("Spoken: The satellite view is now active, Sir."));

@@ -1800,6 +1800,7 @@ impl ToolContext {
                             description: str_arg(args, &["description"]).map(String::from).unwrap_or_else(|| format!("Captured workspace: {}.", summary.join(", "))),
                             trigger_phrases: Vec::new(),
                             steps,
+                            quiet: false,
                         })
                         .map(|p| {
                             // (A desk layout just kept is his by its name at once: "the
@@ -1819,19 +1820,42 @@ impl ToolContext {
             run if protocols::RUNS.contains(&run) => match self.protocols.get(name) {
                 None => Err(self.no_protocol(name)),
                 Some(p) => {
-                    // Steps in his own words follow the rest, one after the other, as if he had
-                    // said them.
-                    let (said, steps): (Vec<protocols::Step>, Vec<protocols::Step>) = p.steps.iter().cloned().partition(|s| s.tool == protocols::ORDER);
-                    // ("Tell me" is said at once: what set the protocol off.)
-                    let (told, orders): (Vec<String>, Vec<String>) = said.iter().filter_map(|s| s.args["order"].as_str().map(String::from)).partition(|order| crate::kit_notes::is_tell_me(order));
+                    // Every step starts at once (Sir, 2026-12-03), his own words too when the fast
+                    // path knows them; "wait 10 seconds" holds back what follows it. A question, or
+                    // words only the language model understands, follow as if he had said them.
+                    let (mut phases, told) = protocols::phases(&p.steps);
                     let because = str_arg(args, &["because"]);
-                    if let Some(news) = because.filter(|_| !told.is_empty()) {
+                    if let Some(news) = because.filter(|_| told) {
                         let _ = self.stark.events.send(crate::stark::StarkEvent::Alert(news.to_string()));
                     }
                     // Its one line, when no turn of his says it: set off by a time or a rule, or by
-                    // RUN NOW in its window. (Set off by a sound, `quiet`: not a word of his own.)
-                    if (because.is_some() && args["quiet"] != true) || args["announce"] == true {
+                    // RUN NOW in its window. (Set off by a sound, `quiet`: not a word of his own;
+                    // none at all when he switched its line off.)
+                    if !p.quiet && ((because.is_some() && args["quiet"] != true) || args["announce"] == true) {
                         let _ = self.stark.events.send(crate::stark::StarkEvent::Say(protocols::activating(&p.name)));
+                    }
+                    let (_, steps, orders) = phases.remove(0);
+                    let later: String = phases.iter().map(|(wait, steps, orders)| format!("\nAfter {} s more: {}.", wait.as_secs(), steps.iter().map(protocols::Step::words).chain(orders.iter().cloned()).collect::<Vec<_>>().join(", "))).collect();
+                    // What follows a pause runs on its own, its wait counted from now: a word of his
+                    // meanwhile stops none of it.
+                    if !phases.is_empty() {
+                        let (tools, name) = (self.clone(), p.name.clone());
+                        tokio::spawn(crate::live_self_tester::carry(async move {
+                            for (wait, steps, orders) in phases {
+                                tokio::time::sleep(wait).await;
+                                for stage in protocols::plan(&steps) {
+                                    let lanes = stage.iter().map(|lane| lane.iter().map(|i| (*i, steps[*i].tool.clone(), steps[*i].args.clone())).collect()).collect();
+                                    for (index, outcome) in crate::hyper_cortex::run_lanes(tools.clone(), lanes).await.into_iter().filter(|(_, o)| !o.success) {
+                                        warn!("[PROTOCOL] '{name}': {} failed after its pause: {}", steps[index].tool, outcome.output.lines().next().unwrap_or(""));
+                                    }
+                                }
+                                // shortcut: `run_macro` drops these while the orders before the pause still run;
+                                // queue macros if a protocol mixes long model orders with short pauses.
+                                if !orders.is_empty() {
+                                    let _ = tools.stark.events.send(crate::stark::StarkEvent::RunMacro { name: format!("{name} protocol"), steps: orders, quiet: true });
+                                }
+                            }
+                        }));
                     }
                     let p = Protocol { steps, ..p };
                     // Steps on different things (each app, the music, JAI's own windows)
@@ -1873,7 +1897,7 @@ impl ToolContext {
                         let first = outcome.output.lines().next().unwrap_or("").chars().take(120).collect::<String>();
                         lines.push(format!("{} {}: {first}", if outcome.success { "OK" } else { "FAIL" }, step.tool));
                     }
-                    let then = if orders.is_empty() { String::new() } else { format!("\nThen: {}.", orders.join(", then ")) };
+                    let then = (if orders.is_empty() { String::new() } else { format!("\nThen: {}.", orders.join(", then ")) }) + &later;
                     if !orders.is_empty() {
                         let _ = self.stark.events.send(crate::stark::StarkEvent::RunMacro { name: format!("{} protocol", p.name), steps: orders.clone(), quiet: true });
                     }
@@ -1889,7 +1913,7 @@ impl ToolContext {
                             lines.join("\n")
                         )
                     };
-                    if failed == p.steps.len() && orders.is_empty() { Err(summary) } else { Ok(summary) }
+                    if failed == p.steps.len() && orders.is_empty() && later.is_empty() { Err(summary) } else { Ok(summary) }
                 }
             },
             "list" | "show" => Ok(self
@@ -1941,6 +1965,7 @@ impl ToolContext {
                         description: str_arg(args, &["description"]).unwrap_or("").to_string(),
                         trigger_phrases: list("trigger_phrases"),
                         steps: protocols::parse_steps(args),
+                        quiet: false,
                     })
                     .map(|p| format!("Protocol '{}' saved with {} step(s); say \"engage {} protocol\".", p.name, p.steps.len(), p.name))
             }

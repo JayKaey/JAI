@@ -51,7 +51,7 @@ impl Scanner {
         tools.stark.pulse(&["brain", "scanner", "hivemind"], false);
         Ok(spoken(
             format!("Scanner request sent to the satellite ({mode}). Open the satellite page on the phone; the camera starts there."),
-            if mode == "document" { "The document scanner is waiting on your phone, Sir. Photograph the page and I'll read it." } else { "The code scanner is open on your phone, Sir. Point it at the code." },
+            if mode == "document" { "The document scanner is open on your phone, Sir." } else { "The code scanner is open on your phone, Sir." },
         ))
     }
 

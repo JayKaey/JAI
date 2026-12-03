@@ -145,7 +145,7 @@ pub fn clauses(text: &str) -> Vec<(String, bool)> {
 }
 
 /// Tools that wait for Sir's "yes" or cannot be taken back: never run from a list.
-fn needs_confirmation(tool: &str) -> bool {
+pub(crate) fn needs_confirmation(tool: &str) -> bool {
     ["shutdown", "power", "send", "reply", "delete", "cleanup", "restart", "lifecycle", "overwrite", "shell", "recompile", "forge", "beam", "teleport"].iter().any(|w| tool.contains(w))
 }
 
@@ -250,16 +250,35 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     }
     let mut plan = Plan::default();
     let mut stage = 0;
+    // A panel opened by a clause is up for the clauses after it: "open the Earth and zoom into
+    // New York" (Sir, 2026-12-03; "zoom into New York" means the Earth only while it is up).
+    let (mut up, mut opened) = (intents::PanelsUp::now(), false);
     for (clause, begins_stage) in parts {
         if begins_stage && !plan.calls.is_empty() {
             stage += 1;
         }
-        match resolve(&clause, ctx)? {
+        let found = match opened.then(|| intents::panel_command(&clause, up)).flatten() {
+            Some(args) => Resolved::Call("open_jai_view", args),
+            None => resolve(&clause, ctx)?,
+        };
+        match found {
             // The same switch twice in one sentence is one switch; opposite ones are a slip.
             Resolved::Privacy(cmd) if plan.privacy.is_none_or(|known| known == cmd) => plan.privacy = Some(cmd),
             Resolved::Privacy(_) => return None,
             Resolved::Call(tool, _) if needs_confirmation(tool) => return None,
-            Resolved::Call(tool, args) => plan.calls.push(Call { clause, tool, args, stage }),
+            Resolved::Call(tool, args) => {
+                let panel = match (tool, args["view"].as_str()) {
+                    ("open_jai_view", Some("earth")) => Some(&mut up.earth),
+                    ("open_jai_view", Some("network_radar")) => Some(&mut up.radar),
+                    ("open_jai_view", Some("disk_map")) => Some(&mut up.disk),
+                    _ => None,
+                };
+                if let Some(panel) = panel {
+                    *panel = true;
+                    opened = true;
+                }
+                plan.calls.push(Call { clause, tool, args, stage });
+            }
         }
     }
     (plan.count() >= 2).then_some(plan)
@@ -286,6 +305,22 @@ mod tests {
 
     fn idle() -> ReflexContext {
         ReflexContext::default()
+    }
+
+    /// Sir, 2026-12-03: "JAI, can you open the earth and zoom into New York?" was no compound:
+    /// "zoom into New York" means the Earth only while it is up, and it was not up yet. A panel
+    /// a clause opens is up for the clauses after it; without it the words stay nobody's.
+    #[test]
+    fn a_panel_opened_in_the_sentence_is_up_for_the_rest_of_it() {
+        // (No other test has the Earth up meanwhile.)
+        let _earth = crate::earth::test_lock();
+        let views =|said: &str| plan(said, &idle()).map(|p| p.calls.iter().map(|c| format!("{} {} {}", c.args["view"].as_str().unwrap_or(c.tool), c.args["action"].as_str().unwrap_or(""), c.args["place"].as_str().unwrap_or(""))).collect::<Vec<_>>());
+        for said in ["JAI, can you open the earth and zoom into New York?", "open the earth and then fly to New York", "Show me the earth and zoom in on new york"] {
+            let calls = views(said).unwrap_or_else(|| panic!("{said}: no plan"));
+            assert_eq!(calls.len(), 2, "{said}: {calls:?}");
+            assert!(calls[0].starts_with("earth ") && calls[1].starts_with("earth ") && calls[1].to_lowercase().contains("new york"), "{said}: {calls:?}");
+        }
+        assert_eq!(views("zoom into New York and pause the music"), None, "no Earth up: not the Earth's");
     }
 
     #[test]

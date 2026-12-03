@@ -70,6 +70,76 @@ pub fn wants_an_answer(order: &str) -> bool {
     crate::intents::only_asks(order) || TELLS.is_match(&crate::ear::words(order).join(" "))
 }
 
+/// A step in his words that only waits ("wait 10 seconds", "warte 2 Minuten"): what follows it
+/// starts that much later. Nothing else in a protocol waits (Sir, 2026-12-03: everything should
+/// happen immediately, "except if stated in the protocol").
+pub fn pause(order: &str) -> Option<Duration> {
+    static WAIT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(r"^(?:then |and |dann |und )?(?:wait|warte|pause)(?: for)? (\d+|an?|one|eine?n?) (sec|second|seconds|s|sekunde|sekunden|min|mins|minute|minutes|minuten|hour|hours|stunde|stunden)$").expect("valid regex")
+    });
+    let words = crate::ear::words(order).join(" ");
+    let found = WAIT.captures(&words)?;
+    let count: u64 = found[1].parse().unwrap_or(1);
+    let unit = match &found[2] {
+        u if u.starts_with('s') => 1,
+        u if u.starts_with('m') => 60,
+        _ => 3600,
+    };
+    Some(Duration::from_secs(count * unit))
+}
+
+/// A step in his own words as the call it is, when the fast path knows it for an order that asks
+/// nothing back: it starts with the others, at once. None for a question, "tell me …", a pause,
+/// an order that waits for his "yes", and words only the language model understands: those
+/// follow as if he had said them (`StarkEvent::RunMacro`).
+pub fn as_call(order: &str) -> Option<Step> {
+    use crate::brain::Fast;
+    use crate::intents::Intent;
+    if wants_an_answer(order) || pause(order).is_some() {
+        return None;
+    }
+    let fast = crate::brain::fast_as_said(order).or_else(|| crate::brain::another_way(order).map(|(_, fast)| fast));
+    let (tool, mut args) = match fast {
+        Some(Fast::Intent(Intent::Tool { name, args })) => (name.to_string(), args),
+        Some(Fast::Intent(Intent::Silent(action))) => (action.tool.to_string(), action.args),
+        // (An order he taught me, as it was taught.)
+        None if !crate::live_self_tester::dry() => crate::examples::remembered(order)?,
+        _ => return None,
+    };
+    crate::show_me::take_line(&mut args);
+    let apart = FORBIDDEN_STEPS.contains(&tool.as_str()) || crate::compound_planner::needs_confirmation(&tool) || args["action"] == "welcome_home";
+    (!apart).then_some(Step { tool, args })
+}
+
+/// A part of a protocol: how long it waits after the part before, the calls that start together
+/// then, and the orders in his words that follow them as if he had said them.
+pub type Phase = (Duration, Vec<Step>, Vec<String>);
+
+/// A protocol's steps by its pauses (the first part waits for nothing), and whether a step says
+/// "tell me" (what set it off is said at once).
+pub fn phases(steps: &[Step]) -> (Vec<Phase>, bool) {
+    let mut phases: Vec<Phase> = vec![Default::default()];
+    let mut told = false;
+    for step in steps {
+        let phase = phases.len() - 1;
+        if step.tool != ORDER {
+            phases[phase].1.push(step.clone());
+            continue;
+        }
+        let Some(order) = step.args["order"].as_str() else { continue };
+        if let Some(wait) = pause(order) {
+            phases.push((wait, Vec::new(), Vec::new()));
+        } else if crate::kit_notes::is_tell_me(order) {
+            told = true;
+        } else if let Some(call) = as_call(order) {
+            phases[phase].1.push(call);
+        } else {
+            phases[phase].2.push(order.to_string());
+        }
+    }
+    (phases, told)
+}
+
 impl Step {
     /// A line of the protocol window as a step: "tool_name {…}" stays that tool's call, any
     /// other line is an order in his words.
@@ -131,6 +201,9 @@ pub struct Protocol {
     /// "every day at 7:30", "Max comes online", "I start a game".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
+    /// It starts without "Activating the …" (his switch in the protocol window).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub quiet: bool,
 }
 
 fn key(name: &str) -> String {
@@ -466,6 +539,7 @@ fn starter_protocols() -> Vec<Protocol> {
     vec![
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "house party".into(),
             description: "Music on, volume up, party colours.".into(),
             trigger_phrases: vec!["party time".into(), "party mode".into()],
@@ -477,6 +551,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "gaming".into(),
             description: "Steam up, Discord on Monitor 2, JaysRock playing, volume at 40 %, JAI silent while a full-screen game runs.".into(),
             trigger_phrases: vec!["gaming mode".into(), "zeit zu zocken".into(), "game time".into()],
@@ -490,6 +565,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "coding".into(),
             description: "VS Code on Monitor 1, the browser and live PC stats on Monitor 2, focus music.".into(),
             trigger_phrases: vec!["coding mode".into(), "time to code".into(), "zeit zu coden".into()],
@@ -502,6 +578,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "study".into(),
             description: "A 50-minute focus session, the timetable and the course files on screen, quiet focus music.".into(),
             trigger_phrases: vec!["study mode".into(), "time to study".into(), "lernmodus".into(), "zeit zu lernen".into()],
@@ -515,6 +592,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "modding".into(),
             description: "VS Code on Monitor 1, the browser and live PC stats on Monitor 2, focus music; a failed Gradle build shows up as a card.".into(),
             trigger_phrases: vec!["modding mode".into(), "time to mod".into(), "zeit zu modden".into()],
@@ -528,6 +606,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "music and chill".into(),
             description: "Spotify on Monitor 2 with JaysRock, volume at 35 %, the HUD as just the core.".into(),
             trigger_phrases: vec!["music and chill".into(), "chill mode".into(), "chill time".into()],
@@ -540,6 +619,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "clean slate".into(),
             description: "Stealth: music paused, JAI's extra windows closed, every window out of the way.".into(),
             trigger_phrases: vec!["clear my desk".into(), "clean up my screen".into(), "stealth protocol".into(), "stealth mode".into()],
@@ -551,6 +631,7 @@ fn starter_protocols() -> Vec<Protocol> {
         },
         Protocol {
             when: Vec::new(),
+            quiet: false,
             name: "focus".into(),
             description: "A 25-minute focus session (silent except alerts).".into(),
             trigger_phrases: vec![],
@@ -880,6 +961,7 @@ mod tests {
         let saved = store
             .save(Protocol {
                 when: Vec::new(),
+                quiet: false,
                 name: "Movie Night Protocol".into(),
                 description: String::new(),
                 trigger_phrases: vec!["movie time".into()],
@@ -892,7 +974,7 @@ mod tests {
         // or a tool's call, and the protocol window reads both in plain words.
         let lines = ["open Spotify", "media_and_volume_control {\"action\":\"set_volume\",\"level\":30}"];
         store
-            .save(Protocol { name: "daddy".into(), description: String::new(), trigger_phrases: vec!["Wake up, Daddy's home!".into()], when: vec!["Max comes online".into()], steps: lines.iter().filter_map(|l| Step::of_line(l)).collect() })
+            .save(Protocol { name: "daddy".into(), description: String::new(), trigger_phrases: vec!["Wake up, Daddy's home!".into()], when: vec!["Max comes online".into()], quiet: false, steps: lines.iter().filter_map(|l| Step::of_line(l)).collect() })
             .unwrap();
         // (Every store another test opens publishes its own phrases: the table is published
         // again before each look, and the phrase is withdrawn at once.)
@@ -911,7 +993,7 @@ mod tests {
         assert_eq!(daddy.steps[1], Step { tool: "media_and_volume_control".into(), args: json!({"action": "set_volume", "level": 30}) });
         assert_eq!(daddy.steps.iter().map(Step::words).collect::<Vec<_>>(), ["open Spotify", "Set the volume to 30 %"]);
         assert_eq!(Step::of_line("  "), None);
-        assert!(store.save(Protocol { name: "loop".into(), description: String::new(), trigger_phrases: vec![], when: vec![], steps: vec![step("protocols", json!({}))] }).is_err());
+        assert!(store.save(Protocol { name: "loop".into(), description: String::new(), trigger_phrases: vec![], when: vec![], quiet: false, steps: vec![step("protocols", json!({}))] }).is_err());
         assert!(store.delete("movie night"));
 
         // The Stark Protocols Sir names: study, modding, gaming, house party.
@@ -974,7 +1056,7 @@ mod tests {
     #[test]
     fn a_protocol_is_changed_a_step_at_a_time() {
         let steps = |lines: &[&str]| lines.iter().filter_map(|l| Step::of_line(l)).collect::<Vec<_>>();
-        let p = Protocol { name: "gaming".into(), description: String::new(), trigger_phrases: vec!["gaming mode".into()], when: vec!["Minecraft starts".into()], steps: steps(&["open Steam", "open Discord", "play my rock playlist"]) };
+        let p = Protocol { name: "gaming".into(), description: String::new(), trigger_phrases: vec!["gaming mode".into()], when: vec!["Minecraft starts".into()], quiet: false, steps: steps(&["open Steam", "open Discord", "play my rock playlist"]) };
         let (added, line) = edit(&p, "add_step", &json!({"step": "set the volume to 30"})).expect("added");
         assert_eq!(added.steps.last(), Step::of_line("set the volume to 30").as_ref());
         assert_eq!((added.when.clone(), added.trigger_phrases.clone()), (p.when.clone(), p.trigger_phrases.clone()), "what starts it stays");
@@ -997,5 +1079,40 @@ mod tests {
         assert_eq!((updated.description.as_str(), &updated.steps), ("for the evening", &p.steps), "only what is given changes");
         let said = described(&p);
         assert!(said.contains("1. open Steam; 2. open Discord") && said.contains("Minecraft starts") && said.contains("gaming mode"), "{said}");
+    }
+
+    /// Sir, 2026-12-03: a protocol's steps all happen at once, "except if stated in the
+    /// protocol". His words the fast path knows start with the rest; "wait …" holds back what
+    /// follows; a question, and an order that waits for his yes, follow as if he had said them.
+    #[test]
+    fn a_protocols_steps_start_at_once_unless_it_says_wait() {
+        for (said, secs) in [("wait 10 seconds", 10), ("Wait a minute.", 60), ("then wait 2 minutes", 120), ("warte 5 Sekunden", 5), ("warte eine Minute", 60), ("wait one hour", 3600)] {
+            assert_eq!(pause(said), Some(Duration::from_secs(secs)), "{said}");
+        }
+        for said in ["wait for me", "wait", "open Steam", "wait until 5 pm", "pause the music"] {
+            assert_eq!(pause(said), None, "{said}");
+        }
+        let steps: Vec<Step> = ["open Steam", "pause the music", "wait 10 seconds", "set the volume to 30", "what time is it", "shut down my PC", "tell me"].iter().filter_map(|l| Step::of_line(l)).collect();
+        let (parts, told) = phases(&steps);
+        assert!(told, "a step says \"tell me\"");
+        let calls = |part: &Phase| part.1.iter().map(|s| format!("{} {}", s.tool, s.args)).collect::<Vec<_>>();
+        assert_eq!(parts.len(), 2, "{parts:?}");
+        assert_eq!(parts[0].0, Duration::ZERO);
+        assert_eq!(calls(&parts[0]).len(), 2, "both start at once: {:?}", calls(&parts[0]));
+        assert!(calls(&parts[0])[0].starts_with("open_application "), "{:?}", calls(&parts[0]));
+        assert!(parts[0].2.is_empty(), "{:?}", parts[0].2);
+        assert_eq!(parts[1].0, Duration::from_secs(10));
+        assert_eq!(calls(&parts[1]).len(), 1, "{:?}", calls(&parts[1]));
+        assert_eq!(parts[1].2, ["what time is it", "shut down my PC"], "a question and the power follow as said");
+        assert!(parts.iter().flat_map(|p| &p.1).all(|s| s.tool != ORDER));
+        // A built-in step is a call already; a protocol without a pause is one part.
+        let gaming = starter_protocols().into_iter().find(|p| p.name == "gaming").unwrap();
+        assert_eq!(phases(&gaming.steps).0, vec![(Duration::ZERO, gaming.steps.clone(), Vec::new())]);
+        // His switch: it starts without its line, and keeps that when saved and read again.
+        let store = ProtocolStore::in_memory();
+        let saved = store.save(Protocol { quiet: true, ..gaming }).unwrap();
+        assert!(saved.quiet && store.get("gaming").unwrap().quiet);
+        assert!(!serde_json::to_string(&Protocol { quiet: false, ..saved.clone() }).unwrap().contains("quiet"), "a protocol that speaks stores as before");
+        assert!(serde_json::from_str::<Protocol>(&serde_json::to_string(&saved).unwrap()).unwrap().quiet);
     }
 }

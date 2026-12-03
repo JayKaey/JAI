@@ -1192,19 +1192,19 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
         return line;
     }
     if flag("open_settings") == Some(true) {
-        return "There you are, Sir. The interface settings are open.".into();
+        return "The interface settings are open, Sir.".into();
     }
     if let Some(open) = flag("core_view") {
-        return if open { "My core, Sir. Every module I run on, wired as it runs. Drag to orbit it." } else { "Core view hidden, Sir." }.into();
+        return if open { "The core view is open, Sir." } else { "Core view hidden, Sir." }.into();
     }
     if let Some(open) = flag("feature_lab") {
-        return if open { "The Feature Lab, Sir. Everything I can do, each with a button to try it." } else { "Feature Lab closed, Sir." }.into();
+        return if open { "The Feature Lab is open, Sir." } else { "Feature Lab closed, Sir." }.into();
     }
     if let Some(open) = flag("theme_studio") {
-        return if open { "The Theme Studio, Sir. Pick your colours, name it and save it." } else { "Theme Studio closed, Sir." }.into();
+        return if open { "The Theme Studio is open, Sir." } else { "Theme Studio closed, Sir." }.into();
     }
     if let Some(open) = flag("mixer_view") {
-        return if open { "The mixer, Sir. A fader for every channel." } else { "Mixer closed, Sir." }.into();
+        return if open { "The mixer is open, Sir." } else { "Mixer closed, Sir." }.into();
     }
     if let Some(preset) = text(&["hud_palette", "palette", "hud_theme"]).and_then(crate::holo_theme::preset_name) {
         return format!("{} it is, Sir.", spoken_theme(preset));
@@ -1244,7 +1244,7 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
         };
     }
     if let Some(open) = flag("text_console") {
-        return if open { "Text console's open, Sir. Type away." } else { "Console closed, Sir." }.into();
+        return if open { "The text console is open, Sir." } else { "Console closed, Sir." }.into();
     }
     if flag("reset") == Some(true) {
         return "Very good, Sir. The interface is back to its factory look.".into();
@@ -1745,6 +1745,15 @@ mod tests {
 
     fn apply(args: Value) -> InterfaceSettings {
         configure(&InterfaceSettings::default(), &args).expect("configures").settings
+    }
+
+    #[test]
+    fn a_window_opened_is_said_to_be_open_and_nothing_more() {
+        let now = InterfaceSettings::default();
+        for key in ["open_settings", "core_view", "feature_lab", "theme_studio", "mixer_view", "text_console", "show_board", "background_window", "protocol_window", "hotkeys_window", "settings_panel", "desk_clock"] {
+            let line = spoken_ack(&json!({ key: true }), &now);
+            assert!(line.ends_with(", Sir.") && !line.contains(". "), "{key}: {line}");
+        }
     }
 
     #[test]

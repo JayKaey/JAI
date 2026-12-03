@@ -91,6 +91,19 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-04",
+        name: "Protocols at once, and orders in a row",
+        entries: &[
+            new("Protocols at once", "Every step of a protocol starts at once; a step \"wait 10 seconds\" holds back the ones after it.", "protocols_at_once"),
+            new("A protocol without a word", "A switch in the protocol window: the protocol starts without \"Activating the … Protocol\".", "protocol_quiet"),
+            better("Orders in a row", "Say one order right after another: the next stops his voice, never the work of the one before."),
+            fixed("Open the Earth and zoom in", "\"Open the Earth and zoom into New York\" does both now: the zoom follows as the Earth opens."),
+            fixed("Claps after a rustle", "A double clap with a rustle of the hands before it counted as a sound and one clap; now as two."),
+            better("Claps the model is unsure of", "A double clap counts when clapping is the sound model's surest word for it, even at 22 %."),
+            better("Windows just open", "Asked to open a window, he opens it and says so: no list of what it can do."),
+        ],
+    },
+    Release {
         date: "2026-12-03",
         name: "The Earth up close, and all sound at a word",
         entries: &[
@@ -882,6 +895,20 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "protocols_at_once",
+        title: "Protocols at once",
+        what: "Engage a protocol and every step starts at the same moment: apps open, the music plays and his windows come up together, your own words among its steps too when he knows them by heart. Only what the protocol says waits: a step \"wait 10 seconds\" (\"warte 2 Minuten\") holds back the steps after it, and those run even if you speak meanwhile. A question in a protocol, or words only his language model understands, follow the rest as if you had said them.",
+        say: &["Jay, engage the gaming protocol.", "Jay, open the protocol window."],
+        know: "Steps on the same thing keep their order (two steps for Spotify), and a step that may hang on all before it (a key press, a command) waits for them. An order that waits for your yes, like shutting the PC down, is still asked first.",
+    },
+    Explanation {
+        id: "protocol_quiet",
+        title: "A protocol without a word",
+        what: "Under a protocol's steps in the protocol window stands a switch: \"I say 'Activating the … Protocol, Sir.' as it starts\". Switch it off and save, and the protocol starts without that line, whether you say it, press RUN NOW, or a time or a sound sets it off.",
+        say: &["Jay, open the protocol window."],
+        know: "A step that fails is still reported, and a question among its steps is still answered.",
+    },
     Explanation {
         id: "voice_memos",
         title: "Voice memos",

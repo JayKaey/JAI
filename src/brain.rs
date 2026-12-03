@@ -2069,10 +2069,11 @@ impl Brain {
                 if !st.begin_action() {
                     return true;
                 }
-                // No speech, no history, no model: the badge is the whole answer.
+                // No speech, no history, no model: the badge is the whole answer. (Run to its
+                // end, whatever he says next: `hyper_cortex::finish`.)
                 let outcome = tokio::select! {
                     _ = st.req.cancel.cancelled() => return true,
-                    o = self.inner.tools.execute(action.tool, &action.args) => o,
+                    o = crate::hyper_cortex::finish(&self.inner.tools, action.tool, &action.args) => o,
                 };
                 report(&outcome, st.events);
                 st.acted = true;
@@ -2132,8 +2133,9 @@ impl Brain {
                 }
                 let outcome = tokio::select! {
                     _ = st.req.cancel.cancelled() => return true,
-                    // Through the cortex: from the read started ahead, or healed once.
-                    o = crate::hyper_cortex::execute(&self.inner.tools, name, &args) => o,
+                    // Through the cortex: from the read started ahead, or healed once; run to its
+                    // end, whatever he says next.
+                    o = crate::hyper_cortex::finish(&self.inner.tools, name, &args) => o,
                 };
                 report(&outcome, st.events);
                 self.after_tool(&outcome, st);
@@ -2221,15 +2223,15 @@ impl Brain {
             hist_msgs.push(json!({ "role": "assistant", "content": line }));
         }
         let mut outcomes: Vec<Option<ToolOutcome>> = calls.iter().map(|_| None).collect();
-        for stage in crate::compound_planner::lanes(&calls) {
-            let lanes: Vec<crate::hyper_cortex::Lane> = stage.iter().map(|lane| lane.iter().map(|i| (*i, prepared[*i].0.to_string(), prepared[*i].1.clone())).collect()).collect();
-            let done = tokio::select! {
-                _ = st.req.cancel.cancelled() => return true,
-                done = crate::hyper_cortex::run_lanes(self.inner.tools.clone(), lanes) => done,
-            };
-            for (index, outcome) in done {
-                outcomes[index] = Some(outcome);
-            }
+        let stages: Vec<Vec<crate::hyper_cortex::Lane>> =
+            crate::compound_planner::lanes(&calls).iter().map(|stage| stage.iter().map(|lane| lane.iter().map(|i| (*i, prepared[*i].0.to_string(), prepared[*i].1.clone())).collect()).collect()).collect();
+        // (Run to their end, whatever he says next.)
+        let done = tokio::select! {
+            _ = st.req.cancel.cancelled() => return true,
+            done = crate::hyper_cortex::finish_stages(&self.inner.tools, stages) => done,
+        };
+        for (index, outcome) in done {
+            outcomes[index] = Some(outcome);
         }
         info!("[FAST] {} commands decided and carried out in {} ms", calls.len(), started.elapsed().as_millis());
         let mut lines: Vec<String> = Vec::new();
@@ -2402,13 +2404,14 @@ impl Brain {
     }
 
     /// "Activating the Gaming Protocol, Sir.": said as a protocol of his starts, before its steps
-    /// run (they follow without a word); None for any other call.
+    /// run (they follow without a word); None for any other call, and for a protocol whose line
+    /// he switched off.
     fn activating(&self, tool: &str, args: &Value) -> Option<String> {
         if !matches!(tool, "manage_stark_protocol" | "protocols") || !crate::protocols::runs(args) {
             return None;
         }
         let name = crate::tools::str_arg(args, &["protocol_name", "name", "protocol"])?;
-        self.inner.tools.protocols.get(name).map(|p| crate::protocols::activating(&p.name))
+        self.inner.tools.protocols.get(name).filter(|p| !p.quiet).map(|p| crate::protocols::activating(&p.name))
     }
 
     /// Canned in-character confirmations for fast-path commands (None = act silently).
@@ -2770,10 +2773,7 @@ impl Brain {
             "show_mobile_satellite_instructions" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| first_sentence(out))),
             "control_jai_interface" => Some(crate::interface::control_ack(args, &self.inner.config.read(|c| c.interface.clone()))),
             "create_calendar_event" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| format!("Done, Sir. {}", first_sentence(out)))),
-            "launch_interactive_simulation" => Some(format!(
-                "The {} is running in its own window, Sir. Drag the sliders, or tell me what to change.",
-                args["sim_type"].as_str().unwrap_or("simulation").replace('_', " ")
-            )),
+            "launch_interactive_simulation" => Some(format!("The {} is running in its own window, Sir.", args["sim_type"].as_str().unwrap_or("simulation").replace('_', " "))),
             "find_files" => {
                 let count = outcome.output.split(' ').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
                 let best = outcome.output.lines().nth(1).and_then(|l| l.split(" (modified").next()).unwrap_or("");
@@ -2880,6 +2880,12 @@ impl Brain {
         }
         if !outcome.success || tools::only_looks(name, args) {
             return None;
+        }
+        // A protocol started: its one line, or none when he switched it off (never the model's
+        // account of its steps).
+        if matches!(name, "manage_stark_protocol" | "protocols") && crate::protocols::runs(args) && !outcome.output.lines().any(|l| l.starts_with("FAIL ")) {
+            let line = self.activating(name, args).unwrap_or_default();
+            return Some((line.clone(), line));
         }
         let line = self.acknowledge(name, args, outcome)?;
         let line = self.vary(if self.inner.tools.config.read(|c| c.interface.brief_confirmations) { brief_ack(&line, request) } else { line });
@@ -3192,7 +3198,7 @@ impl Brain {
                             }
                             done.push(tokio::select! {
                                 _ = st.req.cancel.cancelled() => return (model, true),
-                                o = crate::hyper_cortex::execute(&self.inner.tools, name, args) => o,
+                                o = crate::hyper_cortex::finish(&self.inner.tools, name, args) => o,
                             });
                         }
                         done
@@ -3230,8 +3236,10 @@ impl Brain {
                             crate::examples::learn(request, name, args);
                         }
                         if let Some((display, spoken)) = self.own_line(name, args, outcome, request) {
-                            st.say_display(&display, &spoken);
-                            self.inner.history.lock().await.push(json!({ "role": "assistant", "content": spoken }));
+                            if !spoken.is_empty() {
+                                st.say_display(&display, &spoken);
+                                self.inner.history.lock().await.push(json!({ "role": "assistant", "content": spoken }));
+                            }
                             return (model, st.req.cancel.is_cancelled());
                         }
                     }
