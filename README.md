@@ -488,6 +488,11 @@ on" (every radio off), "switch to high performance mode" (or balanced, or power 
 power plans, of which many PCs have only Balanced) and "switch Windows to dark mode" (or light:
 its apps and taskbar). "Dark mode" alone is still his own look.
 
+"Keep the PC awake for two hours" (or "don't let the PC sleep until 6 pm", "keep it awake",
+"lass den PC zwei Stunden wach") keeps the PC from sleeping until then, through Windows' own
+`SetThreadExecutionState`; "keep the screen on" holds the screen on as well. It ends by itself, or
+at "let the PC sleep again", and "what is scheduled?" tells until when. It lasts while he runs.
+
 ## Undo
 
 "Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
@@ -496,6 +501,14 @@ or closed, the look and layout of the HUD, the music he stopped or skipped, a fi
 anybody else's (another program's window, a sent message) comes back this way. "What did you just
 do?" tells his last actions as they went, and "what's new?" what this build does that the last one
 did not.
+
+An order he can take back may say for how long: "make the HUD red for an hour", "set Discord to
+20 percent for half an hour", "show the radar for ten minutes", "mach das HUD für eine Stunde
+rot". It is done now and put back by itself when the time is up: only what that order changed,
+and what Sir changed since stays. These ends are listed in "what is scheduled?"; "cancel that"
+keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
+("mute for ten minutes", the sleep timer, timers, keeping the PC awake). A restart drops the
+putting back and says so once.
 
 ## Phone page
 
@@ -629,7 +642,11 @@ folder. Zips are made and unpacked by `bsdtar` (libarchive, which pacman itself 
 needs CUPS (`lp`). "Free up some space" empties only the Trash: Linux clears its temp files
 itself. "What colour is this?" brings up KWin's own colour picker, since Wayland lets no program
 read the screen: click the colour. Waking another PC works on the same network only, as on
-Windows.
+Windows. Duplicate files go to the freedesktop Trash in the home folder (Dolphin can put them
+back); a copy on another drive than the home folder's stays where it is. "Keep the PC awake"
+asks KDE's power management (`org.freedesktop.PowerManagement.Inhibit`, and the screen saver's
+inhibit for "keep the screen on"). Time limits and break reminders read the window in front
+and the idle time from KWin.
 
 The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
 volume is set on its sink input as it appears, and the rain and noise and the memos play and
@@ -897,6 +914,27 @@ sheets for the program in front, screen time with a break coach, routines learne
 asked at the same time on several days, a thermal advisor with a fan-curve suggestion,
 clipboard history (in memory only, secrets never kept), tiling program windows on a monitor,
 and predictive command completion in the text console (Ctrl+K).
+
+"Remind me to take breaks" has him suggest standing up after about 50 minutes at the PC without
+a break, and again after the next 50, never in a game, a call or a full-screen presentation;
+"stop the break reminders" ends it, and on or off is kept across a restart. "Warn me after two
+hours of Fortnite" or "limit YouTube to an hour a day" ("sag mir nach zwei Stunden Fortnite
+Bescheid") counts the time that program or site is in front of him (by the program's name and
+the window's title) and says once a day when today's time passes the limit, in a game too;
+"what limits do I have?" lists them and "remove the Fortnite limit" takes one away.
+
+"Remind me to call Max when I'm back" ("erinnere mich, wenn ich zurück bin, Max anzurufen") is
+kept, across a restart too, until he has been away (five minutes without input, the screen
+locked or Away Mode) and is said once as soon as he is back at the PC.
+
+"Find duplicate files in my Downloads" ("find duplicate photos in my Pictures", "finde doppelte
+Dateien in Downloads") compares the files of the same size by their SHA-256 and lists the groups
+in a window of their own, the most space wasted first. Sir switches on the copies that are to
+go; nothing is chosen for him, the last copy of a group always stays, and one key moves what he
+chose to the Recycle Bin. Without a folder it looks in Downloads (Pictures for photos).
+
+A drive that runs low (under 5 GB free, or under 10 % and under 20 GB) is named once a day with
+what is left, and the disk map is offered; during a game it waits until the game is over.
 
 Every block of a report on the board has a right-click menu (copy, pin, maximize, export to
 Markdown or JSON, close), and new windows are placed so that they never open on each other or

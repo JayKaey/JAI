@@ -50,7 +50,7 @@ pub const JAI_CAPABILITY_MANIFEST: &[CapabilityCategory] = &[
     CapabilityCategory { name: "Files, code and automation", summary: "Locate/read/write/edit files, undo edits, search source contents, run commands, generate projects, inspect source, apply self-improvements and perform reversible folder cleanup.", tools: &["find_files", "read_text_file", "create_or_overwrite_file", "edit_file_surgical", "undo_last_file_edit", "search_inside_files", "run_shell_command", "spawn_coding_project", "patch_own_source", "smart_folder_cleanup", "undo_last_cleanup", "run_sandbox_calculation_or_script", "diagnose_minecraft_or_server"] },
     CapabilityCategory { name: "Web, research and locations", summary: "Web search and page reading, connected websites, background research, location-aware weather, nearby places, routes and commute checks, network diagnosis and price watches.", tools: &["web_search", "read_webpage", "open_website", "query_connected_website", "start_background_research", "get_precise_location_weather", "find_nearby_places_or_route", "check_ride_and_commute_status", "diagnose_network_and_ping", "manage_price_sniper"] },
     CapabilityCategory { name: "Visual tools, media and analysis", summary: "Native widgets and windows, a self-configuring HUD (themes, two cores, a resizable orb, text and window size) and live real-file project graph, interactive simulations, calculation, code/idea analysis, supported media extraction, instant replay and local finance/goal tracking.", tools: &["create_or_update_widget", "remove_widget", "spawn_native_window", "close_native_window", "customize_hud_and_windows", "configure_interface", "control_jai_interface", "launch_interactive_simulation", "adjust_simulation", "calculate", "stress_test_idea_or_code", "download_or_extract_media", "save_instant_replay", "manage_finances_and_goals", "list_jai_features"] },
-    CapabilityCategory { name: "Workbench", summary: "Spaced-repetition flashcards, the maths/physics/chemistry formula sheet, molar masses and mole conversion, keyboard-shortcut sheets for the program in front, screen time with a break coach, routines learned from what Sir asks for, an hour of temperatures with a fan-curve verdict, clipboard history (in memory only), tiling program windows on a monitor and predictive command completion in the console.", tools: &["manage_flashcards", "lookup_formula", "chemistry_helper", "show_app_shortcuts", "screen_time_report", "suggest_routine", "thermal_advisor", "clipboard_history", "tile_windows", "suggest_commands"] },
+    CapabilityCategory { name: "Workbench", summary: "Spaced-repetition flashcards, the maths/physics/chemistry formula sheet, molar masses and mole conversion, keyboard-shortcut sheets for the program in front, screen time with a break coach, break reminders said aloud and daily time limits for apps, routines learned from what Sir asks for, an hour of temperatures with a fan-curve verdict, clipboard history (in memory only), tiling program windows on a monitor and predictive command completion in the console.", tools: &["manage_flashcards", "lookup_formula", "chemistry_helper", "show_app_shortcuts", "screen_time_report", "suggest_routine", "thermal_advisor", "clipboard_history", "tile_windows", "suggest_commands"] },
     CapabilityCategory { name: "System", summary: "On J.A.I.OS, through his root core: install and remove packages (pacman; the AUR only after asking), update the system with a snapshot first, tell once a day what updates wait, take the last update back or go back to a snapshot, finish Secure Boot, run a command as root. What cannot be taken back is asked aloud first.", tools: &[crate::os_orders::TOOL] },
 ];
 
@@ -323,7 +323,7 @@ pub const ONLY_ASKED: &str = "Nothing was done: Sir asked a question and gave no
 /// works something out or shows it. A tool with actions goes by the action.
 pub fn only_looks(name: &str, args: &Value) -> bool {
     const BY_NAME: &[&str] = &["check_", "diagnose_", "find_", "get_", "inspect_", "list_", "lookup_", "read_", "recall_", "search_", "show_", "suggest_", "summarize_"];
-    const LOOKING: &[&str] = &["chemistry_helper", "pop_up_ui_card", "run_executive_briefing", "run_sandbox_calculation_or_script", "screen_time_report", "spawn_topic_knowledge_workspace", "stress_test_idea_or_code", "thermal_advisor"];
+    const LOOKING: &[&str] = &["chemistry_helper", "pop_up_ui_card", "run_executive_briefing", "run_sandbox_calculation_or_script", "spawn_topic_knowledge_workspace", "stress_test_idea_or_code", "thermal_advisor"];
     const READ_ACTIONS: &[&str] = &["check", "describe", "due", "find", "get", "history", "info", "list", "overview", "query", "read", "recap", "recent", "recommend", "report", "search", "show", "stats", "status", "summary", "view"];
     crate::hyper_cortex::is_read_only(name, args)
         || BY_NAME.iter().any(|prefix| name.starts_with(prefix))
@@ -333,6 +333,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || name == "where_was_i"
         // ("Are you there?" wakes the board: that is the answer.)
         || (name == "hud_board" && args["action"] == "wake")
+        // (Screen time is read; a limit or the coach is set only on an order.)
+        || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "break" | "stretch" | "session" | "limits"))
         // ("What's next?", "what did I miss?": he shows it, and that is the answer.)
         || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| matches!(key.as_str(), "next_now" | "missed") && on == true)))
         || args["action"].as_str().is_some_and(|action| READ_ACTIONS.iter().any(|read| action == *read || action.strip_prefix(read).is_some_and(|rest| rest.starts_with('_'))))
@@ -1293,15 +1295,26 @@ impl ToolContext {
         }
     }
 
-    /// What is his right now: the interface, his windows and widgets, the mixer's change count.
-    fn snapshot(&self) -> crate::undo::Snapshot {
+    /// What is his right now: the interface, his windows, widgets and panels, the mixer's change count.
+    pub(crate) fn snapshot(&self) -> crate::undo::Snapshot {
         crate::undo::Snapshot {
             interface: self.config.read(|c| c.interface.clone()),
             windows: self.widgets.windows(),
             widgets: self.widgets.widgets(),
             volume_changes: crate::audio_mixer::changes(),
             volume_undoable: crate::audio_mixer::can_undo(),
+            panels: crate::jai_views::open_panels(),
         }
+    }
+
+    /// A change taken back when the while it was to last is over (`later::backs_due`): of the
+    /// interface only what is still as the change `made` it (what Sir changed since stays his).
+    pub(crate) async fn take_back(&self, mut step: crate::undo::Step, made: &crate::interface::InterfaceSettings) -> Result<String, String> {
+        step.interface = step.interface.and_then(|was| crate::undo::interface_back(&was, made, &self.config.read(|c| c.interface.clone())));
+        if !step.takes_something_back() {
+            return Err("it was changed since, and stays as it is".to_string());
+        }
+        self.carry_back(step).await
     }
 
     /// "Undo that": the last change of his own, taken back (`undo`). With nothing noted, an
@@ -1323,6 +1336,11 @@ impl ToolContext {
             }
             return Err("Nothing of mine to take back: the last change is too long ago, or there was none.".to_string());
         };
+        self.carry_back(step).await
+    }
+
+    /// Carries out a way back (`undo`): the interface, his windows and widgets, then its calls.
+    async fn carry_back(&self, step: crate::undo::Step) -> Result<String, String> {
         crate::undo::set_undoing(true);
         let mut said: Vec<String> = Vec::new();
         if let Some(settings) = step.interface {
@@ -1348,6 +1366,8 @@ impl ToolContext {
         crate::undo::set_undoing(false);
         match failed {
             Some(why) => Err(format!("I could not take all of it back: {why}")),
+            // (A step that only calls another way back says what that one took back.)
+            None if step.done.is_empty() => Ok(said.join(" ")),
             None => Ok(format!("Undone: {}. {}", step.done, said.join(" ")).trim().to_string()),
         }
     }

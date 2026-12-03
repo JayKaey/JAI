@@ -5,7 +5,8 @@
 //! * the processor above 90 °C (where the board reports a sensor),
 //! * system RAM above 90 %,
 //! * the CPU pegged above 95 % for over a minute,
-//! * any drive below 5 GB free,
+//! * a fixed drive below 5 GB free, or below a tenth and 20 GB (said once a day per drive, and
+//!   after a game rather than in it: `told_today`, the app's guardian loop),
 //!
 //! and, once a condition has lasted long enough, speaks up (through `raise_alert`, which honours
 //! Sir's reply mode) naming the process responsible: "Pardon the interruption, Sir, but your GPU
@@ -30,6 +31,28 @@ pub const RAM_LIMIT_PCT: f32 = 90.0;
 pub const CPU_LIMIT_PCT: f32 = 95.0;
 pub const DISK_FREE_LIMIT_GB: f32 = 5.0;
 pub const DISK_FREE_SHARE: f32 = 0.10;
+/// Under a tenth free is low only below this (a 2 TB drive with 150 GB left is not full).
+pub const DISK_FREE_CAP_GB: f32 = 20.0;
+
+/// The drives said today, in the kit's store (drive → day), so a restart does not say it again.
+const TOLD: &str = "disk_low";
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
+}
+
+/// Whether this drive was said today already.
+pub fn told_today(kind: &Kind) -> bool {
+    let Kind::DiskLow(drive) = kind else { return false };
+    crate::kit::get(TOLD, drive).is_some_and(|day| day == today())
+}
+
+/// This drive was said now: not again today.
+pub fn note_told(kind: &Kind) {
+    if let Kind::DiskLow(drive) = kind {
+        let _ = crate::kit::put(TOLD, drive, &json!(today()));
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -109,8 +132,9 @@ impl Guardian {
         if t.cpu_usage_pct > CPU_LIMIT_PCT {
             out.push(Anomaly { kind: Kind::CpuPegged, value: t.cpu_usage_pct });
         }
-        // (Under a tenth free, or under 5 GB on a small drive: a 2 TB drive is full long before 5 GB.)
-        for d in t.disks.iter().filter(|d| !d.removable && d.total_gb > 16.0 && (d.free_gb < DISK_FREE_LIMIT_GB || d.free_gb < d.total_gb * DISK_FREE_SHARE)) {
+        // (Under 5 GB, or under a tenth and 20 GB: a 2 TB drive is full long before 5 GB, and
+        // one with 150 GB left is not full at all.)
+        for d in t.disks.iter().filter(|d| !d.removable && d.total_gb > 16.0 && (d.free_gb < DISK_FREE_LIMIT_GB || (d.free_gb < d.total_gb * DISK_FREE_SHARE && d.free_gb < DISK_FREE_CAP_GB))) {
             out.push(Anomaly { kind: Kind::DiskLow(d.letter()), value: d.free_gb });
         }
         out
@@ -122,11 +146,12 @@ impl Guardian {
         self.since.retain(|k, _| current.iter().any(|a| a.kind == *k));
         let mut due = Vec::new();
         for a in current {
-            let fresh = !self.since.contains_key(&a.kind);
             let since = *self.since.entry(a.kind.clone()).or_insert(now);
-            let cooled = self.last_alert.get(&a.kind).is_none_or(|last| now.duration_since(*last) >= COOLDOWN);
-            // A drive is said once each time it falls below the line, not every cooldown again.
-            let cooled = cooled && (fresh || !matches!(a.kind, Kind::DiskLow(_)));
+            // A drive is said once a day (`note_told` when it is said); the rest after a cooldown.
+            let cooled = match &a.kind {
+                Kind::DiskLow(_) => !told_today(&a.kind),
+                kind => self.last_alert.get(kind).is_none_or(|last| now.duration_since(*last) >= COOLDOWN),
+            };
             if now.duration_since(since) >= a.kind.sustain() && cooled {
                 self.last_alert.insert(a.kind.clone(), now);
                 due.push(a);
@@ -204,9 +229,10 @@ pub fn compose(a: &Anomaly, culprit: Option<&str>, t: &SystemTelemetry) -> (Stri
             format!("{opener} the processor has been above {CPU_LIMIT_PCT:.0}% for over a minute{due}. Shall I open the process monitor{ask_terminate}?"),
             Offer { primary: ("spawn_native_window", json!({ "live": "processes", "title": "Top Processes" })), terminate },
         ),
+        // (What fills it is the disk map's to show: a scan is no work for an alert.)
         Kind::DiskLow(drive) => (
-            format!("{opener} drive {drive} is down to {:.1} gigabytes of free space. Shall I open the drive space window?", a.value),
-            Offer { primary: ("spawn_native_window", json!({ "live": "drive_space", "title": "Drive Space" })), terminate: None },
+            format!("{opener} drive {drive} is down to {:.1} gigabytes of free space. Shall I open the disk map?", a.value),
+            Offer { primary: ("open_jai_view", json!({ "view": "disk_map", "path": if drive.ends_with(':') { format!("{drive}\\") } else { drive.clone() } })), terminate: None },
         ),
     }
 }
@@ -280,7 +306,8 @@ mod tests {
     }
 
     #[test]
-    fn low_drives_alert_at_once_and_name_the_drive() {
+    fn low_drives_alert_at_once_name_the_drive_and_are_said_once_a_day() {
+        let _kit = crate::kit::test_lock();
         let mut g = Guardian::new();
         let t = SystemTelemetry {
             disks: vec![
@@ -292,17 +319,20 @@ mod tests {
         let due = g.check(&t, Instant::now());
         assert_eq!(due, vec![Anomaly { kind: Kind::DiskLow("C:".into()), value: 3.2 }]);
         let (msg, offer) = compose(&due[0], None, &t);
-        assert!(msg.contains("drive C: is down to 3.2 gigabytes"), "{msg}");
-        assert_eq!(offer.primary.1["live"], "drive_space");
-        // Said once per fall below the line: not again while it stays low, again after it rose.
-        let t0 = Instant::now() + COOLDOWN * 2;
-        assert!(g.check(&t, t0).is_empty(), "still low: not said again");
+        assert_eq!(msg, "Pardon the interruption, Sir, but drive C: is down to 3.2 gigabytes of free space. Shall I open the disk map?");
+        assert_eq!(offer.primary, ("open_jai_view", json!({"view": "disk_map", "path": "C:\\"})));
+        // Not said yet (a game holds it back): it stays due. Once said, not again today, not
+        // even after it rose and fell again, nor after a restart (the kit's store keeps it).
+        assert_eq!(g.check(&t, Instant::now() + Duration::from_secs(10)).len(), 1);
+        note_told(&due[0].kind);
+        assert!(g.check(&t, Instant::now() + COOLDOWN * 2).is_empty(), "said today");
         let roomy = SystemTelemetry { disks: vec![DiskInfo { mount: "C:\\".into(), total_gb: 930.0, free_gb: 200.0, ..Default::default() }], ..Default::default() };
-        assert!(g.check(&roomy, t0 + Duration::from_secs(1)).is_empty());
-        assert_eq!(g.check(&t, t0 + COOLDOWN * 2).len(), 1, "below the line again");
-        // A big drive under a tenth free is low long before 5 GB.
-        let big = SystemTelemetry { disks: vec![DiskInfo { mount: "D:\\".into(), total_gb: 1800.0, free_gb: 150.0, ..Default::default() }], ..Default::default() };
-        assert_eq!(Guardian::new().check(&big, Instant::now()), vec![Anomaly { kind: Kind::DiskLow("D:".into()), value: 150.0 }]);
+        assert!(g.check(&roomy, Instant::now() + COOLDOWN * 3).is_empty());
+        assert!(Guardian::new().check(&t, Instant::now()).is_empty(), "nor after a restart");
+        // A big drive is low under a tenth and 20 GB free, not with 150 GB left.
+        let big = |free_gb: f32| SystemTelemetry { disks: vec![DiskInfo { mount: "D:\\".into(), total_gb: 1800.0, free_gb, ..Default::default() }], ..Default::default() };
+        assert!(Guardian::new().check(&big(150.0), Instant::now()).is_empty());
+        assert_eq!(Guardian::new().check(&big(15.0), Instant::now()), vec![Anomaly { kind: Kind::DiskLow("D:".into()), value: 15.0 }]);
     }
 
     #[test]

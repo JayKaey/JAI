@@ -1985,9 +1985,20 @@ pub async fn undo_last() -> Result<String, String> {
     if last.is_empty() {
         return Err("There is no volume change of mine left to take back.".to_string());
     }
+    put_back(last).await
+}
+
+/// The volumes the last change moved, as they were before it: what an order "for half an
+/// hour" puts back when the time is over (`later`), whatever the mixer changed meanwhile.
+pub fn last_levels() -> Value {
+    Value::Array(last_change().iter().map(|moved| json!({"name": moved.name, "level": moved.before.0, "muted": moved.before.1})).collect())
+}
+
+/// Every volume of `levels` back at its level and mute state before the change.
+async fn put_back(levels: Vec<Applied>) -> Result<String, String> {
     FADE_RUN.fetch_add(1, std::sync::atomic::Ordering::AcqRel);
     let mut back: Vec<String> = Vec::new();
-    for moved in last {
+    for moved in levels {
         let (level, muted) = moved.before;
         let put = Change { level: Some(level), step: None, mute: Some(muted) };
         let said = |name: &str| format!("{name} {}{}", pct(level), if muted { " (muted)" } else { "" });
@@ -2430,6 +2441,14 @@ pub async fn tool(args: &Value) -> Result<String, String> {
         },
         // One step back ("undo that" right after a volume request).
         "undo_last" | "undo_last_change" | "put_back" => undo_last().await,
+        // (The levels an order "for half an hour" moved: `last_levels`.)
+        "put_levels" => {
+            let levels = args["levels"].as_array().into_iter().flatten().filter_map(|l| {
+                let before = (l["level"].as_f64()? as f32, l["muted"].as_bool()?);
+                Some(Applied { name: l["name"].as_str()?.to_string(), before, after: before })
+            });
+            put_back(levels.collect()).await
+        }
         // What a volume is at ("how loud is Discord?").
         "get_master" | "master_level" => {
             let (level, muted) = master_state().await?;

@@ -164,7 +164,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "subtitle_place" => crate::live_subtitles::place_tool(args),
         "block_places" => crate::block_places::run(args),
         "notification_history" => crate::hud_notify::run(args),
-        "scheduled_order" => crate::later::run(args),
+        "scheduled_order" => crate::later::run_tool(ctx, args).await,
         "games" => crate::kit_games::run(args).await,
         "next_lesson" => next_lesson(ctx).await,
         "grades" => crate::kit_school::grades(args),

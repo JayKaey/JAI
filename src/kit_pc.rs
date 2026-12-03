@@ -72,10 +72,45 @@ static SYSTEM_THEME: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"^(?:switch|turn|set|put|make|change) (?:{W})(?: to| into)? (?:the )?(?P<m>dark|light)(?: mode| theme)?$|^(?:turn on |switch on |enable |use )?(?P<m2>dark|light) (?:mode|theme) (?:for|on|in) (?:{W})$|^(?:mach|mache|schalte?|stell|stelle) (?:windows|das system|den pc|den computer|plasma|kde|den desktop) (?:auf )?(?P<m3>dunkel|hell)(?: um)?$"))
 });
 
+/// "Keep the PC awake for two hours", "don't let the PC sleep until 6 pm", "keep it awake",
+/// "keep the screen on", "lass den PC zwei Stunden wach": `w` is how long (none: until he says).
+static AWAKE: LazyLock<Regex> = LazyLock::new(|| {
+    const PC: &str = r"(?:the |my |this )?(?:pc|computer|laptop|machine|system|rechner)";
+    re(&format!(r"^(?:keep|leave) (?:{PC}(?P<both> and (?:the |my )?(?:screen|display|monitors?))? (?:awake|on|running)|it awake)(?: (?P<w>.+))?$|^(?:dont|do not|don t) let (?:{PC}|it) (?:go to )?sleep(?: (?P<w2>.+))?$|^(?:keep|leave) (?:the |my )?(?P<screen>screen|display|monitors?) (?:on|awake)(?: (?P<w3>.+))?$|^(?:lass|lasse|halt|halte) (?:den |meinen |diesen )?(?:pc|rechner|computer|laptop)(?: (?P<w4>.+?))? wach$|^(?:lass|lasse) (?:den |meinen )?(?P<schirm>bildschirm|monitor)(?: (?P<w5>.+?))? an$"))
+});
+/// "Let the PC sleep again", "stop keeping the PC awake", "lass den PC wieder schlafen".
+static AWAKE_OFF: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:let|allow) (?:the |my )?(?:pc|computer|laptop|machine|system|screen) (?:to )?(?:go to )?sleep again$|^(?:the |my )?(?:pc|computer|laptop) (?:may|can) (?:go to )?sleep again$|^(?:stop|quit) keeping (?:the |my )?(?:pc|computer|laptop|machine|system|screen|it) (?:awake|on)$|^(?:lass|lasse) (?:den |meinen )?(?:pc|rechner|computer|laptop|bildschirm) wieder (?:schlafen|ausgehen)$|^(?:der |mein )?(?:pc|rechner|computer) darf wieder schlafen$")
+});
+
+/// How long "for two hours", "until 6 pm", "zwei Stunden lang", "bis 18 Uhr" keeps the PC
+/// awake: seconds, or the time as "HH:MM". None: words that say no time.
+fn awake_for(words: &str) -> Option<Value> {
+    use chrono::Timelike;
+    let words = words.trim().trim_end_matches(" lang").trim();
+    if let Some(secs) = crate::later::span_secs(words) {
+        return Some(json!({"for_s": secs}));
+    }
+    let until = crate::later::until(words, chrono::Local::now())?;
+    Some(json!({"until": format!("{:02}:{:02}", until.hour(), until.minute())}))
+}
+
 /// An order about the PC: the tool's arguments.
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
     let pick = |c: &regex::Captures, names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str().trim().to_string());
+    if let Some(c) = AWAKE.captures(s) {
+        let mut args = json!({"action": "awake", "screen": c.name("both").or(c.name("screen")).or(c.name("schirm")).is_some()});
+        if let Some(words) = pick(&c, &["w", "w2", "w3", "w4", "w5"]) {
+            for (key, value) in awake_for(&words)?.as_object()? {
+                args[key] = value.clone();
+            }
+        }
+        return Some(args);
+    }
+    if AWAKE_OFF.is_match(s) {
+        return Some(json!({"action": "awake_off"}));
+    }
     if FROZEN.is_match(s) {
         return Some(json!({"action": "frozen"}));
     }
@@ -397,6 +432,22 @@ pub async fn run(args: &Value) -> Result<String, String> {
             set_dark(dark).await.map_err(|e| format!("I couldn't change {OS}'s colours, Sir: {e}."))?;
             Ok(say(&format!("{OS} is {} now, Sir.", if dark { "dark" } else { "light" }), "Done, Sir."))
         }
+        "awake" => {
+            not_a_test()?;
+            if crate::platform::in_test_session() {
+                return Err("Not from a test session.".into());
+            }
+            let now = chrono::Local::now();
+            let until = match (args["for_s"].as_i64(), args["until"].as_str()) {
+                (Some(secs), _) => Some(now + chrono::Duration::seconds(secs.clamp(60, 7 * 86_400))),
+                (None, Some(at)) => Some(crate::later::until(&format!("until {at}"), now).ok_or("Until when, Sir?")?),
+                (None, None) => None,
+            };
+            crate::keep_awake::start(until, args["screen"] == true)?;
+            let told = crate::keep_awake::told(now).unwrap_or_default();
+            Ok(say(&format!("Very well: {told}."), &format!("Very well, Sir: {told}.")))
+        }
+        "awake_off" => Ok(if crate::keep_awake::stop() { say("The PC may sleep again.", "The PC may sleep again, Sir.") } else { say("I was not keeping the PC awake.", "I was not keeping it awake, Sir.") }),
         other => Err(format!("The PC helper has no action '{other}'.")),
     }
 }
@@ -1134,6 +1185,54 @@ mod tests {
         for args in [radio("wifi", false), plan("saver"), theme(true)] {
             assert!(rt.block_on(run(&args)).is_err(), "{args}");
         }
+    }
+
+    #[test]
+    fn keeping_the_pc_awake_is_an_order_with_its_time() {
+        let awake = |extra: Value| {
+            let mut args = json!({"action": "awake", "screen": false});
+            for (key, value) in extra.as_object().into_iter().flatten() {
+                args[key] = value.clone();
+            }
+            args
+        };
+        let at = |words: &str| {
+            use chrono::Timelike;
+            let due = crate::later::until(words, chrono::Local::now()).expect("a time");
+            json!({"until": format!("{:02}:{:02}", due.hour(), due.minute())})
+        };
+        for (said, want) in [
+            ("Keep the PC awake for two hours.", awake(json!({"for_s": 7200}))),
+            ("keep my computer awake for half an hour", awake(json!({"for_s": 1800}))),
+            ("Don't let the PC sleep until 6 pm", awake(at("until 6 pm"))),
+            ("don't let the computer go to sleep until 18:30", awake(at("until 18 30"))),
+            ("keep it awake", awake(json!({}))),
+            ("Keep the screen on for an hour", awake(json!({"for_s": 3600, "screen": true}))),
+            ("keep the PC and the screen awake", awake(json!({"screen": true}))),
+            ("Lass den PC zwei Stunden wach", awake(json!({"for_s": 7200}))),
+            ("halte den Rechner bis 18 Uhr wach", awake(at("bis 18 uhr"))),
+            ("lass den PC eine Stunde lang wach", awake(json!({"for_s": 3600}))),
+            ("lass den Bildschirm an", awake(json!({"screen": true}))),
+        ] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(want), "{said}");
+        }
+        for said in ["Let the PC sleep again", "the computer may sleep again", "stop keeping the PC awake", "lass den PC wieder schlafen", "der PC darf wieder schlafen"] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(json!({"action": "awake_off"})), "{said}");
+        }
+        // Words that say no time are no order of this; nor is putting the PC to sleep.
+        for not in ["keep the PC awake whenever you like", "keep it on", "put the PC to sleep", "let the PC sleep", "is the PC awake"] {
+            assert_eq!(command(&crate::intents::normalize_phrase(not)), None, "{not}");
+        }
+        // No other road takes them first.
+        let feature = crate::changes::EXPLANATIONS.iter().find(|e| e.id == "keep_awake").expect("explained");
+        for said in feature.say.iter().chain(&["Let the PC sleep again", "Lass den PC zwei Stunden wach", "Keep the screen on for an hour"]) {
+            let routed = crate::phrasings::route(&crate::wake::canon(said)).map(|(name, _)| name).unwrap_or_default();
+            assert_eq!(routed, "pc_helper", "\"{said}\"");
+        }
+        // A test never holds the real PC awake.
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert!(rt.block_on(run(&awake(json!({"for_s": 60})))).is_err());
+        assert!(crate::keep_awake::told(chrono::Local::now()).is_none());
     }
 
     /// The order his yes runs is the offer's own words, through the same normaliser.

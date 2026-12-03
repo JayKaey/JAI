@@ -11,6 +11,8 @@
 //!   of recent files; KDE's recently-used.xbel),
 //! - "free up some space": what the old temp files and the Recycle Bin hold, emptied on his yes
 //!   (`hud_lines::offer`). On Linux only the Trash: the system clears /tmp itself.
+//! - "find duplicate files in my Downloads" / "finde doppelte Fotos in meinen Bildern": the
+//!   copies in a window of his own (`duplicates`), where he picks what goes.
 
 use crate::kit::say;
 use crate::tools::ToolContext;
@@ -62,6 +64,9 @@ static NEW_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static LAST_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?P<v>open|show|reveal|find|where\s+is|wheres)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:last|latest|newest|most\s+recent)\s+download(?:ed\s+file)?$|^(?P<v2>open|show\s+me|show)\s+what\s+i\s+(?:just\s+|last\s+)?downloaded$|^(?P<v3>öffne|zeig\s+mir|zeige\s+mir|zeig)\s+(?:meinen\s+|meine\s+|den\s+|die\s+)?(?:letzten|neuesten|letzte|neueste)\s+download$|^(?P<v4>öffne|zeig\s+mir)\s+was\s+ich\s+(?:gerade\s+|zuletzt\s+)?(?:heruntergeladen|runtergeladen)\s+habe$")
+});
+static DUPLICATES: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:find|show|show\s+me|look\s+for|search\s+for|check\s+for|are\s+there|are\s+there\s+any|do\s+i\s+have|do\s+i\s+have\s+any)\s+(?:the\s+|any\s+|all\s+(?:the\s+)?|my\s+)?(?:duplicate|duplicated|double|doubled)\s+(?P<k>files|photos|pictures|images)(?:\s+(?:in|on)\s+(?P<f>.+))?$|^(?:find|look\s+for|search\s+for|check\s+for)\s+(?:the\s+|any\s+)?duplicates(?:\s+(?:in|on)\s+(?P<f2>.+))?$|^(?:finde|find|such|suche|zeig|zeige)\s+(?:mir\s+)?(?:die\s+)?(?:doppelte|doppelten)\s+(?P<k2>dateien|fotos|bilder)(?:\s+(?:in|auf)\s+(?P<f3>.+))?$|^(?:finde|such|suche)\s+(?:nach\s+)?(?:duplikate|duplikaten)(?:\s+(?:in|auf)\s+(?P<f4>.+))?$|^(?:gibt\s+es|hab\s+ich|habe\s+ich)\s+(?:doppelte\s+(?P<k3>dateien|fotos|bilder)|duplikate)(?:\s+(?:in|auf)\s+(?P<f5>.+))?$")
 });
 static RECENT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?P<open>open|reopen)\s+(?:the\s+)?(?P<k>document|file|pdf|presentation|spreadsheet|picture|photo)\s+i\s+(?:had\s+open|opened|was\s+working\s+on|worked\s+on|was\s+using|used)(?:\s+(?P<w>.+))?$|^(?P<open2>open|reopen)\s+(?:my\s+|the\s+)?(?:last|latest|most\s+recent)\s+(?P<k2>document|file|pdf|presentation|spreadsheet)$|^what\s+(?:did\s+i\s+work\s+on|(?:files|documents)\s+did\s+i\s+(?:open|have\s+open|use|work\s+on|edit))(?:\s+(?P<w2>.+))?$|^what\s+was\s+i\s+working\s+on\s+(?P<w3>.+)$|^(?:show|list)\s+(?:me\s+)?(?:my\s+)?recent\s+(?:files|documents)(?:\s+(?P<w4>.+))?$|^woran\s+habe?\s+ich\s+(?P<w5>.+?)\s+gearbeitet$|^(?P<open3>öffne)\s+(?:das\s+dokument|die\s+datei)\s+(?:das|die)\s+ich\s+(?P<w6>.+?)\s+offen\s+hatte$|^zeig(?:e)?\s+(?:mir\s+)?(?:meine\s+)?(?:zuletzt\s+geöffneten|letzten)\s+(?:dateien|dokumente)$")
@@ -145,6 +150,10 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         let verb = pick(&c, &["v", "v2", "v3", "v4"])?;
         return Some(json!({"action": "last_download", "reveal": !matches!(verb.as_str(), "open" | "öffne")}));
     }
+    if let Some(c) = DUPLICATES.captures(s) {
+        let photos = pick(&c, &["k", "k2", "k3"]).is_some_and(|k| !matches!(k.as_str(), "files" | "dateien"));
+        return Some(json!({"action": "duplicates", "folder": named(&c, &["f", "f2", "f3", "f4", "f5"]).unwrap_or_default(), "photos": photos}));
+    }
     let c = RECENT.captures(s)?;
     let when = when_of(&pick(&c, &["w", "w2", "w3", "w4", "w5", "w6"]).unwrap_or_default())?;
     let open = c.name("open").or(c.name("open2")).or(c.name("open3")).is_some();
@@ -162,6 +171,8 @@ pub fn only_looks(args: &Value) -> bool {
     match args["action"].as_str().unwrap_or("") {
         "recent" => !args["open"].as_bool().unwrap_or(false),
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
+        // (Nothing goes without his click in the window.)
+        "duplicates" => true,
         _ => false,
     }
 }
@@ -190,8 +201,37 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         "shrink" => pictures(ctx, None).await,
         "convert" => pictures(ctx, args["to"].as_str()).await,
         "print" => print(ctx, args["copies"].as_u64().unwrap_or(1).clamp(1, 10)).await,
+        "duplicates" => duplicates(args).await,
         other => Err(format!("The file helper has no action '{other}'.")),
     }
+}
+
+/// "Find duplicate files in my Downloads" (photos: in his Pictures): the window opens at once and
+/// fills once the files are compared; what was found is said then.
+async fn duplicates(args: &Value) -> Result<String, String> {
+    let photos = args["photos"].as_bool().unwrap_or(false);
+    let folder = args["folder"].as_str().filter(|f| !f.trim().is_empty()).unwrap_or(if photos { "pictures" } else { "downloads" });
+    let root = crate::disk_map::resolve(Some(folder))?;
+    if tied() {
+        return Ok(not_in_a_test(&format!("Duplicates in {} would be looked for", root.display())));
+    }
+    crate::duplicates::open(root.clone());
+    crate::gui::show();
+    let mut scan = tokio::task::spawn_blocking({
+        let root = root.clone();
+        move || crate::duplicates::scan(&root, photos)
+    });
+    if let Ok(groups) = tokio::time::timeout(Duration::from_secs(4), &mut scan).await {
+        let (shown, spoken) = crate::duplicates::found(&root, groups.map_err(|e| e.to_string())?);
+        return Ok(say(shown, spoken));
+    }
+    let shown = format!("Comparing the files in {}: the window fills once that is done.", root.display());
+    tokio::spawn(async move {
+        if let Ok(groups) = scan.await {
+            crate::announcements::say(crate::duplicates::found(&root, groups).1);
+        }
+    });
+    Ok(say(shown, "I'm comparing them, Sir. The window fills as soon as I'm through."))
 }
 
 fn name_of(path: &Path) -> String {
@@ -912,6 +952,29 @@ mod tests {
         for other in ["make it smaller", "make this window smaller", "print screen", "show the QR code", "what was I working on", "where was I", "rename the protocol to morning", "open the file I had open with Max", "how can I free up some space", "copy that", "Mach Platz"] {
             let s = crate::intents::normalize_phrase(other);
             assert_eq!(command(&s, other), None, "{other}");
+        }
+    }
+
+    /// "Find duplicate files in my Downloads" in both tongues, the folder as he said it; it only
+    /// reads (a question may ask for it), and it lands on the file helper on the whole fast path.
+    #[test]
+    fn duplicates_are_looked_for_where_he_says() {
+        let dup = |folder: &str, photos: bool| json!({"action": "duplicates", "folder": folder, "photos": photos});
+        assert_eq!(order("Find duplicate files in my Downloads"), dup("my Downloads", false));
+        assert_eq!(order("find duplicate photos in my Pictures folder."), dup("my Pictures folder", true));
+        assert_eq!(order("Look for duplicates in Documents"), dup("Documents", false));
+        assert_eq!(order("Are there any duplicate files in my downloads?"), dup("my downloads", false));
+        assert_eq!(order("find double files"), dup("", false));
+        assert_eq!(order("Finde doppelte Dateien in Downloads"), dup("Downloads", false));
+        assert_eq!(order("Such doppelte Fotos in meinen Bildern"), dup("meinen Bildern", true));
+        assert_eq!(order("Finde Duplikate auf dem Schreibtisch"), dup("dem Schreibtisch", false));
+        assert!(only_looks(&order("find duplicate files")));
+        for said in ["find the file I had open", "duplicate this window", "find my files"] {
+            assert_ne!(command(&crate::intents::normalize_phrase(said), said).map(|a| a["action"].clone()), Some(json!("duplicates")), "{said}");
+        }
+        for said in ["Find duplicate files in my Downloads", "Jay, find duplicate photos in my Pictures", "Finde doppelte Dateien in Downloads", "are there duplicate files in my documents?"] {
+            let routed = crate::phrasings::route(&crate::wake::canon(said));
+            assert_eq!(routed.as_ref().map(|(name, args)| (name.as_str(), args["action"].as_str())), Some(("file_helper", Some("duplicates"))), "{said}");
         }
     }
 

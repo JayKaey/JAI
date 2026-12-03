@@ -4,12 +4,18 @@
 //!
 //! Every fifteen seconds the foreground program is noted, unless keyboard and mouse have been
 //! still for two minutes (then nobody is at the screen). Five minutes away count as a break and
-//! start the stretch over. The coach never speaks: it puts up one card, at most every fifty
-//! minutes, and never over a full-screen game or film. Totals are kept per day in SQLite next
-//! to the memory database; nothing leaves the PC.
+//! start the stretch over. The coach puts up one card, at most every fifty minutes, and never
+//! over a game, a call or a full-screen film or presentation; after "remind me to take breaks"
+//! he also says it (`speaks`), until "stop the break reminders". Totals are kept per day in
+//! SQLite next to the memory database; nothing leaves the PC.
+//!
+//! Limits (2026-12-03): "warn me after two hours of Fortnite", "limit YouTube to an hour a day":
+//! the time a program (or a window whose title holds the name) is in front is counted per day,
+//! and he says it once when today's time passes the limit (`count_limits`), in a game too.
 
 use crate::features::{bar, spoken, str_arg};
 use rusqlite::{params, Connection};
+use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::path::Path;
@@ -46,6 +52,66 @@ pub struct Tracker {
     state: Arc<Mutex<State>>,
     conn: Arc<Mutex<Connection>>,
     coach: Arc<std::sync::atomic::AtomicBool>,
+    /// The coach says it too ("remind me to take breaks").
+    speaks: Arc<std::sync::atomic::AtomicBool>,
+}
+
+/// The coach's switches in the kit's store (kept across a restart), and the limits.
+const COACH: &str = "break_coach";
+const LIMITS: &str = "app_limit";
+
+/// A limit on a program: its name as Sir said it, how long a day, and today's count.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+struct Limit {
+    name: String,
+    secs: u64,
+    day: String,
+    used: u64,
+    told: bool,
+}
+
+impl Limit {
+    /// One sample of `day` (`in_front`: the program is in front): the line to say when today's
+    /// time has just passed the limit.
+    fn tick(&mut self, day: &str, in_front: bool) -> Option<String> {
+        if self.day != day {
+            (self.day, self.used, self.told) = (day.to_string(), 0, false);
+        }
+        if in_front {
+            self.used += SAMPLE_SECS;
+        }
+        (self.used >= self.secs && !self.told).then(|| {
+            self.told = true;
+            format!("Sir, that is {} of {} today: the limit you set.", spoken_span(self.secs), self.name)
+        })
+    }
+}
+
+/// One sample of his limits: `process` and the `title` of its window are in front and Sir is
+/// there. The lines to say, one for each limit today's time has just passed.
+pub fn count_limits(day: &str, process: &str, title: &str) -> Vec<String> {
+    let (process, title) = (process.to_lowercase(), title.to_lowercase());
+    let mut lines = Vec::new();
+    for (key, value, _) in crate::kit::list(LIMITS) {
+        let Ok(mut limit) = serde_json::from_value::<Limit>(value) else { continue };
+        let was = limit.clone();
+        // ("Rocket League" is RocketLeague.exe, or a window of that title.)
+        let in_front = process.contains(&key.replace(' ', "")) || title.contains(&key);
+        lines.extend(limit.tick(day, in_front));
+        if limit != was {
+            let _ = crate::kit::put(LIMITS, &key, &json!(limit));
+        }
+    }
+    lines
+}
+
+/// What the coach says after a stretch without a break.
+pub fn break_line(stretch_secs: u64) -> String {
+    format!("Sir, that is {} at the screen without a break. Time to stand up and stretch for five minutes.", spoken_span(stretch_secs))
+}
+
+fn today() -> String {
+    chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
 /// A program's name as Sir knows it ("chrome.exe" → "Chrome", "Code.exe" → "VS Code").
@@ -112,7 +178,7 @@ impl Tracker {
 
     fn init(conn: Connection) -> Result<Self, String> {
         conn.execute_batch("CREATE TABLE IF NOT EXISTS screen_time (day TEXT NOT NULL, app TEXT NOT NULL, seconds INTEGER NOT NULL, PRIMARY KEY (day, app));").map_err(|e| e.to_string())?;
-        Ok(Self { state: Arc::new(Mutex::new(State::default())), conn: Arc::new(Mutex::new(conn)), coach: Arc::new(std::sync::atomic::AtomicBool::new(true)) })
+        Ok(Self { state: Arc::new(Mutex::new(State::default())), conn: Arc::new(Mutex::new(conn)), coach: Arc::new(std::sync::atomic::AtomicBool::new(true)), speaks: Arc::new(std::sync::atomic::AtomicBool::new(false)) })
     }
 
     fn state(&self) -> std::sync::MutexGuard<'_, State> {
@@ -123,12 +189,27 @@ impl Tracker {
         self.conn.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    pub fn set_coach(&self, on: bool) {
+    /// The coach on or off, and whether he says it too; kept across a restart (`restore_coach`).
+    pub fn set_coach(&self, on: bool, speaks: bool) {
         self.coach.store(on, std::sync::atomic::Ordering::Release);
+        self.speaks.store(on && speaks, std::sync::atomic::Ordering::Release);
+        let _ = crate::kit::put(COACH, "coach", &json!({"on": on, "speaks": on && speaks}));
+    }
+
+    /// The coach as Sir last set it (called once the kit knows its database).
+    pub fn restore_coach(&self) {
+        if let Some(kept) = crate::kit::get(COACH, "coach") {
+            self.coach.store(kept["on"] != false, std::sync::atomic::Ordering::Release);
+            self.speaks.store(kept["speaks"] == true, std::sync::atomic::Ordering::Release);
+        }
     }
 
     pub fn coach(&self) -> bool {
         self.coach.load(std::sync::atomic::Ordering::Acquire)
+    }
+
+    pub fn speaks(&self) -> bool {
+        self.speaks.load(std::sync::atomic::Ordering::Acquire)
     }
 
     /// Today's totals as they are in the database (a restart continues the day).
@@ -224,8 +305,37 @@ impl Tracker {
         match action.as_str() {
             "coach_on" | "coach_off" => {
                 let on = action == "coach_on";
-                self.set_coach(on);
+                self.set_coach(on, self.speaks());
                 Ok(spoken(format!("Break coach {}.", if on { "on" } else { "off" }), if on { "The break coach is on, Sir. A card after fifty minutes, never over a game." } else { "The break coach is off, Sir." }))
+            }
+            "remind" => {
+                self.set_coach(true, true);
+                Ok(spoken("Break reminders on: after fifty minutes at the screen without a break, never over a game, a call or a presentation.", "I'll remind you, Sir: after fifty minutes without a break, never over a game, a call or a presentation."))
+            }
+            "limit" => {
+                let name = str_arg(args, &["app", "name"]).map(str::trim).filter(|n| !n.is_empty()).ok_or("Which program, Sir?")?;
+                let secs = args["secs"].as_u64().filter(|s| (60..=86_400).contains(s)).ok_or("For how long a day, Sir?")?;
+                let limit = Limit { name: name.to_string(), secs, day: today(), used: 0, told: false };
+                crate::kit::put(LIMITS, &name.to_lowercase(), &json!(limit))?;
+                Ok(spoken(format!("Limit: {name}, {} a day.", span(secs)), format!("I'll tell you after {} of {name} a day, Sir.", spoken_span(secs))))
+            }
+            "unlimit" => {
+                let name = str_arg(args, &["app", "name"]).map(str::trim).filter(|n| !n.is_empty()).ok_or("Which limit, Sir?")?;
+                if !crate::kit::remove(LIMITS, &name.to_lowercase()) {
+                    return Err(format!("There is no limit on {name}, Sir."));
+                }
+                Ok(spoken(format!("No limit on {name} any more."), format!("The {name} limit is gone, Sir.")))
+            }
+            "limits" => {
+                let day = today();
+                let limits: Vec<Limit> = crate::kit::list(LIMITS).into_iter().filter_map(|(_, value, _)| serde_json::from_value(value).ok()).collect();
+                if limits.is_empty() {
+                    return Ok(spoken("No limits. Say, for example: \"limit YouTube to an hour a day\".", "You have no limits set, Sir."));
+                }
+                let used = |l: &Limit| if l.day == day { l.used } else { 0 };
+                let lines: Vec<String> = limits.iter().map(|l| format!("{}  {} a day  ({} today)", l.name, span(l.secs), span(used(l)))).collect();
+                let told: Vec<String> = limits.iter().map(|l| format!("{} for {} a day", l.name, spoken_span(l.secs))).collect();
+                Ok(spoken(format!("Limits\n{}", lines.join("\n")), format!("{}, Sir: {}.", if told.len() == 1 { "One limit".to_string() } else { format!("{} limits", told.len()) }, told.join(", "))))
             }
             "week" => {
                 let days = self.week();
@@ -265,9 +375,11 @@ impl Tracker {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "screen_time_report",
-        "description": "Screen time and the break coach. action today (programs used today and for how long), week (the last seven days), break (how long Sir has been at the screen without a break), coach_on / coach_off (the quiet card after fifty minutes).",
+        "description": "Screen time, the break coach and limits on programs. action today (programs used today and for how long), week (the last seven days), break (how long Sir has been at the screen without a break), coach_on / coach_off (the quiet card after fifty minutes), remind (break reminders said aloud), limit (tell Sir after so long a day in app: secs), limits (the limits he set), unlimit (remove the limit on app).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["today", "week", "break", "coach_on", "coach_off"]}
+            "action": {"type": "string", "enum": ["today", "week", "break", "coach_on", "coach_off", "remind", "limit", "limits", "unlimit"]},
+            "app": {"type": "string", "description": "limit / unlimit: the program or site, e.g. Fortnite, YouTube"},
+            "secs": {"type": "integer", "description": "limit: how long a day, in seconds"}
         }, "required": []}
     }})
 }
@@ -306,6 +418,7 @@ mod tests {
 
     #[test]
     fn the_coach_speaks_up_after_fifty_minutes_and_a_break_starts_the_stretch_over() {
+        let _kit = crate::kit::test_lock();
         let t = Tracker::in_memory();
         assert_eq!(sit(&t, "Code.exe", BREAK_AFTER_SECS - SAMPLE_SECS), Vec::<u64>::new(), "not a second early");
         assert_eq!(t.sample(DAY, "Code.exe", 3, false), Some(BREAK_AFTER_SECS));
@@ -329,6 +442,55 @@ mod tests {
         sit(&t, "Code.exe", 1200);
         t.sample(DAY, "Code.exe", BREAK_IS_SECS + 10, false);
         assert_eq!(t.today().1, 0);
+    }
+
+    #[test]
+    fn break_reminders_are_said_and_kept_across_a_restart() {
+        let _kit = crate::kit::test_lock();
+        let t = Tracker::in_memory();
+        assert!(t.coach() && !t.speaks(), "the quiet card is the default");
+        assert!(t.tool(&json!({"action": "remind"})).unwrap().contains("never over a game, a call or a presentation"));
+        // A restart finds them as he left them.
+        let again = Tracker::in_memory();
+        again.restore_coach();
+        assert!(again.coach() && again.speaks());
+        // After fifty minutes the stretch is said, then again after the next fifty.
+        assert_eq!(sit(&again, "Code.exe", 2 * BREAK_AFTER_SECS), vec![BREAK_AFTER_SECS, 2 * BREAK_AFTER_SECS]);
+        assert_eq!(break_line(BREAK_AFTER_SECS), "Sir, that is 50 minutes at the screen without a break. Time to stand up and stretch for five minutes.");
+        // Off is off, card and voice, and stays off.
+        again.tool(&json!({"action": "coach_off"})).unwrap();
+        let third = Tracker::in_memory();
+        third.restore_coach();
+        assert!(!third.coach() && !third.speaks());
+        assert!(only_the_order_sets_it(), "a question never switches the coach");
+    }
+
+    fn only_the_order_sets_it() -> bool {
+        ["remind", "coach_on", "coach_off", "limit", "unlimit"].iter().all(|action| !crate::tools::only_looks("screen_time_report", &json!({"action": action})))
+            && ["today", "week", "break", "limits"].iter().all(|action| crate::tools::only_looks("screen_time_report", &json!({"action": action})))
+    }
+
+    #[test]
+    fn a_limit_is_counted_per_day_and_said_once() {
+        let _kit = crate::kit::test_lock();
+        let t = Tracker::in_memory();
+        assert!(t.tool(&json!({"action": "limit", "app": "Fortnite", "secs": 3600})).unwrap().contains("I'll tell you after an hour of Fortnite a day"));
+        t.tool(&json!({"action": "limit", "app": "YouTube", "secs": 1800})).unwrap();
+        let day = today();
+        // A program by its process, a site by its window's title; the rest is not counted.
+        let samples = |process: &str, title: &str, n: u64| (0..n).flat_map(|_| count_limits(&day, process, title)).collect::<Vec<_>>();
+        assert!(samples("FortniteClient-Win64-Shipping.exe", "Fortnite", 3600 / SAMPLE_SECS - 1).is_empty());
+        assert!(samples("chrome.exe", "Mail - Google Chrome", 200).is_empty());
+        assert_eq!(samples("FortniteClient-Win64-Shipping.exe", "Fortnite", 1), ["Sir, that is an hour of Fortnite today: the limit you set."]);
+        assert!(samples("FortniteClient-Win64-Shipping.exe", "Fortnite", 40).is_empty(), "said once a day");
+        assert_eq!(samples("chrome.exe", "Lofi beats - YouTube - Google Chrome", 1800 / SAMPLE_SECS).len(), 1);
+        // A new day starts the count over.
+        assert!(count_limits("2099-01-01", "FortniteClient-Win64-Shipping.exe", "").is_empty());
+        let listed = t.tool(&json!({"action": "limits"})).unwrap();
+        assert!(listed.contains("Fortnite  1 h 00 min a day") && listed.contains("2 limits, Sir: "), "{listed}");
+        assert!(t.tool(&json!({"action": "unlimit", "app": "fortnite"})).unwrap().contains("The fortnite limit is gone"));
+        assert!(t.tool(&json!({"action": "unlimit", "app": "Fortnite"})).is_err(), "it is gone");
+        assert!(t.tool(&json!({"action": "limit", "app": "Steam", "secs": 5})).is_err(), "a limit is a minute at least");
     }
 
     #[test]

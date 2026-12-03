@@ -1270,6 +1270,10 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
         let time_of_day = if s.contains("evening") { "evening" } else if s.contains("morning") || s.contains("morgen") { "morning" } else { "" };
         return tool("run_executive_briefing", if time_of_day.is_empty() { json!({}) } else { json!({ "time_of_day": time_of_day }) });
     }
+    // "Remind me to call Max when I'm back": said once he is back at the PC.
+    if let Some(what) = crate::reminders::parse_back(original) {
+        return tool("reminders", json!({ "action": "when_back", "text": what }));
+    }
     if let Some((due, what)) = crate::reminders::parse_request(original, chrono::Local::now()) {
         return tool("reminders", json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis() }));
     }

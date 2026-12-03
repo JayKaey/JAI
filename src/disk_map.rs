@@ -250,15 +250,15 @@ static DRIVE_WORDS: LazyLock<Regex> = LazyLock::new(|| {
 /// One of Sir's known folders by the words he used ("my downloads", "documents folder").
 fn known_name(words: &str) -> Option<&'static str> {
     let lower = words.trim().to_lowercase();
-    let w = lower.strip_prefix("my ").or_else(|| lower.strip_prefix("the ")).unwrap_or(&lower);
+    let w = ["my ", "the ", "meine ", "meinen ", "meinem ", "den ", "dem ", "die "].iter().find_map(|article| lower.strip_prefix(article)).unwrap_or(&lower);
     let w = w.strip_suffix(" folder").or_else(|| w.strip_suffix(" ordner")).unwrap_or(w).trim();
     Some(match w {
         "downloads" | "download" => "Downloads",
-        "documents" | "document" => "Documents",
-        "desktop" => "Desktop",
+        "documents" | "document" | "dokumente" | "dokumenten" => "Documents",
+        "desktop" | "schreibtisch" => "Desktop",
         "videos" | "video" => "Videos",
-        "pictures" | "picture" | "photos" | "images" => "Pictures",
-        "music" => "Music",
+        "pictures" | "picture" | "photos" | "images" | "bilder" | "bildern" | "fotos" => "Pictures",
+        "music" | "musik" => "Music",
         "appdata" | "app data" => "AppData",
         "temp" | "tmp" | "temp files" | "temporary files" => "Temp",
         _ => return None,

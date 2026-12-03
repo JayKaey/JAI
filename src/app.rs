@@ -800,6 +800,23 @@ impl Jai {
                 for order in crate::later::fall_due(chrono::Local::now()) {
                     app.run_put_off(order).await;
                 }
+                // … and what was to last a while ("make the HUD red for an hour") goes back.
+                for (order, step, made) in crate::later::backs_due(chrono::Local::now()) {
+                    if !crate::later::may_run_here() {
+                        info!("[LATER] The end of '{order}' fell due: noted, not carried out (a test session leaves the PC alone)");
+                        continue;
+                    }
+                    let done = step.done;
+                    match app.tools().take_back(step, &made).await {
+                        Ok(_) => {
+                            let line = format!("As planned, Sir: {done}.");
+                            info!("[LATER] The end of '{order}': {done}");
+                            crate::hud_notify::record(&line, false);
+                            app.speak_when_free(line, Trigger::System);
+                        }
+                        Err(why) => warn!("[LATER] The end of '{order}' was not carried out: {why}"),
+                    }
+                }
                 // Games: after-game reminders, the school-night nudge, a download done; a game's
                 // routine when it starts.
                 for line in crate::kit_games::due_alerts() {
@@ -829,6 +846,8 @@ impl Jai {
         let app = self.clone();
         tokio::spawn(async move {
             let mut guardian = crate::guardian::Guardian::new();
+            // (A nearly full drive found in a game: said once the game is over.)
+            let mut held: Vec<crate::guardian::Anomaly> = Vec::new();
             let mut tick = tokio::time::interval(crate::guardian::CHECK_INTERVAL);
             loop {
                 tick.tick().await;
@@ -836,7 +855,15 @@ impl Jai {
                     continue;
                 }
                 let t = app.telemetry();
-                let due = guardian.check(&t, Instant::now());
+                let (disks, mut due): (Vec<_>, Vec<_>) = guardian.check(&t, Instant::now()).into_iter().partition(|a| matches!(a.kind, crate::guardian::Kind::DiskLow(_)));
+                for disk in disks {
+                    if !held.iter().any(|h| h.kind == disk.kind) {
+                        held.push(disk);
+                    }
+                }
+                if !crate::vram_guard::in_game() {
+                    due.append(&mut held);
+                }
                 if due.is_empty() {
                     continue;
                 }
@@ -846,6 +873,7 @@ impl Jai {
                     (Vec::new(), Vec::new())
                 };
                 for anomaly in due {
+                    crate::guardian::note_told(&anomaly.kind);
                     let culprit = crate::guardian::culprit(&anomaly.kind, &processes, &gpu);
                     let (message, offer) = crate::guardian::compose(&anomaly, culprit.as_deref(), &t);
                     info!("[GUARDIAN] {:?} at {:.1}: {message}", anomaly.kind, anomaly.value);

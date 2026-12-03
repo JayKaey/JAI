@@ -338,6 +338,7 @@ pub fn start(tools: ToolContext, stop: CancellationToken) {
     }
     tokio::spawn(async move {
         let mut locked_since: Option<Instant> = None;
+        let mut was_away = false;
         let mut tick = tokio::time::interval(Duration::from_secs(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -348,6 +349,12 @@ pub fn start(tools: ToolContext, stop: CancellationToken) {
             let settings = tools.config.read(|c| c.away.clone());
             let locked = desktop_locked();
             let state = lock(&AWAY).as_ref().map(|s| (s.armed, s.started.elapsed(), s.drives));
+            // A reminder for when he is back ("remind me to call Max when I'm back").
+            if crate::reminders::back_now(&mut was_away, idle_secs().unwrap_or(0), locked, state.is_some()) {
+                if let Some(line) = crate::reminders::due_when_back() {
+                    crate::announcements::say(line);
+                }
+            }
             let Some((armed, armed_for, known)) = state else {
                 locked_since = if locked { Some(locked_since.unwrap_or_else(Instant::now)) } else { None };
                 let minutes = settings.auto_after_locked_mins;

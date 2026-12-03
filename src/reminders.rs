@@ -233,6 +233,57 @@ fn clean_message(rest: &str, original: &str) -> String {
     restored.trim().to_string()
 }
 
+/// "When I'm back", "once I get back", "wenn ich zurück bin", "sobald ich wieder da bin".
+static BACK: LazyLock<Regex> = LazyLock::new(|| {
+    re(r",?\s*\b(?:when|once|as soon as|after) i(?:'m|’m|m| am| get| come) back\b|,?\s*\b(?:when|once|as soon as) i return\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?(?:zurück|da) bin\b|,?\s*\b(?:wenn|sobald) ich (?:wieder )?zurückkomme\b")
+});
+
+/// A "remind me … when I'm back" request: what to be reminded of. None when it is not one, or
+/// when it names a time ("remind me at six when I'm back" is the time's).
+pub fn parse_back(text: &str) -> Option<String> {
+    let lower = text.trim().to_lowercase();
+    let rest = REQUEST.captures(&lower)?.name("rest")?.as_str().to_string();
+    let m = BACK.find(&rest)?;
+    let remaining = format!("{} {}", &rest[..m.start()], &rest[m.end()..]);
+    if parse_when(&remaining, Local::now()).is_some() {
+        return None;
+    }
+    Some(clean_message(&remaining, text)).filter(|message| !message.is_empty())
+}
+
+/// The reminders for when Sir is back, in the kit's store (they outlive a restart).
+const BACK_KIND: &str = "when_back";
+
+fn back_list() -> Vec<(String, String)> {
+    crate::kit::list(BACK_KIND).into_iter().filter_map(|(key, value, _)| Some((key, value["text"].as_str()?.to_string()))).collect()
+}
+
+/// Whether Sir has just come back: he was away (keyboard and mouse still for five minutes, the
+/// screen locked, Away Mode on) and is at them again. `was_away` is kept between two looks.
+pub fn back_now(was_away: &mut bool, idle_secs: u64, locked: bool, away_mode: bool) -> bool {
+    if idle_secs >= 300 || locked || away_mode {
+        *was_away = true;
+        return false;
+    }
+    let back = *was_away && idle_secs < 60;
+    *was_away &= !back;
+    back
+}
+
+/// What he says now that Sir is back: the reminders for that moment, taken out of the store.
+pub fn due_when_back() -> Option<String> {
+    let back = back_list();
+    for (key, _) in &back {
+        crate::kit::remove(BACK_KIND, key);
+    }
+    let texts: Vec<String> = back.into_iter().map(|(_, text)| text).collect();
+    match texts.as_slice() {
+        [] => None,
+        [one] => Some(format!("Welcome back, Sir. You asked me to remind you: {one}.")),
+        many => Some(format!("Welcome back, Sir. You asked me to remind you of {} things: {}.", many.len(), many.join("; "))),
+    }
+}
+
 /// A full "remind me …" request: (when, what). None when it is not one or has no time.
 pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
     let lower = text.trim().to_lowercase();
@@ -442,27 +493,43 @@ impl ReminderStore {
                 let r = self.add(text, due);
                 Ok(format!("Reminder #{} set {} (in {}): {}", r.id, spoken_when(due, now), spoken_in(due, now), r.text))
             }
+            // "Remind me to call Max when I'm back": said once he is back (`due_when_back`).
+            "when_back" => {
+                let text = crate::tools::str_arg(args, &["text", "message", "what", "reminder"]).ok_or("reminders(when_back) needs 'text'.")?;
+                crate::kit::put(BACK_KIND, &crate::kit::stamp(), &json!({ "text": text }))?;
+                Ok(format!("Reminder set for when you are back: {text}"))
+            }
             "list" | "show" => {
                 let items = self.list();
-                if items.is_empty() {
+                let back = back_list();
+                if items.is_empty() && back.is_empty() {
                     return Ok("No reminders are pending.".into());
                 }
                 Ok(items
                     .iter()
                     .map(|r| format!("#{} {} (in {}): {}", r.id, spoken_when(r.due(), now), spoken_in(r.due(), now), r.text))
+                    .chain(back.iter().map(|(_, text)| format!("When you are back: {text}")))
                     .collect::<Vec<_>>()
                     .join("\n"))
             }
             "cancel" | "delete" | "remove" => {
                 let target = crate::tools::str_arg(args, &["id", "text", "target"]).unwrap_or("next");
-                let removed = self.cancel(target);
+                let mut removed: Vec<String> = self.cancel(target).into_iter().map(|r| r.text).collect();
+                // (One for when he is back goes by "all" or by words of its text.)
+                let words = target.trim().to_lowercase();
+                for (key, text) in back_list() {
+                    if matches!(words.as_str(), "all" | "alle" | "everything") || (words != "next" && !words.chars().all(|c| c.is_ascii_digit() || c == '#') && text.to_lowercase().contains(&words)) {
+                        crate::kit::remove(BACK_KIND, &key);
+                        removed.push(text);
+                    }
+                }
                 if removed.is_empty() {
                     Err(format!("No reminder matches '{target}'."))
                 } else {
-                    Ok(format!("Cancelled {} reminder(s): {}", removed.len(), removed.iter().map(|r| r.text.as_str()).collect::<Vec<_>>().join("; ")))
+                    Ok(format!("Cancelled {} reminder(s): {}", removed.len(), removed.join("; ")))
                 }
             }
-            other => Err(format!("Unknown reminders action '{other}' (set, list, cancel).")),
+            other => Err(format!("Unknown reminders action '{other}' (set, when_back, list, cancel).")),
         }
     }
 }
@@ -470,9 +537,9 @@ impl ReminderStore {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "reminders",
-        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'), list, or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
+        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'), when_back (text: said when Sir is back at the PC), list, or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["set", "list", "cancel"]},
+            "action": {"type": "string", "enum": ["set", "when_back", "list", "cancel"]},
             "text": {"type": "string", "description": "What to remind Sir of"},
             "in_minutes": {"type": "number"},
             "at": {"type": "string", "description": "e.g. 18:30, 6 pm, tomorrow 9:00"},
@@ -542,5 +609,40 @@ mod tests {
         assert_eq!(addressed_to_sir("stretch my legs"), "stretch your legs");
         assert_eq!(addressed_to_sir("call me, I'm late for my train."), "call you, you're late for your train.");
         assert_eq!(addressed_to_sir("den Tee"), "den Tee");
+    }
+
+    #[test]
+    fn a_reminder_for_when_he_is_back_waits_for_him() {
+        let _kit = crate::kit::test_lock();
+        for (said, what) in [
+            ("Remind me to call Max when I'm back", "call Max"),
+            ("remind me to water the plants once I get back", "water the plants"),
+            ("JAI, remind me when I am back to check the oven", "check the oven"),
+            ("Erinnere mich, wenn ich zurück bin, Max anzurufen", "Max anzurufen"),
+            ("erinnere mich sobald ich wieder da bin an den Müll", "den Müll"),
+        ] {
+            assert_eq!(parse_back(said).as_deref(), Some(what), "{said}");
+        }
+        // A time is the time's; without "back" it is no such reminder.
+        for said in ["remind me at 6 pm when I'm back to call Max", "remind me to call Max in ten minutes", "remind me to call Max", "when I'm back, play music"] {
+            assert_eq!(parse_back(said), None, "{said}");
+        }
+        // Stored, listed, said once when he is back, and kept across a restart (the kit's store).
+        let store = ReminderStore::in_memory();
+        assert_eq!(store.tool(&json!({"action": "when_back", "text": "call Max"})).unwrap(), "Reminder set for when you are back: call Max");
+        assert!(store.tool(&json!({"action": "list"})).unwrap().contains("When you are back: call Max"));
+        let mut was_away = false;
+        assert!(!back_now(&mut was_away, 20, false, false), "he never left");
+        assert!(!back_now(&mut was_away, 400, false, false) && was_away, "five minutes still: away");
+        assert!(!back_now(&mut was_away, 90, false, false), "not at the keyboard yet");
+        assert!(!back_now(&mut was_away, 3, true, false), "the screen is still locked");
+        assert!(back_now(&mut was_away, 3, false, false) && !was_away, "back");
+        assert_eq!(due_when_back().as_deref(), Some("Welcome back, Sir. You asked me to remind you: call Max."));
+        assert_eq!(due_when_back(), None, "said once");
+        // Cancelled by its words, like any other.
+        store.tool(&json!({"action": "when_back", "text": "call Max"})).unwrap();
+        assert!(store.tool(&json!({"action": "cancel", "id": "max"})).unwrap().contains("call Max"));
+        assert_eq!(due_when_back(), None);
+        assert!(crate::phrasings::route(&crate::wake::canon("Remind me to call Max when I'm back")).is_some_and(|(name, args)| name == "reminders" && args["action"] == "when_back"));
     }
 }

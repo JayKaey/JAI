@@ -505,7 +505,7 @@ fn find_in(query: &str, extension: Option<&str>, hint: Option<&str>, limit: usiz
     hits
 }
 
-fn human_size(bytes: u64) -> String {
+pub(crate) fn human_size(bytes: u64) -> String {
     match bytes {
         0..=1023 => format!("{bytes} B"),
         1024..=1_048_575 => format!("{:.0} KB", bytes as f64 / 1024.0),
