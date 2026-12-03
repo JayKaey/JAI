@@ -356,6 +356,12 @@ Discord" read the other app's level off the mixer. "Set all apps to 100 %" (or "
 master. Questions ("is the sound on?") only ever read. Which device plays is
 not his to change: "switch to my speakers" says so, "which audio device am I using?" tells.
 
+"Keep Discord at 30 percent" ("always set Spotify to 20 %", "Discord immer auf 30 Prozent") sets
+it now and again whenever that app starts to play: every three seconds he looks at the mixer and
+sets each kept app once per run of it, so you can still move it by hand. "Which volumes do you
+keep?" lists them and "forget Discord's volume" lets one go. A router's mix (Wave Link) and his
+own voice are never kept. The levels live in his memory database (`kit` store `app_volume`).
+
 "Open the mixer" opens a window with a fader for every channel: the master first, then
 each app that has a session. "I can't hear anything" (or "there's no sound", "ich höre Discord
 nicht") looks for the sound: a muted master, a muted or nearly silent app, and says where it went.
@@ -393,11 +399,32 @@ one (behind a mixer such as Wave Link the apps play on others; on Linux every Pu
 PipeWire sink), but never a microphone's own output (so he still hears "unmute") nor the one
 his own voice plays on (so he still answers); "unmute" brings back only the outputs it muted,
 and so does the end of "mute for ten minutes". An alarm unmutes first, so it is always heard.
+"Mute" lowers every output it mutes over half a second first and then sets their levels back
+under the mute; "unmute" starts them at zero and brings them up the same way. While every output
+is muted, a speaker with a cross and SOUND OFF stand under his core (both cores) and the corner
+orb, in white; they go with the unmute.
 "Pause" and "stop" pause every player that plays: Sonora through its own pipe (looked at again a
 moment later, and paused once more should it still play), the others through their media
 sessions; he names only what took the pause. A
 song he starts he names, without the player's notes. The song beside his orb goes with "hide the
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
+
+"Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
+Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays
+(`focus_sounds.rs`: no recording, no internet), fading in on the speaker his voice uses for an
+hour unless you say how long. They step back while he speaks; "the sounds quieter" or "louder"
+sets them, and "stop the sounds" or plain "stop" fades them out. They never go into a Discord
+call. "Play Rain" alone is still a song.
+
+## Voice memos
+
+"Record a memo" ("take a voice memo", "nimm ein Memo auf"): after his "Recording, Sir", what you
+say is the memo and never an order. It ends when you pause for two and a half seconds, or after
+ten minutes. He keeps it as a 16-bit WAV named by its date and time in `voice_memos/` beside his
+memory database (never committed), and Whisper writes its words into a text file beside it, a
+closing "end the memo" or "stop" left out. "Play my last memo" or "play the memo from yesterday"
+plays it on his speaker ("stop" ends it), "what did I say in my last memo?" reads its words and
+"how many memos do I have?" counts them. A test or scripted session keeps none.
 
 ## Widgets by voice
 
@@ -579,6 +606,10 @@ needs CUPS (`lp`). "Free up some space" empties only the Trash: Linux clears its
 itself. "What colour is this?" brings up KWin's own colour picker, since Wayland lets no program
 read the screen: click the colour. Waking another PC works on the same network only, as on
 Windows.
+
+The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
+volume is set on its sink input as it appears, and the rain and noise and the memos play and
+record through ALSA as his voice and his hearing do.
 
 His own windows are X11 windows (XWayland), each waiting for the screen's refresh by the driver's
 own vsync (the shared wait of Windows is not used there). Other programs' windows, the keys he presses for Sir

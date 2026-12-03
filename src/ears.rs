@@ -1448,10 +1448,21 @@ fn vad_thread(
             }
             let echo_floor = echo.frame(crate::tts::output_level(), rms, assistant_speaking, machine.in_utterance());
             controls.echo_coupling.store(echo.coupling.to_bits(), Ordering::Relaxed);
+            // A voice memo takes what he says, and none of it is an order (`voice_memos`).
+            let memo = crate::voice_memos::recording();
+            if memo {
+                // (Words that break into his "Recording, Sir" are dropped, never taken for an order.)
+                if machine.in_utterance() {
+                    machine.reset();
+                }
+                if !assistant_speaking {
+                    crate::voice_memos::hear(frame, prob);
+                }
+            }
             let ctx = FrameContext {
                 assistant_speaking,
                 ptt,
-                suspended: mic_test.is_some(),
+                suspended: mic_test.is_some() || memo,
                 echo_floor,
             };
 

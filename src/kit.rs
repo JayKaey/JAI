@@ -63,6 +63,8 @@ pub const TOOLS: &[&str] = &[
     "desk_helper",
     crate::os_orders::TOOL,
     crate::dualboot::TOOL,
+    crate::focus_sounds::TOOL,
+    crate::voice_memos::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -184,6 +186,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "desk_helper" => crate::kit_desk::run(ctx, args).await,
         crate::os_orders::TOOL => crate::os_orders::run(args).await,
         crate::dualboot::TOOL => crate::dualboot::run(args).await,
+        crate::focus_sounds::TOOL => crate::focus_sounds::run(args),
+        crate::voice_memos::TOOL => crate::voice_memos::run(ctx, args),
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }
@@ -204,6 +208,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == "desk_helper" && crate::kit_desk::only_looks(args))
             || (name == crate::os_orders::TOOL && crate::os_orders::only_looks(args))
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
+            || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             || (name == "code_helper" && crate::kit_code::only_looks(args)))
 }
 
@@ -213,7 +218,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     // through this same door, call by call.)
     only_looks(name, args)
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays")
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL)
         || (name == "accounts" && action == "close")
         || name == "admin"
         || (name == "school_day" && matches!(action, "teach_pack" | "homework_done")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove"))

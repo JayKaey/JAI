@@ -1322,14 +1322,20 @@ fn build_output<T>(
     volume: Arc<AtomicU8>,
     failed: Arc<AtomicBool>,
     level: &'static AtomicU32,
+    bed: bool,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
 {
     let channels = config.channels.max(1) as usize;
+    let rate = config.sample_rate.0;
     // A stop fades what is playing out over 50 ms (a hard cut clicks in a headset).
-    let fade = (config.sample_rate.0 as usize / 20).max(1);
+    let fade = (rate as usize / 20).max(1);
     let mut fading: Option<SoftStop> = None;
+    // The focus sounds under his voice and a memo of Sir's played back (the speaker's output
+    // only: `focus_sounds`, `voice_memos`).
+    let mut under = vec![0.0f32; rate as usize / 2];
+    let mut memo = vec![0.0f32; rate as usize / 2];
     device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
@@ -1338,6 +1344,19 @@ where
             }
             // (At night he speaks more quietly.)
             let gain = volume.load(Ordering::Relaxed) as f32 / 100.0 * crate::hud_feel::night_gain();
+            let needed = data.len() / channels;
+            if under.len() < needed {
+                under.resize(needed, 0.0);
+                memo.resize(needed, 0.0);
+            }
+            let with_bed = bed && crate::focus_sounds::fill(&mut under[..needed], rate, consumer.len() > 0);
+            let with_memo = bed && crate::voice_memos::play_into(&mut memo[..needed], rate);
+            if with_memo {
+                // (His recorded voice from the speaker is no order to the microphone.)
+                if let Some((_, controls)) = EARCONS.get() {
+                    controls.guard_echo(needed as u64 * 1000 / rate.max(1) as u64);
+                }
+            }
             let mut energy = 0.0f32;
             let mut frames = 0usize;
             for frame in data.chunks_mut(channels) {
@@ -1350,7 +1369,13 @@ where
                     }
                     fading = next;
                 }
+                if with_memo {
+                    s = dsp::soft_clip(s + memo[frames] * gain);
+                }
                 energy += s * s;
+                if with_bed {
+                    s = dsp::soft_clip(s + under[frames] * gain);
+                }
                 frames += 1;
                 let v = T::from_sample(s);
                 for (i, out) in frame.iter_mut().enumerate() {
@@ -1401,12 +1426,13 @@ fn speaker_thread(out: Arc<Output>) {
         let config: cpal::StreamConfig = supported.into();
         let (producer, consumer) = HeapRb::<f32>::new(rate as usize * 30).split();
         let (flush, volume, failed, level) = (Arc::clone(&out.flush), Arc::clone(&out.volume), Arc::clone(&out.failed), out.level);
+        let bed = !out.mirror;
         let stream = match format {
-            SampleFormat::F32 => build_output::<f32>(&device, &config, consumer, flush, volume, failed, level),
-            SampleFormat::I16 => build_output::<i16>(&device, &config, consumer, flush, volume, failed, level),
-            SampleFormat::U16 => build_output::<u16>(&device, &config, consumer, flush, volume, failed, level),
-            SampleFormat::I32 => build_output::<i32>(&device, &config, consumer, flush, volume, failed, level),
-            SampleFormat::F64 => build_output::<f64>(&device, &config, consumer, flush, volume, failed, level),
+            SampleFormat::F32 => build_output::<f32>(&device, &config, consumer, flush, volume, failed, level, bed),
+            SampleFormat::I16 => build_output::<i16>(&device, &config, consumer, flush, volume, failed, level, bed),
+            SampleFormat::U16 => build_output::<u16>(&device, &config, consumer, flush, volume, failed, level, bed),
+            SampleFormat::I32 => build_output::<i32>(&device, &config, consumer, flush, volume, failed, level, bed),
+            SampleFormat::F64 => build_output::<f64>(&device, &config, consumer, flush, volume, failed, level, bed),
             other => {
                 warn!("[TTS] Unsupported output sample format {other:?} on '{name}'");
                 std::thread::sleep(Duration::from_secs(2));

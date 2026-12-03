@@ -433,6 +433,32 @@ pub fn mixer_command(text: &str) -> Option<Value> {
     }
     // A possessive is no part of a name ("my browser's volume" is the browser's).
     let s = s.split(' ').filter(|w| *w != "s").collect::<Vec<_>>().join(" ");
+    // "Keep Discord at 30 percent", "always set Spotify to 20 %", "Discord immer auf 30 Prozent":
+    // a volume he keeps, set whenever the app starts to play; "forget Discord's volume" and
+    // "which volumes do you keep?".
+    static KEEP: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:always\s+)?(?:keep|hold)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)(?:\s+volume)?\s+(?:at|on)\s+(\d{1,3})\s*(?:%|percent)?(?:\s+(?:always|from\s+now\s+on|for\s+good))?$|^always\s+(?:set|put|turn|make)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)(?:\s+volume)?\s+(?:to|at)\s+(\d{1,3})\s*(?:%|percent)?$|^(?:set|put)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)(?:\s+volume)?\s+(?:to|at)\s+(\d{1,3})\s*(?:%|percent)?\s+(?:always|from\s+now\s+on|every\s+time|for\s+good)$|^(?:(?:stell|stelle|setz|setze|mach|mache|lass|lasse|halt|halte)\s+)?(?:den\s+|die\s+|das\s+|mein\s+|meine\s+|meinen\s+)?([a-z][a-z0-9äöüß ]{1,24}?)(?:\s+lautstärke)?\s+(?:immer|dauerhaft|ab\s+jetzt\s+immer)\s+auf\s+(\d{1,3})\s*(?:%|prozent)?(?:\s+(?:stellen|halten|lassen|sein|setzen))?$|^(?:halt|halte)\s+(?:den\s+|die\s+|das\s+|mein\s+|meine\s+|meinen\s+)?([a-z][a-z0-9äöüß ]{1,24}?)\s+auf\s+(\d{1,3})\s*(?:%|prozent)?$|^([a-z][a-z0-9äöüß ]{1,24}?)\s+soll\s+immer\s+auf\s+(\d{1,3})\s*(?:%|prozent)?(?:\s+(?:sein|stehen|bleiben))?$")
+    });
+    // (Read without his name or a polite "can you" in front.)
+    let own = normalize(text);
+    if let Some(c) = KEEP.captures(&own) {
+        let mut found = c.iter().skip(1).flatten();
+        if let (Some(app), Some(level)) = (found.next().and_then(|m| app_list(m.as_str().trim())), found.next().and_then(|m| m.as_str().parse::<u64>().ok())) {
+            return Some(json!({ "action": "keep_app", "app": app, "level": level.min(100) }));
+        }
+    }
+    static FORGET: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:forget|drop|clear)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)\s+volume$|^(?:forget|drop|clear)\s+(?:the\s+)?volume\s+(?:of|for)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)$|^(?:stop\s+keeping|don\s?t\s+keep|do\s+not\s+keep)\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)(?:\s+volume)?(?:\s+at\s+\d{1,3}\s*(?:%|percent)?)?(?:\s+any\s*more)?$|^vergiss\s+(?:die\s+)?lautstärke\s+(?:von|für|fuer)\s+(?:dem\s+|der\s+|den\s+)?([a-z][a-z0-9äöüß ]{1,24}?)$|^vergiss\s+(?:die\s+|den\s+)?([a-z][a-z0-9äöüß ]{1,24}?)\s+lautstärke$")
+    });
+    if let Some(app) = FORGET.captures(&own).and_then(|c| app_list(c.iter().skip(1).flatten().next()?.as_str().trim())) {
+        return Some(json!({ "action": "forget_app", "app": app }));
+    }
+    static KEPT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:which|what)\s+(?:app\s+)?volumes\s+(?:do\s+you\s+(?:keep|remember|hold)|are\s+(?:kept|remembered))(?:\s+for\s+me)?$|^(?:list|show)\s+(?:me\s+)?(?:the\s+|my\s+)?(?:kept|remembered)\s+(?:app\s+)?volumes$|^welche\s+(?:app\s+)?lautstärken\s+(?:merkst\s+du\s+dir|hältst\s+du|behältst\s+du|hast\s+du\s+dir\s+gemerkt)$")
+    });
+    if KEPT.is_match(&own) {
+        return Some(json!({ "action": "kept_apps" }));
+    }
     // "Mute Discord for 10 minutes", "schalte Discord für 10 Minuten stumm": the mute, and when
     // it ends by itself. (Anything else with a time in it is not this.)
     static FOR_A_WHILE: LazyLock<Regex> = LazyLock::new(|| {

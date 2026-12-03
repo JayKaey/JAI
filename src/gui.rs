@@ -4766,6 +4766,7 @@ impl HudApp {
             layers: crate::mind_activity::layers(Instant::now()),
             day_secs: now.num_seconds_from_midnight() as f32 + now.nanosecond() as f32 / 1e9,
             word,
+            sound_off: crate::audio_mixer::all_muted(),
         };
         self.emblem.step(dt, &feed);
         if crate::mind_activity::active(Instant::now()) {
@@ -10857,6 +10858,57 @@ mod tests {
                 emblem.paint_in_crisp(&ui.painter_at(screen), screen);
             });
         });
+    }
+
+    /// All the sound muted (Sir, 2026-12-03): the mute mark stands under the core in both
+    /// styles and under the corner orb, in ink; with the sound back it is gone.
+    #[test]
+    fn gallery_sound_off_mark() {
+        let _alone = board_alone();
+        let core = |style: crate::holo_core::CoreStyle, off: bool| {
+            let mut core = Core::new(crate::holo_core::Pose::Front);
+            core.style = style;
+            core.step(1.0 / 60.0, &crate::holo_core::Feed { sound_off: off, ..Default::default() });
+            core
+        };
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(900.0, 900.0));
+        for (name, style) in [("gallery_sound_off_simple", crate::holo_core::CoreStyle::Simple), ("gallery_sound_off_complex", crate::holo_core::CoreStyle::Complex)] {
+            let shot = |off: bool, save: bool| {
+                let _look = crate::holo_theme::look_for_pictures();
+                let core = core(style, off);
+                let canvas = crate::ui_snapshot::Snapshot::new(screen.size()).render(2, |ctx| {
+                    paint_canvas(ctx);
+                    egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| core.paint(&ui.painter_at(screen), screen));
+                });
+                if save {
+                    canvas.save(name);
+                }
+                let frame = core.frame(screen);
+                let top = frame.centre.y + crate::holo_core::sound_off_below(style, core.drawn_radius(&frame));
+                canvas.brightness(Rect::from_min_max(pos2(frame.centre.x - 50.0, top), pos2(frame.centre.x + 50.0, top + 14.0)))
+            };
+            let (muted, unmuted) = (shot(true, true), shot(false, false));
+            assert!(muted > unmuted + 4.0, "{name}: the mark is not under the core ({muted:.1} against {unmuted:.1} without it)");
+        }
+        // The corner orb has no room under him: the struck speaker alone, in the orb's corner.
+        let content = CornerOrbContent { orb_px: 168.0, progress: None, more_rings: Vec::new(), words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new(), game: false };
+        let orb_shot = |off: bool| {
+            let _look = crate::holo_theme::look_for_pictures();
+            let orb = core(crate::holo_core::CoreStyle::Simple, off);
+            let canvas = crate::ui_snapshot::Snapshot::new(vec2(952.0, 168.0)).render(2, |ctx| {
+                paint_canvas(ctx);
+                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
+                    corner_orb_ui(ui, &orb, &content);
+                });
+            });
+            if off {
+                canvas.save("gallery_sound_off_corner_orb");
+            }
+            // (The orb is the 168-point square in the middle of its window.)
+            canvas.brightness(Rect::from_min_max(pos2(538.0, 148.0), pos2(560.0, 168.0)))
+        };
+        let (muted, unmuted) = (orb_shot(true), orb_shot(false));
+        assert!(muted > unmuted + 4.0, "the corner orb shows no mark ({muted:.1} against {unmuted:.1} without it)");
     }
 
     /// The main screen as it stands at rest and while he speaks: the top rail with one thing
