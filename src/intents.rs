@@ -2344,7 +2344,7 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
         let to = if up.earth && matches!(to, "that" | "it" | "there" | "this" | "this place" | "that place" | "das" | "es") { "here" } else { to };
         let a_place = |p: &str| !not_a_place(p) && !NOT_ON_EARTH.is_match(p) && p.split_whitespace().count() <= 4;
         // ("From here", "from me": from his home.)
-        let from = from.filter(|f| !matches!(f.trim(), "here" | "me" | "us" | "my location" | "where i am" | "hier" | "mir" | "mich" | "uns"));
+        let from = from.filter(|f| !crate::earth::means_me(f));
         if a_place(to) && from.is_none_or(a_place) {
             let mut args = json!({ "view": "earth", "action": "show_distance", "to": spoken_place(text, to) });
             if let Some(f) = from {
@@ -2356,12 +2356,16 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     // "What time is it in Tokyo?", "wie spät ist es in Tokio?": the place on the Earth, its clock
     // by its own time zone ("what time is it in ten minutes?" names no place).
     static TIME_IN: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:what\s+time\s+is\s+it(?:\s+now)?|(?:whats|what\s+is)\s+the\s+(?:local\s+)?time|(?:the\s+)?local\s+time|wie\s+(?:spät|spaet|viel\s+uhr)\s+ist\s+es(?:\s+gerade|\s+jetzt)?|wieviel\s+uhr\s+ist\s+es)\s+in\s+(.+?)(?:\s+(?:right\s+now|now|gerade|jetzt))?$")
+        re(r"^(?:what\s+time\s+is\s+it(?:\s+now)?|(?:whats|what\s+is)\s+the\s+(?:local\s+)?time|(?:the\s+)?local\s+time|wie\s+(?:spät|spaet|viel\s+uhr)\s+ist\s+es(?:\s+gerade|\s+jetzt)?|wieviel\s+uhr\s+ist\s+es)(?:\s+in\s+(.+?)|\s+(there|over\s+there|dort|da|dort\s+drüben))(?:\s+(?:right\s+now|now|gerade|jetzt))?$")
     });
     if let Some(c) = TIME_IN.captures(s).filter(|_| crate::later::clause(text).is_none()) {
-        let place = &c[1];
-        if !not_a_place(place) && !NOT_ON_EARTH.is_match(place) && place.split_whitespace().count() <= 4 {
-            return Some(json!({ "view": "earth", "action": "show_time", "place": spoken_place(text, place) }));
+        match (c.get(1).map(|m| m.as_str()), c.get(2)) {
+            (Some(place), _) if !not_a_place(place) && !NOT_ON_EARTH.is_match(place) && place.split_whitespace().count() <= 4 => {
+                return Some(json!({ "view": "earth", "action": "show_time", "place": spoken_place(text, place) }));
+            }
+            // "What time is it there?" with the Earth up: the place it shows.
+            (None, Some(_)) if up.earth => return Some(json!({ "view": "earth", "action": "show_time", "place": "here" })),
+            _ => {}
         }
     }
     static QUAKES: LazyLock<Regex> = LazyLock::new(|| {
@@ -3271,6 +3275,16 @@ fn looked_up(s: &str) -> Option<Intent> {
     });
     if TIMER_LEFT.is_match(s) {
         return Some(Intent::Tool { name: "timer_left", args: json!({}) });
+    }
+    // "When does the sun set?", "wann geht morgen die Sonne auf?": at his home, worked out.
+    static SUN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:when|what\s+time)\s+(?:does|will|is)\s+(?:the\s+)?(?:sun\s+(?P<e1>rise|set|come\s+up|go\s+down)|(?P<e2>sunrise|sunset))(?:\s+(?P<d1>today|tonight|tomorrow))?$|^when\s+is\s+(?:the\s+)?(?P<e3>sunrise|sunset)(?:\s+(?P<d2>today|tonight|tomorrow))?$|^wann\s+geht\s+(?P<d3>heute\s+|morgen\s+)?die\s+sonne\s+(?P<d4>heute\s+|morgen\s+)?(?P<e4>auf|unter)$|^wann\s+ist\s+(?P<d5>heute\s+|morgen\s+)?(?P<e5>sonnenaufgang|sonnenuntergang)(?:\s+(?P<d6>heute|morgen))?$")
+    });
+    if let Some(c) = SUN.captures(s) {
+        let any = |names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str().trim());
+        let rise = matches!(any(&["e1", "e2", "e3", "e4", "e5"]), Some("rise" | "come up" | "sunrise" | "auf" | "sonnenaufgang"));
+        let tomorrow = matches!(any(&["d1", "d2", "d3", "d4", "d5", "d6"]), Some("tomorrow" | "morgen"));
+        return Some(Intent::Answer(crate::location_engine::sun_line(chrono::Local::now().naive_local(), rise, tomorrow)));
     }
     static IS_UP: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^is\s+(?:the\s+|my\s+)?([a-z][a-z0-9 ]{1,24}?)\s+(?:open|running|on|started|up|playing)$|^(?:läuft|laeuft)\s+(?:der\s+|die\s+|das\s+|mein\s+|meine\s+)?([a-z][a-z0-9äöüß ]{1,24})$|^ist\s+(?:der\s+|die\s+|das\s+|mein\s+|meine\s+)?([a-z][a-z0-9äöüß ]{1,24}?)\s+(?:offen|an|auf|gestartet)$")
@@ -7705,8 +7719,12 @@ mod tests {
             let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
             assert_eq!((d["action"].as_str(), d["place"].as_str()), (Some("show_time"), Some(place)), "{text}");
         }
-        for text in ["What time is it?", "What time is it in ten minutes?", "What time is it in the game?", "Wie spät ist es?"] {
+        for text in ["What time is it?", "What time is it in ten minutes?", "What time is it in the game?", "Wie spät ist es?", "What time is it there?"] {
             assert!(panel_command(text, none).is_none_or(|d| d["action"] != "show_time"), "{text}");
+        }
+        for text in ["What time is it there?", "Wie spät ist es dort?"] {
+            let d = panel_command(text, earth_up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["place"].as_str()), (Some("show_time"), Some("here")), "{text}");
         }
         // (By road from where he is, with the driving time: the location engine's.)
         for text in ["How far away is the moon?", "How far is the download?", "How far is it?", "How far is it to the end of the film?", "How far is it to Freiburg?", "Wie weit ist es nach Rom?", "How far is it from here to Berlin?"] {
@@ -8165,6 +8183,11 @@ mod tests {
 
     #[test]
     fn what_only_the_machine_knows_is_looked_up() {
+        // "When does the sun set?": worked out for his home (a test has none: he says so).
+        for text in ["When does the sun set?", "What time is sunset tomorrow?", "When is sunrise?", "Wann geht die Sonne unter?", "Wann geht morgen die Sonne auf?", "Wann ist Sonnenuntergang?"] {
+            let said = parse(text);
+            assert!(matches!(&said, Some(Intent::Answer(line)) if line.starts_with("The sun ") || line.starts_with("I don't know where your home")), "{text}: {said:?}");
+        }
         let running = |app: &str| Some(("is_app_running", json!({ "app_name": app })));
         for (text, app) in [("Is Firefox open?", "firefox"), ("Is Discord running?", "discord"), ("Läuft Firefox?", "firefox"), ("Ist Firefox offen?", "firefox"), ("Ist Discord an?", "discord")] {
             assert_eq!(tool(text), running(app), "{text}");

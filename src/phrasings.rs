@@ -433,6 +433,9 @@ mod tests {
         let (tool, args) = route("What time is it in Tokyo?").expect("the Earth's");
         assert_eq!((tool.as_str(), args["action"].as_str(), args["place"].as_str()), ("open_jai_view", Some("show_time"), Some("Tokyo")));
         assert!(route("What time is it in ten minutes?").is_none_or(|(_, args)| args["action"] != "show_time"));
+        for said in ["When does the sun set?", "JAI, wann geht morgen die Sonne auf?"] {
+            assert_eq!(route(said).map(|(tool, _)| tool).as_deref(), Some("(answer)"), "{said}: worked out, not the model's guess");
+        }
         crate::own_windows::pretend(&["Text console \u{2014} J.A.I."]);
         for said in ["Can you move the console to another monitor?", "JAI, can you move the console to my second monitor?"] {
             let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));

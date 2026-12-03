@@ -4528,6 +4528,22 @@ async fn show_place(name: &str, offline: bool) -> (String, String) {
     }
 }
 
+/// "Here", "there", "that": the place the map shows, never a town of that name (2026-12-03:
+/// the model's {"place": "there"} found a Theresa in the United States).
+fn pointing(name: &str) -> bool {
+    matches!(name.trim().to_lowercase().as_str(), "here" | "there" | "over there" | "that" | "this" | "it" | "that place" | "this place" | "hier" | "dort" | "da" | "das" | "dort drüben")
+}
+
+/// "From here", "from me": from his home.
+pub fn means_me(name: &str) -> bool {
+    matches!(name.trim().to_lowercase().as_str(), "here" | "me" | "us" | "my location" | "where i am" | "hier" | "mir" | "mich" | "uns")
+}
+
+/// The place the map shows (its marker): "how far is that?", "what time is it there?".
+fn shown_place() -> Option<GeoHit> {
+    state().marker.as_ref().map(|m| GeoHit { name: m.name.clone(), lat: m.lat, lon: m.lon, kind: PlaceKind::Landmark { metres: 60, high: 0 }, people: None })
+}
+
 /// The map flies to a place and marks it.
 fn mark(hit: &GeoHit) {
     let mut st = state();
@@ -4544,10 +4560,16 @@ fn mark(hit: &GeoHit) {
 /// "What time is it in Tokyo?": the place on the map, and its clock by its own time zone
 /// (Open-Meteo's, as the place's card reads it; a guess from the longitude is never said).
 async fn local_time(name: &str, offline: bool) -> (String, String) {
-    let hit = match resolve(name, offline).await {
-        Ok(hit) => hit,
-        Err(e) if his_own(name).is_some() => return (e.clone(), e),
-        Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+    // "What time is it there?": the place the map shows.
+    let shown = pointing(name).then(shown_place);
+    let hit = match shown {
+        Some(Some(hit)) => hit,
+        Some(None) => return ("No place on the map to tell the time of.".into(), "Which place, Sir? Name it: \"what time is it in Tokyo?\"".into()),
+        None => match resolve(name, offline).await {
+            Ok(hit) => hit,
+            Err(e) if his_own(name).is_some() => return (e.clone(), e),
+            Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+        },
     };
     mark(&hit);
     let place = his_own(name).map_or_else(|| hit.spoken(), String::from);
@@ -4583,7 +4605,7 @@ pub fn clock_there(now: DateTime<Utc>, offset: i32, mine: i32, place: &str) -> S
         a if a > 0 => format!("{span} ahead of you"),
         _ => format!("{span} behind you"),
     };
-    format!("It's {}{day} in {place}, Sir: {apart}.", there.format("%H:%M"))
+    format!("It's {}{day} in {place}, Sir: {apart}.", crate::briefing::spoken_clock(there.time()))
 }
 
 /// A distance as said: "4.2 kilometres", "38 kilometres", "about 345 kilometres", "about 5,840
@@ -4602,7 +4624,8 @@ pub fn spoken_km(km: f64) -> String {
 /// accent with its length halfway, the camera standing back far enough to show both ends.
 async fn measure(from: Option<String>, to: &str, offline: bool) -> (String, String) {
     // "How far is that?": the place the map shows.
-    let shown = (to == "here").then(|| state().marker.as_ref().map(|m| GeoHit { name: m.name.clone(), lat: m.lat, lon: m.lon, kind: PlaceKind::Landmark { metres: 60, high: 0 }, people: None }));
+    let shown = pointing(to).then(shown_place);
+    let from = from.filter(|f| !means_me(f));
     let there = match shown {
         Some(Some(hit)) => hit,
         Some(None) => return ("No place on the map to measure to.".into(), "Which place, Sir? Name it: \"how far is Paris?\"".into()),
@@ -5748,6 +5771,8 @@ mod tests {
         assert!(out.ends_with("Spoken: Paris is about 345 kilometres south-east of London, Sir, as the crow flies."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "Paris", "to": "home"}))).unwrap();
         assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "here", "to": "Paris"}))).unwrap();
+        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "from here is from home: {out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "my house"}))).unwrap();
         assert!(out.ends_with("Spoken: That's the same place, Sir."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "Atlantis"}))).unwrap();
@@ -5763,8 +5788,18 @@ mod tests {
         // there is none to read, and no guess is said).
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "Tokyo"}))).unwrap();
         assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map.") && state().marker.as_ref().is_some_and(|m| m.name == "Tokyo"), "{out}");
+        // "What time is it there?": the place on the map; with none there, he asks which.
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "here"}))).unwrap();
+        assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map."), "{out}");
+        // (The model's {"place": "there"} is the same place, never a town called Theresa.)
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "there"}))).unwrap();
+        assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map."), "{out}");
+        assert!(pointing("Dort") && !pointing("Theresa") && means_me("hier") && !means_me("Herne"));
+        let _ = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"})));
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "here"}))).unwrap();
+        assert!(out.ends_with("Spoken: Which place, Sir? Name it: \"what time is it in Tokyo?\""), "{out}");
         let thursday: DateTime<Utc> = "2026-12-03T18:12:00Z".parse().unwrap();
-        assert_eq!(clock_there(thursday, 9 * 3600, 3600, "Tokyo"), "It's 03:12 on Friday in Tokyo, Sir: 8 hours ahead of you.");
+        assert_eq!(clock_there(thursday, 9 * 3600, 3600, "Tokyo"), "It's 3:12 on Friday in Tokyo, Sir: 8 hours ahead of you.");
         assert_eq!(clock_there(thursday, -5 * 3600, 3600, "New York"), "It's 13:12 in New York, Sir: 6 hours behind you.");
         assert_eq!(clock_there(thursday, 19_800, 3600, "India"), "It's 23:42 in India, Sir: 4 and a half hours ahead of you.");
         assert_eq!(clock_there(thursday, 2 * 3600, 3600, "Athens"), "It's 20:12 in Athens, Sir: an hour ahead of you.");

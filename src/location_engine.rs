@@ -607,12 +607,43 @@ pub fn next_sun(now: NaiveDateTime) -> Option<String> {
     })
 }
 
+/// "When does the sun set?": at his home by his clock, worked out offline (the desk clock's
+/// sun): today's while it is still to come, else tomorrow's. Never the model's guess.
+pub fn sun_line(now: NaiveDateTime, rise: bool, tomorrow: bool) -> String {
+    // The home in the settings (2026-12-03: the one worked out came too late for a fresh
+    // start), else the one worked out; a test reads no settings file.
+    let home = (!cfg!(test)).then(crate::earth_locate::home).flatten().map(|f| (f.lat, f.lon)).or_else(|| known_home().map(|h| (h.lat, h.lon)));
+    let Some((lat, lon)) = home else {
+        return "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string();
+    };
+    sun_said(now, rise, tomorrow, |day| sun_by_my_clock(lat, lon, day))
+}
+
+fn sun_said(now: NaiveDateTime, rise: bool, tomorrow: bool, sun: impl Fn(NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)>) -> String {
+    let (verb, past) = if rise { ("rises", "rose") } else { ("sets", "set") };
+    let at = |day: NaiveDate| sun(day).map(|(r, s)| if rise { r } else { s });
+    let clock = crate::briefing::spoken_clock;
+    match (at(now.date()), at(now.date() + ChronoDuration::days(1))) {
+        (Some(t), _) if !tomorrow && now.time() < t => {
+            format!("The sun {verb} at {}, Sir: in {}.", clock(t), crate::reminders::spoken_duration((t - now.time()).num_seconds()))
+        }
+        (Some(t), Some(next)) if !tomorrow => format!("The sun {past} at {} today, Sir; tomorrow it {verb} at {}.", clock(t), clock(next)),
+        (_, Some(next)) => format!("The sun {verb} tomorrow at {}, Sir.", clock(next)),
+        _ => format!("The sun doesn't {} at your home these days, Sir.", if rise { "rise" } else { "set" }),
+    }
+}
+
 /// Sunrise and sunset at Sir's home on a day, by his clock (None until his home is known).
 pub fn home_sun(day: NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
-    use chrono::{Offset, TimeZone};
     let home = known_home()?;
+    sun_by_my_clock(home.lat, home.lon, day)
+}
+
+/// Sunrise and sunset at a place on a day, by Sir's clock.
+fn sun_by_my_clock(lat: f64, lon: f64, day: NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
+    use chrono::{Offset, TimeZone};
     let offset = Local.from_local_datetime(&day.and_hms_opt(12, 0, 0)?).single()?.offset().fix().local_minus_utc() / 60;
-    sun_times(home.lat, home.lon, day, offset)
+    sun_times(lat, lon, day, offset)
 }
 
 // --------------------------------------------------------------- nearby & routes ----
@@ -1027,6 +1058,20 @@ mod tests {
         let (rise, set) = sun_times(52.52, 13.405, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), 60).unwrap();
         assert!(near(rise, at(8, 15)) && near(set, at(15, 54)), "{rise} {set}");
         assert_eq!(sun_times(78.2, 15.6, NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(), 60), None);
+    }
+
+    /// "When does the sun set?": today's while it is to come (and how long until then), else
+    /// tomorrow's; tomorrow's when asked for.
+    #[test]
+    fn the_sun_is_told_for_today_or_tomorrow() {
+        let t = |h: u32, m: u32| chrono::NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let fixed = |_: NaiveDate| Some((t(8, 5), t(15, 56)));
+        let now = |h: u32, m: u32| NaiveDate::from_ymd_opt(2026, 12, 3).unwrap().and_time(t(h, m));
+        assert_eq!(sun_said(now(13, 46), false, false, fixed), "The sun sets at 15:56, Sir: in 2 hours and 10 minutes.");
+        assert_eq!(sun_said(now(7, 0), true, false, fixed), "The sun rises at 8:05, Sir: in 1 hour and 5 minutes.");
+        assert_eq!(sun_said(now(18, 0), false, false, fixed), "The sun set at 15:56 today, Sir; tomorrow it sets at 15:56.");
+        assert_eq!(sun_said(now(6, 0), true, true, fixed), "The sun rises tomorrow at 8:05, Sir.");
+        assert_eq!(sun_said(now(12, 0), true, false, |_| None), "The sun doesn't rise at your home these days, Sir.");
     }
 
     #[test]

@@ -98,6 +98,9 @@ pub const RELEASES: &[Release] = &[
             better("Which way it lies", "A distance comes with its direction: \"London is about 345 kilometres north-west of Paris.\""),
             new("Measure with a right-click", "Right-click a spot on the Earth: the line from your home to it, with its length.", "earth_measure"),
             new("The time anywhere", "\"What time is it in Tokyo?\": the Earth shows the place and he reads its own clock.", "earth_time"),
+            better("The time there", "With a place on the Earth, \"what time is it there?\" tells its time."),
+            fixed("\"There\" is the place on the map", "\"What time is it there?\" found a town called Theresa; \"there\" is now the place on the map."),
+            new("When the sun sets", "\"When does the sun set?\": worked out for your home, with how long until then.", "sun_when"),
             new("The Earth by keyboard", "Arrows move the map, plus and minus zoom, T tilts it to 3D, N turns north up, Home flies back.", "earth_keys"),
             better("The wheel zooms where you point", "The mouse wheel zooms in on the spot under the pointer, as maps do, not on the middle."),
             new("Your home and school on the map", "\"Show me my house\" or \"my school\" flies to the one in your settings; a house marks home.", "earth_home"),
@@ -856,9 +859,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "earth_time",
         title: "The time anywhere",
-        what: "Ask what time it is somewhere and the Earth flies there while he reads the place's clock by its own time zone, with the day when it is not yours and how far ahead or behind you it is (\"It's 03:12 on Friday in Tokyo, Sir: 8 hours ahead of you\").",
+        what: "Ask what time it is somewhere and the Earth flies there while he reads the place's clock by its own time zone, with the day when it is not yours and how far ahead or behind you it is (\"It's 3:12 on Friday in Tokyo, Sir: 8 hours ahead of you\"). With a place on the map, \"what time is it there?\" tells its time.",
         say: &["Jay, what time is it in Tokyo?", "Jay, wie spät ist es in New York?"],
         know: "The time zone is Open-Meteo's, as the place's card on the Earth reads it, so it needs the internet; without it he says so rather than guess. \"What time is it?\" alone is still your own clock.",
+    },
+    Explanation {
+        id: "sun_when",
+        title: "When the sun sets",
+        what: "Ask when the sun rises or sets and he works it out for your home on the spot, with how long until then; once today's has passed he tells today's and tomorrow's (\"The sun sets at 15:56, Sir: in 2 hours and 10 minutes\").",
+        say: &["Jay, when does the sun set?", "Jay, wann geht morgen die Sonne auf?"],
+        know: "It is worked out offline from the home in your settings, as the desk clock does, never guessed. Without a home set he says so.",
     },
     Explanation {
         id: "earth_home",
