@@ -106,10 +106,11 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
         "previous" | "back" | "previous song" | "previous track" | "last song" | "zurück" | "vorheriges" | "vorheriges lied" | "go back" => {
             music("previous_track", "Previous")
         }
-        "mute" | "stumm" | "stummschalten" | "ton aus" | "mute all" | "mute sound" | "lautlos" | "silence" | "sound off" | "mute pc" | "mute the pc" => {
-            mixer(json!({ "action": "mute_master" }), "Muted")
-        }
-        "unmute" | "ton an" | "ton wieder an" | "laut schalten" | "unmute sound" | "sound on" | "unmute pc" | "unmute the pc" => {
+        // All the sound: every output (`audio_mixer::set_master_mute`).
+        "mute" | "stumm" | "stummschalten" | "ton aus" | "mute all" | "mute sound" | "lautlos" | "silence" | "sound off" | "mute pc" | "mute the pc" | "mute all audio"
+        | "mute everything" | "mute all sound" | "mute the sound" | "mute audio" | "alles stumm" | "alles stummschalten" => mixer(json!({ "action": "mute_master" }), "Muted"),
+        "unmute" | "ton an" | "ton wieder an" | "laut schalten" | "unmute sound" | "sound on" | "unmute pc" | "unmute the pc" | "unmute all" | "unmute everything" | "unmute all audio"
+        | "unmute audio" => {
             mixer(json!({ "action": "unmute_master" }), "Unmuted")
         }
         "louder" | "lauter" | "volume up" | "mach lauter" => mixer(json!({ "action": "change_master", "delta": 10 }), "+10 %"),
@@ -2305,6 +2306,64 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             return Some(at(earth("show_place"), &c[1]));
         }
     }
+    // "Show me my house", "zeig mir mein Zuhause": his home from the settings, on the Earth
+    // (2026-12-02: the words "my house" were looked up as a place's name).
+    static HOME: LazyLock<Regex> =
+        LazyLock::new(|| re(r"^(?:show|find|fly\s+(?:me\s+)?to|zoom\s+(?:in\s+)?(?:on|to|into)|zeig|zeige|flieg\s+(?:zu|nach))\s+(?:me\s+|mir\s+)?(.+?)(?:\s+(?:on|auf)\s+(?:the|my|der|dem|die)\s+(?:globe|earth|map|world\s+map|erde|globus|karte|weltkarte))?$"));
+    if let Some(c) = HOME.captures(s) {
+        if crate::earth::is_home(&c[1]) {
+            return Some(json!({ "view": "earth", "action": "show_place", "place": "home" }));
+        }
+        if crate::earth::is_school(&c[1]) {
+            return Some(json!({ "view": "earth", "action": "show_place", "place": "my school" }));
+        }
+    }
+    // "How far is Paris?", "how far is it from Berlin to Tokyo?", "wie weit ist Rom entfernt?":
+    // the great circle on the Earth, from his home unless he names where from. (Not the Moon's,
+    // nor a download's; "how far is it to Freiburg?" stays the location engine's: by road, from
+    // where he is.)
+    static HOW_FAR: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:how\s+far|wie\s+weit)\s+(?:away\s+|weg\s+)?(?:is|ist)\s+(?:it\s+|es\s+)?(?:from|von)\s+(.+?)\s+(?:to|nach|bis\s+nach|bis)\s+(.+)$",
+            r"|^(?:how\s+far\s+(?:away\s+)?is|wie\s+weit\s+(?:weg\s+|entfernt\s+)?ist)\s+(.+?)(?:\s+(?:from|von)\s+(.+?))?(?:\s+(?:away|entfernt|weg))?$",
+            r"|^(?:whats|what\s+is)\s+the\s+distance\s+(?:between|from)\s+(.+?)\s+(?:and|to)\s+(.+)$",
+        ))
+    });
+    static NOT_ON_EARTH: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:moon|mond|sun|sonne|mars|venus|jupiter|saturn|mercury|merkur|pluto|stars?|space|weltall|iss|download|update|upload|install|installation|progress|render|build|copy|backup|scan|research|mission|timer|movie|film|game|song|episode|book|task|along|it|that|this|es|das)\b")
+    });
+    if let Some(c) = HOW_FAR.captures(s).filter(|_| crate::location_engine::upfront(text).is_none()) {
+        let g = |i: usize| c.get(i).map(|m| m.as_str());
+        let (from, to) = match (g(2), g(3), g(6)) {
+            (Some(to), ..) => (g(1), to),
+            (_, Some(to), _) => (g(4), to),
+            (.., Some(to)) => (g(5), to),
+            _ => (None, ""),
+        };
+        // "How far is that?" with the Earth up: the place it shows.
+        let to = if up.earth && matches!(to, "that" | "it" | "there" | "this" | "this place" | "that place" | "das" | "es") { "here" } else { to };
+        let a_place = |p: &str| !not_a_place(p) && !NOT_ON_EARTH.is_match(p) && p.split_whitespace().count() <= 4;
+        // ("From here", "from me": from his home.)
+        let from = from.filter(|f| !matches!(f.trim(), "here" | "me" | "us" | "my location" | "where i am" | "hier" | "mir" | "mich" | "uns"));
+        if a_place(to) && from.is_none_or(a_place) {
+            let mut args = json!({ "view": "earth", "action": "show_distance", "to": spoken_place(text, to) });
+            if let Some(f) = from {
+                args["from"] = json!(spoken_place(text, f));
+            }
+            return Some(args);
+        }
+    }
+    // "What time is it in Tokyo?", "wie spät ist es in Tokio?": the place on the Earth, its clock
+    // by its own time zone ("what time is it in ten minutes?" names no place).
+    static TIME_IN: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:what\s+time\s+is\s+it(?:\s+now)?|(?:whats|what\s+is)\s+the\s+(?:local\s+)?time|(?:the\s+)?local\s+time|wie\s+(?:spät|spaet|viel\s+uhr)\s+ist\s+es(?:\s+gerade|\s+jetzt)?|wieviel\s+uhr\s+ist\s+es)\s+in\s+(.+?)(?:\s+(?:right\s+now|now|gerade|jetzt))?$")
+    });
+    if let Some(c) = TIME_IN.captures(s).filter(|_| crate::later::clause(text).is_none()) {
+        let place = &c[1];
+        if !not_a_place(place) && !NOT_ON_EARTH.is_match(place) && place.split_whitespace().count() <= 4 {
+            return Some(json!({ "view": "earth", "action": "show_time", "place": spoken_place(text, place) }));
+        }
+    }
     static QUAKES: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:show|show\s+me|display|find|list|mark|plot|pull\s+up|bring\s+up|check|look\s+for|search\s+for|zeig|zeig\s+mir|zeige|zeige\s+mir|suche|such)\s+(?:me\s+|mir\s+)?(?:all\s+|for\s+)?(?:the\s+|die\s+|alle\s+|nach\s+)?|(?:are|were)\s+there\s+(?:any\s+)?|(?:have|has)\s+there\s+been\s+(?:any\s+|an?\s+)?|(?:is|was)\s+there\s+(?:an?\s+|any\s+)?|any\s+|(?:gab|gibt)\s+es\s+(?:hier\s+)?(?:ein\s+|irgendwelche\s+)?)?(?:recent\s+|latest\s+|live\s+|current\s+|new\s+|big\s+|major\s+|strong\s+|aktuelle\s+|neue\s+)?(?:earthquakes?|quakes?|seismic\s+activity|erdbeben)(.*)$")
     });
@@ -2757,6 +2816,8 @@ fn spoken_place(text: &str, place: &str) -> String {
         "this area" | "area" | "this region" | "region" | "here" | "around here" | "nearby" | "this place" | "there" | "that area" | "that place" | "this spot"
         | "dieser gegend" | "der gegend" | "hier" | "dieser region" => "here".to_string(),
         "me" | "my area" | "my location" | "where i am" | "my city" | "my town" | "my place" | "mir" | "meiner nähe" | "meiner naehe" => "my location".to_string(),
+        home if crate::earth::is_home(home) => "home".to_string(),
+        school if crate::earth::is_school(school) => "my school".to_string(),
         _ => {
             let cased = original_case(text, p);
             if cased.chars().next().is_some_and(char::is_lowercase) {
@@ -7607,6 +7668,50 @@ mod tests {
         }
         assert_eq!(panel_command("Spin it in the other direction", none), None, "no globe up: not the Earth's");
         is("Can you show me where I live?", none, "show_my_location");
+        // His house is his home from the settings, never a place called "My House" (2026-12-02),
+        // with the globe up or not, in English and German.
+        for text in ["Show me my house", "Can you show me my house on the map?", "Zeig mir mein Zuhause", "Fly to my home", "show me my house", "Can you zoom into my house?"] {
+            for up in [none, earth_up] {
+                let home = panel_command(text, up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+                assert_eq!((home["action"].as_str(), home["place"].as_str()), (Some("show_place"), Some("home")), "{text}");
+            }
+        }
+        for text in ["Show me my school", "Zeig mir meine Schule auf der Karte"] {
+            let school = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((school["action"].as_str(), school["place"].as_str()), (Some("show_place"), Some("my school")), "{text}");
+        }
+        assert_eq!(panel_command("Show me my emails", none), None, "only his home and school are places of his");
+        // "How far is …?": the great circle on the Earth, from his home unless he says from where.
+        for (text, from, to) in [
+            ("How far is Paris?", None, "Paris"),
+            ("How far is it from Berlin to Tokyo?", Some("Berlin"), "Tokyo"),
+            ("Wie weit ist Rom entfernt?", None, "Rom"),
+            ("Wie weit ist es von Berlin nach Rom?", Some("Berlin"), "Rom"),
+            ("How far away is Sydney from London", Some("London"), "Sydney"),
+            ("What's the distance between Paris and Rome", Some("Paris"), "Rome"),
+            ("How far is New York from here?", None, "New York"),
+            ("How far is my house from Paris?", Some("Paris"), "home"),
+            ("How far is my school?", None, "my school"),
+        ] {
+            let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["from"].as_str(), d["to"].as_str()), (Some("show_distance"), from, Some(to)), "{text}");
+        }
+        for text in ["How far is that?", "How far away is it from here?", "Wie weit ist das entfernt?"] {
+            let d = panel_command(text, earth_up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["to"].as_str(), d.get("from")), (Some("show_distance"), Some("here"), None), "{text}");
+        }
+        // "What time is it in Tokyo?": the place on the Earth, and its clock.
+        for (text, place) in [("What time is it in Tokyo?", "Tokyo"), ("What's the time in New York right now?", "New York"), ("Wie spät ist es in Tokio?", "Tokio"), ("Wie viel Uhr ist es gerade in Sydney?", "Sydney")] {
+            let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["place"].as_str()), (Some("show_time"), Some(place)), "{text}");
+        }
+        for text in ["What time is it?", "What time is it in ten minutes?", "What time is it in the game?", "Wie spät ist es?"] {
+            assert!(panel_command(text, none).is_none_or(|d| d["action"] != "show_time"), "{text}");
+        }
+        // (By road from where he is, with the driving time: the location engine's.)
+        for text in ["How far away is the moon?", "How far is the download?", "How far is it?", "How far is it to the end of the film?", "How far is it to Freiburg?", "Wie weit ist es nach Rom?", "How far is it from here to Berlin?"] {
+            assert_eq!(panel_command(text, none), None, "{text}");
+        }
         for (text, place) in [("Can you show me where New York is?", "New York"), ("Can you show me the USA?", "USA"), ("Where is Tokyo?", "Tokyo"), ("Zeig mir, wo Paris liegt", "Paris")] {
             let fly = panel_command(text, earth_up).unwrap();
             assert_eq!((fly["action"].as_str(), fly["place"].as_str()), (Some("show_place"), Some(place)), "{text}");

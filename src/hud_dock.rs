@@ -194,7 +194,7 @@ pub fn adopt(id: &str) -> bool {
     adopt_as(id, all_own())
 }
 
-fn adopt_as(id: &str, own: bool) -> bool {
+pub(crate) fn adopt_as(id: &str, own: bool) -> bool {
     with(|s| {
         if s.seen.insert(id.to_string()) {
             s.touched.insert(id.to_string(), Instant::now());

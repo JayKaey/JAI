@@ -421,11 +421,12 @@ mod tests {
             }
             far
         };
-        let (mut rest, mut thinking, mut jpegs, mut moments) = (0.0f32, 0.0f32, Vec::new(), Vec::new());
-        for frame in 0..150 {
-            let busy = frame >= 15;
-            if frame == 15 {
-                core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
+        let (mut rest, mut thinking, mut after, mut jpegs, mut moments) = (0.0f32, 0.0f32, 0.0f32, Vec::new(), Vec::new());
+        // Resting, thinking from half a second in, done at three and a half (he turns back).
+        for frame in 0..160 {
+            let busy = (15..105).contains(&frame);
+            if frame == 15 || frame == 105 {
+                core.follow(crate::holo_core::CoreInputs { thinking: busy, ..Default::default() });
             }
             core.tick(1.0 / 30.0, 0.0, busy);
             let look = crate::holo_core::CoreLook { word: if busy { "THINKING" } else { "STANDING BY" }, day_secs: 37_800.0, ..core.look() };
@@ -433,12 +434,17 @@ mod tests {
                 crate::gui::paint_canvas(ctx);
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| crate::holo_core::paint(ui.painter(), id, crate::holo_core::CoreStyle::Simple, centre, radius, &look));
             });
-            if busy { thinking = thinking.max(reach(&canvas)) } else { rest = rest.max(reach(&canvas)) }
+            match frame {
+                0..15 => rest = rest.max(reach(&canvas)),
+                15..105 => thinking = thinking.max(reach(&canvas)),
+                150.. => after = after.max(reach(&canvas)),
+                _ => {}
+            }
             let rgb = image::RgbImage::from_fn(side as u32, side as u32, |x, y| image::Rgb(canvas.pixel(x as usize, y as usize)));
             let mut jpeg = Vec::new();
             image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 92).encode_image(&rgb).expect("a JPEG frame");
             jpegs.push(jpeg);
-            if [10, 40, 70, 100, 130].contains(&frame) {
+            if [10, 40, 70, 100, 110, 150].contains(&frame) {
                 moments.push(rgb);
             }
         }
@@ -448,7 +454,30 @@ mod tests {
         strip.save(dir.join("core_thinking_depth.png")).expect("writing the strip");
         std::fs::write(dir.join("core_thinking.avi"), crate::instant_replay::mjpeg_avi(&jpegs, 30.0).expect("an AVI")).expect("writing the AVI");
         assert!(rest > 0.5 && rest < 1.0, "at rest the hot light stays inside the reference ring: {rest}");
-        assert!(thinking > 1.03, "thinking, parts come forward past the reference ring: {thinking}");
+        assert!(thinking > 1.03, "thinking, side on, the layers part past the reference ring: {thinking}");
+        assert!(after > 0.5 && after < 1.0, "done, he has turned back to face Sir: {after}");
+    }
+
+    /// In a small window (the corner orb, the floating orb) the parted layers still fit: side
+    /// on, the core steps back, so the window's edge cuts no bright light.
+    #[test]
+    fn a_small_window_holds_the_parted_layers() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let side = 120usize;
+        let mut core = Core::new(Pose::Front);
+        core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
+        for _ in 0..90 {
+            core.tick(1.0 / 30.0, 0.0, true);
+        }
+        let mut snap = Snapshot::new(vec2(side as f32, side as f32));
+        let canvas = snap.render(1, |ctx| {
+            crate::gui::paint_canvas(ctx);
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| core.paint_in_crisp(ui.painter(), egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(side as f32, side as f32))));
+        });
+        let brightest = |pixels: &mut dyn Iterator<Item = (usize, usize)>| pixels.map(|(x, y)| canvas.pixel(x, y).into_iter().max().unwrap_or(0)).max().unwrap_or(0);
+        let edge = brightest(&mut (0..side).flat_map(|i| [(i, 0), (i, side - 1), (0, i), (side - 1, i)]));
+        let inside = brightest(&mut (0..side * side).map(|i| (i % side, i / side)));
+        assert!(inside > 200 && edge < 150, "side on in a small window: brightest {inside}, at the edge {edge}");
     }
 
     /// The display's finish over the emblem: scan lines, grain and the glass (uneven light,

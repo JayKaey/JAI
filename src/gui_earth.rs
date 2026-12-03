@@ -79,6 +79,8 @@ const ROW_GAP: f32 = 2.0;
 const ICON: f32 = 10.0;
 /// Labels on the map at most (the strongest earthquakes first).
 const MAX_LABELS: usize = 48;
+/// The highest the camera stands for his home's mark to show (a country in view).
+const HOME_MARK_MAX_KM: f64 = 2_500.0;
 
 fn mono(size: f32) -> FontId {
     crate::holo::font(crate::holo::Face::Mono, super::ts(size))
@@ -439,7 +441,8 @@ fn credits_line(st: &Earth) -> String {
 }
 
 /// A drag turns the globe (pans the map) and, let go, the map glides on a little; the wheel
-/// zooms, a double click flies closer to the point under the pointer. True when the camera moved.
+/// zooms where the pointer is, a double click flies closer to the point under it; the keys move
+/// it as a map's do. True when the camera moved.
 fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Response, now: f64, dt: f64) -> bool {
     /// The glide's time constant and the speed (points a second) below which it stops.
     const GLIDE_TAU: f64 = 0.32;
@@ -489,7 +492,8 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
             factor /= zoom as f64;
         }
         if (factor - 1.0).abs() > 1e-6 {
-            st.zoom_by(factor);
+            // Where the pointer is (the middle when it points past the globe).
+            st.zoom_at(factor, ctx.input(|i| i.pointer.hover_pos()).and_then(|p| geo.at(p)));
             moved = true;
         }
     }
@@ -497,6 +501,52 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
         if let Some((lat, lon)) = resp.interact_pointer_pos().and_then(|p| geo.at(p)) {
             let alt = st.target().alt / model::ZOOM_STEP;
             st.fly_to(Camera { lat, lon, alt });
+            moved = true;
+        }
+    }
+    // A right-click (a drag tilts) measures: the great circle from his home to the spot.
+    if resp.secondary_clicked() {
+        if let (Some(home), Some(at)) = (st.home, resp.interact_pointer_pos().and_then(|p| geo.at(p))) {
+            st.measured = Some(model::Measured { from: home, to: at, from_name: "Home".into(), to_name: model::coords_label(at.0, at.1), km: model::haversine_km(home, at) });
+            st.marker = None;
+        }
+    }
+    // The keys, with the Earth's window in front and no text field taking them: the arrows pan
+    // (half the view a second), plus and minus zoom, N turns north up, T leans the map into 3D
+    // and back, Home shows the whole globe again.
+    if !ctx.wants_keyboard_input() {
+        use egui::Key;
+        let (dir, zoom, north, lean, whole) = ctx.input(|i| {
+            let held = |k: Key| if i.key_down(k) { 1.0f32 } else { 0.0 };
+            let zoom = if [Key::Plus, Key::Equals, Key::PageUp].iter().any(|k| i.key_pressed(*k)) {
+                1.0 / model::ZOOM_STEP
+            } else if [Key::Minus, Key::PageDown].iter().any(|k| i.key_pressed(*k)) {
+                model::ZOOM_STEP
+            } else {
+                1.0
+            };
+            (vec2(held(Key::ArrowLeft) - held(Key::ArrowRight), held(Key::ArrowUp) - held(Key::ArrowDown)), zoom, i.key_pressed(Key::N), i.key_pressed(Key::T), i.key_pressed(Key::Home))
+        });
+        if dir != Vec2::ZERO {
+            st.grab();
+            pan(st, geo, geo.map.center(), dir * geo.map.height() * 0.5 * dt as f32);
+            st.still_since = now;
+            moved = true;
+        }
+        if zoom != 1.0 {
+            st.zoom_by(zoom);
+            moved = true;
+        }
+        if north {
+            st.tilt_to = Some(Tilt { heading: 0.0, ..st.tilt_to.unwrap_or(st.tilt) });
+            moved = true;
+        }
+        if lean {
+            st.set_3d(!st.in_3d());
+            moved = true;
+        }
+        if whole {
+            st.go_home();
             moved = true;
         }
     }
@@ -1183,6 +1233,39 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
             labels.push(Label { at, gap: 16.0, text: m.name.clone(), font: strong(11.0), colour: white_ink().gamma_multiply(vis), rank: 0.0 });
         }
     }
+    // His home, from a country's height down: a house drawn in ink, "HOME" beside it (unless the
+    // place marker stands on it already, after "show me my house").
+    // A distance asked for: the great circle in the accent (what is measured), its ends named,
+    // its length halfway along it.
+    if let Some(m) = &st.measured {
+        let line: Vec<(f64, f64)> = (0..=96).map(|k| model::great_circle(m.from, m.to, k as f64 / 96.0)).collect();
+        for run in proj.runs(&line) {
+            p.add(Shape::line(run, stroke(1.6, ink.accent)));
+        }
+        for (end, name) in [(m.from, &m.from_name), (m.to, &m.to_name)] {
+            if let Some((at, vis)) = proj.at(end.0, end.1).filter(|(at, _)| inside(*at, 10.0)) {
+                p.circle_filled(at, 4.0, ink.accent.gamma_multiply(vis));
+                p.circle_filled(at, 1.6, white_ink().gamma_multiply(vis));
+                glyphs.push(Rect::from_center_size(at, Vec2::splat(10.0)));
+                labels.push(Label { at, gap: 9.0, text: name.to_uppercase(), font: strong(11.0), colour: white_ink().gamma_multiply(vis), rank: -0.7 });
+            }
+        }
+        let mid = model::great_circle(m.from, m.to, 0.5);
+        if let Some((at, vis)) = proj.at(mid.0, mid.1).filter(|(at, _)| inside(*at, 24.0)) {
+            labels.push(Label { at, gap: 8.0, text: format!("{} KM", model::group_digits(m.km.round() as i64)), font: mono(13.0), colour: ink.accent.gamma_multiply(vis), rank: -0.9 });
+        }
+    }
+    if let Some((lat, lon)) = st.home.filter(|_| st.cam.alt <= HOME_MARK_MAX_KM) {
+        let on = |(a, b): (f64, f64)| (a - lat).abs() < 1e-6 && (b - lon).abs() < 1e-6;
+        let marked = st.marker.as_ref().is_some_and(|m| on((m.lat, m.lon))) || st.measured.as_ref().is_some_and(|m| on(m.from) || on(m.to));
+        if let Some((at, vis)) = proj.at(lat, lon).filter(|(at, _)| !marked && inside(*at, 12.0)) {
+            let c = white_ink().gamma_multiply(vis);
+            let house = vec![at + vec2(0.0, -6.5), at + vec2(5.5, -1.5), at + vec2(5.5, 5.0), at + vec2(-5.5, 5.0), at + vec2(-5.5, -1.5)];
+            p.add(Shape::convex_polygon(house, scrim(0.6 * vis), stroke(1.2, c)));
+            glyphs.push(Rect::from_center_size(at, Vec2::splat(14.0)));
+            labels.push(Label { at, gap: 10.0, text: "HOME".into(), font: strong(11.0), colour: c, rank: -0.5 });
+        }
+    }
     // The peaks in view on the shaded terrain: the highest named first.
     if st.overlays.terrain && st.cam.alt <= model::PEAKS_MAX_ALT_KM {
         let mut shown = 0;
@@ -1821,11 +1904,12 @@ impl Control {
 
     fn hint(self) -> &'static str {
         match self {
-            Control::ZoomIn => "Zoom in (or the mouse wheel)",
-            Control::ZoomOut => "Zoom out",
-            Control::Home => "Back to the whole globe",
-            Control::Locate => "Where am I? (the Windows location service, else your connection's city)",
-            Control::Tilt => "3D: the camera leans back over the ground (the right button tilts and turns it); again for 2D, north up",
+            Control::ZoomIn => "Zoom in (+, or the mouse wheel where it points; the arrow keys move the map)",
+            Control::ZoomOut => "Zoom out (-)",
+            Control::Home => "Back to the whole globe (Home)",
+            Control::Locate if cfg!(windows) => "Where am I? (the Windows location service, else your connection's city; a right-click on the map measures from your home)",
+            Control::Locate => "Where am I? (the system's location service, else your connection's city; a right-click on the map measures from your home)",
+            Control::Tilt => "3D: the camera leans back over the ground (T; the right button tilts and turns it, N turns north up); again for 2D",
             Control::Layer(layer) => layer.hint(),
             Control::Overlay(Overlay::Labels) => "Place names and borders (Esri)",
             Control::Overlay(Overlay::Terrain) => "Shaded terrain and the peaks' names (AWS Terrain Tiles, OpenStreetMap)",
@@ -2445,6 +2529,32 @@ mod tests {
         assert!(frame.mesh_vertices > 600, "the rim, the aurora and the rings are meshes");
     }
 
+    /// "How far is London?": the great circle in the accent between its two named ends with its
+    /// length halfway, on the globe and on the flat map.
+    #[test]
+    fn a_distance_is_drawn_end_to_end_with_its_length() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let rt = runtime();
+        for (to, at, picture) in [("London", (51.5072, -0.1276), "panel_earth_distance"), ("Philadelphia", (39.9526, -75.1652), "panel_earth_distance_near")] {
+            let mut earth = Earth::demo();
+            let home = (40.7128, -74.006);
+            let km = model::haversine_km(home, at);
+            earth.measured = Some(model::Measured { from: home, to: at, from_name: "Home".into(), to_name: to.into(), km });
+            earth.marker = None; // as `measure` leaves it: the line, not a marker
+            earth.home = Some(home);
+            let (lat, lon) = model::great_circle(home, at, 0.5);
+            earth.cam = crate::earth::Camera { lat, lon, alt: (km * 1.6).clamp(20.0, model::HOME_ALT_KM) };
+            earth.motion = None;
+            let mut stage = stage(vec2(1180.0, 720.0));
+            let frame = draw(&mut stage, &mut earth, rt.handle(), 4);
+            clean(&frame);
+            for shown in ["HOME".to_string(), to.to_uppercase(), format!("{} KM", model::group_digits(km.round() as i64))] {
+                assert_eq!(frame.find_text(&shown).len(), 1, "{shown} once on the {picture}:\n{}", frame.all_text());
+            }
+            stage.raster(&frame).save(picture);
+        }
+    }
+
     #[test]
     fn the_area_drawer_under_the_flat_map_on_a_small_block() {
         let rt = runtime();
@@ -2506,6 +2616,60 @@ mod tests {
         assert!(earth.overlays.radar, "the radar key did nothing");
         assert!(!frame.find_text("Radar: RainViewer").is_empty());
         clean(&frame);
+    }
+
+    /// The keys move the map as a map's do (the arrows pan, plus zooms in, T leans it into 3D,
+    /// N turns north up, Home shows the whole globe), and the wheel zooms where it points.
+    #[test]
+    fn the_keys_and_the_wheel_move_the_map_as_a_maps_do() {
+        let rt = runtime();
+        let mut earth = Earth::demo();
+        earth.motion = None;
+        earth.cam = Camera { lat: 52.5, lon: 13.4, alt: 300.0 };
+        earth.home = Some((52.52, 13.405));
+        let mut stage = stage(vec2(1180.0, 720.0));
+        let frames = |stage: &mut Stage, earth: &mut Earth, n: usize| {
+            stage.frames(n, &mut |ctx| {
+                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| view(ui, earth, rt.handle()));
+            })
+        };
+        let frame = frames(&mut stage, &mut earth, 2);
+        assert!(!frame.find_text("HOME").is_empty(), "his home is marked where it is in view");
+        let start = earth.cam;
+        stage.key(egui::Key::ArrowLeft, true);
+        frames(&mut stage, &mut earth, 30);
+        stage.key(egui::Key::ArrowLeft, false);
+        frames(&mut stage, &mut earth, 2);
+        assert!(earth.cam.lon < start.lon - 0.5 && (earth.cam.lat - start.lat).abs() < 0.1, "the left arrow looks west: {start:?} -> {:?}", earth.cam);
+        stage.key(egui::Key::Plus, true);
+        frames(&mut stage, &mut earth, 1);
+        stage.key(egui::Key::Plus, false);
+        frames(&mut stage, &mut earth, 60);
+        assert!((earth.cam.alt - start.alt / model::ZOOM_STEP).abs() < 1.0, "plus zooms in a step: {}", earth.cam.alt);
+        let before = earth.cam;
+        stage.scroll(pos2(760.0, 330.0), vec2(0.0, 50.0));
+        frames(&mut stage, &mut earth, 60);
+        assert!(earth.cam.alt < before.alt * 0.75 && earth.cam.lon > before.lon + 0.05, "the wheel zooms in towards the pointer, east of the middle: {before:?} -> {:?}", earth.cam);
+        stage.click(pos2(760.0, 330.0), egui::PointerButton::Secondary, &mut |ctx| {
+            egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| view(ui, &mut earth, rt.handle()));
+        });
+        let m = earth.measured.clone().expect("a right-click measures");
+        assert!(Some(m.from) == earth.home && m.to_name.contains(", ") && (m.km - model::haversine_km(m.from, m.to)).abs() < 1e-9 && m.km > 1.0, "from his home to the spot: {m:?}");
+        stage.key(egui::Key::T, true);
+        frames(&mut stage, &mut earth, 1);
+        stage.key(egui::Key::T, false);
+        assert!(earth.in_3d(), "T leans the map into 3D");
+        frames(&mut stage, &mut earth, 120);
+        (earth.tilt.heading, earth.tilt_to) = (1.0, None);
+        stage.key(egui::Key::N, true);
+        frames(&mut stage, &mut earth, 1);
+        stage.key(egui::Key::N, false);
+        frames(&mut stage, &mut earth, 90);
+        assert!(earth.tilt.heading.abs() < 1e-3 && earth.in_3d(), "N turns north up and stays in 3D: {:?}", earth.tilt);
+        stage.key(egui::Key::Home, true);
+        frames(&mut stage, &mut earth, 1);
+        stage.key(egui::Key::Home, false);
+        assert!(earth.target().alt >= model::HOME_ALT_KM * 0.99, "Home shows the whole globe: {:?}", earth.target());
     }
 
     /// The theme the test found, back however it ends.

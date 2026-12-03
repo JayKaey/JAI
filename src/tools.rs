@@ -1968,9 +1968,10 @@ impl ToolContext {
                 Ok(format!("JAI voice loudness set to {next}%."))
             }
             // A volume for one app, or a level with a sign ("-50" is a step down, never the
-            // level 0): the mixer's, which knows both.
+            // level 0): the mixer's, which knows both. So is "mute": all the sound, every output
+            // (the mute key only toggled the default one).
             "set_volume" | "volume" | "set" | "volume_up" | "volume_down" | "mute" | "unmute"
-                if str_arg(args, &["app", "app_name", "application", "target"]).is_some() || args.get("level").is_some_and(|l| crate::audio_mixer::signed_step(l).is_some()) =>
+                if matches!(action.as_str(), "mute" | "unmute") || str_arg(args, &["app", "app_name", "application", "target"]).is_some() || args.get("level").is_some_and(|l| crate::audio_mixer::signed_step(l).is_some()) =>
             {
                 let mut mixer = args.clone();
                 mixer["action"] = json!(match action.as_str() {

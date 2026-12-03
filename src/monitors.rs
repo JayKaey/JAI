@@ -162,11 +162,12 @@ pub fn resolve(target: &Value, current: Option<usize>, monitors: &[Monitor]) -> 
         "primary" | "main" | "haupt" | "hauptbildschirm" | "primären" | "primary one" => monitors.iter().find(|m| m.primary).map(|m| m.index).or(Some(1)),
         "left" | "left one" | "linken" | "linke" | "links" => by_x(true),
         "right" | "right one" | "rechten" | "rechte" | "rechts" => by_x(false),
-        "next" | "other" | "another" | "anderen" | "andere" | "nächsten" | "naechsten" => {
+        // ("The other one" is no monitor 1 for its "one".)
+        "next" | "other" | "another" | "next one" | "other one" | "another one" | "anderen" | "andere" | "nächsten" | "naechsten" => {
             let cur = current.unwrap_or(1);
             Some(cur % count + 1)
         }
-        "previous" | "vorherigen" => {
+        "previous" | "previous one" | "vorherigen" => {
             let cur = current.unwrap_or(1);
             Some(if cur <= 1 { count } else { cur - 1 })
         }
@@ -341,6 +342,9 @@ mod tests {
         assert_eq!(resolve(&json!("next"), Some(1), &m), Some(2));
         assert_eq!(resolve(&json!(5), None, &m), None);
         assert_eq!(resolve(&json!("zweiten bildschirm"), None, &m), Some(2));
+        assert_eq!(resolve(&json!("another monitor"), Some(1), &m), Some(2));
+        assert_eq!(resolve(&json!("the other one"), Some(2), &m), Some(3), "not monitor 1 for its \"one\"");
+        assert_eq!(resolve(&json!("previous one"), Some(1), &m), Some(3));
         assert_eq!(monitor_at(&m, -100, 500), Some(2));
         assert!(context_line(&m).starts_with("Monitors: 1 [primary] 2560×1440"));
     }

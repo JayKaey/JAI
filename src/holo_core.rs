@@ -101,9 +101,8 @@ pub(crate) fn glow(p: &Painter, id: egui::Id, centre: Pos2, reach: f32, crisp: b
     Light::glowing(p, id, Rect::from_center_size(centre, vec2(reach * 2.0, reach * 2.0)), ((reach * 2.0 / 2.6) as usize).clamp(32, 230))
 }
 
-/// A ring standing in space: turned by `angle` about an axis lying in the screen at `axis`, its
-/// plane `depth` in front of the core's, seen by an eye a little off the middle (`eye`: how far
-/// a point a unit in front slides on screen).
+/// A ring standing in space: turned by `angle` about an axis lying in the screen at `axis`,
+/// moved `lift` along its own axis, seen in perspective.
 pub(crate) struct Tilted {
     pub centre: Pos2,
     kx: f32,
@@ -111,30 +110,40 @@ pub(crate) struct Tilted {
     sin: f32,
     cos: f32,
     focal: f32,
-    depth: f32,
-    eye: Vec2,
+    lift: f32,
 }
 
 impl Tilted {
     pub fn new(centre: Pos2, axis: f32, angle: f32, focal: f32) -> Self {
-        Self { centre, kx: axis.cos(), ky: axis.sin(), sin: angle.sin(), cos: angle.cos(), focal, depth: 0.0, eye: Vec2::ZERO }
+        Self { centre, kx: axis.cos(), ky: axis.sin(), sin: angle.sin(), cos: angle.cos(), focal, lift: 0.0 }
     }
 
-    /// The ring moved `depth` towards the viewer (away when negative), seen from `eye`.
-    pub fn lifted(self, depth: f32, eye: Vec2) -> Self {
-        Self { depth, eye, ..self }
+    /// The ring moved `lift` along its own axis (towards the viewer while it faces him): rings
+    /// turned alike and lifted apart stand on one line, like the layers of a gyroscope.
+    pub fn lifted(self, lift: f32) -> Self {
+        Self { lift, ..self }
+    }
+
+    /// Where the point (`x`, `y`) of the ring's plane, `off` further along its axis, lands on
+    /// screen, and how far it stands towards the viewer.
+    fn place(&self, x: f32, y: f32, off: f32) -> (Pos2, f32) {
+        let (along, off) = (self.kx * x + self.ky * y, off + self.lift);
+        let rx = x * self.cos + self.kx * along * (1.0 - self.cos) + self.ky * self.sin * off;
+        let ry = y * self.cos + self.ky * along * (1.0 - self.cos) - self.kx * self.sin * off;
+        let z = (self.kx * y - self.ky * x) * self.sin + self.cos * off;
+        let s = self.scale(z);
+        (pos2(self.centre.x + rx * s, self.centre.y + ry * s), z)
     }
 
     /// Where the ring's point at `alpha` lands on screen, and how far it stands towards the
-    /// viewer (-radius … radius, plus its depth).
+    /// viewer.
     pub fn at(&self, radius: f32, alpha: f32) -> (Pos2, f32) {
-        let (x, y) = (radius * alpha.cos(), radius * alpha.sin());
-        let along = self.kx * x + self.ky * y;
-        let rx = x * self.cos + self.kx * along * (1.0 - self.cos);
-        let ry = y * self.cos + self.ky * along * (1.0 - self.cos);
-        let z = (self.kx * y - self.ky * x) * self.sin + self.depth;
-        let s = self.scale(z);
-        (pos2(self.centre.x + (rx + self.eye.x * z) * s, self.centre.y + (ry + self.eye.y * z) * s), z)
+        self.place(radius * alpha.cos(), radius * alpha.sin(), 0.0)
+    }
+
+    /// The point `d` along the ring's axis from its centre.
+    pub fn on_axis(&self, d: f32) -> (Pos2, f32) {
+        self.place(0.0, 0.0, d)
     }
 
     /// How much larger a point `z` in front looks (smaller behind).
@@ -217,17 +226,20 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     let clock = look.clock;
     // A filament is never thinner than a pixel and grows a little with the core.
     let thin = w.max(1.15 * u.min(1.6));
-    let mut light = glow(p, id, c, r * 1.34, look.crisp);
+    // Thinking, he turns side on, the way Sir liked ROSE: all his rings turn together about one
+    // hinge a little off the vertical, so they stand as ellipses on a single axis. Their layers
+    // part along it, out past the reference ring (the orbits come forward, the clock falls back),
+    // a white gimbal swings on the hinge across the band, the hinge shows as a white line and
+    // the axis lights up as a streak. Done, he turns back to face Sir: the rings slide together
+    // and the streak shrinks to nothing. Asleep or signed off he stands side on too, but still.
+    let stand = look.tilt.clamp(0.0, 1.0);
+    let depth = look.busy * stand;
+    let mut light = glow(p, id, c, r * (1.34 + 0.36 * stand), look.crisp);
     light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha;
-    // Thinking, he stands in depth: the rings part along the line of sight (one orbit swings to
-    // the front while the other falls back, the band comes forward, the clock goes back), the
-    // eye drifts round so they slide over each other, and the inner ring parts into two gimbals
-    // rocking against each other. Only the reach follows how hard he thinks; the phases run on
-    // the clock.
-    let depth = look.busy * look.tilt.clamp(0.0, 1.0);
-    let focal = r * (6.0 - 2.6 * depth);
-    let swing = |rest: f32, reach: f32, rate: f32, phase: f32| depth * (rest + reach * (clock * rate + phase).sin()) * u;
-    let eye = vec2((clock * 0.29).cos(), 0.6 * (clock * 0.29).sin()) * 0.16 * depth;
+    let focal = r * 5.0;
+    let hinge = PI / 2.0 - 0.18 + 0.05 * depth * (clock * 0.23).sin();
+    let yaw = -stand * (0.98 + 0.11 * depth * (clock * 0.41).sin());
+    let view = |lift: f32| Tilted::new(c, hinge, yaw, focal).lifted(lift * stand * u);
 
     // The outer reference ring with its four bearings; it never tilts.
     light.ring(c, 100.0 * u, w, a(ink, 0.22 * alpha));
@@ -248,23 +260,23 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         }
     }
 
-    // Two orbits in the deep tone, turning against each other: faster with thought.
+    // Two orbits in the deep tone, turning against each other: faster with thought. Side on they
+    // stand in front, white.
     let turned = orbit_turn(look);
-    for (k, (radius, axis, lean, speed, spans)) in [(93.0, 2.8, 1.10, 0.11, &[(0.0, 2.2), (3.4, 1.1)][..]), (86.0, 1.05, 0.75, -0.17, &[(0.6, 1.5), (2.9, 0.5), (4.4, 0.9)][..])].into_iter().enumerate() {
-        let k = k as f32;
-        let rock = depth * 0.28 * (clock * 0.61 + k * 2.0).sin();
-        let tilted = Tilted::new(c, axis + clock * 0.05, look.tilt * lean + rock, focal).lifted(swing(8.0 - 20.0 * k, 26.0, 0.47, k * PI), eye);
+    let orbit = mix(mix(deep, hot, 0.25), ink, 0.8 * stand).gamma_multiply(0.95 * alpha);
+    for (radius, lift, speed, spans) in [(93.0, 62.0, 0.11, &[(0.0, 2.2), (3.4, 1.1)][..]), (86.0, 86.0, -0.17, &[(0.6, 1.5), (2.9, 0.5), (4.4, 0.9)][..])] {
+        let tilted = view(lift);
         let spin = turned * speed;
         for (start, sweep) in spans {
-            tilted.draw(&mut light, radius * u, spin + start, spin + start + sweep, thin, mix(deep, hot, 0.25).gamma_multiply(0.95 * alpha));
+            tilted.draw(&mut light, radius * u, spin + start, spin + start + sweep, thin, orbit);
             // An orbit ends in a bright head.
             let (head, z) = tilted.at(radius * u, spin + start + sweep);
             light.spark(head, 2.4 * u.max(0.7) * tilted.scale(z), by_depth(a(hot, alpha), z, radius * u));
         }
     }
 
-    // The scale: the clock. Sixty ticks, twelve of them long.
-    let scale = Tilted::new(c, 1.75 - clock * 0.031, look.tilt * 0.9 + depth * 0.2 * (clock * 0.43 + 1.0).sin(), focal).lifted(swing(-24.0, 8.0, 0.37, 0.5), eye);
+    // The scale: the clock. Sixty ticks, twelve of them long. Side on it falls back.
+    let scale = view(-70.0);
     let ticks = if small { 12 } else { 60 };
     for i in 0..ticks {
         let angle = NORTH + TAU * i as f32 / ticks as f32;
@@ -289,10 +301,10 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     light.seg(from, to, thin * 1.3, by_depth(a(hot, alpha), z, r));
 
     // The band: four segments of glass, lit from the filament on their inner edge. They open
-    // while he listens and spin up while he thinks.
-    let band = Tilted::new(c, 0.35 + clock * 0.043, look.tilt + depth * 0.25 * (clock * 0.71).sin(), focal).lifted(swing(16.0, 10.0, 0.53, 1.0), eye);
+    // while he listens, spin up while he thinks and close into one ring side on.
+    let band = view(0.0);
     let spin = band_turn(look);
-    let gap = 0.13 + 0.17 * look.heard.sqrt();
+    let gap = (0.13 + 0.17 * look.heard.sqrt()) * (1.0 - 0.8 * stand);
     let lit_glass = 0.30 + 0.14 * look.busy + 0.20 * look.voice;
     for k in 0..4 {
         let from = spin + k as f32 * TAU / 4.0 + gap;
@@ -320,10 +332,9 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     }
 
     // His voice: the inner ring. Still, it is a ring of dots; speaking, the dots grow into bars.
-    // Thinking, it rocks as the first gimbal and a white second one parts from it, rocking about
-    // the axis across.
-    let gimbal = |k: f32| Tilted::new(c, 0.5 + k * PI / 2.0 + clock * 0.09, depth * 1.45 * (clock * (1.05 - 0.22 * k) + 2.1 * k).sin(), focal).lifted(0.0, eye);
-    let (first, second) = (gimbal(0.0), gimbal(1.0));
+    // Side on and silent it steps back, leaving the middle to the gimbal.
+    let first = view(6.0);
+    let quiet = 1.0 - 0.6 * stand * (1.0 - look.voice.sqrt());
     let bars = if small { 36 } else { 72 };
     for i in 0..bars {
         // The spectrum, dealt round the ring and mirrored left to right: loud all the way round.
@@ -334,22 +345,28 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         let angle = NORTH + TAU * (i as f32 + 0.5) / bars as f32;
         let colour = mix(a(accent, (0.60 + 0.40 * level) * alpha), a(hot, alpha), level);
         let ((from, z), (to, _)) = (first.at(38.0 * u, angle), first.at(38.0 * u + len, angle));
-        light.seg(from, to, (1.5 * u).max(w) * first.scale(z), by_depth(colour, z, 38.0 * u));
+        light.seg(from, to, (1.5 * u).max(w) * first.scale(z), by_depth(a(colour, quiet), z, 38.0 * u));
     }
-    first.draw(&mut light, 35.0 * u, 0.0, TAU, thin, a(mix(accent, hot, 0.3 + 0.5 * look.voice), (0.70 + 0.30 * look.voice) * alpha));
-    if depth > 0.01 {
-        // The second gimbal: white structure in dashes, a bright bead running it.
+    first.draw(&mut light, 35.0 * u, 0.0, TAU, thin, a(mix(accent, hot, 0.3 + 0.5 * look.voice), (0.70 + 0.30 * look.voice) * quiet * alpha));
+    if stand > 0.01 {
+        // Side on: the hinge they all turn about, a white line across the band, and a white
+        // gimbal on it that swings across the band while he thinks, a bright bead running it.
+        let hinge_line = vec2(hinge.cos(), hinge.sin()) * 52.6 * u;
+        light.seg(c - hinge_line, c + hinge_line, w, a(ink, 0.55 * stand * alpha));
+        let gimbal = Tilted::new(c, hinge, yaw - stand * (0.35 + 0.45 * look.busy * (clock * 0.8 + 0.6).sin()), focal);
         for d in 0..24 {
             let from = d as f32 * TAU / 24.0;
-            second.draw(&mut light, 35.0 * u, from, from + TAU / 24.0 * 0.6, w.max(0.8 * u), a(ink, 0.75 * depth * alpha));
+            gimbal.draw(&mut light, 50.0 * u, from, from + TAU / 24.0 * 0.8, w.max(0.8 * u), a(ink, 0.75 * stand * alpha));
         }
-        let (bead, z) = second.at(35.0 * u, -clock * 1.9);
-        light.spark(bead, 2.2 * u.max(0.7) * second.scale(z), by_depth(a(hot, depth * alpha), z, 35.0 * u));
+        if depth > 0.01 {
+            let (bead, z) = gimbal.at(50.0 * u, -clock * 1.9);
+            light.spark(bead, 2.2 * u.max(0.7) * gimbal.scale(z), by_depth(a(hot, depth * alpha), z, 50.0 * u));
+        }
     }
     // The air inside the ring: it fills with light as he speaks.
     light.haze(c, (0.5 + 5.0 * look.voice + 1.2 * look.busy) * alpha * u.max(0.4));
 
-    // Thinking: a sweep of light runs the first gimbal.
+    // Thinking: a sweep of light runs his voice ring.
     if look.busy > 0.02 {
         let (head, n) = (clock * 3.4, 40);
         let (mut pts, mut cols, mut widths) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
@@ -361,21 +378,27 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
             widths.push((2.2 * u).max(w) * first.scale(z).powi(2));
         }
         light.tapered(&pts, &cols, false, &widths);
-        // Edge on, the gimbal's light gathers into a streak along its axis, like a lens's flare.
-        let edge = crate::holo_motion::ease_in_out(crate::holo_motion::phase((depth * 1.45 * (clock * 1.05).sin()).sin().abs(), 0.86, 1.0)) * depth;
-        if edge > 0.01 {
-            let along = vec2((0.5 + clock * 0.09).cos(), (0.5 + clock * 0.09).sin()) * 128.0 * u;
-            let streak = [c - along, c - along * 0.3, c, c + along * 0.3, c + along];
-            let fade = [0.0, 0.25, 1.0, 0.25, 0.0].map(|k| a(hot, k * edge * alpha));
-            light.ribbon(&streak, &fade, false, thin * 0.9);
-            light.spark(c, 7.0 * u * edge, a(hot, 0.8 * edge * alpha));
+    }
+    if depth > 0.01 {
+        // The axis they all turn about, lit from end to end like a lens's flare.
+        let axis = view(0.0);
+        let (mut pts, mut cols, mut widths) = (Vec::with_capacity(7), Vec::with_capacity(7), Vec::with_capacity(7));
+        for k in [-1.0f32, -0.6, -0.25, 0.0, 0.25, 0.6, 1.0] {
+            let (at, z) = axis.on_axis(k * 190.0 * u);
+            let glow = (1.0 - k.abs()).powf(0.8);
+            pts.push(at);
+            cols.push(by_depth(a(mix(accent, hot, glow * glow), glow * depth * alpha), z, r));
+            widths.push(thin * (0.6 + 0.9 * glow) * axis.scale(z));
         }
+        light.tapered(&pts, &cols, false, &widths);
+        light.spark(c, 6.0 * u * depth, a(hot, 0.7 * depth * alpha));
     }
     light.paint(p);
 
-    // The name, and under it what he is doing.
+    // The name, and under it what he is doing. Side on, the name gives way to the rings and
+    // comes back as he turns to face Sir.
     let size = (11.5 * u).max(7.0);
-    holo::text(p, pos2(c.x, c.y - 1.5 * u), Align2::CENTER_CENTER, Face::Label, "J.A.I.", size, a(ink, (0.55 + 0.45 * look.wake) * look.alpha));
+    holo::text(p, pos2(c.x, c.y - 1.5 * u), Align2::CENTER_CENTER, Face::Label, "J.A.I.", size, a(ink, (0.55 + 0.45 * look.wake) * (1.0 - 0.8 * stand) * look.alpha));
     if !small && !look.word.is_empty() {
         holo::text(p, pos2(c.x, c.y + 13.0 * u), Align2::CENTER_CENTER, Face::Label, look.word, (4.6 * u).max(6.5), a(accent, 0.9 * alpha));
     }
@@ -951,8 +974,10 @@ impl Core {
         paint(p, self.glow_id(p), self.style, frame.centre, self.drawn_radius(&frame), &CoreLook { crisp: crate::gui::board_keyed(), ..self.look() });
     }
 
+    /// (The simple core steps back a little while it stands side on: its parted layers reach
+    /// past its reference ring, and a small window would cut them off.)
     fn radius_in(&self, rect: Rect) -> f32 {
-        rect.width().min(rect.height()) * if self.style == CoreStyle::Simple { 0.36 } else { 0.30 }
+        rect.width().min(rect.height()) * if self.style == CoreStyle::Simple { 0.36 - 0.08 * self.tilt.clamp(0.0, 1.0) } else { 0.30 }
     }
 
     /// Paints him filling a small window (the floating orb, the corner orb), as he is now, the
@@ -1171,17 +1196,17 @@ mod tests {
     }
 
     /// Nearer is larger, brighter and whiter; behind is smaller, dimmer and falls back into the
-    /// deep tone; an eye off the middle slides what is in front one way and what is behind the
-    /// other.
+    /// deep tone; side on, rings lifted apart along their common axis part sideways (the front
+    /// one to the left, the one behind to the right), the way ROSE's layers do.
     #[test]
     fn a_ring_in_front_looks_larger_and_whiter_one_behind_smaller_and_deeper() {
         let c = pos2(500.0, 400.0);
-        let ring = |depth: f32, eye: Vec2| Tilted::new(c, 0.0, 0.0, 600.0).lifted(depth, eye);
-        let reach = |depth: f32| (ring(depth, Vec2::ZERO).at(100.0, 0.3).0 - c).length();
+        let reach = |lift: f32| (Tilted::new(c, 0.0, 0.0, 600.0).lifted(lift).at(100.0, 0.3).0 - c).length();
         assert!(reach(60.0) > 108.0 && reach(-60.0) < 92.0 && (reach(0.0) - 100.0).abs() < 1e-3, "{} {}", reach(60.0), reach(-60.0));
-        let eye = vec2(0.1, 0.0);
-        let (front, back) = (ring(60.0, eye).at(100.0, PI / 2.0).0, ring(-60.0, eye).at(100.0, PI / 2.0).0);
-        assert!(front.x > c.x + 5.0 && back.x < c.x - 5.0, "parallax: {front:?} {back:?}");
+        let side = |lift: f32| Tilted::new(c, PI / 2.0, -1.0, 600.0).lifted(lift).on_axis(0.0);
+        let ((front, z_front), (back, z_back)) = (side(60.0), side(-60.0));
+        assert!(front.x < c.x - 40.0 && back.x > c.x + 40.0 && z_front > 20.0 && z_back < -20.0, "layers part: {front:?} {back:?}");
+        assert!((front.y - c.y).abs() < 1.0 && (back.y - c.y).abs() < 1.0, "along the axis, across the hinge");
         let _look = crate::holo_theme::look_for_pictures();
         let t = holo::theme();
         let lum = |c: Color32| c.r() as u32 + c.g() as u32 + c.b() as u32;

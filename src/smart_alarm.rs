@@ -385,6 +385,10 @@ async fn sound_until_stopped() -> bool {
 /// An alarm for something ("call mum", or at 7 pm): the tone until he stops it, then what it is
 /// for. A wake-up: music fading in (or the tone), then the greeting and the morning briefing.
 async fn ring(tools: ToolContext, a: Alarm) {
+    // "Mute" before bed silenced every output: an alarm is heard all the same.
+    if crate::audio_mixer::is_muted().await {
+        let _ = crate::audio_mixer::set_master_mute(false).await;
+    }
     if !wakes_him(&a) {
         info!("[ALARM] Ringing ({}: {})", a.effective().format("%H:%M"), a.label);
         tools.stark.pulse(&["alarm", "voice"], false);

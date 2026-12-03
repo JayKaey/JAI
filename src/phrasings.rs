@@ -409,6 +409,38 @@ mod tests {
         }
     }
 
+    /// Sir's orders of the night of 2026-12-02, each on the road it takes without the model:
+    /// "Mute" is all the sound, his house is his home, his console moves to another monitor.
+    #[test]
+    fn mute_his_house_and_his_console_take_their_roads() {
+        let _dock = crate::hud_dock::test_lock();
+        for said in ["Mute", "mute all audio", "Mute everything", "stumm", "Alles stumm"] {
+            assert_eq!(route(said), Some(("control_audio_mixer".to_string(), json!({ "action": "mute_master" }))), "{said}");
+        }
+        assert_eq!(route("Unmute everything"), Some(("control_audio_mixer".to_string(), json!({ "action": "unmute_master" }))));
+        for said in ["Show me my house", "JAI, show me my house", "Zeig mir mein Zuhause"] {
+            let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));
+            assert_eq!((tool.as_str(), args["view"].as_str(), args["place"].as_str()), ("open_jai_view", Some("earth"), Some("home")), "{said}");
+        }
+        let (tool, args) = route("Show me my school").expect("the Earth's");
+        assert_eq!((tool.as_str(), args["place"].as_str()), ("open_jai_view", Some("my school")));
+        for (said, from, to) in [("How far is Paris?", None, "Paris"), ("JAI, how far is it from Berlin to Tokyo?", Some("Berlin"), "Tokyo"), ("Wie weit ist Rom entfernt?", None, "Rom")] {
+            let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));
+            assert_eq!((tool.as_str(), args["action"].as_str(), args["from"].as_str(), args["to"].as_str()), ("open_jai_view", Some("show_distance"), from, Some(to)), "{said}");
+        }
+        // (By road, from where he is: the location engine's, not the globe's.)
+        assert!(route("How far is it to Freiburg?").is_none_or(|(_, args)| args["action"] != "show_distance"));
+        let (tool, args) = route("What time is it in Tokyo?").expect("the Earth's");
+        assert_eq!((tool.as_str(), args["action"].as_str(), args["place"].as_str()), ("open_jai_view", Some("show_time"), Some("Tokyo")));
+        assert!(route("What time is it in ten minutes?").is_none_or(|(_, args)| args["action"] != "show_time"));
+        crate::own_windows::pretend(&["Text console \u{2014} J.A.I."]);
+        for said in ["Can you move the console to another monitor?", "JAI, can you move the console to my second monitor?"] {
+            let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));
+            assert_eq!((tool.as_str(), args["action"].as_str()), ("arrange_jai_window", Some("to_monitor")), "{said}: {args}");
+        }
+        crate::own_windows::pretend(&[]);
+    }
+
     fn same_road(a: &Option<(String, Value)>, b: &Option<(String, Value)>) -> bool {
         match (a, b) {
             (None, None) => true,

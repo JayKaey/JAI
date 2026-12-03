@@ -896,12 +896,13 @@ pub async fn run_tool(ctx: &ToolContext, args: &Value) -> Result<String, String>
         let raw = str_arg(args, &["target", "view", "name", "id"]).unwrap_or("it");
         return crate::own_windows::pin(raw, on).ok_or_else(|| format!("None of my windows is called '{raw}', Sir."));
     }
-    let action = str_arg(args, &["action"]).and_then(Action::parse).ok_or("arrange_jai_window needs an action (move, resize, fullscreen, exit_fullscreen, maximize, restore, minimize, to_monitor, side_by_side, swap).")?;
+    // (Its errors are read out as they are: Sir's words, never a tool's name.)
+    let action = str_arg(args, &["action"]).and_then(Action::parse).ok_or("What shall I do with it, Sir: move it, size it, fill the screen or send it to another monitor?")?;
     let position = str_arg(args, &["position", "where", "place"]).map(|p| Position::parse(p).ok_or(format!("'{p}' is not a place I know (centre, left, right, top, bottom, a corner, a third)."))).transpose()?;
     let size = str_arg(args, &["size"]).map(|s| Size::parse(s).ok_or(format!("'{s}' is not a size I know (bigger, smaller, half, 60%, 900x600)."))).transpose()?;
     let monitor = args.get("monitor").or_else(|| args.get("target_monitor")).filter(|m| !m.is_null()).cloned();
     if action == Action::ToMonitor && monitor.is_none() {
-        return Err("to_monitor needs a monitor (1, 2, left, right, other).".into());
+        return Err("Which monitor, Sir: 1, 2, the left one or the other one?".into());
     }
     if !crate::gui::windows_supported() {
         return Err("JAI is running without a display (headless), so he has no windows to arrange.".into());
@@ -916,7 +917,10 @@ pub async fn run_tool(ctx: &ToolContext, args: &Value) -> Result<String, String>
         }
     }
     if names_himself(&lower) {
-        return Err("arrange_jai_window arranges my views; my own HUD moves with configure_interface (\"full screen yourself\").".into());
+        if matches!(lower.trim_start_matches("the ").trim_start_matches("your ").trim_start_matches("my "), "console" | "text console") {
+            return Err("My text console isn't open, Sir: say \"open your console\" first.".into());
+        }
+        return Err("That's me, Sir, not one of my windows: \"move yourself to monitor 2\" or \"full screen yourself\" moves me.".into());
     }
     // "Exit full screen": whichever of his views fills a screen.
     let raw = if lower == "fullscreen" || (action == Action::ExitFullscreen && is_it(&lower)) { fullscreen_view().unwrap_or(raw) } else { raw };
@@ -1005,9 +1009,10 @@ fn own_window(name: &str, action: Action, position: Option<Position>, size: Opti
 /// "it" or "them", and no view of the dock by that name, or only a module's own window the
 /// dock knows by its title (`window:…`), which the dock cannot send to a monitor. (Seen
 /// 2026-11-22: "move the admin window to my second monitor" was answered "The window:Admin //
-/// every window is on monitor my second monitor" and the window never moved.)
+/// every window is on monitor my second monitor" and the window never moved.) The text console
+/// is such a window too, though the dock knows it as "console".
 fn by_title(lower: &str, dock: Option<String>) -> bool {
-    !is_it(lower) && !is_them(lower) && dock.is_none_or(|id| id.starts_with("window:"))
+    !is_it(lower) && !is_them(lower) && dock.is_none_or(|id| id.starts_with("window:") || id == "console")
 }
 
 /// The monitor an order names, as its number ("my second monitor" is 2), else as said.
@@ -1255,6 +1260,21 @@ mod tests {
         crate::own_windows::pretend(&[]);
         assert_eq!(p("Put the console on the left half"), None, "closed again: himself again");
         assert_eq!(monitor_of("another monitor"), Some(json!("another monitor")));
+    }
+
+    /// Sir, 2026-12-02: "Can you move the console to another monitor?" was answered with the
+    /// names of two tools, and nothing moved. In its window the console is also a view the dock
+    /// knows ("console"), and that kept the order from the window, for the rule about himself.
+    #[test]
+    fn the_console_in_its_window_goes_where_sir_sends_it() {
+        let _one = crate::hud_dock::test_lock();
+        crate::hud_dock::adopt_as("console", true);
+        let dock = crate::hud_dock::find_open("console");
+        crate::hud_dock::forget("console");
+        assert_eq!(dock.as_deref(), Some("console"), "the dock knows the console's window");
+        assert!(by_title("console", dock.clone()) && by_title("text console", dock), "its own window takes the order");
+        assert!(!by_title("earth", Some("earth".into())), "a view the dock sends itself stays the dock's");
+        assert!(!by_title("it", None) && !by_title("both", None));
     }
 
     #[test]

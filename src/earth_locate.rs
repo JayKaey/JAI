@@ -243,15 +243,25 @@ async fn network() -> Result<Fix, String> {
 }
 
 /// The home saved in the settings (`location.home_lat`, `location.home_lon`).
-fn home() -> Option<Fix> {
-    let raw = std::fs::read_to_string(crate::config::CONFIG_FILE).ok()?;
-    let v: Value = serde_json::from_str(&raw).ok()?;
-    home_of(&v)
+pub(crate) fn home() -> Option<Fix> {
+    saved("home").map(|(lat, lon)| Fix { lat, lon, accuracy_m: HOME_ACCURACY_M, source: Source::Home, label: None })
 }
 
-fn home_of(v: &Value) -> Option<Fix> {
-    let (lat, lon) = (v["location"]["home_lat"].as_f64()?, v["location"]["home_lon"].as_f64()?);
-    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && !(lat == 0.0 && lon == 0.0)).then(|| Fix { lat, lon, accuracy_m: HOME_ACCURACY_M, source: Source::Home, label: None })
+/// The school saved in the settings ("set my school to …").
+pub(crate) fn school() -> Option<(f64, f64)> {
+    saved("school")
+}
+
+fn saved(which: &str) -> Option<(f64, f64)> {
+    let raw = std::fs::read_to_string(crate::config::CONFIG_FILE).ok()?;
+    saved_of(&serde_json::from_str(&raw).ok()?, which)
+}
+
+/// A place of his in the settings: `location.<which>_lat` and `_lon`.
+fn saved_of(v: &Value, which: &str) -> Option<(f64, f64)> {
+    let at = |k: &str| v["location"][format!("{which}_{k}")].as_f64();
+    let (lat, lon) = (at("lat")?, at("lon")?);
+    ((-90.0..=90.0).contains(&lat) && (-180.0..=180.0).contains(&lon) && !(lat == 0.0 && lon == 0.0)).then_some((lat, lon))
 }
 
 #[cfg(test)]
@@ -276,10 +286,10 @@ mod tests {
 
     #[test]
     fn the_home_in_the_settings_and_the_demo() {
-        let fix = home_of(&json!({"location": {"home_lat": 45.8, "home_lon": 4.8}})).unwrap();
-        assert_eq!((fix.lat, fix.lon, fix.source), (45.8, 4.8, Source::Home));
-        assert!(home_of(&json!({"location": {"home_lat": 0.0, "home_lon": 0.0}})).is_none());
-        assert!(home_of(&json!({"location": {}})).is_none());
+        let both = json!({"location": {"home_lat": 45.8, "home_lon": 4.8, "school_lat": 45.76, "school_lon": 4.84}});
+        assert_eq!((saved_of(&both, "home"), saved_of(&both, "school")), (Some((45.8, 4.8)), Some((45.76, 4.84))));
+        assert!(saved_of(&json!({"location": {"home_lat": 0.0, "home_lon": 0.0}}), "home").is_none());
+        assert!(saved_of(&json!({"location": {"home_lat": 45.8, "home_lon": 4.8}}), "school").is_none());
         let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
         // Offline (the tests always are) nothing is asked: the demo's position.
         assert_eq!(rt.block_on(locate(true)), Ok(demo_fix()));

@@ -116,7 +116,7 @@ pub fn haversine_m(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> f64 {
     2.0 * r * a.sqrt().asin()
 }
 
-fn bearing(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> &'static str {
+pub(crate) fn bearing(lat1: f64, lon1: f64, lat2: f64, lon2: f64) -> &'static str {
     let (p1, p2) = (lat1.to_radians(), lat2.to_radians());
     let dl = (lon2 - lon1).to_radians();
     let y = dl.sin() * p2.cos();

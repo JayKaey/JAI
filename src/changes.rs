@@ -91,9 +91,31 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-03",
+        name: "The Earth up close, and all sound at a word",
+        entries: &[
+            new("How far is it?", "\"How far is Paris?\": the great circle from your home, drawn on the Earth with its length.", "earth_distance"),
+            better("Which way it lies", "A distance comes with its direction: \"London is about 345 kilometres north-west of Paris.\""),
+            new("Measure with a right-click", "Right-click a spot on the Earth: the line from your home to it, with its length.", "earth_measure"),
+            new("The time anywhere", "\"What time is it in Tokyo?\": the Earth shows the place and he reads its own clock.", "earth_time"),
+            new("The Earth by keyboard", "Arrows move the map, plus and minus zoom, T tilts it to 3D, N turns north up, Home flies back.", "earth_keys"),
+            better("The wheel zooms where you point", "The mouse wheel zooms in on the spot under the pointer, as maps do, not on the middle."),
+            new("Your home and school on the map", "\"Show me my house\" or \"my school\" flies to the one in your settings; a house marks home.", "earth_home"),
+            fixed("\"My house\" is your home", "\"Show me my house\" flew to a guest house of that name in the Philippines; now to your home."),
+            better("The town you mean", "Of several towns of one name, the Earth shows the one near you or the biggest far away."),
+            fixed("Mute silences everything", "\"Mute\" silences every output, not just the default one; \"unmute\" brings back what it muted."),
+            fixed("A mute for a while ends whole", "\"Mute for ten minutes\" brings every output back when the time is up, not only the default one."),
+            fixed("An alarm is heard after \"mute\"", "An alarm unmutes the sound first, so \"mute\" before bed never silences your wake-up."),
+            fixed("The console moves", "\"Move the console to my second monitor\" moves it, instead of an answer naming a tool."),
+            fixed("\"The other one\" is a monitor", "\"Move it to the other one\" went to monitor 1, for its \"one\"; now to the next monitor."),
+            better("No tool names aloud", "A reply never reads out a tool's name: he says plainly that he couldn't do it."),
+        ],
+    },
+    Release {
         date: "2026-12-02",
         name: "Quick and right, and a face of his own",
         entries: &[
+            better("He thinks like ROSE", "Thinking, he turns side on: rings on one lit axis, parted past his circle; then he faces you."),
             better("An icon that is him", "His core with \"J.A.I.\" in its middle; on the taskbar a white J in his yellow rings."),
             new("He thinks in depth", "Thinking, his rings part to the front and back; two inner rings rock and flare edge on.", "thinking_in_depth"),
             fixed("No flicker as he starts thinking", "His rings jumped by dozens of turns a frame as thinking began or ended, after a while."),
@@ -818,11 +840,46 @@ pub const RELEASES: &[Release] = &[
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
+        id: "earth_distance",
+        title: "How far is it?",
+        what: "Ask how far a place is and the Earth opens on the great circle between it and your home: a line in his yellow with both ends named and its length halfway, and he says it with the way it lies. Name two places (\"how far is London from Paris?\": \"London is about 345 kilometres north-west of Paris, Sir, as the crow flies\") and it is the distance between them; with a place on the map, \"how far is that?\" measures to it.",
+        say: &["Jay, how far is Paris?", "Jay, how far is it from Berlin to Tokyo?", "Jay, how far is that?", "Jay, wie weit ist Rom entfernt?"],
+        know: "It is the distance as the crow flies, over the curve of the Earth. \"How far is it to Freiburg?\" stays a question for the road: the distance and the driving time from where you are. Your home and your school are the ones in the settings (\"set my home to …\").",
+    },
+    Explanation {
+        id: "earth_measure",
+        title: "Measure with a right-click",
+        what: "Right-click any spot on the Earth and a line runs from your home to it, with its length halfway, as \"how far is …?\" draws it. Dragging with the right button still tilts and turns the map.",
+        say: &["Jay, open the Earth."],
+        know: "It measures from the home in your settings, as the crow flies; with no home set, a right-click does nothing. Showing another place takes the line down.",
+    },
+    Explanation {
+        id: "earth_time",
+        title: "The time anywhere",
+        what: "Ask what time it is somewhere and the Earth flies there while he reads the place's clock by its own time zone, with the day when it is not yours and how far ahead or behind you it is (\"It's 03:12 on Friday in Tokyo, Sir: 8 hours ahead of you\").",
+        say: &["Jay, what time is it in Tokyo?", "Jay, wie spät ist es in New York?"],
+        know: "The time zone is Open-Meteo's, as the place's card on the Earth reads it, so it needs the internet; without it he says so rather than guess. \"What time is it?\" alone is still your own clock.",
+    },
+    Explanation {
+        id: "earth_home",
+        title: "Your home and school on the map",
+        what: "\"Show me my house\" (or \"my home\", \"mein Zuhause\") flies the Earth to the home in your settings and stands the houses up around it in 3D; \"show me my school\" does the same for your school. Whenever the map is close enough, a small house marks your home, and \"how far is …?\" measures from it.",
+        say: &["Jay, show me my house.", "Jay, show me my school.", "Jay, zeig mir mein Zuhause."],
+        know: "They are the ones in the settings: \"set my home to …\" and \"set my school to …\" put them there (\"set my home here\" takes the phone's position). Without them he says so, rather than looking for a place called \"My House\".",
+    },
+    Explanation {
+        id: "earth_keys",
+        title: "The Earth by keyboard",
+        what: "With the Earth's window in front, the arrow keys move the map, plus and minus (or Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up again and Home flies back out to the whole globe. The mouse wheel zooms in on the spot under the pointer, as a map does.",
+        say: &["Jay, open the Earth."],
+        know: "The keys rest while you type in a field. Dragging still moves the map, and the right mouse button still tilts and turns it.",
+    },
+    Explanation {
         id: "thinking_in_depth",
         title: "He thinks in depth",
-        what: "While he works on an answer, his core of rings stands up in space. One orbit swings to the front while the other falls back, the band comes forward, the clock ring goes back, and the eye drifts round so the rings slide over each other: what is nearer looks larger, wider and whiter, what is behind smaller, falling back into the deep tone. His inner ring parts into two gimbals rocking against each other; the sweep of light runs the first, a bead the white second one, and when the first stands edge on its light gathers into a streak across him.",
+        what: "While he works on an answer, his core of rings turns side on, the way ROSE's does: all its rings turn together about one hinge, so they stand as ellipses on a single axis. The orbits come forward in white and the clock ring falls back, both out past his circle; a white gimbal swings on the hinge across the band with a bead running it, the hinge shows as a white line and the axis lights up as a streak through the middle. What is nearer looks larger and whiter, what is behind smaller and deeper.",
         say: &["Jay, why is the sky blue?"],
-        know: "It is the simple core's way of thinking (the complex core is a sphere in space already), and the corner orb shows it too. The harder he thinks the deeper he stands; when the answer is done the rings come back into one plane and lie flat.",
+        know: "It is the simple core's way of thinking (the complex core is a sphere in space already), and the corner orb shows it too. When the answer is ready he turns back to face you: the rings slide together, the streak shrinks to nothing and his name comes back. Asleep he stands side on too, but still.",
     },
     Explanation {
         id: "brain",

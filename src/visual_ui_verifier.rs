@@ -744,6 +744,12 @@ impl Stage {
         self.events.push(egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta, modifiers: egui::Modifiers::NONE });
     }
 
+    /// A key goes down (`down`) or up.
+    #[cfg(test)]
+    pub fn key(&mut self, key: egui::Key, down: bool) {
+        self.events.push(egui::Event::Key { key, physical_key: None, pressed: down, repeat: false, modifiers: egui::Modifiers::NONE });
+    }
+
     /// A click at `at`; the frame after it.
     pub fn click(&mut self, at: Pos2, button: PointerButton, ui: &mut dyn FnMut(&egui::Context)) -> Frame {
         self.move_pointer(at);

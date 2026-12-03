@@ -812,6 +812,43 @@ impl GeoHit {
     }
 }
 
+/// Whether a place Sir names is his own home: "my house", "home", "mein Zuhause". (2026-12-02:
+/// "my house" was looked up by its words and found a guest house of that name in the
+/// Philippines: "Here is the MY HOUSE, Sir." "Where I live" is where he is: `show_my_location`.)
+pub fn is_home(name: &str) -> bool {
+    let n = name.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    let n = n.strip_prefix("the ").unwrap_or(&n);
+    matches!(
+        n,
+        "home" | "my home" | "my house" | "my flat" | "my apartment" | "my address" | "my home address" | "our house" | "our home" | "our flat" | "mein haus"
+            | "mein zuhause" | "zuhause" | "zu hause" | "daheim" | "meine wohnung" | "meine adresse" | "unser haus" | "bei mir zu hause" | "bei mir zuhause"
+    )
+}
+
+/// "My school", "meine Schule": the one in the settings, never a place called that.
+pub fn is_school(name: &str) -> bool {
+    let n = name.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    matches!(n.as_str(), "my school" | "our school" | "meine schule" | "unsere schule")
+}
+
+/// "your home", "your school": a place of his as said, else None.
+fn his_own(name: &str) -> Option<&'static str> {
+    if is_home(name) {
+        Some("your home")
+    } else if is_school(name) {
+        Some("your school")
+    } else {
+        None
+    }
+}
+
+/// Sir's home as a place on the map: the one in the settings (the demo's position offline),
+/// shown among the houses.
+fn home_hit(offline: bool) -> Option<GeoHit> {
+    let fix = if offline { crate::earth_locate::demo_fix() } else { crate::earth_locate::home()? };
+    Some(GeoHit { name: "Home".into(), lat: fix.lat, lon: fix.lon, kind: PlaceKind::Landmark { metres: 60, high: 0 }, people: None })
+}
+
 /// A continent or an ocean by name ("Europe", "Europa", "the Pacific"): the geocoder knows
 /// towns called that, not the continents.
 pub fn continent(name: &str) -> Option<GeoHit> {
@@ -848,6 +885,16 @@ pub struct Marker {
     pub name: String,
     pub lat: f64,
     pub lon: f64,
+}
+
+/// A distance Sir asked for: the great circle between two places (lat, lon) and its length.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Measured {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub from_name: String,
+    pub to_name: String,
+    pub km: f64,
 }
 
 /// The aircraft followed: its last fix, flown on until the next (`flight_track::ahead`), and
@@ -1070,18 +1117,33 @@ pub fn parse_weather(v: &Value) -> Option<Weather> {
 
 /// Open-Meteo geocoding: the first hit.
 pub fn parse_geocode(v: &Value) -> Option<GeoHit> {
-    let hit = v["results"].as_array()?.first()?;
-    let code = hit["feature_code"].as_str().unwrap_or("");
-    let kind = if code.starts_with("PPL") {
-        PlaceKind::City
-    } else if code.starts_with("PCL") {
-        PlaceKind::Country
-    } else if code.starts_with("ADM") {
-        PlaceKind::Region
-    } else {
-        PlaceKind::Other
+    parse_geocode_near(v, None)
+}
+
+/// Open-Meteo geocoding: its first hit, or, of the places that share that name, the one Sir at
+/// `near` (lat, lon) most likely means: the largest for its distance (its people over the
+/// distance, as a gravity model weighs towns; over its square, Paris would be the one in Texas
+/// to someone in Dallas). "Neustadt" is a near one of the dozens, "Sydney" still Australia's.
+pub fn parse_geocode_near(v: &Value, near: Option<(f64, f64)>) -> Option<GeoHit> {
+    let hit_of = |hit: &Value| -> Option<GeoHit> {
+        let code = hit["feature_code"].as_str().unwrap_or("");
+        let kind = if code.starts_with("PPL") {
+            PlaceKind::City
+        } else if code.starts_with("PCL") {
+            PlaceKind::Country
+        } else if code.starts_with("ADM") {
+            PlaceKind::Region
+        } else {
+            PlaceKind::Other
+        };
+        Some(GeoHit { name: hit["name"].as_str()?.to_string(), lat: hit["latitude"].as_f64()?, lon: hit["longitude"].as_f64()?, kind, people: hit["population"].as_u64().filter(|p| *p > 0) })
     };
-    Some(GeoHit { name: hit["name"].as_str()?.to_string(), lat: hit["latitude"].as_f64()?, lon: hit["longitude"].as_f64()?, kind, people: hit["population"].as_u64().filter(|p| *p > 0) })
+    let hits: Vec<GeoHit> = v["results"].as_array()?.iter().filter_map(hit_of).collect();
+    let first = hits.first()?;
+    let Some(here) = near else { return Some(first.clone()) };
+    let weight = |h: &GeoHit| h.people.unwrap_or(1_000) as f64 / (haversine_km(here, (h.lat, h.lon)) + 100.0);
+    let name = first.name.to_lowercase();
+    hits.iter().filter(|h| h.name.to_lowercase() == name).max_by(|a, b| weight(a).total_cmp(&weight(b))).cloned()
 }
 
 /// OpenStreetMap's Nominatim: every place it knows by a name, buildings and mountains too.
@@ -1391,6 +1453,11 @@ pub enum Action {
     Satellite,
     Holo,
     Place(String),
+    /// "How far is Paris?", "how far is it from Berlin to Tokyo?": the great circle between two
+    /// places (the first his home when he names one), drawn and said.
+    Distance { from: Option<String>, to: String },
+    /// "What time is it in Tokyo?": the place shown, its clock read by its own time zone.
+    Time(String),
     Quakes { place: Option<String>, radius_km: Option<f64> },
     Flights(Option<String>),
     /// "Track a flight from Frankfurt to New York", "follow LH 400": one aircraft followed.
@@ -1565,6 +1632,8 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
         "show_satellite" | "satellite" => Action::Satellite,
         "show_holo" | "holo" | "show_holographic" => Action::Holo,
         "show_place" | "fly_to" | "place" => Action::Place(place.ok_or("show_place needs a place to fly to")?),
+        "show_distance" | "distance" | "measure" | "measure_distance" | "how_far" => Action::Distance { from: text("from"), to: text("to").or(place).ok_or("show_distance needs a place (to, and from unless it is his home)")? },
+        "show_time" | "local_time" | "time" | "time_in" => Action::Time(place.ok_or("show_time needs a place")?),
         "show_quakes" | "quakes" | "earthquakes" => Action::Quakes { place, radius_km: radius },
         "show_flights" | "flights" => Action::Flights(place),
         "track_flight" | "follow_flight" | "track" => {
@@ -2115,11 +2184,16 @@ pub struct Earth {
     pub motion: Option<Motion>,
     pub queued: Option<Motion>,
     pub zoom_target: Option<f64>,
+    /// The ground (lat, lon) under the pointer that stays under it while the wheel's zoom eases:
+    /// the wheel zooms where Sir points, as a map does, not always into the middle.
+    pub zoom_anchor: Option<(f64, f64)>,
     pub spin: bool,
     /// The way the spin turns: 1 as the Earth itself turns (the ground moves east), -1 the
     /// other way. Kept while the view stays open, so "spin it again" turns as it last did.
     pub spin_dir: f64,
     pub marker: Option<Marker>,
+    /// The distance asked for last ("how far is Paris?"), drawn until another place is shown.
+    pub measured: Option<Measured>,
     /// The aircraft followed (`flight_track`): the marker rides on it between fixes.
     pub followed: Option<Followed>,
     pub area: Option<AreaQuery>,
@@ -2190,6 +2264,8 @@ pub struct Earth {
     /// Sir's position ("where am I?") and the egui time it was put on the map.
     pub me: Option<crate::earth_locate::Fix>,
     pub me_since: f64,
+    /// Sir's home from the settings (lat, lon), marked on the map where it is in view.
+    pub home: Option<(f64, f64)>,
     pub tour: Option<crate::earth_tour::Tour>,
     /// A drag's speed after the release (points a second), dying away.
     pub inertia: Option<(f32, f32)>,
@@ -2308,9 +2384,11 @@ impl Earth {
             motion: None,
             queued: None,
             zoom_target: None,
+            zoom_anchor: None,
             spin: false,
             spin_dir: 1.0,
             marker: None,
+            measured: None,
             followed: None,
             area: None,
             quakes: Feed::default(),
@@ -2367,6 +2445,7 @@ impl Earth {
             peaks_backoff: None,
             me: None,
             me_since: 0.0,
+            home: None,
             tour: None,
             inertia: None,
             tilt: Tilt::default(),
@@ -2396,7 +2475,7 @@ impl Earth {
         self.inertia = None;
         (self.tilt, self.tilt_to) = (Tilt::default(), None);
         self.peaks_box = None;
-        self.marker = None;
+        (self.marker, self.measured) = (None, None);
         self.area = None;
         self.spin = false;
         self.zoom_target = None;
@@ -2405,6 +2484,8 @@ impl Earth {
         self.place_cell = None;
         self.weather = None;
         self.weather_cell = None;
+        // (Offline, the tests' and the demo's, no home is read: the settings are Sir's.)
+        self.home = (!offline).then(crate::earth_locate::home).flatten().map(|f| (f.lat, f.lon));
         crate::earth_layers::reset(); // live layers (C1)
         if offline {
             self.load_demo();
@@ -2533,7 +2614,7 @@ impl Earth {
     pub fn fly_to(&mut self, to: Camera) {
         let to = Camera { lat: to.lat.clamp(-85.0, 85.0), lon: wrap_lon(to.lon), alt: to.alt.clamp(MIN_ALT_KM, MAX_ALT_KM) };
         let fly = Motion::Fly { start: None, from: self.cam, to, secs: 1.2 };
-        self.zoom_target = None;
+        (self.zoom_target, self.zoom_anchor) = (None, None);
         self.spin = false;
         self.inertia = None;
         match self.motion {
@@ -2555,6 +2636,14 @@ impl Earth {
         }
         let from = self.zoom_target.unwrap_or(self.cam.alt);
         self.zoom_target = Some((from * factor).clamp(MIN_ALT_KM, MAX_ALT_KM));
+        // (Into the middle unless the wheel says where: `zoom_at`.)
+        self.zoom_anchor = None;
+    }
+
+    /// The wheel's zoom: `zoom_by`, with the ground at `anchor` (lat, lon) kept under the pointer.
+    pub fn zoom_at(&mut self, factor: f64, anchor: Option<(f64, f64)>) {
+        self.zoom_by(factor);
+        self.zoom_anchor = anchor;
     }
 
     /// Google Earth's 3D (`on`): the camera leans back over the ground, flying down first while
@@ -2577,6 +2666,7 @@ impl Earth {
         self.spin = false;
         self.tour = None;
         self.inertia = None;
+        self.zoom_anchor = None;
         if let Some(f) = &mut self.followed {
             f.camera = false;
         }
@@ -2614,6 +2704,7 @@ impl Earth {
         }
         if let Some(target) = self.zoom_target {
             moving = true;
+            let before = self.cam.alt;
             let (cur, goal) = (self.cam.alt.ln(), target.ln());
             let next = smooth_towards(cur, goal, dt, ZOOM_TAU_SECS);
             if (next - goal).abs() < 0.002 {
@@ -2621,6 +2712,17 @@ impl Earth {
                 self.zoom_target = None;
             } else {
                 self.cam.alt = next.exp();
+            }
+            // The middle draws towards the ground under the pointer as the camera comes down (and
+            // away as it rises) by as much as the altitude changed, so that ground stays put.
+            if let Some((lat, lon)) = self.zoom_anchor {
+                let k = self.cam.alt / before;
+                let (y, cy) = (merc_y(lat.clamp(-80.0, 80.0)), merc_y(self.cam.lat.clamp(-80.0, 80.0)));
+                self.cam.lat = lat_of_merc_y((y + (cy - y) * k).clamp(0.0, 1.0)).clamp(-85.0, 85.0);
+                self.cam.lon = wrap_lon(lon + wrap_lon(self.cam.lon - lon) * k);
+            }
+            if self.zoom_target.is_none() {
+                self.zoom_anchor = None;
             }
         }
         if let Some(to) = self.tilt_to {
@@ -3528,7 +3630,8 @@ pub fn weather_url(lat: f64, lon: f64) -> String {
 }
 
 pub fn geocode_url(name: &str) -> String {
-    format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=1&language=en&format=json", urlencoding::encode(name.trim()))
+    // (Ten: the towns that share a name, for `parse_geocode_near` to choose among.)
+    format!("https://geocoding-api.open-meteo.com/v1/search?name={}&count=10&language=en&format=json", urlencoding::encode(name.trim()))
 }
 
 async fn fetch_quakes_week() -> Result<Vec<Quake>, String> {
@@ -3581,7 +3684,7 @@ async fn fetch_weather(lat: f64, lon: f64) -> Option<Weather> {
 
 async fn geocode(name: &str) -> Result<GeoHit, String> {
     let v = get_json(&geocode_url(name), FETCH_TIMEOUT).await?;
-    parse_geocode(&v).ok_or_else(|| format!("I couldn't find '{name}' on the map."))
+    parse_geocode_near(&v, known_location(false)).ok_or_else(|| format!("I couldn't find '{name}' on the map."))
 }
 
 async fn find_landmark(name: &str) -> Option<(GeoHit, f64)> {
@@ -3639,6 +3742,15 @@ pub fn gazetteer(name: &str) -> Option<GeoHit> {
 }
 
 async fn resolve(name: &str, offline: bool) -> Result<GeoHit, String> {
+    if is_home(name) {
+        return home_hit(offline).ok_or_else(|| "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string());
+    }
+    if is_school(name) {
+        let at = (!offline).then(crate::earth_locate::school).flatten();
+        return at
+            .map(|(lat, lon)| GeoHit { name: "School".into(), lat, lon, kind: PlaceKind::Landmark { metres: 150, high: 0 }, people: None })
+            .ok_or_else(|| "I don't know where your school is yet, Sir: tell me its address (\"set my school to …\").".to_string());
+    }
     if let Some(hit) = continent(name) {
         return Ok(hit);
     }
@@ -4158,7 +4270,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         state().tour = None;
     }
     // Another place to look at ends following a flight.
-    if matches!(action, Action::Place(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_)) {
+    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_)) {
         crate::flight_track::stop();
     }
     match action {
@@ -4262,6 +4374,8 @@ async fn act(action: Action, offline: bool) -> (String, String) {
             ("2D: straight down, north up.".into(), "Back to the flat map, Sir.".into())
         }
         Action::Place(name) => show_place(&name, offline).await,
+        Action::Distance { from, to } => measure(from, &to, offline).await,
+        Action::Time(name) => local_time(&name, offline).await,
         Action::Quakes { place: None, radius_km: None } => global_quakes(offline).await,
         Action::Quakes { place, radius_km } => area_quakes(place, radius_km, offline).await,
         Action::Flights(place) => flights(place, offline).await,
@@ -4404,20 +4518,136 @@ pub fn describes_a_place(words: &str) -> bool {
 async fn show_place(name: &str, offline: bool) -> (String, String) {
     match resolve(name, offline).await {
         Ok(hit) => {
-            {
-                let mut st = state();
-                st.marker = Some(Marker { name: hit.name.clone(), lat: hit.lat, lon: hit.lon });
-                st.fly_to(Camera { lat: hit.lat, lon: hit.lon, alt: hit.altitude_km() });
-                // A building or a square stands among the houses, in 3D, as Google Earth shows it.
-                if hit.among_houses() {
-                    st.overlays.buildings = true;
-                    st.set_3d(true);
-                }
-            }
-            (format!("{} at {}.", hit.name, coords_label(hit.lat, hit.lon)), format!("Here is {}, Sir.", hit.spoken()))
+            mark(&hit);
+            let said = format!("Here is {}, Sir.", his_own(name).map_or_else(|| hit.spoken(), String::from));
+            (format!("{} at {}.", hit.name, coords_label(hit.lat, hit.lon)), said)
         }
+        // (Not knowing his home or his school is said as it is.)
+        Err(e) if his_own(name).is_some() => (e.clone(), e),
         Err(e) => (e, format!("I couldn't find {name} on the map, Sir.")),
     }
+}
+
+/// The map flies to a place and marks it.
+fn mark(hit: &GeoHit) {
+    let mut st = state();
+    st.measured = None;
+    st.marker = Some(Marker { name: hit.name.clone(), lat: hit.lat, lon: hit.lon });
+    st.fly_to(Camera { lat: hit.lat, lon: hit.lon, alt: hit.altitude_km() });
+    // A building or a square stands among the houses, in 3D, as Google Earth shows it.
+    if hit.among_houses() {
+        st.overlays.buildings = true;
+        st.set_3d(true);
+    }
+}
+
+/// "What time is it in Tokyo?": the place on the map, and its clock by its own time zone
+/// (Open-Meteo's, as the place's card reads it; a guess from the longitude is never said).
+async fn local_time(name: &str, offline: bool) -> (String, String) {
+    let hit = match resolve(name, offline).await {
+        Ok(hit) => hit,
+        Err(e) if his_own(name).is_some() => return (e.clone(), e),
+        Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+    };
+    mark(&hit);
+    let place = his_own(name).map_or_else(|| hit.spoken(), String::from);
+    let weather = if offline { None } else { fetch_weather(hit.lat, hit.lon).await };
+    match weather {
+        Some(w) => {
+            let said = clock_there(Utc::now(), w.offset_secs, Local::now().offset().local_minus_utc(), &place);
+            (format!("{}: {}.", hit.name, utc_offset_label(w.offset_secs)), said)
+        }
+        None => ("The time zone could not be read.".into(), format!("I can't reach the time zones right now, Sir; {place} is on the map.")),
+    }
+}
+
+/// "It's 03:12 on Friday in Tokyo, Sir: 8 hours ahead of you." `offset` is the place's
+/// UTC offset in seconds, `mine` Sir's.
+pub fn clock_there(now: DateTime<Utc>, offset: i32, mine: i32, place: &str) -> String {
+    let at = |secs: i32| now.naive_utc() + chrono::Duration::seconds(secs.into());
+    let (there, here) = (at(offset), at(mine));
+    let day = if there.date() == here.date() { String::new() } else { format!(" on {}", there.format("%A")) };
+    let apart = offset - mine;
+    let (h, m) = (apart.abs() / 3600, apart.abs() % 3600 / 60);
+    let hours = if h == 1 { "an hour".to_string() } else { format!("{h} hours") };
+    let span = match (h, m) {
+        (_, 0) => hours,
+        (0, 30) => "half an hour".into(),
+        (1, 30) => "an hour and a half".into(),
+        (h, 30) => format!("{h} and a half hours"),
+        (0, m) => format!("{m} minutes"),
+        (_, m) => format!("{hours} and {m} minutes"),
+    };
+    let apart = match apart {
+        0 => "the same as here".to_string(),
+        a if a > 0 => format!("{span} ahead of you"),
+        _ => format!("{span} behind you"),
+    };
+    format!("It's {}{day} in {place}, Sir: {apart}.", there.format("%H:%M"))
+}
+
+/// A distance as said: "4.2 kilometres", "38 kilometres", "about 345 kilometres", "about 5,840
+/// kilometres" (as round as a distance over the curve of the Earth is worth saying).
+pub fn spoken_km(km: f64) -> String {
+    let (n, about) = match km {
+        k if k < 10.0 => return format!("{k:.1} kilometres"),
+        k if k < 100.0 => (k.round(), false),
+        k if k < 1_000.0 => ((k / 5.0).round() * 5.0, true),
+        k => ((k / 10.0).round() * 10.0, true),
+    };
+    format!("{}{} kilometres", if about { "about " } else { "" }, group_digits(n as i64).replace(' ', ","))
+}
+
+/// "How far is Paris?": the great circle from his home (or from `from`) to `to`, drawn in the
+/// accent with its length halfway, the camera standing back far enough to show both ends.
+async fn measure(from: Option<String>, to: &str, offline: bool) -> (String, String) {
+    // "How far is that?": the place the map shows.
+    let shown = (to == "here").then(|| state().marker.as_ref().map(|m| GeoHit { name: m.name.clone(), lat: m.lat, lon: m.lon, kind: PlaceKind::Landmark { metres: 60, high: 0 }, people: None }));
+    let there = match shown {
+        Some(Some(hit)) => hit,
+        Some(None) => return ("No place on the map to measure to.".into(), "Which place, Sir? Name it: \"how far is Paris?\"".into()),
+        None => match resolve(to, offline).await {
+            Ok(hit) => hit,
+            Err(e) => return (e, format!("I couldn't find {to} on the map, Sir.")),
+        },
+    };
+    let here = match &from {
+        Some(name) => resolve(name, offline).await.map_err(|e| (e, format!("I couldn't find {name} on the map, Sir."))),
+        None => home_hit(offline).ok_or_else(|| ("No home in the settings.".to_string(), "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string())),
+    };
+    let here = match here {
+        Ok(hit) => hit,
+        Err(said) => return said,
+    };
+    let km = haversine_km((here.lat, here.lon), (there.lat, there.lon));
+    let (a, b) = ((here.lat, here.lon), (there.lat, there.lon));
+    {
+        let mut st = state();
+        st.marker = None;
+        st.measured = Some(Measured { from: a, to: b, from_name: here.name.clone(), to_name: there.name.clone(), km });
+        let (lat, lon) = great_circle(a, b, 0.5);
+        st.fly_to(Camera { lat, lon, alt: (km * 1.6).clamp(20.0, HOME_ALT_KM) });
+    }
+    // (The end that is not his home is the one named in the sentence; "your school" as said.)
+    let say = |hit: &GeoHit, asked: &str| his_own(asked).map_or_else(|| hit.spoken(), String::from);
+    let from_said = from.as_deref().unwrap_or("home");
+    // Which way it lies: the great circle's heading where it leaves the place it is told from.
+    let way = |a: (f64, f64), b: (f64, f64)| crate::location_engine::bearing(a.0, a.1, b.0, b.1);
+    let said = if km < 0.5 {
+        "That's the same place, Sir.".to_string()
+    } else if is_home(to) {
+        format!("{} is {} {} of your home, Sir, as the crow flies.", capitalised(&say(&here, from_said)), spoken_km(km), way(b, a))
+    } else {
+        let of = if is_home(from_said) { "your home".to_string() } else { say(&here, from_said) };
+        format!("{} is {} {} of {of}, Sir, as the crow flies.", capitalised(&say(&there, to)), spoken_km(km), way(a, b))
+    };
+    (format!("{} \u{2013} {}: {} km on the great circle.", here.name, there.name, group_digits(km.round() as i64)), said)
+}
+
+/// "the Eiffel Tower" at the start of a sentence: "The Eiffel Tower".
+fn capitalised(s: &str) -> String {
+    let mut c = s.chars();
+    c.next().map_or_else(String::new, |first| first.to_uppercase().chain(c).collect())
 }
 
 /// "Where am I?": the camera flies to Sir with the "YOU" marker and its accuracy circle.
@@ -4890,6 +5120,37 @@ mod tests {
         assert!(near(smooth_towards(10.0, 0.0, 0.12, 0.12), 10.0 / std::f64::consts::E, 1e-9));
     }
 
+    /// The wheel zooms where Sir points, as a map does: the ground under the pointer stays where
+    /// it is while the camera comes down and while it rises; "zoom in" by voice (or the wheel
+    /// over space) goes into the middle.
+    #[test]
+    fn the_wheel_zooms_where_the_pointer_is() {
+        let mut e = Earth::demo();
+        e.motion = None;
+        e.cam = Camera { lat: 40.0, lon: 170.0, alt: 800.0 };
+        let anchor = (42.0, -176.0);
+        let offset = |e: &Earth| (merc_y(e.cam.lat) - merc_y(anchor.0), wrap_lon(e.cam.lon - anchor.1));
+        let (y0, x0) = offset(&e);
+        e.zoom_at(0.5, Some(anchor));
+        for k in 1..=60 {
+            e.step(k as f64 / 60.0, 1.0 / 60.0);
+        }
+        let (y1, x1) = offset(&e);
+        assert!(e.zoom_target.is_none() && e.zoom_anchor.is_none() && near(e.cam.alt, 400.0, 1e-6));
+        assert!(near(y1, y0 * 0.5, 1e-9) && near(x1, x0 * 0.5, 1e-9), "halfway to the pointer, across the date line: {x0} {x1}");
+        e.zoom_at(4.0, Some(anchor));
+        for k in 61..=120 {
+            e.step(k as f64 / 60.0, 1.0 / 60.0);
+        }
+        assert!(near(offset(&e).1, x0 * 2.0, 1e-9), "and out again, the ground kept under the pointer");
+        let middle = e.cam;
+        e.zoom_by(0.5);
+        for k in 121..=180 {
+            e.step(k as f64 / 60.0, 1.0 / 60.0);
+        }
+        assert!(near(e.cam.lat, middle.lat, 1e-9) && near(e.cam.lon, middle.lon, 1e-9), "by voice: into the middle");
+    }
+
     /// 2026-11-09, "Can you spin the Earth in the other direction?": there was no such thing.
     #[test]
     fn the_spin_turns_either_way() {
@@ -5200,6 +5461,17 @@ mod tests {
         let kind = |kind| GeoHit { kind, ..parse_geocode(&geo).unwrap() }.altitude_km();
         assert!(kind(PlaceKind::Other) < kind(PlaceKind::Region) && kind(PlaceKind::Region) < kind(PlaceKind::Country) && kind(PlaceKind::Country) < kind(PlaceKind::Continent));
         assert!(parse_geocode(&json!({"generationtime_ms": 0.5})).is_none());
+        // Of the places that share a name, the one Sir most likely means from home: the largest
+        // for its distance. (Made-up towns; the real Sydney and Paris by their numbers.)
+        let place = |name: &str, lat: f64, lon: f64, people: u64| json!({"name": name, "latitude": lat, "longitude": lon, "population": people, "feature_code": "PPL"});
+        let home = Some((48.0, 8.0));
+        let sydney = json!({"results": [place("Sydney", -33.87, 151.21, 4_627_345), place("Sydney", 46.14, -60.18, 30_000)]});
+        assert_eq!(parse_geocode_near(&sydney, home).unwrap().lat, -33.87, "Australia's, though Canada's is nearer");
+        let neustadt = json!({"results": [place("Neustadt", 54.1, 10.8, 15_000), place("Neustadt am See", 47.95, 8.1, 90_000), place("Neustadt", 47.9, 8.2, 12_000), place("Neustadt", 50.3, 11.9, 40_000)]});
+        assert_eq!(parse_geocode_near(&neustadt, home).unwrap().lat, 47.9, "the near one of that very name");
+        assert_eq!(parse_geocode_near(&neustadt, None).unwrap().lat, 54.1, "without a home: the geocoder's first");
+        let paris = json!({"results": [place("Paris", 48.85, 2.35, 2_138_551), place("Paris", 33.66, -95.55, 24_171)]});
+        assert_eq!(parse_geocode_near(&paris, Some((32.8, -96.8))).unwrap().lat, 48.85, "France's, even from Texas");
 
         let place = parse_reverse(&json!({"countryName": "United States of America (the)", "principalSubdivision": "West Virginia", "city": "", "locality": "Charleston"})).unwrap();
         assert_eq!((place.name(false), place.name(true), place.city.as_str()), ("United States".into(), "West Virginia".into(), "Charleston"));
@@ -5449,6 +5721,59 @@ mod tests {
         assert_eq!(state().target().lat, 35.6895);
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "Atlantis"}))).unwrap();
         assert!(out.ends_with("Spoken: I couldn't find Atlantis on the map, Sir."), "{out}");
+        // Sir, 2026-12-02: "my house" found a guest house of that name in the Philippines. His
+        // home is the one in the settings (offline: the demo's position), shown among the houses.
+        for home in ["My House", "my home", "home", "mein Zuhause", "meine Wohnung"] {
+            let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": home}))).unwrap();
+            assert!(out.ends_with("Spoken: Here is your home, Sir."), "{home}: {out}");
+            let st = state();
+            assert_eq!(st.marker.as_ref().map(|m| (m.name.as_str(), m.lat)), Some(("Home", crate::earth_locate::demo_fix().lat)), "{home}");
+            assert!(st.target().alt <= 2.0 && st.overlays.buildings, "{home}: low among the houses");
+        }
+        assert!(!is_home("My Housemate") && !is_home("the White House") && !is_home("home office") && is_home("the home"));
+        // His school is the settings' too (the demo has none), never a place called "My School".
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "My School"}))).unwrap();
+        assert!(out.ends_with("Spoken: I don't know where your school is yet, Sir: tell me its address (\"set my school to …\")."), "{out}");
+        assert!(is_school("meine Schule") && !is_school("School of Rock") && !is_school("school"));
+        // "How far is Paris?": the great circle from his home (the demo's, New York), drawn, said.
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "paris"}))).unwrap();
+        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "{out}");
+        {
+            let st = state();
+            let m = st.measured.as_ref().expect("the line is drawn");
+            assert_eq!((m.from_name.as_str(), m.to_name.as_str(), m.km.round()), ("Home", "Paris", 5837.0));
+            assert!(st.marker.is_none() && (st.target().alt - 5840.0 * 1.6).abs() < 20.0, "both ends in view");
+        }
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "London", "to": "Paris"}))).unwrap();
+        assert!(out.ends_with("Spoken: Paris is about 345 kilometres south-east of London, Sir, as the crow flies."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "Paris", "to": "home"}))).unwrap();
+        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "my house"}))).unwrap();
+        assert!(out.ends_with("Spoken: That's the same place, Sir."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "Atlantis"}))).unwrap();
+        assert!(out.ends_with("Spoken: I couldn't find Atlantis on the map, Sir."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "tokyo"}))).unwrap();
+        assert!(out.ends_with("Spoken: Here is Tokyo, Sir.") && state().measured.is_none(), "another place takes the line down");
+        // "How far is that?": the place on the map; with none there, he asks which.
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
+        assert!(out.contains("Spoken: Tokyo is about 10,8") && out.ends_with("kilometres north-west of your home, Sir, as the crow flies."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
+        assert!(out.ends_with("Spoken: Which place, Sir? Name it: \"how far is Paris?\""), "{out}");
+        // "What time is it in Tokyo?": the place shown, its clock by its own time zone (offline
+        // there is none to read, and no guess is said).
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "Tokyo"}))).unwrap();
+        assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map.") && state().marker.as_ref().is_some_and(|m| m.name == "Tokyo"), "{out}");
+        let thursday: DateTime<Utc> = "2026-12-03T18:12:00Z".parse().unwrap();
+        assert_eq!(clock_there(thursday, 9 * 3600, 3600, "Tokyo"), "It's 03:12 on Friday in Tokyo, Sir: 8 hours ahead of you.");
+        assert_eq!(clock_there(thursday, -5 * 3600, 3600, "New York"), "It's 13:12 in New York, Sir: 6 hours behind you.");
+        assert_eq!(clock_there(thursday, 19_800, 3600, "India"), "It's 23:42 in India, Sir: 4 and a half hours ahead of you.");
+        assert_eq!(clock_there(thursday, 2 * 3600, 3600, "Athens"), "It's 20:12 in Athens, Sir: an hour ahead of you.");
+        assert_eq!(clock_there(thursday, 3600, 3600, "Paris"), "It's 19:12 in Paris, Sir: the same as here.");
+        assert_eq!(clock_there(thursday, 3600, 7 * 3600 + 1800, "Paris"), "It's 19:12 on Thursday in Paris, Sir: 6 and a half hours behind you.");
+        assert_eq!(
+            [4.24, 38.4, 343.57, 5_839.99, 12_345.0].map(spoken_km),
+            ["4.2 kilometres", "38 kilometres", "about 345 kilometres", "about 5,840 kilometres", "about 12,350 kilometres"].map(String::from)
+        );
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_quakes", "place": "my location"}))).unwrap();
         assert!(out.contains("I don't know where you are yet, Sir."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_storms"}))).unwrap();
@@ -5600,7 +5925,7 @@ mod tests {
             "https://earthquake.usgs.gov/fdsnws/event/1/query?format=geojson&latitude=40.712&longitude=-74.006&maxradiuskm=500&starttime=2026-09-14T19:40:00&minmagnitude=2.5&orderby=magnitude&limit=200"
         );
         assert_eq!(flights_url(&Bbox { south: 38.0, west: -78.0, north: 43.0, east: -70.0 }), "https://opensky-network.org/api/states/all?lamin=38.000&lomin=-78.000&lamax=43.000&lomax=-70.000");
-        assert_eq!(geocode_url("New York"), "https://geocoding-api.open-meteo.com/v1/search?name=New%20York&count=1&language=en&format=json");
+        assert_eq!(geocode_url("New York"), "https://geocoding-api.open-meteo.com/v1/search?name=New%20York&count=10&language=en&format=json");
         assert!(tile_url(TileLayer::Holo, 4, 2, 1, 3).ends_with("/BlueMarble_ShadedRelief_Bathymetry/default/default/GoogleMapsCompatible_Level8/2/3/1.jpg"));
         assert!(wms_url("Coastlines_15m", true, false).contains("BBOX=-90,-180,90,180&WIDTH=2048&HEIGHT=1024&FORMAT=image/png"));
         assert_eq!(USER_AGENT, "JAI/3 desktop assistant");

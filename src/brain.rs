@@ -1955,9 +1955,12 @@ impl Brain {
     fn read_verbatim(&self, tool: &str, output: &str) -> (String, String) {
         if output.starts_with("Error: ") {
             let why = output.trim_start_matches("Error: ");
-            // The board's errors are already in his words ("There's nothing on the board, Sir.").
+            // The board's errors are already in his words ("There's nothing on the board, Sir."),
+            // unless one names a tool: that is the model's word, never his (Sir, 2026-12-02:
+            // "arrange_jai_window arranges my views", in the console and aloud).
             if crate::hud_board::is_tool(tool) || crate::venue_guide::is_tool(tool) || speaks_for_itself(tool) {
-                return (why.to_string(), why.to_string());
+                let line = if names_a_tool(why) { "I couldn't do that, Sir.".to_string() } else { why.to_string() };
+                return (line.clone(), line);
             }
             let what = match tool {
                 "check_school_schedule" => "your timetable",
@@ -1966,6 +1969,7 @@ impl Brain {
             };
             let line = match crate::plain_errors::plain(why) {
                 Some(plain) => format!("I couldn't read {what}, Sir. {plain}"),
+                None if names_a_tool(why) => format!("I couldn't read {what}, Sir."),
                 None => format!("I couldn't read {what}, Sir: {}", first_sentence(why)),
             };
             return (line.clone(), line);
@@ -4397,6 +4401,15 @@ const ONE_WORD_REPLIES: &[&str] = &[
     "thanks", "goodbye", "ready", "online", "listening", "affirmative", "negative", "nope", "yep", "ja", "nein", "gerne", "erledigt",
 ];
 
+/// Whether a line names one of his tools ("configure_interface moves me"); a file called
+/// "my_notes.txt" is no tool.
+fn names_a_tool(text: &str) -> bool {
+    static NAMES: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
+        tools::definitions_with(Vec::new()).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect()
+    });
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| is_identifier(w) && NAMES.contains(w))
+}
+
 /// A snake_case identifier ("control_gui_aspect", "hide_panel").
 fn is_identifier(word: &str) -> bool {
     let mut parts = word.split('_');
@@ -5175,6 +5188,15 @@ mod tests {
         assert!(is_skill_creation_request("JAI, create a skill that checks my battery"));
         assert!(is_skill_creation_request("Erstelle einen Skill, mit dem du das Wetter checken kannst"));
         assert!(!is_skill_creation_request("Open Spotify"));
+    }
+
+    /// A tool's own error is said as it stands, unless it names a tool (the console's reply of
+    /// 2026-12-02); a file name with an underscore is no tool.
+    #[test]
+    fn a_reason_naming_a_tool_is_never_said() {
+        assert!(names_a_tool("arrange_jai_window arranges my views; my own HUD moves with configure_interface (\"full screen yourself\")."));
+        assert!(!names_a_tool("I couldn't find my_notes.txt, Sir."));
+        assert!(!names_a_tool("My text console isn't open, Sir: say \"open your console\" first."));
     }
 
     /// The conversation's prompt is his persona alone: small enough for a processor to read in

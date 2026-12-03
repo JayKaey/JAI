@@ -109,10 +109,10 @@ live, selected or measured. The canvas is always black; the colour is the theme.
 - **Two cores.** The simple one is an instrument of rings whose scale is the clock; the complex
   one is a sphere of circuitry whose shells light up with the part of his mind that is working.
   "Switch to the complex core", "use the simple core", "make the orb bigger", "set the orb size
-  to 150 percent". While he thinks, the simple core stands in depth: its orbits trade places
-  front and back, the band comes forward and the clock goes back, nearer rings larger and whiter,
-  farther ones falling into the deep tone, and the inner ring parts into two rocking gimbals
-  that flare when one stands edge on. His icon is that core with "J.A.I." in its middle; on the
+  to 150 percent". While he thinks, the simple core turns side on as ROSE's does: its rings
+  stand as ellipses on one axis, the orbits come forward in white and the clock falls back, a
+  white gimbal swings on the hinge across the band and the axis lights up as a streak; done, he
+  turns back to face you and the rings slide together. His icon is that core with "J.A.I." in its middle; on the
   taskbar and in the tray it is a white "J" in his yellow rings.
 - **Windows.** Everything he opens is a window of Windows itself, never a block on the board
   behind your icons. A new window opens in the middle of the monitor you are using, in front of
@@ -215,7 +215,19 @@ Three panels open by voice, each in a window of its own, and close with "close t
   Gate Bridge" flies to any landmark OpenStreetMap knows by name (its best-known one, before a
   town of the same name): a building or a square close up among the houses in 3D, the one asked
   for brightest, a tower from as far back as its top stands in view (up to ~450 m), a bridge or
-  a mountain whole.
+  a mountain whole. "Show me my house" (or "my home", "mein Zuhause") flies to the home in the
+  settings, "show me my school" to the school there, never to a place called that; a small house
+  marks the home whenever the map is close enough. Of several towns of one name the one near the
+  home is shown, else the biggest. "How far is Paris?" draws the great circle from the home with
+  both ends named and its length halfway, and says it with the way it lies ("London is about 345
+  kilometres north-west of Paris, Sir, as the crow flies"); "how far is it from Berlin to Tokyo?"
+  measures between two places, "how far is that?" to the place on the map, and a right-click to
+  the spot clicked ("how far is it to Freiburg?" stays the road's: the distance and driving time
+  from where you are). "What time is it in Tokyo?" flies there and reads the place's clock by its
+  own time zone (Open-Meteo's; offline he says he can't reach it, never a guess from the
+  longitude). With the Earth's window in front, the arrow keys move the map, plus and minus (or
+  Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up and Home flies back
+  out to the globe; the wheel zooms on the spot under the pointer.
 
 "Open a few random windows" leaves the choice to him: he opens two to four of his own views
 and says which ("open three random windows" opens three). Asked for his opinion he gives one,
@@ -370,6 +382,11 @@ session never reaches it.
 
 "Pause", "play", "mute", "unmute", "continue" or "next song" said alone are carried out at once,
 without his name; while music plays, a sung line without his name is the song's, not an order.
+"Mute" (or "mute all audio", "alles stumm") silences every sound output, not only the default
+one (behind a mixer such as Wave Link the apps play on others; on Linux every PulseAudio or
+PipeWire sink), but never a microphone's own output (so he still hears "unmute") nor the one
+his own voice plays on (so he still answers); "unmute" brings back only the outputs it muted,
+and so does the end of "mute for ten minutes". An alarm unmutes first, so it is always heard.
 "Pause" and "stop" pause every player that plays: Sonora through its own pipe (looked at again a
 moment later, and paused once more should it still play), the others through their media
 sessions; he names only what took the pause. A

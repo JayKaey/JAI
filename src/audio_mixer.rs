@@ -359,20 +359,22 @@ pub struct Step {
 /// How long after a volume change a bare "more" still means the volume.
 const STEP_WINDOW: std::time::Duration = std::time::Duration::from_secs(30);
 
-static LAST_STEP: std::sync::Mutex<Option<(Step, std::time::Instant)>> = std::sync::Mutex::new(None);
+static LAST_STEP: std::sync::Mutex<Option<(Step, std::time::Instant, std::thread::ThreadId)>> = std::sync::Mutex::new(None);
 
-fn last_step_slot() -> std::sync::MutexGuard<'static, Option<(Step, std::time::Instant)>> {
+fn last_step_slot() -> std::sync::MutexGuard<'static, Option<(Step, std::time::Instant, std::thread::ThreadId)>> {
     LAST_STEP.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 fn note_step(app: bool, change: Change) {
     let points = |share: f32| (share * 100.0).round() as i64;
-    *last_step_slot() = Some((Step { app, delta: change.step.map(points), level: change.level.map(points), mute: change.mute }, std::time::Instant::now()));
+    *last_step_slot() = Some((Step { app, delta: change.step.map(points), level: change.level.map(points), mute: change.mute }, std::time::Instant::now(), std::thread::current().id()));
 }
 
-/// The change a short follow-up is about, while it is fresh.
+/// The change a short follow-up is about, while it is fresh. (In a test only on the thread
+/// that made it: the volume scenarios' changes turned another test's "lauter" into "more of
+/// that app".)
 pub fn last_step() -> Option<Step> {
-    last_step_slot().filter(|(_, at)| at.elapsed() < STEP_WINDOW).map(|(step, _)| step)
+    last_step_slot().filter(|(_, at, by)| at.elapsed() < STEP_WINDOW && (!cfg!(test) || *by == std::thread::current().id())).map(|(step, ..)| step)
 }
 
 /// Any other request: "more" means something else from here on.
@@ -551,6 +553,26 @@ mod imp {
             }
         }
         Ok(())
+    }
+
+    /// Mutes or unmutes every active output `pick` (its id, its name, whether it is muted now)
+    /// chooses. The ids of those it changed.
+    pub fn outputs_mute(muted: bool, pick: &dyn Fn(&str, &str, bool) -> bool) -> Result<Vec<String>, String> {
+        let mut changed = Vec::new();
+        for device in render_devices()? {
+            // SAFETY: the device comes from the enumeration, its id string is freed by
+            // `take_string`, and a null event context is allowed.
+            unsafe {
+                let id = device.GetId().map(|p| take_string(p)).unwrap_or_default();
+                let name = friendly_name(&device).unwrap_or_default();
+                let Ok(ep) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) else { continue };
+                let now = ep.GetMute().map(|b| b.as_bool()).unwrap_or(muted);
+                if pick(&id, &name, now) && ep.SetMute(BOOL::from(muted), std::ptr::null()).is_ok() {
+                    changed.push(id);
+                }
+            }
+        }
+        Ok(changed)
     }
 
     /// Every active output device (a headset and speakers each have their own sessions).
@@ -936,6 +958,17 @@ mod imp {
             pactl(&["set-sink-mute", "@DEFAULT_SINK@", mute_arg(muted)])?;
         }
         Ok(())
+    }
+
+    /// Mutes or unmutes every output `pick` (its id, its description, whether it is muted now)
+    /// chooses. The ids (sink names) of those it changed.
+    pub fn outputs_mute(muted: bool, pick: &dyn Fn(&str, &str, bool) -> bool) -> Result<Vec<String>, String> {
+        Ok(items("sinks")?
+            .iter()
+            .filter_map(|d| Some((d["name"].as_str()?.to_string(), d["description"].as_str().unwrap_or(""), d["mute"].as_bool().unwrap_or(false))))
+            .filter(|(id, name, now)| pick(id.as_str(), *name, *now) && pactl(&["set-sink-mute", id.as_str(), mute_arg(muted)]).is_ok())
+            .map(|(id, ..)| id)
+            .collect())
     }
 
     fn device_name(devices: &[Value], index: u64) -> Option<String> {
@@ -1383,10 +1416,10 @@ fn unmute_after(target: Target, seconds: u64) {
         if !due || bench().is_some() != on_bench {
             return;
         }
-        let back = Change { mute: Some(false), ..Change::default() };
+        // (All the sound comes back as "unmute" brings it: every output "mute" silenced too.)
         let done = match &target {
-            Target::Master => master_apply(back).await.map(|_| ()),
-            Target::App(app) => apps_apply(targets(app), false, back).await.map(|_| ()),
+            Target::Master => set_master_mute(false).await.map(|_| ()),
+            Target::App(app) => apps_apply(targets(app), false, Change { mute: Some(false), ..Change::default() }).await.map(|_| ()),
         };
         if let Err(error) = done {
             warn!("[MIXER] A timed mute could not be ended: {error}");
@@ -1397,6 +1430,7 @@ fn unmute_after(target: Target, seconds: u64) {
 /// "10 minutes", "a minute", "half an hour", as a mute's length is said.
 fn span(seconds: u64) -> String {
     match seconds {
+        1 => "a second".to_string(),
         60 => "a minute".to_string(),
         1800 => "half an hour".to_string(),
         3600 => "an hour".to_string(),
@@ -1522,9 +1556,57 @@ fn lowered_name(name: &str) -> String {
     }
 }
 
+/// The outputs besides the default one that "mute" silenced, for "unmute" to bring back.
+static SILENCED_OUTPUTS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// Whether "mute" or "unmute" switches an output (`now`: muted now): "mute" every one not muted
+/// yet, "unmute" only those "mute" silenced, never one Sir muted himself. A microphone's own
+/// output (Wave Link has one per microphone) is never touched: muted, it could leave him deaf to
+/// "unmute".
+fn switches(muted: bool, now: bool, (id, name): (&str, &str), silenced: &[String]) -> bool {
+    let name = name.to_lowercase();
+    if ["microphone", "mikrofon"].iter().any(|m| name.contains(m)) {
+        return false;
+    }
+    if muted { !now } else { now && silenced.iter().any(|s| s == id) }
+}
+
+/// The outputs "mute" leaves alone: the one his own voice plays on (he still answers, an alarm
+/// still rings) and the audio router's own (Wave Link feeds the microphone through one).
+fn kept_outputs(outputs: Vec<OutputDevice>) -> Vec<String> {
+    outputs.into_iter().filter(|d| d.apps.iter().any(|a| keeps_playing(a))).map(|d| d.name).collect()
+}
+
+/// Whether the sound is off: the default output muted, or outputs "mute" silenced.
+pub async fn is_muted() -> bool {
+    !SILENCED_OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()).is_empty() || master_state().await.is_ok_and(|(_, muted)| muted)
+}
+
+/// Every output follows the default one's mute. "Mute" is all the sound (Sir, 2026-12-02: "when
+/// i say Mute than Jai should mute all audio"): behind an audio router such as Wave Link the
+/// apps play on its own outputs, which the default output's mute never reached.
+async fn every_output_mute(muted: bool) {
+    if bench().is_some() {
+        return;
+    }
+    let silenced = SILENCED_OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    let kept = if muted { kept_outputs(com(imp::outputs).await.unwrap_or_default()) } else { Vec::new() };
+    match com(move || imp::outputs_mute(muted, &|id, name, now| !kept.iter().any(|k| k == name) && switches(muted, now, (id, name), &silenced))).await {
+        Ok(changed) => {
+            let mut kept = SILENCED_OUTPUTS.lock().unwrap_or_else(|e| e.into_inner());
+            kept.retain(|id| !changed.contains(id));
+            if muted {
+                kept.extend(changed);
+            }
+        }
+        Err(e) => warn!("[MIXER] Could not mute every output: {e}"),
+    }
+}
+
 pub async fn set_master_mute(muted: bool) -> Result<String, String> {
     timed_mutes().retain(|(key, _)| key != "Master");
-    let out = master_change(None, Some(muted), None, |_, m| if m { "Master output muted.".into() } else { "Master output unmuted.".into() }).await?;
+    let out = master_change(None, Some(muted), None, |_, m| if m { "All sound muted.".into() } else { "Sound unmuted.".into() }).await?;
+    every_output_mute(muted).await;
     if !muted {
         // "Unmute" also ends "mute everything except …": the apps it silenced play again.
         unsilence().await;
@@ -2265,7 +2347,7 @@ pub async fn scenarios() -> Vec<(String, Result<(), String>)> {
     let master = || bench().map(|b| ((b.master.0 * 100.0).round() as i32, b.master.1));
     // (sentence, the app or "master" to look at, the level and mute state it must have, words
     // the answer must contain; an expected refusal starts with '!'.)
-    let script: [(&str, &str, (i32, bool), &str); 30] = [
+    let script: [(&str, &str, (i32, bool), &str); 32] = [
         ("Lower my browser's volume by 50%", "firefox", (50, false), "lowered to 50 %"),
         ("No, don't, don't mute it, make it 50% louder.", "firefox", (100, false), "raised to 100 %"),
         ("And you make discords, volume 50%.", "Discord", (50, false), "set to 50 %"),
@@ -2278,6 +2360,8 @@ pub async fn scenarios() -> Vec<(String, Result<(), String>)> {
         ("Mute", "master", (50, true), "muted"),
         ("a little quieter", "master", (45, true), "45 %"),
         ("Unmute", "master", (45, false), "unmuted"),
+        ("Mute all audio", "master", (45, true), "muted"),
+        ("Unmute everything", "master", (45, false), "unmuted"),
         ("Turn down the music a bit", "sonora", (55, false), "lowered to 55 %"),
         ("browser volume thirty percent", "firefox", (30, false), "set to 30 %"),
         ("Set Discord and Spotify to 40 percent", "Discord", (40, false), "set to 40 %"),
@@ -2477,6 +2561,13 @@ pub async fn scenarios() -> Vec<(String, Result<(), String>)> {
     out.push(seen("a timed mute mutes", answer, "Discord", (100, true)));
     tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
     out.push(seen("and ends by itself", Ok(String::new()), "Discord", (100, false)));
+    // "Mute for 10 minutes" ends as "unmute" does: what "mute everything except …" silenced
+    // plays again too (and every output "mute" silenced).
+    let _ = say("Mute everything except Discord").await;
+    let answer = tool(&json!({ "action": "mute_master", "seconds": 1 })).await;
+    tokio::time::sleep(std::time::Duration::from_millis(1300)).await;
+    out.push(seen("a timed mute of all the sound ends as \"unmute\" does", answer, "sonora", (60, false)));
+    out.push(("and the master plays again".to_string(), if bench().is_some_and(|b| !b.master.1) { Ok(()) } else { Err(format!("the mixer is {:?}", bench())) }));
     // A fade arrives (on the pretend mixer, at once), comes back, and is one step for the undo.
     let _ = say("Discord to 60 percent").await;
     let answer = say("Fade out Discord").await;
@@ -2800,6 +2891,30 @@ mod tests {
         for a in apps.unwrap_or_default() {
             println!("session {} (pid {}): {:.0} %{} labels {:?}", a.name, a.pid, a.level * 100.0, if a.muted { " muted" } else { "" }, a.labels);
         }
+    }
+
+    /// Sir, 2026-12-02: "when i say Mute than Jai should mute all audio". It muted the default
+    /// output alone, and behind Wave Link the apps play on its own outputs (`mixer_lab` lists
+    /// them). "Mute" is every output; "unmute" brings back those, never one Sir muted himself.
+    #[test]
+    fn mute_is_every_output_and_unmute_only_what_it_muted() {
+        let silenced = vec!["{music}".to_string()];
+        let music = ("{music}", "Music (Elgato Virtual Audio)");
+        assert!(switches(true, false, ("{headset}", "Speakers (Headset)"), &[]), "a playing output is muted");
+        assert!(!switches(true, true, ("{speakers}", "Speakers"), &[]), "one muted already is left as it is");
+        assert!(switches(false, true, music, &silenced), "unmute brings back what mute silenced");
+        assert!(!switches(false, true, ("{speakers}", "Speakers"), &silenced), "one Sir muted himself stays muted");
+        assert!(!switches(false, false, music, &silenced), "nothing to bring back");
+        assert!(!switches(true, false, ("{mic}", "Microphone (USB Microphone) (Elgato Virtual Audio)"), &[]), "a microphone's own output stays as it is");
+        // (As the real outputs stood on 2026-12-03, by `mixer_lab`.)
+        let output = |name: &str, apps: &[&str]| OutputDevice { name: name.into(), default: false, level: 1.0, muted: false, peak: 0.0, apps: apps.iter().map(|a| a.to_string()).collect() };
+        let outputs = vec![
+            output("Music (Elgato Virtual Audio)", &["steam", "System sounds", "sonora"]),
+            output("Assistant (Elgato Virtual Audio)", &["steam", "System sounds", "JAI"]),
+            output("Microphone (USB Microphone) (Elgato Virtual Audio)", &["System sounds", "Elgato.WaveLink"]),
+            output("Browser (Elgato Virtual Audio)", &["firefox"]),
+        ];
+        assert_eq!(kept_outputs(outputs), ["Assistant (Elgato Virtual Audio)", "Microphone (USB Microphone) (Elgato Virtual Audio)"], "his own voice and the router's stay");
     }
 
     /// Every volume scenario on the pretend mixer: Sir's own sentences of 2026-11-06, steps,
