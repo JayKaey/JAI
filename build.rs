@@ -37,7 +37,11 @@ fn main() {
         if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("msvc") {
             println!("cargo:rustc-link-arg-bins=/STACK:8388608");
         }
-        embed_resource::compile("assets/jai.rc", embed_resource::NONE)
+        // The file's version in its properties: Cargo.toml's (it said 3.1.0 from 3.1 to 3.7).
+        let part = |p: &str| std::env::var(format!("CARGO_PKG_VERSION_{p}")).unwrap_or_else(|_| "0".into());
+        let (major, minor, patch) = (part("MAJOR"), part("MINOR"), part("PATCH"));
+        let version = [format!("JAI_VERSION={major}.{minor}.{patch}"), format!("JAI_VERSION_NUM={major},{minor},{patch},0")];
+        embed_resource::compile("assets/jai.rc", version)
             .manifest_optional()
             .expect("compiling assets/jai.rc (Windows SDK resource compiler)");
     }

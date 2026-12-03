@@ -115,6 +115,7 @@ pub const RELEASES: &[Release] = &[
             fixed("The console moves", "\"Move the console to my second monitor\" moves it, instead of an answer naming a tool."),
             fixed("\"The other one\" is a monitor", "\"Move it to the other one\" went to monitor 1, for its \"one\"; now to the next monitor."),
             better("No tool names aloud", "A reply never reads out a tool's name: he says plainly that he couldn't do it."),
+            fixed("The version in its properties", "JAI.exe's properties in Windows said version 3.1.0; now they show the version it is."),
         ],
     },
     Release {
