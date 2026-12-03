@@ -84,14 +84,28 @@ impl Workbench {
         });
         let bench = self.clone();
         tokio::spawn(async move {
+            bench.screen.restore_coach();
             let mut tick = tokio::time::interval(Duration::from_secs(crate::screen_time::SAMPLE_SECS));
             loop {
                 tick.tick().await;
                 let Some(process) = crate::platform::foreground_process() else { continue };
                 let idle = crate::platform::idle_seconds().unwrap_or(0);
                 let day = chrono::Local::now().format("%Y-%m-%d").to_string();
-                if let Some(stretch) = bench.screen.sample(&day, &process, idle, crate::platform::foreground_is_fullscreen()) {
+                let (fullscreen, in_game) = (crate::platform::foreground_is_fullscreen(), crate::vram_guard::in_game());
+                // (Never over a game, a call or a full-screen film or presentation.)
+                if let Some(stretch) = bench.screen.sample(&day, &process, idle, fullscreen || in_game || crate::discord_bot::in_call()) {
                     crate::proactive_butler::show(&break_card(stretch));
+                    if bench.screen.speaks() {
+                        crate::announcements::say(crate::screen_time::break_line(stretch));
+                    }
+                }
+                // His limits count what is in front while he is there (a game played with a pad
+                // leaves the mouse still), and are said in a game too.
+                if idle < crate::screen_time::AWAY_AFTER_SECS || fullscreen || in_game {
+                    let title = crate::platform::foreground_title().unwrap_or_default();
+                    for line in crate::screen_time::count_limits(&day, &process, &title) {
+                        crate::announcements::say(line);
+                    }
                 }
             }
         });
@@ -322,6 +336,37 @@ static SCREEN_STRETCH: LazyLock<Regex> = LazyLock::new(|| re(r"^how long (?:have
 static SCREEN_TODAY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which programs|which apps) (?:did|have) i (?:use|used|been using) today$|^(?:show me |show |whats |what's |what is )?(?:my )?screen ?time(?: today| for today)?$|^(?:meine )?bildschirmzeit(?: heute)?$|^was habe ich heute (?:benutzt|verwendet|gemacht am pc)$"));
 static SCREEN_WEEK: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show me |show |whats |what's |what is )?(?:my )?screen ?time (?:this|for the|of the|last) week$|^(?:meine )?bildschirmzeit (?:diese|der|letzte) woche$"));
 static COACH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|switch|schalte?)?\s*(on|off|an|aus|ein)?\s*(?:the\s+|den\s+)?(?:break|pausen)[ -]?coach(?:\s+(on|off|an|aus|ein))?$"));
+/// "Remind me to take breaks" (said aloud from then on), "stop the break reminders".
+static BREAKS_ON: LazyLock<Regex> = LazyLock::new(|| re(r"^remind me to (?:take|have) (?:regular |more |some )?(?:breaks|brakes)$|^(?:turn|switch) on (?:the )?(?:break|brake) reminders$|^(?:start|enable) (?:the )?(?:break|brake) reminders$|^(?:break|brake) reminders on$|^erinnere? mich (?:regelmäßig )?an (?:die )?pausen$|^erinnere? mich(?:,)? pausen zu machen$|^(?:schalte? |mach )?(?:die )?pausenerinnerung(?:en)? an$"));
+static BREAKS_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|disable|cancel) (?:the |my )?(?:break|brake) reminders$|^(?:turn|switch) off (?:the )?(?:break|brake) reminders$|^(?:break|brake) reminders off$|^no more (?:break|brake) reminders$|^(?:stop|quit) reminding me to take (?:breaks|brakes)$|^keine pausenerinnerung(?:en)? mehr$|^(?:schalte? |mach )?(?:die )?pausenerinnerung(?:en)? aus$|^hör auf(?:,)? mich an (?:die )?pausen zu erinnern$"));
+/// "Warn me after two hours of Fortnite", "limit YouTube to an hour a day", "sag mir nach zwei
+/// Stunden Fortnite Bescheid", "begrenze YouTube auf eine Stunde am Tag".
+static LIMIT_AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:warn|tell|remind|notify) me after (?P<span>.+?) (?:of|on|in) (?P<app>.+?)(?: a day| per day| each day| every day| today)?$"));
+static LIMIT_TO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:limit|begrenz|begrenze) (?P<app>.+?) (?:to|auf) (?P<span>.+?)(?: a day| per day| each day| every day| daily| am tag| pro tag| täglich)?$"));
+static LIMIT_NACH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:sag|sage) mir nach (?P<rest>.+) bescheid$|^(?:warn|warne) mich nach (?P<rest2>.+)$"));
+static LIMITS_LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what|which) limits (?:do i have|have i got|have i set|are set|are there)$|^(?:show|list)(?: me)? (?:my |the )?(?:app )?limits$|^my limits$|^welche limits (?:habe ich|hab ich|gibt es)$|^(?:zeig|zeige)(?: mir)? (?:meine |die )?limits$"));
+static LIMIT_REMOVE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:remove|delete|drop|clear|cancel|lift) (?:the |my )?(.+?) limit$|^(?:remove|delete|drop|clear|cancel|lift) (?:the |my )?limit (?:on|for) (.+)$|^(?:lösch|lösche|entferne|entfern) (?:das |mein )?(.+?)[ -]limit$|^(?:lösch|lösche|entferne|entfern) (?:das |mein )?limit (?:für|von|auf) (.+)$"));
+
+/// How long a day and on what, as a limit is said.
+fn limit_of(s: &str) -> Option<(i64, String)> {
+    if let Some(c) = LIMIT_AFTER.captures(s).or_else(|| LIMIT_TO.captures(s)) {
+        return Some((crate::later::span_secs(&c["span"])?, c["app"].to_string()));
+    }
+    // German says the time first and the program after it: "nach zwei Stunden Fortnite".
+    let c = LIMIT_NACH.captures(s)?;
+    let words: Vec<&str> = c.name("rest").or(c.name("rest2"))?.as_str().split_whitespace().collect();
+    (1..words.len()).rev().find_map(|k| Some((crate::later::span_secs(&words[..k].join(" "))?, words[k..].join(" "))))
+}
+
+/// Words of the lower-case phrase as they were written in `text` ("youtube" is "YouTube").
+fn as_written(text: &str, words: &str) -> String {
+    // (Whisper writes the game as the fortnight it sounds like.)
+    if words == "fortnight" {
+        return "Fortnite".to_string();
+    }
+    let lower = text.to_lowercase();
+    lower.find(words).filter(|_| lower.len() == text.len()).and_then(|at| text.get(at..at + words.len())).unwrap_or(words).to_string()
+}
 static ROUTINE_NOW: LazyLock<Regex> = LazyLock::new(|| re(r"^what do i (?:usually|normally|typically) do (?:now|at this time|around now|at this hour|about now)$|^(?:whats|what's|what is) my (?:usual )?routine(?: now| right now)?$|^was mache ich (?:normalerweise|sonst|gewöhnlich|üblicherweise)(?: immer)? (?:jetzt|um diese zeit|um die zeit)$"));
 static ROUTINE_LIST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show me|show|list|what are|zeig mir|zeig)\s+(?:all\s+)?(?:my|meine)\s+(?:routines|habits|routinen|gewohnheiten)$|^(?:my routines|meine routinen)$"));
 static ROUTINE_RUN: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:do|run|start)\s+(?:my|the)\s+(?:usual|usual thing|routine)$|^the usual$|^(?:das übliche|wie immer|mach das übliche)$"));
@@ -469,6 +514,21 @@ pub fn route_text(text: &str) -> Option<Route> {
             return verbatim("screen_time_report", json!({ "action": if on { "coach_on" } else { "coach_off" } }));
         }
     }
+    if BREAKS_ON.is_match(&s) {
+        return verbatim("screen_time_report", json!({ "action": "remind" }));
+    }
+    if BREAKS_OFF.is_match(&s) {
+        return verbatim("screen_time_report", json!({ "action": "coach_off" }));
+    }
+    if LIMITS_LIST.is_match(&s) {
+        return verbatim("screen_time_report", json!({ "action": "limits" }));
+    }
+    if let Some(c) = LIMIT_REMOVE.captures(&s) {
+        return verbatim("screen_time_report", json!({ "action": "unlimit", "app": as_written(text, &group(&c, 1)?) }));
+    }
+    if let Some((secs, app)) = limit_of(&s) {
+        return verbatim("screen_time_report", json!({ "action": "limit", "app": as_written(text, &app), "secs": secs }));
+    }
 
     // ---- Routines ----
     if ROUTINE_NOW.is_match(&s) {
@@ -613,6 +673,47 @@ mod tests {
         expect("Was habe ich vorher kopiert?", "clipboard_history", json!({"action": "list"}));
         expect("Ordne meine Fenster nebeneinander", "tile_windows", json!({"layout": "side_by_side"}));
         expect("Welche Befehle beginnen mit Theme?", "suggest_commands", json!({"prefix": "theme"}));
+    }
+
+    #[test]
+    fn limits_and_break_reminders_are_orders_in_both_tongues() {
+        let limit = |app: &str, secs: i64| json!({"action": "limit", "app": app, "secs": secs});
+        for (said, want) in [
+            ("Warn me after two hours of Fortnite", limit("Fortnite", 7200)),
+            ("warn me after two hours of fortnight", limit("Fortnite", 7200)),
+            ("tell me after an hour and a half of Minecraft", limit("Minecraft", 5400)),
+            ("Limit YouTube to an hour a day.", limit("YouTube", 3600)),
+            ("limit Rocket League to 30 minutes per day", limit("Rocket League", 1800)),
+            ("Sag mir nach zwei Stunden Fortnite Bescheid", limit("Fortnite", 7200)),
+            ("warne mich nach einer halben Stunde YouTube", limit("YouTube", 1800)),
+            ("Begrenze YouTube auf eine Stunde am Tag", limit("YouTube", 3600)),
+        ] {
+            assert_eq!(route(said).map(|(_, args)| args), Some(want), "{said}");
+        }
+        for (said, action) in [
+            ("What limits do I have?", "limits"),
+            ("Welche Limits habe ich?", "limits"),
+            ("Remind me to take breaks", "remind"),
+            ("remind me to take regular brakes", "remind"),
+            ("Erinnere mich an Pausen", "remind"),
+            ("Stop the break reminders", "coach_off"),
+            ("no more break reminders", "coach_off"),
+            ("Keine Pausenerinnerungen mehr", "coach_off"),
+        ] {
+            expect(said, "screen_time_report", json!({"action": action}));
+        }
+        for (said, app) in [("Remove the Fortnite limit", "Fortnite"), ("delete the limit on YouTube", "YouTube"), ("Lösch das Fortnite-Limit", "Fortnite"), ("entferne das Limit für YouTube", "YouTube")] {
+            expect(said, "screen_time_report", json!({"action": "unlimit", "app": app}));
+        }
+        // What says no time is no limit.
+        for said in ["limit the volume to 50 percent", "tell me after the movie of the week", "warn me after lunch of tomorrow"] {
+            assert!(route(said).is_none_or(|(_, args)| args["action"] != "limit"), "{said}");
+        }
+        // No other road takes them first (nor a question an order).
+        for said in ["Warn me after two hours of Fortnite", "Limit YouTube to an hour a day", "Sag mir nach zwei Stunden Fortnite Bescheid", "What limits do I have?", "Remove the Fortnite limit", "Remind me to take breaks", "Stop the break reminders", "Erinnere mich an Pausen"] {
+            let routed = crate::phrasings::route(&crate::wake::canon(said)).map(|(name, _)| name).unwrap_or_default();
+            assert_eq!(routed, "screen_time_report", "\"{said}\"");
+        }
     }
 
     #[test]

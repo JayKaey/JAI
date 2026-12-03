@@ -360,6 +360,15 @@ pub fn foreground_process() -> Option<String> {
     }
 }
 
+/// The title of the window Sir is working in ("… - YouTube - Google Chrome"), where the desktop
+/// tells it (on Linux: KDE Plasma).
+pub fn foreground_title() -> Option<String> {
+    #[cfg(windows)]
+    return crate::win32::user_window().map(|w| w.title);
+    #[cfg(not(windows))]
+    crate::plasma::active().map(|w| w.title)
+}
+
 /// Seconds since Sir last touched the keyboard or the mouse (None where the system won't say).
 #[cfg(windows)]
 pub fn idle_seconds() -> Option<u64> {

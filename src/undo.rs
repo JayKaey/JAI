@@ -36,9 +36,42 @@ impl Step {
         Step { done: "", interface: None, windows: Vec::new(), widgets: Vec::new(), calls: Vec::new() }
     }
 
-    fn takes_something_back(&self) -> bool {
+    pub fn takes_something_back(&self) -> bool {
         self.interface.is_some() || !self.windows.is_empty() || !self.widgets.is_empty() || !self.calls.is_empty()
     }
+}
+
+/// Whether what a call changes is a state `way_back` can take back by itself, so that it may be
+/// asked for a while ("make the HUD red for an hour", `later`): a look, a view, a volume, the
+/// music paused, the brightness, how he listens. Not what happens once (a note, a reminder,
+/// the next song).
+pub fn has_way_back(tool: &str, args: &Value) -> bool {
+    let action = args["action"].as_str().unwrap_or("");
+    match tool {
+        "configure_interface" | "open_jai_view" | "spawn_native_window" | "set_listening_mode" => true,
+        "control_audio_mixer" => matches!(action, "set_master" | "change_master" | "mute_master" | "unmute_master" | "set_app" | "set_apps" | "change_app" | "mute_app" | "unmute_app" | "mute_others" | "quiet" | "loud" | "match_app" | "set_all_apps" | "no_sound" | "load_mix"),
+        "media_and_volume_control" => matches!(action, "set_volume" | "volume_up" | "volume_down" | "mute" | "unmute"),
+        "control_music" => matches!(action, "pause" | "stop_all" | "resume"),
+        "monitor_brightness" => matches!(action, "set" | "step"),
+        "subtitle_place" => action == "set",
+        "take_dictation" => action == "start",
+        "hud_board" => matches!(action, "close" | "close_board"),
+        _ => false,
+    }
+}
+
+/// The interface with what a change made of it put back as it `was`, wherever it still is as
+/// the change `made` it (what Sir changed since stays his). None: nothing of it is left to put back.
+pub fn interface_back(was: &InterfaceSettings, made: &InterfaceSettings, now: &InterfaceSettings) -> Option<InterfaceSettings> {
+    let (Ok(Value::Object(was)), Ok(Value::Object(made)), Ok(Value::Object(mut back))) = (serde_json::to_value(was), serde_json::to_value(made), serde_json::to_value(now)) else { return None };
+    let mut changed = false;
+    for (key, value) in was {
+        if made.get(&key) != Some(&value) && back.get(&key) == made.get(&key) {
+            back.insert(key, value);
+            changed = true;
+        }
+    }
+    changed.then(|| serde_json::from_value(Value::Object(back)).ok()).flatten()
 }
 
 /// What JAI looked like around a call: enough to see what it changed of his own.
@@ -51,6 +84,8 @@ pub struct Snapshot {
     pub volume_changes: u64,
     /// The mixer holds a change it can take back.
     pub volume_undoable: bool,
+    /// The panels that are up (radar, disk map, Earth …), by title.
+    pub panels: Vec<&'static str>,
 }
 
 /// The one step kept, and since when.
@@ -115,6 +150,11 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.calls.push(("remove_widget", json!({ "id": id })));
             step.done = "it is gone again";
         }
+    }
+    // A panel that came up (the radar, the disk map, the Earth) closes again.
+    for title in after.panels.iter().filter(|title| !before.panels.contains(title)) {
+        step.calls.push(("hud_board", json!({ "action": "close", "target": title })));
+        step.done = "it is gone again";
     }
     // The interface: everything that is saved with it.
     if before.interface != after.interface {
@@ -189,6 +229,12 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
         ("scheduled_order", "set") => {
             step.calls.push(("scheduled_order", json!({ "action": "cancel", "which": "last" })));
             step.done = "that order is no longer planned";
+        }
+        // One carried out for a while ("make the HUD red for an hour"): its own way back, now
+        // (it says what it took back), and its end no longer planned.
+        ("scheduled_order", "for") => {
+            step = Step::empty();
+            step.calls.push(("scheduled_order", json!({ "action": "back_now" })));
         }
         ("subtitle_place", "set") => {
             step.calls.push(("subtitle_place", json!({ "action": "back" })));
@@ -483,7 +529,38 @@ mod tests {
     }
 
     fn snapshot() -> Snapshot {
-        Snapshot { interface: InterfaceSettings::default(), windows: Vec::new(), widgets: Vec::new(), volume_changes: 0, volume_undoable: false }
+        Snapshot { interface: InterfaceSettings::default(), windows: Vec::new(), widgets: Vec::new(), volume_changes: 0, volume_undoable: false, panels: Vec::new() }
+    }
+
+    #[test]
+    fn a_change_for_a_while_has_its_own_way_back() {
+        // What can last a while: states, not what happens once.
+        for (tool, args) in [("configure_interface", json!({"hud_palette": "red"})), ("open_jai_view", json!({"view": "radar"})), ("control_audio_mixer", json!({"action": "set_app", "app": "discord", "level": 20})), ("control_music", json!({"action": "pause"})), ("monitor_brightness", json!({"action": "set", "level": 30}))] {
+            assert!(has_way_back(tool, &args), "{tool} {args}");
+        }
+        for (tool, args) in [("notebook", json!({"action": "add"})), ("control_music", json!({"action": "next_track"})), ("reminders", json!({"action": "set"})), ("control_audio_mixer", json!({"action": "list"})), ("scheduled_order", json!({"action": "set"}))] {
+            assert!(!has_way_back(tool, &args), "{tool} {args}");
+        }
+        // A panel that came up closes again.
+        let mut after = snapshot();
+        after.panels = vec!["Network radar"];
+        let step = way_back("open_jai_view", &json!({"view": "radar"}), "", &snapshot(), &after).expect("a way back");
+        assert_eq!((step.calls, step.done), (vec![("hud_board", json!({"action": "close", "target": "Network radar"}))], "it is gone again"));
+        // "Undo that" right after: the order's own way back, now.
+        let step = way_back("scheduled_order", &json!({"action": "for", "order": "make the HUD red", "for_s": 3600}), "", &snapshot(), &after).expect("a way back");
+        assert_eq!((step.calls, step.interface), (vec![("scheduled_order", json!({"action": "back_now"}))], None));
+        // When the hour is over, what Sir changed since stays his.
+        let was = InterfaceSettings::default();
+        let mut made = was.clone();
+        made.hud_palette = "custom:#FF0000".to_string();
+        made.opacity = 80;
+        let mut now = made.clone();
+        now.opacity = 60;
+        let back = interface_back(&was, &made, &now).expect("the theme goes back");
+        assert_eq!((back.hud_palette, back.opacity), (was.hud_palette.clone(), 60));
+        now.hud_palette = "mono".to_string();
+        now.opacity = was.opacity;
+        assert!(interface_back(&was, &made, &now).is_none(), "nothing of it is left");
     }
 
     #[test]

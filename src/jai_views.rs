@@ -364,6 +364,11 @@ pub fn panel_is_open(id: &str) -> bool {
     PANELS.iter().any(|(panel, _, open, _)| *panel == id && open()) || crate::hud_dock::is_open(id)
 }
 
+/// The titles of the panels that are up (one a change brought up closes again: `undo::way_back`).
+pub fn open_panels() -> Vec<&'static str> {
+    PANELS.iter().filter(|(id, ..)| panel_is_open(id)).map(|(_, title, ..)| *title).collect()
+}
+
 /// "Close the globe" while the Earth has its own OS window (an in-app block fades out through
 /// `hud_dock::close_named` instead): the panel the name means closes; its title, if one did.
 pub fn close_panel(name: &str) -> Option<&'static str> {

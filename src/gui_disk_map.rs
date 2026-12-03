@@ -310,7 +310,7 @@ fn middle_ellipsis(text: &str, n: usize) -> String {
 
 /// `text` as it fits in `width`: whole, or (`shorten`) without its middle; None when not even
 /// four characters would fit.
-fn fit(ctx: &egui::Context, text: &str, font: &FontId, width: f32, shorten: bool) -> Option<String> {
+pub(super) fn fit(ctx: &egui::Context, text: &str, font: &FontId, width: f32, shorten: bool) -> Option<String> {
     if text.is_empty() || width <= 0.0 {
         return None;
     }

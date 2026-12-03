@@ -1574,7 +1574,8 @@ fn phrase(raw: &str, s: &str) -> Option<Value> {
         .captures(s)
         .or_else(|| WEB_DE.captures(s))
         .or_else(|| LOOKS_LIKE.captures(s))
-        .or_else(|| SUBJECT_FIRST.captures(s).filter(|c| !matches!(c["q"].split_whitespace().next(), Some("my" | "your" | "the" | "some" | "a" | "me" | "all"))))
+        // (Nor "find duplicate photos in my pictures": a subject never ends in "my", a place does.)
+        .or_else(|| SUBJECT_FIRST.captures(s).filter(|c| !matches!(c["q"].split_whitespace().next(), Some("my" | "your" | "the" | "some" | "a" | "me" | "all")) && !matches!(c["q"].split_whitespace().last(), Some("my" | "your"))))
         .map(|c| clean_query(&c["q"]))?;
     // (Words that only point at something else: "a picture of that", "photos of my screen".)
     if subject.is_empty() || matches!(subject.as_str(), "it" | "that" | "this" | "them" | "me" | "him" | "her" | "es" | "das" | "dem") || subject.starts_with("my screen") || subject.starts_with("meinem bildschirm") {
@@ -1670,6 +1671,8 @@ mod tests {
             "play the next song",
             "show me some pictures",
             "show me my camera",
+            "find duplicate photos in my pictures",
+            "find holiday photos in my pictures",
         ] {
             assert_eq!(said(text), None, "{text}");
         }

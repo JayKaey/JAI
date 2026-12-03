@@ -808,6 +808,8 @@ mod tests {
     /// safe, shown to the model as the nearest example, and forgotten on Sir's word.
     #[test]
     fn an_order_worked_out_once_is_known_from_then_on() {
+        // (What it learns lives in the kit's store, which another test's lock clears.)
+        let _kit = crate::kit::test_lock();
         let said = "Put the shuffle thing on for me, test seven";
         assert!(remembered(said).is_none());
         learn(said, "control_music", &json!({"action": "set_shuffle", "state": "on"}));

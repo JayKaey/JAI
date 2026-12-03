@@ -114,7 +114,7 @@ pub fn hardware(anomaly: &Anomaly, message: &str, offer: &Offer) -> Card {
         Kind::VramFull => (format!("VRAM AT {:.0} %", anomaly.value), "OPEN TELEMETRY"),
         Kind::RamFull => (format!("MEMORY AT {:.0} %", anomaly.value), "OPEN TELEMETRY"),
         Kind::CpuPegged => ("PROCESSOR PEGGED".to_string(), "PROCESS MONITOR"),
-        Kind::DiskLow(drive) => (format!("DRIVE {drive} NEARLY FULL"), "DRIVE SPACE"),
+        Kind::DiskLow(drive) => (format!("DRIVE {drive} NEARLY FULL"), "DISK MAP"),
     };
     let mut fixes = vec![Fix { label: primary.to_string(), tool: offer.primary.0, args: offer.primary.1.clone() }];
     if let Some(app) = &offer.terminate {
@@ -594,7 +594,7 @@ mod tests {
         let low = Anomaly { kind: Kind::DiskLow("C:".into()), value: 3.2 };
         let (message, offer) = crate::guardian::compose(&low, None, &t);
         let card = hardware(&low, &message, &offer);
-        assert_eq!((card.title.as_str(), card.fixes[0].label.as_str(), &card.fixes[0].args["live"]), ("DRIVE C: NEARLY FULL", "DRIVE SPACE", &json!("drive_space")));
+        assert_eq!((card.title.as_str(), card.fixes[0].label.as_str(), &card.fixes[0].args["view"]), ("DRIVE C: NEARLY FULL", "DISK MAP", &json!("disk_map")));
     }
 
     #[test]

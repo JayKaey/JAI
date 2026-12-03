@@ -71,6 +71,9 @@ mod earth_view;
 // live layers (C1): the departures board.
 #[path = "gui_departures.rs"]
 mod departures_view;
+/// The duplicate files Sir asked for.
+#[path = "gui_duplicates.rs"]
+mod duplicates_view;
 
 /// Pictures, live cameras and street view.
 #[path = "gui_media.rs"]
@@ -6651,6 +6654,7 @@ impl HudApp {
         model3d_view::show(ctx, &self.rt);
         mark("small views");
         departures_view::show(ctx, &self.rt); // live layers (C1)
+        duplicates_view::show(ctx);
         // The spatial workspace: floating glass windows.
         crate::workspace_canvas::show(ctx, &self.app, &self.rt);
         self.workout.show(ctx, &self.palette, &self.app, &self.rt);
