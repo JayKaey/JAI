@@ -123,7 +123,26 @@ fn ago(at: i64) -> String {
         s @ 0..=59 => format!("{s} s ago"),
         s @ 60..=3_599 => format!("{} min ago", s / 60),
         s @ 3_600..=86_399 => format!("{} h ago", s / 3_600),
+        s if s < 2 * 86_400 => "1 day ago".into(),
         s => format!("{} days ago", s / 86_400),
+    }
+}
+
+/// When a phone or PC was last heard from, and the J.A.I. it ran then: a PC out of touch for days
+/// shows what it said last, never as if it ran that now.
+fn heard(d: &accounts::Device) -> String {
+    let version = match d.version.as_str() {
+        "" => String::new(),
+        v if v == crate::fleet::release() => format!("J.A.I. {v}, as on this PC"),
+        v if v.starts_with(|c: char| c.is_ascii_digit()) => format!("J.A.I. {v}"),
+        // (Before 3.5 a PC sent its build stamp alone: "c303a07-1795278905".)
+        _ => "a J.A.I. older than 3.5".into(),
+    };
+    match (accounts::now() - d.seen < crate::fleet::ONLINE_WITHIN, version.is_empty()) {
+        (true, true) => "online now".into(),
+        (true, false) => format!("online now  ·  {version}"),
+        (false, true) => format!("last heard {}", ago(d.seen)),
+        (false, false) => format!("last heard {}, on {version}", ago(d.seen)),
     }
 }
 
@@ -134,10 +153,9 @@ fn summary(a: &Account) -> String {
     }
     let may = format!("their PC: {}  ·  yours: {}", level_word(&a.own), level_word(&a.here));
     let state = a.paused().map_or(may, |until| format!("paused until {until}"));
-    let seen = a.devices.first().map(|d| format!("  ·  seen {}", ago(d.seen))).unwrap_or_default();
-    // (Which J.A.I. their PC runs, at a glance: is it the newest?)
-    let version = a.devices.iter().find(|d| d.kind == "pc" && !d.version.is_empty()).map(|d| format!("  ·  J.A.I. {}", d.version)).unwrap_or_default();
-    format!("{}  ·  {state}{seen}{version}", a.name)
+    // (Their newest PC, else their newest phone: its time and its J.A.I. from the same device.)
+    let heard = a.devices.iter().find(|d| d.kind == "pc").or(a.devices.first()).map(|d| format!("  ·  {}", heard(d))).unwrap_or_default();
+    format!("{}  ·  {state}{heard}", a.name)
 }
 
 fn body(ui: &mut Ui) {
@@ -301,13 +319,7 @@ fn detail(ui: &mut Ui, view: &mut View, a: &Account, remote: Option<&Remote>) {
         }
         for d in &a.devices {
             ui.label(label(&format!("{} · {}", d.kind, d.label), 8.5));
-            let version = match d.version.as_str() {
-                "" => String::new(),
-                v if v == crate::fleet::release() => format!("  ·  J.A.I. {v}, as on this PC"),
-                v => format!("  ·  J.A.I. {v}"),
-            };
-            let seen = if accounts::now() - d.seen < crate::fleet::ONLINE_WITHIN { "online now".to_string() } else { format!("seen {}", ago(d.seen)) };
-            ui.label(muted(&format!("{seen}{version}")));
+            ui.label(muted(&heard(d)));
             if !d.stats.is_empty() {
                 ui.label(RichText::new(&d.stats).font(crate::holo::font(Face::Mono, 11.0)).color(strip_ink()));
             }
@@ -520,5 +532,21 @@ mod tests {
         }
         *lock() = None;
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An account's row (Sir, 2026-12-03: "the accounts window shows wrong information"): a PC
+    /// not heard from for days says so and that its version was then's; a phone heard from since
+    /// lends the PC no time of its own; a build stamp from before 3.5 reads as a version.
+    #[test]
+    fn an_account_row_says_when_its_pc_was_last_heard_and_on_what() {
+        let pc = |version: &str, ago: i64| accounts::Device { id: "a1b2c3d4".into(), kind: "pc".into(), version: version.into(), seen: accounts::now() - ago, ..Default::default() };
+        let phone = accounts::Device { id: "p1".into(), kind: "phone".into(), seen: accounts::now() - 30, ..Default::default() };
+        let mut max = Account { name: "Max".into(), ..Default::default() };
+        max.devices = vec![phone, pc("3.5.0 \u{b7} fc88231", 5 * 86_400 + 60)];
+        assert!(summary(&max).ends_with("last heard 5 days ago, on J.A.I. 3.5.0 \u{b7} fc88231"), "{}", summary(&max));
+        max.devices = vec![pc("c303a07-1795278905", 11 * 86_400 + 60)];
+        assert!(summary(&max).ends_with("last heard 11 days ago, on a J.A.I. older than 3.5"), "{}", summary(&max));
+        max.devices = vec![pc(&crate::fleet::release(), 10)];
+        assert!(summary(&max).ends_with(&format!("online now  \u{b7}  J.A.I. {}, as on this PC", crate::fleet::release())), "{}", summary(&max));
     }
 }

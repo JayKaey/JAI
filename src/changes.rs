@@ -97,6 +97,7 @@ pub const RELEASES: &[Release] = &[
             new("Four ways of thinking", "His rings think in one of four ways, picked at random each time he starts.", "thinking_ways"),
             new("You can see him speak", "While he speaks, rings of light leave his core with his voice, between his words too.", "voice_waves"),
             fixed("Windows open where you are", "Windows open on your main monitor, or on the monitor you clicked on in J.A.I."),
+            fixed("The accounts list says when", "A friend's PC shows when it was last heard from and the J.A.I. it ran then, an old one too."),
             fixed("Windows close once", "Closed with its CLOSE key, a window played its closing animation twice; now once."),
             better("The orb snaps to the middle less", "Dragged by hand, the orb takes the middle only when let go right on it, not a hand away."),
             fixed("The angle stays when you zoom", "Zooming out no longer stands a tilted Earth up straight: it keeps its angle at every height."),
