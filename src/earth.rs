@@ -3496,6 +3496,16 @@ impl Earth {
         self.schedule_flights(rt, view);
         if view.resting {
             self.look_up_place(rt, view);
+        } else {
+            self.leave_the_place(view);
+        }
+    }
+
+    /// While the camera flies on (a journey, the globe spun), the place it rested over is no
+    /// longer named once it lies farther behind than the camera stands high.
+    fn leave_the_place(&mut self, view: &Outlook) {
+        if self.place_cell.is_some_and(|cell| haversine_km(cell_centre(cell), (view.lat, view.lon)) > view.alt.max(300.0)) {
+            (self.place, self.place_cell, self.weather, self.weather_cell) = (None, None, None, None);
         }
     }
 
@@ -6235,6 +6245,27 @@ mod tests {
         assert_eq!(flight_time_said(1_300.0).as_deref(), Some("about 2 hours"));
         assert_eq!(flight_time_said(500.0).as_deref(), Some("about an hour"));
         assert_eq!(flight_time_said(200.0), None, "a hop is no flight");
+    }
+
+    /// The place chip is looked up only while the camera rests, so a flight from Tokyo to Berlin
+    /// still said "JAPAN" over Germany: the place left behind is dropped while the camera flies.
+    #[test]
+    fn a_long_flight_leaves_the_named_place_behind() {
+        let mut st = Earth::demo();
+        let japan = cell_of(36.0, 138.0, cell_size_for(4_000.0));
+        let named = |st: &mut Earth| {
+            st.place = Some(Place { country: "Japan".into(), ..Place::default() });
+            st.place_cell = Some(japan);
+        };
+        let at = |lat, lon, alt| Outlook { lat, lon, alt, bbox: None, resting: false };
+        named(&mut st);
+        st.leave_the_place(&at(36.4, 138.6, 2_000.0));
+        assert!(st.place.is_some(), "zooming over Japan keeps its name");
+        st.leave_the_place(&at(52.52, 13.40, 3_000.0));
+        assert!(st.place.is_none() && st.place_cell.is_none(), "over Berlin, Japan is no longer named");
+        named(&mut st);
+        st.leave_the_place(&at(30.0, 131.0, 6_000.0));
+        assert!(st.place.is_some(), "from high up, a step of a few hundred kilometres keeps it");
     }
 
     /// "Remember this place as the cabin", "show my places", "fly me from the cabin to London",

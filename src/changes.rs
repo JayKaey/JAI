@@ -96,6 +96,7 @@ pub const RELEASES: &[Release] = &[
         entries: &[
             fixed("The angle stays when you zoom", "Zooming out no longer stands a tilted Earth up straight: it keeps its angle at every height."),
             fixed("Planes point the right way", "On a turned Earth, the planes pointed as if north were up; now each points along its track."),
+            fixed("No old place named in flight", "On a flight from Tokyo to Berlin, the corner still named Japan over Germany; now it lets go."),
             better_see("A menu on the right-click", "Right-click the Earth: fly here, how far it is from home, its time, its weather, or save it.", "earth_measure"),
             new("Measure a path", "Shift + right-click marks points on the Earth: the path through them and its length.", "earth_path"),
             new("Search on the Earth", "Type a place into the field at the top of the Earth and press Enter: it flies there.", "earth_search"),
