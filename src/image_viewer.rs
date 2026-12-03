@@ -1210,7 +1210,7 @@ pub fn definitions() -> Vec<Value> {
             "query": {"type": "string"},
             "local": {"type": "string", "enum": ["latest_screenshot", "desktop", "pictures", "downloads", "search"]},
             "path": {"type": "string"},
-            "action": {"type": "string", "enum": ["show", "next", "previous", "save", "spread"]},
+            "action": {"type": "string", "enum": ["show", "next", "previous", "save", "spread", "where_taken"]},
             "count": {"type": "integer"}
         }}
     }})]
@@ -1229,6 +1229,7 @@ async fn run_tool_args(args: &Value) -> Result<String, String> {
         "next" | "forward" => navigate(1),
         "previous" | "prev" | "back" | "last" => navigate(-1),
         "save" | "download" => save_current(None).await,
+        "where_taken" | "where" | "location" => where_taken(album().current().cloned().filter(|_| is_open())).await,
         "spread" | "split" | "each" | "side_by_side" => {
             if album().items.len() < 2 {
                 return Ok("Fewer than two pictures are open, so there is nothing to spread.\nSpoken: There's only one picture up, Sir. Tell me what else you'd like to see.".into());
@@ -1247,6 +1248,80 @@ async fn run_tool_args(args: &Value) -> Result<String, String> {
         }
         _ => show(args).await,
     }
+}
+
+/// "Where was this photo taken?": the position in the photo's EXIF, on the Earth with a pin
+/// carrying its name and the day it was taken.
+async fn where_taken(pic: Option<Picture>) -> Result<String, String> {
+    let Some(pic) = pic else {
+        return Ok("No picture is open.\nSpoken: There's no picture up, Sir.".into());
+    };
+    let bytes = match &pic.local {
+        Some(path) => tokio::fs::read(path).await.ok(),
+        None if offline() => None,
+        None => match fetch(&pic.full, true, None).await {
+            Ok(Fetched::Bytes { bytes, .. }) => Some(bytes),
+            _ => None,
+        },
+    };
+    let Some((lat, lon, taken)) = bytes.as_deref().and_then(photo_spot) else {
+        return Ok(format!("\"{}\" holds no position.\nSpoken: There's no location in this photo, Sir.", pic.title));
+    };
+    let name = taken.as_ref().map_or_else(|| pic.title.clone(), |day| format!("{} \u{b7} {day}", pic.title));
+    let shown = crate::earth::run(&json!({"view": "earth", "action": "show_pin", "lat": lat, "lon": lon, "name": name})).await?;
+    let spoken = taken.map_or_else(|| "It was taken here, Sir.".to_string(), |day| format!("It was taken here, Sir, on {day}."));
+    Ok(format!("Where \"{}\" was taken: {}\nSpoken: {spoken}", pic.title, shown.lines().next().unwrap_or_default()))
+}
+
+/// Where and when a photo was taken, from its EXIF (JPEG, PNG, WebP): latitude and longitude
+/// (north and east positive) and the day ("1 June 2024") when it says.
+pub(crate) fn photo_spot(bytes: &[u8]) -> Option<(f64, f64, Option<String>)> {
+    use image::ImageDecoder;
+    let mut decoder = image::ImageReader::new(std::io::Cursor::new(bytes)).with_guessed_format().ok()?.into_decoder().ok()?;
+    exif_spot(&decoder.exif_metadata().ok()??)
+}
+
+/// `photo_spot` on the EXIF block itself: a TIFF whose first directory points to the GPS one
+/// (and to the Exif one, with the moment it was taken).
+fn exif_spot(t: &[u8]) -> Option<(f64, f64, Option<String>)> {
+    let little = match t.get(..4)? {
+        [b'I', b'I', 42, 0] => true,
+        [b'M', b'M', 0, 42] => false,
+        _ => return None,
+    };
+    let n = |at: usize, len: usize| -> Option<u32> { Some(t.get(at..at + len)?.iter().enumerate().fold(0, |v, (i, b)| v | u32::from(*b) << (8 * if little { i } else { len - 1 - i }))) };
+    // A directory's entries: (tag, type, count, where its value or the offset of it stands).
+    let dir = |at: u32| -> Vec<(u32, u32, u32, usize)> {
+        let at = at as usize;
+        (0..n(at, 2).unwrap_or(0).min(512) as usize).filter_map(|i| Some((n(at + 2 + 12 * i, 2)?, n(at + 4 + 12 * i, 2)?, n(at + 6 + 12 * i, 4)?, at + 10 + 12 * i))).collect()
+    };
+    let find = |d: &[(u32, u32, u32, usize)], tag: u32| d.iter().find(|e| e.0 == tag).copied();
+    let first = dir(n(4, 4)?);
+    let gps = dir(n(find(&first, 0x8825)?.3, 4)?);
+    // Degrees, minutes and seconds: three rationals.
+    let angle = |tag: u32| -> Option<f64> {
+        let (.., field) = find(&gps, tag).filter(|e| e.1 == 5 && e.2 >= 3)?;
+        let at = n(field, 4)? as usize;
+        let part = |k: usize| -> Option<f64> { Some(f64::from(n(at + 8 * k, 4)?) / f64::from(n(at + 8 * k + 4, 4).filter(|d| *d != 0)?)) };
+        Some(part(0)? + part(1).unwrap_or(0.0) / 60.0 + part(2).unwrap_or(0.0) / 3600.0)
+    };
+    // "N", "S", "E", "W": one letter, in the entry itself.
+    let side = |tag: u32| find(&gps, tag).and_then(|(.., field)| t.get(field).copied());
+    let lat = angle(2)? * if side(1) == Some(b'S') { -1.0 } else { 1.0 };
+    let lon = angle(4)? * if side(3) == Some(b'W') { -1.0 } else { 1.0 };
+    // (A camera without a fix writes none, or zeros.)
+    if lat.abs() > 90.0 || lon.abs() > 180.0 || (lat == 0.0 && lon == 0.0) {
+        return None;
+    }
+    let text = |d: &[(u32, u32, u32, usize)], tag: u32| -> Option<String> {
+        let (.., count, field) = find(d, tag).filter(|e| e.1 == 2)?;
+        let at = if count <= 4 { field } else { n(field, 4)? as usize };
+        Some(String::from_utf8_lossy(t.get(at..at + count as usize)?).trim_end_matches('\0').trim().to_string())
+    };
+    // The day: when it was taken (the Exif directory's DateTimeOriginal), else the file's DateTime.
+    let exif = find(&first, 0x8769).and_then(|(.., field)| n(field, 4)).map(dir).unwrap_or_default();
+    let day = text(&exif, 0x9003).or_else(|| text(&first, 0x0132)).and_then(|s| chrono::NaiveDateTime::parse_from_str(&s, "%Y:%m:%d %H:%M:%S").ok()).map(|d| d.format("%-d %B %Y").to_string());
+    Some((lat, lon, day))
 }
 
 fn navigate(by: isize) -> Result<String, String> {
@@ -1519,6 +1594,14 @@ static SPREAD_OUT: LazyLock<Regex> = LazyLock::new(|| {
 static TOGETHER: LazyLock<Regex> = LazyLock::new(|| re(r" (?:at (?:the same time|once)|side by side|simultaneously|together|in (?:separate|different|multiple|individual) (?:windows|blocks)|each in (?:its|their) own window|nebeneinander|gleichzeitig)$"));
 static COUNT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\b(two|three|four|five|six|[2-6]|multiple|several|a few|zwei|drei|vier|mehrere) (?:{NOUN}|{NOUN_DE})\b")));
 static SUBJECT_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:show|display|find|open)(?: me)? (?P<q>[a-z0-9äöüß][a-z0-9äöüß .-]{1,50}?) (?:pictures|photos|images|pics|wallpapers)$"));
+/// "Where was this photo taken?", "wo wurde dieses Foto aufgenommen?"; with a picture up also
+/// "where was this taken?".
+static WHERE_TAKEN: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"^(?:(?:show|tell) (?:me )?)?where (?:(?:was|were|is|are) (?:this|that|the|these|those) {NOUN} (?:taken|taking|shot|made|from)|(?:this|that|the) {NOUN} (?:was|were) (?:taken|shot|made))$|^where did (?:i|you|we) (?:take|shoot) (?:this|that|the) {NOUN}$|^(?:zeig(?:e)? (?:mir )?)?wo (?:(?:wurde|wurden|ist|sind) (?:dieses|das|diese|dies) {NOUN_DE} (?:aufgenommen|gemacht|geschossen|entstanden)(?: worden)?|(?:dieses|das|diese) {NOUN_DE} (?:aufgenommen|gemacht|geschossen) (?:wurde|wurden))$|^wo (?:habe|hab) ich (?:dieses|das|diese) {NOUN_DE} (?:aufgenommen|gemacht|geschossen)$"
+    ))
+});
+static WHERE_IT_WAS: LazyLock<Regex> = LazyLock::new(|| re(r"^where (?:was|is) (?:this|that|it) (?:taken|shot|from)$|^wo (?:wurde|ist) (?:das|es|dies) (?:aufgenommen|gemacht)$"));
 
 /// `show_image` arguments for one of Sir's sentences (`s` normalised, `raw` as said).
 fn phrase(raw: &str, s: &str) -> Option<Value> {
@@ -1533,6 +1616,9 @@ fn phrase(raw: &str, s: &str) -> Option<Value> {
     }
     if SAVE.is_match(s) {
         return Some(json!({"action": "save"}));
+    }
+    if WHERE_TAKEN.is_match(s) || (is_open() && WHERE_IT_WAS.is_match(s)) {
+        return Some(json!({"action": "where_taken"}));
     }
     if SCREENSHOT.is_match(s) {
         return Some(json!({"local": "latest_screenshot"}));
@@ -1815,5 +1901,94 @@ mod tests {
         assert_eq!(up.dimensions(), (16, 32));
         assert!(up.get_pixel(8, 4)[0] > 200 && up.get_pixel(8, 28)[2] > 200, "red on top, blue below");
         assert_eq!(decode(&jpeg, 100).unwrap().size, [16, 32]);
+    }
+
+    /// A photo's EXIF block as a phone writes it (a little-endian TIFF): the GPS directory with
+    /// the spot in degrees, minutes and seconds (48°51'29.6", 2°17'40.2"), and the Exif one with
+    /// the moment it was taken.
+    fn exif_with_gps(north: bool, east: bool) -> Vec<u8> {
+        let mut t: Vec<u8> = b"II*\0".to_vec();
+        let word = |t: &mut Vec<u8>, v: u16| t.extend_from_slice(&v.to_le_bytes());
+        let long = |t: &mut Vec<u8>, v: u32| t.extend_from_slice(&v.to_le_bytes());
+        let entry = |t: &mut Vec<u8>, tag: u16, kind: u16, count: u32, value: u32| {
+            t.extend_from_slice(&tag.to_le_bytes());
+            t.extend_from_slice(&kind.to_le_bytes());
+            t.extend_from_slice(&count.to_le_bytes());
+            t.extend_from_slice(&value.to_le_bytes());
+        };
+        long(&mut t, 8);
+        word(&mut t, 2);
+        entry(&mut t, 0x8769, 4, 1, 38);
+        entry(&mut t, 0x8825, 4, 1, 56);
+        long(&mut t, 0);
+        assert_eq!(t.len(), 38);
+        word(&mut t, 1);
+        entry(&mut t, 0x9003, 2, 20, 158);
+        long(&mut t, 0);
+        assert_eq!(t.len(), 56);
+        word(&mut t, 4);
+        entry(&mut t, 1, 2, 2, u32::from(if north { b'N' } else { b'S' }));
+        entry(&mut t, 2, 5, 3, 110);
+        entry(&mut t, 3, 2, 2, u32::from(if east { b'E' } else { b'W' }));
+        entry(&mut t, 4, 5, 3, 134);
+        long(&mut t, 0);
+        assert_eq!(t.len(), 110);
+        for v in [48, 1, 51, 1, 2960, 100, 2, 1, 17, 1, 4020, 100] {
+            long(&mut t, v);
+        }
+        t.extend_from_slice(b"2024:06:01 14:22:10\0");
+        assert_eq!(t.len(), 178);
+        t
+    }
+
+    /// A small JPEG, with that EXIF block in its APP1 segment.
+    fn jpeg_with(exif: Option<&[u8]>) -> Vec<u8> {
+        let img = image::RgbImage::from_pixel(16, 16, image::Rgb([90, 120, 200]));
+        let mut jpeg = Vec::new();
+        img.write_to(&mut std::io::Cursor::new(&mut jpeg), image::ImageFormat::Jpeg).unwrap();
+        if let Some(tiff) = exif {
+            let mut app1 = vec![0xFF, 0xE1];
+            app1.extend_from_slice(&((2 + 6 + tiff.len()) as u16).to_be_bytes());
+            app1.extend_from_slice(b"Exif\0\0");
+            app1.extend_from_slice(tiff);
+            jpeg.splice(2..2, app1);
+        }
+        jpeg
+    }
+
+    #[test]
+    fn a_photos_position_and_day_are_read_from_its_exif() {
+        let (lat, lon, day) = photo_spot(&jpeg_with(Some(&exif_with_gps(true, true)))).expect("a position");
+        assert!((lat - 48.858_222).abs() < 1e-5 && (lon - 2.2945).abs() < 1e-5, "{lat} {lon}");
+        assert_eq!(day.as_deref(), Some("1 June 2024"));
+        let (lat, lon, _) = photo_spot(&jpeg_with(Some(&exif_with_gps(false, false)))).expect("a position");
+        assert!(lat < -48.0 && lon < -2.0, "south and west: {lat} {lon}");
+        assert_eq!(photo_spot(&jpeg_with(None)), None, "no EXIF at all");
+        // (A phone portrait's EXIF: an orientation and no position.)
+        assert_eq!(exif_spot(b"II*\0\x08\0\0\0\x01\0\x12\x01\x03\0\x01\0\0\0\x06\0\0\0\0\0\0\0"), None);
+        assert_eq!(exif_spot(b"MM\0*\0\0\0\x08\0\0\0\0\0\0"), None, "big-endian, nothing in it");
+        assert_eq!(exif_spot(b"not a tiff"), None);
+    }
+
+    /// "Where was this photo taken?": the Earth flies to the photo's spot and pins it with its
+    /// name and day; no picture, or no position in it, is said as such.
+    #[test]
+    fn where_a_photo_was_taken_is_pinned_on_the_earth() {
+        let _one = crate::earth::test_lock();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let path = std::env::temp_dir().join(format!("jai_where_taken_{}.jpg", std::process::id()));
+        std::fs::write(&path, jpeg_with(Some(&exif_with_gps(true, true)))).unwrap();
+        let pic = || Some(Picture { title: "Holiday".into(), local: Some(path.clone()), ..Picture::default() });
+        let out = rt.block_on(where_taken(pic())).unwrap();
+        assert!(out.ends_with("Spoken: It was taken here, Sir, on 1 June 2024."), "{out}");
+        let marker = crate::earth::state().marker.clone().expect("a pin");
+        assert_eq!(marker.name, "Holiday \u{b7} 1 June 2024");
+        assert!((marker.lat - 48.858_222).abs() < 1e-5 && (marker.lon - 2.2945).abs() < 1e-5, "{marker:?}");
+        std::fs::write(&path, jpeg_with(None)).unwrap();
+        let out = rt.block_on(where_taken(pic())).unwrap();
+        assert!(out.ends_with("Spoken: There's no location in this photo, Sir."), "{out}");
+        assert!(rt.block_on(where_taken(None)).unwrap().ends_with("Spoken: There's no picture up, Sir."));
+        let _ = std::fs::remove_file(&path);
+        crate::earth::close();
     }
 }

@@ -752,7 +752,7 @@ pub struct Weather {
     pub sunset: Option<String>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum PlaceKind {
     City,
     Region,
@@ -832,7 +832,7 @@ pub fn is_school(name: &str) -> bool {
 }
 
 /// "your home", "your school": a place of his as said, else None.
-fn his_own(name: &str) -> Option<&'static str> {
+pub(crate) fn his_own(name: &str) -> Option<&'static str> {
     if is_home(name) {
         Some("your home")
     } else if is_school(name) {
@@ -869,7 +869,7 @@ pub fn continent(name: &str) -> Option<GeoHit> {
 }
 
 /// A geocoded place.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct GeoHit {
     pub name: String,
     pub lat: f64,
@@ -1502,6 +1502,8 @@ pub enum Action {
     Cameras, // cameras (C2)
     // live layers (C1): satellites, trains, traffic (earth_layers.rs).
     Live(crate::earth_layers::LiveAction),
+    // readings: the wind, the temperatures, the world clocks, a forecast, a pin (earth_weather.rs).
+    Readings(crate::earth_weather::Order),
 }
 
 /// The map's overlays (on top of the imagery, not live layers).
@@ -1593,6 +1595,10 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
     // live layers (C1)
     if let Some(live) = crate::earth_layers::parse_action(&action, args) {
         return live.map(Action::Live);
+    }
+    // readings
+    if let Some(order) = crate::earth_weather::parse_action(&action, args) {
+        return order.map(Action::Readings);
     }
     let today = Local::now().date_naive();
     let date = match text("date") {
@@ -2275,6 +2281,8 @@ pub struct Earth {
     /// The camera leaned back over the flat map (3D), and where it is turning to.
     pub tilt: Tilt,
     pub tilt_to: Option<Tilt>,
+    /// The wind, the temperatures, the world clocks and a forecast's card (`earth_weather`).
+    pub readings: crate::earth_weather::Shown,
     /// The globe on the GPU: how its base textures are coming along, and its clipmaps.
     gpu_fetch: [Fetch; 5],
     gpu_busy: bool,
@@ -2453,6 +2461,7 @@ impl Earth {
             inertia: None,
             tilt: Tilt::default(),
             tilt_to: None,
+            readings: Default::default(),
             gpu_fetch: Default::default(),
             gpu_busy: false,
             gpu_historic: None,
@@ -2489,6 +2498,7 @@ impl Earth {
         self.weather_cell = None;
         // (Offline, the tests' and the demo's, no home is read: the settings are Sir's.)
         self.home = (!offline).then(crate::earth_locate::home).flatten().map(|f| (f.lat, f.lon));
+        self.readings = Default::default(); // readings
         crate::earth_layers::reset(); // live layers (C1)
         if offline {
             self.load_demo();
@@ -3092,6 +3102,14 @@ impl Earth {
         Some(id)
     }
 
+    /// Asks for a tile ahead of need (a ring round the view, a flight's end): only while the
+    /// view's own leave room.
+    pub fn prefetch_tile(&mut self, key: TileKey, rt: &Handle) {
+        if self.tiles_in_flight + 2 < TILES_IN_FLIGHT {
+            self.request_tile(key, rt);
+        }
+    }
+
     /// Asks for a tile that is not there yet (in the background, a few at a time).
     pub fn request_tile(&mut self, key: TileKey, rt: &Handle) {
         if self.demo || self.tiles_in_flight >= TILES_IN_FLIGHT || self.pixels.contains_key(&key) {
@@ -3221,6 +3239,7 @@ impl Earth {
     /// Starts whatever is due: imagery, the live layers, the place in view and its weather.
     pub fn schedule(&mut self, rt: &Handle, view: &Outlook) {
         crate::earth_layers::schedule(rt, self.demo); // live layers (C1)
+        crate::earth_weather::schedule(rt, self.demo, &self.readings, view.resting); // readings
         if self.demo {
             return;
         }
@@ -3485,6 +3504,9 @@ pub fn layer_shown(name: &str) -> Option<bool> {
     }
     if let Some(o) = Overlay::parse(name) {
         return Some(state().overlays.get(o));
+    }
+    if let Some(on) = state().readings.shown(name) {
+        return Some(on); // readings
     }
     crate::earth_layers::shown(name)
 }
@@ -3764,11 +3786,48 @@ async fn resolve(name: &str, offline: bool) -> Result<GeoHit, String> {
     if offline {
         return gazetteer(name).ok_or_else(|| format!("'{name}' is not among the demo's places."));
     }
+    // A place named before flies at once, and without the internet.
+    let places = cache_path(&["places.json"]);
+    if let Some(hit) = remembered_place(&places, name) {
+        return Ok(hit);
+    }
     // (A town by its people, anything else by its fame: both asked at once.)
     let (town, found) = futures_util::future::join(geocode(name), find_landmark(name)).await;
     match pick(name, town.as_ref().ok().cloned(), found) {
-        Some(hit) => Ok(hit),
+        Some(hit) => {
+            remember_place(&places, name, &hit);
+            Ok(hit)
+        }
         None => gazetteer(name).ok_or_else(|| town.err().unwrap_or_else(|| format!("I couldn't find '{name}' on the map."))),
+    }
+}
+
+/// The places found before, by the name asked in small letters (newest last), at most this many.
+const PLACES_KEPT: usize = 400;
+
+fn places_known(path: &Path) -> Vec<(String, GeoHit)> {
+    std::fs::read(path).ok().and_then(|b| serde_json::from_slice(&b).ok()).unwrap_or_default()
+}
+
+/// A place found before under the name asked.
+fn remembered_place(path: &Path, name: &str) -> Option<GeoHit> {
+    let key = name.trim().to_lowercase();
+    places_known(path).into_iter().rev().find(|(k, _)| *k == key).map(|(_, hit)| hit)
+}
+
+/// Keeps what a name was found to be (the oldest go past `PLACES_KEPT`).
+fn remember_place(path: &Path, name: &str, hit: &GeoHit) {
+    let key = name.trim().to_lowercase();
+    let mut known = places_known(path);
+    known.retain(|(k, _)| *k != key);
+    known.push((key, hit.clone()));
+    let extra = known.len().saturating_sub(PLACES_KEPT);
+    known.drain(..extra);
+    if let Some(dir) = path.parent() {
+        let _ = std::fs::create_dir_all(dir);
+    }
+    if let Err(e) = serde_json::to_vec(&known).map_err(|e| e.to_string()).and_then(|json| std::fs::write(path, json).map_err(|e| e.to_string())) {
+        debug!("[EARTH] Places not kept: {e}");
     }
 }
 
@@ -4277,7 +4336,9 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         state().tour = None;
     }
     // Another place to look at ends following a flight.
-    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_)) {
+    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_))
+        || matches!(&action, Action::Readings(order) if order.flies())
+    {
         crate::flight_track::stop();
     }
     match action {
@@ -4410,6 +4471,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
             // (The names and the houses are the map itself: they stay as they are.)
             st.overlays = Overlays { terrain: false, exaggerate: false, radar: false, animate: false, clouds: false, ..st.overlays };
             st.area = None;
+            st.readings.hide_layers(); // readings
             crate::earth_layers::hide_all(); // live layers (C1)
             ("Every layer is off.".into(), "All layers are off, Sir.".into())
         }
@@ -4443,6 +4505,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         }
         Action::Cameras => crate::webcams::earth_layer_action(offline).await, // cameras (C2)
         Action::Live(live) => crate::earth_layers::act(live, offline).await, // live layers (C1)
+        Action::Readings(order) => crate::earth_weather::act(order, offline).await, // readings
     }
 }
 
@@ -4536,7 +4599,7 @@ async fn show_place(name: &str, offline: bool) -> (String, String) {
 
 /// "Here", "there", "that": the place the map shows, never a town of that name (2026-12-03:
 /// the model's {"place": "there"} found a Theresa in the United States).
-fn pointing(name: &str) -> bool {
+pub(crate) fn pointing(name: &str) -> bool {
     matches!(name.trim().to_lowercase().as_str(), "here" | "there" | "over there" | "that" | "this" | "it" | "that place" | "this place" | "hier" | "dort" | "da" | "das" | "dort drüben")
 }
 
@@ -4569,7 +4632,7 @@ fn not_found(name: &str, e: String) -> (String, String) {
 
 /// The place an order names: for "there" the one the map shows (with none there he asks which,
 /// naming `example`), else the one found by that name. Err: (what happened, what he says).
-async fn place_asked(name: &str, offline: bool, example: &str) -> Result<GeoHit, (String, String)> {
+pub(crate) async fn place_asked(name: &str, offline: bool, example: &str) -> Result<GeoHit, (String, String)> {
     match pointing(name).then(shown_place) {
         Some(Some(hit)) => Ok(hit),
         Some(None) => Err(("No place on the map.".into(), format!("Which place, Sir? Name it: \"{example}\""))),
@@ -4578,7 +4641,7 @@ async fn place_asked(name: &str, offline: bool, example: &str) -> Result<GeoHit,
 }
 
 /// The map flies to a place and marks it.
-fn mark(hit: &GeoHit) {
+pub(crate) fn mark(hit: &GeoHit) {
     let mut st = state();
     st.measured = None;
     st.marker = Some(Marker { name: hit.name.clone(), lat: hit.lat, lon: hit.lon });
@@ -6060,5 +6123,27 @@ mod tests {
         assert!(tile_url(TileLayer::Holo, 4, 2, 1, 3).ends_with("/BlueMarble_ShadedRelief_Bathymetry/default/default/GoogleMapsCompatible_Level8/2/3/1.jpg"));
         assert!(wms_url("Coastlines_15m", true, false).contains("BBOX=-90,-180,90,180&WIDTH=2048&HEIGHT=1024&FORMAT=image/png"));
         assert_eq!(USER_AGENT, "JAI/3 desktop assistant");
+    }
+
+    /// A place found once is kept by the name asked (in small letters) and found again without
+    /// the network; past the limit the oldest go.
+    #[test]
+    fn places_named_before_are_kept() {
+        let path = std::env::temp_dir().join(format!("jai_places_{}.json", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let rome = GeoHit { name: "Rome".into(), lat: 41.9028, lon: 12.4964, kind: PlaceKind::City, people: Some(2_800_000) };
+        assert_eq!(remembered_place(&path, "Rome"), None);
+        remember_place(&path, "Rome ", &rome);
+        assert_eq!(remembered_place(&path, "rome"), Some(rome.clone()));
+        let tower = GeoHit { name: "Eiffel Tower".into(), lat: 48.8584, lon: 2.2945, kind: PlaceKind::Landmark { metres: 125, high: 330 }, people: None };
+        remember_place(&path, "the Eiffel Tower", &tower);
+        assert_eq!(remembered_place(&path, "The Eiffel Tower"), Some(tower));
+        for i in 0..PLACES_KEPT {
+            remember_place(&path, &format!("Musterstadt {i}"), &rome);
+        }
+        assert_eq!(places_known(&path).len(), PLACES_KEPT);
+        assert_eq!(remembered_place(&path, "rome"), None, "the oldest made way");
+        assert!(remembered_place(&path, "musterstadt 399").is_some());
+        let _ = std::fs::remove_file(&path);
     }
 }

@@ -333,6 +333,14 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
         }
     }
     st.ground = geo.flatness > 0.0 && paint_flat(&painter, st, &geo, textures.0, &ink, rt, cpu);
+    // Tiles load ahead: a flight's end is asked for on the way, as it will be seen.
+    if fetch && matches!(st.queued.or(st.motion), Some(model::Motion::Fly { .. })) {
+        let end = Geo::new(st.target(), st.tilt, lay.map);
+        if end.flatness > 0.0 {
+            let layer = st.imagery_layer();
+            prefetch(st, &end.flat, lay.map, layer, (end.flat.zoom() + 0.3).floor().clamp(0.0, layer.max_level() as f64) as u8, rt);
+        }
+    }
     if fetch && geo.flatness >= 1.0 && !st.demo {
         crate::earth_buildings::schedule(rt, &geo.flat, lay.map, st.overlays.buildings, st.look == Look::Holo);
     }
@@ -382,6 +390,9 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
     } else if crate::vram_guard::in_game() {
         // (In a game the globe rests: the GPU is the game's.)
         ctx.request_repaint_after(Duration::from_secs(1));
+    } else if st.readings.wind {
+        // (The wind's streaks drift at thirty frames a second.)
+        ctx.request_repaint_after(Duration::from_millis(33));
     } else if pulsing || (st.overlays.radar && st.overlays.animate) {
         ctx.request_repaint_after(Duration::from_millis(90));
     } else if movers {
@@ -923,12 +934,14 @@ fn flat_graticule(p: &Painter, flat: &FlatView, map: Rect, colour: Color32) {
 fn tiles(p: &Painter, st: &mut Earth, flat: &FlatView, map: Rect, layer: TileLayer, z: u8, tint: Color32, rt: &Handle) {
     let whole = Rect::from_min_max(pos2(0.0, 0.0), pos2(1.0, 1.0));
     let ctx = p.ctx().clone();
+    let mut missing = false;
     for (z, x, y) in tiles_over(flat, map, z) {
         let key = TileKey { layer, z, x: x.rem_euclid(1i64 << z) as u32, y: y as u32 };
         if let Some(texture) = st.tile(&ctx, key) {
             tile_picture(p, flat, (z, x, y), texture, whole, tint);
             continue;
         }
+        missing = true;
         st.request_tile(key, rt);
         // An ancestor stands in (up to six levels: street level shows the town's tile blurred
         // rather than the globe's texture).
@@ -943,6 +956,18 @@ fn tiles(p: &Painter, st: &mut Earth, flat: &FlatView, map: Rect, layer: TileLay
                 break;
             }
         }
+    }
+    // Tiles load ahead: once the view's own are in, a ring round it (straight down; the radar's
+    // frames come and go too soon for it).
+    if !missing && flat.pitch <= 0.0 && !matches!(layer, TileLayer::Radar(_)) {
+        prefetch(st, flat, map.expand(256.0), layer, z, rt);
+    }
+}
+
+/// The tiles of `layer` over `area` asked for ahead of need, behind the view's own.
+fn prefetch(st: &mut Earth, flat: &FlatView, area: Rect, layer: TileLayer, z: u8, rt: &Handle) {
+    for (z, x, y) in tiles_over(flat, area, z) {
+        st.prefetch_tile(TileKey { layer, z, x: x.rem_euclid(1i64 << z) as u32, y: y as u32 }, rt);
     }
 }
 
@@ -1103,6 +1128,11 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
     let mut labels: Vec<Label> = Vec::new();
     // What no label may cover: the earthquakes, storms, fires, the ISS and the marker.
     let mut glyphs: Vec<Rect> = Vec::new();
+    // readings (earth_weather.rs): the wind, the temperatures and the world clocks, under the rest.
+    let view = crate::earth_layers::MapView { map, alt_km: st.cam.alt, centre: (st.cam.lat, st.cam.lon), px_per_km: proj.px_per_km(), at: &|lat, lon| proj.at(lat, lon), runs: &|pts| proj.runs(pts), pointer: picker.pointer, rim: ink.rim, accent: ink.accent, iss_layer: st.layers.iss };
+    // (A forecast's card takes its spot first, so the figures keep clear of it; it is drawn last.)
+    let card = crate::earth_weather::card_spot(st, map, view.at, &mut |r| placer.take(r));
+    let readings = crate::earth_weather::paint(p, st, &view, now, &placer.taken);
     // The area of a query: its circle (filled while all of it shows).
     if let Some(area) = &st.area {
         let points = model::circle_points((area.lat, area.lon), area.radius_km, 120);
@@ -1190,14 +1220,15 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
     }
     // live layers (C1): satellites, trains, traffic (earth_layers.rs paints, the Earth places).
     {
-        let view = crate::earth_layers::MapView { map, alt_km: st.cam.alt, centre: (st.cam.lat, st.cam.lon), px_per_km: proj.px_per_km(), at: &|lat, lon| proj.at(lat, lon), runs: &|pts| proj.runs(pts), pointer: picker.pointer, rim: ink.rim, accent: ink.accent, iss_layer: iss.is_some() };
-        let live = crate::earth_layers::paint(p, &view);
-        glyphs.extend(live.glyphs);
-        labels.extend(live.labels.into_iter().map(|l| Label { at: l.at, gap: l.gap, text: l.text, font: mono(11.0), colour: l.colour, rank: l.rank }));
-        if let Some((at, r, hit)) = live.hover {
-            picker.consider(at, r, || Hover::Live(hit));
+        let view = crate::earth_layers::MapView { iss_layer: iss.is_some(), ..view };
+        for live in [readings, crate::earth_layers::paint(p, &view)] {
+            glyphs.extend(live.glyphs);
+            labels.extend(live.labels.into_iter().map(|l| Label { at: l.at, gap: l.gap, text: l.text, font: mono(11.0), colour: l.colour, rank: l.rank }));
+            if let Some((at, r, hit)) = live.hover {
+                picker.consider(at, r, || Hover::Live(hit));
+            }
+            movers |= live.moving;
         }
-        movers |= live.moving;
     }
     if let Some(iss) = iss {
         if let Some((at, vis)) = proj.at(iss.lat, iss.lon).filter(|(at, _)| inside(*at, 12.0)) {
@@ -1306,6 +1337,10 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
             labels.push(Label { at, gap: 12.0, text: "YOU".into(), font: strong(11.0), colour: white_ink().gamma_multiply(vis), rank: -1.0 });
             pulsing = true;
         }
+    }
+    // readings: a forecast's card beside its place, above the rest.
+    if let Some(card) = card {
+        crate::earth_weather::paint_card(p, st, card);
     }
     // (Each label's own glyph lies inside its gap: none of its spots touches it.)
     placer.taken.extend(glyphs);
@@ -2553,6 +2588,50 @@ mod tests {
             }
             stage.raster(&frame).save(picture);
         }
+    }
+
+    /// "Show the wind", "show the world clocks": streaks of light drifting with the wind over the
+    /// globe, and each city's own time beside its dial (none for the cities behind it).
+    #[test]
+    fn the_wind_and_the_world_clocks_over_the_globe() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let rt = runtime();
+        let mut earth = Earth::demo();
+        let mut stage = stage(vec2(1180.0, 720.0));
+        let calm = draw(&mut stage, &mut earth, rt.handle(), 4).mesh_vertices;
+        (earth.readings.wind, earth.readings.clocks) = (true, true);
+        let frame = draw(&mut stage, &mut earth, rt.handle(), 90);
+        clean(&frame);
+        assert!(frame.mesh_vertices > calm + 2_000, "no streaks: {calm} -> {} vertices", frame.mesh_vertices);
+        // (New York's own dial steps back behind its marker; Mexico City's stands free.)
+        assert_eq!(frame.find_text("MEXICO CITY").len(), 1, "Mexico City's time:\n{}", frame.all_text());
+        assert!(frame.find_text("TOKYO").is_empty(), "Tokyo is behind the globe");
+        stage.raster(&frame).save("panel_earth_wind_clocks");
+    }
+
+    /// "What's the weather there tomorrow?": the place's next days on a card beside its marker, the
+    /// temperatures across the flat map around it; another place marked, the card steps back.
+    #[test]
+    fn a_forecast_card_beside_its_place_among_the_temperatures() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let rt = runtime();
+        let mut earth = Earth::demo();
+        let (lat, lon) = (35.6762, 139.6503);
+        let days = crate::earth_weather::demo_forecast(chrono::Local::now().date_naive()).into_iter().take(3).collect();
+        earth.readings.forecast = Some(crate::earth_weather::Forecast { place: "Tokyo".into(), lat, lon, days });
+        earth.readings.temps = true;
+        earth.marker = Some(crate::earth::Marker { name: "Tokyo".into(), lat, lon });
+        earth.cam = crate::earth::Camera { lat, lon, alt: 900.0 };
+        earth.motion = None;
+        let mut stage = stage(vec2(1180.0, 720.0));
+        let frame = draw(&mut stage, &mut earth, rt.handle(), 4);
+        clean(&frame);
+        assert_eq!(frame.find_text("FORECAST \u{b7} TOKYO").len(), 1, "the card:\n{}", frame.all_text());
+        assert!(frame.find_text("\u{b0}").len() > 8, "the card's days and the figures around:\n{}", frame.all_text());
+        stage.raster(&frame).save("panel_earth_forecast");
+        earth.marker = Some(crate::earth::Marker { name: "Musterstadt".into(), lat: 34.7, lon: 135.5 });
+        let frame = draw(&mut stage, &mut earth, rt.handle(), 2);
+        assert!(frame.find_text("FORECAST").is_empty(), "a card beside another place");
     }
 
     #[test]

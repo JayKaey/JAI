@@ -2171,6 +2171,10 @@ fn earth_layer_switch(s: &str, radar_up: bool) -> Option<Value> {
         (&["terrain", "mountains", "relief", "peaks", "gelände", "berge"], "terrain", "show_terrain"),
         (&["borders", "labels", "place names", "city names", "names", "grenzen", "beschriftungen", "namen"], "labels", "show_labels"),
         (&["cameras", "webcams", "kameras"], "cameras", "show_cameras"),
+        // readings (earth_weather.rs)
+        (&["wind", "winds", "wind map", "windkarte"], "wind", "show_wind"),
+        (&["temperatures", "temperature", "temperature map", "temperaturen", "temperaturkarte"], "temperatures", "show_temperatures"),
+        (&["world clocks", "world clock", "clocks", "time zones", "weltuhren", "weltuhr", "uhren", "zeitzonen"], "clocks", "show_world_clocks"),
     ];
     let words: Vec<&str> = s.split_whitespace().collect();
     if words.len() > 14 {
@@ -2179,8 +2183,8 @@ fn earth_layer_switch(s: &str, radar_up: bool) -> Option<Value> {
     let padded = format!(" {s} ");
     let has = |p: &str| padded.contains(&format!(" {p} "));
     let all = ["everything", "all layers", "all the layers", "all markers", "the layers", "alles", "alle ebenen"].iter().any(|p| has(p));
-    // A bare "radar" is the network radar's while it is open too.
-    let layer = LAYERS.iter().find(|(names, ..)| names.iter().any(|n| has(n) && !(radar_up && *n == "radar")));
+    // A bare "radar" is the network radar's while it is open too; "my temperatures" the PC's.
+    let layer = LAYERS.iter().find(|(names, ..)| names.iter().any(|n| has(n) && !(radar_up && *n == "radar") && !(n.starts_with("temperatur") && (has("my") || has("meine")))));
     if layer.is_none() && !all {
         return None;
     }
@@ -2219,6 +2223,61 @@ fn earth_layer_switch(s: &str, radar_up: bool) -> Option<Value> {
     } else {
         earth(show)
     })
+}
+
+/// "What's the weather there tomorrow?", "what's the weather like this weekend in Rome?", "wie
+/// wird das Wetter morgen in Tokio?", "what's the forecast for Tokyo?": a place's days ahead on
+/// the Earth (`show_forecast`). Only a place said ("there": the one on the map) with a day ahead
+/// or a word of the forecast is one: "what's the weather tomorrow?" names none and stays his.
+fn forecast_asked(text: &str, s: &str) -> Option<Value> {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:and\s+)?(?:(?:whats|what\s+is|hows|how\s+is|what\s+will|how\s+will|whatll|what\s+about)\s+)?(?:the\s+)?(?:weather|whether)(?:\s+forecast)?(?:\s+(?:be|going\s+to\s+be|gonna\s+be|looking|look))?(?:\s+like)?",
+            r"|(?:(?:whats|what\s+is|show\s+me|show|give\s+me|tell\s+me|get\s+me)\s+)?(?:the\s+)?(?:weather\s+)?forecast",
+            r"|(?:und\s+)?(?:wie\s+(?:wird|ist)\s+)?(?:das\s+)?wetter|(?:(?:zeig|zeige)\s+(?:mir\s+)?)?(?:die\s+)?(?:wettervorhersage|vorhersage))\b",
+        ))
+    });
+    // The days: what `earth_weather` reads in "day" (without "on", "am", "für").
+    static DAY: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"\b(?:(?:for|on|at|over|during|am|an|für|fuer|fürs|fuers|übers|uebers|über|ueber)\s+)?",
+            r"((?:(?:the|this|that|die|das|dem|den|diese[nrs]?|kommende[nrs]?|coming|next|nächste[nrs]?|naechste[nrs]?)\s+){0,2}",
+            r"(?:day\s+after\s+tomorrow|tomorrow(?:\s+(?:morning|afternoon|evening|night))?|tonight|today|weekend|week|(?:\d{1,2}|few|couple\s+of|two|three|four|five|six|seven)\s+days|days|monday|tuesday|wednesday|thursday|friday|saturday|sunday",
+            r"|übermorgen|uebermorgen|heute(?:\s+(?:morgen|abend|nacht|früh|frueh))?|morgen(?:\s+(?:früh|frueh|vormittag|nachmittag|abend))?|wochenende|woche|(?:(?:\d{1,2}|paar|zwei|drei|vier|fünf|sieben)\s+)?tagen?|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag))\b",
+        ))
+    });
+    // What is left round the place ("… like in Rome", "… in Tokio regnen").
+    static FILL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:like|be|so)\s+)+|(?:\s+(?:in|on|at|for|am|an|für|fuer|like|be|so|sein|werden|aussehen))+$"));
+    static AT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:in|for|at|near|around|für|fuer|bei|um|über|ueber)\s+(.+)$"));
+    static WHEN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:morning|afternoon|evening|night|hours?|minutes?|while|bit|future|meantime|zukunft|stunden?|minuten|nacht|abend)\b"));
+    let lead = LEAD.find(s)?;
+    let tail = &s[lead.end()..];
+    let day = DAY.captures(tail);
+    let when = day.as_ref().and_then(|c| c.get(1)).map(|m| m.as_str().trim());
+    let ahead = when.is_some_and(|d| !["today", "tonight", "heute"].iter().any(|w| d.starts_with(w)));
+    if !ahead && !["forecast", "vorhersage", "will", "whatll", "going to", "gonna", "wird"].iter().any(|w| lead.as_str().contains(w)) {
+        return None;
+    }
+    let rest = match day.as_ref().and_then(|c| c.get(0)) {
+        Some(m) => format!("{} {}", &tail[..m.start()], &tail[m.end()..]),
+        None => tail.to_string(),
+    };
+    let rest = FILL.replace_all(&rest.split_whitespace().collect::<Vec<_>>().join(" "), "").to_string();
+    let place = match rest.as_str() {
+        "there" | "over there" | "dort" | "da" | "dort drüben" | "da drüben" => "here".to_string(),
+        r => {
+            let p = AT.captures(r)?.get(1)?.as_str();
+            if not_a_place(p) || WHEN.is_match(p) || p.split_whitespace().count() > 4 {
+                return None;
+            }
+            spoken_place(text, p)
+        }
+    };
+    let mut args = json!({ "view": "earth", "action": "show_forecast", "place": place });
+    if let Some(d) = when {
+        args["day"] = json!(d);
+    }
+    Some(args)
 }
 
 /// `panel_command` on the cleaned sentence `s` (`text` is Sir's own, for the case of a place).
@@ -2375,6 +2434,9 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     });
     if up.earth && WEATHER_THERE.is_match(s) {
         return Some(json!({ "view": "earth", "action": "show_weather", "place": "here" }));
+    }
+    if let Some(args) = up.earth.then(|| forecast_asked(text, s)).flatten() {
+        return Some(args);
     }
     static QUAKES: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:show|show\s+me|display|find|list|mark|plot|pull\s+up|bring\s+up|check|look\s+for|search\s+for|zeig|zeig\s+mir|zeige|zeige\s+mir|suche|such)\s+(?:me\s+|mir\s+)?(?:all\s+|for\s+)?(?:the\s+|die\s+|alle\s+|nach\s+)?|(?:are|were)\s+there\s+(?:any\s+)?|(?:have|has)\s+there\s+been\s+(?:any\s+|an?\s+)?|(?:is|was)\s+there\s+(?:an?\s+|any\s+)?|any\s+|(?:gab|gibt)\s+es\s+(?:hier\s+)?(?:ein\s+|irgendwelche\s+)?)?(?:recent\s+|latest\s+|live\s+|current\s+|new\s+|big\s+|major\s+|strong\s+|aktuelle\s+|neue\s+)?(?:earthquakes?|quakes?|seismic\s+activity|erdbeben)(.*)$")
@@ -2746,6 +2808,18 @@ fn earth_panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     });
     if TOUR.is_match(s) {
         return Some(earth("show_world_tour"));
+    }
+    // readings: "show the wind", "zeig mir die Temperaturen", "show the world clocks" open the
+    // Earth with them ("show me the temperatures" stays the PC's).
+    static READINGS: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:show|show\s+me|display|turn\s+on|switch\s+on|put\s+up|bring\s+up|zeig|zeig\s+mir|zeige|zeige\s+mir)\s+(?:the\s+|die\s+|den\s+|alle\s+)?(?:(?:current|live|aktuelle[n]?)\s+)?(wind|winds|wind\s+map|windkarte|temperatures|temperature\s+map|temperaturen|temperaturkarte|world\s+clocks?|weltuhren|weltuhr)(?:\s+(?:on\s+the\s+(?:globe|earth|map)|auf\s+der\s+(?:erde|karte)))?$")
+    });
+    if let Some(c) = READINGS.captures(s).filter(|_| !STATUS_READING.is_match(s)) {
+        return Some(earth(match &c[1] {
+            w if w.starts_with("wind") => "show_wind",
+            w if w.starts_with("temp") => "show_temperatures",
+            _ => "show_world_clocks",
+        }));
     }
 
     // The rest only means the Earth while it is up.
@@ -5094,6 +5168,11 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     // before "show me the earth" opens the panel.
     if let Some(args) = crate::window_commands::parse(text) {
         return tool("arrange_jai_window", args);
+    }
+    // (With the Earth up, a place's days ahead are its forecast there, before the live layers'
+    // weather of a day: "wie wird das Wetter morgen in Tokio?".)
+    if let Some(args) = crate::earth::is_open().then(|| forecast_asked(text, &s)).flatten() {
+        return tool("open_jai_view", args);
     }
     // live layers (C1): satellites, passes, trains, departures, traffic, rain, past weather
     // ("show me Starlink", "when can I see the ISS?", "when's my next train?", "how's the A8?").
@@ -8533,6 +8612,72 @@ mod tests {
         }
         // A real title stays the title.
         assert_eq!(route_text("Füge Elternabend am Freitag um 19 Uhr zu meinem Kalender hinzu").unwrap().args["title"], "Elternabend");
+    }
+
+    /// readings (earth_weather.rs): the wind, the temperatures and the world clocks on the Earth,
+    /// in English and in German, on and off; a place's days ahead while the Earth is up.
+    #[test]
+    fn the_earths_readings_and_a_places_forecast() {
+        let (none, earth_up) = (PanelsUp::default(), PanelsUp { earth: true, ..PanelsUp::default() });
+        let act = |text: &str, up: PanelsUp| panel_command(text, up).map(|a| format!("{} {}", a["action"].as_str().unwrap_or_default(), a["layer"].as_str().unwrap_or_default()).trim().to_string());
+        for (text, want) in [
+            ("Show the wind", "show_wind"),
+            ("Zeig mir den Wind", "show_wind"),
+            ("show me the wind map", "show_wind"),
+            ("Show the temperatures", "show_temperatures"),
+            ("Zeig mir die Temperaturen", "show_temperatures"),
+            ("Show the world clocks", "show_world_clocks"),
+            ("Zeig die Weltuhren", "show_world_clocks"),
+        ] {
+            for up in [none, earth_up] {
+                assert_eq!(act(text, up).as_deref(), Some(want), "{text} ({up:?})");
+            }
+        }
+        for (text, want) in [
+            ("Hide the wind", "hide_layer wind"),
+            ("I don't want to see the wind anymore", "hide_layer wind"),
+            ("Wind aus", "hide_layer wind"),
+            ("Turn off the temperatures", "hide_layer temperatures"),
+            ("Blende die Weltuhren aus", "hide_layer clocks"),
+            ("show the clocks", "show_world_clocks"),
+            ("Show me the temperature", "show_temperatures"),
+        ] {
+            assert_eq!(act(text, earth_up).as_deref(), Some(want), "{text}");
+        }
+        // (The PC's temperatures, the wind outside and a bare "clocks" with no Earth up are not these.)
+        for (text, up) in [("Show me the temperatures", none), ("Show me my temperatures", earth_up), ("What's the temperature?", earth_up), ("How windy is it?", earth_up), ("The wind is strong today", earth_up), ("Hide the wind", none), ("Show the clocks", none)] {
+            assert!(act(text, up).is_none_or(|a| !a.contains("wind") && !a.contains("temperatures") && !a.contains("clocks")), "{text}: {:?}", act(text, up));
+        }
+        for (text, place, day) in [
+            ("What's the weather there tomorrow?", "here", Some("tomorrow")),
+            ("What's the whether there tomorrow?", "here", Some("tomorrow")),
+            ("What's the weather like this weekend in Rome?", "Rome", Some("this weekend")),
+            ("Wie wird das Wetter morgen in Tokio?", "Tokio", Some("morgen")),
+            ("Wie wird das Wetter am Wochenende dort?", "here", Some("wochenende")),
+            ("What's the forecast for Tokyo?", "Tokyo", None),
+            ("Zeig mir die Wettervorhersage für Rom", "Rom", None),
+            ("What will the weather be like in New York for the next 5 days?", "New York", Some("the next 5 days")),
+            ("And the weather in Rome on Saturday?", "Rome", Some("saturday")),
+            ("How's the weather tomorrow like in Musterstadt?", "Musterstadt", Some("tomorrow")),
+            ("Wie ist das Wetter übermorgen in Berlin?", "Berlin", Some("übermorgen")),
+        ] {
+            let d = panel_command(text, earth_up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["place"].as_str(), d["day"].as_str()), (Some("show_forecast"), Some(place), day), "{text}");
+        }
+        // No place, today, no day ahead, "out there" (his own), a time of day, or the Earth closed.
+        for (text, up) in [
+            ("What's the weather tomorrow?", earth_up),
+            ("Wie wird das Wetter morgen?", earth_up),
+            ("What's the weather in Rome?", earth_up),
+            ("What's the weather today in Rome?", earth_up),
+            ("How's the weather out there tomorrow?", earth_up),
+            ("What will the weather be like in the morning?", earth_up),
+            ("What's the weather forecast?", earth_up),
+            ("What's the weather like this weekend in Rome?", none),
+            ("What's the weather there tomorrow?", none),
+        ] {
+            assert!(panel_command(text, up).is_none_or(|d| d["action"] != "show_forecast"), "{text}");
+        }
     }
 }
 

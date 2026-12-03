@@ -94,6 +94,14 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-03",
         name: "The Earth up close, and all sound at a word",
         entries: &[
+            new("The wind on the Earth", "\"Show the wind\": streaks of light drift with the wind over the Earth, brighter where it blows.", "earth_wind"),
+            new("Temperatures across the map", "\"Show the temperatures\": the temperature now at points across the Earth, warm to cold.", "earth_temps"),
+            new("World clocks", "\"Show the world clocks\": the local time of sixteen big cities on the Earth, ticking.", "earth_clocks"),
+            new("The forecast there", "\"What's the weather there tomorrow?\": the days asked, said, and three on a card on the Earth.", "earth_forecast"),
+            new("Where a photo was taken", "\"Where was this photo taken?\": the Earth flies to the spot in its EXIF, pinned with its day.", "photo_where"),
+            better("Places fly at once", "A place found once is kept, so the next time the Earth flies there at once, without the network."),
+            better("Tiles load ahead", "The map loads the tiles around the view, and where a flight will end, before you get there."),
+            fixed("\"Show the wind\" is no place", "With the Earth up, \"show the wind\" flew to a place called Wind; now it draws the wind."),
             new("How far is it?", "\"How far is Paris?\": the great circle from your home, drawn on the Earth with its length.", "earth_distance"),
             better("Which way it lies", "A distance comes with its direction: \"London is about 345 kilometres north-west of Paris.\""),
             new("Measure with a right-click", "Right-click a spot on the Earth: the line from your home to it, with its length.", "earth_measure"),
@@ -846,6 +854,41 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "earth_wind",
+        title: "The wind on the Earth",
+        what: "\"Show the wind\" draws the wind over the part of the Earth in view as streaks of light that drift with it and fade, longer and brighter the stronger it blows, on the globe and on the flat map. Move or zoom the map and the wind is read again for the new view once it rests.",
+        say: &["Jay, show the wind.", "Jay, zeig mir den Wind.", "Jay, hide the wind."],
+        know: "The wind is Open-Meteo's, read now at a grid of points across the view in one request and drawn between them, so it needs the internet; the readings of a view are kept for half an hour.",
+    },
+    Explanation {
+        id: "earth_temps",
+        title: "Temperatures across the map",
+        what: "\"Show the temperatures\" sets the temperature now at points across the Earth in view, warm in the yellow and cold in the deep tone, never two figures touching. It shares its readings with the wind.",
+        say: &["Jay, show the temperatures.", "Jay, zeig mir die Temperaturen."],
+        know: "The figures are Open-Meteo's, read for the view once it rests. \"Show me the temperatures\" with the Earth closed is still your PC's, and \"what's the temperature?\" too.",
+    },
+    Explanation {
+        id: "earth_clocks",
+        title: "World clocks",
+        what: "\"Show the world clocks\" puts the local time of sixteen big cities, from Honolulu to Auckland, beside small dials on the Earth, ticking, with the day where it is not yours.",
+        say: &["Jay, show the world clocks.", "Jay, zeig die Weltuhren."],
+        know: "Their time zones are Open-Meteo's, summer time included, read once a day; without the internet a city shows its name and no time rather than a guess.",
+    },
+    Explanation {
+        id: "earth_forecast",
+        title: "The forecast there",
+        what: "With the Earth up, ask for a place's weather ahead (\"what's the weather there tomorrow?\", \"what's the weather like this weekend in Rome?\") and he says the days asked, the high, the low, the sky and the chance of rain, while a card beside the place shows its next three days.",
+        say: &["Jay, what's the weather there tomorrow?", "Jay, what's the weather like this weekend in Rome?", "Jay, wie wird das Wetter morgen in Tokio?"],
+        know: "\"There\" is the place on the map. The forecast is Open-Meteo's, up to two weeks ahead. \"What's the weather tomorrow?\" names no place and stays the weather at your home; with the Earth closed a place's day ahead is answered as before, without the card.",
+    },
+    Explanation {
+        id: "photo_where",
+        title: "Where a photo was taken",
+        what: "With a photo up, ask where it was taken and the Earth flies to the spot its camera wrote into it (the EXIF position), pinned with the photo's name and the day it was taken.",
+        say: &["Jay, where was this photo taken?", "Jay, wo wurde dieses Foto aufgenommen?"],
+        know: "Phones write the position into a photo when their location is on; pictures from the web and most screenshots hold none, and then he says so.",
+    },
     Explanation {
         id: "earth_distance",
         title: "How far is it?",

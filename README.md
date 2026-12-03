@@ -234,6 +234,20 @@ Three panels open by voice, each in a window of its own, and close with "close t
   until then. With the Earth's window in front, the arrow keys move the map, plus and minus (or
   Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up and Home flies back
   out to the globe; the wheel zooms on the spot under the pointer.
+  "Show the wind" ("zeig mir den Wind") draws the wind over the part of the Earth in view as
+  streaks of light drifting with it, longer and brighter the stronger it blows; "show the
+  temperatures" sets the temperature now across the view, warm in the accent, cold in the deep
+  tone; "show the world clocks" the local time of sixteen big cities beside their dials, ticking.
+  All three come from Open-Meteo (a grid for the view in one request once it rests, kept half an
+  hour; the time zones for the day); "hide the wind" takes one off again. "What's the weather
+  there tomorrow?", "what's the weather like this weekend in Rome?" or "wie wird das Wetter
+  morgen in Tokio?" says the forecast of the days asked and sets the next three on a card beside
+  the place (while the Earth is up; "what's the weather tomorrow?" names no place and stays the
+  weather at home). A place found once is kept (`config/earth_cache/places.json`, the newest
+  400), so the next time it flies at once and needs no network; the map loads the tiles around
+  the view, and where a flight will end, ahead. With a photo up, "where was this photo taken?"
+  ("wo wurde dieses Foto aufgenommen?") reads the position in its EXIF and flies the Earth there,
+  a pin with the photo's name and the day it was taken; a photo without one is said as such.
 
 "Open a few random windows" leaves the choice to him: he opens two to four of his own views
 and says which ("open three random windows" opens three). Asked for his opinion he gives one,
