@@ -94,6 +94,11 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-03",
         name: "The Earth up close, and all sound at a word",
         entries: &[
+            new("Four ways of thinking", "His rings think in one of four ways, picked at random each time he starts.", "thinking_ways"),
+            new("You can see him speak", "While he speaks, rings of light leave his core with his voice, between his words too.", "voice_waves"),
+            fixed("Windows open where you are", "Windows open on your main monitor, or on the monitor you clicked on in J.A.I."),
+            fixed("Windows close once", "Closed with its CLOSE key, a window played its closing animation twice; now once."),
+            better("The orb snaps to the middle less", "Dragged by hand, the orb takes the middle only when let go right on it, not a hand away."),
             fixed("The angle stays when you zoom", "Zooming out no longer stands a tilted Earth up straight: it keeps its angle at every height."),
             fixed("Planes point the right way", "On a turned Earth, the planes pointed as if north were up; now each points along its track."),
             fixed("No old place named in flight", "On a flight from Tokyo to Berlin, the corner still named Japan over Germany; now it lets go."),
@@ -1059,6 +1064,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "It is the simple core's way of thinking (the complex core is a sphere in space already), and the corner orb shows it too. When the answer is ready he turns back to face you: the rings slide together, the streak shrinks to nothing and his name comes back. Asleep he stands side on too, but still.",
     },
     Explanation {
+        id: "thinking_ways",
+        title: "Four ways of thinking",
+        what: "Each time he starts to think, his core of rings takes one of four ways, picked at random. Side on, as before: the rings turn about an upright hinge and one sweep of light runs his voice ring. Bowed: they tip over a level hinge, stacked top to bottom, with two sweeps running the other way round. Turning: the hinge itself goes round him, like a gyroscope's. Slanted: they lean on a diagonal hinge, three sweeps run, and the white gimbal turns right over.",
+        say: &["Jay, why is the sky blue?"],
+        know: "It is the simple core's (the complex sphere thinks as it always did), and the corner orb shows it too. He keeps one way for the whole of an answer, and if his rings already stand (asleep) he keeps the way he had, so nothing jumps.",
+    },
+    Explanation {
+        id: "voice_waves",
+        title: "You can see him speak",
+        what: "While he speaks, rings of light leave his core: born white-hot at its outer ring, they run outwards and fade through his colour, three at a time, as bright as he is loud. They run on between his words, so you can tell he is still speaking, and stop a moment after he has finished. His core also swells a little more with his voice.",
+        say: &["Jay, what time is it?"],
+        know: "Both cores show it, the simple rings and the complex sphere, and so does the corner orb.",
+    },
+    Explanation {
         id: "brain",
         title: "A brain on the processor",
         what: "His language model runs on the processor alone: Qwen3.5 2B in 4 bits, one file of 1.3 GB, on llama.cpp's server, which he starts hidden and stops with himself. It takes about 2.3 GB of memory and no video memory, so a game or a wallpaper has the whole graphics card, and a PC without one runs him just the same. Most orders never reach the model at all: his own rules read them in milliseconds.",
@@ -1912,9 +1931,11 @@ mod tests {
     /// language model, so he thinks while Sir watches.
     #[test]
     fn the_try_for_thinking_in_depth_makes_him_think() {
-        let feature = EXPLANATIONS.iter().find(|e| e.id == "thinking_in_depth").expect("explained");
-        for said in feature.say {
-            assert_eq!(crate::phrasings::route(&crate::wake::canon(said)), None, "\"{said}\"");
+        for id in ["thinking_in_depth", "thinking_ways"] {
+            let feature = EXPLANATIONS.iter().find(|e| e.id == id).expect("explained");
+            for said in feature.say {
+                assert_eq!(crate::phrasings::route(&crate::wake::canon(said)), None, "\"{said}\"");
+            }
         }
     }
 

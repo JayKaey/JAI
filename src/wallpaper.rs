@@ -557,15 +557,57 @@ pub fn monitor_in_use(monitors: &[crate::monitors::Monitor]) -> Option<crate::mo
     if let Some(own) = crate::gui::test_session_monitor() {
         return monitors.iter().find(|m| m.index == own).cloned();
     }
+    let in_use = in_front(monitors).or_else(|| crate::monitors::primary(monitors));
+    // A game fills that monitor: his orb waits on another one until it closes.
+    let other = in_use.filter(|_| crate::hud_feel::game_in_front()).and_then(|game| monitors.iter().find(|m| m.index != game.index));
+    other.or(in_use).cloned()
+}
+
+/// The monitor the window in front is on (another program's), else the one under the pointer.
+fn in_front(monitors: &[crate::monitors::Monitor]) -> Option<&crate::monitors::Monitor> {
     #[cfg(windows)]
     let at = crate::win32_desktop::foreground_rect().map(|[l, t, r, b]| ((l + r) / 2, (t + b) / 2)).or_else(crate::win32_desktop::cursor);
     // (KDE: Wayland tells no program where the pointer is.)
     #[cfg(not(windows))]
     let at = crate::plasma::active().filter(|w| w.pid != std::process::id()).map(|w| (w.geometry[0] + w.geometry[2] / 2, w.geometry[1] + w.geometry[3] / 2));
-    let in_use = at.and_then(|(x, y)| monitors.iter().find(|m| m.contains(x, y))).or_else(|| crate::monitors::primary(monitors));
-    // A game fills that monitor: his orb and windows wait on another one until it closes.
-    let other = in_use.filter(|_| crate::hud_feel::game_in_front()).and_then(|game| monitors.iter().find(|m| m.index != game.index));
-    other.or(in_use).cloned()
+    at.and_then(|(x, y)| monitors.iter().find(|m| m.contains(x, y)))
+}
+
+/// Where (the screen's pixels) and when Sir last pressed a mouse button in a window of J.A.I.'s.
+static CLICKED: Mutex<Option<(Instant, (i32, i32))>> = Mutex::new(None);
+/// How long after such a press a window that opens counts as opened by it.
+const CLICK_COUNTS: Duration = Duration::from_secs(3);
+
+/// Notes a press in a window of his (every window's first pass looks: `gui::pace_by_the_screen`).
+pub fn note_click() {
+    #[cfg(windows)]
+    let at = crate::win32_desktop::cursor();
+    #[cfg(not(windows))]
+    let at = crate::x11::pointer().map(|(x, y, _)| (x, y));
+    if let Some(at) = at {
+        *lock(&CLICKED) = Some((Instant::now(), at));
+    }
+}
+
+/// The monitor a window of his opens on (Sir, 2026-12-03: "always on my main monitor or the
+/// monitor where the menu item like 'console' is clicked"): where he pressed in a window of
+/// J.A.I.'s a moment ago, else his main monitor; while a game is in front, never the game's.
+/// (Not the window in front: his browser on the second monitor drew the console there.)
+pub fn monitor_for_windows(monitors: &[crate::monitors::Monitor]) -> Option<crate::monitors::Monitor> {
+    if let Some(own) = crate::gui::test_session_monitor() {
+        return monitors.iter().find(|m| m.index == own).cloned();
+    }
+    let clicked = (*lock(&CLICKED)).filter(|(when, _)| when.elapsed() < CLICK_COUNTS).map(|(_, at)| at);
+    let game = crate::hud_feel::game_in_front().then(|| in_front(monitors)).flatten();
+    window_monitor(monitors, clicked, game).cloned()
+}
+
+fn window_monitor<'a>(monitors: &'a [crate::monitors::Monitor], clicked: Option<(i32, i32)>, game: Option<&crate::monitors::Monitor>) -> Option<&'a crate::monitors::Monitor> {
+    let on = clicked.and_then(|(x, y)| monitors.iter().find(|m| m.contains(x, y))).or_else(|| crate::monitors::primary(monitors))?;
+    match game {
+        Some(game) if game.index == on.index => monitors.iter().find(|m| m.index != game.index).or(Some(on)),
+        _ => Some(on),
+    }
 }
 
 /// Whether Sir holds the left mouse button down right now.
@@ -813,6 +855,21 @@ mod tests {
         assert_eq!(rect_for(true, &three), Some([-1080, -290, 5120, 1630]), "the box around all of them");
         assert_eq!(rect_for(false, &three), Some([0, 0, 2560, 1440]), "his first one");
         assert_eq!(rect_for(true, &[]), None);
+    }
+
+    /// A window opens on his main monitor, or where he clicked in J.A.I. a moment ago; never on
+    /// the one a game fills. (Sir's log, 2026-12-03: the console opened on the main monitor, then
+    /// six seconds later on the right one, wherever the window in front stood.)
+    #[test]
+    fn windows_open_on_the_main_monitor_or_where_he_clicked() {
+        let three = [monitor(2, [2560, 0, 5120, 1440], false), monitor(1, [0, 0, 2560, 1440], true), monitor(3, [-1080, -290, 0, 1630], false)];
+        let index = |m: Option<&crate::monitors::Monitor>| m.map(|m| m.index);
+        assert_eq!(index(window_monitor(&three, None, None)), Some(1), "said aloud: the main monitor");
+        assert_eq!(index(window_monitor(&three, Some((3620, 376)), None)), Some(2), "clicked on the right one: there");
+        assert_eq!(index(window_monitor(&three, Some((-500, 900)), None)), Some(3));
+        assert_eq!(index(window_monitor(&three, Some((99_999, 0)), None)), Some(1), "a press off every monitor: the main one");
+        assert_eq!(index(window_monitor(&three, None, Some(&three[1]))), Some(2), "a game on the main one: another");
+        assert_eq!(index(window_monitor(&three, None, Some(&three[0]))), Some(1), "a game elsewhere changes nothing");
     }
 
     fn state() -> State {

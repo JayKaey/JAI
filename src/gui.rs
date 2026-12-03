@@ -1129,10 +1129,10 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
     if let Some([x, y, w, h]) = builder.title.as_deref().filter(|_| piece).and_then(|title| crate::own_windows::opening_place(title, code, by_order, |before| make_way(title, before))) {
         return builder.with_position(pos2(x as f32, y as f32) / scale).with_inner_size(vec2(w as f32, h as f32) / scale);
     }
-    // Every other window opens in the middle of the monitor Sir is using, not always on his
-    // first one, at the size he last gave it, never larger than that monitor. (His choices of
-    // 2026-11-13, "Windows open where you work", and 2026-11-26, "JAI should always try to open
-    // windows in the middle of the screen".)
+    // Every other window opens in the middle of his main monitor, or of the one he clicked on in
+    // J.A.I., at the size he last gave it, never larger than that monitor. (His choices of
+    // 2026-11-26, "JAI should always try to open windows in the middle of the screen", and
+    // 2026-12-03, "always on my main monitor or the monitor where the menu item is clicked".)
     let builder = match builder.title.as_deref().filter(|_| !piece).and_then(|title| crate::own_windows::opening_place(title, code, by_order, |before| before)) {
         Some([_, _, w, h]) => builder.with_inner_size(vec2(w as f32, h as f32) / scale),
         None => builder,
@@ -1226,14 +1226,14 @@ fn middle_shift(group: Rect, room: Rect) -> Vec2 {
 }
 
 /// How far a report's cards (`group`: what holds them all, the board's points) move to open in
-/// the middle of the monitor Sir is using, as every window of his does: in the middle of the
+/// the middle of the monitor his windows open on (`monitor_for_windows`): in the middle of the
 /// board's own `area` there (it keeps clear of his column and strips), of another monitor's work
 /// area else. (Sir's picture of 2026-11-27: the calendar's card came up in the board's top left
 /// corner, over the system column's daily briefing; 2026-12-01: "wrong places".)
 pub(crate) fn to_the_middle(ctx: &egui::Context, group: Rect, area: Rect) -> Vec2 {
     let (origin, scale) = (board_to_screen(ctx, Pos2::ZERO).to_vec2(), points_scale());
     let monitors = crate::monitors::recent();
-    let work = crate::wallpaper::monitor_in_use(&monitors).map(|m| Rect::from_min_max(pos2(m.work[0] as f32, m.work[1] as f32) / scale, pos2(m.work[2] as f32, m.work[3] as f32) / scale).translate(-origin));
+    let work = crate::wallpaper::monitor_for_windows(&monitors).map(|m| Rect::from_min_max(pos2(m.work[0] as f32, m.work[1] as f32) / scale, pos2(m.work[2] as f32, m.work[3] as f32) / scale).translate(-origin));
     middle_shift(group, work.filter(|work| !work.contains(area.center())).map_or(area, |work| work.shrink(crate::holo_stage::GAP)))
 }
 
@@ -1254,7 +1254,8 @@ fn room_to_grow(ctx: &egui::Context, title: &str, height: f32) {
 }
 
 /// Where a window of JAI's own that has no place of its own opens (points): in the middle of
-/// the monitor Sir is using, no larger than its work area, and his windows that stand there
+/// his main monitor, or of the one he just clicked on in J.A.I. (`wallpaper::monitor_for_windows`),
+/// no larger than its work area, and his windows that stand there
 /// make way for it ("overlap the windows" leaves them be); beside a game, on a monitor the game
 /// is not on ("A game is left alone"). The same place for as long as the window is asked for
 /// (by its title), so a window Sir has moved is never pulled back.
@@ -1274,8 +1275,8 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Rect> {
         return Some(*at);
     }
     let monitors = crate::monitors::recent();
-    // (monitor_in_use already keeps off a game's monitor: a second swap here went back onto it.)
-    let on = crate::wallpaper::monitor_in_use(&monitors)?;
+    // (monitor_for_windows already keeps off a game's monitor: a second swap here went back onto it.)
+    let on = crate::wallpaper::monitor_for_windows(&monitors)?;
     let scale = points_scale();
     let points = |r: [i32; 4]| Rect::from_min_max(pos2(r[0] as f32, r[1] as f32) / scale, pos2(r[2] as f32, r[3] as f32) / scale);
     let work = points(on.work);
@@ -1290,7 +1291,7 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Rect> {
         make_way_before_shown(work, at, places.iter_mut().filter(|(t, _)| !standing.contains(t)).map(|(_, (rect, _))| rect));
         crate::own_windows::make_room([at.left(), at.top(), at.right(), at.bottom()].map(|v| (v * scale).round() as i32), None);
     }
-    info!("[HUD] '{title}' opens at {:.0},{:.0}, in the middle of the monitor in use", at.min.x, at.min.y);
+    info!("[HUD] '{title}' opens at {:.0},{:.0}, in the middle of its monitor", at.min.x, at.min.y);
     places.insert(title, (at, now));
     Some(at)
 }
@@ -1393,6 +1394,10 @@ fn pace_by_the_screen(ctx: &egui::Context) {
         Arc::new(|ctx| {
             if ctx.output(|o| o.num_completed_passes) == 0 {
                 pace(ctx.viewport_id());
+                // (And a press in any window of his: what opens next opens on that monitor.)
+                if ctx.input(|i| i.pointer.any_pressed()) {
+                    crate::wallpaper::note_click();
+                }
             }
         }),
     );
@@ -4409,7 +4414,7 @@ fn hud_age() -> f32 {
 
 /// A dragged emblem let go this near the middle of the screen (a share of its shorter side)
 /// takes the middle.
-const EMBLEM_SNAP: f32 = 0.09;
+const EMBLEM_SNAP: f32 = 0.02;
 
 /// How dark night mode makes the HUD (the share of black laid over it).
 const NIGHT_DIM: f32 = 0.42;
@@ -8020,6 +8025,9 @@ fn reveal_when_drawn(ctx: &egui::Context) {
                 wm::run_detached(move || {
                     if let Some(hwnd) = wm::own_window(&title) {
                         desk::raise(hwnd);
+                        // (Marked from the start: closed at once, no other program plays its close.)
+                        #[cfg(windows)]
+                        crate::win32_desktop::own_exit(hwnd);
                     }
                 });
             });
@@ -9210,6 +9218,8 @@ pub(crate) fn own_block(ctx: &egui::Context, id: &str, title: &str, size: [f32; 
     }
     // (Closed by its view (`open` false): it plays its exit, then goes.)
     if !detached_keep(ctx, viewport, open) {
+        // (Its [ CLOSE ] seen again in its exit's last frame is no close of its next opening.)
+        lock(&CLOSED_BY_KEY).retain(|v| *v != viewport);
         return false;
     }
     if open {
@@ -9245,9 +9255,11 @@ pub(crate) fn own_block(ctx: &egui::Context, id: &str, title: &str, size: [f32; 
             ctx.request_repaint_of(ViewportId::ROOT);
         }
     });
+    // (Its motions go once its exit has played (`detached_keep`). Forgotten here, while its window
+    // still stood, its next frame came up as a new window and the board played its exit again:
+    // Sir, 2026-12-03, "the closing animation plays double".)
     if closed {
         crate::hud_dock::window_gone(id);
-        lock(&DETACHED_MOTIONS).forget(viewport);
         lock(&OWN_DRAWN).remove(&viewport);
     }
     closed
@@ -11471,6 +11483,51 @@ mod tests {
         assert!(detached_keep(&ctx, viewport, true));
         assert!(!lock(&DETACHED_MOTIONS).leaving.contains_key(&viewport), "its exit is over: it is drawn as a window again");
         lock(&DETACHED_MOTIONS).forget(viewport);
+    }
+
+    /// 2026-12-03, Sir: "the closing animation plays double". Closed by its [ CLOSE ], a view in
+    /// a window of its own (`own_block`: the console, the settings) forgot its motions while the
+    /// window still stood: its next frame came up as a new window (his log: "shows itself") and
+    /// the board played its exit again ("plays its exit", 20 to 90 ms later). The frames as
+    /// eframe runs them: the board's, then the window's own.
+    #[test]
+    fn a_window_closed_by_its_key_plays_its_exit_once() {
+        let _g = crate::hud_dock::test_lock();
+        let was = crate::hud_dock::all_own();
+        crate::hud_dock::set_all_own(true);
+        let ctx = egui::Context::default();
+        holo::install_fonts(&ctx);
+        ctx.set_embed_viewports(false);
+        let id = "test_exit_once";
+        let viewport = ViewportId::from_hash_of(format!("jai_block_{id}"));
+        let input = |at: ViewportId| {
+            let mut input = egui::RawInput { viewport_id: at, ..Default::default() };
+            for v in [ViewportId::ROOT, viewport] {
+                input.viewports.insert(v, egui::ViewportInfo::default());
+            }
+            input
+        };
+        let board = |open: bool| {
+            let mut closed = false;
+            let out = ctx.run(input(ViewportId::ROOT), |ctx| closed = own_block(ctx, id, "Test // exit once", [400.0, 300.0], 1, open, |ui| { ui.label("x"); }));
+            (closed, out.viewport_output.get(&viewport).and_then(|v| v.viewport_ui_cb.clone()))
+        };
+        let window = |cb: &dyn Fn(&egui::Context)| {
+            let _ = ctx.run(input(viewport), |ctx| cb(ctx));
+        };
+        let cb = board(true).1.expect("its window");
+        window(&*cb);
+        window(&*cb);
+        // Its [ CLOSE ] was pressed: its exit has played, and its bar tells its view.
+        lock(&DETACHED_MOTIONS).leaving.insert(viewport, (Instant::now() - Duration::from_millis(300), true));
+        window(&*cb);
+        assert!(board(true).0, "its view hears of it");
+        // A frame of the window before the board's next: its last, no new entrance.
+        window(&*cb);
+        assert!(lock(&DETACHED_MOTIONS).leaving.contains_key(&viewport), "it came up as a new window");
+        assert!(board(false).1.is_none(), "its exit played again");
+        assert!(!lock(&DETACHED_MOTIONS).leaving.contains_key(&viewport) && !lock(&CLOSED_BY_KEY).contains(&viewport), "gone, and its next opening is not closed at once");
+        crate::hud_dock::set_all_own(was);
     }
 
     /// 2026-11-14, Sir: "I want to be able to drag the windows JAI creates". Only the letters

@@ -429,7 +429,7 @@ mod tests {
                 core.follow(crate::holo_core::CoreInputs { thinking: busy, ..Default::default() });
             }
             core.tick(1.0 / 30.0, 0.0, busy);
-            let look = crate::holo_core::CoreLook { word: if busy { "THINKING" } else { "STANDING BY" }, day_secs: 37_800.0, ..core.look() };
+            let look = crate::holo_core::CoreLook { word: if busy { "THINKING" } else { "STANDING BY" }, day_secs: 37_800.0, thought: 0, ..core.look() };
             let canvas = snap.render(1, |ctx| {
                 crate::gui::paint_canvas(ctx);
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| crate::holo_core::paint(ui.painter(), id, crate::holo_core::CoreStyle::Simple, centre, radius, &look));
@@ -466,18 +466,94 @@ mod tests {
         let side = 120usize;
         let mut core = Core::new(Pose::Front);
         core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
+        // Speaking as he thinks: his voice waves reach furthest.
+        core.set_mood(crate::holo_core::Mood::Speaking);
         for _ in 0..90 {
+            core.tick(1.0 / 30.0, 0.6, true);
+        }
+        for way in 0..crate::holo_core::WAYS_OF_THINKING {
+            core.thought = way;
+            let mut snap = Snapshot::new(vec2(side as f32, side as f32));
+            let canvas = snap.render(1, |ctx| {
+                crate::gui::paint_canvas(ctx);
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| core.paint_in_crisp(ui.painter(), egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(side as f32, side as f32))));
+            });
+            let brightest = |pixels: &mut dyn Iterator<Item = (usize, usize)>| pixels.map(|(x, y)| canvas.pixel(x, y).into_iter().max().unwrap_or(0)).max().unwrap_or(0);
+            let edge = brightest(&mut (0..side).flat_map(|i| [(i, 0), (i, side - 1), (0, i), (side - 1, i)]));
+            let inside = brightest(&mut (0..side * side).map(|i| (i % side, i / side)));
+            assert!(inside > 200 && edge < 150, "way {way}, side on in a small window: brightest {inside}, at the edge {edge}");
+        }
+    }
+
+    /// His ways of thinking side by side, each a second and a half in: each parts its rings past
+    /// the reference ring, and each looks plainly unlike the first.
+    #[test]
+    fn snapshot_core_ways_of_thinking() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let side = 520usize;
+        let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
+        let mut core = Core::new(Pose::Front);
+        core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
+        for _ in 0..45 {
             core.tick(1.0 / 30.0, 0.0, true);
         }
-        let mut snap = Snapshot::new(vec2(side as f32, side as f32));
-        let canvas = snap.render(1, |ctx| {
-            crate::gui::paint_canvas(ctx);
-            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| core.paint_in_crisp(ui.painter(), egui::Rect::from_min_size(egui::Pos2::ZERO, vec2(side as f32, side as f32))));
-        });
-        let brightest = |pixels: &mut dyn Iterator<Item = (usize, usize)>| pixels.map(|(x, y)| canvas.pixel(x, y).into_iter().max().unwrap_or(0)).max().unwrap_or(0);
-        let edge = brightest(&mut (0..side).flat_map(|i| [(i, 0), (i, side - 1), (0, i), (side - 1, i)]));
-        let inside = brightest(&mut (0..side * side).map(|i| (i % side, i / side)));
-        assert!(inside > 200 && edge < 150, "side on in a small window: brightest {inside}, at the edge {edge}");
+        let mut frames = Vec::new();
+        for way in 0..crate::holo_core::WAYS_OF_THINKING {
+            let look = crate::holo_core::CoreLook { word: "THINKING", day_secs: 37_800.0, thought: way, ..core.look() };
+            let canvas = Snapshot::new(vec2(side as f32, side as f32)).render(1, |ctx| {
+                crate::gui::paint_canvas(ctx);
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| crate::holo_core::paint(ui.painter(), egui::Id::new(("ways", way)), crate::holo_core::CoreStyle::Simple, centre, radius, &look));
+            });
+            let far = (0..side * side).map(|i| (i % side, i / side)).filter(|&(x, y)| canvas.pixel(x, y).iter().any(|v| *v > 200)).map(|(x, y)| pos2(x as f32 + 0.5, y as f32 + 0.5).distance(centre) / radius).fold(0.0f32, f32::max);
+            assert!(far > 1.03, "way {way}: the layers part past the reference ring ({far})");
+            frames.push(image::RgbImage::from_fn(side as u32, side as u32, |x, y| image::Rgb(canvas.pixel(x as usize, y as usize))));
+        }
+        for (way, frame) in frames.iter().enumerate().skip(1) {
+            let unlike = frame.pixels().zip(frames[0].pixels()).filter(|(a, b)| a.0.iter().zip(b.0).any(|(a, b)| a.abs_diff(b) > 60)).count();
+            assert!(unlike > 3000, "way {way} looks like the first: {unlike} pixels apart");
+        }
+        let dir = PathBuf::from("target").join("ui-snapshots").join(crate::holo_theme::picture_set().unwrap_or(""));
+        let _ = std::fs::create_dir_all(&dir);
+        let strip = image::RgbImage::from_fn((side * frames.len()) as u32, side as u32, |x, y| *frames[x as usize / side].get_pixel(x % side as u32, y));
+        strip.save(dir.join("core_ways_of_thinking.png")).expect("writing the strip");
+    }
+
+    /// Speaking, his voice leaves him as rings of light past the reference ring, all the while
+    /// he speaks: plain beside him at rest, where that ring holds almost nothing.
+    #[test]
+    fn snapshot_core_speaking() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let side = 560usize;
+        let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
+        let mut core = Core::new(Pose::Front);
+        let mut moments = Vec::new();
+        let mut outside = |canvas: &Canvas| {
+            let ring = (0..side * side).map(|i| (i % side, i / side)).filter(|&(x, y)| (1.06..1.3).contains(&(pos2(x as f32 + 0.5, y as f32 + 0.5).distance(centre) / radius)));
+            let (sum, n) = ring.fold((0u64, 0u64), |(s, n), (x, y)| (s + *canvas.pixel(x, y).iter().max().unwrap_or(&0) as u64, n + 1));
+            moments.push(image::RgbImage::from_fn(side as u32, side as u32, |x, y| image::Rgb(canvas.pixel(x as usize, y as usize))));
+            sum as f32 / n.max(1) as f32
+        };
+        let draw = |core: &Core, word: &'static str| {
+            let look = crate::holo_core::CoreLook { word, day_secs: 37_800.0, ..core.look() };
+            Snapshot::new(vec2(side as f32, side as f32)).render(1, |ctx| {
+                crate::gui::paint_canvas(ctx);
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| crate::holo_core::paint(ui.painter(), egui::Id::new("speaking-core"), crate::holo_core::CoreStyle::Simple, centre, radius, &look));
+            })
+        };
+        let rest = outside(&draw(&core, "STANDING BY"));
+        core.set_mood(crate::holo_core::Mood::Speaking);
+        let mut speaking = f32::MAX;
+        for k in 0..3 {
+            for _ in 0..(if k == 0 { 24 } else { 8 }) {
+                core.tick(1.0 / 30.0, 0.6, false);
+            }
+            speaking = speaking.min(outside(&draw(&core, "SPEAKING")));
+        }
+        assert!(speaking > 3.0 * rest.max(1.0), "speaking shows past his rings: {speaking} beside {rest} at rest");
+        let dir = PathBuf::from("target").join("ui-snapshots").join(crate::holo_theme::picture_set().unwrap_or(""));
+        let _ = std::fs::create_dir_all(&dir);
+        let strip = image::RgbImage::from_fn((side * moments.len()) as u32, side as u32, |x, y| *moments[x as usize / side].get_pixel(x % side as u32, y));
+        strip.save(dir.join("core_speaking.png")).expect("writing the strip");
     }
 
     /// The display's finish over the emblem: scan lines, grain and the glass (uneven light,

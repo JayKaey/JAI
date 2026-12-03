@@ -77,11 +77,62 @@ pub struct CoreLook {
     pub runs: [f32; crate::holo_mind::SHELLS],
     /// All the PC's sound is muted (`audio_mixer::all_muted`): the mute mark under him.
     pub sound_off: bool,
+    /// Which of his ways of thinking the simple core shows (`THOUGHTS`).
+    pub thought: usize,
+    /// 0 silent … 1 speaking, eased: his voice waves run while he speaks, between words too.
+    pub talk: f32,
 }
 
 impl Default for CoreLook {
     fn default() -> Self {
-        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS], sound_off: false }
+        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS], sound_off: false, thought: 0, talk: 0.0 }
+    }
+}
+
+/// One of his ways of thinking: how the simple core's rings stand and move while he thinks.
+#[derive(Clone, Copy)]
+struct Thought {
+    /// The hinge the rings turn about (its angle on screen), and how fast it goes round him
+    /// while he thinks (radians a second of thinking; 0, it stays put).
+    hinge: f32,
+    precess: f32,
+    /// How far over the rings turn (radians).
+    yaw: f32,
+    /// Sweeps of light on his voice ring, evenly apart, and their speed (negative: the other way).
+    sweeps: usize,
+    sweep: f32,
+    /// The white gimbal: 0, it swings to and fro across the band; else it turns right over at
+    /// this speed (radians a second of thinking).
+    roll: f32,
+}
+
+pub(crate) const WAYS_OF_THINKING: usize = 4;
+
+/// His ways of thinking, one picked at random each time he starts (`Core::step`): side on like
+/// ROSE (his first), bowed over a level hinge, turning round like a gyroscope's precession, and
+/// leaning on a slant with the gimbal turning right over.
+const THOUGHTS: [Thought; WAYS_OF_THINKING] = [
+    Thought { hinge: PI / 2.0 - 0.18, precess: 0.0, yaw: 0.98, sweeps: 1, sweep: 3.4, roll: 0.0 },
+    Thought { hinge: -0.16, precess: 0.0, yaw: 1.05, sweeps: 2, sweep: -2.9, roll: 0.0 },
+    Thought { hinge: PI / 2.0 - 0.18, precess: 0.7, yaw: 0.92, sweeps: 1, sweep: 4.4, roll: 0.0 },
+    Thought { hinge: PI / 4.0, precess: 0.0, yaw: 1.15, sweeps: 3, sweep: 2.4, roll: 2.1 },
+];
+
+/// His voice leaving him while he speaks (`CoreLook::talk`): rings of light born at `from` run
+/// out to `to`, white-hot falling off through the accent into the deep tone, three in flight and
+/// as bright as he is loud. Between words they run on, fainter: he is still speaking.
+pub(crate) fn talk_waves(light: &mut Light, c: Pos2, from: f32, to: f32, width: f32, look: &CoreLook) {
+    if look.talk < 0.005 {
+        return;
+    }
+    let t = holo::theme();
+    let loud = look.talk * (0.5 + 0.5 * look.voice.sqrt()) * look.alpha;
+    for k in 0..3 {
+        let run = (look.clock * 1.1 + k as f32 / 3.0).fract();
+        // (Born quickly, gone slowly: no ring pops into being or out of it.)
+        let fade = (run * 6.0).min(1.0) * (1.0 - run);
+        let colour = if run < 0.5 { mix(t.hot(), t.accent(), 2.0 * run) } else { mix(t.accent(), t.deep(), 2.0 * run - 1.0) };
+        light.ring(c, from + (to - from) * run, width * (2.0 - run), a(colour, fade * loud));
     }
 }
 
@@ -270,8 +321,10 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     let mut light = glow(p, id, c, r * (1.34 + 0.36 * stand), look.crisp);
     light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha;
     let focal = r * 5.0;
-    let hinge = PI / 2.0 - 0.18 + 0.05 * depth * (clock * 0.23).sin();
-    let yaw = -stand * (0.98 + 0.11 * depth * (clock * 0.41).sin());
+    // Which way he thinks this time: the hinge's lean and turn, how far over the rings go.
+    let way = THOUGHTS[look.thought % WAYS_OF_THINKING];
+    let hinge = way.hinge + way.precess * look.whirl + 0.05 * depth * (clock * 0.23).sin();
+    let yaw = -stand * (way.yaw + 0.11 * depth * (clock * 0.41).sin());
     let view = |lift: f32| Tilted::new(c, hinge, yaw, focal).lifted(lift * stand * u);
 
     // The outer reference ring with its four bearings; it never tilts.
@@ -386,7 +439,8 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         // gimbal on it that swings across the band while he thinks, a bright bead running it.
         let hinge_line = vec2(hinge.cos(), hinge.sin()) * 52.6 * u;
         light.seg(c - hinge_line, c + hinge_line, w, a(ink, 0.55 * stand * alpha));
-        let gimbal = Tilted::new(c, hinge, yaw - stand * (0.35 + 0.45 * look.busy * (clock * 0.8 + 0.6).sin()), focal);
+        let swing = if way.roll == 0.0 { 0.45 * look.busy * (clock * 0.8 + 0.6).sin() } else { way.roll * look.whirl };
+        let gimbal = Tilted::new(c, hinge, yaw - stand * (0.35 + swing), focal);
         for d in 0..24 {
             let from = d as f32 * TAU / 24.0;
             gimbal.draw(&mut light, 50.0 * u, from, from + TAU / 24.0 * 0.8, w.max(0.8 * u), a(ink, 0.75 * stand * alpha));
@@ -399,18 +453,21 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     // The air inside the ring: it fills with light as he speaks.
     light.haze(c, (0.5 + 5.0 * look.voice + 1.2 * look.busy) * alpha * u.max(0.4));
 
-    // Thinking: a sweep of light runs his voice ring.
+    // Thinking: sweeps of light run his voice ring (one, or a few evenly apart, by his way).
     if look.busy > 0.02 {
-        let (head, n) = (clock * 3.4, 40);
-        let (mut pts, mut cols, mut widths) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
-        for i in 0..=n {
-            let along = i as f32 / n as f32;
-            let (at, z) = first.at(35.0 * u, head - 1.26 * (1.0 - along));
-            pts.push(at);
-            cols.push(by_depth(a(hot, along * along * look.busy * alpha), z, 35.0 * u));
-            widths.push((2.2 * u).max(w) * first.scale(z).powi(2));
+        let (n, tail) = (40, 1.26 * way.sweep.signum() / (way.sweeps as f32).sqrt());
+        for s in 0..way.sweeps {
+            let head = clock * way.sweep + s as f32 * TAU / way.sweeps as f32;
+            let (mut pts, mut cols, mut widths) = (Vec::with_capacity(n + 1), Vec::with_capacity(n + 1), Vec::with_capacity(n + 1));
+            for i in 0..=n {
+                let along = i as f32 / n as f32;
+                let (at, z) = first.at(35.0 * u, head - tail * (1.0 - along));
+                pts.push(at);
+                cols.push(by_depth(a(hot, along * along * look.busy * alpha), z, 35.0 * u));
+                widths.push((2.2 * u).max(w) * first.scale(z).powi(2));
+            }
+            light.tapered(&pts, &cols, false, &widths);
         }
-        light.tapered(&pts, &cols, false, &widths);
     }
     if depth > 0.01 {
         // The axis they all turn about, lit from end to end like a lens's flare.
@@ -426,6 +483,7 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         light.tapered(&pts, &cols, false, &widths);
         light.spark(c, 6.0 * u * depth, a(hot, 0.7 * depth * alpha));
     }
+    talk_waves(&mut light, c, 100.0 * u, 133.0 * u, thin * 1.4, look);
     light.paint(p);
 
     // The name, and under it what he is doing. Side on, the name gives way to the rings and
@@ -483,7 +541,7 @@ pub const CENTRE_RADIUS_SHARE: f32 = 0.17;
 const FAULT_SECS: f32 = 0.7;
 /// How far the core opens while he listens, swells with his own voice and with the music.
 const LISTEN_OPEN: f32 = 0.055;
-const VOICE_PULSE: f32 = 0.03;
+const VOICE_PULSE: f32 = 0.05;
 const MUSIC_PULSE: f32 = 0.045;
 
 /// The docked core's centre: bottom right, left of the text console while it is out
@@ -744,6 +802,9 @@ pub struct Core {
     rooms: Vec<Rect>,
     mood: Mood,
     listen: f32,
+    /// `CoreLook::talk` and `CoreLook::thought`.
+    talk: f32,
+    pub(crate) thought: usize,
     fault: f32,
     music: f32,
     sound_off: bool,
@@ -787,6 +848,8 @@ impl Core {
             rooms: Vec::new(),
             mood: Mood::Rest,
             listen: 0.0,
+            talk: 0.0,
+            thought: 0,
             fault: 0.0,
             music: 0.0,
             sound_off: false,
@@ -905,7 +968,13 @@ impl Core {
         self.clock += dt;
         (self.day_secs, self.word, self.sound_off) = (feed.day_secs, feed.word, feed.sound_off);
         self.listen = follow(self.listen, if self.mood == Mood::Listening { 1.0 } else { 0.0 }, 9.0, dt);
+        self.talk = follow(self.talk, if self.mood == Mood::Speaking { 1.0 } else { 0.0 }, 6.0, dt);
         self.fault = (self.fault - dt / FAULT_SECS).max(0.0);
+        // Starting to think with his rings lying flat, he takes one of his ways of thinking at
+        // random (standing already, as asleep, he keeps his: another hinge would jump).
+        if feed.busy && self.busy < 0.02 && self.tilt < 0.05 {
+            self.thought = (uuid::Uuid::new_v4().as_u128() % WAYS_OF_THINKING as u128) as usize;
+        }
         // Quick to rise, slower to fall, like a meter's needle.
         let rise = |now: f32, target: f32| follow(now, target.clamp(0.0, 1.0), if target > now { 34.0 } else { 9.0 }, dt);
         self.voice = rise(self.voice, feed.voice);
@@ -947,7 +1016,7 @@ impl Core {
     /// Whether anything is still moving (the HUD keeps drawing meanwhile).
     pub fn is_animating(&self) -> bool {
         let easing = |x: f32| x > 0.003 && x < 0.997;
-        if self.fault > 0.0 || self.music > 0.01 || easing(self.listen) || easing(self.wake) || self.voice > 0.004 || self.heard > 0.004 {
+        if self.fault > 0.0 || self.music > 0.01 || self.talk > 0.003 || easing(self.listen) || easing(self.wake) || self.voice > 0.004 || self.heard > 0.004 {
             return true;
         }
         let settling = (self.tilt - (1.0 - self.flat.to)).abs() > 1e-3 || self.tilt_v.abs() > 1e-3;
@@ -966,7 +1035,7 @@ impl Core {
         let centre = home.lerp(docked, dock);
         let radius = home_radius + (DOCKED_DIAMETER / 2.0 - home_radius) * dock;
         // At home he opens a little while he listens and swells with his own voice.
-        let alive = 1.0 + (1.0 - dock) * (LISTEN_OPEN * self.listen + MUSIC_PULSE * self.music + if self.mood == Mood::Speaking { VOICE_PULSE * self.voice } else { 0.0 });
+        let alive = 1.0 + (1.0 - dock) * (LISTEN_OPEN * self.listen + MUSIC_PULSE * self.music + VOICE_PULSE * self.voice * self.talk);
         CoreFrame { centre, radius: radius * alive, rest: radius, flat, dock }
     }
 
@@ -989,6 +1058,8 @@ impl Core {
             whirl: self.whirl,
             runs: self.runs,
             sound_off: self.sound_off,
+            thought: self.thought,
+            talk: self.talk,
         }
     }
 
@@ -1268,5 +1339,46 @@ mod tests {
         }
         assert_eq!(CoreStyle::of_word("louder"), None);
         assert_eq!(CoreStyle::default().name(), "simple");
+    }
+
+    /// Each time he starts to think from rest he takes one of his ways at random: every way
+    /// comes up, one thought keeps one way (a pause within it too), and rings already standing
+    /// (asleep) keep theirs, so the hinge never jumps.
+    #[test]
+    fn he_thinks_in_a_way_picked_at_random_and_never_jumps() {
+        let (mut seen, mut core) = ([0; WAYS_OF_THINKING], Core::new(Pose::Front));
+        for _ in 0..60 {
+            core.follow(CoreInputs { thinking: true, ..Default::default() });
+            core.step(1.0 / 60.0, &Feed { busy: true, ..Default::default() });
+            let way = core.look().thought;
+            settle(&mut core, 0.6, &Feed { busy: true, ..Default::default() });
+            settle(&mut core, 0.2, &Feed::default());
+            settle(&mut core, 0.3, &Feed { busy: true, ..Default::default() });
+            assert_eq!(core.look().thought, way, "one way for the whole of a thought");
+            seen[way] += 1;
+            core.follow(CoreInputs::default());
+            settle(&mut core, 1.5, &Feed::default());
+        }
+        assert!(seen.iter().all(|n| *n > 0), "every way comes up: {seen:?}");
+        let mut asleep = Core::new(Pose::Gyro);
+        asleep.thought = 2;
+        asleep.follow(CoreInputs { asleep: true, thinking: true, ..Default::default() });
+        settle(&mut asleep, 0.5, &Feed { busy: true, asleep: true, ..Default::default() });
+        assert_eq!(asleep.look().thought, 2, "standing already, he keeps his way");
+    }
+
+    /// Speaking shows all the while he speaks, between words too, and stops soon after.
+    #[test]
+    fn speaking_shows_all_the_while_and_stops_after() {
+        let mut core = Core::new(Pose::Front);
+        core.set_mood(Mood::Speaking);
+        settle(&mut core, 0.8, &Feed { voice: 0.6, ..Default::default() });
+        assert!(core.look().talk > 0.95 && core.frame(screen()).radius > core.frame(screen()).rest * 1.02);
+        settle(&mut core, 0.6, &Feed::default());
+        assert!(core.look().talk > 0.95 && core.is_animating(), "a gap between words: still speaking");
+        core.set_mood(Mood::Rest);
+        settle(&mut core, 1.5, &Feed::default());
+        assert!(core.look().talk < 0.003 && !core.is_animating(), "done: {}", core.look().talk);
+        assert_eq!(core.frame(screen()).radius, core.frame(screen()).rest);
     }
 }

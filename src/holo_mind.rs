@@ -447,6 +447,7 @@ fn paint_turned(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, yaw
     light.arc(c, r * 0.085 * pulse, 0.0, TAU, (r / 60.0).max(w * 1.5), lit(hot, 0.95 * alpha));
     light.arc(c, r * 0.122, clock * 0.8, clock * 0.8 + 4.4, line, lit(accent, 0.8 * energy));
     light.dashes(c, r * 0.150, -clock * 0.5, -clock * 0.5 + TAU, 0.16, 0.10, line, lit(accent, 0.55 * energy));
+    crate::holo_core::talk_waves(&mut light, c, r * 1.46, r * 1.64, line * 1.5, look);
     light.paint(p);
 
     if r >= 120.0 && !look.word.is_empty() {

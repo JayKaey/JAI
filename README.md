@@ -112,11 +112,15 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   to 150 percent". While he thinks, the simple core turns side on as ROSE's does: its rings
   stand as ellipses on one axis, the orbits come forward in white and the clock falls back, a
   white gimbal swings on the hinge across the band and the axis lights up as a streak; done, he
-  turns back to face you and the rings slide together. His icon is that core with "J.A.I." in its middle; on the
+  turns back to face you and the rings slide together. Each time he starts to think he takes one
+  of four ways at random: side on, bowed over a level hinge, turning round like a gyroscope, or
+  slanted with the gimbal turning right over. While he speaks, rings of light leave either core
+  with his voice, between his words too. His icon is that core with "J.A.I." in its middle; on the
   taskbar and in the tray it is a white "J" in his yellow rings.
 - **Windows.** Everything he opens is a window of Windows itself, never a block on the board
-  behind your icons. A new window opens in the middle of the monitor you are using, in front of
-  the others and never larger than that monitor; a report's cards come up there together. His
+  behind your icons. A new window opens in the middle of your main monitor, or of the monitor you
+  clicked on in J.A.I. to open it (a game's monitor never), in front of the others and never
+  larger than that monitor; a report's cards come up there together. His
   windows standing in its way glide aside to the nearest free spot, or on a full monitor to where
   they cover least ("overlap the windows" leaves them where they are); nothing lines up until you
   say "tidy the windows". A line ties each window to the core, and its header wears its number
