@@ -210,7 +210,9 @@ Three panels open by voice, each in a window of its own, and close with "close t
   is sharp to about 250 m and drawn larger below; a house reaching over the camera steps
   aside). Near the ground the map leans back into 3D as Google Earth does: the 3D key, "switch to 3D"
   or "tilt the map", or a drag with the right mouse button (up and down tilts it, across turns
-  it); "back to 2D" or the key again stands it straight down, north up. While the globe is up,
+  it); "back to 2D" or the key again stands it straight down, north up. Zooming out keeps the
+  angle, the globe included; while the map is turned a needle beside the keys points north, and
+  a click on it turns north up. While the globe is up,
   "show me the Statue of Liberty", "zoom to the Empire State Building" or "fly me to the Golden
   Gate Bridge" flies to any landmark OpenStreetMap knows by name (its best-known one, before a
   town of the same name): a building or a square close up among the houses in 3D, the one asked
@@ -221,9 +223,11 @@ Three panels open by voice, each in a window of its own, and close with "close t
   home is shown, else the biggest. "How far is Paris?" draws the great circle from the home with
   both ends named and its length halfway, and says it with the way it lies ("London is about 345
   kilometres north-west of Paris, Sir, as the crow flies"); "how far is it from Berlin to Tokyo?"
-  measures between two places, "how far is that?" to the place on the map, and a right-click to
-  the spot clicked ("how far is it to Freiburg?" stays the road's: the distance and driving time
-  from where you are). "What time is it in Tokyo?" flies there and reads the place's clock by its
+  measures between two places, "how far is that?" to the place on the map ("how far is it to
+  Freiburg?" stays the road's: the distance and driving time from where you are); past 300 km
+  he adds about how long a plane takes, as "how long is the flight to Tokyo?" asks. "Fly me from
+  Berlin to Tokyo" (or "flieg von Berlin nach Rom") draws the route, flies over the start and
+  then along it with a plane, saying its length and time in the air; a drag stops it. "What time is it in Tokyo?" flies there and reads the place's clock by its
   own time zone (Open-Meteo's; offline he says he can't reach it, never a guess from the
   longitude), and "what time is it there?" tells the time of the place on the map, as "what's
   the weather there?" (or "is it raining there?") tells its weather. "There" in an order of the
@@ -233,7 +237,13 @@ Three panels open by voice, each in a window of its own, and close with "close t
   the sun set?" (or rise, today or tomorrow) is worked out offline for the home, with how long
   until then. With the Earth's window in front, the arrow keys move the map, plus and minus (or
   Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up and Home flies back
-  out to the globe; the wheel zooms on the spot under the pointer.
+  out to the globe; the wheel zooms on the spot under the pointer. A right-click on the map opens
+  its menu (FLY HERE, HOW FAR FROM HOME, LOCAL TIME, WEATHER, SAVE THIS PLACE); Shift +
+  right-click marks the points of a path with its length beside the last, and Esc clears it. The
+  field at the top, FIND A PLACE, flies to what is typed into it on Enter. "Remember this place as
+  the cabin" (or "merk dir diesen Ort als Hütte") keeps the place on the map under that name in
+  his memory database and pins it; it is then a place like any town ("show me the cabin", "how
+  far is the cabin?"), "show my places" shows them all and "forget the cabin" takes one away.
 
 "Open a few random windows" leaves the choice to him: he opens two to four of his own views
 and says which ("open three random windows" opens three). Asked for his opinion he gives one,

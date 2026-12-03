@@ -883,15 +883,21 @@ vec2 merc_of(vec2 ll) {
 }
 
 vec4 globe_colour(vec2 s) {
+    // The camera circles the ground in the middle of the view, u_d - 1 from it, leaned back
+    // u_tilt.x and turned to u_tilt.y (as earth::GlobeView::tilted).
+    float sp = sin(u_tilt.x);
+    float cp = cos(u_tilt.x);
+    float sh = sin(u_tilt.y);
+    float ch = cos(u_tilt.y);
+    float l = u_d - 1.0;
+    vec3 eye = vec3(-sh * sp * l, -ch * sp * l, 1.0 + cp * l);
     vec2 q = vec2(s.x - u_centre.x, -(s.y - u_centre.y)) / u_f;
-    float a = dot(q, q) + 1.0;
-    float b = -2.0 * u_d;
-    float c = u_d * u_d - 1.0;
-    float disc = b * b - 4.0 * a * c;
-    float t = (-b - sqrt(max(disc, 0.0))) / (2.0 * a);
-    vec3 pv = normalize(vec3(q * t, u_d - t));
+    vec3 ray = normalize(vec3(sh * sp, ch * sp, -cp) + vec3(ch, -sh, 0.0) * q.x + vec3(sh * cp, ch * cp, sp) * q.y);
+    float b = dot(eye, ray);
+    float e2 = dot(eye, eye);
+    float t = -b - sqrt(max(b * b - e2 + 1.0, 0.0));
+    vec3 pv = normalize(eye + ray * t);
     vec3 n = u_basis * pv;
-    vec3 ray = normalize(vec3(q, -1.0));
     vec3 to_eye = u_basis * (-ray);
     vec2 ll = vec2(degrees(asin(clamp(n.z, -1.0, 1.0))), degrees(atan(n.y, n.x)));
     vec2 uv = vec2(ll.y / 360.0 + 0.5, 0.5 - ll.x / 180.0);
@@ -904,19 +910,18 @@ vec4 globe_colour(vec2 s) {
     vec2 dlly = vec2(dFdy(ll.x), duy.x * 360.0);
     vec3 col = ground(ll, dllx, dlly, uv, dux, duy, merc, dmx, dmy, n, to_eye, 1.0);
 
-    // The limb, anti-aliased in pixels.
-    float r_px = length(s - u_centre) * u_ppp;
-    float limb_px = u_f / sqrt(max(u_d * u_d - 1.0, 1e-6)) * u_ppp;
-    float cover = clamp(limb_px - r_px + 0.5, 0.0, 1.0);
+    // The limb, anti-aliased in pixels: how near the line of sight passes the Earth's centre
+    // (a ray pointing away from it passes nearest at the eye).
+    float miss = sqrt(max(b < 0.0 ? e2 - b * b : e2, 0.0));
+    float cover = clamp((1.0 - miss) / max(fwidth(miss), 1e-6) + 0.5, 0.0, 1.0);
 
     // The atmosphere: a fresnel rim inside the limb, a glow outside it (lighter on the day side).
     vec3 sky = mix(vec3(0.36, 0.62, 1.0), u_rim, 0.35 + 0.65 * u_holo);
     float mu = clamp(dot(pv, -ray), 0.0, 1.0);
     float side = mix(0.30 + 0.70 * smoothstep(-0.35, 0.35, dot(n, u_sun)), 1.0, max(u_holo, 1.0 - u_night));
     col += sky * pow(1.0 - mu, 3.0) * 0.55 * side;
-    float h = u_d * length(q) / sqrt(dot(q, q) + 1.0);
-    float above = max(h - 1.0, 0.0);
-    vec3 closest = normalize(vec3(0.0, 0.0, u_d) + ray * (u_d * -ray.z));
+    float above = max(miss - 1.0, 0.0);
+    vec3 closest = normalize(b < 0.0 ? eye - ray * b : eye);
     float halo_side = mix(0.25 + 0.75 * smoothstep(-0.4, 0.4, dot(u_basis * closest, u_sun)), 1.0, max(u_holo, 1.0 - u_night));
     vec3 halo = sky * (0.55 * exp(-above / 0.018) + 0.22 * exp(-above / 0.07)) * halo_side;
     return vec4(col * cover + halo * (1.0 - cover), cover);

@@ -2298,6 +2298,65 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     if SATELLITE.is_match(s) {
         return Some(earth("show_satellite"));
     }
+    // A place on the Earth by name, not "the moon", "the download" or "it".
+    let a_place = |p: &str| !not_a_place(p) && !NOT_ON_EARTH.is_match(p) && p.split_whitespace().count() <= 4;
+    // "Show my places", "remember this place as the cabin" (the place the Earth shows; "save this
+    // place" alone asks for a name), "forget the cabin", in English and in German.
+    static SHOW_PLACES: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:show|show\s+me|list|open|where\s+are|zeig|zeig\s+mir|zeige|zeige\s+mir)\s+)?(?:all\s+)?(?:my|meine|alle\s+meine)\s+(?:saved\s+|gespeicherten\s+)?(?:places|spots|orte|plätze|plaetze)$|^(?:what|which)\s+places\s+(?:have\s+i\s+saved|did\s+i\s+save)$|^welche\s+orte\s+habe\s+ich\s+gespeichert$")
+    });
+    if SHOW_PLACES.is_match(s) {
+        return Some(earth("show_places"));
+    }
+    static SAVE_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:remember|save|keep|bookmark|store)\s+(?:this|that|the)\s+(?:place|spot|location|view)(?:\s+(?:as|under)\s+(.+))?$",
+            r"|^(?:remember|save|bookmark)\s+(?:this|that|here)\s+as\s+(.+)$|^(?:name|call)\s+(?:this|that)\s+(?:place|spot|location)\s+(.+)$",
+            r"|^(?:merk|merke|speicher|speichere)\s+(?:dir\s+)?(?:diesen|den)\s+(?:ort|platz|punkt)(?:\s+als\s+(.+))?$",
+            r"|^(?:merk|merke|speicher|speichere)\s+(?:dir\s+)?(?:das|hier|dies)\s+als\s+(.+)$|^(?:nenn|nenne)\s+(?:diesen|den)\s+(?:ort|platz)\s+(.+)$",
+        ))
+    });
+    if let Some(c) = SAVE_PLACE.captures(s).filter(|_| up.earth) {
+        let name = (1..=6).find_map(|i| c.get(i)).map_or_else(|| "this place".to_string(), |m| original_case(text, m.as_str()));
+        return Some(json!({ "view": "earth", "action": "save_place", "name": name }));
+    }
+    static FORGET_PLACE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:forget|delete|remove|drop)\s+(?:the\s+|my\s+)?(?:saved\s+)?(?:place|spot)\s+(?:called\s+|named\s+)?(.+)$|^(?:remove|delete)\s+(.+?)\s+from\s+my\s+(?:saved\s+)?places$|^(?:vergiss|lösche|loesche|entferne)\s+(?:den\s+)?(?:gespeicherten\s+)?(?:ort|platz)\s+(.+)$|^(?:forget|delete|vergiss|lösche|loesche)\s+(.+)$")
+    });
+    if let Some(c) = FORGET_PLACE.captures(s) {
+        // ("Forget the cabin" alone only for a place he saved, with the Earth up.)
+        let (name, named) = (1..=3).find_map(|i| c.get(i)).map_or_else(|| (&c[4], false), |m| (m.as_str(), true));
+        if named || (up.earth && crate::earth::is_saved(name)) {
+            return Some(json!({ "view": "earth", "action": "forget_place", "name": original_case(text, name) }));
+        }
+    }
+    // "Fly me from Berlin to Tokyo", "flieg von Berlin nach Tokio": the route drawn and flown, its
+    // length and time in the air said (a live plane on a route is TRACK's).
+    static JOURNEY: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:fly|zoom)\s+(?:(?:me|us)\s+)?from\s+(.+?)\s+(?:to|over\s+to)\s+(.+)$|^(?:flieg|fliege)\s+(?:mich\s+|uns\s+)?von\s+(.+?)\s+(?:nach|zu|bis\s+nach)\s+(.+)$|^fly\s+(?:(?:me|us)\s+)?to\s+(.+?)\s+from\s+(.+)$")
+    });
+    if let Some(c) = JOURNEY.captures(s) {
+        let g = |i: usize| c.get(i).map_or("", |m| m.as_str());
+        let (from, to) = if c.get(5).is_some() { (g(6), g(5)) } else if c.get(3).is_some() { (g(3), g(4)) } else { (g(1), g(2)) };
+        if a_place(from) && a_place(to) {
+            return Some(json!({ "view": "earth", "action": "fly_route", "from": spoken_place(text, from), "to": spoken_place(text, to) }));
+        }
+    }
+    // "How long is the flight to Tokyo?", "wie lange fliegt man nach Tokio?": the distance, with
+    // its time by plane.
+    static FLIGHT_TIME: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:how\s+long\s+(?:is\s+(?:the|a)\s+flight|does\s+(?:it|a\s+plane)\s+take\s+to\s+fly|would\s+it\s+take\s+to\s+fly|do\s+(?:i|you|we)\s+fly)|wie\s+lange\s+(?:fliegt\s+man|fliege\s+ich|fliegen\s+wir|dauert\s+(?:der|ein)\s+flug|braucht\s+(?:ein|das)\s+flugzeug))(?:\s+(?:from|von)\s+(.+?))?\s+(?:to|nach|bis\s+nach)\s+(.+)$")
+    });
+    if let Some(c) = FLIGHT_TIME.captures(s) {
+        let from = c.get(1).map(|m| m.as_str()).filter(|f| !crate::earth::means_me(f));
+        if a_place(&c[2]) && from.is_none_or(a_place) {
+            let mut args = json!({ "view": "earth", "action": "show_distance", "to": spoken_place(text, &c[2]) });
+            if let Some(f) = from {
+                args["from"] = json!(spoken_place(text, f));
+            }
+            return Some(args);
+        }
+    }
     static ON_GLOBE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:show|show\s+me|find|locate|point\s+(?:me\s+)?to|where\s+is|wheres|zeig|zeig\s+mir|zeige|zeige\s+mir|wo\s+ist|wo\s+liegt|finde)\s+(?:me\s+|mir\s+)?(.+?)\s+(?:on|auf)\s+(?:the|my|der|dem)\s+(?:globe|earth|world\s+map|erde|globus|weltkugel|weltkarte)$")
     });
@@ -2342,7 +2401,6 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
         };
         // "How far is that?" with the Earth up: the place it shows.
         let to = if up.earth && matches!(to, "that" | "it" | "there" | "this" | "this place" | "that place" | "das" | "es") { "here" } else { to };
-        let a_place = |p: &str| !not_a_place(p) && !NOT_ON_EARTH.is_match(p) && p.split_whitespace().count() <= 4;
         // ("From here", "from me": from his home.)
         let from = from.filter(|f| !crate::earth::means_me(f));
         if a_place(to) && from.is_none_or(a_place) {
@@ -7743,6 +7801,56 @@ mod tests {
         for (text, up) in [("What's the weather there?", none), ("How's the weather out there?", earth_up), ("What's the weather in Tokyo?", earth_up), ("Is it raining?", earth_up)] {
             assert!(panel_command(text, up).is_none_or(|d| d["action"] != "show_weather"), "{text}");
         }
+        // His saved places (2026-12-03): kept with the Earth up, shown and forgotten from anywhere.
+        for (text, name) in [
+            ("Remember this place as the cabin", "the cabin"),
+            ("Save this spot as Camp Nord", "Camp Nord"),
+            ("Call this place Basecamp", "Basecamp"),
+            ("Merk dir diesen Ort als Hütte", "Hütte"),
+            ("Save this place", "this place"),
+        ] {
+            let d = panel_command(text, earth_up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["name"].as_str()), (Some("save_place"), Some(name)), "{text}");
+        }
+        assert!(panel_command("Remember this place as the cabin", none).is_none_or(|d| d["action"] != "save_place"), "not without the Earth");
+        for text in ["Show me my places", "Show my saved places", "Which places have I saved?", "Zeig mir meine Orte"] {
+            is(text, none, "show_places");
+        }
+        for (text, name) in [("Forget the place cabin", "cabin"), ("Delete Camp Nord from my places", "Camp Nord"), ("Vergiss den Ort Hütte", "Hütte")] {
+            let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["name"].as_str()), (Some("forget_place"), Some(name)), "{text}");
+        }
+        {
+            let _kit = crate::kit::test_lock();
+            crate::kit::put("earth_place", "cabin", &json!({ "name": "the cabin", "lat": 47.0, "lon": 8.0, "alt": 5.0 })).unwrap();
+            assert_eq!(act("Forget the cabin", earth_up).as_deref(), Some("forget_place"), "a place he saved");
+            for (text, up) in [("Forget the cabin", none), ("Forget the lake", earth_up), ("Forget it", earth_up)] {
+                assert_ne!(act(text, up).as_deref(), Some("forget_place"), "{text}");
+            }
+        }
+        // A route flown from A to B, and the time in the air.
+        for (text, from, to) in [
+            ("Fly me from Berlin to Tokyo", "Berlin", "Tokyo"),
+            ("Fly from New York to London", "New York", "London"),
+            ("Fly me to Rome from Paris", "Paris", "Rome"),
+            ("Flieg mich von Berlin nach Rom", "Berlin", "Rom"),
+            ("Fly from home to Sydney", "home", "Sydney"),
+        ] {
+            let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["from"].as_str(), d["to"].as_str()), (Some("fly_route"), Some(from), Some(to)), "{text}");
+        }
+        for (text, from, to) in [
+            ("How long is the flight to Tokyo?", None, "Tokyo"),
+            ("How long does it take to fly from Berlin to New York?", Some("Berlin"), "New York"),
+            ("Wie lange fliegt man nach Sydney?", None, "Sydney"),
+        ] {
+            let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["from"].as_str(), d["to"].as_str()), (Some("show_distance"), from, Some(to)), "{text}");
+        }
+        // (A live plane on a route stays the tracker's; "fly to" stays a flight to one place.)
+        assert_eq!(act("Track a flight from Frankfurt to New York", none).as_deref(), Some("track_flight"));
+        assert_eq!(act("Fly me to the Golden Gate Bridge", earth_up).as_deref(), Some("show_place"));
+        assert_ne!(act("Fly from page one to page five", none).as_deref(), Some("fly_route"));
         // (By road from where he is, with the driving time: the location engine's.)
         for text in ["How far away is the moon?", "How far is the download?", "How far is it?", "How far is it to the end of the film?", "How far is it to Freiburg?", "Wie weit ist es nach Rom?", "How far is it from here to Berlin?"] {
             assert_eq!(panel_command(text, none), None, "{text}");

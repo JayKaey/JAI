@@ -436,6 +436,29 @@ mod tests {
         for said in ["When does the sun set?", "JAI, wann geht morgen die Sonne auf?"] {
             assert_eq!(route(said).map(|(tool, _)| tool).as_deref(), Some("(answer)"), "{said}: worked out, not the model's guess");
         }
+        // His saved places and routes flown (2026-12-03): "remember this place" with the Earth up.
+        for said in ["Show me my places", "Zeig mir meine Orte"] {
+            let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));
+            assert_eq!((tool.as_str(), args["action"].as_str()), ("open_jai_view", Some("show_places")), "{said}");
+        }
+        for (said, action, from, to) in [
+            ("Fly me from Berlin to Tokyo", "fly_route", Some("Berlin"), "Tokyo"),
+            ("JAI, flieg von Berlin nach Rom", "fly_route", Some("Berlin"), "Rom"),
+            ("How long is the flight to Tokyo?", "show_distance", None, "Tokyo"),
+        ] {
+            let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));
+            assert_eq!((tool.as_str(), args["action"].as_str(), args["from"].as_str(), args["to"].as_str()), ("open_jai_view", Some(action), from, Some(to)), "{said}");
+        }
+        {
+            let _earth = crate::earth::test_lock();
+            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+            rt.block_on(crate::earth::run(&json!({ "view": "earth", "action": "show" }))).expect("the Earth opens");
+            for (said, action) in [("Remember this place as the cabin", "save_place"), ("Merk dir diesen Ort als Hütte", "save_place"), ("Forget the place cabin", "forget_place")] {
+                let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));
+                assert_eq!((tool.as_str(), args["action"].as_str()), ("open_jai_view", Some(action)), "{said}: {args}");
+            }
+            crate::earth::close();
+        }
         crate::own_windows::pretend(&["Text console \u{2014} J.A.I."]);
         for said in ["Can you move the console to another monitor?", "JAI, can you move the console to my second monitor?"] {
             let (tool, args) = route(said).unwrap_or_else(|| panic!("{said}: the model"));

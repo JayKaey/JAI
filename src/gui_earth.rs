@@ -176,17 +176,17 @@ struct Geo {
 }
 
 impl Geo {
-    /// The camera at `cam`, leaned back over the flat map as `tilt` says (it stands up again on
-    /// the way to the globe, which does not lean).
+    /// The camera at `cam`, leaned back and turned as `tilt` says over the flat map and the globe
+    /// alike, at any height (as far as the map's height lets it lean).
     fn new(cam: Camera, tilt: Tilt, map: Rect) -> Self {
         let f = model::focal_for(map.width().min(map.height()) as f64);
         let centre = (map.center().x as f64, map.center().y as f64);
-        let share = 1.0 - model::smoothstep(model::TILT_FULL_KM, model::FLAT_FULL_KM, cam.alt);
-        let lean = Tilt { pitch: tilt.pitch * share, heading: model::wrap_pi(tilt.heading) * share };
+        let lean = Tilt { pitch: tilt.pitch, heading: model::wrap_pi(tilt.heading) };
+        let flat = FlatView::new(cam.lat, cam.lon, cam.alt, f, centre).tilted(lean, map.height() as f64 / 2.0);
         Self {
             map,
-            globe: GlobeView::new(cam.lat, cam.lon, cam.alt, f, centre),
-            flat: FlatView::new(cam.lat, cam.lon, cam.alt, f, centre).tilted(lean, map.height() as f64 / 2.0),
+            globe: GlobeView::new(cam.lat, cam.lon, cam.alt, f, centre).tilted(Tilt { pitch: flat.pitch, heading: flat.heading }),
+            flat,
             flatness: model::smoothstep(model::FLAT_FROM_KM, model::FLAT_FULL_KM, cam.alt) as f32,
         }
     }
@@ -245,6 +245,16 @@ impl Proj {
         match self {
             Proj::Globe(g) => g.px_per_km(),
             Proj::Flat(f) => f.px_per_km(),
+        }
+    }
+
+    /// A true track (degrees clockwise from north) as it points on the screen at (lat, lon):
+    /// north is up only on a map that is not turned, near the middle of the globe.
+    fn track(&self, (lat, lon): (f64, f64), track: f64) -> f32 {
+        let ahead = model::destination((lat, lon), track, 10.0);
+        match (self.at(lat, lon), self.at(ahead.0, ahead.1)) {
+            (Some((a, _)), Some((b, _))) => (b.x - a.x).atan2(a.y - b.y).to_degrees(),
+            _ => track as f32,
         }
     }
 
@@ -337,8 +347,9 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
         crate::earth_buildings::schedule(rt, &geo.flat, lay.map, st.overlays.buildings, st.look == Look::Holo);
     }
 
-    let controls = controls_layout(lay.map);
-    let mut placer = Placer { bounds: lay.map.shrink(4.0), taken: vec![controls.area] };
+    let controls = controls_layout(lay.map, geo.flat.heading.abs() > 0.01);
+    let search = search_rect(lay.map);
+    let mut placer = Placer { bounds: lay.map.shrink(4.0), taken: [Some(controls.area), search.map(|r| r.expand(4.0))].into_iter().flatten().collect() };
     let cards = plan_cards(&painter, st, &geo, &controls, &mut placer, &ink);
     let mut picker = Picker { pointer: map_resp.hover_pos(), best: None };
     let tour_card = plan_tour_card(&painter, st, &geo, &mut placer);
@@ -357,6 +368,10 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
         card.paint(&painter, &ink);
     }
     paint_controls(ui, &painter, st, &controls, &ink, rt, geo.flat.heading);
+    if let Some(rect) = search {
+        search_field(ui, st, rect, rt);
+    }
+    context_menu(&ctx, st, rt);
     // live layers (C1): a click picks a satellite or a train (or lets go).
     if map_resp.clicked() && !controls.area.contains(map_resp.interact_pointer_pos().unwrap_or_default()) {
         crate::earth_layers::clicked(picker.best.as_ref().and_then(|(_, h)| if let Hover::Live(hit) = h { Some(hit) } else { None }));
@@ -448,9 +463,9 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
     const GLIDE_TAU: f64 = 0.32;
     const GLIDE_MIN: f32 = 12.0;
     let mut moved = false;
-    // The right button leans the camera back over the flat map and turns it (Google Earth's
-    // 3D): up leans it further, across turns it. On the globe it pans like the left one.
-    if resp.dragged_by(egui::PointerButton::Secondary) && geo.flatness >= 1.0 {
+    // The right button leans the camera back and turns it, over the map and the globe alike
+    // (Google Earth's 3D): up leans it further, across turns it.
+    if resp.dragged_by(egui::PointerButton::Secondary) {
         let (d, most) = (resp.drag_delta(), geo.flat.max_pitch(geo.map.height() as f64 / 2.0));
         st.tilt = Tilt { pitch: (st.tilt.pitch.min(most) - d.y as f64 * 0.005).clamp(0.0, most), heading: st.tilt.heading + d.x as f64 * 0.006 };
         (st.tilt_to, st.inertia) = (None, None);
@@ -504,11 +519,16 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
             moved = true;
         }
     }
-    // A right-click (a drag tilts) measures: the great circle from his home to the spot.
+    // A right-click (a drag tilts) opens the menu at the spot; with Shift it adds the spot to
+    // the path measured.
     if resp.secondary_clicked() {
-        if let (Some(home), Some(at)) = (st.home, resp.interact_pointer_pos().and_then(|p| geo.at(p))) {
-            st.measured = Some(model::Measured { from: home, to: at, from_name: "Home".into(), to_name: model::coords_label(at.0, at.1), km: model::haversine_km(home, at) });
-            st.marker = None;
+        if let Some((p, at)) = resp.interact_pointer_pos().and_then(|p| Some((p, geo.at(p)?))) {
+            if ctx.input(|i| i.modifiers.shift) {
+                st.path.push(at);
+                st.menu = None;
+            } else {
+                st.menu = Some(([p.x, p.y], at));
+            }
         }
     }
     // The keys, with the Earth's window in front and no text field taking them: the arrows pan
@@ -516,6 +536,10 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
     // and back, Home shows the whole globe again.
     if !ctx.wants_keyboard_input() {
         use egui::Key;
+        // (Esc closes the menu, else clears the path.)
+        if ctx.input(|i| i.key_pressed(Key::Escape)) && st.menu.take().is_none() {
+            st.path.clear();
+        }
         let (dir, zoom, north, lean, whole) = ctx.input(|i| {
             let held = |k: Key| if i.key_down(k) { 1.0f32 } else { 0.0 };
             let zoom = if [Key::Plus, Key::Equals, Key::PageUp].iter().any(|k| i.key_pressed(*k)) {
@@ -564,9 +588,13 @@ fn pan(st: &mut Earth, geo: &Geo, at: Pos2, d: Vec2) {
             st.cam.lon = model::wrap_lon(st.cam.lon + (from[0] - to[0]) / f.world * 360.0);
         }
         Proj::Globe(g) => {
+            // (Turned with the heading; leaned back, the ground up the screen is foreshortened.)
             let radians_per_px = (g.d - 1.0) / g.f;
-            st.cam.lat = (st.cam.lat + (d.y as f64 * radians_per_px).to_degrees()).clamp(-85.0, 85.0);
-            st.cam.lon = model::wrap_lon(st.cam.lon - (d.x as f64 * radians_per_px).to_degrees() / st.cam.lat.to_radians().cos().max(0.3));
+            let (sh, ch) = g.heading.sin_cos();
+            let (x, y) = (d.x as f64, d.y as f64 / g.pitch.cos().max(0.35));
+            let (east, north) = (y * sh - x * ch, x * sh + y * ch);
+            st.cam.lat = (st.cam.lat + (north * radians_per_px).to_degrees()).clamp(-85.0, 85.0);
+            st.cam.lon = model::wrap_lon(st.cam.lon + (east * radians_per_px).to_degrees() / st.cam.lat.to_radians().cos().max(0.3));
         }
     }
 }
@@ -592,11 +620,13 @@ fn globe_textures(st: &mut Earth, now: f64) -> (TextureId, f32, Option<TextureId
 }
 
 fn paint_globe(p: &Painter, g: &GlobeView, ink: &Ink, look: Look, (id, share, under): (TextureId, f32, Option<TextureId>), now: f64) {
-    let centre = pos2(g.cx as f32, g.cy as f32);
-    let r = g.limb_radius() as f32;
+    let (x, y) = g.centre();
+    let (centre, limb) = (pos2(x as f32, y as f32), outline(g));
+    // (The bands are as wide as on the globe seen straight down, whose outline is this round.)
+    let r = (g.f / (g.d * g.d - 1.0).max(1e-9).sqrt()) as f32;
     // The atmosphere outside the limb.
-    ring(p, centre, r, r * 1.22 + 14.0, light(ink.rim, 0.16), light(ink.rim, 0.0));
-    ring(p, centre, r, r * 1.07 + 6.0, light(ink.rim, 0.5), light(ink.rim, 0.0));
+    rim(p, centre, &limb, [0.0, r * 0.22 + 14.0], [light(ink.rim, 0.16), light(ink.rim, 0.0)]);
+    rim(p, centre, &limb, [0.0, r * 0.07 + 6.0], [light(ink.rim, 0.5), light(ink.rim, 0.0)]);
     let shade = |z: f32, a: f32| {
         let lit = match look {
             Look::Holo => 0.6 + 0.4 * z.max(0.0).powf(0.6),
@@ -610,19 +640,37 @@ fn paint_globe(p: &Painter, g: &GlobeView, ink: &Ink, look: Look, (id, share, un
     }
     p.add(Shape::mesh(globe_mesh(g, id, |z| shade(z, share))));
     // The fresnel rim inside the limb, the graticule, the aurora, the limb itself.
-    ring(p, centre, r * 0.8, r, light(ink.rim, 0.0), light(ink.rim, 0.42));
+    rim(p, centre, &limb, [-r * 0.2, 0.0], [light(ink.rim, 0.0), light(ink.rim, 0.42)]);
     graticule(p, g, ink.rim.gamma_multiply(0.16));
     aurora(p, g, ink.aurora, now);
-    p.circle_stroke(centre, r, stroke(1.2, ink.rim.gamma_multiply(0.85)));
+    limb.stroke(p, stroke(1.2, ink.rim.gamma_multiply(0.85)));
 }
 
 /// What the GPU globe has no shader for: the hologram's graticule and outline, the aurora.
 fn globe_marks(p: &Painter, g: &GlobeView, ink: &Ink, look: Look, now: f64) {
     if look == Look::Holo {
         graticule(p, g, ink.rim.gamma_multiply(0.16));
-        p.circle_stroke(pos2(g.cx as f32, g.cy as f32), g.limb_radius() as f32, stroke(1.0, ink.rim.gamma_multiply(0.7)));
+        outline(g).stroke(p, stroke(1.0, ink.rim.gamma_multiply(0.7)));
     }
     aurora(p, g, ink.aurora, now);
+}
+
+/// The globe's outline on screen (`GlobeView::limb`): a closed line, or open where it passes
+/// behind the camera.
+struct Outline {
+    points: Vec<Pos2>,
+    closed: bool,
+}
+
+fn outline(g: &GlobeView) -> Outline {
+    let (points, closed) = g.limb(SEGMENTS);
+    Outline { points: points.into_iter().map(|(x, y)| pos2(x as f32, y as f32)).collect(), closed }
+}
+
+impl Outline {
+    fn stroke(self, p: &Painter, line: Stroke) {
+        p.add(if self.closed { Shape::closed_line(self.points, line) } else { Shape::line(self.points, line) });
+    }
 }
 
 fn rgb(c: Color32) -> [f32; 3] {
@@ -681,35 +729,44 @@ fn gpu_frame(st: &mut Earth, geo: &Geo, ink: &Ink, now: f64, rt: &Handle) -> gl:
     }
 }
 
-/// The visible cap of the globe as a polar grid around the middle of the view: the outermost
-/// ring is the limb. Each vertex samples the equirectangular texture at its own lat/lon.
+/// The visible cap of the globe as a polar grid around the point under the eye: the outermost
+/// ring is the limb. Each vertex samples the equirectangular texture at its own lat/lon; leaned
+/// back, the triangles under and behind the camera are left out.
 fn globe_mesh(g: &GlobeView, texture: TextureId, tint: impl Fn(f32) -> Color32) -> Mesh {
     let mut mesh = Mesh::with_texture(texture);
+    let mut ahead = Vec::with_capacity(1 + RINGS * SEGMENTS);
+    let [axis, a, b] = g.around_eye();
     let theta_max = g.horizon().clamp(-1.0, 1.0).acos();
-    let push = |mesh: &mut Mesh, v: [f64; 3]| {
+    let mut push = |mesh: &mut Mesh, v: [f64; 3]| {
         let (lat, lon) = g.from_view(v);
         let (x, y) = g.screen(v);
         let uv = pos2(((lon + 180.0) / 360.0) as f32, ((90.0 - lat) / 180.0) as f32);
-        mesh.vertices.push(Vertex { pos: pos2(x as f32, y as f32), uv, color: tint(v[2] as f32) });
+        mesh.vertices.push(Vertex { pos: pos2(x as f32, y as f32), uv, color: tint(g.facing(v) as f32) });
+        ahead.push(g.ahead(v));
     };
-    push(&mut mesh, [0.0, 0.0, 1.0]);
+    push(&mut mesh, axis);
     for i in 1..=RINGS {
         let theta = theta_max * i as f64 / RINGS as f64;
         let (s, c) = theta.sin_cos();
         for j in 0..SEGMENTS {
-            let phi = std::f64::consts::TAU * j as f64 / SEGMENTS as f64;
-            push(&mut mesh, [s * phi.cos(), s * phi.sin(), c]);
+            let (sp, cp) = (std::f64::consts::TAU * j as f64 / SEGMENTS as f64).sin_cos();
+            push(&mut mesh, [0, 1, 2].map(|k| axis[k] * c + (a[k] * cp + b[k] * sp) * s));
         }
     }
     let at = |i: usize, j: usize| (1 + (i - 1) * SEGMENTS + j % SEGMENTS) as u32;
+    let add = |mesh: &mut Mesh, ids: [u32; 3]| {
+        if ids.iter().all(|k| ahead[*k as usize]) {
+            triangle(mesh, ids);
+        }
+    };
     for j in 0..SEGMENTS {
-        triangle(&mut mesh, [0, at(1, j), at(1, j + 1)]);
+        add(&mut mesh, [0, at(1, j), at(1, j + 1)]);
     }
     for i in 1..RINGS {
         for j in 0..SEGMENTS {
             let (a, b, c, d) = (at(i, j), at(i, j + 1), at(i + 1, j), at(i + 1, j + 1));
-            triangle(&mut mesh, [a, c, b]);
-            triangle(&mut mesh, [b, c, d]);
+            add(&mut mesh, [a, c, b]);
+            add(&mut mesh, [b, c, d]);
         }
     }
     mesh
@@ -735,17 +792,18 @@ fn triangle(mesh: &mut Mesh, ids: [u32; 3]) {
     mesh.add_triangle(ids[0], ids[1], ids[2]);
 }
 
-/// A ring between two radii, its colour running from the inner edge to the outer one.
-fn ring(p: &Painter, c: Pos2, r_in: f32, r_out: f32, inner: Color32, outer: Color32) {
-    const N: u32 = 96;
+/// A band along the globe's outline between two edges, px out from it (away from the Earth's
+/// centre `c` on screen; inwards below 0); its colour runs from the inner edge to the outer.
+fn rim(p: &Painter, c: Pos2, limb: &Outline, edges: [f32; 2], colours: [Color32; 2]) {
     let mut mesh = Mesh::default();
-    for k in 0..=N {
-        let a = TAU * k as f32 / N as f32;
-        let dir = vec2(a.cos(), a.sin());
-        mesh.colored_vertex(c + dir * r_in, inner);
-        mesh.colored_vertex(c + dir * r_out, outer);
+    let wrap = limb.points.first().filter(|_| limb.closed);
+    for q in limb.points.iter().chain(wrap) {
+        let out = (*q - c).normalized();
+        for (px, colour) in edges.into_iter().zip(colours) {
+            mesh.colored_vertex(*q + out * px, colour);
+        }
     }
-    for k in 0..N {
+    for k in 0..(mesh.vertices.len() as u32 / 2).saturating_sub(1) {
         let b = 2 * k;
         mesh.add_triangle(b, b + 1, b + 2);
         mesh.add_triangle(b + 1, b + 3, b + 2);
@@ -784,11 +842,11 @@ fn aurora(p: &Painter, g: &GlobeView, colour: Color32, now: f64) {
         let wave = 0.55 + 0.45 * (0.5 + 0.5 * (bearing.to_radians() * 3.0 + now * 0.4).sin()) as f32;
         for (i, colat) in COLAT.iter().enumerate() {
             let (lat, lon) = model::destination(MAGNETIC_POLE, bearing, colat * 111.195);
-            let v = g.view_coords(lat, lon);
-            let (x, y) = g.screen(v);
-            let fade = model::smoothstep(h, h + 0.12, v[2]) as f32;
+            let seen = g.project(lat, lon);
+            let (x, y, z) = seen.unwrap_or((0.0, 0.0, h));
+            let fade = model::smoothstep(h, h + 0.12, z) as f32;
             mesh.colored_vertex(pos2(x as f32, y as f32), light(colour, ALPHA[i] * wave * fade));
-            shown.push(v[2] > h);
+            shown.push(seen.is_some());
         }
     }
     let n = COLAT.len() as u32;
@@ -813,11 +871,11 @@ fn stars(p: &Painter, map: Rect, colour: Color32, g: &GlobeView) {
         (seed >> 8) as f32 / 16_777_216.0
     };
     let count = ((map.width() * map.height()) / 3_500.0).clamp(40.0, 260.0) as usize;
-    let (centre, r) = (pos2(g.cx as f32, g.cy as f32), g.limb_radius() as f32);
     for _ in 0..count {
         let at = pos2(map.left() + next() * map.width(), map.top() + next() * map.height());
         let (size, bright) = (next(), next());
-        if (at - centre).length() < r + 2.0 {
+        // (None in front of the globe: where the line of sight passes within a hair of it.)
+        if g.miss(at.x as f64, at.y as f64) < 1.01 {
             continue;
         }
         p.circle_filled(at, 0.45 + size * size * 1.1, colour.gamma_multiply(0.15 + 0.55 * bright * bright));
@@ -1183,7 +1241,7 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
         for f in &st.flights.items {
             let (lat, lon) = f.reckoned(now_s - f.at as f64);
             let Some((at, vis)) = proj.at(lat, lon).filter(|(at, _)| inside(*at, 8.0)) else { continue };
-            plane(p, at, 6.5, f.track as f32, white_ink().gamma_multiply(vis));
+            plane(p, at, 6.5, proj.track((lat, lon), f.track), white_ink().gamma_multiply(vis));
             picker.consider(at, 7.0, || Hover::Plane(f.clone()));
         }
         movers |= !st.flights.items.is_empty();
@@ -1227,7 +1285,7 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
         if let Some((at, vis)) = proj.at(m.lat, m.lon).filter(|(at, _)| inside(*at, 14.0)) {
             reticle(p, at, white_ink().gamma_multiply(vis));
             if let Some(f) = &st.followed {
-                plane(p, at, 5.5, f.fix.track as f32, ink.accent.gamma_multiply(vis));
+                plane(p, at, 5.5, proj.track((m.lat, m.lon), f.fix.track), ink.accent.gamma_multiply(vis));
             }
             glyphs.push(Rect::from_center_size(at, Vec2::splat(28.0)));
             labels.push(Label { at, gap: 16.0, text: m.name.clone(), font: strong(11.0), colour: white_ink().gamma_multiply(vis), rank: 0.0 });
@@ -1253,6 +1311,47 @@ fn paint_layers(p: &Painter, st: &Earth, geo: &Geo, ink: &Ink, now: f64, placer:
         let mid = model::great_circle(m.from, m.to, 0.5);
         if let Some((at, vis)) = proj.at(mid.0, mid.1).filter(|(at, _)| inside(*at, 24.0)) {
             labels.push(Label { at, gap: 8.0, text: format!("{} KM", model::group_digits(m.km.round() as i64)), font: mono(13.0), colour: ink.accent.gamma_multiply(vis), rank: -0.9 });
+        }
+    }
+    // "Fly me from Berlin to Tokyo": the plane in the middle of the view, nose along the route.
+    if let Some(j) = st.journey.filter(|j| j.start.is_some()) {
+        let t = j.progress(now);
+        let (behind, ahead) = (model::great_circle(j.from, j.to, (t - 0.005).max(0.0)), model::great_circle(j.from, j.to, (t + 0.005).min(1.0)));
+        if let (Some((a, vis)), Some((b, _))) = (proj.at(behind.0, behind.1), proj.at(ahead.0, ahead.1)) {
+            let (at, d) = (a + (b - a) * 0.5, b - a);
+            plane(p, at, 9.0, d.x.atan2(-d.y).to_degrees(), white_ink().gamma_multiply(vis));
+            glyphs.push(Rect::from_center_size(at, Vec2::splat(20.0)));
+        }
+        movers = true;
+    }
+    // The path Sir measures (Shift + right-click): great circles in the accent, its points, the
+    // length so far beside the last.
+    if !st.path.is_empty() {
+        for run in proj.runs(&densify(&st.path, 48)) {
+            p.add(Shape::line(run, stroke(1.6, ink.accent)));
+        }
+        let km: f64 = st.path.windows(2).map(|w| model::haversine_km(w[0], w[1])).sum();
+        for (k, &(lat, lon)) in st.path.iter().enumerate() {
+            if let Some((at, vis)) = proj.at(lat, lon).filter(|(at, _)| inside(*at, 10.0)) {
+                p.circle_filled(at, 3.5, ink.accent.gamma_multiply(vis));
+                p.circle_filled(at, 1.4, white_ink().gamma_multiply(vis));
+                glyphs.push(Rect::from_center_size(at, Vec2::splat(8.0)));
+                if k + 1 == st.path.len() && k > 0 {
+                    let text = if km < 10.0 { format!("{km:.1} KM") } else { format!("{} KM", model::group_digits(km.round() as i64)) };
+                    labels.push(Label { at, gap: 9.0, text, font: mono(13.0), colour: ink.accent.gamma_multiply(vis), rank: -0.9 });
+                }
+            }
+        }
+    }
+    // The places Sir saved: a pin in ink with its name.
+    for m in &st.saved {
+        if let Some((at, vis)) = proj.at(m.lat, m.lon).filter(|(at, _)| inside(*at, 12.0)) {
+            let (c, head) = (white_ink().gamma_multiply(vis), at - vec2(0.0, 10.0));
+            p.line_segment([at, head + vec2(0.0, 4.0)], stroke(1.2, c));
+            p.add(Shape::convex_polygon(vec![head - vec2(0.0, 4.5), head + vec2(4.0, 0.0), head + vec2(0.0, 4.5), head - vec2(4.0, 0.0)], scrim(0.6 * vis), stroke(1.2, c)));
+            p.circle_filled(at, 1.5, c);
+            glyphs.push(Rect::from_center_size(at - vec2(0.0, 7.0), vec2(10.0, 18.0)));
+            labels.push(Label { at: head, gap: 8.0, text: m.name.to_uppercase(), font: strong(11.0), colour: c, rank: -0.4 });
         }
     }
     if let Some((lat, lon)) = st.home.filter(|_| st.cam.alt <= HOME_MARK_MAX_KM) {
@@ -1907,8 +2006,8 @@ impl Control {
             Control::ZoomIn => "Zoom in (+, or the mouse wheel where it points; the arrow keys move the map)",
             Control::ZoomOut => "Zoom out (-)",
             Control::Home => "Back to the whole globe (Home)",
-            Control::Locate if cfg!(windows) => "Where am I? (the Windows location service, else your connection's city; a right-click on the map measures from your home)",
-            Control::Locate => "Where am I? (the system's location service, else your connection's city; a right-click on the map measures from your home)",
+            Control::Locate if cfg!(windows) => "Where am I? (the Windows location service, else your connection's city; a right-click on the map opens its menu, Shift + right-click measures a path)",
+            Control::Locate => "Where am I? (the system's location service, else your connection's city; a right-click on the map opens its menu, Shift + right-click measures a path)",
             Control::Tilt => "3D: the camera leans back over the ground (T; the right button tilts and turns it, N turns north up); again for 2D",
             Control::Layer(layer) => layer.hint(),
             Control::Overlay(Overlay::Labels) => "Place names and borders (Esri)",
@@ -1921,13 +2020,15 @@ impl Control {
     }
 }
 
-/// The round buttons down the map's right edge (in two or three columns on a short map).
+/// The round buttons down the map's right edge (in two or three columns on a short map), and
+/// the north needle beside the first while the map is turned.
 struct Controls {
     area: Rect,
     buttons: Vec<(Control, Rect)>,
+    needle: Option<Rect>,
 }
 
-fn controls_layout(map: Rect) -> Controls {
+fn controls_layout(map: Rect, turned: bool) -> Controls {
     const GAP: f32 = 5.0;
     const GROUP: f32 = 8.0;
     let avail = (map.height() - 20.0).max(30.0);
@@ -1950,13 +2051,27 @@ fn controls_layout(map: Rect) -> Controls {
             (control, Rect::from_min_size(pos2(x, y), vec2(size, size)))
         })
         .collect();
-    let area = buttons.iter().fold(Rect::NOTHING, |a, (_, r)| a.union(*r)).expand(4.0);
-    Controls { area, buttons }
+    let needle = turned.then(|| buttons[0].1.translate(vec2(-(size + 14.0), 0.0)));
+    let area = buttons.iter().map(|(_, r)| *r).chain(needle).fold(Rect::NOTHING, |a, r| a.union(r)).expand(4.0);
+    Controls { area, buttons, needle }
 }
 
 /// The control column: filled in the accent while a layer (or the satellite view, or 3D) is on.
-/// The 3D key's rim carries a tick towards north while the map is turned (`heading`).
+/// While the map is turned (`heading`) the needle beside it points north: a click turns it up.
 fn paint_controls(ui: &mut Ui, p: &Painter, st: &mut Earth, controls: &Controls, ink: &Ink, rt: &Handle, heading: f64) {
+    if let Some(rect) = controls.needle {
+        let resp = ui.interact(rect, ui.id().with("earth_north"), Sense::click());
+        let (c, r) = (rect.center(), rect.width() / 2.0);
+        p.circle(c, r, card(), stroke(1.0, if resp.hovered() { ink.accent } else { ink.border }));
+        let north = vec2(-heading.sin() as f32, -heading.cos() as f32);
+        let side = vec2(-north.y, north.x) * (r * 0.24);
+        p.add(Shape::convex_polygon(vec![c + north * (r * 0.72), c + side, c - side], ink.accent, Stroke::NONE));
+        p.add(Shape::convex_polygon(vec![c - north * (r * 0.72), c - side, c + side], strip_muted(), Stroke::NONE));
+        p.text(c + north * (r + 6.0), Align2::CENTER_CENTER, "N", mono(9.0), ink.accent);
+        if resp.on_hover_text("North is this way: a click turns it back up (N)").clicked() {
+            st.tilt_to = Some(Tilt { heading: 0.0, ..st.tilt_to.unwrap_or(st.tilt) });
+        }
+    }
     for &(control, rect) in &controls.buttons {
         let resp = ui.interact(rect, ui.id().with(("earth_control", control)), Sense::click());
         let on = match control {
@@ -1976,10 +2091,6 @@ fn paint_controls(ui: &mut Ui, p: &Painter, st: &mut Earth, controls: &Controls,
             if matches!(control, Control::Layer(_) | Control::Overlay(_) | Control::Satellite | Control::Tilt) { ink.accent } else { strip_ink() }
         };
         control.icon().paint(p, c, r * 0.5, Some(icon));
-        if control == Control::Tilt && heading.abs() > 0.01 {
-            let north = vec2(-heading.sin() as f32, -heading.cos() as f32);
-            p.line_segment([c + north * (r + 1.0), c + north * (r + 5.0)], stroke(2.0, ink.accent));
-        }
         if resp.on_hover_text(control.hint()).clicked() {
             match control {
                 Control::ZoomIn => st.zoom_by(1.0 / model::ZOOM_STEP),
@@ -1999,6 +2110,75 @@ fn paint_controls(ui: &mut Ui, p: &Painter, st: &mut Earth, controls: &Controls,
                 }
                 Control::Satellite => st.set_look(if on { Look::Holo } else { Look::Satellite }),
             }
+        }
+    }
+}
+
+/// Where the search field stands: the middle of the map's top edge (none on a narrow map).
+fn search_rect(map: Rect) -> Option<Rect> {
+    (map.width() >= 760.0 && map.height() >= 260.0).then(|| Rect::from_center_size(pos2(map.center().x, map.top() + 24.0), vec2((map.width() * 0.26).clamp(200.0, 280.0), 26.0)))
+}
+
+/// The search field: Enter flies to the place typed (without a word); one not found is said
+/// under the field for a few seconds.
+fn search_field(ui: &mut Ui, st: &mut Earth, rect: Rect, rt: &Handle) {
+    crate::holo_frame::card(ui.painter(), rect, 0.0, 1.0);
+    let mut child = ui.new_child(UiBuilder::new().max_rect(rect.shrink2(vec2(4.0, 1.0))));
+    let edit = egui::TextEdit::singleline(&mut st.search).hint_text("FIND A PLACE").font(mono(12.0)).desired_width(rect.width() - 20.0);
+    let resp = crate::holo_ui::slot(&mut child, edit).on_hover_text("Type a place and press Enter: the Earth flies there");
+    if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+        let name = std::mem::take(&mut st.search).trim().to_string();
+        if !name.is_empty() {
+            st.search_note = None;
+            rt.spawn(async move { model::find(&name).await });
+        }
+    }
+    if let Some((note, _)) = st.search_note.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(4)) {
+        ui.painter().text(rect.center_bottom() + vec2(0.0, 6.0), Align2::CENTER_TOP, note, mono(11.0), strip_ink());
+    }
+}
+
+/// What the right-click menu offers; the last only while there is a path.
+const MENU: [&str; 6] = ["FLY HERE", "HOW FAR FROM HOME", "LOCAL TIME", "WEATHER", "SAVE THIS PLACE\u{2026}", "CLEAR THE PATH"];
+
+/// The right-click menu at the spot: fly there, how far it is from home, its time and its weather
+/// (J.A.I. says them, as if asked "… there?"), save it (its name typed in the console), clear the
+/// path. A press outside it or Esc closes it.
+fn context_menu(ctx: &egui::Context, st: &mut Earth, rt: &Handle) {
+    let Some(([x, y], (lat, lon))) = st.menu else { return };
+    let items = if st.path.is_empty() { MENU.len() - 1 } else { MENU.len() };
+    let mut chosen = None;
+    let shown = egui::Area::new(egui::Id::new("earth_menu")).order(egui::Order::Foreground).fixed_pos(pos2(x, y) + vec2(4.0, 4.0)).constrain(true).show(ctx, |ui| {
+        crate::holo_ui::plate(ui, 6.0, 1.0, |ui| {
+            ui.set_width(180.0);
+            for (k, label) in MENU.iter().take(items).enumerate() {
+                if crate::holo_ui::item(ui, *label, false).clicked() {
+                    chosen = Some(k);
+                }
+            }
+        });
+    });
+    if ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !shown.response.rect.contains(p))) {
+        st.menu = None;
+    }
+    let Some(k) = chosen else { return };
+    st.menu = None;
+    match k {
+        0 => {
+            let alt = st.target().alt / model::ZOOM_STEP;
+            st.fly_to(Camera { lat, lon, alt });
+        }
+        5 => st.path.clear(),
+        k => {
+            rt.spawn(async move {
+                model::mark_spot(lat, lon).await;
+                match k {
+                    1 => crate::gui::ask("how far is that?"),
+                    2 => crate::gui::ask("what time is it there?"),
+                    3 => crate::gui::ask("what's the weather there?"),
+                    _ => crate::gui::prefill_console("Remember this place as ".into()),
+                }
+            });
         }
     }
 }
@@ -2432,7 +2612,7 @@ mod tests {
         earth.set_look(Look::Holo);
         let mut stage = stage(vec2(1180.0, 720.0));
         let _ = draw(&mut stage, &mut earth, rt.handle(), 2);
-        let column = controls_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 640.0)));
+        let column = controls_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 640.0)), false);
         let (_, key) = column.buttons.iter().find(|(c, _)| *c == Control::Tilt).copied().expect("a 3D key");
         let settle = |earth: &mut Earth| {
             for k in 0..200 {
@@ -2462,6 +2642,81 @@ mod tests {
         assert!(!earth.in_3d(), "the 3D key does not stand the camera up");
         settle(&mut earth);
         assert!(earth.tilt.pitch.abs() < 1e-3 && earth.tilt.heading.abs() < 1e-3, "{:?}", earth.tilt);
+    }
+
+    /// Leaned back, the view keeps its angle at every height (Sir, 2026-12-03: "when i am at an
+    /// angle and i zoom out it goes back to normal and when i zoom back in it goes back to the
+    /// angle i had"). The lean faded out between 1000 and 1450 km, where the globe could not lean.
+    #[test]
+    fn zooming_keeps_the_angle() {
+        let map = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 620.0));
+        let tilt = Tilt { pitch: model::TILT_3D, heading: 0.7 };
+        for alt in [400.0, 1_200.0, 1_600.0, 5_000.0, model::HOME_ALT_KM, 40_000.0] {
+            let geo = Geo::new(crate::earth::Camera { lat: 35.68, lon: 139.69, alt }, tilt, map);
+            assert!((geo.flat.pitch - model::TILT_3D).abs() < 1e-9 && (geo.flat.heading - 0.7).abs() < 1e-9, "{alt} km: the map leans {:.2} turned {:.2}", geo.flat.pitch, geo.flat.heading);
+            assert!(geo.globe.pitch == geo.flat.pitch && geo.globe.heading == geo.flat.heading, "{alt} km: the globe leans {:.2} turned {:.2}", geo.globe.pitch, geo.globe.heading);
+            let (lat, lon) = geo.at(map.center()).expect("ground in the middle");
+            assert!((lat - 35.68).abs() < 1e-6 && model::wrap_lon(lon - 139.69).abs() < 1e-6, "{alt} km: {lat},{lon} in the middle");
+        }
+        // Leaned back over the globe: its horizon, and space above it.
+        let _look = crate::holo_theme::look_for_pictures();
+        let rt = runtime();
+        let (cam, lean) = (crate::earth::Camera { lat: 35.68, lon: 139.69, alt: 6_000.0 }, Tilt { pitch: model::TILT_3D, heading: 0.5 });
+        let mut earth = Earth::demo();
+        (earth.cam, earth.tilt) = (cam, lean);
+        let mut stage = stage(vec2(900.0, 620.0));
+        let frame = draw(&mut stage, &mut earth, rt.handle(), 3);
+        clean(&frame);
+        stage.raster(&frame).save("panel_earth_leaned_globe");
+        let geo = Geo::new(cam, lean, map);
+        assert!(geo.at(pos2(450.0, 20.0)).is_none() && geo.at(pos2(450.0, 600.0)).is_some(), "no horizon across the view");
+    }
+
+    /// His tools on the map (2026-12-03): the north needle while the map is turned, his saved
+    /// places' pins, a measured path with its length, a route flown with its plane, the search
+    /// field; then the right-click menu over it all.
+    #[test]
+    fn the_needle_pins_path_plane_search_and_menu() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let rt = runtime();
+        let mut earth = Earth::demo();
+        earth.motion = None;
+        earth.tilt = Tilt { pitch: 0.0, heading: 0.6 };
+        earth.saved = vec![model::Marker { name: "cabin".into(), lat: 46.6, lon: 8.0 }, model::Marker { name: "office".into(), lat: 48.1, lon: 11.6 }];
+        earth.path = vec![(45.5, 6.5), (46.9, 9.4), (48.3, 7.8)];
+        // (Halfway along, however long the stage has run: the camera rides on the route.)
+        let mut journey = model::Journey::new((45.8, 5.5), (48.6, 12.5));
+        (journey.alt, journey.secs, journey.start) = (1_400.0, 1e9, Some(-0.5e9));
+        earth.journey = Some(journey);
+        let mut stage = stage(vec2(1180.0, 720.0));
+        let frame = draw(&mut stage, &mut earth, rt.handle(), 3);
+        clean(&frame);
+        stage.raster(&frame).save("panel_earth_tools");
+        assert!(earth.journey.is_some() && (earth.cam.lat - 47.3).abs() < 1.0, "the camera rides the route: {:?}", earth.cam);
+        for text in ["CABIN", "OFFICE", "FIND A PLACE"] {
+            assert!(!frame.find_text(text).is_empty(), "{text}:\n{}", frame.all_text());
+        }
+        assert!(frame.all_text().lines().any(|t| t.trim_end().ends_with(" KM")), "the path's length:\n{}", frame.all_text());
+        earth.menu = Some(([700.0, 300.0], (47.2, 9.6)));
+        let frame = draw(&mut stage, &mut earth, rt.handle(), 2);
+        stage.raster(&frame).save("panel_earth_menu");
+        for text in MENU {
+            assert!(!frame.find_text(text).is_empty(), "{text}:\n{}", frame.all_text());
+        }
+    }
+
+    /// A plane flying north points to the map's north, wherever that stands on the screen: the
+    /// icons took the track as the screen's up, so on a turned map they flew sideways.
+    #[test]
+    fn planes_point_along_their_track_on_a_turned_map() {
+        let map = Rect::from_min_size(pos2(0.0, 0.0), vec2(900.0, 620.0));
+        for (heading, alt) in [(0.0, 400.0), (0.6, 400.0), (-1.2, 2_000.0), (0.6, 8_000.0)] {
+            let proj = Geo::new(Camera { lat: 48.0, lon: 9.0, alt }, Tilt { pitch: 0.0, heading }, map).proj();
+            for track in [0.0, 90.0, 225.0] {
+                let off = (proj.track((48.0, 9.0), track) as f64 - (track - heading.to_degrees()) + 180.0).rem_euclid(360.0) - 180.0;
+                assert!(off.abs() < 1.0, "{alt} km turned {heading}: a track of {track} degrees drawn {off:.1} off");
+            }
+        }
     }
 
     /// The hologram's ground from a town's outline down to its houses: the streets by rank, the
@@ -2593,7 +2848,7 @@ mod tests {
         assert!(earth.cam.lon < before.lon - 10.0, "dragged east, the view turns west: {} -> {}", before.lon, earth.cam.lon);
         assert!((earth.cam.lat - before.lat).abs() < 1.0);
         // The flights key switches the flights on.
-        let column = controls_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 640.0)));
+        let column = controls_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 640.0)), false);
         let (_, flights) = column.buttons.iter().find(|(c, _)| *c == Control::Layer(Layer::Flights)).copied().expect("a flights key");
         assert!(!earth.layers.flights);
         let frame = stage.click(flights.center(), PointerButton::Primary, &mut |ctx| {
@@ -2650,11 +2905,38 @@ mod tests {
         stage.scroll(pos2(760.0, 330.0), vec2(0.0, 50.0));
         frames(&mut stage, &mut earth, 60);
         assert!(earth.cam.alt < before.alt * 0.75 && earth.cam.lon > before.lon + 0.05, "the wheel zooms in towards the pointer, east of the middle: {before:?} -> {:?}", earth.cam);
-        stage.click(pos2(760.0, 330.0), egui::PointerButton::Secondary, &mut |ctx| {
+        // A right-click opens the menu at the spot; its first key flies there.
+        let menu = stage.click(pos2(760.0, 330.0), egui::PointerButton::Secondary, &mut |ctx| {
             egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| view(ui, &mut earth, rt.handle()));
         });
-        let m = earth.measured.clone().expect("a right-click measures");
-        assert!(Some(m.from) == earth.home && m.to_name.contains(", ") && (m.km - model::haversine_km(m.from, m.to)).abs() < 1e-9 && m.km > 1.0, "from his home to the spot: {m:?}");
+        let (_, spot) = earth.menu.expect("a right-click opens the menu");
+        for item in ["FLY HERE", "HOW FAR FROM HOME", "LOCAL TIME", "WEATHER", "SAVE THIS PLACE"] {
+            assert!(!menu.find_text(item).is_empty(), "{item} is not in the menu:\n{}", menu.all_text());
+        }
+        assert!(menu.find_text("CLEAR THE PATH").is_empty(), "no path to clear");
+        stage.click(menu.find_text("FLY HERE")[0].center(), egui::PointerButton::Primary, &mut |ctx| {
+            egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| view(ui, &mut earth, rt.handle()));
+        });
+        let to = earth.target();
+        assert!(earth.menu.is_none() && (to.lat - spot.0).abs() < 1e-6 && (to.lon - spot.1).abs() < 1e-6 && to.alt < before.alt, "FLY HERE: {spot:?} -> {to:?}");
+        frames(&mut stage, &mut earth, 120);
+        // Shift + right-click: a path, its length beside its last point; Esc clears it.
+        stage.modifiers = egui::Modifiers::SHIFT;
+        for at in [pos2(520.0, 300.0), pos2(700.0, 420.0), pos2(880.0, 300.0)] {
+            stage.click(at, egui::PointerButton::Secondary, &mut |ctx| {
+                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| view(ui, &mut earth, rt.handle()));
+            });
+        }
+        stage.modifiers = egui::Modifiers::NONE;
+        assert!(earth.path.len() == 3 && earth.menu.is_none(), "{:?} {:?}", earth.path, earth.menu);
+        let km: f64 = earth.path.windows(2).map(|w| model::haversine_km(w[0], w[1])).sum();
+        let frame = frames(&mut stage, &mut earth, 2);
+        let length = if km < 10.0 { format!("{km:.1} KM") } else { format!("{} KM", model::group_digits(km.round() as i64)) };
+        assert!(!frame.find_text(&length).is_empty(), "no {length} beside the path:\n{}", frame.all_text());
+        stage.key(egui::Key::Escape, true);
+        frames(&mut stage, &mut earth, 1);
+        stage.key(egui::Key::Escape, false);
+        assert!(earth.path.is_empty(), "Esc clears the path");
         stage.key(egui::Key::T, true);
         frames(&mut stage, &mut earth, 1);
         stage.key(egui::Key::T, false);
@@ -2723,18 +3005,22 @@ mod tests {
         assert!(lay.map.bottom() < drawer.top() && drawer.bottom() < lay.credits.top());
         assert!(lay.map.height() >= 250.0, "{:?}", lay.map);
         assert_eq!(Layout::new(full, false, 24.0).drawer, None);
-        // A short map gets two columns of keys, each inside the map.
+        // A short map gets two columns of keys, each inside the map (the north needle too).
         for map in [lay.map, Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 150.0)), Rect::from_min_size(pos2(0.0, 0.0), vec2(1180.0, 690.0))] {
-            let c = controls_layout(map);
+            let c = controls_layout(map, true);
             assert_eq!(c.buttons.len(), CONTROLS.len());
+            let needle = c.needle.expect("a needle while turned");
+            assert!(map.contains_rect(needle) && c.area.contains_rect(needle), "{needle:?} outside {map:?}");
             for (i, (_, a)) in c.buttons.iter().enumerate() {
                 assert!(map.contains_rect(*a), "{a:?} outside {map:?}");
+                assert!(!a.intersects(needle), "{a:?} on the needle");
                 for (_, b) in &c.buttons[i + 1..] {
                     assert!(!a.intersects(*b), "{a:?} on {b:?}");
                 }
             }
+            assert_eq!(controls_layout(map, false).needle, None);
         }
-        assert!(controls_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 150.0))).area.width() > 50.0, "two columns");
+        assert!(controls_layout(Rect::from_min_size(pos2(0.0, 0.0), vec2(300.0, 150.0)), false).area.width() > 50.0, "two columns");
     }
 
     #[test]

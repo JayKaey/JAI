@@ -53,8 +53,8 @@ pub const MAX_ALT_KM: f64 = 60_000.0;
 /// The flat map starts to show below `FLAT_FROM_KM` and is all there is below `FLAT_FULL_KM`.
 pub const FLAT_FROM_KM: f64 = 1_750.0;
 pub const FLAT_FULL_KM: f64 = 1_450.0;
-/// Google Earth's 3D: the camera leans back over the flat map, fully below `TILT_FULL_KM` and
-/// standing up again on the way to `FLAT_FULL_KM` (the globe does not lean).
+/// Google Earth's 3D: the camera leans back over the map and the globe alike, at any height;
+/// "switch to 3D" said above `TILT_FULL_KM` first flies down to the ground.
 pub const TILT_FULL_KM: f64 = 1_000.0;
 /// How far the 3D view leans back (55°), the most it ever does (62°) and how fast it gets there.
 pub const TILT_3D: f64 = 0.96;
@@ -246,7 +246,10 @@ pub fn area_altitude(radius_km: f64) -> f64 {
 }
 
 /// A perspective camera above the globe: the target (`lat0`, `lon0`) in the middle of the
-/// screen, north up, the eye `d` Earth radii from the centre.
+/// screen, the eye `d` Earth radii from the centre, straight down with north up; or leaned back
+/// as over the flat map (`tilted`): the eye circles the target at the same distance from it,
+/// `pitch` from straight down, turned to `heading` (Sir, 2026-12-03: zooming out must not stand
+/// the view up).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct GlobeView {
     pub lat0: f64,
@@ -256,16 +259,55 @@ pub struct GlobeView {
     pub f: f64,
     pub cx: f64,
     pub cy: f64,
+    pub pitch: f64,
+    pub heading: f64,
+    /// The eye, and the camera's right, up and forward, in view space (worked out once).
+    eye: [f64; 3],
+    right: [f64; 3],
+    up: [f64; 3],
+    fwd: [f64; 3],
+}
+
+fn dot3(a: [f64; 3], b: [f64; 3]) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn cross3(a: [f64; 3], b: [f64; 3]) -> [f64; 3] {
+    [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
 }
 
 impl GlobeView {
     pub fn new(lat0: f64, lon0: f64, alt_km: f64, f: f64, centre: (f64, f64)) -> Self {
-        Self { lat0, lon0, d: distance_of(alt_km), f, cx: centre.0, cy: centre.1 }
+        let none = [0.0; 3];
+        Self { lat0, lon0, d: distance_of(alt_km), f, cx: centre.0, cy: centre.1, pitch: 0.0, heading: 0.0, eye: none, right: none, up: none, fwd: none }.tilted(Tilt::default())
     }
 
-    /// The cosine of the angle from the view centre beyond which the globe is hidden.
+    /// The camera leaned back and turned as `tilt` says, circling the ground in the middle of the
+    /// view as `FlatView::tilted`'s does (the shader in `earth_gl` follows the same lines).
+    pub fn tilted(self, tilt: Tilt) -> Self {
+        let ((sp, cp), (sh, ch)) = (tilt.pitch.sin_cos(), tilt.heading.sin_cos());
+        let l = self.d - 1.0;
+        Self { pitch: tilt.pitch, heading: tilt.heading, eye: [-sh * sp * l, -ch * sp * l, 1.0 + cp * l], right: [ch, -sh, 0.0], up: [sh * cp, ch * cp, sp], fwd: [sh * sp, ch * sp, -cp], ..self }
+    }
+
+    /// The cosine of the angle from the eye's direction beyond which the globe is hidden.
     pub fn horizon(&self) -> f64 {
-        1.0 / self.d
+        1.0 / dot3(self.eye, self.eye).sqrt()
+    }
+
+    /// How squarely a point of the globe faces the camera: the cosine of its angle from the
+    /// eye's direction (1 under the eye, `horizon` on the outline).
+    pub fn facing(&self, v: [f64; 3]) -> f64 {
+        dot3(v, self.eye) * self.horizon()
+    }
+
+    /// The eye's direction and two directions square to it (and to each other): the axis and
+    /// the plane of the cap of the globe in view.
+    pub fn around_eye(&self) -> [[f64; 3]; 3] {
+        let axis = self.eye.map(|c| c * self.horizon());
+        let a = cross3(self.up, axis);
+        let a = a.map(|c| c / dot3(a, a).sqrt());
+        [axis, a, cross3(axis, a)]
     }
 
     /// The point in view space: x right, y up, z towards the eye (the unit sphere).
@@ -285,38 +327,83 @@ impl GlobeView {
         (lat.to_degrees(), wrap_lon(lon.to_degrees()))
     }
 
-    /// Screen position of a view-space point (whether or not it is visible).
-    pub fn screen(&self, v: [f64; 3]) -> (f64, f64) {
-        let depth = (self.d - v[2]).max(1e-6);
-        (self.cx + self.f * v[0] / depth, self.cy - self.f * v[1] / depth)
+    /// Screen position of a view-space point (whether or not it is visible) and its depth: how far
+    /// it lies in front of the camera along the view (the target's is `d - 1`).
+    pub fn screen_depth(&self, v: [f64; 3]) -> (f64, f64, f64) {
+        let rel = [v[0] - self.eye[0], v[1] - self.eye[1], v[2] - self.eye[2]];
+        let depth = dot3(rel, self.fwd);
+        let k = self.f / depth.max(1e-6);
+        (self.cx + dot3(rel, self.right) * k, self.cy - dot3(rel, self.up) * k, depth)
     }
 
-    /// (x, y, z) on screen when the point faces the camera; None behind the globe.
+    /// Screen position of a view-space point (whether or not it is visible).
+    pub fn screen(&self, v: [f64; 3]) -> (f64, f64) {
+        let (x, y, _) = self.screen_depth(v);
+        (x, y)
+    }
+
+    /// (x, y, how squarely it faces the camera) on screen when the point faces the camera and
+    /// lies in front of it; None behind the globe (or, leaned back, under the camera).
     pub fn project(&self, lat: f64, lon: f64) -> Option<(f64, f64, f64)> {
         let v = self.view_coords(lat, lon);
-        (v[2] > self.horizon()).then(|| {
-            let (x, y) = self.screen(v);
-            (x, y, v[2])
-        })
+        let (z, (x, y)) = (self.facing(v), self.screen(v));
+        (z > self.horizon() && self.ahead(v)).then_some((x, y, z))
+    }
+
+    /// The line of sight through a screen position: a unit direction in view space.
+    fn ray(&self, sx: f64, sy: f64) -> [f64; 3] {
+        let (u, w) = ((sx - self.cx) / self.f, -(sy - self.cy) / self.f);
+        let r = [0, 1, 2].map(|i| self.fwd[i] + self.right[i] * u + self.up[i] * w);
+        let n = dot3(r, r).sqrt();
+        r.map(|c| c / n)
     }
 
     /// The point of the globe under a screen position; None off the globe.
     pub fn unproject(&self, sx: f64, sy: f64) -> Option<(f64, f64)> {
-        let (u, w) = ((sx - self.cx) / self.f, -(sy - self.cy) / self.f);
-        let a = u * u + w * w + 1.0;
-        let b = -2.0 * self.d;
-        let c = self.d * self.d - 1.0;
-        let disc = b * b - 4.0 * a * c;
-        if disc < 0.0 {
+        let ray = self.ray(sx, sy);
+        let b = dot3(self.eye, ray);
+        let disc = b * b - dot3(self.eye, self.eye) + 1.0;
+        if disc < 0.0 || b > 0.0 {
             return None;
         }
-        let t = (-b - disc.sqrt()) / (2.0 * a);
-        Some(self.from_view([u * t, w * t, self.d - t]))
+        let t = -b - disc.sqrt();
+        Some(self.from_view([0, 1, 2].map(|i| self.eye[i] + ray[i] * t)))
     }
 
-    /// The globe's outline radius on screen.
-    pub fn limb_radius(&self) -> f64 {
-        self.f / (self.d * self.d - 1.0).max(1e-9).sqrt()
+    /// How near the line of sight through a screen position passes the Earth's centre, in Earth
+    /// radii: under 1 it meets the globe.
+    pub fn miss(&self, sx: f64, sy: f64) -> f64 {
+        let ray = self.ray(sx, sy);
+        let (b, e2) = (dot3(self.eye, ray), dot3(self.eye, self.eye));
+        if b < 0.0 { (e2 - b * b).max(0.0).sqrt() } else { e2.sqrt() }
+    }
+
+    /// Whether a view-space point lies in front of the camera (not under or behind it, leaned back).
+    pub fn ahead(&self, v: [f64; 3]) -> bool {
+        self.screen_depth(v).2 > 1e-3 * (self.d - 1.0)
+    }
+
+    /// The globe's outline on screen, `n` points round, and whether it is closed: a circle
+    /// straight down, leaned back the horizon's ellipse, open where it passes behind the camera.
+    pub fn limb(&self, n: usize) -> (Vec<(f64, f64)>, bool) {
+        let [axis, a, b] = self.around_eye();
+        let (c, s) = (self.horizon(), (1.0 - self.horizon().powi(2)).max(0.0).sqrt());
+        let round: Vec<[f64; 3]> = (0..n)
+            .map(|k| {
+                let (sp, cp) = (std::f64::consts::TAU * k as f64 / n as f64).sin_cos();
+                [0, 1, 2].map(|i| axis[i] * c + (a[i] * cp + b[i] * sp) * s)
+            })
+            .collect();
+        // (The part behind the camera is one arc: start after it and the rest is one line.)
+        match round.iter().position(|v| !self.ahead(*v)) {
+            None => (round.iter().map(|v| self.screen(*v)).collect(), true),
+            Some(hidden) => ((1..n).map(|k| round[(hidden + k) % n]).filter(|v| self.ahead(*v)).map(|v| self.screen(v)).collect(), false),
+        }
+    }
+
+    /// The Earth's centre on screen: the middle of its outline straight down.
+    pub fn centre(&self) -> (f64, f64) {
+        self.screen([0.0; 3])
     }
 
     /// Screen px per km on the ground in the middle of the view.
@@ -1460,6 +1547,14 @@ pub enum Action {
     Time(String),
     /// "What's the weather there?": the place shown, its weather now, as its card reads it.
     Weather(String),
+    /// "Remember this place as the cabin": the place shown (or the middle of the view) kept
+    /// under that name, pinned; "forget the cabin"; "show my places".
+    SavePlace(String),
+    ForgetPlace(String),
+    ShowPlaces,
+    /// "Fly me from Berlin to Tokyo": the camera along the route with a plane, its length and
+    /// flight time said.
+    Journey { from: String, to: String },
     Quakes { place: Option<String>, radius_km: Option<f64> },
     Flights(Option<String>),
     /// "Track a flight from Frankfurt to New York", "follow LH 400": one aircraft followed.
@@ -1637,6 +1732,13 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
         "show_distance" | "distance" | "measure" | "measure_distance" | "how_far" => Action::Distance { from: text("from"), to: text("to").or(place).ok_or("show_distance needs a place (to, and from unless it is his home)")? },
         "show_time" | "local_time" | "time" | "time_in" => Action::Time(place.ok_or("show_time needs a place")?),
         "show_weather" | "weather_there" | "local_weather" => Action::Weather(place.unwrap_or_else(|| "here".into())),
+        "save_place" | "remember_place" | "name_place" => Action::SavePlace(place.or(text("name")).ok_or("save_place needs the name to keep the place under")?),
+        "forget_place" | "remove_place" | "delete_place" => Action::ForgetPlace(place.or(text("name")).ok_or("forget_place needs the saved place's name")?),
+        "show_places" | "my_places" | "list_places" | "saved_places" => Action::ShowPlaces,
+        "fly_route" | "journey" | "fly_from_to" => match (text("from"), text("to").or(place)) {
+            (Some(from), Some(to)) => Action::Journey { from, to },
+            _ => return Err("fly_route needs from and to (places)".into()),
+        },
         "show_quakes" | "quakes" | "earthquakes" => Action::Quakes { place, radius_km: radius },
         "show_flights" | "flights" => Action::Flights(place),
         "track_flight" | "follow_flight" | "track" => {
@@ -1662,7 +1764,7 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
         "spin_reverse" | "reverse_spin" | "spin_other_way" | "spin_backwards" => Action::SpinReverse,
         "stop_spin" => Action::StopSpin,
         "show_cameras" | "cameras" | "webcams" => Action::Cameras, // cameras (C2)
-        other => return Err(format!("'{other}' is not something the Earth does (show, show_satellite, show_holo, show_place, show_quakes, show_flights, track_flight, stop_tracking, show_storms, show_fires, show_iss, show_cameras, hide_layer, hide_layers, zoom_in, zoom_out, home, spin, spin_reverse, stop_spin, show_my_location, show_mountains, show_terrain, exaggerate_terrain, show_radar, animate_radar, show_clouds, show_labels, hide_labels, show_buildings, hide_buildings, show_3d, show_2d, set_imagery, show_date, show_today, show_world_tour, stop_tour).")),
+        other => return Err(format!("'{other}' is not something the Earth does (show, show_satellite, show_holo, show_place, show_quakes, show_flights, track_flight, stop_tracking, show_storms, show_fires, show_iss, show_cameras, hide_layer, hide_layers, zoom_in, zoom_out, home, spin, spin_reverse, stop_spin, show_my_location, show_mountains, show_terrain, exaggerate_terrain, show_radar, animate_radar, show_clouds, show_labels, hide_labels, show_buildings, hide_buildings, show_3d, show_2d, set_imagery, show_date, show_today, show_world_tour, stop_tour, save_place, forget_place, show_places, fly_route).")),
     })
 }
 
@@ -2057,6 +2159,42 @@ pub fn fly_camera(from: Camera, to: Camera, t: f64) -> Camera {
     Camera { lat, lon, alt: (base + lift * 4.0 * t * (1.0 - t)).clamp(MIN_ALT_KM, MAX_ALT_KM) }
 }
 
+/// "Fly me from Berlin to Tokyo": once the camera is over the start it follows the great circle
+/// at a steady height, slowly enough to follow (4 to 12 s), a plane in the middle of the view.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Journey {
+    pub from: (f64, f64),
+    pub to: (f64, f64),
+    pub alt: f64,
+    pub secs: f64,
+    /// egui time it left.
+    pub start: Option<f64>,
+}
+
+impl Journey {
+    pub fn new(from: (f64, f64), to: (f64, f64)) -> Self {
+        let km = haversine_km(from, to);
+        Self { from, to, alt: (km * 0.35).clamp(400.0, 6_000.0), secs: (4.0 + km / 1_500.0).min(12.0), start: None }
+    }
+
+    /// How far along the route it is at egui time `now` (0-1, eased).
+    pub fn progress(&self, now: f64) -> f64 {
+        self.start.map_or(0.0, |t0| smootherstep(((now - t0) / self.secs).clamp(0.0, 1.0)))
+    }
+}
+
+/// How long a flight takes, as said: cruising at about 830 km/h plus some 35 minutes to climb
+/// and land, to the half hour ("about 11 and a half hours"). None under 300 km: no one flies.
+pub fn flight_time_said(km: f64) -> Option<String> {
+    let halves = ((km / 830.0 + 0.6) * 2.0).round() as u32;
+    (km >= 300.0).then(|| match (halves / 2, halves % 2 == 1) {
+        (1, false) => "about an hour".to_string(),
+        (1, true) => "about an hour and a half".to_string(),
+        (h, false) => format!("about {h} hours"),
+        (h, true) => format!("about {h} and a half hours"),
+    })
+}
+
 #[derive(Debug, Clone, PartialEq, Default)]
 pub enum Fetch {
     #[default]
@@ -2197,6 +2335,17 @@ pub struct Earth {
     pub marker: Option<Marker>,
     /// The distance asked for last ("how far is Paris?"), drawn until another place is shown.
     pub measured: Option<Measured>,
+    /// A path Sir measures point by point (Shift + right-click): great circles, their length.
+    pub path: Vec<(f64, f64)>,
+    /// "Fly me from Berlin to Tokyo": the flight along the route once the camera is over its start.
+    pub journey: Option<Journey>,
+    /// The places Sir saved ("remember this place as the cabin"), pinned on the map.
+    pub saved: Vec<Marker>,
+    /// The right-click menu: where it opened on the screen and the ground under it.
+    pub menu: Option<([f32; 2], (f64, f64))>,
+    /// The search field's text, and what it answered last (a place not found) and when.
+    pub search: String,
+    pub search_note: Option<(String, Instant)>,
     /// The aircraft followed (`flight_track`): the marker rides on it between fixes.
     pub followed: Option<Followed>,
     pub area: Option<AreaQuery>,
@@ -2392,6 +2541,12 @@ impl Earth {
             spin_dir: 1.0,
             marker: None,
             measured: None,
+            path: Vec::new(),
+            journey: None,
+            saved: Vec::new(),
+            menu: None,
+            search: String::new(),
+            search_note: None,
             followed: None,
             area: None,
             quakes: Feed::default(),
@@ -2479,6 +2634,9 @@ impl Earth {
         (self.tilt, self.tilt_to) = (Tilt::default(), None);
         self.peaks_box = None;
         (self.marker, self.measured) = (None, None);
+        (self.path, self.journey, self.menu) = (Vec::new(), None, None);
+        // (Offline, the demo's, no pins: the places are Sir's.)
+        self.saved = if offline { Vec::new() } else { saved_places() };
         self.area = None;
         self.spin = false;
         self.zoom_target = None;
@@ -2620,15 +2778,25 @@ impl Earth {
         (self.zoom_target, self.zoom_anchor) = (None, None);
         self.spin = false;
         self.inertia = None;
+        self.journey = None;
         match self.motion {
             Some(Motion::Intro { .. }) => self.queued = Some(fly),
             _ => self.motion = Some(fly),
         }
     }
 
+    /// Back to the whole globe, straight down and north up.
     pub fn go_home(&mut self) {
         let home = if self.demo { DEMO_CAMERA } else { HOME };
         self.fly_to(home);
+        self.tilt_to = Some(Tilt::default());
+    }
+
+    /// "Fly me from Berlin to Tokyo": over the start first, then along the route.
+    pub fn fly_route(&mut self, from: (f64, f64), to: (f64, f64)) {
+        let journey = Journey::new(from, to);
+        self.fly_to(Camera { lat: from.0, lon: from.1, alt: journey.alt });
+        self.journey = Some(journey);
     }
 
     /// Mouse wheel and "zoom in": the altitude target times `factor`, smoothed.
@@ -2637,6 +2805,7 @@ impl Earth {
             self.motion = None;
             self.queued = None;
         }
+        self.journey = None;
         let from = self.zoom_target.unwrap_or(self.cam.alt);
         self.zoom_target = Some((from * factor).clamp(MIN_ALT_KM, MAX_ALT_KM));
         // (Into the middle unless the wheel says where: `zoom_at`.)
@@ -2670,6 +2839,7 @@ impl Earth {
         self.tour = None;
         self.inertia = None;
         self.zoom_anchor = None;
+        self.journey = None;
         if let Some(f) = &mut self.followed {
             f.camera = false;
         }
@@ -2704,6 +2874,16 @@ impl Earth {
                 }
             };
             self.motion = if done { self.queued.take() } else { Some(motion) };
+        }
+        // A journey leaves once the camera is over its start (after the fly-in and the flight there).
+        if let Some(j) = self.journey.as_mut().filter(|_| self.motion.is_none()) {
+            moving = true;
+            j.start.get_or_insert(now);
+            let (lat, lon) = great_circle(j.from, j.to, j.progress(now));
+            self.cam = Camera { lat, lon, alt: j.alt };
+            if j.progress(now) >= 1.0 {
+                self.journey = None;
+            }
         }
         if let Some(target) = self.zoom_target {
             moving = true;
@@ -3758,6 +3938,10 @@ async fn resolve(name: &str, offline: bool) -> Result<GeoHit, String> {
             .map(|(lat, lon)| GeoHit { name: "School".into(), lat, lon, kind: PlaceKind::Landmark { metres: 150, high: 0 }, people: None })
             .ok_or_else(|| "I don't know where your school is yet, Sir: tell me its address (\"set my school to …\").".to_string());
     }
+    // ("The cabin": a place he saved under that name.)
+    if let Some(hit) = saved(name) {
+        return Ok(hit);
+    }
     if let Some(hit) = continent(name) {
         return Ok(hit);
     }
@@ -4277,7 +4461,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         state().tour = None;
     }
     // Another place to look at ends following a flight.
-    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_)) {
+    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_) | Action::Journey { .. } | Action::ShowPlaces) {
         crate::flight_track::stop();
     }
     match action {
@@ -4384,6 +4568,10 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         Action::Distance { from, to } => measure(from, &to, offline).await,
         Action::Time(name) => local_time(&name, offline).await,
         Action::Weather(name) => weather_there(&name, offline).await,
+        Action::SavePlace(name) => save_place(&name),
+        Action::ForgetPlace(name) => forget_place(&name),
+        Action::ShowPlaces => show_places(),
+        Action::Journey { from, to } => journey(&from, &to, offline).await,
         Action::Quakes { place: None, radius_km: None } => global_quakes(offline).await,
         Action::Quakes { place, radius_km } => area_quakes(place, radius_km, offline).await,
         Action::Flights(place) => flights(place, offline).await,
@@ -4577,6 +4765,34 @@ async fn place_asked(name: &str, offline: bool, example: &str) -> Result<GeoHit,
     }
 }
 
+/// The Earth window's search field: the place typed, found, marked and flown to without a word;
+/// not found, the note under the field says so.
+pub async fn find(name: &str) {
+    match resolve(name, offline()).await {
+        Ok(hit) => mark(&hit),
+        Err(e) => state().search_note = Some((e, Instant::now())),
+    }
+    crate::gui::refresh();
+}
+
+/// A spot Sir picked on the map (its right-click menu): marked at once by its coordinates, then
+/// named after the place there once BigDataCloud says (online).
+pub async fn mark_spot(lat: f64, lon: f64) {
+    {
+        let mut st = state();
+        st.measured = None;
+        st.marker = Some(Marker { name: coords_label(lat, lon), lat, lon });
+    }
+    let place = if offline() { None } else { fetch_place(lat, lon).await };
+    if let Some(name) = place.and_then(|p| [p.city, p.region, p.country, p.water].into_iter().find(|s| !s.trim().is_empty())) {
+        let mut st = state();
+        if let Some(m) = st.marker.as_mut().filter(|m| m.lat == lat && m.lon == lon) {
+            m.name = name;
+        }
+    }
+    crate::gui::refresh();
+}
+
 /// The map flies to a place and marks it.
 fn mark(hit: &GeoHit) {
     let mut st = state();
@@ -4713,15 +4929,126 @@ async fn measure(from: Option<String>, to: &str, offline: bool) -> (String, Stri
     let from_said = from.as_deref().unwrap_or("home");
     // Which way it lies: the great circle's heading where it leaves the place it is told from.
     let way = |a: (f64, f64), b: (f64, f64)| crate::location_engine::bearing(a.0, a.1, b.0, b.1);
+    // (And how long a flight takes, where one would fly.)
+    let flight = flight_time_said(km);
+    let by_plane = flight.as_ref().map_or_else(String::new, |t| format!(": {t} by plane"));
     let said = if km < 0.5 {
         "That's the same place, Sir.".to_string()
     } else if is_home(to) {
-        format!("{} is {} {} of your home, Sir, as the crow flies.", capitalised(&say(&here, from_said)), spoken_km(km), way(b, a))
+        format!("{} is {} {} of your home, Sir, as the crow flies{by_plane}.", capitalised(&say(&here, from_said)), spoken_km(km), way(b, a))
     } else {
         let of = if is_home(from_said) { "your home".to_string() } else { say(&here, from_said) };
-        format!("{} is {} {} of {of}, Sir, as the crow flies.", capitalised(&say(&there, to)), spoken_km(km), way(a, b))
+        format!("{} is {} {} of {of}, Sir, as the crow flies{by_plane}.", capitalised(&say(&there, to)), spoken_km(km), way(a, b))
     };
-    (format!("{} \u{2013} {}: {} km on the great circle.", here.name, there.name, group_digits(km.round() as i64)), said)
+    (format!("{} \u{2013} {}: {} km on the great circle{}.", here.name, there.name, group_digits(km.round() as i64), flight.map_or_else(String::new, |t| format!(", {t} by plane"))), said)
+}
+
+/// "Fly me from Berlin to Tokyo": the route drawn, the camera over Berlin, then along the route
+/// with a plane; its length and flight time said.
+async fn journey(from: &str, to: &str, offline: bool) -> (String, String) {
+    let example = "fly me from Berlin to Tokyo";
+    let (a, b) = match (place_asked(from, offline, example).await, place_asked(to, offline, example).await) {
+        (Ok(a), Ok(b)) => (a, b),
+        (Err(said), _) | (_, Err(said)) => return said,
+    };
+    let km = haversine_km((a.lat, a.lon), (b.lat, b.lon));
+    if km < 0.5 {
+        return ("The same place.".into(), "That's the same place, Sir.".into());
+    }
+    {
+        let mut st = state();
+        st.marker = None;
+        st.measured = Some(Measured { from: (a.lat, a.lon), to: (b.lat, b.lon), from_name: a.name.clone(), to_name: b.name.clone(), km });
+        st.fly_route((a.lat, a.lon), (b.lat, b.lon));
+    }
+    let say = |hit: &GeoHit, asked: &str| his_own(asked).map_or_else(|| hit.spoken(), String::from);
+    let flight = flight_time_said(km).map_or_else(String::new, |t| format!(", {t} in the air"));
+    let said = format!("Flying from {} to {}, Sir: {}{flight}.", say(&a, from), say(&b, to), spoken_km(km));
+    (format!("{} \u{2013} {}: {} km.", a.name, b.name, group_digits(km.round() as i64)), said)
+}
+
+// ------------------------------------------------------------------------- saved places ----
+
+/// The kit store's kind for the places Sir names (in his memory database, never in a file).
+const SAVED_KIND: &str = "earth_place";
+
+/// A saved place's key: its name without "the", "my", "die", … ("the cabin" is "cabin").
+fn saved_key(name: &str) -> String {
+    let n = name.trim().trim_end_matches(['.', '!', '?']).to_lowercase();
+    let n = n.split_whitespace().collect::<Vec<_>>().join(" ");
+    ["the ", "my ", "our ", "die ", "der ", "das ", "den ", "mein ", "meine ", "meinen ", "unser ", "unsere "].iter().find_map(|a| n.strip_prefix(a)).unwrap_or(&n).to_string()
+}
+
+/// The place Sir saved under `name`, as said ("the cabin"), shown from the height he saved it at.
+fn saved(name: &str) -> Option<GeoHit> {
+    let v = crate::kit::get(SAVED_KIND, &saved_key(name))?;
+    // (A landmark as wide as the view he saved it from: `altitude_km` flies back to that height.)
+    let metres = (v["alt"].as_f64().unwrap_or(5.0) * 400.0).round() as u32;
+    Some(GeoHit { name: v["name"].as_str()?.to_string(), lat: v["lat"].as_f64()?, lon: v["lon"].as_f64()?, kind: PlaceKind::Landmark { metres, high: 0 }, people: None })
+}
+
+/// Whether Sir saved a place under `name` ("forget the cabin" is then about it).
+pub fn is_saved(name: &str) -> bool {
+    saved(name).is_some()
+}
+
+/// Every place Sir saved (by its key), for the map's pins.
+pub fn saved_places() -> Vec<Marker> {
+    crate::kit::list(SAVED_KIND).into_iter().filter_map(|(key, v, _)| Some(Marker { name: key, lat: v["lat"].as_f64()?, lon: v["lon"].as_f64()? })).collect()
+}
+
+/// "Remember this place as the cabin": the place the map shows, else the middle of the view.
+fn save_place(name: &str) -> (String, String) {
+    let key = saved_key(name);
+    if key.is_empty() || pointing(name) || is_home(name) || is_school(name) {
+        return ("No name.".into(), "What shall I call it, Sir? Say: \"remember this place as the cabin\".".into());
+    }
+    let view = state().target();
+    let (lat, lon) = shown_place().map_or((view.lat, view.lon), |hit| (hit.lat, hit.lon));
+    let alt = view.alt.clamp(0.5, 3_000.0);
+    let said_name = name.trim().trim_end_matches(['.', '!', '?']).to_string();
+    match crate::kit::put(SAVED_KIND, &key, &serde_json::json!({ "name": said_name, "lat": lat, "lon": lon, "alt": alt })) {
+        Ok(()) => {
+            state().saved = saved_places();
+            (format!("Saved: {} at {}.", key, coords_label(lat, lon)), format!("I'll remember this place as {said_name}, Sir."))
+        }
+        Err(e) => (format!("Not saved: {e}"), "I couldn't save that place, Sir.".into()),
+    }
+}
+
+/// "Forget the cabin".
+fn forget_place(name: &str) -> (String, String) {
+    let said_name = name.trim().trim_end_matches(['.', '!', '?']);
+    if !crate::kit::remove(SAVED_KIND, &saved_key(name)) {
+        return ("No such place.".into(), format!("I have no place called {said_name}, Sir."));
+    }
+    state().saved = saved_places();
+    (format!("Forgotten: {}.", saved_key(name)), format!("I've forgotten {said_name}, Sir."))
+}
+
+/// "Show my places": every pin in view, and their names said.
+fn show_places() -> (String, String) {
+    let places = saved_places();
+    let Some(first) = places.first() else {
+        return ("No places saved.".into(), "You haven't saved any places yet, Sir. Say: \"remember this place as the cabin\".".into());
+    };
+    // The middle of them all, high enough for the one furthest from it.
+    let sum = places.iter().map(|m| unit(m.lat, m.lon)).fold([0.0; 3], |s, v| [s[0] + v[0], s[1] + v[1], s[2] + v[2]]);
+    let middle = if sum.iter().map(|c| c * c).sum::<f64>() > 1e-9 { lat_lon(sum) } else { (first.lat, first.lon) };
+    let far = places.iter().map(|m| haversine_km(middle, (m.lat, m.lon))).fold(0.0, f64::max);
+    {
+        let mut st = state();
+        st.saved = places.clone();
+        st.fly_to(Camera { lat: middle.0, lon: middle.1, alt: (far * 2.4).clamp(30.0, HOME_ALT_KM) });
+    }
+    let names: Vec<String> = places.iter().map(|m| m.name.clone()).collect();
+    let listed = match names.as_slice() {
+        [one] => one.clone(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+        [] => String::new(),
+    };
+    let count = if places.len() == 1 { "one place".to_string() } else { format!("{} places", places.len()) };
+    (format!("Saved places: {}.", names.join(", ")), format!("You've saved {count}, Sir: {listed}."))
 }
 
 /// "the Eiffel Tower" at the start of a sentence: "The Eiffel Tower".
@@ -5130,8 +5457,50 @@ mod tests {
         let (_, y_north, _) = view.project(40.0, -40.0).unwrap();
         assert!(y_north < 300.0);
         // Off the globe there is nothing to unproject.
-        assert!(view.unproject(500.0 + view.limb_radius() + 2.0, 300.0).is_none());
-        assert!(view.unproject(500.0 + view.limb_radius() - 2.0, 300.0).is_some());
+        let r = view.limb(4).0[0].0 - 500.0;
+        assert!(view.unproject(500.0 + r + 2.0, 300.0).is_none());
+        assert!(view.unproject(500.0 + r - 2.0, 300.0).is_some());
+    }
+
+    /// Leaned back, the globe keeps its target in the middle of the view at every height (Sir,
+    /// 2026-12-03: zooming out must not stand the view up), north turns with the heading, its
+    /// outline is where the line of sight grazes it, and above the horizon is sky.
+    #[test]
+    fn a_leaned_globe_keeps_its_target_in_the_middle() {
+        let (tokyo, tilt) = ((35.68, 139.69), Tilt { pitch: TILT_3D, heading: 0.7 });
+        for alt in [1_600.0, 5_000.0, HOME_ALT_KM, 40_000.0] {
+            let view = GlobeView::new(tokyo.0, tokyo.1, alt, 760.0, (500.0, 300.0)).tilted(tilt);
+            let (x, y, _) = view.project(tokyo.0, tokyo.1).expect("the target shows");
+            assert!(near(x, 500.0, 1e-6) && near(y, 300.0, 1e-6), "{alt} km: the target at {x:.1},{y:.1}");
+            let (xn, yn, _) = view.project(tokyo.0 + 1.0, tokyo.1).expect("north of it shows");
+            assert!(xn < 500.0 && yn < 300.0, "{alt} km: turned 0.7 east, north is up and left, not at {xn:.1},{yn:.1}");
+            for (lat, lon) in [tokyo, (34.0, 135.5), (43.06, 141.35), (37.5, 127.0)] {
+                if let Some((x, y, _)) = view.project(lat, lon) {
+                    let (la, lo) = view.unproject(x, y).expect("on the globe");
+                    assert!(near(la, lat, 1e-6) && near(wrap_lon(lo - lon), 0.0, 1e-6), "{alt} km: {lat},{lon} -> {la},{lo}");
+                }
+            }
+            for (x, y) in view.limb(64).0 {
+                assert!(near(view.miss(x, y), 1.0, 1e-6), "{alt} km: the outline misses by {}", view.miss(x, y));
+            }
+        }
+        let view = GlobeView::new(tokyo.0, tokyo.1, HOME_ALT_KM, 760.0, (500.0, 300.0)).tilted(Tilt { pitch: TILT_3D, heading: 0.0 });
+        assert!(view.unproject(500.0, 0.0).is_none() && view.miss(500.0, 0.0) > 1.0, "the top of the view is sky");
+    }
+
+    /// From 1450 to 1750 km the globe and the flat map are drawn over each other: leaned back,
+    /// the ground near the middle stands in the same place on both.
+    #[test]
+    fn the_leaned_globe_and_the_flat_map_agree_near_the_middle() {
+        let (tokyo, tilt, centre) = ((35.68, 139.69), Tilt { pitch: TILT_3D, heading: 0.5 }, (500.0, 300.0));
+        let globe = GlobeView::new(tokyo.0, tokyo.1, 1_600.0, 760.0, centre).tilted(tilt);
+        let flat = FlatView::new(tokyo.0, tokyo.1, 1_600.0, 760.0, centre).tilted(tilt, 300.0);
+        for bearing in [0.0, 45.0, 90.0, 180.0, 270.0] {
+            let (lat, lon) = destination(tokyo, bearing, 60.0);
+            let ((gx, gy, _), (fx, fy, _)) = (globe.project(lat, lon).expect("in view"), flat.project(lat, lon));
+            let (off, away) = ((gx - fx).hypot(gy - fy), (gx - centre.0).hypot(gy - centre.1));
+            assert!(off < 0.03 * away, "bearing {bearing}: the globe at {gx:.1},{gy:.1}, the map at {fx:.1},{fy:.1}");
+        }
     }
 
     #[test]
@@ -5143,12 +5512,12 @@ mod tests {
         assert!(view.project(0.0, 70.0).is_some());
         assert!(view.project(0.0, 71.0).is_none());
         // The limb: the tangent from the eye, f / sqrt(d^2 - 1).
-        let edge = view.screen(view.view_coords(0.0, (1.0 / 3.0f64).acos().to_degrees()));
-        assert!(near(edge.0, view.limb_radius(), 0.5), "{} vs {}", edge.0, view.limb_radius());
+        let (edge, limb) = (view.screen(view.view_coords(0.0, (1.0 / 3.0f64).acos().to_degrees())), view.limb(4).0[0]);
+        assert!(near(edge.0, limb.0, 0.5) && near(limb.0, 760.0 / 8.0f64.sqrt(), 1e-6), "{} vs {}", edge.0, limb.0);
         // The home globe is 0.42 of the shorter side.
         let f = focal_for(640.0);
         let home = GlobeView::new(0.0, 0.0, HOME_ALT_KM, f, (0.0, 0.0));
-        assert!(near(home.limb_radius(), 0.42 * 640.0, 1e-6));
+        assert!(near(home.limb(4).0[0].0, 0.42 * 640.0, 1e-6));
         // In the middle of the view the scale is f / altitude.
         assert!(near(home.px_per_km(), f / HOME_ALT_KM, 1e-12));
     }
@@ -5774,6 +6143,78 @@ mod tests {
         assert!(!TileLayer::Radar(1).cached_on_disk() && TileLayer::Esri.cached_on_disk());
     }
 
+    /// "Fly me from Berlin to Tokyo": over Berlin first, then along the great circle at one height
+    /// until it stops over Tokyo; a drag stops it on the way. Its time in the air is said.
+    #[test]
+    fn a_journey_flies_the_great_circle_and_says_its_time() {
+        let (berlin, tokyo) = ((52.52, 13.405), (35.6895, 139.6917));
+        let mut e = Earth::demo();
+        e.motion = None;
+        e.fly_route(berlin, tokyo);
+        let mut t = 0.0;
+        while e.journey.is_some_and(|j| j.start.is_none()) {
+            e.step(t, 1.0 / 60.0);
+            t += 1.0 / 60.0;
+            assert!(t < 30.0, "the flight to the start ends");
+        }
+        let j = e.journey.expect("on its way");
+        assert!(near(e.cam.lat, berlin.0, 1e-6) && near(e.cam.lon, berlin.1, 1e-6) && e.cam.alt == j.alt, "it leaves from over Berlin: {:?}", e.cam);
+        let t0 = j.start.unwrap_or_default();
+        e.step(t0 + j.secs / 2.0, 1.0 / 60.0);
+        let mid = great_circle(berlin, tokyo, 0.5);
+        assert!(near(e.cam.lat, mid.0, 1e-9) && near(e.cam.lon, mid.1, 1e-9), "halfway along the great circle: {:?}", e.cam);
+        e.step(t0 + j.secs + 0.1, 1.0 / 60.0);
+        assert!(e.journey.is_none() && near(e.cam.lat, tokyo.0, 1e-6) && near(e.cam.lon, tokyo.1, 1e-6), "and it stops over Tokyo");
+        e.fly_route(tokyo, berlin);
+        e.grab();
+        assert!(e.journey.is_none(), "a drag stops it");
+        assert_eq!(flight_time_said(haversine_km(berlin, tokyo)).as_deref(), Some("about 11 and a half hours"));
+        assert_eq!(flight_time_said(1_300.0).as_deref(), Some("about 2 hours"));
+        assert_eq!(flight_time_said(500.0).as_deref(), Some("about an hour"));
+        assert_eq!(flight_time_said(200.0), None, "a hop is no flight");
+    }
+
+    /// "Remember this place as the cabin", "show my places", "fly me from the cabin to London",
+    /// "forget the cabin": kept in his memory database under his name for it, found by that name,
+    /// pinned on the map; a distance measured says its time by plane.
+    #[test]
+    fn saved_places_are_kept_found_and_forgotten() {
+        let _one = test_lock();
+        let _kit = crate::kit::test_lock();
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime");
+        let ask = |args: serde_json::Value| rt.block_on(run(&args)).unwrap();
+        close();
+        ask(json!({"view": "earth", "action": "show_place", "place": "tokyo"}));
+        let out = ask(json!({"view": "earth", "action": "save_place", "name": "the Cabin"}));
+        assert!(out.ends_with("Spoken: I'll remember this place as the Cabin, Sir."), "{out}");
+        assert!(is_saved("cabin") && is_saved("My  Cabin") && !is_saved("lake"));
+        assert_eq!(state().saved.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["cabin"], "its pin");
+        for name in ["here", "home"] {
+            let out = ask(json!({"view": "earth", "action": "save_place", "name": name}));
+            assert!(out.ends_with("Spoken: What shall I call it, Sir? Say: \"remember this place as the cabin\"."), "{name}: {out}");
+        }
+        ask(json!({"view": "earth", "action": "show_place", "place": "london"}));
+        ask(json!({"view": "earth", "action": "show_place", "place": "the cabin"}));
+        assert!(near(state().target().lat, 35.6895, 1e-6), "found by its name");
+        let out = ask(json!({"view": "earth", "action": "fly_route", "from": "the cabin", "to": "London"}));
+        assert!(out.contains("Spoken: Flying from ") && out.contains("about 12 hours in the air"), "{out}");
+        assert!(state().journey.is_some() && state().measured.is_some());
+        let out = ask(json!({"view": "earth", "action": "show_distance", "from": "London", "to": "Paris"}));
+        assert!(out.contains("about an hour by plane"), "{out}");
+        ask(json!({"view": "earth", "action": "show_place", "place": "paris"}));
+        ask(json!({"view": "earth", "action": "save_place", "name": "Office"}));
+        let out = ask(json!({"view": "earth", "action": "show_places"}));
+        assert!(out.ends_with("Spoken: You've saved 2 places, Sir: cabin and office."), "{out}");
+        let out = ask(json!({"view": "earth", "action": "forget_place", "name": "the cabin"}));
+        assert!(out.ends_with("Spoken: I've forgotten the cabin, Sir.") && state().saved.len() == 1, "{out}");
+        let out = ask(json!({"view": "earth", "action": "forget_place", "name": "the cabin"}));
+        assert!(out.ends_with("Spoken: I have no place called the cabin, Sir."), "{out}");
+        crate::kit::clear("earth_place");
+        let out = ask(json!({"view": "earth", "action": "show_places"}));
+        assert!(out.ends_with("Spoken: You haven't saved any places yet, Sir. Say: \"remember this place as the cabin\"."), "{out}");
+        close();
+    }
+
     /// `run` end to end on the demo (tests are always offline): open, the reference's quake
     /// query, a place, a layer off, close.
     #[test]
@@ -5822,7 +6263,7 @@ mod tests {
         assert!(is_school("meine Schule") && !is_school("School of Rock") && !is_school("school"));
         // "How far is Paris?": the great circle from his home (the demo's, New York), drawn, said.
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "paris"}))).unwrap();
-        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "{out}");
+        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies: about 7 and a half hours by plane."), "{out}");
         {
             let st = state();
             let m = st.measured.as_ref().expect("the line is drawn");
@@ -5830,11 +6271,11 @@ mod tests {
             assert!(st.marker.is_none() && (st.target().alt - 5840.0 * 1.6).abs() < 20.0, "both ends in view");
         }
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "London", "to": "Paris"}))).unwrap();
-        assert!(out.ends_with("Spoken: Paris is about 345 kilometres south-east of London, Sir, as the crow flies."), "{out}");
+        assert!(out.ends_with("Spoken: Paris is about 345 kilometres south-east of London, Sir, as the crow flies: about an hour by plane."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "Paris", "to": "home"}))).unwrap();
-        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "{out}");
+        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies: about 7 and a half hours by plane."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "from": "here", "to": "Paris"}))).unwrap();
-        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies."), "from here is from home: {out}");
+        assert!(out.ends_with("Spoken: Paris is about 5,840 kilometres north-east of your home, Sir, as the crow flies: about 7 and a half hours by plane."), "from here is from home: {out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "my house"}))).unwrap();
         assert!(out.ends_with("Spoken: That's the same place, Sir."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "Atlantis"}))).unwrap();
@@ -5845,7 +6286,7 @@ mod tests {
         // there, he asks which.
         for _ in 0..2 {
             let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
-            assert!(out.contains("Spoken: Tokyo is about 10,8") && out.ends_with("kilometres north-west of your home, Sir, as the crow flies."), "{out}");
+            assert!(out.contains("Spoken: Tokyo is about 10,8") && out.ends_with("kilometres north-west of your home, Sir, as the crow flies: about 13 and a half hours by plane."), "{out}");
         }
         let clear = || {
             let mut st = state();

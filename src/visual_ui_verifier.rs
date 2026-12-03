@@ -687,11 +687,13 @@ pub struct Stage {
     clock: f64,
     pointer: Option<Pos2>,
     events: Vec<egui::Event>,
+    /// The keys held (Shift, Ctrl) in every frame until changed.
+    pub modifiers: egui::Modifiers,
 }
 
 impl Stage {
     pub fn new(size: Vec2) -> Self {
-        Self { snap: crate::ui_snapshot::Snapshot::new(size), clock: 0.0, pointer: None, events: Vec::new() }
+        Self { snap: crate::ui_snapshot::Snapshot::new(size), clock: 0.0, pointer: None, events: Vec::new(), modifiers: egui::Modifiers::NONE }
     }
 
     pub fn screen(&self) -> Rect {
@@ -702,7 +704,7 @@ impl Stage {
     pub fn frame(&mut self, ui: &mut dyn FnMut(&egui::Context)) -> Frame {
         self.clock += 1.0 / 60.0;
         let screen = self.screen();
-        let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.clock), predicted_dt: 1.0 / 60.0, events: std::mem::take(&mut self.events), focused: true, ..Default::default() };
+        let input = egui::RawInput { screen_rect: Some(screen), time: Some(self.clock), predicted_dt: 1.0 / 60.0, events: std::mem::take(&mut self.events), modifiers: self.modifiers, focused: true, ..Default::default() };
         let output = self.snap.frame(input, |ctx| {
             crate::gui::apply_hud_visuals(ctx);
             ui(ctx);

@@ -513,9 +513,19 @@ static DEMO_KEY: Mutex<Option<Rect>> = Mutex::new(None);
 static CONSOLE_PREFILL: Mutex<Option<String>> = Mutex::new(None);
 
 /// Opens the text console with `text` in its input line, ready for Sir to finish.
-fn prefill_console(text: String) {
+pub fn prefill_console(text: String) {
     *lock(&CONSOLE_PREFILL) = Some(text);
     set_text_console(true);
+}
+
+/// Requests a window makes of J.A.I. as if typed (the Earth's right-click menu), sent on the
+/// HUD's next frame.
+static ASKED: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// `text` goes to J.A.I. as a typed request on the HUD's next frame.
+pub fn ask(text: &str) {
+    lock(&ASKED).push(text.to_string());
+    request_repaint();
 }
 
 /// Orders a block hands to the HUD, carried out on its next frame as if typed (so they pass
@@ -5178,6 +5188,9 @@ impl HudApp {
             }
         }
         PIECES_UP.store(if pieces { self.console_open as u8 + self.history_open as u8 + self.camera_open as u8 } else { 0 }, Ordering::Release);
+        for text in std::mem::take(&mut *lock(&ASKED)) {
+            self.command(HudCommand::Chat { text });
+        }
         self.text_console(ctx, m);
         // The search across the blocks, opened with Ctrl+F or by voice ("find voltage on the board").
         if self.find_open || !crate::hud_dock::search().is_empty() {
