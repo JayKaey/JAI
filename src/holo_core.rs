@@ -75,11 +75,13 @@ pub struct CoreLook {
     /// changes smoothly (a clock times a changing speed jumps by turns at once).
     pub whirl: f32,
     pub runs: [f32; crate::holo_mind::SHELLS],
+    /// All the PC's sound is muted (`audio_mixer::all_muted`): the mute mark under him.
+    pub sound_off: bool,
 }
 
 impl Default for CoreLook {
     fn default() -> Self {
-        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS] }
+        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS], sound_off: false }
     }
 }
 
@@ -90,6 +92,37 @@ pub fn paint(p: &Painter, id: egui::Id, style: CoreStyle, centre: Pos2, radius: 
         CoreStyle::Simple => paint_simple(p, id, centre, radius, look),
         CoreStyle::Complex => crate::holo_mind::paint(p, id, centre, radius, look),
     }
+    if look.sound_off {
+        paint_sound_off(p, pos2(centre.x, centre.y + sound_off_below(style, radius)), look.alpha);
+    }
+}
+
+/// How far under the core's centre the mute mark stands: under his rings (the sphere's reach past
+/// its shells, and its name line once it has one).
+pub(crate) fn sound_off_below(style: CoreStyle, radius: f32) -> f32 {
+    match style {
+        CoreStyle::Simple => radius * 1.17,
+        CoreStyle::Complex if radius >= 120.0 => radius * 1.68,
+        CoreStyle::Complex => radius * 1.34,
+    }
+}
+
+/// The mute mark: a speaker struck through and a "SOUND OFF" tag, centred under `top`, in ink
+/// (a state, not light and not a fault). It stands while all the sound is muted.
+fn paint_sound_off(p: &Painter, top: Pos2, alpha: f32) {
+    let ink = holo::theme().ink();
+    let tag = holo::galley(p, Face::Label, "SOUND OFF", 8.0, ink).size().x + 12.0;
+    let x = top.x - (18.0 + tag) / 2.0;
+    struck_speaker(p, pos2(x, top.y + 7.0), alpha);
+    crate::holo_kit::chip(p, pos2(x + 18.0, top.y), "SOUND OFF", ink, false, alpha);
+}
+
+/// A speaker struck through, in ink, 16 points wide from `at` (its left end, halfway up).
+fn struck_speaker(p: &Painter, at: Pos2, alpha: f32) {
+    let (x, y, line) = (at.x, at.y, a(holo::theme().ink(), 0.9 * alpha));
+    holo::outline(p, &[pos2(x, y - 2.5), pos2(x + 3.0, y - 2.5), pos2(x + 7.0, y - 6.0), pos2(x + 7.0, y + 6.0), pos2(x + 3.0, y + 2.5), pos2(x, y + 2.5)], line);
+    holo::rule(p, pos2(x + 9.5, y - 3.0), pos2(x + 15.5, y + 3.0), line);
+    holo::rule(p, pos2(x + 9.5, y + 3.0), pos2(x + 15.5, y - 3.0), line);
 }
 
 /// A core's light: with a glow map square about it (a cell every two and a half points or
@@ -666,6 +699,8 @@ pub struct Feed {
     pub day_secs: f32,
     /// What he is doing, in a word ("THINKING").
     pub word: &'static str,
+    /// All the PC's sound is muted.
+    pub sound_off: bool,
 }
 
 /// Each core on screen has its own glow map: they are told apart by this.
@@ -711,6 +746,7 @@ pub struct Core {
     listen: f32,
     fault: f32,
     music: f32,
+    sound_off: bool,
 }
 
 impl Default for Core {
@@ -753,6 +789,7 @@ impl Core {
             listen: 0.0,
             fault: 0.0,
             music: 0.0,
+            sound_off: false,
         }
     }
 
@@ -866,7 +903,7 @@ impl Core {
     pub fn step(&mut self, dt: f32, feed: &Feed) {
         let dt = safe_dt(dt);
         self.clock += dt;
-        (self.day_secs, self.word) = (feed.day_secs, feed.word);
+        (self.day_secs, self.word, self.sound_off) = (feed.day_secs, feed.word, feed.sound_off);
         self.listen = follow(self.listen, if self.mood == Mood::Listening { 1.0 } else { 0.0 }, 9.0, dt);
         self.fault = (self.fault - dt / FAULT_SECS).max(0.0);
         // Quick to rise, slower to fall, like a meter's needle.
@@ -951,6 +988,7 @@ impl Core {
             crisp: false,
             whirl: self.whirl,
             runs: self.runs,
+            sound_off: self.sound_off,
         }
     }
 
@@ -983,7 +1021,12 @@ impl Core {
     /// Paints him filling a small window (the floating orb, the corner orb), as he is now, the
     /// lines alone (`CoreLook::crisp`): their window's black Windows sees through.
     pub fn paint_in_crisp(&self, p: &Painter, rect: Rect) {
-        paint(p, self.glow_id(p), self.style, rect.center(), self.radius_in(rect), &CoreLook { crisp: true, ..self.look() });
+        let look = self.look();
+        paint(p, self.glow_id(p), self.style, rect.center(), self.radius_in(rect), &CoreLook { crisp: true, sound_off: false, ..look });
+        if look.sound_off {
+            // (No room under him in a small window: the struck speaker alone, in its corner.)
+            struck_speaker(p, pos2(rect.right() - 18.0, rect.bottom() - 9.0), look.alpha);
+        }
     }
 }
 

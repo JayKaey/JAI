@@ -99,6 +99,7 @@ mod fleet;
 mod flight_track;
 mod translate;
 mod focus;
+mod focus_sounds;
 mod formula_sheet;
 mod guardian;
 mod gui;
@@ -131,6 +132,7 @@ mod speech_repair;
 mod sonora;
 mod sound_sense;
 mod voice_clips;
+mod voice_memos;
 mod voice_setup;
 mod holo_block;
 mod hud_suggestions;
@@ -846,6 +848,7 @@ fn main() -> ExitCode {
             if keeps {
                 voice_clips::set_home(&db);
             }
+            voice_memos::set_home(&db);
             // What is kept and learnt, said in the log: counted beside the start (a folder
             // and two tables are read), not before the window.
             let db = db.clone();
@@ -1283,6 +1286,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     away_mode::start(app.tools().clone(), shutdown.clone());
     watch_and_tell::start(shutdown.clone());
     kit_notes::start(app.tools().clone(), shutdown.clone());
+    // The app volumes Sir keeps, set as each app starts to play; the core's mute mark.
+    audio_mixer::start_keeper(shutdown.clone());
     where_was_i::start(app.tools().clone(), shutdown.clone());
     // A dry line now and then (a long stretch at the PC, a hot GPU).
     kit_wit::start(app.tools().monitor.subscribe());

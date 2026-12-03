@@ -36,6 +36,8 @@ pub struct AppSession {
 /// One output device and what plays on it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct OutputDevice {
+    /// The system's own id of it (Core Audio's endpoint id, PipeWire's sink name).
+    pub id: String,
     pub name: String,
     /// Windows' default output: where an app plays that was told nothing else.
     pub default: bool,
@@ -575,6 +577,21 @@ mod imp {
         Ok(changed)
     }
 
+    /// Sets the level (0-1) of each output by its id; its mute stays as it is.
+    pub fn set_output_levels(levels: &[(String, f32)]) -> Result<(), String> {
+        for device in render_devices()? {
+            // SAFETY: as in `outputs_mute`.
+            unsafe {
+                let id = device.GetId().map(|p| take_string(p)).unwrap_or_default();
+                let Some((_, level)) = levels.iter().find(|(want, _)| *want == id) else { continue };
+                if let Ok(ep) = device.Activate::<IAudioEndpointVolume>(CLSCTX_ALL, None) {
+                    ep.SetMasterVolumeLevelScalar(level.clamp(0.0, 1.0), std::ptr::null()).map_err(err)?;
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Every active output device (a headset and speakers each have their own sessions).
     fn render_devices() -> Result<Vec<IMMDevice>, String> {
         endpoints(eRender)
@@ -759,7 +776,7 @@ mod imp {
                         }
                     }
                 }
-                out.push(super::OutputDevice { name: friendly_name(&device).unwrap_or_else(|| "Unnamed output".to_string()), default: !id.is_empty() && id == default_id, level, muted, peak, apps });
+                out.push(super::OutputDevice { name: friendly_name(&device).unwrap_or_else(|| "Unnamed output".to_string()), default: !id.is_empty() && id == default_id, id, level, muted, peak, apps });
             }
         }
         Ok(out)
@@ -971,6 +988,14 @@ mod imp {
             .collect())
     }
 
+    /// Sets the level (0-1) of each output by its sink name; its mute stays as it is.
+    pub fn set_output_levels(levels: &[(String, f32)]) -> Result<(), String> {
+        for (id, level) in levels {
+            pactl(&["set-sink-volume", id, &format!("{:.0}%", level.clamp(0.0, 1.0) * 100.0)])?;
+        }
+        Ok(())
+    }
+
     fn device_name(devices: &[Value], index: u64) -> Option<String> {
         devices.iter().find(|d| d["index"].as_u64() == Some(index)).and_then(|d| d["description"].as_str()).map(str::to_string)
     }
@@ -1053,6 +1078,7 @@ mod imp {
                     }
                 }
                 OutputDevice {
+                    id: d["name"].as_str().unwrap_or_default().to_string(),
                     name: d["description"].as_str().unwrap_or("Unnamed output").to_string(),
                     default: d["name"].as_str() == Some(default.trim()),
                     level: level_of(&d["volume"]),
@@ -1279,12 +1305,22 @@ async fn master_apply(change: Change) -> Result<Applied, String> {
     if let Some(done) = bench_master(change) {
         return Ok(done);
     }
-    com(move || {
+    let done = com(move || {
         let before = retrying(imp::master_state)?;
         retrying(|| imp::master_write(before, change.on(before), change == Change::default()))?;
         Ok(Applied { name: "Master".into(), before, after: retrying(imp::master_state)? })
     })
-    .await
+    .await?;
+    ALL_MUTED.store(done.after.1, std::sync::atomic::Ordering::Relaxed);
+    Ok(done)
+}
+
+/// Whether the PC's sound is muted, as the mixer last set or saw it (never the pretend mixer's):
+/// the core's mute mark.
+static ALL_MUTED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn all_muted() -> bool {
+    ALL_MUTED.load(std::sync::atomic::Ordering::Relaxed)
 }
 
 /// An app's sessions changed (or, with `others`, every other app's): how each was and is.
@@ -1603,10 +1639,88 @@ async fn every_output_mute(muted: bool) {
     }
 }
 
+/// How long "mute" takes the sound down before the mute, and "unmute" brings it back up.
+const MUTE_FADE: std::time::Duration = std::time::Duration::from_millis(500);
+const MUTE_FADE_STEPS: u32 = 10;
+
+/// One mute or unmute at a time: the next one waits for the fade of the one before.
+static MUTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+/// The outputs a mute (or unmute) fades, by id, at the level each keeps: the default one and
+/// every one `every_output_mute` switches, as long as it has a level to fade.
+fn fading_outputs(outputs: &[OutputDevice], muted: bool, silenced: &[String]) -> Vec<(String, f32)> {
+    let kept = if muted { kept_outputs(outputs.to_vec()) } else { Vec::new() };
+    outputs
+        .iter()
+        .filter(|d| d.muted != muted && d.level > 0.005)
+        .filter(|d| d.default || (!kept.contains(&d.name) && switches(muted, d.muted, (&d.id, &d.name), silenced)))
+        .map(|d| (d.id.clone(), d.level))
+        .collect()
+}
+
+/// The fading outputs at `share` of their own levels, their mutes left alone. (On the pretend
+/// mixer the master stands for them all, and nothing waits.)
+async fn fade_step(fading: &[(String, f32)], share: f32, wait: bool) {
+    let levels: Vec<(String, f32)> = fading.iter().map(|(id, level)| (id.clone(), level * share)).collect();
+    let on_bench = {
+        let mut bench = bench_lock();
+        if let (Some(bench), Some((_, level))) = (bench.as_mut(), levels.first()) {
+            bench.master.0 = *level;
+        }
+        bench.is_some()
+    };
+    if on_bench || levels.is_empty() {
+        return;
+    }
+    if wait {
+        tokio::time::sleep(MUTE_FADE / MUTE_FADE_STEPS).await;
+    }
+    if let Err(e) = com(move || imp::set_output_levels(&levels)).await {
+        warn!("[MIXER] A mute's fade went wrong: {e}");
+    }
+}
+
+/// "Mute" takes the sound down over half a second, then mutes and puts each level back under the
+/// mute; "unmute" unmutes at zero and brings it back up to where it was. Never a cut (Sir,
+/// 2026-12-03). The undo and "loud again" see the volumes as they were, not on their way down.
 pub async fn set_master_mute(muted: bool) -> Result<String, String> {
     timed_mutes().retain(|(key, _)| key != "Master");
-    let out = master_change(None, Some(muted), None, |_, m| if m { "All sound muted.".into() } else { "Sound unmuted.".into() }).await?;
+    let _one = MUTING.lock().await;
+    let before = master_state().await.ok();
+    let fading = match bench() {
+        Some(bench) => fading_outputs(&[OutputDevice { id: "Master".into(), name: "Master".into(), default: true, level: bench.master.0, muted: bench.master.1, peak: 0.0, apps: Vec::new() }], muted, &[]),
+        None => {
+            let silenced = SILENCED_OUTPUTS.lock().unwrap_or_else(|e| e.into_inner()).clone();
+            fading_outputs(&com(imp::outputs).await.unwrap_or_default(), muted, &silenced)
+        }
+    };
+    if let Some(before) = before {
+        remember(Target::Master, before);
+    }
+    if muted {
+        for along in fade_points(MUTE_FADE_STEPS) {
+            fade_step(&fading, 1.0 - along, true).await;
+        }
+    } else {
+        fade_step(&fading, 0.0, false).await;
+    }
+    let seen = changes();
+    let out = master_change(None, Some(muted), None, |_, m| if m { "All sound muted.".into() } else { "Sound unmuted.".into() }).await;
     every_output_mute(muted).await;
+    if muted {
+        fade_step(&fading, 1.0, false).await;
+    } else {
+        for along in fade_points(MUTE_FADE_STEPS) {
+            fade_step(&fading, along, true).await;
+        }
+    }
+    if let Some(before) = before.filter(|_| changes() != seen && !fading.is_empty()) {
+        if let Some(master) = last_change().iter_mut().find(|a| a.name == "Master") {
+            master.before = before;
+        }
+        crate::dynamic_popups::volume("Master", (before.0 * 100.0).round() as u8, muted);
+    }
+    let out = out?;
     if !muted {
         // "Unmute" also ends "mute everything except …": the apps it silenced play again.
         unsilence().await;
@@ -1660,6 +1774,100 @@ pub async fn set_app_volume(app: &str, level: f32) -> Result<String, String> {
     let level = level.clamp(0.0, 1.0);
     let hit = app_change(app, Change { level: Some(level), ..Change::default() }).await?;
     Ok(format!("{} set to {}.", names(&hit), pct(level)))
+}
+
+/// The app volumes Sir keeps ("keep Discord at 30 percent"), in the kit's store: by the app as
+/// he named it, in percent.
+const KEPT_VOLUMES: &str = "app_volume";
+
+/// The app volumes Sir keeps: (the app as he named it, 0-1), oldest first.
+fn kept_volumes() -> Vec<(String, f32)> {
+    crate::kit::list(KEPT_VOLUMES).into_iter().filter_map(|(app, percent, _)| Some((app, percent.as_f64()? as f32 / 100.0))).collect()
+}
+
+/// "Keep Discord at 30 percent", "Discord immer auf 30 Prozent": set now if it plays, and again
+/// whenever it starts to play (`start_keeper`). Never his own voice or an audio router's mix.
+async fn keep_app_volume(app: &str, level: f32) -> Result<String, String> {
+    let level = level.clamp(0.0, 1.0);
+    let apps = parts(app);
+    if let Some(router) = apps.iter().find(|a| keeps_playing(a) || targets(a).iter().any(|t| keeps_playing(t))) {
+        return Err(format!("{} carries my voice or the mix of other apps, Sir: I leave its volume alone.", display_name(router)));
+    }
+    if apps.is_empty() {
+        return Err("keep_app needs app.".into());
+    }
+    for a in &apps {
+        crate::kit::put(KEPT_VOLUMES, a, &json!((level * 100.0).round()))?;
+    }
+    let now = if app_change(app, Change { level: Some(level), ..Change::default() }).await.is_ok() { "set now, and " } else { "" };
+    Ok(format!("{} stays at {}: {now}again whenever it starts to play.", spoken(app), pct(level)))
+}
+
+/// "Forget Discord's volume": no longer kept; it stays where it is.
+fn forget_app_volume(app: &str) -> Result<String, String> {
+    let gone: Vec<String> = parts(app).into_iter().filter(|a| crate::kit::remove(KEPT_VOLUMES, a)).collect();
+    if gone.is_empty() {
+        return Err(format!("I keep no volume for {}, Sir.", spoken(app)));
+    }
+    Ok(format!("I no longer keep the volume of {}.", spoken(&gone.join(" and "))))
+}
+
+/// "Which volumes do you keep?"
+fn kept_apps() -> String {
+    let kept: Vec<String> = kept_volumes().iter().map(|(app, level)| format!("{} at {}", display_name(app), pct(*level))).collect();
+    if kept.is_empty() {
+        return "I keep no app's volume, Sir. Say \"keep Discord at 30 percent\" and I will.".to_string();
+    }
+    format!("I keep {}.", kept.join(", "))
+}
+
+/// Sets each kept volume as its app's session appears (as JAI starts, for those already
+/// playing), and lets the core's mute mark follow a mute or unmute made by hand. Not in a test
+/// or a scripted session.
+pub fn start_keeper(stop: tokio_util::sync::CancellationToken) {
+    if cfg!(test) || crate::platform::in_test_session() {
+        return;
+    }
+    tokio::spawn(async move {
+        let mut seen: Vec<(String, u32)> = Vec::new();
+        let mut tick = tokio::time::interval(std::time::Duration::from_secs(3));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+        loop {
+            tokio::select! {
+                _ = stop.cancelled() => return,
+                _ = tick.tick() => {}
+            }
+            if let Ok((_, muted)) = com(imp::master_state).await {
+                ALL_MUTED.store(muted, std::sync::atomic::Ordering::Relaxed);
+            }
+            let kept = kept_volumes();
+            if kept.is_empty() {
+                seen.clear();
+                continue;
+            }
+            // (A failed look is no app gone: it would set them all again.)
+            let Ok(sessions) = list_audio_apps().await else { continue };
+            for (fresh, level) in newly_playing(&kept, &sessions, &seen) {
+                let names = fresh.join(", ");
+                if apps_apply(fresh, false, Change { level: Some(level), ..Change::default() }).await.is_ok() {
+                    tracing::info!("[MIXER] {names} started to play: set to the {} Sir keeps.", pct(level));
+                }
+            }
+            seen = sessions.into_iter().map(|s| (s.name, s.pid)).collect();
+        }
+    });
+}
+
+/// The sessions of the apps Sir keeps a volume for that were not there at the last look (a
+/// restarted app has a new process): their names, and the level each goes to.
+fn newly_playing(kept: &[(String, f32)], sessions: &[AppSession], seen: &[(String, u32)]) -> Vec<(Vec<String>, f32)> {
+    kept.iter()
+        .filter_map(|(app, level)| {
+            let wanted = targets(app);
+            let fresh: Vec<String> = sessions.iter().filter(|s| session_matches(s, &wanted) && !keeps_playing(&s.name) && !seen.contains(&(s.name.clone(), s.pid))).map(|s| s.name.to_lowercase()).collect();
+            (!fresh.is_empty()).then_some((fresh, *level))
+        })
+        .collect()
 }
 
 /// `delta` in volume points (-100..100), from where the app's volume is.
@@ -2198,6 +2406,10 @@ pub async fn tool(args: &Value) -> Result<String, String> {
             match_app(app.ok_or("match_app needs app.")?, other, args.get("offset").and_then(Value::as_f64).unwrap_or(0.0) as f32).await
         }
         "set_all_apps" => set_all_apps(level.ok_or("set_all_apps needs level (0-100).")?).await,
+        // "Keep Discord at 30 percent": kept, set whenever it starts to play; and forgotten.
+        "keep_app" | "keep_volume" => keep_app_volume(app.ok_or("keep_app needs app.")?, level.ok_or("keep_app needs level (0-100).")?).await,
+        "forget_app" | "forget_volume" => forget_app_volume(app.ok_or("forget_app needs app.")?),
+        "kept_apps" | "kept_volumes" => Ok(kept_apps()),
         // "Which audio device am I using?": the one, not the list.
         "device" | "output_device" => {
             let now = output_devices().await?.into_iter().find(|d| d.default).map(|d| d.name);
@@ -2294,7 +2506,7 @@ pub async fn tool(args: &Value) -> Result<String, String> {
                 (false, false) => format!("{head} Apps playing audio: {}. Silent, but in the mixer: {}.", rows(&playing), rows(&quiet)),
             })
         }
-        other => Err(format!("Unknown mixer action '{other}' (set_master, change_master, mute_master, unmute_master, set_app, set_apps, change_app, mute_app, unmute_app, mute_others, restore, undo_last, get_master, get_app, muted, quiet, loud, fade, match_app, set_all_apps, no_sound, save_mix, load_mix, delete_mix, list_mixes, list, devices, switch_device).")),
+        other => Err(format!("Unknown mixer action '{other}' (set_master, change_master, mute_master, unmute_master, set_app, set_apps, change_app, mute_app, unmute_app, mute_others, restore, undo_last, get_master, get_app, muted, quiet, loud, fade, match_app, set_all_apps, keep_app, forget_app, kept_apps, no_sound, save_mix, load_mix, delete_mix, list_mixes, list, devices, switch_device).")),
     }
 }
 
@@ -2729,6 +2941,15 @@ pub async fn scenarios() -> Vec<(String, Result<(), String>)> {
     let faders = channels().await.map(|list| list.iter().map(|c| (c.target.clone(), c.percent, c.muted)).collect::<Vec<_>>());
     let wanted = [("master", 80, false), ("discord", 100, false), ("firefox", 100, false), ("sonora", 60, false), ("steam", 100, false), ("system sounds", 100, false)].map(|(t, p, m)| (t.to_string(), p, m)).to_vec();
     out.push(("the Mixer block has a fader for every channel, and none for what must keep playing".to_string(), if faders.as_ref() == Ok(&wanted) { Ok(()) } else { Err(format!("found {faders:?}")) }));
+    // A volume he keeps is set at once when the app plays (and kept for its next start, which
+    // `newly_playing` sees); an audio router's mix is never one.
+    set_bench(Some(scenario_bench()));
+    forget();
+    let answer = say("Keep Steam at 30 percent").await;
+    out.push(seen("\"keep Steam at 30 percent\" sets it at once", answer, "steam", (30, false)));
+    let answer = tool(&json!({"action": "keep_app", "app": "Elgato.WaveLink", "level": 10})).await;
+    out.push(("an audio router's mix is never kept".to_string(), if answer.is_err() && level("Elgato.WaveLink") == Some((100, false)) { Ok(()) } else { Err(format!("answered {answer:?}")) }));
+    crate::kit::remove(KEPT_VOLUMES, "steam");
     forget();
     set_bench(earlier);
     out
@@ -2769,7 +2990,7 @@ pub async fn write_path_check() -> Result<String, String> {
 pub fn ack(args: &Value, output: &str) -> String {
     let action = str_arg(args, &["action"]).unwrap_or("");
     match action {
-        "list" | "list_apps" | "status" | "list_mixes" | "mixes" | "get_master" | "get_app" | "muted" | "list_muted" | "no_sound" | "cant_hear" | "find_sound" | "device" | "output_device" | "devices" | "outputs" | "output_devices" | "switch_device" => output.to_string(),
+        "list" | "list_apps" | "status" | "list_mixes" | "mixes" | "get_master" | "get_app" | "muted" | "list_muted" | "no_sound" | "cant_hear" | "find_sound" | "device" | "output_device" | "devices" | "outputs" | "output_devices" | "switch_device" | "kept_apps" | "kept_volumes" => output.to_string(),
         _ if bool_arg(args, "quiet") == Some(true) => String::new(),
         // (Nothing was done, so nothing is reported as done.)
         _ if output.contains(" already at ") => output.to_string(),
@@ -2781,9 +3002,9 @@ pub fn ack(args: &Value, output: &str) -> String {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "control_audio_mixer",
-        "description": "EVERY volume request goes here (never control_music): the PC's master volume and each app's own (browser, Discord, Sonora, Spotify, games …). \"Set Sonora to 30 % and Discord to 100 %\" → set_apps; \"lower my browser by 50 %\" → change_app browser delta -50; \"make it 20 % louder\" → change_app app it delta 20 (it = the last request's app); \"mute Chrome\" → mute_app; \"mute everything except Discord\" → mute_others discord; \"lower the volume by 5 %\" → change_master delta -5; \"make everything loud again\" → restore; save_mix / load_mix (name); \"what's playing audio\" → list; \"I can't hear anything\" → no_sound (fixes what is muted or nearly off). A level is 0-100 and absolute; a change is ALWAYS a delta.",
+        "description": "EVERY volume request goes here (never control_music): the PC's master volume and each app's own (browser, Discord, Sonora, Spotify, games …). \"Set Sonora to 30 % and Discord to 100 %\" → set_apps; \"lower my browser by 50 %\" → change_app browser delta -50; \"make it 20 % louder\" → change_app app it delta 20 (it = the last request's app); \"mute Chrome\" → mute_app; \"mute everything except Discord\" → mute_others discord; \"lower the volume by 5 %\" → change_master delta -5; \"make everything loud again\" → restore; save_mix / load_mix (name); \"what's playing audio\" → list; \"I can't hear anything\" → no_sound (fixes what is muted or nearly off); \"keep Discord at 30 percent\" / \"always set Spotify to 20 %\" → keep_app (set whenever it plays), \"forget Discord's volume\" → forget_app, \"which volumes do you keep\" → kept_apps. A level is 0-100 and absolute; a change is ALWAYS a delta.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["set_master", "change_master", "mute_master", "unmute_master", "set_app", "set_apps", "change_app", "mute_app", "unmute_app", "mute_others", "restore", "undo_last", "get_master", "get_app", "muted", "quiet", "loud", "fade", "match_app", "set_all_apps", "no_sound", "save_mix", "load_mix", "delete_mix", "list_mixes", "list", "device", "devices", "switch_device"]},
+            "action": {"type": "string", "enum": ["set_master", "change_master", "mute_master", "unmute_master", "set_app", "set_apps", "change_app", "mute_app", "unmute_app", "mute_others", "restore", "undo_last", "get_master", "get_app", "muted", "quiet", "loud", "fade", "match_app", "set_all_apps", "keep_app", "forget_app", "kept_apps", "no_sound", "save_mix", "load_mix", "delete_mix", "list_mixes", "list", "device", "devices", "switch_device"]},
             "seconds": {"type": "number", "description": "mute_app / mute_master: the mute ends by itself after this long"},
             "way": {"type": "string", "enum": ["out", "in"], "description": "fade: out to silence, in back to where it was"},
             "to": {"type": "string", "description": "match_app: the app whose level to go by"},
@@ -2907,14 +3128,79 @@ mod tests {
         assert!(!switches(false, false, music, &silenced), "nothing to bring back");
         assert!(!switches(true, false, ("{mic}", "Microphone (USB Microphone) (Elgato Virtual Audio)"), &[]), "a microphone's own output stays as it is");
         // (As the real outputs stood on 2026-12-03, by `mixer_lab`.)
-        let output = |name: &str, apps: &[&str]| OutputDevice { name: name.into(), default: false, level: 1.0, muted: false, peak: 0.0, apps: apps.iter().map(|a| a.to_string()).collect() };
+        let output = |name: &str, apps: &[&str]| OutputDevice { id: format!("{{{name}}}"), name: name.into(), default: false, level: 1.0, muted: false, peak: 0.0, apps: apps.iter().map(|a| a.to_string()).collect() };
         let outputs = vec![
             output("Music (Elgato Virtual Audio)", &["steam", "System sounds", "sonora"]),
             output("Assistant (Elgato Virtual Audio)", &["steam", "System sounds", "JAI"]),
             output("Microphone (USB Microphone) (Elgato Virtual Audio)", &["System sounds", "Elgato.WaveLink"]),
             output("Browser (Elgato Virtual Audio)", &["firefox"]),
         ];
-        assert_eq!(kept_outputs(outputs), ["Assistant (Elgato Virtual Audio)", "Microphone (USB Microphone) (Elgato Virtual Audio)"], "his own voice and the router's stay");
+        assert_eq!(kept_outputs(outputs.clone()), ["Assistant (Elgato Virtual Audio)", "Microphone (USB Microphone) (Elgato Virtual Audio)"], "his own voice and the router's stay");
+        // Sir, 2026-12-03: no cut. What the mute silences fades down first (at the level it keeps),
+        // the default output among them; what the unmute brings back fades up; nothing else moves.
+        let mut desk = outputs;
+        desk.push(OutputDevice { id: "{headset}".into(), name: "Headset".into(), default: true, level: 0.6, muted: false, peak: 0.0, apps: Vec::new() });
+        desk.push(OutputDevice { id: "{speakers}".into(), name: "Speakers".into(), default: false, level: 0.5, muted: true, peak: 0.0, apps: Vec::new() });
+        desk.push(OutputDevice { id: "{quiet}".into(), name: "Monitor".into(), default: false, level: 0.0, muted: false, peak: 0.0, apps: Vec::new() });
+        let ids = |fading: Vec<(String, f32)>| fading.into_iter().map(|(id, level)| format!("{id} {level}")).collect::<Vec<_>>();
+        assert_eq!(ids(fading_outputs(&desk, true, &[])), ["{Music (Elgato Virtual Audio)} 1", "{Browser (Elgato Virtual Audio)} 1", "{headset} 0.6"]);
+        for d in desk.iter_mut().filter(|d| d.id.starts_with("{Music") || d.default) {
+            d.muted = true;
+        }
+        assert_eq!(ids(fading_outputs(&desk, false, &["{Music (Elgato Virtual Audio)}".to_string()])), ["{Music (Elgato Virtual Audio)} 1", "{headset} 0.6"], "Sir's own muted speakers stay muted");
+    }
+
+    /// Sir, 2026-12-03: "keep Discord at 30 percent". Set as the app's session appears (and for
+    /// what plays as JAI starts), once, so he may still move it by hand; a restarted app is a new
+    /// process. Listed when asked, forgotten on his word; never his voice or a router's mix.
+    #[tokio::test]
+    async fn kept_app_volumes_are_set_as_the_app_appears_listed_and_forgotten() {
+        let _kit = crate::kit::test_lock();
+        let session = |name: &str, pid: u32| AppSession { name: name.into(), pid, level: 1.0, muted: false, labels: Vec::new() };
+        let kept = [("discord".to_string(), 0.3), ("music".to_string(), 0.2)];
+        let sessions = [session("Discord", 7), session("sonora", 8), session("Elgato.WaveLink", 9), session("firefox", 10)];
+        assert_eq!(newly_playing(&kept, &sessions, &[]), [(vec!["discord".to_string()], 0.3), (vec!["sonora".to_string()], 0.2)], "as JAI starts: what plays already");
+        let seen: Vec<(String, u32)> = sessions.iter().map(|s| (s.name.clone(), s.pid)).collect();
+        assert!(newly_playing(&kept, &sessions, &seen).is_empty(), "set once, then his to move");
+        assert_eq!(newly_playing(&kept, &[session("Discord", 11)], &seen), [(vec!["discord".to_string()], 0.3)], "Discord restarted");
+        assert!(keep_app_volume("Elgato.WaveLink", 0.1).await.is_err() && keep_app_volume("jai", 0.1).await.is_err(), "a router's mix and his own voice are never kept");
+        // (The volume scenarios keep Steam's meanwhile, without this lock.)
+        let mine = || kept_volumes().into_iter().filter(|(app, _)| app != "steam").collect::<Vec<_>>();
+        crate::kit::put(KEPT_VOLUMES, "discord", &json!(30)).unwrap();
+        crate::kit::put(KEPT_VOLUMES, "spotify", &json!(20)).unwrap();
+        assert_eq!(mine(), [("discord".to_string(), 0.3), ("spotify".to_string(), 0.2)]);
+        assert!(kept_apps().contains("I keep Discord at 30 %, Spotify at 20 %"), "{}", kept_apps());
+        assert!(forget_app_volume("Discord").is_ok());
+        assert!(forget_app_volume("discord").is_err(), "forgotten once");
+        assert_eq!(mine(), [("spotify".to_string(), 0.2)]);
+    }
+
+    /// The kept volumes in his words, English and German, without the model; a volume set once
+    /// is still set once.
+    #[test]
+    fn kept_volume_orders_take_their_road() {
+        let _dock = crate::hud_dock::test_lock();
+        let road = |said: &str| crate::phrasings::route(&crate::wake::canon(said));
+        let mixer = |args: Value| Some(("control_audio_mixer".to_string(), args));
+        let keep = |app: &str, level: u64| mixer(json!({ "action": "keep_app", "app": app, "level": level }));
+        for (said, app, level) in [
+            ("Keep Discord at 30 percent", "discord", 30),
+            ("Jay, keep Discord at 30 percent.", "discord", 30),
+            ("always set Spotify to 20 %", "spotify", 20),
+            ("Discord immer auf 30 Prozent", "discord", 30),
+            ("Stell Spotify immer auf 20 Prozent", "spotify", 20),
+        ] {
+            assert_eq!(road(said), keep(app, level), "{said}");
+        }
+        for said in ["Forget Discord's volume", "Jay, forget Discord's volume.", "stop keeping Discord at 30 percent", "Vergiss die Lautstärke von Discord"] {
+            assert_eq!(road(said), mixer(json!({ "action": "forget_app", "app": "discord" })), "{said}");
+        }
+        for said in ["Which volumes do you keep?", "Jay, which volumes do you keep?", "Welche Lautstärken merkst du dir?"] {
+            assert_eq!(road(said), mixer(json!({ "action": "kept_apps" })), "{said}");
+        }
+        for (said, action) in [("Set Discord to 30 percent", "set_apps"), ("Mute", "mute_master"), ("Unmute", "unmute_master")] {
+            assert_eq!(road(said).and_then(|(_, args)| args["action"].as_str().map(str::to_string)).as_deref(), Some(action), "{said}");
+        }
     }
 
     /// Every volume scenario on the pretend mixer: Sir's own sentences of 2026-11-06, steps,

@@ -305,6 +305,8 @@ impl Jai {
         });
         // Sir's Discord call (off until he asks): Whisper, the voice and the tools for the bridge.
         crate::discord_bridge::install(app.inner.stt.clone(), app.inner.tts.clone(), app.tools().clone());
+        // Whisper writes down Sir's voice memos.
+        crate::voice_memos::install(app.inner.stt.clone());
         // JAI's own Discord account (connects once Sir has pasted its token).
         crate::discord_bot::start(app.clone(), app.inner.stt.clone(), app.inner.tts.clone(), app.inner.shutdown.clone());
         app

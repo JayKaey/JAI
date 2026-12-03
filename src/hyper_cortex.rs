@@ -101,7 +101,7 @@ const READ_ONLY: &[(&str, &[&str])] = &[
     ("inspect_own_source", &[]),
     ("get_remote_pc_status", &[]),
     ("media_and_volume_control", &["get_volume"]),
-    ("control_audio_mixer", &["list", "list_mixes", "get_master", "get_app", "muted", "device", "devices", "switch_device"]),
+    ("control_audio_mixer", &["list", "list_mixes", "get_master", "get_app", "muted", "device", "devices", "switch_device", "kept_apps"]),
     ("control_orb_mode", &["status"]),
     ("control_music", &["what_is_playing", "list_playlists", "queue_show"]),
     ("reminders", &["list"]),

@@ -1297,6 +1297,9 @@ impl Brain {
         } else if let Some(args) = intents::listening_mode_command(&text) {
             self.inner.tools.focus.clear_offer();
             Some(Intent::Tool { name: "set_listening_mode", args })
+        } else if let Some((name, args)) = own_sound_order(&text) {
+            self.inner.tools.focus.clear_offer();
+            Some(Intent::Tool { name, args })
         } else if let Some(args) = intents::mixer_command(&text) {
             // "Set Sonora to 30 % and Discord to 100 %", "mute Chrome".
             self.inner.tools.focus.clear_offer();
@@ -4009,6 +4012,9 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(args) = intents::listening_mode_command(text) {
         return tool("set_listening_mode", args);
     }
+    if let Some((name, args)) = own_sound_order(text) {
+        return tool(name, args);
+    }
     if let Some(args) = intents::mixer_command(text) {
         return tool("control_audio_mixer", args);
     }
@@ -4216,6 +4222,13 @@ pub(crate) fn rewording() -> bool {
 fn static_route_tool(name: &str) -> Option<&'static str> {
     const NAMES: &[&str] = &["show_mobile_satellite_instructions", "create_calendar_event", "manage_deep_research"];
     NAMES.iter().copied().find(|n| *n == name).or_else(|| crate::features::static_name(name))
+}
+
+/// His own sounds and Sir's memos ("play rain sounds", "stop the sounds", "record a memo", "play
+/// my last memo"): before the mixer and the music, which take those words for theirs.
+fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
+    let s = intents::normalize_phrase(text);
+    crate::focus_sounds::command(&s).map(|a| (crate::focus_sounds::TOOL, a)).or_else(|| crate::voice_memos::command(&s).map(|a| (crate::voice_memos::TOOL, a)))
 }
 
 /// Run explicit music requests before integration questions and stale conversation context.

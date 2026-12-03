@@ -94,6 +94,11 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-03",
         name: "The Earth up close, and all sound at a word",
         entries: &[
+            new("Voice memos", "\"Record a memo\": what you say next is kept with its words; \"play my last memo\" plays it.", "voice_memos"),
+            new("Rain, sea and noise", "\"Play rain sounds\": rain, the sea or white, pink or brown noise, made by him, for an hour.", "focus_sounds"),
+            new("Volumes he keeps", "\"Keep Discord at 30 percent\": set now and again whenever it starts to play.", "kept_volumes"),
+            better("Mute fades", "\"Mute\" lowers the sound over half a second first; \"unmute\" brings it back up the same way."),
+            added("A mark while all is muted", "While every output is muted, \"SOUND OFF\" stands under his core and in the corner orb."),
             new("How far is it?", "\"How far is Paris?\": the great circle from your home, drawn on the Earth with its length.", "earth_distance"),
             better("Which way it lies", "A distance comes with its direction: \"London is about 345 kilometres north-west of Paris.\""),
             new("Measure with a right-click", "Right-click a spot on the Earth: the line from your home to it, with its length.", "earth_measure"),
@@ -855,6 +860,27 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "voice_memos",
+        title: "Voice memos",
+        what: "Say \"record a memo\" and, after his \"Recording, Sir\", what you say is the memo, never an order: it ends when you pause for two and a half seconds (ten minutes at most). He keeps it as a sound file named by its date and time and writes its words beside it. \"Play my last memo\" or \"the memo from yesterday\" plays it, \"what did I say in my last memo?\" reads its words and \"how many memos do I have?\" counts them.",
+        say: &["Jay, record a memo.", "Jay, play my last memo.", "Jay, how many memos do I have?", "Jay, what did I say in my last memo?", "Jay, nimm ein Memo auf."],
+        know: "The memos stay on this PC, in the folder voice_memos beside his memory, and go nowhere else. \"Stop\" ends one that plays. Its words come a moment after it is kept, as Whisper hears them.",
+    },
+    Explanation {
+        id: "focus_sounds",
+        title: "Rain, sea and noise",
+        what: "Rain, the sea, or white, pink or brown noise, made by him as it plays (no recording, no internet), fading in on his own speaker for an hour or as long as you say. It steps back while he speaks. \"The sounds quieter\" or \"louder\" sets them, and \"stop the sounds\" or plain \"stop\" fades them out.",
+        say: &["Jay, play rain sounds.", "Jay, brown noise for an hour.", "Jay, play ocean waves.", "Jay, spiel Regengeräusche."],
+        know: "They play on the speaker his voice uses, never into a call. \"Play Rain\" alone is still a song; ask for rain sounds.",
+    },
+    Explanation {
+        id: "kept_volumes",
+        title: "Volumes he keeps",
+        what: "Tell him at which volume an app belongs (\"keep Discord at 30 percent\", \"always set Spotify to 20 %\", \"Discord immer auf 30 Prozent\") and he sets it now and again every time the app starts to play. \"Which volumes do you keep?\" lists them and \"forget Discord's volume\" lets one go.",
+        say: &["Jay, keep Discord at 30 percent.", "Jay, which volumes do you keep?", "Jay, forget Discord's volume."],
+        know: "He looks every few seconds, so an app may be heard at its own volume for a moment. Your voice chat's mix (Wave Link) and his own voice are never kept.",
+    },
     Explanation {
         id: "earth_distance",
         title: "How far is it?",
