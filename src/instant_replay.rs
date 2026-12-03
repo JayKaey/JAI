@@ -357,7 +357,7 @@ mod capture {
     }
 
     /// A JPEG of `bgr` (24-bit rows, top-down) through WIC.
-    fn encode(factory: &IWICImagingFactory, bgr: &[u8], (w, h): (i32, i32)) -> windows::core::Result<Vec<u8>> {
+    pub(super) fn encode(factory: &IWICImagingFactory, bgr: &[u8], (w, h): (i32, i32)) -> windows::core::Result<Vec<u8>> {
         // SAFETY: COM is initialised on this thread; every interface comes from WIC itself and the
         // HGLOBAL is read only while locked.
         unsafe {
@@ -502,8 +502,8 @@ mod capture {
     }
 }
 
-/// Width and height of a baseline/progressive JPEG (its SOF marker).
-fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
+/// The frame header (SOF segment, from its length on) of a baseline/progressive JPEG.
+fn frame_header(data: &[u8]) -> Option<&[u8]> {
     let mut i = 2;
     while i + 9 < data.len() {
         if data[i] != 0xFF {
@@ -513,13 +513,17 @@ fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
         let marker = data[i + 1];
         let len = u16::from_be_bytes([data[i + 2], data[i + 3]]) as usize;
         if matches!(marker, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
-            let h = u16::from_be_bytes([data[i + 5], data[i + 6]]) as u32;
-            let w = u16::from_be_bytes([data[i + 7], data[i + 8]]) as u32;
-            return Some((w, h));
+            return data.get(i + 2..i + 2 + len).filter(|sof| sof.len() >= 8);
         }
         i += 2 + len;
     }
     None
+}
+
+/// Width and height of a baseline/progressive JPEG (its SOF marker).
+fn jpeg_size(data: &[u8]) -> Option<(u32, u32)> {
+    let sof = frame_header(data)?;
+    Some((u16::from_be_bytes([sof[5], sof[6]]) as u32, u16::from_be_bytes([sof[3], sof[4]]) as u32))
 }
 
 /// A Motion-JPEG AVI (RIFF, one video stream, an idx1 index) of `frames` at `fps`.
@@ -616,6 +620,27 @@ mod tests {
         assert!(fps > 2.0 && fps < 6.5, "the light background rate: {fps:.1} fps");
         let avi = mjpeg_avi(&frames, fps).unwrap();
         assert!(avi.len() as u64 > MIN_VIDEO_BYTES, "{} bytes", avi.len());
+    }
+
+    /// Windows' own players (Media Foundation's MJPEG decoder) show 4:4:4 frames in false colours
+    /// (seen 2026-12-03 in a clip of the image crate's frames): the recorder's are 4:2:0.
+    #[cfg(windows)]
+    #[test]
+    fn the_recorders_frames_are_four_two_zero() {
+        use windows::Win32::Graphics::Imaging::{CLSID_WICImagingFactory, IWICImagingFactory};
+        use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, CLSCTX_INPROC_SERVER, COINIT_MULTITHREADED};
+        // SAFETY: COM on this test's thread, then the WIC factory on it.
+        let factory: IWICImagingFactory = unsafe {
+            let _ = CoInitializeEx(None, COINIT_MULTITHREADED);
+            CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).expect("WIC")
+        };
+        let (w, h) = (64, 32);
+        let bgr: Vec<u8> = (0..w * h).flat_map(|i| [(i % 251) as u8, 40, 200]).collect();
+        let jpeg = capture::encode(&factory, &bgr, (w, h)).unwrap();
+        assert_eq!(jpeg_size(&jpeg), Some((64, 32)));
+        let sof = frame_header(&jpeg).unwrap();
+        let sampling: Vec<u8> = (0..usize::from(sof[7])).map(|k| sof[8 + 3 * k + 1]).collect();
+        assert_eq!(sampling, [0x22, 0x11, 0x11], "luma 2×2, each chroma 1×1");
     }
 
     #[test]

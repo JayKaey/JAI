@@ -1458,6 +1458,8 @@ pub enum Action {
     Distance { from: Option<String>, to: String },
     /// "What time is it in Tokyo?": the place shown, its clock read by its own time zone.
     Time(String),
+    /// "What's the weather there?": the place shown, its weather now, as its card reads it.
+    Weather(String),
     Quakes { place: Option<String>, radius_km: Option<f64> },
     Flights(Option<String>),
     /// "Track a flight from Frankfurt to New York", "follow LH 400": one aircraft followed.
@@ -1634,6 +1636,7 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
         "show_place" | "fly_to" | "place" => Action::Place(place.ok_or("show_place needs a place to fly to")?),
         "show_distance" | "distance" | "measure" | "measure_distance" | "how_far" => Action::Distance { from: text("from"), to: text("to").or(place).ok_or("show_distance needs a place (to, and from unless it is his home)")? },
         "show_time" | "local_time" | "time" | "time_in" => Action::Time(place.ok_or("show_time needs a place")?),
+        "show_weather" | "weather_there" | "local_weather" => Action::Weather(place.unwrap_or_else(|| "here".into())),
         "show_quakes" | "quakes" | "earthquakes" => Action::Quakes { place, radius_km: radius },
         "show_flights" | "flights" => Action::Flights(place),
         "track_flight" | "follow_flight" | "track" => {
@@ -3742,6 +3745,10 @@ pub fn gazetteer(name: &str) -> Option<GeoHit> {
 }
 
 async fn resolve(name: &str, offline: bool) -> Result<GeoHit, String> {
+    // "Fly there", "from there": the place the map shows, never a town of that name.
+    if pointing(name) {
+        return shown_place().ok_or_else(|| "Which place, Sir? Name it, or show it on the Earth first.".to_string());
+    }
     if is_home(name) {
         return home_hit(offline).ok_or_else(|| "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string());
     }
@@ -4270,7 +4277,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         state().tour = None;
     }
     // Another place to look at ends following a flight.
-    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_)) {
+    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_)) {
         crate::flight_track::stop();
     }
     match action {
@@ -4376,6 +4383,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         Action::Place(name) => show_place(&name, offline).await,
         Action::Distance { from, to } => measure(from, &to, offline).await,
         Action::Time(name) => local_time(&name, offline).await,
+        Action::Weather(name) => weather_there(&name, offline).await,
         Action::Quakes { place: None, radius_km: None } => global_quakes(offline).await,
         Action::Quakes { place, radius_km } => area_quakes(place, radius_km, offline).await,
         Action::Flights(place) => flights(place, offline).await,
@@ -4522,9 +4530,7 @@ async fn show_place(name: &str, offline: bool) -> (String, String) {
             let said = format!("Here is {}, Sir.", his_own(name).map_or_else(|| hit.spoken(), String::from));
             (format!("{} at {}.", hit.name, coords_label(hit.lat, hit.lon)), said)
         }
-        // (Not knowing his home or his school is said as it is.)
-        Err(e) if his_own(name).is_some() => (e.clone(), e),
-        Err(e) => (e, format!("I couldn't find {name} on the map, Sir.")),
+        Err(e) => not_found(name, e),
     }
 }
 
@@ -4539,9 +4545,36 @@ pub fn means_me(name: &str) -> bool {
     matches!(name.trim().to_lowercase().as_str(), "here" | "me" | "us" | "my location" | "where i am" | "hier" | "mir" | "mich" | "uns")
 }
 
-/// The place the map shows (its marker): "how far is that?", "what time is it there?".
+/// The place the map shows: its marker, else the far end of the line measured ("how far is
+/// Tokyo?" then "what time is it there?").
 fn shown_place() -> Option<GeoHit> {
-    state().marker.as_ref().map(|m| GeoHit { name: m.name.clone(), lat: m.lat, lon: m.lon, kind: PlaceKind::Landmark { metres: 60, high: 0 }, people: None })
+    let st = state();
+    let (name, (lat, lon)) = match (&st.marker, &st.measured) {
+        (Some(m), _) => (m.name.clone(), (m.lat, m.lon)),
+        (None, Some(m)) => (m.to_name.clone(), m.to),
+        _ => return None,
+    };
+    Some(GeoHit { name, lat, lon, kind: PlaceKind::Landmark { metres: 60, high: 0 }, people: None })
+}
+
+/// What he says when `name` is not found: the reason itself for his home, his school and
+/// "there" (no names to look up), else that it is not on the map.
+fn not_found(name: &str, e: String) -> (String, String) {
+    if his_own(name).is_some() || pointing(name) {
+        (e.clone(), e)
+    } else {
+        (e, format!("I couldn't find {name} on the map, Sir."))
+    }
+}
+
+/// The place an order names: for "there" the one the map shows (with none there he asks which,
+/// naming `example`), else the one found by that name. Err: (what happened, what he says).
+async fn place_asked(name: &str, offline: bool, example: &str) -> Result<GeoHit, (String, String)> {
+    match pointing(name).then(shown_place) {
+        Some(Some(hit)) => Ok(hit),
+        Some(None) => Err(("No place on the map.".into(), format!("Which place, Sir? Name it: \"{example}\""))),
+        None => resolve(name, offline).await.map_err(|e| not_found(name, e)),
+    }
 }
 
 /// The map flies to a place and marks it.
@@ -4560,18 +4593,14 @@ fn mark(hit: &GeoHit) {
 /// "What time is it in Tokyo?": the place on the map, and its clock by its own time zone
 /// (Open-Meteo's, as the place's card reads it; a guess from the longitude is never said).
 async fn local_time(name: &str, offline: bool) -> (String, String) {
-    // "What time is it there?": the place the map shows.
-    let shown = pointing(name).then(shown_place);
-    let hit = match shown {
-        Some(Some(hit)) => hit,
-        Some(None) => return ("No place on the map to tell the time of.".into(), "Which place, Sir? Name it: \"what time is it in Tokyo?\"".into()),
-        None => match resolve(name, offline).await {
-            Ok(hit) => hit,
-            Err(e) if his_own(name).is_some() => return (e.clone(), e),
-            Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
-        },
+    let hit = match place_asked(name, offline, "what time is it in Tokyo?").await {
+        Ok(hit) => hit,
+        Err(said) => return said,
     };
-    mark(&hit);
+    // (The place the map shows stays as it is shown.)
+    if !pointing(name) {
+        mark(&hit);
+    }
     let place = his_own(name).map_or_else(|| hit.spoken(), String::from);
     let weather = if offline { None } else { fetch_weather(hit.lat, hit.lon).await };
     match weather {
@@ -4608,6 +4637,39 @@ pub fn clock_there(now: DateTime<Utc>, offset: i32, mine: i32, place: &str) -> S
     format!("It's {}{day} in {place}, Sir: {apart}.", crate::briefing::spoken_clock(there.time()))
 }
 
+/// "What's the weather there?": the place the map shows (or one named), its weather now, as its
+/// card reads it (Open-Meteo). Before, the question went to the search and told his home's.
+async fn weather_there(name: &str, offline: bool) -> (String, String) {
+    let hit = match place_asked(name, offline, "what's the weather in Tokyo?").await {
+        Ok(hit) => hit,
+        Err(said) => return said,
+    };
+    if !pointing(name) {
+        mark(&hit);
+    }
+    let place = his_own(name).map_or_else(|| hit.spoken(), String::from);
+    match if offline { None } else { fetch_weather(hit.lat, hit.lon).await } {
+        Some(w) => (format!("{}: {:.0} °C.", hit.name, w.temp.round() + 0.0), weather_said(&w, &place)),
+        None => ("The weather could not be read.".into(), format!("I can't reach the weather right now, Sir; {place} is on the map.")),
+    }
+}
+
+/// "In Tokyo it's 12 degrees and partly cloudy, Sir; it feels like 9." (as the briefing says
+/// the weather; the wind only when it is strong).
+pub fn weather_said(w: &Weather, place: &str) -> String {
+    let degrees = |t: f64| format!("{:.0}", t.round() + 0.0);
+    let sky = w.code.map_or_else(String::new, |c| format!(" and {}", crate::location_engine::weather_code_text(c)));
+    let unit = if degrees(w.temp) == "1" || degrees(w.temp) == "-1" { "degree" } else { "degrees" };
+    let mut said = format!("In {place} it's {} {unit}{sky}, Sir", degrees(w.temp));
+    if (w.feels - w.temp).abs() >= 2.0 {
+        said += &format!("; it feels like {}", degrees(w.feels));
+    }
+    if let Some(kmh) = w.wind_kmh.filter(|k| *k >= 30.0) {
+        said += &format!(", with a strong wind at {} kilometres an hour", degrees(kmh));
+    }
+    said + "."
+}
+
 /// A distance as said: "4.2 kilometres", "38 kilometres", "about 345 kilometres", "about 5,840
 /// kilometres" (as round as a distance over the curve of the Earth is worth saying).
 pub fn spoken_km(km: f64) -> String {
@@ -4623,19 +4685,14 @@ pub fn spoken_km(km: f64) -> String {
 /// "How far is Paris?": the great circle from his home (or from `from`) to `to`, drawn in the
 /// accent with its length halfway, the camera standing back far enough to show both ends.
 async fn measure(from: Option<String>, to: &str, offline: bool) -> (String, String) {
-    // "How far is that?": the place the map shows.
-    let shown = pointing(to).then(shown_place);
     let from = from.filter(|f| !means_me(f));
-    let there = match shown {
-        Some(Some(hit)) => hit,
-        Some(None) => return ("No place on the map to measure to.".into(), "Which place, Sir? Name it: \"how far is Paris?\"".into()),
-        None => match resolve(to, offline).await {
-            Ok(hit) => hit,
-            Err(e) => return (e, format!("I couldn't find {to} on the map, Sir.")),
-        },
+    // ("How far is that?": the place the map shows.)
+    let there = match place_asked(to, offline, "how far is Paris?").await {
+        Ok(hit) => hit,
+        Err(said) => return said,
     };
     let here = match &from {
-        Some(name) => resolve(name, offline).await.map_err(|e| (e, format!("I couldn't find {name} on the map, Sir."))),
+        Some(name) => resolve(name, offline).await.map_err(|e| not_found(name, e)),
         None => home_hit(offline).ok_or_else(|| ("No home in the settings.".to_string(), "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string())),
     };
     let here = match here {
@@ -4722,10 +4779,11 @@ pub fn nearest_range(lat: f64, lon: f64) -> (&'static str, f64, f64) {
 /// range nearest the view when the camera is far out.
 async fn mountains(place: Option<String>, offline: bool) -> (String, String) {
     let target = state().target();
-    let goal = match place {
+    // ("The mountains there": where the view is.)
+    let goal = match place.filter(|p| !pointing(p)) {
         Some(name) => match resolve(&name, offline).await {
             Ok(hit) => Some((hit.name, hit.lat, hit.lon)),
-            Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+            Err(e) => return not_found(&name, e),
         },
         None if target.alt > 2_600.0 => {
             let (name, lat, lon) = nearest_range(target.lat, target.lon);
@@ -4749,10 +4807,10 @@ async fn mountains(place: Option<String>, offline: bool) -> (String, String) {
 async fn buildings(place: Option<String>, offline: bool) -> (String, String) {
     /// Low enough for the houses to stand at their full strength.
     const STREET_ALT_KM: f64 = 0.6;
-    let hit = match place.as_deref().filter(|p| !p.eq_ignore_ascii_case("here")) {
+    let hit = match place.as_deref().filter(|p| !pointing(p)) {
         Some(name) => match resolve(name, offline).await {
             Ok(hit) => Some(hit),
-            Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+            Err(e) => return not_found(name, e),
         },
         None => None,
     };
@@ -4774,10 +4832,10 @@ async fn buildings(place: Option<String>, offline: bool) -> (String, String) {
 
 /// A day of NASA's daily imagery, over a place when one is named.
 async fn historic(date: NaiveDate, place: Option<String>, offline: bool) -> (String, String) {
-    let hit = match place.as_deref().filter(|p| !p.eq_ignore_ascii_case("here")) {
+    let hit = match place.as_deref().filter(|p| !pointing(p)) {
         Some(name) => match resolve(name, offline).await {
             Ok(hit) => Some(hit),
-            Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+            Err(e) => return not_found(name, e),
         },
         None => None,
     };
@@ -4864,9 +4922,10 @@ async fn global_quakes(offline: bool) -> (String, String) {
 
 async fn area_quakes(place: Option<String>, radius: Option<f64>, offline: bool) -> (String, String) {
     let radius = radius.unwrap_or(DEFAULT_RADIUS_KM).clamp(10.0, 5_000.0);
-    let place = place.map(|p| p.trim().to_string()).filter(|p| !p.is_empty());
+    // ("Earthquakes there": in the area in view.)
+    let place = place.map(|p| p.trim().to_string()).filter(|p| !p.is_empty() && !pointing(p));
     let (centre, area) = match place.as_deref() {
-        None | Some("here") => {
+        None => {
             let t = state().target();
             ((t.lat, t.lon), AreaName::Here)
         }
@@ -4879,7 +4938,7 @@ async fn area_quakes(place: Option<String>, radius: Option<f64>, offline: bool) 
                 state().marker = Some(Marker { name: hit.name.clone(), lat: hit.lat, lon: hit.lon });
                 ((hit.lat, hit.lon), AreaName::Named(hit.name))
             }
-            Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+            Err(e) => return not_found(name, e),
         },
     };
     let (id, demo) = {
@@ -4927,7 +4986,7 @@ async fn area_quakes(place: Option<String>, radius: Option<f64>, offline: bool) 
 
 async fn flights(place: Option<String>, offline: bool) -> (String, String) {
     state().layers.flights = true;
-    let Some(name) = place else {
+    let Some(name) = place.filter(|p| !pointing(p)) else {
         let alt = state().target().alt;
         return if alt > FLIGHTS_MAX_ALT_KM {
             ("Flights on (they show once the map is zoomed in).".into(), "The flights are on, Sir. Zoom in on an area and I'll show you the aircraft there.".into())
@@ -4937,7 +4996,7 @@ async fn flights(place: Option<String>, offline: bool) -> (String, String) {
     };
     let hit = match resolve(&name, offline).await {
         Ok(hit) => hit,
-        Err(e) => return (e, format!("I couldn't find {name} on the map, Sir.")),
+        Err(e) => return not_found(&name, e),
     };
     let bbox = Bbox::around(hit.lat, hit.lon, 3.0, 4.5);
     let demo = {
@@ -5757,6 +5816,9 @@ mod tests {
         // His school is the settings' too (the demo has none), never a place called "My School".
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "My School"}))).unwrap();
         assert!(out.ends_with("Spoken: I don't know where your school is yet, Sir: tell me its address (\"set my school to …\")."), "{out}");
+        // (The same for the houses there, never "I couldn't find my school".)
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_buildings", "place": "my school"}))).unwrap();
+        assert!(out.ends_with("Spoken: I don't know where your school is yet, Sir: tell me its address (\"set my school to …\")."), "{out}");
         assert!(is_school("meine Schule") && !is_school("School of Rock") && !is_school("school"));
         // "How far is Paris?": the great circle from his home (the demo's, New York), drawn, said.
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "paris"}))).unwrap();
@@ -5779,9 +5841,18 @@ mod tests {
         assert!(out.ends_with("Spoken: I couldn't find Atlantis on the map, Sir."), "{out}");
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "tokyo"}))).unwrap();
         assert!(out.ends_with("Spoken: Here is Tokyo, Sir.") && state().measured.is_none(), "another place takes the line down");
-        // "How far is that?": the place on the map; with none there, he asks which.
-        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
-        assert!(out.contains("Spoken: Tokyo is about 10,8") && out.ends_with("kilometres north-west of your home, Sir, as the crow flies."), "{out}");
+        // "How far is that?": the place on the map, or the far end of the line drawn; with none
+        // there, he asks which.
+        for _ in 0..2 {
+            let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
+            assert!(out.contains("Spoken: Tokyo is about 10,8") && out.ends_with("kilometres north-west of your home, Sir, as the crow flies."), "{out}");
+        }
+        let clear = || {
+            let mut st = state();
+            st.marker = None;
+            st.measured = None;
+        };
+        clear();
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
         assert!(out.ends_with("Spoken: Which place, Sir? Name it: \"how far is Paris?\""), "{out}");
         // "What time is it in Tokyo?": the place shown, its clock by its own time zone (offline
@@ -5795,9 +5866,34 @@ mod tests {
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "there"}))).unwrap();
         assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map."), "{out}");
         assert!(pointing("Dort") && !pointing("Theresa") && means_me("hier") && !means_me("Herne"));
+        // ("How far is Tokyo?", then "what time is it there?": the far end of the line, kept.)
         let _ = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"})));
-        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "here"}))).unwrap();
-        assert!(out.ends_with("Spoken: Which place, Sir? Name it: \"what time is it in Tokyo?\""), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "there"}))).unwrap();
+        assert!(out.ends_with("Spoken: I can't reach the time zones right now, Sir; Tokyo is on the map.") && state().measured.is_some(), "{out}");
+        // "What's the weather there?": the same place, its weather (offline there is none to read).
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_weather", "place": "there"}))).unwrap();
+        assert!(out.ends_with("Spoken: I can't reach the weather right now, Sir; Tokyo is on the map."), "{out}");
+        // "Fly there", "the earthquakes there": the place shown, or the area in view; never a town.
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "there"}))).unwrap();
+        assert!(out.ends_with("Spoken: Here is Tokyo, Sir."), "{out}");
+        let out = rt.block_on(run(&json!({"view": "earth", "action": "show_quakes", "place": "there", "radius_km": 600}))).unwrap();
+        assert!(!out.contains("couldn't find"), "{out}");
+        clear();
+        for (args, said) in [
+            (json!({"view": "earth", "action": "show_time", "place": "here"}), "Which place, Sir? Name it: \"what time is it in Tokyo?\""),
+            (json!({"view": "earth", "action": "show_weather"}), "Which place, Sir? Name it: \"what's the weather in Tokyo?\""),
+            (json!({"view": "earth", "action": "show_place", "place": "there"}), "Which place, Sir? Name it, or show it on the Earth first."),
+        ] {
+            let out = rt.block_on(run(&args)).unwrap();
+            assert!(out.ends_with(&format!("Spoken: {said}")), "{out}");
+        }
+        let w = Weather { temp: 12.3, feels: 9.1, humidity: Some(60.0), wind_kmh: Some(14.0), wind_from: Some(0.0), code: Some(2), offset_secs: 9 * 3600, sunrise: None, sunset: None };
+        assert_eq!(weather_said(&w, "Tokyo"), "In Tokyo it's 12 degrees and partly cloudy, Sir; it feels like 9.");
+        assert_eq!(weather_said(&Weather { temp: -0.4, feels: -1.9, code: None, ..w.clone() }, "Oslo"), "In Oslo it's 0 degrees, Sir.");
+        assert_eq!(
+            weather_said(&Weather { temp: 1.2, feels: 0.5, code: Some(63), wind_kmh: Some(41.4), ..w }, "Bergen"),
+            "In Bergen it's 1 degree and rain, Sir, with a strong wind at 41 kilometres an hour."
+        );
         let thursday: DateTime<Utc> = "2026-12-03T18:12:00Z".parse().unwrap();
         assert_eq!(clock_there(thursday, 9 * 3600, 3600, "Tokyo"), "It's 3:12 on Friday in Tokyo, Sir: 8 hours ahead of you.");
         assert_eq!(clock_there(thursday, -5 * 3600, 3600, "New York"), "It's 13:12 in New York, Sir: 6 hours behind you.");

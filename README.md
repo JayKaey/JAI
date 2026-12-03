@@ -225,7 +225,11 @@ Three panels open by voice, each in a window of its own, and close with "close t
   the spot clicked ("how far is it to Freiburg?" stays the road's: the distance and driving time
   from where you are). "What time is it in Tokyo?" flies there and reads the place's clock by its
   own time zone (Open-Meteo's; offline he says he can't reach it, never a guess from the
-  longitude), and "what time is it there?" tells the time of the place on the map. "When does
+  longitude), and "what time is it there?" tells the time of the place on the map, as "what's
+  the weather there?" (or "is it raining there?") tells its weather. "There" in an order of the
+  Earth is never a town of that name: it is the place marked, else the far end of the line
+  measured ("fly there"), and for the earthquakes, flights, buildings and mountains the area in
+  view. "When does
   the sun set?" (or rise, today or tomorrow) is worked out offline for the home, with how long
   until then. With the Earth's window in front, the arrow keys move the map, plus and minus (or
   Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up and Home flies back

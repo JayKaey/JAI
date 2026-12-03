@@ -2368,6 +2368,14 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
             _ => {}
         }
     }
+    // "What's the weather there?", "is it raining there?" with the Earth up: the place it shows
+    // (2026-12-03: the search told his home's weather).
+    static WEATHER_THERE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:(?:whats|what\s+is|hows|how\s+is|and|what\s+about|and\s+what\s+about)\s+)?the\s+weather(?:\s+like)?|is\s+it\s+(?:raining|snowing|sunny|cold|warm|hot)|wie\s+ist\s+(?:das\s+)?wetter|(?:und\s+)?das\s+wetter|regnet\s+es|schneit\s+es)\s+(?:there|over\s+there|dort|da|dort\s+drüben|da\s+drüben)(?:\s+(?:right\s+now|now|today|gerade|jetzt|heute))?$")
+    });
+    if up.earth && WEATHER_THERE.is_match(s) {
+        return Some(json!({ "view": "earth", "action": "show_weather", "place": "here" }));
+    }
     static QUAKES: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:show|show\s+me|display|find|list|mark|plot|pull\s+up|bring\s+up|check|look\s+for|search\s+for|zeig|zeig\s+mir|zeige|zeige\s+mir|suche|such)\s+(?:me\s+|mir\s+)?(?:all\s+|for\s+)?(?:the\s+|die\s+|alle\s+|nach\s+)?|(?:are|were)\s+there\s+(?:any\s+)?|(?:have|has)\s+there\s+been\s+(?:any\s+|an?\s+)?|(?:is|was)\s+there\s+(?:an?\s+|any\s+)?|any\s+|(?:gab|gibt)\s+es\s+(?:hier\s+)?(?:ein\s+|irgendwelche\s+)?)?(?:recent\s+|latest\s+|live\s+|current\s+|new\s+|big\s+|major\s+|strong\s+|aktuelle\s+|neue\s+)?(?:earthquakes?|quakes?|seismic\s+activity|erdbeben)(.*)$")
     });
@@ -7725,6 +7733,15 @@ mod tests {
         for text in ["What time is it there?", "Wie spät ist es dort?"] {
             let d = panel_command(text, earth_up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
             assert_eq!((d["action"].as_str(), d["place"].as_str()), (Some("show_time"), Some("here")), "{text}");
+        }
+        // "What's the weather there?": the place on the Earth (the search told his home's).
+        for text in ["What's the weather there?", "How's the weather like over there right now?", "And the weather there?", "Is it raining there?", "Wie ist das Wetter dort?", "Regnet es da gerade?"] {
+            let d = panel_command(text, earth_up).unwrap_or_else(|| panic!("{text}: not the Earth's"));
+            assert_eq!((d["action"].as_str(), d["place"].as_str()), (Some("show_weather"), Some("here")), "{text}");
+        }
+        // (With the Earth closed, or "out there", the weather is his own, as before.)
+        for (text, up) in [("What's the weather there?", none), ("How's the weather out there?", earth_up), ("What's the weather in Tokyo?", earth_up), ("Is it raining?", earth_up)] {
+            assert!(panel_command(text, up).is_none_or(|d| d["action"] != "show_weather"), "{text}");
         }
         // (By road from where he is, with the driving time: the location engine's.)
         for text in ["How far away is the moon?", "How far is the download?", "How far is it?", "How far is it to the end of the film?", "How far is it to Freiburg?", "Wie weit ist es nach Rom?", "How far is it from here to Berlin?"] {
