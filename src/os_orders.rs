@@ -7,8 +7,8 @@
 //! What cannot be taken back with a word is asked aloud first and done only on Sir's yes
 //! (`ask_first`): removing a package, the way back to a snapshot, Secure Boot's keys, any
 //! command as root, a package from the AUR (built by paru as the user, never as root). An
-//! update is said by Sir himself ("update yourself"); snap-pac's snapshot comes first, and
-//! never during a game. Once a day he looks what waits and tells it.
+//! update is said by Sir himself ("update yourself"); snap-pac's snapshot comes first. Once a
+//! day he looks what waits and tells it.
 //!
 //! Sir always may. An account needs the switch `os_system` (the accounts window, group
 //! "System"): "everything" does not hold it (`accounts::Switches`). Off J.A.I.OS these orders
@@ -139,8 +139,8 @@ fn names(args: &Value) -> Result<Vec<String>, String> {
     (!names.is_empty() && names.iter().all(|n| crate::os_system::valid_package(n))).then_some(names).ok_or_else(|| "Which package, Sir?".to_string())
 }
 
-/// `missing`: the packages asked for that the repositories do not hold; `in_game`: a game runs.
-fn step(args: &Value, missing: &[String], in_game: bool) -> Result<Step, String> {
+/// `missing`: the packages asked for that the repositories do not hold.
+fn step(args: &Value, missing: &[String]) -> Result<Step, String> {
     let confirmed = args["confirmed"].as_bool().unwrap_or(false);
     let ask = |question: String, order: Order, now: String, done: String| if confirmed { Step::Job(order, now, done) } else { Step::Ask(question) };
     Ok(match args["action"].as_str().unwrap_or("") {
@@ -162,7 +162,6 @@ fn step(args: &Value, missing: &[String], in_game: bool) -> Result<Step, String>
             let list = crate::briefing::join_and(&names);
             ask(format!("Remove {list} and what only it needed, Sir?"), Order::Remove(names), format!("Removing {list}, Sir."), format!("{list} is removed, Sir."))
         }
-        "update" if in_game => return Err("Not during a game, Sir. Ask me again when you are done.".to_string()),
         "update" => Step::Job(Order::Update, "Updating, Sir: a snapshot first. I will tell you when it is done.".to_string(), "The system is up to date, Sir. A new kernel starts with the next restart.".to_string()),
         "undo_update" => ask(
             "Take back the last update, Sir? The system returns to how it stood before it.".to_string(),
@@ -313,7 +312,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
         }
         action => {
             let missing = if action == "install" { missing(&names(args)?).await } else { Vec::new() };
-            match step(args, &missing, crate::vram_guard::in_game())? {
+            match step(args, &missing)? {
                 Step::Ask(question) => {
                     let mut yes = args.clone();
                     yes["confirmed"] = json!(true);
@@ -347,9 +346,9 @@ fn has_nvidia_module(installed: &str) -> bool {
 /// lags (Sir's RTX 3060 Ti on J.A.I.OS, 2026-11-27: "laggy and slow"; the installer of then
 /// gave it no driver). CachyOS's hardware check picks the driver, NVIDIA's open one follows
 /// where that left the card without, and Sir is told to restart: the system he has installed
-/// mends itself. Once a start, never during a game.
+/// mends itself. Once a start.
 async fn card_driver() {
-    if !crate::os_install_run::nvidia_without_its_driver() || crate::vram_guard::in_game() {
+    if !crate::os_install_run::nvidia_without_its_driver() {
         return;
     }
     tracing::warn!("[OS] The NVIDIA card runs without NVIDIA's driver: the root core installs it");
@@ -368,7 +367,7 @@ async fn card_driver() {
     });
 }
 
-/// Once a day, never during a game: what updates wait, told once. And once per state: how to
+/// Once a day: what updates wait, told once. And once per state: how to
 /// finish Secure Boot when the firmware would not take the keys at the installation. First of
 /// all, once a start: the graphics card's driver where it is missing (`card_driver`).
 pub fn start(stop: tokio_util::sync::CancellationToken) {
@@ -400,7 +399,7 @@ pub fn start(stop: tokio_util::sync::CancellationToken) {
         loop {
             let today = chrono::Local::now().date_naive().to_string();
             let told = crate::kit::get("os_system", "updates_told").and_then(|v| v.as_str().map(str::to_string));
-            if told.as_deref() != Some(today.as_str()) && !crate::vram_guard::in_game() {
+            if told.as_deref() != Some(today.as_str()) {
                 if let Ok(rows) = crate::kit_pc::app_updates().await {
                     let _ = crate::kit::put("os_system", "updates_told", &json!(today));
                     let names: Vec<String> = rows.into_iter().map(|r| r.0).collect();
@@ -505,30 +504,29 @@ mod tests {
     #[test]
     fn what_is_destructive_is_asked_first() {
         let none: [String; 0] = [];
-        let asked = |args: Value| matches!(step(&args, &none, false), Ok(Step::Ask(_)));
+        let asked = |args: Value| matches!(step(&args, &none), Ok(Step::Ask(_)));
         let confirmed = |mut args: Value| {
             args["confirmed"] = json!(true);
-            step(&args, &none, false)
+            step(&args, &none)
         };
         for args in [json!({"action": "remove", "packages": ["vlc"]}), json!({"action": "undo_update"}), json!({"action": "rollback", "snapshot": 12}), json!({"action": "secure_boot"}), json!({"action": "run", "command": ["rm", "-rf", "/srv/alt"]})] {
             assert!(asked(args.clone()), "{args} must be asked first");
             assert!(matches!(confirmed(args.clone()), Ok(Step::Job(..))), "{args} runs on his yes");
         }
         assert_eq!(confirmed(json!({"action": "run", "command": ["rm", "-rf", "/srv/alt"]})).map(|s| matches!(s, Step::Job(Order::Run(c), ..) if c == ["rm", "-rf", "/srv/alt"])), Ok(true));
-        assert!(matches!(step(&json!({"action": "rollback", "snapshot": 12}), &none, false), Ok(Step::Ask(q)) if q.contains("snapshot 12")));
+        assert!(matches!(step(&json!({"action": "rollback", "snapshot": 12}), &none), Ok(Step::Ask(q)) if q.contains("snapshot 12")));
         // From the repositories at once; from the AUR only after the question, and never as a job of root.
-        assert!(matches!(step(&json!({"action": "install", "packages": ["firefox"]}), &none, false), Ok(Step::Job(Order::Install(_), ..))));
+        assert!(matches!(step(&json!({"action": "install", "packages": ["firefox"]}), &none), Ok(Step::Job(Order::Install(_), ..))));
         let aur = ["spotify".to_string()];
-        assert!(matches!(step(&json!({"action": "install", "packages": ["spotify"]}), &aur, false), Ok(Step::Ask(q)) if q.contains("AUR")));
-        assert!(matches!(step(&json!({"action": "install", "packages": ["spotify"], "confirmed": true}), &aur, false), Ok(Step::Ask(_))), "a yes to something else is no yes to the AUR");
-        assert_eq!(step(&json!({"action": "install", "packages": ["spotify"], "confirmed": true, "aur": true}), &aur, false), Ok(Step::Aur(vec!["spotify".into()])));
-        assert!(step(&json!({"action": "install", "packages": ["firefox", "spotify"]}), &aur, false).is_err());
-        // The update is his own word, but never during a game.
-        assert!(matches!(step(&json!({"action": "update"}), &none, false), Ok(Step::Job(Order::Update, ..))));
-        assert!(step(&json!({"action": "update"}), &none, true).unwrap_err().contains("game"));
+        assert!(matches!(step(&json!({"action": "install", "packages": ["spotify"]}), &aur), Ok(Step::Ask(q)) if q.contains("AUR")));
+        assert!(matches!(step(&json!({"action": "install", "packages": ["spotify"], "confirmed": true}), &aur), Ok(Step::Ask(_))), "a yes to something else is no yes to the AUR");
+        assert_eq!(step(&json!({"action": "install", "packages": ["spotify"], "confirmed": true, "aur": true}), &aur), Ok(Step::Aur(vec!["spotify".into()])));
+        assert!(step(&json!({"action": "install", "packages": ["firefox", "spotify"]}), &aur).is_err());
+        // The update is his own word.
+        assert!(matches!(step(&json!({"action": "update"}), &none), Ok(Step::Job(Order::Update, ..))));
         // No package, no command, no snapshot: a question back, nothing run.
         for args in [json!({"action": "install"}), json!({"action": "remove", "packages": ["--nodeps"]}), json!({"action": "run", "command": []}), json!({"action": "rollback"}), json!({"action": "format"})] {
-            assert!(step(&args, &none, false).is_err(), "{args}");
+            assert!(step(&args, &none).is_err(), "{args}");
         }
     }
 

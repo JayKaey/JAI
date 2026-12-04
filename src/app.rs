@@ -494,16 +494,18 @@ impl Jai {
     }
 
     pub fn raise_alert(&self, message: String) {
+        self.raise(message, Trigger::Alert);
+    }
+
+    /// An alert, said as `trigger` allows (`Forced`: whatever mode he is in, as Sir asked of a
+    /// message rule: "always tell me, even when you're not listening").
+    fn raise(&self, message: String, trigger: Trigger) {
         // While Sir is away: kept for his digest and sent to his phone (Discord DM).
         crate::away_mode::relay_alert(&message);
         self.emit(HudEvent::Notice { message: message.clone() });
-        // In a game: a line over it as well, which takes no focus and no click.
-        if crate::vram_guard::in_game() {
-            crate::live_subtitles::toast(&message);
-        }
         // Sir's phone shows it too (the mobile satellite).
         self.tools().stark.push_to_satellite(&message);
-        self.speak_when_free(message, Trigger::Alert);
+        self.speak_when_free(message, trigger);
     }
 
     /// Says a line of his own now, or once whatever he is saying is over (45 s at most).
@@ -775,6 +777,7 @@ impl Jai {
                 match stark.recv().await {
                     Ok(crate::stark::StarkEvent::Pulse { path, alert }) => app.emit(HudEvent::CorePulse { path, alert }),
                     Ok(crate::stark::StarkEvent::Alert(message)) => app.raise_alert(message),
+                    Ok(crate::stark::StarkEvent::Insist(message)) => app.raise(message, Trigger::Forced),
                     Ok(crate::stark::StarkEvent::Notice(message)) => app.emit(HudEvent::Notice { message }),
                     Ok(crate::stark::StarkEvent::Arrived { distance_m }) => app.arrival_protocol(distance_m).await,
                     Ok(crate::stark::StarkEvent::RunMacro { name, steps, quiet }) => app.run_macro(name, steps, quiet),
@@ -846,8 +849,6 @@ impl Jai {
         let app = self.clone();
         tokio::spawn(async move {
             let mut guardian = crate::guardian::Guardian::new();
-            // (A nearly full drive found in a game: said once the game is over.)
-            let mut held: Vec<crate::guardian::Anomaly> = Vec::new();
             let mut tick = tokio::time::interval(crate::guardian::CHECK_INTERVAL);
             loop {
                 tick.tick().await;
@@ -855,15 +856,9 @@ impl Jai {
                     continue;
                 }
                 let t = app.telemetry();
-                let (disks, mut due): (Vec<_>, Vec<_>) = guardian.check(&t, Instant::now()).into_iter().partition(|a| matches!(a.kind, crate::guardian::Kind::DiskLow(_)));
-                for disk in disks {
-                    if !held.iter().any(|h| h.kind == disk.kind) {
-                        held.push(disk);
-                    }
-                }
-                if !crate::vram_guard::in_game() {
-                    due.append(&mut held);
-                }
+                let mut due = guardian.check(&t, Instant::now());
+                // (A warning Sir switched off: "stop warning me about memory".)
+                app.inner.config.read(|c| due.retain(|a| crate::guardian::warns(c, a.kind.warning())));
                 if due.is_empty() {
                     continue;
                 }
@@ -1092,7 +1087,7 @@ impl Jai {
     /// Whisper has nothing else to do. Called off the moment the utterance pauses or ends.
     fn live_words_ahead(&self, pcm: Vec<f32>, speech_ms: u32) {
         // In standby his name in the words so far starts loading the model before he has finished.
-        let warm_up = crate::vram_guard::is_dormant() && !crate::vram_guard::in_game();
+        let warm_up = crate::vram_guard::is_dormant();
         if !(warm_up || self.live_words_wanted()) || !self.inner.stt.is_ready() || !crate::vram_guard::voice_wake_allowed() {
             return;
         }

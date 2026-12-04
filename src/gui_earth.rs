@@ -402,9 +402,6 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
     // halo's beat and the aircraft, one a second for the clock.
     if moving || rising || st.globe_fade.progress(now) < 1.0 || map_resp.dragged() || (gpu && gl::proven() && gl::busy()) {
         super::next_animation_frame(&ctx);
-    } else if crate::vram_guard::in_game() {
-        // (In a game the globe rests: the GPU is the game's.)
-        ctx.request_repaint_after(Duration::from_secs(1));
     } else if st.readings.wind {
         // (The wind's streaks drift at thirty frames a second.)
         ctx.request_repaint_after(Duration::from_millis(33));
@@ -416,7 +413,7 @@ fn view_with(ui: &mut Ui, st: &mut Earth, rt: &Handle, fetch: bool) {
         ctx.request_repaint_after(Duration::from_secs(1));
     }
     // (A followed aircraft gets a frame each pixel it moves: a few a second high up, smooth low.)
-    if let Some(f) = st.followed.as_ref().filter(|_| !crate::vram_guard::in_game()) {
+    if let Some(f) = st.followed.as_ref() {
         let px_per_sec = f.fix.speed_kt * 1.852 / 3600.0 * geo.proj().px_per_km();
         ctx.request_repaint_after(Duration::from_secs_f64((1.0 / px_per_sec.max(0.01)).clamp(1.0 / 60.0, 0.5)));
     }

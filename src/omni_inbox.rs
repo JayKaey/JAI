@@ -165,6 +165,8 @@ impl OmniInbox {
     }
 
     async fn handle(&self, tools: &ToolContext, m: WhatsAppMessage) {
+        // Sir's own rules and protocols for a message from this sender come first.
+        let ruled = crate::kit_notes::wrote(tools, &m);
         let contact = tools.stark.contacts.resolve(&m.sender).ok();
         let Some(_) = self.active() else {
             // Away Mode: kept for Sir's digest (an urgent one reaches his phone as an alert).
@@ -174,8 +176,10 @@ impl OmniInbox {
                     let _ = tools.stark.events.send(StarkEvent::Alert(format!("An urgent WhatsApp from {}: {}", m.sender, m.message_text.chars().take(200).collect::<String>())));
                 }
             }
-            // No focus time: a quiet notice in the HUD only.
-            let _ = tools.stark.events.send(StarkEvent::Notice(format!("WhatsApp — {}: {}", m.sender, m.message_text.chars().take(120).collect::<String>())));
+            // No focus time: a quiet notice in the HUD only (a rule of his has said it already).
+            if !ruled {
+                let _ = tools.stark.events.send(StarkEvent::Notice(format!("WhatsApp — {}: {}", m.sender, m.message_text.chars().take(120).collect::<String>())));
+            }
             return;
         };
         let (urgent, reply) = {
@@ -216,11 +220,15 @@ impl OmniInbox {
         }
         let Some(text) = reply else { return };
         let settings = tools.config.read(|c| c.whatsapp.clone());
-        if settings.bridge_url.trim().is_empty() {
+        if settings.bridge_url.trim().is_empty() && !crate::whatsapp_link::linked() {
             return;
         }
-        let phone = if m.phone.is_empty() { contact.map(|c| c.phone_number).unwrap_or_default() } else { m.phone.clone() };
-        if phone.is_empty() {
+        let phone = match tools.stark.whatsapp.answer_to(&m).0 {
+            to if to.is_empty() => contact.map(|c| c.phone_number).unwrap_or_default(),
+            to => to,
+        };
+        // (Nobody to answer, or a group: an auto-reply is for one person.)
+        if phone.is_empty() || phone.ends_with("@g.us") {
             return;
         }
         let token = tools.pim.config().vault().secret(crate::whatsapp_client::VAULT_SERVICE, crate::vault::TOKEN);

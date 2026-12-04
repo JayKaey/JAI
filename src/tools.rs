@@ -44,7 +44,7 @@ pub const JAI_CAPABILITY_MANIFEST: &[CapabilityCategory] = &[
     CapabilityCategory { name: "Calendar, school and study", summary: "Apple/iCloud CalDAV and local calendar reads, creation, edits, conflicts and offline synchronization; WebUntis classes and cancellations; itslearning tasks and materials; deadline syncing, watchers, briefings and oral exam practice. Remote integrations require configured credentials.", tools: &["get_calendar_schedule", "create_calendar_event", "modify_or_delete_calendar_event", "check_school_schedule", "check_course_updates", "sync_study_materials_and_deadlines", "manage_schedule_watcher", "configure_productivity_service", "run_executive_briefing", "start_oral_exam_session", "answer_oral_exam", "set_smart_morning_alarm"] },
     CapabilityCategory { name: "Workout coach", summary: "Detect calendar workout entries such as Arme, record sets/reps/weights, estimate one-repetition personal records, display strength progression and share persistent rest timers between desktop and phone.", tools: &["manage_workout"] },
     CapabilityCategory { name: "Worldwide phone and remote PC", summary: "Token-protected mobile satellite with local and public HTTPS pairing URLs and QR codes; live CPU/GPU/process telemetry; remote locking, sleep, protocol execution and configured Wake-on-LAN. Internet access requires an active tunnel; waking a sleeping host requires another reachable device or relay.", tools: &["get_remote_pc_status", "control_remote_pc", "manage_remote_node", "manage_location_settings", "beam_to_device", "scan_with_phone", "teleport_content"] },
-    CapabilityCategory { name: "Communication and contacts", summary: "Configured email and WhatsApp inboxes, summaries, search, contacts, explicit messages/replies, unified inbox and auto-responder controls; JAI's own Discord account (Sir's DMs are orders, friends get answers, he joins voice calls as himself, posts, reads and summarises); Away Mode (answering machine, alerts to Sir's phone, welcome-back digest).", tools: &["check_unread_emails", "summarize_email", "search_emails", "send_whatsapp_message", "check_whatsapp_messages", "reply_to_last_whatsapp", "manage_contacts", "check_all_communications", "set_auto_responder", "discord_bot", "away_mode"] },
+    CapabilityCategory { name: "Communication and contacts", summary: "Configured email and WhatsApp inboxes, summaries, search, contacts, explicit messages/replies, unified inbox and auto-responder controls; his own link to Sir's WhatsApp ('Log into WhatsApp', then: 'Write mom that I'll be late', 'Read mom's message', 'What should I answer Tim?', 'Whenever mom messages me, read it out', 'Tim is saved as Mustermann Mobile'); JAI's own Discord account (Sir's DMs are orders, friends get answers, he joins voice calls as himself, posts, reads and summarises); Away Mode (answering machine, alerts to Sir's phone, welcome-back digest).", tools: &["check_unread_emails", "summarize_email", "search_emails", "send_whatsapp_message", "check_whatsapp_messages", "reply_to_last_whatsapp", "whatsapp_link", "manage_contacts", "check_all_communications", "set_auto_responder", "discord_bot", "away_mode"] },
     CapabilityCategory { name: "Stark protocols, macros and reminders", summary: "Create and run saved app/music/window protocols, capture workspaces, teach multi-step voice macros, set reminders and timers, select spoken/text response modes and how he listens (his name only, when spoken to, hands-free), control the assistant lifecycle, take back the last change of his own ('Undo that'), tell what he just did and what is new in this build.", tools: &["manage_stark_protocol", "manage_voice_macro", "reminders", "set_response_modality", "set_listening_mode", "control_jai_lifecycle", "shutdown_jai", "undo_last_action", "recent_actions", "whats_new", "whats_open", "timer_left"] },
     CapabilityCategory { name: "Memory and learned skills", summary: "Store and recall facts, search conversation history, keep voice memos with their words ('Record a memo'), manage persistent skills and execute installed skill tools.", tools: &["remember_fact", "recall_memories", "delete_memory", "search_conversation", "create_skill", "execute_skill", "create_persistent_skill", "run_custom_skill", "list_skills", "delete_skill", crate::voice_memos::TOOL] },
     CapabilityCategory { name: "Files, code and automation", summary: "Locate/read/write/edit files, undo edits, search source contents, run commands, generate projects, inspect source, apply self-improvements and perform reversible folder cleanup.", tools: &["find_files", "read_text_file", "create_or_overwrite_file", "edit_file_surgical", "undo_last_file_edit", "search_inside_files", "run_shell_command", "spawn_coding_project", "patch_own_source", "smart_folder_cleanup", "undo_last_cleanup", "run_sandbox_calculation_or_script", "diagnose_minecraft_or_server"] },
@@ -298,6 +298,8 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         "media_and_volume_control" => matches!(action, "set_volume" | "volume" | "volume_up" | "volume_down" | "mute" | "unmute" | "get_volume") || action.starts_with("jai_") || action.contains("jai"),
         // His own guide (the phone link itself would restart the tunnel).
         "show_mobile_satellite_instructions" => args["topic"] == "permanent_address",
+        // His WhatsApp window and what he calls people; the link itself is Sir's account.
+        crate::whatsapp_client::LINK_TOOL => matches!(action, "settings" | "status" | "name" | "forget_name"),
         // "Get rid of it" says so when there is nothing of his; it never reaches a program.
         "close_application" => bool_arg(args, "own_only") == Some(true),
         // Pictures, live cameras and street view are his blocks; saving writes into Pictures.
@@ -1823,7 +1825,7 @@ impl ToolContext {
                     // Every step starts at once (Sir, 2026-12-03), his own words too when the fast
                     // path knows them; "wait 10 seconds" holds back what follows it. A question, or
                     // words only the language model understands, follow as if he had said them.
-                    let (mut phases, told) = protocols::phases(&p.steps);
+                    let (mut phases, told) = protocols::phases(&p.steps, args["message"] == true);
                     let because = str_arg(args, &["because"]);
                     if let Some(news) = because.filter(|_| told) {
                         let _ = self.stark.events.send(crate::stark::StarkEvent::Alert(news.to_string()));
@@ -2366,16 +2368,6 @@ mod tests {
             assert!(!only_looks(name, &args), "{name} {args}");
         }
         assert_eq!(only_asked("close_application", &json!({})).output, ONLY_ASKED);
-    }
-
-    /// Live 2026-11-15: the question guard dropped "is game mode on" (game_status was no reading
-    /// action), and the model answered "Game mode engaged" with game mode off.
-    #[test]
-    fn a_question_about_game_mode_reads_it() {
-        for said in ["is game mode on", "am I in game mode"] {
-            assert!(!crate::intents::beyond_the_question(said, "manage_vram", &json!({"action": "game_status"})), "{said}");
-        }
-        assert!(crate::intents::beyond_the_question("is game mode on", "manage_vram", &json!({"action": "game_on"})), "a question never switches it on");
     }
 
     /// The model reads a tool as one line: its arguments by name, a fixed set of values spelt

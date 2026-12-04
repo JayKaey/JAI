@@ -899,7 +899,7 @@ fn blocked() -> bool {
             return now;
         }
     }
-    let now = !crate::platform::in_test_session() && !cfg!(test) && paused(crate::hud_feel::game_in_front() || crate::vram_guard::in_game(), crate::away_mode::desktop_locked(), false);
+    let now = !crate::platform::in_test_session() && !cfg!(test) && paused(crate::hud_feel::game_in_front(), crate::away_mode::desktop_locked(), false);
     *seen = Some((Instant::now(), now));
     now
 }

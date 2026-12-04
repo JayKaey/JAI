@@ -71,7 +71,7 @@ pub(super) fn show(ctx: &egui::Context, host: &WidgetHost) {
 }
 
 /// The QR code as a painted grid (white quiet zone, black modules).
-fn paint_qr(ui: &mut egui::Ui, url: &str, size: f32) {
+pub(super) fn paint_qr(ui: &mut egui::Ui, url: &str, size: f32) {
     let matrix = {
         let mut cache = QR.lock().unwrap_or_else(|e| e.into_inner());
         if cache.as_ref().is_none_or(|(u, _, _)| u != url) {

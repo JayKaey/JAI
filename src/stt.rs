@@ -333,7 +333,7 @@ impl SttEngine {
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         // The card's engine has loaded: it takes over, unless he went to sleep
-                        // or a game started meanwhile.
+                        // meanwhile.
                         if let Some((card, card_settings)) = models.arrived() {
                             if engine.is_some() && models.wants_gpu(true) {
                                 models.in_use(&card);
@@ -341,13 +341,13 @@ impl SttEngine {
                             }
                         }
                         match engine.as_ref().map(|e| e.gpu) {
-                            // A game takes the card: off it at once, its memory freed first.
+                            // The card is no longer his: off it at once, its memory freed first.
                             Some(true) if !models.wants_gpu(true) => {
                                 drop(engine.take());
                                 engine = models.load(&mut settings);
                                 crate::vram_guard::report_stt(engine.is_some());
                             }
-                            // The game is over, or the card has room again: back onto it.
+                            // The card has room again: back onto it.
                             Some(false) => models.fetch_gpu(&settings),
                             _ => {}
                         }
@@ -440,8 +440,8 @@ struct WhisperEngine {
 /// How `SttEngine::model_name` says that Whisper runs on the graphics card.
 pub const ON_CARD: &str = "graphics card";
 
-/// Where Whisper runs: on the graphics card (Vulkan) when there is one with room and no game
-/// runs, with its own model; on the CPU otherwise (`whisper_gpu`).
+/// Where Whisper runs: on the graphics card (Vulkan) when there is one with room, with its own
+/// model; on the CPU otherwise (`whisper_gpu`).
 struct Models {
     cpu: Vec<String>,
     gpu: Vec<String>,
@@ -456,10 +456,10 @@ struct Models {
 }
 
 impl Models {
-    /// `on_gpu`: where it runs now. Onto the card only with room for itself; off it only for a
-    /// game (never for room, or it would see-saw).
+    /// `on_gpu`: where it runs now. Onto the card only with room for itself; never off it for
+    /// room (it would see-saw).
     fn wants_gpu(&self, on_gpu: bool) -> bool {
-        self.gpu_allowed && !crate::vram_guard::in_game() && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
+        self.gpu_allowed && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
     }
 
     /// The engine to hear with at once: the CPU's, ready in about a second as before (the card's
@@ -725,7 +725,7 @@ fn run_full(
         SamplingStrategy::Greedy { best_of: 2 }
     };
     let mut params = FullParams::new(strategy);
-    params.set_n_threads(crate::vram_guard::ears_threads(s.threads));
+    params.set_n_threads(s.threads);
     params.set_language(language);
     params.set_translate(false);
     params.set_no_context(true);
@@ -794,7 +794,7 @@ fn run_full(
 fn subtitle_pass(engine: &mut WhisperEngine, pcm: &[f32], translate: bool, s: &Settings, called_off: Option<&Arc<AtomicBool>>) -> Result<Transcript, String> {
     let started = Instant::now();
     let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
-    params.set_n_threads(crate::vram_guard::ears_threads(s.threads));
+    params.set_n_threads(s.threads);
     params.set_language(Some("auto"));
     params.set_translate(translate);
     params.set_no_context(true);

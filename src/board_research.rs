@@ -157,8 +157,7 @@ async fn run(tools: &ToolContext, topic: &str) -> Result<Report, String> {
         r.progress = 0.84;
     });
     let facts = rank_facts(&pages);
-    let llm = if crate::vram_guard::llm_allowed() { compose_with_llm(tools, topic, &facts).await } else { None };
-    let mut blocks = llm.unwrap_or_default();
+    let mut blocks = compose_with_llm(tools, topic, &facts).await.unwrap_or_default();
     if blocks.len() < 6 {
         blocks = merge(blocks, compose_heuristic(&facts));
     }

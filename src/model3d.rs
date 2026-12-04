@@ -3014,9 +3014,6 @@ async fn compose(job: u64, query: &str, llm: Option<Arc<crate::runtime::LlmRunti
         }
     };
     let Some(llm) = llm else { return fallback("the language engine isn't running") };
-    if !crate::vram_guard::llm_allowed() {
-        return fallback("the language engine is resting while a game runs");
-    }
     if llm.wait_ready(Duration::from_secs(20)).await.is_err() {
         return fallback("the language engine isn't ready");
     }

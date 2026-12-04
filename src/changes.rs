@@ -92,8 +92,13 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-04",
-        name: "Protocols at once, and orders in a row",
+        name: "WhatsApp himself, and protocols at once",
         entries: &[
+            new("WhatsApp, linked", "He links to your WhatsApp as WhatsApp Web does: he reads, writes, answers and reacts for you.", "whatsapp_link"),
+            new("When someone writes", "\"Whenever mom messages me, read it out\": a rule or a protocol; \"always\" says it in any mode.", "whatsapp_rules"),
+            added("Your names for people", "\"Tim is saved as …\": he keeps what you call someone; \"mom\" finds \"Mama\" by himself."),
+            new("A switch for every warning", "\"Stop warning me about memory\": each PC warning has its switch, in the settings too.", "pc_warnings"),
+            better("Game mode is gone", "No game mode any more: he hears and answers the same whether a game runs or not."),
             new("Protocols at once", "Every step of a protocol starts at once; a step \"wait 10 seconds\" holds back the ones after it.", "protocols_at_once"),
             new("A protocol without a word", "A switch in the protocol window: the protocol starts without \"Activating the … Protocol\".", "protocol_quiet"),
             better("Orders in a row", "Say one order right after another: the next stops his voice, never the work of the one before."),
@@ -895,6 +900,27 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "whatsapp_link",
+        title: "WhatsApp, linked",
+        what: "Say \"log into WhatsApp\" (or open the WhatsApp settings and press LOG IN): a code appears, and you scan it with your phone under WhatsApp, Linked devices. From then on J.A.I. is a linked device of your account, as WhatsApp Web is one: he sees what comes in, knows how each contact is saved on your phone, and writes himself. \"Write mom that I'll be late\" shows the message and sends it on your yes; \"read mom's message\" reads it out word for word; \"what should I answer Tim?\" has him read it and give his own view and a reply you could send; \"reply that I'm on my way\" answers the last one; \"react to Tim's message with a thumbs up\" puts an emoji on it. He finds people by how they are saved (\"mom\" finds \"Mama\"); where the saved name has nothing of what you say, tell him once: \"Tim is saved as Mustermann Mobile\".",
+        say: &["Jay, open the WhatsApp settings.", "Jay, log into WhatsApp.", "Jay, is WhatsApp linked?", "Jay, read my WhatsApp messages out.", "Jay, write mom that I'll be home late.", "Jay, what should I answer mom?", "Jay, send WhatsApp messages without asking."],
+        know: "This is an unofficial way in: WhatsApp's terms allow only its own apps, and an account that uses another client can be suspended. \"Log out of WhatsApp\" ends the link and removes its key from this PC. Group chats are left out until you switch them on.",
+    },
+    Explanation {
+        id: "whatsapp_rules",
+        title: "When someone writes",
+        what: "A message can set things off. \"Whenever mom messages me, tell me\" has him say that she wrote, \"… read it out\" what she wrote, and any other order works too (\"… pause the music\"); \"someone\" means anyone. More than one thing on a message is a protocol: in the protocol window, ADD, A MESSAGE gives it that start, and READ IT OUT is one of its steps. While he is not listening such a line goes to the board instead, unless you said always: \"always tell me when mom messages me, even when you're not listening\", or, once the rule is made, \"always tell me that, even when you're not listening\".",
+        say: &["Jay, list my rules.", "Jay, whenever mom messages me, read it out.", "Jay, always tell me when mom texts me, even when you're not listening.", "Jay, open the protocol window."],
+        know: "The WhatsApp window lists these rules, each with its switch for always, and its PROTOCOLS key opens the protocol window. It needs the link to WhatsApp.",
+    },
+    Explanation {
+        id: "pc_warnings",
+        title: "A switch for every warning",
+        what: "He speaks up on his own when memory, graphics memory, heat, the processor or a drive runs to its limit. Each of these warnings has its own switch now: \"stop warning me about memory\" ends that one alone and \"warn me about memory again\" brings it back; \"turn off your notifications\" ends everything he brings up by himself. The same switches stand in the settings under NOTICES, with the rain heads-up, the weather warnings and the knock alert beside them.",
+        say: &["Jay, which warnings are on?", "Jay, stop warning me about memory.", "Jay, warn me about memory again.", "Jay, turn off your notifications."],
+        know: "What you asked for yourself is still said: a timer, a reminder, a rule of yours.",
+    },
     Explanation {
         id: "protocols_at_once",
         title: "Protocols at once",

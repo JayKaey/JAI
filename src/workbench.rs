@@ -91,17 +91,17 @@ impl Workbench {
                 let Some(process) = crate::platform::foreground_process() else { continue };
                 let idle = crate::platform::idle_seconds().unwrap_or(0);
                 let day = chrono::Local::now().format("%Y-%m-%d").to_string();
-                let (fullscreen, in_game) = (crate::platform::foreground_is_fullscreen(), crate::vram_guard::in_game());
+                let fullscreen = crate::platform::foreground_is_fullscreen();
                 // (Never over a game, a call or a full-screen film or presentation.)
-                if let Some(stretch) = bench.screen.sample(&day, &process, idle, fullscreen || in_game || crate::discord_bot::in_call()) {
+                if let Some(stretch) = bench.screen.sample(&day, &process, idle, fullscreen || crate::discord_bot::in_call()) {
                     crate::proactive_butler::show(&break_card(stretch));
                     if bench.screen.speaks() {
                         crate::announcements::say(crate::screen_time::break_line(stretch));
                     }
                 }
-                // His limits count what is in front while he is there (a game played with a pad
-                // leaves the mouse still), and are said in a game too.
-                if idle < crate::screen_time::AWAY_AFTER_SECS || fullscreen || in_game {
+                // His limits count what is in front while he is there (a full-screen game played
+                // with a pad leaves the mouse still), and are said in a game too.
+                if idle < crate::screen_time::AWAY_AFTER_SECS || fullscreen {
                     let title = crate::platform::foreground_title().unwrap_or_default();
                     for line in crate::screen_time::count_limits(&day, &process, &title) {
                         crate::announcements::say(line);

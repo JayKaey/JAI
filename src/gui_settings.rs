@@ -7,6 +7,7 @@
 use super::{lock, strip_font, strip_ink, strip_muted, ts};
 use std::sync::Mutex;
 use crate::holo::{self, Face};
+use crate::config::JaiConfig;
 use crate::interface::InterfaceSettings;
 use eframe::egui::{self, pos2, vec2, Align, Align2, Color32, FontId, Layout, Rect, RichText, Rounding, Sense, Ui};
 use serde_json::json;
@@ -22,7 +23,6 @@ static FOCUS: AtomicBool = AtomicBool::new(false);
 pub(super) fn open(open: bool) {
     if open && !OPEN.swap(true, Ordering::AcqRel) {
         FOCUS.store(true, Ordering::Release);
-        *GAMES.lock().unwrap_or_else(|e| e.into_inner()) = None;
         crate::hud_dock::cancel_close(ID);
     } else if !open {
         OPEN.store(false, Ordering::Release);
@@ -53,12 +53,16 @@ pub(super) enum Tool {
 pub(super) enum Out {
     Set(Box<InterfaceSettings>),
     Open(Tool),
+    /// A setting outside the interface's: its setter and what it is to be.
+    Flag(fn(&mut JaiConfig, bool), bool),
 }
 
 #[derive(Clone, Copy)]
 enum Control {
     /// A setting that is kept.
     Switch(fn(&InterfaceSettings) -> bool, fn(&mut InterfaceSettings, bool)),
+    /// A setting that is kept outside the interface's (what he brings up on his own).
+    Flag(fn(&JaiConfig) -> bool, fn(&mut JaiConfig, bool)),
     /// A state of the moment (`hud_feel::apply` with this key).
     Moment(fn(&InterfaceSettings) -> bool, &'static str),
     /// A size, changed a step at a time: (get, set, least, most).
@@ -71,15 +75,9 @@ enum Control {
     Theme,
     /// A deeper tool, behind a key with this label.
     Open(Tool, &'static str),
-    /// Game mode now (the switch), and under it every installed game with its own switch.
-    Games,
     /// The background media: a path field under the row for every monitor and one for each.
     Media,
 }
-
-/// The installed games for the list: (name, the folder title detection knows it by); None until
-/// read (again each time the panel opens), off the HUD's thread.
-pub(super) static GAMES: std::sync::Mutex<Option<Vec<(String, String)>>> = std::sync::Mutex::new(None);
 
 struct Row {
     group: &'static str,
@@ -96,9 +94,16 @@ const fn row(group: &'static str, name: &'static str, explain: &'static str, wor
 }
 
 /// The groups, in the order they stand (each is also a key that shows it alone).
-const GROUPS: [&str; 6] = ["LOOK", "SCREENS", "VOICE", "PRESENCE", "GAMES", "TOOLS"];
+const GROUPS: [&str; 6] = ["LOOK", "SCREENS", "VOICE", "PRESENCE", "NOTICES", "TOOLS"];
 
-static ROWS: [Row; 59] = [
+/// A PC warning's row: on unless Sir switched that one off (`guardian::WARNINGS`).
+macro_rules! warning {
+    ($name:literal, $explain:literal, $words:literal, $word:literal) => {
+        row("NOTICES", $name, $explain, $words, Control::Flag(|c| crate::guardian::warns(c, $word), |c, on| crate::guardian::set_warning(c, $word, on)))
+    };
+}
+
+static ROWS: [Row; 67] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     row(
@@ -186,7 +191,15 @@ static ROWS: [Row; 59] = [
     row("PRESENCE", "Night mode by the clock", "From 22:00 to 6:00 he is dimmer, makes no sounds and speaks quietly and briefly.", "evening late dark nacht nachtmodus abend", Control::Switch(|s| s.night_mode, |s, v| s.night_mode = v)),
     row("PRESENCE", "Night mode tonight", "On or off for this night only; the clock decides again in the morning.", "now", Control::Moment(|s| crate::hud_feel::night(s.night_mode), "night_now")),
     row("PRESENCE", "What did I miss?", "The notifications of the last hours.", "notifications history missed benachrichtigungen verpasst", Control::Open(Tool::Missed, "SHOW")),
-    row("GAMES", "Game mode", "In a game his mind moves to RAM (0 MB VRAM). Below: what counts as a game.", "gaming spiele spielmodus steam epic vram batman gta minecraft", Control::Games),
+    row("NOTICES", "Notifications", "Everything he brings up on his own. Off: he waits until you ask.", "notify alert warning proactive pc benachrichtigung meldung warnung", Control::Flag(|c| c.proactive_alerts, |c, on| c.proactive_alerts = on)),
+    warning!("Memory warnings", "He says so when the PC's memory is nearly full, and what fills it.", "ram arbeitsspeicher notification alert warnung", "memory"),
+    warning!("Graphics memory warnings", "He says so when the graphics card's memory is nearly full.", "vram gpu grafikspeicher notification alert warnung", "graphics memory"),
+    warning!("Heat warnings", "He says so when the processor or the graphics card runs too hot.", "temperature hot overheating hitze temperatur notification alert warnung", "heat"),
+    warning!("Processor warnings", "He says so when the processor is at its limit for over a minute.", "cpu busy load prozessor notification alert warnung", "processor"),
+    warning!("Drive space warnings", "He says so, once a day, when a drive is nearly full.", "disk storage full speicherplatz festplatte notification alert warnung", "drive"),
+    row("NOTICES", "Rain heads-up", "A note shortly before it rains where you are.", "rain regen weather wetter notification alert", Control::Flag(|c| c.live_layers.rain_heads_up, |c, on| c.live_layers.rain_heads_up = on)),
+    row("NOTICES", "Weather warnings", "Official warnings of severe weather where you are.", "storm unwetter wetter warnung notification alert", Control::Flag(|c| c.live_layers.weather_warnings, |c, on| c.live_layers.weather_warnings = on)),
+    row("NOTICES", "Knock alert", "When someone knocks, he lowers the music and tells you.", "door knocking klopfen notification", Control::Flag(|c| c.acoustic.knock_alert, |c, on| c.acoustic.knock_alert = on)),
     row("TOOLS", "Accounts and services", "E-mail, calendar, school, Discord, the phone link: the Integrations hub.", "integrations hub webuntis itslearning whatsapp", Control::Open(Tool::Hub, "HUB")),
     row("TOOLS", "Protocols", "What you say, or what happens by itself, and what he does then: set up and changed by hand.", "protocol routine automation trigger when whenever rule protokoll routine", Control::Open(Tool::Protocols, "PROTOCOLS")),
     row("TOOLS", "Everything he can do", "The Feature Lab: every ability, each with a button to try it.", "features lab abilities help funktionen hilfe", Control::Open(Tool::FeatureLab, "FEATURE LAB")),
@@ -194,6 +207,11 @@ static ROWS: [Row; 59] = [
 
 fn rows() -> impl Iterator<Item = &'static Row> {
     ROWS.iter()
+}
+
+/// What every `Flag` row shows, read from the settings (one for each of `ROWS`, in its order).
+pub(super) fn flags(c: &JaiConfig) -> Vec<bool> {
+    rows().map(|r| matches!(r.control, Control::Flag(get, _) if get(c))).collect()
 }
 
 /// Whether `row` answers the search: every word typed is found in its group, name, line or
@@ -233,7 +251,7 @@ fn search(ui: &mut Ui, needle: &mut String) {
     });
 }
 
-fn body(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
+fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
     let mut out = None;
     let text_id = egui::Id::new("jai_settings_search");
     let mut needle = ui.data(|d| d.get_temp::<String>(text_id)).unwrap_or_default();
@@ -297,6 +315,12 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
                             let mut next = iface.clone();
                             set(&mut next, !on);
                             out = Some(Out::Set(Box::new(next)));
+                        }
+                    }
+                    Control::Flag(_, set) => {
+                        let on = rows().position(|r| std::ptr::eq(r, *row)).and_then(|at| flags.get(at)).copied().unwrap_or(false);
+                        if switch(ui, on) {
+                            out = Some(Out::Flag(set, !on));
                         }
                     }
                     Control::Moment(get, key) => {
@@ -378,18 +402,9 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
                             out = Some(Out::Open(tool));
                         }
                     }
-                    Control::Games => {
-                        let on = crate::vram_guard::in_game();
-                        if switch(ui, on) {
-                            crate::vram_guard::set_game_mode(Some(!on));
-                        }
-                    }
                     Control::Media => {}
                 });
             });
-            if matches!(row.control, Control::Games) {
-                games_list(ui);
-            }
             if matches!(row.control, Control::Media) {
                 if let Some(set) = media_fields(ui, iface) {
                     out = Some(set);
@@ -460,44 +475,6 @@ fn lit(text: &str, needle: &str, font: FontId, colour: Color32, accent: Color32)
     job
 }
 
-/// Under "Game mode": what it is doing now, and each installed game with its switch ("counts as
-/// a game"; off: its start no longer brings game mode).
-fn games_list(ui: &mut Ui) {
-    let now = match crate::vram_guard::game_now() {
-        Some((game, time)) => format!("NOW: {} · {} MIN · {}", game.to_uppercase(), time.as_secs() / 60, if crate::vram_guard::in_game() { "BRAIN IN RAM" } else { "GAME MODE OFF FOR IT" }),
-        None if crate::vram_guard::in_game() => "NOW: GAME MODE ON · BRAIN IN RAM".to_string(),
-        None => "NOW: NO GAME RUNNING · IT SWITCHES ITSELF ON WHEN ONE STARTS".to_string(),
-    };
-    ui.label(RichText::new(now).font(FontId::monospace(ts(11.0))).color(strip_ink()));
-    let games = {
-        let mut games = GAMES.lock().unwrap_or_else(|e| e.into_inner());
-        if games.is_none() {
-            *games = Some(Vec::new());
-            let ctx = ui.ctx().clone();
-            std::thread::spawn(move || {
-                let found = crate::kit_games::library().into_iter().map(|g| (g.name, g.folder)).collect();
-                // (Reads the "not a game" list here, off the window thread, before a row asks.)
-                let _ = crate::vram_guard::counts_as_game("");
-                *GAMES.lock().unwrap_or_else(|e| e.into_inner()) = Some(found);
-                ctx.request_repaint();
-            });
-        }
-        games.clone().unwrap_or_default()
-    };
-    for (name, folder) in games {
-        ui.horizontal(|ui| {
-            ui.set_min_height(24.0);
-            ui.label(RichText::new(&name).size(ts(12.5)).color(strip_ink()));
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                let counts = crate::vram_guard::counts_as_game(&folder);
-                if switch(ui, counts) {
-                    crate::vram_guard::set_counts_as_game(&folder, !counts);
-                }
-            });
-        });
-    }
-}
-
 /// Under "Background media": a path field for every monitor and, with more than one, for each.
 /// What is typed is kept until the field is left, then it is the source (or why not is said).
 fn media_fields(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
@@ -531,7 +508,7 @@ fn media_fields(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
 }
 
 /// The settings panel while it is open: a block on the board. Returns what it asks of the HUD.
-pub(super) fn show(ctx: &egui::Context, iface: &InterfaceSettings) -> Option<Out> {
+pub(super) fn show(ctx: &egui::Context, iface: &InterfaceSettings, flags: Vec<bool>) -> Option<Out> {
     if crate::hud_feel::take_settings_panel() {
         open(true);
     }
@@ -541,18 +518,18 @@ pub(super) fn show(ctx: &egui::Context, iface: &InterfaceSettings) -> Option<Out
     }
     // (A window that draws apart from the board, `own_block`: it is drawn from the settings as
     // the board last saw them, and what it asks waits for the board's next frame.)
-    static SEEN: Mutex<(Option<InterfaceSettings>, u64)> = Mutex::new((None, 0));
+    static SEEN: Mutex<(Option<(InterfaceSettings, Vec<bool>)>, u64)> = Mutex::new((None, 0));
     static ASKED: Mutex<Option<Out>> = Mutex::new(None);
     let version = {
         let mut seen = lock(&SEEN);
-        if seen.0.as_ref() != Some(iface) {
-            *seen = (Some(iface.clone()), seen.1 + 1);
+        if !seen.0.as_ref().is_some_and(|(i, f)| i == iface && *f == flags) {
+            *seen = (Some((iface.clone(), flags)), seen.1 + 1);
         }
         seen.1
     };
     let drawn = |ui: &mut Ui| {
-        let Some(iface) = lock(&SEEN).0.clone() else { return };
-        if let Some(out) = body(ui, &iface) {
+        let Some((iface, flags)) = lock(&SEEN).0.clone() else { return };
+        if let Some(out) = body(ui, &iface, &flags) {
             *lock(&ASKED) = Some(out);
             ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
         }
@@ -633,9 +610,22 @@ mod tests {
                         assert_eq!(chosen, [k], "{}: {label}", row.name);
                     }
                 }
-                Control::Moment(..) | Control::Open(..) | Control::Theme | Control::Games | Control::Text(..) | Control::Media => {}
+                Control::Flag(get, set) => {
+                    let mut c = JaiConfig::default();
+                    let was = get(&c);
+                    set(&mut c, !was);
+                    assert_eq!(get(&c), !was, "{}", row.name);
+                    let stock = flags(&JaiConfig::default());
+                    assert_eq!(flags(&c).iter().zip(&stock).filter(|(now, was)| now != was).count(), 1, "{} changes no other switch", row.name);
+                    set(&mut c, was);
+                    assert_eq!(flags(&c), stock, "{}", row.name);
+                }
+                Control::Moment(..) | Control::Open(..) | Control::Theme | Control::Text(..) | Control::Media => {}
             }
         }
+        // (Sir, 2026-12-04: "I also want to be able to disable the notifications JAI gives me".)
+        assert_eq!(rows().filter(|r| r.group == "NOTICES").count(), 9);
+        assert_eq!(rows().filter(|r| r.group == "NOTICES" && matches!(r.control, Control::Flag(..))).count(), crate::guardian::WARNINGS.len() + 4, "a switch for every PC warning");
         // The features of 2026-11-12 are all here.
         for name in ["Calm HUD", "Live words", "Start-up sequence", "Idle screen", "Night mode by the clock", "Edge light", "Music visuals", "Mini mode", "Background on every monitor", "Only obey me"] {
             assert!(names.contains(&name), "{name}");

@@ -678,7 +678,6 @@ mod tests {
             ("skip this track please", "control_music"),
             ("das Lied nervt, nächstes", "control_music"),
             ("make it a bit quieter in here", "control_audio_mixer"),
-            ("Jay activates game mode", "manage_vram"),
             ("show me the devices in my network", "open_jai_view"),
             ("could you put the core away", "configure_interface"),
             ("mach mal den Core zu", "configure_interface"),
@@ -702,7 +701,7 @@ mod tests {
     fn probe_how_near_sentences_are() {
         let defs = crate::tools::definitions_with(Vec::new());
         let kinds: [(&str, &[&str]); 3] = [
-            ("ORDER", &["activate shuffle", "skip this track please", "das Lied nervt, nächstes", "make it a bit quieter in here", "activates game mode", "could you put the core away", "mach mal den Core zu", "mach den Core zu", "close the core", "shoe me a pendulum", "I would like to see the earth", "track the price of the RTX 5070 and tell me when it drops below 500 euros", "set an auto reply on WhatsApp that I am gaming for an hour", "search the web for the latest Minecraft update", "put on something relaxing", "get the calculator up", "I need a timer for my pizza, twelve minutes", "remember that my locker code is on the fridge", "throw the browser onto the left screen", "dim the lights of the interface a little", "give me the news from Germany", "write an email to my teacher that I am ill"]),
+            ("ORDER", &["activate shuffle", "skip this track please", "das Lied nervt, nächstes", "make it a bit quieter in here", "could you put the core away", "mach mal den Core zu", "mach den Core zu", "close the core", "shoe me a pendulum", "I would like to see the earth", "track the price of the RTX 5070 and tell me when it drops below 500 euros", "set an auto reply on WhatsApp that I am gaming for an hour", "search the web for the latest Minecraft update", "put on something relaxing", "get the calculator up", "I need a timer for my pizza, twelve minutes", "remember that my locker code is on the fridge", "throw the browser onto the left screen", "dim the lights of the interface a little", "give me the news from Germany", "write an email to my teacher that I am ill"]),
             ("ASKED", &["how much screen time did I have today", "do I have homework due tomorrow", "is there anything in my inbox", "how warm is it outside right now", "what's on my calendar on Friday", "how full is my disk", "who is on my network", "wie viel Uhr ist es in Tokio", "when does my next lesson start", "did anyone write to me on WhatsApp"]),
             ("TALK ", &["what do you think of pineapple on pizza?", "you are talking nonsense", "how old is the universe", "which is the better film, Iron Man or Iron Man 3?", "good morning", "whats up?", "explain briefly how a transistor works", "was ist die Hauptstadt von Kanada?", "tell me a joke", "I am so tired today", "that was a great game yesterday", "do you ever get bored", "thanks, that helped", "why is the sky blue", "I think I will go to bed soon", "you sound different today"]),
         ];

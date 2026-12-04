@@ -44,6 +44,8 @@ mod mixer_view;
 mod background_view;
 #[path = "gui_protocols.rs"]
 mod protocols_view;
+#[path = "gui_whatsapp.rs"]
+mod whatsapp_view;
 #[path = "gui_hotkeys.rs"]
 mod hotkeys_view;
 
@@ -709,6 +711,13 @@ pub fn show_protocols(at: Option<&str>) {
     request_repaint();
 }
 
+/// "Open the WhatsApp settings": the link to his account, his rules for messages, his names.
+pub fn show_whatsapp() {
+    whatsapp_view::open();
+    show();
+    request_repaint();
+}
+
 pub fn show_hotkeys() {
     hotkeys_view::open();
     show();
@@ -1368,8 +1377,7 @@ fn open_window(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) -> Result<(
         "J.A.I.",
         options,
         Box::new(move |cc| {
-            // Every window of his draws on this thread: a busy PC's own work waits for its frames
-            // (game mode's lowered class still puts it under the game).
+            // Every window of his draws on this thread: a busy PC's own work waits for its frames.
             crate::platform::raise_thread_priority(false);
             pace_by_the_screen(&cc.egui_ctx);
             Ok(Box::new(HudApp::new(cc, app, rt, model, restore)))
@@ -3369,12 +3377,9 @@ impl HudApp {
     }
 
     /// `[ UNDO ]` by the notices for a few seconds after a change of his own: a click takes
-    /// it back, as "undo that" does. (Not beside a game: nothing pops up over it.)
+    /// it back, as "undo that" does.
     fn undo_chip(&self, ctx: &egui::Context) {
         let Some(age) = crate::undo::kept_for().filter(|age| *age < UNDO_CHIP_FOR) else { return };
-        if crate::vram_guard::in_game() {
-            return;
-        }
         let home = home_screen(ctx);
         let right = crate::dynamic_popups::card_column_right(home, 360.0, console_rect());
         // In its last 0.4 s it fades away.
@@ -3800,14 +3805,11 @@ fn paint_key_hint(painter: &egui::Painter, rect: Rect, label: &str, hot: bool) {
 
 /// The status pill's word for the HUD's state.
 pub(crate) fn pill_word(state: &str, muted: bool, asleep: bool) -> &'static str {
-    // (In game mode the model is out of VRAM, yet he hears, thinks and speaks.)
-    let game = crate::vram_guard::in_game();
     match state {
-        _ if asleep && !game => "STANDBY",
+        _ if asleep => "STANDBY",
         // A wait says why.
         "thinking" if crate::websearch::searching() => "SEARCHING THE WEB",
         "thinking" if crate::brain::loading() => "LOADING BRAIN",
-        "thinking" if game => "ON CPU · GAME",
         "thinking" => "THINKING",
         "speaking" => "SPEAKING",
         _ if muted => "MUTED",
@@ -3816,11 +3818,11 @@ pub(crate) fn pill_word(state: &str, muted: bool, asleep: bool) -> &'static str 
 }
 
 /// Every word the status pill shows (`pill_word`).
-pub(crate) const PILL_WORDS: [&str; 8] = ["LISTENING", "THINKING", "SEARCHING THE WEB", "LOADING BRAIN", "ON CPU · GAME", "SPEAKING", "MUTED", "STANDBY"];
+pub(crate) const PILL_WORDS: [&str; 7] = ["LISTENING", "THINKING", "SEARCHING THE WEB", "LOADING BRAIN", "SPEAKING", "MUTED", "STANDBY"];
 
 /// Whether `word` is one of the waits (he is working on it).
 fn pill_works(word: &str) -> bool {
-    matches!(word, "THINKING" | "SEARCHING THE WEB" | "LOADING BRAIN" | "ON CPU · GAME")
+    matches!(word, "THINKING" | "SEARCHING THE WEB" | "LOADING BRAIN")
 }
 
 /// The state plate's colours for its word: lettering, lamp, fill, edge. Colour is information:
@@ -3858,7 +3860,6 @@ fn pill_tip(word: &str) -> &'static str {
         "MUTED" => "The microphone is off (F1 or Ctrl+M turns it on).",
         "SEARCHING THE WEB" => "Searching the web for your request.",
         "LOADING BRAIN" => "Loading the brain: the answer follows once the model is ready.",
-        "ON CPU · GAME" => "Game mode: thinking on the CPU, so the game keeps the graphics card.",
         _ => "Standby: say \"JAI\" or click the emblem to wake him.",
     }
 }
@@ -4125,8 +4126,6 @@ struct CornerOrbContent {
     question: Option<String>,
     /// The orders he offers for one he did not know.
     choices: Vec<String>,
-    /// Game mode is on (its badge under the orb).
-    game: bool,
 }
 
 /// What Sir did with the corner orb or the plate beside it.
@@ -4251,11 +4250,6 @@ fn corner_orb_ui(ui: &mut Ui, emblem: &Core, c: &CornerOrbContent) -> OrbClick {
             light.arc(centre, r - 5.0 * (k + 1) as f32, -TAU / 4.0, -TAU / 4.0 + TAU * done.clamp(0.0, 1.0), 1.4, holo::mix(t.accent(), t.deep(), 0.3 * (k + 1) as f32));
         }
         light.paint(ui.painter());
-    }
-    if c.game {
-        // Game mode's badge: his mind waits in RAM, the game has the whole GPU.
-        let width = rail_width(ui.painter(), "GAME · VRAM 0 MB") + 12.0;
-        holo_kit::chip(ui.painter(), pos2(orb.center().x - width / 2.0, orb.bottom() - 16.0), "GAME · VRAM 0 MB", t.accent(), true, 1.0);
     }
     response.on_hover_text("Drag to move · click for the console · double-click for the board · right-click for more · wheel for its size");
     if !c.words && !c.menu {
@@ -6498,6 +6492,7 @@ impl HudApp {
                 "mixer" => mixer_view::is_open(),
                 "hotkeys" => hotkeys_view::is_open(),
                 "protocols" => protocols_view::is_open(),
+                "whatsapp" => whatsapp_view::is_open(),
                 "background" => background_view::is_open(),
                 "screens" => self.screens_open,
                 "integrations_hub" => self.hub.open,
@@ -6532,6 +6527,7 @@ impl HudApp {
                 "mixer" => mixer_view::close(),
                 "hotkeys" => hotkeys_view::close(),
                 "protocols" => protocols_view::close(),
+                "whatsapp" => whatsapp_view::close(),
                 "background" => background_view::close(),
                 "screens" => self.screens_open = false,
                 "integrations_hub" => self.hub.open = false,
@@ -6610,8 +6606,9 @@ impl HudApp {
             self.configure_look(&iface, serde_json::json!({ "create_theme": spec }));
         }
         // The settings panel ("open settings", VIEW → ALL SETTINGS): what it sets and opens.
-        match settings_panel::show(ctx, &iface) {
+        match settings_panel::show(ctx, &iface, self.app.config().read(settings_panel::flags)) {
             Some(settings_panel::Out::Set(next)) => self.set_interface(*next),
+            Some(settings_panel::Out::Flag(set, on)) => self.app.config().update(|c| set(c, on)),
             Some(settings_panel::Out::Open(tool)) => {
                 use settings_panel::Tool;
                 match tool {
@@ -6655,6 +6652,7 @@ impl HudApp {
         mixer_view::show(ctx, &self.rt);
         hotkeys_view::show(ctx, self.app.config());
         protocols_view::show(ctx, &self.app, &self.rt);
+        whatsapp_view::show(ctx, &self.app, &self.rt);
         background_view::show(ctx, self.app.config());
         accounts_view::show(ctx);
         login_view::show(ctx, &self.rt, self.app.config());
@@ -6761,8 +6759,8 @@ pub fn rest_fps(unwatched: bool) -> f32 {
 /// After this long without a key or the pointer, nobody is taken to be watching.
 const AWAY_AFTER_SECS: u64 = 120;
 
-/// Whether nobody is looking closely: no key or pointer for two minutes, or a game runs (a
-/// standby alone is no sign: a full graphics card sends him into one while Sir works beside him).
+/// Whether nobody is looking closely: no key or pointer for two minutes (a standby alone is no
+/// sign: a full graphics card sends him into one while Sir works beside him).
 /// Windows is asked once a second; a scripted session is always watched (its frames are counted
 /// on).
 fn nobody_watching() -> bool {
@@ -6772,7 +6770,7 @@ fn nobody_watching() -> bool {
     let now = STARTED.elapsed().as_millis() as u64;
     if now >= ASK_AGAIN_MS.load(Ordering::Relaxed) {
         ASK_AGAIN_MS.store(now + 1_000, Ordering::Relaxed);
-        let unwatched = !crate::platform::in_test_session() && (crate::vram_guard::in_game() || crate::platform::idle_seconds().is_some_and(|idle| idle >= AWAY_AFTER_SECS));
+        let unwatched = !crate::platform::in_test_session() && crate::platform::idle_seconds().is_some_and(|idle| idle >= AWAY_AFTER_SECS);
         UNWATCHED.store(unwatched, Ordering::Relaxed);
     }
     UNWATCHED.load(Ordering::Relaxed)
@@ -10160,8 +10158,7 @@ impl HudApp {
         // voice does not move the clock.)
         let radius = frame.rest;
         let time = crate::idle_screen::clock_text(now, iface.desk_clock_seconds, iface.desk_clock_12h);
-        // (Game mode's badge takes the date's line while a game runs.)
-        let date = if crate::vram_guard::in_game() { Some("GAME · VRAM 0 MB".to_string()) } else { iface.desk_clock_date.then(|| crate::idle_screen::date_line(now).to_uppercase()) };
+        let date = iface.desk_clock_date.then(|| crate::idle_screen::date_line(now).to_uppercase());
         let size = crate::idle_screen::clock_size(ctx, radius, &time, date.is_some(), weather.is_some());
         // Its top middle: where Sir holds it, where he put it, else under the emblem (in the
         // upper part of the screen while the emblem is away in its corner).
@@ -10394,7 +10391,6 @@ impl HudApp {
             // orders closest to one he did not know.
             question: crate::ask_first::pending().map(|(question, _)| question),
             choices: crate::did_you_mean::current().map(|offer| offer.choices.into_iter().map(|c| c.label).collect()).unwrap_or_default(),
-            game: crate::vram_guard::in_game(),
         };
         let mut did = OrbClick::Nothing;
         let emblem = &self.emblem;
@@ -10703,7 +10699,7 @@ mod tests {
         settings_panel::open(true);
         gallery("gallery_settings", GALLERY, 8, |ctx| {
             crate::hud_dock::begin_frame();
-            let _ = settings_panel::show(ctx, &InterfaceSettings::default());
+            let _ = settings_panel::show(ctx, &InterfaceSettings::default(), settings_panel::flags(&crate::config::JaiConfig::default()));
         });
         settings_panel::open(false);
         crate::hud_dock::forget(settings_panel::ID);
@@ -10728,33 +10724,6 @@ mod tests {
         }
     }
 
-    /// Wheeled to its end: the group of the top rows stays named at the top, and the game list
-    /// under "Game mode" (stand-in games).
-    #[test]
-    fn gallery_settings_scrolled_to_the_games() {
-        let _g = crate::hud_dock::test_lock();
-        settings_panel::open(true);
-        *settings_panel::GAMES.lock().unwrap() = Some(vec![("Stand-in Racer".into(), "StandInRacer".into()), ("Stand-in Quest".into(), "StandInQuest".into())]);
-        let _look = crate::holo_theme::look_for_pictures();
-        let mut snap = crate::ui_snapshot::Snapshot::new(GALLERY);
-        let mut last = None;
-        for k in 0..40 {
-            let mut input = egui::RawInput { screen_rect: Some(snap.screen()), time: Some(k as f64 / 60.0), predicted_dt: 1.0 / 60.0, ..Default::default() };
-            if k == 4 {
-                input.events = vec![egui::Event::PointerMoved(pos2(260.0, 400.0)), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: vec2(0.0, -6000.0), modifiers: egui::Modifiers::NONE }];
-            }
-            last = Some(snap.frame(input, |ctx| {
-                paint_canvas(ctx);
-                crate::hud_dock::begin_frame();
-                let _ = settings_panel::show(ctx, &InterfaceSettings::default());
-            }));
-        }
-        let out = last.expect("frames");
-        snap.rasterise(out.shapes, out.pixels_per_point).save("gallery_settings_games");
-        settings_panel::open(false);
-        crate::hud_dock::forget(settings_panel::ID);
-    }
-
     /// The background's rows, found by their word, with a path field for every monitor and one
     /// for each of two (the second holding a video).
     #[test]
@@ -10774,7 +10743,7 @@ mod tests {
                 ctx.data_mut(|d| d.insert_temp(egui::Id::new("jai_settings_search"), "background".to_string()));
                 paint_canvas(ctx);
                 crate::hud_dock::begin_frame();
-                let _ = settings_panel::show(ctx, &iface);
+                let _ = settings_panel::show(ctx, &iface, settings_panel::flags(&crate::config::JaiConfig::default()));
             }));
         }
         let out = last.expect("frames");
@@ -10920,7 +10889,7 @@ mod tests {
             assert!(muted > unmuted + 4.0, "{name}: the mark is not under the core ({muted:.1} against {unmuted:.1} without it)");
         }
         // The corner orb has no room under him: the struck speaker alone, in the orb's corner.
-        let content = CornerOrbContent { orb_px: 168.0, progress: None, more_rings: Vec::new(), words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new(), game: false };
+        let content = CornerOrbContent { orb_px: 168.0, progress: None, more_rings: Vec::new(), words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new() };
         let orb_shot = |off: bool| {
             let _look = crate::holo_theme::look_for_pictures();
             let orb = core(crate::holo_core::CoreStyle::Simple, off);
@@ -11098,9 +11067,7 @@ mod tests {
             live_words: false,
             question: None,
             choices: Vec::new(),
-            game: false,
         };
-        orb("gallery_corner_orb_game", CornerOrbContent { words: false, game: true, ..content("", "") });
         orb("gallery_corner_orb_words", CornerOrbContent { progress: Some(Some(0.35)), more_rings: vec![0.7, 0.1], timer: Some("TIMER  03:12\nPASTA  07:40\nPIZZA  11:02".into()), ..content("Jay, what is on my calendar tomorrow?", "Two things, Sir: physics at 8:35 in room 204 and the dentist at half past two.") });
         orb("gallery_corner_orb_question", CornerOrbContent { question: Some("Did you mean: create a protocol called 'evening', Sir?".into()), ..content("Jay, save that as evening.", "") });
         orb("gallery_corner_orb_choices", CornerOrbContent { choices: vec!["save this desk layout as evening".into(), "show my desk layouts".into(), "restore the desk layout evening".into()], ..content("Jay, keep the desk like this.", "") });
@@ -12134,7 +12101,7 @@ mod tests {
     }
 
     /// The status pill's tooltip says what its word says: a wait (a web search, the brain
-    /// loading, game mode) is never "Standby".
+    /// loading) is never "Standby".
     #[test]
     fn every_pill_word_has_its_own_tooltip() {
         let standby = pill_tip("STANDBY");

@@ -292,6 +292,9 @@ pub struct JaiConfig {
     pub name_meaning: String,
     /// JAI warns on his own about overheating, full memory or disks (`watchdog`).
     pub proactive_alerts: bool,
+    /// The PC warnings Sir switched off one by one, by `guardian::Kind::warning` ("memory").
+    #[serde(default)]
+    pub quiet_warnings: Vec<String>,
     /// RSS feed for the headlines of the daily briefing ("" = no headlines).
     pub briefing_news_feed: String,
     /// The parts Sir left out of his briefing ("news", "weather" …: `briefing::PARTS`).
@@ -315,7 +318,7 @@ pub struct JaiConfig {
     pub acoustic: AcousticSettings,
     /// The field systems: Instant Replay, projects, network, deals, Minecraft, alarm.
     pub features: FeatureSettings,
-    /// Zero-VRAM gaming standby: idle/game eviction of every model, wake hotkeys.
+    /// Zero-VRAM standby: his ears and voice leave the GPU when idle; which programs are games.
     pub vram_guard: crate::vram_guard::VramGuardConfig,
     /// His keys in every program (the Hotkeys window): the microphone, his windows, the console.
     pub hotkeys: crate::hotkeys::HotkeySettings,
@@ -349,6 +352,12 @@ pub struct WhatsAppSettings {
     pub default_country_code: String,
     /// How often the listener and the bridge are read.
     pub poll_seconds: u64,
+    /// He is a linked device of Sir's WhatsApp (`whatsapp_link`) and links again at every start.
+    pub link: bool,
+    /// A message he writes waits for Sir's yes, unless Sir said to send it now.
+    pub ask_before_sending: bool,
+    /// Group chats are read too (off: direct chats only).
+    pub groups: bool,
 }
 
 impl Default for WhatsAppSettings {
@@ -361,6 +370,9 @@ impl Default for WhatsAppSettings {
             desktop_auto_send: true,
             default_country_code: "+49".into(),
             poll_seconds: 15,
+            link: false,
+            ask_before_sending: true,
+            groups: false,
         }
     }
 }
@@ -694,6 +706,7 @@ impl Default for JaiConfig {
             startup_greeting: true,
             name_meaning: String::new(),
             proactive_alerts: true,
+            quiet_warnings: Vec::new(),
             briefing_news_feed: crate::briefing::DEFAULT_FEED.to_string(),
             briefing_skip: Vec::new(),
 

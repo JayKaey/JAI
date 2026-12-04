@@ -5145,7 +5145,7 @@ pub fn takes_any_name(intent: &Intent) -> bool {
         _ => return false,
     };
     match tool {
-        // ("Activate goon mode" names no app: never read another way, "game mode".)
+        // ("Activate goon mode" names no app: never read another way.)
         "open_application" => args["app_name"] != crate::apps::PRIVATE_WINDOW,
         "close_application" | "find_files" | "remove_widget" => true,
         "window_management" => args.get("target_window").is_some(),
@@ -5297,15 +5297,8 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if VRAM_FLUSH.is_match(&s) {
         return tool("manage_vram", json!({ "action": "flush" }));
     }
-    if GAME_MODE_ASKED.is_match(&s) {
-        return tool("manage_vram", json!({ "action": "game_status" }));
-    }
     if GOON_MODE.is_match(&s) {
         return tool("open_application", json!({ "app_name": crate::apps::PRIVATE_WINDOW }));
-    }
-    if GAME_MODE.is_match(&s) {
-        let off =["off", "stop", "disable", "deactivate", "end ", "leave", "exit", "quit", " aus", "beende"].iter().any(|w| s.contains(w));
-        return tool("manage_vram", json!({ "action": if off { "game_off" } else { "game_on" } }));
     }
     // "Open the integrations hub" (Whisper: "the integration sub").
     if INTEGRATIONS_HUB.is_match(&s) {
@@ -5724,19 +5717,13 @@ static NEGATION: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:dont|do not|don t|
 static SLEEP_MODE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:go to sleep|sleep mode|sleep|take a nap|nap time|standby|stand by|standby mode|(?:go|get)\s+(?:on|to|into|in)\s+standby(?:\s+mode)?|enter\s+standby(?:\s+mode)?|schlaf|schlafen|geh schlafen|schlafmodus|ruhemodus|standby modus|bereitschaft|geh\s+(?:in den\s+)?standby)$")
 });
-/// "Clear the VRAM", "free up my VRAM", "can you move out of my VRAM?", "mach die Grafikkarte
-/// frei": every model off the GPU at once (the zero-VRAM standby; Alt+J or a word wakes him).
-/// "Game mode on/off" (the VRAM guard's switch; "gaming mode" stays the gaming protocol).
 /// "Activate goon mode": a private window of Sir's browser (Sir, 2026-11-21), as Whisper may
-/// write "goon" ("gun", "goo", "gooning"). "Game mode" stays the game's.
+/// write "goon" ("gun", "goo", "gooning").
 static GOON_MODE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:activate|enable|start|enter|begin|go\s+in(?:to)?|switch\s+to|turn\s+on|switch\s+on|put\s+on|aktivier(?:e)?|starte?)\s+)?(?:the\s+|den\s+)?(?:goon|goone|gooning|gun|goo)\s*-?\s*(?:mode|modus)(?:\s+(?:on|an|ein|please))?$")
 });
-static GAME_MODE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:turn|switch|put)\s+(?:on|off)\s+(?:the\s+)?game\s?mode|(?:turn|switch|put)\s+(?:the\s+)?game\s?mode\s+(?:on|off)|game\s?mode\s+(?:on|off)|(?:start|enable|activate|enter|go into|switch to|stop|disable|deactivate|end|leave|exit|quit)\s+(?:the\s+)?game\s?mode|spielmodus\s+(?:an|aus|ein)|(?:starte|beende)\s+(?:den\s+)?spielmodus)(?:\s+please)?$")
-});
-/// "Is game mode on?", "ist der Spielmodus an?": asked, not ordered.
-static GAME_MODE_ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:is|ist)\s+(?:the\s+|der\s+)?(?:game\s?mode|gaming mode|spielmodus)\s+(?:on|active|running|an|aktiv|ein)$|^(?:am i|are we|bin ich)\s+in\s+(?:the\s+)?(?:game\s?mode|spielmodus)$"));
+/// "Clear the VRAM", "free up my VRAM", "can you move out of my VRAM?", "mach die Grafikkarte
+/// frei": every model off the GPU at once (the zero-VRAM standby; Alt+J or a word wakes him).
 static VRAM_FLUSH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:clear|free|free up|flush|empty|release|unload|clean|clean up|purge)\s+(?:up\s+)?(?:out\s+)?(?:my\s+|the\s+|your\s+|all\s+(?:of\s+)?(?:my\s+|the\s+)?)?(?:vram|gpu memory|video memory|graphics memory|gpu|graphics card)(?:\s+(?:for me|now|again))?$|^(?:get|move|go|stay|step)\s+out\s+of\s+(?:my\s+|the\s+)?(?:vram|gpu|graphics card|video memory|gpu memory)(?:\s+(?:for me|now|for a while))?$|^(?:leave|give me back)\s+(?:my\s+|the\s+)?(?:vram|gpu|graphics card)(?:\s+(?:alone|free|back))?$|^(?:mach|mache|räum|räume|raeum|leere|leer|gib)\s+(?:meinen\s+|meine\s+|den\s+|die\s+|mir\s+(?:den\s+|die\s+)?)?(?:vram|grafikspeicher|grafikkarte|gpu)\s+(?:frei|leer|zurück|zurueck)$")
 });
@@ -8662,21 +8649,12 @@ mod tests {
             assert_eq!(tool(text), Some(("manage_vram", json!({"action": "flush"}))), "{text}");
         }
         assert_eq!(fuzzy("go to standby").map(|t| t.1["action"].clone()), Some(json!("sleep_mode")));
-        // Game mode by voice (2026-11-15); "gaming mode" stays the protocol.
-        for text in ["game mode on", "turn on game mode", "switch to game mode", "start game mode please", "Spielmodus an"] {
-            assert_eq!(tool(text), Some(("manage_vram", json!({"action": "game_on"}))), "{text}");
-        }
-        for text in ["game mode off", "turn game mode off", "leave game mode", "stop the game mode", "Spielmodus aus", "beende den Spielmodus"] {
-            assert_eq!(tool(text), Some(("manage_vram", json!({"action": "game_off"}))), "{text}");
-        }
-        assert_ne!(tool("gaming mode").map(|t| t.0), Some("manage_vram"));
         // Sir, 2026-11-21: "activate goon mode" opens a private browser window, as Whisper may
-        // write it, and through the brain's whole fast path (never read as "game mode").
+        // write it, and through the brain's whole fast path.
         for text in ["Activate goon mode.", "JAI, activate goon mode", "goon mode on", "turn on goon mode", "enable gun mode", "start gooning mode", "goon mode", "aktiviere den goon modus"] {
             assert_eq!(tool(text), Some(("open_application", json!({"app_name": "private window"}))), "{text}");
             assert_eq!(crate::phrasings::route(text), Some(("open_application".to_string(), json!({"app_name": "private window"}))), "{text}");
         }
-        assert_eq!(tool("activate game mode"), Some(("manage_vram", json!({"action": "game_on"}))), "game mode stays the game's");
         for (text, action) in [
             ("Start Batman.", "start"),
             ("launch gta 5", "start"),
@@ -8824,8 +8802,8 @@ mod tests {
 mod instant_answers {
     use super::*;
 
-    /// 2026-11-15, game mode: the questions he asks in a game that need no model (the probe
-    /// before: temperatures, the next lesson and "is game mode on" went to the CPU brain).
+    /// 2026-11-15: the questions he asks in a game that need no model (the probe before:
+    /// temperatures and the next lesson went to the CPU brain).
     #[test]
     fn instant_answers_need_no_model() {
         let tool = |q: &str| match parse(q) {
@@ -8834,8 +8812,6 @@ mod instant_answers {
         };
         assert_eq!(tool("what are my temperatures"), Some(("get_system_status", json!({"reading": "all"}))));
         assert_eq!(tool("how are my PC temps"), Some(("get_system_status", json!({"reading": "all"}))));
-        assert_eq!(tool("is game mode on"), Some(("manage_vram", json!({"action": "game_status"}))));
-        assert_eq!(tool("am I in game mode"), Some(("manage_vram", json!({"action": "game_status"}))));
         for q in ["what's my next lesson", "when is my next class", "Was ist meine nächste Stunde?", "which lesson do I have next"] {
             assert_eq!(tool(q), Some(("next_lesson", json!({}))), "{q}");
         }

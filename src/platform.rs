@@ -107,27 +107,6 @@ pub fn lower_thread_priority() {
     }
 }
 
-/// Game mode: JAI drops below normal so the game always wins the CPU; `false` puts back what
-/// was lowered. (His language engine runs below normal from its start: `runtime`.)
-pub fn game_priority(low: bool) {
-    #[cfg(windows)]
-    {
-        use std::sync::atomic::{AtomicBool, Ordering};
-        use windows::Win32::System::Threading::{GetCurrentProcess, SetPriorityClass, BELOW_NORMAL_PRIORITY_CLASS, NORMAL_PRIORITY_CLASS};
-        static LOWERED: AtomicBool = AtomicBool::new(false);
-        let class = if low { BELOW_NORMAL_PRIORITY_CLASS } else { NORMAL_PRIORITY_CLASS };
-        // (A process started below normal on purpose, a test run beside his game, stays so.)
-        if low != LOWERED.load(Ordering::Acquire) && (!low || priority_class() == NORMAL_PRIORITY_CLASS.0) {
-            // SAFETY: sets this process's own priority class.
-            if unsafe { SetPriorityClass(GetCurrentProcess(), class) }.is_ok() {
-                LOWERED.store(low, Ordering::Release);
-            }
-        }
-    }
-    #[cfg(not(windows))]
-    let _ = low;
-}
-
 /// `--console`: the live log in the terminal JAI was started from, or else in a new console
 /// window (JAI itself never opens one).
 pub fn open_console() {

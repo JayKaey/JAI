@@ -1,4 +1,4 @@
-//! Zero-VRAM gaming hibernation.
+//! Zero-VRAM standby, and which game runs.
 //!
 //! The RTX card belongs to Sir's games. The language model is never on it (it answers on the
 //! processor: `runtime`); what JAI may hold there are his ears and his voice. Whenever Sir puts
@@ -10,23 +10,21 @@
 //! Linux) are alive. A hotkey, the standby button (HUD, orb, tray) or Sir talking to JAI wakes
 //! him: the workers re-create their engines on the fly.
 //!
-//! Game mode (a game runs, or Sir said "game mode on"): Whisper and Kokoro stay loaded, on the
-//! CPU, with four threads; JAI and his language engine drop below normal priority, so a turn
-//! takes the game's processor only where the game leaves it. A turn in a game never loads the
-//! GPU: that was the lag (2026-11-15).
+//! The watchdog also notes which game runs (`game_now`: a listed program or one started from a
+//! launcher's game folder), for his notes, his game library and what he knows of the moment.
 
 use crate::config::JaiConfig;
 use crate::ears::AudioControls;
 use chrono::Timelike;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tracing::info;
 
-/// A worker that served a job while dormant (Sir spoke during a game) keeps its engine this long
+/// A worker that served a job while dormant (Sir spoke in standby) keeps its engine this long
 /// before dropping it again, so a conversation does not reload Whisper on every sentence.
 const DORMANT_LINGER: Duration = Duration::from_secs(30);
 /// After a failed re-load a worker waits this long before trying again on its own.
@@ -97,8 +95,6 @@ pub struct VramGuardState {
     /// The running game's title ("Grand Theft Auto V", "Minecraft"), if any, and since when.
     pub game: Option<String>,
     pub game_since: Option<Instant>,
-    /// When the last game closed (game mode lasts `GAME_GRACE` longer).
-    pub game_left: Option<Instant>,
     /// When and why the GPU was last cleared.
     pub last_flush: Option<(Instant, String)>,
     pub stt_loaded: bool,
@@ -116,7 +112,6 @@ impl VramGuardState {
             last_jai_activity: now,
             game: None,
             game_since: None,
-            game_left: None,
             last_flush: None,
             stt_loaded: true,
             tts_loaded: true,
@@ -132,18 +127,6 @@ impl VramGuardState {
         }
         Some(self.config.idle_secs.saturating_sub(self.last_user_interaction.elapsed().as_secs()))
     }
-
-    /// Whether game mode should be on (`manual`: Sir's switch, `playing`: game mode is on now).
-    fn wants_game(&self, manual: u8, playing: bool) -> bool {
-        // The grace only keeps game mode on: after Sir's "off" it never switches it back on.
-        let auto = self.game.is_some() || (playing && self.game_left.is_some_and(|t| t.elapsed() < GAME_GRACE));
-        self.config.enabled
-            && match manual {
-                1 => true,
-                2 => false,
-                _ => auto,
-            }
-    }
 }
 
 /// The guard, shared by the brain, the ears, STT, TTS and the HUD.
@@ -151,46 +134,6 @@ pub static GUARD: LazyLock<Arc<Mutex<VramGuardState>>> = LazyLock::new(|| Arc::n
 /// Fast flags for the audio workers (no lock on their hot paths).
 static DORMANT: AtomicBool = AtomicBool::new(false);
 static FLUSH_EPOCH: AtomicU64 = AtomicU64::new(0);
-/// Game mode (see the module doc).
-static GAME_MODE: AtomicBool = AtomicBool::new(false);
-/// Sir's own switch: 0 automatic, 1 on, 2 off (until the game closes).
-static MANUAL: AtomicU8 = AtomicU8::new(0);
-/// The running game's process (0: none), whose mixer channel dips under JAI's voice.
-static GAME_PID: AtomicU32 = AtomicU32::new(0);
-/// Game mode outlasts a game by this long, so restarting the game never bounces it.
-const GAME_GRACE: Duration = Duration::from_secs(30);
-/// Whisper's threads in a game.
-const GAME_THREADS: i32 = 4;
-
-pub fn in_game() -> bool {
-    GAME_MODE.load(Ordering::Acquire)
-}
-
-/// Whisper's threads: four in a game, so hearing Sir takes fewer cores from it.
-pub fn ears_threads(threads: i32) -> i32 {
-    if in_game() {
-        threads.min(GAME_THREADS)
-    } else {
-        threads
-    }
-}
-
-/// Sir's switch: `Some(true)` "game mode on", `Some(false)` "game mode off" (holds until the
-/// game closes), `None` automatic again. Takes effect at once.
-pub fn set_game_mode(on: Option<bool>) {
-    // ("Off" holds until a game starts or ends, and the next game still counts.)
-    let manual = match on {
-        Some(true) => 1,
-        Some(false) => 2,
-        None => 0,
-    };
-    MANUAL.store(manual, Ordering::Release);
-    match on {
-        Some(true) => enter_game("Sir's order"),
-        Some(false) => leave_game("Sir's order"),
-        None => {}
-    }
-}
 
 /// The running game and how long it has run.
 pub fn game_now() -> Option<(String, Duration)> {
@@ -211,9 +154,8 @@ pub fn start(cfg: &JaiConfig, controls: Arc<AudioControls>) {
     }
     let config = cfg.vram_guard.clone();
     if config.enabled {
-        info!("[VRAM] Guard armed: his ears and voice leave the GPU after {} s idle; in a game they run on the processor.", config.idle_secs);
+        info!("[VRAM] Guard armed: his ears and voice leave the GPU after {} s idle.", config.idle_secs);
     }
-    tokio::spawn(game_voice(Arc::clone(&controls)));
     tokio::spawn(watchdog(controls, config));
 }
 
@@ -295,11 +237,6 @@ pub fn voice_wake_allowed() -> bool {
     !is_dormant() || guard().config.dormant_voice_wake
 }
 
-/// Background jobs (deep research synthesis) may use the language model: no game is running.
-pub fn llm_allowed() -> bool {
-    guard().game.is_none()
-}
-
 pub fn report_stt(loaded: bool) {
     guard().stt_loaded = loaded;
     if loaded {
@@ -330,8 +267,7 @@ pub fn worker_action(loaded: bool, seen_epoch: &mut u64, last_job: Instant, retr
     let epoch = flush_epoch();
     let fresh_flush = epoch != *seen_epoch;
     *seen_epoch = epoch;
-    // In a game the ears and the voice stay: they run on the CPU and hold no VRAM.
-    let dormant = is_dormant() && !in_game();
+    let dormant = is_dormant();
     if loaded && dormant && (fresh_flush || last_job.elapsed() >= DORMANT_LINGER) {
         WorkerAction::Unload
     } else if !loaded && !dormant && retry_at.is_none_or(|t| Instant::now() >= t) {
@@ -372,49 +308,12 @@ pub fn flush_with_reason(reason: &str) {
     // The STT/TTS workers drop their engines on their next idle tick (≤ 250 ms).
     DORMANT.store(true, Ordering::Release);
     FLUSH_EPOCH.fetch_add(1, Ordering::AcqRel);
-    if in_game() {
-        info!("[VRAM] Zero-VRAM ({reason}): the ears and the voice stay, on the processor.");
-    } else {
-        info!("[VRAM] Zero-VRAM standby ({reason}): Whisper and Kokoro leave the GPU.");
-    }
+    info!("[VRAM] Zero-VRAM standby ({reason}): Whisper and Kokoro leave the GPU.");
     crate::gui::refresh();
 }
 
-/// A game started (or Sir said so): JAI and his language engine drop below normal priority,
-/// his ears and voice leave the GPU.
-fn enter_game(why: &str) {
-    if GAME_MODE.swap(true, Ordering::AcqRel) {
-        return;
-    }
-    info!("[GAME] Game mode ({why}): nothing of JAI on the GPU, and the game's processor first.");
-    crate::platform::game_priority(true);
-    flush_with_reason(&format!("game mode: {why}"));
-}
-
-/// Game mode is over: his ears and voice may use the GPU again.
-fn leave_game(why: &str) {
-    if !in_game() {
-        return;
-    }
-    // Standby ends before game mode does: standby without a game makes the workers drop the ears.
-    DORMANT.store(false, Ordering::Release);
-    if !GAME_MODE.swap(false, Ordering::AcqRel) {
-        return;
-    }
-    crate::platform::game_priority(false);
-    info!("[GAME] Game mode over ({why}).");
-    wake("game mode over");
-}
-
-/// Leaves standby: the workers re-load their engines (in game mode on the processor: a wake
-/// never loads the GPU mid-game).
+/// Leaves standby: the workers re-load their engines.
 pub fn wake(source: &str) {
-    if in_game() {
-        let mut g = guard();
-        g.last_user_interaction = Instant::now();
-        g.last_jai_activity = Instant::now();
-        return;
-    }
     let was_dormant = {
         let mut g = guard();
         let now = Instant::now();
@@ -470,63 +369,13 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
     }))
 }
 
-/// Games Sir switched off in the settings ("counts as a game"), by folder title, lowercased;
-/// read from the kit store once.
-static NOT_A_GAME: Mutex<Option<Vec<String>>> = Mutex::new(None);
-
-pub fn counts_as_game(title: &str) -> bool {
-    let mut off = NOT_A_GAME.lock().unwrap_or_else(|e| e.into_inner());
-    let off = off.get_or_insert_with(|| crate::kit::list("not_a_game").into_iter().map(|(key, _, _)| key).collect());
-    !off.contains(&title.to_lowercase())
-}
-
-pub fn set_counts_as_game(title: &str, counts: bool) {
-    let key = title.to_lowercase();
-    let _ = counts_as_game(&key);
-    if let Some(off) = NOT_A_GAME.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        off.retain(|k| *k != key);
-        if !counts {
-            off.push(key.clone());
-        }
-    }
-    // (Written off the window thread: the switch is clicked there.)
-    std::thread::spawn(move || {
-        if counts {
-            crate::kit::remove("not_a_game", &key);
-        } else {
-            let _ = crate::kit::put("not_a_game", &key, &json!(true));
-        }
-    });
-}
-
 /// The running game, if any: a listed program or one started from a game folder.
 fn detect_game(sys: &mut System, games: &[String]) -> Option<String> {
     sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::OnlyIfNotSet));
-    let (pid, title) = sys
-        .processes()
-        .iter()
-        .find_map(|(pid, p)| {
-            let path = p.exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-            Some((pid.as_u32(), game_title(&path, &p.name().to_string_lossy(), games).filter(|t| counts_as_game(t))?))
-        })
-        .unzip();
-    GAME_PID.store(pid.unwrap_or(0), Ordering::Release);
-    title
-}
-
-/// In a game the game's own sound dips under JAI's voice and comes back 0.9 s after he stops
-/// (sentence gaps keep it down). Out of games it looks once a second.
-async fn game_voice(controls: Arc<AudioControls>) {
-    let (mut dipped, mut quiet) = (false, 0u8);
-    loop {
-        tokio::time::sleep(Duration::from_millis(if in_game() || dipped { 150 } else { 1000 })).await;
-        let speaking = in_game() && controls.is_speaking.load(Ordering::Acquire);
-        quiet = if speaking { 0 } else { quiet.saturating_add(1) };
-        if speaking != dipped && (speaking || quiet >= 6) && !crate::platform::hands_off() {
-            dipped = speaking;
-            crate::audio_mixer::dip_game(GAME_PID.load(Ordering::Acquire), speaking).await;
-        }
-    }
+    sys.processes().values().find_map(|p| {
+        let path = p.exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
+        game_title(&path, &p.name().to_string_lossy(), games)
+    })
 }
 
 /// Once a second: notes when JAI speaks; every `poll_secs`: the game and idle checks.
@@ -547,7 +396,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
     let mut sys = System::new();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let poll = config.poll_secs.max(1);
-    // The first tick looks at once: JAI started during a game never loads the GPU.
+    // The first tick looks at once.
     let mut n: u64 = poll - 1;
     let (mut away, mut last_idle) = (false, 0u64);
     loop {
@@ -563,7 +412,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
         let games = config.game_processes.clone();
         let (found, back) = tokio::task::spawn_blocking(move || (detect_game(&mut sys, &games), sys)).await.unwrap_or_else(|_| (None, System::new()));
         sys = back;
-        let (decision, want_game, changed) = {
+        let (decision, changed) = {
             let mut g = guard();
             let mut changed = None;
             if g.game != found {
@@ -572,18 +421,11 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
                     (Some(game), None) => info!("[GAME] Game closed: {game}"),
                     _ => {}
                 }
-                let now = Instant::now();
-                if found.is_none() {
-                    g.game_left = Some(now);
-                }
-                // "Game mode off" holds for that game (or that stretch without one) only.
-                let _ = MANUAL.compare_exchange(2, 0, Ordering::AcqRel, Ordering::Acquire);
-                g.game_since = found.as_ref().map(|_| now);
+                g.game_since = found.as_ref().map(|_| Instant::now());
                 changed = Some((g.game.take(), found.clone()));
                 g.game = found.clone();
             }
-            let want_game = g.wants_game(MANUAL.load(Ordering::Acquire), in_game());
-            let decision = if !g.config.enabled || g.power == VramPowerState::ZeroVramDormant || busy || want_game {
+            let decision = if !g.config.enabled || g.power == VramPowerState::ZeroVramDormant || busy {
                 None
             } else if g.last_user_interaction.elapsed() >= Duration::from_secs(g.config.idle_secs) {
                 Some(format!("{} s idle", g.config.idle_secs))
@@ -592,13 +434,13 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
                 g.power = VramPowerState::IdleCountdown(Instant::now() + Duration::from_secs(left));
                 None
             };
-            (decision, want_game, changed)
+            (decision, changed)
         };
         if let Some((was, now)) = changed {
             crate::kit_games::on_change(was, now);
         }
         crate::kit_games::poll();
-        if is_dormant() && !in_game() && !crate::platform::in_test_session() && morning_due() {
+        if is_dormant() && !crate::platform::in_test_session() && morning_due() {
             wake("the morning warm-up");
         }
         // Back at the PC after a while away (an unlock, a hand on the mouse): his ears and voice
@@ -607,15 +449,8 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
         let back;
         (away, back) = came_back(away, last_idle, idle);
         last_idle = idle;
-        if back && is_dormant() && !in_game() && !crate::platform::in_test_session() {
+        if back && is_dormant() && !crate::platform::in_test_session() {
             wake("Sir is back at the PC");
-        }
-        // Mid-turn the switch waits for the turn to finish (a reply is never cut off).
-        if want_game && !in_game() && !busy {
-            let why = guard().game.clone().unwrap_or_else(|| "Sir's order".into());
-            enter_game(&why);
-        } else if !want_game && in_game() {
-            leave_game("the game has closed");
         }
         if let Some(reason) = decision {
             flush_with_reason(&reason);
@@ -634,10 +469,9 @@ pub fn badge() -> (String, String, bool) {
         g.game.as_ref().map(|game| format!(" · game: {game}")).unwrap_or_default()
     );
     match g.power {
-        VramPowerState::ZeroVramDormant if in_game() => ("GAME MODE · VRAM 0 MB".to_string(), format!("{parts}\nNothing of JAI is on the GPU until the game has closed."), true),
         VramPowerState::ZeroVramDormant => {
             let why = g.last_flush.as_ref().map(|(at, why)| format!("\nCleared {} s ago ({why}).", at.elapsed().as_secs())).unwrap_or_default();
-            (format!("VRAM: 0 MB (GAMING STANDBY — {wake})"), format!("{parts}{why}"), true)
+            (format!("VRAM: 0 MB (STANDBY — {wake})"), format!("{parts}{why}"), true)
         }
         _ => {
             let left = g.seconds_to_clear().map(|s| format!(" (AUTO-CLEAR IN {s}s)")).unwrap_or_default();
@@ -652,7 +486,6 @@ pub fn status_line() -> String {
     let state = match g.power {
         VramPowerState::ActiveReady => "active".to_string(),
         VramPowerState::IdleCountdown(_) => format!("active, auto-clear in {} s", g.seconds_to_clear().unwrap_or(0)),
-        VramPowerState::ZeroVramDormant if in_game() => "game mode: 0 MB VRAM, everything of JAI on the processor".to_string(),
         VramPowerState::ZeroVramDormant => "zero-VRAM standby".to_string(),
     };
     format!(
@@ -671,7 +504,7 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": "manage_vram",
-        "description": "Zero-VRAM gaming standby: 'flush' takes Whisper and Kokoro off the GPU right now (0 MB; the language model is never on it), 'wake' loads them again, 'status' reports what is resident and whether a game runs.",
+        "description": "Zero-VRAM standby: 'flush' takes Whisper and Kokoro off the GPU right now (0 MB; the language model is never on it), 'wake' loads them again, 'status' reports what is resident and whether a game runs.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["status", "flush", "wake"]}
         }, "required": ["action"]}
@@ -689,21 +522,6 @@ pub fn run_tool(args: &Value) -> Result<String, String> {
             wake("tool");
             Ok("Waking up: Whisper and Kokoro are loading.".into())
         }
-        // (Phrase-only, not in the schema: "game mode on/off".)
-        "game_on" => {
-            set_game_mode(Some(true));
-            Ok("Game mode on: nothing of me on the GPU, and your game's processor first, until you switch it off.".into())
-        }
-        "game_off" => {
-            set_game_mode(Some(false));
-            Ok("Game mode off: my ears and voice may use the GPU again.".into())
-        }
-        // ("Is game mode on?": a short answer, no model.)
-        "game_status" => Ok(match (in_game(), game_now()) {
-            (true, Some((game, _))) => format!("Game mode is on for {game}, Sir: nothing of me is on the GPU."),
-            (true, None) => "Game mode is on, Sir: nothing of me is on the GPU.".to_string(),
-            (false, _) => "Game mode is off, Sir. It switches itself on when a game starts.".to_string(),
-        }),
         _ => Ok(status_line()),
     }
 }
@@ -764,7 +582,7 @@ mod tests {
         flush_with_reason("test");
         assert!(is_dormant());
         assert_eq!(guard().power, VramPowerState::ZeroVramDormant);
-        assert!(badge().0.starts_with("VRAM: 0 MB (GAMING STANDBY"));
+        assert!(badge().0.starts_with("VRAM: 0 MB (STANDBY"));
         // A fresh flush unloads at once, even right after a job.
         let a = worker_action(stt.is_some(), &mut stt_epoch, recent, None);
         let b = worker_action(tts.is_some(), &mut tts_epoch, recent, None);
@@ -787,34 +605,6 @@ mod tests {
         let later = Some(Instant::now() + RELOAD_BACKOFF);
         assert_eq!(worker_action(false, &mut tts_epoch, recent, later), WorkerAction::Keep);
         assert!(badge().0.starts_with("VRAM: ACTIVE"));
-
-        // 2026-11-15 repro: in a game the ears and the voice were unloaded although they run on
-        // the CPU (the next order waited ~8 s for Whisper).
-        GAME_MODE.store(true, Ordering::Release);
-        flush_with_reason("test game");
-        assert!(is_dormant());
-        assert_eq!(worker_action(true, &mut stt_epoch, recent, None), WorkerAction::Keep, "in a game the ears stay");
-        assert_eq!(worker_action(false, &mut tts_epoch, recent, None), WorkerAction::Reload, "and come back if they were out");
-        touch();
-        wake("orb");
-        assert!(is_dormant(), "a turn or a click in a game never loads the GPU");
-        assert!(badge().0.starts_with("GAME MODE · VRAM 0 MB"));
-        // 2026-11-15: leaving game mode ended "game" ~20 ms before "standby"; a worker that looked in
-        // between dropped Whisper or Kokoro (~8 s to reload). Here a worker looks at every log line.
-        let seen = Arc::new(Mutex::new(Vec::new()));
-        let looks = Arc::clone(&seen);
-        let quiet = Instant::now() - DORMANT_LINGER;
-        let worker = tracing_subscriber::fmt()
-            .with_writer(move || {
-                let mut epoch = flush_epoch();
-                looks.lock().unwrap().push(worker_action(true, &mut epoch, quiet, None));
-                std::io::sink()
-            })
-            .finish();
-        tracing::subscriber::with_default(worker, || leave_game("test"));
-        let seen = seen.lock().unwrap().clone();
-        assert!(!seen.is_empty() && !seen.contains(&WorkerAction::Unload), "leaving game mode keeps the ears and the voice: {seen:?}");
-        assert!(!is_dormant(), "after the game his ears and voice may use the GPU again");
     }
 
     #[test]
@@ -838,7 +628,7 @@ mod tests {
         assert_eq!(t("", "GTA5.exe").as_deref(), Some("GTA5"), "listed, path unreadable");
         // Not games: Wallpaper Engine lives under steamapps too; launchers, helpers, Steam itself.
         assert_eq!(t(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe", "wallpaper64.exe"), None);
-        // (jai.log 2026-11-20: Wallpaper Engine's own window, bin\ui32.exe, put him in game mode.)
+        // (jai.log 2026-11-20: Wallpaper Engine's own window, bin\ui32.exe, counted as a game.)
         assert_eq!(t(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\bin\ui32.exe", "ui32.exe"), None);
         assert_eq!(t(r"D:\SteamLibrary\steamapps\common\SteamVR\tools\lighthouse\bin\win64\lighthouse_console.exe", "lighthouse_console.exe"), None);
         // (A crash reporter is no game; a game with "crash" in its name is.)
@@ -852,15 +642,5 @@ mod tests {
         assert_eq!(t(r"C:\Program Files\Mozilla Firefox\firefox.exe", "firefox.exe"), None);
         // A file directly in a game folder is no install folder of its own.
         assert_eq!(t(r"D:\SteamLibrary\steamapps\common\readme.exe", "readme.exe"), None);
-    }
-
-    /// 2026-11-15: "game mode off" did not hold: when the game closed (or at once, said in the 30 s
-    /// after one) the grace after a game switched game mode back on.
-    #[test]
-    fn the_grace_never_switches_game_mode_back_on() {
-        let mut s = VramGuardState::new();
-        s.game_left = Some(Instant::now());
-        assert!(s.wants_game(0, true), "game mode outlasts the game by the grace");
-        assert!(!s.wants_game(0, false), "but after Sir's \"off\" the grace never brings it back");
     }
 }

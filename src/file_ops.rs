@@ -150,11 +150,6 @@ pub fn start() {
         crate::platform::lower_thread_priority();
         crate::startup_sequence::wait_for_brain(Duration::from_secs(150));
         loop {
-            // (A game gets the disk: the walk waits until it has closed.)
-            if crate::vram_guard::in_game() {
-                std::thread::sleep(Duration::from_secs(60));
-                continue;
-            }
             rebuild();
             std::thread::sleep(REINDEX_EVERY);
         }

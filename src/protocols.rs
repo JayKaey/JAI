@@ -116,8 +116,9 @@ pub fn as_call(order: &str) -> Option<Step> {
 pub type Phase = (Duration, Vec<Step>, Vec<String>);
 
 /// A protocol's steps by its pauses (the first part waits for nothing), and whether a step says
-/// "tell me" (what set it off is said at once).
-pub fn phases(steps: &[Step]) -> (Vec<Phase>, bool) {
+/// "tell me" (what set it off is said at once). Set off by a `message`, its "read it out" is the
+/// message, which `kit_notes::wrote` has said: no step of its own.
+pub fn phases(steps: &[Step], message: bool) -> (Vec<Phase>, bool) {
     let mut phases: Vec<Phase> = vec![Default::default()];
     let mut told = false;
     for step in steps {
@@ -129,7 +130,7 @@ pub fn phases(steps: &[Step]) -> (Vec<Phase>, bool) {
         let Some(order) = step.args["order"].as_str() else { continue };
         if let Some(wait) = pause(order) {
             phases.push((wait, Vec::new(), Vec::new()));
-        } else if crate::kit_notes::is_tell_me(order) {
+        } else if crate::kit_notes::is_tell_me(order) || (message && crate::kit_notes::is_read_out(order)) {
             told = true;
         } else if let Some(call) = as_call(order) {
             phases[phase].1.push(call);
@@ -1093,8 +1094,13 @@ mod tests {
             assert_eq!(pause(said), None, "{said}");
         }
         let steps: Vec<Step> = ["open Steam", "pause the music", "wait 10 seconds", "set the volume to 30", "what time is it", "shut down my PC", "tell me"].iter().filter_map(|l| Step::of_line(l)).collect();
-        let (parts, told) = phases(&steps);
+        let (parts, told) = phases(&steps, false);
         assert!(told, "a step says \"tell me\"");
+        // Set off by a message, "read it out" is the message (said by `kit_notes::wrote`), not a
+        // step; set off by his word it stays the order it was.
+        let reads: Vec<Step> = ["read it out", "open Steam"].iter().filter_map(|l| Step::of_line(l)).collect();
+        assert!(phases(&reads, true).1 && !phases(&reads, false).1);
+        assert_eq!(phases(&reads, true).0[0].1.len() + phases(&reads, true).0[0].2.len(), 1, "only Steam is left to do");
         let calls = |part: &Phase| part.1.iter().map(|s| format!("{} {}", s.tool, s.args)).collect::<Vec<_>>();
         assert_eq!(parts.len(), 2, "{parts:?}");
         assert_eq!(parts[0].0, Duration::ZERO);
@@ -1107,7 +1113,7 @@ mod tests {
         assert!(parts.iter().flat_map(|p| &p.1).all(|s| s.tool != ORDER));
         // A built-in step is a call already; a protocol without a pause is one part.
         let gaming = starter_protocols().into_iter().find(|p| p.name == "gaming").unwrap();
-        assert_eq!(phases(&gaming.steps).0, vec![(Duration::ZERO, gaming.steps.clone(), Vec::new())]);
+        assert_eq!(phases(&gaming.steps, false).0, vec![(Duration::ZERO, gaming.steps.clone(), Vec::new())]);
         // His switch: it starts without its line, and keeps that when saved and read again.
         let store = ProtocolStore::in_memory();
         let saved = store.save(Protocol { quiet: true, ..gaming }).unwrap();

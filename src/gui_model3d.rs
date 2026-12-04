@@ -286,12 +286,8 @@ fn view_area(ui: &mut Ui, snap: &Snapshot, rect: Rect, rt: &Handle) {
     let v = view_of(&cam, rect);
     let viewproj = math::mul(&v.proj, &v.view);
     let animated = moving || snap.phase == Phase::Working || snap.view.look == Look::Hologram || snap.scene.as_ref().is_some_and(|s| s.planet);
-    // In a game the view rests (the GPU is the game's) unless Sir holds it; once a second it
-    // looks whether the game is over.
-    if animated && (holding || !crate::vram_guard::in_game()) {
+    if animated {
         super::next_animation_frame(ui.ctx());
-    } else if animated {
-        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
     }
     // The stage it stands on: two rings on the floor under it, the outer one ticked.
     if let Some(scene) = snap.scene.as_ref().filter(|s| !s.planet) {

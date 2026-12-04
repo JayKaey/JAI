@@ -1921,7 +1921,6 @@ pub fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<String,
                     started.map(|m| format!("; deep research on \"{}\" started for {m} minutes", topic.clone().unwrap_or_default())).unwrap_or_default()
                 ),
                 match started {
-                    Some(_) if crate::vram_guard::in_game() => "Spreading out the workspace, Sir — the research starts once your game is over.".to_string(),
                     Some(_) => "Spreading out the workspace, Sir — and the research is under way.".to_string(),
                     None => "Spreading out the workspace, Sir.".to_string(),
                 },

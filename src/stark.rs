@@ -36,6 +36,9 @@ pub enum StarkEvent {
     Pulse { path: Vec<String>, alert: bool },
     /// Something Sir must hear now.
     Alert(String),
+    /// Something Sir said he always wants to hear: said even while J.A.I. is silent or not
+    /// listening.
+    Insist(String),
     /// A quiet HUD notice.
     Notice(String),
     /// The phone crossed into the home geofence.
@@ -232,7 +235,7 @@ pub fn tool_definitions() -> Vec<Value> {
 /// The core node of a tool.
 pub fn node_of(tool: &str) -> Option<&'static str> {
     Some(match tool {
-        "check_whatsapp_messages" | "send_whatsapp_message" | "reply_to_last_whatsapp" | "manage_contacts" | "check_all_communications" | "set_auto_responder" => "whatsapp",
+        "check_whatsapp_messages" | "send_whatsapp_message" | "reply_to_last_whatsapp" | crate::whatsapp_client::LINK_TOOL | "manage_contacts" | "check_all_communications" | "set_auto_responder" => "whatsapp",
         "teleport_content" | "manage_voice_macro" => "context",
         "manage_remote_node" => "hivemind",
         "get_precise_location_weather" | "find_nearby_places_or_route" | "manage_location_settings" => "gps",

@@ -300,7 +300,7 @@ pub async fn recommend(tools: &ToolContext, request: &str) -> Result<String, Str
         "Sir asked: \"{request}\". From the search results pick ONE real, specific venue or event location he can go to (never a list, article or website). \
          Reply with JSON only: {{\"venue\": \"the venue's name as the results write it\", \"place\": \"where it is, as a map search would find it: the building or address plus the town\", \"why\": \"one short reason from the results, at most 14 words\"}}"
     );
-    let llm = if crate::vram_guard::llm_allowed() { tools.pim.complete(&instruction, &listing, 200).await } else { None };
+    let llm = tools.pim.complete(&instruction, &listing, 200).await;
     // The model's pick first, then every result title that names a venue.
     let mut picks: Vec<Pick> = llm.as_deref().and_then(|raw| grounded_pick(raw, &results_text)).into_iter().collect();
     picks.extend(results.iter().filter_map(|r| venue_from_title(&r.title)).map(|venue| Pick { venue, why: String::new(), place: None }).take(3));

@@ -540,6 +540,8 @@ pub enum When {
     Pc(String, PcEvent),
     /// A sound he hears (`sound_sense`): two claps, a knock, the doorbell, someone else's voice.
     Hears(Sound),
+    /// A WhatsApp message from someone, as Sir calls them ("mom", "tim"; "": from anyone).
+    Writes(String),
 }
 
 impl When {
@@ -549,6 +551,8 @@ impl When {
             When::Closes(app) => format!("whenever {app} closes"),
             When::At(h, m) => format!("every day at {h:02}:{m:02}"),
             When::Hears(sound) => format!("whenever {}", sound.words()),
+            When::Writes(who) if who.is_empty() => "whenever someone messages me".to_string(),
+            When::Writes(who) => format!("whenever {} messages me", names(who)),
             When::Pc(who, what) => {
                 let me = who == "i";
                 let (who, s) = if me { ("I".to_string(), "") } else { (capitalised(who), "s") };
@@ -578,6 +582,7 @@ impl When {
                 json!({"kind": "pc", "who": who, "event": event, "game": game})
             }
             When::Hears(sound) => json!({"kind": "hears", "sound": sound.key()}),
+            When::Writes(who) => json!({"kind": "writes", "who": who}),
         }
     }
 
@@ -588,6 +593,8 @@ impl When {
             When::Closes(app) => format!("{} has just closed, Sir.", capitalised(app)),
             When::At(h, m) => format!("It is {h:02}:{m:02}, Sir."),
             When::Hears(sound) => sound.news().to_string(),
+            // (What is said of a message names who really wrote it: `message_line`.)
+            When::Writes(_) => "You have a new WhatsApp message, Sir.".to_string(),
             When::Pc(who, what) => {
                 let who = if who == "i" { "You".to_string() } else { capitalised(who) };
                 match what {
@@ -604,6 +611,7 @@ impl When {
     fn of(v: &Value) -> Option<When> {
         match v["kind"].as_str()? {
             "hears" => Sound::of_key(v["sound"].as_str()?).map(When::Hears),
+            "writes" => Some(When::Writes(v["who"].as_str().unwrap_or("").to_string())),
             "starts" => Some(When::Starts(v["app"].as_str()?.to_string())),
             "closes" => Some(When::Closes(v["app"].as_str()?.to_string())),
             "at" => Some(When::At(v["hour"].as_u64()? as u32, v["minute"].as_u64()? as u32)),
@@ -633,8 +641,8 @@ impl When {
             When::Starts(app) => started.iter().any(|p| is_app(app, p)),
             When::Closes(app) => closed.iter().any(|p| is_app(app, p)),
             When::At(h, m) => minute == Some((*h, *m)),
-            // (A sound is heard as it happens: `heard`.)
-            When::Hears(_) => false,
+            // (A sound is heard as it happens, `heard`; a message comes in as it does, `wrote`.)
+            When::Hears(_) | When::Writes(_) => false,
             When::Pc(who, what) => pcs.iter().any(|(name, done)| {
                 crate::fleet::names_in(who).contains(name)
                     && match (what, done) {
@@ -731,6 +739,48 @@ static RULE_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
 static RULE_I: LazyLock<Regex> = LazyLock::new(|| re(r"^i\s+(?:(?P<starts>start|open|launch|run)|(?P<closes>close|quit|exit|leave))\s+(?P<rest>.+)$"));
 static RULE_DAILY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:every\s+day|daily|each\s+day|jeden\s+tag|täglich)\s+(?:at|um)\s+(?P<h>\d{1,2})(?:\s*[:.]?\s*(?P<m>\d{2}))?\s*(?P<half>am|pm)?(?:\s+uhr)?\s+(?:then\s+|dann\s+)?(?P<order>.+)$"));
 
+/// Someone writes to him on WhatsApp, in the rules' words.
+const WRITES_ME: &str = r"(?:(?:messages|texts|writes|whatsapps)\s+(?:to\s+)?me|sends\s+me\s+(?:a\s+)?(?:message|text|whats\s?app)|mir\s+(?:schreibt|(?:eine\s+nachricht|was)\s+schickt))(?:\s+(?:on|per|bei|auf)\s+whats\s?app)?";
+/// "(When) mom messages me, read it out", "(wenn) Mama mir schreibt, sag mir Bescheid".
+static RULE_WRITES: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?P<who>.+?)\s+{WRITES_ME}(?:\s+(?:then|dann))?\s+(?P<order>.+)$")));
+/// "(When) I get a message from mom, read it out".
+static RULE_I_GET: LazyLock<Regex> =
+    LazyLock::new(|| re(r"^i\s+(?:get|receive|have)\s+(?:a\s+|an\s+)?(?:new\s+)?(?:whats\s?app\s+)?(?:message|text)(?:\s+(?:on|per)\s+whats\s?app)?(?:\s+from\s+(?P<from>.+)|\s+(?:then\s+)?(?P<order>.+))$"));
+/// "Always tell me when mom messages me, even when you're not listening": the order first.
+static RULE_WRITES_AFTER: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(r"^(?P<order>.+?)\s+(?:whenever|when|every\s+time|each\s+time|as\s+soon\s+as|if|wenn|sobald|falls)\s+(?P<who>.+?)\s+{WRITES_ME}(?P<tail>\s+(?:even|auch)\s+.+)?$"))
+});
+
+/// Who a message rule is about, as Sir said it: "my mom" → "mom", "someone" → "" (anyone).
+fn writer(who: &str) -> Option<String> {
+    let who = ["my ", "mein ", "meine ", "the "].iter().find_map(|my| who.strip_prefix(my)).unwrap_or(who).trim();
+    if matches!(who, "someone" | "anyone" | "somebody" | "anybody" | "anyone at all" | "a person" | "people" | "jemand" | "irgendwer" | "irgendjemand") {
+        return Some(String::new());
+    }
+    (!who.is_empty() && who.split(' ').count() <= 3 && !matches!(who, "i" | "it" | "you" | "he" | "she" | "they")).then(|| who.to_string())
+}
+
+/// A message rule in a sentence that begins with its WHEN (`rest`: what follows "whenever").
+fn writes_rule(rest: &str) -> Option<(When, String)> {
+    if let Some(c) = RULE_WRITES.captures(rest) {
+        return Some((When::Writes(writer(&c["who"])?), c["order"].trim().to_string()));
+    }
+    let c = RULE_I_GET.captures(rest)?;
+    let Some(from) = c.name("from") else { return Some((When::Writes(String::new()), c["order"].trim().to_string())) };
+    // "… from max mustermann read it out": the name ends where what follows is an order.
+    let words: Vec<&str> = from.as_str().split_whitespace().filter(|w| !matches!(*w, "then" | "dann")).collect();
+    // shortcut: before any other order a name is one word ("… from max mustermann pause the
+    // music" reads "max"); upgrade by reading the comma of the words as said.
+    let ends = |said: &dyn Fn(&str) -> bool| (1..words.len().min(4)).find(|n| said(&words[*n..].join(" ")));
+    let names = ends(&|order| is_tell_me(order) || is_read_out(order) || order == "x").or_else(|| ends(&|order| crate::ear::is_order(order)))?;
+    Some((When::Writes(writer(&words[..names].join(" "))?), words[names..].join(" ")))
+}
+
+/// A name as it is written: every word with its capital.
+fn names(who: &str) -> String {
+    who.split_whitespace().map(capitalised).collect::<Vec<_>>().join(" ")
+}
+
 /// Whether `name` is exactly what a program J.A.I. knows of is called (a built-in one by its
 /// name or one of its other names, or an installed one).
 fn known_app(name: &str) -> bool {
@@ -760,6 +810,13 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
             _ => {}
         }
         return (h < 24 && m < 60).then(|| (When::At(h, m), c.name("order").map_or("", |m| m.as_str()).trim().to_string()));
+    }
+    // A WhatsApp message, its order behind it or (no "whenever" in front) before it.
+    if let Some(found) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| writes_rule(c.get(1)?.as_str())) {
+        return Some(found);
+    }
+    if let Some(c) = RULE_WRITES_AFTER.captures(s).filter(|_| !RULE_WHEN.is_match(s)) {
+        return Some((When::Writes(writer(&c["who"])?), format!("{}{}", c["order"].trim(), c.name("tail").map_or("", |tail| tail.as_str()))));
     }
     // A sound (said with "if" too: "if I clap twice, turn on the lights").
     if let Some((sound, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::sound_sense::said(c.get(1)?.as_str())) {
@@ -794,9 +851,13 @@ pub fn rule_command(s: &str) -> Option<Value> {
             None => json!({"action": "remove", "about": c.name("about")?.as_str().trim()}),
         });
     }
+    // "Always tell me that, even when you're not listening": the message rule he has just made.
+    if RULE_INSIST.is_match(s) {
+        return Some(json!({"action": "insist"}));
+    }
     let (when, order) = parse_rule(s)?;
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
-    (!order.is_empty() && (is_tell_me(&order) || crate::ear::is_order(&order))).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
+    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order))).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
 }
 
 /// His rules: (the key each is kept by, when, what then).
@@ -839,14 +900,21 @@ pub fn rule(args: &Value) -> Result<String, String> {
             if then.is_empty() {
                 return Err("And what shall I do then, Sir?".to_string());
             }
-            if rules().iter().any(|(_, w, t)| *w == when && *t == then) {
+            let kept = rules();
+            if kept.iter().any(|(_, w, t)| *w == when && *t == then) {
                 return Ok(say("That rule is kept already.", "I have that rule already, Sir."));
+            }
+            // The same order once more, with or without its "always": it takes the old one's place.
+            if let Some((key, ..)) = kept.iter().find(|(_, w, t)| *w == when && bare(t).0 == bare(&then).0) {
+                crate::kit::remove(RULE, key);
             }
             crate::kit::put(RULE, &crate::kit::stamp(), &json!({"when": when.to_json(), "then": then}))?;
             refresh_rules_card();
             tracing::info!("[RULES] Kept: {} → {then}", when.words());
-            let will = if is_tell_me(&then) { "tell you" } else { then.as_str() };
-            Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {}, I'll {will}.", capitalised(&when.words()))))
+            let (tell, read) = (is_tell_me(&then), is_read_out(&then));
+            let will = if tell { "tell you" } else if read { "read it out" } else { then.as_str() };
+            let always = if (tell || read) && insists(&then) { ", whatever mode I am in" } else { "" };
+            Ok(say(format!("Rule kept: {} → {then}", when.words()), format!("Understood, Sir. {}, I'll {will}{always}.", capitalised(&when.words()))))
         }
         "remove" => {
             let all = rules();
@@ -908,7 +976,117 @@ static TELL_ME: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn is_tell_me(order: &str) -> bool {
-    TELL_ME.is_match(&crate::ear::words(order).join(" "))
+    TELL_ME.is_match(&bare(order).0)
+}
+
+/// "Always …", "… even when you're not listening": Sir wants it said whatever mode J.A.I. is in.
+static ALWAYS: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?P<lead>always|immer|in\s+any\s+case|no\s+matter\s+what)\s+)?(?P<order>.+?)(?P<tail>\s+(?:always|immer|no\s+matter\s+what|(?:even|auch)\s+(?:when|if|while|in|wenn|im)\s+.+))?$")
+});
+/// "Read it out", "read me the message", "lies sie mir vor": a message rule's order that has
+/// J.A.I. say what was written.
+static READ_OUT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:please\s+|just\s+|then\s+)?(?:read\s+(?:it|that|them|(?:the|her|his|their)\s+messages?|what\s+(?:she|he|they)\s+(?:wrote|said|writes?))(?:\s+out)?(?:\s+(?:aloud|loud|loudly))?|read\s+out\s+(?:(?:the|her|his|their)\s+messages?|it|that|what\s+(?:she|he|they)\s+(?:wrote|writes?))|read\s+me\s+(?:(?:the|her|his|their)\s+messages?|it|that)(?:\s+out)?|tell\s+me\s+what\s+(?:she|he|they|it)\s+(?:wrote|said|says|writes?)|lies\s+(?:es|sie|die\s+nachricht)(?:\s+mir)?\s+vor|lies\s+mir\s+(?:die\s+nachricht|sie|es)\s+vor)(?:\s+(?:to\s+me|please|sir|bitte))*$")
+});
+/// "Always tell me that, even when you're not listening", "do that even while you are muted".
+static RULE_INSIST: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:and\s+)?(?:always\s+)?(?:tell\s+me|say|do|read)\s+(?:that|it|this|so)(?:\s+out)?(?:\s+always)?\s+(?:even|auch)\s+(?:when|if|while|in|wenn)\s+.+$|^(?:and\s+)?always\s+(?:tell\s+me|say|do|read)\s+(?:that|it|this)(?:\s+out)?$")
+});
+
+/// An order without its "always" and its "even when …" (in plain words), and whether it had one.
+pub fn bare(order: &str) -> (String, bool) {
+    let said = crate::ear::words(order).join(" ");
+    match ALWAYS.captures(&said) {
+        Some(c) => (c["order"].to_string(), c.name("lead").is_some() || c.name("tail").is_some()),
+        None => (said, false),
+    }
+}
+
+/// Whether an order is to be said even while J.A.I. is silent or not listening.
+pub fn insists(order: &str) -> bool {
+    bare(order).1
+}
+
+pub fn is_read_out(order: &str) -> bool {
+    READ_OUT.is_match(&bare(order).0)
+}
+
+/// What J.A.I. says of a message for the orders that wait on it ("tell me", "read it out"), and
+/// whether one of them insists on it; None when none of them has him say anything.
+pub fn message_line(orders: &[String], sender: &str, text: &str) -> Option<(String, bool)> {
+    let (tell, read) = (orders.iter().any(|o| is_tell_me(o)), orders.iter().any(|o| is_read_out(o)));
+    let always = orders.iter().any(|o| insists(o) && (is_tell_me(o) || is_read_out(o)));
+    let text: String = text.trim().chars().take(600).collect();
+    let line = if read { format!("{sender} writes: {text}") } else { format!("{sender} has written to you on WhatsApp, Sir.") };
+    (tell || read).then_some((line, always))
+}
+
+/// A WhatsApp message came in: the rules and protocols that wait on its sender are carried out
+/// ("tell me" and "read it out" are said at once; while J.A.I. is not listening only when Sir
+/// said always, else they go to the board). Whether any did. (A test and a scripted session
+/// run none.)
+pub fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client::WhatsAppMessage) -> bool {
+    use crate::stark::StarkEvent;
+    if cfg!(test) || crate::platform::in_test_session() {
+        return false;
+    }
+    let cc = tools.config.read(|c| c.whatsapp.default_country_code.clone());
+    let sender = crate::contacts::fold(&m.sender);
+    let from = |when: &When| match when {
+        When::Writes(who) => {
+            who.is_empty() || crate::whatsapp_client::fits(&crate::contacts::fold(who), &sender) > 0 || tools.stark.whatsapp.who(&tools.stark.contacts, who, &cc).is_ok_and(|p| crate::contacts::fold(&p.name) == sender)
+        }
+        _ => false,
+    };
+    let orders: Vec<String> = rules().into_iter().filter(|(_, when, _)| from(when)).map(|(_, _, then)| then).collect();
+    let protocols: Vec<crate::protocols::Protocol> = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).is_some_and(|when| from(&when)))).collect();
+    if orders.is_empty() && protocols.is_empty() {
+        return false;
+    }
+    tracing::info!("[RULES] A message from {}: {} rule(s), {} protocol(s)", m.sender, orders.len(), protocols.len());
+    let says = |order: &str| is_tell_me(order) || is_read_out(order);
+    let said: Vec<String> = orders.iter().cloned().chain(protocols.iter().flat_map(|p| p.steps.iter().filter(|s| s.tool == crate::protocols::ORDER).filter_map(|s| s.args["order"].as_str().map(str::to_string)))).filter(|o| says(o)).collect();
+    if let Some((line, always)) = message_line(&said, &m.sender, &m.message_text) {
+        if said.iter().any(|o| is_read_out(o)) {
+            tools.stark.whatsapp.mark_read(&[m.id]);
+        }
+        let _ = tools.stark.events.send(if always {
+            StarkEvent::Insist(line)
+        } else if crate::listening_lock::is_locked() {
+            StarkEvent::Notice(line)
+        } else {
+            StarkEvent::Alert(line)
+        });
+    }
+    for then in orders.into_iter().filter(|o| !says(o)) {
+        crate::hud_notify::record(&format!("Rule: a message from {} → {then}", m.sender), false);
+        let _ = tools.stark.events.send(StarkEvent::RunMacro { name: format!("rule (a message from {})", m.sender), steps: vec![then], quiet: false });
+    }
+    for p in protocols {
+        crate::hud_notify::record(&format!("A message from {} → {}", m.sender, crate::protocols::display_name(&p.name)), false);
+        let tools = tools.clone();
+        // (Its "tell me" and "read it out" are said above: `message` has it leave them out.)
+        tokio::spawn(async move {
+            let _ = tools.execute("manage_stark_protocol", &json!({ "action": "execute_protocol", "protocol_name": p.name, "message": true })).await;
+        });
+    }
+    true
+}
+
+/// "Always tell me that, even when you're not listening": the newest message rule that has him
+/// say something now insists; with none, he always tells of what the message protocols wait on.
+pub fn insist(tools: &crate::tools::ToolContext) -> Result<String, String> {
+    let newest = rules().into_iter().rev().find(|(_, when, then)| matches!(when, When::Writes(_)) && (is_tell_me(then) || is_read_out(then)));
+    let always: Vec<(When, String)> = match newest {
+        Some((_, when, then)) => vec![(when, format!("always {}", bare(&then).0))],
+        None => tools.protocols.list().iter().flat_map(|p| p.when.iter().filter_map(|line| when_of(line))).filter(|when| matches!(when, When::Writes(_))).map(|when| (when, "always tell me".to_string())).collect(),
+    };
+    let Some((first, _)) = always.first() else { return Err("I have no rule about a message yet, Sir. Say, for example: \"whenever mom messages me, read it out\".".to_string()) };
+    let words = capitalised(&first.words());
+    for (when, then) in &always {
+        rule(&json!({"action": "add", "when": when.to_json(), "then": then}))?;
+    }
+    Ok(say(format!("{words}: said whatever mode J.A.I. is in."), format!("Understood, Sir. {words}, I'll say so even while I am silent or not listening.")))
 }
 
 /// Carries out the rules that fired (their orders as if Sir had typed them; "tell me" is said at
@@ -1249,6 +1427,63 @@ mod tests {
         assert_eq!(hears(Sound::Knock).news(), "Sir, someone is knocking.");
         assert_eq!(When::Pc("max".into(), PcEvent::Online).news(), "Max's PC has come online, Sir.");
         assert_eq!(When::Starts("minecraft".into()).news(), "Minecraft has just started, Sir.");
+    }
+
+    /// Sir, 2026-12-04: "when a specific person messages me … he always tells me and … reads out
+    /// the message", "even when I have him in don't listen mode". A message is a rule's and a
+    /// protocol's WHEN; "always" and "even when …" stay in the order and make it insist.
+    #[test]
+    fn a_message_is_a_rule_and_a_protocols_when() {
+        let _one = crate::kit::test_lock();
+        let from = |who: &str| When::Writes(who.into());
+        let add = |who: &str, then: &str| Some(json!({"action": "add", "when": {"kind": "writes", "who": who}, "then": then}));
+        for (said, who, then) in [
+            ("whenever mom messages me read it out", "mom", "read it out"),
+            ("when my mom texts me then tell me", "mom", "tell me"),
+            ("wenn mama mir schreibt sag mir bescheid", "mama", "sag mir bescheid"),
+            ("when i get a message from mom read it out", "mom", "read it out"),
+            ("when i get a message from max mustermann read it out", "max mustermann", "read it out"),
+            ("when i get a message from mom pause the music", "mom", "pause the music"),
+            ("whenever someone messages me on whatsapp tell me", "", "tell me"),
+            ("when i get a message tell me", "", "tell me"),
+            ("always tell me when tim texts me even when you re not listening", "tim", "always tell me even when you re not listening"),
+            ("read it out when mom writes me", "mom", "read it out"),
+        ] {
+            assert_eq!(rule_command(said), add(who, then), "{said}");
+        }
+        for said in ["when mom messages me i am always happy", "what did mom write me", "when is my next lesson", "tell me when the timer is over"] {
+            assert_eq!(rule_command(said), None, "{said}");
+        }
+        for said in ["always tell me that even when you re not listening", "do that even while you are muted", "and always read it out"] {
+            assert_eq!(rule_command(said), Some(json!({"action": "insist"})), "{said}");
+        }
+        assert_eq!(rule_command("read it out"), None, "an order alone is no rule");
+        // A protocol's WHEN line, and what the windows write of it, read back.
+        assert_eq!((when_of("Mom messages me"), when_of("Someone messages me"), when_of("Max Mustermann texts me")), (Some(from("mom")), Some(from("")), Some(from("max mustermann"))));
+        for when in [from(""), from("mom"), from("max mustermann")] {
+            assert_eq!(When::of(&when.to_json()), Some(when.clone()));
+            assert_eq!(when_of(&when.words()), Some(when.clone()), "{}", when.words());
+        }
+        assert_eq!(from("max mustermann").words(), "whenever Max Mustermann messages me");
+        assert!(!from("mom").fires(&["whatsapp".into()], &[], Some((7, 30)), &[]), "a message fires when it comes");
+        // What an order is without its "always", and what he then says of a message.
+        assert_eq!(bare("Always read it out, even when you're not listening"), ("read it out".to_string(), true));
+        assert_eq!(bare("tell me"), ("tell me".to_string(), false));
+        for order in ["read it out", "read me the message", "read out what she wrote", "tell me what he wrote", "lies sie mir vor", "always read it out"] {
+            assert!(is_read_out(order) && !is_tell_me(order), "{order}");
+        }
+        assert!(is_tell_me("always tell me even when you re not listening") && insists("immer sag mir bescheid") && !insists("tell me") && !is_read_out("read my calendar"));
+        let line = |orders: &[&str]| message_line(&orders.iter().map(|o| o.to_string()).collect::<Vec<_>>(), "Mama", " Dinner is ready ");
+        assert_eq!(line(&["tell me"]), Some(("Mama has written to you on WhatsApp, Sir.".to_string(), false)));
+        assert_eq!(line(&["tell me", "always read it out"]), Some(("Mama writes: Dinner is ready".to_string(), true)));
+        assert_eq!(line(&["pause the music"]), None, "an order that says nothing");
+        // Said once more with "always", the rule takes the old one's place.
+        assert!(rule(&add("mom", "read it out").unwrap()).unwrap().contains("Whenever Mom messages me, I'll read it out."));
+        assert!(rule(&add("mom", "always read it out").unwrap()).unwrap().contains("I'll read it out, whatever mode I am in."));
+        assert_eq!(rules().into_iter().map(|(_, when, then)| (when, then)).collect::<Vec<_>>(), [(from("mom"), "always read it out".to_string())]);
+        assert!(rule(&json!({"action": "list"})).unwrap().contains("Whenever Mom messages me"));
+        rule(&json!({"action": "remove", "all": true})).unwrap();
+        crate::kit::close_text(RULES);
     }
 
     #[test]

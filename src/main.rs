@@ -268,6 +268,7 @@ mod webcams;
 mod websearch;
 mod webuntis_client;
 mod whatsapp_client;
+mod whatsapp_link;
 mod where_was_i;
 mod wake_pc;
 mod widgets;
@@ -1259,7 +1260,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     };
     let stark_tools = tools.clone();
     let brain = brain::Brain::new(store.clone(), tools, Arc::clone(&llm));
-    // Zero-VRAM standby: idle or gaming takes his ears and voice off the GPU; a hotkey or a word
+    // Zero-VRAM standby: idle takes his ears and voice off the GPU; a hotkey or a word
     // wakes JAI. (The language model is never on it.)
     vram_guard::start(&cfg, Arc::clone(&controls));
     // Multi-hour research missions (interrupted ones resume) and the spatial mission profiles.
@@ -1356,7 +1357,6 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
         guests: speaker_id::guests_welcome(),
         night: hud_feel::night_active(),
         dormant: vram_guard::is_dormant(),
-        game: vram_guard::in_game(),
         thinking: thinking_guard::is_thinking(),
         autostart: kit_pc::starts_with_system(),
     });
@@ -1391,8 +1391,6 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // Lets the HUD show that JAI is going offline.
     tokio::time::sleep(Duration::from_millis(250)).await;
     llm.shutdown();
-    // A game dipped under his voice gets its level back (the dip's own way back needs 0.9 s of quiet).
-    let _ = tokio::time::timeout(Duration::from_secs(2), audio_mixer::dip_game(0, false)).await;
     gui::quit();
     // Safety net: a window that cannot be closed must not keep the process alive.
     std::thread::spawn(|| {
@@ -1416,7 +1414,6 @@ fn spawn_tray_handler(mut actions: UnboundedReceiver<TrayAction>, app: app::Jai,
                 TrayAction::OpenHud => gui::show(),
                 TrayAction::WakeJai => vram_guard::wake("tray"),
                 TrayAction::Standby => vram_guard::flush_with_reason("tray"),
-                TrayAction::GameMode(on) => vram_guard::set_game_mode(Some(on)),
                 // The switches of the tray menu: the same settings his words change, without
                 // a word from him.
                 TrayAction::VoiceLock(on) => tray_switch(&app, serde_json::json!({ "voice_lock": on })).await,

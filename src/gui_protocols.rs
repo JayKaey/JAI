@@ -50,6 +50,7 @@ enum Adding {
     Program,
     Time,
     Pc,
+    Message,
 }
 
 /// The protocol on the form, as it is put together.
@@ -193,7 +194,7 @@ fn save(f: &mut Form, store: &ProtocolStore) -> Result<Protocol, String> {
     Ok(saved)
 }
 
-fn text(ui: &mut Ui, words: impl Into<String>, face: Face, size: f32, colour: Color32) {
+pub(super) fn text(ui: &mut Ui, words: impl Into<String>, face: Face, size: f32, colour: Color32) {
     ui.label(RichText::new(words.into()).font(holo::font(face, size)).color(colour));
 }
 
@@ -333,7 +334,7 @@ fn list(ui: &mut Ui, f: &mut Form, desk: &Desk, rules: &[(String, When, String)]
 }
 
 /// A start or a step on the form: its tag, its words, and X to take it away (true).
-fn row(ui: &mut Ui, tag: &str, words: &str) -> bool {
+pub(super) fn row(ui: &mut Ui, tag: &str, words: &str) -> bool {
     let t = holo::theme();
     ui.horizontal(|ui| {
         ui.add_sized([70.0, 22.0], Label::new(RichText::new(tag).font(holo::font(Face::Label, 8.0)).color(t.accent())));
@@ -354,6 +355,7 @@ fn kind(line: &str) -> &'static str {
         Some(When::Starts(_) | When::Closes(_)) => "PROGRAM",
         Some(When::At(..)) => "TIME",
         Some(When::Pc(..)) => "PC",
+        Some(When::Writes(_)) => "MESSAGE",
         None => "?",
     }
 }
@@ -385,7 +387,7 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
     ui.add_space(2.0);
     ui.horizontal_wrapped(|ui| {
         text(ui, "ADD", Face::Label, 8.0, strip_muted());
-        for (adding, label) in [(Adding::Say, "A PHRASE"), (Adding::Sound, "A SOUND"), (Adding::Program, "A PROGRAM"), (Adding::Time, "A TIME"), (Adding::Pc, "A FRIEND'S PC")] {
+        for (adding, label) in [(Adding::Say, "A PHRASE"), (Adding::Sound, "A SOUND"), (Adding::Program, "A PROGRAM"), (Adding::Time, "A TIME"), (Adding::Pc, "A FRIEND'S PC"), (Adding::Message, "A MESSAGE")] {
             if holo_ui::key_on(ui, label, f.adding == adding).clicked() {
                 f.adding = if f.adding == adding { Adding::Nothing } else { adding };
                 f.typed.clear();
@@ -445,9 +447,23 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
                 }
             });
         }
+        // A WhatsApp message (he is linked in the WhatsApp settings): from someone, as Sir calls
+        // them or as they are saved, or from anyone.
+        Adding::Message => {
+            ui.horizontal_wrapped(|ui| {
+                slot(ui, &mut f.typed, "Mom");
+                if holo_ui::key(ui, "MESSAGES ME").clicked() {
+                    line = Some(format!("{} messages me", f.typed.trim()));
+                }
+                if holo_ui::key(ui, "ANYONE DOES").clicked() {
+                    f.typed = "Someone".into();
+                    line = Some("Someone messages me".into());
+                }
+            });
+        }
     }
     if let Some(line) = line {
-        let unnamed = matches!(f.adding, Adding::Program | Adding::Time | Adding::Pc) && f.typed.trim().is_empty();
+        let unnamed = matches!(f.adding, Adding::Program | Adding::Time | Adding::Pc | Adding::Message) && f.typed.trim().is_empty();
         f.said = match if unnamed { Err("Type it in the line first.".to_string()) } else { f.add_start(&line) } {
             Ok(()) => (String::new(), false),
             Err(e) => (e, true),
@@ -458,10 +474,21 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
 fn then_i_do(ui: &mut Ui, f: &mut Form) {
     let t = holo::theme();
     let last = f.steps.len();
+    let on_a_message = f.when.iter().any(|line| kind(line) == "MESSAGE");
     let mut moved: Option<(usize, i32)> = None;
     let mut edit: Option<usize> = None;
     for (i, step) in f.steps.iter().enumerate() {
-        let words = if kit_notes::is_tell_me(&step.words()) { "Tell me what happened".to_string() } else { step.words() };
+        let said = step.words();
+        let words = match (kit_notes::is_tell_me(&said), kit_notes::is_read_out(&said) && on_a_message) {
+            (true, _) => "Tell me what happened",
+            (_, true) => "Read the message out",
+            _ => "",
+        };
+        let words = match words {
+            "" => said,
+            says if kit_notes::insists(&said) => format!("{says}, whatever mode I am in"),
+            says => says.to_string(),
+        };
         ui.horizontal(|ui| {
             ui.add_sized([26.0, 22.0], Label::new(RichText::new(format!("{:02}", i + 1)).font(holo::font(Face::Figure, 13.0)).color(t.accent())));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -509,7 +536,21 @@ fn then_i_do(ui: &mut Ui, f: &mut Form) {
         if holo_ui::key(ui, "TELL ME").clicked() {
             f.add_step("tell me");
         }
+        if on_a_message && holo_ui::key(ui, "READ IT OUT").clicked() {
+            f.add_step("read it out");
+        }
     });
+    // What he says of a message, said whatever mode he is in ("always tell me").
+    let says = |step: &Step| kit_notes::is_tell_me(&step.words()) || kit_notes::is_read_out(&step.words());
+    if on_a_message && f.steps.iter().any(says) {
+        let mut always = f.steps.iter().any(|step| says(step) && kit_notes::insists(&step.words()));
+        if holo_ui::toggle(ui, &mut always, "I say it even while I am silent or not listening").changed() {
+            for step in f.steps.iter_mut().filter(|step| says(step)) {
+                let order = kit_notes::bare(&step.words()).0;
+                *step = Step { tool: protocols::ORDER.to_string(), args: serde_json::json!({ "order": if always { format!("always {order}") } else { order } }) };
+            }
+        }
+    }
     ui.add(Label::new(RichText::new("A step is anything you would say to me: \"open Spotify\", \"play my rock playlist\", \"set the volume to 30\", \"tell Max's PC to open Minecraft\". They all start at once; \"wait 10 seconds\" holds back the steps after it.").font(holo::font(Face::Body, 11.5)).color(t.faint())).wrap());
 }
 

@@ -8,7 +8,7 @@
 pub enum TrayAction {
     OpenHud,
     ToggleMic,
-    /// Leave the zero-VRAM gaming standby (models load again).
+    /// Leave the zero-VRAM standby (models load again).
     WakeJai,
     /// Enter it: the models leave the graphics memory.
     Standby,
@@ -18,8 +18,6 @@ pub enum TrayAction {
     Guests(bool),
     /// Night mode now, or day.
     Night(bool),
-    /// Game mode on (the model to RAM) or off.
-    GameMode(bool),
     /// He starts with the system (when Sir logs in), or not.
     Autostart(bool),
     Quit,
@@ -33,7 +31,6 @@ pub struct TrayState {
     pub guests: bool,
     pub night: bool,
     pub dormant: bool,
-    pub game: bool,
     pub thinking: bool,
     pub autostart: bool,
 }
@@ -52,7 +49,6 @@ const CMD_LOCK: usize = 5;
 const CMD_GUESTS: usize = 6;
 const CMD_NIGHT: usize = 7;
 const CMD_STANDBY: usize = 8;
-const CMD_GAME: usize = 9;
 const CMD_AUTOSTART: usize = 10;
 
 /// When he started ("Fri 06:40"), for the menu's first line.
@@ -73,14 +69,10 @@ fn menu_lines(now: TrayState) -> Vec<(usize, String, Option<bool>, bool)> {
         line(CMD_GUESTS, "Guests may speak (30 minutes)", Some(now.guests)),
         line(CMD_NIGHT, "Night mode", Some(now.night)),
         line(0, "", None),
-        line(CMD_GAME, "Game mode (brain in RAM, GPU free)", Some(now.game)),
+        // One line for the standby, saying what a click does from where he stands.
+        if now.dormant { line(CMD_WAKE, "Wake JAI (load models)", None) } else { line(CMD_STANDBY, "Standby (free the graphics memory)", None) },
+        line(0, "", None),
     ];
-    // One line for the standby, saying what a click does from where he stands. (In game mode
-    // the GPU is free already: no standby line.)
-    if !now.game {
-        lines.push(if now.dormant { line(CMD_WAKE, "Wake JAI (load models)", None) } else { line(CMD_STANDBY, "Standby (free the graphics memory)", None) });
-    }
-    lines.push(line(0, "", None));
     lines.push(line(CMD_AUTOSTART, if cfg!(windows) { "Start with Windows" } else { "Start at login" }, Some(now.autostart)));
     lines.push(line(CMD_QUIT, "Quit J.A.I.", None));
     lines
@@ -96,19 +88,16 @@ fn picked(command: usize, now: TrayState) -> Option<TrayAction> {
         CMD_LOCK => TrayAction::VoiceLock(!now.voice_lock),
         CMD_GUESTS => TrayAction::Guests(!now.guests),
         CMD_NIGHT => TrayAction::Night(!now.night),
-        CMD_GAME => TrayAction::GameMode(!now.game),
         CMD_AUTOSTART => TrayAction::Autostart(!now.autostart),
         CMD_QUIT => TrayAction::Quit,
         _ => return None,
     })
 }
 
-/// The colour of the dot the icon shows (0xRRGGBB): violet in game mode, grey in standby or
-/// with the microphone off, amber while he thinks, green while he listens.
+/// The colour of the dot the icon shows (0xRRGGBB): grey in standby or with the microphone
+/// off, amber while he thinks, green while he listens.
 fn dot_colour(s: TrayState) -> u32 {
-    if s.game {
-        0x9B6BFF
-    } else if s.dormant || !s.mic_on {
+    if s.dormant || !s.mic_on {
         0x8A96A3
     } else if s.thinking {
         0xFFA530
@@ -813,9 +802,7 @@ mod tests {
         assert!(awake.iter().any(|(c, _, tick)| *c == CMD_MIC && *tick == Some(true)), "the microphone is ticked");
         let dormant = lines(TrayState { dormant: true, ..TrayState::default() });
         assert!(dormant.iter().any(|(c, _, _)| *c == CMD_WAKE) && !dormant.iter().any(|(c, _, _)| *c == CMD_STANDBY));
-        let game = lines(TrayState { game: true, ..TrayState::default() });
-        assert!(!game.iter().any(|(c, _, _)| *c == CMD_WAKE || *c == CMD_STANDBY), "in game mode the GPU is free already");
-        assert_eq!(game.last().map(|l| l.0), Some(CMD_QUIT));
+        assert_eq!(awake.last().map(|l| l.0), Some(CMD_QUIT));
         let state = TrayState { night: true, ..TrayState::default() };
         assert_eq!(picked(CMD_NIGHT, state), Some(TrayAction::Night(false)), "a ticked line is unticked");
         assert_eq!(picked(0, state), None, "the first line and the separators do nothing");
@@ -834,6 +821,6 @@ mod tests {
         assert_eq!(at(26, 26), Some(0xFF3E_E07A), "inside the dot");
         assert_eq!(at(2, 2), None, "the icon's own pixels elsewhere");
         assert!((0..size).flat_map(|y| (0..size).map(move |x| (x, y))).any(|(x, y)| at(x, y) == Some(0xFF10_1418)), "a rim round it");
-        assert_eq!(dot_colour(TrayState { game: true, ..TrayState::default() }), 0x9B6BFF);
+        assert_eq!(dot_colour(TrayState { dormant: true, mic_on: true, ..TrayState::default() }), 0x8A96A3);
     }
 }

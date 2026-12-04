@@ -104,7 +104,7 @@ pub fn looks_like_phone(s: &str) -> bool {
     digits >= 6 && s.chars().all(|c| c.is_ascii_digit() || matches!(c, '+' | ' ' | '-' | '(' | ')' | '/' | '.'))
 }
 
-fn fold(s: &str) -> String {
+pub(crate) fn fold(s: &str) -> String {
     s.to_lowercase()
         .replace('ä', "ae")
         .replace('ö', "oe")

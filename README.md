@@ -324,7 +324,8 @@ ones too, yours to change), the rules said aloud ("when I clap twice, open Spoti
 reactions to two claps and to knocking (MY OWN: switched there, and replaced by a rule or protocol
 of yours on the same sound). A protocol reads in two steps. 01 STARTS WHEN, any one of its lines:
 a phrase you SAY ("wake up, daddy's home": a protocol's phrase wins over every other reading of
-it), a sound, a program starting or closing, a time of day or a friend's PC ("whenever Max plays
+it), a sound, a WhatsApp message ("Mom messages me"), a program starting or closing, a time of
+day or a friend's PC ("whenever Max plays
 Minecraft", "whenever Max's PC comes online"), each added with its ADD key; "engage the gaming
 protocol" always works. 02 THEN I DO, the orders as you would say them ("open the earth on Max's
 PC" runs on that PC), or TELL ME. They all start at once, the moment the protocol is engaged; only
@@ -682,7 +683,8 @@ fetches llama.cpp's server for Linux (x86-64 or ARM64, checked by its SHA-256) i
 `runtime/llama` and the models, and installs into `~/.local/share/jai` with an entry in the
 applications menu. J.A.I. himself is built for x86-64 only so far: on a Raspberry Pi or a phone
 he does not run yet, though his engine and his model do. Only on Windows: WhatsApp Desktop
-(Linux opens WhatsApp Web) and the microphone's level meter. A playlist's Play in Sonora is
+(Linux opens WhatsApp Web; his own link to WhatsApp is the same on both and needs no package)
+and the microphone's level meter. A playlist's Play in Sonora is
 pressed through AT-SPI, which needs KDE's accessibility service running (`at-spi2-core`, part of
 every Plasma); without it he says that he could not press it.
 
@@ -819,6 +821,45 @@ sudo mkarchiso -v -w /tmp/archiso -o out os/iso
 --keyserver keyserver.ubuntu.com && pacman-key --lsign-key F3B607488DB35A47`, then install
 `cachyos-keyring`.)
 
+## WhatsApp
+
+"Log into WhatsApp" (or "open the WhatsApp settings" and LOG IN) shows a code; scan it with your
+phone under WhatsApp → Linked devices. From then on J.A.I. is a linked device of your account, as
+WhatsApp Web is one, without a browser: he sees what comes in, knows how each contact is saved on
+your phone, and writes himself. **This is an unofficial way in.** WhatsApp's terms allow only its
+own apps, and an account that uses another client can be suspended; the window says so before you
+link. "Log out of WhatsApp" ends the link and removes its key (`jai_whatsapp.db`) from the PC.
+
+- "Write mom that I'll be late", "tell Tim on WhatsApp that I'm on my way", "schreib Mama, dass
+  ich später komme": he shows the message and sends it on your yes ("send WhatsApp messages
+  without asking" drops the question, "ask me before sending WhatsApp messages" brings it back).
+- "Read mom's message" reads it out word for word; "what did Tim write?" and "what should I answer
+  mom?" have him read it and give his own view and a reply you could send; "reply that I'm on my
+  way" answers the last one; "react to Tim's message with a thumbs up" puts an emoji on it.
+- He finds people by how your phone has them saved: "mom" finds "Mama", a first name finds the
+  full one, and when two fit he asks which. Where the saved name has nothing of what you say, tell
+  him once: "Tim is saved as Mustermann Mobile" ("forget who Tim is on WhatsApp" drops it).
+- A message starts rules and protocols: "whenever mom messages me, tell me" (that she wrote),
+  "… read it out" (what she wrote), or any other order; "someone" is anyone. In the protocol
+  window, ADD → A MESSAGE gives a protocol that start and READ IT OUT is a step. While he is not
+  listening such a line goes to the board, unless you said always: "always tell me when mom
+  messages me, even when you're not listening", or afterwards "always tell me that, even when
+  you're not listening". Then he says it whatever mode he is in.
+- Group chats are left out until you switch them on ("include WhatsApp groups", the window).
+
+The WhatsApp window holds all of it: the link, the two switches, the rules on messages (with the
+key to the protocol window) and your names for people. Without the link the older ways remain:
+WhatsApp Desktop's own window for sending, and its notifications for reading.
+
+## Notifications
+
+What he brings up on his own has switches, in the settings under NOTICES and by voice. "Stop
+warning me about memory" (or graphics memory, heat, the processor, drive space) ends that warning
+alone, "warn me about memory again" brings it back, "turn off your notifications" ends everything
+he brings up by himself, and "which warnings are on?" lists them. The rain heads-up, the weather
+warnings and the knock alert stand in the same group. What you asked for yourself (a timer, a
+reminder, a rule of yours) is still said.
+
 ## JAI's own Discord account
 
 JAI can have a Discord account of his own: a bot you create once.
@@ -946,7 +987,7 @@ go; nothing is chosen for him, the last copy of a group always stays, and one ke
 chose to the Recycle Bin. Without a folder it looks in Downloads (Pictures for photos).
 
 A drive that runs low (under 5 GB free, or under 10 % and under 20 GB) is named once a day with
-what is left, and the disk map is offered; during a game it waits until the game is over.
+what is left, and the disk map is offered.
 
 Every block of a report on the board has a right-click menu (copy, pin, maximize, export to
 Markdown or JSON, close), and new windows are placed so that they never open on each other or

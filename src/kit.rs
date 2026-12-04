@@ -61,6 +61,7 @@ pub const TOOLS: &[&str] = &[
     "countdowns",
     "file_helper",
     "desk_helper",
+    "pc_warnings",
     crate::os_orders::TOOL,
     crate::dualboot::TOOL,
     crate::focus_sounds::TOOL,
@@ -96,6 +97,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| NEXT_LESSON.is_match(s.trim_end_matches(['?', '.', '!'])).then(|| ("next_lesson", serde_json::json!({}))))
         // (The system's own orders on J.A.I.OS: "install …", "run … as root" hold any word.)
         .or_else(|| crate::os_orders::command(s, original).map(|a| (crate::os_orders::TOOL, a)))
+        // (His WhatsApp: "write mom that …" before the notebook and dictation hear "write".)
+        .or_else(|| crate::whatsapp_client::order(s, original))
         .or_else(|| crate::news::command(s).map(|a| (crate::news::TOOL, a)))
         .or_else(|| crate::where_was_i::command(s).map(|a| ("where_was_i", a)))
         .or_else(|| crate::countdowns::command(s).map(|a| ("countdowns", a)))
@@ -134,6 +137,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::live_subtitles::place_command(s).map(|a| ("subtitle_place", a)))
         .or_else(|| crate::block_places::command(s).map(|a| ("block_places", a)))
         .or_else(|| crate::hud_notify::command(s).map(|a| ("notification_history", a)))
+        .or_else(|| crate::guardian::command(s).map(|a| ("pc_warnings", a)))
         // (Putting an order off is not asked here: `later::order` reads the whole sentence,
         // before every other rule. These are the list and the orders that drop one.)
         .or_else(|| crate::later::command(s).map(|a| (crate::later::TOOL, a)))
@@ -147,6 +151,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "press_keys" => crate::kit_typing::keys(ctx, args).await,
         "notebook" => crate::kit_notes::notebook(args),
         "sleep_timer" => crate::kit_notes::sleep_timer(args),
+        "whenever_rule" if args["action"] == "insist" => crate::kit_notes::insist(ctx),
         "whenever_rule" => crate::kit_notes::rule(args),
         "monitor_brightness" => crate::kit_screen::brightness(args).await,
         "desk_layout" => crate::kit_screen::layout(ctx, args).await,
@@ -184,6 +189,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "countdowns" => crate::countdowns::run(args),
         "file_helper" => crate::kit_files::run(ctx, args).await,
         "desk_helper" => crate::kit_desk::run(ctx, args).await,
+        "pc_warnings" => crate::guardian::run(ctx, args),
         crate::os_orders::TOOL => crate::os_orders::run(args).await,
         crate::dualboot::TOOL => crate::dualboot::run(args).await,
         crate::focus_sounds::TOOL => crate::focus_sounds::run(args),
@@ -221,7 +227,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL)
         || (name == "accounts" && action == "close")
         || name == "admin"
-        || (name == "school_day" && matches!(action, "teach_pack" | "homework_done")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove"))
+        || (name == "school_day" && matches!(action, "teach_pack" | "homework_done")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "insist"))
 }
 
 /// Tools that press keys or type in the app in front, or answer aloud about who is in the

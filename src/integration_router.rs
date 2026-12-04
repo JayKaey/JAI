@@ -306,6 +306,11 @@ pub fn route_text(text: &str) -> Option<Route> {
     // ---- messages ----
     let whatsapp = lower.contains("whatsapp") || lower.contains("whats app");
     let sending = fuzzy_has(&ws, &["send", "schick", "schicke", "reply", "antworte", "write", "schreib", "forward", "text"]);
+    // (His link's own orders, "is WhatsApp linked?", "read my WhatsApp messages out", are the
+    // kit's door's: `whatsapp_client::order`.)
+    if whatsapp && crate::whatsapp_client::order(&crate::intents::normalize_phrase(text), text).is_some() {
+        return None;
+    }
     if whatsapp && !sending && (asks || fuzzy_has(&ws, &["messages", "message", "nachrichten", "nachricht", "unread", "new"])) {
         return route("check_whatsapp_messages", json!({ "unread_only": !lower.contains("recent") && !lower.contains("last") }), Mode::Phrase);
     }

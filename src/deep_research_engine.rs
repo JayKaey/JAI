@@ -1,8 +1,7 @@
 //! The Deep Research Engine: a multi-hour, crash-resilient research agent ("research
 //! solid-state batteries for three hours, focus on cost and safety").
 //!
-//! Everything but the final synthesis is pure CPU work, so a mission keeps crawling while Sir
-//! games and the GPU is empty (`vram_guard`):
+//! A mission works in the background, in stages:
 //! 1. a query tree (10-30 sub-questions: architecture, benchmarks, papers, forums, edge cases,
 //!    history; the language model adds a few when it may run),
 //! 2. a polite multi-source crawler (DuckDuckGo HTML, Wikipedia REST, arXiv, Hacker News,
@@ -11,7 +10,7 @@
 //! 3. HTML → clean Markdown (scripts, styles, navigation, footers and ads stripped), domain
 //!    authority scores and extracted claims with corroboration / contradiction checks,
 //! 4. a telemetry stream every second for the workspace windows and a live multi-chapter
-//!    dossier, rewritten every minute and finished by the language model once the GPU is free.
+//!    dossier, rewritten every minute and finished by the language model.
 //!
 //! Every page, fact and counter is checkpointed in `jai_memory.db`; a mission interrupted by a
 //! crash or shutdown resumes on the next start.
@@ -1979,15 +1978,6 @@ pub fn build_dossier(s: &MissionSnapshot, summary: Option<&str>) -> String {
     md
 }
 
-/// The status a held mission writes when it changes: only Sir's own pause is written down (it outlives a restart), a game's hold is not.
-fn hold_status(held: &mut bool, sir_paused: bool) -> Option<&'static str> {
-    if *held == sir_paused {
-        return None;
-    }
-    *held = sir_paused;
-    Some(if sir_paused { "paused" } else { "running" })
-}
-
 async fn run_mission(tools: ToolContext, mission_id: i64, control: Arc<AtomicU8>) {
     let Some(engine) = engine() else { return };
     let db = match MissionDb::open(&engine.db_path) {
@@ -2014,7 +2004,7 @@ async fn run_mission(tools: ToolContext, mission_id: i64, control: Arc<AtomicU8>
     if m.db.query_count(mission_id) == 0 {
         m.emit(TelemetryKind::Stage { stage: "plan".into(), detail: format!("Building the query tree for {}", row.topic) });
         let mut planned = plan_queries(&row.topic, &focus);
-        if crate::vram_guard::llm_allowed() && !crate::vram_guard::is_dormant() {
+        if !crate::vram_guard::is_dormant() {
             let extra = m
                 .tools
                 .pim
@@ -2042,25 +2032,20 @@ async fn run_mission(tools: ToolContext, mission_id: i64, control: Arc<AtomicU8>
     let mut pages_since_query = PAGES_PER_QUERY;
     let mut outcome = "completed";
     let mut paused = false;
-    let mut held = false;
     loop {
         let now = Instant::now();
-        // A game pauses the mission (its time doesn't count) until it has closed.
-        let gaming = crate::vram_guard::in_game();
         match control.load(Ordering::Acquire) {
             STOPPING => {
                 outcome = "stopped";
                 break;
             }
-            state if state == PAUSED || gaming => {
+            PAUSED => {
                 last_tick = now;
                 if !paused {
                     paused = true;
                     m.db.checkpoint(mission_id, elapsed);
-                    m.emit(TelemetryKind::Stage { stage: "paused".into(), detail: if gaming { "Mission paused while Sir plays" } else { "Mission paused" }.into() });
-                }
-                if let Some(status) = hold_status(&mut held, state == PAUSED) {
-                    m.db.set_status(mission_id, status);
+                    m.emit(TelemetryKind::Stage { stage: "paused".into(), detail: "Mission paused".into() });
+                    m.db.set_status(mission_id, "paused");
                 }
                 m.refresh_counts(elapsed, target, "paused");
                 tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2070,7 +2055,6 @@ async fn run_mission(tools: ToolContext, mission_id: i64, control: Arc<AtomicU8>
         }
         if paused {
             paused = false;
-            held = false;
             m.db.set_status(mission_id, "running");
             m.emit(TelemetryKind::Stage { stage: "resumed".into(), detail: "Mission resumed".into() });
         }
@@ -2119,35 +2103,28 @@ async fn run_mission(tools: ToolContext, mission_id: i64, control: Arc<AtomicU8>
     m.db.checkpoint(mission_id, elapsed);
     m.refresh_counts(elapsed, target, "synthesis");
 
-    // Synthesis: the language model only once the GPU is free (no game running).
+    // Synthesis: the language model writes the executive summary.
     let mut summary = None;
     if outcome == "completed" {
         m.db.set_status(mission_id, "synthesizing");
         m.write_dossier(None);
-        let waited = Instant::now();
-        while !crate::vram_guard::llm_allowed() && waited.elapsed() < Duration::from_secs(6 * 3600) && control.load(Ordering::Acquire) != STOPPING {
-            m.refresh_counts(elapsed, target, "waiting for a free GPU");
-            tokio::time::sleep(Duration::from_secs(30)).await;
-        }
-        if crate::vram_guard::llm_allowed() {
-            m.emit(TelemetryKind::Stage { stage: "synthesis".into(), detail: "Writing the executive summary".into() });
-            if let Some(snap) = engine.with_read(|c| read_snapshot(c, mission_id, 80)).flatten() {
-                let material: String = snap
-                    .facts
-                    .iter()
-                    .map(|f| format!("- [{}] {} [S{}]{}", f.category, f.claim, f.source_id, if f.contradicting_source.is_some() { " (disputed)" } else if f.corroborating > 0 { " (corroborated)" } else { "" }))
-                    .collect::<Vec<_>>()
-                    .join("\n");
-                summary = m
-                    .tools
-                    .pim
-                    .complete(
-                        "Write the executive summary of a research dossier from these extracted facts: 6-9 precise sentences in English with the key numbers, what is corroborated, what is disputed, and the bottom line. Cite sources as [S<n>] exactly as given. No headings, no filler.",
-                        &format!("Topic: {}\n\n{material}", row.topic),
-                        700,
-                    )
-                    .await;
-            }
+        m.emit(TelemetryKind::Stage { stage: "synthesis".into(), detail: "Writing the executive summary".into() });
+        if let Some(snap) = engine.with_read(|c| read_snapshot(c, mission_id, 80)).flatten() {
+            let material: String = snap
+                .facts
+                .iter()
+                .map(|f| format!("- [{}] {} [S{}]{}", f.category, f.claim, f.source_id, if f.contradicting_source.is_some() { " (disputed)" } else if f.corroborating > 0 { " (corroborated)" } else { "" }))
+                .collect::<Vec<_>>()
+                .join("\n");
+            summary = m
+                .tools
+                .pim
+                .complete(
+                    "Write the executive summary of a research dossier from these extracted facts: 6-9 precise sentences in English with the key numbers, what is corroborated, what is disputed, and the bottom line. Cite sources as [S<n>] exactly as given. No headings, no filler.",
+                    &format!("Topic: {}\n\n{material}", row.topic),
+                    700,
+                )
+                .await;
         }
     }
     let final_status = if outcome == "stopped" { "stopped" } else { "completed" };
@@ -2162,12 +2139,7 @@ async fn run_mission(tools: ToolContext, mission_id: i64, control: Arc<AtomicU8>
     m.emit(TelemetryKind::Finished { status: final_status.into(), summary: headline.clone() });
     lock(&engine.controls).remove(&mission_id);
     m.refresh_counts(elapsed, target, final_status);
-    let event = if crate::vram_guard::llm_allowed() {
-        StarkEvent::Alert(format!("Sir, the deep research on {} is {final_status}. {pages} pages read, {facts} facts extracted; the dossier is in your workspace.", row.topic))
-    } else {
-        StarkEvent::Notice(headline)
-    };
-    let _ = m.tools.stark.events.send(event);
+    let _ = m.tools.stark.events.send(StarkEvent::Alert(format!("Sir, the deep research on {} is {final_status}. {pages} pages read, {facts} facts extracted; the dossier is in your workspace.", row.topic)));
 }
 
 // ---------------------------------------------------------------------------- the tool ----
@@ -2227,7 +2199,7 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": "manage_deep_research",
-        "description": "Deep Research missions (10 minutes to 12 hours) that crawl the web, Wikipedia, arXiv, Hacker News and GitHub in the background (paused while Sir games) and write a live dossier with a knowledge graph. action start (topic, duration_minutes, focus_areas), pause, resume, stop, status, open_workspace.",
+        "description": "Deep Research missions (10 minutes to 12 hours) that crawl the web, Wikipedia, arXiv, Hacker News and GitHub in the background and write a live dossier with a knowledge graph. action start (topic, duration_minutes, focus_areas), pause, resume, stop, status, open_workspace.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["start", "pause", "resume", "stop", "status", "open_workspace"]},
             "topic": {"type": "string"},
@@ -2248,8 +2220,7 @@ pub fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
             let focus = focus_arg(args);
             let id = create_mission(&topic, minutes, &focus)?;
             launch(tools, id);
-            let gaming = crate::vram_guard::in_game();
-            if !gaming && args["open_workspace"].as_bool() != Some(false) {
+            if args["open_workspace"].as_bool() != Some(false) {
                 crate::workspace_canvas::spawn_research_workspace(Some(id));
             }
             let hours = if minutes >= 120 { format!("{:.1} hours", minutes as f32 / 60.0) } else { format!("{minutes} minutes") };
@@ -2258,7 +2229,7 @@ pub fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
                     "Deep research mission #{id} started: \"{topic}\" for {hours}{}. Crawling DuckDuckGo, Wikipedia, arXiv, Hacker News and GitHub; checkpointed in jai_memory.db; dossier saved to Documents\\JAI_Research when done.",
                     if focus.is_empty() { String::new() } else { format!(", focus: {}", focus.join(", ")) }
                 ),
-                format!("Deep research on {topic} {}, Sir. I'll keep at it for {hours}.", if gaming { "starts once your game is over" } else { "is under way" }),
+                format!("Deep research on {topic} is under way, Sir. I'll keep at it for {hours}."),
             ))
         }
         "pause" | "resume" | "stop" | "cancel" => {
@@ -2442,25 +2413,5 @@ mod tests {
         assert_eq!(normalize_url("https://x.org/"), "https://x.org/");
         let rules = parse_robots("User-agent: Googlebot\nDisallow: /g\n\nUser-agent: *\nDisallow: /private\nDisallow: /tmp*\n");
         assert_eq!(rules, vec!["/private".to_string(), "/tmp".to_string()]);
-    }
-
-    /// Repro 2026-11-15: a game pauses every mission, yet the tool promised to crawl while Sir games.
-    #[test]
-    fn a_game_pauses_missions_and_the_tool_says_so() {
-        let defs = definitions();
-        let d = defs[0]["function"]["description"].as_str().unwrap();
-        assert!(d.contains("paused while Sir games") && !d.contains("also while Sir games"), "{d}");
-        assert!(d.contains("pause, resume, stop, status, open_workspace"), "the actions stay: {d}");
-    }
-
-    /// A game's hold leaves the mission "running" (a restart resumes it); Sir's pause and resume are written even mid-game.
-    #[test]
-    fn only_sirs_own_pause_is_written_down() {
-        let mut held = false;
-        assert_eq!(hold_status(&mut held, false), None, "a game holds the mission");
-        assert_eq!(hold_status(&mut held, true), Some("paused"), "Sir pauses while the game holds it");
-        assert_eq!(hold_status(&mut held, true), None, "written once");
-        assert_eq!(hold_status(&mut held, false), Some("running"), "Sir resumes before the game is over");
-        assert!(!held);
     }
 }

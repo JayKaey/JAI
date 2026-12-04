@@ -51,8 +51,8 @@ fn next_line(event: Event, said: &[String]) -> Option<(&'static str, String)> {
 }
 
 /// Whether a line may be said now (`last`: when the last one was, seconds).
-fn may_speak(now: i64, last: i64, in_game: bool, night: bool, in_call: bool, busy: bool) -> bool {
-    now - last >= GAP_SECS && !in_game && !night && !in_call && !busy
+fn may_speak(now: i64, last: i64, night: bool, in_call: bool, busy: bool) -> bool {
+    now - last >= GAP_SECS && !night && !in_call && !busy
 }
 
 static LAST: AtomicI64 = AtomicI64::new(i64::MIN / 2);
@@ -65,7 +65,7 @@ pub fn on(event: Event) {
     }
     let now = chrono::Local::now().timestamp();
     let busy = crate::platform::foreground_is_fullscreen();
-    if !may_speak(now, LAST.load(Ordering::Acquire), crate::vram_guard::in_game(), crate::hud_feel::night_active(), crate::discord_bot::in_call(), busy) {
+    if !may_speak(now, LAST.load(Ordering::Acquire), crate::hud_feel::night_active(), crate::discord_bot::in_call(), busy) {
         return;
     }
     let said: Vec<String> = crate::kit::list(SAID).into_iter().map(|(key, _, _)| key).collect();
@@ -117,13 +117,12 @@ mod tests {
     }
 
     #[test]
-    fn never_in_a_game_at_night_in_a_call_over_a_full_screen_or_twice_an_hour() {
+    fn never_at_night_in_a_call_over_a_full_screen_or_twice_an_hour() {
         let (now, long_ago) = (10_000_000, 0);
-        assert!(may_speak(now, long_ago, false, false, false, false));
-        assert!(!may_speak(now, now - 1800, false, false, false, false), "within the hour");
-        assert!(!may_speak(now, long_ago, true, false, false, false), "in a game");
-        assert!(!may_speak(now, long_ago, false, true, false, false), "at night");
-        assert!(!may_speak(now, long_ago, false, false, true, false), "in a call");
-        assert!(!may_speak(now, long_ago, false, false, false, true), "over a full-screen app");
+        assert!(may_speak(now, long_ago, false, false, false));
+        assert!(!may_speak(now, now - 1800, false, false, false), "within the hour");
+        assert!(!may_speak(now, long_ago, true, false, false), "at night");
+        assert!(!may_speak(now, long_ago, false, true, false), "in a call");
+        assert!(!may_speak(now, long_ago, false, false, true), "over a full-screen app (a game)");
     }
 }

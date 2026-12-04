@@ -5,15 +5,16 @@
 //! * the processor above 90 °C (where the board reports a sensor),
 //! * system RAM above 90 %,
 //! * the CPU pegged above 95 % for over a minute,
-//! * a fixed drive below 5 GB free, or below a tenth and 20 GB (said once a day per drive, and
-//!   after a game rather than in it: `told_today`, the app's guardian loop),
+//! * a fixed drive below 5 GB free, or below a tenth and 20 GB (said once a day per drive:
+//!   `told_today`),
 //!
 //! and, once a condition has lasted long enough, speaks up (through `raise_alert`, which honours
 //! Sir's reply mode) naming the process responsible: "Pardon the interruption, Sir, but your GPU
 //! VRAM is at 96 % capacity due to Chrome. Shall I open a live telemetry window or terminate
 //! background tasks?". The offer is remembered, so "yes" opens the window and "terminate it"
 //! closes the culprit — and both are buttons on the card the butler shows with the alert
-//! (`proactive_butler::hardware`). Each kind of warning has a cooldown, so it never nags.
+//! (`proactive_butler::hardware`). Each kind of warning has a cooldown, so it never nags, and
+//! Sir switches each off by itself ("stop warning me about memory", the settings' NOTICES).
 
 use crate::diagnostics::ProcessUsage;
 use crate::telemetry::SystemTelemetry;
@@ -79,6 +80,114 @@ impl Kind {
     /// Which resource names the culprit process.
     fn needs_culprit(&self) -> bool {
         !matches!(self, Self::DiskLow(_))
+    }
+
+    /// The warning it is, by the word Sir switches it with (`WARNINGS`).
+    pub fn warning(&self) -> &'static str {
+        match self {
+            Self::VramFull => "graphics memory",
+            Self::RamFull => "memory",
+            Self::GpuHot | Self::CpuHot => "heat",
+            Self::CpuPegged => "processor",
+            Self::DiskLow(_) => "drive",
+        }
+    }
+}
+
+/// The warnings Sir can switch off one by one (`config.quiet_warnings` holds the first word of
+/// each), and what he may call each (the longer name first: "graphics memory" is no "memory").
+pub const WARNINGS: [(&str, &str); 5] = [
+    ("graphics memory", r"graphics (?:card )?memory|video memory|gpu memory|v ?ram|grafikspeicher"),
+    ("memory", r"memory|ram|arbeitsspeicher"),
+    ("heat", r"heat|hot|temperatures?|overheat(?:s|ing)?|hitze|temperatur|heiß"),
+    ("processor", r"processor|cpu|prozessor"),
+    ("drive", r"drives?|disks?|storage|speicherplatz|festplatte"),
+];
+
+/// Whether Sir has this warning on (`word`: one of `WARNINGS`).
+pub fn warns(c: &crate::config::JaiConfig, word: &str) -> bool {
+    !c.quiet_warnings.iter().any(|q| q == word)
+}
+
+pub fn set_warning(c: &mut crate::config::JaiConfig, word: &str, on: bool) {
+    c.quiet_warnings.retain(|q| q != word);
+    if !on {
+        c.quiet_warnings.push(word.to_string());
+    }
+}
+
+/// Which warning Sir's words mean: one of `WARNINGS`, or "all" (none named, or the PC's).
+fn warning_of(what: &str) -> Option<&'static str> {
+    if matches!(what.trim_start_matches("my ").trim_start_matches("the "), "" | "pc" | "computer" | "system" | "hardware" | "everything" | "anything") {
+        return Some("all");
+    }
+    WARNINGS.iter().find(|(_, words)| regex::Regex::new(&format!(r"\b(?:{words})\b")).is_ok_and(|re| re.is_match(what))).map(|(word, _)| *word)
+}
+
+/// "Stop warning me about memory", "turn off the RAM notifications", "warn me about memory
+/// again"; none named is all of them ("turn off your notifications"); "which warnings are on".
+pub fn command(s: &str) -> Option<Value> {
+    use std::sync::LazyLock;
+    const NOTICES: &str = r"(?:warnings?|notifications?|alerts?|notices?|warnungen|benachrichtigungen|meldungen)";
+    const THE: &str = r"(?:(?:all\s+)?(?:the|your|those|these|deine|die)\s+|all\s+|alle\s+)?";
+    static OFF: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(
+            r"^(?:please\s+)?(?:(?:stop|quit)\s+(?:warning|notifying|alerting|telling)\s+me|(?:don t|dont|do not|never)\s+(?:warn|notify|alert|tell)\s+me)(?:\s+(?:about|when|if|of|that)\s+(?P<a>.+?))?(?:\s+(?:anymore|any more))?$|^(?:please\s+)?(?:turn off|switch off|disable|mute|silence|stop|no more)\s+{THE}(?:(?P<b>.+?)\s+)?{NOTICES}$|^(?:please\s+)?(?:turn|switch)\s+{THE}(?:(?P<c>.+?)\s+)?{NOTICES}\s+off$"
+        ))
+        .expect("warnings off")
+    });
+    static ON: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(
+            r"^(?:please\s+)?(?:warn|notify|alert)\s+me\s+(?:about|when|if|of)\s+(?P<a>.+?)\s+again$|^(?:please\s+)?(?:turn on|switch on|enable|unmute)\s+{THE}(?:(?P<b>.+?)\s+)?{NOTICES}(?:\s+again)?$|^(?:please\s+)?(?:turn|switch)\s+{THE}(?:(?P<c>.+?)\s+)?{NOTICES}\s+(?:back\s+)?on(?:\s+again)?$"
+        ))
+        .expect("warnings on")
+    });
+    static STATUS: LazyLock<regex::Regex> =
+        LazyLock::new(|| regex::Regex::new(r"^(?:which|what)\s+(?:warnings|notifications|alerts)\s+(?:are|do you have)\s+(?:on|off|switched on|switched off|active|muted)$|^what\s+do\s+you\s+warn\s+me\s+about$").expect("warnings status"));
+    let s = s.trim().trim_end_matches(['?', '.', '!']);
+    if STATUS.is_match(s) {
+        return Some(json!({"action": "status"}));
+    }
+    let (c, on) = OFF.captures(s).map(|c| (c, false)).or_else(|| ON.captures(s).map(|c| (c, true)))?;
+    let what = ["a", "b", "c"].iter().find_map(|name| c.name(name)).map_or("", |m| m.as_str());
+    // ("Stop telling me" alone is about what he just said, not about his warnings.)
+    (!(what.is_empty() && s.contains("tell"))).then_some(())?;
+    Some(json!({"action": if on { "on" } else { "off" }, "what": warning_of(what)?}))
+}
+
+/// The `pc_warnings` tool: one warning, or all he brings up on his own, on or off; which are on.
+pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
+    use crate::kit::say;
+    let what = args["what"].as_str().unwrap_or("all");
+    match args["action"].as_str().unwrap_or("status") {
+        "status" => {
+            let on: Vec<String> = ctx.config.read(|c| WARNINGS.iter().filter(|(word, _)| c.proactive_alerts && warns(c, word)).map(|(word, _)| word.to_string()).collect());
+            Ok(if on.is_empty() {
+                say("PC warnings: all off.", "I bring nothing up on my own at the moment, Sir.")
+            } else {
+                say(format!("PC warnings on: {}.", on.join(", ")), format!("I warn you about {}, Sir.", crate::briefing::join_and(&on)))
+            })
+        }
+        action @ ("on" | "off") if what == "all" => {
+            let on = action == "on";
+            ctx.config.update(|c| {
+                c.proactive_alerts = on;
+                if on {
+                    c.quiet_warnings.clear();
+                }
+            });
+            Ok(if on { say("Notifications: on.", "I'll speak up again when something needs you, Sir.") } else { say("Notifications: off.", "Very good, Sir. I'll bring nothing up on my own.") })
+        }
+        action @ ("on" | "off") => {
+            let word = WARNINGS.iter().map(|(word, _)| *word).find(|word| *word == what).ok_or_else(|| format!("I have no warning called '{what}', Sir."))?;
+            ctx.config.update(|c| {
+                set_warning(c, word, action == "on");
+                // (Asked for by name, it is said: the switch for all of them goes on with it.)
+                c.proactive_alerts |= action == "on";
+            });
+            Ok(if action == "on" { say(format!("Warnings about {word}: on."), format!("I'll warn you about {word} again, Sir.")) } else { say(format!("Warnings about {word}: off."), format!("No more warnings about {word}, Sir.")) })
+        }
+        other => Err(format!("The warnings know no '{other}'.")),
     }
 }
 
@@ -282,6 +391,55 @@ pub fn gpu_process_names() -> Vec<String> {
 mod tests {
     use super::*;
     use crate::telemetry::{DiskInfo, GpuInfo};
+
+    /// Sir, 2026-12-04: "I also want to be able to disable the notifications JAI gives me, like
+    /// when something is using a lot of RAM". Each warning by its name, all of them with none.
+    #[test]
+    fn sir_switches_each_warning_off_by_its_name() {
+        let order = |action: &str, what: &str| Some(json!({"action": action, "what": what}));
+        for (said, what) in [
+            ("stop warning me about memory", "memory"),
+            ("stop telling me when something is using a lot of ram", "memory"),
+            ("don t warn me about ram anymore", "memory"),
+            ("turn off the ram notifications", "memory"),
+            ("turn the memory warnings off", "memory"),
+            ("no more vram warnings", "graphics memory"),
+            ("disable the graphics memory warnings", "graphics memory"),
+            ("stop warning me when my pc gets hot", "heat"),
+            ("mute the cpu alerts", "processor"),
+            ("stop warning me about disk space", "drive"),
+            ("turn off your notifications", "all"),
+            ("disable all notifications", "all"),
+            ("turn off the pc warnings", "all"),
+            ("stop notifying me", "all"),
+        ] {
+            assert_eq!(command(said), order("off", what), "{said}");
+        }
+        for (said, what) in [("warn me about memory again", "memory"), ("turn the ram warnings back on", "memory"), ("turn on your notifications", "all"), ("enable the heat warnings again", "heat")] {
+            assert_eq!(command(said), order("on", what), "{said}");
+        }
+        assert_eq!(command("which warnings are on?"), Some(json!({"action": "status"})));
+        for said in ["stop telling me", "turn off the weather warnings", "mute discord notifications", "stop the music", "warn me before it rains", "turn off the lights", "stop notifying me when mom messages me"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        // As he says them, they reach the tool.
+        for (said, action, what) in [("Stop warning me about RAM.", "off", "memory"), ("Turn off your notifications.", "off", "all"), ("Warn me about memory again.", "on", "memory")] {
+            let route = crate::phrasings::route(said);
+            assert!(route.as_ref().is_some_and(|(tool, args)| tool.to_string() == "pc_warnings" && args["action"] == action && args["what"] == what), "{said}: {route:?}");
+        }
+        // Each kind has its switch, and one switched off twice is off once.
+        let mut c = crate::config::JaiConfig::default();
+        assert!(c.proactive_alerts && WARNINGS.iter().all(|(word, _)| warns(&c, word)));
+        set_warning(&mut c, "memory", false);
+        set_warning(&mut c, "memory", false);
+        assert_eq!(c.quiet_warnings, ["memory"]);
+        assert!(!warns(&c, Kind::RamFull.warning()) && warns(&c, Kind::VramFull.warning()) && warns(&c, Kind::DiskLow("C:".into()).warning()));
+        set_warning(&mut c, "memory", true);
+        assert!(c.quiet_warnings.is_empty());
+        for kind in [Kind::GpuHot, Kind::CpuHot, Kind::VramFull, Kind::RamFull, Kind::CpuPegged, Kind::DiskLow("D:".into())] {
+            assert!(WARNINGS.iter().any(|(word, _)| *word == kind.warning()), "{kind:?}");
+        }
+    }
 
     fn hot_vram() -> SystemTelemetry {
         SystemTelemetry {

@@ -2746,7 +2746,8 @@ impl Brain {
                 Some(format!("Ready to send to {who}: \"{text}\". Shall I send it, Sir?"))
             }
             "send_whatsapp_message" | "reply_to_last_whatsapp" if out.contains("Sent ") => {
-                let who = args["recipient_name_or_phone"].as_str().filter(|w| !w.is_empty()).unwrap_or("them");
+                // (Whom it went to, as they are saved: "write mom …" → "Sent to Mama, Sir.")
+                let who = out.split("Sent to ").nth(1).and_then(|rest| rest.split(':').next()).or(args["recipient_name_or_phone"].as_str()).filter(|w| !w.is_empty()).unwrap_or("them");
                 Some(if tool == "reply_to_last_whatsapp" { "Reply sent, Sir.".into() } else { format!("Sent to {who}, Sir.") })
             }
             "send_whatsapp_message" | "reply_to_last_whatsapp" => Some(format!("{}, Sir.", first_sentence(out).trim_end_matches('.').split(" (").next().unwrap_or("Done"))),
@@ -4658,6 +4659,7 @@ fn speaks_for_itself(tool: &str) -> bool {
         || crate::street_view::is_tool(tool)
         || crate::model3d::is_tool(tool)
         || crate::kit::is_tool(tool)
+        || tool == crate::whatsapp_client::LINK_TOOL
 }
 
 /// The courtesies a confirmation may consist of on its own.
