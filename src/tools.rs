@@ -298,8 +298,9 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         "media_and_volume_control" => matches!(action, "set_volume" | "volume" | "volume_up" | "volume_down" | "mute" | "unmute" | "get_volume") || action.starts_with("jai_") || action.contains("jai"),
         // His own guide (the phone link itself would restart the tunnel).
         "show_mobile_satellite_instructions" => args["topic"] == "permanent_address",
-        // His WhatsApp window and what he calls people; the link itself is Sir's account.
-        crate::whatsapp_client::LINK_TOOL => matches!(action, "settings" | "status" | "name" | "forget_name"),
+        // His WhatsApp window; the link is Sir's account, and his names for people are kept
+        // in the real memory (a silent session once wrote one there).
+        crate::whatsapp_client::LINK_TOOL => matches!(action, "settings" | "status"),
         // "Get rid of it" says so when there is nothing of his; it never reaches a program.
         "close_application" => bool_arg(args, "own_only") == Some(true),
         // Pictures, live cameras and street view are his blocks; saving writes into Pictures.
@@ -2315,9 +2316,16 @@ mod tests {
             ("discord_call", json!({"action": "listen"})),
             ("shutdown_jai", json!({})),
             ("configure_interface", json!({"start_with_system": true})),
+            // (His WhatsApp account, and the names kept in his real memory.)
+            ("send_whatsapp_message", json!({"recipient_name_or_phone": "mom", "message_text": "x"})),
+            (crate::whatsapp_client::LINK_TOOL, json!({"action": "login"})),
+            (crate::whatsapp_client::LINK_TOOL, json!({"action": "name", "says": "tim", "saved": "x"})),
+            (crate::whatsapp_client::LINK_TOOL, json!({"action": "react", "emoji": "heart"})),
+            ("pc_warnings", json!({"action": "off", "what": "memory"})),
         ] {
             assert!(!stays_inside(name, &args), "{name} {args}");
         }
+        assert!(stays_inside(crate::whatsapp_client::LINK_TOOL, &json!({"action": "status"})) && stays_inside("pc_warnings", &json!({"action": "status"})));
         assert!(!silent_session(), "only `--silent` switches it on");
     }
 
