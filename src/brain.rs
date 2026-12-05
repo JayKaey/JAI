@@ -1048,6 +1048,9 @@ impl Brain {
         } else if let Some(own) = crate::sound_sense::teach_order(&text) {
             // "Learn my claps": the next few he hears are Sir's own (`App::on_acoustic`).
             Some(crate::sound_sense::teach(own))
+        } else if let Some(asked) = crate::docs::asked(&text) {
+            // "What does this PDF say about the deadline?": answered from the document's parts.
+            Some(crate::docs::answer(&self.inner.tools, &self.inner.llm, asked).await)
         } else if let Some(found) = crate::kit_voice::rewrite_selection(&self.inner.tools, &text).await {
             // "Fix the grammar of this": the selection rewritten in its place.
             Some(match found {

@@ -167,6 +167,7 @@ impl OmniInbox {
     async fn handle(&self, tools: &ToolContext, m: WhatsAppMessage) {
         // Sir's own rules and protocols for a message from this sender come first.
         let ruled = crate::kit_notes::wrote(tools, &m);
+        crate::catcher::heard(&m.message_text, &m.sender, false);
         let contact = tools.stark.contacts.resolve(&m.sender).ok();
         let Some(_) = self.active() else {
             // Away Mode: kept for Sir's digest (an urgent one reaches his phone as an alert).

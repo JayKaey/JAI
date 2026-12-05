@@ -1165,6 +1165,9 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
                 crate::kit_screen::sync_layouts(&tools);
                 crate::countdowns::refresh();
             }
+            if ticks == 0 {
+                crate::desktop_notes::restore();
+            }
             ticks += 1;
             let all = rules();
             let waiting: Vec<(String, When)> = tools.protocols.list().into_iter().flat_map(|p| p.when.iter().filter_map(|line| when_of(line)).map(|when| (p.name.clone(), when)).collect::<Vec<_>>()).collect();

@@ -842,6 +842,8 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let limit = usize_arg(args, "limit", 5).clamp(1, 25);
             let filter = str_arg(args, &["filter_query", "filter", "query", "from"]);
             let (count, list) = pim.unread_mail(limit, filter).await?;
+            // A date or a request in one of them is offered for his calendar or a reminder.
+            list.iter().any(|h| crate::catcher::heard(&format!("{}. {}", h.subject, h.snippet), &h.from, false));
             if count == 0 {
                 return Ok(match filter {
                     Some(f) => format!("No unread e-mails matching '{f}'."),

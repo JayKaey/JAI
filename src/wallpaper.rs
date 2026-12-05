@@ -213,10 +213,13 @@ pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Stan
     s.standing.clone()
 }
 
-/// KDE (his windows are X11 ones, under XWayland): no desktop there takes a window behind its
-/// icons, so his stands under every other window instead, over the rect, on every virtual
-/// desktop and off the task manager; Plasma's own desktop lies behind him then. His keys take
-/// their clicks as any window's do: no hook.
+/// KDE (his windows are X11 ones, under XWayland; Sir, 2026-12-05: "i want him to be the real
+/// background. I should still be able to put app icons in front"). His board is a window of the
+/// desktop's own type (`under_icons`), and Plasma's desktop gets his wallpaper (`plasma`), which
+/// leaves it clear: he lies beneath it then, its icons, their selection and its menu in front of
+/// him and Sir's as ever, and a clear layer over the desktop takes the pointer over his keys
+/// alone (`x11::show_keys`). Until the desktop is clear (Plasma not up yet, a scripted session,
+/// the wallpaper to show through his black) he stands over it, under every other window.
 #[cfg(not(windows))]
 pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Standing {
     GAME.store(gaming, Ordering::Release);
@@ -224,33 +227,37 @@ pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Stan
     let now = Instant::now();
     let s = guard.get_or_insert_with(|| State { standing: Standing::Off, since: now, asked: false, hwnd, rect: [0; 4], looked: now, ppp, events: Vec::new(), over: false, held: 0 });
     (s.ppp, s.hwnd) = (ppp.max(0.1), hwnd);
+    // (Asked before he is put in place: a desktop given back is no longer clear for this frame's look.)
+    plasma::wish(want.filter(|_| matches!(s.standing, Standing::On) && hwnd != 0 && plasma::desktop_window(hwnd) && !crate::gui::wallpaper_shows() && !behind_shell()));
     let Some(rect) = want.filter(|_| hwnd != 0) else {
         if matches!(s.standing, Standing::On | Standing::Arriving) {
             // (Back as a window: `gui` gives it its place and shape.)
-            stand(hwnd, None);
+            stand_board(s, None);
             tracing::info!("[DESKTOP] He is the board again: his window is a window again");
         }
         (s.standing, s.since) = (Standing::Off, now);
         return Standing::Off;
     };
+    // Beneath the desktop as soon as it is clear, over it as soon as it is not.
+    let moved = plasma::CLEAR.load(Ordering::Acquire) != ON.load(Ordering::Acquire);
     match s.standing.clone() {
         Standing::Off => {
             (s.standing, s.since, s.rect) = (Standing::Arriving, now, rect);
             tracing::info!("[DESKTOP] He becomes the desktop's background: {}×{} at {},{}", rect[2] - rect[0], rect[3] - rect[1], rect[0], rect[1]);
         }
         Standing::Arriving if s.since.elapsed() > SETTLE => {
-            stand(hwnd, Some(rect));
+            stand_board(s, Some(rect));
             (s.standing, s.since, s.rect, s.looked) = (Standing::On, now, rect, now);
             tracing::info!("[DESKTOP] He stands under every window as the desktop's background");
         }
         // Put in place again every look: the monitors change, and KWin takes no state of a
         // window it does not show yet (at the start it may not).
-        Standing::On if rect != s.rect || s.looked.elapsed() > LOOK_EVERY => {
+        Standing::On if rect != s.rect || s.looked.elapsed() > LOOK_EVERY || moved => {
             if rect != s.rect {
                 tracing::info!("[DESKTOP] The background now covers {}×{} at {},{}", rect[2] - rect[0], rect[3] - rect[1], rect[0], rect[1]);
             }
             (s.rect, s.looked) = (rect, now);
-            stand(hwnd, Some(rect));
+            stand_board(s, Some(rect));
         }
         _ => {}
     }
@@ -270,6 +277,605 @@ pub fn stand(hwnd: isize, rect: Option<[i32; 4]>) {
         wm::place(hwnd, [l, t, r - l, b - t]);
         wm::sink(hwnd);
     }
+}
+
+/// The board over `rect` as the background (`stand`, None undoes it). A window of the desktop's
+/// type lies beneath Plasma's desktop while that is clear, his keys' layer over it, and stands
+/// over it otherwise (the first of its kind, under every other window).
+#[cfg(not(windows))]
+fn stand_board(s: &mut State, rect: Option<[i32; 4]>) {
+    use crate::x11 as wm;
+    let hwnd = s.hwnd;
+    let desktop = rect.is_some() && plasma::desktop_window(hwnd);
+    // Beneath the desktop only with his keys' layer over it. Without it no click reaches his
+    // keys, and a desktop that stands alone on a screen KWin may show as it is, clear, on a
+    // plane of its own (the layer, a window KWin composes, keeps it drawing him).
+    let beneath = wm::show_keys(rect.filter(|_| desktop && plasma::CLEAR.load(Ordering::Acquire)), heard);
+    match rect {
+        Some([l, t, r, b]) if desktop => {
+            // (Kept below too, though his kind lies under every window anyway: that is how his
+            // background is told among the windows, `covered_share`.)
+            wm::keep_below(hwnd, true);
+            wm::skip_taskbar(hwnd, true);
+            wm::sticky(hwnd, true);
+            wm::place(hwnd, [l, t, r - l, b - t]);
+            if beneath {
+                wm::sink(hwnd);
+            } else {
+                wm::raise(hwnd);
+            }
+        }
+        _ => stand(hwnd, rect),
+    }
+    if ON.swap(beneath, Ordering::AcqRel) != beneath {
+        tracing::info!("[DESKTOP] {}", if beneath { "I lie beneath Plasma's desktop: its icons are in front of me, my keys still take their clicks" } else { "I stand over Plasma's desktop, under every window" });
+        // (Nothing of the pointer over his keys is left for a frame that no longer takes it.)
+        (s.events, s.over, s.held) = (Vec::new(), false, 0);
+    }
+}
+
+/// What the pointer did over his keys' layer (on its thread): the board's own pointer input.
+#[cfg(not(windows))]
+fn heard(what: crate::x11::KeyPointer, x: i32, y: i32) {
+    let woke = lock(&STATE).as_mut().is_some_and(|s| on_keys(s, what, x, y));
+    if woke {
+        wake();
+    }
+}
+
+/// One event of the pointer over his keys' layer, at a point on the screen, as the board's
+/// pointer input: whether his board is to draw.
+#[cfg(not(windows))]
+fn on_keys(s: &mut State, what: crate::x11::KeyPointer, x: i32, y: i32) -> bool {
+    use crate::x11::KeyPointer;
+    let kind = match what {
+        KeyPointer::Move | KeyPointer::Gone => MouseKind::Move,
+        KeyPointer::Button(b, true) => MouseKind::Down(b),
+        KeyPointer::Button(b, false) => MouseKind::Up(b),
+        KeyPointer::Wheel(notches) => MouseKind::Wheel(notches),
+    };
+    // (The layer is there only over his keys: anything over it is over one of them.)
+    let over = what != KeyPointer::Gone;
+    took(s, kind, local(s.rect, s.ppp, x, y), over, over).1
+}
+
+/// Whether his board is to be a window of the desktop's own type, to lie beneath Plasma's
+/// desktop: a KDE session where his windows are X11 ones (XWayland), not a scripted one (it
+/// never touches Sir's desktop; `JAI_TAKE_DESKTOP` lets one in a nested Plasma do it). `gui`
+/// asks before the window is made: KWin reads a window's type once.
+#[cfg(not(windows))]
+pub fn under_icons() -> bool {
+    let kde = std::env::var("XDG_CURRENT_DESKTOP").is_ok_and(|d| d.split(':').any(|part| part.eq_ignore_ascii_case("KDE")));
+    kde && std::env::var_os("DISPLAY").is_some() && (!crate::platform::in_test_session() || std::env::var_os("JAI_TAKE_DESKTOP").is_some())
+}
+
+/// Plasma's desktop with his wallpaper (`org.jai.background`): it draws nothing and leaves the
+/// desktop clear, so he shows through it, beneath its icons. Sir's own wallpaper stays in the
+/// desktop's settings, its plugin beside his as `Before`, and is given back when he quits, and
+/// while the wallpaper is to show through his black (Opacity under 100: Plasma's desktop is
+/// wallpaper and icons in one, so it can stand only over him or under him). The desktops of the
+/// screens his board covers are his, in the activity in use; the D-Bus calls run on a thread
+/// of their own.
+///
+/// A clear desktop is not yet one KWin draws him beneath. Its window was made opaque, and Qt
+/// never takes back what it told KWin then: KWin leaves out all that lies beneath it, and the
+/// screen keeps whatever it showed there last (Sir, 2026-12-05: "really really bad graphic
+/// bugs"). So KWin gets a script first (`script`): Plasma's desktop windows on his screens are
+/// a breath less than opaque as a whole, and those KWin blends over him. Afterwards KWin's own
+/// picture is looked at (`drawn`); where he is not in it, the desktop gets its wallpaper back
+/// and he stands over it.
+///
+/// His wallpaper is clear only while he holds `org.jai.Desktop` on the session bus, a name the
+/// bus takes back when its holder ends, however it ends. A desktop left with his wallpaper (a
+/// logout quicker than his goodbye, a crash) is black until he is back, and no hole. (A Plasma
+/// without the service watcher for QML shows it clear at all times, as before.)
+#[cfg(not(windows))]
+mod plasma {
+    use super::lock;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use std::sync::mpsc::{channel, Sender};
+    use std::sync::{Mutex, OnceLock};
+    use std::time::{Duration, Instant};
+
+    pub const PLUGIN: &str = "org.jai.background";
+    /// What Plasma's own wallpaper is.
+    const PLASMAS_OWN: &str = "org.kde.image";
+    /// The name KWin knows his script by.
+    const SCRIPT: &str = "jai-desktop";
+    /// How often the desktops are looked at while he lies beneath them (a monitor plugged in gets
+    /// a desktop of its own, with Plasma's wallpaper).
+    const LOOK_AGAIN: Duration = Duration::from_secs(10);
+    /// How long his board has to lie down beneath a desktop just made clear, and KWin to draw
+    /// it there, before KWin's picture is looked at.
+    const LIES_BY: Duration = Duration::from_secs(3);
+    const DRAWN_BY: Duration = Duration::from_millis(700);
+    /// How long the end waits for Plasma to take its wallpapers back (it loads a picture before
+    /// it answers the next call: a second a screen on a busy PC).
+    const BACK_BY: Duration = Duration::from_secs(5);
+    /// Why he stands over the desktop once KWin's picture showed nothing of him beneath it.
+    const UNDRAWN: &str = "KWin draws nothing of me beneath it";
+    /// The name he holds on the session bus while a desktop is his. His wallpaper is clear only
+    /// while someone holds it (`PACKAGE`): a desktop left with it, however he ended, is black
+    /// as Plasma made it, never a hole that nothing is drawn into.
+    pub const HELD: &str = "org.jai.Desktop";
+
+    /// Plasma's desktop is clear (his wallpaper) on every screen under his board.
+    pub static CLEAR: AtomicBool = AtomicBool::new(false);
+    /// He is to lie beneath it; he ever was in this run (only then is it given back at the end).
+    static WANT: AtomicBool = AtomicBool::new(false);
+    static WANTED: AtomicBool = AtomicBool::new(false);
+    /// He is ending: the desktop has its wallpaper back for good. (His board still draws a few
+    /// frames after that, and each of them wished it clear again: it stayed his, and black.)
+    static ENDED: AtomicBool = AtomicBool::new(false);
+    /// KWin's picture showed nothing of him beneath a clear desktop: he stands over it for the
+    /// rest of this run.
+    static UNSEEN: AtomicBool = AtomicBool::new(false);
+    /// The script KWin holds from this run of his.
+    static SCRIPTED: Mutex<Option<String>> = Mutex::new(None);
+
+    enum Job {
+        /// (The board's rect on the screen.)
+        Take([i32; 4]),
+        /// (Its sender is told when the wallpapers are back.)
+        GiveBack(Option<Sender<()>>),
+    }
+
+    /// Whether the board's window is of the desktop's type (a window's never changes, once made).
+    pub fn desktop_window(hwnd: isize) -> bool {
+        static KNOWN: Mutex<Option<(isize, bool)>> = Mutex::new(None);
+        let mut known = lock(&KNOWN);
+        match *known {
+            Some((window, desktop)) if window == hwnd => desktop,
+            _ => {
+                let desktop = crate::x11::desktop_type(hwnd);
+                *known = Some((hwnd, desktop));
+                desktop
+            }
+        }
+    }
+
+    /// From every frame of the board: the rect it covers while he is to lie beneath the desktop.
+    pub fn wish(board: Option<[i32; 4]>) {
+        static ASKED: Mutex<Option<(Instant, [i32; 4])>> = Mutex::new(None);
+        let board = board.filter(|_| !ENDED.load(Ordering::Acquire));
+        let was = WANT.swap(board.is_some(), Ordering::AcqRel);
+        let mut asked = lock(&ASKED);
+        match board {
+            Some(board) => {
+                if !was || asked.is_none_or(|(at, over)| over != board || at.elapsed() > LOOK_AGAIN) {
+                    *asked = Some((Instant::now(), board));
+                    WANTED.store(true, Ordering::Release);
+                    send(Job::Take(board));
+                }
+            }
+            None if was => {
+                // He stands over the desktop first (this frame's look), then it gets its wallpaper.
+                *asked = None;
+                CLEAR.store(false, Ordering::Release);
+                send(Job::GiveBack(None));
+            }
+            None => {}
+        }
+    }
+
+    /// At the end: Sir's wallpapers back where his lie (if he ever took them in this run), waited
+    /// for a moment at most.
+    pub fn give_back_now() {
+        ENDED.store(true, Ordering::Release);
+        if !WANTED.load(Ordering::Acquire) {
+            return;
+        }
+        WANT.store(false, Ordering::Release);
+        CLEAR.store(false, Ordering::Release);
+        let (done, back) = channel();
+        send(Job::GiveBack(Some(done)));
+        if back.recv_timeout(BACK_BY).is_err() {
+            tracing::warn!("[DESKTOP] Plasma did not answer in time; its wallpapers are given back at my next end");
+        }
+    }
+
+    fn send(job: Job) {
+        static WORKER: OnceLock<Option<Sender<Job>>> = OnceLock::new();
+        let worker = WORKER.get_or_init(|| {
+            let (tx, rx) = channel::<Job>();
+            std::thread::Builder::new()
+                .name("jai-plasma".into())
+                .spawn(move || {
+                    let mut said = String::new();
+                    // (KWin's picture is still to be looked at: he lies beneath a desktop taken in
+                    // this run, and nothing of it was to be seen yet.)
+                    let mut unlooked = false;
+                    for job in rx {
+                        match job {
+                            Job::Take(board) => {
+                                let took = take(board);
+                                let why = took.as_ref().err().cloned().unwrap_or_default();
+                                if why != said && !why.is_empty() {
+                                    tracing::warn!("[DESKTOP] Plasma's desktop stays over me ({why}): I stand over it, under every window");
+                                }
+                                said = why;
+                                CLEAR.store(took.is_ok() && WANT.load(Ordering::Acquire), Ordering::Release);
+                                crate::gui::refresh();
+                                unlooked = took.is_ok() && (unlooked || took == Ok(true));
+                                match unlooked.then(|| seen(board)).flatten() {
+                                    None => {}
+                                    Some(true) => unlooked = false,
+                                    Some(false) => {
+                                        // He stands over the desktop first, then it gets its wallpaper.
+                                        UNSEEN.store(true, Ordering::Release);
+                                        CLEAR.store(false, Ordering::Release);
+                                        crate::gui::refresh();
+                                        tracing::warn!("[DESKTOP] Plasma's desktop is clear, but {UNDRAWN}: it gets its wallpaper back, and I stand over it, under every window");
+                                        (said, unlooked) = (UNDRAWN.into(), false);
+                                        give_back();
+                                    }
+                                }
+                            }
+                            Job::GiveBack(done) => {
+                                give_back();
+                                if let Some(done) = done {
+                                    let _ = done.send(());
+                                }
+                            }
+                        }
+                    }
+                })
+                .ok()
+                .map(|_| tx)
+        });
+        if let Some(worker) = worker {
+            let _ = worker.send(job);
+        }
+    }
+
+    /// The screens to look at: as many as there are monitors (Plasma numbers its from 0).
+    fn screens() -> u32 {
+        (crate::monitors::recent().len() as u32).clamp(1, 16)
+    }
+
+    /// His monitors' rects on the screen (left, top, right, bottom).
+    fn monitors() -> Vec<[i32; 4]> {
+        crate::monitors::recent().iter().map(|m| m.rect).collect()
+    }
+
+    /// The desktops of the screens under `board` get his wallpaper, KWin his script first. Ok
+    /// once each of them has it: true where something of it was done just now.
+    fn take(board: [i32; 4]) -> Result<bool, String> {
+        if UNSEEN.load(Ordering::Acquire) {
+            return Err(UNDRAWN.into());
+        }
+        if on_planes(std::env::var("KWIN_USE_OVERLAYS").ok().as_deref(), &lit_drivers()) {
+            return Err("with this graphics driver KWin shows a desktop on a plane of its own, without what lies beneath it".into());
+        }
+        let home = install()?;
+        let screens = crate::kde::plasma_screens()?;
+        let under = covered(board, &monitors(), &screens);
+        if under.is_empty() {
+            return Err("none of its screens lies under me".into());
+        }
+        let mut new = false;
+        // (Another of him holds the desktops: KWin has one script for the two of them.)
+        if crate::kde::held_elsewhere(HELD) {
+            return Err("another J.A.I. lies beneath Plasma's desktops".into());
+        }
+        // KWin first: a desktop made clear before KWin sees through it keeps old pictures.
+        let places: Vec<[f64; 4]> = screens.iter().filter(|(screen, ..)| under.contains(screen)).map(|(.., place)| *place).collect();
+        let text = script(&places);
+        let mut scripted = lock(&SCRIPTED);
+        if scripted.as_deref() != Some(text.as_str()) || !crate::kde::kwin_script_loaded(SCRIPT) {
+            run(&home, &text)?;
+            *scripted = Some(text);
+            new = true;
+        }
+        drop(scripted);
+        // Then his name: with it his wallpaper is clear, where a desktop already has it.
+        crate::kde::hold(HELD, true).map_err(|e| format!("the name {HELD} is not mine on the session bus: {e}"))?;
+        for (screen, plugin, _) in &screens {
+            let (screen, his) = (*screen, plugin == PLUGIN);
+            if !under.contains(&screen) {
+                // (A screen his board no longer covers: its desktop is Sir's again.)
+                if his {
+                    back(screen)?;
+                }
+                continue;
+            }
+            if his {
+                continue;
+            }
+            if !WANT.load(Ordering::Acquire) {
+                return Err("no longer wanted".into());
+            }
+            crate::kde::set_plasma_wallpaper(PLUGIN, &[("Before", plugin.as_str())], screen)?;
+            match crate::kde::plasma_wallpaper(screen)? {
+                Some((now, _)) if now == PLUGIN => tracing::info!("[DESKTOP] Plasma's desktop on screen {screen} has my wallpaper now (it had '{plugin}'): I show through it, beneath its icons"),
+                _ => return Err(format!("its screen {screen} kept its wallpaper")),
+            }
+            new = true;
+        }
+        Ok(new)
+    }
+
+    /// Every screen's desktop with his wallpaper gets back the one it had, and KWin lets go of
+    /// his script: Plasma's desktops are whole again. His name goes first, so they are black
+    /// meanwhile and never a hole. (Not where another of him holds them: they are his.)
+    fn give_back() {
+        if crate::kde::held_elsewhere(HELD) {
+            return;
+        }
+        let _ = crate::kde::hold(HELD, false);
+        let scripted = lock(&SCRIPTED).take().is_some() || crate::kde::kwin_script_loaded(SCRIPT);
+        crate::kde::kwin_unload(SCRIPT);
+        for screen in 0..screens() {
+            if let Err(e) = back(screen) {
+                return tracing::warn!("[DESKTOP] Plasma's wallpapers could not be given back ({e})");
+            }
+        }
+        if scripted {
+            // (The script once more, with no place of his: every desktop is opaque again, and
+            // KWin lets go of it itself. Let go of from here it might not have run yet.)
+            if let Err(e) = install().and_then(|home| run(&home, &script(&[]))) {
+                tracing::warn!("[DESKTOP] Plasma's desktops stay a breath less than opaque ({e})");
+            }
+        }
+    }
+
+    /// Screen `screen`'s desktop gets back the wallpaper it had, where it has his (an error:
+    /// Plasma does not answer).
+    fn back(screen: u32) -> Result<(), String> {
+        let Some((plugin, before)) = crate::kde::plasma_wallpaper(screen)? else { return Ok(()) };
+        if plugin == PLUGIN {
+            let before = before.filter(|b| !b.is_empty() && b != PLUGIN).unwrap_or_else(|| PLASMAS_OWN.into());
+            match crate::kde::set_plasma_wallpaper(&before, &[], screen) {
+                Ok(()) => tracing::info!("[DESKTOP] Plasma's desktop on screen {screen} has its wallpaper '{before}' back"),
+                Err(e) => tracing::warn!("[DESKTOP] Plasma's desktop on screen {screen} kept mine ({e})"),
+            }
+        }
+        Ok(())
+    }
+
+    /// Has KWin run his script `text` (kept in his package, where KWin reads it from).
+    fn run(home: &std::path::Path, text: &str) -> Result<(), String> {
+        let file = home.join("contents").join("code").join("desktop.js");
+        std::fs::create_dir_all(file.parent().unwrap_or(home)).and_then(|()| std::fs::write(&file, text)).map_err(|e| format!("{}: {e}", file.display()))?;
+        crate::kde::kwin_script(SCRIPT, &file)
+    }
+
+    /// KWin's script: Plasma's desktop windows at these places (x and y as Plasma counts them)
+    /// are a breath less than opaque as a whole, those it makes there later too, and its others
+    /// are opaque. With no place every one of them is opaque again, and KWin lets go of the
+    /// script once it has run it. (KWin's own format; the places are all it is told.)
+    pub fn script(places: &[[f64; 4]]) -> String {
+        let places: Vec<String> = places.iter().map(|[x, y, ..]| format!("[{x}, {y}]")).collect();
+        format!(
+            r#"// J.A.I. lies beneath Plasma's desktop at these places, where its wallpaper is his and clear.
+// Such a window still tells KWin that it hides what lies beneath it, and KWin would draw
+// nothing there. A breath less than opaque as a whole, KWin blends it over him.
+const places = [{}];
+function through(w) {{
+    if (!w || !w.desktopWindow || String(w.resourceClass).indexOf("plasmashell") < 0) {{
+        return;
+    }}
+    const at = w.frameGeometry;
+    const his = places.some(function (p) {{ return Math.abs(at.x - p[0]) < 2 && Math.abs(at.y - p[1]) < 2; }});
+    w.opacity = his ? 0.99 : 1;
+}}
+workspace.windowList().forEach(through);
+if (places.length) {{
+    workspace.windowAdded.connect(through);
+}} else {{
+    // No place is his any more: KWin lets go of this script itself, whenever it got to run it.
+    callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "{SCRIPT}");
+}}
+"#,
+            places.join(", ")
+        )
+    }
+
+    /// The rect around these (left, top, right, bottom).
+    fn around(rects: impl Iterator<Item = [f64; 4]>) -> Option<[f64; 4]> {
+        rects.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])
+    }
+
+    /// Plasma's screens (`kde::plasma_screens`) that `board` covers: those whose middle lies in
+    /// it. `board` and `monitors` are in screen pixels, Plasma's places in its own units: the
+    /// same picture, at another scale where the screens are scaled.
+    pub fn covered(board: [i32; 4], monitors: &[[i32; 4]], screens: &[(u32, String, [f64; 4])]) -> Vec<u32> {
+        let pixels = around(monitors.iter().map(|m| m.map(f64::from)));
+        let plasmas = around(screens.iter().map(|(.., [x, y, w, h])| [*x, *y, x + w, y + h]));
+        let (Some(pixels), Some(plasmas)) = (pixels, plasmas) else { return Vec::new() };
+        let scale = (pixels[2] - pixels[0]) / (plasmas[2] - plasmas[0]).max(1.0);
+        let within = |from: i32, to: i32, at: f64| f64::from(from) <= at && at < f64::from(to);
+        screens
+            .iter()
+            .filter(|(.., [x, y, w, h])| within(board[0], board[2], pixels[0] + (x + w / 2.0 - plasmas[0]) * scale) && within(board[1], board[3], pixels[1] + (y + h / 2.0 - plasmas[1]) * scale))
+            .map(|(screen, ..)| *screen)
+            .collect()
+    }
+
+    /// Whether he is in KWin's picture beneath the desktop made clear, looked at where no window
+    /// covers it. None while nothing of the desktop is to be seen (a window over every monitor,
+    /// or he does not lie beneath it yet): it is looked at again later.
+    fn seen(board: [i32; 4]) -> Option<bool> {
+        let monitors = monitors();
+        let points = open_points(&monitors, board, &windows_over());
+        if points.is_empty() {
+            return None;
+        }
+        let since = Instant::now();
+        while !super::ON.load(Ordering::Acquire) {
+            if since.elapsed() > LIES_BY || !CLEAR.load(Ordering::Acquire) {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        std::thread::sleep(DRAWN_BY);
+        if !CLEAR.load(Ordering::Acquire) || !super::ON.load(Ordering::Acquire) {
+            return None;
+        }
+        match crate::kde::composed().map(|picture| drawn(&picture, &monitors, &points)) {
+            Ok(Some(true)) => tracing::info!("[DESKTOP] KWin's picture of the screen shows me beneath Plasma's desktop"),
+            Ok(Some(false)) => return Some(false),
+            // (Nothing to tell by, now or later: no picture is asked for again.)
+            Ok(None) => tracing::info!("[DESKTOP] KWin's picture of the screen does not tell whether I am drawn beneath Plasma's desktop"),
+            Err(why) => tracing::info!("[DESKTOP] No picture of the screen to see myself in ({why})"),
+        }
+        Some(true)
+    }
+
+    /// The rects (left, top, right, bottom) of the windows over the desktop, as KWin lists them:
+    /// all but the minimized ones and those kept below (his board, his keys' layer). Empty where
+    /// KWin lends no list: the whole desktop counts as open then.
+    // shortcut: KWin's and XWayland's coordinates are taken as one, as in `covered_share`.
+    fn windows_over() -> Vec<[i32; 4]> {
+        use crate::plasma::state;
+        let over = |w: &crate::plasma::Window| !w.is(state::MINIMIZED) && !w.is(state::KEEP_BELOW);
+        crate::plasma::windows().iter().filter(|w| over(w)).map(|w| w.geometry).map(|[x, y, width, height]| [x, y, x + width, y + height]).collect()
+    }
+
+    /// Where KWin's picture is looked at: a grid of points over each monitor `board` covers,
+    /// without those under a window (`over`).
+    pub fn open_points(monitors: &[[i32; 4]], board: [i32; 4], over: &[[i32; 4]]) -> Vec<(i32, i32)> {
+        /// (Points along each side of a monitor.)
+        const GRID: i32 = 12;
+        let within = |r: &[i32; 4], (x, y): (i32, i32)| r[0] <= x && x < r[2] && r[1] <= y && y < r[3];
+        monitors
+            .iter()
+            .filter(|m| board[0] <= m[0] && board[1] <= m[1] && m[2] <= board[2] && m[3] <= board[3])
+            .flat_map(|m| (1..GRID).flat_map(move |i| (1..GRID).map(move |j| (m[0] + (m[2] - m[0]) * i / GRID, m[1] + (m[3] - m[1]) * j / GRID))))
+            .filter(|point| !over.iter().any(|window| within(window, *point)))
+            .collect()
+    }
+
+    /// Whether KWin's picture of every monitor shows something at these points of the screen.
+    /// Where KWin draws nothing (a clear desktop, what lies beneath it left out) its picture is
+    /// clear. None where the picture does not tell (it is not one of these monitors).
+    pub fn drawn(picture: &image::RgbaImage, monitors: &[[i32; 4]], points: &[(i32, i32)]) -> Option<bool> {
+        let all = around(monitors.iter().map(|m| m.map(f64::from)))?;
+        let scale = f64::from(picture.width()) / (all[2] - all[0]).max(1.0);
+        if (f64::from(picture.height()) - (all[3] - all[1]) * scale).abs() > 2.0 {
+            return None;
+        }
+        let at = |&(x, y): &(i32, i32)| picture.get_pixel_checked(((f64::from(x) - all[0]) * scale) as u32, ((f64::from(y) - all[1]) * scale) as u32);
+        let mut pixels = points.iter().filter_map(at).peekable();
+        pixels.peek()?;
+        Some(pixels.all(|pixel| pixel[3] >= 128))
+    }
+
+    /// Whether KWin may show a window on a hardware plane of its own beside what it composes:
+    /// what `KWIN_USE_OVERLAYS` says (a number, as KWin reads it), else KWin's own rule, Intel's
+    /// drivers alone. A desktop that calls itself opaque goes on such a plane as it is, clear,
+    /// and what lies beneath it is left out whatever his script says: he does not lie there.
+    pub fn on_planes(told: Option<&str>, drivers: &[String]) -> bool {
+        match told {
+            Some(told) => told.trim().parse::<i64>().unwrap_or(0) != 0,
+            None => drivers.iter().any(|d| d == "i915" || d == "xe"),
+        }
+    }
+
+    /// The kernel drivers of the graphics cards a screen is plugged into ("nvidia", "amdgpu").
+    fn lit_drivers() -> Vec<String> {
+        let mut drivers = Vec::new();
+        for entry in std::fs::read_dir("/sys/class/drm").into_iter().flatten().flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            // ("card1-DP-2" is a socket of card1.)
+            let Some((card, _)) = name.split_once('-') else { continue };
+            if !std::fs::read_to_string(entry.path().join("status")).is_ok_and(|s| s.trim() == "connected") {
+                continue;
+            }
+            let driver = std::fs::read_link(format!("/sys/class/drm/{card}/device/driver")).ok().and_then(|d| d.file_name().map(|n| n.to_string_lossy().into_owned()));
+            drivers.extend(driver.filter(|d| !drivers.contains(d)));
+        }
+        drivers
+    }
+
+    /// His wallpaper as a Plasma package (`~/.local/share/plasma/wallpapers/org.jai.background`):
+    /// a desktop window made clear, and the one setting it keeps (`Before`). Written only when it
+    /// differs from what is there. (Where the package lies.)
+    fn install() -> Result<std::path::PathBuf, String> {
+        let home = crate::installer::data_home().ok_or("no home folder")?.join("plasma").join("wallpapers").join(PLUGIN);
+        for (file, text) in PACKAGE {
+            let path = home.join(file);
+            if std::fs::read_to_string(&path).is_ok_and(|now| now == *text) {
+                continue;
+            }
+            std::fs::create_dir_all(path.parent().unwrap_or(&home)).and_then(|()| std::fs::write(&path, text)).map_err(|e| format!("{}: {e}", path.display()))?;
+        }
+        Ok(home)
+    }
+
+    /// The package's files. (Plasma's own format; Qt draws the desktop.)
+    pub const PACKAGE: [(&str, &str); 3] = [
+        (
+            "metadata.json",
+            r#"{
+    "KPackageStructure": "Plasma/Wallpaper",
+    "KPlugin": {
+        "Id": "org.jai.background",
+        "Name": "J.A.I.",
+        "Description": "J.A.I. draws the background himself, behind the icons",
+        "License": "GPL-2.0-or-later",
+        "Version": "1"
+    },
+    "X-Plasma-API-Minimum-Version": "6.0"
+}
+"#,
+        ),
+        (
+            "contents/ui/main.qml",
+            r#"import QtQuick
+import QtQuick.Window
+import org.kde.plasma.plasmoid
+
+// J.A.I. draws the desktop's background himself, in a window beneath this one. While he is
+// there (he holds org.jai.Desktop on the session bus) the desktop is clear where its wallpaper
+// would be, so he shows through behind the icons. Without him it is black, as Plasma made it:
+// never a hole that nothing is drawn into.
+WallpaperItem {
+    id: root
+    // The watcher of his name. Null where this Plasma has none for QML: clear at all times then.
+    property QtObject his: null
+    property bool asked: false
+    readonly property bool clear: asked && (his === null || his.registered)
+    Component.onCompleted: {
+        try {
+            his = Qt.createQmlObject('import org.kde.plasma.workspace.dbus as DBus; DBus.DBusServiceWatcher { busType: DBus.BusType.Session; watchedService: "org.jai.Desktop" }', root)
+        } catch (e) {
+            his = null
+        }
+        asked = true
+    }
+    Binding {
+        target: root.Window.window
+        property: "color"
+        value: root.clear ? "transparent" : "black"
+        when: root.Window.window !== null
+    }
+}
+"#,
+        ),
+        (
+            "contents/config/main.xml",
+            r#"<?xml version="1.0" encoding="UTF-8"?>
+<kcfg xmlns="http://www.kde.org/standards/kcfg/1.0"
+      xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+      xsi:schemaLocation="http://www.kde.org/standards/kcfg/1.0 http://www.kde.org/standards/kcfg/1.0/kcfg.xsd">
+  <kcfgfile name=""/>
+  <group name="General">
+    <entry name="Before" type="String">
+      <label>The wallpaper the desktop had before J.A.I.'s</label>
+      <default>org.kde.image</default>
+    </entry>
+  </group>
+</kcfg>
+"#,
+        ),
+    ];
+}
+
+/// At the end (KDE): Plasma's desktop gets Sir's wallpaper back, before the board goes.
+#[cfg(not(windows))]
+pub fn give_back_desktop() {
+    plasma::give_back_now();
 }
 
 /// Asks the desktop to take window `hwnd` behind its icons at `rect` (on the Win32 worker: the
@@ -326,7 +932,6 @@ pub enum MouseKind {
     Down(u8),
     Up(u8),
     /// Notches of the wheel (away from Sir is positive).
-    #[cfg_attr(not(windows), allow(dead_code))]
     Wheel(f32),
 }
 
@@ -417,9 +1022,8 @@ pub fn demo_mouse(step: u8, x: i32, y: i32) -> Option<bool> {
     (step == 1).then_some(ours)
 }
 
-/// Asks the board for a frame, from the hook's thread, without ever waiting: a thread of its
-/// own does the asking, at most every few milliseconds.
-#[cfg(windows)]
+/// Asks the board for a frame, from the hook's thread (KDE: his keys' layer's), without ever
+/// waiting: a thread of its own does the asking, at most every few milliseconds.
 fn wake() {
     static WAKER: std::sync::OnceLock<Option<std::sync::mpsc::Sender<()>>> = std::sync::OnceLock::new();
     let waker = WAKER.get_or_init(|| {
@@ -460,8 +1064,41 @@ pub fn after_frame(ctx: &egui::Context) {
     }
     let (held, hovered): (bool, Vec<egui::Id>) = ctx.interaction_snapshot(|s| (s.dragged.is_some(), s.hovered.iter().copied().collect()));
     // (Behind the media alone, whole mode, his keys are not there to be pressed.)
-    let hot = crate::bg_media::board_shown() && (held || hovered.into_iter().any(|id| ctx.read_response(id).is_some_and(|r| r.sense.click || r.sense.drag)));
+    let shown = crate::bg_media::board_shown();
+    let hot = shown && (held || hovered.into_iter().any(|id| ctx.read_response(id).is_some_and(|r| r.sense.click || r.sense.drag)));
     HOT.store(hot, Ordering::Release);
+    // KDE: his keys' layer over the desktop takes the pointer where his keys are now.
+    #[cfg(not(windows))]
+    {
+        static SHAPED: Mutex<Vec<[i32; 4]>> = Mutex::new(Vec::new());
+        let keys = if shown { key_rects(ctx) } else { Vec::new() };
+        let mut shaped = lock(&SHAPED);
+        if *shaped != keys {
+            crate::x11::shape_keys(&keys);
+            *shaped = keys;
+        }
+    }
+}
+
+/// Where his keys are in this frame of the board (anything that takes a click or a drag), in the
+/// window's pixels from its corner: left, top, width, height.
+#[cfg(not(windows))]
+fn key_rects(ctx: &egui::Context) -> Vec<[i32; 4]> {
+    let (ppp, screen) = (ctx.pixels_per_point(), ctx.screen_rect());
+    let mut keys: Vec<[i32; 4]> = ctx.viewport(|v| {
+        v.this_pass.widgets.layers().flat_map(|(_, widgets)| widgets).filter(|w| w.enabled && (w.sense.click || w.sense.drag)).map(|w| w.interact_rect.intersect(screen)).filter(|r| r.is_positive()).map(|r| pixels(r, ppp)).collect()
+    });
+    keys.sort_unstable();
+    keys.dedup();
+    keys
+}
+
+/// A rect of points as whole pixels that hold it (left, top, width, height).
+#[cfg(not(windows))]
+fn pixels(r: Rect, ppp: f32) -> [i32; 4] {
+    let (l, t) = ((r.left() * ppp).floor() as i32, (r.top() * ppp).floor() as i32);
+    let (right, bottom) = ((r.right() * ppp).ceil() as i32, (r.bottom() * ppp).ceil() as i32);
+    [l, t, right - l, bottom - t]
 }
 
 // ---------------------------------------------------------------- is he seen? the orb ----
@@ -910,6 +1547,192 @@ mod tests {
         // The wheel over one of his lists.
         assert_eq!(took(&mut s, MouseKind::Wheel(-1.0), at, true, true), (true, true));
         assert_eq!(took(&mut s, MouseKind::Wheel(-1.0), at, true, false), (false, false));
+    }
+
+    /// KDE: beneath Plasma's desktop he hears the pointer only through his keys' layer, which is
+    /// there only over his keys. What it hears is the board's pointer, at the board's own points.
+    #[cfg(not(windows))]
+    #[test]
+    fn the_pointer_over_his_keys_layer_is_the_boards_pointer() {
+        use crate::x11::KeyPointer;
+        let mut s = State { ppp: 1.25, ..state() };
+        let at = local(s.rect, s.ppp, 100, 50);
+        assert_eq!(at, pos2(944.0, 272.0), "screen pixels to the board's points, from his window's corner");
+        assert!(on_keys(&mut s, KeyPointer::Move, 100, 50));
+        assert!(matches!(s.events.as_slice(), [egui::Event::PointerMoved(p)] if *p == at));
+        // A click on one of his keys: pressed and let go, for him alone.
+        assert!(on_keys(&mut s, KeyPointer::Button(0, true), 100, 50));
+        assert_eq!(s.held, 1);
+        // (Held, the pointer leaves the key and the layer: he still follows it, and the release.)
+        assert!(on_keys(&mut s, KeyPointer::Gone, 400, 300));
+        assert!(matches!(s.events.last(), Some(egui::Event::PointerMoved(p)) if *p == local(s.rect, s.ppp, 400, 300)));
+        assert!(on_keys(&mut s, KeyPointer::Button(0, false), 400, 300));
+        assert_eq!(s.held, 0);
+        let buttons: Vec<bool> = s.events.iter().filter_map(|e| if let egui::Event::PointerButton { pressed, button: egui::PointerButton::Primary, .. } = e { Some(*pressed) } else { None }).collect();
+        assert_eq!(buttons, [true, false]);
+        // Off his keys, nothing held: the pointer is gone for him, once.
+        s.events.clear();
+        assert!(on_keys(&mut s, KeyPointer::Move, 100, 50));
+        assert!(on_keys(&mut s, KeyPointer::Gone, 90, 50));
+        assert!(matches!(s.events.last(), Some(egui::Event::PointerGone)));
+        assert!(!on_keys(&mut s, KeyPointer::Gone, 90, 50), "gone is gone once");
+        // The right button and the wheel over a key.
+        s.events.clear();
+        assert!(on_keys(&mut s, KeyPointer::Button(1, true), 100, 50));
+        assert!(matches!(s.events.last(), Some(egui::Event::PointerButton { button: egui::PointerButton::Secondary, pressed: true, .. })));
+        assert!(on_keys(&mut s, KeyPointer::Button(1, false), 100, 50));
+        assert!(on_keys(&mut s, KeyPointer::Wheel(1.0), 100, 50));
+        assert!(matches!(s.events.last(), Some(egui::Event::MouseWheel { delta, .. }) if delta.y == 1.0));
+    }
+
+    /// KDE: his keys' layer takes the pointer where the board has something to click or drag,
+    /// in whole pixels round it, and nowhere else (a label, a picture, the bare canvas).
+    #[cfg(not(windows))]
+    #[test]
+    fn his_keys_are_where_the_board_takes_a_click_or_a_drag() {
+        let ctx = egui::Context::default();
+        let raw = || {
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(pos2(0.0, 0.0), vec2(800.0, 600.0))), ..Default::default() };
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
+            raw
+        };
+        let mut keys = Vec::new();
+        for _ in 0..2 {
+            let _ = ctx.run(raw(), |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                    ui.interact(Rect::from_min_size(pos2(10.0, 20.0), vec2(30.0, 10.5)), egui::Id::new("key"), egui::Sense::click());
+                    ui.interact(Rect::from_min_size(pos2(100.0, 100.0), vec2(50.0, 50.0)), egui::Id::new("handle"), egui::Sense::drag());
+                    ui.interact(Rect::from_min_size(pos2(200.0, 200.0), vec2(80.0, 80.0)), egui::Id::new("picture"), egui::Sense::hover());
+                    ui.add_enabled_ui(false, |ui| ui.interact(Rect::from_min_size(pos2(300.0, 300.0), vec2(20.0, 20.0)), egui::Id::new("off"), egui::Sense::click()));
+                    ui.interact(Rect::from_min_size(pos2(790.0, 590.0), vec2(40.0, 40.0)), egui::Id::new("edge"), egui::Sense::click());
+                });
+                keys = key_rects(ctx);
+            });
+        }
+        assert_eq!(keys, vec![[15, 30, 45, 16], [150, 150, 75, 75], [1185, 885, 15, 15]], "the key, the handle, and the edge's part on the screen");
+        assert_eq!(pixels(Rect::from_min_max(pos2(0.4, 0.4), pos2(1.2, 1.2)), 1.0), [0, 0, 2, 2], "every pixel it touches");
+    }
+
+    /// KDE: his wallpaper's package names itself as Plasma finds it and keeps the wallpaper the
+    /// desktop had. It leaves the desktop clear only while his name is held on the session bus:
+    /// left alone it is black, not a hole KWin draws nothing into (Sir, 2026-12-05). Where a
+    /// Plasma has no watcher for QML it still loads, clear at all times.
+    #[cfg(not(windows))]
+    #[test]
+    fn his_plasma_wallpaper_is_clear_while_he_is_there_and_keeps_the_one_before() {
+        let file = |name: &str| plasma::PACKAGE.iter().find(|(f, _)| *f == name).map(|(_, text)| *text).unwrap_or_default();
+        let meta: serde_json::Value = serde_json::from_str(file("metadata.json")).expect("metadata.json is JSON");
+        assert_eq!(meta["KPlugin"]["Id"], plasma::PLUGIN);
+        assert_eq!(meta["KPackageStructure"], "Plasma/Wallpaper");
+        let qml = file("contents/ui/main.qml");
+        assert!(qml.contains(&format!("DBus.DBusServiceWatcher {{ busType: DBus.BusType.Session; watchedService: \"{}\" }}", plasma::HELD)), "it watches the name he holds");
+        assert!(qml.contains("readonly property bool clear: asked && (his === null || his.registered)"), "clear while the name is held, or where there is no watcher");
+        assert!(qml.contains("value: root.clear ? \"transparent\" : \"black\""));
+        assert!(qml.contains("} catch (e) {\n            his = null"), "a Plasma without the watcher still loads it");
+        assert!(file("contents/config/main.xml").contains("<entry name=\"Before\" type=\"String\">"));
+    }
+
+    /// Sir's three monitors as the screen has them, and as Plasma numbers and places them (the
+    /// first in the middle, one to its right, one upright on the left).
+    #[cfg(not(windows))]
+    fn sirs_screens() -> (Vec<[i32; 4]>, Vec<(u32, String, [f64; 4])>) {
+        let image = || "org.kde.image".to_string();
+        (
+            vec![[1080, 187, 3640, 1627], [0, 0, 1080, 1920], [3640, 187, 6200, 1627]],
+            vec![(0, image(), [1080.0, 187.0, 2560.0, 1440.0]), (1, image(), [3640.0, 187.0, 2560.0, 1440.0]), (2, image(), [0.0, 0.0, 1080.0, 1920.0])],
+        )
+    }
+
+    /// KDE: only the desktops of the screens his board covers become his (Sir, 2026-12-05: a
+    /// board on one monitor left the two others without their wallpaper).
+    #[cfg(not(windows))]
+    #[test]
+    fn only_the_screens_under_his_board_are_his() {
+        let (monitors, screens) = sirs_screens();
+        assert_eq!(plasma::covered([0, 0, 6200, 1920], &monitors, &screens), vec![0, 1, 2], "across every monitor");
+        assert_eq!(plasma::covered([0, 0, 1080, 1920], &monitors, &screens), vec![2], "on the upright one alone");
+        assert_eq!(plasma::covered([1080, 187, 3640, 1627], &monitors, &screens), vec![0], "on the first alone");
+        assert_eq!(plasma::covered([1080, 187, 6200, 1627], &monitors, &screens), vec![0, 1]);
+        // Scaled screens (150 %): Plasma counts in its own units, the screen in pixels.
+        let scaled = [(0, String::new(), [0.0, 0.0, 2560.0, 1440.0]), (1, String::new(), [2560.0, 0.0, 2560.0, 1440.0])];
+        let pixels = [[0, 0, 3840, 2160], [3840, 0, 7680, 2160]];
+        assert_eq!(plasma::covered([3840, 0, 7680, 2160], &pixels, &scaled), vec![1]);
+        assert_eq!(plasma::covered([0, 0, 7680, 2160], &pixels, &scaled), vec![0, 1]);
+        // Nothing known of the monitors, or of Plasma's screens: none is taken.
+        assert_eq!(plasma::covered([0, 0, 6200, 1920], &[], &screens), Vec::<u32>::new());
+        assert_eq!(plasma::covered([0, 0, 6200, 1920], &monitors, &[]), Vec::<u32>::new());
+    }
+
+    /// KDE: KWin's script names the places of the desktops he lies beneath, makes those a breath
+    /// less than opaque (a whole per cent: older KWins round it on a change of focus) and the
+    /// others opaque; told no place, it makes every one opaque again.
+    #[cfg(not(windows))]
+    #[test]
+    fn kwins_script_sees_through_the_desktops_he_lies_beneath() {
+        let (_, screens) = sirs_screens();
+        let places: Vec<[f64; 4]> = screens.iter().map(|(.., place)| *place).collect();
+        let text = plasma::script(&places[1..]);
+        assert!(text.contains("const places = [[3640, 187], [0, 0]];"), "{text}");
+        assert!(text.contains("w.opacity = his ? 0.99 : 1;"), "{text}");
+        assert!(text.contains("w.desktopWindow") && text.contains("indexOf(\"plasmashell\")"), "Plasma's desktop windows alone, never his own board");
+        assert!(text.contains("workspace.windowList().forEach(through);") && text.contains("workspace.windowAdded.connect(through);"), "those there, and those to come");
+        assert!(plasma::script(&[]).contains("const places = [];"));
+        assert!(text.contains("if (places.length) {") && text.contains("\"unloadScript\", \"jai-desktop\""), "with no place KWin lets go of the script once it has run it");
+        assert!(plasma::script(&[[1706.5, 0.0, 1706.5, 960.0]]).contains("const places = [[1706.5, 0]];"), "a scaled screen's place");
+        assert_eq!(text.matches('{').count(), text.matches('}').count());
+    }
+
+    /// KDE: KWin's picture tells whether he is drawn beneath a clear desktop. Where KWin left
+    /// him out the picture is clear there, and he must not stay beneath it (Sir, 2026-12-05:
+    /// "really really bad graphic bugs": the screen kept old pictures where KWin drew nothing).
+    #[cfg(not(windows))]
+    #[test]
+    fn kwins_picture_tells_whether_he_is_drawn_beneath_the_desktop() {
+        let (monitors, _) = sirs_screens();
+        // The picture at a tenth: opaque on the monitors, clear in the corners no monitor has.
+        let picture = |hole: Option<[i32; 4]>| {
+            image::RgbaImage::from_fn(620, 192, |x, y| {
+                let (x, y) = (x as i32 * 10 + 5, y as i32 * 10 + 5);
+                let inside = |r: &[i32; 4]| r[0] <= x && x < r[2] && r[1] <= y && y < r[3];
+                image::Rgba([0, 0, 0, if monitors.iter().any(inside) && !hole.as_ref().is_some_and(inside) { 255 } else { 0 }])
+            })
+        };
+        let all = [0, 0, 6200, 1920];
+        let open = |over: &[[i32; 4]]| plasma::open_points(&monitors, all, over);
+        assert_eq!(open(&[]).len(), 3 * 121, "a grid over each of his monitors");
+        assert_eq!(plasma::drawn(&picture(None), &monitors, &open(&[])), Some(true), "the corners no monitor has are not looked at");
+        assert_eq!(plasma::drawn(&picture(Some(monitors[1])), &monitors, &open(&[])), Some(false), "nothing drawn on the upright monitor");
+        assert_eq!(plasma::drawn(&picture(Some([1500, 600, 2100, 900])), &monitors, &open(&[])), Some(false), "a part of the desktop between two windows");
+        assert_eq!(plasma::drawn(&picture(Some(monitors[1])), &monitors, &plasma::open_points(&monitors, monitors[0], &[])), Some(true), "a monitor his board does not cover is not his to judge");
+        // Under a window nothing of the desktop is to be seen: only what is open is looked at
+        // (Sir's afternoon: a window over each monitor, whole).
+        assert!(open(&monitors).is_empty(), "nothing to look at yet");
+        let right = open(&monitors[..2]);
+        assert_eq!(right.len(), 121, "the right monitor alone is open");
+        assert_eq!(plasma::drawn(&picture(Some(monitors[2])), &monitors, &right), Some(false));
+        assert_eq!(plasma::drawn(&picture(Some(monitors[1])), &monitors, &right), Some(true), "(under a window the picture shows that window)");
+        assert_eq!(open(&[[1080, 187, 2360, 1627]]).len(), 2 * 121 + 6 * 11, "half a monitor under a window: its other half is looked at");
+        // A picture of other monitors, or no point to look at: it does not tell.
+        assert_eq!(plasma::drawn(&image::RgbaImage::new(620, 300), &monitors, &open(&[])), None);
+        assert_eq!(plasma::drawn(&picture(None), &monitors, &[]), None);
+        assert_eq!(plasma::drawn(&picture(None), &[], &open(&[])), None);
+        assert!(plasma::open_points(&monitors, [5000, 5000, 6000, 6000], &[]).is_empty(), "no monitor under such a board");
+    }
+
+    /// KDE: where KWin may put a desktop on a hardware plane of its own he does not lie beneath
+    /// it: on Intel's drivers (KWin's own rule), or where `KWIN_USE_OVERLAYS` says so.
+    #[cfg(not(windows))]
+    #[test]
+    fn he_does_not_lie_beneath_a_desktop_kwin_shows_on_a_plane_of_its_own() {
+        let drivers = |names: &[&str]| names.iter().map(|n| n.to_string()).collect::<Vec<_>>();
+        assert!(!plasma::on_planes(None, &drivers(&["nvidia"])));
+        assert!(!plasma::on_planes(None, &drivers(&["amdgpu"])));
+        assert!(!plasma::on_planes(None, &[]));
+        assert!(plasma::on_planes(None, &drivers(&["i915"])));
+        assert!(plasma::on_planes(None, &drivers(&["nvidia", "xe"])), "a laptop whose screen hangs on Intel's card");
+        assert!(plasma::on_planes(Some("1"), &drivers(&["nvidia"])));
+        assert!(!plasma::on_planes(Some("0"), &drivers(&["i915"])));
+        assert!(!plasma::on_planes(Some("yes"), &drivers(&["i915"])), "KWin reads a number: anything else is 0");
     }
 
     #[test]

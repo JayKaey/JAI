@@ -12,12 +12,34 @@ pub fn raise_thread_priority(audio: bool) {
         // SAFETY: adjusts only the current thread's priority.
         let _ = unsafe { SetThreadPriority(GetCurrentThread(), priority) };
     }
-    #[cfg(not(windows))]
+    // Raising a thread needs a privilege on Linux, which RealtimeKit (rtkit, the service PipeWire
+    // raises its own threads through) has: it lowers the thread's niceness on request. Left at 0,
+    // the HUD's thread had its turns taken by Whisper's and Kokoro's sixteen workers, and his
+    // frames stuttered while he listened, thought or spoke (Sir, 2026-12-05: "on linux he doesnt
+    // work as smooth as on windows"). Threads the thread starts inherit it, as Whisper's workers
+    // do from the STT thread: above everything else, as `urgent` makes them on Windows. Without
+    // rtkit (or a bus that does not answer within half a second) it stays where it is.
+    #[cfg(target_os = "linux")]
     {
-        // Raising priority needs CAP_SYS_NICE on Linux; the default scheduler is fine for
-        // the VAD (≈1 % of a core) so this is intentionally a no-op.
-        let _ = audio;
+        // SAFETY: gettid has no preconditions.
+        let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u64;
+        let nice: i32 = if audio { -11 } else { -10 };
+        let (tx, rx) = std::sync::mpsc::channel();
+        let asked = std::thread::Builder::new().name("jai-rtkit".into()).spawn(move || {
+            let raised = zbus::blocking::Connection::system()
+                .and_then(|bus| bus.call_method(Some("org.freedesktop.RealtimeKit1"), "/org/freedesktop/RealtimeKit1", Some("org.freedesktop.RealtimeKit1"), "MakeThreadHighPriority", &(tid, nice)).map(drop))
+                .map_err(|e| e.to_string());
+            let _ = tx.send(raised);
+        });
+        let name = std::thread::current().name().unwrap_or("?").to_string();
+        match asked.ok().and_then(|_| rx.recv_timeout(std::time::Duration::from_millis(500)).ok()) {
+            Some(Ok(())) => tracing::info!("[PRIORITY] '{name}' runs at nice {nice} (rtkit)"),
+            Some(Err(e)) => tracing::warn!("[PRIORITY] rtkit would not raise '{name}': {e}"),
+            None => tracing::warn!("[PRIORITY] rtkit did not answer for '{name}'"),
+        }
     }
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let _ = audio;
 }
 
 /// While it lives the whole process runs above normal priority. whisper.cpp starts its own

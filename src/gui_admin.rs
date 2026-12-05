@@ -329,9 +329,10 @@ mod tests {
     fn the_admin_window_lists_every_window() {
         let _look = crate::holo_theme::look_for_pictures();
         let main = pc("");
-        let mut stage = Stage::new(egui::vec2(720.0, 1120.0));
+        // (Tall enough for the whole list unscrolled: the window itself scrolls it.)
+        let mut stage = Stage::new(egui::vec2(720.0, 1240.0));
         let frame = stage.frames(4, &mut |ctx| {
-            egui::Window::new("admin").title_bar(false).fixed_pos(egui::pos2(10.0, 10.0)).fixed_size(egui::vec2(680.0, 1080.0)).show(ctx, |ui| body(ui, &main));
+            egui::Window::new("admin").title_bar(false).fixed_pos(egui::pos2(10.0, 10.0)).fixed_size(egui::vec2(680.0, 1200.0)).show(ctx, |ui| body(ui, &main));
         });
         stage.raster(&frame).save("panel_admin");
         assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());

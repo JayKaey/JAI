@@ -1549,7 +1549,8 @@ fn re(p: &str) -> Regex {
 /// (`intents::hud_view_command`).
 pub fn voice_intent(text: &str) -> Option<Intent> {
     let s = crate::intents::normalize_phrase(text);
-    if s.is_empty() || s.split_whitespace().count() > 22 {
+    // ("Zeig mir das Bild von Mama" is the picture Mama sent on WhatsApp.)
+    if s.is_empty() || s.split_whitespace().count() > 22 || crate::whatsapp_media::command(&s).is_some() {
         return None;
     }
     if let Some(args) = crate::street_view::phrase(&s) {

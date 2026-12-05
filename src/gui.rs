@@ -1343,6 +1343,10 @@ fn open_window(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) -> Result<(
         .with_icon(Arc::new(window_icon().unwrap_or_default()))
         // (As the background he never takes the keyboard.)
         .with_active(!quiet && !background);
+    // KDE: as the background, a window of the desktop's own type, to lie beneath Plasma's desktop
+    // and its icons (`wallpaper::under_icons`; KWin reads a window's type once, when it is shown).
+    #[cfg(not(windows))]
+    let viewport = if background && crate::wallpaper::under_icons() { viewport.with_window_type(egui::X11WindowType::Desktop) } else { viewport };
     // Fullscreen: pinned to its monitor's full resolution (the primary's at (0, 0), or the one
     // `--monitor` named) from the first frame.
     let viewport = match geometry.position {
@@ -1474,15 +1478,29 @@ fn refresh_times() -> (i64, Duration) {
     (last, Duration::from_secs_f64((last + period - now) as f64 / hz as f64))
 }
 
-/// On Linux the same from a train of refreshes at the fastest monitor's rate (`display_hz`).
-// shortcut: the train's phase is not the screen's own; read Present's vblank notices if frames judder.
+/// On Linux the same from the screen's own refreshes under his board, as the X server counts them
+/// (`x11::refreshes`), while they come at the fastest monitor's rate (`display_hz`); else from a
+/// train of refreshes at that rate. (The train alone ran at the rate rounded to whole hertz and
+/// at a phase of its own: it slid through the compositor's frames, and every few seconds a
+/// frame of his came a refresh late and the next two in one.)
 #[cfg(not(windows))]
 fn refresh_times() -> (i64, Duration) {
-    static START: std::sync::LazyLock<Instant> = std::sync::LazyLock::new(Instant::now);
-    let period = 1e9 / f64::from(display_hz().clamp(30.0, 500.0));
-    let now = START.elapsed().as_nanos() as f64;
-    let n = (now / period).floor();
-    (n as i64, Duration::from_nanos(((n + 1.0) * period - now) as u64))
+    let counted = crate::x11::refreshes(SHARED.hwnd.load(Ordering::Acquire));
+    refresh_by(crate::x11::now_us() as f64, counted, 1e6 / f64::from(display_hz().clamp(30.0, 500.0)))
+}
+
+/// The number of the refresh at or before `now` and the time until the next one (microseconds):
+/// on from the last one the X server `counted` while they come `rate` apart, else in a train
+/// of that rate. (A covered or resting board's refreshes are not the screen's: XWayland counts
+/// those by a timer of its own.)
+#[cfg(not(windows))]
+fn refresh_by(now: f64, counted: Option<(u64, u64, f64)>, rate: f64) -> (i64, Duration) {
+    let (first, phase, period) = match counted {
+        Some((number, at, each)) if (each / rate - 1.0).abs() < 0.1 && now - (at as f64) < 1e6 => (number as i64, at as f64, each),
+        _ => (0, 0.0, rate),
+    };
+    let n = ((now - phase) / period).floor();
+    (first + n as i64, Duration::from_nanos((((n + 1.0) * period + phase - now) * 1e3).max(0.0) as u64))
 }
 
 /// The refresh at or before `now` in the train of `period` through DWM's `vblank`, which may
@@ -1846,10 +1864,11 @@ impl HudModel {
                             faded: true,
                             interrupted: false,
                             partial: false,
-                            at: clock_now(),
+                            // (When it was said, not when it was read back: "[USER // 2026-12-04 19:32]".)
+                            at: time,
                             card: None,
-                        clip: None,
-                        power: None,
+                            clip: None,
+                            power: None,
                         });
                     }
                     self.push(ChatLine {
@@ -2829,7 +2848,11 @@ impl HudApp {
         let (born, last) = self.orb_tended;
         if now.duration_since(born) < Duration::from_millis(1500) || now.duration_since(last) > Duration::from_millis(300) {
             self.orb_tended.1 = now;
+            #[cfg(windows)]
             tend_orb_window(ctx, viewport, crate::hud_feel::game_in_front());
+            // (Its whole window is the orb: every click on it is its own, none beside a game.)
+            #[cfg(not(windows))]
+            tend_orb_window(ctx, viewport, iface.orb_on_top, &if crate::hud_feel::game_in_front() { Vec::new() } else { vec![[0, 0, w, h]] });
         }
         ctx.show_viewport_immediate(viewport, for_test_session(builder), |ctx, _class| {
             self.pure_orb(ctx, m, iface);
@@ -3081,97 +3104,63 @@ impl HudApp {
         );
     }
 
-    /// A PC shutdown / restart waiting for Sir's double-check: a glowing crimson card with
-    /// `[ Confirm PC Shutdown ]` / `[ Cancel ]` (or just "yes" / "no" within 30 s).
-    fn power_card(&mut self, ui: &mut Ui, p: &Palette, card: &PowerCardView) {
-        let pending = card.status == "pending";
-        let glow = if pending { ((ui.input(|i| i.time) * 3.0).sin().abs() * 0.5 + 0.5) as f32 } else { 0.35 };
-        let colour = match card.status.as_str() {
-            "confirmed" => p.alert,
-            "pending" => p.alert,
-            _ => p.muted,
-        };
-        Frame::none()
-            .fill(p.alert.gamma_multiply(if pending { 0.10 } else { 0.04 }))
-            .stroke(stroke(if pending { 1.6 } else { 1.0 }, colour.gamma_multiply(glow)))
-            .rounding(Rounding::ZERO)
-            .inner_margin(Margin::symmetric(12.0, 10.0))
-            .show(ui, |ui| {
-                ui.set_max_width((ui.available_width() * 0.9).max(180.0));
-                ui.label(RichText::new("SYSTEM POWER · DOUBLE-CHECK").size(ts(9.5)).color(p.alert).extra_letter_spacing(0.8));
-                let what = if card.action == "restart" { "Restart this PC now?" } else { "Shut down this PC now?" };
-                ui.label(RichText::new(what).font(bold(13.5)).color(p.alert));
-                ui.add_space(4.0);
-                ui.horizontal_wrapped(|ui| match card.status.as_str() {
-                    "pending" => {
-                        if button(ui, &format!("{}", card.label), Tone::Danger).clicked() {
-                            self.command(HudCommand::PowerCard { id: card.id.clone(), confirm: true });
-                        }
-                        if crate::holo_ui::key(ui, "Cancel").clicked() {
-                            self.command(HudCommand::PowerCard { id: card.id.clone(), confirm: false });
-                        }
-                        muted(ui, "or say “yes” / “no” within 30 s");
-                    }
-                    "confirmed" => {
-                        ui.label(RichText::new(if card.action == "restart" { "Restarting…" } else { "Shutting down…" }).color(p.alert));
-                    }
-                    "expired" => {
-                        ui.label(RichText::new("Timed out — aborted").color(p.muted));
-                    }
-                    _ => {
-                        ui.label(RichText::new("Aborted").color(p.muted));
-                    }
-                });
-            });
-        if pending {
-            ui.ctx().request_repaint_after(Duration::from_millis(50));
+}
+
+/// The keys of a card waiting for Sir's go-ahead, wrapped to the column, and the words that
+/// answer it too on their own line. Sir's answer when he clicked one (true: go ahead).
+fn go_ahead(ui: &mut Ui, yes: &str, tone: Tone, said: &str) -> Option<bool> {
+    let mut answer = None;
+    ui.horizontal_wrapped(|ui| {
+        if button(ui, yes, tone).clicked() {
+            answer = Some(true);
         }
-        ui.add_space(4.0);
-    }
+        if crate::holo_ui::key(ui, "Cancel").clicked() {
+            answer = Some(false);
+        }
+    });
+    muted(ui, said);
+    answer
+}
 
-    /// A WhatsApp message waiting for Sir's go-ahead: `[ Send via WhatsApp ]` / `[ Cancel ]`.
-    fn message_card(&mut self, ui: &mut Ui, p: &Palette, card: &MessageCardView) {
-        let colour = match card.status.as_str() {
-            "sent" => p.nominal,
-            "cancelled" => p.muted,
-            "pending" => p.nominal.gamma_multiply(0.8),
-            _ => p.alert,
-        };
-        Frame::none()
-            .fill(p.well)
-            .stroke(stroke(1.0, colour.gamma_multiply(0.6)))
-            .rounding(Rounding::ZERO)
-            .inner_margin(Margin::symmetric(12.0, 8.0))
-            .show(ui, |ui| {
-                ui.set_max_width((ui.available_width() * 0.9).max(160.0));
-                ui.label(RichText::new("WHATSAPP · MESSAGE CARD").size(ts(9.5)).color(p.muted).extra_letter_spacing(0.6));
-                ui.label(RichText::new(format!("To {}{}", card.recipient, if card.phone.is_empty() { String::new() } else { format!("  ({})", card.phone) })).font(bold(12.5)).color(p.accent));
-                ui.add(egui::Label::new(RichText::new(&card.text).size(ts(13.5))).wrap());
-                ui.add_space(4.0);
-                ui.horizontal(|ui| match card.status.as_str() {
-                    "pending" => {
-                        if button(ui, "Send via WhatsApp", Tone::On).clicked() {
-                            self.command(HudCommand::MessageCard { id: card.id.clone(), send: true });
-                        }
-                        if crate::holo_ui::key(ui, "Cancel").clicked() {
-                            self.command(HudCommand::MessageCard { id: card.id.clone(), send: false });
-                        }
-                        muted(ui, "or just say “yes”");
-                    }
-                    "sent" => {
-                        ui.label(RichText::new("OK: Sent").color(p.nominal));
-                    }
-                    "cancelled" => {
-                        ui.label(RichText::new("Cancelled").color(p.muted));
-                    }
-                    other => {
-                        ui.label(RichText::new(format!("WARN: {other}")).color(p.alert));
-                    }
-                });
-            });
-        ui.add_space(4.0);
+/// A PC shutdown / restart waiting for Sir's double-check (or just "yes" / "no" within 30 s).
+fn power_card(ui: &mut Ui, p: &Palette, card: &PowerCardView) -> Option<bool> {
+    let restart = card.action == "restart";
+    ui.label(RichText::new(if restart { "Restart this PC now?" } else { "Shut down this PC now?" }).font(bold(13.5)).color(p.alert));
+    ui.add_space(4.0);
+    match card.status.as_str() {
+        "pending" => return go_ahead(ui, &card.label, Tone::Danger, "Or say “yes” or “no” within 30 seconds."),
+        "confirmed" => {
+            ui.label(RichText::new(if restart { "Restarting…" } else { "Shutting down…" }).color(p.alert));
+        }
+        "expired" => muted(ui, "Timed out, nothing done."),
+        _ => muted(ui, "Cancelled."),
     }
+    None
+}
 
+/// A WhatsApp message waiting for Sir's go-ahead: `[ Send via WhatsApp ]` / `[ Cancel ]`.
+fn message_card(ui: &mut Ui, p: &Palette, card: &MessageCardView) -> Option<bool> {
+    ui.add(egui::Label::new(RichText::new(format!("To {}", card.recipient)).font(bold(12.5)).color(p.accent)).wrap());
+    if !card.phone.is_empty() {
+        muted(ui, &card.phone);
+    }
+    ui.add_space(2.0);
+    ui.add(egui::Label::new(RichText::new(&card.text).size(ts(13.5))).wrap());
+    ui.add_space(4.0);
+    match card.status.as_str() {
+        "pending" => return go_ahead(ui, "Send via WhatsApp", Tone::On, "Or just say “yes”."),
+        "sent" => {
+            ui.label(RichText::new("Sent.").color(p.nominal));
+        }
+        "cancelled" => muted(ui, "Cancelled."),
+        other => {
+            ui.label(RichText::new(other).color(p.alert));
+        }
+    }
+    None
+}
+
+impl HudApp {
     /// The knock alert: an amber frame pulsing round the whole HUD and a banner.
     fn room_alert_overlay(&self, ctx: &egui::Context, m: &HudModel) {
         let Some((message, until)) = &m.room_alert else { return };
@@ -3705,6 +3694,9 @@ const CAPTION_BAND: f32 = 124.0;
 const CONSOLE_WIDTH: f32 = 440.0;
 /// The left column of system blocks (confirmations, message cards, clips, widgets).
 const SYSTEM_COLUMN: f32 = 320.0;
+/// The titles of the system column's cards (each stands whole in the column's width).
+const POWER_TITLE: &str = "PC POWER // CONFIRM";
+const MESSAGE_TITLE: &str = "WHATSAPP // MESSAGE";
 
 fn strip_font() -> FontId {
     FontId::monospace(11.0)
@@ -4181,23 +4173,37 @@ fn wheel_turn(turned: f32, events: &[egui::Event]) -> (f32, Option<bool>) {
 /// Looks after an orb's window, the corner orb's or the floating one's (both are titled
 /// `wallpaper::ORB_TITLE` and never out at once): its black is see-through, beside a game
 /// (`gaming`) it takes no click, and it shows itself without the focus once it has drawn.
+#[cfg(windows)]
 fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, gaming: bool) {
     let drawn = ctx.cumulative_pass_nr_for(viewport) > 0;
-    #[cfg(windows)]
     crate::win32::run_detached(move || {
         if let Some(hwnd) = crate::win32::own_window(crate::wallpaper::ORB_TITLE) {
             crate::win32_desktop::tend_orb(hwnd, gaming, drawn);
         }
     });
-    // (KDE draws its see-through parts itself, from the window's own alpha.)
-    #[cfg(not(windows))]
-    if let Some(hwnd) = wm::own_window(crate::wallpaper::ORB_TITLE) {
-        wm::skip_taskbar(hwnd, true);
-        let _ = wm::click_through(hwnd, gaming);
-        if drawn && !wm::is_visible(hwnd) {
-            ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
-        }
+}
+
+/// The same on KDE, which draws the window's see-through parts itself, from its own alpha: it
+/// stands over every window (`above`), never takes the keyboard, takes clicks at `clicks`
+/// alone (`x11::tend_orb`), and shows itself once it has drawn.
+#[cfg(not(windows))]
+fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, above: bool, clicks: &[[i32; 4]]) {
+    if wm::tend_orb(crate::wallpaper::ORB_TITLE, above, clicks) == Some(false) && ctx.cumulative_pass_nr_for(viewport) > 0 {
+        ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
     }
+}
+
+/// Where the corner orb's window takes clicks on KDE (left, top, width, height in its own
+/// pixels): on the orb in its middle (`side` see-through pixels on either side of it), and on
+/// the plate beside it while that is shown (`plate`: whether on the left); nowhere beside a
+/// game, which keeps its mouse. What lies under the rest of the window keeps the pointer.
+#[cfg(not(windows))]
+fn orb_clicks(side: i32, orb: i32, height: i32, plate: Option<bool>, gaming: bool) -> Vec<[i32; 4]> {
+    if gaming {
+        return Vec::new();
+    }
+    let plate = plate.map(|left| [if left { 0 } else { side + orb }, 0, side, height]);
+    std::iter::once([side, 0, orb, orb]).chain(plate).collect()
 }
 
 /// "Back to the board": he is the desktop, so the desktop is shown, every other window
@@ -6196,10 +6202,14 @@ impl HudApp {
             ui.set_width(SYSTEM_COLUMN);
             column_scroll(ui, room, |ui| {
                 for card in &power {
-                    crate::holo_ui::titled_plate(ui, "SYSTEM POWER // CONFIRMATION", "PENDING", |ui| this.power_card(ui, &p, card));
+                    if let Some(confirm) = crate::holo_ui::titled_plate(ui, POWER_TITLE, &card.status.to_uppercase(), |ui| power_card(ui, &p, card)) {
+                        this.command(HudCommand::PowerCard { id: card.id.clone(), confirm });
+                    }
                 }
                 for card in &cards {
-                    crate::holo_ui::titled_plate(ui, "WHATSAPP // MESSAGE CARD", "PENDING", |ui| this.message_card(ui, &p, card));
+                    if let Some(send) = crate::holo_ui::titled_plate(ui, MESSAGE_TITLE, &card.status.to_uppercase(), |ui| message_card(ui, &p, card)) {
+                        this.command(HudCommand::MessageCard { id: card.id.clone(), send });
+                    }
                 }
                 if let Some(clip) = &clip {
                     crate::holo_ui::titled_plate(ui, "INSTANT REPLAY // CLIP", &format!("{} S", clip.seconds), |ui| clip_card(ui, &p, clip));
@@ -10453,7 +10463,10 @@ impl HudApp {
                     self.corner_orb.follow(now, to);
                 }
             }
+            #[cfg(windows)]
             tend_orb_window(ctx, viewport, gaming);
+            #[cfg(not(windows))]
+            tend_orb_window(ctx, viewport, true, &orb_clicks(side as i32, orb_px as i32, window_px.y as i32, (words || menu).then_some(words_left), gaming));
         }
         let content = CornerOrbContent {
             orb_px,
@@ -10548,6 +10561,29 @@ mod tests {
         assert_eq!(last_refresh(1_050, 9_100, 100), 1_000);
         let (last, next) = refresh_times();
         assert!(last > 0 && next <= Duration::from_millis(50), "{next:?}");
+    }
+
+    /// On Linux the pace counts on from the X server's refreshes under the board while they come
+    /// at the fastest monitor's rate, so each refresh keeps a number of its own (numbered from
+    /// the last one counted, every refresh was the 0th: `pace` let a window draw in every second
+    /// one); else it keeps to a train of that rate.
+    #[test]
+    #[cfg(not(windows))]
+    fn the_refreshes_are_counted_on_from_the_x_servers() {
+        let rate = 1e6 / 180.0;
+        let us = |d: Duration| d.as_secs_f64() * 1e6;
+        let (n, next) = refresh_by(12_000.0, Some((500, 10_000, rate)), rate);
+        assert!(n == 500 && (us(next) - 3_555.6).abs() < 1.0, "{n} {next:?}");
+        let (n, next) = refresh_by(16_000.0, Some((501, 15_556, rate)), rate);
+        assert!(n == 501 && (us(next) - 5_111.6).abs() < 1.0, "the next one counted: {n} {next:?}");
+        let (n, next) = refresh_by(16_000.0, Some((500, 10_000, rate)), rate);
+        assert!(n == 501 && (us(next) - 5_111.1).abs() < 1.0, "the next one not yet counted: {n} {next:?}");
+        for counted in [Some((7, 10_000, 16_667.0)), Some((500, 10_000, rate)), None] {
+            let (n, next) = refresh_by(2_001_000.0, counted, rate);
+            assert!(n == 360 && (us(next) - 4_555.6).abs() < 1.0, "off the rate, long ago or none: {n} {next:?}");
+        }
+        let (n, next) = refresh_by(16_000.0, Some((7, 10_000, 16_667.0)), rate);
+        assert!(n == 2 && (us(next) - 666.7).abs() < 1.0, "XWayland's own timer is no refresh: {n} {next:?}");
     }
 
     /// Probes (on monitor 2 for three seconds, never focused): how often windows draw that each
@@ -11223,6 +11259,36 @@ mod tests {
         }
     }
 
+    /// Sir's picture of 2026-12-04: the WhatsApp card in the system column was cut at its right
+    /// edge ("or just s…") and in its title ("MESSAGE CAR…"). All of it stands in the column.
+    #[test]
+    fn the_message_card_stands_whole_in_the_system_column() {
+        let _g = crate::hud_dock::test_lock();
+        let p = Palette::new(&InterfaceSettings::default());
+        for (status, picture) in [("pending", "gallery_message_card"), ("sent", "gallery_message_card_sent")] {
+            let card = MessageCardView { id: "1".into(), recipient: "Max Mustermann".into(), phone: "+4915112345678".into(), text: "J.A.I.'s WhatsApp link works, and this line runs on past the end of one row.".into(), status: status.into() };
+            let (mut used, mut titles) = (Rect::NOTHING, Vec::new());
+            gallery(picture, vec2(420.0, 300.0), 4, |ctx| {
+                used = egui::Area::new(egui::Id::new("hud_system_column")).fixed_pos(pos2(24.0, 24.0)).show(ctx, |ui| {
+                    ui.set_width(SYSTEM_COLUMN);
+                    crate::holo_ui::titled_plate(ui, MESSAGE_TITLE, &status.to_uppercase(), |ui| message_card(ui, &p, &card));
+                    let power = PowerCardView { id: "2".into(), action: "shutdown".into(), label: "Confirm PC shutdown".into(), status: status.replace("sent", "confirmed") };
+                    crate::holo_ui::titled_plate(ui, POWER_TITLE, &power.status.to_uppercase(), |ui| power_card(ui, &p, &power));
+                    // (A plate's row: 12 px of margin on each side, the tag at its right, 12 px between;
+                    // the widest tag is "CANCELLED".)
+                    let tag = holo::galley(ui.painter(), Face::Mono, "CANCELLED", 10.0, Color32::WHITE).size().x;
+                    titles = [MESSAGE_TITLE, POWER_TITLE].map(|title| (title, holo::galley(ui.painter(), Face::Label, title, 9.5, Color32::WHITE).size().x + tag + 12.0 + 24.0)).to_vec();
+                })
+                .response
+                .rect;
+            });
+            assert!(used.width() <= SYSTEM_COLUMN + 0.5, "{status}: the card is {:.0} px wide in a column of {SYSTEM_COLUMN}", used.width());
+            for (title, needs) in &titles {
+                assert!(*needs <= SYSTEM_COLUMN, "\"{title}\" needs {needs:.0} px of {SYSTEM_COLUMN}");
+            }
+        }
+    }
+
     #[test]
     fn gallery_voice_setup() {
         let _g = crate::hud_dock::test_lock();
@@ -11286,6 +11352,19 @@ mod tests {
         assert!(!g.fullscreen && g.transparent && g.size == windowed);
         assert_eq!(g.position, Some([2560.0 + 1280.0 - 750.0, 720.0 - 470.0]));
         assert_eq!(startup_geometry(&window, None, windowed, None).position, None, "without --monitor, where Windows puts it");
+    }
+
+    /// KDE: the corner orb's window takes clicks on the orb and, while it shows, on the plate
+    /// beside it, on the side it shows on; beside a game nowhere. The rest of its window is
+    /// see-through, and what lies under it keeps the pointer. (Its window is the orb with room
+    /// for the plate on either side: as a whole it took every click in a strip across the corner.)
+    #[cfg(not(windows))]
+    #[test]
+    fn the_orbs_window_takes_clicks_on_the_orb_and_its_plate_alone() {
+        assert_eq!(orb_clicks(392, 168, 168, None, false), [[392, 0, 168, 168]]);
+        assert_eq!(orb_clicks(392, 168, 168, Some(true), false), [[392, 0, 168, 168], [0, 0, 392, 168]]);
+        assert_eq!(orb_clicks(392, 96, 120, Some(false), false), [[392, 0, 96, 96], [488, 0, 392, 120]]);
+        assert!(orb_clicks(0, 96, 96, None, true).is_empty() && orb_clicks(392, 168, 168, Some(true), true).is_empty());
     }
 
     /// The floating orb is a window of its own over the background he always is (Sir,

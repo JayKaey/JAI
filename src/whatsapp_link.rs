@@ -52,12 +52,16 @@ pub enum News {
     Saved { address: String, phone: String, name: String },
     /// He read this chat on another device.
     Read { chat: String },
+    /// A picture or a document someone sent, fetched and kept at `path`.
+    Media { chat: String, sender: String, phone: String, name: String, kind: &'static str, path: PathBuf, caption: String },
 }
 
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(Mutex::default);
 static CLIENT: LazyLock<Mutex<Option<Arc<Client>>>> = LazyLock::new(Mutex::default);
 /// The session is over for good (he logged out, here or on the phone): its database goes.
 static FORGET: AtomicBool = AtomicBool::new(false);
+/// Where the pictures and documents people send are kept.
+static MEDIA: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(Mutex::default);
 
 fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -142,7 +146,49 @@ const HEARD: [EventKind; 12] = [
     EventKind::Receipt,
 ];
 
-fn on_event(event: &Event, tell: &(dyn Fn(News) + Send + Sync)) {
+/// A file name of what someone sent, safe on every system.
+fn safe_name(name: &str) -> String {
+    let name: String = name.chars().map(|c| if c.is_alphanumeric() || matches!(c, ' ' | '.' | '-' | '_') { c } else { '_' }).collect();
+    name.trim_matches(['.', ' ']).chars().take(80).collect()
+}
+
+/// A picture or a document in a message: fetched in the background, kept, and told.
+fn fetch(message: &wa::Message, chat: String, sender: String, phone: String, name: String, tell: Arc<dyn Fn(News) + Send + Sync>) {
+    let m = message.get_base_message();
+    let (image, document) = (m.image_message.as_option().cloned(), m.document_message.as_option().cloned());
+    if image.is_none() && document.is_none() {
+        return;
+    }
+    let (Some(dir), Ok(client)) = (lock(&MEDIA).clone(), client()) else { return };
+    let caption = message.get_caption().unwrap_or("").to_string();
+    let stamp = chrono::Local::now().format("%Y-%m-%d %H%M%S").to_string();
+    tokio::spawn(async move {
+        let limits = whatsapp_rust::download::DownloadLimits::default();
+        let (kind, file, bytes) = match (image, document) {
+            (Some(image), _) => {
+                let ext = match image.mimetype.as_deref() {
+                    Some("image/png") => "png",
+                    Some("image/webp") => "webp",
+                    _ => "jpg",
+                };
+                ("picture", format!("{stamp} {}.{ext}", safe_name(&name)), client.download(&image, limits).await)
+            }
+            (None, Some(document)) => ("document", format!("{stamp} {}", safe_name(document.file_name.as_deref().unwrap_or("document"))), client.download(&document, limits).await),
+            (None, None) => return,
+        };
+        let bytes = match bytes {
+            Ok(bytes) => bytes,
+            Err(e) => return tracing::warn!("[WHATSAPP] A {kind} from {name} could not be fetched: {e}"),
+        };
+        let path = dir.join(file);
+        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)) {
+            return tracing::warn!("[WHATSAPP] A {kind} from {name} could not be kept: {e}");
+        }
+        tell(News::Media { chat, sender, phone, name, kind, path, caption });
+    });
+}
+
+fn on_event(event: &Event, tell: &Arc<dyn Fn(News) + Send + Sync>) {
     match event {
         Event::PairingQrCode(code) => set(State::Code(code.code.clone())),
         Event::PairingQrCodesExhausted(_) => fail("the code ran out before it was scanned"),
@@ -166,7 +212,7 @@ fn on_event(event: &Event, tell: &(dyn Fn(News) + Send + Sync)) {
                     continue;
                 }
                 let Some(text) = text_of(&m.message) else { continue };
-                tell(News::Message(Message {
+                let message = Message {
                     id: info.id.to_string(),
                     chat: from.chat.to_non_ad_string(),
                     sender: from.sender.to_non_ad_string(),
@@ -176,7 +222,11 @@ fn on_event(event: &Event, tell: &(dyn Fn(News) + Send + Sync)) {
                     at: info.timestamp.as_secs(),
                     from_me: from.is_from_me,
                     group: from.is_group,
-                }));
+                };
+                if !message.from_me {
+                    fetch(&m.message, message.chat.clone(), message.sender.clone(), message.phone.clone(), message.name.clone(), tell.clone());
+                }
+                tell(News::Message(message));
             }
         }
         Event::ContactUpdate(saved) => {
@@ -201,7 +251,8 @@ pub fn start(session: PathBuf, tell: impl Fn(News) + Send + Sync + 'static) {
         }
         *state = State::Connecting;
     }
-    let tell = Arc::new(tell);
+    *lock(&MEDIA) = Some(session.with_file_name("jai_whatsapp_media"));
+    let tell: Arc<dyn Fn(News) + Send + Sync> = Arc::new(tell);
     tokio::spawn(async move {
         if let Err(e) = run(&session, tell).await {
             fail(&e);
@@ -222,7 +273,7 @@ async fn run(session: &Path, tell: Arc<dyn Fn(News) + Send + Sync>) -> Result<()
     let bot = Bot::builder()
         .with_backend(store)
         .on_event_for(&HEARD, move |event, _| {
-            on_event(&event, &*tell);
+            on_event(&event, &tell);
             std::future::ready(())
         })
         .build()
@@ -249,6 +300,22 @@ async fn forget(session: &Path) {
 /// Sends `text` to a number or an address; the message's id.
 pub async fn send(to: &str, text: &str) -> Result<String, String> {
     let sent = client()?.send_text(address(to)?, text).await.map_err(|e| e.to_string())?;
+    Ok(sent.message_id.to_string())
+}
+
+/// Sends a picture from this PC (JPEG, PNG or WebP) to a number or an address; the message's id.
+pub async fn send_picture(to: &str, path: &Path) -> Result<String, String> {
+    let client = client()?;
+    let bytes = tokio::fs::read(path).await.map_err(|e| format!("{} could not be read ({e})", path.display()))?;
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_lowercase();
+    let mimetype = match ext.as_str() {
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => "image/jpeg",
+    };
+    let upload = client.upload(bytes, whatsapp_rust::wacore::download::MediaType::Image, Default::default()).await.map_err(|e| e.to_string())?;
+    let message = whatsapp_rust::media::image_message(upload, whatsapp_rust::media::ImageOptions::default().with_mimetype(mimetype));
+    let sent = client.send_message(address(to)?, message).await.map_err(|e| e.to_string())?;
     Ok(sent.message_id.to_string())
 }
 
