@@ -493,6 +493,16 @@ impl Jai {
         self.emit(HudEvent::Notice { message });
     }
 
+    /// A line in the HUD's rail for three seconds: what he is at beside the conversation.
+    pub fn badge(&self, label: String) {
+        self.emit(HudEvent::QuickAction { label, ok: true });
+    }
+
+    /// Something of his failed: a notice in the alert colour, which stays longer.
+    pub fn fault(&self, message: String) {
+        self.emit(HudEvent::Error { message });
+    }
+
     pub fn raise_alert(&self, message: String) {
         self.raise(message, Trigger::Alert);
     }

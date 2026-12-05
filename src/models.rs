@@ -220,8 +220,26 @@ pub fn report(cfg: &JaiConfig) -> bool {
     ok
 }
 
-/// Downloads every missing model. Returns the files that are still missing afterwards.
-pub async fn ensure(cfg: &JaiConfig) -> Vec<ModelFile> {
+/// Set while the models are fetched beside a J.A.I. that is already up (the phone, which has no
+/// setup that fetched them first).
+static FETCHING: (std::sync::Mutex<bool>, std::sync::Condvar) = (std::sync::Mutex::new(false), std::sync::Condvar::new());
+
+pub fn fetching(on: bool) {
+    *FETCHING.0.lock().unwrap_or_else(|e| e.into_inner()) = on;
+    FETCHING.1.notify_all();
+}
+
+/// Whoever loads a model waits here while it is still being fetched.
+pub fn wait() {
+    let mut fetching = FETCHING.0.lock().unwrap_or_else(|e| e.into_inner());
+    while *fetching {
+        fetching = FETCHING.1.wait(fetching).unwrap_or_else(|e| e.into_inner());
+    }
+}
+
+/// Downloads every missing model, telling `said` each second which one it is at and how far.
+/// Returns the files that are still missing afterwards.
+pub async fn ensure(cfg: &JaiConfig, said: &(dyn Fn(String) + Sync)) -> Vec<ModelFile> {
     let todo = missing(cfg);
     if todo.is_empty() {
         return Vec::new();
@@ -242,9 +260,16 @@ pub async fn ensure(cfg: &JaiConfig) -> Vec<ModelFile> {
     for f in todo {
         info!("[MODELS] Downloading {} → {} …", f.label, f.path.display());
         let label = f.label;
+        said(format!("Fetching {label}"));
         let told = |n: u64, of: Option<u64>| match of {
-            Some(t) if t > 0 => info!("[MODELS]   {label} {:.0}% ({:.0}/{:.0} MB)", n as f64 * 100.0 / t as f64, n as f64 / 1e6, t as f64 / 1e6),
-            _ => info!("[MODELS]   {label} {:.0} MB", n as f64 / 1e6),
+            Some(t) if t > 0 => {
+                info!("[MODELS]   {label} {:.0}% ({:.0}/{:.0} MB)", n as f64 * 100.0 / t as f64, n as f64 / 1e6, t as f64 / 1e6);
+                said(format!("Fetching {label}: {:.0} %", n as f64 * 100.0 / t as f64));
+            }
+            _ => {
+                info!("[MODELS]   {label} {:.0} MB", n as f64 / 1e6);
+                said(format!("Fetching {label}: {:.0} MB", n as f64 / 1e6));
+            }
         };
         match download_to(&client, &f.url, &f.path, f.expected_size, &told).await {
             Ok(bytes) => info!("[MODELS] {} downloaded ({:.1} MB)", f.label, bytes as f64 / 1e6),

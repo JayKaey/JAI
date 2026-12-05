@@ -1110,8 +1110,14 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     if cli.diagnose {
         return Started::Done(integration_registry::cli(&cfg).await);
     }
-    if cli.download_models || cfg.auto_download_models {
-        let still_missing = models::ensure(&cfg).await;
+    // A phone has no setup that fetched the models first, and a start that waits for them there
+    // is a black screen for minutes: its window comes up at once, the models are fetched beside
+    // it (at the end of this start), and whoever loads one waits for it (`models::wait`).
+    let fetch_beside = cfg!(target_os = "android") && !cli.download_models && cfg.auto_download_models && !models::missing(&cfg).is_empty();
+    if fetch_beside {
+        models::fetching(true);
+    } else if cli.download_models || cfg.auto_download_models {
+        let still_missing = models::ensure(&cfg, &|_| {}).await;
         if cli.download_models {
             // The language model is installed by the engine itself (local import or download).
             let llm = runtime::LlmRuntime::start(&cfg);
@@ -1380,6 +1386,17 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     #[cfg(target_os = "linux")]
     os_link::serve(app.clone());
 
+    if fetch_beside {
+        let (cfg, telling) = (cfg.clone(), app.clone());
+        tokio::spawn(async move {
+            let missing = models::ensure(&cfg, &|line| telling.badge(line.to_uppercase())).await;
+            models::fetching(false);
+            match missing.len() {
+                0 => telling.notice("Models: all here, Sir. My ears and my voice are coming up.".to_string()),
+                n => telling.fault(format!("Models: {n} could not be fetched. I try again at my next start, Sir.")),
+            }
+        });
+    }
     info!("[READY] Say \"JAI …\". Quit by voice (\"JAI, shut down\"), from the tray icon or the HUD.");
     let finished = tokio::spawn(shutdown_sequence(app.clone(), store, llm, shutdown));
     Started::Running(Session { app, finished, show_hud: cfg.open_ui_on_start, greet: cfg.startup_greeting })

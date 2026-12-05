@@ -1261,6 +1261,7 @@ fn vad_thread(
     events: UnboundedSender<AudioEvent>,
 ) {
     crate::platform::raise_thread_priority(true);
+    crate::models::wait();
     let mut silero = match SileroVad::load(Path::new(&cfg.silero_vad_model_path)) {
         Ok(s) => Some(s),
         Err(e) => {

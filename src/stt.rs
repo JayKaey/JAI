@@ -282,6 +282,7 @@ impl SttEngine {
 
         let spawned = std::thread::Builder::new().name("jai-stt".into()).spawn(move || {
             crate::platform::raise_thread_priority(false);
+            crate::models::wait();
             let Some(first) = models.load(&mut settings) else {
                 error!("[STT] No Whisper model could be loaded; voice input is disabled.");
                 crate::vram_guard::report_stt(false);

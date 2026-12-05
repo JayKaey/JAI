@@ -4013,6 +4013,8 @@ struct HudApp {
     drill: Option<crate::window_drill::Drill>,
     /// The telemetry strip's peak hold (dBFS).
     peak_db: f32,
+    /// Whether the strip's line runs above the strip (`strip_line`): the tray then stands over it.
+    line_above: bool,
     /// The COMMS block's lines: (Sir's line, JAI's line) and when each last changed.
     captions: [(String, Instant); 2],
     /// Where Sir dragged the COMMS block (from its place above the telemetry strip).
@@ -4529,6 +4531,7 @@ impl HudApp {
             screens_open: false,
             drill: crate::window_drill::enabled().then(crate::window_drill::Drill::new),
             peak_db: -90.0,
+            line_above: false,
             captions: [(String::new(), now), (String::new(), now)],
             comms_offset: Vec2::ZERO,
             centre_covered: false,
@@ -5288,7 +5291,8 @@ impl HudApp {
     fn calm_level(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, screen: Rect, dt: f32) -> f32 {
         let near = ctx.pointer_hover_pos().is_some_and(|at| near_strips(at, screen));
         let open = ctx.memory(|mem| mem.any_popup_open()) || self.drawer_open || self.screens_open || self.history_open || self.find_open;
-        let wanted = !iface.calm_hud || windows_still(ctx) || near || open || m.state != "idle";
+        // (A phone has no pointer that comes near: its strips stay.)
+        let wanted = cfg!(target_os = "android") || !iface.calm_hud || windows_still(ctx) || near || open || m.state != "idle";
         let target = if wanted { 1.0 } else { CALM_REST };
         if windows_still(ctx) {
             self.calm = target;
@@ -5726,6 +5730,9 @@ impl HudApp {
         let hints = key_hints(&painter, key_hints_right(screen, self.console_reserve()), mid);
         let hints_left = hints.first().map_or(f32::INFINITY, |(_, r)| r.left());
         let room_right = if hints_left > x + 160.0 { hints_left - 24.0 } else { screen.right() - crate::hud_dock::DOCK_INSET * 2.0 - 40.0 };
+        let meter_right = x;
+        let (above, mut x, mid, room_right) = strip_line(screen, y, x, mid, room_right);
+        self.line_above = above;
         let line = |x: &mut f32, face: Face, size: f32, s: &str, colour: Color32| {
             *x = holo::text(&painter, pos2(*x, mid), Align2::LEFT_CENTER, face, s, size, colour).right() + 14.0;
         };
@@ -5746,8 +5753,8 @@ impl HudApp {
                 line(&mut x, Face::Label, RAIL_TEXT, label, if *ok { t.accent() } else { t.alert() });
             }
         }
-        // The key hints, where the line left them room.
-        if x + 10.0 > hints_left {
+        // The key hints, where the line (or, under a line above the strip, the meter) left them room.
+        if if above { meter_right } else { x } + 10.0 > hints_left {
             return;
         }
         for (n, (label, rect)) in hints.iter().enumerate() {
@@ -6683,7 +6690,7 @@ impl HudApp {
         crate::workspace_canvas::show(ctx, &self.app, &self.rt);
         self.workout.show(ctx, &self.palette, &self.app, &self.rt);
         // The views Sir put away ("minimise it"), as chips over the bottom strip.
-        block_tray(ctx);
+        block_tray(ctx, self.line_above);
         self.tour_outline(ctx);
         mark("end");
 
@@ -7133,15 +7140,25 @@ fn arrange_window(ctx: &egui::Context, id: &str, other: Option<&str>, a: &crate:
     Some(true)
 }
 
+/// The tray's top on the home screen: over the bottom strip, and over the strip's line too where
+/// that runs above the strip (a phone's screen).
+fn tray_top(home: Rect, line_above: bool) -> f32 {
+    home.bottom() - 12.0 - TELEMETRY_H - 8.0 - TRAY_H - if line_above { 16.0 } else { 0.0 }
+}
+
+/// How high the tray's chips stand.
+const TRAY_H: f32 = 26.0;
+
 /// The views Sir put away ("minimise it"): one chip each over the bottom strip of the home
 /// screen; a click brings the view back (as "restore it" does).
-fn block_tray(ctx: &egui::Context) {
+fn block_tray(ctx: &egui::Context, line_above: bool) {
     let tray = crate::hud_dock::minimized_blocks();
-    if tray.is_empty() {
+    // (A phone's one view stands where the tray does: the tray waits until it is closed.)
+    if tray.is_empty() || (cfg!(target_os = "android") && !crate::hud_dock::open_blocks().is_empty()) {
         return;
     }
     let home = home_screen(ctx);
-    let at = pos2(home.left() + 24.0, home.bottom() - 12.0 - TELEMETRY_H - 8.0 - 26.0);
+    let at = pos2(home.left() + 24.0, tray_top(home, line_above));
     egui::Area::new(egui::Id::new("jai_block_tray")).order(egui::Order::Foreground).fixed_pos(at).show(ctx, |ui| {
         ui.horizontal(|ui| {
             for (id, title) in &tray {
@@ -7219,6 +7236,23 @@ fn theme_row(ui: &mut Ui, look: &crate::holo_theme::Theme, label: &str, active: 
     }
     holo::text(&painter, pos2(row.left() + 58.0, row.center().y), Align2::LEFT_CENTER, Face::Label, label, RAIL_TEXT, if active { t.accent() } else { holo::mix(t.muted(), t.ink(), 0.6 + 0.4 * hot) });
     response
+}
+
+/// Where the strip's line (what Sir said, a signal, a badge) starts, the height it runs at and
+/// how far it may run: beside the meter from `x` at `mid`; or, where a narrow screen (a phone's)
+/// leaves it no room there, above the strip (whose top is `y`) from the screen's left edge. The
+/// first value says which.
+fn strip_line(screen: Rect, y: f32, x: f32, mid: f32, room_right: f32) -> (bool, f32, f32, f32) {
+    if room_right - x < 160.0 {
+        (true, screen.left() + 14.0, y - 12.0, screen.right() - 14.0)
+    } else {
+        (false, x, mid, room_right)
+    }
+}
+
+/// A phone's screen above the bottom strip and the line over it: where its one view stands.
+fn above_strip(screen: Rect) -> Rect {
+    Rect::from_min_max(screen.min, pos2(screen.right(), screen.bottom() - 10.0 - TELEMETRY_H - 24.0))
 }
 
 /// What Sir said, as the strip shows it: one line, at most `max_chars`.
@@ -8523,8 +8557,11 @@ pub(super) fn hud_block_window(ctx: &egui::Context, id: &str, title: &str, size:
     let mut bounds = anchor.map_or(regions[0], |at| region_at(&regions, at));
     // Full screen ("full screen the Earth"): the block fills the home screen, above everything.
     // On its way there or back (and on any glide) it may cross its monitor's part.
-    let (full, gliding) = (crate::hud_dock::is_fullscreen(id), crate::hud_dock::is_gliding(id));
-    let home = home_screen(ctx);
+    // (A phone shows one view at a time: there every block fills the screen above the bottom
+    // strip, which goes on saying what he hears and what he is at.)
+    let phone = cfg!(target_os = "android");
+    let (full, gliding) = (phone || crate::hud_dock::is_fullscreen(id), crate::hud_dock::is_gliding(id));
+    let home = if phone { above_strip(home_screen(ctx)) } else { home_screen(ctx) };
     let size = vec2(size[0].min(bounds.width() - 16.0).max(320.0), size[1].min(bounds.height() - 16.0).max(220.0));
     let area = egui::Id::new(("hud_block", id));
     // Where the dock holds the block for now: its first slot, a cell of the tidy grid, the
@@ -12421,6 +12458,21 @@ mod tests {
         assert_eq!(strip_badge(true, false).1, holo::theme().alert(), "a muted microphone reads in the alert colour");
         // The COMMS block is off unless switched on.
         assert!(!crate::interface::InterfaceSettings::default().comms_block);
+        // The line runs on beside the meter on a PC's screen. A phone's (411 wide, the meter and
+        // its chip reach to 359) has no room there: it stands above the strip, across the screen.
+        let pc = Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0));
+        assert_eq!(strip_line(pc, 1050.0, 372.0, 1060.0, 1700.0), (false, 372.0, 1060.0, 1700.0));
+        let phone = Rect::from_min_max(pos2(0.0, 24.0), pos2(411.0, 866.0));
+        assert_eq!(strip_line(phone, 842.0, 359.0, 849.0, 363.0), (true, 14.0, 830.0, 397.0));
+        // (A window just wide enough keeps the line beside the meter.)
+        assert!(!strip_line(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 500.0)), 470.0, 359.0, 480.0, 519.0).0);
+        // The chips of the views put away stand over that line (its letters reach 8 above its
+        // middle), not in it; on a PC they stand where they always stood.
+        assert!(tray_top(phone, true) + TRAY_H <= 830.0 - 8.0, "the tray's chips end at {}, in the line above the strip", tray_top(phone, true) + TRAY_H);
+        assert_eq!(tray_top(pc, false), 1020.0);
+        // A phone's one view fills the screen down to that line, and leaves it and the strip in sight.
+        assert_eq!(above_strip(phone), Rect::from_min_max(phone.min, pos2(411.0, 818.0)));
+        assert!(above_strip(phone).bottom() <= 830.0 - 8.0);
     }
 
     #[test]

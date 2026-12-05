@@ -91,6 +91,14 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-05",
+        name: "A phone, begun",
+        entries: &[
+            added("J.A.I. as an Android app, begun", "He builds as an Android app and starts on Android 14. Not in a release yet: see the README."),
+            fixed("Ears at a busy start", "At a busy start Silero could be refused its engine; he then listened by loudness alone."),
+        ],
+    },
+    Release {
         date: "2026-12-04",
         name: "WhatsApp himself, and protocols at once",
         entries: &[

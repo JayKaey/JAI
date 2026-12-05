@@ -170,7 +170,10 @@ pub fn hear() {
         let ears = env.new_object("android/content/Intent", "()V", &[])?;
         let class = env.new_string("io.github.jaykaey.jai.Ears")?;
         env.call_method(&ears, "setClassName", "(Landroid/content/Context;Ljava/lang/String;)Landroid/content/Intent;", &[JValue::Object(activity), JValue::Object(&class)])?;
-        env.call_method(activity, "startForegroundService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", &[JValue::Object(&ears)])?;
+        // (`startService`, as he is in front when he asks: `startForegroundService` gives the service
+        // a time limit to report in, on the thread that also waits for his window to come up, and
+        // Android killed him when a slow start took longer.)
+        env.call_method(activity, "startService", "(Landroid/content/Intent;)Landroid/content/ComponentName;", &[JValue::Object(&ears)])?;
         Ok(())
     });
 }

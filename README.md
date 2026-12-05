@@ -681,8 +681,8 @@ cannot stand beside TLP; without it he says so.
 Started on its own, `jai` is the installer, with the same LOG IN and REGISTER as on Windows: it
 fetches llama.cpp's server for Linux (x86-64 or ARM64, checked by its SHA-256) into
 `runtime/llama` and the models, and installs into `~/.local/share/jai` with an entry in the
-applications menu. J.A.I. himself is built for x86-64 only so far: on a Raspberry Pi or a phone
-he does not run yet, though his engine and his model do. Only on Windows: WhatsApp Desktop
+applications menu. J.A.I. himself is built for x86-64 only so far: on a Raspberry Pi he does not
+run yet, though his engine and his model do (a phone: see Android below). Only on Windows: WhatsApp Desktop
 (Linux opens WhatsApp Web; his own link to WhatsApp is the same on both and needs no package)
 and the microphone's level meter. A playlist's Play in Sonora is
 pressed through AT-SPI, which needs KDE's accessibility service running (`at-spi2-core`, part of
@@ -820,6 +820,49 @@ sudo mkarchiso -v -w /tmp/archiso -o out os/iso
 (The builder's pacman must trust CachyOS's key first: `pacman-key --recv-keys F3B607488DB35A47
 --keyserver keyserver.ubuntu.com && pacman-key --lsign-key F3B607488DB35A47`, then install
 `cachyos-keyring`.)
+
+## Android
+
+J.A.I. as an Android app (his home screen and the assistant) is being built; nothing of it is in a
+release yet. The same crate becomes `libjai.so`, which Android's NativeActivity loads
+(`src/android.rs`; `src/main.rs` is only the program around the library). The app's manifest, its
+icon and the two small classes Android itself must be able to start (the activity and the
+"listening" notice's service) are in `os/phone/`. To build it:
+
+```
+rustup target add aarch64-linux-android x86_64-linux-android
+export ANDROID_HOME=~/Android/Sdk ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724
+tools/phone.sh            # a phone (arm64-v8a): target/phone/JAI.apk
+tools/phone.sh x86_64     # the emulator on a PC
+adb install -r target/phone/JAI.apk
+```
+
+That needs the Android NDK (r27), the SDK's build-tools and a platform, CMake and Ninja (the
+system's or the SDK's own) and a JDK. The app is signed with Android's debug key unless
+`JAI_KEYSTORE` names yours. For a phone, llama.cpp's own Android build of his engine rides in the
+app; the emulator runs him without his language model.
+
+What he does there so far, seen on the Android 14 emulator: at the first start his window comes up
+at once (with the admin account to make, as on a main PC) and he fetches his models beside it
+(850 MB; the line over the HUD's bottom strip says which one he is at and how far, and his ears
+and voice come up when they are there), he draws the HUD between Android's bars (its strips stay
+lit there, as no mouse comes near), takes touch and Android's keyboard, asks for the microphone
+and for notifications and opens the microphone once you allow it (a "J.A.I. is listening" notice
+keeps his ears while another app is in front, and he is as he was when you come back), loads
+Silero, Whisper and Kokoro, routes typed orders as on a PC, shows one view at a time, filling the
+screen above the bottom strip, and "open the clock" starts the phone's own app of that name.
+Untried, because the emulator ran without sound and is no phone: spoken orders, his voice out of
+the speaker, and the engine with his language model (the app for a phone builds; nobody has
+started it on one). Not there yet: a layout made for a phone (the PC's board and panels are
+shown, and a wide panel's controls are cut off at the right edge), signing in to your main PC's
+account from the phone, Android's Back key (it closes the keyboard, not a view), eSpeak NG (it is
+not built for Android, so Kokoro spells with its own plainer rules), and everything he does on a
+PC through Windows or KDE (windows, the mixer, the tray, global keys). A test starts him with a
+command line in the intent, and his log is in logcat (`RustStdoutStderr`) and in his folder:
+
+```
+adb shell "am start -n io.github.jaykaey.jai/.Main --esa args '--chat,what time is it'"
+```
 
 ## WhatsApp
 

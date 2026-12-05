@@ -29,7 +29,12 @@ public class Ears extends Service {
                 .setSmallIcon(getApplicationInfo().icon)
                 .setOngoing(true)
                 .build();
-        startForeground(1, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        try {
+            startForeground(1, notice, ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE);
+        } catch (RuntimeException notInFront) {
+            // (Android allows it only while he is in front. Without it he hears while he is.)
+            stopSelf();
+        }
         // (Started again without his process it would hear nothing: it comes back with the home screen.)
         return START_NOT_STICKY;
     }

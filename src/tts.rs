@@ -1956,6 +1956,7 @@ fn reload_kokoro(cfg: &JaiConfig, engine: &mut Engine, unloaded: &mut bool) {
 
 fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, events: UnboundedSender<TtsEvent>) {
     let phonemizer = Phonemizer::new(cfg.espeak_path.as_deref());
+    crate::models::wait();
     let mut engine = match Kokoro::load(&cfg) {
         Ok(k) => Engine::Kokoro(Box::new(k)),
         Err(e) => {

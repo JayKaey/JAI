@@ -1173,16 +1173,60 @@ static ORT_ENV: OnceLock<ort::environment::Environment> = OnceLock::new();
 
 /// Process-wide ONNX Runtime environment shared by Silero VAD and Kokoro TTS.
 pub fn ort_env() -> ort::Result<&'static ort::environment::Environment> {
+    ort_env_made(|| ort::init().with_name("jai").build())
+}
+
+/// One asker at a time. ONNX Runtime refuses to build a second environment once one is built, so
+/// an asker who found none here while another had just built his, and not yet put it down, was
+/// refused and went without its model (Silero, on the phone, where Kokoro asks in the same moment).
+fn ort_env_made(
+    make: impl FnOnce() -> ort::Result<ort::environment::Environment>,
+) -> ort::Result<&'static ort::environment::Environment> {
+    static MAKING: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    let _making = MAKING.lock().unwrap_or_else(|e| e.into_inner());
     if let Some(env) = ORT_ENV.get() {
         return Ok(env);
     }
-    let env = ort::init().with_name("jai").build()?;
+    let env = make()?;
     Ok(ORT_ENV.get_or_init(|| env))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Kokoro and Silero ask for the ONNX environment in the same moment at the start. The second
+    /// asks while the first has built it and still holds it: he gets it too (he was refused, "only
+    /// one environment is allowed per process", and the voice detector ran on loudness alone).
+    #[test]
+    fn the_onnx_environment_is_there_for_an_asker_who_comes_while_it_is_made() {
+        use std::sync::mpsc::channel;
+        let build = || ort::init().with_name("jai").build();
+        let (built, first_built) = channel();
+        let (asked, second_asked) = channel();
+        let first = std::thread::spawn(move || {
+            ort_env_made(|| {
+                let env = build();
+                let _ = built.send(());
+                // Held until the second one has asked (or, kept at the door, cannot).
+                let _ = second_asked.recv_timeout(std::time::Duration::from_millis(300));
+                env
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        });
+        let second = std::thread::spawn(move || {
+            let _ = first_built.recv();
+            ort_env_made(|| {
+                let _ = asked.send(());
+                build()
+            })
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+        });
+        assert_eq!(first.join().unwrap(), Ok(()));
+        assert_eq!(second.join().unwrap(), Ok(()));
+    }
 
     #[test]
     fn legacy_config_migrates_tuning_but_keeps_preferences() {
