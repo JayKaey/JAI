@@ -318,19 +318,7 @@ impl LlmRuntime {
             cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
         }
         #[cfg(target_os = "linux")]
-        {
-            use std::os::unix::process::CommandExt;
-            // SIGTERM if JAI dies without shutting down (the twin of the Windows job object). The
-            // signal follows the thread that spawned it: `launch` runs on a runtime worker, which stays.
-            // SAFETY: only the async-signal-safe prctl and setpriority run between fork and exec.
-            unsafe {
-                cmd.pre_exec(|| {
-                    libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGTERM);
-                    libc::setpriority(libc::PRIO_PROCESS as _, 0, 5);
-                    Ok(())
-                });
-            }
-        }
+        tie_to_me(&mut cmd);
         let child = cmd.spawn().map_err(|e| format!("{}: {e}", engine.display()))?;
         #[cfg(windows)]
         if !self.job.as_ref().is_some_and(|job| job.assign(&child)) {
@@ -501,6 +489,23 @@ fn log_tail(path: &Path, lines: usize) -> String {
     tail.into_iter().rev().collect::<Vec<_>>().join(" | ")
 }
 
+/// Linux: the child is killed when the thread that starts it ends, so with JAI however he ends
+/// (the twin of the Windows job object), and runs a little below him. Killed, not asked: after
+/// a killed JAI the engine went on computing through two SIGTERMs, for half a minute and more,
+/// a core busy for no one. (`launch` runs on a runtime worker, a thread that stays.)
+#[cfg(target_os = "linux")]
+fn tie_to_me(cmd: &mut Command) {
+    use std::os::unix::process::CommandExt;
+    // SAFETY: only the async-signal-safe prctl and setpriority run between fork and exec.
+    unsafe {
+        cmd.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            libc::setpriority(libc::PRIO_PROCESS as _, 0, 5);
+            Ok(())
+        });
+    }
+}
+
 #[cfg(windows)]
 mod job {
     use std::ffi::c_void;
@@ -587,5 +592,29 @@ mod tests {
         assert!(is_gguf(&dir.join("ok.gguf")));
         assert!(!is_gguf(&dir.join("page.gguf")) && !is_gguf(&dir.join("short.gguf")) && !is_gguf(&dir.join("missing.gguf")));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    /// Linux: a child tied to him is killed when the thread that started it ends, also one that
+    /// ignores a polite end (a killed JAI left his engine computing for no one).
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_child_tied_to_him_ends_with_the_thread_that_started_it() {
+        use std::os::unix::process::ExitStatusExt;
+        let started = std::thread::spawn(|| {
+            let mut cmd = Command::new("sh");
+            cmd.args(["-c", "trap '' TERM; exec sleep 30"]).stdin(Stdio::null());
+            tie_to_me(&mut cmd);
+            cmd.spawn().expect("sh starts")
+        });
+        let mut child = started.join().expect("the thread ends");
+        let since = Instant::now();
+        let status = loop {
+            if let Some(status) = child.try_wait().expect("the child is his") {
+                break status;
+            }
+            assert!(since.elapsed() < Duration::from_secs(5), "the child outlived the thread that started it");
+            std::thread::sleep(Duration::from_millis(20));
+        };
+        assert_eq!(status.signal(), Some(libc::SIGKILL));
     }
 }

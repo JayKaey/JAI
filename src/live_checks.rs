@@ -586,6 +586,202 @@ mod kde {
         assert!(until(5, || mine().is_some_and(|w| !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR))), "still standing as {:?}", mine());
     }
 
+    /// His keys' layer over every monitor stands where it is put. (KWin keeps a window larger
+    /// than a monitor inside the one its middle is on as it takes it: over Sir's three monitors
+    /// the layer stood a monitor to the right of his keys, 2026-12-05, and they took no click.)
+    #[test]
+    #[ignore = "puts a clear window over every monitor under KWin: JAI_REAL_PLASMA=1"]
+    fn kwin_leaves_his_keys_layer_where_it_is_put() {
+        // (X's own word is enough here: KWin's window list is not asked.)
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        fn heard(_: crate::x11::KeyPointer, _: i32, _: i32) {}
+        let around = |a: [i32; 4], b: [i32; 4]| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])];
+        let all = crate::x11::displays().iter().map(|d| d.rect).reduce(around).expect("a monitor");
+        assert!(crate::x11::show_keys(Some(all), heard), "his keys' layer is not shown");
+        // (Its corner is told once KWin shows it: KWin has put it where it keeps a window of
+        // that size by then, and his own word for its place comes right behind.)
+        let taken = until(10, || crate::x11::keys_corner().is_some());
+        let there = until(5, || crate::x11::keys_corner() == Some((all[0], all[1])));
+        std::thread::sleep(Duration::from_millis(500));
+        let stands = crate::x11::keys_corner();
+        crate::x11::show_keys(None, heard);
+        assert!(taken, "KWin never showed the layer (it shows no X11 window while the monitors sleep)");
+        assert!(there && stands == Some((all[0], all[1])), "the layer stands at {stands:?}, not at {},{}", all[0], all[1]);
+    }
+
+    /// His keys' layer put somewhere else is still under every window. (KWin clears a window's
+    /// states as it lets go of it: shown again at once, the layer came back as a plain window
+    /// over all of Sir's, and his panel hid from it, whenever the monitors changed or woke,
+    /// 2026-12-05.)
+    #[test]
+    #[ignore = "puts a clear window over a monitor under KWin: JAI_REAL_PLASMA=1"]
+    fn kwin_keeps_his_keys_layer_below_when_it_is_put_anew() {
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        fn heard(_: crate::x11::KeyPointer, _: i32, _: i32) {}
+        let [l, t, r, b] = crate::x11::displays().first().map(|d| d.rect).expect("a monitor");
+        assert!(crate::x11::show_keys(Some([l, t, r, b]), heard), "his keys' layer is not shown");
+        let taken = until(10, || crate::x11::keys_corner().is_some());
+        let first = crate::x11::keys_below();
+        assert!(crate::x11::show_keys(Some([l, t, r - 100, b - 100]), heard), "his keys' layer is not shown anew");
+        let again = until(10, || crate::x11::keys_corner().is_some());
+        std::thread::sleep(Duration::from_millis(500));
+        let still = crate::x11::keys_below();
+        crate::x11::show_keys(None, heard);
+        assert!(taken && again, "KWin never showed the layer (it shows no X11 window while the monitors sleep)");
+        assert!(first && still, "KWin keeps the layer below at first: {first}, put anew: {still}");
+    }
+
+    /// An orb's window (a see-through X11 window of this process that was never shown, as winit
+    /// makes his): found though X's list of the screen's windows has none that is not on it,
+    /// and once shown KWin keeps it over every window and off the task manager, and the
+    /// keyboard is not its own. (On KDE his orb was looked for in X's list alone before it was
+    /// shown: never found, so never shown, 2026-12-05.)
+    #[test]
+    #[ignore = "puts a see-through window of its own under KWin: JAI_REAL_PLASMA=1"]
+    fn kwin_keeps_his_orb_above_without_the_keyboard() {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{AtomEnum, ColormapAlloc, ConnectionExt as _, CreateWindowAux, PropMode, VisualClass, WindowClass};
+        use x11rb::wrapper::ConnectionExt as _;
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        const TITLE: &str = "kwin-check-orb";
+        const CLICKS: [[i32; 4]; 1] = [[100, 0, 100, 100]];
+        let (conn, screen) = x11rb::connect(None).expect("XWayland");
+        let screen = &conn.setup().roots[screen];
+        let atom = |name: &str| conn.intern_atom(false, name.as_bytes()).expect("an atom").reply().expect("the atom").atom;
+        let read = |of: u32, what: &str| conn.get_property(false, of, atom(what), AtomEnum::ANY, 0, 32).ok().and_then(|c| c.reply().ok()).and_then(|r| r.value32().map(Iterator::collect::<Vec<u32>>)).unwrap_or_default();
+        let visual = screen.allowed_depths.iter().filter(|d| d.depth == 32).flat_map(|d| &d.visuals).find(|v| v.class == VisualClass::TRUE_COLOR).expect("a visual with alpha").visual_id;
+        let (win, colormap, motif) = (conn.generate_id().expect("an id"), conn.generate_id().expect("an id"), atom("_MOTIF_WM_HINTS"));
+        conn.create_colormap(ColormapAlloc::NONE, colormap, screen.root, visual).expect("its colours");
+        let clear = CreateWindowAux::new().background_pixel(0).border_pixel(0).colormap(colormap);
+        conn.create_window(32, win, screen.root, 40, 40, 300, 100, 0, WindowClass::INPUT_OUTPUT, visual, &clear).expect("a window");
+        conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()).expect("its title");
+        conn.change_property32(PropMode::REPLACE, win, atom("_NET_WM_PID"), AtomEnum::CARDINAL, &[std::process::id()]).expect("its process");
+        conn.change_property32(PropMode::REPLACE, win, motif, motif, &[2, 0, 0, 0, 0]).expect("no frame");
+        conn.flush().expect("sent");
+        assert_eq!(crate::x11::own_window(TITLE), None, "X lists a window that was never shown");
+        assert_eq!(crate::x11::tend_orb(TITLE, true, &CLICKS), Some(false), "his window is not found before it is shown");
+        conn.map_window(win).expect("shown");
+        conn.flush().expect("sent");
+        let shown = until(10, || crate::x11::tend_orb(TITLE, true, &CLICKS) == Some(true));
+        let states = read(win, "_NET_WM_STATE");
+        let kept = [atom("_NET_WM_STATE_ABOVE"), atom("_NET_WM_STATE_SKIP_TASKBAR")].iter().all(|state| states.contains(state));
+        let (active, focus) = (read(screen.root, "_NET_ACTIVE_WINDOW"), conn.get_input_focus().expect("asked").reply().expect("the focus").focus);
+        let _ = conn.destroy_window(win);
+        let _ = conn.flush();
+        assert!(shown, "KWin never showed the window (it shows no X11 window while the monitors sleep)");
+        assert!(kept, "KWin does not keep it above and off the task manager: its states are {states:?}");
+        assert!(active.first() != Some(&win) && focus != win, "the keyboard went to the orb");
+    }
+
+    /// KWin runs his script though its number for it is another script's. (KWin numbers a
+    /// script by how many it holds: with one let go of, the next gets the number of one it
+    /// still holds, and `run` under that number is that one's. An OpenDeck helper leaves
+    /// scripts with KWin: his `run` was one of theirs, so he stood over the desktop when the
+    /// monitors woke and left it a breath see-through as he quit, 2026-12-05.)
+    #[test]
+    #[ignore = "has KWin run three small scripts of its own: JAI_REAL_PLASMA=1"]
+    fn kwin_runs_his_script_whatever_its_number() {
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        let (first, second, third) = ("jai-check-first", "jai-check-second", "jai-check-third");
+        let dir = std::env::temp_dir().join(format!("jai-kwin-check-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        let script = |name: &str, text: &str| {
+            let file = dir.join(format!("{name}.js"));
+            std::fs::write(&file, text).expect("a script");
+            crate::kde::kwin_script(name, &file)
+        };
+        // Two scripts, the first let go of: the third gets the second's number.
+        let held = script(first, "print(\"first\");").and_then(|()| script(second, "print(\"second\");"));
+        crate::kde::kwin_unload(first);
+        let gone = until(5, || !crate::kde::kwin_script_loaded(first));
+        // (The third has KWin let go of the second: that is how its run is told.)
+        let ran = script(third, &format!("callDBus(\"org.kde.KWin\", \"/Scripting\", \"org.kde.kwin.Scripting\", \"unloadScript\", \"{second}\");"));
+        let told = until(5, || !crate::kde::kwin_script_loaded(second));
+        for name in [first, second, third] {
+            crate::kde::kwin_unload(name);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!((held, gone, ran), (Ok(()), true, Ok(())));
+        assert!(told, "KWin never ran the script whose number was another's");
+    }
+
+    /// His script stays when a script before his goes at once: it is loaded anew, so the next
+    /// script's number is no one's. (KWin gives the next script his number then, and a program
+    /// stops its script under its number: OpenDeck, which loads one every second, stopped a
+    /// script of that number within half a second, 2026-12-05.)
+    #[test]
+    #[ignore = "has KWin run two small scripts of its own: JAI_REAL_PLASMA=1"]
+    fn kwin_gives_no_script_his_number_when_one_before_his_goes() {
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        let (holder, kept, next) = ("jai-check-holder", "jai-check-kept", "jai-check-next");
+        let dir = std::env::temp_dir().join(format!("jai-kwin-kept-{}", std::process::id()));
+        let file = dir.join("kept.js");
+        std::fs::create_dir_all(&dir).and_then(|()| std::fs::write(&file, "print(\"kept\");")).expect("a script");
+        let load = |name: &str| crate::kde::call::<_, i32>("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "loadScript", &(file.to_string_lossy().as_ref(), name));
+        // One before his that goes while he looks: as another program's, loaded, run and let go of.
+        let before = load(holder);
+        let going = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(40));
+            crate::kde::kwin_unload(holder);
+        });
+        let ran = crate::kde::kwin_script(kept, &file);
+        let _ = going.join();
+        let objects: String = crate::kde::call("org.kde.KWin", "/Scripting", "org.freedesktop.DBus.Introspectable", "Introspect", &()).unwrap_or_default();
+        let number = load(next);
+        let stays = crate::kde::kwin_script_loaded(kept);
+        for name in [holder, kept, next] {
+            crate::kde::kwin_unload(name);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(matches!(before, Ok(0..)) && ran == Ok(()) && stays, "KWin took the scripts ({before:?}), ran his ({ran:?}) and kept it ({stays})");
+        let number = number.expect("a number");
+        assert!(!objects.contains(&format!("<node name=\"Script{number}\"/>")), "the next script got the number {number}, which KWin still holds for another");
+    }
+
+    /// XWayland is asked for each of the screen's refreshes once. (Asked for the next one it
+    /// answers at once with the one that is, XWayland 24.1: his counter asked 135,000 times a
+    /// second, a core of his own and most of one of XWayland's, until 2026-12-05.)
+    #[test]
+    #[ignore = "counts the refreshes of a window of its own under XWayland: JAI_REAL_PLASMA=1"]
+    fn the_screens_refreshes_are_asked_for_once_each() {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{ConnectionExt as _, CreateWindowAux, WindowClass};
+        use x11rb::wrapper::ConnectionExt as _;
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        let (conn, screen) = x11rb::connect(None).expect("XWayland");
+        let (win, root) = (conn.generate_id().expect("an id"), conn.setup().roots[screen].root);
+        // (Never shown: XWayland counts such a window's refreshes by a timer of its own, 17 ms apart.)
+        conn.create_window(x11rb::COPY_DEPTH_FROM_PARENT, win, root, 0, 0, 16, 16, 0, WindowClass::INPUT_OUTPUT, x11rb::COPY_FROM_PARENT, &CreateWindowAux::new()).expect("a window");
+        conn.sync().expect("made");
+        let (asked, since) = (std::cell::Cell::new(0u32), Instant::now());
+        let counted = crate::x11::count_refreshes(win, || {
+            asked.set(asked.get() + 1);
+            since.elapsed() < Duration::from_secs(1)
+        });
+        let _ = conn.destroy_window(win);
+        let _ = conn.flush();
+        assert_eq!(counted, Ok(()));
+        assert!((20..=600).contains(&asked.get()), "asked {} times in a second", asked.get());
+    }
+
     /// J.A.I.OS's shell (`jai --shell`) against KWin: on every monitor its desktop, his core
     /// and the taskbar are layer-shell surfaces that KWin sizes and takes a picture for.
     #[test]

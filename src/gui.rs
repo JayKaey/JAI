@@ -2841,7 +2841,11 @@ impl HudApp {
         let (born, last) = self.orb_tended;
         if now.duration_since(born) < Duration::from_millis(1500) || now.duration_since(last) > Duration::from_millis(300) {
             self.orb_tended.1 = now;
+            #[cfg(windows)]
             tend_orb_window(ctx, viewport, crate::hud_feel::game_in_front());
+            // (Its whole window is the orb: every click on it is its own, none beside a game.)
+            #[cfg(not(windows))]
+            tend_orb_window(ctx, viewport, iface.orb_on_top, &if crate::hud_feel::game_in_front() { Vec::new() } else { vec![[0, 0, w, h]] });
         }
         ctx.show_viewport_immediate(viewport, for_test_session(builder), |ctx, _class| {
             self.pure_orb(ctx, m, iface);
@@ -4160,23 +4164,37 @@ fn wheel_turn(turned: f32, events: &[egui::Event]) -> (f32, Option<bool>) {
 /// Looks after an orb's window, the corner orb's or the floating one's (both are titled
 /// `wallpaper::ORB_TITLE` and never out at once): its black is see-through, beside a game
 /// (`gaming`) it takes no click, and it shows itself without the focus once it has drawn.
+#[cfg(windows)]
 fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, gaming: bool) {
     let drawn = ctx.cumulative_pass_nr_for(viewport) > 0;
-    #[cfg(windows)]
     crate::win32::run_detached(move || {
         if let Some(hwnd) = crate::win32::own_window(crate::wallpaper::ORB_TITLE) {
             crate::win32_desktop::tend_orb(hwnd, gaming, drawn);
         }
     });
-    // (KDE draws its see-through parts itself, from the window's own alpha.)
-    #[cfg(not(windows))]
-    if let Some(hwnd) = wm::own_window(crate::wallpaper::ORB_TITLE) {
-        wm::skip_taskbar(hwnd, true);
-        let _ = wm::click_through(hwnd, gaming);
-        if drawn && !wm::is_visible(hwnd) {
-            ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
-        }
+}
+
+/// The same on KDE, which draws the window's see-through parts itself, from its own alpha: it
+/// stands over every window (`above`), never takes the keyboard, takes clicks at `clicks`
+/// alone (`x11::tend_orb`), and shows itself once it has drawn.
+#[cfg(not(windows))]
+fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, above: bool, clicks: &[[i32; 4]]) {
+    if wm::tend_orb(crate::wallpaper::ORB_TITLE, above, clicks) == Some(false) && ctx.cumulative_pass_nr_for(viewport) > 0 {
+        ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
     }
+}
+
+/// Where the corner orb's window takes clicks on KDE (left, top, width, height in its own
+/// pixels): on the orb in its middle (`side` see-through pixels on either side of it), and on
+/// the plate beside it while that is shown (`plate`: whether on the left); nowhere beside a
+/// game, which keeps its mouse. What lies under the rest of the window keeps the pointer.
+#[cfg(not(windows))]
+fn orb_clicks(side: i32, orb: i32, height: i32, plate: Option<bool>, gaming: bool) -> Vec<[i32; 4]> {
+    if gaming {
+        return Vec::new();
+    }
+    let plate = plate.map(|left| [if left { 0 } else { side + orb }, 0, side, height]);
+    std::iter::once([side, 0, orb, orb]).chain(plate).collect()
 }
 
 /// "Back to the board": he is the desktop, so the desktop is shown, every other window
@@ -10365,7 +10383,10 @@ impl HudApp {
                     self.corner_orb.follow(now, to);
                 }
             }
+            #[cfg(windows)]
             tend_orb_window(ctx, viewport, gaming);
+            #[cfg(not(windows))]
+            tend_orb_window(ctx, viewport, true, &orb_clicks(side as i32, orb_px as i32, window_px.y as i32, (words || menu).then_some(words_left), gaming));
         }
         let content = CornerOrbContent {
             orb_px,
@@ -11251,6 +11272,19 @@ mod tests {
         assert!(!g.fullscreen && g.transparent && g.size == windowed);
         assert_eq!(g.position, Some([2560.0 + 1280.0 - 750.0, 720.0 - 470.0]));
         assert_eq!(startup_geometry(&window, None, windowed, None).position, None, "without --monitor, where Windows puts it");
+    }
+
+    /// KDE: the corner orb's window takes clicks on the orb and, while it shows, on the plate
+    /// beside it, on the side it shows on; beside a game nowhere. The rest of its window is
+    /// see-through, and what lies under it keeps the pointer. (Its window is the orb with room
+    /// for the plate on either side: as a whole it took every click in a strip across the corner.)
+    #[cfg(not(windows))]
+    #[test]
+    fn the_orbs_window_takes_clicks_on_the_orb_and_its_plate_alone() {
+        assert_eq!(orb_clicks(392, 168, 168, None, false), [[392, 0, 168, 168]]);
+        assert_eq!(orb_clicks(392, 168, 168, Some(true), false), [[392, 0, 168, 168], [0, 0, 392, 168]]);
+        assert_eq!(orb_clicks(392, 96, 120, Some(false), false), [[392, 0, 96, 96], [488, 0, 392, 120]]);
+        assert!(orb_clicks(0, 96, 96, None, true).is_empty() && orb_clicks(392, 168, 168, Some(true), true).is_empty());
     }
 
     /// The floating orb is a window of its own over the background he always is (Sir,

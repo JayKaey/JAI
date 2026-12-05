@@ -700,10 +700,30 @@ is heard alone. Without a Pulse server (no `pipewire-pulse`) he hears ALSA's def
 His own windows are X11 windows (XWayland). As the background he lies beneath Plasma's desktop
 itself, its icons, their selection and its menu in front of him: his board is a window of the
 desktop's own type, and Plasma's desktop wears his own wallpaper (`org.jai.background`, which he
-writes into `~/.local/share/plasma/wallpapers` and sets on every screen over D-Bus). It draws
-nothing, so the desktop is clear and he shows through it. Your wallpaper stays in the desktop's
-settings beside his and comes back when he quits, at logout too; killed or crashed, he gives it
-back at his next end (until then the desktop is black). A clear layer over the desktop takes the clicks on his keys alone. While he is
+writes into `~/.local/share/plasma/wallpapers` and sets over D-Bus on the screens his board
+covers; the other screens keep theirs). It draws nothing, so the desktop is clear. Plasma's
+desktop window still tells KWin that it hides what lies beneath it (it was made opaque, and Qt
+never takes that back), and KWin would draw nothing there: the screen would keep whatever it
+showed last. So KWin gets a small script from him first (`jai-desktop`, loaded over D-Bus and
+gone when he quits): while he lies beneath them, those desktop windows are 99 % opaque as a
+whole, and KWin blends them over him. KWin numbers a script by how many it holds, and a
+program runs and stops its script under that number (OpenDeck loads one every second): he
+loads his where the next script's number is not his, and again within ten seconds should
+another program have stopped it. He then looks once at KWin's own picture of the screen;
+where he is not drawn beneath the desktop, it gets its wallpaper back and he stands over it,
+under every window, for that run. He stands over it too where KWin shows a desktop on a
+hardware plane of its own, which no script reaches: on Intel graphics, and with
+`KWIN_USE_OVERLAYS=1`. Your wallpaper stays in the desktop's
+settings beside his and comes back when he quits. His wallpaper is clear only while he holds the
+name `org.jai.Desktop` on the session bus, which the bus takes back when he ends, however he
+ends: killed, crashed, or logged out before Plasma answered him, he leaves a black desktop, never
+a hole, and gives your wallpaper back at his next end (or choose it again in the desktop's
+settings). A Plasma without the D-Bus watcher for QML shows his wallpaper clear at all times. A
+second J.A.I. leaves the desktops to the one that holds that name. A clear layer over the desktop takes the clicks on his keys alone.
+His orbs (the one that comes out to a corner, the floating one) are see-through windows over the
+others (the floating one unless its "always on top" is off) that never take the keyboard; they
+take clicks on the orb and on the plate beside it alone, so what lies under the rest of their
+window keeps the pointer. While he is
 see-through (Opacity under 100) he stands over the desktop instead, your wallpaper showing
 through him and the icons behind him, since Plasma draws wallpaper and icons as one window. His
 hearing, Whisper's reading of it and his windows' thread ask rtkit (part of every Plasma) for
@@ -979,12 +999,17 @@ shutdown that is scheduled and cancelled, the lock screen, voice samples) are ig
 `src/live_checks.rs`, each behind its own environment switch.
 
 On KDE a scripted session never touches Sir's desktop: its board stands over Plasma's desktop
-on its monitor. To see him beneath the icons, run a Plasma of its own inside a window (a
+on its monitor. `JAI_TAKE_DESKTOP=1 jai --silent --show --monitor 2` lets one take the desktop
+of that monitor alone, as the real one takes his, and lie beneath its icons (while he runs
+himself it stands over the desktop instead: the desktops are his who holds them); KWin's own picture
+must show him there then (`spectacle -b -n -f -o <file>`: a clear pixel on that monitor is a
+place KWin draws nothing). A Plasma of its own inside a window (a
 virtual KWin with Xwayland, `kwin_wayland --virtual --xwayland --socket <name>` starting
-`plasmashell`, under its own `dbus-run-session`, `HOME` and `XDG_*` folders), and in it either
-`JAI_TAKE_DESKTOP=1 jai --silent --show --monitor 1`, which takes that Plasma's desktop as the
-real one does, or `JAI_PROBE_DESKTOP=<seconds> cargo test --release probe_a_desktop_window --
---ignored --nocapture`, a red desktop window with one key on it whose clicks are printed.
+`plasmashell`, under its own `dbus-run-session`, `HOME` and `XDG_*` folders) takes the same
+session and shows his keys beneath the icons, but not what a real KWin does with a clear
+desktop: it drew him where the real one left him out. `JAI_PROBE_DESKTOP=<seconds> cargo test
+--release probe_a_desktop_window -- --ignored --nocapture` is a red desktop window with one
+key on it whose clicks are printed.
 
 `--silent` (with one or more `--chat` requests) is a scripted session through the real
 pipeline, language model included, that nobody sees or hears and that leaves no trace in the
