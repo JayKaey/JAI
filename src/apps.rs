@@ -484,6 +484,17 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
         return Ok(format!("Opened {raw_path}."));
     }
 
+    // The phone: its apps are Android's own, known by the name under their icon.
+    #[cfg(target_os = "android")]
+    {
+        let q = query.clone();
+        let start = move || crate::android::apps().into_iter().map(|(app, package)| (score_name(&q, &app), app, package)).filter(|(score, ..)| *score >= 0.88).max_by(|a, b| a.0.total_cmp(&b.0)).filter(|(_, _, package)| crate::android::open_app(package));
+        if let Some((_, app, package)) = tokio::task::spawn_blocking(start).await.ok().flatten() {
+            info!("[TOOL] Launched '{app}' ({package})");
+            return Ok(format!("Opened {app}."));
+        }
+    }
+
     let mut candidates: Vec<String> = Vec::new();
     if let Some(spec) = find_spec(&query) {
         let list = if cfg!(windows) { spec.windows } else { spec.linux };
@@ -594,6 +605,10 @@ const HOME_PAGE: &str = "https://www.google.com";
 /// finally any installed browser. Returns how it was opened.
 pub async fn open_default_browser(url: &str) -> Result<String, String> {
     let url = url.to_string();
+    #[cfg(target_os = "android")]
+    if crate::android::view(&url) {
+        return Ok("default browser".into());
+    }
     #[cfg(windows)]
     {
         let u = url.clone();

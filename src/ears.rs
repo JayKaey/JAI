@@ -1051,8 +1051,9 @@ fn select_input_devices(preferred: Option<&str>) -> Vec<(cpal::Device, String)> 
         }
     }
     // (On Linux the sound server's default is the microphone Sir chose in Plasma's settings: a
-    // second stream through it would hear the same microphone twice.)
-    if let Some(backup) = rest.into_iter().next().filter(|_| cfg!(not(target_os = "linux"))) {
+    // second stream through it would hear the same microphone twice. A phone gives its
+    // microphone to one stream: a second one takes it from the first.)
+    if let Some(backup) = rest.into_iter().next().filter(|_| cfg!(windows)) {
         chosen.push(backup);
     }
     chosen
@@ -1153,6 +1154,9 @@ fn open_input(device: &cpal::Device, name: &str, failed: &Arc<AtomicBool>, alive
 }
 
 fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFeed>>) {
+    // The phone gives him the microphone once Sir has allowed it.
+    #[cfg(target_os = "android")]
+    crate::android::hear();
     let failed = Arc::new(AtomicBool::new(false));
     // (Each delivery of sound counts here: a stream that stops delivering without an error, as
     // one through a sound server that restarted does, is opened again.)

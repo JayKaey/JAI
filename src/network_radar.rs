@@ -2022,7 +2022,7 @@ mod native {
         sa.sin_family = libc::AF_INET as libc::sa_family_t;
         sa.sin_addr.s_addr = u32::from_ne_bytes(ip.octets());
         let mut host = [0 as libc::c_char; 1025];
-        let code = unsafe { libc::getnameinfo(std::ptr::addr_of!(sa).cast(), std::mem::size_of::<libc::sockaddr_in>() as u32, host.as_mut_ptr(), host.len() as u32, std::ptr::null_mut(), 0, libc::NI_NAMEREQD) };
+        let code = unsafe { libc::getnameinfo(std::ptr::addr_of!(sa).cast(), std::mem::size_of::<libc::sockaddr_in>() as u32, host.as_mut_ptr(), host.len() as _, std::ptr::null_mut(), 0, libc::NI_NAMEREQD) };
         if code != 0 {
             return None;
         }

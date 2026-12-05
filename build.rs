@@ -52,7 +52,7 @@ fn main() {
 fn write_icon() {
     let path = Path::new("assets/jai_icon.ico");
     let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
-    if let (Some(icon), Some(source)) = (modified(path), modified(Path::new("src/app_icon.rs"))) {
+    if let (Some(icon), Some(source), true) = (modified(path), modified(Path::new("src/app_icon.rs")), Path::new("os/phone/res/mipmap/jai.png").is_file()) {
         if icon >= source {
             return;
         }
@@ -61,6 +61,9 @@ fn write_icon() {
     if std::fs::read(path).ok().as_deref() != Some(ico.as_slice()) {
         std::fs::write(path, &ico).expect("writing assets/jai_icon.ico");
     }
+    // The same emblem as the phone app's icon (`tools/phone.sh` packs it).
+    let png = app_icon::encode_png(192, 192, &app_icon::render_icon_rgba(192));
+    std::fs::create_dir_all("os/phone/res/mipmap").and_then(|_| std::fs::write("os/phone/res/mipmap/jai.png", png)).expect("writing os/phone/res/mipmap/jai.png");
 }
 
 /// The `crate::name` / `crate::{a, b}` module names in a source file.

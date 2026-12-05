@@ -295,6 +295,7 @@ pub fn test_session_running() -> bool {
 pub fn has_display() -> bool {
     cfg!(windows)
         || cfg!(target_os = "macos")
+        || cfg!(target_os = "android")
         || std::env::var_os("DISPLAY").is_some()
         || std::env::var_os("WAYLAND_DISPLAY").is_some()
 }

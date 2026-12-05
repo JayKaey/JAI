@@ -452,6 +452,10 @@ impl Drop for LlmRuntime {
 
 /// The engine executable inside `dir` (`runtime/llama`).
 pub fn engine_binary(dir: &Path) -> Option<PathBuf> {
+    // The phone: Android lets him start a program only from where it unpacked the app's own.
+    #[cfg(target_os = "android")]
+    let (_, dir, names) = (dir, crate::android::programs()?, ["libllama-server.so"]);
+    #[cfg(not(target_os = "android"))]
     let names: &[&str] = if cfg!(windows) { &["llama-server.exe"] } else { &["llama-server", "bin/llama-server"] };
     names.iter().map(|n| dir.join(n)).find(|p| p.is_file())
 }

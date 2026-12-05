@@ -1629,10 +1629,17 @@ fn native_window(cc: &eframe::CreationContext<'_>) -> isize {
 /// may place, raise and pin its windows, which Wayland lets none do.
 #[cfg(not(windows))]
 pub(crate) fn on_x11() -> Option<eframe::EventLoopBuilderHook> {
-    use winit::platform::x11::EventLoopBuilderExtX11;
+    // The phone has one window system; there his window is the activity Android started him as.
+    #[cfg(target_os = "android")]
+    return crate::android::app().map(|app| {
+        Box::new(move |builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>| {
+            winit::platform::android::EventLoopBuilderExtAndroid::with_android_app(builder, app);
+        }) as eframe::EventLoopBuilderHook
+    });
+    #[cfg(not(target_os = "android"))]
     std::env::var_os("DISPLAY").map(|_| {
         Box::new(|builder: &mut eframe::EventLoopBuilder<eframe::UserEvent>| {
-            builder.with_x11();
+            winit::platform::x11::EventLoopBuilderExtX11::with_x11(builder);
         }) as eframe::EventLoopBuilderHook
     })
 }
@@ -9789,6 +9796,12 @@ impl eframe::App for HudApp {
         crate::window_drill::feed(raw_input);
         // As the desktop's background: the pointer over the bare desktop is his pointer.
         crate::wallpaper::feed(raw_input);
+        // The phone: Android's own bars lie over his window's top and bottom; he draws between them.
+        #[cfg(target_os = "android")]
+        if let Some([left, top, right, bottom]) = crate::android::free_area() {
+            let scale = _ctx.pixels_per_point();
+            raw_input.screen_rect = Some(Rect::from_min_max(pos2(left, top) / scale, pos2(right, bottom) / scale));
+        }
     }
 
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {

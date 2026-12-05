@@ -104,6 +104,7 @@ mod os {
     type Held = Vec<(&'static str, &'static str, &'static str, u32)>;
 
     pub fn inhibit(screen: bool) -> Held {
+        #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
         let mut held = Held::new();
         #[cfg(target_os = "linux")]
         {
