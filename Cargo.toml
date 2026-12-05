@@ -12,6 +12,13 @@ publish = false
 [lib]
 doctest = false
 
+# (The program holds no tests. With a test build of its own, every `cargo test` compiled all of
+# him twice at once, the library for it beside the library's tests: more memory than GitHub's
+# runners have.)
+[[bin]]
+name = "jai"
+test = false
+
 [features]
 default = ["desktop-gpu"]
 # NVIDIA GPU telemetry through NVML (falls back to `nvidia-smi` when the library is unavailable).
