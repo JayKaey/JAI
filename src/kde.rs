@@ -245,6 +245,24 @@ pub fn set_brightness(name: &str, value: i32) -> Result<(), String> {
     call::<_, ()>(BRIGHTNESS, &format!("/org/kde/ScreenBrightness/{name}"), "org.kde.ScreenBrightness.Display", "SetBrightness", &(value, 1u32))
 }
 
+// ----------------------------------------------------------------- Plasma's wallpaper ----
+
+/// The wallpaper of Plasma's desktop on screen `screen` (Plasma's numbering, in the activity in
+/// use): its plugin, and the setting `Before` (his own plugin keeps Sir's wallpaper there). None
+/// where Plasma has no such screen.
+pub fn plasma_wallpaper(screen: u32) -> Result<Option<(String, Option<String>)>, String> {
+    let settings: HashMap<String, OwnedValue> = call("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "wallpaper", &(screen,))?;
+    let text = |key: &str| settings.get(key).and_then(|v| <&str>::try_from(v).ok()).map(str::to_string);
+    Ok(text("wallpaperPlugin").filter(|p| !p.is_empty()).map(|plugin| (plugin, text("Before"))))
+}
+
+/// Gives Plasma's desktop on screen `screen` the wallpaper `plugin`, with these of its settings
+/// (the others, and every other wallpaper's, stay as they are).
+pub fn set_plasma_wallpaper(plugin: &str, settings: &[(&str, &str)], screen: u32) -> Result<(), String> {
+    let settings: HashMap<&str, Value> = settings.iter().map(|&(key, value)| (key, Value::from(value))).collect();
+    call::<_, ()>("org.kde.plasmashell", "/PlasmaShell", "org.kde.PlasmaShell", "setWallpaper", &(plugin, settings, screen))
+}
+
 // ------------------------------------------------------------------------- the session ----
 
 /// Whether the screen is locked (KDE's screen locker answers on the freedesktop name).

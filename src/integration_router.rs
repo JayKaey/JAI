@@ -369,7 +369,7 @@ fn when_word(word: &str) -> bool {
 
 /// The longest run of date/time words in `tokens` that really reads as a point in time, as
 /// (first, end) token indices with the parsed start (and whether it had a time of day).
-fn when_span(tokens: &[&str], now: chrono::NaiveDateTime) -> Option<(usize, usize, chrono::NaiveDateTime, bool)> {
+pub(crate) fn when_span(tokens: &[&str], now: chrono::NaiveDateTime) -> Option<(usize, usize, chrono::NaiveDateTime, bool)> {
     let mut best: Option<(usize, usize, chrono::NaiveDateTime, bool)> = None;
     let mut i = 0;
     while i < tokens.len() {

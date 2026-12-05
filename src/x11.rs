@@ -16,6 +16,8 @@ x11rb::atom_manager! {
     Atoms: AtomsCookie {
         UTF8_STRING,
         WM_TRANSIENT_FOR,
+        _KDE_NET_WM_STATE_SKIP_SWITCHER,
+        _MOTIF_WM_HINTS,
         _NET_ACTIVE_WINDOW,
         _NET_CLIENT_LIST_STACKING,
         _NET_CLOSE_WINDOW,
@@ -29,9 +31,12 @@ x11rb::atom_manager! {
         _NET_WM_STATE_HIDDEN,
         _NET_WM_STATE_MAXIMIZED_HORZ,
         _NET_WM_STATE_MAXIMIZED_VERT,
+        _NET_WM_STATE_SKIP_PAGER,
         _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_STATE_STICKY,
         _NET_WM_WINDOW_OPACITY,
+        _NET_WM_WINDOW_TYPE,
+        _NET_WM_WINDOW_TYPE_DESKTOP,
         _NET_WORKAREA,
     }
 }
@@ -240,6 +245,220 @@ pub fn click_through(hwnd: isize, on: bool) -> Result<(), String> {
     done.and_then(|_| x.conn.flush()).map_err(|e| e.to_string())
 }
 
+/// Whether a window is of the desktop's own type: his board as the background, made so before it
+/// was first shown (KWin reads a window's type once, when it takes the window on).
+pub fn desktop_type(hwnd: isize) -> bool {
+    x().is_some_and(|x| property32(x, window(hwnd), x.atoms._NET_WM_WINDOW_TYPE).contains(&x.atoms._NET_WM_WINDOW_TYPE_DESKTOP))
+}
+
+// ----------------------------------------------------------- his keys over the desktop ----
+
+/// What the pointer did over his keys' layer (`show_keys`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum KeyPointer {
+    Move,
+    /// It left his keys.
+    Gone,
+    /// A button (0 the left, 1 the right, 2 the middle) pressed (true) or let go.
+    Button(u8, bool),
+    /// Notches of the wheel (away from Sir is positive).
+    Wheel(f32),
+}
+
+/// A clear window over Plasma's desktop and its icons, under every other window, that takes the
+/// pointer over his keys alone (its input shape is their rects; every other click falls through
+/// to the desktop): his board lies beneath the desktop, where no click reaches it. It has a
+/// connection of its own, whose thread hands on what the pointer did there.
+struct Keys {
+    conn: RustConnection,
+    win: u32,
+    /// Where it stands (left, top, right, bottom) while shown.
+    at: std::sync::Mutex<Option<[i32; 4]>>,
+}
+
+static KEYS: OnceLock<Option<Keys>> = OnceLock::new();
+
+fn text(e: impl std::fmt::Display) -> String {
+    e.to_string()
+}
+
+fn open_keys() -> Result<Keys, String> {
+    use x11rb::protocol::xproto::{ColormapAlloc, CreateWindowAux, VisualClass, WindowClass};
+    x().ok_or("no X11 display")?;
+    let (conn, screen) = RustConnection::connect(None).map_err(text)?;
+    let screen = conn.setup().roots.get(screen).ok_or("no screen")?;
+    let visual = screen.allowed_depths.iter().filter(|d| d.depth == 32).flat_map(|d| &d.visuals).find(|v| v.class == VisualClass::TRUE_COLOR).ok_or("no 32-bit visual")?.visual_id;
+    let root = screen.root;
+    let colormap = conn.generate_id().map_err(text)?;
+    conn.create_colormap(ColormapAlloc::NONE, colormap, root, visual).map_err(text)?;
+    let win = conn.generate_id().map_err(text)?;
+    let heard = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::LEAVE_WINDOW;
+    let clear = CreateWindowAux::new().background_pixel(0).border_pixel(0).colormap(colormap).event_mask(heard);
+    conn.create_window(32, win, root, 0, 0, 1, 1, 0, WindowClass::INPUT_OUTPUT, visual, &clear).map_err(text)?;
+    conn.shape_rectangles(shape::SO::SET, shape::SK::INPUT, x11rb::protocol::xproto::ClipOrdering::UNSORTED, win, 0, 0, &[]).map_err(text)?;
+    conn.flush().map_err(text)?;
+    Ok(Keys { conn, win, at: std::sync::Mutex::new(None) })
+}
+
+/// What the layer's window is before it is shown (KWin reads it then): under every window, on
+/// every desktop; off the task manager, the pager and the switcher; never the focus (WM_HINTS);
+/// no frame (Motif); its own size where it is put (WM_NORMAL_HINTS: the least and the most the
+/// same, else KWin maximised a window as large as the screen, and Plasma's panel stopped floating).
+fn keys_props(k: &Keys, [l, t, r, b]: [i32; 4]) -> Result<(), String> {
+    let atoms = &x().ok_or("no X11 display")?.atoms;
+    let states = [atoms._NET_WM_STATE_BELOW, atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER, atoms._NET_WM_STATE_STICKY, atoms._KDE_NET_WM_STATE_SKIP_SWITCHER];
+    let (w, h) = ((r - l).max(1) as u32, (b - t).max(1) as u32);
+    let c = &k.conn;
+    c.change_property32(PropMode::REPLACE, k.win, atoms._NET_WM_STATE, AtomEnum::ATOM, &states).map_err(text)?;
+    c.change_property32(PropMode::REPLACE, k.win, AtomEnum::WM_HINTS, AtomEnum::WM_HINTS, &[1, 0, 0, 0, 0, 0, 0, 0, 0]).map_err(text)?;
+    c.change_property32(PropMode::REPLACE, k.win, atoms._MOTIF_WM_HINTS, atoms._MOTIF_WM_HINTS, &[2, 0, 0, 0, 0]).map_err(text)?;
+    c.change_property32(PropMode::REPLACE, k.win, AtomEnum::WM_NORMAL_HINTS, AtomEnum::WM_SIZE_HINTS, &[1 | 2 | 16 | 32, l as u32, t as u32, w, h, w, h, w, h, 0, 0, 0, 0, 0, 0, 0, 0, 0]).map_err(text)?;
+    c.configure_window(k.win, &ConfigureWindowAux::new().x(l).y(t).width(w).height(h)).map_err(text)?;
+    Ok(())
+}
+
+/// An X button as the pointer's: 1 the left, 2 the middle, 3 the right; 4 and 5 the wheel (its
+/// press alone). None for the others.
+fn key_button(detail: u8, pressed: bool) -> Option<KeyPointer> {
+    match detail {
+        1 => Some(KeyPointer::Button(0, pressed)),
+        2 => Some(KeyPointer::Button(2, pressed)),
+        3 => Some(KeyPointer::Button(1, pressed)),
+        4 if pressed => Some(KeyPointer::Wheel(1.0)),
+        5 if pressed => Some(KeyPointer::Wheel(-1.0)),
+        _ => None,
+    }
+}
+
+/// The layer's thread: what the pointer does over his keys goes to `heard`, at its point on the
+/// screen. (An entry is not passed on: XWayland knows the pointer only while it is over one of
+/// its windows, and a window shown under where it last saw it is entered though nothing moved.)
+fn listen(k: &'static Keys, heard: fn(KeyPointer, i32, i32)) {
+    use x11rb::protocol::{xproto::NotifyMode, Event};
+    while let Ok(event) = k.conn.wait_for_event() {
+        let (what, x, y) = match event {
+            Event::MotionNotify(e) => (Some(KeyPointer::Move), e.root_x, e.root_y),
+            // (Not when a grab begins or ends: the pointer did not move then.)
+            Event::LeaveNotify(e) if e.mode == NotifyMode::NORMAL => (Some(KeyPointer::Gone), e.root_x, e.root_y),
+            Event::ButtonPress(e) => (key_button(e.detail, true), e.root_x, e.root_y),
+            Event::ButtonRelease(e) => (key_button(e.detail, false), e.root_x, e.root_y),
+            _ => (None, 0, 0),
+        };
+        if let Some(what) = what {
+            heard(what, x.into(), y.into());
+        }
+    }
+}
+
+/// Shows his keys' layer over `rect` (left, top, right, bottom on the screen), or hides it
+/// (None). `heard` is told what the pointer does there, on the layer's own thread.
+pub fn show_keys(rect: Option<[i32; 4]>, heard: fn(KeyPointer, i32, i32)) {
+    if rect.is_none() && KEYS.get().is_none() {
+        return;
+    }
+    let Some(k) = KEYS.get_or_init(|| open_keys().map_err(|e| tracing::warn!("[DESKTOP] No layer for my keys over the desktop: {e}")).ok()).as_ref() else { return };
+    static LISTENING: std::sync::Once = std::sync::Once::new();
+    LISTENING.call_once(|| {
+        let _ = std::thread::Builder::new().name("jai-keys".into()).spawn(move || listen(k, heard));
+    });
+    let mut at = k.at.lock().unwrap_or_else(|e| e.into_inner());
+    if *at == rect {
+        return;
+    }
+    // (A new place: taken off the screen and shown again, so KWin takes its size and states anew.)
+    if at.is_some() {
+        let _ = k.conn.unmap_window(k.win);
+    }
+    if let Some(rect) = rect {
+        match keys_props(k, rect) {
+            Ok(()) => drop(k.conn.map_window(k.win)),
+            Err(e) => tracing::warn!("[DESKTOP] My keys over the desktop could not be shown: {e}"),
+        }
+    }
+    let _ = k.conn.flush();
+    *at = rect;
+}
+
+/// Where his keys are on the layer (left, top, width, height in pixels from its corner): only
+/// there does it take the pointer.
+pub fn shape_keys(rects: &[[i32; 4]]) {
+    let Some(Some(k)) = KEYS.get() else { return };
+    let rectangles: Vec<x11rb::protocol::xproto::Rectangle> = rects
+        .iter()
+        .map(|&[x, y, w, h]| x11rb::protocol::xproto::Rectangle { x: x.clamp(i16::MIN.into(), i16::MAX.into()) as i16, y: y.clamp(i16::MIN.into(), i16::MAX.into()) as i16, width: w.clamp(0, u16::MAX.into()) as u16, height: h.clamp(0, u16::MAX.into()) as u16 })
+        .collect();
+    let _ = k.conn.shape_rectangles(shape::SO::SET, shape::SK::INPUT, x11rb::protocol::xproto::ClipOrdering::UNSORTED, k.win, 0, 0, &rectangles);
+    let _ = k.conn.flush();
+}
+
+// --------------------------------------------------------------- the screen's refreshes ----
+
+/// Now on the monotonic clock, in microseconds: the clock of the X server's times (`refreshes`).
+pub fn now_us() -> u64 {
+    let mut now = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+    // SAFETY: clock_gettime writes the timespec it is given.
+    unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut now) };
+    now.tv_sec as u64 * 1_000_000 + now.tv_nsec as u64 / 1_000
+}
+
+/// The screen's refreshes under window `hwnd` as the X server counts them (Present; XWayland counts
+/// a window's refreshes by the compositor's frames for it): the last one's number, when it was
+/// (`now_us`'s clock) and how far apart they are, in microseconds. None until two have been
+/// counted. A thread of its own counts them, for one window at a time.
+pub fn refreshes(hwnd: isize) -> Option<(u64, u64, f64)> {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    static WATCHED: AtomicU32 = AtomicU32::new(0);
+    let win = window(hwnd);
+    if win == 0 {
+        return None;
+    }
+    if WATCHED.swap(win, Ordering::AcqRel) != win {
+        *REFRESHES.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        let _ = std::thread::Builder::new().name("jai-refresh".into()).spawn(move || {
+            if let Err(e) = count_refreshes(win, || WATCHED.load(Ordering::Acquire) == win) {
+                tracing::debug!("[HUD] The screen's refreshes are not counted under window {win:#x}: {e}");
+            }
+        });
+    }
+    *REFRESHES.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+static REFRESHES: std::sync::Mutex<Option<(u64, u64, f64)>> = std::sync::Mutex::new(None);
+
+/// Asks the X server for word of each next refresh under `win` while `watched`, and keeps its
+/// number, when it came and the refreshes' mean distance in `REFRESHES`.
+fn count_refreshes(win: u32, watched: impl Fn() -> bool) -> Result<(), String> {
+    use x11rb::protocol::present::{self, ConnectionExt as _};
+    use x11rb::protocol::Event;
+    let (conn, _) = RustConnection::connect(None).map_err(text)?;
+    conn.present_query_version(1, 2).map_err(text)?.reply().map_err(text)?;
+    let eid = conn.generate_id().map_err(text)?;
+    conn.present_select_input(eid, win, present::EventMask::COMPLETE_NOTIFY).map_err(text)?;
+    let (mut serial, mut last, mut each) = (0u32, None::<(u64, u64)>, 0.0f64);
+    while watched() {
+        serial = serial.wrapping_add(1);
+        // (The next refresh: no count to reach, every one counts.)
+        conn.present_notify_msc(win, serial, 0, 1, 0).map_err(text)?;
+        conn.flush().map_err(text)?;
+        let (ust, msc) = loop {
+            match conn.wait_for_event().map_err(text)? {
+                Event::PresentCompleteNotify(e) if e.kind == present::CompleteKind::NOTIFY_MSC && e.serial == serial => break (e.ust, e.msc),
+                Event::Error(e) => return Err(format!("{:?}", e.error_kind)),
+                // (The window's own frames are told too.)
+                _ => {}
+            }
+        };
+        // (Not once another window is watched: its count is its own.)
+        if let Some((ust0, msc0)) = last.filter(|&(u, m)| ust > u && msc > m && watched()) {
+            let now = (ust - ust0) as f64 / (msc - msc0) as f64;
+            each = if each > 0.0 && (now / each - 1.0).abs() < 0.2 { each * 0.9 + now * 0.1 } else { now };
+            *REFRESHES.lock().unwrap_or_else(|e| e.into_inner()) = Some((msc, ust, each));
+        }
+        last = Some((ust, msc));
+    }
+    Ok(())
+}
+
 /// The window is shown.
 pub fn is_visible(hwnd: isize) -> bool {
     x().and_then(|x| x.conn.get_window_attributes(window(hwnd)).ok()?.reply().ok()).is_some_and(|a| a.map_state == MapState::VIEWABLE)
@@ -426,6 +645,59 @@ mod tests {
             let [x, y, w, h] = spot_in(spot, monitor, window);
             assert!(x >= 1920 && y >= 0 && x + w <= 3840 && y + h <= 1080, "{spot:?} stays on its monitor");
         }
+    }
+
+    /// Probe (KDE): a red window of the desktop's type, sunk, stands behind Plasma's own desktop,
+    /// seen through it only while that desktop is clear (his wallpaper), and his keys' layer over
+    /// the desktop takes the pointer on its key (yellow, 200,200 200×120) alone: what it hears is
+    /// printed. `JAI_PROBE_DESKTOP=<secs> cargo test --release probe_a_desktop_window -- --ignored
+    /// --nocapture`, in a nested Plasma (the README's Tests).
+    #[test]
+    #[ignore]
+    fn probe_a_desktop_window_behind_plasmas_desktop() {
+        use x11rb::connection::Connection as _;
+        use x11rb::protocol::xproto::{AtomEnum, ConnectionExt as _, CreateGCAux, CreateWindowAux, PropMode, Rectangle, WindowClass};
+        use x11rb::wrapper::ConnectionExt as _;
+        let Some(secs) = std::env::var("JAI_PROBE_DESKTOP").ok().and_then(|s| s.parse::<u64>().ok()) else { return };
+        let x = super::x().expect("an X server");
+        let screen = &x.conn.setup().roots[0];
+        let (w, h) = (screen.width_in_pixels, screen.height_in_pixels);
+        let win = x.conn.generate_id().unwrap();
+        x.conn.create_window(screen.root_depth, win, x.root, 0, 0, w, h, 0, WindowClass::INPUT_OUTPUT, screen.root_visual, &CreateWindowAux::new().background_pixel(0x00ff_0000)).unwrap();
+        x.conn.change_property32(PropMode::REPLACE, win, x.atoms._NET_WM_WINDOW_TYPE, AtomEnum::ATOM, &[x.atoms._NET_WM_WINDOW_TYPE_DESKTOP]).unwrap();
+        x.conn.map_window(win).unwrap();
+        x.conn.flush().unwrap();
+        std::thread::sleep(std::time::Duration::from_millis(500));
+        assert!(super::desktop_type(win as isize));
+        super::sink(win as isize);
+        let key = Rectangle { x: 200, y: 200, width: 200, height: 120 };
+        let gc = x.conn.generate_id().unwrap();
+        x.conn.create_gc(gc, win, &CreateGCAux::new().foreground(0x00ff_d400)).unwrap();
+        x.conn.poly_fill_rectangle(win, gc, &[key]).unwrap();
+        x.conn.flush().unwrap();
+        fn heard(what: super::KeyPointer, x: i32, y: i32) {
+            println!("{what:?} at {x},{y}");
+        }
+        super::show_keys(Some([0, 0, i32::from(w), i32::from(h)]), heard);
+        super::shape_keys(&[[200, 200, 200, 120]]);
+        println!("A red desktop window {win:#x} over {w}×{h}, sunk, his key on it; {secs} s");
+        std::thread::sleep(std::time::Duration::from_secs(secs));
+        super::show_keys(None, heard);
+        x.conn.destroy_window(win).unwrap();
+        x.conn.flush().unwrap();
+    }
+
+    #[test]
+    fn an_x_button_is_the_pointers_left_right_middle_or_wheel() {
+        use super::{key_button, KeyPointer};
+        assert_eq!(key_button(1, true), Some(KeyPointer::Button(0, true)));
+        assert_eq!(key_button(1, false), Some(KeyPointer::Button(0, false)));
+        assert_eq!(key_button(3, true), Some(KeyPointer::Button(1, true)), "X's third button is the right one");
+        assert_eq!(key_button(2, false), Some(KeyPointer::Button(2, false)));
+        assert_eq!(key_button(4, true), Some(KeyPointer::Wheel(1.0)), "the wheel turned away from Sir");
+        assert_eq!(key_button(5, true), Some(KeyPointer::Wheel(-1.0)));
+        assert_eq!(key_button(4, false), None, "a notch is its press alone");
+        assert_eq!(key_button(8, true), None);
     }
 
     #[test]

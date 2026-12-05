@@ -516,6 +516,36 @@ mod relevance_tests {
         assert!(!is_virtual("Microphone (USB Audio Device)", false) && is_virtual("Stereo Mix (Realtek)", false));
     }
 
+    /// Sir's PC under Plasma (2026-12-05): the server's default was the headset's microphone, off
+    /// (-87 dB), while he spoke into the desk microphone, which ALSA's "default" could not reach,
+    /// so he heard nothing. Now the desk microphone is opened beside it for the failover; a
+    /// filter's microphone and a Bluetooth headset's are not, and his own choice stands alone.
+    #[test]
+    fn beside_a_dead_default_microphone_the_pcs_others_are_heard_too() {
+        use crate::pulse_mic::Source;
+        let source = |index, name: &str, default, physical| Source { index, name: name.into(), default, physical };
+        let sources = [
+            source(55, "G733 Gaming Headset Mono", true, true),
+            source(56, "fifine Microphone Mono", false, true),
+            source(4430, "OpenWave Chat Mix", false, false),
+            source(10325, "OpenWave FX: fifine Microphone Mono", false, false),
+            source(77, "Pixel Buds Headset", false, false),
+        ];
+        let names = |picked: Vec<&Source>| picked.iter().map(|s| s.name.clone()).collect::<Vec<_>>();
+        assert_eq!(names(pick_sources(&sources, None)), ["G733 Gaming Headset Mono", "fifine Microphone Mono"]);
+        assert_eq!(names(pick_sources(&sources, Some("fifine"))), ["fifine Microphone Mono"], "his choice alone");
+        assert_eq!(names(pick_sources(&sources, Some("OpenWave FX"))), ["OpenWave FX: fifine Microphone Mono"], "a filter, when chosen");
+        assert_eq!(names(pick_sources(&sources, Some("Microphone (fifine Microphone)"))), ["G733 Gaming Headset Mono", "fifine Microphone Mono"], "Windows' name: automatic");
+        // A filter as the server's default comes first; no default at all: the PC's own; nothing
+        // of its own: whatever there is.
+        let filtered = [source(1, "Noise Filter", true, false), source(2, "USB Mic", false, true)];
+        assert_eq!(names(pick_sources(&filtered, None)), ["Noise Filter", "USB Mic"]);
+        assert_eq!(names(pick_sources(&sources[1..], None)), ["fifine Microphone Mono"]);
+        assert_eq!(names(pick_sources(&sources[2..3], None)), ["OpenWave Chat Mix"]);
+        let many: Vec<Source> = (0..6).map(|i| source(i, &format!("Mic {i}"), i == 4, true)).collect();
+        assert_eq!(names(pick_sources(&many, None)), ["Mic 4", "Mic 0", "Mic 1"], "the default and two more");
+    }
+
     #[test]
     fn lyrics_through_the_microphone_are_the_songs_not_sirs() {
         // jai.log 2026-11-05 19:45:25-29, with Whisper's own log-probabilities.
@@ -990,10 +1020,42 @@ pub enum AudioEvent {
 }
 
 pub fn list_input_devices() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    if let Some(sources) = crate::pulse_mic::sources() {
+        return sources.into_iter().map(|s| s.name).collect();
+    }
     cpal::default_host()
         .input_devices()
         .map(|it| it.filter_map(|d| d.name().ok()).collect())
         .unwrap_or_default()
+}
+
+/// A microphone to open: one of cpal's, or (Linux) one of the sound server's by its index.
+enum Input {
+    Cpal(cpal::Device),
+    #[cfg(target_os = "linux")]
+    Pulse(u32),
+}
+
+/// The sound server's microphones he hears at once (Linux): the default and two more for failover.
+#[cfg(target_os = "linux")]
+const MOST_SOURCES: usize = 3;
+
+/// Which of the sound server's microphones to open (Linux): the one Sir chose; else the server's
+/// default first, then the PC's other microphones of its own, which the failover turns to when the
+/// default one hears nothing (a headset's microphone that is off, while Sir speaks into the desk's).
+#[cfg(target_os = "linux")]
+fn pick_sources<'a>(sources: &'a [crate::pulse_mic::Source], preferred: Option<&str>) -> Vec<&'a crate::pulse_mic::Source> {
+    if let Some(i) = preferred.and_then(|p| chosen_at(sources.iter().map(|s| s.name.as_str()), p)) {
+        return vec![&sources[i]];
+    }
+    let mut picked: Vec<&crate::pulse_mic::Source> = sources.iter().filter(|s| s.default).take(1).collect();
+    picked.extend(sources.iter().filter(|s| s.physical && !s.default));
+    if picked.is_empty() {
+        picked.extend(sources.first());
+    }
+    picked.truncate(MOST_SOURCES);
+    picked
 }
 
 /// A stream that delivers no sound this long has stalled.
@@ -1020,8 +1082,15 @@ fn chosen_at<'a>(names: impl Iterator<Item = &'a str> + Clone, preferred: &str) 
 }
 
 /// Preferred device (exact, then substring match); otherwise the default input plus one more
-/// physical microphone for failover.
-fn select_input_devices(preferred: Option<&str>) -> Vec<(cpal::Device, String)> {
+/// physical microphone for failover (on Linux the sound server's: `pick_sources`).
+fn select_input_devices(preferred: Option<&str>) -> Vec<(Input, String)> {
+    #[cfg(target_os = "linux")]
+    if let Some(sources) = crate::pulse_mic::sources() {
+        if let Some(pref) = preferred.filter(|p| chosen_at(sources.iter().map(|s| s.name.as_str()), p).is_none()) {
+            warn!("[MIC] Preferred microphone '{pref}' not found; using automatic selection.");
+        }
+        return pick_sources(&sources, preferred).into_iter().map(|s| (Input::Pulse(s.index), s.name.clone())).collect();
+    }
     let host = cpal::default_host();
     let all: Vec<(cpal::Device, String)> = host
         .input_devices()
@@ -1030,7 +1099,7 @@ fn select_input_devices(preferred: Option<&str>) -> Vec<(cpal::Device, String)> 
 
     if let Some(pref) = preferred {
         if let Some(i) = chosen_at(all.iter().map(|(_, n)| n.as_str()), pref) {
-            return all.into_iter().skip(i).take(1).collect();
+            return all.into_iter().skip(i).take(1).map(|(d, n)| (Input::Cpal(d), n)).collect();
         }
         warn!("[MIC] Preferred microphone '{pref}' not found; using automatic selection.");
     }
@@ -1055,7 +1124,7 @@ fn select_input_devices(preferred: Option<&str>) -> Vec<(cpal::Device, String)> 
     if let Some(backup) = rest.into_iter().next().filter(|_| cfg!(not(target_os = "linux"))) {
         chosen.push(backup);
     }
-    chosen
+    chosen.into_iter().map(|(d, n)| (Input::Cpal(d), n)).collect()
 }
 
 struct DeviceFeed {
@@ -1120,7 +1189,23 @@ where
     )
 }
 
-fn open_input(device: &cpal::Device, name: &str, failed: &Arc<AtomicBool>, alive: &Arc<AtomicU64>) -> Result<(cpal::Stream, DeviceFeed), String> {
+/// Opens one microphone: what keeps it open (dropped, it stops) and its feed.
+fn open_input(input: &Input, name: &str, failed: &Arc<AtomicBool>, alive: &Arc<AtomicU64>) -> Result<(Box<dyn std::any::Any>, DeviceFeed), String> {
+    let device = match input {
+        Input::Cpal(device) => device,
+        #[cfg(target_os = "linux")]
+        Input::Pulse(index) => {
+            let rate = crate::pulse_mic::RATE;
+            let (mut producer, consumer) = HeapRb::<f32>::new(rate as usize * 2).split();
+            let alive = Arc::clone(alive);
+            let capture = crate::pulse_mic::capture(*index, move |samples| {
+                alive.fetch_add(1, Ordering::Relaxed);
+                let _ = producer.push_slice(samples);
+            })?;
+            info!("[MIC] Capturing '{name}' ({rate} Hz, 1 ch, through the sound server)");
+            return Ok((Box::new(capture), DeviceFeed { name: name.to_string(), sample_rate: rate, channels: 1, consumer }));
+        }
+    };
     let supported = device.default_input_config().map_err(|e| e.to_string())?;
     let sample_rate = supported.sample_rate().0;
     let channels = supported.channels();
@@ -1142,7 +1227,7 @@ fn open_input(device: &cpal::Device, name: &str, failed: &Arc<AtomicBool>, alive
     stream.play().map_err(|e| e.to_string())?;
     info!("[MIC] Capturing '{name}' ({sample_rate} Hz, {channels} ch, {format:?})");
     Ok((
-        stream,
+        Box::new(stream),
         DeviceFeed {
             name: name.to_string(),
             sample_rate,
@@ -1210,8 +1295,13 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
             }
             if let Some(p) = missing.as_deref().filter(|_| looked.elapsed() >= Duration::from_secs(5)) {
                 looked = Instant::now();
-                // (Only one that can be opened: a working microphone is not left for a dead one.)
-                let names: Vec<String> = cpal::default_host().input_devices().map(|it| it.filter(|d| d.default_input_config().is_ok()).filter_map(|d| d.name().ok()).collect()).unwrap_or_default();
+                // (Only one that can be opened: a working microphone is not left for a dead one.
+                // Every one the sound server names can be.)
+                #[cfg(target_os = "linux")]
+                let server = crate::pulse_mic::sources().map(|s| s.into_iter().map(|s| s.name).collect::<Vec<String>>());
+                #[cfg(not(target_os = "linux"))]
+                let server: Option<Vec<String>> = None;
+                let names: Vec<String> = server.unwrap_or_else(|| cpal::default_host().input_devices().map(|it| it.filter(|d| d.default_input_config().is_ok()).filter_map(|d| d.name().ok()).collect()).unwrap_or_default());
                 if chosen_at(names.iter().map(String::as_str), p).is_some() {
                     info!("[MIC] '{p}' is here now: switching to it.");
                     break;

@@ -1906,6 +1906,13 @@ impl Jai {
             self.rest_state();
             return;
         }
+        // The voice journal: what Sir says is his answer to the question he was asked.
+        if let Some(line) = typed_voice.then(|| crate::journal::heard(&transcript.text)).flatten() {
+            crate::hud_lines::speech_over();
+            crate::hud_lines::settled(&transcript.text);
+            self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
+            return;
+        }
         // His ear for Sir's words (`ear`): what he has learnt to take them for, what sounds
         // like a name where a name belongs, and for words spoken to him that lead nowhere, a
         // second and careful hearing of the clip.

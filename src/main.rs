@@ -34,6 +34,7 @@ mod briefing;
 mod calc;
 mod calendar_client;
 mod camera_feed;
+mod catcher;
 mod change_notifier;
 mod changes;
 mod chem_helper;
@@ -128,6 +129,8 @@ mod music_lyrics;
 mod object_sizes;
 mod pc_audio;
 mod desktop_backdrop;
+mod desktop_notes;
+mod docs;
 mod startup_sequence;
 mod speaker_id;
 mod speech_repair;
@@ -171,6 +174,8 @@ mod kit_wit;
 mod jai_views;
 mod ask_first;
 mod did_you_mean;
+mod journal;
+mod whatsapp_media;
 mod just_did;
 mod later;
 mod lifecycle;
@@ -294,6 +299,8 @@ mod winctl;
 mod kde;
 #[cfg(target_os = "linux")]
 mod plasma;
+#[cfg(target_os = "linux")]
+mod pulse_mic;
 #[cfg(target_os = "linux")]
 mod x11;
 // J.A.I.OS's desktop shell (`--shell`): what it draws is drawn offscreen in the tests anywhere,
@@ -853,6 +860,7 @@ fn main() -> ExitCode {
                 voice_clips::set_home(&db);
             }
             voice_memos::set_home(&db);
+            docs::set_db(&db);
             // What is kept and learnt, said in the log: counted beside the start (a folder
             // and two tables are read), not before the window.
             let db = db.clone();
@@ -1044,7 +1052,18 @@ fn main() -> ExitCode {
     lifecycle::spawn_pending_restart();
     info!("J.A.I. offline.");
     // `--live-test`: the exit code says whether every probe passed.
-    std::process::exit(i32::from(LIVE_TEST_FAILED.load(Ordering::Acquire)))
+    let code = i32::from(LIVE_TEST_FAILED.load(Ordering::Acquire));
+    // (On Linux `exit` takes ONNX Runtime down under the voice's threads, still at work: every
+    // quit ended in "GetElementType is not implemented". Nothing is left to keep: the log is
+    // written line by line.)
+    #[cfg(target_os = "linux")]
+    {
+        let _ = std::io::Write::flush(&mut std::io::stdout());
+        // SAFETY: ends the process at once; no other thread's work is waited for or needed.
+        unsafe { libc::_exit(code) }
+    }
+    #[cfg(not(target_os = "linux"))]
+    std::process::exit(code)
 }
 
 /// Where `--live-test` writes its report.
@@ -1290,6 +1309,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     away_mode::start(app.tools().clone(), shutdown.clone());
     watch_and_tell::start(shutdown.clone());
     kit_notes::start(app.tools().clone(), shutdown.clone());
+    // His index of Sir's documents ("where did I write about …?").
+    docs::start(shutdown.clone());
     // The app volumes Sir keeps, set as each app starts to play; the core's mute mark.
     audio_mixer::start_keeper(shutdown.clone());
     where_was_i::start(app.tools().clone(), shutdown.clone());
@@ -1369,10 +1390,12 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     Started::Running(Session { app, finished, show_hud: cfg.open_ui_on_start, greet: cfg.startup_greeting })
 }
 
-/// Waits for the quit signal (voice, HUD power button, tray, Ctrl+C), then shuts down in order.
+/// Waits for the quit signal (voice, HUD power button, tray, Ctrl+C, the session's end), then
+/// shuts down in order.
 async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::LlmRuntime>, shutdown: CancellationToken) {
     tokio::select! {
         _ = shutdown.cancelled() => {}
+        _ = session_end() => info!("The session ends: I quit."),
         result = tokio::signal::ctrl_c() => {
             if let Err(e) = result {
                 warn!("Could not listen for Ctrl+C ({e}); quit from the tray icon or the HUD.");
@@ -1388,6 +1411,9 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     gui::remember_placement(&store);
     store.save_now();
     tray::remove();
+    // KDE: Plasma's desktop gets Sir's wallpaper back while the board still lies beneath it.
+    #[cfg(target_os = "linux")]
+    let _ = kde::blocking(wallpaper::give_back_desktop).await;
     // Lets the HUD show that JAI is going offline.
     tokio::time::sleep(Duration::from_millis(250)).await;
     llm.shutdown();
@@ -1398,6 +1424,17 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
         warn!("The HUD did not close in time; exiting.");
         std::process::exit(0);
     });
+}
+
+/// The session's end (Linux: SIGTERM, as at logout): he quits as if told to, so his settings are
+/// kept and Plasma's desktop gets Sir's wallpaper back. Elsewhere it never comes.
+async fn session_end() {
+    #[cfg(target_os = "linux")]
+    if let Ok(mut ended) = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+        ended.recv().await;
+        return;
+    }
+    std::future::pending::<()>().await
 }
 
 /// Tray menu actions → app.

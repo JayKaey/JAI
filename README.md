@@ -463,6 +463,28 @@ closing "end the memo" or "stop" left out. "Play my last memo" or "play the memo
 plays it on his speaker ("stop" ends it), "what did I say in my last memo?" reads its words and
 "how many memos do I have?" counts them. A test or scripted session keeps none.
 
+## Journal
+
+"Let's do my journal" ("lass uns Tagebuch schreiben") has him ask three questions about your day
+(how it was, what went well, what is on your mind for tomorrow). While they run, what you say is
+the answer and never an order: "skip" passes one, "that's all" ends early, and three quiet minutes
+end it with what was said. The answers are kept under the day's date in his memory, on this PC
+only; a second round the same day adds to the first. "What did I do last Tuesday?" ("was habe ich
+gestern gemacht?") reads one day back, "how was my week?" the last seven. "What did I do today?"
+stays the recap of your screen time.
+
+## Your documents
+
+He learns the words inside your documents (PDF, Word, text and Markdown in Documents, Desktop and
+Downloads, hidden folders left out) in the background: first two minutes after he starts, then
+every half hour, paused while a game is in front, only new or changed files. "Where did I write
+about the tax return?" ("wo habe ich etwas über die Steuer geschrieben?") shows the files that
+hold those words, best first, with the lines they were found in; "how many documents have you
+read?" counts them.
+"What does this PDF say about the deadline?" reads a document and answers from it, naming the
+page: the one you name ("what does my contract PDF say about …"), the one selected in Explorer or
+Dolphin, or the one open in front. The index and the answers stay on this PC.
+
 ## Widgets by voice
 
 Notes, lists, clocks and charts go up without the language model: "add a note saying call Tom at
@@ -470,6 +492,11 @@ Notes, lists, clocks and charts go up without the language model: "add a note sa
 "start a stopwatch", "pause the timer", "show me a CPU chart". "The note", "the timer", "the list"
 mean the latest one of that kind. "… in a new window" gives a note a window of its own, and "close
 the note" closes that too. "What's open?" names his board, blocks, windows and widgets.
+
+"Put a note on my screen: call mom at 5" ("leg mir eine Notiz auf den Bildschirm: …") puts the
+note on the desktop in light, a card of its own that stays across restarts until you say it is
+done ("done with the mom note": a word or two of it is enough), close its window, or say "take all
+notes off my screen".
 
 Questions are looked up, not guessed at: "is Firefox open?", "läuft Discord?", "is the mixer
 open?", "how long is left on the timer?", "is my mic muted?", "why is it so quiet?", "are you in
@@ -663,10 +690,26 @@ and the idle time from KWin.
 
 The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
 volume is set on its sink input as it appears, and the rain and noise and the memos play and
-record through ALSA as his voice and his hearing do.
+record through ALSA as his voice does. He hears through the sound server itself (PipeWire's
+Pulse side, in Rust): there every microphone has the name Plasma's settings give it, while ALSA
+offers only the default one. He listens to the default microphone and keeps the PC's others
+open beside it, and when the default stays silent while another hears speech (a headset whose
+microphone is off) he switches to that one, as on Windows. A microphone chosen in his settings
+is heard alone. Without a Pulse server (no `pipewire-pulse`) he hears ALSA's default microphone.
 
-His own windows are X11 windows (XWayland), each waiting for the screen's refresh by the driver's
-own vsync (the shared wait of Windows is not used there). Other programs' windows, the keys he presses for Sir
+His own windows are X11 windows (XWayland). As the background he lies beneath Plasma's desktop
+itself, its icons, their selection and its menu in front of him: his board is a window of the
+desktop's own type, and Plasma's desktop wears his own wallpaper (`org.jai.background`, which he
+writes into `~/.local/share/plasma/wallpapers` and sets on every screen over D-Bus). It draws
+nothing, so the desktop is clear and he shows through it. Your wallpaper stays in the desktop's
+settings beside his and comes back when he quits, at logout too; killed or crashed, he gives it
+back at his next end (until then the desktop is black). A clear layer over the desktop takes the clicks on his keys alone. While he is
+see-through (Opacity under 100) he stands over the desktop instead, your wallpaper showing
+through him and the icons behind him, since Plasma draws wallpaper and icons as one window. His
+hearing, Whisper's reading of it and his windows' thread ask rtkit (part of every Plasma) for
+the higher priority Windows gives them. His frames keep to the screen's own refreshes as the X
+server counts them under his board (Present), as they keep to DWM's on Windows, while those come
+at the fastest monitor's rate; otherwise to a clock of that rate. Other programs' windows, the keys he presses for Sir
 and screenshots go through KWin, which allows them only to a program its menu entry names: at
 every start he writes `~/.local/share/applications/jai.desktop` for the program he is, so start
 him once more after the first start (or after moving him). Music and media keys go over MPRIS,
@@ -845,6 +888,15 @@ link. "Log out of WhatsApp" ends the link and removes its key (`jai_whatsapp.db`
   listening such a line goes to the board, unless you said always: "always tell me when mom
   messages me, even when you're not listening", or afterwards "always tell me that, even when
   you're not listening". Then he says it whatever mode he is in.
+- Photos and documents people send you are kept on this PC as they arrive: "show me the picture
+  mom sent" opens the newest in a window, "read me the document Max sent" reads it out, "what does
+  the document Max sent say about the price?" answers from it, and "send mom the last screenshot"
+  sends your newest screenshot (on your yes, like every message).
+- When a message names a day and a time ("dinner at mom's Saturday at 7"), he offers to put it in
+  your calendar with the place and who wrote it; when you promise something ("I'll send it
+  tomorrow") or are asked for something ("can you send me the photos by Friday?"), he offers a
+  reminder for that day. A "yes" within a minute does it; nothing happens without it. E-mails are
+  looked at the same way when you check them.
 - Group chats are left out until you switch them on ("include WhatsApp groups", the window).
 
 The WhatsApp window holds all of it: the link, the two switches, the rules on messages (with the
@@ -926,6 +978,14 @@ checks that change real things on the PC (the real mixer, a
 shutdown that is scheduled and cancelled, the lock screen, voice samples) are ignored tests in
 `src/live_checks.rs`, each behind its own environment switch.
 
+On KDE a scripted session never touches Sir's desktop: its board stands over Plasma's desktop
+on its monitor. To see him beneath the icons, run a Plasma of its own inside a window (a
+virtual KWin with Xwayland, `kwin_wayland --virtual --xwayland --socket <name>` starting
+`plasmashell`, under its own `dbus-run-session`, `HOME` and `XDG_*` folders), and in it either
+`JAI_TAKE_DESKTOP=1 jai --silent --show --monitor 1`, which takes that Plasma's desktop as the
+real one does, or `JAI_PROBE_DESKTOP=<seconds> cargo test --release probe_a_desktop_window --
+--ignored --nocapture`, a red desktop window with one key on it whose clicks are printed.
+
 `--silent` (with one or more `--chat` requests) is a scripted session through the real
 pipeline, language model included, that nobody sees or hears and that leaves no trace in the
 conversation log or the settings. It acts inside JAI only: reads and his own HUD are carried
@@ -978,7 +1038,9 @@ the window's title) and says once a day when today's time passes the limit, in a
 
 "Remind me to call Max when I'm back" ("erinnere mich, wenn ich zurück bin, Max anzurufen") is
 kept, across a restart too, until he has been away (five minutes without input, the screen
-locked or Away Mode) and is said once as soon as he is back at the PC.
+locked or Away Mode) and is said once as soon as he is back at the PC. A reminder for a time
+names it: "in 10 minutes", "at 6 pm", "tomorrow at 9", or a weekday ("on Monday at 9", "am
+Montag um 7", "next Friday"), at 9 in the morning when no time is said, "Friday evening" at 7 pm.
 
 "Find duplicate files in my Downloads" ("find duplicate photos in my Pictures", "finde doppelte
 Dateien in Downloads") compares the files of the same size by their SHA-256 and lists the groups

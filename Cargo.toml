@@ -75,6 +75,8 @@ urlencoding = "2.1"
 # content grep) and walkdir for the background file index
 ignore = "0.4"
 walkdir = "2.5"
+# Word documents' text (a .docx is a zip): already in the build through `image`.
+miniz_oxide = "0.8"
 
 # Fuzzy wake-word matching, intent fast-path, app index, in-process eSpeak-NG
 strsim = "0.11.1"
@@ -191,8 +193,9 @@ windows = { version = "0.54", features = [
 # (KGlobalAccel), the tray icon (StatusNotifierItem), brightness and notifications.
 zbus = "4.4"
 # His own windows run on X11 (XWayland under Plasma), where a program may place its windows; the
-# input shape makes a window click-through.
-x11rb = { version = "0.13", features = ["randr", "resource_manager", "shape"] }
+# input shape makes a window click-through. Present tells when the screen refreshes under a window
+# (it needs the other three).
+x11rb = { version = "0.13", features = ["dri3", "present", "randr", "resource_manager", "shape", "sync", "xfixes"] }
 winit = { version = "0.30", default-features = false, features = ["x11"] }
 raw-window-handle = "0.6"
 # Other programs' windows (org_kde_plasma_window_management) and keys pressed for him (KWin's
@@ -208,6 +211,10 @@ xkbcommon-dl = "0.4"
 resvg = { version = "0.45", default-features = false }
 # pipe2, the parent-death signal of the engine, nice levels, statvfs, the camera's ioctls.
 libc = "0.2"
+# Every microphone by its name through the sound server's Pulse protocol (ALSA offers only the
+# default one), in Rust.
+pulseaudio = "0.3.2"
+futures-executor = "0.3"
 
 [build-dependencies]
 # Embeds the icon, version info and the DPI-aware manifest into the Windows executable.

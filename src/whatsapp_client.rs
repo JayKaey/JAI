@@ -405,6 +405,10 @@ impl WhatsApp {
                 self.read_chat(&chat);
                 return None;
             }
+            News::Media { chat, sender, phone, name, kind, path, caption } => {
+                crate::whatsapp_media::keep(&self.known_as(&sender, &phone, &name), &chat, &path, kind, &caption);
+                return None;
+            }
             News::Message(m) if m.group && !groups => return None,
             News::Message(m) => m,
         };
@@ -414,6 +418,7 @@ impl WhatsApp {
             let to = self.known_as(&m.chat, "", "");
             self.store(&to, &to, &m.text, &when, false, "link", &m.id, "");
             self.read_chat(&m.chat);
+            crate::catcher::heard(&m.text, &to, true);
             return None;
         }
         self.learn(&m.sender, &m.phone, "", &m.name);
@@ -574,11 +579,19 @@ impl WhatsApp {
     pub async fn send_now(&self, settings: &WhatsAppSettings, token: Option<String>, recipient: &str, to: &str, text: &str) -> Result<String, String> {
         let digits: String = if to.contains('@') { String::new() } else { to.chars().filter(char::is_ascii_digit).collect() };
         let mut kept_as = ("jai", uuid::Uuid::new_v4().to_string());
+        let picture = text.strip_prefix(crate::whatsapp_media::PICTURE).map(Path::new);
+        if picture.is_some() && !crate::whatsapp_link::linked() {
+            return Err("I can send pictures only while I'm linked to your WhatsApp, Sir: say \"log into WhatsApp\".".into());
+        }
         let result = if crate::whatsapp_link::linked() {
             if to.is_empty() {
                 return Err(format!("I have neither a number nor a chat for {recipient}, Sir."));
             }
-            let id = crate::whatsapp_link::send(to, text).await.map_err(|e| format!("WhatsApp did not take the message ({e})"))?;
+            let id = match picture {
+                Some(path) => crate::whatsapp_link::send_picture(to, path).await,
+                None => crate::whatsapp_link::send(to, text).await,
+            }
+            .map_err(|e| format!("WhatsApp did not take the message ({e})"))?;
             kept_as = ("link", id);
             Ok(format!("Sent to {recipient}: \"{text}\""))
         } else if !settings.bridge_url.trim().is_empty() && !digits.is_empty() {

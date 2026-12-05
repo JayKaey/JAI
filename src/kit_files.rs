@@ -243,7 +243,7 @@ fn name_of(path: &Path) -> String {
 const NOTHING_IN_FRONT: &str = if cfg!(windows) { "I see no Explorer window, Sir: open the folder first." } else { "Nothing is selected in Dolphin, Sir: select it first." };
 
 /// The folder of the file manager in front and what is selected there.
-async fn selection(ctx: &ToolContext) -> Result<(PathBuf, Vec<PathBuf>), String> {
+pub(crate) async fn selection(ctx: &ToolContext) -> Result<(PathBuf, Vec<PathBuf>), String> {
     #[cfg(windows)]
     let found = {
         let _ = ctx;

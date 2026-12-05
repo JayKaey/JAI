@@ -307,10 +307,20 @@ mod tests {
         Rect::from_min_size(pos2(0.0, 0.0), vec2(W, H))
     }
 
+    /// The canvas drawn alone: no other test's blocks (their leaders, light in its picture), as a
+    /// gallery test draws it. (Without it CI's thinking core once measured a leader's light.)
+    fn canvas_alone() -> std::sync::MutexGuard<'static, ()> {
+        let alone = crate::hud_dock::test_lock();
+        crate::hud_dock::begin_frame();
+        crate::hud_dock::begin_frame();
+        alone
+    }
+
     /// Drawn on several threads, a picture is the one a single thread draws, pixel for pixel
     /// (bands of uneven heights; the core, glow and lettering in it).
     #[test]
     fn a_picture_drawn_on_many_threads_is_the_one_drawn_on_one() {
+        let _alone = canvas_alone();
         let mut emblem = Core::new(Pose::Gyro);
         for _ in 0..20 {
             emblem.tick(1.0 / 60.0, 0.4, true);
@@ -379,6 +389,7 @@ mod tests {
     #[test]
     fn snapshot_emblem_states() {
         let _look = crate::holo_theme::look_for_pictures();
+        let _alone = canvas_alone();
         for (state, name, steps) in [(Pose::Front, "emblem_front", 1), (Pose::Gyro, "emblem_gyroscope", 40), (Pose::Docked, "emblem_docked", 1)] {
             let mut emblem = Core::new(state);
             for _ in 0..steps {
@@ -404,6 +415,7 @@ mod tests {
     #[test]
     fn snapshot_core_thinking_in_depth() {
         let _look = crate::holo_theme::look_for_pictures();
+        let _alone = canvas_alone();
         let side = 520usize;
         let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
         let mut core = Core::new(Pose::Front);
@@ -463,6 +475,7 @@ mod tests {
     #[test]
     fn a_small_window_holds_the_parted_layers() {
         let _look = crate::holo_theme::look_for_pictures();
+        let _alone = canvas_alone();
         let side = 120usize;
         let mut core = Core::new(Pose::Front);
         core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
@@ -490,6 +503,7 @@ mod tests {
     #[test]
     fn snapshot_core_ways_of_thinking() {
         let _look = crate::holo_theme::look_for_pictures();
+        let _alone = canvas_alone();
         let side = 520usize;
         let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
         let mut core = Core::new(Pose::Front);
@@ -523,6 +537,7 @@ mod tests {
     #[test]
     fn snapshot_core_speaking() {
         let _look = crate::holo_theme::look_for_pictures();
+        let _alone = canvas_alone();
         let side = 560usize;
         let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
         let mut core = Core::new(Pose::Front);
@@ -561,6 +576,7 @@ mod tests {
     #[test]
     fn snapshot_display_finish() {
         let _look = crate::holo_theme::look_for_pictures();
+        let _alone = canvas_alone();
         let emblem = Core::new(Pose::Front);
         let paint = |finish: bool| {
             let mut snap = Snapshot::new(vec2(W, H));

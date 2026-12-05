@@ -66,6 +66,10 @@ pub const TOOLS: &[&str] = &[
     crate::dualboot::TOOL,
     crate::focus_sounds::TOOL,
     crate::voice_memos::TOOL,
+    crate::journal::TOOL,
+    crate::desktop_notes::TOOL,
+    crate::docs::TOOL,
+    crate::whatsapp_media::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -97,6 +101,12 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| NEXT_LESSON.is_match(s.trim_end_matches(['?', '.', '!'])).then(|| ("next_lesson", serde_json::json!({}))))
         // (The system's own orders on J.A.I.OS: "install …", "run … as root" hold any word.)
         .or_else(|| crate::os_orders::command(s, original).map(|a| (crate::os_orders::TOOL, a)))
+        // ("Write me a note on my screen" before WhatsApp's "write …".)
+        .or_else(|| crate::desktop_notes::command(s, original).map(|a| (crate::desktop_notes::TOOL, a)))
+        .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
+        .or_else(|| crate::docs::command(s).map(|a| (crate::docs::TOOL, a)))
+        // ("Send mom the last screenshot" before WhatsApp's "send mom …" takes it for a text.)
+        .or_else(|| crate::whatsapp_media::command(s).map(|a| (crate::whatsapp_media::TOOL, a)))
         // (His WhatsApp: "write mom that …" before the notebook and dictation hear "write".)
         .or_else(|| crate::whatsapp_client::order(s, original))
         .or_else(|| crate::news::command(s).map(|a| (crate::news::TOOL, a)))
@@ -194,6 +204,10 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::dualboot::TOOL => crate::dualboot::run(args).await,
         crate::focus_sounds::TOOL => crate::focus_sounds::run(args),
         crate::voice_memos::TOOL => crate::voice_memos::run(ctx, args),
+        crate::journal::TOOL => crate::journal::run(args),
+        crate::desktop_notes::TOOL => crate::desktop_notes::run(args),
+        crate::docs::TOOL => crate::docs::run(args),
+        crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }
@@ -215,6 +229,9 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::os_orders::TOOL && crate::os_orders::only_looks(args))
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
+            || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
+            || name == crate::docs::TOOL
+            || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args)))
 }
 
@@ -224,7 +241,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     // through this same door, call by call.)
     only_looks(name, args)
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::desktop_notes::TOOL)
         || (name == "accounts" && action == "close")
         || name == "admin"
         || (name == "school_day" && matches!(action, "teach_pack" | "homework_done")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "insist"))
@@ -384,6 +401,7 @@ pub fn show(ctx: &eframe::egui::Context) {
     for (id, title, text, size) in open {
         if crate::gui::text_block(ctx, &id, &title, size, &text) {
             close_text(&id);
+            crate::desktop_notes::closed(&id);
         }
     }
     crate::kit_voice::show(ctx);
