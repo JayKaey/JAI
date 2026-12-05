@@ -257,8 +257,9 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
     let mut needle = ui.data(|d| d.get_temp::<String>(text_id)).unwrap_or_default();
     search(ui, &mut needle);
     ui.add_space(6.0);
-    // The groups as keys: one click shows a group alone, ALL shows everything.
-    ui.horizontal(|ui| {
+    // The groups as keys: one click shows a group alone, ALL shows everything. (Wrapped: a phone's
+    // screen takes them in two lines.)
+    ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
         if key(ui, "ALL", needle.trim().is_empty()) {
             needle.clear();
@@ -294,21 +295,22 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
             // The row under the pointer stands out a little: painted under it once its height is known.
             let band_at = ui.painter().add(egui::Shape::Noop);
             let (start, width) = (ui.cursor().min, ui.available_width());
-            ui.horizontal(|ui| {
+            // (Room for the keys as wide as they are: a long pair never lies over the line.)
+            let control = match row.control {
+                Control::Theme => 250.0,
+                Control::Keys(keys) => keys.iter().map(|(label, ..)| crate::holo_kit::key_width(ui.painter(), label) + 4.0).sum::<f32>() + 12.0,
+                _ => 150.0,
+            };
+            // Where that leaves its words too little room (a phone's screen), it stands under them.
+            let under = width - control < 180.0;
+            let lay = |ui: &mut Ui| {
                 ui.set_min_height(44.0);
-                let width = ui.available_width();
-                // (Room for the keys as wide as they are: a long pair never lies over the line.)
-                let control = match row.control {
-                    Control::Theme => 250.0,
-                    Control::Keys(keys) => keys.iter().map(|(label, ..)| crate::holo_kit::key_width(ui.painter(), label) + 4.0).sum::<f32>() + 12.0,
-                    _ => 150.0,
-                };
-                ui.allocate_ui_with_layout(vec2((width - control).max(120.0), 44.0), Layout::top_down(Align::Min), |ui| {
+                ui.allocate_ui_with_layout(vec2(if under { width } else { width - control }, 44.0), Layout::top_down(Align::Min), |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     ui.label(lit(row.name, &needle, FontId::new(ts(14.5), super::label_family()), strip_ink(), accent));
                     ui.add(egui::Label::new(lit(row.explain, &needle, FontId::proportional(ts(11.5)), strip_muted(), accent)).wrap());
                 });
-                ui.with_layout(Layout::right_to_left(Align::Center), |ui| match row.control {
+                let controls = |ui: &mut Ui| match row.control {
                     Control::Switch(get, set) => {
                         let on = get(iface);
                         if switch(ui, on) {
@@ -403,8 +405,18 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                         }
                     }
                     Control::Media => {}
-                });
-            });
+                };
+                if under {
+                    ui.allocate_ui_with_layout(vec2(width, 30.0), Layout::right_to_left(Align::Center).with_main_wrap(true), controls);
+                } else {
+                    ui.with_layout(Layout::right_to_left(Align::Center), controls);
+                }
+            };
+            if under {
+                ui.horizontal_wrapped(lay);
+            } else {
+                ui.horizontal(lay);
+            }
             if matches!(row.control, Control::Media) {
                 if let Some(set) = media_fields(ui, iface) {
                     out = Some(set);
@@ -490,7 +502,7 @@ fn media_fields(ui: &mut Ui, iface: &InterfaceSettings) -> Option<Out> {
             holo::text(ui.painter(), tag.left_center(), Align2::LEFT_CENTER, Face::Label, &label, 8.0, strip_muted());
             let id = egui::Id::new(("jai_settings_media", &key));
             let mut text = ui.data(|d| d.get_temp::<String>(id)).unwrap_or_else(|| iface.bg_media.get(&key).cloned().unwrap_or_default());
-            let edit = egui::TextEdit::singleline(&mut text).hint_text("path of a picture, a video (H.264 MP4) or a folder").desired_width(ui.available_width()).font(FontId::proportional(ts(12.5))).text_color(strip_ink());
+            let edit = egui::TextEdit::singleline(&mut text).hint_text("path of a picture, video (H.264 MP4) or folder").desired_width(ui.available_width()).font(FontId::proportional(ts(12.5))).text_color(strip_ink());
             if crate::holo_ui::slot(ui, edit).has_focus() {
                 ui.data_mut(|d| d.insert_temp(id, text));
             } else if ui.data_mut(|d| d.remove_temp::<String>(id)).is_some() && iface.bg_media.get(&key).map_or("", String::as_str) != text.trim() {
@@ -544,6 +556,21 @@ pub(super) fn show(ctx: &egui::Context, iface: &InterfaceSettings, flags: Vec<bo
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone gives the panel 387 pt: the groups' keys and every row's control stand inside them.
+    #[test]
+    fn the_settings_fit_a_phone() {
+        let (iface, flags) = (InterfaceSettings::default(), flags(&crate::config::JaiConfig::default()));
+        assert_eq!(crate::visual_ui_verifier::on_a_phone("settings", &mut |ui| drop(body(ui, &iface, &flags))), Vec::<String>::new());
+        // (Every row passes under the screen once: scrolled a screen at a time.)
+        for group in GROUPS {
+            let cut = crate::visual_ui_verifier::on_a_phone(&format!("settings_{}", group.to_lowercase()), &mut |ui| {
+                ui.data_mut(|d| d.insert_temp(egui::Id::new("jai_settings_search"), group.to_lowercase()));
+                drop(body(ui, &iface, &flags));
+            });
+            assert_eq!(cut, Vec::<String>::new(), "{group}");
+        }
+    }
 
     #[test]
     fn the_search_finds_a_setting_by_any_of_its_words() {

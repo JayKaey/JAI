@@ -850,12 +850,21 @@ lit there, as no mouse comes near), takes touch and Android's keyboard, asks for
 and for notifications and opens the microphone once you allow it (a "J.A.I. is listening" notice
 keeps his ears while another app is in front, and he is as he was when you come back), loads
 Silero, Whisper and Kokoro, routes typed orders as on a PC, shows one view at a time, filling the
-screen above the bottom strip, and "open the clock" starts the phone's own app of that name.
+screen above the bottom strip, and "open the clock" starts the phone's own app of that name. The
+changes list, the Feature Lab, the text console and the settings keep to a phone's width (a row
+too wide for it takes a second line; the settings were only drawn at that width on a PC, not
+opened on the emulator). Android's Back (the key or the swipe from the edge, from Android 13 on)
+puts away what is on top: Android's keyboard, an open menu, then a view; with nothing left it
+puts J.A.I. himself behind the app you came from, where he goes on listening.
 Untried, because the emulator ran without sound and is no phone: spoken orders, his voice out of
-the speaker, and the engine with his language model (the app for a phone builds; nobody has
-started it on one). Not there yet: a layout made for a phone (the PC's board and panels are
-shown, and a wide panel's controls are cut off at the right edge), signing in to your main PC's
-account from the phone, Android's Back key (it closes the keyboard, not a view), eSpeak NG (it is
+the speaker, and the engine with his language model. The app for a phone builds, and nobody has
+started it on one. A PC's emulator cannot start that build as it is: the ARM translator in
+Google's emulator images lists a single processor, numbered 1, on which ONNX Runtime stops as it
+loads, and it answers one JNI question (whether an exception is pending) wrongly, on which the
+window toolkit's glue stops. With both worked round for a trial, the phone's build came up there
+(his window, his log, the fetch of his models). Not there yet: a layout made for a phone (the
+PC's board and panels are shown, and a row of another view may still run off the right edge),
+Back before Android 13, signing in to your main PC's account from the phone, eSpeak NG (it is
 not built for Android, so Kokoro spells with its own plainer rules), and everything he does on a
 PC through Windows or KDE (windows, the mixer, the tray, global keys). A test starts him with a
 command line in the intent, and his log is in logcat (`RustStdoutStderr`) and in his folder:

@@ -4,11 +4,12 @@
 //! goes over JNI, through that activity.
 
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::OnceLock;
 use std::time::Duration;
 
-use jni::objects::{JObject, JObjectArray, JString, JValue};
-use jni::{JNIEnv, JavaVM};
+use jni::objects::{JClass, JObject, JObjectArray, JString, JValue};
+use jni::{JNIEnv, JavaVM, NativeMethod};
 use tracing::{info, warn};
 use winit::platform::android::activity::AndroidApp;
 
@@ -26,6 +27,11 @@ fn android_main(app: AndroidApp) {
         std::env::set_var("HOME", &home);
     }
     let _ = APP.set(app);
+    // Java tells him of Android's Back at once (`Main.back`).
+    with("asking to be told of Back", |env, activity| {
+        let main = env.get_object_class(activity)?;
+        env.register_native_methods(&main, &[NativeMethod { name: "back".into(), sig: "()V".into(), fn_ptr: back as *mut std::ffi::c_void }])
+    });
     crate::run();
     // The activity ended with the window. A next start is a new process: nothing of this one
     // (his engines, his ears) would know the new activity.
@@ -35,6 +41,26 @@ fn android_main(app: AndroidApp) {
 /// The activity, for the window toolkit.
 pub fn app() -> Option<AndroidApp> {
     APP.get().cloned()
+}
+
+/// Android's Back was asked for (the key, the swipe from the edge) and the HUD has not seen it yet.
+static BACK: AtomicBool = AtomicBool::new(false);
+
+/// Java's `Main.back`, on Android's own thread: kept for the HUD's next frame, which it asks for.
+extern "system" fn back(_env: JNIEnv, _main: JClass) {
+    BACK.store(true, Ordering::Release);
+    crate::gui::refresh();
+}
+
+/// Whether Back was asked for since the last look.
+pub fn took_back() -> bool {
+    BACK.swap(false, Ordering::AcqRel)
+}
+
+/// Back with nothing of his left to close: his screen steps behind the app Sir came from, and
+/// he goes on listening.
+pub fn step_back() {
+    with("stepping back", |env, activity| env.call_method(activity, "moveTaskToBack", "(Z)Z", &[JValue::Bool(1)]).map(drop));
 }
 
 /// Asks Android something through the activity: `ask` gets the Java side of this thread and the

@@ -320,6 +320,36 @@ pub fn clipped_text(frame: &Frame) -> Vec<String> {
     findings
 }
 
+/// Text a narrow screen cuts off at the side: rows that stand in the height of the rectangle
+/// they are clipped to but run out of it to the left or right, where scrolling up and down
+/// brings nothing back. One sentence per galley.
+#[cfg(test)]
+pub fn cut_sideways(frame: &Frame) -> Vec<String> {
+    let mut findings = Vec::new();
+    for text in &frame.texts {
+        let clip = text.clip.intersect(frame.screen);
+        let out = |rect: &Rect| clip.y_range().contains(rect.center().y) && (rect.right() > clip.right() + CLIP_SLACK || rect.left() < clip.left() - CLIP_SLACK);
+        if let Some((rect, said)) = text.rows.iter().find(|(rect, _)| clip.is_positive() && out(rect)) {
+            findings.push(format!("\"{}\" runs from {:.0} to {:.0}, out of {:.0} to {:.0}", crate::crash_guard::clip(said.trim(), 60), rect.left(), rect.right(), clip.left(), clip.right()));
+        }
+    }
+    findings
+}
+
+/// What a phone cuts off of a view at the side: its body drawn in the room a phone's screen
+/// gives a view (411 pt less the frame's margins, as high as the screen above the bottom
+/// strip), with a picture of it (`phone_<name>.png`).
+#[cfg(test)]
+pub fn on_a_phone(name: &str, body: &mut dyn FnMut(&mut egui::Ui)) -> Vec<String> {
+    let _look = holo_theme::look_for_pictures();
+    let mut stage = Stage::new(vec2(411.0, 794.0));
+    let frame = stage.frames(4, &mut |ctx| {
+        egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(12.0)).show(ctx, |ui| body(ui));
+    });
+    stage.raster(&frame).save(&format!("phone_{name}"));
+    cut_sideways(&frame)
+}
+
 /// How much of the lower of two text rows another row must cover before the two count as drawn
 /// over each other (the rows of one paragraph touch by a descender at most).
 const ROW_OVERLAP: f32 = 0.4;

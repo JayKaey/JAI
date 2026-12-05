@@ -4665,9 +4665,9 @@ impl HudApp {
         let typing = ctx.wants_keyboard_input();
         let (space, escape, focused) = ctx.input(|i| (i.key_down(Key::Space), i.key_pressed(Key::Escape), i.focused));
         if escape {
-            // Esc closes the innermost thing first: a block filling the screen, the console, the
-            // spotlight, an overlay, then JAI's speech.
-            if crate::hud_dock::exit_fullscreen().is_some() {
+            // Esc closes the innermost thing first: an open menu (which closes itself), a block
+            // filling the screen, the console, the spotlight, an overlay, then JAI's speech.
+            if ctx.memory(|mem| mem.any_popup_open()) || crate::hud_dock::exit_fullscreen().is_some() {
             } else if self.find_open {
                 self.find_open = false;
                 self.find_text.clear();
@@ -4684,6 +4684,12 @@ impl HudApp {
                 // The top block (under the pointer, else the latest): it leaves by its own
                 // [ CLOSE ] in its next frame. While he thinks or speaks, Esc stops him first.
             } else {
+                // (A phone's Esc is Android's Back: with nothing left to close or to stop, it
+                // leaves him for the app Sir came from.)
+                #[cfg(target_os = "android")]
+                if lock(&self.model).state == "idle" {
+                    crate::android::step_back();
+                }
                 self.command(HudCommand::Interrupt);
             }
         }
@@ -5976,7 +5982,19 @@ impl HudApp {
             return;
         }
         let mut act = ConsoleActions::default();
-        if crate::hud_dock::all_own() {
+        if cfg!(target_os = "android") {
+            // On a phone it is a view like every other: the whole screen above the bottom strip.
+            // (Inside the board's frame, which holds the model: drawn from `m`. A body that
+            // locks the model itself, as his own window's does, would wait for this very frame.)
+            self.console_at_edge = false;
+            let mut text = lock(&self.console);
+            act.close = self.console_open
+                && hud_block_window(ctx, CONSOLE_ID, "Text console // log", [CONSOLE_WIDTH, 640.0], |ui| {
+                    ui.set_min_size(ui.available_size());
+                    Self::console_body(ui, &self.app, m, &mut text, false, true, &mut act);
+                })
+                .close;
+        } else if crate::hud_dock::all_own() {
             self.console_at_edge = false;
             // Asked for to type in (his key, a click on the corner orb): once its window is
             // up it takes the keyboard. (His windows come up without it; this one is the
@@ -9838,6 +9856,11 @@ impl eframe::App for HudApp {
         if let Some([left, top, right, bottom]) = crate::android::free_area() {
             let scale = _ctx.pixels_per_point();
             raw_input.screen_rect = Some(Rect::from_min_max(pos2(left, top) / scale, pos2(right, bottom) / scale));
+        }
+        // Android's Back is a phone's Esc, for his menus and fields as for his views (`handle_keys`).
+        #[cfg(target_os = "android")]
+        if crate::android::took_back() {
+            raw_input.events.extend([true, false].map(|pressed| egui::Event::Key { key: Key::Escape, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE }));
         }
     }
 

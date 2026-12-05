@@ -94,7 +94,10 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-05",
         name: "A phone, begun",
         entries: &[
-            added("J.A.I. as an Android app, begun", "He builds as an Android app and starts on Android 14. Not in a release yet: see the README."),
+            added("J.A.I. as an Android app, begun", "He builds as an Android app and starts on Android 14. No release carries it yet: see the README."),
+            added("A phone's screen", "On Android the settings, the changes, the Feature Lab and the console keep to a phone's width."),
+            added("Android's Back", "Android's Back puts away what is on top: a menu, then a view, and at last J.A.I. himself."),
+            fixed("Esc with a menu open", "Esc closed an open menu and what stood behind it at once; now the menu alone."),
             fixed("Ears at a busy start", "At a busy start Silero could be refused its engine; he then listened by loudness alone."),
         ],
     },
@@ -1862,7 +1865,8 @@ fn list(ui: &mut egui::Ui) {
         };
         let mut asked: Option<&'static str> = None;
         {
-            ui.horizontal(|ui| {
+            // (Wrapped: on a phone's screen the kinds stand under the field.)
+            ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new("FIND").font(face(Face::Label, 9.0)).color(muted));
                 crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut search).desired_width(220.0).hint_text("a word, a date").font(face(Face::Body, 13.5)));
                 ui.add_space(10.0);
@@ -1883,7 +1887,7 @@ fn list(ui: &mut egui::Ui) {
                     }
                     shown += entries.len();
                     ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         ui.label(RichText::new(day_words(release.date)).font(face(Face::Mono, 11.0)).color(accent));
                         ui.label(RichText::new(release.name).font(face(Face::Head, 17.0)).color(ink));
                     });
@@ -1958,6 +1962,14 @@ fn explained(ui: &mut egui::Ui, e: &'static Explanation) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A phone gives the list 387 pt: its search, its kinds and every entry stand inside them.
+    #[test]
+    fn the_list_fits_a_phone() {
+        assert_eq!(crate::visual_ui_verifier::on_a_phone("changes", &mut |ui| list(ui)), Vec::<String>::new());
+        let how = EXPLANATIONS.iter().max_by_key(|e| e.title.len()).unwrap();
+        assert_eq!(crate::visual_ui_verifier::on_a_phone("changes_explained", &mut |ui| explained(ui, how)), Vec::<String>::new());
+    }
 
     #[test]
     fn every_link_leads_to_an_explanation_and_every_explanation_is_linked() {

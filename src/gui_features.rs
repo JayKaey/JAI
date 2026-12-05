@@ -286,7 +286,8 @@ fn body(ui: &mut Ui, app: &crate::app::Jai, rt: &Handle) {
     let total: usize = groups.iter().map(|(_, t)| t.len()).sum();
     let mut filter = FILTER.lock().unwrap_or_else(|e| e.into_inner()).clone();
     let (running, tally) = (suite::running(), suite::summary());
-    ui.horizontal(|ui| {
+    // (Wrapped: on a phone's screen the key and the tally stand under the filter.)
+    ui.horizontal_wrapped(|ui| {
         crate::holo_ui::slot(ui, egui::TextEdit::singleline(&mut filter).hint_text("Filter features…").desired_width(240.0));
         if chip(ui, if running { "TESTING…" } else { "TEST ALL PROBES" })
             .on_hover_text("The live self-test: every pipeline, every route through the real brain (dry run), every tool and the HUD, each against its latency budget. Nothing is sent, said or changed.")
@@ -329,7 +330,7 @@ fn body(ui: &mut Ui, app: &crate::app::Jai, rt: &Handle) {
                     suite::Status::Skip => strip_muted(),
                     _ => crate::holo::theme().alert(),
                 };
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(format!("{} · {:.2} MS", o.status.label(), o.ms)).font(strip_font()).color(colour));
                     ui.label(RichText::new(format!("{} // {}", o.group.to_uppercase(), o.id)).font(strip_font()).color(strip_ink()));
                 });
@@ -357,7 +358,7 @@ fn row(ui: &mut Ui, tools: &ToolContext, rt: &Handle, name: &str, description: &
     let outcome = results().get(name).cloned();
     // What the live suite found for this tool (shown until the row is tested by hand).
     let suite = crate::live_self_tester::tool_outcome(name);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         let hint = match &plan {
             _ if probe => "Run this read-only check now",
             TryPlan::Run { .. } => "Run it now; the result opens on the board",
