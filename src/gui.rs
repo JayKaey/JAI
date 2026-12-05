@@ -4661,13 +4661,20 @@ impl HudApp {
         self.command(HudCommand::SetMic { enabled });
     }
 
+    /// Whether a menu of this window is open: Esc is that menu's then, and it closes itself.
+    /// (egui keeps one open menu for all his windows; one that stands in another window is not
+    /// this window's Esc's, which must still stop him.)
+    fn menu_open_here(ctx: &egui::Context) -> bool {
+        ctx.memory(|mem| mem.layer_ids().any(|layer| mem.is_popup_open(layer.id)))
+    }
+
     fn handle_keys(&mut self, ctx: &egui::Context) {
         let typing = ctx.wants_keyboard_input();
         let (space, escape, focused) = ctx.input(|i| (i.key_down(Key::Space), i.key_pressed(Key::Escape), i.focused));
         if escape {
             // Esc closes the innermost thing first: an open menu (which closes itself), a block
             // filling the screen, the console, the spotlight, an overlay, then JAI's speech.
-            if ctx.memory(|mem| mem.any_popup_open()) || crate::hud_dock::exit_fullscreen().is_some() {
+            if Self::menu_open_here(ctx) || crate::hud_dock::exit_fullscreen().is_some() {
             } else if self.find_open {
                 self.find_open = false;
                 self.find_text.clear();
@@ -12421,6 +12428,41 @@ mod tests {
         };
         assert!(!stays_open(false), "the old 1 px anchor closes the popup at once");
         assert!(stays_open(true), "anchored to the button, the swatches stay open");
+    }
+
+    /// Esc with a menu open closed the menu and, in the same frame, what stood behind it (a view,
+    /// his speech): the menu closes itself on Esc, and the key's own chain ran as well. Now the
+    /// chain waits while a menu of this window is open; one open in another of his windows (egui
+    /// knows one open menu for all of them) leaves this window's Esc alone.
+    #[test]
+    fn esc_is_an_open_menus_only_in_its_own_window() {
+        let ctx = egui::Context::default();
+        let id = egui::Id::new("more_popup");
+        let frame = |drawn_here: bool, events: Vec<egui::Event>| {
+            let input = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0))), events, ..Default::default() };
+            let mut esc_is_the_menus = false;
+            let _ = ctx.run(input, |ctx| {
+                // (As the HUD does: its keys are read before its menus are drawn.)
+                esc_is_the_menus = HudApp::menu_open_here(ctx);
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    let anchor = ui.label("MORE");
+                    if drawn_here {
+                        egui::popup::popup_below_widget(ui, id, &anchor, egui::popup::PopupCloseBehavior::CloseOnClick, |ui| ui.label("CHANGES"));
+                    }
+                });
+            });
+            esc_is_the_menus
+        };
+        let esc = || vec![egui::Event::Key { key: Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+        assert!(!frame(true, Vec::new()), "no menu open");
+        // Another window's menu: open, never drawn in this one.
+        ctx.memory_mut(|mem| mem.open_popup(id));
+        assert!(!frame(false, Vec::new()) && !frame(false, esc()), "another window's menu takes no Esc of this one");
+        // This window's: drawn here. Esc is the menu's, which closes; the next Esc is the chain's.
+        frame(true, Vec::new());
+        assert!(frame(true, esc()), "the menu's Esc");
+        assert!(!ctx.memory(|mem| mem.is_popup_open(id)), "the menu closed itself");
+        assert!(!frame(true, esc()), "the next Esc is the chain's again");
     }
 
     #[test]
