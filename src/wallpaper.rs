@@ -390,8 +390,8 @@ mod plasma {
     const LIES_BY: Duration = Duration::from_secs(3);
     const DRAWN_BY: Duration = Duration::from_millis(700);
     /// How long the end waits for Plasma to take its wallpapers back (it loads a picture before
-    /// it answers the next call: a second a screen on a busy PC).
-    const BACK_BY: Duration = Duration::from_secs(5);
+    /// it answers the next call: a second a screen on a busy PC, after what its worker is at).
+    const BACK_BY: Duration = Duration::from_secs(8);
     /// Why he stands over the desktop once KWin's picture showed nothing of him beneath it.
     const UNDRAWN: &str = "KWin draws nothing of me beneath it";
     /// The name he holds on the session bus while a desktop is his. His wallpaper is clear only
@@ -487,6 +487,9 @@ mod plasma {
                     let mut unlooked = false;
                     for job in rx {
                         match job {
+                            // (No longer wanted, at his end above all: what was still asked
+                            // for would take the desktops again before they are given back.)
+                            Job::Take(_) if !WANT.load(Ordering::Acquire) => {}
                             Job::Take(board) => {
                                 let took = take(board);
                                 let why = took.as_ref().err().cloned().unwrap_or_default();
@@ -559,8 +562,7 @@ mod plasma {
             return Err("another J.A.I. lies beneath Plasma's desktops".into());
         }
         // KWin first: a desktop made clear before KWin sees through it keeps old pictures.
-        let places: Vec<[f64; 4]> = screens.iter().filter(|(screen, ..)| under.contains(screen)).map(|(.., place)| *place).collect();
-        let text = script(&places);
+        let text = script(true);
         let mut scripted = lock(&SCRIPTED);
         if scripted.as_deref() != Some(text.as_str()) || !crate::kde::kwin_script_loaded(SCRIPT) {
             run(&home, &text)?;
@@ -611,9 +613,9 @@ mod plasma {
             }
         }
         if scripted {
-            // (The script once more, with no place of his: every desktop is opaque again, and
+            // (The script once more, for no desktop of his: every one is opaque again, and
             // KWin lets go of it itself. Let go of from here it might not have run yet.)
-            if let Err(e) = install().and_then(|home| run(&home, &script(&[]))) {
+            if let Err(e) = install().and_then(|home| run(&home, &script(false))) {
                 tracing::warn!("[DESKTOP] Plasma's desktops stay a breath less than opaque ({e})");
             }
         }
@@ -640,34 +642,33 @@ mod plasma {
         crate::kde::kwin_script(SCRIPT, &file)
     }
 
-    /// KWin's script: Plasma's desktop windows at these places (x and y as Plasma counts them)
-    /// are a breath less than opaque as a whole, those it makes there later too, and its others
-    /// are opaque. With no place every one of them is opaque again, and KWin lets go of the
-    /// script once it has run it. (KWin's own format; the places are all it is told.)
-    pub fn script(places: &[[f64; 4]]) -> String {
-        let places: Vec<String> = places.iter().map(|[x, y, ..]| format!("[{x}, {y}]")).collect();
+    /// KWin's script: while he lies beneath one of Plasma's desktops (`his`) every one of its
+    /// desktop windows is a breath less than opaque as a whole, those it makes later too; else
+    /// every one is opaque again, and KWin lets go of the script once it has run it. Every one,
+    /// not those at his screens' places: as the monitors wake one may drop out and come back,
+    /// and a desktop Plasma then made anew at a place the script was not told of stayed opaque
+    /// over his clear wallpaper, the screen keeping old pictures (2026-12-05). One that wears a
+    /// wallpaper of Plasma's looks as ever. (KWin's own format.)
+    pub fn script(his: bool) -> String {
         format!(
-            r#"// J.A.I. lies beneath Plasma's desktop at these places, where its wallpaper is his and clear.
-// Such a window still tells KWin that it hides what lies beneath it, and KWin would draw
-// nothing there. A breath less than opaque as a whole, KWin blends it over him.
-const places = [{}];
+            r#"// J.A.I. lies beneath Plasma's desktop, where its wallpaper is his and clear. Such a window
+// still tells KWin that it hides what lies beneath it, and KWin would draw nothing there. A
+// breath less than opaque as a whole, KWin blends it over him.
+const his = {his};
 function through(w) {{
     if (!w || !w.desktopWindow || String(w.resourceClass).indexOf("plasmashell") < 0) {{
         return;
     }}
-    const at = w.frameGeometry;
-    const his = places.some(function (p) {{ return Math.abs(at.x - p[0]) < 2 && Math.abs(at.y - p[1]) < 2; }});
     w.opacity = his ? 0.99 : 1;
 }}
 workspace.windowList().forEach(through);
-if (places.length) {{
+if (his) {{
     workspace.windowAdded.connect(through);
 }} else {{
-    // No place is his any more: KWin lets go of this script itself, whenever it got to run it.
+    // No desktop is his any more: KWin lets go of this script itself, whenever it got to run it.
     callDBus("org.kde.KWin", "/Scripting", "org.kde.kwin.Scripting", "unloadScript", "{SCRIPT}");
 }}
-"#,
-            places.join(", ")
+"#
         )
     }
 
@@ -1663,22 +1664,20 @@ mod tests {
         assert_eq!(plasma::covered([0, 0, 6200, 1920], &monitors, &[]), Vec::<u32>::new());
     }
 
-    /// KDE: KWin's script names the places of the desktops he lies beneath, makes those a breath
-    /// less than opaque (a whole per cent: older KWins round it on a change of focus) and the
-    /// others opaque; told no place, it makes every one opaque again.
+    /// KDE: KWin's script makes every one of Plasma's desktops a breath less than opaque (a
+    /// whole per cent: older KWins round it on a change of focus) while he lies beneath one,
+    /// wherever it stands: one Plasma makes anew as a monitor comes back is seen through too.
+    /// Told that none is his, it makes every one opaque again.
     #[cfg(not(windows))]
     #[test]
     fn kwins_script_sees_through_the_desktops_he_lies_beneath() {
-        let (_, screens) = sirs_screens();
-        let places: Vec<[f64; 4]> = screens.iter().map(|(.., place)| *place).collect();
-        let text = plasma::script(&places[1..]);
-        assert!(text.contains("const places = [[3640, 187], [0, 0]];"), "{text}");
-        assert!(text.contains("w.opacity = his ? 0.99 : 1;"), "{text}");
+        let text = plasma::script(true);
+        assert!(text.contains("const his = true;") && text.contains("w.opacity = his ? 0.99 : 1;"), "{text}");
+        assert!(!text.contains("frameGeometry") && !text.contains("places"), "no desktop is known by its place: {text}");
         assert!(text.contains("w.desktopWindow") && text.contains("indexOf(\"plasmashell\")"), "Plasma's desktop windows alone, never his own board");
         assert!(text.contains("workspace.windowList().forEach(through);") && text.contains("workspace.windowAdded.connect(through);"), "those there, and those to come");
-        assert!(plasma::script(&[]).contains("const places = [];"));
-        assert!(text.contains("if (places.length) {") && text.contains("\"unloadScript\", \"jai-desktop\""), "with no place KWin lets go of the script once it has run it");
-        assert!(plasma::script(&[[1706.5, 0.0, 1706.5, 960.0]]).contains("const places = [[1706.5, 0]];"), "a scaled screen's place");
+        let undo = plasma::script(false);
+        assert!(undo.contains("const his = false;") && undo.contains("\"unloadScript\", \"jai-desktop\""), "with none of his KWin lets go of the script once it has run it");
         assert_eq!(text.matches('{').count(), text.matches('}').count());
     }
 

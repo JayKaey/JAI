@@ -705,8 +705,9 @@ covers; the other screens keep theirs). It draws nothing, so the desktop is clea
 desktop window still tells KWin that it hides what lies beneath it (it was made opaque, and Qt
 never takes that back), and KWin would draw nothing there: the screen would keep whatever it
 showed last. So KWin gets a small script from him first (`jai-desktop`, loaded over D-Bus and
-gone when he quits): while he lies beneath them, those desktop windows are 99 % opaque as a
-whole, and KWin blends them over him. KWin numbers a script by how many it holds, and a
+gone when he quits): while he lies beneath one, every desktop window of Plasma's is 99 % opaque
+as a whole, wherever it stands (a monitor that drops out as the screens wake comes back with a
+desktop made anew), and KWin blends them over him. KWin numbers a script by how many it holds, and a
 program runs and stops its script under that number (OpenDeck loads one every second): he
 loads his where the next script's number is not his, and again within ten seconds should
 another program have stopped it. He then looks once at KWin's own picture of the screen;

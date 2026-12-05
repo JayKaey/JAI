@@ -104,6 +104,8 @@ pub const RELEASES: &[Release] = &[
             fixed("His orb on KDE", "On KDE his orb never came out in front of your windows; now it does, and takes no stray click."),
             fixed("No clear window over yours on KDE", "When the monitors woke or changed, a clear window of his lay over yours and your panel hid."),
             fixed("Beneath your icons, whatever else runs", "Other programs' KWin scripts (OpenDeck's) made him stand over your icons after a wake."),
+            fixed("No old pictures as the monitors wake", "A monitor that dropped out as the screens woke left old pictures on the KDE desktop."),
+            fixed("Your wallpaper back, whenever he quits", "A quit just as the monitors changed could leave the KDE desktop black; your wallpaper returns."),
             fixed("XWayland left in peace", "His board asked XWayland for the screen's refreshes 135,000 times a second; now once each."),
             fixed("His engine ends with him on Linux", "Killed or crashed, he no longer leaves his language engine running, a core busy for no one."),
             new("A voice journal", "\"Let's do my journal\": three questions about your day, kept by date; \"how was my week?\".", "journal"),
