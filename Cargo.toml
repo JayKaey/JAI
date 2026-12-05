@@ -7,6 +7,11 @@ authors = ["Stark Industries <jai@stark.local>"]
 description = "J.A.I. - local, offline, low-latency voice assistant in Rust"
 publish = false
 
+# All of him is the library (`src/lib.rs`), which Android loads as it is; `src/main.rs` is the
+# program around it. His tests are the modules' own: no comment in them is a program to run.
+[lib]
+doctest = false
+
 [features]
 default = ["desktop-gpu"]
 # NVIDIA GPU telemetry through NVML (falls back to `nvidia-smi` when the library is unavailable).
