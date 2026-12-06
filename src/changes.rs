@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-06",
         name: "He hears on the graphics card on Linux",
         entries: &[
+            fixed("The phone's microphone", "On a real phone he asked for an input Android refuses; he opens the phone's own microphone now."),
+            fixed("He stays open on a 6 GB phone", "Under 7 GB of memory a phone goes without the language model; with it Android closed him."),
             better("Whisper on the graphics card on Linux", "On Linux he hears with the larger model on the graphics card now, through Vulkan as on Windows."),
             fixed("One line for a lost sound device", "A sound device that went away at login filled his log with 34,000 lines; he says it once now."),
             fixed("PowerShell skills on Linux", "On Linux a PowerShell skill was fed to bash and failed; it is no tool there and says why."),

@@ -917,7 +917,8 @@ app; the emulator runs him without his language model.
 
 What he does there so far, seen on the Android 14 emulator: at the first start his window comes up
 at once (with the admin account to make, as on a main PC) and he fetches his models beside it
-(850 MB; the line over the HUD's bottom strip says which one he is at and how far, and his ears
+(850 MB, and 1.3 GB more where the phone has room for the language model; the line over the HUD's
+bottom strip says which one he is at and how far, and his ears
 and voice come up when they are there), he draws the HUD between Android's bars (its strips stay
 lit there, as no mouse comes near), takes touch and Android's keyboard, asks for the microphone
 and for notifications and opens the microphone once you allow it (a "J.A.I. is listening" notice
@@ -929,9 +930,12 @@ too wide for it takes a second line; the settings were only drawn at that width 
 opened on the emulator). Android's Back (the key or the swipe from the edge, from Android 13 on)
 puts away what is on top: Android's keyboard, an open menu, then a view; with nothing left it
 puts J.A.I. himself behind the app you came from, where he goes on listening.
-Untried, because the emulator ran without sound and is no phone: spoken orders, his voice out of
-the speaker, and the engine with his language model. The app for a phone builds, and nobody has
-started it on one. A PC's emulator cannot start that build as it is: the ARM translator in
+On a real phone (6 GB of memory, Android 16) the phone's build starts, fetches his
+models, opens the phone's own microphone and stays up. A phone with less than 7 GB of memory goes
+without the language model, which is neither fetched nor started: Android closed him over and over
+with it. He knows his fixed orders there and holds no free conversation. His ears take their time
+to come up (40 s for Whisper on that phone). Untried: spoken orders, his voice out of the speaker,
+and the engine with his language model on a bigger phone. A PC's emulator cannot start that build as it is: the ARM translator in
 Google's emulator images lists a single processor, numbered 1, on which ONNX Runtime stops as it
 loads, and it answers one JNI question (whether an exception is pending) wrongly, on which the
 window toolkit's glue stops. With both worked round for a trial, the phone's build came up there
