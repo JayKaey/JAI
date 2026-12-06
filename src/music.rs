@@ -1309,24 +1309,10 @@ impl MusicEngine {
         };
         let (index, track) = found.map(|(i, t)| (i, t.clone())).ok_or_else(|| format!("I couldn't find '{song}' inside playlist '{}'.", list.name))?;
         info!("[MUSIC] '{song}' is #{} of {} in '{}' → {}", index + 1, members.len(), list.name, track.uri);
-        let result = if track.kind == ItemKind::LocalFile {
-            // That song alone: the playlist stays out of the queue.
-            let queue = vec![track.uri.clone()];
-            let files = [crate::sonora::Item::Path(track.uri.clone())];
-            let piped = if player == "sonora" { play_on_sonora(&files, &format!("'{}'", track.name), Some(&track.name), None).await } else { None };
-            if let Some(done) = piped {
-                done?
-            } else if player == "sonora" {
-                launch_sonora(queue).await?;
-                match sonora_confirms(&track, &[], None, 10).await {
-                    Some(now) => sonora_played(&track, "", &now),
-                    None => format!("Handed '{}' to Sonora; playback is not confirmed yet.", track.name),
-                }
-            } else {
-                crate::file_ops::open_with(Path::new(&track.uri), None).await.map(|_| format!("Opened '{}' in the default player.", track.name))?
-            }
-        } else if player == "sonora" {
-            play_sonora_in_playlist(&track, &list).await?
+        let result = if player == "sonora" {
+            play_sonora_in_playlist(&track, &list, &members).await?
+        } else if track.kind == ItemKind::LocalFile {
+            crate::file_ops::open_with(Path::new(&track.uri), None).await.map(|_| format!("Opened '{}' in the default player.", track.name))?
         } else {
             self.play_spotify(&track).await?
         };
@@ -1823,11 +1809,19 @@ async fn play_sonora(item: &LibraryItem, members: &[LibraryItem]) -> Result<Stri
     Err(format!("Sonora opened '{}' but did not report matching playback. Sign in to its music provider or select the matching result in Sonora.", item.name))
 }
 
-/// A song of a playlist on Sonora: that song alone, the playlist kept out of the queue (Sir,
-/// 2026-12-06: "play highway to hell from my rock playlist" is to play that song "without
-/// putting the playlist into the queue").
-async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem) -> Result<String, String> {
+/// A song of a playlist on Sonora as a click on its row there plays it: the playlist is what
+/// plays, from that song on, and nothing else follows (Sir, 2026-12-06: "it should work how it
+/// does when i manually switch over to that playlist and click that song in there"; "i dont
+/// want the playlist in the queue"). Where that cannot be done, the song alone.
+async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem, members: &[LibraryItem]) -> Result<String, String> {
     let what = format!("'{}'", track.name);
+    let whole = sonora_items(list, members);
+    if let Some(fresh) = sonora_up().await.filter(|_| !whole.is_empty()) {
+        match click_in_list(track, &whole, fresh).await {
+            Ok(now) => return Ok(format!("Playing {what} in your playlist '{}' on Sonora, the playlist going on after it. Now playing: {now}.", list.name)),
+            Err(why) => warn!("[MUSIC] {what} in '{}' could not start as a click in it ({why}): the song alone", list.name),
+        }
+    }
     if let Some(done) = play_on_sonora(&sonora_items(track, &[]), &what, Some(&track.name), None).await {
         return done;
     }
@@ -1837,6 +1831,54 @@ async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem) -> Res
         return Ok(sonora_played(track, "", &now));
     }
     Err(format!("Sonora didn't confirm '{}' from '{}', Sir. I did not fall back to its search, as you asked.", track.name, list.name))
+}
+
+/// Sonora's remote control has no "play this list from that row", so it is built from its own
+/// orders (Sonora 0.52): what was queued after the current song goes, the playlist is queued as
+/// itself (`whole`: its link, which keeps it as the origin, or its files), the rows before the
+/// song go (with shuffle on, the song moves to the front instead), and Sonora skips to it.
+/// What plays then, said; Err where an order was refused.
+async fn click_in_list(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool) -> Result<String, String> {
+    use crate::sonora::{playback, queue_clear, queue_move, queue_remove, queue_snapshot, QUICK};
+    let ask = |body: Value| async move { pipe(body, QUICK).await.map_err(|e| said(&e)) };
+    let is_it = |entry: &Value| name_score(&track.name, entry["track"]["title"].as_str().unwrap_or("")) >= 0.85;
+    let uid = |entry: &Value| entry["uid"].as_str().unwrap_or("").to_string();
+    ask(queue_clear()).await?;
+    queue_on_sonora("add", whole, fresh).await.map_err(|e| said(&e))?;
+    let shuffled = ask(playback("current-track")).await?["current"]["shuffle"] == true;
+    // (Rows come a hundred at a time: a song further down a long playlist takes a few rounds.)
+    for round in 0..20 {
+        let snapshot = ask(queue_snapshot()).await?;
+        let upcoming = snapshot["queue"]["upcoming"].as_array().cloned().unwrap_or_default();
+        let Some(at) = upcoming.iter().position(is_it) else {
+            // (Nothing played before: the playlist started by itself, at the song asked for.)
+            if snapshot["queue"]["current"].is_object() && is_it(&snapshot["queue"]["current"]) {
+                return sonora_now(Some(&track.name)).await.ok_or_else(|| "Sonora does not play it".to_string());
+            }
+            if snapshot["queue"]["truncated"] != true {
+                // (The rows may land a moment after Sonora answered the order.)
+                if upcoming.is_empty() && round < 6 {
+                    tokio::time::sleep(Duration::from_millis(250)).await;
+                    continue;
+                }
+                return Err("the song is not among the queued playlist's".into());
+            }
+            for entry in &upcoming {
+                ask(queue_remove(&uid(entry))).await?;
+            }
+            continue;
+        };
+        if shuffled {
+            ask(queue_move(&uid(&upcoming[at]), 0)).await?;
+        } else {
+            for entry in &upcoming[..at] {
+                ask(queue_remove(&uid(entry))).await?;
+            }
+        }
+        ask(playback("next")).await?;
+        return sonora_now(Some(&track.name)).await.ok_or_else(|| "Sonora does not play it".to_string());
+    }
+    Err("the song lies too far down the playlist".into())
 }
 
 fn playback_matches(item: &LibraryItem, members: &[LibraryItem], before: Option<&NowPlaying>, now: &NowPlaying) -> bool {
