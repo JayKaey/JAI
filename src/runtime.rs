@@ -39,6 +39,13 @@ const LOAD_WINDOW: Duration = Duration::from_secs(120);
 const STOCK_REVISION: &str = "f6d5376be1edb4d416d56da11e5397a961aca8ae";
 const STOCK_SHA256: &str = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
 
+/// Whether a phone with this much memory has no room for the language model beside his ears and
+/// voice: Android ended him over and over with it on a 6 GB phone (2026-12-06). 8 GB phones
+/// report a little over 7 GiB.
+fn phone_lacks_room(total: u64) -> bool {
+    total < 7 << 30
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Starting,
@@ -189,6 +196,13 @@ impl LlmRuntime {
 
     /// Fetches the model if it is missing, spawns the engine and waits until it answers.
     async fn launch(&self, engine: &Path) -> Result<(), String> {
+        if cfg!(target_os = "android") {
+            let mut system = sysinfo::System::new();
+            system.refresh_memory();
+            if phone_lacks_room(system.total_memory()) {
+                return Err("this phone has too little memory for the language model".into());
+            }
+        }
         let model = self.fetch_model().await?;
         self.set_status(Phase::Starting, "starting the built-in engine…");
         self.spawn_engine(engine, &model)?;
@@ -570,6 +584,13 @@ mod job {
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_six_gigabyte_phone_goes_without_the_model() {
+        // (The S21 FE as it reports itself, then what 4, 8 and 12 GB phones report.)
+        assert!(phone_lacks_room(5_493_784 * 1024) && phone_lacks_room(3_800_000_000));
+        assert!(!phone_lacks_room(7_700_000 * 1024) && !phone_lacks_room(11_500_000 * 1024));
+    }
+
     /// A model is named by where it is fetched from, and kept under its file's name; nothing
     /// but a plain path below Hugging Face is ever turned into an address.
     #[test]
@@ -620,5 +641,17 @@ mod tests {
             std::thread::sleep(Duration::from_millis(20));
         };
         assert_eq!(status.signal(), Some(libc::SIGKILL));
+    }
+
+    /// The quit stops the engine before anything that takes its time. (Stopped last, after
+    /// Plasma's wallpapers were given back, the engine systemd had ended with him counted as
+    /// stopped unexpectedly and was started again while he quit, 2026-12-05.)
+    #[test]
+    fn the_quit_stops_the_engine_first() {
+        let source = include_str!("lib.rs");
+        let quit = &source[source.find("async fn shutdown_sequence").expect("the quit")..];
+        let quit = &quit[..quit.find("async fn session_end").expect("its end")];
+        let at = |what: &str| quit.find(what).unwrap_or_else(|| panic!("no {what} in the quit"));
+        assert!(at("llm.shutdown();") < at("give_back_desktop"), "the engine is stopped after the desktop is given back");
     }
 }

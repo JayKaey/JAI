@@ -554,7 +554,7 @@ mod kde {
 
     /// One of his own windows (an X11 window of this process without a frame, as winit makes
     /// them): over its whole monitor as the full-screen board, then the desktop's background
-    /// (under every window, on every desktop, off the task manager) and back.
+    /// (under every window, off the task manager) and back, on its one virtual desktop.
     #[test]
     #[ignore = "puts a window of its own under KWin: JAI_REAL_PLASMA=1"]
     fn kwin_keeps_his_own_window_below() {
@@ -582,6 +582,9 @@ mod kde {
         crate::wallpaper::stand(hwnd, Some([100, 100, 500, 400]));
         let standing = |w: &Window| w.is(state::KEEP_BELOW) && w.is(state::SKIP_TASKBAR);
         assert!(until(5, || mine().is_some_and(|w| standing(&w) && w.geometry == [100, 100, 400, 300])), "standing as {:?}", mine());
+        // (A window of his that carries a name keeps its one virtual desktop: his keys' layer
+        // and his orb alone are taken off theirs.)
+        assert!(mine().is_some_and(|w| !w.is(state::ON_ALL_DESKTOPS)), "a named window of his is on every virtual desktop");
         crate::wallpaper::stand(hwnd, None);
         assert!(until(5, || mine().is_some_and(|w| !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR))), "still standing as {:?}", mine());
     }
@@ -637,6 +640,27 @@ mod kde {
         assert!(first && still, "KWin keeps the layer below at first: {first}, put anew: {still}");
     }
 
+    /// His keys' layer is on every virtual desktop, as the background it lies over is. (KWin
+    /// 6.8 takes no word for that from an X11 window itself, neither the sticky state nor
+    /// `_NET_WM_DESKTOP`: the layer was on the desktop it was made on alone, and on another his
+    /// keys took no click, 2026-12-05. His window list takes it off that desktop: `plasma`.)
+    #[test]
+    #[ignore = "puts a clear window over a monitor under KWin: JAI_REAL_PLASMA=1"]
+    fn kwin_shows_his_keys_layer_on_every_desktop() {
+        if !wanted("JAI_REAL_PLASMA") {
+            skipped("JAI_REAL_PLASMA=1");
+            return;
+        }
+        fn heard(_: crate::x11::KeyPointer, _: i32, _: i32) {}
+        let rect = crate::x11::displays().first().map(|d| d.rect).expect("a monitor");
+        assert!(crate::x11::show_keys(Some(rect), heard), "his keys' layer is not shown");
+        let taken = until(10, || crate::x11::keys_corner().is_some());
+        let everywhere = until(5, || crate::plasma::windows().iter().any(|w| w.his_layer() && w.title.is_empty() && w.is(state::ON_ALL_DESKTOPS)));
+        crate::x11::show_keys(None, heard);
+        assert!(taken, "KWin never showed the layer (it shows no X11 window while the monitors sleep)");
+        assert!(everywhere, "the layer is on one virtual desktop alone");
+    }
+
     /// An orb's window (a see-through X11 window of this process that was never shown, as winit
     /// makes his): found though X's list of the screen's windows has none that is not on it,
     /// and once shown KWin keeps it over every window and off the task manager, and the
@@ -652,7 +676,7 @@ mod kde {
             skipped("JAI_REAL_PLASMA=1");
             return;
         }
-        const TITLE: &str = "kwin-check-orb";
+        const TITLE: &str = crate::wallpaper::ORB_TITLE;
         const CLICKS: [[i32; 4]; 1] = [[100, 0, 100, 100]];
         let (conn, screen) = x11rb::connect(None).expect("XWayland");
         let screen = &conn.setup().roots[screen];
@@ -673,12 +697,14 @@ mod kde {
         conn.flush().expect("sent");
         let shown = until(10, || crate::x11::tend_orb(TITLE, true, &CLICKS) == Some(true));
         let states = read(win, "_NET_WM_STATE");
+        let everywhere = until(5, || crate::plasma::windows().iter().any(|w| w.title == TITLE && w.his_layer() && w.is(state::ON_ALL_DESKTOPS)));
         let kept = [atom("_NET_WM_STATE_ABOVE"), atom("_NET_WM_STATE_SKIP_TASKBAR")].iter().all(|state| states.contains(state));
         let (active, focus) = (read(screen.root, "_NET_ACTIVE_WINDOW"), conn.get_input_focus().expect("asked").reply().expect("the focus").focus);
         let _ = conn.destroy_window(win);
         let _ = conn.flush();
         assert!(shown, "KWin never showed the window (it shows no X11 window while the monitors sleep)");
         assert!(kept, "KWin does not keep it above and off the task manager: its states are {states:?}");
+        assert!(everywhere, "the orb is on one virtual desktop alone");
         assert!(active.first() != Some(&win) && focus != win, "the keyboard went to the orb");
     }
 

@@ -516,13 +516,28 @@ pub fn has_card() -> bool {
 }
 
 /// The graphics card Whisper runs on and its free memory (MB): Vulkan's first device, a
-/// discrete card before an integrated one. None without one (or without Vulkan: Linux builds).
+/// discrete card before an integrated one. None without one (or without Vulkan: the phone).
 fn card() -> Option<(String, u64)> {
     #[cfg(windows)]
     {
         whisper_rs::vulkan::list_devices().into_iter().next().map(|card| (card.name, card.vram.free as u64 / 1_048_576))
     }
-    #[cfg(not(windows))]
+    // Linux asks ggml's own list of devices, as whisper.cpp does when it picks one: its builds
+    // keep whisper's shipped bindings, which lack the Vulkan calls, and that list holds no card
+    // where Vulkan has no driver.
+    #[cfg(target_os = "linux")]
+    {
+        use whisper_rs_sys as sys;
+        // SAFETY: plain calls into ggml; a device of its list lives as long as the program.
+        unsafe {
+            (0..sys::ggml_backend_dev_count()).map(|i| sys::ggml_backend_dev_get(i)).find(|&dev| matches!(sys::ggml_backend_dev_type(dev), sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_GPU | sys::ggml_backend_dev_type_GGML_BACKEND_DEVICE_TYPE_IGPU)).map(|dev| {
+                let (mut free, mut total) = (0, 0);
+                sys::ggml_backend_dev_memory(dev, &mut free, &mut total);
+                (std::ffi::CStr::from_ptr(sys::ggml_backend_dev_description(dev)).to_string_lossy().into_owned(), free as u64 / 1_048_576)
+            })
+        }
+    }
+    #[cfg(not(any(windows, target_os = "linux")))]
     None
 }
 

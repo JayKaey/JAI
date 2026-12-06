@@ -81,6 +81,12 @@ pub fn normalize_runtime(raw: &str) -> String {
     }
 }
 
+/// Whether a skill of this runtime can run on this system: a PowerShell one on Windows alone
+/// (bash cannot read it).
+fn runs_here(runtime: &str) -> bool {
+    cfg!(windows) || runtime != "powershell"
+}
+
 fn script_extension(runtime: &str) -> &'static str {
     match runtime {
         "powershell" => "ps1",
@@ -332,7 +338,7 @@ impl SkillManager {
             .to_lowercase();
         let padded = format!(" {} ", text);
         let mut best: Option<(usize, JaiSkill, usize)> = None;
-        for skill in self.list().ok()? {
+        for skill in self.list().ok()?.into_iter().filter(|s| runs_here(&s.runtime)) {
             for phrase in &skill.trigger_phrases {
                 let p = phrase.trim().to_lowercase();
                 if p.len() < 3 {
@@ -410,6 +416,9 @@ impl SkillManager {
             )));
         }
 
+        if !runs_here(&skill.runtime) {
+            return Err(SkillError::Execution(format!("'{}' is a PowerShell skill: it runs on Windows only", skill.name)));
+        }
         info!("[SKILL] Running '{}' with {} parameter(s)", skill.name, env_pairs.len());
         let (program, args): (PathBuf, Vec<String>) = if skill.runtime == "python" {
             let interpreter = python().ok_or_else(|| SkillError::Execution("Python is not installed".into()))?;
@@ -493,7 +502,7 @@ impl SkillManager {
                 "parameters": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]}
             }}),
         ];
-        for skill in self.list().unwrap_or_default().into_iter().take(25) {
+        for skill in self.list().unwrap_or_default().into_iter().filter(|s| runs_here(&s.runtime)).take(25) {
             let mut props = serde_json::Map::new();
             let mut required = Vec::new();
             for p in &skill.parameters {
@@ -648,6 +657,35 @@ mod tests {
         assert!(mgr.get("disk_report").unwrap().is_some());
         assert!(mgr.get("snake_case_name").unwrap().is_none());
         assert!(!root.join("skills").join("snake_case_name.json").exists());
+        let _ = fs::remove_dir_all(root);
+    }
+
+    /// A PowerShell skill is not fed to bash where there is no PowerShell: he says so plainly,
+    /// and it is not among his tools there. (On Linux `greet_user` failed with bash's
+    /// "Write-Output: command not found", 2026-12-05.)
+    #[tokio::test]
+    async fn a_powershell_skill_is_not_fed_to_bash() {
+        let (mgr, root) = temp_manager();
+        mgr.save(&JaiSkill {
+            name: "greet".into(),
+            title: String::new(),
+            description: "a greeting".into(),
+            trigger_phrases: vec!["greet me now".into()],
+            parameters: Vec::new(),
+            runtime: "powershell".into(),
+            script: "Write-Output 'Hello'".into(),
+            usage_count: 0,
+            last_output: String::new(),
+            updated_at: String::new(),
+        })
+        .unwrap();
+        let offered = mgr.tool_definitions().iter().any(|d| d["function"]["name"] == "skill_greet");
+        let matched = mgr.match_utterance("greet me now").is_some();
+        assert_eq!((offered, matched), (cfg!(windows), cfg!(windows)), "offered where it cannot run");
+        if !cfg!(windows) {
+            let said = mgr.execute("greet", &json!({})).await.unwrap_err().to_string();
+            assert!(said.contains("PowerShell") && said.contains("Windows") && !said.contains("command not found"), "{said}");
+        }
         let _ = fs::remove_dir_all(root);
     }
 }

@@ -743,6 +743,13 @@ pub fn now_ms() -> u64 {
     CLOCK.elapsed().as_millis() as u64
 }
 
+/// Marks a sound stream as failed: true the first time alone, so its fault is logged once.
+/// (ALSA's worker reports a device that is gone without a pause: 34,000 lines in half a second
+/// at a login, 2026-12-05.)
+pub fn first_fault(failed: &AtomicBool) -> bool {
+    !failed.swap(true, Ordering::AcqRel)
+}
+
 fn f32_atomic(v: f32) -> AtomicU32 {
     AtomicU32::new(v.to_bits())
 }
@@ -968,7 +975,18 @@ impl AudioControls {
 
     fn set_active_mic(&self, name: &str) {
         *self.active_mic.lock().unwrap_or_else(|e| e.into_inner()) = name.to_string();
+        *FAILED_OVER.lock().unwrap_or_else(|e| e.into_inner()) = name.strip_suffix(FAILOVER).map(str::to_string);
     }
+}
+
+/// What the name of the microphone he hears through ends in once he switched to it by himself.
+const FAILOVER: &str = " (auto failover)";
+static FAILED_OVER: Mutex<Option<String>> = Mutex::new(None);
+
+/// The microphone he switched to by himself because the default one stayed silent (a headset
+/// muted on the device): he hears through that one, though the system calls its default muted.
+pub fn failed_over_to() -> Option<String> {
+    FAILED_OVER.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -1092,6 +1110,11 @@ fn select_input_devices(preferred: Option<&str>) -> Vec<(Input, String)> {
         return pick_sources(&sources, preferred).into_iter().map(|s| (Input::Pulse(s.index), s.name.clone())).collect();
     }
     let host = cpal::default_host();
+    // (Android lists every input under the phone's name, the system's own mix among them, which
+    // no app may record: the one it picks itself is the microphone.)
+    if cfg!(target_os = "android") {
+        return host.default_input_device().map(|d| (Input::Cpal(d), "default".to_string())).into_iter().collect();
+    }
     let all: Vec<(cpal::Device, String)> = host
         .input_devices()
         .map(|it| it.filter_map(|d| d.name().ok().map(|n| (d, n))).collect())
@@ -1183,8 +1206,9 @@ where
             }
         },
         move |err| {
-            warn!("[MIC] Stream error on '{name}': {err}");
-            failed.store(true, Ordering::Release);
+            if first_fault(&failed) {
+                warn!("[MIC] Stream error on '{name}': {err}");
+            }
         },
         None,
     )
@@ -1446,7 +1470,7 @@ fn vad_thread(
                 feeds[i].resampler.reset();
                 pcm16.clear();
                 machine.reset();
-                controls.set_active_mic(&format!("{} (auto failover)", feeds[i].feed.name));
+                controls.set_active_mic(&format!("{}{FAILOVER}", feeds[i].feed.name));
             }
         }
 
@@ -1651,5 +1675,17 @@ fn vad_thread(
         if !got_audio {
             std::thread::sleep(Duration::from_millis(4));
         }
+    }
+}
+
+#[cfg(test)]
+mod stream_tests {
+    use super::*;
+
+    #[test]
+    fn a_streams_fault_is_said_once() {
+        let failed = AtomicBool::new(false);
+        assert!(first_fault(&failed), "the first fault is not said");
+        assert!((0..1000).all(|_| !first_fault(&failed)) && failed.load(Ordering::Acquire), "said again, or not marked");
     }
 }

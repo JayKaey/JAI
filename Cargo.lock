@@ -3277,6 +3277,7 @@ dependencies = [
  "webpki-roots",
  "whatsapp-rust",
  "whisper-rs",
+ "whisper-rs-sys",
  "windows 0.54.0",
  "winit",
  "x11rb",

@@ -264,15 +264,14 @@ pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Stan
     s.standing.clone()
 }
 
-/// His window under every other one, on every virtual desktop and off the task manager, over
-/// `rect` (left, top, right, bottom); None undoes that.
+/// His window under every other one and off the task manager, over `rect` (left, top, right,
+/// bottom); None undoes that.
 #[cfg(not(windows))]
 pub fn stand(hwnd: isize, rect: Option<[i32; 4]>) {
     use crate::x11 as wm;
     let on = rect.is_some();
     wm::keep_below(hwnd, on);
     wm::skip_taskbar(hwnd, on);
-    wm::sticky(hwnd, on);
     if let Some([l, t, r, b]) = rect {
         wm::place(hwnd, [l, t, r - l, b - t]);
         wm::sink(hwnd);
@@ -297,7 +296,6 @@ fn stand_board(s: &mut State, rect: Option<[i32; 4]>) {
             // background is told among the windows, `covered_share`.)
             wm::keep_below(hwnd, true);
             wm::skip_taskbar(hwnd, true);
-            wm::sticky(hwnd, true);
             wm::place(hwnd, [l, t, r - l, b - t]);
             if beneath {
                 wm::sink(hwnd);
@@ -1136,12 +1134,11 @@ pub fn covered_share(rect: [i32; 4]) -> f32 {
 pub fn covered_share(rect: [i32; 4]) -> f32 {
     use crate::plasma::state;
     let [l, t, r, b] = rect;
-    let me = std::process::id();
     // (As on Windows: every other program's window, and of his own those that carry a name, never
     // the orb; his background itself is the one kept below.)
     let most = crate::plasma::windows()
         .into_iter()
-        .filter(|w| !w.is(state::MINIMIZED) && !w.is(state::KEEP_BELOW) && (w.pid != me || !(w.title.is_empty() || w.title == ORB_TITLE)))
+        .filter(|w| !w.is(state::MINIMIZED) && !w.is(state::KEEP_BELOW) && !w.his_layer())
         .map(|w| {
             let [x, y, width, height] = w.geometry;
             (r.min(x + width) - l.max(x)).max(0) as i64 * (b.min(y + height) - t.max(y)).max(0) as i64

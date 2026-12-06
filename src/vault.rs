@@ -162,7 +162,7 @@ impl Vault {
         match cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &aad }) {
             Ok(plain) => String::from_utf8(plain).ok(),
             Err(_) => {
-                warn!("[VAULT] The secret '{name}' of '{service}' could not be decrypted (the master key changed?).");
+                warn!("[VAULT] The secret '{name}' of '{service}' was sealed with another key (another PC's, or the key changed): enter it again here.");
                 None
             }
         }

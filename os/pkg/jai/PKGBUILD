@@ -23,7 +23,7 @@ license=('custom')
 # installer: Discover brings Qt's web engine and yt-dlp Python and Deno, which put the stick
 # over 2 GiB (2026-11-26). J.A.I.OS's own list (os/packages/target.txt) installs them.
 depends=(
-  'glibc' 'gcc-libs' 'alsa-lib' 'opus'
+  'glibc' 'gcc-libs' 'alsa-lib' 'opus' 'vulkan-icd-loader'
   'espeak-ng'
   'libpulse'
   'pacman-contrib' 'geoclue' 'xdg-utils' 'ffmpeg' 'wl-clipboard' 'polkit'

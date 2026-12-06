@@ -33,7 +33,6 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_SKIP_PAGER,
         _NET_WM_STATE_SKIP_TASKBAR,
-        _NET_WM_STATE_STICKY,
         _NET_WM_WINDOW_OPACITY,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DESKTOP,
@@ -145,12 +144,12 @@ fn hidden_window(x: &X, title: &str) -> Option<isize> {
 
 /// An orb's window (the corner orb's, the floating one's) as KWin is to keep it. Before it is
 /// first shown (KWin reads these as it takes a window on, and X's list of the screen's windows
-/// has none that is not on it): over every window if `above`, on every desktop, off the task
-/// manager, the pager and the switcher, never the keyboard. Always: clicks at `clicks` alone
-/// (left, top, width, height from its corner), so what lies under its see-through rest keeps
-/// the pointer. Says whether it is shown; None while there is no such window. (Until
-/// 2026-12-05 it was looked for in X's list alone, so it was never found and never shown: on
-/// KDE he had no orb.)
+/// has none that is not on it): over every window if `above`, off the task manager, the pager
+/// and the switcher, never the keyboard (on every virtual desktop it is by KWin's window list:
+/// `plasma`). Always: clicks at `clicks` alone (left, top, width, height from its corner), so
+/// what lies under its see-through rest keeps the pointer. Says whether it is shown; None
+/// while there is no such window. (Until 2026-12-05 it was looked for in X's list alone, so it
+/// was never found and never shown: on KDE he had no orb.)
 pub fn tend_orb(title: &str, above: bool, clicks: &[[i32; 4]]) -> Option<bool> {
     use x11rb::protocol::xproto::{ClipOrdering, Rectangle};
     let x = x()?;
@@ -158,7 +157,7 @@ pub fn tend_orb(title: &str, above: bool, clicks: &[[i32; 4]]) -> Option<bool> {
     let win = window(shown.or_else(|| hidden_window(x, title))?);
     if shown.is_none() {
         let a = &x.atoms;
-        let mut states = vec![a._NET_WM_STATE_SKIP_TASKBAR, a._NET_WM_STATE_SKIP_PAGER, a._NET_WM_STATE_STICKY, a._KDE_NET_WM_STATE_SKIP_SWITCHER];
+        let mut states = vec![a._NET_WM_STATE_SKIP_TASKBAR, a._NET_WM_STATE_SKIP_PAGER, a._KDE_NET_WM_STATE_SKIP_SWITCHER];
         states.extend(above.then_some(a._NET_WM_STATE_ABOVE));
         let _ = x.conn.change_property32(PropMode::REPLACE, win, a._NET_WM_STATE, AtomEnum::ATOM, &states);
         let _ = x.conn.change_property32(PropMode::REPLACE, win, AtomEnum::WM_HINTS, AtomEnum::WM_HINTS, &[1, 0, 0, 0, 0, 0, 0, 0, 0]);
@@ -230,13 +229,6 @@ pub fn keep_below(hwnd: isize, on: bool) {
 pub fn skip_taskbar(hwnd: isize, on: bool) {
     if let Some(x) = x() {
         wm_state(hwnd, x.atoms._NET_WM_STATE_SKIP_TASKBAR, on);
-    }
-}
-
-/// Shows a window on every virtual desktop (or on one again).
-pub fn sticky(hwnd: isize, on: bool) {
-    if let Some(x) = x() {
-        wm_state(hwnd, x.atoms._NET_WM_STATE_STICKY, on);
     }
 }
 
@@ -335,15 +327,15 @@ fn open_keys() -> Result<Keys, String> {
 
 /// A window for the layer over `rect` (left, top, right, bottom), asked to be shown, that takes
 /// the pointer at `keys` alone. What it is before it is shown (KWin reads it then): under every
-/// window, on every desktop; off the task manager, the pager and the switcher; never the focus
-/// (WM_HINTS); no frame (Motif); its own size where it is put (WM_NORMAL_HINTS: the least and
-/// the most the same, else KWin maximised a window as large as the screen, and Plasma's panel
-/// stopped floating).
+/// window; off the task manager, the pager and the switcher; never the focus (WM_HINTS); no
+/// frame (Motif); its own size where it is put (WM_NORMAL_HINTS: the least and the most the
+/// same, else KWin maximised a window as large as the screen, and Plasma's panel stopped
+/// floating). (On every virtual desktop it is by KWin's window list: `plasma`.)
 fn keys_window(k: &Keys, [l, t, r, b]: [i32; 4], keys: &[x11rb::protocol::xproto::Rectangle]) -> Result<u32, String> {
     use x11rb::protocol::xproto::{ClipOrdering, CreateWindowAux, WindowClass};
     let x = x().ok_or("no X11 display")?;
     let atoms = &x.atoms;
-    let states = [atoms._NET_WM_STATE_BELOW, atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER, atoms._NET_WM_STATE_STICKY, atoms._KDE_NET_WM_STATE_SKIP_SWITCHER];
+    let states = [atoms._NET_WM_STATE_BELOW, atoms._NET_WM_STATE_SKIP_TASKBAR, atoms._NET_WM_STATE_SKIP_PAGER, atoms._KDE_NET_WM_STATE_SKIP_SWITCHER];
     let (w, h) = ((r - l).max(1) as u32, (b - t).max(1) as u32);
     let (c, win) = (&k.conn, k.conn.generate_id().map_err(text)?);
     let heard = EventMask::BUTTON_PRESS | EventMask::BUTTON_RELEASE | EventMask::POINTER_MOTION | EventMask::LEAVE_WINDOW;

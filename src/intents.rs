@@ -4677,7 +4677,9 @@ fn song_in_playlist(s: &str) -> Option<(String, String)> {
         if song.is_empty() || list.is_empty() || crate::sites::find(list).is_some() {
             continue;
         }
-        if matches!(crate::music::quick_lookup(list), Some(crate::music::ItemKind::Playlist | crate::music::ItemKind::Album)) {
+        // ("From my rock playlist": a loose name, said as a playlist, is one of his by its words.)
+        let said_playlist = body[end..].contains("playlist");
+        if matches!(crate::music::quick_lookup(list), Some(crate::music::ItemKind::Playlist | crate::music::ItemKind::Album)) || (said_playlist && crate::music::is_playlist(list)) {
             return Some((song.to_string(), list.to_string()));
         }
     }
@@ -6959,6 +6961,9 @@ mod tests {
         crate::music::set_snapshot(vec![item(ItemKind::Playlist, "Jays Rock"), item(ItemKind::Track, "Back In Black"), item(ItemKind::Playlist, "Jays Focus")]);
         assert_eq!(m("Play Back in Black in JaysRock"), json!({"action": "play", "song_name": "back in black", "playlist_name": "jaysrock"}));
         assert_eq!(m("Play back in black from my Jays Rock playlist"), json!({"action": "play", "song_name": "back in black", "playlist_name": "jays rock"}));
+        // (Its loose name, said as a playlist: the song from it, 2026-12-06.)
+        assert_eq!(m("play highway to hell from my rock playlist"), json!({"action": "play", "song_name": "highway to hell", "playlist_name": "rock"}));
+        assert_eq!(m("Play Back in Black from the focus playlist"), json!({"action": "play", "song_name": "back in black", "playlist_name": "focus"}));
         assert_eq!(m("Play JaysRock"), json!({"action": "play", "playlist_name": "jaysrock"}));
         assert_eq!(m("Play Back in Black"), json!({"action": "play", "song_name": "back in black"}));
         assert!(tool("Start Discord").is_some_and(|(n, _)| n == "open_application"), "start never means music");

@@ -1386,8 +1386,9 @@ where
             level.store((energy / frames.max(1) as f32).sqrt().to_bits(), Ordering::Relaxed);
         },
         move |err| {
-            warn!("[TTS] Output stream error: {err}");
-            failed.store(true, Ordering::Release);
+            if crate::ears::first_fault(&failed) {
+                warn!("[TTS] Output stream error: {err}");
+            }
         },
         None,
     )

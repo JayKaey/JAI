@@ -850,7 +850,8 @@ pub fn run() -> ExitCode {
     // it overflowed it.
     let session = match runtime.block_on(Box::pin(start(&cli, cfg))) {
         Started::Running(session) => session,
-        Started::Done(code) => return code,
+        // (A test mode ends as he does: `leave`.)
+        Started::Done(code) => leave(i32::from(format!("{code:?}") != format!("{:?}", ExitCode::SUCCESS))),
     };
     start_mark("the engines are started");
     // Whose voice it is: where the speaker model lives, and whether Sir's print is known.
@@ -1069,9 +1070,14 @@ pub fn run() -> ExitCode {
     info!("J.A.I. offline.");
     // `--live-test`: the exit code says whether every probe passed.
     let code = i32::from(LIVE_TEST_FAILED.load(Ordering::Acquire));
-    // (On Linux `exit` takes ONNX Runtime down under the voice's threads, still at work: every
-    // quit ended in "GetElementType is not implemented". Nothing is left to keep: the log is
-    // written line by line.)
+    leave(code)
+}
+
+/// Ends the process with `code`. (On Linux `exit` takes ONNX Runtime down under the voice's
+/// threads, still at work: every quit ended in "GetElementType is not implemented"; and with
+/// Whisper on the graphics card the Vulkan driver's own threads freed memory twice as `exit` ran
+/// its handlers, 2026-12-06. Nothing is left to keep: the log is written line by line.)
+fn leave(code: i32) -> ! {
     #[cfg(target_os = "linux")]
     {
         let _ = std::io::Write::flush(&mut std::io::stdout());
@@ -1440,6 +1446,9 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // (Quitting is not failing to start.)
     lifecycle::clear_start_count();
     info!("Shutting down — goodbye, Sir.");
+    // The engine first: systemd ends it with him, and one that had gone while he still gave
+    // Plasma its wallpapers back counted as stopped unexpectedly and was started again.
+    llm.shutdown();
     app.announce_shutdown();
     gui::remember_placement(&store);
     store.save_now();
@@ -1449,7 +1458,6 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     let _ = kde::blocking(wallpaper::give_back_desktop).await;
     // Lets the HUD show that JAI is going offline.
     tokio::time::sleep(Duration::from_millis(250)).await;
-    llm.shutdown();
     gui::quit();
     // Safety net: a window that cannot be closed must not keep the process alive.
     std::thread::spawn(|| {

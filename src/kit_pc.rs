@@ -172,7 +172,7 @@ pub fn only_looks(args: &Value) -> bool {
 /// The microphone checked from the system's side: the block's rows and the one line to say (the
 /// first fault, in the order it would stop the sound). `blocked_for`: whom Windows' privacy
 /// setting shuts out. (Linux's sound server keeps no meter on it: whether it hears is not said.)
-pub fn mic_verdict(blocked_for: Option<&str>, mic: Option<&crate::audio_mixer::MicState>) -> (String, String) {
+pub fn mic_verdict(blocked_for: Option<&str>, mic: Option<&crate::audio_mixer::MicState>, heard: Option<&str>) -> (String, String) {
     let metered = cfg!(windows);
     let side = if metered { "Windows'" } else { "Linux's" };
     let yes_no = |b: bool, yes: &str, no: &str| if b { yes.to_string() } else { no.to_string() };
@@ -184,12 +184,20 @@ pub fn mic_verdict(blocked_for: Option<&str>, mic: Option<&crate::audio_mixer::M
         if metered {
             rows.push(format!("Hearing   {}", yes_no(m.peak > 0.0, &format!("yes (peak {:.2})", m.peak), "nothing at all")));
         }
+        if let Some(h) = heard {
+            rows.push(format!("Listening {h}"));
+        }
     } else {
         rows.push("Device    NONE set as the default recording device".to_string());
     }
     let line = match (blocked_for, mic) {
         (Some(who), _) => format!("Windows' privacy setting blocks the microphone for {who}, Sir: Settings, Privacy, Microphone."),
         (None, None) => format!("No microphone is set as {side} default recording device, Sir."),
+        // (He hears Sir through the one he switched to: the default's mute stops nothing,
+        // 2026-12-06: "it always says that my mic is muted even though he can hear me".)
+        (None, Some(m)) if (m.muted || m.level < 0.1) && heard.is_some() => {
+            format!("I hear you, Sir: {} is {} in {OS}, so I listen through {} instead.", m.name, if m.muted { "muted" } else { "turned down" }, heard.unwrap_or_default())
+        }
         (None, Some(m)) if m.muted => format!("{} is muted in {OS}, Sir.", m.name),
         (None, Some(m)) if m.level < 0.1 => format!("{}'s level is down at {:.0} percent, Sir.", m.name, m.level * 100.0),
         (None, Some(m)) if metered && m.peak <= 0.0 => format!("{} hears nothing at all, Sir: it may be unplugged, switched off on the device, or muted in its own software.", m.name),
@@ -374,7 +382,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
             #[cfg(not(windows))]
             let blocked = None;
             let mic = crate::audio_mixer::microphone_state().await;
-            let (rows, line) = mic_verdict(blocked, mic.as_ref());
+            let (rows, line) = mic_verdict(blocked, mic.as_ref(), crate::ears::failed_over_to().as_deref());
             crate::kit::show_text("mic_check", "MICROPHONE", &rows, [420.0, 170.0]);
             Ok(say(&line, &line))
         }
@@ -1271,14 +1279,14 @@ mod tests {
     #[test]
     fn the_microphone_verdict_names_the_first_fault() {
         let mic = |muted: bool, level: f32, peak: f32| crate::audio_mixer::MicState { name: "Headset Microphone".into(), level, muted, peak };
-        let say = |blocked: Option<&str>, m: Option<crate::audio_mixer::MicState>| mic_verdict(blocked, m.as_ref()).1;
+        let say = |blocked: Option<&str>, m: Option<crate::audio_mixer::MicState>| mic_verdict(blocked, m.as_ref(), None).1;
         assert!(say(Some("desktop apps"), Some(mic(true, 0.0, 0.0))).starts_with("Windows' privacy setting blocks the microphone for desktop apps"), "privacy first: nothing else matters while it blocks");
         assert_eq!(say(None, None), "No microphone is set as Windows' default recording device, Sir.");
         assert_eq!(say(None, Some(mic(true, 0.8, 0.3))), "Headset Microphone is muted in Windows, Sir.");
         assert_eq!(say(None, Some(mic(false, 0.04, 0.3))), "Headset Microphone's level is down at 4 percent, Sir.");
         assert!(say(None, Some(mic(false, 0.8, 0.0))).contains("hears nothing at all"));
         assert!(say(None, Some(mic(false, 0.8, 0.2))).starts_with("Windows' side is fine, Sir: Headset Microphone is on at 80 percent"));
-        let (rows, _) = mic_verdict(None, Some(&mic(false, 0.8, 0.2)));
+        let (rows, _) = mic_verdict(None, Some(&mic(false, 0.8, 0.2)), None);
         assert_eq!(rows, "Privacy   allowed\nDevice    Headset Microphone\nMuted     no\nLevel     80 %\nHearing   yes (peak 0.20)");
         assert!(rows.lines().all(|l| l.chars().count() <= 48), "fits the 420 px block");
     }
@@ -1288,12 +1296,16 @@ mod tests {
     fn linuxs_microphone_verdict_claims_nothing_it_cannot_measure() {
         // (PipeWire keeps no meter on the microphone: its peak always reads 0 there.)
         let mic = |muted: bool, level: f32| crate::audio_mixer::MicState { name: "Headset Microphone".into(), level, muted, peak: 0.0 };
-        let say = |m: Option<crate::audio_mixer::MicState>| mic_verdict(None, m.as_ref()).1;
+        let say = |m: Option<crate::audio_mixer::MicState>| mic_verdict(None, m.as_ref(), None).1;
         assert_eq!(say(None), "No microphone is set as Linux's default recording device, Sir.");
         assert_eq!(say(Some(mic(true, 0.8))), "Headset Microphone is muted in Linux, Sir.");
         assert_eq!(say(Some(mic(false, 0.04))), "Headset Microphone's level is down at 4 percent, Sir.");
         assert!(say(Some(mic(false, 0.8))).starts_with("Linux's side is fine, Sir: Headset Microphone is on at 80 percent. "), "never 'hears nothing'");
-        assert!(!mic_verdict(None, Some(&mic(false, 0.8))).0.contains("Hearing"));
+        assert!(!mic_verdict(None, Some(&mic(false, 0.8)), None).0.contains("Hearing"));
+        // The headset muted on the device, the desk microphone heard instead: he says he hears.
+        let (rows, line) = mic_verdict(None, Some(&mic(true, 0.8)), Some("Desk Microphone"));
+        assert_eq!(line, "I hear you, Sir: Headset Microphone is muted in Linux, so I listen through Desk Microphone instead.");
+        assert!(rows.contains("Listening Desk Microphone"));
     }
 
     #[test]

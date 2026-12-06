@@ -883,6 +883,11 @@ pub fn quick_lookup(name: &str) -> Option<ItemKind> {
         .map(|(k, _)| k)
 }
 
+/// Whether a loose name ("rock" of "my rock playlist") finds one of Sir's playlists.
+pub fn is_playlist(name: &str) -> bool {
+    SNAPSHOT.read().is_ok_and(|items| find_playlist(&items, name, None).is_some())
+}
+
 struct Inner {
     conn: Option<Mutex<Connection>>,
     cache: Mutex<Cache>,
@@ -1305,23 +1310,23 @@ impl MusicEngine {
         let (index, track) = found.map(|(i, t)| (i, t.clone())).ok_or_else(|| format!("I couldn't find '{song}' inside playlist '{}'.", list.name))?;
         info!("[MUSIC] '{song}' is #{} of {} in '{}' → {}", index + 1, members.len(), list.name, track.uri);
         let result = if track.kind == ItemKind::LocalFile {
-            // A queue from the entry on, in playlist order.
-            let queue: Vec<String> = members[index..].iter().filter(|m| m.kind == ItemKind::LocalFile).take(1000).map(|m| m.uri.clone()).collect();
-            let files: Vec<_> = queue.iter().map(|path| crate::sonora::Item::Path(path.clone())).collect();
-            let piped = if player == "sonora" { play_on_sonora(&files, &format!("'{}' and the rest of '{}'", track.name, list.name), None, None).await } else { None };
+            // That song alone: the playlist stays out of the queue.
+            let queue = vec![track.uri.clone()];
+            let files = [crate::sonora::Item::Path(track.uri.clone())];
+            let piped = if player == "sonora" { play_on_sonora(&files, &format!("'{}'", track.name), Some(&track.name), None).await } else { None };
             if let Some(done) = piped {
                 done?
             } else if player == "sonora" {
                 launch_sonora(queue).await?;
                 match sonora_confirms(&track, &[], None, 10).await {
                     Some(now) => sonora_played(&track, "", &now),
-                    None => format!("Handed '{}' and the rest of '{}' to Sonora; playback is not confirmed yet.", track.name, list.name),
+                    None => format!("Handed '{}' to Sonora; playback is not confirmed yet.", track.name),
                 }
             } else {
                 crate::file_ops::open_with(Path::new(&track.uri), None).await.map(|_| format!("Opened '{}' in the default player.", track.name))?
             }
         } else if player == "sonora" {
-            play_sonora_in_playlist(&track, &list, index, &members).await?
+            play_sonora_in_playlist(&track, &list).await?
         } else {
             self.play_spotify(&track).await?
         };
@@ -1538,6 +1543,9 @@ async fn play_on_sonora(items: &[crate::sonora::Item], what: &str, want: Option<
     })
 }
 
+/// Sonora's pages cannot be read in this run (`sonora::UNDESCRIBED`).
+static UNREADABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
 /// A playlist or album started the way Sonora's own Play starts it: the queue replaced by the
 /// list, which stays its context, so shuffle mixes that list and nothing else (Sir, 2026-11-27:
 /// "it shouldn't put playlists in the queue but actually play them"). Sonora's remote control
@@ -1557,8 +1565,9 @@ async fn start_list(list: &LibraryItem, row: usize, song: Option<&str>, fresh: b
         }
         return Some(crate::sonora::describe_current(&current));
     }
-    // (From a row of its own the page's button cannot start it: that song is queued.)
-    if row > 0 {
+    // (From a row of its own the page's button cannot start it: that song is queued. Nor where
+    // Sonora's pages cannot be read this run: each protocol waited 9 s for a button, 2026-12-06.)
+    if row > 0 || UNREADABLE.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     let front = window_in_front().await;
@@ -1578,6 +1587,13 @@ async fn start_list(list: &LibraryItem, row: usize, song: Option<&str>, fresh: b
                     // Sonora came to the front with its page: the window Sir was in (his game)
                     // is his again at once, not only when the queue has shown the list.
                     bring_back(front.clone()).await;
+                }
+                // (A Sonora that was running and is not on the bus will not be: the list is
+                // queued at once, now and for the rest of the run.)
+                Ok(Err(why)) if why == crate::sonora::UNDESCRIBED && !fresh => {
+                    warn!("[MUSIC] {why}: lists are queued, not started as themselves, this run");
+                    UNREADABLE.store(true, std::sync::atomic::Ordering::Relaxed);
+                    break;
                 }
                 Ok(Err(why)) => tracing::debug!("[MUSIC] {why}"),
                 Err(_) => {}
@@ -1807,57 +1823,18 @@ async fn play_sonora(item: &LibraryItem, members: &[LibraryItem]) -> Result<Stri
     Err(format!("Sonora opened '{}' but did not report matching playback. Sign in to its music provider or select the matching result in Sonora.", item.name))
 }
 
-/// Skips Sonora takes at most to reach a playlist entry (each is verified afterwards).
-const MAX_PLAYLIST_SKIPS: usize = 80;
-
-/// A playlist entry in Sonora without its search: 1. the track link itself; 2. the playlist
-/// link, then Next until the entry plays (from wherever the playlist started).
-async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem, index: usize, members: &[LibraryItem]) -> Result<String, String> {
-    // Sonora's remote control: the entry now, the playlist's next 30 after it. One that can't be
-    // fetched refuses the whole order, so then the entry alone.
+/// A song of a playlist on Sonora: that song alone, the playlist kept out of the queue (Sir,
+/// 2026-12-06: "play highway to hell from my rock playlist" is to play that song "without
+/// putting the playlist into the queue").
+async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem) -> Result<String, String> {
     let what = format!("'{}'", track.name);
-    let following: Vec<_> = members[index..].iter().take(31).flat_map(|m| sonora_items(m, &[])).collect();
-    match play_on_sonora(&following, &what, Some(&track.name), Some((list, index))).await {
-        Some(Ok(done)) => return Ok(done),
-        Some(Err(_)) => {
-            if let Some(done) = play_on_sonora(&sonora_items(track, &[]), &what, Some(&track.name), None).await {
-                return done;
-            }
-        }
-        None => {}
+    if let Some(done) = play_on_sonora(&sonora_items(track, &[]), &what, Some(&track.name), None).await {
+        return done;
     }
     let before = session_of("sonora").await;
     launch_sonora(vec![track.uri.clone()]).await?;
     if let Some(now) = sonora_confirms(track, &[], before.as_ref(), 8).await {
         return Ok(sonora_played(track, "", &now));
-    }
-    if list.uri.starts_with("spotify:playlist:") {
-        info!("[MUSIC] '{}' via its playlist '{}', entry {}", track.name, list.name, index + 1);
-        let previous = session_of("sonora").await;
-        launch_sonora(vec![list.uri.clone()]).await?;
-        let mut started = None;
-        for _ in 0..20 {
-            tokio::time::sleep(Duration::from_millis(350)).await;
-            if let Some(now) = session_of("sonora").await.filter(|n| n.playing && previous.as_ref().is_none_or(|p| p.title != n.title || !p.playing)) {
-                started = Some(now);
-                break;
-            }
-        }
-        if let Some(now) = started {
-            if playback_matches(track, &[], None, &now) {
-                return Ok(sonora_played(track, " (from its playlist)", &now));
-            }
-            let at = members.iter().position(|m| name_score(&m.name, &now.title) >= 0.85).unwrap_or(0);
-            if index > at && index - at <= MAX_PLAYLIST_SKIPS {
-                for _ in at..index {
-                    let _ = control_session(Some("sonora".into()), SessionOp::Next).await;
-                    tokio::time::sleep(Duration::from_millis(300)).await;
-                }
-                if let Some(now) = sonora_confirms(track, &[], None, 10).await {
-                    return Ok(sonora_played(track, " (from its playlist)", &now));
-                }
-            }
-        }
     }
     Err(format!("Sonora didn't confirm '{}' from '{}', Sir. I did not fall back to its search, as you asked.", track.name, list.name))
 }

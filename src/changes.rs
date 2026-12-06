@@ -91,6 +91,21 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-06",
+        name: "He hears on the graphics card on Linux",
+        entries: &[
+            better("Whisper on the graphics card on Linux", "On Linux he hears with the larger model on the graphics card now, through Vulkan as on Windows."),
+            fixed("One line for a lost sound device", "A sound device that went away at login filled his log with 34,000 lines; he says it once now."),
+            fixed("PowerShell skills on Linux", "On Linux a PowerShell skill was fed to bash and failed; it is no tool there and says why."),
+            fixed("No engine restart as he quits", "Ended by the system, his language engine was started again while he quit; it stops first now."),
+            fixed("On every virtual desktop", "On KDE his keys and his orb were on one virtual desktop alone; now they are on every one."),
+            better("A song from a playlist, alone", "\"Play Highway to Hell from my rock playlist\" plays that song, without the playlist queued."),
+            better("Protocols at once", "On Linux a protocol that starts a playlist waited 9 seconds for Sonora's page; now at once."),
+            fixed("No false muted microphone", "With the headset muted he hears you through another microphone, and now says so."),
+            better("Logins saved on another PC", "A login sealed on Windows cannot be read on Linux; his log now says to enter it again."),
+        ],
+    },
+    Release {
         date: "2026-12-05",
         name: "A journal, your documents, and Linux hears you",
         entries: &[

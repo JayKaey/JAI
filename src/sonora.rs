@@ -17,6 +17,9 @@ const VERSION: u64 = 2;
 /// A playback order is answered at once; a queue order after its tracks are fetched.
 pub const QUICK: Duration = Duration::from_secs(4);
 pub const FETCH: Duration = Duration::from_secs(45);
+/// `press_play`'s answer where Sonora is not on the accessibility bus at all (on KDE it is not
+/// while the desktop's accessibility is off): no page of it can be read in this run.
+pub const UNDESCRIBED: &str = "Sonora does not describe its window to the desktop";
 
 /// Why Sonora did not do it, in words Sir can be told.
 #[derive(Debug, Clone, PartialEq)]
@@ -468,7 +471,7 @@ pub fn press_play(name: &str) -> Result<(), String> {
     let children = |of: &Ref| -> Vec<Ref> { piece(of).and_then(|p| p.call("GetChildren", &())).unwrap_or_default() };
     let named = |of: &Ref| -> String { piece(of).and_then(|p| p.get_property("Name")).unwrap_or_default() };
     let root: Ref = ("org.a11y.atspi.Registry".to_string(), OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root").map_err(|e| e.to_string())?);
-    let sonora = children(&root).into_iter().find(|program| named(program).eq_ignore_ascii_case("sonora")).ok_or("Sonora does not describe its window to the desktop")?;
+    let sonora = children(&root).into_iter().find(|program| named(program).eq_ignore_ascii_case("sonora")).ok_or(UNDESCRIBED)?;
     // Its pieces in their order (depth first, as the window reads from top to bottom).
     let (mut refs, mut pieces, mut open) = (Vec::new(), Vec::new(), vec![sonora]);
     while let Some(at) = open.pop().filter(|_| refs.len() < 5_000) {

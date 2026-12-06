@@ -48,7 +48,7 @@ jobs:
       - name: Arch's build tools and what J.A.I. links against
         run: |
           pacman -Sy --noconfirm archlinux-keyring
-          pacman -Su --noconfirm --needed base-devel rust cmake clang alsa-lib opus git
+          pacman -Su --noconfirm --needed base-devel rust cmake clang alsa-lib opus vulkan-headers vulkan-icd-loader shaderc git
       - uses: actions/checkout@v7
         with:
           # (Every commit: their count is the packages' release number.)

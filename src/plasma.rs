@@ -23,6 +23,9 @@ pub mod state {
     pub const FULLSCREEN: u32 = 0x8;
     pub const KEEP_BELOW: u32 = 0x20;
     pub const SKIP_TASKBAR: u32 = 0x1000;
+    /// (KWin's own word that a window is on every virtual desktop: what the checks read.)
+    #[cfg(test)]
+    pub const ON_ALL_DESKTOPS: u32 = 0x40;
 }
 
 /// One window as KWin describes it.
@@ -39,11 +42,18 @@ pub struct Window {
     /// x, y, width, height in the workspace.
     pub geometry: [i32; 4],
     ready: bool,
+    /// The virtual desktops KWin put it on (none: it is on every one, or he asked it off them).
+    desktops: Vec<String>,
 }
 
 impl Window {
     pub fn is(&self, bit: u32) -> bool {
         self.state & bit != 0
+    }
+
+    /// One of his own that is no view: his keys' layer (it carries no name) or his orb.
+    pub fn his_layer(&self) -> bool {
+        self.pid == std::process::id() && (self.title.is_empty() || self.title == crate::wallpaper::ORB_TITLE)
     }
 
     /// Its program as `/proc` names it ("firefox", "Discord"; empty once it is gone).
@@ -257,8 +267,18 @@ impl Dispatch<OrgKdePlasmaWindow, String> for Watch {
             Event::PidChanged { pid } => w.pid = pid,
             Event::StateChanged { flags } => w.state = flags,
             Event::Geometry { x, y, width, height } => w.geometry = [x, y, width as i32, height as i32],
+            Event::VirtualDesktopEntered { id } => w.desktops.push(id),
+            // (`is`: the protocol's own name for the desktop's id here.)
+            Event::VirtualDesktopLeft { is } => w.desktops.retain(|desktop| *desktop != is),
             Event::InitialState => w.ready = true,
             _ => {}
+        }
+        // His keys' layer and his orb are on every virtual desktop. A window taken off the last
+        // desktop it is on is on all of them, and that is the one word for it KWin takes for an
+        // X11 window (6.8 reads neither its sticky state nor its `_NET_WM_DESKTOP`: they were
+        // on the desktop they were made on alone, 2026-12-05).
+        if w.ready && w.his_layer() {
+            w.desktops.drain(..).for_each(|id| proxy.request_leave_virtual_desktop(id));
         }
     }
 }
@@ -376,5 +396,14 @@ mod tests {
         assert_eq!(key_code("0", "us"), Some(11));
         assert_eq!(key_code("banana", "us"), None);
         assert_eq!(key_code("f13", "us"), None);
+    }
+
+    #[test]
+    fn his_keys_layer_and_his_orb_are_told_from_his_views() {
+        let me = std::process::id();
+        let window = |pid, title: &str| Window { pid, title: title.into(), ..Window::default() };
+        assert!(window(me, "").his_layer() && window(me, crate::wallpaper::ORB_TITLE).his_layer());
+        assert!(!window(me, "J.A.I. // mixer").his_layer(), "a view of his is no layer");
+        assert!(!window(me + 1, "").his_layer(), "another program's nameless window is not his");
     }
 }

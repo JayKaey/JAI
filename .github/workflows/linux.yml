@@ -31,7 +31,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - name: Libraries the build links against
-        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev pkg-config cmake clang libclang-dev
+        run: sudo apt-get update && sudo apt-get install -y libasound2-dev libopus-dev pkg-config cmake clang libclang-dev libvulkan-dev glslc
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
       - name: Build
@@ -85,7 +85,7 @@ jobs:
       - name: The README's packages, KWin, XWayland and a terminal
         run: |
           pacman -Sy --noconfirm archlinux-keyring
-          pacman -Su --noconfirm --needed base-devel rust cmake clang alsa-lib opus git dbus kwin xorg-xwayland xterm
+          pacman -Su --noconfirm --needed base-devel rust cmake clang alsa-lib opus vulkan-headers vulkan-icd-loader shaderc git dbus kwin xorg-xwayland xterm
       - uses: actions/checkout@v7
       - uses: Swatinem/rust-cache@v2
         with:

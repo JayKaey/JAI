@@ -122,8 +122,8 @@ async fn recogniser(cfg: &JaiConfig) -> Option<SttEngine> {
         return None;
     }
     // (It hears on the CPU at once and moves to the graphics card when that has loaded: the
-    // clips are heard where it settles.)
-    while cfg.whisper_gpu && !stt.model_name().ends_with(&format!("({})", crate::stt::ON_CARD)) && wait.elapsed() < Duration::from_secs(90) {
+    // clips are heard where it settles. Without a card there is none to wait for.)
+    while cfg.whisper_gpu && crate::stt::has_card() && !stt.model_name().ends_with(&format!("({})", crate::stt::ON_CARD)) && wait.elapsed() < Duration::from_secs(90) {
         tokio::time::sleep(Duration::from_millis(100)).await;
     }
     info!("[EARCHECK] Heard with {}", stt.model_name());

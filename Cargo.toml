@@ -231,6 +231,11 @@ resvg = { version = "0.45", default-features = false }
 # default one), in Rust.
 pulseaudio = "0.3.2"
 futures-executor = "0.3"
+# whisper.cpp with its Vulkan path, as on Windows: Whisper on the graphics card. (The sys crate's
+# feature alone: `whisper-rs/vulkan` reads Vulkan bindings that Linux builds do not generate,
+# `WHISPER_DONT_GENERATE_BINDINGS`.) Building it needs `vulkan-headers` and `shaderc` (glslc), and
+# he links `libvulkan` (`vulkan-icd-loader`).
+whisper-rs-sys = { version = "0.15.0", features = ["vulkan"] }
 
 # The phone: J.A.I. as an Android app (its home screen and assistant). Android starts him through
 # its NativeActivity; Android's own services (apps, volume, calls) are reached over JNI.

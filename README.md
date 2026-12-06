@@ -420,7 +420,8 @@ Windows, AT-SPI on KDE). Sonora's pipe can only put a list's songs into the queu
 shuffle cannot mix them again. Sonora's window comes up for that moment, and the window you were
 in gets the keyboard back.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
-his own before others', then the one he played last.
+his own before others', then the one he played last. "Play Highway to Hell from my rock playlist"
+plays that song alone, straight from that playlist, without putting the playlist into the queue.
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
 song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
 ("repeat the playlist", "repeat off"), "skip ahead 30 seconds", "go back 10 seconds", "jump to
@@ -659,21 +660,25 @@ On Linux J.A.I. is made for KDE Plasma 6 (Wayland) on Arch. The same crate build
 without a screen (`live_checks::kde`). To build it yourself on Arch:
 
 ```
-sudo pacman -S --needed base-devel rust cmake clang alsa-lib opus
+sudo pacman -S --needed base-devel rust cmake clang alsa-lib opus vulkan-headers vulkan-icd-loader shaderc
 WHISPER_DONT_GENERATE_BINDINGS=1 cargo build --release
 ```
 
 (The variable keeps whisper's own bindings: generated with Arch's newer clang, they lose the
 fields of `whisper_full_params`. After a build without it, run `cargo clean -p whisper-rs-sys
 --release` once, as whisper's build script does not run again for the variable.)
+`vulkan-headers` and `shaderc` (its `glslc`) are for whisper.cpp's Vulkan path: as on Windows, Whisper
+moves onto the graphics card (any make with a Vulkan driver, the larger model with it) and stays
+on the processor where there is none.
 
-At run time he needs `espeak-ng` (his voice), `libpulse` (`pactl`: the volume of every app and
+At run time he needs `espeak-ng` (his voice), `vulkan-icd-loader` (Vulkan's loader, which he starts
+with: Whisper on the graphics card), `libpulse` (`pactl`: the volume of every app and
 the microphone), `tesseract` with its English and German data (reading the screen),
 `pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
 and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin) and `polkit` (`pkexec`: the rights to write a J.A.I.OS stick); the NVIDIA driver's `nvidia-smi` tells him the video memory:
 
 ```
-sudo pacman -S --needed espeak-ng libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit
 ```
 
 The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
@@ -686,7 +691,8 @@ Windows. Duplicate files go to the freedesktop Trash in the home folder (Dolphin
 back); a copy on another drive than the home folder's stays where it is. "Keep the PC awake"
 asks KDE's power management (`org.freedesktop.PowerManagement.Inhibit`, and the screen saver's
 inhibit for "keep the screen on"). Time limits and break reminders read the window in front
-and the idle time from KWin.
+and the idle time from KWin. The PowerShell skills (`.ps1`) are Windows' own: on Linux they are not
+among his tools, and one called by its name says so.
 
 The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
 volume is set on its sink input as it appears, and the rain and noise and the memos play and
@@ -724,7 +730,9 @@ second J.A.I. leaves the desktops to the one that holds that name. A clear layer
 His orbs (the one that comes out to a corner, the floating one) are see-through windows over the
 others (the floating one unless its "always on top" is off) that never take the keyboard; they
 take clicks on the orb and on the plate beside it alone, so what lies under the rest of their
-window keeps the pointer. While he is
+window keeps the pointer. The layer and the orbs are on every virtual desktop, as his background
+is: KWin takes no word for that from an X11 window itself, so he takes them off their one desktop
+through KWin's window list, which puts them on all. While he is
 see-through (Opacity under 100) he stands over the desktop instead, your wallpaper showing
 through him and the icons behind him, since Plasma draws wallpaper and icons as one window. His
 hearing, Whisper's reading of it and his windows' thread ask rtkit (part of every Plasma) for
@@ -750,7 +758,8 @@ run yet, though his engine and his model do (a phone: see Android below). Only o
 (Linux opens WhatsApp Web; his own link to WhatsApp is the same on both and needs no package)
 and the microphone's level meter. A playlist's Play in Sonora is
 pressed through AT-SPI, which needs KDE's accessibility service running (`at-spi2-core`, part of
-every Plasma); without it he says that he could not press it.
+every Plasma) and a Sonora that shows itself there; where Sonora does not, he queues the list
+at once and tries no page again that run.
 
 "Make a J.A.I.OS stick" works on Linux too: polkit (`pkexec`) asks for the rights, the stick's
 partitions are unmounted and the device is written directly and read back; drives are read with
