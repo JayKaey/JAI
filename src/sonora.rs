@@ -268,18 +268,9 @@ pub fn queue_snapshot() -> Value {
     json!({ "queue": "snapshot" })
 }
 
-/// Edits of the queue (Sonora 0.52): everything after the current song dropped; one upcoming
-/// row (its `uid` from the snapshot) removed, or moved to a gap (0: plays next).
+/// Everything queued after the current song dropped (Sonora 0.52).
 pub fn queue_clear() -> Value {
     json!({ "queue": "clear-upcoming" })
-}
-
-pub fn queue_remove(uid: &str) -> Value {
-    json!({ "queue": { "remove": { "uid": uid } } })
-}
-
-pub fn queue_move(uid: &str, gap: usize) -> Value {
-    json!({ "queue": { "move": { "uid": uid, "gap": gap } } })
 }
 
 /// Switches Sonora to a provider (its slug: "spotify", "youtube" …).
@@ -558,8 +549,8 @@ mod tests {
         is(queue("add", &[Item::Path(r"C:\Music\a.flac".into())]), r#"{"queue":{"add":[{"path":"C:\\Music\\a.flac"}]}}"#);
         is(queue_snapshot(), r#"{"queue":"snapshot"}"#);
         is(queue_clear(), r#"{"queue":"clear-upcoming"}"#);
-        is(queue_remove("u7"), r#"{"queue":{"remove":{"uid":"u7"}}}"#);
-        is(queue_move("u7", 0), r#"{"queue":{"move":{"uid":"u7","gap":0}}}"#);
+        is(switch("shuffle", Some("off")), r#"{"playback":{"shuffle":"off"}}"#);
+        is(seek(Seek::Percent(100)), r#"{"playback":{"seek":100}}"#);
         is(provider("spotify"), r#"{"provider":{"current":"spotify"}}"#);
         is(search("Lofi Beats", "playlist", 1), r#"{"search":{"text":"Lofi Beats","kind":"playlist","limit":1}}"#);
         // The envelope: version 2, the body under "body".

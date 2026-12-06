@@ -94,6 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-06",
         name: "He hears on the graphics card on Linux",
         entries: &[
+            fixed("The playlist plays, not the queue", "\"Play Highway to Hell from my rock playlist\" plays that playlist from the song, nothing queued."),
             better("A song inside its playlist", "\"Play Highway to Hell from my rock playlist\" plays it as a click in that playlist: it goes on."),
             fixed("The phone's microphone", "On a real phone he asked for an input Android refuses; he opens the phone's own microphone now."),
             fixed("He stays open on a 6 GB phone", "Under 7 GB of memory a phone goes without the language model; with it Android closed him."),

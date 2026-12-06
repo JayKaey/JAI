@@ -1833,50 +1833,63 @@ async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem, member
     Err(format!("Sonora didn't confirm '{}' from '{}', Sir. I did not fall back to its search, as you asked.", track.name, list.name))
 }
 
-/// Sonora's remote control has no "play this list from that row", so it is built from its own
-/// orders (Sonora 0.52): what was queued after the current song goes, the playlist is queued as
-/// itself (`whole`: its link, which keeps it as the origin, or its files), the rows before the
-/// song go (with shuffle on, the song moves to the front instead), and Sonora skips to it.
-/// What plays then, said; Err where an order was refused.
+/// Sonora's remote control has no "play this list from that row", but a list handed to a Sonora
+/// with nothing current starts as the playing list itself, origin and all, as a click on its
+/// first row would (Sonora 0.52 `Playback::place` → `begin`): so, muted, with shuffle and repeat
+/// off, what was queued goes and the current song runs out (`finish_queue` then leaves nothing
+/// current), the playlist is handed over (`whole`: its link, which keeps it as the origin, or
+/// its files) and Sonora skips to the song; a run of skips loads only the last (`SKIP_DEBOUNCE`).
+/// Shuffle back on reshuffles what follows the song, as a click with shuffle on does. Sir's
+/// switches are put back whatever happened. What plays then, said; Err where an order failed.
 async fn click_in_list(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool) -> Result<String, String> {
-    use crate::sonora::{playback, queue_clear, queue_move, queue_remove, queue_snapshot, QUICK};
+    use crate::sonora::{playback, switch, QUICK};
     let ask = |body: Value| async move { pipe(body, QUICK).await.map_err(|e| said(&e)) };
+    let current = ask(playback("current-track")).await?["current"].clone();
+    let muted = ask(switch("mute", None)).await?["muted"] == true;
+    let shuffled = current["shuffle"] == true;
+    let repeat = current["repeat"].as_str().unwrap_or("off").to_string();
+    if !muted { ask(switch("mute", Some("on"))).await?; }
+    if shuffled { ask(switch("shuffle", Some("off"))).await.ok(); }
+    if repeat != "off" { ask(switch("repeat", Some("off"))).await.ok(); }
+    let started = start_list_at(track, whole, fresh, &ask).await;
+    if repeat != "off" { ask(switch("repeat", Some(&repeat))).await.ok(); }
+    if shuffled { ask(switch("shuffle", Some("on"))).await.ok(); }
+    if !muted { ask(switch("mute", Some("off"))).await.ok(); }
+    started
+}
+
+async fn start_list_at<F, A>(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool, ask: &F) -> Result<String, String>
+where F: Fn(Value) -> A, A: std::future::Future<Output = Result<Value, String>> {
+    use crate::sonora::{playback, queue_clear, queue_snapshot, seek, Seek};
     let is_it = |entry: &Value| name_score(&track.name, entry["track"]["title"].as_str().unwrap_or("")) >= 0.85;
-    let uid = |entry: &Value| entry["uid"].as_str().unwrap_or("").to_string();
+    let pause = || tokio::time::sleep(Duration::from_millis(100));
     ask(queue_clear()).await?;
+    let mut idle = false;
+    for tick in 0..30 {
+        idle = !ask(queue_snapshot()).await?["queue"]["current"].is_object();
+        if idle { break; }
+        if tick == 0 { ask(seek(Seek::Percent(100))).await?; }
+        pause().await;
+    }
+    if !idle {
+        return Err("the song playing did not end (Sonora's radio may carry on)".into());
+    }
     queue_on_sonora("add", whole, fresh).await.map_err(|e| said(&e))?;
-    let shuffled = ask(playback("current-track")).await?["current"]["shuffle"] == true;
     // (Rows come a hundred at a time: a song further down a long playlist takes a few rounds.)
-    for round in 0..20 {
-        let snapshot = ask(queue_snapshot()).await?;
-        let upcoming = snapshot["queue"]["upcoming"].as_array().cloned().unwrap_or_default();
-        let Some(at) = upcoming.iter().position(is_it) else {
-            // (Nothing played before: the playlist started by itself, at the song asked for.)
-            if snapshot["queue"]["current"].is_object() && is_it(&snapshot["queue"]["current"]) {
-                return sonora_now(Some(&track.name)).await.ok_or_else(|| "Sonora does not play it".to_string());
-            }
-            if snapshot["queue"]["truncated"] != true {
-                // (The rows may land a moment after Sonora answered the order.)
-                if upcoming.is_empty() && round < 6 {
-                    tokio::time::sleep(Duration::from_millis(250)).await;
-                    continue;
-                }
-                return Err("the song is not among the queued playlist's".into());
-            }
-            for entry in &upcoming {
-                ask(queue_remove(&uid(entry))).await?;
-            }
-            continue;
-        };
-        if shuffled {
-            ask(queue_move(&uid(&upcoming[at]), 0)).await?;
-        } else {
-            for entry in &upcoming[..at] {
-                ask(queue_remove(&uid(entry))).await?;
-            }
+    for round in 0..30 {
+        let queue = ask(queue_snapshot()).await?["queue"].clone();
+        if queue["current"].is_object() && is_it(&queue["current"]) {
+            return sonora_now(Some(&track.name)).await.ok_or_else(|| "Sonora does not play it".to_string());
         }
-        ask(playback("next")).await?;
-        return sonora_now(Some(&track.name)).await.ok_or_else(|| "Sonora does not play it".to_string());
+        let upcoming = queue["upcoming"].as_array().cloned().unwrap_or_default();
+        let skips = match upcoming.iter().position(is_it) {
+            Some(at) => at + 1,
+            None if queue["truncated"] == true => upcoming.len(),
+            // (The rows may land a moment after Sonora answered the order.)
+            None if round < 8 => { pause().await; continue; }
+            None => return Err("the song is not among the playlist's".into()),
+        };
+        for _ in 0..skips { ask(playback("next")).await?; }
     }
     Err("the song lies too far down the playlist".into())
 }

@@ -422,9 +422,10 @@ in gets the keyboard back.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
 his own before others', then the one he played last. "Play Highway to Hell from my rock playlist"
 plays it as a click on its row in that playlist does: the playlist is what plays, from that song
-on, and nothing queued before follows it (Sonora 0.52: what was queued goes, the playlist is
-queued as itself, the rows before the song go, and Sonora skips to it; an older Sonora plays
-the song alone).
+on, and nothing goes into the queue (Sonora 0.52: muted, what was queued goes and the current
+song runs out, so the playlist handed over starts as the playing list itself; Sonora skips to
+the song, then shuffle, repeat and sound come back as they were; where Sonora's radio carries
+on, or on an older Sonora, the song plays alone).
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
 song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
 ("repeat the playlist", "repeat off"), "skip ahead 30 seconds", "go back 10 seconds", "jump to
