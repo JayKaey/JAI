@@ -138,6 +138,8 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
             _ => out.push_str("Sir's window (before this request): desktop\n"),
         }
     }
+    // What the window he works in shows, when his words point at it ("this hook", "this error").
+    out.push_str(&crate::screen_sense::context(request, &said));
     if desktop_asked {
         if !desk.apps.is_empty() {
             out.push_str(&format!("Open apps: {}\n", desk.apps.join(", ")));

@@ -621,8 +621,8 @@ fn drive_space_view(ui: &mut Ui, p: &Palette, app: &Jai) {
     ui.horizontal_wrapped(|ui| {
         chip(ui, &format!("{} drives", t.disks.len()), p.accent);
         chip(ui, &format!("{:.0} GB free of {:.0} GB", free, total), p.accent);
-        if let Some(low) = t.disks.iter().filter(|d| d.free_gb < 5.0).map(|d| d.letter()).next() {
-            chip(ui, &format!("{low} below 5 GB"), p.alert);
+        if let Some(low) = t.disks.iter().filter(|d| crate::guardian::disk_low(d)).map(|d| d.letter()).next() {
+            chip(ui, &format!("{low} running low"), p.alert);
         }
     });
     ui.add_space(6.0);

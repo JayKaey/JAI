@@ -15,7 +15,7 @@ use tracing::{error, info, warn};
 
 pub const CONFIG_FILE: &str = "jai_config.json";
 /// Bump whenever tuned defaults change and old persisted values must be migrated.
-pub const CONFIG_VERSION: u32 = 31;
+pub const CONFIG_VERSION: u32 = 32;
 
 /// His name as the settings list it (`wake::WakeWordMatcher` knows how it is misheard and spelt;
 /// further names may be added here).
@@ -918,6 +918,11 @@ impl JaiConfig {
             // matter always, the ones a request touches found for it.)
             self.core_memories_in_prompt = self.core_memories_in_prompt.min(defaults.core_memories_in_prompt);
         }
+        if self.config_version < 32 && (self.voice_f0_flatten - 0.35).abs() < 1e-3 {
+            // v32 (Sir, 2026-12-06: his voice "sounds very robotic"): the stock flattening of his
+            // pitch is gone; an amount Sir chose himself stays.
+            self.voice_f0_flatten = defaults.voice_f0_flatten;
+        }
         if self.config_version < 24 {
             // v24 (2026-11-11): his name is J.A.I. ("Jay"). The stock wake words of before leave
             // (names Sir added himself stay), the stock window title follows, and the stock look
@@ -1353,7 +1358,17 @@ mod tests {
             cfg.sanitize();
             assert_eq!(cfg.interface.hud_palette, now);
         }
-        assert_eq!(CONFIG_VERSION, 31);
+        assert_eq!(CONFIG_VERSION, 32);
+    }
+
+    /// v32: the stock flattening of his pitch leaves; an amount Sir chose stays.
+    #[test]
+    fn the_stock_pitch_flattening_leaves_and_sirs_own_stays() {
+        for (stored, now) in [(0.35, 0.0), (0.2, 0.2)] {
+            let mut cfg: JaiConfig = serde_json::from_str(&format!(r#"{{ "config_version": 31, "voice_f0_flatten": {stored} }}"#)).unwrap();
+            cfg.migrate();
+            assert_eq!(cfg.voice_f0_flatten, now, "{stored}");
+        }
     }
 
     #[test]

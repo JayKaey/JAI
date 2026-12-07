@@ -1037,6 +1037,12 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
     }
     // Start (or retry at once) and wait a moment for the verified public address.
     crate::worldwide_tunnel::kick();
+    // (Linux: Funnel for his user and the port through ufw are root's to give: KDE asks once.)
+    #[cfg(target_os = "linux")]
+    let asks = crate::worldwide_tunnel::grant_rights(s.port);
+    #[cfg(not(target_os = "linux"))]
+    let asks = false;
+    let password = if asks { " Linux asks for your password once: it lets Tailscale keep one address for your phone for good and opens its port to your home Wi-Fi." } else { "" };
     if crate::gui::windows_supported() {
         crate::gui::show_pairing();
     }
@@ -1065,12 +1071,12 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
              The pairing key is remembered on the phone. {stays}\n\
              At home you can also use the local link ({ip}): {local}\n\
              This PC and JAI must stay on.\n\
-             Spoken: The worldwide QR code is on your screen, Sir."
+             Spoken: The worldwide QR code is on your screen, Sir.{password}"
         )),
         None => Ok(format!(
             "J.A.I. on your phone, anywhere in the world:\nThe worldwide HTTPS tunnel is {} — {}. The pairing window shows its QR code the moment it is online.\n{steps}\n\
              Meanwhile, on this Wi-Fi ({ip}): {local}\n\
-             Spoken: I'm bringing the secure worldwide tunnel online, Sir; its QR code appears on your screen in a moment.",
+             Spoken: I'm bringing the secure worldwide tunnel online, Sir; its QR code appears on your screen in a moment.{password}",
             tunnel.state, tunnel.detail
         )),
     }

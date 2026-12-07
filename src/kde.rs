@@ -176,7 +176,15 @@ fn kwin_shot(shot: &Shot, without_me: bool) -> Result<image::RgbaImage, String> 
     }
     // SAFETY: both were just opened by pipe2 and are owned by nothing else.
     let (read, write) = unsafe { (OwnedFd::from_raw_fd(ends[0]), OwnedFd::from_raw_fd(ends[1])) };
-    let options: HashMap<&str, Value> = HashMap::from([("native-resolution", true.into()), ("include-cursor", false.into()), ("hide-caller-windows", without_me.into())]);
+    // (A window with its title bar and no shadow: the frame the window list places, so what is
+    // read on it can be marked where it stands.)
+    let options: HashMap<&str, Value> = HashMap::from([
+        ("native-resolution", true.into()),
+        ("include-cursor", false.into()),
+        ("hide-caller-windows", without_me.into()),
+        ("include-decoration", true.into()),
+        ("include-shadow", false.into()),
+    ]);
     let pipe = zbus::zvariant::Fd::from(&write);
     let (service, path, api) = ("org.kde.KWin.ScreenShot2", "/org/kde/KWin/ScreenShot2", "org.kde.KWin.ScreenShot2");
     let results: HashMap<String, OwnedValue> = match shot {

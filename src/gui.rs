@@ -6687,6 +6687,8 @@ impl HudApp {
         crate::voice_setup::show(ctx, self.reactor.mic);
         // The live subtitles' bar, while they are on.
         crate::live_subtitles::show(ctx, &self.app, &self.rt);
+        // Where he reads on Sir's screen and the lines his answer is about.
+        crate::screen_marks::show(ctx);
         // The dashboard on an upright monitor the board is not on, behind the desktop's icons.
         // (He as the whole desktop's background is the board's own window: `sync_background`.
         // Then the upright monitor is part of him, and the dashboard is drawn on it there.)

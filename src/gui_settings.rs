@@ -103,7 +103,7 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 67] = [
+static ROWS: [Row; 68] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     row(
@@ -186,6 +186,7 @@ static ROWS: [Row; 67] = [
         Control::Moment(|_| crate::kit_pc::starts_with_system(), "start_with_system"),
     ),
     row("PRESENCE", "Start muted", "He starts with the microphone off; your mute key or a click on the meter turns it on.", "mute microphone mic stumm mikrofon boot", Control::Switch(|s| s.start_muted, |s, v| s.start_muted = v)),
+    row("PRESENCE", "Watch my screen", "He reads the window you work in whenever it changes, so he answers about it at once. Never a password manager or a private window.", "see screen read ocr window bildschirm sehen lesen fenster", Control::Switch(|s| s.screen_sense, |s, v| s.screen_sense = v)),
     row("PRESENCE", "Start-up sequence", "He powers up with a short sequence, a longer one after a long time away.", "boot greeting start begrüßung", Control::Switch(|s| s.startup_sequence, |s, v| s.startup_sequence = v)),
     row("PRESENCE", "Idle screen", "Unused for five minutes, the HUD dims to the clock, your next appointment and the weather.", "screensaver away dim clock ruhebildschirm uhr", Control::Switch(|s| s.idle_screen, |s, v| s.idle_screen = v)),
     row("PRESENCE", "Night mode by the clock", "From 22:00 to 6:00 he is dimmer, makes no sounds and speaks quietly and briefly.", "evening late dark nacht nachtmodus abend", Control::Switch(|s| s.night_mode, |s, v| s.night_mode = v)),

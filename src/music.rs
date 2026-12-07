@@ -1833,14 +1833,15 @@ async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem, member
     Err(format!("Sonora didn't confirm '{}' from '{}', Sir. I did not fall back to its search, as you asked.", track.name, list.name))
 }
 
-/// Sonora's remote control has no "play this list from that row", but a list handed to a Sonora
-/// with nothing current starts as the playing list itself, origin and all, as a click on its
-/// first row would (Sonora 0.52 `Playback::place` → `begin`): so, muted, with shuffle and repeat
-/// off, what was queued goes and the current song runs out (`finish_queue` then leaves nothing
-/// current), the playlist is handed over (`whole`: its link, which keeps it as the origin, or
-/// its files) and Sonora skips to the song; a run of skips loads only the last (`SKIP_DEBOUNCE`).
-/// Shuffle back on reshuffles what follows the song, as a click with shuffle on does. Sir's
-/// switches are put back whatever happened. What plays then, said; Err where an order failed.
+/// Sonora's remote control has no "play this list from that row", so the playlist is played and
+/// Sonora skips to the song in it (Sir, 2026-12-06: "simply plays the playlist and then
+/// immediately plays the song so that when the song is finished the selected playlist
+/// continues"). Muted, with shuffle and repeat off, what was queued goes (Sonora 0.52
+/// `clear_upcoming` keeps only its suggestions), the playlist is played (`whole`: its link, which
+/// keeps it as the origin, or its files; `Place::Now` puts it in front as the playing list) and
+/// Sonora skips to the song; a run of skips loads only the last (`SKIP_DEBOUNCE`). Shuffle back
+/// on reshuffles what follows the song, as a click with shuffle on does. Sir's switches are put
+/// back whatever happened. What plays then, said; Err where an order failed.
 async fn click_in_list(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool) -> Result<String, String> {
     use crate::sonora::{playback, switch, QUICK};
     let ask = |body: Value| async move { pipe(body, QUICK).await.map_err(|e| said(&e)) };
@@ -1860,21 +1861,11 @@ async fn click_in_list(track: &LibraryItem, whole: &[crate::sonora::Item], fresh
 
 async fn start_list_at<F, A>(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool, ask: &F) -> Result<String, String>
 where F: Fn(Value) -> A, A: std::future::Future<Output = Result<Value, String>> {
-    use crate::sonora::{playback, queue_clear, queue_snapshot, seek, Seek};
+    use crate::sonora::{playback, queue_clear, queue_snapshot};
     let is_it = |entry: &Value| name_score(&track.name, entry["track"]["title"].as_str().unwrap_or("")) >= 0.85;
     let pause = || tokio::time::sleep(Duration::from_millis(100));
     ask(queue_clear()).await?;
-    let mut idle = false;
-    for tick in 0..30 {
-        idle = !ask(queue_snapshot()).await?["queue"]["current"].is_object();
-        if idle { break; }
-        if tick == 0 { ask(seek(Seek::Percent(100))).await?; }
-        pause().await;
-    }
-    if !idle {
-        return Err("the song playing did not end (Sonora's radio may carry on)".into());
-    }
-    queue_on_sonora("add", whole, fresh).await.map_err(|e| said(&e))?;
+    queue_on_sonora("play", whole, fresh).await.map_err(|e| said(&e))?;
     // (Rows come a hundred at a time: a song further down a long playlist takes a few rounds.)
     for round in 0..30 {
         let queue = ask(queue_snapshot()).await?["queue"].clone();

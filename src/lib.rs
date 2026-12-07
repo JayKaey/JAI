@@ -224,6 +224,8 @@ mod sandbox_runner;
 mod satellite;
 mod screen;
 mod screen_context;
+mod screen_marks;
+mod screen_sense;
 mod screen_time;
 mod self_improve;
 mod selftest;
@@ -1339,6 +1341,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     kit_notes::start(app.tools().clone(), shutdown.clone());
     // His index of Sir's documents ("where did I write about …?").
     docs::start(shutdown.clone());
+    // The window Sir works in, read whenever it changes ("what do you think of this hook?").
+    screen_sense::start(store.clone());
     // The app volumes Sir keeps, set as each app starts to play; the core's mute mark.
     audio_mixer::start_keeper(shutdown.clone());
     where_was_i::start(app.tools().clone(), shutdown.clone());

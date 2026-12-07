@@ -15,8 +15,9 @@
 //!    booth, not a doubler (the old ±3-cent micro-double read as a metallic chorus).
 //! 4. Studio optical compressor (−14 dBFS, 3.2:1, 4 ms / 65 ms, +3 dB make-up, 6 dB soft knee) and
 //!    a soft-knee limiter at −1 dBFS.
-//! 0. F0 flattening (`fish_zero_shot_tts::flatten_f0`): TD-PSOLA compresses the pitch movement
-//!    around each clause's median by 35 %, for the film voice's level, unhurried intonation.
+//! 0. F0 flattening (`fish_zero_shot_tts::flatten_f0`): only when Sir sets it (`voice_f0_flatten`);
+//!    TD-PSOLA then compresses the pitch movement around each clause's median. By default his
+//!    clauses keep Kokoro's own melody: reshaped clause by clause they sounded level and buzzy.
 //! 5. Reference transfer (`fish_zero_shot_tts`): when the reference clip is on disk, its 128-band
 //!    mel envelope is imposed on every clause (α = 0.78, ±9 dB) and the speech level is locked to
 //!    the clip's RMS (never below −21 dBFS).
@@ -392,11 +393,12 @@ impl JaiVoiceDsp {
 const PRE_GAIN_RMS: f32 = 0.089;
 
 /// The chain up to the reference transfer: the F0 flattening (`fish_zero_shot_tts::flatten_f0`,
-/// 35 % by default), stage 1 (24 kHz → 48 kHz, −0.55 st), a loudness pre-gain and stages 2-4.
+/// none by default), stage 1 (24 kHz → 48 kHz, −0.55 st), a loudness pre-gain and stages 2-4.
 /// Returns 48 kHz audio.
 pub fn master_dry(input: &[f32], from: u32, question: bool) -> Vec<f32> {
-    // JAI's clauses are locked to his clip's median F0.
-    master_dry_to(input, from, crate::fish_zero_shot_tts::profile().map(|p| p.f0.median_hz), question)
+    // (No clause is moved onto the clip's median any more: each one pulled there on its own lost
+    // the sentence's melody between clauses. Stage 1 puts his voice on the film's baritone.)
+    master_dry_to(input, from, None, question)
 }
 
 /// Whether a clause asks (its end rises: `fish_zero_shot_tts::QUESTION_RISE_ST`).
@@ -409,9 +411,12 @@ pub fn is_question(clause: &str) -> bool {
 pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question: bool) -> Vec<f32> {
     // Stage 1 lowers the pitch after this stage: the lock aims that much higher.
     let target = lock_to_hz.filter(|hz| *hz > 0.0).map(|hz| hz / pitch_ratio());
-    let rise = if question { crate::fish_zero_shot_tts::QUESTION_RISE_ST } else { 0.0 };
-    let flat = crate::fish_zero_shot_tts::lock_f0(input, from, crate::fish_zero_shot_tts::f0_flatten(), target, rise);
-    let mut audio = pitch_lock(&flat, from);
+    let flatten = crate::fish_zero_shot_tts::f0_flatten();
+    // (A question's end rises by itself in Kokoro's melody; the glide only undoes a flattening.)
+    let rise = if question && flatten > 0.0 { crate::fish_zero_shot_tts::QUESTION_RISE_ST } else { 0.0 };
+    // (Nothing to reshape: no pitch track either, the clause goes straight on.)
+    let reshaped = (flatten > 0.0 || target.is_some()).then(|| crate::fish_zero_shot_tts::lock_f0(input, from, flatten, target, rise));
+    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from);
     let level = crate::dsp::rms(&audio);
     if level > 1e-4 {
         let gain = (PRE_GAIN_RMS / level).clamp(0.5, 2.2);

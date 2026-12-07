@@ -64,6 +64,75 @@ pub async fn kicked() {
     kick_signal().notified().await;
 }
 
+/// Tailscale refused Funnel to Sir's own user (Linux: only root, or the user named its operator,
+/// may serve it: "use 'sudo tailscale set --operator=$USER' once"). The quick tunnel then stands
+/// in at once, and Funnel is not tried again until `grant_rights` has named him.
+static NO_OPERATOR: AtomicBool = AtomicBool::new(false);
+
+/// Notes why a Funnel run ended.
+fn heard(why: &str) {
+    if why.contains("--operator") {
+        NO_OPERATOR.store(true, Ordering::Relaxed);
+    }
+}
+
+/// Linux: what only root may give the phone link, asked for once through the desktop's own
+/// password dialog (polkit's `pkexec`): Funnel for Sir's user where Tailscale refused it, and the
+/// phone port open to the home network where ufw shuts it (remembered once given). True while
+/// that dialog is up; Funnel is tried again the moment it is granted.
+#[cfg(target_os = "linux")]
+pub fn grant_rights(port: u16) -> bool {
+    const RIGHTS: &str = "phone_link_rights";
+    if crate::platform::hands_off() {
+        return false;
+    }
+    let user = NO_OPERATOR.load(Ordering::Relaxed).then(|| std::env::var("USER").ok()).flatten();
+    let ufw = crate::kit::get(RIGHTS, "ufw").is_none() && std::process::Command::new("systemctl").args(["is-active", "--quiet", "ufw"]).status().is_ok_and(|s| s.success());
+    let subnet = if ufw { home_network(crate::satellite::lan_ip()) } else { None };
+    let Some(command) = rights_command(user.as_deref(), subnet.as_deref(), port) else { return false };
+    tokio::spawn(async move {
+        match tokio::process::Command::new("pkexec").args(&command).status().await {
+            Ok(done) if done.success() => {
+                tracing::info!("[TUNNEL] Granted for the phone link:{}{}", if user.is_some() { " Funnel for Sir's user" } else { "" }, if subnet.is_some() { " the port open to the home network" } else { "" });
+                if subnet.is_some() {
+                    let _ = crate::kit::put(RIGHTS, "ufw", &serde_json::json!(true));
+                }
+                if user.is_some() {
+                    NO_OPERATOR.store(false, Ordering::Relaxed);
+                    kick();
+                }
+            }
+            Ok(done) => tracing::warn!("[TUNNEL] The rights for the phone link were not given (pkexec {done})"),
+            Err(e) => tracing::warn!("[TUNNEL] pkexec does not start (polkit): {e}"),
+        }
+    });
+    true
+}
+
+/// The home network of an address on it (its /24), for ufw; None off a private IPv4 network.
+#[cfg(any(target_os = "linux", test))]
+fn home_network(ip: std::net::IpAddr) -> Option<String> {
+    match ip {
+        std::net::IpAddr::V4(v4) if v4.is_private() => {
+            let [a, b, c, _] = v4.octets();
+            Some(format!("{a}.{b}.{c}.0/24"))
+        }
+        _ => None,
+    }
+}
+
+/// The one root command (for `pkexec`) that gives what is missing: `user` as Tailscale's
+/// operator, and `port` open to `subnet` in ufw. The values travel as the script's arguments,
+/// never inside it. None when nothing is missing.
+#[cfg(any(target_os = "linux", test))]
+fn rights_command(user: Option<&str>, subnet: Option<&str>, port: u16) -> Option<Vec<String>> {
+    const SCRIPT: &str = r#"if [ -n "$1" ]; then tailscale set --operator="$1" || exit 1; fi; if [ -n "$2" ]; then ufw allow from "$2" to any port "$3" proto tcp comment 'J.A.I. phone link' || exit 1; fi"#;
+    if user.is_none() && subnet.is_none() {
+        return None;
+    }
+    Some(["/bin/sh", "-c", SCRIPT, "jai", user.unwrap_or(""), subnet.unwrap_or(""), &port.to_string()].map(String::from).to_vec())
+}
+
 fn update(provider: &str, phase: &str, detail: impl Into<String>, public_url: Option<String>) {
     let detail = detail.into();
     // (Why a tunnel ended goes to the log too: the status line forgets it by the next start.)
@@ -517,8 +586,10 @@ pub async fn run(config: ConfigStore, secrets: crate::vault::Vault, port: u16, s
         }
         let token = secrets.secret(TOKEN_SERVICE, crate::vault::TOKEN);
         let (has_token, tailscale) = (token.as_deref().is_some_and(|t| !t.trim().is_empty()), installed("tailscale").is_some());
-        let chosen = with_funnel(&settings, has_token, tailscale, attempt);
-        let stand_in = stands_in(&settings, has_token, tailscale, attempt);
+        // (Funnel refused to Sir's user: the quick tunnel at once, standing in until it is his.)
+        let attempt_now = if NO_OPERATOR.load(Ordering::Relaxed) { attempt.max(2) } else { attempt };
+        let chosen = with_funnel(&settings, has_token, tailscale, attempt_now);
+        let stand_in = stands_in(&settings, has_token, tailscale, attempt_now);
         update(&chosen.tunnel_provider, "starting", "Opening an outbound HTTPS tunnel", None);
         let started = match adopted.take() {
             Some(found) => Ok(found),
@@ -580,6 +651,7 @@ pub async fn run(config: ConfigStore, secrets: crate::vault::Vault, port: u16, s
                         }
                         status = &mut child.exited => {
                             let why = said.take().or(last.take()).map(|s| format!(": {s}")).unwrap_or_default();
+                            heard(&why);
                             update(provider, "reconnecting", format!("Tunnel exited ({}){why}", status.unwrap_or_else(|_| "unknown".into())), None);
                             break;
                         }
@@ -631,8 +703,10 @@ pub async fn run(config: ConfigStore, secrets: crate::vault::Vault, port: u16, s
                             }
                         }
                         // Funnel tried again beside the quick tunnel standing in for it, which runs
-                        // on (its address unchanged) until Funnel's own answers.
-                        _ = again.tick(), if stand_in => {
+                        // on (its address unchanged) until Funnel's own answers: every five
+                        // minutes, and at once when Sir asks for the phone link (or was just made
+                        // its operator); not while Tailscale refuses it to his user.
+                        _ = async { tokio::select! { _ = again.tick() => {}, _ = kicked() => {} } }, if stand_in && !NO_OPERATOR.load(Ordering::Relaxed) => {
                             let back = tokio::select! {
                                 _ = shutdown.cancelled() => { child.kill(); return; }
                                 back = funnel_again(&settings, port) => back,
@@ -644,7 +718,10 @@ pub async fn run(config: ConfigStore, secrets: crate::vault::Vault, port: u16, s
                                     adopted = Some(found);
                                     break;
                                 }
-                                Err(why) => tracing::info!("[TUNNEL] Tailscale Funnel is not back yet: {why}"),
+                                Err(why) => {
+                                    heard(&why);
+                                    tracing::info!("[TUNNEL] Tailscale Funnel is not back yet: {why}");
+                                }
                             }
                         }
                     }
@@ -781,6 +858,27 @@ mod tests {
         for chosen in ["cloudflare", "tailscale"] {
             assert!(!stands_in(&settings(chosen), false, true, 2), "{chosen}, as Sir chose it");
         }
+    }
+
+    /// Linux: Funnel refused to Sir's user and ufw's shut port are given in one root command,
+    /// its values as the script's arguments, never inside it.
+    #[test]
+    fn the_phone_links_rights_are_one_root_command() {
+        assert_eq!(rights_command(None, None, 8443), None, "nothing missing: no password dialog");
+        let both = rights_command(Some("max"), Some("192.168.2.0/24"), 8443).unwrap();
+        assert_eq!(both[..2], ["/bin/sh", "-c"]);
+        assert_eq!(both[3..], ["jai", "max", "192.168.2.0/24", "8443"]);
+        assert!(!both[2].contains("max") && both[2].contains(r#"--operator="$1""#) && both[2].contains(r#"port "$3" proto tcp"#), "{}", both[2]);
+        assert_eq!(rights_command(None, Some("10.0.0.0/24"), 8443).unwrap()[4], "", "no operator asked for");
+        assert_eq!(home_network("192.168.2.157".parse().unwrap()).as_deref(), Some("192.168.2.0/24"));
+        for elsewhere in ["127.0.0.1", "100.89.36.81", "8.8.8.8", "::1"] {
+            assert_eq!(home_network(elsewhere.parse().unwrap()), None, "{elsewhere} is no home network");
+        }
+        // Tailscale's own words for it end the Funnel tries.
+        heard(": Funnel failed (exit 1)");
+        assert!(!NO_OPERATOR.load(Ordering::Relaxed));
+        heard(": To not require root, use 'sudo tailscale set --operator=$USER' once.");
+        assert!(NO_OPERATOR.swap(false, Ordering::Relaxed));
     }
 
     /// The start at 20:00 on 2026-11-20: Funnel's two tries ended at once and the log kept no

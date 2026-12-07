@@ -201,6 +201,9 @@ pub struct InterfaceSettings {
     /// He starts with the microphone off; Ctrl+M or a click on the meter turns it on. (Sir,
     /// 2026-11-26: "I should have the option to toggle if JAI starts muted or not".)
     pub start_muted: bool,
+    /// He reads the window Sir works in whenever it changes, so a question about it is answered
+    /// at once (`screen_sense`; Sir, 2026-12-06: "always see my screen").
+    pub screen_sense: bool,
     /// The lyrics and the live subtitles (translated or not) as Sir last left them, again at
     /// the next start (Sir, 2026-11-26); `hud_feel` holds them while he runs.
     pub lyrics: bool,
@@ -280,6 +283,7 @@ impl Default for InterfaceSettings {
             desk_clock_date: true,
             now_playing: true,
             start_muted: false,
+            screen_sense: true,
             lyrics: false,
             subtitles: false,
             subtitles_translate: false,
@@ -995,6 +999,7 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
         ("clock date", bool_arg(args, "desk_clock_date"), &mut s.desk_clock_date),
         ("now playing beside the core", bool_arg(args, "now_playing"), &mut s.now_playing),
         ("starting muted", bool_arg(args, "start_muted"), &mut s.start_muted),
+        ("watching the screen", bool_arg(args, "screen_sense"), &mut s.screen_sense),
         ("corner orb", bool_arg(args, "corner_orb"), &mut s.corner_orb),
         ("corner orb only while he speaks", bool_arg(args, "corner_orb_speaking_only"), &mut s.corner_orb_speaking_only),
         // (Before his voice is known it holds nothing back: the print is gathered from the

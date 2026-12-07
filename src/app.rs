@@ -645,6 +645,7 @@ impl Jai {
             hud.state = state.to_string();
             hud.detail = detail.clone();
         }
+        crate::screen_sense::state(state);
         // (J.A.I.OS's shell shows it as its lamp and its core.)
         #[cfg(target_os = "linux")]
         crate::os_link::state_changed(state);
@@ -2666,6 +2667,8 @@ impl Jai {
             BrainEvent::Done { message_id, text, latency_ms, model, interrupted } => {
                 info!("[TURN] Done in {latency_ms} ms via {model}{}", if interrupted { " (interrupted)" } else { "" });
                 crate::hud_lines::took(latency_ms as u64, interrupted);
+                // An answer about Sir's screen: the lines it is about are marked there.
+                crate::screen_sense::answered(&text);
                 // JAI asked something (even in writing): Sir may answer without the wake word.
                 // A spoken reply re-opens the window once its audio has finished.
                 if !interrupted && text.split("\n\nSources:").next().unwrap_or_default().trim_end().ends_with('?') && !self.inner.quitting.load(Ordering::Acquire) {

@@ -35,6 +35,14 @@ pub const DISK_FREE_SHARE: f32 = 0.10;
 /// Under a tenth free is low only below this (a 2 TB drive with 150 GB left is not full).
 pub const DISK_FREE_CAP_GB: f32 = 20.0;
 
+/// A drive worth telling Sir about: under 5 GB, or under a tenth and 20 GB (a 2 TB drive is full
+/// long before 5 GB, and one with 150 GB left is not full at all). Small and boot partitions
+/// (`/boot`, `/efi`, a recovery partition) are always this full, so they never count.
+pub fn disk_low(d: &crate::telemetry::DiskInfo) -> bool {
+    let boot = d.mount.starts_with("/boot") || d.mount.starts_with("/efi");
+    !d.removable && !boot && d.total_gb > 16.0 && (d.free_gb < DISK_FREE_LIMIT_GB || (d.free_gb < d.total_gb * DISK_FREE_SHARE && d.free_gb < DISK_FREE_CAP_GB))
+}
+
 /// The drives said today, in the kit's store (drive → day), so a restart does not say it again.
 const TOLD: &str = "disk_low";
 
@@ -241,9 +249,7 @@ impl Guardian {
         if t.cpu_usage_pct > CPU_LIMIT_PCT {
             out.push(Anomaly { kind: Kind::CpuPegged, value: t.cpu_usage_pct });
         }
-        // (Under 5 GB, or under a tenth and 20 GB: a 2 TB drive is full long before 5 GB, and
-        // one with 150 GB left is not full at all.)
-        for d in t.disks.iter().filter(|d| !d.removable && d.total_gb > 16.0 && (d.free_gb < DISK_FREE_LIMIT_GB || (d.free_gb < d.total_gb * DISK_FREE_SHARE && d.free_gb < DISK_FREE_CAP_GB))) {
+        for d in t.disks.iter().filter(|d| disk_low(d)) {
             out.push(Anomaly { kind: Kind::DiskLow(d.letter()), value: d.free_gb });
         }
         out

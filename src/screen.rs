@@ -143,11 +143,52 @@ pub async fn ocr_file(path: &std::path::Path) -> Result<String, String> {
 /// Tesseract reads an encoded image from stdin; German too when its data is installed.
 #[cfg(not(windows))]
 fn tesseract(image: &[u8]) -> Result<String, String> {
+    run_tesseract(image, false)
+}
+
+/// The lines tesseract reads, each with the box round its words (x0, y0, x1, y1 in the
+/// picture's pixels). On one core: the background look (`screen_sense`) is never in a hurry.
+#[cfg(not(windows))]
+pub fn tesseract_lines(image: &[u8]) -> Result<Vec<(String, [f32; 4])>, String> {
+    run_tesseract(image, true).map(|tsv| tsv_lines(&tsv))
+}
+
+/// Tesseract's TSV (one row a word: level 5, its block, paragraph and line, its box, its
+/// confidence and its text) as lines; words it is unsure of (under 30 of 100) are left out.
+#[cfg(any(not(windows), test))]
+fn tsv_lines(tsv: &str) -> Vec<(String, [f32; 4])> {
+    let mut lines: Vec<((u32, u32, u32), String, [f32; 4])> = Vec::new();
+    for row in tsv.lines().skip(1) {
+        let f: Vec<&str> = row.split('\t').collect();
+        let n = |i: usize| f.get(i).and_then(|v| v.trim().parse::<f32>().ok()).unwrap_or(0.0);
+        let word = f.get(11).map_or("", |w| w.trim());
+        if f.len() < 12 || f[0] != "5" || word.is_empty() || n(10) < 30.0 {
+            continue;
+        }
+        let (key, b) = ((n(2) as u32, n(3) as u32, n(4) as u32), [n(6), n(7), n(6) + n(8), n(7) + n(9)]);
+        match lines.last_mut() {
+            Some((k, text, r)) if *k == key => {
+                text.push(' ');
+                text.push_str(word);
+                *r = [r[0].min(b[0]), r[1].min(b[1]), r[2].max(b[2]), r[3].max(b[3])];
+            }
+            _ => lines.push((key, word.to_string(), b)),
+        }
+    }
+    lines.into_iter().map(|(_, text, r)| (text, r)).collect()
+}
+
+#[cfg(not(windows))]
+fn run_tesseract(image: &[u8], tsv: bool) -> Result<String, String> {
     use std::io::Write;
     const HINT: &str = "Install it with: sudo pacman -S tesseract tesseract-data-eng tesseract-data-deu";
     for langs in ["eng+deu", "eng"] {
-        let mut child = std::process::Command::new("tesseract")
-            .args(["-", "-", "-l", langs])
+        let mut command = std::process::Command::new("tesseract");
+        command.args(["-", "-", "-l", langs]);
+        if tsv {
+            command.arg("tsv").env("OMP_THREAD_LIMIT", "1");
+        }
+        let mut child = command
             .stdin(std::process::Stdio::piped())
             .stdout(std::process::Stdio::piped())
             .stderr(std::process::Stdio::null())
@@ -177,6 +218,9 @@ pub fn ocr_shot(shot: &crate::kde::Shot) -> Result<String, String> {
 
 #[cfg(windows)]
 pub async fn read(scope: Scope) -> Result<String, String> {
+    if let Some(now) = crate::screen_sense::now_seen(scope == Scope::ActiveWindow) {
+        return Ok(now);
+    }
     let target = match scope {
         Scope::ActiveWindow => crate::win32::call(crate::win32::top_app_window).await?,
         Scope::Screen => None,
@@ -192,7 +236,7 @@ pub async fn read(scope: Scope) -> Result<String, String> {
 /// Windows' own OCR called from Rust (no PowerShell starting up): a GDI capture or a decoded
 /// image handed to Windows.Media.Ocr as a bitmap. Blocking (WinRT's async is waited on).
 #[cfg(windows)]
-mod native {
+pub(crate) mod native {
     use windows::Graphics::Imaging::{BitmapAlphaMode, BitmapPixelFormat, SoftwareBitmap};
     use windows::Media::Ocr::OcrEngine;
     use windows::Storage::Streams::DataWriter;
@@ -208,12 +252,30 @@ mod native {
 
     /// The lines Windows reads in BGRA rows (top-down), in Sir's languages.
     pub(super) fn pixels(bgra: &[u8], width: u32, height: u32) -> Result<String, String> {
+        Ok(lines(bgra, width, height)?.into_iter().map(|(text, _)| text).collect::<Vec<_>>().join("\n"))
+    }
+
+    /// The same, each line with the box round its words (x0, y0, x1, y1 in the rows' pixels).
+    pub fn lines(bgra: &[u8], width: u32, height: u32) -> Result<Vec<(String, [f32; 4])>, String> {
         let engine = OcrEngine::TryCreateFromUserProfileLanguages().map_err(|_| super::NO_OCR.to_string())?;
         let writer = DataWriter::new().map_err(err)?;
         writer.WriteBytes(bgra).map_err(err)?;
         let bitmap = SoftwareBitmap::CreateCopyWithAlphaFromBuffer(&writer.DetachBuffer().map_err(err)?, BitmapPixelFormat::Bgra8, width as i32, height as i32, BitmapAlphaMode::Ignore).map_err(err)?;
         let lines = engine.RecognizeAsync(&bitmap).map_err(err)?.get().map_err(err)?.Lines().map_err(err)?;
-        Ok(lines.into_iter().filter_map(|line| line.Text().ok()).map(|text| text.to_string()).collect::<Vec<_>>().join("\n"))
+        Ok(lines
+            .into_iter()
+            .filter_map(|line| {
+                let text = line.Text().ok()?.to_string();
+                let boxes = line.Words().ok()?.into_iter().filter_map(|word| word.BoundingRect().ok()).map(|r| [r.X, r.Y, r.X + r.Width, r.Y + r.Height]);
+                let rect = boxes.reduce(|a, b| [a[0].min(b[0]), a[1].min(b[1]), a[2].max(b[2]), a[3].max(b[3])])?;
+                Some((text, rect))
+            })
+            .collect())
+    }
+
+    /// The largest side a picture is handed over at.
+    pub fn side() -> u32 {
+        max_side()
     }
 
     /// `rect` (left, top, width, height in physical pixels; None: the primary screen).
@@ -473,6 +535,9 @@ pub fn inspect_tool_definition() -> serde_json::Value {
 
 #[cfg(not(windows))]
 pub async fn read(scope: Scope) -> Result<String, String> {
+    if let Some(now) = crate::screen_sense::now_seen(scope == Scope::ActiveWindow) {
+        return Ok(now);
+    }
     let (shot, label) = match scope {
         Scope::ActiveWindow => (crate::kde::Shot::ActiveWindow, "the window in front"),
         Scope::Screen => (crate::plasma::outputs().into_iter().next().map_or(crate::kde::Shot::Workspace, crate::kde::Shot::Screen), "the screen"),
@@ -532,6 +597,23 @@ mod tests {
         assert_eq!(base64(b""), "");
         assert_eq!(Scope::parse("whole screen"), Scope::Screen);
         assert_eq!(Scope::parse("active_window"), Scope::ActiveWindow);
+    }
+
+    /// Tesseract's TSV becomes lines with their boxes; a word it is unsure of drops out.
+    #[test]
+    fn tesseract_rows_become_lines_with_their_boxes() {
+        let tsv = "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n\
+                   1\t1\t0\t0\t0\t0\t0\t0\t800\t600\t-1\t\n\
+                   4\t1\t1\t1\t1\t0\t40\t90\t300\t20\t-1\t\n\
+                   5\t1\t1\t1\t1\t1\t40\t90\t60\t20\t96.1\tHook:\n\
+                   5\t1\t1\t1\t1\t2\t110\t92\t70\t18\t95.0\tnova\n\
+                   5\t1\t1\t1\t1\t3\t190\t92\t20\t18\t94.2\tis\n\
+                   5\t1\t1\t1\t1\t4\t220\t91\t60\t19\t93.7\tcool\n\
+                   5\t1\t1\t1\t1\t5\t300\t80\t9\t40\t12.0\t~\n\
+                   5\t1\t1\t1\t2\t1\t40\t130\t20\t18\t91.0\tIf\n\
+                   5\t1\t1\t1\t2\t2\t66\t130\t20\t18\t90.5\tu\n";
+        assert_eq!(tsv_lines(tsv), vec![("Hook: nova is cool".to_string(), [40.0, 90.0, 280.0, 110.0]), ("If u".to_string(), [40.0, 130.0, 86.0, 148.0])]);
+        assert!(tsv_lines("").is_empty() && tsv_lines("level\tpage_num\n5\t1").is_empty());
     }
 
     #[cfg(windows)]

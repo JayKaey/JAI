@@ -91,6 +91,18 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-07",
+        name: "He sees your screen",
+        entries: &[
+            new("He sees your screen", "He reads the window you work in as it changes; ask about it and he answers at once.", "screen_sense"),
+            better("A more natural voice", "His pitch is no longer flattened clause by clause: he speaks with his own melody again."),
+            better("A quicker first word", "No pitch analysis of each sentence before it is spoken: he starts speaking sooner."),
+            fixed("No warning about /boot", "At start he no longer warns that /boot or the EFI partition is nearly full; they always are."),
+            fixed("The song plays, then its playlist", "\"Play Highway to Hell from my rock playlist\" plays the song, then the playlist goes on."),
+            fixed("The phone link on Linux", "On Linux he asks once, in KDE's password window, for what Tailscale's phone link needs."),
+        ],
+    },
+    Release {
         date: "2026-12-06",
         name: "He hears on the graphics card on Linux",
         entries: &[
@@ -953,6 +965,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "screen_sense",
+        title: "He sees your screen",
+        what: "He reads the window you work in whenever what it shows changes, quietly in the background. Ask about it (\"what do you think of this hook?\", \"what does this error mean?\") and he answers at once from what he read, without looking first. The lines his answer is about are underlined on your screen for a few seconds, each with its number; when you ask him to read it, brackets close round the window.",
+        say: &["Jay, what do you think of this hook?", "Jay, what does this error mean?", "Jay, stop watching my screen.", "Jay, was steht hier?"],
+        know: "Everything stays on this PC: the text is read with OCR (Tesseract on Linux, Windows' own on Windows) and only the newest window's is kept, in memory. He never reads a password manager or a private browser window, nor while a game runs, the screen is locked, he speaks or you have been away for two minutes. \"Stop watching my screen\" switches it off; it is also in Settings, under Presence.",
+    },
     Explanation {
         id: "catcher",
         title: "Promises and dates, caught",

@@ -56,7 +56,6 @@ pub(super) fn show(ctx: &egui::Context, host: &WidgetHost) {
         .with_title("Mobile Satellite Pairing — J.A.I.")
         .with_app_id("jai")
         .with_inner_size([520.0, 700.0])
-        .with_min_inner_size([440.0, 560.0])
         .with_min_inner_size([420.0, 560.0])
         .with_transparent(true)
         .with_decorations(false);

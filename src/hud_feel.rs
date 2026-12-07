@@ -187,6 +187,16 @@ static PHRASES: LazyLock<Vec<(Regex, Value)>> = LazyLock::new(|| {
             r"^(?:(?:dont|do\s+not|never)\s+start\s+(?:up\s+)?muted|start\s+(?:up\s+)?(?:unmuted|listening|with\s+(?:the\s+|your\s+)?(?:microphone|mic)\s+on)|starte?\s+(?:nicht\s+(?:mehr\s+)?stumm|mit\s+(?:dem\s+)?mikro(?:fon)?\s+an))$",
             json!({"start_muted": false}),
         ),
+        // Reading the window Sir works in, always (Sir, 2026-12-06), or not.
+        p(
+            r"^(?:(?:stop|dont|do\s+not|never)\s+(?:watching|reading|looking\s+at)\s+my\s+screen|(?:hör\s+auf|aufhören)\s+(?:meinen\s+)?bildschirm\s+(?:zu\s+)?(?:lesen|beobachten|anzuschauen)|schau\s+nicht\s+(?:mehr\s+)?auf\s+meinen\s+bildschirm)$",
+            json!({"screen_sense": false}),
+        ),
+        p(
+            // ("Read my screen" and "look at my screen" are a look now: `intents`.)
+            r"^(?:(?:always\s+(?:watch|read)|watch|keep\s+an\s+eye\s+on)\s+my\s+screen(?:\s+again)?|(?:start|keep)\s+(?:watching|reading)\s+my\s+screen|beobachte\s+(?:immer\s+)?meinen\s+bildschirm|(?:lies\s+immer\s+meinen|schau\s+immer\s+auf\s+meinen)\s+bildschirm)$",
+            json!({"screen_sense": true}),
+        ),
     ]
 });
 
@@ -366,7 +376,7 @@ pub const RUNTIME_KEYS: [(&str, &str); 14] = [
 /// (`brain::tests::the_whole_prompt_fits_the_context_window`), and these are said in words the
 /// fast path knows.
 #[cfg(test)]
-pub const UNLISTED: [&str; 24] = ["start_muted", "corner_orb", "corner_orb_speaking_only", "background_media", "background_monitor", "background_mode", "background_interval", "background_sound", "background_dim", "show_board", "background_all_monitors", "windows_on_call", "hotkeys_window", "orb_words", "desk_clock", "desk_clock_seconds", "desk_clock_12h", "desk_clock_date", "next_now", "corner_orb_size", "start_with_system", "now_playing", "protocol_window", "background_window"];
+pub const UNLISTED: [&str; 25] = ["start_muted", "screen_sense","corner_orb", "corner_orb_speaking_only", "background_media", "background_monitor", "background_mode", "background_interval", "background_sound", "background_dim", "show_board", "background_all_monitors", "windows_on_call", "hotkeys_window", "orb_words", "desk_clock", "desk_clock_seconds", "desk_clock_12h", "desk_clock_date", "next_now", "corner_orb_size", "start_with_system", "now_playing", "protocol_window", "background_window"];
 
 /// How long what comes next stands beside the emblem once Sir asked for it.
 const NEXT_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -614,6 +624,9 @@ pub fn spoken(args: &Value) -> Option<String> {
     }
     if let Some(v) = on("start_muted") {
         return say("From now on I start with the microphone off, Sir. Your mute key turns it on.", "From now on I start listening, Sir.", v);
+    }
+    if let Some(v) = on("screen_sense") {
+        return say("I'll keep an eye on the window you work in, Sir. Ask me about anything on it.", "I've stopped watching your screen, Sir. I look only when you ask.", v);
     }
     if let Some(only) = on("corner_orb_speaking_only").filter(|_| on("corner_orb") != Some(false)) {
         return say("My orb comes to the corner only while I speak, Sir.", "My orb comes to the corner whenever I'm at work, Sir.", only);
@@ -929,6 +942,11 @@ mod tests {
             ("start with the microphone off", json!({"start_muted": true})),
             ("starte immer stumm", json!({"start_muted": true})),
             ("never start muted", json!({"start_muted": false})),
+            ("stop watching my screen", json!({"screen_sense": false})),
+            ("hör auf meinen bildschirm zu lesen", json!({"screen_sense": false})),
+            ("watch my screen", json!({"screen_sense": true})),
+            ("always read my screen", json!({"screen_sense": true})),
+            ("beobachte meinen bildschirm", json!({"screen_sense": true})),
         ] {
             assert_eq!(says(text), Some(want), "{text}");
         }

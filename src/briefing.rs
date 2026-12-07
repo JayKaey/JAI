@@ -113,13 +113,18 @@ pub fn greeting(hour: u32) -> &'static str {
 }
 
 /// The one thing wrong at start-up, said in place of "all systems are online": a model file
-/// that is missing, else a drive with under 5 GB free. None when all is well.
+/// that is missing, else a drive that is running out (`guardian::disk_low`: never `/boot`).
+/// None when all is well.
 pub fn startup_problem(missing_models: &[&str], disks: &[crate::telemetry::DiskInfo]) -> Option<String> {
     if let Some(label) = missing_models.first() {
         return Some(format!("One thing first: the {label} is missing, so part of me will not work until it is back."));
     }
-    let tight = disks.iter().filter(|d| d.total_gb > 0.0 && d.free_gb < 5.0).min_by(|a, b| a.free_gb.total_cmp(&b.free_gb))?;
-    Some(format!("One thing first: drive {} has only {:.1} gigabytes free.", tight.mount.trim_end_matches(['\\', '/', ':']), tight.free_gb))
+    let tight = disks.iter().filter(|d| crate::guardian::disk_low(d)).min_by(|a, b| a.free_gb.total_cmp(&b.free_gb))?;
+    let drive = match tight.mount.trim_end_matches(['\\', '/', ':']) {
+        "" => "the system drive".to_string(),
+        name => format!("drive {name}"),
+    };
+    Some(format!("One thing first: {drive} has only {:.1} gigabytes free.", tight.free_gb))
 }
 
 /// The start-up line with `problem` in place of the systems report, when there is one.
@@ -903,6 +908,11 @@ mod tests {
         let disk = |mount: &str, free_gb: f32| crate::telemetry::DiskInfo { mount: mount.into(), total_gb: 500.0, free_gb, ..Default::default() };
         assert_eq!(startup_problem(&[], &[disk("C:\\", 120.0), disk("D:\\", 40.0)]), None);
         assert_eq!(startup_problem(&[], &[disk("C:\\", 120.0), disk("D:\\", 3.24)]).as_deref(), Some("One thing first: drive D has only 3.2 gigabytes free."));
+        // A 4 GB /boot with 3.8 GB free, or a big one nearly full, is never "running out".
+        let boot = crate::telemetry::DiskInfo { mount: "/boot".into(), total_gb: 4.0, free_gb: 3.8, ..Default::default() };
+        assert_eq!(startup_problem(&[], &[disk("/", 392.0), boot, disk("/boot/efi", 1.0), disk("/efi", 1.0)]), None);
+        assert_eq!(startup_problem(&[], &[disk("/", 392.0), disk("/home", 2.0)]).as_deref(), Some("One thing first: drive /home has only 2.0 gigabytes free."));
+        assert_eq!(startup_problem(&[], &[disk("/", 1.5)]).as_deref(), Some("One thing first: the system drive has only 1.5 gigabytes free."));
         assert!(startup_problem(&["Whisper speech model"], &[disk("C:\\", 1.0)]).unwrap().contains("the Whisper speech model is missing"));
         assert_eq!(startup_line_with(8, 2, Some("One thing first: x.")), "Good morning, Sir. One thing first: x.");
         assert_eq!(startup_line_with(2, 0, Some("One thing first: x.")), "Burning the midnight oil, Sir? One thing first: x.");

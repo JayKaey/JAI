@@ -363,6 +363,19 @@ of the capture, so he reads what is behind them; they stay on the monitor (Windo
 later). The HUD frosts over for a moment while he looks, and a card under the emblem names what
 he saw ("VIDEO DETECTED", "ERROR DETECTED", "CODE DETECTED") with three quick actions.
 
+He always sees the window you work in (`screen_sense`): after you type, click or scroll, he
+compares a small grey thumbnail of it with the last one, and only when it changed does he read it
+with OCR (Tesseract on Linux, Windows' own OCR on Windows), on a background thread at the lowest
+priority. A question that points at it ("what do you think of this hook?", "what does this error
+mean?", "fix this sentence", "was steht hier?") is answered at once from that read, and a look you
+ask for is answered from it when the window still showed it a few seconds ago. Brackets close round
+the window while he reads it, and the lines his answer is about are underlined on the screen for
+eight seconds, each with its number, in a window over everything that takes no clicks. He never
+reads a password manager or a private browser window, nor while a game runs, the screen is
+locked, he is thinking or speaking, or you have been away for two minutes; only the newest
+window's text is kept, in memory. "Stop watching my screen" ("hör auf meinen Bildschirm zu lesen")
+switches it off, "watch my screen" on again; Settings has it under Presence.
+
 A file dropped on the HUD becomes the file of the conversation: "summarize this file" or "what
 is in this file?" are about it. The console shows which file is loaded.
 
@@ -568,6 +581,13 @@ Funnel on for this PC (or run `tailscale funnel 8444` once). The address is then
 Funnel address through Tailscale itself, so its check proves nothing for a phone outside your
 tailnet: the pairing window then says CHECKED INSIDE YOUR TAILNET ONLY and opens the link for
 home. A phone with the Tailscale app switched on opens the address anywhere.
+
+On Linux Tailscale serves Funnel only to root or to the user named its operator, and ufw shuts
+the phone port to the home network. So the first time you ask for the phone link after Funnel
+was refused, JAI asks for your password once (KDE's own dialog, through `pkexec`): it names you
+Tailscale's operator (`tailscale set --operator`) and lets your home network (its /24) reach the
+phone port in ufw. Until then the quick tunnel stands in at once, instead of after two more
+Funnel tries.
 
 ## Accounts
 

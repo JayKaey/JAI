@@ -67,9 +67,12 @@ impl DiskInfo {
         (100.0 - self.used_pct).clamp(0.0, 100.0)
     }
 
-    /// "C:" on Windows, the mount point elsewhere.
+    /// "C:" on Windows, the mount point elsewhere ("/" stays "/").
     pub fn letter(&self) -> String {
-        self.mount.trim_end_matches(['\\', '/']).to_string()
+        match self.mount.trim_end_matches(['\\', '/']) {
+            "" => self.mount.clone(),
+            name => name.to_string(),
+        }
     }
 }
 

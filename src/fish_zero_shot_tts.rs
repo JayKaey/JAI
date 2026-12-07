@@ -53,8 +53,10 @@ const AVERAGE_SECS: f32 = 20.0;
 /// The level lock never targets less than the chain's own speech level.
 pub const MIN_TARGET_RMS_DB: f32 = -21.0;
 const MAX_LEVEL_DB: f32 = 6.0;
-/// Layer C: the default compression of F0 excursions around the clause median.
-pub const DEFAULT_F0_FLATTEN: f32 = 0.35;
+/// Layer C: the default compression of F0 excursions around the clause median: none. The film's
+/// voice moves its pitch as anyone speaking does (the clip: σ 3.3 semitones), and TD-PSOLA on
+/// every clause made him level and buzzy (Sir, 2026-12-06: "it sounds very robotic").
+pub const DEFAULT_F0_FLATTEN: f32 = 0.0;
 /// Speech frames: louder than −45 dBFS and within 35 dB of the loudest frame.
 const GATE_DB: f32 = -45.0;
 const RELATIVE_GATE_DB: f32 = 35.0;
@@ -1265,7 +1267,7 @@ mod tests {
     #[test]
     fn sirs_own_flattening_wins_over_the_calibrated_one() {
         assert_eq!(effective_f0_flatten(DEFAULT_F0_FLATTEN, Some(0.1)), 0.1);
-        assert_eq!(effective_f0_flatten(0.0, Some(0.1)), 0.0);
+        assert_eq!(effective_f0_flatten(0.2, Some(0.1)), 0.2);
         assert_eq!(effective_f0_flatten(DEFAULT_F0_FLATTEN, None), DEFAULT_F0_FLATTEN);
     }
 
