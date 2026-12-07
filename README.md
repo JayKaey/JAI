@@ -430,15 +430,17 @@ from the library, else by Sonora's own search. "Shuffle my playlist Gym" plays i
 A playlist or an album plays as it does when you open it and press Play: he opens its page in
 Sonora and presses that page's own Play, through the accessibility interface (UI Automation on
 Windows, AT-SPI on KDE). Sonora's pipe can only put a list's songs into the queue by hand, where
-shuffle cannot mix them again. Sonora's window comes up for that moment, and the window you were
-in gets the keyboard back.
+shuffle cannot mix them again, so a list never goes there: where its page does not start it, he
+says so. Sonora's window comes up for that moment, and the window you were in gets the keyboard
+back.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
 his own before others', then the one he played last. "Play Highway to Hell from my rock playlist"
 plays it as a click on its row in that playlist does: the playlist is what plays, from that song
-on, and nothing goes into the queue (Sonora 0.52: muted, what was queued goes and the current
-song runs out, so the playlist handed over starts as the playing list itself; Sonora skips to
-the song, then shuffle, repeat and sound come back as they were; where Sonora's radio carries
-on, or on an older Sonora, the song plays alone).
+on, and nothing goes into the queue (Sonora 0.52: muted, the playlist starts by its page's own
+Play and Sonora skips to the song, back as well as forward where that playlist plays already;
+then repeat and sound come back as they were, and shuffle shuffles the rest of the playlist as a
+click with shuffle on does; where the playlist does not start as itself, the song plays alone
+and he says so).
 "What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
 song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
 ("repeat the playlist", "repeat off"), "skip ahead 30 seconds", "go back 10 seconds", "jump to
@@ -782,8 +784,11 @@ run yet, though his engine and his model do (a phone: see Android below). Only o
 (Linux opens WhatsApp Web; his own link to WhatsApp is the same on both and needs no package)
 and the microphone's level meter. A playlist's Play in Sonora is
 pressed through AT-SPI, which needs KDE's accessibility service running (`at-spi2-core`, part of
-every Plasma) and a Sonora that shows itself there; where Sonora does not, he queues the list
-at once and tries no page again that run.
+every Plasma). Sonora shows itself there only while the desktop's accessibility is on
+(`org.a11y.Status`), which KDE keeps off but for a screen reader: he switches it on for the
+press and off again at once. KDE's own programs and Firefox, once listed there, stay listed
+until they restart, answering only when asked. Where the switch does not take, no list starts
+as itself that run, and none is ever queued.
 
 "Make a J.A.I.OS stick" works on Linux too: polkit (`pkexec`) asks for the rights, the stick's
 partitions are unmounted and the device is written directly and read back; drives are read with

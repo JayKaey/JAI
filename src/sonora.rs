@@ -268,11 +268,6 @@ pub fn queue_snapshot() -> Value {
     json!({ "queue": "snapshot" })
 }
 
-/// Everything queued after the current song dropped (Sonora 0.52).
-pub fn queue_clear() -> Value {
-    json!({ "queue": "clear-upcoming" })
-}
-
 /// Switches Sonora to a provider (its slug: "spotify", "youtube" …).
 pub fn provider(slug: &str) -> Value {
     json!({ "provider": { "current": slug } })
@@ -476,12 +471,19 @@ pub fn press_play(name: &str) -> Result<(), String> {
     let children = |of: &Ref| -> Vec<Ref> { piece(of).and_then(|p| p.call("GetChildren", &())).unwrap_or_default() };
     let named = |of: &Ref| -> String { piece(of).and_then(|p| p.get_property("Name")).unwrap_or_default() };
     let root: Ref = ("org.a11y.atspi.Registry".to_string(), OwnedObjectPath::try_from("/org/a11y/atspi/accessible/root").map_err(|e| e.to_string())?);
-    let sonora = children(&root).into_iter().find(|program| named(program).eq_ignore_ascii_case("sonora")).ok_or(UNDESCRIBED)?;
+    // (Sonora among the programs there by its process, none of them asked a thing: a program
+    // asked wakes its accessibility.)
+    let dbus = Proxy::new(&bus, "org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus").map_err(said)?;
+    let is_sonora = |program: &Ref| {
+        let pid = dbus.call::<_, _, u32>("GetConnectionUnixProcessID", &(program.0.as_str(),));
+        pid.ok().and_then(|pid| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()).is_some_and(|name| name.trim() == "sonora")
+    };
+    let sonora = children(&root).into_iter().find(is_sonora).ok_or(UNDESCRIBED)?;
     // Its pieces in their order (depth first, as the window reads from top to bottom).
     let (mut refs, mut pieces, mut open) = (Vec::new(), Vec::new(), vec![sonora]);
     while let Some(at) = open.pop().filter(|_| refs.len() < 5_000) {
         let role: u32 = piece(&at).and_then(|p| p.call("GetRole", &())).unwrap_or(0);
-        pieces.push(match role {
+        let piece = match role {
             BUTTON => {
                 // (Its place and size on the screen: x, y, width, height.)
                 let size: (i32, i32, i32, i32) = Proxy::new(&bus, at.0.clone(), at.1.clone(), "org.a11y.atspi.Component").and_then(|c| c.call("GetExtents", &(0u32,))).unwrap_or_default();
@@ -489,13 +491,45 @@ pub fn press_play(name: &str) -> Result<(), String> {
             }
             role if TEXTS.contains(&role) => Piece::Text(named(&at)),
             _ => Piece::Other,
-        });
+        };
+        let play = matches!(&piece, Piece::Button(label, true) if PLAY.contains(&label.trim()));
+        pieces.push(piece);
         open.extend(children(&at).into_iter().rev());
         refs.push(at);
+        // (The page's button stands above its rows, each a few pieces: the walk ends at it.)
+        if play && play_button(&pieces, name).is_some() {
+            break;
+        }
     }
     let at = play_button(&pieces, name).ok_or_else(|| format!("Sonora's page does not show \"{name}\" with its Play button"))?;
     let pressed: bool = Proxy::new(&bus, refs[at].0.clone(), refs[at].1.clone(), "org.a11y.atspi.Action").and_then(|button| button.call("DoAction", &(0i32,))).map_err(said)?;
     pressed.then_some(()).ok_or_else(|| "Sonora did not take the press of its Play button".to_string())
+}
+
+/// Switches the desktop's accessibility on or off (`org.a11y.Status.IsEnabled`) and says
+/// whether it was on. Sonora shows itself on the accessibility bus only while it is on (within
+/// half a second, live on 2026-12-07), and KDE has it off but for a screen reader: it is on only
+/// for the press of a page's Play (Sir, 2026-12-07: "Accessibility for 1 s"). KDE's own
+/// programs and Firefox, once on the bus, stay listed there until they restart, answering
+/// only when asked. Windows' UI Automation needs no switch.
+#[cfg(windows)]
+pub fn accessibility(_on: bool) -> Result<bool, String> {
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+pub fn accessibility(on: bool) -> Result<bool, String> {
+    if crate::platform::hands_off() {
+        return Err("the desktop is left alone in a test".into());
+    }
+    let said = |e: zbus::Error| format!("the desktop's accessibility could not be switched: {e}");
+    let session = zbus::blocking::Connection::session().map_err(said)?;
+    let status = zbus::blocking::Proxy::new(&session, "org.a11y.Bus", "/org/a11y/bus", "org.a11y.Status").map_err(said)?;
+    let was: bool = status.get_property("IsEnabled").map_err(said)?;
+    if was != on {
+        status.set_property("IsEnabled", on).map_err(|e| said(e.into()))?;
+    }
+    Ok(was)
 }
 
 #[cfg(test)]
@@ -548,7 +582,6 @@ mod tests {
         is(queue("play", &[Item::Search { text: "Road Trip".into(), kind: "playlist" }]), r#"{"queue":{"play":[{"search":{"text":"Road Trip","kind":"playlist"}}]}}"#);
         is(queue("add", &[Item::Path(r"C:\Music\a.flac".into())]), r#"{"queue":{"add":[{"path":"C:\\Music\\a.flac"}]}}"#);
         is(queue_snapshot(), r#"{"queue":"snapshot"}"#);
-        is(queue_clear(), r#"{"queue":"clear-upcoming"}"#);
         is(switch("shuffle", Some("off")), r#"{"playback":{"shuffle":"off"}}"#);
         is(seek(Seek::Percent(100)), r#"{"playback":{"seek":100}}"#);
         is(provider("spotify"), r#"{"provider":{"current":"spotify"}}"#);

@@ -1310,7 +1310,7 @@ impl MusicEngine {
         let (index, track) = found.map(|(i, t)| (i, t.clone())).ok_or_else(|| format!("I couldn't find '{song}' inside playlist '{}'.", list.name))?;
         info!("[MUSIC] '{song}' is #{} of {} in '{}' → {}", index + 1, members.len(), list.name, track.uri);
         let result = if player == "sonora" {
-            play_sonora_in_playlist(&track, &list, &members).await?
+            play_sonora_in_playlist(&track, &list).await?
         } else if track.kind == ItemKind::LocalFile {
             crate::file_ops::open_with(Path::new(&track.uri), None).await.map(|_| format!("Opened '{}' in the default player.", track.name))?
         } else {
@@ -1505,25 +1505,25 @@ fn sonora_items(item: &LibraryItem, members: &[LibraryItem]) -> Vec<crate::sonor
 }
 
 /// Plays `items` at once on Sonora through its remote control, the queue kept after them; a
-/// playlist or album in `list` (with the row to start at) is first started as that list, the way
-/// Sonora's Play starts it. None: no Sonora answers there (an older one is handed the item instead).
-async fn play_on_sonora(items: &[crate::sonora::Item], what: &str, want: Option<&str>, list: Option<(&LibraryItem, usize)>) -> Option<Result<String, String>> {
+/// playlist or album in `list` is started as that list, the way Sonora's Play starts it, or not
+/// at all (Sir, 2026-12-07: "JAI should never put a plylist in the queue"). None: no Sonora
+/// answers there (an older one is handed the item instead).
+async fn play_on_sonora(items: &[crate::sonora::Item], what: &str, want: Option<&str>, list: Option<&LibraryItem>) -> Option<Result<String, String>> {
     if items.is_empty() {
         return None;
     }
     let fresh = sonora_up().await?;
-    if let Some((list, row)) = list {
-        match start_list(list, row, want, fresh).await {
-            Some(Some(now)) => return Some(Ok(format!("Playing {what} on Sonora. Now playing: {now}."))),
-            Some(None) => return Some(Ok(format!("Sonora took {what}; it is starting."))),
-            None => warn!("[MUSIC] '{}' did not start as its own list on Sonora; queued instead", list.name),
-        }
+    if let Some(list) = list {
+        return Some(match start_list(list, fresh).await {
+            Some(Some(now)) => Ok(format!("Playing {what} on Sonora. Now playing: {now}.")),
+            Some(None) => Ok(format!("Sonora took {what}; it is starting.")),
+            None => Err(format!("Sonora's page for {what} did not start it, Sir, and a list never goes into the queue.")),
+        });
     }
-    let queued = if list.is_some() { ", queued after what played (its own page didn't start it)" } else { "" };
     Some(match queue_on_sonora("play", items, fresh).await {
         Ok(()) => Ok(match sonora_now(want).await {
-            Some(now) => format!("Playing {what} on Sonora{queued}. Now playing: {now}."),
-            None => format!("Sonora took {what}{queued}; it is starting."),
+            Some(now) => format!("Playing {what} on Sonora. Now playing: {now}."),
+            None => format!("Sonora took {what}; it is starting."),
         }),
         Err(e) => Err(said(&e)),
     })
@@ -1539,58 +1539,75 @@ static UNREADABLE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool
 /// live on 2026-12-01 with Sonora 0.51, and read in its `control.rs`), and its arrow keys are
 /// the volume. So Sonora is handed the list's link, which opens the list's page, and that
 /// page's own Play button is pressed through the accessibility interface
-/// (`sonora::press_play`): no key, no mouse. Some: the list plays as itself (with what plays,
-/// once Sonora's queue shows it); None: it did not start that way.
-async fn start_list(list: &LibraryItem, row: usize, song: Option<&str>, fresh: bool) -> Option<Option<String>> {
+/// (`sonora::press_play`): no key, no mouse. On KDE that interface shows Sonora only while the
+/// desktop's accessibility is on: it is switched on for the press and off again at once. Some:
+/// the list plays as itself (with what plays, once Sonora's queue shows it); None: it did not
+/// start that way.
+async fn start_list(list: &LibraryItem, fresh: bool) -> Option<Option<String>> {
     use crate::sonora::{playback, QUICK};
     let link = crate::sonora::link_of(&list.uri)?;
     let current = pipe(playback("current-track"), QUICK).await.ok()?;
-    if row == 0 && playing_as_list(list, None).await.is_some() {
+    if playing_as_list(list).await.is_some() {
         if current["current"]["state"] != "playing" {
             pipe(playback("play"), QUICK).await.ok()?;
         }
         return Some(crate::sonora::describe_current(&current));
     }
-    // (From a row of its own the page's button cannot start it: that song is queued. Nor where
-    // Sonora's pages cannot be read this run: each protocol waited 9 s for a button, 2026-12-06.)
-    if row > 0 || UNREADABLE.load(std::sync::atomic::Ordering::Relaxed) {
+    // (Not where Sonora's pages cannot be read this run: each protocol waited 9 s for a button,
+    // 2026-12-06.)
+    if UNREADABLE.load(std::sync::atomic::Ordering::Relaxed) {
         return None;
     }
     let front = window_in_front().await;
     launch_sonora(vec![link]).await.ok()?;
+    let was_on = accessibility(true).await;
+    let mut lit = was_on == Some(false);
     // The page loads its list from the provider first: its button stands within seconds. It is
     // pressed once, and the queue then shows the list as what plays.
     let mut started = None;
-    let (mut pressed, mut tries) = (false, if fresh { 36 } else { 22 });
+    let (mut pressed, mut tries) = (false, if fresh { 72 } else { 44 });
     while started.is_none() && tries > 0 {
         tries -= 1;
-        tokio::time::sleep(Duration::from_millis(400)).await;
+        tokio::time::sleep(Duration::from_millis(200)).await;
         if !pressed {
             let name = list.name.clone();
             match tokio::task::spawn_blocking(move || crate::sonora::press_play(&name)).await {
                 Ok(Ok(())) => {
                     pressed = true;
+                    if std::mem::take(&mut lit) {
+                        accessibility(false).await;
+                    }
                     // Sonora came to the front with its page: the window Sir was in (his game)
                     // is his again at once, not only when the queue has shown the list.
                     bring_back(front.clone()).await;
                 }
-                // (A Sonora that was running and is not on the bus will not be: the list is
-                // queued at once, now and for the rest of the run.)
-                Ok(Err(why)) if why == crate::sonora::UNDESCRIBED && !fresh => {
-                    warn!("[MUSIC] {why}: lists are queued, not started as themselves, this run");
+                // (Where the switch did not take, a Sonora that was running and is not on the
+                // bus will not be: no list starts as itself, now and for the rest of the run.)
+                Ok(Err(why)) if why == crate::sonora::UNDESCRIBED && !fresh && was_on.is_none() => {
+                    warn!("[MUSIC] {why}: no list starts as itself this run");
                     UNREADABLE.store(true, std::sync::atomic::Ordering::Relaxed);
                     break;
                 }
                 Ok(Err(why)) => tracing::debug!("[MUSIC] {why}"),
                 Err(_) => {}
             }
-        } else if let Some(now) = playing_as_list(list, song).await {
+        } else if let Some(now) = playing_as_list(list).await {
             started = Some(crate::sonora::describe_current(&now));
         }
+    }
+    if lit {
+        accessibility(false).await;
     }
     // (Also where its button never came: the page stands in front of what Sir was doing.)
     bring_back(front).await;
     started
+}
+
+/// `sonora::accessibility` off the async threads: whether it was on; None where it could not
+/// be switched.
+async fn accessibility(on: bool) -> Option<bool> {
+    let switched = tokio::task::spawn_blocking(move || crate::sonora::accessibility(on)).await.ok()?;
+    switched.map_err(|e| warn!("[MUSIC] {e}")).ok()
 }
 
 /// The window in front now, to give it back after another program came forward with a page.
@@ -1630,10 +1647,10 @@ async fn bring_back(front: Option<String>) {
 }
 
 /// Sonora's `current-track` when it plays `list` as that list (its context, not songs of it
-/// queued by hand), on `song` when one was asked for.
-async fn playing_as_list(list: &LibraryItem, song: Option<&str>) -> Option<Value> {
+/// queued by hand).
+async fn playing_as_list(list: &LibraryItem) -> Option<Value> {
     let now = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await.ok()?;
-    if !plays_as_list(&now, list, song) {
+    if !plays_as_list(&now, list) {
         return None;
     }
     let queue = pipe(crate::sonora::queue_snapshot(), crate::sonora::QUICK).await.ok()?;
@@ -1641,20 +1658,24 @@ async fn playing_as_list(list: &LibraryItem, song: Option<&str>) -> Option<Value
 }
 
 /// Whether a `current-track` answer plays from `list` (a playlist or album: its kind, and its id
-/// or its name) and, when one was asked for, the song `song`.
-fn plays_as_list(now: &Value, list: &LibraryItem, song: Option<&str>) -> bool {
-    let (current, origin) = (&now["current"], &now["current"]["origin"]);
+/// or its name).
+fn plays_as_list(now: &Value, list: &LibraryItem) -> bool {
+    let origin = &now["current"]["origin"];
     let kind = if list.kind == ItemKind::Album { "album" } else { "playlist" };
-    let id = list.uri.rsplit([':', '/', '=']).next().unwrap_or_default();
-    // (By its id either way round: YouTube Music calls a playlist "VL" and its list's id.)
-    let same_id = |o: &str| o.len().min(id.len()) >= 6 && (o.contains(id) || id.contains(o));
     // By its name only where Sonora gives no id (liked songs), and then by that very name:
     // his lists are called alike.
     let its_own = match origin["id"].as_str().filter(|o| !o.is_empty()) {
-        Some(o) => same_id(o),
+        Some(o) => same_id(&list.uri, o),
         None => origin["name"].as_str().is_some_and(|n| compact(n) == compact(&list.name)),
     };
-    origin["kind"] == kind && its_own && song.is_none_or(|s| name_score(s, current["track"]["title"].as_str().unwrap_or("")) >= 0.85)
+    origin["kind"] == kind && its_own
+}
+
+/// Whether Sonora's id `id` is the one in the link `uri`, either way round (YouTube Music calls
+/// a playlist "VL" and its list's id).
+fn same_id(uri: &str, id: &str) -> bool {
+    let ours = uri.rsplit([':', '/', '=']).next().unwrap_or_default();
+    ours.len().min(id.len()) >= 6 && (ours.contains(id) || id.contains(ours))
 }
 
 /// The best hit of a Sonora search answer (`{"hits": […]}`) as a list of `kind` (playlist or
@@ -1743,7 +1764,7 @@ async fn play_sonora(item: &LibraryItem, members: &[LibraryItem]) -> Result<Stri
     // Sonora's remote control first: at once, with no window touched and nothing typed. (What
     // follows is for a Sonora too old to have one.)
     let song = matches!(item.kind, ItemKind::Track | ItemKind::LocalFile);
-    let list = matches!(item.kind, ItemKind::Playlist | ItemKind::Album).then_some((item, 0));
+    let list = matches!(item.kind, ItemKind::Playlist | ItemKind::Album).then_some(item);
     if let Some(done) = play_on_sonora(&sonora_items(item, members), &format!("the {} '{}'", item.kind.label(), item.name), song.then_some(item.name.as_str()), list).await {
         return done;
     }
@@ -1812,18 +1833,18 @@ async fn play_sonora(item: &LibraryItem, members: &[LibraryItem]) -> Result<Stri
 /// A song of a playlist on Sonora as a click on its row there plays it: the playlist is what
 /// plays, from that song on, and nothing else follows (Sir, 2026-12-06: "it should work how it
 /// does when i manually switch over to that playlist and click that song in there"; "i dont
-/// want the playlist in the queue"). Where that cannot be done, the song alone.
-async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem, members: &[LibraryItem]) -> Result<String, String> {
+/// want the playlist in the queue"). Where that cannot be done, the song alone, and Sir is told
+/// (Sir, 2026-12-07: "Play only the song").
+async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem) -> Result<String, String> {
     let what = format!("'{}'", track.name);
-    let whole = sonora_items(list, members);
-    if let Some(fresh) = sonora_up().await.filter(|_| !whole.is_empty()) {
-        match click_in_list(track, &whole, fresh).await {
+    if let Some(fresh) = sonora_up().await {
+        match click_in_list(track, list, fresh).await {
             Ok(now) => return Ok(format!("Playing {what} in your playlist '{}' on Sonora, the playlist going on after it. Now playing: {now}.", list.name)),
             Err(why) => warn!("[MUSIC] {what} in '{}' could not start as a click in it ({why}): the song alone", list.name),
         }
     }
     if let Some(done) = play_on_sonora(&sonora_items(track, &[]), &what, Some(&track.name), None).await {
-        return done;
+        return done.map(|said| format!("{said} Your playlist '{}' did not start, so only the song plays.", list.name));
     }
     let before = session_of("sonora").await;
     launch_sonora(vec![track.uri.clone()]).await?;
@@ -1833,56 +1854,89 @@ async fn play_sonora_in_playlist(track: &LibraryItem, list: &LibraryItem, member
     Err(format!("Sonora didn't confirm '{}' from '{}', Sir. I did not fall back to its search, as you asked.", track.name, list.name))
 }
 
-/// Sonora's remote control has no "play this list from that row", so the playlist is played and
-/// Sonora skips to the song in it (Sir, 2026-12-06: "simply plays the playlist and then
-/// immediately plays the song so that when the song is finished the selected playlist
-/// continues"). Muted, with shuffle and repeat off, what was queued goes (Sonora 0.52
-/// `clear_upcoming` keeps only its suggestions), the playlist is played (`whole`: its link, which
-/// keeps it as the origin, or its files; `Place::Now` puts it in front as the playing list) and
-/// Sonora skips to the song; a run of skips loads only the last (`SKIP_DEBOUNCE`). Shuffle back
-/// on reshuffles what follows the song, as a click with shuffle on does. Sir's switches are put
-/// back whatever happened. What plays then, said; Err where an order failed.
-async fn click_in_list(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool) -> Result<String, String> {
+/// Sonora's remote control has no "play this list from that row", so the playlist is started and
+/// Sonora skips to the song in it, muted, so nothing of the list's first song is heard (Sir,
+/// 2026-12-07: "He plays the playlist i want him to play. Than he puts the song i want him to
+/// play on ... so fast that i dont even notice that he started the platylist first"). Its
+/// page's Play makes the list the queue's collection (Sonora 0.52 `start`); what its remote
+/// control plays only goes before what played, the list played before staying that collection,
+/// which shuffle then mixed in. So a list is never handed to the remote control (Sir,
+/// 2026-12-07: "JAI should never put a plylist in the queue"). Repeat is off while Sonora
+/// skips; shuffle off and on again shuffles the whole list around the song, as a click with
+/// shuffle on does (Sir, 2026-12-07: "Whole playlist shuffled"). Sir's switches are put back
+/// whatever happened. What plays then, said; Err where the list did not start or an order
+/// failed.
+async fn click_in_list(track: &LibraryItem, list: &LibraryItem, fresh: bool) -> Result<String, String> {
     use crate::sonora::{playback, switch, QUICK};
     let ask = |body: Value| async move { pipe(body, QUICK).await.map_err(|e| said(&e)) };
+    let took = std::time::Instant::now();
     let current = ask(playback("current-track")).await?["current"].clone();
     let muted = ask(switch("mute", None)).await?["muted"] == true;
     let shuffled = current["shuffle"] == true;
     let repeat = current["repeat"].as_str().unwrap_or("off").to_string();
     if !muted { ask(switch("mute", Some("on"))).await?; }
-    if shuffled { ask(switch("shuffle", Some("off"))).await.ok(); }
     if repeat != "off" { ask(switch("repeat", Some("off"))).await.ok(); }
-    let started = start_list_at(track, whole, fresh, &ask).await;
+    let started = match start_list(list, fresh).await {
+        Some(_) => {
+            let at = start_list_at(track, &ask).await;
+            if shuffled {
+                for on in ["off", "on"] { ask(switch("shuffle", Some(on))).await.ok(); }
+            }
+            at
+        }
+        None => Err("its page did not start the playlist".into()),
+    };
     if repeat != "off" { ask(switch("repeat", Some(&repeat))).await.ok(); }
-    if shuffled { ask(switch("shuffle", Some("on"))).await.ok(); }
     if !muted { ask(switch("mute", Some("off"))).await.ok(); }
+    info!("[MUSIC] '{}' in '{}' on Sonora: {} ms", track.name, list.name, took.elapsed().as_millis());
     started
 }
 
-async fn start_list_at<F, A>(track: &LibraryItem, whole: &[crate::sonora::Item], fresh: bool, ask: &F) -> Result<String, String>
+/// Sonora skips to the song in the list that plays: forward, or back where the list played
+/// already; a run of skips loads only the last (`SKIP_DEBOUNCE`).
+async fn start_list_at<F, A>(track: &LibraryItem, ask: &F) -> Result<String, String>
 where F: Fn(Value) -> A, A: std::future::Future<Output = Result<Value, String>> {
-    use crate::sonora::{playback, queue_clear, queue_snapshot};
-    let is_it = |entry: &Value| name_score(&track.name, entry["track"]["title"].as_str().unwrap_or("")) >= 0.85;
+    use crate::sonora::{playback, queue_snapshot};
+    let is_it = |entry: &Value| is_song(track, entry);
     let pause = || tokio::time::sleep(Duration::from_millis(100));
-    ask(queue_clear()).await?;
-    queue_on_sonora("play", whole, fresh).await.map_err(|e| said(&e))?;
-    // (Rows come a hundred at a time: a song further down a long playlist takes a few rounds.)
+    // (Its snapshot shows a hundred songs each way: a song further down a long playlist takes a
+    // few rounds.)
     for round in 0..30 {
         let queue = ask(queue_snapshot()).await?["queue"].clone();
         if queue["current"].is_object() && is_it(&queue["current"]) {
             return sonora_now(Some(&track.name)).await.ok_or_else(|| "Sonora does not play it".to_string());
         }
-        let upcoming = queue["upcoming"].as_array().cloned().unwrap_or_default();
-        let skips = match upcoming.iter().position(is_it) {
-            Some(at) => at + 1,
-            None if queue["truncated"] == true => upcoming.len(),
-            // (The rows may land a moment after Sonora answered the order.)
-            None if round < 8 => { pause().await; continue; }
-            None => return Err("the song is not among the playlist's".into()),
+        let Some((order, times)) = skips_to(&queue, is_it) else {
+            // (The rows may land a moment after the list.)
+            if round < 8 { pause().await; continue; }
+            return Err("the song is not among the playlist's".into());
         };
-        for _ in 0..skips { ask(playback("next")).await?; }
+        for _ in 0..times { ask(playback(order)).await?; }
     }
     Err("the song lies too far down the playlist".into())
+}
+
+/// Whether a queue entry (or `current-track`'s `current`) is the song `track`: by its id, else
+/// by its very title. (`name_score` takes a title that only sounds alike: live on 2026-12-07 the
+/// playlist's first song was taken for the one asked for.)
+fn is_song(track: &LibraryItem, entry: &Value) -> bool {
+    let theirs = &entry["track"];
+    theirs["id"].as_str().is_some_and(|id| same_id(&track.uri, id)) || compact(theirs["title"].as_str().unwrap_or("")) == compact(&track.name)
+}
+
+/// The skips (Sonora's `next` or `previous`, and how many) that bring the song `is_it` knows to
+/// the front of a queue snapshot. None: the snapshot does not show it.
+fn skips_to(queue: &Value, is_it: impl Fn(&Value) -> bool) -> Option<(&'static str, usize)> {
+    let side = |name: &str| queue[name].as_array().cloned().unwrap_or_default();
+    let (upcoming, previous) = (side("upcoming"), side("previous"));
+    match (upcoming.iter().position(&is_it), previous.iter().rposition(&is_it)) {
+        (Some(at), _) => Some(("next", at + 1)),
+        // (Its first press starts the song that plays over: Sonora's three seconds.)
+        (None, Some(at)) => Some(("previous", previous.len() - at + 1)),
+        // (A hundred songs each way at most: further down, the next round sees it.)
+        (None, _) if queue["truncated"] == true && upcoming.len() >= 100 => Some(("next", upcoming.len())),
+        _ => None,
+    }
 }
 
 fn playback_matches(item: &LibraryItem, members: &[LibraryItem], before: Option<&NowPlaying>, now: &NowPlaying) -> bool {
@@ -1909,7 +1963,7 @@ async fn search_and_play(query: &str, expected_title: &str, kind: &'static str, 
             Some(list) => vec![crate::sonora::Item::Link(list.uri.clone())],
             None => vec![crate::sonora::Item::Search { text: query.to_string(), kind }],
         };
-        if let Some(done) = play_on_sonora(&items, &format!("'{expected_title}'"), (kind == "song").then_some(expected_title), hit.as_ref().map(|list| (list, 0))).await {
+        if let Some(done) = play_on_sonora(&items, &format!("'{expected_title}'"), (kind == "song").then_some(expected_title), hit.as_ref()).await {
             return done;
         }
     }
@@ -2744,36 +2798,56 @@ mod tests {
     }
 
     /// A list counts as started like Sonora's Play only from its own origin (its id, else its
-    /// name), and a song in it only on that song.
+    /// name).
     #[test]
     fn a_list_plays_as_itself_only_from_its_own_origin() {
         let mut list = item(ItemKind::Playlist, "Jays Focus", "");
         list.uri = "spotify:playlist:ExamplePlaylistId00000".into();
         let now = |kind: &str, id: &str, name: &str, title: &str| json!({ "current": { "state": "playing", "track": { "title": title }, "origin": { "kind": kind, "id": id, "name": name } } });
-        assert!(plays_as_list(&now("playlist", "ExamplePlaylistId00000", "", "Highway to Hell"), &list, None));
-        assert!(plays_as_list(&now("playlist", "", "Jays Focus", "Highway to Hell"), &list, None), "by its name, when Sonora gives no id");
+        assert!(plays_as_list(&now("playlist", "ExamplePlaylistId00000", "", "Highway to Hell"), &list));
+        assert!(plays_as_list(&now("playlist", "", "Jays Focus", "Highway to Hell"), &list), "by its name, when Sonora gives no id");
         // His log of 2026-11-27: "play my focus playlist" was answered "Playing the playlist
         // 'Jays Focus'" twice while a song of "Jays Rock" played on: a name much like the
         // list's passed for it, so the list was taken to play already and never started.
-        assert!(!plays_as_list(&now("playlist", "AnotherPlaylistId00000", "Jays Rock", "Smoke On The Water"), &list, None), "another list of a like name");
-        assert!(!plays_as_list(&now("playlist", "", "Jays Rock", "Smoke On The Water"), &list, None), "nor by its name alone");
-        assert!(!plays_as_list(&now("playlist", "AnotherPlaylistId00000", "Jays Focus", "Highway to Hell"), &list, None), "another list of the same name is another list");
-        assert!(!plays_as_list(&now("album", "ExamplePlaylistId00000", "", "Highway to Hell"), &list, None), "an album is no playlist");
-        assert!(!plays_as_list(&now("playlist", "Another00000", "Road Trip", "Highway to Hell"), &list, None));
-        assert!(plays_as_list(&now("playlist", "ExamplePlaylistId00000", "", "Highway to Hell"), &list, Some("highway to hell")));
-        assert!(!plays_as_list(&now("playlist", "ExamplePlaylistId00000", "", "Back in Black"), &list, Some("Highway to Hell")), "the wrong row");
-        assert!(!plays_as_list(&json!({ "current": null }), &list, None));
+        assert!(!plays_as_list(&now("playlist", "AnotherPlaylistId00000", "Jays Rock", "Smoke On The Water"), &list), "another list of a like name");
+        assert!(!plays_as_list(&now("playlist", "", "Jays Rock", "Smoke On The Water"), &list), "nor by its name alone");
+        assert!(!plays_as_list(&now("playlist", "AnotherPlaylistId00000", "Jays Focus", "Highway to Hell"), &list), "another list of the same name is another list");
+        assert!(!plays_as_list(&now("album", "ExamplePlaylistId00000", "", "Highway to Hell"), &list), "an album is no playlist");
+        assert!(!plays_as_list(&now("playlist", "Another00000", "Road Trip", "Highway to Hell"), &list));
+        assert!(!plays_as_list(&json!({ "current": null }), &list));
         let mut youtube = item(ItemKind::Playlist, "Focus Mix", "");
         youtube.uri = "https://music.youtube.com/playlist?list=PLexample_list-1".into();
-        assert!(plays_as_list(&now("playlist", "PLexample_list-1", "", "Anything"), &youtube, None), "another provider's list by the id in its link");
-        assert!(plays_as_list(&now("playlist", "VLPLexample_list-1", "", "Anything"), &youtube, None), "YouTube Music's own id for it");
-        assert!(!plays_as_list(&now("playlist", "PL", "", "Anything"), &youtube, None), "a scrap of an id is no match");
+        assert!(plays_as_list(&now("playlist", "PLexample_list-1", "", "Anything"), &youtube), "another provider's list by the id in its link");
+        assert!(plays_as_list(&now("playlist", "VLPLexample_list-1", "", "Anything"), &youtube), "YouTube Music's own id for it");
+        assert!(!plays_as_list(&now("playlist", "PL", "", "Anything"), &youtube), "a scrap of an id is no match");
         // A list found by Sonora's search is started the same way.
         let hits = json!({ "hits": [{ "kind": "playlist", "title": "Lofi Beats", "by": "Max Mustermann", "duration": null, "link": "https://open.spotify.com/playlist/ExamplePlaylistId00000" }] });
         let found = found_list(&hits, "playlist").unwrap();
         assert_eq!((found.kind, found.name.as_str()), (ItemKind::Playlist, "Lofi Beats"));
-        assert!(plays_as_list(&now("playlist", "ExamplePlaylistId00000", "", "Anything"), &found, None));
+        assert!(plays_as_list(&now("playlist", "ExamplePlaylistId00000", "", "Anything"), &found));
         assert!(found_list(&json!({ "hits": [] }), "playlist").is_none());
+    }
+
+    /// A song of the list that plays is reached forward, or back (one press more: the first
+    /// starts the song playing over); it is known by its id or its very title, never by a
+    /// title that only sounds alike.
+    #[test]
+    fn the_song_is_reached_forward_or_back() {
+        let songs = |titles: &[&str]| titles.iter().map(|t| json!({ "track": { "title": t } })).collect::<Vec<_>>();
+        let queue = |previous: &[&str], upcoming: &[&str], truncated: bool| json!({ "previous": songs(previous), "current": { "track": { "title": "Now" } }, "upcoming": songs(upcoming), "truncated": truncated });
+        let is_it = |entry: &Value| entry["track"]["title"] == "Highway to Hell";
+        assert_eq!(skips_to(&queue(&[], &["Thunderstruck", "Back in Black", "Highway to Hell"], false), is_it), Some(("next", 3)));
+        assert_eq!(skips_to(&queue(&["Highway to Hell", "Thunderstruck", "Back in Black"], &["Hells Bells"], false), is_it), Some(("previous", 4)));
+        assert_eq!(skips_to(&queue(&["Highway to Hell"], &["Highway to Hell"], false), is_it), Some(("next", 1)), "ahead first");
+        let hundred = vec!["Thunderstruck"; 100];
+        assert_eq!(skips_to(&queue(&[], &hundred, true), is_it), Some(("next", 100)), "further down a long list");
+        assert_eq!(skips_to(&queue(&hundred, &["Hells Bells"], true), is_it), None, "only what lies behind was cut");
+        let mut song = item(ItemKind::Track, "Thunderstruck", "");
+        song.uri = "spotify:track:ExampleTrackId00000001".into();
+        let entry = |id: &str, title: &str| json!({ "track": { "id": id, "title": title } });
+        assert!(is_song(&song, &entry("ExampleTrackId00000001", "Thunderstruck - Live")), "by its id");
+        assert!(is_song(&song, &entry("", "thunderstruck")), "by its very title");
+        assert!(name_score("Thunderstruck", "Thunderstorm") >= 0.85 && !is_song(&song, &entry("ExampleTrackId00000002", "Thunderstorm")), "a title that only sounds alike");
     }
 
     #[test]

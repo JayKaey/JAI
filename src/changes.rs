@@ -100,6 +100,10 @@ pub const RELEASES: &[Release] = &[
             fixed("No warning about /boot", "At start he no longer warns that /boot or the EFI partition is nearly full; they always are."),
             fixed("The song plays, then its playlist", "\"Play Highway to Hell from my rock playlist\" plays the song, then the playlist goes on."),
             fixed("The phone link on Linux", "On Linux he asks once, in KDE's password window, for what Tailscale's phone link needs."),
+            fixed("Minecraft is a game on Linux", "On Linux Minecraft (\"java\" from its launcher) was no game to him; now it is."),
+            better("Lighter screen reading", "While you type, reading the screen takes a quarter of one core at most, at the lowest priority."),
+            fixed("Only the playlist you asked for", "A song from a playlist starts that playlist itself: never queued, never mixed with another."),
+            fixed("Playlists start on Linux too", "On KDE he switches accessibility on for a moment to press the playlist's own Play in Sonora."),
         ],
     },
     Release {

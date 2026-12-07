@@ -9,7 +9,7 @@
 //! Light on purpose: the window in front is looked at only after Sir has touched the keyboard or
 //! the mouse (else once a minute), as a grey thumbnail compared with the one read last, and the
 //! OCR runs only when that window or what it shows has changed, on a thread of its own at the
-//! lowest priority (tesseract on one core). A window whose picture moves while its text stays
+//! lowest priority (tesseract on one core, busy a quarter of the time at most while Sir types). A window whose picture moves while its text stays
 //! the same (a video, an animation) is read less and less often. Never while J.A.I. thinks or
 //! speaks, over a game, a locked screen, his own windows, a private browser window or a password
 //! manager, nor while Sir has been away for two minutes. "Stop watching my screen" switches it
@@ -230,6 +230,8 @@ struct Watch {
     /// its text stays the same (a video).
     read: Option<Instant>,
     read_wait: Duration,
+    /// Some text was read this session (said once in the log).
+    saw_text: bool,
 }
 
 impl Watch {
@@ -268,11 +270,15 @@ impl Watch {
         if same && since(self.read) < self.read_wait {
             return Ok(());
         }
+        let reading = Instant::now();
         let lines = picture.lines(&front)?;
         let text: String = lines.iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join("\n");
-        self.read_wait = if same && text == self.text { (self.read_wait * 2).clamp(TICK, SLOWEST) } else { Duration::ZERO };
-        // (The first read of a session in the log: proof the background look works.)
-        if self.read.replace(Instant::now()).is_none() {
+        // (A full window takes tesseract seconds: while Sir types, the next read waits three times
+        // as long as this one took, so the OCR has at most a quarter of one core.)
+        self.read_wait = if same && text == self.text { (self.read_wait * 2).clamp(TICK, SLOWEST) } else { (reading.elapsed() * 3).min(SLOWEST) };
+        self.read = Some(Instant::now());
+        // (The first text of a session in the log: proof the background look works.)
+        if !lines.is_empty() && !std::mem::replace(&mut self.saw_text, true) {
             tracing::info!("[SCREEN] I see the window in front: {} lines read", lines.len());
         }
         tracing::debug!("[SCREEN] Read \"{}\": {} lines", front.title, lines.len());

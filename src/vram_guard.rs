@@ -359,12 +359,15 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
         .find_map(|f| lower.find(f).map(|at| at + f.len()))
         .and_then(|from| path[from..].split('\\').next().filter(|s| !s.is_empty() && from + s.len() < path.len()).map(str::to_string));
     let is_listed = listed.iter().any(|g| g.trim().to_ascii_lowercase().trim_end_matches(".exe") == stem);
+    // (On Linux Minecraft's program is "java", run from its launcher's own runtime: jai.log
+    // 2026-12-07, LabyMod's window read as Sir played.)
+    let minecraft = stem == "java" && ["minecraft", "labymod", "lunarclient", "prismlauncher", "multimc", "modrinth"].iter().any(|l| lower.contains(l));
     // (Wallpaper Engine's or SteamVR's own folder holds no game, whatever its programs are called.)
-    if !is_listed && (folder.as_deref().is_none_or(|f| crate::kit_games::not_a_game(&f.replace('_', " "))) || NOT_GAMES.iter().any(|n| stem.contains(n))) {
+    if !is_listed && !minecraft && (folder.as_deref().is_none_or(|f| crate::kit_games::not_a_game(&f.replace('_', " "))) || NOT_GAMES.iter().any(|n| stem.contains(n))) {
         return None;
     }
     Some(folder.unwrap_or_else(|| match stem {
-        "javaw" | "minecraft.windows" => "Minecraft".to_string(),
+        "javaw" | "java" | "minecraft.windows" => "Minecraft".to_string(),
         _ => name.trim_end_matches(".exe").trim_end_matches(".EXE").to_string(),
     }))
 }
@@ -626,6 +629,9 @@ mod tests {
         assert_eq!(t(r"C:\XboxGames\Forza Horizon 5\Content\ForzaHorizon5.exe", "ForzaHorizon5.exe").as_deref(), Some("Forza Horizon 5"));
         assert_eq!(t(r"C:\Users\max\AppData\Roaming\.minecraft\runtime\java-runtime-gamma\bin\javaw.exe", "javaw.exe").as_deref(), Some("Minecraft"));
         assert_eq!(t("", "GTA5.exe").as_deref(), Some("GTA5"), "listed, path unreadable");
+        // On Linux Minecraft is "java" from its launcher's runtime; another Java program is no game.
+        assert_eq!(t("/home/max/.local/share/LabyMod/runtime/java-runtime-epsilon/bin/java", "java").as_deref(), Some("Minecraft"));
+        assert_eq!(t("/usr/lib/jvm/java-21-openjdk/bin/java", "java"), None);
         // Not games: Wallpaper Engine lives under steamapps too; launchers, helpers, Steam itself.
         assert_eq!(t(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe", "wallpaper64.exe"), None);
         // (jai.log 2026-11-20: Wallpaper Engine's own window, bin\ui32.exe, counted as a game.)
