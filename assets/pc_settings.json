@@ -1,0 +1,192 @@
+[
+  {
+    "id": "clock.seconds", "os": "kde",
+    "subject": "clock|uhr|task ?bar|taskleiste", "aspect": "seconds?|sekunden?",
+    "choices": [["off", "hide\\w*|remove\\w*|no|without|ohne|off|aus|weg|ausblend\\w*", 0], ["in its tooltip", "tool ?tip|hover\\w*", 1], ["on", "show\\w*|on|an|ein|with|mit|add|display\\w*|anzeig\\w*|einblend\\w*", 2]],
+    "default": 1, "done": "The clock's seconds are {} now, Sir.",
+    "say": ["show seconds on the clock", "hide the seconds on my clock", "zeig die Sekunden in der Uhr an"],
+    "store": {"widget": {"plugin": "org.kde.plasma.digitalclock", "group": "Appearance", "key": "showSeconds"}}
+  },
+  {
+    "id": "taskbar.alignment", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "align\\w*|cent(er|re)\\w*|middle|mitte|ausricht\\w*|zentr\\w*",
+    "choices": [["to the left", "left|links", "left"], ["in the middle", "cent(er|re)\\w*|middle|mitte|zentr\\w*", "center"], ["to the right", "right|rechts", "right"]],
+    "done": "Your taskbar is aligned {} now, Sir.",
+    "say": ["center my taskbar", "align the taskbar to the left", "zentriere die Taskleiste"],
+    "store": {"panel": {"property": "alignment"}}
+  },
+  {
+    "id": "taskbar.hiding", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "hid\\w*|auto ?-?hid\\w*|visible|show\\w*|dodg\\w*|cover\\w*|ausblend\\w*|versteck\\w*|sichtbar|einblend\\w*|zeig\\w*",
+    "choices": [["always visible", "(stop|don'?t|never|no longer|nicht mehr|nie)\\s+(\\w+\\s+){0,3}(hid\\w*|ausblend\\w*|versteck\\w*)|always\\s+(visible|show\\w*)|visible|show\\w*|sichtbar|einblend\\w*|zeig\\w*", "none"], ["dodging windows", "dodg\\w*|ausweich\\w*", "dodgewindows"], ["below windows", "below|cover\\w*|underneath|überdeck\\w*", "windowsgobelow"], ["hiding itself", "auto ?-?hid\\w*|hid\\w*|ausblend\\w*|versteck\\w*", "autohide"]],
+    "done": "Your taskbar is {} now, Sir.",
+    "say": ["make my taskbar hide itself", "auto hide the taskbar", "always show the taskbar", "Taskleiste automatisch ausblenden"],
+    "store": {"panel": {"property": "hiding"}}
+  },
+  {
+    "id": "taskbar.floating", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "float\\w*|schweb\\w*|attach\\w*|anheft\\w*",
+    "choices": [["attached to the edge", "(stop|don'?t|no longer|not|nicht|nicht mehr)\\s+(\\w+\\s+){0,3}(float\\w*|schweb\\w*)|attach\\w*|anheft\\w*|off|aus", false], ["floating", "float\\w*|schweb\\w*|on|an|ein", true]],
+    "done": "Your taskbar is {} now, Sir.",
+    "say": ["make my taskbar float", "stop the taskbar floating", "lass die Taskleiste schweben"],
+    "store": {"panel": {"property": "floating"}}
+  },
+  {
+    "id": "taskbar.width", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "full ?width|fill\\w*|whole width|fit\\w*|width|wide|stretch\\w*|narrow\\w*|breit\\w*|breite|schmal\\w*",
+    "choices": [["the full width", "full ?width|fill\\w*|whole width|stretch\\w*|wide|ganze breite|volle breite|breit\\w*", "fill"], ["as wide as its icons", "fit\\w*|narrow\\w*|compact|schmal\\w*|passend", "fit"]],
+    "done": "Your taskbar is {} now, Sir.",
+    "say": ["make the taskbar full width", "fit the taskbar to its icons", "mach die Taskleiste schmal"],
+    "store": {"panel": {"property": "lengthMode"}}
+  },
+  {
+    "id": "taskbar.opacity", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|solid|durchsichtig\\w*|undurchsichtig\\w*|deckend",
+    "choices": [["adaptive", "adaptiv\\w*", "adaptive"], ["opaque", "opaque|solid|undurchsichtig\\w*|deckend", "opaque"], ["see-through", "transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*", "translucent"]],
+    "done": "Your taskbar is {} now, Sir.",
+    "say": ["make my taskbar opaque", "make the taskbar transparent", "mach die Taskleiste durchsichtig"],
+    "store": {"panel": {"property": "opacity"}}
+  },
+  {
+    "id": "taskbar.height", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "height|tall\\w*|high\\w*|thick\\w*|thin\\w*|bigger|smaller|larger|size|pixels?|px|höhe|höher|größer|kleiner|dicker|dünner",
+    "range": [24, 96, 8], "unit": "pixels", "up": "bigger|larger|tall\\w*|high\\w*|thick\\w*|größer|höher|dicker", "down": "smaller|thin\\w*|lower|kleiner|niedriger|dünner|flacher",
+    "done": "Your taskbar is {} high now, Sir.",
+    "say": ["make the taskbar bigger", "make my taskbar 40 pixels high", "mach die Taskleiste kleiner"],
+    "store": {"panel": {"property": "height"}}
+  },
+  {
+    "id": "taskbar.position", "os": "kde",
+    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "move|put|top|bottom|left|right|side|edge|position|oben|unten|links|rechts|seite|verschieb\\w*|setz\\w*|pack\\w*",
+    "choices": [["at the top", "top|oben|up", "top"], ["at the bottom", "bottom|unten|down", "bottom"], ["on the left", "left|links", "left"], ["on the right", "right|rechts", "right"]],
+    "done": "Your taskbar is {} now, Sir.",
+    "say": ["move my taskbar to the top", "put the taskbar on the left", "verschieb die Taskleiste nach oben"],
+    "store": {"panel": {"property": "location"}}
+  },
+  {
+    "id": "night_light", "os": "kde",
+    "subject": "night ?light|night ?colou?r|blue ?light( filter)?|nachtlicht|nachtfarben?|blaulicht\\w*",
+    "choices": [["off", "off|aus|disable\\w*|deaktivier\\w*|stop\\w*|ausschalt\\w*", "false"], ["on", "on|an|ein|enable\\w*|aktivier\\w*|start\\w*|einschalt\\w*", "true"]],
+    "default": "false", "done": "Night light is {} now, Sir.",
+    "say": ["turn on night light", "night light off", "Nachtlicht an"],
+    "store": {"kconfig": {"file": "kwinrc", "group": "NightColor", "key": "Active"}},
+    "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
+  },
+  {
+    "id": "animations", "os": "kde",
+    "subject": "animations?|animationen",
+    "choices": [["off", "(turn|switch)\\s+(\\w+\\s+)?off|off|aus|none|no|disable\\w*|instant\\w*|sofort\\w*|ausschalt\\w*", "0"], ["fast", "fast\\w*|quick\\w*|speed (them )?up|schnell\\w*", "0.5"], ["slow", "slow\\w*|langsam\\w*", "2"], ["normal", "normal\\w*|default|standard|back|enable\\w*|anschalt\\w*|einschalt\\w*|(turn|switch)\\s+(\\w+\\s+)?on", "1"]],
+    "default": "1", "done": "The animations are {} now, Sir.",
+    "say": ["turn off animations", "make the animations faster", "Animationen aus"],
+    "store": {"kconfig": {"file": "kdeglobals", "group": "KDE", "key": "AnimationDurationFactor"}},
+    "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
+  },
+  {
+    "id": "single_click", "os": "kde",
+    "subject": "single[- ]?click|double[- ]?click|one click|two clicks|einfach\\w*klick\\w*|doppel\\w*klick\\w*|ein(em)? klick|zwei klicks|klick\\w*",
+    "aspect": "(open\\w*|öffn\\w*)\\s+(\\w+\\s+)?(files?|folders?|items?|icons?|things|dateien|ordner|elemente|symbole)|(files?|folders?|dateien|ordner)\\s+(\\w+\\s+){0,4}(open\\w*|öffn\\w*)",
+    "choices": [["with a single click", "single|one|einfach\\w*|ein(em)?", "true"], ["with a double click", "double|two|doppel\\w*|zwei", "false"]],
+    "default": "false", "done": "Files open {} now, Sir.",
+    "say": ["open files with a single click", "double click to open files", "Dateien mit einem Klick öffnen"],
+    "store": {"kconfig": {"file": "kdeglobals", "group": "KDE", "key": "SingleClick"}}
+  },
+  {
+    "id": "lock.timeout", "os": "kde",
+    "subject": "lock\\w*|screen ?saver|sperr\\w*|bildschirmsperre", "aspect": "idle|inactiv\\w*|timeout|automatic\\w*|by itself|untätig\\w*|inaktiv\\w*|automatisch\\w*|von selbst",
+    "range": [1, 120, 5], "unit": "minutes", "up": "later|longer|später|länger", "down": "sooner|earlier|shorter|früher|eher|kürzer",
+    "default": "5", "done": "Your screen locks itself after {} now, Sir.",
+    "say": ["lock my screen automatically after 10 minutes", "set the screen lock timeout to 15 minutes", "sperr den Bildschirm automatisch nach 5 Minuten"],
+    "store": {"kconfig": {"file": "kscreenlockerrc", "group": "Daemon", "key": "Timeout"}},
+    "apply": [["qdbus6", "org.freedesktop.ScreenSaver", "/ScreenSaver", "configure"]]
+  },
+  {
+    "id": "terminal.font_size", "os": "kde", "app": "kitty",
+    "subject": "terminal|console|konsole|kitty|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
+    "range": [6, 48, 1], "unit": "points", "up": "bigger|larger|increase|größer|vergrößer\\w*|zoom in", "down": "smaller|decrease|kleiner|verkleiner\\w*|zoom out",
+    "default": 11, "done": "Your terminal's font is {} now, Sir.",
+    "say": ["make my terminal font 14", "make the terminal text bigger", "Terminal Schrift größer"],
+    "store": {"keyvalue": {"file": "~/.config/kitty/kitty.conf", "key": "font_size"}},
+    "apply": [["pkill", "-USR1", "-x", "kitty"]]
+  },
+  {
+    "id": "terminal.opacity", "os": "kde", "app": "kitty",
+    "subject": "terminal|console|konsole|kitty|shell", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*|deckkraft",
+    "range": [10, 100, 10], "unit": "percent opaque", "scale": 0.01, "invert": "transparen\\w*|translucen\\w*|durchsichtig\\w*",
+    "up": "more opaque|less transparent|solid|undurchsichtiger", "down": "more transparent|less opaque|durchsichtiger",
+    "choices": [["opaque", "opaque|solid|undurchsichtig\\w*|deckend", 1.0], ["see-through", "transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*", 0.85]],
+    "default": 1.0, "done": "Your terminal is {} now, Sir.",
+    "say": ["make my terminal transparent", "set my terminal opacity to 80 percent", "mach das Terminal durchsichtig"],
+    "store": {"keyvalue": {"file": "~/.config/kitty/kitty.conf", "key": "background_opacity"}},
+    "apply": [["pkill", "-USR1", "-x", "kitty"]]
+  },
+  {
+    "id": "terminal.font_size", "os": "kde", "app": "konsole",
+    "subject": "terminal|console|konsole|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
+    "range": [6, 48, 1], "unit": "points", "up": "bigger|larger|increase|größer|vergrößer\\w*|zoom in", "down": "smaller|decrease|kleiner|verkleiner\\w*|zoom out",
+    "done": "New terminal windows have a font of {} now, Sir.",
+    "say": ["make my terminal font 14", "make the terminal text bigger", "Terminal Schrift größer"],
+    "store": {"konsole": {"group": "Appearance", "key": "Font", "field": 1}}
+  },
+  {
+    "id": "clock.seconds", "os": "windows",
+    "subject": "clock|uhr|task ?bar|taskleiste", "aspect": "seconds?|sekunden?",
+    "choices": [["off", "hide\\w*|remove\\w*|no|without|ohne|off|aus|weg|ausblend\\w*", 0], ["on", "show\\w*|on|an|ein|with|mit|add|display\\w*|anzeig\\w*|einblend\\w*", 1]],
+    "default": 0, "done": "The clock's seconds are {} now, Sir.",
+    "say": ["show seconds on the clock", "hide the seconds on my clock", "zeig die Sekunden in der Uhr an"],
+    "store": {"registry": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "ShowSecondsInSystemClock"}},
+    "apply": [["broadcast", "TraySettings"]]
+  },
+  {
+    "id": "taskbar.alignment", "os": "windows",
+    "subject": "task ?bar|taskleiste|leiste|start ?(button|menu)", "aspect": "align\\w*|cent(er|re)\\w*|middle|mitte|ausricht\\w*|zentr\\w*|left|links",
+    "choices": [["on the left", "left|links", 0], ["in the middle", "cent(er|re)\\w*|middle|mitte|zentr\\w*", 1]],
+    "default": 1, "done": "Your taskbar's icons are {} now, Sir.",
+    "say": ["align my taskbar to the left", "center the taskbar", "Taskleiste nach links"],
+    "store": {"registry": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "TaskbarAl"}},
+    "apply": [["broadcast", "TraySettings"]]
+  },
+  {
+    "id": "taskbar.hiding", "os": "windows",
+    "subject": "task ?bar|taskleiste|leiste", "aspect": "hid\\w*|auto ?-?hid\\w*|visible|show\\w*|ausblend\\w*|versteck\\w*|sichtbar|einblend\\w*|zeig\\w*",
+    "choices": [["always visible", "(stop|don'?t|never|no longer|nicht mehr|nie)\\s+(\\w+\\s+){0,3}(hid\\w*|ausblend\\w*|versteck\\w*)|always\\s+(visible|show\\w*)|visible|show\\w*|sichtbar|einblend\\w*|zeig\\w*", false], ["hiding itself", "auto ?-?hid\\w*|hid\\w*|ausblend\\w*|versteck\\w*", true]],
+    "done": "Your taskbar is {} now, Sir.",
+    "say": ["make my taskbar hide itself", "always show the taskbar", "Taskleiste automatisch ausblenden"],
+    "store": "appbar"
+  },
+  {
+    "id": "files.extensions", "os": "windows",
+    "subject": "file ?(extensions?|endings?)|dateiendung\\w*|endungen", "aspect": "show\\w*|hid\\w*|see|zeig\\w*|anzeig\\w*|ausblend\\w*|versteck\\w*",
+    "choices": [["hidden", "hid\\w*|ausblend\\w*|versteck\\w*", 1], ["shown", "show\\w*|see|zeig\\w*|anzeig\\w*", 0]],
+    "default": 1, "done": "File extensions are {} now, Sir.",
+    "say": ["show file extensions", "hide file extensions", "zeig die Dateiendungen an"],
+    "store": {"registry": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "HideFileExt"}},
+    "apply": [["broadcast", ""]]
+  },
+  {
+    "id": "files.hidden", "os": "windows",
+    "subject": "hidden (files|folders)|versteckte (dateien|ordner)", "aspect": "show\\w*|hid\\w*|see|zeig\\w*|anzeig\\w*|ausblend\\w*",
+    "choices": [["hidden", "hide\\b.*\\bhidden|hide them|hide (\\w+ )?again|ausblend\\w*", 2], ["shown", "show\\w*|see|zeig\\w*|anzeig\\w*", 1]],
+    "default": 2, "done": "Hidden files are {} now, Sir.",
+    "say": ["show hidden files", "hide hidden files again", "zeig versteckte Dateien an"],
+    "store": {"registry": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Explorer\\Advanced", "name": "Hidden"}},
+    "apply": [["broadcast", ""]]
+  },
+  {
+    "id": "terminal.font_size", "os": "windows",
+    "subject": "terminal|console|konsole|powershell|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
+    "range": [6, 48, 1], "unit": "points", "up": "bigger|larger|increase|größer|vergrößer\\w*|zoom in", "down": "smaller|decrease|kleiner|verkleiner\\w*|zoom out",
+    "default": 12, "done": "Your terminal's font is {} now, Sir.",
+    "say": ["make my terminal font 14", "make the terminal text bigger", "Terminal Schrift größer"],
+    "store": {"json": {"file": "%LOCALAPPDATA%\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json", "pointer": "/profiles/defaults/font/size"}}
+  },
+  {
+    "id": "terminal.opacity", "os": "windows",
+    "subject": "terminal|console|konsole|powershell|shell", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*|deckkraft",
+    "range": [10, 100, 10], "unit": "percent opaque", "invert": "transparen\\w*|translucen\\w*|durchsichtig\\w*",
+    "up": "more opaque|less transparent|solid|undurchsichtiger", "down": "more transparent|less opaque|durchsichtiger",
+    "choices": [["opaque", "opaque|solid|undurchsichtig\\w*|deckend", 100], ["see-through", "transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*", 85]],
+    "default": 100, "done": "Your terminal is {} now, Sir.",
+    "say": ["make my terminal transparent", "set my terminal opacity to 80 percent", "mach das Terminal durchsichtig"],
+    "store": {"json": {"file": "%LOCALAPPDATA%\\Packages\\Microsoft.WindowsTerminal_8wekyb3d8bbwe\\LocalState\\settings.json", "pointer": "/profiles/defaults/opacity"}}
+  }
+]

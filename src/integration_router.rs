@@ -417,7 +417,8 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     let c = CREATE.captures(clean)?;
     let lower = clean.to_lowercase();
     let calendar_word = calendar_word || fuzzy_has(&words(clean), &["calendar", "kalender", "calender", "calandar"]);
-    let says_event = calendar_word || has_phrase(&lower, &["appointment", "event", "termin", "meeting", "eintrag"]);
+    // (A "Zahnarzttermin" is one, a "terminal" is not: "make my terminal font 14".)
+    let says_event = calendar_word || has_phrase(&lower.replace("terminal", ""), &["appointment", "event", "termin", "meeting", "eintrag"]);
     // "Schedule physics study tomorrow at 4 pm": scheduling something at a time is an event, too
     // (reminders, timers and alarms have their own tools).
     let scheduling = matches!(c[1].to_lowercase().as_str(), "schedule" | "plan" | "book")

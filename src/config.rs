@@ -27,6 +27,11 @@ pub const PRIMARY_MODEL: &str = "unsloth/Qwen3.5-2B-GGUF/Qwen3.5-2B-Q4_K_M.gguf"
 /// The window of each prompt the engine keeps (`runtime::SLOT_*`). His own prompts are a few
 /// hundred tokens; what a tool returned and a long conversation take the rest.
 pub const NUM_CTX: u32 = 8192;
+/// His Workshop's model (`workshop`), for a device with 24 GB or more: Ornith 1.5 35B-A3B in
+/// APEX's mixed precision, 13.5 GB, about 3B of its parameters used per token.
+pub const WORKSHOP_MODEL: &str = "mudler/Ornith-1.5-35B-A3B-APEX-GGUF/Ornith-1.5-35B-A3B-APEX-I-Mini.gguf";
+/// The same model for a device with 15–24 GB (a Raspberry Pi with 16 GB): 10.3 GB.
+pub const WORKSHOP_SMALL_MODEL: &str = "bartowski/Ornith-1.5-35B-A3B-GGUF/Ornith-1.5-35B-A3B-IQ2_XXS.gguf";
 
 /// A Qwen3.5 model by its name: its own sampling.
 pub fn is_qwen35(model: &str) -> bool {
@@ -148,6 +153,11 @@ pub struct JaiConfig {
     pub num_ctx: u32,
     /// Threads the engine may use; 0 = its own choice (the processor's cores).
     pub num_thread: u32,
+    /// The Workshop's model, named like `primary_model`; empty: the stock one for this device's
+    /// memory (`workshop::model_for`).
+    pub workshop_model: String,
+    /// Minutes without a job after which the Workshop's engine lets its memory go.
+    pub workshop_idle_minutes: u32,
     pub temperature: f32,
     pub top_p: f32,
     /// Hard cap on generated tokens per LLM round (spoken replies are short).
@@ -629,6 +639,8 @@ impl Default for JaiConfig {
             primary_model: env("JAI_PRIMARY_MODEL", PRIMARY_MODEL),
             num_ctx: NUM_CTX,
             num_thread: 0,
+            workshop_model: String::new(),
+            workshop_idle_minutes: 15,
             temperature: 0.55,
             top_p: 0.9,
             max_reply_tokens: 384,

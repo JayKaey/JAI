@@ -76,6 +76,9 @@ mod departures_view;
 /// The duplicate files Sir asked for.
 #[path = "gui_duplicates.rs"]
 mod duplicates_view;
+/// His workshop at work.
+#[path = "gui_workshop.rs"]
+mod workshop_view;
 
 /// Pictures, live cameras and street view.
 #[path = "gui_media.rs"]
@@ -6723,6 +6726,7 @@ impl HudApp {
         mark("small views");
         departures_view::show(ctx, &self.rt); // live layers (C1)
         duplicates_view::show(ctx);
+        workshop_view::show(ctx);
         // The spatial workspace: floating glass windows.
         crate::workspace_canvas::show(ctx, &self.app, &self.rt);
         self.workout.show(ctx, &self.palette, &self.app, &self.rt);

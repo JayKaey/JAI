@@ -91,6 +91,16 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-08",
+        name: "His workshop",
+        entries: &[
+            new("His workshop", "A coding model on this PC writes and fixes code and changes your PC, asking before each change.", "workshop"),
+            new("Desktop settings by word", "Taskbar, night light, terminal font and more change at once by word; \"undo that\" puts them back.", "pc_settings"),
+            fixed("Your VS Code project on Linux", "\"How's my project?\" finds the folder open in VS Code on Linux too."),
+            fixed("Windows games on Linux", "Fortnite and other games under Wine or Proton count as games, so he steps back for them."),
+        ],
+    },
+    Release {
         date: "2026-12-07",
         name: "He sees your screen",
         entries: &[
@@ -969,6 +979,20 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "workshop",
+        title: "His workshop",
+        what: "Orders no tool of his carries out, and coding orders (\"code me a pomodoro timer in Rust\", \"fix the failing test in my project\"), go to his workshop: a coding model on this PC that works step by step with tools of its own. It reads and searches your files and the web freely, keeps a plan, and asks before each change (\"May I edit two files and run cargo test, Sir?\"). Answer \"yes\", \"yes to all\", or \"no\" with what to do instead. Its window shows every step, the change it wants to make and its report.",
+        say: &["Jay, open the workshop.", "Jay, code me a pomodoro timer app in Rust.", "Jay, fix the failing test in my project.", "Jay, plan only: a todo app in Rust.", "Jay, programmier mir ein Spiel."],
+        know: "Everything runs on this PC. The model (13.5 GB; 10 GB on a device with 16 GB of memory) is fetched once, after you say yes. It uses the graphics card while no game runs and frees it the moment one starts: the job waits for the game to end, or goes on with the processor when you say \"keep working\". \"Undo that\" takes back every file the job changed; what cannot be undone (deleting, pushing, installing, root) is asked about every time. \"How far are you?\", \"pause the job\" and \"stop the job\" work while it runs.",
+    },
+    Explanation {
+        id: "pc_settings",
+        title: "Desktop settings by word",
+        what: "The settings you change most are changed at once, without the language model. On KDE: the taskbar (where it stands, hiding itself, height, floating, width, see-through), the clock's seconds, night light, animations, opening files with one click, when the screen locks itself, and your terminal's font and see-through. On Windows: the taskbar, the clock's seconds, file extensions, hidden files and Windows Terminal's font. He reads each setting back to be sure, and \"undo that\" puts the old value back.",
+        say: &["Jay, is my taskbar hiding itself?", "Jay, move my taskbar to the top.", "Jay, make my terminal font 14.", "Jay, turn on night light.", "Jay, Nachtlicht an."],
+        know: "Anything else about the desktop goes to his workshop, which finds the setting's file and asks before it changes it. The terminal is the one your desktop starts (kitty or Konsole on KDE); Konsole's new font shows in new windows.",
+    },
     Explanation {
         id: "screen_sense",
         title: "He sees your screen",

@@ -48,9 +48,9 @@ pub fn only_looks(args: &Value) -> bool {
 
 // ------------------------------------------------------------------------- the project ----
 
-/// "file:///d%3A/Code/jarvis%20V.3" → "d:/Code/jarvis V.3".
+/// "file:///d%3A/Code/jarvis%20V.3" → "d:/Code/jarvis V.3"; "file:///home/max/code" → "/home/max/code".
 fn path_of_uri(uri: &str) -> Option<PathBuf> {
-    let rest = uri.strip_prefix("file:///")?;
+    let rest = uri.strip_prefix("file://")?;
     let bytes = rest.as_bytes();
     let mut out = Vec::with_capacity(bytes.len());
     let mut i = 0;
@@ -65,7 +65,10 @@ fn path_of_uri(uri: &str) -> Option<PathBuf> {
         out.push(bytes[i]);
         i += 1;
     }
-    Some(PathBuf::from(String::from_utf8(out).ok()?))
+    let path = String::from_utf8(out).ok()?;
+    // (A drive letter stands after the third slash: "/d:/Code" is "d:/Code".)
+    let drive = path.len() > 2 && path.as_bytes()[2] == b':' && path.as_bytes()[1].is_ascii_alphabetic();
+    Some(PathBuf::from(if drive { &path[1..] } else { &path }))
 }
 
 /// The folder of VS Code's last active window (or of its first open one), from its storage.
@@ -76,8 +79,10 @@ fn project_in(storage: &Value) -> Option<PathBuf> {
         .find_map(|w| w["folder"].as_str().and_then(path_of_uri))
 }
 
-fn open_project() -> Result<PathBuf, String> {
-    let file = std::env::var("APPDATA").map(|d| PathBuf::from(d).join("Code\\User\\globalStorage\\storage.json")).map_err(|e| e.to_string())?;
+/// The folder open in VS Code (its settings under %APPDATA% on Windows, ~/.config elsewhere).
+pub(crate) fn open_project() -> Result<PathBuf, String> {
+    let config = std::env::var_os(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }).map(PathBuf::from).or_else(|| crate::apps::home_dir().map(|h| h.join(".config"))).ok_or("VS Code has no project open, Sir.")?;
+    let file = config.join("Code").join("User").join("globalStorage").join("storage.json");
     let storage: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|_| "VS Code has no project open, Sir.".to_string())?).map_err(|e| e.to_string())?;
     project_in(&storage).filter(|p| p.is_dir()).ok_or_else(|| "VS Code has no project folder open, Sir.".to_string())
 }
@@ -184,7 +189,7 @@ static FAILED_TEST: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^test (\S+) \.\.
 static TEST_RESULT: LazyLock<Regex> = LazyLock::new(|| re(r"(?m)^test result: \w+\. (\d+) passed; (\d+) failed"));
 
 /// The errors of a cargo run: (file, line, message), each once.
-fn rustc_errors(output: &str) -> Vec<(String, u32, String)> {
+pub(crate) fn rustc_errors(output: &str) -> Vec<(String, u32, String)> {
     let mut out: Vec<(String, u32, String)> = Vec::new();
     for c in RUSTC_ERROR.captures_iter(output) {
         let e = (c[1].trim().to_string(), c[2].parse().unwrap_or(1), c[3].to_string());
@@ -264,6 +269,7 @@ mod tests {
         assert_eq!(project_in(&only_opened), Some(PathBuf::from("d:/Code/demo")));
         assert_eq!(project_in(&json!({})), None);
         assert_eq!(path_of_uri("file:///d%3A/a%2"), Some(PathBuf::from("d:/a%2")), "a cut-off escape stays as it is");
+        assert_eq!(path_of_uri("file:///home/max/Code/demo%20app"), Some(PathBuf::from("/home/max/Code/demo app")), "a Unix path keeps its root");
     }
 
     #[test]

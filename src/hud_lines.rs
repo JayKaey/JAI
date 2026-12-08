@@ -100,7 +100,11 @@ fn words_now() -> Option<(String, bool, f32)> {
 /// What a tool is doing, in the words shown under the emblem.
 pub fn step_phrase(tool: &str) -> &'static str {
     let has = |words: &[&str]| words.iter().any(|w| tool.contains(w));
-    if has(&["calendar"]) {
+    if has(&["workshop"]) {
+        "in the workshop"
+    } else if has(&["pc_setting"]) {
+        "changing a setting"
+    } else if has(&["calendar"]) {
         "reading your calendar"
     } else if has(&["school", "webuntis", "timetable"]) {
         "reading your timetable"

@@ -332,6 +332,8 @@ pub fn wake(source: &str) {
 const GAME_FOLDERS: &[&str] = &[
     "\\steamapps\\common\\",
     "\\epic games\\",
+    "\\epicgames\\",
+    "\\games\\heroic\\",
     "\\xboxgames\\",
     "\\ea games\\",
     "\\ubisoft game launcher\\games\\",
@@ -374,11 +376,22 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
 
 /// The running game, if any: a listed program or one started from a game folder.
 fn detect_game(sys: &mut System, games: &[String]) -> Option<String> {
-    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::OnlyIfNotSet));
+    let kind = ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::OnlyIfNotSet);
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, if cfg!(unix) { kind.with_cmd(sysinfo::UpdateKind::OnlyIfNotSet) } else { kind });
     sys.processes().values().find_map(|p| {
         let path = p.exe().map(|e| e.to_string_lossy().into_owned()).unwrap_or_default();
-        game_title(&path, &p.name().to_string_lossy(), games)
+        game_title(&path, &p.name().to_string_lossy(), games).or_else(|| {
+            let cmd = p.cmd().first()?.to_string_lossy().into_owned();
+            game_title(&cmd, wine_program(&cmd)?, games)
+        })
     })
+}
+
+/// The Windows program a Wine or Proton process runs, from its command's first word: Linux
+/// shows only the loader for it, named after a thread (2026-12-08: Fortnite was "GameThread",
+/// its program unreadable, so it counted as no game and the workshop could take the card).
+fn wine_program(cmd: &str) -> Option<&str> {
+    cmd.rsplit(['\\', '/']).next().filter(|name| name.to_ascii_lowercase().ends_with(".exe"))
 }
 
 /// Once a second: notes when JAI speaks; every `poll_secs`: the game and idle checks.
@@ -632,6 +645,14 @@ mod tests {
         // On Linux Minecraft is "java" from its launcher's runtime; another Java program is no game.
         assert_eq!(t("/home/max/.local/share/LabyMod/runtime/java-runtime-epsilon/bin/java", "java").as_deref(), Some("Minecraft"));
         assert_eq!(t("/usr/lib/jvm/java-21-openjdk/bin/java", "java"), None);
+        // Under Wine or Proton the program is only in the command; the process is a thread's name.
+        let wine = r"Z:\run\media\max\Data\EpicGames\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe";
+        assert_eq!(t("", "GameThread"), None);
+        assert_eq!(wine_program(wine).and_then(|name| t(wine, name)).as_deref(), Some("Fortnite"));
+        assert_eq!(t(r"Z:\home\max\Games\Heroic\Hades\Hades.exe", "Hades.exe").as_deref(), Some("Hades"));
+        assert_eq!(wine_program(r"C:\windows\system32\explorer.exe").and_then(|name| t(r"C:\windows\system32\explorer.exe", name)), None);
+        assert_eq!(wine_program("/usr/bin/kwin_wayland"), None);
+        assert_eq!(t("/home/max/.config/heroic/tools/wine/bin/wineserver", "wineserver"), None);
         // Not games: Wallpaper Engine lives under steamapps too; launchers, helpers, Steam itself.
         assert_eq!(t(r"C:\Program Files (x86)\Steam\steamapps\common\wallpaper_engine\wallpaper64.exe", "wallpaper64.exe"), None);
         // (jai.log 2026-11-20: Wallpaper Engine's own window, bin\ui32.exe, counted as a game.)

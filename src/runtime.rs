@@ -33,11 +33,70 @@ pub const SLOT_SIDE: u32 = 2;
 const SLOTS: u32 = 3;
 /// How long the engine may take to load the model (a cold disk reads 1.3 GB slowly).
 const LOAD_WINDOW: Duration = Duration::from_secs(120);
-/// The stock model (`config::PRIMARY_MODEL`) as it was when it was chosen: the revision of its
-/// repository it is fetched at, and the file's SHA-256. What does not match is thrown away:
-/// whoever holds that repository tomorrow sends nothing JAI would load.
-const STOCK_REVISION: &str = "f6d5376be1edb4d416d56da11e5397a961aca8ae";
-const STOCK_SHA256: &str = "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223";
+/// The stock models as they were when they were chosen (the voice brain's and the Workshop's
+/// two): the revision of its repository each is fetched at, and the file's SHA-256. What does
+/// not match is thrown away: whoever holds a repository tomorrow sends nothing JAI would load.
+const PINNED: &[(&str, &str, &str)] = &[
+    (crate::config::PRIMARY_MODEL, "f6d5376be1edb4d416d56da11e5397a961aca8ae", "aaf42c8b7c3cab2bf3d69c355048d4a0ee9973d48f16c731c0520ee914699223"),
+    (crate::config::WORKSHOP_MODEL, "0f80fb29e615e72e1361b5db2436ff7980a7043f", "fff248f2de2483c2c2a363c697cf8aec5f245baabdabf06679d3eb9f7824d7b8"),
+    (crate::config::WORKSHOP_SMALL_MODEL, "64b0493d34a5ca4c1b4ad67bb99b41d74b4f07d6", "14963c6830ae8287ad42a53c0fd87ca9fc67a8de8da1d18e3a076a348e96a32f"),
+];
+
+/// A stock model's pinned revision and SHA-256.
+fn pinned(spec: &str) -> Option<(&'static str, &'static str)> {
+    PINNED.iter().find(|p| p.0 == spec.trim()).map(|p| (p.1, p.2))
+}
+
+/// How an engine runs: the voice brain's (`voice`) or the Workshop's (`workshop::profile`).
+#[derive(Debug, Clone)]
+pub struct Profile {
+    /// Its program's folder (`runtime/llama`).
+    pub engine_dir: PathBuf,
+    pub models_dir: PathBuf,
+    /// The model it starts with: "owner/repository/file.gguf" on Hugging Face, or a file of
+    /// `models_dir` (`LlmRuntime::model` is the one in use).
+    pub model: String,
+    /// Tokens of context per slot, and how many slots.
+    pub ctx: u32,
+    pub slots: u32,
+    /// Threads (0: its own choice, the processor's cores).
+    pub threads: u32,
+    /// The port it tries first.
+    pub port: u16,
+    /// The rest of its command line.
+    pub args: Vec<String>,
+    /// Its log, beside `jai.log`.
+    pub log: &'static str,
+    /// How long loading may take.
+    pub load_window: Duration,
+    /// Below everything Sir does, so a game keeps every core: Linux `SCHED_IDLE`, Windows' idle
+    /// class (else a little below him).
+    pub idle: bool,
+    /// Where it computes, as the HUD says it ("on the processor").
+    pub place: &'static str,
+}
+
+impl Profile {
+    /// The voice brain: one window per slot, and a model that can reason does so only when asked
+    /// to. The engine keeps prompts it has read in memory to answer a repeated one at once: up
+    /// to 8 GB as it comes, a quarter of one here (a few dozen of his short prompts).
+    pub fn voice(cfg: &JaiConfig) -> Self {
+        Self {
+            engine_dir: PathBuf::from(&cfg.llm_runtime_dir),
+            models_dir: PathBuf::from(&cfg.llm_models_dir),
+            model: cfg.primary_model.clone(),
+            ctx: cfg.num_ctx,
+            slots: SLOTS,
+            threads: cfg.num_thread,
+            port: cfg.llm_port,
+            args: ["--no-webui", "--reasoning", "off", "--cache-ram", "256"].map(String::from).to_vec(),
+            log: "jai-llm.log",
+            load_window: LOAD_WINDOW,
+            idle: false,
+            place: "on the processor",
+        }
+    }
+}
 
 /// Whether a phone with this much memory has no room for the language model beside his ears and
 /// voice: Android ended him over and over with it on a 6 GB phone (2026-12-06). 8 GB phones
@@ -69,10 +128,7 @@ pub struct LlmRuntime {
     models_dir: PathBuf,
     /// The model in use: "owner/repository/file.gguf" on Hugging Face, or a file of `models/llm`.
     model: Mutex<String>,
-    /// Tokens of context per slot.
-    ctx: u32,
-    /// Threads the engine may use (0: its own choice, the processor's cores).
-    threads: u32,
+    profile: Profile,
     log_path: PathBuf,
     status: watch::Sender<EngineStatus>,
     child: Mutex<Option<Child>>,
@@ -86,19 +142,24 @@ pub struct LlmRuntime {
 }
 
 impl LlmRuntime {
-    /// Starts the engine in the background; `wait_ready`/`settled` tell callers when it is usable.
+    /// Starts the voice brain's engine in the background; `wait_ready`/`settled` tell callers
+    /// when it is usable.
     pub fn start(cfg: &JaiConfig) -> Arc<Self> {
-        let port = free_port(cfg.llm_port);
+        Self::start_with(cfg, Profile::voice(cfg))
+    }
+
+    /// Starts an engine as `profile` says, in the background.
+    pub fn start_with(cfg: &JaiConfig, profile: Profile) -> Arc<Self> {
+        let port = free_port(profile.port);
         let (status, _) = watch::channel(EngineStatus { phase: Phase::Starting, detail: "starting the language engine…".into() });
         let runtime = Arc::new(Self {
             url: format!("http://127.0.0.1:{port}"),
             port,
-            engine: engine_binary(Path::new(&cfg.llm_runtime_dir)).map(|p| absolute(&p)),
-            models_dir: absolute(Path::new(&cfg.llm_models_dir)),
-            model: Mutex::new(cfg.primary_model.clone()),
-            ctx: cfg.num_ctx,
-            threads: cfg.num_thread,
-            log_path: Path::new(&cfg.log_file).with_file_name("jai-llm.log"),
+            engine: engine_binary(&profile.engine_dir).map(|p| absolute(&p)),
+            models_dir: absolute(&profile.models_dir),
+            model: Mutex::new(profile.model.clone()),
+            log_path: Path::new(&cfg.log_file).with_file_name(profile.log),
+            profile,
             status,
             child: Mutex::new(None),
             #[cfg(windows)]
@@ -140,7 +201,7 @@ impl LlmRuntime {
     }
 
     fn ready_detail(&self) -> String {
-        format!("built-in engine · {} · on the processor", model_file(&self.model()).trim_end_matches(".gguf"))
+        format!("built-in engine · {} · {}", model_file(&self.model()).trim_end_matches(".gguf"), self.profile.place)
     }
 
     /// Ok once the engine can serve requests. Waits while it is starting; fails fast while a
@@ -204,9 +265,13 @@ impl LlmRuntime {
             }
         }
         let model = self.fetch_model().await?;
+        // (Stopped while the model came: a game started, or the job was stopped. No engine now.)
+        if self.stopping.load(Ordering::Acquire) {
+            return Err("stopped".into());
+        }
         self.set_status(Phase::Starting, "starting the built-in engine…");
         self.spawn_engine(engine, &model)?;
-        self.wait_healthy(LOAD_WINDOW).await
+        self.wait_healthy(self.profile.load_window).await
     }
 
     /// Restarts the engine if it stops unexpectedly (out of memory, a crash).
@@ -281,9 +346,9 @@ impl LlmRuntime {
             return Err("the download ended early; it goes on from there at the next start".into());
         }
         let checked = part.clone();
-        let stock = spec == crate::config::PRIMARY_MODEL;
-        // (Hashing 1.3 GB takes seconds: off the runtime's threads.)
-        let sound = tokio::task::spawn_blocking(move || is_gguf(&checked) && (!stock || crate::installer::sha256(&checked).is_ok_and(|sum| sum == STOCK_SHA256))).await.unwrap_or(false);
+        let want = pinned(&spec).map(|(_, sha)| sha);
+        // (Hashing gigabytes takes seconds: off the runtime's threads.)
+        let sound = tokio::task::spawn_blocking(move || is_gguf(&checked) && want.is_none_or(|want| crate::installer::sha256(&checked).is_ok_and(|sum| sum == want))).await.unwrap_or(false);
         if !sound {
             let _ = std::fs::remove_file(&part);
             return Err(format!("what {url} sent is not the model: it is thrown away"));
@@ -298,20 +363,7 @@ impl LlmRuntime {
         let log_err = log.try_clone().map_err(|e| e.to_string())?;
         let dir = engine.parent().unwrap_or(Path::new("."));
         let mut cmd = Command::new(engine);
-        cmd.arg("-m")
-            .arg(model)
-            .args(["--host", "127.0.0.1", "--port", &self.port.to_string()])
-            // One window per slot; a model that can reason does so only when asked to. The
-            // engine keeps prompts it has read in memory to answer a repeated one at once: up
-            // to 8 GB as it comes, a quarter of one here (a few dozen of his short prompts).
-            .args(["-c", &(self.ctx * SLOTS).to_string(), "-np", &SLOTS.to_string(), "--no-webui", "--reasoning", "off", "--cache-ram", "256"])
-            .current_dir(dir)
-            .stdin(Stdio::null())
-            .stdout(Stdio::from(log))
-            .stderr(Stdio::from(log_err));
-        if self.threads > 0 {
-            cmd.args(["-t", &self.threads.to_string()]);
-        }
+        cmd.args(command_line(&self.profile, self.port, model)).current_dir(dir).stdin(Stdio::null()).stdout(Stdio::from(log)).stderr(Stdio::from(log_err));
         // Settings of a llama.cpp of Sir's own must not leak into the private engine.
         for (key, _) in std::env::vars_os() {
             if key.to_string_lossy().to_ascii_uppercase().starts_with("LLAMA_") {
@@ -323,16 +375,18 @@ impl LlmRuntime {
         cmd.env("LD_LIBRARY_PATH", dir);
         // He thinks on every core for a few seconds at a time, and below everything Sir is doing:
         // a game, a video or a build keeps the processor, and he takes what they leave (on an
-        // idle PC, all of it). No console window.
+        // idle PC, all of it). An idle engine takes only what every other program leaves. No
+        // console window.
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
             const CREATE_NO_WINDOW: u32 = 0x0800_0000;
             const BELOW_NORMAL_PRIORITY_CLASS: u32 = 0x0000_4000;
-            cmd.creation_flags(CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS);
+            const IDLE_PRIORITY_CLASS: u32 = 0x0000_0040;
+            cmd.creation_flags(CREATE_NO_WINDOW | if self.profile.idle { IDLE_PRIORITY_CLASS } else { BELOW_NORMAL_PRIORITY_CLASS });
         }
         #[cfg(target_os = "linux")]
-        tie_to_me(&mut cmd);
+        tie_to_me(&mut cmd, self.profile.idle);
         let child = cmd.spawn().map_err(|e| format!("{}: {e}", engine.display()))?;
         #[cfg(windows)]
         if !self.job.as_ref().is_some_and(|job| job.assign(&child)) {
@@ -467,14 +521,27 @@ pub fn model_file(spec: &str) -> &str {
     spec.trim().rsplit(['/', '\\']).next().unwrap_or(spec)
 }
 
-/// Where a model named "owner/repository/file.gguf" is fetched from (the stock one at its
+/// An engine's command line after its program: the model, its private port, one window per
+/// slot, then the profile's own arguments.
+fn command_line(profile: &Profile, port: u16, model: &Path) -> Vec<std::ffi::OsString> {
+    let mut line: Vec<std::ffi::OsString> = vec!["-m".into(), model.into()];
+    let (c, np) = ((profile.ctx * profile.slots).to_string(), profile.slots.to_string());
+    line.extend(["--host", "127.0.0.1", "--port", &port.to_string(), "-c", &c, "-np", &np].map(Into::into));
+    line.extend(profile.args.iter().map(Into::into));
+    if profile.threads > 0 {
+        line.extend(["-t".into(), profile.threads.to_string().into()]);
+    }
+    line
+}
+
+/// Where a model named "owner/repository/file.gguf" is fetched from (a stock one at its
 /// pinned revision); a bare file name has no source but `models/llm`. (Nothing but a plain
 /// path below huggingface.co is ever asked for.)
 fn model_url(spec: &str) -> Option<String> {
     let spec = spec.trim();
     let parts: Vec<&str> = spec.split('/').collect();
     let plain = |p: &&str| !p.is_empty() && !p.starts_with('.') && p.chars().all(|c| c.is_ascii_alphanumeric() || "-_.".contains(c));
-    let revision = if spec == crate::config::PRIMARY_MODEL { STOCK_REVISION } else { "main" };
+    let revision = pinned(spec).map_or("main", |(revision, _)| revision);
     (parts.len() == 3 && parts.iter().all(plain) && parts[2].to_lowercase().ends_with(".gguf")).then(|| format!("https://huggingface.co/{}/{}/resolve/{revision}/{}", parts[0], parts[1], parts[2]))
 }
 
@@ -510,15 +577,20 @@ fn log_tail(path: &Path, lines: usize) -> String {
 /// Linux: the child is killed when the thread that starts it ends, so with JAI however he ends
 /// (the twin of the Windows job object), and runs a little below him. Killed, not asked: after
 /// a killed JAI the engine went on computing through two SIGTERMs, for half a minute and more,
-/// a core busy for no one. (`launch` runs on a runtime worker, a thread that stays.)
+/// a core busy for no one. (`launch` runs on a runtime worker, a thread that stays.) An `idle`
+/// child is scheduled only when no other program wants a core (`SCHED_IDLE`), its threads too.
 #[cfg(target_os = "linux")]
-fn tie_to_me(cmd: &mut Command) {
+fn tie_to_me(cmd: &mut Command, idle: bool) {
     use std::os::unix::process::CommandExt;
-    // SAFETY: only the async-signal-safe prctl and setpriority run between fork and exec.
+    // SAFETY: only the async-signal-safe prctl, sched_setscheduler and setpriority run between
+    // fork and exec.
     unsafe {
-        cmd.pre_exec(|| {
+        cmd.pre_exec(move || {
             libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
-            libc::setpriority(libc::PRIO_PROCESS as _, 0, 5);
+            if idle {
+                libc::sched_setscheduler(0, libc::SCHED_IDLE, &libc::sched_param { sched_priority: 0 });
+            }
+            libc::setpriority(libc::PRIO_PROCESS as _, 0, if idle { 19 } else { 5 });
             Ok(())
         });
     }
@@ -597,12 +669,33 @@ mod tests {
     fn a_model_is_named_by_its_source_and_kept_as_its_file() {
         let spec = crate::config::PRIMARY_MODEL;
         assert_eq!(model_file(spec), "Qwen3.5-2B-Q4_K_M.gguf");
-        // The stock model comes from the revision it was chosen at; one Sir names, from its newest.
-        assert_eq!(model_url(spec), Some(format!("https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/{STOCK_REVISION}/Qwen3.5-2B-Q4_K_M.gguf")));
+        // A stock model comes from the revision it was chosen at; one Sir names, from its newest.
+        assert_eq!(model_url(spec).as_deref(), Some("https://huggingface.co/unsloth/Qwen3.5-2B-GGUF/resolve/f6d5376be1edb4d416d56da11e5397a961aca8ae/Qwen3.5-2B-Q4_K_M.gguf"));
         assert_eq!(model_url("owner/some-GGUF/some.Q4_K_M.gguf").as_deref(), Some("https://huggingface.co/owner/some-GGUF/resolve/main/some.Q4_K_M.gguf"));
         assert_eq!(model_file("my-own.gguf"), "my-own.gguf");
         for local in ["my-own.gguf", "qwen3.5:4b", "a/b/c.bin", "a/../c.gguf", "https://evil.example/x/y.gguf", "a/b/c d.gguf", ""] {
             assert_eq!(model_url(local), None, "{local}");
+        }
+    }
+
+    /// The voice brain's engine starts as it always did (the Workshop's has a profile of its own).
+    #[test]
+    fn the_voice_engine_keeps_its_command_line() {
+        let mut cfg = JaiConfig { num_ctx: 8192, num_thread: 0, ..Default::default() };
+        let line = |cfg: &JaiConfig| command_line(&Profile::voice(cfg), 11435, Path::new("m.gguf")).iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
+        assert_eq!(line(&cfg), "-m m.gguf --host 127.0.0.1 --port 11435 -c 24576 -np 3 --no-webui --reasoning off --cache-ram 256");
+        cfg.num_thread = 6;
+        assert!(line(&cfg).ends_with("--cache-ram 256 -t 6"));
+    }
+
+    /// Every stock model is pinned to a revision and a SHA-256, and fetched at that revision.
+    #[test]
+    fn every_stock_model_is_pinned() {
+        let hex = |s: &str, n: usize| s.len() == n && s.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+        for (spec, revision, sha) in PINNED {
+            assert!(hex(revision, 40) && hex(sha, 64), "{spec}");
+            let (repo, file) = spec.rsplit_once('/').unwrap();
+            assert_eq!(model_url(spec), Some(format!("https://huggingface.co/{repo}/resolve/{revision}/{file}")), "{spec}");
         }
     }
 
@@ -628,7 +721,7 @@ mod tests {
         let started = std::thread::spawn(|| {
             let mut cmd = Command::new("sh");
             cmd.args(["-c", "trap '' TERM; exec sleep 30"]).stdin(Stdio::null());
-            tie_to_me(&mut cmd);
+            tie_to_me(&mut cmd, false);
             cmd.spawn().expect("sh starts")
         });
         let mut child = started.join().expect("the thread ends");

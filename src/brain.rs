@@ -340,7 +340,7 @@ impl ToolTagFilter {
 }
 
 /// Tool calls written as text: `{"name": …, "arguments": …}`, `{"function": {…}}` or a list.
-fn text_tool_calls(raw: &str) -> Vec<Value> {
+pub(crate) fn text_tool_calls(raw: &str) -> Vec<Value> {
     let trimmed = raw.trim().trim_start_matches("```json").trim_start_matches("```").trim_end_matches("```").trim();
     let Ok(v) = serde_json::from_str::<Value>(trimmed) else { return Vec::new() };
     let items = match v {
@@ -1001,7 +1001,9 @@ impl Brain {
         // "Did you mean: create a protocol called 'no think', Sir?" (`ask_first`): yes carries
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
-        let answered = (!crate::live_self_tester::dry()).then(|| crate::ask_first::answer(&text)).flatten();
+        // Then his workshop's question ("May I edit two files, Sir?"): its answer goes to the job.
+        let workshop_answer = (!crate::live_self_tester::dry()).then(|| crate::workshop::answer(&text)).flatten();
+        let answered = (!crate::live_self_tester::dry() && workshop_answer.is_none()).then(|| crate::ask_first::answer(&text)).flatten();
         let step = Instant::now();
         let history_mark = self.inner.history.lock().await.messages.len();
         // A dry run (the live self-test) decides everything and leaves no trace.
@@ -1199,6 +1201,10 @@ impl Brain {
             self.inner.tools.focus.clear_offer();
             info!("[LATER] '{text}' → {args}");
             Some(Intent::Tool { name: crate::later::TOOL, args })
+        } else if let Some(line) = workshop_answer {
+            self.inner.tools.focus.clear_offer();
+            info!("[WORKSHOP] '{text}' answers the workshop's question");
+            Some(Intent::Answer(line))
         } else if let Some(answer) = answered {
             // His answer to "Did you mean …?": the call he held back is carried out, or not.
             self.inner.tools.focus.clear_offer();
@@ -1693,7 +1699,7 @@ impl Brain {
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
         // So are his answer to a question that waits, a sentence about what he just did and an
         // order for another PC ("mute Max's PC" mutes Max's).
-        if crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() {
+        if crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() {
             return false;
         }
         let routed = crate::intent_engine::route(&text, &ctx);
@@ -2947,6 +2953,13 @@ impl Brain {
         // Sir's message only (a model given no tools says it is done).
         const NOTHING_DONE: &str = "(Nothing was done for this: tell Sir in one sentence that you cannot do it.)";
         let undone = routed.is_none() && st.last_tool.is_none() && crate::examples::asks_a_deed(request);
+        // An order no tool of his carries out goes to his workshop, whose coding model does it
+        // step by step and asks before each change (`workshop`).
+        if undone && !crate::platform::hands_off() && !crate::live_self_tester::dry() && crate::workshop::takes(cfg) {
+            info!("[WORKSHOP] No tool for '{}': handed over", crate::crash_guard::clip(request, 80));
+            st.say(&crate::workshop::hand_over(&self.inner.tools, request));
+            return (model, false);
+        }
         // Built once per turn so every round re-uses the same prompt (and the engine's cache).
         let earlier = (!isolate).then(|| self.inner.summary.lock().unwrap_or_else(|e| e.into_inner()).clone());
         let mut live = crate::context::build(&self.inner.tools, request, earlier, !isolate).await;
@@ -3967,7 +3980,7 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     }
     // His answer to a question of his own that waits ("Did you mean …?": `ask_first`) or to
     // the orders he offers (`did_you_mean`): understood, by no tool of its own.
-    if crate::ask_first::would_answer(text) || crate::did_you_mean::would_answer(text) {
+    if crate::ask_first::would_answer(text) || crate::workshop::would_answer(text) || crate::did_you_mean::would_answer(text) {
         return Some(Fast::Other);
     }
     // "Throw it on all monitors" a moment after the live background was switched on (`just_did`).

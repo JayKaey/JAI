@@ -1803,7 +1803,7 @@ impl Jai {
             // He asked "Did you mean …?" (`ask_first`) or offers the orders he does know
             // (`did_you_mean`), and Sir answers ("yes", "no", "the second one"): the answer is
             // his to hear, with or without his name in it.
-            if crate::ask_first::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) {
+            if crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) {
                 info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
                 crate::hud_lines::settled(&transcript.text);
                 self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("answer".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });

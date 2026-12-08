@@ -48,6 +48,8 @@ pub const TOOLS: &[&str] = &[
     "school_day",
     "pc_helper",
     "code_helper",
+    crate::pc_settings::TOOL,
+    crate::workshop::TOOL,
     "spell_word",
     "put_away",
     "equation",
@@ -118,8 +120,12 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::commute_advisor::wear_command(s).map(|a| ("what_to_wear", a)))
         .or_else(|| crate::kit_school::grades_command(s).map(|a| ("grades", a)))
         .or_else(|| crate::kit_school::school_command(s).map(|a| ("school_day", a)))
+        // (A desktop setting by its words before the PC helper's orders: "turn on night light".)
+        .or_else(|| crate::pc_settings::command(s).map(|a| (crate::pc_settings::TOOL, a)))
         .or_else(|| crate::kit_pc::command(s).map(|a| ("pc_helper", a)))
         .or_else(|| crate::kit_code::command(s).map(|a| ("code_helper", a)))
+        // (After the code helper's own orders: "build my project" is one call, "fix my build" a job.)
+        .or_else(|| crate::workshop::command(s, original).map(|a| (crate::workshop::TOOL, a)))
         .or_else(|| crate::kit_typing::dictation_command(s).map(|a| ("take_dictation", a)))
         .or_else(|| crate::kit_typing::snippet_command(s, original).map(|a| ("type_snippet", a)))
         .or_else(|| crate::kit_typing::keys_command(s).map(|a| ("press_keys", a)))
@@ -186,6 +192,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "school_day" => crate::kit_school::school(ctx, args).await,
         "pc_helper" => crate::kit_pc::run(args).await,
         "code_helper" => crate::kit_code::run(ctx, args).await,
+        crate::pc_settings::TOOL => crate::pc_settings::run(args).await,
+        crate::workshop::TOOL => crate::workshop::run(ctx, args).await,
         "spell_word" => crate::kit_voice::spell(args),
         "put_away" => crate::kit_notes::place(args),
         "birthdays" => crate::kit_notes::birthday(args),
@@ -232,7 +240,9 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
             || name == crate::docs::TOOL
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
-            || (name == "code_helper" && crate::kit_code::only_looks(args)))
+            || (name == "code_helper" && crate::kit_code::only_looks(args))
+            || (name == crate::pc_settings::TOOL && crate::pc_settings::only_looks(args))
+            || (name == crate::workshop::TOOL && crate::workshop::only_looks(args)))
 }
 
 pub fn stays_inside(name: &str, args: &Value) -> bool {

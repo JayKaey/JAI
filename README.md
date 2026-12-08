@@ -553,6 +553,98 @@ its apps and taskbar). "Dark mode" alone is still his own look.
 `SetThreadExecutionState`; "keep the screen on" holds the screen on as well. It ends by itself, or
 at "let the PC sleep again", and "what is scheduled?" tells until when. It lasts while he runs.
 
+## Desktop settings by word
+
+The settings changed most are changed at once, without the language model, and read back to be
+sure: "move my taskbar to the top", "make my taskbar hide itself", "make my terminal font 14",
+"make my terminal 30 percent transparent", "turn on night light", "Nachtlicht an". "Is night
+light on?" only reads. "Undo that" puts the old value back.
+
+- **On KDE:**
+  - the taskbar: where it stands, hiding itself, height, floating, width, see-through and alignment;
+  - the clock's seconds, night light, animations, opening files with one click, and when the screen locks itself;
+  - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through.
+- **On Windows:**
+  - the taskbar's alignment and hiding itself;
+  - the clock's seconds, file extensions and hidden files;
+  - Windows Terminal's font size and see-through.
+
+Each setting is a recipe in `assets/pc_settings.json`: where the setting lives, the words for it
+and its values. A new one needs no code. Anything else about the desktop goes to the Workshop,
+which finds the setting's file and asks before it changes it.
+
+## The Workshop
+
+What no tool of his does, and coding, goes to his workshop: "code me a pomodoro timer app in
+Rust", "fix the failing test in my project", "programmier mir ein Spiel". The workshop is a
+coding model on the PC (Ornith-1.5-35B-A3B, MIT licence). It works step by step, with tools to:
+- read, search, write and edit files, and run commands;
+- search and read the web;
+- keep a plan;
+- use his own tools and the desktop settings.
+
+Only the job's web searches leave the PC.
+
+- **It asks before every change.** It reads and plans freely, then asks: "May I edit two files and
+  run cargo test, Sir?", with the change shown in its window. Answer "yes", "yes to all" or "no",
+  with what to do instead ("no, use tabs"); German works too. "Yes to all" means no more questions
+  this job, except for what cannot be undone: deleting, pushing, installing, root.
+- **Other orders:**
+  - "How far are you?", "pause the job", "stop the job" and "open the workshop".
+  - "Also add a pause key" adds to the job at work, or the last one.
+  - "Plan only: …" gives a plan and changes nothing.
+  - "Undo that" takes back every file the job changed.
+- **Its window** shows:
+  - the task, where the engine runs and how fast;
+  - the plan, and every step (folding open to its output or change);
+  - the question with YES, YES TO ALL and NO;
+  - a line to add to the job.
+- **Its folder** is the one named; otherwise the project open in VS Code; otherwise the one he last
+  worked in; otherwise home. `AGENTS.md`, `CLAUDE.md` or `JAI.md` there are read first.
+- **What worked is remembered.** After a job of several steps, what worked is kept and offered to
+  the next job like it.
+
+**The model** is fetched once, after a yes, and is chosen by the PC's memory:
+
+| Memory | File | Size |
+|---|---|---|
+| 24 GB or more | APEX I-Mini | 13.5 GB |
+| 16 GB (a Raspberry Pi 5) | IQ2_XXS | 10.3 GB |
+| Less | none: desktop settings only | |
+
+`workshop_model` in `jai_config.json` names another GGUF file instead. The model and its prompt
+cache live in `workshop/` beside J.A.I. (`~/.local/share/jai/workshop` on Linux).
+
+**Games come first.**
+- While no game runs and the graphics card has 3 GB free, as much of the model as fits goes on
+  the card, leaving 1.5 GB free. This uses llama.cpp's Vulkan build, 37 MB, fetched on the first job.
+- When a game starts (one he knows, a Windows game under Wine or Proton included, or the card's
+  free memory falls under half a gigabyte), he stops the engine within seconds and the job waits.
+  After the game it goes on by itself.
+- "Keep working" during a game lets it go on with the processor alone, at idle priority, so the
+  game keeps every core it needs.
+- After 15 minutes without a job (`workshop_idle_minutes`) the engine is unloaded, so it holds
+  nothing while idle.
+
+**How fast**, measured on 2026-12-08 on a PC with an i7-10700F, an RTX 3060 Ti (8 GB) and 32 GB,
+with five test jobs: a new Rust program, a failing test, a rename across three files, a font in a
+config file, and a plan. All five succeeded each way.
+
+| | On the card | On the processor | Beside Fortnite, "keep working" |
+|---|---|---|---|
+| Model | APEX I-Mini | APEX I-Mini | IQ2_XXS |
+| Video memory | 4.5 GB (1.4 GB stays free) | none | none |
+| Memory | about 12.5 GB, most of it the model file | about 14 GB | under 12 GB |
+| Reading | about 180 tokens a second | 30–50 | 15–20 |
+| Writing | about 22 tokens a second | about 8 | 2–5 |
+| A job | 20–45 seconds (the first, with loading: 3 minutes) | 1–4 minutes | 2–16 minutes |
+
+The engine loads in 8 seconds from an SSD. Its system prompt and tools are read once and kept on
+disk (about 240 MB), so later jobs start from them. Beside a game the engine only gets the
+processor's spare time, so letting the job wait for the game's end is usually quicker. The
+Raspberry Pi's model ran here inside a 12 GB memory limit; on a Pi itself it is not yet tested.
+Desktop settings by word take about 30 milliseconds, and "undo that" as long.
+
 ## Undo
 
 "Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
@@ -706,6 +798,11 @@ and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin) and 
 ```
 sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit
 ```
+
+Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
+`kreadconfig6`/`kwriteconfig6`, which come with every Plasma. The Workshop's engine on the card
+is llama.cpp's Vulkan build, fetched on its first job, and uses the same `vulkan-icd-loader` as
+Whisper.
 
 The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
 Dolphin's selection by copying it, so "make a new folder here" needs something selected in that

@@ -517,7 +517,7 @@ pub fn has_card() -> bool {
 
 /// The graphics card Whisper runs on and its free memory (MB): Vulkan's first device, a
 /// discrete card before an integrated one. None without one (or without Vulkan: the phone).
-fn card() -> Option<(String, u64)> {
+pub(crate) fn card() -> Option<(String, u64)> {
     #[cfg(windows)]
     {
         whisper_rs::vulkan::list_devices().into_iter().next().map(|card| (card.name, card.vram.free as u64 / 1_048_576))

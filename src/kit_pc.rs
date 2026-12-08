@@ -497,9 +497,8 @@ fn set_radios(kind: &str, on: bool) -> Result<usize, String> {
 async fn set_dark(dark: bool) -> Result<(), String> {
     tokio::task::spawn_blocking(move || {
         use windows::core::PCWSTR;
-        use windows::Win32::Foundation::{ERROR_SUCCESS, LPARAM, WPARAM};
+        use windows::Win32::Foundation::ERROR_SUCCESS;
         use windows::Win32::System::Registry::{RegSetKeyValueW, HKEY_CURRENT_USER, REG_DWORD};
-        use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
         let (path, light) = (wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize"), u32::from(!dark).to_le_bytes());
         for name in ["AppsUseLightTheme", "SystemUsesLightTheme"] {
             let name = wide(name);
@@ -509,13 +508,23 @@ async fn set_dark(dark: bool) -> Result<(), String> {
             }
         }
         // (The open windows and the taskbar take the new colours on this note.)
-        let area = wide("ImmersiveColorSet");
-        // SAFETY: the string outlives the call, which waits at most a second for each window.
-        let _ = unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), LPARAM(area.as_ptr() as isize), SMTO_ABORTIFHUNG, 1000, None) };
+        tell_windows("ImmersiveColorSet");
         Ok(())
     })
     .await
     .map_err(|e| e.to_string())?
+}
+
+/// Tells every window that a setting of `area` changed ("ImmersiveColorSet", "TraySettings";
+/// empty: any), so the taskbar and Explorer take it without a restart.
+#[cfg(windows)]
+pub(crate) fn tell_windows(area: &str) {
+    use windows::Win32::Foundation::{LPARAM, WPARAM};
+    use windows::Win32::UI::WindowsAndMessaging::{SendMessageTimeoutW, HWND_BROADCAST, SMTO_ABORTIFHUNG, WM_SETTINGCHANGE};
+    let area = wide(area);
+    let named = if area.len() > 1 { LPARAM(area.as_ptr() as isize) } else { LPARAM(0) };
+    // SAFETY: the string outlives the call, which waits at most a second for each window.
+    let _ = unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), named, SMTO_ABORTIFHUNG, 1000, None) };
 }
 
 /// Plasma's colours dark or light (Breeze), as System Settings sets them.

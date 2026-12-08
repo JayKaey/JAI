@@ -467,6 +467,29 @@ mod tests {
         crate::own_windows::pretend(&[]);
     }
 
+    /// Desktop settings by word and the workshop (2026-12-08) through the whole fast path, and
+    /// the orders beside them on their own roads.
+    #[test]
+    fn desktop_settings_and_the_workshop_take_their_roads() {
+        let _dock = crate::hud_dock::test_lock();
+        let road = |said: &str| route(said).unwrap_or_else(|| panic!("{said}: the model"));
+        let mut settings = vec![("make my taskbar hide itself", "taskbar.hiding", "set"), ("JAI, make my terminal font 14", "terminal.font_size", "set"), ("is my taskbar hiding itself?", "taskbar.hiding", "get")];
+        if cfg!(target_os = "linux") {
+            settings.extend([("move my taskbar to the top", "taskbar.position", "set"), ("turn on night light", "night_light", "set"), ("Nachtlicht an", "night_light", "set"), ("is night light on?", "night_light", "get")]);
+        }
+        for (said, id, action) in settings {
+            let (tool, args) = road(said);
+            assert_eq!((tool.as_str(), args["id"].as_str(), args["action"].as_str()), ("pc_setting", Some(id), Some(action)), "{said}: {args}");
+        }
+        for (said, action) in [("code me a pomodoro timer app in Rust", "start"), ("fix the failing test in my project", "start"), ("programmier mir ein Spiel", "start"), ("plan only: a todo app in Rust", "start"), ("open the workshop", "open")] {
+            let (tool, args) = road(said);
+            assert_eq!((tool.as_str(), args["action"].as_str()), ("workshop", Some(action)), "{said}: {args}");
+        }
+        for said in ["open the terminal", "change the theme to mono", "dark mode on", "create a new rust project called Forge", "make the text bigger", "what time is it"] {
+            assert!(route(said).is_none_or(|(tool, _)| tool != "pc_setting" && tool != "workshop"), "{said}");
+        }
+    }
+
     fn same_road(a: &Option<(String, Value)>, b: &Option<(String, Value)>) -> bool {
         match (a, b) {
             (None, None) => true,

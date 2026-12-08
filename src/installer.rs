@@ -43,6 +43,13 @@ const ENGINE: (&str, u64, &str) = if cfg!(target_arch = "aarch64") {
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-x64.tar.gz", 23_454_685, "ab5837cca2317cfb7ecb5f85b550934e7355cd9df74cdde6e106581457034dbb")
 };
 const VOICE_LOCK: (&str, u64, &str) = ("https://github.com/k2-fsa/sherpa-onnx/releases/download/speaker-recongition-models/wespeaker_en_voxceleb_resnet34_LM.onnx", 26_530_550, "e9848563da86f263117134dfd7ad63c92355b37de492b55e325400c9d9c39012");
+/// The Workshop's engine on an x86-64 PC: the same release's Vulkan build, which runs on the
+/// graphics card while no game wants it, and on the processor alone (`--device none`) while one
+/// does. Fetched when the Workshop first starts (`card_engine`).
+#[cfg(windows)]
+const CARD_ENGINE: (&str, u64, &str) = ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-win-vulkan-x64.zip", 39_160_850, "d29a16265d26ef7598209caaf1a544cbfa6abe2858c24b0ce4ae6bff87a76f22");
+#[cfg(not(windows))]
+const CARD_ENGINE: (&str, u64, &str) = ("https://github.com/ggml-org/llama.cpp/releases/download/b12774/llama-b12774-bin-ubuntu-vulkan-x64.tar.gz", 37_166_104, "75b7044df1232bd5bc78ffc753f14a5a44d9f3b5c67228b6103705c57084d02d");
 
 /// The setup a new Windows PC starts with: the newest on J.A.I.'s releases page (the phone page's
 /// `/install` sends there).
@@ -196,20 +203,39 @@ async fn engines(http: &reqwest::Client, config: &ConfigStore, said: &(dyn Fn(St
     if crate::runtime::engine_binary(&dir).is_some() {
         return Ok(());
     }
+    put_engine(http, ENGINE, &dir, said).await
+}
+
+/// llama.cpp's release `engine` unpacked into `dir`, with only the server and what it loads.
+async fn put_engine(http: &reqwest::Client, engine: (&str, u64, &str), dir: &Path, said: &(dyn Fn(String) + Sync)) -> Result<(), String> {
     let archive = dir.with_extension(if cfg!(windows) { "zip" } else { "tar.gz" });
-    fetch(http, ENGINE, &archive, "his engine (llama.cpp)", said).await?;
+    fetch(http, engine, &archive, "his engine (llama.cpp)", said).await?;
     said("Unpacking his engine…".into());
-    let unpacked = unpack(&archive, &dir).await;
+    let unpacked = unpack(&archive, dir).await;
     let _ = std::fs::remove_file(&archive);
     unpacked?;
     // The release's other tools are not his: only the server and what it loads stay (files alone
     // go, so a folder of his own there is never touched).
-    for entry in std::fs::read_dir(&dir).into_iter().flatten().flatten() {
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
         if !entry.file_type().is_ok_and(|t| t.is_dir()) && !engine_keeps(&entry.file_name().to_string_lossy()) {
             let _ = std::fs::remove_file(entry.path());
         }
     }
-    crate::runtime::engine_binary(&dir).map(|_| ()).ok_or("His engine came without its program. Start the installer again.".into())
+    crate::runtime::engine_binary(dir).map(|_| ()).ok_or("His engine came without its program. Start the installer again.".into())
+}
+
+/// The Workshop's engine folder, fetched first if need be: on an x86-64 PC the Vulkan build beside
+/// his own engine (`runtime/llama-vulkan` beside `runtime/llama`), elsewhere (ARM, the Pi) his own.
+pub async fn card_engine(dir: &Path, said: &(dyn Fn(String) + Sync)) -> Result<PathBuf, String> {
+    if !cfg!(target_arch = "x86_64") {
+        return Ok(dir.to_path_buf());
+    }
+    let card = dir.with_file_name(format!("{}-vulkan", dir.file_name().map_or("llama".into(), |n| n.to_string_lossy())));
+    if crate::runtime::engine_binary(&card).is_none() {
+        let http = reqwest::Client::builder().connect_timeout(Duration::from_secs(15)).read_timeout(Duration::from_secs(120)).build().map_err(|e| e.to_string())?;
+        put_engine(&http, CARD_ENGINE, &card, said).await?;
+    }
+    Ok(card)
 }
 
 /// Whether a file of llama.cpp's release is one his engine needs: the server, the libraries it
@@ -220,7 +246,7 @@ fn engine_keeps(name: &str) -> bool {
         return true;
     }
     let library = name.strip_suffix(".dll").or_else(|| name.strip_prefix("lib").and_then(|rest| rest.split_once(".so")).map(|(library, _)| library));
-    library.map(|l| l.strip_prefix("lib").unwrap_or(l)).is_some_and(|l| l.starts_with("ggml-cpu") || ["llama-server-impl", "llama-common", "llama", "mtmd", "ggml", "ggml-base", "omp"].contains(&l))
+    library.map(|l| l.strip_prefix("lib").unwrap_or(l)).is_some_and(|l| l.starts_with("ggml-cpu") || ["llama-server-impl", "llama-common", "llama", "mtmd", "ggml", "ggml-base", "ggml-vulkan", "omp"].contains(&l))
 }
 
 /// J.A.I. in the applications menu.
@@ -279,9 +305,9 @@ mod tests {
     /// either system; the release's other tools go.
     #[test]
     fn the_engine_keeps_only_the_server() {
-        let windows = ["llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-haswell.dll", "libomp.dll", "LICENSE", "LICENSE-curl"];
-        // (The names in release b12774's archives for x86-64 and ARM64.)
-        let linux = ["llama-server", "libllama-server-impl.so", "libllama-common.so", "libllama-common.so.1", "libllama-common.so.1.1.0", "libllama.so.1", "libllama.so.1.1.0", "libmtmd.so.1", "libggml.so.1.1.1", "libggml-base.so.1", "libggml-cpu-skylakex.so", "libggml-cpu-armv8.2_3.so"];
+        let windows = ["llama-server.exe", "llama-server-impl.dll", "llama-common.dll", "llama.dll", "mtmd.dll", "ggml.dll", "ggml-base.dll", "ggml-cpu-haswell.dll", "ggml-vulkan.dll", "libomp.dll", "LICENSE", "LICENSE-curl"];
+        // (The names in release b12774's archives for x86-64 and ARM64, and the Workshop's Vulkan one.)
+        let linux = ["llama-server", "libllama-server-impl.so", "libllama-common.so", "libllama-common.so.1", "libllama-common.so.1.1.0", "libllama.so.1", "libllama.so.1.1.0", "libmtmd.so.1", "libggml.so.1.1.1", "libggml-base.so.1", "libggml-cpu-skylakex.so", "libggml-cpu-armv8.2_3.so", "libggml-vulkan.so"];
         for kept in windows.into_iter().chain(linux) {
             assert!(engine_keeps(kept), "{kept}");
         }
@@ -308,7 +334,7 @@ mod tests {
     /// release on GitHub, held to its size and SHA-256.
     #[test]
     fn everything_a_new_pc_fetches_comes_from_github() {
-        for (url, size, sha) in [ENGINE, VOICE_LOCK] {
+        for (url, size, sha) in [ENGINE, VOICE_LOCK, CARD_ENGINE] {
             assert!(url.starts_with("https://github.com/") && url.contains("/releases/download/"), "{url}");
             assert!(size > 1_000_000, "{url}");
             assert!(sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b)), "{url}");

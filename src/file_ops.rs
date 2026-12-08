@@ -811,6 +811,12 @@ pub fn resolve_new(raw: &str, focus_dir: Option<&Path>) -> Result<PathBuf, Strin
     Ok(focus_dir.map(Path::to_path_buf).unwrap_or_else(|| home.join("Documents")).join(expanded))
 }
 
+tokio::task_local! {
+    /// Set while a change Sir approved in his workshop is written (`workshop_tools`): his own
+    /// source is open to it, as it is to `patch_own_source`.
+    pub static APPROVED: bool;
+}
+
 /// Writing here could break Windows, Linux or JAI himself.
 fn check_writable(path: &Path) -> Result<(), String> {
     // ("~/../../etc/hosts" is /etc/hosts.)
@@ -839,7 +845,7 @@ fn check_writable(path: &Path) -> Result<(), String> {
     }
     if let Ok(root) = crate::self_improve::project_root() {
         let src = same_path_key(&root.join("src"));
-        if key.starts_with(&src) || key == same_path_key(&root.join("Cargo.toml")) {
+        if (key.starts_with(&src) || key == same_path_key(&root.join("Cargo.toml"))) && !APPROVED.try_with(|yes| *yes).unwrap_or(false) {
             return Err("That is my own source code: use patch_own_source, which compile-checks the change and rolls it back if it breaks.".into());
         }
     }
