@@ -164,8 +164,8 @@ impl Core {
             mk(&ring_path(r * 0.70, 48, r * 0.05, 4), (INK, 0.35), 1.0, 55.0, true, 0.0),
             mk(&arcs_path(r * 0.56, 5, 0.3), (DEEP, 0.9), 1.5, 21.0, true, 5.0),
         ];
-        // The hub: a faint disc with a bright rim.
-        let hub = shape(Some((ACCENT, 0.12)), Some((ACCENT, 1.0)), 2.0);
+        // The hub: a bright rim and black inside (a disc of the accent on black reads olive).
+        let hub = shape(None, Some((ACCENT, 1.0)), 2.0);
         let rr = r * 0.34;
         hub.setPath(Some(&UIBezierPath::bezierPathWithOvalInRect(rect(-rr, -rr, 2.0 * rr, 2.0 * rr)).CGPath()));
         glow(&hub, 14.0, 1.0);
@@ -208,6 +208,8 @@ pub struct Ui {
     battery: Retained<UILabel>,
     you: Retained<UILabel>,
     jai: Retained<UILabel>,
+    /// The room the two lines have, each read from its top edge.
+    heights: (f64, f64),
     pub field: Retained<UITextField>,
     talk_plate: Retained<CAShapeLayer>,
     talk_label: Retained<UILabel>,
@@ -332,7 +334,7 @@ impl Ui {
         }
         root.addSubview(&talk);
 
-        Ui { root, core, lamp, link, battery, you, jai, field, talk_plate, talk_label, state: Cell::new(St::Idle), size: (w, h) }
+        Ui { root, core, lamp, link, battery, you, jai, heights: ((th - 36.0) * 0.38, th - (jy - ty) - 18.0), field, talk_plate, talk_label, state: Cell::new(St::Idle), size: (w, h) }
     }
 
     pub fn set_state(&self, s: St) {
@@ -371,9 +373,18 @@ impl Ui {
 
     pub fn set_you(&self, t: &str) {
         self.you.setText(Some(&NSString::from_str(t)));
+        from_the_top(&self.you, self.heights.0);
     }
 
     pub fn set_jai(&self, t: &str) {
         self.jai.setText(Some(&NSString::from_str(t)));
+        from_the_top(&self.jai, self.heights.1);
     }
+}
+
+/// A label's text from its top edge, as a transcript reads (UILabel centres it in its frame).
+fn from_the_top(l: &UILabel, most: f64) {
+    let f = l.frame();
+    let fit = l.sizeThatFits(CGSize::new(f.size.width, most));
+    l.setFrame(rect(f.origin.x, f.origin.y, f.size.width, fit.height.min(most)));
 }
