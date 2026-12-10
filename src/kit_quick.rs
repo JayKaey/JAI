@@ -528,6 +528,7 @@ type Span = (NaiveTime, NaiveTime);
 
 /// The morning's and the evening's golden hour (the sun between the horizon and six degrees
 /// up) on a day at a place, in local time at `offset_min` east of UTC.
+#[cfg(test)]
 fn golden_hours(lat: f64, lon: f64, day: NaiveDate, offset_min: i32) -> Option<(Span, Span)> {
     use crate::location_engine::sun_times_at;
     let (rise, set) = sun_times_at(lat, lon, day, offset_min, 90.833)?;

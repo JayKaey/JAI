@@ -100,6 +100,31 @@ file (`owner/repo/file.gguf` on Hugging Face, or a file in `models\llm`), `num_t
 many threads it may take (0: as many as the processor has cores). While the processor is busy
 with something else he thinks more slowly.
 
+## How he behaves
+
+Like the butler of the films, he speaks up only when it matters and steps back otherwise.
+
+- **Warns once, then obeys.** Before a delete or an overwrite he says what it costs in one line
+  and waits. Repeat the order, or say "do it anyway" / "trotzdem", and it is done with no second
+  warning. A shutdown or restart first names a running build, install, download or unsaved window.
+- **One gate for what he says on his own.** Guardian warnings, butler cards and dry lines stay
+  quiet in a game, a call, a focus session, over a full-screen app, at night and while you talk.
+  Minor faults are a card only, major ones are said when you are idle, critical ones at once.
+  What was held comes later as one line.
+- **Quiet hours and the late hour.** Settings, Presence: quiet hours (22–07 by default) and the
+  late-night remark (off, 1, 2 or 3 am). "Quiet mode on" / "quiet mode off" is night mode by hand.
+- **Call mode** (Settings, Notices): while Discord, Zoom, Teams or a browser meeting records from
+  the microphone he says nothing unasked and the music goes down to a quarter. Linux reads
+  PipeWire's recording streams through `pactl`, Windows the capture sessions.
+- **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
+  and nothing when nothing did. "Go on" / "weiter" resumes a reply you cut off.
+- **Fewer Sirs.** A reply no longer ends with Sir when one of the last two did.
+
+He stays light: the language engine runs with flash attention and an 8-bit cache
+(`-fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256`), the router answers greedily under a grammar that
+holds it to the tools it was shown, the speaker and sound recognisers free their memory after ten
+idle minutes, and a window nobody watches draws 2 frames a second.
+
 ## The look
 
 Everything he shows is light drawn on black glass: white structure, and one colour for what is
@@ -682,6 +707,43 @@ was refused, JAI asks for your password once (KDE's own dialog, through `pkexec`
 Tailscale's operator (`tailscale set --operator`) and lets your home network (its /24) reach the
 phone port in ufw. Until then the quick tunnel stands in at once, instead of after two more
 Funnel tries.
+
+## iPhone app
+
+J.A.I. has an iPhone app (`ios/`, its own crate, pure Rust: UIKit through objc2 and Core Animation
+layers, no render loop). It records 16 kHz sound, plays J.A.I.'s own voice from the PC and carries
+out what the PC asks of the phone. Everything heavy (Whisper, the language model, Kokoro) runs on
+the PC; the phone only listens, shows and acts.
+
+- **Install (no App Store):** download `JAI-iOS.ipa` from the release and put it on the phone with
+  AltStore, SideStore or Sideloadly and your Apple ID. A free Apple ID signs for 7 days, so the tool
+  re-signs it every 7 days (AltStore and SideStore do it by themselves while they reach your PC).
+  Trust your Apple ID once in Settings > General > VPN & Device Management.
+- **Pairing:** scan the IPHONE APP code in the PC's pairing window with the camera
+  (`jai://pair?u=…&k=…&fp=…`), or paste that link under SET. On the home network the app accepts
+  exactly the PC's certificate (pinned by its fingerprint); through the tunnel it verifies normally.
+- **Use:** hold the key and speak (let go to send), tap once for hands-free (the phone's own voice
+  detector ends the sentence and he listens again after each answer), or type. Orders said into the
+  phone act on the phone; from the PC say "on my phone" / "auf meinem Handy" ("call Max on my
+  phone", "turn on my phone's flashlight", "set an alarm for 7 on my phone", "how much battery does
+  my phone have"). He says so truthfully when the phone is not connected or refused.
+- **Hey Siri, Jay:** Shortcuts app > + > Open URLs > `jai://listen`, named "Jay". iOS unlocks the
+  phone first, and the microphone can only start with the app in front.
+- **What iOS allows:** a call (iOS confirms), FaceTime, a message or WhatsApp with the text filled in
+  (you tap send), mail, links, known apps, Maps, music play/pause/next and library songs, timers and
+  alarms as notifications, reminders, flashlight, brightness, clipboard, Shortcuts, location and
+  battery. It cannot send or call without your tap, switch Wi-Fi or Bluetooth, listen in the
+  background all the time, ring a real alarm without a Shortcut ("JAI Alarm": Get Text from
+  Shortcut Input, then Create Alarm; switch on Alarm via Shortcut in SET), or search Apple Music's
+  catalogue. Torch, brightness and links need the app in front.
+- **The link (API 1)**, served by `satellite.rs` with `X-JAI-Key` on every request:
+  `POST /api/phone/hello` (status, every 60 s), `GET /api/phone/events?since=&wait=` (long poll,
+  25 s at most; each outbox entry is an action `{id, kind, args}`), `POST /api/phone/ack
+  {id, ok, detail}`, `POST /api/tts {text}` (a 24 kHz WAV in his voice), and `audio=1` on
+  `/api/voice` and `/api/chat`, which adds his reply as WAV and keeps the PC quiet. The tools are
+  `phone_do` and `phone_status`. Nothing of it is OS-specific: Linux serves it as Windows does.
+- Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa` when it built.
+  It has been compiled for iOS and run in the simulator by CI, never on a real iPhone.
 
 ## Accounts
 
@@ -1271,3 +1333,53 @@ what is left, and the disk map is offered.
 Every block of a report on the board has a right-click menu (copy, pin, maximize, export to
 Markdown or JSON, close), and new windows are placed so that they never open on each other or
 on the core.
+
+## Everyday helpers
+
+Small helpers with no model and no network, in English and German:
+
+| Say | He does |
+|---|---|
+| "Flip a coin", "roll a d20", "roll two dice", "würfle" | a coin or dice |
+| "Pick a number between 1 and 50", "choose between pizza and pasta" | a random pick |
+| "What day is 100 days from now", "add six weeks to 2 February", "welcher Tag ist in 100 Tagen" | date sums |
+| "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
+| "Subnet for 192.168.1.0/24" | network, broadcast, host range and count |
+| "Base64 encode my clipboard", "sha256 of my clipboard", "pretty print the JSON in my clipboard", "make my clipboard uppercase", "sort the lines in my clipboard", "count the words in my clipboard" | the result back to the clipboard |
+| "Make me a strong password (with 24 characters)" | 8 to 128 characters, to the clipboard only: never said, shown or logged |
+| "Split 84 euros between 3 with 10 percent tip" | a bill split to the cent |
+| "When is golden hour (tomorrow)", "moon phase tonight" | at your home, worked out offline |
+
+Golden hour is the sun from the horizon to six degrees up; the moon's phase is the mean synodic
+month (right to about a day). Days until a date and unit conversions stay with the calculator,
+sunrise and sunset with the sun order. The clipboard is Klipper on KDE.
+
+## Reminders, habits and your day
+
+- **Recurring reminders.** "Every weekday at 7 remind me to take my vitamins", "remind me every
+  Monday at 18:00 to put the bins out", "erinnere mich jeden Montag um 18 Uhr an die Mülltonne".
+  Every day, weekdays, weekends or named weekdays. "What are my recurring reminders" lists them;
+  "cancel the Monday reminder" or "cancel the vitamins reminder" ends one. The time is a local
+  clock time, so it survives the clock change.
+- **Habits.** "Log that I worked out", "I drank water", "did I work out today", "show my streaks",
+  "how long is my reading streak", "ich habe trainiert". After three logs a habit has a usual
+  time; if it is still missing then, one gentle line a day (never in a game, a call or Away Mode).
+- **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
+  gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
+  blocks still ahead into reminders.
+- **Reading list.** "Save this page for later" keeps the page in front (a private window is
+  refused); "what did I save", "open the first one", "remove that one", "clear my reading list".
+
+## Developer orders
+
+- **Standup.** "My standup", "what did I commit today / yesterday / this week": your commits
+  (by `git config user.email`) across your projects folder, ~/Code, ~/Projects and the open VS
+  Code project's neighbours, on a card, with one sentence of counts.
+- **Git on the open project** (VS Code's last folder): "pull" (fast-forward only), "stash my
+  changes", "switch to branch fix-login", "what changed since yesterday", "push" (asks first,
+  never forced). git runs without a shell and never prompts.
+- **Containers and ports.** "Which containers are running", "restart the postgres container"
+  (asks first), "is port 5432 open". Docker, else Podman, on Linux and Windows.
+- **Release and feed watcher.** "Tell me when ripgrep ships a new release", "watch this feed
+  <address>", "what are you watching", "stop watching ripgrep". Checked every hour; each new item
+  is said once and shown on a card.

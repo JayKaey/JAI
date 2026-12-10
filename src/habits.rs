@@ -165,7 +165,7 @@ pub fn run(args: &Value) -> Result<String, String> {
         "streak" => {
             let days = days_of(&logs, &habit);
             if days.is_empty() {
-                return Err(format!("You have no {habit} logged yet, Sir."));
+                return Ok(say(format!("{habit}: nothing logged yet"), format!("You have no {habit} logged yet, Sir.")));
             }
             let (n, best) = streaks(&days, today);
             Ok(say(format!("{habit}: streak {} (best {})", days_word(n), days_word(best)), format!("Your {habit} streak is {}, Sir. Your best is {}.", days_word(n), days_word(best))))
@@ -173,7 +173,7 @@ pub fn run(args: &Value) -> Result<String, String> {
         _ => {
             let names: BTreeSet<&String> = logs.iter().map(|(h, _, _)| h).collect();
             if names.is_empty() {
-                return Err("No habits are logged yet, Sir. Say \"log that I worked out\".".into());
+                return Ok(say("No habits logged yet.", "No habits are logged yet, Sir. Say \"log that I worked out\"."));
             }
             let mut rows: Vec<(String, u32, u32, bool)> = names.into_iter().map(|h| {
                 let days = days_of(&logs, h);
@@ -302,7 +302,7 @@ mod tests {
         assert!(run(&json!({"action": "streak", "habit": "workout"})).unwrap().contains("4 days"));
         assert!(run(&json!({"action": "check", "habit": "workout"})).unwrap().contains("done today"));
         assert!(run(&json!({"action": "streaks"})).unwrap().contains("WORKOUT"));
-        assert!(run(&json!({"action": "streak", "habit": "juggling"})).is_err());
+        assert!(run(&json!({"action": "streak", "habit": "juggling"})).unwrap().contains("no juggling logged yet"), "an empty streak is an answer, not a fault");
     }
 
     #[test]

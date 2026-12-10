@@ -578,6 +578,7 @@ pub async fn home_weather(tools: &ToolContext) -> Result<(Home, CurrentWeather, 
 /// Sunrise and sunset at a place on a day, in its local time (`utc_offset_min` east of UTC):
 /// the sun's upper edge on the horizon, refraction included (NOAA's equations, worked out here
 /// and offline). None in the polar day or night.
+#[cfg(test)]
 pub fn sun_times(lat: f64, lon: f64, date: NaiveDate, utc_offset_min: i32) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
     sun_times_at(lat, lon, date, utc_offset_min, 90.833)
 }
