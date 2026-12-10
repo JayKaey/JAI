@@ -799,6 +799,9 @@ impl Kokoro {
                 }
             };
         }
+        if device == "CPU" {
+            builder = crate::config::lean(builder);
+        }
         let session = builder
             .commit_from_file(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;

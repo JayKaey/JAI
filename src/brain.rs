@@ -80,8 +80,17 @@ enum BrainError {
 /// answered without it. JAI waits quietly (the emblem shows the thinking gyroscope): a model
 /// still loading from a cold disk, or a processor a game has taken, must still end in an answer.
 pub const COLD_START_WINDOW: Duration = Duration::from_secs(90);
-/// The router's answer is one line: a call, or "none".
-const ROUTER_TOKENS: i32 = 96;
+/// The router's answer is a call, "none", or up to three calls (about 25 tokens each).
+const ROUTER_TOKENS: i32 = 80;
+
+/// The router's answer as a grammar of the engine: "Call: none", or up to three lines "Call:",
+/// one of the tools shown and an object (braces may nest). Measured 2026-12-10: the engine
+/// honours `grammar` on `/v1/chat/completions` at no measurable cost per token. None: no tool
+/// name fit to write.
+fn router_grammar(names: &[String]) -> Option<String> {
+    let names: Vec<String> = names.iter().filter(|n| !n.is_empty() && n.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')).map(|n| format!("\"{n}\"")).collect();
+    (!names.is_empty()).then(|| format!("root ::= \"Call: none\" | call (\"\\n\" call){{0,2}}\ncall ::= \"Call: \" ({}) \" \" obj\nobj ::= \"{{\" ([^{{}}\\n] | obj)* \"}}\"\n", names.join(" | ")))
+}
 
 /// The model's tokens for `chars` of prompt text: 4 chars each, rounded up.
 fn estimate_tokens(chars: usize) -> usize {
@@ -794,15 +803,23 @@ impl Brain {
     }
 
     /// A request to the router's slot: one line, the same every time it is asked the same.
-    fn router_request(brief: &str) -> Value {
-        json!({
+    /// Greedy, ended before it invents the next example turn, and held by a grammar to the
+    /// tools shown (`names`) when there are any.
+    fn router_request(brief: &str, names: &[String]) -> Value {
+        let mut body = json!({
             "messages": [{ "role": "system", "content": crate::examples::ROUTER }, { "role": "user", "content": brief }],
             "max_tokens": ROUTER_TOKENS,
-            "temperature": 0.2,
+            "temperature": 0.0,
+            "top_k": 1,
+            "stop": ["\nSir:", "\n\n", "\nNOW"],
             "stream": false,
             "cache_prompt": true,
             "id_slot": crate::runtime::SLOT_ROUTE,
-        })
+        });
+        if let Some(grammar) = router_grammar(names) {
+            body["grammar"] = json!(grammar);
+        }
+        body
     }
 
     /// The history as the model reads it: Sir's words and his own. What he did in between
@@ -900,7 +917,7 @@ impl Brain {
         // (One token each: the prompt is read and nothing is said.)
         let mut talk = Self::talk_request(&cfg, vec![json!({ "role": "system", "content": system }), json!({ "role": "user", "content": "Good day." })], 1);
         talk["stream"] = json!(false);
-        let mut route = Self::router_request("TOOLS\n\nEXAMPLES\n\nNOW\nSir: Good day.");
+        let mut route = Self::router_request("TOOLS\n\nEXAMPLES\n\nNOW\nSir: Good day.", &[]);
         route["max_tokens"] = json!(1);
         let mut read = true;
         for body in [route, talk] {
@@ -2874,7 +2891,7 @@ impl Brain {
             return None;
         }
         let sent = Instant::now();
-        let body = Self::router_request(&brief.message);
+        let body = Self::router_request(&brief.message, &brief.tools);
         let answer = tokio::select! {
             _ = st.req.cancel.cancelled() => return None,
             r = self.inner.client.post(self.url("/v1/chat/completions")).json(&body).timeout(Duration::from_secs(45)).send() => r,
@@ -4102,6 +4119,11 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     None
 }
 
+/// How many sentences `another_way` remembers, and for how long (a sentence said again within
+/// ten seconds is one pass of the fast path, not a read of every way).
+const WAYS_REMEMBERED: usize = 32;
+const WAYS_MEMORY: Duration = Duration::from_secs(10);
+
 thread_local! {
     /// Set while `another_way` is at work on this thread: the routers it asks may ask the
     /// parser, which asks it.
@@ -4161,7 +4183,7 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
     let now = going_on();
     // (What `later` asks to learn how a sentence reads without it is no answer to remember.)
     let unremembered = cfg!(test) || crate::later::asking();
-    let known = if unremembered { None } else { NOT_ANOTHER_WAY.with(|known| known.borrow().iter().find(|(said, then, _, at)| said == text && *then == now && at.elapsed() < Duration::from_secs(2)).map(|(_, _, wording, _)| wording.clone())) };
+    let known = if unremembered { None } else { NOT_ANOTHER_WAY.with(|known| known.borrow().iter().find(|(said, then, _, at)| said == text && *then == now && at.elapsed() < WAYS_MEMORY).map(|(_, _, wording, _)| wording.clone())) };
     if let Some(wording) = known {
         // (The wording is remembered, where it leads is asked again: that is one cheap pass.)
         let found = wording.and_then(|wording| match fast_as_said(&wording) {
@@ -4263,7 +4285,7 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
             let mut known = known.borrow_mut();
             known.retain(|(said, _, _, _)| said != text);
             known.push((text.to_string(), now, found.as_ref().map(|(wording, _)| wording.clone()), Instant::now()));
-            if known.len() > 4 {
+            if known.len() > WAYS_REMEMBERED {
                 known.remove(0);
             }
         });
@@ -5309,13 +5331,26 @@ mod tests {
         let defs = crate::tools::definitions_with(Vec::new());
         for said in ["activate shuffle", "could you put the core away", "track the price of the RTX 5070 and tell me when it drops below 500 euros", "mach mal den Core zu", "make the interface red and hide the system panel"] {
             let brief = crate::examples::brief(said, &defs);
-            let request = Brain::router_request(&brief.message);
+            let request = Brain::router_request(&brief.message, &brief.tools);
             let tokens = estimate_tokens(brief.message.len());
             println!("'{said}': {tokens} tokens to read");
             assert!(tokens <= 700, "'{said}': {tokens} tokens\n{}", brief.message);
             assert_eq!((&request["id_slot"], &request["stream"], &request["messages"][0]["content"]), (&json!(crate::runtime::SLOT_ROUTE), &json!(false), &json!(crate::examples::ROUTER)));
         }
         assert!(estimate_tokens(crate::examples::ROUTER.len()) <= 160);
+    }
+
+    /// The router is greedy, stops before it writes the next example turn, is capped, and is held
+    /// to the tools shown by a grammar (none without any tool).
+    #[test]
+    fn the_router_is_greedy_stopped_and_held_to_the_tools_shown() {
+        let names = vec!["control_music".to_string(), "set_volume".to_string(), "bad name{".to_string()];
+        let request = Brain::router_request("TOOLS\n\nNOW\nSir: next", &names);
+        assert_eq!((&request["temperature"], &request["top_k"], &request["max_tokens"]), (&json!(0.0), &json!(1), &json!(ROUTER_TOKENS)));
+        assert!(request["stop"].as_array().unwrap().contains(&json!("\nSir:")) && !request["stop"].as_array().unwrap().contains(&json!("\n")));
+        let grammar = request["grammar"].as_str().unwrap();
+        assert!(grammar.contains("\"Call: none\"") && grammar.contains("(\"control_music\" | \"set_volume\")") && !grammar.contains("bad name"), "{grammar}");
+        assert!(Brain::router_request("x", &[]).get("grammar").is_none());
     }
 
     /// Writes the system prompt and every tool schema to `$JAI_DUMP_PROMPT` (a directory), for
@@ -5423,12 +5458,12 @@ mod tests {
         ];
         let (mut right, mut asked, mut ms) = (0, 0u128, 0u128);
         // (The first request reads the router's own instructions, which stay cached after it.)
-        let _ = client.post(format!("{url}/v1/chat/completions")).json(&Brain::router_request("TOOLS\n\nEXAMPLES\n\nNOW\nSir: hello")).send().await;
+        let _ = client.post(format!("{url}/v1/chat/completions")).json(&Brain::router_request("TOOLS\n\nEXAMPLES\n\nNOW\nSir: hello", &[])).send().await;
         for (said, wanted) in cases {
             let brief = crate::examples::brief(said, &defs);
             let found = if brief.worth_routing(said) {
                 let sent = Instant::now();
-                let answer: Value = client.post(format!("{url}/v1/chat/completions")).json(&Brain::router_request(&brief.message)).send().await.unwrap().json().await.unwrap();
+                let answer: Value = client.post(format!("{url}/v1/chat/completions")).json(&Brain::router_request(&brief.message, &brief.tools)).send().await.unwrap().json().await.unwrap();
                 asked += 1;
                 ms += sent.elapsed().as_millis();
                 let written = answer["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();

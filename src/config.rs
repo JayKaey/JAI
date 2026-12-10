@@ -1099,7 +1099,7 @@ impl JaiConfig {
         if self.whisper_threads > 0 {
             self.whisper_threads
         } else {
-            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(4, 8) as i32
+            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(4, 8).min(physical_cores()) as i32
         }
     }
 
@@ -1110,6 +1110,55 @@ impl JaiConfig {
             inference_threads()
         }
     }
+}
+
+/// The processor's real cores (a hyper-thread is no core: a thread on one slows its twin), at
+/// least one. A Raspberry Pi 5 has 4.
+pub fn physical_cores() -> usize {
+    static CORES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| sysinfo::System::new().physical_core_count().or_else(|| std::thread::available_parallelism().ok().map(|n| n.get())).unwrap_or(4).max(1));
+    *CORES
+}
+
+/// A model session that nobody asks for is memory for nothing: how long one may sit idle.
+pub const SESSION_IDLE: std::time::Duration = std::time::Duration::from_secs(600);
+
+fn millis_up() -> u64 {
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed().as_millis() as u64
+}
+
+/// Marks a session as used just now (`unload_when_idle`'s `last`).
+pub fn touched(last: &std::sync::atomic::AtomicU64) {
+    last.store(millis_up(), std::sync::atomic::Ordering::Relaxed);
+}
+
+/// Starts the thread that drops what is in `slot` once `last` (see `touched`) is `idle` old, and
+/// ends; the next asker loads it anew and starts another.
+pub fn unload_when_idle<T: Send + 'static>(slot: &'static std::sync::Mutex<Option<T>>, last: &'static std::sync::atomic::AtomicU64, idle: std::time::Duration) {
+    touched(last);
+    let poll = (idle / 10).clamp(std::time::Duration::from_millis(10), std::time::Duration::from_secs(60));
+    std::thread::spawn(move || loop {
+        std::thread::sleep(poll);
+        let mut held = slot.lock().unwrap_or_else(|e| e.into_inner());
+        if held.is_none() {
+            return;
+        }
+        if millis_up().saturating_sub(last.load(std::sync::atomic::Ordering::Relaxed)) as u128 >= idle.as_millis() {
+            *held = None;
+            return;
+        }
+    });
+}
+
+/// A session of ONNX Runtime that keeps no scratch memory for its own: no arena that never
+/// gives back what a longer input once asked for, no memory plan for shapes that change
+/// (the arena is the CPU provider's setting). Not for a session that chooses its providers.
+pub fn lean(builder: ort::session::builder::SessionBuilder) -> ort::session::builder::SessionBuilder {
+    builder
+        .with_memory_pattern(false)
+        .unwrap_or_else(|e| e.recover())
+        .with_execution_providers([ort::ep::CPU::default().with_arena_allocator(false).build()])
+        .unwrap_or_else(|e| e.recover())
 }
 
 /// Measured on an 8-core/16-thread desktop: ¾ of the logical cores (12) beat both the physical
@@ -1215,6 +1264,34 @@ fn ort_env_made(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A session nobody asks for is dropped after its idle time; one in use is kept.
+    #[test]
+    fn an_idle_session_is_unloaded_and_a_used_one_kept() {
+        use std::sync::atomic::AtomicU64;
+        use std::sync::Mutex;
+        use std::time::Duration;
+        static KEPT: Mutex<Option<u8>> = Mutex::new(Some(1));
+        static KEPT_LAST: AtomicU64 = AtomicU64::new(0);
+        static IDLE: Mutex<Option<u8>> = Mutex::new(Some(2));
+        static IDLE_LAST: AtomicU64 = AtomicU64::new(0);
+        unload_when_idle(&KEPT, &KEPT_LAST, Duration::from_millis(400));
+        unload_when_idle(&IDLE, &IDLE_LAST, Duration::from_millis(100));
+        for _ in 0..8 {
+            std::thread::sleep(Duration::from_millis(30));
+            touched(&KEPT_LAST);
+        }
+        assert!(KEPT.lock().unwrap().is_some(), "used within its idle time: kept");
+        assert!(IDLE.lock().unwrap().is_none(), "idle past its time: dropped");
+    }
+
+    /// The physical core count is never zero and never above the logical one.
+    #[test]
+    fn physical_cores_are_at_least_one_and_no_more_than_the_logical_ones() {
+        let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
+        assert!((1..=logical).contains(&physical_cores()));
+        assert!(JaiConfig::default().whisper_thread_count() as usize <= physical_cores().max(1));
+    }
 
     /// Kokoro and Silero ask for the ONNX environment in the same moment at the start. The second
     /// asks while the first has built it and still holds it: he gets it too (he was refused, "only

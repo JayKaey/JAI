@@ -89,7 +89,7 @@ impl Profile {
             slots: SLOTS,
             threads: cfg.num_thread,
             port: cfg.llm_port,
-            args: ["--no-webui", "--reasoning", "off", "--cache-ram", "256"].map(String::from).to_vec(),
+            args: ["--no-webui", "--reasoning", "off", "--cache-ram", "256", "-fa", "on", "-ctk", "q8_0", "-ctv", "q8_0", "-b", "512", "-ub", "256"].map(String::from).to_vec(),
             log: "jai-llm.log",
             load_window: LOAD_WINDOW,
             idle: false,
@@ -683,9 +683,9 @@ mod tests {
     fn the_voice_engine_keeps_its_command_line() {
         let mut cfg = JaiConfig { num_ctx: 8192, num_thread: 0, ..Default::default() };
         let line = |cfg: &JaiConfig| command_line(&Profile::voice(cfg), 11435, Path::new("m.gguf")).iter().map(|a| a.to_string_lossy().into_owned()).collect::<Vec<_>>().join(" ");
-        assert_eq!(line(&cfg), "-m m.gguf --host 127.0.0.1 --port 11435 -c 24576 -np 3 --no-webui --reasoning off --cache-ram 256");
+        assert_eq!(line(&cfg), "-m m.gguf --host 127.0.0.1 --port 11435 -c 24576 -np 3 --no-webui --reasoning off --cache-ram 256 -fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256");
         cfg.num_thread = 6;
-        assert!(line(&cfg).ends_with("--cache-ram 256 -t 6"));
+        assert!(line(&cfg).ends_with("-ub 256 -t 6"));
     }
 
     /// Every stock model is pinned to a revision and a SHA-256, and fetched at that revision.

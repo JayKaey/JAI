@@ -164,6 +164,8 @@ pub fn likeness(a: &[f32], b: &[f32]) -> f32 {
 
 static MODEL_PATH: OnceLock<PathBuf> = OnceLock::new();
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
+/// When it was last asked (`config::unload_when_idle` drops it after ten quiet minutes).
+static LAST_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Where the model is (set once at start from the models folder).
 pub fn set_models_dir(dir: &Path) {
@@ -202,15 +204,16 @@ pub fn print_of_samples(pcm: &[f32]) -> Result<Vec<f32>, String> {
     let mut guard = lock(&SESSION);
     if guard.is_none() {
         let env = crate::config::ort_env().map_err(|e| e.to_string())?;
-        let session = Session::builder(env)
-            .map_err(|e| e.to_string())?
+        let session = crate::config::lean(Session::builder(env).map_err(|e| e.to_string())?)
             .with_intra_threads(2)
             .unwrap_or_else(|e| e.recover())
             .commit_from_file(path)
             .map_err(|e| format!("{}: {e}", path.display()))?;
         tracing::info!("[VOICE] Speaker model loaded from {}", path.display());
         *guard = Some(session);
+        crate::config::unload_when_idle(&SESSION, &LAST_ASKED, crate::config::SESSION_IDLE);
     }
+    crate::config::touched(&LAST_ASKED);
     let session = guard.as_mut().ok_or("the voice model is not loaded")?;
     let flat: Vec<f32> = rows.iter().flat_map(|r| r.iter().copied()).collect();
     let input = Tensor::from_array(([1usize, rows.len(), MELS], flat)).map_err(|e| e.to_string())?;
