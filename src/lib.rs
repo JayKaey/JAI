@@ -697,8 +697,28 @@ fn init_logging(log_file: &str) {
         .init();
 
     std::panic::set_hook(Box::new(|info| {
+        if lost_display(&info.to_string()) {
+            // The session or monitor went away under winit (an X/Wayland connection error): nothing
+            // to run for any more, so leave with one line instead of a backtrace.
+            error!("[DISPLAY] The display connection was lost; J.A.I. ends. ({info})");
+            std::process::exit(0);
+        }
         error!("[PANIC] {info}\n{}", std::backtrace::Backtrace::force_capture());
     }));
+}
+
+/// A panic message of winit that says its connection to the display server broke.
+fn lost_display(panic: &str) -> bool {
+    panic.contains("winit") && (panic.contains("Connection(IoError") || panic.contains("ConnectionError") || panic.contains("Broken pipe"))
+}
+
+#[cfg(test)]
+mod lost_display_tests {
+    #[test]
+    fn only_a_winit_connection_loss_counts() {
+        assert!(super::lost_display("panicked at winit-0.30.13/src/platform_impl/linux/x11/window.rs:1248:1:\ncalled `Result::unwrap()` on an `Err` value: Connection(IoError(Os { code: 32, kind: BrokenPipe }))"));
+        assert!(!super::lost_display("panicked at src/brain.rs:1:1: called `Result::unwrap()` on an `Err` value: Connection(IoError)"));
+    }
 }
 
 /// When the process began, for the start-up timeline.

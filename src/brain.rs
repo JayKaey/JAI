@@ -1026,7 +1026,9 @@ impl Brain {
         // A dry run (the live self-test) decides everything and leaves no trace.
         let dry = crate::live_self_tester::dry();
         if !dry {
-            self.inner.tools.memory.log_turn("user", &typed);
+            // Off the turn's path: the database may be busy for seconds (3 s seen), the answer must not wait.
+            let (memory, typed) = (self.inner.tools.memory.clone(), typed.clone());
+            tokio::task::spawn_blocking(move || memory.log_turn("user", &typed));
         }
         if step.elapsed() > Duration::from_millis(150) {
             warn!("[TURN] History lock + conversation log took {} ms", step.elapsed().as_millis());

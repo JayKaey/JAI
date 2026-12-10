@@ -926,6 +926,10 @@ impl Jai {
                 if crate::listening_lock::take_lapsed() {
                     app.listening_again();
                 }
+                // A secret sealed with another key: one card to enter it again.
+                for line in crate::vault::take_unreadable() {
+                    app.notice(line);
+                }
                 let shows = (app.inner.config.read(|c| c.interface.live_words), crate::hud_feel::subtitles().is_some());
                 if (shows.0 && !showed.0) || (shows.1 && !showed.1) {
                     crate::listening_lock::show_asked();
@@ -1035,16 +1039,30 @@ impl Jai {
                     event: "speech_ended".into(),
                     detail: format!("{} ms voiced, {why}", u.speech_ms),
                 });
-                if !self.inner.stt.is_ready() {
-                    warn!("[STT] Speech captured but Whisper is not ready yet.");
-                    self.rest_state();
-                    return;
+                // Whisper still loading: keep up to two utterances and hear them once it is ready.
+                static WAITING: AtomicUsize = AtomicUsize::new(0);
+                let waits = !self.inner.stt.is_ready();
+                if waits {
+                    if WAITING.fetch_add(1, Ordering::AcqRel) >= 2 {
+                        WAITING.fetch_sub(1, Ordering::AcqRel);
+                        warn!("[STT] Speech captured but Whisper is not ready yet; dropped.");
+                        self.rest_state();
+                        return;
+                    }
+                    info!("[STT] Whisper is not ready yet; the speech waits for it.");
                 }
                 self.set_state("thinking", "Transcribing…");
                 let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
                 self.inner.stt_pending.fetch_add(1, Ordering::AcqRel);
                 let app = self.clone();
                 tokio::spawn(async move {
+                    if waits {
+                        let until = Instant::now() + Duration::from_secs(120);
+                        while !app.inner.stt.is_ready() && Instant::now() < until {
+                            tokio::time::sleep(Duration::from_millis(250)).await;
+                        }
+                        WAITING.fetch_sub(1, Ordering::AcqRel);
+                    }
                     app.process_utterance(u, epoch).await;
                     app.inner.stt_pending.fetch_sub(1, Ordering::AcqRel);
                 });

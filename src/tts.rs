@@ -1286,7 +1286,9 @@ fn select_output_device(preferred: Option<&str>) -> Option<(cpal::Device, String
         if let Some(hit) = find_output_device(pref) {
             return Some(hit);
         }
-        warn!("[TTS] Preferred speaker '{pref}' not found; using the system default output.");
+        if crate::ears::first_missing("speaker", pref) {
+            warn!("[TTS] Preferred speaker '{pref}' not found; using the system default output.");
+        }
     }
     host.default_output_device().map(|d| {
         let n = d.name().unwrap_or_else(|_| "Default output".into());
@@ -1389,7 +1391,12 @@ where
             level.store((energy / frames.max(1) as f32).sqrt().to_bits(), Ordering::Relaxed);
         },
         move |err| {
-            if crate::ears::first_fault(&failed) {
+            // At most one line per 5 s, however often ALSA reports a gone device (34,000 lines, 2026-12-05).
+            static LAST_WARN: Mutex<Option<Instant>> = Mutex::new(None);
+            crate::ears::first_fault(&failed);
+            let mut last = LAST_WARN.lock().unwrap_or_else(|e| e.into_inner());
+            if last.map_or(true, |t| t.elapsed() >= Duration::from_secs(5)) {
+                *last = Some(Instant::now());
                 warn!("[TTS] Output stream error: {err}");
             }
         },
@@ -1397,7 +1404,14 @@ where
     )
 }
 
+/// Wait before reopening a failed output: 0.5 s doubling to 30 s while it keeps failing within 10 s of opening.
+fn reopen_delay(quick_fails: &mut u32, lived: Duration) -> Duration {
+    *quick_fails = if lived < Duration::from_secs(10) { (*quick_fails + 1).min(7) } else { 0 };
+    Duration::from_millis(500u64 << (*quick_fails).saturating_sub(1).min(6)).min(Duration::from_secs(30))
+}
+
 fn speaker_thread(out: Arc<Output>) {
+    let mut quick_fails = 0u32;
     loop {
         let preferred = out.requested.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let selected = if out.mirror { preferred.as_deref().and_then(find_output_device) } else { select_output_device(preferred.as_deref()) };
@@ -1460,12 +1474,13 @@ fn speaker_thread(out: Arc<Output>) {
         *out.producer.lock().unwrap_or_else(|e| e.into_inner()) = Some(producer);
         *out.active.lock().unwrap_or_else(|e| e.into_inner()) = name.clone();
         out.failed.store(false, Ordering::Release);
+        let opened = Instant::now();
         info!("[TTS] {} output: '{name}' ({rate} Hz, {channels} ch, {format:?})", if out.mirror { "Discord voice" } else { "Speaker" });
 
         while !out.switch.swap(false, Ordering::AcqRel) {
             if out.failed.swap(false, Ordering::AcqRel) {
                 warn!("[TTS] Output stream failed (device removed?); reopening.");
-                std::thread::sleep(Duration::from_millis(500));
+                std::thread::sleep(reopen_delay(&mut quick_fails, opened.elapsed()));
                 break;
             }
             std::thread::sleep(Duration::from_millis(100));
@@ -1478,6 +1493,19 @@ fn speaker_thread(out: Arc<Output>) {
 // ---------------------------------------------------------------------------------------------
 // Controller
 // ---------------------------------------------------------------------------------------------
+
+#[cfg(test)]
+mod reopen_tests {
+    use super::*;
+    #[test]
+    fn reopen_backs_off_and_resets() {
+        let mut n = 0;
+        let d: Vec<u64> = (0..9).map(|_| reopen_delay(&mut n, Duration::from_secs(1)).as_millis() as u64).collect();
+        assert_eq!(d[..4], [500, 1000, 2000, 4000]);
+        assert_eq!(*d.last().unwrap(), 30000);
+        assert_eq!(reopen_delay(&mut n, Duration::from_secs(60)).as_millis(), 500);
+    }
+}
 
 #[derive(Debug, Clone)]
 pub enum TtsEvent {

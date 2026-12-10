@@ -750,6 +750,19 @@ pub fn first_fault(failed: &AtomicBool) -> bool {
     !failed.swap(true, Ordering::AcqRel)
 }
 
+/// True the first time a device name is reported as missing: a stale saved name (another OS's)
+/// warned on every start and every reopen.
+pub fn first_missing(kind: &str, name: &str) -> bool {
+    static SEEN: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    let key = format!("{kind}|{name}");
+    let mut seen = SEEN.lock().unwrap_or_else(|e| e.into_inner());
+    let new = !seen.contains(&key);
+    if new {
+        seen.push(key);
+    }
+    new
+}
+
 fn f32_atomic(v: f32) -> AtomicU32 {
     AtomicU32::new(v.to_bits())
 }
@@ -1105,7 +1118,9 @@ fn select_input_devices(preferred: Option<&str>) -> Vec<(Input, String)> {
     #[cfg(target_os = "linux")]
     if let Some(sources) = crate::pulse_mic::sources() {
         if let Some(pref) = preferred.filter(|p| chosen_at(sources.iter().map(|s| s.name.as_str()), p).is_none()) {
-            warn!("[MIC] Preferred microphone '{pref}' not found; using automatic selection.");
+            if first_missing("mic", pref) {
+                warn!("[MIC] Preferred microphone '{pref}' not found; using automatic selection.");
+            }
         }
         return pick_sources(&sources, preferred).into_iter().map(|s| (Input::Pulse(s.index), s.name.clone())).collect();
     }
@@ -1124,7 +1139,9 @@ fn select_input_devices(preferred: Option<&str>) -> Vec<(Input, String)> {
         if let Some(i) = chosen_at(all.iter().map(|(_, n)| n.as_str()), pref) {
             return all.into_iter().skip(i).take(1).map(|(d, n)| (Input::Cpal(d), n)).collect();
         }
-        warn!("[MIC] Preferred microphone '{pref}' not found; using automatic selection.");
+        if first_missing("mic", pref) {
+                warn!("[MIC] Preferred microphone '{pref}' not found; using automatic selection.");
+            }
     }
 
     let default_name = host.default_input_device().and_then(|d| d.name().ok());
