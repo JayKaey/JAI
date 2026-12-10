@@ -394,7 +394,9 @@
       "okay so it's late, go dim and quiet for the night",
       "Nachtmodus",
       "kannst du bitte in den Nachtmodus schalten",
-      "mach den Nachtmodus an"
+      "mach den Nachtmodus an",
+      "quiet mode on",
+      "turn on quiet mode"
     ],
     "night.off": [
       "turn off night mode",
@@ -405,7 +407,9 @@
       "okay so it's morning, end the night mode",
       "Nachtmodus aus",
       "kannst du den Nachtmodus bitte wieder ausmachen",
-      "ich brauch den Nachtmodus nicht mehr"
+      "ich brauch den Nachtmodus nicht mehr",
+      "quiet mode off",
+      "turn off quiet mode"
     ],
     "background.on": [
       "turn on the live desktop",

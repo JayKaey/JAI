@@ -10001,6 +10001,8 @@ impl HudApp {
         crate::bg_media::curtain(ctx, &media_rects(ctx));
         // Night mode: the HUD dims (by the clock or because Sir said so).
         crate::hud_feel::set_night_by_clock(iface.night_mode);
+        crate::hud_feel::set_quiet_hours(iface.quiet_from, iface.quiet_until);
+        crate::speech_gate::set_late_night_hour(iface.late_night_hour);
         crate::hud_feel::keep_saved(&iface);
         // (A scripted session shows the dimming from its 34th to its 46th second on request.)
         let night = (crate::hud_feel::night_active() || (demo("night") && (34.0..46.0).contains(&hud_age()))) && !windows_still(ctx);

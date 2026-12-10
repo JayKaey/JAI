@@ -103,7 +103,7 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 68] = [
+static ROWS: [Row; 71] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     row(
@@ -191,7 +191,32 @@ static ROWS: [Row; 68] = [
     row("PRESENCE", "Idle screen", "Unused for five minutes, the HUD dims to the clock, your next appointment and the weather.", "screensaver away dim clock ruhebildschirm uhr", Control::Switch(|s| s.idle_screen, |s, v| s.idle_screen = v)),
     row("PRESENCE", "Night mode by the clock", "From 22:00 to 6:00 he is dimmer, makes no sounds and speaks quietly and briefly.", "evening late dark nacht nachtmodus abend", Control::Switch(|s| s.night_mode, |s, v| s.night_mode = v)),
     row("PRESENCE", "Night mode tonight", "On or off for this night only; the clock decides again in the morning.", "now", Control::Moment(|s| crate::hud_feel::night(s.night_mode), "night_now")),
+    row(
+        "PRESENCE",
+        "Quiet hours",
+        "When night mode starts and ends by the clock: he speaks lower and shorter, and holds what is not urgent.",
+        "quiet night hours schedule leise nacht ruhezeit",
+        Control::Keys(&[
+            ("22-07", |s| (s.quiet_from, s.quiet_until) == (22, 7), |s| (s.quiet_from, s.quiet_until) = (22, 7)),
+            ("23-07", |s| (s.quiet_from, s.quiet_until) == (23, 7), |s| (s.quiet_from, s.quiet_until) = (23, 7)),
+            ("21-06", |s| (s.quiet_from, s.quiet_until) == (21, 6), |s| (s.quiet_from, s.quiet_until) = (21, 6)),
+            ("00-08", |s| (s.quiet_from, s.quiet_until) == (0, 8), |s| (s.quiet_from, s.quiet_until) = (0, 8)),
+        ]),
+    ),
+    row(
+        "PRESENCE",
+        "Late-night remark",
+        "After this hour, the first order of the night earns one dry remark about the time. Off: never.",
+        "late night hour remark spät nacht uhr",
+        Control::Keys(&[
+            ("OFF", |s| s.late_night_hour == 0, |s| s.late_night_hour = 0),
+            ("1 AM", |s| s.late_night_hour == 1, |s| s.late_night_hour = 1),
+            ("2 AM", |s| s.late_night_hour == 2, |s| s.late_night_hour = 2),
+            ("3 AM", |s| s.late_night_hour == 3, |s| s.late_night_hour = 3),
+        ]),
+    ),
     row("PRESENCE", "What did I miss?", "The notifications of the last hours.", "notifications history missed benachrichtigungen verpasst", Control::Open(Tool::Missed, "SHOW")),
+    row("NOTICES", "Call mode", "While you are in a call he says nothing unprompted and turns the music down to a quarter.", "call meeting discord zoom teams microphone anruf besprechung", Control::Flag(|c| c.call_mode, |c, on| c.call_mode = on)),
     row("NOTICES", "Notifications", "Everything he brings up on his own. Off: he waits until you ask.", "notify alert warning proactive pc benachrichtigung meldung warnung", Control::Flag(|c| c.proactive_alerts, |c, on| c.proactive_alerts = on)),
     warning!("Memory warnings", "He says so when the PC's memory is nearly full, and what fills it.", "ram arbeitsspeicher notification alert warnung", "memory"),
     warning!("Graphics memory warnings", "He says so when the graphics card's memory is nearly full.", "vram gpu grafikspeicher notification alert warnung", "graphics memory"),

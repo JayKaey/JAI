@@ -1836,7 +1836,8 @@ impl Brain {
                 info!("[POWER] '{text}' cancels the PC {}", action.id());
                 card(&id, action, "cancelled");
                 return Some(Intent::Answer(action.aborted().into()));
-            } else if power::is_confirmation(text) {
+            } else if power::is_confirmation(text) || power::power_request(text) == Some(action) {
+                // (The order said again counts: he warned once, and does not lecture twice.)
                 info!("[POWER] '{text}' confirms the PC {}: running it in {} ms", action.id(), power::FAREWELL_DELAY.as_millis());
                 card(&id, action, "confirmed");
                 self.schedule_power(action, events.clone());
@@ -1865,9 +1866,15 @@ impl Brain {
         let id = uuid::Uuid::new_v4().to_string();
         *pending = Some((action, Instant::now(), id.clone()));
         drop(pending);
+        // With what it would cut short: "Sir, a build is still running (cargo). Shall I shut down regardless?"
+        let question = if crate::platform::hands_off() {
+            action.question().to_string()
+        } else {
+            crate::ask_first::power_question(if action == PowerAction::Restart { "restart" } else { "shut down" }, action.question(), crate::ask_first::unfinished_now())
+        };
         card(&id, action, "pending");
         crate::dynamic_popups::spawn(
-            crate::dynamic_popups::PopupPayload::QuickConfirmModal { title: action.card_label().to_string(), description: action.question().to_string(), confirm_action_id: id.clone() },
+            crate::dynamic_popups::PopupPayload::QuickConfirmModal { title: action.card_label().to_string(), description: question.clone(), confirm_action_id: id.clone() },
             Some(power::CONFIRM_WINDOW.as_secs_f32()),
         );
         info!("[POWER] '{text}' asks for a PC {}: waiting {} s for Sir's confirmation", action.id(), power::CONFIRM_WINDOW.as_secs());
@@ -1886,7 +1893,7 @@ impl Brain {
                 let _ = events.send(BrainEvent::PowerCard { id, action: action.id().into(), label: action.card_label().into(), status: "expired".into() });
             }
         });
-        Some(Intent::Answer(action.question().into()))
+        Some(Intent::Answer(question))
     }
 
     /// Runs a power action once the goodbye had time to be heard.
@@ -2116,6 +2123,21 @@ impl Brain {
                 // His own pick for unclear words ("show me the moon"): the line that names it.
                 let picked = crate::show_me::take_line(&mut args);
                 let args = self.prepare_args(name, args).await;
+                // Something hard to take back: one dry line of what it costs, then the same order
+                // again (or "do it anyway") carries it out (`ask_first::risk`).
+                if !crate::platform::hands_off() && !crate::live_self_tester::dry() {
+                    if let Some(line) = crate::ask_first::risk(name, &args) {
+                        crate::ask_first::hold(text, name, &args, &line);
+                        st.say(&line);
+                        hist_msgs.push(json!({ "role": "assistant", "content": line }));
+                        let mut hist = self.inner.history.lock().await;
+                        for m in hist_msgs {
+                            hist.push(m);
+                        }
+                        hist.trim();
+                        return false;
+                    }
+                }
                 if name == "control_music" && args["action"] == "welcome_home" {
                     // The film moment: one line, and Highway to Hell starts in the background
                     // (finding it in Sonora takes seconds; nothing is announced or read out).
@@ -2293,7 +2315,7 @@ impl Brain {
     fn vary(&self, line: String) -> String {
         let openers = self.inner.recent.lock().unwrap_or_else(|e| e.into_inner()).recent_openers(anti_repeat::COMPARE_TURNS);
         let seed = self.inner.ack_counter.fetch_add(1, Ordering::Relaxed);
-        anti_repeat::vary_opening(&line, &openers, seed)
+        crate::persona::thin_reply(&anti_repeat::vary_opening(&line, &openers, seed))
     }
 
     /// What JAI says when his whole reply turned out to be a repeat.

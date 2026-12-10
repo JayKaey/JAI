@@ -50,9 +50,11 @@ fn next_line(event: Event, said: &[String]) -> Option<(&'static str, String)> {
     lines(event).into_iter().find(|(id, _)| !said.iter().any(|s| s == id))
 }
 
-/// Whether a line may be said now (`last`: when the last one was, seconds).
-fn may_speak(now: i64, last: i64, night: bool, in_call: bool, busy: bool) -> bool {
-    now - last >= GAP_SECS && !night && !in_call && !busy
+/// Whether a line may be said now (`last`: when the last one was, seconds; `fit`: the one gate,
+/// `speech_gate::fit_to_speak`: not in a game, a call, a focus session, over a full-screen app,
+/// at night or while Sir talks). A wit that cannot be said now is not held: it would be stale.
+fn may_speak(now: i64, last: i64, fit: bool) -> bool {
+    now - last >= GAP_SECS && fit
 }
 
 static LAST: AtomicI64 = AtomicI64::new(i64::MIN / 2);
@@ -64,8 +66,7 @@ pub fn on(event: Event) {
         return;
     }
     let now = chrono::Local::now().timestamp();
-    let busy = crate::platform::foreground_is_fullscreen();
-    if !may_speak(now, LAST.load(Ordering::Acquire), crate::hud_feel::night_active(), crate::discord_bot::in_call(), busy) {
+    if !may_speak(now, LAST.load(Ordering::Acquire), crate::speech_gate::fit_to_speak()) {
         return;
     }
     let said: Vec<String> = crate::kit::list(SAID).into_iter().map(|(key, _, _)| key).collect();
@@ -117,12 +118,10 @@ mod tests {
     }
 
     #[test]
-    fn never_at_night_in_a_call_over_a_full_screen_or_twice_an_hour() {
+    fn never_when_the_gate_is_shut_or_twice_an_hour() {
         let (now, long_ago) = (10_000_000, 0);
-        assert!(may_speak(now, long_ago, false, false, false));
-        assert!(!may_speak(now, now - 1800, false, false, false), "within the hour");
-        assert!(!may_speak(now, long_ago, true, false, false), "at night");
-        assert!(!may_speak(now, long_ago, false, true, false), "in a call");
-        assert!(!may_speak(now, long_ago, false, false, true), "over a full-screen app (a game)");
+        assert!(may_speak(now, long_ago, true));
+        assert!(!may_speak(now, now - 1800, true), "within the hour");
+        assert!(!may_speak(now, long_ago, false), "the gate says no: night, call, game, full screen, focus, Sir talking");
     }
 }

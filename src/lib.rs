@@ -133,6 +133,8 @@ mod docs;
 mod startup_sequence;
 mod speaker_id;
 mod speech_repair;
+mod speech_gate;
+mod call_mode;
 mod sonora;
 mod sound_sense;
 mod voice_clips;
@@ -1359,6 +1361,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     where_was_i::start(app.tools().clone(), shutdown.clone());
     // A dry line now and then (a long stretch at the PC, a hot GPU).
     kit_wit::start(app.tools().monitor.subscribe());
+    // Another program using the microphone in a call: nothing unprompted, music down.
+    call_mode::start(app.tools().config.clone(), shutdown.clone());
     // Once a day: a whole copy of the memory database and the settings, the last seven kept.
     backups::start(&cfg.memory_db_path, config::CONFIG_FILE, &cfg.features.minecraft_dir, shutdown.clone());
     // J.A.I.OS: once a day what updates wait (never during a game), and how Secure Boot stands.
@@ -1375,6 +1379,11 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
             while !stop.is_cancelled() {
                 tokio::time::sleep(Duration::from_millis(400)).await;
                 for line in announcements::take() {
+                    speaker.raise_alert(line);
+                }
+                // What was held while Sir was busy, said as one line once he is idle.
+                speech_gate::set_state(speaker.tools().protocols.focus_remaining_ms().is_some(), speaker.busy());
+                if let Some(line) = speech_gate::due(platform::idle_seconds()) {
                     speaker.raise_alert(line);
                 }
             }

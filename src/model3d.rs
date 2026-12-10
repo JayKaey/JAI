@@ -2830,10 +2830,11 @@ fn open_curated(entry: &'static Curated, args: &Value) -> String {
             Ok(m) => {
                 info!("[3D] {} from {}: {} triangles in {} ms", credit.title, credit.source, m.triangles(), started.elapsed().as_millis());
                 let t = credit.title.clone();
+                let triangles = m.triangles();
                 if deliver(job, m, Delivery { source: credit.source.clone(), credit: Some(credit), ..Delivery::default() }) {
                     apply_open_extras(&extras);
                     if started.elapsed() > Duration::from_secs(4) {
-                        crate::announcements::say(format!("The {t} is ready, Sir."));
+                        crate::announcements::say(format!("The {t} is ready, Sir: {triangles} triangles, {} seconds.", started.elapsed().as_secs()));
                     }
                 }
             }

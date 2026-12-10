@@ -481,8 +481,11 @@ fn present(app: &crate::app::Jai, card: Card) {
     show(&card);
     match &card.spoken {
         Some(line) => {
-            crate::tts::play_cue(crate::jai_voice_dsp::Earcon::Alert);
-            app.raise_alert(line.clone());
+            // (The one gate: held while Sir is in a game or a call, said later as one line.)
+            if let Some(line) = crate::speech_gate::offer(line.clone(), crate::speech_gate::Tier::Major) {
+                crate::tts::play_cue(crate::jai_voice_dsp::Earcon::Alert);
+                app.raise_alert(line);
+            }
         }
         None => app.notice(format!("{} // {}", card.title, card.body.lines().next().unwrap_or(""))),
     }

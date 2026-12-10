@@ -148,7 +148,23 @@ fn active(dir: &Path) -> HashSet<PathBuf> {
 }
 
 /// The newest finished (non-empty) file written since the watch began.
-fn newest_since(dir: &Path, since: SystemTime) -> Option<String> {
+/// A size as he says it: "14 bytes", "340 kilobytes", "4.2 megabytes", "1.5 gigabytes".
+pub fn size_phrase(bytes: u64) -> String {
+    let (kb, mb, gb) = (1024.0, 1024.0 * 1024.0, 1024.0 * 1024.0 * 1024.0);
+    let b = bytes as f64;
+    let one = |v: f64, unit: &str| if v >= 10.0 { format!("{v:.0} {unit}") } else { format!("{v:.1} {unit}") };
+    if b < kb {
+        format!("{bytes} bytes")
+    } else if b < mb {
+        format!("{:.0} kilobytes", b / kb)
+    } else if b < gb {
+        one(b / mb, "megabytes")
+    } else {
+        one(b / gb, "gigabytes")
+    }
+}
+
+fn newest_since(dir: &Path, since: SystemTime) -> Option<(String, u64)> {
     std::fs::read_dir(dir)
         .into_iter()
         .flatten()
@@ -157,10 +173,10 @@ fn newest_since(dir: &Path, since: SystemTime) -> Option<String> {
         .filter_map(|e| {
             let meta = e.metadata().ok()?;
             let modified = meta.modified().ok()?;
-            (meta.is_file() && meta.len() > 0 && modified >= since).then(|| (modified, e.file_name().to_string_lossy().into_owned()))
+            (meta.is_file() && meta.len() > 0 && modified >= since).then(|| (modified, e.file_name().to_string_lossy().into_owned(), meta.len()))
         })
-        .max_by_key(|(t, _)| *t)
-        .map(|(_, name)| name)
+        .max_by_key(|(t, _, _)| *t)
+        .map(|(_, name, len)| (name, len))
 }
 
 fn download_done(dir: &Path, waiting: &HashSet<PathBuf>, since: SystemTime) -> Option<String> {
@@ -170,7 +186,7 @@ fn download_done(dir: &Path, waiting: &HashSet<PathBuf>, since: SystemTime) -> O
         return None;
     }
     Some(match newest_since(dir, since) {
-        Some(file) => format!("Your download is finished, Sir: {file}."),
+        Some((file, len)) => format!("Your download is finished, Sir: {file}, {}.", size_phrase(len)),
         None if waiting.iter().any(|p| p.exists()) => "Your download seems stuck, Sir: nothing has arrived for ten minutes.".into(),
         None => "Your download has stopped, Sir, but there's no finished file; it may have been cancelled.".into(),
     })
@@ -224,6 +240,11 @@ fn describe(w: &Watch) -> String {
         Kind::Starts { .. } => format!("{} to start", w.label),
         Kind::Online { .. } => format!("{} to come back up", w.label),
     }
+}
+
+/// How many downloads he is waiting on (a shutdown would cut them short).
+pub fn downloads_waiting() -> usize {
+    lock(&WATCHES).iter().filter(|w| matches!(w.kind, Kind::Download { .. })).count()
 }
 
 /// The model's live context while something is watched.
@@ -454,7 +475,7 @@ mod tests {
         assert_eq!(download_done(&dir, &waiting, since), None, "still downloading");
         std::fs::rename(&partial, dir.join("setup.exe")).unwrap();
         std::fs::write(dir.join("setup.exe"), b"the whole file").unwrap();
-        assert_eq!(download_done(&dir, &waiting, since).as_deref(), Some("Your download is finished, Sir: setup.exe."));
+        assert_eq!(download_done(&dir, &waiting, since).as_deref(), Some("Your download is finished, Sir: setup.exe, 14 bytes."));
         // Cancelled: the partial file is deleted and nothing finished appears.
         let other = dir.join("big.iso.part");
         std::fs::write(&other, b"x").unwrap();
@@ -492,7 +513,7 @@ mod tests {
         std::fs::rename(&running, &named).unwrap();
         assert_eq!(download_done(&dir, &waiting, since), None, "the renamed partial is still downloading");
         std::fs::rename(&named, dir.join("game.zip")).unwrap();
-        assert_eq!(download_done(&dir, &waiting, since).as_deref(), Some("Your download is finished, Sir: game.zip."), "the leftover does not hold it back");
+        assert_eq!(download_done(&dir, &waiting, since).as_deref(), Some("Your download is finished, Sir: game.zip, 4 bytes."), "the leftover does not hold it back");
         // A download that stops growing for ten minutes is reported, not waited for all day.
         let stuck = dir.join("movie.mkv.part");
         std::fs::write(&stuck, b"x").unwrap();

@@ -207,6 +207,26 @@ pub struct Anomaly {
     pub value: f32,
 }
 
+impl Anomaly {
+    /// How loudly it asks: a hot part past its danger point, a nearly empty drive or memory at
+    /// the limit is critical (said now); the rest is major (said when Sir is idle) except a full
+    /// graphics memory short of the brim and a busy processor, which only get a card.
+    pub fn severity(&self) -> crate::speech_gate::Tier {
+        use crate::speech_gate::Tier;
+        let v = self.value;
+        match &self.kind {
+            Kind::GpuHot if v >= GPU_TEMP_LIMIT + 9.0 => Tier::Critical,
+            Kind::CpuHot if v >= CPU_TEMP_LIMIT + 7.0 => Tier::Critical,
+            Kind::RamFull if v >= 97.0 => Tier::Critical,
+            Kind::DiskLow(_) if v < 1.0 => Tier::Critical,
+            Kind::DiskLow(_) if v >= DISK_FREE_LIMIT_GB => Tier::Minor,
+            Kind::VramFull if v < 99.0 => Tier::Minor,
+            Kind::CpuPegged => Tier::Minor,
+            _ => Tier::Major,
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Guardian {
     since: HashMap<Kind, Instant>,
@@ -397,6 +417,22 @@ pub fn gpu_process_names() -> Vec<String> {
 mod tests {
     use super::*;
     use crate::telemetry::{DiskInfo, GpuInfo};
+
+    #[test]
+    fn what_asks_loudly_is_by_how_bad_it_is() {
+        use crate::speech_gate::Tier;
+        let tier = |kind: Kind, value: f32| Anomaly { kind, value }.severity();
+        assert_eq!(tier(Kind::GpuHot, 84.0), Tier::Major);
+        assert_eq!(tier(Kind::GpuHot, 93.0), Tier::Critical);
+        assert_eq!(tier(Kind::CpuHot, 91.0), Tier::Major);
+        assert_eq!(tier(Kind::RamFull, 98.0), Tier::Critical);
+        assert_eq!(tier(Kind::VramFull, 96.0), Tier::Minor, "a card only");
+        assert_eq!(tier(Kind::VramFull, 99.5), Tier::Major);
+        assert_eq!(tier(Kind::CpuPegged, 99.0), Tier::Minor);
+        assert_eq!(tier(Kind::DiskLow("C:".into()), 12.0), Tier::Minor);
+        assert_eq!(tier(Kind::DiskLow("C:".into()), 3.0), Tier::Major);
+        assert_eq!(tier(Kind::DiskLow("C:".into()), 0.4), Tier::Critical);
+    }
 
     /// Sir, 2026-12-04: "I also want to be able to disable the notifications JAI gives me, like
     /// when something is using a lot of RAM". Each warning by its name, all of them with none.

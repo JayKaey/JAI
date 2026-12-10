@@ -193,6 +193,7 @@ pub fn is_confirmation(text: &str) -> bool {
     let trimmed = s.trim_start_matches("jai ").trim_end_matches(" jai").trim();
     CONFIRM_WORDS.contains(&trimmed)
         || trimmed.starts_with("confirm")
+        || crate::ask_first::insists(text)
         || trimmed.starts_with("yes ")
         || trimmed.starts_with("ja ")
         || trimmed.starts_with("ok ")

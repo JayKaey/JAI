@@ -697,6 +697,30 @@ mod imp {
         }
     }
 
+    /// The programs recording from a microphone right now (an active capture session).
+    pub fn capture_apps() -> Result<Vec<String>, String> {
+        let mut out: Vec<String> = Vec::new();
+        for device in endpoints(eCapture)? {
+            // SAFETY: interfaces come from the enumerations above.
+            unsafe {
+                let Ok(manager) = device.Activate::<IAudioSessionManager2>(CLSCTX_ALL, None) else { continue };
+                let Ok(list) = manager.GetSessionEnumerator() else { continue };
+                for i in 0..list.GetCount().unwrap_or(0) {
+                    let Ok(control) = list.GetSession(i) else { continue };
+                    if control.GetState().map(|s| s != AudioSessionStateActive).unwrap_or(true) {
+                        continue;
+                    }
+                    let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
+                    let name = crate::win32::process_path(control2.GetProcessId().unwrap_or(0)).and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string())).unwrap_or_default();
+                    if !name.is_empty() && !out.contains(&name) {
+                        out.push(name);
+                    }
+                }
+            }
+        }
+        Ok(out)
+    }
+
     fn device_of(app: &str, flow: EDataFlow) -> Result<Option<String>, String> {
         let mut fallback: Option<String> = None;
         for device in endpoints(flow)? {
@@ -1098,6 +1122,24 @@ mod imp {
             }
         }
         Ok(seen)
+    }
+
+    /// The programs recording from a microphone right now (a source output that is not paused).
+    pub fn capture_apps() -> Result<Vec<String>, String> {
+        Ok(capture_in(&items("source-outputs")?))
+    }
+
+    pub(super) fn capture_in(outputs: &[Value]) -> Vec<String> {
+        let mut out: Vec<String> = Vec::new();
+        for o in outputs.iter().filter(|o| o["corked"].as_bool() != Some(true)) {
+            let p = &o["properties"];
+            if let Some(name) = p["application.process.binary"].as_str().or_else(|| p["application.name"].as_str()) {
+                if !out.iter().any(|n| n == name) {
+                    out.push(name.to_string());
+                }
+            }
+        }
+        out
     }
 
     /// (process name, pid) of every app whose stream is playing (not paused) right now.
@@ -2311,6 +2353,33 @@ pub async fn app_input_device(app: &str) -> Option<String> {
     com(move || imp::input_device_of(&app)).await.ok().flatten()
 }
 
+/// The programs recording from a microphone right now (empty when unknown).
+pub async fn capture_apps() -> Vec<String> {
+    com(imp::capture_apps).await.unwrap_or_default()
+}
+
+/// A call is on: everything playing besides `keep` goes down to a quarter. Returns what to put
+/// back (`lift_duck`).
+pub async fn duck_others(keep: &[String]) -> Vec<(String, f32)> {
+    let mut back = Vec::new();
+    for (name, _) in audible_apps().await {
+        if keep.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
+            continue;
+        }
+        if let Ok(hit) = apps_apply(targets(&name), false, Change { level: Some(0.25), ..Change::default() }).await {
+            back.extend(hit.into_iter().filter(|h| h.before.0 > 0.26).map(|h| (h.name, h.before.0)));
+        }
+    }
+    back
+}
+
+/// Puts back what `duck_others` lowered.
+pub async fn lift_duck(back: Vec<(String, f32)>) {
+    for (name, level) in back {
+        let _ = apps_apply(targets(&name), false, Change { level: Some(level), ..Change::default() }).await;
+    }
+}
+
 /// Windows' default microphone as the mixer reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MicState {
@@ -3004,6 +3073,17 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn pactl_source_outputs_name_the_programs_recording() {
+        let json = r#"[{"index":3,"corked":false,"properties":{"application.name":"WEBRTC VoiceEngine","application.process.binary":"discord"}},
+            {"index":4,"corked":true,"properties":{"application.process.binary":"zoom"}},
+            {"index":5,"corked":false,"properties":{"application.name":"Firefox"}},
+            {"index":6,"corked":false,"properties":{"application.process.binary":"discord"}}]"#;
+        let list: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
+        assert_eq!(imp::capture_in(&list), vec!["discord".to_string(), "Firefox".to_string()], "paused streams and repeats do not count");
+    }
 
     #[cfg(not(windows))]
     #[test]

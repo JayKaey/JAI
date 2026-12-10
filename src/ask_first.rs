@@ -332,7 +332,7 @@ pub fn answer(text: &str) -> Option<Answer> {
     if held.until <= Instant::now() {
         return None;
     }
-    if crate::intents::is_affirmation(text) {
+    if crate::intents::is_affirmation(text) || insists(text) {
         Some(Answer::Yes(held))
     } else if crate::intents::is_negation(text) {
         Some(Answer::No)
@@ -344,7 +344,98 @@ pub fn answer(text: &str) -> Option<Answer> {
 /// Whether a sentence would answer a call that waits (without taking it): the fast path's
 /// mirror asks, and so does whoever decides whom a "yes" in the room is for.
 pub fn would_answer(text: &str) -> bool {
-    waiting(|held| held.as_ref().is_some_and(|h| h.until > Instant::now())) && (crate::intents::is_affirmation(text) || crate::intents::is_negation(text))
+    waiting(|held| held.as_ref().is_some_and(|h| h.until > Instant::now())) && (crate::intents::is_affirmation(text) || insists(text) || crate::intents::is_negation(text))
+}
+
+// ------------------------------------------------- warn once, then comply (the films) ----
+
+/// "Do it anyway", "trotzdem", "regardless": Sir has heard the warning and wants it done.
+pub fn insists(text: &str) -> bool {
+    let w = crate::ear::words(text);
+    w.len() <= 6 && w.iter().any(|x| matches!(x.as_str(), "anyway" | "anyways" | "regardless" | "nevertheless" | "trotzdem" | "dennoch" | "proceed")) && !w.iter().any(|x| matches!(x.as_str(), "dont" | "not" | "nicht" | "no" | "nein"))
+}
+
+/// How long a warning counts as given: a repeat of the order inside it is carried out.
+const WARN_MEMORY: Duration = Duration::from_secs(180);
+static WARNED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
+
+/// The warning for an order that is hard to take back, or None: nothing in it, or he warned of
+/// this very order a moment ago (then it simply runs: a repeat of the order, or "do it anyway").
+pub fn risk(tool: &str, args: &Value) -> Option<String> {
+    let line = risk_line(tool, args)?;
+    let key = format!("{tool} {args}");
+    let mut warned = lock(&WARNED);
+    warned.retain(|(_, at)| at.elapsed() < WARN_MEMORY);
+    if warned.iter().any(|(k, _)| *k == key) {
+        return None;
+    }
+    if warned.len() >= 16 {
+        warned.remove(0);
+    }
+    warned.push((key, Instant::now()));
+    Some(line)
+}
+
+/// The risk as one dry line from what is known of the call: what it deletes or replaces.
+fn risk_line(tool: &str, args: &Value) -> Option<String> {
+    let action = args["action"].as_str().unwrap_or("").to_lowercase().replace([' ', '-'], "_");
+    let name = ["name", "id", "id_or_key", "title_or_uid", "title", "key", "protocol_name", "node_name", "search_query"].iter().find_map(|k| args[*k].as_str()).map(|s| s.trim().replace('_', " ")).filter(|s| !s.is_empty());
+    if tool == "create_or_overwrite_file" {
+        let path = args["file_path"].as_str()?;
+        let meta = std::fs::metadata(match (path.strip_prefix("~/"), crate::apps::home_dir()) {
+            (Some(rest), Some(home)) => home.join(rest),
+            _ => std::path::PathBuf::from(path),
+        })
+        .ok().filter(|m| m.is_file())?;
+        let size = if meta.len() >= 1_048_576 { format!("{:.1} megabytes", meta.len() as f64 / 1_048_576.0) } else { format!("{} kilobytes", (meta.len() / 1024).max(1)) };
+        let file = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
+        return Some(format!("{file} already exists, Sir, at {size}; writing it replaces what is there. Say it again and I shall."));
+    }
+    let word = |n: &str| n.split('_').any(|p| matches!(p, "delete" | "remove" | "erase" | "wipe" | "purge" | "uninstall"));
+    let destroys = if action.is_empty() { word(tool) } else { word(&action) };
+    if !destroys || tool == "remove_widget" {
+        return None;
+    }
+    Some(match name {
+        Some(n) => format!("That deletes '{n}', Sir, and I keep no copy. Say it again and it is gone."),
+        None => "That deletes it for good, Sir, and I keep no copy. Say it again and it is gone.".to_string(),
+    })
+}
+
+/// Programs that mean work is under way (a build, an install).
+const BUSY_WITH: &[&str] = &["cargo", "rustc", "gradle", "gradlew", "make", "cmake", "ninja", "msbuild", "javac", "mvn", "gcc", "g++", "clang", "pacman", "yay", "paru", "apt", "dpkg", "winget", "msiexec"];
+
+/// What a shutdown or restart would cut short, as a clause ("a build is still running (cargo)",
+/// "two downloads are still running", "Report.odt has unsaved changes"); None: nothing.
+pub fn unfinished_work(processes: &[String], downloads: usize, title: Option<&str>) -> Option<String> {
+    let lower: Vec<String> = processes.iter().map(|p| p.to_lowercase().trim_end_matches(".exe").to_string()).collect();
+    if let Some(p) = BUSY_WITH.iter().find(|b| lower.iter().any(|l| l == *b)) {
+        let what = if matches!(*p, "pacman" | "yay" | "paru" | "apt" | "dpkg" | "winget" | "msiexec") { "an installation" } else { "a build" };
+        return Some(format!("{what} is still running ({p})"));
+    }
+    if downloads > 0 {
+        return Some(if downloads == 1 { "a download is still running".to_string() } else { format!("{downloads} downloads are still running") });
+    }
+    let title = title?.trim();
+    let unsaved = title.starts_with(['*', '●', '•']) || title.contains(" ● ") || title.contains("[+]") || title.split(" - ").next().is_some_and(|t| t.ends_with('*'));
+    unsaved.then(|| format!("{} has unsaved changes", title.trim_start_matches(['*', '●', '•', ' ']).split(" - ").next().unwrap_or("a window").trim_end_matches('*').trim()))
+}
+
+/// `unfinished_work` as the PC has it right now (blocking: it looks at the process list).
+pub fn unfinished_now() -> Option<String> {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+    let mut sys = System::new();
+    sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+    let names: Vec<String> = sys.processes().values().map(|p| p.name().to_string_lossy().to_string()).collect();
+    unfinished_work(&names, crate::watch_and_tell::downloads_waiting(), crate::platform::foreground_title().as_deref())
+}
+
+/// The question before a shutdown or restart: the plain one, or with what it would cut short.
+pub fn power_question(verb: &str, plain: &str, work: Option<String>) -> String {
+    match work {
+        Some(w) => format!("Sir, {w}. Shall I {verb} regardless?"),
+        None => plain.to_string(),
+    }
 }
 
 /// A tool's name for as long as the program runs (the fast path's orders carry such names).
@@ -366,6 +457,52 @@ pub fn lasting_name(name: &str) -> &'static str {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn he_warns_once_with_a_fact_then_a_repeat_or_do_it_anyway_runs() {
+        let _ = lock(&WARNED).drain(..);
+        let delete = json!({"action": "delete", "name": "Max Mustermann"});
+        let line = risk("manage_contacts", &delete).expect("a warning");
+        assert!(line.contains("'Max Mustermann'") && line.contains("no copy") && line.ends_with("Say it again and it is gone."), "{line}");
+        assert_eq!(risk("manage_contacts", &delete), None, "the repeat runs without a second warning");
+        assert!(risk("manage_contacts", &json!({"action": "delete", "name": "Erika Musterfrau"})).is_some(), "another order is warned of on its own");
+        assert_eq!(risk("web_search", &json!({"query": "weather"})), None, "a look needs none");
+        assert_eq!(risk("reminders", &json!({"action": "cancel"})), None);
+        // "Do it anyway" answers the held call like a yes.
+        hold("delete Max", "manage_contacts", &delete, &line);
+        assert!(would_answer("do it anyway") && would_answer("mach es trotzdem"), "insisting answers");
+        assert!(!insists("don't do it anyway") && !insists("what is the weather"));
+        assert!(matches!(answer("do it anyway"), Some(Answer::Yes(h)) if h.tool == "manage_contacts"));
+    }
+
+    #[test]
+    fn an_existing_file_is_named_with_its_size_before_it_is_replaced() {
+        let _ = lock(&WARNED).drain(..);
+        let dir = std::env::temp_dir().join(format!("jai_risk_{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("notes.txt");
+        std::fs::write(&file, vec![b'x'; 5000]).unwrap();
+        let args = json!({"file_path": file.to_string_lossy(), "content": "new"});
+        let line = risk("create_or_overwrite_file", &args).expect("exists: warned");
+        assert!(line.starts_with("notes.txt already exists, Sir, at 4 kilobytes"), "{line}");
+        assert_eq!(risk("create_or_overwrite_file", &args), None);
+        assert_eq!(risk("create_or_overwrite_file", &json!({"file_path": dir.join("new.txt").to_string_lossy(), "content": "x"})), None, "a new file replaces nothing");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_shutdown_names_the_work_it_would_cut_short() {
+        let procs = |l: &[&str]| l.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(unfinished_work(&procs(&["firefox", "cargo"]), 0, None).as_deref(), Some("a build is still running (cargo)"));
+        assert_eq!(unfinished_work(&procs(&["pacman"]), 0, None).as_deref(), Some("an installation is still running (pacman)"));
+        assert_eq!(unfinished_work(&procs(&["firefox"]), 2, None).as_deref(), Some("2 downloads are still running"));
+        assert_eq!(unfinished_work(&procs(&["firefox"]), 1, None).as_deref(), Some("a download is still running"));
+        assert_eq!(unfinished_work(&procs(&[]), 0, Some("*Report.odt - LibreOffice Writer")).as_deref(), Some("Report.odt has unsaved changes"));
+        assert_eq!(unfinished_work(&procs(&["firefox"]), 0, Some("Report.odt - LibreOffice Writer")), None);
+        let q = power_question("shut down", "Sir, please confirm.", unfinished_work(&procs(&["rustc"]), 0, None));
+        assert_eq!(q, "Sir, a build is still running (rustc). Shall I shut down regardless?");
+        assert_eq!(power_question("restart", "Sir, please confirm.", None), "Sir, please confirm.");
+    }
 
     /// The five calls of 2026-11-13, each with the sentence it was the model's answer to.
     #[test]
