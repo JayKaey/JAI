@@ -104,7 +104,7 @@ const READ_ONLY: &[(&str, &[&str])] = &[
     ("control_audio_mixer", &["list", "list_mixes", "get_master", "get_app", "muted", "device", "devices", "switch_device", "kept_apps"]),
     ("control_orb_mode", &["status"]),
     ("control_music", &["what_is_playing", "list_playlists", "queue_show"]),
-    ("reminders", &["list"]),
+    ("reminders", &["list", "recurring"]),
     ("manage_vram", &["status"]),
     ("manage_deep_research", &["status"]),
     ("discord_call", &["status", "recap"]),

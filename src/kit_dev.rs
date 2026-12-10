@@ -251,6 +251,11 @@ fn repositories(configured: &str) -> Vec<PathBuf> {
         roots.extend(home.iter().map(|h| h.join(name)));
     }
     roots.push(PathBuf::from(r"D:\Code"));
+    // (The same Code folder on a second drive under Linux: /run/media/<user>/<drive>/Code, /mnt/<drive>/Code.)
+    let user = std::env::var("USER").unwrap_or_default();
+    for base in [Path::new("/run/media").join(&user), Path::new("/media").join(&user), PathBuf::from("/mnt")] {
+        roots.extend(std::fs::read_dir(base).into_iter().flatten().flatten().map(|drive| drive.path().join("Code")));
+    }
     if let Ok(open) = crate::kit_code::open_project() {
         roots.extend(open.parent().map(Path::to_path_buf));
         roots.push(open);
@@ -315,24 +320,34 @@ async fn standup(ctx: &crate::tools::ToolContext, period: Period) -> Result<Stri
     let who = match git(Path::new("."), &["config", "--global", "user.email"]).await {
         Ok(e) if !e.is_empty() => e,
         _ => match &open {
-            Some(dir) => git(dir, &["config", "user.email"]).await?,
+            Some(dir) => git(dir, &["config", "user.email"]).await.unwrap_or_default(),
             None => String::new(),
         },
     };
-    if who.is_empty() {
-        return Err("Git does not know your email yet, Sir, so I cannot tell which commits are yours.".into());
-    }
     let configured = ctx.config.read(|c| c.features.projects_dir.clone());
     let repos = tokio::task::spawn_blocking(move || repositories(&configured)).await.map_err(|e| e.to_string())?;
+    if repos.is_empty() {
+        return Err("I found no git repositories, Sir. Name your projects folder in the Integrations hub and I'll look there.".into());
+    }
     let (since, until) = period.bounds(chrono::Local::now().date_naive());
-    let (author, since, until) = (format!("--author={who}"), format!("--since={since}"), until.map(|u| format!("--until={u}")));
-    let mut found = Vec::new();
+    let (since, until) = (format!("--since={since}"), until.map(|u| format!("--until={u}")));
+    let (mut found, mut known) = (Vec::new(), !who.is_empty());
     for repo in &repos {
+        // (A repository's own identity first: git reads its local one, then the global.)
+        let me = git(repo, &["config", "user.email"]).await.ok().filter(|e| !e.is_empty()).unwrap_or_else(|| who.clone());
+        if me.is_empty() {
+            continue;
+        }
+        known = true;
+        let author = format!("--author={me}");
         let mut args = vec!["log", "--branches", "--remotes", "--no-merges", "-i", "--fixed-strings", author.as_str(), since.as_str(), "--format=%H\t%s"];
         args.extend(until.as_deref());
         if let Ok(log) = exec("git", Some(repo), &args, 8).await.map(|(out, _)| out) {
             found.push((repo.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default(), commits_in(&log)));
         }
+    }
+    if !known {
+        return Err("Git does not know your email yet, Sir, so I cannot tell which commits are yours.".into());
     }
     let label = period.label();
     let (card, line) = standup_text(&label, &found);

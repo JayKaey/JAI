@@ -589,7 +589,8 @@ fn moon_phase(age: f64) -> (&'static str, u32) {
 fn moon() -> Result<String, String> {
     let age = moon_age(Utc::now());
     let (name, lit) = moon_phase(age);
-    reply(format!("The moon is a {name} tonight, Sir: {lit} percent lit, about {} days into its cycle.", age.round() as u32))
+    let days = age.round() as u32;
+    reply(format!("The moon is a {name} tonight, Sir: {lit} percent lit, about {days} day{} into its cycle.", if days == 1 { "" } else { "s" }))
 }
 
 // -------------------------------------------------------------------------------- the tool ----

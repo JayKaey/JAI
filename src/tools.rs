@@ -334,8 +334,6 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || crate::kit::only_looks(name, args)
         // ("Where was I?" is asked, and bringing it back is the answer.)
         || name == "where_was_i"
-        // ("What are my recurring reminders?" lists them.)
-        || (name == "reminders" && args["action"] == "recurring")
         // ("Are you there?" wakes the board: that is the answer.)
         || (name == "hud_board" && args["action"] == "wake")
         // (Screen time is read; a limit or the coach is set only on an order.)
