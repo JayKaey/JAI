@@ -6,6 +6,7 @@
 
 # --- Build output and packaged builds ----------------------------------------------------
 /target/
+/ios/target/
 *.exe
 *.exe.bak_*
 *.exe.part
