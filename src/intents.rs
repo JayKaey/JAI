@@ -1274,6 +1274,16 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if let Some(what) = crate::reminders::parse_back(original) {
         return tool("reminders", json!({ "action": "when_back", "text": what }));
     }
+    // "Every weekday at 7 remind me to take my vitamins": before the one-time request, which
+    // would take "every Monday at 18:00" for the next Monday only.
+    if let Some((mask, tod, what)) = crate::reminders::parse_repeating(original) {
+        if let Some(first) = crate::reminders::next_occurrence(mask, tod, chrono::Local::now()) {
+            return tool("reminders", json!({ "action": "set", "text": what, "due_ms": first.timestamp_millis(), "repeat": mask }));
+        }
+    }
+    if crate::reminders::asks_recurring(s) {
+        return tool("reminders", json!({ "action": "recurring" }));
+    }
     if let Some((due, what)) = crate::reminders::parse_request(original, chrono::Local::now()) {
         return tool("reminders", json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis() }));
     }
@@ -1283,6 +1293,9 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if let Some(c) = CANCEL_REMINDERS.captures(s) {
         let target = c.get(1).map(|m| m.as_str().to_string()).unwrap_or_else(|| if s.contains("all") || s.contains("alle") || s.ends_with('s') || s.ends_with("en") { "all".into() } else { "next".into() });
         return tool("reminders", json!({ "action": "cancel", "id": target }));
+    }
+    if let Some(words) = crate::reminders::cancel_words(s) {
+        return tool("reminders", json!({ "action": "cancel", "id": words }));
     }
     if let Some(args) = timer_command(s) {
         return tool("create_or_update_widget", args);

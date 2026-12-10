@@ -173,6 +173,9 @@ mod jai_views;
 mod ask_first;
 mod did_you_mean;
 mod journal;
+mod habits;
+mod day_plan;
+mod read_later;
 mod whatsapp_media;
 mod workshop;
 mod workshop_tools;
@@ -1342,6 +1345,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     away_mode::start(app.tools().clone(), shutdown.clone());
     watch_and_tell::start(shutdown.clone());
     kit_notes::start(app.tools().clone(), shutdown.clone());
+    habits::start(app.tools().clone(), shutdown.clone());
     // His index of Sir's documents ("where did I write about …?").
     docs::start(shutdown.clone());
     // The window Sir works in, read whenever it changes ("what do you think of this hook?").

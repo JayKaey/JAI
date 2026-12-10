@@ -2817,7 +2817,17 @@ impl Brain {
                     .collect();
                 format!("You have {} reminder{}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&parts))
             }
+            "recurring" => {
+                let items: Vec<String> = self.inner.tools.reminders.list().iter().filter(|r| r.repeat != 0).map(|r| format!("{} {}", r.text.trim_end_matches('.'), crate::reminders::repeat_label(r.repeat as u8))).collect();
+                if items.is_empty() { "You have no recurring reminders, Sir.".into() } else { format!("You have {} recurring reminder{}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&items)) }
+            }
             "cancel" => "Consider it cancelled, Sir.".into(),
+            "set" if args["repeat"].as_u64().is_some_and(|m| m != 0) => {
+                let due = args["due_ms"].as_i64().and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Local, ms).single());
+                let what = crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.'));
+                let days = crate::reminders::repeat_label(args["repeat"].as_u64().unwrap_or(127) as u8);
+                format!("Very good, Sir. I'll remind you {days}{} to {what}.", due.map(|d| format!(" at {}", d.format("%H:%M"))).unwrap_or_default())
+            }
             _ => {
                 let due = args["due_ms"].as_i64().and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Local, ms).single());
                 let what = crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.'));

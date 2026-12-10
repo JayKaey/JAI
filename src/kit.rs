@@ -69,6 +69,9 @@ pub const TOOLS: &[&str] = &[
     crate::focus_sounds::TOOL,
     crate::voice_memos::TOOL,
     crate::journal::TOOL,
+    crate::habits::TOOL,
+    crate::day_plan::TOOL,
+    crate::read_later::TOOL,
     crate::desktop_notes::TOOL,
     crate::docs::TOOL,
     crate::whatsapp_media::TOOL,
@@ -106,6 +109,9 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("Write me a note on my screen" before WhatsApp's "write …".)
         .or_else(|| crate::desktop_notes::command(s, original).map(|a| (crate::desktop_notes::TOOL, a)))
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
+        .or_else(|| crate::habits::command(s).map(|a| (crate::habits::TOOL, a)))
+        .or_else(|| crate::day_plan::command(s).map(|a| (crate::day_plan::TOOL, a)))
+        .or_else(|| crate::read_later::command(s).map(|a| (crate::read_later::TOOL, a)))
         .or_else(|| crate::docs::command(s).map(|a| (crate::docs::TOOL, a)))
         // ("Send mom the last screenshot" before WhatsApp's "send mom …" takes it for a text.)
         .or_else(|| crate::whatsapp_media::command(s).map(|a| (crate::whatsapp_media::TOOL, a)))
@@ -213,6 +219,9 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::focus_sounds::TOOL => crate::focus_sounds::run(args),
         crate::voice_memos::TOOL => crate::voice_memos::run(ctx, args),
         crate::journal::TOOL => crate::journal::run(args),
+        crate::habits::TOOL => crate::habits::run(args),
+        crate::day_plan::TOOL => crate::day_plan::run(ctx, args).await,
+        crate::read_later::TOOL => crate::read_later::run(ctx, args).await,
         crate::desktop_notes::TOOL => crate::desktop_notes::run(args),
         crate::docs::TOOL => crate::docs::run(args),
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
@@ -238,6 +247,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
+            || (name == crate::habits::TOOL && matches!(action, "streak" | "streaks"))
+            || (name == crate::day_plan::TOOL && action == "plan")
             || name == crate::docs::TOOL
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args))
@@ -251,7 +262,9 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     // through this same door, call by call.)
     only_looks(name, args)
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::desktop_notes::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL)
+        || (name == crate::day_plan::TOOL && action == "accept")
+        || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")
         || name == "admin"
         || (name == "school_day" && matches!(action, "teach_pack" | "homework_done")) || (matches!(name, "type_snippet" | "whenever_rule" | "desk_layout") && matches!(action, "save" | "add" | "delete" | "remove" | "insist"))
