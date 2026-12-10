@@ -5,6 +5,7 @@ pub mod actions;
 pub mod net;
 pub mod pair;
 pub mod pcm;
+pub mod sign;
 pub mod wav;
 
 // (UIKit calls such as mainScreen are deprecated for scenes but are what a one-window app needs.)
@@ -17,6 +18,12 @@ mod audio;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod device;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod remote;
+#[cfg(target_os = "ios")]
+#[allow(deprecated)]
+mod scan;
 #[cfg(target_os = "ios")]
 #[allow(deprecated)]
 mod ui;

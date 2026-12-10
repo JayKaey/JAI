@@ -59,7 +59,14 @@ pub fn lan_ip() -> IpAddr {
 /// What the QR code encodes.
 pub fn pairing_url(config: &ConfigStore) -> String {
     let s = config.read(|c| c.satellite.clone());
-    format!("{}://{}:{}/satellite?token={}", if s.https { "https" } else { "http" }, lan_ip(), s.port, urlencoding::encode(&s.token))
+    // (`fp`: the J.A.I. app scans this code too and trusts exactly this certificate; the page ignores it.)
+    let fp = cert_fp(s.https).map(|f| format!("&fp={f}")).unwrap_or_default();
+    format!("{}://{}:{}/satellite?token={}{fp}", if s.https { "https" } else { "http" }, lan_ip(), s.port, urlencoding::encode(&s.token))
+}
+
+/// The SHA-256 (hex) of this PC's own certificate, when it serves HTTPS.
+fn cert_fp(https: bool) -> Option<String> {
+    https.then(|| std::fs::read(CERT_FILE).ok()).flatten().map(|der| ring::digest::digest(&ring::digest::SHA256, &der).as_ref().iter().map(|b| format!("{b:02x}")).collect())
 }
 
 /// The iPhone app's pairing link: `jai://pair?u=<base>&k=<token>[&fp=<SHA-256 hex of the certificate>]`.
@@ -76,8 +83,18 @@ pub fn iphone_pairing_url(config: &ConfigStore) -> String {
     if let Some(base) = crate::worldwide_tunnel::snapshot().public_url {
         return iphone_link(base.trim_end_matches('/'), &s.token, None);
     }
-    let fp = s.https.then(|| std::fs::read(CERT_FILE).ok()).flatten().map(|der| ring::digest::digest(&ring::digest::SHA256, &der).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>());
-    iphone_link(&format!("{}://{}:{}", if s.https { "https" } else { "http" }, lan_ip(), s.port), &s.token, fp.as_deref())
+    iphone_link(&format!("{}://{}:{}", if s.https { "https" } else { "http" }, lan_ip(), s.port), &s.token, cert_fp(s.https).as_deref())
+}
+
+/// A key of the phone app's PC remote as his own tool's call (music, volume, "open"); None for
+/// the remote PC tool's (lock, sleep, wake, protocol).
+fn pc_key(body: &Value) -> Option<(&'static str, Value)> {
+    match body["action"].as_str()? {
+        a @ ("play_pause" | "next_track" | "prev_track" | "volume_up" | "volume_down" | "mute" | "unmute") => Some(("media_and_volume_control", json!({ "action": a }))),
+        "set_volume" => Some(("media_and_volume_control", json!({ "action": "set_volume", "level": body["level"].as_f64()?.clamp(0.0, 100.0).round() as i64 }))),
+        "open" => Some(("open_application", json!({ "app_name": body["app"].as_str().map(str::trim).filter(|a| !a.is_empty())? }))),
+        _ => None,
+    }
 }
 
 /// The QR code of a URL as (side length, dark modules row by row).
@@ -851,8 +868,32 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
         ("GET", "/api/tunnel-health") => {
             respond_json(&mut stream, "200 OK", &json!({"service":"jai-satellite"})).await;
         }
+        // The phone app's PC remote: what the PC is doing (load, heat, what plays) and its protocols.
+        ("GET", "/api/phone/pc") => {
+            let t = app.telemetry();
+            let playing = crate::music::now_playing().await;
+            let status = json!({
+                "pc": crate::fleet::pc_name(),
+                "cpu": t.cpu_usage_pct.round(),
+                "ram": t.ram_usage_pct.round(),
+                "gpu_temp": t.gpu.as_ref().and_then(|g| g.temperature_c).map(f32::round),
+                "playing": playing.map(|n| json!({ "title": n.title, "artist": n.artist, "app": n.app, "playing": n.playing })),
+                "protocols": tools.protocols.list().iter().map(|p| p.name.clone()).collect::<Vec<_>>(),
+            });
+            respond_json(&mut stream, "200 OK", &status).await;
+        }
         ("POST", "/api/pc/control") => {
-            match crate::remote_guardian::run_tool(&tools, "control_remote_pc", &req.json()).await {
+            let body = req.json();
+            // The remote's keys for music, volume and apps go to his own tools; lock, sleep, wake
+            // and protocols to the remote PC tool.
+            let outcome = match pc_key(&body) {
+                Some((tool, args)) => {
+                    let o = Box::pin(tools.execute(tool, &args)).await;
+                    if o.success { Ok(o.output) } else { Err(o.output) }
+                }
+                None => crate::remote_guardian::run_tool(&tools, "control_remote_pc", &body).await,
+            };
+            match outcome {
                 Ok(message) => respond_json(&mut stream, "200 OK", &json!({"ok":true,"message":message})).await,
                 Err(error) => respond_json(&mut stream, "400 Bad Request", &json!({"error":error})).await,
             }
@@ -1121,7 +1162,8 @@ pub async fn run_tool(tools: &crate::tools::ToolContext) -> Result<String, Strin
     let local = pairing_url(&tools.config);
     let steps = "1. Scan the Worldwide HTTPS QR code on the PC screen with your phone's camera (or open the link on your phone).\n\
          2. It runs through a secure HTTPS tunnel, so it works from anywhere in the world over 4G/5G mobile data or any Wi-Fi — no same Wi-Fi needed.\n\
-         3. In Safari or Chrome tap Share → \"Add to Home Screen\", open it from there and allow Microphone and Location (GPS).";
+         3. In Safari or Chrome tap Share → \"Add to Home Screen\", open it from there and allow Microphone and Location (GPS).\n\
+         The J.A.I. iPhone app: tap SCAN CODE in it and point it at any code in the pairing window; it pairs by itself.";
     // Whether the address stays: a permanent one keeps the home-screen icon working for good.
     let stays = if tunnel.permanent {
         "This address is permanent: it is the same after every restart, so the home-screen icon keeps working."
@@ -1162,8 +1204,24 @@ mod tests {
         let mut cfg = crate::config::JaiConfig::default();
         cfg.satellite.token = "t0k3n".into();
         cfg.satellite.https = false;
-        let url = iphone_pairing_url(&crate::config::ConfigStore::new(cfg));
+        let store = crate::config::ConfigStore::new(cfg);
+        let url = iphone_pairing_url(&store);
         assert!(url.starts_with("jai://pair?u=http%3A%2F%2F") && url.ends_with("&k=t0k3n") && !url.contains("fp="), "{url}");
+        assert!(pairing_url(&store).ends_with("/satellite?token=t0k3n"), "plain HTTP: no certificate to pin");
+    }
+
+    /// The phone app's PC remote: music, volume and apps through his own tools, the rest the remote PC tool's.
+    #[test]
+    fn the_phone_remotes_keys_reach_his_own_tools() {
+        assert_eq!(pc_key(&json!({"action": "play_pause"})), Some(("media_and_volume_control", json!({"action": "play_pause"}))));
+        assert_eq!(pc_key(&json!({"action": "set_volume", "level": 140})), Some(("media_and_volume_control", json!({"action": "set_volume", "level": 100}))));
+        assert_eq!(pc_key(&json!({"action": "set_volume", "level": 37.6})).map(|k| k.1["level"].clone()), Some(json!(38)));
+        assert_eq!(pc_key(&json!({"action": "open", "app": " Spotify "})), Some(("open_application", json!({"app_name": "Spotify"}))));
+        assert_eq!(pc_key(&json!({"action": "open", "app": " "})), None);
+        assert_eq!(pc_key(&json!({"action": "set_volume"})), None);
+        for other in ["lock", "sleep", "wake", "protocol"] {
+            assert_eq!(pc_key(&json!({"action": other})), None, "{other} stays the remote PC tool's");
+        }
     }
 
     /// His checklists reach the phone with their items; other widgets stay on the PC.

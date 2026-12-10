@@ -1013,11 +1013,19 @@ pub fn is_read_out(order: &str) -> bool {
 
 /// What J.A.I. says of a message for the orders that wait on it ("tell me", "read it out"), and
 /// whether one of them insists on it; None when none of them has him say anything.
-pub fn message_line(orders: &[String], sender: &str, text: &str) -> Option<(String, bool)> {
+/// `group`: the group it was written in.
+pub fn message_line(orders: &[String], sender: &str, group: Option<&str>, text: &str) -> Option<(String, bool)> {
     let (tell, read) = (orders.iter().any(|o| is_tell_me(o)), orders.iter().any(|o| is_read_out(o)));
     let always = orders.iter().any(|o| insists(o) && (is_tell_me(o) || is_read_out(o)));
     let text: String = text.trim().chars().take(600).collect();
-    let line = if read { format!("{sender} writes: {text}") } else { format!("{sender} has written to you on WhatsApp, Sir.") };
+    let line = match (read, group) {
+        (true, None) => format!("{sender} writes: {text}"),
+        (true, Some(crate::whatsapp_client::GROUP)) => format!("{sender} writes in a group: {text}"),
+        (true, Some(group)) => format!("{sender} writes in {group}: {text}"),
+        (false, None) => format!("{sender} has written to you on WhatsApp, Sir."),
+        (false, Some(crate::whatsapp_client::GROUP)) => format!("{sender} has written in a WhatsApp group, Sir."),
+        (false, Some(group)) => format!("{sender} has written in the group {group}, Sir."),
+    };
     (tell || read).then_some((line, always))
 }
 
@@ -1032,9 +1040,12 @@ pub fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client::What
     }
     let cc = tools.config.read(|c| c.whatsapp.default_country_code.clone());
     let sender = crate::contacts::fold(&m.sender);
+    // A group left out (the groups switch off) reaches only the rules that name its writer.
+    let anyone = m.source != crate::whatsapp_client::LEFT_OUT;
     let from = |when: &When| match when {
+        When::Writes(who) if who.is_empty() => anyone,
         When::Writes(who) => {
-            who.is_empty() || crate::whatsapp_client::fits(&crate::contacts::fold(who), &sender) > 0 || tools.stark.whatsapp.who(&tools.stark.contacts, who, &cc).is_ok_and(|p| crate::contacts::fold(&p.name) == sender)
+            crate::whatsapp_client::fits(&crate::contacts::fold(who), &sender) > 0 || tools.stark.whatsapp.who(&tools.stark.contacts, who, &cc).is_ok_and(|p| crate::contacts::fold(&p.name) == sender)
         }
         _ => false,
     };
@@ -1046,7 +1057,7 @@ pub fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client::What
     tracing::info!("[RULES] A message from {}: {} rule(s), {} protocol(s)", m.sender, orders.len(), protocols.len());
     let says = |order: &str| is_tell_me(order) || is_read_out(order);
     let said: Vec<String> = orders.iter().cloned().chain(protocols.iter().flat_map(|p| p.steps.iter().filter(|s| s.tool == crate::protocols::ORDER).filter_map(|s| s.args["order"].as_str().map(str::to_string)))).filter(|o| says(o)).collect();
-    if let Some((line, always)) = message_line(&said, &m.sender, &m.message_text) {
+    if let Some((line, always)) = message_line(&said, &m.sender, m.group(), &m.message_text) {
         if said.iter().any(|o| is_read_out(o)) {
             tools.stark.whatsapp.mark_read(&[m.id]);
         }
@@ -1476,10 +1487,15 @@ mod tests {
             assert!(is_read_out(order) && !is_tell_me(order), "{order}");
         }
         assert!(is_tell_me("always tell me even when you re not listening") && insists("immer sag mir bescheid") && !insists("tell me") && !is_read_out("read my calendar"));
-        let line = |orders: &[&str]| message_line(&orders.iter().map(|o| o.to_string()).collect::<Vec<_>>(), "Mama", " Dinner is ready ");
+        let line = |orders: &[&str]| message_line(&orders.iter().map(|o| o.to_string()).collect::<Vec<_>>(), "Mama", None, " Dinner is ready ");
         assert_eq!(line(&["tell me"]), Some(("Mama has written to you on WhatsApp, Sir.".to_string(), false)));
         assert_eq!(line(&["tell me", "always read it out"]), Some(("Mama writes: Dinner is ready".to_string(), true)));
         assert_eq!(line(&["pause the music"]), None, "an order that says nothing");
+        // Written in a group: he says where (Sir, 2026-12-10: "also … when my mom writes something in a group").
+        let in_group = |group: &str, order: &str| message_line(&[order.to_string()], "Mama", Some(group), "Who brings cake?").map(|(line, _)| line);
+        assert_eq!(in_group("Familie", "tell me").as_deref(), Some("Mama has written in the group Familie, Sir."));
+        assert_eq!(in_group("Familie", "read it out").as_deref(), Some("Mama writes in Familie: Who brings cake?"));
+        assert_eq!(in_group(crate::whatsapp_client::GROUP, "tell me").as_deref(), Some("Mama has written in a WhatsApp group, Sir."));
         // Said once more with "always", the rule takes the old one's place.
         assert!(rule(&add("mom", "read it out").unwrap()).unwrap().contains("Whenever Mom messages me, I'll read it out."));
         assert!(rule(&add("mom", "always read it out").unwrap()).unwrap().contains("I'll read it out, whatever mode I am in."));

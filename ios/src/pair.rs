@@ -15,6 +15,22 @@ pub enum Link {
     Pair(Pairing),
     Listen,
     Done,
+    /// A Shortcut's x-error, with what Shortcuts said ("not found" for one not made yet).
+    Failed(String),
+}
+
+/// A fingerprint as the link carries it: empty, or 64 hex digits (lowercased); None otherwise.
+fn fingerprint(q: &str) -> Option<String> {
+    let fp = query(q, "fp").unwrap_or_default().to_ascii_lowercase();
+    (fp.is_empty() || (fp.len() == 64 && fp.bytes().all(|c| c.is_ascii_hexdigit()))).then_some(fp)
+}
+
+/// A base on Sir's own network (a private address or a `.local` name): its certificate is the
+/// PC's own, so the app can only trust it by the fingerprint the code carries.
+pub fn is_home(base: &str) -> bool {
+    let host = base.trim_start_matches("https://").split(':').next().unwrap_or("");
+    let ip: Option<std::net::Ipv4Addr> = host.parse().ok();
+    host.ends_with(".local") || ip.is_some_and(|ip| ip.is_private() || ip.is_link_local())
 }
 
 pub fn percent_decode(s: &str) -> String {
@@ -74,27 +90,25 @@ pub fn parse(link: &str) -> Option<Link> {
         return match head {
             "listen" => Some(Link::Listen),
             "done" => Some(Link::Done),
+            "failed" => Some(Link::Failed(link.split_once('?').and_then(|(_, q)| query(q, "errorMessage")).unwrap_or_default())),
             "pair" => {
                 let q = link.split_once('?')?.1;
                 let base = clean_base(&query(q, "u")?)?;
                 let key = query(q, "k").filter(|k| !k.is_empty() && !k.contains(char::is_whitespace))?;
-                let fp = query(q, "fp").unwrap_or_default().to_ascii_lowercase();
-                if !fp.is_empty() && !(fp.len() == 64 && fp.bytes().all(|c| c.is_ascii_hexdigit())) {
-                    return None;
-                }
-                Some(Link::Pair(Pairing { base, key, fp }))
+                Some(Link::Pair(Pairing { base, key, fp: fingerprint(q)? }))
             }
             _ => None,
         };
     }
-    // The phone page's own link: https://host/satellite?k=token (no pinning).
+    // The phone page's own link: https://host/satellite?k=token[&fp=…] (the PC adds the
+    // fingerprint to its home address, so the app's scanner reads every code of the window).
     if lower.starts_with("https://") {
         let (head, q) = link.split_once('?')?;
         let key = query(q, "k").or_else(|| query(q, "token")).filter(|k| !k.is_empty())?;
         let host = head.strip_prefix("https://").or_else(|| head.get(8..))?;
         let host = host.split('/').next()?;
         let base = clean_base(&format!("https://{host}"))?;
-        return Some(Link::Pair(Pairing { base, key, fp: String::new() }));
+        return Some(Link::Pair(Pairing { base, key, fp: fingerprint(q)? }));
     }
     None
 }
@@ -141,6 +155,26 @@ mod tests {
         );
         assert_eq!(parse("https://pc.local/satellite"), None);
         assert_eq!(parse("http://pc.local/satellite?k=x"), None);
+        // The home address's code carries the certificate's fingerprint: scanned in the app, it pins it.
+        let l = format!("https://192.168.0.10:8443/satellite?token=t0k&fp={}", FP.to_uppercase());
+        assert_eq!(parse(&l), Some(Link::Pair(Pairing { base: "https://192.168.0.10:8443".into(), key: "t0k".into(), fp: FP.into() })));
+        assert_eq!(parse("https://192.168.0.10:8443/satellite?token=t0k&fp=00ff"), None, "a cut fingerprint pairs with nothing");
+    }
+
+    #[test]
+    fn home_addresses_need_their_fingerprint() {
+        for home in ["https://192.168.0.10:8443", "https://10.0.0.2", "https://172.20.1.1:8443", "https://jai-pc.local:8443", "https://169.254.3.4"] {
+            assert!(is_home(home), "{home}");
+        }
+        for away in ["https://example.trycloudflare.com", "https://pc.tail1234.ts.net", "https://100.64.1.2:8443", "https://8.8.8.8"] {
+            assert!(!is_home(away), "{away}");
+        }
+    }
+
+    #[test]
+    fn a_shortcut_that_failed_says_why() {
+        assert_eq!(parse("jai://failed?errorMessage=Shortcut%20not%20found"), Some(Link::Failed("Shortcut not found".into())));
+        assert_eq!(parse("jai://failed"), Some(Link::Failed(String::new())));
     }
 
     #[test]

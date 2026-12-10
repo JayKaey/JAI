@@ -843,11 +843,15 @@ fn scale_value(v: &Value, current: f32) -> Option<f32> {
     Some(if relative { current + as_factor(x) } else { as_factor(x) })
 }
 
-fn opacity_value(v: &Value, current: u8) -> Option<i32> {
+/// `clear`: what "transparent" means here (the background's black: the floor; the orb as a whole: 75).
+fn opacity_value(v: &Value, current: u8, clear: i32) -> Option<i32> {
     if let Value::String(s) = v {
         let named = match words(s).as_str() {
             "opaque" | "solid" | "full" | "none" | "undurchsichtig" | "deckend" => Some(100),
-            "transparent" | "see through" | "translucent" | "durchsichtig" => Some(75),
+            // (KDE blends his black by its alpha: at 75 % the wallpaper showed at a quarter of its
+            // light, "doesn't work" (Sir, 2026-12-10). Windows keys any value under 100 out whole.)
+            "transparent" | "see through" | "durchsichtig" => Some(clear),
+            "translucent" | "halb durchsichtig" => Some(50),
             "more transparent" | "less opaque" | "transparenter" | "durchsichtiger" => {
                 Some(current as i32 - OPACITY_STEP)
             }
@@ -951,7 +955,7 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
         }
     }
     let opacity = match (args.get("opacity").filter(|v| !v.is_null()), args.get("transparency").filter(|v| !v.is_null())) {
-        (Some(v), _) => Some(opacity_value(v, s.opacity).ok_or(v)),
+        (Some(v), _) => Some(opacity_value(v, s.opacity, MIN_OPACITY as i32).ok_or(v)),
         // Transparency 30 % = opacity 70 %.
         (None, Some(v)) => Some(number_like(v).map(|(x, _)| 100 - if x <= 1.0 { (x * 100.0) as i32 } else { x as i32 }).ok_or(v)),
         _ => None,
@@ -1305,7 +1309,7 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
     if args.get("opacity").is_some() || args.get("transparency").is_some() {
         // "Make the interface's opacity 0 %": the floor, said as such.
         let asked = match (args.get("opacity").filter(|v| !v.is_null()), args.get("transparency").filter(|v| !v.is_null())) {
-            (Some(v), _) => opacity_value(v, now.opacity),
+            (Some(v), _) => opacity_value(v, now.opacity, MIN_OPACITY as i32),
             (None, Some(v)) => number_like(v).map(|(x, _)| 100 - if x <= 1.0 { (x * 100.0) as i32 } else { x as i32 }),
             _ => None,
         };
@@ -1625,7 +1629,7 @@ pub fn control_orb_mode(current: &InterfaceSettings, args: &Value) -> Result<Con
     }
     if let Some(v) = args.get("opacity").filter(|v| !v.is_null()) {
         let current_pct = (s.orb_opacity * 100.0).round() as u8;
-        match opacity_value(v, current_pct) {
+        match opacity_value(v, current_pct, 75) {
             Some(pct) => {
                 s.orb_opacity = (pct as f32 / 100.0).clamp(0.15, 1.0);
                 done.push(format!("orb opacity {:.0} %", s.orb_opacity * 100.0));
@@ -1836,6 +1840,10 @@ mod tests {
         assert_eq!(apply(json!({"opacity": 0.6})).opacity, 60);
         assert_eq!(apply(json!({"opacity": 5})).opacity, MIN_OPACITY);
         assert_eq!(apply(json!({"transparency": 30})).opacity, 70);
+        // "Make your background transparent" shows the wallpaper whole, as Windows' key does.
+        assert_eq!(apply(json!({"opacity": "transparent"})).opacity, MIN_OPACITY);
+        assert_eq!(apply(json!({"opacity": "translucent"})).opacity, 50);
+        assert_eq!(opacity_value(&json!("see through"), 100, 75), Some(75), "the orb as a whole stays findable");
     }
 
     #[test]

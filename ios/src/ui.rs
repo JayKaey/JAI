@@ -3,13 +3,13 @@
 //! animates the rings, so an idle screen costs next to nothing.
 
 use objc2::rc::Retained;
-use objc2::runtime::AnyObject;
+use objc2::runtime::{AnyObject, Sel};
 use objc2::{sel, AnyThread, MainThreadMarker};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{ns_string, NSDictionary, NSNumber, NSString};
 use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming, CAShapeLayer, CATransaction, CATransform3D, CATransformLayer};
 use objc2_ui_kit::{
-    NSKernAttributeName, UITextInputTraits, UIBezierPath, UIButton, UIButtonType, UIColor, UIControlEvents, UIFont, UILabel,
+    NSForegroundColorAttributeName, NSKernAttributeName, NSTextAlignment, UITextInputTraits, UIBezierPath, UIButton, UIButtonType, UIColor, UIControlEvents, UIFont, UILabel, UIScrollView,
     UITextField, UITextBorderStyle, UIView,
 };
 use std::cell::Cell;
@@ -345,17 +345,114 @@ impl Core {
     }
 }
 
+/// A key: a cut-corner hairline plate with its name in wide capitals (`accent`: the one to press),
+/// sending `action` to `target` on a tap.
+pub fn key(mtm: MainThreadMarker, title: &str, frame: CGRect, accent: bool, target: &AnyObject, action: Sel) -> Retained<UIButton> {
+    let b = UIButton::buttonWithType(UIButtonType::Custom, mtm);
+    b.setFrame(frame);
+    let (w, h) = (frame.size.width, frame.size.height);
+    let c = if accent { ACCENT } else { INK };
+    let plate = shape(Some((c, if accent { 0.08 } else { 0.0 })), Some((c, if accent { 1.0 } else { 0.55 })), 1.0);
+    plate.setPath(Some(&plate_path(w, h, (h * 0.22).min(8.0)).CGPath()));
+    b.layer().addSublayer(&plate);
+    let size = if h >= 40.0 { 10.0 } else { 9.0 };
+    let l = caps(mtm, title, "Michroma-Regular", size, c, 1.0, rect(4.0, (h - size * 1.7) / 2.0, w - 8.0, size * 1.7));
+    l.setTextAlignment(NSTextAlignment::Center);
+    l.setAdjustsFontSizeToFitWidth(true);
+    l.setMinimumScaleFactor(0.6);
+    l.setUserInteractionEnabled(false);
+    b.addSubview(&l);
+    unsafe { b.addTarget_action_forControlEvents(Some(target), action, UIControlEvents::TouchUpInside) };
+    b
+}
+
+/// A text field as J.A.I.'s: Barlow in white, a yellow caret, a hint that reads on black and a
+/// hairline plate round it (its frame must be set first).
+pub fn field_look(mtm: MainThreadMarker, f: &UITextField, hint: &str) {
+    let (w, h) = (f.frame().size.width, f.frame().size.height);
+    f.setBorderStyle(UITextBorderStyle::None);
+    f.setFont(Some(&font("Barlow-Medium", 15.0)));
+    f.setTextColor(Some(&rgba(INK, 1.0)));
+    unsafe { f.setTintColor(Some(&rgba(ACCENT, 1.0))) };
+    f.setKeyboardAppearance(objc2_ui_kit::UIKeyboardAppearance::Dark);
+    f.setAutocorrectionType(objc2_ui_kit::UITextAutocorrectionType::No);
+    let grey = rgba(INK, 0.4);
+    let attrs: Retained<NSDictionary<NSString, AnyObject>> = unsafe { NSDictionary::from_slices(&[NSForegroundColorAttributeName], &[&*grey as &AnyObject]) };
+    let s = unsafe { objc2_foundation::NSAttributedString::initWithString_attributes(objc2_foundation::NSAttributedString::alloc(), &NSString::from_str(hint), Some(&attrs)) };
+    f.setAttributedPlaceholder(Some(&s));
+    let pad = UIView::new(mtm);
+    pad.setFrame(rect(0.0, 0.0, 14.0, h));
+    f.setLeftView(Some(&pad));
+    f.setLeftViewMode(objc2_ui_kit::UITextFieldViewMode::Always);
+    let plate = shape(None, Some((INK, 0.35)), 1.0);
+    plate.setPath(Some(&plate_path(w, h, 8.0).CGPath()));
+    f.layer().addSublayer(&plate);
+}
+
+/// A numbered section's head: its index in a solid accent tab, its title in wide capitals and a
+/// hairline under both; its content starts 26 points lower.
+pub fn section(mtm: MainThreadMarker, parent: &UIView, index: &str, title: &str, x: f64, y: f64, w: f64) {
+    let tab = caps(mtm, index, "Oxanium-SemiBold", 9.0, (0.0, 0.0, 0.0), 1.0, rect(x, y, 24.0, 14.0));
+    tab.setTextAlignment(NSTextAlignment::Center);
+    tab.setBackgroundColor(Some(&rgba(ACCENT, 1.0)));
+    parent.addSubview(&tab);
+    parent.addSubview(&caps(mtm, title, "Michroma-Regular", 9.0, ACCENT, 1.0, rect(x + 32.0, y, w - 32.0, 14.0)));
+    let rule = UIView::new(mtm);
+    rule.setFrame(rect(x, y + 19.0, w, 1.0));
+    rule.setBackgroundColor(Some(&rgba(INK, 0.15)));
+    parent.addSubview(&rule);
+}
+
+/// Four corner ticks round a square (the scanner's aim), `len` long.
+pub fn corners(x: f64, y: f64, side: f64, len: f64) -> Retained<UIBezierPath> {
+    let p = UIBezierPath::bezierPath();
+    for (cx, cy, dx, dy) in [(x, y, 1.0, 1.0), (x + side, y, -1.0, 1.0), (x, y + side, 1.0, -1.0), (x + side, y + side, -1.0, -1.0)] {
+        p.moveToPoint(CGPoint::new(cx + dx * len, cy));
+        p.addLineToPoint(CGPoint::new(cx, cy));
+        p.addLineToPoint(CGPoint::new(cx, cy + dy * len));
+    }
+    p
+}
+
+/// A key's name, changed ("SLEEP" asks "SURE?" before it acts).
+pub fn retitle(b: &UIButton, title: &str) {
+    if let Some(l) = b.subviews().iter().find_map(|v| v.downcast::<UILabel>().ok()) {
+        set_caps(&l, title);
+    }
+}
+
+/// A label as tall as its text at its width, from its top edge (UILabel centres text in its frame).
+pub fn fit(l: &UILabel, x: f64, y: f64, w: f64) -> f64 {
+    let h = l.sizeThatFits(CGSize::new(w, f64::MAX)).height.ceil();
+    l.setFrame(rect(x, y, w, h));
+    h
+}
+
+/// A plain sentence label: Barlow, wrapping.
+pub fn text(mtm: MainThreadMarker, t: &str, size: f64, alpha: f64) -> Retained<UILabel> {
+    let l = UILabel::new(mtm);
+    style(&l, "Barlow-Medium", size, INK, alpha);
+    l.setNumberOfLines(0);
+    l.setText(Some(&NSString::from_str(t)));
+    l
+}
+
+/// How many lines the conversation keeps.
+const MAX_LINES: usize = 40;
+
 /// Everything on the one screen.
 pub struct Ui {
     pub root: Retained<UIView>,
     pub core: Core,
     lamp: Retained<CAShapeLayer>,
     link: Retained<UILabel>,
-    battery: Retained<UILabel>,
-    you: Retained<UILabel>,
-    jai: Retained<UILabel>,
-    /// The room the two lines have, each read from its top edge.
-    heights: (f64, f64),
+    /// The conversation, newest last, read from the top: (Sir's words, the text).
+    log: Retained<UIScrollView>,
+    lines: Retained<UIView>,
+    entries: Vec<(bool, String)>,
+    /// Shown in the conversation's place until the app is paired.
+    pair_card: Retained<UIView>,
+    pair_note: Retained<UILabel>,
     pub field: Retained<UITextField>,
     talk_plate: Retained<CAShapeLayer>,
     talk_label: Retained<UILabel>,
@@ -364,7 +461,8 @@ pub struct Ui {
 }
 
 impl Ui {
-    /// `target` answers the actions (`talkDown`, `talkUp`, `talkCancel`, `typed`, `openSettings`).
+    /// `target` answers the keys (`talkDown`, `talkUp`, `talkCancel`, `typed`, `openSettings`,
+    /// `openRemote`, `scanCode`, `pasteLink`).
     pub fn build(mtm: MainThreadMarker, w: f64, h: f64, top: f64, bottom: f64, target: &AnyObject) -> Ui {
         let root = UIView::new(mtm);
         root.setFrame(rect(0.0, 0.0, w, h));
@@ -372,45 +470,32 @@ impl Ui {
         let m = 16.0;
         let lay = root.layer();
 
-        // Top bar: the lamp, the name, the link, the phone's own battery, the settings key.
+        // Top bar: the lamp, the name and the link's state; the PC remote and the setup.
         let y = top + 10.0;
         let lamp = shape(Some((INK, 0.35)), None, 0.0);
         lamp.setPath(Some(&UIBezierPath::bezierPathWithOvalInRect(rect(m, y + 8.0, 8.0, 8.0)).CGPath()));
         lay.addSublayer(&lamp);
-        let name = caps(mtm, "J.A.I.", "Michroma-Regular", 13.0, INK, 1.0, rect(m + 18.0, y, 90.0, 24.0));
-        root.addSubview(&name);
-        let link = caps(mtm, "Not paired", "Michroma-Regular", 8.0, INK, 0.6, rect(m + 18.0, y + 20.0, 180.0, 12.0));
+        root.addSubview(&caps(mtm, "J.A.I.", "Michroma-Regular", 13.0, INK, 1.0, rect(m + 18.0, y, 90.0, 24.0)));
+        let link = caps(mtm, "Not paired", "Michroma-Regular", 8.5, INK, 0.65, rect(m + 18.0, y + 21.0, w - 2.0 * m - 18.0 - 140.0, 13.0));
+        link.setAdjustsFontSizeToFitWidth(true);
+        link.setMinimumScaleFactor(0.7);
         root.addSubview(&link);
-        let battery = caps(mtm, "", "Oxanium-Light", 13.0, INK, 0.8, rect(w - 150.0, y, 70.0, 24.0));
-        battery.setTextAlignment(objc2_ui_kit::NSTextAlignment::Right);
-        root.addSubview(&battery);
-        let gear = UIButton::buttonWithType(UIButtonType::Custom, mtm);
-        gear.setFrame(rect(w - m - 64.0, y - 2.0, 64.0, 28.0));
-        let gp = shape(None, Some((INK, 0.6)), 1.0);
-        gp.setPath(Some(&plate_path(64.0, 28.0, 6.0).CGPath()));
-        gear.layer().addSublayer(&gp);
-        gear.addSubview(&caps(mtm, "SET", "Michroma-Regular", 9.0, INK, 1.0, rect(0.0, 6.0, 64.0, 16.0)));
-        if let Some(l) = gear.subviews().firstObject() {
-            if let Ok(l) = l.downcast::<UILabel>() {
-                l.setTextAlignment(objc2_ui_kit::NSTextAlignment::Center);
-            }
-        }
-        unsafe { gear.addTarget_action_forControlEvents(Some(target), sel!(openSettings), UIControlEvents::TouchUpInside) };
-        root.addSubview(&gear);
+        root.addSubview(&key(mtm, "PC", rect(w - m - 132.0, y - 2.0, 52.0, 30.0), false, target, sel!(openRemote)));
+        root.addSubview(&key(mtm, "Setup", rect(w - m - 72.0, y - 2.0, 72.0, 30.0), false, target, sel!(openSettings)));
 
-        // The core, in the middle of the upper half.
-        let core_h = (h - top - bottom) * 0.36;
+        // The core, in the middle of the upper part.
+        let core_h = (h - top - bottom) * 0.32;
         // (100 units to the reference ring; Sir's voice reaches out to 121.)
         let r = (core_h * 0.5).min(w * 0.36) * 0.8;
-        let core = Core::new(mtm, CGPoint::new(w / 2.0, top + 56.0 + core_h * 0.5), r);
+        let core = Core::new(mtm, CGPoint::new(w / 2.0, top + 52.0 + core_h * 0.5), r);
         lay.addSublayer(&core.root);
         root.addSubview(&core.name);
         root.addSubview(&core.word);
         core.set_state(St::Idle);
 
-        // The transcript plate with its index tab.
-        let ty = top + 56.0 + core_h + 14.0;
-        let th = (h - ty - bottom - 72.0 - 52.0 - 28.0).max(90.0);
+        // The conversation's plate with its index tab.
+        let ty = top + 52.0 + core_h + 14.0;
+        let th = (h - ty - bottom - 72.0 - 52.0 - 28.0).max(150.0);
         let plate = shape(Some((INK, 0.04)), Some((INK, 0.5)), 1.0);
         plate.setPath(Some(&plate_path(w - 2.0 * m, th, 12.0).CGPath()));
         plate.setPosition(CGPoint::new(m, ty));
@@ -421,44 +506,25 @@ impl Ui {
         tab.setAnchorPoint(CGPoint::new(0.0, 0.0));
         tab.setPosition(CGPoint::new(m + 18.0, ty - 7.0));
         lay.addSublayer(&tab);
-        root.addSubview(&caps(mtm, "01", "Oxanium-SemiBold", 10.0, (0.0, 0.0, 0.0), 1.0, rect(m + 18.0, ty - 7.0, 26.0, 14.0)));
-        if let Some(t) = root.subviews().lastObject() {
-            if let Ok(t) = t.downcast::<UILabel>() {
-                t.setTextAlignment(objc2_ui_kit::NSTextAlignment::Center);
-            }
-        }
-        let lw = w - 2.0 * m - 28.0;
-        root.addSubview(&caps(mtm, "You", "Michroma-Regular", 8.0, ACCENT, 1.0, rect(m + 14.0, ty + 14.0, 60.0, 12.0)));
-        let you = UILabel::new(mtm);
-        you.setFrame(rect(m + 14.0, ty + 28.0, lw, (th - 36.0) * 0.38));
-        style(&you, "Barlow-Medium", 15.0, INK, 0.75);
-        you.setNumberOfLines(3);
-        root.addSubview(&you);
-        let jy = ty + 28.0 + (th - 36.0) * 0.38 + 6.0;
-        root.addSubview(&caps(mtm, "J.A.I.", "Michroma-Regular", 8.0, ACCENT, 1.0, rect(m + 14.0, jy, 60.0, 12.0)));
-        let jai = UILabel::new(mtm);
-        jai.setFrame(rect(m + 14.0, jy + 14.0, lw, th - (jy - ty) - 18.0));
-        style(&jai, "Barlow-Medium", 16.0, INK, 1.0);
-        jai.setNumberOfLines(5);
-        root.addSubview(&jai);
+        let number = caps(mtm, "01", "Oxanium-SemiBold", 10.0, (0.0, 0.0, 0.0), 1.0, rect(m + 18.0, ty - 7.0, 26.0, 14.0));
+        number.setTextAlignment(NSTextAlignment::Center);
+        root.addSubview(&number);
+        let inner = rect(m + 14.0, ty + 16.0, w - 2.0 * m - 28.0, th - 26.0);
+        let log = UIScrollView::new(mtm);
+        log.setFrame(inner);
+        log.setShowsVerticalScrollIndicator(false);
+        log.setAlwaysBounceVertical(true);
+        let lines = UIView::new(mtm);
+        log.addSubview(&lines);
+        root.addSubview(&log);
+        let (pair_card, pair_note) = pair_card(mtm, inner, target);
+        root.addSubview(&pair_card);
 
         // Typing: a native text field in a hairline plate.
-        let fy = ty + th + 12.0;
-        let fp = shape(None, Some((INK, 0.35)), 1.0);
-        fp.setPath(Some(&plate_path(w - 2.0 * m, 40.0, 8.0).CGPath()));
-        fp.setAnchorPoint(CGPoint::new(0.0, 0.0));
-        fp.setPosition(CGPoint::new(m, fy));
-        lay.addSublayer(&fp);
         let field = UITextField::new(mtm);
-        field.setFrame(rect(m + 14.0, fy, w - 2.0 * m - 28.0, 40.0));
-        field.setBorderStyle(UITextBorderStyle::None);
-        field.setFont(Some(&font("Barlow-Medium", 15.0)));
-        field.setTextColor(Some(&rgba(INK, 1.0)));
-        unsafe { field.setTintColor(Some(&rgba(ACCENT, 1.0))) };
-        field.setKeyboardAppearance(objc2_ui_kit::UIKeyboardAppearance::Dark);
+        field.setFrame(rect(m, ty + th + 12.0, w - 2.0 * m, 40.0));
+        field_look(mtm, &field, "Type an order");
         field.setReturnKeyType(objc2_ui_kit::UIReturnKeyType::Send);
-        field.setAutocorrectionType(objc2_ui_kit::UITextAutocorrectionType::No);
-        field.setPlaceholder(Some(ns_string!("Type an order")));
         unsafe { field.addTarget_action_forControlEvents(Some(target), sel!(typed), UIControlEvents::EditingDidEndOnExit) };
         root.addSubview(&field);
 
@@ -471,10 +537,10 @@ impl Ui {
         glow(&talk_plate, 6.0, 0.5);
         talk.layer().addSublayer(&talk_plate);
         let talk_label = caps(mtm, "Hold to talk", "Michroma-Regular", 12.0, ACCENT, 1.0, rect(0.0, 18.0, w - 2.0 * m, 20.0));
-        talk_label.setTextAlignment(objc2_ui_kit::NSTextAlignment::Center);
+        talk_label.setTextAlignment(NSTextAlignment::Center);
         talk.addSubview(&talk_label);
         let sub = caps(mtm, "Tap: hands-free", "Michroma-Regular", 8.0, INK, 0.55, rect(0.0, 42.0, w - 2.0 * m, 14.0));
-        sub.setTextAlignment(objc2_ui_kit::NSTextAlignment::Center);
+        sub.setTextAlignment(NSTextAlignment::Center);
         talk.addSubview(&sub);
         unsafe {
             talk.addTarget_action_forControlEvents(Some(target), sel!(talkDown), UIControlEvents::TouchDown);
@@ -483,7 +549,7 @@ impl Ui {
         }
         root.addSubview(&talk);
 
-        Ui { root, core, lamp, link, battery, you, jai, heights: ((th - 36.0) * 0.38, th - (jy - ty) - 18.0), field, talk_plate, talk_label, state: Cell::new(St::Idle), size: (w, h) }
+        Ui { root, core, lamp, link, log, lines, entries: Vec::new(), pair_card, pair_note, field, talk_plate, talk_label, state: Cell::new(St::Idle), size: (w, h) }
     }
 
     pub fn set_state(&self, s: St) {
@@ -503,7 +569,7 @@ impl Ui {
         );
     }
 
-    /// The lamp: yellow when the PC answers, grey when it does not, red on a fault.
+    /// The lamp: yellow when the PC answers, grey when it does not know yet, red on a fault.
     pub fn set_link(&self, text: &str, lamp: Option<bool>) {
         set_caps(&self.link, text);
         let c = match lamp {
@@ -516,24 +582,87 @@ impl Ui {
         glow(&self.lamp, 5.0, if lamp == Some(true) { 1.0 } else { 0.0 });
     }
 
-    pub fn set_battery(&self, text: &str) {
-        set_caps(&self.battery, text);
+    /// The pairing card stands in the conversation's place until the app is paired.
+    pub fn set_paired(&self, paired: bool) {
+        self.pair_card.setHidden(paired);
+        self.log.setHidden(!paired);
     }
 
-    pub fn set_you(&self, t: &str) {
-        self.you.setText(Some(&NSString::from_str(t)));
-        from_the_top(&self.you, self.heights.0);
+    /// A new line of the conversation: Sir's (`you`) or J.A.I.'s; an empty one adds nothing.
+    pub fn add(&mut self, you: bool, text: &str) {
+        let t = text.trim();
+        if t.is_empty() {
+            return;
+        }
+        // (Unpaired, the pairing card stands in the log's place: J.A.I.'s line shows on it.)
+        if !you && !self.pair_card.isHidden() {
+            self.pair_note.setText(Some(&NSString::from_str(t)));
+        }
+        self.entries.push((you, t.to_string()));
+        let excess = self.entries.len().saturating_sub(MAX_LINES);
+        self.entries.drain(..excess);
+        self.relayout();
     }
 
-    pub fn set_jai(&self, t: &str) {
-        self.jai.setText(Some(&NSString::from_str(t)));
-        from_the_top(&self.jai, self.heights.1);
+    /// J.A.I.'s last line, said again completed ("…, but the speaker failed").
+    pub fn amend(&mut self, text: &str) {
+        match self.entries.last_mut() {
+            Some((false, t)) => {
+                *t = text.trim().to_string();
+                self.relayout();
+            }
+            _ => self.add(false, text),
+        }
+    }
+
+    fn relayout(&self) {
+        let mtm = MainThreadMarker::new().expect("the screen is drawn on the main thread");
+        for v in self.lines.subviews().iter() {
+            v.removeFromSuperview();
+        }
+        let w = self.log.frame().size.width;
+        let mut y = 4.0;
+        for (you, t) in &self.entries {
+            let (who, colour, alpha) = if *you { ("You", INK, 0.55) } else { ("J.A.I.", ACCENT, 1.0) };
+            self.lines.addSubview(&caps(mtm, who, "Michroma-Regular", 8.0, colour, alpha, rect(0.0, y, w, 12.0)));
+            let l = text(mtm, t, if *you { 15.0 } else { 16.0 }, if *you { 0.75 } else { 1.0 });
+            y += 15.0 + fit(&l, 0.0, y + 15.0, w) + 16.0;
+            self.lines.addSubview(&l);
+        }
+        let shown = self.log.frame().size.height;
+        self.lines.setFrame(rect(0.0, 0.0, w, y));
+        self.log.setContentSize(CGSize::new(w, y));
+        self.log.setContentOffset_animated(CGPoint::new(0.0, (y - shown).max(0.0)), true);
     }
 }
 
-/// A label's text from its top edge, as a transcript reads (UILabel centres it in its frame).
-fn from_the_top(l: &UILabel, most: f64) {
-    let f = l.frame();
-    let fit = l.sizeThatFits(CGSize::new(f.size.width, most));
-    l.setFrame(rect(f.origin.x, f.origin.y, f.size.width, fit.height.min(most)));
+/// Until the app is paired: how, in three steps, the two keys that do it, and a line for what went
+/// wrong (a refused camera, a code of another kind).
+fn pair_card(mtm: MainThreadMarker, frame: CGRect, target: &AnyObject) -> (Retained<UIView>, Retained<UILabel>) {
+    let v = UIView::new(mtm);
+    v.setFrame(frame);
+    let (w, h) = (frame.size.width, frame.size.height);
+    v.addSubview(&caps(mtm, "Pair with your PC", "Michroma-Regular", 10.0, ACCENT, 1.0, rect(0.0, 0.0, w, 16.0)));
+    let keys = 46.0;
+    let steps = text(
+        mtm,
+        "1   On your PC say “Jay, pair my phone”: his pairing window opens.\n\n2   Tap SCAN CODE and point the camera at any code in it.\n\n3   That is all: from then on J.A.I. connects by himself.",
+        14.0,
+        0.85,
+    );
+    let room = h - 26.0 - keys - 10.0 - 40.0;
+    if fit(&steps, 0.0, 26.0, w) > room {
+        style(&steps, "Barlow-Medium", 12.0, INK, 0.85);
+        fit(&steps, 0.0, 26.0, w);
+    }
+    v.addSubview(&steps);
+    let half = (w - 10.0) / 2.0;
+    v.addSubview(&key(mtm, "Scan code", rect(0.0, h - keys, half + 24.0, keys), true, target, sel!(scanCode)));
+    v.addSubview(&key(mtm, "Paste link", rect(half + 34.0, h - keys, w - half - 34.0, keys), false, target, sel!(pasteLink)));
+    let note = text(mtm, "", 13.0, 1.0);
+    style(&note, "Barlow-Medium", 13.0, ACCENT, 1.0);
+    note.setNumberOfLines(2);
+    note.setFrame(rect(0.0, h - keys - 46.0, w, 38.0));
+    v.addSubview(&note);
+    (v, note)
 }

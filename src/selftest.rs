@@ -315,7 +315,7 @@ pub async fn run(cfg: &JaiConfig, speak: bool, bench: bool, llm_stage: bool) -> 
         }
     };
     // The film voice synthesises 2 % faster; the mastering chain's pitch lock stretches it back.
-    let speed = crate::jai_voice_dsp::synthesis_speed(cfg.kokoro_speed);
+    let speed = crate::jai_voice_dsp::synthesis_speed(cfg.kokoro_speed, 0.0);
     let _ = kokoro.synthesize(&phonemizer.phonemize("Sir."), &cfg.kokoro_voice, speed);
     let t = Instant::now();
     let speech24 = match kokoro.synthesize(&ipa, &cfg.kokoro_voice, speed) {

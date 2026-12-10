@@ -655,6 +655,34 @@
       "wie voll ist der Akku von meinem Handy",
       "battery level of my phone",
       "is my phone's battery low"
+    ],
+    "phone.ring": [
+      "where is my phone",
+      "where's my iPhone",
+      "ring my phone",
+      "can you ring my phone",
+      "find my iPhone",
+      "make my phone ring",
+      "wo ist mein Handy",
+      "lass mein Handy klingeln",
+      "finde mein Handy"
+    ],
+    "phone.wifi_off": [
+      "turn off my phone's wifi",
+      "switch off wi-fi on my phone",
+      "disable wifi on my iPhone",
+      "turn the wifi off on my phone",
+      "schalte das WLAN auf meinem Handy aus",
+      "mach das WLAN auf meinem Handy aus",
+      "wifi off on my phone"
+    ],
+    "phone.volume": [
+      "set my phone's volume to 40",
+      "turn the volume on my phone to 40",
+      "volume 40 on my phone",
+      "set the volume to 40 percent on my phone",
+      "stell die Lautstärke auf meinem Handy auf 40",
+      "my phone's volume to 40"
     ]
   },
   "heldout": {

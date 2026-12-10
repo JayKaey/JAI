@@ -95,10 +95,50 @@ pub struct Client {
 
 fn explain(e: ureq::Error) -> String {
     match e {
-        ureq::Error::Status(401 | 403, _) => "The PC refused the key: pair again.".into(),
-        ureq::Error::Status(c, _) => format!("The PC answered {c}."),
+        ureq::Error::Status(401 | 403, _) => REFUSED.into(),
+        // (The PC says why in its answer: "No saved protocol named …".)
+        ureq::Error::Status(c, r) => r
+            .into_string()
+            .ok()
+            .and_then(|b| serde_json::from_str::<Value>(&b).ok()?["error"].as_str().map(String::from))
+            .unwrap_or_else(|| format!("The PC answered {c}.")),
         ureq::Error::Transport(t) => format!("No connection to the PC ({t})."),
     }
+}
+
+/// What the PC says to a key it does not know.
+pub const REFUSED: &str = "The PC refused the key: pair again.";
+
+/// The PC remote's view of the PC (`GET /api/phone/pc`).
+#[derive(Debug, Default, PartialEq)]
+pub struct PcStatus {
+    pub pc: String,
+    /// "CPU 12 %  ·  RAM 40 %  ·  GPU 45 °C"
+    pub load: String,
+    /// "Spotify: Song — Artist", empty when nothing plays.
+    pub playing: String,
+    pub protocols: Vec<String>,
+}
+
+pub fn parse_pc(body: &str) -> Result<PcStatus, String> {
+    let v: Value = serde_json::from_str(body).map_err(|e| format!("bad answer: {e}"))?;
+    let mut load = Vec::new();
+    for (name, key, unit) in [("CPU", "cpu", " %"), ("RAM", "ram", " %"), ("GPU", "gpu_temp", " °C")] {
+        if let Some(n) = v[key].as_f64() {
+            load.push(format!("{name} {}{unit}", n.round()));
+        }
+    }
+    let p = &v["playing"];
+    let playing = match (p["title"].as_str().unwrap_or(""), p["artist"].as_str().unwrap_or(""), p["app"].as_str().unwrap_or("")) {
+        ("", _, _) => String::new(),
+        (t, a, app) => {
+            let who = if a.is_empty() { String::new() } else { format!(" — {a}") };
+            let paused = if p["playing"].as_bool() == Some(false) { " (paused)" } else { "" };
+            format!("{}{t}{who}{paused}", if app.is_empty() { String::new() } else { format!("{app}: ") })
+        }
+    };
+    let protocols = v["protocols"].as_array().map(|a| a.iter().filter_map(|p| p.as_str().map(String::from)).collect()).unwrap_or_default();
+    Ok(PcStatus { pc: v["pc"].as_str().unwrap_or("").to_string(), load: load.join("  ·  "), playing, protocols })
 }
 
 impl Client {
@@ -134,10 +174,24 @@ impl Client {
         Self::text(r)
     }
 
-    pub fn hello(&self, info: &Value) -> Result<String, String> {
+    /// The PC's J.A.I. version and its name.
+    pub fn hello(&self, info: &Value) -> Result<(String, String), String> {
         let t = self.post_json("/api/phone/hello", info, 15)?;
         let v: Value = serde_json::from_str(&t).map_err(|e| e.to_string())?;
-        v["version"].as_str().map(str::to_string).ok_or_else(|| "That is not a J.A.I. PC.".into())
+        let version = v["version"].as_str().map(str::to_string).ok_or("That is not a J.A.I. PC.")?;
+        Ok((version, v["pc"].as_str().unwrap_or("").to_string()))
+    }
+
+    pub fn pc_status(&self) -> Result<PcStatus, String> {
+        let r = self.req("GET", "/api/phone/pc", 15).call().map_err(explain)?;
+        parse_pc(&Self::text(r)?)
+    }
+
+    /// A key of the PC remote (`{"action": "play_pause"}`, `{"action": "open", "app": "Spotify"}`):
+    /// what the PC says it did.
+    pub fn pc_control(&self, order: &Value) -> Result<String, String> {
+        let v: Value = serde_json::from_str(&self.post_json("/api/pc/control", order, 30)?).map_err(|e| e.to_string())?;
+        Ok(v["message"].as_str().unwrap_or("Done.").to_string())
     }
 
     pub fn events(&self, since: i64, wait: u32) -> Result<Events, String> {
@@ -204,6 +258,16 @@ mod tests {
         assert!(r.wav.is_none() && r.reply == "Ja.");
         assert_eq!(parse_reply(r#"{"error":"too short"}"#).unwrap().error, "too short");
         assert!(parse_reply("<html>").is_err());
+    }
+
+    #[test]
+    fn the_pcs_state_for_the_remote() {
+        let s = parse_pc(r#"{"pc":"DESKTOP-1","cpu":12.4,"ram":40,"gpu_temp":45.0,"playing":{"title":"Song","artist":"Band","app":"Spotify","playing":true},"protocols":["Night","Focus"]}"#).unwrap();
+        assert_eq!(s, PcStatus { pc: "DESKTOP-1".into(), load: "CPU 12 %  ·  RAM 40 %  ·  GPU 45 °C".into(), playing: "Spotify: Song — Band".into(), protocols: vec!["Night".into(), "Focus".into()] });
+        let s = parse_pc(r#"{"pc":"pc","cpu":3,"ram":20,"gpu_temp":null,"playing":{"title":"Talk","artist":"","app":"","playing":false},"protocols":[]}"#).unwrap();
+        assert_eq!((s.load.as_str(), s.playing.as_str()), ("CPU 3 %  ·  RAM 20 %", "Talk (paused)"));
+        assert_eq!(parse_pc(r#"{"playing":null}"#).unwrap(), PcStatus::default());
+        assert!(parse_pc("<html>").is_err());
     }
 
     #[test]

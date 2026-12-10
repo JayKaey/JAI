@@ -57,7 +57,24 @@ pub fn decode_b64(s: &str) -> Result<Vec<u8>, String> {
     base64::engine::general_purpose::STANDARD.decode(s.trim()).map_err(|e| e.to_string())
 }
 
-#[cfg(test)]
+/// Find my phone: two bright tones twice and a rest (1.2 s at 24 kHz, soft-edged so a loop never
+/// clicks).
+pub fn ring_tone() -> Vec<u8> {
+    const RATE: u32 = 24_000;
+    let mut s: Vec<i16> = Vec::with_capacity(RATE as usize * 6 / 5);
+    for (hz, ms) in [(1318.5f32, 160u32), (0.0, 60), (1568.0, 160), (0.0, 60), (1318.5, 160), (0.0, 60), (1568.0, 160), (0.0, 380)] {
+        let n = (RATE * ms / 1000) as usize;
+        let edge = (RATE as usize * 8 / 1000) as f32;
+        for i in 0..n {
+            let t = i as f32 / RATE as f32;
+            let env = if hz == 0.0 { 0.0 } else { (i.min(n - 1 - i) as f32 / edge).min(1.0) };
+            let v = 0.8 * env * (0.8 * (std::f32::consts::TAU * hz * t).sin() + 0.2 * (std::f32::consts::TAU * 2.0 * hz * t).sin());
+            s.push((v * i16::MAX as f32) as i16);
+        }
+    }
+    make(RATE, &s)
+}
+
 pub fn make(rate: u32, samples: &[i16]) -> Vec<u8> {
     let data = samples.len() * 2;
     let mut v = Vec::new();
@@ -107,6 +124,18 @@ mod tests {
         let mut float = make(24_000, &[1, 2]);
         float[20] = 3;
         assert!(parse(&float).is_err());
+    }
+
+    #[test]
+    fn the_ring_is_a_clean_loop() {
+        let w = ring_tone();
+        let i = parse(&w).unwrap();
+        assert_eq!((i.rate, i.channels), (24_000, 1));
+        assert!((i.seconds() - 1.2).abs() < 1e-3);
+        let pcm: Vec<i16> = w[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert!(pcm[0].abs() < 300 && pcm[pcm.len() - 1] == 0, "it starts and ends at rest, so a loop never clicks");
+        let peak = pcm.iter().map(|s| s.unsigned_abs()).max().unwrap();
+        assert!((20_000..=i16::MAX as u16).contains(&peak), "loud, never clipped: {peak}");
     }
 
     #[test]

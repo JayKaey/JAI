@@ -55,7 +55,7 @@
   <key>NSCalendarsFullAccessUsageDescription</key><string>J.A.I. adds the reminders you ask him for.</string>
   <key>NSLocationWhenInUseUsageDescription</key><string>J.A.I. tells your PC where you are when you ask him to, or when you switch on sharing.</string>
   <key>NSAppleMusicUsageDescription</key><string>J.A.I. plays songs from your music library when you ask him to.</string>
-  <key>NSCameraUsageDescription</key><string>J.A.I. uses the flashlight when you ask him to.</string>
+  <key>NSCameraUsageDescription</key><string>J.A.I. reads your PC's pairing code with the camera, and uses the flashlight when you ask him to.</string>
   <key>NSLocalNetworkUsageDescription</key><string>J.A.I. talks to your PC on your home network.</string>
 </dict>
 </plist>

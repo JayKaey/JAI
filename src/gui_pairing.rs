@@ -190,10 +190,11 @@ fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
                 link(ui, &s.local, p.muted, "Copy local link");
             });
         }
-        // The app has a QR code of its own (a `jai://` link the iPhone's camera opens in it).
+        // The app has a QR code of its own (a `jai://` link the iPhone's camera opens in it); its
+        // own SCAN CODE key reads every code here.
         ui.add_space(4.0);
-        crate::holo_ui::fold(ui, "pairing_iphone", "IPHONE APP: its own QR code", false, |ui| {
-            muted(ui, "Scan this with the iPhone's camera: it opens the J.A.I. app and pairs it. The page's code above is for the browser.");
+        crate::holo_ui::fold(ui, "pairing_iphone_app", "IPHONE APP: its own QR code", true, |ui| {
+            muted(ui, "In the J.A.I. app tap SCAN CODE and point it at any code here, or scan this one with the iPhone's camera: either pairs it.");
             ui.vertical_centered(|ui| paint_qr(ui, &s.iphone, ui.available_width().min(240.0)));
             link(ui, &s.iphone, p.muted, "Copy app link");
         });

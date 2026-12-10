@@ -42,6 +42,8 @@ pub struct Message {
     pub at: i64,
     pub from_me: bool,
     pub group: bool,
+    /// The group's name ("" in a direct chat, or while WhatsApp has not told it).
+    pub group_name: String,
 }
 
 /// What the link tells J.A.I.
@@ -62,6 +64,8 @@ static CLIENT: LazyLock<Mutex<Option<Arc<Client>>>> = LazyLock::new(Mutex::defau
 static FORGET: AtomicBool = AtomicBool::new(false);
 /// Where the pictures and documents people send are kept.
 static MEDIA: LazyLock<Mutex<Option<PathBuf>>> = LazyLock::new(Mutex::default);
+/// The names of Sir's groups by their address, as WhatsApp gave them.
+static GROUPS: LazyLock<Mutex<std::collections::HashMap<String, String>>> = LazyLock::new(Mutex::default);
 
 fn lock<T>(m: &'static Mutex<T>) -> MutexGuard<'static, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
@@ -196,6 +200,15 @@ fn on_event(event: &Event, tell: &Arc<dyn Fn(News) + Send + Sync>) {
         Event::Connected(_) => {
             tracing::info!("[WHATSAPP] Linked");
             set(State::Linked);
+            // His groups' names, once a link: a message from one of them says where it was written.
+            if let Ok(client) = client() {
+                tokio::spawn(async move {
+                    match client.groups().list_participating().await {
+                        Ok(groups) => lock(&GROUPS).extend(groups.into_iter().filter_map(|g| Some((g.id.to_non_ad_string(), g.subject.filter(|s| !s.trim().is_empty())?)))),
+                        Err(e) => tracing::warn!("[WHATSAPP] His groups' names could not be read: {e}"),
+                    }
+                });
+            }
         }
         Event::Disconnected(_) if linked() => set(State::Connecting),
         Event::LoggedOut(_) => {
@@ -222,11 +235,26 @@ fn on_event(event: &Event, tell: &Arc<dyn Fn(News) + Send + Sync>) {
                     at: info.timestamp.as_secs(),
                     from_me: from.is_from_me,
                     group: from.is_group,
+                    group_name: if from.is_group { lock(&GROUPS).get(&from.chat.to_non_ad_string()).cloned().unwrap_or_default() } else { String::new() },
                 };
                 if !message.from_me {
                     fetch(&m.message, message.chat.clone(), message.sender.clone(), message.phone.clone(), message.name.clone(), tell.clone());
                 }
-                tell(News::Message(message));
+                match client() {
+                    // A group not met yet in this link: its name is asked for first.
+                    Ok(client) if message.group && message.group_name.is_empty() => {
+                        let (tell, chat) = (tell.clone(), from.chat.clone());
+                        tokio::spawn(async move {
+                            let mut message = message;
+                            if let Some(name) = client.groups().fetch_metadata(&chat).await.ok().and_then(|g| g.subject).filter(|s| !s.trim().is_empty()) {
+                                lock(&GROUPS).insert(message.chat.clone(), name.clone());
+                                message.group_name = name;
+                            }
+                            tell(News::Message(message));
+                        });
+                    }
+                    _ => tell(News::Message(message)),
+                }
             }
         }
         Event::ContactUpdate(saved) => {

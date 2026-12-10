@@ -270,8 +270,15 @@ pub fn stats(app: &Jai) -> String {
 }
 
 /// This PC's name.
-fn pc_name() -> String {
-    std::env::var("COMPUTERNAME").or_else(|_| std::env::var("HOSTNAME")).unwrap_or_else(|_| "PC".into())
+pub(crate) fn pc_name() -> String {
+    // (Linux exports no HOSTNAME to a program started by the desktop: the kernel knows it.)
+    std::env::var("COMPUTERNAME")
+        .or_else(|_| std::env::var("HOSTNAME"))
+        .ok()
+        .or_else(|| std::fs::read_to_string("/proc/sys/kernel/hostname").ok())
+        .map(|n| n.trim().to_string())
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "PC".into())
 }
 
 pub(crate) fn vault(config: &ConfigStore) -> Option<crate::vault::Vault> {

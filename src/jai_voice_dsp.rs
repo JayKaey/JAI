@@ -10,19 +10,23 @@
 //! 2. Reference-matched 5-band studio EQ: 85 Hz high-pass (12 dB/oct Butterworth), +2.2 dB warm
 //!    fundamental at 135 Hz (Q 1.15), −2.5 dB mud cut at 420 Hz (Q 1.5), −0.8 dB upper-mid contour
 //!    at 2.85 kHz (Q 1.2), a +2.0 dB condenser-air shelf from 4.2 kHz and a soft dynamic de-esser
-//!    above 6.4 kHz.
+//!    above 6.4 kHz, then a 24 dB/oct low-pass at 11 kHz that takes the 2× interpolation's images.
 //! 3. Studio room: 98.5 % dry plus one tight 2.2 ms reflection at 1.5 % — the near wall of a vocal
 //!    booth, not a doubler (the old ±3-cent micro-double read as a metallic chorus).
-//! 4. Studio optical compressor (−14 dBFS, 3.2:1, 4 ms / 65 ms, +3 dB make-up, 6 dB soft knee) and
+//! 4. Studio optical compressor (−14 dBFS, 2.2:1, 4 ms / 140 ms, +2 dB make-up, 6 dB soft knee) and
 //!    a soft-knee limiter at −1 dBFS.
+//! 7. Mood (`Mood::of`): a warning slower and firmer, bad news softer and lower, good news
+//!    brighter, a greeting warm: tempo, a few tenths of a semitone in stage 1 and the energy.
 //! 0. F0 flattening (`fish_zero_shot_tts::flatten_f0`): only when Sir sets it (`voice_f0_flatten`);
 //!    TD-PSOLA then compresses the pitch movement around each clause's median. By default his
 //!    clauses keep Kokoro's own melody: reshaped clause by clause they sounded level and buzzy.
 //! 5. Reference transfer (`fish_zero_shot_tts`): when the reference clip is on disk, its 128-band
-//!    mel envelope is imposed on every clause (α = 0.78, ±9 dB) and the speech level is locked to
-//!    the clip's RMS (never below −21 dBFS).
-//! 6. Joins: 25 ms raised-cosine crossfades between clauses (`tts::ClauseJoiner`) and 70 ms
-//!    studio micro-pauses after "Sir,", "Right,", "Checking." and "On it, Sir." (`breath_cue_ms`).
+//!    mel envelope, against his voice's long-term one, is one steady EQ (α = 0.5, ±5 dB; chasing
+//!    each clause's own spectrum evened out his vowels) and the speech level is locked to the
+//!    clip's RMS (never below −21 dBFS).
+//! 6. Joins: whole sentences are synthesised (Kokoro's melody spans what it is given), joined
+//!    with 25 ms raised-cosine crossfades (`tts::ClauseJoiner`) and a speaker's pauses
+//!    (`tts::breath_ms`), 70 ms after "On it, Sir." and "Checking." (`breath_cue_ms`).
 //!
 //! Earcons (the report chime, the UI confirmation tone, the power-down tone) are synthesised here
 //! too, so the HUD board's sounds share the voice's level and speaker path.
@@ -42,12 +46,66 @@ pub const CUE_PAUSE_MS: usize = 70;
 
 /// ×0.9687: the playback ratio of stage 1 (< 1 lowers the pitch).
 pub fn pitch_ratio() -> f32 {
-    2f32.powf(PITCH_SEMITONES / 12.0)
+    pitch_ratio_with(0.0)
 }
 
-/// The Kokoro speed that yields `target` after stage 1 stretched the clause by `1 / pitch_ratio`.
-pub fn synthesis_speed(target: f32) -> f32 {
-    (target / pitch_ratio()).clamp(0.5, 2.2)
+/// Stage 1's ratio with a mood's own semitones (`Mood::pitch_st`) on top.
+pub fn pitch_ratio_with(extra_st: f32) -> f32 {
+    2f32.powf((PITCH_SEMITONES + extra_st) / 12.0)
+}
+
+/// The Kokoro speed that yields `target` after stage 1 (with a mood's `extra_st`) stretched the
+/// clause by `1 / pitch_ratio_with(extra_st)`.
+pub fn synthesis_speed(target: f32, extra_st: f32) -> f32 {
+    (target / pitch_ratio_with(extra_st)).clamp(0.5, 2.2)
+}
+
+/// How a sentence is said: as a person's voice follows what they mean (Sir, 2026-12-10: "speak
+/// with emotion and clean like a human"). Kokoro has no emotion of its own; its melody follows
+/// the punctuation, and the mood sets the rest: tempo, a few tenths of a semitone and the energy.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Mood {
+    pub tempo: f32,
+    pub pitch_st: f32,
+    pub gain_db: f32,
+}
+
+impl Mood {
+    pub const PLAIN: Mood = Mood { tempo: 1.0, pitch_st: 0.0, gain_db: 0.0 };
+    /// A warning: slower, lower, firmer.
+    pub const GRAVE: Mood = Mood { tempo: 0.95, pitch_st: -0.25, gain_db: 1.0 };
+    /// Bad news, an apology, "I'm afraid": slower, lower and softer.
+    pub const GENTLE: Mood = Mood { tempo: 0.94, pitch_st: -0.4, gain_db: -2.0 };
+    /// Good news: brighter and a touch quicker.
+    pub const BRIGHT: Mood = Mood { tempo: 1.04, pitch_st: 0.4, gain_db: 1.0 };
+    /// A greeting or thanks: warm, unhurried.
+    pub const WARM: Mood = Mood { tempo: 0.99, pitch_st: 0.15, gain_db: 0.0 };
+    /// An exclamation with no other mood: livelier.
+    pub const LIVELY: Mood = Mood { tempo: 1.02, pitch_st: 0.25, gain_db: 0.8 };
+
+    /// The mood of a clause, by its cue words and its end. "No errors" is no warning.
+    pub fn of(clause: &str) -> Mood {
+        use regex::Regex;
+        use std::sync::LazyLock;
+        static WARNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:warning|careful|critical|danger|overheating|too hot|failed|battery (?:is )?low|achtung|vorsicht|warnung|kritisch|fehlgeschlagen)\b").expect("valid mood pattern"));
+        static NO_HARM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|nothing|never|without|kein|keine|nichts)\b[^.!?]{0,20}\b(?:warning|critical|danger|failed|warnung|kritisch|fehlgeschlagen)").expect("valid mood pattern"));
+        static SORRY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:sorry|unfortunately|i'?m afraid|i regret|regrettably|condolences|sadly|bad news|tut mir leid|leider|bedauerlicherweise|schlechte nachrichten)\b").expect("valid mood pattern"));
+        static GOOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:good news|great news|all done|all set|well done|congratulations|excellent|wonderful|fantastic|brilliant|happy birthday|geschafft|gute nachrichten|glückwunsch|alles gute)\b").expect("valid mood pattern"));
+        static WARM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:good (?:morning|afternoon|evening|night)|welcome (?:back|home)|thank you|thanks|you'?re welcome|my pleasure|guten (?:morgen|abend|tag)|gute nacht|willkommen|danke|gern geschehen)\b").expect("valid mood pattern"));
+        if WARNING.is_match(clause) && !NO_HARM.is_match(clause) {
+            Mood::GRAVE
+        } else if SORRY.is_match(clause) {
+            Mood::GENTLE
+        } else if GOOD.is_match(clause) {
+            Mood::BRIGHT
+        } else if WARM.is_match(clause) {
+            Mood::WARM
+        } else if clause.trim_end().trim_end_matches(['"', '\'', ')', '”']).ends_with('!') {
+            Mood::LIVELY
+        } else {
+            Mood::PLAIN
+        }
+    }
 }
 
 // ------------------------------------------------------------------------------ biquads ----
@@ -80,6 +138,13 @@ impl Bq {
         let (cos, sin) = Self::w0(freq, rate);
         let alpha = sin / (2.0 * q.max(0.05));
         Self::new((1.0 + cos) / 2.0, -(1.0 + cos), (1.0 + cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
+    }
+
+    /// Second order: Q 0.7071 is a 12 dB/octave Butterworth.
+    pub(crate) fn low_pass(freq: f32, q: f32, rate: f32) -> Self {
+        let (cos, sin) = Self::w0(freq, rate);
+        let alpha = sin / (2.0 * q.max(0.05));
+        Self::new((1.0 - cos) / 2.0, 1.0 - cos, (1.0 - cos) / 2.0, 1.0 + alpha, -2.0 * cos, 1.0 - alpha)
     }
 
     /// Constant 0 dB peak gain band-pass.
@@ -147,12 +212,12 @@ pub(crate) fn gain_to_db(gain: f32) -> f32 {
 
 /// Stage 1: the 24 kHz synthesis resampled to 48 kHz as if it had been recorded at
 /// `from × pitch_ratio` (4-point Hermite), which lowers pitch and formants by 0.55 semitones and
-/// stretches the clause by 3.2 %.
-pub fn pitch_lock(input: &[f32], from: u32) -> Vec<f32> {
+/// stretches the clause by 3.2 % (`extra_st`: a mood's own semitones on top).
+pub fn pitch_lock(input: &[f32], from: u32, extra_st: f32) -> Vec<f32> {
     if input.is_empty() || from == 0 {
         return Vec::new();
     }
-    let source_rate = from as f64 * pitch_ratio() as f64;
+    let source_rate = from as f64 * pitch_ratio_with(extra_st) as f64;
     hermite_resample(input, source_rate / MASTER_RATE as f64)
 }
 
@@ -186,6 +251,9 @@ struct StudioEq {
     mud: Bq,
     contour: Bq,
     air: Bq,
+    /// Above the synthesis's band: the images the 2× interpolation leaves between 12 and 24 kHz
+    /// (a fizz on every "s" that the air shelf lifted), cut by a 24 dB/octave Butterworth.
+    images: [Bq; 2],
     /// Sibilance detector (a 6.4 kHz high-pass) and the band the de-esser takes out.
     ess_detect: Bq,
     ess_band: Bq,
@@ -202,6 +270,8 @@ pub const CONTOUR: (f32, f32, f32) = (2850.0, 1.2, -0.8);
 /// The condenser-air shelf: (corner Hz, gain dB).
 pub const AIR_SHELF: (f32, f32) = (4200.0, 2.0);
 pub const DE_ESS_HZ: f32 = 6400.0;
+/// The anti-image low-pass: Kokoro's 24 kHz speech ends at 12 kHz (11.6 kHz after stage 1).
+pub const IMAGE_CUT_HZ: f32 = 11_000.0;
 /// De-esser: sibilance above this level (linear envelope above 6.4 kHz) is turned down softly.
 const ESS_THRESHOLD: f32 = 0.04;
 /// At most −6 dB on the sibilant band.
@@ -215,6 +285,7 @@ impl StudioEq {
             mud: Bq::peaking(MUD_CUT.0, MUD_CUT.1, MUD_CUT.2, rate),
             contour: Bq::peaking(CONTOUR.0, CONTOUR.1, CONTOUR.2, rate),
             air: Bq::high_shelf(AIR_SHELF.0, AIR_SHELF.1, rate),
+            images: [Bq::low_pass(IMAGE_CUT_HZ, 0.541_2, rate), Bq::low_pass(IMAGE_CUT_HZ, 1.306_6, rate)],
             ess_detect: Bq::high_pass(DE_ESS_HZ, 0.9, rate),
             // The sibilant region above the corner (≈ 6.4–9 kHz), in phase at its centre.
             ess_band: Bq::band_pass(7600.0, 0.8, rate),
@@ -233,7 +304,9 @@ impl StudioEq {
         let band = self.ess_band.process(y);
         // A soft knee: the cut grows smoothly from the threshold to twice it.
         let over = ((self.ess_env - ESS_THRESHOLD) / ESS_THRESHOLD).clamp(0.0, 1.0);
-        y - over * over * (3.0 - 2.0 * over) * ESS_MAX_CUT * band
+        let y = y - over * over * (3.0 - 2.0 * over) * ESS_MAX_CUT * band;
+        let [a, b] = &mut self.images;
+        b.process(a.process(y))
     }
 }
 
@@ -313,8 +386,11 @@ pub struct Compressor {
 }
 
 pub const COMP_THRESHOLD_DB: f32 = -14.0;
-pub const COMP_RATIO: f32 = 3.2;
-pub const COMP_MAKEUP_DB: f32 = 3.0;
+/// (3.2:1 with a 65 ms release rode every syllable: his lines came out level and pumping.)
+pub const COMP_RATIO: f32 = 2.2;
+pub const COMP_MAKEUP_DB: f32 = 2.0;
+/// How long the gain takes to come back: slow enough that a word keeps its stress.
+const COMP_RELEASE_MS: f32 = 140.0;
 pub const LIMIT_CEILING_DB: f32 = -1.0;
 
 impl Compressor {
@@ -325,7 +401,7 @@ impl Compressor {
             knee_db: 6.0,
             makeup: db_to_gain(COMP_MAKEUP_DB),
             attack: coefficient(4.0, rate),
-            release: coefficient(65.0, rate),
+            release: coefficient(COMP_RELEASE_MS, rate),
             reduction_db: 0.0,
             env: 0.0,
         }
@@ -392,23 +468,17 @@ impl JaiVoiceDsp {
 /// −14 dBFS threshold, so the compressor rides the peaks rather than the whole line).
 const PRE_GAIN_RMS: f32 = 0.089;
 
-/// The chain up to the reference transfer: the F0 flattening (`fish_zero_shot_tts::flatten_f0`,
-/// none by default), stage 1 (24 kHz → 48 kHz, −0.55 st), a loudness pre-gain and stages 2-4.
-/// Returns 48 kHz audio.
-pub fn master_dry(input: &[f32], from: u32, question: bool) -> Vec<f32> {
-    // (No clause is moved onto the clip's median any more: each one pulled there on its own lost
-    // the sentence's melody between clauses. Stage 1 puts his voice on the film's baritone.)
-    master_dry_to(input, from, None, question)
-}
-
 /// Whether a clause asks (its end rises: `fish_zero_shot_tts::QUESTION_RISE_ST`).
 pub fn is_question(clause: &str) -> bool {
     clause.trim_end().trim_end_matches(['"', '\'', ')', '”']).ends_with('?')
 }
 
-/// `master_dry` with the F0 lock stated: `lock_to_hz` is the median F0 the finished clause
-/// should have (the reference clip's), None for no lock. `question`: its end rises.
-pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question: bool) -> Vec<f32> {
+/// The chain up to the reference transfer: the F0 flattening (`fish_zero_shot_tts::flatten_f0`,
+/// none by default), stage 1 (24 kHz → 48 kHz, −0.55 st and `extra_st`), a loudness pre-gain and
+/// stages 2-4; 48 kHz audio. `lock_to_hz` is the median F0 the finished clause should have (the
+/// reference clip's), None for no lock: no clause is moved onto the clip's median any more (each
+/// one pulled there on its own lost the sentence's melody). `question`: its end rises.
+pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question: bool, extra_st: f32) -> Vec<f32> {
     // Stage 1 lowers the pitch after this stage: the lock aims that much higher.
     let target = lock_to_hz.filter(|hz| *hz > 0.0).map(|hz| hz / pitch_ratio());
     let flatten = crate::fish_zero_shot_tts::f0_flatten();
@@ -416,7 +486,7 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
     let rise = if question && flatten > 0.0 { crate::fish_zero_shot_tts::QUESTION_RISE_ST } else { 0.0 };
     // (Nothing to reshape: no pitch track either, the clause goes straight on.)
     let reshaped = (flatten > 0.0 || target.is_some()).then(|| crate::fish_zero_shot_tts::lock_f0(input, from, flatten, target, rise));
-    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from);
+    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from, extra_st);
     let level = crate::dsp::rms(&audio);
     if level > 1e-4 {
         let gain = (PRE_GAIN_RMS / level).clamp(0.5, 2.2);
@@ -426,11 +496,16 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
     audio
 }
 
-/// The whole chain for one clause: `master_dry` and the reference transfer (stage 5: the clip's
-/// 128-band envelope and speech level). Returns 48 kHz audio.
-pub fn master(input: &[f32], from: u32, question: bool) -> Vec<f32> {
-    let mut audio = master_dry(input, from, question);
+/// The whole chain for one clause: `master_dry_to`, the reference transfer (stage 5: the clip's
+/// 128-band envelope and speech level) and the mood's energy, which the level lock would
+/// otherwise even out. Returns 48 kHz audio.
+pub fn master(input: &[f32], from: u32, question: bool, mood: Mood) -> Vec<f32> {
+    let mut audio = master_dry_to(input, from, None, question, mood.pitch_st);
     crate::fish_zero_shot_tts::transfer_clause(&mut audio, MASTER_RATE);
+    if mood.gain_db != 0.0 {
+        let gain = db_to_gain(mood.gain_db);
+        audio.iter_mut().for_each(|s| *s = limit(*s * gain));
+    }
     audio
 }
 
@@ -440,23 +515,6 @@ pub fn breath_cue_ms(clause: &str) -> Option<usize> {
     let t = clause.trim().trim_end_matches(['"', '\'', ')']).to_lowercase();
     const CUES: [&str; 8] = ["sir,", "right,", "right.", "checking.", "checking,", "on it, sir.", "on it, sir,", "on it."];
     CUES.contains(&t.as_str()).then_some(CUE_PAUSE_MS)
-}
-
-/// Stage 6: a leading vocative or opener ("Sir, the report's done.") split off so it gets its own
-/// breath: (opener, rest). None when the clause does not start with one or nothing follows it.
-pub fn split_leading_cue(clause: &str) -> Option<(String, String)> {
-    let trimmed = clause.trim_start();
-    let lower = trimmed.to_lowercase();
-    for cue in ["on it, sir.", "checking.", "sir,", "right,"] {
-        if lower.starts_with(cue) {
-            let (head, rest) = trimmed.split_at(cue.len());
-            let rest = rest.trim();
-            if rest.chars().filter(|c| c.is_alphanumeric()).count() >= 3 {
-                return Some((head.to_string(), rest.to_string()));
-            }
-        }
-    }
-    None
 }
 
 // ---------------------------------------------------------------------------- earcons ----
@@ -619,7 +677,7 @@ mod tests {
         assert!((pitch_ratio() - 0.9687).abs() < 0.0005, "{}", pitch_ratio());
         // 1 s of 24 kHz audio → 48 kHz, 3.2 % longer.
         let input: Vec<f32> = (0..24_000).map(|i| (TAU * 1000.0 * i as f32 / 24_000.0).sin()).collect();
-        let out = pitch_lock(&input, 24_000);
+        let out = pitch_lock(&input, 24_000, 0.0);
         let expected = 48_000.0 / pitch_ratio();
         assert!((out.len() as f32 - expected).abs() < 60.0, "{}", out.len());
         // Zero crossings: 1000 Hz becomes 968.7 Hz; a 124 Hz voice lands on ~120 Hz.
@@ -628,7 +686,7 @@ mod tests {
         assert!((hz - 968.7).abs() < 3.0, "{hz}");
         assert!((124.0 * pitch_ratio() - 120.1).abs() < 0.5);
         // Speed compensation keeps the tempo at the requested, unhurried 0.98×.
-        assert!((synthesis_speed(0.98) * pitch_ratio() - 0.98).abs() < 1e-4);
+        assert!((synthesis_speed(0.98, 0.0) * pitch_ratio() - 0.98).abs() < 1e-4);
     }
 
     #[test]
@@ -699,16 +757,16 @@ mod tests {
     fn compressor_holds_threshold_ratio_and_makeup() {
         let c = Compressor::new(R);
         assert_eq!(c.curve_db(-30.0), 0.0);
-        // 10 dB over: 10 / 3.2 out, so −6.875 dB of reduction.
-        assert!((c.curve_db(-4.0) + 10.0 * (1.0 - 1.0 / 3.2)).abs() < 0.01);
+        // 10 dB over: 10 / ratio out.
+        assert!((c.curve_db(-4.0) + 10.0 * (1.0 - 1.0 / COMP_RATIO)).abs() < 0.01);
         // Soft knee: a little reduction just under the threshold.
         assert!(c.curve_db(-15.0) < 0.0 && c.curve_db(-15.0) > -1.0);
-        // A quiet line gets the +3 dB make-up, a loud one is held down.
+        // A quiet line gets the make-up, a loud one is held down.
         let mut quiet = sine(500.0, 0.4, 0.05);
         let q0 = rms(&quiet);
         let mut c = Compressor::new(R);
         quiet.iter_mut().for_each(|s| *s = c.process(*s));
-        assert!((gain_to_db(rms(&quiet[4800..]) / q0) - 3.0).abs() < 0.3);
+        assert!((gain_to_db(rms(&quiet[4800..]) / q0) - COMP_MAKEUP_DB).abs() < 0.3);
         let mut loud = sine(500.0, 0.4, 0.9);
         let l0 = rms(&loud);
         let mut c = Compressor::new(R);
@@ -725,7 +783,7 @@ mod tests {
                 ((TAU * 124.0 * t).sin() * 0.3 + (TAU * 2600.0 * t).sin() * 0.05) * (1.0 - (TAU * 3.0 * t).cos()) * 0.5
             })
             .collect();
-        let out = master(&input, 24_000, false);
+        let out = master(&input, 24_000, false, Mood::PLAIN);
         let expected = 24_000.0 / pitch_ratio();
         assert!((out.len() as f32 - expected).abs() < 40.0, "{}", out.len());
         assert!(out.iter().all(|s| s.is_finite() && s.abs() <= 0.9));
@@ -740,10 +798,47 @@ mod tests {
         assert_eq!(breath_cue_ms("Right,"), Some(CUE_PAUSE_MS));
         assert_eq!(breath_cue_ms("The report is done."), None);
         assert_eq!(breath_cue_ms("I have checked everything, Sir,"), None);
-        assert_eq!(split_leading_cue("Sir, the report's done."), Some(("Sir,".into(), "the report's done.".into())));
-        assert_eq!(split_leading_cue("Right, two things."), Some(("Right,".into(), "two things.".into())));
-        assert_eq!(split_leading_cue("Sir,"), None);
-        assert_eq!(split_leading_cue("Sirius is a star."), None);
+    }
+
+    /// His delivery follows what a line means: a warning firm and slow, bad news soft and low,
+    /// good news bright, a greeting warm, an exclamation lively; "no errors" is no warning.
+    #[test]
+    fn a_line_is_said_in_its_mood() {
+        for (line, mood) in [
+            ("Warning, Sir: the GPU is overheating.", Mood::GRAVE),
+            ("Achtung, der Akku ist fast leer.", Mood::GRAVE),
+            ("I'm afraid the build failed to start, Sir.", Mood::GRAVE),
+            ("I'm afraid I can't do that, Sir.", Mood::GENTLE),
+            ("Leider ist das Paket noch nicht da.", Mood::GENTLE),
+            ("Good news, Sir: the build passed.", Mood::BRIGHT),
+            ("Congratulations on the new record!", Mood::BRIGHT),
+            ("Good evening, Sir.", Mood::WARM),
+            ("Willkommen zurück, Sir.", Mood::WARM),
+            ("That was quick!", Mood::LIVELY),
+            ("No errors, nothing failed, all clear.", Mood::PLAIN),
+            ("Your calendar is clear.", Mood::PLAIN),
+            ("Is the door locked?", Mood::PLAIN),
+        ] {
+            assert_eq!(Mood::of(line), mood, "{line}");
+        }
+        // A mood stays a nuance: never more than a few percent of tempo, half a semitone, 2 dB.
+        for m in [Mood::GRAVE, Mood::GENTLE, Mood::BRIGHT, Mood::WARM, Mood::LIVELY] {
+            assert!((m.tempo - 1.0).abs() < 0.07 && m.pitch_st.abs() <= 0.5 && m.gain_db.abs() <= 2.0, "{m:?}");
+        }
+        // Its pitch keeps the tempo: the synthesis runs that much slower or faster.
+        assert!((synthesis_speed(1.04, 0.4) * pitch_ratio_with(0.4) - 1.04).abs() < 1e-4);
+        let tone: Vec<f32> = (0..24_000).map(|i| 0.3 * (TAU * 200.0 * i as f32 / 24_000.0).sin()).collect();
+        let (plain, bright) = (master(&tone, 24_000, false, Mood::PLAIN), master(&tone, 24_000, false, Mood::BRIGHT));
+        assert!(bright.len() < plain.len() && rms(&bright) > rms(&plain), "higher and fuller: {} vs {}", bright.len(), plain.len());
+    }
+
+    /// Stage 2 ends below the synthesis's band: the images of the 2× interpolation are gone.
+    #[test]
+    fn nothing_is_left_above_the_voice() {
+        let eq = StudioEq::new(R);
+        let lp = |f: f32| eq.images.iter().map(|b| b.response_db(f, R)).sum::<f32>();
+        assert!(lp(1_000.0).abs() < 0.1 && lp(8_000.0) > -1.0, "speech passes: {} dB at 8 kHz", lp(8_000.0));
+        assert!(lp(16_000.0) < -15.0 && lp(20_000.0) < -25.0, "images go: {} / {} dB", lp(16_000.0), lp(20_000.0));
     }
 
     #[test]

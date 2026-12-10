@@ -3,25 +3,25 @@
 //! network runs on threads of its own and comes back through `on_main`.
 
 use crate::actions::{self, Native, Plan, Prefs};
-use crate::net::{Client, Reply};
+use crate::net::{self, Client, PcStatus, Reply};
 use crate::pair::{self, Link, Pairing};
 use crate::ui::{self, St, Ui};
-use crate::{audio, device, pcm};
+use crate::{audio, device, pcm, remote, scan, sign, wav};
 use block2::RcBlock;
 use dispatch2::{DispatchQueue, DispatchTime};
 use objc2::rc::Retained;
 use objc2::runtime::{AnyObject, ProtocolObject};
 use objc2::{define_class, sel, ClassType, Message, MainThreadMarker, MainThreadOnly};
-use objc2_av_foundation as _;
+use objc2_av_foundation::{AVCaptureConnection, AVCaptureMetadataOutput, AVCaptureMetadataOutputObjectsDelegate, AVMetadataMachineReadableCodeObject, AVMetadataObject};
 use objc2_avf_audio::{AVAudioPlayer, AVAudioSessionInterruptionNotification};
 use objc2_core_location::{CLAuthorizationStatus, CLLocation, CLLocationManager, CLLocationManagerDelegate};
 use objc2_foundation::{
     NSArray, NSDictionary, NSError, NSNotification, NSNotificationCenter, NSObject, NSObjectProtocol, NSString, NSURL, NSUserDefaults,
 };
 use objc2_ui_kit::{
-    UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIControlEvents, UIKeyboardFrameEndUserInfoKey,
-    UIKeyboardWillChangeFrameNotification, UILabel, UIModalPresentationStyle, UIScreen, UIScrollView, UISwitch, UITextField, UIView,
-    UITextInputTraits, UIViewController, UIWindow,
+    UIAlertAction, UIAlertActionStyle, UIAlertController, UIAlertControllerStyle, UIApplication, UIApplicationDelegate, UIApplicationLaunchOptionsKey, UIApplicationOpenURLOptionsKey, UIApplicationState, UIControlEvents, UIKeyboardFrameEndUserInfoKey,
+    UIKeyboardWillChangeFrameNotification, UIButton, UILabel, UIModalPresentationStyle, UIPasteboard, UIScreen, UIScrollView, UISwitch, UITextField, UIView,
+    UIViewController, UIWindow,
 };
 use objc2_user_notifications::{UNNotification, UNNotificationPresentationOptions, UNUserNotificationCenter, UNUserNotificationCenterDelegate};
 use serde_json::{json, Value};
@@ -99,6 +99,7 @@ fn hello_json() -> Value {
         json!({
             "device": "iPhone", "model": machine(), "os": dev.systemVersion().to_string(), "app": env!("CARGO_PKG_VERSION"),
             "kinds": actions::KINDS, "battery": if level < 0.0 { Value::Null } else { json!(level) }, "charging": charging,
+            "expires": sign::installed(),
         })
     })
 }
@@ -125,14 +126,37 @@ fn connect() {
     };
     match Client::new(&pairing()) {
         Err(_) => {
-            with(|a| a.ui.set_link("Not paired", None));
+            link("Not paired", None, "Not paired yet.");
+            with(|a| a.ui.set_paired(false));
         }
         Ok(c) => {
             let c = Arc::new(c);
             NET.lock().unwrap().client = Some(c.clone());
-            with(|a| a.ui.set_link("Connecting", None));
+            link("Connecting", None, "Connecting to your PC…");
+            with(|a| a.ui.set_paired(true));
             std::thread::spawn(move || net_loop(generation, c));
         }
+    }
+}
+
+/// The link's state: a few words in the top bar (`lamp`: linked, failed, not known), the whole
+/// of it in the setup sheet.
+fn link(short: &str, lamp: Option<bool>, full: &str) {
+    with(|a| {
+        a.ui.set_link(short, lamp);
+        a.link = full.to_string();
+        if let Some(s) = &a.settings {
+            s.note.setText(Some(&NSString::from_str(full)));
+        }
+    });
+}
+
+/// The top bar's words for a link that failed.
+fn short(e: &str) -> &'static str {
+    match e {
+        net::REFUSED => "Key refused: pair again",
+        e if e.starts_with("No connection") => "PC unreachable",
+        _ => "PC error",
     }
 }
 
@@ -149,16 +173,22 @@ fn net_loop(generation: u64, c: Arc<Client>) {
     while current(generation) {
         if last_hello.map_or(true, |t| t.elapsed() >= HELLO_EVERY) {
             match c.hello(&hello_json()) {
-                Ok(v) => {
+                Ok((v, pc)) => {
                     last_hello = Some(Instant::now());
+                    let pc = if pc.is_empty() { "your PC".to_string() } else { pc };
+                    // (Every line from here checks it is still the current link: an unpaired or
+                    // replaced one must not speak for the new one.)
                     on_main(move || {
-                        with(|a| a.ui.set_link(&format!("Linked, J.A.I. {v}"), Some(true)));
-                        refresh_battery();
+                        if current(generation) {
+                            link(&format!("Linked · {pc}"), Some(true), &format!("Linked with {pc}, J.A.I. {v}."));
+                        }
                     });
                 }
                 Err(e) => {
                     on_main(move || {
-                        with(|a| a.ui.set_link(&e, Some(false)));
+                        if current(generation) {
+                            link(short(&e), Some(false), &e);
+                        }
                     });
                     std::thread::sleep(Duration::from_secs(5));
                     continue;
@@ -171,14 +201,20 @@ fn net_loop(generation: u64, c: Arc<Client>) {
                 if !std::mem::replace(&mut first, false) {
                     for act in ev.actions {
                         let c = c.clone();
-                        on_main(move || run_action(act, c));
+                        on_main(move || {
+                            if current(generation) {
+                                run_action(act, c);
+                            }
+                        });
                     }
                 }
             }
             Err(e) => {
                 on_main(move || {
-                        with(|a| a.ui.set_link(&e, Some(false)));
-                    });
+                    if current(generation) {
+                        link(short(&e), Some(false), &e);
+                    }
+                });
                 last_hello = None;
                 std::thread::sleep(Duration::from_secs(5));
             }
@@ -206,8 +242,9 @@ fn run_action(act: actions::Action, c: Arc<Client>) {
                 Err(e) => done(false, e),
             })
         }),
+        Plan::Native(Native::Ring) => ring(done),
         Plan::Native(Native::Show(t)) => {
-            with(|a| a.ui.set_jai(&t));
+            with(|a| a.ui.add(false, &t));
             if UIApplication::sharedApplication(MainThreadMarker::new().unwrap()).applicationState() != UIApplicationState::Active {
                 device::run(Native::Timer { seconds: 1, label: t }, Box::new(|_, _| {}));
             }
@@ -230,7 +267,6 @@ fn run_action(act: actions::Action, c: Arc<Client>) {
 // ---- state of the one screen ----
 
 struct Settings {
-    link: Retained<UITextField>,
     hands_free: Retained<UISwitch>,
     location: Retained<UISwitch>,
     speak: Retained<UISwitch>,
@@ -255,6 +291,15 @@ struct App {
     locate_done: Option<device::Done>,
     share_location: bool,
     delegate: Retained<Delegate>,
+    /// The link's state in full, for the setup sheet.
+    link: String,
+    scanner: Option<scan::Scanner>,
+    remote: Option<remote::Remote>,
+    /// Which remote was opened last: an older one's refreshing stops.
+    remote_gen: u64,
+    /// Find my phone: the ring tone playing, and which ring it is.
+    ringing: Option<Retained<AVAudioPlayer>>,
+    ring_gen: u64,
 }
 
 thread_local! {
@@ -267,30 +312,27 @@ fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok().and_then(|mut a| a.as_mut().map(f)))
 }
 
-fn refresh_battery() {
-    let (level, _, _) = device::battery_text();
-    let t = if level < 0.0 { String::new() } else { format!("{} %", (level * 100.0).round() as i32) };
-    with(|a| a.ui.set_battery(&t));
-}
-
 fn set_state(s: St) {
     with(|a| a.ui.set_state(s));
 }
 
+/// Into the conversation: what Sir said (if anything) and J.A.I.'s line (if any).
 fn say(you: Option<&str>, jai: &str) {
     with(|a| {
         if let Some(y) = you {
-            a.ui.set_you(y);
+            a.ui.add(true, y);
         }
-        a.ui.set_jai(jai);
+        a.ui.add(false, jai);
     });
 }
+
+const PAIR_FIRST: &str = "Pair with your PC first: tap SCAN CODE.";
 
 // ---- listening, asking, answering ----
 
 fn begin_listen(hands_free: bool) {
     let Some(c) = client() else {
-        return say(None, "Pair with your PC first: open SET and paste the link.");
+        return say(None, PAIR_FIRST);
     };
     drop(c);
     let started = with(|a| {
@@ -365,7 +407,7 @@ fn finish_listen(turn: u64) {
 
 fn ask_text(text: String) {
     let Some(c) = client() else {
-        return say(None, "Pair with your PC first: open SET and paste the link.");
+        return say(None, PAIR_FIRST);
     };
     say(Some(&text), "");
     set_state(St::Thinking);
@@ -384,14 +426,14 @@ fn got_reply(r: Result<Reply, String>) {
         }
         Ok(r) => {
             if !r.heard.is_empty() {
-                with(|a| a.ui.set_you(&r.heard));
+                with(|a| a.ui.add(true, &r.heard));
             }
             let shown = if !r.error.is_empty() { r.error.clone() } else { r.reply.clone() };
             say(None, &shown);
             match r.wav {
                 Some(w) if get_flag("speak_on_phone", true) => {
                     if let Err(e) = speak(&w) {
-                        say(None, &format!("{shown} ({e})"));
+                        with(|a| a.ui.amend(&format!("{shown} ({e})")));
                         after_answer();
                     }
                 }
@@ -516,7 +558,6 @@ define_class!(
 
         #[unsafe(method(applicationDidBecomeActive:))]
         fn did_become_active(&self, _app: &UIApplication) {
-            refresh_battery();
             if with(|a| std::mem::take(&mut a.pending_listen)) == Some(true) {
                 begin_listen(true);
             }
@@ -565,9 +606,24 @@ define_class!(
         }
     }
 
+    unsafe impl AVCaptureMetadataOutputObjectsDelegate for Delegate {
+        // (On the main queue: `scan::open` asks for it.)
+        #[unsafe(method(captureOutput:didOutputMetadataObjects:fromConnection:))]
+        fn did_read(&self, _o: &AVCaptureMetadataOutput, found: &NSArray<AVMetadataObject>, _c: &AVCaptureConnection) {
+            let code = found.iter().find_map(|o| unsafe { o.downcast::<AVMetadataMachineReadableCodeObject>().ok()?.stringValue() });
+            if let Some(code) = code {
+                scanned(&code.to_string());
+            }
+        }
+    }
+
     impl Delegate {
         #[unsafe(method(talkDown))]
         fn talk_down(&self) {
+            // Ringing (find my phone): the key only stops it.
+            if stop_ring() {
+                return;
+            }
             let hf = with(|a| {
                 a.pressed = Some(Instant::now());
                 a.ui.state.get() == St::Listening && a.session
@@ -613,6 +669,10 @@ define_class!(
 
         #[unsafe(method(typed))]
         fn typed(&self) {
+            // (Unpaired, what was typed stays in the field for after the pairing.)
+            if client().is_none() {
+                return say(None, PAIR_FIRST);
+            }
             let t = with(|a| {
                 let t = a.ui.field.text().map(|s| s.to_string()).unwrap_or_default();
                 a.ui.field.setText(None);
@@ -627,27 +687,74 @@ define_class!(
 
         #[unsafe(method(openSettings))]
         fn open_settings(&self) {
-            show_settings(self);
+            show_settings();
         }
 
+        // (A sheet is dismissed and a field let go outside `with`: the keyboard's going re-enters it.)
         #[unsafe(method(closeSettings))]
         fn close_settings(&self) {
-            with(|a| {
-                if let Some(s) = &a.settings {
-                    s.vc.dismissViewControllerAnimated_completion(true, None);
-                }
-            });
+            if let Some(vc) = with(|a| a.settings.as_ref().map(|s| s.vc.clone())).flatten() {
+                vc.dismissViewControllerAnimated_completion(true, None);
+            }
         }
 
-        #[unsafe(method(pairNow))]
-        fn pair_now(&self) {
-            let t = with(|a| a.settings.as_ref().and_then(|s| s.link.text()).map(|s| s.to_string())).flatten().unwrap_or_default();
-            let ok = handle_link(&t);
-            with(|a| {
-                if let Some(s) = &a.settings {
-                    ui::set_caps(&s.note, if ok { "Paired. Connecting to your PC." } else { "That is not a pairing link." });
-                }
-            });
+        #[unsafe(method(scanCode))]
+        fn scan_code(&self) {
+            open_scanner();
+        }
+
+        #[unsafe(method(closeScan))]
+        fn close_scan(&self) {
+            close_scanner();
+        }
+
+        #[unsafe(method(pasteLink))]
+        fn paste_link(&self) {
+            let s = unsafe { UIPasteboard::generalPasteboard().string() }.map(|s| s.to_string()).unwrap_or_default();
+            match pair::parse(s.trim()) {
+                Some(Link::Pair(p)) => match unusable(&p) {
+                    Some(why) => tell(why),
+                    None => paired(p),
+                },
+                _ => tell("The clipboard holds no pairing link. Tap SCAN CODE and point the camera at the code on your PC."),
+            }
+        }
+
+        #[unsafe(method(unpair))]
+        fn unpair(&self) {
+            for k in ["base", "key", "fp"] {
+                put_str(k, "");
+            }
+            connect();
+            tell("Unpaired. Tap SCAN CODE to pair again.");
+        }
+
+        #[unsafe(method(openRemote))]
+        fn open_remote(&self) {
+            open_remote(None);
+        }
+
+        #[unsafe(method(closeRemote))]
+        fn close_remote(&self) {
+            if let Some(vc) = with(|a| a.remote.as_ref().map(|r| r.vc.clone())).flatten() {
+                vc.dismissViewControllerAnimated_completion(true, None);
+            }
+        }
+
+        #[unsafe(method(pcKey:))]
+        fn pc_key(&self, key: &UIButton) {
+            press_pc_key(key);
+        }
+
+        #[unsafe(method(openOnPc))]
+        fn open_on_pc(&self) {
+            let Some(field) = with(|a| a.remote.as_ref().map(|r| r.app.clone())).flatten() else { return };
+            let app = field.text().map(|t| t.to_string()).unwrap_or_default().trim().to_string();
+            field.setText(None);
+            field.resignFirstResponder();
+            if !app.is_empty() {
+                pc_send(json!({ "action": "open", "app": app }));
+            }
         }
 
         #[unsafe(method(settingChanged))]
@@ -671,10 +778,11 @@ define_class!(
 fn handle_link(s: &str) -> bool {
     match pair::parse(s) {
         Some(Link::Pair(p)) => {
-            put_str("base", &p.base);
-            put_str("key", &p.key);
-            put_str("fp", &p.fp);
-            connect();
+            match unusable(&p) {
+                Some(why) => tell(why),
+                // (Opened from the Camera app, the link may start the app: the question waits for its screen.)
+                None => after(400, move || confirm_pairing(p)),
+            }
             true
         }
         Some(Link::Listen) => {
@@ -690,7 +798,284 @@ fn handle_link(s: &str) -> bool {
             say(None, "The Shortcut finished.");
             true
         }
+        Some(Link::Failed(why)) => {
+            let why = if why.is_empty() { String::new() } else { format!(" ({why})") };
+            say(None, &format!("A Shortcut could not run{why}. Make it in the Shortcuts app: SETUP lists the names J.A.I. uses."));
+            true
+        }
         None => false,
+    }
+}
+
+/// Keeps a pairing and connects with it.
+fn paired(p: Pairing) {
+    put_str("base", &p.base);
+    put_str("key", &p.key);
+    put_str("fp", &p.fp);
+    say(None, "Paired. Connecting to your PC…");
+    connect();
+}
+
+/// Why a pairing cannot work: a home address on HTTPS needs the certificate's print, which an
+/// older PC's browser code lacks.
+fn unusable(p: &Pairing) -> Option<&'static str> {
+    (p.fp.is_empty() && p.base.starts_with("https://") && pair::is_home(&p.base)).then_some("That code is from an older J.A.I.: scan the IPHONE APP code in the same window.")
+}
+
+/// A pairing link from outside the app (a web page, a message, the Camera app) waits for Sir's
+/// yes with the address shown: a stranger's link must not take his phone over.
+fn confirm_pairing(p: Pairing) {
+    let Some(mtm) = MainThreadMarker::new() else { return };
+    let host = p.base.trim_start_matches("https://").trim_start_matches("http://").to_string();
+    let now = if pairing().key.is_empty() { "" } else { ", in place of the PC it is paired with now" };
+    let alert = UIAlertController::alertControllerWithTitle_message_preferredStyle(
+        Some(&NSString::from_str("Pair with this PC?")),
+        Some(&NSString::from_str(&format!("J.A.I. will talk to {host}{now}. Pair only with your own PC."))),
+        UIAlertControllerStyle::Alert,
+        mtm,
+    );
+    let once = RefCell::new(Some(p));
+    let yes = RcBlock::new(move |_: NonNull<UIAlertAction>| {
+        if let Some(p) = once.borrow_mut().take() {
+            paired(p);
+        }
+    });
+    alert.addAction(&UIAlertAction::actionWithTitle_style_handler(Some(&NSString::from_str("Pair")), UIAlertActionStyle::Default, Some(&yes), mtm));
+    alert.addAction(&UIAlertAction::actionWithTitle_style_handler(Some(&NSString::from_str("Cancel")), UIAlertActionStyle::Cancel, None, mtm));
+    present(&alert);
+}
+
+/// A line about pairing: into the conversation (or onto the pairing card), and onto the setup
+/// sheet while that is up, since it covers both.
+fn tell(t: &str) {
+    say(None, t);
+    with(|a| a.settings.as_ref().filter(|s| s.vc.presentingViewController().is_some()).map(|s| s.note.setText(Some(&NSString::from_str(t)))));
+}
+
+/// Shows a sheet over whatever is on top (UIKit presents only one sheet from each controller).
+fn present(vc: &UIViewController) {
+    if vc.presentingViewController().is_some() {
+        return;
+    }
+    let Some(mut top) = with(|a| a.window.rootViewController()).flatten() else { return };
+    while let Some(p) = top.presentedViewController() {
+        top = p;
+    }
+    top.presentViewController_animated_completion(vc, true, None);
+}
+
+// ---- pairing by camera ----
+
+const NO_CAMERA: &str = "J.A.I. may not use the camera: allow it in Settings › J.A.I., or scan the code with the Camera app.";
+
+fn open_scanner() {
+    match scan::allowed() {
+        Some(false) => return tell(NO_CAMERA),
+        None => return scan::ask(|ok| if ok { open_scanner() } else { tell(NO_CAMERA) }),
+        Some(true) => {}
+    }
+    let Some(d) = with(|a| a.delegate.clone()) else { return };
+    match scan::open(d.mtm(), ProtocolObject::from_ref(&*d), (*d).as_ref()) {
+        Ok(s) => {
+            let vc = s.vc.clone();
+            with(|a| a.scanner = Some(s));
+            present(&vc);
+        }
+        Err(e) => tell(&e),
+    }
+}
+
+fn close_scanner() {
+    if let Some(s) = with(|a| a.scanner.take()).flatten() {
+        s.stop();
+        s.vc.dismissViewControllerAnimated_completion(true, None);
+    }
+}
+
+/// What the camera read: one of J.A.I.'s codes pairs and closes the scanner (Sir pointed his own
+/// camera at it, so no question is asked), anything else says why.
+fn scanned(code: &str) {
+    if with(|a| a.scanner.is_none()).unwrap_or(true) {
+        return;
+    }
+    let why = match pair::parse(code) {
+        Some(Link::Pair(p)) => match unusable(&p) {
+            Some(why) => why,
+            None => {
+                close_scanner();
+                return paired(p);
+            }
+        },
+        _ => "That is not one of J.A.I.'s pairing codes: on your PC say “Jay, pair my phone”.",
+    };
+    with(|a| a.scanner.as_ref().map(|s| s.note.setText(Some(&NSString::from_str(why)))));
+}
+
+// ---- the PC remote ----
+/// Opens the remote; `sample` stands in for the PC (the simulator's picture).
+fn open_remote(sample: Option<PcStatus>) {
+    let Some(d) = with(|a| a.delegate.clone()) else { return };
+    let mtm = d.mtm();
+    let r = remote::build(mtm, (*d).as_ref());
+    let vc = r.vc.clone();
+    let gen = with(|a| {
+        a.remote = Some(r);
+        a.remote_gen += 1;
+        a.remote_gen
+    })
+    .unwrap_or(0);
+    present(&vc);
+    match sample {
+        Some(s) => show_remote(Ok(s)),
+        None if client().is_none() => show_remote(Err(PAIR_FIRST.into())),
+        None => remote_tick(gen, true),
+    }
+}
+
+/// Asks the PC for its state while this remote (`gen`) is up, every three seconds.
+fn remote_tick(gen: u64, first: bool) {
+    let up = with(|a| a.remote_gen == gen && (first || a.remote.as_ref().is_some_and(|r| r.vc.viewIfLoaded().and_then(|v| v.window()).is_some())));
+    let Some(c) = client().filter(|_| up == Some(true)) else { return };
+    std::thread::spawn(move || {
+        let s = c.pc_status();
+        on_main(move || {
+            if with(|a| a.remote_gen == gen) == Some(true) {
+                show_remote(s);
+                after(3000, move || remote_tick(gen, false));
+            }
+        });
+    });
+}
+
+fn show_remote(s: Result<PcStatus, String>) {
+    with(|a| {
+        let d = a.delegate.clone();
+        if let Some(r) = a.remote.as_mut() {
+            r.show(d.mtm(), &s, (*d).as_ref());
+        }
+    });
+}
+
+fn press_pc_key(key: &UIButton) {
+    let tag = key.tag();
+    let order = if (1..=remote::KEYS.len() as isize).contains(&tag) {
+        let (name, action) = remote::KEYS[tag as usize - 1];
+        if action == "sleep" {
+            // Sleep cuts the link: it acts on a second press within four seconds.
+            let sure = with(|a| {
+                let r = a.remote.as_mut()?;
+                let sure = r.armed.as_ref().is_some_and(|(k, t)| std::ptr::eq(&**k, key) && t.elapsed() < Duration::from_secs(4));
+                r.armed = if sure { None } else { Some((key.retain(), Instant::now())) };
+                Some(sure)
+            })
+            .flatten()
+            .unwrap_or(false);
+            ui::retitle(key, if sure { name } else { "Sure?" });
+            if !sure {
+                return after(4100, move || {
+                    with(|a| {
+                        let r = a.remote.as_mut()?;
+                        if r.armed.as_ref().is_some_and(|(_, t)| t.elapsed() >= Duration::from_secs(4)) {
+                            r.armed.take().map(|(k, _)| ui::retitle(&k, name))
+                        } else {
+                            None
+                        }
+                    });
+                });
+            }
+        }
+        json!({ "action": action })
+    } else if tag >= remote::PROTOCOL_TAG {
+        let name = with(|a| a.remote.as_ref().and_then(|r| r.protocols.get((tag - remote::PROTOCOL_TAG) as usize).cloned())).flatten();
+        let Some(name) = name else { return };
+        json!({ "action": "protocol", "protocol": name })
+    } else {
+        return;
+    };
+    pc_send(order);
+}
+
+/// One order to the PC; what it says comes back under the keys.
+fn pc_send(order: Value) {
+    let Some(c) = client() else { return remote_say(PAIR_FIRST) };
+    remote_say("…");
+    std::thread::spawn(move || {
+        let r = c.pc_control(&order);
+        on_main(move || remote_say(&r.unwrap_or_else(|e| e)));
+    });
+}
+
+fn remote_say(t: &str) {
+    with(|a| a.remote.as_ref().map(|r| r.say(t)));
+}
+
+// ---- find my phone ----
+
+/// It rings at full strength, buzzes and flashes until the talk key is touched, for half a
+/// minute at most (while the app is open: iOS lets no app ring from the background).
+fn ring(done: device::Done) {
+    stop_ring();
+    let p = match audio::play(&wav::ring_tone()) {
+        Ok(p) => p,
+        Err(e) => return done(false, e),
+    };
+    unsafe {
+        p.setNumberOfLoops(-1);
+        p.setVolume(1.0);
+    }
+    let n = with(|a| {
+        a.ring_gen += 1;
+        a.ringing = Some(p);
+        a.ring_gen
+    })
+    .unwrap_or(0);
+    say(None, "Here I am, Sir. Touch the talk key to stop the ringing.");
+    if UIApplication::sharedApplication(MainThreadMarker::new().unwrap()).applicationState() != UIApplicationState::Active {
+        device::notify("J.A.I.", "Here I am: your phone is ringing.", 1.0, "", Box::new(|_, _| {}));
+    }
+    done(true, "It is ringing.".into());
+    ring_tick(n, 0);
+}
+
+fn ring_tick(n: u64, i: u32) {
+    if with(|a| a.ring_gen != n || a.ringing.is_none()).unwrap_or(true) {
+        return;
+    }
+    if i >= 60 {
+        stop_ring();
+        return;
+    }
+    if i % 2 == 0 {
+        device::vibrate();
+    }
+    let _ = device::torch(i % 2 == 0, 1.0);
+    after(500, move || ring_tick(n, i + 1));
+}
+
+/// Stops the ringing; whether it was ringing.
+fn stop_ring() -> bool {
+    let Some(p) = with(|a| a.ringing.take()).flatten() else { return false };
+    unsafe { p.stop() };
+    let _ = device::torch(false, 0.0);
+    true
+}
+
+/// Seconds since 1970 as the phone's local date: "Thu 17 Dec, 10:20".
+fn local_date(secs: i64) -> String {
+    let mut tm: libc::tm = unsafe { std::mem::zeroed() };
+    unsafe { libc::localtime_r(&(secs as libc::time_t), &mut tm) };
+    const DAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+    const MONTHS: [&str; 12] = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+    format!("{} {} {}, {:02}:{:02}", DAYS[tm.tm_wday.clamp(0, 6) as usize], tm.tm_mday, MONTHS[tm.tm_mon.clamp(0, 11) as usize], tm.tm_hour, tm.tm_min)
+}
+
+/// A day before the signature runs out the phone says so, even with J.A.I. closed.
+fn warn_before_expiry() {
+    let (Some(at), Ok(now)) = (sign::installed(), std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)) else { return };
+    let wait = at - 86_400 - now.as_secs() as i64;
+    if wait > 60 {
+        let body = format!("J.A.I.'s signature runs out on {}: refresh it in SideStore or AltStore.", local_date(at));
+        device::notify("J.A.I. runs out tomorrow", &body, wait as f64, "jai-expiry", Box::new(|_, _| {}));
     }
 }
 
@@ -719,7 +1104,9 @@ fn build_screen(d: &Delegate) {
     let ui = Ui::build(mtm, w, h, insets.top, insets.bottom.max(8.0), target);
     vc.setView(Some(&ui.root));
     ui.set_link("Not paired", None);
-    let demo = std::env::args().any(|a| a == "--demo") || std::env::var_os("JAI_DEMO").is_some();
+    // `--demo [pair|remote|setup]`: a screen without a PC, for the simulator's pictures.
+    let args: Vec<String> = std::env::args().collect();
+    let demo = args.iter().position(|a| a == "--demo").map(|i| args.get(i + 1).cloned().unwrap_or_default()).or_else(|| std::env::var("JAI_DEMO").ok());
     let delegate = d.retain();
     APP.with(|a| {
         *a.borrow_mut() = Some(App {
@@ -736,26 +1123,44 @@ fn build_screen(d: &Delegate) {
             locate_done: None,
             share_location: get_flag("share_location", false),
             delegate,
+            link: "Not paired yet.".into(),
+            scanner: None,
+            remote: None,
+            remote_gen: 0,
+            ringing: None,
+            ring_gen: 0,
         })
     });
     UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(d)));
     watch_keyboard();
     watch_interruptions();
     tick_clock();
-    if demo {
-        // A sample exchange without a PC, for the simulator's picture.
-        with(|a| {
-            a.ui.set_link("Demo, no PC", Some(true));
-            a.ui.set_battery("82 %");
-            a.ui.set_you("Set a timer for ten minutes and turn on the torch.");
-            a.ui.set_jai("Done, Sir. The timer runs for ten minutes and the torch is on.");
-        });
-    } else {
-        refresh_battery();
-        if pairing().key.is_empty() {
-            say(None, "Welcome, Sir. Open SET and paste the pairing link of your PC.");
-        } else {
+    match demo.as_deref() {
+        None => {
             connect();
+            warn_before_expiry();
+        }
+        Some("pair") => {
+            with(|a| a.ui.set_paired(false));
+        }
+        Some(mode) => {
+            with(|a| a.ui.set_paired(true));
+            link("Linked · DESKTOP-1", Some(true), &format!("Linked with DESKTOP-1, J.A.I. {}.", env!("CARGO_PKG_VERSION")));
+            say(Some("Set a timer for ten minutes and turn on the torch."), "Done, Sir. The timer runs for ten minutes and the torch is on.");
+            say(Some("What is my PC doing?"), "It is at 12 % with Spotify playing, Sir. Nothing needs you.");
+            match mode {
+                "remote" => {
+                    let sample = PcStatus {
+                        pc: "DESKTOP-1".into(),
+                        load: "CPU 12 %  ·  RAM 40 %  ·  GPU 45 °C".into(),
+                        playing: "Spotify: Song — Band".into(),
+                        protocols: vec!["Night".into(), "Focus".into(), "Gaming".into()],
+                    };
+                    after(400, move || open_remote(Some(sample)));
+                }
+                "setup" => after(400, show_settings),
+                _ => {}
+            }
         }
     }
 }
@@ -792,17 +1197,14 @@ fn watch_interruptions() {
     }
 }
 
-// ---- the settings sheet ----
+// ---- the setup sheet ----
 
-const HOWTO: &str = "HEY SIRI, JAY\nOpen the Shortcuts app, tap +, add the action Open URLs and give it jai://listen, then name the Shortcut Jay. After that, Hey Siri, Jay opens J.A.I. and he starts listening (iOS asks to unlock the phone first).\n\nALARMS\nWithout a Shortcut an alarm is a notification with a sound. For a real alarm make a Shortcut named JAI Alarm: Get Text from Shortcut Input, then Create Alarm with that time. Then switch on Alarm via Shortcut above.\n\nPAIRING\nOn your PC open the pairing window and scan the IPHONE APP code with the camera, or paste the link here.";
+const HELP: &str = "HEY SIRI, JAY\nIn the Shortcuts app tap +, add Open URLs with jai://listen and name the Shortcut Jay. Then “Hey Siri, Jay” opens J.A.I. listening.\n\nYOUR PHONE'S SETTINGS\niOS lets no app switch Wi-Fi, Bluetooth or Focus, but Shortcuts can, and J.A.I. runs them. Make the ones you want, named exactly:\nJAI Wi-Fi On, JAI Wi-Fi Off (action Set Wi-Fi)\nJAI Bluetooth On / Off (Set Bluetooth)\nJAI Focus On / Off (Set Focus)\nJAI Low Power On / Off (Set Low Power Mode)\nJAI Dark Mode On / Off (Set Appearance)\nJAI Airplane Mode On / Off (Set Airplane Mode)\nJAI Mobile Data On / Off (Set Cellular Data)\nJAI Volume (Set Volume to the Shortcut Input)\nThen say “Jay, turn off Wi-Fi on my phone”.\n\nALARMS\nWithout a Shortcut an alarm is a notification with a sound. For a ringing alarm make a Shortcut named JAI Alarm: Get Text from Shortcut Input, then Create Alarm with that time, and switch on Alarm via Shortcut above.\n\nFIND MY PHONE\n“Jay, find my phone” makes it ring, buzz and flash for half a minute while J.A.I. is open.\n\nKEEPING IT INSTALLED\nAn app signed with a free Apple ID stops opening after seven days. SideStore signs it again on the phone by itself: install SideStore once from your PC with iloader, keep LocalDevVPN on, and add the automation from SideStore's guide. J.A.I. warns you a day before (section 04).";
 
-fn show_settings(d: &Delegate) {
+fn show_settings() {
+    let Some(d) = with(|a| a.delegate.clone()) else { return };
     let mtm = d.mtm();
-    let existing = with(|a| a.settings.as_ref().map(|s| s.vc.clone())).flatten();
-    if let Some(vc) = existing {
-        with(|a| a.window.rootViewController().map(|r| r.presentViewController_animated_completion(&vc, true, None)));
-        return;
-    }
+    let target: &AnyObject = (*d).as_ref();
     let screen = UIScreen::mainScreen(mtm).bounds();
     let w = screen.size.width;
     let vc = UIViewController::new(mtm);
@@ -812,89 +1214,86 @@ fn show_settings(d: &Delegate) {
     vc.setView(Some(&root));
     let scroll = UIScrollView::new(mtm);
     scroll.setFrame(ui::rect(0.0, 0.0, w, screen.size.height));
-    scroll.setContentSize(objc2_core_foundation::CGSize::new(w, 900.0));
+    scroll.setAlwaysBounceVertical(true);
     root.addSubview(&scroll);
     let m = 20.0;
-    let target: &AnyObject = d.as_ref();
+    let iw = w - 2.0 * m;
     let mut y = 24.0;
-    scroll.addSubview(&ui::caps(mtm, "Settings", "Michroma-Regular", 14.0, ui::ACCENT, 1.0, ui::rect(m, y, w - 120.0, 24.0)));
-    let close = objc2_ui_kit::UIButton::buttonWithType(objc2_ui_kit::UIButtonType::Custom, mtm);
-    close.setFrame(ui::rect(w - m - 70.0, y - 4.0, 70.0, 30.0));
-    close.addSubview(&ui::caps(mtm, "Close", "Michroma-Regular", 9.0, (1.0, 1.0, 1.0), 1.0, ui::rect(0.0, 8.0, 70.0, 14.0)));
-    unsafe { close.addTarget_action_forControlEvents(Some(target), sel!(closeSettings), UIControlEvents::TouchUpInside) };
-    scroll.addSubview(&close);
-    y += 44.0;
+    scroll.addSubview(&ui::caps(mtm, "Setup", "Michroma-Regular", 14.0, ui::ACCENT, 1.0, ui::rect(m, y, iw - 100.0, 24.0)));
+    scroll.addSubview(&ui::key(mtm, "Close", ui::rect(w - m - 84.0, y - 4.0, 84.0, 32.0), false, target, sel!(closeSettings)));
+    y += 52.0;
 
-    let text_field = |y: f64, placeholder: &str, value: String| {
-        let f = UITextField::new(mtm);
-        f.setFrame(ui::rect(m, y, w - 2.0 * m, 38.0));
-        f.setFont(Some(&ui::font("Barlow-Medium", 14.0)));
-        f.setTextColor(Some(&ui::rgba((1.0, 1.0, 1.0), 1.0)));
-        unsafe { f.setTintColor(Some(&ui::rgba(ui::ACCENT, 1.0))) };
-        f.setBackgroundColor(Some(&ui::rgba((1.0, 1.0, 1.0), 0.07)));
-        f.setAutocapitalizationType(objc2_ui_kit::UITextAutocapitalizationType::None);
-        f.setAutocorrectionType(objc2_ui_kit::UITextAutocorrectionType::No);
-        f.setKeyboardAppearance(objc2_ui_kit::UIKeyboardAppearance::Dark);
-        f.setPlaceholder(Some(&NSString::from_str(placeholder)));
-        f.setText(Some(&NSString::from_str(&value)));
-        f
-    };
-    scroll.addSubview(&ui::caps(mtm, "PC link", "Michroma-Regular", 9.0, ui::ACCENT, 1.0, ui::rect(m, y, w, 14.0)));
-    y += 20.0;
-    let link = text_field(y, "jai://pair?u=...", String::new());
-    scroll.addSubview(&link);
-    y += 46.0;
-    let pair_key = objc2_ui_kit::UIButton::buttonWithType(objc2_ui_kit::UIButtonType::Custom, mtm);
-    pair_key.setFrame(ui::rect(m, y, 120.0, 34.0));
-    let pl = ui::shape(Some((ui::ACCENT, 1.0)), None, 0.0);
-    pl.setPath(Some(&ui::plate_path(120.0, 34.0, 8.0).CGPath()));
-    pair_key.layer().addSublayer(&pl);
-    let pt = ui::caps(mtm, "Pair", "Michroma-Regular", 10.0, (0.0, 0.0, 0.0), 1.0, ui::rect(0.0, 10.0, 120.0, 14.0));
-    pt.setTextAlignment(objc2_ui_kit::NSTextAlignment::Center);
-    pair_key.addSubview(&pt);
-    unsafe { pair_key.addTarget_action_forControlEvents(Some(target), sel!(pairNow), UIControlEvents::TouchUpInside) };
-    scroll.addSubview(&pair_key);
-    let note = ui::caps(mtm, &if pairing().key.is_empty() { "Not paired".to_string() } else { format!("Paired with {}", pairing().base) }, "Michroma-Regular", 8.0, (1.0, 1.0, 1.0), 0.6, ui::rect(m + 132.0, y + 10.0, w - m * 2.0 - 132.0, 14.0));
+    // 01: the link, and the three ways to change it.
+    ui::section(mtm, &scroll, "01", "PC link", m, y, iw);
+    let p = pairing();
+    let note = ui::text(mtm, &with(|a| a.link.clone()).unwrap_or_default(), 15.0, 0.9);
+    // (Two lines at least: a pairing error is said here too.)
+    let h = ui::fit(&note, m, y + 26.0, iw).max(40.0);
+    note.setFrame(ui::rect(m, y + 26.0, iw, h));
+    y += 26.0 + h;
     scroll.addSubview(&note);
-    y += 54.0;
+    if !p.key.is_empty() {
+        let at = ui::text(mtm, &format!("Paired with {}", p.base), 13.0, 0.55);
+        y += 4.0 + ui::fit(&at, m, y + 4.0, iw);
+        scroll.addSubview(&at);
+    }
+    let third = (iw - 16.0) / 3.0;
+    for (i, (title, action)) in [("Scan code", sel!(scanCode)), ("Paste link", sel!(pasteLink)), ("Unpair", sel!(unpair))].into_iter().enumerate() {
+        scroll.addSubview(&ui::key(mtm, title, ui::rect(m + i as f64 * (third + 8.0), y + 12.0, third, 44.0), i == 0, target, action));
+    }
+    y += 12.0 + 44.0 + 28.0;
 
-    let mut switch = |label: &str, on: bool| {
-        scroll.addSubview(&ui::caps(mtm, label, "Michroma-Regular", 9.0, (1.0, 1.0, 1.0), 0.9, ui::rect(m, y + 8.0, w - 110.0, 16.0)));
+    let switch = |y: &mut f64, label: &str, on: bool| {
+        let l = ui::text(mtm, label, 15.0, 0.9);
+        l.setFrame(ui::rect(m, *y, iw - 64.0, 31.0));
+        scroll.addSubview(&l);
         let s = UISwitch::new(mtm);
-        s.setFrame(ui::rect(w - m - 51.0, y, 51.0, 31.0));
+        s.setFrame(ui::rect(w - m - 51.0, *y, 51.0, 31.0));
         s.setOn(on);
         s.setOnTintColor(Some(&ui::rgba(ui::ACCENT, 1.0)));
         unsafe { s.addTarget_action_forControlEvents(Some(target), sel!(settingChanged), UIControlEvents::ValueChanged) };
         scroll.addSubview(&s);
-        y += 42.0;
+        *y += 44.0;
         s
     };
-    let hands_free = switch("Listen again after an answer", get_flag("hands_free_again", true));
-    let location = switch("Share my location", get_flag("share_location", false));
-    let speak = switch("Speak answers on the phone", get_flag("speak_on_phone", true));
-    let alarm_on = switch("Alarm via Shortcut", get_flag("alarm_via_shortcut", false));
-    let alarm_name = text_field(y, "Shortcut name", {
-        let n = get_str("alarm_shortcut");
-        if n.is_empty() { "JAI Alarm".into() } else { n }
-    });
+    ui::section(mtm, &scroll, "02", "Voice", m, y, iw);
+    y += 26.0;
+    let hands_free = switch(&mut y, "Listen again after an answer", get_flag("hands_free_again", true));
+    let speak = switch(&mut y, "Speak answers on the phone", get_flag("speak_on_phone", true));
+    y += 16.0;
+
+    ui::section(mtm, &scroll, "03", "Phone", m, y, iw);
+    y += 26.0;
+    let location = switch(&mut y, "Share my location with the PC", get_flag("share_location", false));
+    let alarm_on = switch(&mut y, "Alarm via Shortcut", get_flag("alarm_via_shortcut", false));
+    let alarm_name = UITextField::new(mtm);
+    alarm_name.setFrame(ui::rect(m, y, iw, 44.0));
+    ui::field_look(mtm, &alarm_name, "Shortcut name");
+    let n = get_str("alarm_shortcut");
+    alarm_name.setText(Some(&NSString::from_str(if n.is_empty() { "JAI Alarm" } else { &n })));
     unsafe { alarm_name.addTarget_action_forControlEvents(Some(target), sel!(settingChanged), UIControlEvents::EditingDidEnd) };
     scroll.addSubview(&alarm_name);
-    y += 54.0;
-    let how = UILabel::new(mtm);
-    how.setFrame(ui::rect(m, y, w - 2.0 * m, 420.0));
-    how.setNumberOfLines(0);
-    ui::style(&how, "Barlow-Medium", 13.0, (1.0, 1.0, 1.0), 0.75);
-    how.setText(Some(&NSString::from_str(HOWTO)));
-    scroll.addSubview(&how);
-    scroll.setContentSize(objc2_core_foundation::CGSize::new(w, y + 440.0));
+    y += 44.0 + 28.0;
 
-    let present = vc.clone();
-    with(|a| {
-        a.settings = Some(Settings { link, hands_free, location, speak, alarm_on, alarm_name, note, vc });
-        if let Some(r) = a.window.rootViewController() {
-            r.presentViewController_animated_completion(&present, true, None);
-        }
-    });
+    // 04: this install, and how long it keeps opening.
+    ui::section(mtm, &scroll, "04", "This app", m, y, iw);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0);
+    let signed = match sign::installed() {
+        Some(at) => format!("Signed until {} ({} left).", local_date(at), sign::left(at, now)),
+        None => "No signing profile (the simulator, or an App Store build).".into(),
+    };
+    let about = ui::text(mtm, &format!("J.A.I. for iPhone {}. {signed}", env!("CARGO_PKG_VERSION")), 15.0, 0.9);
+    y += 26.0 + ui::fit(&about, m, y + 26.0, iw) + 28.0;
+    scroll.addSubview(&about);
+
+    ui::section(mtm, &scroll, "05", "Help", m, y, iw);
+    let help = ui::text(mtm, HELP, 14.0, 0.8);
+    y += 26.0 + ui::fit(&help, m, y + 26.0, iw);
+    scroll.addSubview(&help);
+    scroll.setContentSize(objc2_core_foundation::CGSize::new(w, y + 80.0));
+
+    with(|a| a.settings = Some(Settings { hands_free, location, speak, alarm_on, alarm_name, note, vc: vc.clone() }));
+    present(&vc);
 }
 
 /// UIApplicationMain with the delegate above; the app never returns.

@@ -49,10 +49,23 @@ pub struct WhatsAppMessage {
     pub phone: String,
 }
 
+/// The chat of a group message whose group's name WhatsApp did not tell.
+pub const GROUP: &str = "a group";
+
+/// The source of a group message while groups are switched off: kept apart for Sir's rules about
+/// its writer alone ("tell me when mom messages me" holds in a group too); no reading, listing,
+/// count or answer sees it.
+pub const LEFT_OUT: &str = "link, group left out";
+
 impl WhatsAppMessage {
+    /// The group it was written in, when it was (a direct chat is named after its sender).
+    pub fn group(&self) -> Option<&str> {
+        (!self.chat_name.is_empty() && !self.chat_name.eq_ignore_ascii_case(&self.sender)).then_some(self.chat_name.as_str())
+    }
+
     pub fn line(&self) -> String {
         let when = self.timestamp.get(11..16).unwrap_or(&self.timestamp);
-        let chat = if !self.chat_name.is_empty() && !self.chat_name.eq_ignore_ascii_case(&self.sender) { format!(" in \"{}\"", self.chat_name) } else { String::new() };
+        let chat = self.group().map(|g| format!(" in \"{g}\"")).unwrap_or_default();
         format!("[{when}] {}{} {}{chat}: {}", if self.is_unread { "* " } else { "" }, if self.incoming { "from" } else { "to" }, self.sender, self.message_text)
     }
 }
@@ -234,7 +247,7 @@ impl WhatsApp {
         let db = self.db();
         let like = filter.map(|f| format!("%{}%", f.trim().to_lowercase())).unwrap_or_else(|| "%".into());
         let sql = format!(
-            "SELECT {COLUMNS} FROM whatsapp_messages WHERE incoming = 1 AND (?1 = 0 OR is_unread = 1)
+            "SELECT {COLUMNS} FROM whatsapp_messages WHERE incoming = 1 AND source != '{LEFT_OUT}' AND (?1 = 0 OR is_unread = 1)
              AND (lower(sender) LIKE ?2 OR lower(chat_name) LIKE ?2 OR phone LIKE ?2) ORDER BY timestamp DESC, id DESC LIMIT ?3"
         );
         let Ok(mut stmt) = db.prepare(&sql) else { return Vec::new() };
@@ -242,7 +255,7 @@ impl WhatsApp {
     }
 
     pub fn unread_count(&self) -> usize {
-        self.db().query_row("SELECT COUNT(*) FROM whatsapp_messages WHERE incoming = 1 AND is_unread = 1", [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
+        self.db().query_row(&format!("SELECT COUNT(*) FROM whatsapp_messages WHERE incoming = 1 AND is_unread = 1 AND source != '{LEFT_OUT}'"), [], |r| r.get::<_, i64>(0)).unwrap_or(0) as usize
     }
 
     pub fn mark_read(&self, ids: &[i64]) {
@@ -255,7 +268,7 @@ impl WhatsApp {
     /// The last person who wrote to Sir.
     pub fn last_incoming(&self) -> Option<WhatsAppMessage> {
         self.db()
-            .query_row(&format!("SELECT {COLUMNS} FROM whatsapp_messages WHERE incoming = 1 ORDER BY timestamp DESC, id DESC LIMIT 1"), [], row)
+            .query_row(&format!("SELECT {COLUMNS} FROM whatsapp_messages WHERE incoming = 1 AND source != '{LEFT_OUT}' ORDER BY timestamp DESC, id DESC LIMIT 1"), [], row)
             .ok()
     }
 
@@ -409,7 +422,6 @@ impl WhatsApp {
                 crate::whatsapp_media::keep(&self.known_as(&sender, &phone, &name), &chat, &path, kind, &caption);
                 return None;
             }
-            News::Message(m) if m.group && !groups => return None,
             News::Message(m) => m,
         };
         let when = chrono::DateTime::from_timestamp(m.at, 0).map(|d| d.with_timezone(&chrono::Local).format("%Y-%m-%d %H:%M:%S").to_string()).unwrap_or_else(now_local);
@@ -423,7 +435,18 @@ impl WhatsApp {
         }
         self.learn(&m.sender, &m.phone, "", &m.name);
         let sender = self.known_as(&m.sender, &m.phone, &m.name);
-        let stored = self.store(&sender, if m.group { "a group" } else { &sender }, &m.text, &when, true, "link", &m.id, &m.phone)?;
+        let chat = match m.group_name.trim() {
+            _ if !m.group => sender.as_str(),
+            "" => GROUP,
+            name => name,
+        };
+        // (A group message sent again after the groups switch changed is still the one it was.)
+        let seen = |id: &str| !id.is_empty() && self.db().query_row("SELECT 1 FROM whatsapp_messages WHERE external_id = ?1 AND source IN ('link', ?2)", params![id, LEFT_OUT], |_| Ok(())).is_ok();
+        if m.group && seen(&m.id) {
+            return None;
+        }
+        let source = if m.group && !groups { LEFT_OUT } else { "link" };
+        let stored = self.store(&sender, chat, &m.text, &when, true, source, &m.id, &m.phone)?;
         let _ = self.db().execute("UPDATE whatsapp_messages SET jid = ?1 WHERE id = ?2", params![m.chat, stored.id]);
         // What waited while he was off is kept unread, not announced hours late.
         (chrono::Utc::now().timestamp() - m.at <= 300).then_some(stored)
@@ -1415,10 +1438,17 @@ mod tests {
         assert_eq!(wa.link_news(from_mom("A1", "Dinner at seven", now), false), None, "the same message twice is one");
         assert_eq!(wa.link_news(from_mom("A0", "From last night", now - 7200), false), None, "what waited while he was off is not announced");
         assert_eq!(wa.unread_count(), 2, "but it is kept, unread");
-        // A group stays out until he says groups count.
-        let in_group = || News::Message(Message { id: "G1".into(), chat: "999@g.us".into(), sender: "111@lid".into(), text: "Who brings cake?".into(), at: now, group: true, ..Message::default() });
-        assert_eq!(wa.link_news(in_group(), false), None);
-        assert_eq!(wa.link_news(in_group(), true).map(|m| m.chat_name), Some("a group".to_string()));
+        // A group left out is handed on for Sir's rules about its writer alone (`kit_notes`):
+        // "tell me when mom messages me" holds in a group too. No reading, count or answer sees it.
+        let in_group = |id: &str, name: &str| News::Message(Message { id: id.into(), chat: "999@g.us".into(), sender: "111@lid".into(), text: "Who brings cake?".into(), at: now, group: true, group_name: name.into(), ..Message::default() });
+        let kept = wa.link_news(in_group("G0", "Familie"), false).expect("handed on for the rules");
+        assert_eq!((kept.sender.as_str(), kept.group(), kept.source.as_str()), ("Mama", Some("Familie"), LEFT_OUT));
+        for groups in [false, true] {
+            assert_eq!(wa.link_news(in_group("G0", "Familie"), groups), None, "the same group message again is one, whatever the switch");
+        }
+        assert_eq!(wa.unread_count(), 2, "not counted");
+        assert!(wa.recent(None, false, 50).iter().all(|m| m.id != kept.id) && wa.last_incoming().is_some_and(|m| m.id != kept.id), "not listed, not the one an answer goes to");
+        assert_eq!(wa.link_news(in_group("G1", ""), true).map(|m| m.chat_name), Some(GROUP.to_string()), "a group whose name WhatsApp did not tell");
         assert_eq!(read_out(&[wa.recent(Some("Mama"), false, 9).pop().unwrap(), got.clone()]), "Mama writes: From last night. And: Dinner at seven.");
         // He answered on his phone: kept as his, and that chat is read.
         let mine = News::Message(Message { id: "B1".into(), chat: "111@lid".into(), sender: "me@lid".into(), text: "On my way".into(), at: now, from_me: true, ..Message::default() });

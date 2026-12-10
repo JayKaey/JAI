@@ -44,10 +44,9 @@ pub const MEL_BANDS: usize = 128;
 const MEL_LOW_HZ: f32 = 60.0;
 const MEL_HIGH_HZ: f32 = 12_000.0;
 /// Layer B: the transfer strength and its limit per band.
-pub const TRANSFER_ALPHA: f32 = 0.78;
-pub const MAX_TRANSFER_DB: f32 = 9.0;
-/// Layer B: how much of a clause's own envelope enters E_syn (the rest is the running average).
-const CLAUSE_WEIGHT: f32 = 0.4;
+/// (0.78 and ±9 dB coloured him with the film clip's MP3 and mix as much as with its voice.)
+pub const TRANSFER_ALPHA: f32 = 0.5;
+pub const MAX_TRANSFER_DB: f32 = 5.0;
 /// The running average spans about this much speech.
 const AVERAGE_SECS: f32 = 20.0;
 /// The level lock never targets less than the chain's own speech level.
@@ -79,7 +78,8 @@ pub const HELD_OUT_SENTENCE: &str = "Good evening, Sir. The research agent has f
 /// Where the clip's analysis is cached.
 pub const PROFILE_PATH: &str = "assets/jai_reference_profile.bin";
 /// The verification target for the mastered clip sentence (both voices).
-pub const SIMILARITY_TARGET: f32 = 0.97;
+/// (0.97 held while the transfer was at α 0.78: it copied the clip's MP3 and mix with its voice.)
+pub const SIMILARITY_TARGET: f32 = 0.96;
 
 // --------------------------------------------------------------------------------- FFT ----
 
@@ -685,8 +685,10 @@ impl SpectralTransfer {
         };
         self.average = Some(average);
         self.speech_secs += speech_secs;
-        let syn: [f32; MEL_BANDS] = std::array::from_fn(|b| CLAUSE_WEIGHT * clause[b] + (1.0 - CLAUSE_WEIGHT) * average[b]);
-        let raw: [f32; MEL_BANDS] = std::array::from_fn(|b| (self.alpha * (self.reference[b] - syn[b])).clamp(-self.max_db, self.max_db));
+        // Against his voice's long-term envelope alone: one steady EQ. (40 % of each clause's own
+        // envelope made it chase every clause, evening out what its vowels are: Sir, 2026-12-10,
+        // "less robotic".)
+        let raw: [f32; MEL_BANDS] = std::array::from_fn(|b| (self.alpha * (self.reference[b] - average[b])).clamp(-self.max_db, self.max_db));
         // A 1-2-3-2-1 smoothing across neighbouring bands keeps the filter free of ripple (about
         // as wide in Hz as the 1-2-1 over the 64 bands the transfer began with).
         const KERNEL: [f32; 5] = [1.0, 2.0, 3.0, 2.0, 1.0];
@@ -858,8 +860,8 @@ pub fn candidate_blends() -> Vec<String> {
 /// `lock_to_hz`: the clip's median F0 the clause is locked to (None: no lock).
 pub(crate) fn synth_dry(kokoro: &mut crate::tts::Kokoro, phonemizer: &crate::phonemizer::Phonemizer, text: &str, voice: &str, speed: f32, lock_to_hz: Option<f32>) -> Result<Vec<f32>, String> {
     let ipa = phonemizer.phonemize(&crate::tts::normalize_for_speech(text));
-    let audio = kokoro.synthesize(&ipa, voice, crate::jai_voice_dsp::synthesis_speed(speed))?;
-    Ok(crate::jai_voice_dsp::master_dry_to(&audio, crate::tts::KOKORO_RATE, lock_to_hz, crate::jai_voice_dsp::is_question(text)))
+    let audio = kokoro.synthesize(&ipa, voice, crate::jai_voice_dsp::synthesis_speed(speed, 0.0))?;
+    Ok(crate::jai_voice_dsp::master_dry_to(&audio, crate::tts::KOKORO_RATE, lock_to_hz, crate::jai_voice_dsp::is_question(text), 0.0))
 }
 
 /// What another setting must be closer by before it replaces the calibrated one: the voice Sir
@@ -1240,7 +1242,7 @@ mod tests {
     }
 
     #[test]
-    fn gains_respect_alpha_and_the_9_db_limit() {
+    fn gains_respect_alpha_and_their_limit() {
         let mut reference = ReferenceProfile {
             envelope_db: [0.0; MEL_BANDS],
             rms_db: -20.0,
@@ -1258,7 +1260,7 @@ mod tests {
         let mut t = SpectralTransfer::new(&reference);
         let g = t.gains_for(&[0.0; MEL_BANDS], 1.0);
         assert!(g.iter().all(|v| v.abs() <= MAX_TRANSFER_DB + 1e-4));
-        assert!(g[10] > 4.0, "the boosted band is lifted (clamped, smoothed): {}", g[10]);
+        assert!(g[10] > 0.7 * MAX_TRANSFER_DB, "the boosted band is lifted (clamped, smoothed): {}", g[10]);
         assert!(candidate_blends().len() == 15 && candidate_blends().contains(&"bm_fable:0.75+bm_george:0.25".to_string()));
         // Sir's calibrated blend is one of them (it is kept unless another is clearly closer).
         assert!(candidate_blends().contains(&"bm_fable:0.50+bm_lewis:0.50".to_string()) && KEEP_MARGIN > 0.0);

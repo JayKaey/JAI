@@ -89,7 +89,7 @@ pub fn find_number(name: String, then: impl FnOnce(Result<String, String>) + Sen
     });
 }
 
-fn torch(on: bool, level: f32) -> (bool, String) {
+pub fn torch(on: bool, level: f32) -> (bool, String) {
     unsafe {
         let Some(t) = AVMediaTypeVideo else { return (false, "No camera.".into()) };
         let Some(d) = AVCaptureDevice::defaultDeviceWithMediaType(t) else { return (false, "This iPhone has no torch.".into()) };
@@ -143,9 +143,10 @@ fn music(cmd: &str, query: &str) -> (bool, String) {
     }
 }
 
-fn notify(title: &str, body: &str, seconds: f64, done: Done) {
+/// A local notification in `seconds`; one with the same `id` replaces it (empty: a new one).
+pub fn notify(title: &str, body: &str, seconds: f64, id: &str, done: Done) {
     let center = UNUserNotificationCenter::currentNotificationCenter();
-    let (title, body) = (title.to_string(), body.to_string());
+    let (title, body, id) = (title.to_string(), body.to_string(), id.to_string());
     let c2 = center.clone();
     let cell = std::sync::Mutex::new(Some(done));
     let ask = RcBlock::new(move |granted: Bool, _e: *mut NSError| {
@@ -158,7 +159,8 @@ fn notify(title: &str, body: &str, seconds: f64, done: Done) {
         content.setBody(&NSString::from_str(&body));
         content.setSound(Some(&UNNotificationSound::defaultSound()));
         let trigger = UNTimeIntervalNotificationTrigger::triggerWithTimeInterval_repeats(seconds.max(1.0), false);
-        let id = NSString::from_str(&format!("jai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)));
+        let id = if id.is_empty() { format!("jai-{}", std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_nanos()).unwrap_or(0)) } else { id.clone() };
+        let id = NSString::from_str(&id);
         let req = UNNotificationRequest::requestWithIdentifier_content_trigger(&id, &content, Some(&trigger));
         let cell = std::sync::Mutex::new(Some(done));
         let added = RcBlock::new(move |e: *mut NSError| {
@@ -242,14 +244,24 @@ pub fn run(plan: Native, done: Done) {
         }
         Native::Timer { seconds, label } => {
             let body = if label.is_empty() { "Your timer is up.".to_string() } else { label };
-            notify("J.A.I. timer", &body, seconds as f64, done)
+            notify("J.A.I. timer", &body, seconds as f64, "", done)
         }
         Native::Alarm { hour, minute, label } => {
             let wait = secs_until(hour, minute, now_secs());
             let body = if label.is_empty() { format!("{hour:02}:{minute:02}") } else { label };
-            notify("J.A.I. alarm", &body, wait as f64, Box::new(move |ok, d| done(ok, if ok { format!("Alarm notification for {hour:02}:{minute:02} (not a ringing alarm; make the Shortcut for that).") } else { d })))
+            notify("J.A.I. alarm", &body, wait as f64, "", Box::new(move |ok, d| done(ok, if ok { format!("Alarm notification for {hour:02}:{minute:02} (not a ringing alarm; make the Shortcut for that).") } else { d })))
         }
         Native::Reminder { text, due } => reminder(text, due, done),
-        Native::Speak(_) | Native::Show(_) | Native::Locate => done(false, "Handled by the app.".into()),
+        Native::Speak(_) | Native::Show(_) | Native::Locate | Native::Ring => done(false, "Handled by the app.".into()),
     }
+}
+
+#[link(name = "AudioToolbox", kind = "framework")]
+extern "C" {
+    fn AudioServicesPlaySystemSound(id: u32);
+}
+
+/// One buzz of the vibration motor (kSystemSoundID_Vibrate).
+pub fn vibrate() {
+    unsafe { AudioServicesPlaySystemSound(4095) }
 }

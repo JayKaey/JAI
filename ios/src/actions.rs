@@ -7,7 +7,7 @@ use serde_json::Value;
 /// The kinds this app announces in its hello.
 pub const KINDS: &[&str] = &[
     "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch",
-    "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery",
+    "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring",
 ];
 
 #[derive(Debug, Clone, PartialEq)]
@@ -53,6 +53,8 @@ pub enum Native {
     Show(String),
     Locate,
     Battery,
+    /// Find my phone: it rings, vibrates and flashes until touched (half a minute at most).
+    Ring,
 }
 
 #[derive(Debug, PartialEq, Clone, Copy)]
@@ -243,13 +245,15 @@ pub fn plan(act: &Action, prefs: &Prefs) -> Plan {
         "show" => Plan::Native(Native::Show(text(a, "text"))),
         "locate" => Plan::Native(Native::Locate),
         "battery" => Plan::Native(Native::Battery),
+        "ring" => Plan::Native(Native::Ring),
         other => Plan::Fail(format!("The iPhone app does not know the action {other}.")),
     }
 }
 
 pub fn shortcut_url(name: &str, input: &str) -> String {
     let inp = if input.is_empty() { String::new() } else { format!("&input=text&text={}", percent_encode(input)) };
-    format!("shortcuts://x-callback-url/run-shortcut?name={}{inp}&x-success=jai://done", percent_encode(name))
+    // (x-error: a Shortcut Sir has not made yet comes back as its error, not as silence.)
+    format!("shortcuts://x-callback-url/run-shortcut?name={}{inp}&x-success=jai://done&x-error=jai://failed", percent_encode(name))
 }
 
 /// "07:30", "7:30", "7", "19.30", "07:30:00" -> (7, 30).
@@ -434,7 +438,7 @@ mod tests {
     fn alarm_via_shortcut_or_notification() {
         assert_eq!(p("alarm", json!({"time":"7:05"})), Plan::Native(Native::Alarm { hour: 7, minute: 5, label: String::new() }));
         let with = plan(&act("alarm", json!({"time":"06:30"})), &Prefs { alarm_shortcut: "JAI Alarm".into() });
-        assert_eq!(with, Plan::Url("shortcuts://x-callback-url/run-shortcut?name=JAI%20Alarm&input=text&text=06%3A30&x-success=jai://done".into()));
+        assert_eq!(with, Plan::Url("shortcuts://x-callback-url/run-shortcut?name=JAI%20Alarm&input=text&text=06%3A30&x-success=jai://done&x-error=jai://failed".into()));
         assert!(matches!(p("alarm", json!({"time":"25:00"})), Plan::Fail(_)));
         assert!(matches!(p("alarm", json!({})), Plan::Fail(_)));
     }
@@ -484,7 +488,7 @@ mod tests {
     fn shortcut_run() {
         assert_eq!(
             p("shortcut", json!({"name":"Licht","input":"an"})),
-            Plan::Url("shortcuts://x-callback-url/run-shortcut?name=Licht&input=text&text=an&x-success=jai://done".into())
+            Plan::Url("shortcuts://x-callback-url/run-shortcut?name=Licht&input=text&text=an&x-success=jai://done&x-error=jai://failed".into())
         );
         assert!(matches!(p("shortcut", json!({})), Plan::Fail(_)));
     }

@@ -784,7 +784,7 @@ pub async fn call_check(cfg: &crate::config::JaiConfig) -> std::process::ExitCod
         }
     };
     let ipa = phonemizer.phonemize(&crate::tts::normalize_for_speech("Discord voice check, Sir."));
-    let speed = crate::jai_voice_dsp::synthesis_speed(cfg.kokoro_speed);
+    let speed = crate::jai_voice_dsp::synthesis_speed(cfg.kokoro_speed, 0.0);
     let Ok(voice24) = kokoro.synthesize(&ipa, &cfg.kokoro_voice, speed) else {
         info!("[CALL CHECK] Synthesis failed");
         return ExitCode::FAILURE;

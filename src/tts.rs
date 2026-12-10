@@ -510,9 +510,11 @@ fn word_count(s: &str) -> usize {
 ///   at a comma, and is cut at a natural breath (before a conjunction, else before an article
 ///   or preposition) once it runs to eight words without punctuation: a short first clause
 ///   synthesises in a fraction of the time, so speech starts while the model is still writing.
-/// * The second clause needs four words at sentence punctuation (eight at a comma, cut at
-///   eighteen); it is synthesised while the first one plays.
-/// * Later clauses need eight words at sentence punctuation and fourteen at a comma.
+/// * The second clause needs four words at sentence punctuation (twelve at a comma, cut at
+///   twenty-four); it is synthesised while the first one plays.
+/// * Later clauses are whole sentences of eight words or more (short ones go with the next): a
+///   comma splits only a run-on of twenty-four. Kokoro's melody spans what it is given, and a
+///   sentence cut at its commas came out as a row of finished little sentences.
 /// * The vocative never splits off ("Let me check, | Sir." sounds choppy).
 /// * Fenced code blocks and meta spans are dropped; numbers (3.5, 12:30, 1,000), acronyms,
 ///   common abbreviations and open brackets never split.
@@ -522,6 +524,8 @@ pub struct ClauseSplitter {
     buf: String,
     in_code: bool,
     emitted: usize,
+    /// A complete text: cut at the ends of its sentences only.
+    whole: bool,
 }
 
 impl ClauseSplitter {
@@ -529,10 +533,11 @@ impl ClauseSplitter {
         Self::default()
     }
 
-    /// For complete sentences (acknowledgements, fast-path replies): split at sentence
-    /// boundaries only, so short replies stay one natural (and cacheable) clause.
+    /// For complete sentences (acknowledgements, fast-path replies): split at the ends of
+    /// sentences only (a one-word one goes with the next), so a reply keeps its melody and a
+    /// short one stays one natural (and cacheable) clause.
     pub fn for_text() -> Self {
-        Self::default()
+        Self { whole: true, ..Self::default() }
     }
 
     pub fn push(&mut self, token: &str) -> Vec<String> {
@@ -627,8 +632,8 @@ impl ClauseSplitter {
             if open == 0 && c.is_whitespace() && i < 380 {
                 last_closed_space = Some(i + 1);
             }
-            let strong = matches!(c, '.' | '!' | '?' | ';' | ':' | '…');
-            let weak = c == ',';
+            let strong = matches!(c, '.' | '!' | '?' | '…') || (!self.whole && matches!(c, ';' | ':'));
+            let weak = c == ',' && !self.whole;
             if (!strong && !weak) || open > 0 {
                 continue;
             }
@@ -669,12 +674,13 @@ impl ClauseSplitter {
             }
             let words = word_count(&buf[..end]);
             let enough = match (self.emitted, strong) {
+                _ if self.whole => words >= 2,
                 (0, true) => words >= 2,
                 (0, false) => words >= 4,
                 (1, true) => words >= 4,
-                (1, false) => words >= 8,
+                (1, false) => words >= 12,
                 (_, true) => words >= 8,
-                (_, false) => words >= 14,
+                (_, false) => words >= 24,
             };
             if enough {
                 return Some(end);
@@ -682,8 +688,9 @@ impl ClauseSplitter {
         }
         // The first clauses must not wait for a long sentence to end: cut at a word boundary.
         let cap = match self.emitted {
+            _ if self.whole => None,
             0 => Some((8, 4, true)),
-            1 => Some((18, 6, false)),
+            1 => Some((24, 6, false)),
             _ => None,
         };
         if let Some(cut) = cap.and_then(|(cap, min, soft)| self.early_cut(cap, min, soft)) {
@@ -987,24 +994,30 @@ fn builtin_vocab() -> HashMap<char, i64> {
     TABLE.chars().zip(IDS.iter().copied()).collect()
 }
 
-/// The breath after a clause: a 70 ms studio micro-pause after the film's beats ("Sir,", "Right,",
-/// "Checking.", "On it, Sir.") and at a comma or a dash, 140 ms at a full stop (and ! ? …), 30 ms
-/// where a long sentence was cut without punctuation.
+/// The pause after a clause, as a speaker leaves it: 70 ms after the film's quick beats
+/// ("Checking.", "On it, Sir."), 150 ms at a comma, longer between sentences (a question waits
+/// longest, an ellipsis trails), 40 ms where a long sentence was cut without punctuation. (140 ms
+/// between sentences ran his lines together like a machine reading a list.)
 fn breath_ms(text: &str) -> usize {
     if let Some(ms) = jai_voice_dsp::breath_cue_ms(text) {
         return ms;
     }
-    match text.trim_end().chars().last() {
-        Some('.' | '!' | '?' | '…') => 140,
-        Some(',' | ';' | ':' | '—' | '–') => 70,
-        _ => 30,
+    match text.trim_end().trim_end_matches(['"', '\'', ')', '”']).chars().last() {
+        Some('.') => 280,
+        Some('!') => 260,
+        Some('?') => 320,
+        Some('…') => 420,
+        Some(';' | ':') => 220,
+        Some('—' | '–') => 200,
+        Some(',') => 150,
+        _ => 40,
     }
 }
 
 /// Trims silence, runs the film mastering chain (`jai_voice_dsp::master`: 24 kHz → 48 kHz with
-/// the −0.35 st pitch lock, the Bettany EQ and de-esser, the helmet micro-double, the broadcast
-/// compressor and limiter), applies 25 ms raised-cosine fades and appends the clause's breath.
-/// Returns `jai_voice_dsp::MASTER_RATE` audio.
+/// the pitch lock and the clause's mood, the studio EQ and de-esser, the compressor and limiter),
+/// fades in over 6 ms (a consonant keeps its attack) and out over 25 ms, and appends the clause's
+/// pause. Returns `jai_voice_dsp::MASTER_RATE` audio.
 pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str) -> Vec<f32> {
     let thresh = 0.003;
     let first = audio.iter().position(|s| s.abs() > thresh).unwrap_or(0);
@@ -1014,11 +1027,12 @@ pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str) -> Vec<f32> {
     if start < end {
         audio = audio[start..end].to_vec();
     }
-    let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text));
+    let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), jai_voice_dsp::Mood::of(text));
     let rate = jai_voice_dsp::MASTER_RATE as usize;
     let fade = (rate * jai_voice_dsp::CROSSFADE_MS / 1000).min(audio.len() / 4);
-    for (i, s) in audio.iter_mut().take(fade).enumerate() {
-        *s *= raised_cosine(i, fade);
+    let attack = (rate * 6 / 1000).min(fade);
+    for (i, s) in audio.iter_mut().take(attack).enumerate() {
+        *s *= raised_cosine(i, attack);
     }
     for (i, s) in audio.iter_mut().rev().take(fade).enumerate() {
         *s *= raised_cosine(i, fade);
@@ -1086,7 +1100,11 @@ impl ClauseJoiner {
         self.generation = generation;
         self.rate = rate;
         let overlap = (rate as usize * jai_voice_dsp::CROSSFADE_MS / 1000).max(1).min(audio.len());
-        if !self.tail.is_empty() {
+        if self.tail.iter().all(|s| s.abs() < 1e-4) {
+            // After a pause the next clause starts as it is: a fade from silence only took the
+            // edge off its first consonant.
+            audio.splice(..0, self.tail.drain(..));
+        } else {
             let n = self.tail.len().min(overlap);
             let prefix = self.tail.len() - n;
             for (i, sample) in audio.iter_mut().take(n).enumerate() {
@@ -1194,21 +1212,6 @@ fn cue_due(kind: jai_voice_dsp::Earcon, now: std::time::Instant) -> bool {
 /// His tempo at night, against the day's.
 const NIGHT_TEMPO: f32 = 0.94;
 
-/// A clause's tempo by its tone: a warning a little slower and weightier, good news a touch
-/// brighter, anything else as it is. Cue words only; "no errors" is no warning.
-fn tone_tempo(clause: &str) -> f32 {
-    static WARNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:warning|careful|critical|danger|overheating|too hot|failed|battery (?:is )?low|achtung|vorsicht|warnung|kritisch|fehlgeschlagen)\b").expect("valid tone pattern"));
-    static GOOD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:good news|great news|all done|all set|well done|congratulations|geschafft|gute nachrichten|glückwunsch)\b").expect("valid tone pattern"));
-    static NO_HARM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|nothing|never|without|kein|keine|nichts)\b[^.!?]{0,20}\b(?:warning|critical|danger|failed|warnung|kritisch|fehlgeschlagen)").expect("valid tone pattern"));
-    if WARNING.is_match(clause) && !NO_HARM.is_match(clause) {
-        0.95
-    } else if GOOD.is_match(clause) {
-        1.03
-    } else {
-        1.0
-    }
-}
-
 /// A HUD micro-interaction's cue (a block materialising, the spotlight, a mode change, an
 /// alert): played like an earcon, unless Sir turned the cues off or it has just sounded.
 pub fn play_cue(kind: jai_voice_dsp::Earcon) {
@@ -1273,6 +1276,16 @@ impl Output {
     fn push_clause(&self, audio48: &[f32]) {
         if let Some(p) = self.producer.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
             p.push_slice(&resample_voice(audio48, jai_voice_dsp::MASTER_RATE, self.device_rate.load(Ordering::Acquire)));
+        }
+    }
+
+    /// Waits (80 ms at most) until the speaker's callback has honoured a stop's flush: what is
+    /// pushed before that goes with it. A line ready at once from the cache was lost so, unheard
+    /// (2026-12-10: Mom's group message, said again 44 s after her own one).
+    fn flushed(&self) {
+        let asked = Instant::now();
+        while self.flush.load(Ordering::Acquire) && self.producer.lock().unwrap_or_else(|e| e.into_inner()).is_some() && asked.elapsed() < Duration::from_millis(80) {
+            std::thread::sleep(Duration::from_millis(2));
         }
     }
 
@@ -1976,26 +1989,16 @@ fn render_clause(
     }
     crate::mind_activity::chain(&["pronunciation_lexicon.rs", "phonemizer.rs", "tts.rs", "jai_voice_dsp.rs", "fish_zero_shot_tts.rs"]);
     let audio = match engine {
-        Engine::Kokoro(k) => {
-            // "Sir, the report's done.": the vocative gets its own 85 ms breath.
-            let parts = match jai_voice_dsp::split_leading_cue(speech) {
-                Some((head, rest)) => vec![head, rest],
-                None => vec![speech.to_string()],
-            };
-            let mut audio = Vec::new();
-            for part in parts {
-                let ipa = phonemizer.phonemize(&part);
-                match k.synthesize(&ipa, voice, jai_voice_dsp::synthesis_speed(speed)) {
-                    Ok(a) if !a.is_empty() => audio.extend(finish_clause_audio(a, &part)),
-                    Ok(_) => {}
-                    Err(e) => {
-                        warn!("[TTS] Synthesis failed for '{part}': {e}");
-                        return None;
-                    }
-                }
+        // In one piece: Kokoro's melody spans what it is given ("Sir," synthesised on its own was
+        // a sentence of its own, finished and flat).
+        Engine::Kokoro(k) => match k.synthesize(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed, jai_voice_dsp::Mood::of(speech).pitch_st)) {
+            Ok(a) if !a.is_empty() => finish_clause_audio(a, speech),
+            Ok(_) => Vec::new(),
+            Err(e) => {
+                warn!("[TTS] Synthesis failed for '{speech}': {e}");
+                return None;
             }
-            audio
-        }
+        },
         Engine::Sapi => resample_voice(&sapi_synthesize(speech), KOKORO_RATE, jai_voice_dsp::MASTER_RATE),
         Engine::None => return None,
     };
@@ -2122,7 +2125,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     warm_next += 1;
                     let speech = normalize_for_speech(phrase);
                     // (At the tempo a reply will ask for it: "All done, Sir." is good news.)
-                    let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * tone_tempo(phrase);
+                    let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * jai_voice_dsp::Mood::of(phrase).tempo;
                     let key = ClauseCache::key(&voice, speed, &speech);
                     warm_rendered |= cache.get(&key).is_none();
                     let _ = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed);
@@ -2149,7 +2152,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 let speech = normalize_for_speech(&text);
                 let voice = inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone();
                 // At night he speaks a little slower, as one does late in the evening.
-                let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * if crate::hud_feel::night_active() { NIGHT_TEMPO } else { 1.0 } * tone_tempo(&text);
+                let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * if crate::hud_feel::night_active() { NIGHT_TEMPO } else { 1.0 } * jai_voice_dsp::Mood::of(&text).tempo;
                 let Some(audio48) = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed)
                 else {
                     continue;
@@ -2159,6 +2162,8 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     continue;
                 }
                 let rate = inner.output.device_rate.load(Ordering::Acquire);
+                inner.output.flushed();
+                inner.mirror.flushed();
                 inner.mirror.push_clause(&audio48);
                 tap_voice(Some(&audio48));
                 let mut audio = joiner.push(resample_voice(&audio48, jai_voice_dsp::MASTER_RATE, rate), generation, rate);
@@ -2212,7 +2217,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 clauses.extend(splitter.flush());
                 let mut audio = Vec::new();
                 for clause in clauses {
-                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * tone_tempo(&clause)) {
+                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * jai_voice_dsp::Mood::of(&clause).tempo) {
                         audio.extend_from_slice(&a);
                     }
                 }
@@ -2364,14 +2369,6 @@ mod tests {
         assert_eq!(cut_off(Duration::from_secs(30)), None, "said once");
     }
 
-    #[test]
-    fn a_warning_is_said_slower_and_good_news_brighter() {
-        assert_eq!(tone_tempo("Warning, Sir: the GPU is overheating."), 0.95);
-        assert_eq!(tone_tempo("Achtung, der Akku ist fast leer."), 0.95);
-        assert_eq!(tone_tempo("Good news, Sir: the build passed."), 1.03);
-        assert_eq!(tone_tempo("No errors, nothing failed, all clear."), 1.0, "a warning word denied is no warning");
-        assert_eq!(tone_tempo("Your calendar is clear."), 1.0);
-    }
 
     /// A reply's first clause to its first sound: the median of the last twenty, and how many
     /// missed the 250 ms budget.
@@ -2494,7 +2491,8 @@ mod tests {
 
     #[test]
     fn breaths_follow_punctuation_and_the_film_beats() {
-        assert_eq!((breath_ms("Done."), breath_ms("First,"), breath_ms("and then")), (140, 70, 30));
+        assert_eq!((breath_ms("Done."), breath_ms("First,"), breath_ms("and then")), (280, 150, 40));
+        assert_eq!((breath_ms("Shall I?"), breath_ms("Splendid!"), breath_ms("Well…"), breath_ms("\"Quite.\"")), (320, 260, 420, 280), "a question waits longest");
         assert_eq!((breath_ms("On it, Sir."), breath_ms("Checking."), breath_ms("Sir,")), (70, 70, 70), "70 ms studio micro-pauses");
     }
 
@@ -2672,6 +2670,11 @@ mod tests {
         assert_eq!(joiner.push(vec![0.1; 4800], 2, 48_000)[0], 0.1);
         assert!(joiner.finish(1).is_empty());
         assert_eq!(joiner.finish(2).len(), 1200);
+        // After a pause the next clause is not faded in a second time.
+        let mut joiner = ClauseJoiner::default();
+        joiner.push([vec![0.3; 2400], vec![0.0; 2400]].concat(), 3, 48_000);
+        let after = joiner.push(vec![0.2; 4800], 3, 48_000);
+        assert_eq!((after.len(), after[1199], after[1200]), (4800, 0.0, 0.2), "the pause, then the clause as it is");
     }
 
     #[test]

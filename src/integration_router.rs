@@ -244,7 +244,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     ]) || ws.iter().any(|w| matches!(w.as_str(), "4g" | "5g" | "lte" | "cellular" | "unterwegs"));
     let use_jai = has_phrase(&lower, &["use you", "use jai", "reach you", "talk to you", "access you", "dich nutzen", "dich benutzen", "dich erreichen", "jai nutzen", "jai benutzen"]);
     if ((phone
-        && (has_phrase(&lower, &["use you", "connect", "link", "pair", "qr", "satellite", "set up", "setup", "verbind", "benutz", "nutzen", "talk to you", "access you", "on my phone", "from my phone", "auf meinem handy", "mit meinem handy", "auf dem handy", "am handy"])
+        && (has_phrase(&lower, &["use you", "connect", "link", "pair", "qr", "satellite", "set up", "setup", "verbind", "koppel", "benutz", "nutzen", "talk to you", "access you", "on my phone", "from my phone", "auf meinem handy", "mit meinem handy", "auf dem handy", "am handy"])
             || lower.contains("mobile link")
             || anywhere))
         || (anywhere && use_jai))
@@ -569,6 +569,9 @@ mod tests {
         assert_eq!(tool("send that to Max on WhatsApp"), None);
         assert_eq!(tool("how can i use you from my phone"), Some("show_mobile_satellite_instructions"));
         assert_eq!(tool("connect my phone"), Some("show_mobile_satellite_instructions"));
+        for s in ["pair my iPhone", "pair the iphone app", "Handy koppeln", "mein Handy mit dem PC verbinden"] {
+            assert_eq!(tool(s), Some("show_mobile_satellite_instructions"), "{s}");
+        }
         assert_eq!(route_text("how can i use you from my phone").unwrap().args.get("topic"), None);
         // One address that never changes: the setup guide (Sir's own long sentence among them).
         for text in [

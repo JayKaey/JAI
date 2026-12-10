@@ -65,7 +65,7 @@ impl PhoneLink {
         let mut st = self.state();
         st.hello = Some(body.clone());
         st.seen = Some(Instant::now());
-        json!({ "ok": true, "api": API, "name": "J.A.I.", "version": crate::fleet::VERSION })
+        json!({ "ok": true, "api": API, "name": "J.A.I.", "version": crate::fleet::VERSION, "pc": crate::fleet::pc_name() })
     }
 
     /// `POST /api/phone/ack`: false when it names no action.
@@ -100,12 +100,29 @@ impl PhoneLink {
         let hello = st.hello.as_ref().ok_or("Your phone hasn't told me its battery yet, Sir.")?;
         let level = hello["battery"].as_f64().filter(|b| (0.0..=1.0).contains(b)).ok_or("Your phone hasn't told me its battery yet, Sir.")?;
         let charging = if hello["charging"].as_bool().unwrap_or(false) { " and charging" } else { "" };
-        Ok(format!("Your phone is at {} percent{charging}, Sir.", (level * 100.0).round()))
+        let note = expiry_note(hello, chrono::Local::now()).unwrap_or_default();
+        Ok(format!("Your phone is at {} percent{charging}, Sir.{note}", (level * 100.0).round()))
     }
 
     fn take_ack(&self, id: u64) -> Option<(bool, String)> {
         self.state().acks.remove(&id)
     }
+}
+
+/// The app's own signature, when it runs out by the day after tomorrow (a free Apple ID signs it
+/// for seven days): `expires` in its hello, seconds since 1970.
+fn expiry_note(hello: &Value, now: chrono::DateTime<chrono::Local>) -> Option<String> {
+    let at = chrono::DateTime::from_timestamp(hello["expires"].as_i64()?, 0)?.with_timezone(&chrono::Local);
+    if at <= now {
+        return Some(" The J.A.I. app on it has run out: refresh it in SideStore or AltStore.".into());
+    }
+    let when = match (at.date_naive() - now.date_naive()).num_days() {
+        0 => "today",
+        1 => "tomorrow",
+        2 => "the day after tomorrow",
+        _ => return None,
+    };
+    Some(format!(" The J.A.I. app on it runs out {when} at {}: refresh it in SideStore or AltStore.", at.format("%H:%M")))
 }
 
 struct Polling<'a>(&'a PhoneLink);
@@ -181,9 +198,9 @@ pub fn definitions() -> Vec<Value> {
     vec![
         json!({"type": "function", "function": {
             "name": DO,
-            "description": "Does something on Sir's iPhone (the J.A.I. app): call or FaceTime someone, text them, set an alarm or timer, remind me, turn the flashlight on or off, set the brightness, open an app, navigate with Maps, play, pause or skip music, run a Shortcut, copy something to my phone. Args by kind: call and facetime {to}; sms {to, body}; alarm {time \"HH:MM\", label}; timer {seconds, label}; reminder {text, due}; torch {on}; brightness {level 0-1}; open_app {app}; maps {destination, mode}; music {cmd play|pause|next|previous, query}; shortcut {name}; clipboard {text}.",
+            "description": "Does something on Sir's iPhone (the J.A.I. app): call or FaceTime someone, text them, set an alarm or timer, remind me, turn the flashlight on or off, set the brightness, open an app, navigate with Maps, play, pause or skip music, run a Shortcut, copy something to my phone, ring it so I can find it. Args by kind: call and facetime {to}; sms {to, body}; alarm {time \"HH:MM\", label}; timer {seconds, label}; reminder {text, due}; torch {on}; brightness {level 0-1}; open_app {app}; maps {destination, mode}; music {cmd play|pause|next|previous, query}; shortcut {name, input}; clipboard {text}; ring {}.",
             "parameters": {"type": "object", "properties": {
-                "kind": {"type": "string", "enum": ["call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery"]},
+                "kind": {"type": "string", "enum": ["call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring"]},
                 "args": {"type": "object"}
             }, "required": ["kind"]}
         }}),
@@ -217,6 +234,7 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
         "notify" => "show",
         "url" | "link" => "open_url",
         "email" => "mail",
+        "find" | "find_phone" | "vibrate" | "klingeln" => "ring",
         k => KINDS.iter().find(|n| **n == k).copied().ok_or_else(|| format!("I don't know how to do \"{k}\" on your phone, Sir."))?,
     };
     let args = match kind {
@@ -280,7 +298,7 @@ pub fn build_action(raw: &Value) -> Result<(String, Value), String> {
 
 /// Every kind the phone is asked for.
 pub const KINDS: &[&str] = &[
-    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery",
+    "call", "facetime", "sms", "whatsapp", "mail", "open_url", "open_app", "maps", "music", "timer", "alarm", "reminder", "torch", "brightness", "shortcut", "clipboard", "speak", "show", "locate", "battery", "ring",
 ];
 
 /// "7", "7:30", "07.30", "7 pm", "19 Uhr" as "HH:MM".
@@ -469,6 +487,22 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     let lower = c.to_lowercase();
     let has = |w: &str| lower.split(|ch: char| !ch.is_alphanumeric()).any(|x| x == w);
 
+    // "Find my phone", "where's my phone", "lass mein Handy klingeln": it rings, even on silent.
+    if marked && re!(r"(?i)^(?:find|ring|where\s+is|where['’]?s|make\s+ring|wo\s+ist|finde\w*|klingeln(?:\s+lassen)?|lass\s+klingeln)$").is_match(c) {
+        return tool("ring", json!({}));
+    }
+    // What iOS keeps from apps ("turn on Do Not Disturb on my phone", "my phone's volume to 30"):
+    // Sir's own Shortcut of that name ("JAI Focus On", "JAI Volume"), made once.
+    if marked {
+        if let Some(m) = re!(r"(?i)^(?:set\s+|turn\s+|put\s+|stell\w*\s+)?(?:the\s+|die\s+)?(?:volume|lautstärke)\s+(?:to\s+|auf\s+|at\s+)?(\d{1,3})\s*(?:%|percent|prozent)?$").captures(c) {
+            return tool("shortcut", json!({ "name": "JAI Volume", "input": m[1].parse::<u32>().ok()?.min(100).to_string() }));
+        }
+        if let Some(name) = phone_setting(c) {
+            let off = re!(r"(?i)\b(?:off|aus|disable|deactivate|deaktivier\w*|ausschalten|ausmachen)\b").is_match(c);
+            return tool("shortcut", json!({ "name": format!("JAI {name} {}", if off { "Off" } else { "On" }) }));
+        }
+    }
+
     // (A remark about the phone is no order for it: "my phone's flashlight is so bright", "its battery died".)
     if re!(r"(?i)\b(?:battery|akku|batterie)\b").is_match(c) && words <= 9 && !re!(r"(?i)\b(?:died|dead|drains?|drained|sucks|bad|laptop|pc|computer|mouse|maus|keyboard|tastatur|headphones?|kopfh\w+|airpods|controller|watch)\b").is_match(c) && marked {
         return Some((STATUS, json!({})));
@@ -572,6 +606,40 @@ pub fn command(text: &str, from_app: bool) -> Option<(&'static str, Value)> {
     None
 }
 
+/// A setting iOS keeps from apps, named as Sir's Shortcut for it ("Wi-Fi", "Focus"), when the
+/// words switch it ("turn off wifi"), not when they talk about it ("the wifi is slow").
+fn phone_setting(c: &str) -> Option<&'static str> {
+    static SETTINGS: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
+        [
+            (r"wi-?fi|wlan", "Wi-Fi"),
+            (r"bluetooth", "Bluetooth"),
+            (r"do\s+not\s+disturb|don'?t\s+disturb|focus(?:\s+mode)?|nicht\s+st(?:ö|oe)ren|fokus", "Focus"),
+            (r"low\s+power(?:\s+mode)?|power\s+sav\w*|battery\s+saver|energiesparmodus|stromsparmodus", "Low Power"),
+            (r"dark\s+mode|dunkelmodus|dunkler\s+modus", "Dark Mode"),
+            (r"airplane\s+mode|aeroplane\s+mode|flight\s+mode|flugmodus", "Airplane Mode"),
+            (r"mobile\s+data|cellular(?:\s+data)?|mobile\s+daten", "Mobile Data"),
+        ]
+        .into_iter()
+        .map(|(p, n)| (Regex::new(&format!(r"(?i)\b(?:{p})\b")).expect("phone setting"), n))
+        .collect()
+    });
+    let remark = re!(r"(?i)\b(?:is|was|are|isn'?t|doesn'?t|keeps|slow|broken|weak|ist|geht|langsam|kaputt)\b").is_match(c);
+    // (An order for later or for something else that names a setting is not this one: "remind me
+    // to turn off bluetooth", "when I'm home turn on wifi".)
+    let later = re!(r"(?i)\b(?:remind\w*|erinner\w*|timer|alarm|wecker|tomorrow|morgen|tonight|later|später|when|wenn|if|falls|at\s+\d|um\s+\d|in\s+\d+)\b").is_match(c);
+    if remark || later || c.split_whitespace().count() > 10 {
+        return None;
+    }
+    let (setting, name) = SETTINGS.iter().find(|(r, _)| r.is_match(c))?;
+    let at = setting.find(c)?;
+    // The order switches it ("turn off wifi", "schalte das WLAN aus"), or names it with its state
+    // ("wifi off", "Flugmodus an", "WLAN ausschalten").
+    let verb_first = re!(r"(?i)^(?:turn|switch|put|set|enable|disable|activate|deactivate|toggle|schalt\w*|mach\w*|aktivier\w*|deaktivier\w*|stell\w*)\b").is_match(c);
+    let named_first = re!(r"(?i)^(?:(?:the|das|den|die)\s+)?$").is_match(&c[..at.start()])
+        && re!(r"(?i)^\s*(?:on|off|an|aus|ein|(?:an|aus|ein)(?:schalten|machen)|(?:de)?aktivieren)$").is_match(&c[at.end()..]);
+    (verb_first || named_first).then_some(*name)
+}
+
 /// "10 minutes", "1 hour 30 minutes", "half an hour", "eine halbe Stunde": in seconds.
 fn secs_in(text: &str) -> Option<u64> {
     let t = text.to_lowercase();
@@ -639,6 +707,16 @@ mod tests {
         assert!(link.ack(&json!({ "id": 9, "ok": true, "detail": "Torch on." })));
         assert!(!link.ack(&json!({ "ok": true })));
         assert_eq!(link.take_ack(9), Some((true, "Torch on.".into())));
+        assert_eq!(v["pc"], crate::fleet::pc_name());
+        // The app's signature: named from the day before the day after tomorrow, by the calendar.
+        use chrono::TimeZone;
+        let now = chrono::Local.with_ymd_and_hms(2026, 12, 10, 23, 0, 0).unwrap();
+        let at = |d: u32, h: u32| json!({ "expires": chrono::Local.with_ymd_and_hms(2026, 12, d, h, 30, 0).unwrap().timestamp() });
+        assert_eq!(expiry_note(&at(11, 3), now).as_deref(), Some(" The J.A.I. app on it runs out tomorrow at 03:30: refresh it in SideStore or AltStore."));
+        assert!(expiry_note(&at(12, 23), now).unwrap().contains("the day after tomorrow at 23:30"));
+        assert_eq!(expiry_note(&at(13, 0), now), None, "three days ahead: nothing yet");
+        assert!(expiry_note(&at(10, 22), now).unwrap().contains("has run out"));
+        assert_eq!(expiry_note(&json!({}), now), None, "an app that does not say");
     }
 
     #[test]
@@ -776,6 +854,55 @@ mod tests {
         assert_eq!(t("navigate to Musterstadt").map(|a| a.0), Some("maps".into()));
         // JAI's own orders and unknown apps are not hijacked.
         for s in ["open the workshop", "open my calendar window", "what is the weather", "cancel the alarm", "how much time is left on the timer", "call me an optimist", "play Back in Black"] {
+            assert_eq!(cmd(s, true), None, "{s}");
+        }
+    }
+
+    #[test]
+    fn the_phone_rings_and_its_settings_go_through_sirs_shortcuts() {
+        let t = |s: &str| act(s, false);
+        for s in ["Find my phone", "Jay, where's my iPhone?", "Where is my phone", "Can you ring my phone", "Lass mein Handy klingeln", "Wo ist mein Handy?"] {
+            assert_eq!(t(s), Some(("ring".into(), json!({}))), "{s}");
+        }
+        let shortcut = |s: &str| t(s).filter(|a| a.0 == "shortcut").map(|a| (a.1["name"].as_str().unwrap_or("").to_string(), a.1["input"].as_str().map(String::from)));
+        for (s, name) in [
+            ("Turn on Do Not Disturb on my phone", "JAI Focus On"),
+            ("Turn off my phone's wifi", "JAI Wi-Fi Off"),
+            ("Put my phone on do not disturb", "JAI Focus On"),
+            ("Set my phone to airplane mode", "JAI Airplane Mode On"),
+            ("turn on battery saver on my phone", "JAI Low Power On"),
+            ("Schalte das WLAN auf meinem Handy aus", "JAI Wi-Fi Off"),
+            ("Mach den Flugmodus auf meinem Handy an", "JAI Airplane Mode On"),
+            ("Disable bluetooth on my iPhone", "JAI Bluetooth Off"),
+            ("Switch my phone to dark mode", "JAI Dark Mode On"),
+        ] {
+            assert_eq!(shortcut(s), Some((name.to_string(), None)), "{s}");
+        }
+        assert_eq!(shortcut("Set my phone's volume to 30"), Some(("JAI Volume".into(), Some("30".into()))));
+        assert_eq!(shortcut("Stell die Lautstärke auf meinem Handy auf 250 Prozent"), Some(("JAI Volume".into(), Some("100".into()))));
+        // Talk about the phone is no order, and said into the app the PC's own settings stay the PC's.
+        assert_eq!(shortcut("wifi off on my phone"), Some(("JAI Wi-Fi Off".into(), None)));
+        assert_eq!(shortcut("Flugmodus an auf meinem Handy"), Some(("JAI Airplane Mode On".into(), None)));
+        assert_eq!(shortcut("WLAN ausschalten auf meinem Handy"), Some(("JAI Wi-Fi Off".into(), None)));
+        assert_eq!(shortcut("Flugmodus einschalten auf meinem Handy"), Some(("JAI Airplane Mode On".into(), None)));
+        assert_eq!(shortcut("Bluetooth deaktivieren auf meinem Handy"), Some(("JAI Bluetooth Off".into(), None)));
+        // An order for later, a question, or another order that names a setting is not a switch.
+        for s in [
+            "remind me to turn off bluetooth on my phone",
+            "set a timer to turn off wifi on my phone",
+            "when I get home turn on wifi on my phone",
+            "is wifi on on my phone",
+            "does my phone have bluetooth on",
+            "play focus music on my phone",
+            "erinnere mich morgen das WLAN auf meinem Handy auszuschalten",
+        ] {
+            assert_eq!(t(s).map(|a| a.0).filter(|k| k == "shortcut"), None, "{s}");
+        }
+        for s in ["my phone's wifi is so slow", "is my phone in dark mode", "my phone keeps losing bluetooth", "find", "where is it"] {
+            assert_ne!(t(s).map(|a| a.0), Some("shortcut".into()), "{s}");
+            assert_ne!(t(s).map(|a| a.0), Some("ring".into()), "{s}");
+        }
+        for s in ["turn on dark mode", "turn off wifi", "find my keys"] {
             assert_eq!(cmd(s, true), None, "{s}");
         }
     }
