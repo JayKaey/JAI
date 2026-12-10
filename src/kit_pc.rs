@@ -600,6 +600,11 @@ fn end_process(pid: u32) -> Result<(), String> {
 
 // ------------------------------------------------------------------------- port owners ----
 
+/// The programs listening on or bound to `port` (blocking: the tables are read here).
+pub(crate) fn port_programs(port: u16) -> Vec<String> {
+    port_owners(port).into_iter().map(|pid| process_name(pid).unwrap_or_else(|| format!("process {pid}"))).collect()
+}
+
 /// The processes listening on (TCP) or bound to (UDP) `port`, IPv4 and IPv6, each once.
 #[cfg(windows)]
 fn port_owners(port: u16) -> Vec<u32> {

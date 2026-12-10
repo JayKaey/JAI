@@ -489,9 +489,22 @@
       "ist mein PC bereit für J.A.I.OS?",
       "kann mein Rechner Jay OS?",
       "prüf mal, ob mein PC für J.A.I.OS bereit ist"
-    ]
+    ],
+    "dev.standup": ["what did I commit today", "standup", "give me my standup", "show me my standup", "what have I worked on today", "what did I push today", "was habe ich heute programmiert", "mein standup", "what did I ship today"],
+    "dev.pull": ["pull", "git pull", "pull my project", "pull the repo", "pull the code", "pull my repo", "pull from origin", "pull from github", "zieh die neuesten änderungen"],
+    "dev.push": ["push", "git push", "push my project", "push the repo", "push my code", "push the commits", "push my changes", "push to origin", "push to github"],
+    "dev.stash": ["stash", "git stash", "stash my changes", "stash the changes", "stash my work", "stash the project", "put my changes aside", "put my changes away", "sichere meine änderungen"],
+    "dev.containers": ["which containers are running", "what containers are running", "which docker containers are running", "what containers do I have", "list my containers", "show me my containers", "show my running containers", "list all containers", "welche container laufen"],
+    "dev.port": ["is port 5432 open", "is port 5432 in use", "is port 5432 free", "is port 5432 taken", "is the port 5432 open", "is anything on port 5432", "is something listening on port 5432", "ist port 5432 offen", "ist der port 5432 belegt"],
+    "feed.release": ["tell me when ripgrep ships a new release", "let me know when ripgrep releases a new version", "notify me when ripgrep publishes a new release", "alert me if ripgrep gets a new update", "tell me if ripgrep has a new release", "watch releases of ripgrep", "watch the releases for ripgrep", "sag mir wenn ripgrep ein neues release hat"],
+    "feed.list": ["what are you watching", "what do you watch", "what feeds are you watching", "what releases are you watching", "list my feeds", "show me my feeds", "show my watched feeds", "list the releases", "was beobachtest du"]
   },
   "heldout": {
+    "dev.standup": ["give me my standup for today", "what did I code today", "what have I committed today"],
+    "dev.pull": ["git pull please", "pull the latest changes please", "hol die neuesten änderungen"],
+    "dev.containers": ["what docker containers are running", "show me the containers", "welche docker container laufen gerade"],
+    "dev.port": ["is anything running on port 5432", "ist port 5432 frei"],
+    "feed.release": ["tell me when ripgrep comes out with a new version", "let me know if ripgrep releases a new update"],
     "app.open": [
       "launch Spotify",
       "would you mind opening Spotify",
@@ -739,6 +752,11 @@
     ]
   },
   "not_commands": [
+    "I have to pull the door because it sticks",
+    "the container ship is stuck in the harbour again",
+    "my standup meeting is at nine tomorrow",
+    "the push notification arrived way too late",
+    "port wine goes well with cheese",
     "I installed Firefox yesterday and it keeps crashing on me",
     "the last update broke my game, did you see that",
     "he said to run it as root but that sounds sketchy to me",

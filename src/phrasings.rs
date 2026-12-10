@@ -158,6 +158,15 @@ const CANON: &[(&str, &str)] = &[
     ("jaios.room", "make room for J.A.I.OS"),
     ("jaios.stick", "make a J.A.I.OS stick"),
     ("jaios.ready", "is my PC ready for J.A.I.OS"),
+    // --- developer orders (`kit_dev`, `feeds`)
+    ("dev.standup", "my standup"),
+    ("dev.pull", "git pull"),
+    ("dev.push", "git push"),
+    ("dev.stash", "stash my changes"),
+    ("dev.containers", "which containers are running"),
+    ("dev.port", "is port 5432 open"),
+    ("feed.release", "tell me when ripgrep ships a new release"),
+    ("feed.list", "what are you watching"),
 ];
 
 /// Other wordings of an order whose road counts as its own (the same thing by another of the

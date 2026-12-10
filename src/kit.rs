@@ -71,6 +71,8 @@ pub const TOOLS: &[&str] = &[
     crate::journal::TOOL,
     crate::desktop_notes::TOOL,
     crate::docs::TOOL,
+    crate::kit_dev::TOOL,
+    crate::feeds::TOOL,
     crate::whatsapp_media::TOOL,
 ];
 
@@ -112,6 +114,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // (His WhatsApp: "write mom that …" before the notebook and dictation hear "write".)
         .or_else(|| crate::whatsapp_client::order(s, original))
         .or_else(|| crate::news::command(s).map(|a| (crate::news::TOOL, a)))
+        .or_else(|| crate::feeds::command(s, original).map(|a| (crate::feeds::TOOL, a)))
         .or_else(|| crate::where_was_i::command(s).map(|a| ("where_was_i", a)))
         .or_else(|| crate::countdowns::command(s).map(|a| ("countdowns", a)))
         .or_else(|| crate::kit_files::command(s, original).map(|a| ("file_helper", a)))
@@ -123,6 +126,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // (A desktop setting by its words before the PC helper's orders: "turn on night light".)
         .or_else(|| crate::pc_settings::command(s).map(|a| (crate::pc_settings::TOOL, a)))
         .or_else(|| crate::kit_pc::command(s).map(|a| ("pc_helper", a)))
+        // (Git, containers and ports by voice before the code helper: "what changed since yesterday".)
+        .or_else(|| crate::kit_dev::command(s).map(|a| (crate::kit_dev::TOOL, a)))
         .or_else(|| crate::kit_code::command(s).map(|a| ("code_helper", a)))
         // (After the code helper's own orders: "build my project" is one call, "fix my build" a job.)
         .or_else(|| crate::workshop::command(s, original).map(|a| (crate::workshop::TOOL, a)))
@@ -216,6 +221,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::desktop_notes::TOOL => crate::desktop_notes::run(args),
         crate::docs::TOOL => crate::docs::run(args),
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
+        crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
+        crate::feeds::TOOL => crate::feeds::run(args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }
@@ -241,6 +248,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || name == crate::docs::TOOL
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args))
+            || (name == crate::kit_dev::TOOL && crate::kit_dev::only_looks(args))
+            || (name == crate::feeds::TOOL && crate::feeds::only_looks(args))
             || (name == crate::pc_settings::TOOL && crate::pc_settings::only_looks(args))
             || (name == crate::workshop::TOOL && crate::workshop::only_looks(args)))
 }

@@ -90,6 +90,7 @@ mod exam_coach;
 mod examples;
 mod exhaustive_scenario_verifier;
 mod features;
+mod feeds;
 mod fish_zero_shot_tts;
 mod file_janitor;
 mod file_ops;
@@ -154,6 +155,7 @@ mod interface;
 mod jai_voice_dsp;
 mod kit;
 mod kit_code;
+mod kit_dev;
 mod kit_desk;
 mod kit_files;
 mod kit_games;
@@ -1342,6 +1344,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     away_mode::start(app.tools().clone(), shutdown.clone());
     watch_and_tell::start(shutdown.clone());
     kit_notes::start(app.tools().clone(), shutdown.clone());
+    feeds::start(app.tools().clone(), shutdown.clone());
     // His index of Sir's documents ("where did I write about …?").
     docs::start(shutdown.clone());
     // The window Sir works in, read whenever it changes ("what do you think of this hook?").
