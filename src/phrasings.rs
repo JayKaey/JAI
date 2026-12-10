@@ -15,10 +15,11 @@ use crate::brain::Fast;
 use crate::intents::Intent;
 use serde_json::{json, Value};
 
-const CORPORA: [&str; 3] = [
+const CORPORA: [&str; 4] = [
     include_str!("../tests/fixtures/phrasings_a.json"),
     include_str!("../tests/fixtures/phrasings_b.json"),
     include_str!("../tests/fixtures/phrasings_c.json"),
+    include_str!("../tests/fixtures/phrasings_d.json"),
 ];
 
 /// Each order by its id, said the one way it was written for.
@@ -158,6 +159,23 @@ const CANON: &[(&str, &str)] = &[
     ("jaios.room", "make room for J.A.I.OS"),
     ("jaios.stick", "make a J.A.I.OS stick"),
     ("jaios.ready", "is my PC ready for J.A.I.OS"),
+    // --- the quick helpers (`kit_quick`)
+    ("quick.coin", "flip a coin"),
+    ("quick.dice", "roll a d20"),
+    ("quick.pick", "pick a number between 1 and 50"),
+    ("quick.choose", "choose between pizza and pasta"),
+    ("quick.date", "what day is 100 days from now"),
+    ("quick.base", "255 in hex"),
+    ("quick.subnet", "subnet for 192.168.1.0/24"),
+    ("quick.b64", "base64 encode my clipboard"),
+    ("quick.sha", "sha256 of my clipboard"),
+    ("quick.upper", "make my clipboard uppercase"),
+    ("quick.count", "count the words in my clipboard"),
+    ("quick.uuid", "make a uuid"),
+    ("quick.password", "make me a strong password"),
+    ("quick.split", "split 84 euros between 3 with 10 percent tip"),
+    ("quick.golden", "when is golden hour"),
+    ("quick.moon", "moon phase tonight"),
 ];
 
 /// Other wordings of an order whose road counts as its own (the same thing by another of the
@@ -178,7 +196,7 @@ const ALSO: &[(&str, &[&str])] = &[
 
 /// Orders whose words are free (what a picture is of, what a note is searched for: "zum Test"
 /// is "about the test"): the tool and what it is asked to do are what counts.
-const FREE: &[&str] = &["image", "note.search"];
+const FREE: &[&str] = &["image", "note.search", "quick.dice", "quick.pick", "quick.choose", "quick.date", "quick.base", "quick.subnet", "quick.password", "quick.split"];
 
 fn of(intent: &Intent) -> (String, Value) {
     match intent {

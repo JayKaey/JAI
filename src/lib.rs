@@ -160,6 +160,7 @@ mod kit_games;
 mod kit_insight;
 mod kit_notes;
 mod kit_pc;
+mod kit_quick;
 mod keep_awake;
 mod os_greeter;
 mod os_orders;

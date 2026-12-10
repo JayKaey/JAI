@@ -1,0 +1,52 @@
+{
+  "dev": {
+    "quick.coin": ["flip a coin", "toss a coin", "flip a coin for me", "Jay, flip a coin", "heads or tails?", "coin flip", "wirf eine Münze", "wirf mal eine Münze", "Kopf oder Zahl"],
+    "quick.dice": ["roll a d20", "roll a die", "roll two dice", "roll 2d6", "roll three d8", "throw a dice", "würfle", "würfle zwei Würfel", "wirf einen Würfel"],
+    "quick.pick": ["pick a number between 1 and 50", "give me a number between 10 and 20", "random number between 1 and 100", "pick a random number from 5 to 9", "choose a number between 1 and 6", "gib mir eine Zahl zwischen 1 und 10", "nenn mir eine Zufallszahl zwischen 1 und 99", "pick a number between five and ten", "Jay, pick a number between 3 and 4"],
+    "quick.choose": ["choose between pizza and pasta", "pick between tea or coffee", "decide between the red one and the blue one", "pick one of pizza, pasta and sushi", "choose from cats, dogs or fish", "wähle zwischen Kino und Theater", "entscheide dich zwischen Tee oder Kaffee", "wähle aus Pizza, Pasta und Salat", "Jay, choose between left and right"],
+    "quick.date": ["what day is 100 days from now", "what day is it in six weeks", "what date is 3 months from today", "what date was it 10 days ago", "add six weeks to 2 February", "subtract 3 days from 1 March 2027", "welcher Tag ist in 100 Tagen", "welches Datum war vor 2 Wochen", "addiere 10 Tage zu heute"],
+    "quick.base": ["255 in hex", "what is 255 in hex", "0xff in decimal", "37 in binary", "convert 64 to octal", "0b1010 to hex", "255 as hexadecimal", "37 binär", "wie viel ist 255 in hexadezimal"],
+    "quick.subnet": ["subnet for 192.168.1.0/24", "what is the subnet for 10.0.0.0/8", "subnet 172.16.0.0/12", "calculate subnet for 192.168.0.5/30", "show me the subnet info for 10.1.2.3/16", "network 192.168.1.0/24", "subnetz für 192.168.1.0/24", "Subnetz von 10.0.0.0/8", "cidr 10.20.30.40/22"],
+    "quick.b64": ["base64 encode my clipboard", "encode my clipboard as base64", "encode the clipboard to base64", "convert my clipboard to base64", "Jay, base64 encode the clipboard", "base64 encode the clipboard", "kodiere meine Zwischenablage als base64", "encode clipboard as base64", "base 64 encode my clipboard"],
+    "quick.sha": ["sha256 of my clipboard", "hash my clipboard", "sha256 my clipboard", "give me the sha256 of my clipboard", "calculate the hash of my clipboard", "make a sha 256 of the clipboard", "sha-256 of the clipboard", "berechne den hash von meiner Zwischenablage", "get the sha256 of the clipboard"],
+    "quick.upper": ["make my clipboard uppercase", "make the clipboard upper case", "uppercase my clipboard", "convert my clipboard to uppercase", "change my clipboard to all caps", "turn the clipboard into capital letters", "mach meine Zwischenablage zu Großbuchstaben", "wandle meine Zwischenablage in Großbuchstaben", "Jay, uppercase the clipboard"],
+    "quick.count": ["count the words in my clipboard", "how many words are in my clipboard", "how many words are on my clipboard", "word count of my clipboard", "word count for the clipboard", "count the words of the clipboard", "wie viele Wörter sind in meiner Zwischenablage", "zähle die Wörter in meiner Zwischenablage", "my clipboard word count"],
+    "quick.uuid": ["make a uuid", "generate a uuid", "give me a new uuid", "create a guid", "new uuid", "get me a random uuid", "erzeuge eine uuid", "erstelle eine neue UUID", "Jay, generate a new uuid"],
+    "quick.password": ["make me a strong password", "generate a password", "give me a new password", "make a secure password with 24 characters", "generate a 32 character password", "create a random password", "erzeuge ein sicheres Passwort", "gib mir ein neues Passwort mit 16 Zeichen", "ich brauche ein starkes Passwort"],
+    "quick.split": ["split 84 euros between 3 with 10 percent tip", "split 84 euros between 3", "split 100 dollars three ways with a 15% tip", "split 45,50 euro between 2", "split the bill of 120 between 4", "split 60 euros between 4 and 20 percent tip", "teile 84 euro durch 3 mit 10 prozent trinkgeld", "Jay, split 50 euros between 5", "share 90 pounds between 3 with 10 percent tip"],
+    "quick.golden": ["when is golden hour", "golden hour", "what time is golden hour", "when does golden hour start", "whats the golden hour", "when is the golden hour today", "wann ist die goldene Stunde", "goldene Stunde", "Jay, when is golden hour"],
+    "quick.moon": ["moon phase tonight", "what is the moon phase", "whats the moon phase", "what phase is the moon", "how full is the moon", "moonphase", "wie ist die Mondphase heute", "welche Mondphase haben wir", "Jay, what is the moon phase tonight"]
+  },
+  "heldout": {
+    "quick.coin": ["toss a coin for me", "could you flip a coin", "flip me a coin", "wirf bitte eine Münze", "coin toss"],
+    "quick.dice": ["roll the dice", "roll a d6", "roll me two dice", "würfle mit zwei Würfeln", "würfle einen W6"],
+    "quick.pick": ["random number from 1 to 10", "give me a random number between 1 and 1000", "pick a number between 20 and 30", "gib mir eine Zahl zwischen 5 und 15", "zufallszahl zwischen 1 und 6"],
+    "quick.choose": ["pick between sushi or burgers", "choose between a and b", "select from rock, paper or scissors", "wähle zwischen Hund oder Katze", "entscheide dich zwischen heute und morgen"],
+    "quick.date": ["what date is in 90 days", "what day will it be in 2 weeks", "which day is 45 days from today", "add 10 days to 1 January", "welcher Tag ist in 3 Wochen"],
+    "quick.base": ["what is 100 in binary", "convert 255 to hexadecimal", "0x1f in decimal", "255 in octal", "was ist 255 in hex"],
+    "quick.subnet": ["subnet 192.168.178.0/24", "give me the subnet for 10.10.0.0/16", "what is the subnet of 172.20.1.1/28", "cidr 192.168.0.0/22", "Subnetz 10.0.0.0/24"],
+    "quick.b64": ["base64 encode the clipboard", "encode my clipboard in base64", "convert the clipboard to base64", "encode clipboard to base64", "kodiere die Zwischenablage als base64"],
+    "quick.sha": ["sha256 the clipboard", "get the hash of my clipboard", "compute the sha 256 of my clipboard", "hash of my clipboard", "erzeuge den hash von meiner Zwischenablage"],
+    "quick.upper": ["uppercase the clipboard", "make my clipboard all caps", "change the clipboard to uppercase", "convert the clipboard to upper case", "mach die Zwischenablage zu Großbuchstaben"],
+    "quick.count": ["word count of clipboard", "how many words in my clipboard", "count words in the clipboard", "count my clipboard words", "wie viele Wörter stehen in meiner Zwischenablage"],
+    "quick.uuid": ["make me a uuid", "generate a new guid", "give me a uuid", "create a new uuid", "generiere eine uuid"],
+    "quick.password": ["make a strong password", "generate a secure password", "create me a new password", "i need a password", "erstelle ein sicheres Passwort mit 20 Zeichen"],
+    "quick.split": ["split 200 euros between 4", "split 30 dollars between 2 with 10 percent tip", "split 75,60 euro between 3", "split the bill of 90 euros between 6", "teile 120 euro durch 4"],
+    "quick.golden": ["when is the golden hour", "golden hour today", "when does the golden hour begin", "what time is the golden hour", "wann ist goldene Stunde"],
+    "quick.moon": ["moon phase", "what is the moon phase right now", "what phase is the moon tonight", "tell me the moon phase", "wie ist die Mondphase"]
+  },
+  "not_commands": [
+    "I flipped a coin yesterday and lost",
+    "roll up the garage door",
+    "the dice game was fun last night",
+    "what is a strong password policy",
+    "my password manager is annoying",
+    "split the screen between two windows",
+    "the moon is beautiful tonight",
+    "base64 is a way of writing bytes as text",
+    "a subnet is a part of a network",
+    "choose the blue theme",
+    "pick a song for me",
+    "the golden hour is my favourite time for photos"
+  ]
+}
