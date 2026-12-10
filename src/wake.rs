@@ -374,10 +374,28 @@ fn his_order(text: &str) -> bool {
     crate::ears::known_command(text) || crate::ears::known_command(&crate::typos::normalize_user_input_typos(text))
 }
 
+/// "Jay use all Monitons. Jay use all Mon": the recogniser said the order twice, the second time
+/// cut off. The cut-off repeat (it starts with the first word again and is a prefix of the
+/// first) is dropped, so the order is read once.
+fn drop_echo(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let first = words.first().map(|w| clean(w)).unwrap_or_default();
+    for j in 2..words.len() {
+        if first.is_empty() || clean(words[j]) != first || words.len() - j > j {
+            continue;
+        }
+        if words[j..].iter().zip(&words[..j]).all(|(t, h)| clean(h).starts_with(&clean(t))) {
+            return words[..j].join(" ");
+        }
+    }
+    text.to_string()
+}
+
 /// What was heard with his name as it is written for the parsers: "Jay, wake up" and "wake up,
 /// J.A.I." become "JAI, wake up" (lists of fixed phrases know that one spelling). Anything not
 /// said to him by name stays as it is.
 pub fn canon(text: &str) -> String {
+    let text = &drop_echo(text);
     static BUILT_IN: std::sync::LazyLock<WakeWordMatcher> = std::sync::LazyLock::new(|| WakeWordMatcher::new(&[], 0.8));
     // Spelt with its stops it is one word wherever it stands ("close J.A.I." → "close JAI").
     static SPELT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bJ\.\s?A\.\s?I\b\.?").expect("the spelt name"));
@@ -426,6 +444,15 @@ pub fn phonetic(word: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_cut_off_repeat_of_the_order_is_dropped() {
+        assert_eq!(canon("Jay use all Monitons. Jay use all Mon"), "JAI, use all Monitons");
+        assert_eq!(canon("Jay pause. Jay"), "JAI, pause");
+        // A real second sentence stays, and so does text with no echo.
+        assert_eq!(drop_echo("Jay pause. Jay what time is it"), "Jay pause. Jay what time is it");
+        assert_eq!(canon("Jay."), "JAI");
+    }
 
     #[test]
     fn in_sirs_own_voice_his_name_is_known_as_it_arrives() {

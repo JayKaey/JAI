@@ -286,6 +286,10 @@ impl LlmRuntime {
                 continue;
             }
             let Some(exit) = self.exit_status() else { continue };
+            // JAI began to quit while this tick ran: the engine's exit (even status 0) is the shutdown's.
+            if self.stopping.load(Ordering::Acquire) {
+                return;
+            }
             restarts += 1;
             if restarts > MAX_RESTARTS {
                 warn!("[LLM] The built-in engine keeps stopping ({exit}); giving up. See {}", self.log_path.display());

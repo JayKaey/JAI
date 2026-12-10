@@ -133,6 +133,15 @@ pub struct Auth<'a> {
     pub session: Option<&'a str>,
 }
 
+impl Auth<'_> {
+    /// No password and no session id saved: every call would fail, so none is tried.
+    fn is_empty(&self) -> bool {
+        self.password.is_none_or(str::is_empty) && self.session.is_none_or(str::is_empty)
+    }
+}
+
+const SIGN_IN_FIRST: &str = "WebUntis needs a sign-in first: enter the password or session id again";
+
 struct Session {
     key: String,
     id: String,
@@ -416,6 +425,9 @@ impl WebUntis {
     /// Lessons in [from, to], sorted, double periods merged: JSON-RPC first (names resolved
     /// when missing), the web client's weekly timetable when JSON-RPC is blocked or empty.
     pub async fn lessons(&self, cfg: &WebUntisSettings, auth: Auth<'_>, from: NaiveDate, to: NaiveDate) -> Result<Vec<Lesson>, String> {
+        if auth.is_empty() {
+            return Err(SIGN_IN_FIRST.into());
+        }
         let rpc = match self.element(cfg, auth).await {
             Ok(element) => self.rpc_lessons(cfg, auth, element, from, to).await,
             Err(e) => Err(e),
@@ -533,6 +545,9 @@ impl WebUntis {
 
     /// The school's holidays (JSON-RPC `getHolidays`).
     pub async fn holidays(&self, cfg: &WebUntisSettings, auth: Auth<'_>) -> Result<Vec<Holiday>, String> {
+        if auth.is_empty() {
+            return Err(SIGN_IN_FIRST.into());
+        }
         self.rpc(cfg, auth, "getHolidays", json!({})).await.map(|v| parse_holidays(&v))
     }
 
@@ -950,5 +965,15 @@ mod tests {
         assert_eq!(h.len(), 1);
         assert_eq!((h[0].id.as_str(), h[0].subject.as_str(), h[0].text.as_str()), ("homework-9", "Physik", "Worksheet 4"));
         assert_eq!(cookie(&WebUntisSettings { school: "gym-x".into(), ..Default::default() }, "ABC"), "JSESSIONID=ABC; schoolname=\"_Z3ltLXg=\"");
+    }
+}
+
+#[cfg(test)]
+mod signed_out_tests {
+    use super::*;
+    #[test]
+    fn empty_auth_is_signed_out() {
+        assert!(Auth { password: None, session: Some("") }.is_empty());
+        assert!(!Auth { password: Some("x"), session: None }.is_empty());
     }
 }

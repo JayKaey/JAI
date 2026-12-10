@@ -118,7 +118,7 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
     });
     let mut events = app.subscribe();
     tokio::spawn(async move {
-        let mut timer = tokio::time::interval(Duration::from_secs(1));
+        let mut timer = tokio::time::interval(Duration::from_secs(5));
         timer.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -127,7 +127,8 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
                     match app.tools().workout.take_rest_completion() {
                         Ok(true) => app.raise_alert("Rest complete, Sir. Your next set is ready when you are.".into()),
                         Ok(false) => {},
-                        Err(error) => tracing::warn!("[WORKOUT] Could not check rest timer: {error}"),
+                        // (A busy database is the next poll's: debug only.)
+                        Err(error) => tracing::debug!("[WORKOUT] Could not check rest timer: {error}"),
                     }
                 }
                 event = events.recv() => match event {

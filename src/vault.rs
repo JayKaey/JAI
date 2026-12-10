@@ -39,6 +39,15 @@ pub struct Vault {
     inner: Arc<Inner>,
 }
 
+/// Secrets already reported as unreadable this run, and the HUD cards still to show.
+static UNREADABLE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
+static CARDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// The cards waiting for the HUD (one per unreadable secret), taken once.
+pub fn take_unreadable() -> Vec<String> {
+    std::mem::take(&mut *CARDS.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
 impl Vault {
     pub fn open<P: AsRef<Path>>(db_path: P) -> Result<Self, String> {
         let conn = Connection::open(db_path.as_ref()).map_err(|e| e.to_string())?;
@@ -162,7 +171,20 @@ impl Vault {
         match cipher.decrypt(Nonce::from_slice(&nonce), Payload { msg: &ciphertext, aad: &aad }) {
             Ok(plain) => String::from_utf8(plain).ok(),
             Err(_) => {
-                warn!("[VAULT] The secret '{name}' of '{service}' was sealed with another key (another PC's, or the key changed): enter it again here.");
+                // Once per secret per run: every lookup used to repeat it (104 lines in four days).
+                let first = {
+                    let mut seen = UNREADABLE.lock().unwrap_or_else(|e| e.into_inner());
+                    let key = (service.to_string(), name.to_string());
+                    let new = !seen.contains(&key);
+                    if new {
+                        seen.push(key);
+                    }
+                    new
+                };
+                if first {
+                    warn!("[VAULT] The secret '{name}' of '{service}' was sealed with another key (another PC's, or the key changed): enter it again here.");
+                    CARDS.lock().unwrap_or_else(|e| e.into_inner()).push(format!("The saved {name} of {service} cannot be read here (sealed with another key). Enter it again in the vault."));
+                }
                 None
             }
         }

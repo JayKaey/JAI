@@ -3,7 +3,7 @@
 
 use crate::calendar_client::CalendarStore;
 use chrono::{Duration as ChronoDuration, Local, NaiveTime, Utc};
-use rusqlite::{params, Connection};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -161,8 +161,14 @@ impl WorkoutCoach {
 
     /// Atomically claim a completed timer once, including across restarts and multiple viewers.
     pub fn take_rest_completion(&self) -> Result<bool, String> {
-        self.conn().execute("UPDATE workout_rest_timer SET notified=1 WHERE id=1 AND notified=0 AND deadline_unix_ms <= ?1", params![Utc::now().timestamp_millis()])
-            .map(|updated| updated != 0).map_err(|e| e.to_string())
+        let now = Utc::now().timestamp_millis();
+        let conn = self.conn();
+        // A read takes no write lock: the poll only writes in the one moment a timer is due.
+        let due = conn.query_row("SELECT 1 FROM workout_rest_timer WHERE id=1 AND notified=0 AND deadline_unix_ms <= ?1", params![now], |_| Ok(())).optional().map_err(|e| e.to_string())?;
+        if due.is_none() {
+            return Ok(false);
+        }
+        conn.execute("UPDATE workout_rest_timer SET notified=1 WHERE id=1 AND notified=0 AND deadline_unix_ms <= ?1", params![now]).map(|updated| updated != 0).map_err(|e| e.to_string())
     }
 
     pub fn snapshot(&self, calendar: &CalendarStore) -> Result<WorkoutSnapshot, String> {
