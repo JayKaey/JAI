@@ -579,13 +579,18 @@ pub async fn home_weather(tools: &ToolContext) -> Result<(Home, CurrentWeather, 
 /// the sun's upper edge on the horizon, refraction included (NOAA's equations, worked out here
 /// and offline). None in the polar day or night.
 pub fn sun_times(lat: f64, lon: f64, date: NaiveDate, utc_offset_min: i32) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
+    sun_times_at(lat, lon, date, utc_offset_min, 90.833)
+}
+
+/// The same for the sun at a zenith angle (90.833: the horizon; 84: six degrees up, where the golden hour begins).
+pub fn sun_times_at(lat: f64, lon: f64, date: NaiveDate, utc_offset_min: i32, zenith: f64) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
     use chrono::Datelike;
     use std::f64::consts::PI;
     let g = 2.0 * PI / 365.0 * (date.ordinal() as f64 - 0.5);
     let eqtime = 229.18 * (0.000075 + 0.001868 * g.cos() - 0.032077 * g.sin() - 0.014615 * (2.0 * g).cos() - 0.040849 * (2.0 * g).sin());
     let decl = 0.006918 - 0.399912 * g.cos() + 0.070257 * g.sin() - 0.006758 * (2.0 * g).cos() + 0.000907 * (2.0 * g).sin() - 0.002697 * (3.0 * g).cos() + 0.00148 * (3.0 * g).sin();
     let phi = lat.to_radians();
-    let cos_ha = 90.833f64.to_radians().cos() / (phi.cos() * decl.cos()) - phi.tan() * decl.tan();
+    let cos_ha = zenith.to_radians().cos() / (phi.cos() * decl.cos()) - phi.tan() * decl.tan();
     if !(-1.0..=1.0).contains(&cos_ha) {
         return None;
     }
@@ -612,11 +617,15 @@ pub fn next_sun(now: NaiveDateTime) -> Option<String> {
 pub fn sun_line(now: NaiveDateTime, rise: bool, tomorrow: bool) -> String {
     // The home in the settings (2026-12-03: the one worked out came too late for a fresh
     // start), else the one worked out; a test reads no settings file.
-    let home = (!cfg!(test)).then(crate::earth_locate::home).flatten().map(|f| (f.lat, f.lon)).or_else(|| known_home().map(|h| (h.lat, h.lon)));
-    let Some((lat, lon)) = home else {
+    let Some((lat, lon)) = home_coords() else {
         return "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string();
     };
     sun_said(now, rise, tomorrow, |day| sun_by_my_clock(lat, lon, day))
+}
+
+/// Where Sir's home is, if known: the one in the settings, else the one worked out.
+pub fn home_coords() -> Option<(f64, f64)> {
+    (!cfg!(test)).then(crate::earth_locate::home).flatten().map(|f| (f.lat, f.lon)).or_else(|| known_home().map(|h| (h.lat, h.lon)))
 }
 
 fn sun_said(now: NaiveDateTime, rise: bool, tomorrow: bool, sun: impl Fn(NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)>) -> String {
@@ -641,9 +650,14 @@ pub fn home_sun(day: NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)
 
 /// Sunrise and sunset at a place on a day, by Sir's clock.
 fn sun_by_my_clock(lat: f64, lon: f64, day: NaiveDate) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
+    sun_by_my_clock_at(lat, lon, day, 90.833)
+}
+
+/// `sun_by_my_clock` for a zenith angle (see `sun_times_at`).
+pub fn sun_by_my_clock_at(lat: f64, lon: f64, day: NaiveDate, zenith: f64) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
     use chrono::{Offset, TimeZone};
     let offset = Local.from_local_datetime(&day.and_hms_opt(12, 0, 0)?).single()?.offset().fix().local_minus_utc() / 60;
-    sun_times(lat, lon, day, offset)
+    sun_times_at(lat, lon, day, offset, zenith)
 }
 
 // --------------------------------------------------------------- nearby & routes ----

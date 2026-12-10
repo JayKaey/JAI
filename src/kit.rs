@@ -71,6 +71,7 @@ pub const TOOLS: &[&str] = &[
     crate::journal::TOOL,
     crate::desktop_notes::TOOL,
     crate::docs::TOOL,
+    crate::kit_quick::TOOL,
     crate::whatsapp_media::TOOL,
 ];
 
@@ -107,6 +108,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::desktop_notes::command(s, original).map(|a| (crate::desktop_notes::TOOL, a)))
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
         .or_else(|| crate::docs::command(s).map(|a| (crate::docs::TOOL, a)))
+        // (A coin, dice, a date sum, hex, a subnet, the clipboard's text, a password, a bill, the moon.)
+        .or_else(|| crate::kit_quick::command(s, original).map(|a| (crate::kit_quick::TOOL, a)))
         // ("Send mom the last screenshot" before WhatsApp's "send mom …" takes it for a text.)
         .or_else(|| crate::whatsapp_media::command(s).map(|a| (crate::whatsapp_media::TOOL, a)))
         // (His WhatsApp: "write mom that …" before the notebook and dictation hear "write".)
@@ -215,6 +218,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::journal::TOOL => crate::journal::run(args),
         crate::desktop_notes::TOOL => crate::desktop_notes::run(args),
         crate::docs::TOOL => crate::docs::run(args),
+        crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
@@ -239,6 +243,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
             || name == crate::docs::TOOL
+            || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args))
             || (name == crate::pc_settings::TOOL && crate::pc_settings::only_looks(args))
