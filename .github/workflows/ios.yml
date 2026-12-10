@@ -1,0 +1,58 @@
+# J.A.I. for iPhone (ios/): builds the app for a device and for the simulator, packs the device
+# build as JAI-iOS.ipa (sign it with AltStore, SideStore or Sideloadly), and starts the simulator
+# build with a sample exchange (`--demo`, no PC needed) to take its picture. A change to ios/ or to this
+# file on main builds and checks it; so does "Run workflow" on the Actions page. The release
+# workflow builds the same .ipa for a tagged release.
+name: iOS
+
+on:
+  push:
+    branches: [main, v3.2-tested-features]
+    paths: ['ios/**', '.github/workflows/ios.yml']
+  workflow_dispatch:
+
+jobs:
+  ios:
+    runs-on: macos-15
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-ios,aarch64-apple-ios-sim
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: ios
+      - name: The plain modules (sound, links, actions, the PC's protocol)
+        working-directory: ios
+        run: cargo test --release
+      - name: Build for the device and for the simulator
+        working-directory: ios
+        run: |
+          cargo build --release --target aarch64-apple-ios
+          cargo build --release --target aarch64-apple-ios-sim
+      - name: JAI.app and JAI-iOS.ipa
+        run: |
+          ios/bundle.sh ios/target/aarch64-apple-ios/release/jai build/device
+          ios/bundle.sh ios/target/aarch64-apple-ios-sim/release/jai build/sim
+          mkdir -p ipa/Payload && cp -R build/device/JAI.app ipa/Payload/
+          (cd ipa && zip -qry ../JAI-iOS.ipa Payload)
+          ls -l JAI-iOS.ipa
+      - name: The simulator starts it and shows a sample exchange
+        run: |
+          DEV=$(xcrun simctl list devices available -j | jq -r '[.devices | to_entries[] | select(.key | test("iOS")) | .value[] | select(.name | test("iPhone"))] | .[0].udid')
+          echo "Simulator $DEV"
+          xcrun simctl boot "$DEV"
+          xcrun simctl bootstatus "$DEV" -b
+          xcrun simctl install "$DEV" build/sim/JAI.app
+          xcrun simctl launch "$DEV" io.github.jaykaey.jai --demo
+          sleep 6
+          xcrun simctl io "$DEV" screenshot ios-demo.png
+          # Still running after six seconds: it did not crash on start.
+          xcrun simctl spawn "$DEV" launchctl list | grep io.github.jaykaey.jai || { echo "::error::J.A.I. is not running in the simulator"; exit 1; }
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ios
+          path: |
+            JAI-iOS.ipa
+            ios-demo.png

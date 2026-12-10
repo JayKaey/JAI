@@ -1,0 +1,117 @@
+//! The WAV the PC sends back (RIFF/WAVE, PCM 16-bit mono, 24 kHz) and the base64 it rides in.
+
+use base64::Engine;
+
+#[derive(Debug, PartialEq)]
+pub struct Info {
+    pub rate: u32,
+    pub channels: u16,
+    pub bits: u16,
+    pub data_len: usize,
+}
+
+impl Info {
+    pub fn seconds(&self) -> f32 {
+        let per = self.rate as usize * self.channels as usize * (self.bits as usize / 8);
+        if per == 0 { 0.0 } else { self.data_len as f32 / per as f32 }
+    }
+}
+
+/// Reads the header; refuses anything that is not PCM WAV, so a broken reply is never handed to the player.
+pub fn parse(b: &[u8]) -> Result<Info, String> {
+    if b.len() < 12 || &b[0..4] != b"RIFF" || &b[8..12] != b"WAVE" {
+        return Err("not a WAV".into());
+    }
+    let (mut at, mut fmt, mut data_len) = (12usize, None, None);
+    while at + 8 <= b.len() {
+        let id = &b[at..at + 4];
+        let len = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
+        let body = at + 8;
+        if id == b"fmt " && body + 16 <= b.len() {
+            let tag = u16::from_le_bytes([b[body], b[body + 1]]);
+            if tag != 1 {
+                return Err("not PCM".into());
+            }
+            fmt = Some((
+                u16::from_le_bytes([b[body + 2], b[body + 3]]),
+                u32::from_le_bytes([b[body + 4], b[body + 5], b[body + 6], b[body + 7]]),
+                u16::from_le_bytes([b[body + 14], b[body + 15]]),
+            ));
+        } else if id == b"data" {
+            // A streamed WAV may carry 0 or 0xFFFFFFFF here: take what is there.
+            let have = b.len() - body;
+            data_len = Some(if len == 0 || len > have { have } else { len });
+            break;
+        }
+        at = body + len + (len & 1);
+    }
+    match (fmt, data_len) {
+        (Some((channels, rate, bits)), Some(data_len)) if channels > 0 && rate > 0 && bits == 16 => {
+            Ok(Info { rate, channels, bits, data_len })
+        }
+        _ => Err("incomplete WAV".into()),
+    }
+}
+
+pub fn decode_b64(s: &str) -> Result<Vec<u8>, String> {
+    base64::engine::general_purpose::STANDARD.decode(s.trim()).map_err(|e| e.to_string())
+}
+
+#[cfg(test)]
+pub fn make(rate: u32, samples: &[i16]) -> Vec<u8> {
+    let data = samples.len() * 2;
+    let mut v = Vec::new();
+    v.extend_from_slice(b"RIFF");
+    v.extend_from_slice(&(36 + data as u32).to_le_bytes());
+    v.extend_from_slice(b"WAVEfmt ");
+    v.extend_from_slice(&16u32.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&1u16.to_le_bytes());
+    v.extend_from_slice(&rate.to_le_bytes());
+    v.extend_from_slice(&(rate * 2).to_le_bytes());
+    v.extend_from_slice(&2u16.to_le_bytes());
+    v.extend_from_slice(&16u16.to_le_bytes());
+    v.extend_from_slice(b"data");
+    v.extend_from_slice(&(data as u32).to_le_bytes());
+    for s in samples {
+        v.extend_from_slice(&s.to_le_bytes());
+    }
+    v
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reads_the_kokoro_format() {
+        let w = make(24_000, &vec![0; 24_000]);
+        let i = parse(&w).unwrap();
+        assert_eq!((i.rate, i.channels, i.bits, i.data_len), (24_000, 1, 16, 48_000));
+        assert!((i.seconds() - 1.0).abs() < 1e-3);
+    }
+
+    #[test]
+    fn a_streamed_header_with_a_zero_length_reads_to_the_end() {
+        let mut w = make(24_000, &[1, 2, 3, 4]);
+        let n = w.len();
+        w[n - 12..n - 8].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(parse(&w).unwrap().data_len, 8);
+    }
+
+    #[test]
+    fn refuses_garbage_and_truncation() {
+        assert!(parse(b"").is_err());
+        assert!(parse(b"hello world, not a wav").is_err());
+        assert!(parse(&make(24_000, &[1, 2])[..30]).is_err());
+        let mut float = make(24_000, &[1, 2]);
+        float[20] = 3;
+        assert!(parse(&float).is_err());
+    }
+
+    #[test]
+    fn base64_round_trip_and_junk() {
+        assert_eq!(decode_b64(" AAEC\n").unwrap(), vec![0, 1, 2]);
+        assert!(decode_b64("@@@").is_err());
+    }
+}

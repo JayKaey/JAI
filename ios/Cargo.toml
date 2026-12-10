@@ -1,0 +1,49 @@
+# J.A.I. for iPhone: the phone side of the phone link (PHONE link API 1, src/satellite.rs). A crate
+# of its own, as setup/ is: never part of J.A.I.'s crate above it, built by .github/workflows/ios.yml.
+[package]
+name = "jai-ios"
+version = "3.12.0"
+edition = "2021"
+publish = false
+
+# (Its own workspace: never part of J.A.I.'s crate above it.)
+[workspace]
+
+[lib]
+name = "jai_ios"
+path = "src/lib.rs"
+
+[[bin]]
+name = "jai"
+path = "src/main.rs"
+
+[dependencies]
+serde_json = "1"
+base64 = "0.22"
+ring = "0.17"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std"] }
+ureq = { version = "2.12", default-features = false, features = ["tls"] }
+
+[target.'cfg(target_os = "ios")'.dependencies]
+libc = "0.2"
+objc2 = "0.6"
+block2 = "0.6"
+dispatch2 = "0.3"
+objc2-foundation = "0.3"
+objc2-ui-kit = "0.3"
+objc2-core-foundation = "0.3"
+objc2-core-graphics = "0.3"
+objc2-quartz-core = "0.3"
+objc2-avf-audio = "0.3"
+objc2-av-foundation = "0.3"
+objc2-event-kit = "0.3"
+objc2-user-notifications = "0.3"
+objc2-media-player = "0.3"
+objc2-contacts = "0.3"
+objc2-core-location = "0.3"
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+strip = true

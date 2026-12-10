@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleExecutable</key><string>jai</string>
+  <key>CFBundleIdentifier</key><string>io.github.jaykaey.jai</string>
+  <key>CFBundleName</key><string>JAI</string>
+  <key>CFBundleDisplayName</key><string>J.A.I.</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+  <key>CFBundleVersion</key><string>@VERSION@</string>
+  <key>CFBundleDevelopmentRegion</key><string>en</string>
+  <key>MinimumOSVersion</key><string>16.0</string>
+  <key>UIDeviceFamily</key><array><integer>1</integer></array>
+  <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+  <key>UILaunchScreen</key><dict/>
+  <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
+  <key>UIStatusBarStyle</key><string>UIStatusBarStyleLightContent</string>
+  <key>UIUserInterfaceStyle</key><string>Dark</string>
+  <key>UIViewControllerBasedStatusBarAppearance</key><false/>
+  <key>UIBackgroundModes</key><array><string>audio</string></array>
+  <key>UIAppFonts</key>
+  <array>
+    <string>Michroma-Regular.ttf</string>
+    <string>Oxanium-Light.ttf</string>
+    <string>Oxanium-SemiBold.ttf</string>
+    <string>Barlow-Medium.ttf</string>
+    <string>Barlow-SemiBold.ttf</string>
+    <string>ShareTechMono-Regular.ttf</string>
+  </array>
+  <key>CFBundleIcons</key>
+  <dict>
+    <key>CFBundlePrimaryIcon</key>
+    <dict>
+      <key>CFBundleIconFiles</key><array><string>AppIcon60x60</string></array>
+      <key>CFBundleIconName</key><string>AppIcon</string>
+    </dict>
+  </dict>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key><string>io.github.jaykaey.jai</string>
+      <key>CFBundleURLSchemes</key><array><string>jai</string></array>
+    </dict>
+  </array>
+  <key>LSApplicationQueriesSchemes</key>
+  <array><string>whatsapp</string><string>spotify</string><string>youtube</string><string>instagram</string><string>tg</string><string>shortcuts</string></array>
+  <key>NSAppTransportSecurity</key>
+  <dict>
+    <key>NSAllowsLocalNetworking</key><true/>
+  </dict>
+  <key>NSMicrophoneUsageDescription</key><string>J.A.I. listens only while you talk to him, and sends what you say to your own PC.</string>
+  <key>NSContactsUsageDescription</key><string>J.A.I. looks up the number of a person when you ask him to call or write to them.</string>
+  <key>NSRemindersFullAccessUsageDescription</key><string>J.A.I. adds the reminders you ask him for.</string>
+  <key>NSCalendarsFullAccessUsageDescription</key><string>J.A.I. adds the reminders you ask him for.</string>
+  <key>NSLocationWhenInUseUsageDescription</key><string>J.A.I. tells your PC where you are when you ask him to, or when you switch on sharing.</string>
+  <key>NSAppleMusicUsageDescription</key><string>J.A.I. plays songs from your music library when you ask him to.</string>
+  <key>NSCameraUsageDescription</key><string>J.A.I. uses the flashlight when you ask him to.</string>
+  <key>NSLocalNetworkUsageDescription</key><string>J.A.I. talks to your PC on your home network.</string>
+</dict>
+</plist>
