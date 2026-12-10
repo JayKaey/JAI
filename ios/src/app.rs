@@ -694,6 +694,18 @@ fn handle_link(s: &str) -> bool {
     }
 }
 
+/// The core's clock ring keeps the local time, as it does on the PC: once a second.
+fn tick_clock() {
+    let secs = unsafe {
+        let now = libc::time(std::ptr::null_mut());
+        let mut tm: libc::tm = std::mem::zeroed();
+        libc::localtime_r(&now, &mut tm);
+        (tm.tm_hour * 3600 + tm.tm_min * 60 + tm.tm_sec) as f64
+    };
+    with(|a| a.ui.core.set_time(secs));
+    after(1000, tick_clock);
+}
+
 fn build_screen(d: &Delegate) {
     let mtm = d.mtm();
     let screen = UIScreen::mainScreen(mtm).bounds();
@@ -729,6 +741,7 @@ fn build_screen(d: &Delegate) {
     UNUserNotificationCenter::currentNotificationCenter().setDelegate(Some(ProtocolObject::from_ref(d)));
     watch_keyboard();
     watch_interruptions();
+    tick_clock();
     if demo {
         // A sample exchange without a PC, for the simulator's picture.
         with(|a| {

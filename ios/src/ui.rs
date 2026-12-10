@@ -7,13 +7,13 @@ use objc2::runtime::AnyObject;
 use objc2::{sel, AnyThread, MainThreadMarker};
 use objc2_core_foundation::{CGPoint, CGRect, CGSize};
 use objc2_foundation::{ns_string, NSDictionary, NSNumber, NSString};
-use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming, CAShapeLayer, CATransform3D};
+use objc2_quartz_core::{CABasicAnimation, CALayer, CAMediaTiming, CAShapeLayer, CATransaction, CATransform3D, CATransformLayer};
 use objc2_ui_kit::{
     NSKernAttributeName, UITextInputTraits, UIBezierPath, UIButton, UIButtonType, UIColor, UIControlEvents, UIFont, UILabel,
     UITextField, UITextBorderStyle, UIView,
 };
 use std::cell::Cell;
-use std::f64::consts::PI;
+use std::f64::consts::{PI, TAU};
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum St {
@@ -104,28 +104,6 @@ fn glow(l: &CALayer, radius: f64, opacity: f32) {
     l.setShadowOpacity(opacity);
 }
 
-fn ring_path(r: f64, ticks: u32, tick_len: f64, every: u32) -> Retained<UIBezierPath> {
-    let p = UIBezierPath::bezierPathWithOvalInRect(rect(-r, -r, 2.0 * r, 2.0 * r));
-    for i in 0..ticks {
-        let a = 2.0 * PI * i as f64 / ticks as f64;
-        let len = if every > 0 && i % every == 0 { tick_len * 2.2 } else { tick_len };
-        let (s, c) = a.sin_cos();
-        p.moveToPoint(CGPoint::new(c * r, s * r));
-        p.addLineToPoint(CGPoint::new(c * (r - len), s * (r - len)));
-    }
-    p
-}
-
-fn arcs_path(r: f64, parts: u32, gap: f64) -> Retained<UIBezierPath> {
-    let p = UIBezierPath::bezierPath();
-    for i in 0..parts {
-        let a0 = 2.0 * PI * i as f64 / parts as f64 + gap;
-        let a1 = 2.0 * PI * (i + 1) as f64 / parts as f64 - gap;
-        p.appendPath(&UIBezierPath::bezierPathWithArcCenter_radius_startAngle_endAngle_clockwise(CGPoint::new(0.0, 0.0), r, a0, a1, true));
-    }
-    p
-}
-
 fn spin(layer: &CALayer, seconds: f64, clockwise: bool) {
     let a = CABasicAnimation::animationWithKeyPath(Some(ns_string!("transform.rotation.z")));
     let to = NSNumber::numberWithDouble(if clockwise { 2.0 * PI } else { -2.0 * PI });
@@ -135,67 +113,235 @@ fn spin(layer: &CALayer, seconds: f64, clockwise: bool) {
     layer.addAnimation_forKey(&a, Some(ns_string!("spin")));
 }
 
-/// The core: concentric rings about a hub. Each ring turns at its own pace; the hub is the live light.
+/// The accent gone white-hot: a filament (`holo_theme`'s `hot`).
+const HOT: (f64, f64, f64) = (1.0, 0.95, 0.72);
+const NORTH: f64 = -PI / 2.0;
+
+fn mix(a: (f64, f64, f64), b: (f64, f64, f64), t: f64) -> (f64, f64, f64) {
+    (a.0 + (b.0 - a.0) * t, a.1 + (b.1 - a.1) * t, a.2 + (b.2 - a.2) * t)
+}
+
+fn polar(r: f64, angle: f64) -> CGPoint {
+    CGPoint::new(r * angle.cos(), r * angle.sin())
+}
+
+/// Arcs at radius `r`, each from one angle to another (radians from east, clockwise on screen).
+fn arcs(r: f64, spans: &[(f64, f64)]) -> Retained<UIBezierPath> {
+    let p = UIBezierPath::bezierPath();
+    for &(from, to) in spans {
+        p.appendPath(&UIBezierPath::bezierPathWithArcCenter_radius_startAngle_endAngle_clockwise(CGPoint::new(0.0, 0.0), r, from, to, true));
+    }
+    p
+}
+
+/// Strokes outward: (angle, from radius, to radius).
+fn spokes(lines: impl IntoIterator<Item = (f64, f64, f64)>) -> Retained<UIBezierPath> {
+    let p = UIBezierPath::bezierPath();
+    for (angle, from, to) in lines {
+        p.moveToPoint(polar(from, angle));
+        p.addLineToPoint(polar(to, angle));
+    }
+    p
+}
+
+/// Bright beads of radius `size` on the circle of radius `r`.
+fn beads(r: f64, angles: impl IntoIterator<Item = f64>, size: f64) -> Retained<UIBezierPath> {
+    let p = UIBezierPath::bezierPath();
+    for angle in angles {
+        let at = polar(r, angle);
+        p.appendPath(&UIBezierPath::bezierPathWithOvalInRect(rect(at.x - size, at.y - size, 2.0 * size, 2.0 * size)));
+    }
+    p
+}
+
+/// A level for each of `n` places round a ring, mirrored left to right like his spectrum.
+fn spectrum(n: usize, i: usize, beat: f64) -> f64 {
+    let mirrored = if i < n / 2 { i } else { n - 1 - i } as f64;
+    0.35 + 0.65 * (mirrored * 0.83 + beat).sin().abs()
+}
+
+/// Thinking, he turns side on about a hinge a little off the vertical, as the PC's core does,
+/// seen through a lens five radii away.
+fn side_on(u: f64) -> CATransform3D {
+    let hinge: f64 = 0.18;
+    let mut t = CATransform3D::new_rotation(1.1, hinge.sin(), hinge.cos(), 0.0);
+    let d = 500.0 * u;
+    (t.m14, t.m24, t.m34, t.m44) = (t.m14 - t.m13 / d, t.m24 - t.m23 / d, t.m34 - t.m33 / d, t.m44 - t.m43 / d);
+    t
+}
+
+/// J.A.I.'s core as the PC draws it (`holo_core::paint_simple`), at 100 units to the reference
+/// ring: two orbits in the deep tone, the clock, four segments of glass lit by a white-hot
+/// filament, and the ring of his voice about his name. The render server turns the rings; the
+/// app only steps the clock once a second and feeds the voices' levels.
 pub struct Core {
     pub root: Retained<CALayer>,
-    rings: Vec<Retained<CAShapeLayer>>,
-    hub: Retained<CAShapeLayer>,
-    halo: Retained<CAShapeLayer>,
+    /// All but the reference ring: it turns side on while he thinks.
+    turn: Retained<CATransformLayer>,
+    /// Rings that turn by themselves (faster with thought).
+    moving: Vec<Retained<CALayer>>,
+    /// How far each layer stands off the band, side on.
+    lifted: Vec<(Retained<CALayer>, f64)>,
+    /// The minute's line, the hour's block and the stepping second.
+    hands: [Retained<CAShapeLayer>; 3],
+    /// His voice: dots that grow into bars as he speaks.
+    voice: Retained<CAShapeLayer>,
+    /// Sir's voice: white ticks beyond the reference ring while he listens.
+    heard: Retained<CAShapeLayer>,
+    pub name: Retained<UILabel>,
+    pub word: Retained<UILabel>,
+    u: f64,
+    state: Cell<St>,
+    beat: Cell<f64>,
 }
 
 impl Core {
-    fn new(centre: CGPoint, r: f64) -> Core {
+    fn new(mtm: MainThreadMarker, centre: CGPoint, r: f64) -> Core {
+        let u = r / 100.0;
+        let thin = (1.15 * u.min(1.6)).max(1.0);
         let root = CALayer::new();
         root.setPosition(centre);
         root.setBounds(rect(0.0, 0.0, 0.0, 0.0));
-        let mk = |path: &UIBezierPath, line: ((f64, f64, f64), f64), w: f64, secs: f64, cw: bool, glow_r: f64| {
-            let s = shape(None, Some(line), w);
+        let layer = |parent: &CALayer, path: &UIBezierPath, line: Option<((f64, f64, f64), f64)>, fill: Option<((f64, f64, f64), f64)>, width: f64| {
+            let s = shape(fill, line, width);
             s.setPath(Some(&path.CGPath()));
-            if glow_r > 0.0 {
-                glow(&s, glow_r, 0.9);
-            }
-            spin(&s, secs, cw);
-            root.addSublayer(&s);
+            parent.addSublayer(&s);
             s
         };
-        let rings = vec![
-            mk(&ring_path(r, 72, r * 0.035, 6), (INK, 0.55), 1.0, 90.0, true, 0.0),
-            mk(&arcs_path(r * 0.84, 3, 0.18), (ACCENT, 1.0), 2.5, 34.0, false, 9.0),
-            mk(&ring_path(r * 0.70, 48, r * 0.05, 4), (INK, 0.35), 1.0, 55.0, true, 0.0),
-            mk(&arcs_path(r * 0.56, 5, 0.3), (DEEP, 0.9), 1.5, 21.0, true, 5.0),
-        ];
-        // The hub: a bright rim and black inside (a disc of the accent on black reads olive).
-        let hub = shape(None, Some((ACCENT, 1.0)), 2.0);
-        let rr = r * 0.34;
-        hub.setPath(Some(&UIBezierPath::bezierPathWithOvalInRect(rect(-rr, -rr, 2.0 * rr, 2.0 * rr)).CGPath()));
-        glow(&hub, 14.0, 1.0);
-        root.addSublayer(&hub);
-        // The ring of the voice: shows only while someone speaks.
-        let halo = shape(None, Some((ACCENT, 0.8)), 1.0);
-        let hr = r * 1.06;
-        halo.setPath(Some(&UIBezierPath::bezierPathWithOvalInRect(rect(-hr, -hr, 2.0 * hr, 2.0 * hr)).CGPath()));
-        halo.setOpacity(0.0);
-        root.addSublayer(&halo);
-        Core { root, rings, hub, halo }
+        let none = UIBezierPath::bezierPath();
+
+        // The outer reference ring with its four bearings; it never tilts.
+        layer(&root, &arcs(100.0 * u, &[(0.0, TAU)]), Some((INK, 0.22)), None, 1.0);
+        layer(&root, &spokes((0..4).map(|q| (NORTH + q as f64 * PI / 2.0, 96.0 * u, 104.0 * u))), Some((INK, 0.60)), None, 1.0);
+        let heard = layer(&root, &none, Some((INK, 0.75)), None, thin);
+
+        let turn = CATransformLayer::new();
+        root.addSublayer(&turn);
+        let (mut moving, mut lifted) = (Vec::new(), Vec::new());
+        // Two orbits in the deep tone, turning against each other, each ending in a bright head.
+        let orbit_colour = mix(DEEP, HOT, 0.25);
+        for (radius, lift, secs, clockwise, spans) in [(93.0, 62.0, 57.0, true, &[(0.0, 2.2), (3.4, 1.1)][..]), (86.0, 86.0, 37.0, false, &[(0.6, 1.5), (2.9, 0.5), (4.4, 0.9)][..])] {
+            let orbit = CALayer::new();
+            turn.addSublayer(&orbit);
+            let spans: Vec<(f64, f64)> = spans.iter().map(|&(from, sweep)| (from, from + sweep)).collect();
+            layer(&orbit, &arcs(radius * u, &spans), Some((orbit_colour, 0.95)), None, thin);
+            let heads = layer(&orbit, &beads(radius * u, spans.iter().map(|s| s.1), 2.4 * u.max(0.7)), None, Some((HOT, 1.0)), 0.0);
+            glow(&heads, 4.0 * u, 1.0);
+            spin(&orbit, secs, clockwise);
+            moving.push(orbit.clone());
+            lifted.push((orbit, lift));
+        }
+
+        // The scale: the clock. Sixty ticks, twelve of them long; side on it falls back.
+        let scale = CALayer::new();
+        turn.addSublayer(&scale);
+        let ticks = |long: bool| spokes((0..60).filter(move |i| (i % 5 == 0) == long).map(move |i| (NORTH + TAU * i as f64 / 60.0, if long { 70.0 } else { 73.0 } * u, 77.0 * u)));
+        layer(&scale, &ticks(true), Some((INK, 0.70)), None, 1.0);
+        layer(&scale, &ticks(false), Some((INK, 0.32)), None, 1.0);
+        let minute = layer(&scale, &none, Some((HOT, 0.95)), None, thin);
+        let hour = layer(&scale, &none, Some((HOT, 1.0)), None, 3.0 * u.max(0.5));
+        let second = layer(&scale, &none, Some((HOT, 1.0)), None, thin * 1.3);
+        glow(&minute, 3.0 * u, 0.8);
+        lifted.push((scale, -70.0));
+
+        // The band: four segments of glass lit from the filament on their inner edge, the light
+        // falling off outwards through the accent into the deep tone.
+        let band = CALayer::new();
+        turn.addSublayer(&band);
+        let segments: Vec<(f64, f64)> = (0..4).map(|k| (k as f64 * TAU / 4.0 + 0.13, (k + 1) as f64 * TAU / 4.0 - 0.13)).collect();
+        let step = 9.9 * u / 5.0;
+        for (i, (colour, alpha)) in [(ACCENT, 0.20), (ACCENT, 0.12), (DEEP, 0.08), (DEEP, 0.05), (DEEP, 0.03)].into_iter().enumerate() {
+            layer(&band, &arcs(52.6 * u + step * (i as f64 + 0.5), &segments), Some((colour, alpha)), None, step);
+        }
+        let filament = layer(&band, &arcs(52.6 * u, &segments), Some((HOT, 1.0)), None, thin * 1.25);
+        glow(&filament, 7.0 * u, 1.0);
+        // Each segment's far edge: a dashed hairline.
+        let dashes: Vec<(f64, f64)> = segments.iter().flat_map(|&(from, to)| (0..14).map(move |d| { let s = (to - from) / 14.0; (from + s * d as f64, from + s * (d as f64 + 0.55)) })).collect();
+        layer(&band, &arcs(62.5 * u, &dashes), Some((INK, 0.42)), None, 1.0);
+        spin(&band, 140.0, true);
+        moving.push(band);
+
+        // His voice: a ring of dots inside a bright ring.
+        let inner = CALayer::new();
+        turn.addSublayer(&inner);
+        let voice = layer(&inner, &Self::bars(u, 0.0, 0.0), Some((ACCENT, 0.6)), None, (1.5 * u).max(1.0));
+        let ring = layer(&inner, &arcs(35.0 * u, &[(0.0, TAU)]), Some((mix(ACCENT, HOT, 0.3), 0.7)), None, thin);
+        glow(&ring, 4.0 * u, 0.7);
+        lifted.push((inner, 6.0));
+
+        // His name, and under it what he is doing.
+        let label = |text: &str, size: f64, colour, alpha, y: f64, h: f64| {
+            let l = caps(mtm, text, "Michroma-Regular", size, colour, alpha, rect(centre.x - 70.0, centre.y + y - h / 2.0, 140.0, h));
+            l.setTextAlignment(objc2_ui_kit::NSTextAlignment::Center);
+            l
+        };
+        let name = label("J.A.I.", (11.5 * u).max(7.0), INK, 0.9, -1.5 * u, 24.0);
+        let word = label("", (4.6 * u).max(6.5), ACCENT, 0.9, 13.0 * u, 12.0);
+
+        Core { root, turn, moving, lifted, hands: [minute, hour, second], voice, heard, name, word, u, state: Cell::new(St::Idle), beat: Cell::new(0.0) }
+    }
+
+    /// The 72 bars of his voice at 38 units, from dots at rest to bars as loud as `level`.
+    fn bars(u: f64, level: f64, beat: f64) -> Retained<UIBezierPath> {
+        spokes((0..72).map(|i| {
+            let len = (1.2 + 13.0 * level * spectrum(72, i, beat)) * u;
+            (NORTH + TAU * (i as f64 + 0.5) / 72.0, 38.0 * u, 38.0 * u + len)
+        }))
     }
 
     pub fn set_state(&self, s: St) {
-        // A ring's clock: rest turns slowly, thinking spins fast.
-        let speed = if s == St::Thinking { 7.0 } else { 1.0 };
-        for r in &self.rings {
-            r.setSpeed(speed);
+        self.state.set(s);
+        for l in &self.moving {
+            l.setSpeed(if s == St::Thinking { 4.0 } else { 1.0 });
         }
-        self.halo.setOpacity(if s == St::Idle || s == St::Thinking { 0.0 } else { 1.0 });
-        let scale = if s == St::Idle { 1.0 } else { 1.04 };
-        self.root.setTransform(CATransform3D::new_scale(scale, scale, 1.0));
+        let side = s == St::Thinking;
+        CATransaction::begin();
+        CATransaction::setAnimationDuration(0.7);
+        self.turn.setTransform(if side { side_on(self.u) } else { CATransform3D::new_scale(1.0, 1.0, 1.0) });
+        for (l, lift) in &self.lifted {
+            l.setZPosition(if side { lift * self.u } else { 0.0 });
+        }
+        CATransaction::commit();
+        // Side on, the name gives way to the rings.
+        self.name.setAlpha(if side { 0.2 } else { 1.0 });
+        set_caps(&self.word, match s {
+            St::Idle => "",
+            St::Listening => "Listening",
+            St::Thinking => "Thinking",
+            St::Speaking => "Speaking",
+        });
         self.set_level(0.0);
     }
 
-    /// 0..1: the microphone's level while listening, the voice's while speaking.
+    /// 0..1: the microphone's level while listening (Sir's ticks), the voice's while speaking (his bars).
     pub fn set_level(&self, level: f32) {
-        let l = level.clamp(0.0, 1.0) as f64;
-        self.hub.setTransform(CATransform3D::new_scale(1.0 + l * 0.35, 1.0 + l * 0.35, 1.0));
-        self.halo.setTransform(CATransform3D::new_scale(1.0 + l * 0.08, 1.0 + l * 0.08, 1.0));
+        let (l, u) = (level.clamp(0.0, 1.0) as f64, self.u);
+        let beat = self.beat.get() + 0.9;
+        self.beat.set(beat);
+        let heard = if self.state.get() == St::Listening && l > 0.004 {
+            spokes((0..120).map(|i| (NORTH + TAU * (i as f64 + 0.5) / 120.0, 106.0 * u, 106.0 * u + (1.5 + 15.0 * spectrum(120, i, beat) * l.sqrt()) * u)))
+        } else {
+            UIBezierPath::bezierPath()
+        };
+        self.heard.setPath(Some(&heard.CGPath()));
+        let speaking = if self.state.get() == St::Speaking { l } else { 0.0 };
+        self.voice.setPath(Some(&Self::bars(u, speaking, beat).CGPath()));
+        self.voice.setStrokeColor(Some(&cg(&rgba(mix(ACCENT, HOT, speaking), 0.6 + 0.4 * speaking))));
+    }
+
+    /// The clock ring keeps the time of day (seconds since midnight): the minute's line from
+    /// twelve, the hour's short block outside the scale, the second's tick stepping round.
+    pub fn set_time(&self, secs: f64) {
+        let u = self.u;
+        let minute = (secs / 3600.0).fract() * TAU;
+        let hour = (secs / 43_200.0).fract() * TAU;
+        let second = NORTH + (secs % 60.0).floor() / 60.0 * TAU;
+        CATransaction::begin();
+        CATransaction::setDisableActions(true);
+        self.hands[0].setPath(Some(&arcs(80.0 * u, &[(NORTH, NORTH + minute.max(0.01))]).CGPath()));
+        self.hands[1].setPath(Some(&arcs(83.2 * u, &[(NORTH + hour - 0.07, NORTH + hour + 0.07)]).CGPath()));
+        self.hands[2].setPath(Some(&spokes([(second, 66.0 * u, 77.0 * u)]).CGPath()));
+        CATransaction::commit();
     }
 }
 
@@ -254,9 +400,12 @@ impl Ui {
 
         // The core, in the middle of the upper half.
         let core_h = (h - top - bottom) * 0.36;
-        let r = (core_h * 0.5).min(w * 0.36) * 0.9;
-        let core = Core::new(CGPoint::new(w / 2.0, top + 56.0 + core_h * 0.5), r);
+        // (100 units to the reference ring; Sir's voice reaches out to 121.)
+        let r = (core_h * 0.5).min(w * 0.36) * 0.8;
+        let core = Core::new(mtm, CGPoint::new(w / 2.0, top + 56.0 + core_h * 0.5), r);
         lay.addSublayer(&core.root);
+        root.addSubview(&core.name);
+        root.addSubview(&core.word);
         core.set_state(St::Idle);
 
         // The transcript plate with its index tab.
