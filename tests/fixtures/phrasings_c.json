@@ -489,6 +489,120 @@
       "ist mein PC bereit für J.A.I.OS?",
       "kann mein Rechner Jay OS?",
       "prüf mal, ob mein PC für J.A.I.OS bereit ist"
+    ],
+    "habit.log_workout": [
+      "log that I worked out",
+      "I worked out",
+      "I just worked out today",
+      "log that I exercised",
+      "note that I trained",
+      "I went to the gym",
+      "ich habe trainiert",
+      "ich hab trainiert"
+    ],
+    "habit.log_water": [
+      "I drank water",
+      "log that I drank water",
+      "I drank a glass of water",
+      "I drank some water",
+      "I had water",
+      "note that I drank water",
+      "ich habe Wasser getrunken",
+      "ich hab Wasser getrunken"
+    ],
+    "habit.check_workout": [
+      "did I work out today",
+      "did I work out",
+      "have I worked out today",
+      "did I exercise today",
+      "have I trained today",
+      "habe ich heute trainiert",
+      "hab ich heute trainiert"
+    ],
+    "habit.streaks": [
+      "show my streaks",
+      "show me my streaks",
+      "what are my streaks",
+      "list my streaks",
+      "show my habits",
+      "zeig mir meine Streaks",
+      "zeig meine Serien",
+      "meine Streaks"
+    ],
+    "habit.streak_reading": [
+      "how long is my reading streak",
+      "what is my reading streak",
+      "what's my reading streak",
+      "whats my reading streak",
+      "how long is my reading streak?"
+    ],
+    "dayplan.plan": [
+      "plan my day",
+      "plan the day",
+      "please plan my day",
+      "organize my day",
+      "plane meinen Tag",
+      "Tagesplan",
+      "what should I do today"
+    ],
+    "dayplan.accept": [
+      "accept the plan",
+      "confirm the plan",
+      "approve the plan",
+      "take the plan",
+      "accept my plan",
+      "nimm den Plan",
+      "übernimm den Plan",
+      "akzeptiere den Plan",
+      "den Plan übernehmen"
+    ],
+    "readlater.save": [
+      "save this page for later",
+      "save this page",
+      "bookmark this page",
+      "read this later",
+      "add this to my reading list",
+      "speichere diese Seite für später",
+      "später lesen"
+    ],
+    "readlater.list": [
+      "what did I save",
+      "show my reading list",
+      "read me my reading list",
+      "list my reading list",
+      "open my reading list",
+      "zeig mir meine Leseliste",
+      "zeige meine Leseliste",
+      "was habe ich gespeichert",
+      "what is on my reading list"
+    ],
+    "readlater.clear": [
+      "clear my reading list",
+      "empty my reading list",
+      "wipe my reading list",
+      "reset my reading list",
+      "delete my reading list",
+      "leere meine Leseliste",
+      "lösche meine Leseliste"
+    ],
+    "reminder.recurring_list": [
+      "what are my recurring reminders",
+      "list my recurring reminders",
+      "show my recurring reminders",
+      "show me my repeating reminders",
+      "which recurring reminders do I have",
+      "welche wiederkehrenden Erinnerungen habe ich",
+      "zeig mir meine wiederkehrenden Erinnerungen",
+      "what are my regular reminders"
+    ],
+    "reminder.repeat_weekday": [
+      "every weekday at 7 remind me to take my vitamins",
+      "remind me to take my vitamins every weekday at 7",
+      "remind me every weekday at 7 to take my vitamins",
+      "every weekday at 7 am remind me to take my vitamins",
+      "every weekday at 07:00 remind me to take my vitamins",
+      "remind me every workday at 7 to take my vitamins",
+      "can you remind me to take my vitamins every weekday at 7"
     ]
   },
   "heldout": {
@@ -736,6 +850,56 @@
       "okay, quit listening for now",
       "hör mal nicht mehr zu",
       "mach dein Mikro aus"
+    ],
+    "habit.log_workout": [
+      "track that I worked out",
+      "I exercised",
+      "log that I did my workout"
+    ],
+    "habit.log_water": [
+      "I drank enough water",
+      "log that I drank a glass of water"
+    ],
+    "habit.check_workout": [
+      "did I work out yet",
+      "have I exercised today"
+    ],
+    "habit.streaks": [
+      "show all my streaks",
+      "show my habit streaks"
+    ],
+    "habit.streak_reading": [
+      "how big is my reading streak"
+    ],
+    "dayplan.plan": [
+      "organise my day",
+      "make me a plan for today",
+      "plan den Tag"
+    ],
+    "dayplan.accept": [
+      "confirm my plan",
+      "plan annehmen"
+    ],
+    "readlater.save": [
+      "bookmark this site",
+      "keep this page for later",
+      "store this link for later"
+    ],
+    "readlater.list": [
+      "what have I saved",
+      "show me my reading list"
+    ],
+    "readlater.clear": [
+      "clear the reading list",
+      "clear my read later list"
+    ],
+    "reminder.recurring_list": [
+      "read my recurring reminders",
+      "show all my repeating reminders"
+    ],
+    "reminder.repeat_weekday": [
+      "remind me to take my vitamins every weekday at 7 am",
+      "every weekday at 7:00 remind me to take my vitamins"
     ]
   },
   "not_commands": [
@@ -781,6 +945,14 @@
     "das Fenster in meinem Zimmer geht nicht mehr richtig zu",
     "wie spät ist es jetzt eigentlich in New York",
     "wie laut darf man nachts eigentlich noch Musik hören",
-    "zeig mal her, was hast du da gebaut"
+    "zeig mal her, was hast du da gebaut",
+    "I worked out so hard yesterday that I could barely walk",
+    "my reading list for school is huge",
+    "every weekday at 7 the train to Musterstadt leaves",
+    "the plan for the weekend is not set yet",
+    "did I tell you about my workout yesterday",
+    "I read somewhere that it will rain tomorrow",
+    "ich habe gestern bis spät gearbeitet",
+    "plan my trip to Musterstadt for the summer"
   ]
 }

@@ -4,7 +4,7 @@
 //! when due (also the ones that fell due while JAI was offline).
 
 use crate::widgets::WidgetEngine;
-use chrono::{DateTime, Duration as ChronoDuration, Local, NaiveTime, TimeZone, Timelike};
+use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveTime, TimeZone, Timelike};
 use regex::Regex;
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
@@ -25,6 +25,9 @@ pub struct Reminder {
     pub id: i64,
     pub text: String,
     pub due_ms: i64,
+    /// 0: once. Else the days of the week (bit 0 Monday … bit 6 Sunday) in the low byte and the
+    /// minute of the day above it (`repeat_code`): the time stays 7:00 across a clock change.
+    pub repeat: i64,
 }
 
 impl Reminder {
@@ -157,6 +160,118 @@ fn weekday(text: &str, today: chrono::NaiveDate) -> Option<(chrono::NaiveDate, s
     };
     let all = c.get(0)?;
     Some((crate::pim::parse_day(all.as_str(), today)?, all.range(), hour))
+}
+
+// ---------------------------------------------------------------------- repeating ----
+
+pub fn repeat_code(mask: u8, tod: NaiveTime) -> i64 {
+    mask as i64 | ((tod.hour() * 60 + tod.minute()) as i64) << 8
+}
+
+/// A day word to its weekday bits: "monday(s)", "montags", "weekday", "werktage", "weekend", "day".
+fn day_bits(word: &str) -> Option<u8> {
+    let w = word.trim();
+    [w, w.trim_end_matches('s'), w.trim_end_matches('e')].iter().find_map(|w| {
+        Some(match *w {
+            "monday" | "mon" | "montag" => 1,
+            "tuesday" | "tue" | "dienstag" => 2,
+            "wednesday" | "wed" | "mittwoch" => 4,
+            "thursday" | "thu" | "donnerstag" => 8,
+            "friday" | "fri" | "freitag" => 16,
+            "saturday" | "sat" | "samstag" | "sonnabend" => 32,
+            "sunday" | "sun" | "sonntag" => 64,
+            "weekday" | "workday" | "werktag" | "wochentag" | "werktags" | "wochentags" => 31,
+            "weekend" | "wochenende" => 96,
+            "day" | "daily" | "tag" | "täglich" | "taeglich" => 127,
+            _ => return None,
+        })
+    })
+}
+
+/// "weekdays", "monday and thursday", "jeden Montag, Mittwoch": the days' bits. None on any other word.
+pub fn days_mask(spec: &str) -> Option<u8> {
+    let lower = spec.to_lowercase();
+    let mut mask = 0;
+    for w in lower.split(|c: char| !c.is_alphabetic()).filter(|w| !matches!(*w, "" | "and" | "und" | "the" | "die" | "der" | "every" | "each" | "on" | "am" | "jeden" | "jede" | "my" | "meine" | "recurring" | "repeating")) {
+        mask |= day_bits(w)?;
+    }
+    (mask != 0).then_some(mask)
+}
+
+/// "every day", "every weekday", "every Monday and Thursday", "on weekends".
+pub fn repeat_label(mask: u8) -> String {
+    const NAMES: [&str; 7] = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"];
+    match mask {
+        127 => "every day".into(),
+        31 => "every weekday".into(),
+        96 => "on weekends".into(),
+        _ => {
+            let days: Vec<&str> = (0..7).filter(|i| mask >> i & 1 == 1).map(|i| NAMES[i]).collect();
+            format!("every {}", days.join(if days.len() == 2 { " and " } else { ", " }))
+        }
+    }
+}
+
+/// `tod` on `date` as a local time; a time the clocks skip (spring forward) moves an hour on.
+fn local_at(date: chrono::NaiveDate, tod: NaiveTime) -> Option<DateTime<Local>> {
+    Local.from_local_datetime(&date.and_time(tod)).earliest().or_else(|| Local.from_local_datetime(&date.and_time(tod + ChronoDuration::hours(1))).earliest())
+}
+
+/// The first moment after `now` that is at `tod` on one of the days in `mask`.
+pub fn next_occurrence(mask: u8, tod: NaiveTime, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    (0..=8).filter_map(|d| {
+        let date = now.date_naive() + ChronoDuration::days(d);
+        (mask >> date.weekday().num_days_from_monday() & 1 == 1).then(|| local_at(date, tod)).flatten()
+    }).find(|dt| *dt > now)
+}
+
+fn code_tod(code: i64) -> NaiveTime {
+    let mins = (code >> 8) as u32;
+    NaiveTime::from_hms_opt(mins / 60 % 24, mins % 60, 0).unwrap_or_default()
+}
+
+static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"\b(?:(?:every|each|jeden|jede)\s+(?P<days>[a-zäöüß]+(?:\s*(?:,|and|und|&)\s*[a-zäöüß]+)*)|(?P<d2>daily|täglich|taeglich|werktags|wochentags|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))\s+(?:at|um|gegen)\s+(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?\s*(?P<ampm>a\.?m\.?|p\.?m\.?|uhr|o'?clock)?")
+});
+
+/// "every weekday at 7 remind me to take my vitamins": (days, time of day, what). None when it
+/// repeats nothing or says no time.
+pub fn parse_repeating(text: &str) -> Option<(u8, NaiveTime, String)> {
+    let lower = text.trim().to_lowercase();
+    let c = REPEAT.captures(&lower)?;
+    let mask = days_mask(c.name("days").or(c.name("d2"))?.as_str())?;
+    let mut h: u32 = c["h"].parse().ok()?;
+    let m: u32 = c.name("m").map_or(Some(0), |m| m.as_str().parse().ok())?;
+    match c.name("ampm").map_or("", |a| a.as_str()).chars().next() {
+        Some('p') if h < 12 => h += 12,
+        Some('a') if h == 12 => h = 0,
+        _ => {}
+    }
+    let tod = NaiveTime::from_hms_opt(h, m, 0)?;
+    let mut rest = lower.clone();
+    rest.replace_range(c.get(0)?.range(), " ");
+    let rest = REQUEST.captures(rest.trim())?.name("rest")?.as_str().to_string();
+    let message = clean_message(&rest, text);
+    Some((mask, tod, if message.is_empty() { "the thing you asked me to remind you about".into() } else { message }))
+}
+
+/// "what are my recurring reminders", "welche wiederkehrenden erinnerungen habe ich".
+pub fn asks_recurring(s: &str) -> bool {
+    static ASK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:what are|list|show|read|whats|what s)(?: me)? (?:my|all|the|all my) (?:recurring|repeating|regular) reminders|(?:what|which) (?:recurring|repeating) reminders do i have|(?:welche|zeig(?: mir)?|liste) (?:meine |die )?(?:wiederkehrenden|regelmäßigen|regelmaessigen|wiederholenden) erinnerungen(?: habe ich)?)$")
+    });
+    ASK.is_match(s.trim())
+}
+
+/// "cancel the Monday reminder", "delete the vitamins reminder", "lösche die Erinnerung am
+/// Montag": the words that name it.
+pub fn cancel_words(s: &str) -> Option<String> {
+    static CANCEL: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:cancel|delete|remove|stop|lösche|lösch|entferne|streiche)\s+(?:the\s+|my\s+|die\s+|meine\s+|den\s+|das\s+)?(?:(?:recurring|repeating|wiederkehrende|wiederholende)\s+)?(?:(?P<a>[a-zäöüß]+(?:\s+[a-zäöüß]+){0,2})\s+(?:reminders?|erinnerung)|(?:reminders?|erinnerung)\s+(?:on|for|am|für|zu|an)\s+(?P<b>[a-zäöüß]+))$")
+    });
+    let c = CANCEL.captures(s.trim())?;
+    let w = c.name("a").or(c.name("b"))?.as_str();
+    (!matches!(w, "all" | "alle" | "my" | "the" | "next" | "last")).then(|| w.to_string())
 }
 
 static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
@@ -358,9 +473,11 @@ impl ReminderStore {
                  created_ms INTEGER NOT NULL
              );",
         )?;
+        // (Added later: an old database gets the column, a new one already has it.)
+        let _ = conn.execute("ALTER TABLE reminders ADD COLUMN repeat INTEGER NOT NULL DEFAULT 0", []);
         let items: Vec<Reminder> = {
-            let mut stmt = conn.prepare("SELECT id, text, due_ms FROM reminders ORDER BY due_ms ASC")?;
-            let rows = stmt.query_map([], |r| Ok(Reminder { id: r.get(0)?, text: r.get(1)?, due_ms: r.get(2)? }))?;
+            let mut stmt = conn.prepare("SELECT id, text, due_ms, repeat FROM reminders ORDER BY due_ms ASC")?;
+            let rows = stmt.query_map([], |r| Ok(Reminder { id: r.get(0)?, text: r.get(1)?, due_ms: r.get(2)?, repeat: r.get(3)? }))?;
             rows.flatten().collect()
         };
         info!("[REMIND] {} pending reminder(s)", items.len());
@@ -390,12 +507,16 @@ impl ReminderStore {
     }
 
     pub fn add(&self, text: &str, due: DateTime<Local>) -> Reminder {
+        self.add_repeating(text, due, 0)
+    }
+
+    pub fn add_repeating(&self, text: &str, due: DateTime<Local>, repeat: i64) -> Reminder {
         let text: String = text.trim().chars().take(300).collect();
         let due_ms = due.timestamp_millis();
         let id = match &self.inner.conn {
             Some(conn) => {
                 let conn = conn.lock().unwrap_or_else(|e| e.into_inner());
-                match conn.execute("INSERT INTO reminders (text, due_ms, created_ms) VALUES (?1, ?2, ?3)", params![text, due_ms, Local::now().timestamp_millis()]) {
+                match conn.execute("INSERT INTO reminders (text, due_ms, created_ms, repeat) VALUES (?1, ?2, ?3, ?4)", params![text, due_ms, Local::now().timestamp_millis(), repeat]) {
                     Ok(_) => conn.last_insert_rowid(),
                     Err(e) => {
                         warn!("[REMIND] Could not save the reminder: {e}");
@@ -405,7 +526,7 @@ impl ReminderStore {
             }
             None => self.next_id(),
         };
-        let reminder = Reminder { id, text, due_ms };
+        let reminder = Reminder { id, text, due_ms, repeat };
         {
             let mut items = self.inner.items.write().unwrap_or_else(|e| e.into_inner());
             items.push(reminder.clone());
@@ -433,7 +554,23 @@ impl ReminderStore {
         self.sync_widget();
     }
 
-    /// By id, "all", "last"/"next", or words of the text.
+    /// A repeating reminder that has gone off waits for its next day.
+    fn reschedule(&self, id: i64, due_ms: i64) {
+        {
+            let mut items = self.inner.items.write().unwrap_or_else(|e| e.into_inner());
+            if let Some(r) = items.iter_mut().find(|r| r.id == id) {
+                r.due_ms = due_ms;
+            }
+            items.sort_by_key(|r| r.due_ms);
+        }
+        if let Some(conn) = &self.inner.conn {
+            let _ = conn.lock().unwrap_or_else(|e| e.into_inner()).execute("UPDATE reminders SET due_ms = ?1 WHERE id = ?2", params![due_ms, id]);
+        }
+        self.sync_widget();
+    }
+
+    /// By id, "all", "last"/"next", or words of the text (or, for a repeating one, its days).
+    ///
     pub fn cancel(&self, target: &str) -> Vec<Reminder> {
         let items = self.list();
         let t = target.trim().to_lowercase();
@@ -446,7 +583,15 @@ impl ReminderStore {
         } else if let Ok(id) = t.trim_start_matches('#').parse::<i64>() {
             items.into_iter().filter(|r| r.id == id).collect()
         } else {
-            items.into_iter().filter(|r| r.text.to_lowercase().contains(&t)).collect()
+            let by_text: Vec<Reminder> = items.iter().filter(|r| r.text.to_lowercase().contains(&t)).cloned().collect();
+            match days_mask(&t) {
+                // ("The Monday one": the one that repeats on exactly those days, else any that does on one of them.)
+                Some(d) if by_text.is_empty() => {
+                    let exact: Vec<Reminder> = items.iter().filter(|r| r.repeat != 0 && r.repeat as u8 == d).cloned().collect();
+                    if exact.is_empty() { items.into_iter().filter(|r| r.repeat != 0 && d & r.repeat as u8 != 0).collect() } else { exact }
+                }
+                _ => by_text,
+            }
         };
         let ids: Vec<i64> = hits.iter().map(|r| r.id).collect();
         if !ids.is_empty() {
@@ -486,7 +631,15 @@ impl ReminderStore {
                 let now = Local::now();
                 let due: Vec<Reminder> = store.list().into_iter().filter(|r| r.due_ms <= now.timestamp_millis()).collect();
                 if !due.is_empty() {
-                    store.delete(&due.iter().map(|r| r.id).collect::<Vec<_>>());
+                    let once: Vec<i64> = due.iter().filter(|r| r.repeat == 0).map(|r| r.id).collect();
+                    store.delete(&once);
+                    for r in &due {
+                        match next_occurrence(r.repeat as u8, code_tod(r.repeat), now).filter(|_| r.repeat != 0) {
+                            Some(next) => store.reschedule(r.id, next.timestamp_millis()),
+                            None if r.repeat != 0 => store.delete(&[r.id]),
+                            None => {}
+                        }
+                    }
                     for r in due {
                         let missed = r.due_ms < started.timestamp_millis() - 60_000;
                         let what = addressed_to_sir(r.text.trim_end_matches('.'));
@@ -527,6 +680,14 @@ impl ReminderStore {
                 } else {
                     parse_when(text, now).map(|(d, _)| d).ok_or("reminders(set) needs 'in_minutes' or 'at'.")?
                 };
+                // "repeat": the days (a bit mask or words); it goes off at `due`'s time of day on those days.
+                let mask = args.get("repeat").and_then(|v| v.as_u64().map(|n| n as u8).or_else(|| days_mask(v.as_str()?)));
+                if let Some(mask) = mask.filter(|m| *m != 0) {
+                    let code = repeat_code(mask, due.time());
+                    let first = next_occurrence(mask, due.time(), now).unwrap_or(due);
+                    let r = self.add_repeating(text, first, code);
+                    return Ok(format!("Reminder #{} set {} at {}: {}", r.id, repeat_label(mask), due.format("%H:%M"), r.text));
+                }
                 let r = self.add(text, due);
                 Ok(format!("Reminder #{} set {} (in {}): {}", r.id, spoken_when(due, now), spoken_in(due, now), r.text))
             }
@@ -536,6 +697,10 @@ impl ReminderStore {
                 crate::kit::put(BACK_KIND, &crate::kit::stamp(), &json!({ "text": text }))?;
                 Ok(format!("Reminder set for when you are back: {text}"))
             }
+            "recurring" => {
+                let items: Vec<String> = self.list().iter().filter(|r| r.repeat != 0).map(|r| format!("#{} {} at {}: {}", r.id, repeat_label(r.repeat as u8), code_tod(r.repeat).format("%H:%M"), r.text)).collect();
+                if items.is_empty() { Ok("No recurring reminders.".into()) } else { Ok(items.join("\n")) }
+            }
             "list" | "show" => {
                 let items = self.list();
                 let back = back_list();
@@ -544,7 +709,10 @@ impl ReminderStore {
                 }
                 Ok(items
                     .iter()
-                    .map(|r| format!("#{} {} (in {}): {}", r.id, spoken_when(r.due(), now), spoken_in(r.due(), now), r.text))
+                    .map(|r| match r.repeat {
+                        0 => format!("#{} {} (in {}): {}", r.id, spoken_when(r.due(), now), spoken_in(r.due(), now), r.text),
+                        c => format!("#{} {} at {}: {}", r.id, repeat_label(c as u8), code_tod(c).format("%H:%M"), r.text),
+                    })
                     .chain(back.iter().map(|(_, text)| format!("When you are back: {text}")))
                     .collect::<Vec<_>>()
                     .join("\n"))
@@ -574,13 +742,14 @@ impl ReminderStore {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "reminders",
-        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'), when_back (text: said when Sir is back at the PC), list, or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
+        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'; add repeat 'weekdays' / 'monday' / 'every day' for a recurring one), recurring (list those), when_back (text: said when Sir is back at the PC), list, or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["set", "when_back", "list", "cancel"]},
+            "action": {"type": "string", "enum": ["set", "when_back", "list", "recurring", "cancel"]},
             "text": {"type": "string", "description": "What to remind Sir of"},
             "in_minutes": {"type": "number"},
             "at": {"type": "string", "description": "e.g. 18:30, 6 pm, tomorrow 9:00"},
-            "id": {"type": "string"}
+            "id": {"type": "string"},
+            "repeat": {"type": "string", "description": "days it repeats on, e.g. weekdays, monday, every day"}
         }, "required": ["action"]}
     }})
 }
@@ -654,6 +823,101 @@ mod tests {
         assert!(parse_request("remind me on Mondays to stretch", now).is_none(), "every Monday is no one day");
         // The night the clocks go back: 9 tomorrow is still 9 (it was 8, 24 hours on).
         assert_eq!(parse_request("remind me at 9 to stand up", on(24, 10)).unwrap().0, on(25, 9));
+    }
+
+    #[test]
+    fn repeating_requests_in_both_orders_and_both_languages() {
+        let (mask, tod, what) = parse_repeating("Every weekday at 7 remind me to take my vitamins").unwrap();
+        assert_eq!((mask, tod, what.as_str()), (31, NaiveTime::from_hms_opt(7, 0, 0).unwrap(), "take my vitamins"));
+        let (mask, tod, what) = parse_repeating("remind me to put the bins out every Monday at 18:00").unwrap();
+        assert_eq!((mask, tod.hour(), what.as_str()), (1, 18, "put the bins out"));
+        assert_eq!(parse_repeating("every day at 9 remind me to stretch").map(|r| (r.0, r.1.hour())), Some((127, 9)));
+        assert_eq!(parse_repeating("remind me every Monday and Thursday at 6:30 pm to water the plants").map(|r| (r.0, r.1.hour(), r.1.minute())), Some((9, 18, 30)));
+        assert_eq!(parse_repeating("every weekend at 10 am remind me to call Mum").map(|r| (r.0, r.1.hour())), Some((96, 10)));
+        let (mask, tod, what) = parse_repeating("Erinnere mich jeden Montag um 18 Uhr an die Mülltonne").unwrap();
+        assert_eq!((mask, tod.hour(), what.as_str()), (1, 18, "die Mülltonne"));
+        assert_eq!(parse_repeating("erinnere mich täglich um 8 Uhr an die Tabletten").map(|r| (r.0, r.1.hour())), Some((127, 8)));
+        for no in ["remind me at 7 to take my vitamins", "every weekday at 7 the train leaves", "remind me every blue moon at 7 to sleep", "every day remind me to smile"] {
+            assert!(parse_repeating(no).is_none(), "{no}");
+        }
+    }
+
+    #[test]
+    fn day_words_and_labels() {
+        assert_eq!(days_mask("weekdays"), Some(31));
+        assert_eq!(days_mask("the Monday"), Some(1));
+        assert_eq!(days_mask("montags"), Some(1));
+        assert_eq!(days_mask("mondays and fridays"), Some(17));
+        assert_eq!(days_mask("every day"), Some(127));
+        assert_eq!(days_mask("dentist"), None);
+        assert_eq!(repeat_label(31), "every weekday");
+        assert_eq!(repeat_label(9), "every Monday and Thursday");
+        assert_eq!(repeat_label(21), "every Monday, Wednesday, Friday");
+        assert_eq!(cancel_words("cancel the monday reminder").as_deref(), Some("monday"));
+        assert_eq!(cancel_words("delete the vitamins reminder").as_deref(), Some("vitamins"));
+        assert_eq!(cancel_words("lösche die erinnerung am montag").as_deref(), Some("montag"));
+        assert_eq!(cancel_words("cancel all reminders"), None);
+        assert!(asks_recurring("what are my recurring reminders") && asks_recurring("welche wiederkehrenden erinnerungen habe ich") && !asks_recurring("what are my reminders"));
+    }
+
+    #[test]
+    fn the_next_occurrence_skips_to_the_right_day_and_survives_a_clock_change() {
+        let tod = NaiveTime::from_hms_opt(7, 0, 0).unwrap();
+        // 2026-10-21 is a Wednesday.
+        let wed = at(10, 0);
+        assert_eq!(next_occurrence(31, tod, wed).unwrap(), Local.with_ymd_and_hms(2026, 10, 22, 7, 0, 0).unwrap());
+        assert_eq!(next_occurrence(31, tod, at(6, 0)).unwrap(), Local.with_ymd_and_hms(2026, 10, 21, 7, 0, 0).unwrap(), "later today");
+        assert_eq!(next_occurrence(1, tod, wed).unwrap(), Local.with_ymd_and_hms(2026, 10, 26, 7, 0, 0).unwrap(), "next Monday");
+        assert_eq!(next_occurrence(4, tod, wed).unwrap(), Local.with_ymd_and_hms(2026, 10, 28, 7, 0, 0).unwrap(), "today's time has passed: next Wednesday");
+        assert_eq!(next_occurrence(96, tod, wed).unwrap(), Local.with_ymd_and_hms(2026, 10, 24, 7, 0, 0).unwrap());
+        assert!(next_occurrence(0, tod, wed).is_none());
+        // Whatever zone the test runs in, an occurrence always carries the same local time of day.
+        for day in 0..400 {
+            let next = next_occurrence(127, tod, wed + ChronoDuration::days(day)).unwrap();
+            assert!(next.time() == tod || (next.hour() == 8 && next.minute() == 0), "{next}");
+        }
+        assert_eq!(code_tod(repeat_code(31, tod)), tod);
+    }
+
+    #[test]
+    fn a_repeating_reminder_stays_and_moves_on_and_cancels_by_words() {
+        let store = ReminderStore::in_memory();
+        let now = Local::now();
+        let r = store.tool(&json!({"action": "set", "text": "take my vitamins", "at": "07:00", "repeat": "weekdays"})).unwrap();
+        assert!(r.contains("every weekday at 07:00"), "{r}");
+        store.tool(&json!({"action": "set", "text": "put the bins out", "at": "18:00", "repeat": 1})).unwrap();
+        store.tool(&json!({"action": "set", "text": "call the dentist", "in_minutes": 5})).unwrap();
+        let list = store.list();
+        assert_eq!(list.iter().filter(|r| r.repeat != 0).count(), 2);
+        assert!(list.iter().all(|r| r.due() > now - ChronoDuration::seconds(5)));
+        let rec = store.tool(&json!({"action": "recurring"})).unwrap();
+        assert!(rec.contains("every weekday at 07:00: take my vitamins") && rec.contains("every Monday at 18:00") && !rec.contains("dentist"), "{rec}");
+        // Going off moves it on, it does not delete it.
+        let bins = list.iter().find(|r| r.text.contains("bins")).unwrap().clone();
+        store.reschedule(bins.id, bins.due_ms + 7 * 86_400_000);
+        assert_eq!(store.list().len(), 3);
+        assert!(store.cancel("monday").iter().all(|r| r.text.contains("bins")), "by its day");
+        assert_eq!(store.cancel("vitamins").len(), 1);
+        assert_eq!(store.cancel("dentist").len(), 1);
+        assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn an_old_database_gets_the_repeat_column() {
+        let path = std::env::temp_dir().join(format!("jai-remind-{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        {
+            let c = Connection::open(&path).unwrap();
+            c.execute_batch("CREATE TABLE reminders (id INTEGER PRIMARY KEY AUTOINCREMENT, text TEXT NOT NULL, due_ms INTEGER NOT NULL, created_ms INTEGER NOT NULL); INSERT INTO reminders (text, due_ms, created_ms) VALUES ('old one', 4102444800000, 0);").unwrap();
+        }
+        let store = ReminderStore::open(&path, crate::widgets::WidgetEngine::in_memory()).unwrap();
+        assert_eq!(store.list().iter().map(|r| (r.text.as_str(), r.repeat)).collect::<Vec<_>>(), [("old one", 0)]);
+        store.add_repeating("new", Local::now() + ChronoDuration::hours(1), repeat_code(127, NaiveTime::from_hms_opt(9, 0, 0).unwrap()));
+        drop(store);
+        let again = ReminderStore::open(&path, crate::widgets::WidgetEngine::in_memory()).unwrap();
+        assert_eq!(again.list().len(), 2);
+        assert!(again.list().iter().any(|r| r.text == "new" && r.repeat != 0));
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
