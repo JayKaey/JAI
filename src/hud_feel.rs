@@ -8,7 +8,7 @@
 use chrono::{NaiveDateTime, Timelike};
 use regex::Regex;
 use serde_json::{json, Value};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -35,7 +35,7 @@ const SWITCHES: [Switch; 11] = [
     Switch { key: "startup_sequence", names: r"start\s*-?\s*up\s+sequence|boot\s+sequence|power\s*-?\s*up\s+sequence|startsequenz" },
     Switch { key: "idle_screen", names: r"idle\s+screen|calm\s+screen|screen\s*saver|ruhebildschirm" },
     Switch { key: "night_mode", names: r"automatic\s+night\s+mode|night\s+mode\s+by\s+the\s+clock|automatischer\s+nachtmodus" },
-    Switch { key: "night_now", names: r"night\s+mode|nachtmodus" },
+    Switch { key: "night_now", names: r"night\s+mode|quiet\s+mode|nachtmodus|leisemodus" },
     Switch { key: "edge_light", names: r"edge\s+lights?|edge\s+glow|screen\s+edge\s+lights?|randlicht" },
     Switch { key: "music_visuals", names: r"music\s+visuals?|music\s+visuali[sz]er|visuali[sz]er|musikvisualisierung" },
     Switch { key: "mini_strip", names: r"mini\s+mode|mini\s+strip|mini\s+bar|minimodus" },
@@ -416,17 +416,27 @@ static MISSED: AtomicBool = AtomicBool::new(false);
 static VOICE_SETUP: AtomicBool = AtomicBool::new(false);
 static SETTINGS_PANEL: AtomicBool = AtomicBool::new(false);
 
-/// Night runs from this hour to that one.
-pub const NIGHT_FROM: u32 = 22;
-pub const NIGHT_UNTIL: u32 = 6;
+/// Night (quiet hours) runs from this hour to that one; Sir sets them (`interface.quiet_from`).
+static NIGHT_FROM: AtomicU32 = AtomicU32::new(22);
+static NIGHT_UNTIL: AtomicU32 = AtomicU32::new(7);
+
+pub fn set_quiet_hours(from: u8, until: u8) {
+    NIGHT_FROM.store(from as u32, Ordering::Release);
+    NIGHT_UNTIL.store(until as u32, Ordering::Release);
+}
+
+/// Whether `hour` lies in the quiet hours from `from` to `until` (a span over midnight wraps).
+pub fn in_quiet_hours(hour: u32, from: u32, until: u32) -> bool {
+    if from <= until { (from..until).contains(&hour) } else { hour >= from || hour < until }
+}
 
 /// The next time the clock shows `NIGHT_UNTIL` after `now`.
 fn next_morning(now: NaiveDateTime) -> NaiveDateTime {
-    let morning = now.date().and_hms_opt(NIGHT_UNTIL, 0, 0).unwrap_or(now);
+    let morning = now.date().and_hms_opt(NIGHT_UNTIL.load(Ordering::Acquire), 0, 0).unwrap_or(now);
     if now < morning { morning } else { morning + chrono::Duration::days(1) }
 }
 
-/// Whether it is night for him at `now`: by the clock (22:00 to 6:00) when `by_clock` is on,
+/// Whether it is night for him at `now`: by the clock (the quiet hours, 22:00 to 7:00 unless Sir set others) when `by_clock` is on,
 /// unless Sir said otherwise for tonight ("night mode off" holds until the morning, "night mode"
 /// at noon holds until the next one).
 pub fn night_at(now: NaiveDateTime, by_clock: bool) -> bool {
@@ -436,7 +446,7 @@ pub fn night_at(now: NaiveDateTime, by_clock: bool) -> bool {
     }
     match *held {
         Some((on, _)) => on,
-        None => by_clock && (now.hour() >= NIGHT_FROM || now.hour() < NIGHT_UNTIL),
+        None => by_clock && in_quiet_hours(now.hour(), NIGHT_FROM.load(Ordering::Acquire), NIGHT_UNTIL.load(Ordering::Acquire)),
     }
 }
 
@@ -801,6 +811,9 @@ mod tests {
             ("night mode", json!({"night_now": true})),
             ("turn on night mode", json!({"night_now": true})),
             ("night mode off", json!({"night_now": false})),
+            ("quiet mode on", json!({"night_now": true})),
+            ("quiet mode off", json!({"night_now": false})),
+            ("turn off quiet mode", json!({"night_now": false})),
             ("turn off night mode", json!({"night_now": false})),
             ("schalte den nachtmodus aus", json!({"night_now": false})),
             ("day mode", json!({"night_now": false})),
@@ -1123,19 +1136,25 @@ mod tests {
         let at = |day: u32, h: u32, m: u32| chrono::NaiveDate::from_ymd_opt(2026, 11, day).unwrap().and_hms_opt(h, m, 0).unwrap();
         assert!(!night_at(at(12, 21, 59), true));
         assert!(night_at(at(12, 22, 0), true));
-        assert!(night_at(at(13, 5, 59), true));
-        assert!(!night_at(at(13, 6, 0), true));
+        assert!(night_at(at(13, 6, 59), true));
+        assert!(!night_at(at(13, 7, 0), true));
         assert!(!night_at(at(12, 23, 0), false), "not by himself when the automatic is off");
-        // "Night mode off" at eleven: off until six, then the clock again.
+        // "Night mode off" at eleven: off until seven, then the clock again.
         set_night(false, at(12, 23, 0));
         assert!(!night_at(at(13, 2, 0), true));
-        assert!(!night_at(at(13, 6, 1), true));
+        assert!(!night_at(at(13, 7, 1), true));
         assert!(night_at(at(13, 22, 30), true), "the next night is night again");
         // "Night mode" at noon: on until the next morning.
         set_night(true, at(14, 12, 0));
         assert!(night_at(at(14, 15, 0), true) && night_at(at(15, 5, 0), false));
-        assert!(!night_at(at(15, 6, 0), true));
+        assert!(!night_at(at(15, 7, 0), true));
         assert!(lock(&NIGHT_OVERRIDE).is_none(), "the morning clears what was said");
+    }
+
+    #[test]
+    fn quiet_hours_wrap_over_midnight_and_follow_what_sir_sets() {
+        assert!(in_quiet_hours(23, 22, 7) && in_quiet_hours(3, 22, 7) && !in_quiet_hours(7, 22, 7) && !in_quiet_hours(12, 22, 7));
+        assert!(in_quiet_hours(1, 0, 8) && !in_quiet_hours(8, 0, 8), "a span that stays inside the day");
     }
 
     static TEST_LOCK: Mutex<()> = Mutex::new(());

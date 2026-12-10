@@ -512,6 +512,7 @@ impl Jai {
     fn raise(&self, message: String, trigger: Trigger) {
         // While Sir is away: kept for his digest and sent to his phone (Discord DM).
         crate::away_mode::relay_alert(&message);
+        crate::speech_gate::note_alert(&message);
         self.emit(HudEvent::Notice { message: message.clone() });
         // Sir's phone shows it too (the mobile satellite).
         self.tools().stark.push_to_satellite(&message);
@@ -885,7 +886,6 @@ impl Jai {
                     info!("[GUARDIAN] {:?} at {:.1}: {message}", anomaly.kind, anomaly.value);
                     // The same offer as a card: "yes" and "terminate it" are its buttons. A
                     // telemetry alert comes with its two pips.
-                    crate::tts::play_cue(crate::jai_voice_dsp::Earcon::Alert);
                     crate::proactive_butler::show(&crate::proactive_butler::hardware(&anomaly, &message, &offer));
                     app.tools().focus.note_offer(crate::focus::PendingOffer {
                         tool: offer.primary.0.to_string(),
@@ -893,7 +893,11 @@ impl Jai {
                         terminate: offer.terminate,
                     });
                     app.emit(HudEvent::Guardian { message: message.clone() });
-                    app.raise_alert(message);
+                    // Minor: the card only; major: when Sir is idle; critical: now (`speech_gate`).
+                    if let Some(line) = crate::speech_gate::offer(message, anomaly.severity()) {
+                        crate::tts::play_cue(crate::jai_voice_dsp::Earcon::Alert);
+                        app.raise_alert(line);
+                    }
                 }
             }
         });
@@ -986,6 +990,7 @@ impl Jai {
             AudioEvent::SpeechStarted { barge_in, ptt } => {
                 // (Whisper is his from here: a video's clip being written along is dropped.)
                 crate::live_subtitles::sir_speaks();
+                crate::speech_gate::sir_speaks();
                 crate::mind_activity::chain(&["ears.rs", "vad.rs"]);
                 self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel);
                 // Sir is speaking: the desktop and the media session are read now, so the turn
@@ -2373,6 +2378,12 @@ impl Jai {
     fn dispatch(&self, text: String, started: Instant, stt_ms: u64, source: InputSource, brain: Option<Brain>, quiet: bool) {
         // His name in one spelling, typed or spoken ("J.A.I., open Spotify", "jay open spotify").
         let text = crate::wake::canon(&text);
+        // An order past the late hour: one dry remark a night about the time (said after the answer).
+        if !quiet && brain.is_none() {
+            if let Some(line) = crate::speech_gate::late_night(chrono::Local::now().naive_local()) {
+                crate::announcements::say(line);
+            }
+        }
         // Another PC of Sir's answers nobody until it is logged in (`fleet`), nor an account Sir
         // paused or a topic he closed to it (`admin`).
         let why = crate::fleet::locked(self.config()).map(String::from).or_else(|| brain.is_none().then(|| crate::admin::turned_away(self.config(), &text)).flatten());

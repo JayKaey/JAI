@@ -120,6 +120,11 @@ pub struct InterfaceSettings {
     pub idle_screen: bool,
     /// Night mode by the clock (22:00 to 6:00): dimmer, no sounds, quieter and briefer.
     pub night_mode: bool,
+    /// The quiet hours night mode runs between (default 22:00 to 7:00).
+    pub quiet_from: u8,
+    pub quiet_until: u8,
+    /// An order given after this hour (and before 6) earns one dry remark a night; 0: none.
+    pub late_night_hour: u8,
     /// The screen's edges glow for a moment when something happens.
     pub edge_light: bool,
     /// The emblem moves with the music that plays on the PC.
@@ -248,6 +253,9 @@ impl Default for InterfaceSettings {
             startup_sequence: true,
             idle_screen: true,
             night_mode: true,
+            quiet_from: 22,
+            quiet_until: 7,
+            late_night_hour: 2,
             edge_light: true,
             music_visuals: true,
             mini_strip: false,
@@ -354,6 +362,7 @@ impl InterfaceSettings {
         self.orb_opacity = if self.orb_opacity.is_finite() { ((self.orb_opacity * 100.0).round() / 100.0).clamp(0.15, 1.0) } else { 1.0 };
         self.orb_anchor = anchor_id(&self.orb_anchor).unwrap_or("bottom-right").to_string();
         self.orb_monitor = self.orb_monitor.min(9);
+        (self.quiet_from, self.quiet_until, self.late_night_hour) = (self.quiet_from.min(23), self.quiet_until.min(23), self.late_night_hour.min(5));
         if self.bg_mode != "whole" {
             self.bg_mode = defaults.bg_mode.clone();
         }

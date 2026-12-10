@@ -138,10 +138,11 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
             let test = action == "test";
             let line = format!("{} {name} in the background, Sir. I'll tell you how it went.", if test { "Testing" } else { "Building" });
             tokio::spawn(async move {
+                let started = std::time::Instant::now();
                 let args: &[&str] = if test { &["test", "--message-format", "short", "--no-fail-fast"] } else { &["build", "--message-format", "short"] };
                 let out = crate::shell::run_helper(Path::new("cargo"), args, Some(&dir), &[], Duration::from_secs(1800)).await;
                 let line = match out {
-                    Ok(out) => report(&name, &dir, test, out.code == Some(0), &String::from_utf8_lossy(&out.stderr), &String::from_utf8_lossy(&out.stdout)),
+                    Ok(out) => report(&name, &dir, test, out.code == Some(0), &String::from_utf8_lossy(&out.stderr), &String::from_utf8_lossy(&out.stdout), started.elapsed()),
                     Err(e) => format!("Cargo did not run for {name}, Sir: {e}"),
                 };
                 crate::announcements::say(line);
@@ -202,7 +203,7 @@ pub(crate) fn rustc_errors(output: &str) -> Vec<(String, u32, String)> {
 
 /// After cargo: the card (errors or failed tests, each error with its own button) and the line
 /// he hears.
-fn report(name: &str, dir: &Path, test: bool, ok: bool, stderr: &str, stdout: &str) -> String {
+fn report(name: &str, dir: &Path, test: bool, ok: bool, stderr: &str, stdout: &str, took: Duration) -> String {
     use crate::proactive_butler::{show, Card, Fix};
     use std::sync::atomic::{AtomicU32, Ordering};
     // Red builds in a row (any project): the third earns a dry line.
@@ -212,7 +213,10 @@ fn report(name: &str, dir: &Path, test: bool, ok: bool, stderr: &str, stdout: &s
     let passed: usize = TEST_RESULT.captures_iter(stdout).filter_map(|c| c[1].parse::<usize>().ok()).sum();
     if ok {
         RED.store(0, Ordering::Release);
-        return if test { format!("All {passed} tests of {name} passed, Sir.") } else { format!("{name} built without errors, Sir.") };
+        // (The key number first, as a result: how many passed, how long it took.)
+        let secs = took.as_secs();
+        let time = if secs >= 90 { format!("{} minutes", (secs + 30) / 60) } else { format!("{secs} seconds") };
+        return if test { format!("All {passed} tests of {name} passed in {time}, Sir.") } else { format!("{name} built without errors in {time}, Sir.") };
     }
     let red = RED.fetch_add(1, Ordering::AcqRel) + 1;
     if red >= 3 {

@@ -339,6 +339,8 @@ pub fn start(tools: ToolContext, stop: CancellationToken) {
     tokio::spawn(async move {
         let mut locked_since: Option<Instant> = None;
         let mut was_away = false;
+        // When Sir's absence began (idle for five minutes or the screen locked), for the return line.
+        let mut absent_since: Option<Instant> = None;
         let mut tick = tokio::time::interval(Duration::from_secs(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -350,8 +352,20 @@ pub fn start(tools: ToolContext, stop: CancellationToken) {
             let locked = desktop_locked();
             let state = lock(&AWAY).as_ref().map(|s| (s.armed, s.started.elapsed(), s.drives));
             // A reminder for when he is back ("remind me to call Max when I'm back").
-            if crate::reminders::back_now(&mut was_away, idle_secs().unwrap_or(0), locked, state.is_some()) {
-                if let Some(line) = crate::reminders::due_when_back() {
+            let idle = idle_secs().unwrap_or(0);
+            if (idle >= 300 || locked) && absent_since.is_none() {
+                absent_since = Some(Instant::now() - Duration::from_secs(idle));
+            }
+            if crate::reminders::back_now(&mut was_away, idle, locked, state.is_some()) {
+                // One line of only what changed: his reminders for the moment, what was raised
+                // while he was out, the next appointment within the hour; silence when nothing.
+                // (After Away Mode the welcome back and its digest have said it already.)
+                let after_away = lock(&LAST).as_ref().and_then(|s| s.ended).is_some_and(|e| (Local::now() - e).num_seconds() < 90);
+                let gone = absent_since.take().map_or(0, |t| t.elapsed().as_secs());
+                let missed = if after_away { Vec::new() } else { crate::speech_gate::missed_since(gone as i64 + 5) };
+                let now = Local::now().naive_local();
+                let next = if after_away { None } else { tools.pim.calendar().events_between(now, now + chrono::Duration::minutes(60)).into_iter().find(|e| !e.all_day).map(|e| (e.title, e.start.format("%H:%M").to_string())) };
+                if let Some(line) = crate::speech_gate::return_line(crate::reminders::due_when_back(), &missed, next) {
                     crate::announcements::say(line);
                 }
             }

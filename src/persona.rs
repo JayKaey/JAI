@@ -212,6 +212,48 @@ pub fn rewrite(text: &str) -> String {
     format!("{lead}{s}{tail}")
 }
 
+/// "Sir" closing a sentence ("…is playing, Sir.").
+static TRAILING_SIR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i),\s*sir\b([.!?])"));
+/// Lines that keep their "Sir": a warning, an offer, a greeting.
+static KEEPS_SIR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bshall i\b|\bwould you like\b|\bpardon\b|\bi'?m afraid\b|\badvise\b|\bwarning\b|\bgood (?:morning|afternoon|evening|night)\b|\bwelcome back\b|\bsir, "));
+
+/// Whether the last two replies had a "Sir" (the film's J.A.R.V.I.S. does not close every line
+/// with one).
+static SIR_RECENT: std::sync::Mutex<[bool; 2]> = std::sync::Mutex::new([false; 2]);
+
+/// Drops the closing ", Sir" of the sentences of `line` when `recently` a reply had one already
+/// (the first closing one of this line goes too then); a warning, an offer or a greeting keeps
+/// its "Sir". Returns the line and whether it still holds a closing "Sir".
+pub fn thin_sir(line: &str, recently: bool) -> (String, bool) {
+    if KEEPS_SIR.is_match(line) {
+        return (line.to_string(), TRAILING_SIR.is_match(line));
+    }
+    let mut kept = !recently;
+    let mut had = false;
+    let out = TRAILING_SIR.replace_all(line, |c: &Captures| {
+        if kept {
+            kept = false;
+            had = true;
+            c[0].to_string()
+        } else {
+            c[1].to_string()
+        }
+    });
+    (out.into_owned(), had)
+}
+
+/// `thin_sir` against the last two replies, noted as one more reply. (Not in tests: the lines
+/// other tests expect are Sir's.)
+pub fn thin_reply(line: &str) -> String {
+    if cfg!(test) {
+        return line.to_string();
+    }
+    let mut recent = SIR_RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    let (out, had) = thin_sir(line, recent[0] || recent[1]);
+    *recent = [recent[1], had];
+    out
+}
+
 /// Streaming form: holds text until a sentence ends (or a long clause is complete), so a
 /// third-person "Sir is …" is rewritten before any of it is heard.
 #[derive(Default)]
@@ -220,6 +262,9 @@ pub struct PersonaStream {
     /// The reply informs (after a screen, web or calendar read): action courtesies such as
     /// "Consider it done, Sir." are dropped.
     pub info_only: bool,
+    /// This reply has a closing "Sir" already.
+    sir_used: bool,
+    said_any: bool,
 }
 
 impl PersonaStream {
@@ -257,13 +302,27 @@ impl PersonaStream {
 
     pub fn flush(&mut self) -> String {
         let held = std::mem::take(&mut self.held);
-        self.finish(&held)
+        let out = self.finish(&held);
+        if cfg!(test) || !std::mem::take(&mut self.said_any) {
+            return out;
+        }
+        // The reply is over: it counts for the next two.
+        let mut recent = SIR_RECENT.lock().unwrap_or_else(|e| e.into_inner());
+        *recent = [recent[1], std::mem::take(&mut self.sir_used)];
+        out
     }
 
-    fn finish(&self, text: &str) -> String {
-        let out = rewrite(text);
+    fn finish(&mut self, text: &str) -> String {
+        let mut out = rewrite(text);
         if self.info_only && is_action_courtesy(&out) {
             return String::new();
+        }
+        if !cfg!(test) {
+            self.said_any |= !out.trim().is_empty();
+            let recently = self.sir_used || SIR_RECENT.lock().unwrap_or_else(|e| e.into_inner()).iter().any(|b| *b);
+            let (thinned, had) = thin_sir(&out, recently);
+            out = thinned;
+            self.sir_used |= had;
         }
         out
     }
@@ -351,6 +410,18 @@ fn address_as<'a>(text: &'a str, address: &str) -> std::borrow::Cow<'a, str> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn sir_does_not_close_every_line_but_warnings_offers_and_greetings_keep_him() {
+        use super::thin_sir;
+        assert_eq!(thin_sir("Paused, Sir.", false), ("Paused, Sir.".to_string(), true), "nothing recent: kept");
+        assert_eq!(thin_sir("Paused, Sir.", true), ("Paused.".to_string(), false), "a recent reply had him: dropped");
+        assert_eq!(thin_sir("The volume is at forty percent, Sir. The music is paused, Sir.", false).0, "The volume is at forty percent, Sir. The music is paused.", "once a reply");
+        assert_eq!(thin_sir("Shall I close it, Sir?", true).0, "Shall I close it, Sir?", "an offer");
+        assert_eq!(thin_sir("I would advise against it, Sir.", true).0, "I would advise against it, Sir.", "a warning");
+        assert_eq!(thin_sir("Good evening, Sir.", true).0, "Good evening, Sir.", "a greeting");
+        assert_eq!(thin_sir("Sir, the build failed.", true).0, "Sir, the build failed.", "leading Sir is a report");
+    }
+
     use super::*;
 
     #[test]

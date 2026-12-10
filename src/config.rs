@@ -302,6 +302,9 @@ pub struct JaiConfig {
     pub name_meaning: String,
     /// JAI warns on his own about overheating, full memory or disks (`watchdog`).
     pub proactive_alerts: bool,
+    /// While another program holds a call on the microphone he says nothing unprompted and the
+    /// music goes down (`call_mode`).
+    pub call_mode: bool,
     /// The PC warnings Sir switched off one by one, by `guardian::Kind::warning` ("memory").
     #[serde(default)]
     pub quiet_warnings: Vec<String>,
@@ -718,6 +721,7 @@ impl Default for JaiConfig {
             startup_greeting: true,
             name_meaning: String::new(),
             proactive_alerts: true,
+            call_mode: true,
             quiet_warnings: Vec::new(),
             briefing_news_feed: crate::briefing::DEFAULT_FEED.to_string(),
             briefing_skip: Vec::new(),
