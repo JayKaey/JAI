@@ -62,6 +62,24 @@ pub fn pairing_url(config: &ConfigStore) -> String {
     format!("{}://{}:{}/satellite?token={}", if s.https { "https" } else { "http" }, lan_ip(), s.port, urlencoding::encode(&s.token))
 }
 
+/// The iPhone app's pairing link: `jai://pair?u=<base>&k=<token>[&fp=<SHA-256 hex of the certificate>]`.
+/// `fp` only for a LAN address (the self-signed certificate: the app trusts that one and nothing else).
+pub fn iphone_link(base: &str, token: &str, fp: Option<&str>) -> String {
+    let fp = fp.map(|f| format!("&fp={f}")).unwrap_or_default();
+    format!("jai://pair?u={}&k={}{fp}", urlencoding::encode(base), urlencoding::encode(token))
+}
+
+/// The same link for this PC: the worldwide address when the tunnel is up (a real certificate),
+/// else the LAN address with the fingerprint of its own.
+pub fn iphone_pairing_url(config: &ConfigStore) -> String {
+    let s = config.read(|c| c.satellite.clone());
+    if let Some(base) = crate::worldwide_tunnel::snapshot().public_url {
+        return iphone_link(base.trim_end_matches('/'), &s.token, None);
+    }
+    let fp = s.https.then(|| std::fs::read(CERT_FILE).ok()).flatten().map(|der| ring::digest::digest(&ring::digest::SHA256, &der).as_ref().iter().map(|b| format!("{b:02x}")).collect::<String>());
+    iphone_link(&format!("{}://{}:{}", if s.https { "https" } else { "http" }, lan_ip(), s.port), &s.token, fp.as_deref())
+}
+
 /// The QR code of a URL as (side length, dark modules row by row).
 pub fn qr_matrix(text: &str) -> Option<(usize, Vec<bool>)> {
     let code = qrcode::QrCode::new(text.as_bytes()).ok()?;
@@ -419,7 +437,26 @@ fn lists(widgets: Vec<crate::widgets::DynamicWidgetSpec>) -> Vec<Value> {
         .collect()
 }
 
-async fn chat(app: &Jai, text: &str) -> Value {
+/// One turn. `audio`: asked for by the phone app, which plays the reply as a WAV (`wav`, base64,
+/// his own voice) and whose orders act on the phone: the PC says nothing aloud then.
+async fn chat(app: &Jai, text: &str, audio: bool) -> Value {
+    let turn = audio.then(crate::phone_link::AppTurn::begin);
+    let mut reply = chat_turn(app, text).await;
+    drop(turn);
+    if let Some(spoken) = audio.then(|| reply["reply"].as_str().unwrap_or("").to_string()).filter(|r| !r.is_empty()) {
+        if let Some(wav) = app.render_wav(spoken).await {
+            reply["wav"] = json!(base64::Engine::encode(&base64::engine::general_purpose::STANDARD, wav));
+        }
+    }
+    reply
+}
+
+/// Whether a request asks for the reply as audio (`?audio=1` or `"audio": true`).
+fn wants_audio(req: &Request) -> bool {
+    req.param("audio").is_some_and(|a| matches!(a, "1" | "true")) || req.json()["audio"].as_bool() == Some(true)
+}
+
+async fn chat_turn(app: &Jai, text: &str) -> Value {
     let mut events = app.subscribe();
     app.handle_command(HudCommand::Chat { text: text.to_string() }).await;
     let wait = async {
@@ -697,7 +734,7 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
             match app.hear_clip(pcm).await {
                 Ok(heard) if !heard.trim().is_empty() => {
                     info!("[SATELLITE] Spoken on the phone at {peer}: {heard}");
-                    let mut reply = chat(&app, &heard).await;
+                    let mut reply = chat(&app, &heard, wants_audio(&req)).await;
                     reply["heard"] = json!(heard);
                     respond_json(&mut stream, "200 OK", &reply).await;
                 }
@@ -742,8 +779,34 @@ async fn handle<S: AsyncRead + AsyncWrite + Unpin>(mut stream: S, app: Jai, peer
             }
             info!("[SATELLITE] Chat from {peer}: {text}");
             tools.stark.pulse(&["hivemind", "brain"], false);
-            let reply = chat(&app, &text).await;
+            let reply = chat(&app, &text, wants_audio(&req)).await;
             respond_json(&mut stream, "200 OK", &reply).await;
+        }
+        // The phone app (`phone_link`): its status and heartbeat, the actions the PC has for it
+        // (a long poll), its answers to them, and speech rendered by his own voice.
+        ("POST", "/api/phone/hello") => respond_json(&mut stream, "200 OK", &tools.stark.phone.hello(&req.json())).await,
+        ("GET", "/api/phone/events") => {
+            let since = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let wait = req.param("wait").and_then(|s| s.parse().ok()).unwrap_or(0);
+            let reply = crate::phone_link::poll(&tools.stark, since, wait, &app.hud_state().state).await;
+            respond_json(&mut stream, "200 OK", &reply).await;
+        }
+        ("POST", "/api/phone/ack") => {
+            if tools.stark.phone.ack(&req.json()) {
+                respond_json(&mut stream, "200 OK", &json!({ "ok": true })).await;
+            } else {
+                respond_json(&mut stream, "400 Bad Request", &json!({ "error": "id required" })).await;
+            }
+        }
+        ("POST", "/api/tts") => {
+            let text: String = req.json()["text"].as_str().unwrap_or("").trim().chars().take(2000).collect();
+            if text.is_empty() {
+                respond_json(&mut stream, "400 Bad Request", &json!({ "error": "text required" })).await;
+            } else if let Some(wav) = app.render_wav(text).await {
+                respond(&mut stream, "200 OK", "audio/wav", &wav).await;
+            } else {
+                respond_json(&mut stream, "503 Service Unavailable", &json!({ "error": "His voice is not ready." })).await;
+            }
         }
         ("GET", "/api/state") => {
             let since: u64 = req.param("since").and_then(|s| s.parse().ok()).unwrap_or(0);
@@ -1090,6 +1153,18 @@ pub fn has_certificate() -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The iPhone app's link: the base address and key encoded, the fingerprint only when given.
+    #[test]
+    fn the_iphone_pairing_link_carries_address_key_and_the_lan_fingerprint() {
+        assert_eq!(iphone_link("https://192.168.0.10:8443", "ab cd", Some("00ff")), "jai://pair?u=https%3A%2F%2F192.168.0.10%3A8443&k=ab%20cd&fp=00ff");
+        assert_eq!(iphone_link("https://example.trycloudflare.com", "k1", None), "jai://pair?u=https%3A%2F%2Fexample.trycloudflare.com&k=k1");
+        let mut cfg = crate::config::JaiConfig::default();
+        cfg.satellite.token = "t0k3n".into();
+        cfg.satellite.https = false;
+        let url = iphone_pairing_url(&crate::config::ConfigStore::new(cfg));
+        assert!(url.starts_with("jai://pair?u=http%3A%2F%2F") && url.ends_with("&k=t0k3n") && !url.contains("fp="), "{url}");
+    }
 
     /// His checklists reach the phone with their items; other widgets stay on the PC.
     #[test]

@@ -99,6 +99,8 @@ pub(super) fn paint_qr(ui: &mut egui::Ui, url: &str, size: f32) {
 /// What the pairing view shows.
 struct Shown {
     local: String,
+    /// The iPhone app's `jai://pair` link.
+    iphone: String,
     worldwide: Option<String>,
     tunnel: crate::worldwide_tunnel::TunnelStatus,
     ip: String,
@@ -188,6 +190,13 @@ fn body(ui: &mut egui::Ui, p: &Palette, s: &Shown) {
                 link(ui, &s.local, p.muted, "Copy local link");
             });
         }
+        // The app has a QR code of its own (a `jai://` link the iPhone's camera opens in it).
+        ui.add_space(4.0);
+        crate::holo_ui::fold(ui, "pairing_iphone", "IPHONE APP: its own QR code", false, |ui| {
+            muted(ui, "Scan this with the iPhone's camera: it opens the J.A.I. app and pairs it. The page's code above is for the browser.");
+            ui.vertical_centered(|ui| paint_qr(ui, &s.iphone, ui.available_width().min(240.0)));
+            link(ui, &s.iphone, p.muted, "Copy app link");
+        });
         ui.add_space(8.0);
         let (colour, text) = match &s.gps {
             Some(line) => (p.nominal, line.as_str()),
@@ -211,6 +220,7 @@ fn frame(ctx: &egui::Context, class: Option<ViewportClass>, host: &WidgetHost) {
     }
     let shown = Shown {
         local: crate::satellite::pairing_url(host.app.config()),
+        iphone: crate::satellite::iphone_pairing_url(host.app.config()),
         worldwide: crate::worldwide_tunnel::pairing_url(host.app.config()),
         tunnel: crate::worldwide_tunnel::snapshot(),
         ip: crate::satellite::lan_ip().to_string(),
@@ -245,7 +255,7 @@ mod tests {
 
     fn shown(worldwide: bool) -> Shown {
         let tunnel = crate::worldwide_tunnel::TunnelStatus { state: if worldwide { "online" } else { "connecting" }.into(), detail: "Waiting for the tunnel's address".into(), provider: "cloudflare".into(), ..Default::default() };
-        Shown { local: "https://192.168.0.10:8443/satellite?token=0123456789abcdef0123456789abcdef".into(), worldwide: worldwide.then(|| LINK.to_string()), tunnel, ip: "192.168.0.10".into(), gps: None }
+        Shown { local: "https://192.168.0.10:8443/satellite?token=0123456789abcdef0123456789abcdef".into(), iphone: "jai://pair?u=https%3A%2F%2F192.168.0.10%3A8443&k=0123456789abcdef0123456789abcdef&fp=00".into(), worldwide: worldwide.then(|| LINK.to_string()), tunnel, ip: "192.168.0.10".into(), gps: None }
     }
 
     /// The window of 2026-11-19: its link, one unbroken line, was wider than the window, and
@@ -295,7 +305,7 @@ mod tests {
         });
         stage.raster(&frame).save("panel_pairing_tailnet");
         let flat: String = frame.all_text().split_whitespace().collect();
-        for said in ["INSIDEYOURTAILNETONLY", "Tailscaleswitchedon", LINK, tailnet.local.as_str()] {
+        for said in ["INSIDEYOURTAILNETONLY", "Tailscaleswitchedon", "IPHONEAPP", LINK, tailnet.local.as_str()] {
             assert!(flat.contains(said), "{said} is not on the view:\n{}", frame.all_text());
         }
         assert!(!flat.contains("WORLDWIDEHTTPSONLINE") && !flat.contains("itworksfromanywhere") && flat.contains("WiththeTailscaleappswitchedon"), "{}", frame.all_text());

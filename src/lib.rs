@@ -207,6 +207,7 @@ mod network_radar;
 mod omni_inbox;
 mod persona;
 mod phonemizer;
+mod phone_link;
 mod photo3d;
 #[cfg(test)]
 mod phrasings;

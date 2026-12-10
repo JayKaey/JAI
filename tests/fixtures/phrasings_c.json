@@ -489,6 +489,50 @@
       "ist mein PC bereit für J.A.I.OS?",
       "kann mein Rechner Jay OS?",
       "prüf mal, ob mein PC für J.A.I.OS bereit ist"
+    ],
+    "phone.torch": [
+      "switch on the flashlight on my phone",
+      "put my phone's torch on",
+      "flashlight on my phone please",
+      "can you turn on the flashlight on my phone",
+      "I need the flashlight on my phone",
+      "turn my phone's flashlight on",
+      "Taschenlampe an auf meinem Handy",
+      "mach die Taschenlampe auf meinem Handy an",
+      "hey jai, turn on my phone's torch"
+    ],
+    "phone.call": [
+      "call Max on my iPhone",
+      "ring Max on my phone",
+      "dial Max on my phone",
+      "can you call Max on my phone",
+      "please call Max on my phone",
+      "ruf Max auf meinem Handy an",
+      "ruf mal Max auf meinem Handy an",
+      "rufe Max auf meinem iPhone an",
+      "Max auf meinem Handy anrufen"
+    ],
+    "phone.alarm": [
+      "set an alarm for 7 on my iPhone",
+      "wake me up at 7 on my phone",
+      "alarm for 7 on my phone",
+      "set my phone's alarm for 7",
+      "can you set an alarm for 7 on my phone",
+      "I need an alarm for 7 on my phone",
+      "stell auf meinem Handy einen Wecker auf 7 Uhr",
+      "Wecker für 7 Uhr auf meinem Handy",
+      "set an alarm at 7 am on my phone"
+    ],
+    "phone.battery": [
+      "how much battery is left on my phone",
+      "what's the battery of my phone",
+      "how's my phone's battery",
+      "what is my phone's battery level",
+      "check my phone battery",
+      "wie viel Akku hat mein Handy noch",
+      "wie voll ist der Akku von meinem Handy",
+      "battery level of my phone",
+      "is my phone's battery low"
     ]
   },
   "heldout": {
@@ -736,6 +780,34 @@
       "okay, quit listening for now",
       "hör mal nicht mehr zu",
       "mach dein Mikro aus"
+    ],
+    "phone.torch": [
+      "light up my phone's torch",
+      "flashlight on my iPhone",
+      "schalte die Taschenlampe auf meinem iPhone ein",
+      "enable the torch on my phone",
+      "my phone's flashlight on"
+    ],
+    "phone.call": [
+      "call up Max on my phone",
+      "Max anrufen auf meinem Handy",
+      "dial Max on my iPhone",
+      "kannst du Max auf meinem Handy anrufen",
+      "hey jai call Max on my phone"
+    ],
+    "phone.alarm": [
+      "set an alarm for 07:00 on my phone",
+      "wecker auf 7 uhr auf meinem handy",
+      "alarm at 7 on my phone",
+      "wake me at 7 on my iPhone",
+      "set a 7 o'clock alarm on my phone"
+    ],
+    "phone.battery": [
+      "tell me my phone's battery",
+      "how is my phone's battery doing",
+      "wie ist der Akku auf meinem Handy",
+      "my phone's battery percentage",
+      "what battery does my iPhone have"
     ]
   },
   "not_commands": [
@@ -781,6 +853,11 @@
     "das Fenster in meinem Zimmer geht nicht mehr richtig zu",
     "wie spät ist es jetzt eigentlich in New York",
     "wie laut darf man nachts eigentlich noch Musik hören",
-    "zeig mal her, was hast du da gebaut"
+    "zeig mal her, was hast du da gebaut",
+    "my phone's flashlight is so bright it hurts",
+    "my phone alarm woke me up way too early",
+    "my phone's battery died on the train yesterday",
+    "I called Max on my phone yesterday",
+    "he set an alarm on his phone for 7"
   ]
 }

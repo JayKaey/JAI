@@ -409,6 +409,7 @@ function add(text, cls) {
 
 // Pushed content: "AIRDROP|id|name" is a file, "SCAN|mode" opens the scanner, links are clickable.
 function pushed(text) {
+  if (text.startsWith("ACT|")) return; // an order for the iPhone app, not for this page
   if (text.startsWith("AIRDROP|")) {
     const [, id, name] = text.split("|");
     const d = add("", "push"); d.classList.add("drop");

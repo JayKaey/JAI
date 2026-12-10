@@ -110,6 +110,7 @@ const READ_ONLY: &[(&str, &[&str])] = &[
     ("discord_call", &["status", "recap"]),
     ("discord_bot", &["status", "read", "recap", "summary", "who"]),
     ("away_mode", &["status", "digest"]),
+    (crate::phone_link::STATUS, &[]),
     ("watch_and_tell", &["list"]),
     ("hud_board", &["status"]),
     ("manage_stark_protocol", &["list"]),
