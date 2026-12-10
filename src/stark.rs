@@ -68,6 +68,8 @@ pub struct StarkSystems {
     pub events: broadcast::Sender<StarkEvent>,
     /// Content for the mobile satellite (id, text), newest last.
     outbox: Arc<Mutex<Outbox>>,
+    /// The iPhone app: what it said of itself, acks and the long poll's wake-up (`phone_link`).
+    pub phone: crate::phone_link::PhoneLink,
 }
 
 impl StarkSystems {
@@ -112,6 +114,7 @@ impl StarkSystems {
             features,
             events,
             outbox: Arc::new(Mutex::new((0, VecDeque::new()))),
+            phone: Default::default(),
         }
     }
 
@@ -125,14 +128,34 @@ impl StarkSystems {
     }
 
     /// Shows text on the mobile satellite.
-    pub fn push_to_satellite(&self, text: &str) {
-        let mut g = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
-        g.0 += 1;
-        let id = g.0;
-        g.1.push_back((id, text.chars().take(4000).collect()));
-        while g.1.len() > 40 {
-            g.1.pop_front();
-        }
+    pub fn push_to_satellite(&self, text: &str) -> u64 {
+        self.push_entry(text.chars().take(4000).collect())
+    }
+
+    /// An order for the iPhone app, stored as `ACT|{"kind":…,"args":…}` (the web page ignores
+    /// such lines); its id is what the phone's ack names. Never cut: a cut line is no JSON.
+    pub fn push_phone_action(&self, kind: &str, args: &Value) -> u64 {
+        self.push_entry(crate::phone_link::act_line(kind, args))
+    }
+
+    fn push_entry(&self, text: String) -> u64 {
+        let id = {
+            let mut g = self.outbox.lock().unwrap_or_else(|e| e.into_inner());
+            g.0 += 1;
+            let id = g.0;
+            g.1.push_back((id, text));
+            while g.1.len() > 40 {
+                g.1.pop_front();
+            }
+            id
+        };
+        self.phone.wake();
+        id
+    }
+
+    /// The highest outbox id so far (0: nothing was ever pushed).
+    pub fn satellite_last(&self) -> u64 {
+        self.outbox.lock().unwrap_or_else(|e| e.into_inner()).0
     }
 
     /// Satellite content newer than `since`.

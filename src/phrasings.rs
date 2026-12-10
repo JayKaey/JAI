@@ -197,6 +197,11 @@ const CANON: &[(&str, &str)] = &[
     ("dev.port", "is port 5432 open"),
     ("feed.release", "tell me when ripgrep ships a new release"),
     ("feed.list", "what are you watching"),
+    // --- the iPhone app (`phone_link`)
+    ("phone.torch", "turn on my phone's flashlight"),
+    ("phone.call", "call Max on my phone"),
+    ("phone.alarm", "set an alarm for 7 on my phone"),
+    ("phone.battery", "how much battery does my phone have"),
 ];
 
 /// Other wordings of an order whose road counts as its own (the same thing by another of the

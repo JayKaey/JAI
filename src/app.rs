@@ -1279,6 +1279,13 @@ impl Jai {
         Ok(crate::wake::canon(&heard.text))
     }
 
+    /// `text` in his own voice as a 24 kHz mono 16-bit WAV, rendered without playing it (the
+    /// phone app's replies). None when the voice is not ready or says nothing.
+    pub async fn render_wav(&self, text: String) -> Option<Vec<u8>> {
+        let tts = self.inner.tts.clone();
+        tokio::task::spawn_blocking(move || tts.render_wav(&text)).await.ok().flatten()
+    }
+
     /// A clip of what the PC plays, for the live subtitles (`live_subtitles`): the flag that
     /// calls it off and the words to come. None while Whisper sleeps or is not loaded.
     pub fn subtitle_ahead(&self, pcm: Vec<f32>, translate: bool) -> Option<(Arc<AtomicBool>, tokio::sync::oneshot::Receiver<Result<crate::stt::Transcript, String>>)> {
@@ -2462,6 +2469,7 @@ impl Jai {
         let generation = self.inner.tts.stop();
         let cancel = CancellationToken::new();
         let id = uuid::Uuid::new_v4().to_string();
+        let quiet = quiet || (source == InputSource::TextGui && crate::phone_link::app_turn());
         let voice = if quiet { crate::modality::VoiceGate::Silent } else { self.tools().modality.gate(Trigger::Input(source), &text) };
         let link = Arc::new(TurnLink::default());
         let heard = self.inner.heard_turn.lock().unwrap_or_else(|e| e.into_inner()).take();

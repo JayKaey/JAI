@@ -1200,6 +1200,10 @@ impl Brain {
             self.inner.tools.focus.clear_offer();
             info!("[FLEET] '{text}' → {args}");
             Some(Intent::Tool { name: "other_pc", args })
+        } else if let Some((name, args)) = crate::phone_link::command(&text, crate::phone_link::app_turn()).filter(|_| put_off.is_none()) {
+            // "Call Max on my phone", "flashlight on" said into the phone app: the phone's order.
+            self.inner.tools.focus.clear_offer();
+            Some(Intent::Tool { name, args })
         } else if let Some(action) = crate::intent_engine::deterministic_action(&text).filter(|_| put_off.is_none()) {
             // "No. Just can you close the windows you opened?", "schließ dich": carried out in
             // Rust at once — the model never gets to roleplay them.
@@ -1718,7 +1722,7 @@ impl Brain {
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
         // So are his answer to a question that waits, a sentence about what he just did and an
         // order for another PC ("mute Max's PC" mutes Max's).
-        if crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() {
+        if crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
             return false;
         }
         let routed = crate::intent_engine::route(&text, &ctx);
@@ -4025,6 +4029,11 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(args) = crate::later::route(text) {
         return tool(crate::later::TOOL, args);
     }
+    // The phone ("call Max on my phone", "flashlight on" said into the phone app): before every
+    // router that would carry it out on this PC.
+    if let Some((name, args)) = crate::phone_link::command(text, crate::phone_link::app_turn()) {
+        return tool(name, args);
+    }
     // An order for another PC: before every router that would carry it out on this one.
     if let Some(args) = crate::fleet::command(text) {
         return tool("other_pc", args);
@@ -4176,7 +4185,7 @@ pub(crate) fn another_way_knowing(text: &str, parsed: Option<&Option<Intent>>) -
     // sentence is being read another way.
     // (So is an order for another PC: reworded, "… on Max's PC" would lose its PC.)
     // (And a protocol's own phrase is his order as it stands: "wake up daddys home".)
-    if !rewording() && (crate::later::order(text).is_some() || crate::fleet::command(text).is_some() || crate::protocols::his_phrase(text).is_some()) {
+    if !rewording() && (crate::later::order(text).is_some() || crate::fleet::command(text).is_some() || crate::phone_link::command(text, crate::phone_link::app_turn()).is_some() || crate::protocols::his_phrase(text).is_some()) {
         return None;
     }
     if REWORDING.with(|inside| inside.replace(true)) {

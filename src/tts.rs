@@ -1027,6 +1027,26 @@ pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str) -> Vec<f32> {
     audio
 }
 
+/// RIFF/WAVE, PCM 16-bit mono: the 44-byte header and the samples.
+pub(crate) fn wav_i16(pcm: &[f32], rate: u32) -> Vec<u8> {
+    let data = (pcm.len() * 2) as u32;
+    let mut out = Vec::with_capacity(44 + pcm.len() * 2);
+    out.extend_from_slice(b"RIFF");
+    out.extend_from_slice(&(36 + data).to_le_bytes());
+    out.extend_from_slice(b"WAVEfmt ");
+    out.extend_from_slice(&16u32.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&1u16.to_le_bytes());
+    out.extend_from_slice(&rate.to_le_bytes());
+    out.extend_from_slice(&(rate * 2).to_le_bytes());
+    out.extend_from_slice(&2u16.to_le_bytes());
+    out.extend_from_slice(&16u16.to_le_bytes());
+    out.extend_from_slice(b"data");
+    out.extend_from_slice(&data.to_le_bytes());
+    out.extend(pcm.iter().flat_map(|s| ((s.clamp(-1.0, 1.0) * 32767.0).round() as i16).to_le_bytes()));
+    out
+}
+
 fn raised_cosine(index: usize, length: usize) -> f32 {
     let t = index as f32 / length.saturating_sub(1).max(1) as f32;
     0.5 - 0.5 * (std::f32::consts::PI * t.clamp(0.0, 1.0)).cos()
@@ -1519,6 +1539,8 @@ enum Job {
     /// `released`: when the reply let the clause go (the gap to its first sound is measured).
     Clause { text: String, generation: u64, released: Instant },
     Finish { generation: u64 },
+    /// Speech for the phone app: rendered with the same voice, played nowhere (48 kHz samples).
+    Render { text: String, reply: mpsc::Sender<Vec<f32>> },
 }
 
 /// The most a reply's first clause should wait for its first sound.
@@ -1720,6 +1742,21 @@ impl TtsController {
         for c in clauses {
             self.enqueue_clause(c, generation);
         }
+    }
+
+    /// `text` in his voice as 24 kHz mono samples, played nowhere (the phone app's replies):
+    /// it queues behind what the PC is saying. None when the voice is not ready or the wait
+    /// (`timeout`) runs out.
+    pub fn render(&self, text: &str, timeout: Duration) -> Option<Vec<f32>> {
+        let (reply, rx) = mpsc::channel();
+        self.inner.jobs.send(Job::Render { text: text.to_string(), reply }).ok()?;
+        let audio = rx.recv_timeout(timeout).ok().filter(|a| !a.is_empty())?;
+        Some(resample_voice(&audio, jai_voice_dsp::MASTER_RATE, KOKORO_RATE))
+    }
+
+    /// `render` as a WAV file (PCM 16-bit mono, 24 kHz), for the phone to play.
+    pub fn render_wav(&self, text: &str) -> Option<Vec<u8>> {
+        self.render(text, Duration::from_secs(90)).map(|pcm| wav_i16(&pcm, KOKORO_RATE))
     }
 
     /// Marks the end of a turn; `PlaybackFinished` fires once the audio has drained.
@@ -2039,7 +2076,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
         let job = match rx.recv_timeout(Duration::from_millis(150)) {
             Ok(job) => {
                 last_job = Instant::now();
-                if unloaded && matches!(job, Job::Clause { .. }) {
+                if unloaded && matches!(job, Job::Clause { .. } | Job::Render { .. }) {
                     reload_kokoro(&cfg, &mut engine, &mut unloaded);
                 }
                 job
@@ -2167,6 +2204,20 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     }
                 }
             }
+            Job::Render { text, reply } => {
+                let voice = inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed));
+                let mut splitter = ClauseSplitter::for_text();
+                let mut clauses = splitter.push(&text);
+                clauses.extend(splitter.flush());
+                let mut audio = Vec::new();
+                for clause in clauses {
+                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * tone_tempo(&clause)) {
+                        audio.extend_from_slice(&a);
+                    }
+                }
+                let _ = reply.send(audio);
+            }
             Job::Finish { generation } => {
                 let mut tail = joiner.finish(generation);
                 if voice_exclusive() {
@@ -2264,6 +2315,25 @@ pub fn dual_sink_probe() -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The phone app plays what the PC renders: a plain 24 kHz mono 16-bit WAV.
+    #[test]
+    fn the_phones_speech_is_a_plain_wav_of_24_khz_mono_16_bit() {
+        let wav = wav_i16(&[0.0, 0.5, -0.5, 2.0], KOKORO_RATE);
+        assert_eq!(&wav[..4], b"RIFF");
+        assert_eq!(&wav[8..16], b"WAVEfmt ");
+        assert_eq!(u32::from_le_bytes(wav[4..8].try_into().unwrap()) as usize, wav.len() - 8);
+        assert_eq!(u16::from_le_bytes(wav[20..22].try_into().unwrap()), 1, "PCM");
+        assert_eq!(u16::from_le_bytes(wav[22..24].try_into().unwrap()), 1, "mono");
+        assert_eq!(u32::from_le_bytes(wav[24..28].try_into().unwrap()), 24_000);
+        assert_eq!(u32::from_le_bytes(wav[28..32].try_into().unwrap()), 48_000);
+        assert_eq!(u16::from_le_bytes(wav[34..36].try_into().unwrap()), 16);
+        assert_eq!(&wav[36..40], b"data");
+        assert_eq!(u32::from_le_bytes(wav[40..44].try_into().unwrap()), 8);
+        let samples: Vec<i16> = wav[44..].chunks_exact(2).map(|b| i16::from_le_bytes([b[0], b[1]])).collect();
+        assert_eq!(samples, vec![0, 16384, -16384, 32767]);
+        assert_eq!(wav_i16(&[], KOKORO_RATE).len(), 44);
+    }
 
     /// Sir, 2026-11-26: over speakers "he hears himself and responds to himself". What Whisper
     /// makes of his own voice is mostly his own words; Sir speaking over him is not.
