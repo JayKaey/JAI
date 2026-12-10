@@ -92,11 +92,11 @@ fn body(ui: &mut Ui) {
         holo_ui::head(ui, "PLAN");
         for (step, status) in &v.todos {
             let mark = match status.as_str() {
-                "completed" => "✓",
-                "in_progress" => "▸",
-                _ => "·",
+                "completed" => "DONE",
+                "in_progress" => "NOW",
+                _ => "TO DO",
             };
-            holo_ui::item(ui, format!("{mark} {step}"), status == "in_progress");
+            holo_ui::item(ui, format!("{mark} · {step}"), status == "in_progress");
         }
     }
     let footer = crate::holo_kit::KEY_H * 2.0 + 30.0;

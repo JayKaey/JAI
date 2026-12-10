@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-10",
         name: "Sharper, lighter, on your iPhone",
         entries: &[
+            fixed("His clock and windows are his own", "\"Clock with seconds\" and \"hide the network panel\" no longer change your taskbar."),
+            better("A plainer plan in the workshop", "Each step of its plan reads DONE, NOW or TO DO instead of a symbol."),
             fixed("He never turns your apps down", "In a call or for an alert he no longer lowers Sonora or any app; only his own voice changes."),
             fixed("Discord screen sharing stays smooth", "Sharing or watching a screen in a call no longer lags or crashes the PC: he steps back."),
             better_see("Feelings you can hear", "He picks a feeling for each answer, warm, cheerful, concerned, sorry, and his voice carries it.", "human_voice"),

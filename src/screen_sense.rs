@@ -471,7 +471,7 @@ mod tests {
     /// What rides into a turn: lines with letters, whole lines, under the cap; boxes on the screen.
     #[test]
     fn the_text_and_the_boxes_are_placed() {
-        let lines = [line("◆", 0), line("First line of the page", 20), line("Second line", 40)];
+        let lines = [line("\u{25C6}", 0), line("First line of the page", 20), line("Second line", 40)];
         assert_eq!(text_of(&lines, 100), "First line of the page\nSecond line");
         assert_eq!(text_of(&lines, 30), "First line of the page");
         let front = Front { id: "w".into(), title: "Doc".into(), app: "writer".into(), rect: [1000, 200, 800, 600] };

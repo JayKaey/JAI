@@ -148,8 +148,8 @@ static PHRASES: LazyLock<Vec<(Regex, Value)>> = LazyLock::new(|| {
         // The clock on the desktop: there or not, its seconds, twelve hours or twenty-four, its date.
         p(r"^(?:(?:show|give)\s+(?:me\s+)?(?:a|the|your)\s+clock|(?:show|put)\s+(?:a|the)\s+clock\s+on\s+(?:the|my)\s+(?:desktop|screen|background)|(?:desktop\s+)?clock\s+on|zeig\s+(?:mir\s+)?(?:eine|die)\s+uhr|uhr\s+an)$", json!({"desk_clock": true})),
         p(r"^(?:(?:hide|remove)\s+the\s+clock|(?:desktop\s+)?clock\s+off|no\s+clock|blende?\s+die\s+uhr\s+aus|uhr\s+aus|keine\s+uhr)$", json!({"desk_clock": false})),
-        p(r"^(?:(?:the\s+)?clock\s+with\s+(?:the\s+)?seconds|show\s+(?:me\s+)?the\s+seconds|(?:clock\s+)?seconds\s+on|uhr\s+mit\s+sekunden|sekunden\s+an)$", json!({"desk_clock_seconds": true})),
-        p(r"^(?:(?:the\s+)?clock\s+without\s+(?:the\s+)?seconds|hide\s+the\s+seconds|no\s+seconds|(?:clock\s+)?seconds\s+off|uhr\s+ohne\s+sekunden|sekunden\s+aus)$", json!({"desk_clock_seconds": false})),
+        p(r"^(?:(?:(?:show|give)\s+(?:me\s+)?)?(?:(?:a|the|your)\s+)?(?:desktop\s+)?clock\s+with\s+(?:the\s+)?seconds|show\s+(?:me\s+)?the\s+seconds|show\s+(?:me\s+)?(?:the\s+)?seconds\s+on\s+(?:your(?:\s+desktop)?|the\s+desktop)\s+clock|(?:(?:desktop\s+)?clock\s+)?seconds\s+on|(?:zeig\s+(?:mir\s+)?(?:eine|die)\s+)?uhr\s+mit\s+sekunden|sekunden\s+an)$", json!({"desk_clock_seconds": true})),
+        p(r"^(?:(?:(?:show|give)\s+(?:me\s+)?)?(?:(?:a|the|your)\s+)?(?:desktop\s+)?clock\s+without\s+(?:the\s+)?seconds|hide\s+the\s+seconds(?:\s+on\s+(?:your(?:\s+desktop)?|the\s+desktop)\s+clock)?|no\s+seconds|(?:(?:desktop\s+)?clock\s+)?seconds\s+off|(?:zeig\s+(?:mir\s+)?(?:eine|die)\s+)?uhr\s+ohne\s+sekunden|sekunden\s+aus)$", json!({"desk_clock_seconds": false})),
         p(r"^(?:(?:a\s+|the\s+)?(?:12|twelve)\s*-?\s*hour\s+clock|(?:the\s+)?clock\s+in\s+(?:12|twelve)\s+hours|am\s*pm\s+clock|(?:12|zw(?:ö|oe)lf)\s*-?\s*stunden\s*-?\s*uhr)$", json!({"desk_clock_12h": true})),
         p(r"^(?:(?:a\s+|the\s+)?(?:24|twenty\s*-?\s*four)\s*-?\s*hour\s+clock|(?:the\s+)?clock\s+in\s+(?:24|twenty\s*-?\s*four)\s+hours|24\s*-?\s*stunden\s*-?\s*uhr)$", json!({"desk_clock_12h": false})),
         p(r"^(?:(?:show\s+(?:me\s+)?)?the\s+date\s+(?:under|with|on|by)\s+the\s+clock|(?:the\s+)?clock\s+with\s+(?:the\s+)?date|(?:clock\s+)?date\s+on|uhr\s+mit\s+datum|datum\s+an)$", json!({"desk_clock_date": true})),
@@ -807,6 +807,7 @@ mod tests {
         // ("What's next" with a fresh glance at Sir's day that tells it.)
         let _turn = crate::idle_screen::GLANCE_TURN.lock().unwrap_or_else(|e| e.into_inner());
         crate::idle_screen::show_glance(crate::idle_screen::Glance { lesson: Some(("Physics".into(), chrono::Local::now().naive_local() + chrono::Duration::minutes(25), "204".into())), ..Default::default() });
+        let mut taken = Vec::new();
         for (text, want) in [
             ("night mode", json!({"night_now": true})),
             ("turn on night mode", json!({"night_now": true})),
@@ -934,6 +935,10 @@ mod tests {
             ("uhr aus", json!({"desk_clock": false})),
             ("clock with seconds", json!({"desk_clock_seconds": true})),
             ("seconds off", json!({"desk_clock_seconds": false})),
+            ("show me a clock with seconds", json!({"desk_clock_seconds": true})),
+            ("show seconds on the desktop clock", json!({"desk_clock_seconds": true})),
+            ("hide the seconds on your desktop clock", json!({"desk_clock_seconds": false})),
+            ("zeig mir die uhr ohne sekunden", json!({"desk_clock_seconds": false})),
             ("12 hour clock", json!({"desk_clock_12h": true})),
             ("twenty four hour clock", json!({"desk_clock_12h": false})),
             ("clock with the date", json!({"desk_clock_date": true})),
@@ -962,7 +967,12 @@ mod tests {
             ("beobachte meinen bildschirm", json!({"screen_sense": true})),
         ] {
             assert_eq!(says(text), Some(want), "{text}");
+            if let Some((tool, _)) = crate::kit::command(text, text) {
+                taken.push(format!("{text}: {tool}"));
+            }
         }
+        // (The kit is asked before these: "clock with seconds" went to the taskbar's clock.)
+        assert_eq!(taken, Vec::<String>::new(), "taken by the kit");
     }
 
     /// What comes next is said from the last glance at Sir's day, and only what is still ahead.

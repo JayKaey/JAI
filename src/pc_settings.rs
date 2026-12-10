@@ -185,7 +185,8 @@ fn order<'a>(s: &str, os: &str, terminal: &mut dyn FnMut() -> String) -> Option<
 /// question about one ("is night light on?").
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']);
-    let (r, value) = order(s, os(), &mut terminal)?;
+    // (His own look stays his: "clock with seconds" is the clock on his desktop, not the taskbar's.)
+    let (r, value) = order(s, os(), &mut terminal).filter(|_| crate::hud_feel::command(s).is_none())?;
     Some(match value {
         Some(value) => json!({"action": "set", "id": r.e.id, "value": value}),
         None => json!({"action": "get", "id": r.e.id}),
@@ -658,10 +659,17 @@ mod tests {
     /// Sentences about other things stay with their own routes.
     #[test]
     fn other_orders_are_not_the_atlas() {
-        for s in ["open the terminal", "change the theme to mono", "dark mode on", "play an animation", "install an extension", "set a timer for 30 seconds", "lock my screen", "double click the recycle bin", "make the text bigger", "open the control panel", "what time is it"] {
+        // (His own panels, console and strip: "hide the network panel" hid Sir's taskbar, 2026-12-10.)
+        let his = ["hide the network panel", "show me the now playing panel", "move the radar panel to the left", "make the mixer panel bigger", "make the settings panel transparent", "show the widgets on the panel", "make the text console bigger", "mach dich mal klein nur die leiste oben"];
+        for s in ["open the terminal", "change the theme to mono", "dark mode on", "play an animation", "install an extension", "set a timer for 30 seconds", "lock my screen", "double click the recycle bin", "make the text bigger", "open the control panel", "what time is it"].into_iter().chain(his) {
             assert_eq!(route(s, "kde", "kitty"), None, "{s}");
             assert_eq!(route(s, "windows", "kitty"), None, "{s}");
         }
+        assert_eq!(route("move the plasma panel to the top", "kde", "kitty"), Some(("taskbar.position".into(), Some(json!("at the top")))));
+        for s in ["clock with seconds", "clock without the seconds", "uhr mit sekunden"] {
+            assert_eq!(command(s), None, "{s}");
+        }
+        assert_eq!(command("show seconds on the clock").map(|c| c["id"].clone()), Some(json!("clock.seconds")));
     }
 
     /// What Sir says becomes what the setting keeps, and only that.

@@ -6422,6 +6422,7 @@ mod tests {
         assert_eq!(hud("Can you show me a clock?"), Some(json!({"desk_clock": true})));
         assert_eq!(hud("JAI, hide the clock"), Some(json!({"desk_clock": false})));
         assert_eq!(hud("Clock with seconds"), Some(json!({"desk_clock_seconds": true})));
+        assert_eq!(hud("Show seconds on the desktop clock"), Some(json!({"desk_clock_seconds": true})));
         assert_eq!(hud("Hide the words beside the orb"), Some(json!({"orb_words": false})));
         assert_eq!(hud("Make the corner orb smaller"), Some(json!({"corner_orb_size": "smaller"})));
         // What comes next is his to say from a glance at Sir's day that tells it; where none

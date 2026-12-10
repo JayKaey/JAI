@@ -186,7 +186,7 @@ static ROWS: [Row; 71] = [
         Control::Moment(|_| crate::kit_pc::starts_with_system(), "start_with_system"),
     ),
     row("PRESENCE", "Start muted", "He starts with the microphone off; your mute key or a click on the meter turns it on.", "mute microphone mic stumm mikrofon boot", Control::Switch(|s| s.start_muted, |s, v| s.start_muted = v)),
-    row("PRESENCE", "Watch my screen", "He reads the window you work in whenever it changes, so he answers about it at once. Never a password manager or a private window.", "see screen read ocr window bildschirm sehen lesen fenster", Control::Switch(|s| s.screen_sense, |s, v| s.screen_sense = v)),
+    row("PRESENCE", "Watch my screen", "He reads the window you work in as it changes. Never a password manager or a private window.", "see screen read ocr window bildschirm sehen lesen fenster", Control::Switch(|s| s.screen_sense, |s, v| s.screen_sense = v)),
     row("PRESENCE", "Start-up sequence", "He powers up with a short sequence, a longer one after a long time away.", "boot greeting start begrüßung", Control::Switch(|s| s.startup_sequence, |s, v| s.startup_sequence = v)),
     row("PRESENCE", "Idle screen", "Unused for five minutes, the HUD dims to the clock, your next appointment and the weather.", "screensaver away dim clock ruhebildschirm uhr", Control::Switch(|s| s.idle_screen, |s, v| s.idle_screen = v)),
     row("PRESENCE", "Night mode by the clock", "From 22:00 to 6:00 he is dimmer, makes no sounds and speaks quietly and briefly.", "evening late dark nacht nachtmodus abend", Control::Switch(|s| s.night_mode, |s, v| s.night_mode = v)),
@@ -194,7 +194,7 @@ static ROWS: [Row; 71] = [
     row(
         "PRESENCE",
         "Quiet hours",
-        "When night mode starts and ends by the clock: he speaks lower and shorter, and holds what is not urgent.",
+        "When night mode starts and ends: he speaks lower and shorter, and holds what is not urgent.",
         "quiet night hours schedule leise nacht ruhezeit",
         Control::Keys(&[
             ("22-07", |s| (s.quiet_from, s.quiet_until) == (22, 7), |s| (s.quiet_from, s.quiet_until) = (22, 7)),
@@ -601,7 +601,7 @@ mod tests {
     #[test]
     fn the_search_finds_a_setting_by_any_of_its_words() {
         let found = |needle: &str| -> Vec<&'static str> { rows().filter(|r| answers(r, needle)).map(|r| r.name).collect() };
-        assert_eq!(found("night").len(), 2);
+        assert_eq!(found("night"), vec!["Night mode by the clock", "Night mode tonight", "Quiet hours", "Late-night remark"]);
         assert!(found("wallpaper").contains(&"Background on every monitor"));
         assert!(found("GRAIN").contains(&"Display finish"));
         assert_eq!(found("only obey"), vec!["Only obey me"]);
@@ -677,8 +677,11 @@ mod tests {
             }
         }
         // (Sir, 2026-12-04: "I also want to be able to disable the notifications JAI gives me".)
-        assert_eq!(rows().filter(|r| r.group == "NOTICES").count(), 9);
-        assert_eq!(rows().filter(|r| r.group == "NOTICES" && matches!(r.control, Control::Flag(..))).count(), crate::guardian::WARNINGS.len() + 4, "a switch for every PC warning");
+        for (warning, _) in crate::guardian::WARNINGS {
+            let mut c = JaiConfig::default();
+            crate::guardian::set_warning(&mut c, warning, false);
+            assert_ne!(flags(&c), flags(&JaiConfig::default()), "{warning}: no switch");
+        }
         // The features of 2026-11-12 are all here.
         for name in ["Calm HUD", "Live words", "Start-up sequence", "Idle screen", "Night mode by the clock", "Edge light", "Music visuals", "Mini mode", "Background on every monitor", "Only obey me"] {
             assert!(names.contains(&name), "{name}");

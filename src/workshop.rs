@@ -1647,7 +1647,7 @@ mod tests {
                 let ok = status == "DONE" && check(folder.as_path());
                 eprintln!("[{}] {task}\n    {status} in {:.0} s, {} steps, {readings}\n    {}", if ok { "ok" } else { "FAILED" }, started.elapsed().as_secs_f32(), steps.len(), crate::crash_guard::clip(&report, 300));
                 for s in &steps {
-                    eprintln!("      {}{} {} ({} ms): {}", if s.ok { "" } else { "✗ " }, s.kind, crate::crash_guard::clip(&s.target, 80), s.ms, crate::crash_guard::clip(s.output.lines().next().unwrap_or(""), 120));
+                    eprintln!("      {}{} {} ({} ms): {}", if s.ok { "" } else { "failed: " }, s.kind, crate::crash_guard::clip(&s.target, 80), s.ms, crate::crash_guard::clip(s.output.lines().next().unwrap_or(""), 120));
                 }
                 if !ok {
                     failed.push(*task);

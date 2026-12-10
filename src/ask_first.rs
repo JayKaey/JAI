@@ -417,8 +417,9 @@ pub fn unfinished_work(processes: &[String], downloads: usize, title: Option<&st
         return Some(if downloads == 1 { "a download is still running".to_string() } else { format!("{downloads} downloads are still running") });
     }
     let title = title?.trim();
-    let unsaved = title.starts_with(['*', '●', '•']) || title.contains(" ● ") || title.contains("[+]") || title.split(" - ").next().is_some_and(|t| t.ends_with('*'));
-    unsaved.then(|| format!("{} has unsaved changes", title.trim_start_matches(['*', '●', '•', ' ']).split(" - ").next().unwrap_or("a window").trim_end_matches('*').trim()))
+    // (U+25CF: the dot an editor puts before an unsaved file's name.)
+    let unsaved = title.starts_with(['*', '\u{25CF}', '•']) || title.contains(" \u{25CF} ") || title.contains("[+]") || title.split(" - ").next().is_some_and(|t| t.ends_with('*'));
+    unsaved.then(|| format!("{} has unsaved changes", title.trim_start_matches(['*', '\u{25CF}', '•', ' ']).split(" - ").next().unwrap_or("a window").trim_end_matches('*').trim()))
 }
 
 /// `unfinished_work` as the PC has it right now (blocking: it looks at the process list).

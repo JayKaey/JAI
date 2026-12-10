@@ -1093,8 +1093,8 @@ impl JaiConfig {
         fs::rename(&tmp, CONFIG_FILE)
     }
 
-    /// Whisper's threads: Sir's number, else 4-8 (with the encoder window scaled to a short
-    /// clip there is too little work per step for more threads to pay off).
+    /// Whisper's threads: Sir's number, else 4-8, no more than the real cores (with the encoder window
+    /// scaled to a short clip there is too little work per step for more threads to pay off).
     pub fn whisper_thread_count(&self) -> i32 {
         if self.whisper_threads > 0 {
             self.whisper_threads
@@ -1598,6 +1598,8 @@ mod tests {
         assert!(cfg.whisper_initial_prompt.contains("core"), "\"core\" is primed");
         assert_eq!(cfg.whisper_model_path, "models/ggml-small.bin");
         assert!(cfg.short_command_hangover_ms < cfg.silence_hangover_ms);
-        assert!((4..=8).contains(&cfg.whisper_thread_count()) || cfg.whisper_threads > 0);
+        // (A machine with fewer than four real cores, GitHub's, gets all it has.)
+        let threads = cfg.whisper_thread_count() as usize;
+        assert!((4..=8).contains(&threads) || threads == physical_cores(), "{threads} threads on {} cores", physical_cores());
     }
 }

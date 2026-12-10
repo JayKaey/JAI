@@ -9,7 +9,7 @@
   },
   {
     "id": "taskbar.alignment", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "align\\w*|cent(er|re)\\w*|middle|mitte|ausricht\\w*|zentr\\w*",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "align\\w*|cent(er|re)\\w*|middle|mitte|ausricht\\w*|zentr\\w*",
     "choices": [["to the left", "left|links", "left"], ["in the middle", "cent(er|re)\\w*|middle|mitte|zentr\\w*", "center"], ["to the right", "right|rechts", "right"]],
     "done": "Your taskbar is aligned {} now, Sir.",
     "say": ["center my taskbar", "align the taskbar to the left", "zentriere die Taskleiste"],
@@ -17,7 +17,7 @@
   },
   {
     "id": "taskbar.hiding", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "hid\\w*|auto ?-?hid\\w*|visible|show\\w*|dodg\\w*|cover\\w*|ausblend\\w*|versteck\\w*|sichtbar|einblend\\w*|zeig\\w*",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "hid\\w*|auto ?-?hid\\w*|visible|show\\w*|dodg\\w*|cover\\w*|ausblend\\w*|versteck\\w*|sichtbar|einblend\\w*|zeig\\w*",
     "choices": [["always visible", "(stop|don'?t|never|no longer|nicht mehr|nie)\\s+(\\w+\\s+){0,3}(hid\\w*|ausblend\\w*|versteck\\w*)|always\\s+(visible|show\\w*)|visible|show\\w*|sichtbar|einblend\\w*|zeig\\w*", "none"], ["dodging windows", "dodg\\w*|ausweich\\w*", "dodgewindows"], ["below windows", "below|cover\\w*|underneath|überdeck\\w*", "windowsgobelow"], ["hiding itself", "auto ?-?hid\\w*|hid\\w*|ausblend\\w*|versteck\\w*", "autohide"]],
     "done": "Your taskbar is {} now, Sir.",
     "say": ["make my taskbar hide itself", "auto hide the taskbar", "always show the taskbar", "Taskleiste automatisch ausblenden"],
@@ -25,7 +25,7 @@
   },
   {
     "id": "taskbar.floating", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "float\\w*|schweb\\w*|attach\\w*|anheft\\w*",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "float\\w*|schweb\\w*|attach\\w*|anheft\\w*",
     "choices": [["attached to the edge", "(stop|don'?t|no longer|not|nicht|nicht mehr)\\s+(\\w+\\s+){0,3}(float\\w*|schweb\\w*)|attach\\w*|anheft\\w*|off|aus", false], ["floating", "float\\w*|schweb\\w*|on|an|ein", true]],
     "done": "Your taskbar is {} now, Sir.",
     "say": ["make my taskbar float", "stop the taskbar floating", "lass die Taskleiste schweben"],
@@ -33,7 +33,7 @@
   },
   {
     "id": "taskbar.width", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "full ?width|fill\\w*|whole width|fit\\w*|width|wide|stretch\\w*|narrow\\w*|breit\\w*|breite|schmal\\w*",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "full ?width|fill\\w*|whole width|fit\\w*|width|wide|stretch\\w*|narrow\\w*|breit\\w*|breite|schmal\\w*",
     "choices": [["the full width", "full ?width|fill\\w*|whole width|stretch\\w*|wide|ganze breite|volle breite|breit\\w*", "fill"], ["as wide as its icons", "fit\\w*|narrow\\w*|compact|schmal\\w*|passend", "fit"]],
     "done": "Your taskbar is {} now, Sir.",
     "say": ["make the taskbar full width", "fit the taskbar to its icons", "mach die Taskleiste schmal"],
@@ -41,7 +41,7 @@
   },
   {
     "id": "taskbar.opacity", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|solid|durchsichtig\\w*|undurchsichtig\\w*|deckend",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|solid|durchsichtig\\w*|undurchsichtig\\w*|deckend",
     "choices": [["adaptive", "adaptiv\\w*", "adaptive"], ["opaque", "opaque|solid|undurchsichtig\\w*|deckend", "opaque"], ["see-through", "transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*", "translucent"]],
     "done": "Your taskbar is {} now, Sir.",
     "say": ["make my taskbar opaque", "make the taskbar transparent", "mach die Taskleiste durchsichtig"],
@@ -49,7 +49,7 @@
   },
   {
     "id": "taskbar.height", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "height|tall\\w*|high\\w*|thick\\w*|thin\\w*|bigger|smaller|larger|size|pixels?|px|höhe|höher|größer|kleiner|dicker|dünner",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "height|tall\\w*|high\\w*|thick\\w*|thin\\w*|bigger|smaller|larger|size|pixels?|px|höhe|höher|größer|kleiner|dicker|dünner",
     "range": [24, 96, 8], "unit": "pixels", "up": "bigger|larger|tall\\w*|high\\w*|thick\\w*|größer|höher|dicker", "down": "smaller|thin\\w*|lower|kleiner|niedriger|dünner|flacher",
     "done": "Your taskbar is {} high now, Sir.",
     "say": ["make the taskbar bigger", "make my taskbar 40 pixels high", "mach die Taskleiste kleiner"],
@@ -57,7 +57,7 @@
   },
   {
     "id": "taskbar.position", "os": "kde",
-    "subject": "task ?bar|panel|taskleiste|leiste", "aspect": "move|put|top|bottom|left|right|side|edge|position|oben|unten|links|rechts|seite|verschieb\\w*|setz\\w*|pack\\w*",
+    "subject": "task ?bar|(plasma|kde|desktop) panel|taskleiste", "aspect": "move|put|top|bottom|left|right|side|edge|position|oben|unten|links|rechts|seite|verschieb\\w*|setz\\w*|pack\\w*",
     "choices": [["at the top", "top|oben|up", "top"], ["at the bottom", "bottom|unten|down", "bottom"], ["on the left", "left|links", "left"], ["on the right", "right|rechts", "right"]],
     "done": "Your taskbar is {} now, Sir.",
     "say": ["move my taskbar to the top", "put the taskbar on the left", "verschieb die Taskleiste nach oben"],
@@ -101,7 +101,7 @@
   },
   {
     "id": "terminal.font_size", "os": "kde", "app": "kitty",
-    "subject": "terminal|console|konsole|kitty|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
+    "subject": "terminal|konsole|kitty|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
     "range": [6, 48, 1], "unit": "points", "up": "bigger|larger|increase|größer|vergrößer\\w*|zoom in", "down": "smaller|decrease|kleiner|verkleiner\\w*|zoom out",
     "default": 11, "done": "Your terminal's font is {} now, Sir.",
     "say": ["make my terminal font 14", "make the terminal text bigger", "Terminal Schrift größer"],
@@ -110,7 +110,7 @@
   },
   {
     "id": "terminal.opacity", "os": "kde", "app": "kitty",
-    "subject": "terminal|console|konsole|kitty|shell", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*|deckkraft",
+    "subject": "terminal|konsole|kitty|shell", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*|deckkraft",
     "range": [10, 100, 10], "unit": "percent opaque", "scale": 0.01, "invert": "transparen\\w*|translucen\\w*|durchsichtig\\w*",
     "up": "more opaque|less transparent|solid|undurchsichtiger", "down": "more transparent|less opaque|durchsichtiger",
     "choices": [["opaque", "opaque|solid|undurchsichtig\\w*|deckend", 1.0], ["see-through", "transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*", 0.85]],
@@ -121,7 +121,7 @@
   },
   {
     "id": "terminal.font_size", "os": "kde", "app": "konsole",
-    "subject": "terminal|console|konsole|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
+    "subject": "terminal|konsole|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
     "range": [6, 48, 1], "unit": "points", "up": "bigger|larger|increase|größer|vergrößer\\w*|zoom in", "down": "smaller|decrease|kleiner|verkleiner\\w*|zoom out",
     "done": "New terminal windows have a font of {} now, Sir.",
     "say": ["make my terminal font 14", "make the terminal text bigger", "Terminal Schrift größer"],
@@ -138,7 +138,7 @@
   },
   {
     "id": "taskbar.alignment", "os": "windows",
-    "subject": "task ?bar|taskleiste|leiste|start ?(button|menu)", "aspect": "align\\w*|cent(er|re)\\w*|middle|mitte|ausricht\\w*|zentr\\w*|left|links",
+    "subject": "task ?bar|taskleiste|start ?(button|menu)", "aspect": "align\\w*|cent(er|re)\\w*|middle|mitte|ausricht\\w*|zentr\\w*|left|links",
     "choices": [["on the left", "left|links", 0], ["in the middle", "cent(er|re)\\w*|middle|mitte|zentr\\w*", 1]],
     "default": 1, "done": "Your taskbar's icons are {} now, Sir.",
     "say": ["align my taskbar to the left", "center the taskbar", "Taskleiste nach links"],
@@ -147,7 +147,7 @@
   },
   {
     "id": "taskbar.hiding", "os": "windows",
-    "subject": "task ?bar|taskleiste|leiste", "aspect": "hid\\w*|auto ?-?hid\\w*|visible|show\\w*|ausblend\\w*|versteck\\w*|sichtbar|einblend\\w*|zeig\\w*",
+    "subject": "task ?bar|taskleiste", "aspect": "hid\\w*|auto ?-?hid\\w*|visible|show\\w*|ausblend\\w*|versteck\\w*|sichtbar|einblend\\w*|zeig\\w*",
     "choices": [["always visible", "(stop|don'?t|never|no longer|nicht mehr|nie)\\s+(\\w+\\s+){0,3}(hid\\w*|ausblend\\w*|versteck\\w*)|always\\s+(visible|show\\w*)|visible|show\\w*|sichtbar|einblend\\w*|zeig\\w*", false], ["hiding itself", "auto ?-?hid\\w*|hid\\w*|ausblend\\w*|versteck\\w*", true]],
     "done": "Your taskbar is {} now, Sir.",
     "say": ["make my taskbar hide itself", "always show the taskbar", "Taskleiste automatisch ausblenden"],
@@ -173,7 +173,7 @@
   },
   {
     "id": "terminal.font_size", "os": "windows",
-    "subject": "terminal|console|konsole|powershell|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
+    "subject": "terminal|konsole|powershell|shell", "aspect": "font|text|schrift\\w*|zoom\\w*|letters|buchstaben",
     "range": [6, 48, 1], "unit": "points", "up": "bigger|larger|increase|größer|vergrößer\\w*|zoom in", "down": "smaller|decrease|kleiner|verkleiner\\w*|zoom out",
     "default": 12, "done": "Your terminal's font is {} now, Sir.",
     "say": ["make my terminal font 14", "make the terminal text bigger", "Terminal Schrift größer"],
@@ -181,7 +181,7 @@
   },
   {
     "id": "terminal.opacity", "os": "windows",
-    "subject": "terminal|console|konsole|powershell|shell", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*|deckkraft",
+    "subject": "terminal|konsole|powershell|shell", "aspect": "opa\\w*|transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*|deckkraft",
     "range": [10, 100, 10], "unit": "percent opaque", "invert": "transparen\\w*|translucen\\w*|durchsichtig\\w*",
     "up": "more opaque|less transparent|solid|undurchsichtiger", "down": "more transparent|less opaque|durchsichtiger",
     "choices": [["opaque", "opaque|solid|undurchsichtig\\w*|deckend", 100], ["see-through", "transparen\\w*|translucen\\w*|see[- ]through|durchsichtig\\w*", 85]],

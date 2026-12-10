@@ -591,7 +591,9 @@ at "let the PC sleep again", and "what is scheduled?" tells until when. It lasts
 The settings changed most are changed at once, without the language model, and read back to be
 sure: "move my taskbar to the top", "make my taskbar hide itself", "make my terminal font 14",
 "make my terminal 30 percent transparent", "turn on night light", "Nachtlicht an". "Is night
-light on?" only reads. "Undo that" puts the old value back.
+light on?" only reads. "Undo that" puts the old value back. Say "taskbar" (or "Plasma panel") for
+the taskbar: any other "panel" is one of his own windows, and "clock with seconds" is his own clock
+on the desktop.
 
 - **On KDE:**
   - the taskbar: where it stands, hiding itself, height, floating, width, see-through and alignment;
