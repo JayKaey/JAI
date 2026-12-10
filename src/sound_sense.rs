@@ -200,6 +200,8 @@ pub fn said(s: &str) -> Option<(Sound, String)> {
 static DIR: OnceLock<PathBuf> = OnceLock::new();
 /// The model, and whether it wants its input with the mel bins before the frames.
 static SESSION: Mutex<Option<(Session, bool)>> = Mutex::new(None);
+/// When it was last asked (`config::unload_when_idle` drops it after ten quiet minutes).
+static LAST_ASKED: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Where the model is (set once at start from the models folder).
 pub fn set_models_dir(dir: &Path) {
@@ -292,8 +294,7 @@ pub fn scores(pcm: &[f32]) -> Result<Vec<f32>, String> {
     let mut guard = lock(&SESSION);
     if guard.is_none() {
         let env = crate::config::ort_env().map_err(|e| e.to_string())?;
-        let session = Session::builder(env)
-            .map_err(|e| e.to_string())?
+        let session = crate::config::lean(Session::builder(env).map_err(|e| e.to_string())?)
             .with_intra_threads(1)
             .unwrap_or_else(|e| e.recover())
             .commit_from_file(&path)
@@ -302,7 +303,9 @@ pub fn scores(pcm: &[f32]) -> Result<Vec<f32>, String> {
         let bins_first = session.inputs().first().and_then(|i| i.dtype().tensor_shape()).is_none_or(|shape| shape.get(2) != Some(&(MELS as i64)));
         tracing::info!("[SOUND] Sound model loaded from {}", path.display());
         *guard = Some((session, bins_first));
+        crate::config::unload_when_idle(&SESSION, &LAST_ASKED, crate::config::SESSION_IDLE);
     }
+    crate::config::touched(&LAST_ASKED);
     let (session, bins_first) = guard.as_mut().ok_or("the sound model is not loaded")?;
     let frames = rows.len();
     let input = if *bins_first {

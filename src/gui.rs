@@ -6775,15 +6775,20 @@ fn music_frame(music: bool, unseen: bool, gaming: bool) -> Option<Duration> {
     (music && !unseen).then(|| Duration::from_millis(if gaming { 40 } else { 16 }))
 }
 
+/// The frames a second he draws for nobody (covered, hidden, or no key or pointer for two
+/// minutes): events still draw at once; the clock ring just steps slower (2026-12-10: was 10
+/// to 12, which kept a core busy on a Pi's software GL).
+pub const UNSEEN_FPS: f32 = 2.0;
+
 /// His frame rate as the desktop's background, from the board's own (`fps`). `unseen`: a
-/// window covers his emblem and the orb is at home, so he draws for nobody: twelve frames a
-/// second are plenty, and two beside a game, as at rest beside one. Seen, he draws as the
+/// window covers his emblem and the orb is at home, so he draws for nobody: `UNSEEN_FPS` are
+/// plenty, and two beside a game, as at rest beside one. Seen, he draws as the
 /// board does: at twelve his rings went round in steps (Sir, 2026-11-14: "some animations are
 /// stuttery"; until then every frame at rest was held to twelve a second, seen or not).
 pub fn background_fps(fps: f32, active: bool, unseen: bool, gaming: bool) -> f32 {
     match (unseen, gaming) {
         (true, true) => 2.0,
-        (true, false) => fps.min(12.0),
+        (true, false) => fps.min(UNSEEN_FPS),
         (false, true) if !active => 2.0,
         _ => fps,
     }
@@ -6802,10 +6807,10 @@ pub fn target_fps(animations: bool, active: bool, attended: bool, display_hz: f3
 }
 
 /// The HUD's frame rate at rest: 60 while Sir is at the PC (the rings and clock turn without a
-/// stutter), 10 when nobody is looking closely.
+/// stutter), `UNSEEN_FPS` when nobody is looking closely.
 pub fn rest_fps(unwatched: bool) -> f32 {
     if unwatched {
-        10.0
+        UNSEEN_FPS
     } else {
         60.0
     }
@@ -11788,8 +11793,8 @@ mod tests {
         assert_eq!(background_fps(rest, false, false, false), rest, "at rest in plain sight: the board's own rate, not twelve");
         assert_eq!(background_fps(144.0, true, false, false), 144.0);
         // For nobody, a few frames are plenty; beside a game, fewer still.
-        assert_eq!(background_fps(rest, false, true, false), 12.0);
-        assert_eq!(background_fps(144.0, true, true, false), 12.0);
+        assert_eq!(background_fps(rest, false, true, false), UNSEEN_FPS);
+        assert_eq!(background_fps(144.0, true, true, false), UNSEEN_FPS);
         assert_eq!(background_fps(144.0, true, true, true), 2.0);
         assert_eq!(background_fps(rest, false, false, true), 2.0, "at rest beside a game");
         assert_eq!(background_fps(60.0, true, false, true), 60.0, "spoken to beside a game, on a monitor the game is not on");
@@ -12645,7 +12650,7 @@ mod tests {
             let items = header_items(&HeaderState { voice: VoiceLock::of(lock_on, guests, known), ..HeaderState::default() }, "X", "X");
             assert!(items.iter().any(|i| i.id == "voice" && i.text == text && i.on == lit), "{lock_on} {guests} {known}");
         }
-        assert_eq!((rest_fps(false), rest_fps(true)), (60.0, 10.0));
+        assert_eq!((rest_fps(false), rest_fps(true)), (60.0, UNSEEN_FPS));
         let dictating = header_items(&HeaderState { dictating: true, ..HeaderState::default() }, "X", "X");
         assert!(dictating.iter().any(|i| i.id == "mic" && i.text == "MIC: DICTATING" && i.on));
         let measure = |t: &str| t.chars().count() as f32 * 6.0;
