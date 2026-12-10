@@ -98,6 +98,7 @@ pub const RELEASES: &[Release] = &[
             added("Orders on the phone", "From the PC too: \"call Max on my phone\", \"set an alarm for 7 on my phone\"."),
             added("Hey Siri, Jay", "A Shortcut that opens jai://listen hands you from Siri to J.A.I., listening at once."),
             better("Pairing window", "A second code, IPHONE APP, pairs the iPhone app and pins exactly your PC's certificate."),
+            better("His own core on the iPhone", "The phone app draws J.A.I.'s real core: orbits, the clock, the lit band and his voice ring."),
             new("Everyday helpers", "Coin, dice, date sums, hex and subnets, clipboard tools, passwords, bill split.", "quick_helpers"),
             better("Sun and moon", "Golden hour and the moon's phase at your home, worked out offline."),
             new("Recurring reminders", "\"Every weekday at 7 remind me to take my vitamins\": it repeats on the days you chose.", "recurring_reminders"),
