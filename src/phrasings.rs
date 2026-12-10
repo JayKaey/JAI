@@ -188,6 +188,15 @@ const CANON: &[(&str, &str)] = &[
     ("quick.split", "split 84 euros between 3 with 10 percent tip"),
     ("quick.golden", "when is golden hour"),
     ("quick.moon", "moon phase tonight"),
+    // --- developer orders (`kit_dev`, `feeds`)
+    ("dev.standup", "my standup"),
+    ("dev.pull", "git pull"),
+    ("dev.push", "git push"),
+    ("dev.stash", "stash my changes"),
+    ("dev.containers", "which containers are running"),
+    ("dev.port", "is port 5432 open"),
+    ("feed.release", "tell me when ripgrep ships a new release"),
+    ("feed.list", "what are you watching"),
 ];
 
 /// Other wordings of an order whose road counts as its own (the same thing by another of the

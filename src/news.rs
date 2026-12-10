@@ -214,7 +214,7 @@ fn rss(xml: &str) -> Vec<Story> {
 }
 
 /// A feed's text as it reads: out of its CDATA, its entities decoded, on one line.
-fn plain(raw: &str) -> String {
+pub(crate) fn plain(raw: &str) -> String {
     static NUMBERED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"&#(x[0-9a-fA-F]+|[0-9]+);").expect("entity pattern"));
     let raw = raw.trim();
     let raw = raw.strip_prefix("<![CDATA[").and_then(|r| r.strip_suffix("]]>")).unwrap_or(raw);
