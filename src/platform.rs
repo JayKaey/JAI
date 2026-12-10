@@ -105,6 +105,24 @@ mod tests {
     }
 }
 
+/// Puts the calling thread back at normal priority (what `raise_thread_priority` raised; its
+/// workers started from now on inherit it on Linux).
+pub fn normal_thread_priority() {
+    #[cfg(windows)]
+    {
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_NORMAL};
+        // SAFETY: adjusts only the current thread's priority.
+        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) };
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // SAFETY: plain system calls on the calling thread (its id), changing only its own niceness.
+        unsafe {
+            libc::setpriority(libc::PRIO_PROCESS, libc::syscall(libc::SYS_gettid) as libc::id_t, 0);
+        }
+    }
+}
+
 /// Background scans (the application, file and track indexes, the disk map) must never compete
 /// with audio, speech recognition or an order: the thread goes to background mode, the disk's
 /// lowest priority as well as the processor's (2026-12-01: the first order after a start waited

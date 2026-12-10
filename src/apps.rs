@@ -466,7 +466,7 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
         return Ok(format!("Opened {url} in the default browser ({via})."));
     }
     if wants_private_window(&query) {
-        let browser = open_private_window().await?;
+        let browser = open_private_window(None).await?;
         return Ok(format!("Opened a private window of {browser}."));
     }
     if find_spec(&query).is_some_and(|s| s.id == "browser") {
@@ -691,22 +691,27 @@ fn private_browser(id: &str) -> (&'static str, &'static str, &'static str) {
 }
 
 /// Opens a private window of Sir's default browser (Sir, 2026-11-21: "when you say activate
-/// goon mode than he should open a private browser window"). Which browser it was.
-pub async fn open_private_window() -> Result<String, String> {
+/// goon mode than he should open a private browser window"), with `url` in it if given. Which
+/// browser it was.
+pub async fn open_private_window(url: Option<&str>) -> Result<String, String> {
     #[cfg(windows)]
     let id = crate::kit_pc::reg_text(windows::Win32::System::Registry::HKEY_CURRENT_USER, r"Software\Microsoft\Windows\Shell\Associations\UrlAssociations\https\UserChoice", "ProgId").unwrap_or_default();
     #[cfg(not(windows))]
     let id = std::process::Command::new("xdg-settings").args(["get", "default-web-browser"]).output().map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string()).unwrap_or_default();
     let (program, switch, name) = private_browser(&id);
     #[cfg(windows)]
-    match crate::win32::call(move || crate::win32::shell_execute(program, Some(switch), None)).await {
-        Ok(Ok(())) => Ok(name.to_string()),
-        Ok(Err(e)) | Err(e) => Err(format!("{name} did not open a private window: {e}")),
+    {
+        let line = url.map_or(switch.to_string(), |u| format!("{switch} \"{u}\""));
+        match crate::win32::call(move || crate::win32::shell_execute(program, Some(&line), None)).await {
+            Ok(Ok(())) => Ok(name.to_string()),
+            Ok(Err(e)) | Err(e) => Err(format!("{name} did not open a private window: {e}")),
+        }
     }
     #[cfg(not(windows))]
     {
         let bin = which(program).ok_or_else(|| format!("{name} is not installed."))?;
-        spawn_detached(&bin.display().to_string(), &[switch.to_string()]).map(|()| name.to_string())
+        let args: Vec<String> = std::iter::once(switch.to_string()).chain(url.map(str::to_string)).collect();
+        spawn_detached(&bin.display().to_string(), &args).map(|()| name.to_string())
     }
 }
 

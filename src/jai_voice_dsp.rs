@@ -15,8 +15,9 @@
 //!    booth, not a doubler (the old ±3-cent micro-double read as a metallic chorus).
 //! 4. Studio optical compressor (−14 dBFS, 2.2:1, 4 ms / 140 ms, +2 dB make-up, 6 dB soft knee) and
 //!    a soft-knee limiter at −1 dBFS.
-//! 7. Mood (`Mood::of`): a warning slower and firmer, bad news softer and lower, good news
-//!    brighter, a greeting warm: tempo, a few tenths of a semitone in stage 1 and the energy.
+//! 7. Mood (`Mood`): the reply's own ("[warm]") or a clause's cue words (`Mood::of`): a warning
+//!    slower and firmer, bad news softer and lower, cheer quicker and brighter: tempo, up to 1.2
+//!    semitones in stage 1, the energy and the pauses.
 //! 0. F0 flattening (`fish_zero_shot_tts::flatten_f0`): only when Sir sets it (`voice_f0_flatten`);
 //!    TD-PSOLA then compresses the pitch movement around each clause's median. By default his
 //!    clauses keep Kokoro's own melody: reshaped clause by clause they sounded level and buzzy.
@@ -61,27 +62,78 @@ pub fn synthesis_speed(target: f32, extra_st: f32) -> f32 {
 }
 
 /// How a sentence is said: as a person's voice follows what they mean (Sir, 2026-12-10: "speak
-/// with emotion and clean like a human"). Kokoro has no emotion of its own; its melody follows
-/// the punctuation, and the mood sets the rest: tempo, a few tenths of a semitone and the energy.
+/// with emotion and clean like a human"; later that day: "You should be able to tell his
+/// emotions"). Kokoro has no emotion of its own; its melody follows the punctuation, and the mood
+/// sets what carries emotion in a voice: the tempo, the pitch, the energy and the pauses (cheer
+/// quicker, higher and louder with short pauses; sorrow slower, lower and softer with long ones).
+/// The reply's mood is the conversation model's own ("[warm]", `named`), a clause's cue words
+/// speak over it (`within`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mood {
     pub tempo: f32,
     pub pitch_st: f32,
     pub gain_db: f32,
+    /// His pauses after a clause against a calm speaker's (1.0).
+    pub pause: f32,
 }
 
 impl Mood {
-    pub const PLAIN: Mood = Mood { tempo: 1.0, pitch_st: 0.0, gain_db: 0.0 };
-    /// A warning: slower, lower, firmer.
-    pub const GRAVE: Mood = Mood { tempo: 0.95, pitch_st: -0.25, gain_db: 1.0 };
-    /// Bad news, an apology, "I'm afraid": slower, lower and softer.
-    pub const GENTLE: Mood = Mood { tempo: 0.94, pitch_st: -0.4, gain_db: -2.0 };
-    /// Good news: brighter and a touch quicker.
-    pub const BRIGHT: Mood = Mood { tempo: 1.04, pitch_st: 0.4, gain_db: 1.0 };
+    pub const PLAIN: Mood = Mood { tempo: 1.0, pitch_st: 0.0, gain_db: 0.0, pause: 1.0 };
+    /// A warning, a serious matter: slower, lower, firmer, with weight between the sentences.
+    pub const GRAVE: Mood = Mood { tempo: 0.92, pitch_st: -0.6, gain_db: 1.5, pause: 1.2 };
+    /// Concern: a little slower, lower and quieter.
+    pub const CONCERNED: Mood = Mood { tempo: 0.95, pitch_st: -0.35, gain_db: -0.5, pause: 1.15 };
+    /// Bad news, an apology, "I'm afraid": slower, lower and softer, with longer pauses.
+    pub const GENTLE: Mood = Mood { tempo: 0.9, pitch_st: -0.9, gain_db: -3.0, pause: 1.3 };
+    /// Good news, cheer: brighter, quicker, fuller.
+    pub const BRIGHT: Mood = Mood { tempo: 1.07, pitch_st: 0.9, gain_db: 1.5, pause: 0.85 };
+    /// Excitement: quicker still and higher, hardly a pause.
+    pub const EXCITED: Mood = Mood { tempo: 1.12, pitch_st: 1.2, gain_db: 2.5, pause: 0.75 };
     /// A greeting or thanks: warm, unhurried.
-    pub const WARM: Mood = Mood { tempo: 0.99, pitch_st: 0.15, gain_db: 0.0 };
+    pub const WARM: Mood = Mood { tempo: 0.97, pitch_st: 0.35, gain_db: 0.0, pause: 1.05 };
+    /// Dry amusement: a touch lighter, and a beat before the point.
+    pub const AMUSED: Mood = Mood { tempo: 1.02, pitch_st: 0.5, gain_db: 0.5, pause: 1.15 };
     /// An exclamation with no other mood: livelier.
-    pub const LIVELY: Mood = Mood { tempo: 1.02, pitch_st: 0.25, gain_db: 0.8 };
+    pub const LIVELY: Mood = Mood { tempo: 1.05, pitch_st: 0.6, gain_db: 1.2, pause: 0.9 };
+
+    /// The words the conversation's model opens a reply with ("[warm]"), and how each sounds.
+    pub const NAMED: [(&'static str, Mood); 8] = [
+        ("calm", Mood::PLAIN),
+        ("warm", Mood::WARM),
+        ("cheerful", Mood::BRIGHT),
+        ("excited", Mood::EXCITED),
+        ("amused", Mood::AMUSED),
+        ("concerned", Mood::CONCERNED),
+        ("serious", Mood::GRAVE),
+        ("sorry", Mood::GENTLE),
+    ];
+
+    /// A mood by its word, and by the words a small model reaches for instead ("happy").
+    pub fn named(word: &str) -> Option<Mood> {
+        let word = word.trim().trim_matches(|c: char| !c.is_alphabetic()).to_lowercase();
+        let word = match word.as_str() {
+            "happy" | "glad" | "pleased" | "bright" | "joyful" => "cheerful",
+            "enthusiastic" | "thrilled" | "eager" => "excited",
+            "playful" | "wry" | "dry" | "teasing" | "witty" => "amused",
+            "worried" | "uneasy" | "cautious" => "concerned",
+            "grave" | "firm" | "stern" | "urgent" => "serious",
+            "sad" | "apologetic" | "gentle" | "sympathetic" => "sorry",
+            "friendly" | "kind" | "fond" => "warm",
+            "neutral" | "plain" | "even" => "calm",
+            other => other,
+        };
+        Mood::NAMED.iter().find(|(name, _)| *name == word).map(|(_, mood)| *mood)
+    }
+
+    /// A clause's mood within its reply's: its own cue words where they speak ("warning",
+    /// "sorry", "good news"), else the reply's.
+    pub fn within(clause: &str, reply: Option<Mood>) -> Mood {
+        let own = Mood::of(clause);
+        match reply {
+            Some(reply) if reply != Mood::PLAIN && (own == Mood::PLAIN || own == Mood::LIVELY) => reply,
+            _ => own,
+        }
+    }
 
     /// The mood of a clause, by its cue words and its end. "No errors" is no warning.
     pub fn of(clause: &str) -> Mood {
@@ -821,10 +873,21 @@ mod tests {
         ] {
             assert_eq!(Mood::of(line), mood, "{line}");
         }
-        // A mood stays a nuance: never more than a few percent of tempo, half a semitone, 2 dB.
-        for m in [Mood::GRAVE, Mood::GENTLE, Mood::BRIGHT, Mood::WARM, Mood::LIVELY] {
-            assert!((m.tempo - 1.0).abs() < 0.07 && m.pitch_st.abs() <= 0.5 && m.gain_db.abs() <= 2.0, "{m:?}");
+        // A mood is heard (3 % of tempo or a third of a semitone from plain at least) and stays a
+        // person's: within 12 % of tempo, 1.2 semitones (the formants move with it), 3 dB.
+        for (name, m) in Mood::NAMED.iter().skip(1).copied().chain([("lively", Mood::LIVELY)]) {
+            assert!((m.tempo - 1.0).abs() >= 0.03 || m.pitch_st.abs() >= 0.33, "{name} is heard: {m:?}");
+            // (A hair over: 1.12 - 1.0 is 0.12000000476 in f32.)
+            assert!((m.tempo - 1.0).abs() <= 0.12 + 1e-6 && m.pitch_st.abs() <= 1.2 && m.gain_db.abs() <= 3.0 && (0.7..=1.4).contains(&m.pause), "{name}: {m:?}");
         }
+        // The model's word for the reply, and the words it reaches for instead.
+        assert_eq!((Mood::named("warm"), Mood::named(" Happy "), Mood::named("sad"), Mood::named("bored")), (Some(Mood::WARM), Some(Mood::BRIGHT), Some(Mood::GENTLE), None));
+        // A clause's own cue words speak over the reply's mood; a plain one takes it.
+        assert_eq!(Mood::within("The build is finished.", Some(Mood::EXCITED)), Mood::EXCITED);
+        assert_eq!(Mood::within("That was quick!", Some(Mood::AMUSED)), Mood::AMUSED);
+        assert_eq!(Mood::within("Warning, Sir: the GPU is overheating.", Some(Mood::BRIGHT)), Mood::GRAVE);
+        assert_eq!(Mood::within("That was quick!", Some(Mood::PLAIN)), Mood::LIVELY);
+        assert_eq!(Mood::within("Your calendar is clear.", None), Mood::PLAIN);
         // Its pitch keeps the tempo: the synthesis runs that much slower or faster.
         assert!((synthesis_speed(1.04, 0.4) * pitch_ratio_with(0.4) - 1.04).abs() < 1e-4);
         let tone: Vec<f32> = (0..24_000).map(|i| 0.3 * (TAU * 200.0 * i as f32 / 24_000.0).sin()).collect();

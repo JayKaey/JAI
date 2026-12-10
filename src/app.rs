@@ -1383,11 +1383,23 @@ impl Jai {
                 stark.pulse(&["acoustic", "guardian", "voice"], true);
                 let message = "Pardon me, Sir, it sounds like someone just knocked on your door.".to_string();
                 self.emit(HudEvent::RoomAlert { message: message.clone() });
-                let restore = duck_audio(&self.tools().voice_volume).await;
+                // Over the music his own voice goes up; nobody else's volume is his to touch. A knock
+                // within the 9 s keeps the first one's volume to come back to (it once came back to
+                // the raised one), and a volume Sir sets meanwhile stays.
+                static BEFORE: Mutex<Option<u8>> = Mutex::new(None);
+                static KNOCKS: AtomicU64 = AtomicU64::new(0);
+                let voice = Arc::clone(&self.tools().voice_volume);
+                let before = *BEFORE.lock().unwrap_or_else(|e| e.into_inner()).get_or_insert(voice.load(Ordering::Relaxed));
+                let raised = before.saturating_mul(2).clamp(40, 200);
+                voice.store(raised, Ordering::Relaxed);
+                let knock = KNOCKS.fetch_add(1, Ordering::Relaxed) + 1;
                 self.raise_alert(message);
                 tokio::spawn(async move {
                     tokio::time::sleep(Duration::from_secs(9)).await;
-                    restore.await;
+                    if KNOCKS.load(Ordering::Relaxed) == knock {
+                        BEFORE.lock().unwrap_or_else(|e| e.into_inner()).take();
+                        let _ = voice.compare_exchange(raised, before, Ordering::Relaxed, Ordering::Relaxed);
+                    }
                 });
             }
             Sound::Sneeze if settings.bless_sneezes => self.bless(),
@@ -3146,48 +3158,6 @@ fn supersedes(earlier: &str, heard: &str, named_first: bool, routes: &dyn Fn(&st
         return false;
     }
     (named_first && words >= 2) || !routes(&format!("{} {heard}", earlier.trim()))
-}
-
-/// Lowers the system volume (the music in Sir's headphones) to a third and raises JAI's own
-/// voice, so the knock alert is heard; the returned future puts both back.
-async fn duck_audio(voice_volume: &Arc<std::sync::atomic::AtomicU8>) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + Send>> {
-    let voice = Arc::clone(voice_volume);
-    let previous_voice = voice.load(Ordering::Relaxed);
-    voice.store(previous_voice.saturating_mul(2).clamp(40, 200), Ordering::Relaxed);
-    #[cfg(windows)]
-    {
-        let previous = crate::win32::call(|| {
-            let (level, muted) = crate::win32::get_volume().ok()?;
-            if !muted && level > 0.05 {
-                crate::win32::set_volume(level * 0.35).ok()?;
-            }
-            Some(level)
-        })
-        .await
-        .ok()
-        .flatten();
-        Box::pin(async move {
-            voice.store(previous_voice, Ordering::Relaxed);
-            if let Some(level) = previous {
-                let _ = crate::win32::call(move || crate::win32::set_volume(level)).await;
-            }
-        })
-    }
-    #[cfg(not(windows))]
-    {
-        // The master volume to a third through the mixer (never in a scripted session).
-        let previous = if crate::platform::hands_off() { None } else { crate::audio_mixer::master_state().await.ok().filter(|(level, muted)| !muted && *level > 0.05).map(|(level, _)| level) };
-        let set = |level: f32| crate::media::execute(crate::media::MediaAction::SetVolume((level * 100.0).round() as u8));
-        if let Some(level) = previous {
-            let _ = set(level * 0.35).await;
-        }
-        Box::pin(async move {
-            voice.store(previous_voice, Ordering::Relaxed);
-            if let Some(level) = previous {
-                let _ = set(level).await;
-            }
-        })
-    }
 }
 
 #[cfg(test)]

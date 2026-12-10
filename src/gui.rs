@@ -1421,16 +1421,29 @@ fn pace_by_the_screen(ctx: &egui::Context) {
 fn pace(viewport: ViewportId) {
     static DREW: Mutex<(i64, Vec<ViewportId>)> = Mutex::new((0, Vec::new()));
     let mut drew = lock(&DREW);
-    let (refresh, next) = refresh_times();
+    let (refresh, next) = rounds();
     if drew.0 != refresh {
         *drew = (refresh, Vec::new());
     }
     if drew.1.contains(&viewport) {
         std::thread::sleep(next);
-        *drew = (refresh_times().0, Vec::new());
+        *drew = (rounds().0, Vec::new());
     }
     drew.1.push(viewport);
 }
+
+/// His windows draw once a refresh; in a call once every `CALL_FRAME` at most: a shared screen
+/// wants the card and the compositor more than his rings do (Sir, 2026-12-10: "really laggy").
+fn rounds() -> (i64, Duration) {
+    if !crate::call_mode::in_call() {
+        return refresh_times();
+    }
+    let each = CALL_FRAME.as_micros() as i64;
+    let now = crate::PROCESS_START.elapsed().as_micros() as i64;
+    (now / each, Duration::from_micros((each - now % each) as u64))
+}
+
+const CALL_FRAME: Duration = Duration::from_millis(33);
 
 /// Windows hands a thread's windows their turn to paint from the top one down, and a window of
 /// his that asks for every refresh (the Earth as it turns, a simulation, the radar) took every
@@ -6760,6 +6773,8 @@ impl HudApp {
         // frames while it is out, the pointer over the desktop for one with every move.)
         // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
         let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::hidden() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
+        // (In a call no more frames than `rounds` lets him draw.)
+        let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         board_due_in(Duration::from_secs_f32(1.0 / fps));
     }

@@ -655,7 +655,7 @@ fn reaction(ui: &mut Ui, f: &Form, desk: &Desk, rules: &[(String, When, String)]
         });
     } else {
         holo_ui::head(ui, "KNOCKING  ·  MY OWN");
-        holo_ui::toggle(ui, &mut a.knock_alert, "When someone knocks, I lower the music and tell you");
+        holo_ui::toggle(ui, &mut a.knock_alert, "When someone knocks, I tell you, a little louder over the music");
         holo_ui::toggle(ui, &mut a.knock_only_with_music, "Only while music plays (you might not hear it then)");
     }
     ui.add_space(6.0);

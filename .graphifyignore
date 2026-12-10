@@ -1,5 +1,5 @@
-# Old snapshots of the codebase - would duplicate every node in src/
-_backup_*/
+# Old snapshots of the codebase (backups/old-versions) - would duplicate every node in src/
+backups/
 
 # Vendored runtime binaries/licenses and the language model
 runtime/llama/

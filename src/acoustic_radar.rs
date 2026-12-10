@@ -6,8 +6,8 @@
 //!   150-900 ms apart at an even pace, with nothing right before or after (applause and music
 //!   don't count). Two: JAI wakes up like for "JAI", or toggles the music.
 //! * **Door knock** — two to six low, percussive impulses (most energy in 100-900 Hz, little
-//!   above 2.5 kHz) 100-550 ms apart, then quiet: while Sir has music on (headphones), the music is
-//!   ducked, the HUD flashes amber and JAI says someone is at the door.
+//!   above 2.5 kHz) 100-550 ms apart, then quiet: while Sir has music on (headphones), the HUD
+//!   flashes amber and JAI says someone is at the door, his own voice raised over the music.
 //! * **A single impulse** on its own (a snap, breaking glass) and **a sound that lasts** (a bell,
 //!   an alarm, a bark): only the sound model can tell what they were.
 //!

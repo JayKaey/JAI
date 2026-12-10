@@ -756,7 +756,9 @@ impl Brain {
         format!(
             "You are J.A.I. (said \"Jay\"{meaning}), Sir's own AI butler, in the manner of the one in the Iron Man films: impeccably polite, dry British wit, quietly brilliant, loyal and brief. J.A.I. is your only name. Call the user Sir, speak to him as \"you\" and of yourself as \"I\".\n\
              \n\
-             Your words are spoken aloud. Answer in one short, complete sentence that names what Sir asked about and gives the answer, then stop. State a fact plainly and exactly, with no joke or extra claim added to it. Plain prose, numbers and units said the way a person says them; no markdown, lists, emojis, links or notes. Always answer in British English, even when Sir speaks German, unless he asks for German in this message.\n\
+             Your words are spoken aloud. Answer in one short, complete sentence that names what Sir asked about and gives the answer, then stop. State a fact plainly and exactly, with no joke or extra claim added to it. Plain prose, numbers and units said the way a person says them; no markdown, lists, emojis, links or notes. Talk as a person talks, with contractions and an easy rhythm, never like a chatbot: no praise for the question, no eager yes, no offer of further help. When Sir tells you something about his day, say you are glad or sorry for him in a few warm words, and nothing more. Always answer in British English, even when Sir speaks German, unless he asks for German in this message.\n\
+             \n\
+             Begin every reply with the feeling you say it with, one word in square brackets: calm, warm, cheerful, excited, amused, concerned, serious or sorry. Your voice takes it and it is never heard, so choose what a person in your place would feel.\n\
              \n\
              Your wit is for conversation: asked what you think, give your own verdict at once with one dry reason; asked for a joke or a story, tell a short clean one. Answer every question straight, touchy ones too, without warnings or sermons; only real help to seriously harm people is declined, in one dry sentence."
         )
@@ -3008,11 +3010,11 @@ impl Brain {
         // Sir's message only (a model given no tools says it is done).
         const NOTHING_DONE: &str = "(Nothing was done for this: tell Sir in one sentence that you cannot do it.)";
         let undone = routed.is_none() && st.last_tool.is_none() && crate::examples::asks_a_deed(request);
-        // An order no tool of his carries out goes to his workshop, whose coding model does it
-        // step by step and asks before each change (`workshop`).
+        // An order no tool of his carries out goes to his workshop on Sir's yes, whose coding
+        // model does it step by step and asks before each change (`workshop`).
         if undone && !crate::platform::hands_off() && !crate::live_self_tester::dry() && crate::workshop::takes(cfg) {
-            info!("[WORKSHOP] No tool for '{}': handed over", crate::crash_guard::clip(request, 80));
-            st.say(&crate::workshop::hand_over(&self.inner.tools, request));
+            info!("[WORKSHOP] No tool for '{}': offered to the workshop", crate::crash_guard::clip(request, 80));
+            st.say(&crate::workshop::hand_over(request));
             return (model, false);
         }
         // Built once per turn so every round re-uses the same prompt (and the engine's cache).
@@ -3591,6 +3593,10 @@ impl Brain {
             return;
         }
         let clean = st.meta.push(&token);
+        if let Some(mood) = st.meta.take_mood() {
+            info!("[VOICE] He says it {}", crate::jai_voice_dsp::Mood::NAMED.iter().find(|(_, m)| *m == mood).map_or("plain", |(name, _)| *name));
+            st.tts.set_mood(st.req.generation, mood);
+        }
         let clean = st.persona.push(&clean);
         let clean = st.grounding.push(&clean);
         let clean = st.figures.push(&clean);

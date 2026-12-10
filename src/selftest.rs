@@ -338,7 +338,7 @@ pub async fn run(cfg: &JaiConfig, speak: bool, bench: bool, llm_stage: bool) -> 
 
     // ---- 1b. The film mastering chain: what Sir actually hears (48 kHz) --------------------
     let t = Instant::now();
-    let mastered = tts::finish_clause_audio(speech24.clone(), command);
+    let mastered = tts::finish_clause_audio(speech24.clone(), command, crate::jai_voice_dsp::Mood::of(command));
     let master_ms = t.elapsed().as_secs_f64() * 1000.0;
     let rate = crate::jai_voice_dsp::MASTER_RATE;
     let (peak, level) = (dsp::peak(&mastered), dsp::rms(&mastered));

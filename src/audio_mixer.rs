@@ -2358,28 +2358,6 @@ pub async fn capture_apps() -> Vec<String> {
     com(imp::capture_apps).await.unwrap_or_default()
 }
 
-/// A call is on: everything playing besides `keep` goes down to a quarter. Returns what to put
-/// back (`lift_duck`).
-pub async fn duck_others(keep: &[String]) -> Vec<(String, f32)> {
-    let mut back = Vec::new();
-    for (name, _) in audible_apps().await {
-        if keep.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
-            continue;
-        }
-        if let Ok(hit) = apps_apply(targets(&name), false, Change { level: Some(0.25), ..Change::default() }).await {
-            back.extend(hit.into_iter().filter(|h| h.before.0 > 0.26).map(|h| (h.name, h.before.0)));
-        }
-    }
-    back
-}
-
-/// Puts back what `duck_others` lowered.
-pub async fn lift_duck(back: Vec<(String, f32)>) {
-    for (name, level) in back {
-        let _ = apps_apply(targets(&name), false, Change { level: Some(level), ..Change::default() }).await;
-    }
-}
-
 /// Windows' default microphone as the mixer reads it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct MicState {

@@ -8,7 +8,6 @@
 /target/
 /ios/target/
 *.exe
-*.exe.bak_*
 *.exe.part
 /jai_starts.txt
 /*.dll
@@ -28,7 +27,8 @@
 # Clips of Sir's own voice (`voice_clips`) and his voice memos (`voice_memos`): never commit.
 /voice_clips/
 /voice_memos/
-# The nightly copies of the memory database and the settings (`backups`): never commit.
+# The nightly copies of the memory database and the settings, the settings as each update
+# found them and the old hand-made snapshots (`backups`, `backups/old-versions`): never commit.
 /backups/
 # The memory database: conversations, memories, calendar, sealed account tokens.
 *.db
@@ -67,9 +67,7 @@
 *.mkv
 /assets/*_reference_profile.bin
 
-# --- Local snapshots and generated helpers -----------------------------------------------
-# Git history replaces the hand-made _backup_* copies (they stay on disk).
-/_backup_*/
+# --- Generated helpers -------------------------------------------------------------------
 # The knowledge graph is rebuilt with `graphify update .`.
 /graphify-out/
 # Claude Code settings: the hooks hold absolute paths under the Windows user folder.

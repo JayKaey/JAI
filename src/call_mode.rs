@@ -1,17 +1,25 @@
 //! Call mode: while another program records from the microphone in a call (Discord, Zoom,
-//! Teams, a browser's meeting), he says nothing unprompted (`speech_gate`) and the music goes
-//! down to a quarter; when the call ends the music comes back. Linux: PipeWire's source
-//! outputs through `pactl`; Windows: the capture sessions of the audio-session API
+//! Teams, a browser's meeting), he says nothing unprompted (`speech_gate`, the setting) and
+//! keeps his load off the machine the call needs (`in_call`: the Workshop pauses, the HUD paces
+//! itself down, Whisper decodes at normal priority). He never changes another program's volume
+//! for it (Sir, 2026-12-10: he lowered Sonora on his own). Linux: PipeWire's source outputs
+//! through `pactl`; Windows: the capture sessions of the audio-session API
 //! (`audio_mixer::capture_apps`).
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-static ACTIVE: AtomicBool = AtomicBool::new(false);
+static IN_CALL: AtomicBool = AtomicBool::new(false);
+static QUIET: AtomicBool = AtomicBool::new(true);
 
-/// Whether Sir is in a call now.
+/// Whether Sir is in a call and wants him quiet for it (the `call_mode` setting).
 pub fn active() -> bool {
-    ACTIVE.load(Ordering::Acquire)
+    in_call() && QUIET.load(Ordering::Relaxed)
+}
+
+/// Whether Sir is in a call now, whatever the setting says.
+pub fn in_call() -> bool {
+    IN_CALL.load(Ordering::Acquire)
 }
 
 /// Programs that hold calls; the browsers carry meetings (Meet, Teams on the web).
@@ -50,7 +58,7 @@ impl Debounce {
     }
 }
 
-/// Looks every 5 s while the setting is on; ducks the music for the length of a call.
+/// Looks every 5 s for a call.
 pub fn start(config: crate::config::ConfigStore, stop: tokio_util::sync::CancellationToken) {
     if cfg!(test) || crate::platform::in_test_session() {
         return;
@@ -59,31 +67,26 @@ pub fn start(config: crate::config::ConfigStore, stop: tokio_util::sync::Cancell
         let mut tick = tokio::time::interval(Duration::from_secs(5));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         let mut debounce = Debounce::default();
-        let mut ducked: Vec<(String, f32)> = Vec::new();
         loop {
             tokio::select! {
                 _ = stop.cancelled() => break,
                 _ = tick.tick() => {}
             }
-            let wanted = config.read(|c| c.call_mode);
-            let recording = if wanted { crate::audio_mixer::capture_apps().await } else { Vec::new() };
-            let call = call_app(&recording);
+            QUIET.store(config.read(|c| c.call_mode), Ordering::Relaxed);
+            let call = call_app(&crate::audio_mixer::capture_apps().await);
             match debounce.step(call.is_some()) {
                 Some(true) => {
-                    tracing::info!("[CALL] {} is in a call: nothing unprompted, music down", call.as_deref().unwrap_or("?"));
-                    ACTIVE.store(true, Ordering::Release);
-                    ducked = crate::audio_mixer::duck_others(&recording).await;
+                    tracing::info!("[CALL] {} is in a call: his load steps back", call.as_deref().unwrap_or("?"));
+                    IN_CALL.store(true, Ordering::Release);
                 }
                 Some(false) => {
-                    tracing::info!("[CALL] the call is over: music back");
-                    ACTIVE.store(false, Ordering::Release);
-                    crate::audio_mixer::lift_duck(std::mem::take(&mut ducked)).await;
+                    tracing::info!("[CALL] the call is over");
+                    IN_CALL.store(false, Ordering::Release);
                 }
                 None => {}
             }
         }
-        ACTIVE.store(false, Ordering::Release);
-        crate::audio_mixer::lift_duck(ducked).await;
+        IN_CALL.store(false, Ordering::Release);
     });
 }
 

@@ -302,8 +302,8 @@ pub struct JaiConfig {
     pub name_meaning: String,
     /// JAI warns on his own about overheating, full memory or disks (`watchdog`).
     pub proactive_alerts: bool,
-    /// While another program holds a call on the microphone he says nothing unprompted and the
-    /// music goes down (`call_mode`).
+    /// While another program holds a call on the microphone he says nothing unprompted
+    /// (`call_mode`). He never turns another program down for it.
     pub call_mode: bool,
     /// The PC warnings Sir switched off one by one, by `guardian::Kind::warning` ("memory").
     #[serde(default)]
@@ -605,7 +605,7 @@ pub struct AcousticSettings {
     pub double_clap: bool,
     /// "wake" (JAI listens) or "toggle_music" (play / pause).
     pub clap_action: String,
-    /// Rhythmic low knocks (100-900 Hz) duck the music and raise an amber alert.
+    /// Rhythmic low knocks (100-900 Hz) raise an amber alert, said over the music.
     pub knock_alert: bool,
     /// Knock alerts only while music is playing (Sir wears headphones), not all the time.
     pub knock_only_with_music: bool,
@@ -754,9 +754,9 @@ impl JaiConfig {
             Ok(raw) => match serde_json::from_str::<JaiConfig>(&raw) {
                 Ok(cfg) => cfg,
                 Err(e) => {
-                    let backup = format!("{CONFIG_FILE}.broken");
+                    let backup = format!("backups/{CONFIG_FILE}.broken");
                     error!("Config file is invalid ({e}); keeping a copy at {backup} and using defaults.");
-                    let _ = fs::copy(path, &backup);
+                    let _ = fs::create_dir_all("backups").and_then(|()| fs::copy(path, &backup));
                     Self::default()
                 }
             },
@@ -766,11 +766,11 @@ impl JaiConfig {
             }
         };
 
-        // Before an update changes the settings, the file as Sir left it is kept beside it
-        // (`jai_config.json.v26`): one copy per version, so there is a way back.
+        // Before an update changes the settings, the file as Sir left it is kept with the other
+        // backups (`backups/jai_config.json.v26`): one copy per version, so there is a way back.
         if !cfg!(test) && path.is_file() && cfg.config_version < CONFIG_VERSION {
-            let kept = format!("{CONFIG_FILE}.v{}", cfg.config_version);
-            if !Path::new(&kept).exists() && fs::copy(path, &kept).is_ok() {
+            let kept = format!("backups/{CONFIG_FILE}.v{}", cfg.config_version);
+            if !Path::new(&kept).exists() && fs::create_dir_all("backups").and_then(|()| fs::copy(path, &kept)).is_ok() {
                 info!("The settings as they were before this update are kept in {kept}.");
             }
         }

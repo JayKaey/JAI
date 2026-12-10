@@ -735,6 +735,13 @@ pub(crate) fn start_mark(stage: &str) {
 /// activity (`android.rs`) call.
 pub fn run() -> ExitCode {
     std::sync::LazyLock::force(&PROCESS_START);
+    // Whisper's and the Workshop's Vulkan engines keep their buffers in the card's own memory,
+    // never in the window the processor maps it through (256 MB without Resizable BAR): filled,
+    // NVIDIA's Linux driver failed the desktop's own mappings and froze the screen while Discord
+    // shared one (Sir, 2026-12-10). Every engine he starts inherits it.
+    if std::env::var_os("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM").is_none() {
+        std::env::set_var("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
+    }
     // J.A.I.OS: his root core, his login screen and a command through the root core are
     // programs of their own (no settings, no single instance, none of the rest).
     match std::env::args().nth(1).as_deref() {
@@ -1382,7 +1389,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     where_was_i::start(app.tools().clone(), shutdown.clone());
     // A dry line now and then (a long stretch at the PC, a hot GPU).
     kit_wit::start(app.tools().monitor.subscribe());
-    // Another program using the microphone in a call: nothing unprompted, music down.
+    // Another program using the microphone in a call: nothing unprompted, his load steps back.
     call_mode::start(app.tools().config.clone(), shutdown.clone());
     // Once a day: a whole copy of the memory database and the settings, the last seven kept.
     backups::start(&cfg.memory_db_path, config::CONFIG_FILE, &cfg.features.minecraft_dir, shutdown.clone());

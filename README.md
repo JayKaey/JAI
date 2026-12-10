@@ -114,11 +114,18 @@ Like the butler of the films, he speaks up only when it matters and steps back o
 - **Quiet hours and the late hour.** Settings, Presence: quiet hours (22–07 by default) and the
   late-night remark (off, 1, 2 or 3 am). "Quiet mode on" / "quiet mode off" is night mode by hand.
 - **Call mode** (Settings, Notices): while Discord, Zoom, Teams or a browser meeting records from
-  the microphone he says nothing unasked and the music goes down to a quarter. Linux reads
+  the microphone he says nothing unasked; in any call his own load steps back (the Workshop
+  pauses, speech recognition runs at normal priority on four threads, the HUD draws at most 30
+  frames a second). He never changes another program's volume by himself. Linux reads
   PipeWire's recording streams through `pactl`, Windows the capture sessions.
 - **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
   and nothing when nothing did. "Go on" / "weiter" resumes a reply you cut off.
 - **Fewer Sirs.** A reply no longer ends with Sir when one of the last two did.
+- **Feelings you can hear.** Before he answers in his own words he picks the feeling he says it
+  with (calm, warm, cheerful, excited, amused, concerned, serious or sorry): his voice takes its
+  pace, pitch, strength and pauses, and the word itself is never heard (`jai.log` names it:
+  `[VOICE] He says it warm`). He talks like a person: glad or sorry for you when you tell him
+  about your day, with no praise for the question, no eager yes and no offer of further help.
 
 He stays light: the language engine runs with flash attention and an 8-bit cache
 (`-fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256`), the router answers greedily under a grammar that
@@ -381,7 +388,8 @@ own news first) and ORF for Austria, English headlines elsewhere. Nothing older 
 told; a country without a newsroom goes to the web search.
 
 "Activate goon mode" opens a private window of your default browser (Edge InPrivate, Chrome,
-Brave, Vivaldi or Chromium incognito, a Firefox private window).
+Brave, Vivaldi or Chromium incognito, a Firefox private window). "Open youtube.com in a private
+window" (or "… incognito", "… im privaten Fenster") opens that site in one.
 
 "Explain what's on my screen" (and every other look at the screen) leaves his own windows out
 of the capture, so he reads what is behind them; they stay on the monitor (Windows 10 2004 or
@@ -601,7 +609,9 @@ which finds the setting's file and asks before it changes it.
 ## The Workshop
 
 What no tool of his does, and coding, goes to his workshop: "code me a pomodoro timer app in
-Rust", "fix the failing test in my project", "programmier mir ein Spiel". The workshop is a
+Rust", "fix the failing test in my project", "programmier mir ein Spiel". An order he simply has
+no tool for is offered first ("I have no tool for that, Sir. Shall my workshop try it?") and starts
+only on a yes; a coding order starts at once. The workshop is a
 coding model on the PC (Ornith-1.5-35B-A3B, MIT licence). It works step by step, with tools to:
 - read, search, write and edit files, and run commands;
 - search and read the web;
@@ -619,13 +629,21 @@ Only the job's web searches leave the PC.
   - "Also add a pause key" adds to the job at work, or the last one.
   - "Plan only: …" gives a plan and changes nothing.
   - "Undo that" takes back every file the job changed.
+  - "Give me the file" (or "send me the code", "where are the files?", "gib mir die Datei") puts
+    the files the last job wrote on your desktop, in a folder named after the job, and opens it.
+- **How it works.** It first settles what the task is and when it is done, asks once if the order
+  is unclear, runs what it built to check it, never calls something done it did not test, and
+  tries another way instead of the same failing step. Its report says what it checked and lists
+  the files.
 - **Its window** shows:
   - the task, where the engine runs and how fast;
   - the plan, and every step (folding open to its output or change);
   - the question with YES, YES TO ALL and NO;
+  - its report, the files it wrote and TO MY DESKTOP;
   - a line to add to the job.
-- **Its folder** is the one named; otherwise the project open in VS Code; otherwise the one he last
-  worked in; otherwise home. `AGENTS.md`, `CLAUDE.md` or `JAI.md` there are read first.
+- **Its folder** is the one named; a new app ("code me a …") gets a folder of its own in
+  `JAI-Projects` in your home folder; otherwise the project open in VS Code; otherwise the one he
+  last worked in; otherwise home. `AGENTS.md`, `CLAUDE.md` or `JAI.md` there are read first.
 - **What worked is remembered.** After a job of several steps, what worked is kept and offered to
   the next job like it.
 
@@ -896,6 +914,13 @@ Desktop settings by word and the Workshop need nothing more. The settings use `q
 `kreadconfig6`/`kwriteconfig6`, which come with every Plasma. The Workshop's engine on the card
 is llama.cpp's Vulkan build, fetched on its first job, and uses the same `vulkan-icd-loader` as
 Whisper.
+
+On an NVIDIA card both engines keep their buffers in the card's own memory
+(`GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM`): without Resizable BAR the processor sees the card
+through a 256 MB window, and the driver's Wayland path ran out of it while Discord shared a
+screen (`can't alloc VA space for mapping`, then a frozen desktop). In a call the Workshop pauses,
+Whisper decodes at normal priority and his windows draw at 30 frames a second. Turning on
+"Above 4G Decoding" and "Resizable BAR" in the board's firmware widens that window for good.
 
 The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
 Dolphin's selection by copying it, so "make a new folder here" needs something selected in that

@@ -4278,6 +4278,19 @@ fn nav_lang(s: &str) -> &'static str {
 /// Kleinanzeigen", "open r/rust", "open Twitch" → `open_website`.
 fn website_command(text: &str) -> Option<Intent> {
     use crate::sites::find;
+    // "… in a private window", "… im Inkognito-Modus": the same order, privately ("open
+    // youtube.com in a private window" found no route and went to the workshop, 2026-12-10).
+    // Only after "in"/"im"/"as": a search for "incognito mode" stays a search.
+    static PRIVATELY: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)[\s-]+(?:in|im|as)\s+(?:(?:an?|the|my|einem|einen)\s+)?(?:private|privaten|privatem|privates|incognito|inkognito|inprivate)(?:[\s-]+(?:window|tab|mode|browser|browsing|fenster|modus))?$")
+    });
+    let bare = text.trim().trim_end_matches(['.', '!', '?']);
+    if let Some(at) = PRIVATELY.find(bare).map(|m| m.start()).filter(|&at| at > 0) {
+        if let Some(Intent::Tool { name: "open_website", mut args }) = website_command(&bare[..at]) {
+            args["private"] = json!(true);
+            return Some(Intent::Tool { name: "open_website", args });
+        }
+    }
     let s = nav_normalize(text);
     let open = |platform: &str, mode: &str, target: Option<String>| {
         let site = find(platform)?;
@@ -6606,6 +6619,28 @@ mod tests {
         assert_eq!(tool("Open Spotify"), Some(("open_application", json!({"app_name": "spotify"}))));
         assert_eq!(tool("Open Discord").map(|t| t.0), Some("open_application"));
         assert!(tool("Open Spotify on my second monitor").is_none_or(|(n, _)| n != "open_website"));
+    }
+
+    /// "… in a private window" opens the same site privately; a private window alone stays the
+    /// browser's own order, and a private thing that is no window stays what it was.
+    #[test]
+    fn a_website_opens_in_a_private_window_when_asked() {
+        for said in ["Open youtube.com in a private window", "open YouTube in incognito", "JAI, open Twitch in an incognito tab.", "Öffne YouTube in einem privaten Fenster", "öffne github.com im Inkognito-Modus", "Search YouTube for Minecraft in a private window"] {
+            match tool(said) {
+                Some(("open_website", a)) => assert_eq!(a["private"], true, "{said}"),
+                other => panic!("{said}: {other:?}"),
+            }
+        }
+        assert!(tool("Open YouTube").is_some_and(|(_, a)| a.get("private").is_none()));
+        assert!(tool("Open a private window").is_none_or(|(n, _)| n != "open_website"));
+        assert!(tool("open my private notes").is_none_or(|(_, a)| a.get("private").is_none()));
+        // A search for the words themselves stays a search, in a window like any other.
+        for said in ["Search YouTube for how to use incognito mode", "Search YouTube for the movie Incognito"] {
+            match tool(said) {
+                Some(("open_website", a)) => assert!(a.get("private").is_none() && a["target_or_query"].as_str().is_some_and(|q| q.to_lowercase().contains("incognito")), "{said}: {a}"),
+                other => panic!("{said}: {other:?}"),
+            }
+        }
     }
 
     #[test]

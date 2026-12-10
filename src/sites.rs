@@ -311,6 +311,11 @@ pub async fn open(args: &Value) -> Result<Opened, String> {
             }
         },
     };
+    if args["private"].as_bool() == Some(true) {
+        let browser = crate::apps::open_private_window(Some(&url)).await?;
+        info!("[WEB] Opened {what} privately: {url}");
+        return Ok(Opened { summary: format!("Opened {what} in a private window of {browser}: {url}"), url });
+    }
     let via = crate::apps::open_default_browser(&url).await?;
     info!("[WEB] Opened {what}: {url}");
     Ok(Opened { summary: format!("Opened {what} in the default browser ({via}): {url}"), url })
@@ -324,7 +329,8 @@ pub fn tool_definition() -> Value {
             "platform_or_url": {"type": "string", "description": "Site name (youtube, twitch, github, reddit, google, amazon, kleinanzeigen, wikipedia …) or a domain/URL"},
             "action_type": {"type": "string", "enum": ["direct_url", "channel_or_profile", "site_search"]},
             "target_or_query": {"type": "string", "description": "Channel/profile handle, or the search query"},
-            "lang": {"type": "string", "description": "de or en (Wikipedia)"}
+            "lang": {"type": "string", "description": "de or en (Wikipedia)"},
+            "private": {"type": "boolean", "description": "true: in a private (incognito) window"}
         }, "required": ["platform_or_url"]}
     }})
 }

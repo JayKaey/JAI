@@ -129,6 +129,17 @@ static SERVICE_CLOSER: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)^(?:and\s+|so\s+)?(?:if (?:there(?:'s|’s| is) anything else|you (?:need|have|want|require|would like) (?:anything|any)(?: else| further| more)?)\b|(?:please\s+)?(?:let me know(?:\s+if\b|\s*[.!]?$)|feel free to\b|don['’]?t hesitate to\b|do not hesitate to\b)|is there anything else\b|(?:i )?hope (?:this|that) helps\b|happy to help\b|how (?:else )?(?:can|may) i (?:assist|help) you\b|i(?:'m| am) here (?:to help|if you need)\b)")
 });
 
+/// A service offer tacked onto a sentence ("I'm sorry to hear it; please let me know if you need
+/// any advice."): the offer goes, the sentence stays (Qwen3.5 2B, 2026-12-10 silent session).
+static TRAILING_OFFER: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)\s*[;,:—–-]\s*(?:and\s+|so\s+)?(?:please\s+)?(?:let me know if\b|feel free to\b|don['’]?t hesitate to\b|do not hesitate to\b|if you need (?:anything|any)\b|i(?:'m| am) here (?:to help|if you need)\b|happy to help\b)[^.!?]*([.!?]?)\s*$")
+});
+
+/// Praise for the question ("Great question!", "What a good question, Sir."): a chatbot's opener.
+static PRAISED_QUESTION: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)^(?:(?:what|that(?:'s|’s| is))\s+an?\s+|an?\s+)?(?:really\s+|very\s+)?(?:great|good|excellent|fantastic|wonderful|interesting|fair)\s+question(?:,\s*sir)?\s*(?:[.!]+\s*|$)")
+});
+
 static MISADDRESSED: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)^((?:done|of course|certainly|right away|straight away|at your service|very well|understood|yes|as you wish|consider it done|indeed|good (?:morning|afternoon|evening)|hello|welcome back)[^.!?]{0,40}?),\s+(?:dear\s+)?(?:earth|globe|world|planet|erde|globus)\s*([.!?])")
 });
@@ -147,6 +158,10 @@ pub fn rewrite(text: &str) -> String {
     // Customer-service closers ("If there's anything else you'd like assistance with, please let
     // me know!"): the film butler never says them, so the whole sentence goes.
     if SERVICE_CLOSER.is_match(&s) {
+        return String::new();
+    }
+    s = TRAILING_OFFER.replace(&PRAISED_QUESTION.replace(&s, ""), "$1").into_owned();
+    if s.is_empty() {
         return String::new();
     }
 
@@ -464,6 +479,13 @@ mod tests {
         ] {
             assert_eq!(rewrite(closer), "", "{closer}");
         }
+        assert_eq!(rewrite("Great question!"), "");
+        assert_eq!(rewrite("What a good question, Sir."), "");
+        assert_eq!(rewrite("That's an excellent question! It is 42."), "It is 42.");
+        assert_eq!(rewrite("Good question: it is 42."), "Good question: it is 42.");
+        assert_eq!(rewrite("I am sorry to hear that your cat is ill; please let me know if you need any advice or assistance."), "I am sorry to hear that your cat is ill.");
+        assert_eq!(rewrite("The build passed, feel free to run it!"), "The build passed!");
+        assert_eq!(rewrite("Tell me if you need the file, Sir."), "Tell me if you need the file, Sir.");
         assert_eq!(rewrite("Let me know which playlist, Sir."), "Let me know which playlist, Sir.");
         assert_eq!(rewrite("Right away, Sir."), "Right away, Sir.");
         assert_eq!(rewrite("Done, Earth. The Iron Man suit is back."), "Done, Sir. The Iron Man suit is back.");

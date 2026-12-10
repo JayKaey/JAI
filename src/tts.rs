@@ -381,6 +381,10 @@ pub struct MetaStreamFilter {
     started: bool,
     /// The last thing that came was East Asian writing (it may go on in the next token).
     in_east_asian: bool,
+    /// The reply's opening was read for a mood tag ("[warm] Good evening, Sir."), and the mood
+    /// it named, until the voice takes it (`take_mood`).
+    mood_read: bool,
+    mood: Option<jai_voice_dsp::Mood>,
 }
 
 impl MetaStreamFilter {
@@ -388,9 +392,22 @@ impl MetaStreamFilter {
         Self::default()
     }
 
+    /// The mood the reply opened with, once.
+    pub fn take_mood(&mut self) -> Option<jai_voice_dsp::Mood> {
+        self.mood.take()
+    }
+
     pub fn push(&mut self, token: &str) -> String {
         let token = self.without_east_asian(token);
         self.held.push_str(&visible_spaces(&token));
+        if !self.mood_read && !self.started {
+            let head = self.held.trim_start();
+            if !head.is_empty() && !head.starts_with('[') {
+                self.mood_read = true;
+            } else if let Some(end) = head.find(']') {
+                (self.mood, self.mood_read) = (jai_voice_dsp::Mood::named(&head[1..end]), true);
+            }
+        }
         let (ready, consumed) = scan_meta(&self.held, false);
         self.held.drain(..consumed);
         self.emit(&ready)
@@ -1017,8 +1034,8 @@ fn breath_ms(text: &str) -> usize {
 /// Trims silence, runs the film mastering chain (`jai_voice_dsp::master`: 24 kHz → 48 kHz with
 /// the pitch lock and the clause's mood, the studio EQ and de-esser, the compressor and limiter),
 /// fades in over 6 ms (a consonant keeps its attack) and out over 25 ms, and appends the clause's
-/// pause. Returns `jai_voice_dsp::MASTER_RATE` audio.
-pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str) -> Vec<f32> {
+/// pause, as long as the mood takes it. Returns `jai_voice_dsp::MASTER_RATE` audio.
+pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood) -> Vec<f32> {
     let thresh = 0.003;
     let first = audio.iter().position(|s| s.abs() > thresh).unwrap_or(0);
     let last = audio.iter().rposition(|s| s.abs() > thresh).unwrap_or(audio.len().saturating_sub(1));
@@ -1027,7 +1044,7 @@ pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str) -> Vec<f32> {
     if start < end {
         audio = audio[start..end].to_vec();
     }
-    let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), jai_voice_dsp::Mood::of(text));
+    let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), mood);
     let rate = jai_voice_dsp::MASTER_RATE as usize;
     let fade = (rate * jai_voice_dsp::CROSSFADE_MS / 1000).min(audio.len() / 4);
     let attack = (rate * 6 / 1000).min(fade);
@@ -1037,7 +1054,7 @@ pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str) -> Vec<f32> {
     for (i, s) in audio.iter_mut().rev().take(fade).enumerate() {
         *s *= raised_cosine(i, fade);
     }
-    audio.extend(std::iter::repeat_n(0.0, rate * breath_ms(text) / 1000));
+    audio.extend(std::iter::repeat_n(0.0, (rate as f32 * breath_ms(text) as f32 * mood.pause / 1000.0) as usize));
     audio
 }
 
@@ -1549,8 +1566,9 @@ pub enum TtsEvent {
 }
 
 enum Job {
-    /// `released`: when the reply let the clause go (the gap to its first sound is measured).
-    Clause { text: String, generation: u64, released: Instant },
+    /// `released`: when the reply let the clause go (the gap to its first sound is measured);
+    /// `mood`: the reply's, as its model named it (`TtsController::set_mood`).
+    Clause { text: String, generation: u64, released: Instant, mood: Option<jai_voice_dsp::Mood> },
     Finish { generation: u64 },
     /// Speech for the phone app: rendered with the same voice, played nowhere (48 kHz samples).
     Render { text: String, reply: mpsc::Sender<Vec<f32>> },
@@ -1641,6 +1659,8 @@ struct Inner {
     /// The last clause queued (generation, normalised words): the same clause twice in a row
     /// within one reply is spoken once.
     last_clause: Mutex<(u64, String)>,
+    /// The mood of the reply of a generation, as its model opened it ("[warm]").
+    mood: Mutex<(u64, Option<jai_voice_dsp::Mood>)>,
 }
 
 /// Lower-case words only, for comparing clauses.
@@ -1684,6 +1704,7 @@ impl TtsController {
             status: RwLock::new("loading".into()),
             speed: Arc::new(AtomicU32::new(cfg.kokoro_speed.clamp(0.5, 2.0).to_bits())),
             last_clause: Mutex::new((0, String::new())),
+            mood: Mutex::new((0, None)),
         });
         let worker_inner = Arc::clone(&inner);
         let cfg = cfg.clone();
@@ -1744,7 +1765,14 @@ impl TtsController {
             }
             said.1.push((text.clone(), None));
         }
-        let _ = self.inner.jobs.send(Job::Clause { text, generation, released: Instant::now() });
+        let (of, mood) = *self.inner.mood.lock().unwrap_or_else(|e| e.into_inner());
+        let mood = mood.filter(|_| of == generation);
+        let _ = self.inner.jobs.send(Job::Clause { text, generation, released: Instant::now(), mood });
+    }
+
+    /// The mood the reply of `generation` is said in, from its next clause on.
+    pub fn set_mood(&self, generation: u64, mood: jai_voice_dsp::Mood) {
+        *self.inner.mood.lock().unwrap_or_else(|e| e.into_inner()) = (generation, Some(mood));
     }
 
     /// Splits a complete text into clauses and queues them.
@@ -1885,15 +1913,15 @@ const WARM_PHRASES: &[&str] = &[
 ];
 const CACHE_LIMIT: usize = 160;
 
-/// Rendered (48 kHz, mastered) clause audio keyed by voice + speed + text.
+/// Rendered (48 kHz, mastered) clause audio keyed by voice + speed + mood + text.
 struct ClauseCache {
     map: HashMap<String, Arc<Vec<f32>>>,
     order: std::collections::VecDeque<String>,
 }
 
 impl ClauseCache {
-    fn key(voice: &str, speed: f32, speech: &str) -> String {
-        format!("{voice}|{speed:.2}|{}", speech.trim().to_lowercase())
+    fn key(voice: &str, speed: f32, mood: jai_voice_dsp::Mood, speech: &str) -> String {
+        format!("{voice}|{speed:.2}|{:.2}|{:.1}|{:.2}|{}", mood.pitch_st, mood.gain_db, mood.pause, speech.trim().to_lowercase())
     }
 
     fn cacheable(speech: &str) -> bool {
@@ -1979,9 +2007,10 @@ fn render_clause(
     speech: &str,
     voice: &str,
     speed: f32,
+    mood: jai_voice_dsp::Mood,
 ) -> Option<Arc<Vec<f32>>> {
     let cacheable = ClauseCache::cacheable(speech);
-    let key = ClauseCache::key(voice, speed, speech);
+    let key = ClauseCache::key(voice, speed, mood, speech);
     if cacheable {
         if let Some(hit) = cache.get(&key) {
             return Some(hit);
@@ -1991,8 +2020,8 @@ fn render_clause(
     let audio = match engine {
         // In one piece: Kokoro's melody spans what it is given ("Sir," synthesised on its own was
         // a sentence of its own, finished and flat).
-        Engine::Kokoro(k) => match k.synthesize(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed, jai_voice_dsp::Mood::of(speech).pitch_st)) {
-            Ok(a) if !a.is_empty() => finish_clause_audio(a, speech),
+        Engine::Kokoro(k) => match k.synthesize(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed, mood.pitch_st)) {
+            Ok(a) if !a.is_empty() => finish_clause_audio(a, speech, mood),
             Ok(_) => Vec::new(),
             Err(e) => {
                 warn!("[TTS] Synthesis failed for '{speech}': {e}");
@@ -2124,11 +2153,12 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     }
                     warm_next += 1;
                     let speech = normalize_for_speech(phrase);
-                    // (At the tempo a reply will ask for it: "All done, Sir." is good news.)
-                    let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * jai_voice_dsp::Mood::of(phrase).tempo;
-                    let key = ClauseCache::key(&voice, speed, &speech);
+                    // (In the mood a reply will ask for it: "All done, Sir." is good news.)
+                    let mood = jai_voice_dsp::Mood::of(phrase);
+                    let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * mood.tempo;
+                    let key = ClauseCache::key(&voice, speed, mood, &speech);
                     warm_rendered |= cache.get(&key).is_none();
-                    let _ = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed);
+                    let _ = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed, mood);
                     warm_keys.push(key);
                     if warm_next == WARM_PHRASES.len() {
                         tracing::debug!("[TTS] {} common phrases pre-rendered for '{voice}'", WARM_PHRASES.len());
@@ -2144,16 +2174,17 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
             Err(mpsc::RecvTimeoutError::Disconnected) => break,
         };
         match job {
-            Job::Clause { text, generation, released } => {
+            Job::Clause { text, generation, released, mood } => {
                 if generation != inner.generation.load(Ordering::Acquire) {
                     continue;
                 }
                 let t0 = Instant::now();
                 let speech = normalize_for_speech(&text);
                 let voice = inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone();
+                let mood = jai_voice_dsp::Mood::within(&text, mood);
                 // At night he speaks a little slower, as one does late in the evening.
-                let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * if crate::hud_feel::night_active() { NIGHT_TEMPO } else { 1.0 } * jai_voice_dsp::Mood::of(&text).tempo;
-                let Some(audio48) = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed)
+                let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * if crate::hud_feel::night_active() { NIGHT_TEMPO } else { 1.0 } * mood.tempo;
+                let Some(audio48) = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed, mood)
                 else {
                     continue;
                 };
@@ -2217,7 +2248,8 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 clauses.extend(splitter.flush());
                 let mut audio = Vec::new();
                 for clause in clauses {
-                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * jai_voice_dsp::Mood::of(&clause).tempo) {
+                    let mood = jai_voice_dsp::Mood::of(&clause);
+                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * mood.tempo, mood) {
                         audio.extend_from_slice(&a);
                     }
                 }
@@ -2398,7 +2430,7 @@ mod tests {
     fn common_phrases_are_kept_on_disk_for_this_build_only() {
         let path = std::env::temp_dir().join(format!("jai_phrases_test_{}.cache", std::process::id()));
         let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
-        let (yes, done) = (ClauseCache::key("bf_fable", 1.0, "Yes, Sir?"), ClauseCache::key("bf_fable", 1.0, "Done, Sir."));
+        let (yes, done) = (ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, "Yes, Sir?"), ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, "Done, Sir."));
         cache.insert(yes.clone(), Arc::new(vec![0.25, -0.5, 1.0]));
         cache.insert(done.clone(), Arc::new(vec![0.125; 3]));
         cache.save(&path, "build 1", &[yes.clone(), done.clone(), "not rendered".into()]).unwrap();
@@ -2578,6 +2610,68 @@ mod tests {
         assert_eq!(sanitize_for_display_and_speech("The ratio is 3 * 4 (roughly)."), "The ratio is 3 * 4 (roughly).");
     }
 
+    /// Each mood in his real voice, for the ear, beside the same lines said plain:
+    /// `cargo test --release mood_samples -- --ignored` writes `target/voice-samples/<mood>.wav`
+    /// and `<mood>-plain.wav` (the models in `models/`).
+    #[test]
+    #[ignore]
+    fn mood_samples() {
+        let cfg = JaiConfig::default();
+        let kokoro = Kokoro::load(&cfg).expect("Kokoro in models/");
+        let (mut engine, phonemizer) = (Engine::Kokoro(Box::new(kokoro)), crate::phonemizer::Phonemizer::new(cfg.espeak_path.as_deref()));
+        let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
+        let lines = [
+            ("calm", "Your next meeting is at three, Sir. The room is booked."),
+            ("warm", "Good evening, Sir. It's good to have you back."),
+            ("cheerful", "The build passed on the first try, Sir. Not a single error."),
+            ("excited", "We did it, Sir! The engine runs twice as fast now!"),
+            ("amused", "That's the fourth time you've asked today, Sir. I'm starting to think you enjoy the answer."),
+            ("concerned", "Your graphics card is running rather hot, Sir. Perhaps give it a minute."),
+            ("serious", "The backup drive has stopped responding, Sir. Today's files are saved nowhere else."),
+            ("sorry", "I'm afraid the parcel won't come today, Sir. The courier has moved it to Monday."),
+        ];
+        let dir = std::path::Path::new("target/voice-samples");
+        std::fs::create_dir_all(dir).unwrap();
+        for (name, line) in lines {
+            let mood = jai_voice_dsp::Mood::named(name).unwrap();
+            for (file, reply) in [(format!("{name}.wav"), Some(mood)), (format!("{name}-plain.wav"), None)] {
+                let mut splitter = ClauseSplitter::for_text();
+                let mut clauses = splitter.push(line);
+                clauses.extend(splitter.flush());
+                let mut audio = Vec::new();
+                for clause in clauses {
+                    let mood = reply.map_or(jai_voice_dsp::Mood::PLAIN, |m| jai_voice_dsp::Mood::within(&clause, Some(m)));
+                    audio.extend_from_slice(&render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &cfg.kokoro_voice, cfg.kokoro_speed * mood.tempo, mood).expect("speech"));
+                }
+                std::fs::write(dir.join(&file), wav_i16(&audio, jai_voice_dsp::MASTER_RATE)).unwrap();
+                println!("{file}: {:.1} s", audio.len() as f32 / jai_voice_dsp::MASTER_RATE as f32);
+            }
+        }
+    }
+
+    /// The reply's opening mood tag ("[warm]") is taken for the voice and never shown or said,
+    /// however the stream cuts it; a tag later on, or a word that is no mood, names none.
+    #[test]
+    fn the_replys_mood_tag_goes_to_the_voice_only() {
+        for size in [1, 2, 3, 7, 40] {
+            let mut filter = MetaStreamFilter::new();
+            let (mut shown, mut mood) = (String::new(), None);
+            let chars: Vec<char> = " [Cheerful] Good news, Sir: it passed.".chars().collect();
+            for piece in chars.chunks(size) {
+                shown.push_str(&filter.push(&piece.iter().collect::<String>()));
+                mood = mood.or(filter.take_mood());
+            }
+            shown.push_str(&filter.flush());
+            assert_eq!((shown.as_str(), mood), ("Good news, Sir: it passed.", Some(jai_voice_dsp::Mood::BRIGHT)), "{size} at a time");
+        }
+        for (raw, shown) in [("Done, Sir. [warm]", "Done, Sir."), ("[Answered as asked] Done.", "Done.")] {
+            let mut filter = MetaStreamFilter::new();
+            let mut out = filter.push(raw);
+            out.push_str(&filter.flush());
+            assert_eq!((out.as_str(), filter.take_mood()), (shown, None), "{raw}");
+        }
+    }
+
     /// "The current temperature inBerlin is 7°C" (silent session, 2026-11-06): whatever the
     /// model wraps a word in, taking the wrapping away must leave the words apart, in one piece
     /// and in a stream cut anywhere.
@@ -2734,7 +2828,7 @@ mod tests {
     #[test]
     fn clause_audio_gets_pause_and_fades() {
         let tone: Vec<f32> = (0..24_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
-        let out = finish_clause_audio(tone, "Done.");
+        let out = finish_clause_audio(tone, "Done.", jai_voice_dsp::Mood::PLAIN);
         // 1 s at 24 kHz → ~1.02 s at 48 kHz (pitch lock) plus the 140 ms breath.
         assert!(out.len() > 48_000 + 6_000, "{}", out.len());
         assert!(out[out.len() - 100..].iter().all(|s| *s == 0.0));

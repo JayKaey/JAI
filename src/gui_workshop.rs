@@ -120,6 +120,12 @@ fn body(ui: &mut Ui) {
         if !v.report.is_empty() && !v.running {
             holo_ui::head(ui, "REPORT");
             ui.label(RichText::new(&v.report).font(holo::font(Face::Body, 13.5)).color(strip_ink()));
+            if !v.files.is_empty() {
+                holo_ui::head(ui, "FILES");
+                for file in &v.files {
+                    ui.label(RichText::new(file).font(holo::font(Face::Mono, 12.0)).color(strip_ink()));
+                }
+            }
         }
     });
     if v.running {
@@ -153,8 +159,13 @@ fn body(ui: &mut Ui) {
             } else if holo_ui::key(ui, "PAUSE").on_hover_text("The graphics card is free at once").clicked() {
                 workshop::pause();
             }
-        } else if !v.steps.is_empty() && holo_ui::key(ui, "UNDO JOB").on_hover_text("Puts back every file this job changed").clicked() {
-            workshop::undo_from_window();
+        } else {
+            if !v.files.is_empty() && holo_ui::key(ui, "TO MY DESKTOP").on_hover_text("Copies the files this job wrote to your desktop").clicked() {
+                workshop::give_from_window();
+            }
+            if !v.steps.is_empty() && holo_ui::key(ui, "UNDO JOB").on_hover_text("Puts back every file this job changed").clicked() {
+                workshop::undo_from_window();
+            }
         }
     });
 }

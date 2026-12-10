@@ -300,9 +300,17 @@ impl SttEngine {
             let mut last_job = Instant::now();
             let mut epoch = crate::vram_guard::flush_epoch();
             let mut retry_at: Option<Instant> = None;
+            let (all_threads, mut calm) = (settings.threads, false);
             loop {
                 match rx.recv_timeout(Duration::from_millis(250)) {
                     Ok(job) => {
+                        // In a call (a screen shared in Discord) his decodes give way: normal
+                        // priority, four threads at most (Sir, 2026-12-10: "really laggy").
+                        if crate::call_mode::in_call() != calm {
+                            calm = !calm;
+                            if calm { crate::platform::normal_thread_priority() } else { crate::platform::raise_thread_priority(false) }
+                            settings.threads = if calm { all_threads.min(4) } else { all_threads };
+                        }
                         if engine.is_none() {
                             engine = models.load(&mut settings);
                             crate::vram_guard::report_stt(engine.is_some());
@@ -314,7 +322,7 @@ impl SttEngine {
                             // model is re-created for the next one (its state may be torn).
                             Some(e) => {
                                 // (A video's words are never urgent: only Sir's raise the thread.)
-                                let _urgent = (boost && job.subtitle.is_none()).then(crate::platform::urgent);
+                                let _urgent = (boost && !calm && job.subtitle.is_none()).then(crate::platform::urgent);
                                 crate::crash_guard::guard("Whisper transcription", || match job.subtitle {
                                     Some(translate) => subtitle_pass(e, &job.pcm, translate, &settings, job.called_off.as_ref()),
                                     None => match &job.careful {
