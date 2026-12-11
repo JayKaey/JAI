@@ -7,6 +7,8 @@
 //! morphology, whole German sentences), each run is phonemised with its own eSpeak-NG voice
 //! (`en-gb-x-rp` / `de`) and mapped into Kokoro's shared symbol table (`postprocess_en` /
 //! `postprocess_de`), and the runs are joined into one IPA string for the same voice.
+//! A whole sentence of another language he knows (`TONGUES`, a row each) is read by that
+//! language's eSpeak voice, and his English can wear another accent (`ACCENTS`).
 //!
 //! Backends, fastest/best first:
 //! 1. `libespeak-ng` loaded in-process (≈1 ms per clause instead of ≈100 ms per spawned
@@ -39,40 +41,195 @@ type FnTextToPhonemes = unsafe extern "C" fn(*mut *const c_void, c_int, c_int) -
 pub enum Lang {
     En,
     De,
+    Fr,
+    Es,
+    It,
+    Pt,
+    Nl,
 }
 
-/// The eSpeak voice a run is read with.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Espeak {
-    Rp = 0,
-    German = 1,
+/// Another language he can say: eSpeak's voice for it, what Sir calls it, the accented letters
+/// it writes and its commonest words (none of them in `ENGLISH`). A language he is to learn is
+/// one more row, if the voice model says its sounds: Whisper, reading five sentences of each
+/// back on 2026-12-11, got every Spanish, Italian and Portuguese word, one French word in
+/// twenty-three wrong and one Dutch word in twelve (Polish, Swedish and Turkish one in four
+/// and worse, so they have no row).
+struct Tongue {
+    lang: Lang,
+    espeak: &'static str,
+    names: &'static [&'static str],
+    letters: &'static str,
+    words: &'static [&'static str],
 }
 
-impl Espeak {
-    fn of(lang: Lang) -> Self {
-        match lang {
-            Lang::De => Self::German,
-            Lang::En => Self::Rp,
-        }
+const TONGUES: &[Tongue] = &[
+    Tongue {
+        lang: Lang::Fr,
+        // (The library knows it by its file's name; only the command line takes "fr-fr" too.)
+        espeak: "fr",
+        names: &["french", "französisch", "franzoesisch", "français"],
+        letters: "éèêëàâçîïôûùœ",
+        words: &[
+            "je", "tu", "il", "elle", "nous", "vous", "ils", "elles", "le", "la", "les", "un", "une", "des", "du", "de", "et", "ou", "où", "est", "sont", "suis", "êtes",
+            "ai", "avez", "avons", "ont", "sera", "serai", "être", "avoir", "que", "qui", "quoi", "ne", "pas", "ce", "cette", "ces", "mon", "ma", "mes", "ton", "votre",
+            "vos", "notre", "nos", "leur", "dans", "sur", "sous", "avec", "sans", "chez", "très", "bien", "merci", "bonjour", "bonsoir", "oui", "aujourd", "hui",
+            "demain", "mais", "donc", "si", "au", "aux", "qu", "en", "se", "sa", "ses", "fait", "faire", "peux", "peut", "voulez", "veux", "dois", "ici", "aussi",
+            "encore", "déjà", "toujours", "jamais", "rien", "quel", "quelle", "pourquoi", "quand", "monsieur", "madame", "voilà", "alors", "puis", "après", "avant",
+            "pendant", "depuis", "entre", "vers", "cela", "ça", "désolé", "prochain", "beaucoup", "salut", "nuit", "bonne", "jour",
+        ],
+    },
+    Tongue {
+        lang: Lang::Es,
+        espeak: "es",
+        names: &["spanish", "spanisch", "español", "espanol"],
+        letters: "áéíóúñ¿¡",
+        words: &[
+            "el", "la", "los", "las", "un", "una", "unos", "unas", "de", "del", "al", "y", "que", "qué", "en", "es", "soy", "eres", "está", "están", "estoy", "estará",
+            "ser", "estar", "han", "hemos", "sí", "si", "se", "su", "sus", "mi", "mis", "tu", "tus", "lo", "le", "les", "nos", "te", "yo", "tú", "él", "ella", "usted",
+            "ustedes", "nosotros", "ellos", "con", "por", "para", "pero", "porque", "como", "cómo", "cuando", "cuándo", "donde", "dónde", "muy", "más", "menos",
+            "también", "ya", "hoy", "mañana", "ayer", "ahora", "aquí", "allí", "este", "esta", "esto", "ese", "esa", "eso", "todo", "toda", "nada", "algo", "bien",
+            "gracias", "hola", "buenos", "buenas", "días", "tardes", "noches", "señor", "señora", "quiere", "quiero", "puede", "puedo", "tiene", "tengo", "hace",
+            "hacer", "va", "voy", "vamos", "sobre", "entre", "hasta", "desde", "durante", "siento", "próximo", "mucho", "muchas", "adiós",
+        ],
+    },
+    Tongue {
+        lang: Lang::It,
+        espeak: "it",
+        names: &["italian", "italienisch", "italiano"],
+        letters: "àèéìòù",
+        words: &[
+            "il", "lo", "la", "gli", "le", "un", "uno", "una", "di", "del", "della", "dello", "dei", "degli", "delle", "al", "alla", "allo", "ai", "agli", "alle",
+            "dal", "dalla", "nel", "nella", "nei", "sul", "sulla", "è", "ed", "che", "chi", "cosa", "non", "sì", "si", "se", "sono", "sei", "siamo", "siete", "ho",
+            "hai", "abbiamo", "avete", "hanno", "sarà", "essere", "avere", "io", "tu", "lui", "lei", "noi", "voi", "loro", "mi", "ti", "ci", "vi", "mio", "mia", "tuo",
+            "tua", "suo", "sua", "nostro", "vostro", "questo", "questa", "quello", "quella", "con", "senza", "per", "tra", "fra", "su", "da", "ma", "anche", "ancora",
+            "già", "sempre", "mai", "molto", "poco", "più", "meno", "bene", "grazie", "ciao", "buongiorno", "buonasera", "buonanotte", "signore", "signora", "oggi",
+            "domani", "ieri", "ora", "adesso", "qui", "qua", "quando", "perché", "vuole", "voglio", "posso", "può", "devo", "fa", "fare", "vado", "andiamo", "tutto",
+            "tutti", "niente", "qualcosa", "dispiace", "prego", "prossimo", "mille", "arrivederci",
+        ],
+    },
+    Tongue {
+        lang: Lang::Pt,
+        espeak: "pt-br",
+        names: &["portuguese", "portugiesisch", "português", "portugues"],
+        letters: "ãõáéíóúâêôçà",
+        words: &[
+            "os", "um", "uma", "uns", "umas", "de", "da", "dos", "das", "na", "nos", "nas", "ao", "à", "aos", "às", "pelo", "pela", "em", "é", "ou", "que", "quê",
+            "não", "sim", "se", "são", "sou", "está", "estão", "estou", "estará", "ser", "estar", "tem", "têm", "tenho", "temos", "há", "eu", "tu", "ele", "ela",
+            "você", "vocês", "nós", "eles", "elas", "te", "lhe", "meu", "minha", "seu", "sua", "nosso", "nossa", "este", "esta", "isto", "esse", "essa", "isso",
+            "aquele", "com", "sem", "por", "para", "mas", "porque", "como", "quando", "onde", "muito", "mais", "menos", "também", "já", "hoje", "amanhã", "ontem",
+            "agora", "aqui", "ali", "lá", "tudo", "nada", "algo", "bem", "obrigado", "obrigada", "olá", "oi", "bom", "boa", "dia", "tarde", "noite", "senhor",
+            "senhora", "quer", "quero", "pode", "posso", "faz", "fazer", "vai", "vou", "vamos", "sobre", "entre", "até", "desde", "durante", "lamento", "desculpe",
+            "próximo", "tchau",
+        ],
+    },
+    Tongue {
+        lang: Lang::Nl,
+        espeak: "nl",
+        names: &["dutch", "niederländisch", "niederlaendisch", "holländisch", "nederlands"],
+        letters: "",
+        words: &[
+            "de", "het", "een", "en", "ik", "je", "jij", "hij", "zij", "ze", "wij", "jullie", "zijn", "ben", "bent", "waren", "heb", "hebt", "heeft", "hebben",
+            "wordt", "worden", "kan", "kunt", "kunnen", "wil", "wilt", "willen", "moet", "moeten", "zal", "zult", "zullen", "mag", "niet", "geen", "wel", "ook", "nog",
+            "al", "maar", "dus", "dat", "dit", "deze", "wat", "waar", "wanneer", "waarom", "hoe", "van", "voor", "naar", "op", "om", "aan", "uit", "bij", "onder",
+            "tussen", "te", "er", "daar", "nu", "dan", "toen", "vandaag", "gisteren", "vanavond", "altijd", "nooit", "misschien", "heel", "erg", "veel", "meer",
+            "goed", "goede", "goedemorgen", "goedenavond", "goedemiddag", "dank", "bedankt", "alstublieft", "alsjeblieft", "meneer", "mevrouw", "mijn", "jouw", "uw",
+            "haar", "ons", "onze", "hun", "mij", "jou", "spijt", "volgende", "uur", "dag", "doei",
+        ],
+    },
+];
+
+/// Words that make a phrase English whatever else stands in it (none is a word of `TONGUES`).
+const ENGLISH: &[&str] = &[
+    "the", "and", "you", "your", "this", "that", "with", "for", "from", "are", "it", "its", "have", "will", "would", "can", "not", "now", "what", "which", "there",
+    "please", "playing", "opening", "by", "my", "to", "at", "be", "been", "were", "does", "did", "done", "yes", "okay", "ok", "right", "away", "sure", "certainly",
+    "course", "good", "morning", "evening", "night", "thank", "thanks", "sorry", "she", "they", "them", "their", "our", "us", "but", "if", "when", "then", "than",
+    "all", "any", "one", "two", "three", "new", "just", "also", "very", "well", "how", "why", "who", "where", "about", "up", "out", "off", "down", "after", "before",
+    "should", "could", "may", "might", "must", "shall", "get", "got", "like", "say", "says", "said", "see", "take", "going", "his", "him", "means", "hello",
+    "called", "here", "afraid", "indeed", "absolutely", "nothing", "something",
+];
+
+/// His accents in English: what Sir calls each (its name first), and eSpeak's voices for it,
+/// best first. The first is his own.
+const ACCENTS: [(&[&str], &[&str]); 3] = [
+    (&["british", "britisch", "english", "englisch", "normal"], &[VOICE, "en-gb", "en"]),
+    (&["american", "amerikanisch"], &["en-us"]),
+    (&["scottish", "schottisch", "scots"], &["en-gb-scotland"]),
+];
+/// The accent he speaks English in (a place in `ACCENTS`).
+static ACCENT: AtomicU8 = AtomicU8::new(0);
+/// The language Sir's request named (English when it named none).
+static ASKED: std::sync::Mutex<Lang> = std::sync::Mutex::new(Lang::En);
+
+/// The accent a word names ("American", "schottischem"): its place in `ACCENTS`.
+fn accent_named(word: &str) -> Option<usize> {
+    let word = word.trim().to_lowercase();
+    ACCENTS.iter().position(|(names, _)| names.iter().any(|name| word.starts_with(name)))
+}
+
+/// Sets the accent of his English by a word for it, and returns its name; `None` for a word
+/// that names no accent of his.
+pub fn set_accent(word: &str) -> Option<&'static str> {
+    let at = accent_named(word)?;
+    ACCENT.store(at as u8, Ordering::Relaxed);
+    Some(ACCENTS[at].0[0])
+}
+
+/// What makes the same words sound different: his accent and the language Sir asked for (a
+/// rendered clause is kept under it).
+pub fn manner() -> String {
+    format!("{}/{:?}", ACCENTS[ACCENT.load(Ordering::Relaxed) as usize].0[0], *ASKED.lock().unwrap_or_else(|e| e.into_inner()))
+}
+
+/// The language a request asks an answer in ("say good morning in French", "was heißt danke auf
+/// Italienisch"): its name after "in", "auf" and the like, or before "for" and "word".
+fn language_named(request: &str) -> Lang {
+    let words = words_of(request);
+    let named = |word: &str| [(Lang::De, &["german", "deutsch", "deutsche"][..])].into_iter().chain(TONGUES.iter().map(|t| (t.lang, t.names))).find(|(_, names)| names.contains(&word)).map(|(lang, _)| lang);
+    (0..words.len())
+        .find_map(|i| {
+            let before = i > 0 && ["in", "into", "to", "auf", "ins", "speak", "sprich"].contains(&words[i - 1].as_str());
+            let after = words.get(i + 1).is_some_and(|next| ["for", "word", "translation"].contains(&next.as_str()));
+            named(&words[i]).filter(|_| before || after)
+        })
+        .unwrap_or(Lang::En)
+}
+
+/// Notes the language Sir's request names, for the reply to it: single words and what stands
+/// in quotation marks are then said in that language.
+pub fn asked_for(request: &str) {
+    // (Not under test: what one test's request names is not another test's.)
+    if !cfg!(test) {
+        *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = language_named(request);
     }
+}
 
-    /// The voice's names, best first.
-    fn names(self) -> &'static [&'static str] {
-        match self {
-            Self::Rp => &[VOICE, "en-gb", "en"],
-            Self::German => &[GERMAN_VOICE],
+/// The eSpeak voice a run is read with: its number (what `CURRENT` holds: his three accents,
+/// German, then the rows of `TONGUES`) and its names, best first.
+type Espeak = (u8, &'static [&'static str]);
+const RP: Espeak = (0, ACCENTS[0].1);
+const GERMAN: u8 = ACCENTS.len() as u8;
+
+fn espeak_voice(lang: Lang) -> Espeak {
+    match lang {
+        Lang::En => {
+            let accent = ACCENT.load(Ordering::Relaxed);
+            (accent, ACCENTS[accent as usize].1)
         }
+        Lang::De => (GERMAN, &[GERMAN_VOICE]),
+        other => TONGUES.iter().position(|t| t.lang == other).map_or(RP, |at| (GERMAN + 1 + at as u8, std::slice::from_ref(&TONGUES[at].espeak))),
     }
 }
+
+/// eSpeak is one library with one voice loaded for the whole process, whoever calls it: the
+/// lock around a reading, the voice it has loaded, and the voices it turned out not to have.
+static ESPEAK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+static CURRENT: AtomicU8 = AtomicU8::new(0);
+static MISSING: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
 
 struct EspeakLib {
     _lib: libloading::Library,
     set_voice: FnSetVoiceByName,
     text_to_phonemes: FnTextToPhonemes,
-    /// The voice eSpeak currently has loaded (`Espeak as u8`).
-    current: AtomicU8,
-    /// eSpeak has no German voice here: German runs are read with English rules.
-    german_missing: std::sync::atomic::AtomicBool,
 }
 
 impl EspeakLib {
@@ -97,6 +254,7 @@ impl EspeakLib {
                 *lib.get::<FnTextToPhonemes>(b"espeak_TextToPhonemes\0").map_err(|e| e.to_string())?;
 
             let data = data_dir.and_then(|d| CString::new(d.to_string_lossy().as_bytes()).ok());
+            let _reading = ESPEAK.lock().unwrap_or_else(|e| e.into_inner());
             let rate = init(
                 AUDIO_OUTPUT_SYNCHRONOUS,
                 0,
@@ -112,27 +270,28 @@ impl EspeakLib {
             if !voice_ok {
                 return Err("no English voice found in espeak-ng-data".into());
             }
-            Ok(Self { _lib: lib, set_voice, text_to_phonemes, current: AtomicU8::new(Espeak::Rp as u8), german_missing: std::sync::atomic::AtomicBool::new(false) })
+            CURRENT.store(RP.0, Ordering::Release);
+            Ok(Self { _lib: lib, set_voice, text_to_phonemes })
         }
     }
 
     /// Loads `voice` (only when it changes: switching reloads a dictionary). False when it is
-    /// not installed: eSpeak then keeps the voice it had (a German run is read with English
-    /// rules).
-    fn select(&self, voice: Espeak) -> bool {
-        if voice == Espeak::German && self.german_missing.load(Ordering::Acquire) {
+    /// not installed: eSpeak then keeps the voice it had, and the run is read as his own
+    /// English.
+    fn select(&self, (number, names): Espeak) -> bool {
+        if MISSING.load(Ordering::Acquire) & 1 << number != 0 {
             return false;
         }
-        if self.current.load(Ordering::Acquire) == voice as u8 {
+        if CURRENT.load(Ordering::Acquire) == number {
             return true;
         }
         // SAFETY: the function pointer belongs to the library held by `self`.
-        let ok = voice.names().iter().any(|v| CString::new(*v).map(|c| unsafe { (self.set_voice)(c.as_ptr()) } == 0).unwrap_or(false));
+        let ok = names.iter().any(|v| CString::new(*v).map(|c| unsafe { (self.set_voice)(c.as_ptr()) } == 0).unwrap_or(false));
         if ok {
-            self.current.store(voice as u8, Ordering::Release);
-        } else if voice == Espeak::German {
-            warn!("[TTS] eSpeak-NG has no German voice; German words are read with English rules.");
-            self.german_missing.store(true, Ordering::Release);
+            CURRENT.store(number, Ordering::Release);
+        } else {
+            warn!("[TTS] eSpeak-NG has no voice \"{}\"; its words are read with English rules.", names[0]);
+            MISSING.fetch_or(1 << number, Ordering::Release);
         }
         ok
     }
@@ -257,17 +416,30 @@ impl Phonemizer {
 
     /// IPA for a (normalised) sentence in English, German or both, with punctuation kept as
     /// prosody markers: every English and German run in its own language's pronunciation,
-    /// all for the same Kokoro voice.
+    /// all for the same Kokoro voice. A sentence of another language he knows (`TONGUES`) is
+    /// said in that one.
     pub fn phonemize(&self, text: &str) -> String {
+        self.phonemize_as(text, *ASKED.lock().unwrap_or_else(|e| e.into_inner()))
+    }
+
+    /// `phonemize` for the reply to a request that named the language `asked` (English: none).
+    fn phonemize_as(&self, text: &str, asked: Lang) -> String {
         let phrases = split_phrases(text);
-        // A whole German sentence stays German across its commas.
-        let german_sentence = sentence_is_german(text);
+        // A whole German (French, …) sentence stays in its language across its commas.
+        let whole = sentence_language(text);
         let mut out = String::new();
         for (phrase, punct) in phrases {
             let mut ipa = String::new();
             if !phrase.trim().is_empty() {
-                // (His "Sir" is English in a German sentence too: read as German it is "Sier".)
-                let runs = if german_sentence && !phrase.trim().eq_ignore_ascii_case("sir") { vec![(Lang::De, phrase.clone())] } else { language_runs(&phrase) };
+                // (His "Sir" is English in every language: read as German it is "Sier".)
+                let sir = phrase.trim().eq_ignore_ascii_case("sir");
+                let runs = if whole != Lang::En && !sir {
+                    vec![(whole, phrase.clone())]
+                } else if asked != Lang::En && !sir && !looks_english(&phrase) {
+                    vec![(asked, phrase.clone())]
+                } else {
+                    quoted(&phrase, asked)
+                };
                 for (lang, run) in runs {
                     let part = self.phonemize_run(&run, lang);
                     if part.is_empty() {
@@ -291,28 +463,44 @@ impl Phonemizer {
     /// Each of a sentence's words said alone, in the sentence's language: what `prosody::find`
     /// looks for among the sentence's phonemes.
     pub fn words(&self, words: &[String], sentence: &str) -> Vec<String> {
-        let lang = if sentence_is_german(sentence) { Lang::De } else { Lang::En };
+        let lang = sentence_language(sentence);
         words.iter().map(|word| self.phonemize_run(word, lang)).collect()
     }
 
     /// One single-language run, mapped into Kokoro's symbols.
     fn phonemize_run(&self, text: &str, lang: Lang) -> String {
+        self.read(text, espeak_voice(lang))
+    }
+
+    /// `text` read by one of eSpeak's voices, in Kokoro's symbols.
+    fn read(&self, text: &str, voice: Espeak) -> String {
         match &self.backend {
             Backend::Library(lib) => {
-                let german = lang == Lang::De && lib.select(Espeak::German);
-                if !german {
-                    lib.select(Espeak::Rp);
-                }
-                let raw = lib.phonemize(text);
-                if german { postprocess_de(&raw) } else { postprocess_en(&raw) }
+                let _reading = ESPEAK.lock().unwrap_or_else(|e| e.into_inner());
+                let voice = if lib.select(voice) {
+                    voice
+                } else {
+                    lib.select(RP);
+                    RP
+                };
+                postprocess(&lib.phonemize(text), voice.0)
             }
-            Backend::Cli(cli) => match cli_phonemize(cli, text, Espeak::of(lang)) {
-                Some(raw) if lang == Lang::De => postprocess_de(raw.trim_end_matches(['.', '!', '?'])),
-                Some(raw) => postprocess_en(raw.trim_end_matches(['.', '!', '?'])),
+            Backend::Cli(cli) => match cli_phonemize(cli, text, voice.1[0]) {
+                Some(raw) => postprocess(raw.trim_end_matches(['.', '!', '?']), voice.0),
                 None => rules_en(text),
             },
             Backend::Rules => rules_en(text),
         }
+    }
+}
+
+/// eSpeak's phonemes in Kokoro's symbols, by the voice that read them.
+fn postprocess(ipa: &str, voice: u8) -> String {
+    match voice {
+        0 => postprocess_en(ipa),
+        GERMAN => postprocess_de(ipa),
+        accent if accent < GERMAN => postprocess_accent(ipa, accent == 2),
+        _ => postprocess_tongue(ipa),
     }
 }
 
@@ -398,6 +586,53 @@ pub fn sentence_is_german(text: &str) -> bool {
     (strong >= 2 && share >= 0.3) || (strong >= 1 && share >= 0.5 && words.len() >= 3)
 }
 
+/// A sentence's words in small letters; what an apostrophe or a hyphen joins counts singly
+/// ("n'est", "voulez-vous").
+fn words_of(text: &str) -> Vec<String> {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | '-')).map(word_key).filter(|w| !w.is_empty()).collect()
+}
+
+/// A phrase with an English word in it (his "I" too, which no other language writes large).
+fn looks_english(text: &str) -> bool {
+    text.split(|c: char| c.is_whitespace() || matches!(c, '\'' | '’' | '-')).any(|w| w.trim_matches(|c: char| !c.is_alphanumeric()) == "I" || ENGLISH.contains(&word_key(w).as_str()))
+}
+
+/// The language of a whole sentence: German, or another he knows when it holds no English
+/// word and two of that language's commonest words, which with its accented words make up a
+/// third of the sentence (or it is such words alone, a greeting: "Bonsoir, Sir."); else English.
+pub fn sentence_language(text: &str) -> Lang {
+    if sentence_is_german(text) {
+        return Lang::De;
+    }
+    if looks_english(text) {
+        return Lang::En;
+    }
+    let words = words_of(text);
+    let said = words.iter().filter(|w| *w != "sir").count();
+    TONGUES
+        .iter()
+        .filter_map(|t| {
+            let common: Vec<&String> = words.iter().filter(|w| t.words.contains(&w.as_str())).collect();
+            let accented = words.iter().filter(|w| !t.words.contains(&w.as_str()) && w.chars().any(|c| t.letters.contains(c))).count();
+            // (A short word alone is too often a name or an abbreviation: "Ben", "OS".)
+            let alone = common.len() == said && common.iter().any(|w| w.chars().count() >= 4);
+            (common.len() >= 2 && (common.len() + accented) * 10 >= words.len() * 3 || alone).then_some((common.len() * 2 + accented, t.lang))
+        })
+        .max_by_key(|(weight, _)| *weight)
+        .map_or(Lang::En, |(_, lang)| lang)
+}
+
+/// The phrase's runs; with a language asked for, what stands in quotation marks is said in it.
+/// shortcut: single quotation marks are apostrophes too and are not read; upgrade if the model
+/// is seen to quote with them.
+fn quoted(phrase: &str, asked: Lang) -> Vec<(Lang, String)> {
+    const MARKS: [char; 6] = ['"', '“', '”', '„', '«', '»'];
+    if asked == Lang::En || !phrase.contains(MARKS) {
+        return language_runs(phrase);
+    }
+    phrase.split(MARKS).enumerate().filter(|(_, part)| !part.trim().is_empty()).flat_map(|(i, part)| if i % 2 == 1 { vec![(asked, part.trim().to_string())] } else { language_runs(part) }).collect()
+}
+
 /// The phrase as runs of consecutive English and German words.
 pub fn language_runs(phrase: &str) -> Vec<(Lang, String)> {
     let words: Vec<&str> = phrase.split_whitespace().collect();
@@ -478,13 +713,13 @@ fn split_phrases(text: &str) -> Vec<(String, String)> {
     out
 }
 
-fn cli_phonemize(cli: &Path, text: &str, voice: Espeak) -> Option<String> {
+fn cli_phonemize(cli: &Path, text: &str, voice: &str) -> Option<String> {
     let mut args: Vec<String> = Vec::new();
     // A bundled CLI must read its own data, not that of a (possibly removed) system install.
     if let Some(dir) = cli.parent().filter(|d| d.join("espeak-ng-data").is_dir()) {
         args.push(format!("--path={}", dir.display()));
     }
-    args.extend(["-q".into(), "--ipa".into(), "--tie=^".into(), "-v".into(), voice.names()[0].into(), text.into()]);
+    args.extend(["-q".into(), "--ipa".into(), "--tie=^".into(), "-v".into(), voice.into(), text.into()]);
     let out = crate::shell::run_helper_blocking(cli, &args, std::time::Duration::from_secs(10)).ok()?;
     if !out.success() {
         return None;
@@ -509,8 +744,10 @@ static SPACE_BEFORE_PUNCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\s+([
 static SYLLABIC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\S)\x{329}").expect("regex"));
 
 /// eSpeak's multi-letter phonemes and the single letters Kokoro v1.0 learned for them (misaki).
-/// The affricate ts (last) is German only: English "its" stays two sounds.
-const MERGED: [(char, char, char); 8] = [('e', 'ɪ', 'A'), ('a', 'ɪ', 'I'), ('a', 'ʊ', 'W'), ('ɔ', 'ɪ', 'Y'), ('ə', 'ʊ', 'Q'), ('t', 'ʃ', 'ʧ'), ('d', 'ʒ', 'ʤ'), ('t', 's', 'ʦ')];
+/// The affricate ts (the eighth) is not English, where "its" stays two sounds; the last two are
+/// for his other accents and languages alone (the American "go", the Italian "zero").
+const MERGED: [(char, char, char); 10] =
+    [('e', 'ɪ', 'A'), ('a', 'ɪ', 'I'), ('a', 'ʊ', 'W'), ('ɔ', 'ɪ', 'Y'), ('ə', 'ʊ', 'Q'), ('t', 'ʃ', 'ʧ'), ('d', 'ʒ', 'ʤ'), ('t', 's', 'ʦ'), ('o', 'ʊ', 'O'), ('d', 'z', 'ʣ')];
 
 /// Multi-letter phonemes joined by `tie` as their single letters.
 fn merge(ipa: &str, tie: &str, letters: &[(char, char, char)]) -> String {
@@ -562,6 +799,36 @@ fn postprocess_en(ipa: &str) -> String {
     tidy(&s)
 }
 
+/// English in another accent of his: eSpeak's voice for the accent, in the letters the model
+/// knows from its American speakers (the r kept after a vowel, "go" as O, a flapped t as T).
+/// A Scot's r is the tongue-tip one.
+fn postprocess_accent(ipa: &str, scottish: bool) -> String {
+    let s = LANG_SWITCH.replace_all(ipa, "").replace("a:", "aː").replace("ə^l", "ᵊl");
+    let s = merge(&merge(&s, "^", &MERGED[..7]), "^", &MERGED[8..9]);
+    let s = if scottish { s.replace("ɜɹ", "əɹ").replace('ɜ', "əɹ").replace('ʉ', "u") } else { s.replace('ɚ', "əɹ").replace("ɜː", "ɜɹ").replace('ː', "").replace("ɹɹ", "ɹ") };
+    let s: String = SYLLABIC
+        .replace_all(&s, "ᵊ$1")
+        .chars()
+        .filter_map(|c| match c {
+            '^' | 'ʲ' | '\u{303}' | '\u{329}' => None,
+            'r' => Some(if scottish { 'ɾ' } else { 'ɹ' }),
+            'ɐ' => Some('ə'),
+            'ɬ' | 'ɫ' => Some('l'),
+            'g' => Some('ɡ'),
+            'ɾ' => Some('T'),
+            'ʔ' => Some('t'),
+            _ => Some(c),
+        })
+        .collect();
+    tidy(&Z_JOIN.replace_all(&s, "z$1"))
+}
+
+/// Another language's phonemes (`TONGUES`): tied sounds as the model's single letters, the
+/// rest as eSpeak writes them, which is how the model learned those languages.
+fn postprocess_tongue(ipa: &str) -> String {
+    tidy(&merge(&LANG_SWITCH.replace_all(ipa, ""), "^", &MERGED).replace(['^', '-'], ""))
+}
+
 /// German runs into Kokoro's shared symbol table, in the sounds the model says well in his
 /// voice. Measured on 2026-12-11 with Whisper reading twelve sentences back: with the uvular ʁ
 /// and the vowel ɐ, which the model hardly met in training, one word in nine came back wrong;
@@ -570,7 +837,7 @@ fn postprocess_en(ipa: &str) -> String {
 /// a plain e, which his British ə is not (it made "bitte" a "bitter"). "ach"/"ich" (x, ç) are
 /// kept, ʏ (absent from the table) is its nearest vowel y, and non-syllabic marks are dropped.
 fn postprocess_de(ipa: &str) -> String {
-    let s = merge(&LANG_SWITCH.replace_all(ipa, ""), "^", &MERGED);
+    let s = merge(&LANG_SWITCH.replace_all(ipa, ""), "^", &MERGED[..8]);
     let chars: Vec<char> = s.chars().filter(|c| !matches!(c, '^' | '\u{32F}' | '\u{361}' | '\u{35C}')).collect();
     let vowel = |c: Option<&char>| c.is_some_and(|c| "aeiouyɑɐɛɜɪɔøœʊəɒæAIWYQ".contains(*c));
     let s: String = chars
@@ -923,5 +1190,98 @@ mod tests {
             assert_eq!(p.phonemize("Right away, Sir."), p.phonemize("Right away, Sir."));
             assert!(!p.phonemize("Right away, Sir.").contains('ʁ'));
         }
+    }
+
+    #[test]
+    fn a_sentence_of_another_language_is_found() {
+        let lines: &[(Lang, &[&str])] = &[
+            (Lang::Fr, &["Bonjour, Monsieur. Le dîner sera prêt dans une demi-heure.", "Je suis désolé, le colis n'arrivera pas aujourd'hui.", "Voulez-vous que j'éteigne la lumière du salon ?", "Il fera sec toute la journée, mais ce soir il fera froid.", "Merci beaucoup, Sir."]),
+            (Lang::Es, &["Buenas tardes, señor. La cena estará lista en media hora.", "Lo siento, el paquete no llegará hoy.", "¿Quiere que apague la luz del salón?", "El próximo tren a Madrid sale en diez minutos.", "Muchas gracias, Sir."]),
+            (Lang::It, &["Buonasera, signore. La cena sarà pronta tra mezz'ora.", "Mi dispiace, il pacco non arriverà oggi.", "Il prossimo treno per Roma parte tra dieci minuti.", "Grazie mille, Sir."]),
+            (Lang::Pt, &["Boa tarde, senhor. O jantar estará pronto em meia hora.", "Lamento, a encomenda não chegará hoje.", "Quer que eu apague a luz da sala?", "Muito obrigado, Sir."]),
+            (Lang::Nl, &["Goedenavond, meneer. Het eten is over een half uur klaar.", "Het spijt me, het pakket komt vandaag niet meer aan.", "Wilt u dat ik het licht in de woonkamer uitdoe?", "Dank u wel, Sir."]),
+            (Lang::De, &["Guten Abend, Sir. Ich habe heute nicht viel Zeit.", "Ich mache das sofort und nicht später, Sir."]),
+            // A greeting alone.
+            (Lang::Fr, &["Bonsoir, Sir.", "Merci."]),
+            (Lang::Es, &["Gracias, Sir.", "Hola, Sir."]),
+            (Lang::It, &["Ciao!", "Buongiorno, Sir."]),
+            // English with foreign names and titles in it stays English.
+            (Lang::En, &["Ben, Sir.", "OS", "Yes, Sir.", "Sir.", "Now playing De La Soul, Sir.", "La La Land is on at eight, Sir.", "Playing La Bamba.", "Los Angeles", "Certainly, Sir.", "Opening Spotify.", "Paused.", "Done, Sir.", "El Paso is in Texas.", "Viva la Vida by Coldplay.", "Tour de France", "Cirque du Soleil", "The café is open.", "I met Ben van Dijk.", "Volume 40 percent.", "Lights off."]),
+        ];
+        for (lang, sentences) in lines {
+            for sentence in *sentences {
+                assert_eq!(sentence_language(sentence), *lang, "{sentence}");
+            }
+        }
+        // None of the two thousand orders Sir might say (English and German) is taken for
+        // another language, and no row's word is one that makes a phrase English.
+        fn sentences(value: &serde_json::Value, out: &mut Vec<String>) {
+            match value {
+                serde_json::Value::String(s) => out.push(s.clone()),
+                serde_json::Value::Array(a) => a.iter().for_each(|v| sentences(v, out)),
+                serde_json::Value::Object(o) => o.values().for_each(|v| sentences(v, out)),
+                _ => {}
+            }
+        }
+        let mut orders = Vec::new();
+        for file in [include_str!("../tests/fixtures/phrasings_a.json"), include_str!("../tests/fixtures/phrasings_b.json"), include_str!("../tests/fixtures/phrasings_c.json"), include_str!("../tests/fixtures/phrasings_d.json")] {
+            sentences(&serde_json::from_str(file).expect("corpus"), &mut orders);
+        }
+        assert!(orders.len() > 1500, "{}", orders.len());
+        for order in &orders {
+            assert!(matches!(sentence_language(order), Lang::En | Lang::De), "{order}");
+        }
+        for tongue in TONGUES {
+            assert!(!tongue.words.iter().any(|w| ENGLISH.contains(w)), "{:?}", tongue.lang);
+        }
+    }
+
+    #[test]
+    fn a_request_names_the_language_and_an_accent_is_named_by_a_word() {
+        for (request, lang) in [
+            ("say good morning in French", Lang::Fr),
+            ("What is thank you in Spanish?", Lang::Es),
+            ("what's the Italian word for butterfly", Lang::It),
+            ("was heißt danke auf Niederländisch", Lang::Nl),
+            ("translate that into Portuguese", Lang::Pt),
+            ("sag das bitte auf Deutsch", Lang::De),
+            ("Is the French Open on today?", Lang::En),
+            ("play some Spanish guitar music", Lang::En),
+            ("what's the weather", Lang::En),
+        ] {
+            assert_eq!(language_named(request), lang, "{request}");
+        }
+        assert_eq!([accent_named("American"), accent_named("schottischem"), accent_named("British"), accent_named("normal"), accent_named("French")], [Some(1), Some(2), Some(0), Some(0), None]);
+        // An American keeps the r and flaps the t; a Scot rolls the r.
+        assert_eq!(postprocess_accent("ðə wˈɔːɾɚɹ ɪz hˈɑːɾɚɹ ɪnðə kˈɑː^ɹ pˈɑː^ɹk", false), "ðə wˈɔTəɹ ɪz hˈɑTəɹ ɪnðə kˈɑɹ pˈɑɹk");
+        assert_eq!(postprocess_accent("ɡˌo^ʊ hˈo^ʊm lˈɪɾə^l bˈɜːd", false), "ɡˌO hˈOm lˈɪTᵊl bˈɜɹd");
+        assert_eq!(postprocess_accent("ðə wˈɔːtəɹ ɪz hˈɒtəɹ ɪnðə kˈaːr pˈaːrk", true), "ðə wˈɔːtəɹ ɪz hˈɒtəɹ ɪnðə kˈaːɾ pˈaːɾk");
+        // Another language keeps eSpeak's sounds, its tied ones as single letters.
+        assert_eq!(postprocess_tongue("ɡrˈat^sje mˈille d^zˈɛro"), "ɡrˈaʦje mˈille ʣˈɛro");
+        assert_eq!(postprocess_tongue("lə- dinˈe səʁˈa pʁˈɛ"), "lə dinˈe səʁˈa pʁˈɛ");
+    }
+
+    #[test]
+    fn other_languages_and_accents_are_read_by_their_own_voices() {
+        let p = shared();
+        if !matches!(p.backend, Backend::Library(_)) {
+            return;
+        }
+        // A whole sentence of another language, with his English "Sir".
+        let french = p.phonemize("Bonjour, Sir. Le dîner sera prêt dans une demi-heure.");
+        assert!(french.contains("dinˈe səʁˈa pʁˈɛ") && french.contains("sˌɜː") && !french.contains(['^', '-']), "{french}");
+        // A request that named the language: a word alone and what stands in quotation marks.
+        let butterfly = p.phonemize_as("Mariposa, Sir.", Lang::Es);
+        assert!(butterfly.contains("aɾipˈosa") && butterfly.contains("sˌɜː"), "{butterfly}");
+        let quoted = p.phonemize_as("In Italian it is \"grazie mille\", Sir.", Lang::It);
+        assert!(quoted.contains("ɡrˈaʦje mˈille") && quoted.contains("ɪtˈæl"), "{quoted}");
+        // The same word with no language asked for is English, as ever; a greeting is not.
+        assert!(p.phonemize("Mariposa, Sir.").contains("æɹɪp") && p.phonemize("Gracias, Sir.").contains("ɡɾˈaθjas"));
+        // His accents: the same sentence, an American's and a Scot's sounds.
+        let line = "The water is hotter in the car park.";
+        let (own, american, scottish) = (p.read(line, RP), p.read(line, (1, ACCENTS[1].1)), p.read(line, (2, ACCENTS[2].1)));
+        assert!(own.contains("wˈɔːtə") && american.contains("wˈɔTəɹ") && american.contains("pˈɑɹk") && scottish.contains("pˈaːɾk"), "{own} | {american} | {scottish}");
+        // Back in his own English afterwards.
+        assert_eq!(p.read(line, RP), own);
     }
 }

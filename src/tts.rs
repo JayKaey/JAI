@@ -2048,7 +2048,7 @@ struct ClauseCache {
 
 impl ClauseCache {
     fn key(voice: &str, speed: f32, mood: jai_voice_dsp::Mood, speech: &str) -> String {
-        format!("{voice}|{speed:.2}|{:.2}|{:.2}|{:.2}|{:.1}|{:.2}|{}", mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase())
+        format!("{voice}|{}|{speed:.2}|{:.2}|{:.2}|{:.2}|{:.1}|{:.2}|{}", crate::phonemizer::manner(), mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase())
     }
 
     fn cacheable(speech: &str) -> bool {
@@ -2184,6 +2184,7 @@ fn reload_kokoro(cfg: &JaiConfig, engine: &mut Engine, unloaded: &mut bool) {
 
 fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, events: UnboundedSender<TtsEvent>) {
     let phonemizer = Phonemizer::new(cfg.espeak_path.as_deref());
+    crate::phonemizer::set_accent(&cfg.voice_accent);
     crate::models::wait();
     let mut engine = match Kokoro::load(&cfg) {
         Ok(k) => Engine::Kokoro(Box::new(k)),
@@ -2793,11 +2794,20 @@ mod tests {
             ("sorry", "I'm afraid the parcel won't come today, Sir. The courier has moved it to Monday."),
             ("german-warm", "Guten Abend, Sir. Ich habe die Unterlagen für morgen früh vorbereitet."),
             ("german-serious", "Die Grafikkarte läuft wirklich sehr heiß, Sir. Vielleicht sollten wir eine Pause machen."),
+            ("french-warm", "Bonsoir, Sir. Le dîner sera prêt dans une demi-heure."),
+            ("spanish-warm", "Buenas tardes, Sir. La cena estará lista en media hora."),
+            ("italian-warm", "Buonasera, Sir. La cena sarà pronta tra mezz'ora."),
+            ("american-calm", "Good evening, Sir. The water in the bottle is getting hotter, and your car is parked outside."),
+            ("scottish-calm", "Good evening, Sir. The water in the bottle is getting hotter, and your car is parked outside."),
         ];
         let dir = std::path::Path::new("target/voice-samples");
         std::fs::create_dir_all(dir).unwrap();
         for (name, line) in lines {
-            let mood = jai_voice_dsp::Mood::named(name.trim_start_matches("german-")).unwrap();
+            // (A sample named for an accent is said in it; this test runs alone.)
+            if crate::phonemizer::set_accent(name).is_none() {
+                crate::phonemizer::set_accent("british");
+            }
+            let mood = jai_voice_dsp::Mood::named(name.rsplit('-').next().unwrap()).unwrap();
             for (file, reply) in [(format!("{name}.wav"), Some(mood)), (format!("{name}-plain.wav"), None)] {
                 let mut splitter = ClauseSplitter::for_text();
                 let mut clauses = splitter.push(line);

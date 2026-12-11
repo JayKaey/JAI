@@ -957,6 +957,8 @@ impl Brain {
     /// Runs one user turn end-to-end. Serialised: a new turn waits for the previous (cancelled)
     /// one to unwind so history stays consistent.
     pub async fn run_turn(&self, req: TurnRequest, tts: &TtsController, events: &UnboundedSender<BrainEvent>) {
+        // (The language this request names is the one single words of its reply are said in.)
+        crate::phonemizer::asked_for(&req.text);
         // (Someone else's turn leaves Sir's voice, players and pending questions alone.)
         let sir = self.inner.tools.caller.is_sir();
         // "Stop", "mute", "next", "weiter": carried out the moment they arrive, before waiting for
@@ -2690,7 +2692,7 @@ impl Brain {
                 "unmute" => Some("Sound restored, Sir.".into()),
                 "jai_louder" => Some("Is this better, Sir?".into()),
                 "jai_quieter" => Some("Of course, Sir. I'll keep it down.".into()),
-                "jai_faster" | "jai_slower" | "set_jai_speed" => Some("Is this better, Sir?".into()),
+                "jai_faster" | "jai_slower" | "set_jai_speed" | "set_jai_accent" => Some("Is this better, Sir?".into()),
                 // Mute, media keys and volume steps speak for themselves.
                 _ => None,
             },

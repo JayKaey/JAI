@@ -2013,6 +2013,11 @@ impl ToolContext {
                 self.config.update(|c| c.kokoro_speed = (next * 100.0).round() / 100.0);
                 Ok(format!("JAI now speaks at {:.0}% speed.", next * 100.0))
             }
+            "set_jai_accent" => {
+                let accent = crate::phonemizer::set_accent(str_arg(args, &["accent"]).unwrap_or("")).ok_or("JAI has a British, an American and a Scottish accent.")?;
+                self.config.update(|c| c.voice_accent = accent.into());
+                Ok(format!("JAI now speaks English with a {accent} accent."))
+            }
             "jai_louder" | "jai_quieter" | "set_jai_volume" | "voice_louder" | "voice_quieter" => {
                 let current = self.voice_volume.load(Ordering::Relaxed);
                 let next = match action.as_str() {
@@ -2154,10 +2159,11 @@ fn pc_tool_definitions() -> Vec<Value> {
         sites::tool_definition(),
         json!({"type": "function", "function": {
             "name": "media_and_volume_control",
-            "description": "System volume (exact %), mute, media playback keys, or JAI's own voice loudness.",
+            "description": "System volume (exact %), mute, media playback keys, or JAI's own voice: its loudness, speed and accent.",
             "parameters": {"type": "object", "properties": {
-                "action": {"type": "string", "enum": ["set_volume", "volume_up", "volume_down", "mute", "unmute", "get_volume", "play_pause", "next_track", "prev_track", "stop", "jai_louder", "jai_quieter", "set_jai_volume", "jai_faster", "jai_slower", "set_jai_speed"]},
-                "level": {"type": "integer", "description": "0-100 for set_volume, 0-200 for set_jai_volume, 60-180 (percent) for set_jai_speed, step size for volume_up/down"}
+                "action": {"type": "string", "enum": ["set_volume", "volume_up", "volume_down", "mute", "unmute", "get_volume", "play_pause", "next_track", "prev_track", "stop", "jai_louder", "jai_quieter", "set_jai_volume", "jai_faster", "jai_slower", "set_jai_speed", "set_jai_accent"]},
+                "level": {"type": "integer", "description": "0-100 for set_volume, 0-200 for set_jai_volume, 60-180 (percent) for set_jai_speed, step size for volume_up/down"},
+                "accent": {"type": "string", "enum": ["british", "american", "scottish"], "description": "The accent JAI speaks English with, for set_jai_accent"}
             }, "required": ["action"]}
         }}),
         json!({"type": "function", "function": {

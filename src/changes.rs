@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-11",
         name: "Log in, and that's it",
         entries: &[
+            new("Accents", "\"Speak with an American accent\", or a Scottish one: the same voice, other sounds.", "accents"),
+            new("Other languages", "French, Spanish, Italian, Portuguese and Dutch sentences are said as they are spoken there.", "other_languages"),
             new("A voice that rises and falls", "His melody now follows the feeling, wide or level, and he leans on the words that matter.", "living_voice"),
             better("German you can understand", "His German is clear now: a tongue-tip r, and \"bitte\" no longer sounds like \"bitter\"."),
             fixed("\"Sir\" in German", "In a German sentence he says \"Sir\" the English way, no longer \"Sier\"."),
@@ -1069,6 +1071,20 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "accents",
+        title: "Accents",
+        what: "His English can wear another accent: American or Scottish, besides his own British one. Ask for it and he answers in it at once; \"drop the accent\" brings his own back. It is the same voice with the same colour and the same feelings, only the sounds of the words change: an American keeps the r after a vowel and softens the t in \"water\", a Scot rolls the r.",
+        say: &["speak with an American accent", "speak with a Scottish accent", "drop the accent"],
+        know: "The accent is kept until you change it, across restarts too. Only his English changes: German and other languages are said as before. The short replies he keeps ready are rendered anew in the accent the first time each is needed, so the very first one may come a moment later.",
+    },
+    Explanation {
+        id: "other_languages",
+        title: "Other languages",
+        what: "A whole sentence in French, Spanish, Italian, Portuguese or Dutch is now said the way it is spoken there, in his own voice, with \"Sir\" still the English word. When you name the language in your request, single words of his answer and what he puts in quotation marks are said in it too, so \"gracias\" sounds Spanish and not like an English word. He still answers in English unless you ask for something else.",
+        say: &["say good evening in French", "what is thank you in Spanish?", "translate that into Italian"],
+        know: "Those five are in because they were measured: a speech recogniser understood every Spanish, Italian and Portuguese word he said, and nearly every French and Dutch one. Polish, Swedish and Turkish came out too unclear and are left out. A further language is one row in a table, not new code. A time or a sum inside such a sentence is still said in English.",
+    },
     Explanation {
         id: "living_voice",
         title: "A voice that rises and falls",

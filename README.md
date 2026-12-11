@@ -142,6 +142,20 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   tongue, a glide after a vowel ("für"), a clear "-e" and an open "-er", so that "bitte" and
   "bitter" stay apart. Whisper, reading twelve German sentences back, got one word in nine
   wrong before and one in a hundred now. "Sir" stays the English word in a German sentence.
+- **Other languages.** A whole sentence in French, Spanish, Italian, Portuguese or Dutch is read
+  by that language's eSpeak voice and said in his own voice ("Bonjour, Sir. Le dîner sera prêt.").
+  A sentence counts as one of them when it holds two of the language's commonest words and no
+  English one. When your request names the language ("say thank you in Spanish", "was heißt
+  danke auf Italienisch"), single words of the reply and what stands in quotation marks are said
+  in it too. A language he is to learn is one row in `phonemizer::TONGUES` (eSpeak's voice, its
+  names, its commonest words); these five are in because Whisper understood them in his voice
+  (Spanish, Italian, Portuguese: every word; French one in twenty-three wrong, Dutch one in
+  twelve), and Polish, Swedish and Turkish are not (one in four and worse). A time or a sum
+  inside such a sentence is still said in English.
+- **Accents.** "Speak with an American accent", "speak with a Scottish accent", "drop the
+  accent" (German: "sprich mit amerikanischem Akzent"): his English is read by eSpeak's voice for
+  that accent, in the same voice. It is kept (`voice_accent` in the settings file) until you
+  change it; German and the other languages are not touched.
 
 He stays light: the language engine runs with flash attention and an 8-bit cache
 (`-fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256`), the router answers greedily under a grammar that

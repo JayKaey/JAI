@@ -271,6 +271,9 @@ pub struct JaiConfig {
     pub kokoro_voices_archive_path: String,
     pub kokoro_voice: String,
     pub kokoro_speed: f32,
+    /// The accent of his English: "british" (his own), "american" or "scottish"
+    /// (`phonemizer::set_accent`; "speak with an American accent").
+    pub voice_accent: String,
     /// How much the voice's pitch movement is flattened around each clause's median (0 = off,
     /// 0.35 = the film voice's level intonation; `fish_zero_shot_tts::flatten_f0`).
     pub voice_f0_flatten: f32,
@@ -707,6 +710,7 @@ impl Default for JaiConfig {
             kokoro_voices_archive_path: crate::models::KOKORO_V1_VOICES.to_string(),
             kokoro_voice: env("KOKORO_VOICE", crate::tts::JAI_VOICE),
             kokoro_speed: crate::tts::JAI_VOICE_SPEED,
+            voice_accent: "british".into(),
             voice_f0_flatten: crate::fish_zero_shot_tts::DEFAULT_F0_FLATTEN,
             tts_threads: 0,
             tts_gpu: false,

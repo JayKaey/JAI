@@ -1077,6 +1077,10 @@ static VOICE_FASTER: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:speak|talk) (?:a (?:bit|little) |much )?(?:faster|quicker)$|^sprich (?:etwas |ein bisschen )?schneller$|^rede schneller$"));
 static VOICE_SLOWER: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:speak|talk) (?:a (?:bit|little) |much )?(?:slower|more slowly)$|^sprich (?:etwas |ein bisschen )?langsamer$|^rede langsamer$"));
+/// "Speak with an American accent", "sprich mit schottischem Akzent", "drop the accent".
+static VOICE_ACCENT: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:speak|talk)(?: english)? (?:with|in)|use|do|put on|switch to) (?:an? |your )?(american|scottish|scots|british|english|normal) accent(?: again)?$|^(?:sprich|rede) (?:wieder )?mit (?:einem )?(amerikanisch|schottisch|britisch|englisch|normal)e[mn] akzent$|^(?:drop|lose) the accent$|^sprich wieder ohne akzent$")
+});
 static FIND_FILE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:find|search for|look for|locate|where is|wheres|where are|wo ist|wo sind|finde|such|suche)\s+(?:my |the |meine |meinen |mein |die |das |den )?(.{2,60}?)$")
 });
@@ -1334,6 +1338,15 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     }
     if VOICE_SLOWER.is_match(s) {
         return tool("media_and_volume_control", json!({ "action": "jai_slower" }));
+    }
+    if let Some(c) = VOICE_ACCENT.captures(s) {
+        // (No accent named: "drop the accent" is his own again.)
+        let accent = match c.iter().skip(1).flatten().next().map(|m| m.as_str()) {
+            Some(word) if word.starts_with("am") => "american",
+            Some(word) if word.starts_with("sc") => "scottish",
+            _ => "british",
+        };
+        return tool("media_and_volume_control", json!({ "action": "set_jai_accent", "accent": accent }));
     }
     if let Some(c) = OPEN_FILE.captures(s) {
         let name = c.iter().skip(1).flatten().map(|m| m.as_str().trim()).find(|n| !n.is_empty())?;
@@ -6933,6 +6946,10 @@ mod tests {
         assert_eq!(name("What's slowing down my PC?"), Some("top_processes"));
         assert_eq!(name("Warum ist mein PC so langsam?"), Some("top_processes"));
         assert_eq!(tool("Speak a bit faster").unwrap().1["action"], "jai_faster");
+        assert_eq!(tool("Speak with an American accent").unwrap().1, json!({"action": "set_jai_accent", "accent": "american"}));
+        assert_eq!(tool("Sprich mit schottischem Akzent").unwrap().1["accent"], "scottish");
+        assert_eq!(tool("Use your British accent again").unwrap().1["accent"], "british");
+        assert_eq!(tool("Drop the accent").unwrap().1["accent"], "british");
         assert_eq!(tool("Find my tax return pdf").unwrap().1, json!({"query": "tax return pdf"}));
         assert_eq!(tool("Open budget.xlsx").unwrap().1, json!({"query": "budget.xlsx", "open": true}));
         assert_eq!(name("Find a good restaurant nearby"), None, "not a file");
