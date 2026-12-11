@@ -663,6 +663,8 @@ mod tests {
         assert_eq!(t(r"D:\SteamLibrary\steamapps\common\Grand Theft Auto V\UnityCrashHandler64.exe", "UnityCrashHandler64.exe"), None);
         assert_eq!(t(r"D:\SteamLibrary\steamapps\common\Grand Theft Auto V\crashpad_handler.exe", "crashpad_handler.exe"), None);
         assert_eq!(t(r"C:\Program Files (x86)\Steam\steamapps\common\SteamVR\bin\win64\vrserver.exe", "vrserver.exe"), None);
+        // (jai.log 2026-12-11: starting Steam counted as a game, by the runtime it brings on Linux.)
+        assert_eq!(t("/home/max/.local/share/Steam/steamapps/common/SteamLinuxRuntime_4/pressure-vessel/bin/pv-bwrap", "pv-bwrap"), None);
         assert_eq!(t(r"C:\Program Files\Epic Games\Launcher\Portal\Binaries\Win64\EpicGamesLauncher.exe", "EpicGamesLauncher.exe"), None);
         assert_eq!(t(r"C:\Riot Games\Riot Client\RiotClientServices.exe", "RiotClientServices.exe"), None);
         assert_eq!(t(r"C:\Program Files (x86)\Steam\steam.exe", "steam.exe"), None);

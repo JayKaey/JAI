@@ -98,6 +98,7 @@ pub const RELEASES: &[Release] = &[
             fixed("Opening apps on Linux", "\"Open Claude\" opens the app of your menu, in front; with no window to show he says so."),
             better("One note for lost logins", "Logins that no longer open are told once, with the words that fix them all."),
             better("No more memory notes", "When a game starts he no longer tells how much memory Firefox and others hold."),
+            fixed("Steam is no game", "Starting Steam on Linux no longer counts as starting a game."),
             fixed("Your journal by the weekday", "\"What did I do on Friday?\" works on a Friday too: he reads last Friday's entry."),
         ],
     },
