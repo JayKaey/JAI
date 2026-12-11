@@ -886,7 +886,7 @@ window there all the same.
 ## Linux
 
 On Linux J.A.I. is made for KDE Plasma 6 (Wayland) on Arch. The same crate builds on Linux; the
-`Linux` GitHub workflow builds it on Ubuntu, runs the tests of the Linux parts and keeps
+`Linux` GitHub workflow builds it on Ubuntu, runs every test (one that fails turns it red) and keeps
 `target/release/jai` as the run's artifact, and on Arch checks the KDE parts against a real KWin
 without a screen (`live_checks::kde`). To build it yourself on Arch:
 

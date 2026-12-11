@@ -1,5 +1,5 @@
-# J.A.I. for Linux: builds the program on Ubuntu and runs the tests of what is Linux's own; on
-# Arch, checks the KDE parts against a real KWin without a screen.
+# J.A.I. for Linux: builds the program on Ubuntu and runs every test; on Arch, checks the KDE parts
+# against a real KWin without a screen.
 # The built program is kept as this run's artifact (`jai-linux-x86_64`), never released.
 name: Linux
 
@@ -36,33 +36,21 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Build
         run: cargo build --release
-      - name: Tests of the Linux parts
-        shell: bash
-        run: |
-          code=0
-          cargo test --release -- installer::tests::a_linux_pc installer::tests::the_engine_keeps kit_pc:: screen_context:: workbench:: fleet:: changes:: \
-            kde:: plasma:: tray:: x11:: window_tiler:: camera_feed:: features::tests::xdg_ apps::tests::desktop_exec \
-            media::tests::mpris_ audio_mixer::tests::pactl_ instant_replay::tests::a_screenshot kit_games::tests::video_memory \
-            file_ops::tests::file_uri network_radar::tests::linux_ network_guardian::tests::linux_ vault::tests::the_key_file \
-            --test-threads=4 2>&1 | tee tests.txt || code=$?
-          echo "::notice title=Linux tests::$(grep '^test result' tests.txt)"
-          awk "$FAILURES" tests.txt
-          exit $code
-      # Every other test too, on Linux: told as warnings, not yet required (some read a Windows PC).
+      # Each test counts (the owner, 2026-12-11): one that fails turns the check red.
       - name: The whole suite
         shell: bash
-        continue-on-error: true
-        timeout-minutes: 30
+        timeout-minutes: 45
         run: |
           code=0
-          cargo test --release -- --test-threads=4 2>&1 | tee all.txt || code=$?
-          echo "::notice title=Whole suite on Linux::$(grep '^test result' all.txt)"
-          awk "$FAILURES" all.txt | sed 's/^::error::/::warning::/'
-          # (A step shows ten warnings at most: every failed test's name in one notice.)
-          failed="$(grep -E '^    [a-z0-9_]+(::[a-z0-9_]+)+$' all.txt | tr -d ' ' | tr '\n' ' ')" || true
+          cargo test --release -- --test-threads=4 2>&1 | tee tests.txt || code=$?
+          echo "::notice title=Whole suite on Linux::$(grep '^test result' tests.txt)"
+          awk "$FAILURES" tests.txt
+          # (A step shows ten errors at most: every failed test's name in one notice.)
+          failed="$(grep -E '^    [a-z0-9_]+(::[a-z0-9_]+)+$' tests.txt | tr -d ' ' | tr '\n' ' ')" || true
           [ -z "$failed" ] || echo "::notice title=Failed on Linux::$failed"
           exit $code
       - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
         with:
           name: jai-linux-x86_64
           path: target/release/jai

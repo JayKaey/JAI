@@ -59,21 +59,17 @@ pub fn command(s: &str) -> Option<Value> {
 /// A day gone by as Sir names it: "Tuesday", "last Tuesday", "yesterday", "3 days ago", "the
 /// 1st of December", "Dienstag", "vor 3 Tagen".
 fn past_day(said: &str, today: NaiveDate) -> Option<NaiveDate> {
-    let words: Vec<&str> = said.split_whitespace().collect();
-    let last = words.iter().any(|w| matches!(*w, "last" | "letzten" | "letzte" | "vergangenen"));
-    let s = words.iter().filter(|w| !matches!(**w, "last" | "letzten" | "letzte" | "vergangenen" | "the" | "on" | "am")).copied().collect::<Vec<_>>().join(" ");
+    let s = said.split_whitespace().filter(|w| !matches!(*w, "last" | "letzten" | "letzte" | "vergangenen" | "the" | "on" | "am")).collect::<Vec<_>>().join(" ");
     match s.as_str() {
         "yesterday" | "gestern" => return today.pred_opt(),
-        "day before yesterday" | "the day before yesterday" | "vorgestern" => return today.checked_sub_days(chrono::Days::new(2)),
+        "day before yesterday" | "vorgestern" => return today.checked_sub_days(chrono::Days::new(2)),
         "today" | "heute" => return Some(today),
         _ => {}
     }
     const DAYS: [[&str; 2]; 7] = [["monday", "montag"], ["tuesday", "dienstag"], ["wednesday", "mittwoch"], ["thursday", "donnerstag"], ["friday", "freitag"], ["saturday", "samstag"], ["sunday", "sonntag"]];
     if let Some(n) = DAYS.iter().position(|names| names.contains(&s.as_str())) {
-        let mut back = (today.weekday().num_days_from_monday() + 7 - n as u32) % 7;
-        if back == 0 && last {
-            back = 7;
-        }
+        // (Today's own weekday is the one a week ago: today itself he calls "today".)
+        let back = (today.weekday().num_days_from_monday() + 6 - n as u32) % 7 + 1;
         return today.checked_sub_days(chrono::Days::new(back.into()));
     }
     static AGO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(\d+)\s+days?\s+ago|vor\s+(\d+)\s+tagen)$"));
@@ -300,7 +296,8 @@ mod tests {
         let day = |s: &str| past_day(s, today).map(|d| d.format("%Y-%m-%d").to_string());
         assert_eq!(day("tuesday").as_deref(), Some("2026-12-01"));
         assert_eq!(day("last tuesday").as_deref(), Some("2026-12-01"));
-        assert_eq!(day("thursday").as_deref(), Some("2026-12-03"));
+        assert_eq!(day("friday").as_deref(), Some("2026-11-27"));
+        assert_eq!(day("thursday").as_deref(), Some("2026-11-26"), "today's own name: a week ago");
         assert_eq!(day("last thursday").as_deref(), Some("2026-11-26"));
         assert_eq!(day("yesterday").as_deref(), Some("2026-12-02"));
         assert_eq!(day("3 days ago").as_deref(), Some("2026-11-30"));

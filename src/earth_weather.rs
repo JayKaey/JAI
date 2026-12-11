@@ -853,6 +853,8 @@ mod tests {
         assert_eq!(said(Some("tomorrow morning")), said(Some("morgen früh")));
         assert_eq!(said(Some("this weekend")), "This weekend in Rome, Sir: Saturday 21 degrees and overcast, with a 40 percent chance of rain; Sunday 19 degrees and clear sky.");
         assert!(said(Some("am Wochenende")).starts_with("This weekend in Rome, Sir: Saturday"));
+        let sunday = today + Days::days(3); // (only today is left of it)
+        assert!(forecast_said(&demo_forecast(sunday), &asked_days(Some("this weekend"), sunday), "Rome", sunday).starts_with("Today in Rome it'll be 17 degrees"));
         assert!(said(None).starts_with("The next three days in Rome, Sir: Today 17 degrees and partly cloudy; Tomorrow"), "{}", said(None));
         assert!(said(Some("next week")).starts_with("Next week in Rome, Sir: highs from "), "{}", said(Some("next week")));
         assert!(said(Some("next week")).contains("with rain likely on"));
@@ -903,8 +905,8 @@ mod tests {
             let card = st.readings.forecast.as_ref().expect("the card");
             assert_eq!((card.place.as_str(), card.days.len(), card.days[0].date), ("Tokyo", 3, Local::now().date_naive() + Days::days(1)));
         }
-        let out = rt.block_on(earth::run(&json!({"view": "earth", "action": "show_forecast", "place": "Rome", "day": "this weekend"}))).unwrap();
-        assert!(out.contains("\nSpoken: This weekend in Rome, Sir: "), "{out}");
+        let out = rt.block_on(earth::run(&json!({"view": "earth", "action": "show_forecast", "place": "Rome", "day": "the next few days"}))).unwrap();
+        assert!(out.contains("\nSpoken: The next three days in Rome, Sir: "), "{out}");
         assert_eq!(earth::state().marker.as_ref().map(|m| m.name.clone()).as_deref(), Some("Rome"));
         // The layers on and off, by their names.
         rt.block_on(earth::run(&json!({"view": "earth", "action": "show_wind"}))).unwrap();
