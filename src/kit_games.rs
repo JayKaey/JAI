@@ -437,48 +437,8 @@ pub fn on_change(was: Option<String>, now: Option<String>) {
             if let Some(line) = crate::kit_pc::restart_note_for_game() {
                 crate::announcements::say(line);
             }
-            // The memory the game wants, held by programs open beside it: named once, the
-            // biggest closed after his yes.
-            tokio::spawn(async {
-                let list = tokio::task::spawn_blocking(crate::diagnostics::top_processes).await.unwrap_or_default();
-                if let Some((line, order)) = hogs_line(&hogs(&list)) {
-                    crate::hud_lines::offer(&order);
-                    crate::announcements::say(line);
-                }
-            });
         }
     }
-}
-
-/// Programs that are safe to close for a game (never his players, Discord, a launcher, the game
-/// itself or Windows), with the name to say.
-const CLOSABLE: &[(&str, &str)] = &[
-    ("chrome", "Chrome"), ("msedge", "Edge"), ("firefox", "Firefox"), ("opera", "Opera"), ("brave", "Brave"),
-    ("code", "VS Code"), ("devenv", "Visual Studio"), ("idea64", "IntelliJ"), ("rider64", "Rider"), ("blender", "Blender"),
-    ("photoshop", "Photoshop"), ("afterfx", "After Effects"), ("resolve", "DaVinci Resolve"), ("teams", "Teams"), ("ms-teams", "Teams"),
-    ("slack", "Slack"), ("obsidian", "Obsidian"), ("notion", "Notion"), ("vmware-vmx", "VMware"), ("virtualboxvm", "VirtualBox"),
-];
-/// Below this a program is not worth closing for a game.
-const HOG_MB: f64 = 800.0;
-
-/// The closable programs holding the most memory: (name to say, process, MB), up to three.
-pub fn hogs(list: &[crate::diagnostics::ProcessUsage]) -> Vec<(&'static str, String, f64)> {
-    let mut out: Vec<(&'static str, String, f64)> = list
-        .iter()
-        .filter(|p| p.memory_mb >= HOG_MB)
-        .filter_map(|p| CLOSABLE.iter().find(|(stem, _)| p.name.eq_ignore_ascii_case(stem)).map(|(_, said)| (*said, p.name.to_lowercase(), p.memory_mb)))
-        .collect();
-    out.sort_by(|a, b| b.2.total_cmp(&a.2));
-    out.truncate(3);
-    out
-}
-
-/// "Chrome holds 3.2 GB and VS Code 1.8 GB beside the game, Sir. Shall I close Chrome?" and the
-/// order his yes runs.
-pub fn hogs_line(hogs: &[(&str, String, f64)]) -> Option<(String, String)> {
-    let (said, process, _) = hogs.first()?;
-    let parts: Vec<String> = hogs.iter().enumerate().map(|(i, (n, _, mb))| format!("{n}{} {:.1} GB", if i == 0 { " holds" } else { "" }, mb / 1024.0)).collect();
-    Some((format!("{} beside the game, Sir. Shall I close {said}?", crate::briefing::join_and(&parts)), format!("close {process}")))
 }
 
 fn finish(game: &str, at: chrono::DateTime<chrono::Local>) {
@@ -1126,18 +1086,6 @@ not a row
         assert!(nudge_due(at(15, 22, 5), true, Some("22:00".into()), &mut last).is_none(), "once a night");
         assert!(nudge_due(at(13, 23, 0), true, Some("22:00".into()), &mut None).is_none(), "Friday is no school night");
         assert!(nudge_due(at(16, 22, 30), false, Some("22:00".into()), &mut None).is_none(), "only while he plays");
-    }
-
-    #[test]
-    fn memory_hogs_beside_a_game_are_named_and_only_closable_ones() {
-        let p = |name: &str, mb: f64| crate::diagnostics::ProcessUsage { name: name.into(), cpu_pct: 1.0, memory_mb: mb, count: 1 };
-        let list = [p("chrome", 3276.8), p("javaw", 6100.0), p("Discord", 1500.0), p("Code", 1843.2), p("Sonora", 900.0), p("msedge", 700.0), p("slack", 1000.0), p("blender", 900.0), p("jai", 2500.0), p("svchost", 2000.0)];
-        let found = hogs(&list);
-        assert_eq!(found.iter().map(|h| h.0).collect::<Vec<_>>(), ["Chrome", "VS Code", "Slack"], "biggest first, three at most; never the game, Discord, his player, JAI or Windows; Edge under the floor");
-        let (line, order) = hogs_line(&found).expect("a line");
-        assert_eq!(line, "Chrome holds 3.2 GB, VS Code 1.8 GB and Slack 1.0 GB beside the game, Sir. Shall I close Chrome?");
-        assert_eq!(order, "close chrome");
-        assert_eq!(hogs_line(&hogs(&[p("javaw", 6100.0), p("msedge", 500.0)])), None, "nothing worth closing: nothing said");
     }
 
     /// His account from Steam's sign-in list, the sales from the store's answer (its real shape,
