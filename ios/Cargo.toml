@@ -2,7 +2,7 @@
 # of its own, as setup/ is: never part of J.A.I.'s crate above it, built by .github/workflows/ios.yml.
 [package]
 name = "jai-ios"
-version = "3.18.0"
+version = "3.19.0"
 edition = "2021"
 publish = false
 
