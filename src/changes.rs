@@ -94,6 +94,12 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-11",
         name: "Log in, and that's it",
         entries: &[
+            new("Protocols that depend on more", "Two claps play music; two claps and \"party time\" do something else: ONLY IF in the window.", "protocol_conditions"),
+            new("Toggles", "\"When I snap my fingers, play or pause the music\"; any protocol can do two things in turn.", "protocol_toggles"),
+            better_see("A protocol in one sentence", "Type \"when I clap twice, open Spotify\" in the Protocol window; it even names itself.", "protocols"),
+            fixed("Back from the corner", "His small window flies home to the middle in one smooth move; it no longer jumps about."),
+            fixed("Quiet in the corner", "Talk that isn't meant for him no longer brings his small window out."),
+            fixed("Samples look like samples", "The example in an empty text field is faint now; it looked as if you had typed it."),
             new("Signing in made simple", "\"Log into Google\": its own page opens, you log in, and he fills in and tests the rest.", "sign_in"),
             fixed("Opening apps on Linux", "\"Open Claude\" opens the app of your menu, in front; with no window to show he says so."),
             better("One note for lost logins", "Logins that no longer open are told once, with the words that fix them all."),
@@ -1060,6 +1066,20 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "protocol_conditions",
+        title: "Protocols that depend on more",
+        what: "One start can do different things. Under ONLY IF in the Protocol window a protocol asks for more than its start: words you say right after it, music playing or not, a game running or not, a program open or closed, a time of day, weekdays or the weekend. So two claps play music, two claps and \"party time\" open your party, and two claps during a game do a third thing. Of the protocols one start sets off, the one that asks for most runs in place of the others.",
+        say: &["open the protocol window", "when I clap twice and say party time, open Spotify", "when Discord starts and no music is playing, play my rock playlist", "when I snap my fingers and a game is running, mute Discord"],
+        know: "After a clap he waits two seconds for your words; when none come, the protocol that asks for none runs. \"I say something\" takes any words. Nothing is asked when you name the protocol, say its phrase or press RUN NOW.",
+    },
+    Explanation {
+        id: "protocol_toggles",
+        title: "Toggles",
+        what: "\"Play or pause the music\" is one order: it pauses what plays and plays what is paused, so a finger snap becomes a music switch. Any protocol can be a toggle: switch on \"the next time I do something else\" in the Protocol window and give it a second list of steps. It runs the first list, the next time the second, then the first again.",
+        say: &["play or pause the music", "when I snap my fingers, play or pause the music", "when I snap my fingers, open Spotify, the next time close Spotify"],
+        know: "Where one list starts music and the other stops it, he goes by what plays now, not by whose turn it is. Whose turn it is he forgets when he restarts.",
+    },
     Explanation {
         id: "sign_in",
         title: "Signing in",

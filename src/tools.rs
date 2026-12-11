@@ -1805,12 +1805,10 @@ impl ToolContext {
                     let summary: Vec<String> = apps.iter().map(|a| format!("{} on Monitor {}{}", apps::display_name(&a.process), a.monitor, if a.maximized { " (maximised)" } else { "" })).collect();
                     self.protocols
                         .save(Protocol {
-                            when: Vec::new(),
                             name: name.to_string(),
                             description: str_arg(args, &["description"]).map(String::from).unwrap_or_else(|| format!("Captured workspace: {}.", summary.join(", "))),
-                            trigger_phrases: Vec::new(),
                             steps,
-                            quiet: false,
+                            ..Protocol::default()
                         })
                         .map(|p| {
                             // (A desk layout just kept is his by its name at once: "the
@@ -1833,7 +1831,8 @@ impl ToolContext {
                     // Every step starts at once (Sir, 2026-12-03), his own words too when the fast
                     // path knows them; "wait 10 seconds" holds back what follows it. A question, or
                     // words only the language model understands, follow as if he had said them.
-                    let (mut phases, told) = protocols::phases(&p.steps, args["message"] == true);
+                    let due = self.protocols.due(&p, !p.next.is_empty() && crate::music::is_playing().await);
+                    let (mut phases, told) = protocols::phases(&due, args["message"] == true);
                     let because = str_arg(args, &["because"]);
                     if let Some(news) = because.filter(|_| told) {
                         let _ = self.stark.events.send(crate::stark::StarkEvent::Alert(news.to_string()));
@@ -1968,16 +1967,18 @@ impl ToolContext {
                 let list = |key: &str| -> Vec<String> {
                     args.get(key).and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default()
                 };
-                self.protocols
-                    .save(Protocol {
-                        when: Vec::new(),
+                // (In one sentence of his, it names itself.)
+                let p = match str_arg(args, &["sentence"]).and_then(crate::conditions::protocol_of) {
+                    Some(p) => Protocol { name: crate::conditions::name_for(&p, &self.protocols), ..p },
+                    None => Protocol {
                         name: name.to_string(),
                         description: str_arg(args, &["description"]).unwrap_or("").to_string(),
                         trigger_phrases: list("trigger_phrases"),
                         steps: protocols::parse_steps(args),
-                        quiet: false,
-                    })
-                    .map(|p| format!("Protocol '{}' saved with {} step(s); say \"engage {} protocol\".", p.name, p.steps.len(), p.name))
+                        ..Protocol::default()
+                    },
+                };
+                self.protocols.save(p).map(|p| format!("Done, Sir. The {} is saved.", protocols::display_name(&p.name)))
             }
             "delete" | "remove" => {
                 if self.protocols.delete(name) {

@@ -2599,9 +2599,7 @@ impl Brain {
                 }
                 "delete" | "remove" => Some("Done, Sir. That protocol is gone.".into()),
                 // (Their results are said as they are: what changed, or what it does.)
-                "add_step" | "add_steps" | "remove_step" | "rename" | "update" | "change" | "describe" | "explain" | "steps" | "edit" | "open" | "open_editor" => Some(out.to_string()),
-                // (Reached by Sir's yes to "Did you mean: create a protocol called …?".)
-                "create" | "save" | "add" => Some(format!("Done, Sir. The {} is saved.", crate::protocols::display_name(args["protocol_name"].as_str().or(args["name"].as_str()).unwrap_or("new")))),
+                "add_step" | "add_steps" | "remove_step" | "rename" | "update" | "change" | "describe" | "explain" | "steps" | "edit" | "open" | "open_editor" | "create" | "save" | "add" => Some(out.to_string()),
                 // Its line was said as it started (`activating`); afterwards only what failed.
                 _ => out.lines().any(|l| l.trim_start().starts_with("FAIL ")).then(|| "One or two of its steps failed, Sir; the details are in the log.".to_string()),
             },

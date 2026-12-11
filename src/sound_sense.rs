@@ -721,11 +721,19 @@ pub fn voice(his: bool, score: f32, bar: f32) -> bool {
 }
 
 static AWAITED: AtomicBool = AtomicBool::new(false);
+static WORDS_AWAITED: AtomicBool = AtomicBool::new(false);
 static WATCHED: Mutex<Option<Instant>> = Mutex::new(None);
 
-/// Whether a rule or a protocol waits on a sound (`kit_notes` looks every few seconds).
-pub fn set_awaited(on: bool) {
+/// Whether a rule or a protocol waits on a sound, and whether one waits for words right after
+/// it (`kit_notes` looks every few seconds).
+pub fn set_awaited(on: bool, words: bool) {
     AWAITED.store(on, Ordering::Release);
+    WORDS_AWAITED.store(words, Ordering::Release);
+}
+
+/// Whether a protocol waits for words right after a sound.
+pub fn words_awaited() -> bool {
+    WORDS_AWAITED.load(Ordering::Acquire)
 }
 
 /// The protocol window shows what is heard: the radar listens while it does.

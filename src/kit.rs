@@ -148,6 +148,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::kit_notes::birthday_command(original).map(|a| ("birthdays", a)))
         .or_else(|| crate::kit_voice::spell_command(s, original).map(|a| ("spell_word", a)))
         .or_else(|| crate::kit_notes::sleep_command(s).map(|a| ("sleep_timer", a)))
+        // ("When I clap twice and say party time, …", before the plain "whenever …, …".)
+        .or_else(|| crate::conditions::command(original).map(|a| ("manage_stark_protocol", a)))
         .or_else(|| crate::kit_notes::rule_command(s).map(|a| ("whenever_rule", a)))
         .or_else(|| crate::kit_screen::brightness_command(s).map(|a| ("monitor_brightness", a)))
         .or_else(|| crate::kit_screen::layout_command(s).map(|a| ("desk_layout", a)))

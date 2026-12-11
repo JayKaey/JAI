@@ -1561,8 +1561,11 @@ fn vad_thread(
                 let over = heard.len().saturating_sub(48_000);
                 heard.drain(..over);
                 // (Not listening, he hears no claps or knocks either: Sir, 2026-11-26.)
-                let listening = !assistant_speaking && !ptt && mic_test.is_none() && !machine.in_utterance() && !crate::listening_lock::is_locked();
-                if let Some(ev) = radar.process(frame, listening) {
+                let speaks = machine.in_utterance();
+                let listening = !assistant_speaking && !ptt && mic_test.is_none() && !speaks && !crate::listening_lock::is_locked();
+                // (Words right after a clap, where a protocol waits for some: it is told now.)
+                let cut = if speaks && crate::sound_sense::words_awaited() { radar.cut_short() } else { None };
+                if let Some(ev) = radar.process(frame, listening).or(cut) {
                     let wanted = awaited
                         || match ev {
                             AcousticEvent::Claps { count: 2 } => flags & CLAP != 0,
@@ -1573,9 +1576,11 @@ fn vad_thread(
                         };
                     if wanted {
                         info!("[RADAR] {ev:?}");
-                        // The sound model hears it from 300 ms before it began, a second at least.
+                        // The sound model hears it from 300 ms before it began, a second at least
+                        // (without the words that cut it short).
                         let keep = (((radar.span_ms() + 300.0) * 16.0) as usize).clamp(16_000, 48_000);
-                        let _ = events.send(AudioEvent::Acoustic(ev, heard.iter().skip(heard.len().saturating_sub(keep)).copied().collect()));
+                        let words = if cut.is_some() { 4_800 } else { 0 };
+                        let _ = events.send(AudioEvent::Acoustic(ev, heard.iter().skip(heard.len().saturating_sub(keep)).take(keep - words).copied().collect()));
                     }
                 }
             } else {
@@ -1658,6 +1663,9 @@ fn vad_thread(
             }
             controls.noise_floor.store(machine.noise_floor().to_bits(), Ordering::Relaxed);
             controls.in_speech.store(machine.in_utterance(), Ordering::Release);
+            if machine.in_utterance() {
+                crate::conditions::speaking();
+            }
             // The live line: while he speaks, the words so far go out now and then.
             if !machine.in_utterance() {
                 live_at = None;

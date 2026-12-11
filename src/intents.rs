@@ -4611,7 +4611,11 @@ static PAUSE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:pause|stop|halt)\s+(?:the\s+|my\s+)?(?:music|song|track|playback|spotify|sonora|playlist)$|^pause$|^(?:musik|lied|song)\s+(?:pausieren|stoppen|anhalten|aus)$|^(?:pausier|pausiere|stopp|stoppe)\s+(?:die\s+)?musik$|^musik pause$|^pausieren$|^pausiere$|^(?:turn|switch)\s+off\s+(?:the\s+|my\s+)?music$|^(?:turn|switch)\s+(?:the\s+|my\s+)?music\s+off$|^music\s+off$|^(?:mach|mache|schalt|schalte|dreh|drehe)\s+(?:die\s+|meine\s+)?musik\s+aus$")
 });
 static RESUME_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:resume|continue|unpause)(?:\s+(?:the\s+)?(?:music|song|track|playback))?$|^play(?:\s+(?:some\s+|the\s+|my\s+)?music)?$|^play music$|^musik\s+(?:weiter|fortsetzen|an)$|^spiel weiter$|^fortsetzen$|^weiter$|^abspielen$|^play pause$|^(?:turn|switch)\s+on\s+(?:the\s+|my\s+)?music$|^(?:turn|switch)\s+(?:the\s+|my\s+)?music\s+(?:back\s+)?on$|^music\s+(?:back\s+)?on$|^(?:mach|mache|schalt|schalte)\s+(?:die\s+|meine\s+)?musik\s+(?:wieder\s+)?an$")
+    re(r"^(?:resume|continue|unpause)(?:\s+(?:the\s+)?(?:music|song|track|playback))?$|^play(?:\s+(?:some\s+|the\s+|my\s+)?music)?$|^play music$|^musik\s+(?:weiter|fortsetzen|an)$|^spiel weiter$|^fortsetzen$|^weiter$|^abspielen$|^(?:turn|switch)\s+on\s+(?:the\s+|my\s+)?music$|^(?:turn|switch)\s+(?:the\s+|my\s+)?music\s+(?:back\s+)?on$|^music\s+(?:back\s+)?on$|^(?:mach|mache|schalt|schalte)\s+(?:die\s+|meine\s+)?musik\s+(?:wieder\s+)?an$")
+});
+/// Plays it or pauses it, whichever it is not doing (a toggle: Sir, 2026-12-11).
+static TOGGLE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:play pause|(?:play|start|resume|pause|stop) (?:or|and|/) (?:play|start|resume|pause|stop) (?:the |my )?(?:music|song|playback)|(?:toggle|switch) between (?:play|playing|pause|pausing|stop|stopping) and (?:play|playing|pause|pausing|stop|stopping)(?: (?:the |my )?(?:music|song))?|toggle (?:the |my )?(?:music|song|playback)(?: on (?:and|or) off)?|(?:(?:turn|switch) )?(?:the |my )?music on (?:and|or) off|(?:schalte? )?(?:die )?musik (?:an (?:oder|und) aus|umschalten|um)|(?:spiel|starte|pausiere|stoppe) oder (?:spiel|starte|pausiere|stoppe) (?:die )?musik)$")
 });
 /// Verbs that may start music when a playlist / song is named explicitly. ("Shuffle X" is "play
 /// X" with shuffle on, "queue up X" Sonora's queue: `music_command` reads them first.)
@@ -4758,11 +4762,14 @@ fn music_command(s: &str) -> Option<Intent> {
     if LIST_PLAYLISTS.is_match(s) {
         return music(json!({ "action": "list_playlists" }));
     }
+    if TOGGLE_MUSIC.is_match(s) {
+        return music(json!({ "action": "toggle" }));
+    }
     if PAUSE_MUSIC.is_match(s) {
         return music(json!({ "action": "pause" }));
     }
     if RESUME_MUSIC.is_match(s) {
-        return music(json!({ "action": if s == "play pause" { "toggle" } else { "resume" } }));
+        return music(json!({ "action": "resume" }));
     }
     if NEXT.is_match(s) {
         return music(json!({ "action": "next_track" }));
@@ -6305,6 +6312,17 @@ mod tests {
         assert_eq!(tool("Snap Chrome to the left").unwrap().1, json!({"action": "snap_left", "target_window": "chrome"}));
         assert_eq!(tool("Maximize Spotify").unwrap().1, json!({"action": "maximize", "target_window": "spotify"}));
         assert_eq!(tool("Spotify minimieren").unwrap().1, json!({"action": "minimize", "target_window": "spotify"}));
+    }
+
+    /// Sir, 2026-12-11: "when e.g. I snap my fingers then it toggles if he plays or stops music".
+    #[test]
+    fn one_order_plays_the_music_or_pauses_it() {
+        for said in ["Play or pause the music.", "Pause or play the music", "Start or stop the music", "Play or stop music", "Toggle the music", "Toggle between playing and pausing the music", "Music on or off", "Turn the music on or off", "Play/pause", "Musik an oder aus", "Musik umschalten"] {
+            assert_eq!(tool(said), Some(("control_music", json!({"action": "toggle"}))), "{said}");
+        }
+        for (said, action) in [("Turn the music on", "resume"), ("Musik aus", "pause"), ("Stop the music", "pause")] {
+            assert_eq!(tool(said), Some(("control_music", json!({"action": action}))), "{said}");
+        }
     }
 
     #[test]

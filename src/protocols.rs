@@ -22,6 +22,7 @@ use crate::widgets::WidgetEngine;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};
 use std::time::Duration;
@@ -168,6 +169,7 @@ impl Step {
             }
             ("control_music", Some("pause")) => "Pause the music".into(),
             ("control_music", Some("resume")) => "Resume the music".into(),
+            ("control_music", Some("toggle")) => "Play or pause the music".into(),
             ("control_music", _) => format!("Play {}", text(&["playlist_name", "song_name", "query"]).unwrap_or_else(|| "music".into())),
             ("media_and_volume_control", Some("set_volume")) => format!("Set the volume to {} %", text(&["level"]).unwrap_or_default()),
             ("spawn_native_window", _) => format!("Open the {} window", text(&["title", "live"]).unwrap_or_else(|| "extra".into()).replace('_', " ")),
@@ -189,7 +191,7 @@ impl Step {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
 pub struct Protocol {
     pub name: String,
     #[serde(default)]
@@ -198,10 +200,17 @@ pub struct Protocol {
     #[serde(default)]
     pub trigger_phrases: Vec<String>,
     pub steps: Vec<Step>,
+    /// A toggle's other steps: what it does every second time (`ProtocolStore::due`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub next: Vec<Step>,
     /// When it runs by itself, in the rules' words (`kit_notes::when_of`): "Minecraft starts",
     /// "every day at 7:30", "Max comes online", "I start a game".
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub when: Vec<String>,
+    /// What else must be so for that (`conditions::if_of`): "I say party time" right after it,
+    /// "no music is playing".
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub only_if: Vec<String>,
     /// It starts without "Activating the …" (his switch in the protocol window).
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub quiet: bool,
@@ -267,6 +276,8 @@ struct FocusSession {
 struct Inner {
     conn: Option<Mutex<Connection>>,
     protocols: RwLock<Vec<Protocol>>,
+    /// The toggles whose other steps are next.
+    turned: Mutex<HashSet<String>>,
     focus: Mutex<Option<FocusSession>>,
     focus_generation: Mutex<u64>,
 }
@@ -346,6 +357,7 @@ impl ProtocolStore {
             inner: Arc::new(Inner {
                 conn: conn.map(Mutex::new),
                 protocols: RwLock::new(protocols),
+                turned: Mutex::default(),
                 focus: Mutex::new(None),
                 focus_generation: Mutex::new(0),
             }),
@@ -361,6 +373,22 @@ impl ProtocolStore {
     pub fn get(&self, name: &str) -> Option<Protocol> {
         let k = key(name);
         self.list().into_iter().find(|p| p.name == k)
+    }
+
+    /// The steps a protocol runs now: a toggle's other ones every second time. Where the one
+    /// list sets music going and the other stops it, what plays decides.
+    pub fn due(&self, p: &Protocol, playing: bool) -> Vec<Step> {
+        let other = !p.next.is_empty()
+            && match (music(&p.steps), music(&p.next)) {
+                (Some(true), Some(false)) => playing,
+                (Some(false), Some(true)) => !playing,
+                // shortcut: which is next is forgotten at a restart; keep it in the database if that is missed.
+                _ => {
+                    let mut turned = self.inner.turned.lock().unwrap_or_else(|e| e.into_inner());
+                    !turned.insert(p.name.clone()) && turned.remove(&p.name)
+                }
+            };
+        if other { p.next.clone() } else { p.steps.clone() }
     }
 
     fn publish_triggers(&self) {
@@ -392,10 +420,10 @@ impl ProtocolStore {
         if p.steps.is_empty() {
             return Err("A protocol needs at least one step.".into());
         }
-        if p.steps.len() > MAX_STEPS {
+        if p.steps.len().max(p.next.len()) > MAX_STEPS {
             return Err(format!("A protocol may have at most {MAX_STEPS} steps."));
         }
-        if let Some(bad) = p.steps.iter().find(|s| FORBIDDEN_STEPS.contains(&s.tool.as_str())) {
+        if let Some(bad) = p.steps.iter().chain(&p.next).find(|s| FORBIDDEN_STEPS.contains(&s.tool.as_str())) {
             return Err(format!("'{}' cannot be a protocol step.", bad.tool));
         }
         p.trigger_phrases.retain(|t| !t.trim().is_empty());
@@ -480,6 +508,18 @@ fn step(tool: &str, args: Value) -> Step {
     Step { tool: tool.into(), args }
 }
 
+/// Whether steps set music going (true) or stop it (false).
+fn music(steps: &[Step]) -> Option<bool> {
+    steps.iter().find_map(|s| {
+        let call = if s.tool == ORDER { as_call(s.args["order"].as_str()?)? } else { s.clone() };
+        match (call.tool.as_str(), call.args["action"].as_str()?) {
+            ("control_music", "play" | "play_from_playlist" | "pick_music" | "resume") => Some(true),
+            ("control_music", "pause" | "stop" | "stop_all") => Some(false),
+            _ => None,
+        }
+    })
+}
+
 /// Applications the music step launches itself: their window is placed after it.
 const PLAYERS: &[&str] = &["spotify", "sonora", "music", "apple music", "itunes", "vlc", "tidal", "deezer", "foobar2000", "youtube music"];
 
@@ -539,8 +579,6 @@ pub fn built_in(name: &str) -> bool {
 fn starter_protocols() -> Vec<Protocol> {
     vec![
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "house party".into(),
             description: "Music on, volume up, party colours.".into(),
             trigger_phrases: vec!["party time".into(), "party mode".into()],
@@ -549,10 +587,9 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("media_and_volume_control", json!({ "action": "set_volume", "level": 65 })),
                 step("configure_interface", json!({ "accent_color": "magenta" })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "gaming".into(),
             description: "Steam up, Discord on Monitor 2, JaysRock playing, volume at 40 %, JAI silent while a full-screen game runs.".into(),
             trigger_phrases: vec!["gaming mode".into(), "zeit zu zocken".into(), "game time".into()],
@@ -563,10 +600,9 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("media_and_volume_control", json!({ "action": "set_volume", "level": 40 })),
                 step("set_response_modality", json!({ "mode": "custom_condition", "custom_condition": "mute_when_fullscreen_app_active" })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "coding".into(),
             description: "VS Code on Monitor 1, the browser and live PC stats on Monitor 2, focus music.".into(),
             trigger_phrases: vec!["coding mode".into(), "time to code".into(), "zeit zu coden".into()],
@@ -576,10 +612,9 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("spawn_native_window", json!({ "live": "pc_stats", "title": "PC Stats", "monitor": 2, "width": 520, "height": 640 })),
                 step("control_music", json!({ "action": "play", "playlist_name": "Jays Focus" })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "study".into(),
             description: "A 50-minute focus session, the timetable and the course files on screen, quiet focus music.".into(),
             trigger_phrases: vec!["study mode".into(), "time to study".into(), "lernmodus".into(), "zeit zu lernen".into()],
@@ -590,10 +625,9 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("control_music", json!({ "action": "play", "playlist_name": "Jays Focus" })),
                 step("media_and_volume_control", json!({ "action": "set_volume", "level": 25 })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "modding".into(),
             description: "VS Code on Monitor 1, the browser and live PC stats on Monitor 2, focus music; a failed Gradle build shows up as a card.".into(),
             trigger_phrases: vec!["modding mode".into(), "time to mod".into(), "zeit zu modden".into()],
@@ -604,10 +638,9 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("control_music", json!({ "action": "play", "playlist_name": "Jays Focus" })),
                 step("media_and_volume_control", json!({ "action": "set_volume", "level": 30 })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "music and chill".into(),
             description: "Spotify on Monitor 2 with JaysRock, volume at 35 %, the HUD as just the core.".into(),
             trigger_phrases: vec!["music and chill".into(), "chill mode".into(), "chill time".into()],
@@ -617,10 +650,9 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("media_and_volume_control", json!({ "action": "set_volume", "level": 35 })),
                 step("configure_interface", json!({ "layout": "orb" })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "clean slate".into(),
             description: "Stealth: music paused, JAI's extra windows closed, every window out of the way.".into(),
             trigger_phrases: vec!["clear my desk".into(), "clean up my screen".into(), "stealth protocol".into(), "stealth mode".into()],
@@ -629,14 +661,14 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("close_native_window", json!({ "id": "all" })),
                 step("window_management", json!({ "action": "minimize_all" })),
             ],
+            ..Protocol::default()
         },
         Protocol {
-            when: Vec::new(),
-            quiet: false,
             name: "focus".into(),
             description: "A 25-minute focus session (silent except alerts).".into(),
             trigger_phrases: vec![],
             steps: vec![step("focus_mode", json!({ "action": "start", "minutes": 25 }))],
+            ..Protocol::default()
         },
     ]
 }
@@ -698,15 +730,17 @@ pub fn display_name(name: &str) -> String {
 }
 
 /// Its steps in plain words, numbered: "1. Open Steam; 2. Play my rock playlist".
-fn steps_said(p: &Protocol) -> String {
-    p.steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, s.words())).collect::<Vec<_>>().join("; ")
+fn steps_said(steps: &[Step]) -> String {
+    steps.iter().enumerate().map(|(i, s)| format!("{}. {}", i + 1, s.words())).collect::<Vec<_>>().join("; ")
 }
 
 /// What a protocol does ("what does the gaming protocol do").
 pub fn described(p: &Protocol) -> String {
-    let when = if p.when.is_empty() { String::new() } else { format!(" It runs by itself when {}.", p.when.join(", or when ")) };
+    let only_if: String = p.only_if.iter().map(|line| format!(", and {line}")).collect();
+    let when = if p.when.is_empty() { String::new() } else { format!(" It runs by itself when {}{only_if}.", p.when.join(", or when ")) };
+    let next = if p.next.is_empty() { String::new() } else { format!(" The next time: {}.", steps_said(&p.next)) };
     let also = if p.trigger_phrases.is_empty() { String::new() } else { format!(" You can also say \"{}\".", p.trigger_phrases.join("\" or \"")) };
-    format!("The {}, Sir: {}.{when}{also}", display_name(&p.name), steps_said(p))
+    format!("The {}, Sir: {}.{next}{when}{also}", display_name(&p.name), steps_said(&p.steps))
 }
 
 /// The step he means: its number ("step 2", "the second step", "the last one") or its words.
@@ -752,7 +786,7 @@ pub fn edit(was: &Protocol, action: &str, args: &Value) -> Result<(Protocol, Str
             format!("Done, Sir. The {shown} will {words} as well; that makes {} steps.", p.steps.len())
         }
         "remove_step" => {
-            let at = which_step(&p.steps, said).ok_or_else(|| format!("The {shown} has no step \"{said}\", Sir. Its steps: {}.", steps_said(&p)))?;
+            let at = which_step(&p.steps, said).ok_or_else(|| format!("The {shown} has no step \"{said}\", Sir. Its steps: {}.", steps_said(&p.steps)))?;
             if p.steps.len() == 1 {
                 return Err(format!("That is the {shown}'s only step, Sir. Say \"delete the {} protocol\" to let it go.", p.name));
             }
@@ -781,7 +815,7 @@ pub fn edit(was: &Protocol, action: &str, args: &Value) -> Result<(Protocol, Str
             if let Some(new) = str_arg(args, &["new_name"]) {
                 p.name = new.to_string();
             }
-            format!("Done, Sir. The {} now does this: {}.", display_name(&key(&p.name)), steps_said(&p))
+            format!("Done, Sir. The {} now does this: {}.", display_name(&key(&p.name)), steps_said(&p.steps))
         }
     };
     Ok((p, line))
@@ -904,10 +938,11 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({"type": "function", "function": {
             "name": "manage_stark_protocol",
-            "description": "Stark Protocols: named workspace setups and routines. execute_protocol (\"initiate coding protocol\": launches apps, moves windows to their monitors, opens live windows, starts music); capture_current_workspace (\"save my current setup as Gaming Protocol\": records every open app's monitor, position and size, your live windows and the playlist); list; describe (its steps); edit (opens it in the protocol window); create (steps [{tool, args}], or {tool: \"order\", args: {order: \"open Spotify\"}} for a step in Sir's words); add_step / remove_step (step: in Sir's words, or its number); rename (new_name); update (only what is given changes); delete.",
+            "description": "Stark Protocols: named workspace setups and routines. execute_protocol (\"initiate coding protocol\": launches apps, moves windows to their monitors, opens live windows, starts music); capture_current_workspace (\"save my current setup as Gaming Protocol\": records every open app's monitor, position and size, your live windows and the playlist); list; describe (its steps); edit (opens it in the protocol window); create (steps [{tool, args}], or {tool: \"order\", args: {order: \"open Spotify\"}} for a step in Sir's words; or only sentence: \"when I clap twice and say party time, open Spotify\"); add_step / remove_step (step: in Sir's words, or its number); rename (new_name); update (only what is given changes); delete.",
             "parameters": {"type": "object", "properties": {
                 "action": {"type": "string", "enum": ["execute_protocol", "capture_current_workspace", "list", "describe", "edit", "create", "add_step", "remove_step", "rename", "update", "delete"]},
                 "protocol_name": {"type": "string"},
+                "sentence": {"type": "string"},
                 "step": {"type": "string"},
                 "new_name": {"type": "string"},
                 "description": {"type": "string"},
@@ -961,12 +996,10 @@ mod tests {
 
         let saved = store
             .save(Protocol {
-                when: Vec::new(),
-                quiet: false,
                 name: "Movie Night Protocol".into(),
-                description: String::new(),
                 trigger_phrases: vec!["movie time".into()],
                 steps: parse_steps(&json!({"steps": [{"tool": "media_and_volume_control", "arguments": {"action": "set_volume", "level": 30}}]})),
+                ..Protocol::default()
             })
             .unwrap();
         assert_eq!(saved.name, "movie night");
@@ -975,7 +1008,7 @@ mod tests {
         // or a tool's call, and the protocol window reads both in plain words.
         let lines = ["open Spotify", "media_and_volume_control {\"action\":\"set_volume\",\"level\":30}"];
         store
-            .save(Protocol { name: "daddy".into(), description: String::new(), trigger_phrases: vec!["Wake up, Daddy's home!".into()], when: vec!["Max comes online".into()], quiet: false, steps: lines.iter().filter_map(|l| Step::of_line(l)).collect() })
+            .save(Protocol { name: "daddy".into(), trigger_phrases: vec!["Wake up, Daddy's home!".into()], when: vec!["Max comes online".into()], steps: lines.iter().filter_map(|l| Step::of_line(l)).collect(), ..Protocol::default() })
             .unwrap();
         // (Every store another test opens publishes its own phrases: the table is published
         // again before each look, and the phrase is withdrawn at once.)
@@ -994,7 +1027,7 @@ mod tests {
         assert_eq!(daddy.steps[1], Step { tool: "media_and_volume_control".into(), args: json!({"action": "set_volume", "level": 30}) });
         assert_eq!(daddy.steps.iter().map(Step::words).collect::<Vec<_>>(), ["open Spotify", "Set the volume to 30 %"]);
         assert_eq!(Step::of_line("  "), None);
-        assert!(store.save(Protocol { name: "loop".into(), description: String::new(), trigger_phrases: vec![], when: vec![], quiet: false, steps: vec![step("protocols", json!({}))] }).is_err());
+        assert!(store.save(Protocol { name: "loop".into(), steps: vec![step("protocols", json!({}))], ..Protocol::default() }).is_err());
         assert!(store.delete("movie night"));
 
         // The Stark Protocols Sir names: study, modding, gaming, house party.
@@ -1057,7 +1090,7 @@ mod tests {
     #[test]
     fn a_protocol_is_changed_a_step_at_a_time() {
         let steps = |lines: &[&str]| lines.iter().filter_map(|l| Step::of_line(l)).collect::<Vec<_>>();
-        let p = Protocol { name: "gaming".into(), description: String::new(), trigger_phrases: vec!["gaming mode".into()], when: vec!["Minecraft starts".into()], quiet: false, steps: steps(&["open Steam", "open Discord", "play my rock playlist"]) };
+        let p = Protocol { name: "gaming".into(), trigger_phrases: vec!["gaming mode".into()], when: vec!["Minecraft starts".into()], steps: steps(&["open Steam", "open Discord", "play my rock playlist"]), ..Protocol::default() };
         let (added, line) = edit(&p, "add_step", &json!({"step": "set the volume to 30"})).expect("added");
         assert_eq!(added.steps.last(), Step::of_line("set the volume to 30").as_ref());
         assert_eq!((added.when.clone(), added.trigger_phrases.clone()), (p.when.clone(), p.trigger_phrases.clone()), "what starts it stays");
@@ -1120,5 +1153,24 @@ mod tests {
         assert!(saved.quiet && store.get("gaming").unwrap().quiet);
         assert!(!serde_json::to_string(&Protocol { quiet: false, ..saved.clone() }).unwrap().contains("quiet"), "a protocol that speaks stores as before");
         assert!(serde_json::from_str::<Protocol>(&serde_json::to_string(&saved).unwrap()).unwrap().quiet);
+    }
+
+    /// Sir, 2026-12-11: a toggle does one thing, and the next time the other; where the one sets
+    /// music going and the other stops it, what plays decides.
+    #[test]
+    fn a_toggle_does_the_one_thing_then_the_other() {
+        let steps = |line: &str| Step::of_line(line).into_iter().collect::<Vec<_>>();
+        let store = ProtocolStore::in_memory();
+        let toggle = Protocol { name: "toggle".into(), when: vec!["I snap my fingers".into()], only_if: vec!["no game is running".into()], steps: steps("open Spotify"), next: steps("close Spotify"), ..Protocol::default() };
+        let toggle = store.save(toggle).unwrap();
+        assert_eq!((0..3).map(|_| store.due(&toggle, false)[0].words()).collect::<Vec<_>>(), ["open Spotify", "close Spotify", "open Spotify"]);
+        let said = described(&toggle);
+        assert!(said.contains("The next time: 1. close Spotify.") && said.contains("when I snap my fingers, and no game is running."), "{said}");
+        let music = Protocol { steps: steps("play my rock playlist"), next: steps("pause the music"), ..toggle.clone() };
+        assert_eq!([true, false, false].map(|playing| store.due(&music, playing)[0].words()), ["pause the music", "play my rock playlist", "play my rock playlist"]);
+        assert!(store.save(Protocol { next: vec![step("protocols", json!({}))], ..toggle.clone() }).is_err());
+        assert_eq!(serde_json::from_str::<Protocol>(&serde_json::to_string(&toggle).unwrap()).unwrap(), toggle);
+        let plain = serde_json::to_string(&store.get("gaming").unwrap()).unwrap();
+        assert!(!plain.contains("only_if") && !plain.contains("next"), "one without them stores as before: {plain}");
     }
 }

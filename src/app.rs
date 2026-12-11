@@ -78,6 +78,12 @@ fn in_conversation(began_in_window: bool, held_words: bool, held_audio: Option<b
     began_in_window || held_words || held_audio == Some(true) || window_open || turn_active
 }
 
+/// What he is at while a sound is still being written down (nobody has spoken to him yet).
+pub const TRANSCRIBING: &str = "Transcribing…";
+
+/// Utterances being transcribed right now.
+pub static STT_PENDING: AtomicUsize = AtomicUsize::new(0);
+
 /// Silence put between two stitched pieces of audio (16 kHz samples, 150 ms).
 const STITCH_GAP_SAMPLES: usize = 16_000 * 150 / 1000;
 /// Whisper hears at most 30 s: stitched audio keeps its newest 28 s.
@@ -175,8 +181,6 @@ struct Inner {
     turn_audio: Mutex<Option<(Vec<f32>, u32)>>,
     /// Utterances decide about stitching one after the other (a later one waits for the earlier).
     utterance_order: tokio::sync::Mutex<()>,
-    /// Utterances being transcribed right now.
-    stt_pending: AtomicUsize,
     /// How Sir last talked to JAI (voice macros run their steps the same way).
     last_source: Mutex<InputSource>,
     /// A voice macro is running its steps.
@@ -276,7 +280,6 @@ impl Jai {
                 live_decode: Mutex::new(None),
                 turn_audio: Mutex::new(None),
                 utterance_order: tokio::sync::Mutex::new(()),
-                stt_pending: AtomicUsize::new(0),
                 last_source: Mutex::new(InputSource::Voice),
                 macro_running: AtomicBool::new(false),
                 heard: Mutex::new(crate::ears::RollingSpeechTranscriptBuffer::default()),
@@ -1051,9 +1054,9 @@ impl Jai {
                     }
                     info!("[STT] Whisper is not ready yet; the speech waits for it.");
                 }
-                self.set_state("thinking", "Transcribing…");
+                self.set_state("thinking", TRANSCRIBING);
                 let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
-                self.inner.stt_pending.fetch_add(1, Ordering::AcqRel);
+                STT_PENDING.fetch_add(1, Ordering::AcqRel);
                 let app = self.clone();
                 tokio::spawn(async move {
                     if waits {
@@ -1064,7 +1067,7 @@ impl Jai {
                         WAITING.fetch_sub(1, Ordering::AcqRel);
                     }
                     app.process_utterance(u, epoch).await;
-                    app.inner.stt_pending.fetch_sub(1, Ordering::AcqRel);
+                    STT_PENDING.fetch_sub(1, Ordering::AcqRel);
                 });
             }
             AudioEvent::MicTest { pcm, peak, rms, mic } => {
@@ -1351,7 +1354,7 @@ impl Jai {
         info!("[RADAR] {ev:?} → {}", sound.name());
         let settings = self.inner.config.read(|c| c.acoustic.clone());
         let stark = &self.tools().stark;
-        if crate::kit_notes::heard(self.tools(), sound) {
+        if crate::kit_notes::heard(self.tools(), sound).await {
             stark.pulse(&["acoustic", "ears", "brain"], false);
             return;
         }
@@ -1562,7 +1565,7 @@ impl Jai {
             let mut quiet = Duration::ZERO;
             loop {
                 tokio::time::sleep(Duration::from_millis(200)).await;
-                let busy = app.inner.controls.in_speech.load(Ordering::Acquire) || app.inner.stt_pending.load(Ordering::Acquire) > 0;
+                let busy = app.inner.controls.in_speech.load(Ordering::Acquire) || STT_PENDING.load(Ordering::Acquire) > 0;
                 quiet = if busy { Duration::ZERO } else { quiet + Duration::from_millis(200) };
                 let still_mine = app.inner.carry_audio.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.id == id);
                 if !still_mine {
@@ -1588,9 +1591,9 @@ impl Jai {
                     ended_at: c.at,
                 };
                 let epoch = app.inner.speech_epoch.load(Ordering::Acquire);
-                app.inner.stt_pending.fetch_add(1, Ordering::AcqRel);
+                STT_PENDING.fetch_add(1, Ordering::AcqRel);
                 app.process_utterance(u, epoch).await;
-                app.inner.stt_pending.fetch_sub(1, Ordering::AcqRel);
+                STT_PENDING.fetch_sub(1, Ordering::AcqRel);
             }
         });
     }
@@ -1617,7 +1620,7 @@ impl Jai {
             let mut quiet = Duration::ZERO;
             loop {
                 tokio::time::sleep(Duration::from_millis(200)).await;
-                let busy = app.inner.controls.in_speech.load(Ordering::Acquire) || app.inner.stt_pending.load(Ordering::Acquire) > 0;
+                let busy = app.inner.controls.in_speech.load(Ordering::Acquire) || STT_PENDING.load(Ordering::Acquire) > 0;
                 quiet = if busy { Duration::ZERO } else { quiet + Duration::from_millis(200) };
                 let still_mine = app.inner.carry.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.id == id);
                 if !still_mine {
@@ -1884,8 +1887,19 @@ impl Jai {
         // A voice clearly not his: among what he heard, and for the rules that wait on one.
         if let Some(j) = judged.filter(|_| !scripted) {
             if crate::sound_sense::voice(j.his, j.score, j.bar) {
-                crate::kit_notes::heard(self.tools(), crate::sound_sense::Sound::SomeoneElse);
+                let tools = self.tools().clone();
+                tokio::spawn(async move { crate::kit_notes::heard(&tools, crate::sound_sense::Sound::SomeoneElse).await });
             }
+        }
+        // The words a protocol waits for after a clap or whatever set it off: no order of their
+        // own, in his voice alone while it is locked to his.
+        let his = !lock_on || speech_ms < crate::speaker_id::SHORT_MS || judged.is_none_or(|j| j.his);
+        if his && crate::conditions::said_next(&transcript.text, u.ended_at) {
+            info!("[PROTOCOL] The words one waits for: '{}'", transcript.text);
+            crate::hud_lines::settled(&transcript.text);
+            self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("protocol".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
+            self.rest_state();
+            return;
         }
         let (jai_focused, gaming) = foreground_context().await;
         // A voice he asked "who am I speaking with?" answers with its name.
@@ -2526,7 +2540,7 @@ impl Jai {
     /// JAI rests — he never stays stuck in the thinking state.
     async fn settle_turn(&self, id: String) {
         tokio::time::sleep(Duration::from_secs(12)).await;
-        let stuck = self.hud_state().state == "thinking" && !self.inner.controls.speaking_or_tail() && self.inner.stt_pending.load(Ordering::Acquire) == 0;
+        let stuck = self.hud_state().state == "thinking" && !self.inner.controls.speaking_or_tail() && STT_PENDING.load(Ordering::Acquire) == 0;
         if !stuck {
             return;
         }

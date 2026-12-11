@@ -1313,6 +1313,8 @@ pub struct Orb {
     phase: OrbPhase,
     since: Instant,
     from: Rect,
+    /// How far out of the background it was as this flight began.
+    from_out: f32,
     to: Rect,
     /// Since when nothing is going on (while it is out).
     quiet: Option<Instant>,
@@ -1333,7 +1335,7 @@ pub struct OrbFrame {
 
 impl Default for Orb {
     fn default() -> Self {
-        Self { phase: OrbPhase::Home, since: Instant::now(), from: Rect::NOTHING, to: Rect::NOTHING, quiet: None, in_hand: false, seen_at: None }
+        Self { phase: OrbPhase::Home, since: Instant::now(), from: Rect::NOTHING, from_out: 0.0, to: Rect::NOTHING, quiet: None, in_hand: false, seen_at: None }
     }
 }
 
@@ -1342,66 +1344,60 @@ impl Orb {
         self.phase == OrbPhase::Home
     }
 
+    /// The corner it goes to, rests in or comes back from.
+    pub fn spot(&self) -> Rect {
+        self.to
+    }
+
+    /// Where it has got to, and how far out of the background it is there.
+    fn at(&self, now: Instant, home: Rect) -> (Rect, f32) {
+        let t = ease(now.saturating_duration_since(self.since).as_secs_f32() / FLIGHT.as_secs_f32());
+        match self.phase {
+            OrbPhase::Leaving => (between(self.from, self.to, t), self.from_out + (1.0 - self.from_out) * t),
+            OrbPhase::Returning => (between(self.from, home, t), self.from_out * (1.0 - t)),
+            OrbPhase::Home | OrbPhase::Out => (self.to, 1.0),
+        }
+    }
+
     /// One step at `now`. `busy`: he listens, thinks, speaks or works; `hidden`: the emblem on
-    /// the background cannot be seen; `home`: that emblem on the screen (pixels); `corner`:
-    /// where the orb rests on the monitor Sir is using (asked only when it sets out). None: it
-    /// is at home, part of the background.
+    /// the background cannot be seen; `home`: where it leaves that emblem and goes back into it
+    /// (pixels); `corner`: where the orb rests on the monitor Sir is using (asked only when it
+    /// sets out). None: it is at home, part of the background.
     pub fn step(&mut self, now: Instant, busy: bool, hidden: bool, home: Rect, corner: impl FnOnce() -> Rect) -> Option<OrbFrame> {
-        let flown = |since: Instant| now.saturating_duration_since(since).as_secs_f32() / FLIGHT.as_secs_f32();
+        let landed = now.saturating_duration_since(self.since) >= FLIGHT;
+        let (here, out) = self.at(now, home);
         match self.phase {
             OrbPhase::Home => {
                 if !(busy && hidden) {
                     return None;
                 }
-                (self.phase, self.since, self.from, self.to, self.quiet) = (OrbPhase::Leaving, now, home, corner(), None);
+                (self.phase, self.since, self.from, self.from_out, self.to, self.quiet) = (OrbPhase::Leaving, now, home, 0.0, corner(), None);
             }
             // (The emblem is seen again: back to it at once, from where it is, busy or not. Sir,
             // 2026-11-14: "the orb should only move to the corner when the big orb is blocked by
             // something. If not then it should show the original big orb." Not out of his hand.)
-            OrbPhase::Leaving if !hidden => {
-                let here = between(self.from, self.to, ease(flown(self.since)));
-                (self.phase, self.since, self.from) = (OrbPhase::Returning, now, here);
+            OrbPhase::Leaving | OrbPhase::Out if !hidden && !self.in_hand => {
+                (self.phase, self.since, self.from, self.from_out) = (OrbPhase::Returning, now, here, out);
             }
-            OrbPhase::Out if !hidden && !self.in_hand => {
-                (self.phase, self.since, self.from) = (OrbPhase::Returning, now, self.to);
-            }
-            OrbPhase::Leaving => {
-                if flown(self.since) >= 1.0 {
-                    (self.phase, self.since, self.quiet) = (OrbPhase::Out, now, None);
-                }
-            }
+            OrbPhase::Leaving if landed => (self.phase, self.since, self.quiet) = (OrbPhase::Out, now, None),
+            OrbPhase::Out if busy => self.quiet = None,
             OrbPhase::Out => {
-                if busy {
-                    self.quiet = None;
-                } else if now.saturating_duration_since(*self.quiet.get_or_insert(now)) >= LINGER {
-                    (self.phase, self.since, self.from) = (OrbPhase::Returning, now, self.to);
+                if now.saturating_duration_since(*self.quiet.get_or_insert(now)) >= LINGER {
+                    (self.phase, self.since, self.from, self.from_out) = (OrbPhase::Returning, now, here, out);
                 }
             }
-            OrbPhase::Returning => {
-                if busy && hidden {
-                    // Called again on the way back: it turns round where it is.
-                    let here = between(self.from, home, ease(flown(self.since)));
-                    (self.phase, self.since, self.from, self.quiet) = (OrbPhase::Leaving, now, here, None);
-                } else if flown(self.since) >= 1.0 {
-                    self.phase = OrbPhase::Home;
-                    return None;
-                }
+            // Called again on the way back: it turns round where it is.
+            OrbPhase::Returning if busy && hidden => {
+                (self.phase, self.since, self.from, self.from_out, self.quiet) = (OrbPhase::Leaving, now, here, out, None);
             }
+            OrbPhase::Returning if landed => {
+                self.phase = OrbPhase::Home;
+                return None;
+            }
+            OrbPhase::Leaving | OrbPhase::Returning => {}
         }
-        Some(match self.phase {
-            OrbPhase::Leaving => {
-                let t = ease(flown(self.since));
-                // (Turned round mid-way it starts nearer the corner: as far out as it then was.)
-                let whole = (self.to.center() - home.center()).length().max(1.0);
-                let start = 1.0 - ((self.to.center() - self.from.center()).length() / whole).clamp(0.0, 1.0);
-                OrbFrame { rect: between(self.from, self.to, t), out: start + (1.0 - start) * t, phase: self.phase }
-            }
-            OrbPhase::Returning => {
-                let t = ease(flown(self.since));
-                OrbFrame { rect: between(self.from, home, t), out: 1.0 - t, phase: self.phase }
-            }
-            _ => OrbFrame { rect: self.to, out: 1.0, phase: OrbPhase::Out },
-        })
+        let (rect, out) = self.at(now, home);
+        Some(OrbFrame { rect, out, phase: self.phase })
     }
 
     /// Its window is not on show yet: the flight out of the background waits for it, so it
@@ -1418,7 +1414,7 @@ impl Orb {
         // (A pixel of rounding is no other place.)
         let elsewhere = (to.min - self.to.min).length() > 2.0 || (to.width() - self.to.width()).abs() > 0.5;
         if self.phase == OrbPhase::Out && !self.in_hand && elsewhere {
-            (self.phase, self.since, self.from, self.to) = (OrbPhase::Leaving, now, self.to, to);
+            (self.phase, self.since, self.from, self.from_out, self.to) = (OrbPhase::Leaving, now, self.to, 1.0, to);
         }
     }
 
@@ -1808,6 +1804,27 @@ mod tests {
         let still = waiting.step(ms(310), true, true, home, || rest).unwrap();
         assert!((still.rect.center() - home.center()).length() < 1.0 && still.out < 0.01, "{still:?}");
         assert_eq!(waiting.step(ms(900), true, true, home, || rest).unwrap().phase, OrbPhase::Out, "and then it flies as ever");
+    }
+
+    /// Sir, 2026-12-11: going back to the middle "he is bugging around". Its window moved and
+    /// changed its size in every frame, which the screen shows as two steps. It only moves now,
+    /// and what shows of it runs evenly down to nothing where it goes in.
+    #[test]
+    fn the_orb_keeps_its_size_all_the_way_home() {
+        let rest = corner([0, 0, 2560, 1392], 168, None);
+        let home = Rect::from_center_size(pos2(1280.0, 720.0), rest.size());
+        let t0 = Instant::now();
+        let ms = |n: u64| t0 + Duration::from_millis(n);
+        let mut orb = Orb::default();
+        orb.step(ms(0), true, true, home, || rest);
+        orb.step(ms(600), true, true, home, || rest);
+        let flight: Vec<OrbFrame> = (700..1_300).step_by(8).map_while(|n| orb.step(ms(n), true, false, home, || rest)).collect();
+        assert!(orb.is_home() && flight.len() > 60, "{} frames", flight.len());
+        assert!(flight.iter().all(|f| (f.rect.size() - rest.size()).length() < 0.01), "one size all the way");
+        assert!(flight.windows(2).all(|two| two[1].out <= two[0].out && two[0].out - two[1].out < 0.06), "no jump in what shows");
+        let (first, last) = (flight[0], flight[flight.len() - 1]);
+        assert_eq!((first.rect, first.out), (rest, 1.0));
+        assert!(last.out < 0.01 && (last.rect.center() - home.center()).length() < 3.0, "{last:?}");
     }
 
     /// Sir, 2026-11-14: "the orb should only move to the corner when the big orb is blocked by

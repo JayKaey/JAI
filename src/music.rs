@@ -2442,6 +2442,13 @@ pub async fn now_playing() -> Option<NowPlaying> {
     sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")))
 }
 
+/// Whether music plays: what a music player plays where there is one, else anything (a tab).
+pub async fn is_playing() -> bool {
+    let all = sessions().await;
+    let player = |s: &NowPlaying| crate::music_lyrics::is_music_player(&s.app);
+    all.iter().any(|s| s.playing && (player(s) || !all.iter().any(player)))
+}
+
 /// The media session of one player.
 async fn session_of(app: &str) -> Option<NowPlaying> {
     let app = app.to_lowercase();

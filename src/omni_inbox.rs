@@ -166,7 +166,7 @@ impl OmniInbox {
 
     async fn handle(&self, tools: &ToolContext, m: WhatsAppMessage) {
         // Sir's own rules and protocols for a message from this sender come first.
-        let ruled = crate::kit_notes::wrote(tools, &m);
+        let ruled = crate::kit_notes::wrote(tools, &m).await;
         // Group chats left out: only Sir's rules about its writer hear a group's message.
         if m.source == crate::whatsapp_client::LEFT_OUT {
             return;

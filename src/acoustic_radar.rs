@@ -286,6 +286,13 @@ impl AcousticRadar {
         out.or_else(|| self.tick())
     }
 
+    /// Sir speaks right after a run of claps ("clap, clap, party time"): it is over now, not
+    /// when no clap has followed for a while.
+    pub fn cut_short(&mut self) -> Option<AcousticEvent> {
+        self.claps_until = self.claps_until.map(|_| f64::MIN);
+        self.tick()
+    }
+
     /// Time-based confirmations (the end of a run of claps or knocks).
     fn tick(&mut self) -> Option<AcousticEvent> {
         if self.claps_until.is_some_and(|until| self.now_ms > until) {
@@ -419,6 +426,21 @@ mod tests {
         s.extend(clap());
         s.extend(silence(1200));
         assert_eq!(run(&mut r, &s), vec![AcousticEvent::Claps { count: 2 }]);
+    }
+
+    /// Two claps and words right after them: told as he begins to speak, and only once.
+    #[test]
+    fn words_right_after_two_claps_cut_them_short() {
+        let mut r = AcousticRadar::new(1.0);
+        let mut s = silence(1200);
+        s.extend(clap());
+        s.extend(silence(260));
+        s.extend(clap());
+        s.extend(silence(150));
+        assert_eq!(run(&mut r, &s), vec![], "a third may follow");
+        assert_eq!(r.cut_short(), Some(AcousticEvent::Claps { count: 2 }));
+        assert_eq!(r.cut_short(), None);
+        assert_eq!(run(&mut r, &silence(1500)), vec![]);
     }
 
     /// Three claps are their own gesture, a lone clap is a single impulse (the sound model says

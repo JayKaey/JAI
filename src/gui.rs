@@ -4100,9 +4100,9 @@ struct HudApp {
     /// Sir's hand was last on the corner orb (its keys, its wheel), when: it does not fly home
     /// under his hand.
     orb_handled: Option<Instant>,
-    /// The frames the corner orb's window has stood over the emblem since it landed (0: it
-    /// has not just landed).
-    orb_landed: u8,
+    /// How much of the corner orb shows while it is out (0 to 1): the rest of it is still, or
+    /// again, the emblem on the board.
+    orb_shown: f32,
     /// The work area of the monitor Sir was using when the corner orb last looked.
     orb_monitor: Option<[i32; 4]>,
     /// Where Sir holds the desktop clock while he drags it (its top middle).
@@ -4122,6 +4122,8 @@ fn timer_word(title: &str, countdown: bool) -> String {
 
 /// What the corner orb's window shows in a frame.
 struct CornerOrbContent {
+    /// How much of it shows (0 to 1): it fades on its way out of the background and back.
+    shown: f32,
     /// The orb's diameter (physical pixels).
     orb_px: f32,
     /// What he is at for longer: Some(share done) for a timer, Some(None) for a search.
@@ -4239,6 +4241,7 @@ fn show_the_board(rt: &Handle) {
 /// The corner orb's window: the emblem in its disc with the ring of what he is at, and beside
 /// it the plate with what is being said, his question or the orders he offers.
 fn corner_orb_ui(ui: &mut Ui, emblem: &Core, c: &CornerOrbContent) -> OrbClick {
+    ui.set_opacity(c.shown);
     let mut did = OrbClick::Nothing;
     let all = ui.max_rect();
     // The orb in the middle of its window, room for the plate on either side of it: the plate
@@ -4591,7 +4594,7 @@ impl HudApp {
             orb_tended: (Instant::now(), Instant::now()),
             orb_menu: None,
             orb_handled: None,
-            orb_landed: 0,
+            orb_shown: 0.0,
             orb_monitor: None,
             clock_drag: None,
         }
@@ -5118,9 +5121,12 @@ impl HudApp {
             let frame = self.emblem.frame(screen);
             // (Its stage: the home screen and the monitor it stands on.)
             let stage = screen.union(self.emblem.room_at(screen, frame.centre));
-            // (While the orb is out in a corner the background has no emblem: it has left it.)
-            if self.corner_orb.is_home() {
-                self.emblem.paint(&ui.painter_at(stage), screen);
+            // (While the orb is out in a corner the background has no emblem: the one fades as
+            // the other comes.)
+            let mut p = ui.painter_at(stage);
+            p.set_opacity(if self.corner_orb.is_home() { 1.0 } else { 1.0 - self.orb_shown });
+            if p.opacity() > 0.0 {
+                self.emblem.paint(&p, screen);
             }
             self.emblem_spot = (frame.centre, frame.radius, frame.rest);
             *lock(&CANVAS_ORIGIN) = Some((frame.centre, frame.rest, frame.dock, self.reactor.emblem_voice()));
@@ -10317,18 +10323,18 @@ impl HudApp {
     }
 
     /// The orb that leaves the background (`wallpaper::Orb`). Spoken to while another program's
-    /// window covers the emblem, it flies from the emblem's place to a corner of the monitor
-    /// Sir is using, smaller, in front of everything, with what is being said beside it; five
-    /// seconds after the last of it, it flies back and is part of the background again. Sir
-    /// can drag it anywhere (it comes out there on that monitor from then on); a click opens
-    /// the console, a double click brings the board back.
+    /// window covers the emblem, it comes out of the emblem's middle, small, and flies to a
+    /// corner of the monitor Sir is using, in front of everything, with what is being said
+    /// beside it; five seconds after the last of it, it flies back and fades into the
+    /// background. Sir can drag it anywhere (it comes out there on that monitor from then on);
+    /// a click opens the console, a double click brings the board back.
     fn corner_orb_frame(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings) {
-        use crate::wallpaper::{OrbPhase, Standing};
+        use crate::wallpaper::{OrbFrame, OrbPhase, Standing};
         let (centre, radius, rest) = self.emblem_spot;
         // (In orb mode the floating orb stands out in front already: this one stays home. Nor
         // does it come out when Sir switched it off.)
         if iface.orb_mode || !iface.corner_orb {
-            (self.corner_orb, self.orb_out_on, self.orb_landed) = (Default::default(), None, 0);
+            (self.corner_orb, self.orb_out_on) = (Default::default(), None);
         }
         if self.backdrop != Standing::On || self.boot.is_some() || radius <= 0.0 || iface.orb_mode || !iface.corner_orb {
             crate::wallpaper::set_orb_out(false);
@@ -10338,14 +10344,17 @@ impl HudApp {
         let ppp = ctx.pixels_per_point();
         let Some(origin) = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min)) else { return };
         let px = |p: Pos2| pos2(((origin.x + p.x) * ppp).round(), ((origin.y + p.y) * ppp).round());
-        let home = Rect::from_center_size(px(centre), Vec2::splat((radius * 2.0 * ppp).round()));
-        crate::wallpaper::look_at([home.left() as i32, home.top() as i32, home.right() as i32, home.bottom() as i32]);
+        let seat = Rect::from_center_size(px(centre), Vec2::splat((radius * 2.0 * ppp).round()));
+        crate::wallpaper::look_at([seat.left() as i32, seat.top() as i32, seat.right() as i32, seat.bottom() as i32]);
         let now = Instant::now();
         // Spoken to (his name was heard, he thinks or speaks, or the conversation is open), or
         // at work on something that shows (a badge, an offer waiting for an answer).
         // ("Only while he speaks": not for his name heard, a short order's badge or a timer.)
         let only_speaking = iface.corner_orb_speaking_only;
-        let talking = if only_speaking { m.state == "speaking" } else { matches!(m.state.as_str(), "thinking" | "speaking") || (m.state == "listening" && m.window_until.is_some_and(|t| t > now)) || crate::hud_lines::woke_age().is_some_and(|age| age < 2.5) };
+        // (A voice in the room still being written down is no word to him yet: every noise
+        // brought it out, about once a minute.)
+        let thinking = m.state == "thinking" && m.detail != crate::app::TRANSCRIBING;
+        let talking = if only_speaking { m.state == "speaking" } else { thinking || m.state == "speaking" || (m.state == "listening" && m.window_until.is_some_and(|t| t > now)) || crate::hud_lines::woke_age().is_some_and(|age| age < 2.5) };
         // What he is at for longer shows as a ring round the orb: it fills as a timer runs out,
         // and turns while a search runs on (which has no end to count to). ("Progress on the
         // orb", his choice of 2026-11-13: for that long the orb stays out.)
@@ -10363,14 +10372,15 @@ impl HudApp {
         // larger or smaller as Sir made it: the wheel over it, "make the orb smaller". By the
         // emblem at rest: its swell with the music made it glide to a new size without end.)
         let size = (((rest * 2.0 * ppp) * if gaming { 0.3 } else { 0.42 }).clamp(96.0, 168.0) * iface.corner_orb_scale).round() as i32;
-        let at_home = self.corner_orb.is_home();
-        // (At home with no window of its own: one that has just landed still has one.)
-        let was_home = at_home && self.orb_landed == 0;
+        // (The same size wherever it is: a window that moves and changes its size in one frame
+        // does it in two steps, and the orb hopped about all the way home, Sir, 2026-12-11.)
+        let home = Rect::from_center_size(seat.center(), Vec2::splat(size as f32));
+        let was_home = self.corner_orb.is_home();
         let mut out_on = self.orb_out_on;
         // (A scripted session can ask to see it fly although nothing covers its emblem: `JAI_DEMO=orb`.)
         let hidden = crate::wallpaper::orb_called(crate::wallpaper::hidden() || demo("orb"));
         // The monitor it would come out on (a scripted session's: only its own).
-        let in_use = if at_home { crate::wallpaper::monitor_in_use(&crate::monitors::recent()) } else { None };
+        let in_use = if was_home { crate::wallpaper::monitor_in_use(&crate::monitors::recent()) } else { None };
         if was_home && in_use.is_none() {
             return;
         }
@@ -10382,26 +10392,18 @@ impl HudApp {
         });
         self.orb_out_on = out_on;
         crate::wallpaper::set_orb_out(frame.is_some());
-        // Home again: its window stands over the emblem for two more frames, until the board
-        // has drawn its emblem under it (the board draws it before the orb steps, in `canvas`:
-        // let go at once, a frame showed neither).
-        let frame = match frame {
-            Some(frame) => {
-                self.orb_landed = 0;
-                frame
+        let Some(frame) = frame else {
+            if !was_home {
+                info!("[DESKTOP] The orb is back in the background");
+                self.orb_menu = None;
             }
-            None if (!at_home || self.orb_landed > 0) && self.orb_landed < 2 => {
-                self.orb_landed += 1;
-                crate::wallpaper::OrbFrame { rect: home, out: 0.0, phase: OrbPhase::Returning }
-            }
-            None => {
-                if std::mem::take(&mut self.orb_landed) > 0 {
-                    info!("[DESKTOP] The orb is back in the background");
-                    self.orb_menu = None;
-                }
-                return;
-            }
+            return;
         };
+        // (Beside a game it comes and goes in its corner: nothing of his crosses the game.)
+        let frame = OrbFrame { rect: if gaming { self.corner_orb.spot() } else { frame.rect }, ..frame };
+        // The half of its way next to the emblem is where it fades: what closes there is a
+        // window with nothing in it any more.
+        self.orb_shown = (frame.out * 2.0).min(1.0);
         let last = |who: Speaker| m.messages.iter().rev().find(|l| l.who == who && !l.text.trim().is_empty()).map(|l| l.text.trim().to_string()).unwrap_or_default();
         if was_home {
             if let Some((work, _)) = self.orb_out_on {
@@ -10497,6 +10499,7 @@ impl HudApp {
             tend_orb_window(ctx, viewport, true, &orb_clicks(side as i32, orb_px as i32, window_px.y as i32, (words || menu).then_some(words_left), gaming));
         }
         let content = CornerOrbContent {
+            shown: self.orb_shown,
             orb_px,
             progress,
             more_rings,
@@ -11033,7 +11036,7 @@ mod tests {
             assert!(muted > unmuted + 4.0, "{name}: the mark is not under the core ({muted:.1} against {unmuted:.1} without it)");
         }
         // The corner orb has no room under him: the struck speaker alone, in the orb's corner.
-        let content = CornerOrbContent { orb_px: 168.0, progress: None, more_rings: Vec::new(), words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new() };
+        let content = CornerOrbContent { shown: 1.0, orb_px: 168.0, progress: None, more_rings: Vec::new(), words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new() };
         let orb_shot = |off: bool| {
             let _look = crate::holo_theme::look_for_pictures();
             let orb = core(crate::holo_core::CoreStyle::Simple, off);
@@ -11198,6 +11201,7 @@ mod tests {
             });
         };
         let content = |said: &str, answered: &str| CornerOrbContent {
+            shown: 1.0,
             orb_px: 168.0,
             progress: None,
             more_rings: Vec::new(),

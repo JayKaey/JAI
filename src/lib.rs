@@ -41,6 +41,7 @@ mod command_palette;
 mod command_corrector;
 mod commute_advisor;
 mod compound_planner;
+mod conditions;
 mod config;
 mod contacts;
 mod context;

@@ -463,7 +463,10 @@ pub fn bar(ui: &mut Ui, share: f32, width: f32) -> Response {
 /// the keyboard. Pass the `TextEdit` with its options; its frame is ours.
 pub fn slot(ui: &mut Ui, edit: egui::TextEdit<'_>) -> Response {
     let t = holo::theme();
+    // (The colour that overrides every other would make its sample look typed.)
+    let over = ui.visuals_mut().override_text_color.take();
     let response = ui.add(edit.frame(false).margin(egui::Margin::symmetric(6.0, 3.0)));
+    ui.visuals_mut().override_text_color = over;
     let rect = response.rect;
     if ui.is_rect_visible(rect) {
         let lit = ui.ctx().animate_bool_with_time(response.id.with("holo_slot"), response.has_focus(), crate::holo_motion::TOUCH).max(hot(ui, &response) * 0.4);

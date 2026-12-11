@@ -239,7 +239,8 @@ pub fn resolve_one(text: &str, ctx: &ReflexContext) -> Option<(String, Value)> {
 /// list, or any clause is not a command on its own.
 pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // One command (the usual case) costs a substring scan and nothing more.
-    if clauses(text).len() < 2 {
+    // (A protocol in one sentence holds orders, and is none to carry out now.)
+    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").

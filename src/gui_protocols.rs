@@ -1,14 +1,17 @@
 //! The protocol window ("open the protocol window", the admin window's tile): everything that
 //! starts by itself, in one place (Sir, 2026-11-21: "the protocol menu should be way more clearly
-//! laid out … all existing protocols should get shown there too"). On the left his protocols and
-//! the built-in ones, the rules he said aloud ("whenever I clap twice, …") and J.A.I.'s own
-//! reactions to two claps and a knock. A protocol reads as 01 STARTS WHEN (a phrase he says, a
-//! sound, a program, a time, a friend's PC: any one of them) → 02 THEN I DO (its steps, all at
-//! once unless one says "wait", "tell me" among them; whether its line is said). The strip on top
-//! says how that works and what he heard last.
-//! `protocols` keeps and runs them, `kit_notes` watches the starts, `sound_sense` names sounds.
+//! laid out … all existing protocols should get shown there too"). On top a new one in a sentence
+//! (`conditions::protocol_of`) and what he heard last. On the left his protocols and the built-in
+//! ones, the rules he said aloud ("whenever I clap twice, …") and J.A.I.'s own reactions to two
+//! claps and a knock. A protocol reads as 01 STARTS WHEN (a phrase he says, a sound, a program, a
+//! time, a friend's PC: any one of them) → 02 ONLY IF (words right after it, music, a game: all
+//! of them) → 03 THEN I DO (its steps, all at once unless one says "wait", "tell me" among them)
+//! → 04 THE NEXT TIME (a toggle's other steps).
+//! `protocols` keeps and runs them, `kit_notes` watches the starts, `conditions` reads what else
+//! they ask for, `sound_sense` names sounds.
 
 use super::{strip_ink, strip_muted};
+use crate::conditions;
 use crate::config::AcousticSettings;
 use crate::holo::{self, Face};
 use crate::holo_ui;
@@ -40,7 +43,7 @@ enum Chosen {
     Knock,
 }
 
-/// The kind of start being added.
+/// The kind of start or condition being added.
 #[derive(Clone, Copy, Default, PartialEq, Debug)]
 enum Adding {
     #[default]
@@ -51,6 +54,30 @@ enum Adding {
     Time,
     Pc,
     Message,
+    /// The condition of this number among `IFS`.
+    If(usize),
+}
+
+/// What a protocol can ask for besides its start: its key, what is typed for it (nothing when
+/// empty), and the keys that add it with the condition each makes ("{}" is what is typed).
+type Asked = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
+const IFS: [Asked; 6] = [
+    ("I SAY", "party time", &[("RIGHT AFTER IT", "I say {}")]),
+    ("MUSIC", "", &[("PLAYS", "music is playing"), ("DOES NOT PLAY", "no music is playing")]),
+    ("A GAME", "", &[("RUNS", "a game is running"), ("DOES NOT RUN", "no game is running")]),
+    ("A PROGRAM", "Discord", &[("IS OPEN", "{} is open"), ("IS CLOSED", "{} is closed")]),
+    ("A TIME", "18:00 to 23:00", &[("BETWEEN THESE", "{}")]),
+    ("A DAY", "", &[("ON WEEKDAYS", "on weekdays"), ("AT THE WEEKEND", "at the weekend")]),
+];
+
+/// A list of steps on the form.
+#[derive(Default)]
+struct Steps {
+    list: Vec<Step>,
+    /// What is typed for the next one.
+    typed: String,
+    /// The step being changed (EDIT): what is typed takes its place.
+    editing: Option<usize>,
 }
 
 /// The protocol on the form, as it is put together.
@@ -61,17 +88,21 @@ struct Form {
     /// What starts it: phrases he says, and the rest in the rules' words (`kit_notes::when_of`).
     say: Vec<String>,
     when: Vec<String>,
-    steps: Vec<Step>,
+    /// What else must be so (`conditions::if_of`).
+    only_if: Vec<String>,
+    steps: Steps,
+    /// A toggle: what it does every second time.
+    toggles: bool,
+    next: Steps,
     /// It starts without its line ("Activating the …").
     quiet: bool,
     /// The rule this protocol is made from: dropped once it is saved.
     from_rule: Option<String>,
     adding: Adding,
-    /// What is typed for the start being added, and for a step.
+    /// What is typed for the start or the condition being added.
     typed: String,
-    step: String,
-    /// The step being changed (EDIT): what is typed takes its place.
-    editing: Option<usize>,
+    /// A new protocol, as he types it in a sentence.
+    sentence: String,
     /// What the last key came to, and whether that is a fault.
     said: (String, bool),
 }
@@ -109,15 +140,35 @@ pub(super) fn is_open() -> bool {
     OPEN.load(Ordering::Acquire)
 }
 
+impl Steps {
+    /// A step after the others, in his words, or in place of the one being changed (left as it
+    /// was when its words are).
+    fn add(&mut self, words: &str) {
+        match (self.editing.take(), Step::of_line(words)) {
+            (Some(i), Some(step)) if i < self.list.len() => {
+                if self.list[i].words() != words.trim() {
+                    self.list[i] = step;
+                }
+            }
+            (_, step) => self.list.extend(step),
+        }
+        self.typed.clear();
+    }
+}
+
 impl Form {
     /// The form for `p` (None: an empty one for a new protocol).
     fn load(&mut self, p: Option<&Protocol>) {
+        let steps = |list: &[Step]| Steps { list: list.to_vec(), ..Steps::default() };
         *self = p.map_or_else(Form::default, |p| Form {
             chosen: Chosen::Protocol(p.name.clone()),
             name: p.name.clone(),
             say: p.trigger_phrases.clone(),
             when: p.when.clone(),
-            steps: p.steps.clone(),
+            only_if: p.only_if.clone(),
+            steps: steps(&p.steps),
+            toggles: !p.next.is_empty(),
+            next: steps(&p.next),
             quiet: p.quiet,
             ..Form::default()
         });
@@ -150,39 +201,50 @@ impl Form {
         Ok(())
     }
 
-    /// A step after the others, in his words, or in place of the one being changed (left as it
-    /// was when its words are).
-    fn add_step(&mut self, words: &str) {
-        match (self.editing.take(), Step::of_line(words)) {
-            (Some(i), Some(step)) if i < self.steps.len() => {
-                if self.steps[i].words() != words.trim() {
-                    self.steps[i] = step;
-                }
-            }
-            (_, step) => self.steps.extend(step),
+    /// A condition, kept as it is understood, or why not.
+    fn add_if(&mut self, line: &str) -> Result<(), String> {
+        let line = conditions::if_of(line).ok_or_else(|| format!("\"{line}\" is nothing I can check."))?.line();
+        if !self.only_if.contains(&line) {
+            self.only_if.push(line);
         }
-        self.step.clear();
+        self.typed.clear();
+        Ok(())
     }
 }
 
-/// Keeps the form as a protocol (one named anew replaces the one it was; a rule it was made of
-/// is dropped).
+/// Keeps the form as a protocol (one named anew replaces the one it was, one without a name gets
+/// its own; a rule it was made of is dropped).
 fn save(f: &mut Form, store: &ProtocolStore) -> Result<Protocol, String> {
-    // (A step typed and not yet added counts.)
-    let typed = std::mem::take(&mut f.step);
-    f.add_step(&typed);
+    // (What is typed and not yet added counts, as Enter would have added it.)
+    for steps in [&mut f.steps, &mut f.next] {
+        let typed = std::mem::take(&mut steps.typed);
+        steps.add(&typed);
+    }
+    let typed = f.typed.trim().to_string();
+    match f.adding {
+        _ if typed.is_empty() => {}
+        Adding::Say => f.add_start(&typed)?,
+        Adding::Time => f.add_start(&format!("every day at {typed}"))?,
+        Adding::If(i) => f.add_if(&IFS[i].2[0].1.replace("{}", &typed))?,
+        _ => return Err(format!("\"{typed}\" is typed, but not added yet: press the key beside it.")),
+    }
     if let Some(bad) = f.when.iter().find(|line| kit_notes::when_of(line).is_none()) {
         return Err(format!("\"{bad}\" is no start I know."));
+    }
+    let next = if f.toggles { f.next.list.clone() } else { Vec::new() };
+    let mut p = Protocol { name: f.name.clone(), description: String::new(), trigger_phrases: f.say.clone(), steps: f.steps.list.clone(), next, when: f.when.clone(), only_if: f.only_if.clone(), quiet: f.quiet };
+    if p.name.trim().is_empty() && !p.steps.is_empty() {
+        p.name = conditions::name_for(&p, store);
     }
     let chosen = match &f.chosen {
         Chosen::Protocol(name) => name.clone(),
         _ => String::new(),
     };
-    if let Some(other) = store.get(&f.name).filter(|p| p.name != chosen) {
+    if let Some(other) = store.get(&p.name).filter(|p| p.name != chosen) {
         return Err(format!("There is a {} already: choose it on the left to change it.", protocols::display_name(&other.name)));
     }
-    let description = store.get(&chosen).map(|p| p.description).unwrap_or_default();
-    let saved = store.save(Protocol { name: f.name.clone(), description, trigger_phrases: f.say.clone(), steps: f.steps.clone(), when: f.when.clone(), quiet: f.quiet })?;
+    p.description = store.get(&chosen).map(|p| p.description).unwrap_or_default();
+    let saved = store.save(p)?;
     if !chosen.is_empty() && chosen != saved.name {
         store.delete(&chosen);
     }
@@ -192,6 +254,20 @@ fn save(f: &mut Form, store: &ProtocolStore) -> Result<Protocol, String> {
     f.chosen = Chosen::Protocol(saved.name.clone());
     f.name = saved.name.clone();
     Ok(saved)
+}
+
+/// The sentence he typed as a protocol: kept, and on the form to be changed.
+fn make(f: &mut Form, store: &ProtocolStore) {
+    let made = conditions::protocol_of(&f.sentence)
+        .ok_or_else(|| "First what sets it off, then what I do: \"when I clap twice, open Spotify\".".to_string())
+        .and_then(|p| store.save(Protocol { name: conditions::name_for(&p, store), ..p }));
+    match made {
+        Ok(p) => {
+            f.load(Some(&p));
+            f.said = (format!("The {} is saved. Change what you like below.", protocols::display_name(&p.name)), false);
+        }
+        Err(e) => f.said = (e, true),
+    }
 }
 
 pub(super) fn text(ui: &mut Ui, words: impl Into<String>, face: Face, size: f32, colour: Color32) {
@@ -205,20 +281,33 @@ fn cut(ui: &mut Ui, words: &str, face: Face, size: f32, colour: Color32) {
     });
 }
 
-/// How it works, in three lines.
-fn how_it_works(ui: &mut Ui) {
+/// Faint words that run over as many lines as they need.
+fn note(ui: &mut Ui, words: &str) {
+    ui.add(Label::new(RichText::new(words).font(holo::font(Face::Body, 11.5)).color(holo::theme().faint())).wrap());
+}
+
+/// Whether Enter was pressed in a line he types into.
+fn entered(ui: &Ui, line: &egui::Response) -> bool {
+    line.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
+}
+
+/// A new protocol in one sentence, and under it what the last key came to, else how a sentence
+/// can go.
+fn in_a_sentence(ui: &mut Ui, f: &mut Form, desk: &Desk) {
     let t = holo::theme();
-    for (n, head, words) in [
-        ("01", "STARTS WHEN", "something sets it off: a phrase you say, a sound I hear, a program, a time of day or a friend's PC. Any one is enough."),
-        ("02", "THEN I DO", "its steps, all at once, as if you had said them; \"wait 10 seconds\" holds back the ones after it. A step \"tell me\" has me say what happened."),
-        ("03", "BY VOICE", "\"whenever I clap twice, open Spotify\" or \"when you hear knocking, tell me\" makes a rule. Rules are listed here too."),
-    ] {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 6.0;
-            text(ui, n, Face::Figure, 13.0, t.accent());
-            text(ui, head, Face::Label, 8.5, strip_ink());
-            text(ui, words, Face::Body, 12.5, strip_muted());
+    ui.horizontal(|ui| {
+        text(ui, "NEW, IN A SENTENCE", Face::Label, 8.5, t.accent());
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            let made = holo_ui::key(ui, "MAKE IT").clicked();
+            let typed = holo_ui::slot(ui, egui::TextEdit::singleline(&mut f.sentence).hint_text("when I clap twice and say party time, play my party playlist").desired_width(f32::INFINITY));
+            if (made || entered(ui, &typed)) && !f.sentence.trim().is_empty() {
+                make(f, desk.store);
+            }
         });
+    });
+    match &f.said {
+        (said, _) if said.is_empty() => note(ui, "Typed here or said aloud: \"when I snap my fingers, play or pause the music\" · \"when Discord starts and no music is playing, open Spotify\" · \"when I clap twice, pause the music, the next time play music\""),
+        (said, fault) => drop(ui.add(Label::new(RichText::new(said).font(holo::font(Face::Body, 13.0)).color(if *fault { t.alert() } else { strip_ink() })).wrap())),
     }
 }
 
@@ -253,6 +342,12 @@ fn starts(p: &Protocol) -> String {
     if parts.is_empty() {
         parts.push("by its name".into());
     }
+    if !p.only_if.is_empty() {
+        parts.push(format!("if {}", p.only_if.join(", ")));
+    }
+    if !p.next.is_empty() {
+        parts.push("a toggle".into());
+    }
     if protocols::built_in(&p.name) {
         parts.insert(0, "built in".into());
     }
@@ -268,11 +363,6 @@ fn his_own(sound: Sound, rules: &[(String, When, String)], all: &[Protocol]) -> 
         .find(|(_, w, _)| *w == when)
         .map(|(_, _, then)| then.clone())
         .or_else(|| all.iter().find(|p| p.when.iter().any(|line| kit_notes::when_of(line).as_ref() == Some(&when))).map(|p| protocols::display_name(&p.name)))
-}
-
-/// A rule's start in a line: "I clap twice", "Minecraft starts", "Every day at 07:30".
-fn start_line(when: &When) -> String {
-    kit_notes::capitalised(when.words().trim_start_matches("whenever "))
 }
 
 fn list(ui: &mut Ui, f: &mut Form, desk: &Desk, rules: &[(String, When, String)], all: &[Protocol]) {
@@ -305,7 +395,7 @@ fn list(ui: &mut Ui, f: &mut Form, desk: &Desk, rules: &[(String, When, String)]
             });
         }
         for (key, when, then) in rules {
-            if entry(ui, &start_line(when), &format!("→ {then}"), f.chosen == Chosen::Rule(key.clone())) {
+            if entry(ui, &when.line(), &format!("→ {then}"), f.chosen == Chosen::Rule(key.clone())) {
                 f.choose(Chosen::Rule(key.clone()));
             }
         }
@@ -360,6 +450,58 @@ fn kind(line: &str) -> &'static str {
     }
 }
 
+/// What can be added: the kind he chooses is asked for under it.
+fn kinds(ui: &mut Ui, f: &mut Form, all: impl Iterator<Item = (Adding, &'static str)>) {
+    ui.horizontal_wrapped(|ui| {
+        text(ui, "ADD", Face::Label, 8.0, strip_muted());
+        for (adding, label) in all {
+            if holo_ui::key_on(ui, label, f.adding == adding).clicked() {
+                f.adding = if f.adding == adding { Adding::Nothing } else { adding };
+                f.typed.clear();
+            }
+        }
+    });
+}
+
+/// The line to type a start or a condition into: whether Enter was pressed in it.
+fn slot(ui: &mut Ui, typed: &mut String, hint: &str) -> bool {
+    let line = holo_ui::slot(ui, egui::TextEdit::singleline(typed).hint_text(hint).desired_width(180.0));
+    entered(ui, &line)
+}
+
+/// What else must be so for it to start by itself.
+fn only_if(ui: &mut Ui, f: &mut Form) {
+    let mut gone = None;
+    for (i, line) in f.only_if.iter().enumerate() {
+        if row(ui, "IF", line) {
+            gone = Some(i);
+        }
+    }
+    if let Some(i) = gone {
+        f.only_if.remove(i);
+    }
+    kinds(ui, f, IFS.iter().enumerate().map(|(i, (label, ..))| (Adding::If(i), *label)));
+    let Adding::If(i) = f.adding else { return };
+    let (_, hint, keys) = IFS[i];
+    let mut line = None;
+    ui.horizontal_wrapped(|ui| {
+        let mut entered = !hint.is_empty() && slot(ui, &mut f.typed, hint);
+        for (key, made) in keys {
+            // (Enter is the first key.)
+            if holo_ui::key(ui, *key).clicked() || std::mem::take(&mut entered) {
+                line = Some(made.replace("{}", f.typed.trim()));
+            }
+        }
+    });
+    if let Some(line) = line {
+        let untyped = !hint.is_empty() && f.typed.trim().is_empty();
+        f.said = match if untyped { Err("Type it in the line first.".to_string()) } else { f.add_if(&line) } {
+            Ok(()) => Default::default(),
+            Err(e) => (e, true),
+        };
+    }
+}
+
 fn starts_when(ui: &mut Ui, f: &mut Form) {
     let t = holo::theme();
     let mut gone = None;
@@ -385,23 +527,10 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
         });
     }
     ui.add_space(2.0);
-    ui.horizontal_wrapped(|ui| {
-        text(ui, "ADD", Face::Label, 8.0, strip_muted());
-        for (adding, label) in [(Adding::Say, "A PHRASE"), (Adding::Sound, "A SOUND"), (Adding::Program, "A PROGRAM"), (Adding::Time, "A TIME"), (Adding::Pc, "A FRIEND'S PC"), (Adding::Message, "A MESSAGE")] {
-            if holo_ui::key_on(ui, label, f.adding == adding).clicked() {
-                f.adding = if f.adding == adding { Adding::Nothing } else { adding };
-                f.typed.clear();
-            }
-        }
-    });
-    /// The line to type the start into: whether Enter was pressed in it.
-    fn slot(ui: &mut Ui, typed: &mut String, hint: &str) -> bool {
-        let r = holo_ui::slot(ui, egui::TextEdit::singleline(typed).hint_text(hint).desired_width(180.0));
-        r.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
-    }
+    kinds(ui, f, [(Adding::Say, "A PHRASE"), (Adding::Sound, "A SOUND"), (Adding::Program, "A PROGRAM"), (Adding::Time, "A TIME"), (Adding::Pc, "A FRIEND'S PC"), (Adding::Message, "A MESSAGE")].into_iter());
     let mut line: Option<String> = None;
     match f.adding {
-        Adding::Nothing => {}
+        Adding::Nothing | Adding::If(_) => {}
         Adding::Say => {
             ui.horizontal(|ui| {
                 let entered = slot(ui, &mut f.typed, "wake up, daddy's home");
@@ -471,13 +600,12 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
     }
 }
 
-fn then_i_do(ui: &mut Ui, f: &mut Form) {
+fn then_i_do(ui: &mut Ui, steps: &mut Steps, on_a_message: bool) {
     let t = holo::theme();
-    let last = f.steps.len();
-    let on_a_message = f.when.iter().any(|line| kind(line) == "MESSAGE");
+    let last = steps.list.len();
     let mut moved: Option<(usize, i32)> = None;
     let mut edit: Option<usize> = None;
-    for (i, step) in f.steps.iter().enumerate() {
+    for (i, step) in steps.list.iter().enumerate() {
         let said = step.words();
         let words = match (kit_notes::is_tell_me(&said), kit_notes::is_read_out(&said) && on_a_message) {
             (true, _) => "Tell me what happened",
@@ -495,7 +623,7 @@ fn then_i_do(ui: &mut Ui, f: &mut Form) {
                 if holo_ui::key(ui, "X").clicked() {
                     moved = Some((i, 0));
                 }
-                if holo_ui::key_on(ui, "EDIT", f.editing == Some(i)).clicked() {
+                if holo_ui::key_on(ui, "EDIT", steps.editing == Some(i)).clicked() {
                     edit = Some(i);
                 }
                 // (A key a step has no use for leaves its room, so the keys stand in columns.)
@@ -512,53 +640,51 @@ fn then_i_do(ui: &mut Ui, f: &mut Form) {
     }
     // (Its words go into the line below, to be changed there; a step moved or taken out ends it.)
     if let Some(i) = edit {
-        f.step = f.steps[i].words();
-        f.editing = Some(i);
+        steps.typed = steps.list[i].words();
+        steps.editing = Some(i);
     }
     match moved {
-        Some((i, 0)) => drop(f.steps.remove(i)),
-        Some((i, by)) => f.steps.swap(i, (i as i32 + by) as usize),
+        Some((i, 0)) => drop(steps.list.remove(i)),
+        Some((i, by)) => steps.list.swap(i, (i as i32 + by) as usize),
         None => {}
     }
     if moved.is_some() {
-        f.editing = None;
+        steps.editing = None;
     }
-    if f.steps.is_empty() {
-        text(ui, "No steps yet: add what I should do, one at a time.", Face::Body, 12.0, t.faint());
-    }
-    ui.horizontal(|ui| {
-        let typed = holo_ui::slot(ui, egui::TextEdit::singleline(&mut f.step).hint_text("open Spotify").desired_width(240.0));
-        let entered = typed.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-        if (holo_ui::key(ui, if f.editing.is_some() { "CHANGE" } else { "ADD STEP" }).clicked() || entered) && !f.step.trim().is_empty() {
-            let typed = std::mem::take(&mut f.step);
-            f.add_step(&typed);
+    ui.horizontal_wrapped(|ui| {
+        let typed = holo_ui::slot(ui, egui::TextEdit::singleline(&mut steps.typed).hint_text("open Spotify").desired_width(240.0));
+        if (holo_ui::key(ui, if steps.editing.is_some() { "CHANGE" } else { "ADD STEP" }).clicked() || entered(ui, &typed)) && !steps.typed.trim().is_empty() {
+            let typed = std::mem::take(&mut steps.typed);
+            steps.add(&typed);
         }
         if holo_ui::key(ui, "TELL ME").clicked() {
-            f.add_step("tell me");
+            steps.add("tell me");
+        }
+        if holo_ui::key(ui, "MUSIC ON / OFF").clicked() {
+            steps.add("play or pause the music");
         }
         if on_a_message && holo_ui::key(ui, "READ IT OUT").clicked() {
-            f.add_step("read it out");
+            steps.add("read it out");
         }
     });
     // What he says of a message, said whatever mode he is in ("always tell me").
     let says = |step: &Step| kit_notes::is_tell_me(&step.words()) || kit_notes::is_read_out(&step.words());
-    if on_a_message && f.steps.iter().any(says) {
-        let mut always = f.steps.iter().any(|step| says(step) && kit_notes::insists(&step.words()));
+    if on_a_message && steps.list.iter().any(says) {
+        let mut always = steps.list.iter().any(|step| says(step) && kit_notes::insists(&step.words()));
         if holo_ui::toggle(ui, &mut always, "I say it even while I am silent or not listening").changed() {
-            for step in f.steps.iter_mut().filter(|step| says(step)) {
+            for step in steps.list.iter_mut().filter(|step| says(step)) {
                 let order = kit_notes::bare(&step.words()).0;
                 *step = Step { tool: protocols::ORDER.to_string(), args: serde_json::json!({ "order": if always { format!("always {order}") } else { order } }) };
             }
         }
     }
-    ui.add(Label::new(RichText::new("A step is anything you would say to me: \"open Spotify\", \"play my rock playlist\", \"set the volume to 30\", \"tell Max's PC to open Minecraft\". They all start at once; \"wait 10 seconds\" holds back the steps after it.").font(holo::font(Face::Body, 11.5)).color(t.faint())).wrap());
 }
 
 fn editor(ui: &mut Ui, f: &mut Form, desk: &Desk) {
     let t = holo::theme();
     holo_ui::head(ui, "NAME");
     ui.horizontal(|ui| {
-        holo_ui::slot(ui, egui::TextEdit::singleline(&mut f.name).hint_text("door watch").desired_width(240.0));
+        holo_ui::slot(ui, egui::TextEdit::singleline(&mut f.name).hint_text("or I find one for it").desired_width(240.0));
         if matches!(&f.chosen, Chosen::Protocol(name) if protocols::built_in(name)) {
             text(ui, "BUILT IN · yours to change", Face::Label, 8.0, t.faint());
         }
@@ -567,9 +693,21 @@ fn editor(ui: &mut Ui, f: &mut Form, desk: &Desk) {
     holo_ui::head(ui, "01  STARTS WHEN  ·  ANY ONE OF THESE");
     starts_when(ui, f);
     ui.add_space(8.0);
-    holo_ui::head(ui, "02  THEN I DO  ·  ALL AT ONCE");
-    then_i_do(ui, f);
+    holo_ui::head(ui, "02  ONLY IF  ·  ALL OF THESE");
+    only_if(ui, f);
+    note(ui, "So one start can do different things: two claps play music, two claps and \"party time\" do something else. The one that asks for most runs. Nothing is asked when you name the protocol yourself.");
+    ui.add_space(8.0);
+    holo_ui::head(ui, "03  THEN I DO  ·  ALL AT ONCE");
+    let on_a_message = f.when.iter().any(|line| kind(line) == "MESSAGE");
+    then_i_do(ui, &mut f.steps, on_a_message);
+    note(ui, "Anything you would say to me: \"play my rock playlist\", \"tell Max's PC to open Minecraft\". \"Wait 10 seconds\" holds back the steps after it.");
     ui.add_space(6.0);
+    holo_ui::toggle(ui, &mut f.toggles, "A toggle: the next time I do something else");
+    if f.toggles {
+        ui.add_space(4.0);
+        holo_ui::head(ui, "04  THE NEXT TIME  ·  INSTEAD OF 03");
+        then_i_do(ui, &mut f.next, on_a_message);
+    }
     let mut speaks = !f.quiet;
     let line = protocols::activating(if f.name.trim().is_empty() { "new" } else { &f.name });
     if holo_ui::toggle(ui, &mut speaks, format!("I say \"{line}\" as it starts")).changed() {
@@ -610,7 +748,7 @@ fn rule_view(ui: &mut Ui, f: &mut Form, rules: &[(String, When, String)], key: &
     };
     holo_ui::head(ui, "A RULE YOU SAID ALOUD");
     let what = if kit_notes::is_tell_me(then) { format!("Tell you: \"{}\"", when.news()) } else { then.clone() };
-    for (tag, words) in [("WHEN", start_line(when)), ("THEN I", what)] {
+    for (tag, words) in [("WHEN", when.line()), ("THEN I", what)] {
         ui.horizontal(|ui| {
             ui.add_sized([70.0, 22.0], Label::new(RichText::new(tag).font(holo::font(Face::Label, 8.0)).color(holo::theme().accent())));
             cut(ui, &words, Face::Body, 13.0, strip_ink());
@@ -621,12 +759,11 @@ fn rule_view(ui: &mut Ui, f: &mut Form, rules: &[(String, When, String)], key: &
     ui.add_space(8.0);
     ui.horizontal(|ui| {
         if holo_ui::key(ui, "MAKE IT A PROTOCOL").clicked() {
-            let (line, steps) = (start_line(when), Step::of_line(then).into_iter().collect());
             f.load(None);
-            f.when = vec![line];
-            f.steps = steps;
+            f.when = vec![when.line()];
+            f.steps.add(then);
             f.from_rule = Some(key.to_string());
-            f.said = ("Give it a name and SAVE: the rule becomes this protocol.".into(), false);
+            f.said = ("SAVE, and the rule becomes this protocol.".into(), false);
         }
         if holo_ui::key_alert(ui, "DELETE").clicked() {
             kit_notes::drop_rule(key);
@@ -672,8 +809,8 @@ fn reaction(ui: &mut Ui, f: &Form, desk: &Desk, rules: &[(String, When, String)]
     }
 }
 
-/// The window's inside: how it works and what he hears on top, everything that starts by itself
-/// on the left, the one chosen on the right.
+/// The window's inside: a new one in a sentence and what he hears on top, everything that starts
+/// by itself on the left, the one chosen on the right.
 fn body(ui: &mut Ui, desk: &Desk) {
     crate::sound_sense::watch();
     let mut f = form();
@@ -685,8 +822,10 @@ fn body(ui: &mut Ui, desk: &Desk) {
             f.name = name;
         }
     }
-    let (rules, all) = (kit_notes::rules(), desk.store.list());
-    how_it_works(ui);
+    let (rules, mut all) = (kit_notes::rules(), desk.store.list());
+    // (Sir's own stand first.)
+    all.sort_by_key(|p| protocols::built_in(&p.name));
+    in_a_sentence(ui, &mut f, desk);
     ui.add_space(2.0);
     hearing(ui);
     holo_ui::rule(ui);
@@ -703,10 +842,6 @@ fn body(ui: &mut Ui, desk: &Desk) {
                     Chosen::Rule(key) => rule_view(ui, &mut f, &rules, &key),
                     Chosen::Claps | Chosen::Knock => reaction(ui, &f, desk, &rules, &all),
                     Chosen::New | Chosen::Protocol(_) => editor(ui, &mut f, desk),
-                }
-                if !f.said.0.is_empty() {
-                    ui.add_space(4.0);
-                    ui.add(Label::new(RichText::new(&f.said.0).font(holo::font(Face::Body, 13.0)).color(if f.said.1 { holo::theme().alert() } else { strip_ink() })).wrap());
                 }
             });
         });
@@ -801,15 +936,15 @@ mod tests {
         assert!(f.add_start("banana").unwrap_err().contains("\"banana\""));
         f.adding = Adding::Sound;
         f.add_start(&kit_notes::capitalised(Sound::Knock.words())).unwrap();
-        f.add_step("open Spotify");
-        f.add_step("tell me");
-        f.step = "play my rock playlist".into();
+        f.steps.add("open Spotify");
+        f.steps.add("tell me");
+        f.steps.typed = "play my rock playlist".into();
         // (His switch: it starts without its line.)
         f.quiet = true;
         let p = save(&mut f, &store).unwrap();
         assert_eq!((p.name.as_str(), p.trigger_phrases.as_slice(), p.when.as_slice(), p.steps.len(), p.quiet), ("wake up", ["lights up max is here".to_string()].as_slice(), ["Max comes online".to_string(), "Someone knocks".to_string()].as_slice(), 3, true));
         assert!(p.steps.iter().all(|s| s.tool == protocols::ORDER));
-        assert!(f.step.is_empty(), "the typed step was added");
+        assert!(f.steps.typed.is_empty(), "the typed step was added");
         f.name = "welcome".into();
         save(&mut f, &store).unwrap();
         assert!(store.get("wake up").is_none() && store.get("welcome").is_some(), "renamed, not copied");
@@ -817,8 +952,42 @@ mod tests {
         assert!(save(&mut f, &store).unwrap_err().contains("Gaming Protocol already"));
         let mut loaded = Form::default();
         loaded.load(store.get("welcome").as_ref());
-        assert_eq!((loaded.say.len(), loaded.when.len(), loaded.steps.iter().map(Step::words).collect::<Vec<_>>(), loaded.quiet), (1, 2, vec!["open Spotify".to_string(), "tell me".into(), "play my rock playlist".into()], true));
+        assert_eq!((loaded.say.len(), loaded.when.len(), loaded.steps.list.iter().map(Step::words).collect::<Vec<_>>(), loaded.quiet), (1, 2, vec!["open Spotify".to_string(), "tell me".into(), "play my rock playlist".into()], true));
         assert!(store.delete("welcome"));
+    }
+
+    /// Sir, 2026-12-11: a protocol that asks for more than its start, one that toggles, one in a
+    /// sentence. Those without a name find their own.
+    #[test]
+    fn the_form_keeps_conditions_toggles_and_a_sentence() {
+        let store = ProtocolStore::in_memory();
+        let mut f = Form { when: vec!["I clap twice".into()], toggles: true, ..Form::default() };
+        assert!(f.add_if("banana").unwrap_err().contains("\"banana\""));
+        f.add_if("I say Party time").unwrap();
+        f.add_if("music is playing").unwrap();
+        f.steps.add("open Spotify");
+        f.next.typed = "close Spotify".into();
+        let p = save(&mut f, &store).unwrap();
+        assert_eq!((p.name.as_str(), p.only_if.join(" + "), p.steps.len(), p.next.iter().map(Step::words).collect::<Vec<_>>()), ("party time", "I say \"party time\" + music is playing".to_string(), 1, vec!["close Spotify".to_string()]));
+        f.load(Some(&p));
+        assert!(f.toggles && f.only_if == p.only_if && f.next.list == p.next);
+        assert_eq!(starts(&p), "I clap twice · if I say \"party time\", music is playing · a toggle");
+        f.toggles = false;
+        assert!(save(&mut f, &store).unwrap().next.is_empty(), "his switch is off");
+        (f.adding, f.typed) = (Adding::Program, "Minecraft".into());
+        assert!(save(&mut f, &store).is_err(), "it starts, or it closes?");
+        (f.adding, f.typed) = (Adding::If(0), "hurry".into());
+        let p = save(&mut f, &store).unwrap();
+        assert!(p.only_if.contains(&"I say \"hurry\"".to_string()), "{:?}", p.only_if);
+        f.sentence = "when I snap my fingers, play or pause the music".into();
+        make(&mut f, &store);
+        assert_eq!((f.name.as_str(), f.when.join(" + "), f.steps.list.len(), f.said.1), ("finger snap", "I snap my fingers".to_string(), 1, false));
+        f.sentence = "what a nice day".into();
+        make(&mut f, &store);
+        assert!(f.said.1 && f.name == "finger snap", "nothing is lost over a sentence that is none");
+        for (key, hint, keys) in IFS {
+            assert!(keys.iter().all(|(_, made)| conditions::if_of(&made.replace("{}", hint)).is_some()), "{key}");
+        }
     }
 
     /// A built-in step reads as what it does, never as a tool and its arguments.
@@ -851,11 +1020,10 @@ mod tests {
         crate::sound_sense::note(crate::acoustic_radar::AcousticEvent::Knock { count: 3 }, Some(Sound::Knock), None);
         form().load(Some(&Protocol {
             name: "door watch".into(),
-            description: String::new(),
             trigger_phrases: vec!["who is at the door".into()],
             when: vec!["Someone knocks".into(), "Max comes online".into()],
             steps: ["tell me", "pause the music", "tell Max's PC to open Minecraft"].iter().filter_map(|l| Step::of_line(l)).collect(),
-            quiet: false,
+            ..Protocol::default()
         }));
         form().said = ("Saved. Say \"engage the door watch protocol\" or \"who is at the door\".".into(), false);
         let mut stage = Stage::new(egui::vec2(940.0, 700.0));
@@ -870,9 +1038,23 @@ mod tests {
         };
         let frame = draw(&mut stage, "panel_protocols");
         for text in [
-            "STARTS WHEN", "THEN I DO", "ALL AT ONCE", "Activating the Door Watch Protocol", "I HEAR", "knocking", "NEW PROTOCOL", "PROTOCOLS", "Gaming Protocol", "SAID ALOUD", "I clap twice", "MY OWN", "Two claps", "Knocking", "YOU SAY", "SOUND", "Someone knocks", "PC", "Tell me what happened", "pause the music", "A SOUND", "SAVE", "RUN NOW", "DELETE",
+            "NEW, IN A SENTENCE", "MAKE IT", "STARTS WHEN", "ONLY IF", "THEN I DO", "ALL AT ONCE", "A toggle", "Activating the Door Watch Protocol", "I HEAR", "knocking", "NEW PROTOCOL", "PROTOCOLS", "Gaming Protocol", "SAID ALOUD", "I clap twice", "MY OWN", "Two claps", "Knocking", "YOU SAY", "SOUND", "Someone knocks", "PC", "Tell me what happened", "pause the music", "A SOUND", "SAVE", "RUN NOW", "DELETE",
         ] {
             assert!(!frame.find_text(text).is_empty(), "{text} is not in the protocol window");
+        }
+        // One that asks for words after its clap, and toggles.
+        form().load(Some(&Protocol {
+            name: "party time".into(),
+            when: vec!["I clap twice".into()],
+            only_if: vec!["I say \"party time\"".into()],
+            steps: Step::of_line("open Spotify").into_iter().collect(),
+            next: Step::of_line("close Spotify").into_iter().collect(),
+            ..Protocol::default()
+        }));
+        form().adding = Adding::If(1);
+        let frame = draw(&mut stage, "panel_protocols_toggle");
+        for text in ["IF", "I say \"party time\"", "DOES NOT PLAY", "open Spotify", "THE NEXT TIME", "close Spotify", "SAVE"] {
+            assert!(!frame.find_text(text).is_empty(), "{text} is not on the toggle");
         }
         // His own reaction to two claps: his rule for them takes its place.
         form().choose(Chosen::Claps);
@@ -910,11 +1092,10 @@ mod tests {
         lines.push("set the volume to 30");
         form().load(Some(&Protocol {
             name: "long watch".into(),
-            description: String::new(),
             trigger_phrases: vec!["long watch".into()],
             when: vec!["Someone knocks".into()],
             steps: lines.iter().filter_map(|l| Step::of_line(l)).collect(),
-            quiet: false,
+            ..Protocol::default()
         }));
         let window = egui::Rect::from_min_size(egui::pos2(10.0, 10.0), egui::vec2(720.0, 520.0));
         let mut stage = Stage::new(egui::vec2(740.0, 540.0));

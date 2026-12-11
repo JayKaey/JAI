@@ -354,13 +354,23 @@ takes no key.
 window's tile) shows everything that starts by itself in one list: your protocols (the built-in
 ones too, yours to change), the rules said aloud ("when I clap twice, open Spotify") and his own
 reactions to two claps and to knocking (MY OWN: switched there, and replaced by a rule or protocol
-of yours on the same sound). A protocol reads in two steps. 01 STARTS WHEN, any one of its lines:
-a phrase you SAY ("wake up, daddy's home": a protocol's phrase wins over every other reading of
-it), a sound, a WhatsApp message ("Mom messages me"), a program starting or closing, a time of
-day or a friend's PC ("whenever Max plays
-Minecraft", "whenever Max's PC comes online"), each added with its ADD key; "engage the gaming
-protocol" always works. 02 THEN I DO, the orders as you would say them ("open the earth on Max's
-PC" runs on that PC), or TELL ME. They all start at once, the moment the protocol is engaged; only
+of yours on the same sound). The line on top makes one of a sentence, typed there or said aloud:
+"when I clap twice and say party time, play my party playlist". One without a name finds its own.
+On the form a protocol reads in steps. 01 STARTS WHEN, any one of its lines: a phrase you SAY
+("wake up, daddy's home": a protocol's phrase wins over every other reading of it), a sound, a
+WhatsApp message ("Mom messages me"), a program starting or closing, a time of day or a friend's
+PC ("whenever Max plays Minecraft", "whenever Max's PC comes online"), each added with its ADD
+key; "engage the gaming protocol" always works. 02 ONLY IF, all of its lines: words you say right
+after the start ("I say something" is any words), music playing or not, a game running or not, a
+program open or closed, a time of day, weekdays or the weekend. So one start does different
+things: two claps play music, two claps and "party time" open your party. Of the protocols that
+start sets off, the one that asks for most runs in place of the others; after a clap he waits two
+seconds for the words (a message waits for none). Naming a protocol, its phrase and RUN NOW ask
+for nothing. 03 THEN I DO, the orders as you would say them ("open the earth on Max's PC"
+runs on that PC), or TELL ME. A toggle has 04 THE NEXT TIME as well, other orders for every
+second time ("when I snap my fingers, open Spotify, the next time close Spotify"); where
+one side starts music and the other stops it, what plays decides. "Play or pause the music"
+is that switch in one order. They all start at once, the moment the protocol is engaged; only
 a step "wait 10 seconds" ("warte 2 Minuten") holds back the steps after it, which then run even if
 you speak meanwhile. A line he does not understand is refused when you save, with the reason; RUN
 NOW runs it; MAKE IT A PROTOCOL turns a rule said aloud into one. Every PC of the link tells the

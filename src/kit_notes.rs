@@ -567,6 +567,11 @@ impl When {
         }
     }
 
+    /// As a protocol's WHEN line has it: "I clap twice", "Every day at 07:30".
+    pub fn line(&self) -> String {
+        capitalised(self.words().trim_start_matches("whenever "))
+    }
+
     fn to_json(&self) -> Value {
         match self {
             When::Starts(app) => json!({"kind": "starts", "app": app}),
@@ -962,13 +967,6 @@ fn is_app(app: &str, process: &str) -> bool {
     compact.len() >= 3 && (running == compact || running.strip_prefix(compact.as_str()).is_some_and(|rest| BUILDS.contains(&rest)) || (named == "minecraft" && running == "javaw"))
 }
 
-/// The orders of the rules that fire: for the programs that have just started and closed, for
-/// the minute of the day when it has just begun (`minute`: Some((hour, minute))) and for what
-/// the PCs have just done.
-pub fn fired(started: &[String], closed: &[String], minute: Option<(u32, u32)>, pcs: &[(String, PcEvent)]) -> Vec<(When, String)> {
-    rules().into_iter().filter(|(_, when, _)| when.fires(started, closed, minute, pcs)).map(|(_, when, then)| (when, then)).collect()
-}
-
 /// "Tell me", "let me know", "sag mir Bescheid": the order of a rule or a protocol's step that
 /// only has J.A.I. say what happened.
 static TELL_ME: LazyLock<Regex> = LazyLock::new(|| {
@@ -1033,7 +1031,7 @@ pub fn message_line(orders: &[String], sender: &str, group: Option<&str>, text: 
 /// ("tell me" and "read it out" are said at once; while J.A.I. is not listening only when Sir
 /// said always, else they go to the board). Whether any did. (A test and a scripted session
 /// run none.)
-pub fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client::WhatsAppMessage) -> bool {
+pub async fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client::WhatsAppMessage) -> bool {
     use crate::stark::StarkEvent;
     if cfg!(test) || crate::platform::in_test_session() {
         return false;
@@ -1050,7 +1048,9 @@ pub fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client::What
         _ => false,
     };
     let orders: Vec<String> = rules().into_iter().filter(|(_, when, _)| from(when)).map(|(_, _, then)| then).collect();
-    let protocols: Vec<crate::protocols::Protocol> = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).is_some_and(|when| from(&when)))).collect();
+    // (None that waits for words of his: he does not know of the message yet.)
+    let protocols: Vec<crate::protocols::Protocol> = tools.protocols.list().into_iter().filter(|p| !crate::conditions::waits_for_words(p) && p.when.iter().any(|line| when_of(line).is_some_and(|when| from(&when)))).collect();
+    let (orders, protocols) = crate::conditions::due(orders, protocols).await;
     if orders.is_empty() && protocols.is_empty() {
         return false;
     }
@@ -1100,8 +1100,6 @@ pub fn insist(tools: &crate::tools::ToolContext) -> Result<String, String> {
     Ok(say(format!("{words}: said whatever mode J.A.I. is in."), format!("Understood, Sir. {words}, I'll say so even while I am silent or not listening.")))
 }
 
-/// Carries out the rules that fired (their orders as if Sir had typed them; "tell me" is said at
-/// once, with what happened) and engages the protocols that wait on what happened.
 /// Whether what set a rule or a protocol off was no word to him (a clap, a snap, a knock): then
 /// he does what it says without a word of his own, unless it says to say something (Sir,
 /// 2026-11-22).
@@ -1109,39 +1107,39 @@ fn without_a_word(when: &When) -> bool {
     matches!(when, When::Hears(_))
 }
 
-fn carry_out(tools: &crate::tools::ToolContext, rules: Vec<(When, String)>, protocols: Vec<(String, When)>) {
-    for (when, then) in rules {
-        let words = when.words();
+/// Something happened that rules and protocols of his wait on: of those, the ones whose
+/// conditions hold (`conditions::due`) are carried out, a rule's order as if Sir had typed it
+/// ("tell me" is said at once, with what happened). Whether any was.
+async fn set_off(tools: &crate::tools::ToolContext, when: &When) -> bool {
+    let orders = rules().into_iter().filter(|(_, w, _)| w == when).map(|(_, _, then)| then).collect();
+    let protocols = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).as_ref() == Some(when))).collect();
+    let (orders, protocols) = crate::conditions::due(orders, protocols).await;
+    let any = !orders.is_empty() || !protocols.is_empty();
+    let words = when.words();
+    for then in orders {
         tracing::info!("[RULES] {words}: {then}");
         crate::hud_notify::record(&format!("Rule: {words} → {then}"), false);
-        let quiet = without_a_word(&when) && !crate::protocols::wants_an_answer(&then);
+        let quiet = without_a_word(when) && !crate::protocols::wants_an_answer(&then);
         let event = if is_tell_me(&then) { crate::stark::StarkEvent::Alert(when.news()) } else { crate::stark::StarkEvent::RunMacro { name: format!("rule ({words})"), steps: vec![then], quiet } };
         let _ = tools.stark.events.send(event);
     }
-    for (name, when) in protocols {
-        tracing::info!("[PROTOCOL] {}: the {name} protocol", when.words());
-        crate::hud_notify::record(&format!("{} → {}", capitalised(&when.words()), crate::protocols::display_name(&name)), false);
+    for p in protocols {
+        tracing::info!("[PROTOCOL] {words}: the {} protocol", p.name);
+        crate::hud_notify::record(&format!("{} → {}", capitalised(&words), crate::protocols::display_name(&p.name)), false);
         let tools = tools.clone();
+        let args = json!({ "action": "execute_protocol", "protocol_name": p.name, "because": when.news(), "quiet": without_a_word(when) });
         tokio::spawn(async move {
-            let quiet = without_a_word(&when);
-            let _ = tools.execute("manage_stark_protocol", &json!({ "action": "execute_protocol", "protocol_name": name, "because": when.news(), "quiet": quiet })).await;
+            let _ = tools.execute("manage_stark_protocol", &args).await;
         });
     }
+    any
 }
 
-/// A sound was heard: the rules and protocols that wait on it are carried out. Whether any
-/// did (Sir's own rule for a sound takes the place of J.A.I.'s own reaction to it). (A test and
-/// a scripted session run none.)
-pub fn heard(tools: &crate::tools::ToolContext, sound: Sound) -> bool {
-    if cfg!(test) || crate::platform::in_test_session() {
-        return false;
-    }
-    let when = When::Hears(sound);
-    let rules: Vec<(When, String)> = rules().into_iter().filter(|(_, w, _)| *w == when).map(|(_, w, then)| (w, then)).collect();
-    let protocols: Vec<(String, When)> = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).as_ref() == Some(&when))).map(|p| (p.name, when.clone())).collect();
-    let any = !rules.is_empty() || !protocols.is_empty();
-    carry_out(tools, rules, protocols);
-    any
+/// A sound was heard: the rules and protocols that wait on it are carried out. Whether any was
+/// (Sir's own rule for a sound takes the place of J.A.I.'s own reaction to it). (A test and a
+/// scripted session run none.)
+pub async fn heard(tools: &crate::tools::ToolContext, sound: Sound) -> bool {
+    !cfg!(test) && !crate::platform::in_test_session() && set_off(tools, &When::Hears(sound)).await
 }
 
 /// Watches what starts and closes, the clock and the PCs, and has the rules' orders carried out
@@ -1181,9 +1179,11 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
             }
             ticks += 1;
             let all = rules();
-            let waiting: Vec<(String, When)> = tools.protocols.list().into_iter().flat_map(|p| p.when.iter().filter_map(|line| when_of(line)).map(|when| (p.name.clone(), when)).collect::<Vec<_>>()).collect();
+            let protocols = tools.protocols.list();
+            let waiting: Vec<When> = all.iter().map(|(_, when, _)| when.clone()).chain(protocols.iter().flat_map(|p| &p.when).filter_map(|line| when_of(line))).collect();
             // (The radar listens for every kind of sound while something waits on one.)
-            crate::sound_sense::set_awaited(all.iter().map(|(_, when, _)| when).chain(waiting.iter().map(|(_, when)| when)).any(|when| matches!(when, When::Hears(_))));
+            let sounds = waiting.iter().any(|when| matches!(when, When::Hears(_)));
+            crate::sound_sense::set_awaited(sounds, sounds && protocols.iter().any(crate::conditions::waits_for_words));
             // What the other PCs did, and the game on this one ("i": the first look only learns it).
             let mut pcs = crate::fleet::events();
             let game = crate::vram_guard::game_now().map(|(game, _)| game);
@@ -1191,12 +1191,12 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
                 pcs.extend(before.map(|g| ("i".to_string(), PcEvent::Stops(g))));
                 pcs.extend(game.map(|g| ("i".to_string(), PcEvent::Plays(g))));
             }
-            if all.is_empty() && waiting.is_empty() {
+            if waiting.is_empty() {
                 running = None;
                 continue;
             }
             let (mut started, mut closed) = (Vec::new(), Vec::new());
-            if all.iter().map(|(_, when, _)| when).chain(waiting.iter().map(|(_, when)| when)).any(|when| matches!(when, When::Starts(_) | When::Closes(_))) {
+            if waiting.iter().any(|when| matches!(when, When::Starts(_) | When::Closes(_))) {
                 system.refresh_processes(ProcessesToUpdate::All);
                 let now: std::collections::HashSet<String> = system.processes().values().map(|p| p.name().to_string_lossy().to_lowercase().trim_end_matches(".exe").to_string()).collect();
                 // (The first look only learns what runs: a rule fires on a change, not on a start of his own.)
@@ -1210,8 +1210,15 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
             let minute = (clock.hour(), clock.minute());
             let new_minute = (last_minute != Some(minute)).then_some(minute);
             last_minute = Some(minute);
-            let engaged = waiting.into_iter().filter(|(_, when)| when.fires(&started, &closed, new_minute, &pcs)).collect();
-            carry_out(&tools, fired(&started, &closed, new_minute, &pcs), engaged);
+            let mut done: Vec<When> = Vec::new();
+            for when in waiting.into_iter().filter(|when| when.fires(&started, &closed, new_minute, &pcs)) {
+                // (What several of them wait on is one happening.)
+                if !done.contains(&when) {
+                    done.push(when.clone());
+                    let tools = tools.clone();
+                    tokio::spawn(async move { set_off(&tools, &when).await });
+                }
+            }
         }
     });
 }
@@ -1222,6 +1229,11 @@ mod tests {
 
     fn plain(text: &str) -> String {
         crate::ear::words(text).join(" ")
+    }
+
+    /// The orders of the rules that fire.
+    fn fired(started: &[String], closed: &[String], minute: Option<(u32, u32)>, pcs: &[(String, PcEvent)]) -> Vec<(When, String)> {
+        rules().into_iter().filter(|(_, when, _)| when.fires(started, closed, minute, pcs)).map(|(_, when, then)| (when, then)).collect()
     }
 
     #[test]
