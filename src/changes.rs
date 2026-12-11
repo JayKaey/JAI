@@ -94,6 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-11",
         name: "Log in, and that's it",
         entries: &[
+            fixed("Translations said right", "\"In Spanish: gracias\": the Spanish word in Spanish, the words around it in English."),
             new("Accents", "\"Speak with an American accent\", or a Scottish one: the same voice, other sounds.", "accents"),
             new("Other languages", "French, Spanish, Italian, Portuguese and Dutch sentences are said as they are spoken there.", "other_languages"),
             new("A voice that rises and falls", "His melody now follows the feeling, wide or level, and he leans on the words that matter.", "living_voice"),

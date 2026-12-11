@@ -146,6 +146,8 @@ const ENGLISH: &[&str] = &[
     "all", "any", "one", "two", "three", "new", "just", "also", "very", "well", "how", "why", "who", "where", "about", "up", "out", "off", "down", "after", "before",
     "should", "could", "may", "might", "must", "shall", "get", "got", "like", "say", "says", "said", "see", "take", "going", "his", "him", "means", "hello",
     "called", "here", "afraid", "indeed", "absolutely", "nothing", "something",
+    // (The languages' own names: "In Spanish: gracias" names Spanish in English.)
+    "english", "german", "french", "spanish", "italian", "portuguese", "dutch",
 ];
 
 /// His accents in English: what Sir calls each (its name first), and eSpeak's voices for it,
@@ -157,8 +159,13 @@ const ACCENTS: [(&[&str], &[&str]); 3] = [
 ];
 /// The accent he speaks English in (a place in `ACCENTS`).
 static ACCENT: AtomicU8 = AtomicU8::new(0);
-/// The language Sir's request named (English when it named none).
-static ASKED: std::sync::Mutex<Lang> = std::sync::Mutex::new(Lang::En);
+/// The language Sir's last request named, and when: it holds for the reply to it (a minute),
+/// not for what he says of his own accord afterwards.
+static ASKED: std::sync::Mutex<Option<(Lang, std::time::Instant)>> = std::sync::Mutex::new(None);
+
+fn asked() -> Lang {
+    (*ASKED.lock().unwrap_or_else(|e| e.into_inner())).filter(|(_, at)| at.elapsed().as_secs() < 60).map_or(Lang::En, |(lang, _)| lang)
+}
 
 /// The accent a word names ("American", "schottischem"): its place in `ACCENTS`.
 fn accent_named(word: &str) -> Option<usize> {
@@ -177,7 +184,7 @@ pub fn set_accent(word: &str) -> Option<&'static str> {
 /// What makes the same words sound different: his accent and the language Sir asked for (a
 /// rendered clause is kept under it).
 pub fn manner() -> String {
-    format!("{}/{:?}", ACCENTS[ACCENT.load(Ordering::Relaxed) as usize].0[0], *ASKED.lock().unwrap_or_else(|e| e.into_inner()))
+    format!("{}/{:?}", ACCENTS[ACCENT.load(Ordering::Relaxed) as usize].0[0], asked())
 }
 
 /// The language a request asks an answer in ("say good morning in French", "was heißt danke auf
@@ -199,7 +206,7 @@ fn language_named(request: &str) -> Lang {
 pub fn asked_for(request: &str) {
     // (Not under test: what one test's request names is not another test's.)
     if !cfg!(test) {
-        *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = language_named(request);
+        *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = Some((language_named(request), std::time::Instant::now()));
     }
 }
 
@@ -419,7 +426,7 @@ impl Phonemizer {
     /// all for the same Kokoro voice. A sentence of another language he knows (`TONGUES`) is
     /// said in that one.
     pub fn phonemize(&self, text: &str) -> String {
-        self.phonemize_as(text, *ASKED.lock().unwrap_or_else(|e| e.into_inner()))
+        self.phonemize_as(text, asked())
     }
 
     /// `phonemize` for the reply to a request that named the language `asked` (English: none).
@@ -1275,6 +1282,11 @@ mod tests {
         assert!(butterfly.contains("aɾipˈosa") && butterfly.contains("sˌɜː"), "{butterfly}");
         let quoted = p.phonemize_as("In Italian it is \"grazie mille\", Sir.", Lang::It);
         assert!(quoted.contains("ɡrˈaʦje mˈille") && quoted.contains("ɪtˈæl"), "{quoted}");
+        // As his translations are worded: the language's name in English, the words in theirs.
+        let translated = p.phonemize_as("In Spanish: mariposa, Sir.", Lang::Es);
+        assert!(translated.contains("spˈænɪʃ") && translated.contains("aɾipˈosa") && translated.contains("sˌɜː"), "{translated}");
+        let german = p.phonemize_as("In German: Schmetterling, Sir.", Lang::De);
+        assert!(german.contains("ʤˈɜːmən") && german.contains("ʃmˈɛt"), "{german}");
         // The same word with no language asked for is English, as ever; a greeting is not.
         assert!(p.phonemize("Mariposa, Sir.").contains("æɹɪp") && p.phonemize("Gracias, Sir.").contains("ɡɾˈaθjas"));
         // His accents: the same sentence, an American's and a Scot's sounds.

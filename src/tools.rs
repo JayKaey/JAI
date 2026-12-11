@@ -2016,7 +2016,7 @@ impl ToolContext {
             "set_jai_accent" => {
                 let accent = crate::phonemizer::set_accent(str_arg(args, &["accent"]).unwrap_or("")).ok_or("JAI has a British, an American and a Scottish accent.")?;
                 self.config.update(|c| c.voice_accent = accent.into());
-                Ok(format!("JAI now speaks English with a {accent} accent."))
+                Ok(format!("JAI now speaks English with his {}{} accent.", accent[..1].to_uppercase(), &accent[1..]))
             }
             "jai_louder" | "jai_quieter" | "set_jai_volume" | "voice_louder" | "voice_quieter" => {
                 let current = self.voice_volume.load(Ordering::Relaxed);
