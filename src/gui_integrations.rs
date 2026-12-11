@@ -1,12 +1,16 @@
 //! The HUD's "Integrations & Productivity Hub": Sir's own endpoints for e-mail (IMAP), calendar
 //! (CalDAV / `.ics`), WebUntis, itslearning and custom web feeds, the background watchers and the
-//! study folder. Settings are edited as a draft and saved together; app tokens are typed into
-//! password fields and go straight into the encrypted vault (left blank, the stored one stays).
+//! study folder. Its first tab signs in to each of them at its own page (`sign_in`), which fills
+//! in the rest. The others hold what that fills in: settings are edited as a draft and saved
+//! together; app tokens are typed into password fields and go straight into the encrypted vault
+//! (left blank, the stored one stays).
 //! "Test connection" runs the real client in the background and shows its answer.
 
 use super::{button, lock, muted, request_repaint, Palette, Tone};
 use crate::app::Jai;
 use crate::holo::{font as face, Face};
+use crate::holo_block::Lamp;
+use crate::web_connector::host_of;
 
 fn bold(size: f32) -> egui::FontId {
     face(Face::Head, super::ts(size))
@@ -29,6 +33,8 @@ pub(super) fn request(service: Option<&'static str>) {
 
 #[derive(Clone, Copy, PartialEq)]
 enum Tab {
+    /// One key a service: its own sign-in page opens, and the rest is filled in.
+    SignIn,
     Email,
     Calendar,
     WebUntis,
@@ -42,7 +48,8 @@ enum Tab {
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 8] = [
+    const ALL: [(Tab, &'static str); 9] = [
+        (Tab::SignIn, "Sign in"),
         (Tab::Email, "Email"),
         (Tab::Calendar, "Calendar"),
         (Tab::WebUntis, "WebUntis"),
@@ -55,13 +62,14 @@ impl Tab {
 
     fn of(service: Option<&str>) -> Tab {
         match service {
+            Some(EMAIL) => Tab::Email,
             Some(CALENDAR) => Tab::Calendar,
             Some(WEBUNTIS) => Tab::WebUntis,
             Some(LMS) => Tab::Lms,
             Some(FEEDS) => Tab::Feeds,
             Some(pim_config::WATCHERS) | Some(pim_config::STUDY) => Tab::Study,
             Some(crate::stark::QUICK_CONNECTIONS) => Tab::Quick,
-            _ => Tab::Email,
+            _ => Tab::SignIn,
         }
     }
 
@@ -72,7 +80,7 @@ impl Tab {
             Tab::WebUntis => Some(WEBUNTIS),
             Tab::Lms => Some(LMS),
             Tab::Feeds => Some(FEEDS),
-            Tab::Study | Tab::Quick | Tab::Field => None,
+            Tab::SignIn | Tab::Study | Tab::Quick | Tab::Field => None,
         }
     }
 }
@@ -80,7 +88,11 @@ impl Tab {
 pub(super) struct Hub {
     pub open: bool,
     tab: Tab,
+    /// The address of another site to sign in to, as it is typed.
+    site: String,
     draft: Option<PimSettings>,
+    /// The sign-ins that had ended when the draft was made.
+    signed_in: usize,
     /// Newly typed tokens per service (blank = keep the stored one).
     tokens: HashMap<&'static str, String>,
     untis_session: String,
@@ -121,8 +133,10 @@ impl Default for Hub {
     fn default() -> Self {
         Self {
             open: false,
-            tab: Tab::Email,
+            tab: Tab::SignIn,
+            site: String::new(),
             draft: None,
+            signed_in: 0,
             tokens: HashMap::new(),
             untis_session: String::new(),
             results: Arc::new(Mutex::new(HashMap::new())),
@@ -219,6 +233,84 @@ fn account_and_away(ui: &mut Ui, p: &Palette, bot: &mut DiscordBotSettings, away
     crate::holo_ui::toggle(ui, &mut away.alert_on_usb, "Tell me when a drive is plugged in while I'm away");
 }
 
+/// Something to sign in to, and how it stands.
+struct SignIn {
+    what: String,
+    name: String,
+    lamp: Lamp,
+    state: String,
+}
+
+impl SignIn {
+    /// The services, then the sites of his web feeds.
+    fn all(pim: &Pim) -> Vec<SignIn> {
+        let config = pim.config();
+        let mut all: Vec<SignIn> = crate::sign_in::SERVICES
+            .iter()
+            .map(|(service, name)| {
+                let st = config.status(service);
+                let (lamp, state) = match st.state.as_str() {
+                    "connected" if config.missing(service).is_none() => (Lamp::Good, format!("Connected. Last checked {}.", st.last_checked)),
+                    "error" if config.missing(service).is_none() => (Lamp::Fault, st.detail),
+                    _ => (Lamp::Rest, "Not signed in yet.".into()),
+                };
+                SignIn { what: service.to_string(), name: name.to_string(), lamp, state }
+            })
+            .collect();
+        for feed in config.settings().feeds {
+            let host = host_of(&feed.url);
+            if !host.is_empty() && all.iter().all(|s| s.what != host) {
+                let signed_in = config.vault().has_secret(&host, crate::web_connector::COOKIES);
+                let (lamp, state) = if signed_in { (Lamp::Good, "Read with your login.") } else { (Lamp::Rest, "Read without a login.") };
+                all.push(SignIn { name: if feed.name.trim().is_empty() { host.clone() } else { feed.name }, what: host, lamp, state: state.into() });
+            }
+        }
+        if let Some((what, state)) = crate::sign_in::under_way() {
+            match all.iter_mut().find(|s| s.what == what) {
+                Some(s) => (s.lamp, s.state) = (Lamp::Busy, state),
+                None => all.push(SignIn { name: what.clone(), what, lamp: Lamp::Busy, state }),
+            }
+        }
+        all
+    }
+}
+
+/// The sign-in tab: what he pressed to sign in to ("" = stop the one under way). Needs nothing
+/// of the running app, as `account_and_away`.
+fn sign_in_rows(ui: &mut Ui, all: &[SignIn], site: &mut String) -> Option<String> {
+    let mut pressed = None;
+    muted(ui, "Press SIGN IN and log in as you always do, Sir. I make the password, fill in the rest and test it.");
+    for s in all {
+        ui.add_space(6.0);
+        ui.horizontal(|ui| {
+            let (mark, _) = ui.allocate_exact_size(egui::vec2(16.0, 32.0), egui::Sense::hover());
+            if crate::holo_block::paint_lamp(ui.painter(), mark.center(), s.lamp, ui.input(|i| i.time), 1.0) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(80));
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let busy = s.lamp == Lamp::Busy;
+                let key = if busy { button(ui, "Stop", Tone::Danger) } else { crate::holo_ui::key_on(ui, "Sign in", s.lamp != Lamp::Good) };
+                if key.clicked() {
+                    pressed = Some(if busy { String::new() } else { s.what.clone() });
+                }
+                ui.with_layout(egui::Layout::top_down(egui::Align::Min), |ui| {
+                    ui.label(RichText::new(&s.name).font(face(Face::Strong, super::ts(14.0))));
+                    muted(ui, &s.state);
+                });
+            });
+        });
+        crate::holo_ui::rule(ui);
+    }
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        crate::holo_ui::slot(ui, egui::TextEdit::singleline(site).hint_text("Any other site: example.com").desired_width(300.0));
+        if crate::holo_ui::key(ui, "Sign in").clicked() && !site.trim().is_empty() {
+            pressed = Some(site.trim().to_string());
+        }
+    });
+    pressed
+}
+
 impl Hub {
     /// A voice request opens the hub on the right tab.
     pub fn poll_request(&mut self) {
@@ -245,6 +337,11 @@ impl Hub {
             let f = app.config().read(|c| c.features.clone());
             self.field_servers = f.game_servers.join(", ");
             self.field = Some(f);
+        }
+        // (A sign-in that has ended filled in the settings behind the draft's back.)
+        let ended = crate::sign_in::ended();
+        if std::mem::replace(&mut self.signed_in, ended) != ended {
+            self.draft = None;
         }
         if self.draft.is_none() {
             self.draft = Some(pim.config().settings());
@@ -289,6 +386,16 @@ impl Hub {
                 });
                 crate::holo_ui::rule(ui);
                 crate::holo_block::faded(ui, egui::ScrollArea::vertical().max_height(470.0).auto_shrink([false, true]), |ui| match self.tab {
+                    Tab::SignIn => match sign_in_rows(ui, &SignIn::all(pim), &mut self.site).as_deref() {
+                        None => {}
+                        Some("") => crate::sign_in::stop(),
+                        Some(what) => {
+                            // (It starts a task of its own.)
+                            let _in = rt.enter();
+                            let started = crate::sign_in::named(what).ok_or(format!("'{what}' is no site's address.")).and_then(|what| crate::sign_in::start(pim, &what));
+                            self.message = started.err().map(|why| (why, true));
+                        }
+                    },
                     Tab::Email => self.email_tab(ui, pim),
                     Tab::Calendar => self.calendar_tab(ui, pim),
                     Tab::WebUntis => self.webuntis_tab(ui, pim),
@@ -302,28 +409,30 @@ impl Hub {
                 if let Some(service) = self.tab.service() {
                     self.status_line(ui, p, pim, service);
                 }
-                ui.horizontal(|ui| {
-                    if button(ui, "Save", Tone::On).clicked() {
-                        if self.tab == Tab::Quick {
-                            self.save_quick(app);
-                        } else if self.tab == Tab::Field {
-                            self.save_field(app);
-                        } else {
-                            self.save(pim);
+                if self.tab != Tab::SignIn {
+                    ui.horizontal(|ui| {
+                        if button(ui, "Save", Tone::On).clicked() {
+                            if self.tab == Tab::Quick {
+                                self.save_quick(app);
+                            } else if self.tab == Tab::Field {
+                                self.save_field(app);
+                            } else {
+                                self.save(pim);
+                            }
                         }
-                    }
-                    if let Some(service) = self.tab.service() {
-                        if crate::holo_ui::key(ui, "Save & test connection").clicked() && self.save(pim) {
-                            self.test(pim, rt, service);
+                        if let Some(service) = self.tab.service() {
+                            if crate::holo_ui::key(ui, "Save & test connection").clicked() && self.save(pim) {
+                                self.test(pim, rt, service);
+                            }
                         }
-                    }
-                    if crate::holo_ui::key(ui, "Revert").clicked() {
-                        self.draft = None;
-                        self.quick = None;
-                        self.field = None;
-                        self.message = None;
-                    }
-                });
+                        if crate::holo_ui::key(ui, "Revert").clicked() {
+                            self.draft = None;
+                            self.quick = None;
+                            self.field = None;
+                            self.message = None;
+                        }
+                    });
+                }
                 if let Some((text, error)) = &self.message {
                     ui.label(RichText::new(text).font(face(Face::Body, 11.0)).color(if *error { p.alert } else { p.nominal }));
                 }
@@ -1132,6 +1241,37 @@ impl Hub {
 mod tests {
     use super::*;
     use crate::visual_ui_verifier::{self as visual, Stage};
+
+    /// The sign-in tab at the hub's width and at a narrow one: a service signed in, one under way,
+    /// one that failed for a long reason and those still to sign in to, each whole with its key.
+    #[test]
+    fn the_sign_in_tab_shows_every_service_with_its_key() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let row = |what: &str, name: &str, lamp: Lamp, state: &str| SignIn { what: what.into(), name: name.into(), lamp, state: state.into() };
+        let all = [
+            row(EMAIL, "Google Mail", Lamp::Busy, "Waiting for you in the sign-in window."),
+            row(CALENDAR, "Apple Calendar", Lamp::Good, "Connected. Last checked 2026-12-11 09:30."),
+            row(WEBUNTIS, "WebUntis", Lamp::Fault, "the calendar server rejected the username or app-specific password, and the server that should have said why did not answer (HTTP 401)"),
+            row(LMS, "itslearning", Lamp::Rest, "Not signed in yet."),
+            row("news.example.com", "School news", Lamp::Rest, "Read without a login."),
+        ];
+        for width in [540.0, 400.0] {
+            let mut site = String::new();
+            let mut stage = Stage::new(egui::vec2(width + 80.0, 520.0));
+            let frame = stage.frames(4, &mut |ctx| {
+                egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(width, 460.0)).show(ctx, |ui| {
+                    sign_in_rows(ui, &all, &mut site);
+                });
+            });
+            stage.raster(&frame).save(&format!("hub_sign_in_{width}"));
+            assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width} px");
+            assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width} px");
+            for shown in ["Google Mail", "Waiting for you", "Apple Calendar", "Last checked", "WebUntis", "HTTP 401", "itslearning", "School news", "Any other site"] {
+                assert!(!frame.find_text(shown).is_empty(), "{shown} is not in the tab at {width} px");
+            }
+        }
+        assert!(Tab::of(None) == Tab::SignIn && Tab::of(Some(EMAIL)) == Tab::Email);
+    }
 
     /// JAI's Discord account and Away Mode in the hub, drawn offscreen at its width and at a
     /// narrow one: nothing cut off, nothing drawn over anything else, every control there.

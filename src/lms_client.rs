@@ -8,7 +8,8 @@
 //! interval (8 minutes by default) it is refreshed first (refresh token, else a new login); a
 //! background heartbeat keeps it warm while JAI runs, and a 401 triggers one re-login.
 
-use crate::pim_config::LmsSettings;
+use crate::itslearning_bw_sso::{APP_REDIRECT, CLIENT_ID};
+use crate::pim_config::{LmsSettings, PimConfig, LMS};
 use crate::web_connector::{cookie_client, err_chain, host_of, normalize_url, resolve};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
 use regex::Regex;
@@ -16,9 +17,6 @@ use serde_json::Value;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};
 use tracing::{info, warn};
-
-/// The itslearning mobile app's public OAuth client.
-const CLIENT_ID: &str = "10ae9d30-1853-48ff-81cb-47b58a325685";
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct CourseUpdate {
@@ -72,16 +70,22 @@ struct KeepAliveState {
 pub struct SessionKeepAliveManager {
     client: reqwest::Client,
     state: Arc<tokio::sync::Mutex<KeepAliveState>>,
+    /// Where the key of a sign-in at itslearning's own page (`sign_in`) is sealed.
+    config: Option<PimConfig>,
 }
 
 impl Default for SessionKeepAliveManager {
     fn default() -> Self {
-        Self { client: cookie_client(Duration::from_secs(25)), state: Arc::new(tokio::sync::Mutex::new(KeepAliveState { key: String::new(), tokens: None, last_request: None })) }
+        Self { client: cookie_client(Duration::from_secs(25)), state: Arc::new(tokio::sync::Mutex::new(KeepAliveState { key: String::new(), tokens: None, last_request: None })), config: None }
     }
 }
 
 fn base(cfg: &LmsSettings) -> String {
     normalize_url(&cfg.base_url).trim_end_matches('/').to_string()
+}
+
+fn account(cfg: &LmsSettings) -> String {
+    format!("{}|{}", base(cfg), cfg.username.trim())
 }
 
 fn interval(cfg: &LmsSettings) -> Duration {
@@ -113,10 +117,31 @@ impl SessionKeepAliveManager {
         self.token_request(cfg, &[("client_id", CLIENT_ID), ("grant_type", "password"), ("username", cfg.username.trim()), ("password", password)]).await
     }
 
+    /// The key of Sir's sign-in at itslearning's own page.
+    fn saved(&self) -> Option<String> {
+        self.config.as_ref().and_then(|c| c.session(LMS))
+    }
+
+    /// Keeps the session of a sign-in (`sign_in`): its key changes with every renewal.
+    fn keep(&self, st: &mut KeepAliveState, cfg: &LmsSettings, tokens: Tokens) -> Result<(), String> {
+        if let Some(config) = self.config.as_ref().filter(|_| !tokens.refresh.is_empty()) {
+            config.set_session(LMS, &tokens.refresh)?;
+        }
+        *st = KeepAliveState { key: account(cfg), tokens: Some(tokens), last_request: Some(Instant::now()) };
+        Ok(())
+    }
+
+    /// The code of a sign-in at itslearning's own page, for a session that renews itself.
+    pub async fn sign_in(&self, cfg: &LmsSettings, code: &str) -> Result<(), String> {
+        let mut st = self.state.lock().await;
+        let tokens = self.token_request(cfg, &[("client_id", CLIENT_ID), ("grant_type", "authorization_code"), ("code", code), ("redirect_uri", APP_REDIRECT)]).await?;
+        self.keep(&mut st, cfg, tokens)
+    }
+
     /// A valid access token: re-used while fresh, refreshed after the keep-alive interval of
     /// idleness (or when expired), logged in again when the refresh fails.
     pub async fn ensure_session(&self, cfg: &LmsSettings, password: Option<&str>, force: bool) -> Result<String, String> {
-        let key = format!("{}|{}", base(cfg), cfg.username.trim());
+        let key = account(cfg);
         let mut st = self.state.lock().await;
         if st.key != key {
             st.key = key;
@@ -128,17 +153,18 @@ impl SessionKeepAliveManager {
             st.last_request = Some(Instant::now());
             return Ok(st.tokens.as_ref().map(|t| t.access.clone()).unwrap_or_default());
         }
-        let refreshed = match st.tokens.as_ref().filter(|t| !t.refresh.is_empty()) {
-            Some(t) => {
-                let refresh = t.refresh.clone();
-                match self.token_request(cfg, &[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await {
-                    Ok(t) => Some(t),
-                    Err(e) => {
-                        warn!("[LMS] Token refresh failed ({e}); logging in again");
-                        None
-                    }
+        let saved = self.saved();
+        let refresh = saved.clone().or_else(|| st.tokens.as_ref().map(|t| t.refresh.clone())).filter(|r| !r.is_empty());
+        let refreshed = match refresh {
+            Some(refresh) => match self.token_request(cfg, &[("client_id", CLIENT_ID), ("grant_type", "refresh_token"), ("refresh_token", &refresh)]).await {
+                Ok(t) => Some(t),
+                // (Signed in at its own page: there is no password to try instead.)
+                Err(e) if saved.is_some() && password.is_none() => return Err(if e.contains("refused the login") { "itslearning needs your sign-in once more".into() } else { e }),
+                Err(e) => {
+                    warn!("[LMS] Token refresh failed ({e}); logging in again");
+                    None
                 }
-            }
+            },
             None => None,
         };
         let tokens = match refreshed {
@@ -146,8 +172,10 @@ impl SessionKeepAliveManager {
             None => self.login(cfg, password.ok_or("itslearning needs a password for the REST login")?).await?,
         };
         let access = tokens.access.clone();
-        st.tokens = Some(tokens);
-        st.last_request = Some(Instant::now());
+        match saved {
+            Some(_) => self.keep(&mut st, cfg, tokens)?,
+            None => (st.tokens, st.last_request) = (Some(tokens), Some(Instant::now())),
+        }
         Ok(access)
     }
 
@@ -156,7 +184,7 @@ impl SessionKeepAliveManager {
         let rest = url.contains("/restapi/");
         for attempt in 0..2 {
             let mut req = self.client.get(url);
-            if rest && password.is_some() {
+            if rest && (password.is_some() || self.saved().is_some()) {
                 let token = self.ensure_session(cfg, password, attempt > 0).await?;
                 req = req.bearer_auth(&token).query(&[("access_token", token.as_str())]);
             }
@@ -197,6 +225,12 @@ impl SessionKeepAliveManager {
 #[derive(Clone, Default)]
 pub struct Lms {
     pub keepalive: SessionKeepAliveManager,
+}
+
+impl Lms {
+    pub fn new(config: PimConfig) -> Self {
+        Self { keepalive: SessionKeepAliveManager { config: Some(config), ..Default::default() } }
+    }
 }
 
 fn field<'a>(v: &'a Value, keys: &[&str]) -> Option<&'a Value> {
@@ -323,14 +357,15 @@ impl Lms {
         let mut out: Vec<CourseUpdate> = Vec::new();
         let mut errors = Vec::new();
         // Baden-Württemberg schools sign in through Schule@BW, never with the REST password login.
-        let sso = crate::itslearning_bw_sso::uses_schule_bw(cfg);
+        let signed_in = self.keepalive.saved().is_some();
+        let sso = !signed_in && crate::itslearning_bw_sso::uses_schule_bw(cfg);
         if sso {
             match crate::itslearning_bw_sso::updates(cfg, password).await {
                 Ok(u) => out.extend(u),
                 Err(e) => errors.push(e),
             }
         }
-        let rest_login = !sso && password.is_some() && !cfg.base_url.trim().is_empty() && !cfg.username.trim().is_empty();
+        let rest_login = !cfg.base_url.trim().is_empty() && (signed_in || !sso && password.is_some() && !cfg.username.trim().is_empty());
         if rest_login {
             let base = base(cfg);
             let custom = cfg.rest_endpoint.trim();
@@ -340,7 +375,8 @@ impl Lms {
                     Ok(v) => out.extend(parse_notifications(&v)),
                     Err(e) => errors.push(e),
                 }
-                let tasks = format!("{base}/restapi/personal/tasks/v1?PageIndex=0&PageSize=40");
+                // (A page of 40 cut a student's 42 open tasks, 2026-11-20.)
+                let tasks = format!("{base}/restapi/personal/tasks/v1?PageIndex=0&PageSize=100");
                 match self.json(cfg, password, &tasks).await {
                     Ok(v) => out.extend(parse_tasks(&v)),
                     Err(e) => errors.push(e),

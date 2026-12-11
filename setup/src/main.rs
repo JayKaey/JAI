@@ -306,7 +306,7 @@ mod packages {
     /// What J.A.I. needs on Arch (the README's Linux section): the libraries he starts with, his
     /// voice, the mixer, reading the screen, updates, where the PC is, links and the media
     /// grabber. (His engine's archive is unpacked by tar and gzip, which every Arch has.)
-    pub const NEEDED: &[&str] = &["alsa-lib", "opus", "vulkan-icd-loader", "espeak-ng", "libpulse", "tesseract", "tesseract-data-eng", "tesseract-data-deu", "pacman-contrib", "discover", "geoclue", "xdg-utils", "yt-dlp", "ffmpeg", "wl-clipboard", "polkit"];
+    pub const NEEDED: &[&str] = &["alsa-lib", "opus", "vulkan-icd-loader", "espeak-ng", "libpulse", "tesseract", "tesseract-data-eng", "tesseract-data-deu", "pacman-contrib", "discover", "geoclue", "xdg-utils", "yt-dlp", "ffmpeg", "wl-clipboard", "polkit", "webkit2gtk-4.1"];
 
     /// Installs those not installed yet (pacman as root asks for the password through polkit).
     pub fn install(check: bool) -> Result<(), String> {

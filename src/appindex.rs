@@ -44,7 +44,7 @@ pub struct AppEntry {
     pub target: PathBuf,
     pub kind: EntryKind,
     /// `normalize`d name, plus the folder name for program-folder executables.
-    keys: Vec<String>,
+    pub keys: Vec<String>,
 }
 
 #[derive(Default)]
@@ -108,6 +108,10 @@ fn best<'a>(entries: impl IntoIterator<Item = &'a AppEntry>, query: &str, thresh
     let mut best: Option<(f64, &AppEntry)> = None;
     for e in entries {
         let s = e.keys.iter().map(|k| score(query, k, threshold)).fold(0.0, f64::max);
+        // (A program of the command line only by its very name: no guess starts one.)
+        if e.kind == EntryKind::PathBin && s < 0.99 {
+            continue;
+        }
         // Prefer shortcuts and App Paths over raw executables at equal scores.
         let s = s - if matches!(e.kind, EntryKind::Program | EntryKind::PathBin) { 0.005 } else { 0.0 };
         if s >= threshold && best.is_none_or(|(b, _)| s > b) {
@@ -379,16 +383,7 @@ fn scan() -> Vec<AppEntry> {
             if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
                 return;
             }
-            let Ok(text) = std::fs::read_to_string(path) else { return };
-            if text.lines().any(|l| matches!(l.trim(), "NoDisplay=true" | "Hidden=true")) {
-                return;
-            }
-            let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("").to_string();
-            let name = text.lines().find_map(|l| l.strip_prefix("Name=")).unwrap_or(&stem).to_string();
-            if !is_noise(&name) {
-                let short = stem.rsplit('.').next().unwrap_or(&stem).to_string();
-                out.extend(entry(&name, path.to_path_buf(), EntryKind::Desktop, Some(&short)));
-            }
+            out.extend(std::fs::read_to_string(path).ok().and_then(|text| desktop_entry(path, &text)));
         });
     }
     if let Some(path) = std::env::var_os("PATH") {
@@ -396,7 +391,8 @@ fn scan() -> Vec<AppEntry> {
             let Ok(files) = std::fs::read_dir(&dir) else { continue };
             for f in files.flatten() {
                 let name = f.file_name().to_string_lossy().to_string();
-                if name.contains('.') || name.len() < 3 {
+                // (Nothing that turns the PC off is started by its name.)
+                if name.contains('.') || name.len() < 3 || matches!(name.as_str(), "shutdown" | "poweroff" | "reboot" | "halt" | "init" | "telinit") {
                     continue;
                 }
                 use std::os::unix::fs::PermissionsExt;
@@ -407,6 +403,27 @@ fn scan() -> Vec<AppEntry> {
         }
     }
     out
+}
+
+/// A `.desktop` file's entry: it answers to its name, to its file's and to the command it starts
+/// ("obs"), so the app in the menu is taken before the bare command.
+#[cfg(not(windows))]
+fn desktop_entry(path: &Path, text: &str) -> Option<AppEntry> {
+    if text.lines().any(|l| matches!(l.trim(), "NoDisplay=true" | "Hidden=true")) {
+        return None;
+    }
+    let stem = path.file_stem()?.to_str()?;
+    let line = |key: &str| text.lines().find_map(|l| l.strip_prefix(key));
+    let name = line("Name=").unwrap_or(stem);
+    if is_noise(name) {
+        return None;
+    }
+    let mut found = entry(name, path.to_path_buf(), EntryKind::Desktop, stem.rsplit('.').next())?;
+    // (A command that is given something more is not that app: a game's is "steam steam://…".)
+    if let [program] = crate::apps::exec_args(line("Exec=").unwrap_or_default()).as_slice() {
+        found.keys.extend(Path::new(program).file_name().and_then(|n| n.to_str()).map(normalize));
+    }
+    Some(found)
 }
 
 #[cfg(test)]
@@ -441,6 +458,29 @@ mod tests {
         // A program on Linux's PATH is no app name of his: "cat" stays a cat.
         let linux = [e("cat", EntryKind::PathBin, None), e("Firefox", EntryKind::Desktop, None)];
         assert!(!known_in(&linux, "cat") && known_in(&linux, "firefox") && known_in(&entries, "visual studio code"));
+    }
+
+    /// Sir, 2026-12-11: "I asked him to open claude and he said he did but nothing happend". The
+    /// command-line program of that name had been started, unseen; the app in the menu is meant.
+    #[test]
+    #[cfg(not(windows))]
+    fn the_app_in_the_menu_comes_before_the_bare_command() {
+        let desktop = |file: &str, text: &str| desktop_entry(Path::new(file), text).unwrap();
+        let entries = [
+            e("claude", EntryKind::PathBin, None),
+            e("obs", EntryKind::PathBin, None),
+            e("steam", EntryKind::PathBin, None),
+            e("htop", EntryKind::PathBin, None),
+            desktop("com.anthropic.Claude.desktop", "[Desktop Entry]\nName=Claude\nExec=claude-desktop %U\n"),
+            desktop("com.obsproject.Studio.desktop", "[Desktop Entry]\nName=OBS Studio\nExec=/usr/bin/obs\n"),
+            desktop("Some Game.desktop", "[Desktop Entry]\nName=Some Game\nExec=steam steam://rungameid/1\n"),
+        ];
+        let find = |q: &str| best(&entries, &normalize(q), MIN_SCORE).map(|(_, e)| (e.name, e.kind));
+        assert_eq!(find("Claude"), Some(("Claude".into(), EntryKind::Desktop)));
+        assert_eq!(find("obs"), Some(("OBS Studio".into(), EntryKind::Desktop)), "by the command it starts");
+        assert_eq!(find("steam"), Some(("steam".into(), EntryKind::PathBin)), "a game's entry is not Steam");
+        assert_eq!((find("htop"), find("htops")), (Some(("htop".into(), EntryKind::PathBin)), None), "a command only by its very name");
+        assert!(desktop_entry(Path::new("x.desktop"), "Name=X\nNoDisplay=true").is_none());
     }
 
     /// Repro 2026-11-26 (`--exhaustive`, matrix A): "When can I see the ISS?" took 1.97 ms to

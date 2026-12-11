@@ -132,16 +132,14 @@ pub fn hardware(anomaly: &Anomaly, message: &str, offer: &Offer) -> Card {
 pub fn integration_trouble(service: &str, error: &str, site: Option<&str>) -> Card {
     let e = error.to_lowercase();
     let has = |words: &[&str]| words.iter().any(|w| e.contains(w));
-    let hub = Fix { label: "OPEN THE INTEGRATIONS HUB".into(), tool: "configure_productivity_service", args: json!({ "service_name": service, "action": "open" }) };
+    let hub = Fix { label: "SIGN IN".into(), tool: "configure_productivity_service", args: json!({ "service_name": service, "action": "sign_in" }) };
     let browser = site.filter(|s| s.starts_with("https://")).map(|url| Fix { label: format!("OPEN {} IN THE BROWSER", service.to_uppercase()), tool: "open_website", args: json!({ "url": url }) });
-    let (body, fixes) = if has(&["refused the session", "app code"]) {
-        // (2026-11-16: itslearning's own server fails at the app's consent step, HTTP 500.)
-        (format!("{service} signs you in, but its server won't hand your course data to me; it's all there in the browser."), browser.into_iter().collect())
-    } else if has(&["only in a browser"]) {
-        // (2026-11-19: Schule@BW's sign-in now passes a page only a browser gets through.)
-        (format!("{service} lets you sign in only in the browser now; it's all there."), browser.into_iter().collect())
-    } else if has(&["needs your", "enter it once", "no password"]) {
-        (format!("{service} needs your password once."), vec![hub])
+    let (body, fixes) = if has(&["refused the session", "app code", "only in a browser"]) {
+        // (2026-11-19: Schule@BW's sign-in passes a page only a browser gets through. The
+        // sign-in window is one.)
+        (format!("{service} lets you sign in only at its own page now."), std::iter::once(hub).chain(browser).collect())
+    } else if has(&["needs you", "no password", "no app token"]) {
+        (format!("{service} needs you to sign in once."), vec![hub])
     } else if has(&["401", "403", "password", "credentials", "authentication", "sign-in failed", "login failed"]) {
         (format!("{service} turned the sign-in down: the password may have changed."), vec![hub])
     } else if has(&["timed out", "timeout", "not reachable", "dns", "connect", "network"]) {
@@ -541,12 +539,12 @@ mod tests {
         let site = Some("https://myschool.itslearning.com");
         let refused = integration_trouble("itslearning", "signed in through Schule@BW, but itslearning's course data refused the session: /restapi/personal/tasks/v1?PageIndex=0&PageSize=40: HTTP 401 Unauthorized", site);
         assert!(!refused.body.contains("restapi") && !refused.body.contains("401"), "{}", refused.body);
-        assert_eq!(refused.fixes.iter().map(|f| (f.tool, f.args["url"].as_str())).collect::<Vec<_>>(), [("open_website", site)]);
+        assert_eq!(refused.fixes.iter().map(|f| (f.tool, f.args["url"].as_str())).collect::<Vec<_>>(), [("configure_productivity_service", None), ("open_website", site)]);
         let browser_only = integration_trouble("itslearning", "the sign-in works only in a browser now: it stopped at an unexpected page on eu1.itslearning.com", site);
-        assert!(browser_only.body.contains("only in the browser") && !browser_only.body.contains("eu1"), "{}", browser_only.body);
-        assert_eq!(browser_only.fixes.iter().map(|f| f.tool).collect::<Vec<_>>(), ["open_website"]);
-        let password = integration_trouble("itslearning", "itslearning needs your Schule@BW password — enter it once in the Integrations Hub (it is kept encrypted)", site);
-        assert_eq!((password.body.as_str(), password.fixes[0].tool), ("itslearning needs your password once.", "configure_productivity_service"));
+        assert!(browser_only.body.contains("at its own page") && !browser_only.body.contains("eu1"), "{}", browser_only.body);
+        assert_eq!(browser_only.fixes[0].args, json!({ "service_name": "itslearning", "action": "sign_in" }));
+        let password = integration_trouble("itslearning", "itslearning needs you to sign in once: say \"log into itslearning\"", site);
+        assert_eq!((password.body.as_str(), password.fixes[0].tool), ("itslearning needs you to sign in once.", "configure_productivity_service"));
         let down = integration_trouble("Email", "imap.example.com: connection timed out", None);
         assert!(down.fixes.is_empty() && down.body.contains("didn't answer"), "{}", down.body);
         assert!(integration_trouble("WebUntis", "HTTP 401 Unauthorized", None).body.contains("password may have changed"));

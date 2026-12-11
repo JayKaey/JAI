@@ -52,6 +52,8 @@ pub fn parse_service(text: &str) -> Option<&'static str> {
         Some(EMAIL)
     } else if has(&["calendar", "kalender", "icloud", "apple", "caldav", "ical", ".ics", "webcal"]) {
         Some(CALENDAR)
+    } else if has(&["google"]) {
+        Some(EMAIL)
     } else if has(&["watch", "notifier", "beobacht"]) {
         Some(WATCHERS)
     } else if has(&["feed", "website", "web site", "webseite", "connector", "rest", "dashboard", "site"]) {
@@ -385,7 +387,7 @@ impl PimConfig {
     /// Why a service cannot be used yet, if it cannot.
     pub fn missing(&self, service: &str) -> Option<String> {
         let s = self.settings();
-        let hint = "open the Integrations hub (\"open my productivity settings\")";
+        let hint = "say \"fix my connections\"";
         let need = |what: &str| Some(format!("{} needs {what}; {hint}.", display(service)));
         match service {
             EMAIL if !s.email.enabled => need("to be switched on"),

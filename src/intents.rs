@@ -2106,6 +2106,30 @@ static INTEGRATIONS_HUB: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:open|show|bring up|pull up|display|launch|öffne|oeffne|zeig|zeige)\s+(?:me\s+|mir\s+)?(?:the\s+|my\s+|your\s+|den\s+|die\s+|das\s+|meine\s+|deine\s+)?(?:integrations?|productivity)(?:\s+(?:and|und)\s+productivity)?(?:\s*(?:hub|sub|hab|tab|settings|window|center|centre|panel|page|einstellungen))?$")
 });
 
+/// "Log into Google", "sign me in to example.com", "connect my calendar", "melde mich bei
+/// WebUntis an", and "fix my connections" (all of them, in the hub): the sign-in (`sign_in`).
+fn sign_in_command(s: &str) -> Option<Value> {
+    static TO: LazyLock<Regex> = LazyLock::new(|| {
+        let what = r"(?:(?:my|the|your|meine?[mnr]?|deine?[mnr]?|de[mrn]|das|die)\s+)?(?:https?\s+)?(google|gmail|apple|icloud|web ?untis|its ?learning|e-?mails?|mails?|calendar|kalender|(?:[\w-]+\.)+[a-z]{2,})(?:[ -](?:mail|calendar|kalender|e-?mails?|account|konto|again|wieder))*";
+        re(&[
+            format!(r"^(?:(?:log|sign)\s+(?:me\s+|yourself\s+)?(?:back\s+)?in(?:\s*to|\s+(?:at|with|on))|login\s+(?:to|at|with)|(?:re)?connect(?:\s+(?:me|yourself))?(?:\s+(?:to|with))?)\s+{what}$"),
+            format!(r"^(?:(?:melde?|logge?)\s+(?:mich|dich)\s+(?:bei|in|mit|auf)\s+{what}\s+(?:an|ein)|verbinde?\s+(?:(?:mich|dich)\s+)?(?:mit\s+)?{what}|(?:bei\s+)?{what}\s+(?:anmelden|einloggen))$"),
+        ]
+        .join("|"))
+    });
+    static ALL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:fix|repair|restore|renew|reconnect|repariere?|erneuere)\s+(?:all\s+|alle\s+)?(?:of\s+)?(?:my|the|your|meine|deine|die)\s+(?:connections?|log-?ins?|sign-?ins?|accounts?|verbindung(?:en)?|anmeldung(?:en)?|konten)$"));
+    let what = match TO.captures(s) {
+        Some(c) => c.iter().skip(1).flatten().next()?.as_str(),
+        None if ALL.is_match(s) => "all",
+        None => return None,
+    };
+    Some(json!({ "service_name": what, "action": "sign_in" }))
+}
+
+pub(crate) fn signs_in(text: &str) -> bool {
+    sign_in_command(&normalize(text)).is_some()
+}
+
 /// Which panels from the reference videos are up: a follow-up ("switch back", "fly to Tokyo",
 /// "zoom in", "rescan") only means one of them while it is.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -5245,6 +5269,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     }
     let tool = |name: &'static str, args: Value| Some(Intent::Tool { name, args });
     let media = |action: &str| json!({ "action": action });
+    if let Some(args) = sign_in_command(&s) {
+        return tool("configure_productivity_service", args);
+    }
     // The kit of 2026-11-13 (dictation, the notebook, rules, monitor brightness, the changes
     // list …): each asked for in its own words, before a general rule takes a word of theirs.
     if let Some((name, args)) = crate::kit::command(&s, text) {
@@ -8748,6 +8775,29 @@ mod tests {
         // The Integrations hub (Whisper: "integration sub").
         for text in ["Open the integration sub, please.", "open the integrations hub", "show my productivity settings"] {
             assert_eq!(tool(text), Some(("configure_productivity_service", json!({"service_name": "all", "action": "open"}))), "{text}");
+        }
+        // Signing in (2026-12-11), wherever the sentence goes: the whole road, as he says it.
+        for (text, what) in [
+            ("Log into Google.", "google"),
+            ("Jay, log me in to my Google account, please.", "google"),
+            ("sign in to Gmail", "gmail"),
+            ("Connect my calendar.", "calendar"),
+            ("reconnect to Web Untis", "web untis"),
+            ("sign me back in to it's learning", "its learning"),
+            ("log into www.example.com", "www.example.com"),
+            ("sign in to https://example.com", "example.com"),
+            ("Melde mich bei Google an.", "google"),
+            ("logge dich bei WebUntis ein", "webuntis"),
+            ("Verbinde dich mit meinem Kalender.", "kalender"),
+            ("Bei itslearning anmelden", "itslearning"),
+            ("Fix my connections.", "all"),
+            ("Repariere meine Verbindungen.", "all"),
+        ] {
+            let expected = json!({ "service_name": what, "action": "sign_in" });
+            assert_eq!(crate::phrasings::route(text), Some(("configure_productivity_service".to_string(), expected)), "{text}");
+        }
+        for text in ["connect to my headphones", "log into WhatsApp", "connect the phone", "fix my connection to the wifi", "log into Windows", "connect to my school wifi"] {
+            assert_ne!(tool(text).map(|(_, args)| args["action"].clone()), Some(json!("sign_in")), "{text}");
         }
         // Playlists: "called", said twice, or none named.
         let m = |text: &str| tool(text).filter(|(name, _)| *name == "control_music").map(|t| t.1);

@@ -212,7 +212,8 @@ pub fn capability_topic(text: &str) -> Option<&'static str> {
 pub fn route_text(text: &str) -> Option<Route> {
     let lower = text.to_lowercase();
     let ws = words(text);
-    if ws.is_empty() {
+    // (A sign-in, "connect my calendar", is the parser's: it asks nothing of the calendar.)
+    if ws.is_empty() || crate::intents::signs_in(text) {
         return None;
     }
     // ---- one address that never changes: "what do I have to do to set it up so that I can

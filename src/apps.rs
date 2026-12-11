@@ -500,25 +500,20 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
         let list = if cfg!(windows) { spec.windows } else { spec.linux };
         candidates.extend(list.iter().map(|s| s.to_string()));
     }
-    let token = query.replace(' ', "");
+    // (Not a bare command of that name on Linux: "Claude" is the app in the menu, not the
+    // program of the command line. The index below knows both, the menu first.)
     if cfg!(windows) {
-        candidates.push(format!("exe:{token}.exe"));
-    } else {
-        candidates.push(format!("bin:{token}"));
-        candidates.push(format!("bin:{}", query.replace(' ', "-")));
+        candidates.push(format!("exe:{}.exe", query.replace(' ', "")));
     }
 
-    let mut errors = Vec::new();
     for c in &candidates {
-        match launch_target(c, args).await {
-            Ok(()) => {
+        let program = c.split([':', '|']).nth(1).unwrap_or_default().to_string();
+        match opened(&label, &[label.clone(), program], launch_target(c, args)).await {
+            Ok(said) => {
                 info!("[TOOL] Launched '{label}' via {c}");
-                return Ok(format!("Opened {label}."));
+                return Ok(said);
             }
-            Err(e) => {
-                debug!("[TOOL] Launch candidate {c} failed: {e}");
-                errors.push(e);
-            }
+            Err(e) => debug!("[TOOL] Launch candidate {c} failed: {e}"),
         }
     }
 
@@ -528,14 +523,14 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
         tokio::task::spawn_blocking(move || crate::appindex::lookup(&q)).await.ok().flatten()
     };
     if let Some(entry) = indexed {
-        launch_entry(&entry, args).await?;
+        let said = opened(&entry.name, &entry.keys, launch_entry(&entry, args)).await?;
         info!("[TOOL] Launched '{}' from {} ({:?})", entry.name, entry.target.display(), entry.kind);
-        return Ok(format!("Opened {}.", entry.name));
+        return Ok(said);
     }
     if let Some(entry) = search_installed(&query) {
-        launch_installed(&entry).await?;
+        let said = opened(&entry.name, std::slice::from_ref(&entry.name), launch_installed(&entry)).await?;
         info!("[TOOL] Launched '{}' from {}", entry.name, entry.location);
-        return Ok(format!("Opened {}.", entry.name));
+        return Ok(said);
     }
     // A website by name ("open YouTube", "open Twitch") when no app of that name is installed.
     if let Some(site) = crate::sites::find(name.trim()) {
@@ -555,14 +550,57 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
     // or so and he doesn't find apps with the exact name on my pc".)
     let q = query.clone();
     if let Some((kind, entry)) = tokio::task::spawn_blocking(move || guess(&q, crate::appindex::lookup)).await.ok().flatten() {
-        launch_entry(&entry, args).await?;
+        let said = opened(&entry.name, &entry.keys, launch_entry(&entry, args)).await?;
         info!("[TOOL] '{label}' taken as {} (the installed {kind})", entry.name);
-        return Ok(format!("Opened {}: the {kind} installed here.", entry.name));
+        return Ok(if said.starts_with("Opened") { format!("Opened {}: the {kind} installed here.", entry.name) } else { said });
     }
     // Nothing by that name: the closest installed name is suggested, not started ("open teams" → Steam).
     let q = query.clone();
     let closest = tokio::task::spawn_blocking(move || crate::appindex::nearest(&q)).await.ok().flatten();
     Err(not_found(&label, closest.as_ref().map(|e| e.name.as_str())))
+}
+
+/// Starts a program and says so. Where Plasma lists the windows he looks for its own first: only
+/// what Sir can see is "opened" (Sir, 2026-12-11: "I asked him to open claude and he said he did
+/// but nothing happend").
+async fn opened(name: &str, known_as: &[String], launch: impl std::future::Future<Output = Result<(), String>>) -> Result<String, String> {
+    #[cfg(not(windows))]
+    let before = crate::plasma::available().then(crate::plasma::windows);
+    launch.await?;
+    #[cfg(not(windows))]
+    if let Some(before) = before {
+        let known_as = known_as.to_vec();
+        if !tokio::task::spawn_blocking(move || window_comes(&known_as, &before)).await.unwrap_or(true) {
+            return Ok(format!("Started {name}, but no window of it has come up yet."));
+        }
+    }
+    #[cfg(windows)]
+    let _ = known_as;
+    Ok(format!("Opened {name}."))
+}
+
+/// Waits for the window of a program just started and brings it to the front: a new one, one that
+/// came forward by itself, or after a second the one that was up already.
+#[cfg(not(windows))]
+pub(crate) fn window_comes(known_as: &[String], before: &[crate::plasma::Window]) -> bool {
+    use crate::plasma::state::{ACTIVE, SKIP_TASKBAR};
+    use crate::winctl::{kde_windows, to_front, WindowTarget};
+    let started = Instant::now();
+    while started.elapsed() < Duration::from_secs(4) {
+        std::thread::sleep(Duration::from_millis(100));
+        let came = crate::plasma::windows().into_iter().find(|w| {
+            w.pid != std::process::id() && !w.is(SKIP_TASKBAR) && before.iter().find(|b| b.uuid == w.uuid).is_none_or(|b| w.is(ACTIVE) && !b.is(ACTIVE))
+        });
+        let old = || known_as.iter().find_map(|name| kde_windows(&WindowTarget::Named(name.clone())).ok()?.into_iter().next());
+        let window = came.or_else(|| if started.elapsed() > Duration::from_secs(1) { old() } else { None });
+        if let Some(w) = window {
+            if !w.is(ACTIVE) {
+                let _ = to_front(&w);
+            }
+            return true;
+        }
+    }
+    false
 }
 
 /// Kinds of app by the words Sir uses for them, and the apps of each kind, the likeliest first.
@@ -732,11 +770,21 @@ async fn launch_entry(entry: &crate::appindex::AppEntry, args: &[String]) -> Res
         #[cfg(not(windows))]
         EntryKind::PathBin | EntryKind::Program | EntryKind::AppPath | EntryKind::Shortcut => {
             let args = args.to_vec();
-            tokio::task::spawn_blocking(move || spawn_detached(&target, &args)).await.map_err(|e| e.to_string())?
+            tokio::task::spawn_blocking(move || in_terminal(&target, &args)).await.map_err(|e| e.to_string())?
         }
         #[cfg(windows)]
         EntryKind::PathBin => crate::win32::call(move || crate::win32::shell_execute(&target, None, None)).await?,
     }
+}
+
+/// A program of the command line runs in a terminal: started bare, nothing of it would be seen.
+#[cfg(not(windows))]
+fn in_terminal(program: &str, args: &[String]) -> Result<(), String> {
+    const TERMINALS: &[(&str, &[&str])] =
+        &[("kitty", &["--hold"]), ("konsole", &["--hold", "-e"]), ("alacritty", &["--hold", "-e"]), ("foot", &["--hold"]), ("gnome-terminal", &["--"]), ("xterm", &["-hold", "-e"])];
+    let (terminal, flags) = TERMINALS.iter().find(|(bin, _)| which(bin).is_some()).ok_or("there is no terminal to run it in")?;
+    let line: Vec<String> = flags.iter().copied().chain([program]).map(str::to_string).chain(args.iter().cloned()).collect();
+    spawn_detached(terminal, &line)
 }
 
 async fn launch_target(target: &str, args: &[String]) -> Result<(), String> {
@@ -1011,8 +1059,8 @@ async fn launch_installed(app: &InstalledApp) -> Result<(), String> {
                 .and_then(|s| s.to_str())
                 .unwrap_or("")
                 .to_string();
-            if which("gtk-launch").is_some() {
-                return spawn_detached("gtk-launch", &[id]);
+            if spawn_detached("gtk-launch", &[id]).is_ok() {
+                return Ok(());
             }
             let text = std::fs::read_to_string(&location).map_err(|e| e.to_string())?;
             let exec = text
@@ -1030,7 +1078,7 @@ async fn launch_installed(app: &InstalledApp) -> Result<(), String> {
 
 /// The words of a `.desktop` Exec line: quotes and `\` escapes undone, field codes (`%u`, `%F` …) dropped, `%%` a percent sign.
 #[cfg(not(windows))]
-fn exec_args(exec: &str) -> Vec<String> {
+pub(crate) fn exec_args(exec: &str) -> Vec<String> {
     let (mut out, mut word, mut quoted, mut started) = (Vec::new(), String::new(), false, false);
     let mut chars = exec.chars();
     while let Some(c) = chars.next() {

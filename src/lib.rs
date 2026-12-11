@@ -244,6 +244,9 @@ mod selftest;
 mod shell;
 mod shortcut_overlay;
 mod show_me;
+mod sign_in;
+#[cfg(target_os = "linux")]
+mod sign_in_window;
 mod simulation_lab;
 mod simulation_physics;
 mod sites;
@@ -546,6 +549,7 @@ USAGE: JAI.exe [OPTIONS]
   --system            J.A.I.OS: the root core (org.jaios.System1 on the system bus; started by
                       jai-system.service as root)
   --greeter           J.A.I.OS: the login screen (started by greetd)
+  --sign-in-window    Linux: the window a site's sign-in page stands in (started by J.A.I.)
   --as-root <cmd…>    J.A.I.OS: run one command through the root core (group jai)
   --os-look <dir>     write J.A.I.OS's look into <dir>: the boot animation (Plymouth), the boot
                       menu's wallpaper and colours (Limine), KDE's and Konsole's colours, the logo
@@ -742,11 +746,14 @@ pub fn run() -> ExitCode {
     if std::env::var_os("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM").is_none() {
         std::env::set_var("GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM", "1");
     }
-    // J.A.I.OS: his root core, his login screen and a command through the root core are
-    // programs of their own (no settings, no single instance, none of the rest).
+    // J.A.I.OS: his root core, his login screen and a command through the root core, and the
+    // window Sir signs in to a service at, are programs of their own (no settings, no single
+    // instance, none of the rest).
     match std::env::args().nth(1).as_deref() {
         Some("--system") => return os_system::serve(),
         Some("--greeter") => return os_greeter::run(),
+        #[cfg(target_os = "linux")]
+        Some("--sign-in-window") => return sign_in_window::run(),
         Some("--as-root") => return os_system::run_as_root(&std::env::args().skip(2).collect::<Vec<_>>()),
         _ => {}
     }

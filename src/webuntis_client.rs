@@ -344,7 +344,7 @@ impl WebUntis {
                 let id = self.ensure(&mut guard, cfg, auth, true).await?.id.clone();
                 self.post(cfg, Some(&id), method, params).await
             }
-            Err(e) if e.contains("expired") => Err("the pasted WebUntis session id has expired; paste a fresh one in the Integrations hub".into()),
+            Err(e) if e.contains("expired") => Err("WebUntis needs you to sign in again: its session has run out".into()),
             other => other,
         }
     }

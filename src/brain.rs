@@ -2612,6 +2612,7 @@ impl Brain {
             }),
             "open_application" if args["app_name"] == crate::apps::PRIVATE_WINDOW => Some(format!("{}, Sir.", out.trim_end_matches('.'))),
             // ("My mail": the app of that kind he found, by its own name.)
+            "open_application" if out.starts_with("Started ") => Some(format!("I've started {app}, Sir, but no window of it has come up yet.")),
             "open_application" if out.contains(" installed here.") => Some(format!("Right away, Sir. Opening {}.", out.trim_start_matches("Opened ").split(": the ").next().unwrap_or("it"))),
             "open_application" => Some(
                 self.next_ack(&[
@@ -2827,6 +2828,7 @@ impl Brain {
                     format!("Done, Sir. {}.", changes.replace(" → ", " to ").trim_end_matches('.'))
                 })
             }
+            "configure_productivity_service" if out.contains("\nSpoken: ") => out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()),
             "show_mobile_satellite_instructions" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| first_sentence(out))),
             "control_jai_interface" => Some(crate::interface::control_ack(args, &self.inner.config.read(|c| c.interface.clone()))),
             "create_calendar_event" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| format!("Done, Sir. {}", first_sentence(out)))),

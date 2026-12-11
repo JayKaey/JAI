@@ -906,10 +906,11 @@ At run time he needs `espeak-ng` (his voice), `vulkan-icd-loader` (Vulkan's load
 with: Whisper on the graphics card), `libpulse` (`pactl`: the volume of every app and
 the microphone), `tesseract` with its English and German data (reading the screen),
 `pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
-and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin) and `polkit` (`pkexec`: the rights to write a J.A.I.OS stick); the NVIDIA driver's `nvidia-smi` tells him the video memory:
+and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin), `polkit` (`pkexec`: the rights to write a J.A.I.OS stick)
+and `webkit2gtk-4.1` (the sign-in window); the NVIDIA driver's `nvidia-smi` tells him the video memory:
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
@@ -1195,6 +1196,33 @@ command line in the intent, and his log is in logcat (`RustStdoutStderr`) and in
 ```
 adb shell "am start -n io.github.jaykaey.jai/.Main --esa args '--chat,what time is it'"
 ```
+
+## Signing in
+
+"Log into Google", "connect my calendar", "sign in to WebUntis", "log into itslearning", "log into
+example.com" (German: "melde mich bei Google an", "verbinde dich mit meinem Kalender"). The site's
+own sign-in page opens in a window; Sir logs in there as he always does, and J.A.I. takes what he
+needs, fills in the settings, tests the connection, closes the window and says so. "Fix my
+connections" ("repariere meine Verbindungen") opens the Integrations hub on its Sign in tab: every
+connection with its state and a key, and a field for any other site. A connection that fails puts
+a card up with the same key.
+
+| Connection | What he takes |
+|---|---|
+| Google | an app password he has Google make for him ("JAI"), for the mail; it needs 2-Step Verification |
+| Apple | an app-specific password he has Apple make for him ("JAI"), for the iCloud calendar |
+| WebUntis | the login typed there; where the school signs in elsewhere, the session once the window is closed |
+| itslearning | the session of its app, which renews itself (Schule@BW schools too) |
+| any other site | the login it leaves behind once the window is closed: its web feeds are read with it |
+
+All of it is sealed in the vault. The one password he reads is WebUntis's, which takes nothing
+else, and its window says so. What runs in the page is `assets/sign_in.js`, in a world of its own
+that the page cannot see; what it saw counts only from the site it belongs to (`sign_in.rs`).
+
+On Linux the window is WebKitGTK (`webkit2gtk-4.1`), in a program of its own. On Windows, and on
+Linux without it, it is a window of Edge or Chrome with a profile of its own, deleted with it. If
+Google lets neither in, its page opens in Sir's own browser and the app password he copies there
+is taken off the clipboard.
 
 ## WhatsApp
 

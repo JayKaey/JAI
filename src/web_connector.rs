@@ -7,7 +7,7 @@
 //! against Sir's words. JSON is read with a small path language (`$.data.items[0].status`,
 //! `items.*.title`).
 
-use crate::pim_config::{PimSettings, WebFeed};
+use crate::pim_config::{PimConfig, PimSettings, WebFeed};
 use reqwest::Url;
 use scraper::{ElementRef, Html, Selector};
 use serde_json::Value;
@@ -80,26 +80,27 @@ pub struct Fetched {
     pub html: String,
 }
 
+/// The vault's name for the login Sir left a site with (`sign_in`), under the site's host.
+pub const COOKIES: &str = "cookies";
+
 #[derive(Clone)]
 pub struct WebConnector {
     client: reqwest::Client,
-}
-
-impl Default for WebConnector {
-    fn default() -> Self {
-        Self { client: cookie_client(Duration::from_secs(20)) }
-    }
+    config: PimConfig,
 }
 
 impl WebConnector {
+    pub fn new(config: PimConfig) -> Self {
+        Self { client: cookie_client(Duration::from_secs(20)), config }
+    }
+
     pub async fn fetch(&self, url: &str) -> Result<Fetched, String> {
-        let resp = self
-            .client
-            .get(url)
-            .header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8")
-            .send()
-            .await
-            .map_err(err_chain)?;
+        let mut request = self.client.get(url).header(reqwest::header::ACCEPT, "text/html,application/xhtml+xml,application/json;q=0.9,*/*;q=0.8");
+        // (A site Sir signed in to is read as him; on the way to another host the login is dropped.)
+        if let Some(login) = self.config.vault().secret(&host_of(url), COOKIES).filter(|_| url.starts_with("https://")) {
+            request = request.header(reqwest::header::COOKIE, login);
+        }
+        let resp = request.send().await.map_err(err_chain)?;
         let status = resp.status();
         let final_url = resp.url().to_string();
         let content_type = resp.headers().get(reqwest::header::CONTENT_TYPE).and_then(|v| v.to_str().ok()).unwrap_or("").to_lowercase();

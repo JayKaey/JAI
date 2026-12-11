@@ -39,11 +39,11 @@ pub struct Vault {
     inner: Arc<Inner>,
 }
 
-/// Secrets already reported as unreadable this run, and the HUD cards still to show.
+/// Secrets already reported as unreadable this run, and the HUD card still to show.
 static UNREADABLE: Mutex<Vec<(String, String)>> = Mutex::new(Vec::new());
 static CARDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
 
-/// The cards waiting for the HUD (one per unreadable secret), taken once.
+/// The card waiting for the HUD (one, however many secrets do not open), taken once.
 pub fn take_unreadable() -> Vec<String> {
     std::mem::take(&mut *CARDS.lock().unwrap_or_else(|e| e.into_inner()))
 }
@@ -172,31 +172,29 @@ impl Vault {
             Ok(plain) => String::from_utf8(plain).ok(),
             Err(_) => {
                 // Once per secret per run: every lookup used to repeat it (104 lines in four days).
-                let first = {
+                let (new, first) = {
                     let mut seen = UNREADABLE.lock().unwrap_or_else(|e| e.into_inner());
                     let key = (service.to_string(), name.to_string());
-                    let new = !seen.contains(&key);
+                    let (new, first) = (!seen.contains(&key), seen.is_empty());
                     if new {
                         seen.push(key);
                     }
-                    new
+                    (new, first)
                 };
-                if first {
+                if new {
                     warn!("[VAULT] The secret '{name}' of '{service}' was sealed with another key (another PC's, or the key changed): enter it again here.");
-                    CARDS.lock().unwrap_or_else(|e| e.into_inner()).push(format!("The saved {name} of {service} cannot be read here (sealed with another key). Enter it again in the vault."));
+                }
+                if first {
+                    CARDS.lock().unwrap_or_else(|e| e.into_inner()).push("Some logins I saved no longer open on this PC, Sir. Say \"fix my connections\" and sign in once.".into());
                 }
                 None
             }
         }
     }
 
+    /// Whether a secret is there and opens with this PC's key.
     pub fn has_secret(&self, service: &str, name: &str) -> bool {
-        self.conn()
-            .query_row("SELECT 1 FROM vault_secrets WHERE service = ?1 AND name = ?2", params![service, name], |_| Ok(()))
-            .optional()
-            .ok()
-            .flatten()
-            .is_some()
+        self.secret(service, name).is_some()
     }
 
     pub fn clear_secret(&self, service: &str, name: &str) {
@@ -325,6 +323,7 @@ mod tests {
             .unwrap();
         }
         assert_eq!(v.secret("webuntis", SESSION), None);
+        assert!(!v.has_secret("webuntis", SESSION), "a secret that does not open is none");
         v.clear_secret("webuntis", TOKEN);
         assert_eq!(v.token("webuntis"), None);
     }

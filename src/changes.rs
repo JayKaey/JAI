@@ -92,8 +92,12 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-11",
-        name: "The right day",
+        name: "Log in, and that's it",
         entries: &[
+            new("Signing in made simple", "\"Log into Google\": its own page opens, you log in, and he fills in and tests the rest.", "sign_in"),
+            fixed("Opening apps on Linux", "\"Open Claude\" opens the app of your menu, in front; with no window to show he says so."),
+            better("One note for lost logins", "Logins that no longer open are told once, with the words that fix them all."),
+            better("No more memory notes", "When a game starts he no longer tells how much memory Firefox and others hold."),
             fixed("Your journal by the weekday", "\"What did I do on Friday?\" works on a Friday too: he reads last Friday's entry."),
         ],
     },
@@ -1055,6 +1059,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "sign_in",
+        title: "Signing in",
+        what: "Name a connection and its own sign-in page opens in a window. Log in there as you always do; he sees to the rest: he fills in the settings, tests the connection, closes the window and tells you. From Google and Apple he has a password made for him alone, for your mail and your calendar. At WebUntis he keeps the login you typed, at itslearning its session, and at any other site the login it leaves behind, once you close the window. Everything is sealed on this PC.",
+        say: &["Jay, log into Google.", "Jay, connect my calendar.", "Jay, sign in to WebUntis.", "Jay, log into example.com.", "Jay, fix my connections."],
+        know: "\"Fix my connections\" shows them all with their state: the Sign in tab of the Integrations hub. He never reads your Google or Apple password. Google makes a password for him only with 2-Step Verification on; if it won't have his window, its page opens in your browser and he takes the app password you copy there. On Linux the window needs webkit2gtk-4.1, on Windows Edge or Chrome.",
+    },
     Explanation { id: "quick_helpers", title: "Everyday helpers", what: "Seven small helpers with no model and no network. A coin, dice and random picks (\"choose between pizza and pasta\"). Date sums (\"what day is 100 days from now\", \"add six weeks to 2 February\"). A programmer's calculator: hex, binary and octal, and subnets (network, broadcast, host range, host count; a /31 holds two hosts, a /32 one). Text tools on the clipboard: Base64 encode and decode, SHA-256, a new UUID, tidy JSON, upper, lower and title case, sorted lines, a word count. The result goes back to the clipboard and he says only what he did, never the text. A strong password from the operating system's randomness, to the clipboard only: never said, shown or logged. A bill split to the cent with a tip, keeping your currency word. The golden hour and the moon's phase at your home. Days until a date, the weekday of a date and unit conversions stay with the calculator, sunrise and sunset with the sun order.", say: &["Jay, flip a coin.", "Roll a d20.", "Pick a number between 1 and 50.", "Choose between pizza and pasta.", "What day is 100 days from now?", "255 in hex.", "Subnet for 192.168.1.0/24.", "Base64 encode my clipboard.", "Make me a strong password with 24 characters.", "Split 84 euros between 3 with 10 percent tip.", "When is golden hour?", "Moon phase tonight."], know: "Golden hour and the moon need your home to be known (\"set my home to …\"); otherwise he says so. The clipboard tools use Klipper on KDE and the Windows clipboard." },
     Explanation { id: "recurring_reminders", title: "Recurring reminders", what: "A reminder that repeats on chosen days (every day, weekdays, weekends, or named weekdays). It stays on the list after it has gone off and moves on to the next day. The time is kept as a local clock time, so it does not drift when the clocks change. English and German.", say: &["Jay, every weekday at 7 remind me to take my vitamins.", "Remind me every Monday at 18:00 to put the bins out.", "What are my recurring reminders?", "Cancel the Monday reminder.", "Erinnere mich jeden Montag um 18 Uhr an die Mülltonne."], know: "\"Cancel the Monday reminder\" takes the reminder that repeats on exactly Monday; otherwise one that includes Monday. Cancel by words of its text works too (\"cancel the vitamins reminder\")." },
     Explanation { id: "habit_streaks", title: "Habit streaks", what: "Log what you did and he counts the days in a row. A streak runs up to today, or up to yesterday while today is still open. After three logs a habit has a usual time; if it is still missing then, he says one gentle line, once a day. He stays quiet in a game, in a call, in Away Mode and when notices are off.", say: &["Jay, log that I worked out.", "I drank water.", "Did I work out today?", "Show my streaks.", "How long is my reading streak?", "Ich habe trainiert."], know: "Known habits: workout, water, reading, meditation, stretching, vitamins, walk, running. Any other short phrase after \"log that I …\" becomes a habit of its own." },

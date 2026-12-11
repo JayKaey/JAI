@@ -1396,6 +1396,9 @@ fn word_sound(word: &str, out: &mut String) {
             ['t', 'i', 'o', 'n', ..] => ("xn", 4),
             ['e', 'i', 'g', 'h', ..] => ("e", 4),
             ['o', 'u', 'g', 'h', ..] | ['a', 'u', 'g', 'h', ..] => ("o", 4),
+            ['a', 'w', 'e', 'd'] => ("ot", 4),
+            ['a', 'w'] => ("o", 2),
+            ['a', 'w', n, ..] if !is_vowel(*n) => ("o", 2),
             ['i', 'g', 'h', ..] => ("i", 3),
             ['s', 'c', 'h', ..] | ['t', 'c', 'h', ..] => ("x", 3),
             ['d', 'g', ..] => ("j", 2),
@@ -1433,7 +1436,7 @@ fn word_sound(word: &str, out: &mut String) {
                 let r_coloured = c.get(i + run) == Some(&'r') && c.get(i + run + 1).is_none_or(|n| !is_vowel(*n));
                 let colour = match group.as_str() {
                     "a" if magic && i + 2 == c.len() => "e",
-                    "au" | "aw" => "o",
+                    "au" => "o",
                     "ai" | "ay" | "ei" | "ey" => "e",
                     "ee" | "ea" | "ie" => "i",
                     "eu" => "o",
@@ -2033,6 +2036,8 @@ mod tests {
         assert_eq!(sound_key("Fight the core."), "fiteko");
         assert_eq!(sound_key("turn"), "ten");
         assert_eq!(sound_key("10"), "ten");
+        // "Open Claude", as the recogniser heard it (2026-12-10).
+        assert_eq!(sound_key("clawed"), sound_key("Claude"));
         assert!((sound_similarity("hiteko", "hiteko") - 1.0).abs() < 1e-6);
         assert!(sound_similarity("fiteko", "hiteko") > 0.9, "f and h are easily confused");
         assert!(sound_similarity("nekstwik", "nekstpej") < 0.75, "week is no page");

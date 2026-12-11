@@ -73,14 +73,14 @@ impl Pim {
         let (events, _) = broadcast::channel(64);
         Self {
             inner: Arc::new(Inner {
+                lms: Lms::new(config.clone()),
+                web: WebConnector::new(config.clone()),
                 config,
                 llm,
                 events,
                 mail: MailState::default(),
                 calendar,
                 untis: WebUntis::default(),
-                lms: Lms::default(),
-                web: WebConnector::default(),
                 watchers,
             }),
         }
@@ -172,9 +172,8 @@ impl Pim {
                 // (The holidays are known before anyone asks: the bedtime nudge cannot wait for WebUntis.)
                 let _ = pim.holidays().await;
                 let cfg = pim.config().read(|s| s.lms.clone());
-                // A Schule@BW account has no REST password login to keep warm (its cached SSO
-                // session is renewed on use).
-                if cfg.enabled && !crate::itslearning_bw_sso::uses_schule_bw(&cfg) {
+                // (It does nothing without a REST session: Schule@BW's own is renewed on use.)
+                if cfg.enabled {
                     let password = pim.config().token(LMS);
                     pim.lms().keepalive.heartbeat(&cfg, password.as_deref()).await;
                 }
@@ -714,10 +713,10 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({"type": "function", "function": {
             "name": "configure_productivity_service",
-            "description": "Sir's productivity integrations (email, calendar, webuntis, itslearning, feeds, watchers): open the Integrations & Productivity Hub settings, show their status, test a connection, enable or disable one.",
+            "description": "Sir's productivity integrations (email, calendar, webuntis, itslearning, feeds, watchers): sign in (log in) to Google, Apple, WebUntis, itslearning or a website, fix the connections, open the Integrations & Productivity Hub settings, show their status, test a connection, enable or disable one.",
             "parameters": {"type": "object", "properties": {
-                "service_name": {"type": "string", "description": "email, calendar, webuntis, itslearning, feeds, watchers or all"},
-                "action": {"type": "string", "enum": ["open", "status", "test", "enable", "disable"]}
+                "service_name": {"type": "string", "description": "email (Google), calendar (Apple), webuntis, itslearning, feeds, watchers, a website's address or all"},
+                "action": {"type": "string", "enum": ["sign_in", "open", "status", "test", "enable", "disable"]}
             }, "required": ["service_name", "action"]}
         }}),
         json!({"type": "function", "function": {
@@ -1096,13 +1095,17 @@ async fn configure(pim: &Pim, args: &Value) -> Result<String, String> {
     let raw = str_arg(args, &["service_name", "service", "name"]).unwrap_or("all");
     let service = pim_config::parse_service(raw);
     let action = str_arg(args, &["action"]).unwrap_or("open").to_lowercase();
+    let signing_in = matches!(action.as_str(), "sign_in" | "log_in" | "login");
+    if let Some(what) = crate::sign_in::named(raw).filter(|_| signing_in) {
+        return crate::sign_in::start(pim, &what);
+    }
     let targets: Vec<&str> = match service {
         Some(s) => vec![s],
         None => pim_config::SERVICES.to_vec(),
     };
     pim.pulse(&["brain", "briefing"], false);
     match action.as_str() {
-        "open" | "show" | "settings" | "configure" | "edit" => {
+        "open" | "show" | "settings" | "configure" | "edit" | "sign_in" | "log_in" | "login" => {
             if crate::gui::windows_supported() {
                 crate::gui::open_integrations(service);
                 Ok(format!(
@@ -1140,7 +1143,7 @@ async fn configure(pim: &Pim, args: &Value) -> Result<String, String> {
             })?;
             Ok(format!("{} is now {}.{}", pim_config::display(s), if on { "on" } else { "off" }, pim.config().missing(s).filter(|_| on).map(|m| format!(" Note: {m}")).unwrap_or_default()))
         }
-        other => Err(format!("Unknown action '{other}' (open, status, test, enable, disable).")),
+        other => Err(format!("Unknown action '{other}' (sign_in, open, status, test, enable, disable).")),
     }
 }
 
