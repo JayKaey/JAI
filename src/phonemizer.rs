@@ -266,7 +266,8 @@ impl Phonemizer {
         for (phrase, punct) in phrases {
             let mut ipa = String::new();
             if !phrase.trim().is_empty() {
-                let runs = if german_sentence { vec![(Lang::De, phrase.clone())] } else { language_runs(&phrase) };
+                // (His "Sir" is English in a German sentence too: read as German it is "Sier".)
+                let runs = if german_sentence && !phrase.trim().eq_ignore_ascii_case("sir") { vec![(Lang::De, phrase.clone())] } else { language_runs(&phrase) };
                 for (lang, run) in runs {
                     let part = self.phonemize_run(&run, lang);
                     if part.is_empty() {
@@ -285,6 +286,13 @@ impl Phonemizer {
             out.push_str(&punct);
         }
         tidy(&out)
+    }
+
+    /// Each of a sentence's words said alone, in the sentence's language: what `prosody::find`
+    /// looks for among the sentence's phonemes.
+    pub fn words(&self, words: &[String], sentence: &str) -> Vec<String> {
+        let lang = if sentence_is_german(sentence) { Lang::De } else { Lang::En };
+        words.iter().map(|word| self.phonemize_run(word, lang)).collect()
     }
 
     /// One single-language run, mapped into Kokoro's symbols.
@@ -554,9 +562,13 @@ fn postprocess_en(ipa: &str) -> String {
     tidy(&s)
 }
 
-/// German runs into Kokoro's shared symbol table: the uvular r (ʁ) instead of the English
-/// approximant, "ach"/"ich" (x, ç) kept, ʏ (absent from the table) as its nearest vowel y, and
-/// non-syllabic marks dropped.
+/// German runs into Kokoro's shared symbol table, in the sounds the model says well in his
+/// voice. Measured on 2026-12-11 with Whisper reading twelve sentences back: with the uvular ʁ
+/// and the vowel ɐ, which the model hardly met in training, one word in nine came back wrong;
+/// with these, one in a hundred. The r before a vowel is the tongue-tip r of stage German and
+/// after one the glide ə ("für", "Herr"); the ending "-er" is the open ʌ and a word's last "-e"
+/// a plain e, which his British ə is not (it made "bitte" a "bitter"). "ach"/"ich" (x, ç) are
+/// kept, ʏ (absent from the table) is its nearest vowel y, and non-syllabic marks are dropped.
 fn postprocess_de(ipa: &str) -> String {
     let s = merge(&LANG_SWITCH.replace_all(ipa, ""), "^", &MERGED);
     let chars: Vec<char> = s.chars().filter(|c| !matches!(c, '^' | '\u{32F}' | '\u{361}' | '\u{35C}')).collect();
@@ -565,11 +577,14 @@ fn postprocess_de(ipa: &str) -> String {
         .iter()
         .enumerate()
         .map(|(i, &c)| match c {
-            // eSpeak's German r: after a vowel and not before one ("Herr", "Nürnberg") it is the
-            // vowel ɐ Germans say there, anywhere else the uvular ʁ (never the tap).
-            'r' | 'ɾ' if (i > 0 && (vowel(chars.get(i - 1)) || chars[i - 1] == 'ː')) && !vowel(chars.get(i + 1)) && chars.get(i + 1).is_none_or(|n| !matches!(n, 'ˈ' | 'ˌ')) => 'ɐ',
-            'r' | 'ɾ' => 'ʁ',
-            'ɜ' => 'ɐ',
+            // eSpeak's German r: after a vowel and not before one ("Herr", "Berlin") it is a
+            // glide, anywhere else the tap.
+            'r' | 'ɾ' if (i > 0 && (vowel(chars.get(i - 1)) || chars[i - 1] == 'ː')) && !vowel(chars.get(i + 1)) && chars.get(i + 1).is_none_or(|n| !matches!(n, 'ˈ' | 'ˌ')) => 'ə',
+            'r' | 'ɾ' => 'ɾ',
+            'ɜ' => 'ʌ',
+            // (eSpeak writes that glide itself in "Hamburg".)
+            'ɐ' => 'ə',
+            'ə' if chars.get(i + 1).is_none_or(|n| n.is_whitespace() || n.is_ascii_punctuation()) => 'e',
             'ʏ' => 'y',
             'ʲ' => 'j',
             'ɬ' => 'l',
@@ -723,11 +738,13 @@ mod tests {
         assert_eq!(rules_en("Right away"), "ɹˈIt əwˈA");
         // v0.19 hears its old spellings.
         assert_eq!(unmerge("ɹˈIt əwˈA, ʤˈɑːvɪs bˈɒtᵊl"), "ɹˈaɪt əwˈeɪ, dʒˈɑːvɪs bˈɒtəl");
-        // German keeps its own sounds: uvular r, "ach" and "ich", and ʏ as y.
-        assert_eq!(postprocess_de("rˈʏkən bˈax ɪç t^sˈa^ɪt"), "ʁˈykən bˈax ɪç ʦˈIt");
-        // The tap is no German sound: ʁ before a vowel, the vowel ɐ after one ("Herr", "Nürnberg").
-        assert_eq!(postprocess_de("(de)ʃtɾˈɑːsə"), "ʃtʁˈɑːsə");
-        assert_eq!(postprocess_de("hˈɛɾ mˈylɜ nˈyɾnbɛɾk ˈeːɾə"), "hˈɛɐ mˈylɐ nˈyɐnbɛɐk ˈeːʁə");
+        // German in the sounds the model says well: the tapped r, "ach" and "ich", and ʏ as y.
+        assert_eq!(postprocess_de("rˈʏkən bˈax ɪç t^sˈa^ɪt"), "ɾˈykən bˈax ɪç ʦˈIt");
+        // The r after a vowel is a glide ("Herr", "Nürnberg"), "-er" is open, and only a word's
+        // last "-e" is the plain e ("Straße", "Ehre": never the "ge-" of "gesehen").
+        assert_eq!(postprocess_de("(de)ʃtɾˈɑːsə"), "ʃtɾˈɑːse");
+        assert_eq!(postprocess_de("hˈɛɾ mˈylɜ nˈyɾnbɛɾk ˈeːɾə"), "hˈɛə mˈylʌ nˈyənbɛək ˈeːɾe");
+        assert_eq!(postprocess_de("bˈɪtə bˈɪtɜ, ɡəzˈeːən hˈambʊ^ɐk"), "bˈɪte bˈɪtʌ, ɡəzˈeːən hˈambʊək");
     }
 
     #[test]
@@ -815,12 +832,12 @@ mod tests {
         ("For example, e.g. this, i.e. that, etc.", "For example, for example this, that is that, et cetera", &[]),
         ("Dr. Smith and Mr. Jones, Alice vs. Bob.", "Doctor Smith and Mister Jones, Alice versus Bob.", &[]),
         // German names inside English sentences: the names German, every English word English.
-        ("Herr Müller and Jürgen Schröder live on Hauptstraße.", "Herr Müller and Jürgen Schröder liv on Hauptstraße.", &["hˈɛɐ mˈylɐ ænd", "jˈyʁɡən", "ʃʁˈøːdɐ", "lˈɪv", "hˈWptstʁˌɑːsə"]),
-        ("She flew to München and Köln and Düsseldorf.", "She flew to München and Köln and Düsseldorf.", &["ʃiː flˈuː", "mˈynçən ænd kˈœln ænd dˈysəldˌɔɐf"]),
-        ("Nürnberg, Stuttgart and Würzburg.", "Nürnberg, Stuttgart and Würzburg.", &["nˈyʁnbɛɐk,", "ʃtˈʊtɡaɐt ænd vˈyʁʦbʊɐk"]),
-        ("Frau Meyer from Hamburg met Wolfgang and Hans in Berlin.", "Frau Meyer from Hamburg met Wolfgang and Hans in Berlin.", &["fɹɒm hˈambʊɐk mˈɛt", "bɛɐlˈiːn"]),
-        ("Meet at the Marktplatz in Darmstadt.", "Meet at the Marktplatz in Darmstadt.", &["mˈaɐktplaʦ", "dˈaɐmstat"]),
-        ("The Straße is long.", "The Straße is long.", &["ðə ʃtʁˈɑːsə ɪz lˈɒŋ"]),
+        ("Herr Müller and Jürgen Schröder live on Hauptstraße.", "Herr Müller and Jürgen Schröder liv on Hauptstraße.", &["hˈɛə mˈylʌ ænd", "jˈyɾɡən", "ʃɾˈøːdʌ", "lˈɪv", "hˈWptstɾˌɑːse"]),
+        ("She flew to München and Köln and Düsseldorf.", "She flew to München and Köln and Düsseldorf.", &["ʃiː flˈuː", "mˈynçən ænd kˈœln ænd dˈysəldˌɔəf"]),
+        ("Nürnberg, Stuttgart and Würzburg.", "Nürnberg, Stuttgart and Würzburg.", &["nˈyɾnbɛək,", "ʃtˈʊtɡaət ænd vˈyɾʦbʊək"]),
+        ("Frau Meyer from Hamburg met Wolfgang and Hans in Berlin.", "Frau Meyer from Hamburg met Wolfgang and Hans in Berlin.", &["fɹɒm hˈambʊək mˈɛt", "bɛəlˈiːn"]),
+        ("Meet at the Marktplatz in Darmstadt.", "Meet at the Marktplatz in Darmstadt.", &["mˈaəktplaʦ", "dˈaəmstat"]),
+        ("The Straße is long.", "The Straße is long.", &["ðə ʃtɾˈɑːse ɪz lˈɒŋ"]),
         // English hard words and heteronyms.
         ("I read the book yesterday.", "I red the book yesterday.", &["ɹˈɛd"]),
         ("Did you read it yesterday?", "Did you read it yesterday?", &["ɹˈiːd"]),
@@ -887,14 +904,21 @@ mod tests {
         assert!(ipa.contains(',') && ipa.ends_with('.'), "punctuation kept: {ipa}");
         println!("[{}] {ipa}", p.backend_name());
         if matches!(p.backend, Backend::Library(_)) {
-            // One string, two languages: the German words carry German sounds (ç, x, ʁ).
+            // One string, two languages: the German words carry German sounds (ç, x).
             let mixed = p.phonemize("Your WebUntis shows LK Mathematik and Geschichte, Sir.");
-            assert!(mixed.contains("ɡəʃˈɪçtə") && mixed.contains("atematˈiːk") && mixed.contains("ˌɛlkˈɑː") && mixed.ends_with('.'), "{mixed}");
+            assert!(mixed.contains("ɡəʃˈɪçte") && mixed.contains("atematˈiːk") && mixed.contains("ˌɛlkˈɑː") && mixed.ends_with('.'), "{mixed}");
             assert!(mixed.contains("ʃˈQz") || mixed.contains("ʃQz"), "English stays English: {mixed}");
             let hello = p.phonemize("Good evening, Sir. All systems are online.");
             assert!(hello.replace('ˈ', "").contains("ɒnlIn") && !hello.contains(['^', 'e']) && !hello.contains("aɪ"), "{hello}");
             let german = p.phonemize("Ich habe nicht viel Zeit, morgen um acht.");
             assert!(german.contains("ɪç") && german.contains("ˈaxt"), "{german}");
+            // In a German sentence "Sir" stays the English word, and a word he leans on is
+            // found as the sentence's language says it.
+            let evening = p.phonemize("Guten Abend, Sir. Ich habe heute nicht viel Zeit.");
+            assert!(evening.contains("sˌɜː") && !evening.contains("zˈiː"), "{evening}");
+            let (line, strong) = ("Ich mache das sofort und nicht später, Sir.", ["sofort".to_string()]);
+            let (said, alone) = (p.phonemize(line), p.words(&strong, line));
+            assert!(crate::prosody::find(&said.chars().collect::<Vec<_>>(), &alone[0].chars().collect::<Vec<_>>(), 0).is_some(), "{alone:?} in {said}");
             // Switching back to English after German.
             assert_eq!(p.phonemize("Right away, Sir."), p.phonemize("Right away, Sir."));
             assert!(!p.phonemize("Right away, Sir.").contains('ʁ'));

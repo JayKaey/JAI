@@ -782,8 +782,52 @@ impl ClauseSplitter {
 // Kokoro-ONNX engine
 // ---------------------------------------------------------------------------------------------
 
+/// Whose manner of speaking colours his in a lively mood and in a weighty one
+/// (`jai_voice_dsp::Mood::colour`): of all the model's voices, measured on his own timbre, the
+/// one whose melody swings widest without leaving his pitch, and the British one that speaks
+/// most level.
+pub const LIVELY_VOICE: &str = "am_fenrir";
+pub const LEVEL_VOICE: &str = "bm_lewis";
+
+/// The tensors Kokoro v1.0's graph is cut at (`onnx_cut`): how many frames each token lasts (as
+/// the model would round it, and rounded), the two hidden tracks that read the text for the
+/// melody and for the sound, and the pitch and the energy, two values to the frame.
+const DUR: &str = "/encoder/Div_output_0";
+const DUR_INT: &str = "/encoder/Cast_output_0";
+const D_T: &str = "/encoder/Transpose_output_0";
+const T_EN: &str = "/encoder/text_encoder/Transpose_2_output_0";
+const F0: &str = "/encoder/Reshape_output_0";
+const ENERGY: &str = "/encoder/Reshape_1_output_0";
+
+/// Kokoro's graph: in the three stages it is cut into where it is the export those tensors are
+/// named in (the text and how long each sound lasts; the pitch and the energy over those
+/// lengths; the sound), so that his delivery is set between them (`prosody`); in one piece
+/// otherwise (v0.19, a quantised export), which then speaks with the model's own melody alone.
+enum Model {
+    Whole(Session),
+    Staged { front: Session, melody: Session, decoder: Session },
+}
+
+impl Model {
+    /// `bytes` cut into the three stages, None where it is another export (`onnx_cut::cut`) or a
+    /// stage would not load.
+    fn staged(bytes: &[u8], session: &dyn Fn(&[u8]) -> Result<Session, String>) -> Option<Model> {
+        use crate::onnx_cut::{cut, F32, I64};
+        let front = cut(bytes, &[], &[(DUR, F32), (D_T, F32), (T_EN, F32)])?;
+        let melody = cut(bytes, &[(D_T, F32), (DUR_INT, I64)], &[(F0, F32), (ENERGY, F32)])?;
+        let decoder = cut(bytes, &[(T_EN, F32), (DUR_INT, I64), (F0, F32), (ENERGY, F32)], &[("audio", F32)])?;
+        match (session(&front), session(&melody), session(&decoder)) {
+            (Ok(front), Ok(melody), Ok(decoder)) => Some(Model::Staged { front, melody, decoder }),
+            (front, melody, decoder) => {
+                warn!("[TTS] Kokoro's stages would not load ({:?}); it speaks in one piece.", [front.err(), melody.err(), decoder.err()]);
+                None
+            }
+        }
+    }
+}
+
 pub struct Kokoro {
-    session: Session,
+    model: Model,
     vocab: HashMap<char, i64>,
     /// v0.19 learned eSpeak's two-letter spellings, not v1.0's single letters (misaki).
     legacy: bool,
@@ -796,51 +840,63 @@ impl Kokoro {
     pub fn load(cfg: &JaiConfig) -> Result<Self, String> {
         let path = Path::new(&cfg.kokoro_model_path);
         let env = crate::config::ort_env().map_err(|e| e.to_string())?;
-        let mut builder = Session::builder(env)
-            .map_err(|e| e.to_string())?
-            .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
-            .unwrap_or_else(|e| e.recover())
-            .with_intra_threads(cfg.tts_thread_count())
-            .unwrap_or_else(|e| e.recover());
-        #[cfg_attr(not(windows), allow(unused_mut))]
-        let mut device = "CPU";
-        #[cfg(windows)]
-        if cfg.tts_gpu {
-            use ort::ep::directml::{DirectML, PerformancePreference};
-            let dml = DirectML::default()
-                .with_performance_preference(PerformancePreference::HighPerformance)
-                .build()
-                .error_on_failure();
-            builder = match builder.with_execution_providers([dml]) {
-                Ok(b) => {
-                    device = "GPU (DirectML)";
-                    // DirectML requires memory patterns off.
-                    b.with_memory_pattern(false).unwrap_or_else(|e| e.recover())
-                }
-                Err(e) => {
-                    warn!("[TTS] DirectML unavailable ({e}); Kokoro runs on the CPU.");
-                    e.recover()
-                }
-            };
-        }
-        if device == "CPU" {
-            builder = crate::config::lean(builder);
-        }
-        let session = builder
-            .commit_from_file(path)
-            .map_err(|e| format!("{}: {e}", path.display()))?;
+        let device = std::cell::Cell::new("CPU");
+        // A session of the model's file, or of a stage cut from it.
+        let session = |stage: Option<&[u8]>| -> Result<Session, String> {
+            let mut builder = Session::builder(env)
+                .map_err(|e| e.to_string())?
+                .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
+                .unwrap_or_else(|e| e.recover())
+                .with_intra_threads(cfg.tts_thread_count())
+                .unwrap_or_else(|e| e.recover());
+            #[cfg(windows)]
+            if cfg.tts_gpu {
+                use ort::ep::directml::{DirectML, PerformancePreference};
+                let dml = DirectML::default()
+                    .with_performance_preference(PerformancePreference::HighPerformance)
+                    .build()
+                    .error_on_failure();
+                builder = match builder.with_execution_providers([dml]) {
+                    Ok(b) => {
+                        device.set("GPU (DirectML)");
+                        // DirectML requires memory patterns off.
+                        b.with_memory_pattern(false).unwrap_or_else(|e| e.recover())
+                    }
+                    Err(e) => {
+                        warn!("[TTS] DirectML unavailable ({e}); Kokoro runs on the CPU.");
+                        e.recover()
+                    }
+                };
+            }
+            if device.get() == "CPU" {
+                builder = crate::config::lean(builder);
+            }
+            match stage {
+                Some(bytes) => builder.commit_from_memory(bytes),
+                None => builder.commit_from_file(path),
+            }
+            .map_err(|e| format!("{}: {e}", path.display()))
+        };
+        let legacy = !crate::models::is_kokoro_v1(&cfg.kokoro_model_path);
+        let staged = if legacy { None } else { std::fs::read(path).ok().and_then(|bytes| Model::staged(&bytes, &|stage| session(Some(stage)))) };
+        let model = match staged {
+            Some(model) => model,
+            None => Model::Whole(session(None)?),
+        };
         let models_dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("models"));
         let vocab = load_vocab(&models_dir.join("kokoro_config.json"));
         info!(
-            "[TTS] Kokoro loaded from {} on {device} ({} CPU threads, vocab {} symbols)",
+            "[TTS] Kokoro loaded from {} on {} ({} CPU threads, vocab {} symbols, {})",
             path.display(),
+            device.get(),
             cfg.tts_thread_count(),
-            vocab.len()
+            vocab.len(),
+            if matches!(model, Model::Staged { .. }) { "in three stages" } else { "in one piece" }
         );
         Ok(Self {
-            session,
+            model,
             vocab,
-            legacy: !crate::models::is_kokoro_v1(&cfg.kokoro_model_path),
+            legacy,
             voices: HashMap::new(),
             models_dir,
             archive: PathBuf::from(&cfg.kokoro_voices_archive_path),
@@ -926,30 +982,90 @@ impl Kokoro {
         voices
     }
 
+    /// A line said plainly: 24 kHz sound.
     pub fn synthesize(&mut self, ipa: &str, voice: &str, speed: f32) -> Result<Vec<f32>, String> {
-        let ipa = if self.legacy { crate::phonemizer::unmerge(ipa) } else { ipa.to_string() };
-        let mut ids: Vec<i64> = ipa.chars().filter_map(|c| self.vocab.get(&c).copied()).collect();
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        ids.truncate(MAX_TOKENS);
-        let style_table = self.voice(voice)?;
-        let rows = style_table.len() / STYLE_DIM;
-        let row = ids.len().min(rows.saturating_sub(1));
-        let style = style_table[row * STYLE_DIM..(row + 1) * STYLE_DIM].to_vec();
+        self.speak(ipa, voice, speed, jai_voice_dsp::Mood::PLAIN, &[]).map(|(audio, ..)| audio)
+    }
 
-        let mut tokens = Vec::with_capacity(ids.len() + 2);
-        tokens.push(0);
-        tokens.extend_from_slice(&ids);
-        tokens.push(0);
+    /// A clause said in its mood, leaning on the words of `lean` (each one's phonemes as said
+    /// alone, in the clause's order): 24 kHz sound, where in it those words lie, for the level
+    /// they get once the clause is mastered (`finish_clause_audio`), and where his last sound
+    /// ends when the mood tints his manner (else 0). The mood's tempo is in `speed` already. A
+    /// model in one piece says it with its own melody and leans on nothing.
+    pub fn speak(&mut self, ipa: &str, voice: &str, speed: f32, mood: jai_voice_dsp::Mood, lean: &[String]) -> Result<(Vec<f32>, Vec<(usize, usize)>, usize), String> {
+        use crate::prosody;
+        let ipa = if self.legacy { crate::phonemizer::unmerge(ipa) } else { ipa.to_string() };
+        let mut said: Vec<char> = ipa.chars().filter(|c| self.vocab.contains_key(c)).take(MAX_TOKENS).collect();
+        if said.is_empty() {
+            return Ok(Default::default());
+        }
+        let staged = matches!(self.model, Model::Staged { .. });
+        // Where he leans, in tokens (the pad comes first): each word after the one before, and
+        // its secondary stress made the main one where the sentence left it no other.
+        let (mut stress, mut from) = (Vec::new(), 0);
+        for word in lean.iter().filter(|_| staged) {
+            let Some((a, b)) = prosody::find(&said, &word.chars().collect::<Vec<_>>(), from) else { continue };
+            if !said[a..b].contains(&'ˈ') {
+                if let Some(mark) = said[a..b].iter_mut().find(|c| **c == 'ˌ') {
+                    *mark = 'ˈ';
+                }
+            }
+            stress.push((a + 1, b + 1));
+            from = b;
+        }
+        let style_table = self.voice(voice)?;
+        let row = |table: &[f32]| said.len().min((table.len() / STYLE_DIM).saturating_sub(1)) * STYLE_DIM;
+        let mut style = style_table[row(&style_table)..][..STYLE_DIM].to_vec();
+        // The style's second half is how the voice speaks, its first what it sounds like: the
+        // mood moves the second towards another speaker's and leaves his timbre alone.
+        if staged && mood.colour != 0.0 {
+            match self.voice(if mood.colour > 0.0 { LIVELY_VOICE } else { LEVEL_VOICE }) {
+                Ok(other) if other.len() >= STYLE_DIM => {
+                    let other = &other[row(&other)..][..STYLE_DIM];
+                    for i in STYLE_DIM / 2..STYLE_DIM {
+                        style[i] += mood.colour.abs() * (other[i] - style[i]);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let tokens: Vec<i64> = std::iter::once(0).chain(said.iter().map(|c| self.vocab[c])).chain([0]).collect();
         let n = tokens.len();
-        let run = || -> ort::Result<Vec<f32>> {
-            let outputs = self.session.run(ort::inputs![
-                "tokens" => Tensor::from_array(([1usize, n], tokens))?,
-                "style" => Tensor::from_array(([1usize, STYLE_DIM], style))?,
-                "speed" => Tensor::from_array(([1usize], vec![speed]))?
+        let style = || Tensor::from_array(([1usize, STYLE_DIM], style.clone()));
+        let mut run = || -> ort::Result<(Vec<f32>, Vec<(usize, usize)>, usize)> {
+            let read = |value: &ort::value::DynValue| -> ort::Result<Vec<f32>> { Ok(value.try_extract_tensor::<f32>()?.1.to_vec()) };
+            let text = ort::inputs!["tokens" => Tensor::from_array(([1usize, n], tokens.clone()))?, "style" => style()?, "speed" => Tensor::from_array(([1usize], vec![speed]))?];
+            let (front, melody, decoder) = match &mut self.model {
+                Model::Whole(session) => return Ok((read(&session.run(text)?[0])?, Vec::new(), 0)),
+                Model::Staged { front, melody, decoder } => (front, melody, decoder),
+            };
+            let (mut dur, for_melody, for_sound) = {
+                let out = front.run(text)?;
+                (read(&out[DUR])?, read(&out[D_T])?, read(&out[T_EN])?)
+            };
+            // (The tokens as said, pads and all: what `prosody` reads beside the lengths.)
+            let said: Vec<char> = std::iter::once(' ').chain(said.iter().copied()).chain([' ']).collect();
+            prosody::timing(&mut dur, &said, &stress, mood.pause);
+            let frames = prosody::frames(&dur);
+            let lengths = || Tensor::from_array(([1usize, n], frames.clone()));
+            let (mut pitch, mut energy) = {
+                let out = melody.run(ort::inputs![D_T => Tensor::from_array(([1usize, for_melody.len() / n, n], for_melody))?, DUR_INT => lengths()?, "style" => style()?])?;
+                (read(&out[F0])?, read(&out[ENERGY])?)
+            };
+            prosody::melody(&mut pitch, mood.pitch_st, mood.range);
+            prosody::lean(&mut pitch, &mut energy, &frames, &said, &stress, mood.range);
+            let (pitches, energies) = (pitch.len(), energy.len());
+            let out = decoder.run(ort::inputs![
+                T_EN => Tensor::from_array(([1usize, for_sound.len() / n, n], for_sound))?,
+                DUR_INT => lengths()?,
+                F0 => Tensor::from_array(([1usize, pitches], pitch))?,
+                ENERGY => Tensor::from_array(([1usize, energies], energy))?,
+                "style" => style()?
             ])?;
-            Ok(outputs[0].try_extract_tensor::<f32>()?.1.to_vec())
+            // (A tinted manner trails off more quietly than his own: the silence trim took the end
+            // of his last word for silence, and every pause came out a quarter of a second short.)
+            let end = said.iter().rposition(|c| c.is_alphabetic()).filter(|_| mood.colour != 0.0).map_or(0, |last| prosody::span(&frames, (0, last + 1), prosody::FRAME).1);
+            Ok((read(&out[0])?, stress.iter().map(|word| prosody::span(&frames, *word, prosody::FRAME)).collect(), end))
         };
         run().map_err(|e| e.to_string())
     }
@@ -1032,20 +1148,31 @@ fn breath_ms(text: &str) -> usize {
 }
 
 /// Trims silence, runs the film mastering chain (`jai_voice_dsp::master`: 24 kHz → 48 kHz with
-/// the pitch lock and the clause's mood, the studio EQ and de-esser, the compressor and limiter),
-/// fades in over 6 ms (a consonant keeps its attack) and out over 25 ms, and appends the clause's
-/// pause, as long as the mood takes it. Returns `jai_voice_dsp::MASTER_RATE` audio.
-pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood) -> Vec<f32> {
+/// the pitch lock and the mood's level, the studio EQ and de-esser, the compressor and limiter),
+/// gives the words he leans on their level (`lean`: where they lie in `audio`; after the
+/// compressor, which would take half of it back), fades in over 6 ms (a consonant keeps its
+/// attack) and out over 25 ms, and appends the clause's pause, as long as the mood takes it.
+/// `said`: where his last sound ends, when the synthesis knows that (`Kokoro::speak`); nothing
+/// before it is trimmed as silence. Returns `jai_voice_dsp::MASTER_RATE` audio.
+pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize) -> Vec<f32> {
     let thresh = 0.003;
     let first = audio.iter().position(|s| s.abs() > thresh).unwrap_or(0);
     let last = audio.iter().rposition(|s| s.abs() > thresh).unwrap_or(audio.len().saturating_sub(1));
     let start = first.saturating_sub(360); // keep 15 ms attack
-    let end = (last + 960).min(audio.len()); // keep 40 ms decay
+    let end = (last.max(said) + 960).min(audio.len()); // keep 40 ms decay
     if start < end {
         audio = audio[start..end].to_vec();
     }
+    let trimmed = audio.len().max(1) as f32;
     let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), mood);
     let rate = jai_voice_dsp::MASTER_RATE as usize;
+    if !lean.is_empty() {
+        // (Where the words lie now: the trim took `start`, the mastering doubled the rate and stretched.)
+        let now = |at: usize| (at.saturating_sub(start) as f32 * audio.len() as f32 / trimmed) as usize;
+        let spans: Vec<(usize, usize)> = lean.iter().map(|(from, to)| (now(*from), now(*to))).collect();
+        crate::prosody::swell(&mut audio, &spans, crate::prosody::STRESS_DB, rate * 30 / 1000);
+        audio.iter_mut().for_each(|s| *s = jai_voice_dsp::limit(*s));
+    }
     let fade = (rate * jai_voice_dsp::CROSSFADE_MS / 1000).min(audio.len() / 4);
     let attack = (rate * 6 / 1000).min(fade);
     for (i, s) in audio.iter_mut().take(attack).enumerate() {
@@ -1921,7 +2048,7 @@ struct ClauseCache {
 
 impl ClauseCache {
     fn key(voice: &str, speed: f32, mood: jai_voice_dsp::Mood, speech: &str) -> String {
-        format!("{voice}|{speed:.2}|{:.2}|{:.1}|{:.2}|{}", mood.pitch_st, mood.gain_db, mood.pause, speech.trim().to_lowercase())
+        format!("{voice}|{speed:.2}|{:.2}|{:.2}|{:.2}|{:.1}|{:.2}|{}", mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase())
     }
 
     fn cacheable(speech: &str) -> bool {
@@ -2020,8 +2147,8 @@ fn render_clause(
     let audio = match engine {
         // In one piece: Kokoro's melody spans what it is given ("Sir," synthesised on its own was
         // a sentence of its own, finished and flat).
-        Engine::Kokoro(k) => match k.synthesize(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed, mood.pitch_st)) {
-            Ok(a) if !a.is_empty() => finish_clause_audio(a, speech, mood),
+        Engine::Kokoro(k) => match k.speak(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed), mood, &phonemizer.words(&crate::prosody::stressed_words(speech), speech)) {
+            Ok((a, lean, said)) if !a.is_empty() => finish_clause_audio(a, speech, mood, &lean, said),
             Ok(_) => Vec::new(),
             Err(e) => {
                 warn!("[TTS] Synthesis failed for '{speech}': {e}");
@@ -2610,6 +2737,41 @@ mod tests {
         assert_eq!(sanitize_for_display_and_speech("The ratio is 3 * 4 (roughly)."), "The ratio is 3 * 4 (roughly).");
     }
 
+    /// His real voice in its three stages (skipped where the model is not on disk): a mood's
+    /// pitch, melody and tempo are in the sound itself, and a word he leans on is found among
+    /// the phonemes and takes longer.
+    #[test]
+    fn a_mood_is_heard_in_his_real_voice() {
+        use jai_voice_dsp::Mood;
+        let cfg = JaiConfig::default();
+        if !Path::new(&cfg.kokoro_model_path).exists() {
+            return;
+        }
+        let mut kokoro = Kokoro::load(&cfg).expect("Kokoro in models/");
+        assert!(matches!(kokoro.model, Model::Staged { .. }), "the stock model is cut into its stages");
+        let phonemizer = Phonemizer::new(cfg.espeak_path.as_deref());
+        let line = "I have looked at the numbers again, Sir, and they are exactly what we expected.";
+        let (ipa, lean) = (phonemizer.phonemize(line), phonemizer.words(&crate::prosody::stressed_words(line), line));
+        let mut say = |mood: Mood, lean: &[String]| {
+            let (audio, spans, said) = kokoro.speak(&ipa, &cfg.kokoro_voice, cfg.kokoro_speed * mood.tempo, mood, lean).expect("speech");
+            // (A tinted mood says where its last sound ends; his own manner leaves that to the trim.)
+            assert!(if mood.colour == 0.0 { said == 0 } else { said > audio.len() / 2 && said <= audio.len() }, "{said} of {}", audio.len());
+            let pitch = crate::fish_zero_shot_tts::f0_stats(&crate::fish_zero_shot_tts::pitch_track(&audio, KOKORO_RATE)).expect("a voice");
+            (audio, spans, pitch)
+        };
+        let [(calm, none, calm_pitch), (excited, _, excited_pitch), (grave, _, grave_pitch)] = [Mood::PLAIN, Mood::EXCITED, Mood::GRAVE].map(|mood| say(mood, &[]));
+        let above = |pitch: &crate::fish_zero_shot_tts::F0Stats| 12.0 * (pitch.median_hz / calm_pitch.median_hz).log2();
+        println!("calm {:.0} Hz ± {:.2} st, {} samples; excited {:+.2} st ± {:.2}, {}; grave {:+.2} st ± {:.2}, {}", calm_pitch.median_hz, calm_pitch.std_st, calm.len(), above(&excited_pitch), excited_pitch.std_st, excited.len(), above(&grave_pitch), grave_pitch.std_st, grave.len());
+        assert!((1.0..4.5).contains(&above(&excited_pitch)) && (-3.5..-0.7).contains(&above(&grave_pitch)), "higher in excitement, lower in a grave matter");
+        assert!(excited_pitch.std_st > grave_pitch.std_st, "and the melody wider");
+        assert!(excited.len() < calm.len() && calm.len() < grave.len(), "quicker and slower");
+        // "exactly" leant on: found, inside the sound, and longer than said plainly.
+        let (leant, spans, _) = say(Mood::PLAIN, &lean);
+        assert!(none.is_empty() && spans.len() == 1 && spans[0].0 < spans[0].1 && spans[0].1 <= leant.len(), "{spans:?}");
+        assert!(leant.len() >= calm.len() + crate::prosody::FRAME, "{} against {}", leant.len(), calm.len());
+        assert_eq!(kokoro.synthesize(&ipa, &cfg.kokoro_voice, cfg.kokoro_speed).map(|a| a.len()), Ok(calm.len()), "a plain line is the calm one");
+    }
+
     /// Each mood in his real voice, for the ear, beside the same lines said plain:
     /// `cargo test --release mood_samples -- --ignored` writes `target/voice-samples/<mood>.wav`
     /// and `<mood>-plain.wav` (the models in `models/`).
@@ -2626,14 +2788,16 @@ mod tests {
             ("cheerful", "The build passed on the first try, Sir. Not a single error."),
             ("excited", "We did it, Sir! The engine runs twice as fast now!"),
             ("amused", "That's the fourth time you've asked today, Sir. I'm starting to think you enjoy the answer."),
-            ("concerned", "Your graphics card is running rather hot, Sir. Perhaps give it a minute."),
-            ("serious", "The backup drive has stopped responding, Sir. Today's files are saved nowhere else."),
+            ("concerned", "Your graphics card is running extremely hot, Sir. Perhaps give it a minute."),
+            ("serious", "The backup drive has stopped responding, Sir. Today's files are saved absolutely nowhere else."),
             ("sorry", "I'm afraid the parcel won't come today, Sir. The courier has moved it to Monday."),
+            ("german-warm", "Guten Abend, Sir. Ich habe die Unterlagen für morgen früh vorbereitet."),
+            ("german-serious", "Die Grafikkarte läuft wirklich sehr heiß, Sir. Vielleicht sollten wir eine Pause machen."),
         ];
         let dir = std::path::Path::new("target/voice-samples");
         std::fs::create_dir_all(dir).unwrap();
         for (name, line) in lines {
-            let mood = jai_voice_dsp::Mood::named(name).unwrap();
+            let mood = jai_voice_dsp::Mood::named(name.trim_start_matches("german-")).unwrap();
             for (file, reply) in [(format!("{name}.wav"), Some(mood)), (format!("{name}-plain.wav"), None)] {
                 let mut splitter = ClauseSplitter::for_text();
                 let mut clauses = splitter.push(line);
@@ -2828,11 +2992,24 @@ mod tests {
     #[test]
     fn clause_audio_gets_pause_and_fades() {
         let tone: Vec<f32> = (0..24_000).map(|i| (i as f32 * 0.05).sin() * 0.3).collect();
-        let out = finish_clause_audio(tone, "Done.", jai_voice_dsp::Mood::PLAIN);
+        let out = finish_clause_audio(tone.clone(), "Done.", jai_voice_dsp::Mood::PLAIN, &[], 0);
         // 1 s at 24 kHz → ~1.02 s at 48 kHz (pitch lock) plus the 140 ms breath.
         assert!(out.len() > 48_000 + 6_000, "{}", out.len());
         assert!(out[out.len() - 100..].iter().all(|s| *s == 0.0));
         assert!(dsp::peak(&out) <= 0.9, "the limiter holds −1 dBFS");
         assert!(out[0].abs() < 1e-3, "zero-click fade-in");
+        // A word he leans on (0.4 s to 0.6 s of the synthesis) is louder where it lies in the
+        // mastered sound, and nothing else is; the limiter still holds.
+        let leant = finish_clause_audio(tone.clone(), "Done.", jai_voice_dsp::Mood::PLAIN, &[(9_600, 14_400)], 0);
+        let gain = |at: std::ops::Range<usize>| 20.0 * (dsp::rms(&leant[at.clone()]) / dsp::rms(&out[at])).log10();
+        assert_eq!(leant.len(), out.len());
+        assert!((1.0..=crate::prosody::STRESS_DB + 0.1).contains(&gain(21_000..28_000)), "{} dB on the word", gain(21_000..28_000));
+        assert!(gain(2_000..17_000).abs() < 1e-3 && gain(33_000..48_000).abs() < 1e-3, "the rest is as it was");
+        assert!(dsp::peak(&leant) <= 0.9);
+        // A last sound that trails off under the trim's threshold is cut as silence, unless the
+        // synthesis says where it ends.
+        let trailing: Vec<f32> = tone.iter().enumerate().map(|(i, s)| if i < 16_800 { *s } else { s * 0.005 }).collect();
+        let (cut, kept) = (finish_clause_audio(trailing.clone(), "Done.", jai_voice_dsp::Mood::PLAIN, &[], 0), finish_clause_audio(trailing, "Done.", jai_voice_dsp::Mood::PLAIN, &[], 24_000));
+        assert!(cut.len() + 10_000 < kept.len() && kept.len() == out.len(), "{} cut, {} kept, {} whole", cut.len(), kept.len(), out.len());
     }
 }

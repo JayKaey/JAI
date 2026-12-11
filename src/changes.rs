@@ -94,6 +94,9 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-11",
         name: "Log in, and that's it",
         entries: &[
+            new("A voice that rises and falls", "His melody now follows the feeling, wide or level, and he leans on the words that matter.", "living_voice"),
+            better("German you can understand", "His German is clear now: a tongue-tip r, and \"bitte\" no longer sounds like \"bitter\"."),
+            fixed("\"Sir\" in German", "In a German sentence he says \"Sir\" the English way, no longer \"Sier\"."),
             new("Protocols that depend on more", "Two claps play music; two claps and \"party time\" do something else: ONLY IF in the window.", "protocol_conditions"),
             new("Toggles", "\"When I snap my fingers, play or pause the music\"; any protocol can do two things in turn.", "protocol_toggles"),
             better_see("A protocol in one sentence", "Type \"when I clap twice, open Spotify\" in the Protocol window; it even names itself.", "protocols"),
@@ -1066,6 +1069,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "living_voice",
+        title: "A voice that rises and falls",
+        what: "His feeling is now in the melody itself. Until now a feeling only made him quicker or slower and louder or softer, and moved his whole voice up or down a little. Now the voice model is taken apart at the point where it decides how a sentence is said, and the feeling is set there: how high he speaks, how far his melody rises and falls (wide and playing when he is cheerful or excited, level and weighty for a warning, low and soft for bad news), how long he waits at a comma, and a share of a livelier or a calmer speaker's manner. In a longer sentence he also leans on the word that carries it (\"absolutely\", \"never\", \"only\", \"sofort\"): it takes a little longer, rises and comes out louder, as a person stresses it. The colour of his voice stays the same in every feeling, in English and in German.",
+        say: &["Jay, I passed my exam!", "Jay, I lost my keys again.", "Jay, are you absolutely sure about that?"],
+        know: "It is the same Kokoro voice on this PC: nothing new to download, and his first word comes no later, since the model is only cut into three parts when it loads. He leans on words from a fixed list of strong ones, so he cannot yet stress a word for what the sentence means. Short fixed replies stay level. With the old v0.19 voice model he speaks in one piece, as before.",
+    },
     Explanation {
         id: "protocol_conditions",
         title: "Protocols that depend on more",

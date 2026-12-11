@@ -315,7 +315,7 @@ pub async fn run(cfg: &JaiConfig, speak: bool, bench: bool, llm_stage: bool) -> 
         }
     };
     // The film voice synthesises 2 % faster; the mastering chain's pitch lock stretches it back.
-    let speed = crate::jai_voice_dsp::synthesis_speed(cfg.kokoro_speed, 0.0);
+    let speed = crate::jai_voice_dsp::synthesis_speed(cfg.kokoro_speed);
     let _ = kokoro.synthesize(&phonemizer.phonemize("Sir."), &cfg.kokoro_voice, speed);
     let t = Instant::now();
     let speech24 = match kokoro.synthesize(&ipa, &cfg.kokoro_voice, speed) {
@@ -338,7 +338,7 @@ pub async fn run(cfg: &JaiConfig, speak: bool, bench: bool, llm_stage: bool) -> 
 
     // ---- 1b. The film mastering chain: what Sir actually hears (48 kHz) --------------------
     let t = Instant::now();
-    let mastered = tts::finish_clause_audio(speech24.clone(), command, crate::jai_voice_dsp::Mood::of(command));
+    let mastered = tts::finish_clause_audio(speech24.clone(), command, crate::jai_voice_dsp::Mood::of(command), &[], 0);
     let master_ms = t.elapsed().as_secs_f64() * 1000.0;
     let rate = crate::jai_voice_dsp::MASTER_RATE;
     let (peak, level) = (dsp::peak(&mastered), dsp::rms(&mastered));
@@ -543,7 +543,7 @@ pub async fn run(cfg: &JaiConfig, speak: bool, bench: bool, llm_stage: bool) -> 
     // ---- 3d. One voice, two languages: German words in German, in the same voice -------
     let mixed = "Your WebUntis shows Mathematik and Geschichte tomorrow, Sir.";
     let mixed_ipa = phonemizer.phonemize(&tts::normalize_for_speech(mixed));
-    r.check("Bilingual G2P", mixed_ipa.contains("ɡəʃˈɪçtə") && mixed_ipa.contains("atematˈiːk"), &mixed_ipa);
+    r.check("Bilingual G2P", mixed_ipa.contains("ɡəʃˈɪçte") && mixed_ipa.contains("atematˈiːk"), &mixed_ipa);
     if let Ok(audio24) = kokoro.synthesize(&mixed_ipa, &cfg.kokoro_voice, cfg.kokoro_speed) {
         let mut pcm = dsp::resample(&audio24, tts::KOKORO_RATE, 16_000);
         scale_to_rms(&mut pcm, 0.06);

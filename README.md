@@ -126,6 +126,22 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   pace, pitch, strength and pauses, and the word itself is never heard (`jai.log` names it:
   `[VOICE] He says it warm`). He talks like a person: glad or sorry for you when you tell him
   about your day, with no praise for the question, no eager yes and no offer of further help.
+- **A voice that rises and falls.** The feeling is set inside the voice model, not on the
+  finished sound: Kokoro's graph is cut into three stages when it loads (`onnx_cut`: how long
+  each sound lasts; the pitch and the energy over those lengths; the sound), and between them
+  `prosody` sets his pitch, how wide his melody swings, his pauses at commas and a share of a
+  livelier or a calmer speaker's manner, so the colour of his voice stays his own. In a sentence
+  of more than three words he leans on its strong word ("absolutely", "never", "only", "sofort"):
+  about a fifth longer, a rise on its stressed vowel and 2.5 dB louder. English and German alike,
+  nothing new to download, no later first word. `jai.log` says `in three stages` when the model
+  was cut; another export of it (v0.19) speaks in one piece with its own melody.
+  `cargo test --release mood_samples -- --ignored` writes every feeling beside the same line
+  said calmly into `target/voice-samples/`.
+- **German in his own voice.** German sentences, and German words inside English ones, are said
+  by the same model in the same voice, in the sounds it says well: the r with the tip of the
+  tongue, a glide after a vowel ("für"), a clear "-e" and an open "-er", so that "bitte" and
+  "bitter" stay apart. Whisper, reading twelve German sentences back, got one word in nine
+  wrong before and one in a hundred now. "Sir" stays the English word in a German sentence.
 
 He stays light: the language engine runs with flash attention and an 8-bit cache
 (`-fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256`), the router answers greedily under a grammar that

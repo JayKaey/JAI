@@ -860,8 +860,8 @@ pub fn candidate_blends() -> Vec<String> {
 /// `lock_to_hz`: the clip's median F0 the clause is locked to (None: no lock).
 pub(crate) fn synth_dry(kokoro: &mut crate::tts::Kokoro, phonemizer: &crate::phonemizer::Phonemizer, text: &str, voice: &str, speed: f32, lock_to_hz: Option<f32>) -> Result<Vec<f32>, String> {
     let ipa = phonemizer.phonemize(&crate::tts::normalize_for_speech(text));
-    let audio = kokoro.synthesize(&ipa, voice, crate::jai_voice_dsp::synthesis_speed(speed, 0.0))?;
-    Ok(crate::jai_voice_dsp::master_dry_to(&audio, crate::tts::KOKORO_RATE, lock_to_hz, crate::jai_voice_dsp::is_question(text), 0.0))
+    let audio = kokoro.synthesize(&ipa, voice, crate::jai_voice_dsp::synthesis_speed(speed))?;
+    Ok(crate::jai_voice_dsp::master_dry_to(&audio, crate::tts::KOKORO_RATE, lock_to_hz, crate::jai_voice_dsp::is_question(text)))
 }
 
 /// What another setting must be closer by before it replaces the calibrated one: the voice Sir

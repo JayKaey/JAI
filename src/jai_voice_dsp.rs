@@ -16,8 +16,9 @@
 //! 4. Studio optical compressor (−14 dBFS, 2.2:1, 4 ms / 140 ms, +2 dB make-up, 6 dB soft knee) and
 //!    a soft-knee limiter at −1 dBFS.
 //! 7. Mood (`Mood`): the reply's own ("[warm]") or a clause's cue words (`Mood::of`): a warning
-//!    slower and firmer, bad news softer and lower, cheer quicker and brighter: tempo, up to 1.2
-//!    semitones in stage 1, the energy and the pauses.
+//!    slower and firmer, bad news softer and lower, cheer quicker and brighter. Its tempo, pitch,
+//!    melody and manner are set inside the model, before there is any sound (`prosody`,
+//!    `tts::Kokoro::speak`); only its level and its pauses are given here.
 //! 0. F0 flattening (`fish_zero_shot_tts::flatten_f0`): only when Sir sets it (`voice_f0_flatten`);
 //!    TD-PSOLA then compresses the pitch movement around each clause's median. By default his
 //!    clauses keep Kokoro's own melody: reshaped clause by clause they sounded level and buzzy.
@@ -47,54 +48,58 @@ pub const CUE_PAUSE_MS: usize = 70;
 
 /// ×0.9687: the playback ratio of stage 1 (< 1 lowers the pitch).
 pub fn pitch_ratio() -> f32 {
-    pitch_ratio_with(0.0)
+    2f32.powf(PITCH_SEMITONES / 12.0)
 }
 
-/// Stage 1's ratio with a mood's own semitones (`Mood::pitch_st`) on top.
-pub fn pitch_ratio_with(extra_st: f32) -> f32 {
-    2f32.powf((PITCH_SEMITONES + extra_st) / 12.0)
-}
-
-/// The Kokoro speed that yields `target` after stage 1 (with a mood's `extra_st`) stretched the
-/// clause by `1 / pitch_ratio_with(extra_st)`.
-pub fn synthesis_speed(target: f32, extra_st: f32) -> f32 {
-    (target / pitch_ratio_with(extra_st)).clamp(0.5, 2.2)
+/// The Kokoro speed that yields `target` after stage 1 stretched the clause by `1 / pitch_ratio`.
+pub fn synthesis_speed(target: f32) -> f32 {
+    (target / pitch_ratio()).clamp(0.5, 2.2)
 }
 
 /// How a sentence is said: as a person's voice follows what they mean (Sir, 2026-12-10: "speak
-/// with emotion and clean like a human"; later that day: "You should be able to tell his
-/// emotions"). Kokoro has no emotion of its own; its melody follows the punctuation, and the mood
-/// sets what carries emotion in a voice: the tempo, the pitch, the energy and the pauses (cheer
-/// quicker, higher and louder with short pauses; sorrow slower, lower and softer with long ones).
-/// The reply's mood is the conversation model's own ("[warm]", `named`), a clause's cue words
-/// speak over it (`within`).
+/// with emotion and clean like a human"; 2026-12-11: "with emotions and not only monotone", and
+/// "quieter or louder depending on what he is saying"). Kokoro has no emotion of its own, so the
+/// mood sets what carries emotion in a voice, and sets it inside the model (`prosody`): the
+/// tempo, the pitch, how far the melody swings, whose manner of speaking colours his, the level
+/// and the pauses (cheer quicker, higher, livelier and louder with short pauses; sorrow slower,
+/// lower, more level and softer with long ones). The reply's mood is the conversation model's own
+/// ("[warm]", `named`), a clause's cue words speak over it (`within`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mood {
     pub tempo: f32,
+    /// Semitones on the melody. His formants stay where they are, so this is the same throat
+    /// speaking higher or lower, not a smaller or larger one.
     pub pitch_st: f32,
+    /// How far his melody swings about its middle against a calm line's (1.0).
+    pub range: f32,
     pub gain_db: f32,
-    /// His pauses after a clause against a calm speaker's (1.0).
+    /// His pauses, within a clause and after it, against a calm speaker's (1.0).
     pub pause: f32,
+    /// Whose manner colours his own, and by what share of the style's prosody half: an animated
+    /// speaker's above 0 (`tts::LIVELY_VOICE`), a level, weighty one's below (`tts::LEVEL_VOICE`).
+    /// It moves the pitch and the tempo too (a share of 0.5 by a semitone and a half, and by
+    /// some 5 %), which the figures beside it allow for.
+    pub colour: f32,
 }
 
 impl Mood {
-    pub const PLAIN: Mood = Mood { tempo: 1.0, pitch_st: 0.0, gain_db: 0.0, pause: 1.0 };
-    /// A warning, a serious matter: slower, lower, firmer, with weight between the sentences.
-    pub const GRAVE: Mood = Mood { tempo: 0.92, pitch_st: -0.6, gain_db: 1.5, pause: 1.2 };
+    pub const PLAIN: Mood = Mood { tempo: 1.0, pitch_st: 0.0, range: 1.0, gain_db: 0.0, pause: 1.0, colour: 0.0 };
+    /// A warning, a serious matter: slower, lower, level and firm, with weight between the sentences.
+    pub const GRAVE: Mood = Mood { tempo: 0.92, pitch_st: 0.0, range: 0.8, gain_db: 1.5, pause: 1.25, colour: -0.5 };
     /// Concern: a little slower, lower and quieter.
-    pub const CONCERNED: Mood = Mood { tempo: 0.95, pitch_st: -0.35, gain_db: -0.5, pause: 1.15 };
+    pub const CONCERNED: Mood = Mood { tempo: 0.95, pitch_st: 0.0, range: 0.9, gain_db: -0.5, pause: 1.15, colour: -0.25 };
     /// Bad news, an apology, "I'm afraid": slower, lower and softer, with longer pauses.
-    pub const GENTLE: Mood = Mood { tempo: 0.9, pitch_st: -0.9, gain_db: -3.0, pause: 1.3 };
-    /// Good news, cheer: brighter, quicker, fuller.
-    pub const BRIGHT: Mood = Mood { tempo: 1.07, pitch_st: 0.9, gain_db: 1.5, pause: 0.85 };
-    /// Excitement: quicker still and higher, hardly a pause.
-    pub const EXCITED: Mood = Mood { tempo: 1.12, pitch_st: 1.2, gain_db: 2.5, pause: 0.75 };
+    pub const GENTLE: Mood = Mood { tempo: 0.9, pitch_st: -0.2, range: 0.85, gain_db: -3.5, pause: 1.3, colour: -0.3 };
+    /// Good news, cheer: brighter, quicker, fuller, the melody wider.
+    pub const BRIGHT: Mood = Mood { tempo: 1.06, pitch_st: 0.5, range: 1.2, gain_db: 1.5, pause: 0.85, colour: 0.4 };
+    /// Excitement: quicker still and higher, the melody at its widest, hardly a pause.
+    pub const EXCITED: Mood = Mood { tempo: 1.1, pitch_st: 1.0, range: 1.3, gain_db: 2.5, pause: 0.75, colour: 0.5 };
     /// A greeting or thanks: warm, unhurried.
-    pub const WARM: Mood = Mood { tempo: 0.97, pitch_st: 0.35, gain_db: 0.0, pause: 1.05 };
-    /// Dry amusement: a touch lighter, and a beat before the point.
-    pub const AMUSED: Mood = Mood { tempo: 1.02, pitch_st: 0.5, gain_db: 0.5, pause: 1.15 };
+    pub const WARM: Mood = Mood { tempo: 0.97, pitch_st: 0.2, range: 1.1, gain_db: 0.0, pause: 1.05, colour: 0.2 };
+    /// Dry amusement: a touch lighter, the melody playing, and a beat before the point.
+    pub const AMUSED: Mood = Mood { tempo: 1.0, pitch_st: 0.3, range: 1.2, gain_db: 0.5, pause: 1.2, colour: 0.3 };
     /// An exclamation with no other mood: livelier.
-    pub const LIVELY: Mood = Mood { tempo: 1.05, pitch_st: 0.6, gain_db: 1.2, pause: 0.9 };
+    pub const LIVELY: Mood = Mood { tempo: 1.04, pitch_st: 0.5, range: 1.15, gain_db: 1.0, pause: 0.9, colour: 0.2 };
 
     /// The words the conversation's model opens a reply with ("[warm]"), and how each sounds.
     pub const NAMED: [(&'static str, Mood); 8] = [
@@ -264,12 +269,12 @@ pub(crate) fn gain_to_db(gain: f32) -> f32 {
 
 /// Stage 1: the 24 kHz synthesis resampled to 48 kHz as if it had been recorded at
 /// `from × pitch_ratio` (4-point Hermite), which lowers pitch and formants by 0.55 semitones and
-/// stretches the clause by 3.2 % (`extra_st`: a mood's own semitones on top).
-pub fn pitch_lock(input: &[f32], from: u32, extra_st: f32) -> Vec<f32> {
+/// stretches the clause by 3.2 %.
+pub fn pitch_lock(input: &[f32], from: u32) -> Vec<f32> {
     if input.is_empty() || from == 0 {
         return Vec::new();
     }
-    let source_rate = from as f64 * pitch_ratio_with(extra_st) as f64;
+    let source_rate = from as f64 * pitch_ratio() as f64;
     hermite_resample(input, source_rate / MASTER_RATE as f64)
 }
 
@@ -526,11 +531,11 @@ pub fn is_question(clause: &str) -> bool {
 }
 
 /// The chain up to the reference transfer: the F0 flattening (`fish_zero_shot_tts::flatten_f0`,
-/// none by default), stage 1 (24 kHz → 48 kHz, −0.55 st and `extra_st`), a loudness pre-gain and
+/// none by default), stage 1 (24 kHz → 48 kHz, −0.55 st), a loudness pre-gain and
 /// stages 2-4; 48 kHz audio. `lock_to_hz` is the median F0 the finished clause should have (the
 /// reference clip's), None for no lock: no clause is moved onto the clip's median any more (each
 /// one pulled there on its own lost the sentence's melody). `question`: its end rises.
-pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question: bool, extra_st: f32) -> Vec<f32> {
+pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question: bool) -> Vec<f32> {
     // Stage 1 lowers the pitch after this stage: the lock aims that much higher.
     let target = lock_to_hz.filter(|hz| *hz > 0.0).map(|hz| hz / pitch_ratio());
     let flatten = crate::fish_zero_shot_tts::f0_flatten();
@@ -538,7 +543,7 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
     let rise = if question && flatten > 0.0 { crate::fish_zero_shot_tts::QUESTION_RISE_ST } else { 0.0 };
     // (Nothing to reshape: no pitch track either, the clause goes straight on.)
     let reshaped = (flatten > 0.0 || target.is_some()).then(|| crate::fish_zero_shot_tts::lock_f0(input, from, flatten, target, rise));
-    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from, extra_st);
+    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from);
     let level = crate::dsp::rms(&audio);
     if level > 1e-4 {
         let gain = (PRE_GAIN_RMS / level).clamp(0.5, 2.2);
@@ -552,7 +557,7 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
 /// 128-band envelope and speech level) and the mood's energy, which the level lock would
 /// otherwise even out. Returns 48 kHz audio.
 pub fn master(input: &[f32], from: u32, question: bool, mood: Mood) -> Vec<f32> {
-    let mut audio = master_dry_to(input, from, None, question, mood.pitch_st);
+    let mut audio = master_dry_to(input, from, None, question);
     crate::fish_zero_shot_tts::transfer_clause(&mut audio, MASTER_RATE);
     if mood.gain_db != 0.0 {
         let gain = db_to_gain(mood.gain_db);
@@ -729,7 +734,7 @@ mod tests {
         assert!((pitch_ratio() - 0.9687).abs() < 0.0005, "{}", pitch_ratio());
         // 1 s of 24 kHz audio → 48 kHz, 3.2 % longer.
         let input: Vec<f32> = (0..24_000).map(|i| (TAU * 1000.0 * i as f32 / 24_000.0).sin()).collect();
-        let out = pitch_lock(&input, 24_000, 0.0);
+        let out = pitch_lock(&input, 24_000);
         let expected = 48_000.0 / pitch_ratio();
         assert!((out.len() as f32 - expected).abs() < 60.0, "{}", out.len());
         // Zero crossings: 1000 Hz becomes 968.7 Hz; a 124 Hz voice lands on ~120 Hz.
@@ -738,7 +743,7 @@ mod tests {
         assert!((hz - 968.7).abs() < 3.0, "{hz}");
         assert!((124.0 * pitch_ratio() - 120.1).abs() < 0.5);
         // Speed compensation keeps the tempo at the requested, unhurried 0.98×.
-        assert!((synthesis_speed(0.98, 0.0) * pitch_ratio() - 0.98).abs() < 1e-4);
+        assert!((synthesis_speed(0.98) * pitch_ratio() - 0.98).abs() < 1e-4);
     }
 
     #[test]
@@ -873,12 +878,14 @@ mod tests {
         ] {
             assert_eq!(Mood::of(line), mood, "{line}");
         }
-        // A mood is heard (3 % of tempo or a third of a semitone from plain at least) and stays a
-        // person's: within 12 % of tempo, 1.2 semitones (the formants move with it), 3 dB.
+        // A mood is heard (its melody a tenth wider or narrower than a calm line's at least) and
+        // stays a person's, and his own: within 12 % of tempo, 2 semitones, a melody between two
+        // thirds and one and a half times as wide, 4 dB, and never more than half another's manner.
         for (name, m) in Mood::NAMED.iter().skip(1).copied().chain([("lively", Mood::LIVELY)]) {
-            assert!((m.tempo - 1.0).abs() >= 0.03 || m.pitch_st.abs() >= 0.33, "{name} is heard: {m:?}");
-            // (A hair over: 1.12 - 1.0 is 0.12000000476 in f32.)
-            assert!((m.tempo - 1.0).abs() <= 0.12 + 1e-6 && m.pitch_st.abs() <= 1.2 && m.gain_db.abs() <= 3.0 && (0.7..=1.4).contains(&m.pause), "{name}: {m:?}");
+            assert!((m.range - 1.0).abs() >= 0.1 - 1e-6 && m.colour != 0.0, "{name} is heard: {m:?}");
+            assert!((m.tempo - 1.0).abs() <= 0.12 && m.pitch_st.abs() <= 2.0 && (0.67..=1.5).contains(&m.range) && m.gain_db.abs() <= 4.0 && (0.7..=1.4).contains(&m.pause) && m.colour.abs() <= 0.5, "{name}: {m:?}");
+            // Livelier is higher and wider, weightier lower and narrower: never one against the other.
+            assert!(m.colour.signum() == (m.range - 1.0).signum() && m.pitch_st * m.colour >= 0.0, "{name}: {m:?}");
         }
         // The model's word for the reply, and the words it reaches for instead.
         assert_eq!((Mood::named("warm"), Mood::named(" Happy "), Mood::named("sad"), Mood::named("bored")), (Some(Mood::WARM), Some(Mood::BRIGHT), Some(Mood::GENTLE), None));
@@ -888,11 +895,10 @@ mod tests {
         assert_eq!(Mood::within("Warning, Sir: the GPU is overheating.", Some(Mood::BRIGHT)), Mood::GRAVE);
         assert_eq!(Mood::within("That was quick!", Some(Mood::PLAIN)), Mood::LIVELY);
         assert_eq!(Mood::within("Your calendar is clear.", None), Mood::PLAIN);
-        // Its pitch keeps the tempo: the synthesis runs that much slower or faster.
-        assert!((synthesis_speed(1.04, 0.4) * pitch_ratio_with(0.4) - 1.04).abs() < 1e-4);
+        // Here a mood is its level alone: the sound is as long as it came, louder or softer.
         let tone: Vec<f32> = (0..24_000).map(|i| 0.3 * (TAU * 200.0 * i as f32 / 24_000.0).sin()).collect();
-        let (plain, bright) = (master(&tone, 24_000, false, Mood::PLAIN), master(&tone, 24_000, false, Mood::BRIGHT));
-        assert!(bright.len() < plain.len() && rms(&bright) > rms(&plain), "higher and fuller: {} vs {}", bright.len(), plain.len());
+        let [plain, bright, gentle] = [Mood::PLAIN, Mood::BRIGHT, Mood::GENTLE].map(|mood| master(&tone, 24_000, false, mood));
+        assert!(bright.len() == plain.len() && rms(&bright) > rms(&plain) && rms(&gentle) < rms(&plain), "fuller and softer: {} {} {}", rms(&bright), rms(&plain), rms(&gentle));
     }
 
     /// Stage 2 ends below the synthesis's band: the images of the 2× interpolation are gone.
