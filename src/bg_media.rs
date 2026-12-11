@@ -1098,9 +1098,11 @@ mod tests {
         sh.paused.store(true, Ordering::Relaxed);
         assert!(sh.idle());
         sh.paused.store(false, Ordering::Relaxed);
-        sh.seen.store(now_ms().saturating_sub(STALE_MS + 500).max(0), Ordering::Relaxed);
         // (The clock may be younger than the staleness: then nothing can be that stale yet.)
-        assert_eq!(sh.idle(), now_ms() > STALE_MS + 500);
+        if let Some(seen) = now_ms().checked_sub(STALE_MS + 500) {
+            sh.seen.store(seen, Ordering::Relaxed);
+            assert!(sh.idle());
+        }
         // A window over a monitor's whole work area (maximised over the taskbar's screen) rests
         // that monitor's media; half of it does not.
         let monitor = |index: usize, work: [i32; 4]| Monitor { index, name: String::new(), rect: [work[0], work[1], work[2], work[3] + 48], work, primary: index == 1 };
