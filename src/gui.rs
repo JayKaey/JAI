@@ -8125,10 +8125,28 @@ fn window_stands(ctx: &egui::Context, viewport: ViewportId) -> bool {
     ctx.cumulative_pass_nr_for(viewport) > 0
 }
 
-/// Window `viewport` draws again, if it stands (`window_stands`).
-pub(crate) fn wake_window(ctx: &egui::Context, viewport: ViewportId) {
-    if window_stands(ctx, viewport) {
-        ctx.request_repaint_of(viewport);
+/// What a thread the board started wants one of his windows told: the board's next frame tells
+/// it, if the window still stands. A thread that looked and then told could lose to the
+/// board's frame, which may end in between and drop a window that has closed; egui would make
+/// that window again (`window_stands`). (A thread that wakes its module's window asks under
+/// its module's lock instead, and needs no frame of the board: `earth::wake`,
+/// `workspace_canvas`.)
+static WINDOW_ASKS: Mutex<Vec<(ViewportId, ViewportCommand)>> = Mutex::new(Vec::new());
+
+/// From any thread: window `viewport` is told `command` by the board's next frame.
+#[cfg(windows)]
+fn ask_window(viewport: ViewportId, command: ViewportCommand) {
+    lock(&WINDOW_ASKS).push((viewport, command));
+    request_repaint();
+}
+
+/// From the board's frame: what was `asked` of his windows meanwhile is told to those that
+/// stand.
+fn tell_windows(ctx: &egui::Context, asked: Vec<(ViewportId, ViewportCommand)>) {
+    for (viewport, command) in asked {
+        if window_stands(ctx, viewport) {
+            ctx.send_viewport_cmd_to(viewport, command);
+        }
     }
 }
 
@@ -8308,8 +8326,9 @@ pub(super) fn bar_title(ui: &mut Ui, ctx: &egui::Context, id: &str, title: &str,
         motions.drawn.insert(viewport, number);
         (number, motions.stale(viewport))
     };
-    for other in stale {
-        wake_window(ctx, other);
+    // (Asked from a frame, where no window is dropped between the look and the call.)
+    for other in stale.into_iter().filter(|other| window_stands(ctx, *other)) {
+        ctx.request_repaint_of(other);
     }
     let theme = crate::holo::theme();
     // The tab stands in the window's own corner, outside the room its content has.
@@ -8501,7 +8520,6 @@ fn keep_shown(ctx: &egui::Context, motions: &mut DetachedMotions, viewport: View
         }
         *last = now;
         let Some(title) = ctx.input(|i| i.raw.viewports.get(&viewport).and_then(|v| v.title.clone())) else { return };
-        let ctx = ctx.clone();
         crate::win32::run_detached(move || {
             let Some(hwnd) = crate::win32::own_window(&title) else { return };
             // (It closes with its own exit, not with a snapshot of it another program plays.)
@@ -8510,7 +8528,8 @@ fn keep_shown(ctx: &egui::Context, motions: &mut DetachedMotions, viewport: View
                 return;
             }
             crate::win32::show_no_activate(hwnd);
-            ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
+            // (Through the board's frame: it may have closed since, `ask_window`.)
+            ask_window(viewport, ViewportCommand::Visible(true));
             let mut motions = lock(&DETACHED_MOTIONS);
             // (Closed in the meantime: nothing to count.)
             let Some((_, times)) = motions.looked.get_mut(&viewport) else { return };
@@ -10007,6 +10026,8 @@ impl HudApp {
         }
         crate::window_drill::begin_frame();
         forget_gone_windows(ctx);
+        let asked = std::mem::take(&mut *lock(&WINDOW_ASKS));
+        tell_windows(ctx, asked);
         let now = Instant::now();
         // Clamped: the first frame after an idle second never makes an animation jump.
         let dt = crate::holo_core::safe_dt(now.duration_since(self.last_frame).as_secs_f32());
@@ -11855,6 +11876,28 @@ mod tests {
         assert!(held.iter().all(|v| [ViewportId::ROOT, pairing].contains(v)), "a window nobody asked for stands: {held:?}");
         assert_eq!(known, [false, true], "the settings are forgotten, the pairing window is not");
         assert!(wears < wore, "the window that is gone is no longer counted: \"{wore:02}\", then \"{wears:02}\"");
+    }
+
+    /// What a thread wants a window told is told by a frame, and only to a window that stands:
+    /// one that has closed since is not named to egui, which would make it. (Told here from a
+    /// window's own frame, the place where egui keeps a window it was asked for.)
+    #[test]
+    fn what_a_thread_asks_reaches_only_a_window_that_stands() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let (stands, gone) = (ViewportId::from_hash_of("test_asked_stands"), ViewportId::from_hash_of("test_asked_gone"));
+        let frame = |at: ViewportId, run: &dyn Fn(&egui::Context)| {
+            let mut input = egui::RawInput { viewport_id: at, ..Default::default() };
+            input.viewports.insert(at, egui::ViewportInfo::default());
+            ctx.run(input, |ctx| run(ctx)).viewport_output
+        };
+        frame(ViewportId::ROOT, &|ctx: &egui::Context| ctx.show_viewport_deferred(stands, egui::ViewportBuilder::default().with_title("Asked"), |_, _| {}));
+        frame(stands, &|_: &egui::Context| {});
+        let show = ViewportCommand::Visible(true);
+        let asked = vec![(stands, show.clone()), (gone, show.clone())];
+        let told = frame(stands, &|ctx: &egui::Context| tell_windows(ctx, asked.clone()));
+        assert!(told.keys().all(|v| [ViewportId::ROOT, stands].contains(v)), "a window that is gone was made: {:?}", told.keys());
+        assert_eq!(told[&stands].commands, [show], "the window that stands is told what was asked of it");
     }
 
     /// 2026-11-14, Sir: "I want to be able to drag the windows JAI creates". Only the letters

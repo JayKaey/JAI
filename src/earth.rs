@@ -3784,17 +3784,26 @@ pub fn set_waker(ctx: &egui::Context) {
     *crate::crash_guard::lock(&WAKER) = Some((ctx.clone(), ctx.viewport_id()));
 }
 
+/// From the board's frame, in which it shows the Earth's window no longer: arrivals wake no
+/// window from here on (`wake`).
+pub fn forget_waker() {
+    crate::crash_guard::lock(&WAKER).take();
+}
+
 fn deliver(arrival: Arrival) {
     crate::crash_guard::lock(&INBOX).push(arrival);
     wake();
 }
 
-/// Something for the Earth arrived: the window that draws it paints again. (If it still
-/// stands: what arrives after it closed asks no window that is gone, `gui::wake_window`.)
+/// Something for the Earth arrived: the window that draws it paints again. (Asked under the
+/// waker's lock. The board's frame that no longer shows the window takes the waker away under
+/// that lock, and egui drops the window only when that frame ends: so this never asks a window
+/// egui has dropped, which egui would make again, empty and titled "egui window".)
 pub(crate) fn wake() {
     crate::gui::refresh();
-    if let Some((ctx, viewport)) = crate::crash_guard::lock(&WAKER).clone() {
-        crate::gui::wake_window(&ctx, viewport);
+    let waker = crate::crash_guard::lock(&WAKER);
+    if let Some((ctx, viewport)) = waker.as_ref() {
+        ctx.request_repaint_of(*viewport);
     }
 }
 

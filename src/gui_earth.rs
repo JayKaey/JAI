@@ -2370,6 +2370,8 @@ fn body(ui: &mut Ui, rt: &Handle) {
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     // (Closed while it was its own window: it plays its exit first, then its textures go.)
     if !super::detached_keep(ctx, ViewportId::from_hash_of("jai_earth"), crate::earth::is_open()) {
+        // (Its window is not shown from this frame on: what arrives now wakes no window.)
+        crate::earth::forget_waker();
         crate::hud_dock::forget(ID);
         if !LET_GO.swap(true, Ordering::AcqRel) {
             crate::earth::let_go();

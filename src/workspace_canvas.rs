@@ -326,6 +326,8 @@ pub struct WorkspaceCanvas {
     pub inspect: Option<Inspector>,
     snapshots: HashMap<i64, (Instant, Arc<MissionSnapshot>)>,
     ctx: Option<egui::Context>,
+    /// The windows the HUD's last frame showed (`repaint`).
+    shown: Vec<u64>,
     seen_research: u64,
     /// Topic workspaces: the overview dossier per mission.
     briefs: HashMap<i64, String>,
@@ -351,16 +353,24 @@ impl WorkspaceCanvas {
         self.selection_revision += 1;
     }
 
-    /// Asks every workspace window that stands (and the HUD, which registers them) to repaint.
-    /// (One that is new or hidden has no window: the HUD's frame gives it one,
-    /// `gui::wake_window`.)
+    /// Asks the workspace windows `of` picks to repaint, those the HUD's last frame showed. (One
+    /// that is new, hidden or gone is not named to egui, which would make it, an empty window
+    /// titled "egui window". Whoever asks holds the canvas, and the HUD's frame takes a window
+    /// off `shown` under the canvas before egui drops it: so this is safe from any thread.)
+    fn repaint(&self, of: impl Fn(&SpatialWindow) -> bool) {
+        if let Some(ctx) = &self.ctx {
+            for w in self.windows.iter().filter(|w| self.shown.contains(&w.id) && of(w)) {
+                ctx.request_repaint_of(viewport_id(w.id));
+            }
+        }
+    }
+
+    /// Asks every workspace window (and the HUD, which registers them) to repaint.
     fn repaint_all(&self) {
         if let Some(ctx) = &self.ctx {
             ctx.request_repaint_of(ViewportId::ROOT);
-            for w in &self.windows {
-                crate::gui::wake_window(ctx, viewport_id(w.id));
-            }
         }
+        self.repaint(|_| true);
     }
 }
 
@@ -635,10 +645,9 @@ pub fn show(ctx: &egui::Context, app: &Jai, rt: &Handle) {
         let rev = research::engine().map(|e| e.revision()).unwrap_or(0);
         if rev != c.seen_research {
             c.seen_research = rev;
-            for w in c.windows.iter().filter(|w| matches!(w.kind, SpatialWindowKind::LiveCrawlerStream | SpatialWindowKind::KnowledgeGraphPinboard)) {
-                crate::gui::wake_window(ctx, viewport_id(w.id));
-            }
+            c.repaint(|w| matches!(w.kind, SpatialWindowKind::LiveCrawlerStream | SpatialWindowKind::KnowledgeGraphPinboard));
         }
+        c.shown = c.windows.iter().filter(|w| !w.hidden).map(|w| w.id).collect();
         c.windows.iter().filter(|w| !w.hidden).map(|w| (w.id, w.title(), w.spawn_at, w.spawn_size, w.ghost, w.pinned || w.ghost)).collect()
     };
     for (id, title, at, size, ghost, on_top) in specs {
@@ -798,8 +807,8 @@ fn frame_body(ctx: &egui::Context, class: ViewportClass, app: &Jai, rt: &Handle,
             ui.set_clip_rect(body);
             match w.kind {
                 SpatialWindowKind::LiveCrawlerStream => crawler_view(ui, w, c, app, rt, &mut repaint_after, fill),
-                SpatialWindowKind::ExecutiveDossier => dossier_view(ui, w, c, ctx, fill),
-                SpatialWindowKind::KnowledgeGraphPinboard => graph_view(ui, w, c, ctx, accent),
+                SpatialWindowKind::ExecutiveDossier => dossier_view(ui, w, c, fill),
+                SpatialWindowKind::KnowledgeGraphPinboard => graph_view(ui, w, c, accent),
                 SpatialWindowKind::CodeAndSandboxInspector => inspector_view(ui, c, accent, &mut repaint_after, fill),
                 SpatialWindowKind::HardwareAndVramHud => hardware_view(ui, w, app, &mut repaint_after),
                 SpatialWindowKind::ScheduleAndCommandDeck => schedule_view(ui, app, rt, fill),
@@ -1135,7 +1144,7 @@ fn fact_row(ui: &mut Ui, f: &FactRow, selected: bool, related: bool) -> egui::Re
     inner.response.interact(Sense::click())
 }
 
-fn dossier_view(ui: &mut Ui, w: &mut SpatialWindow, c: &mut WorkspaceCanvas, ctx: &egui::Context, fill: Color32) {
+fn dossier_view(ui: &mut Ui, w: &mut SpatialWindow, c: &mut WorkspaceCanvas, fill: Color32) {
     let Some(id) = mission_for(w) else {
         muted(ui, "No dossier yet — start a deep research mission and it writes itself here, chapter by chapter.");
         return;
@@ -1235,13 +1244,13 @@ fn dossier_view(ui: &mut Ui, w: &mut SpatialWindow, c: &mut WorkspaceCanvas, ctx
         });
     });
     if let Some((fact, source)) = clicked {
-        pick(c, ctx, GraphPick::Fact { fact_id: fact, source_id: source }, &snap);
+        pick(c, GraphPick::Fact { fact_id: fact, source_id: source }, &snap);
     }
 }
 
 /// A fact or source was picked (graph or dossier): highlight it everywhere and put the raw
 /// quote, the source and its stored page into the inspector.
-fn pick(c: &mut WorkspaceCanvas, ctx: &egui::Context, p: GraphPick, snap: &MissionSnapshot) {
+fn pick(c: &mut WorkspaceCanvas, p: GraphPick, snap: &MissionSnapshot) {
     match p {
         GraphPick::Fact { fact_id, source_id } => {
             c.select(Some(fact_id), Some(source_id));
@@ -1273,12 +1282,10 @@ fn pick(c: &mut WorkspaceCanvas, ctx: &egui::Context, p: GraphPick, snap: &Missi
         }
         GraphPick::Question(_) | GraphPick::Hub => c.select(None, None),
     }
-    for w in &c.windows {
-        crate::gui::wake_window(ctx, viewport_id(w.id));
-    }
+    c.repaint(|_| true);
 }
 
-fn graph_view(ui: &mut Ui, w: &mut SpatialWindow, c: &mut WorkspaceCanvas, ctx: &egui::Context, accent: Color32) {
+fn graph_view(ui: &mut Ui, w: &mut SpatialWindow, c: &mut WorkspaceCanvas, accent: Color32) {
     let Some(id) = mission_for(w) else {
         muted(ui, "The pinboard fills itself as a deep research mission discovers sources and facts.");
         return;
@@ -1297,7 +1304,7 @@ fn graph_view(ui: &mut Ui, w: &mut SpatialWindow, c: &mut WorkspaceCanvas, ctx: 
         }
     }
     if let Some(p) = graph.show(ui, accent) {
-        pick(c, ctx, p, &snap);
+        pick(c, p, &snap);
         w.seen_selection = c.selection_revision;
     }
 }
@@ -2081,5 +2088,25 @@ mod tests {
         while w.spring.step(1.0 / 60.0) | w.fade.step(1.0 / 60.0) {}
         assert!(w.collapsed && w.fade.current < 0.05);
         assert_eq!(w.restore_to, Some(target.min));
+    }
+
+    /// A window the HUD's last frame did not show (new, hidden, closed) is not named to egui,
+    /// which would make it: an empty window titled "egui window".
+    #[test]
+    fn only_a_window_the_hud_showed_is_asked_to_repaint() {
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let at = Rect::from_min_size(pos2(100.0, 100.0), vec2(600.0, 500.0));
+        let window = |id| SpatialWindow::new(id, SpatialWindowKind::LiveCrawlerStream, at.center(), at, None, Duration::ZERO);
+        let c = WorkspaceCanvas { windows: vec![window(1), window(2)], shown: vec![1], ctx: Some(ctx.clone()), ..Default::default() };
+        let frame = |of: ViewportId, run: &dyn Fn(&egui::Context)| {
+            let mut input = egui::RawInput { viewport_id: of, ..Default::default() };
+            input.viewports.insert(of, egui::ViewportInfo::default());
+            ctx.run(input, |ctx| run(ctx)).viewport_output
+        };
+        frame(ViewportId::ROOT, &|ctx: &egui::Context| ctx.show_viewport_deferred(viewport_id(1), ViewportBuilder::default().with_title("Shown"), |_, _| {}));
+        // (Asked from a window's own frame: there egui keeps a window it was asked for.)
+        let asked = frame(viewport_id(1), &|_: &egui::Context| c.repaint(|_| true));
+        assert!(asked.contains_key(&viewport_id(1)) && !asked.contains_key(&viewport_id(2)), "{:?}", asked.keys());
     }
 }
