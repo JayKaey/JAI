@@ -200,10 +200,13 @@ live, selected or measured. The canvas is always black; the colour is the theme.
 - **The desktop in his colours** (KDE Plasma). Plasma's whole colour scheme follows his theme:
   panels, menus, window frames, buttons and the selection. He writes a scheme called JAI from
   the theme's colours (`~/.local/share/color-schemes/JAI.colors`) and puts it on with Plasma's
-  own `plasma-apply-colorscheme`, again whenever his theme changes. "Give Plasma its own colours
-  back" (or the switch "Desktop in his colours" under LOOK in his settings) brings back the
-  scheme and the accent you had; "make Plasma follow your theme" switches it on again. On
-  Windows the system's colours are not his to set, and he says so.
+  own `plasma-apply-colorscheme`, again whenever his theme changes: at once, with KWin's blend
+  and no hold before it, and GTK programs are told too. A Plasma style that brings colours of
+  its own (a `colors` file in its folder) keeps them, as does a window decoration drawn from
+  fixed pictures: such a taskbar or frame follows no colour scheme, his neither. "Give Plasma
+  its own colours back" (or the switch "Desktop in his colours" under LOOK in his settings)
+  brings back the scheme and the accent you had; "make Plasma follow your theme" switches it on
+  again. On Windows the system's colours are not his to set, and he says so.
 - **What steps back.** "Calm mode" lets the readouts at the top and bottom step back until the
   mouse comes near; "show everything" brings them back. "Close the chat" and "show the chat"
   take the conversation block above the bottom strip away and bring it back: "the chat" is

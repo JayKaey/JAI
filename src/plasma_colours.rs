@@ -40,6 +40,8 @@ enum Step {
     Key(&'static str, &'static str, &'static str, Option<String>),
     /// Plasma's tool with these arguments.
     Tool(Vec<String>),
+    /// KDE's notice of a changed scheme, for the programs the tool has not told (`told`).
+    Told,
 }
 
 /// What makes Plasma wear `scheme` (the text of his scheme's file), or with None gives it back
@@ -81,8 +83,8 @@ fn plan(scheme: Option<&str>, has: &Has) -> Vec<Step> {
         steps.push(tool(&[SCHEME]));
     } else if fresh || has.accent.is_some() {
         // (Named again, the scheme in use is not read again; asked for the scheme's own accent,
-        // it is.)
-        steps.push(tool(&["--accent-color", "transparent"]));
+        // it is, and the tool then tells Qt's programs alone.)
+        steps.extend([tool(&["--accent-color", "transparent"]), Step::Told]);
     }
     steps
 }
@@ -122,10 +124,25 @@ async fn carry_out(steps: Vec<Step>) -> Result<(), String> {
                 }
             }
             Step::Key(file, group, key, value) => kwrite(file, group, key, &value.map_or(Value::Null, Value::String)).await?,
-            Step::Tool(args) => drop(helper(TOOL, &args.iter().map(String::as_str).collect::<Vec<_>>()).await?),
+            Step::Tool(args) => {
+                // (The tool has KWin hold the old picture for 300 ms before it blends to the new
+                // colours. A blend begun here with no hold is the one it then finds running. Sir,
+                // 2026-12-12: "It should be immediately applied after selecting a theme".)
+                drop(crate::kde::blocking(|| crate::kde::call::<_, ()>("org.kde.KWin", "/org/kde/KWin/BlendChanges", "org.kde.KWin.BlendChanges", "start", &(0i32,))).await);
+                drop(helper(TOOL, &args.iter().map(String::as_str).collect::<Vec<_>>()).await?)
+            }
+            Step::Told => drop(crate::kde::blocking(told).await),
         }
     }
     Ok(())
+}
+
+/// KDE's notice that the scheme changed, as a changed setting sends it. Plasma's GTK bridge
+/// writes GTK's colours on it (seen live: 0.2 s later); asked for the accent alone, the tool
+/// tells Qt's programs only, and GTK's kept the theme of his start.
+fn told() -> Result<(), String> {
+    let changed = std::collections::HashMap::from([("General", vec![&b"ColorScheme"[..]])]);
+    crate::kde::bus()?.emit_signal(None::<&str>, "/kdeglobals", "org.kde.kconfig.notify", "ConfigChanged", &(changed,)).map_err(|e| e.to_string())
 }
 
 /// What Plasma is to follow: whether it does, and the theme's stored name.
@@ -183,9 +200,10 @@ mod tests {
         // Worn: nothing to do. Another theme: the file, and the tool reads it anew.
         let worn = Has { scheme: Some("JAI".into()), accent: None, file: Some("gold".into()), scheme_before: Some("BreezeDark".into()), accent_before: Some("255,221,0".into()) };
         assert!(plan(Some("gold"), &worn).is_empty());
-        assert_eq!(plan(Some("red"), &worn), [file("red"), tool(&["--accent-color", "transparent"])]);
+        // (GTK's programs are told too: the tool, asked for the accent, tells Qt's alone.)
+        assert_eq!(plan(Some("red"), &worn), [file("red"), tool(&["--accent-color", "transparent"]), Step::Told]);
         // An accent Sir set over it by hand goes, and the scheme is read again without it.
-        assert_eq!(plan(Some("gold"), &Has { accent: Some("0,0,255".into()), ..worn.clone() }), [accent(None), tool(&["--accent-color", "transparent"])]);
+        assert_eq!(plan(Some("gold"), &Has { accent: Some("0,0,255".into()), ..worn.clone() }), [accent(None), tool(&["--accent-color", "transparent"]), Step::Told]);
         // Switched off: Sir's accent and scheme again, and nothing of his own left behind.
         let gone = [own("SchemeBefore", None), own("AccentBefore", None), Step::File(None)];
         assert_eq!(plan(None, &worn)[..2], [accent(Some("255,221,0")), tool(&["BreezeDark"])]);

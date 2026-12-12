@@ -106,6 +106,9 @@ pub const RELEASES: &[Release] = &[
             better("Microphone test", "The test now says when your microphone clips or is too quiet, not only that it works."),
             fixed("No ghost window on hover", "Moving the mouse over his console no longer raises a flickering, broken little window."),
             fixed("\"Stop. Spanning.\"", "\"Stop spanning\", heard as two sentences by a British voice, is one order again."),
+            fixed("Smooth behind a window", "With a window over part of his emblem its rings no longer move in jerks."),
+            fixed("A chosen theme, at once", "A theme picked in his settings shows at once, and Plasma's colours follow with it."),
+            fixed("Plasma's colours without the wait", "Plasma blends to a new theme at once, and GTK programs take it too, not at his next start."),
         ],
     },
     Release {

@@ -213,8 +213,14 @@ fn overlap([l, t, r, b]: [i32; 4], [ol, ot, or, ob]: [i32; 4]) -> i64 {
 /// covering most of it covers: another program's, or one of his own (`covers`).
 pub fn covered_share(rect: [i32; 4]) -> f32 {
     let area = ((rect[2] - rect[0]).max(1) as i64) * ((rect[3] - rect[1]).max(1) as i64);
-    let most = top_level_windows().into_iter().filter(|(hwnd, _, own)| covers(*own, &title_of(*hwnd))).map(|(_, r, _)| overlap(rect, r)).max().unwrap_or(0);
+    let most = covering().into_iter().map(|r| overlap(rect, r)).max().unwrap_or(0);
     most as f32 / area as f32
+}
+
+/// The rects (left, top, right, bottom) of the windows that count as lying on the emblem
+/// (`covers`), from the top down.
+pub fn covering() -> Vec<[i32; 4]> {
+    top_level_windows().into_iter().filter(|(hwnd, _, own)| covers(*own, &title_of(*hwnd))).map(|(_, r, _)| r).collect()
 }
 
 /// Whether a window counts as lying on the emblem: every other program's, and of his own

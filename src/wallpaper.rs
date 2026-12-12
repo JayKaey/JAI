@@ -63,6 +63,8 @@ static HOT: AtomicBool = AtomicBool::new(false);
 static GAME: AtomicBool = AtomicBool::new(false);
 /// Another program's window hides the background's emblem (`hidden_now`).
 static HIDDEN: AtomicBool = AtomicBool::new(false);
+/// Nothing of the emblem is in sight: windows cover all of it (`OUT_OF_SIGHT_FROM`).
+static OUT_OF_SIGHT: AtomicBool = AtomicBool::new(false);
 
 /// How long the window is given to become plain and stand in place before the desktop is asked.
 const SETTLE: Duration = Duration::from_millis(350);
@@ -76,6 +78,10 @@ const ASK_AGAIN: Duration = Duration::from_secs(30);
 /// was: a window half over it does not send the orb to and fro.)
 const HIDDEN_FROM: f32 = 0.3;
 const SEEN_BELOW: f32 = 0.12;
+/// Nobody sees the emblem once windows together cover this share of it (the gap of a few
+/// pixels between two tiled windows shows nothing of it). Until then he draws it for Sir:
+/// half covered it still turns in plain sight (Sir, 2026-12-12: "really laggy").
+const OUT_OF_SIGHT_FROM: f32 = 0.97;
 
 /// Whether the emblem is hidden, with the `share` of it (0 to 1) that a window covers now.
 fn hidden_now(was: bool, share: f32) -> bool {
@@ -1112,12 +1118,58 @@ pub fn look_at(emblem: [i32; 4]) {
         return;
     }
     *last = Some(Instant::now());
-    crate::win32::run_detached(move || HIDDEN.store(hidden_now(HIDDEN.load(Ordering::Acquire), covered_share(emblem)), Ordering::Release));
+    crate::win32::run_detached(move || look(emblem, &crate::win32_desktop::covering()));
 }
 
 #[cfg(not(windows))]
 pub fn look_at(emblem: [i32; 4]) {
-    HIDDEN.store(hidden_now(HIDDEN.load(Ordering::Acquire), covered_share(emblem)), Ordering::Release);
+    look(emblem, &lying_on_it());
+}
+
+/// Keeps what the `windows` lying on the `emblem` (each left, top, right, bottom) make of it:
+/// hidden for the orb once one of them covers a good part, out of sight once nothing shows.
+fn look(emblem: [i32; 4], windows: &[[i32; 4]]) {
+    HIDDEN.store(hidden_now(HIDDEN.load(Ordering::Acquire), most_covered(emblem, windows)), Ordering::Release);
+    OUT_OF_SIGHT.store(all_covered(emblem, windows) >= OUT_OF_SIGHT_FROM, Ordering::Release);
+}
+
+/// Nobody looks at what lies on the emblem (the orb is switched off, or he is no background):
+/// it counts as seen, not as what the last look found. (Covered at that moment, he drew two
+/// frames a second from then on, whatever lay on it later.)
+pub fn look_away() {
+    HIDDEN.store(false, Ordering::Release);
+    OUT_OF_SIGHT.store(false, Ordering::Release);
+}
+
+/// The share (0 to 1) of `rect` that the one of the `windows` covering most of it covers (all
+/// left, top, right, bottom).
+fn most_covered(rect: [i32; 4], windows: &[[i32; 4]]) -> f32 {
+    let [l, t, r, b] = rect;
+    let most = windows.iter().map(|w| (r.min(w[2]) - l.max(w[0])).max(0) as i64 * (b.min(w[3]) - t.max(w[1])).max(0) as i64).max().unwrap_or(0);
+    most as f32 / ((r - l).max(1) as i64 * (b - t).max(1) as i64) as f32
+}
+
+/// The share (0 to 1) of `rect` that the `windows` cover together.
+fn all_covered(rect: [i32; 4], windows: &[[i32; 4]]) -> f32 {
+    let [l, t, r, b] = rect;
+    let on: Vec<[i32; 4]> = windows.iter().map(|w| [w[0].max(l), w[1].max(t), w[2].min(r), w[3].min(b)]).filter(|w| w[0] < w[2] && w[1] < w[3]).collect();
+    // (Between two neighbouring edges of theirs a piece is covered wholly or not at all.)
+    let cuts = |side: usize, from: i32, to: i32| {
+        let mut at: Vec<i32> = on.iter().flat_map(|w| [w[side], w[side + 2]]).chain([from, to]).collect();
+        at.sort_unstable();
+        at.dedup();
+        at
+    };
+    let (xs, ys) = (cuts(0, l, r), cuts(1, t, b));
+    let mut covered = 0i64;
+    for x in xs.windows(2) {
+        for y in ys.windows(2) {
+            if on.iter().any(|w| w[0] <= x[0] && x[1] <= w[2] && w[1] <= y[0] && y[1] <= w[3]) {
+                covered += (x[1] - x[0]) as i64 * (y[1] - y[0]) as i64;
+            }
+        }
+    }
+    covered as f32 / ((r - l).max(1) as i64 * (b - t).max(1) as i64) as f32
 }
 
 /// The share (0 to 1) of the screen rect (left, top, right, bottom) that the one window covering
@@ -1132,20 +1184,20 @@ pub fn covered_share(rect: [i32; 4]) -> f32 {
 // virtual-desktop list.
 #[cfg(not(windows))]
 pub fn covered_share(rect: [i32; 4]) -> f32 {
+    most_covered(rect, &lying_on_it())
+}
+
+/// The windows lying on his background (each left, top, right, bottom). As on Windows: every
+/// other program's, and of his own those that carry a name, never the orb; his background
+/// itself is the one kept below.
+#[cfg(not(windows))]
+fn lying_on_it() -> Vec<[i32; 4]> {
     use crate::plasma::state;
-    let [l, t, r, b] = rect;
-    // (As on Windows: every other program's window, and of his own those that carry a name, never
-    // the orb; his background itself is the one kept below.)
-    let most = crate::plasma::windows()
-        .into_iter()
-        .filter(|w| !w.is(state::MINIMIZED) && !w.is(state::KEEP_BELOW) && !w.his_layer())
-        .map(|w| {
-            let [x, y, width, height] = w.geometry;
-            (r.min(x + width) - l.max(x)).max(0) as i64 * (b.min(y + height) - t.max(y)).max(0) as i64
-        })
-        .max()
-        .unwrap_or(0);
-    most as f32 / ((r - l).max(1) as i64 * (b - t).max(1) as i64) as f32
+    let rect = |w: crate::plasma::Window| {
+        let [x, y, width, height] = w.geometry;
+        [x, y, x + width, y + height]
+    };
+    crate::plasma::windows().into_iter().filter(|w| !w.is(state::MINIMIZED) && !w.is(state::KEEP_BELOW) && !w.his_layer()).map(rect).collect()
 }
 
 /// The corner orb's window, by its title.
@@ -1163,6 +1215,12 @@ pub fn behind_shell() -> bool {
 /// Whether the background's emblem is hidden: behind a window, or behind J.A.I.OS's shell.
 pub fn hidden() -> bool {
     behind_shell() || HIDDEN.load(Ordering::Acquire)
+}
+
+/// Whether nobody sees the background's emblem: windows cover all of it, or J.A.I.OS's shell
+/// does. (Not `hidden`: half covered it is hidden for the orb, and still turns in plain sight.)
+pub fn out_of_sight() -> bool {
+    behind_shell() || OUT_OF_SIGHT.load(Ordering::Acquire)
 }
 
 /// Whether the orb is called out of the background: its emblem is `covered` and he listens.
@@ -1944,6 +2002,31 @@ mod tests {
         assert!(hidden_now(true, 0.2) && hidden_now(true, 0.12), "still hidden while a good part of it is covered");
         assert!(!hidden_now(true, 0.1) && !hidden_now(true, 0.0), "seen again");
         assert!(!hidden_now(false, 0.2), "and not hidden by as much, coming from seen");
+    }
+
+    /// Sir, 2026-12-12: "when a window is covering JAI's orb a little bit then the orb
+    /// animations look really laggy". Hidden for the orb is not out of sight: he draws for
+    /// nobody only once the windows together leave nothing of the emblem to see.
+    #[test]
+    fn a_half_covered_emblem_is_still_in_sight() {
+        let emblem = [1000, 500, 1400, 900];
+        let unseen = |windows: &[[i32; 4]]| all_covered(emblem, windows) >= OUT_OF_SIGHT_FROM;
+        // One window over its right half: hidden for the orb, and in plain sight.
+        let half = [[1200, 0, 3000, 1440]];
+        assert_eq!((most_covered(emblem, &half), all_covered(emblem, &half)), (0.5, 0.5));
+        assert!(hidden_now(false, most_covered(emblem, &half)) && !unseen(&half));
+        // A maximised window, or his settings standing right on it: nothing shows.
+        assert!(unseen(&[[0, 0, 2560, 1440]]) && unseen(&[[990, 480, 1610, 1160]]));
+        // Two windows tiled side by side cover it between them, with a gap of a few pixels too.
+        let tiled = [[0, 0, 1198, 1440], [1202, 0, 2560, 1440]];
+        assert!(most_covered(emblem, &tiled) < 0.51 && (all_covered(emblem, &tiled) - 0.99).abs() < 1e-6 && unseen(&tiled));
+        // Where they overlap nothing is counted twice, and a corner left open is seen.
+        let over = [[900, 400, 1300, 800], [1100, 600, 1500, 1000]];
+        assert_eq!(all_covered(emblem, &over), (300.0 * 300.0 + 300.0 * 300.0 - 200.0 * 200.0) / (400.0 * 400.0));
+        assert!(!unseen(&over));
+        // Beside it, or none at all: nothing covered. A rect of no size is never divided by.
+        assert_eq!((all_covered(emblem, &[[0, 0, 1000, 1440], [1400, 0, 2560, 400]]), all_covered(emblem, &[])), (0.0, 0.0));
+        assert_eq!((all_covered([5, 5, 5, 5], &half), most_covered([5, 5, 5, 5], &half)), (0.0, 0.0));
     }
 
     /// 2026-11-14, Sir's own session: the flight's last frames came 59 ms apart, Windows told

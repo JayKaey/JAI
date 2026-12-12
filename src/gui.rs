@@ -2584,6 +2584,10 @@ impl HudApp {
             settings.reconcile(&c.interface);
             c.interface = settings;
         });
+        // (The frame that sets it has read the settings already: the next one takes it up, at
+        // once, not when a board nobody sees next draws. Sir, 2026-12-12, of a theme he chose:
+        // "it should be immediately applied".)
+        request_repaint();
     }
 
     /// The fullscreen board on monitor `index` (1-based; None or a monitor that is gone: the
@@ -5209,7 +5213,7 @@ impl HudApp {
             let lines_top = if frame.dock < 0.5 { crate::hud_lines::top_under(frame.centre, frame.radius) + vec2(0.0, self.clock_room(iface, frame.rest)) } else { pos2(screen.center().x, screen.bottom() - TELEMETRY_H - 110.0) };
             // The music's spectrum is the core's own voice ring (when Sir's voice is not there).
             self.emblem_music = music && frame.dock < 0.5 && self.voice_rim < 0.05;
-            if let Some(next) = music_frame(self.emblem_music, crate::wallpaper::hidden() && self.corner_orb.is_home(), crate::hud_feel::game_in_front()) {
+            if let Some(next) = music_frame(self.emblem_music, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front()) {
                 ctx.request_repaint_after(next);
             }
             // Under it: the line being sung (lyrics on), else what plays.
@@ -6788,7 +6792,7 @@ impl HudApp {
         // (As the desktop's background: `background_fps`. The corner orb asks for its own
         // frames while it is out, the pointer over the desktop for one with every move.)
         // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
-        let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::hidden() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
+        let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
         let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
@@ -6800,8 +6804,8 @@ impl HudApp {
 pub const MAX_FPS: f32 = 180.0;
 
 /// When the music's spectrum on the emblem wants its next frame: never while nobody sees the
-/// emblem (`unseen`: a window or a game covers it, the orb at home), else 60 a second, 25 beside
-/// a game.
+/// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, 25
+/// beside a game.
 fn music_frame(music: bool, unseen: bool, gaming: bool) -> Option<Duration> {
     (music && !unseen).then(|| Duration::from_millis(if gaming { 40 } else { 16 }))
 }
@@ -6811,8 +6815,9 @@ fn music_frame(music: bool, unseen: bool, gaming: bool) -> Option<Duration> {
 /// to 12, which kept a core busy on a Pi's software GL).
 pub const UNSEEN_FPS: f32 = 2.0;
 
-/// His frame rate as the desktop's background, from the board's own (`fps`). `unseen`: a
-/// window covers his emblem and the orb is at home, so he draws for nobody: `UNSEEN_FPS` are
+/// His frame rate as the desktop's background, from the board's own (`fps`). `unseen`:
+/// windows cover all of his emblem (`wallpaper::out_of_sight`; half covered it still turns in
+/// plain sight) and the orb is at home, so he draws for nobody: `UNSEEN_FPS` are
 /// plenty, and two beside a game, as at rest beside one. Seen, he draws as the
 /// board does: at twelve his rings went round in steps (Sir, 2026-11-14: "some animations are
 /// stuttery"; until then every frame at rest was held to twelve a second, seen or not).
@@ -10351,6 +10356,7 @@ impl HudApp {
         }
         if self.backdrop != Standing::On || self.boot.is_some() || radius <= 0.0 || iface.orb_mode || !iface.corner_orb {
             crate::wallpaper::set_orb_out(false);
+            crate::wallpaper::look_away();
             return;
         }
         let viewport = ViewportId::from_hash_of("jai_corner_orb");

@@ -572,7 +572,7 @@ pub(super) fn show(ctx: &egui::Context, iface: &InterfaceSettings, flags: Vec<bo
         let Some((iface, flags)) = lock(&SEEN).0.clone() else { return };
         if let Some(out) = body(ui, &iface, &flags) {
             *lock(&ASKED) = Some(out);
-            ui.ctx().request_repaint_of(egui::ViewportId::ROOT);
+            super::request_repaint();
         }
     };
     if super::own_block(ctx, ID, TITLE, [620.0, 680.0], version, true, drawn) {
