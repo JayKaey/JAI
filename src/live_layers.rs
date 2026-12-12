@@ -1012,6 +1012,8 @@ mod tests {
     #[test]
     fn a_weather_warning_is_told_once_with_its_hours() {
         use chrono::TimeZone;
+        // (What is told is marked in the kit store: no other test clears it meanwhile.)
+        let _kit = crate::kit::test_lock();
         let now = Local.with_ymd_and_hms(2026, 11, 16, 7, 0, 0).unwrap();
         let at = |h: i64| (now + chrono::Duration::hours(h)).to_rfc3339();
         let v = json!({"alerts": [

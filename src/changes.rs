@@ -91,6 +91,24 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-12",
+        name: "Beeps, sums and a desktop in his colours",
+        entries: &[
+            new("A desktop in his colours", "On KDE, Plasma's whole colour scheme follows his theme; switch it off for your own again.", "plasma_colours"),
+            new("A metronome that keeps time", "\"A metronome at 120\": he ticks, higher on the one. \"Faster\", \"slower\", \"in three four\".", "metronome"),
+            new("Morse code, both ways", "\"Say SOS in Morse\" beeps it; \"what does dot dot dot mean?\" reads Morse back to you.", "morse_code"),
+            new("Rounds for a workout", "\"Eight rounds of 20 seconds on and 10 seconds off\": beeps start and end every round.", "interval_timer"),
+            new("Mental maths, drilled aloud", "\"Quiz me on the 7 times table\": he asks, you answer, and the score comes at the end.", "maths_drill"),
+            new("Sleep in cycles", "\"When should I go to bed if I have to get up at 6:30?\" He counts in 90-minute cycles.", "sleep_cycles"),
+            added("Roman numerals", "\"What is 2026 in Roman numerals?\", and \"what is MMXXVI in numbers?\" the other way."),
+            added("The next full moon, and the week", "\"When is the next full moon?\" to the day, and \"what week is it?\" as calendars count."),
+            added("Two more desktop settings", "On KDE: \"make night light warmer\", and \"hide the title bars of maximized windows\"."),
+            better("Microphone test", "The test now says when your microphone clips or is too quiet, not only that it works."),
+            fixed("No ghost window on hover", "Moving the mouse over his console no longer raises a flickering, broken little window."),
+            fixed("\"Stop. Spanning.\"", "\"Stop spanning\", heard as two sentences by a British voice, is one order again."),
+        ],
+    },
+    Release {
         date: "2026-12-11",
         name: "Log in, and that's it",
         entries: &[
@@ -1072,6 +1090,48 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "plasma_colours",
+        title: "A desktop in his colours",
+        what: "On KDE Plasma the desktop's whole colour scheme follows his theme: panels, menus, window frames, buttons and the selection take his colours, and change with them when you give him another theme. He writes a colour scheme called JAI and puts it on through Plasma's own tool; the scheme and the accent you had are kept, and come back when you switch this off (in his settings under LOOK, or by voice).",
+        say: &["Jay, make Plasma follow your theme.", "Jay, give Plasma its own colours back.", "Jay, färbe meinen Desktop in deinen Farben."],
+        know: "KDE Plasma only: on Windows the accent colour is not his to set, and he says so. Programs that paint themselves (a web page, a game) keep their own colours. A scheme you choose by hand in System Settings stays until his theme changes.",
+    },
+    Explanation {
+        id: "metronome",
+        title: "A metronome that keeps time",
+        what: "A metronome he ticks himself, exact to the sample: \"a metronome at 120\", or \"start the metronome\" for the tempo it had last. The one of each bar is higher, and \"in three four\" or \"in six eight\" sets the bar. \"Faster\" and \"slower\" move it by ten beats a minute (\"a bit faster\" by five); \"stop the metronome\" or plain \"stop\" ends it.",
+        say: &["Jay, give me a metronome at 120.", "Jay, metronome at 90 in three four.", "Jay, make the metronome faster.", "Jay, stop the metronome.", "Jay, Metronom auf 100."],
+        know: "30 to 240 beats a minute, one to twelve beats in a bar. It ticks on the speaker his voice uses, never into a call, and he keeps listening while it does.",
+    },
+    Explanation {
+        id: "morse_code",
+        title: "Morse code, both ways",
+        what: "\"Say SOS in Morse\" and he beeps it in dots and dashes at fifteen words a minute, and shows it written. The other way round he reads Morse back: say the signs (\"what does dot dot dot, dash dash dash, dot dot dot mean?\", with a pause or a comma between the letters) or type them (\"decode ... --- ...\", a slash between words).",
+        say: &["Jay, say SOS in Morse.", "Jay, what is hello world in Morse code?", "Jay, what does dot dot dot, dash dash dash, dot dot dot mean?", "Jay, sag Hallo im Morsecode."],
+        know: "Letters, digits and the German umlauts, eighty letters at most. While it beeps he takes the beeps for his own sound, so they are no order to him. \"Stop\" ends a message.",
+    },
+    Explanation {
+        id: "interval_timer",
+        title: "Rounds for a workout",
+        what: "An interval timer in beeps: \"eight rounds of 20 seconds on and 10 seconds off\", or \"start a Tabata\" for exactly that. After his line come three beeps in; then a high beep starts each round's work and a low one its rest, and three quick beeps and a long one end the last round. \"How many rounds are left?\" tells you where you stand.",
+        say: &["Jay, eight rounds of 20 seconds on and 10 seconds off.", "Jay, start a Tabata.", "Jay, start an interval timer with 5 rounds of 1 minute work and 30 seconds rest.", "Jay, stop the interval timer."],
+        know: "1 to 50 rounds, each part from 3 seconds to 30 minutes. \"Stop the intervals\" or plain \"stop\" ends them. The beeps sound on the speaker his voice uses.",
+    },
+    Explanation {
+        id: "maths_drill",
+        title: "Mental maths, drilled aloud",
+        what: "A drill said aloud: \"quiz me on the 7 times table\" (any table up to 99, or all of them with \"the times tables\"), or \"ten mental maths questions\" for sums, differences, products and quotients. He asks, you say the number, he says whether it was right and asks the next. At the end come the score, the time and what to practise.",
+        say: &["Jay, quiz me on the 7 times table.", "Jay, ten mental maths questions.", "Jay, drill me on my times tables.", "Jay, frag mich das 7er-Einmaleins ab."],
+        know: "While it runs, a number is your answer; \"skip\" passes a question, \"again\" repeats it and \"stop\" ends the drill. Any other sentence is an order as always. Ten questions unless you name a number, fifty at most; two quiet minutes end it.",
+    },
+    Explanation {
+        id: "sleep_cycles",
+        title: "Sleep in cycles",
+        what: "Sleep runs in cycles of about ninety minutes, and waking between two of them is easier than waking inside one. Tell him when you have to get up, and he says when to turn the light out for six, five or four cycles; or tell him when you go to bed (\"now\" will do), and he says for when to set the alarm. A quarter of an hour to fall asleep is counted in.",
+        say: &["Jay, when should I go to bed if I have to get up at 6:30?", "Jay, if I go to bed now, when should I get up?", "Jay, when should I get up if I go to bed at 11?"],
+        know: "A bedtime with no am or pm is taken for the evening: \"at 11\" is 23:00. A cycle's length differs a little from person to person, so take the times as a guide. He sets no alarm by himself: say \"wake me at 6:45\" for that.",
+    },
     Explanation {
         id: "accents",
         title: "Accents",

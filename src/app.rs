@@ -1980,6 +1980,13 @@ impl Jai {
             self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
             return;
         }
+        // The maths drill: a number Sir says is his answer to the question that waits.
+        if let Some(line) = typed_voice.then(|| crate::drill::heard(&transcript.text)).flatten() {
+            crate::hud_lines::speech_over();
+            crate::hud_lines::settled(&transcript.text);
+            self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
+            return;
+        }
         // His ear for Sir's words (`ear`): what he has learnt to take them for, what sounds
         // like a name where a name belongs, and for words spoken to him that lead nowhere, a
         // second and careful hearing of the clip.
@@ -2442,6 +2449,11 @@ impl Jai {
             self.speak_standalone(&why, true, Trigger::Input(source));
             return;
         }
+        // The maths drill's answer, typed (a spoken one was taken in `process_utterance`).
+        if let Some(line) = brain.is_none().then(|| crate::drill::heard(&text)).flatten() {
+            self.speak_standalone(&line, true, Trigger::Input(source));
+            return;
+        }
         // The privacy lock: answered at once — before music or any other parser, and without the
         // model. ("You can listen again" while he is listening anyway is an ordinary sentence.)
         let lifts_nothing = |cmd: crate::listening_lock::LockCommand| cmd == crate::listening_lock::LockCommand::Resume && !crate::listening_lock::is_locked();
@@ -2818,11 +2830,11 @@ impl Jai {
             match self.inner.stt.transcribe(pcm, 2500).await {
                 Ok(t) if !t.text.is_empty() => {
                     result = format!("{mic}: peak {peak:.3}, RMS {db:.1} dBFS, heard [{}] \"{}\" in {} ms", t.language, t.text, t.stt_ms);
-                    line = format!("Microphone check passed, Sir. I heard: {}", t.text);
+                    line = format!("Microphone check passed, Sir. I heard: {}.{}", t.text.trim().trim_end_matches(['.', '!', '?']), mic_level_note(peak));
                 }
                 Ok(_) => {
                     result = format!("{mic}: signal OK (peak {peak:.3}, RMS {db:.1} dBFS) but no words recognised.");
-                    line = "Your microphone works, Sir, but I couldn't make out any words.".to_string();
+                    line = format!("Your microphone works, Sir, but I couldn't make out any words.{}", mic_level_note(peak));
                 }
                 Err(e) => {
                     result = format!("{mic}: speech recognition failed: {e}");
@@ -3174,9 +3186,29 @@ fn supersedes(earlier: &str, heard: &str, named_first: bool, routes: &dyn Fn(&st
     (named_first && words >= 2) || !routes(&format!("{} {heard}", earlier.trim()))
 }
 
+/// What a microphone test's loudest sample says beyond "it works": the input is too hot, or
+/// too faint to be heard well. (Speech at a good level peaks between a tenth and nine tenths.)
+fn mic_level_note(peak: f32) -> &'static str {
+    if peak >= 0.98 {
+        " It is clipping, though: turn the input level down a little."
+    } else if peak < 0.03 {
+        " You are very quiet, though: come closer or turn the input level up."
+    } else {
+        ""
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A microphone test says so when the input clips or is too faint, and nothing at a good level.
+    #[test]
+    fn a_microphone_test_names_a_bad_level() {
+        assert!(mic_level_note(1.0).contains("clipping") && mic_level_note(0.98).contains("clipping"));
+        assert!(mic_level_note(0.004).contains("very quiet") && mic_level_note(0.029).contains("very quiet"));
+        assert!([0.03, 0.1, 0.5, 0.97].iter().all(|peak| mic_level_note(*peak).is_empty()));
+    }
 
     #[test]
     fn stitched_audio_keeps_order_gap_and_the_newest_28_seconds() {

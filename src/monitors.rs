@@ -50,6 +50,11 @@ pub fn pretend(setup: Option<Vec<Monitor>>) {
     PRETEND.with(|p| *p.borrow_mut() = setup);
 }
 
+/// Whether this thread sees a pretended setup.
+pub fn pretended() -> bool {
+    PRETEND.with(|p| p.borrow().is_some())
+}
+
 /// The monitors as they were at most a second ago: the HUD asks in every frame.
 pub fn recent() -> Vec<Monitor> {
     static SEEN: std::sync::Mutex<Option<(std::time::Instant, Vec<Monitor>)>> = std::sync::Mutex::new(None);

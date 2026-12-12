@@ -20,8 +20,10 @@ fn re(pattern: &str) -> Regex {
 
 /// A number in digits or in words, English and German.
 const N: &str = r"\d+|[a-zäöüß]+";
+/// The same, as the words `num` knows and no others: for a phrase where any word will not do.
+pub(crate) const NUMBER: &str = r"\d+|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty|fifty|sixty|hundred|eine[nm]?|eins?|zwei|drei|vier|f(?:ü|ue)nf|sechs|sieben|acht|neun|zehn|elf|zw(?:ö|oe)lf|fünfzehn|zwanzig|dreißig|vierzig|fünfzig|sechzig|hundert";
 
-fn num(word: &str) -> Option<u32> {
+pub(crate) fn num(word: &str) -> Option<u32> {
     if let Ok(n) = word.parse() {
         return Some(n);
     }
@@ -240,11 +242,90 @@ fn date(args: &Value) -> Result<String, String> {
     })
 }
 
+/// "What week is it?", "welche Kalenderwoche haben wir?": the week as Europe's calendars count
+/// it (ISO 8601: the first week of a year is the one with its first Thursday).
+fn week_command(s: &str) -> Option<Value> {
+    static WEEK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:what|which)\s+(?:calendar\s+)?week(?:\s+number)?\s+(?:is\s+it|is\s+this|are\s+we\s+in|do\s+we\s+have)|(?:whats|what\s+is)\s+the\s+(?:calendar\s+week(?:\s+number)?|week\s+number)|welche\s+(?:kalenderwoche|kw|woche)\s+(?:haben\s+wir|ist(?:\s+(?:es|das))?)|in\s+welcher\s+(?:kalenderwoche|kw|woche)\s+sind\s+wir)(?:\s+(?:today|heute))?$")
+    });
+    WEEK.is_match(s).then(|| json!({ "action": "week" }))
+}
+
+fn week(today: NaiveDate) -> Result<String, String> {
+    use chrono::Datelike;
+    let iso = today.iso_week();
+    let monday = NaiveDate::from_isoywd_opt(iso.year(), iso.week(), chrono::Weekday::Mon).ok_or("That lies beyond the calendar, Sir.")?;
+    let day = |date| crate::calc::spoken_date(date, today);
+    reply(format!("It is calendar week {}, Sir: Monday, {}, to Sunday, {}.", iso.week(), day(monday), day(monday + Duration::days(6))))
+}
+
 // -------------------------------------------------------------- the programmer's calculator ----
 
 static BASE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:what|whats|what\s+is|convert|show\s+me|wie\s+viel\s+ist|was\s+ist|rechne|wandle)\s+)*(?P<v>0x[0-9a-f]+|0b[01]+|0o[0-7]+|\d+)\s+(?:in|to|as|into|nach|zu|ins)\s+(?P<b>hexadecimal|hexadezimal|hex|binary|binär|binaer|bin|octal|oktal|oct|decimal|dezimal|dec)(?:\s+um)?$|^(?P<w>\d+)\s+(?P<b2>binär|binaer|hexadezimal)$")
 });
+/// "2026 in Roman numerals", "what is MMXXVI in numbers", "Roman numeral XIV".
+static ROMAN: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:what|whats|what\s+is|convert|write|show\s+me|was\s+ist)\s+)*(?:(?P<n>\d+)\s+(?:in|as|to|into|als)\s+(?:an?\s+)?(?:roman(?:\s+numerals?|\s+numbers?)?|römisch(?:e[nr]?)?(?:\s+(?:zahl(?:en)?|ziffern?))?)|(?:the\s+)?(?:roman\s+numerals?|römische\s+zahl)\s+(?P<r>[ivxlcdm]+)|(?P<r2>[ivxlcdm]+)\s+(?:in|as|to|into|als)\s+(?:an?\s+)?(?:numbers?|digits|decimal|arabic(?:\s+numerals?)?|zahl(?:en)?|dezimal))$")
+});
+
+fn roman_command(s: &str) -> Option<Value> {
+    let c = ROMAN.captures(s)?;
+    match c.name("n") {
+        Some(n) => Some(json!({ "action": "roman", "value": n.as_str().parse::<u32>().ok()? })),
+        None => Some(json!({ "action": "roman", "numeral": c.name("r").or(c.name("r2"))?.as_str().to_uppercase() })),
+    }
+}
+
+/// 1 to 3999 as a Roman numeral.
+fn to_roman(mut n: u32) -> Option<String> {
+    const PARTS: &[(u32, &str)] = &[(1000, "M"), (900, "CM"), (500, "D"), (400, "CD"), (100, "C"), (90, "XC"), (50, "L"), (40, "XL"), (10, "X"), (9, "IX"), (5, "V"), (4, "IV"), (1, "I")];
+    if !(1..=3999).contains(&n) {
+        return None;
+    }
+    let mut numeral = String::new();
+    for (value, letters) in PARTS {
+        while n >= *value {
+            numeral.push_str(letters);
+            n -= value;
+        }
+    }
+    Some(numeral)
+}
+
+/// A Roman numeral's number: only of one written as it should be ("IIII" and "IC" are none).
+fn from_roman(numeral: &str) -> Option<u32> {
+    let value = |c: char| -> Option<i64> {
+        Some(match c {
+            'I' => 1,
+            'V' => 5,
+            'X' => 10,
+            'L' => 50,
+            'C' => 100,
+            'D' => 500,
+            'M' => 1000,
+            _ => return None,
+        })
+    };
+    let digits = numeral.chars().map(value).collect::<Option<Vec<i64>>>()?;
+    // (A smaller letter before a larger one is taken off.)
+    let n = digits.iter().enumerate().map(|(i, d)| if digits.get(i + 1).is_some_and(|next| next > d) { -d } else { *d }).sum::<i64>();
+    let n = u32::try_from(n).ok()?;
+    (to_roman(n)? == numeral).then_some(n)
+}
+
+fn roman(args: &Value) -> Result<String, String> {
+    if let Some(numeral) = args["numeral"].as_str() {
+        let n = from_roman(numeral).ok_or_else(|| format!("{numeral} is no Roman numeral as the Romans wrote them, Sir."))?;
+        return Ok(say(format!("{numeral} is {n}, Sir."), format!("That is {n}, Sir.")));
+    }
+    let n = args["value"].as_u64().ok_or("No number, Sir.")?;
+    let numeral = u32::try_from(n).ok().and_then(to_roman).ok_or("Roman numerals run from 1 to 3999, Sir.")?;
+    // (Said letter by letter: "MMXXVI" is no word.)
+    let letters = numeral.chars().map(String::from).collect::<Vec<_>>().join(" ");
+    Ok(say(format!("{n} is {numeral} in Roman numerals, Sir."), format!("{n} is {letters}, Sir.")))
+}
+
 static SUBNET: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:what|whats|what\s+is|calculate|show|give\s+me|berechne|zeig)\s+(?:me\s+)?(?:the\s+)?)?(?:subnet|subnetz|netmask|cidr|network)(?:\s+(?:info|details|calculation|for|of|von|für|fuer|zu|rechner))*\s+(?P<ip>\d{1,3}(?:\.\d{1,3}){3})\s*(?:slash\s+|\s)\s*(?P<p>\d{1,2})$")
 });
@@ -521,6 +602,13 @@ fn sun_command(s: &str) -> Option<Value> {
         let tomorrow = matches!(c.name("d").map(|m| m.as_str()), Some("tomorrow" | "morgen"));
         return Some(json!({ "action": "golden", "day": if tomorrow { "tomorrow" } else { "today" } }));
     }
+    // "When is the next full moon?", "wann ist wieder Neumond?"
+    static NEXT_MOON: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:when\s+is|whens|wann\s+ist|wann\s+haben\s+wir)\s+(?:(?:the|a|der|wieder|next|nächste[rn]?|naechste[rn]?)\s+)*(?:(?P<full>full\s+moon|vollmond)|new\s+moon|neumond)(?:\s+(?:again|wieder))?$")
+    });
+    if let Some(c) = NEXT_MOON.captures(s) {
+        return Some(json!({ "action": "moon", "next": if c.name("full").is_some() { "full" } else { "new" } }));
+    }
     MOON.is_match(s).then(|| json!({ "action": "moon" }))
 }
 
@@ -586,11 +674,116 @@ fn moon_phase(age: f64) -> (&'static str, u32) {
     (name, (lit * 100.0).round() as u32)
 }
 
-fn moon() -> Result<String, String> {
-    let age = moon_age(Utc::now());
+/// The Julian day of a new moon (`k` whole) or a full moon (`k` and a half), `k` counted from
+/// the first new moon of 2000: the mean month with Meeus' seven largest corrections, which
+/// leaves a few minutes (the mean month alone is up to fourteen hours out).
+fn moon_event(k: f64) -> f64 {
+    let t = k / 1236.85;
+    let e = 1.0 - 0.002_516 * t;
+    let sun = (2.5534 + 29.105_356_70 * k).to_radians();
+    let moon = (201.5643 + 385.816_935_28 * k + 0.010_758_2 * t * t).to_radians();
+    let node = (160.7108 + 390.670_502_84 * k - 0.001_611_8 * t * t).to_radians();
+    let full = k.fract() != 0.0;
+    // (Each correction in days, at a new moon and at a full one, and its wave.)
+    let terms = [
+        (-0.407_20, -0.406_14, moon.sin()),
+        (0.172_41, 0.173_02, e * sun.sin()),
+        (0.016_08, 0.016_14, (2.0 * moon).sin()),
+        (0.010_39, 0.010_43, (2.0 * node).sin()),
+        (0.007_39, 0.007_34, e * (moon - sun).sin()),
+        (-0.005_14, -0.005_15, e * (moon + sun).sin()),
+        (0.002_08, 0.002_09, e * e * (2.0 * sun).sin()),
+    ];
+    2_451_550.097_66 + 29.530_588_861 * k + 0.000_154_37 * t * t + terms.iter().map(|(new, at_full, wave)| wave * if full { at_full } else { new }).sum::<f64>()
+}
+
+/// The next full or new moon after `at`.
+fn next_moon(at: chrono::DateTime<Utc>, full: bool) -> chrono::DateTime<Utc> {
+    let day = at.timestamp() as f64 / 86_400.0 + 2_440_587.5;
+    let k = ((day - 2_451_550.097_66) / 29.530_588_861).floor() - 1.0 + if full { 0.5 } else { 0.0 };
+    let found = (0..4).map(|i| moon_event(k + f64::from(i))).find(|event| *event > day).unwrap_or(day);
+    at + Duration::seconds(((found - day) * 86_400.0).round() as i64)
+}
+
+fn moon(args: &Value, now: chrono::DateTime<Utc>) -> Result<String, String> {
+    if let Some(which) = args["next"].as_str() {
+        let day = next_moon(now, which == "full").with_timezone(&Local).date_naive();
+        return reply(format!("The next {which} moon is on {}, {}, Sir.", day.format("%A"), crate::calc::spoken_date(day, now.with_timezone(&Local).date_naive())));
+    }
+    let age = moon_age(now);
     let (name, lit) = moon_phase(age);
     let days = age.round() as u32;
     reply(format!("The moon is a {name} tonight, Sir: {lit} percent lit, about {days} day{} into its cycle.", if days == 1 { "" } else { "s" }))
+}
+
+// ----------------------------------------------------------------------------------- sleep ----
+
+/// "When should I go to bed if I have to get up at 6:30?", "if I go to bed now, when should I
+/// get up?": which of the two is asked, and the time of the other. Read on the words as they
+/// were said: the fast path's phrase has lost the colon of "6:30" and a last "now".
+fn sleep_command(original: &str) -> Option<Value> {
+    // (Ended at a word's end: the 23 of "at 230" is no time.)
+    const TIME: &str = r"\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|a\.m\.?|p\.m\.?|uhr|o'?clock))?\b|midnight|mitternacht";
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:when|what\s+time|wann|um\s+wie\s*viel\s+uhr)\s+(?:should|shall|must|do|would|soll(?:te)?|muss|müsste)\s+i(?:ch)?\s+(?:have\s+to\s+|need\s+to\s+)?(?:(?P<bed>go\s+to\s+(?:bed|sleep)|be\s+in\s+bed|fall\s+asleep|turn\s+in|sleep|ins\s+bett|schlafen|einschlafen)|(?P<wake>get\s+up|wake(?:\s+up)?|be\s+up|aufstehen|aufwachen))\b")
+    });
+    static WAKES: LazyLock<Regex> =
+        LazyLock::new(|| re(&format!(r"\b(?:get(?:ting)?\s+up|wak(?:e|ing)(?:\s+up)?|be(?:ing)?\s+(?:up|awake))\s+(?:at|by|around|before)\s+(?P<t>{TIME})|\b(?:um|gegen|bis)\s+(?P<t2>{TIME})\s+(?:aufstehen|aufwachen|raus|wach)")));
+    static BEDS: LazyLock<Regex> = LazyLock::new(|| {
+        re(&format!(r"\b(?:go(?:ing)?\s+to\s+(?:bed|sleep)|fall(?:ing)?\s+asleep|(?:am|be|i'?m)\s+in\s+bed)(?:\s+(?:at|by|around)\s+(?P<t>{TIME}))?|\b(?:(?:um|gegen)\s+(?P<t2>{TIME})|jetzt|gleich|sofort)\s+(?:ins\s+bett|schlafen\s+gehe|einschlafe)"))
+    });
+    let said = original.to_lowercase();
+    let asks = ASKS.captures(&said)?;
+    let time = |c: &regex::Captures| c.name("t").or_else(|| c.name("t2")).map(|m| m.as_str().to_string());
+    if asks.name("bed").is_some() {
+        let wake = night_clock(&time(&WAKES.captures(&said)?)?, false)?;
+        return Some(json!({ "action": "sleep", "wake": wake }));
+    }
+    let found = BEDS.captures(&said)?;
+    let after = said[found.get(0)?.end()..].trim_start();
+    let bed = match time(&found) {
+        Some(t) => night_clock(&t, true)?,
+        // (A time he cannot read is no "now": "… to bed at half past ten".)
+        None if ["at ", "by ", "around "].iter().any(|word| after.starts_with(word)) => return None,
+        None => "now".to_string(),
+    };
+    Some(json!({ "action": "sleep", "bed": bed }))
+}
+
+/// A time of the night as "HH:MM". With no am or pm, going to bed "at 11" is the evening and
+/// "at 12" midnight; getting up "at 7" is the morning.
+fn night_clock(said: &str, bed: bool) -> Option<String> {
+    if matches!(said, "midnight" | "mitternacht") {
+        return Some("00:00".into());
+    }
+    let said = said.replace("a.m", "am").replace("p.m", "pm");
+    let clock = crate::phone_link::clock(&said)?;
+    let (h, m) = clock.split_once(':')?;
+    let h: u32 = h.parse().ok()?;
+    let h = match h {
+        6..=11 if bed && !said.contains('m') => h + 12,
+        12 if bed && !said.contains('m') => 0,
+        h => h,
+    };
+    Some(format!("{h:02}:{m}"))
+}
+
+/// A night in sleep cycles of ninety minutes, with a quarter of an hour to fall asleep: when
+/// to be in bed for a time to get up (`wake`), or when to get up after going to bed (`bed`,
+/// a time or "now").
+fn sleep(args: &Value, now: NaiveTime) -> Result<String, String> {
+    let at = |key: &str| args[key].as_str().and_then(|t| if t == "now" { Some(now) } else { NaiveTime::parse_from_str(t, "%H:%M").ok() });
+    let clock = |t: NaiveTime| t.format("%H:%M").to_string();
+    let night = |cycles: i64| Duration::minutes(cycles * 90 + 15);
+    const FALL: &str = "That counts fifteen minutes to fall asleep.";
+    if let Some(wake) = at("wake") {
+        let bed = |cycles: i64| clock(wake - night(cycles));
+        return reply(format!("To get up at {}, Sir: lights out at {} for six cycles of sleep, {} for five or {} for four. {FALL}", clock(wake), bed(6), bed(5), bed(4)));
+    }
+    let bed = at("bed").ok_or("Which time, Sir: when you go to bed, or when you have to get up?")?;
+    let up = |cycles: i64| clock(bed + night(cycles));
+    let lead = if args["bed"] == "now" { "If you go to bed now".to_string() } else { format!("In bed at {}", clock(bed)) };
+    reply(format!("{lead}, Sir: set the alarm for {} for five cycles of sleep, {} for four or {} for six. {FALL}", up(5), up(4), up(6)))
 }
 
 // -------------------------------------------------------------------------------- the tool ----
@@ -605,12 +798,15 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         .or_else(|| pick_command(s))
         .or_else(|| choose_command(s, original))
         .or_else(|| date_command(s, today))
+        .or_else(|| week_command(s))
         .or_else(|| base_command(s))
+        .or_else(|| roman_command(s))
         .or_else(|| subnet_command(s))
         .or_else(|| clip_command(s))
         .or_else(|| password_command(s))
         .or_else(|| split_command(original))
         .or_else(|| sun_command(s))
+        .or_else(|| sleep_command(original))
 }
 
 pub async fn run(args: &Value) -> Result<String, String> {
@@ -621,12 +817,15 @@ pub async fn run(args: &Value) -> Result<String, String> {
         "choose" => choose(args),
         "date" => date(args),
         "base" => base(args),
+        "roman" => roman(args),
         "subnet" => subnet(args),
         "clip" => clip(args).await,
         "password" => password(args).await,
         "split" => split(args),
         "golden" => golden(args),
-        "moon" => moon(),
+        "moon" => moon(args, Utc::now()),
+        "week" => week(Local::now().date_naive()),
+        "sleep" => sleep(args, Local::now().time()),
         other => Err(format!("I have no quick helper called {other}, Sir.")),
     }
 }
@@ -899,7 +1098,120 @@ mod tests {
         for said_it in ["moon phase tonight", "what is the moon phase", "what phase is the moon", "how full is the moon", "wie ist die Mondphase heute"] {
             assert_eq!(action(said_it), "moon", "{said_it}");
         }
-        assert!(moon().unwrap().starts_with("The moon is a "));
+        assert!(moon(&json!({}), Utc::now()).unwrap().starts_with("The moon is a "));
+    }
+
+    /// The next full and new moon within minutes of the almanac's, and the week as Europe counts it.
+    #[test]
+    fn the_next_moon_and_the_week_are_worked_out() {
+        let at = |y, m, d, h, min| Utc.with_ymd_and_hms(y, m, d, h, min, 0).unwrap();
+        for (from, full, known) in [
+            (at(2000, 1, 7, 0, 0), true, at(2000, 1, 21, 4, 40)),
+            (at(2024, 3, 26, 12, 0), false, at(2024, 4, 8, 18, 21)),
+            (at(2024, 4, 8, 19, 0), true, at(2024, 4, 23, 23, 49)),
+            (at(2026, 12, 12, 2, 0), true, at(2026, 12, 24, 1, 28)),
+        ] {
+            let off = (next_moon(from, full) - known).num_minutes().abs();
+            assert!(off <= 10, "{known}: {off} minutes out");
+        }
+        // (Always ahead, and never further than a month.)
+        for day in 0..60 {
+            let from = at(2026, 1, 1, 0, 0) + Duration::days(day);
+            for full in [true, false] {
+                let ahead = (next_moon(from, full) - from).num_minutes();
+                assert!((0..=30 * 24 * 60).contains(&ahead), "{from} {full}: {ahead}");
+            }
+        }
+        // (A new moon in the early evening of Greenwich: the same day wherever the tests run.)
+        assert_eq!(first(moon(&json!({"next": "new"}), at(2024, 4, 1, 12, 0))), "The next new moon is on Monday, the 8th of April, Sir.");
+        assert!(first(moon(&json!({}), at(2024, 4, 23, 23, 49))).starts_with("The moon is a full moon tonight, Sir: "));
+        let said = |t: &str| sun_command(&crate::intents::normalize_phrase(t)).map(|a| a["next"].as_str().unwrap_or("").to_string());
+        for (t, next) in [("When is the next full moon?", "full"), ("When's the next new moon?", "new"), ("Wann ist wieder Vollmond?", "full"), ("Wann ist der nächste Neumond?", "new"), ("Moon phase tonight", "")] {
+            assert_eq!(said(t).as_deref(), Some(next), "{t}");
+        }
+        assert_eq!(said("When is the next full house?"), None);
+
+        let day = |y, m, d| NaiveDate::from_ymd_opt(y, m, d).unwrap();
+        assert_eq!(first(week(day(2026, 12, 12))), "It is calendar week 50, Sir: Monday, the 7th of December, to Sunday, the 13th of December.");
+        assert_eq!(first(week(day(2027, 1, 1))), "It is calendar week 53, Sir: Monday, the 28th of December 2026, to Sunday, the 3rd of January.");
+        assert_eq!(first(week(day(2024, 12, 30))), "It is calendar week 1, Sir: Monday, the 30th of December, to Sunday, the 5th of January 2025.");
+        let asked = |t: &str| week_command(&crate::intents::normalize_phrase(t)).is_some();
+        for t in ["What week is it?", "Which calendar week are we in?", "What's the week number?", "Welche Kalenderwoche haben wir?", "Welche KW ist gerade?", "In welcher Kalenderwoche sind wir heute?"] {
+            assert!(asked(t), "{t}");
+        }
+        for other in ["What day is it?", "What is a week?", "Which week suits you?", "How was your week?", "Welche Woche passt dir?"] {
+            assert!(!asked(other), "{other}");
+        }
+    }
+
+    /// Roman numerals both ways, and only numerals written as the Romans wrote them.
+    #[test]
+    fn roman_numerals_go_both_ways() {
+        for (n, numeral) in [(1, "I"), (4, "IV"), (9, "IX"), (14, "XIV"), (40, "XL"), (90, "XC"), (400, "CD"), (1994, "MCMXCIV"), (2026, "MMXXVI"), (3999, "MMMCMXCIX")] {
+            assert_eq!((to_roman(n).as_deref(), from_roman(numeral)), (Some(numeral), Some(n)));
+        }
+        assert!(to_roman(0).is_none() && to_roman(4000).is_none());
+        for bad in ["IIII", "IC", "VX", "MMMM", "", "ABC", "IIV", "xiv"] {
+            assert_eq!(from_roman(bad), None, "{bad}");
+        }
+        let asked = |t: &str| roman_command(&crate::intents::normalize_phrase(t));
+        assert_eq!(asked("What is 2026 in Roman numerals?"), Some(json!({"action": "roman", "value": 2026})));
+        assert_eq!(asked("1994 as a Roman numeral"), Some(json!({"action": "roman", "value": 1994})));
+        assert_eq!(asked("2026 in römischen Zahlen"), Some(json!({"action": "roman", "value": 2026})));
+        assert_eq!(asked("What is MMXXVI in numbers?"), Some(json!({"action": "roman", "numeral": "MMXXVI"})));
+        assert_eq!(asked("Roman numeral XIV"), Some(json!({"action": "roman", "numeral": "XIV"})));
+        for other in ["What is vivid?", "Mix it", "2026 in hex", "What is 5 in the morning", "Roman numerals", "Rome in numbers", "10 in euros"] {
+            assert_eq!(asked(other), None, "{other}");
+        }
+        assert_eq!(roman(&json!({"value": 2026})).unwrap(), "2026 is MMXXVI in Roman numerals, Sir.\nSpoken: 2026 is M M X X V I, Sir.");
+        assert_eq!(roman(&json!({"numeral": "XIV"})).unwrap(), "XIV is 14, Sir.\nSpoken: That is 14, Sir.");
+        assert!(roman(&json!({"value": 4000})).is_err() && roman(&json!({"numeral": "IIII"})).is_err() && roman(&json!({})).is_err());
+    }
+
+    /// A night in cycles of ninety minutes, asked from either end, in English and German; a
+    /// bedtime without am or pm is the evening.
+    #[test]
+    fn sleep_is_counted_in_cycles() {
+        for (said, wanted) in [
+            ("When should I go to bed if I have to get up at 6:30?", json!({"action": "sleep", "wake": "06:30"})),
+            ("What time should I go to sleep to wake up at 7 am?", json!({"action": "sleep", "wake": "07:00"})),
+            ("I have to be up by 5.45. When should I sleep?", json!({"action": "sleep", "wake": "05:45"})),
+            ("JAI, if I go to bed now, when should I get up?", json!({"action": "sleep", "bed": "now"})),
+            ("If I go to bed, when should I get up?", json!({"action": "sleep", "bed": "now"})),
+            ("When should I wake up if I go to bed at 11?", json!({"action": "sleep", "bed": "23:00"})),
+            ("If I fall asleep at midnight, when should I wake up?", json!({"action": "sleep", "bed": "00:00"})),
+            ("When should I get up if I go to bed at 12?", json!({"action": "sleep", "bed": "00:00"})),
+            ("When should I get up if I go to bed at 1 am?", json!({"action": "sleep", "bed": "01:00"})),
+            ("When do I have to get up if I go to sleep at 10:30 pm?", json!({"action": "sleep", "bed": "22:30"})),
+            ("Wann soll ich ins Bett, wenn ich um 6:30 aufstehen muss?", json!({"action": "sleep", "wake": "06:30"})),
+            ("Wann muss ich schlafen gehen, wenn ich um 6 Uhr aufstehen will?", json!({"action": "sleep", "wake": "06:00"})),
+            ("Wenn ich jetzt ins Bett gehe, wann soll ich aufstehen?", json!({"action": "sleep", "bed": "now"})),
+            ("Wann soll ich aufstehen, wenn ich um 23 Uhr ins Bett gehe?", json!({"action": "sleep", "bed": "23:00"})),
+        ] {
+            assert_eq!(sleep_command(said), Some(wanted), "{said}");
+        }
+        for other in [
+            "When should I go to bed?",
+            "When should I get up?",
+            "I go to bed at 11",
+            "When should I get up if I go to bed at half past ten?",
+            "If I go to bed at 230, when should I get up?",
+            "When should I go to bed if I have to get up at 630?",
+            "Wake me up at 7",
+            "Set an alarm for 6:30",
+            "When should I leave to be there at 8?",
+            "When is golden hour?",
+        ] {
+            assert_eq!(sleep_command(other), None, "{other}");
+        }
+        let noon = NaiveTime::from_hms_opt(12, 0, 0).unwrap();
+        let said = |args: Value, now: NaiveTime| sleep(&args, now).unwrap();
+        assert!(said(json!({"wake": "06:30"}), noon).starts_with("To get up at 06:30, Sir: lights out at 21:15 for six cycles of sleep, 22:45 for five or 00:15 for four. "));
+        assert!(said(json!({"bed": "23:00"}), noon).starts_with("In bed at 23:00, Sir: set the alarm for 06:45 for five cycles of sleep, 05:15 for four or 08:15 for six. "));
+        let late = NaiveTime::from_hms_opt(22, 10, 0).unwrap();
+        assert!(said(json!({"bed": "now"}), late).starts_with("If you go to bed now, Sir: set the alarm for 05:55 for five cycles of sleep, 04:25 for four or 07:25 for six. "));
+        assert!(sleep(&json!({}), noon).is_err() && sleep(&json!({"bed": "soon"}), noon).is_err());
+        assert!(only_looks(&json!({"action": "sleep", "bed": "now"})), "a question may ask for it");
     }
 
     /// Each sentence takes its road without the model; the neighbours keep theirs.
@@ -925,6 +1237,13 @@ mod tests {
             ("Split 84 euros between 3 with 10 percent tip", "split"),
             ("When is golden hour?", "golden"),
             ("Moon phase tonight", "moon"),
+            ("What is 2026 in Roman numerals?", "roman"),
+            ("When is the next full moon?", "moon"),
+            ("What week is it?", "week"),
+            ("Welche Kalenderwoche haben wir?", "week"),
+            ("When should I go to bed if I have to get up at 6:30?", "sleep"),
+            ("Jay, if I go to bed now, when should I get up?", "sleep"),
+            ("When should I get up if I go to bed at 11?", "sleep"),
         ] {
             assert_eq!(road(t), Some((TOOL.to_string(), want.to_string())), "{t}");
         }

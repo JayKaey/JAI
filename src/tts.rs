@@ -1531,10 +1531,13 @@ where
                 under.resize(needed, 0.0);
                 memo.resize(needed, 0.0);
             }
-            let with_bed = bed && crate::focus_sounds::fill(&mut under[..needed], rate, consumer.len() > 0);
+            let mut with_bed = bed && crate::focus_sounds::fill(&mut under[..needed], rate, consumer.len() > 0);
+            // (The metronome, Morse and a workout's beeps share the bed's buffer: `tones`.)
+            let beeps = if bed { crate::tones::mix(&mut under[..needed], rate, !with_bed) } else { None };
+            with_bed |= beeps.is_some();
             let with_memo = bed && crate::voice_memos::play_into(&mut memo[..needed], rate);
-            if with_memo {
-                // (His recorded voice from the speaker is no order to the microphone.)
+            if with_memo || beeps == Some(true) {
+                // (His recorded voice and his beeps from the speaker are no order to the microphone.)
                 if let Some((_, controls)) = EARCONS.get() {
                     controls.guard_echo(needed as u64 * 1000 / rate.max(1) as u64);
                 }

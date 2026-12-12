@@ -178,6 +178,15 @@ static PHRASES: LazyLock<Vec<(Regex, Value)>> = LazyLock::new(|| {
             json!({"corner_orb": false}),
         ),
         p(r"^(?:(?:(?:turn|switch)\s+on|enable|bring\s+back)\s+(?:the\s+|your\s+)?corner\s+orb(?:\s+again)?|(?:the\s+)?corner\s+orb\s+(?:back\s+)?(?:on|an))$", json!({"corner_orb": true})),
+        // The desktop's colours follow his theme, or are Sir's own again (Sir, 2026-12-12).
+        p(
+            r"^(?:(?:make|let|have)\s+(?:plasma|kde|(?:the\s+|my\s+)?(?:whole\s+)?(?:desktop|system))\s+(?:follow|match|wear|take|use)\s+your\s+(?:theme|colou?rs?|look)|(?:colou?r|theme|paint)\s+(?:plasma|kde|(?:the\s+|my\s+)?(?:whole\s+)?(?:desktop|system))\s+(?:like\s+you|in\s+your\s+colou?rs?|with\s+your\s+(?:theme|colou?rs?))|(?:f(?:ä|ae)rbe?|tauche?)\s+(?:plasma|kde|(?:den\s+|meinen\s+)?(?:ganzen\s+)?desktop)\s+in\s+deine(?:n)?\s+farben|passe?\s+(?:plasma|kde|(?:den\s+|meinen\s+)?(?:ganzen\s+)?desktop)\s+an\s+dein(?:e|en)?\s+(?:theme|farben|design)\s+an)$",
+            json!({"plasma_colours": true}),
+        ),
+        p(
+            r"^(?:give\s+(?:plasma|kde|(?:the\s+|my\s+)?desktop)\s+(?:its|their)\s+(?:own\s+)?colou?rs?\s+back|(?:stop|quit)\s+(?:theming|colou?ring|painting)\s+(?:plasma|kde|(?:the\s+|my\s+)?desktop)|(?:leave|keep)\s+(?:plasma|kde|(?:the\s+|my\s+)?desktop)(?:'?s)?\s+colou?rs?\s+(?:alone|as\s+they\s+(?:are|were))|(?:don'?t|do\s+not)\s+(?:theme|colou?r|paint)\s+(?:plasma|kde|(?:the\s+|my\s+)?desktop)(?:\s+(?:anymore|any\s+more))?|gib\s+(?:plasma|kde|(?:dem\s+|meinem\s+)?desktop)\s+(?:seine|die)\s+(?:eigenen\s+|alten\s+)?farben\s+zur(?:ü|ue)ck|lass\s+(?:die\s+farben\s+(?:von\s+plasma|von\s+kde|(?:des|meines)\s+desktops)|(?:plasmas|kdes)\s+farben)\s+in\s+ruhe)$",
+            json!({"plasma_colours": false}),
+        ),
         // Starting with the microphone off, or listening (Sir, 2026-11-26).
         p(
             r"^(?:(?:always\s+)?start\s+(?:up\s+)?(?:muted|with\s+(?:the\s+|your\s+)?(?:microphone|mic)\s+(?:off|muted))(?:\s+from\s+now\s+on)?|starte?\s+(?:immer\s+)?(?:stumm|mit\s+(?:dem\s+)?mikro(?:fon)?\s+aus))$",
@@ -376,7 +385,7 @@ pub const RUNTIME_KEYS: [(&str, &str); 14] = [
 /// (`brain::tests::the_whole_prompt_fits_the_context_window`), and these are said in words the
 /// fast path knows.
 #[cfg(test)]
-pub const UNLISTED: [&str; 25] = ["start_muted", "screen_sense","corner_orb", "corner_orb_speaking_only", "background_media", "background_monitor", "background_mode", "background_interval", "background_sound", "background_dim", "show_board", "background_all_monitors", "windows_on_call", "hotkeys_window", "orb_words", "desk_clock", "desk_clock_seconds", "desk_clock_12h", "desk_clock_date", "next_now", "corner_orb_size", "start_with_system", "now_playing", "protocol_window", "background_window"];
+pub const UNLISTED: [&str; 26] = ["start_muted", "screen_sense", "corner_orb", "corner_orb_speaking_only", "plasma_colours","background_media", "background_monitor", "background_mode", "background_interval", "background_sound", "background_dim", "show_board", "background_all_monitors", "windows_on_call", "hotkeys_window", "orb_words", "desk_clock", "desk_clock_seconds", "desk_clock_12h", "desk_clock_date", "next_now", "corner_orb_size", "start_with_system", "now_playing", "protocol_window", "background_window"];
 
 /// How long what comes next stands beside the emblem once Sir asked for it.
 const NEXT_SHOWN: std::time::Duration = std::time::Duration::from_secs(10);
@@ -643,6 +652,18 @@ pub fn spoken(args: &Value) -> Option<String> {
     }
     if let Some(v) = on("corner_orb") {
         return say("The corner orb is back, Sir.", "No corner orb, Sir. I stay behind your windows.", v);
+    }
+    if let Some(v) = on("plasma_colours") {
+        // (Only Plasma takes a whole scheme from him: said as it is elsewhere, another Linux
+        // desktop included.)
+        #[cfg(target_os = "linux")]
+        let plasma = crate::plasma::available();
+        #[cfg(not(target_os = "linux"))]
+        let plasma = false;
+        if v && !plasma {
+            return Some("That is for a KDE desktop, Sir: this system's colours are not mine to set.".into());
+        }
+        return say("Your desktop wears my colours, Sir.", "Your desktop has its own colours back, Sir.", v);
     }
     if let Some(v) = on("calm_hud") {
         return say("Calm it is, Sir. The readouts step back until you reach for them.", "Everything on screen, Sir.", v);
@@ -956,6 +977,18 @@ mod tests {
             ("show the corner orb for everything again", json!({"corner_orb": true, "corner_orb_speaking_only": false})),
             ("turn off the corner orb", json!({"corner_orb": false})),
             ("corner orb on", json!({"corner_orb": true})),
+            // Sir, 2026-12-12: Plasma's colours follow his theme.
+            ("make plasma follow your theme", json!({"plasma_colours": true})),
+            ("let my whole desktop wear your colours", json!({"plasma_colours": true})),
+            ("colour the desktop like you", json!({"plasma_colours": true})),
+            ("theme kde with your colors", json!({"plasma_colours": true})),
+            ("färbe meinen desktop in deinen farben", json!({"plasma_colours": true})),
+            ("pass plasma an dein theme an", json!({"plasma_colours": true})),
+            ("give plasma its own colours back", json!({"plasma_colours": false})),
+            ("stop theming my desktop", json!({"plasma_colours": false})),
+            ("leave the desktop's colors alone", json!({"plasma_colours": false})),
+            ("don't colour kde anymore", json!({"plasma_colours": false})),
+            ("gib dem desktop seine farben zurück", json!({"plasma_colours": false})),
             ("always start muted", json!({"start_muted": true})),
             ("start with the microphone off", json!({"start_muted": true})),
             ("starte immer stumm", json!({"start_muted": true})),
@@ -1083,6 +1116,17 @@ mod tests {
             assert!(keys.contains(&key) || UNLISTED.contains(&key), "{key}");
         }
         assert_eq!(spoken(&json!({"accent_color": "red"})), None);
+    }
+
+    /// What the changes page says for the desktop's colours goes the whole road to the setting.
+    #[test]
+    fn the_desktops_colours_take_their_road() {
+        let _dock = crate::hud_dock::test_lock();
+        let feature = crate::changes::EXPLANATIONS.iter().find(|e| e.id == "plasma_colours").expect("explained");
+        for (said, on) in feature.say.iter().zip([true, false, true]) {
+            let routed = crate::phrasings::route(&crate::wake::canon(said));
+            assert!(routed.as_ref().is_some_and(|(tool, args)| tool == "configure_interface" && args["plasma_colours"] == on), "{said}: {routed:?}");
+        }
     }
 
     /// "Start with Windows" in his ways, English and German, on and off, all the way through the

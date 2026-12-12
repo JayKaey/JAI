@@ -239,6 +239,10 @@ fn misheard(text: &str) -> Option<String> {
             (r"(?i)\bsystems\s+status\b", "system status"),
             (r"(?i)^(is|are)\s+(.{1,30}?)\s+mutant$", "$1 $2 muted"),
             (r"(?i)\b(?:tuggle|tugle)[\s-]?span\b|\btoggle-span\b", "toggle span"),
+            // A verb cut off by a full stop from what it stops ("Jay. Stop. Spanning.", a British
+            // voice, 2026-12-12): one order, not two sentences. (Only where it ends there, and with
+            // a vowel before the -ing: "Stop. Something is wrong." and "Stop. Sing me a song." are two.)
+            (r"(?i)^(stop|start|end|quit)\.\s+(\w*[aeiouy]\w*ing)$", "$1 $2"),
             (r"(?i)^(stop|start|end|quit)\s+panning\b", "$1 spanning"),
             (r"(?i)^(save|load)\s+(this|the|my)\s+mix(?:'s|er's|\s+his|\s+is)\s+", "$1 $2 mix as "),
             (r"(?i)\bmonitons?\b", "monitors"),
@@ -379,6 +383,8 @@ mod tests {
             ("said discord the 80%.", "set discord to 80 %"),
             ("said this called the 80%.", "set discord to 80 %"),
             ("stop panning.", "stop spanning"),
+            ("Stop. Spanning.", "Stop Spanning"),
+            ("stop. panning.", "stop spanning"),
             ("save this mix's gaming.", "save this mix as gaming"),
             // 2026-11-11, the same sentences after his name became one syllable.
             ("save this mix his gaming.", "save this mix as gaming"),
@@ -393,7 +399,7 @@ mod tests {
             assert_eq!(normalize_user_input_typos(heard), normalize_user_input_typos(meant), "{heard}");
         }
         // As it is, where it is a sentence of its own.
-        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU"] {
+        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over"] {
             assert_eq!(misheard(said), None, "{said}");
         }
     }

@@ -102,6 +102,8 @@ mod flight_track;
 mod translate;
 mod focus;
 mod focus_sounds;
+mod tones;
+mod drill;
 mod formula_sheet;
 mod guardian;
 mod gui;
@@ -317,6 +319,8 @@ mod winctl;
 mod kde;
 #[cfg(unix)]
 mod plasma;
+#[cfg(target_os = "linux")]
+mod plasma_colours;
 #[cfg(target_os = "linux")]
 mod pulse_mic;
 #[cfg(unix)]

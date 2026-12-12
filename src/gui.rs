@@ -2641,6 +2641,8 @@ impl HudApp {
         if crate::theme_store::follow(&current.hud_palette) {
             info!("[THEME] {}", current.hud_palette);
         }
+        #[cfg(target_os = "linux")]
+        crate::plasma_colours::follow(&self.rt, current.plasma_colours, &current.hud_palette);
         let fading = crate::holo_theme::fading();
         if fading {
             ctx.request_repaint_after(Duration::from_millis(16));
@@ -4130,6 +4132,8 @@ struct CornerOrbContent {
     progress: Option<Option<f32>>,
     /// The second and third running timers' shares: thinner rings inside the first.
     more_rings: Vec<f32>,
+    /// It rests in its corner (or takes a new size there): only there is it Sir's to press.
+    resting: bool,
     /// The plate beside the orb is up.
     words: bool,
     /// The plate stands left of the orb (the orb rests in the right half of its monitor).
@@ -4213,11 +4217,12 @@ fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, above: bool, click
 
 /// Where the corner orb's window takes clicks on KDE (left, top, width, height in its own
 /// pixels): on the orb in its middle (`side` see-through pixels on either side of it), and on
-/// the plate beside it while that is shown (`plate`: whether on the left); nowhere beside a
-/// game, which keeps its mouse. What lies under the rest of the window keeps the pointer.
+/// the plate beside it while that is shown (`plate`: whether on the left); nowhere while all
+/// of it lets the pointer `through` (beside a game, which keeps its mouse, and on its way,
+/// when it crosses Sir's windows). What lies under the rest of the window keeps the pointer.
 #[cfg(not(windows))]
-fn orb_clicks(side: i32, orb: i32, height: i32, plate: Option<bool>, gaming: bool) -> Vec<[i32; 4]> {
-    if gaming {
+fn orb_clicks(side: i32, orb: i32, height: i32, plate: Option<bool>, through: bool) -> Vec<[i32; 4]> {
+    if through {
         return Vec::new();
     }
     let plate = plate.map(|left| [if left { 0 } else { side + orb }, 0, side, height]);
@@ -4248,7 +4253,10 @@ fn corner_orb_ui(ui: &mut Ui, emblem: &Core, c: &CornerOrbContent) -> OrbClick {
     // changes sides without the window moving under the orb.
     let size = all.height().min(c.orb_px / ui.ctx().pixels_per_point());
     let orb = Rect::from_min_size(pos2(all.center().x - size / 2.0, all.top()), Vec2::splat(size));
-    let response = ui.allocate_rect(orb, Sense::click_and_drag());
+    // (On its way it is nobody's to press: it crosses whatever stands between the emblem and its
+    // corner, and over a pointer at rest there it raised its tooltip, a ghost of a window on
+    // Sir's console, 2026-12-12.)
+    let response = ui.allocate_rect(orb, if c.resting { Sense::click_and_drag() } else { Sense::hover() });
     if response.drag_started_by(egui::PointerButton::Primary) {
         did = OrbClick::Drag;
     } else if response.double_clicked() {
@@ -4257,7 +4265,7 @@ fn corner_orb_ui(ui: &mut Ui, emblem: &Core, c: &CornerOrbContent) -> OrbClick {
         did = OrbClick::Console;
     } else if response.secondary_clicked() {
         did = OrbClick::Menu;
-    } else if response.hovered() {
+    } else if c.resting && response.hovered() {
         let id = egui::Id::new("jai_corner_orb_wheel");
         let before = ui.data(|d| d.get_temp::<f32>(id).unwrap_or(0.0));
         let (left, step) = ui.input(|i| wheel_turn(before, &i.events));
@@ -4285,7 +4293,9 @@ fn corner_orb_ui(ui: &mut Ui, emblem: &Core, c: &CornerOrbContent) -> OrbClick {
         }
         light.paint(ui.painter());
     }
-    response.on_hover_text("Drag to move · click for the console · double-click for the board · right-click for more · wheel for its size");
+    if c.resting {
+        response.on_hover_text("Drag to move · click for the console · double-click for the board · right-click for more · wheel for its size");
+    }
     if !c.words && !c.menu {
         return did;
     }
@@ -9473,7 +9483,10 @@ fn monitor_layout(ctx: &egui::Context) -> (Vec<Rect>, bool) {
     if let Some((_, _, _, regions, spanning)) = ctx.data(|d| d.get_temp::<Layout>(key)).filter(|(at, rect, scale, ..)| *at == pass && *rect == window && *scale == ppp) {
         return (regions, spanning);
     }
-    let layout = monitor_layout_now(window, ppp);
+    // (Drawn offscreen he stands on no monitor of Sir's, only on a desk a test pretends: on
+    // Sir's three monitors the offscreen board was cut at the upright one's edge, and the orb,
+    // dragged across it, was pushed back inside.)
+    let layout = if ctx.embed_viewports() && !crate::monitors::pretended() { (Vec::new(), false) } else { monitor_layout_now(window, ppp) };
     ctx.data_mut(|d| d.insert_temp::<Layout>(key, (pass, window, ppp, layout.0.clone(), layout.1)));
     layout
 }
@@ -10418,6 +10431,9 @@ impl HudApp {
         let said = if said != self.orb_words.0 { said } else { String::new() };
         let answered = if answered != self.orb_words.1 { answered } else { String::new() };
         let resting = frame.phase == OrbPhase::Out;
+        // (Taking a new size where it rests, under his wheel, it is still his to press: only a
+        // flight crosses his windows.)
+        let his = resting || self.corner_orb.in_place();
         let asked = crate::ask_first::pending().is_some() || crate::did_you_mean::current().is_some();
         // (What is being said stands beside it unless Sir switched that off; a question that
         // waits for his yes or no always does.)
@@ -10477,8 +10493,10 @@ impl HudApp {
         if now.duration_since(born) < Duration::from_secs(1) && !on_show() {
             self.corner_orb.wait(now);
         }
-        if now.duration_since(born) < Duration::from_millis(1500) || now.duration_since(last) > Duration::from_millis(300) {
-            self.orb_tended.1 = now;
+        // (And every frame of its way: from the first of them it takes no pointer, and in the
+        // one it lands in the pointer is its own again.)
+        if !resting || now.duration_since(born) < Duration::from_millis(1500) || now.duration_since(last) > Duration::from_millis(300) {
+            self.orb_tended.1 = if resting { now } else { now.checked_sub(Duration::from_secs(1)).unwrap_or(now) };
             // At rest it goes with Sir to the monitor he goes to (his choice of 2026-11-14:
             // "Orb follows you"), and takes the size he gave it, where it stands.
             if let Some(rest) = self.corner_orb.resting() {
@@ -10494,15 +10512,16 @@ impl HudApp {
                 }
             }
             #[cfg(windows)]
-            tend_orb_window(ctx, viewport, gaming);
+            tend_orb_window(ctx, viewport, gaming || !his);
             #[cfg(not(windows))]
-            tend_orb_window(ctx, viewport, true, &orb_clicks(side as i32, orb_px as i32, window_px.y as i32, (words || menu).then_some(words_left), gaming));
+            tend_orb_window(ctx, viewport, true, &orb_clicks(side as i32, orb_px as i32, window_px.y as i32, (words || menu).then_some(words_left), gaming || !his));
         }
         let content = CornerOrbContent {
             shown: self.orb_shown,
             orb_px,
             progress,
             more_rings,
+            resting: his,
             words,
             words_left,
             menu,
@@ -11036,7 +11055,7 @@ mod tests {
             assert!(muted > unmuted + 4.0, "{name}: the mark is not under the core ({muted:.1} against {unmuted:.1} without it)");
         }
         // The corner orb has no room under him: the struck speaker alone, in the orb's corner.
-        let content = CornerOrbContent { shown: 1.0, orb_px: 168.0, progress: None, more_rings: Vec::new(), words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new() };
+        let content = CornerOrbContent { shown: 1.0, orb_px: 168.0, progress: None, more_rings: Vec::new(), resting: true, words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new() };
         let orb_shot = |off: bool| {
             let _look = crate::holo_theme::look_for_pictures();
             let orb = core(crate::holo_core::CoreStyle::Simple, off);
@@ -11205,6 +11224,7 @@ mod tests {
             orb_px: 168.0,
             progress: None,
             more_rings: Vec::new(),
+            resting: true,
             words: true,
             words_left: false,
             menu: false,
@@ -11387,9 +11407,10 @@ mod tests {
     }
 
     /// KDE: the corner orb's window takes clicks on the orb and, while it shows, on the plate
-    /// beside it, on the side it shows on; beside a game nowhere. The rest of its window is
-    /// see-through, and what lies under it keeps the pointer. (Its window is the orb with room
-    /// for the plate on either side: as a whole it took every click in a strip across the corner.)
+    /// beside it, on the side it shows on; beside a game and on its way nowhere. The rest of
+    /// its window is see-through, and what lies under it keeps the pointer. (Its window is the
+    /// orb with room for the plate on either side: as a whole it took every click in a strip
+    /// across the corner.)
     #[cfg(not(windows))]
     #[test]
     fn the_orbs_window_takes_clicks_on_the_orb_and_its_plate_alone() {
@@ -11397,6 +11418,32 @@ mod tests {
         assert_eq!(orb_clicks(392, 168, 168, Some(true), false), [[392, 0, 168, 168], [0, 0, 392, 168]]);
         assert_eq!(orb_clicks(392, 96, 120, Some(false), false), [[392, 0, 96, 96], [488, 0, 392, 120]]);
         assert!(orb_clicks(0, 96, 96, None, true).is_empty() && orb_clicks(392, 168, 168, Some(true), true).is_empty());
+    }
+
+    /// Sir, 2026-12-12: "when i open a window with JAI, like his console … it randomly starts
+    /// glitching and showing a weird buggy window … it appears when i hover with my mouse over
+    /// the window". The orb's window flies from the emblem's seat, under his console, to its
+    /// corner and back, and a pointer at rest on the console was on the orb as it passed: its
+    /// tooltip came up over the console. On its way the orb answers no pointer; at rest it does.
+    #[test]
+    fn the_orb_on_its_way_raises_no_tooltip() {
+        let emblem = Core::new(crate::holo_core::Pose::Front);
+        let raised = |resting: bool| {
+            let ctx = egui::Context::default();
+            holo::install_fonts(&ctx);
+            let c = CornerOrbContent { shown: 1.0, orb_px: 168.0, progress: None, more_rings: Vec::new(), resting, words: false, words_left: false, menu: false, said: String::new(), answered: String::new(), timer: None, state: "idle".into(), live_words: false, question: None, choices: Vec::new() };
+            let mut clicked = false;
+            let at = pos2(476.0, 84.0);
+            let press = |pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+            for events in [vec![egui::Event::PointerMoved(at)], vec![], vec![], vec![press(true)], vec![press(false)], vec![]] {
+                let _ = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(952.0, 168.0))), events, ..Default::default() }, |ctx| {
+                    egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| clicked |= !matches!(corner_orb_ui(ui, &emblem, &c), OrbClick::Nothing));
+                });
+            }
+            (ctx.memory(|m| m.layer_ids().any(|l| l.order == egui::Order::Tooltip)), clicked)
+        };
+        assert_eq!(raised(true), (true, true), "at rest: its tooltip under a still pointer, and its click");
+        assert_eq!(raised(false), (false, false), "on its way: neither");
     }
 
     /// The floating orb is a window of its own over the background he always is (Sir,

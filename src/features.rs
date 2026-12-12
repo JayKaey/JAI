@@ -298,7 +298,10 @@ pub fn route_text(text: &str) -> Option<Route> {
         return verbatim("save_instant_replay", json!({ "seconds": seconds }));
     }
 
-    // ---- Exam Coach ----
+    // ---- Exam Coach ("quiz me on the 7 times table" is his own drill: `drill`) ----
+    if crate::drill::command(&crate::intents::normalize_phrase(text)).is_some() {
+        return None;
+    }
     if let Some(topic) = after(text, &lower, &["quiz me on ", "quiz me about ", "test me on ", "test me about ", "examine me on ", "oral exam on ", "oral exam about ", "prüf mich in ", "prüfe mich in ", "frag mich ab in ", "frag mich ab zu "]) {
         return verbatim("start_oral_exam_session", json!({ "subject": topic, "source_file_or_topic": topic }));
     }

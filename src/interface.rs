@@ -219,6 +219,9 @@ pub struct InterfaceSettings {
     /// to his question), not for a short order's badge or his name heard (Sir, 2026-11-26).
     pub corner_orb: bool,
     pub corner_orb_speaking_only: bool,
+    /// KDE: Plasma's colour scheme follows his theme (`plasma_colours`); off, Plasma has the
+    /// scheme and accent back that Sir had.
+    pub plasma_colours: bool,
     /// Media on the board's black (`bg_media`): "behind" (the board over it, dimmed) or "whole"
     /// (the media alone, the board when called); the source per monitor number ("all": every
     /// monitor without its own), a picture, an H.264 MP4 or a folder of pictures; the seconds a
@@ -297,6 +300,7 @@ impl Default for InterfaceSettings {
             subtitles_translate: false,
             corner_orb: true,
             corner_orb_speaking_only: false,
+            plasma_colours: true,
             bg_mode: "behind".into(),
             bg_media: Default::default(),
             bg_interval: 30,
@@ -1015,6 +1019,7 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
         ("watching the screen", bool_arg(args, "screen_sense"), &mut s.screen_sense),
         ("corner orb", bool_arg(args, "corner_orb"), &mut s.corner_orb),
         ("corner orb only while he speaks", bool_arg(args, "corner_orb_speaking_only"), &mut s.corner_orb_speaking_only),
+        ("the desktop in his colours", bool_arg(args, "plasma_colours"), &mut s.plasma_colours),
         // (Before his voice is known it holds nothing back: the print is gathered from the
         // orders given by name, and the lock holds from then on.)
         ("voice lock", bool_arg(args, "voice_lock"), &mut s.voice_lock),
@@ -1931,6 +1936,8 @@ mod tests {
         assert!(!set(json!({"lyrics": false})).lyrics && set(json!({"start_muted": true})).start_muted);
         assert!(now.corner_orb && !now.corner_orb_speaking_only && !now.start_muted && !now.lyrics);
         assert!(!set(json!({"corner_orb": false})).corner_orb && set(json!({"corner_orb_speaking_only": true})).corner_orb_speaking_only);
+        // (2026-12-12: the desktop wears his colours unless Sir says otherwise.)
+        assert!(now.plasma_colours && !set(json!({"plasma_colours": false})).plasma_colours);
         assert!(now.orb_words && now.desk_clock && now.desk_clock_date && !now.desk_clock_seconds && !now.desk_clock_12h && now.desk_clock_pos.is_none());
         assert!(!configure(&now, &json!({"orb_words": false})).unwrap().settings.orb_words);
         // Any setting of the clock but its hiding shows it.

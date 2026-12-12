@@ -1453,6 +1453,13 @@ impl Orb {
     pub fn resting(&self) -> Option<Rect> {
         (self.phase == OrbPhase::Out).then_some(self.to)
     }
+
+    /// It takes a new size where it rests (Sir's wheel on it: `follow`, from rest, to a place
+    /// over the old one): no flight across his windows, so it stays his to press and to turn
+    /// the wheel on.
+    pub fn in_place(&self) -> bool {
+        self.phase == OrbPhase::Leaving && self.from_out >= 1.0 && self.from.intersects(self.to)
+    }
 }
 
 /// The spots Sir dragged the orb to, by monitor (its rect as a key), kept in the kit's store.
@@ -1904,6 +1911,7 @@ mod tests {
         orb.follow(ms(700), there);
         let first = orb.step(ms(700), true, true, home, || here).unwrap();
         assert_eq!((first.phase, first.rect), (OrbPhase::Leaving, here), "it sets out from where it rested");
+        assert!(!orb.in_place(), "to another monitor is a flight");
         let mut last = first.rect;
         for n in (700..=1_260).step_by(16) {
             let f = orb.clone().step(ms(n), true, true, home, || here).unwrap();
@@ -1912,10 +1920,20 @@ mod tests {
         }
         let arrived = orb.step(ms(1_300), true, true, home, || here).unwrap();
         assert_eq!((arrived.phase, arrived.rect), (OrbPhase::Out, there));
+        // A new size where it rests is no flight across his windows: it stays his to press.
+        let bigger = corner([2560, 0, 5120, 1392], 200, None);
+        orb.follow(ms(1_400), bigger);
+        assert!(orb.in_place() && orb.resting().is_none(), "it grows where it stands");
+        assert_eq!(orb.step(ms(2_000), true, true, home, || here).unwrap().rect, bigger);
+        assert!(!orb.in_place());
+        // (Out of the background is a flight, however near its corner lies.)
+        let mut near = Orb::default();
+        near.step(ms(0), true, true, home, || home.translate(vec2(40.0, 0.0)));
+        assert!(!near.in_place());
         // In his hand it stays where he holds it.
         assert!(orb.grabbed());
-        orb.follow(ms(1_400), here);
-        assert_eq!(orb.resting(), Some(there));
+        orb.follow(ms(2_100), here);
+        assert_eq!(orb.resting(), Some(bigger));
     }
 
     /// A window half over the emblem does not send the orb to and fro: hidden from more than

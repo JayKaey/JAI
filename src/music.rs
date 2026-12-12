@@ -2295,8 +2295,9 @@ pub async fn stop_all_active_media() -> MediaStop {
         info!("[MUSIC] Stop everything: Sir's players left alone (a test never pauses them)");
         return MediaStop::default();
     }
-    // His own rain and noise and a memo he plays end with everything else.
+    // His own rain and noise, his beeps and a memo he plays end with everything else.
     crate::focus_sounds::stop();
+    crate::tones::stop();
     crate::voice_memos::stop_playback();
     let mut last = LAST_STOP.lock().await;
     if let Some((_, report)) = last.as_ref().filter(|(at, _)| at.elapsed() < STOP_BURST) {

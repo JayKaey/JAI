@@ -146,13 +146,17 @@ fn mine(r: &Recipe, os: &str, terminal: &mut dyn FnMut() -> String) -> bool {
 }
 
 static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,3}(?:[.,]\d+)?)\b").expect("number pattern"));
+/// A figure past 999, for a range that high ("4500", and "4,500" as the fast path leaves it: "4 500").
+static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})[., ]?(\d{3})\b").expect("number pattern"));
 static QUESTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(is|are|what|what's|whats|how|which|does|do|ist|sind|was|wie|welche\w*)\b").expect("question pattern"));
 
 /// The value an order names for `r`: a number in its range ("14"), a step ("+", "-") or the word
 /// of one of its choices, as `set` takes it.
 fn said_value(r: &Recipe, s: &str) -> Option<Value> {
-    if let Some([_, _, _]) = r.e.range {
-        if let Some(n) = NUMBER.captures(s).and_then(|c| c[1].replace(',', ".").parse::<f64>().ok()) {
+    if let Some([_, high, _]) = r.e.range {
+        // (Kelvin go by the thousand: the 20 of "20 percent warmer" is no value of such a range.)
+        let n = if high >= 1000.0 { THOUSANDS.captures(s).and_then(|c| format!("{}{}", &c[1], &c[2]).parse::<f64>().ok()) } else { NUMBER.captures(s).and_then(|c| c[1].replace(',', ".").parse::<f64>().ok()) };
+        if let Some(n) = n {
             let n = if r.e.scale < 1.0 && n <= 1.0 { n / r.e.scale } else { n };
             let n = if r.invert.as_ref().is_some_and(|i| i.is_match(s)) { 100.0 - n } else { n };
             return Some(json!(n));
@@ -457,7 +461,7 @@ async fn plasma(script: String) -> Result<String, String> {
     }
 }
 
-async fn helper(program: &str, args: &[&str]) -> Result<String, String> {
+pub(crate) async fn helper(program: &str, args: &[&str]) -> Result<String, String> {
     let out = crate::shell::run_helper(Path::new(program), args, None, &[], Duration::from_secs(10)).await.map_err(|e| format!("{program}: {e}"))?;
     if out.success() {
         Ok(String::from_utf8_lossy(&out.stdout).trim().to_string())
@@ -467,11 +471,11 @@ async fn helper(program: &str, args: &[&str]) -> Result<String, String> {
 }
 
 /// A KDE config key (None: not written).
-async fn kread(file: &str, group: &str, key: &str) -> Result<Option<String>, String> {
+pub(crate) async fn kread(file: &str, group: &str, key: &str) -> Result<Option<String>, String> {
     Ok(Some(helper("kreadconfig6", &["--file", file, "--group", group, "--key", key]).await?).filter(|v| !v.is_empty()))
 }
 
-async fn kwrite(file: &str, group: &str, key: &str, value: &Value) -> Result<(), String> {
+pub(crate) async fn kwrite(file: &str, group: &str, key: &str, value: &Value) -> Result<(), String> {
     let text = match value {
         Value::Null => return helper("kwriteconfig6", &["--file", file, "--group", group, "--key", key, "--notify", "--delete"]).await.map(drop),
         Value::String(s) => s.clone(),
@@ -650,6 +654,15 @@ mod tests {
         assert_eq!(value("turn on night light", "kde", "kitty"), Some(json!("on")));
         assert_eq!(value("nachtlicht aus", "kde", "kitty"), Some(json!("off")));
         assert_eq!(value("zentriere die taskleiste", "kde", "kitty"), Some(json!("in the middle")));
+        // Kelvin by the figure or by the step; a small number beside the step is no kelvin.
+        assert_eq!(value("set night light to 4500 kelvin", "kde", "kitty"), Some(json!(4500.0)));
+        assert_eq!(value("night light temperature 3 500", "kde", "kitty"), Some(json!(3500.0)));
+        assert_eq!(value("make night light 20 percent warmer", "kde", "kitty"), Some(json!("-")));
+        assert_eq!(value("make the night light cooler", "kde", "kitty"), Some(json!("+")));
+        // "Don't show" hides.
+        assert_eq!(value("dont show the title bars of maximized windows", "kde", "kitty"), Some(json!("hidden")));
+        assert_eq!(value("zeig die titelleisten maximierter fenster nicht an", "kde", "kitty"), Some(json!("hidden")));
+        assert_eq!(value("show the title bars of maximised windows", "kde", "kitty"), Some(json!("shown")));
         assert_eq!(route("is night light on?", "kde", "kitty").map(|r| r.0), Some("night_light".into()));
         // (The font of a terminal that is not Sir's is not his: Konsole's recipe for Konsole.)
         assert_eq!(route("make my terminal font 14", "kde", "kitty").map(|r| r.1.is_some()), Some(true));

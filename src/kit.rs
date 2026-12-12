@@ -67,6 +67,8 @@ pub const TOOLS: &[&str] = &[
     crate::os_orders::TOOL,
     crate::dualboot::TOOL,
     crate::focus_sounds::TOOL,
+    crate::tones::TOOL,
+    crate::drill::TOOL,
     crate::voice_memos::TOOL,
     crate::journal::TOOL,
     crate::habits::TOOL,
@@ -112,6 +114,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("Write me a note on my screen" before WhatsApp's "write …".)
         .or_else(|| crate::desktop_notes::command(s, original).map(|a| (crate::desktop_notes::TOOL, a)))
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
+        .or_else(|| crate::drill::command(s).map(|a| (crate::drill::TOOL, a)))
         .or_else(|| crate::habits::command(s).map(|a| (crate::habits::TOOL, a)))
         .or_else(|| crate::day_plan::command(s).map(|a| (crate::day_plan::TOOL, a)))
         .or_else(|| crate::read_later::command(s).map(|a| (crate::read_later::TOOL, a)))
@@ -227,6 +230,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::os_orders::TOOL => crate::os_orders::run(args).await,
         crate::dualboot::TOOL => crate::dualboot::run(args).await,
         crate::focus_sounds::TOOL => crate::focus_sounds::run(args),
+        crate::tones::TOOL => crate::tones::run(args),
+        crate::drill::TOOL => crate::drill::run(args),
         crate::voice_memos::TOOL => crate::voice_memos::run(ctx, args),
         crate::journal::TOOL => crate::journal::run(args),
         crate::habits::TOOL => crate::habits::run(args),
@@ -259,6 +264,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::os_orders::TOOL && crate::os_orders::only_looks(args))
             || (name == crate::dualboot::TOOL && crate::dualboot::only_looks(args))
             || (name == crate::voice_memos::TOOL && matches!(action, "count" | "words"))
+            // ("What is SOS in Morse?", "what does dot dot dot mean?" are answered in beeps and words.)
+            || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
             || (name == crate::habits::TOOL && matches!(action, "streak" | "streaks"))
             || (name == crate::day_plan::TOOL && action == "plan")
@@ -278,7 +285,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     // through this same door, call by call.)
     only_looks(name, args)
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")

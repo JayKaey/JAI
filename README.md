@@ -197,6 +197,13 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   put or pushed a window to is never remembered.
 - **His extra windows** take the HUD's theme unless told otherwise: "make that window red",
   "make that window arc reactor", "make that window transparent", "pin that window".
+- **The desktop in his colours** (KDE Plasma). Plasma's whole colour scheme follows his theme:
+  panels, menus, window frames, buttons and the selection. He writes a scheme called JAI from
+  the theme's colours (`~/.local/share/color-schemes/JAI.colors`) and puts it on with Plasma's
+  own `plasma-apply-colorscheme`, again whenever his theme changes. "Give Plasma its own colours
+  back" (or the switch "Desktop in his colours" under LOOK in his settings) brings back the
+  scheme and the accent you had; "make Plasma follow your theme" switches it on again. On
+  Windows the system's colours are not his to set, and he says so.
 - **What steps back.** "Calm mode" lets the readouts at the top and bottom step back until the
   mouse comes near; "show everything" brings them back. "Close the chat" and "show the chat"
   take the conversation block above the bottom strip away and bring it back: "the chat" is
@@ -546,6 +553,25 @@ hour unless you say how long. They step back while he speaks; "the sounds quiete
 sets them, and "stop the sounds" or plain "stop" fades them out. They never go into a Discord
 call. "Play Rain" alone is still a song.
 
+A metronome, Morse code and the rounds of a workout are beeps he makes himself too (`tones.rs`),
+on the speaker his voice uses and never into a call:
+
+- **Metronome.** "A metronome at 120", "metronome at 90 in three four", "Metronom auf 100": 30 to
+  240 beats a minute and one to twelve beats in a bar, the one higher than the rest. "Faster" and
+  "slower" move it by ten beats a minute ("a bit faster" by five), "in six eight" changes the
+  bar, and "start the metronome" takes the tempo it had last. It is exact to the sample, and he
+  keeps listening while it ticks.
+- **Morse code.** "Say SOS in Morse" beeps it at fifteen words a minute and shows the dots and
+  dashes; "what does dot dot dot, dash dash dash, dot dot dot mean?" (a pause or a comma between
+  the letters) or a typed "decode ... --- ..." reads Morse back. Letters, digits and the German
+  umlauts, eighty letters at most.
+- **Rounds.** "Eight rounds of 20 seconds on and 10 seconds off", "start a Tabata" (exactly
+  that), "5 rounds of 1 minute work and 30 seconds rest": three beeps in, a high beep to work and
+  a low one to rest, three quick ones and a long one at the end. "How many rounds are left?"
+  says where you stand.
+
+"Stop the metronome" (or "the intervals"), or plain "stop", ends any of them.
+
 ## Voice memos
 
 "Record a memo" ("take a voice memo", "nimm ein Memo auf"): after his "Recording, Sir", what you
@@ -637,7 +663,8 @@ on the desktop.
 
 - **On KDE:**
   - the taskbar: where it stands, hiding itself, height, floating, width, see-through and alignment;
-  - the clock's seconds, night light, animations, opening files with one click, and when the screen locks itself;
+  - the clock's seconds, night light and how warm it is ("make night light warmer"), animations, opening files with one click, and when the screen locks itself;
+  - the title bars of maximised windows ("hide the title bars of maximized windows");
   - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through.
 - **On Windows:**
   - the taskbar's alignment and hiding itself;
@@ -1435,6 +1462,14 @@ asked at the same time on several days, a thermal advisor with a fan-curve sugge
 clipboard history (in memory only, secrets never kept), tiling program windows on a monitor,
 and predictive command completion in the text console (Ctrl+K).
 
+"Quiz me on the 7 times table" ("drill me on my times tables", "frag mich das 7er-Einmaleins
+ab") or "ten mental maths questions" ("Kopfrechnen üben") is a drill said aloud (`drill.rs`): he
+asks, you say the number ("42", "it's forty-two", "zweiundvierzig"), he says whether it was right
+and asks the next; the score, the time and what to practise come at the end. While it runs a
+number is your answer, "skip" passes a question, "again" repeats it and "stop" ends the drill; any
+other sentence is an order as always. Ten questions unless you name a number (fifty at most), any
+table up to 99, and two quiet minutes end it. "Quiz me on my flashcards" is still the deck.
+
 "Remind me to take breaks" has him suggest standing up after about 50 minutes at the PC without
 a break, and again after the next 50, never in a game, a call or a full-screen presentation;
 "stop the break reminders" ends it, and on or off is kept across a restart. "Warn me after two
@@ -1471,16 +1506,21 @@ Small helpers with no model and no network, in English and German:
 | "Flip a coin", "roll a d20", "roll two dice", "würfle" | a coin or dice |
 | "Pick a number between 1 and 50", "choose between pizza and pasta" | a random pick |
 | "What day is 100 days from now", "add six weeks to 2 February", "welcher Tag ist in 100 Tagen" | date sums |
+| "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
 | "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
+| "2026 in Roman numerals", "what is MMXXVI in numbers" | Roman numerals both ways, 1 to 3999 |
 | "Subnet for 192.168.1.0/24" | network, broadcast, host range and count |
 | "Base64 encode my clipboard", "sha256 of my clipboard", "pretty print the JSON in my clipboard", "make my clipboard uppercase", "sort the lines in my clipboard", "count the words in my clipboard" | the result back to the clipboard |
 | "Make me a strong password (with 24 characters)" | 8 to 128 characters, to the clipboard only: never said, shown or logged |
 | "Split 84 euros between 3 with 10 percent tip" | a bill split to the cent |
-| "When is golden hour (tomorrow)", "moon phase tonight" | at your home, worked out offline |
+| "When is golden hour (tomorrow)", "moon phase tonight", "when is the next full moon" | at your home, worked out offline |
+| "When should I go to bed if I have to get up at 6:30", "if I go to bed now, when should I get up" | bedtimes or alarm times in 90-minute cycles of sleep |
 
 Golden hour is the sun from the horizon to six degrees up; the moon's phase is the mean synodic
-month (right to about a day). Days until a date and unit conversions stay with the calculator,
-sunrise and sunset with the sun order. The clipboard is Klipper on KDE.
+month (right to about a day), and the next full or new moon is worked out to a few minutes. Sleep
+is counted as six, five or four cycles of ninety minutes plus a quarter of an hour to fall
+asleep; a bedtime with no am or pm is the evening. Days until a date and unit conversions stay
+with the calculator, sunrise and sunset with the sun order. The clipboard is Klipper on KDE.
 
 ## Reminders, habits and your day
 

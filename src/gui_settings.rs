@@ -103,9 +103,12 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 71] = [
+static ROWS: [Row; 71 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
+    // (Only Plasma takes a whole colour scheme from him: no row where nothing would read it.)
+    #[cfg(target_os = "linux")]
+    row("LOOK", "Desktop in his colours", "KDE Plasma's colour scheme follows his theme. Off: your own scheme and accent again.", "plasma kde colour color scheme accent desktop system farben farbschema akzent", Control::Switch(|s| s.plasma_colours, |s, v| s.plasma_colours = v)),
     row(
         "LOOK",
         "Core",

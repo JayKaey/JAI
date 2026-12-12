@@ -193,6 +193,8 @@ fn resolve_any(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
         .or_else(|| intents::silent_quick_command(clause).map(|a| Resolved::Call(a.tool, a.args)))
         .or_else(|| intents::orb_mode_command(clause).map(call("control_orb_mode")))
         .or_else(|| intents::listening_mode_command(clause).map(call("set_listening_mode")))
+        // ("Start the metronome and open the console": his beeps, not a program of that name.)
+        .or_else(|| crate::tones::command(&intents::normalize_phrase(clause), clause).map(call(crate::tones::TOOL)))
         .or_else(|| intents::mixer_command(clause).map(call("control_audio_mixer")))
         .or_else(|| intents::internal_view_command(clause).map(call("open_jai_view")))
         .or_else(|| {
@@ -322,6 +324,15 @@ mod tests {
             assert!(calls[0].starts_with("earth ") && calls[1].starts_with("earth ") && calls[1].to_lowercase().contains("new york"), "{said}: {calls:?}");
         }
         assert_eq!(views("zoom into New York and pause the music"), None, "no Earth up: not the Earth's");
+    }
+
+    /// His beeps are his in a compound too: "start the metronome" is no program to open there.
+    /// One order of theirs with commas in it stays one order.
+    #[test]
+    fn the_metronome_is_his_in_a_compound() {
+        let first = |said: &str| plan(said, &idle()).map(|p| (p.calls.len(), p.calls[0].tool));
+        assert_eq!(first("Start the metronome and open the console"), Some((2, crate::tones::TOOL)));
+        assert_eq!(first("What does dot dot dot, dash dash dash, dot dot dot mean?"), None);
     }
 
     #[test]

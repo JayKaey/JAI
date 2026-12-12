@@ -64,6 +64,25 @@
     "store": {"panel": {"property": "location"}}
   },
   {
+    "id": "night_light.warmth", "os": "kde",
+    "subject": "night ?light|night ?colou?r|blue ?light( filter)?|nachtlicht|nachtfarben?|blaulicht\\w*",
+    "aspect": "warm\\w*|cool\\w*|cold\\w*|bluer|redder|temperatur\\w*|kelvin|wärmer|kälter|kühler|rötlicher|bläulicher",
+    "range": [1000, 6500, 500], "unit": "kelvin", "up": "cool\\w*|cold\\w*|bluer|less warm|kälter|kühler|bläulicher", "down": "warm\\w*|redder|wärmer|rötlicher",
+    "default": 4500, "done": "Night light is at {} now, Sir.",
+    "say": ["make night light warmer", "make the night light cooler", "Nachtlicht wärmer"],
+    "store": {"kconfig": {"file": "kwinrc", "group": "NightColor", "key": "NightTemperature"}}
+  },
+  {
+    "id": "windows.title_bars", "os": "kde",
+    "subject": "title ?bars?|window (borders?|frames?|decorations?)|titelleisten?|fensterrahmen|fensterleisten?",
+    "aspect": "maximi[sz]\\w*|maximiert\\w*",
+    "choices": [["hidden", "hid\\w*|remove\\w*|no|without|don'?t show\\w*|not show\\w*|ohne|keine|nicht (mehr )?(an\\w*|zeig\\w*|ein\\w*)|off|aus|weg|ausblend\\w*|versteck\\w*", "true"], ["shown", "show\\w*|keep\\w*|with|on|an|ein|mit|zeig\\w*|einblend\\w*|behalt\\w*", "false"]],
+    "default": "false", "done": "The title bars of maximised windows are {} now, Sir.",
+    "say": ["hide the title bars of maximized windows", "show the title bars of maximised windows", "Titelleisten maximierter Fenster ausblenden"],
+    "store": {"kconfig": {"file": "kwinrc", "group": "Windows", "key": "BorderlessMaximizedWindows"}},
+    "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
+  },
+  {
     "id": "night_light", "os": "kde",
     "subject": "night ?light|night ?colou?r|blue ?light( filter)?|nachtlicht|nachtfarben?|blaulicht\\w*",
     "choices": [["off", "off|aus|disable\\w*|deaktivier\\w*|stop\\w*|ausschalt\\w*", "false"], ["on", "on|an|ein|enable\\w*|aktivier\\w*|start\\w*|einschalt\\w*", "true"]],
