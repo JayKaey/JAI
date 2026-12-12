@@ -38,10 +38,8 @@ enum Step {
     File(Option<String>),
     /// A key of a KDE config file (file, group, key): written, or deleted.
     Key(&'static str, &'static str, &'static str, Option<String>),
-    /// Plasma's tool with these arguments.
+    /// Plasma's tool with these arguments, and after it KDE's notices of the change (`told`).
     Tool(Vec<String>),
-    /// KDE's notice of a changed scheme, for the programs the tool has not told (`told`).
-    Told,
 }
 
 /// What makes Plasma wear `scheme` (the text of his scheme's file), or with None gives it back
@@ -83,8 +81,8 @@ fn plan(scheme: Option<&str>, has: &Has) -> Vec<Step> {
         steps.push(tool(&[SCHEME]));
     } else if fresh || has.accent.is_some() {
         // (Named again, the scheme in use is not read again; asked for the scheme's own accent,
-        // it is, and the tool then tells Qt's programs alone.)
-        steps.extend([tool(&["--accent-color", "transparent"]), Step::Told]);
+        // it is.)
+        steps.push(tool(&["--accent-color", "transparent"]));
     }
     steps
 }
@@ -129,20 +127,27 @@ async fn carry_out(steps: Vec<Step>) -> Result<(), String> {
                 // colours. A blend begun here with no hold is the one it then finds running. Sir,
                 // 2026-12-12: "It should be immediately applied after selecting a theme".)
                 drop(crate::kde::blocking(|| crate::kde::call::<_, ()>("org.kde.KWin", "/org/kde/KWin/BlendChanges", "org.kde.KWin.BlendChanges", "start", &(0i32,))).await);
-                drop(helper(TOOL, &args.iter().map(String::as_str).collect::<Vec<_>>()).await?)
+                drop(helper(TOOL, &args.iter().map(String::as_str).collect::<Vec<_>>()).await?);
+                drop(crate::kde::blocking(told).await)
             }
-            Step::Told => drop(crate::kde::blocking(told).await),
         }
     }
     Ok(())
 }
 
-/// KDE's notice that the scheme changed, as a changed setting sends it. Plasma's GTK bridge
-/// writes GTK's colours on it (seen live: 0.2 s later); asked for the accent alone, the tool
-/// tells Qt's programs only, and GTK's kept the theme of his start.
+/// KDE's two notices that the colours changed, sent once the tool has written them.
+/// The palette's: Qt's programs and the desktop portal read the colours again. The tool sends
+/// it too, but before its colours are in the file (measured: 4 to 7 ms), and a program that
+/// read at once kept the theme chosen before: Sir chose red and his programs turned blue
+/// (2026-12-12: "my KDE plasma theme changes wrong").
+/// A changed setting's: Plasma's GTK bridge writes GTK's colours (seen live: 0.2 s later);
+/// asked for the accent alone, the tool sends none, and GTK's kept the theme of his start.
 fn told() -> Result<(), String> {
+    let bus = crate::kde::bus()?;
+    // (KGlobalSettings' change of kind 0 is the palette's.)
+    bus.emit_signal(None::<&str>, "/KGlobalSettings", "org.kde.KGlobalSettings", "notifyChange", &(0i32, 0i32)).map_err(|e| e.to_string())?;
     let changed = std::collections::HashMap::from([("General", vec![&b"ColorScheme"[..]])]);
-    crate::kde::bus()?.emit_signal(None::<&str>, "/kdeglobals", "org.kde.kconfig.notify", "ConfigChanged", &(changed,)).map_err(|e| e.to_string())
+    bus.emit_signal(None::<&str>, "/kdeglobals", "org.kde.kconfig.notify", "ConfigChanged", &(changed,)).map_err(|e| e.to_string())
 }
 
 /// What Plasma is to follow: whether it does, and the theme's stored name.
@@ -187,7 +192,8 @@ mod tests {
     use super::*;
 
     /// Plasma takes his scheme once and keeps what Sir had, follows a new theme by the file
-    /// alone, does nothing while all is as asked, and gives back only what it took.
+    /// and the tool reading it anew, does nothing while all is as asked, and gives back only
+    /// what it took.
     #[test]
     fn plasma_wears_his_scheme_and_gives_sirs_back() {
         let own = |key, value: Option<&str>| Step::Key("jairc", "Colours", key, value.map(String::from));
@@ -200,10 +206,9 @@ mod tests {
         // Worn: nothing to do. Another theme: the file, and the tool reads it anew.
         let worn = Has { scheme: Some("JAI".into()), accent: None, file: Some("gold".into()), scheme_before: Some("BreezeDark".into()), accent_before: Some("255,221,0".into()) };
         assert!(plan(Some("gold"), &worn).is_empty());
-        // (GTK's programs are told too: the tool, asked for the accent, tells Qt's alone.)
-        assert_eq!(plan(Some("red"), &worn), [file("red"), tool(&["--accent-color", "transparent"]), Step::Told]);
+        assert_eq!(plan(Some("red"), &worn), [file("red"), tool(&["--accent-color", "transparent"])]);
         // An accent Sir set over it by hand goes, and the scheme is read again without it.
-        assert_eq!(plan(Some("gold"), &Has { accent: Some("0,0,255".into()), ..worn.clone() }), [accent(None), tool(&["--accent-color", "transparent"]), Step::Told]);
+        assert_eq!(plan(Some("gold"), &Has { accent: Some("0,0,255".into()), ..worn.clone() }), [accent(None), tool(&["--accent-color", "transparent"])]);
         // Switched off: Sir's accent and scheme again, and nothing of his own left behind.
         let gone = [own("SchemeBefore", None), own("AccentBefore", None), Step::File(None)];
         assert_eq!(plan(None, &worn)[..2], [accent(Some("255,221,0")), tool(&["BreezeDark"])]);
@@ -227,8 +232,8 @@ mod tests {
         assert_eq!(plan(None, &failed)[..2], back);
     }
 
-    /// On Sir's real desktop: Plasma takes his scheme, a second theme by the file alone, and
-    /// has exactly what it had again afterwards.
+    /// On Sir's real desktop: Plasma takes his scheme, a second theme by its file read anew,
+    /// and has exactly what it had again afterwards.
     #[test]
     #[ignore = "changes Plasma's colour scheme and puts it back: JAI_REAL_COLOURS=1"]
     fn the_real_plasma_takes_his_colours_and_gets_its_own_back() {
@@ -253,6 +258,64 @@ mod tests {
             let after = has().await.unwrap();
             assert_eq!(after.scheme.as_deref(), Some(before.scheme.as_deref().unwrap_or("BreezeLight")));
             assert_eq!((after.accent, after.file, after.scheme_before, after.accent_before), (before.accent, None, None, None));
+        });
+    }
+
+    /// The accent the desktop portal tells: the highlight of its own palette, so what one of
+    /// Qt's programs holds of the scheme.
+    fn portal_accent() -> Option<[u8; 3]> {
+        use zbus::zvariant::{OwnedValue, Value};
+        let (portal, path) = ("org.freedesktop.portal.Desktop", "/org/freedesktop/portal/desktop");
+        let said: OwnedValue = crate::kde::call(portal, path, "org.freedesktop.portal.Settings", "ReadOne", &("org.freedesktop.appearance", "accent-color")).ok()?;
+        let Value::Structure(colour) = &*said else { return None };
+        let part = |i: usize| match colour.fields().get(i) {
+            Some(Value::F64(of_one)) => Some((of_one * 255.0).round() as u8),
+            _ => None,
+        };
+        Some([part(0)?, part(1)?, part(2)?])
+    }
+
+    /// On Sir's real desktop, while it wears his scheme: another theme is at once the one the
+    /// portal tells, not the theme before it (3.20.2 and earlier: always one behind). Tried with
+    /// his own scheme and its accent one step of green apart, which no eye can tell, and his
+    /// own is put back before anything is judged.
+    #[test]
+    #[ignore = "changes Plasma's accent by one step of green and puts it back: JAI_REAL_COLOURS=1"]
+    fn the_portal_tells_the_theme_just_put_on() {
+        if std::env::var("JAI_REAL_COLOURS").is_err() {
+            return eprintln!("skipped: set JAI_REAL_COLOURS=1 inside KDE Plasma");
+        }
+        tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap().block_on(async {
+            // (Told with nothing changed, every program reads the colours it has once more.)
+            crate::kde::blocking(told).await.unwrap().unwrap();
+            let worn = has().await.unwrap();
+            let his = worn.file.clone().filter(|_| worn.scheme.as_deref() == Some(SCHEME)).expect("Plasma does not wear his scheme: switch \"Desktop in his colours\" on first");
+            if worn.accent.is_some() {
+                return eprintln!("skipped: an accent is set over his scheme, and following a theme would take it off");
+            }
+            // (The selection's ground is the accent the portal tells.)
+            let accent = his.split("[Colors:Selection]").nth(1).and_then(|rest| rest.lines().find_map(|line| line.strip_prefix("BackgroundNormal="))).expect("his scheme has a selection");
+            let rgb: Vec<u8> = accent.split(',').map(|part| part.trim().parse().unwrap()).collect();
+            let (own, apart) = ([rgb[0], rgb[1], rgb[2]], [rgb[0], rgb[1] ^ 1, rgb[2]]);
+            let other = his.replace(accent, &format!("{},{},{}", apart[0], apart[1], apart[2]));
+            assert_ne!(other, his);
+            // (The portal answers within milliseconds of the notice; a busy desktop gets seconds.)
+            let tells = |colour: [u8; 3]| async move {
+                for _ in 0..40 {
+                    if crate::kde::blocking(portal_accent).await.ok().flatten() == Some(colour) {
+                        return true;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(250)).await;
+                }
+                false
+            };
+            carry_out(plan(Some(&other), &worn)).await.unwrap();
+            let followed = tells(apart).await;
+            carry_out(plan(Some(&his), &has().await.unwrap())).await.unwrap();
+            let back = tells(own).await;
+            assert_eq!(has().await.unwrap().file.as_deref(), Some(his.as_str()), "his scheme is back as it was");
+            assert!(followed, "the portal still told the colours before");
+            assert!(back, "the portal did not take his own colours back");
         });
     }
 }

@@ -201,7 +201,9 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   panels, menus, window frames, buttons and the selection. He writes a scheme called JAI from
   the theme's colours (`~/.local/share/color-schemes/JAI.colors`) and puts it on with Plasma's
   own `plasma-apply-colorscheme`, again whenever his theme changes: at once, with KWin's blend
-  and no hold before it, and GTK programs are told too. A Plasma style that brings colours of
+  and no hold before it. Once the tool has written the colours he tells KDE's and GTK's
+  programs himself (the tool's own notice comes before its colours do, and a program that
+  read at once kept the theme before). A Plasma style that brings colours of
   its own (a `colors` file in its folder) keeps them, as does a window decoration drawn from
   fixed pictures: such a taskbar or frame follows no colour scheme, his neither. "Give Plasma
   its own colours back" (or the switch "Desktop in his colours" under LOOK in his settings)

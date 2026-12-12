@@ -111,6 +111,7 @@ pub const RELEASES: &[Release] = &[
             fixed("Plasma's colours without the wait", "Plasma blends to a new theme at once, and GTK programs take it too, not at his next start."),
             fixed("No stray \"egui window\"", "An empty framed window no longer flickers over his windows after another one was closed."),
             fixed("Windows numbered right", "A closed window is no longer counted: his only open window wears \"01\" again, not \"02\"."),
+            fixed("Plasma in the theme you chose", "KDE's programs showed the theme chosen before it. Now they take the one you choose, at once."),
         ],
     },
     Release {
