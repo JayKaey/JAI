@@ -351,12 +351,14 @@ impl WorkspaceCanvas {
         self.selection_revision += 1;
     }
 
-    /// Asks every workspace window (and the HUD, which registers them) to repaint.
+    /// Asks every workspace window that stands (and the HUD, which registers them) to repaint.
+    /// (One that is new or hidden has no window: the HUD's frame gives it one,
+    /// `gui::wake_window`.)
     fn repaint_all(&self) {
         if let Some(ctx) = &self.ctx {
             ctx.request_repaint_of(ViewportId::ROOT);
             for w in &self.windows {
-                ctx.request_repaint_of(viewport_id(w.id));
+                crate::gui::wake_window(ctx, viewport_id(w.id));
             }
         }
     }
@@ -634,7 +636,7 @@ pub fn show(ctx: &egui::Context, app: &Jai, rt: &Handle) {
         if rev != c.seen_research {
             c.seen_research = rev;
             for w in c.windows.iter().filter(|w| matches!(w.kind, SpatialWindowKind::LiveCrawlerStream | SpatialWindowKind::KnowledgeGraphPinboard)) {
-                ctx.request_repaint_of(viewport_id(w.id));
+                crate::gui::wake_window(ctx, viewport_id(w.id));
             }
         }
         c.windows.iter().filter(|w| !w.hidden).map(|w| (w.id, w.title(), w.spawn_at, w.spawn_size, w.ghost, w.pinned || w.ghost)).collect()
@@ -1272,7 +1274,7 @@ fn pick(c: &mut WorkspaceCanvas, ctx: &egui::Context, p: GraphPick, snap: &Missi
         GraphPick::Question(_) | GraphPick::Hub => c.select(None, None),
     }
     for w in &c.windows {
-        ctx.request_repaint_of(viewport_id(w.id));
+        crate::gui::wake_window(ctx, viewport_id(w.id));
     }
 }
 

@@ -4214,7 +4214,7 @@ fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, gaming: bool) {
 /// alone (`x11::tend_orb`), and shows itself once it has drawn.
 #[cfg(not(windows))]
 fn tend_orb_window(ctx: &egui::Context, viewport: ViewportId, above: bool, clicks: &[[i32; 4]]) {
-    if wm::tend_orb(crate::wallpaper::ORB_TITLE, above, clicks) == Some(false) && ctx.cumulative_pass_nr_for(viewport) > 0 {
+    if wm::tend_orb(crate::wallpaper::ORB_TITLE, above, clicks) == Some(false) && window_stands(ctx, viewport) {
         ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
     }
 }
@@ -4258,8 +4258,7 @@ fn corner_orb_ui(ui: &mut Ui, emblem: &Core, c: &CornerOrbContent) -> OrbClick {
     let size = all.height().min(c.orb_px / ui.ctx().pixels_per_point());
     let orb = Rect::from_min_size(pos2(all.center().x - size / 2.0, all.top()), Vec2::splat(size));
     // (On its way it is nobody's to press: it crosses whatever stands between the emblem and its
-    // corner, and over a pointer at rest there it raised its tooltip, a ghost of a window on
-    // Sir's console, 2026-12-12.)
+    // corner, and over a pointer at rest there it raised its tooltip.)
     let response = ui.allocate_rect(orb, if c.resting { Sense::click_and_drag() } else { Sense::hover() });
     if response.drag_started_by(egui::PointerButton::Primary) {
         did = OrbClick::Drag;
@@ -6922,6 +6921,10 @@ fn step_os_glides(ctx: &egui::Context) {
         return;
     }
     glides.retain(|(viewport, from, to, since)| {
+        // (Closed on its way: its glide ends with it.)
+        if !window_stands(ctx, *viewport) {
+            return false;
+        }
         let t = (since.elapsed().as_secs_f32() / crate::hud_dock::GLIDE.as_secs_f32()).min(1.0);
         let eased = 1.0 - (1.0 - t).powi(3);
         ctx.send_viewport_cmd_to(*viewport, ViewportCommand::OuterPosition((*from + (*to - *from) * eased).round()));
@@ -8112,6 +8115,41 @@ pub(crate) fn piece_window_gone(viewport: ViewportId) {
     lock(&DETACHED_MOTIONS).forget(viewport);
 }
 
+/// Whether `viewport` is a window that stands: egui knows it, and it has drawn. One that does
+/// not is never named to egui: asked to draw again or sent a command, egui makes it, and
+/// anywhere but at the end of the board's own frame that is a window on the screen, empty, in
+/// the desktop's frame and titled "egui window", until the board's next frame. (Sir,
+/// 2026-12-12, with a picture of it over his pairing window: "this is the visual bug I mean
+/// that appears".)
+fn window_stands(ctx: &egui::Context, viewport: ViewportId) -> bool {
+    ctx.cumulative_pass_nr_for(viewport) > 0
+}
+
+/// Window `viewport` draws again, if it stands (`window_stands`).
+pub(crate) fn wake_window(ctx: &egui::Context, viewport: ViewportId) {
+    if window_stands(ctx, viewport) {
+        ctx.request_repaint_of(viewport);
+    }
+}
+
+/// From the board's frame: a window of his that is gone leaves nothing behind. (A view that is
+/// simply no longer asked for once it is closed, the settings, the changes list, a text window,
+/// was never forgotten: it kept its place in the count, so the next window wore "02" as the
+/// only one, and when the numbers moved every window with his bar asked it to draw again,
+/// frame after frame. Until then only where it had stood was forgotten: a leader from the core
+/// to nothing, seen by Sir on 2026-11-19.)
+fn forget_gone_windows(ctx: &egui::Context) {
+    // (A session without windows has none to forget, and its board never forgets another
+    // context's: the tests share this table.)
+    if ctx.embed_viewports() {
+        return;
+    }
+    let mut motions = lock(&DETACHED_MOTIONS);
+    for viewport in motions.gone(|viewport| window_stands(ctx, *viewport)) {
+        motions.forget(viewport);
+    }
+}
+
 /// Whether the board's pieces stand in windows of their own: wherever the HUD has windows to
 /// give (all but an offscreen session).
 pub(crate) fn pieces_in_windows(ctx: &egui::Context) -> bool {
@@ -8170,10 +8208,8 @@ fn reveal_when_drawn(ctx: &egui::Context) {
 fn own_window_rects(ctx: &egui::Context) -> Vec<(Rect, f32)> {
     let Some(board) = ctx.input(|i| i.viewport().inner_rect) else { return Vec::new() };
     let windows: std::collections::HashMap<ViewportId, bool> = ctx.input(|i| i.raw.viewports.iter().map(|(id, v)| (*id, v.minimized == Some(true))).collect());
-    let mut motions = lock(&DETACHED_MOTIONS);
-    // (A window gone without its exit, a widget closed by its key or a text window, left where
-    // it stood behind: a leader from the core to nothing, seen by Sir on 2026-11-19.)
-    motions.rects.retain(|viewport, _| windows.contains_key(viewport));
+    // (A window that is gone has no leader: it is not among `windows`.)
+    let motions = lock(&DETACHED_MOTIONS);
     let since = |viewport: &ViewportId| motions.shown.get(viewport).map_or(f32::INFINITY, |(_, at, _)| at.elapsed().as_secs_f32() * 1000.0);
     let mut rects: Vec<(Rect, f32)> = motions
         .rects
@@ -8273,7 +8309,7 @@ pub(super) fn bar_title(ui: &mut Ui, ctx: &egui::Context, id: &str, title: &str,
         (number, motions.stale(viewport))
     };
     for other in stale {
-        ctx.request_repaint_of(other);
+        wake_window(ctx, other);
     }
     let theme = crate::holo::theme();
     // The tab stands in the window's own corner, outside the room its content has.
@@ -8415,6 +8451,11 @@ impl DetachedMotions {
     fn viewport_of(&self, id: &str) -> Option<ViewportId> {
         let shows = self.barred.iter().find(|(_, view)| *view == id).map(|(v, _)| *v);
         shows.or_else(|| self.named.iter().find(|(_, (known_as, _))| known_as == id).map(|(v, _)| *v))
+    }
+
+    /// The windows something is kept of that no longer stand (`stands` says which do).
+    fn gone(&self, stands: impl Fn(&ViewportId) -> bool) -> Vec<ViewportId> {
+        self.shown.keys().chain(self.rects.keys()).filter(|viewport| !stands(*viewport)).copied().collect()
     }
 
     fn forget(&mut self, viewport: ViewportId) {
@@ -8563,7 +8604,7 @@ pub(super) fn detached_keep(ctx: &egui::Context, viewport: ViewportId, open: boo
             false
         }
         // (Its viewport is still there: it was up in the last frame.)
-        None if ctx.cumulative_pass_nr_for(viewport) > 0 && motions.shown.contains_key(&viewport) && !windows_still(ctx) => {
+        None if window_stands(ctx, viewport) && motions.shown.contains_key(&viewport) && !windows_still(ctx) => {
             motions.leaving.insert(viewport, (Instant::now(), false));
             info!("[HUD] A window of its own plays its exit ({viewport:?})");
             ctx.request_repaint();
@@ -9965,6 +10006,7 @@ impl HudApp {
             drill.step(ctx, self.hwnd);
         }
         crate::window_drill::begin_frame();
+        forget_gone_windows(ctx);
         let now = Instant::now();
         // Clamped: the first frame after an idle second never makes an animation jump.
         let dt = crate::holo_core::safe_dt(now.duration_since(self.last_frame).as_secs_f32());
@@ -11741,6 +11783,80 @@ mod tests {
         crate::hud_dock::set_all_own(was);
     }
 
+    /// 2026-12-12, Sir, with a picture: over his pairing window, the only one open and yet
+    /// numbered "02", stood an empty window in the desktop's frame, titled "egui window", again
+    /// and again while the mouse was over it. The settings, closed with the console by "close
+    /// the windows", were simply no longer asked for and never forgotten; their number was no
+    /// longer theirs, so every frame of a window with his bar asked them to draw again, and
+    /// egui makes a window it is asked for. The frames as eframe runs them.
+    #[test]
+    fn a_closed_window_is_never_asked_to_draw_again() {
+        let _g = crate::hud_dock::test_lock();
+        let was = crate::hud_dock::all_own();
+        crate::hud_dock::set_all_own(true);
+        let ctx = egui::Context::default();
+        holo::install_fonts(&ctx);
+        ctx.set_embed_viewports(false);
+        let ids = ["test_ghost_console", "test_ghost_settings", "test_ghost_pairing"];
+        let [console, settings, pairing] = ids.map(|id| ViewportId::from_hash_of(format!("jai_block_{id}")));
+        let input = |at: ViewportId| {
+            let mut input = egui::RawInput { viewport_id: at, ..Default::default() };
+            input.viewports.insert(at, egui::ViewportInfo::default());
+            input
+        };
+        // A frame of the board that asks for the views `open` (`tidy`: as it begins, it forgets
+        // the windows that are gone); what egui holds after it.
+        let board = |open: &[usize], tidy: bool| {
+            let run = |ctx: &egui::Context| {
+                if tidy {
+                    forget_gone_windows(ctx);
+                }
+                for k in open {
+                    own_block(ctx, ids[*k], ids[*k], [400.0, 300.0], 1, true, |ui| {
+                        ui.label("x");
+                    });
+                }
+            };
+            ctx.run(input(ViewportId::ROOT), run).viewport_output
+        };
+        // A window's own frame; the windows egui holds after it.
+        let window = |of: &egui::ViewportIdMap<egui::ViewportOutput>, viewport: ViewportId| -> Vec<ViewportId> {
+            let cb = of.get(&viewport).and_then(|v| v.viewport_ui_cb.clone()).expect("its window");
+            ctx.run(input(viewport), |ctx| (*cb)(ctx)).viewport_output.into_keys().collect()
+        };
+        // The console comes up, then the settings: "01" and "02".
+        let both = board(&[0, 1], false);
+        window(&both, console);
+        window(&both, settings);
+        // "Close the windows": the settings are no longer asked for; the console plays its exit
+        // and is forgotten with it (`detached_keep`).
+        board(&[0], false);
+        lock(&DETACHED_MOTIONS).forget(console);
+        board(&[], false);
+        let stale = lock(&DETACHED_MOTIONS).stale(pairing).contains(&settings);
+        // The pairing window comes up, and draws before the board's next frame.
+        let one = board(&[2], false);
+        let held = window(&one, pairing);
+        let wore = lock(&DETACHED_MOTIONS).number(pairing);
+        // The board's next frame forgets the settings, and the pairing window draws again.
+        let one = board(&[2], true);
+        window(&one, pairing);
+        let (wears, known) = {
+            let motions = lock(&DETACHED_MOTIONS);
+            (motions.number(pairing), [settings, pairing].map(|v| motions.barred.contains_key(&v)))
+        };
+        for (id, viewport) in ids.iter().zip([console, settings, pairing]) {
+            crate::hud_dock::window_gone(id);
+            lock(&DETACHED_MOTIONS).forget(viewport);
+            lock(&OWN_DRAWN).remove(&viewport);
+        }
+        crate::hud_dock::set_all_own(was);
+        assert!(stale, "the settings' number is no longer theirs: the case Sir met");
+        assert!(held.iter().all(|v| [ViewportId::ROOT, pairing].contains(v)), "a window nobody asked for stands: {held:?}");
+        assert_eq!(known, [false, true], "the settings are forgotten, the pairing window is not");
+        assert!(wears < wore, "the window that is gone is no longer counted: \"{wore:02}\", then \"{wears:02}\"");
+    }
+
     /// 2026-11-14, Sir: "I want to be able to drag the windows JAI creates". Only the letters
     /// of a window's title took a drag. Its bare ground moves it now (the title row, a margin,
     /// an empty part), and a key on that ground still takes its click.
@@ -12007,6 +12123,8 @@ mod tests {
     /// screen, minimised or gone (closed without its exit: a widget's CLOSE) has no leader.
     #[test]
     fn the_board_draws_its_leaders_to_his_windows() {
+        // (Another test's board forgets windows that do not stand in its own session.)
+        let _g = crate::hud_dock::test_lock();
         let board = Rect::from_min_size(pos2(2560.0, 0.0), vec2(2560.0, 1440.0));
         let [beside, leaving, elsewhere, gone, small] = ["a", "b", "c", "d", "e"].map(|k| ViewportId::from_hash_of(("leader_probe", k)));
         let stands = |x: f32| Rect::from_min_size(pos2(x, 400.0), vec2(600.0, 420.0));
@@ -12027,13 +12145,12 @@ mod tests {
         }
         let mut rects = Vec::new();
         let _ = ctx.run(input, |ctx| rects = own_window_rects(ctx).into_iter().map(|(rect, _)| rect).collect());
-        let forgot_the_gone = !lock(&DETACHED_MOTIONS).rects.contains_key(&gone);
         for viewport in [beside, leaving, elsewhere, gone, small] {
             lock(&DETACHED_MOTIONS).forget(viewport);
         }
         assert!(rects.contains(&stands(1700.0)), "his window, in the board's points: {rects:?}");
         assert!(!rects.contains(&stands(100.0)) && !rects.contains(&stands(300.0 - 2560.0)), "none to a leaving window or to another screen: {rects:?}");
-        assert!(!rects.contains(&stands(900.0)) && forgot_the_gone, "none to a window that is gone, and where it stood is forgotten: {rects:?}");
+        assert!(!rects.contains(&stands(900.0)), "none to a window that is gone: {rects:?}");
         assert!(!rects.contains(&stands(1300.0)), "none to a minimised window: {rects:?}");
         let core = pos2(1280.0, 720.0);
         let (from, to) = crate::holo_stage::leader(core, 300.0, stands(1700.0)).expect("a leader");

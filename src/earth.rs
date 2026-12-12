@@ -3789,11 +3789,12 @@ fn deliver(arrival: Arrival) {
     wake();
 }
 
-/// Something for the Earth arrived: the window that draws it paints again.
+/// Something for the Earth arrived: the window that draws it paints again. (If it still
+/// stands: what arrives after it closed asks no window that is gone, `gui::wake_window`.)
 pub(crate) fn wake() {
     crate::gui::refresh();
     if let Some((ctx, viewport)) = crate::crash_guard::lock(&WAKER).clone() {
-        ctx.request_repaint_of(viewport);
+        crate::gui::wake_window(&ctx, viewport);
     }
 }
 
