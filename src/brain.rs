@@ -2048,6 +2048,7 @@ impl Brain {
             return Some(Intent::Tool { name: "close_application", args: json!({ "app_name": culprit, "force": true }) });
         }
         if intents::is_negation(text) {
+            crate::ask_first::drop_it();
             return focus.take_offer().map(|_| Intent::Answer("Very well, Sir.".into()));
         }
         if !intents::is_affirmation(text) {
@@ -2068,6 +2069,11 @@ impl Brain {
             let last = turn.iter().rev().filter(|m| m["role"] == "assistant").find_map(|m| m["content"].as_str().filter(|c| !c.trim().is_empty()).map(String::from));
             (last?, acted)
         };
+        // (His own question, answered after its time: the call it was about.)
+        if let Some(held) = (!crate::live_self_tester::dry()).then(|| crate::ask_first::late(&last)).flatten() {
+            info!("[ASK] '{text}': yes, after its time. {} {} is carried out", held.tool, held.args);
+            return Some(Intent::Tool { name: crate::ask_first::lasting_name(&held.tool), args: held.args });
+        }
         let actions = intents::reply_actions(&last);
         let action = actions.iter().find(|a| a.offer).or_else(|| (!acted).then(|| actions.first()).flatten())?.clone();
         info!("[OFFER] '{text}' confirms the previous reply's {} {}", action.name, action.args);

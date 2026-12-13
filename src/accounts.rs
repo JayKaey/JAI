@@ -824,6 +824,7 @@ pub fn grants(definitions: &[Value]) -> Vec<Grant> {
     grants.push(Grant { tool: POWER.into(), about: "Shut down, restart, sleep or lock this PC".into(), values: Vec::new() });
     // (Root on J.A.I.OS is the kit's, with no schema of the model's: its actions one by one.)
     grants.push(Grant { tool: crate::os_orders::TOOL.into(), about: "Root on J.A.I.OS: install, remove, update, roll back, run as root".into(), values: crate::os_orders::ACTIONS.iter().map(|a| format!("action={a}")).collect() });
+    grants.push(Grant { tool: crate::github_install::TOOL.into(), about: "Programs from GitHub: install, remove, see how far it is".into(), values: ["install", "remove", "stop", "status", "list", "show"].iter().map(|a| format!("action={a}")).collect() });
     grants.sort_by(|a, b| a.tool.cmp(&b.tool));
     grants
 }

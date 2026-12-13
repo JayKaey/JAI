@@ -205,6 +205,14 @@ const CANON: &[(&str, &str)] = &[
     ("phone.ring", "find my phone"),
     ("phone.wifi_off", "turn off wi-fi on my phone"),
     ("phone.volume", "set the volume on my phone to 40"),
+    // --- programs from GitHub (`github_install`)
+    ("github.screen", "install that on my screen"),
+    ("github.name", "install local send from github"),
+    ("github.link", "install github.com/localsend/localsend"),
+    ("github.copied", "install the link I copied"),
+    ("github.status", "how far is the installation"),
+    ("github.stop", "stop the installation"),
+    ("github.list", "what have you installed from github"),
 ];
 
 /// Other wordings of an order whose road counts as its own (the same thing by another of the

@@ -278,14 +278,16 @@ pub fn dismiss_offer() {
 pub fn accept_by_voice(text: &str) -> Option<String> {
     static YES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|ja|jo|jep)(?:\s+(?:please|bitte|do\s+it|do\s+that|go\s+ahead|mach\s+das|mach\s+es|mach))?|do\s+it|do\s+that|go\s+ahead|go\s+on|please\s+do|mach\s+das|mach\s+es|mach\s+schon)$").expect("valid yes regex"));
     static NO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:no|nope|nah|no\s+thanks|don'?t|leave\s+it|never\s+mind|nein|lass\s+(?:es|das))$").expect("valid no regex"));
-    offered()?;
+    let (order, _) = offered()?;
     let said: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '\'').collect();
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
     if NO.is_match(&said) {
         dismiss_offer();
         return None;
     }
-    if YES.is_match(&said) { accept() } else { None }
+    // ("Shall I install them?" is the offer to upgrade the apps.)
+    let installs = order.starts_with("upgrade") && matches!(said.trim_start_matches("yes ").trim_start_matches("ja "), "install it" | "install them" | "installier sie" | "installiere sie");
+    if YES.is_match(&said) || installs { accept() } else { None }
 }
 
 // ---------------------------------------------------------------------------- microphone ----
@@ -654,6 +656,11 @@ mod tests {
         assert!(offered().is_none(), "a plain no takes it away");
         offer("mute discord");
         assert_eq!(accept_by_voice("Ja, mach das").as_deref(), Some("mute discord"));
+        offer("upgrade all apps with discover");
+        assert_eq!(accept_by_voice("Yes, install them.").as_deref(), Some("upgrade all apps with discover"));
+        offer("Open Spotify");
+        assert_eq!(accept_by_voice("install it"), None);
+        dismiss_offer();
         // An offer nobody answers lapses.
         *lock(&OFFER) = Some(("old".into(), Instant::now() - OFFER_FOR - Duration::from_millis(10)));
         assert!(offered().is_none() && accept_by_voice("yes").is_none());

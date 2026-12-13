@@ -89,12 +89,18 @@ fn items() -> Vec<(String, String, String)> {
 }
 
 /// The page title in a browser's window title: "Rust Book — Mozilla Firefox" is "Rust Book".
-fn page_title(window: &str) -> String {
+pub(crate) fn page_title(window: &str) -> String {
     let cut = [" — ", " – ", " - "].iter().filter_map(|sep| window.rfind(sep).map(|i| (i, sep.len()))).max_by_key(|(i, _)| *i);
     match cut {
         Some((i, _)) if BROWSERS.iter().any(|b| window[i..].to_lowercase().contains(b)) => window[..i].trim().to_string(),
         _ => window.trim().to_string(),
     }
+}
+
+/// Whether a program (its process, its window's class) is a browser.
+pub(crate) fn is_browser(program: &str) -> bool {
+    let program = program.to_lowercase();
+    BROWSERS.iter().any(|b| program.contains(b))
 }
 
 fn is_url(text: &str) -> bool {
@@ -105,7 +111,7 @@ fn is_url(text: &str) -> bool {
 /// The page Sir is on: (address, title). `front`: the window in front (title, process); `clips`:
 /// what he copied, newest first; `opened`: the last site J.A.I. opened for him.
 pub fn page(front: Option<(&str, &str)>, clips: &[String], opened: Option<&str>) -> Result<(String, String), String> {
-    let browser = front.filter(|(_, process)| BROWSERS.iter().any(|b| process.to_lowercase().contains(b)));
+    let browser = front.filter(|(_, process)| is_browser(process));
     if let Some((title, _)) = browser {
         let t = title.to_lowercase();
         if ["private browsing", "incognito", "inprivate", "privates fenster", "privater modus", "inkognito"].iter().any(|p| t.contains(p)) {

@@ -76,6 +76,9 @@ mod departures_view;
 /// The duplicate files Sir asked for.
 #[path = "gui_duplicates.rs"]
 mod duplicates_view;
+/// An installation from GitHub at work.
+#[path = "gui_github.rs"]
+mod github_view;
 /// His workshop at work.
 #[path = "gui_workshop.rs"]
 mod workshop_view;
@@ -6759,6 +6762,7 @@ impl HudApp {
         departures_view::show(ctx, &self.rt); // live layers (C1)
         duplicates_view::show(ctx);
         workshop_view::show(ctx);
+        github_view::show(ctx);
         // The spatial workspace: floating glass windows.
         crate::workspace_canvas::show(ctx, &self.app, &self.rt);
         self.workout.show(ctx, &self.palette, &self.app, &self.rt);
@@ -10491,8 +10495,11 @@ impl HudApp {
             if let Some((work, _)) = self.orb_out_on {
                 info!("[DESKTOP] The orb leaves the background for the monitor at {},{} (the emblem is covered)", work[0], work[1]);
             }
-            // (What was said before it came out is not what it comes out for.)
-            self.orb_words = (last(Speaker::Sir), last(Speaker::Jai), now);
+            // (What was said before it came out is not what it comes out for. An instant answer is
+            // there in the very frame it sets out: the last seconds are this exchange.)
+            let fresh = (chrono::Local::now() - chrono::Duration::seconds(3)).format("%H:%M:%S").to_string()..=clock_now();
+            let before = |who: Speaker| m.messages.iter().rev().find(|l| l.who == who && !l.text.trim().is_empty() && !fresh.contains(&l.at)).map(|l| l.text.trim().to_string()).unwrap_or_default();
+            self.orb_words = (before(Speaker::Sir), before(Speaker::Jai), now);
         }
         // What is being said, beside it once it rests: Sir's line and his answer, when they are
         // of this exchange.

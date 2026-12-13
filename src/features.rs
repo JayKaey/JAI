@@ -457,7 +457,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     // ---- Media Grabber ----
     let url = URL.find(text).map(|m| m.as_str().to_string());
     let media_words = has(&lower, &["as mp3", "as an mp3", "as mp4", "as an mp4", "as wav", "as a wav", "rip the audio", "extract the audio", "download this video", "download the video", "download that video", "download this song", "download the song", "download this as", "download it as", "grab this video", "grab the audio"]);
-    if media_words || (url.is_some() && has(&lower, &["download", "grab", "rip"])) {
+    // (A GitHub project's address is the installer's: "install …/ripgrep" holds "rip".)
+    let installs = || crate::github_install::command(&crate::intents::normalize_phrase(text), text).is_some();
+    if media_words || (url.is_some() && has(&lower, &["download", "grab", "rip"]) && !installs()) {
         let format = if has(&lower, &["wav"]) {
             "wav"
         } else if has(&lower, &["mp3", "audio", "song", "music"]) {

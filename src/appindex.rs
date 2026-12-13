@@ -365,9 +365,9 @@ fn expand_env(s: &str) -> String {
     out
 }
 
+/// The folders the menu entries lie in.
 #[cfg(not(windows))]
-fn scan() -> Vec<AppEntry> {
-    let mut out = Vec::new();
+pub(crate) fn menu_folders() -> Vec<PathBuf> {
     let mut roots = vec![
         PathBuf::from("/usr/share/applications"),
         PathBuf::from("/usr/local/share/applications"),
@@ -378,7 +378,13 @@ fn scan() -> Vec<AppEntry> {
         roots.push(home.join(".local/share/applications"));
         roots.push(home.join(".local/share/flatpak/exports/share/applications"));
     }
-    for root in roots {
+    roots
+}
+
+#[cfg(not(windows))]
+fn scan() -> Vec<AppEntry> {
+    let mut out = Vec::new();
+    for root in menu_folders() {
         walk(&root, 2, &mut |path| {
             if path.extension().and_then(|e| e.to_str()) != Some("desktop") {
                 return;

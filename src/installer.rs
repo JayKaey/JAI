@@ -97,7 +97,7 @@ fn program(exe: &Path) -> Result<(), String> {
 
 /// Windows' own tar (Windows 10 and later carry one that reads zip).
 #[cfg(windows)]
-fn tar() -> PathBuf {
+pub(crate) fn tar() -> PathBuf {
     std::env::var_os("SystemRoot").map_or_else(|| PathBuf::from("tar.exe"), |root| PathBuf::from(root).join("System32").join("tar.exe"))
 }
 
@@ -170,19 +170,27 @@ pub async fn install(config: &ConfigStore, said: impl Fn(String) + Sync) -> Resu
 /// J.A.I. in the Start menu.
 #[cfg(windows)]
 fn start_menu(exe: &Path) -> Result<(), String> {
+    shortcut(exe, "JAI", "J.A.I.").map(drop)
+}
+
+/// A program in the Start menu, under `name`: the shortcut's own file.
+#[cfg(windows)]
+pub(crate) fn shortcut(exe: &Path, name: &str, about: &str) -> Result<PathBuf, String> {
     use windows::core::{Interface, HSTRING};
     use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED};
     use windows::Win32::UI::Shell::{IShellLinkW, ShellLink};
     let programs = PathBuf::from(std::env::var_os("APPDATA").ok_or("no APPDATA")?).join(r"Microsoft\Windows\Start Menu\Programs");
     let folder = exe.parent().unwrap_or(Path::new("."));
+    let file = programs.join(format!("{name}.lnk"));
     unsafe {
         let _ = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
         let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER).map_err(|e| e.to_string())?;
         link.SetPath(&HSTRING::from(exe.as_os_str())).map_err(|e| e.to_string())?;
         link.SetWorkingDirectory(&HSTRING::from(folder.as_os_str())).map_err(|e| e.to_string())?;
-        link.SetDescription(&HSTRING::from("J.A.I.")).map_err(|e| e.to_string())?;
-        link.cast::<IPersistFile>().map_err(|e| e.to_string())?.Save(&HSTRING::from(programs.join("JAI.lnk").as_os_str()), true).map_err(|e| e.to_string())
+        link.SetDescription(&HSTRING::from(about)).map_err(|e| e.to_string())?;
+        link.cast::<IPersistFile>().map_err(|e| e.to_string())?.Save(&HSTRING::from(file.as_os_str()), true).map_err(|e| e.to_string())?;
     }
+    Ok(file)
 }
 
 /// eSpeak NG out of the setup on Windows (beside this program; Linux has its own package), and

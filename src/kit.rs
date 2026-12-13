@@ -80,6 +80,7 @@ pub const TOOLS: &[&str] = &[
     crate::kit_dev::TOOL,
     crate::feeds::TOOL,
     crate::whatsapp_media::TOOL,
+    crate::github_install::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -106,7 +107,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
     let s = s.trim();
     // (An order for another PC first: "open the earth on Max's PC" is Max's PC's to carry out.
     // Then games: "whenever I start GTA, …" is a game's routine, not a whenever-rule.)
-    crate::fleet::command(s).map(|a| ("other_pc", a)).or_else(|| crate::kit_games::command(s).map(|a| ("games", a)))
+    // (The installer before the games: "how far is the download" is its own while it installs.)
+    crate::fleet::command(s).map(|a| ("other_pc", a)).or_else(|| crate::github_install::command(s, original).map(|a| (crate::github_install::TOOL, a))).or_else(|| crate::kit_games::command(s).map(|a| ("games", a)))
         .or_else(|| crate::dualboot::command(s).map(|a| (crate::dualboot::TOOL, a)))
         .or_else(|| NEXT_LESSON.is_match(s.trim_end_matches(['?', '.', '!'])).then(|| ("next_lesson", serde_json::json!({}))))
         // (The system's own orders on J.A.I.OS: "install …", "run … as root" hold any word.)
@@ -176,6 +178,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // (Putting an order off is not asked here: `later::order` reads the whole sentence,
         // before every other rule. These are the list and the orders that drop one.)
         .or_else(|| crate::later::command(s).map(|a| (crate::later::TOOL, a)))
+        // ("Install <anything>" after everything that knows what it installs.)
+        .or_else(|| crate::github_install::by_name_alone(s, original).map(|a| (crate::github_install::TOOL, a)))
 }
 
 /// Carries out a kit tool.
@@ -243,6 +247,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
         crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
         crate::feeds::TOOL => crate::feeds::run(args).await,
+        crate::github_install::TOOL => crate::github_install::tool(args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }

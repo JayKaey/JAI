@@ -779,7 +779,7 @@ async fn launch_entry(entry: &crate::appindex::AppEntry, args: &[String]) -> Res
 
 /// A program of the command line runs in a terminal: started bare, nothing of it would be seen.
 #[cfg(not(windows))]
-fn in_terminal(program: &str, args: &[String]) -> Result<(), String> {
+pub(crate) fn in_terminal(program: &str, args: &[String]) -> Result<(), String> {
     const TERMINALS: &[(&str, &[&str])] =
         &[("kitty", &["--hold"]), ("konsole", &["--hold", "-e"]), ("alacritty", &["--hold", "-e"]), ("foot", &["--hold"]), ("gnome-terminal", &["--"]), ("xterm", &["-hold", "-e"])];
     let (terminal, flags) = TERMINALS.iter().find(|(bin, _)| which(bin).is_some()).ok_or("there is no terminal to run it in")?;

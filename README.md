@@ -680,6 +680,42 @@ Each setting is a recipe in `assets/pc_settings.json`: where the setting lives, 
 and its values. A new one needs no code. Anything else about the desktop goes to the Workshop,
 which finds the setting's file and asks before it changes it.
 
+## Programs from GitHub
+
+"Install that on my screen" with a GitHub page open, "install https://github.com/owner/project",
+"install the link I copied", or only a name: "install LocalSend", "installiere Obsidian". He finds
+the project, works out how it gets onto this PC, installs it and checks that the PC has all it needs
+(a program of the terminal he also starts once).
+
+- **Finding it.** On the screen he reads the browser's window title, then the addresses in sight,
+  then the page's name. A name is looked up with GitHub's search ("rip grep" is ripgrep). Where it is
+  not plain which project is meant, or the project is little known, he says whose it is and asks.
+  "Yes" or "install it" is the answer, and it may come late: the window keeps the question, with
+  a key that opens the project's page.
+- **Installing it**, the first way that works:
+  1. the release's file for this system and processor, checked against GitHub's checksum: an
+     AppImage, an archive, a bare program, on Windows also a setup (run quietly where its kind is known);
+  2. Flathub or the system's own package of the same project (pacman, after KDE has asked for the
+     password), on Windows winget;
+  3. another distribution's package, unpacked;
+  4. its source: Cargo, Go, npm, Python, CMake, Meson, configure, make or a script. Missing tools and
+     libraries come from pacman. Building runs at the lowest priority and waits while a game runs.
+- **Where it goes.** A folder of its own (`~/.local/opt/<name>`, on Windows
+  `%LOCALAPPDATA%\Programs\<name>`), a launcher in `~/.local/bin` and, when it has windows, an entry in
+  the applications menu. A command the system has already is not shadowed: his is `<name>-github`.
+  A program that is on the PC already he asks about first, and what was there before him he never
+  takes off.
+- **The window** shows each step, how much of the download or the build is there and how fast it
+  comes, and what the tools print. STOP ends it and leaves nothing behind; a version that was there
+  before comes back. When it is in, OPEN starts it and REMOVE takes it off again.
+- **What cannot be installed he says, and why**: made for macOS only, a library and no program, a
+  web app for a server, something the PC lacks, or the line the build ended with.
+
+"How far is the installation?", "stop the installation", "what have you installed?", "update
+LocalSend" and "uninstall LocalSend" (he asks first, and leaves alone what he did not install) work by
+voice too. He asks GitHub without an
+account, which allows 60 questions an hour: enough for a dozen installations.
+
 ## The Workshop
 
 What no tool of his does, and coding, goes to his workshop: "code me a pomodoro timer app in
@@ -989,6 +1025,10 @@ Desktop settings by word and the Workshop need nothing more. The settings use `q
 `kreadconfig6`/`kwriteconfig6`, which come with every Plasma. The Workshop's engine on the card
 is llama.cpp's Vulkan build, fetched on its first job, and uses the same `vulkan-icd-loader` as
 Whisper.
+
+Programs from GitHub need nothing more either: archives are unpacked by `bsdtar`, which pacman itself
+brings, and a build's tools are installed when the first project asks for them. With `flatpak` there,
+Flathub is asked as well.
 
 On an NVIDIA card both engines keep their buffers in the card's own memory
 (`GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM`): without Resizable BAR the processor sees the card

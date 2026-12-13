@@ -300,19 +300,30 @@ pub fn hold(order: &str, tool: &str, args: &Value, question: &str) {
 /// What he is waiting to hear a yes to: the question and how much of its time is left (1 … 0).
 /// For the HUD, which shows it with its two keys.
 pub fn pending() -> Option<(String, f32)> {
-    waiting(|held| match held.as_ref() {
-        Some(h) if h.until > Instant::now() => Some((h.question.clone(), ((h.until - Instant::now()).as_secs_f32() / WAITS.as_secs_f32()).clamp(0.0, 1.0))),
-        Some(_) => {
-            *held = None;
-            None
-        }
-        None => None,
-    })
+    waiting(|held| held.as_ref().filter(|h| h.until > Instant::now()).map(|h| (h.question.clone(), ((h.until - Instant::now()).as_secs_f32() / WAITS.as_secs_f32()).clamp(0.0, 1.0))))
 }
 
 /// The question is withdrawn (his `[ NO ]`, or his next order came instead of an answer).
 pub fn drop_it() {
     waiting(|held| *held = None);
+}
+
+/// Whether this question of his is still without an answer, however long ago he asked: its own
+/// window keeps the question and its keys.
+pub fn unanswered(which: impl FnOnce(&Held) -> bool) -> bool {
+    waiting(|held| held.as_ref().is_some_and(which))
+}
+
+/// `[ YES ]` in that window: the question waits again, for the yes that comes now.
+pub fn renew() {
+    waiting(|held| held.iter_mut().for_each(|h| h.until = Instant::now() + WAITS));
+}
+
+/// The call behind `reply`, his last words, where they are a question whose time is over. A late
+/// yes is meant for that call, not for what the question's words read as ("install it" is what
+/// is on the screen: 2026-12-13).
+pub fn late(reply: &str) -> Option<Held> {
+    waiting(|held| held.take()).filter(|h| reply.contains(&h.question))
 }
 
 /// His answer to the question.
@@ -326,13 +337,10 @@ pub enum Answer {
 
 /// What a sentence answers while a call waits. A plain yes ("yes", "do it", "ja", "mach das")
 /// carries it out, a plain no drops it. Anything else drops it too and is no answer (None):
-/// it is his next order. None as well when nothing waits, or it waited too long.
+/// it is his next order. None as well when nothing waits, or it waited too long (`late`).
 pub fn answer(text: &str) -> Option<Answer> {
-    let held = waiting(|held| held.take())?;
-    if held.until <= Instant::now() {
-        return None;
-    }
-    if crate::intents::is_affirmation(text) || insists(text) {
+    let held = waiting(|held| held.take_if(|h| h.until > Instant::now()))?;
+    if crate::intents::is_affirmation(text) || insists(text) || repeats(&held.question, text) {
         Some(Answer::Yes(held))
     } else if crate::intents::is_negation(text) {
         Some(Answer::No)
@@ -341,10 +349,23 @@ pub fn answer(text: &str) -> Option<Answer> {
     }
 }
 
+/// "Shall I install it, Sir?" – "Yes, install it.": the question's own verb said back is a yes.
+fn repeats(question: &str, text: &str) -> bool {
+    let said: Vec<String> = crate::ear::words(text).into_iter().filter(|w| !matches!(w.as_str(), "yes" | "yeah" | "ja" | "jai" | "please" | "bitte" | "sir")).collect();
+    let asked = format!("{} ", crate::ear::words(question).join(" "));
+    let verb = match said.first().map_or("", String::as_str) {
+        "installier" | "installiere" => "install",
+        "entfern" | "entferne" => "remove",
+        verb => verb,
+    };
+    let of_it = said.len() == 2 && matches!(said[1].as_str(), "it" | "them" | "that" | "this" | "es" | "sie" | "das");
+    said.len() > 1 && (asked.contains(&format!("shall i {} ", said.join(" "))) || (of_it && asked.contains(&format!("shall i {verb} "))))
+}
+
 /// Whether a sentence would answer a call that waits (without taking it): the fast path's
 /// mirror asks, and so does whoever decides whom a "yes" in the room is for.
 pub fn would_answer(text: &str) -> bool {
-    waiting(|held| held.as_ref().is_some_and(|h| h.until > Instant::now())) && (crate::intents::is_affirmation(text) || insists(text) || crate::intents::is_negation(text))
+    waiting(|held| held.as_ref().is_some_and(|h| h.until > Instant::now() && (crate::intents::is_affirmation(text) || insists(text) || repeats(&h.question, text) || crate::intents::is_negation(text))))
 }
 
 // ------------------------------------------------- warn once, then comply (the films) ----
@@ -393,7 +414,8 @@ fn risk_line(tool: &str, args: &Value) -> Option<String> {
     }
     let word = |n: &str| n.split('_').any(|p| matches!(p, "delete" | "remove" | "erase" | "wipe" | "purge" | "uninstall"));
     let destroys = if action.is_empty() { word(tool) } else { word(&action) };
-    if !destroys || tool == "remove_widget" {
+    // (The installer asks by itself, and by the program's name.)
+    if !destroys || matches!(tool, "remove_widget" | "github_installer") {
         return None;
     }
     Some(match name {
@@ -469,6 +491,7 @@ mod tests {
         assert!(risk("manage_contacts", &json!({"action": "delete", "name": "Erika Musterfrau"})).is_some(), "another order is warned of on its own");
         assert_eq!(risk("web_search", &json!({"query": "weather"})), None, "a look needs none");
         assert_eq!(risk("reminders", &json!({"action": "cancel"})), None);
+        assert_eq!(risk("github_installer", &json!({"action": "remove", "target": "max/tool"})), None, "it asks by itself: one yes is enough");
         // "Do it anyway" answers the held call like a yes.
         hold("delete Max", "manage_contacts", &delete, &line);
         assert!(would_answer("do it anyway") && would_answer("mach es trotzdem"), "insisting answers");
@@ -621,6 +644,21 @@ mod tests {
             assert_eq!(answer(no), Some(Answer::No), "{no}");
             assert_eq!(pending(), None);
         }
+        // The question's own words said back are a yes; half of them, or more than them, are not.
+        for (question, said, yes) in [
+            ("I find Tool by max. Shall I install it, Sir?", "Install it.", true),
+            ("I find Tool by max. Shall I install it, Sir?", "Yes, install it, please.", true),
+            ("I find Tool by max. Shall I install it, Sir?", "Ja, installier es", true),
+            ("Tool is here already, Sir. Shall I install it from GitHub as well?", "install it from GitHub as well", true),
+            ("Shall I remove Tool from this PC, Sir?", "remove it", true),
+            ("I find Tool by max. Shall I install it, Sir?", "install", false),
+            ("I find Tool by max. Shall I install it, Sir?", "install it on the tablet", false),
+            ("I find Tool by max. Shall I install it, Sir?", "remove it", false),
+        ] {
+            hold("install", "github_installer", &args, question);
+            assert_eq!(would_answer(said), yes, "{said}");
+            assert_eq!(matches!(answer(said), Some(Answer::Yes(_))), yes, "{said}");
+        }
         // Anything else drops it and is his next order: a later yes finds nothing.
         hold("save that desk layout as standard", "manage_stark_protocol", &args, ask);
         assert!(pending().is_some_and(|(question, left)| question == ask && left > 0.9));
@@ -632,6 +670,19 @@ mod tests {
         waiting(|held| held.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1));
         assert!(!would_answer("yes") && pending().is_none());
         assert_eq!(answer("yes"), None);
+        // A yes to his own last words is for that call all the same, once; after other words it is not.
+        assert!(unanswered(|h| h.args == args) && !unanswered(|h| h.tool == "github_installer"));
+        assert_eq!(late(ask).map(|h| h.args), Some(args.clone()));
+        assert_eq!(late(ask), None);
+        let lapsed = || {
+            hold("save that desk layout as standard", "manage_stark_protocol", &args, ask);
+            waiting(|held| held.as_mut().unwrap().until = Instant::now() - Duration::from_millis(1));
+        };
+        lapsed();
+        assert_eq!(late("The mixer is open, Sir."), None);
+        lapsed();
+        renew();
+        assert!(matches!(answer("yes"), Some(Answer::Yes(_))), "the window's key");
         assert_eq!(lasting_name("manage_stark_protocol"), "manage_stark_protocol");
         assert!(std::ptr::eq(lasting_name("control_jai_lifecycle"), lasting_name("control_jai_lifecycle")), "one copy of a name is kept");
     }

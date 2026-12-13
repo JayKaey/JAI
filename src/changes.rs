@@ -91,6 +91,16 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-13",
+        name: "Programs from GitHub",
+        entries: &[
+            new("Programs from GitHub", "\"Install that on my screen\", a link or a name: he installs it and shows how far he is.", "github_programs"),
+            better("\"Install it\" is a yes", "\"Install it\" and \"remove it\" answer his \"Shall I install it?\" as a yes does."),
+            fixed("Instant answers beside the orb", "An answer that came at once was missing beside the corner orb. Now it stands there."),
+            fixed("A late yes", "A \"yes\" long after his question now does exactly what he had asked about."),
+        ],
+    },
+    Release {
         date: "2026-12-12",
         name: "Beeps, sums and a desktop in his colours",
         entries: &[
@@ -1096,6 +1106,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "github_programs",
+        title: "Programs from GitHub",
+        what: "Say \"install that on my screen\" while a GitHub page is open, give him a project's link, or say only its name (\"install LocalSend\"). He finds the project and works out how it gets onto this PC: its ready file for this system, Flathub or the system's own package, else he builds it from its source. A window shows every step, how much of the download is there and how fast it comes, and what the tools print; its STOP key ends it and leaves nothing behind. Before he says it is installed he checks that the PC has all it needs, and he puts a program with windows into the applications menu.",
+        say: &["Jay, install that on my screen.", "Jay, install LocalSend.", "Jay, install github.com/localsend/localsend.", "Jay, how far is the installation?", "Jay, stop the installation.", "Jay, what have you installed?", "Jay, installiere das auf meinem Bildschirm."],
+        know: "What cannot be installed he says, with the reason: it is made for another system, it is a library and no program, or the PC lacks something it needs. Where a name could mean several projects, or a project is little known, he tells you whose it is and asks first. \"Uninstall LocalSend\" takes away what he installed, \"update LocalSend\" fetches its newest version. Only a package of the system asks for your password; a project from GitHub is its makers' own work, and he cannot vouch for it.",
+    },
     Explanation {
         id: "plasma_colours",
         title: "A desktop in his colours",

@@ -15,7 +15,14 @@
     "quick.password": ["make me a strong password", "generate a password", "give me a new password", "make a secure password with 24 characters", "generate a 32 character password", "create a random password", "erzeuge ein sicheres Passwort", "gib mir ein neues Passwort mit 16 Zeichen", "ich brauche ein starkes Passwort"],
     "quick.split": ["split 84 euros between 3 with 10 percent tip", "split 84 euros between 3", "split 100 dollars three ways with a 15% tip", "split 45,50 euro between 2", "split the bill of 120 between 4", "split 60 euros between 4 and 20 percent tip", "teile 84 euro durch 3 mit 10 prozent trinkgeld", "Jay, split 50 euros between 5", "share 90 pounds between 3 with 10 percent tip"],
     "quick.golden": ["when is golden hour", "golden hour", "what time is golden hour", "when does golden hour start", "whats the golden hour", "when is the golden hour today", "wann ist die goldene Stunde", "goldene Stunde", "Jay, when is golden hour"],
-    "quick.moon": ["moon phase tonight", "what is the moon phase", "whats the moon phase", "what phase is the moon", "how full is the moon", "moonphase", "wie ist die Mondphase heute", "welche Mondphase haben wir", "Jay, what is the moon phase tonight"]
+    "quick.moon": ["moon phase tonight", "what is the moon phase", "whats the moon phase", "what phase is the moon", "how full is the moon", "moonphase", "wie ist die Mondphase heute", "welche Mondphase haben wir", "Jay, what is the moon phase tonight"],
+    "github.screen": ["install this", "install the program on my screen", "install what's on my screen", "install the thing on my screen for me", "install this repo", "install that repository for me please", "Jay, install the app on my screen", "installiere das auf meinem Bildschirm", "installiere das hier"],
+    "github.name": ["install local send", "install the program local send", "install local send off github", "get local send from github", "download and install local send from github", "get me local send from github and install it", "install the github repo local send", "installiere local send", "installiere local send von GitHub"],
+    "github.link": ["install https://github.com/localsend/localsend", "install this https://github.com/localsend/localsend", "install this repo: https://github.com/localsend/localsend", "please install https://github.com/localsend/localsend.git for me", "download and install https://github.com/localsend/localsend", "Jay, set up https://github.com/localsend/localsend/releases for me", "installiere https://github.com/localsend/localsend", "kannst du https://github.com/localsend/localsend installieren"],
+    "github.copied": ["install the link in my clipboard", "install the copied link", "install the address I copied", "install the link I just copied", "install what's in my clipboard", "installiere den kopierten Link", "installiere den Link in der Zwischenablage"],
+    "github.status": ["how far is the install", "how is the installation going", "is the installation done yet", "is the installation finished", "how far are you with the installation", "wie weit ist die Installation", "ist die Installation fertig"],
+    "github.stop": ["cancel the installation", "abort the installation", "stop installing", "cancel the install", "stop the install", "brich die Installation ab", "stoppe die Installation"],
+    "github.list": ["what have you installed", "what did you install", "which programs have you installed", "show me the programs you installed", "list the programs you installed from github", "was hast du installiert", "was hast du alles installiert"]
   },
   "heldout": {
     "quick.coin": ["toss a coin for me", "could you flip a coin", "flip me a coin", "wirf bitte eine Münze", "coin toss"],
@@ -33,7 +40,14 @@
     "quick.password": ["make a strong password", "generate a secure password", "create me a new password", "i need a password", "erstelle ein sicheres Passwort mit 20 Zeichen"],
     "quick.split": ["split 200 euros between 4", "split 30 dollars between 2 with 10 percent tip", "split 75,60 euro between 3", "split the bill of 90 euros between 6", "teile 120 euro durch 4"],
     "quick.golden": ["when is the golden hour", "golden hour today", "when does the golden hour begin", "what time is the golden hour", "wann ist goldene Stunde"],
-    "quick.moon": ["moon phase", "what is the moon phase right now", "what phase is the moon tonight", "tell me the moon phase", "wie ist die Mondphase"]
+    "quick.moon": ["moon phase", "what is the moon phase right now", "what phase is the moon tonight", "tell me the moon phase", "wie ist die Mondphase"],
+    "github.screen": ["install the tool on my screen", "can you install that for me", "could you install the project that's on my screen", "installier mir das Programm auf dem Bildschirm", "bitte installiere das"],
+    "github.name": ["download local send from github", "can you get me local send off github", "install the project local send for me", "fetch local send from github", "hol mir local send von GitHub"],
+    "github.link": ["can you install github.com/localsend/localsend please", "get https://github.com/localsend/localsend and install it", "I want you to install https://github.com/localsend/localsend", "installier mir mal https://github.com/localsend/localsend"],
+    "github.copied": ["can you install the link I copied", "install the link from my clipboard", "installiere was in meiner Zwischenablage ist"],
+    "github.status": ["how's the installation going", "is the install done", "how far along is the installation", "wie läuft die Installation"],
+    "github.stop": ["end the installation", "please cancel the install", "installation abbrechen"],
+    "github.list": ["what programs have you installed from github", "which apps did you install", "list what you installed"]
   },
   "not_commands": [
     "I flipped a coin yesterday and lost",
@@ -47,6 +61,12 @@
     "a subnet is a part of a network",
     "choose the blue theme",
     "pick a song for me",
-    "the golden hour is my favourite time for photos"
+    "the golden hour is my favourite time for photos",
+    "I installed a new lamp yesterday",
+    "the installation took all night",
+    "how do I install a light switch",
+    "what is the best program to install for video editing",
+    "my brother wants to install a pool in the garden",
+    "is it safe to install programs from github"
   ]
 }
