@@ -2876,7 +2876,7 @@ pub fn paint_dialogue(p: &Painter, r: Rect, block: &Block) -> Option<Rect> {
     if let BlockKind::DialogueFeed { heard, reply, streaming } = &block.kind {
         let (inner, shown) = frame(p, r, block, None, *streaming, None, None, None, 1.0);
         // While he speaks his voice runs along the plate's left edge as a filament.
-        let voice = (crate::tts::output_level() * 6.0).clamp(0.0, 1.0);
+        let voice = (crate::tts::voice_level() * 6.0).clamp(0.0, 1.0);
         if voice > 0.02 {
             let t = holo::theme();
             let half = r.height() / 2.0 * (0.25 + 0.75 * voice);

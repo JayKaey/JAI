@@ -102,6 +102,8 @@ pub const RELEASES: &[Release] = &[
             better("He speaks like a person", "The words of a phrase run together, its end takes time, and he is a little quicker."),
             better("Cracked fingers are no snap", "He tells a finger crack from a snap. \"That wasn't a snap\" teaches him if one slips through."),
             fixed("No black pane on closing", "On KDE a closing window left a black pane behind its fold. Now only the light folds up."),
+            fixed("No hole after his sentences", "Half a second of silence followed every sentence. He goes on now as a person would."),
+            fixed("A quiet voice moves his core too", "His core shows his voice as strongly at 20 % volume as at full volume."),
         ],
     },
     Release {

@@ -19,7 +19,7 @@
 //!   the clip's speech RMS (never below −21 dBFS).
 //! * **C — F0 excursion flattening** (`flatten_f0`): a YIN pitch track and TD-PSOLA compress the
 //!   pitch movement around the clause's median by 35 % (the film voice's level, unhurried RP
-//!   intonation), keeping duration and timbre; 0.98× tempo and 70 ms micro-pauses live in the
+//!   intonation), keeping duration and timbre; 0.98× tempo and the micro-pauses live in the
 //!   chain and the clause joiner.
 //! * **D — closed-loop verification** (`verify`, `--voice-verify`, the `closed_loop_voice_*` test):
 //!   synthesises the clip's own sentence, masters it, and reports the spectral-envelope similarity

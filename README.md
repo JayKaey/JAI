@@ -164,7 +164,9 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   one phrase there is no pause; a phrase ends before a light word ("and", "with", "the") once
   enough has been said, and there he lingers on the last word and leaves a short gap; light words
   go by quickly, the others keep their time; a short line is said more calmly, a long one faster,
-  and the pause after a sentence grows with the sentence. He is 7 % quicker for it, and Whisper
+  and the pause after a sentence grows with the sentence. The model also ends every sentence on
+  half a second in which its last sound is no longer heard: that sound takes 0.2 s at most, so
+  that he goes on after 0.3 to 0.5 s, not 0.8. He is a seventh quicker for it, and Whisper
   understood him as well as before in English and German. He never puts in a "hm" or a stutter:
   every sound the sentence has is said once.
 - **German in his own voice.** German sentences, and German words inside English ones, are said
@@ -215,7 +217,8 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   of four ways at random: side on, bowed over a level hinge, turning round like a gyroscope, or
   slanted with the gimbal turning right over. While he speaks nothing of either core
   stays: it falls in to a point, and veils of light rise from it, each woven from one part of the
-  voice that is leaving the speaker. His icon is that core with "J.A.I." in its middle; on the
+  voice that is leaving the speaker, as lively at a low volume as at a high one. His icon is that
+  core with "J.A.I." in its middle; on the
   taskbar and in the tray it is a white "J" in his yellow rings.
 - **His core, his brain.** "Show me your core" opens the core view; its keys MIND, BRAIN, FILES and
   RINGS, or a sentence, choose what it shows. "Show me your brain" ("zeig mir dein Gehirn"): his

@@ -1127,20 +1127,20 @@ fn builtin_vocab() -> HashMap<char, i64> {
     TABLE.chars().zip(IDS.iter().copied()).collect()
 }
 
-/// The pause after a clause, as a speaker leaves it: 70 ms after the film's quick beats
+/// The pause after a clause, as a speaker leaves it: 120 ms after the film's quick beats
 /// ("Checking.", "On it, Sir."), 150 ms at a comma, longer between sentences (a question waits
-/// longest, an ellipsis trails), 40 ms where a long sentence was cut without punctuation. (140 ms
-/// between sentences ran his lines together like a machine reading a list.) These are for a line
-/// of some 45 letters: a short one takes less breath and a long one more, so no two sound alike.
+/// longest, an ellipsis trails), 40 ms where a long sentence was cut without punctuation. Some
+/// 55 ms more are heard, the fall of the one clause and the start of the next. These are for a
+/// line of some 45 letters: a short one takes less breath and a long one more, so no two sound alike.
 fn breath_ms(text: &str) -> usize {
     if let Some(ms) = jai_voice_dsp::breath_cue_ms(text) {
         return ms;
     }
     let pause = match text.trim_end().trim_end_matches(['"', '\'', ')', '”']).chars().last() {
-        Some('.') => 280.0,
-        Some('!') => 260.0,
-        Some('?') => 320.0,
-        Some('…') => 420.0,
+        Some('.') => 350.0,
+        Some('!') => 330.0,
+        Some('?') => 400.0,
+        Some('…') => 500.0,
         Some(';' | ':') => 220.0,
         Some('—' | '–') => 200.0,
         Some(',') => 150.0,
@@ -1168,9 +1168,16 @@ pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str, mood: jai_voi
     let trimmed = audio.len().max(1) as f32;
     let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), mood);
     let rate = jai_voice_dsp::MASTER_RATE as usize;
+    // (Where a place lies now: the trim took `start`, the mastering doubled the rate and stretched.)
+    let stretch = audio.len() as f32 / trimmed;
+    let now = |at: usize| (at.saturating_sub(start) as f32 * stretch) as usize;
+    // His end once more, now by 5 ms of sound: to the trim above the model's rumble, which the
+    // mastering takes out, and a tick of three samples were sound, a quarter of a second of it. (At
+    // the level he is mastered to, such a tick has -55 dB and the softest last "p" -49.)
+    if let Some(k) = audio.chunks(rate / 200).rposition(|w| dsp::rms(w) > 0.0025) {
+        audio.truncate(((k + 1) * rate / 200).max(now(said)) + rate / 25);
+    }
     if !lean.is_empty() {
-        // (Where the words lie now: the trim took `start`, the mastering doubled the rate and stretched.)
-        let now = |at: usize| (at.saturating_sub(start) as f32 * audio.len() as f32 / trimmed) as usize;
         let spans: Vec<(usize, usize)> = lean.iter().map(|(from, to)| (now(*from), now(*to))).collect();
         crate::prosody::swell(&mut audio, &spans, crate::prosody::STRESS_DB, rate * 30 / 1000);
         audio.iter_mut().for_each(|s| *s = jai_voice_dsp::limit(*s));
@@ -1277,11 +1284,11 @@ impl ClauseJoiner {
 // Audio output
 // ---------------------------------------------------------------------------------------------
 
-/// Loudness of what JAI is saying right now (RMS of the latest output block, f32 bits): the
-/// HUD's node core vibrates with his voice.
+/// Loudness of what leaves the speaker right now (RMS of the latest output block, f32 bits): the
+/// echo of him that the microphone is to expect.
 static OUTPUT_LEVEL: AtomicU32 = AtomicU32::new(0);
-/// The last samples of his voice that left the speaker (f32 bits, a ring) and where the next one
-/// goes: what `voice_bands` reads its shape from.
+/// The last samples of his voice as he speaks it, before the volume (f32 bits, a ring), and where
+/// the next one goes: what the HUD shows of it (`voice_level`, `voice_bands`).
 static VOICED: [AtomicU32; 1024] = [const { AtomicU32::new(0) }; 1024];
 static VOICED_AT: AtomicUsize = AtomicUsize::new(0);
 static VOICED_RATE: AtomicU32 = AtomicU32::new(48_000);
@@ -1379,11 +1386,20 @@ pub fn output_level() -> f32 {
     f32::from_bits(OUTPUT_LEVEL.load(Ordering::Relaxed))
 }
 
+fn voiced() -> [f32; VOICED.len()] {
+    let from = VOICED_AT.load(Ordering::Relaxed);
+    std::array::from_fn(|i| f32::from_bits(VOICED[(from + i) % VOICED.len()].load(Ordering::Relaxed)))
+}
+
+/// How loud he speaks at this moment (RMS, 0-1 of full scale), whatever the volume: at 20 % his
+/// core hardly moved with the speaker's own level.
+pub fn voice_level() -> f32 {
+    (voiced().iter().map(|s| s * s).sum::<f32>() / VOICED.len() as f32).sqrt()
+}
+
 /// The shape of his voice at this moment, for the core that shows it (`holo_core::voice_bands`).
 pub fn voice_bands() -> [f32; crate::holo_core::BANDS] {
-    let from = VOICED_AT.load(Ordering::Relaxed);
-    let window: [f32; VOICED.len()] = std::array::from_fn(|i| f32::from_bits(VOICED[(from + i) % VOICED.len()].load(Ordering::Relaxed)));
-    crate::holo_core::voice_bands(&window, VOICED_RATE.load(Ordering::Relaxed) as f32)
+    crate::holo_core::voice_bands(&voiced(), VOICED_RATE.load(Ordering::Relaxed) as f32)
 }
 
 /// Loudness of the copy of his voice going into the Discord call right now.
@@ -1564,9 +1580,11 @@ where
             let mut energy = 0.0f32;
             let mut frames = 0usize;
             for frame in data.chunks_mut(channels) {
-                let mut s = consumer.pop().map(|v| dsp::soft_clip(v * gain)).unwrap_or(0.0);
+                let mut voice = consumer.pop().unwrap_or(0.0);
+                let mut s = dsp::soft_clip(voice * gain);
                 if let Some(stop) = fading {
                     let (fade_gain, next) = stop.step();
+                    voice *= fade_gain;
                     s *= fade_gain;
                     if next.is_none() {
                         consumer.skip(stop.drop);
@@ -1579,7 +1597,7 @@ where
                 energy += s * s;
                 if own {
                     let at = VOICED_AT.load(Ordering::Relaxed);
-                    VOICED[at % VOICED.len()].store(s.to_bits(), Ordering::Relaxed);
+                    VOICED[at % VOICED.len()].store(voice.to_bits(), Ordering::Relaxed);
                     VOICED_AT.store(at.wrapping_add(1), Ordering::Relaxed);
                 }
                 if with_bed {
@@ -2679,12 +2697,12 @@ mod tests {
     #[test]
     fn breaths_follow_punctuation_and_the_film_beats() {
         let after = |end: &str| breath_ms(&format!("{}{end}", "a".repeat(45 - end.chars().count())));
-        assert_eq!((after("done."), after("first,"), after("and then")), (280, 150, 40));
-        assert_eq!((after("shall I?"), after("splendid!"), after("well…"), after("quite.\"")), (320, 260, 420, 280), "a question waits longest");
+        assert_eq!((after("done."), after("first,"), after("and then")), (350, 150, 40));
+        assert_eq!((after("shall I?"), after("splendid!"), after("well…"), after("quite.\"")), (400, 330, 500, 350), "a question waits longest");
         // A short line takes less breath than a long one.
         let long = "I looked through all of your files and found two that nobody has opened since the spring.";
-        assert!(breath_ms("Done.") < 230 && breath_ms(long) > 340, "{} and {}", breath_ms("Done."), breath_ms(long));
-        assert_eq!((breath_ms("On it, Sir."), breath_ms("Checking."), breath_ms("Sir,")), (70, 70, 70), "70 ms studio micro-pauses");
+        assert!(breath_ms("Done.") < 280 && breath_ms(long) > 430, "{} and {}", breath_ms("Done."), breath_ms(long));
+        assert_eq!((breath_ms("On it, Sir."), breath_ms("Checking."), breath_ms("Sir,")), (120, 120, 120), "the film's quick beats");
     }
 
     fn stream(tokens: &[&str]) -> Vec<String> {
@@ -3052,5 +3070,9 @@ mod tests {
         let trailing: Vec<f32> = tone.iter().enumerate().map(|(i, s)| if i < 16_800 { *s } else { s * 0.005 }).collect();
         let (cut, kept) = (finish_clause_audio(trailing.clone(), "Done.", jai_voice_dsp::Mood::PLAIN, &[], 0), finish_clause_audio(trailing, "Done.", jai_voice_dsp::Mood::PLAIN, &[], 24_000));
         assert!(cut.len() + 10_000 < kept.len() && kept.len() == out.len(), "{} cut, {} kept, {} whole", cut.len(), kept.len(), out.len());
+        // The model's rumble behind his last sound, and a tick of three samples in it, are silence too.
+        let rumble: Vec<f32> = tone.iter().enumerate().map(|(i, s)| if i < 16_800 { *s } else if (21_000..21_003).contains(&i) { 0.008 } else { 0.004 }).collect();
+        let ended = finish_clause_audio(rumble, "Done.", jai_voice_dsp::Mood::PLAIN, &[], 0);
+        assert!(ended.len().abs_diff(cut.len()) < 1_200, "{} with rumble, {} without", ended.len(), cut.len());
     }
 }

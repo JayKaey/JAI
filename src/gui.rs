@@ -2340,10 +2340,10 @@ impl Reactor {
     }
 
     fn step(&mut self, state: &str, level: Option<&AudioLevel>, dt: f32) {
-        self.step_with(state, level, dt, crate::tts::output_level());
+        self.step_with(state, level, dt, crate::tts::voice_level());
     }
 
-    /// `step` with JAI's playback level given (`tts::output_level()`, 0-1 of full scale).
+    /// `step` with how loud he speaks given (`tts::voice_level()`, 0-1 of full scale).
     fn step_with(&mut self, state: &str, level: Option<&AudioLevel>, dt: f32, playback: f32) {
         let target = match state {
             "speaking" => 0.45 + (self.phase * 3.2).sin() * 0.2,

@@ -39,6 +39,9 @@ const PHRASE_END: f32 = 1.25;
 const LIGHT: f32 = 0.86;
 /// but no word less than this,
 const LEAST: f32 = 2.5;
+/// the last sound of all lasts this much at most (the model gives it half a second more, in which
+/// nothing is heard any longer: a hole behind every sentence),
+const LAST: f32 = 8.0;
 /// and a clause is this much slower when it is short, or faster when it is long.
 const PACE_SPREAD: f32 = 0.04;
 
@@ -139,7 +142,10 @@ fn rhythm(dur: &mut [f32], symbols: &[char]) {
         if whole < LEAST {
             dur[nucleus(symbols, (a, b))] += LEAST - whole;
         }
-        let Some(&next) = words.get(k + 1) else { break };
+        let Some(&next) = words.get(k + 1) else {
+            dur[b - 1] = dur[b - 1].min(LAST);
+            break;
+        };
         if next.0 != b + 1 || symbols[b] != ' ' {
             since = 0; // (Punctuation between them: that pause is `timing`'s.)
         } else if since >= PHRASE && !light((a, b)) && light(next) {
@@ -339,6 +345,16 @@ mod tests {
         let mut dur = vec![1.0; symbols.len()];
         timing(&mut dur, &symbols, &[], 1.0);
         assert!(dur[1] >= 2.0, "{dur:?}");
+        // The last sound ends with his voice: the half a second more that the model gives it was
+        // a hole behind every sentence. A last sound of a natural length stays as it is.
+        for (model, least, most) in [(22.0, 7.0, 9.0), (5.0, 4.0, 6.0)] {
+            let symbols = chars(" vˈɛɹi ɡˈʊd. ");
+            let mut dur = vec![3.0; symbols.len()];
+            let last = symbols.iter().rposition(|c| *c == 'd').unwrap();
+            dur[last] = model;
+            timing(&mut dur, &symbols, &[], 1.0);
+            assert!((least..=most).contains(&dur[last]) && dur[last + 1] >= 3.0, "{model} frames became {dur:?}");
+        }
     }
 
     fn semitones(a: f32, b: f32) -> f32 {

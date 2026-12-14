@@ -28,7 +28,7 @@
 //!    clip's RMS (never below −21 dBFS).
 //! 6. Joins: whole sentences are synthesised (Kokoro's melody spans what it is given), joined
 //!    with 25 ms raised-cosine crossfades (`tts::ClauseJoiner`) and a speaker's pauses
-//!    (`tts::breath_ms`), 70 ms after "On it, Sir." and "Checking." (`breath_cue_ms`).
+//!    (`tts::breath_ms`), 120 ms after "On it, Sir." and "Checking." (`breath_cue_ms`).
 //!
 //! Earcons (the report chime, the UI confirmation tone, the power-down tone) are synthesised here
 //! too, so the HUD board's sounds share the voice's level and speaker path.
@@ -44,7 +44,7 @@ pub const PITCH_SEMITONES: f32 = -0.55;
 /// Stage 6: the crossfade between consecutive clauses.
 pub const CROSSFADE_MS: usize = 25;
 /// Stage 6: the micro-pause after a vocative or a one-word opener.
-pub const CUE_PAUSE_MS: usize = 70;
+pub const CUE_PAUSE_MS: usize = 120;
 
 /// ×0.9687: the playback ratio of stage 1 (< 1 lowers the pitch).
 pub fn pitch_ratio() -> f32 {
@@ -566,7 +566,7 @@ pub fn master(input: &[f32], from: u32, question: bool, mood: Mood) -> Vec<f32> 
     audio
 }
 
-/// Stage 6: a 70 ms micro-pause after the film's beats ("Sir,", "Right,", "Checking.", "On it, Sir.")
+/// Stage 6: a 120 ms micro-pause after the film's beats ("Sir,", "Right,", "Checking.", "On it, Sir.")
 /// when a clause ends on one; None otherwise (the punctuation's own breath applies).
 pub fn breath_cue_ms(clause: &str) -> Option<usize> {
     let t = clause.trim().trim_end_matches(['"', '\'', ')']).to_lowercase();
