@@ -4224,9 +4224,9 @@ fn window_style_command(s: &str) -> Option<Intent> {
     let what = what.trim_start_matches("a bit ").trim_start_matches("a little ").trim_start_matches("slightly ");
     match what {
         "transparent" | "see through" | "see-through" | "translucent" | "more transparent" => style(json!({ "opacity": 0.6 })),
-        "opaque" | "solid" | "less transparent" | "non transparent" => style(json!({ "opacity": 1.0 })),
+        "opaque" | "solid" | "less transparent" | "non transparent" | "normal" => style(json!({ "opacity": 1.0 })),
         "borderless" | "frameless" | "without borders" | "without a border" | "without a title bar" => style(json!({ "borderless": true })),
-        "bordered" | "normal" | "with a title bar" | "with borders" => style(json!({ "borderless": false })),
+        "bordered" | "with a title bar" | "with borders" => style(json!({ "borderless": false })),
         "always on top" | "stay on top" | "on top" => style(json!({ "always_on_top": true })),
         "bigger text" | "text bigger" | "larger text" => style(json!({ "font_scale": "bigger" })),
         "smaller text" | "text smaller" => style(json!({ "font_scale": "smaller" })),
@@ -6799,6 +6799,7 @@ mod tests {
             other => panic!("{text}: {other:?}"),
         };
         assert_eq!(style("Make that window transparent"), json!({"opacity": 0.6, "target": "focus"}));
+        assert_eq!(style("Make that window normal"), json!({"opacity": 1.0, "target": "focus"}));
         assert_eq!(style("Make the second window borderless"), json!({"borderless": true, "target": "focus"}));
         assert_eq!(style("Make that window red"), json!({"accent_color": "red", "target": "focus"}));
         assert_eq!(style("Make that window emerald"), json!({"accent_color": "emerald", "target": "focus"}));

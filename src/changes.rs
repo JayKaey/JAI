@@ -104,6 +104,7 @@ pub const RELEASES: &[Release] = &[
             fixed("No black pane on closing", "On KDE a closing window left a black pane behind its fold. Now only the light folds up."),
             fixed("No hole after his sentences", "Half a second of silence followed every sentence. He goes on now as a person would."),
             fixed("A quiet voice moves his core too", "His core shows his voice as strongly at 20 % volume as at full volume."),
+            fixed("A window's title stays readable", "Theme, opacity and text size lay over it. Now its key LOOK opens them in a row of their own."),
         ],
     },
     Release {

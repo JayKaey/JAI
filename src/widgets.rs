@@ -430,7 +430,7 @@ pub struct WindowBlock {
     pub language: String,
 }
 
-/// How one of JAI's extra windows looks. Sir changes it from the window's hover toolbar or by
+/// How one of JAI's extra windows looks. Sir changes it with the window's LOOK key or by
 /// voice (`customize_hud_and_windows`, `update_native_window`); it is saved per window id in
 /// `window_styles`, so a window opened again under that id keeps its look.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -438,8 +438,6 @@ pub struct WindowBlock {
 pub struct WindowStyle {
     /// Background opacity 0.2-1.0 (text and controls stay opaque).
     pub opacity: f32,
-    /// false = borderless (no title bar; drag the header to move).
-    pub decorations: bool,
     /// The `holo_theme` preset this window wears; `None` follows the HUD.
     pub theme: Option<String>,
     /// A light of its own colour (#RRGGBB), over the theme.
@@ -450,7 +448,7 @@ pub struct WindowStyle {
 
 impl Default for WindowStyle {
     fn default() -> Self {
-        Self { opacity: 1.0, decorations: true, theme: None, accent: None, font_scale: 1.0 }
+        Self { opacity: 1.0, theme: None, accent: None, font_scale: 1.0 }
     }
 }
 
@@ -485,8 +483,8 @@ impl WindowStyle {
             .or_else(|| bool_arg(args, "decorations").map(|d| !d))
             .or_else(|| bool_arg(args, "title_bar").map(|t| !t));
         if let Some(b) = borderless {
-            self.decorations = !b;
-            done.push(if b { "borderless".into() } else { "title bar".into() });
+            // (Nothing to set: no window of his wears a title bar of the system.)
+            done.push(if b { "borderless".into() } else { "no title bar: your windows never wear one".into() });
         }
         if let Some(t) = str_arg(args, &["theme", "preset"]) {
             if matches!(t.to_lowercase().as_str(), "hud" | "follow" | "follow hud" | "default" | "same as hud" | "none") {
@@ -1418,7 +1416,7 @@ impl WidgetEngine {
     }
 
     /// Restyles JAI windows (`target`: an id, a title, "last" or "all") from voice or the
-    /// window's toolbar; the look is saved per window.
+    /// window's LOOK key; the look is saved per window.
     pub fn style_window(&self, target: &str, args: &Value) -> Result<String, String> {
         let ids: Vec<String> = {
             let list = self.inner.windows.read().unwrap_or_else(|e| e.into_inner());

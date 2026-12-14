@@ -239,7 +239,9 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   column, the history and the camera come up where you last dragged them; a place he himself
   put or pushed a window to is never remembered.
 - **His extra windows** take the HUD's theme unless told otherwise: "make that window red",
-  "make that window arc reactor", "make that window transparent", "pin that window".
+  "make that window arc reactor", "make that window transparent", "pin that window". With the
+  mouse over it, its title row shows LOOK and X: LOOK opens its theme, opacity, text size and
+  "on top" in a row under the title.
 - **The desktop in his colours** (KDE Plasma). Plasma's whole colour scheme follows his theme:
   panels, menus, window frames, buttons and the selection. He writes a scheme called JAI from
   the theme's colours (`~/.local/share/color-schemes/JAI.colors`) and puts it on with Plasma's

@@ -2689,7 +2689,7 @@ impl Brain {
             } else if args.get("opacity").is_some() {
                 "Done, Sir. Adjusted its transparency.".into()
             } else if let Some(b) = args["borderless"].as_bool() {
-                if b { "Done, Sir. Borderless.".into() } else { "Done, Sir. Its title bar is back.".into() }
+                if b { "Done, Sir. Borderless.".into() } else { "My windows never wear a title bar, Sir.".into() }
             } else {
                 "Done, Sir. The window is restyled.".into()
             }),

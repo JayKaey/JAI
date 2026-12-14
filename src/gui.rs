@@ -8375,7 +8375,7 @@ pub(super) fn bar_title(ui: &mut Ui, ctx: &egui::Context, id: &str, title: &str,
     ui.add_space((tab.right() + 10.0 - ui.cursor().left()).max(0.0));
     // (Its letters are not for marking: a drag on them moves the window like the rest of the
     // row.)
-    let lettered = crate::holo_block::fitted_title(ui.painter(), title, ts(14.0), theme.ink(), (ui.available_width() - keys).max(60.0));
+    let lettered = crate::holo_block::fitted_title(ui.painter(), title, ts(14.0), theme.ink(), (ui.available_width() - keys).max(50.0));
     let name = ui.add(egui::Label::new(lettered).selectable(false));
     let time = ctx.input(|i| i.time);
     if crate::holo_block::paint_lamp(ui.painter(), pos2(name.rect.right() + 10.0, name.rect.center().y), crate::holo_block::lamp(id), time, 1.0) {

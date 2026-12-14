@@ -881,7 +881,7 @@ fn window_frame(ctx: &egui::Context, class: ViewportClass, host: &WidgetHost, id
     // The HUD's own text scale comes back once this window is drawn.
     let hud_scale = TEXT_SCALE.with(|s| s.get());
     TEXT_SCALE.with(|s| s.set(scale));
-    // The toolbar shows while the pointer is over the window (always when borderless and hovered).
+    // (Its keys show while the pointer is over the window.)
     let hovered = ctx.input(|i| i.pointer.has_pointer());
     let mut fast = false;
     let body = |ui: &mut Ui| {
@@ -892,21 +892,18 @@ fn window_frame(ctx: &egui::Context, class: ViewportClass, host: &WidgetHost, id
         for font in ui.style_mut().text_styles.values_mut() {
             font.size *= scale;
         }
-        ui.horizontal(|ui| {
-            // (In a window of its own: the number, title and lamp every window of his wears.)
-            if class == ViewportClass::Embedded {
-                ui.add(egui::Label::new(RichText::new(&spec.title).font(bold(16.0)).color(p.accent).extra_letter_spacing(1.5)).selectable(false));
-            } else {
-                super::bar_title(ui, ctx, &spec.id, &spec.title, 250.0);
+        let closed = window_bar(ui, class, &p, &spec, hovered, &|args| {
+            if let Err(e) = engine.style_window(&spec.id, &args) {
+                tracing::warn!("[WINDOW] {e}");
             }
-            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if hovered {
-                    window_toolbar(ui, ctx, host, &spec);
-                } else if spec.always_on_top {
-                    muted(ui, "PIN");
-                }
-            });
+            ctx.request_repaint_of(ViewportId::ROOT);
+            ctx.request_repaint();
         });
+        if closed {
+            // (It plays its exit, then goes: `show_windows`.)
+            engine.window_closed_by_user(&spec.id);
+            ctx.request_repaint_of(ViewportId::ROOT);
+        }
         let r = ui.cursor();
         ui.painter().line_segment([pos2(r.left(), r.top()), pos2(r.left() + ui.available_width(), r.top())], stroke(1.0, p.line));
         ui.add_space(6.0);
@@ -929,7 +926,7 @@ fn window_frame(ctx: &egui::Context, class: ViewportClass, host: &WidgetHost, id
             engine.note_geometry(id, [outer.min.x, outer.min.y, inner.width(), inner.height()]);
         }
     }
-    // Live views refresh every second; repaints while hovered keep the toolbar in step.
+    // Live views refresh every second; repaints while hovered keep its keys in step.
     ctx.request_repaint_after(Duration::from_millis(if hovered { 250 } else if fast { 1000 } else { 700 }));
 }
 
@@ -1004,26 +1001,47 @@ fn window_palette(host: &WidgetHost, style: &widgets::WindowStyle) -> (Palette, 
     (Palette::new(&iface), worn)
 }
 
-/// The hover toolbar of a JAI window (right to left): close, theme, opacity, text size,
-/// borderless and always-on-top. Every change is saved for the window.
-fn window_toolbar(ui: &mut Ui, ctx: &egui::Context, host: &WidgetHost, spec: &NativeWindowSpec) {
-    let engine = &host.app.tools().widgets;
-    let restyle = |args: serde_json::Value| {
-        if let Err(e) = engine.style_window(&spec.id, &args) {
-            tracing::warn!("[WINDOW] {e}");
+/// The top row of a JAI window: its title and, while the pointer is over the window, X and LOOK,
+/// which folds the window's look (`window_look`) out in a row of its own. (Beside the title those
+/// controls needed 500 points and lay over it in every window of a usual size.) True when Sir
+/// pressed X.
+fn window_bar(ui: &mut Ui, class: ViewportClass, p: &Palette, spec: &NativeWindowSpec, hovered: bool, restyle: &dyn Fn(serde_json::Value)) -> bool {
+    let ctx = ui.ctx().clone();
+    let unfolded = egui::Id::new(("jai_window_look", &spec.id));
+    let mut look = ctx.data(|d| d.get_temp::<bool>(unfolded)).unwrap_or(false);
+    let mut closed = false;
+    ui.horizontal(|ui| {
+        // (As tall as its keys, so nothing moves when they come.)
+        ui.set_min_height(crate::holo_kit::KEY_H);
+        // (In a window of its own: the number, title and lamp every window of his wears.)
+        if class == ViewportClass::Embedded {
+            ui.add(egui::Label::new(RichText::new(&spec.title).font(bold(16.0)).color(p.accent).extra_letter_spacing(1.5)).selectable(false));
+        } else {
+            super::bar_title(ui, &ctx, &spec.id, &spec.title, 130.0);
         }
-        ctx.request_repaint_of(ViewportId::ROOT);
-        ctx.request_repaint();
-    };
-    let small = |text: &str| RichText::new(text).size(ts(11.0));
-    if crate::holo_ui::key(ui, "X").on_hover_text("Close this window").clicked() {
-        // (It plays its exit, then goes: `show_windows`.)
-        engine.window_closed_by_user(&spec.id);
-        ctx.request_repaint_of(ViewportId::ROOT);
-        return;
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if hovered {
+                closed = crate::holo_ui::key(ui, "X").on_hover_text("Close this window").clicked();
+                if crate::holo_ui::key_on(ui, "LOOK", look).on_hover_text("Theme, opacity, text size, on top").clicked() {
+                    look = !look;
+                    ctx.data_mut(|d| d.insert_temp(unfolded, look));
+                }
+            } else if spec.always_on_top {
+                muted(ui, "PIN");
+            }
+        });
+    });
+    if look {
+        ui.horizontal_wrapped(|ui| window_look(ui, spec, restyle));
     }
+    closed
+}
+
+/// The look of a JAI window: theme, opacity, text size and always-on-top. Every change is saved
+/// for the window.
+fn window_look(ui: &mut Ui, spec: &NativeWindowSpec, restyle: &dyn Fn(serde_json::Value)) {
     let current = spec.style.theme.as_deref().map_or("HUD THEME".to_string(), crate::holo_theme::label);
-    crate::holo_ui::Picker::from_id_salt(("jai_window_theme", &spec.id)).width(ts(92.0)).selected_text(small(&current)).show_ui(ui, |ui| {
+    crate::holo_ui::Picker::from_id_salt(("jai_window_theme", &spec.id)).selected_text(current).show_ui(ui, |ui| {
         if crate::holo_ui::item(ui, "LIKE THE HUD", spec.style.theme.is_none() && spec.style.accent.is_none()).clicked() {
             restyle(serde_json::json!({ "theme": "hud" }));
         }
@@ -1034,20 +1052,15 @@ fn window_toolbar(ui: &mut Ui, ctx: &egui::Context, host: &WidgetHost, spec: &Na
         }
     });
     let mut opacity = spec.style.opacity * 100.0;
-    ui.spacing_mut().slider_width = ts(70.0);
     let slider = ui.add(crate::holo_ui::Slider::new(&mut opacity, 20.0..=100.0).step_by(5.0).show_value(false));
     if slider.on_hover_text(format!("Background opacity {opacity:.0} %")).changed() {
         restyle(serde_json::json!({ "opacity": opacity / 100.0 }));
     }
-    if crate::holo_ui::key(ui, "A+").on_hover_text("Bigger text").clicked() {
-        restyle(serde_json::json!({ "font_scale": "bigger" }));
-    }
     if crate::holo_ui::key(ui, "A−").on_hover_text("Smaller text").clicked() {
         restyle(serde_json::json!({ "font_scale": "smaller" }));
     }
-    let framed = spec.style.decorations;
-    if crate::holo_ui::key_on(ui, "FRAME", framed).on_hover_text(if framed { "Borderless" } else { "Show the title bar" }).clicked() {
-        restyle(serde_json::json!({ "borderless": framed }));
+    if crate::holo_ui::key(ui, "A+").on_hover_text("Bigger text").clicked() {
+        restyle(serde_json::json!({ "font_scale": "bigger" }));
     }
     if crate::holo_ui::key_on(ui, "ON TOP", spec.always_on_top).on_hover_text("Keep this window above others").clicked() {
         restyle(serde_json::json!({ "always_on_top": !spec.always_on_top }));
@@ -1100,5 +1113,78 @@ mod tests {
         assert_eq!(crate::visual_ui_verifier::text_over_text(&frame), Vec::<String>::new());
         assert_eq!(crate::visual_ui_verifier::clipped_text(&frame), Vec::<String>::new());
         assert!(crate::contacts::window_markdown(&[]).starts_with("No contacts saved yet."));
+    }
+
+    /// The controls of a JAI window lay over its title in every window of a usual size (seen
+    /// 2026-12-14). From the narrowest window he can make to a wide one, in small and large text:
+    /// nothing lies on the title, every control is there whole and does its work, and the content
+    /// moves for LOOK alone, never because the pointer came by.
+    #[test]
+    fn a_windows_controls_never_cover_its_title() {
+        use crate::visual_ui_verifier::{clipped_text, text_over_text, Frame as Seen, Stage};
+        let _g = crate::hud_dock::test_lock();
+        let _look = crate::holo_theme::look_for_pictures();
+        let p = Palette::new(&crate::interface::InterfaceSettings::default());
+        let mut wrong: Vec<String> = Vec::new();
+        for (width, scale) in [(220.0, 1.0), (300.0, 1.0), (460.0, 1.0), (460.0, 1.6), (640.0, 1.0), (900.0, 0.8)] {
+            let at = format!("{width} points wide, text {scale}");
+            let spec = NativeWindowSpec {
+                id: format!("look_probe_{width}_{scale}"),
+                title: "System status".into(),
+                style: widgets::WindowStyle { font_scale: scale, ..Default::default() },
+                ..Default::default()
+            };
+            let (asked, closed) = (std::cell::RefCell::new(Vec::new()), std::cell::Cell::new(0));
+            let mut draw = |ctx: &egui::Context| {
+                crate::holo::install_fonts(ctx);
+                let hud_scale = TEXT_SCALE.with(|s| s.replace(scale));
+                let hovered = ctx.input(|i| i.pointer.has_pointer());
+                egui::CentralPanel::default().frame(Frame::none().inner_margin(Margin::same(14.0))).show(ctx, |ui| {
+                    closed.set(closed.get() + window_bar(ui, ViewportClass::Deferred, &p, &spec, hovered, &|args| asked.borrow_mut().push(args)) as u32);
+                    ui.label("The content.");
+                });
+                TEXT_SCALE.with(|s| s.set(hud_scale));
+            };
+            let mut stage = Stage::new(vec2(width, 240.0));
+            let screen = stage.screen();
+            let place = |frame: &Seen, label: &str| {
+                let found = frame.find_text(label).first().copied().unwrap_or_else(|| panic!("no {label}, {at}:\n{}", frame.all_text()));
+                assert!(screen.contains_rect(found), "{label} at {found:?}, {at}");
+                found
+            };
+            let lies = |frame: &Seen| [text_over_text(frame), clipped_text(frame)].concat().join("; ");
+            // (Every width is looked at before the test says what is wrong.)
+            let mut expect = |ok: bool, what: String| if !ok { wrong.push(format!("{at}: {what}")) };
+            let still = stage.frames(3, &mut draw);
+            assert!(still.find_text("LOOK").is_empty(), "its keys wait for the pointer");
+            stage.move_pointer(pos2(width * 0.5, 220.0));
+            let over = stage.frames(3, &mut draw);
+            // (Its first letter: a narrow window cuts it.)
+            let (title, look, content) = (place(&over, "S"), place(&over, "LOOK"), place(&over, "The content."));
+            expect(title.right() + 14.0 < look.left() - 10.0, format!("the title and its lamp end at {} and LOOK begins at {}", title.right() + 14.0, look.left() - 10.0));
+            expect(content == place(&still, "The content."), "the pointer moved the content".into());
+            expect(lies(&over).is_empty(), lies(&over));
+            let open = stage.click(look.center(), egui::PointerButton::Primary, &mut draw);
+            stage.raster(&open).save(&format!("panel_window_look_{width}_{scale}"));
+            expect(lies(&open).is_empty(), lies(&open));
+            expect(place(&open, "S") == title, "LOOK moved the title".into());
+            expect(place(&open, "The content.").top() > content.top() + 15.0, "the look has no row of its own".into());
+            place(&open, "HUD THEME");
+            for label in ["A−", "A+", "ON TOP"] {
+                let key = place(&open, label);
+                expect(key.top() > look.bottom(), format!("{label} stands in the title's row"));
+                stage.click(key.center(), egui::PointerButton::Primary, &mut draw);
+            }
+            let wanted = [serde_json::json!({ "font_scale": "smaller" }), serde_json::json!({ "font_scale": "bigger" }), serde_json::json!({ "always_on_top": true })];
+            assert_eq!(*asked.borrow(), wanted, "{at}");
+            let folded = stage.click(look.center(), egui::PointerButton::Primary, &mut draw);
+            expect(place(&folded, "The content.") == content, "LOOK did not fold it in again".into());
+            let x = folded.find_exact("X").first().copied().expect("X");
+            assert_eq!(closed.get(), 0);
+            stage.click(x.center(), egui::PointerButton::Primary, &mut draw);
+            assert_eq!(closed.get(), 1, "X closes it, {at}");
+            super::super::lock(&super::super::DETACHED_MOTIONS).forget(ViewportId::ROOT);
+        }
+        assert!(wrong.is_empty(), "{}", wrong.join("\n"));
     }
 }
