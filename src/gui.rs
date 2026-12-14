@@ -1115,6 +1115,10 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
     // every time; his took it. Why taking it left them hidden is not known, so `keep_shown`
     // looks after every one of them besides.)
     let mut builder = builder.with_visible(false).with_active(false);
+    // (On KDE a window shows what is behind it by its own alpha, `hole`.)
+    if cfg!(target_os = "linux") {
+        builder.transparent = Some(true);
+    }
     // (One icon for all of them, the same `Arc` in every frame: egui tells icons apart by
     // their `Arc`, and with a fresh one per frame each window had its icon set anew sixty
     // times a second.)
@@ -4816,8 +4820,8 @@ impl HudApp {
         if crate::hud_lines::take_fault() {
             self.emblem.flash_fault();
         }
-        // His own voice moves his rings, Sir's shows as the white ticks round him (the voice
-        // rim's level, while it is on); music gives the real spectrum, a voice its level.
+        // While he speaks the core is his voice (its real spectrum), Sir's shows as the white
+        // ticks round him (the voice rim's level, while it is on); music gives its spectrum too.
         let music = self.emblem_music.then(crate::pc_audio::bands).map(|bands| {
             let mut out = [0.0; crate::holo_core::BANDS];
             for (i, v) in out.iter_mut().enumerate() {
@@ -4836,7 +4840,7 @@ impl HudApp {
         let feed = crate::holo_core::Feed {
             voice: self.reactor.emblem_voice().max(welcome_level() * 0.6),
             heard: self.voice_rim,
-            bands: music,
+            bands: if m.state == "speaking" { Some(crate::tts::voice_bands()) } else { music },
             busy: inputs.busy(),
             asleep: inputs.asleep,
             layers: crate::mind_activity::layers(Instant::now()),
@@ -5385,6 +5389,7 @@ impl HudApp {
             screens: self.screens_open,
             mic_muted: !self.app.config_state().mic_enabled || crate::listening_lock::is_locked(),
             voice: VoiceLock::of(iface.voice_lock, crate::speaker_id::guests_welcome(), crate::hud_feel::voice_known()),
+            free_hand: !self.app.config_state().wake_word_required,
             dictating: crate::kit_typing::dictating(),
             lock_left: crate::listening_lock::remaining(),
         };
@@ -5470,7 +5475,12 @@ impl HudApp {
                 clicked = Some(id);
             }
             // `THEME`: a click cycles the presets, a right-click shows them all as swatches.
-            let response = if id == "theme" { response.on_hover_text("Click: next theme · right-click: all themes") } else { response };
+            let response = match id {
+                "theme" => response.on_hover_text("Click: next theme · right-click: all themes"),
+                "listen" if item.on => response.on_hover_text("Free hand: he answers whatever is meant for him, without his name. Click: wake word"),
+                "listen" => response.on_hover_text("Wake word: he answers only when you say JAI. Click: free hand"),
+                _ => response,
+            };
             if id == "theme" && response.secondary_clicked() {
                 ui.memory_mut(|mem| mem.toggle_popup(theme_id));
             }
@@ -5530,6 +5540,7 @@ impl HudApp {
                 }
                 self.command(HudCommand::SetMic { enabled: unmute });
             }
+            Some("listen") => self.command(HudCommand::SetWakeWordRequired { required: lit.free_hand }),
             Some("voice") => {
                 // Guests in: one click and he answers to Sir alone again. Else the lock itself.
                 let args = if crate::speaker_id::guests_welcome() { serde_json::json!({ "voice_guest": false }) } else { serde_json::json!({ "voice_lock": !iface.voice_lock }) };
@@ -7384,6 +7395,8 @@ struct HeaderState {
     mic_muted: bool,
     /// Whose voice he answers to.
     voice: VoiceLock,
+    /// Free-hand mode: he answers what is meant for him, without his name.
+    free_hand: bool,
     /// Dictation is on: what is said is typed into the app in front.
     dictating: bool,
     /// "Don't listen for ten minutes": how long until he listens again by himself.
@@ -7458,6 +7471,8 @@ fn header_items(lit: &HeaderState, reboot: &str, source: &str) -> Vec<HeaderItem
         item("source", source, false, true),
         item("screens", "SCREENS", lit.screens, true),
         item("voice", lit.voice.label(), lit.voice.open(), true),
+        // (Sir, 2026-12-14: "a button in his UI that allowes me to toggle him".)
+        item("listen", if lit.free_hand { "MODE: FREE HAND" } else { "MODE: WAKE WORD" }, lit.free_hand, true),
         // (While he types what is said, the box says so and is lit: one click ends it.)
         // (Told not to listen for a while: the box counts the time down.)
         item("mic", &match (lit.mic_muted, lit.lock_left) {
@@ -7998,7 +8013,10 @@ pub(super) fn paint_window_border(ctx: &egui::Context) {
         // folds back into it over whatever stands behind. Inside it, below the scan edge: the
         // slate.
         if band.bottom() < screen.bottom() {
-            painter.rect_filled(Rect::from_min_max(pos2(screen.min.x - 2.0, band.bottom()), screen.max + vec2(2.0, 2.0)), Rounding::ZERO, Color32::BLACK);
+            let below = Rect::from_min_max(pos2(screen.min.x - 2.0, band.bottom()), screen.max + vec2(2.0, 2.0));
+            painter.rect_filled(below, Rounding::ZERO, Color32::BLACK);
+            #[cfg(target_os = "linux")]
+            painter.with_clip_rect(below.intersect(screen)).add(hole(screen));
         }
         let shown = motion_content_clip(screen, &motion);
         let unresolved = Rect::from_min_max(pos2(band.min.x, shown.bottom()), band.max);
@@ -8029,25 +8047,38 @@ pub(super) fn paint_window_border(ctx: &egui::Context) {
     keep_above_hud(ctx);
 }
 
+/// Nothing at all where the painter's clip rect is: whatever the window drew there is wiped down
+/// to its alpha, and the desktop shows through. (KWin keys no colour out as Windows does.)
+#[cfg(target_os = "linux")]
+fn hole(screen: Rect) -> egui::PaintCallback {
+    use eframe::glow::HasContext;
+    let wipe = eframe::egui_glow::CallbackFn::new(|_, painter| unsafe {
+        painter.gl().clear_color(0.0, 0.0, 0.0, 0.0);
+        painter.gl().clear(eframe::glow::COLOR_BUFFER_BIT);
+    });
+    egui::PaintCallback { rect: screen, callback: Arc::new(wipe) }
+}
+
 /// A window of his own shows what stands behind it where it is pure black, from before it
-/// first shows itself on (`win32_desktop::see_through_black`). Its entrance and exit draw out
-/// of nothing and fold back into it over whatever is behind. (Sir, 2026-11-19: "when the
-/// windows are closing the animation is great but there is a black background".)
+/// first shows itself on (`win32_desktop::see_through_black`; on KDE by its own alpha, `hole`).
+/// Its entrance and exit draw out of nothing and fold back into it over whatever is behind, and
+/// the desktop plays no closing effect of its own over them. (Sir, 2026-11-19: "when the windows
+/// are closing the animation is great but there is a black background"; again on KDE,
+/// 2026-12-14: its effect replayed the last frame, a black pane.)
 fn see_through(ctx: &egui::Context) {
-    #[cfg(windows)]
-    {
-        let viewport = ctx.viewport_id();
-        // (Looked for in its first frames only: a window that cannot be found stays as it was.)
-        if viewport == ViewportId::ROOT || ctx.cumulative_pass_nr() >= 30 || lock(&DETACHED_MOTIONS).see_through.contains(&viewport) {
-            return;
-        }
-        let Some(title) = ctx.input(|i| i.viewport().title.clone()) else { return };
-        if crate::win32::own_window(&title).is_some_and(crate::win32_desktop::see_through_black) {
-            lock(&DETACHED_MOTIONS).see_through.insert(viewport);
-        }
+    let viewport = ctx.viewport_id();
+    // (Looked for in its first frames only: a window that cannot be found stays as it was.)
+    if viewport == ViewportId::ROOT || ctx.cumulative_pass_nr() >= 60 || lock(&DETACHED_MOTIONS).see_through.contains(&viewport) {
+        return;
     }
+    let Some(title) = ctx.input(|i| i.viewport().title.clone()) else { return };
+    #[cfg(windows)]
+    let done = crate::win32::own_window(&title).is_some_and(crate::win32_desktop::see_through_black);
     #[cfg(not(windows))]
-    let _ = ctx;
+    let done = crate::x11::own_window(&title).map(crate::x11::own_exit).is_some();
+    if done {
+        lock(&DETACHED_MOTIONS).see_through.insert(viewport);
+    }
 }
 
 /// A view in a window of its own stays above the HUD it came from: Windows keeps an owned window
@@ -9043,8 +9074,9 @@ pub(crate) fn set_still(ctx: &egui::Context, still: bool) {
 /// corner ticks riding the travelling edge, white-hot and cooling; it flickers once as it
 /// locks (around 505 ms), the content resolves top to bottom behind a scan line (450–610 ms)
 /// and one glow settles on the frame (to 640 ms).
-/// Out, quicker: the content goes (0–80 ms), the frame folds up into the top line (50–170 ms),
-/// the line runs back into its corner (160–235 ms) and the corner sparks once.
+/// Out, quicker: the frame folds up into the top line and takes its content along (0–170 ms; an
+/// emptied frame was a black pane before the fold: Sir, 2026-12-14), the line runs back into its
+/// corner (160–235 ms) and the corner sparks once.
 ///
 /// Nothing is scaled: the frame and the content are clipped and faded, so text never lays out
 /// again while a window comes or goes, and its neighbours never move.
@@ -9082,9 +9114,8 @@ const IN_LOCK: f32 = 505.0;
 const IN_RESOLVE: (f32, f32) = (450.0, 610.0);
 const IN_SETTLE: (f32, f32) = (470.0, 640.0);
 /// The exit's beats, in ms of `hud_dock::CLOSE_FADE` (240).
-const OUT_CONTENT: (f32, f32) = (0.0, 80.0);
-const OUT_FOLD: (f32, f32) = (50.0, 170.0);
-const OUT_BRACKETS: (f32, f32) = (40.0, 160.0);
+const OUT_FOLD: (f32, f32) = (0.0, 170.0);
+const OUT_BRACKETS: (f32, f32) = (0.0, 160.0);
 const OUT_CONTRACT: (f32, f32) = (160.0, 235.0);
 const OUT_FLASH: f32 = 222.0;
 
@@ -9142,7 +9173,7 @@ impl WindowMotion {
             line: (line_alpha > 0.0 && width > 0.0).then_some((width, line_alpha)),
             resolve: 1.0,
             frame: 1.0 - smooth(OUT_FOLD.1 - 30.0, OUT_FOLD.1 + 10.0, ms),
-            content: 1.0 - smooth(OUT_CONTENT.0, OUT_CONTENT.1, ms),
+            content: unfold,
             brackets: 1.0 - ease_in_cubic(beat(ms, OUT_BRACKETS)),
             brackets_alpha: 1.0 - smooth(OUT_BRACKETS.0 + 40.0, OUT_BRACKETS.1 + 10.0, ms),
             glow: 0.0,
@@ -11619,7 +11650,8 @@ mod tests {
         for n in 1..=100 {
             let (before, m, ms) = (exit(n - 1), exit(n), ms_out(n));
             assert!(m.unfold <= before.unfold + 1e-6 && m.frame <= before.frame + 1e-6 && m.content <= before.content + 1e-6 && m.brackets <= before.brackets + 1e-6, "the exit only goes ({ms} ms)");
-            assert!(m.content <= m.unfold + 1e-6, "the content leaves before its frame ({ms} ms)");
+            assert!((m.content - m.unfold).abs() < 1e-6, "the content goes with its frame, which never stands empty ({ms} ms)");
+            assert!(m.brackets <= m.unfold + 1e-6, "the corner ticks ride ahead of the frame ({ms} ms)");
             if let (Some((w0, _)), Some((w1, _))) = (before.line, m.line) {
                 assert!(w1 <= w0 + 1e-6, "the line only contracts ({ms} ms)");
             }
@@ -11627,7 +11659,6 @@ mod tests {
                 assert!(m.unfold < 0.75, "the line shows once the frame has folded into it ({ms} ms)");
             }
         }
-        assert!(exit(34).content < 1e-6 && exit(34).unfold > 0.9, "the content is gone while the frame has barely folded");
         let end = exit(100);
         assert!(end.frame < 1e-6 && end.content < 1e-6 && end.brackets_alpha < 1e-6 && end.unfold < 1e-6 && end.line.is_none());
         let flash = (0..=100).max_by(|a, b| exit(*a).flash.total_cmp(&exit(*b).flash)).unwrap_or(0);
@@ -12379,8 +12410,8 @@ mod tests {
         let mut snap = crate::ui_snapshot::Snapshot::new(size);
         let rest = snap.render(4, draw);
         {
-            // 100 ms into the exit [ CLOSE ] started: the frame has folded up a tenth, the
-            // content has gone.
+            // 100 ms into the exit [ CLOSE ] started: the frame has folded up a fifth, its
+            // content still in it.
             let mut motions = lock(&DETACHED_MOTIONS);
             motions.shown.insert(ViewportId::ROOT, (0, Instant::now() - Duration::from_secs(2), Instant::now()));
             motions.leaving.insert(ViewportId::ROOT, (Instant::now() - Duration::from_millis(100), true));
@@ -12394,6 +12425,8 @@ mod tests {
         assert_eq!(black(&rest, 0..400), 0, "at rest nothing of it is seen through");
         assert_eq!(black(&exit, 385..400), 720 * 15, "below the folding frame all is seen through");
         assert_eq!(black(&exit, 0..160), 0, "the folding frame itself is not");
+        let lit = |canvas: &crate::ui_snapshot::Canvas| (8..200).flat_map(|y| (8..700).map(move |x| (x, y))).filter(|&(x, y)| canvas.pixel(x, y).iter().any(|c| *c > 80)).count();
+        assert!(lit(&exit) * 2 > lit(&rest), "nor is it an empty pane: {} lit points of {}", lit(&exit), lit(&rest));
     }
 
     /// Every window of his is sized by hand at its edges and corners (Sir, 2026-11-21: "i want
@@ -12877,7 +12910,7 @@ mod tests {
         let names: Vec<&str> = items.iter().map(|i| i.text.as_str()).collect();
         assert_eq!(
             names,
-["THEME", "PHONE QR", "CORE", "MODULES", "FEATURES", "CHANGES", "HISTORY", "VIEW", "CLEAR VIEW", "CONSOLE", "REBOOT LLM", "CAMERA", "CAMERA SOURCE", "DEFAULT CAMERA", "SCREENS", "VOICE: YOURS", "MIC: ON"]
+["THEME", "PHONE QR", "CORE", "MODULES", "FEATURES", "CHANGES", "HISTORY", "VIEW", "CLEAR VIEW", "CONSOLE", "REBOOT LLM", "CAMERA", "CAMERA SOURCE", "DEFAULT CAMERA", "SCREENS", "VOICE: YOURS", "MODE: WAKE WORD", "MIC: ON"]
         );
         assert!(items.iter().filter(|i| !i.boxed).map(|i| i.id).eq(["source_label"]), "only the source caption is unboxed");
         let on = |items: &[HeaderItem], id: &str| items.iter().find(|i| i.id == id).unwrap().on;
@@ -12891,6 +12924,8 @@ mod tests {
             let items = header_items(&HeaderState { voice: VoiceLock::of(lock_on, guests, known), ..HeaderState::default() }, "X", "X");
             assert!(items.iter().any(|i| i.id == "voice" && i.text == text && i.on == lit), "{lock_on} {guests} {known}");
         }
+        let free = header_items(&HeaderState { free_hand: true, ..HeaderState::default() }, "X", "X");
+        assert!(free.iter().any(|i| i.id == "listen" && i.text == "MODE: FREE HAND" && i.on));
         assert_eq!((rest_fps(false), rest_fps(true)), (60.0, UNSEEN_FPS));
         let dictating = header_items(&HeaderState { dictating: true, ..HeaderState::default() }, "X", "X");
         assert!(dictating.iter().any(|i| i.id == "mic" && i.text == "MIC: DICTATING" && i.on));

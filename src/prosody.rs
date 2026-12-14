@@ -26,6 +26,22 @@ const STRESS_ENERGY: f32 = 1.0;
 /// and the finished sound this much louder (`swell`, after the mastering's compressor).
 pub const STRESS_DB: f32 = 2.5;
 
+/// His rhythm (`rhythm`), in the model's frames of 25 ms. Between two words of one phrase this much
+/// at most,
+const LINK: f32 = 1.0;
+/// after this many syllables a phrase may end,
+const PHRASE: usize = 6;
+/// with this gap,
+const PHRASE_GAP: f32 = 3.5;
+/// the last word before it this much longer from its stressed vowel on;
+const PHRASE_END: f32 = 1.25;
+/// the light words take this share of their time,
+const LIGHT: f32 = 0.86;
+/// but no word less than this,
+const LEAST: f32 = 2.5;
+/// and a clause is this much slower when it is short, or faster when it is long.
+const PACE_SPREAD: f32 = 0.04;
+
 /// The words of a clause a speaker leans on: the ones that carry its force ("absolutely",
 /// "never", "sofort"), two at most, and none in a short line ("Very good, Sir." stays level).
 pub fn stressed_words(text: &str) -> Vec<String> {
@@ -79,24 +95,88 @@ fn within(stress: &[(usize, usize)], len: usize) -> impl Iterator<Item = (usize,
     stress.iter().copied().filter(move |(a, b)| a < b && *b <= len)
 }
 
-/// Timing: the pauses inside the clause are as long as the mood takes them (`pause`, 1.0 as the
-/// model set them), and a word he leans on takes longer, its stressed vowel most. `symbols[i]` is
-/// what token `i` says. A leant-on word's lengths come out whole (the model rounds each token by
-/// itself, which would swallow 15 % of a two-frame consonant), the remainder carried along it.
+/// The words of a clause, marks and all: the runs of tokens between its gaps and its punctuation.
+fn words(symbols: &[char]) -> Vec<(usize, usize)> {
+    let sound = |c: &char| c.is_alphabetic() || mark(*c) || *c == 'ː';
+    let (mut words, mut i) = (Vec::new(), 0);
+    while i < symbols.len() {
+        let end = symbols[i..].iter().position(|c| !sound(c)).map_or(symbols.len(), |p| i + p);
+        if end > i {
+            words.push((i, end));
+        }
+        i = end + 1;
+    }
+    words
+}
+
+fn syllables(word: &[char]) -> usize {
+    word.iter().enumerate().filter(|(i, c)| VOWELS.contains(**c) && (*i == 0 || !VOWELS.contains(word[i - 1]))).count().max(1)
+}
+
+/// Rhythm: how much longer or shorter than the model has it each token of the clause is said, as
+/// people time their words. The model leaves the same 50 ms after every word, which is what makes
+/// a voice sound read out (Sir, 2026-12-14: "humans dont have the same pause after each word").
+/// People run the words of a phrase into one another and take their time where a phrase ends:
+/// - between two words of one phrase there is no pause, only the step from one to the next;
+/// - a phrase ends before a light word ("the", "and", "with") once enough has been said: there
+///   he lingers on the last word and leaves a short gap;
+/// - the light words, which carry the grammar, go by quickly, and the news gets the time;
+/// - a short line is said more calmly, a long one faster.
+///
+/// Nothing is left out, repeated or put in.
+fn rhythm(dur: &mut [f32], symbols: &[char]) {
+    let words = words(symbols);
+    let spoken: usize = words.iter().map(|(a, b)| syllables(&symbols[*a..*b])).sum();
+    let pace = 1.0 - PACE_SPREAD * ((spoken as f32 - 12.0) / 10.0).clamp(-1.0, 1.0);
+    let light = |(a, b): (usize, usize)| !symbols[a..b].contains(&'ˈ');
+    let mut since = 0;
+    for (k, &(a, b)) in words.iter().enumerate() {
+        since += syllables(&symbols[a..b]);
+        let share = if light((a, b)) { LIGHT } else { 1.0 };
+        dur[a..b].iter_mut().for_each(|d| *d *= share * pace);
+        // (An "I" of one 25 ms frame was lost to the ear once the gap behind it was gone.)
+        let whole: f32 = dur[a..b].iter().sum();
+        if whole < LEAST {
+            dur[nucleus(symbols, (a, b))] += LEAST - whole;
+        }
+        let Some(&next) = words.get(k + 1) else { break };
+        if next.0 != b + 1 || symbols[b] != ' ' {
+            since = 0; // (Punctuation between them: that pause is `timing`'s.)
+        } else if since >= PHRASE && !light((a, b)) && light(next) {
+            // The end of a phrase: the last word from its stressed vowel on takes longer.
+            let from = nucleus(symbols, (a, b));
+            dur[from..b].iter_mut().for_each(|d| *d *= PHRASE_END);
+            dur[b] = PHRASE_GAP + 0.5 * ((since - PHRASE) as f32 / 2.0).min(3.0);
+            since = 0;
+        } else {
+            dur[b] = dur[b].min(LINK);
+        }
+    }
+}
+
+/// Timing: the clause's own rhythm (`rhythm`), the pauses at its punctuation as long as the mood
+/// takes them (`pause`, 1.0 as the model set them), and a word he leans on longer, its stressed
+/// vowel most. `symbols[i]` is what token `i` says. The lengths come out whole, what rounding
+/// takes from one sound given to the next: the model rounds each by itself, which swallowed 15 %
+/// of a two-frame consonant and half of every change of tempo.
 pub fn timing(dur: &mut [f32], symbols: &[char], stress: &[(usize, usize)], pause: f32) {
     let len = dur.len().min(symbols.len());
+    rhythm(&mut dur[..len], &symbols[..len]);
+    for (a, b) in within(stress, len) {
+        let peak = nucleus(symbols, (a, b));
+        for (i, d) in dur.iter_mut().enumerate().take(b).skip(a) {
+            *d *= if i == peak { STRESS_VOWEL } else { STRESS_LENGTH };
+        }
+    }
+    let mut carry = 0.0f32;
     for (d, c) in dur.iter_mut().zip(symbols) {
         if matches!(*c, ',' | ';' | ':' | '—' | '…') {
             *d *= pause;
         }
-    }
-    for (a, b) in within(stress, len) {
-        let peak = nucleus(symbols, (a, b));
-        let mut carry = 0.0;
-        for i in a..b {
-            let want = dur[i].round().max(1.0) * if i == peak { STRESS_VOWEL } else { STRESS_LENGTH } + carry;
-            dur[i] = want.round().max(1.0);
-            carry = want - dur[i];
+        let want = *d + if *c == ' ' { 0.0 } else { carry };
+        *d = want.round().max(1.0);
+        if *c != ' ' {
+            carry = (want - *d).clamp(-0.6, 0.6);
         }
     }
 }
@@ -201,21 +281,64 @@ mod tests {
         let plain: Vec<f32> = symbols.iter().map(|c| if *c == ',' { 6.0 } else { 3.0 }).collect();
         let word = find(&symbols, &chars("nˈɛvə"), 0).unwrap();
         assert_eq!(symbols[word.0..word.1].iter().collect::<String>(), "nˈɛvə");
-        let mut dur = plain.clone();
-        timing(&mut dur, &symbols, &[word], 1.3);
+        let said = |stress: &[(usize, usize)], pause: f32| {
+            let mut dur = plain.clone();
+            timing(&mut dur, &symbols, stress, pause);
+            assert!(dur.iter().all(|d| d.fract() == 0.0 && *d >= 1.0), "whole frames, and none left out: {dur:?}");
+            dur
+        };
         let sum = |d: &[f32], (a, b): (usize, usize)| d[a..b].iter().sum::<f32>();
-        // The comma's pause is the mood's; the word is 15 % longer and more, in whole frames; its
-        // stressed vowel ("ɛ") grew most; nothing else moved.
-        assert!((dur[3] - 7.8).abs() < 1e-4, "{dur:?}");
-        assert!(dur[word.0..word.1].iter().all(|d| d.fract() == 0.0));
-        assert!((17.0..=19.0).contains(&sum(&dur, word)), "15 frames became {}", sum(&dur, word));
-        assert_eq!((nucleus(&symbols, word), dur[7]), (7, 4.0));
-        assert_eq!((&dur[..3], &dur[word.1..]), (&plain[..3], &plain[word.1..]));
+        let (level, leant) = (said(&[], 1.0), said(&[word], 1.3));
+        // The comma's pause is the mood's; the word he leans on is a fifth longer, its stressed
+        // vowel ("ɛ") most of all; the next word is as it was.
+        assert!((5.0..=6.0).contains(&level[3]) && (7.0..=8.0).contains(&leant[3]), "{level:?} {leant:?}");
+        let more = sum(&leant, word) / sum(&level, word);
+        assert!((1.1..=1.3).contains(&more), "{more} times as long");
+        assert_eq!(nucleus(&symbols, word), 7);
+        assert!(leant[word.0..word.1].iter().all(|d| *d <= leant[7]) && leant[7] > level[7]);
+        assert!((sum(&leant, (11, 15)) - sum(&level, (11, 15))).abs() <= 1.0);
         assert_eq!(frames(&[0.2, 2.5, 3.4]), [1, 3, 3]);
         // A range past the clause (the clause was cut at the model's limit) is left alone.
-        let mut cut = plain.clone();
-        timing(&mut cut, &symbols, &[(10, 40)], 1.0);
-        assert_eq!(cut, plain);
+        assert_eq!(said(&[(10, 40)], 1.0), level);
+    }
+
+    /// Sir, 2026-12-14: "humans dont have the same pause after each word".
+    #[test]
+    fn the_words_of_a_phrase_run_together_and_its_end_takes_time() {
+        // "The report is on your second monitor and the file is in your documents folder."
+        let symbols = chars(" ðə ɹɪpˈɔːt ɪz ɒn jɔː sˈɛkənd mˈɒnɪtə ænd ðə fˈaɪl ɪz ɪn jɔː dˈɒkjuːmənts fˈəʊldə. ");
+        let plain: Vec<f32> = symbols.iter().map(|c| if *c == ' ' { 2.0 } else { 3.0 }).collect();
+        let mut dur = plain.clone();
+        timing(&mut dur, &symbols, &[], 1.0);
+        let spans = words(&symbols);
+        assert_eq!(spans.len(), 15);
+        let name = |k: usize| symbols[spans[k].0..spans[k].1].iter().collect::<String>();
+        let gap = |k: usize| dur[spans[k].1];
+        let end = (0..14).find(|k| name(*k) == "mˈɒnɪtə").unwrap();
+        for k in 0..14 {
+            assert_eq!(gap(k) > 3.0, k == end, "after {}: {} frames", name(k), gap(k));
+            assert!(k == end || gap(k) == 1.0);
+        }
+        // He lingers on the phrase's last word and passes over the light ones.
+        let share = |k: usize| dur[spans[k].0..spans[k].1].iter().sum::<f32>() / plain[spans[k].0..spans[k].1].iter().sum::<f32>();
+        let light = (0..15).filter(|k| !name(*k).contains('ˈ')).map(share).sum::<f32>() / 9.0;
+        assert!(share(end) > 1.05 && light < 0.92, "{} and {light}", share(end));
+        assert!(dur.iter().all(|d| d.fract() == 0.0 && *d >= 1.0), "nothing is left out: {dur:?}");
+        let (before, after) = (plain.iter().sum::<f32>(), dur.iter().sum::<f32>());
+        assert!((0.86..0.97).contains(&(after / before)), "a little quicker: {before} to {after} frames");
+        // A short line is said more calmly than the model has it, a long one faster.
+        let pace = |line: &str| {
+            let symbols = chars(line);
+            let mut dur = vec![20.0; symbols.len()];
+            timing(&mut dur, &symbols, &[], 1.0);
+            dur[1..6].iter().sum::<f32>()
+        };
+        assert!(pace(" vˈɛɹi ɡˈʊd. ") > 100.0 && pace(&format!(" vˈɛɹi ɡˈʊd{}. ", " vˈɛɹi ɡˈʊd".repeat(8))) < 100.0);
+        // A word of one short sound keeps enough of it to be heard ("I have never …").
+        let symbols = chars(" I hæv nˈɛvə sˈiːn ɪt. ");
+        let mut dur = vec![1.0; symbols.len()];
+        timing(&mut dur, &symbols, &[], 1.0);
+        assert!(dur[1] >= 2.0, "{dur:?}");
     }
 
     fn semitones(a: f32, b: f32) -> f32 {

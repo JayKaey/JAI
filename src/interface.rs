@@ -164,8 +164,8 @@ pub struct InterfaceSettings {
     pub orb_anchor: String,
     /// Monitor of the orb (1 = primary, 2 = the second …; 0 = the HUD's current monitor).
     pub orb_monitor: u8,
-    /// Which core stands on the HUD: "simple" (the instrument of rings) or "complex" (the
-    /// sphere of circuitry).
+    /// Which core stands on the HUD: "simple" (the instrument of rings) or "complex" (his mind,
+    /// a globe cut open).
     pub core_style: String,
     /// The `COMMS // LIVE RESPONSE` block above the bottom strip. Off by default, like the
     /// reference board: the strip shows what Sir said, the voice carries the answer and the text
@@ -1181,7 +1181,7 @@ pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured
     Ok(Configured { settings: s, window, summary })
 }
 
-/// The core sphere command in `configure_interface` arguments (`core_scale`, `core_spin`).
+/// The core view's command in `configure_interface` arguments (`core_scale`, `core_kind`, `core_spin`).
 pub fn core_command(args: &Value) -> Option<crate::holo_mind::CoreCommand> {
     use crate::holo_mind::CoreCommand;
     if let Some(v) = args.get("core_scale").filter(|v| !v.is_null()) {
@@ -1261,6 +1261,7 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
             crate::holo_mind::CoreCommand::Spin(f) if f <= 0.0 => "Holding it still, Sir.".into(),
             crate::holo_mind::CoreCommand::Spin(_) => "Spinning it up, Sir.".into(),
             crate::holo_mind::CoreCommand::Kind(crate::holo_mind::CoreKind::Files) => "Every file of mine, Sir, joined where one uses another.".into(),
+            crate::holo_mind::CoreCommand::Kind(crate::holo_mind::CoreKind::Brain) => "My brain, Sir. Every file of mine, in the lobe its work belongs to.".into(),
             crate::holo_mind::CoreCommand::Kind(crate::holo_mind::CoreKind::Rings) => "My rings, Sir.".into(),
             crate::holo_mind::CoreCommand::Kind(_) => "My mind, Sir: the real core.".into(),
             _ => "Scaled, Sir.".into(),
@@ -1725,7 +1726,7 @@ pub fn tool_definition() -> Value {
         "name": "configure_interface",
         "description": "Restyle or rearrange YOUR OWN HUD (the J.A.I. window) when Sir asks: theme, colour, core, zoom, transparency, layout, always on top, fullscreen, title bar, name, or show/hide/move/resize the window. Pass only what changes.",
         "parameters": {"type": "object", "properties": {
-            "core_style": {"type": "string", "enum": ["simple", "complex"], "description": "Your core: simple (rings) or complex (the sphere of circuitry)."},
+            "core_style": {"type": "string", "enum": ["simple", "complex"], "description": "Your core: simple (rings) or complex (your mind, a globe cut open)."},
             "accent_color": {"type": "string", "description": "A light of his own colour: a colour name or #RRGGBB."},
             "scale": {"type": "number", "description": "Zoom: 1.0 normal, 1.25 bigger, 0.8 smaller."},
             "opacity": {"type": "integer", "description": "Background opacity 20-100 %."},
@@ -1745,6 +1746,7 @@ pub fn tool_definition() -> Value {
             "theme_studio": {"type": "boolean", "description": "The Theme Studio, where Sir designs a theme ('create a new theme')."},
             "mixer_view": {"type": "boolean", "description": "The Mixer block ('open the mixer')."},
             "core_scale": {"type": ["number", "string"], "description": "Core sphere size: 50-300 % or bigger / smaller."},
+            "core_kind": {"type": "string", "enum": ["mind", "brain", "files", "rings"], "description": "What the core view shows ('show me your brain')."},
             "core_spin": {"type": "string", "enum": ["faster", "slower", "stop"]},
             "text_console": {"type": "boolean", "description": "The slide-out text console."},
             "frameless": {"type": "boolean", "description": "true hides the title bar."},

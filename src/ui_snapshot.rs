@@ -477,15 +477,21 @@ mod tests {
         let _look = crate::holo_theme::look_for_pictures();
         let _alone = canvas_alone();
         let side = 120usize;
-        let mut core = Core::new(Pose::Front);
-        core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
-        // Speaking as he thinks: his voice waves reach furthest.
-        core.set_mood(crate::holo_core::Mood::Speaking);
-        for _ in 0..90 {
-            core.tick(1.0 / 30.0, 0.6, true);
-        }
-        for way in 0..crate::holo_core::WAYS_OF_THINKING {
-            core.thought = way;
+        let core = |speaking: bool| {
+            let mut core = Core::new(Pose::Front);
+            core.follow(crate::holo_core::CoreInputs { thinking: true, ..Default::default() });
+            if speaking {
+                core.set_mood(crate::holo_core::Mood::Speaking);
+            }
+            for _ in 0..90 {
+                core.tick(1.0 / 30.0, if speaking { 0.6 } else { 0.0 }, true);
+            }
+            core
+        };
+        // (Speaking, his voice's veils reach furthest: that is the last one.)
+        for way in 0..=crate::holo_core::WAYS_OF_THINKING {
+            let mut core = core(way == crate::holo_core::WAYS_OF_THINKING);
+            core.thought = way % crate::holo_core::WAYS_OF_THINKING;
             let mut snap = Snapshot::new(vec2(side as f32, side as f32));
             let canvas = snap.render(1, |ctx| {
                 crate::gui::paint_canvas(ctx);
@@ -532,39 +538,42 @@ mod tests {
         strip.save(dir.join("core_ways_of_thinking.png")).expect("writing the strip");
     }
 
-    /// Speaking, his voice leaves him as rings of light past the reference ring, all the while
-    /// he speaks: plain beside him at rest, where that ring holds almost nothing.
+    /// Speaking, he is his voice alone (Sir, 2026-12-14: "the new talking animation shouldnt
+    /// look at all like the old one"): of all that his rings draw brightly nothing stays, and
+    /// the veils of his voice stand there as bright, all the while he speaks.
     #[test]
     fn snapshot_core_speaking() {
         let _look = crate::holo_theme::look_for_pictures();
         let _alone = canvas_alone();
         let side = 560usize;
         let (centre, radius) = (pos2(side as f32 / 2.0, side as f32 / 2.0), 190.0);
-        let mut core = Core::new(Pose::Front);
-        let mut moments = Vec::new();
-        let mut outside = |canvas: &Canvas| {
-            let ring = (0..side * side).map(|i| (i % side, i / side)).filter(|&(x, y)| (1.06..1.3).contains(&(pos2(x as f32 + 0.5, y as f32 + 0.5).distance(centre) / radius)));
-            let (sum, n) = ring.fold((0u64, 0u64), |(s, n), (x, y)| (s + *canvas.pixel(x, y).iter().max().unwrap_or(&0) as u64, n + 1));
-            moments.push(image::RgbImage::from_fn(side as u32, side as u32, |x, y| image::Rgb(canvas.pixel(x as usize, y as usize))));
-            sum as f32 / n.max(1) as f32
-        };
         let draw = |core: &Core, word: &'static str| {
             let look = crate::holo_core::CoreLook { word, day_secs: 37_800.0, ..core.look() };
-            Snapshot::new(vec2(side as f32, side as f32)).render(1, |ctx| {
+            let canvas = Snapshot::new(vec2(side as f32, side as f32)).render(1, |ctx| {
                 crate::gui::paint_canvas(ctx);
                 egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| crate::holo_core::paint(ui.painter(), egui::Id::new("speaking-core"), crate::holo_core::CoreStyle::Simple, centre, radius, &look));
-            })
+            });
+            image::RgbImage::from_fn(side as u32, side as u32, |x, y| image::Rgb(canvas.pixel(x as usize, y as usize)))
         };
-        let rest = outside(&draw(&core, "STANDING BY"));
+        let of = |p: &image::Rgb<u8>| u64::from(*p.0.iter().max().unwrap_or(&0));
+        let bright = |p: &image::Rgb<u8>| of(p) > 170;
+        let light = |picture: &image::RgbImage| picture.pixels().map(of).sum::<u64>();
+        let mut core = Core::new(Pose::Front);
+        let rest = draw(&core, "STANDING BY");
+        let rings = rest.pixels().filter(|p| bright(p)).count();
         core.set_mood(crate::holo_core::Mood::Speaking);
-        let mut speaking = f32::MAX;
+        let mut moments = vec![rest.clone()];
         for k in 0..3 {
             for _ in 0..(if k == 0 { 24 } else { 8 }) {
                 core.tick(1.0 / 30.0, 0.6, false);
             }
-            speaking = speaking.min(outside(&draw(&core, "SPEAKING")));
+            let now = draw(&core, "SPEAKING");
+            let stayed = rest.pixels().zip(now.pixels()).filter(|(was, is)| bright(was) && bright(is)).count();
+            assert!(stayed * 4 < rings, "{stayed} of the {rings} bright points of his rings are still bright");
+            // (All of its light, not its brightest points: those differ from theme to theme.)
+            assert!(light(&now) * 4 > light(&rest), "his voice is there instead: {} of light beside {}", light(&now), light(&rest));
+            moments.push(now);
         }
-        assert!(speaking > 3.0 * rest.max(1.0), "speaking shows past his rings: {speaking} beside {rest} at rest");
         let dir = PathBuf::from("target").join("ui-snapshots").join(crate::holo_theme::picture_set().unwrap_or(""));
         let _ = std::fs::create_dir_all(&dir);
         let strip = image::RgbImage::from_fn((side * moments.len()) as u32, side as u32, |x, y| *moments[x as usize / side].get_pixel(x % side as u32, y));
@@ -699,8 +708,9 @@ mod tests {
         canvas.save("core_sphere");
         let middle = Rect::from_center_size(area.center(), vec2(300.0, 300.0));
         assert!(canvas.brightness(middle) > 8.0, "the sphere is drawn: {}", canvas.brightness(middle));
-        // Its other versions: his files (turned well over the top, as a hand may leave it) and his rings.
-        for kind in [crate::holo_mind::CoreKind::Files, crate::holo_mind::CoreKind::Rings] {
+        // Its other versions: his brain, his files and his rings, turned well over the top, as a
+        // hand may leave them.
+        for kind in [crate::holo_mind::CoreKind::Brain, crate::holo_mind::CoreKind::Files, crate::holo_mind::CoreKind::Rings] {
             sphere.apply(crate::holo_mind::CoreCommand::Kind(kind));
             sphere.drag(vec2(40.0, -260.0), 1.0 / 60.0);
             let mut snap = Snapshot::new(vec2(W, H));

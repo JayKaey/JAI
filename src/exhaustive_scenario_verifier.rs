@@ -85,8 +85,10 @@ const fn paged(category: &'static str, pass: u8, say: &'static str, tool: &'stat
 pub const CASES: &[Case] = &[
     // ---- The core view ----
     c("core", 1, "Show me your core.", "configure_interface", r#"{"core_view": true}"#),
+    c("core", 1, "Show me your brain.", "configure_interface", r#"{"core_kind": "brain"}"#),
     c("core", 1, "Hide your core.", "configure_interface", r#"{"core_view": false}"#),
     c("core", 2, "Zeig mir deinen Core.", "configure_interface", r#"{"core_view": true}"#),
+    c("core", 2, "Zeig mir dein Gehirn.", "configure_interface", r#"{"core_kind": "brain"}"#),
     c("core", 2, "Schließ deinen Core.", "configure_interface", r#"{"core_view": false}"#),
     c("core", 3, "close your car", "configure_interface", r#"{"core_view": false}"#),
     c("core", 3, "hide your call", "configure_interface", r#"{"core_view": false}"#),

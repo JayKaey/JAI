@@ -346,7 +346,11 @@ pub fn top(scores: &[f32], n: usize) -> Vec<(usize, f32)> {
 /// What an event of the radar was, by the model's scores for its clip (None: no model): a sound
 /// a rule or a protocol can wait on, or nothing worth one (typing, music, a tap on the desk).
 pub fn judge(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print]) -> Option<Sound> {
-    with_taught(|taught| judge_by(event, scores, prints, taught))
+    let sound = with_taught(|taught| judge_by(event, scores, prints, taught));
+    if sound == Some(Sound::Snap) {
+        *lock(&LAST_SNAP) = Some((Instant::now(), prints.to_vec()));
+    }
+    sound
 }
 
 fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taught: &[Sample]) -> Option<Sound> {
@@ -357,17 +361,19 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
         AcousticEvent::Single => 1,
         _ => 0,
     };
+    let heard = |ids: &[usize]| scores.filter(|p| p.len() >= CLASSES).map_or(0.0, |p| ids.iter().map(|&i| p[i]).fold(0.0f32, f32::max));
     if impulses > 0 && !drowned(scores) {
         match (by_ear(prints, impulses, taught), event) {
             (Some(Own::Snap), _) => return Some(Sound::Snap),
-            (Some(Own::Clap), AcousticEvent::Claps { count }) => return Some(Sound::Claps(count as u8)),
-            (Some(Own::Clap), _) => return None,
+            // (Two joints cracking lie near a soft clap: the model tells them from clapping.)
+            (Some(Own::Clap), AcousticEvent::Claps { count }) if heard(SNAP) <= heard(CLAP).max(0.15) => return Some(Sound::Claps(count as u8)),
+            (Some(Own::Clap | Own::Crack), _) => return None,
             _ => {}
         }
     }
     // (Once taught, the radar lets softer impulses through: a run that is not his counts only
     // when the model is sure of clapping, so two clicks of the mouse are no double clap.)
-    let knows_his_claps = taught.len() >= LEAST_TAUGHT;
+    let knows_his_claps = taught.iter().filter(|s| s.own != Own::Crack).count() >= LEAST_TAUGHT;
     let Some(p) = scores.filter(|p| p.len() >= CLASSES) else {
         // Without the model the radar's own word holds for what it can tell.
         return match event {
@@ -378,11 +384,16 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
     };
     let of = |ids: &[usize]| ids.iter().map(|&i| p[i]).fold(0.0f32, f32::max);
     let (clap, snap, knock, typing, music) = (of(CLAP), of(SNAP), of(KNOCK), of(TYPING), of(MUSIC));
+    // "Finger snapping" is the model's word for a cracking joint too (73 %, Sir's log of
+    // 2026-12-14): it holds for what rings as a snap does, and where he knows Sir's own snaps
+    // only when the model is sure.
+    let rings = prints.iter().take(impulses).all(|p| dull(p) <= most_dull(taught));
+    let snapped = rings && snap >= if reach(Own::Snap, taught).is_some() { 0.5 } else { 0.08 };
     match event {
         // (When the model is unsure of everything, the radar's even run of claps holds.)
         AcousticEvent::Claps { count } => {
             if snap > clap.max(0.08) {
-                Some(Sound::Snap)
+                snapped.then_some(Sound::Snap)
             } else if typing > clap.max(0.15) || (music > 0.5 && clap < 0.1) {
                 None
             } else if knock > clap.max(0.2) {
@@ -401,7 +412,7 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
         AcousticEvent::Single | AcousticEvent::Sound if sneezed(p) => Some(Sound::Sneeze),
         AcousticEvent::Single => {
             if snap >= 0.15 && snap > clap {
-                Some(Sound::Snap)
+                snapped.then_some(Sound::Snap)
             } else {
                 (p[SHATTER] >= 0.2).then_some(Sound::Glass)
             }
@@ -422,6 +433,8 @@ fn judge_by(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print], taug
 pub enum Own {
     Clap,
     Snap,
+    /// No gesture: his joints cracking, which he must not take for a snap.
+    Crack,
 }
 
 impl Own {
@@ -429,6 +442,7 @@ impl Own {
         match self {
             Own::Clap => "claps",
             Own::Snap => "snaps",
+            Own::Crack => "cracking fingers",
         }
     }
 }
@@ -448,6 +462,8 @@ const OWN_FILE: &str = "own_sounds.json";
 
 static TEACHING: Mutex<Option<(Own, Instant, usize)>> = Mutex::new(None);
 static TAUGHT: Mutex<Option<Vec<Sample>>> = Mutex::new(None);
+/// What he took for a snap last, should Sir say that it was none.
+static LAST_SNAP: Mutex<Option<(Instant, Vec<Print>)>> = Mutex::new(None);
 
 /// How far under its strongest band the shape of an impulse goes: below that a soft one's bands
 /// are the room's, a loud one's are its own, and both read the same.
@@ -531,11 +547,31 @@ fn distance(a: &[f32], b: &[f32]) -> f32 {
     a.iter().zip(b).map(|(x, y)| (x - y) * (x - y)).sum::<f32>().sqrt()
 }
 
+/// How much of an impulse's power lies in the lower half of its bands (under 1.7 kHz). A snap
+/// rings above that (Sir's own five: 3 % at most); what cracked lay among his claps, which have a
+/// quarter of it and more down there.
+pub fn dull(print: &Print) -> f32 {
+    let power = |bands: &[f32]| bands.iter().map(|db| (10f32.powf(db / 10.0) - 10f32.powf(-DEPTH / 10.0)).max(0.0)).sum::<f32>();
+    power(&print.shape[..print.shape.len() / 2]) / power(&print.shape).max(1e-6)
+}
+
+/// The most of it a snap may have: three times his dullest taught one, or anyone's.
+fn most_dull(taught: &[Sample]) -> f32 {
+    if reach(Own::Snap, taught).is_none() {
+        return 0.35;
+    }
+    taught.iter().filter(|s| s.own == Own::Snap).map(|s| dull(&s.print) * 3.0).fold(0.12, f32::max).min(0.35)
+}
+
 /// How far one of his own may lie from the nearest he taught: twice the widest gap between his
 /// own and their nearest (half again missed one in forty of his; a click or a knock lies three
 /// times further off). None until he taught at least `LEAST_TAUGHT`.
 fn reach(own: Own, taught: &[Sample]) -> Option<f32> {
     let his: Vec<&[f32]> = taught.iter().filter(|s| s.own == own).map(|s| s.print.shape.as_slice()).collect();
+    if own == Own::Crack {
+        // (One correction is enough: what lies nearer to it than to any snap of his is no snap.)
+        return (!his.is_empty()).then_some(REACH_MOST);
+    }
     if his.len() < LEAST_TAUGHT {
         return None;
     }
@@ -548,7 +584,8 @@ fn reach(own: Own, taught: &[Sample]) -> Option<f32> {
 fn by_ear(prints: &[Print], impulses: usize, taught: &[Sample]) -> Option<Own> {
     let own_of = |print: &Print| {
         let (nearest, d) = taught.iter().map(|s| (s, distance(&print.shape, &s.print.shape))).min_by(|a, b| a.1.total_cmp(&b.1))?;
-        (d <= reach(nearest.own, taught)?).then_some(nearest.own)
+        let own = (d <= reach(nearest.own, taught)?).then_some(nearest.own)?;
+        Some(if own == Own::Snap && dull(print) > most_dull(taught) { Own::Crack } else { own })
     };
     let kinds: Vec<Option<Own>> = prints.iter().take(impulses).map(own_of).collect();
     let first = *kinds.first()?;
@@ -565,21 +602,47 @@ pub fn personal() -> Option<crate::acoustic_radar::Personal> {
 }
 
 fn opening(taught: &[Sample]) -> Option<crate::acoustic_radar::Personal> {
-    if taught.len() < LEAST_TAUGHT {
+    let gestures = || taught.iter().filter(|s| s.own != Own::Crack);
+    if gestures().count() < LEAST_TAUGHT {
         return None;
     }
-    let softest = taught.iter().map(|s| s.print.over_db).fold(f32::MAX, f32::min);
-    let echo = taught.iter().map(|s| s.print.tail).fold(0.0f32, f32::max);
+    let softest = gestures().map(|s| s.print.over_db).fold(f32::MAX, f32::min);
+    let echo = gestures().map(|s| s.print.tail).fold(0.0f32, f32::max);
     Some(crate::acoustic_radar::Personal { gate: (10f32.powf(softest / 10.0) * 0.5).clamp(4.0, 12.0), tail: (echo * 1.5).clamp(0.25, 0.6) })
 }
 
-/// "Learn my claps", "lern mein Schnipsen": which of his sounds he is to learn.
+/// "Learn my claps", "lern mein Schnipsen", "learn how I crack my fingers": which of his sounds
+/// he is to learn.
 pub fn teach_order(text: &str) -> Option<Own> {
     static ORDER: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:jai\s+)?(?:please\s+|bitte\s+)?(?:learn|teach\s+(?:you|yourself)|lerne?|lern\s+dir)\s+(?:how\s+i\s+|my\s+|mein(?:e|en)?\s+|wie\s+ich\s+)(?:finger\s*)?(clap|snap|klatsch|schnip)").expect("valid regex")
+        Regex::new(r"^(?:jai\s+)?(?:please\s+|bitte\s+)?(?:learn|teach\s+(?:you|yourself)|lerne?|lern\s+dir)\s+(?:the\s+sound\s+of\s+)?(?:how\s+i\s+|my\s+|mein(?:e|en)?\s+|wie\s+ich\s+)(?:mit\s+(?:den|meinen)\s+)?(?:(?:finger|knuckle|knöchel)[sn]?\s*)?(clap|snap|crack|klatsch|schnip|knack)").expect("valid regex")
     });
     let words = crate::ear::words(text).join(" ");
-    ORDER.captures(&words).map(|c| if matches!(&c[1], "clap" | "klatsch") { Own::Clap } else { Own::Snap })
+    ORDER.captures(&words).map(|c| match &c[1] {
+        "clap" | "klatsch" => Own::Clap,
+        "snap" | "schnip" => Own::Snap,
+        _ => Own::Crack,
+    })
+}
+
+/// "That wasn't a snap", "I only cracked my fingers", "das war kein Schnipsen", soon after he
+/// took a sound for one.
+pub fn no_snap(text: &str) -> bool {
+    static SAID: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:jai\s+|no\s+|hey\s+|nein\s+|nee\s+)*(?:(?:that|it|this)\s+(?:wasn\s*t|was\s+not|was\s+no|isn\s*t)\s+(?:a\s+|me\s+|my\s+)?(?:finger\s*)?snap\w*|i\s+(?:didn\s*t|did\s+not|wasn\s*t|haven\s*t)\s+snap\w*(?:\s+my\s+fingers?)?|(?:i|that)\s+(?:was\s+)?(?:only\s+|just\s+)*(?:crack\w*\s+my\s+(?:fingers?|knuckles?|joints?)|me\s+cracking\s+my\s+(?:fingers?|knuckles?)|my\s+(?:fingers?|knuckles?|joints?)(?:\s+cracking)?)|das\s+war(?:en)?\s+(?:kein\s+(?:finger\s*)?schnip\w*|(?:nur\s+)?(?:meine\s+(?:finger|knöchel|gelenke)|(?:mein\s+)?fingerknacken))|ich\s+hab\w*\s+(?:nicht\s+geschnip\w*|(?:nur\s+)?(?:mit\s+(?:den|meinen)\s+fingern|meine\s+finger)\s+geknackt))$").expect("valid regex")
+    });
+    lock(&LAST_SNAP).as_ref().is_some_and(|(at, _)| at.elapsed() < Duration::from_secs(120)) && SAID.is_match(&crate::ear::words(text).join(" "))
+}
+
+/// The sound he took for a snap is none: he keeps its print as Sir's fingers cracking. His line.
+pub fn take_back_snap() -> String {
+    if let Some((_, prints)) = lock(&LAST_SNAP).take() {
+        with_taught(|taught| {
+            keep_prints(taught, Own::Crack, prints.into_iter());
+            save(taught);
+        });
+    }
+    "My mistake, Sir. I'll know that sound for your fingers cracking from now on.".into()
 }
 
 /// He listens for Sir's own sound now; his line for it.
@@ -591,6 +654,7 @@ pub fn teach(own: Own) -> String {
     match own {
         Own::Clap => format!("Clap twice, {SAMPLES} times over, Sir. I'm listening."),
         Own::Snap => format!("Snap your fingers {SAMPLES} times, Sir, a moment apart. I'm listening."),
+        Own::Crack => format!("Crack your fingers {SAMPLES} times, Sir, a moment apart, and I'll leave that sound alone from then on."),
     }
 }
 
@@ -621,14 +685,16 @@ pub fn learn(event: AcousticEvent, scores: Option<&[f32]>, prints: &[Print]) -> 
     };
     with_taught(|taught| {
         keep_prints(taught, own, prints.iter().take(impulses).cloned());
-        if !cfg!(test) && !crate::platform::in_test_session() {
-            if let Some(dir) = DIR.get() {
-                let _ = std::fs::write(dir.join(OWN_FILE), serde_json::to_string(&*taught).unwrap_or_default());
-            }
-        }
+        save(taught);
     });
     let done = (n >= SAMPLES).then(|| format!("Got it, Sir: I know your {} now.", own.plural()));
     Some((own, n, done))
+}
+
+fn save(taught: &[Sample]) {
+    if let Some(dir) = DIR.get().filter(|_| !cfg!(test) && !crate::platform::in_test_session()) {
+        let _ = std::fs::write(dir.join(OWN_FILE), serde_json::to_string(taught).unwrap_or_default());
+    }
 }
 
 /// His new prints of one kind, the oldest of that kind dropped past `MOST_KEPT`.
@@ -882,11 +948,53 @@ mod tests {
         // (Never shut tighter than the radar's own 12; his loud taught ones need no more.)
         assert!((4.0..=12.0).contains(&open.gate) && (0.25..=0.6).contains(&open.tail), "{open:?}");
         assert_eq!(opening(&taught[..2]), None, "two prints teach nothing yet");
-        for (said, own) in [("JAI, learn my claps", Own::Clap), ("learn how I clap", Own::Clap), ("teach you my finger snap", Own::Snap), ("lern mein Schnipsen", Own::Snap), ("lerne mein Klatschen", Own::Clap)] {
+        for (said, own) in [("JAI, learn my claps", Own::Clap), ("learn how I clap", Own::Clap), ("teach you my finger snap", Own::Snap), ("lern mein Schnipsen", Own::Snap), ("lerne mein Klatschen", Own::Clap), ("learn how I crack my fingers", Own::Crack), ("learn the sound of my knuckles cracking", Own::Crack), ("lern mein Fingerknacken", Own::Crack)] {
             assert_eq!(teach_order(said), Some(own), "{said}");
         }
         assert_eq!(teach_order("when I clap twice open spotify"), None);
         assert_eq!(learn(AcousticEvent::Single, None, &his_two), None, "nothing is learned unless he was asked to");
+    }
+
+    /// Sir, 2026-12-14: "when i crack my fingers JAI often mishears that as snapping". The model
+    /// calls both "Finger snapping" (73 % in his log); a snap rings, a joint is a dull pop, and
+    /// one that rings all the same is known after a single "that wasn't a snap".
+    #[test]
+    fn cracking_fingers_is_no_snap() {
+        let print = |low: f32, high: f32| Print { shape: (0..BANDS).map(|b| match b { 0..=4 => -DEPTH, 5..=7 => low, 9 => 0.0, _ => high }).collect(), over_db: 30.0, tail: 0.03 };
+        let (snap, crack) = (print(-19.0, -9.0), print(-4.0, -9.0));
+        let sure = scores_with(&[(62, 0.73)]);
+        let (one, two) = (AcousticEvent::Single, AcousticEvent::Claps { count: 2 });
+        assert_eq!(judge_by(one, Some(&sure), &[snap.clone()], &[]), Some(Sound::Snap), "nobody taught him: the model's word, for what rings");
+        assert_eq!(judge_by(one, Some(&sure), &[crack.clone()], &[]), None, "a dull pop");
+        let mut taught = Vec::new();
+        keep_prints(&mut taught, Own::Snap, (0..5).map(|k| print(-19.0, -8.0 - k as f32)));
+        assert_eq!(judge_by(one, Some(&scores_with(&[(500, 0.4)])), &[snap.clone()], &taught), Some(Sound::Snap), "his own, whatever the model says");
+        assert_eq!(judge_by(one, Some(&sure), &[crack.clone()], &taught), None);
+        assert_eq!(judge_by(two, Some(&sure), &[crack.clone(), crack.clone()], &taught), None, "two joints are no double snap, nor a double clap");
+        assert_eq!(judge_by(two, Some(&sure), &[snap.clone(), crack], &taught), None);
+        // Like a clap of his to the ear, a snap to the model: joints again, no double clap.
+        let mut claps = taught.clone();
+        keep_prints(&mut claps, Own::Clap, (0..5).map(|k| print(-3.0, -8.0 - k as f32)));
+        assert_eq!(judge_by(two, Some(&sure), &[print(-3.0, -9.0), print(-3.0, -9.0)], &claps), None);
+        assert_eq!(judge_by(two, Some(&scores_with(&[(63, 0.3)])), &[print(-3.0, -9.0), print(-3.0, -9.0)], &claps), Some(Sound::Claps(2)));
+        // One that rings as his snaps do: taken for one, until Sir says so once.
+        let sly = print(-17.0, -5.0);
+        assert_eq!(judge_by(one, Some(&sure), &[sly.clone()], &taught), Some(Sound::Snap));
+        keep_prints(&mut taught, Own::Crack, std::iter::once(sly.clone()));
+        assert_eq!(judge_by(one, Some(&sure), &[sly], &taught), None);
+        assert_eq!(judge_by(one, Some(&sure), &[snap.clone()], &taught), Some(Sound::Snap), "his snaps stay his");
+        // The correction counts only while a snap is fresh.
+        let _one = test_lock();
+        *lock(&LAST_SNAP) = None;
+        assert!(!no_snap("That wasn't a snap."));
+        for said in ["That wasn't a snap.", "JAI, that was not a snap", "I didn't snap my fingers", "I only cracked my fingers", "No, I just cracked my knuckles.", "that was just my fingers cracking", "Das war kein Schnipsen", "Ich hab nur mit den Fingern geknackt", "Das waren nur meine Finger"] {
+            *lock(&LAST_SNAP) = Some((Instant::now(), vec![snap.clone()]));
+            assert!(no_snap(said), "{said}");
+        }
+        for said in ["That was a snap", "I cracked the code", "that wasn't a problem"] {
+            assert!(!no_snap(said), "{said}");
+        }
+        *lock(&LAST_SNAP) = None;
     }
 
     /// The model's word on what the radar heard: typing is no knock, a snap is no clap, a lasting

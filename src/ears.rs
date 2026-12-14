@@ -57,31 +57,27 @@ mod homecoming_tests {
 }
 
 // ------------------------------------------------------------------ addressee detection ----
-// Sir never has to say "JAI" when he is obviously talking to him. Four layers decide:
-//   A. the conversation window: for 5 s after JAI finished speaking (or carried out a
-//      command), and while he asks something; after that, room speech needs a reason again;
-//   B. window focus: one of JAI's windows is in front;
-//   C. direct intent: a command, a question, "can you" / "please" / "you", or anything the
-//      fast path recognises as a request;
-//   D. chatter rejection: with a game or a voice chat (Discord …) in front, fragments, callouts
-//      and talk about third persons are ignored unless they are a clear command for JAI.
+// Sir never has to say "JAI" when he is obviously talking to him, and what he says to a friend,
+// on the phone or to himself is not for him. His name settles it; everything else is weighed
+// (`addressee::judge`): the words, what was said before and by whom, how things stand (his
+// window, a game, a call) and how it was said.
 
 /// To whom an utterance was spoken, and why JAI thinks so.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Addressee {
     /// Sir said "JAI" (anywhere, as a vocative).
     WakeWord,
-    /// Layer A: inside the conversation window.
+    /// It goes on from what he said last.
     Conversation,
-    /// Layer B: JAI's own window is in front.
+    /// JAI's own window is in front.
     Focus,
-    /// Layer C: a direct command or question.
+    /// A direct command or question.
     DirectIntent,
-    /// Hands-free mode and nothing speaks against it.
+    /// Free-hand mode, and more speaks for him than against.
     HandsFree,
-    /// Layer D: gamer or voice-chat talk not meant for JAI (ignored).
+    /// Talk over a game, a call or his window, not meant for JAI (ignored).
     Chatter,
-    /// The wake word is required and no layer applies (ignored).
+    /// Meant for somebody else, or for nobody (ignored).
     Unaddressed,
 }
 
@@ -106,15 +102,20 @@ impl Addressee {
 
 /// What the app knows when an utterance arrives.
 #[derive(Debug, Clone, Copy, Default)]
-pub struct AddresseeContext {
+pub struct AddresseeContext<'a> {
     pub wake_word: bool,
     pub wake_required: bool,
-    /// The conversation window is open (or a turn is running / Sir is finishing a sentence).
+    /// Sir is finishing a sentence whose first half was his to hear.
+    pub finishing: bool,
+    /// The conversation window is open, or a turn is running.
     pub conversation_open: bool,
     /// One of JAI's windows is the foreground window.
     pub jai_focused: bool,
-    /// A game, a full-screen app or a voice chat (Discord, TeamSpeak …) is in front.
+    /// A game, a full-screen app or a voice chat (Discord, TeamSpeak …) is in front, or Sir is
+    /// in a call.
     pub gaming: bool,
+    /// What was said before and by whom (`addressee::Room`), and how this was said.
+    pub scene: crate::addressee::Scene<'a>,
 }
 
 /// Lower-case words without punctuation (apostrophes dropped: "what's" → "whats").
@@ -161,12 +162,23 @@ const THIRD_PERSON: &[&str] = &["he", "hes", "she", "shes", "they", "theyre", "h
 /// A request the fast path, the integration router or the layout parser recognises: clearly
 /// meant for JAI, even over a game.
 pub fn known_command(text: &str) -> bool {
+    plain_order(text) || crate::intents::live_info_query(text).is_some()
+}
+
+/// Whether `text` is an order or a question he knows; and if it is not, whether it may be one:
+/// it names the weather or the news, which people do among themselves too, or it reads as an
+/// order said another way (`ways`; over a game an order counts only in its own words).
+pub fn order_or_guess(text: &str, gaming: bool) -> (bool, bool) {
+    let order = plain_order(text);
+    (order, !order && (crate::intents::live_info_query(text).is_some() || (!gaming && crate::brain::another_way(text).is_some())))
+}
+
+fn plain_order(text: &str) -> bool {
     crate::intents::parse_as_said(text).is_some()
         || crate::intents::ui_layout_command(text).is_some()
         || crate::integration_router::route_text(text).is_some()
         || crate::integration_router::calendar_creation_intent(text)
         || crate::integration_router::capability_topic(text).is_some()
-        || crate::intents::live_info_query(text).is_some()
         || crate::intents::upfront_tool(text).is_some()
         || crate::intents::is_memory_command(text)
         || is_homecoming_phrase(text)
@@ -175,12 +187,7 @@ pub fn known_command(text: &str) -> bool {
         // "cancel that" right after an order was put off: his while they mean something.)
         || crate::just_did::follow_up(text).is_some()
         || crate::later::cancel_just_made(text).is_some()
-}
-
-/// A request he knows in the words it was written for, or said another way (`ways`). (Over a
-/// game only the first counts: `classify_addressee`.)
-pub fn his_order(text: &str) -> bool {
-    known_command(text) || crate::brain::another_way(text).is_some()
+        || crate::sound_sense::no_snap(text)
 }
 
 /// "Play Highway to Hell", "spiel Back in Black": a play verb and something to play.
@@ -190,7 +197,7 @@ fn music_request(text: &str) -> bool {
     matches!(list.first(), Some(&("play" | "spiel" | "spiele" | "shuffle" | "queue"))) && list.len() >= 2
 }
 
-/// Layer C on the words alone: a command, a question or a direct address.
+/// On the words alone: a command, a question or a direct address.
 pub fn direct_intent(text: &str) -> bool {
     let words = plain_words(text);
     let mut list: Vec<&str> = words.split_whitespace().collect();
@@ -209,7 +216,7 @@ pub fn direct_intent(text: &str) -> bool {
         || text.trim_end().ends_with('?')
 }
 
-/// Layer D: fragments, callouts and talk about third persons, as heard over a game or a chat.
+/// Fragments, callouts and talk about third persons, as heard over a game or a chat.
 pub fn looks_like_chatter(text: &str) -> bool {
     let words = plain_words(text);
     let list: Vec<&str> = words.split_whitespace().collect();
@@ -243,49 +250,45 @@ fn needs_his_name(text: &str) -> bool {
     matches!(crate::intents::parse(text), Some(crate::intents::Intent::Tool { name, .. }) if crate::kit::acts_for_whoever_speaks(name))
 }
 
-/// The four layers: who Sir is talking to.
+/// Who Sir is talking to: his name settles it, and the few words that are his always or only by
+/// name; the rest is weighed.
 pub fn classify_addressee(text: &str, ctx: &AddresseeContext) -> Addressee {
     if ctx.wake_word {
         return Addressee::WakeWord;
     }
-    if ctx.jai_focused {
-        // His window in front makes a sentence his to hear, but not every word in the room:
-        // a fragment, a callout or talk about a third person ("he said he'd come later") that
-        // is no order he knows, no question and no address stays with whoever it was for.
-        let for_someone_else = !ctx.conversation_open && !his_order(text) && !direct_intent(text) && looks_like_chatter(text);
-        return if for_someone_else { Addressee::Chatter } else { Addressee::Focus };
-    }
-    if bare_window_word(text) && !ctx.conversation_open {
-        return if ctx.gaming { Addressee::Chatter } else { Addressee::Unaddressed };
-    }
-    let by_name_only = needs_his_name(text);
-    if ctx.gaming {
-        // Over a game or a voice chat only clear commands, and follow-ups that are not banter.
-        if known_command(text) && !by_name_only {
-            return Addressee::DirectIntent;
-        }
-        // "Yes, please" / "no thanks" to what JAI just asked.
-        if ctx.conversation_open && (crate::intents::is_affirmation(text) || crate::intents::is_negation(text)) {
-            return Addressee::Conversation;
-        }
-        if ctx.conversation_open && !looks_like_chatter(text) {
-            return Addressee::Conversation;
-        }
-        return Addressee::Chatter;
-    }
-    if ctx.conversation_open {
+    if ctx.finishing {
         return Addressee::Conversation;
     }
-    if by_name_only {
-        return Addressee::Unaddressed;
+    let not_his = if ctx.gaming || ctx.jai_focused { Addressee::Chatter } else { Addressee::Unaddressed };
+    if !ctx.conversation_open && !ctx.jai_focused && (bare_window_word(text) || needs_his_name(text)) {
+        return not_his;
     }
-    if his_order(text) || direct_intent(text) {
-        return Addressee::DirectIntent;
+    let (order, guess) = order_or_guess(text, ctx.gaming);
+    if !bare_media_order(text) {
+        let scene = crate::addressee::Scene {
+            order,
+            guess,
+            hands_free: !ctx.wake_required,
+            since_him: if ctx.conversation_open { Some(ctx.scene.since_him.unwrap_or(0.0).min(8.0)) } else { ctx.scene.since_him },
+            focused: ctx.jai_focused,
+            gaming: ctx.gaming,
+            ..ctx.scene
+        };
+        let verdict = crate::addressee::judge(text, &scene);
+        info!("[ADDRESSEE] {} ({})", if verdict.for_him() { "for him" } else { "not for him" }, verdict.told());
+        if !verdict.for_him() {
+            return not_his;
+        }
     }
-    if !ctx.wake_required {
-        return Addressee::HandsFree;
+    if ctx.jai_focused {
+        Addressee::Focus
+    } else if ctx.conversation_open {
+        Addressee::Conversation
+    } else if order || guess || direct_intent(text) {
+        Addressee::DirectIntent
+    } else {
+        Addressee::HandsFree
     }
-    Addressee::Unaddressed
 }
 
 // ------------------------------------------------------------- hands-free relevance ----
@@ -637,8 +640,13 @@ pub fn is_game_or_voice_chat(process: &str) -> bool {
 mod addressee_tests {
     use super::*;
 
-    fn ctx() -> AddresseeContext {
+    fn ctx() -> AddresseeContext<'static> {
         AddresseeContext { wake_required: true, ..Default::default() }
+    }
+
+    /// He has just asked `question`.
+    fn asked(question: &'static str) -> crate::addressee::Scene<'static> {
+        crate::addressee::Scene { since_him: Some(2.0), his_last: question, ..Default::default() }
     }
 
     #[test]
@@ -663,11 +671,17 @@ mod addressee_tests {
         for theirs in ["He said he would come later", "She is not at home right now", "Oh man", "Yeah right"] {
             assert_eq!(classify_addressee(theirs, &focused), Addressee::Chatter, "{theirs}");
         }
-        // In an open conversation everything is his, as before.
-        let talking = AddresseeContext { jai_focused: true, conversation_open: true, ..ctx() };
-        assert_eq!(classify_addressee("He said he would come later", &talking), Addressee::Focus);
+        // In an open conversation an answer is his, whatever it is about; a remark to whoever
+        // else is there is not (Sir, 2026-12-14: "when i am in a talk with my friend …").
+        let talking = AddresseeContext { conversation_open: true, ..ctx() };
+        let answer = AddresseeContext { scene: asked("When does your brother arrive, Sir?"), ..talking };
+        assert_eq!(classify_addressee("He said he would come later", &answer), Addressee::Conversation);
+        assert_eq!(classify_addressee("He said he would come later", &talking), Addressee::Unaddressed);
         let hands_free = AddresseeContext { wake_required: false, ..ctx() };
-        assert_eq!(classify_addressee("I was thinking about the holidays", &hands_free), Addressee::HandsFree);
+        assert_eq!(classify_addressee("I was thinking about the holidays", &hands_free), Addressee::Unaddressed);
+        assert_eq!(classify_addressee("Tell me about the holidays in Japan", &hands_free), Addressee::DirectIntent);
+        // The second half of a sentence that was his is his, whatever it says.
+        assert_eq!(classify_addressee("and then he said", &AddresseeContext { finishing: true, ..ctx() }), Addressee::Conversation);
     }
 
     #[test]
@@ -679,7 +693,7 @@ mod addressee_tests {
         for command in ["Play Highway to Hell", "Pause the music", "What classes do I have tomorrow?", "Open Spotify", "Make the orb bigger"] {
             assert_eq!(classify_addressee(command, &gaming), Addressee::DirectIntent, "{command}");
         }
-        let open = AddresseeContext { conversation_open: true, ..gaming };
+        let open = AddresseeContext { conversation_open: true, scene: asked("Shall I do that for every day, Sir?"), ..gaming };
         assert_eq!(classify_addressee("Yes, do that for the whole week", &open), Addressee::Conversation);
         assert_eq!(classify_addressee("Yes, please.", &open), Addressee::Conversation, "an answer to JAI's question");
         assert_eq!(classify_addressee("Yes, please.", &gaming), Addressee::Chatter, "no open question: banter");

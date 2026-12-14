@@ -1,8 +1,8 @@
 //! J.A.I.'s core, drawn two ways from the same inputs. SIMPLE is an instrument of rings; COMPLEX
-//! (`holo_mind`) is the sphere of circuitry. Every ring reads something: the inner ring is his
-//! own voice, the band is how hard he works, the scale is the clock (a tick a second, an arc
-//! for the minutes, a block for the hour), the orbits turn with thought and the outer ticks are
-//! Sir's voice. His voice is the accent, Sir's is white.
+//! (`holo_mind`) is his mind, a globe cut open. Every ring reads something: the band is how hard
+//! he works, the scale is the clock (a tick a second, an arc for the minutes, a block for the
+//! hour), the orbits turn with thought and the outer ticks are Sir's voice, in white. While he
+//! speaks nothing of either core stays: he is his voice alone (`holo_voice`).
 //!
 //! Both are light: thin white-hot filaments whose glow is a real bloom (`holo::Bloom`), falling
 //! off through the accent into the deep tone; bands are glass lit from their edge.
@@ -79,13 +79,21 @@ pub struct CoreLook {
     pub sound_off: bool,
     /// Which of his ways of thinking the simple core shows (`THOUGHTS`).
     pub thought: usize,
-    /// 0 silent … 1 speaking, eased: his voice waves run while he speaks, between words too.
+    /// 0 silent … 1 speaking, eased: what he is then is `holo_voice`, between words too.
     pub talk: f32,
+    /// What he said in the last second: the spectrum every `SAID_STEP` seconds, newest first,
+    /// and how far the next one is due (0-1).
+    pub said: [[f32; BANDS]; SAID],
+    pub due: f32,
 }
+
+/// How many moments of his voice are kept, and the seconds between two of them.
+pub(crate) const SAID: usize = 20;
+const SAID_STEP: f32 = 0.05;
 
 impl Default for CoreLook {
     fn default() -> Self {
-        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS], sound_off: false, thought: 0, talk: 0.0 }
+        Self { clock: 0.0, voice: 0.0, heard: 0.0, bands: [0.0; BANDS], busy: 0.0, tilt: 0.0, wake: 1.0, fault: 0.0, alpha: 1.0, day_secs: 0.0, word: "", layers: [0.0; crate::holo_mind::SHELLS], crisp: false, whirl: 0.0, runs: [0.0; crate::holo_mind::SHELLS], sound_off: false, thought: 0, talk: 0.0, said: [[0.0; BANDS]; SAID], due: 0.0 }
     }
 }
 
@@ -118,22 +126,24 @@ const THOUGHTS: [Thought; WAYS_OF_THINKING] = [
     Thought { hinge: PI / 4.0, precess: 0.0, yaw: 1.15, sweeps: 3, sweep: 2.4, roll: 2.1 },
 ];
 
-/// His voice leaving him while he speaks (`CoreLook::talk`): rings of light born at `from` run
-/// out to `to`, white-hot falling off through the accent into the deep tone, three in flight and
-/// as bright as he is loud. Between words they run on, fainter: he is still speaking.
-pub(crate) fn talk_waves(light: &mut Light, c: Pos2, from: f32, to: f32, width: f32, look: &CoreLook) {
-    if look.talk < 0.005 {
-        return;
+/// The shape of his voice in `window` (its last 20 ms or so at `rate` Hz): `BANDS` values 0-1,
+/// 110 Hz to 7.5 kHz, measured against the loudest of them. (How loud he is, `Feed::voice`
+/// says.) His high notes are weak by nature: they are lifted as they go up.
+pub fn voice_bands(window: &[f32], rate: f32) -> [f32; BANDS] {
+    let n = window.len().next_power_of_two();
+    let (mut re, mut im) = (vec![0.0f32; n], vec![0.0f32; n]);
+    for (i, s) in window.iter().enumerate() {
+        re[i] = s * (0.5 - 0.5 * (TAU * i as f32 / window.len() as f32).cos());
     }
-    let t = holo::theme();
-    let loud = look.talk * (0.5 + 0.5 * look.voice.sqrt()) * look.alpha;
-    for k in 0..3 {
-        let run = (look.clock * 1.1 + k as f32 / 3.0).fract();
-        // (Born quickly, gone slowly: no ring pops into being or out of it.)
-        let fade = (run * 6.0).min(1.0) * (1.0 - run);
-        let colour = if run < 0.5 { mix(t.hot(), t.accent(), 2.0 * run) } else { mix(t.accent(), t.deep(), 2.0 * run - 1.0) };
-        light.ring(c, from + (to - from) * run, width * (2.0 - run), a(colour, fade * loud));
-    }
+    crate::fish_zero_shot_tts::fft(&mut re, &mut im, false);
+    let edge = |b: usize| 110.0 * (7_500.0f32 / 110.0).powf(b as f32 / BANDS as f32);
+    let decibels: [f32; BANDS] = std::array::from_fn(|b| {
+        let (from, to) = (edge(b) * n as f32 / rate, edge(b + 1) * n as f32 / rate);
+        let peak = (from.round() as usize..=(to.round() as usize).min(n / 2 - 1)).map(|k| (re[k] * re[k] + im[k] * im[k]).sqrt()).fold(0.0f32, f32::max);
+        20.0 * (peak / n as f32).max(1e-7).log10() + 9.0 * (edge(b) / 500.0).max(1.0).log2().min(3.0)
+    });
+    let top = decibels.iter().copied().fold(-72.0f32, f32::max);
+    decibels.map(|db| ((db - top + 30.0) / 30.0).clamp(0.0, 1.0).powf(1.4))
 }
 
 /// Draws the core. `id` names this core on screen (its glow map is kept under it): the HUD's
@@ -294,10 +304,22 @@ fn orbit_turn(look: &CoreLook) -> f32 {
     look.clock + 5.0 * look.whirl
 }
 
+/// The hands of the simple core's clock: each one's name, how far out it stands (in radii) and
+/// its bearing.
+pub(crate) fn hands(look: &CoreLook) -> [(&'static str, f32, f32); 2] {
+    let of = |whole: f32| NORTH + look.day_secs.rem_euclid(whole) / whole * TAU;
+    [("the hour", 0.832, of(43_200.0)), ("the minute", 0.80, of(3_600.0))]
+}
+
 fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     let t = holo::theme();
-    let alpha = look.alpha * (0.30 + 0.70 * look.wake);
-    if alpha <= 0.003 || r < 4.0 {
+    // Speaking, nothing of this instrument stays: it falls in to a point, and his voice rises
+    // from there (`holo_voice`).
+    let gone = crate::holo_voice::risen(look);
+    let alpha = look.alpha * (0.30 + 0.70 * look.wake) * (1.0 - gone);
+    let full = r;
+    let r = r * (1.0 - 0.72 * gone);
+    if look.alpha <= 0.003 || r < 4.0 {
         return;
     }
     let accent = mix(t.accent(), t.alert(), look.fault);
@@ -318,8 +340,8 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     // and the streak shrinks to nothing. Asleep or signed off he stands side on too, but still.
     let stand = look.tilt.clamp(0.0, 1.0);
     let depth = look.busy * stand;
-    let mut light = glow(p, id, c, r * (1.34 + 0.36 * stand), look.crisp);
-    light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha;
+    let mut light = glow(p, id, c, full * (1.34 + 0.36 * stand), look.crisp);
+    light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha + crate::holo_voice::spill(look);
     let focal = r * 5.0;
     // Which way he thinks this time: the hinge's lean and turn, how far over the rings go.
     let way = THOUGHTS[look.thought % WAYS_OF_THINKING];
@@ -483,14 +505,15 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         light.tapered(&pts, &cols, false, &widths);
         light.spark(c, 6.0 * u * depth, a(hot, 0.7 * depth * alpha));
     }
-    talk_waves(&mut light, c, 100.0 * u, 133.0 * u, thin * 1.4, look);
+    crate::holo_voice::draw(&mut light, c, full, w, look);
     light.paint(p);
 
     // The name, and under it what he is doing. Side on, the name gives way to the rings and
     // comes back as he turns to face Sir.
     let size = (11.5 * u).max(7.0);
-    holo::text(p, pos2(c.x, c.y - 1.5 * u), Align2::CENTER_CENTER, Face::Label, "J.A.I.", size, a(ink, (0.55 + 0.45 * look.wake) * (1.0 - 0.8 * stand) * look.alpha));
-    if !small && !look.word.is_empty() {
+    holo::text(p, pos2(c.x, c.y - 1.5 * u), Align2::CENTER_CENTER, Face::Label, "J.A.I.", size, a(ink, (0.55 + 0.45 * look.wake) * (1.0 - 0.8 * stand) * (1.0 - gone) * look.alpha));
+    // (In a smaller core the word is wider than the ring it stands in.)
+    if r >= 106.0 && !look.word.is_empty() {
         holo::text(p, pos2(c.x, c.y + 13.0 * u), Align2::CENTER_CENTER, Face::Label, look.word, (4.6 * u).max(6.5), a(accent, 0.9 * alpha));
     }
     if r >= 150.0 {
@@ -802,8 +825,10 @@ pub struct Core {
     rooms: Vec<Rect>,
     mood: Mood,
     listen: f32,
-    /// `CoreLook::talk` and `CoreLook::thought`.
+    /// `CoreLook::talk`, `CoreLook::said`, `CoreLook::due` and `CoreLook::thought`.
     talk: f32,
+    said: [[f32; BANDS]; SAID],
+    due: f32,
     pub(crate) thought: usize,
     fault: f32,
     music: f32,
@@ -849,6 +874,8 @@ impl Core {
             mood: Mood::Rest,
             listen: 0.0,
             talk: 0.0,
+            said: [[0.0; BANDS]; SAID],
+            due: 0.0,
             thought: 0,
             fault: 0.0,
             music: 0.0,
@@ -1000,6 +1027,12 @@ impl Core {
             };
             *band = rise(*band, target);
         }
+        self.due += dt / SAID_STEP;
+        while self.due >= 1.0 {
+            self.due -= 1.0;
+            self.said.rotate_right(1);
+            self.said[0] = self.bands.map(|b| b * self.voice.sqrt() * self.talk);
+        }
         let flat = self.flat.value(self.clock).clamp(0.0, 1.0);
         crate::holo_motion::spring(&mut self.tilt, &mut self.tilt_v, 1.0 - flat, 9.0, dt);
         // (Arrived, as far as any eye can tell: it stands, and the HUD may rest.)
@@ -1060,6 +1093,8 @@ impl Core {
             sound_off: self.sound_off,
             thought: self.thought,
             talk: self.talk,
+            said: self.said,
+            due: self.due,
         }
     }
 
@@ -1365,6 +1400,19 @@ mod tests {
         asleep.follow(CoreInputs { asleep: true, thinking: true, ..Default::default() });
         settle(&mut asleep, 0.5, &Feed { busy: true, asleep: true, ..Default::default() });
         assert_eq!(asleep.look().thought, 2, "standing already, he keeps his way");
+    }
+
+    /// The shape of his voice: a deep tone lights the low bands, a hiss the high ones, silence
+    /// none.
+    #[test]
+    fn a_deep_tone_lights_the_low_bands_and_silence_none() {
+        let loudest = |hz: f32| {
+            let tone: Vec<f32> = (0..1024).map(|i| 0.3 * (TAU * hz * i as f32 / 48_000.0).sin()).collect();
+            let bands = voice_bands(&tone, 48_000.0);
+            (0..BANDS).max_by(|x, y| bands[*x].total_cmp(&bands[*y])).unwrap()
+        };
+        assert!(loudest(150.0) < 6 && loudest(300.0) < loudest(1_000.0) && loudest(5_000.0) > 24, "{} {} {} {}", loudest(150.0), loudest(300.0), loudest(1_000.0), loudest(5_000.0));
+        assert_eq!(voice_bands(&[0.0; 1024], 48_000.0), [0.0; BANDS]);
     }
 
     /// Speaking shows all the while he speaks, between words too, and stops soon after.

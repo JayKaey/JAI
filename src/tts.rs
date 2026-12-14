@@ -19,7 +19,7 @@ use regex::Regex;
 use ringbuf::{HeapConsumer, HeapProducer, HeapRb};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex, RwLock};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc::UnboundedSender;
@@ -1130,21 +1130,23 @@ fn builtin_vocab() -> HashMap<char, i64> {
 /// The pause after a clause, as a speaker leaves it: 70 ms after the film's quick beats
 /// ("Checking.", "On it, Sir."), 150 ms at a comma, longer between sentences (a question waits
 /// longest, an ellipsis trails), 40 ms where a long sentence was cut without punctuation. (140 ms
-/// between sentences ran his lines together like a machine reading a list.)
+/// between sentences ran his lines together like a machine reading a list.) These are for a line
+/// of some 45 letters: a short one takes less breath and a long one more, so no two sound alike.
 fn breath_ms(text: &str) -> usize {
     if let Some(ms) = jai_voice_dsp::breath_cue_ms(text) {
         return ms;
     }
-    match text.trim_end().trim_end_matches(['"', '\'', ')', '”']).chars().last() {
-        Some('.') => 280,
-        Some('!') => 260,
-        Some('?') => 320,
-        Some('…') => 420,
-        Some(';' | ':') => 220,
-        Some('—' | '–') => 200,
-        Some(',') => 150,
-        _ => 40,
-    }
+    let pause = match text.trim_end().trim_end_matches(['"', '\'', ')', '”']).chars().last() {
+        Some('.') => 280.0,
+        Some('!') => 260.0,
+        Some('?') => 320.0,
+        Some('…') => 420.0,
+        Some(';' | ':') => 220.0,
+        Some('—' | '–') => 200.0,
+        Some(',') => 150.0,
+        _ => 40.0,
+    };
+    (pause * (0.72 + text.chars().count() as f32 / 160.0).clamp(0.78, 1.25)) as usize
 }
 
 /// Trims silence, runs the film mastering chain (`jai_voice_dsp::master`: 24 kHz → 48 kHz with
@@ -1278,6 +1280,11 @@ impl ClauseJoiner {
 /// Loudness of what JAI is saying right now (RMS of the latest output block, f32 bits): the
 /// HUD's node core vibrates with his voice.
 static OUTPUT_LEVEL: AtomicU32 = AtomicU32::new(0);
+/// The last samples of his voice that left the speaker (f32 bits, a ring) and where the next one
+/// goes: what `voice_bands` reads its shape from.
+static VOICED: [AtomicU32; 1024] = [const { AtomicU32::new(0) }; 1024];
+static VOICED_AT: AtomicUsize = AtomicUsize::new(0);
+static VOICED_RATE: AtomicU32 = AtomicU32::new(48_000);
 /// The same for the Discord copy of his voice (the HUD's routing meter).
 static MIRROR_LEVEL: AtomicU32 = AtomicU32::new(0);
 
@@ -1370,6 +1377,13 @@ pub fn play_cue(kind: jai_voice_dsp::Earcon) {
 
 pub fn output_level() -> f32 {
     f32::from_bits(OUTPUT_LEVEL.load(Ordering::Relaxed))
+}
+
+/// The shape of his voice at this moment, for the core that shows it (`holo_core::voice_bands`).
+pub fn voice_bands() -> [f32; crate::holo_core::BANDS] {
+    let from = VOICED_AT.load(Ordering::Relaxed);
+    let window: [f32; VOICED.len()] = std::array::from_fn(|i| f32::from_bits(VOICED[(from + i) % VOICED.len()].load(Ordering::Relaxed)));
+    crate::holo_core::voice_bands(&window, VOICED_RATE.load(Ordering::Relaxed) as f32)
 }
 
 /// Loudness of the copy of his voice going into the Discord call right now.
@@ -1518,6 +1532,11 @@ where
     // only: `focus_sounds`, `voice_memos`).
     let mut under = vec![0.0f32; rate as usize / 2];
     let mut memo = vec![0.0f32; rate as usize / 2];
+    // (The speaker's own stream, not the Discord copy: its samples are the shape the core shows.)
+    let own = std::ptr::eq(level, &OUTPUT_LEVEL);
+    if own {
+        VOICED_RATE.store(rate, Ordering::Relaxed);
+    }
     device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
@@ -1558,6 +1577,11 @@ where
                     s = dsp::soft_clip(s + memo[frames] * gain);
                 }
                 energy += s * s;
+                if own {
+                    let at = VOICED_AT.load(Ordering::Relaxed);
+                    VOICED[at % VOICED.len()].store(s.to_bits(), Ordering::Relaxed);
+                    VOICED_AT.store(at.wrapping_add(1), Ordering::Relaxed);
+                }
                 if with_bed {
                     s = dsp::soft_clip(s + under[frames] * gain);
                 }
@@ -2654,8 +2678,12 @@ mod tests {
 
     #[test]
     fn breaths_follow_punctuation_and_the_film_beats() {
-        assert_eq!((breath_ms("Done."), breath_ms("First,"), breath_ms("and then")), (280, 150, 40));
-        assert_eq!((breath_ms("Shall I?"), breath_ms("Splendid!"), breath_ms("Well…"), breath_ms("\"Quite.\"")), (320, 260, 420, 280), "a question waits longest");
+        let after = |end: &str| breath_ms(&format!("{}{end}", "a".repeat(45 - end.chars().count())));
+        assert_eq!((after("done."), after("first,"), after("and then")), (280, 150, 40));
+        assert_eq!((after("shall I?"), after("splendid!"), after("well…"), after("quite.\"")), (320, 260, 420, 280), "a question waits longest");
+        // A short line takes less breath than a long one.
+        let long = "I looked through all of your files and found two that nobody has opened since the spring.";
+        assert!(breath_ms("Done.") < 230 && breath_ms(long) > 340, "{} and {}", breath_ms("Done."), breath_ms(long));
         assert_eq!((breath_ms("On it, Sir."), breath_ms("Checking."), breath_ms("Sir,")), (70, 70, 70), "70 ms studio micro-pauses");
     }
 

@@ -148,7 +148,7 @@ struct DockState {
 }
 
 /// A block that closes (by voice, its `[ CLOSE ]` or the menu) plays its exit over
-/// this long before it leaves the board: its content goes, its frame folds up into its top line and
+/// this long before it leaves the board: its frame folds up into its top line with its content, and
 /// the line runs back into its corner (`gui::WindowMotion`).
 pub const CLOSE_FADE: Duration = Duration::from_millis(240);
 /// A block's entrance takes this long: a spark runs out of the core along its leader, a line of

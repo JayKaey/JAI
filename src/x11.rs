@@ -16,6 +16,7 @@ x11rb::atom_manager! {
     Atoms: AtomsCookie {
         UTF8_STRING,
         WM_TRANSIENT_FOR,
+        _KDE_NET_WM_SKIP_CLOSE_ANIMATION,
         _KDE_NET_WM_STATE_SKIP_SWITCHER,
         _MOTIF_WM_HINTS,
         _NET_ACTIVE_WINDOW,
@@ -246,6 +247,14 @@ pub fn raise(hwnd: isize) {
 /// Puts a window behind every other one.
 pub fn sink(hwnd: isize) {
     restack(hwnd, StackMode::BELOW);
+}
+
+/// His window closes with its own exit only: KWin's closing effects leave it out.
+pub fn own_exit(hwnd: isize) {
+    if let Some(x) = x() {
+        let _ = x.conn.change_property32(PropMode::REPLACE, window(hwnd), x.atoms._KDE_NET_WM_SKIP_CLOSE_ANIMATION, AtomEnum::CARDINAL, &[1]);
+        let _ = x.conn.flush();
+    }
 }
 
 /// How much of what is under a window shows through it (of 255: 255 nothing), as KWin draws it.

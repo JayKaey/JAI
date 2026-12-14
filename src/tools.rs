@@ -338,8 +338,9 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || (name == "hud_board" && args["action"] == "wake")
         // (Screen time is read; a limit or the coach is set only on an order.)
         || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "break" | "stretch" | "session" | "limits"))
-        // ("What's next?", "what did I miss?": he shows it, and that is the answer.)
-        || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| matches!(key.as_str(), "next_now" | "missed") && on == true)))
+        // ("What's next?", "what did I miss?", "what does your brain look like?": he shows it, and
+        // that is the answer.)
+        || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| key == "core_kind" || matches!(key.as_str(), "next_now" | "missed") && on == true)))
         || args["action"].as_str().is_some_and(|action| READ_ACTIONS.iter().any(|read| action == *read || action.strip_prefix(read).is_some_and(|rest| rest.starts_with('_'))))
 }
 

@@ -193,6 +193,8 @@ struct Inner {
     heard_turn: Mutex<Option<crate::stt::HeardQuality>>,
     /// The last requests and replies, for the hands-free continuity check.
     recent_turns: Mutex<std::collections::VecDeque<String>>,
+    /// Who said what around him last (`addressee`).
+    room: Mutex<crate::addressee::Room>,
     /// A brain for each account that asked (its own conversation), by name in lower case.
     others: Mutex<std::collections::HashMap<String, Brain>>,
 }
@@ -286,6 +288,7 @@ impl Jai {
                 barge_in_turn: AtomicBool::new(false),
                 heard_turn: Mutex::new(None),
                 recent_turns: Mutex::new(std::collections::VecDeque::new()),
+                room: Mutex::default(),
                 others: Mutex::new(std::collections::HashMap::new()),
             }),
         };
@@ -1346,12 +1349,14 @@ impl Jai {
         }
         let sound = crate::sound_sense::judge(ev, scores.as_deref(), &prints);
         crate::sound_sense::note(ev, sound, scores.as_deref());
+        // (The model's three likeliest and how dull the sound was, to tune the radar by.)
+        let likeliest = scores.as_deref().map(|p| crate::sound_sense::top(p, 3).iter().map(|(i, s)| format!("{} {:.0} %", crate::sound_sense::label(*i), s * 100.0)).collect::<Vec<_>>().join(", ")).unwrap_or_default();
+        let heard = format!("{likeliest}; dull {:.0} %", prints.first().map_or(0.0, crate::sound_sense::dull) * 100.0);
         let Some(sound) = sound else {
-            // (The model's three likeliest, to tune the radar by.)
-            info!("[RADAR] {ev:?}: nothing to act on ({})", scores.as_deref().map(|p| crate::sound_sense::top(p, 3).iter().map(|(i, s)| format!("{} {:.0} %", crate::sound_sense::label(*i), s * 100.0)).collect::<Vec<_>>().join(", ")).unwrap_or_default());
+            info!("[RADAR] {ev:?}: nothing to act on ({heard})");
             return;
         };
-        info!("[RADAR] {ev:?} → {}", sound.name());
+        info!("[RADAR] {ev:?} → {} ({heard})", sound.name());
         let settings = self.inner.config.read(|c| c.acoustic.clone());
         let stark = &self.tools().stark;
         if crate::kit_notes::heard(self.tools(), sound).await {
@@ -1706,6 +1711,7 @@ impl Jai {
         let lock_on = !u.ptt && !scripted && self.inner.config.read(|c| c.interface.voice_lock) && !crate::speaker_id::guests_welcome();
         let in_setup = crate::voice_setup::active();
         let voice_levels = (crate::voice_setup::peak_db(&pcm), crate::dsp::to_dbfs(self.inner.controls.noise_floor_now()));
+        let loudness = crate::addressee::loudness(&pcm);
         // (Lock or no lock: his print learns from every sentence that is his.)
         let voice_print = (crate::speaker_id::available() && (in_setup || (!u.ptt && !scripted))).then(|| {
             let clip = pcm.clone();
@@ -2047,7 +2053,9 @@ impl Jai {
             if his_voice && !gaming { matcher.evaluate_in_his_voice(&transcript.text) } else { (matcher.evaluate(&transcript.text), None) }
         };
         // Who is Sir talking to? Push-to-talk, a barge-in and the welcome phrase are always for
-        // JAI; everything else goes through the four-layer addressee detector.
+        // JAI; everything else is weighed (`ears::classify_addressee`).
+        let sound = [loudness, crate::addressee::pace(&transcript.text, speech_ms)];
+        let in_call = crate::call_mode::in_call();
         let addressee = if homecoming || u.ptt || u.barge_in {
             crate::ears::Addressee::WakeWord
         } else if wake_required && self.inner.config.read(|c| c.name_only) {
@@ -2056,9 +2064,20 @@ impl Jai {
         } else if !wake_required && !self.inner.config.read(|c| c.addressee_detection) {
             crate::ears::Addressee::HandsFree
         } else {
-            let ctx = crate::ears::AddresseeContext { wake_word: wake.matched, wake_required, conversation_open: in_window, jai_focused, gaming };
+            let mut room = self.room();
+            let manner = if his_voice { room.manner.get_or_insert_with(crate::addressee::Manner::kept).says(sound) } else { 0.0 };
+            let began = u.ended_at.checked_sub(Duration::from_millis(speech_ms as u64)).unwrap_or(u.ended_at);
+            let scene = crate::addressee::Scene { manner, logprob: transcript.avg_logprob, ..room.scene(began) };
+            let ctx = crate::ears::AddresseeContext { wake_word: wake.matched, wake_required, finishing: self.has_carry() || joined == Some(true), conversation_open: in_window, jai_focused, gaming: gaming || in_call, scene };
             crate::ears::classify_addressee(&transcript.text, &ctx)
         };
+        // How Sir speaks to him and how to others, learnt from the sentences that leave no doubt.
+        if his_voice && !scripted && (wake.matched || (!addressee.accepted() && !crate::ears::known_command(&transcript.text))) {
+            let mut room = self.room();
+            let manner = room.manner.get_or_insert_with(crate::addressee::Manner::kept);
+            manner.learn(wake.matched, sound);
+            manner.keep();
+        }
         let source = if u.ptt {
             "ptt"
         } else if u.barge_in {
@@ -2074,6 +2093,7 @@ impl Jai {
             let hands_free = addressee == crate::ears::Addressee::HandsFree;
             if let Some(reason) = crate::ears::background_speech(&transcript.text, hands_free, &self.recent_turns()) {
                 info!("[Background Speech Ignored] {reason}: '{}'", transcript.text);
+                self.room().others_said(&transcript.text);
                 self.inner.heard.lock().unwrap_or_else(|e| e.into_inner()).push(&transcript.text, true);
                 self.emit(HudEvent::Transcript {
                     text: transcript.text,
@@ -2109,6 +2129,7 @@ impl Jai {
         }
         if !addressee.accepted() {
             self.inner.heard.lock().unwrap_or_else(|e| e.into_inner()).push(&transcript.text, true);
+            self.room().others_said(&transcript.text);
             info!("[WAKE] Not addressed to JAI ({addressee:?}, wake score {:.2}): '{}'", wake.score, transcript.text);
             crate::hud_lines::speech_over();
             // An order he knows, said without his name: he does not act and does not speak,
@@ -2127,6 +2148,7 @@ impl Jai {
             self.rest_state();
             return;
         }
+        self.room().answered();
         if !wake.matched {
             // (Every sentence that becomes a turn without his name says here why it was his to
             // hear, a follow-up too: on 2026-11-13 a lyric went through as one and left no line.)
@@ -2197,6 +2219,7 @@ impl Jai {
                         }
                     }
                     info!("[VOICE LOCK] Not Sir's voice (likeness {:.2}, his from {:.2}): '{}' is not carried out", j.score, j.bar, transcript.text);
+                    self.room().others_said(&transcript.text);
                     // (Orders by name that fall just short, three in a row: the bar goes back
                     // to the set-up's, so that a cold or another microphone is no lock-out.)
                     if crate::speaker_id::turned_away(&db, *j, wake.matched, !scripted) {
@@ -2578,11 +2601,16 @@ impl Jai {
         if text.is_empty() {
             return;
         }
+        self.room().he_said(text);
         let mut recent = self.inner.recent_turns.lock().unwrap_or_else(|e| e.into_inner());
         recent.push_back(text.to_string());
         while recent.len() > 4 {
             recent.pop_front();
         }
+    }
+
+    fn room(&self) -> std::sync::MutexGuard<'_, crate::addressee::Room> {
+        self.inner.room.lock().unwrap_or_else(|e| e.into_inner())
     }
 
     fn recent_turns(&self) -> Vec<String> {
@@ -2595,6 +2623,7 @@ impl Jai {
     /// used to fill it with them, one after another).
     fn wake_listening(&self, why: &str) {
         let secs = self.inner.config.read(|c| c.active_conversation_window_secs).max(5);
+        self.room().call();
         // A second clap or "JAI" while he is already listening only extends the window.
         let already_listening = self.inner.controls.window_remaining_ms() > 0;
         self.inner.controls.open_window(secs);
@@ -2711,6 +2740,7 @@ impl Jai {
                 };
                 if let Some(t) = finished {
                     self.inner.controls.turn_active.store(false, Ordering::Release);
+                    self.room().he_stopped();
                     // After a goodbye nobody is listening for a follow-up.
                     if t.opens_window && !self.inner.quitting.load(Ordering::Acquire) {
                         let secs = self.inner.config.read(|c| c.active_conversation_window_secs);
@@ -3019,8 +3049,13 @@ impl Jai {
                 None
             }
             HudCommand::SetWakeWordRequired { required } => {
+                // Wake word: his name in the sentence. Free hand: whatever is meant for him.
                 c.wake_word_required.store(required, Ordering::Release);
-                self.inner.config.update(|cfg| cfg.wake_word_required = required);
+                self.inner.config.update(|cfg| (cfg.wake_word_required, cfg.name_only) = (required, required));
+                info!("[EARS] Listening mode: {}", if required { "wake word" } else { "free hand" });
+                if required {
+                    c.close_window();
+                }
                 self.emit(HudEvent::ConfigState(self.config_state()));
                 self.rest_state();
                 None
@@ -3258,7 +3293,7 @@ mod tests {
         // The sentence it was stitched into: the window closed, no turn running, no words held.
         let open = in_conversation(false, false, Some(held), false, false);
         assert!(!open, "being stitched opens no conversation");
-        let idle = |conversation_open: bool, jai_focused: bool| AddresseeContext { wake_word: false, wake_required: true, conversation_open, jai_focused, gaming: false };
+        let idle = |conversation_open: bool, jai_focused: bool| AddresseeContext { wake_required: true, conversation_open, jai_focused, ..Default::default() };
         // A line of that song which no layer takes for his: ignored, stitched or in one piece.
         let line = "The river keeps the count of all my wanderings too.";
         assert_eq!(classify_addressee(line, &idle(open, false)), Addressee::Unaddressed);

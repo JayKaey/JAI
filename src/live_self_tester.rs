@@ -406,6 +406,7 @@ const ROUTES: &[Route] = &[
     r("Close the windows you opened.", "close_all_secondary_windows", "{}"),
     // The core view (also as Whisper mishears it).
     r("Show me your core.", "configure_interface", r#"{"core_view": true}"#),
+    r("Show me your brain.", "configure_interface", r#"{"core_kind": "brain"}"#),
     r("Hide your core.", "configure_interface", r#"{"core_view": false}"#),
     r("Close your car.", "configure_interface", r#"{"core_view": false}"#),
     // Themes, monitors, layout.

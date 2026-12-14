@@ -9,6 +9,7 @@
 
 mod accounts;
 mod acoustic_radar;
+mod addressee;
 mod admin;
 mod aegis_server_deck;
 mod airdrop_bridge;
@@ -113,6 +114,7 @@ mod guardian;
 mod gui;
 mod hivemind_mesh;
 mod holo;
+mod holo_brain;
 mod holo_core;
 mod holo_frame;
 mod holo_kit;
@@ -121,6 +123,7 @@ mod holo_motion;
 mod holo_stage;
 mod holo_theme;
 mod holo_ui;
+mod holo_voice;
 mod hotkeys;
 mod hud;
 mod hud_dock;

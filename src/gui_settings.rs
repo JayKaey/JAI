@@ -112,7 +112,7 @@ static ROWS: [Row; 71 + cfg!(target_os = "linux") as usize] = [
     row(
         "LOOK",
         "Core",
-        "The instrument of rings, or the sphere of circuitry.",
+        "The instrument of rings, or his mind as a globe cut open.",
         "orb emblem simple complex sphere rings kern kugel",
         Control::Keys(&[("SIMPLE", |s| s.core_style != "complex", |s| s.core_style = "simple".into()), ("COMPLEX", |s| s.core_style == "complex", |s| s.core_style = "complex".into())]),
     ),

@@ -91,6 +91,20 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-14",
+        name: "A brain to look into",
+        entries: &[
+            new("Show me your brain", "His files as a human brain, each in the lobe that does its work. The busy ones light up.", "his_brain"),
+            new("He knows who you are talking to", "Your words, your tone and who spoke last tell him whether you mean him or your friend.", "who_is_meant"),
+            new("He is his voice while he speaks", "His core falls in to a point, and veils of light woven from his real voice rise out of it.", "voice_waves"),
+            new("The core view, rebuilt", "His mind is a globe cut open, his files a galaxy, and his rings say what each one shows.", "core_versions"),
+            added("A key for how he listens", "MODE in the strip at the top: free hand, where he needs no name, or his wake word."),
+            better("He speaks like a person", "The words of a phrase run together, its end takes time, and he is a little quicker."),
+            better("Cracked fingers are no snap", "He tells a finger crack from a snap. \"That wasn't a snap\" teaches him if one slips through."),
+            fixed("No black pane on closing", "On KDE a closing window left a black pane behind its fold. Now only the light folds up."),
+        ],
+    },
+    Release {
         date: "2026-12-13",
         name: "Programs from GitHub",
         entries: &[
@@ -1496,9 +1510,23 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "voice_waves",
         title: "You can see him speak",
-        what: "While he speaks, rings of light leave his core: born white-hot at its outer ring, they run outwards and fade through his colour, three at a time, as bright as he is loud. They run on between his words, so you can tell he is still speaking, and stop a moment after he has finished. His core also swells a little more with his voice.",
+        what: "While he speaks nothing of his core stays. It falls in to a point of light, and from there his voice takes a body of its own: seven veils woven of fine threads round a white-hot heart, each of them one part of his voice, the deepest nearest the heart. What he says runs along them for three quarters of a second: where that part of his voice sounds, the veil opens, swells and burns white, and as the sound dies it folds up again, so no two words look alike. A moment after his last word the veils fall back and his core stands there again.",
         say: &["Jay, what time is it?"],
-        know: "Both cores show it, the simple rings and the complex sphere, and so does the corner orb.",
+        know: "It is drawn from the sound that leaves his speaker, not made up: a deep vowel moves the inner veils, an s the outer ones. Both cores do it, and so does the corner orb.",
+    },
+    Explanation {
+        id: "his_brain",
+        title: "Show me your brain",
+        what: "His source files stand in a human brain, each in the lobe that does the same work in yours. The frontal lobe thinks, decides and speaks; the temporal lobe hears, understands and remembers; the occipital lobe sees and shows; the parietal lobe knows where things are; the cerebellum keeps time and practises; the limbic system looks after people, trust and mood; the brain stem keeps him running. Every light is a file, as large as the file is long, with a grain round it for every hundred lines, and fine threads join the files that use each other most. The parts at work right now light up their lobe, and its tag names them, so you can watch him think.",
+        say: &["Jay, show me your brain.", "Jay, what does your brain look like?", "Jay, zeig mir dein Gehirn.", "Jay, close your brain."],
+        know: "It is his real code, read when he was built and sorted by the names of its files. Drag to turn it all the way round, use the wheel to zoom, and point at a light to read which file it is. The BRAIN key at the top left of the core view opens it too.",
+    },
+    Explanation {
+        id: "who_is_meant",
+        title: "How he knows who you mean",
+        what: "When he is to answer whatever is meant for him, he no longer looks for one sign but weighs many. What the words are: an order he knows, a question about the world or your day, against a friend's name, a story, \"he said\", \"we\", something only a person can do. What was said before: an answer to his own question or his own subject, against the subject you were on with somebody else. How things stand: how long ago he spoke, and whether another voice is talking. And how you say it: people speak to a machine louder and more evenly than to a friend, and he learns your way of doing it from the sentences that held his name. So you can go on talking to him without his name, and he stays out of the talk you have with a friend.",
+        say: &["Jay, answer when you're spoken to.", "Jay, switch to free hand mode.", "Jay, only answer when I say your name."],
+        know: "It decides wherever his name is not needed: in free hand mode, in a conversation with him, and with his window in front. On 153 invented sentences, English and German, 80 of them meant for somebody else, he was right nine times out of ten. With his name he always listens, and in wake word mode only his name counts. jai.log says for each sentence what tipped the scales ([ADDRESSEE]).",
     },
     Explanation {
         id: "brain",
@@ -1531,9 +1559,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "listening_modes",
         title: "How he listens",
-        what: "You say how he is to listen. \"Only answer when I say your name\": a sentence is his only with his name in it, anywhere in it. \"Answer when you're spoken to\" (as he starts): his name, and also what is plainly meant for him without it, in a conversation with him or an order while his window is in front. \"Switch to hands-free\": no name needed at all.",
-        say: &["Jay, only answer when I say your name.", "Jay, please listen if you are talked to.", "Jay, switch to hands-free mode.", "Jay, antworte nur, wenn ich deinen Namen sage."],
-        know: "With his name required, the answer to a question of his (\"yes\", \"the second one\") still needs no name. \"Undo that\" brings back the way he listened before. \"Wake word needed\" in the VIEW menu switches between his name and hands-free.",
+        what: "You say how he is to listen. \"Only answer when I say your name\": a sentence is his only with his name in it, anywhere in it. \"Answer when you're spoken to\" (as he starts): his name, and also what is plainly meant for him without it, in a conversation with him or an order while his window is in front. \"Switch to free hand mode\": no name needed at all. The MODE key in the strip at the top shows which it is and switches between free hand and his wake word.",
+        say: &["Jay, only answer when I say your name.", "Jay, please listen if you are talked to.", "Jay, switch to free hand mode.", "Jay, switch to wake word mode.", "Jay, antworte nur, wenn ich deinen Namen sage."],
+        know: "With his name required, the answer to a question of his (\"yes\", \"the second one\") still needs no name. \"Undo that\" brings back the way he listened before. \"Wake word needed\" in the VIEW menu does the same as the key.",
     },
     Explanation {
         id: "bless_you",
@@ -1566,9 +1594,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "core_versions",
         title: "His core's versions",
-        what: "In the core view (\"show me your core\") he shows himself three ways: his mind, the sphere of circuitry as before; his files, the simpler version, where each of his source files is a point sized by its lines and joined by a line to every file it uses; and his rings, the simple core, large. The parts working right now glow in your colour. Drag to turn it any way, all the way round; the wheel zooms.",
-        say: &["Jay, show me the simpler version of your core.", "Jay, show your core as dots.", "Jay, show me the real version of your core again.", "Jay, show your core as rings.", "Jay, zeig mir die einfache Version deines Kerns."],
-        know: "The MIND, FILES and RINGS keys at the top left switch too. Point at a file to read its name, its lines and how many links it has. A double click turns it back to where it started.",
+        what: "In the core view (\"show me your core\") he shows himself four ways. His mind is a globe cut open, shell in shell: the veils of his voice at its heart, the circuits of his language, the plates of his tools (one for every file that acts for him, lit while it works) and the fine grain of his memory; the ring outside is the day, with a light at the time. His brain is his files in the lobes that do their work (\"show me your brain\"). His files alone, the simpler version, are a galaxy: each arm is one part of his work, a file stands nearer the middle the more of him uses it, and a grain of light is a hundred lines. His rings are the simple core, large, with the hands of its clock and its rings named. The parts working right now are named and glow.",
+        say: &["Jay, show me the simpler version of your core.", "Jay, show your core as dots.", "Jay, show me your mind.", "Jay, show me your brain.", "Jay, show your core as rings.", "Jay, zeig mir die einfache Version deines Kerns."],
+        know: "The MIND, BRAIN, FILES and RINGS keys at the top left switch too. Drag to turn it any way, all the way round; the wheel zooms. Point at a file to read its name, its lines and how many links it has. A double click turns it back to where it started.",
     },
     Explanation {
         id: "live_cameras",
@@ -1748,9 +1776,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "own_sounds",
         title: "Your own claps and snaps",
-        what: "\"Learn my claps\" or \"learn my snaps\": for the next minute he listens wide open and keeps a print of each of yours, five of them: the colour of the sound, how far it stands above the room and how long it rings. From then on his ears open for sounds as soft as your softest, and a sound is yours only when it is close to one of your prints: your quiet snap and your clap in an echoing room come through, a loud snap of yours is no clap, and typing, voices, music or a knock set nothing off.",
-        say: &["Jay, learn my claps.", "Jay, learn my snaps.", "Jay, lern mein Schnipsen."],
-        know: "He needs three of yours at least; five are better. Teach him again any time: he keeps your last forty of each, so he keeps up with you. The sound model (models/sound) keeps typing and voices out.",
+        what: "\"Learn my claps\" or \"learn my snaps\": for the next minute he listens wide open and keeps a print of each of yours, five of them: the colour of the sound, how far it stands above the room and how long it rings. From then on his ears open for sounds as soft as your softest, and a sound is yours only when it is close to one of your prints: your quiet snap and your clap in an echoing room come through, a loud snap of yours is no clap, and typing, voices, music, a knock or a cracked finger set nothing off.",
+        say: &["Jay, learn my claps.", "Jay, learn my snaps.", "Jay, learn how I crack my fingers.", "Jay, that wasn't a snap.", "Jay, lern mein Schnipsen."],
+        know: "He needs three of yours at least; five are better. Teach him again any time: he keeps your last forty of each, so he keeps up with you. A finger crack is duller than a snap; if one still sets something off, \"that wasn't a snap\" keeps its print as a crack, and \"learn how I crack my fingers\" teaches him five at once. The sound model (models/sound) keeps typing and voices out.",
     },
     Explanation {
         id: "see_through",
@@ -1846,9 +1874,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "two_cores",
         title: "Two cores",
-        what: "He has two cores and wears the one you choose. Simple is an instrument of rings: his voice on the inner ring, a band that opens while he listens and spins up while he thinks, the clock on the scale, two orbits. Complex is the sphere of circuitry from the lab scene in Age of Ultron: four shells of circuit board round a bright nucleus, pulses running the traces, rings of data outside that are his voice. Its shells are the layers of his mind (voice, language, tools, memory), and each lights up while that layer works.",
+        what: "He has two cores and wears the one you choose. Simple is an instrument of rings: a band that opens while he listens and spins up while he thinks, the clock on the scale, two orbits. Complex is his mind, a globe cut open: four shells, from his voice at the heart through his language and his tools to his memory, pulses running the traces and the day as a ring outside. Each shell lights up while that layer of him works.",
         say: &["Jay, switch to the complex core.", "Jay, use the simple core.", "Jay, show me your core.   (the complex core, large: drag to turn it, wheel to zoom)"],
-        know: "Both react to voice the same way: his own is your yellow, yours is white. In the corner orb the core is drawn as lines only, because that window's black is see-through.",
+        know: "Both react to voice the same way: while he speaks he is his voice alone, and yours shows in white. In the corner orb the core is drawn as lines only, because that window's black is see-through.",
     },
     Explanation {
         id: "stark_look",

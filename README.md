@@ -100,6 +100,28 @@ file (`owner/repo/file.gguf` on Hugging Face, or a file in `models\llm`), `num_t
 many threads it may take (0: as many as the processor has cores). While the processor is busy
 with something else he thinks more slowly.
 
+## Who he listens to
+
+The MODE key in the strip at the top switches between two ways, and so do "switch to free hand
+mode" and "switch to wake word mode". With his wake word only a sentence with his name in it is
+his (the answer to a question of his needs none). In free hand mode, in a conversation with him
+and with his window in front, he decides for himself whether a sentence was meant for him.
+
+No single sign decides that; many weak ones are added up (`addressee`), as the studies of it do:
+
+- **The words.** An order he knows, a question about the world or your own day, "please" speak for
+  him; a friend's name, "bro", "he said", "we", a story, "are you hungry?", "pass me the charger"
+  against.
+- **What was said before.** An answer to his own question or his own subject is his; the subject
+  you were on with somebody else is not.
+- **How things stand.** How long ago he spoke, whether another voice is talking, a game in front.
+- **How you say it.** People speak to a machine louder and more evenly than to a friend. He learns
+  how you do it from your sentences that held his name.
+
+On 153 invented sentences in English and German, 80 of them meant for somebody else
+(`tests/fixtures/addressee.json`), he is right nine times out of ten. `jai.log` says for every sentence what
+tipped the scales (`[ADDRESSEE]`).
+
 ## How he behaves
 
 Like the butler of the films, he speaks up only when it matters and steps back otherwise.
@@ -137,6 +159,14 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   was cut; another export of it (v0.19) speaks in one piece with its own melody.
   `cargo test --release mood_samples -- --ignored` writes every feeling beside the same line
   said calmly into `target/voice-samples/`.
+- **A speaker's rhythm.** Kokoro leaves the same 50 ms after every word, which is what sounds read
+  out: 12 % of all his speaking time. `prosody` times the words as people do. Between two words of
+  one phrase there is no pause; a phrase ends before a light word ("and", "with", "the") once
+  enough has been said, and there he lingers on the last word and leaves a short gap; light words
+  go by quickly, the others keep their time; a short line is said more calmly, a long one faster,
+  and the pause after a sentence grows with the sentence. He is 7 % quicker for it, and Whisper
+  understood him as well as before in English and German. He never puts in a "hm" or a stutter:
+  every sound the sentence has is said once.
 - **German in his own voice.** German sentences, and German words inside English ones, are said
   by the same model in the same voice, in the sounds it says well: the r with the tip of the
   tongue, a glide after a vowel ("für"), a clear "-e" and an open "-er", so that "bitte" and
@@ -174,16 +204,26 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   new theme" opens the Theme Studio; "save this theme as …" and "load my … theme" keep and bring
   back his own.
 - **Two cores.** The simple one is an instrument of rings whose scale is the clock; the complex
-  one is a sphere of circuitry whose shells light up with the part of his mind that is working.
+  one is his mind, a globe cut open: the veils of his voice at the heart, round them the circuits
+  of his language, the plates of his tools and the grain of his memory, each shell lit while that
+  part of him works, and the day as a ring outside.
   "Switch to the complex core", "use the simple core", "make the orb bigger", "set the orb size
   to 150 percent". While he thinks, the simple core turns side on as ROSE's does: its rings
   stand as ellipses on one axis, the orbits come forward in white and the clock falls back, a
   white gimbal swings on the hinge across the band and the axis lights up as a streak; done, he
   turns back to face you and the rings slide together. Each time he starts to think he takes one
   of four ways at random: side on, bowed over a level hinge, turning round like a gyroscope, or
-  slanted with the gimbal turning right over. While he speaks, rings of light leave either core
-  with his voice, between his words too. His icon is that core with "J.A.I." in its middle; on the
+  slanted with the gimbal turning right over. While he speaks nothing of either core
+  stays: it falls in to a point, and veils of light rise from it, each woven from one part of the
+  voice that is leaving the speaker. His icon is that core with "J.A.I." in its middle; on the
   taskbar and in the tray it is a white "J" in his yellow rings.
+- **His core, his brain.** "Show me your core" opens the core view; its keys MIND, BRAIN, FILES and
+  RINGS, or a sentence, choose what it shows. "Show me your brain" ("zeig mir dein Gehirn"): his
+  real source files in a human brain, each in the lobe that does the same work (the frontal lobe
+  thinks, decides and speaks, the temporal lobe hears, understands and remembers, the cerebellum
+  keeps time …), the lobes at work lit and their files named. "Show your core as dots" is the same
+  files as a galaxy: an arm for each lobe, and what he uses most nearest the middle. Drag to turn
+  it, the wheel zooms, and pointing at a light names the file.
 - **Windows.** Everything he opens is a window of Windows itself, never a block on the board
   behind your icons. A new window opens in the middle of your main monitor, or of the monitor you
   clicked on in J.A.I. to open it (a game's monitor never), in front of the others and never
@@ -427,7 +467,8 @@ someone else talks, tell me". He hears two and three claps (soft ones too, at an
 snap, knocking, the doorbell,
 a phone, an alarm, a dog, breaking glass and whistling: the radar notices a sound and a small sound
 model (CED-mini in `models\sound`, offline, optional) names it, so typing, music and applause are
-no claps. Someone else talking is your voice print saying it is not you (told at most once a
+no claps. A cracked finger is duller than a snap and is none either; if one slips through, "that
+wasn't a snap" teaches him, and "learn how I crack my fingers" keeps five of yours. Someone else talking is your voice print saying it is not you (told at most once a
 minute). "Tell me" as the order makes him say what happened. He listens for sounds only while
 something waits for one; the protocol window's I HEAR line shows the last two he heard.
 
@@ -1088,7 +1129,9 @@ others (the floating one unless its "always on top" is off) that never take the 
 take clicks on the orb and on the plate beside it alone, so what lies under the rest of their
 window keeps the pointer. The layer and the orbs are on every virtual desktop, as his background
 is: KWin takes no word for that from an X11 window itself, so he takes them off their one desktop
-through KWin's window list, which puts them on all. While he is
+through KWin's window list, which puts them on all. His windows close with their own fold alone:
+what the fold has left is clear at once, and KWin's closing effects pass them by
+(`_KDE_NET_WM_SKIP_CLOSE_ANIMATION`). While he is
 see-through (Opacity under 100) he stands over the desktop instead, your wallpaper showing
 through him and the icons behind him, since Plasma draws wallpaper and icons as one window. His
 hearing, Whisper's reading of it and his windows' thread ask rtkit (part of every Plasma) for

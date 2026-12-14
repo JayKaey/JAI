@@ -223,6 +223,13 @@ pub fn from_hsv(h: f32, s: f32, v: f32) -> [u8; 3] {
     [r, g, b].map(|v| ((v + m) * 255.0).round().clamp(0.0, 255.0) as u8)
 }
 
+impl Theme {
+    /// This theme `share` (0-1) of the way into its alert colour: an order failed.
+    pub fn faulted(self, share: f32) -> Theme {
+        lerp(&self, &Theme { accent: self.alert, deep: self.alert, ..self }, share)
+    }
+}
+
 fn lerp(a: &Theme, b: &Theme, t: f32) -> Theme {
     Theme { accent: mix(a.accent, b.accent, t), deep: mix(a.deep, b.deep, t), ink: mix(a.ink, b.ink, t), void: mix(a.void, b.void, t), alert: mix(a.alert, b.alert, t) }
 }

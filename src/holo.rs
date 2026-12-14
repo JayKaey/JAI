@@ -216,6 +216,23 @@ pub fn glow_colour(t: &Theme, x: f32) -> [f32; 3] {
     [ch(deep.r(), accent.r(), hot.r()), ch(deep.g(), accent.g(), hot.g()), ch(deep.b(), accent.b(), hot.b())]
 }
 
+/// Light from dark to its brightest in [`glow_colour`]'s tones, ready to be added to what is
+/// under it: looked up, for a surface whose thousands of points each shine their own way.
+pub struct Tones([Color32; 129]);
+
+impl Tones {
+    pub fn new(t: &Theme) -> Self {
+        Self(std::array::from_fn(|i| {
+            let [r, g, b] = glow_colour(t, i as f32 / 128.0).map(|c| (c * 255.0).round().min(255.0) as u8);
+            Color32::from_rgba_premultiplied(r, g, b, 0)
+        }))
+    }
+
+    pub fn at(&self, strength: f32) -> Color32 {
+        self.0[(strength.clamp(0.0, 1.0) * 128.0) as usize]
+    }
+}
+
 fn brightness(c: Color32) -> f32 {
     c.r().max(c.g()).max(c.b()) as f32 / 255.0
 }
@@ -592,19 +609,6 @@ impl Light {
         }
     }
 
-    /// An arc in dashes: `dash` and `gap` in radians.
-    pub fn dashes(&mut self, centre: Pos2, radius: f32, from: f32, to: f32, dash: f32, gap: f32, width: f32, colour: Color32) {
-        let step = (dash + gap).max(1e-3);
-        let dir = (to - from).signum();
-        let mut at = 0.0;
-        let sweep = (to - from).abs();
-        while at < sweep {
-            let end = (at + dash).min(sweep);
-            self.arc(centre, radius, from + dir * at, from + dir * end, width, colour);
-            at += step;
-        }
-    }
-
     /// A soft point of light.
     pub fn spark(&mut self, centre: Pos2, radius: f32, colour: Color32) {
         let mid = self.vertex(centre, colour);
@@ -616,6 +620,12 @@ impl Light {
         if let Some(bloom) = &mut self.bloom {
             bloom.point(centre, brightness(colour) * (radius * bloom.per_point).powi(2).clamp(0.3, 6.0));
         }
+    }
+
+    /// A grain of light, `size` points across: two triangles, where a spark takes ten.
+    pub fn grain(&mut self, at: Pos2, size: f32, colour: Color32) {
+        let [n, e, s, w] = [vec2(0.0, -size), vec2(size, 0.0), vec2(0.0, size), vec2(-size, 0.0)].map(|d| self.vertex(at + d, colour));
+        self.quad(n, e, w, s);
     }
 
     /// Light for the bloom alone: the air glows here, nothing sharp is drawn.

@@ -300,7 +300,7 @@ pub fn listening_mode_command(text: &str) -> Option<Value> {
     });
     // (His name as Sir says it, where it is the sentence's object: "... when I say Jay".)
     let s = raw_words(text).split_whitespace().map(|w| if w == "jay" { "jai" } else { w }).collect::<Vec<_>>().join(" ");
-    let hands_free = ["hands free mode", "handsfree mode", "hands free", "handsfree", "freisprechmodus", "freisprech modus", "listen to everything", "always listen", "hör immer zu", "immer zuhören"];
+    let hands_free = ["hands free", "handsfree", "free hand", "freehand", "freisprechmodus", "freisprech modus", "listen to everything", "always listen", "hör immer zu", "immer zuhören"];
     let wake = ["wake word mode", "wakeword mode", "wake word", "only listen when i say jai", "only when i say jai", "only respond when i say jai", "only listen to jai", "aktivierungswort", "nur wenn ich jai sage", "weckwort"];
     let switching = ["switch", "turn on", "activate", "enable", "go", "use", "set", "change", "aktivier", "aktiviere", "schalte", "schalt", "wechsel", "wechsle", "only", "nur", "mode", "modus", "listen", "zuhören", "hör", "answer", "respond", "react", "antworte", "reagier"];
     if !switching.iter().any(|w| s.contains(w)) {
@@ -1912,7 +1912,7 @@ fn hud_view_sentence(text: &str) -> Option<Intent> {
         let verb = capture(&c)?;
         return interface(json!({ "core_view": !CORE_CLOSES.iter().any(|v| verb.starts_with(v)) }));
     }
-    if HUD_CORE_SCALE.is_match(&s) || HUD_CORE_SPIN.is_match(&s) {
+    if HUD_CORE_SCALE.is_match(&s) || HUD_CORE_SPIN.is_match(&s) || HUD_BRAIN.is_match(&s) {
         return interface_command(&s).and_then(interface);
     }
     // With a block maximised, "back to the board" minimises it (the board's own rule, later).
@@ -3659,14 +3659,20 @@ static HUD_CONSOLE: LazyLock<Regex> = LazyLock::new(|| {
 /// "Show me your core", "open your core", "hide core", "core view", "Zeig mir deinen Kern" /
 /// "close your core" (Whisper's "close your car" is repaired to this by `typos::core_homophones`).
 static HUD_CORE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(show|open|display|bring up|pull up|bring back|close|hide|exit|leave|collapse|minimi[sz]e)\s+(?:me\s+)?(?:(?:your|the|my|ur)\s+)?core(?:\s+(?:view|architecture|sphere))?(?:\s+again)?$|^(core)\s+view$|^(zeig|zeige|öffne|oeffne|schließ|schließe|schliess|schliesse|versteck|verstecke)\s+(?:mir\s+)?(?:deinen|den|dein)\s+(?:kern|core)$|^(?:put|take)\s+(?:your|the|ur)\s+core\s+(away)$|^mache?\s+(?:mal\s+)?(?:deinen|den|dein)\s+(?:kern|core)\s+(zu|weg|aus|auf|an)$")
+    re(r"^(show|open|display|bring up|pull up|bring back|close|hide|exit|leave|collapse|minimi[sz]e)\s+(?:me\s+)?(?:(?:your|the|my|ur)\s+)?core(?:\s+(?:view|architecture|sphere))?(?:\s+again)?$|^(core)\s+view$|^(zeig|zeige|öffne|oeffne|schließ|schließe|schliess|schliesse|versteck|verstecke)\s+(?:mir\s+)?(?:deinen|den|dein)\s+(?:kern|core)$|^(?:put|take)\s+(?:your|the|ur)\s+core\s+(away)$|^mache?\s+(?:mal\s+)?(?:deinen|den|dein)\s+(?:kern|core)\s+(zu|weg|aus|auf|an)$|^(close|hide|collapse|minimi[sz]e)\s+(?:your|the|ur)\s+(?:brain|mind)(?:\s+view)?$|^(schließ|schließe|schliess|schliesse|versteck|verstecke)\s+(?:dein|das)\s+(?:gehirn|hirn)$|^mache?\s+(?:dein|das)\s+(?:gehirn|hirn)\s+(zu|weg|aus)$")
 });
 /// The words of `HUD_CORE` that close the core view ("mach den Core zu", "put the core away").
 const CORE_CLOSES: [&str; 13] = ["close", "hide", "exit", "leave", "schließ", "schliess", "versteck", "collapse", "minimi", "away", "zu", "weg", "aus"];
 /// "Show me the simpler version of your core", "show your core as dots", "zeig deinen Kern als
 /// Netz": which version of him the core view shows (`holo_mind::CoreKind`).
 static HUD_CORE_KIND: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(simpler|simple|real|full|normal|complex)\s+(?:version|one)\s+of\s+(?:your|the|ur)\s+core\b|\bcore\s+as\s+(?:a\s+|an\s+)?(dots|files|network|graph|nodes|rings|circuitry|mind|sphere)\b|\b(?:your|ur)\s+(files|dateien)\s+as\s+(?:dots|a\s+network|a\s+graph|punkte|netz)\b|\b(einfache\w*|echte\w*)\s+version\s+(?:deines|des)\s+kern\w*|\bkern\w*\s+als\s+(punkte|netz|netzwerk|dateien|ringe)\b")
+    re(r"\b(simpler|simple|real|full|normal|complex)\s+(?:version|one)\s+of\s+(?:your|the|ur)\s+core\b|\bcore\s+as\s+(?:a\s+|an\s+)?(?:human\s+)?(dots|files|galaxy|network|graph|nodes|rings|circuitry|mind|sphere|brain)\b|\b(?:your|ur)\s+(files|dateien)\s+as\s+(?:dots|a\s+network|a\s+graph|punkte|netz)\b|\b(?:your|ur)\s+files\s+as\s+a\s+(?:human\s+)?(brain|galaxy)\b|\b(einfache\w*|echte\w*)\s+version\s+(?:deines|des)\s+kern\w*|\bkern\w*\s+als\s+(punkte|netz|netzwerk|dateien|ringe|gehirn|galaxie)\b")
+});
+/// "Show me your brain", "what does your brain look like?", "show me what's going on in your
+/// head", "zeig mir dein Gehirn": his files sorted as a human brain (`holo_brain`); "your mind"
+/// is the core itself.
+static HUD_BRAIN: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:can|could|may)\s+i\s+(?:see|look\s+(?:at|in|into|inside))|let\s+me\s+(?:see|look\s+(?:at|in|into|inside))|i\s+(?:want\s+to|wanna|would\s+like\s+to|d\s+like\s+to|id\s+like\s+to)\s+see|show|open|display|bring\s+up|pull\s+up|visuali[sz]e|take\s+me\s+(?:into|inside))\s+(?:me\s+)?(?:(?:the\s+)?inside\s+(?:of\s+)?)?(?:your|ur|youre)\s+(?:own\s+|whole\s+|entire\s+|digital\s+)?(brain|brains|brian|bran|mind|neurons)(?:\s+(?:view|map|again))?$|^(?:show\s+me\s+)?(?:what|how)\s+(?:does\s+)?your\s+(brain|mind)\s+looks?(?:\s+like)?(?:\s+(?:inside|from\s+(?:the\s+)?inside))?$|^show\s+me\s+what(?:s|\s+is)\s+(?:going\s+on\s+)?(?:in|inside)\s+(?:of\s+)?your\s+(brain|head|mind)$|^(?:zeig|zeige|öffne|oeffne)\s+(?:mir\s+)?(?:dein|deine|deinen)\s+(?:ganzes\s+|eigenes\s+)?(gehirn|hirn|kopf|neuronen)(?:\s+(?:an|her|wieder|nochmal))?$|^(?:lass\s+mich|kann\s+ich|darf\s+ich|ich\s+(?:will|möchte|moechte))\s+dein\s+(gehirn|hirn)\s+(?:sehen|ansehen|anschauen|angucken)$|^(?:zeige?\s+mir\s+)?wie\s+(?:sieht\s+)?dein\s+(gehirn|hirn)\s+(?:von\s+innen\s+)?(?:aus|aussieht)$")
 });
 /// "Bring back the screen", "restore the screen", "screen back on": the last board comes back.
 static BOARD_RESTORE: LazyLock<Regex> = LazyLock::new(|| {
@@ -3906,7 +3912,7 @@ fn interface_command(s: &str) -> Option<Value> {
         return Some(json!({ "text_console": !close }));
     }
     // "Show me the simpler version of your core": his files as points (Sir, 2026-11-26).
-    if let Some(kind) = HUD_CORE_KIND.captures(s).and_then(|c| c.iter().skip(1).flatten().next()).and_then(|w| crate::holo_mind::CoreKind::of_word(w.as_str())) {
+    if let Some(kind) = HUD_CORE_KIND.captures(s).or_else(|| HUD_BRAIN.captures(s)).and_then(|c| c.iter().skip(1).flatten().next()).and_then(|w| crate::holo_mind::CoreKind::of_word(w.as_str())) {
         return Some(json!({ "core_kind": kind.name() }));
     }
     // "Show me your core": the 3D module sphere.
@@ -7453,9 +7459,29 @@ mod tests {
             ("show me the real version of your core again", "mind"),
             ("show your core as rings", "rings"),
             ("zeig deinen Kern als Ringe", "rings"),
+            // Sir, 2026-12-14: "when i say something like 'show me your brain'".
+            ("Show me your brain", "brain"),
+            ("JAI, can I see your brain?", "brain"),
+            ("Let me look inside your brain", "brain"),
+            ("What does your brain look like?", "brain"),
+            ("Show me what's going on in your head", "brain"),
+            ("show me your brian", "brain"),
+            ("show your core as a human brain", "brain"),
+            ("show your files as a galaxy", "files"),
+            ("Show me your mind", "mind"),
+            ("Zeig mir mal dein Gehirn", "brain"),
+            ("Wie sieht dein Gehirn aus?", "brain"),
         ] {
             assert_eq!(tool(text), Some(("configure_interface", json!({"core_kind": kind}))), "{text}");
         }
+        for text in ["Close your brain", "hide your mind", "Schließ dein Gehirn"] {
+            assert_eq!(tool(text), Some(("configure_interface", json!({"core_view": false}))), "{text}");
+        }
+        // (A question about the human one, or what is on his mind, is not this view's.)
+        for text in ["Show me a picture of a brain", "How does the brain work?", "What is on your mind?"] {
+            assert_ne!(tool(text).map(|t| t.1.get("core_kind").is_some()), Some(true), "{text}");
+        }
+        assert!(!beyond_the_question("What does your brain look like?", "configure_interface", &json!({"core_kind": "brain"})), "asked, and showing it is the answer");
         for text in ["JAI, reboot your language model", "Restart LLM", "Reboot brain", "Starte dein Sprachmodell neu"] {
             assert_eq!(tool(text).map(|t| t.0), Some("reboot_language_model"), "{text}");
         }
@@ -7549,7 +7575,9 @@ mod tests {
         assert_eq!((placed["screen_position"].as_str(), placed["monitor"].as_str(), placed["orb_size_px"].as_f64()), (Some("top-right"), Some("2"), Some(300.0)));
         assert_eq!(placed["enabled"], true);
         assert_eq!(tool("Switch to hands-free mode"), Some(("set_listening_mode", json!({"mode": "hands_free"}))));
-        assert_eq!(tool("Freisprechmodus aktivieren"), Some(("set_listening_mode", json!({"mode": "hands_free"}))));
+        for said in ["Freisprechmodus aktivieren", "Switch to free hand mode", "go into freehand mode"] {
+            assert_eq!(tool(said), Some(("set_listening_mode", json!({"mode": "hands_free"}))), "{said}");
+        }
         assert_eq!(tool("Switch to wake word mode"), Some(("set_listening_mode", json!({"mode": "wake_word"}))));
         assert_eq!(tool("Only listen when I say JAI"), Some(("set_listening_mode", json!({"mode": "wake_word"}))));
         assert_eq!(tool("Only listen when I say Jay"), Some(("set_listening_mode", json!({"mode": "wake_word"}))));
