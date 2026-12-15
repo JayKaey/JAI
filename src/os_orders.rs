@@ -448,10 +448,8 @@ mod tests {
             ("remove vlc from the system", json!({"action": "remove", "packages": ["vlc"]})),
             ("deinstalliere VLC", json!({"action": "remove", "packages": ["vlc"]})),
             ("entferne das Paket vlc", json!({"action": "remove", "packages": ["vlc"]})),
-            ("update yourself", action("update")),
             ("JAI, update the system", action("update")),
             ("install the updates", action("update")),
-            ("aktualisiere dich", action("update")),
             ("aktualisiere das System", action("update")),
             ("installiere die Updates", action("update")),
             ("are there system updates?", action("check")),
@@ -476,6 +474,12 @@ mod tests {
         ];
         for (said, args) in cases {
             assert_eq!(routed(said), Some((TOOL.to_string(), args)), "{said}");
+        }
+        // (On J.A.I.OS "update yourself" is the system's update, which holds his package; off it,
+        // his own newest release: `fleet`.)
+        for said in ["update yourself", "aktualisiere dich"] {
+            assert_eq!(command_on(said, said, true), Some(action("update")), "{said}");
+            assert_eq!(routed(said).map(|(tool, _)| tool).as_deref(), Some("other_pc"), "{said}");
         }
     }
 

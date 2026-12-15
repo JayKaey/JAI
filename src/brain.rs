@@ -4333,7 +4333,7 @@ fn static_route_tool(name: &str) -> Option<&'static str> {
 /// His own sounds and Sir's memos ("play rain sounds", "stop the sounds", "record a memo", "play
 /// my last memo", "a metronome at 120", "say SOS in Morse"): before the mixer, the music and
 /// the translator, which take those words for theirs.
-fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
+pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
     let s = intents::normalize_phrase(text);
     // (The party lyrics' own step names a playlist in its words, "… play JaysRock": theirs, not the music's.)
     crate::party_lyrics::command(text)

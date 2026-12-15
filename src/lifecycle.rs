@@ -38,6 +38,9 @@ pub fn signal(s: Signal) {
 pub enum Restart {
     /// The running executable again.
     Same,
+    /// The program at this path: a new version put in place of the running one (on Linux the
+    /// running one's own path names its old file once it was renamed).
+    Into(PathBuf),
     /// A new build in `target/release`; on Windows it is packaged as `JAI.exe` first when
     /// that is what Sir started.
     Rebuilt { project: PathBuf },
@@ -162,6 +165,7 @@ fn spawn(plan: &Restart) -> Result<(), String> {
     args.push("--restarted".into());
     match plan {
         Restart::Same => launch(&exe, &args),
+        Restart::Into(path) => launch(path, &args),
         Restart::Rebuilt { project } => {
             let built = project.join("target").join("release").join(if cfg!(windows) { "jai.exe" } else { "jai" });
             if !built.exists() {

@@ -614,7 +614,8 @@ sessions; he names only what took the pause. A
 song he starts he names, without the player's notes. The song beside his orb goes with "hide the
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
 
-"Party lyrics" (or "start party lyrics", "zeig die Party-Songtexte") fills a whole monitor with the
+"Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
+fills a whole monitor with the
 words of the song that plays, in time with the singing, like a lyric video (`party_lyrics.rs`,
 drawn by `gui_party.rs`; the timed words come from lrclib.net, as the lyrics beside his orb do).
 Every song gets a look of its own: its own colours, one of 27 typefaces and one of 39 ways for the
@@ -622,8 +623,8 @@ words to move, from stacked, scattered or stomped in, through lenses, drums, rin
 3D, to paper clippings, a chat, code being typed and scenes cut from word to word. The light swells
 with the bass, and between lines the title shows while three lights count down to the next. It
 opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
-"move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics"
-or Escape ends it. The "party lyrics" protocol (in the protocol window) starts it, and its step
+"move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics",
+"deactivate party lyrics mode" or Escape ends it. The "party lyrics" protocol (in the protocol window) starts it, and its step
 names the playlist he plays when nothing is playing: "show party lyrics, if no music is playing
 play Party Mix". Change that step there to pick another list.
 
@@ -1023,8 +1024,9 @@ such a JAI answers nobody.
 order goes to Max's PC (it waits ten minutes if that PC is offline) and never acts on Sir's. A JAI
 on another PC sends no orders anywhere but in Sir's admin mode (see Admin): asked to act on Sir's
 PC, it says it can't. It always runs
-the version Sir's PC runs (a newer one is fetched at once and started; Sir's own PC never updates
-itself). Every half hour it also looks at GitHub's newest release and takes it by itself when it is
+the version Sir's PC runs (a newer one is fetched at once and started; Sir's own PC updates only
+when he says "update yourself", which fetches GitHub's newest release on any PC and restarts with
+it). Every half hour it also looks at GitHub's newest release and takes it by itself when it is
 newer, even while Sir's PC is off, as long as its account's key was good when Sir's PC last
 answered (the release's `JAI.exe` or `jai-linux`); it never goes back to an older version. It shows
 in the accounts list with its version and its

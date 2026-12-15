@@ -163,7 +163,7 @@ const CANON: &[(&str, &str)] = &[
     // --- J.A.I.OS: the system's own orders (`os_orders`)
     ("system.install", "install firefox"),
     ("system.remove", "uninstall vlc"),
-    ("system.update", "update yourself"),
+    ("system.update", "update the system"),
     ("system.check", "are there system updates"),
     ("system.undo_update", "undo the last update"),
     ("system.snapshots", "show the snapshots"),

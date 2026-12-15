@@ -239,9 +239,22 @@ fn build() -> Index {
         .filter(|(say, _)| seen.insert(key(say)))
         .filter_map(|(say, others)| call_of(&say).map(|(tool, args)| (Known { wording: say.trim_end_matches('.').to_string(), tool, args, learnt: false }, others)))
         .collect();
+    // (An order learnt while the fast path did not know its words, which it now reads another
+    // way, is forgotten: "activate party lyrics mode" was learnt as the HUD's lyrics on 3.23.1,
+    // and as an example it would lead the router there again.)
     let learnt: Vec<Known> = crate::kit::list(KIND)
         .into_iter()
         .filter_map(|(_, kept, _)| Some(Known { wording: kept["said"].as_str()?.to_string(), tool: kept["tool"].as_str()?.to_string(), args: kept["args"].clone(), learnt: true }))
+        .filter(|known| {
+            // (Only a plain other call: an answer, or a call no example shows, may be the fast
+            // path reading it out of the context it was learnt in.)
+            let stale = call_of(&known.wording).is_some_and(|call| call != (known.tool.clone(), known.args.clone()));
+            if stale {
+                crate::kit::remove(KIND, &key(&known.wording));
+                tracing::info!("[EXAMPLES] Forgotten: '{}' is no longer {} {}, the fast path reads it", known.wording, known.tool, known.args);
+            }
+            !stale
+        })
         .collect();
     // How telling each piece is, among the seeds.
     let mut found_in: HashMap<u64, f32> = HashMap::new();
@@ -828,5 +841,20 @@ mod tests {
         assert!(remembered("tell my brother I am late, test seven").is_none());
         assert!(command("forget what you learnt").unwrap().starts_with("Forgotten"));
         assert!(learnt().is_empty() && command("open the mixer").is_none());
+    }
+
+    /// An order learnt before the fast path knew its words is forgotten once it reads them
+    /// another way; one it still does not know, or reads the same, stays.
+    #[test]
+    fn an_order_the_fast_path_now_reads_otherwise_is_forgotten() {
+        let _kit = crate::kit::test_lock();
+        let keep = |said: &str, tool: &str, args: Value| crate::kit::put(KIND, &key(said), &json!({ "said": said, "tool": tool, "args": args, "uses": 1 })).unwrap();
+        keep("activate party lyrics mode", "configure_interface", json!({"lyrics": true}));
+        keep("the purple banana thing for me, test eight", "control_music", json!({"action": "set_shuffle", "state": "on"}));
+        let index = build();
+        assert!(!index.learnt.contains_key("activate party lyrics mode") && crate::kit::get(KIND, "activate party lyrics mode").is_none());
+        let kept = key("the purple banana thing for me, test eight");
+        assert!(index.learnt.contains_key(&kept), "{:?}", index.learnt.keys().collect::<Vec<_>>());
+        crate::kit::remove(KIND, &kept);
     }
 }

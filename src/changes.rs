@@ -94,6 +94,10 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-15",
         name: "Out of the way",
         entries: &[
+            fixed("Party lyrics by name, no pause needed", "He now hears \"Jay activate party lyrics mode\" said with no pause after his name."),
+            new("Update yourself", "\"Update yourself\": he fetches his newest version from GitHub and restarts with it.", "update_yourself"),
+            fixed("A new version really starts", "On Linux a new version from GitHub was fetched, but he restarted with the old one."),
+            fixed("Old guesses give way", "\"Activate party lyrics mode\" no longer turns on the HUD's lyrics: his old guess is forgotten."),
             better("More strings, and they wave", "While he speaks he is strings alone again, 42 of them, each rippling like a sound wave."),
             fixed("No glass box round his windows", "On KDE a glass effect put a rounded grey frame round each of his windows and cards. It is gone."),
             fixed("Only his own close on KDE", "When one of his windows closes on KDE, only his own fade plays, not KDE's as well."),
@@ -1146,6 +1150,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, in time with the singing, like a lyric video. Every song gets a look of its own: its colours, one of 27 typefaces and one of 39 ways for the words to move, from words stacked, scattered, stretched or stomped in, through lenses and drums, fans, floors and rings in 3D, to paper clippings, a marker on a page, a chat, code being typed and scenes cut from word to word. The word being sung leads, the light swells with the bass, and between lines the title shows while three lights count down to the next. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
         say: &["Jay, party lyrics.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
         know: "The words come timed from lrclib.net (only the song's title and artist are sent); a song with no timed words shows its title. They follow the player's own timeline, Sonora or Spotify and the like, not a browser. Escape ends them too.",
+    },
+    Explanation {
+        id: "update_yourself",
+        title: "Update yourself",
+        what: "Say \"update yourself\" and he looks on GitHub for his newest version. If it is newer than the one running, he fetches it, puts it in place of his own program and restarts with it; if not, he tells you which version he is.",
+        say: &["Jay, update yourself.", "Jay, aktualisiere dich."],
+        know: "Your other PCs fetch a new version by themselves, every half hour; your own PC only when you say so. Only the program is replaced: settings, memory and models stay as they are.",
     },
     Explanation {
         id: "github_programs",

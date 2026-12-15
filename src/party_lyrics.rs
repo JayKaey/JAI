@@ -50,13 +50,13 @@ const NAME: &str = r"(?:(?:hey\s+)?(?:jai|jay|j\.a\.i\.?)[\s,]+)?(?:please\s+|bi
 
 static START: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)^{NAME}(?:(?:start|show|open|begin|turn\s+on|switch\s+on|put\s+on|engage|activate|starte|zeig(?:e)?(?:\s+mir)?|mach)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+)?)?{WORDS}(?:\s+(?:on|an|ein))?(?:[\s,;:-]+(?:and\s+|or\s+|else\s+|otherwise\s+|und\s+|sonst\s+)?(?:if|when|wenn|falls)\s+(?:no|nothing|keine?|nichts)\s+(?:music\s+|musik\s+)?(?:is\s+)?(?:playing|plays|on|l(?:ä|ae)uft|spielt)[\s,]+(?:then\s+|dann\s+)?(?:play|spiel(?:e)?)\s+(?:my\s+|the\s+|meine?\s+|die\s+)?(?P<list>.+?)(?:\s+play\s*liste?)?)?$"
+        r"(?i)^{NAME}(?:(?:start|show|open|begin|enable|engage|activate|(?:turn|switch|put)(?:\s+on)?|starte|zeig(?:e)?(?:\s+mir)?|mach|aktivier(?:e)?|schalt(?:e)?)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+)?)?{WORDS}(?:\s+(?:on|an|ein))?(?:[\s,;:-]+(?:and\s+|or\s+|else\s+|otherwise\s+|und\s+|sonst\s+)?(?:if|when|wenn|falls)\s+(?:no|nothing|keine?|nichts)\s+(?:music\s+|musik\s+)?(?:is\s+)?(?:playing|plays|on|l(?:ä|ae)uft|spielt)[\s,]+(?:then\s+|dann\s+)?(?:play|spiel(?:e)?)\s+(?:my\s+|the\s+|meine?\s+|die\s+)?(?P<list>.+?)(?:\s+play\s*liste?)?)?$"
     ))
     .expect("valid party lyrics regex")
 });
 static STOP: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)^{NAME}(?:(?:stop|end|close|exit|quit|hide|turn\s+off|switch\s+off|beende|stopp(?:e)?|schlie(?:ß|ss)e?)\s+(?:the\s+|my\s+|die\s+|den\s+|das\s+)?{WORDS}|{WORDS}\s+(?:off|aus|stop))$"
+        r"(?i)^{NAME}(?:(?:stop|end|close|exit|quit|hide|deactivate|disable|disengage|turn\s+off|switch\s+off|beende|stopp(?:e)?|schlie(?:ß|ss)e?|deaktivier(?:e)?)\s+(?:the\s+|my\s+|die\s+|den\s+|das\s+)?{WORDS}|(?:(?:turn|switch|put|mach|schalt(?:e)?)\s+(?:the\s+|my\s+|die\s+|den\s+|das\s+)?)?{WORDS}\s+(?:off|aus|stop))$"
     ))
     .expect("valid party lyrics regex")
 });
@@ -357,10 +357,17 @@ mod tests {
 
     #[test]
     fn party_lyrics_are_asked_for_in_his_words() {
-        for said in ["Party lyrics.", "start party lyrics", "Jay, show the party lyrics", "party lyrics mode on", "turn on party lyrics", "starte den Party Songtext", "zeig mir die Party-Lyrics"] {
+        for said in [
+            "Party lyrics.", "start party lyrics", "Jay, show the party lyrics", "party lyrics mode on", "turn on party lyrics", "starte den Party Songtext", "zeig mir die Party-Lyrics",
+            // (Sir's own words, 2026-12-15, and their kin.)
+            "activate party lyrics mode", "Jay activate party lyrics mode.", "Activate party lyrics", "enable the party lyrics", "turn the party lyrics on", "switch party lyrics mode on", "aktiviere den Party-Songtext-Modus", "schalte die Party-Songtexte ein",
+        ] {
             assert_eq!(command(said), Some(json!({ "action": "start" })), "{said}");
         }
-        for said in ["stop the party lyrics", "Party lyrics off.", "close party lyrics", "end party lyrics mode", "beende den party songtext", "party songtext aus"] {
+        for said in [
+            "stop the party lyrics", "Party lyrics off.", "close party lyrics", "end party lyrics mode", "beende den party songtext", "party songtext aus",
+            "deactivate party lyrics mode", "Jay, disable the party lyrics", "turn the party lyrics off", "turn off party lyrics mode", "deaktiviere die Party-Songtexte", "mach die Party-Lyrics aus", "schalte die Party-Songtexte aus",
+        ] {
             assert_eq!(command(said), Some(json!({ "action": "stop" })), "{said}");
         }
         for (said, list) in [
@@ -379,8 +386,12 @@ mod tests {
     /// What he says reaches them on the fast path, before the music takes "play …" for a song.
     #[test]
     fn his_orders_reach_the_party_lyrics() {
-        for (said, action) in [("show party lyrics", "start"), ("Stop the party lyrics.", "stop"), ("Show party lyrics, if no music is playing play JaysRock", "start"), ("turn on party lyrics", "start"), ("party lyrics off", "stop")] {
-            let (tool, args) = crate::phrasings::route(said).unwrap_or_default();
+        for (said, action) in [
+            ("show party lyrics", "start"), ("Stop the party lyrics.", "stop"), ("Show party lyrics, if no music is playing play JaysRock", "start"), ("turn on party lyrics", "start"), ("party lyrics off", "stop"),
+            // (On 3.23.1 "activate party lyrics" took the protocol "party mode", by its likeness.)
+            ("Jay activate party lyrics mode.", "start"), ("activate party lyrics", "start"), ("Jay, deactivate party lyrics mode", "stop"), ("turn the party lyrics off", "stop"),
+        ] {
+            let (tool, args) = crate::phrasings::route(&crate::wake::canon(said)).unwrap_or_default();
             assert_eq!((tool.as_str(), args["action"].as_str()), (TOOL, Some(action)), "{said}: {args}");
         }
         for said in ["Move the party lyrics to my 3rd monitor", "move it to my third monitor", "move the lyrics to monitor 3"] {

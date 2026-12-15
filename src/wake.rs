@@ -372,6 +372,10 @@ fn unglue(transcript: &str) -> Option<String> {
 /// misheard ("Tugglespan Mode", "said this called the 80%", "Watts Open") is still an order.
 fn his_order(text: &str) -> bool {
     crate::ears::known_command(text) || crate::ears::known_command(&crate::typos::normalize_user_input_typos(text))
+        // (His own orders read before the parser, and a protocol's phrase: "Jay party lyrics mode"
+        // said without a pause was dropped as no order of his, jai.log 2026-12-15.)
+        || crate::brain::own_sound_order(text).is_some()
+        || crate::protocols::his_phrase(text).is_some()
 }
 
 /// "Jay use all Monitons. Jay use all Mon": the recogniser said the order twice, the second time
@@ -658,6 +662,24 @@ mod tests {
         }
         // A near miss in front of one of his commands is him ("Jake, open Spotify" was "Jay, …").
         for (input, command) in [("Jake, open Spotify", "open Spotify"), ("Jade, close all windows", "close all windows"), ("Chay, open Spotify", "open Spotify")] {
+            let r = m.evaluate(input);
+            assert!(r.matched && r.command == command, "{input}: {r:?}");
+        }
+    }
+
+    /// His name and an order of his own with no pause between them (jai.log 2026-12-15: "Jay
+    /// activate party lyrics mode." was dropped three times as not said to him).
+    #[test]
+    fn his_name_before_an_order_of_his_own_needs_no_pause() {
+        let m = matcher();
+        for (input, command) in [
+            ("Jay activate party lyrics mode.", "activate party lyrics mode"),
+            ("Jay activate party lyrics.", "activate party lyrics"),
+            ("Jay party lyrics", "party lyrics"),
+            ("Jay deactivate party lyrics mode", "deactivate party lyrics mode"),
+            ("Jay engage the house party protocol", "engage the house party protocol"),
+            ("Jay aktiviere den Nachtmodus", "aktiviere den Nachtmodus"),
+        ] {
             let r = m.evaluate(input);
             assert!(r.matched && r.command == command, "{input}: {r:?}");
         }

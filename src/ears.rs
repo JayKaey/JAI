@@ -137,6 +137,7 @@ pub(crate) const COMMAND_VERBS: &[&str] = &[
     "search", "find", "look", "check", "tell", "give", "read", "create", "add", "delete", "remind", "schedule", "send", "text", "mute", "unmute",
     "maximize", "maximise", "minimize", "minimise", "switch", "bring", "clean", "declutter", "translate", "explain", "summarize", "summarise",
     "write", "copy", "save", "run", "restart", "shut", "lock", "pick", "choose", "increase", "decrease", "raise", "lower", "enable", "disable", "zoom",
+    "activate", "deactivate", "engage", "disengage", "aktiviere", "aktivier", "deaktiviere", "deaktivier",
     "just", "keep", "leave", "display", "list", "repeat", "cancel", "brief", "calculate", "convert", "go", "take", "get", "plan", "book", "draft",
     "mach", "mache", "öffne", "oeffne", "schließe", "schliesse", "schließ", "spiel", "spiele", "zeig", "zeige", "starte", "stopp", "stoppe", "such",
     "suche", "finde", "sag", "erklär", "erkläre", "setz", "setze", "stell", "stelle", "schalte", "schalt", "trag", "trage", "erinnere", "lies", "schreib",

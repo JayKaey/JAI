@@ -7,7 +7,8 @@
 //! (`speaker_id::share_*`): each is kept on disk on its owner's PC alone. A client runs the
 //! version Sir's PC runs: a new one is fetched at once and started (`update`). A newer release
 //! on GitHub comes too, even while Sir's PC is out of reach, as long as this PC's key was good
-//! when Sir's PC last answered. Sir's own PC never updates itself.
+//! when Sir's PC last answered. Sir's own PC updates only when he says so ("update yourself":
+//! `update_now`, on any PC).
 
 use crate::app::Jai;
 use crate::config::ConfigStore;
@@ -53,6 +54,10 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
 }
 
+/// "Update yourself", "aktualisiere dich", "install your newest version": his newest release.
+static SELF_UPDATE: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"(?i)^(?:(?:hey\s+)?(?:jai|jay)[\s,]+)?(?:please\s+|bitte\s+)?(?:(?:update|upgrade)\s+(?:yourself|jai|dich(?:\s+selbst)?|to\s+(?:the|your)\s+(?:newest|latest)\s+version)|aktualisier(?:e)?\s+dich(?:\s+selbst)?|(?:get|install|fetch|download)\s+(?:your\s+(?:newest|latest)\s+version|the\s+(?:newest|latest)\s+version\s+of\s+(?:yourself|jai))|hol(?:e)?\s+dir\s+(?:die|deine)\s+neue(?:ste)?\s+version)$").expect("regex")
+});
 /// "Open the earth on Max's PC", "mach die Musik leiser auf Max PC".
 static ON_PC: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?P<order>.+?)\s+(?:on|at|auf|bei)\s+(?P<word>[\w.'’-]+)\s+(?:pc|computer|laptop|rechner)$").expect("regex"));
 /// "Move JAI on Max's PC to the background", "mach auf Max PC die Musik aus": its PC in the middle.
@@ -96,6 +101,10 @@ const NOT_A_NAME: &[&str] = &[
 /// An order for another PC: what, and whose PC.
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['.', '!', '?']);
+    // (On J.A.I.OS these words are the system's update, which holds his package: `os_orders`.)
+    if SELF_UPDATE.is_match(s) && !crate::os_system::is_jaios() {
+        return Some(json!({ "update": true }));
+    }
     if let Some(c) = WAKE.captures(s) {
         let word = c.name("word").or(c.name("word2"))?.as_str().to_lowercase();
         return (!NOT_A_NAME.contains(&word.as_str())).then(|| json!({ "wake": true, "names": names_in(&word) }));
@@ -124,7 +133,10 @@ pub fn is_client(main_pc: &str) -> bool {
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let (db, main) = ctx.config.read(|c| (c.memory_db_path.clone(), c.main_pc.clone()));
     if ctx.caller.guest().is_some() {
-        return Err("Only Sir controls other PCs.".into());
+        return Err(if args["update"] == true { "Only Sir updates me." } else { "Only Sir controls other PCs." }.into());
+    }
+    if args["update"] == true {
+        return Ok(update_now().await);
     }
     if args["wake"] == true {
         let names: Vec<String> = serde_json::from_value(args["names"].clone()).unwrap_or_default();
@@ -307,12 +319,12 @@ pub fn locked(config: &ConfigStore) -> Option<&'static str> {
 /// The client: calls Sir's PC every few seconds while this JAI is one of his others. Returns at
 /// once on Sir's own PC.
 pub async fn client(app: Jai) {
-    if !is_client(&app.config().read(|c| c.main_pc.clone())) {
-        return;
-    }
-    // (What an update left behind.)
+    // (What an update left behind, on Sir's own PC too: "update yourself".)
     if let Ok(exe) = std::env::current_exe() {
         let _ = std::fs::remove_file(exe.with_extension("old.exe"));
+    }
+    if !is_client(&app.config().read(|c| c.main_pc.clone())) {
+        return;
     }
     let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(20)).build() else { return };
     let mut done: Vec<String> = Vec::new();
@@ -408,6 +420,33 @@ fn release_of(v: &Value) -> Option<(String, String)> {
     Some((v["tag_name"].as_str()?.to_string(), asset["browser_download_url"].as_str()?.to_string()))
 }
 
+/// "Update yourself": the newest release on GitHub when it is newer than this version, fetched
+/// in the background and started (`update`); the answer comes at once.
+async fn update_now() -> String {
+    let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(20)).build() else { return say("I cannot reach GitHub just now.", "I cannot reach GitHub just now, Sir.") };
+    let release = match http.get(GITHUB_RELEASE).header("User-Agent", "JAI-client").send().await {
+        Ok(r) => r.json::<Value>().await.ok().as_ref().and_then(release_of),
+        Err(_) => None,
+    };
+    let Some((tag, url)) = release else { return say("My releases on GitHub could not be read.", "I could not read my releases on GitHub, Sir.") };
+    let number = tag.trim_start_matches('v').to_string();
+    if !newer(&tag) {
+        return say(format!("{VERSION} is my newest version."), format!("I am my newest version already, Sir: {VERSION}."));
+    }
+    // (A test, a scripted session or a dry run never puts another program in place of this one.)
+    if cfg!(test) || crate::platform::in_test_session() || crate::live_self_tester::dry() {
+        return say(format!("Version {number} is out; a test does not fetch it."), format!("Version {number} is out, Sir; a test does not fetch it."));
+    }
+    let line = say(format!("Fetching version {number}: I restart with it once it is here."), format!("Fetching version {number}, Sir. I restart with it once it is here."));
+    tokio::spawn(async move {
+        if let Err(e) = update(http.get(&url).header("User-Agent", "JAI-client"), &format!("GitHub ({tag})")).await {
+            warn!("[FLEET] The new version ({tag}) did not come from GitHub: {e}");
+            crate::lifecycle::signal(crate::lifecycle::Signal::Alert(format!("Version {number} did not come from GitHub: {e}")));
+        }
+    });
+    line
+}
+
 /// A new version, fetched and put in place of this one, then started. (A running program may
 /// be renamed on Windows, not overwritten.)
 async fn update(request: reqwest::RequestBuilder, from: &str) -> Result<(), String> {
@@ -427,7 +466,7 @@ async fn update(request: reqwest::RequestBuilder, from: &str) -> Result<(), Stri
         let _ = std::fs::rename(&old, &exe);
         return Err(e.to_string());
     }
-    crate::lifecycle::request_restart(crate::lifecycle::Restart::Same);
+    crate::lifecycle::request_restart(crate::lifecycle::Restart::Into(exe));
     crate::lifecycle::signal(crate::lifecycle::Signal::Alert(format!("A new version of me came from {from}: restarting with it.")));
     crate::lifecycle::signal(crate::lifecycle::Signal::Shutdown);
     Ok(())
@@ -496,6 +535,21 @@ mod tests {
         assert!(!newer(&format!("v{VERSION}")) && !newer("v0.9.9") && !newer("nightly"));
         assert!(version("v3.10.0") > version("v3.9.2"));
         assert_eq!(version("v3.4.1-rc1"), Some((3, 4, 1)));
+    }
+
+    /// "Update yourself" is his own newest release, on any PC (on 3.23.1 it went to the model,
+    /// which looked for a window called "self"); an app's update, the system's and another PC's
+    /// stay theirs.
+    #[test]
+    fn update_yourself_is_his_newest_release() {
+        for said in ["update yourself", "Update yourself.", "JAI, update yourself", "Jay, update yourself.", "upgrade yourself", "update to the newest version", "install your latest version", "aktualisiere dich", "aktualisier dich selbst", "update dich", "hol dir die neueste Version"] {
+            assert_eq!(command(said), Some(json!({ "update": true })), "{said}");
+            let (tool, args) = crate::phrasings::route(&crate::wake::canon(said)).unwrap_or_else(|| panic!("{said}: the model"));
+            assert_eq!((tool.as_str(), &args), ("other_pc", &json!({ "update": true })), "{said}");
+        }
+        for said in ["update", "update the page", "update my apps", "update firefox", "check for updates", "update the system", "aktualisiere die Seite", "update the system on Max's PC", "install the newest version of firefox"] {
+            assert_ne!(command(said), Some(json!({ "update": true })), "{said}");
+        }
     }
 
     #[test]
