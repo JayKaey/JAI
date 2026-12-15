@@ -62,9 +62,9 @@ pub(super) fn sing(cx: &mut Cx) {
 /// every face falls back to).
 fn icon(word: &str) -> Option<&'static str> {
     const ICONS: [(&str, &str); 30] = [
-        ("love", "♥"), ("heart", "♥"), ("kiss", "♥"), ("star", "★"), ("night", "☾"), ("moon", "☾"), ("dream", "☾"), ("sun", "☀"), ("day", "☀"), ("light", "☀"),
-        ("rain", "☂"), ("tear", "☂"), ("storm", "⚡"), ("thunder", "⚡"), ("cloud", "☁"), ("sky", "☁"), ("music", "♫"), ("song", "♫"), ("danc", "♫"), ("fire", "✹"),
-        ("burn", "✹"), ("fly", "✈"), ("butterfl", "❀"), ("flower", "❀"), ("city", "⌂"), ("home", "⌂"), ("snow", "❄"), ("time", "◷"), ("world", "⊕"), ("eye", "◉"),
+        ("love", "\u{2665}"), ("heart", "\u{2665}"), ("kiss", "\u{2665}"), ("star", "\u{2605}"), ("night", "\u{263E}"), ("moon", "\u{263E}"), ("dream", "\u{263E}"), ("sun", "\u{2600}"), ("day", "\u{2600}"), ("light", "\u{2600}"),
+        ("rain", "\u{2602}"), ("tear", "\u{2602}"), ("storm", "\u{26A1}"), ("thunder", "\u{26A1}"), ("cloud", "\u{2601}"), ("sky", "\u{2601}"), ("music", "\u{266B}"), ("song", "\u{266B}"), ("danc", "\u{266B}"), ("fire", "\u{2739}"),
+        ("burn", "\u{2739}"), ("fly", "\u{2708}"), ("butterfl", "\u{2740}"), ("flower", "\u{2740}"), ("city", "\u{2302}"), ("home", "\u{2302}"), ("snow", "\u{2744}"), ("time", "\u{25F7}"), ("world", "⊕"), ("eye", "\u{25C9}"),
     ];
     let word = word.to_lowercase();
     let word = word.trim_matches(|c: char| !c.is_alphanumeric());
@@ -196,7 +196,7 @@ fn scatter(cx: &mut Cx) {
         let turn = Rot2::from_angle(tilt);
         let boxed = (g.rect.size() + vec2(0.5, 0.1) * g.rect.height()) * k;
         let corners: Vec<Pos2> = [vec2(-0.5, -0.5), vec2(0.5, -0.5), vec2(0.5, 0.5), vec2(-0.5, 0.5)].iter().map(|v| at + turn * (*v * boxed)).collect();
-        let star = cx.text(Face::Body, "✱", g.rect.height() * 0.3);
+        let star = cx.text(Face::Body, "\u{2731}", g.rect.height() * 0.3);
         cx.tag(at, boxed, tilt, holo::a(cx.high, 0.07 * live * fade));
         cx.shape(Shape::closed_line(corners.clone(), Stroke::new(2.0_f32, holo::a(cx.high, 0.8 * live * fade))));
         cx.put(star, corners[1], holo::a(cx.high, live * fade)).turn(now * 0.8).scale(k, k);
@@ -252,7 +252,7 @@ fn mosaic(cx: &mut Cx) {
             let x = stand(g.rect.width(), last.2 - last.1) - gone * w * 0.6;
             cx.put(g, pos2(x, c.y + h * 0.02), holo::a(cx.support, 1.0 - gone));
         }
-        let symbol = cx.text(Face::Body, icon(words[i].0).unwrap_or("✦"), h * 0.2);
+        let symbol = cx.text(Face::Body, icon(words[i].0).unwrap_or("\u{2726}"), h * 0.2);
         let pop = back(age / 0.3).max(0.01);
         cx.put(symbol, r.min + vec2(w * 0.87, h * 0.17), cx.main).turn(0.2).scale(pop, pop);
         return;
@@ -275,7 +275,7 @@ fn mosaic(cx: &mut Cx) {
         let g = cx.fit(cx.style.face, words[j].0, h * 0.17 * (0.8 + 0.2 * lit), tile.width() * 0.85);
         cx.put(g, tile.center(), holo::a(holo::mix(cx.support, cx.main, lit), show));
         if j == i {
-            let symbol = cx.text(Face::Body, icon(words[j].0).unwrap_or("✦"), h * 0.06);
+            let symbol = cx.text(Face::Body, icon(words[j].0).unwrap_or("\u{2726}"), h * 0.06);
             cx.put(symbol, tile.right_top() + vec2(-h * 0.07, h * 0.06), holo::a(cx.main, t));
         }
     }
@@ -405,7 +405,7 @@ fn warp(cx: &mut Cx) {
     });
     if mode == 3 {
         for (k, corner) in [vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0)].into_iter().enumerate() {
-            let note = cx.text(Face::Body, if k % 2 == 0 { "♪" } else { "♫" }, b * 0.6);
+            let note = cx.text(Face::Body, if k % 2 == 0 { "\u{266A}" } else { "\u{266B}" }, b * 0.6);
             let bob = (now * 4.0 + k as f32).sin() * b * 0.08 * (1.0 + bass);
             cx.put(note, c + corner * vec2(w * 0.5 * sx + b * 0.4, h * 0.75 + b * 0.3) + vec2(0.0, bob), cx.high).turn(0.2 * corner.x);
         }
@@ -441,7 +441,7 @@ fn recoil(cx: &mut Cx) {
     });
     for n in 0..2_u32 {
         let pop = back((age - 0.12 - n as f32 * 0.05) / 0.25).max(0.01);
-        let spark = cx.text(Face::Body, "✦", h * 0.22);
+        let spark = cx.text(Face::Body, "\u{2726}", h * 0.22);
         let side = if n == 0 { -1.0 } else { 1.0 };
         cx.put(spark, at + vec2(side * (w * 0.5 + h * 0.15), -h * 0.6), cx.high).scale(pop, pop).turn(now * 2.0);
     }
@@ -740,7 +740,7 @@ fn prism(cx: &mut Cx) {
         cx.put(g.clone(), at + vec2(step, step), colour).turn(tilt);
     }
     cx.put(g, at, cx.main).glow(0.5).turn(tilt);
-    let spark = cx.text(Face::Body, "✦", h * 0.28);
+    let spark = cx.text(Face::Body, "\u{2726}", h * 0.28);
     let twinkle = 0.6 + 0.4 * (now * 5.0).sin().abs();
     cx.put(spark, at + vec2(w * 0.55, -h * 0.5), holo::a(cx.high, 0.7)).scale(twinkle, twinkle);
 }
@@ -1717,10 +1717,10 @@ mod tests {
     #[test]
     fn a_line_becomes_code() {
         let text = |line: &str, n| code(line, n).into_iter().map(|t| t.0).collect::<String>();
-        assert_eq!(text("We light the city", 0), "// we ☀ light the ⌂ city ");
-        assert_eq!(text("We light the city", 1), "we.☀ light(the ⌂ city);");
-        assert_eq!(text("We light the city", 2), "we.☀ light.the.⌂ city;");
+        assert_eq!(text("We light the city", 0), "// we \u{2600} light the \u{2302} city ");
+        assert_eq!(text("We light the city", 1), "we.\u{2600} light(the \u{2302} city);");
+        assert_eq!(text("We light the city", 2), "we.\u{2600} light.the.\u{2302} city;");
         assert_eq!(text("Hey!", 1), "hey();");
-        assert_eq!((icon("Tonight!"), icon("Lights,")), (None, Some("☀")));
+        assert_eq!((icon("Tonight!"), icon("Lights,")), (None, Some("\u{2600}")));
     }
 }
