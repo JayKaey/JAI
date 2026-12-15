@@ -97,6 +97,7 @@ pub const RELEASES: &[Release] = &[
             better("More strings, and they wave", "While he speaks he is strings alone again, 42 of them, each rippling like a sound wave."),
             fixed("No glass box round his windows", "On KDE a glass effect put a rounded grey frame round each of his windows and cards. It is gone."),
             fixed("Only his own close on KDE", "When one of his windows closes on KDE, only his own fade plays, not KDE's as well."),
+            new("Party lyrics", "\"Party lyrics\": a song's words fill a monitor in time, in one of 39 looks and 27 typefaces.", "party_lyrics"),
             new("Room for what he shows", "Windows in front of his brain or a window of his step aside, and go back when you close it.", "room_to_see"),
             new("An icon in his colours", "His icon in the taskbar, the start menu and the tray takes the colours of his theme.", "icon_colours"),
             better_see("His voice, string by string", "While he speaks every one of his strings bends on its own, with its own part of his voice.", "voice_waves"),
@@ -1139,6 +1140,13 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "party_lyrics",
+        title: "Party lyrics",
+        what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, in time with the singing, like a lyric video. Every song gets a look of its own: its colours, one of 27 typefaces and one of 39 ways for the words to move, from words stacked, scattered, stretched or stomped in, through lenses and drums, fans, floors and rings in 3D, to paper clippings, a marker on a page, a chat, code being typed and scenes cut from word to word. The word being sung leads, the light swells with the bass, and between lines the title shows while three lights count down to the next. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
+        say: &["Jay, party lyrics.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
+        know: "The words come timed from lrclib.net (only the song's title and artist are sent); a song with no timed words shows its title. They follow the player's own timeline, Sonora or Spotify and the like, not a browser. Escape ends them too.",
+    },
     Explanation {
         id: "github_programs",
         title: "Programs from GitHub",

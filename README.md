@@ -614,6 +614,19 @@ sessions; he names only what took the pause. A
 song he starts he names, without the player's notes. The song beside his orb goes with "hide the
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
 
+"Party lyrics" (or "start party lyrics", "zeig die Party-Songtexte") fills a whole monitor with the
+words of the song that plays, in time with the singing, like a lyric video (`party_lyrics.rs`,
+drawn by `gui_party.rs`; the timed words come from lrclib.net, as the lyrics beside his orb do).
+Every song gets a look of its own: its own colours, one of 27 typefaces and one of 39 ways for the
+words to move, from stacked, scattered or stomped in, through lenses, drums, rings and floors in
+3D, to paper clippings, a chat, code being typed and scenes cut from word to word. The light swells
+with the bass, and between lines the title shows while three lights count down to the next. It
+opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
+"move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics"
+or Escape ends it. The "party lyrics" protocol (in the protocol window) starts it, and its step
+names the playlist he plays when nothing is playing: "show party lyrics, if no music is playing
+play Party Mix". Change that step there to pick another list.
+
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
 Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays
 (`focus_sounds.rs`: no recording, no internet), fading in on the speaker his voice uses for an

@@ -4335,8 +4335,10 @@ fn static_route_tool(name: &str) -> Option<&'static str> {
 /// the translator, which take those words for theirs.
 fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
     let s = intents::normalize_phrase(text);
-    crate::focus_sounds::command(&s)
-        .map(|a| (crate::focus_sounds::TOOL, a))
+    // (The party lyrics' own step names a playlist in its words, "… play JaysRock": theirs, not the music's.)
+    crate::party_lyrics::command(text)
+        .map(|a| (crate::party_lyrics::TOOL, a))
+        .or_else(|| crate::focus_sounds::command(&s).map(|a| (crate::focus_sounds::TOOL, a)))
         .or_else(|| crate::voice_memos::command(&s).map(|a| (crate::voice_memos::TOOL, a)))
         .or_else(|| crate::tones::command(&s, text).map(|a| (crate::tones::TOOL, a)))
 }

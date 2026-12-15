@@ -180,6 +180,7 @@ impl Step {
             ("configure_interface", _) => format!("Change my look: {}", pairs()),
             ("set_response_modality", _) if a["custom_condition"] == "mute_when_fullscreen_app_active" => "Stay quiet while a game is full screen".into(),
             ("sync_study_materials_and_deadlines", _) => "Show my school deadlines".into(),
+            (crate::party_lyrics::TOOL, _) => crate::party_lyrics::words(a),
             (tool, _) => {
                 let tool = crate::kit_notes::capitalised(&tool.replace('_', " "));
                 match pairs() {
@@ -587,6 +588,13 @@ fn starter_protocols() -> Vec<Protocol> {
                 step("media_and_volume_control", json!({ "action": "set_volume", "level": 65 })),
                 step("configure_interface", json!({ "accent_color": "magenta" })),
             ],
+            ..Protocol::default()
+        },
+        Protocol {
+            name: crate::party_lyrics::PROTOCOL.into(),
+            description: "The song's lyrics over the whole monitor, in time with it, a new look for every song. With no music on, your playlist starts: change it in the step.".into(),
+            trigger_phrases: vec!["party lyrics".into(), "party lyrics mode".into(), "start party lyrics".into(), "lyrics party".into()],
+            steps: vec![step(crate::party_lyrics::TOOL, json!({ "action": "start", "playlist": "JaysRock" }))],
             ..Protocol::default()
         },
         Protocol {

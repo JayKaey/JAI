@@ -228,7 +228,8 @@ pub fn make_room(room: [i32; 4], keep: &str) -> Vec<(isize, [i32; 4], [i32; 4])>
     if crate::hud_dock::overlap_allowed() {
         return Vec::new();
     }
-    let windows: Vec<(isize, [i32; 4])> = list().into_iter().filter(|w| w.title != keep).map(|w| (w.hwnd, w.rect)).collect();
+    // (The party lyrics fill their monitor: nothing moves them but Sir's word.)
+    let windows: Vec<(isize, [i32; 4])> = list().into_iter().filter(|w| w.title != keep && w.title != crate::party_lyrics::TITLE).map(|w| (w.hwnd, w.rect)).collect();
     let moves = out_of_the_way(room, &windows, &crate::monitors::recent());
     for (hwnd, from, to) in &moves {
         glide(*hwnd, *from, *to);

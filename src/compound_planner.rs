@@ -195,6 +195,7 @@ fn resolve_any(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
         .or_else(|| intents::listening_mode_command(clause).map(call("set_listening_mode")))
         // ("Start the metronome and open the console": his beeps, not a program of that name.)
         .or_else(|| crate::tones::command(&intents::normalize_phrase(clause), clause).map(call(crate::tones::TOOL)))
+        .or_else(|| crate::party_lyrics::command(clause).map(call(crate::party_lyrics::TOOL)))
         .or_else(|| intents::mixer_command(clause).map(call("control_audio_mixer")))
         .or_else(|| intents::internal_view_command(clause).map(call("open_jai_view")))
         .or_else(|| {

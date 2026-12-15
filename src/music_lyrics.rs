@@ -262,6 +262,15 @@ pub fn none_found() -> bool {
     lock(&LYRICS).as_ref().is_some_and(|(title, artist, lines)| lines.is_none() && *title == t.title && *artist == t.artist)
 }
 
+/// The playing song for the party lyrics: its title, its artist, where it is (s, the player's
+/// own timeline between two looks) and its timed lines (None while they are looked for, or when
+/// it has none: `none_found`).
+pub fn timed() -> Option<(String, String, f32, Option<Vec<(f32, String)>>)> {
+    let t = track().filter(|t| is_music_player(&t.app))?;
+    let lines = lock(&LYRICS).as_ref().filter(|(title, artist, _)| *title == t.title && *artist == t.artist).and_then(|(_, _, lines)| lines.clone());
+    Some((t.title.clone(), t.artist.clone(), t.position(), lines))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

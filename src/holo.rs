@@ -30,6 +30,8 @@ pub enum Face {
     Strong,
     /// Columns of data, the console (Share Tech Mono).
     Mono,
+    /// One of the party lyrics' display faces, by its place in `PARTY`.
+    Party(u8),
 }
 
 const FACES: [(&str, &[u8]); 7] = [
@@ -40,6 +42,32 @@ const FACES: [(&str, &[u8]); 7] = [
     ("holo-strong", include_bytes!("../assets/fonts/Barlow-SemiBold.ttf")),
     ("holo-mono", include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf")),
     ("holo-plain", include_bytes!("../assets/fonts/Oxanium-Regular.ttf")),
+];
+
+/// The display faces of the party lyrics, one for each song (`assets/fonts/party`, each under the
+/// SIL Open Font or Apache licence that stands beside it).
+pub const PARTY: [(&str, &[u8]); 21] = [
+    ("party-abrilfatface", include_bytes!("../assets/fonts/party/AbrilFatface-Regular.ttf")),
+    ("party-anton", include_bytes!("../assets/fonts/party/Anton-Regular.ttf")),
+    ("party-audiowide", include_bytes!("../assets/fonts/party/Audiowide-Regular.ttf")),
+    ("party-bangers", include_bytes!("../assets/fonts/party/Bangers-Regular.ttf")),
+    ("party-bebasneue", include_bytes!("../assets/fonts/party/BebasNeue-Regular.ttf")),
+    ("party-blackopsone", include_bytes!("../assets/fonts/party/BlackOpsOne-Regular.ttf")),
+    ("party-bungee", include_bytes!("../assets/fonts/party/Bungee-Regular.ttf")),
+    ("party-cinzeldecorative", include_bytes!("../assets/fonts/party/CinzelDecorative-Bold.ttf")),
+    ("party-creepster", include_bytes!("../assets/fonts/party/Creepster-Regular.ttf")),
+    ("party-fasterone", include_bytes!("../assets/fonts/party/FasterOne-Regular.ttf")),
+    ("party-greatvibes", include_bytes!("../assets/fonts/party/GreatVibes-Regular.ttf")),
+    ("party-lobster", include_bytes!("../assets/fonts/party/Lobster-Regular.ttf")),
+    ("party-monoton", include_bytes!("../assets/fonts/party/Monoton-Regular.ttf")),
+    ("party-orbitron", include_bytes!("../assets/fonts/party/Orbitron.ttf")),
+    ("party-pacifico", include_bytes!("../assets/fonts/party/Pacifico-Regular.ttf")),
+    ("party-permanentmarker", include_bytes!("../assets/fonts/party/PermanentMarker-Regular.ttf")),
+    ("party-pressstart2p", include_bytes!("../assets/fonts/party/PressStart2P-Regular.ttf")),
+    ("party-righteous", include_bytes!("../assets/fonts/party/Righteous-Regular.ttf")),
+    ("party-rubikglitch", include_bytes!("../assets/fonts/party/RubikGlitch-Regular.ttf")),
+    ("party-shrikhand", include_bytes!("../assets/fonts/party/Shrikhand-Regular.ttf")),
+    ("party-specialelite", include_bytes!("../assets/fonts/party/SpecialElite-Regular.ttf")),
 ];
 
 /// One of the HUD's own faces as a file, for the phone page ("label", "figure", "body", "mono").
@@ -56,6 +84,7 @@ fn family(face: Face) -> FontFamily {
             Face::Body => "holo-body",
             Face::Strong => "holo-strong",
             Face::Mono => "holo-mono",
+            Face::Party(n) => PARTY[usize::from(n) % PARTY.len()].0,
         }
         .into(),
     )
@@ -69,7 +98,7 @@ pub fn font(face: Face, size: f32) -> FontId {
 /// scripts) comes from Windows' own fonts, then from egui's.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    for (name, bytes) in FACES {
+    for (name, bytes) in FACES.iter().chain(&PARTY) {
         fonts.font_data.insert(name.to_string(), FontData::from_static(bytes));
     }
     let mut system: Vec<String> = Vec::new();
@@ -106,6 +135,9 @@ pub fn install_fonts(ctx: &egui::Context) {
         (Face::Mono, &["holo-mono", "holo-body"][..]),
     ] {
         fonts.families.insert(family(face), chain(own));
+    }
+    for (name, _) in PARTY {
+        fonts.families.insert(FontFamily::Name(name.into()), chain(&[name, "holo-body"]));
     }
     fonts.families.insert(FontFamily::Proportional, chain(&["holo-body"]));
     fonts.families.insert(FontFamily::Monospace, chain(&["holo-mono", "holo-body"]));

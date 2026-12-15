@@ -73,6 +73,9 @@ mod earth_view;
 // live layers (C1): the departures board.
 #[path = "gui_departures.rs"]
 mod departures_view;
+/// The party lyrics, a whole monitor of the song's words.
+#[path = "gui_party.rs"]
+mod party_view;
 /// The duplicate files Sir asked for.
 #[path = "gui_duplicates.rs"]
 mod duplicates_view;
@@ -5150,9 +5153,12 @@ impl HudApp {
             // (A scripted session listens only when it was asked to show the music: `JAI_DEMO=music`.)
             // (Also while a game is in front: music beside a game is what Sir listens to. It
             // then draws at a lower rate.)
-            let music_on = iface.music_visuals && !windows_still(ctx) && (!crate::platform::in_test_session() || demo("music"));
+            // (The party lyrics want both, whatever the board shows: asked for here too, so the
+            // two never pull against each other.)
+            let party = crate::party_lyrics::is_on();
+            let music_on = party || iface.music_visuals && !windows_still(ctx) && (!crate::platform::in_test_session() || demo("music"));
             crate::pc_audio::want(crate::pc_audio::Use::Spectrum, music_on);
-            crate::music_lyrics::want(music_on, crate::hud_feel::lyrics(), &self.rt);
+            crate::music_lyrics::want(music_on, party || crate::hud_feel::lyrics(), &self.rt);
             let (bass, _) = if music_on { crate::pc_audio::bass_and_level() } else { (0.0, 0.0) };
             // (While a music player is making sound: what else the PC plays is not music. Not by
             // how loud it is: a quiet passage, or a player's channel set low, is music too. Seen
@@ -6797,6 +6803,7 @@ impl HudApp {
         model3d_view::show(ctx, &self.rt);
         mark("small views");
         departures_view::show(ctx, &self.rt); // live layers (C1)
+        party_view::show(ctx, &self.rt);
         duplicates_view::show(ctx);
         workshop_view::show(ctx);
         github_view::show(ctx);

@@ -108,6 +108,7 @@ mod flight_track;
 mod translate;
 mod focus;
 mod focus_sounds;
+mod party_lyrics;
 mod tones;
 mod drill;
 mod formula_sheet;
