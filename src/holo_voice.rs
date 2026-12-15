@@ -50,6 +50,9 @@ struct Strand {
     bent: Vec<f32>,
     /// What its pitch has said in the last six tenths of a second, run along it both ways.
     ran: Vec<f32>,
+    /// Its sound wave: how far each place of it stands off its line (a share of the veils'
+    /// radius), what it said carried outward on crests of its own that run with the sound.
+    wave: Vec<f32>,
 }
 
 /// String `q` of them all: its pitch, its places and its pace are no other's.
@@ -64,12 +67,28 @@ fn strand(look: &CoreLook, q: usize, points: usize) -> Strand {
         (at, struck(look, (pitch + 0.31 * n as f32).fract()).powf(0.8), 2.0 + 3.0 * any(n + 4))
     });
     let bent = |s: f32| 1.0 - loops.iter().map(|(at, high, narrow)| 1.0 - high * (0.5 + 0.5 * (s - at).cos()).powf(*narrow)).product::<f32>();
+    // (How far the sound at place `i` has come from where the string starts: 0 … 1 where its two
+    // ways meet, six tenths of a second later.)
+    let gone = |i: usize| 1.0 - (i as f32 / points as f32 - 0.5).abs() * 2.0;
     let ran = |i: usize| {
-        let gone = 1.0 - (i as f32 / points as f32 - 0.5).abs() * 2.0;
-        let ago = 0.6 * gone;
+        let (gone, ago) = (gone(i), 0.6 * gone(i));
         (said(look, ago, pitch - 0.05) + said(look, ago + 0.04, pitch + 0.05) + said(look, ago + 0.08, pitch)) / 3.0 * (-gone / 0.35).exp()
     };
-    Strand { now: struck(look, pitch), bent: (0..points).map(|i| bent(TAU * i as f32 / points as f32)).collect(), ran: (0..points).map(ran).collect() }
+    // Its crests: how many on each way, and where they stand; at most one for every six places.
+    let own = |n: usize| (((all * 6 + q * 2 + n) as f32 * 12.9898).sin() * 43758.547).rem_euclid(1.0);
+    let (crests, shift) = ((4.0 + 2.0 * own(0)).min(points as f32 / 12.0), own(1));
+    // (Flat where it starts and where its two ways meet, or the string would have a corner there.)
+    let ends = |x: f32| (x / 0.1).clamp(0.0, 1.0).powi(2) * (3.0 - 2.0 * (x / 0.1).clamp(0.0, 1.0));
+    let wave = |i: usize| {
+        let gone = gone(i);
+        0.06 * said(look, 0.6 * gone, pitch) * ends(gone) * ends(1.0 - gone) * (TAU * (crests * (gone - look.clock / 0.6) + shift)).sin()
+    };
+    Strand {
+        now: struck(look, pitch),
+        bent: (0..points).map(|i| bent(TAU * i as f32 / points as f32)).collect(),
+        ran: (0..points).map(ran).collect(),
+        wave: (0..points).map(wave).collect(),
+    }
 }
 
 /// The core's radius under which he stands in the corner orb, over other windows.
@@ -78,7 +97,7 @@ const CORNER: f32 = 84.0;
 /// Seven veils round a heart of light. They stand evenly about it and turn as one, but every
 /// string bends on its own: the moment its pitch sounds, it alone swings out into the space
 /// about him and lifts the cloth with it, and falls back as softly. What it says also runs along
-/// it, burning white. `r` is the core's radius, `w` the width of a pixel.
+/// it as a sound wave, its peaks burning white. `r` is the core's radius, `w` the width of a pixel.
 pub(crate) fn draw(light: &mut Light, c: Pos2, r: f32, w: f32, look: &CoreLook) {
     let open = risen(look);
     if open > 0.002 {
@@ -116,7 +135,7 @@ pub(crate) fn veils(light: &mut Light, c: Pos2, r: f32, w: f32, look: &CoreLook,
                 let bent = between(one.bent[i], two.bent[i]);
                 let fold = v * wide * (1.0 + 0.35 * (2.0 * s + clock * 0.5).sin());
                 let d = apply(&turn, [s.cos() * fold.cos(), s.sin() * fold.cos(), fold.sin()]);
-                let p = apply(&turning, d.map(|x| x * body * (0.54 + 0.11 * loud + 0.50 * bent)));
+                let p = apply(&turning, d.map(|x| x * body * (0.54 + 0.11 * loud + 0.50 * bent + between(one.wave[i], two.wave[i]))));
                 let scale = focal / (focal - p[2]).max(0.35 * focal);
                 // (It is brightest where it stands in front.)
                 let near = 0.10 + 0.90 * nearness(p[2] / (body * 0.8));
@@ -226,6 +245,37 @@ mod tests {
             let is = struck(&look, 0.4);
             assert!(is < was && was - is < 0.25, "softly: {was} then {is}");
             was = is;
+        }
+    }
+
+    /// Each string carries what it said as a sound wave: straight while he is silent, crests only
+    /// as far as the sound has come, no corner anywhere, running outward with the sound, and no
+    /// two strings alike.
+    #[test]
+    fn every_string_waves_like_sound() {
+        let (points, all) = (120, VEILS * STRINGS);
+        // (Place `i` of the first way, how far the sound has come there: i / 60.)
+        let mut look = CoreLook { clock: 3.0, talk: 1.0, ..Default::default() };
+        assert!((0..all).all(|q| strand(&look, q, points).wave.iter().all(|w| *w == 0.0)), "silent, every string is straight");
+        // The last 0.15 s of sound: crests up to a quarter of the way, none further.
+        look.said[..3].fill([1.0; BANDS]);
+        for q in 0..all {
+            let wave = strand(&look, q, points).wave;
+            let near = wave[6..12].iter().fold(0.0f32, |m, w| m.max(w.abs()));
+            assert!(near > 0.02, "string {q} ripples where the sound is: {near}");
+            assert!(wave[16..105].iter().all(|w| *w == 0.0), "string {q} ripples where no sound came yet");
+        }
+        // A steady sound: smooth everywhere, and a moment later every crest stands further out.
+        look.said = [[1.0; BANDS]; SAID];
+        let later = CoreLook { clock: 3.03, ..look };
+        let waves: Vec<Vec<f32>> = (0..all).map(|q| strand(&look, q, points).wave).collect();
+        for (q, wave) in waves.iter().enumerate() {
+            assert!((0..points).all(|i| (wave[i] - wave[(i + 1) % points]).abs() < 0.05), "string {q} has a corner");
+            let moved = strand(&later, q, points).wave;
+            assert!((6..51).all(|i| (wave[i] - moved[i + 3]).abs() < 1e-3), "string {q}: its crests stand still");
+            for (other, theirs) in waves.iter().enumerate().skip(q + 1) {
+                assert!(wave.iter().zip(theirs).any(|(a, b)| (a - b).abs() > 0.01), "strings {q} and {other} wave alike");
+            }
         }
     }
 }

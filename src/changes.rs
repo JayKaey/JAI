@@ -94,7 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-15",
         name: "Out of the way",
         entries: &[
-            better("More strings, nothing else", "While he speaks he is strings alone again, and more of them: 42, each bending on its own."),
+            better("More strings, and they wave", "While he speaks he is strings alone again, 42 of them, and each carries what it says along it like a sound wave."),
             fixed("No glass box round his windows", "On KDE a glass effect put a rounded grey frame round each of his windows and cards. It is gone."),
             new("Room for what he shows", "Windows in front of his brain or a window of his step aside, and go back when you close it.", "room_to_see"),
             new("An icon in his colours", "His icon in the taskbar, the start menu and the tray takes the colours of his theme.", "icon_colours"),
@@ -1528,7 +1528,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "voice_waves",
         title: "You can see him speak",
-        what: "While he speaks nothing of his core stays. It falls in to a point of light, and from there his voice takes a body of its own: seven veils of light, each hung between six strings. Every one of the 42 strings has its own part of his voice and its own place. When that part sounds, the string bends out and lifts the cloth with it, and what it says runs along it in white, so no two words look alike. Between them hangs a faint cloth of finer threads. A moment after his last word it all falls back and his core stands there again.",
+        what: "While he speaks nothing of his core stays. It falls in to a point of light, and from there his voice takes a body of its own: seven veils of light, each hung between six strings. Every one of the 42 strings has its own part of his voice and its own place. When that part sounds, the string bends out and lifts the cloth with it, and what it says runs along it as a sound wave, so no two words look alike. Between them hangs a faint cloth of finer threads. A moment after his last word it all falls back and his core stands there again.",
         say: &["Jay, what time is it?"],
         know: "It is drawn from the sound that leaves his speaker, not made up: a deep vowel bends other strings than an s does. Both cores do it, and so does the corner orb.",
     },

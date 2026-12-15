@@ -218,7 +218,7 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   slanted with the gimbal turning right over. While he speaks nothing of either core
   stays: it falls in to a point, and seven veils of light rise from it, each hung between six
   strings. Every string bends on its own, with its own part of the voice that is leaving the
-  speaker, and what that part says runs along it in white: as lively at a low volume as at a
+  speaker, and what that part says runs along it as a sound wave: as lively at a low volume as at a
   high one, and in his small ring in the corner too. His icon is that core with "J.A.I." in its
   middle; on the taskbar and in the tray it is a white "J" in its rings. It takes the colours of
   his theme: his windows, the taskbar, the tray, the start menu's entry (on KDE its button too,
