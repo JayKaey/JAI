@@ -94,8 +94,9 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-15",
         name: "Out of the way",
         entries: &[
-            better("More strings, and they wave", "While he speaks he is strings alone again, 42 of them, and each carries what it says along it like a sound wave."),
+            better("More strings, and they wave", "While he speaks he is strings alone again, 42 of them, each rippling like a sound wave."),
             fixed("No glass box round his windows", "On KDE a glass effect put a rounded grey frame round each of his windows and cards. It is gone."),
+            fixed("Only his own close on KDE", "When one of his windows closes on KDE, only his own fade plays, not KDE's as well."),
             new("Room for what he shows", "Windows in front of his brain or a window of his step aside, and go back when you close it.", "room_to_see"),
             new("An icon in his colours", "His icon in the taskbar, the start menu and the tray takes the colours of his theme.", "icon_colours"),
             better_see("His voice, string by string", "While he speaks every one of his strings bends on its own, with its own part of his voice.", "voice_waves"),

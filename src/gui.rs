@@ -1232,10 +1232,18 @@ fn stage_window_covers_centre(ctx: &egui::Context, screen: Rect) -> bool {
 /// for.
 static PLACES: std::sync::LazyLock<Mutex<std::collections::HashMap<String, (Rect, Instant)>>> = std::sync::LazyLock::new(Default::default);
 
+/// The title the window of `viewport` was made with. (egui's own, `ViewportInfo::title`, is what
+/// the window system tells, and X11 tells nothing: on KDE every look-up of one of his windows by
+/// it found none, so none was raised, owned, pinned, remembered or spared KWin's close. Seen
+/// 2026-12-15.)
+fn own_title(ctx: &egui::Context, viewport: ViewportId) -> Option<String> {
+    ctx.viewport_for(viewport, |v| v.builder.title.clone())
+}
+
 /// Sir himself moves or sizes the window this viewport is (a drag of it, its grip): where it
 /// comes to rest is its place from then on (`own_windows::by_hand`).
 pub(crate) fn moved_by_sir(ctx: &egui::Context) {
-    if let Some(title) = ctx.input(|i| i.viewport().title.clone()) {
+    if let Some(title) = own_title(ctx, ctx.viewport_id()) {
         crate::own_windows::by_hand(&title);
     }
 }
@@ -8089,7 +8097,7 @@ fn see_through(ctx: &egui::Context) {
     if viewport == ViewportId::ROOT || ctx.cumulative_pass_nr() >= 60 || lock(&DETACHED_MOTIONS).see_through.contains(&viewport) {
         return;
     }
-    let Some(title) = ctx.input(|i| i.viewport().title.clone()) else { return };
+    let Some(title) = own_title(ctx, viewport) else { return };
     #[cfg(windows)]
     let done = crate::win32::own_window(&title).is_some_and(crate::win32_desktop::see_through_black);
     #[cfg(not(windows))]
@@ -8110,7 +8118,7 @@ fn keep_above_hud(ctx: &egui::Context) {
     if viewport == ViewportId::ROOT || hud == 0 || lock(&DETACHED_MOTIONS).owned.contains(&viewport) == wanted {
         return;
     }
-    if ctx.input(|i| i.viewport().title.clone()).is_some_and(|title| wm::own_window_titled(&title, if wanted { hud } else { 0 })) {
+    if own_title(ctx, viewport).is_some_and(|title| wm::own_window_titled(&title, if wanted { hud } else { 0 })) {
         let mut motions = lock(&DETACHED_MOTIONS);
         if wanted {
             motions.owned.insert(viewport);
@@ -8240,7 +8248,7 @@ fn reveal_when_drawn(ctx: &egui::Context) {
     if viewport == ViewportId::ROOT || ctx.cumulative_pass_nr() < 1 {
         return;
     }
-    let (stands, title) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().title.clone()));
+    let (stands, title) = (ctx.input(|i| i.viewport().inner_rect), own_title(ctx, viewport));
     let mut motions = lock(&DETACHED_MOTIONS);
     if motions.revealed.insert(viewport) {
         #[cfg(not(windows))]
@@ -8359,7 +8367,7 @@ fn esc_closes_window(ctx: &egui::Context) {
 /// (`draw` draws it: lit or not). Only while he is the desktop's background, where his windows
 /// are windows among the others'. (His choice of 2026-11-14: "Pin on top".)
 fn on_top_key(ui: &mut Ui, draw: impl FnOnce(&mut Ui, bool) -> egui::Response) {
-    let Some(title) = ui.ctx().input(|i| i.viewport().title.clone()).filter(|_| crate::wallpaper::in_use()) else { return };
+    let Some(title) = own_title(ui.ctx(), ui.ctx().viewport_id()).filter(|_| crate::wallpaper::in_use()) else { return };
     let on = crate::own_windows::is_pinned(&title);
     if draw(ui, on).on_hover_text("Keep this window above other programs' windows").clicked() {
         wm::run_detached(move || {
@@ -8623,11 +8631,15 @@ fn reveal_overdue(ctx: &egui::Context, motions: &mut DetachedMotions, viewport: 
     } else if since.elapsed() > Duration::from_millis(330) {
         motions.revealed.insert(viewport);
         motions.hidden.remove(&viewport);
+        let title = own_title(ctx, viewport);
+        #[cfg(not(windows))]
+        if let Some(title) = &title {
+            wm::frames_itself(title);
+        }
         ctx.send_viewport_cmd_to(viewport, ViewportCommand::Visible(true));
         // (It has no frame of its own yet to make the board its owner in: done from here, or
         // the fullscreen board could cover it.)
         let hud = SHARED.hwnd.load(Ordering::Acquire);
-        let title = ctx.input(|i| i.raw.viewports.get(&viewport).and_then(|v| v.title.clone()));
         if hud != 0 && !crate::wallpaper::in_use() && title.is_some_and(|title| wm::own_window_titled(&title, hud)) {
             motions.owned.insert(viewport);
         }
