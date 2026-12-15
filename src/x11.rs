@@ -16,6 +16,7 @@ x11rb::atom_manager! {
     Atoms: AtomsCookie {
         UTF8_STRING,
         WM_TRANSIENT_FOR,
+        _GTK_FRAME_EXTENTS,
         _KDE_NET_WM_SKIP_CLOSE_ANIMATION,
         _KDE_NET_WM_STATE_SKIP_SWITCHER,
         _MOTIF_WM_HINTS,
@@ -180,6 +181,18 @@ pub fn own_window_titled(title: &str, owner: isize) -> bool {
     let _ = if owner == 0 { x.conn.delete_property(window(win), x.atoms.WM_TRANSIENT_FOR).map(drop) } else { x.conn.change_property32(PropMode::REPLACE, window(win), x.atoms.WM_TRANSIENT_FOR, AtomEnum::WINDOW, &[window(owner)]).map(drop) };
     let _ = x.conn.flush();
     true
+}
+
+/// Tells KWin that his window titled `title`, not shown yet, draws its own frame
+/// (`_GTK_FRAME_EXTENTS`, its last row of pixels): KWin's effects then leave it as it is. (Sir's
+/// glass effect rounded every frameless window and put a grey rim round it, his cards too.
+/// Seen 2026-12-15. KWin reads it as it takes the window on.)
+pub fn frames_itself(title: &str) {
+    let Some(x) = x() else { return };
+    if let Some(win) = hidden_window(x, title) {
+        let _ = x.conn.change_property32(PropMode::REPLACE, window(win), x.atoms._GTK_FRAME_EXTENTS, AtomEnum::CARDINAL, &[0, 0, 0, 1]);
+        let _ = x.conn.flush();
+    }
 }
 
 /// His window in front, if one of his is.

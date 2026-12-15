@@ -216,7 +216,7 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   turns back to face you and the rings slide together. Each time he starts to think he takes one
   of four ways at random: side on, bowed over a level hinge, turning round like a gyroscope, or
   slanted with the gimbal turning right over. While he speaks nothing of either core
-  stays: it falls in to a point, and seven veils of light rise from it, each hung between four
+  stays: it falls in to a point, and seven veils of light rise from it, each hung between six
   strings. Every string bends on its own, with its own part of the voice that is leaving the
   speaker, and what that part says runs along it in white: as lively at a low volume as at a
   high one, and in his small ring in the corner too. His icon is that core with "J.A.I." in its

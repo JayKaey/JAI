@@ -8243,6 +8243,10 @@ fn reveal_when_drawn(ctx: &egui::Context) {
     let (stands, title) = ctx.input(|i| (i.viewport().inner_rect, i.viewport().title.clone()));
     let mut motions = lock(&DETACHED_MOTIONS);
     if motions.revealed.insert(viewport) {
+        #[cfg(not(windows))]
+        if let Some(title) = &title {
+            wm::frames_itself(title);
+        }
         ctx.send_viewport_cmd(ViewportCommand::Visible(true));
         info!("[HUD] A window of its own shows itself, its first frame drawn ({viewport:?})");
         // In front of every other program's window as it shows, without the keyboard. (Sir,
