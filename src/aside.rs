@@ -1,0 +1,570 @@
+//! What he shows can be seen: the windows in its way step aside, and go back when it closes. It
+//! is a window of his that opens, or the core view, which lies on the desktop behind every
+//! window. A window goes to the nearest free spot beside it; one too big for that goes to
+//! another monitor, at its size; with none to go to it is minimised. One that Sir moves
+//! meanwhile stays there. (Sir, 2026-12-14: "he should make sure that i can see it", "move the
+//! windows back exept if in the time the windows where moved to the side i moved them manually".)
+
+use crate::monitors::Monitor;
+use crate::crash_guard::lock;
+use crate::own_windows::{gliding, list, px, xywh, GAP, GLIDE};
+use eframe::egui::{self, Rect};
+use std::sync::{Mutex, TryLockError};
+use std::time::{Duration, Instant};
+
+/// The core view's name among what he shows (everything else is a window of his, by its title).
+pub const CORE: &str = "core view";
+/// How long after Sir last spoke, typed or clicked what opens counts as opened for Sir. (What
+/// comes up by itself, a timer's card, lies in front and moves no other program's window.)
+const FOR_SIR: Duration = Duration::from_secs(120);
+/// How long a window of his may take to show itself before it counts as never opened.
+const COMES_UP: Duration = Duration::from_secs(10);
+
+/// Another program's window: Plasma's id for it, or Windows' handle.
+#[cfg(windows)]
+type Handle = isize;
+#[cfg(not(windows))]
+type Handle = String;
+
+#[derive(Debug, Clone, PartialEq)]
+enum Who {
+    /// One of his own, by its handle.
+    His(isize),
+    Other(Handle),
+}
+
+/// A window on the screen. (`rect`: left, top, right, bottom, as everywhere here.)
+#[derive(Debug, Clone, PartialEq)]
+struct Window {
+    who: Who,
+    rect: [i32; 4],
+    maximised: bool,
+    minimised: bool,
+    fullscreen: bool,
+}
+
+impl Window {
+    fn his(hwnd: isize, rect: [i32; 4]) -> Self {
+        Self { who: Who::His(hwnd), rect, maximised: false, minimised: false, fullscreen: false }
+    }
+
+    /// Whether it glides right now. (KWin's script is waited for: see `send`.)
+    fn on_its_way(&self, gliding: &[isize]) -> bool {
+        match &self.who {
+            Who::His(hwnd) => gliding.contains(hwnd),
+            #[cfg(windows)]
+            Who::Other(hwnd) => gliding.contains(hwnd),
+            #[cfg(not(windows))]
+            Who::Other(_) => false,
+        }
+    }
+}
+
+/// Something he shows, and the room it takes.
+#[derive(Debug, Clone)]
+struct Room {
+    title: String,
+    rect: [i32; 4],
+    since: Instant,
+    /// Its window has been on the screen.
+    seen: bool,
+    /// Other programs' windows are still to make way for it.
+    new: bool,
+}
+
+/// A window that stepped aside: as it stood, and since when.
+#[derive(Debug, Clone)]
+struct Away {
+    window: Window,
+    since: Instant,
+    /// What it made way for (a room's title).
+    of: String,
+    /// Where it was put; None: it was minimised.
+    put: Option<[i32; 4]>,
+}
+
+static ROOMS: Mutex<Vec<Room>> = Mutex::new(Vec::new());
+static AWAY: Mutex<Vec<Away>> = Mutex::new(Vec::new());
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+/// Other programs' windows are moved by one hand at a time.
+static AT_IT: Mutex<()> = Mutex::new(());
+
+/// Sir asks something of him, or clicks in a window of his: what opens now is for Sir.
+pub fn asked() {
+    *lock(&ASKED) = Some(Instant::now());
+}
+
+/// He shows `title` at `room`: what stands there steps aside, unless Sir said "overlap the
+/// windows". From the board's frame. (Other programs' windows only for Sir's own orders, and
+/// never in a test or a scripted session.)
+pub fn clear(title: &str, room: [i32; 4]) {
+    if crate::hud_dock::overlap_allowed() {
+        return;
+    }
+    let others = !crate::platform::hands_off() && !crate::live_self_tester::dry() && lock(&ASKED).is_some_and(|at| at.elapsed() < FOR_SIR);
+    {
+        let mut rooms = lock(&ROOMS);
+        rooms.retain(|r| r.title != title);
+        rooms.push(Room { title: title.to_string(), rect: room, since: Instant::now(), seen: false, new: others });
+    }
+    let before = gliding();
+    for (hwnd, from, to) in crate::own_windows::make_room(room, title) {
+        note(&mut lock(&AWAY), Away { window: Window::his(hwnd, ltrb(from)), since: Instant::now(), of: title.to_string(), put: Some(ltrb(to)) }, &before);
+    }
+    if others {
+        run(make_way);
+    }
+}
+
+/// He no longer shows `title` (a window of his that closes is seen: `look`).
+pub fn closed(title: &str) {
+    lock(&ROOMS).retain(|r| r.title != title);
+}
+
+/// From the board's frames: while any window is aside he looks, a few times a second, whether
+/// what it made way for is gone.
+pub fn tend() {
+    static LAST: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut last = lock(&LAST);
+    if lock(&AWAY).is_empty() || last.is_some_and(|at| at.elapsed() < Duration::from_millis(250)) {
+        return;
+    }
+    *last = Some(Instant::now());
+    run(|| match AT_IT.try_lock() {
+        Err(TryLockError::WouldBlock) => {}
+        _one => look(),
+    });
+}
+
+/// As he quits every window goes back: what they made way for goes with him.
+pub fn give_back() {
+    if lock(&AWAY).is_empty() {
+        return;
+    }
+    lock(&ROOMS).clear();
+    let _one = lock(&AT_IT);
+    look();
+    // (On Windows the board's frames move them, and they end with him.)
+    #[cfg(windows)]
+    std::thread::sleep(GLIDE);
+}
+
+fn run(job: fn()) {
+    #[cfg(windows)]
+    crate::win32::run_detached(job);
+    #[cfg(not(windows))]
+    crate::x11::run_detached(job);
+}
+
+/// Other programs' windows make way for what has just opened.
+fn make_way() {
+    let _one = lock(&AT_IT);
+    // (A report's cards open in one frame: the windows make way for all of them at once.)
+    #[cfg(not(windows))]
+    std::thread::sleep(Duration::from_millis(40));
+    let his = list();
+    let rooms = {
+        let mut rooms = lock(&ROOMS);
+        look_over(&mut rooms, &his);
+        let now = rooms.clone();
+        rooms.iter_mut().for_each(|r| r.new = false);
+        now
+    };
+    if !rooms.iter().any(|r| r.new) {
+        return;
+    }
+    // (A window of his that is stepping aside itself counts where it is going.)
+    let his: Vec<[i32; 4]> = his.iter().map(|w| lock(&AWAY).iter().find(|a| a.window.who == Who::His(w.hwnd)).and_then(|a| a.put).unwrap_or(w.rect)).collect();
+    let moves = plan(&rooms, &his, &others(), &crate::monitors::recent());
+    if moves.is_empty() {
+        return;
+    }
+    tracing::info!("[HUD] {} window(s) step aside for what I show ({})", moves.len(), rooms.iter().filter(|r| r.new).map(|r| r.title.as_str()).collect::<Vec<_>>().join(", "));
+    let before = gliding();
+    for away in &moves {
+        note(&mut lock(&AWAY), away.clone(), &before);
+    }
+    send(&moves.iter().map(|a| (a.window.clone(), a.put)).collect::<Vec<_>>());
+    // (Where each came to rest is where it was put: some programs take only certain sizes.)
+    let (now, gliding) = (others(), gliding());
+    for away in lock(&AWAY).iter_mut().filter(|a| moves.iter().any(|m| m.window.who == a.window.who)) {
+        if let (Some(put), Some(at)) = (&mut away.put, now.iter().find(|w| w.who == away.window.who && !w.on_its_way(&gliding))) {
+            *put = at.rect;
+        }
+    }
+}
+
+/// Looks whether something he showed is gone, and sends back the windows that made way for it.
+fn look() {
+    let his = list();
+    let back = {
+        let mut rooms = lock(&ROOMS);
+        look_over(&mut rooms, &his);
+        free_again(&rooms, &mut lock(&AWAY))
+    };
+    if back.is_empty() {
+        return;
+    }
+    let (monitors, gliding) = (crate::monitors::recent(), gliding());
+    let now: Vec<Window> = others().into_iter().chain(his.iter().map(|w| Window::his(w.hwnd, w.rect))).collect();
+    // (One that Sir minimised meanwhile goes back as it is: only one he minimised comes up again.)
+    let home: Vec<(Window, Option<[i32; 4]>)> = back
+        .iter()
+        .filter(|a| monitors.iter().any(|m| meets(a.window.rect, m.rect)))
+        .filter_map(|a| now.iter().find(|w| w.who == a.window.who && (untouched(a, w) || w.on_its_way(&gliding))).map(|w| (Window { minimised: a.put.is_none(), ..w.clone() }, Some(a.window.rect))))
+        .collect();
+    tracing::info!("[HUD] {} of {} window(s) go back to where they were", home.len(), back.len());
+    for (window, to) in &home {
+        if let (Who::His(hwnd), Some(to)) = (&window.who, to) {
+            crate::own_windows::glide(*hwnd, xywh(px(window.rect)), xywh(px(*to)));
+        }
+    }
+    send(&home);
+}
+
+/// Brings `rooms` up to date with `his` windows: one that has gone takes its room with it, and
+/// one that Sir moved has its room where it stands now.
+fn look_over(rooms: &mut Vec<Room>, his: &[crate::own_windows::OwnWindow]) {
+    rooms.retain_mut(|r| match his.iter().find(|w| w.title == r.title) {
+        Some(window) => {
+            (r.seen, r.rect) = (true, window.rect);
+            true
+        }
+        None => r.title == CORE || (!r.seen && r.since.elapsed() < COMES_UP),
+    });
+}
+
+/// `gone` steps aside. One that was aside already, where he put it or on its way there, keeps
+/// the place it came from and what it made way for first.
+fn note(away: &mut Vec<Away>, mut gone: Away, gliding: &[isize]) {
+    if let Some(at) = away.iter().position(|a| a.window.who == gone.window.who) {
+        let before = away.remove(at);
+        if untouched(&before, &gone.window) || gone.window.on_its_way(gliding) {
+            gone = Away { put: gone.put, ..before };
+        }
+    }
+    away.push(gone);
+}
+
+/// Whether `now`, a window he put aside, is still as he left it. (A breath is no move: KWin
+/// places some windows between two pixels.)
+fn untouched(away: &Away, now: &Window) -> bool {
+    match away.put {
+        Some(put) => now.maximised == away.window.maximised && !now.fullscreen && (0..4).all(|i| (now.rect[i] - put[i]).abs() <= 2),
+        None => now.minimised,
+    }
+}
+
+/// Takes out of `away` the windows that can go back: what they made way for is gone, and nothing
+/// he has shown since stands where they stood (then they wait for that).
+fn free_again(rooms: &[Room], away: &mut Vec<Away>) -> Vec<Away> {
+    let mut back = Vec::new();
+    away.retain_mut(|a| {
+        if rooms.iter().any(|r| r.title == a.of) {
+            return true;
+        }
+        let next = rooms.iter().find(|r| r.since > a.since && meets(a.window.rect, r.rect));
+        match next {
+            Some(room) => a.of = room.title.clone(),
+            None => back.push(a.clone()),
+        }
+        next.is_some()
+    });
+    back
+}
+
+// ------------------------------------------------------------------------- where to go ----
+
+fn ltrb([x, y, w, h]: [i32; 4]) -> [i32; 4] {
+    [x, y, x + w, y + h]
+}
+
+/// Whether one stands on the other. (Edge to edge is beside it.)
+fn meets(a: [i32; 4], b: [i32; 4]) -> bool {
+    px(a).intersects(px(b).shrink(1.0))
+}
+
+/// Those of `windows` (the topmost first) that stand on a new one of `rooms`, and where each
+/// goes: off everything he shows, off his own windows (`his`) and off each other while there is
+/// room for that, else at least off what is new. A window that fills its screen (a game, a film)
+/// is left alone, and nothing is put on that monitor.
+fn plan(rooms: &[Room], his: &[[i32; 4]], windows: &[Window], monitors: &[Monitor]) -> Vec<Away> {
+    let fills = |w: &Window, m: &Monitor| !w.minimised && !w.maximised && meets(w.rect, m.rect) && (w.fullscreen || px(w.rect).contains_rect(px(m.rect)));
+    let free: Vec<&Monitor> = monitors.iter().filter(|m| !windows.iter().any(|w| fills(w, m))).collect();
+    let new: Vec<&Room> = rooms.iter().filter(|r| r.new && free.iter().any(|m| meets(r.rect, m.rect))).collect();
+    let [shown, opening]: [Vec<Rect>; 2] = [rooms.iter().map(|r| px(r.rect)).collect(), new.iter().map(|r| px(r.rect)).collect()];
+    let mut taken: Vec<Rect> = shown.iter().copied().chain(his.iter().map(|r| px(*r))).collect();
+    let mut moves = Vec::new();
+    for window in windows.iter().filter(|w| !w.minimised && !monitors.iter().any(|m| fills(w, m))) {
+        let Some(room) = new.iter().find(|r| meets(window.rect, r.rect)) else { continue };
+        let put = [&taken, &shown, &opening].into_iter().find_map(|taken| spot(window.rect, window.maximised, taken, &free));
+        taken.extend(put.map(px));
+        moves.push(Away { window: window.clone(), since: Instant::now(), of: room.title.clone(), put });
+    }
+    moves
+}
+
+/// Where a window at `rect` goes to stand on none of `taken`: the nearest such spot on its own
+/// monitor, else on another one of `monitors`, the nearest it fits on, at the same place there
+/// (two halves of the screen stay side by side) or near it. A maximised one fills
+/// another. None: there is no such spot.
+pub fn spot(rect: [i32; 4], maximised: bool, taken: &[Rect], monitors: &[&Monitor]) -> Option<[i32; 4]> {
+    let window = px(rect);
+    let on = monitors.iter().find(|m| m.contains(window.center().x as i32, window.center().y as i32));
+    let clear = |at: Rect| !taken.iter().any(|t| at.intersects(t.shrink(1.0)));
+    let within = |m: &Monitor, want: Rect| crate::holo_stage::settle(px(m.work).shrink(GAP as f32), want, taken, GAP as f32, crate::gui::WINDOW_TITLE_ROW);
+    if let Some(at) = on.filter(|_| !maximised).map(|m| within(m, window)).filter(|at| clear(*at) && at.size() == window.size()) {
+        return Some(ltrb(xywh(at)));
+    }
+    let mut others: Vec<&&Monitor> = monitors.iter().filter(|m| on.is_none_or(|on| on.index != m.index)).collect();
+    others.sort_by_key(|m| {
+        let room = px(m.work).expand(GAP as f32);
+        (room.width() < window.width() || room.height() < window.height(), (px(m.rect).center() - window.center()).length() as i32)
+    });
+    others.into_iter().find_map(|m| {
+        let work = px(m.work);
+        let part = on.map_or(egui::Vec2::splat(0.5), |on| (window.center() - px(on.work).min) / px(on.work).size());
+        let same = Rect::from_center_size(work.min + part * work.size(), window.size());
+        let at = if maximised { work } else if work.contains_rect(same) && clear(same) { same } else { within(m, same) };
+        clear(at).then(|| ltrb(xywh(at)))
+    })
+}
+
+// ---------------------------------------------------------------- other programs' windows ----
+
+/// Other programs' windows on the virtual desktop Sir sees, the topmost first.
+// shortcut: KWin's and XWayland's coordinates are taken as one, as in `wallpaper::covered_share`
+// (true without display scaling); upgrade with the outputs' scale.
+#[cfg(not(windows))]
+fn others() -> Vec<Window> {
+    use crate::plasma::state;
+    let here = crate::kde::property::<String>("org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "current").unwrap_or_default();
+    crate::plasma::windows()
+        .into_iter()
+        .filter(|w| w.pid != std::process::id() && !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR) && w.on_desktop(&here))
+        .map(|w| Window { rect: ltrb(w.geometry), maximised: w.is(state::MAXIMIZED), minimised: w.is(state::MINIMIZED), fullscreen: w.is(state::FULLSCREEN), who: Who::Other(w.uuid) })
+        .collect()
+}
+
+#[cfg(windows)]
+fn others() -> Vec<Window> {
+    crate::win32_desktop::other_windows().into_iter().map(|(hwnd, rect, maximised, minimised)| Window { who: Who::Other(hwnd), rect, maximised, minimised, fullscreen: false }).collect()
+}
+
+/// Sends each other program's window of `moves` (as it stands now) to its new place, gliding;
+/// None: minimised. One that is minimised and has a place to go comes up there.
+#[cfg(not(windows))]
+fn send(moves: &[(Window, Option<[i32; 4]>)]) {
+    use crate::plasma::{set_state, state::MINIMIZED};
+    let mut glides = Vec::new();
+    for (window, to) in moves {
+        let Who::Other(id) = &window.who else { continue };
+        if to.is_none() || window.minimised {
+            let _ = set_state(id, MINIMIZED, to.is_none());
+        }
+        if let Some([l, t, r, b]) = to {
+            glides.push(serde_json::json!({ "id": id, "x": l, "y": t, "w": r - l, "h": b - t }));
+        }
+    }
+    if glides.is_empty() {
+        return;
+    }
+    // (In Sir's own runtime folder: what KWin runs is nobody else's to write.)
+    let sent = std::env::var_os("XDG_RUNTIME_DIR").ok_or_else(|| "no runtime folder".to_string()).and_then(|dir| {
+        let file = std::path::Path::new(&dir).join("jai-aside.js");
+        std::fs::write(&file, script(&serde_json::json!(glides))).map_err(|e| e.to_string())?;
+        crate::kde::kwin_script(SCRIPT, &file)
+    });
+    if let Err(e) = sent {
+        tracing::warn!("[HUD] KWin did not move the windows ({e})");
+    }
+    std::thread::sleep(GLIDE + Duration::from_millis(120));
+    crate::kde::kwin_unload(SCRIPT);
+}
+
+#[cfg(not(windows))]
+const SCRIPT: &str = "jai-aside";
+
+/// KWin's script: the windows in `glides` (`id`, `x`, `y`, `w`, `h`) glide there as his own do
+/// (`own_windows::between`). Wayland lets only KWin place a window, and a maximised one stays
+/// maximised this way. (KWin's own format.)
+#[cfg(not(windows))]
+fn script(glides: &serde_json::Value) -> String {
+    format!(
+        r#"// J.A.I.: the windows in the way of what he shows step aside, or go back.
+const going = [];
+for (const to of {glides}) {{
+  const window = workspace.windowList().find((w) => String(w.internalId) === to.id);
+  if (window) {{
+    const at = window.frameGeometry;
+    going.push({{ window, to, x: at.x, y: at.y, w: at.width, h: at.height }});
+  }}
+}}
+const began = Date.now();
+const timer = new QTimer();
+timer.interval = 8;
+timer.timeout.connect(() => {{
+  const t = Math.min(1, (Date.now() - began) / {glide}), s = 1 - Math.pow(1 - t, 3);
+  if (t === 1) timer.stop();
+  for (const {{ window, to, x, y, w, h }} of going) {{
+    try {{
+      // (Its new size only as it arrives: a program draws itself anew for each.)
+      const size = t < 1 ? {{ w, h }} : to;
+      window.frameGeometry = {{ x: Math.round(x + (to.x - x) * s), y: Math.round(y + (to.y - y) * s), width: size.w, height: size.h }};
+      // (What a panel leaves of that monitor only KWin knows.)
+      if (t === 1 && window.maximizeMode === 3) window.frameGeometry = workspace.clientArea(KWin.MaximizeArea, window);
+    }} catch (closed) {{}}
+  }}
+}});
+timer.start();
+"#,
+        glide = GLIDE.as_millis()
+    )
+}
+
+#[cfg(windows)]
+fn send(moves: &[(Window, Option<[i32; 4]>)]) {
+    use crate::win32::{self, WindowCmd};
+    for (window, to) in moves {
+        let Who::Other(hwnd) = window.who else { continue };
+        match to {
+            None => win32::show_window(hwnd, WindowCmd::Minimize),
+            Some(_) if window.minimised => win32::show_window(hwnd, WindowCmd::Restore),
+            // (Windows moves a maximised window only restored, and brings it to the front: the
+            // window Sir works in gets the keyboard back.)
+            Some([l, t, r, b]) if window.maximised => {
+                let monitors = crate::monitors::recent();
+                let Some(on) = monitors.iter().find(|m| m.contains((l + r) / 2, (t + b) / 2)) else { continue };
+                let before = win32::foreground();
+                let _ = win32::move_to_display(hwnd, &win32::DisplayInfo { rect: on.rect, work: on.work, primary: on.primary, device: on.name.clone() });
+                if before != hwnd {
+                    win32::focus(before);
+                }
+            }
+            Some(to) => crate::own_windows::glide(hwnd, xywh(px(window.rect)), xywh(px(*to))),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn monitor(index: usize, rect: [i32; 4]) -> Monitor {
+        Monitor { index, name: format!("DP-{index}"), rect, work: [rect[0], rect[1], rect[2], rect[3] - 44], primary: index == 1 }
+    }
+
+    /// Two wide monitors side by side and an upright one left of them.
+    fn desk() -> Vec<Monitor> {
+        vec![monitor(1, [1080, 187, 3640, 1627]), monitor(2, [3640, 187, 6200, 1627]), monitor(3, [0, 0, 1080, 1920])]
+    }
+
+    fn window(id: &str, rect: [i32; 4]) -> Window {
+        #[cfg(windows)]
+        let id = id.bytes().map(isize::from).sum();
+        #[cfg(not(windows))]
+        let id = id.to_string();
+        Window { who: Who::Other(id), rect, maximised: false, minimised: false, fullscreen: false }
+    }
+
+    fn room(title: &str, rect: [i32; 4], new: bool) -> Room {
+        Room { title: title.into(), rect, since: Instant::now(), seen: true, new }
+    }
+
+    const BRAIN: [i32; 4] = [1512, 250, 3208, 1580];
+
+    fn for_brain(windows: &[Window], monitors: &[Monitor]) -> Vec<Away> {
+        plan(&[room(CORE, BRAIN, true)], &[], windows, monitors)
+    }
+
+    /// Sir, 2026-12-14: "Moving them to the side is better". A window that fits beside his brain
+    /// goes there at its own size; one that does not keeps its size on another monitor; what
+    /// stands beside it already, or on another monitor, is left where it is.
+    #[test]
+    fn what_stands_before_his_brain_goes_to_the_side_or_to_another_monitor() {
+        let desk = desk();
+        let (chat, editor) = (window("chat", [1800, 400, 2180, 1100]), window("editor", [1400, 300, 2800, 1300]));
+        let (notes, player) = (window("notes", [1090, 300, 1500, 900]), window("player", [4000, 400, 5000, 1000]));
+        let moves = for_brain(&[chat.clone(), editor.clone(), notes, player], &desk);
+        assert_eq!(moves.iter().map(|m| &m.window).collect::<Vec<_>>(), [&chat, &editor], "only those in its way move");
+        for (m, on) in moves.iter().zip([&desk[0], &desk[1]]) {
+            let (from, put) = (m.window.rect, m.put.expect("a spot"));
+            assert!(!meets(put, BRAIN), "{put:?} is on his brain");
+            assert!(px(on.work).contains_rect(px(put)), "{put:?} is not on {}", on.name);
+            assert_eq!((put[2] - put[0], put[3] - put[1]), (from[2] - from[0], from[3] - from[1]), "at its own size");
+        }
+        // Two halves of the screen are the two halves of the other wide monitor.
+        let halves = |m: &Monitor| { let [l, t, r, b] = m.work; [[l, t, (l + r) / 2, b], [(l + r) / 2, t, r, b]] };
+        let [left, right] = halves(&desk[0]);
+        assert_eq!(for_brain(&[window("left", left), window("right", right)], &desk).iter().filter_map(|m| m.put).collect::<Vec<_>>(), halves(&desk[1]));
+        // A maximised one fills the other wide monitor, not the upright one that is nearer.
+        let browser = Window { maximised: true, ..window("browser", desk[0].work) };
+        assert_eq!(for_brain(std::slice::from_ref(&browser), &desk)[0].put, Some(desk[1].work));
+        // A film fills that one: nothing is put over it.
+        let film = Window { fullscreen: true, ..window("film", desk[1].rect) };
+        assert_eq!(for_brain(&[browser.clone(), film], &desk)[0].put, Some(desk[2].work));
+        // One monitor alone: what does not fit beside it is minimised.
+        assert_eq!(for_brain(&[browser], &desk[..1])[0].put, None);
+        // A game over the whole screen is never touched, whether it calls itself fullscreen or not.
+        for game in [Window { fullscreen: true, ..window("game", desk[0].rect) }, window("game", desk[0].rect)] {
+            assert!(for_brain(&[game, window("chat", [1800, 400, 2180, 1100])], &desk).is_empty());
+        }
+    }
+
+    /// What he shows beside something else he shows: the windows keep off both, and off each
+    /// other and his own windows while there is room for that.
+    #[test]
+    fn windows_that_step_aside_do_not_pile_up_while_there_is_room() {
+        let desk = desk();
+        let (mixer, radar, his) = ([2000, 500, 2700, 1100], [1100, 200, 1500, 700], [3200, 200, 3620, 700]);
+        let windows = [window("one", [2100, 600, 2600, 900]), window("two", [2150, 650, 2650, 950]), window("three", [2050, 520, 2450, 1000])];
+        let moves = plan(&[room("Radar", radar, false), room("Mixer", mixer, true)], &[his], &windows, &desk);
+        let put: Vec<[i32; 4]> = moves.iter().filter_map(|m| m.put).collect();
+        assert_eq!(put.len(), 3);
+        for (i, a) in put.iter().enumerate() {
+            assert!([mixer, radar, his].iter().chain(&put[i + 1..]).all(|b| !meets(*a, *b)), "{a:?} of {put:?}");
+        }
+        // With a window of his on every other monitor a maximised one covers that, not what is new.
+        let (left, right) = (room("Radar", [100, 100, 900, 900], false), room("Changes", [4000, 400, 4600, 1000], false));
+        let browser = Window { maximised: true, ..window("browser", desk[0].work) };
+        assert_eq!(plan(&[left, right, room("Mixer", mixer, true)], &[], &[browser], &desk)[0].put, Some(desk[1].work));
+    }
+
+    /// "All windows that werent moved should go back": to where each first stood, however often
+    /// it was sent on, and not one that Sir has moved.
+    #[test]
+    fn a_window_goes_back_to_where_it_first_stood_unless_sir_moved_it() {
+        let (home, left, right) = ([1800, 400, 2400, 1000], [1100, 400, 1700, 1000], [4000, 400, 4600, 1000]);
+        let gone = |rect, of: &str, put| Away { window: window("chat", rect), since: Instant::now(), of: of.into(), put };
+        let mut away = Vec::new();
+        let column = room("System", home, false);
+        note(&mut away, gone(home, CORE, Some(left)), &[]);
+        // Aside already, it stands in the way of the next thing he shows.
+        note(&mut away, gone(left.map(|v| v + 1), "Mixer", Some(right)), &[]);
+        assert_eq!((away.len(), away[0].window.rect, away[0].of.as_str()), (1, home, CORE), "its first place, for the first thing");
+        assert!(untouched(&away[0], &window("chat", right.map(|v| v - 1))));
+        assert!(!untouched(&away[0], &window("chat", right.map(|v| v + 100))), "Sir moved it");
+        assert!(!untouched(&away[0], &Window { maximised: true, ..window("chat", right) }), "or maximised it");
+        // It waits for what it made way for, and for what has come to stand in its place since; what
+        // it stood over before (his system column) is no reason to wait.
+        let (core, mixer) = (room(CORE, BRAIN, false), room("Mixer", home, false));
+        assert!(free_again(&[column.clone(), core], &mut away).is_empty());
+        assert!(free_again(&[column.clone(), mixer], &mut away).is_empty());
+        assert_eq!(away[0].of, "Mixer");
+        assert_eq!(free_again(&[column], &mut away).len(), 1);
+        assert!(away.is_empty());
+        // Moved by Sir and then in the way again, its new place is its home.
+        note(&mut away, gone(home, CORE, Some(left)), &[]);
+        note(&mut away, gone(right, "Mixer", Some(left)), &[]);
+        assert_eq!((away.len(), away[0].window.rect, away[0].of.as_str()), (1, right, "Mixer"));
+        // One of his own that is still gliding aside has not been moved by Sir.
+        let his = |rect, put| Away { window: Window::his(7, rect), since: Instant::now(), of: CORE.into(), put: Some(put) };
+        let mut away = vec![his(home, left)];
+        note(&mut away, his([1300, 400, 1900, 1000], right), &[7]);
+        assert_eq!((away[0].window.rect, away[0].put), (home, Some(right)));
+        // One he minimised comes back only while it still is.
+        let small = gone(BRAIN, CORE, None);
+        assert!(untouched(&small, &Window { minimised: true, ..window("chat", BRAIN) }));
+        assert!(!untouched(&small, &window("chat", BRAIN)), "Sir has it up again");
+    }
+}

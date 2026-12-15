@@ -16,7 +16,7 @@ use crate::whatsapp_link::State;
 use eframe::egui::{self, Frame, Label, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 /// The window's id among his views.
 const ID: &str = "whatsapp";
@@ -257,10 +257,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runti
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("WhatsApp — J.A.I.").with_app_id("jai").with_inner_size([560.0, 720.0]).with_min_inner_size([480.0, 480.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("WhatsApp — J.A.I.").with_app_id("jai").with_inner_size([560.0, 720.0]).with_min_inner_size([480.0, 480.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
         crate::crash_guard::guard("whatsapp", || {

@@ -8,7 +8,7 @@ use crate::holo::Face;
 use crate::tools::ToolContext;
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::Mutex;
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 
@@ -137,10 +137,7 @@ pub(super) fn show(ctx: &egui::Context, tools: &ToolContext, rt: &Handle) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Discord Audio — J.A.I.").with_app_id("jai").with_inner_size([560.0, 350.0]).with_min_inner_size([460.0, 300.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Discord Audio — J.A.I.").with_app_id("jai").with_inner_size([560.0, 350.0]).with_min_inner_size([460.0, 300.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let (tools, rt) = (tools.clone(), rt.clone());
     ctx.show_viewport_deferred(ViewportId::from_hash_of("jai_discord_audio"), builder, move |ctx, class| {

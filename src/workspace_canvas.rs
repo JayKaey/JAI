@@ -401,12 +401,6 @@ fn orb_center() -> Pos2 {
     physics::screen_rects().first().map(|r| r.center()).unwrap_or(pos2(960.0, 540.0))
 }
 
-/// The window icon, decoded once.
-fn icon() -> Option<Arc<egui::IconData>> {
-    static ICON: OnceLock<Option<Arc<egui::IconData>>> = OnceLock::new();
-    ICON.get_or_init(|| crate::gui::window_icon().map(Arc::new)).clone()
-}
-
 fn area_around(p: Pos2) -> Rect {
     let screens = physics::screen_rects();
     screens.iter().copied().find(|r| r.contains(p)).or_else(|| screens.first().copied()).unwrap_or(Rect::from_min_size(Pos2::ZERO, vec2(1920.0, 1080.0)))
@@ -663,9 +657,7 @@ pub fn show(ctx: &egui::Context, app: &Jai, rt: &Handle) {
             .with_position(at / ppp)
             .with_mouse_passthrough(ghost)
             .with_window_level(if on_top { egui::viewport::WindowLevel::AlwaysOnTop } else { egui::viewport::WindowLevel::Normal });
-        if let Some(icon) = icon() {
-            builder = builder.with_icon(icon);
-        }
+        builder = builder.with_icon(crate::app_icon::window_icon());
         let (app, rt) = (app.clone(), rt.clone());
         ctx.show_viewport_deferred(viewport_id(id), builder, move |ctx, class| {
             crate::crash_guard::guard("workspace window", || window_frame(ctx, class, &app, &rt, id));

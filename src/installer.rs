@@ -193,6 +193,51 @@ pub(crate) fn shortcut(exe: &Path, name: &str, about: &str) -> Result<PathBuf, S
     Ok(file)
 }
 
+/// The shortcuts to this program in the Start menu and among the taskbar's pins show the picture
+/// file `icon`: whether one of them showed another.
+#[cfg(windows)]
+pub(crate) fn shortcuts_show(icon: &Path) -> Result<bool, String> {
+    use windows::core::{Interface, HSTRING};
+    use windows::Win32::System::Com::{CoCreateInstance, CoInitializeEx, IPersistFile, CLSCTX_INPROC_SERVER, COINIT_APARTMENTTHREADED, STGM_READWRITE};
+    use windows::Win32::UI::Shell::{IShellLinkW, SHChangeNotify, ShellLink, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+    let menus = PathBuf::from(std::env::var_os("APPDATA").ok_or("no APPDATA")?).join("Microsoft");
+    let me = std::env::current_exe().map_err(|e| e.to_string())?.to_string_lossy().to_lowercase();
+    let text = |wide: &[u16]| String::from_utf16_lossy(&wide[..wide.iter().position(|c| *c == 0).unwrap_or(wide.len())]);
+    let wanted = icon.to_string_lossy().into_owned();
+    let mut changed = false;
+    for menu in [r"Windows\Start Menu\Programs", r"Internet Explorer\Quick Launch\User Pinned\TaskBar"] {
+        let files = std::fs::read_dir(menus.join(menu)).into_iter().flatten().flatten().map(|entry| entry.path());
+        for file in files.filter(|f| f.extension().is_some_and(|x| x.eq_ignore_ascii_case("lnk"))) {
+            let file = HSTRING::from(file.as_os_str());
+            let show = || -> windows::core::Result<bool> {
+                // SAFETY: COM on this thread; both buffers outlive the calls that fill them.
+                unsafe {
+                    let link: IShellLinkW = CoCreateInstance(&ShellLink, None, CLSCTX_INPROC_SERVER)?;
+                    let stored = link.cast::<IPersistFile>()?;
+                    stored.Load(&file, STGM_READWRITE)?;
+                    let (mut target, mut shown, mut index) = ([0u16; 1024], [0u16; 1024], 0i32);
+                    link.GetPath(&mut target, std::ptr::null_mut(), 0)?;
+                    link.GetIconLocation(&mut shown, &mut index)?;
+                    if text(&target).to_lowercase() != me || text(&shown) == wanted {
+                        return Ok(false);
+                    }
+                    link.SetIconLocation(&HSTRING::from(icon.as_os_str()), 0)?;
+                    stored.Save(&file, true).map(|()| true)
+                }
+            };
+            // SAFETY: as above; asked for again on a thread that has it, it only says so.
+            let _ = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED) };
+            // (A shortcut that cannot be read is not his.)
+            changed |= show().unwrap_or(false);
+        }
+    }
+    if changed {
+        // SAFETY: a notice without items: Explorer reads its icons again.
+        unsafe { SHChangeNotify(SHCNE_ASSOCCHANGED, SHCNF_IDLIST, None, None) };
+    }
+    Ok(changed)
+}
+
 /// eSpeak NG out of the setup on Windows (beside this program; Linux has its own package), and
 /// the engine from llama.cpp's release, each where it is missing.
 async fn engines(http: &reqwest::Client, config: &ConfigStore, said: &(dyn Fn(String) + Sync)) -> Result<(), String> {

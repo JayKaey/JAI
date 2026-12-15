@@ -139,7 +139,7 @@ static ROWS: [Row; 71 + cfg!(target_os = "linux") as usize] = [
     // (He is always the desktop's background, Sir's own wish of 2026-11-20: the shapes of a
     // board in a window of its own, fullscreen, spanned, framed, on top, are no setting of his.)
     row("SCREENS", "Floating core", "Only the core, in a small window that floats over your work.", "pure orb mode kugel", Control::Switch(|s| s.orb_mode, |s, v| s.orb_mode = v)),
-    row("SCREENS", "Windows may overlap", "New windows of his may open over each other instead of beside each other.", "stack cascade", Control::Switch(|s| s.allow_window_overlap, |s, v| s.allow_window_overlap = v)),
+    row("SCREENS", "Windows may overlap", "Off: the windows in the way of what he shows step aside, and go back when it closes.", "stack cascade aside beside make room move windows", Control::Switch(|s| s.allow_window_overlap, |s, v| s.allow_window_overlap = v)),
     row("SCREENS", "Mini mode", "A slim strip at the top of a screen, in front of everything, for gaming or work.", "strip bar small compact leiste klein", Control::Switch(|s| s.mini_strip, |s, v| s.mini_strip = v)),
     row("SCREENS", "Background on every monitor", "As the background he covers all your monitors; off: your first one only.", "wallpaper desktop span all monitors every screen alle monitore bildschirme hintergrund", Control::Switch(|s| s.background_all_monitors, |s, v| s.background_all_monitors = v)),
     row("SCREENS", "Background media", "A picture, a video or a folder of pictures (a slideshow) on the black, for every monitor or each.", "wallpaper picture video slideshow image photo path folder hintergrund bild diashow ordner", Control::Media),

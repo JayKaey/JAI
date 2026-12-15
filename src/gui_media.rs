@@ -120,10 +120,7 @@ fn host(ctx: &egui::Context, rt: &Handle, b: Block) -> bool {
         }
         return true;
     }
-    let mut builder = ViewportBuilder::default().with_title(b.window_title).with_app_id("jai").with_inner_size(b.size).with_min_inner_size(b.min).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title(b.window_title).with_app_id("jai").with_inner_size(b.size).with_min_inner_size(b.min).with_decorations(false);
     let builder = super::for_test_session(builder);
     let rt = rt.clone();
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {

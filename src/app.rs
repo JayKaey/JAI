@@ -2457,6 +2457,7 @@ impl Jai {
     /// A turn on `brain` (none: his own, for whoever is at this PC); `quiet`: without a word,
     /// whatever it changes (a protocol's step).
     fn dispatch(&self, text: String, started: Instant, stt_ms: u64, source: InputSource, brain: Option<Brain>, quiet: bool) {
+        crate::aside::asked();
         // His name in one spelling, typed or spoken ("J.A.I., open Spotify", "jay open spotify").
         let text = crate::wake::canon(&text);
         // An order past the late hour: one dry remark a night about the time (said after the answer).

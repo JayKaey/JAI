@@ -6,7 +6,6 @@
 use super::{stroke, block_slate, strip_ink, strip_muted};
 use crate::transit::{self, Departure};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, FontId, Frame, Margin, Rect, Rounding, Sense, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
-use std::sync::Arc;
 use std::time::Duration;
 use tokio::runtime::Handle;
 
@@ -204,10 +203,7 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Departures — J.A.I.").with_app_id("jai").with_inner_size(WINDOW_SIZE).with_min_inner_size(WINDOW_MIN).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Departures — J.A.I.").with_app_id("jai").with_inner_size(WINDOW_SIZE).with_min_inner_size(WINDOW_MIN).with_decorations(false);
     let builder = super::for_test_session(builder);
     let rt = rt.clone();
     ctx.show_viewport_deferred(ViewportId::from_hash_of(VIEWPORT), builder, move |ctx, class| {

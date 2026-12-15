@@ -263,16 +263,13 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
             ctx.request_repaint_of(viewport_id(&sim.id));
         }
         // Opaque: a transparent GL window showed black wherever nothing was painted.
-        let mut builder = ViewportBuilder::default()
+        let builder = ViewportBuilder::default()
             .with_title(format!("{} — J.A.I. Simulation Lab", sim.title))
             .with_app_id("jai")
             .with_inner_size([960.0, 620.0])
             .with_min_inner_size([560.0, 380.0])
             .with_transparent(false)
             .with_decorations(false);
-        if let Some(icon) = super::window_icon() {
-            builder = builder.with_icon(std::sync::Arc::new(icon));
-        }
         let builder = super::for_test_session(builder);
         // (Asked for again while it was leaving: it stays.)
         super::detached_keep(ctx, viewport_id(&sim.id), true);

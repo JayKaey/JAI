@@ -15,7 +15,7 @@ use crate::holo_ui;
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use serde_json::json;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 const ID: &str = "accounts";
@@ -464,10 +464,7 @@ pub(super) fn show(ctx: &egui::Context) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Accounts — J.A.I.").with_app_id("jai").with_inner_size([640.0, 700.0]).with_min_inner_size([460.0, 320.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Accounts — J.A.I.").with_app_id("jai").with_inner_size([640.0, 700.0]).with_min_inner_size([460.0, 320.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
         crate::crash_guard::guard("accounts", || {

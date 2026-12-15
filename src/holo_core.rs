@@ -190,7 +190,9 @@ fn struck_speaker(p: &Painter, at: Pos2, alpha: f32) {
 /// so), or the bare lines when it is drawn `crisp`.
 pub(crate) fn glow(p: &Painter, id: egui::Id, centre: Pos2, reach: f32, crisp: bool) -> Light {
     if crisp {
-        return Light::new(p);
+        let mut light = Light::new(p);
+        light.covers = true;
+        return light;
     }
     Light::glowing(p, id, Rect::from_center_size(centre, vec2(reach * 2.0, reach * 2.0)), ((reach * 2.0 / 2.6) as usize).clamp(32, 230))
 }
@@ -340,7 +342,7 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     // and the streak shrinks to nothing. Asleep or signed off he stands side on too, but still.
     let stand = look.tilt.clamp(0.0, 1.0);
     let depth = look.busy * stand;
-    let mut light = glow(p, id, c, full * (1.34 + 0.36 * stand), look.crisp);
+    let mut light = glow(p, id, c, full * (1.34 + 0.36 * stand.max(gone)), look.crisp);
     light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha + crate::holo_voice::spill(look);
     let focal = r * 5.0;
     // Which way he thinks this time: the hinge's lean and turn, how far over the rings go.
@@ -1118,10 +1120,11 @@ impl Core {
         paint(p, self.glow_id(p), self.style, frame.centre, self.drawn_radius(&frame), &CoreLook { crisp: crate::gui::board_keyed(), ..self.look() });
     }
 
-    /// (The simple core steps back a little while it stands side on: its parted layers reach
-    /// past its reference ring, and a small window would cut them off.)
+    /// (He steps back a little while he stands side on or speaks: his parted layers and the
+    /// strings of his voice reach past his outer ring, and a small window would cut them off.)
     fn radius_in(&self, rect: Rect) -> f32 {
-        rect.width().min(rect.height()) * if self.style == CoreStyle::Simple { 0.36 - 0.08 * self.tilt.clamp(0.0, 1.0) } else { 0.30 }
+        let (tilt, talk) = (self.tilt.clamp(0.0, 1.0), self.talk.clamp(0.0, 1.0));
+        rect.width().min(rect.height()) * if self.style == CoreStyle::Simple { 0.36 - (0.08 * tilt).max(0.04 * talk) } else { 0.30 - 0.06 * talk }
     }
 
     /// Paints him filling a small window (the floating orb, the corner orb), as he is now, the

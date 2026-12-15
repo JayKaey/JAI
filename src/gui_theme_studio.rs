@@ -8,7 +8,7 @@ use crate::holo::Face;
 use crate::theme_store::CustomTheme;
 use eframe::egui::{self, Frame, Margin, RichText, Rounding, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 /// The block's id on the board.
 const ID: &str = "theme_studio";
@@ -117,10 +117,7 @@ pub(super) fn show(ctx: &egui::Context) -> Option<CustomTheme> {
         }
         return lock(&SAVED).take();
     }
-    let mut builder = ViewportBuilder::default().with_title("Theme Studio — J.A.I.").with_app_id("jai").with_inner_size([580.0, 330.0]).with_min_inner_size([460.0, 280.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Theme Studio — J.A.I.").with_app_id("jai").with_inner_size([580.0, 330.0]).with_min_inner_size([460.0, 280.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     ctx.show_viewport_deferred(ViewportId::from_hash_of("jai_theme_studio"), builder, move |ctx, class| {
         crate::crash_guard::guard("theme studio", || {

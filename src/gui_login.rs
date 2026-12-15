@@ -11,7 +11,7 @@ use crate::holo::Face;
 use crate::holo_ui;
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use tokio::runtime::Handle;
 
 const ID: &str = "login";
@@ -229,10 +229,7 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle, config: &ConfigStore) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Log in — J.A.I.").with_app_id("jai").with_inner_size([480.0, 460.0]).with_min_inner_size([380.0, 360.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Log in — J.A.I.").with_app_id("jai").with_inner_size([480.0, 460.0]).with_min_inner_size([380.0, 360.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let (rt, config) = (rt.clone(), config.clone());
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {

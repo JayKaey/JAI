@@ -9,7 +9,6 @@ use crate::file_ops::human_size;
 use crate::holo::{self, Face};
 use crate::holo_ui;
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
-use std::sync::Arc;
 use std::time::Duration;
 
 const ID: &str = "duplicates";
@@ -90,10 +89,7 @@ pub(super) fn show(ctx: &egui::Context) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Duplicates — J.A.I.").with_app_id("jai").with_inner_size([620.0, 560.0]).with_min_inner_size([480.0, 360.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Duplicates — J.A.I.").with_app_id("jai").with_inner_size([620.0, 560.0]).with_min_inner_size([480.0, 360.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
         crate::crash_guard::guard("duplicates", || {

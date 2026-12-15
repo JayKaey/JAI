@@ -429,10 +429,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Feature Lab — J.A.I.").with_app_id("jai").with_inner_size([820.0, 720.0]).with_min_inner_size([520.0, 400.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Feature Lab — J.A.I.").with_app_id("jai").with_inner_size([820.0, 720.0]).with_min_inner_size([520.0, 400.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let (app, rt) = (app.clone(), rt.clone());
     ctx.show_viewport_deferred(ViewportId::from_hash_of("jai_feature_lab"), builder, move |ctx, class| {

@@ -91,6 +91,19 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-15",
+        name: "Out of the way",
+        entries: &[
+            new("Room for what he shows", "Windows in front of his brain or a window of his step aside, and go back when you close it.", "room_to_see"),
+            new("An icon in his colours", "His icon in the taskbar, the start menu and the tray takes the colours of his theme.", "icon_colours"),
+            better_see("His voice, string by string", "While he speaks every one of his strings bends on its own, with its own part of his voice.", "voice_waves"),
+            better("His brain turns softly", "Drag it whichever way you like: it follows your hand softly and glides to rest."),
+            better("Muting fades, and fast", "What he mutes fades out in a fifth of a second, and comes back just as softly."),
+            fixed("No glass box round his small ring", "On KDE a glass effect put a frame round his ring in the corner. It is gone."),
+            fixed("The corner shows him speaking", "His small ring in the corner turns into his voice while he speaks, as the large one does."),
+        ],
+    },
+    Release {
         date: "2026-12-14",
         name: "A brain to look into",
         entries: &[
@@ -1513,9 +1526,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "voice_waves",
         title: "You can see him speak",
-        what: "While he speaks nothing of his core stays. It falls in to a point of light, and from there his voice takes a body of its own: seven veils woven of fine threads round a white-hot heart, each of them one part of his voice, the deepest nearest the heart. What he says runs along them for three quarters of a second: where that part of his voice sounds, the veil opens, swells and burns white, and as the sound dies it folds up again, so no two words look alike. A moment after his last word the veils fall back and his core stands there again.",
+        what: "While he speaks nothing of his core stays. It falls in to a point of light, and from there his voice takes a body of its own: seven veils of light, each hung between four strings. Every one of the 28 strings has its own part of his voice and its own place. When that part sounds, the string bends out and lifts the cloth with it, and what it says runs along it in white, so no two words look alike. The cloth between the strings is plates of glass, each lit as its moment sounded; the strings carry the ticks of a scale, and a mark stands where one bends furthest. A moment after his last word it all falls back and his core stands there again.",
         say: &["Jay, what time is it?"],
-        know: "It is drawn from the sound that leaves his speaker, not made up: a deep vowel moves the inner veils, an s the outer ones. Both cores do it, and so does the corner orb.",
+        know: "It is drawn from the sound that leaves his speaker, not made up: a deep vowel bends other strings than an s does. Both cores do it, and so does the corner orb.",
     },
     Explanation {
         id: "his_brain",
@@ -1523,6 +1536,20 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "His source files stand in a human brain, each in the lobe that does the same work in yours. The frontal lobe thinks, decides and speaks; the temporal lobe hears, understands and remembers; the occipital lobe sees and shows; the parietal lobe knows where things are; the cerebellum keeps time and practises; the limbic system looks after people, trust and mood; the brain stem keeps him running. Every light is a file, as large as the file is long, with a grain round it for every hundred lines, and fine threads join the files that use each other most. The parts at work right now light up their lobe, and its tag names them, so you can watch him think.",
         say: &["Jay, show me your brain.", "Jay, what does your brain look like?", "Jay, zeig mir dein Gehirn.", "Jay, close your brain."],
         know: "It is his real code, read when he was built and sorted by the names of its files. Drag to turn it all the way round, use the wheel to zoom, and point at a light to read which file it is. The BRAIN key at the top left of the core view opens it too.",
+    },
+    Explanation {
+        id: "room_to_see",
+        title: "Room for what he shows",
+        what: "Ask him to show you something, his brain, the Earth, any window of his, and nothing stands in front of it. The windows in its way glide to the side, to the nearest free spot on that monitor. One that is too large for that, a maximised browser for instance, goes to another monitor at its own size, and where there is no other monitor it is minimised. When you close what he showed, by hand or by voice, they all go back to where they were. A window you moved yourself meanwhile stays where you put it.",
+        say: &["Jay, show me your brain.", "Jay, close your brain.", "Jay, overlap the windows."],
+        know: "A game or a film that fills its screen is left alone, and nothing is put on that monitor. Other programs' windows move only for something you have just asked for: a timer's card that comes up by itself moves none of them. \"Overlap the windows\", or the switch Windows may overlap in his settings, turns it off.",
+    },
+    Explanation {
+        id: "icon_colours",
+        title: "An icon in his colours",
+        what: "His icon takes the colours of his theme, in the taskbar, in the start menu, in the tray and on his windows. Give him another theme and it changes with him within a few seconds, also for a theme you made yourself.",
+        say: &["Jay, switch to the arc reactor theme.", "Jay, switch to the stark gold theme."],
+        know: "On KDE the start menu's button changes too when it shows his icon. The program's own file keeps his yellow, and so does the app on a phone: those pictures are built in.",
     },
     Explanation {
         id: "who_is_meant",

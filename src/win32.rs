@@ -29,7 +29,7 @@ use windows::Win32::UI::Shell::{
 use windows::Win32::UI::WindowsAndMessaging::{
     BringWindowToTop, DestroyWindow, EnumWindows, FindWindowW, GetAncestor, GetClassNameW, GetForegroundWindow, GetWindow,
     GetWindowLongPtrW, GetWindowPlacement, GetWindowRect, GetWindowTextLengthW, GetWindowThreadProcessId, InternalGetWindowText,
-    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
+    HICON, IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostMessageW, RegisterWindowMessageW, SendMessageW, SetForegroundWindow,
     SetWindowPlacement, SetWindowPos, ShowWindow, ShowWindowAsync, GA_ROOTOWNER, GWL_EXSTYLE, GW_OWNER, SHOW_WINDOW_CMD,
     SWP_NOACTIVATE, SWP_NOZORDER, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_RESTORE, SW_SHOW, SW_SHOWNORMAL, WINDOWPLACEMENT,
     WM_APPCOMMAND, WM_CLOSE, WM_COMMAND, WM_NCDESTROY, WS_EX_TOOLWINDOW,
@@ -538,6 +538,53 @@ pub fn user_window() -> Option<WindowInfo> {
 pub fn is_window(hwnd: isize) -> bool {
     // SAFETY: IsWindow accepts any value.
     hwnd != 0 && unsafe { IsWindow(HWND(hwnd)) }.as_bool()
+}
+
+/// The window in front (0: none).
+pub fn foreground() -> isize {
+    // SAFETY: a plain query of the foreground window handle.
+    unsafe { GetForegroundWindow() }.0
+}
+
+/// A picture as an icon of Windows': `size` pixels wide, each 0xAARRGGBB.
+pub fn icon_of(size: i32, argb: &[u32]) -> Option<HICON> {
+    use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject};
+    use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, ICONINFO};
+    if argb.len() != (size * size) as usize {
+        return None;
+    }
+    // SAFETY: `argb` holds size × size pixels, which CreateBitmap copies; both bitmaps go once
+    // the icon has copied them.
+    unsafe {
+        let colour = CreateBitmap(size, size, 1, 32, Some(argb.as_ptr().cast()));
+        let mask = CreateBitmap(size, size, 1, 1, None);
+        let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: colour, ..Default::default() });
+        DeleteObject(colour);
+        DeleteObject(mask);
+        icon.ok()
+    }
+}
+
+/// His open windows and their taskbar buttons wear his icon as it is now (`app_icon::drawn`).
+/// (A window that opens later brings its own: `app_icon::window_icon`.)
+pub fn wear_icon() {
+    use windows::Win32::UI::WindowsAndMessaging::{DestroyIcon, GetSystemMetrics, ICON_BIG, ICON_SMALL, SM_CXICON, SM_CXSMICON, WM_SETICON};
+    static WORN: std::sync::Mutex<[isize; 2]> = std::sync::Mutex::new([0; 2]);
+    let mut worn = crate::crash_guard::lock(&WORN);
+    for (k, (which, across)) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)].into_iter().enumerate() {
+        // SAFETY: a plain query.
+        let size = unsafe { GetSystemMetrics(across) };
+        let Some(icon) = icon_of(size, &crate::tray::icon_pixels(size, 0)) else { continue };
+        for window in crate::win32_desktop::own_windows() {
+            // SAFETY: a window of this process; the icon lives until the next one is worn.
+            unsafe { SendMessageW(HWND(window.hwnd), WM_SETICON, WPARAM(which as usize), LPARAM(icon.0)) };
+        }
+        let old = std::mem::replace(&mut worn[k], icon.0);
+        if old != 0 {
+            // SAFETY: made by `icon_of`, and no window of his wears it any more.
+            let _ = unsafe { DestroyIcon(HICON(old)) };
+        }
+    }
 }
 
 /// Whether `hwnd` (or a window it owns, like a browser's popup) is in front.

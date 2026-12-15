@@ -644,7 +644,7 @@ impl eframe::App for App {
 
 /// The installer's window (`os_install_run::run`).
 pub fn run(rt: Handle) -> Result<(), String> {
-    let viewport = egui::ViewportBuilder::default().with_title("Install J.A.I.OS").with_app_id("jai").with_inner_size([1040.0, 700.0]).with_min_inner_size([940.0, 640.0]).with_decorations(false).with_icon(Arc::new(super::window_icon().unwrap_or_default()));
+    let viewport = egui::ViewportBuilder::default().with_title("Install J.A.I.OS").with_app_id("jai").with_inner_size([1040.0, 700.0]).with_min_inner_size([940.0, 640.0]).with_decorations(false).with_icon(crate::app_icon::window_icon());
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,

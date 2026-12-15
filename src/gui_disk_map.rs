@@ -118,10 +118,7 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Disk map — J.A.I.").with_app_id("jai").with_inner_size([1120.0, 700.0]).with_min_inner_size([680.0, 440.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Disk map — J.A.I.").with_app_id("jai").with_inner_size([1120.0, 700.0]).with_min_inner_size([680.0, 440.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let rt = rt.clone();
     ctx.show_viewport_deferred(ViewportId::from_hash_of("jai_disk_map"), builder, move |ctx, class| {

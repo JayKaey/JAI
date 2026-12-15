@@ -1263,9 +1263,9 @@ pub fn check_core(size: Vec2) -> Vec<String> {
     }
     findings.extend(clipped_text(&frame));
     findings.extend(pictographs(&frame));
-    // Under the pointer it holds still.
+    // Under the pointer it comes to rest, softly, and then holds still.
     stage.move_pointer(centre);
-    advance(&mut stage, &mut core, 20);
+    advance(&mut stage, &mut core, 150);
     let held = core.orientation().0;
     advance(&mut stage, &mut core, 10);
     if (core.orientation().0 - held).abs() > 1e-3 {

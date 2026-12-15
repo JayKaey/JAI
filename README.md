@@ -216,10 +216,15 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   turns back to face you and the rings slide together. Each time he starts to think he takes one
   of four ways at random: side on, bowed over a level hinge, turning round like a gyroscope, or
   slanted with the gimbal turning right over. While he speaks nothing of either core
-  stays: it falls in to a point, and veils of light rise from it, each woven from one part of the
-  voice that is leaving the speaker, as lively at a low volume as at a high one. His icon is that
-  core with "J.A.I." in its middle; on the
-  taskbar and in the tray it is a white "J" in his yellow rings.
+  stays: it falls in to a point, and seven veils of light rise from it, each hung between four
+  strings. Every string bends on its own, with its own part of the voice that is leaving the
+  speaker, and what that part says runs along it in white: as lively at a low volume as at a
+  high one, and in his small ring in the corner too. His icon is that core with "J.A.I." in its
+  middle; on the taskbar and in the tray it is a white "J" in its rings. It takes the colours of
+  his theme: his windows, the taskbar, the tray, the start menu's entry (on KDE its button too,
+  when that shows his icon) and the phone page change with it. On Linux he writes it to
+  `~/.local/share/icons/hicolor/256x256/apps/jaios.png` and tells KDE to read it again; on
+  Windows his shortcuts name a picture file beside the program, whose own icon stays yellow.
 - **His core, his brain.** "Show me your core" opens the core view; its keys MIND, BRAIN, FILES and
   RINGS, or a sentence, choose what it shows. "Show me your brain" ("zeig mir dein Gehirn"): his
   real source files in a human brain, each in the lobe that does the same work (the frontal lobe
@@ -231,13 +236,25 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   behind your icons. A new window opens in the middle of your main monitor, or of the monitor you
   clicked on in J.A.I. to open it (a game's monitor never), in front of the others and never
   larger than that monitor; a report's cards come up there together. His
-  windows standing in its way glide aside to the nearest free spot, or on a full monitor to where
-  they cover least ("overlap the windows" leaves them where they are); nothing lines up until you
+  windows standing in its way glide aside to the nearest free spot, on another monitor when
+  theirs is full, else to where they cover least ("overlap the windows" leaves them where they
+  are); nothing lines up until you
   say "tidy the windows". A line ties each window to the core, and its header wears its number
   among the open ones, its title and a lamp for what it is doing. Every one of them is sized by
   hand at its edges and corners, and a view opens at the size you last gave it. The system
   column, the history and the camera come up where you last dragged them; a place he himself
   put or pushed a window to is never remembered.
+- **Room for what he shows.** When you ask for something of his, or click it open, what stands
+  in front of it steps aside: his own windows and every other program's. "Show me your brain"
+  clears the middle of the board, which lies behind every window; a window of his clears the
+  place it opens at. Each of them glides to the nearest free spot on its monitor. One too large
+  for that goes to another monitor at its own size (a maximised one fills that monitor), and
+  with no other monitor it is minimised. When you close what he showed, by hand or by voice,
+  each goes back to where it stood, also as he quits; one you moved, sized, minimised or
+  closed yourself meanwhile stays as you left it. A window that fills its screen (a game, a
+  film) is left alone and nothing is put on its monitor, and other programs' windows move only
+  for what you asked for or clicked in the last two minutes: a card that comes up by itself
+  moves none. "Overlap the windows", or Windows may overlap in his settings, turns it off.
 - **His extra windows** take the HUD's theme unless told otherwise: "make that window red",
   "make that window arc reactor", "make that window transparent", "pin that window". With the
   mouse over it, its title row shows LOOK and X: LOOK opens its theme, opacity, text size and
@@ -587,7 +604,7 @@ one (behind a mixer such as Wave Link the apps play on others; on Linux every Pu
 PipeWire sink), but never a microphone's own output (so he still hears "unmute") nor the one
 his own voice plays on (so he still answers); "unmute" brings back only the outputs it muted,
 and so does the end of "mute for ten minutes". An alarm unmutes first, so it is always heard.
-"Mute" lowers every output it mutes over half a second first and then sets their levels back
+"Mute" lowers the sound in a fifth of a second first and then sets the outputs' levels back
 under the mute; "unmute" starts them at zero and brings them up the same way. While every output
 is muted, a speaker with a cross and SOUND OFF stand under his core (both cores) and the corner
 orb, in white; they go with the unmute.

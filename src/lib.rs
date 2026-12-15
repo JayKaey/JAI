@@ -17,6 +17,7 @@ mod announcements;
 mod anti_repeat;
 mod app;
 mod app_icon;
+mod aside;
 mod audio_tags;
 mod appindex;
 mod audio_mixer;
@@ -897,10 +898,10 @@ pub fn run() -> ExitCode {
         info!("[KDE] My menu entry now names this program, so KDE lets me see and move windows");
     }
     // The window's icon is drawn, not loaded: it is drawn now, beside the start, so that the
-    // window does not wait for it later on the main thread.
-    let _ = std::thread::Builder::new().name("jai-icon".into()).spawn(|| {
-        let _ = gui::window_icon();
-    });
+    // window does not wait for it later on the main thread. (In a theme he saved it is drawn again
+    // once his themes are read: `app_icon::follow`.)
+    let theme = theme_store::resolve(&cfg.interface.hud_palette);
+    let _ = std::thread::Builder::new().name("jai-icon".into()).spawn(move || app_icon::wear(theme));
     let runtime = match crash_guard::runtime_builder().build() {
         Ok(rt) => rt,
         Err(e) => {
@@ -1526,6 +1527,8 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     gui::remember_placement(&store);
     store.save_now();
     tray::remove();
+    // (Windows that stepped aside for what he showed stand where they stood again.)
+    let _ = tokio::task::spawn_blocking(aside::give_back).await;
     // KDE: Plasma's desktop gets Sir's wallpaper back while the board still lies beneath it.
     #[cfg(unix)]
     let _ = kde::blocking(wallpaper::give_back_desktop).await;

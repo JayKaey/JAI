@@ -19,7 +19,7 @@ fn main() {
     println!("cargo:rerun-if-changed=assets/jai.rc");
     println!("cargo:rerun-if-changed=assets/jai.manifest");
     println!("cargo:rerun-if-changed=src");
-    // `app_icon::window_icon` (egui types) only exists in the application itself.
+    // `app_icon::worn` (his theme, egui types) only exists in the application itself.
     println!("cargo::rustc-check-cfg=cfg(jai_app)");
     println!("cargo:rustc-cfg=jai_app");
 
@@ -57,12 +57,12 @@ fn write_icon() {
             return;
         }
     }
-    let ico = app_icon::icon_ico();
+    let ico = app_icon::icon_ico(&app_icon::HIS);
     if std::fs::read(path).ok().as_deref() != Some(ico.as_slice()) {
         std::fs::write(path, &ico).expect("writing assets/jai_icon.ico");
     }
     // The same emblem as the phone app's icon (`tools/phone.sh` packs it).
-    let png = app_icon::encode_png(192, 192, &app_icon::render_icon_rgba(192));
+    let png = app_icon::encode_png(192, 192, &app_icon::render_icon_rgba(192, &app_icon::HIS));
     std::fs::create_dir_all("os/phone/res/mipmap").and_then(|_| std::fs::write("os/phone/res/mipmap/jai.png", png)).expect("writing os/phone/res/mipmap/jai.png");
 }
 

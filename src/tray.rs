@@ -122,11 +122,20 @@ fn dot_pixel(size: i32, i: usize, rgb: u32) -> Option<u32> {
     }
 }
 
+/// His icon as he wears it now (`app_icon::drawn`), `size` pixels wide, each 0xAARRGGBB, with the
+/// dot of `rgb` in its corner (0: none).
+pub(crate) fn icon_pixels(size: i32, rgb: u32) -> Vec<u32> {
+    let rgba = crate::app_icon::drawn(size as u32);
+    rgba.chunks_exact(4).enumerate().map(|(i, p)| dot_pixel(size, i, rgb).filter(|_| rgb != 0).unwrap_or(u32::from_be_bytes([p[3], p[0], p[1], p[2]]))).collect()
+}
+
 #[cfg(windows)]
 mod win {
     use super::{picked, TrayAction, TrayState, SINCE};
+    use crate::app_icon::Colours;
+    use crate::crash_guard::lock;
     use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, OnceLock};
     use tokio::sync::mpsc::UnboundedSender;
     use tracing::{info, warn};
     use windows::core::{w, PCWSTR};
@@ -135,10 +144,10 @@ mod win {
     use windows::Win32::UI::Shell::{Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW};
     use windows::Win32::UI::WindowsAndMessaging::{
         AllowSetForegroundWindow, AppendMenuW, CreatePopupMenu, CreateWindowExW, DefWindowProcW, DestroyMenu,
-        DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics, LoadIconW, LoadImageW, PostMessageW,
+        DispatchMessageW, FindWindowW, GetCursorPos, GetMessageW, GetSystemMetrics, PostMessageW,
         PostQuitMessage, RegisterClassW, RegisterWindowMessageW, SetForegroundWindow, SetMenuDefaultItem, TrackPopupMenu,
-        TranslateMessage, HICON, HMENU, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTCOLOR, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
-        MF_UNCHECKED, MSG, SM_CXSMICON, SM_CYSMICON, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
+        TranslateMessage, HICON, HMENU, MF_CHECKED, MF_GRAYED, MF_SEPARATOR, MF_STRING,
+        MF_UNCHECKED, MSG, SM_CXSMICON, TPM_BOTTOMALIGN, TPM_RETURNCMD, TPM_RIGHTBUTTON, WINDOW_EX_STYLE,
         WM_APP, WM_CONTEXTMENU, WM_DESTROY, WM_ENDSESSION, WM_LBUTTONUP, WM_NULL, WM_QUERYENDSESSION, WM_RBUTTONUP,
         WNDCLASSW, WS_OVERLAPPED,
     };
@@ -277,7 +286,7 @@ mod win {
             uID: ICON_ID,
             uFlags: NIF_ICON | NIF_MESSAGE | NIF_TIP,
             uCallbackMessage: WM_TRAY,
-            hIcon: load_icon(),
+            hIcon: icon(0).unwrap_or_default(),
             ..Default::default()
         };
         let tip = if crate::platform::in_test_session() { "J.A.I. — test run (starting him ends it)" } else { "J.A.I. — online" };
@@ -286,78 +295,36 @@ mod win {
         Shell_NotifyIconW(NIM_ADD, &data).as_bool()
     }
 
-    /// Icon resource 1 (assets/jai_icon.ico, embedded by build.rs) at the small-icon size.
-    unsafe fn load_icon() -> HICON {
-        if let Ok(module) = GetModuleHandleW(PCWSTR::null()) {
-            let (cx, cy) = (GetSystemMetrics(SM_CXSMICON), GetSystemMetrics(SM_CYSMICON));
-            // MAKEINTRESOURCE(1): an integer id in a pointer, never dereferenced.
-            let resource = PCWSTR(std::ptr::without_provenance(1));
-            if let Ok(handle) = LoadImageW(HINSTANCE(module.0), resource, IMAGE_ICON, cx, cy, LR_DEFAULTCOLOR) {
-                if !handle.is_invalid() {
-                    return HICON(handle.0);
-                }
-            }
-        }
-        LoadIconW(HINSTANCE(0), IDI_APPLICATION).unwrap_or_default()
+    /// The icon with the dot of `rgb` (0: none), at the notification area's size.
+    unsafe fn icon(rgb: u32) -> Option<HICON> {
+        let size = GetSystemMetrics(SM_CXSMICON);
+        crate::win32::icon_of(size, &super::icon_pixels(size, rgb))
     }
 
-    /// The colour of the dot the icon shows (0xRRGGBB, 0: none yet).
-    static DOT: AtomicU32 = AtomicU32::new(0);
-    static DOTTED: AtomicIsize = AtomicIsize::new(0);
+    /// What it shows: the colour of its dot (0xRRGGBB) and the colours it is drawn in.
+    static SHOWN: Mutex<Option<(u32, Colours)>> = Mutex::new(None);
+    static ICON: AtomicIsize = AtomicIsize::new(0);
 
-    /// Once a second: a new icon when his state's colour has changed.
+    /// Once a second: a new icon when his state's colour or his theme has changed.
     unsafe fn refresh_icon(hwnd: HWND) {
+        use windows::Win32::UI::WindowsAndMessaging::DestroyIcon;
         let Some(tray) = TRAY.get() else { return };
-        let colour = super::dot_colour((tray.state)());
-        if DOT.load(Ordering::Acquire) == colour {
+        let look = (super::dot_colour((tray.state)()), crate::app_icon::colours());
+        if *lock(&SHOWN) == Some(look) {
             return;
         }
-        let Some(icon) = dotted_icon(colour) else { return };
+        let Some(icon) = icon(look.0) else { return };
         let data = NOTIFYICONDATAW { cbSize: std::mem::size_of::<NOTIFYICONDATAW>() as u32, hWnd: hwnd, uID: ICON_ID, uFlags: NIF_ICON, hIcon: icon, ..Default::default() };
         // (Kept only once Windows took it: a refused icon is tried again next second.)
         if !Shell_NotifyIconW(windows::Win32::UI::Shell::NIM_MODIFY, &data).as_bool() {
-            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(icon);
+            let _ = DestroyIcon(icon);
             return;
         }
-        DOT.store(colour, Ordering::Release);
-        let old = DOTTED.swap(icon.0, Ordering::AcqRel);
+        *lock(&SHOWN) = Some(look);
+        let old = ICON.swap(icon.0, Ordering::AcqRel);
         if old != 0 {
-            let _ = windows::Win32::UI::WindowsAndMessaging::DestroyIcon(HICON(old));
+            let _ = DestroyIcon(HICON(old));
         }
-    }
-
-    /// The app icon with a dot of `rgb` in its lower right corner (a dark rim keeps it apart).
-    unsafe fn dotted_icon(rgb: u32) -> Option<HICON> {
-        use windows::Win32::Graphics::Gdi::{CreateBitmap, DeleteObject, GetDC, GetDIBits, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB, DIB_RGB_COLORS};
-        use windows::Win32::UI::WindowsAndMessaging::{CreateIconIndirect, DestroyIcon, GetIconInfo, ICONINFO};
-        let base = load_icon();
-        let mut info = ICONINFO::default();
-        let got = GetIconInfo(base, &mut info);
-        let _ = DestroyIcon(base);
-        got.ok()?;
-        let size = GetSystemMetrics(SM_CXSMICON);
-        let header = BITMAPINFOHEADER { biSize: std::mem::size_of::<BITMAPINFOHEADER>() as u32, biWidth: size, biHeight: -size, biPlanes: 1, biBitCount: 32, biCompression: BI_RGB.0, ..Default::default() };
-        let mut bmi = BITMAPINFO { bmiHeader: header, ..Default::default() };
-        let mut px = vec![0u32; (size * size) as usize];
-        let dc = GetDC(HWND(0));
-        let read = GetDIBits(dc, info.hbmColor, 0, size as u32, Some(px.as_mut_ptr().cast()), &mut bmi, DIB_RGB_COLORS);
-        ReleaseDC(HWND(0), dc);
-        DeleteObject(info.hbmColor);
-        DeleteObject(info.hbmMask);
-        if read != size {
-            return None;
-        }
-        for (i, p) in px.iter_mut().enumerate() {
-            if let Some(dot) = super::dot_pixel(size, i, rgb) {
-                *p = dot;
-            }
-        }
-        let colour = CreateBitmap(size, size, 1, 32, Some(px.as_ptr().cast()));
-        let mask = CreateBitmap(size, size, 1, 1, None);
-        let icon = CreateIconIndirect(&ICONINFO { fIcon: true.into(), hbmMask: mask, hbmColor: colour, ..Default::default() });
-        DeleteObject(colour);
-        DeleteObject(mask);
-        icon.ok()
     }
 
     unsafe fn show_menu(hwnd: HWND) {
@@ -420,7 +387,7 @@ mod win {
             _ if msg != 0 && msg == TASKBAR_CREATED.load(Ordering::Acquire) => {
                 // Explorer restarted: the icon has to be added again (and its dot).
                 add_icon(hwnd);
-                DOT.store(0, Ordering::Release);
+                *lock(&SHOWN) = None;
                 LRESULT(0)
             }
             _ if msg != 0 && msg == SHOW_HUD.load(Ordering::Acquire) => {
@@ -442,7 +409,7 @@ mod win {
 /// HUD shown), and a scripted session's, which Sir's own J.A.I. asks to give way.
 #[cfg(not(windows))]
 mod sni {
-    use super::{dot_colour, dot_pixel, menu_lines, picked, TrayAction, TrayState, SINCE};
+    use super::{dot_colour, menu_lines, picked, TrayAction, TrayState, SINCE};
     use std::collections::HashMap;
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::OnceLock;
@@ -580,10 +547,10 @@ mod sni {
                 }
                 watcher = owner;
             }
-            // (The icon's dot and the menu's ticks follow his state.)
-            let state = now();
-            if shown != Some(state) {
-                shown = Some(state);
+            // (The icon's dot and the menu's ticks follow his state, its colours his theme.)
+            let (state, worn) = (now(), crate::app_icon::colours());
+            if shown != Some((state, worn)) {
+                shown = Some((state, worn));
                 DOT.store(dot_colour(state), Ordering::Release);
                 REVISION.fetch_add(1, Ordering::AcqRel);
                 let _ = bus.emit_signal(None::<&str>, ITEM, "org.kde.StatusNotifierItem", "NewIcon", &());
@@ -595,18 +562,7 @@ mod sni {
 
     /// The app icon at a few sizes, with its dot, as the tray takes it: ARGB in network order.
     fn icon(rgb: u32) -> Vec<(i32, i32, Vec<u8>)> {
-        static BASE: OnceLock<Vec<(i32, Vec<u8>)>> = OnceLock::new();
-        let base = BASE.get_or_init(|| [22, 32, 64].into_iter().map(|size| (size, crate::app_icon::render_icon_rgba(size as u32))).collect());
-        base.iter()
-            .map(|(size, rgba)| {
-                let argb = rgba
-                    .chunks_exact(4)
-                    .enumerate()
-                    .flat_map(|(i, p)| dot_pixel(*size, i, rgb).filter(|_| rgb != 0).unwrap_or(u32::from_be_bytes([p[3], p[0], p[1], p[2]])).to_be_bytes())
-                    .collect();
-                (*size, *size, argb)
-            })
-            .collect()
+        [22, 32, 64].map(|size| (size, size, super::icon_pixels(size, rgb).into_iter().flat_map(u32::to_be_bytes).collect())).into()
     }
 
     struct Item;

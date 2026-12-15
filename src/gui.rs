@@ -643,7 +643,7 @@ pub fn show_devices() {
 pub fn run_installer(rt: Handle, config: crate::config::ConfigStore, into: std::path::PathBuf) -> Result<(), String> {
     let brain = config.read(|c| crate::runtime::model_file(&c.primary_model).trim_end_matches(".gguf").to_string());
     login_view::installing(config.read(|c| c.main_pc.clone()), crate::installer::logged_in(&config), brain, &into);
-    let viewport = egui::ViewportBuilder::default().with_title("Install J.A.I.").with_app_id("jai").with_inner_size([520.0, 560.0]).with_min_inner_size([440.0, 480.0]).with_decorations(false).with_icon(Arc::new(window_icon().unwrap_or_default()));
+    let viewport = egui::ViewportBuilder::default().with_title("Install J.A.I.").with_app_id("jai").with_inner_size([520.0, 560.0]).with_min_inner_size([440.0, 480.0]).with_decorations(false).with_icon(crate::app_icon::window_icon());
     let options = eframe::NativeOptions {
         viewport,
         renderer: eframe::Renderer::Glow,
@@ -1122,7 +1122,7 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
     // (One icon for all of them, the same `Arc` in every frame: egui tells icons apart by
     // their `Arc`, and with a fresh one per frame each window had its icon set anew sixty
     // times a second.)
-    builder.icon = shared_icon();
+    builder.icon = Some(crate::app_icon::window_icon());
     // The corner orb places itself, frame by frame: it is no window that opens somewhere. (As
     // one, it was placed anew every two seconds, off his windows until 3.5.1 and with them
     // making way for it after: seen live 2026-12-01, "comes up at" again and again.)
@@ -1141,7 +1141,7 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
         let comes_up = before.or_else(|| code[0].zip(code[1]).map(|([x, y], [w, h])| [x, y, w, h].map(|v| (v * scale).round() as i32)));
         if let Some([x, y, w, h]) = comes_up {
             info!("[HUD] '{title}' comes up at {x},{y} ({w}\u{d7}{h}){}", if before.is_some() { ", where Sir put it" } else { "" });
-            crate::own_windows::make_room([x, y, x + w, y + h], None);
+            crate::aside::clear(title, [x, y, x + w, y + h]);
         }
         before
     };
@@ -1182,6 +1182,12 @@ pub(crate) fn for_test_session(builder: egui::ViewportBuilder) -> egui::Viewport
 fn points_scale() -> f32 {
     let scale = wm::primary_screen().2;
     (scale * context().map_or(1.0, |ctx| ctx.zoom_factor())).max(0.1)
+}
+
+/// A rect on the screen in points as its pixels (left, top, right, bottom).
+fn in_pixels(rect: Rect) -> [i32; 4] {
+    let scale = points_scale();
+    [rect.left(), rect.top(), rect.right(), rect.bottom()].map(|v| (v * scale).round() as i32)
 }
 
 /// Where the board's own top-left corner is on the screen (points); the HUD says so every
@@ -1266,10 +1272,7 @@ fn room_to_grow(ctx: &egui::Context, title: &str, height: f32) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(asked, height));
-    let scale = points_scale();
-    let room = Rect::from_min_size(at.min, vec2(at.width(), height));
-    let keep = crate::own_windows::list().into_iter().find(|w| w.title == title).map(|w| w.hwnd);
-    crate::own_windows::make_room([room.left(), room.top(), room.right(), room.bottom()].map(|v| (v * scale).round() as i32), keep);
+    crate::own_windows::make_room(in_pixels(Rect::from_min_size(at.min, vec2(at.width(), height))), title);
 }
 
 /// Where a window of JAI's own that has no place of its own opens (points): in the middle of
@@ -1308,7 +1311,7 @@ fn place_where_sir_works(builder: &egui::ViewportBuilder) -> Option<Rect> {
     } else {
         let standing: Vec<String> = crate::own_windows::list().into_iter().map(|w| w.title).collect();
         make_way_before_shown(work, at, places.iter_mut().filter(|(t, _)| !standing.contains(t)).map(|(_, (rect, _))| rect));
-        crate::own_windows::make_room([at.left(), at.top(), at.right(), at.bottom()].map(|v| (v * scale).round() as i32), None);
+        crate::aside::clear(&title, in_pixels(at));
     }
     info!("[HUD] '{title}' opens at {:.0},{:.0}, in the middle of its monitor", at.min.x, at.min.y);
     places.insert(title, (at, now));
@@ -1350,7 +1353,7 @@ fn open_window(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) -> Result<(
         .with_fullscreen(fullscreen && !quiet)
         .with_maximized(maximized && !fullscreen && !quiet && !background)
         .with_window_level(if background { egui::viewport::WindowLevel::Normal } else { level })
-        .with_icon(Arc::new(window_icon().unwrap_or_default()))
+        .with_icon(crate::app_icon::window_icon())
         // (As the background he never takes the keyboard.)
         .with_active(!quiet && !background);
     // KDE: as the background, a window of the desktop's own type, to lie beneath Plasma's desktop
@@ -1419,6 +1422,7 @@ fn pace_by_the_screen(ctx: &egui::Context) {
                 // (And a press in any window of his: what opens next opens on that monitor.)
                 if ctx.input(|i| i.pointer.any_pressed()) {
                     crate::wallpaper::note_click();
+                    crate::aside::asked();
                 }
             }
         }),
@@ -1578,19 +1582,6 @@ fn min_size(layout: HudLayout) -> Vec2 {
         HudLayout::Full | HudLayout::Compact => vec2(640.0, 420.0),
         HudLayout::Orb => vec2(220.0, 240.0),
     }
-}
-
-/// The gyroscope emblem icon (256 px) for the HUD and JAI's other windows; rendered once, as
-/// the HUD opens (rendered at the first detach instead, it froze the HUD for a second).
-pub(crate) fn window_icon() -> Option<egui::IconData> {
-    static ICON: std::sync::OnceLock<egui::IconData> = std::sync::OnceLock::new();
-    Some(ICON.get_or_init(crate::app_icon::window_icon).clone())
-}
-
-/// That icon as the one `Arc` every window of JAI's own carries (`for_test_session`).
-fn shared_icon() -> Option<Arc<egui::IconData>> {
-    static ICON: std::sync::OnceLock<Option<Arc<egui::IconData>>> = std::sync::OnceLock::new();
-    ICON.get_or_init(|| window_icon().map(Arc::new)).clone()
 }
 
 /// How the HUD window starts.
@@ -2652,6 +2643,13 @@ impl HudApp {
         if crate::theme_store::follow(&current.hud_palette) {
             info!("[THEME] {}", current.hud_palette);
         }
+        // (Every window's builder brings the icon with it; the board's own window is made once.)
+        crate::app_icon::follow();
+        let icon = crate::app_icon::window_icon();
+        if !Arc::ptr_eq(&icon, &self.icon) {
+            self.icon = icon.clone();
+            ctx.send_viewport_cmd_to(ViewportId::ROOT, egui::ViewportCommand::Icon(Some(icon)));
+        }
         #[cfg(target_os = "linux")]
         crate::plasma_colours::follow(&self.rt, current.plasma_colours, &current.hud_palette);
         let fading = crate::holo_theme::fading();
@@ -2869,6 +2867,8 @@ impl HudApp {
             .with_app_id("jai")
             .with_decorations(false)
             .with_transparent(true)
+            // (No window to KWin's effects: they put a frame round its see-through rest. Seen 2026-12-14.)
+            .with_window_type(egui::X11WindowType::Utility)
             .with_taskbar(false)
             .with_resizable(false)
             .with_window_level(if iface.orb_on_top { egui::viewport::WindowLevel::AlwaysOnTop } else { egui::viewport::WindowLevel::Normal })
@@ -4017,6 +4017,8 @@ struct HudApp {
     /// `[ CORE ]` / "show me your core": the 3D module sphere.
     core: crate::holo_mind::MindView,
     core_open: bool,
+    /// As of the last frame: the windows over the core view stepped aside for it.
+    core_shown: bool,
     /// Frames drawn, and the fullscreen watchdog's last check / re-applications.
     frames: u64,
     fullscreen_check: Instant,
@@ -4044,6 +4046,8 @@ struct HudApp {
     centre_covered: bool,
     /// How far the text console has slid in (0-1).
     console_slide: f32,
+    /// The icon the board's window wears (`app_icon`).
+    icon: Arc<egui::IconData>,
     /// `holo_theme::generation()` the palette was built at.
     theme_generation: u64,
     /// `[ PIN ]`: the console stays in front and Esc leaves it open.
@@ -4562,6 +4566,7 @@ impl HudApp {
             board: crate::hud_board::BoardView::default(),
             core: crate::holo_mind::MindView::default(),
             core_open: false,
+            core_shown: false,
             console_open: false,
             console_anim: Default::default(),
             console: Arc::new(Mutex::new(ConsoleText { foot: 46.0, ..ConsoleText::default() })),
@@ -4581,6 +4586,7 @@ impl HudApp {
             comms_offset: Vec2::ZERO,
             centre_covered: false,
             console_slide: 0.0,
+            icon: crate::app_icon::window_icon(),
             theme_generation: 0,
             console_pinned: false,
             console_at_edge: true,
@@ -5066,7 +5072,9 @@ impl HudApp {
             }
             let area = board_area(screen, if system { SYSTEM_COLUMN + 16.0 } else { 0.0 }, self.console_reserve());
             self.board_area_now = area;
-            for cmd in std::mem::take(&mut *lock(&CORE_REQUESTS)) {
+            let asked = std::mem::take(&mut *lock(&CORE_REQUESTS));
+            let again = !asked.is_empty();
+            for cmd in asked {
                 use crate::holo_mind::CoreCommand;
                 match cmd {
                     CoreCommand::Open(open) => self.core_open = open,
@@ -5076,6 +5084,15 @@ impl HudApp {
                     }
                 }
             }
+            // (The core view lies on the desktop, behind every window: those over it step aside, and
+            // again whenever Sir asks for it again.)
+            if self.core_open && (again || !self.core_shown) && self.as_background() {
+                let room = crate::holo_mind::MindView::room(area);
+                crate::aside::clear(crate::aside::CORE, in_pixels(Rect::from_min_max(board_to_screen(ctx, room.min), board_to_screen(ctx, room.max))));
+            } else if !self.core_open && self.core_shown {
+                crate::aside::closed(crate::aside::CORE);
+            }
+            self.core_shown = self.core_open;
             // The emblem stays in the middle of the screen. It leaves it for a report on the
             // board (whose blocks are laid out around its corner), for a feature panel on the
             // centre stage (the radar, the disk map, the Earth) and when Sir tells it to get out
@@ -6667,6 +6684,7 @@ impl HudApp {
         // (Those Sir pinned on top stay there, and where each stands is kept for its next
         // opening: looked after every couple of seconds.)
         crate::own_windows::tend();
+        crate::aside::tend();
         // JAI's tool views: ROSE blocks inside the HUD, or their own OS windows when detached.
         crate::hud_dock::begin_frame();
         // "Move it to the middle", "full screen the Earth": where his views go, this frame.
@@ -9406,10 +9424,7 @@ pub(crate) fn text_block(ctx: &egui::Context, id: &str, title: &str, size: [f32;
 /// A block's window as it opens: its title in the taskbar, its size, no frame of Windows'.
 fn block_builder(title: &str, size: [f32; 2]) -> egui::ViewportBuilder {
     let name = title.split("//").next().unwrap_or(title).trim();
-    let mut builder = egui::ViewportBuilder::default().with_title(format!("{name} \u{2014} J.A.I.")).with_app_id("jai").with_inner_size(size).with_min_inner_size([320.0, 180.0]).with_decorations(false);
-    if let Some(icon) = window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = egui::ViewportBuilder::default().with_title(format!("{name} \u{2014} J.A.I.")).with_app_id("jai").with_inner_size(size).with_min_inner_size([320.0, 180.0]).with_decorations(false);
     for_test_session(builder)
 }
 
@@ -10575,6 +10590,7 @@ impl HudApp {
             .with_app_id("jai")
             .with_decorations(false)
             .with_transparent(true)
+            .with_window_type(egui::X11WindowType::Utility)
             .with_taskbar(false)
             .with_resizable(false)
             .with_window_level(egui::viewport::WindowLevel::AlwaysOnTop)

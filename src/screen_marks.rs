@@ -12,7 +12,7 @@ use eframe::egui::{self, pos2, vec2, Align2, Color32, Painter, Pos2, Rect, Shape
 use crate::holo::{self, Face};
 use crate::holo_motion::{ease_out_cubic, phase};
 
-const TITLE: &str = "J.A.I. screen marks";
+pub const TITLE: &str = "J.A.I. screen marks";
 /// How long the brackets stand round a window he reads, and the marks on the lines he talks about.
 const LOOKING: Duration = Duration::from_millis(1400);
 const MARKED: Duration = Duration::from_secs(8);
@@ -64,6 +64,7 @@ pub fn show(ctx: &egui::Context) {
         .with_title(TITLE)
         .with_decorations(false)
         .with_transparent(true)
+        .with_window_type(egui::X11WindowType::Utility)
         .with_always_on_top()
         .with_mouse_passthrough(true)
         .with_taskbar(false)

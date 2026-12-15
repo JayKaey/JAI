@@ -539,8 +539,8 @@ mod tests {
     }
 
     /// Speaking, he is his voice alone (Sir, 2026-12-14: "the new talking animation shouldnt
-    /// look at all like the old one"): of all that his rings draw brightly nothing stays, and
-    /// the veils of his voice stand there as bright, all the while he speaks.
+    /// look at all like the old one"): where his rings drew brightly it is no brighter than beside
+    /// that, and the veils of his voice stand there as bright, all the while he speaks.
     #[test]
     fn snapshot_core_speaking() {
         let _look = crate::holo_theme::look_for_pictures();
@@ -560,7 +560,16 @@ mod tests {
         let light = |picture: &image::RgbImage| picture.pixels().map(of).sum::<u64>();
         let mut core = Core::new(Pose::Front);
         let rest = draw(&core, "STANDING BY");
-        let rings = rest.pixels().filter(|p| bright(p)).count();
+        // How much more of his rings is bright where they stand than a little further in and out.
+        // (His veils are as bright and cross their places by chance.)
+        let rings = |picture: &image::RgbImage| {
+            let lit = |by: f32| {
+                let there = |x: u32, y: u32| centre + (pos2(x as f32, y as f32) - centre) * by;
+                rest.enumerate_pixels().filter(|(x, y, was)| bright(was) && bright(picture.get_pixel(there(*x, *y).x as u32, there(*x, *y).y as u32))).count() as f32
+            };
+            2.0 * lit(1.0) / (lit(0.94) + lit(1.06)).max(1.0)
+        };
+        assert!(rings(&rest) > 6.0, "his rings at rest are not told from what is beside them: {}", rings(&rest));
         core.set_mood(crate::holo_core::Mood::Speaking);
         let mut moments = vec![rest.clone()];
         for k in 0..3 {
@@ -568,8 +577,7 @@ mod tests {
                 core.tick(1.0 / 30.0, 0.6, false);
             }
             let now = draw(&core, "SPEAKING");
-            let stayed = rest.pixels().zip(now.pixels()).filter(|(was, is)| bright(was) && bright(is)).count();
-            assert!(stayed * 4 < rings, "{stayed} of the {rings} bright points of his rings are still bright");
+            assert!(rings(&now) < 2.0, "his rings are still there: {} times as bright as beside them", rings(&now));
             // (All of its light, not its brightest points: those differ from theme to theme.)
             assert!(light(&now) * 4 > light(&rest), "his voice is there instead: {} of light beside {}", light(&now), light(&rest));
             moments.push(now);
@@ -712,7 +720,7 @@ mod tests {
         // hand may leave them.
         for kind in [crate::holo_mind::CoreKind::Brain, crate::holo_mind::CoreKind::Files, crate::holo_mind::CoreKind::Rings] {
             sphere.apply(crate::holo_mind::CoreCommand::Kind(kind));
-            sphere.drag(vec2(40.0, -260.0), 1.0 / 60.0);
+            sphere.drag(vec2(80.0, -520.0), 250.0);
             let mut snap = Snapshot::new(vec2(W, H));
             let canvas = snap.render(12, |ctx| {
                 crate::gui::paint_canvas(ctx);

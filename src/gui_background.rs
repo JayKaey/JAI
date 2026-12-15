@@ -14,7 +14,7 @@ use eframe::egui::{self, Align, Frame, Layout, Margin, RichText, Ui, ViewportBui
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 
 /// The window's id among his views.
 const ID: &str = "background";
@@ -179,10 +179,7 @@ pub(super) fn show(ctx: &egui::Context, config: &ConfigStore) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Background — J.A.I.").with_app_id("jai").with_inner_size([640.0, 500.0]).with_min_inner_size([540.0, 420.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Background — J.A.I.").with_app_id("jai").with_inner_size([640.0, 500.0]).with_min_inner_size([540.0, 420.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let config = config.clone();
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {

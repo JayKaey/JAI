@@ -20,7 +20,7 @@ use crate::protocols::{self, Protocol, ProtocolStore, Step};
 use crate::sound_sense::Sound;
 use eframe::egui::{self, vec2, Align, Color32, Frame, Label, Layout, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
+use std::sync::{LazyLock, Mutex, MutexGuard};
 
 /// The window's id among his views.
 const ID: &str = "protocols";
@@ -880,10 +880,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runti
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Protocols — J.A.I.").with_app_id("jai").with_inner_size([900.0, 680.0]).with_min_inner_size([720.0, 520.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Protocols — J.A.I.").with_app_id("jai").with_inner_size([900.0, 680.0]).with_min_inner_size([720.0, 520.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
         crate::crash_guard::guard("protocols", || {

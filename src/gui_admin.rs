@@ -12,7 +12,7 @@ use crate::{holo_frame, holo_kit, holo_ui};
 use eframe::egui::{self, pos2, vec2, Color32, Frame, Margin, RichText, Sense, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, Once};
+use std::sync::{Mutex, MutexGuard, Once};
 use tokio::runtime::Handle;
 
 const ID: &str = "admin";
@@ -119,10 +119,7 @@ pub(super) fn show(ctx: &egui::Context, app: &Jai, rt: &Handle) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Admin — J.A.I.").with_app_id("jai").with_inner_size([720.0, 680.0]).with_min_inner_size([460.0, 360.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Admin — J.A.I.").with_app_id("jai").with_inner_size([720.0, 680.0]).with_min_inner_size([460.0, 360.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let config = app.config().clone();
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
@@ -281,10 +278,7 @@ fn show_sign_in(ctx: &egui::Context, config: &ConfigStore, rt: &Handle) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Admin sign-in — J.A.I.").with_app_id("jai").with_inner_size([480.0, 420.0]).with_min_inner_size([380.0, 340.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Admin sign-in — J.A.I.").with_app_id("jai").with_inner_size([480.0, 420.0]).with_min_inner_size([380.0, 340.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let (config, rt) = (config.clone(), rt.clone());
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {

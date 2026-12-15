@@ -1004,20 +1004,29 @@ mod imp {
     /// Mutes or unmutes every output `pick` (its id, its description, whether it is muted now)
     /// chooses. The ids (sink names) of those it changed.
     pub fn outputs_mute(muted: bool, pick: &dyn Fn(&str, &str, bool) -> bool) -> Result<Vec<String>, String> {
-        Ok(items("sinks")?
+        let picked: Vec<String> = items("sinks")?
             .iter()
-            .filter_map(|d| Some((d["name"].as_str()?.to_string(), d["description"].as_str().unwrap_or(""), d["mute"].as_bool().unwrap_or(false))))
-            .filter(|(id, name, now)| pick(id.as_str(), *name, *now) && pactl(&["set-sink-mute", id.as_str(), mute_arg(muted)]).is_ok())
-            .map(|(id, ..)| id)
-            .collect())
+            .filter_map(|d| Some((d["name"].as_str()?, d["description"].as_str().unwrap_or(""), d["mute"].as_bool().unwrap_or(false))))
+            .filter(|(id, name, now)| pick(id, name, *now))
+            .map(|(id, ..)| id.to_string())
+            .collect();
+        let done = at_once(&picked, |id| pactl(&["set-sink-mute", id, mute_arg(muted)]));
+        Ok(picked.into_iter().zip(done).filter(|(_, done)| done.is_ok()).map(|(id, _)| id).collect())
     }
 
     /// Sets the level (0-1) of each output by its sink name; its mute stays as it is.
     pub fn set_output_levels(levels: &[(String, f32)]) -> Result<(), String> {
-        for (id, level) in levels {
-            pactl(&["set-sink-volume", id, &format!("{:.0}%", level.clamp(0.0, 1.0) * 100.0)])?;
-        }
-        Ok(())
+        at_once(levels, |(id, level)| pactl(&["set-sink-volume", id, &format!("{:.0}%", level.clamp(0.0, 1.0) * 100.0)])).into_iter().try_for_each(|done| done.map(|_| ()))
+    }
+
+    /// `pactl` for every output at the same time: one after the other, the twenty of an audio
+    /// router took a second.
+    fn at_once<T: Sync>(outputs: &[T], call: impl Fn(&T) -> Result<String, String> + Sync) -> Vec<Result<String, String>> {
+        let call = &call;
+        std::thread::scope(|s| {
+            let calls: Vec<_> = outputs.iter().map(|output| s.spawn(move || call(output))).collect();
+            calls.into_iter().map(|c| c.join().unwrap_or_else(|_| Err("pactl: the call broke off".into()))).collect()
+        })
     }
 
     fn device_name(devices: &[Value], index: u64) -> Option<String> {
@@ -1658,27 +1667,42 @@ async fn every_output_mute(muted: bool) {
 }
 
 /// How long "mute" takes the sound down before the mute, and "unmute" brings it back up.
-const MUTE_FADE: std::time::Duration = std::time::Duration::from_millis(500);
-const MUTE_FADE_STEPS: u32 = 10;
+const MUTE_FADE: std::time::Duration = std::time::Duration::from_millis(200);
+const MUTE_FADE_STEPS: u32 = 5;
 
 /// One mute or unmute at a time: the next one waits for the fade of the one before.
 static MUTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// The outputs a mute (or unmute) fades, by id, at the level each keeps: the default one and
-/// every one `every_output_mute` switches, as long as it has a level to fade.
+/// every one `every_output_mute` switches, as long as it has a level to fade. Where real ones
+/// are among them, those alone: what an audio router's channels play is heard through them.
+/// (Twenty channels in ten steps took twelve seconds, Sir, 2026-12-14.)
 fn fading_outputs(outputs: &[OutputDevice], muted: bool, silenced: &[String]) -> Vec<(String, f32)> {
     let kept = if muted { kept_outputs(outputs.to_vec()) } else { Vec::new() };
-    outputs
+    let mut fading: Vec<&OutputDevice> = outputs
         .iter()
         .filter(|d| d.muted != muted && d.level > 0.005)
         .filter(|d| d.default || (!kept.contains(&d.name) && switches(muted, d.muted, (&d.id, &d.name), silenced)))
-        .map(|d| (d.id.clone(), d.level))
-        .collect()
+        .collect();
+    let real = |d: &OutputDevice| ["alsa_output.", "bluez_output."].iter().any(|kind| d.id.starts_with(kind));
+    if fading.iter().any(|d| real(d)) {
+        fading.retain(|d| d.default || real(d));
+    }
+    fading.into_iter().map(|d| (d.id.clone(), d.level)).collect()
 }
 
-/// The fading outputs at `share` of their own levels, their mutes left alone. (On the pretend
-/// mixer the master stands for them all, and nothing waits.)
-async fn fade_step(fading: &[(String, f32)], share: f32, wait: bool) {
+/// The fading outputs brought down (or `up`) in `MUTE_FADE`. Each step has its own moment, so
+/// what the calls take is part of the fade, not added to it.
+async fn fade_outputs(fading: &[(String, f32)], up: bool) {
+    let start = tokio::time::Instant::now();
+    for along in fade_points(MUTE_FADE_STEPS) {
+        fade_step(fading, if up { along } else { 1.0 - along }, Some(start + MUTE_FADE.mul_f32(along))).await;
+    }
+}
+
+/// The fading outputs at `share` of their own levels, their mutes left alone, not before `due`.
+/// (On the pretend mixer the master stands for them all, and nothing waits.)
+async fn fade_step(fading: &[(String, f32)], share: f32, due: Option<tokio::time::Instant>) {
     let levels: Vec<(String, f32)> = fading.iter().map(|(id, level)| (id.clone(), level * share)).collect();
     let on_bench = {
         let mut bench = bench_lock();
@@ -1690,15 +1714,15 @@ async fn fade_step(fading: &[(String, f32)], share: f32, wait: bool) {
     if on_bench || levels.is_empty() {
         return;
     }
-    if wait {
-        tokio::time::sleep(MUTE_FADE / MUTE_FADE_STEPS).await;
+    if let Some(due) = due {
+        tokio::time::sleep_until(due).await;
     }
     if let Err(e) = com(move || imp::set_output_levels(&levels)).await {
         warn!("[MIXER] A mute's fade went wrong: {e}");
     }
 }
 
-/// "Mute" takes the sound down over half a second, then mutes and puts each level back under the
+/// "Mute" takes the sound down in a moment, then mutes and puts each level back under the
 /// mute; "unmute" unmutes at zero and brings it back up to where it was. Never a cut (Sir,
 /// 2026-12-03). The undo and "loud again" see the volumes as they were, not on their way down.
 pub async fn set_master_mute(muted: bool) -> Result<String, String> {
@@ -1716,21 +1740,17 @@ pub async fn set_master_mute(muted: bool) -> Result<String, String> {
         remember(Target::Master, before);
     }
     if muted {
-        for along in fade_points(MUTE_FADE_STEPS) {
-            fade_step(&fading, 1.0 - along, true).await;
-        }
+        fade_outputs(&fading, false).await;
     } else {
-        fade_step(&fading, 0.0, false).await;
+        fade_step(&fading, 0.0, None).await;
     }
     let seen = changes();
     let out = master_change(None, Some(muted), None, |_, m| if m { "All sound muted.".into() } else { "Sound unmuted.".into() }).await;
     every_output_mute(muted).await;
     if muted {
-        fade_step(&fading, 1.0, false).await;
+        fade_step(&fading, 1.0, None).await;
     } else {
-        for along in fade_points(MUTE_FADE_STEPS) {
-            fade_step(&fading, along, true).await;
-        }
+        fade_outputs(&fading, true).await;
     }
     if let Some(before) = before.filter(|_| changes() != seen && !fading.is_empty()) {
         if let Some(master) = last_change().iter_mut().find(|a| a.name == "Master") {
@@ -3189,6 +3209,12 @@ mod tests {
             d.muted = true;
         }
         assert_eq!(ids(fading_outputs(&desk, false, &["{Music (Elgato Virtual Audio)}".to_string()])), ["{Music (Elgato Virtual Audio)} 1", "{headset} 0.6"], "Sir's own muted speakers stay muted");
+        // Behind an audio router on Linux only what is heard fades: the real output (and the
+        // default one). Its twenty channels are muted all the same, at once.
+        let sink = |id: &str, default: bool| OutputDevice { id: id.into(), name: id.into(), default, level: 0.8, muted: false, peak: 0.0, apps: Vec::new() };
+        let mut desk: Vec<OutputDevice> = (0..20).map(|k| sink(&format!("router_channel_{k}"), k == 3)).collect();
+        desk.push(sink("alsa_output.usb-Muster_Headset.analog-stereo", false));
+        assert_eq!(ids(fading_outputs(&desk, true, &[])), ["router_channel_3 0.8", "alsa_output.usb-Muster_Headset.analog-stereo 0.8"]);
     }
 
     /// Sir, 2026-12-03: "keep Discord at 30 percent". Set as the app's session appears (and for

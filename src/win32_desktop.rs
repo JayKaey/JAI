@@ -10,8 +10,8 @@ use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, TRUE,
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, InternalGetWindowText,
-    IsIconic, IsWindow, IsWindowVisible, PostThreadMessageW, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, MSG,
-    MSLLHOOKSTRUCT, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostThreadMessageW, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, MSG,
+    MSLLHOOKSTRUCT, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
 
@@ -308,6 +308,18 @@ pub fn own_windows() -> Vec<OwnWindow> {
         .collect()
 }
 
+/// Other programs' windows with a title and a place in the taskbar, from the top down: each
+/// with its rect, and whether it is maximised and minimised.
+pub fn other_windows() -> Vec<(isize, [i32; 4], bool, bool)> {
+    let me = std::process::id();
+    let state = |w: crate::win32::WindowInfo| {
+        let hwnd = HWND(w.hwnd);
+        // SAFETY: plain queries on a handle from the enumeration.
+        Some((w.hwnd, rect_of(hwnd)?, unsafe { IsZoomed(hwnd) }.as_bool(), unsafe { IsIconic(hwnd) }.as_bool()))
+    };
+    crate::win32::app_windows().into_iter().filter(|w| w.pid != me && !shell_class(&w.class)).filter_map(state).collect()
+}
+
 /// Puts window `hwnd` behind every other window (in front of the desktop only), where it
 /// stands and without the focus.
 pub fn sink(hwnd: isize) {
@@ -481,11 +493,12 @@ pub fn close(hwnd: isize) {
 }
 
 /// Puts window `hwnd` at `[x, y, w, h]` on the screen, as it is in the order of the windows and
-/// without the focus (one step of a glide).
+/// without the focus (one step of a glide). Another program's is asked to go there, never
+/// waited for: one that hangs would hold the board.
 pub fn place(hwnd: isize, [x, y, w, h]: [i32; 4]) {
     // SAFETY: a move of a window handle; a stale one just fails.
     unsafe {
-        let _ = SetWindowPos(HWND(hwnd), HWND(0), x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE);
+        let _ = SetWindowPos(HWND(hwnd), HWND(0), x, y, w.max(1), h.max(1), SWP_NOZORDER | SWP_NOACTIVATE | SWP_ASYNCWINDOWPOS);
     }
 }
 

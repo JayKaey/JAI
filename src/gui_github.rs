@@ -9,7 +9,6 @@ use crate::holo::{self, Face};
 use crate::holo_block::Lamp;
 use crate::{holo_kit, holo_ui};
 use eframe::egui::{self, pos2, vec2, Align2, Frame, Margin, Rect, RichText, Sense, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
-use std::sync::Arc;
 use std::time::Duration;
 
 const ID: &str = "github_install";
@@ -208,10 +207,7 @@ pub(super) fn show(ctx: &egui::Context) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Installer — J.A.I.").with_app_id("jai").with_inner_size(SIZE).with_min_inner_size([440.0, 400.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Installer — J.A.I.").with_app_id("jai").with_inner_size(SIZE).with_min_inner_size([440.0, 400.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {
         crate::crash_guard::guard("github_install", || {

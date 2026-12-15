@@ -413,6 +413,9 @@ pub struct Light {
     feather: f32,
     /// Where this light spills, if it does ([`Light::glowing`]).
     bloom: Option<Bloom>,
+    /// It lies over other programs' windows (`CoreLook::crisp`): light that is only added shows
+    /// nothing on a bright one, so there it covers as much as it shines, and half again.
+    pub covers: bool,
     /// How strongly the bloom shows.
     pub spill: f32,
     warm: Color32,
@@ -420,7 +423,7 @@ pub struct Light {
 
 impl Light {
     pub fn new(p: &Painter) -> Self {
-        Self { mesh: Mesh::default(), feather: px(p), bloom: None, spill: 1.0, warm: theme().deep() }
+        Self { mesh: Mesh::default(), feather: px(p), bloom: None, covers: false, spill: 1.0, warm: theme().deep() }
     }
 
     /// Light with a bloom over `rect`: every ribbon and spark drawn also glows.
@@ -518,6 +521,26 @@ impl Light {
         }
     }
 
+    /// A hairline through `points`: a pixel wide, with soft edges, and no glow of its own. It
+    /// takes two thirds of a ribbon's triangles, for drawings of thousands of lines.
+    pub fn hair(&mut self, points: &[Pos2], colours: &[Color32], closed: bool) {
+        let n = points.len();
+        let mut last: Option<([u32; 3], Color32)> = None;
+        for k in 0..if closed { n + 1 } else { n } {
+            let i = k % n;
+            let (from, to) = if closed { ((i + n - 1) % n, (i + 1) % n) } else { (i.max(1) - 1, (i + 1).min(n - 1)) };
+            let d = points[to] - points[from];
+            let side = vec2(-d.y, d.x) * (1.2 * self.feather / d.length().max(1e-4));
+            let colour = colours[i.min(colours.len() - 1)];
+            let row = [self.vertex(points[i] - side, Color32::TRANSPARENT), self.vertex(points[i], colour), self.vertex(points[i] + side, Color32::TRANSPARENT)];
+            if let Some((was, _)) = last.filter(|(_, before)| brightness(*before).max(brightness(colour)) > 0.0) {
+                self.quad(was[0], was[1], row[0], row[1]);
+                self.quad(was[1], was[2], row[1], row[2]);
+            }
+            last = Some((row, colour));
+        }
+    }
+
     /// A ribbon of one colour.
     pub fn strip(&mut self, points: &[Pos2], closed: bool, width: f32, colour: Color32) {
         self.ribbon(points, &[colour], closed, width);
@@ -612,10 +635,10 @@ impl Light {
     /// A soft point of light.
     pub fn spark(&mut self, centre: Pos2, radius: f32, colour: Color32) {
         let mid = self.vertex(centre, colour);
-        let n = 10;
+        let n = (radius * 1.5).clamp(10.0, 40.0) as u32; // (A large one with ten sides looks cut.)
         let rim: Vec<u32> = (0..n).map(|i| self.vertex(polar(centre, radius, TAU * i as f32 / n as f32), Color32::TRANSPARENT)).collect();
         for i in 0..n {
-            self.mesh.add_triangle(mid, rim[i], rim[(i + 1) % n]);
+            self.mesh.add_triangle(mid, rim[i as usize], rim[((i + 1) % n) as usize]);
         }
         if let Some(bloom) = &mut self.bloom {
             bloom.point(centre, brightness(colour) * (radius * bloom.per_point).powi(2).clamp(0.3, 6.0));
@@ -635,9 +658,14 @@ impl Light {
         }
     }
 
-    pub fn paint(self, p: &Painter) {
+    pub fn paint(mut self, p: &Painter) {
         if let Some(bloom) = self.bloom {
             bloom.paint(p, self.spill);
+        }
+        if self.covers {
+            for c in self.mesh.vertices.iter_mut().map(|v| &mut v.color).filter(|c| c.a() == 0) {
+                *c = Color32::from_rgba_premultiplied(c.r(), c.g(), c.b(), (1.5 * 255.0 * brightness(*c)) as u8);
+            }
         }
         if !self.mesh.indices.is_empty() {
             p.add(Shape::mesh(self.mesh));

@@ -690,6 +690,7 @@ mod kde {
         conn.change_property8(PropMode::REPLACE, win, AtomEnum::WM_NAME, AtomEnum::STRING, TITLE.as_bytes()).expect("its title");
         conn.change_property32(PropMode::REPLACE, win, atom("_NET_WM_PID"), AtomEnum::CARDINAL, &[std::process::id()]).expect("its process");
         conn.change_property32(PropMode::REPLACE, win, motif, motif, &[2, 0, 0, 0, 0]).expect("no frame");
+        conn.change_property32(PropMode::REPLACE, win, atom("_NET_WM_WINDOW_TYPE"), AtomEnum::ATOM, &[atom("_NET_WM_WINDOW_TYPE_UTILITY")]).expect("its type");
         conn.flush().expect("sent");
         assert_eq!(crate::x11::own_window(TITLE), None, "X lists a window that was never shown");
         assert_eq!(crate::x11::tend_orb(TITLE, true, &CLICKS), Some(false), "his window is not found before it is shown");

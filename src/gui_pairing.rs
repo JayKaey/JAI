@@ -52,16 +52,13 @@ pub(super) fn show(ctx: &egui::Context, host: &WidgetHost) {
         frame(ctx, None, host);
         return;
     }
-    let mut builder = ViewportBuilder::default()
+    let builder = ViewportBuilder::default()
         .with_title("Mobile Satellite Pairing — J.A.I.")
         .with_app_id("jai")
         .with_inner_size([520.0, 700.0])
         .with_min_inner_size([420.0, 560.0])
         .with_transparent(true)
         .with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(std::sync::Arc::new(icon));
-    }
     let builder = super::for_test_session(builder);
     let host = host.clone();
     ctx.show_viewport_deferred(viewport_id(), builder, move |ctx, class| {

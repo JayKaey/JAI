@@ -9,18 +9,11 @@ use crate::app::Jai;
 use crate::hud::HudCommand;
 use crate::widgets::{self, BlockKind, DynamicWidgetSpec, NativeWindowSpec, TimerMode, WidgetKind};
 use eframe::egui::{
-    self, pos2, text::LayoutJob, vec2, Align, Color32, FontId, Frame, IconData, Layout, Margin, RichText, Rounding, Sense,
+    self, pos2, text::LayoutJob, vec2, Align, Color32, FontId, Frame, Layout, Margin, RichText, Rounding, Sense,
     TextFormat, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId,
 };
-use std::sync::{Arc, OnceLock};
 use std::time::Duration;
 use tokio::runtime::Handle;
-
-/// The window icon, decoded once (windows are re-registered every HUD frame).
-fn icon() -> Option<Arc<IconData>> {
-    static ICON: OnceLock<Option<Arc<IconData>>> = OnceLock::new();
-    ICON.get_or_init(|| super::window_icon().map(Arc::new)).clone()
-}
 
 /// Lets widgets send commands to JAI from any window.
 #[derive(Clone)]
@@ -824,9 +817,6 @@ pub(super) fn show_windows(ctx: &egui::Context, host: &WidgetHost) {
             // title moves it, the grip resizes it, the theme draws its border).
             .with_decorations(false)
             .with_window_level(if spec.always_on_top { egui::viewport::WindowLevel::AlwaysOnTop } else { egui::viewport::WindowLevel::Normal });
-        if let Some(icon) = icon() {
-            builder = builder.with_icon(icon);
-        }
         if let Some(pos) = position(&spec, native_ppp) {
             builder = builder.with_position(pos);
             super::placed_by_order();

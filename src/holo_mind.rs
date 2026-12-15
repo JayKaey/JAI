@@ -292,7 +292,7 @@ pub fn paint(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     }
     if gone > 0.002 {
         let full = r / 0.74;
-        let mut light = crate::holo_core::glow(p, id.with("voice"), c, full * 1.34, look.crisp);
+        let mut light = crate::holo_core::glow(p, id.with("voice"), c, full * 1.70, look.crisp);
         light.spill = crate::holo_voice::spill(look);
         crate::holo_voice::draw(&mut light, c, full, px(p), look);
         light.paint(p);
@@ -796,8 +796,11 @@ pub struct MindView {
     /// How the hand has turned it, in the view's own axes: a trackball, so it goes all the way
     /// round any way (Sir, 2026-11-26: "from every angle without getting stopped").
     hand: M3,
-    /// How fast the hand left it turning (radians a second), dying away.
-    drift: Vec2,
+    /// What the hand has asked of it and it has not turned yet (radians, across and down): it
+    /// follows softly, and goes on a little once it is let go.
+    owed: Vec2,
+    /// How fast it turns by itself now: it slows down and sets off again softly.
+    pace: f32,
     zoom: f32,
     zoom_target: f32,
     spin: f32,
@@ -806,7 +809,7 @@ pub struct MindView {
 
 impl Default for MindView {
     fn default() -> Self {
-        Self { yaw: 0.0, hand: IDENTITY, drift: Vec2::ZERO, zoom: 1.0, zoom_target: 1.0, spin: 1.0, kind: CoreKind::default() }
+        Self { yaw: 0.0, hand: IDENTITY, owed: Vec2::ZERO, pace: 1.0, zoom: 1.0, zoom_target: 1.0, spin: 1.0, kind: CoreKind::default() }
     }
 }
 
@@ -842,11 +845,10 @@ impl MindView {
         self.hand = orthonormal(mul(&mul(&rot_y(turn.x), &rot_x(turn.y)), &self.hand));
     }
 
-    /// The hand moved by `d` points over `dt` seconds.
-    pub fn drag(&mut self, d: Vec2, dt: f32) {
-        let turn = d * 0.008;
-        self.turn_by(turn);
-        self.drift = turn / dt.max(1e-3);
+    /// The hand moved by `d` points over the core of `radius`: it goes as far as if it were held.
+    /// (Sir, 2026-12-14, of how it moved: free to every side, but softer and calmer.)
+    pub fn drag(&mut self, d: Vec2, radius: f32) {
+        self.owed += d / radius.max(60.0);
     }
 
     /// How it is turned now: by hand, then a little from above, then about its own axis.
@@ -865,17 +867,30 @@ impl MindView {
     /// One frame. `held`: the pointer is over it, and it stands still to be read.
     pub fn step(&mut self, dt: f32, held: bool) {
         self.zoom = crate::holo_core::follow(self.zoom, self.zoom_target, 9.0, dt);
-        self.yaw += if held { 0.0 } else { 0.10 * self.spin } * dt;
-        if self.drift.length() > 1e-4 {
-            self.turn_by(self.drift * dt);
+        self.pace = crate::holo_core::follow(self.pace, if held { 0.0 } else { self.spin }, 3.0, dt);
+        self.yaw += 0.10 * self.pace * dt;
+        let turn = self.owed * (1.0 - (-5.0 * dt).exp());
+        if turn.length() > 1e-6 {
+            self.owed -= turn;
+            self.turn_by(turn);
         }
-        // (Let go, it turns on a little and comes to rest: a sixth of a turn at most.)
-        self.drift = (self.drift * (-5.0 * dt).exp()).clamp(vec2(-5.0, -5.0), vec2(5.0, 5.0));
     }
 
     /// Whether it is still settling (the HUD keeps drawing meanwhile; while it spins it always is).
     pub fn moving(&self) -> bool {
-        self.spin > 0.0 || self.drift.length() > 0.01 || (self.zoom - self.zoom_target).abs() > 0.002
+        self.spin > 0.0 || self.owed.length() > 1e-3 || (self.zoom - self.zoom_target).abs() > 0.002
+    }
+
+    /// What of a view of `rect` is to be seen when Sir asks for it: the core and the names beside
+    /// it (`holo_brain::paint_tags`), from top to bottom.
+    pub fn room(rect: Rect) -> Rect {
+        let half = 1.6 * 0.34 * rect.width().min(rect.height()) + 130.0;
+        Rect::from_center_size(rect.center(), vec2((2.0 * half).min(rect.width()), rect.height()))
+    }
+
+    /// The radius of the core in a view of `rect`.
+    fn reach(&self, rect: Rect) -> f32 {
+        rect.width().min(rect.height()) * if self.kind == CoreKind::Files { 0.41 } else { 0.34 } * self.zoom
     }
 
     /// Draws the view in `rect`. `active`: the parts working now, freshest first, as (name,
@@ -885,7 +900,7 @@ impl MindView {
         let dt = crate::holo_motion::dt(ui.ctx());
         let response = ui.interact(rect, ui.id().with("holo_mind_view"), egui::Sense::click_and_drag());
         if response.dragged() {
-            self.drag(response.drag_delta(), dt);
+            self.drag(response.drag_delta(), self.reach(rect));
         }
         if response.hovered() {
             let wheel = ui.input(|i| i.smooth_scroll_delta.y);
@@ -896,12 +911,12 @@ impl MindView {
         if response.double_clicked() {
             *self = Self { spin: self.spin, kind: self.kind, ..Self::default() };
         }
-        self.step(dt, response.hovered() && !response.dragged());
+        self.step(dt, response.hovered() || response.dragged());
         let p = ui.painter_at(rect);
         // (Over its floor, whose front edge lies 1.6 radii below it, a hologram stands a little higher.)
         let higher = if matches!(self.kind, CoreKind::Mind | CoreKind::Brain) { 0.05 * rect.height() } else { 0.0 };
         let centre = rect.center() - vec2(0.0, higher);
-        let radius = rect.width().min(rect.height()) * if self.kind == CoreKind::Files { 0.41 } else { 0.34 } * self.zoom;
+        let radius = self.reach(rect);
         let id = ui.id().with("holo_mind_view");
         let quiet = CoreLook { word: "", ..*look };
         let turn = self.turn(look.clock);
@@ -1043,16 +1058,29 @@ mod tests {
     #[test]
     fn the_core_turns_all_the_way_round_by_hand() {
         let mut view = MindView::default();
+        let pull = |view: &mut MindView, d: Vec2| {
+            view.drag(d, 250.0);
+            (0..90).for_each(|_| view.step(1.0 / 60.0, true));
+        };
         for _ in 0..4 {
-            view.drag(vec2(0.0, -100.0), 1.0 / 60.0);
+            pull(&mut view, vec2(0.0, -200.0));
         }
         let front = apply(&view.hand, [0.0, 0.0, 1.0]);
         assert!(front[2] < -0.9, "over the top to its back: {front:?}");
         let facing = view.hand[2];
-        view.drag(vec2(10.0, 0.0), 1.0 / 60.0);
+        pull(&mut view, vec2(20.0, 0.0));
         assert!(apply(&view.hand, facing)[0] > 0.05, "a drag right moves it right, upside down too");
+        // It follows softly: a tenth of the way in the first frame at most, all of it in the end.
+        let before = view.hand;
+        view.drag(vec2(250.0, 0.0), 250.0);
+        view.step(1.0 / 60.0, true);
+        let turned = |was: &M3, is: &M3| ((0..3).map(|i| (0..3).map(|j| was[i][j] * is[i][j]).sum::<f32>()).sum::<f32>() / 2.0 - 0.5).clamp(-1.0, 1.0).acos();
+        assert!(turned(&before, &view.hand) < 0.1 && view.moving(), "{}", turned(&before, &view.hand));
+        pull(&mut view, Vec2::ZERO);
+        assert!((turned(&before, &view.hand) - 1.0).abs() < 0.02, "{}", turned(&before, &view.hand));
         for k in 0..1000 {
-            view.drag(vec2((k % 7) as f32, (k % 5) as f32 - 2.0), 1.0 / 60.0);
+            view.drag(vec2((k % 7) as f32 * 3.0, (k % 5) as f32 * 3.0 - 6.0), 250.0);
+            view.step(1.0 / 60.0, true);
         }
         for row in view.hand {
             let length = (row[0] * row[0] + row[1] * row[1] + row[2] * row[2]).sqrt();

@@ -389,7 +389,7 @@ pub fn write(dir: &Path) -> io::Result<Vec<PathBuf>> {
     file("konsole/JAI.colorscheme".into(), konsole_scheme(&theme).as_bytes())?;
     file("konsole/JAI.profile".into(), KONSOLE_PROFILE.as_bytes())?;
     for size in ICONS {
-        file(format!("icons/{size}/jaios.png"), &png(size, size, &crate::app_icon::render_icon_rgba(size))?)?;
+        file(format!("icons/{size}/jaios.png"), &png(size, size, &crate::app_icon::render_icon_rgba(size, &crate::app_icon::HIS))?)?;
     }
     Ok(written)
 }

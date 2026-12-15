@@ -149,6 +149,7 @@ pub fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runtime::Han
         .with_title(TITLE)
         .with_decorations(false)
         .with_transparent(true)
+        .with_window_type(egui::X11WindowType::Utility)
         .with_always_on_top()
         .with_mouse_passthrough(true)
         .with_taskbar(false)
@@ -315,7 +316,7 @@ pub fn place_tool(args: &serde_json::Value) -> Result<String, String> {
 
 /// The bar's window: its title (it is found by it), how far it stands above the screen's bottom
 /// edge (points), and how much of what is under it shows through (of 255: a little).
-const TITLE: &str = "J.A.I. // subtitles";
+pub const TITLE: &str = "J.A.I. // subtitles";
 const BAR_LIFT: f32 = 70.0;
 const BAR_ALPHA: u8 = 228;
 

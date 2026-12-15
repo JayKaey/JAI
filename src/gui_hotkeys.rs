@@ -9,7 +9,7 @@ use crate::holo::Face;
 use crate::hotkeys::{self, Act};
 use eframe::egui::{self, Frame, Margin, RichText, Ui, ViewportBuilder, ViewportClass, ViewportCommand, ViewportId};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 /// The window's id among his views.
@@ -190,10 +190,7 @@ pub(super) fn show(ctx: &egui::Context, config: &ConfigStore) {
         }
         return;
     }
-    let mut builder = ViewportBuilder::default().with_title("Hotkeys — J.A.I.").with_app_id("jai").with_inner_size([640.0, 350.0]).with_min_inner_size([560.0, 300.0]).with_decorations(false);
-    if let Some(icon) = super::window_icon() {
-        builder = builder.with_icon(Arc::new(icon));
-    }
+    let builder = ViewportBuilder::default().with_title("Hotkeys — J.A.I.").with_app_id("jai").with_inner_size([640.0, 350.0]).with_min_inner_size([560.0, 300.0]).with_decorations(false);
     let builder = super::for_test_session(builder);
     let config = config.clone();
     ctx.show_viewport_deferred(viewport, builder, move |ctx, class| {

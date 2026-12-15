@@ -51,6 +51,11 @@ impl Window {
         self.state & bit != 0
     }
 
+    /// Whether it is on the virtual desktop `id` ("": whichever there is).
+    pub fn on_desktop(&self, id: &str) -> bool {
+        id.is_empty() || self.desktops.is_empty() || self.desktops.iter().any(|d| d == id)
+    }
+
     /// One of his own that is no view: his keys' layer (it carries no name) or his orb.
     pub fn his_layer(&self) -> bool {
         self.pid == std::process::id() && (self.title.is_empty() || self.title == crate::wallpaper::ORB_TITLE)

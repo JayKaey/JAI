@@ -232,6 +232,7 @@ fn table() -> Vec<(Act, String)> {
 /// One of his keys was pressed.
 fn pressed(act: Act) {
     info!("[KEYS] {}", act.name());
+    crate::aside::asked();
     match act {
         Act::Mute => {
             if let Some(tray) = TRAY.get() {

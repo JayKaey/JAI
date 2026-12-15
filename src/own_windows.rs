@@ -3,6 +3,7 @@
 //! a jump. (Sir, 2026-11-13: "he shouldn't teleport windows and his orb and so around, he should
 //! move them with smooth animations".)
 
+use crate::monitors::Monitor;
 use crate::window_commands::{Position, Size};
 use std::sync::Mutex;
 // His windows through Win32, or through X11 (XWayland under KDE Plasma) on Linux.
@@ -10,12 +11,13 @@ use std::sync::Mutex;
 use crate::win32_desktop as desk;
 #[cfg(not(windows))]
 use crate::x11 as desk;
+pub use desk::OwnWindow;
 use std::time::{Duration, Instant};
 
 /// How long a window takes to glide where it was sent.
 pub const GLIDE: Duration = Duration::from_millis(280);
 /// The gap between two windows that are lined up, and round them.
-const GAP: i32 = 14;
+pub(crate) const GAP: i32 = 14;
 
 /// A glide: the window, from where (x, y, w, h), to where, since when.
 type Glide = (isize, [i32; 4], [i32; 4], Instant);
@@ -48,6 +50,11 @@ pub fn glide(hwnd: isize, from: [i32; 4], to: [i32; 4]) {
         glides.push((hwnd, from, to, now));
         crate::gui::refresh();
     }
+}
+
+/// The windows on their way somewhere.
+pub fn gliding() -> Vec<isize> {
+    lock(&GLIDES).iter().map(|g| g.0).collect()
 }
 
 /// One step of every glide, from the board's frame (its thread owns his windows). Whether any
@@ -93,10 +100,12 @@ pub fn lined_up(work: [i32; 4], windows: &[(isize, [i32; 4])]) -> Vec<(isize, [i
         .collect()
 }
 
-/// His windows as windows: all but the board itself and the corner orb.
-pub fn list() -> Vec<desk::OwnWindow> {
+/// His windows as windows: all but the board itself and what he lays over the screen (the
+/// corner orb, the subtitles, his marks).
+pub fn list() -> Vec<OwnWindow> {
     let board = crate::gui::hud_hwnd();
-    desk::own_windows().into_iter().filter(|w| w.hwnd != board && w.title != crate::wallpaper::ORB_TITLE).collect()
+    let over = [crate::wallpaper::ORB_TITLE, crate::live_subtitles::TITLE, crate::screen_marks::TITLE];
+    desk::own_windows().into_iter().filter(|w| w.hwnd != board && !over.contains(&w.title.as_str())).collect()
 }
 
 /// "Tidy the windows": his windows glide into one grid on the monitor Sir is using. How many.
@@ -140,7 +149,7 @@ pub fn names(title: &str, name: &str) -> bool {
 }
 
 /// The one of his windows Sir means by `name` ("it": the one in front, when that is his).
-pub fn find(name: &str) -> Option<desk::OwnWindow> {
+pub fn find(name: &str) -> Option<OwnWindow> {
     let own = list();
     if matches!(words_of(name).as_str(), "it" | "that" | "this" | "that one" | "this one" | "es" | "") {
         let front = desk::foreground_own()?;
@@ -171,12 +180,12 @@ pub fn open(name: &str) -> bool {
 }
 
 /// A rect (left, top, right, bottom, in pixels) as egui's.
-fn px([l, t, r, b]: [i32; 4]) -> eframe::egui::Rect {
+pub(crate) fn px([l, t, r, b]: [i32; 4]) -> eframe::egui::Rect {
     eframe::egui::Rect::from_min_max(eframe::egui::pos2(l as f32, t as f32), eframe::egui::pos2(r as f32, b as f32))
 }
 
 /// An egui rect as x, y, w, h in pixels.
-fn xywh(r: eframe::egui::Rect) -> [i32; 4] {
+pub(crate) fn xywh(r: eframe::egui::Rect) -> [i32; 4] {
     [r.min.x.round() as i32, r.min.y.round() as i32, r.width().round() as i32, r.height().round() as i32]
 }
 
@@ -188,37 +197,43 @@ fn within(work: [i32; 4], rect: [i32; 4], position: Option<Position>, size: Opti
 }
 
 /// Where each of `windows` (handle, rect: left, top, right, bottom) that stands on `room` goes
-/// to make way for it: the nearest spot of its monitor's work area (`work_of`) off `room` and
-/// off the others, else where it covers them least (`holo_stage::settle`). (handle, from, to),
+/// to make way for it: the nearest spot off `room` and off the others, on its own monitor or
+/// else on another one (`aside::spot`), else where it covers them least. (handle, from, to),
 /// each x, y, w, h.
-pub fn out_of_the_way(room: [i32; 4], windows: &[(isize, [i32; 4])], work_of: impl Fn([i32; 4]) -> [i32; 4]) -> Vec<(isize, [i32; 4], [i32; 4])> {
+pub fn out_of_the_way(room: [i32; 4], windows: &[(isize, [i32; 4])], monitors: &[Monitor]) -> Vec<(isize, [i32; 4], [i32; 4])> {
     let in_the_way = |rect: &[i32; 4]| px(*rect).intersects(px(room).shrink(1.0));
     let mut taken: Vec<_> = std::iter::once(px(room)).chain(windows.iter().filter(|(_, r)| !in_the_way(r)).map(|(_, r)| px(*r))).collect();
+    let all: Vec<&Monitor> = monitors.iter().collect();
     windows
         .iter()
         .filter(|(_, r)| in_the_way(r))
         .map(|(hwnd, rect)| {
-            let to = crate::holo_stage::settle(px(work_of(*rect)).shrink(GAP as f32), px(*rect), &taken, GAP as f32, crate::gui::WINDOW_TITLE_ROW);
+            let [l, t, r, b] = *rect;
+            let least = || {
+                let on = monitors.iter().find(|m| m.contains((l + r) / 2, (t + b) / 2)).or_else(|| crate::monitors::primary(monitors));
+                crate::holo_stage::settle(px(on.map_or(*rect, |m| m.work)).shrink(GAP as f32), px(*rect), &taken, GAP as f32, crate::gui::WINDOW_TITLE_ROW)
+            };
+            let to = crate::aside::spot(*rect, false, &taken, &all).map_or_else(least, px);
             taken.push(to);
             (*hwnd, xywh(px(*rect)), xywh(to))
         })
         .collect()
 }
 
-/// His windows standing on `room` (left, top, right, bottom), all but `keep`, glide out of its
-/// way, unless Sir said "overlap the windows". (Sir, 2026-11-26: "when i say \"move the earth
-/// window to the middle of the screen\" and there are already windows there than he should
-/// move those windows away".)
-pub fn make_room(room: [i32; 4], keep: Option<isize>) {
+/// His windows standing on `room` (left, top, right, bottom), all but the one titled `keep`,
+/// glide out of its way, unless Sir said "overlap the windows": which, from where and to where.
+/// (Sir, 2026-11-26: "when i say \"move the earth window to the middle of the screen\" and there
+/// are already windows there than he should move those windows away".)
+pub fn make_room(room: [i32; 4], keep: &str) -> Vec<(isize, [i32; 4], [i32; 4])> {
     if crate::hud_dock::overlap_allowed() {
-        return;
+        return Vec::new();
     }
-    let monitors = crate::monitors::recent();
-    let work_of = |[l, t, r, b]: [i32; 4]| monitors.iter().find(|m| m.contains((l + r) / 2, (t + b) / 2)).or_else(|| crate::monitors::primary(&monitors)).map_or([l, t, r, b], |m| m.work);
-    let windows: Vec<(isize, [i32; 4])> = list().into_iter().filter(|w| Some(w.hwnd) != keep).map(|w| (w.hwnd, w.rect)).collect();
-    for (hwnd, from, to) in out_of_the_way(room, &windows, work_of) {
-        glide(hwnd, from, to);
+    let windows: Vec<(isize, [i32; 4])> = list().into_iter().filter(|w| w.title != keep).map(|w| (w.hwnd, w.rect)).collect();
+    let moves = out_of_the_way(room, &windows, &crate::monitors::recent());
+    for (hwnd, from, to) in &moves {
+        glide(*hwnd, *from, *to);
     }
+    moves
 }
 
 /// The window of his Sir means by `name` in front of every other program's window, without the
@@ -243,7 +258,7 @@ pub fn arrange(name: &str, position: Option<Position>, size: Option<Size>) -> Op
     let [x, y, w, h] = within(on.work, window.rect, position, size);
     // (A place Sir named is cleared for it; a window made larger where it stands pushes none.)
     if position.is_some() {
-        make_room([x, y, x + w, y + h], Some(window.hwnd));
+        make_room([x, y, x + w, y + h], &window.title);
     }
     by_hand(&window.title);
     glide(window.hwnd, [l, t, r - l, b - t], [x, y, w, h]);
@@ -267,7 +282,7 @@ pub fn to_monitor(name: &str, monitor: &serde_json::Value) -> Option<Result<Stri
         return Some(Ok(format!("My window '{}' is already on Monitor {index}.", called(&window.title))));
     }
     let [x, y, w, h] = within(on.work, window.rect, Some(Position::Centre), None);
-    make_room([x, y, x + w, y + h], Some(window.hwnd));
+    make_room([x, y, x + w, y + h], &window.title);
     by_hand(&window.title);
     glide(window.hwnd, [l, t, r - l, b - t], [x, y, w, h]);
     desk::raise(window.hwnd);
@@ -446,7 +461,7 @@ pub fn look_after() {
     if !kept() {
         return;
     }
-    let gliding: Vec<isize> = lock(&GLIDES).iter().map(|g| g.0).collect();
+    let gliding = gliding();
     let held = lock(&HELD).clone();
     let now: Vec<(String, [i32; 4])> = own.iter().filter(|w| !gliding.contains(&w.hwnd) && !held.contains(&w.title)).map(|w| (w.title.clone(), [w.rect[0], w.rect[1], w.rect[2] - w.rect[0], w.rect[3] - w.rect[1]])).collect();
     let looked = std::mem::replace(&mut *lock(&LOOKED), now.clone());
@@ -537,7 +552,8 @@ mod tests {
         assert_eq!(middle, [3620, 376, 440, 640], "in the middle at its own size");
         let room = [middle[0], middle[1], middle[0] + middle[2], middle[1] + middle[3]];
         let (there, aside) = ([3500, 300, 4300, 1000], [4400, 100, 4900, 500]);
-        let moves = out_of_the_way(room, &[(1, there), (2, aside)], |_| work);
+        let on = [crate::monitors::Monitor { index: 1, name: "one".into(), rect: work, work, primary: true }];
+        let moves = out_of_the_way(room, &[(1, there), (2, aside)], &on);
         assert_eq!(moves.len(), 1, "only the window in the way moves: {moves:?}");
         let (hwnd, from, [x, y, w, h]) = moves[0];
         assert_eq!((hwnd, from, w, h), (1, [3500, 300, 800, 700], 800, 700));
@@ -546,7 +562,7 @@ mod tests {
         }
         assert!(x >= work[0] && x + w <= work[2] && y >= work[1] && y + h <= work[3], "off the monitor: {x},{y}");
         // Two in the way: neither lands on the other.
-        let moves = out_of_the_way(room, &[(1, there), (3, [3600, 400, 4100, 900])], |_| work);
+        let moves = out_of_the_way(room, &[(1, there), (3, [3600, 400, 4100, 900])], &on);
         assert_eq!(moves.len(), 2);
         let [a, b] = [moves[0].2, moves[1].2].map(|[x, y, w, h]| px([x, y, x + w, y + h]));
         assert!(!a.intersects(b) && !a.intersects(px(room)) && !b.intersects(px(room)), "{a:?} {b:?}");
