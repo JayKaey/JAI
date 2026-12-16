@@ -100,6 +100,7 @@ pub const RELEASES: &[Release] = &[
             fixed("Party lyrics run smoothly", "The party lyrics no longer stutter: each word is set once and drawn at any size."),
             fixed("The light hears the music on Linux", "On Linux the party lyrics' light now moves with the kick and the snare of what plays."),
             fixed("Party lyrics to another monitor", "\"Move the party lyrics to my second monitor\" now moves them there; before, they stayed put."),
+            fixed("Party lyrics in front", "The music player that party lyrics start no longer covers them."),
         ],
     },
     Release {
