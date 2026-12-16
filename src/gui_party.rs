@@ -44,6 +44,7 @@ pub(super) struct Shown<'a> {
 /// Opens it while it is on (closed by no longer being asked for).
 pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     if !party_lyrics::is_on() {
+        *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
         return;
     }
     let quiet = crate::platform::quiet_session();
@@ -57,16 +58,17 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     }
     let chosen = party_lyrics::monitor().and_then(|i| monitors.into_iter().find(|m| m.index == i)).filter(|_| !quiet);
     let builder = ViewportBuilder::default().with_title(party_lyrics::TITLE).with_app_id("jai").with_decorations(false).with_inner_size(vec2(1280.0, 720.0));
-    let builder = match chosen {
+    // (A monitor of its own is a window of its own, opened anew there, inset on it, and full
+    // screen once it stands there: one made full screen goes where the window manager likes,
+    // on KDE the monitor under the pointer. A scripted session's stays a plain window.)
+    let builder = match &chosen {
         Some(m) => {
-            let scale = super::points_scale();
-            builder.with_position(pos2(m.rect[0] as f32, m.rect[1] as f32) / scale).with_inner_size(vec2((m.rect[2] - m.rect[0]) as f32, (m.rect[3] - m.rect[1]) as f32) / scale)
+            let (scale, inset) = (super::points_scale(), (m.width().min(m.height()) / 8).max(40));
+            builder.with_position(pos2((m.rect[0] + inset) as f32, (m.rect[1] + inset) as f32) / scale).with_inner_size(vec2((m.width() - 2 * inset) as f32, (m.height() - 2 * inset) as f32) / scale)
         }
         None => super::for_test_session(builder),
     };
-    // (Full screen on the monitor it opens on; a monitor of its own is a window of its own,
-    // opened anew there. A scripted session's stays a plain window: never Sir's screen.)
-    let builder = builder.with_fullscreen(!quiet);
+    let target = chosen.map(|m| m.rect);
     let rt = rt.clone();
     ctx.show_viewport_deferred(ViewportId::from_hash_of(("jai_party_lyrics", party_lyrics::monitor())), builder, move |ctx, _| {
         crate::crash_guard::guard("party lyrics", || {
@@ -74,6 +76,9 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
                 party_lyrics::stop();
                 ctx.request_repaint_of(ViewportId::ROOT);
                 return;
+            }
+            if let Some(rect) = target {
+                fill_monitor(ctx, rect);
             }
             crate::pc_audio::want(crate::pc_audio::Use::Spectrum, true);
             crate::music_lyrics::want(true, true, &rt);
@@ -100,6 +105,44 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
             ctx.request_repaint();
         });
     });
+}
+
+/// The monitor the window was last asked to fill, when, and how many times.
+static ASKED: Mutex<Option<([i32; 4], Instant, u8)>> = Mutex::new(None);
+
+/// Full screen on the monitor `rect` (pixels): asked a moment after the window stands there
+/// (once the window manager has put it there), or sent there first; a few tries a monitor,
+/// never a loop.
+fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
+    let (full, outer) = ctx.input(|i| (i.viewport().fullscreen.unwrap_or(false), i.viewport().outer_rect));
+    let scale = super::points_scale();
+    let there = outer.is_some_and(|o| {
+        let c = o.center().to_vec2() * scale;
+        (rect[0] as f32..rect[2] as f32).contains(&c.x) && (rect[1] as f32..rect[3] as f32).contains(&c.y)
+    });
+    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
+    let tries = match *asked {
+        Some((r, at, n)) if r == rect => {
+            if n >= 6 || at.elapsed() < std::time::Duration::from_millis(400) {
+                return;
+            }
+            n
+        }
+        _ => {
+            *asked = Some((rect, Instant::now(), 0));
+            return;
+        }
+    };
+    if full && there {
+        return;
+    }
+    let inset = ((rect[2] - rect[0]).min(rect[3] - rect[1]) / 8).max(40);
+    ctx.send_viewport_cmd(match (full, there) {
+        (false, true) => egui::ViewportCommand::Fullscreen(true),
+        (true, _) => egui::ViewportCommand::Fullscreen(false),
+        (false, false) => egui::ViewportCommand::OuterPosition(pos2((rect[0] + inset) as f32, (rect[1] + inset) as f32) / scale),
+    });
+    *asked = Some((rect, Instant::now(), tries + 1));
 }
 
 /// The song's clock and the light's, carried from one frame to the next.
