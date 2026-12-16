@@ -123,6 +123,16 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         return Ok(say("Party lyrics on.", "Party lyrics, Sir."));
     }
     let played = Box::pin(ctx.execute("control_music", &json!({ "action": "play", "playlist_name": list }))).await;
+    // (The player's window comes up over them as the music starts: they come back in front, at
+    // once and again when a slow player has opened, without taking the keyboard.)
+    if played.success {
+        tokio::spawn(async {
+            for wait in [0, 3] {
+                tokio::time::sleep(Duration::from_secs(wait)).await;
+                crate::own_windows::to_front(TITLE);
+            }
+        });
+    }
     Ok(if played.success {
         say(format!("Party lyrics on, with {list}."), format!("Party lyrics, Sir, with {list}."))
     } else {
