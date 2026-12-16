@@ -60,13 +60,14 @@ pub(super) fn show(ctx: &egui::Context, rt: &Handle) {
     let builder = ViewportBuilder::default().with_title(party_lyrics::TITLE).with_app_id("jai").with_decorations(false).with_inner_size(vec2(1280.0, 720.0));
     // (A monitor of its own is a window of its own, opened anew there, inset on it, and full
     // screen once it stands there: one made full screen goes where the window manager likes,
-    // on KDE the monitor under the pointer. A scripted session's stays a plain window.)
+    // on KDE the monitor under the pointer. With no monitor known, full screen where it opens;
+    // a scripted session's stays a plain window.)
     let builder = match &chosen {
         Some(m) => {
             let (scale, inset) = (super::points_scale(), (m.width().min(m.height()) / 8).max(40));
             builder.with_position(pos2((m.rect[0] + inset) as f32, (m.rect[1] + inset) as f32) / scale).with_inner_size(vec2((m.width() - 2 * inset) as f32, (m.height() - 2 * inset) as f32) / scale)
         }
-        None => super::for_test_session(builder),
+        None => super::for_test_session(builder).with_fullscreen(!quiet),
     };
     let target = chosen.map(|m| m.rect);
     let rt = rt.clone();
@@ -114,9 +115,10 @@ static ASKED: Mutex<Option<([i32; 4], Instant, u8)>> = Mutex::new(None);
 /// (once the window manager has put it there), or sent there first; a few tries a monitor,
 /// never a loop.
 fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
-    let (full, outer) = ctx.input(|i| (i.viewport().fullscreen.unwrap_or(false), i.viewport().outer_rect));
-    let scale = super::points_scale();
-    let there = outer.is_some_and(|o| {
+    // (In the window's own scale, as egui reads and moves it: monitors may differ. A window
+    // whose place is not told, as on Wayland itself, is taken to stand there.)
+    let (full, outer, scale) = ctx.input(|i| (i.viewport().fullscreen.unwrap_or(false), i.viewport().outer_rect, i.pixels_per_point));
+    let there = outer.is_none_or(|o| {
         let c = o.center().to_vec2() * scale;
         (rect[0] as f32..rect[2] as f32).contains(&c.x) && (rect[1] as f32..rect[3] as f32).contains(&c.y)
     });
