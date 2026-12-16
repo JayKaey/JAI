@@ -909,6 +909,13 @@ pub async fn run_tool(ctx: &ToolContext, args: &Value) -> Result<String, String>
     }
     let raw = str_arg(args, &["target", "view", "name", "id"]).unwrap_or("it").to_string();
     let lower = raw.to_lowercase();
+    // The party lyrics fill a monitor: told which one, never moved as a window (a full screen
+    // window stays where it is).
+    if let (Action::ToMonitor, Some(monitor)) = (action, monitor.as_ref()) {
+        if crate::party_lyrics::is_on() && crate::party_lyrics::named(&raw) {
+            return crate::party_lyrics::to_monitor(monitor);
+        }
+    }
     // One of his windows that is no view of the dock (the text console, a report, the system
     // column): moved and sized as the window it is.
     if by_title(&lower, crate::hud_dock::find_open(&raw)) {
