@@ -153,17 +153,19 @@ pub enum Moment {
     Done,
 }
 
-/// The moment `position` seconds into a song with these timed lines. A line shows from a
-/// moment before its time until the next begins, ten seconds at most (`music_lyrics::line_at`'s
-/// rule); it is sung over most of that time, at least half a second.
+/// How long before its time a line comes onto the screen (s): its entrance lands as it is sung.
+pub const EARLY: f32 = 0.3;
+
+/// The moment `position` seconds into a song with these timed lines. A line shows from `EARLY`
+/// before its time (`since` below 0 then) until the next begins, ten seconds at most
+/// (`music_lyrics::line_at`'s rule); it is sung over most of that time, at least half a second.
 pub fn moment(lines: &[(f32, String)], position: f32) -> Moment {
-    const EARLY: f32 = 0.15;
     if let Some(index) = lines.iter().rposition(|(at, _)| *at - EARLY <= position) {
         let start = lines[index].0;
         let holds = lines.get(index + 1).map_or(8.0, |next| next.0 - start).min(10.0);
         let since = position - start;
         if since < holds {
-            return Moment::Line { index, since: since.max(0.0), length: (holds * 0.85).clamp(0.5, 6.0) };
+            return Moment::Line { index, since, length: (holds * 0.85).clamp(0.5, 6.0) };
         }
     }
     match lines.iter().position(|(at, _)| *at - EARLY > position) {
@@ -189,88 +191,88 @@ pub fn words_of(line: &str) -> Vec<(&str, f32)> {
 
 // ------------------------------------------------------------------------------ a look ----
 
-/// How a song's words move: the styles of a lyric video's word layouts, stretch and impact,
-/// camera and lens, layers and depth, paper and print, interfaces and scenes, redrawn on his
-/// black stage; and eight of his own in depth (Sweep and the last seven).
+/// How a song's words move: one idea a look, made the way Apple makes its own (Sir, 2026-12-15:
+/// "it should look exactly like they all were made by apple", with warps between): one type
+/// family, white words over the song's colours, the sung word filling, springs for every move.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Motion {
-    /// The whole line stands, and the singing runs through it like a karaoke fill.
+    /// Apple's lyrics: a column of lines gliding up, the sung one filling word by word.
     Sweep,
-    /// One word at a time on an upright ticker, the one before small above, the next below.
+    /// The iPhone's picker wheel: the words on a turning drum, the sung one in the band.
     Ship,
-    /// The words stack as they are sung, the newest large, a symbol beside a word that has one.
+    /// The words pile up as they are sung, the newest largest at the bottom.
     Visual,
-    /// The word in a leaning frame with a star; those before thrown round the screen.
+    /// The sung word in the middle; those before drift out into the dark, out of focus.
     Scatter,
-    /// A column of tiny words; the next grows into the one being sung.
+    /// A column of small words magnified under the singing, as the Dock swells under a pointer.
     Reel,
-    /// A giant cropped word panning, then a drifting grid of cells holding the line.
+    /// A giant crop of the sung word drifting behind, the line set over it.
     Mosaic,
-    /// Narrow capitals leaning back, letters rising one by one into a cluster.
+    /// Tall capitals leaning, laid back into the screen, their letters rising one by one.
     Slant,
-    /// The word on a leaning tag that stretches and settles; the line so far above.
+    /// The word in a black capsule that stretches to each new word, as the island on a phone.
     Elastic,
-    /// Each word lands where it lands, its own size and lean, letters popping in.
+    /// A poster set word by word, each landing heavy at its own size.
     Stomp,
-    /// Two words at a time stretched tall, arched or waving, a card flashing behind.
+    /// The line riding a wave that runs through it and grows with the music.
     Warp,
-    /// A heavy word whose letters bounce in turning; sparks; the word before thrown out.
+    /// A heavy word whose letters drop in and bounce; the kick sends rings out from it.
     Recoil,
-    /// A row a word, every row stretched to one width, thin and heavy in turn.
+    /// A row a word, every row stretched to one width, light and heavy in turn.
     Flex,
-    /// The word through a lens, the next bent round its rim, spinning blurred between.
+    /// The word swelling under a lens, the words to come bent round its rim.
     Fisheye,
-    /// The stacked words of `Visual` through a lens, leaning.
+    /// The pile of `Visual` seen through a lens, leaning.
     FisheyeVisual,
-    /// A thin first word, heavy ones under it; the view glides down to each.
+    /// A light first word and heavy ones under it; the view glides down to each.
     Glide,
-    /// A hand-drawn ring round the word; the words before ride out onto it.
+    /// The word inside a ring that fills with the line, as an activity ring fills.
     Iris,
-    /// The lines as a page; the view follows the word, the lines before out of focus.
+    /// The lines as a page and a camera on it, following the word, the rest out of focus.
     FollowFocus,
-    /// Stars joined by lines, the line along an arc, the word printed in dots.
+    /// The line as a constellation: stars joined by fine lines as the words are sung.
     Constellation,
-    /// The word with hollow copies of itself falling back behind it.
+    /// The word in a fine serif, outlines of itself falling back behind it.
     Echo,
-    /// The word over layers of itself in the song's colours, stepping down.
+    /// The word over layers of itself in the song's colours, stepping out as it lands.
     Prism,
-    /// The words in capitals on strips folded like a paper fan.
+    /// The words on panels hung one under another, each folding down as it is sung.
     Hinge,
-    /// The words round a drum rolling about its level axis, the front one a solid block.
+    /// The words round a great drum rolling to the front, onto a band of the song's colour.
     Torque,
-    /// The words come down a road out of the distance and rush past.
+    /// A road to the horizon: the words come down it out of the distance and rush past.
     Rush,
-    /// A huge word with a hard shadow, the next arriving on a turned ticket.
+    /// One huge word in tall capitals, its depth falling away behind it.
     Broadside,
-    /// Small type scrolling behind; the word in a box jumping from place to place.
+    /// Type on a page: the song set small behind, the line typed out in front.
     Typeset,
-    /// Newsprint, the words cut out on scraps of their own.
+    /// A board of paper cards, a word on each, the sung one lifting off.
     Clippings,
-    /// Black and white: tall narrow serif capitals, the ground turning with each line.
+    /// Black and white serif capitals, the ground turning over with each line.
     SilverType,
-    /// A page of type with the line set in it, a marker running along it.
+    /// A page of type and a marker running under the words as they are sung.
     Highlighter,
-    /// Each word on a capsule with an arrow, flipping up into place.
+    /// A ring of light, and each word coming out of it as through a whirlpool.
     Portal,
-    /// A chat: the line typed and sent, a bubble, its words bursting out as tags.
+    /// A chat: each line a message, the sung one just sent in a bubble.
     Storyboard,
-    /// The line typed as code with a block cursor, symbols for its words.
+    /// The song as code in an editor, the line typed out with a block cursor.
     Script,
-    /// Cuts from scene to scene a word: a card, a map, photographs, a wall, a phone, a window.
+    /// Cuts from one composition to the next, a word each.
     Cutscene,
-    /// The word as a solid block of letters turning in space.
+    /// The word as solid letters in space, turning slowly.
     Block,
-    /// The line stands; each word flips round like a card as it is sung.
+    /// The line stands; each word turns over like a card as it is sung.
     Flip,
-    /// The words round an upright drum turning to bring each to the front.
+    /// Cover Flow with words: the sung one facing out, the rest turned to the sides.
     Drum,
-    /// The words fly at Sir out of the distance and past him.
+    /// The words fly at Sir out of the distance, stop to be sung, and pass him.
     Fly,
-    /// The lines laid on a floor running away, rolling on a row a line.
+    /// The lines laid on a floor running away, rolling on a line at a time.
     Floor,
-    /// The words ride a tilted ring round the middle.
+    /// The words ride a tilted ring round the middle, the sung one at its front.
     Orbit,
-    /// The line in tubes of light, each word's flickering on as it is sung.
+    /// The line in tubes of light, each word flickering on as it is sung.
     Neon,
 }
 
@@ -305,23 +307,42 @@ pub const MOTIONS: [Motion; 39] = [
     Motion::Prism, Motion::Hinge, Motion::Torque, Motion::Rush, Motion::Broadside, Motion::Typeset, Motion::Clippings, Motion::SilverType, Motion::Highlighter,
     Motion::Portal, Motion::Storyboard, Motion::Script, Motion::Cutscene, Motion::Block, Motion::Flip, Motion::Drum, Motion::Fly, Motion::Floor, Motion::Orbit, Motion::Neon,
 ];
+impl Motion {
+    /// The faces a look speaks in (a song takes one of them): the family's weights for most, a
+    /// serif for the printed looks, tall condensed capitals for the posters, the console's face
+    /// for code. (A face drawn by chance for every song, from comic to horror, made each look
+    /// cheap: Sir, 2026-12-15, "it looks really AI generated".)
+    pub fn faces(self) -> &'static [Face] {
+        use crate::holo::party_face::*;
+        match self {
+            Motion::SilverType | Motion::Clippings | Motion::Echo => &[SERIF, SERIF_ITALIC, FAT_SERIF],
+            Motion::Typeset => &[TYPEWRITER, SERIF],
+            Motion::Highlighter => &[SERIF, SEMIBOLD],
+            Motion::Script => &[Face::Mono],
+            Motion::Slant | Motion::Broadside | Motion::Rush | Motion::Stomp | Motion::Torque => &[CONDENSED, CAPITALS, BLACK],
+            Motion::Neon | Motion::Constellation | Motion::Storyboard => &[MEDIUM, SEMIBOLD],
+            _ => &[BOLD, BLACK, SEMIBOLD],
+        }
+    }
+}
+
 const SCENES: [Scene; 6] = [Scene::Haze, Scene::Edge, Scene::Bars, Scene::Tunnel, Scene::Stars, Scene::Horizon];
-const FACES: [Face; 6] = [Face::Label, Face::Head, Face::Figure, Face::Strong, Face::Body, Face::Mono];
-/// A song's colours (the sung words, the light further back): Sir chose colours of their own
-/// for every song over his theme's (2026-12-15).
+/// A song's colours (the light of the sung words and the air, the light further back): Apple's
+/// own colours for a dark screen, in the pairs it sets them in. (Sir chose colours of their own
+/// for every song over his theme's, 2026-12-15; the stock neon of before read as cheap.)
 const PALETTES: [([u8; 3], [u8; 3]); 12] = [
-    ([0xB3, 0x88, 0xFF], [0x65, 0x1F, 0xFF]), // violet
-    ([0xFF, 0x2E, 0x97], [0x7C, 0x4D, 0xFF]), // magenta
-    ([0xFF, 0xD4, 0x00], [0xFF, 0x8A, 0x00]), // gold
-    ([0x00, 0xE5, 0xFF], [0x29, 0x62, 0xFF]), // cyan
-    ([0xC6, 0xFF, 0x00], [0x00, 0xC8, 0x53]), // lime
-    ([0x44, 0x8A, 0xFF], [0x00, 0xB8, 0xD4]), // blue
-    ([0xFF, 0x17, 0x44], [0xFF, 0x91, 0x00]), // red
-    ([0x00, 0xE6, 0x76], [0x00, 0x96, 0x88]), // jade
-    ([0xFF, 0x6D, 0x00], [0xD5, 0x00, 0x00]), // orange
-    ([0xFF, 0xEA, 0x00], [0xFF, 0x40, 0x81]), // yellow
-    ([0xEA, 0x80, 0xFC], [0xFF, 0x40, 0x81]), // orchid
-    ([0x69, 0xF0, 0xAE], [0x40, 0xC4, 0xFF]), // green
+    ([0x0A, 0x84, 0xFF], [0x5E, 0x5C, 0xE6]), // blue, indigo
+    ([0xBF, 0x5A, 0xF2], [0x5E, 0x5C, 0xE6]), // purple, indigo
+    ([0xFF, 0x37, 0x5F], [0xBF, 0x5A, 0xF2]), // pink, purple
+    ([0xFF, 0x9F, 0x0A], [0xFF, 0x37, 0x5F]), // orange, pink
+    ([0xFF, 0xD6, 0x0A], [0xFF, 0x9F, 0x0A]), // yellow, orange
+    ([0x30, 0xD1, 0x58], [0x40, 0xC8, 0xE0]), // green, teal
+    ([0x64, 0xD2, 0xFF], [0x0A, 0x84, 0xFF]), // cyan, blue
+    ([0x63, 0xE6, 0xE2], [0x30, 0xD1, 0x58]), // mint, green
+    ([0xFF, 0x45, 0x3A], [0xFF, 0x9F, 0x0A]), // red, orange
+    ([0xDA, 0x8F, 0xFF], [0xFF, 0x37, 0x5F]), // lavender, pink
+    ([0x40, 0xC8, 0xE0], [0x5E, 0x5C, 0xE6]), // teal, indigo
+    ([0xFF, 0x7A, 0x59], [0xBF, 0x5A, 0xF2]), // coral, purple
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -341,12 +362,11 @@ pub fn style(title: &str, artist: &str) -> Style {
     h ^= h >> 33;
     let pick = |shift: u32, n: usize| ((h >> shift) % n as u64) as usize;
     let (accent, deep) = PALETTES[pick(0, PALETTES.len())];
-    // (His own six faces, then the party's display faces.)
-    let face = pick(12, FACES.len() + crate::holo::PARTY.len());
+    let motion = MOTIONS[pick(24, MOTIONS.len())];
     Style {
-        theme: Theme { accent, deep, ink: [0xF4, 0xF4, 0xF4], void: [0, 0, 0], alert: [0xFF, 0x3B, 0x30] },
-        face: FACES.get(face).copied().unwrap_or(Face::Party((face - FACES.len()) as u8)),
-        motion: MOTIONS[pick(24, MOTIONS.len())],
+        theme: Theme { accent, deep, ink: [0xF5, 0xF5, 0xF7], void: [0, 0, 0], alert: [0xFF, 0x45, 0x3A] },
+        face: motion.faces()[pick(12, motion.faces().len())],
+        motion,
         scene: SCENES[pick(36, SCENES.len())],
     }
 }
@@ -418,7 +438,8 @@ mod tests {
     fn the_words_follow_the_song_to_the_moment() {
         let lines: Vec<(f32, String)> = [(10.0, "One two three"), (14.0, "Four"), (30.0, "Five six")].iter().map(|(t, l)| (*t, l.to_string())).collect();
         assert_eq!(moment(&lines, 2.0), Moment::Before { next: 0, wait: 8.0 }, "before the singing");
-        assert_eq!(moment(&lines, 9.9), Moment::Line { index: 0, since: 0.0, length: 3.4 }, "a moment early");
+        assert!(matches!(moment(&lines, 9.8), Moment::Line { index: 0, since, length } if (since + 0.2).abs() < 1e-4 && (length - 3.4).abs() < 1e-4), "a moment early");
+        assert!(matches!(moment(&lines, 9.6), Moment::Before { next: 0, .. }), "but not long before");
         assert!(matches!(moment(&lines, 12.0), Moment::Line { index: 0, since, .. } if (since - 2.0).abs() < 1e-4));
         assert!(matches!(moment(&lines, 14.5), Moment::Line { index: 1, length, .. } if (length - 6.0).abs() < 1e-4), "a long line is sung over six seconds at most");
         assert!(matches!(moment(&lines, 25.0), Moment::Before { next: 2, wait } if (wait - 5.0).abs() < 1e-4), "a break: the next line counts down");
@@ -437,7 +458,11 @@ mod tests {
         assert_eq!(style("Song 1", "Max Mustermann"), songs[1]);
         assert_eq!(style("  song 1 ", "MAX MUSTERMANN"), songs[1], "as players spell it");
         let distinct = |f: &dyn Fn(&Style) -> String| songs.iter().map(f).collect::<std::collections::HashSet<_>>().len();
-        assert!(distinct(&|s| format!("{:?}", s.theme.accent)) >= 10 && distinct(&|s| format!("{:?}", s.motion)) == MOTIONS.len() && distinct(&|s| format!("{:?}", s.scene)) == 6 && distinct(&|s| format!("{:?}", s.face)) == FACES.len() + crate::holo::PARTY.len());
+        assert!(distinct(&|s| format!("{:?}", s.theme.accent)) >= 10 && distinct(&|s| format!("{:?}", s.motion)) == MOTIONS.len() && distinct(&|s| format!("{:?}", s.scene)) == 6);
+        // (A look speaks only in its own faces, and each of them comes up; every party face is a look's.)
+        assert!(songs.iter().all(|s| s.motion.faces().contains(&s.face)));
+        let faces: std::collections::HashSet<String> = MOTIONS.iter().flat_map(|m| m.faces()).map(|f| format!("{f:?}")).collect();
+        assert!(distinct(&|s| format!("{:?}", s.face)) == faces.len() && faces.len() == crate::holo::PARTY.len() + 1, "{faces:?}");
         assert!(songs.windows(2).all(|w| w[0] != w[1]), "neighbouring titles look different");
         // (The sung words in each song's colour read on black.)
         for (accent, _) in PALETTES {

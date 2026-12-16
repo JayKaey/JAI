@@ -61,6 +61,9 @@ pub struct NowPlaying {
     pub playing: bool,
     /// Where in the track it is now (seconds), when the player says (its timeline).
     pub position: Option<f32>,
+    /// When `position` was true. (Asking every player takes a while: the lyrics ran late by
+    /// it while the moment the answer came was taken for this one, Sir's PC 2026-12-15.)
+    pub position_at: Option<std::time::Instant>,
 }
 
 impl NowPlaying {
@@ -2562,6 +2565,7 @@ mod smtc {
             album: props.as_ref().and_then(|p| p.AlbumTitle().ok()).map(|t| t.to_string()).unwrap_or_default(),
             playing,
             position,
+            position_at: Some(std::time::Instant::now()),
         })
     }
 
@@ -2613,7 +2617,7 @@ async fn control_session(app: Option<String>, op: SessionOp) -> Result<Option<No
 #[cfg(not(windows))]
 async fn sessions() -> Vec<NowPlaying> {
     let all = tokio::task::spawn_blocking(crate::media::mpris::all).await.unwrap_or_default();
-    all.into_iter().map(|i| NowPlaying { app: i.app, playing: i.playing, title: i.title, artist: i.artist, album: i.album, position: i.position }).collect()
+    all.into_iter().map(|i| NowPlaying { app: i.app, playing: i.playing, title: i.title, artist: i.artist, album: i.album, position: i.position, position_at: Some(i.read) }).collect()
 }
 
 #[cfg(not(windows))]

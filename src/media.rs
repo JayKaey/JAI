@@ -246,8 +246,9 @@ pub mod mpris {
         pub title: String,
         pub artist: String,
         pub album: String,
-        /// Seconds into the track.
+        /// Seconds into the track, and when the player said so.
         pub position: Option<f32>,
+        pub read: std::time::Instant,
     }
 
     /// The bus names of the running players.
@@ -299,6 +300,7 @@ pub mod mpris {
             artist: text(&meta, "xesam:artist"),
             album: text(&meta, "xesam:album"),
             position: kde::property::<i64>(name, PATH, PLAYER, "Position").ok().map(|us| us as f32 / 1e6),
+            read: std::time::Instant::now(),
         })
     }
 

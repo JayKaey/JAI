@@ -36,6 +36,9 @@ futures-util = "0.3.30"
 
 # Native desktop HUD: egui rendered with OpenGL straight into a Win32/X11/Wayland window (no browser).
 eframe = { version = "0.29.1", default-features = false, features = ["accesskit", "default_fonts", "glow", "wayland", "x11"] }
+# The party lyrics' kerning: egui reads only a font's old `kern` table, Inter keeps its pairs in GPOS.
+# (The version egui's own font loader already builds.)
+ttf-parser = { version = "0.25", default-features = false, features = ["std", "opentype-layout"] }
 
 # Persistent keep-alive HTTP client (the language engine's streaming, web search, model downloads). `cookies`
 # gives the Personal Manager's portal sessions (WebUntis, itslearning, any site) their cookie jars.

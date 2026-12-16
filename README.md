@@ -618,10 +618,17 @@ now playing" (or its row under SCREENS) and comes back with "show the now playin
 fills a whole monitor with the
 words of the song that plays, in time with the singing, like a lyric video (`party_lyrics.rs`,
 drawn by `gui_party.rs`; the timed words come from lrclib.net, as the lyrics beside his orb do).
-Every song gets a look of its own: its own colours, one of 27 typefaces and one of 39 ways for the
-words to move, from stacked, scattered or stomped in, through lenses, drums, rings and floors in
-3D, to paper clippings, a chat, code being typed and scenes cut from word to word. The light swells
-with the bass, and between lines the title shows while three lights count down to the next. It
+They are set the way Apple sets its own: white words over a slow mesh of the song's colours, each
+word filling as it is sung, every move on a spring. Every song gets a look of its own: a pair of
+Apple's colours, a face (Inter Display, Instrument Serif or one of a few display faces) and one of
+39 ways for the words to move, from Apple's own column, a picker wheel, the Dock's swell and the
+phone's island, through waves, lenses, drums, Cover Flow, rings and floors in 3D, to paper
+clippings, a chat, code being typed and titles cut from word to word. Behind them the light
+drifts, glows round the screen's edge, streams past as stars or a tunnel, or rises over a horizon;
+it breathes with the kick and sparkles with the snare (on Linux he hears the speakers through
+PipeWire's `pw-record`). The words come a moment early, as the eye reads ahead, on a clock that
+follows the player's smoothly, so they never jump; in a pause three dots light towards the next
+line, and between songs the title shows. It
 opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
 "move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics",
 "deactivate party lyrics mode" or Escape ends it. The "party lyrics" protocol (in the protocol window) starts it, and its step
@@ -1093,10 +1100,11 @@ with: Whisper on the graphics card), `libpulse` (`pactl`: the volume of every ap
 the microphone), `tesseract` with its English and German data (reading the screen),
 `pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
 and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin), `polkit` (`pkexec`: the rights to write a J.A.I.OS stick)
-and `webkit2gtk-4.1` (the sign-in window); the NVIDIA driver's `nvidia-smi` tells him the video memory:
+`webkit2gtk-4.1` (the sign-in window) and `pipewire-audio` (`pw-record`: what the speakers play, for the
+party lyrics and the light that moves with the music); the NVIDIA driver's `nvidia-smi` tells him the video memory:
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 pipewire-audio
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and

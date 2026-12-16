@@ -1033,6 +1033,12 @@ mod imp {
         devices.iter().find(|d| d["index"].as_u64() == Some(index)).and_then(|d| d["description"].as_str()).map(str::to_string)
     }
 
+    /// The sound server's own name for an output known by its description ("OpenXLR Music" →
+    /// "OpenXLR_ch_music"): what PipeWire's recorder is pointed at.
+    pub fn sink_node(device: &str) -> Option<String> {
+        items("sinks").ok()?.iter().find(|d| d["description"] == device || d["name"] == device).and_then(|d| d["name"].as_str()).map(str::to_string)
+    }
+
     /// The sink `app` plays to (its running stream first), read-only.
     pub fn output_device_of(app: &str) -> Result<Option<String>, String> {
         let mut mine: Vec<Stream> = inputs()?.into_iter().filter(|s| s.session.name.eq_ignore_ascii_case(app)).collect();
@@ -2398,6 +2404,12 @@ pub async fn microphone_state() -> Option<MicState> {
 #[cfg(not(windows))]
 pub async fn make_heard() -> Result<Vec<String>, String> {
     com(imp::make_heard).await
+}
+
+/// The sound server's name for an output known by its description (`imp::sink_node`).
+#[cfg(target_os = "linux")]
+pub fn sink_node(device: &str) -> Option<String> {
+    imp::sink_node(device)
 }
 
 /// (process name, pid) of every app making sound right now (empty when unknown).

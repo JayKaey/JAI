@@ -1,7 +1,8 @@
 //! What the PC plays, heard once for two uses (2026-11-12): the music's spectrum for the emblem
 //! (`bands`, `bass`) and the speech of a video, stream or call for the live subtitles
 //! (`take_speech`). One loopback capture on the default output, open only while somebody wants
-//! it (`want`), reading and never touching what plays. Nothing of it is kept or sent anywhere.
+//! it (`want`), reading and never touching what plays (on Linux PipeWire's own recorder on the
+//! output's monitor). Nothing of it is kept or sent anywhere.
 
 use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
@@ -64,6 +65,8 @@ fn tap(user: Use) -> &'static Tap {
 static SPECTRUM: Mutex<[f32; BANDS]> = Mutex::new([0.0; BANDS]);
 static BASS: AtomicU32 = AtomicU32::new(0);
 static LEVEL: AtomicU32 = AtomicU32::new(0);
+static KICK: AtomicU32 = AtomicU32::new(0);
+static SNAP: AtomicU32 = AtomicU32::new(0);
 static SPEECH: Mutex<VecDeque<f32>> = Mutex::new(VecDeque::new());
 
 /// `user` wants (or no longer wants) what the PC plays. Asked for every frame it is used; its
@@ -116,10 +119,49 @@ pub fn take_speech() -> Vec<f32> {
     lock(&SPEECH).drain(..).collect()
 }
 
+/// The beats right now (0-1, each a pulse that leaps up and dies away in a fifth of a second):
+/// the kick (the lows under 150 Hz) and the snap (snare and hats, over 4 kHz), each measured
+/// every fiftieth of a second against its own last half second.
+pub fn pulses() -> (f32, f32) {
+    (f32::from_bits(KICK.load(Ordering::Relaxed)), f32::from_bits(SNAP.load(Ordering::Relaxed)))
+}
+
+/// One chunk's step of the kick and snap: `filters` are the states of two filters of two
+/// stages each (one stage lets a loud kick through into the highs), `averages` the two levels'
+/// recent averages.
+fn beat(chunk: &[f32], rate: f32, filters: &mut [f32; 4], averages: &mut (f32, f32)) {
+    let (low, high) = (1.0 - (-std::f32::consts::TAU * 150.0 / rate).exp(), 1.0 - (-std::f32::consts::TAU * 4000.0 / rate).exp());
+    let (mut lows, mut highs) = (0.0f32, 0.0f32);
+    for s in chunk {
+        filters[0] += (s - filters[0]) * low;
+        filters[1] += (filters[0] - filters[1]) * low;
+        lows += filters[1] * filters[1];
+        filters[2] += (s - filters[2]) * high;
+        let h = s - filters[2];
+        filters[3] += (h - filters[3]) * high;
+        highs += (h - filters[3]) * (h - filters[3]);
+    }
+    let n = chunk.len().max(1) as f32;
+    let dt = n / rate;
+    for (energy, average, out) in [(lows / n, &mut averages.0, &KICK), (highs / n, &mut averages.1, &SNAP)] {
+        let level = energy.sqrt();
+        // (The first chunk heard is the average: the start of a capture is no beat.)
+        if *average == 0.0 {
+            *average = level;
+        }
+        // (Under -48 dB of full scale is no beat: a hum, or a rest.)
+        let rise = if level < 0.004 { 0.0 } else { ((level - *average * 1.3) / (*average * 1.2 + 1e-4)).clamp(0.0, 1.0) };
+        *average += (level - *average) * (dt / 0.5).min(1.0);
+        let held = f32::from_bits(out.load(Ordering::Relaxed));
+        out.store((if rise > held { rise } else { (held - 5.0 * dt).max(rise) }).to_bits(), Ordering::Relaxed);
+    }
+}
+
 fn silence() {
     *lock(&SPECTRUM) = [0.0; BANDS];
-    BASS.store(0f32.to_bits(), Ordering::Relaxed);
-    LEVEL.store(0f32.to_bits(), Ordering::Relaxed);
+    for value in [&BASS, &LEVEL, &KICK, &SNAP] {
+        value.store(0f32.to_bits(), Ordering::Relaxed);
+    }
 }
 
 /// The band edges (Hz) for a spectrum of `BANDS` bands: logarithmic from 40 Hz to 12 kHz.
@@ -192,6 +234,7 @@ pub fn to_speech_rate(samples: &[f32], rate: usize, carry: &mut (f32, f32, f32))
 
 /// The output device a source names, with its name (the default one when the named one is
 /// gone).
+#[cfg(not(target_os = "linux"))]
 fn device_for(source: &Source) -> Option<(cpal::Device, String)> {
     use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
@@ -230,20 +273,23 @@ fn capture(user: Use) {
 /// it rests and opens again with its next frame: said once per device, not every time).
 static SAID: Mutex<[Option<String>; 2]> = Mutex::new([None, None]);
 
-/// Listens to `source` until the tap names another one or is no longer wanted. False when the
-/// device could not be opened.
-fn listen(user: Use, source: &Source) -> bool {
+/// What a capture hands over: something that listens while it lives, the output's name, its
+/// rate, and the mono samples as they come.
+type Opened = (Box<dyn std::any::Any>, String, usize, std::sync::mpsc::Receiver<Vec<f32>>);
+
+/// Windows: an input stream on an output device, WASAPI's loopback: it hears what is played.
+#[cfg(not(target_os = "linux"))]
+fn open(source: &Source) -> Option<Opened> {
     use cpal::traits::{DeviceTrait, StreamTrait};
     let Some((device, name)) = device_for(source) else {
         tracing::warn!("[AUDIO] No output device to listen to");
-        return false;
+        return None;
     };
-    let Ok(config) = device.default_output_config() else { return false };
+    let config = device.default_output_config().ok()?;
     let (rate, channels) = (config.sample_rate().0 as usize, config.channels() as usize);
     let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
     let mono = move |d: &[f32]| -> Vec<f32> { if channels <= 1 { d.to_vec() } else { d.chunks(channels).map(|f| f.iter().sum::<f32>() / channels as f32).collect() } };
     let err = |e: cpal::StreamError| tracing::debug!("[AUDIO] Loopback: {e}");
-    // (An input stream on an output device is WASAPI's loopback: it hears what is played.)
     let stream = match config.sample_format() {
         cpal::SampleFormat::F32 => device.build_input_stream(&config.config(), move |d: &[f32], _| { let _ = tx.send(mono(d)); }, err, None),
         cpal::SampleFormat::I16 => device.build_input_stream(
@@ -255,15 +301,71 @@ fn listen(user: Use, source: &Source) -> bool {
             err,
             None,
         ),
-        _ => return false,
+        _ => return None,
     };
     let Ok(stream) = stream else {
         tracing::warn!("[AUDIO] Could not listen to '{name}'");
-        return false;
+        return None;
     };
-    if stream.play().is_err() {
-        return false;
+    stream.play().ok()?;
+    Some((Box::new(stream), name, rate, rx))
+}
+
+/// Linux: PipeWire's own recorder on the monitor of the output (`stream.capture.sink`), raw
+/// 48 kHz mono on its pipe. (cpal's ALSA cannot listen to an output: on Linux the music was
+/// never heard, and the party lyrics never moved with it, Sir's PC 2026-12-15.)
+#[cfg(target_os = "linux")]
+fn open(source: &Source) -> Option<Opened> {
+    use std::io::Read;
+    /// The recorder, stopped when the capture ends.
+    struct Recorder(std::process::Child);
+    impl Drop for Recorder {
+        fn drop(&mut self) {
+            let _ = self.0.kill();
+            let _ = self.0.wait();
+        }
     }
+    let target = match source {
+        Source::Device(device) => crate::audio_mixer::sink_node(device),
+        _ => None,
+    };
+    let mut recorder = std::process::Command::new("pw-record");
+    recorder.args(["--raw", "--format", "f32", "--rate", "48000", "--channels", "1", "--latency", "20ms", "-P", "{ stream.capture.sink = true node.name = jai-listens node.description = \"J.A.I. listens\" }"]);
+    if let Some(node) = &target {
+        recorder.args(["--target", node]);
+    }
+    // (Held as a `Recorder` at once, so every way out below ends the process too.)
+    let mut child = Recorder(match recorder.arg("-").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() {
+        Ok(child) => child,
+        Err(e) => {
+            tracing::warn!("[AUDIO] PipeWire's recorder (pw-record, package pipewire-audio) did not start: {e}");
+            return None;
+        }
+    });
+    let mut out = child.0.stdout.take()?;
+    let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
+    std::thread::Builder::new()
+        .name("jai-pc-audio-pipe".into())
+        .spawn(move || {
+            let (mut buf, mut rest) = ([0u8; 4096], Vec::<u8>::new());
+            while let Ok(n @ 1..) = out.read(&mut buf) {
+                rest.extend_from_slice(&buf[..n]);
+                let whole = rest.len() / 4 * 4;
+                let chunk: Vec<f32> = rest[..whole].chunks_exact(4).map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])).collect();
+                rest.drain(..whole);
+                if tx.send(chunk).is_err() {
+                    break;
+                }
+            }
+        })
+        .ok()?;
+    Some((Box::new(child), target.unwrap_or_else(|| "the default output".into()), 48_000, rx))
+}
+
+/// Listens to `source` until the tap names another one or is no longer wanted. False when the
+/// device could not be opened.
+fn listen(user: Use, source: &Source) -> bool {
+    let Some((stream, name, rate, rx)) = open(source) else { return false };
     let what = match user {
         Use::Spectrum => "the music",
         Use::Speech => "what is said",
@@ -281,6 +383,7 @@ fn listen(user: Use, source: &Source) -> bool {
     let mut carry = (0.0f32, 0.0f32, 0.0f32);
     let mut last = Instant::now();
     let mut bass_avg = 0.0f32;
+    let (mut filters, mut averages) = ([0.0f32; 4], (0.0f32, 0.0f32));
     // The loudest band of the last seconds: the top of the scale, however quiet the player's
     // channel is set (measured on Sir's PC: the loudest band at 0.28 of full scale).
     let mut top = LEAST_TOP;
@@ -295,7 +398,13 @@ fn listen(user: Use, source: &Source) -> bool {
                 }
                 continue;
             }
-            Err(_) => break,
+            // The source died (PipeWire's recorder ended): still, and tried again after the usual wait.
+            Err(_) => {
+                if user == Use::Spectrum {
+                    silence();
+                }
+                return false;
+            }
         };
         match user {
             Use::Speech => {
@@ -306,6 +415,7 @@ fn listen(user: Use, source: &Source) -> bool {
                 tap.drain(..over);
             }
             Use::Spectrum => {
+                beat(&chunk, rate as f32, &mut filters, &mut averages);
                 window.extend(chunk.iter().copied());
                 let over = window.len().saturating_sub(FFT);
                 window.drain(..over);
@@ -338,6 +448,35 @@ fn listen(user: Use, source: &Source) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A kick leaps up out of a quiet bed and dies away in a fifth of a second, and a hat is a
+    /// snap, not a kick; neither leaks into the other.
+    #[test]
+    fn a_kick_and_a_snap_leap_up_and_die_away() {
+        let rate = 48_000.0;
+        let (mut filters, mut averages) = ([0.0f32; 4], (0.0f32, 0.0f32));
+        let (mut k, mut was) = (0usize, 0.0f32);
+        // (Each sound comes in over 2 ms, as a struck drum's does: one at once would be a click,
+        // which is a snap of its own.)
+        let mut run = |hz: f32, loud: f32, chunks: usize| {
+            let mut heard = (0.0, 0.0);
+            for _ in 0..chunks {
+                let chunk: Vec<f32> = (0..960).map(|i| (was + (loud - was) * (i as f32 / 96.0).min(1.0)) * (std::f32::consts::TAU * hz * (k * 960 + i) as f32 / rate).sin()).collect();
+                (k, was) = (k + 1, loud);
+                beat(&chunk, rate, &mut filters, &mut averages);
+                heard = pulses();
+            }
+            heard
+        };
+        let bed = run(60.0, 0.01, 50);
+        assert!(bed.0 < 0.2 && bed.1 < 0.2, "a steady hum is no beat: {bed:?}");
+        let kick = run(60.0, 0.5, 2);
+        assert!(kick.0 > 0.6 && kick.1 < 0.2, "a kick, and no snap: {kick:?}");
+        let after = run(60.0, 0.01, 12);
+        assert!(after.0 < 0.05, "gone a quarter of a second later: {after:?}");
+        let hat = run(6000.0, 0.3, 2);
+        assert!(hat.1 > 0.6 && hat.0 < 0.2, "a hat is a snap: {hat:?}");
+    }
 
     /// Where the sound is right now: every output device with its meter (read only).
     /// `cargo test --bin jai where_the_sound_is -- --ignored --nocapture`.

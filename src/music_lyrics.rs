@@ -102,7 +102,10 @@ pub fn is_music_player(app: &str) -> bool {
 async fn music_source() -> crate::pc_audio::Source {
     use crate::pc_audio::Source;
     let audible: Vec<String> = crate::audio_mixer::audible_apps().await.into_iter().map(|(name, _)| name).collect();
-    let Some(app) = music_app(&audible).map(str::to_string) else { return Source::Nothing };
+    let Some(app) = music_app(&audible).map(str::to_string) else {
+        // (A player the mixer names otherwise, or doesn't see: what everything plays to.)
+        return if track().is_some_and(|t| is_music_player(&t.app)) { Source::Default } else { Source::Nothing };
+    };
     match crate::audio_mixer::app_output_device(&app).await {
         Some(device) => Source::Device(device),
         None => Source::Default,
@@ -206,7 +209,7 @@ async fn follow() {
         let now = tokio::time::timeout(Duration::from_millis(800), crate::music::now_playing()).await.ok().flatten();
         let track = now.filter(|n| !n.title.trim().is_empty()).map(|n| {
             let known = lock(&TRACK).clone().filter(|t| t.title == n.title && t.artist == n.artist);
-            Track { title: n.title, artist: n.artist, app: n.app, playing: n.playing, position: n.position, looked: Instant::now(), since: known.map_or_else(Instant::now, |t| t.since) }
+            Track { title: n.title, artist: n.artist, app: n.app, playing: n.playing, position: n.position, looked: n.position_at.unwrap_or_else(Instant::now), since: known.map_or_else(Instant::now, |t| t.since) }
         });
         *lock(&TRACK) = track.clone();
         // Where the music is right now: the emblem listens there, and nowhere while none plays.

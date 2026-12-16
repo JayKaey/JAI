@@ -91,6 +91,17 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-16",
+        name: "As Apple would",
+        entries: &[
+            better_see("Party lyrics, made as Apple would", "All 39 party lyrics looks are new: white words on the song's light, each filling as it is sung.", "party_lyrics"),
+            better("Warps, lenses and 3D", "Party lyrics bend on waves and lenses, roll on drums and Cover Flow, and race down a road."),
+            fixed("Party lyrics in time", "The party lyrics no longer run late: each word comes a breath early, and nothing jumps."),
+            fixed("Party lyrics run smoothly", "The party lyrics no longer stutter: each word is set once and drawn at any size."),
+            fixed("The light hears the music on Linux", "On Linux the party lyrics' light now moves with the kick and the snare of what plays."),
+        ],
+    },
+    Release {
         date: "2026-12-15",
         name: "Out of the way",
         entries: &[
@@ -1147,9 +1158,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
-        what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, in time with the singing, like a lyric video. Every song gets a look of its own: its colours, one of 27 typefaces and one of 39 ways for the words to move, from words stacked, scattered, stretched or stomped in, through lenses and drums, fans, floors and rings in 3D, to paper clippings, a marker on a page, a chat, code being typed and scenes cut from word to word. The word being sung leads, the light swells with the bass, and between lines the title shows while three lights count down to the next. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
+        what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, in time with the singing, set the way Apple sets its own lyrics: white words over a slow mesh of the song's colours, each word filling as it is sung, every move on a spring. Every song gets a look of its own: a pair of Apple's colours, a face (Inter Display, Instrument Serif or one of a few display faces) and one of 39 ways for the words to move, from Apple's own column, a picker wheel, the Dock's swell and the phone's island, through waves, lenses, drums, Cover Flow, rings, a road and floors in 3D, to paper clippings, a marker on a page, a chat, code being typed and titles cut from word to word. The light behind them drifts, glows round the screen's edge or streams past as stars or a tunnel, breathing with the kick and sparkling with the snare; in a pause three dots light towards the next line. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
         say: &["Jay, party lyrics.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
-        know: "The words come timed from lrclib.net (only the song's title and artist are sent); a song with no timed words shows its title. They follow the player's own timeline, Sonora or Spotify and the like, not a browser. Escape ends them too.",
+        know: "The words come timed from lrclib.net (only the song's title and artist are sent); a song with no timed words shows its title. They follow the player's own timeline, Sonora or Spotify and the like, not a browser, a breath early as the eye reads ahead. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package). Escape ends them too.",
     },
     Explanation {
         id: "update_yourself",

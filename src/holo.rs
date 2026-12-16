@@ -16,7 +16,7 @@ pub use crate::holo_theme::{current as theme, Theme};
 // ---------------------------------------------------------------------------------- type ----
 
 /// The HUD's faces.
-#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub enum Face {
     /// Wide capitals: titles, labels, keys (Michroma).
     Label,
@@ -44,31 +44,67 @@ const FACES: [(&str, &[u8]); 7] = [
     ("holo-plain", include_bytes!("../assets/fonts/Oxanium-Regular.ttf")),
 ];
 
-/// The display faces of the party lyrics, one for each song (`assets/fonts/party`, each under the
-/// SIL Open Font or Apache licence that stands beside it).
-pub const PARTY: [(&str, &[u8]); 21] = [
-    ("party-abrilfatface", include_bytes!("../assets/fonts/party/AbrilFatface-Regular.ttf")),
+/// The display faces of the party lyrics (`assets/fonts/party`, each under the SIL Open Font or
+/// Apache licence that stands beside it): a type family of Apple's kind in four weights and a
+/// serif beside it, and a few with a voice of their own, each for the looks that speak in it.
+/// (Sixteen novelty faces, from comic to horror, made the looks cheap, Sir 2026-12-15.)
+pub const PARTY: [(&str, &[u8]); 10] = [
+    ("party-inter-medium", include_bytes!("../assets/fonts/party/InterDisplay-Medium.ttf")),
+    ("party-inter-semibold", include_bytes!("../assets/fonts/party/InterDisplay-SemiBold.ttf")),
+    ("party-inter-bold", include_bytes!("../assets/fonts/party/InterDisplay-Bold.ttf")),
+    ("party-inter-black", include_bytes!("../assets/fonts/party/InterDisplay-Black.ttf")),
+    ("party-serif", include_bytes!("../assets/fonts/party/InstrumentSerif-Regular.ttf")),
+    ("party-serif-italic", include_bytes!("../assets/fonts/party/InstrumentSerif-Italic.ttf")),
     ("party-anton", include_bytes!("../assets/fonts/party/Anton-Regular.ttf")),
-    ("party-audiowide", include_bytes!("../assets/fonts/party/Audiowide-Regular.ttf")),
-    ("party-bangers", include_bytes!("../assets/fonts/party/Bangers-Regular.ttf")),
     ("party-bebasneue", include_bytes!("../assets/fonts/party/BebasNeue-Regular.ttf")),
-    ("party-blackopsone", include_bytes!("../assets/fonts/party/BlackOpsOne-Regular.ttf")),
-    ("party-bungee", include_bytes!("../assets/fonts/party/Bungee-Regular.ttf")),
-    ("party-cinzeldecorative", include_bytes!("../assets/fonts/party/CinzelDecorative-Bold.ttf")),
-    ("party-creepster", include_bytes!("../assets/fonts/party/Creepster-Regular.ttf")),
-    ("party-fasterone", include_bytes!("../assets/fonts/party/FasterOne-Regular.ttf")),
-    ("party-greatvibes", include_bytes!("../assets/fonts/party/GreatVibes-Regular.ttf")),
-    ("party-lobster", include_bytes!("../assets/fonts/party/Lobster-Regular.ttf")),
-    ("party-monoton", include_bytes!("../assets/fonts/party/Monoton-Regular.ttf")),
-    ("party-orbitron", include_bytes!("../assets/fonts/party/Orbitron.ttf")),
-    ("party-pacifico", include_bytes!("../assets/fonts/party/Pacifico-Regular.ttf")),
-    ("party-permanentmarker", include_bytes!("../assets/fonts/party/PermanentMarker-Regular.ttf")),
-    ("party-pressstart2p", include_bytes!("../assets/fonts/party/PressStart2P-Regular.ttf")),
-    ("party-righteous", include_bytes!("../assets/fonts/party/Righteous-Regular.ttf")),
-    ("party-rubikglitch", include_bytes!("../assets/fonts/party/RubikGlitch-Regular.ttf")),
-    ("party-shrikhand", include_bytes!("../assets/fonts/party/Shrikhand-Regular.ttf")),
+    ("party-abrilfatface", include_bytes!("../assets/fonts/party/AbrilFatface-Regular.ttf")),
     ("party-specialelite", include_bytes!("../assets/fonts/party/SpecialElite-Regular.ttf")),
 ];
+
+/// The party faces by name (their places in `PARTY`).
+pub mod party_face {
+    use super::Face;
+    pub const MEDIUM: Face = Face::Party(0);
+    pub const SEMIBOLD: Face = Face::Party(1);
+    pub const BOLD: Face = Face::Party(2);
+    pub const BLACK: Face = Face::Party(3);
+    pub const SERIF: Face = Face::Party(4);
+    pub const SERIF_ITALIC: Face = Face::Party(5);
+    pub const CONDENSED: Face = Face::Party(6);
+    pub const CAPITALS: Face = Face::Party(7);
+    pub const FAT_SERIF: Face = Face::Party(8);
+    pub const TYPEWRITER: Face = Face::Party(9);
+}
+
+/// How far the pair `left` `right` stands closer (negative) or apart, in ems: a party face's
+/// kerning, which egui cannot read (it knows only the old `kern` table; Inter and Instrument
+/// Serif keep their pairs in GPOS), for that face alone. 0 for every other face.
+pub fn kerning(face: Face, left: char, right: char) -> f32 {
+    use std::collections::HashMap;
+    use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
+    let Face::Party(n) = face else { return 0.0 };
+    static PARSED: std::sync::LazyLock<Vec<Option<ttf_parser::Face<'static>>>> =
+        std::sync::LazyLock::new(|| PARTY.iter().map(|(_, bytes)| ttf_parser::Face::parse(bytes, 0).ok().filter(|f| f.tables().kern.is_none())).collect());
+    static PAIRS: std::sync::Mutex<Option<HashMap<(u8, char, char), f32>>> = std::sync::Mutex::new(None);
+    let Some(Some(font)) = PARSED.get(usize::from(n)) else { return 0.0 };
+    let mut pairs = PAIRS.lock().unwrap_or_else(|e| e.into_inner());
+    *pairs.get_or_insert_with(HashMap::new).entry((n, left, right)).or_insert_with(|| {
+        let (Some(a), Some(b), Some(gpos)) = (font.glyph_index(left), font.glyph_index(right), font.tables().gpos) else { return 0.0 };
+        for lookup in gpos.lookups {
+            for i in 0..lookup.subtables.len() {
+                let Some(PositioningSubtable::Pair(pair)) = lookup.subtables.get::<PositioningSubtable>(i) else { continue };
+                let found = match pair {
+                    PairAdjustment::Format1 { coverage, sets } => coverage.get(a).and_then(|k| sets.get(k)).and_then(|set| set.get(b)),
+                    PairAdjustment::Format2 { coverage, classes, matrix } => coverage.get(a).and_then(|_| matrix.get((classes.0.get(a), classes.1.get(b)))),
+                };
+                if let Some((first, _)) = found {
+                    return f32::from(first.x_advance) / f32::from(font.units_per_em());
+                }
+            }
+        }
+        0.0
+    })
+}
 
 /// One of the HUD's own faces as a file, for the phone page ("label", "figure", "body", "mono").
 pub fn face_file(name: &str) -> Option<&'static [u8]> {
