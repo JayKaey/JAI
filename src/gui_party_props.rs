@@ -50,7 +50,7 @@ pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
             let spots: &[(f32, f32, f32)] = match scene {
                 // (Down a stair; or above and below the eye, never on it.)
                 0 => &[(-60.0, 0.0, 0.1), (-260.0, 252.0, -0.13), (230.0, 504.0, 0.07), (-190.0, 758.0, -0.08), (240.0, 1010.0, 0.1), (-200.0, 1262.0, -0.1), (120.0, 1514.0, 0.06)],
-                2 => &[(-425.0, -340.0, -0.1), (425.0, -350.0, 0.06), (-430.0, 352.0, -0.07), (430.0, 356.0, 0.07)],
+                2 => &[(-425.0, -340.0, -0.1), (425.0, -350.0, 0.06), (-430.0, 360.0, -0.07), (430.0, 362.0, 0.07)],
                 _ => &[(0.0, 0.0, 0.0)],
             };
             let eye = |k: usize| if scene == 0 { vec2(-0.75 * spots[k % 7].0, if k == 0 { -20.0 } else { 152.0 } - spots[k % 7].1) } else { Vec2::ZERO };
@@ -60,8 +60,11 @@ pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
                 let text = text(face, &w.text);
                 let (x, y, turn) = spots[k % spots.len()];
                 let age: f32 = (j + 1..=word).map(on).sum();
-                let size = [275.0f32, 275.0, 205.0, 150.0][scene].min(cx.half.x * if scene == 2 { 0.86 } else { 1.35 } / text.width) * along(age, 0.0, &[1.0, 0.84, 0.74, 0.66, 0.6]);
-                let (at, since, colour) = (vec2(x * wide, y) + eye, t - w.from, red(j));
+                let size = [275.0f32, 275.0, 195.0, 150.0][scene].min(cx.half.x * if scene == 2 { 0.72 } else { 1.35 } / text.width) * along(age, 0.0, &[1.0, 0.84, 0.74, 0.66, 0.6]);
+                // (About the eye: a long word stands further out, and its tails are still on the screen.)
+                let half = text.width * size / 2.0;
+                let spot = if scene == 2 { vec2(x.signum() * (x.abs() * wide + (half - 150.0 * wide).max(0.0)).min(cx.half.x * 0.95 - half), y.min(cx.half.y - 40.0 - text.reach()[1] * size - half * turn.abs())) } else { vec2(x * wide, y) };
+                let (at, since, colour) = (spot + eye, t - w.from, red(j));
                 let alpha = 1.0 - smooth((age - 2.6) / 1.2);
                 // (Large as it comes, and letter by letter.)
                 lit.push((text, Box::new(move |l, mid| {
@@ -118,9 +121,11 @@ pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
     }
     cx.out.lamps = None;
     if let Some(symbol) = score.words[word].symbol {
-        let at = vec2(640.0 * wide * if phrase % 2 == 0 { 1.0 } else { -1.0 }, if scene == 3 { -240.0 } else { 300.0 });
+        // (Where no word stands: beside the eye, or in a corner.)
+        let side = if phrase % 2 == 0 { 1.0 } else { -1.0 };
+        let (at, size) = match scene { 2 => (vec2(738.0 * wide * side, 35.0 + 55.0 * side), 150.0), 3 => (vec2(640.0 * wide * side, -240.0), 190.0), _ => (vec2(640.0 * wide * side, 300.0), 190.0) };
         for (off, colour) in [(vec2(-7.0, 6.0), if cx.bright() { Color32::BLACK } else { rgb(look.depth) }), (Vec2::ZERO, sung)] {
-            cx.stamp(&cx.sign(symbol), Stand { size: 190.0, way: flat(at + off, 190.0, 0.1 * (t * 1.7).sin()), colour, alpha: on(word) }, 1.0, Blur::None);
+            cx.stamp(&cx.sign(symbol), Stand { size, way: flat(at + off, size, 0.1 * (t * 1.7).sin()), colour, alpha: on(word) }, 1.0, Blur::None);
         }
     }
 }
@@ -132,7 +137,7 @@ fn lamp_eye(cx: &mut Cx, phrase: usize, dark: Color32) {
     let open = smooth((t - p.from - 0.05) / 0.3) * smooth((p.until - 0.1 - t) / 0.3);
     let (reach, high, turn) = (vec2(545.0 * wide, 0.0), 276.0, Rot2::from_angle(-0.15));
     let lid = move |x: f32, up: bool| { let bow = high * (1.0 - x * x).max(0.0).powf(0.85); if up { mix(bow * 0.94, -bow, open) } else { bow } };
-    let middle = vec2(15.0, 87.0);
+    let middle = vec2(15.0, 62.0);
     let (mid, fade) = (cx.mid, cx.fade * smooth((t - p.from) / 0.12));
     let on = move |x: f32, y: f32| mid + (middle + turn * vec2(x * reach.x, y)) * u;
     let colour = |y: f32| holo::a(holo::mix(rgb(look.sung), rgb(look.past), smooth((y + 20.0) / 300.0)), fade);

@@ -26,7 +26,11 @@ pub(super) fn flex(cx: &mut Cx, phrase: usize) {
         let stretch = |j: usize| mix(0.55, BROAD, come(j));
         let natural: f32 = (p.first + r * a_row..(p.first + (r + 1) * a_row).min(p.first + p.n)).map(|j| text(Face::Wide, &score.words[j].text).width * BROAD + 0.33).sum();
         let size = (if huge { 500.0 } else if a_row == 3 { 118.0 } else { 135.0f32 }).min(cx.half.x * if huge { 1.72 } else { 1.8 } / natural.max(0.1));
-        let y = if huge { [-200.0, 225.0][r.min(1)] } else { (r as f32 - rows / 2.0) * 1.04 * size };
+        // (Two short ones as large as leaves the whole of them on the screen.)
+        let spot = [-200.0, 225.0][r.min(1)] * (cx.half.y / 500.0).min(1.0);
+        let reach = text(Face::WideSlanted, &score.words[p.first + r * a_row].text).reach()[r.min(1)];
+        let size = if huge { size.min((cx.half.y - 15.0 - spot.abs()) / reach.max(0.1)) } else { size };
+        let y = if huge { spot } else { (r as f32 - rows / 2.0) * 1.04 * size };
         let total: f32 = words.clone().map(|j| (text(Face::Wide, &score.words[j].text).width * stretch(j) + 0.33 * come(j).min(1.0)) * size).sum();
         let mut x = -total / 2.0;
         for j in words {

@@ -118,9 +118,9 @@ pub(super) fn swing(cx: &mut Cx, phrase: usize) {
             continue;
         }
         let (word, set) = (text(cx.face(), &w.text), cx.word(j, false));
-        let size = cx.fit(&set, 430.0, (cx.half.x * 1.6).min(cx.half.x * 1.9 - 260.0).min(1450.0));
-        // (How far it swings is told in units, whatever the length of its strings.)
+        // (How far it swings is told in units, whatever the length of its strings: never off the screen.)
         let (s, kick, room, far) = (t - w.from, cx.kick, (cx.half.x / 889.0).min(1.0), 45.0 - top);
+        let size = cx.fit(&set, 430.0, (1.87 * (cx.half.x - 195.0 * room * room - 25.0)).min(1450.0));
         let side = if j % 2 == 0 { 1.0 } else { -1.0 };
         let hang = move |l: Letter, at: Vec2| {
             let i = l.i as f32;

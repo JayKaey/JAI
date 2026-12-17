@@ -11,9 +11,10 @@ pub(super) fn hinge(cx: &mut Cx, phrase: usize) {
     let run = (0..=phrase).rev().take_while(|q| score.phrases[*q].kind == Kind::Hinge).count().max(1) - 1;
     let start = &score.phrases[phrase - run % 4];
     let (first, flat, face) = (start.first, start.first + start.n, cx.face());
-    let left = |j: usize| j < flat || score.words[j].text.chars().count() > 7;
+    // (The second phrase opens the corner, however long its first word is.)
+    let left = |j: usize| j < flat || j > flat && score.words[j].text.chars().count() > 7;
     let opens = (flat..=word).find(|j| !left(*j)).map_or(f32::MAX, |j| score.words[j].from);
-    let (zoom, caps) = ((cx.half.x / 889.0).min(1.0), |j: usize| score.words[j].text.to_uppercase());
+    let (zoom, edge, caps) = ((cx.half.x / 889.0).min(1.0), cx.half.y - 30.0, |j: usize| score.words[j].text.to_uppercase());
     let place = |j: usize, t: f32| -> Way {
         let come = |k: usize| spring(t - score.words[k].from, 0.3, 0.72);
         // (With every word on the right wall all before it goes back by a fifth.)
@@ -25,17 +26,20 @@ pub(super) fn hinge(cx: &mut Cx, phrase: usize) {
         // (As near as leaves every row on the screen.)
         let zoom = zoom * (880.0 / (rows(word + 1) * zoom * open).max(880.0));
         let grown = come(flat - 1);
-        let corner = vec2(mix(mix(273.0, 777.0, grown), -210.0, open) + 560.0 * swing, mix(-75.0, top, open));
+        let (slope, narrow) = (mix(mix(0.2, 0.5, smooth((t - opens) / 1.2)), 0.1, swing) * open, mix(1.0, mix(0.8, 1.2, swing), open));
+        let scale = mix(1.0, 0.6, open) * after(first);
+        let sized = |k: usize| match k {
+            _ if k + 1 == flat => vec2(1590.0, 237.0) * mix(0.35, 1.0, come(k)),
+            _ if k < flat => vec2(510.0, 62.0) * vec2(1.0, come(k)),
+            _ => { let then = 0.6 * 0.8f32.powi((flat..k).filter(|i| !left(*i)).count() as i32); vec2(560.0, 92.0) / then * come(k) }
+        };
+        let above = |j: usize| (first..j).filter(|k| left(*k)).map(|k| sized(k).y * 1.13).sum::<f32>();
+        // (A high left wall stands higher, so that the foot of it is still on the screen.)
+        let foot = (first..=word).filter(|k| left(*k)).map(|k| (above(k) + sized(k).y + sized(k).x * slope) * scale).fold(0.0, f32::max);
+        let corner = vec2(mix(mix(273.0, 777.0, grown), -210.0, open) + 560.0 * swing, mix(-75.0, top, open).min(edge / zoom - foot));
         let wide = text(face, &caps(j)).width.max(0.1);
         if left(j) {
-            let scale = mix(1.0, 0.6, open) * after(first);
-            let sized = |k: usize| match k {
-                _ if k + 1 == flat => vec2(1590.0, 237.0) * mix(0.35, 1.0, come(k)),
-                _ if k < flat => vec2(510.0, 62.0) * vec2(1.0, come(k)),
-                _ => { let then = 0.6 * 0.8f32.powi((flat..k).filter(|i| !left(*i)).count() as i32); vec2(560.0, 92.0) / then * come(k) }
-            };
-            let (size, above) = (sized(j), (first..j).filter(|k| left(*k)).map(|k| sized(k).y * 1.13).sum::<f32>());
-            let (slope, narrow) = (mix(mix(0.2, 0.5, smooth((t - opens) / 1.2)), 0.1, swing) * open, mix(1.0, mix(0.8, 1.2, swing), open));
+            let (size, above) = (sized(j), above(j));
             Box::new(move |v| { let s = (0.5 - v.x / wide) * size.x * scale; Some((corner + vec2(-s * narrow, (above + (v.y / 0.8 + 0.5) * size.y) * scale + s * slope)) * zoom) })
         } else {
             let high = 232.0 * after(j) * come(j);

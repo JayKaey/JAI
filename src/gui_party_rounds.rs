@@ -22,6 +22,9 @@ pub(super) fn orbit(cx: &mut Cx, phrase: usize) {
     // (As often round the ring as it has room for; only the first of them is sung.)
     let laps = ((TAU * radius / (total * size)) as usize).clamp(1, 4);
     let tip = 0.27 + 0.05 * (t * 0.7).sin();
+    // (Higher where a letter of the sung word would hang off the screen.)
+    let down = words.clone().map(|j| text(face, &score.words[j].text).reach()[1]).fold(0.0, f32::max);
+    let lift = seen([0.0, down * size, -radius], [0.0, 0.32], FAR).map_or(0.0, |(low, _)| low.y + 25.0 - cx.half.y).max(70.0);
     let (sung, past, next, ground) = (rgb(look.sung), rgb(look.past), rgb(look.next), rgb(look.ground));
     for back in [true, false] {
         for lap in 0..laps {
@@ -41,7 +44,7 @@ pub(super) fn orbit(cx: &mut Cx, phrase: usize) {
                     let at = angle(t, &spots);
                     let way: Way = Box::new(move |v| {
                         let a = at + v.x * size / radius;
-                        seen([radius * a.sin(), v.y * size, -radius * a.cos()], [0.0, tip], FAR).map(|(at, _)| at - vec2(0.0, 70.0))
+                        seen([radius * a.sin(), v.y * size, -radius * a.cos()], [0.0, tip], FAR).map(|(at, _)| at - vec2(0.0, lift))
                     });
                     Some(Stand { size, way, colour, alpha })
                 });
@@ -49,7 +52,7 @@ pub(super) fn orbit(cx: &mut Cx, phrase: usize) {
         }
         if back {
             // (The sun, a little larger at every beat.)
-            let sun = cx.on(vec2(0.0, -70.0));
+            let sun = cx.on(vec2(0.0, -lift));
             let (u, kick, fade) = (cx.u, cx.kick, cx.fade);
             cx.out.haze(holo::a(rgb(look.mark), 0.45 * fade), &|x| haze_ring(sun, (70.0 + (190.0 + 60.0 * kick) * x) * u));
             cx.out.fill(&circle(sun, (78.0 + 14.0 * kick) * u), holo::a(rgb(look.mark), fade));
@@ -121,12 +124,18 @@ pub(super) fn spiral(cx: &mut Cx, phrase: usize) {
     let mut at = 0.0;
     let spots: Vec<f32> = near.clone().map(|j| { let w = text(face, &score.words[j].text).width + 0.36; at += w; at - w / 2.0 }).collect();
     let first = near.start;
-    let outer = 545.0f32.min(cx.half.x * 0.86);
+    // (As large as leaves the sung word on the screen, however far round it runs.)
+    let room = |j: usize| {
+        let round = EM * text(face, &score.words[j].text).width / 2.0;
+        let fits = |a: f32| { let r = 1.17 * (-IN * a).exp(); ((cx.half.x - 20.0) / (r * a.sin()).abs().max(0.1)).min((cx.half.y - 20.0) / (0.31 - r * a.cos()).abs().max(0.1)) };
+        (-6..=6).map(|i| fits(round * i as f32 / 6.0)).fold(545.0f32.min(cx.half.x * 0.86), f32::min)
+    };
+    let (before, now) = (room(word.max(first + 1) - 1), room(word));
     let head = |t: f32| spots[0] + (first + 1..=word).map(|j| (spots[j - first] - spots[j - first - 1]) * spring(t - score.words[j].from, 0.24, 0.85)).sum::<f32>();
     for j in near {
         let (spot, set) = (spots[j - first], cx.word(j, false));
         cx.show(&set, |t| {
-            let back = head(t) - spot;
+            let (back, outer) = (head(t) - spot, mix(before, now, smooth((t - score.words[word].from) / 0.24)));
             let turn = 0.02 * (t * 0.9).sin();
             let way: Way = Box::new(move |v| {
                 let a = EM * (back - v.x);

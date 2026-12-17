@@ -72,6 +72,14 @@ pub(super) struct Text {
     pub letters: Vec<(Rc<Shape>, Vec2)>,
 }
 
+impl Text {
+    /// How far it reaches above its middle and below it, in ems.
+    pub fn reach(&self) -> [f32; 2] {
+        let ys = || self.letters.iter().flat_map(|(shape, at)| shape.lines.iter().flatten().map(move |p| at.y + p.y));
+        [-ys().fold(0.0, f32::min), ys().fold(0.0, f32::max)]
+    }
+}
+
 /// A letter's outline (closed lines, y down from its origin, those round ink one way about and
 /// those round holes the other), and that cut to triangles as finely as was asked for.
 pub(super) struct Shape {

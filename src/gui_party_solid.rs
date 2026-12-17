@@ -176,10 +176,12 @@ pub(super) fn highway(cx: &mut Cx, phrase: usize) {
     let word = own.end - 1;
     for j in (own.start..(word + 3).min(p.first + p.n)).rev() {
         let set = cx.word(j, false);
-        let size = cx.fit(&set, 375.0, 990.0);
+        let size = cx.fit(&set, 375.0, (half.x * 1.24).min(990.0));
+        // (Further off where letters that hang low would run off the screen, below or beside it.)
+        let near = (EYE / (half.y - 30.0 - HORIZON)).max(cx.wide(&set) * size / (1.92 * half.x)) * FAR - FAR;
+        let rest = (near + text(set.face, set.text).reach()[1] * size * 2.2).max(110.0);
         cx.show(&set, |t| {
             let away = j as f32 * STEP + t * 120.0 - gone(t);
-            let rest = 110.0;
             let way: Way = Box::new(move |v| seen([v.x * size, EYE, away + rest - v.y * size * 2.2], [0.0, 0.0], FAR).map(|(at, _)| at + vec2(0.0, HORIZON)));
             let colour = if j == word { sung } else if j < word { past } else { holo::mix(rgb(look.next), ground, 0.25) };
             Some(Stand { size: size * FAR / (FAR + away.max(-400.0)), way, colour, alpha: 1.0 - smooth((away - 2000.0) / 1500.0) })

@@ -210,11 +210,13 @@ pub(super) fn rush(cx: &mut Cx, phrase: usize) {
             continue;
         }
         let set = cx.word(j, false);
-        let size = cx.fit(&set, 208.0, cx.half.x * 1.5);
+        let sign = if own.symbol.is_some() { 150.0 } else { 0.0 };
+        let size = cx.fit(&set, 208.0, cx.half.x * 1.5 - sign);
+        let aside = (cx.half.x * 0.97 - cx.wide(&set) * size / 2.0 - sign).clamp(0.0, 55.0);
         // (Two steps near: from when the second word before it goes, and the last one.)
         let begins = |k: usize| if own.place >= k { score.words[j - k].from } else { f32::MIN };
         let leaves = score.words.get(j + 1).map_or(f32::MAX, |w| w.from);
-        let lanes = [(rnd(j, 71) - 0.5) * 190.0, (rnd(j, 72) - 0.5) * 240.0, (rnd(j, 73) - 0.5) * 110.0];
+        let lanes = [(rnd(j, 71) - 0.5) * 190.0, (rnd(j, 72) - 0.5) * 240.0, (rnd(j, 73) - 0.5) * 2.0 * aside];
         cx.show(&set, |t| {
             let near = smooth((t - begins(1)) / 0.33) + smooth((t - begins(0)) / 0.33);
             let past = ((t - leaves) / 0.2).max(0.0);
@@ -227,7 +229,9 @@ pub(super) fn rush(cx: &mut Cx, phrase: usize) {
         });
         if let Some(symbol) = own.symbol.filter(|_| j == word) {
             let sign = cx.sign(symbol);
-            let at = vec2(lanes[2] + cx.wide(&set) * size / 2.0 + 44.0, 52.0);
+            // (Beside the word, with room for the letters of one that is held: they move apart.)
+            let room = if own.to - own.from > 0.85 { 0.28 } else { 0.0 };
+            let at = vec2(lanes[2] + (cx.wide(&set) / 2.0 + room) * size + 44.0, 52.0);
             let alpha = smooth((cx.t - own.from - 0.28) / 0.12);
             cx.stamp(&sign, Stand { size: 58.0, way: flat(at, 58.0, 0.0), colour: rgb(look.sung), alpha }, 1.0, Blur::None);
         }

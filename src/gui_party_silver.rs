@@ -66,7 +66,7 @@ pub(super) fn iris(cx: &mut Cx, phrase: usize) {
     let ends = if p.n > 2 && word == last { smooth((t - score.words[last].from) / 0.14) } else { 0.0 };
     let place = flow(&score.words, t, p.first, 0.4);
     let round = place - p.first as f32;
-    let scale = mix(if cx.half.x < cx.half.y { 0.8 } else { 0.5 }, 1.0, smooth((round - 2.6) / 1.2));
+    let scale = mix(if cx.half.x < cx.half.y { 0.8 } else { 0.5 }, 1.0, smooth((round - 2.6) / 1.2)) * (cx.half.x / 520.0).min(1.0);
     let (gold, sung, since) = (rgb(look.past), rgb(look.sung), t - p.from);
     let ring = |r: Vec2, turn: f32| (0..72).map(|k| cx.on(Rot2::from_angle(turn) * (Vec2::angled(k as f32 * std::f32::consts::TAU / 72.0) * r))).collect::<Vec<_>>();
     // (A fine double line about the first word, then a broad pale one that grows and turns.)
@@ -105,9 +105,12 @@ pub(super) fn iris(cx: &mut Cx, phrase: usize) {
     if ends > 0.0 {
         let caps = score.words[last].text.to_uppercase();
         let size = 132.0f32.min(cx.half.x * 1.5 / text(Face::Wide, &caps).width.max(0.1));
-        let small: Vec<(usize, f32)> = (p.first.max(last.saturating_sub(3))..last).enumerate().map(|(i, j)| (j, [0.66, 0.46, 0.5][i % 3] * size)).collect();
+        let mut small: Vec<(usize, f32)> = (p.first.max(last.saturating_sub(3))..last).enumerate().map(|(i, j)| (j, [0.66, 0.46, 0.5][i % 3] * size)).collect();
         let wide = |(j, size): &(usize, f32)| text(Face::Wide, &score.words[*j].text).width * size;
-        let mut x = -(small.iter().map(wide).sum::<f32>() + 26.0 * (small.len().max(1) - 1) as f32) / 2.0;
+        let gaps = 26.0 * (small.len().max(1) - 1) as f32;
+        let fits = ((cx.half.x * 1.84 - gaps) / small.iter().map(wide).sum::<f32>().max(1.0)).min(1.0);
+        small.iter_mut().for_each(|one| one.1 *= fits);
+        let mut x = -(small.iter().map(wide).sum::<f32>() + gaps) / 2.0;
         for one in &small {
             cx.blurred(4.0 * (1.0 - ends), |cx| { cx.line(Face::Wide, &score.words[one.0].text, vec2(x, -0.36 * size), [one.1, 1.0, 0.0, 0.0], holo::a(sung, ends)); });
             x += wide(one) + 26.0;

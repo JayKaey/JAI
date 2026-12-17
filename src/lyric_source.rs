@@ -228,6 +228,12 @@ fn only_sung(song: &Song, lines: Vec<Line>) -> Vec<Line> {
         const CHINESE: &str = "作词|作曲|编曲|制作|混音|母带|录音|监制|和声|吉他|贝斯|键盘|钢琴|弦乐|鼓|人声|演唱|原唱|统筹|策划|出品|发行|词|曲";
         Regex::new(&format!(r"(?i)^[\s(\[【「]*(?:(?:{CHINESE})[^:]{{0,12}}[:】」]|(?:{ROLES})\s*:|(?:lyrics|music|composed|produced|arranged|mixed|mastered)(?: (?:and|&) \w+)? by\b|written by\s*:|纯音乐)")).expect("valid credit regex")
     });
+    // ("Rhodes Piano : Max Mustermann", "Recorded at Musterstadt Studios": only at a song's two ends, as
+    // a sung line may look like it.)
+    static THANKS: LazyLock<Regex> = LazyLock::new(|| {
+        const NAMES: &str = r"(?:(?:[\p{Lu}\d&/(][^\s:]*|and|und|of|by|the|for|at|von|van|der|de|la|le)\s*)+";
+        Regex::new(&format!(r"^(?:[\p{{Lu}}\d][^\s:]*\s+(?:{NAMES})?:\s*{NAMES}$|(?:Recorded|Mixed|Mastered|Produced|Published|Engineered|Licensed)\b(?: (?:and|&) \w+)? (?:at|by|in|to) \p{{Lu}}|/|.*(?:\b(?:Inc|Ltd|LLC|GmbH)\b|[©℗]))")).expect("valid thanks regex")
+    });
     let letters = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let names = [letters(&clean_title(&song.title)), letters(song.artist.split([',', '&', '/', ';']).next().unwrap_or(""))];
     let heading = |text: &str| [" - ", "\u{2013}", "\u{2014}"].iter().any(|dash| text.contains(dash)) && names.iter().all(|n| !n.is_empty() && letters(text).contains(n));
@@ -235,7 +241,11 @@ fn only_sung(song: &Song, lines: Vec<Line>) -> Vec<Line> {
     // (Chinese has blanks between its signs by now: `set`.)
     let credit = |text: &str| CREDIT.is_match(text) || CREDIT.is_match(&text.replace(' ', ""));
     let lines = lines.into_iter().map(|l| Line { text: l.text.chars().map(plain_sign).collect(), ..l });
-    lines.enumerate().filter(|(i, l)| !credit(&l.text) && !(*i < 4 && heading(&l.text))).map(|(_, l)| l).collect()
+    let lines: Vec<Line> = lines.enumerate().filter(|(i, l)| !credit(&l.text) && !(*i < 4 && heading(&l.text))).map(|(_, l)| l).collect();
+    let thanks = |l: &&Line| THANKS.is_match(&l.text);
+    let first = lines.iter().take_while(thanks).count();
+    let last = lines.len() - lines[first..].iter().rev().take_while(thanks).count();
+    lines[first..last].to_vec()
 }
 
 /// What a letter is written in: hanzi and kanji 1, katakana 2, hiragana 3, all others 0.
@@ -353,6 +363,8 @@ mod tests {
         let shown = |text: &str| only_sung(&plays, parse_lrc(text)).into_iter().map(|l| l.text).collect::<Vec<_>>();
         let credits = "[00:00.00]Night Lamps (Remastered) - Max Mustermann/Erika Muster\n[00:01.00]作词\u{FF1A}Max\n[00:02.00]\u{FF08}作曲 : Erika\u{FF09}\n[00:02.50]【编曲】Max\n[00:03.00]Lyrics by\u{FF1A}Max\n[00:04.00]Mixing Engineer: Erika\n[00:05.00]Bass Guitar\u{FF1A}Max\n[00:06.00]OP\u{FF1A}Muster Music\n";
         assert_eq!(shown(&format!("{credits}[00:12.00]Max Mustermann\u{FF0C} he sings night lamps\n[00:15.00]Written by the sea \u{FF08}yeah\u{FF09}\n[00:18.00]Bass in my bones\n[00:21.00]Open your eyes: see")), ["Max Mustermann, he sings night lamps", "Written by the sea (yeah)", "Bass in my bones", "Open your eyes: see"]);
+        let ends = "[00:00.10]/Muster Music Inc./Muster Mu\n[00:00.20]Performance Arranger:Max Mustermann/Erika Muster\n[00:12.00]Mama: no\n[00:14.00]Night : Day\n[00:16.00]Elle a dit : Au revoir\n[03:00.00]Lead & Backing Vocals : Max Mustermann\n[03:01.00]E-muster CS-80 : Erika van Muster (Low) / Max Mustermann\n[03:02.00]Recorded and mixed at Musterstadt Studios\n";
+        assert_eq!(shown(ends), ["Mama: no", "Night : Day", "Elle a dit : Au revoir"], "credits at both ends");
         assert!(shown("[00:00.00]纯音乐\u{FF0C}请欣赏").is_empty(), "nobody sings in it");
         let words = only_sung(&plays, parse_yrc("[0,900](0,900,0)作词: Max\n[1000,900](1000,400,0)Hey\u{FF0C} (1400,500,0)you"));
         assert_eq!((words.len(), words[0].text.as_str(), words[0].words.len()), (1, "Hey, you", 2));

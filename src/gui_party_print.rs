@@ -19,8 +19,10 @@ pub(super) fn ticker(cx: &mut Cx, phrase: usize) {
         let w = &score.words[j];
         let once = text(face, &w.text).width + 0.5;
         let size = SIZE.min(cx.half.x * 1.7 / once);
-        let way = if j % 2 == 0 { 1.0 } else { -1.0 };
-        let run = move |t: f32| way * 80.0 * (t - w.from);
+        // (Through the middle as it is half sung, and no faster than leaves it on the screen till the next.)
+        let long = (score.words.get(j + 1).filter(|n| n.phrase == w.phrase).map_or(score.phrases[w.phrase].until, |n| n.from) - w.from).max(0.1);
+        let way = if j % 2 == 0 { 1.0 } else { -1.0 } * (2.0 * (cx.half.x * 0.96 - (once - 0.5) * size / 2.0) / long).clamp(0.0, 80.0);
+        let run = move |t: f32| way * (t - w.from - long / 2.0);
         let y = move |t: f32| (j as f32 - rolled(t)) * ROW;
         // (How far it is the sung one: the middle row lights up as it comes there.)
         let lit = if j <= word { 1.0 - smooth((y(t) / ROW).abs() * 1.5) } else { 0.0 };
@@ -149,10 +151,11 @@ pub(super) fn stickers(cx: &mut Cx, phrase: usize) {
         let set = Set { own: cx.fixed(j), ..cx.word(j, false) };
         let usual = if p.n > 4 { 245.0 } else { 290.0 };
         let size = cx.fit(&set, if p.n == 1 { 350.0 } else if w.strong { usual + 55.0 } else { usual }, (half.x * 1.5).min(1200.0));
-        // (Round the middle, each far from the last, and whole on the screen.)
-        let room = vec2((half.x * 0.93 - cx.wide(&set) * size / 2.0).max(0.0), half.y * 0.9 - size * 0.5);
+        // (Round the middle, each far from the last, and whole on the screen, tilted as it is.)
+        let (tilt, wide, [up, down]) = ((rnd(j, 64) - 0.5) * 0.34, cx.wide(&set) * size / 2.0, text(set.face, set.text).reach());
+        let room = vec2((half.x * 0.93 - wide).max(0.0), (half.y * 0.96 - (up.max(down) + 0.12) * size - wide * tilt.abs()).max(0.0));
         let at = if p.n == 1 { Vec2::ZERO } else { let way = Vec2::angled(begins + k as f32 * 2.4); vec2(way.x * half.x * 0.56, way.y * half.y * 0.58).clamp(-room, room) };
-        let (land, tilt) = (spring(t - w.from, 0.2, 0.66), (rnd(j, 64) - 0.5) * 0.34);
+        let land = spring(t - w.from, 0.2, 0.66);
         let (size, turn) = (size * there * mix(1.7, 1.0, land), tilt + 0.3 * (1.0 - land));
         // (Dark enough to be read on white.)
         let ink = rgb([look.sung, look.depth, look.past][k % 3]);

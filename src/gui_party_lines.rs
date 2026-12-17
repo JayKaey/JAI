@@ -40,6 +40,11 @@ pub(super) fn glide(cx: &mut Cx, phrase: usize) {
     }
 }
 
+/// A word in small letters. (A Turkish \u{130} becomes an i and a loose dot, which fell on the next letter.)
+fn small(word: &str) -> String {
+    word.to_lowercase().replace('\u{307}', "")
+}
+
 /// A piece of the line of code: what it says, in what, and the word it stands for.
 type Piece = (String, Face, Color32, usize);
 
@@ -62,7 +67,7 @@ fn code(cx: &Cx, phrase: usize) -> Vec<Piece> {
         if let Some(symbol) = w.symbol {
             put(symbol, Face::Symbols, colour);
         }
-        put(&w.text.to_lowercase(), Face::Wide, colour);
+        put(&small(&w.text), Face::Wide, colour);
         put(match (way, last) { (0, false) => " ", (0, true) => "", (1, true) if p.n > 1 => ")", (_, true) => ";", _ if way == 1 && j + 2 == p.first + p.n => "", _ => "." }, Face::Wide, sign);
     }
     line
@@ -83,7 +88,7 @@ pub(super) fn script(cx: &mut Cx, phrase: usize) {
         cx.blurred(along(slot, 0.0, &[0.0, 2.2, 5.0, 8.0]), |cx| {
             for piece in &line {
                 let (said, face, colour, j) = piece;
-                let (w, word) = (&score.words[*j], score.words[*j].text.to_lowercase());
+                let (w, word) = (&score.words[*j], small(&score.words[*j].text));
                 let n = word.chars().count();
                 let typed = if back > 0 { n } else { ((t - w.from) / (w.to - w.from).clamp(0.04, 0.05 * n as f32) * n as f32).clamp(0.0, n as f32) as usize };
                 typing |= typed < n && t > w.from;
