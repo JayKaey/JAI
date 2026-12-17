@@ -102,7 +102,7 @@ pub(super) fn elastic(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     let line = Line { at: vec2(-187.0, -200.0), size: 92.0, turn: -0.1 };
     let Some(j) = line.last(cx, phrase) else { return };
-    let (set, from) = (cx.word(j, false), score.words[j].from);
+    let (set, from) = (Set { on: Some(rgb(cx.look.mark)), ..cx.word(j, false) }, score.words[j].from);
     let come = spring(t - from, 0.19, 0.5);
     let own = cx.fit(&set, 195.0, (cx.half.x * 1.5).min(cx.half.x * 2.0 - 310.0));
     let (wide, mid, u) = (cx.wide(&set) * own / 2.0 + 66.0, cx.mid, cx.u);
@@ -170,7 +170,7 @@ pub(super) fn scatter(cx: &mut Cx, phrase: usize) {
 pub(super) fn portal(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     for j in cx.own(phrase, 3) {
-        let set = cx.word(j, false);
+        let set = Set { on: Some(rgb(cx.look.mark)), ..cx.word(j, false) };
         let (from, s) = (score.words[j].from, since(&score.words, j, t, 0.2));
         let come = smooth((t - from) / 0.4);
         let own = cx.fit(&set, 200.0, (cx.half.x * 1.25).min(cx.half.x * 2.0 - 470.0));
@@ -210,7 +210,7 @@ pub(super) fn rush(cx: &mut Cx, phrase: usize) {
             continue;
         }
         let set = cx.word(j, false);
-        let sign = if own.symbol.is_some() { 150.0 } else { 0.0 };
+        let sign = if cx.symbol(own).is_some() { 150.0 } else { 0.0 };
         let size = cx.fit(&set, 208.0, cx.half.x * 1.5 - sign);
         let aside = (cx.half.x * 0.97 - cx.wide(&set) * size / 2.0 - sign).clamp(0.0, 55.0);
         // (Two steps near: from when the second word before it goes, and the last one.)
@@ -227,7 +227,7 @@ pub(super) fn rush(cx: &mut Cx, phrase: usize) {
             let alpha = smooth((t - begins(2)) / 0.3) * along(near, 0.0, &[0.62, 1.0, 1.0]) * if past >= 1.0 { 0.0 } else { 1.0 - 0.5 * past };
             (alpha > 0.0).then(|| Stand { size: size / deep, way: flat(at, size / deep, 0.0), colour: holo::mix(rgb(look.past), rgb(look.sung), near - 1.0), alpha })
         });
-        if let Some(symbol) = own.symbol.filter(|_| j == word) {
+        if let Some(symbol) = cx.symbol(own).filter(|_| j == word) {
             let sign = cx.sign(symbol);
             // (Beside the word, with room for the letters of one that is held: they move apart.)
             let room = if own.to - own.from > 0.85 { 0.28 } else { 0.0 };

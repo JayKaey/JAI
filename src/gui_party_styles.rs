@@ -109,6 +109,8 @@ struct Set<'a> {
     spell: Option<f32>,
     /// Its letters fall into place one after another from then on, and jump once as they land.
     falls: Option<f32>,
+    /// The colour of the plate it is written on.
+    on: Option<Color32>,
     /// Which word of the song it is: it does what that word says (`acts`).
     own: Option<usize>,
 }
@@ -116,7 +118,7 @@ struct Set<'a> {
 impl Set<'_> {
     /// Words that are none of the song's.
     fn plain(text: &str, face: Face) -> Set<'_> {
-        Set { text, face, symbol: None, label: None, crisp: false, spell: None, falls: None, own: None }
+        Set { text, face, symbol: None, label: None, crisp: false, spell: None, falls: None, on: None, own: None }
     }
 }
 
@@ -181,10 +183,15 @@ impl<'a> Cx<'a> {
         }
     }
 
+    /// A word's symbol: none where its effect draws the thing itself.
+    fn symbol(&self, w: &Word) -> Option<&'static str> {
+        w.symbol.filter(|_| !(self.acts && w.act.is_some_and(|act| act > Act::Sleep)))
+    }
+
     /// A word of the song, with its symbol where the style shows them.
     fn word(&self, j: usize, symbols: bool) -> Set<'a> {
         let w = &self.score.words[j];
-        Set { symbol: w.symbol.filter(|_| symbols).map(|s| (s, rnd(j, 3) < 0.5)), own: Some(j), ..Set::plain(&w.text, self.face()) }
+        Set { symbol: self.symbol(w).filter(|_| symbols).map(|s| (s, rnd(j, 3) < 0.5)), own: Some(j), ..Set::plain(&w.text, self.face()) }
     }
 
     /// Word `j` as what does what it says (`Set::own`), where its letters are fixed to something
@@ -240,19 +247,19 @@ impl<'a> Cx<'a> {
     /// Draws a word letter by letter (`Canvas::spell`, in units): where each stands, its size, how
     /// it is turned, its colour and how strongly it shows. `own`: which word of the song it is.
     fn spell(&mut self, own: Option<usize>, text: &Text, place: &dyn Fn(Letter, Vec2) -> Option<(Vec2, f32, f32, Color32, f32)>) {
-        let (mid, u, fade) = (self.mid, self.u, self.fade);
+        let (mid, u, fade, paper) = (self.mid, self.u, self.fade, self.bright());
         let n = text.letters.len();
         let middle = Letter { i: n / 2, n };
-        let doing = own.filter(|_| self.acts).and_then(|j| Some((place(middle, Vec2::ZERO)?, j))).and_then(|((_, size, _, colour, alpha), j)| acts::Doing::of(self.score, self.look, j, self.t, self.kick, text, colour).map(|d| (d, size * u, alpha.clamp(0.0, 1.0) * fade)));
+        let doing = own.filter(|_| self.acts).and_then(|j| Some((place(middle, Vec2::ZERO)?, j))).and_then(|((_, size, _, colour, alpha), j)| acts::Doing::of(self.score, self.look, j, self.t, self.kick, text, colour).map(|d| (d.fitted(|v| Some(place(middle, v)?.0), self.half), size * u, alpha.clamp(0.0, 1.0) * fade)));
         let Some((d, em, alpha)) = doing else {
             return self.out.spell(text, &|l, at| place(l, at).map(|(to, size, turn, colour, alpha)| (mid + to * u, size * u, Pose { turn, ..STILL }, holo::a(colour, alpha.clamp(0.0, 1.0) * fade))));
         };
         let whole = d.whole();
         let on = |v: Vec2| place(middle, whole(v)).map(|p| mid + p.0 * u);
         let each = |l: Letter, at: Vec2| d.pose(l, at.x);
-        d.about(&mut acts::Pen { out: &mut self.out, on: &on, em, alpha, each: &each }, text, true);
+        d.about(&mut acts::Pen { out: &mut self.out, on: &on, em, alpha, paper, each: &each }, text, true);
         let mark = self.out.mark();
-        self.out.shade = d.shade();
+        self.out.shade = d.shade(text);
         self.out.spell(text, &|l, at| {
             let p = d.pose(l, at.x)?;
             let (to, size, turn, colour, alpha) = place(l, whole(at + p.by))?;
@@ -260,7 +267,7 @@ impl<'a> Cx<'a> {
         });
         self.out.shade = None;
         d.cut(&mut self.out, mark, em, &on);
-        d.about(&mut acts::Pen { out: &mut self.out, on: &on, em, alpha, each: &each }, text, false);
+        d.about(&mut acts::Pen { out: &mut self.out, on: &on, em, alpha, paper, each: &each }, text, false);
     }
 
     /// The colours of a sheet of paper (or of a dark screen at night) and of what is written on it.
@@ -394,10 +401,10 @@ impl<'a> Cx<'a> {
         if alpha < 0.004 || s.size < 1.0 {
             return;
         }
-        let (mid, u, size, colour) = (self.mid, self.u, s.size * self.u, holo::a(s.colour, alpha));
+        let (mid, u, size, colour, paper) = (self.mid, self.u, s.size * self.u, holo::a(s.colour, alpha), self.bright());
         let words = text(set.face, set.text);
         let side = set.symbol.map_or(0.0, |(_, right)| if right { -SYMBOL / 2.0 } else { SYMBOL / 2.0 });
-        let doing = set.own.filter(|_| self.acts).and_then(|j| acts::Doing::of(self.score, self.look, j, self.t, self.kick, &words, s.colour));
+        let doing = set.own.filter(|_| self.acts).and_then(|j| acts::Doing::of(self.score, self.look, j, self.t, self.kick, &words, s.colour)).map(|d| set.on.map_or(d, |plate| d.on(plate)).fitted(|v| (s.way)(v), self.half));
         let whole = doing.map(|d| d.whole());
         let on = |v: Vec2| (s.way)(whole.as_ref().map_or(v, |whole| whole(v)) + vec2(side, 0.0)).map(|q| mid + q * u);
         if let Some(label) = set.label {
@@ -418,15 +425,15 @@ impl<'a> Cx<'a> {
         };
         let acting = doing.filter(|_| blur == Blur::None);
         if let Some(d) = acting {
-            d.about(&mut acts::Pen { out: &mut self.out, on: &on, em: size, alpha: s.alpha * self.fade, each: &each }, &words, true);
+            d.about(&mut acts::Pen { out: &mut self.out, on: &on, em: size, alpha: s.alpha * self.fade, paper, each: &each }, &words, true);
         }
         let mark = self.out.mark();
-        self.out.shade = doing.and_then(|d| d.shade());
+        self.out.shade = doing.and_then(|d| d.shade(&words));
         self.out.word(&words, size, colour, blur, &each, &on);
         self.out.shade = None;
         if let Some(d) = acting {
             d.cut(&mut self.out, mark, size, &on);
-            d.about(&mut acts::Pen { out: &mut self.out, on: &on, em: size, alpha: s.alpha * self.fade, each: &each }, &words, false);
+            d.about(&mut acts::Pen { out: &mut self.out, on: &on, em: size, alpha: s.alpha * self.fade, paper, each: &each }, &words, false);
         }
         if let Some((symbol, right)) = set.symbol {
             let off = (words.width / 2.0 + SYMBOL / 2.0 + 0.06) * if right { 1.0 } else { -1.0 };

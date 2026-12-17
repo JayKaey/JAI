@@ -4,12 +4,17 @@
 //! type from the middle of its capitals, so all of it bends and turns with the word.
 
 use super::super::draw::{circle, haze_ring, mix, rnd, rod, smooth, sparkle, spring, Blur, Canvas, Letter, Pose, STILL};
-use super::super::type_::{text, Face, Text};
+use super::super::type_::{drawn, text, Face, Text};
 use super::rgb;
 use crate::holo;
 use crate::party_styles::{Act, Look, Score};
-use eframe::egui::{emath::Rot2, vec2, Color32, Pos2, Vec2};
+use eframe::egui::{ecolor::Hsva, emath::Rot2, vec2, Color32, Pos2, Rect, Rgba, Vec2};
 use std::f32::consts::{PI, TAU};
+
+#[path = "gui_party_beings.rs"]
+mod beings;
+#[path = "gui_party_nature.rs"]
+mod nature;
 
 /// The word that does it, at one moment.
 #[derive(Clone, Copy)]
@@ -32,6 +37,10 @@ pub(super) struct Doing {
     ink: Color32,
     other: Color32,
     paper: bool,
+    /// Where it is written on something light: the least contrast its letters need to white (else 0).
+    light: f32,
+    /// How much smaller it is, so that what stands at its sides is on the screen too.
+    fit: f32,
 }
 
 const WHITE: Color32 = Color32::WHITE;
@@ -62,8 +71,33 @@ impl Doing {
             return None;
         }
         let paper = look.ground.iter().map(|c| u32::from(*c)).sum::<u32>() > 380;
+        let light = if paper { 2.6 } else { 0.0 };
         let other = rgb(if rgb(look.past) == ink { look.sung } else { look.past });
-        Some(Self { act: w.act, j, n: word.letters.len(), wide: word.width, s, long, on, held, again: w.again, t, kick, ink, other, paper })
+        Some(Self { act: w.act, j, n: word.letters.len(), wide: word.width, s, long, on, held, again: w.again, t, kick, ink, other, paper, light, fit: 1.0 })
+    }
+
+    /// Written on a plate of this colour: as far from a light one as from paper.
+    pub fn on(self, plate: Color32) -> Self {
+        let bright = holo::contrast(plate, Color32::BLACK);
+        Self { light: if bright > 8.0 { 54.6 / bright } else { 0.0 }, ..self }
+    }
+
+    /// Made smaller where its wings or ears would not go on the screen, half of which is `screen`:
+    /// `place` gives where a point of it stands.
+    pub fn fitted(mut self, place: impl Fn(Vec2) -> Option<Vec2>, screen: Vec2) -> Self {
+        let out = self.wide / 2.0 + self.act.map_or(0.0, beings::beside) * self.size();
+        if let (Some(a), Some(b)) = (place(vec2(-out, 0.0)), place(vec2(out, 0.0))) {
+            let long = (b - a).abs().max(Vec2::splat(1.0));
+            if out > self.wide / 2.0 {
+                self.fit = (screen * 1.96 / long).min_elem().clamp(0.6, 1.0);
+            }
+        }
+        self
+    }
+
+    /// How large what stands about it is.
+    fn size(&self) -> f32 {
+        (self.wide / 2.6).clamp(0.62, 1.05)
     }
 
     /// How the whole word is carried: larger, turned, moved.
@@ -81,6 +115,12 @@ impl Doing {
             Some(Act::Drunk) => (turn, by) = (0.07 * e * (t * 2.1).sin(), e * vec2(0.07 * (t * 1.7).sin(), 0.05 * (t * 2.9).sin())),
             Some(Act::Sleep) => (turn, by) = (0.13 * part * e, vec2(0.0, 0.16 * part * e)),
             Some(Act::Dark) => grown += 0.04 * part,
+            // (It bursts out of its shirt, and the ground shakes.)
+            Some(Act::Hulk) => (grown, by) = (mix(0.8, 1.2, spring(s, 0.4, 0.5)) * e + 1.0 - e, 0.07 * e * (-s * 5.0).exp() * vec2((t * 79.0).sin(), (t * 91.0).cos())),
+            // (Under the crown, and between the jaws.)
+            Some(Act::King) => grown -= 0.07 * e * (-((s - 0.2) / 0.06).powi(2)).exp(),
+            Some(Act::Monster) => by = 0.02 * e * vec2((t * 37.0).sin(), (t * 43.0).cos()),
+            Some(Act::Ghost | Act::Cloud) => by = e * vec2(0.05 * (t * 1.9).sin(), 0.05 * (t * 2.3).cos()),
             _ => {}
         }
         if self.again > 0 {
@@ -88,7 +128,7 @@ impl Doing {
             turn += 0.07 * side * self.on;
             grown += 0.05 * self.again.min(4) as f32 * self.on;
         }
-        let turn = Rot2::from_angle(turn);
+        let (turn, grown) = (Rot2::from_angle(turn), grown * mix(1.0, self.fit, self.on));
         move |v| turn * (v * grown) + by
     }
 
@@ -104,7 +144,7 @@ impl Doing {
             Some(Act::Fire) => { p.by.y -= 0.02 * e * (t * 13.0 + i * 2.1).sin(); p.turn = 0.02 * e * (t * 9.0 + i * 1.3).sin(); }
             Some(Act::Ice) => p.by.x += 0.016 * e * (0.35 + (-s * 3.0).exp()) * (t * 67.0 + i * 1.7).sin(),
             Some(Act::Blood | Act::Tears) => p.by.y += 0.07 * e * smooth(s / 0.9) * rnd(self.j + l.i, 71),
-            Some(Act::Wave) => { let a = i * 0.75 - t * 5.2; (p.by.y, p.turn) = (p.by.y + 0.1 * e * a.sin(), 0.14 * e * a.cos()); }
+            Some(Act::Wave | Act::Shark) => { let a = i * 0.75 - t * 5.2; (p.by.y, p.turn) = (p.by.y + 0.1 * e * a.sin(), 0.14 * e * a.cos()); }
             Some(Act::Fall) => {
                 let q = (s - 0.03 * i) / 0.16;
                 if q <= 0.0 && s < 0.6 {
@@ -136,35 +176,72 @@ impl Doing {
             Some(Act::Music | Act::Rich) => { let a = t * 6.0 - i * 0.9; (p.by.y, p.turn) = (p.by.y + 0.06 * e * a.sin(), 0.06 * e * a.cos()); }
             Some(Act::Shrink) => p.by.x += x * 0.12 * e * smooth(s / self.long),
             Some(Act::Drunk) => { p.by.y += 0.06 * e * (t * 2.6 + i * 0.6).sin(); p.turn = 0.09 * e * (t * 2.2 + i * 0.5).sin(); }
-            _ => {}
+            _ => self.carry(l, &mut p),
         }
         Some(p)
     }
 
     /// The colour of each point of its letters, where they are not all of one.
-    pub fn shade(&self) -> Option<Box<dyn Fn(Vec2) -> Color32>> {
-        let (ink, e, s, t, wide) = (self.ink, self.on, self.s, self.t, self.wide);
+    pub fn shade(&self, word: &Text) -> Option<Box<dyn Fn(Vec2) -> Color32>> {
+        let (ink, e, s, t, wide, light) = (self.ink, self.on, self.s, self.t, self.wide, self.light);
         let c = Color32::from_rgb;
         // (From the top of the capitals, 0, to their foot, 1.)
         let down = |v: Vec2| (v.y / 0.74 + 0.5).clamp(0.0, 1.0);
         let three = move |x: f32, a: Color32, b: Color32, c: Color32| if x < 0.5 { holo::mix(a, b, x * 2.0) } else { holo::mix(b, c, x * 2.0 - 1.0) };
-        Some(match self.act? {
-            Act::Fire => { let foot = if self.paper { c(255, 150, 0) } else { c(255, 236, 130) }; Box::new(move |v| holo::mix(ink, three(down(v) + 0.16 * (v.x * 7.0 + t * 9.0).sin() * (t * 5.0 + v.x * 3.0).cos(), c(222, 34, 8), c(255, 122, 14), foot), e)) }
-            Act::Ice => { let top = if self.paper { c(90, 170, 235) } else { c(240, 252, 255) }; Box::new(move |v| holo::mix(ink, holo::mix(top, c(86, 176, 255), down(v) + 0.14 * (v.x * 9.0).sin()), e)) }
+        let act = self.act?;
+        let dyed: Box<dyn Fn(Vec2) -> Color32> = match act {
+            Act::Fire => { let foot = if self.light > 0.0 { c(255, 150, 0) } else { c(255, 236, 130) }; Box::new(move |v| holo::mix(ink, three(down(v) + 0.16 * (v.x * 7.0 + t * 9.0).sin() * (t * 5.0 + v.x * 3.0).cos(), c(222, 34, 8), c(255, 122, 14), foot), e)) }
+            Act::Ice => { let top = if self.light > 0.0 { c(90, 170, 235) } else { c(240, 252, 255) }; Box::new(move |v| holo::mix(ink, holo::mix(top, c(86, 176, 255), down(v) + 0.14 * (v.x * 9.0).sin()), e)) }
             Act::Blood => Box::new(move |v| holo::mix(ink, holo::mix(c(235, 24, 30), c(150, 0, 14), down(v)), e * smooth((down(v) + 1.2 * smooth(s / 0.5) - 0.9) / 0.4))),
             Act::Tears | Act::Rain => Box::new(move |v| holo::mix(ink, c(96, 164, 255), e * down(v) * 0.9)),
-            Act::Wave => Box::new(move |v| holo::mix(ink, c(52, 150, 255), e * smooth((v.y - 0.06 - 0.07 * (v.x * 4.0 - t * 5.2).sin()) / 0.05) * 0.9)),
+            Act::Wave | Act::Shark => Box::new(move |v| holo::mix(ink, c(52, 150, 255), e * smooth((v.y - 0.06 - 0.07 * (v.x * 4.0 - t * 5.2).sin()) / 0.05) * 0.9)),
             Act::Love => Box::new(move |v| holo::mix(ink, holo::mix(c(255, 92, 140), c(240, 22, 76), down(v)), e * 0.85)),
             Act::Shine => {
                 let band = -wide / 2.0 - 0.6 + (wide + 1.6) * ((t * 0.75).fract() * 1.3);
-                let gold = if self.paper { [c(226, 160, 20), c(190, 120, 0), c(140, 84, 0)] } else { [c(255, 246, 190), c(255, 200, 58), c(206, 128, 18)] };
+                let gold = if self.light > 0.0 { [c(226, 160, 20), c(190, 120, 0), c(140, 84, 0)] } else { [c(255, 246, 190), c(255, 200, 58), c(206, 128, 18)] };
                 Box::new(move |v| { let x = v.x + v.y * 0.5 - band; holo::mix(holo::mix(ink, three(down(v), gold[0], gold[1], gold[2]), e), WHITE, e * (-(x / 0.16).powi(2)).exp()) })
             }
             Act::Dark => { let at = self.lamp(); Box::new(move |v| holo::mix(ink, holo::mix(Color32::from_gray(if ink == WHITE { 60 } else { 26 }), ink, 0.28 + 0.9 * (-((v - at).length() / 0.62).powi(2)).exp()), e)) }
             Act::Shock => { let k = (t * 22.0) as usize; let flash = if rnd(k, 76) > 0.6 { 1.0 } else { 0.35 }; Box::new(move |_| holo::mix(ink, c(196, 226, 255), e * flash)) }
             Act::Rich => Box::new(move |v| holo::mix(ink, holo::mix(c(126, 240, 140), c(24, 150, 66), down(v)), e * 0.85)),
-            _ => return None,
-        })
+            Act::Rainbow => { let (own, dark) = (*self, if self.light > 0.0 { 0.18 } else { 0.0 }); Box::new(move |v| holo::mix(ink, holo::mix(own.hue(v.x), Color32::BLACK, dark), e)) }
+            // (One letter in one of his colours, the next in the other.)
+            Act::Joker => {
+                let letters: Vec<f32> = word.letters.iter().map(|(_, at)| at.x).collect();
+                Box::new(move |v| { let i = letters.iter().rposition(|x| v.x > x - 0.01).unwrap_or(0); holo::mix(ink, if i % 2 == 0 { holo::mix(c(196, 110, 255), c(120, 30, 210), down(v)) } else { holo::mix(c(160, 250, 90), c(40, 170, 50), down(v)) }, e) })
+            }
+            act => {
+                let mut tones = beings::tones(act)?;
+                // (On something light they are richer: gold, not mustard.
+                // The cape is behind a hero's.)
+                if light > 0.0 && act != Act::Hero {
+                    if holo::contrast(tones[0], WHITE) < 1.1 {
+                        tones[0] = tones[1];
+                    }
+                    for tone in &mut tones {
+                        let mut rich = Hsva::from(*tone);
+                        rich.s = if act == Act::Steel { rich.s } else { (rich.s * 2.5).min(1.0) };
+                        rich.h = if (0.085..0.19).contains(&rich.h) { 0.055 } else { rich.h };
+                        *tone = rich.into();
+                    }
+                }
+                // (A gleam runs over what is of metal.)
+                let gleam = if matches!(act, Act::King | Act::Armour | Act::Steel) { e } else { 0.0 };
+                let band = -wide / 2.0 - 0.6 + (wide + 1.6) * ((t * 0.75).fract() * 1.3);
+                Box::new(move |v| { let x = v.x + v.y * 0.5 - band; holo::mix(holo::mix(ink, three(down(v), tones[0], tones[1], tones[2]), e), WHITE, gleam * (-(x / 0.16).powi(2)).exp()) })
+            }
+        };
+        if light == 0.0 || matches!(act, Act::Hero | Act::Rainbow) {
+            return Some(dyed);
+        }
+        // (And as dark as it takes to be read there.)
+        let most = 1.05 / light - 0.05;
+        Some(Box::new(move |v| {
+            let seen = Rgba::from(dyed(v));
+            let bright = 0.2126 * seen.r() + 0.7152 * seen.g() + 0.0722 * seen.b();
+            let k = (most / bright).min(1.0);
+            Rgba::from_rgb(seen.r() * k, seen.g() * k, seen.b() * k).into()
+        }))
     }
 
     /// The middle of the lamp that goes over a word in the dark.
@@ -193,6 +270,23 @@ impl Doing {
                 let lines: Vec<(Pos2, Vec2)> = (0..5).map(|i| (a + turn * vec2(0.0, (rnd(k * 5 + i, 86) - 0.5) * 0.9 * em), along)).collect();
                 let strong = self.on * em * if rnd(k, 87) > 0.35 { 1.0 } else { 0.15 };
                 out.cut(mark, &lines, &|code, p| p + along * (rnd(code as usize * 7 + k, 88) - 0.5) * 0.34 * strong);
+            }
+            // (Its halves slide along the blade's way.)
+            Some(Act::Slash) => {
+                let cuts: Vec<(Vec2, f32)> = beings::SLASHES.iter().filter(|(from, _)| self.s > *from).map(|(from, steep)| (turn * Vec2::angled(*steep), self.on * em * smooth((self.s - from) / 0.07))).collect();
+                out.cut(mark, &cuts.iter().map(|(way, _)| (a, *way)).collect::<Vec<_>>(), &|code, p| cuts.iter().enumerate().fold(p, |p, (i, (way, open))| p + (*way * 0.075 + way.rot90() * 0.02) * *open * if code >> i & 1 == 0 { 1.0 } else { -1.0 }));
+            }
+            Some(Act::Claw) if self.s > 0.05 => {
+                let (steep, gap) = (turn * Vec2::angled(beings::CLAWS.0), beings::CLAWS.1 * self.size());
+                let open = self.on * em * 0.055 * smooth((self.s - 0.05) / 0.1);
+                let lines = [-1.0, 0.0, 1.0].map(|i| (a + along * i * gap * em, steep));
+                out.cut(mark, &lines, &|code, p| p + along * (1.5 - code.count_ones() as f32) * open * 2.0);
+            }
+            // (Plate by plate it shuts, with a clank.)
+            Some(Act::Armour | Act::Steel) if self.s < 0.34 => {
+                let apart = em * (1.0 - smooth(self.s / 0.16) + 0.05 * (-((self.s - 0.2) / 0.05).powi(2)).exp());
+                let lines: Vec<(Pos2, Vec2)> = (0..4).map(|k| (a + turn * vec2(((k as f32 + 0.5) / 4.0 - 0.5) * self.wide * em, 0.0), turn * Vec2::angled(PI / 2.0 + (rnd(self.j * 3 + k, 89) - 0.5) * 1.2))).chain([(a, along)]).collect();
+                out.cut(mark, &lines, &|code, p| p + Vec2::angled(rnd(code as usize * 5 + self.j, 90) * TAU) * apart * 0.8);
             }
             _ => {}
         }
@@ -268,7 +362,10 @@ impl Doing {
                 let at = vec2((rnd(i * 3 + j, 110) * 2.0 - 1.0) * (half + 0.5) - 0.2 * p, -1.15 + 2.3 * p);
                 pen.line(&[at, at + vec2(-0.028, 0.3)], 0.016, c(150, 196, 255), 0.75 * e * puff(p * 0.7));
             },
-            (Some(Act::Wave), false) => {
+            (Some(act @ (Act::Wave | Act::Shark)), false) => {
+                if act == Act::Shark {
+                    self.being(pen, word, behind);
+                }
                 let top: Vec<Vec2> = (0..=40).map(|k| { let x = (k as f32 / 20.0 - 1.0) * (half + 0.35); vec2(x, 0.06 + 0.07 * (x * 4.0 - t * 5.2).sin()) }).collect();
                 let close = |v: &Vec2| 1.0 - smooth((v.x.abs() / (half + 0.35) - 0.6) / 0.4);
                 pen.sheet(&top, |v| vec2(v.x, 0.62), |v, low| holo::a(c(40, 140, 255), if low { 0.0 } else { 0.42 * close(v) * e }));
@@ -394,7 +491,10 @@ impl Doing {
                 let p = p.fract();
                 pen.letter("z", vec2(half + 0.1 + 0.5 * p, -0.25 - 0.95 * p), 0.24 + 0.4 * p, 0.2 * (t * 2.0 + i as f32).sin(), self.other, puff(p) * e);
             },
-            _ => {}
+            _ => {
+                self.being(pen, word, behind);
+                self.nature(pen, word, behind);
+            }
         }
     }
 }
@@ -406,6 +506,7 @@ pub(super) struct Pen<'a> {
     pub on: &'a dyn Fn(Vec2) -> Option<Pos2>,
     pub em: f32,
     pub alpha: f32,
+    pub paper: bool,
     /// How the letters stand at this moment (for copies of the word).
     pub each: &'a dyn Fn(Letter, Vec2) -> Option<Pose>,
 }
@@ -413,9 +514,17 @@ pub(super) struct Pen<'a> {
 impl Pen<'_> {
     fn shape(&mut self, points: &[Pos2], colour: Color32, strong: f32) {
         if strong * self.alpha > 0.01 {
-            let points: Option<Vec<Pos2>> = points.iter().map(|v| (self.on)(v.to_vec2())).collect();
-            self.out.fill(&points.unwrap_or_default(), holo::a(colour, strong.min(1.0) * self.alpha));
+            let points = points.iter().map(|v| (self.on)(v.to_vec2())).collect::<Option<Vec<Pos2>>>().unwrap_or_default();
+            self.out.fill(&points, holo::a(colour, strong.min(1.0) * self.alpha));
+            if let Some(line) = self.edge(colour).filter(|_| Rect::from_points(&points).size().max_elem() > 0.08 * self.em) {
+                self.out.stroke(&points, true, 0.014 * self.em, holo::a(line, strong.min(1.0) * self.alpha));
+            }
         }
+    }
+
+    /// The line about what is as light as the paper it stands on.
+    fn edge(&self, colour: Color32) -> Option<Color32> {
+        (self.paper && holo::contrast(colour, WHITE) < 1.45).then_some(Color32::from_rgb(104, 118, 150))
     }
 
     fn stroke(&mut self, points: &[Vec2], closed: bool, width: f32, colour: Color32, strong: f32) {
@@ -467,6 +576,30 @@ impl Pen<'_> {
         if strong * self.alpha > 0.01 && size > 0.01 {
             let (turn, on) = (Rot2::from_angle(turn), self.on);
             self.out.word(&text(face, letters), size * self.em, holo::a(colour, strong.min(1.0) * self.alpha), Blur::None, &|_, _| Some(STILL), &|v| on(at + turn * (v * size)));
+        }
+    }
+
+    /// One of his own pictures (`type_::drawn`) with its middle at `at`, as wide as `way.0` says (a
+    /// mirror image below 0) and turned by `way.1`, its colour running from its top to its foot.
+    fn picture(&mut self, path: &'static str, at: Vec2, size: f32, way: (f32, f32), [top, foot]: [Color32; 2], strong: f32) {
+        if strong * self.alpha > 0.01 && size > 0.01 {
+            let (picture, turn, on) = (drawn(path), Rot2::from_angle(way.1), self.on);
+            let [up, down] = picture.reach();
+            self.out.shade = Some(Box::new(move |v| holo::mix(top, foot, (v.y + up) / (up + down).max(0.01))));
+            self.out.word(&picture, size * self.em, holo::a(WHITE, strong.min(1.0) * self.alpha), Blur::None, &|_, _| Some(STILL), &|v| on(at + turn * (vec2(v.x * way.0, v.y) * size)));
+            self.out.shade = None;
+            if let Some(line) = self.edge(top) {
+                self.frame(path, at, size, way, 0.014, line, strong);
+            }
+        }
+    }
+
+    /// The lines of such a picture, `width` broad.
+    #[allow(clippy::too_many_arguments)]
+    fn frame(&mut self, path: &'static str, at: Vec2, size: f32, way: (f32, f32), width: f32, colour: Color32, strong: f32) {
+        if strong * self.alpha > 0.01 && size > 0.01 {
+            let (turn, on) = (Rot2::from_angle(way.1), self.on);
+            self.out.outline(&drawn(path), size * self.em, holo::a(colour, strong.min(1.0) * self.alpha), width * self.em, 1.0, &|v| on(at + turn * (vec2(v.x * way.0, v.y) * size)));
         }
     }
 

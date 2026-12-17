@@ -3,7 +3,7 @@
 //! on every monitor, and no word ever waits for its letters to be painted first (on egui's font
 //! picture a new large letter took a millisecond, and the picture growing took fifty).
 
-use eframe::egui::{vec2, Vec2};
+use eframe::egui::{vec2, Rect, Vec2};
 use std::cell::{OnceCell, RefCell};
 use std::collections::HashMap;
 use std::rc::Rc;
@@ -78,6 +78,12 @@ impl Text {
         let ys = || self.letters.iter().flat_map(|(shape, at)| shape.lines.iter().flatten().map(move |p| at.y + p.y));
         [-ys().fold(0.0, f32::min), ys().fold(0.0, f32::max)]
     }
+
+    /// Where the top of its letters is between `from` and `to` across, for what stands on them.
+    pub fn top(&self, from: f32, to: f32) -> f32 {
+        let letters = self.letters.iter().map(|(shape, at)| shape.lines.iter().flatten().fold(Rect::NOTHING, |mut r, p| { r.extend_with((*at + *p).to_pos2()); r }));
+        letters.filter(|r| r.left() < to && r.right() > from).map(|r| r.top()).fold(-0.2, f32::min)
+    }
 }
 
 /// A letter's outline (closed lines, y down from its origin, those round ink one way about and
@@ -118,6 +124,7 @@ impl Shape {
 #[derive(Default)]
 struct Kept {
     words: HashMap<Face, HashMap<String, Rc<Text>>>,
+    pictures: HashMap<&'static str, Rc<Text>>,
     shapes: HashMap<(*const Font, GlyphId), Rc<Shape>>,
 }
 
@@ -266,6 +273,52 @@ fn heart() -> Vec<Vec2> {
         let a = k as f32 / 72.0 * std::f32::consts::TAU;
         vec2(0.6 + 0.5 * a.sin().powi(3), -0.4 - (13.0 * a.cos() - 5.0 * (2.0 * a).cos() - 2.0 * (3.0 * a).cos() - (4.0 * a).cos()) * 0.031)
     }).collect()
+}
+
+/// A picture of his own, told as a path is in an SVG, in hundredths of an em about its middle: `M`,
+/// `L`, `Q` and `C` with their points, `O` an oval (its middle, its two radii), `W` after half a line
+/// that ran down the right side: the left side is its mirror image. A line within another is a hole.
+pub(super) fn drawn(path: &'static str) -> Rc<Text> {
+    let kept = KEPT.with_borrow(|kept| kept.pictures.get(path).cloned());
+    kept.unwrap_or_else(|| {
+        let (mut lines, mut told, mut what): (Vec<Vec<Vec2>>, Vec<f32>, _) = (Vec::new(), Vec::new(), "");
+        for word in path.split_ascii_whitespace() {
+            let Ok(number) = word.parse::<f32>() else {
+                what = word;
+                if let ("W", Some(line)) = (what, lines.last_mut()) {
+                    let left: Vec<Vec2> = line.iter().rev().filter(|v| v.x > 0.001).map(|v| vec2(-v.x, v.y)).collect();
+                    line.extend(left);
+                }
+                continue;
+            };
+            told.push(number / 100.0);
+            let v = |k: usize| vec2(told[k * 2], told[k * 2 + 1]);
+            let at = lines.last().and_then(|l| l.last()).copied().unwrap_or_default();
+            let curve = |b: Vec2, c: Vec2, d: Vec2| (1..=14).map(move |k| { let (t, s) = (k as f32 / 14.0, 1.0 - k as f32 / 14.0); at * s * s * s + b * 3.0 * s * s * t + c * 3.0 * s * t * t + d * t * t * t });
+            match (what, told.len()) {
+                ("M", 2) => lines.push(vec![v(0)]),
+                ("L", 2) => lines.last_mut().expect("a line begins with M").push(v(0)),
+                ("Q", 4) => lines.last_mut().expect("a line begins with M").extend(curve(at + (v(0) - at) * 2.0 / 3.0, v(1) + (v(0) - v(1)) * 2.0 / 3.0, v(1))),
+                ("C", 6) => lines.last_mut().expect("a line begins with M").extend(curve(v(0), v(1), v(2))),
+                ("O", 4) => lines.push((0..28).map(|k| v(0) + Vec2::angled(k as f32 * std::f32::consts::TAU / 28.0) * v(1)).collect()),
+                _ => continue,
+            }
+            told.clear();
+        }
+        // (Ink runs one way about, holes the other.)
+        let holes: Vec<bool> = (0..lines.len()).map(|i| (0..lines.len()).filter(|k| *k != i && inside(&lines[*k], lines[i][0])).count() % 2 == 1).collect();
+        for (line, hole) in lines.iter_mut().zip(holes) {
+            if line.len() > 1 && (line[0] - line[line.len() - 1]).length_sq() < 1e-9 {
+                line.pop();
+            }
+            if (area(line) < 0.0) != hole {
+                line.reverse();
+            }
+        }
+        let picture = Rc::new(Text { width: 1.0, letters: vec![(Rc::new(Shape::new(lines)), Vec2::ZERO)] });
+        KEPT.with_borrow_mut(|kept| kept.pictures.insert(path, picture.clone()));
+        picture
+    })
 }
 
 /// A letter's closed lines, its curves drawn out.

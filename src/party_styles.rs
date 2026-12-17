@@ -502,7 +502,10 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
                 let from = (from - EARLY).max(if j > 0 { last + LEAST } else { 0.0 }).min(next - EARLY - 0.04 * (words.len() - j) as f32).max(last + 0.01);
                 let again = out.words.last().filter(|w| w.text.eq_ignore_ascii_case(text) && from - w.from < 2.0).map_or(0, |w| w.again + 1);
                 let meant = !others.contains(&&*stem(text));
-                out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: act(text).filter(|_| meant), again });
+                // ("Green Goblin" is one name, though "green" alone does nothing.)
+                let named = |k: usize| words.get(k + 1).and_then(|next| act(&format!("{}_{}", stem(words[k]), stem(next))));
+                let what = named(j).or_else(|| named(j.checked_sub(1)?)).or_else(|| act(text).filter(|_| meant));
+                out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: what, again });
             }
             out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false });
             written.push(by_line[*start]);
@@ -713,8 +716,8 @@ pub fn symbol(word: &str) -> Option<&'static str> {
 /// beside a German "die", and no child beside "kind of". The small words tell the language; in a
 /// third one neither is meant.
 fn others_words(lyrics: &Lyrics) -> Vec<&'static str> {
-    const ENGLISH: &str = "die hell fast fall falls fell gift ran drum lies bell";
-    const GERMAN: &str = "kind lied brief boot tag spring fort stark strand tot";
+    const ENGLISH: &str = "die hell fast fall falls fell gift ran drum lies bell elf sin mist";
+    const GERMAN: &str = "kind lied brief boot tag spring fort stark strand tot fee held hai";
     let count = |small: &[&str]| lyrics.lines.iter().flat_map(|l| l.text.split_whitespace()).filter(|w| small.iter().any(|s| s.eq_ignore_ascii_case(w))).count();
     let (english, german) = (count(&["the", "and", "you", "my", "it's", "don't"]), count(&["und", "ich", "nicht", "der", "das", "ist", "mich"]));
     let mut others = Vec::new();
@@ -741,7 +744,7 @@ fn stem(word: &str) -> String {
 // ------------------------------------------------------------------------ what words do ----
 
 /// What a word does while it is sung, by what it means (`gui_party_acts` draws it).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd)]
 pub enum Act {
     /// It burns, freezes, bleeds, weeps, stands in the rain, swims.
     Fire,
@@ -777,36 +780,110 @@ pub enum Act {
     Shrink,
     Drunk,
     Sleep,
+    /// It names somebody (`gui_party_beings`): out of the dark and of fairy tales,
+    Goblin,
+    Fairy,
+    Magic,
+    Ghost,
+    Devil,
+    Angel,
+    Vampire,
+    Monster,
+    Slime,
+    Dragon,
+    King,
+    Joker,
+    Alien,
+    Skull,
+    Santa,
+    /// out of the comics,
+    Hero,
+    Webbed,
+    Armour,
+    Hulk,
+    /// with a blade, claws, eight legs, none, a fin; or of steel.
+    Slash,
+    Claw,
+    Spider,
+    Snake,
+    Shark,
+    Steel,
+    /// The sky and what lives under it (`gui_party_nature`).
+    Sun,
+    Moon,
+    Star,
+    Space,
+    World,
+    Cloud,
+    Wind,
+    Rainbow,
+    Butterfly,
+    Bloom,
 }
 
-/// What the words do, in English and German.
-const ACTS: [(Act, &str); 26] = [
-    (Act::Fire, "fire fires burn burning burns burned burnt flame flames hot heat hell feuer brennen brennt brenn brenne brennend flamme flammen heiß hitze hölle glut"),
+/// What the words do, in English and German. (`iron_man`: those two together.)
+pub const ACTS: [(Act, &str); 61] = [
+    (Act::Fire, "fire fires burn burning burns burned burnt flame flames hot heat hell feuer brennen brennt brenn brenne brennend flamme flammen heiß hitze hölle glut lava volcano vulkan phoenix phönix"),
     (Act::Ice, "cold ice icy frozen freeze freezing froze winter snow snowing chill kalt kalte kälte eis frost frieren friert schnee gefroren eiskalt"),
     (Act::Blood, "blood bleed bleeding bleeds bloody kill killer knife blut bluten blutet töten messer"),
     (Act::Tears, "tear tears cry crying cried cries weep weeping melt melting sad träne tränen weinen weint weine weinst schmelzen schmilzt traurig"),
     (Act::Rain, "rain raining rainy rains storm stormy regen regnet sturm gewitter"),
-    (Act::Wave, "wave waves water ocean sea river swim swimming drown drowning drowned flow sail welle wellen wasser meer fluss schwimmen ertrinken ozean"),
+    (Act::Wave, "wave waves water ocean sea river swim swimming drown drowning drowned flow sail welle wellen wasser meer fluss schwimmen ertrinken ozean mermaid mermaids meerjungfrau poseidon fish fishes fisch fische"),
     (Act::Fall, "fall falling falls fell fallen down drop drops dropped dropping below fällt falle runter unten nieder"),
     (Act::Rise, "rise rising up fly flying flies flight high higher sky skies heaven wings float floating fliegen fliegt flieg fliege hoch höher himmel flügel oben steigen schweben"),
     (Act::Break, "break breaking breaks broke broken shatter shattered crash crashing crack cracked smash heartbreak heartbroken brechen bricht zerbrochen kaputt gebrochen zerbricht"),
     (Act::Shake, "shake shaking loud louder scream screaming shout bass boom bang earthquake noise roar rumble laut lauter schrei schreien schreit beben bebt krach wackelt"),
     (Act::Burst, "explode explodes explosion bomb dynamite blow party celebrate fireworks surprise explodieren bombe feier feiern knall knallt"),
-    (Act::Love, "love loves loving lover loved heart hearts kiss kisses kissing kissed liebe lieben liebst liebt herz herzen kuss küsse küssen verliebt"),
-    (Act::Shine, "shine shining shines star stars gold golden diamond diamonds glitter sparkle sun sunshine sunlight light lights bright brighter magic glow glowing stern sterne sonne licht lichter glanz glänzen scheinen scheint leuchten leuchtet"),
-    (Act::Dark, "dark darkness darker night nights midnight black shadow shadows blind moon moonlight dunkel dunkelheit nacht nächte schwarz schatten mond"),
+    (Act::Love, "love loves loving lover loved heart hearts kiss kisses kissing kissed liebe lieben liebst liebt herz herzen kuss küsse küssen verliebt cupid amor"),
+    (Act::Shine, "shine shining shines gold golden diamond diamonds glitter sparkle light lights bright brighter glow glowing licht lichter glanz glänzen scheinen scheint leuchten leuchtet"),
+    (Act::Dark, "dark darkness darker night nights midnight black shadow shadows blind dunkel dunkelheit nacht nächte schwarz schatten"),
     (Act::Spin, "spin spinning spins turn turning turned turns around round circle circles twist twisted roll rolling dizzy wheel drehen dreh dreht rund kreis rollen"),
     (Act::Speed, "run running runs ran fast faster drive driving race racing speed rush quick hurry ride riding rennen renn rennt laufen lauf schnell schneller fahren fahr rasen"),
     (Act::Dance, "dance dancing dances dancer move moving moves jump jumping bounce bouncing groove tanz tanzen tanzt tanze spring springen springt beweg bewegen"),
-    (Act::Fade, "gone away goodbye bye lost lose losing disappear vanish ghost ghosts smoke dust memory memories forget forgotten forgot dream dreams dreaming weg fort verloren vergessen geist rauch staub traum träume träumen"),
-    (Act::Shock, "electric electricity lightning thunder shock power energy voltage strom blitz blitze donner energie elektrisch"),
+    (Act::Fade, "gone away goodbye bye lost lose losing disappear vanish smoke thanos dust memory memories forget forgotten forgot dream dreams dreaming weg fort verloren vergessen rauch staub traum träume träumen"),
+    (Act::Shock, "electric electricity lightning thunder shock power energy voltage strom blitz blitze donner energie elektrisch thor zeus flash"),
     (Act::Glitch, "glitch crazy insane mad madness wrong lie lies liar lying error robot computer machine sick verrückt wahnsinn falsch lüge lügen irre krank maschine"),
     (Act::Rich, "money cash rich dollar dollars bag bags bank millions million billion geld reich millionen kohle"),
     (Act::Music, "music song songs sing singing sings sang melody beat beats radio guitar musik lied lieder singen singt melodie gitarre"),
-    (Act::Grow, "big bigger biggest huge giant grow growing grows everything world forever strong stronger groß größer riesig wachsen alles welt ewig stark"),
+    (Act::Grow, "big bigger biggest huge giant grow growing grows everything forever strong stronger groß größer riesig wachsen alles ewig stark"),
     (Act::Shrink, "small smaller little tiny alone lonely quiet whisper nothing less klein kleiner leise allein einsam nichts weniger"),
     (Act::Drunk, "drunk drink drinking drinks wine beer whiskey vodka drugs tequila betrunken trinken trink wein bier wodka"),
     (Act::Sleep, "sleep sleeping tired asleep bed schlafen schlaf schläft müde bett"),
+    (Act::Goblin, "green_goblin goblin goblins troll trolls ogre ogres gremlin gremlins orc orcs shrek grinch kobold kobolde kobolden grüner_kobold grüne_kobold grünen_kobold"),
+    (Act::Fairy, "fairy fairies fairytale fairytales fairy_tale fairy_tales fairy_dust pixie pixies elf elves tinkerbell wonderland neverland enchanted fee feen elfe elfen feenstaub märchen märchenland wunderland"),
+    (Act::Magic, "magic magical magician witch witches witchcraft wizard wizards sorcerer spell spells potion potions curse cursed abracadabra hocus_pocus genie merlin hexe hexen zauber zaubern zauberer zauberin magie magisch magische fluch verhext verzaubert"),
+    (Act::Ghost, "ghost ghosts phantom phantoms haunted haunting haunts haunt spooky casper geist geister gespenst gespenster spuk spukt"),
+    (Act::Devil, "devil devils demon demons satan lucifer evil villain villains wicked sin sins sinner sinners teufel dämon dämonen böse bösewicht sünde sünden"),
+    (Act::Angel, "angel angels angelic halo holy saint saints engel heilig heilige heiligen heiligenschein schutzengel"),
+    (Act::Vampire, "vampire vampires dracula bats batman bat_man fangs halloween vampir fledermaus fledermäuse"),
+    (Act::Monster, "monster monsters beast beasts creature creatures godzilla king_kong dinosaur dinosaurs frankenstein kraken biest ungeheuer dinosaurier"),
+    (Act::Slime, "zombie zombies undead slime slimy toxic poison poisonous poisoned venom venomous acid radioactive giftig schleim säure vergiftet"),
+    (Act::Dragon, "dragon dragons drache drachen"),
+    (Act::King, "king kings queen queens crown crowns royal royals royalty throne prince princes princess princesses emperor majesty cinderella könig könige königin königinnen krone kronen thron prinz prinzen prinzessin kaiser"),
+    (Act::Joker, "joker jokers clown clowns circus jester harlequin zirkus"),
+    (Act::Alien, "alien aliens ufo ufos spaceship martian martians extraterrestrial abducted außerirdische außerirdischer außerirdischen raumschiff"),
+    (Act::Skull, "skull skulls skeleton skeletons bone bones pirate pirates reaper skelett skelette knochen totenkopf pirat piraten sensenmann"),
+    (Act::Santa, "santa santa_claus christmas merry_christmas xmas reindeer rudolph snowman jingle weihnachten weihnacht weihnachtsmann nikolaus rentier schneemann christkind"),
+    (Act::Hero, "hero heroes superhero superheroes superman super_man superwoman supergirl wonder_woman captain_america avengers captain held helden heldin superheld superhelden"),
+    (Act::Webbed, "spiderman spider-man spider_man"),
+    (Act::Armour, "ironman iron-man iron_man tony_stark jarvis"),
+    (Act::Hulk, "hulk"),
+    (Act::Slash, "sword swords blade blades katana ninja ninjas samurai slash slice sliced cut cuts cutting deadpool lightsaber jedi schwert schwerter klinge klingen schneiden schneidet"),
+    (Act::Claw, "claw claws scratch scratched tiger tigers lion lions panther panthers black_panther wolf wolves werewolf wolverine catwoman kralle krallen kratzen löwe löwen wölfe werwolf"),
+    (Act::Spider, "spider spiders web webs cobweb spinne spinnen spinnennetz"),
+    (Act::Snake, "snake snakes serpent cobra viper python medusa anaconda schlange schlangen"),
+    (Act::Shark, "shark sharks hai haie"),
+    (Act::Steel, "iron steel metal titanium armor armour knight knights cyborg terminator eisen stahl metall titan rüstung ritter"),
+    (Act::Sun, "sun suns sunshine sunlight sunny sunrise sunset summer summertime dawn sonne sonnen sonnenschein sonnenlicht sonnenaufgang sonnenuntergang sommer"),
+    (Act::Moon, "moon moons moonlight moonshine mond mondlicht mondschein vollmond luna"),
+    (Act::Star, "star stars starlight stardust starry shooting_star superstar superstars stern sterne sternen sternenhimmel sternschnuppe"),
+    (Act::Space, "space galaxy galaxies universe planet planets cosmos cosmic orbit mars saturn jupiter venus astronaut rocket rockets milky_way universum weltall weltraum galaxie galaxien planeten rakete raketen milchstraße"),
+    (Act::World, "world worlds earth globe welt welten erde weltweit"),
+    (Act::Cloud, "cloud clouds cloudy fog mist wolke wolken nebel bewölkt"),
+    (Act::Wind, "wind winds windy breeze tornado hurricane cyclone orkan wehen weht"),
+    (Act::Rainbow, "rainbow rainbows unicorn unicorns color colors colour colours colorful colourful regenbogen einhorn einhörner bunt bunte bunter farbe farben"),
+    (Act::Butterfly, "butterfly butterflies schmetterling schmetterlinge schmetterlingen"),
+    (Act::Bloom, "flower flowers rose roses bloom blooming blossom blossoms garden sunflower blume blumen rosen blüte blüten blühen blüht garten"),
 ];
 
 /// What a word of the song does while it is sung, if it does anything.
@@ -946,6 +1023,16 @@ mod tests {
         assert_eq!(marked("Die Nacht ist kalt und hell"), ["Nacht", "kalt"]);
         assert_eq!(marked("The kind of fire that will die"), ["fire", "die"]);
         assert!(marked("Die kind").is_empty());
+    }
+
+    /// Two words that are one name do together what it says, and alone what each says.
+    #[test]
+    fn a_name_of_two_words_is_one() {
+        let acts = |line: &str| score(&song(&[(10.0, line)]), &Kind::turns(""), 1).words.into_iter().map(|w| w.act).collect::<Vec<_>>();
+        assert_eq!(acts("The Green Goblin came"), [None, Some(Act::Goblin), Some(Act::Goblin), None]);
+        assert_eq!(acts("Green door"), [None, None]);
+        assert_eq!(acts("Iron Man, iron door"), [Some(Act::Armour), Some(Act::Armour), Some(Act::Steel), None]);
+        assert_eq!(acts("Der grüne Kobold und Spider-Man"), [None, Some(Act::Goblin), Some(Act::Goblin), None, Some(Act::Webbed)]);
     }
 
     #[test]

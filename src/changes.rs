@@ -94,7 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-17",
         name: "Word play",
         entries: &[
-            new("Words that act out what they say", "In party lyrics \"fire\" burns, \"cold\" freezes and \"love\" beats like a heart: 26 effects.", "party_lyrics_effects"),
+            new("Words that act out what they say", "In party lyrics \"fire\" burns, a goblin grins, a fairy flies and the sun comes up: 61 effects.", "party_lyrics_effects"),
             better_see("49 lyrics styles", "18 are his own, such as Arcade, Neon Sign and Tide; 39 take turns, the rest come by name.", "party_lyrics"),
             added("A picture in every break", "While nobody sings, the party lyrics show the song's title moving with the music."),
             better("Only what is sung", "Titles and credits written between a song's lines no longer show as its words."),
@@ -1187,7 +1187,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics_effects",
         title: "Words that act out what they say",
-        what: "While the party lyrics show, a word does what it says as it is sung: fire burns, cold freezes over, rain falls through its own letters, love beats like a heart, money lets coins fall, and broken cracks until its pieces drift apart. There are 26 such effects, for English and German words, and they work in every style. A word that is held long stretches and echoes, and one that is said again leans the other way.",
+        what: "While the party lyrics show, a word does what it says as it is sung: fire burns, cold freezes over, rain falls through its own letters, love beats like a heart, money lets coins fall, and broken cracks until its pieces drift apart. Names bring who they name: the Green Goblin on its glider, a fairy, a dragon, a king's crown, Spider-Man's web. The sun rises behind its word, the moon fills, the world turns. There are 61 such effects, for English and German words, and they work in every style. A word that is held long stretches and echoes, and one that is said again leans the other way.",
         say: &["Jay, party lyrics with effects.", "Jay, party lyrics effects off.", "Jay, turn the lyrics effects on.", "Jay, Party-Songtext ohne Effekte."],
         know: "E switches them while the party lyrics show, and so does \"Party lyrics effects\" under LOOK in the settings. He goes by the word alone: he does not know what the line means by it.",
     },

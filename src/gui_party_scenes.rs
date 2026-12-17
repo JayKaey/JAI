@@ -18,7 +18,7 @@ pub(super) fn mosaic(cx: &mut Cx, phrase: usize) {
         return wall(cx, phrase);
     }
     // (The last symbol sung stays in the corner.)
-    if let Some(symbol) = score.words[score.phrases[phrase].first..=word].iter().rev().find_map(|w| w.symbol) {
+    if let Some(symbol) = score.words[score.phrases[phrase].first..=word].iter().rev().find_map(|w| cx.symbol(w)) {
         let at = vec2(cx.half.x * 0.73, -335.0);
         cx.stamp(&cx.sign(symbol), Stand { size: 190.0, way: flat(at, 190.0, 0.0), colour: rgb(look.sung), alpha: 1.0 }, 1.0, Blur::None);
     }
@@ -79,7 +79,7 @@ fn wall(cx: &mut Cx, phrase: usize) {
         let colour = holo::mix(rgb(look.on_mark), rgb(look.sung), over);
         let under = 1.0 - 0.85 * score.words.get(j + 2).filter(|_| j + 2 <= word).map_or(0.0, |n| smooth((t - n.from) / 0.2));
         cx.spell(Some(j), &text, &|l, m| Some((at + m * large, large, 0.0, colour, under * smooth((since - l.i as f32 * 0.035) / 0.1))));
-        if let Some(symbol) = w.symbol {
+        if let Some(symbol) = cx.symbol(w) {
             cx.stamp(&cx.sign(symbol), Stand { size: 72.0, way: flat(at + vec2(size.x / 2.0 - 75.0, 55.0 - size.y / 2.0), 72.0, 0.0), colour, alpha: 1.0 - over }, 1.0, Blur::None);
         }
     }
@@ -149,7 +149,7 @@ pub(super) fn recoil(cx: &mut Cx, phrase: usize) {
     }
     let w = &score.words[word];
     let since = t - w.from;
-    let symbol = w.symbol;
+    let symbol = cx.symbol(w);
     let text = text(cx.face(), &w.text);
     let wide = text.width + symbol.map_or(0.0, |_| 1.05);
     let size = 245.0f32.min(cx.half.x * 1.5 / wide);

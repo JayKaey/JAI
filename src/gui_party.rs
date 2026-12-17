@@ -305,6 +305,23 @@ mod tests {
         }
     }
 
+    /// Whatever a word can do is seen, in the dark and on paper.
+    #[test]
+    fn party_lyrics_draw_every_effect() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let says = party_styles::ACTS.iter().filter_map(|(_, words)| words.split(' ').find(|word| !word.contains('_')));
+        let lyrics = Lyrics { lines: says.enumerate().map(|(i, text)| Line { at: 1.0 + 2.0 * i as f32, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), checked: true };
+        let score = party_styles::score(&lyrics, &[Kind::Visual], 1);
+        let doing: Vec<_> = score.words.iter().filter(|w| w.act.is_some()).collect();
+        assert!(doing.len() > 50, "{}", doing.len());
+        for (i, word) in doing.into_iter().enumerate() {
+            let (position, look) = (word.from + 0.4, party_styles::SETS[i % 2 * 4].1);
+            let [with, bare] = [true, false].map(|acts| picture((480.0, 270.0), |p, r| paint(p, r, &Shown { title: "", artist: "", score: Some(&score), none: false, position, now: position, drift: 0.0, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts, before: look, look, come: 1.0, note: "" })));
+            let other = (0..480 * 270).filter(|i| with.pixel(i % 480, i / 480).iter().zip(bare.pixel(i % 480, i / 480)).any(|(a, b)| a.abs_diff(b) > 30)).count();
+            assert!(other > 100, "{:?}: {other}", word.act);
+        }
+    }
+
     /// Before the singing the song's title stands there, and in a break three dots fill.
     #[test]
     fn party_lyrics_have_something_to_show_between_the_words() {

@@ -64,7 +64,7 @@ fn code(cx: &Cx, phrase: usize) -> Vec<Piece> {
         if way == 1 && last && p.n > 1 {
             put("(", Face::Wide, sign);
         }
-        if let Some(symbol) = w.symbol {
+        if let Some(symbol) = cx.symbol(w) {
             put(symbol, Face::Symbols, colour);
         }
         put(&small(&w.text), Face::Wide, colour);

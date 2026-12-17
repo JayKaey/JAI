@@ -120,7 +120,7 @@ pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
         cx.spell(None, text, &**place);
     }
     cx.out.lamps = None;
-    if let Some(symbol) = score.words[word].symbol {
+    if let Some(symbol) = cx.symbol(&score.words[word]) {
         // (Where no word stands: beside the eye, or in a corner.)
         let side = if phrase % 2 == 0 { 1.0 } else { -1.0 };
         let (at, size) = match scene { 2 => (vec2(738.0 * wide * side, 35.0 + 55.0 * side), 150.0), 3 => (vec2(640.0 * wide * side, -240.0), 190.0), _ => (vec2(640.0 * wide * side, 300.0), 190.0) };

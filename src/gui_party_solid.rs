@@ -99,7 +99,7 @@ pub(super) fn tumble(cx: &mut Cx, phrase: usize) {
         if shows && (p.first..=word).contains(&(j as usize)) && k > 0 {
             let size = if j as usize == word { sizes[sizes.len() - 1] } else { sizes[0] }.min((2.0 * half - 60.0) / cx.wide(&cx.word(j as usize, false)));
             let way: Way = Box::new(move |v| on(v.x * size, v.y * size, angle));
-            cx.stamp(&cx.word(j as usize, false), Stand { size, way, colour: rgb(ink), alpha: 1.0 }, 1.0, Blur::None);
+            cx.stamp(&Set { on: Some(rgb(colour)), ..cx.word(j as usize, false) }, Stand { size, way, colour: rgb(ink), alpha: 1.0 }, 1.0, Blur::None);
         }
     }
 }

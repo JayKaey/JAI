@@ -99,7 +99,7 @@ pub(super) fn ribbons(cx: &mut Cx, phrase: usize) {
     for j in p.first..p.first + p.n {
         let spot = spots[j - p.first];
         let colour = if j == word { ground } else { holo::mix(sung, ground, if j < word { 0.42 } else { 0.3 }) };
-        cx.show(&cx.word(j, false), |t| Some(Stand { size, way: flat(at + along * (spot - head(t)), size, turn), colour, alpha: 1.0 }));
+        cx.show(&Set { on: Some(sung), ..cx.word(j, false) }, |t| Some(Stand { size, way: flat(at + along * (spot - head(t)), size, turn), colour, alpha: 1.0 }));
     }
 }
 
@@ -148,7 +148,7 @@ pub(super) fn stickers(cx: &mut Cx, phrase: usize) {
     let there = std::mem::replace(&mut cx.fade, 1.0).sqrt();
     for j in p.first..cx.own(phrase, 0).end {
         let (w, k) = (&score.words[j], j - p.first);
-        let set = Set { own: cx.fixed(j), ..cx.word(j, false) };
+        let set = Set { own: cx.fixed(j), on: Some(Color32::WHITE), ..cx.word(j, false) };
         let usual = if p.n > 4 { 245.0 } else { 290.0 };
         let size = cx.fit(&set, if p.n == 1 { 350.0 } else if w.strong { usual + 55.0 } else { usual }, (half.x * 1.5).min(1200.0));
         // (Round the middle, each far from the last, and whole on the screen, tilted as it is.)
@@ -170,7 +170,7 @@ pub(super) fn stickers(cx: &mut Cx, phrase: usize) {
         cx.out.rim(&word, shade, 0.24 * size * u, &onto(vec2(8.0, 12.0) + vec2(30.0, 60.0) * (1.0 - land).max(0.0)));
         cx.out.rim(&word, paper, 0.24 * size * u, &onto(Vec2::ZERO));
         cx.stamp(&set, Stand { size, way: flat(at, size, turn), colour: ink, alpha: 1.0 }, 1.0, Blur::None);
-        if let Some(symbol) = w.symbol {
+        if let Some(symbol) = cx.symbol(w) {
             let pop = spring(t - w.from - 0.14, 0.26, 0.55);
             let (to, r) = (at + rot * (vec2(word.width / 2.0 + 0.1, -0.52) * size), 74.0 * pop * there);
             let to = to.clamp(-half * 0.92 + Vec2::splat(74.0), half * 0.92 - Vec2::splat(74.0));

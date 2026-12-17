@@ -11,7 +11,8 @@ pub(super) fn tide(cx: &mut Cx, phrase: usize) {
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
     let w = &score.words[word];
-    let set = Set { own: cx.fixed(word), ..cx.word(word, false) };
+    // (A picture half under water would be none.)
+    let set = Set { own: cx.fixed(word).filter(|j| cx.score.words[*j].act <= Some(Act::Sleep)), ..cx.word(word, false) };
     let size = cx.fit(&set, 430.0, (half.x * 1.6).min(1420.0));
     let (sung, past, depth, ground, crest) = (rgb(look.sung), rgb(look.past), rgb(look.depth), rgb(look.ground), holo::mix(rgb(look.mark), Color32::WHITE, 0.35));
     let full = |j: usize, t: f32| { let w = &score.words[j]; smooth((t - w.from) / (w.to - w.from).clamp(0.24, 1.6)) };

@@ -662,11 +662,13 @@ Eighteen are his own and share those turns as well:
   music is loud.
 
 Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
-like a heart, "money" lets coins fall. There are 26 such effects, for English and German words, in
-every style; a word that is held stretches and echoes, one that is said again leans the other way.
-"Party lyrics effects off", the E key or the settings switch them off. While nobody sings, the song's
-title moves with the music in one of four pictures (`gui_party_breaks.rs`), and three dots below it
-fill, one a second, just before the words go on.
+like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
+Goblin" past on its glider, a fairy, a dragon, a king's crown), and the sky comes up behind its words
+(`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). There are 61 such effects, for
+English and German words, in every style; a word that is held stretches and echoes, one that is said
+again leans the other way. "Party lyrics effects off", the E key or the settings switch them off.
+While nobody sings, the song's title moves with the music in one of four pictures
+(`gui_party_breaks.rs`), and three dots below it fill, one a second, just before the words go on.
 
 "Party lyrics in the Torque style" shows them in it, "next lyrics style" or the S key goes on to
 another, "party lyrics in all styles" gives every one the same share, "party lyrics in the glow
