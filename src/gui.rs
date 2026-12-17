@@ -6803,7 +6803,7 @@ impl HudApp {
         model3d_view::show(ctx, &self.rt);
         mark("small views");
         departures_view::show(ctx, &self.rt); // live layers (C1)
-        party_view::show(ctx, &self.rt);
+        party_view::show(ctx, &self.app, &self.rt);
         duplicates_view::show(ctx);
         workshop_view::show(ctx);
         github_view::show(ctx);

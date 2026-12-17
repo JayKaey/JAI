@@ -249,6 +249,11 @@ pub mod mpris {
         /// Seconds into the track, and when the player said so.
         pub position: Option<f32>,
         pub read: std::time::Instant,
+        /// How long the track is (s), and how fast it plays.
+        pub length: Option<f32>,
+        pub rate: Option<f32>,
+        /// Where its cover is (`file://…`, `https://…`), or nothing.
+        pub cover: String,
     }
 
     /// The bus names of the running players.
@@ -291,16 +296,25 @@ pub mod mpris {
     }
 
     pub fn info(name: &str) -> Option<Info> {
-        let status: String = kde::property(name, PATH, PLAYER, "PlaybackStatus").ok()?;
-        let meta: HashMap<String, OwnedValue> = kde::property(name, PATH, PLAYER, "Metadata").unwrap_or_default();
+        // (All in one answer: asked one by one, a skip gives one song's name and another's place.)
+        let mut all: HashMap<String, OwnedValue> = kde::call(name, PATH, "org.freedesktop.DBus.Properties", "GetAll", &(PLAYER,)).ok()?;
+        let read = std::time::Instant::now();
+        let status = String::try_from(all.remove("PlaybackStatus")?).ok()?;
+        let meta: HashMap<String, OwnedValue> = all.remove("Metadata").and_then(|v| v.try_into().ok()).unwrap_or_default();
+        // (Microseconds: signed by the standard, unsigned from some players.)
+        let seconds = |v: &OwnedValue| i64::try_from(v).ok().or_else(|| u64::try_from(v).ok().map(|us| us as i64)).map(|us| us as f32 / 1e6);
         Some(Info {
             app: short(name).to_string(),
             playing: status == "Playing",
             title: text(&meta, "xesam:title"),
             artist: text(&meta, "xesam:artist"),
             album: text(&meta, "xesam:album"),
-            position: kde::property::<i64>(name, PATH, PLAYER, "Position").ok().map(|us| us as f32 / 1e6),
-            read: std::time::Instant::now(),
+            // (Some players leave it out of the whole.)
+            position: all.get("Position").and_then(seconds).or_else(|| kde::property::<i64>(name, PATH, PLAYER, "Position").ok().map(|us| us as f32 / 1e6)),
+            read,
+            length: meta.get("mpris:length").and_then(seconds).filter(|s| *s > 0.0),
+            rate: all.get("Rate").and_then(|r| f64::try_from(r).ok()).map(|r| r as f32).filter(|r| *r > 0.0),
+            cover: text(&meta, "mpris:artUrl"),
         })
     }
 

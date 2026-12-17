@@ -30,8 +30,6 @@ pub enum Face {
     Strong,
     /// Columns of data, the console (Share Tech Mono).
     Mono,
-    /// One of the party lyrics' display faces, by its place in `PARTY`.
-    Party(u8),
 }
 
 const FACES: [(&str, &[u8]); 7] = [
@@ -43,68 +41,6 @@ const FACES: [(&str, &[u8]); 7] = [
     ("holo-mono", include_bytes!("../assets/fonts/ShareTechMono-Regular.ttf")),
     ("holo-plain", include_bytes!("../assets/fonts/Oxanium-Regular.ttf")),
 ];
-
-/// The display faces of the party lyrics (`assets/fonts/party`, each under the SIL Open Font or
-/// Apache licence that stands beside it): a type family of Apple's kind in four weights and a
-/// serif beside it, and a few with a voice of their own, each for the looks that speak in it.
-/// (Sixteen novelty faces, from comic to horror, made the looks cheap, Sir 2026-12-15.)
-pub const PARTY: [(&str, &[u8]); 10] = [
-    ("party-inter-medium", include_bytes!("../assets/fonts/party/InterDisplay-Medium.ttf")),
-    ("party-inter-semibold", include_bytes!("../assets/fonts/party/InterDisplay-SemiBold.ttf")),
-    ("party-inter-bold", include_bytes!("../assets/fonts/party/InterDisplay-Bold.ttf")),
-    ("party-inter-black", include_bytes!("../assets/fonts/party/InterDisplay-Black.ttf")),
-    ("party-serif", include_bytes!("../assets/fonts/party/InstrumentSerif-Regular.ttf")),
-    ("party-serif-italic", include_bytes!("../assets/fonts/party/InstrumentSerif-Italic.ttf")),
-    ("party-anton", include_bytes!("../assets/fonts/party/Anton-Regular.ttf")),
-    ("party-bebasneue", include_bytes!("../assets/fonts/party/BebasNeue-Regular.ttf")),
-    ("party-abrilfatface", include_bytes!("../assets/fonts/party/AbrilFatface-Regular.ttf")),
-    ("party-specialelite", include_bytes!("../assets/fonts/party/SpecialElite-Regular.ttf")),
-];
-
-/// The party faces by name (their places in `PARTY`).
-pub mod party_face {
-    use super::Face;
-    pub const MEDIUM: Face = Face::Party(0);
-    pub const SEMIBOLD: Face = Face::Party(1);
-    pub const BOLD: Face = Face::Party(2);
-    pub const BLACK: Face = Face::Party(3);
-    pub const SERIF: Face = Face::Party(4);
-    pub const SERIF_ITALIC: Face = Face::Party(5);
-    pub const CONDENSED: Face = Face::Party(6);
-    pub const CAPITALS: Face = Face::Party(7);
-    pub const FAT_SERIF: Face = Face::Party(8);
-    pub const TYPEWRITER: Face = Face::Party(9);
-}
-
-/// How far the pair `left` `right` stands closer (negative) or apart, in ems: a party face's
-/// kerning, which egui cannot read (it knows only the old `kern` table; Inter and Instrument
-/// Serif keep their pairs in GPOS), for that face alone. 0 for every other face.
-pub fn kerning(face: Face, left: char, right: char) -> f32 {
-    use std::collections::HashMap;
-    use ttf_parser::gpos::{PairAdjustment, PositioningSubtable};
-    let Face::Party(n) = face else { return 0.0 };
-    static PARSED: std::sync::LazyLock<Vec<Option<ttf_parser::Face<'static>>>> =
-        std::sync::LazyLock::new(|| PARTY.iter().map(|(_, bytes)| ttf_parser::Face::parse(bytes, 0).ok().filter(|f| f.tables().kern.is_none())).collect());
-    static PAIRS: std::sync::Mutex<Option<HashMap<(u8, char, char), f32>>> = std::sync::Mutex::new(None);
-    let Some(Some(font)) = PARSED.get(usize::from(n)) else { return 0.0 };
-    let mut pairs = PAIRS.lock().unwrap_or_else(|e| e.into_inner());
-    *pairs.get_or_insert_with(HashMap::new).entry((n, left, right)).or_insert_with(|| {
-        let (Some(a), Some(b), Some(gpos)) = (font.glyph_index(left), font.glyph_index(right), font.tables().gpos) else { return 0.0 };
-        for lookup in gpos.lookups {
-            for i in 0..lookup.subtables.len() {
-                let Some(PositioningSubtable::Pair(pair)) = lookup.subtables.get::<PositioningSubtable>(i) else { continue };
-                let found = match pair {
-                    PairAdjustment::Format1 { coverage, sets } => coverage.get(a).and_then(|k| sets.get(k)).and_then(|set| set.get(b)),
-                    PairAdjustment::Format2 { coverage, classes, matrix } => coverage.get(a).and_then(|_| matrix.get((classes.0.get(a), classes.1.get(b)))),
-                };
-                if let Some((first, _)) = found {
-                    return f32::from(first.x_advance) / f32::from(font.units_per_em());
-                }
-            }
-        }
-        0.0
-    })
-}
 
 /// One of the HUD's own faces as a file, for the phone page ("label", "figure", "body", "mono").
 pub fn face_file(name: &str) -> Option<&'static [u8]> {
@@ -120,7 +56,6 @@ fn family(face: Face) -> FontFamily {
             Face::Body => "holo-body",
             Face::Strong => "holo-strong",
             Face::Mono => "holo-mono",
-            Face::Party(n) => PARTY[usize::from(n) % PARTY.len()].0,
         }
         .into(),
     )
@@ -134,7 +69,7 @@ pub fn font(face: Face, size: f32) -> FontId {
 /// scripts) comes from Windows' own fonts, then from egui's.
 pub fn install_fonts(ctx: &egui::Context) {
     let mut fonts = FontDefinitions::default();
-    for (name, bytes) in FACES.iter().chain(&PARTY) {
+    for (name, bytes) in &FACES {
         fonts.font_data.insert(name.to_string(), FontData::from_static(bytes));
     }
     let mut system: Vec<String> = Vec::new();
@@ -171,9 +106,6 @@ pub fn install_fonts(ctx: &egui::Context) {
         (Face::Mono, &["holo-mono", "holo-body"][..]),
     ] {
         fonts.families.insert(family(face), chain(own));
-    }
-    for (name, _) in PARTY {
-        fonts.families.insert(FontFamily::Name(name.into()), chain(&[name, "holo-body"]));
     }
     fonts.families.insert(FontFamily::Proportional, chain(&["holo-body"]));
     fonts.families.insert(FontFamily::Monospace, chain(&["holo-mono", "holo-body"]));

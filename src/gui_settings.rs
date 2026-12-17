@@ -69,6 +69,9 @@ enum Control {
     Size(fn(&InterfaceSettings) -> f32, fn(&mut InterfaceSettings, f32), f32, f32),
     /// One of a few, each a key: (its label, whether it is the one chosen, choosing it).
     Keys(&'static [(&'static str, fn(&InterfaceSettings) -> bool, fn(&mut InterfaceSettings))]),
+    /// One of many, from a list that drops: what its first entry ("") is called, the entries,
+    /// get, set.
+    Pick(&'static str, fn() -> Vec<&'static str>, fn(&InterfaceSettings) -> &String, fn(&mut InterfaceSettings, String)),
     /// A word typed in a field: (get, set), kept once the field is left.
     Text(fn(&InterfaceSettings) -> String, fn(&mut InterfaceSettings, String)),
     /// The HUD's colours: a swatch for each ready-made theme.
@@ -103,7 +106,7 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 71 + cfg!(target_os = "linux") as usize] = [
+static ROWS: [Row; 74 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     // (Only Plasma takes a whole colour scheme from him: no row where nothing would read it.)
@@ -136,6 +139,9 @@ static ROWS: [Row; 71 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Music visuals", "The emblem moves with the music that plays on the PC.", "visualiser visualizer spectrum song", Control::Switch(|s| s.music_visuals, |s, v| s.music_visuals = v)),
     row("LOOK", "Text size", "How large the text is.", "font bigger smaller schrift größer kleiner", Control::Size(|s| s.font_scale, |s, v| s.font_scale = v, 0.8, 1.6)),
     row("LOOK", "Zoom", "How large everything is.", "scale bigger smaller", Control::Size(|s| s.scale, |s, v| s.scale = v, 0.7, 1.6)),
+    row("LOOK", "Party lyrics style", "How the words move when a song fills a monitor: in changing styles, in every one, in those of the glow, or in one.", "lyrics animation party songtext stil effekt", Control::Pick("Changing", || crate::party_lyrics::choices(false), |s| &s.party_style, |s, v| s.party_style = v)),
+    row("LOOK", "Party lyrics colours", "The colours of the song's cover, or the same set for every song.", "lyrics party songtext farben cover color", Control::Pick("From the cover", || crate::party_lyrics::choices(true), |s| &s.party_colours, |s, v| s.party_colours = v)),
+    row("LOOK", "Party lyrics effects", "Words act out what they say: fire burns, ice freezes, hearts beat.", "lyrics party songtext effekte word words special animation", Control::Switch(|s| s.party_effects, |s, v| s.party_effects = v)),
     // (He is always the desktop's background, Sir's own wish of 2026-11-20: the shapes of a
     // board in a window of its own, fullscreen, spanned, framed, on top, are no setting of his.)
     row("SCREENS", "Floating core", "Only the core, in a small window that floats over your work.", "pure orb mode kugel", Control::Switch(|s| s.orb_mode, |s, v| s.orb_mode = v)),
@@ -387,6 +393,18 @@ fn body(ui: &mut Ui, iface: &InterfaceSettings, flags: &[bool]) -> Option<Out> {
                                 out = Some(Out::Set(Box::new(next)));
                             }
                         }
+                    }
+                    Control::Pick(first, all, get, set) => {
+                        let label = |name: &str| if name.is_empty() { first.to_string() } else { name.to_string() };
+                        crate::holo_ui::Picker::from_id_salt(row.name).width(140.0).selected_text(label(get(iface))).show_ui(ui, |ui| {
+                            for name in all() {
+                                if crate::holo_ui::item(ui, label(name), get(iface) == name).clicked() && get(iface) != name {
+                                    let mut next = iface.clone();
+                                    set(&mut next, name.to_string());
+                                    out = Some(Out::Set(Box::new(next)));
+                                }
+                            }
+                        });
                     }
                     Control::Text(get, set) => {
                         // What is typed is kept until the field is left, then it is the setting.
@@ -664,6 +682,14 @@ mod tests {
                         choose(&mut s);
                         let chosen: Vec<usize> = keys.iter().enumerate().filter(|(_, (_, chosen, _))| chosen(&s)).map(|(i, _)| i).collect();
                         assert_eq!(chosen, [k], "{}: {label}", row.name);
+                    }
+                }
+                Control::Pick(_, all, get, set) => {
+                    for name in all() {
+                        let mut s = defaults.clone();
+                        set(&mut s, name.to_string());
+                        s.sanitize();
+                        assert_eq!(get(&s), name, "{}", row.name);
                     }
                 }
                 Control::Flag(get, set) => {

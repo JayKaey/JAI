@@ -1001,6 +1001,7 @@ impl Jai {
                 // (Whisper is his from here: a video's clip being written along is dropped.)
                 crate::live_subtitles::sir_speaks();
                 crate::speech_gate::sir_speaks();
+                crate::lyric_ear::sir_speaks();
                 crate::mind_activity::chain(&["ears.rs", "vad.rs"]);
                 self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel);
                 // Sir is speaking: the desktop and the media session are read now, so the turn

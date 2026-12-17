@@ -959,6 +959,8 @@ mod imp {
         pub index: u64,
         pub device: u64,
         pub corked: bool,
+        /// How long what it hands over takes to sound (s), where it counts that as played.
+        pub delay: Option<f32>,
     }
 
     /// The streams of a `list sink-inputs` / `list source-outputs` answer.
@@ -968,13 +970,40 @@ mod imp {
             .filter_map(|i| {
                 let p = &i["properties"];
                 let text = |k: &str| p[k].as_str().filter(|s| !s.is_empty()).map(str::to_string);
-                let (binary, app) = (text("application.process.binary"), text("application.name"));
-                let name = binary.clone().or_else(|| app.clone())?;
+                let (app, pid) = (text("application.name"), p["application.process.id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0));
+                // (A player built on cpal names no program, only "cpal-pulseaudio-2720", or "Sonora"
+                // since its 0.54. Its music was never found, and the default output listened to in
+                // its place.)
+                let cpal = app.is_some() && text("application.process.binary").is_none();
+                let program = || cpal.then(|| std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()).flatten().map(|name| name.trim().to_string());
+                let name = text("application.process.binary").or_else(program).or_else(|| app.clone())?;
                 let labels = [app, text("media.name")].into_iter().flatten().filter(|l| *l != name).collect();
-                let session = AppSession { name, pid: p["application.process.id"].as_str().and_then(|s| s.parse().ok()).unwrap_or(0), level: level_of(&i["volume"]), muted: i["mute"].as_bool().unwrap_or(false), labels };
-                Some(Stream { session, index: i["index"].as_u64()?, device: i[device_key].as_u64().unwrap_or(u64::MAX), corked: i["corked"].as_bool().unwrap_or(false) })
+                let session = AppSession { name, pid, level: level_of(&i["volume"]), muted: i["mute"].as_bool().unwrap_or(false), labels };
+                // (Such a player counts what it has handed over as played: its buffer and one
+                // block of the server's lie between that and the sound. 128 ms for Sonora, and
+                // 110 to 140 measured, Sir's PC 2026-12-16.)
+                let delay = cpal.then(|| buffered(i, p)).flatten();
+                Some(Stream { session, index: i["index"].as_u64()?, device: i[device_key].as_u64().unwrap_or(u64::MAX), corked: i["corked"].as_bool().unwrap_or(false), delay })
             })
             .collect()
+    }
+
+    /// A stream's buffer and the server's block (s): "32768" bytes of "float32le 2ch 48000Hz",
+    /// and "2048/48000".
+    fn buffered(stream: &Value, properties: &Value) -> Option<f32> {
+        let sample = stream["sample_specification"].as_str()?;
+        let mut parts = sample.split_whitespace();
+        let bits: f32 = parts.next()?.chars().filter(char::is_ascii_digit).collect::<String>().parse().ok()?;
+        let channels: f32 = parts.next()?.trim_end_matches("ch").parse().ok()?;
+        let rate: f32 = parts.next()?.trim_end_matches("Hz").parse().ok()?;
+        let held: f32 = properties["pulse.attr.tlength"].as_str()?.parse().ok()?;
+        let (block, per) = properties["node.latency"].as_str().and_then(|l| l.split_once('/')).unwrap_or(("0", "1"));
+        let delay = held / (bits / 8.0 * channels * rate) + block.parse::<f32>().ok()? / per.parse::<f32>().ok()?;
+        (0.0..1.0).contains(&delay).then_some(delay)
+    }
+
+    pub fn delay_of(app: &str) -> Option<f32> {
+        inputs().ok()?.into_iter().find(|s| s.session.name.eq_ignore_ascii_case(app)).and_then(|s| s.delay)
     }
 
     fn inputs() -> Result<Vec<Stream>, String> {
@@ -2372,6 +2401,21 @@ pub async fn app_output_device(app: &str) -> Option<String> {
     com(move || imp::output_device_of(&app)).await.ok().flatten()
 }
 
+/// How long what an app hands over takes to sound (s), where it counts that as played
+/// (`imp::streams`); None where it doesn't, or nobody can tell.
+pub async fn app_delay(app: &str) -> Option<f32> {
+    #[cfg(windows)]
+    {
+        let _ = app;
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        let app = app.to_string();
+        com(move || Ok(imp::delay_of(&app))).await.ok().flatten()
+    }
+}
+
 /// The microphone an app records from ("Discord" → "Chat Mix (Elgato Virtual Audio)") while it
 /// records.
 pub async fn app_input_device(app: &str) -> Option<String> {
@@ -3108,6 +3152,15 @@ mod tests {
         assert_eq!((s.index, s.device, s.corked, s.session.pid, s.session.muted), (7, 2, false, 4242, true));
         assert_eq!((s.session.name.as_str(), s.session.level), ("firefox", 0.4));
         assert_eq!(s.session.labels, vec!["Firefox".to_string(), "Musterlied".to_string()]);
+        // (A player built on cpal, as Sonora is: no program, and its buffer and block ahead of the sound.)
+        let pid = std::process::id();
+        for called in [format!("cpal-pulseaudio-{pid}"), "Sonora".to_string()] {
+            let cpal = serde_json::json!([{ "index": 8, "sink": 2, "sample_specification": "float32le 2ch 48000Hz", "properties": { "application.name": called, "application.process.id": pid.to_string(), "pulse.attr.tlength": "32768", "node.latency": "2048/48000" } }]);
+            let player = &imp::streams(cpal.as_array().unwrap(), "sink")[0];
+            assert!(player.session.name.starts_with("jai"), "by its own program: {}", player.session.name);
+            assert!((player.delay.unwrap() - 0.128).abs() < 0.001);
+        }
+        assert!(s.delay.is_none());
         assert_eq!(imp::level_in_text("Volume: front-left: 26214 /  40% / -23.94 dB,   front-right: 26214 /  40% / -23.94 dB"), Some(0.4));
         assert_eq!(imp::level_in_text("nonsense"), None);
     }

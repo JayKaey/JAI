@@ -615,25 +615,88 @@ song he starts he names, without the player's notes. The song beside his orb goe
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
 
 "Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
-fills a whole monitor with the
-words of the song that plays, in time with the singing, like a lyric video (`party_lyrics.rs`,
-drawn by `gui_party.rs`; the timed words come from lrclib.net, as the lyrics beside his orb do).
-They are set the way Apple sets its own: white words over a slow mesh of the song's colours, each
-word filling as it is sung, every move on a spring. Every song gets a look of its own: a pair of
-Apple's colours, a face (Inter Display, Instrument Serif or one of a few display faces) and one of
-39 ways for the words to move, from Apple's own column, a picker wheel, the Dock's swell and the
-phone's island, through waves, lenses, drums, Cover Flow, rings and floors in 3D, to paper
-clippings, a chat, code being typed and titles cut from word to word. Behind them the light
-drifts, glows round the screen's edge, streams past as stars or a tunnel, or rises over a horizon;
-it breathes with the kick and sparkles with the snare (on Linux he hears the speakers through
-PipeWire's `pw-record`). The words come a moment early, as the eye reads ahead, on a clock that
-follows the player's smoothly, so they never jump; in a pause three dots light towards the next
-line, and between songs the title shows. It
-opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
+fills a whole monitor with the words of the song that plays, in time with the singing, like a lyric
+video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, and a glow in the
+colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
+stand out in the cover, each as light as it takes to be read; a song without a cover takes one of
+four sets; the next song's colours come up over the last one's). The words come in short phrases,
+each word as it is sung, and at every line or two one style hands over to the next
+(`party_styles.rs`, placed by `gui_party_styles.rs`). There are 49, and one that comes back mostly
+wears other type or other colours. Seven are made for the glow and take half the turns:
+
+- Reel: a column runs through the middle, each word swelling as it passes.
+- Fisheye Visual: the sung word large through a lens, the last ones small above it.
+- Ship: the sung word in the middle, the last one above it, the next one below.
+- Fisheye: the words on a globe that turns to each of them.
+- Torque: the words stacked on a pole that turns them to you and away.
+- Warp: two words from edge to edge, a new composition each time.
+- Visual: the words pile up, the newest largest at the bottom.
+
+Twenty-four more (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
+`_camera`, `_walls`, `_marker`, `_film`) share the other turns, but for ten that bring a page or a
+picture of their own (marked *): those come with "party lyrics in all styles" or by name:
+
+- Prism, Echo, Elastic, Scatter, Portal, Rush: one word at a time, cast in two colours, trailing its
+  outlines, on a springing label, sliding into a frame, in a pill, or flying at you and past.
+- Mosaic, Slant, Recoil: words as large as the screen, narrow capitals that lean, heavy ones that
+  knock into place.
+- Constellation*, Clippings*, Storyboard*: a wall of lamps, pages cut together, messages being written.
+- Glide, Script*: a light line giving way to a heavy one; the words typed as code.
+- Silver Type*, Iris*: tall silver capitals on black and white; words about the rim of a ring.
+- Flex, Broadside: letters that stretch, a wave running through them; a huge word with labels on it.
+- Stomp, Follow Focus*: an eye that whips from picture to picture, or follows a page from close by.
+- Hinge, Typeset*: words on two walls that fold; a word picked out as in a program that sets type.
+- Highlighter*, Cutscene*: a marker running along a printed page; a small scene to every phrase.
+
+Eighteen are his own and share those turns as well:
+
+- Orbit, Tunnel, Spiral, Kaleidoscope (`_rounds`): the phrase on a ring about a small sun, rushing at
+  you as a tunnel, winding into the middle, or the sung word mirrored round and round.
+- Ticker, Ribbons, Poster, Stickers (`_print`): a wall of words whose rows run past one another, tape
+  across the screen, a poster struck in word by word, stickers slapped on.
+- Blocks, Tumble, Highway, Departures, Arcade (`_solid`): letters of solid block falling onto a
+  mirror, a box that turns its next side to you, words painted on a road, a station's board of flaps,
+  a game whose small fellow jumps from word to word.
+- Tide, Stardust, Swing, Neon Sign, Equaliser (`_matter`): the sea rising through the letters, words
+  gathering out of dust, letters on strings, tubes of light on a brick wall, letters as high as the
+  music is loud.
+
+Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
+like a heart, "money" lets coins fall. There are 26 such effects, for English and German words, in
+every style; a word that is held stretches and echoes, one that is said again leans the other way.
+"Party lyrics effects off", the E key or the settings switch them off. While nobody sings, the song's
+title moves with the music in one of four pictures (`gui_party_breaks.rs`), and three dots below it
+fill, one a second, just before the words go on.
+
+"Party lyrics in the Torque style" shows them in it, "next lyrics style" or the S key goes on to
+another, "party lyrics in all styles" gives every one the same share, "party lyrics in the glow
+styles" keeps to the seven, and "party lyrics in changing styles" goes back to the mix. "Party
+lyrics in neon colours" (or ember, haze, clear, or paper: red and gold on white), "next lyrics
+colours" or C choose the colours, "party lyrics colours from the cover" goes back to the cover's.
+All of it stands under LOOK in the settings as well, and is kept. The letters are drawn as shapes
+(`gui_party_type.rs`) from free fonts he carries (`assets/fonts/party`), sharp at any size; what
+those lack comes from the fonts on the PC. Arabic letters are not joined and Indic ones not composed;
+Chinese and Japanese, written without blanks, are cut into words. The light runs with the loudness
+and lifts with the kick (on Linux he hears the speakers through PipeWire's `pw-record`).
+
+The words come from LRCLIB and NetEase (`lyric_source.rs`; only the title and the artist are
+sent). They must fit the song's title, artist and length (within two seconds), and are kept on this
+PC; titles and credits written between the lines are left out. LRCLIB's lines show at once;
+NetEase's, often timed by the word, take over seconds later, between two lines. Where only the lines
+are timed, Whisper listens along on this PC (`lyric_ear.rs`, never while a game runs), lays what it
+hears against the known words and so finds when each one is sung; a song whose lyrics are off as a
+whole is moved. The clock
+(`lyric_clock.rs`) runs by itself between the player's words for its place: it leans towards them
+where it is a little off, and follows a pause, a jump or the next song at once. "The lyrics are too
+late", "party lyrics 200 ms earlier for every song" or the left and right arrows (50 ms, with Shift
+for every song) move the words, "reset the lyrics timing" or Backspace puts them back, and "show
+the lyrics timing" or D shows the clock, the source and the word it is at.
+
+It opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
 "move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics",
-"deactivate party lyrics mode" or Escape ends it. The "party lyrics" protocol (in the protocol window) starts it, and its step
-names the playlist he plays when nothing is playing: "show party lyrics, if no music is playing
-play Party Mix". Change that step there to pick another list.
+"deactivate party lyrics mode" or Escape ends it. The "party lyrics" protocol (in the protocol
+window) starts it, and its step names the playlist he plays when nothing is playing: "show party
+lyrics, if no music is playing play Party Mix". Change that step there to pick another list.
 
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
 Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays

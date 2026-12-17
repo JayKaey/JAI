@@ -369,7 +369,14 @@ pub fn list(kind: &str) -> Vec<(String, Value, String)> {
 }
 
 pub fn get(kind: &str, key: &str) -> Option<Value> {
-    list(kind).into_iter().find(|(k, _, _)| k == key).map(|(_, value, _)| value)
+    match lock(&DB).clone() {
+        Some(db) => {
+            let conn = rusqlite::Connection::open_with_flags(&db, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+            let value: String = conn.query_row("SELECT value FROM kit_store WHERE kind = ?1 AND key = ?2", [kind, key], |r| r.get(0)).ok()?;
+            serde_json::from_str(&value).ok()
+        }
+        None => lock(&MEMORY).iter().find(|(k, id, _, _)| k == kind && id == key).map(|(_, _, value, _)| value.clone()),
+    }
 }
 
 /// Removes one entry; whether it was there.

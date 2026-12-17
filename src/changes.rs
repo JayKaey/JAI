@@ -91,11 +91,31 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
-        date: "2026-12-16",
-        name: "As Apple would",
+        date: "2026-12-17",
+        name: "Word play",
         entries: &[
-            better_see("Party lyrics, made as Apple would", "All 39 party lyrics looks are new: white words on the song's light, each filling as it is sung.", "party_lyrics"),
-            better("Warps, lenses and 3D", "Party lyrics bend on waves and lenses, roll on drums and Cover Flow, and race down a road."),
+            new("Words that act out what they say", "In party lyrics \"fire\" burns, \"cold\" freezes and \"love\" beats like a heart: 26 effects.", "party_lyrics_effects"),
+            better_see("49 lyrics styles", "18 are his own, such as Arcade, Neon Sign and Tide; 39 take turns, the rest come by name.", "party_lyrics"),
+            added("A picture in every break", "While nobody sings, the party lyrics show the song's title moving with the music."),
+            better("Only what is sung", "Titles and credits written between a song's lines no longer show as its words."),
+            better("Party lyrics on a portrait monitor", "Every lyrics style keeps its words within a tall, narrow screen."),
+        ],
+    },
+    Release {
+        date: "2026-12-16",
+        name: "In time",
+        entries: &[
+            better_see("Party lyrics on the beat", "The words follow the player's own clock, and stop, jump and change with it at once.", "party_lyrics"),
+            added("Lyrics timed by the word", "Word times come from NetEase; where it has none, Whisper hears them on this PC."),
+            added("Lyrics earlier or later", "\"The lyrics are too late\" or the arrow keys move them, for this song or for every song."),
+            added("The lyrics' timing on show", "\"Show the lyrics timing\" or D shows the clock, the source and the word it is at."),
+            fixed("Another song's lyrics", "Lyrics now have to fit the song's title, artist and length, and are kept on this PC."),
+            better("Lyrics at once", "A new song's lines show as soon as one service has them; its word times follow when they come."),
+            better_see("Party lyrics in a glow", "The words stand on black in a flowing glow, in styles that take turns through the song.", "party_lyrics"),
+            added("The cover's colours", "Party lyrics take their colours from the song's cover, and the next song's fade in over them."),
+            added("A style of your choice", "\"Party lyrics in the Torque style\", the S and C keys or the settings keep a style or colours."),
+            better("Letters sharp at any size", "Party lyrics draw each letter as a shape: no blur, no stutter, and symbols beside the words."),
+            fixed("No recorder left behind", "Closed while he listens to the music, J.A.I. no longer leaves his recorder running."),
             fixed("Party lyrics in time", "The party lyrics no longer run late: each word comes a breath early, and nothing jumps."),
             fixed("Party lyrics run smoothly", "The party lyrics no longer stutter: each word is set once and drawn at any size."),
             fixed("The light hears the music on Linux", "On Linux the party lyrics' light now moves with the kick and the snare of what plays."),
@@ -1160,9 +1180,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
-        what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, in time with the singing, set the way Apple sets its own lyrics: white words over a slow mesh of the song's colours, each word filling as it is sung, every move on a spring. Every song gets a look of its own: a pair of Apple's colours, a face (Inter Display, Instrument Serif or one of a few display faces) and one of 39 ways for the words to move, from Apple's own column, a picker wheel, the Dock's swell and the phone's island, through waves, lenses, drums, Cover Flow, rings, a road and floors in 3D, to paper clippings, a marker on a page, a chat, code being typed and titles cut from word to word. The light behind them drifts, glows round the screen's edge or streams past as stars or a tunnel, breathing with the kick and sparkling with the snare; in a pause three dots light towards the next line. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
-        say: &["Jay, party lyrics.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
-        know: "The words come timed from lrclib.net (only the song's title and artist are sent); a song with no timed words shows its title. They follow the player's own timeline, Sonora or Spotify and the like, not a browser, a breath early as the eye reads ahead. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package). Escape ends them too.",
+        what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, each as it is sung. They stand on black, and a glow in the colours of the song's cover flows round the edges of the screen, running with the loudness and lifting with the kick. The words come in short phrases, and at every line or two another style takes over. There are 49, and one that comes back mostly wears other type or other colours. Seven are made for the glow and take half the turns: Reel, a column in which each word swells as it passes; Fisheye Visual, the sung word large through a lens; Ship, the sung word between the last and the next; Fisheye, the words on a turning globe; Torque, the words stacked on a pole that turns; Warp, two words from edge to edge, composed anew each time; and Visual, where the words pile up. The others range from Prism, Stomp and Hinge to eighteen of his own, among them Arcade, where a small fellow jumps from word to word, Tide, where the sea rises through the letters, Neon Sign, Highway and Kaleidoscope. Ten bring a page or a picture of their own, such as Highlighter and Cutscene: \"party lyrics in all styles\" shows those as well, \"party lyrics in the glow styles\" keeps to the seven, \"party lyrics in changing styles\" goes back to the mix. Keep the one you like, or the colours you like; both are remembered. While nobody sings, the song's title moves with the music. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
+        say: &["Jay, party lyrics.", "Jay, party lyrics in the Torque style.", "Jay, next lyrics style.", "Jay, party lyrics in all styles.", "Jay, party lyrics in changing styles.", "Jay, party lyrics in neon colours.", "Jay, party lyrics colours from the cover.", "Jay, the lyrics are too late.", "Jay, party lyrics 200 ms earlier for every song.", "Jay, reset the lyrics timing.", "Jay, show the lyrics timing.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
+        know: "The words come from lrclib.net and NetEase's music.163.com (only the song's title and artist are sent), must fit the song's title, artist and length within two seconds, and are kept on this PC. Where they are timed by the line alone, Whisper listens along on this PC, never while a game runs, and finds when each word is sung; a song whose lyrics are off as a whole is moved. They follow the player's own clock, Sonora or Spotify and the like, not a browser. The colours are read from the cover the player hands out; without one a song takes one of four sets: ember, haze, clear or neon (a fifth, paper, is red and gold on white). While they show, S goes to the next style, C to the next colours, E switches the words' effects, the left and right arrows move them by 50 ms (with Shift for every song), Backspace puts them back, D shows their timing and Escape ends them. A song with no timed words shows its title. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package).",
+    },
+    Explanation {
+        id: "party_lyrics_effects",
+        title: "Words that act out what they say",
+        what: "While the party lyrics show, a word does what it says as it is sung: fire burns, cold freezes over, rain falls through its own letters, love beats like a heart, money lets coins fall, and broken cracks until its pieces drift apart. There are 26 such effects, for English and German words, and they work in every style. A word that is held long stretches and echoes, and one that is said again leans the other way.",
+        say: &["Jay, party lyrics with effects.", "Jay, party lyrics effects off.", "Jay, turn the lyrics effects on.", "Jay, Party-Songtext ohne Effekte."],
+        know: "E switches them while the party lyrics show, and so does \"Party lyrics effects\" under LOOK in the settings. He goes by the word alone: he does not know what the line means by it.",
     },
     Explanation {
         id: "update_yourself",

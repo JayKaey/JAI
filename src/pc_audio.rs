@@ -317,6 +317,7 @@ fn open(source: &Source) -> Option<Opened> {
 #[cfg(target_os = "linux")]
 fn open(source: &Source) -> Option<Opened> {
     use std::io::Read;
+    use std::os::unix::process::CommandExt;
     /// The recorder, stopped when the capture ends.
     struct Recorder(std::process::Child);
     impl Drop for Recorder {
@@ -333,6 +334,15 @@ fn open(source: &Source) -> Option<Opened> {
     recorder.args(["--raw", "--format", "f32", "--rate", "48000", "--channels", "1", "--latency", "20ms", "-P", "{ stream.capture.sink = true node.name = jai-listens node.description = \"J.A.I. listens\" }"]);
     if let Some(node) = &target {
         recorder.args(["--target", node]);
+    }
+    // (Killed with this thread, so with him however he ends: the recorders of two closed sessions
+    // were still listening hours later, Sir's PC 2026-12-16.)
+    // SAFETY: only prctl, which is async-signal-safe, runs between fork and exec.
+    unsafe {
+        recorder.pre_exec(|| {
+            libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL);
+            Ok(())
+        });
     }
     // (Held as a `Recorder` at once, so every way out below ends the process too.)
     let mut child = Recorder(match recorder.arg("-").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::piped()).stderr(std::process::Stdio::null()).spawn() {

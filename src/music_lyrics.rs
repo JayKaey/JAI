@@ -1,11 +1,13 @@
 //! What plays, for the emblem and the lyric line (2026-11-12). While the music visuals or the
-//! lyrics are on, the playing track is looked up every second and a half (the system's media
-//! session: read only, never a command to the player). For the lyrics, the track's synced text
-//! is fetched once from lrclib.net (only the title and the artist are sent) and the line that
+//! lyrics are on, the player is asked what plays and where it is (the system's media
+//! session: read only, never a command to it); the words run on `lyric_clock`, set by its answers.
+//! They come from `lyric_source` (only the title and the artist are sent), and the line that
 //! is being sung is published for the HUD (`hud_feel::lyric_line`).
 
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Mutex;
+use crate::lyric_clock::{Clock, Told};
+use crate::lyric_source::{Line, Lyrics, Song};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
@@ -20,25 +22,20 @@ pub struct Track {
     /// The program that plays it, as Windows' media session names it ("sonora.exe").
     pub app: String,
     pub playing: bool,
-    /// Where in the song it was (seconds) when it was last looked up, and when that was.
-    position: Option<f32>,
-    looked: Instant,
-    /// Since when this title has been seen (the fallback clock for players without a timeline).
+    length: Option<f32>,
+    /// Since when this title has been seen.
     since: Instant,
 }
 
 impl Track {
-    /// Where in the song it is now (seconds): the player's own timeline when it has one, else
-    /// the time since this title came up.
-    pub fn position(&self) -> f32 {
-        match self.position {
-            Some(at) => at + if self.playing { self.looked.elapsed().as_secs_f32() } else { 0.0 },
-            None => self.since.elapsed().as_secs_f32(),
-        }
+    fn song(&self) -> Song {
+        Song { title: self.title.clone(), artist: self.artist.clone(), length: self.length }
     }
 }
 
 static TRACK: Mutex<Option<Track>> = Mutex::new(None);
+/// The clock its words run on.
+static CLOCK: LazyLock<Mutex<Clock>> = LazyLock::new(|| Mutex::new(Clock::new(Instant::now())));
 static WANT_VISUALS: AtomicBool = AtomicBool::new(false);
 static WANT_LYRICS: AtomicBool = AtomicBool::new(false);
 static WANTED_AT: Mutex<Option<Instant>> = Mutex::new(None);
@@ -98,18 +95,17 @@ pub fn is_music_player(app: &str) -> bool {
 }
 
 /// Where the music is: the output device of the program that plays it (on a PC with a mixer
-/// in front of the speakers, its own channel, with nothing else in it), else nowhere.
-async fn music_source() -> crate::pc_audio::Source {
+/// in front of the speakers, its own channel, with nothing else in it), else nowhere; and how
+/// far its word for its place is ahead of the sound (s; None while no player is heard).
+async fn music_source() -> (crate::pc_audio::Source, Option<f32>) {
     use crate::pc_audio::Source;
     let audible: Vec<String> = crate::audio_mixer::audible_apps().await.into_iter().map(|(name, _)| name).collect();
     let Some(app) = music_app(&audible).map(str::to_string) else {
         // (A player the mixer names otherwise, or doesn't see: what everything plays to.)
-        return if track().is_some_and(|t| is_music_player(&t.app)) { Source::Default } else { Source::Nothing };
+        return (if track().is_some_and(|t| is_music_player(&t.app)) { Source::Default } else { Source::Nothing }, None);
     };
-    match crate::audio_mixer::app_output_device(&app).await {
-        Some(device) => Source::Device(device),
-        None => Source::Default,
-    }
+    let (device, delay) = tokio::join!(crate::audio_mixer::app_output_device(&app), crate::audio_mixer::app_delay(&app));
+    (device.map_or(Source::Default, Source::Device), Some(delay.unwrap_or(0.0)))
 }
 
 /// The playing track, as last looked up (None while nothing plays or nobody looks).
@@ -146,75 +142,197 @@ pub fn clean_title(title: &str) -> String {
     t
 }
 
-/// Synced lyrics (LRC: "[01:23.45] the line") as (seconds, line), in order. Lines without a
-/// time, tags like "[ar: …]" and empty lines are left out.
-pub fn parse_lrc(text: &str) -> Vec<(f32, String)> {
-    let mut lines = Vec::new();
-    for raw in text.lines() {
-        let mut rest = raw.trim();
-        let mut times = Vec::new();
-        while let Some(close) = rest.strip_prefix('[').and_then(|r| r.find(']')) {
-            let stamp = &rest[1..=close];
-            let stamp = stamp.trim_end_matches(']');
-            let secs = stamp.split_once(':').and_then(|(m, s)| Some(m.trim().parse::<f32>().ok()? * 60.0 + s.trim().parse::<f32>().ok()?));
-            match secs {
-                Some(at) => times.push(at),
-                None => {
-                    times.clear();
-                    rest = "";
-                    break;
-                }
-            }
-            rest = rest[close + 2..].trim_start();
-        }
-        let line = rest.trim();
-        if !line.is_empty() {
-            lines.extend(times.into_iter().map(|at| (at, line.to_string())));
-        }
-    }
-    lines.sort_by(|a, b| a.0.total_cmp(&b.0));
-    lines
-}
-
 /// The line being sung `position` seconds into the song: the last one that has begun, shown
 /// from a little before its time; None before the first line and ten seconds after the last
 /// one began (the song has moved on to its outro).
-pub fn line_at(lines: &[(f32, String)], position: f32) -> Option<&str> {
+pub fn line_at(lines: &[Line], position: f32) -> Option<&str> {
     const EARLY: f32 = 0.25;
-    let index = lines.iter().rposition(|(at, _)| *at - EARLY <= position)?;
+    let index = lines.iter().rposition(|l| l.at - EARLY <= position)?;
     // (Until the next line begins, ten seconds at most: a long break in the singing shows nothing.)
-    let ends = lines.get(index + 1).map_or(lines[index].0 + 10.0, |next| next.0.min(lines[index].0 + 10.0));
-    (position < ends).then_some(lines[index].1.as_str())
+    let longest = lines[index].at + 10.0;
+    (position < lines.get(index + 1).map_or(longest, |next| next.at.min(longest))).then_some(lines[index].text.as_str())
 }
 
-/// The lyrics of a track: fetched once per track, None when there are none.
-static LYRICS: Mutex<Option<(String, String, Option<Vec<(f32, String)>>)>> = Mutex::new(None);
+/// The words of the song that plays, and whether the search for them is over.
+struct Words {
+    song: Song,
+    found: Option<Arc<Lyrics>>,
+    searched: bool,
+    /// They begin with another service's lines, for the picture's sake alone (`joined`).
+    joined: bool,
+}
 
-async fn fetch(title: &str, artist: &str) -> Option<Vec<(f32, String)>> {
-    let client = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent("hud-lyrics/1.0").build().ok()?;
-    let url = format!("https://lrclib.net/api/search?track_name={}&artist_name={}", urlencoding::encode(&clean_title(title)), urlencoding::encode(artist.trim()));
-    let found: serde_json::Value = client.get(url).send().await.ok()?.json().await.ok()?;
-    let synced = found.as_array()?.iter().find_map(|hit| hit["syncedLyrics"].as_str().filter(|s| !s.trim().is_empty()))?;
-    let lines = parse_lrc(synced);
-    (!lines.is_empty()).then_some(lines)
+static WORDS: Mutex<Option<Words>> = Mutex::new(None);
+
+/// The lyrics for a picture that shows `shown` until now: those up to a line that stands in both,
+/// after one that ends alike, and `better` from there on, so nothing jumps in the middle of a line,
+/// comes twice or is missing. None where nothing has been sung yet, or no such line follows.
+fn joined(shown: &Lyrics, better: &Lyrics, now: f32) -> Option<Lyrics> {
+    let begun = shown.lines.iter().rposition(|l| l.at <= now + 0.3)?;
+    let letters = |l: &Line| l.text.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<Vec<_>>();
+    let (i, next) = (begun + 1..shown.lines.len()).find_map(|i| {
+        let (before, line) = (letters(&shown.lines[i - 1]), letters(&shown.lines[i]));
+        // (The two services may be seconds apart.)
+        let same = |j: &usize| {
+            let l = &better.lines[*j];
+            l.at > now && (l.at - shown.lines[i].at).abs() < 3.0
+                && letters(l).iter().zip(&line).take(6).all(|(a, b)| a == b)
+                && letters(&better.lines[j - 1]).iter().rev().zip(before.iter().rev()).take(6).all(|(a, b)| a == b)
+        };
+        Some((i, (1..better.lines.len()).find(same)?))
+    })?;
+    Some(Lyrics { lines: shown.lines[..i].iter().chain(&better.lines[next..]).cloned().collect(), ..better.clone() })
+}
+
+async fn look_for(song: Song) {
+    // (Twice more when nothing came: the network may have been away, or the service busy.)
+    for wait in [0, 20, 60] {
+        tokio::time::sleep(Duration::from_secs(wait)).await;
+        if !lock(&WORDS).as_ref().is_some_and(|w| w.song == song) {
+            return;
+        }
+        let show = |found: Option<Lyrics>, searched: bool| {
+            let now = position();
+            if let Some(words) = lock(&WORDS).as_mut().filter(|w| w.song == song) {
+                words.searched = searched;
+                // (Nothing better than what shows already: it stays as it is.)
+                if words.found.as_ref().map(|l| &l.source) != found.as_ref().map(|l| &l.source) {
+                    let whole = words.found.take().zip(found.as_ref()).and_then(|(shown, better)| joined(&shown, better, now));
+                    words.joined = whole.is_some();
+                    words.found = whole.or(found).map(Arc::new);
+                }
+            }
+        };
+        let found = crate::lyric_source::find(&song, |lines| show(Some(lines), false)).await;
+        let what = found.as_ref().map_or("none of this version".to_string(), |l| format!("{} lines from {}, timed by the {}", l.lines.len(), l.source, if l.by_word() { "word" } else { "line" }));
+        tracing::info!("[MUSIC] Lyrics for '{}': {what}", song.title);
+        let over = found.is_some();
+        show(found, true);
+        if over {
+            return;
+        }
+    }
+}
+
+/// Sir's own shift of the words (ms, more brings them earlier): for every song, and this one's.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Shift {
+    pub all: i32,
+    pub song: i32,
+}
+
+static SHIFT: Mutex<Shift> = Mutex::new(Shift { all: 0, song: 0 });
+/// When he last moved them.
+static SHIFTED: Mutex<Option<Instant>> = Mutex::new(None);
+const SHIFTS: &str = "lyrics_shift";
+const EVERY_SONG: &str = "every song";
+
+fn kept_shift(song: &Song) -> Shift {
+    let kept = |key: &str| crate::kit::get(SHIFTS, key).and_then(|v| v.as_i64()).unwrap_or(0) as i32;
+    Shift { all: kept(EVERY_SONG), song: kept(&song.key()) }
+}
+
+/// Moves the words by `ms` more (None: back to where they were timed) for the song that plays
+/// or for every song, and keeps it so.
+pub fn shift(ms: Option<i32>, every_song: bool) -> Result<Shift, String> {
+    let key = if every_song { EVERY_SONG.to_string() } else { lock(&TRACK).as_ref().map(|t| t.song().key()).ok_or("No song is playing, Sir.")? };
+    let moved = {
+        let mut shift = lock(&SHIFT);
+        let part = if every_song { &mut shift.all } else { &mut shift.song };
+        *part = ms.map_or(0, |ms| (*part + ms).clamp(-10_000, 10_000));
+        *shift
+    };
+    *lock(&SHIFTED) = Some(Instant::now());
+    crate::kit::put(SHIFTS, &key, &serde_json::json!(if every_song { moved.all } else { moved.song }))?;
+    Ok(moved)
+}
+
+/// Whether he moved them a moment ago.
+pub fn just_shifted() -> bool {
+    lock(&SHIFTED).is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+}
+
+/// How far the player's word for its place is ahead of the sound (s, as bits of an f32).
+static DELAY: AtomicU32 = AtomicU32::new(0);
+
+/// Where the song that can be heard is (s): by the clock, less the player's delay.
+fn sounding() -> f32 {
+    lock(&CLOCK).now(Instant::now()) - f32::from_bits(DELAY.load(Ordering::Relaxed))
+}
+
+/// Where its words are (s): the same, with Sir's own shift of them.
+fn position() -> f32 {
+    let shift = *lock(&SHIFT);
+    sounding() + (shift.all + shift.song) as f32 / 1000.0
+}
+
+/// Which lyrics of which song play, where it is (s) and the lyrics themselves, while Whisper can
+/// still tell something about them (`lyric_ear`).
+pub fn to_hear() -> Option<(String, f32, Arc<Lyrics>)> {
+    let song = lock(&TRACK).as_ref().filter(|t| t.playing && is_music_player(&t.app)).map(Track::song)?;
+    let lyrics = lock(&WORDS).as_ref().filter(|w| w.song == song).and_then(|w| w.found.clone())?;
+    let learns = !lyrics.in_signs() && (!lyrics.checked || lyrics.lines.iter().any(|l| l.words.is_empty()));
+    learns.then(|| (format!("{}|{}", song.key(), lyrics.source), sounding(), lyrics))
+}
+
+/// Works what was heard into `of`, if these lyrics still show (the second service's may have come
+/// meanwhile, with other lines), and keeps them.
+pub async fn heard(of: &Arc<Lyrics>, work_in: impl FnOnce(&mut Lyrics)) {
+    let (song, lyrics) = {
+        let mut words = lock(&WORDS);
+        let Some(words) = words.as_mut() else { return };
+        let Some(found) = words.found.as_mut().filter(|found| Arc::ptr_eq(found, of)) else { return };
+        work_in(Arc::make_mut(found));
+        // (The whole of the better ones is kept already.)
+        if words.joined {
+            return;
+        }
+        (words.song.clone(), Arc::clone(found))
+    };
+    let _ = tokio::task::spawn_blocking(move || crate::lyric_source::keep(&song, &lyrics)).await;
 }
 
 /// How long the music counts as playing after the player last made a sound.
 const MUSIC_LINGERS: Duration = Duration::from_secs(6);
+/// How often the player is asked where it is: while the party lyrics show (Windows tells since
+/// when its answer is true, so it need not be caught moving), for the line under the emblem, and
+/// for the light alone.
+const ASKED_FOR_PARTY: Duration = Duration::from_millis(if cfg!(windows) { 100 } else { 35 });
+const ASKED_FOR_LINE: Duration = Duration::from_millis(250);
+const ASKED_FOR_LIGHT: Duration = Duration::from_millis(1500);
 
 async fn follow() {
     tracing::debug!("[MUSIC] Following what plays");
     let mut heard_music: Option<Instant> = None;
+    let mut listened: Option<Instant> = None;
+    let mut search: Option<tokio::task::JoinHandle<()>> = None;
+    // (The song whose place the player has told.)
+    let mut placed = String::new();
     while wanted() {
         let now = tokio::time::timeout(Duration::from_millis(800), crate::music::now_playing()).await.ok().flatten();
         let track = now.filter(|n| !n.title.trim().is_empty()).map(|n| {
-            let known = lock(&TRACK).clone().filter(|t| t.title == n.title && t.artist == n.artist);
-            Track { title: n.title, artist: n.artist, app: n.app, playing: n.playing, position: n.position, looked: n.position_at.unwrap_or_else(Instant::now), since: known.map_or_else(Instant::now, |t| t.since) }
+            let since = lock(&TRACK).as_ref().filter(|t| t.title == n.title && t.artist == n.artist).map_or_else(Instant::now, |t| t.since);
+            let track = Track { title: n.title, artist: n.artist, app: n.app, playing: n.playing, length: n.length, since };
+            // (A player that tells no place is taken to have begun as its title came up. One that
+            // told it before and does not now is only busy: the clock runs on.)
+            let key = track.song().key();
+            if n.position.is_some() || key != placed {
+                let told = Told { position: n.position.unwrap_or(0.0), playing: n.playing, rate: n.rate.unwrap_or(1.0), read: n.position_at.unwrap_or_else(Instant::now) };
+                lock(&CLOCK).hear(&key, told);
+            }
+            if n.position.is_some() {
+                placed = key;
+            }
+            track
         });
         *lock(&TRACK) = track.clone();
         // Where the music is right now: the emblem listens there, and nowhere while none plays.
-        if WANT_VISUALS.load(Ordering::Acquire) {
-            let source = music_source().await;
+        if WANT_VISUALS.load(Ordering::Acquire) && listened.is_none_or(|at| at.elapsed() >= ASKED_FOR_LIGHT) {
+            listened = Some(Instant::now());
+            let (source, delay) = music_source().await;
+            if let Some(delay) = delay {
+                DELAY.store(delay.to_bits(), Ordering::Relaxed);
+            }
             // (The silence between two songs, or a rest in one, is not the end of the music: it
             // is over once nothing has played for a few seconds.)
             if source != crate::pc_audio::Source::Nothing {
@@ -225,35 +343,31 @@ async fn follow() {
                 crate::pc_audio::listen_to(crate::pc_audio::Use::Spectrum, source);
             }
         }
-        if WANT_LYRICS.load(Ordering::Acquire) {
-            // (Only a music player's songs are looked up: a browser's "track" is as often a
-            // video, and its title is nobody's business.)
-            match track.filter(|t| t.playing && is_music_player(&t.app)) {
-                Some(t) => {
-                    let known = lock(&LYRICS).as_ref().is_some_and(|(title, artist, _)| *title == t.title && *artist == t.artist);
-                    if !known {
-                        // (Marked first, so a slow answer is not asked for twice.)
-                        *lock(&LYRICS) = Some((t.title.clone(), t.artist.clone(), None));
-                        let lines = fetch(&t.title, &t.artist).await;
-                        tracing::info!("[MUSIC] Lyrics for '{}': {}", t.title, lines.as_ref().map_or("none found".to_string(), |l| format!("{} lines", l.len())));
-                        *lock(&LYRICS) = Some((t.title.clone(), t.artist.clone(), lines));
-                    }
-                    // The line changes between two looks: published four times a second.
-                    for _ in 0..6 {
-                        let line = lock(&LYRICS).as_ref().and_then(|(_, _, lines)| lines.as_ref().and_then(|l| line_at(l, t.position()).map(str::to_string)));
-                        crate::hud_feel::publish_lyric_line(line);
-                        tokio::time::sleep(Duration::from_millis(250)).await;
-                    }
-                    continue;
+        let words = WANT_LYRICS.load(Ordering::Acquire);
+        // (Only a music player's songs are looked up: a browser's "track" is as often a video,
+        // and its title is nobody's business.)
+        let mut line = None;
+        if let Some(song) = track.filter(|t| words && t.playing && is_music_player(&t.app)).map(|t| t.song()) {
+            let new = lock(&WORDS).as_ref().is_none_or(|w| w.song != song);
+            if new {
+                // (A song skipped past takes its search with it: its words never come up late.)
+                if let Some(old) = search.take() {
+                    old.abort();
                 }
-                None => crate::hud_feel::publish_lyric_line(None),
+                *lock(&SHIFT) = kept_shift(&song);
+                *lock(&WORDS) = Some(Words { song: song.clone(), found: None, searched: false, joined: false });
+                search = Some(tokio::spawn(look_for(song)));
             }
-        } else {
-            crate::hud_feel::publish_lyric_line(None);
+            let found = lock(&WORDS).as_ref().and_then(|w| w.found.clone());
+            line = found.and_then(|l| line_at(&l.lines, position()).map(str::to_string));
         }
-        tokio::time::sleep(Duration::from_millis(1500)).await;
+        crate::hud_feel::publish_lyric_line(line);
+        tokio::time::sleep(if crate::party_lyrics::is_on() { ASKED_FOR_PARTY } else if words { ASKED_FOR_LINE } else { ASKED_FOR_LIGHT }).await;
     }
-    *lock(&TRACK) = None;
+    if let Some(search) = search {
+        search.abort();
+    }
+    (*lock(&TRACK), *lock(&WORDS)) = (None, None);
     PLAYING.store(false, Ordering::Release);
     crate::pc_audio::listen_to(crate::pc_audio::Use::Spectrum, crate::pc_audio::Source::Nothing);
     crate::hud_feel::publish_lyric_line(None);
@@ -261,49 +375,68 @@ async fn follow() {
 
 /// Whether lyrics were looked for and none were found for the playing track (he says so once).
 pub fn none_found() -> bool {
-    let Some(t) = track().filter(|t| is_music_player(&t.app)) else { return false };
-    lock(&LYRICS).as_ref().is_some_and(|(title, artist, lines)| lines.is_none() && *title == t.title && *artist == t.artist)
+    timed().is_some_and(|t| t.searched && t.lyrics.is_none())
 }
 
-/// The playing song for the party lyrics: its title, its artist, where it is (s, the player's
-/// own timeline between two looks) and its timed lines (None while they are looked for, or when
-/// it has none: `none_found`).
-pub fn timed() -> Option<(String, String, f32, Option<Vec<(f32, String)>>)> {
-    let t = track().filter(|t| is_music_player(&t.app))?;
-    let lines = lock(&LYRICS).as_ref().filter(|(title, artist, _)| *title == t.title && *artist == t.artist).and_then(|(_, _, lines)| lines.clone());
-    Some((t.title.clone(), t.artist.clone(), t.position(), lines))
+/// The song the party lyrics show (a paused one stands still), where it is (s), and its words
+/// once they are found (`searched`: the search is over).
+pub struct Timed {
+    /// The player it plays in.
+    pub app: String,
+    pub title: String,
+    pub artist: String,
+    pub position: f32,
+    pub lyrics: Option<Arc<Lyrics>>,
+    pub searched: bool,
+}
+
+pub fn timed() -> Option<Timed> {
+    let t = lock(&TRACK).clone().filter(|t| is_music_player(&t.app))?;
+    let song = t.song();
+    let (lyrics, searched) = lock(&WORDS).as_ref().filter(|w| w.song == song).map_or((None, false), |w| (w.found.clone(), w.searched));
+    Some(Timed { app: t.app, title: t.title, artist: t.artist, position: position(), lyrics, searched })
+}
+
+/// How the clock does, for the timing Sir can look at: the place the player last told (s), how
+/// far off that the clock still is (ms), how much the sound is behind it (ms), and the shifts.
+pub fn timing() -> (f32, f32, f32, Shift) {
+    let clock = lock(&CLOCK);
+    (clock.told(), clock.error() * 1000.0, f32::from_bits(DELAY.load(Ordering::Relaxed)) * 1000.0, *lock(&SHIFT))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    /// The lyrics service for real: one request with a famous song's title and artist, and
-    /// what came back in numbers. `cargo test --bin jai the_lyrics_service -- --ignored --nocapture`.
     #[test]
-    #[ignore]
-    fn the_lyrics_service_answers_with_timed_lines() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let lines = rt.block_on(fetch("What a Wonderful World", "Louis Armstrong")).expect("timed lyrics for a famous song");
-        println!("{} lines, the first at {:.1} s, the last at {:.1} s", lines.len(), lines[0].0, lines[lines.len() - 1].0);
-        assert!(lines.len() > 8 && lines.windows(2).all(|w| w[0].0 <= w[1].0), "timed and in order");
-        assert!(line_at(&lines, lines[3].0 + 0.1).is_some());
+    fn the_line_being_sung_is_found() {
+        let lines = crate::lyric_source::parse_lrc("[00:12.50] First line\n[00:17.00]Second line\n[00:21.10][01:02.00] The chorus\n");
+        for (position, sung) in [
+            (5.0, None),
+            (12.3, Some("First line")),
+            (16.7, Some("First line")),
+            (16.9, Some("Second line")),
+            (40.0, None),
+            (63.0, Some("The chorus")),
+            (80.0, None),
+        ] {
+            assert_eq!(line_at(&lines, position), sung, "at {position} s");
+        }
     }
 
+    /// The better lyrics come seconds after the first ones: they take over where a line begins in
+    /// both, never in the middle of one.
     #[test]
-    fn synced_lyrics_are_read_and_the_sung_line_found() {
-        let lrc = "[ar: Somebody]\n[00:12.50] First line\n[00:17.00]Second line\n\n[00:21.10][01:02.00] The chorus\nno time on this one\n[00:30.00]\n";
-        let lines = parse_lrc(lrc);
-        assert_eq!(lines.iter().map(|(t, l)| (*t, l.as_str())).collect::<Vec<_>>(), [(12.5, "First line"), (17.0, "Second line"), (21.1, "The chorus"), (62.0, "The chorus")]);
-        assert_eq!(line_at(&lines, 5.0), None, "before the first line");
-        assert_eq!(line_at(&lines, 12.3), Some("First line"), "a moment early");
-        assert_eq!(line_at(&lines, 16.7), Some("First line"));
-        assert_eq!(line_at(&lines, 16.9), Some("Second line"), "a moment early, like every line");
-        assert_eq!(line_at(&lines, 17.0), Some("Second line"));
-        assert_eq!(line_at(&lines, 40.0), None, "ten seconds after a line with nothing behind it for a while");
-        assert_eq!(line_at(&lines, 63.0), Some("The chorus"));
-        assert_eq!(line_at(&lines, 80.0), None, "the song has moved on");
-        assert!(parse_lrc("just words\nno times").is_empty());
+    fn better_lyrics_take_over_between_two_lines() {
+        let of = |lines: &[(f32, &str)]| Lyrics { lines: lines.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: String::new(), checked: false };
+        let shown = of(&[(10.0, "One lamp is lit"), (13.0, "Two boats go by"), (16.0, "Three bells ring out"), (19.0, "Four winds are still")]);
+        let better = of(&[(11.4, "One lamp is lit,"), (14.4, "Two boats"), (15.5, "go by"), (17.3, "Three bells ring out"), (20.5, "Four winds are still")]);
+        let at = |now: f32| joined(&shown, &better, now).map(|l| l.lines.iter().map(|l| l.at).collect::<Vec<_>>());
+        assert_eq!(at(5.0), None, "nothing has been sung yet: all of the better ones");
+        assert_eq!(at(11.0).unwrap(), [10.0, 14.4, 15.5, 17.3, 20.5]);
+        assert_eq!(at(12.8).unwrap(), [10.0, 13.0, 17.3, 20.5], "the next line all but stands already");
+        assert_eq!(at(19.5), None, "the last line is up: nothing follows");
+        assert_eq!(joined(&shown, &of(&[(13.0, "Two boats go by"), (16.0, "Nobody rings")]), 11.0), None);
     }
 
     /// What makes sound right now, what Windows' media session says, and where the emblem would
@@ -316,7 +449,7 @@ mod tests {
         let (audible, track, source) = rt.block_on(async {
             let audible = crate::audio_mixer::audible_apps().await;
             let track = tokio::time::timeout(Duration::from_millis(1500), crate::music::now_playing()).await.ok().flatten();
-            let source = music_source().await;
+            let (source, _) = music_source().await;
             (audible, track, source)
         });
         println!("making sound: {:?}", audible.iter().map(|(n, _)| n.as_str()).collect::<Vec<_>>());
@@ -331,7 +464,7 @@ mod tests {
     fn the_emblem_hears_the_music() {
         use crate::pc_audio::{self, Use};
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
-        let source = rt.block_on(music_source());
+        let (source, _) = rt.block_on(music_source());
         println!("listening to {source:?}");
         pc_audio::listen_to(Use::Spectrum, source);
         let (mut loudest, mut beats, mut seen) = (0.0f32, 0.0f32, [0.0f32; pc_audio::BANDS]);
@@ -379,13 +512,11 @@ mod tests {
     }
 
     #[test]
-    fn a_track_keeps_time_by_the_players_clock_or_its_own() {
-        let now = Instant::now();
-        let with_timeline = Track { title: "x".into(), artist: "y".into(), app: "sonora.exe".into(), playing: true, position: Some(60.0), looked: now - Duration::from_secs(2), since: now - Duration::from_secs(500) };
-        assert!((with_timeline.position() - 62.0).abs() < 0.2);
-        let paused = Track { playing: false, ..with_timeline.clone() };
-        assert!((paused.position() - 60.0).abs() < 0.01, "a paused song stands still");
-        let without = Track { position: None, since: now - Duration::from_secs(30), ..with_timeline };
-        assert!((without.position() - 30.0).abs() < 0.2);
+    fn sirs_shift_adds_up_and_is_kept() {
+        assert_eq!(shift(Some(50), true).map(|s| s.all), Ok(50));
+        assert_eq!(shift(Some(-120), true).map(|s| s.all), Ok(-70));
+        let song = Song { title: "Night Lamps".into(), artist: "Max Mustermann".into(), length: Some(200.0) };
+        assert_eq!(kept_shift(&song), Shift { all: -70, song: 0 });
+        assert_eq!(shift(None, true).map(|s| s.all), Ok(0));
     }
 }

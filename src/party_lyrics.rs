@@ -1,19 +1,19 @@
 //! Party lyrics (2026-12-15): the playing song's words over a whole monitor, in time with the
-//! song, the way a lyric video shows them, in a look of its own for every song: its colours,
-//! its type, how its words move and what moves behind them (`style`). The "party lyrics"
+//! song, the way a lyric video shows them, in the colours of the song's cover (`party_colours`) and
+//! in several styles in turn, or in the one Sir chose (`party_styles`). The "party lyrics"
 //! protocol starts it; its step names the playlist he plays when nothing plays (`run`), in Sir's
 //! words, changed in the protocol window like any step. "Move it to my third monitor" moves
 //! it there (`to_monitor`). `gui_party` draws it.
 
-use crate::holo::Face;
-use crate::holo_theme::Theme;
+use crate::config::ConfigStore;
+use crate::party_styles::{self, Kind};
 use crate::protocols::{Step, ORDER};
 use crate::tools::ToolContext;
 use regex::Regex;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
-use std::sync::LazyLock;
-use std::time::Duration;
+use std::sync::{LazyLock, Mutex};
+use std::time::{Duration, Instant};
 
 pub const TOOL: &str = "party_lyrics";
 /// The protocol that starts it, one he comes with (`protocols::starter_protocols`).
@@ -61,12 +61,38 @@ static STOP: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid party lyrics regex")
 });
 
+/// "The party lyrics are too late", "lyrics 200 ms earlier for every song".
+static SHIFT: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"(?i)^{NAME}(?:(?:make|move|shift|set|mach|schieb|stell)e?\s+)?(?:the\s+|my\s+|die\s+|den\s+|der\s+|das\s+)?(?:party[\s-]*)?(?:lyrics?|songtexte?|liedtexte?)\s+(?:(?:are|is|come|sind|ist|kommen|kommt)\s+)?(?:(?:by\s+|um\s+)?(?P<ms>\d{{1,4}})\s*(?:ms|milliseconds?|millisekunden?)\s+)?(?P<bit>(?:a\s+)?(?:(?:little\s+)?bit|little|touch)\s+|etwas\s+|ein\s+bisschen\s+)?(?P<how>(?:too\s+|zu\s+)?(?:late|spät|early|früh)|earlier|früher|later|später)(?P<all>\s+(?:for|in|on|bei|für)\s+(?:every|all|jede[mns]?|allen?)(?:\s+(?:the\s+)?(?:songs?|lied|liedern?))?)?$"
+    ))
+    .expect("valid lyrics shift regex")
+});
+static UNSHIFT: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{NAME}reset\s+(?:the\s+|my\s+)?(?:party[\s-]*)?lyrics?\s+(?:timing|shift|offset)(?P<all>\s+for\s+(?:every|all)(?:\s+songs?)?)?$")).expect("valid lyrics reset regex"));
+static TIMING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{NAME}(?:show|open|(?P<hide>hide|close))\s+(?:me\s+)?(?:the\s+)?(?:party[\s-]*)?lyrics?\s+timing$")).expect("valid lyrics timing regex"));
+
 /// "Start party lyrics", "party lyrics off", and the protocol's own step: "show party lyrics, if
 /// no music is playing play JaysRock" (the playlist as it was said, capitals and all).
 pub fn command(said: &str) -> Option<Value> {
     let s = said.trim().trim_end_matches(['.', '!', '?']).trim();
+    if let Some(c) = SHIFT.captures(s) {
+        let how = c["how"].to_lowercase();
+        let ms: i64 = c.name("ms").and_then(|m| m.as_str().parse().ok()).unwrap_or(if c.name("bit").is_some() { 50 } else { 100 });
+        // (Words that come too late are wanted earlier.)
+        let earlier = ["late", "spät", "earlier", "früher"].iter().any(|w| how.ends_with(w));
+        return Some(json!({ "action": "shift", "ms": if earlier { ms } else { -ms }, "every_song": c.name("all").is_some() }));
+    }
+    if let Some(c) = UNSHIFT.captures(s) {
+        return Some(json!({ "action": "reset_shift", "every_song": c.name("all").is_some() }));
+    }
+    if let Some(c) = TIMING.captures(s) {
+        return Some(json!({ "action": if c.name("hide").is_some() { "hide_timing" } else { "show_timing" } }));
+    }
     if STOP.is_match(s) {
         return Some(json!({ "action": "stop" }));
+    }
+    if let Some(chosen) = choice(s) {
+        return Some(chosen);
     }
     let found = START.captures(s)?;
     Some(match found.name("list").map(|l| l.as_str().trim()).filter(|l| !l.is_empty()) {
@@ -75,12 +101,126 @@ pub fn command(said: &str) -> Option<Value> {
     })
 }
 
+/// "Party lyrics in the torque style", "next lyrics style", "party lyrics colours from the cover",
+/// "party lyrics effects off": said in these words alone, with a style's name or a set of colours
+/// among them.
+fn choice(said: &str) -> Option<Value> {
+    const SONG: &[&str] = &["lyric", "lyrics", "songtext", "songtexte", "songtexten", "liedtext", "liedtexte"];
+    const STYLE: &[&str] = &["style", "styles", "look", "looks", "animation", "animations", "effect", "effects", "stil", "stile", "stilen", "animationen", "effekt", "effekte", "effekten"];
+    const OFF: &[&str] = &["off", "without", "no", "disable", "deactivate", "stop", "hide", "remove", "aus", "ohne", "keine", "deaktivier", "deaktiviere"];
+    const ON: &[&str] = &["on", "with", "enable", "activate", "an", "ein", "mit", "aktivier", "aktiviere"];
+    const WORD: &[&str] = &["word", "words", "special", "wort", "worte", "wörter", "schalt", "schalte"];
+    const COLOURS: &[&str] = &["colour", "colours", "color", "colors", "farbe", "farben"];
+    const CHANGE: &[&str] = &["change", "switch", "next", "another", "different", "other", "new", "wechsle", "wechsel", "ändere", "ändre", "nächste", "nächster", "nächsten", "nächstes", "andere", "anderer", "anderen", "neue", "neuer", "neuen"];
+    const SHOW: &[&str] = &["show", "start", "open", "play", "begin", "activate", "starte", "zeig", "zeige", "spiel", "spiele", "aktiviere"];
+    const ALL: &[&str] = &["all", "every", "alle", "allen"];
+    const MIX: &[&str] = &["mix", "mixed", "changing", "shuffle", "turn", "abwechselnd", "wechselnd", "wechselnden"];
+    const SET: &[&str] = &["use", "set", "make", "put", "give", "let", "pick", "take", "mix", "shuffle", "nimm", "mach", "stell", "stelle"];
+    const FILLER: &[&str] = &["hey", "jai", "jay", "please", "bitte", "party", "mode", "the", "a", "an", "my", "me", "in", "to", "into", "with", "for", "of", "from", "on", "as", "der", "die", "das", "den", "dem", "des", "im", "mit", "auf", "für", "von", "vom", "aus", "mir", "einen", "einem", "einer", "eine"];
+    let said = said.to_lowercase();
+    let words: Vec<&str> = said.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    if !has(SONG) {
+        return None;
+    }
+    let own: Vec<usize> = (0..words.len()).filter(|i| [SONG, STYLE, COLOURS, CHANGE, SHOW, ALL, MIX, SET, FILLER].iter().all(|l| !l.contains(&words[*i]))).collect();
+    // (What words do while they are sung, on or off; "next lyrics effect" is the next style.)
+    if words.iter().any(|w| w.starts_with("effe") && STYLE.contains(w)) && (has(OFF) || has(ON)) && own.iter().all(|i| [OFF, ON, WORD].iter().any(|l| l.contains(&words[*i]))) {
+        let shown = has(&["show", "start", "with", "without", "mit", "ohne", "zeig", "zeige", "starte"]);
+        return Some(json!({ "action": if shown { "start" } else { "effects" }, "effects": !has(OFF) }));
+    }
+    let name = own.iter().map(|i| words[*i]).collect::<Vec<_>>().join(" ");
+    // (A name alone counts where it is said as one: "in neon", not "clear the lyrics".)
+    let as_one = own.first().is_some_and(|i| *i > 0 && ["in", "to", "as", "im", "auf"].contains(&words[i - 1]));
+    // (Named without a verb, "party lyrics in silver type", they are shown in it, as by "party lyrics".)
+    let action = |what: &str| if has(SHOW) || !has(SET) && !has(CHANGE) { "start" } else { what }.to_string();
+    if has(COLOURS) || (as_one && party_styles::set_named(&name).is_some()) {
+        let colours = match name.as_str() {
+            "" if has(CHANGE) => "next",
+            "cover" | "album" | "album cover" | "cover art" | "artwork" => "cover",
+            set => choices(true).into_iter().find(|s| *s == set && !s.is_empty())?,
+        };
+        return Some(json!({ "action": action("colours"), "colours": colours }));
+    }
+    let style = match Kind::named(&name) {
+        Some(kind) if as_one || has(STYLE) => kind.name(),
+        None if name.is_empty() && has(STYLE) && has(ALL) => "all",
+        None if name.is_empty() && has(STYLE) && has(MIX) => "mix",
+        None if name == "glow" && (as_one || has(STYLE)) => "glow",
+        None if name.is_empty() && has(STYLE) && has(CHANGE) => "next",
+        _ => return None,
+    };
+    Some(json!({ "action": action("style"), "style": style }))
+}
+
+/// What Sir can choose: every style in turn, those made for the glow, or one; or a set of
+/// colours. "" stands for the glow's styles and the others by turns, or for the colours of the
+/// song's cover.
+pub fn choices(colours: bool) -> Vec<&'static str> {
+    let names: Vec<&str> = if colours { party_styles::SETS.iter().map(|s| s.0).collect() } else { [party_styles::EVERY, party_styles::GLOWING].into_iter().chain(Kind::all().map(Kind::name)).collect() };
+    std::iter::once("").chain(names).collect()
+}
+
+/// When he last chose one.
+static CHOSEN: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// Whether he chose one a moment ago.
+pub fn just_chosen() -> bool {
+    CHOSEN.lock().unwrap_or_else(|e| e.into_inner()).is_some_and(|at| at.elapsed() < Duration::from_secs(2))
+}
+
+/// Keeps the style, or the colours, Sir chose: a name, "next", or any other word for the
+/// first choice. Says which it is now ("" as in `choices`).
+pub fn choose(config: &ConfigStore, colours: bool, choice: &str) -> &'static str {
+    let all = choices(colours);
+    let mut now = "";
+    config.update(|c| {
+        let kept = if colours { &mut c.interface.party_colours } else { &mut c.interface.party_style };
+        now = match choice {
+            "next" => all[(all.iter().position(|n| n == kept).unwrap_or(0) + 1) % all.len()],
+            "all" if !colours => party_styles::EVERY,
+            "glow" if !colours => party_styles::GLOWING,
+            name => all.iter().find(|n| n.eq_ignore_ascii_case(name)).copied().unwrap_or(""),
+        };
+        *kept = now.to_string();
+    });
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+    now
+}
+
+/// Whether words act out what they say from now on (None: the other way round than now).
+pub fn set_effects(config: &ConfigStore, on: Option<bool>) {
+    config.update(|c| c.interface.party_effects = on.unwrap_or(!c.interface.party_effects));
+    *CHOSEN.lock().unwrap_or_else(|e| e.into_inner()) = Some(Instant::now());
+}
+
 /// The step in the protocol window's words, which `command` reads back.
 pub fn words(args: &Value) -> String {
+    let all = if args["every_song"] == true { " for every song" } else { "" };
+    let look = match (args["style"].as_str(), args["colours"].as_str()) {
+        (Some("all"), _) => " in all styles".into(),
+        (Some("glow"), _) => " in the glow styles".into(),
+        (Some("mix"), _) => " in changing styles".into(),
+        (Some(style), _) => format!(" in the {style} style"),
+        (_, Some("cover")) => " in the colours of the cover".into(),
+        (_, Some(set)) => format!(" in {set} colours"),
+        _ => args["effects"].as_bool().map_or("", |on| if on { " with effects" } else { " without effects" }).into(),
+    };
     match (args["action"].as_str(), args["playlist"].as_str().map(str::trim).filter(|p| !p.is_empty())) {
         (Some("stop"), _) => "Stop the party lyrics".into(),
+        (Some("shift"), _) => {
+            let ms = args["ms"].as_i64().unwrap_or(100);
+            format!("Party lyrics {} ms {}{all}", ms.abs(), if ms < 0 { "later" } else { "earlier" })
+        }
+        (Some("reset_shift"), _) => format!("Reset the party lyrics timing{all}"),
+        (Some("show_timing"), _) => "Show the party lyrics timing".into(),
+        (Some("hide_timing"), _) => "Hide the party lyrics timing".into(),
+        (Some("effects"), _) => format!("Party lyrics effects {}", if args["effects"] == false { "off" } else { "on" }),
+        (Some("style"), _) if args["style"] == "next" => "Next party lyrics style".into(),
+        (Some("colours"), _) if args["colours"] == "next" => "Next party lyrics colours".into(),
+        (Some("style" | "colours"), _) => format!("Put the party lyrics{look}"),
         (_, Some(list)) => format!("Show party lyrics, if no music is playing play {list}"),
-        _ => "Show party lyrics".into(),
+        _ => format!("Show party lyrics{look}"),
     }
 }
 
@@ -102,16 +242,80 @@ fn playlist_in(steps: &[Step]) -> Option<String> {
     })
 }
 
+static TIMING_SHOWN: AtomicBool = AtomicBool::new(false);
+
+/// Whether the words' timing stands in the corner.
+pub fn timing_shown() -> bool {
+    TIMING_SHOWN.load(Ordering::Acquire)
+}
+
+pub fn show_timing(on: bool) {
+    TIMING_SHOWN.store(on, Ordering::Release);
+}
+
+/// A shift in words: "50 ms earlier".
+pub fn shift_in_words(ms: i32) -> String {
+    match ms {
+        0 => "as timed".into(),
+        _ => format!("{} ms {}", ms.abs(), if ms > 0 { "earlier" } else { "later" }),
+    }
+}
+
+/// The orders about the words' timing; None for every other order.
+fn set_timing(args: &Value) -> Option<Result<String, String>> {
+    use crate::kit::say;
+    let every_song = args["every_song"] == true;
+    let moved = match args["action"].as_str()? {
+        "shift" => crate::music_lyrics::shift(Some(args["ms"].as_i64().unwrap_or(100).clamp(-10_000, 10_000) as i32), every_song),
+        "reset_shift" => crate::music_lyrics::shift(None, every_song),
+        shown @ ("show_timing" | "hide_timing") => {
+            show_timing(shown == "show_timing");
+            return Some(Ok(say("The party lyrics' timing is set to show or hide.", "Very good, Sir.")));
+        }
+        _ => return None,
+    };
+    Some(moved.map(|s| {
+        let (ms, songs) = if every_song { (s.all, "every song") } else { (s.song, "this song") };
+        say(format!("The words of {songs} come {} now.", shift_in_words(ms)), format!("{}, Sir.", shift_in_words(ms)))
+    }))
+}
+
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     use crate::kit::say;
     if crate::live_self_tester::dry() {
         return Ok(say("Party lyrics.", "Party lyrics, Sir."));
+    }
+    if let Some(answer) = set_timing(args) {
+        return answer;
     }
     if args["action"] == "stop" {
         let was = is_on();
         stop();
         crate::gui::refresh();
         return Ok(if was { say("Party lyrics off.", "Party's over, Sir.") } else { say("The party lyrics were not on.", "They were not on, Sir.") });
+    }
+    if let Some(on) = args["effects"].as_bool() {
+        set_effects(&ctx.config, Some(on));
+        if args["action"] == "effects" || is_on() {
+            crate::gui::refresh();
+            let now = if on { "on" } else { "off" };
+            return Ok(say(format!("The party lyrics' word effects are {now}."), format!("Word effects {now}, Sir.")));
+        }
+    }
+    for (what, colours) in [("style", false), ("colours", true)] {
+        let only = args["action"] == what;
+        let Some(choice) = args[what].as_str().or(only.then_some("next")) else { continue };
+        let now = match (choose(&ctx.config, colours, choice), colours) {
+            ("", false) => "The glow's styles and the others by turns",
+            (party_styles::EVERY, _) => "Every style in turn",
+            (party_styles::GLOWING, _) => "The seven of the glow in turn",
+            ("", true) => "The cover's colours",
+            (name, _) => name,
+        };
+        if only || is_on() {
+            crate::gui::refresh();
+            return Ok(say(format!("The party lyrics' {what}: {now}{}.", if is_on() { "" } else { ", once they are on" }), format!("{now}, Sir.")));
+        }
     }
     ON.store(true, Ordering::Release);
     crate::gui::refresh();
@@ -148,237 +352,6 @@ pub fn to_monitor(target: &Value) -> Result<String, String> {
     place(index);
     crate::gui::refresh();
     Ok(format!("The party lyrics fill Monitor {index} now.\nSpoken: On monitor {index}, Sir."))
-}
-
-// ------------------------------------------------------------------------------ in time ----
-
-/// Where the song stands in its words.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum Moment {
-    /// Line `index` is being sung: `since` seconds ago it began, and it is sung over `length`.
-    Line { index: usize, since: f32, length: f32 },
-    /// Between lines: line `next` comes in `wait` seconds.
-    Before { next: usize, wait: f32 },
-    /// After the last line.
-    Done,
-}
-
-/// How long before its time a line comes onto the screen (s): its entrance lands as it is sung.
-pub const EARLY: f32 = 0.3;
-
-/// The moment `position` seconds into a song with these timed lines. A line shows from `EARLY`
-/// before its time (`since` below 0 then) until the next begins, ten seconds at most
-/// (`music_lyrics::line_at`'s rule); it is sung over most of that time, at least half a second.
-pub fn moment(lines: &[(f32, String)], position: f32) -> Moment {
-    if let Some(index) = lines.iter().rposition(|(at, _)| *at - EARLY <= position) {
-        let start = lines[index].0;
-        let holds = lines.get(index + 1).map_or(8.0, |next| next.0 - start).min(10.0);
-        let since = position - start;
-        if since < holds {
-            return Moment::Line { index, since, length: (holds * 0.85).clamp(0.5, 6.0) };
-        }
-    }
-    match lines.iter().position(|(at, _)| *at - EARLY > position) {
-        Some(next) => Moment::Before { next, wait: lines[next].0 - position },
-        None => Moment::Done,
-    }
-}
-
-/// The words of a line and when each begins to be sung (0-1 of the line), by their letters.
-pub fn words_of(line: &str) -> Vec<(&str, f32)> {
-    let words: Vec<&str> = line.split_whitespace().collect();
-    let total = words.iter().map(|w| w.chars().count()).sum::<usize>().max(1) as f32;
-    let mut sung = 0.0;
-    words
-        .into_iter()
-        .map(|w| {
-            let at = sung / total;
-            sung += w.chars().count() as f32;
-            (w, at)
-        })
-        .collect()
-}
-
-// ------------------------------------------------------------------------------ a look ----
-
-/// How a song's words move: one idea a look, made the way Apple makes its own (Sir, 2026-12-15:
-/// "it should look exactly like they all were made by apple", with warps between): one type
-/// family, white words over the song's colours, the sung word filling, springs for every move.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Motion {
-    /// Apple's lyrics: a column of lines gliding up, the sung one filling word by word.
-    Sweep,
-    /// The iPhone's picker wheel: the words on a turning drum, the sung one in the band.
-    Ship,
-    /// The words pile up as they are sung, the newest largest at the bottom.
-    Visual,
-    /// The sung word in the middle; those before drift out into the dark, out of focus.
-    Scatter,
-    /// A column of small words magnified under the singing, as the Dock swells under a pointer.
-    Reel,
-    /// A giant crop of the sung word drifting behind, the line set over it.
-    Mosaic,
-    /// Tall capitals leaning, laid back into the screen, their letters rising one by one.
-    Slant,
-    /// The word in a black capsule that stretches to each new word, as the island on a phone.
-    Elastic,
-    /// A poster set word by word, each landing heavy at its own size.
-    Stomp,
-    /// The line riding a wave that runs through it and grows with the music.
-    Warp,
-    /// A heavy word whose letters drop in and bounce; the kick sends rings out from it.
-    Recoil,
-    /// A row a word, every row stretched to one width, light and heavy in turn.
-    Flex,
-    /// The word swelling under a lens, the words to come bent round its rim.
-    Fisheye,
-    /// The pile of `Visual` seen through a lens, leaning.
-    FisheyeVisual,
-    /// A light first word and heavy ones under it; the view glides down to each.
-    Glide,
-    /// The word inside a ring that fills with the line, as an activity ring fills.
-    Iris,
-    /// The lines as a page and a camera on it, following the word, the rest out of focus.
-    FollowFocus,
-    /// The line as a constellation: stars joined by fine lines as the words are sung.
-    Constellation,
-    /// The word in a fine serif, outlines of itself falling back behind it.
-    Echo,
-    /// The word over layers of itself in the song's colours, stepping out as it lands.
-    Prism,
-    /// The words on panels hung one under another, each folding down as it is sung.
-    Hinge,
-    /// The words round a great drum rolling to the front, onto a band of the song's colour.
-    Torque,
-    /// A road to the horizon: the words come down it out of the distance and rush past.
-    Rush,
-    /// One huge word in tall capitals, its depth falling away behind it.
-    Broadside,
-    /// Type on a page: the song set small behind, the line typed out in front.
-    Typeset,
-    /// A board of paper cards, a word on each, the sung one lifting off.
-    Clippings,
-    /// Black and white serif capitals, the ground turning over with each line.
-    SilverType,
-    /// A page of type and a marker running under the words as they are sung.
-    Highlighter,
-    /// A ring of light, and each word coming out of it as through a whirlpool.
-    Portal,
-    /// A chat: each line a message, the sung one just sent in a bubble.
-    Storyboard,
-    /// The song as code in an editor, the line typed out with a block cursor.
-    Script,
-    /// Cuts from one composition to the next, a word each.
-    Cutscene,
-    /// The word as solid letters in space, turning slowly.
-    Block,
-    /// The line stands; each word turns over like a card as it is sung.
-    Flip,
-    /// Cover Flow with words: the sung one facing out, the rest turned to the sides.
-    Drum,
-    /// The words fly at Sir out of the distance, stop to be sung, and pass him.
-    Fly,
-    /// The lines laid on a floor running away, rolling on a line at a time.
-    Floor,
-    /// The words ride a tilted ring round the middle, the sung one at its front.
-    Orbit,
-    /// The line in tubes of light, each word flickering on as it is sung.
-    Neon,
-}
-
-impl Motion {
-    /// Looks drawn on a ground of their own (paper, or black and white): the song's colours
-    /// don't move behind them.
-    pub fn paper(self) -> bool {
-        matches!(self, Motion::Clippings | Motion::Highlighter | Motion::SilverType)
-    }
-}
-
-/// What moves behind the words (over a haze of the song's colours, always).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Scene {
-    /// Big soft clouds of colour, drifting.
-    Haze,
-    /// Light running round the edge of the screen.
-    Edge,
-    /// The music's spectrum, mirrored at the bottom and the top.
-    Bars,
-    /// Rings flying out of the middle.
-    Tunnel,
-    /// Stars rushing past.
-    Stars,
-    /// A grid floor running to a sun on the horizon.
-    Horizon,
-}
-
-pub const MOTIONS: [Motion; 39] = [
-    Motion::Sweep, Motion::Ship, Motion::Visual, Motion::Scatter, Motion::Reel, Motion::Mosaic, Motion::Slant, Motion::Elastic, Motion::Stomp, Motion::Warp,
-    Motion::Recoil, Motion::Flex, Motion::Fisheye, Motion::FisheyeVisual, Motion::Glide, Motion::Iris, Motion::FollowFocus, Motion::Constellation, Motion::Echo,
-    Motion::Prism, Motion::Hinge, Motion::Torque, Motion::Rush, Motion::Broadside, Motion::Typeset, Motion::Clippings, Motion::SilverType, Motion::Highlighter,
-    Motion::Portal, Motion::Storyboard, Motion::Script, Motion::Cutscene, Motion::Block, Motion::Flip, Motion::Drum, Motion::Fly, Motion::Floor, Motion::Orbit, Motion::Neon,
-];
-impl Motion {
-    /// The faces a look speaks in (a song takes one of them): the family's weights for most, a
-    /// serif for the printed looks, tall condensed capitals for the posters, the console's face
-    /// for code. (A face drawn by chance for every song, from comic to horror, made each look
-    /// cheap: Sir, 2026-12-15, "it looks really AI generated".)
-    pub fn faces(self) -> &'static [Face] {
-        use crate::holo::party_face::*;
-        match self {
-            Motion::SilverType | Motion::Clippings | Motion::Echo => &[SERIF, SERIF_ITALIC, FAT_SERIF],
-            Motion::Typeset => &[TYPEWRITER, SERIF],
-            Motion::Highlighter => &[SERIF, SEMIBOLD],
-            Motion::Script => &[Face::Mono],
-            Motion::Slant | Motion::Broadside | Motion::Rush | Motion::Stomp | Motion::Torque => &[CONDENSED, CAPITALS, BLACK],
-            Motion::Neon | Motion::Constellation | Motion::Storyboard => &[MEDIUM, SEMIBOLD],
-            _ => &[BOLD, BLACK, SEMIBOLD],
-        }
-    }
-}
-
-const SCENES: [Scene; 6] = [Scene::Haze, Scene::Edge, Scene::Bars, Scene::Tunnel, Scene::Stars, Scene::Horizon];
-/// A song's colours (the light of the sung words and the air, the light further back): Apple's
-/// own colours for a dark screen, in the pairs it sets them in. (Sir chose colours of their own
-/// for every song over his theme's, 2026-12-15; the stock neon of before read as cheap.)
-const PALETTES: [([u8; 3], [u8; 3]); 12] = [
-    ([0x0A, 0x84, 0xFF], [0x5E, 0x5C, 0xE6]), // blue, indigo
-    ([0xBF, 0x5A, 0xF2], [0x5E, 0x5C, 0xE6]), // purple, indigo
-    ([0xFF, 0x37, 0x5F], [0xBF, 0x5A, 0xF2]), // pink, purple
-    ([0xFF, 0x9F, 0x0A], [0xFF, 0x37, 0x5F]), // orange, pink
-    ([0xFF, 0xD6, 0x0A], [0xFF, 0x9F, 0x0A]), // yellow, orange
-    ([0x30, 0xD1, 0x58], [0x40, 0xC8, 0xE0]), // green, teal
-    ([0x64, 0xD2, 0xFF], [0x0A, 0x84, 0xFF]), // cyan, blue
-    ([0x63, 0xE6, 0xE2], [0x30, 0xD1, 0x58]), // mint, green
-    ([0xFF, 0x45, 0x3A], [0xFF, 0x9F, 0x0A]), // red, orange
-    ([0xDA, 0x8F, 0xFF], [0xFF, 0x37, 0x5F]), // lavender, pink
-    ([0x40, 0xC8, 0xE0], [0x5E, 0x5C, 0xE6]), // teal, indigo
-    ([0xFF, 0x7A, 0x59], [0xBF, 0x5A, 0xF2]), // coral, purple
-];
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Style {
-    pub theme: Theme,
-    pub face: Face,
-    pub motion: Motion,
-    pub scene: Scene,
-}
-
-/// A song's look: the same song always gets the same one, on every PC and every start.
-pub fn style(title: &str, artist: &str) -> Style {
-    let mut h = format!("{}\u{1f}{}", title.trim().to_lowercase(), artist.trim().to_lowercase()).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
-    // (Mixed, so a title one letter apart is another look altogether.)
-    h ^= h >> 33;
-    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
-    h ^= h >> 33;
-    let pick = |shift: u32, n: usize| ((h >> shift) % n as u64) as usize;
-    let (accent, deep) = PALETTES[pick(0, PALETTES.len())];
-    let motion = MOTIONS[pick(24, MOTIONS.len())];
-    Style {
-        theme: Theme { accent, deep, ink: [0xF5, 0xF5, 0xF7], void: [0, 0, 0], alert: [0xFF, 0x45, 0x3A] },
-        face: motion.faces()[pick(12, motion.faces().len())],
-        motion,
-        scene: SCENES[pick(36, SCENES.len())],
-    }
 }
 
 #[cfg(test)]
@@ -419,7 +392,10 @@ mod tests {
         for (said, action) in [
             ("show party lyrics", "start"), ("Stop the party lyrics.", "stop"), ("Show party lyrics, if no music is playing play JaysRock", "start"), ("turn on party lyrics", "start"), ("party lyrics off", "stop"),
             // (On 3.23.1 "activate party lyrics" took the protocol "party mode", by its likeness.)
+            ("The party lyrics are too late.", "shift"), ("the lyrics are late", "shift"), ("die Songtexte sind zu früh", "shift"), ("make the lyrics a bit earlier", "shift"), ("party lyrics 200 ms later for every song", "shift"), ("der Songtext ist zu spät", "shift"), ("reset the lyrics timing", "reset_shift"), ("show the party lyrics timing", "show_timing"),
+            ("Party lyrics in the torque style", "start"), ("next lyrics style", "style"), ("Jay, change the party lyrics style.", "style"), ("party lyrics in all styles", "start"), ("set the party lyrics style to warp", "style"), ("party lyrics colours from the cover", "start"), ("next party lyrics colours", "colours"), ("show the party lyrics in the warp style", "start"), ("Party Lyrics im Stil Fisheye", "start"),
             ("Jay activate party lyrics mode.", "start"), ("activate party lyrics", "start"), ("Jay, deactivate party lyrics mode", "stop"), ("turn the party lyrics off", "stop"),
+            ("party lyrics in the neon sign style", "start"), ("Jay, turn off the party lyrics effects.", "effects"), ("party lyrics effects on", "effects"), ("party lyrics without effects", "start"), ("Party-Songtexte ohne Effekte", "start"),
         ] {
             let (tool, args) = crate::phrasings::route(&crate::wake::canon(said)).unwrap_or_default();
             assert_eq!((tool.as_str(), args["action"].as_str()), (TOOL, Some(action)), "{said}: {args}");
@@ -434,7 +410,7 @@ mod tests {
     /// The protocol window shows the step in words; changed there, it is read back as the same call.
     #[test]
     fn the_step_reads_back_as_it_is_shown() {
-        for args in [json!({ "action": "start", "playlist": "JaysRock" }), json!({ "action": "start" }), json!({ "action": "stop" })] {
+        for args in [json!({ "action": "start", "playlist": "JaysRock" }), json!({ "action": "start" }), json!({ "action": "stop" }), json!({ "action": "start", "style": "Ship" }), json!({ "action": "start", "style": "all" }), json!({ "action": "start", "style": "glow" }), json!({ "action": "start", "style": "mix" }), json!({ "action": "start", "effects": true }), json!({ "action": "start", "effects": false }), json!({ "action": "effects", "effects": true }), json!({ "action": "effects", "effects": false }), json!({ "action": "start", "colours": "neon" }), json!({ "action": "start", "colours": "cover" }), json!({ "action": "style", "style": "next" }), json!({ "action": "style", "style": "all" }), json!({ "action": "style", "style": "Fisheye Visual" }), json!({ "action": "colours", "colours": "next" }), json!({ "action": "colours", "colours": "cover" }), json!({ "action": "colours", "colours": "neon" })] {
             assert_eq!(command(&words(&args)), Some(args.clone()), "{}", words(&args));
         }
         let steps = [Step { tool: "open_application".into(), args: json!({"app_name": "spotify"}) }, Step { tool: ORDER.into(), args: json!({"order": "show party lyrics, if no music is playing play Party Hits"}) }];
@@ -444,40 +420,34 @@ mod tests {
         assert!(named("the party lyrics") && named("Lyrics") && !named("the console"));
     }
 
+    /// A style or colours by name, in either language and as Whisper hears them; what only
+    /// sounds like one is left to the others.
     #[test]
-    fn the_words_follow_the_song_to_the_moment() {
-        let lines: Vec<(f32, String)> = [(10.0, "One two three"), (14.0, "Four"), (30.0, "Five six")].iter().map(|(t, l)| (*t, l.to_string())).collect();
-        assert_eq!(moment(&lines, 2.0), Moment::Before { next: 0, wait: 8.0 }, "before the singing");
-        assert!(matches!(moment(&lines, 9.8), Moment::Line { index: 0, since, length } if (since + 0.2).abs() < 1e-4 && (length - 3.4).abs() < 1e-4), "a moment early");
-        assert!(matches!(moment(&lines, 9.6), Moment::Before { next: 0, .. }), "but not long before");
-        assert!(matches!(moment(&lines, 12.0), Moment::Line { index: 0, since, .. } if (since - 2.0).abs() < 1e-4));
-        assert!(matches!(moment(&lines, 14.5), Moment::Line { index: 1, length, .. } if (length - 6.0).abs() < 1e-4), "a long line is sung over six seconds at most");
-        assert!(matches!(moment(&lines, 25.0), Moment::Before { next: 2, wait } if (wait - 5.0).abs() < 1e-4), "a break: the next line counts down");
-        assert!(matches!(moment(&lines, 31.0), Moment::Line { index: 2, .. }));
-        assert_eq!(moment(&lines, 45.0), Moment::Done);
-        assert_eq!(moment(&[], 3.0), Moment::Done);
-        let words = words_of("Hey  you there");
-        assert_eq!(words.iter().map(|(w, _)| *w).collect::<Vec<_>>(), ["Hey", "you", "there"]);
-        assert!(words[0].1 == 0.0 && (words[1].1 - 3.0 / 11.0).abs() < 1e-5 && words[2].1 > words[1].1);
-    }
-
-    /// Every song its own look; one song always the same.
-    #[test]
-    fn every_song_looks_different() {
-        let songs: Vec<Style> = (0..400).map(|i| style(&format!("Song {i}"), "Max Mustermann")).collect();
-        assert_eq!(style("Song 1", "Max Mustermann"), songs[1]);
-        assert_eq!(style("  song 1 ", "MAX MUSTERMANN"), songs[1], "as players spell it");
-        let distinct = |f: &dyn Fn(&Style) -> String| songs.iter().map(f).collect::<std::collections::HashSet<_>>().len();
-        assert!(distinct(&|s| format!("{:?}", s.theme.accent)) >= 10 && distinct(&|s| format!("{:?}", s.motion)) == MOTIONS.len() && distinct(&|s| format!("{:?}", s.scene)) == 6);
-        // (A look speaks only in its own faces, and each of them comes up; every party face is a look's.)
-        assert!(songs.iter().all(|s| s.motion.faces().contains(&s.face)));
-        let faces: std::collections::HashSet<String> = MOTIONS.iter().flat_map(|m| m.faces()).map(|f| format!("{f:?}")).collect();
-        assert!(distinct(&|s| format!("{:?}", s.face)) == faces.len() && faces.len() == crate::holo::PARTY.len() + 1, "{faces:?}");
-        assert!(songs.windows(2).all(|w| w[0] != w[1]), "neighbouring titles look different");
-        // (The sung words in each song's colour read on black.)
-        for (accent, _) in PALETTES {
-            let c = eframe::egui::Color32::from_rgb(accent[0], accent[1], accent[2]);
-            assert!(crate::holo::contrast(c, eframe::egui::Color32::BLACK) >= 4.5, "{accent:?}");
+    fn a_style_is_asked_for_by_its_name() {
+        for (said, what, choice) in [
+            ("party lyrics in the Torque style", "style", "Torque"), ("set the party lyrics style to warp", "style", "Warp"), ("party lyrics in fish eye", "style", "Fisheye"), ("lyrics style real", "style", "Reel"), ("use the fisheye visual style for the party lyrics", "style", "Fisheye Visual"),
+            ("next party lyrics style", "style", "next"), ("change the lyrics style", "style", "next"), ("another look for the party lyrics", "style", "next"), ("Nächster Songtext-Stil", "style", "next"), ("mix the party lyrics styles", "style", "mix"), ("party lyrics in changing styles", "style", "mix"), ("next lyrics effect", "style", "next"), ("party lyrics with the warp effect", "style", "Warp"), ("party lyrics in neon signs", "style", "Neon Sign"), ("party lyrics in all styles", "style", "all"),
+            ("party lyrics in neon", "colours", "neon"), ("set the party lyrics colours to ember", "colours", "ember"), ("next party lyrics colors", "colours", "next"), ("party lyrics in the colours of the album cover", "colours", "cover"), ("Party-Songtexte in den Farben vom Cover", "colours", "cover"),
+        ] {
+            let args = command(said).unwrap_or_default();
+            assert_eq!(args[what].as_str(), Some(choice), "{said}: {args}");
         }
+        for kind in Kind::all() {
+            let said = format!("party lyrics in the {} style", kind.name());
+            assert_eq!(command(&said).map(|a| a["style"].clone()), Some(json!(kind.name())), "{said}");
+        }
+        assert_eq!(command("party lyrics in the glow styles").map(|a| a["style"].clone()), Some(json!("glow")));
+        assert_eq!(command("show the party lyrics in the ship style"), Some(json!({ "action": "start", "style": "Ship" })));
+        for said in ["clear the lyrics", "show the real lyrics", "lyrics for real", "change the style", "what style are the lyrics in", "next song", "the lyrics are visual", "party lyrics in purple", "change the lyrics"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        let config = ConfigStore::new(crate::config::JaiConfig::default());
+        let seen: Vec<&str> = (0..choices(false).len()).map(|_| choose(&config, false, "next")).collect();
+        assert_eq!((seen[0], seen[1], seen[2], seen.last()), (party_styles::EVERY, party_styles::GLOWING, "Reel", Some(&"")), "each once, then by turns again: {seen:?}");
+        assert_eq!((choose(&config, true, "NEON"), choose(&config, true, "cover")), ("neon", ""));
+        assert_eq!((choose(&config, false, "all"), choose(&config, false, "glow"), choose(&config, false, "mix")), (party_styles::EVERY, party_styles::GLOWING, ""));
+        assert_eq!((choose(&config, false, "warp"), config.read(|c| c.interface.party_style.clone())), ("Warp", "Warp".to_string()));
+        let effects = |on| { set_effects(&config, on); config.read(|c| c.interface.party_effects) };
+        assert_eq!([effects(None), effects(None), effects(Some(false)), effects(Some(true))], [false, true, false, true]);
     }
 }

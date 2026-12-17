@@ -167,6 +167,12 @@ pub struct InterfaceSettings {
     /// Which core stands on the HUD: "simple" (the instrument of rings) or "complex" (his mind,
     /// a globe cut open).
     pub core_style: String,
+    /// The style the party lyrics keep to (`party_lyrics::choices`; empty: the glow's and the
+    /// others by turns), their colours (`party_styles::SETS`; empty: those of the song's cover),
+    /// and whether their words act out what they say (`party_styles::Act`).
+    pub party_style: String,
+    pub party_colours: String,
+    pub party_effects: bool,
     /// The `COMMS // LIVE RESPONSE` block above the bottom strip. Off by default, like the
     /// reference board: the strip shows what Sir said, the voice carries the answer and the text
     /// console keeps every written reply.
@@ -278,6 +284,9 @@ impl Default for InterfaceSettings {
             orb_anchor: "bottom-right".to_string(),
             orb_monitor: 0,
             core_style: "simple".to_string(),
+            party_style: String::new(),
+            party_colours: String::new(),
+            party_effects: true,
             comms_block: false,
             status_pill: true,
             voice_rim: true,

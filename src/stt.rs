@@ -45,7 +45,7 @@ use std::sync::{mpsc, Arc};
 use std::time::{Duration, Instant};
 use tokio::sync::oneshot;
 use tracing::{error, info, warn};
-use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState, WhisperTokenId};
+use whisper_rs::{DtwMode, DtwModelPreset, DtwParameters, FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters, WhisperState, WhisperTokenId};
 
 const SAMPLE_RATE: usize = 16_000;
 /// Longer than this (1.6 s) a clip is a sentence, not a one-word command.
@@ -632,6 +632,125 @@ fn load_model(paths: &[String], flash_attn: bool, gpu: bool) -> Option<(WhisperC
         }
     }
     None
+}
+
+/// Whisper set up to tell when each word is sung (`lyric_ear`): a load of its own, since the
+/// alignment and the fast attention of Sir's own engine exclude each other. It lives for as long
+/// as a song needs it.
+pub struct WordEar {
+    state: WhisperState,
+    eot: WhisperTokenId,
+    threads: i32,
+}
+
+impl WordEar {
+    /// The card's model where the card has room for it too, else the quick one on the processor.
+    pub fn load(cfg: &JaiConfig) -> Option<Self> {
+        let large = prefer_multilingual(&cfg.whisper_gpu_model_path);
+        let need_mb = std::fs::metadata(&large).map_or(u64::MAX, |m| m.len() / 1_048_576 * 2 + 400);
+        let on_card = cfg.whisper_gpu && card().is_some_and(|(_, free)| free >= need_mb);
+        let paths = if on_card { vec![large] } else { model_candidates("models/ggml-small-q8_0.bin", &cfg.whisper_fallback_model_path) };
+        let path = paths.iter().find(|p| Path::new(p).exists())?;
+        let name = Path::new(path).file_name()?.to_str()?;
+        let preset = [
+            ("large-v3-turbo", DtwModelPreset::LargeV3Turbo),
+            ("large-v3", DtwModelPreset::LargeV3),
+            ("large-v2", DtwModelPreset::LargeV2),
+            ("medium", DtwModelPreset::Medium),
+            ("small", DtwModelPreset::Small),
+            ("base", DtwModelPreset::Base),
+            ("tiny", DtwModelPreset::Tiny),
+        ];
+        let Some((_, model_preset)) = preset.into_iter().find(|(size, _)| name.contains(size) && !is_english_only(path)) else {
+            warn!("[MUSIC] Whisper's {name} cannot tell when a word is sung");
+            return None;
+        };
+        let mut params = WhisperContextParameters::default();
+        params.use_gpu(on_card).dtw_parameters(DtwParameters { mode: DtwMode::ModelPreset { model_preset }, ..Default::default() });
+        let ctx = WhisperContext::new_with_params(Path::new(path), params).map_err(|e| warn!("[MUSIC] Whisper could not listen to the words: {e}")).ok()?;
+        info!("[MUSIC] Whisper listens to the words ({name}, {})", if on_card { ON_CARD } else { "CPU" });
+        Some(Self { state: ctx.create_state().ok()?, eot: ctx.token_eot(), threads: cfg.whisper_thread_count().min(4) })
+    }
+
+    /// The words sung in a clip (16 kHz), and from when to when (s into it); `known` is what is
+    /// sung there, as its lyrics have it.
+    pub fn hear(&mut self, pcm: &[f32], known: &str, called_off: &Arc<AtomicBool>) -> Vec<crate::lyric_ear::Heard> {
+        let hits = |heard: &[crate::lyric_ear::Heard]| crate::lyric_ear::hits(known, heard);
+        let told = self.pass(pcm, known, called_off);
+        // (Told what is sung, Whisper times it best; but one time in three it takes it as said
+        // already, and hears next to nothing or one line over and over. Then once more, untold.)
+        if hits(&told) * 10 >= known.split_whitespace().count() * 9 || called_off.load(Ordering::Relaxed) {
+            return told;
+        }
+        let untold = self.pass(pcm, "", called_off);
+        if hits(&untold) > hits(&told) { untold } else { told }
+    }
+
+    fn pass(&mut self, pcm: &[f32], told: &str, called_off: &Arc<AtomicBool>) -> Vec<crate::lyric_ear::Heard> {
+        // (The stamps of whisper.cpp's alignment are the words' ends, 0.05 s early: measured on
+        // speech whose times were known to the sample. A word begins as the one before it ends,
+        // but is no longer than its letters take: a rest lies between them.)
+        const EARLY: f32 = 0.05;
+        let peak = dsp::peak(pcm);
+        if peak < 1e-4 || pcm.len() < SAMPLE_RATE {
+            return Vec::new();
+        }
+        let loud: Vec<f32> = pcm.iter().map(|s| s * 0.7 / peak).collect();
+        let mut params = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
+        // (The clip in one piece, ended before the decoder's own limit of 220: whisper.cpp aborts the
+        // whole program when a piece it times is shorter than 0.16 s, which a loop could leave.)
+        params.set_single_segment(true);
+        params.set_max_tokens(200);
+        params.set_n_threads(self.threads);
+        params.set_language(Some("auto"));
+        params.set_no_context(true);
+        params.set_token_timestamps(true);
+        params.set_temperature(0.0);
+        params.set_temperature_inc(0.0);
+        params.set_suppress_blank(true);
+        params.set_print_special(false);
+        params.set_print_progress(false);
+        params.set_print_realtime(false);
+        params.set_print_timestamps(false);
+        params.set_initial_prompt(&told.replace('\0', " "));
+        // SAFETY: the callback only reads the flag, and the caller's `Arc` outlives `full`.
+        unsafe {
+            params.set_abort_callback(Some(called_off_callback));
+            params.set_abort_callback_user_data(Arc::as_ptr(called_off) as *mut std::ffi::c_void);
+        }
+        if self.state.full(params, &loud).is_err() {
+            return Vec::new();
+        }
+        let mut heard: Vec<(Vec<u8>, i64, i64)> = Vec::new();
+        for segment in (0..self.state.full_n_segments()).filter_map(|i| self.state.get_segment(i)) {
+            let (mut ends, mut first) = (-1, true);
+            for token in (0..segment.n_tokens()).filter_map(|i| segment.get_token(i)) {
+                let Ok(letters) = token.to_bytes() else { continue };
+                if token.token_id() >= self.eot {
+                    continue;
+                }
+                let (from, to) = (ends, token.token_data().t_dtw);
+                ends = to;
+                match heard.last_mut().filter(|_| !first && letters.first() != Some(&b' ')) {
+                    Some(word) => {
+                        word.0.extend_from_slice(letters);
+                        word.2 = to;
+                    }
+                    None => heard.push((letters.to_vec(), from, to)),
+                }
+                first = false;
+            }
+        }
+        heard
+            .into_iter()
+            .filter(|(_, _, to)| *to >= 0)
+            .map(|(letters, from, to)| {
+                let word = String::from_utf8_lossy(&letters).trim().to_string();
+                let to = to as f32 / 100.0 + EARLY;
+                crate::lyric_ear::Heard { from: (from as f32 / 100.0 + EARLY).max(to - 0.15 - 0.06 * word.chars().count() as f32).max(0.0), to, word }
+            })
+            .collect()
+    }
 }
 
 /// Rumble filter + peak-safe gain; `None` for effectively silent buffers. No pre-emphasis or

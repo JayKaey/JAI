@@ -1,0 +1,961 @@
+//! What a song shows as party lyrics: its words in short phrases with the time of each
+//! (`score`), the style each phrase is shown in (`Kind`: one Sir pinned, or several in turn,
+//! changing every two lines or so), the symbol beside a word and what it does (`Act`), the colours
+//! (`Look`). `gui_party_styles` draws it.
+
+use crate::lyric_source::{Line, Lyrics};
+use std::collections::HashMap;
+use std::sync::LazyLock;
+
+/// How the words come, stand and go.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    /// A column running through the middle, each word swelling as it passes.
+    Reel,
+    /// The sung word large and low, the two before it above, all through a lens.
+    FisheyeVisual,
+    /// The sung word in the middle, the one before it and the one to come small above and below.
+    Ship,
+    /// The words on a globe that turns to each of them, some filling it.
+    Fisheye,
+    /// The words stacked on a pole that turns: each comes facing Sir and leaves turned about.
+    Torque,
+    /// Two words from edge to edge, a new composition each time.
+    Warp,
+    /// The words pile up in a column, the newest largest at the bottom.
+    Visual,
+    /// Thick letters, cast down to the right in two colours; the last words in a line above.
+    Prism,
+    /// The word leaves its outlines along the way it came.
+    Echo,
+    /// The word on a label whose ends bow, both springing into place.
+    Elastic,
+    /// The word slides into a thin frame, the last ones wander off.
+    Scatter,
+    /// The word in a pill that came as a box, a round key beside it.
+    Portal,
+    /// The words fly at Sir out of the distance and past him.
+    Rush,
+    /// A word as large as the screen, its letters unsteady, or a wall of panels.
+    Mosaic,
+    /// Narrow capitals that fly in and lean against one another.
+    Slant,
+    /// Very heavy words that knock into place.
+    Recoil,
+    /// Words on a screen of lamps, along an arch or about an eye.
+    Constellation,
+    /// A page that is another at every word, the sung one marked.
+    Clippings,
+    /// A message being written, its answer, words out of the dark.
+    Storyboard,
+    /// The line before, light and pale, gives way to the heavy one that comes.
+    Glide,
+    /// The words typed as a line of code, the lines before it above.
+    Script,
+    /// Tall capitals of silver on black, then black on white.
+    SilverType,
+    /// Words about the rim of a fine gold ring.
+    Iris,
+    /// Heavy wide letters that lean as they come, a wave running through them.
+    Flex,
+    /// A huge word with a deep shadow, the small ones on labels across it.
+    Broadside,
+    /// A layout larger than the screen, the eye going from word to word.
+    Stomp,
+    /// A page written from the left, the eye following the newest word.
+    FollowFocus,
+    /// Heavy capitals on two walls that meet at an edge.
+    Hinge,
+    /// The sung word picked out in a box, as in a program that sets type.
+    Typeset,
+    /// A printed page, a marker running along the sung words.
+    Highlighter,
+    /// A cut to another picture at every word.
+    Cutscene,
+    /// The phrase on a ring that turns about a small sun.
+    Orbit,
+    /// Rings of the phrase that rush at Sir, the sung word in their middle.
+    Tunnel,
+    /// The words run along a spiral into its middle.
+    Spiral,
+    /// The word mirrored round and round.
+    Kaleidoscope,
+    /// A wall of rows that run past one another, the sung one lit.
+    Ticker,
+    /// Bands of tape across the screen, the words on the broad one.
+    Ribbons,
+    /// The whole phrase as a poster, every line as wide as the others.
+    Poster,
+    /// Every word a sticker slapped on beside the last ones.
+    Stickers,
+    /// Letters of solid block that fall onto a floor which mirrors them.
+    Blocks,
+    /// A box that turns another side to Sir with every word.
+    Tumble,
+    /// Words on a road that runs to the horizon.
+    Highway,
+    /// A board of flaps as in an old station.
+    Departures,
+    /// A game of square dots: the words are ledges, a small fellow jumps along them.
+    Arcade,
+    /// The sea rises through the letters as the word is sung.
+    Tide,
+    /// The word gathers out of dust and blows away.
+    Stardust,
+    /// The letters hang on strings and swing.
+    Swing,
+    /// Tubes of light on a wall over a wet street.
+    NeonSign,
+    /// The letters stand as high as the music is loud.
+    Equaliser,
+}
+
+/// Every style, by the name Sir says it by.
+const NAMES: [(Kind, &str); 49] = [
+    (Kind::Reel, "Reel"),
+    (Kind::FisheyeVisual, "Fisheye Visual"),
+    (Kind::Ship, "Ship"),
+    (Kind::Fisheye, "Fisheye"),
+    (Kind::Torque, "Torque"),
+    (Kind::Warp, "Warp"),
+    (Kind::Visual, "Visual"),
+    (Kind::Prism, "Prism"),
+    (Kind::Echo, "Echo"),
+    (Kind::Elastic, "Elastic"),
+    (Kind::Scatter, "Scatter"),
+    (Kind::Portal, "Portal"),
+    (Kind::Rush, "Rush"),
+    (Kind::Mosaic, "Mosaic"),
+    (Kind::Slant, "Slant"),
+    (Kind::Recoil, "Recoil"),
+    (Kind::Constellation, "Constellation"),
+    (Kind::Clippings, "Clippings"),
+    (Kind::Storyboard, "Storyboard"),
+    (Kind::Glide, "Glide"),
+    (Kind::Script, "Script"),
+    (Kind::SilverType, "Silver Type"),
+    (Kind::Iris, "Iris"),
+    (Kind::Flex, "Flex"),
+    (Kind::Broadside, "Broadside"),
+    (Kind::Stomp, "Stomp"),
+    (Kind::FollowFocus, "Follow Focus"),
+    (Kind::Hinge, "Hinge"),
+    (Kind::Typeset, "Typeset"),
+    (Kind::Highlighter, "Highlighter"),
+    (Kind::Cutscene, "Cutscene"),
+    (Kind::Orbit, "Orbit"),
+    (Kind::Tunnel, "Tunnel"),
+    (Kind::Spiral, "Spiral"),
+    (Kind::Kaleidoscope, "Kaleidoscope"),
+    (Kind::Ticker, "Ticker"),
+    (Kind::Ribbons, "Ribbons"),
+    (Kind::Poster, "Poster"),
+    (Kind::Stickers, "Stickers"),
+    (Kind::Blocks, "Blocks"),
+    (Kind::Tumble, "Tumble"),
+    (Kind::Highway, "Highway"),
+    (Kind::Departures, "Departures"),
+    (Kind::Arcade, "Arcade"),
+    (Kind::Tide, "Tide"),
+    (Kind::Stardust, "Stardust"),
+    (Kind::Swing, "Swing"),
+    (Kind::NeonSign, "Neon Sign"),
+    (Kind::Equaliser, "Equaliser"),
+];
+
+/// What Sir keeps to see every style in turn, or only those made for the glow.
+pub const EVERY: &str = "Every style";
+pub const GLOWING: &str = "Glow styles";
+
+/// The styles made for the glow: where Sir has chosen nothing, every other turn is one of them.
+pub const GLOW: [Kind; 7] = [Kind::Reel, Kind::FisheyeVisual, Kind::Ship, Kind::Fisheye, Kind::Torque, Kind::Warp, Kind::Visual];
+
+/// The others that come up then: those that are read across a room.
+const OTHERS: [Kind; 32] = [
+    Kind::Prism, Kind::Echo, Kind::Elastic, Kind::Scatter, Kind::Portal, Kind::Rush, Kind::Mosaic, Kind::Slant, Kind::Recoil, Kind::Glide, Kind::Flex, Kind::Broadside, Kind::Stomp, Kind::Hinge,
+    Kind::Orbit, Kind::Tunnel, Kind::Spiral, Kind::Kaleidoscope, Kind::Ticker, Kind::Ribbons, Kind::Poster, Kind::Stickers, Kind::Blocks, Kind::Tumble, Kind::Highway, Kind::Departures, Kind::Arcade,
+    Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign, Kind::Equaliser,
+];
+
+impl Kind {
+    pub fn all() -> impl Iterator<Item = Kind> {
+        NAMES.iter().map(|(kind, _)| *kind)
+    }
+
+    /// Its name, as Sir says it and as it is kept.
+    pub fn name(self) -> &'static str {
+        NAMES.iter().find(|(kind, _)| *kind == self).map_or("", |(_, name)| name)
+    }
+
+    /// The styles that take turns where Sir keeps `style`: a pack of cards, some in it twice.
+    pub fn turns(style: &str) -> Vec<Kind> {
+        match Kind::named(style) {
+            Some(kind) => vec![kind],
+            None if style == EVERY => Kind::all().collect(),
+            None if style == GLOWING => GLOW.to_vec(),
+            None => GLOW.into_iter().cycle().take(OTHERS.len()).chain(OTHERS).collect(),
+        }
+    }
+
+    /// The style of that name, as it is written or as Whisper hears it ("fish eye", "real",
+    /// "neon signs").
+    pub fn named(name: &str) -> Option<Kind> {
+        let plain = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>().trim_end_matches('s').to_string();
+        let said = plain(name);
+        let said = match said.as_str() {
+            "real" => "reel",
+            "talk" | "tork" | "torc" | "torch" => "torque",
+            "wrap" | "warped" => "warp",
+            "prison" => "prism",
+            "stump" => "stomp",
+            "equalizer" => "equaliser",
+            "kaleidoskop" | "collidoscope" => "kaleidoscope",
+            "tied" => "tide",
+            "leuchtschild" | "neonschild" => "neonsign",
+            other => other,
+        };
+        NAMES.iter().find(|(_, name)| plain(name) == said).map(|(kind, _)| *kind)
+    }
+}
+
+/// How the light at the edges looks.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Air {
+    /// Deep, in strong film grain, a bright hairline at the very edge.
+    Grain,
+    /// Soft and slow to fade, a little grain, no line.
+    Haze,
+    /// Wide, smooth, without grain.
+    Clear,
+    /// A thin bright line and little more, on pure black.
+    Edge,
+    /// None: the ground alone.
+    Plain,
+}
+
+/// What the words are set in: a grotesque with a stroke round its letters, the same without, a
+/// serif with it, a wide geometric face; and what the styles in turn put on besides: narrow
+/// capitals, a fat slanted one of the seventies, a marker's, a brush's, a shop sign's.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Type {
+    Heavy,
+    Bold,
+    Serif,
+    Wide,
+    Narrow,
+    Retro,
+    Marker,
+    Brush,
+    Sign,
+}
+
+pub type Rgb = [u8; 3];
+
+/// A song's colours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Look {
+    /// The word being sung.
+    pub sung: Rgb,
+    /// Those before it, and the one to come.
+    pub past: Rgb,
+    pub next: Rgb,
+    /// A label behind a word, or a word that fills the screen; the words on a label; the depth
+    /// of a word that has one.
+    pub mark: Rgb,
+    pub on_mark: Rgb,
+    pub depth: Rgb,
+    /// The three lights that follow one another round the edges, and the black between.
+    pub glow: [Rgb; 3],
+    pub ground: Rgb,
+    pub air: Air,
+    pub letters: Type,
+}
+
+pub const EMBER: Look = Look {
+    sung: [0xFA, 0x1E, 0x02],
+    past: [0xBA, 0x7A, 0x06],
+    next: [0xC6, 0x82, 0x10],
+    mark: [0xFE, 0xB0, 0x54],
+    on_mark: [0xFA, 0x1E, 0x02],
+    depth: [0xFA, 0xB4, 0x04],
+    glow: [[0xD0, 0x84, 0x4A], [0xC4, 0x3A, 0x1E], [0x9A, 0x68, 0x14]],
+    ground: [0x14, 0x0C, 0x06],
+    air: Air::Grain,
+    letters: Type::Heavy,
+};
+pub const HAZE: Look = Look {
+    sung: [0x94, 0x7A, 0xAE],
+    past: [0xC2, 0xB0, 0xD0],
+    next: [0xC2, 0xB0, 0xD0],
+    mark: [0xC2, 0xB0, 0xD0],
+    on_mark: [0x3E, 0x2C, 0x56],
+    depth: [0x5C, 0x46, 0x78],
+    glow: [[0x86, 0x6C, 0xA6], [0xA6, 0xA2, 0xB0], [0x74, 0x5E, 0x98]],
+    ground: [0x19, 0x15, 0x1C],
+    air: Air::Haze,
+    letters: Type::Serif,
+};
+pub const CLEAR: Look = Look {
+    sung: [0xCA, 0xB8, 0xD8],
+    past: [0x9E, 0xB2, 0x9E],
+    next: [0xA8, 0xCC, 0xB4],
+    mark: [0x8F, 0x87, 0x50],
+    on_mark: [0xF6, 0xF4, 0xE8],
+    depth: [0x7C, 0x76, 0x48],
+    glow: [[0xB0, 0xA4, 0x5E], [0xAA, 0xC6, 0xB2], [0xD2, 0xBE, 0xE0]],
+    ground: [0x17, 0x16, 0x11],
+    air: Air::Clear,
+    letters: Type::Bold,
+};
+pub const NEON: Look = Look {
+    sung: [0xE4, 0x02, 0xC4],
+    past: [0xCE, 0xD2, 0x1E],
+    next: [0x8A, 0x10, 0x78],
+    mark: [0xCE, 0xD2, 0x1E],
+    on_mark: [0x12, 0x02, 0x10],
+    depth: [0xE0, 0x4C, 0x3C],
+    glow: [[0xE6, 0x1E, 0xB4], [0xC8, 0xCC, 0x24], [0xDC, 0x40, 0x3C]],
+    ground: [0, 0, 0],
+    air: Air::Edge,
+    letters: Type::Heavy,
+};
+/// Ink on paper, without any light.
+pub const PAPER: Look = Look {
+    sung: [0xF6, 0x36, 0x02],
+    past: [0xBE, 0x8E, 0x22],
+    next: [0xBE, 0x8E, 0x22],
+    mark: [0xFE, 0xB2, 0x6A],
+    on_mark: [0xF6, 0x36, 0x02],
+    depth: [0xBE, 0x8E, 0x22],
+    glow: [[0xFE, 0xB2, 0x6A]; 3],
+    ground: [0xFF, 0xFB, 0xFA],
+    air: Air::Plain,
+    letters: Type::Wide,
+};
+
+/// The sets of colours Sir can choose, by name; a song without a cover takes one of them too.
+pub const SETS: [(&str, Look); 5] = [("ember", EMBER), ("haze", HAZE), ("clear", CLEAR), ("neon", NEON), ("paper", PAPER)];
+
+/// The set of that name.
+pub fn set_named(name: &str) -> Option<Look> {
+    SETS.iter().find(|(set, _)| set.eq_ignore_ascii_case(name.trim())).map(|(_, look)| *look)
+}
+
+impl Look {
+    /// The label's colour as that of a word: ink on paper, where the label's would hardly read.
+    pub fn third(&self) -> Rgb {
+        if self.air == Air::Plain { [0x30, 0x1C, 0x12] } else { self.mark }
+    }
+
+    /// On the way to another look (`x` 0-1): its light and its type at once, the colours by degrees.
+    pub fn mixed(&self, to: &Look, x: f32) -> Look {
+        let mix = |a: Rgb, b: Rgb| std::array::from_fn(|c| (f32::from(a[c]) + (f32::from(b[c]) - f32::from(a[c])) * x).round() as u8);
+        Look {
+            sung: mix(self.sung, to.sung),
+            past: mix(self.past, to.past),
+            next: mix(self.next, to.next),
+            mark: mix(self.mark, to.mark),
+            on_mark: mix(self.on_mark, to.on_mark),
+            depth: mix(self.depth, to.depth),
+            glow: std::array::from_fn(|k| mix(self.glow[k], to.glow[k])),
+            ground: mix(self.ground, to.ground),
+            ..*to
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------ the score ----
+
+/// A word and from when to when it is sung (s into the song), the phrase it stands in, and its
+/// place there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub text: String,
+    pub from: f32,
+    pub to: f32,
+    pub phrase: usize,
+    pub place: usize,
+    pub symbol: Option<&'static str>,
+    /// Set off from the others (on a label, or filling the screen): a phrase has one at most.
+    pub strong: bool,
+    /// What it does while it is sung, by what it means.
+    pub act: Option<Act>,
+    /// How many times it was said right before (na, na, na).
+    pub again: usize,
+}
+
+/// Words that belong together, until when they stand, and how they are shown.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Phrase {
+    pub first: usize,
+    pub n: usize,
+    pub from: f32,
+    pub until: f32,
+    pub kind: Kind,
+    /// Where styles take turns: what this one's words are set in, and whether the colours of the
+    /// sung word and of those before it change places.
+    pub letters: Option<Type>,
+    pub swapped: bool,
+}
+
+/// A song's words as they are shown.
+#[derive(Clone, Debug, PartialEq, Default)]
+pub struct Score {
+    pub words: Vec<Word>,
+    pub phrases: Vec<Phrase>,
+}
+
+/// A word stands on the screen this much before it is sung (s): its entrance lands on it.
+const EARLY: f32 = 0.05;
+/// Nobody sings two words in less (s): where they are timed closer and the line has the time, the
+/// second one waits.
+const LEAST: f32 = 0.08;
+/// The most words and letters a phrase holds.
+const WORDS: usize = 7;
+const LETTERS: usize = 36;
+/// How long a phrase stands after its last word when nothing follows (s).
+const STAYS: f32 = 2.2;
+/// A style of the mix holds at least this long (s), then goes with the phrase.
+const TURN: f32 = 1.7;
+
+fn letters(words: &[&str]) -> usize {
+    words.iter().map(|w| w.chars().count()).sum()
+}
+
+/// The words of a line and when each begins to be sung (0-1 of the line), by their letters.
+pub fn words_of(line: &str) -> Vec<(&str, f32)> {
+    let words: Vec<&str> = line.split_whitespace().collect();
+    let (total, mut before) = (letters(&words).max(1) as f32, 0.0);
+    words
+        .into_iter()
+        .map(|w| {
+            let at = before / total;
+            before += w.chars().count() as f32;
+            (w, at)
+        })
+        .collect()
+}
+
+/// A word as it is shown: without the signs that only a written line needs (what asks or calls
+/// out keeps its own). Nothing is left of a sign that stood alone.
+fn plain(word: &str) -> &str {
+    let word = word.trim_matches(|c: char| !c.is_alphanumeric() && !"!?'\u{2019}&+$€%#*".contains(c));
+    if word.contains(|c: char| c.is_alphanumeric() || c == '&') { word } else { "" }
+}
+
+/// The words of a line and from when to when each is sung: as they were timed, else spread over
+/// the line by their letters (it is sung over most of the time until the next, six seconds at
+/// most).
+fn sung(line: &Line, next: f32) -> Vec<(&str, f32, f32)> {
+    let words = words_of(&line.text);
+    if words.len() == line.words.len() {
+        return words.into_iter().zip(&line.words).map(|((w, _), (from, to))| (w, *from, *to)).collect();
+    }
+    let length = ((next - line.at) * 0.85).clamp(0.5, 6.0);
+    let at = |i: usize| line.at + length * words.get(i).map_or(1.0, |w| w.1);
+    words.iter().enumerate().map(|(i, (w, _))| (*w, at(i), at(i + 1))).collect()
+}
+
+/// Where a line is cut into phrases (the first word of each): halved where a comma stands near
+/// the middle, until each half is short.
+fn cuts(words: &[&str], first: usize, into: &mut Vec<usize>) {
+    let all = letters(words) as f32;
+    if words.len() <= WORDS && all <= LETTERS as f32 || words.len() < 4 {
+        into.push(first);
+        return;
+    }
+    let worth = |k: usize| {
+        let pause = words[k - 1].ends_with([',', ';', ':', '.', '!', '?', ')']) || words[k].starts_with('(');
+        (letters(&words[..k]) as f32 / all - 0.5).abs() - if pause { 0.3 } else { 0.0 }
+    };
+    let k = (2..words.len() - 1).min_by(|a, b| worth(*a).total_cmp(&worth(*b))).unwrap_or(words.len() / 2);
+    cuts(&words[..k], first, into);
+    cuts(&words[k..], first + k, into);
+}
+
+/// The song's words as they are shown, in those styles in turn.
+/// `seed` is the song's own number (`seed`), so it always looks the same.
+pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
+    let others = others_words(lyrics);
+    let lines: Vec<&Line> = lyrics.lines.iter().filter(|l| l.text.chars().any(char::is_alphanumeric)).collect();
+    // (When each phrase would begin by its line alone: the styles take turns by that, so none
+    // changes under Sir's eyes as Whisper works the words' own times in.)
+    let (mut out, mut written) = (Score::default(), Vec::new());
+    for (i, line) in lines.iter().enumerate() {
+        let next = lines.get(i + 1).map_or(line.at + 8.0, |l| l.at);
+        let untimed = Line { words: Vec::new(), ..(*line).clone() };
+        let by_line: Vec<f32> = sung(&untimed, next).into_iter().filter(|w| !plain(w.0).is_empty()).map(|w| w.1).collect();
+        // (Cut into phrases by the line as it is written, shown plain.)
+        let timed: Vec<_> = sung(line, next).into_iter().filter(|w| !plain(w.0).is_empty()).collect();
+        let words: Vec<&str> = timed.iter().map(|w| w.0).collect();
+        let mut starts = Vec::new();
+        cuts(&words, 0, &mut starts);
+        for (k, start) in starts.iter().enumerate() {
+            let end = starts.get(k + 1).copied().unwrap_or(words.len());
+            let (first, phrase) = (out.words.len(), out.phrases.len());
+            // (One word is set off now and then: the longest, where the phrase has others.)
+            let strong = (seed.wrapping_add(phrase as u64 * 7) % 5 < 3 && end - start > 1).then(|| (*start..end).max_by_key(|j| letters(&words[*j..=*j]).min(9) * 8 + (*j + phrase) % 8)).flatten();
+            for j in *start..end {
+                let (text, from, to) = (plain(timed[j].0), timed[j].1, timed[j].2);
+                // (A line that runs on into the next is over as that one begins.)
+                let last = out.words.last().map_or(0.0, |w: &Word| w.from);
+                let from = (from - EARLY).max(if j > 0 { last + LEAST } else { 0.0 }).min(next - EARLY - 0.04 * (words.len() - j) as f32).max(last + 0.01);
+                let again = out.words.last().filter(|w| w.text.eq_ignore_ascii_case(text) && from - w.from < 2.0).map_or(0, |w| w.again + 1);
+                let meant = !others.contains(&&*stem(text));
+                out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: act(text).filter(|_| meant), again });
+            }
+            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false });
+            written.push(by_line[*start]);
+        }
+    }
+    let (mut pack, mut since) = (Pack::new(turns, seed), f32::MIN);
+    let mut now = pack.next();
+    for i in 0..out.phrases.len() {
+        let next = out.phrases.get(i + 1).map_or(f32::MAX, |p| p.from);
+        let p = &mut out.phrases[i];
+        if since == f32::MIN {
+            since = written[i];
+        } else if written[i] - since >= TURN {
+            (now, since) = (pack.next(), written[i]);
+        }
+        (p.kind, p.letters, p.swapped) = now;
+        p.until = next.min(out.words[p.first + p.n - 1].to + STAYS);
+    }
+    out
+}
+
+/// The styles that take turns as a pack of cards: shuffled, gone through, shuffled again, and
+/// none so soon after it was there. Each turn has its own type and its own use of the colours,
+/// so a style that comes back looks another.
+struct Pack<'a> {
+    cards: &'a [Kind],
+    left: Vec<Kind>,
+    last: Vec<Kind>,
+    chance: u64,
+}
+
+impl<'a> Pack<'a> {
+    fn new(cards: &'a [Kind], seed: u64) -> Self {
+        Self { cards, left: Vec::new(), last: Vec::new(), chance: seed | 1 }
+    }
+
+    /// One of `n`, the same one for the same song.
+    fn one_of(&mut self, n: usize) -> usize {
+        self.chance ^= self.chance << 13;
+        self.chance ^= self.chance >> 7;
+        self.chance ^= self.chance << 17;
+        (self.chance >> 24) as usize % n
+    }
+
+    fn next(&mut self) -> (Kind, Option<Type>, bool) {
+        if let [only] = self.cards {
+            return (*only, None, false);
+        }
+        // (The last few are passed over; when no others are left, the pack is shuffled anew.)
+        let others = |left: &[Kind], last: &[Kind]| -> Vec<usize> { (0..left.len()).filter(|i| !last.contains(&left[*i])).collect() };
+        let mut open = others(&self.left, &self.last);
+        if open.is_empty() {
+            self.left = self.cards.to_vec();
+            open = others(&self.left, &self.last);
+        }
+        let card = open[self.one_of(open.len())];
+        let kind = self.left.swap_remove(card);
+        self.last.push(kind);
+        if self.last.len() > (self.cards.len() / 2).min(4) {
+            self.last.remove(0);
+        }
+        const OTHER: [Type; 12] = [Type::Heavy, Type::Bold, Type::Serif, Type::Wide, Type::Narrow, Type::Narrow, Type::Retro, Type::Retro, Type::Marker, Type::Brush, Type::Sign, Type::Sign];
+        let letters = (self.one_of(9) >= 4).then(|| OTHER[self.one_of(OTHER.len())]);
+        (kind, letters, self.one_of(3) == 0)
+    }
+}
+
+impl Score {
+    /// The phrase that stands at `t`, and the last word begun: None between phrases.
+    pub fn at(&self, t: f32) -> Option<(usize, usize)> {
+        let word = self.words.partition_point(|w| w.from <= t).checked_sub(1)?;
+        let phrase = self.words[word].phrase;
+        (t < self.phrases[phrase].until).then_some((phrase, word))
+    }
+
+    /// When the next phrase begins after `t`.
+    pub fn next(&self, t: f32) -> Option<f32> {
+        self.phrases.iter().map(|p| p.from).find(|from| *from > t)
+    }
+}
+
+/// A song's own number: the same song always gets the same one, on every PC and every start.
+pub fn seed(title: &str, artist: &str) -> u64 {
+    let mut h = format!("{}\u{1f}{}", title.trim().to_lowercase(), artist.trim().to_lowercase()).bytes().fold(0xcbf2_9ce4_8422_2325_u64, |h, b| (h ^ u64::from(b)).wrapping_mul(0x100_0000_01b3));
+    // (Mixed, so a title one letter apart is another look altogether.)
+    h ^= h >> 33;
+    h = h.wrapping_mul(0xff51_afd7_ed55_8ccd);
+    h ^ h >> 33
+}
+
+// ---------------------------------------------------------------------------- the symbols ----
+
+/// The symbol that stands beside a word, and the words it stands beside.
+const SYMBOLS: &str = "
+\u{2B50} star stars stern sterne
+\u{1F319} moon moonlight mond mondlicht
+\u{2600} sun sunshine sunlight summer sonne sonnenschein sommer
+\u{1F327} rain raining regen
+\u{2744} snow winter cold frozen schnee kalt
+\u{26A1} lightning thunder electric power energy blitz donner strom
+\u{1F525} fire burn burning burns flame flames hot feuer brennen brennt flammen heiß
+\u{1F30A} wave waves ocean sea water river meer welle wellen wasser fluss
+\u{1F308} rainbow regenbogen
+\u{2601} cloud clouds sky wolke wolken
+\u{1F30D} world earth welt erde
+\u{1F3D9} city town downtown stadt
+\u{1F3E0} home house haus zuhause heim
+\u{1F6AA} door doors tür türen
+\u{1F6E3} road highway street streets straße straßen
+\u{1F5FA} map karte
+\u{1F697} car cars drive driving auto fahren
+\u{2708} plane fly flying flight fliegen flieg flugzeug
+\u{1F682} train zug
+\u{26F5} boat ship sail boot schiff
+\u{1F680} rocket space rakete
+\u{1F483} dance dancing dancer tanz tanzen tanzt
+\u{1F389} party celebrate feier feiern
+\u{1F3B5} music song songs melody musik lied lieder melodie
+\u{1F3A4} sing singing singer mic voice singen stimme
+\u{1F3B8} guitar rock gitarre
+\u{1F941} drum drums beat trommel
+\u{1F4FB} radio
+\u{2764} love loving lover heart hearts liebe herz herzen lieben
+\u{1F494} heartbreak heartbroken herzschmerz
+\u{1F48B} kiss kisses kissing lips kuss küsse küssen lippen
+\u{1F440} eyes eye augen auge
+\u{270B} hand hands hände
+\u{1F463} feet step steps walk walking füße schritte
+\u{1F9E0} mind brain head kopf
+\u{1F480} dead death die skull tod tot sterben
+\u{1F47B} ghost ghosts geist geister
+\u{1F608} devil demon demons hell teufel hölle
+\u{1F607} angel angels heaven engel himmel
+\u{1F64F} pray prayer god lord bete gott
+\u{1F451} king queen crown könig königin krone
+\u{1F48E} diamond diamonds gold golden diamanten
+\u{1F4B0} money cash rich geld reich
+\u{1F3C6} win winner champion sieger
+\u{1F3AE} game games spiel
+\u{1F511} key keys schlüssel
+\u{23F0} time clock hour hours zeit uhr stunde stunden
+\u{1F4C5} day days monday friday saturday sunday tag tage
+\u{1F303} night nights midnight tonight nacht nächte mitternacht
+\u{1F305} morning sunrise dawn sunset morgen
+\u{1F4A4} sleep sleeping dream dreams dreaming schlaf schlafen traum träume träumen
+\u{1F6CF} bed bett
+\u{1F377} wine drink drunk wein
+\u{1F37A} beer bier
+\u{2615} coffee kaffee
+\u{1F36C} sweet candy sugar honey süß zucker
+\u{1F339} rose roses flower flowers rosen blume blumen
+\u{1F331} life live alive grow leben lebt
+\u{1F333} tree trees forest baum bäume wald
+\u{1F98B} butterfly butterflies schmetterling schmetterlinge
+\u{1F426} bird birds vogel vögel
+\u{1FABD} wing wings flügel
+\u{1F43A} wolf wolves
+\u{1F981} lion löwe
+\u{1F40D} snake schlange
+\u{1F40E} horse horses pferd pferde
+\u{1F436} dog dogs hund
+\u{1F431} cat katze
+\u{1F54A} free freedom peace frei freiheit frieden
+\u{1F4A7} tear tears cry crying träne tränen weinen
+\u{1F60A} smile smiling happy lächeln glücklich glück
+\u{1F4AC} talk talking word words wort worte reden
+\u{2709} letter letters message brief
+\u{1F4F1} phone call calling telefon
+\u{1F4F7} picture pictures photo camera bild bilder foto
+\u{1F4D6} book story page buch geschichte
+\u{270F} write writing draw schreiben schreib
+\u{1F4A1} light lights licht lichter
+\u{2728} magic shine shining sparkle magie
+\u{1FA9E} mirror spiegel
+\u{1F457} dress kleid
+\u{1F45F} shoes schuhe
+\u{1F48D} ring
+\u{1F381} gift present geschenk
+\u{1F4A3} bomb dynamite bombe
+\u{1F5E1} knife sword blade messer
+\u{1F3DD} island beach insel strand
+\u{26F0} mountain mountains hill berg berge
+\u{1F4AA} strong stronger strength stark kraft
+\u{1F44A} fight fighting fighter kampf kämpfen
+\u{1F3C3} run running runaway laufen rennen lauf
+\u{1F91D} friend friends freund freunde
+\u{1F476} baby child kind
+\u{1F32A} storm tornado sturm
+\u{26D3} chain chains ketten
+\u{1F514} bell bells glocke glocken
+\u{1F3AC} movie film
+\u{1FA78} blood blut
+\u{1F9B4} bone bones knochen
+\u{1F47D} alien
+\u{1FA90} planet galaxy universe universum
+\u{1F9CA} ice eis
+\u{1F916} robot machine maschine";
+
+/// The symbol for a word of the song, if it has one.
+pub fn symbol(word: &str) -> Option<&'static str> {
+    static BY_WORD: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {
+        SYMBOLS.lines().filter_map(|l| l.split_once(' ')).flat_map(|(symbol, words)| words.split(' ').map(move |w| (w, symbol))).collect()
+    });
+    BY_WORD.get(&*stem(word)).copied()
+}
+
+/// The words of the two tables that mean something else in this song's language: no skull stands
+/// beside a German "die", and no child beside "kind of". The small words tell the language; in a
+/// third one neither is meant.
+fn others_words(lyrics: &Lyrics) -> Vec<&'static str> {
+    const ENGLISH: &str = "die hell fast fall falls fell gift ran drum lies bell";
+    const GERMAN: &str = "kind lied brief boot tag spring fort stark strand tot";
+    let count = |small: &[&str]| lyrics.lines.iter().flat_map(|l| l.text.split_whitespace()).filter(|w| small.iter().any(|s| s.eq_ignore_ascii_case(w))).count();
+    let (english, german) = (count(&["the", "and", "you", "my", "it's", "don't"]), count(&["und", "ich", "nicht", "der", "das", "ist", "mich"]));
+    let mut others = Vec::new();
+    if german >= english {
+        others.extend(ENGLISH.split(' '));
+    }
+    if english >= german {
+        others.extend(GERMAN.split(' '));
+    }
+    others
+}
+
+/// A word as the two tables have it: "sun's", "SUN!" and "sun" are one, and so are "burnin'" and
+/// "burning".
+fn stem(word: &str) -> String {
+    let word = word.trim_start_matches(|c: char| !c.is_alphanumeric()).to_lowercase().replace('\u{2019}', "'");
+    let word = word.trim_end_matches(|c: char| !c.is_alphanumeric() && c != '\'');
+    match word.strip_suffix("in'") {
+        Some(doing) if doing.chars().count() > 1 => format!("{doing}ing"),
+        _ => word.split('\'').next().unwrap_or_default().to_string(),
+    }
+}
+
+// ------------------------------------------------------------------------ what words do ----
+
+/// What a word does while it is sung, by what it means (`gui_party_acts` draws it).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Act {
+    /// It burns, freezes, bleeds, weeps, stands in the rain, swims.
+    Fire,
+    Ice,
+    Blood,
+    Tears,
+    Rain,
+    Wave,
+    /// Its letters drop in, or float up.
+    Fall,
+    Rise,
+    /// It cracks and its pieces drift apart; it trembles under rings of sound; it bursts.
+    Break,
+    Shake,
+    Burst,
+    /// It beats like a heart, gleams like gold, stands in the dark under a lamp.
+    Love,
+    Shine,
+    Dark,
+    /// Its letters turn about; it tears along; they hop.
+    Spin,
+    Speed,
+    Dance,
+    /// It blows away as dust, throws lightning, loses its picture.
+    Fade,
+    Shock,
+    Glitch,
+    /// Coins rain, notes rise.
+    Rich,
+    Music,
+    /// It swells, shrinks, sways double, nods off.
+    Grow,
+    Shrink,
+    Drunk,
+    Sleep,
+}
+
+/// What the words do, in English and German.
+const ACTS: [(Act, &str); 26] = [
+    (Act::Fire, "fire fires burn burning burns burned burnt flame flames hot heat hell feuer brennen brennt brenn brenne brennend flamme flammen heiß hitze hölle glut"),
+    (Act::Ice, "cold ice icy frozen freeze freezing froze winter snow snowing chill kalt kalte kälte eis frost frieren friert schnee gefroren eiskalt"),
+    (Act::Blood, "blood bleed bleeding bleeds bloody kill killer knife blut bluten blutet töten messer"),
+    (Act::Tears, "tear tears cry crying cried cries weep weeping melt melting sad träne tränen weinen weint weine weinst schmelzen schmilzt traurig"),
+    (Act::Rain, "rain raining rainy rains storm stormy regen regnet sturm gewitter"),
+    (Act::Wave, "wave waves water ocean sea river swim swimming drown drowning drowned flow sail welle wellen wasser meer fluss schwimmen ertrinken ozean"),
+    (Act::Fall, "fall falling falls fell fallen down drop drops dropped dropping below fällt falle runter unten nieder"),
+    (Act::Rise, "rise rising up fly flying flies flight high higher sky skies heaven wings float floating fliegen fliegt flieg fliege hoch höher himmel flügel oben steigen schweben"),
+    (Act::Break, "break breaking breaks broke broken shatter shattered crash crashing crack cracked smash heartbreak heartbroken brechen bricht zerbrochen kaputt gebrochen zerbricht"),
+    (Act::Shake, "shake shaking loud louder scream screaming shout bass boom bang earthquake noise roar rumble laut lauter schrei schreien schreit beben bebt krach wackelt"),
+    (Act::Burst, "explode explodes explosion bomb dynamite blow party celebrate fireworks surprise explodieren bombe feier feiern knall knallt"),
+    (Act::Love, "love loves loving lover loved heart hearts kiss kisses kissing kissed liebe lieben liebst liebt herz herzen kuss küsse küssen verliebt"),
+    (Act::Shine, "shine shining shines star stars gold golden diamond diamonds glitter sparkle sun sunshine sunlight light lights bright brighter magic glow glowing stern sterne sonne licht lichter glanz glänzen scheinen scheint leuchten leuchtet"),
+    (Act::Dark, "dark darkness darker night nights midnight black shadow shadows blind moon moonlight dunkel dunkelheit nacht nächte schwarz schatten mond"),
+    (Act::Spin, "spin spinning spins turn turning turned turns around round circle circles twist twisted roll rolling dizzy wheel drehen dreh dreht rund kreis rollen"),
+    (Act::Speed, "run running runs ran fast faster drive driving race racing speed rush quick hurry ride riding rennen renn rennt laufen lauf schnell schneller fahren fahr rasen"),
+    (Act::Dance, "dance dancing dances dancer move moving moves jump jumping bounce bouncing groove tanz tanzen tanzt tanze spring springen springt beweg bewegen"),
+    (Act::Fade, "gone away goodbye bye lost lose losing disappear vanish ghost ghosts smoke dust memory memories forget forgotten forgot dream dreams dreaming weg fort verloren vergessen geist rauch staub traum träume träumen"),
+    (Act::Shock, "electric electricity lightning thunder shock power energy voltage strom blitz blitze donner energie elektrisch"),
+    (Act::Glitch, "glitch crazy insane mad madness wrong lie lies liar lying error robot computer machine sick verrückt wahnsinn falsch lüge lügen irre krank maschine"),
+    (Act::Rich, "money cash rich dollar dollars bag bags bank millions million billion geld reich millionen kohle"),
+    (Act::Music, "music song songs sing singing sings sang melody beat beats radio guitar musik lied lieder singen singt melodie gitarre"),
+    (Act::Grow, "big bigger biggest huge giant grow growing grows everything world forever strong stronger groß größer riesig wachsen alles welt ewig stark"),
+    (Act::Shrink, "small smaller little tiny alone lonely quiet whisper nothing less klein kleiner leise allein einsam nichts weniger"),
+    (Act::Drunk, "drunk drink drinking drinks wine beer whiskey vodka drugs tequila betrunken trinken trink wein bier wodka"),
+    (Act::Sleep, "sleep sleeping tired asleep bed schlafen schlaf schläft müde bett"),
+];
+
+/// What a word of the song does while it is sung, if it does anything.
+fn act(word: &str) -> Option<Act> {
+    static BY_WORD: LazyLock<HashMap<&'static str, Act>> = LazyLock::new(|| ACTS.iter().flat_map(|(act, words)| words.split(' ').map(|w| (w, *act))).collect());
+    BY_WORD.get(&*stem(word)).copied()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn song(lines: &[(f32, &str)]) -> Lyrics {
+        Lyrics { lines: lines.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), checked: true }
+    }
+
+    /// Short phrases in order, each word in its time, whatever the lines are: a long one, one that
+    /// runs into the next, backing words in brackets, a line of signs alone, a break.
+    #[test]
+    fn a_song_becomes_short_phrases_in_time() {
+        let s = score(&song(&[(10.0, "One two three"), (14.0, "Every word in a colour of its own, and the bass shakes the whole room down"), (14.9, "Max (you know) Mustermann"), (16.0, "\u{266A}"), (40.0, "One more time"), (41.0, "Hey")]), &Kind::turns(""), 5);
+        assert!(s.words.windows(2).all(|w| w[1].from > w[0].from && w[1].from - w[0].from < 30.0), "in order");
+        assert!(s.words.iter().all(|w| w.to > w.from && !w.text.contains('\u{266A}')));
+        for p in &s.phrases {
+            let words: Vec<&str> = s.words[p.first..p.first + p.n].iter().map(|w| w.text.as_str()).collect();
+            assert!(p.n <= WORDS && (letters(&words) <= LETTERS || p.n < 4), "short: {words:?}");
+            assert!(p.until > s.words[p.first + p.n - 1].from && s.words[p.first..p.first + p.n].iter().enumerate().all(|(i, w)| w.place == i));
+            assert!(s.words[p.first..p.first + p.n].iter().filter(|w| w.strong).count() <= 1);
+        }
+        assert!((s.words[0].from - (10.0 - EARLY)).abs() < 1e-3, "a breath early");
+        // (The line that the next one cuts short is said before it.)
+        let cut = s.words.iter().rposition(|w| w.text == "down").unwrap();
+        assert!(s.words[cut].from < 14.9 && s.words[cut + 1].text == "Max");
+        assert_eq!(s.at(5.0), None, "before the singing");
+        assert_eq!(s.at(30.0), None, "in the break");
+        assert_eq!(s.next(30.0), Some(40.0 - EARLY));
+        assert_eq!(s.at(40.1).map(|(_, w)| s.words[w].text.as_str()), Some("One"));
+        assert_eq!((s.at(99.0), s.next(99.0)), (None, None), "over");
+        assert_eq!(score(&song(&[]), &Kind::turns(""), 1), Score::default());
+    }
+
+    /// Words that were timed one by one keep their times.
+    #[test]
+    fn timed_words_keep_their_times() {
+        let mut lyrics = song(&[(10.0, "One two three"), (20.0, "Four")]);
+        lyrics.lines[0].words = vec![(10.0, 10.4), (12.5, 13.0), (13.0, 15.0)];
+        let s = score(&lyrics, &Kind::turns(""), 1);
+        assert!(s.words.iter().zip([10.0, 12.5, 13.0, 20.0]).all(|(w, at)| (w.from - (at - EARLY)).abs() < 1e-3), "{:?}", s.words);
+        lyrics.lines[0].words = vec![(10.0, 10.4), (12.5, 12.51), (12.51, 15.0)];
+        let s = score(&lyrics, &Kind::turns(""), 1);
+        assert!((s.words[2].from - s.words[1].from - LEAST).abs() < 1e-3, "timed on one another, they come one after the other");
+    }
+
+    /// As Whisper works the words' times in while a song plays, no phrase changes its style.
+    #[test]
+    fn words_timed_later_leave_the_styles_as_they_are() {
+        let lines: Vec<(f32, String)> = (0..60).map(|i| (10.0 + i as f32 * 2.9, format!("Word number {i}, and then a good many others, until the line is over"))).collect();
+        let mut lyrics = song(&lines.iter().map(|(at, text)| (*at, text.as_str())).collect::<Vec<_>>());
+        let kinds = |lyrics: &Lyrics| score(lyrics, &Kind::turns(""), 9).phrases.iter().map(|p| p.kind).collect::<Vec<_>>();
+        let before = kinds(&lyrics);
+        for (i, line) in lyrics.lines.iter_mut().enumerate() {
+            let n = line.text.split_whitespace().count();
+            line.words = (0..n).map(|w| { let at = line.at + 0.3 + (w as f32 / n as f32).powf(0.5 + (i % 4) as f32 * 0.5) * 2.2; (at, at + 0.1) }).collect();
+        }
+        assert_eq!(kinds(&lyrics), before);
+    }
+
+    /// The styles take turns, every two seconds or so and never within a phrase: each comes once
+    /// before any comes again, and none right after it was there. A pinned one stays as it is.
+    #[test]
+    fn the_styles_take_turns_unless_one_is_pinned() {
+        let lines: Vec<(f32, &str)> = (0..400).map(|i| (10.0 + i as f32 * 1.1, "One two three")).collect();
+        let score = |style: &str, seed: u64| score(&song(&lines), &Kind::turns(style), seed);
+        let shown = |style: &str| { let mut shown: Vec<Kind> = score(style, 3).phrases.iter().map(|p| p.kind).collect(); shown.dedup(); shown };
+        let every = shown(EVERY);
+        assert_eq!(every.len(), 200, "every other phrase");
+        assert!(Kind::all().all(|k| every[..NAMES.len()].contains(&k)), "every style comes up: {every:?}");
+        let mixed = shown("");
+        let glowing = mixed[..64].iter().filter(|k| GLOW.contains(k)).count();
+        assert!((28..=36).contains(&glowing), "half of them are made for the glow: {glowing}");
+        assert!(OTHERS.iter().all(|k| mixed.contains(k)) && shown(GLOWING).iter().all(|k| GLOW.contains(k)));
+        for shown in [every, mixed] {
+            assert!(shown.windows(5).all(|w| !w[1..].contains(&w[0])), "none so soon again: {shown:?}");
+        }
+        // (A style that comes back looks another.)
+        let mix = score("", 3);
+        assert!(mix.phrases.iter().filter_map(|p| p.letters.map(|l| format!("{l:?}"))).collect::<std::collections::HashSet<_>>().len() == 9 && mix.phrases.iter().any(|p| p.swapped));
+        for kind in Kind::all() {
+            assert!(score(kind.name(), 3).phrases.iter().all(|p| p.kind == kind && p.letters.is_none() && !p.swapped), "{kind:?}");
+        }
+        assert_eq!((Kind::named(""), Kind::named("fish eye"), Kind::named("purple")), (None, Some(Kind::Fisheye), None));
+        assert_eq!((Kind::named("neon signs"), Kind::named("Sticker"), Kind::named("equalizer")), (Some(Kind::NeonSign), Some(Kind::Stickers), Some(Kind::Equaliser)));
+        assert_eq!(score("", seed("A Song", "Max Mustermann")), score("", seed(" a song", "MAX MUSTERMANN")), "a song always looks the same");
+    }
+
+    /// A word is shown without the signs that only a written line needs.
+    #[test]
+    fn words_are_shown_plain() {
+        for (written, shown) in [("(\"Hello,\")", "Hello"), ("you?!", "you?!"), ("rock'n'roll;", "rock'n'roll"), ("burnin'", "burnin'"), ("\u{2014}", ""), ("...", ""), ("&", "&"), ("100%", "100%"), ("[Max]:", "Max")] {
+            assert_eq!(plain(written), shown, "{written}");
+        }
+        let s = score(&song(&[(10.0, "\"Well \u{2014} hello,\" na na NA")]), &[Kind::Reel], 1);
+        assert_eq!(s.words.iter().map(|w| (w.text.as_str(), w.again)).collect::<Vec<_>>(), [("Well", 0), ("hello", 0), ("na", 0), ("na", 1), ("NA", 2)]);
+    }
+
+    /// Every word that does something does one thing, and is found however the song writes it.
+    #[test]
+    fn words_do_what_they_say() {
+        let mut seen = HashMap::new();
+        for (what, words) in ACTS {
+            for word in words.split(' ') {
+                assert_eq!(seen.insert(word, what), None, "{word} is there twice");
+                assert_eq!(act(word), Some(what), "{word}");
+            }
+        }
+        assert_eq!((act("FIRE!"), act("burnin\u{2019}"), act("(heart's)"), act("the")), (Some(Act::Fire), Some(Act::Fire), Some(Act::Love), None));
+    }
+
+    /// Every word of each set reads on what it stands on.
+    #[test]
+    fn every_set_of_colours_reads() {
+        let c = |c: Rgb| eframe::egui::Color32::from_rgb(c[0], c[1], c[2]);
+        for (name, look) in SETS {
+            // (On paper the red and the gold are heavy letters, which read at less.)
+            let least = if look.air == Air::Plain { [2.6, 1.8] } else { [4.0, 2.0] };
+            for (what, word, ground) in [("sung", look.sung, look.ground), ("past", look.past, look.ground), ("on its label", look.on_mark, look.mark)] {
+                let held = crate::holo::contrast(c(word), c(ground));
+                assert!(held >= least[usize::from(what == "on its label")], "{name}, {what}: {held:.1}");
+            }
+        }
+    }
+
+    /// A word that is two in English and German is the one its song means; in other languages neither.
+    #[test]
+    fn a_word_means_what_its_song_means() {
+        let marked = |line: &str| score(&song(&[(10.0, line)]), &Kind::turns(""), 1).words.into_iter().filter(|w| w.symbol.is_some() || w.act.is_some()).map(|w| w.text).collect::<Vec<_>>();
+        assert_eq!(marked("Die Nacht ist kalt und hell"), ["Nacht", "kalt"]);
+        assert_eq!(marked("The kind of fire that will die"), ["fire", "die"]);
+        assert!(marked("Die kind").is_empty());
+    }
+
+    #[test]
+    fn a_word_has_its_symbol_in_both_languages() {
+        for (word, same) in [("Star", "stern"), ("\"Rain,\"", "Regen"), ("sun's", "Sonne"), ("LOVE!", "liebe")] {
+            assert!(symbol(word).is_some() && symbol(word) == symbol(same), "{word}");
+        }
+        assert_eq!((symbol("the"), symbol("")), (None, None));
+        for line in SYMBOLS.lines().skip(1) {
+            assert!(line.split(' ').count() > 1 && line.split(' ').next().is_some_and(|s| s.chars().count() == 1), "{line}");
+        }
+    }
+}

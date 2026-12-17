@@ -64,6 +64,9 @@ pub struct NowPlaying {
     /// When `position` was true. (Asking every player takes a while: the lyrics ran late by
     /// it while the moment the answer came was taken for this one, Sir's PC 2026-12-15.)
     pub position_at: Option<std::time::Instant>,
+    /// How long the track is (s), and how fast it plays (1 unless the player says).
+    pub length: Option<f32>,
+    pub rate: Option<f32>,
 }
 
 impl NowPlaying {
@@ -2441,6 +2444,22 @@ async fn session_control(op: SessionOp, player: &str) -> Result<String, String> 
     }
 }
 
+/// The cover of the song `title` as its player `app` hands it out: the picture's bytes.
+pub async fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
+    let (app, title) = (app.to_string(), title.to_string());
+    #[cfg(windows)]
+    return tokio::task::spawn_blocking(move || smtc::cover(&app, &title)).await.ok().flatten();
+    #[cfg(not(windows))]
+    {
+        let players = tokio::task::spawn_blocking(crate::media::mpris::all).await.ok()?;
+        let place = players.into_iter().find(|i| i.app == app && i.title == title).map(|i| i.cover).filter(|c| !c.is_empty())?;
+        if let Some(file) = place.strip_prefix("file://") {
+            return tokio::fs::read(crate::websearch::percent_decode(&file.replace('+', "%2B"))).await.ok();
+        }
+        Some(crate::image_viewer::http().get(&place).send().await.ok()?.error_for_status().ok()?.bytes().await.ok()?.to_vec())
+    }
+}
+
 /// What is playing now (the system's current media session).
 pub async fn now_playing() -> Option<NowPlaying> {
     sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")))
@@ -2566,6 +2585,8 @@ mod smtc {
             playing,
             position,
             position_at: Some(std::time::Instant::now()),
+            length: s.GetTimelineProperties().ok().and_then(|t| t.EndTime().ok()).map(|end| (end.Duration as f64 / 1e7) as f32).filter(|l| *l > 0.0),
+            rate: None,
         })
     }
 
@@ -2575,6 +2596,22 @@ mod smtc {
 
     pub fn sessions() -> Vec<NowPlaying> {
         run(|manager| all(manager).into_iter().map(|(_, d)| d).collect()).unwrap_or_default()
+    }
+
+    /// The cover of the song `title` in the session of `app`.
+    pub fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
+        let (app, title) = (app.to_string(), title.to_string());
+        run(move |manager| {
+            let (session, _) = all(manager).into_iter().find(|(_, d)| d.app == app && d.title == title)?;
+            let stream = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
+            let size = u32::try_from(stream.Size().ok()?).ok().filter(|s| (1..=16 << 20).contains(s))?;
+            let reader = windows::Storage::Streams::DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
+            reader.LoadAsync(size).ok()?.get().ok()?;
+            let mut bytes = vec![0; size as usize];
+            reader.ReadBytes(&mut bytes).ok()?;
+            Some(bytes)
+        })
+        .flatten()
     }
 
     /// Runs `op` on the session of `app` (or the playing / current one). None = no session.
@@ -2617,7 +2654,7 @@ async fn control_session(app: Option<String>, op: SessionOp) -> Result<Option<No
 #[cfg(not(windows))]
 async fn sessions() -> Vec<NowPlaying> {
     let all = tokio::task::spawn_blocking(crate::media::mpris::all).await.unwrap_or_default();
-    all.into_iter().map(|i| NowPlaying { app: i.app, playing: i.playing, title: i.title, artist: i.artist, album: i.album, position: i.position, position_at: Some(i.read) }).collect()
+    all.into_iter().map(|i| NowPlaying { app: i.app, playing: i.playing, title: i.title, artist: i.artist, album: i.album, position: i.position, position_at: Some(i.read), length: i.length, rate: i.rate }).collect()
 }
 
 #[cfg(not(windows))]
