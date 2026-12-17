@@ -198,8 +198,9 @@ fn request_repaint() {
 /// becomes one frame instead of one repaint per event.
 fn request_repaint_soon() {
     if let Some(ctx) = context() {
-        ctx.request_repaint_after_for(Duration::from_millis(16), ViewportId::ROOT);
-        board_due_in(Duration::from_millis(16));
+        let soon = if crate::party_lyrics::is_on() { BESIDE_PARTY } else { Duration::from_millis(16) };
+        ctx.request_repaint_after_for(soon, ViewportId::ROOT);
+        board_due_in(soon);
     }
 }
 
@@ -1520,11 +1521,13 @@ fn refresh_times() -> (i64, Duration) {
 /// (`x11::refreshes`), while they come at the fastest monitor's rate (`display_hz`); else from a
 /// train of refreshes at that rate. (The train alone ran at the rate rounded to whole hertz and
 /// at a phase of its own: it slid through the compositor's frames, and every few seconds a
-/// frame of his came a refresh late and the next two in one.)
+/// frame of his came a refresh late and the next two in one.) While the party lyrics show, those
+/// of their window count, at its monitor's rate.
 #[cfg(not(windows))]
 fn refresh_times() -> (i64, Duration) {
-    let counted = crate::x11::refreshes(SHARED.hwnd.load(Ordering::Acquire));
-    refresh_by(crate::x11::now_us() as f64, counted, 1e6 / f64::from(display_hz().clamp(30.0, 500.0)))
+    let board = || (SHARED.hwnd.load(Ordering::Acquire), 1e6 / f64::from(display_hz().clamp(30.0, 500.0)));
+    let (under, rate) = party_view::refreshes_under().unwrap_or_else(board);
+    refresh_by(crate::x11::now_us() as f64, crate::x11::refreshes(under), rate)
 }
 
 /// The number of the refresh at or before `now` and the time until the next one (microseconds):
@@ -6842,7 +6845,8 @@ impl HudApp {
         let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
         let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
-        let fps = if crate::party_lyrics::is_on() && !(busy || pointer || moving) { fps.min(1.0 / BESIDE_PARTY.as_secs_f32()) } else { fps };
+        // (The music itself keeps him `moving`.)
+        let fps = if crate::party_lyrics::is_on() && !(busy || pointer) { fps.min(1.0 / BESIDE_PARTY.as_secs_f32()) } else { fps };
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         board_due_in(Duration::from_secs_f32(1.0 / fps));
     }

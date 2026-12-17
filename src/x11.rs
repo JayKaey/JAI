@@ -602,17 +602,20 @@ pub fn displays() -> Vec<DisplayInfo> {
     list
 }
 
-/// The highest refresh rate (Hz) among the lit monitors (RandR: the mode each CRTC shows).
-pub fn fastest_refresh_hz() -> Option<u32> {
+/// The refresh rate (Hz) of the lit monitor at a place on the screen (`at`), or else the highest
+/// among them all (RandR: the mode each CRTC shows).
+pub fn refresh_hz(at: Option<[i32; 2]>) -> Option<f64> {
     let x = x()?;
     let res = x.conn.randr_get_screen_resources_current(x.root).ok()?.reply().ok()?;
+    let within = |v: i32, from: i16, long: u16| (i32::from(from)..i32::from(from) + i32::from(long)).contains(&v);
     res.crtcs
         .iter()
         .filter_map(|crtc| x.conn.randr_get_crtc_info(*crtc, res.config_timestamp).ok()?.reply().ok())
+        .filter(|crtc| at.is_none_or(|[px, py]| within(px, crtc.x, crtc.width) && within(py, crtc.y, crtc.height)))
         .filter_map(|crtc| res.modes.iter().find(|m| crtc.mode != 0 && m.id == crtc.mode))
         .filter(|m| m.htotal > 0 && m.vtotal > 0)
-        .map(|m| (f64::from(m.dot_clock) / (f64::from(m.htotal) * f64::from(m.vtotal))).round() as u32)
-        .max()
+        .map(|m| f64::from(m.dot_clock) / (f64::from(m.htotal) * f64::from(m.vtotal)))
+        .max_by(f64::total_cmp)
 }
 
 /// A monitor's work area: its rect cut by the desktop's (`_NET_WORKAREA`: x, y, w, h), or the

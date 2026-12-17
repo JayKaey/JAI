@@ -47,12 +47,46 @@ struct Shown<'a> {
     note: &'a str,
 }
 
+/// The lyrics' own window and how far its monitor's refreshes are apart (µs), while it stands.
+#[cfg(not(windows))]
+static WINDOW: Mutex<Option<(isize, f64)>> = Mutex::new(None);
+
+/// What all his windows keep to while the lyrics show (`refresh_times`): the board rests beside
+/// them, and a resting window's refreshes are not the screen's.
+#[cfg(not(windows))]
+pub(super) fn refreshes_under() -> Option<(isize, f64)> {
+    *WINDOW.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Looks for that window, every two seconds once it is found (Sir may send it to another monitor),
+/// and never on the thread that draws.
+#[cfg(not(windows))]
+fn find_window(rt: &Handle) {
+    static LOOKED: Mutex<Option<Instant>> = Mutex::new(None);
+    let mut looked = LOOKED.lock().unwrap_or_else(|e| e.into_inner());
+    if looked.is_some_and(|at| at.elapsed().as_millis() < if refreshes_under().is_some() { 2000 } else { 300 }) {
+        return;
+    }
+    *looked = Some(Instant::now());
+    rt.spawn_blocking(|| {
+        let stands = crate::x11::own_windows().into_iter().find(|w| w.title == party_lyrics::TITLE);
+        let found = stands.and_then(|w| Some((w.hwnd, 1e6 / crate::x11::refresh_hz(Some([(w.rect[0] + w.rect[2]) / 2, (w.rect[1] + w.rect[3]) / 2]))?)));
+        *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = found;
+    });
+}
+
 /// Opens it while it is on (closed by no longer being asked for).
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     if !party_lyrics::is_on() {
         *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        #[cfg(not(windows))]
+        {
+            *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        }
         return;
     }
+    #[cfg(not(windows))]
+    find_window(rt);
     let quiet = crate::platform::quiet_session();
     // (It opens on the monitor Sir works on and stays there until he sends it elsewhere: placed
     // by hand, so nobody's windows are pushed aside for it.)

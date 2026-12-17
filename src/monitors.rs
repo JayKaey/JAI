@@ -96,7 +96,7 @@ pub fn fastest_refresh_hz() -> Option<u32> {
     #[cfg(windows)]
     return crate::win32::fastest_refresh_hz();
     #[cfg(not(windows))]
-    crate::x11::fastest_refresh_hz()
+    crate::x11::refresh_hz(None).map(|hz| hz.round() as u32)
 }
 
 #[cfg(not(windows))]
