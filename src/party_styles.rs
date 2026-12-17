@@ -92,12 +92,6 @@ pub enum Kind {
     Blocks,
     /// A box that turns another side to Sir with every word.
     Tumble,
-    /// Words on a road that runs to the horizon.
-    Highway,
-    /// A board of flaps as in an old station.
-    Departures,
-    /// A game of square dots: the words are ledges, a small fellow jumps along them.
-    Arcade,
     /// The sea rises through the letters as the word is sung.
     Tide,
     /// The word gathers out of dust and blows away.
@@ -111,7 +105,7 @@ pub enum Kind {
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 49] = [
+const NAMES: [(Kind, &str); 46] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -153,9 +147,6 @@ const NAMES: [(Kind, &str); 49] = [
     (Kind::Stickers, "Stickers"),
     (Kind::Blocks, "Blocks"),
     (Kind::Tumble, "Tumble"),
-    (Kind::Highway, "Highway"),
-    (Kind::Departures, "Departures"),
-    (Kind::Arcade, "Arcade"),
     (Kind::Tide, "Tide"),
     (Kind::Stardust, "Stardust"),
     (Kind::Swing, "Swing"),
@@ -171,18 +162,17 @@ pub const GLOWING: &str = "Glow styles";
 pub const GLOW: [Kind; 7] = [Kind::Reel, Kind::FisheyeVisual, Kind::Ship, Kind::Fisheye, Kind::Torque, Kind::Warp, Kind::Visual];
 
 /// The others that come up then: those that are read across a room.
-const OTHERS: [Kind; 32] = [
+const OTHERS: [Kind; 29] = [
     Kind::Prism, Kind::Echo, Kind::Elastic, Kind::Scatter, Kind::Portal, Kind::Rush, Kind::Mosaic, Kind::Slant, Kind::Recoil, Kind::Glide, Kind::Flex, Kind::Broadside, Kind::Stomp, Kind::Hinge,
-    Kind::Orbit, Kind::Tunnel, Kind::Spiral, Kind::Kaleidoscope, Kind::Ticker, Kind::Ribbons, Kind::Poster, Kind::Stickers, Kind::Blocks, Kind::Tumble, Kind::Highway, Kind::Departures, Kind::Arcade,
+    Kind::Orbit, Kind::Tunnel, Kind::Spiral, Kind::Kaleidoscope, Kind::Ticker, Kind::Ribbons, Kind::Poster, Kind::Stickers, Kind::Blocks, Kind::Tumble,
     Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign, Kind::Equaliser,
 ];
 
 /// Those in which the line stands while its words come: what is sung quickly can be read in them.
 /// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
 /// that never came to rest: Sir, 2026-12-17.)
-const CALM: [Kind; 15] = [
+const CALM: [Kind; 13] = [
     Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
-    Kind::Departures, Kind::Arcade,
 ];
 
 impl Kind {
@@ -1062,7 +1052,7 @@ mod tests {
             let s = score(&lyrics, &Kind::turns(style), 3);
             assert!(s.phrases.iter().step_by(3).all(|p| CALM.contains(&p.kind)), "{style}: a quick line in a style for quick ones");
             assert!(s.phrases.iter().any(|p| !CALM.contains(&p.kind)), "{style}: the others have their turns");
-            assert!(s.phrases.iter().step_by(3).map(|p| p.kind).collect::<std::collections::HashSet<_>>().len() > 7, "{style}: and not always the same one");
+            assert!(s.phrases.iter().step_by(3).map(|p| p.kind).collect::<std::collections::HashSet<_>>().len() > 5, "{style}: and not always the same one");
         }
         assert!(score(&lyrics, &Kind::turns(GLOWING), 3).phrases.iter().all(|p| GLOW.contains(&p.kind)), "what Sir keeps stays");
         // (A line that turns out quick while the song plays changes its own turn, and no later one.)

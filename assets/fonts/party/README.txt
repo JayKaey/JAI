@@ -18,9 +18,9 @@ RedHatDisplay-Light, -Regular, -Black, -BlackItalic
     cut out of the variable font.
 BarlowCondensed-ExtraBold
     Barlow Condensed by Jeremy Tribby, unchanged (BarlowCondensed.OFL.txt).
-Shrikhand-Regular, KaushanScript-Regular, Bungee-Regular, Monoton-Regular, PressStart2P-Regular
-    Shrikhand by Jonny Pinhorn, Kaushan Script by Pablo Impallari, Bungee by David Jonathan Ross,
-    Monoton by Vernon Adams and Press Start 2P by CodeMan38, unchanged (each with its .OFL.txt).
+Shrikhand-Regular, KaushanScript-Regular, Bungee-Regular, Monoton-Regular
+    Shrikhand by Jonny Pinhorn, Kaushan Script by Pablo Impallari, Bungee by David Jonathan Ross and
+    Monoton by Vernon Adams, unchanged (each with its .OFL.txt).
 PermanentMarker-Regular
     Permanent Marker by Font Diner, unchanged, under the Apache License
     (PermanentMarker.LICENSE.txt).

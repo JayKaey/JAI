@@ -33,13 +33,12 @@ pub(super) enum Face {
     Brush,
     Sign,
     Tubes,
-    Pixel,
     Symbols,
     /// Greek, Cyrillic and what else the others lack.
     Other,
 }
 
-static FONTS: LazyLock<[Font; 20]> = LazyLock::new(|| {
+static FONTS: LazyLock<[Font; 19]> = LazyLock::new(|| {
     [
         &include_bytes!("../assets/fonts/party/JAI-PartyHeavy.ttf")[..],
         include_bytes!("../assets/fonts/party/JAI-PartyHeavySlanted.ttf"),
@@ -58,7 +57,6 @@ static FONTS: LazyLock<[Font; 20]> = LazyLock::new(|| {
         include_bytes!("../assets/fonts/party/KaushanScript-Regular.ttf"),
         include_bytes!("../assets/fonts/party/Bungee-Regular.ttf"),
         include_bytes!("../assets/fonts/party/Monoton-Regular.ttf"),
-        include_bytes!("../assets/fonts/party/PressStart2P-Regular.ttf"),
         include_bytes!("../assets/fonts/party/JAI-PartySymbols.ttf"),
         include_bytes!("../assets/fonts/party/InterDisplay-Black.ttf"),
     ]
@@ -155,7 +153,7 @@ pub(super) fn text(face: Face, word: &str) -> Rc<Text> {
 /// The letters of a word from left to right.
 // shortcut: Hebrew and Arabic run right to left but Arabic letters are not joined, and Indic ones
 // not composed; a shaper (rustybuzz) when a song needs it.
-pub(super) fn in_order(word: &str) -> Vec<char> {
+fn in_order(word: &str) -> Vec<char> {
     let back = word.chars().any(|c| matches!(c, '\u{590}'..='\u{8FF}'));
     if back { word.chars().rev().collect() } else { word.chars().collect() }
 }
@@ -576,7 +574,7 @@ mod tests {
     #[test]
     fn a_bent_letter_is_covered_once() {
         let mut worst: Vec<(f32, Face, char, usize, f32)> = Vec::new();
-        for face in [Face::Heavy, Face::HeavySlanted, Face::Bold, Face::BoldSlanted, Face::Serif, Face::Wide, Face::Narrow, Face::Plain, Face::Light, Face::WideSlanted, Face::Didone, Face::Book, Face::Retro, Face::Marker, Face::Brush, Face::Sign, Face::Tubes, Face::Pixel] {
+        for face in [Face::Heavy, Face::HeavySlanted, Face::Bold, Face::BoldSlanted, Face::Serif, Face::Wide, Face::Narrow, Face::Plain, Face::Light, Face::WideSlanted, Face::Didone, Face::Book, Face::Retro, Face::Marker, Face::Brush, Face::Sign, Face::Tubes] {
             for c in ('0'..='9').chain('A'..='Z').chain('a'..='z').chain("ÄÖÜäöüß&?!'".chars()) {
                 let word = text(face, &c.to_string());
                 for (shape, _) in &word.letters {

@@ -627,9 +627,6 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Stickers => print::stickers(&mut cx, phrase),
                 Kind::Blocks => solid::blocks(&mut cx, phrase),
                 Kind::Tumble => solid::tumble(&mut cx, phrase),
-                Kind::Highway => solid::highway(&mut cx, phrase),
-                Kind::Departures => solid::departures(&mut cx, phrase),
-                Kind::Arcade => solid::arcade(&mut cx, phrase),
                 Kind::Tide => matter::tide(&mut cx, phrase),
                 Kind::Stardust => matter::stardust(&mut cx, phrase),
                 Kind::Swing => matter::swing(&mut cx, phrase),
@@ -641,7 +638,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
     }
     // (Nothing ever stands quite still: the eye floats, and the beat brings it nearer. A picture
     // that fills the screen is only come nearer to, or its edges would show.)
-    let full = phrase.is_some_and(|p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Highway | Kind::Tide | Kind::NeonSign | Kind::Equaliser));
+    let full = phrase.is_some_and(|p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser));
     let float = |pace: f32, from: f32| if full { 0.0 } else { (t * pace + from).sin() };
     let (mut turn, mut near) = (0.011 * float(0.71, 0.0) + 0.005 * float(1.27, 1.7), 1.012 + 0.01 * float(0.83, 0.8) + 0.024 * s.kick);
     let mut by = vec2(15.0 * float(0.67, 2.1), 10.0 * float(0.91, 0.4));

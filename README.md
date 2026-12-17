@@ -622,7 +622,7 @@ stand out in the cover, each as light as it takes to look like itself; a song wi
 four sets; the next song's colours come up over the last one's). The words come in short phrases,
 each word as it is sung, and at every line or two one style hands over to the next
 (`party_styles.rs`, placed by `gui_party_styles.rs`); where four words come within two thirds of a
-second, only to one in which each can still be read. There are 49, and one that comes back mostly
+second, only to one in which each can still be read. There are 46, and one that comes back mostly
 wears other type or other colours. Seven are made for the glow and take half the turns:
 
 - Reel: a column runs through the middle, each word swelling as it passes.
@@ -649,15 +649,14 @@ picture of their own (marked *): those come with "party lyrics in all styles" or
 - Hinge, Typeset*: words on two walls that fold; a word picked out as in a program that sets type.
 - Highlighter*, Cutscene*: a marker running along a printed page; a small scene to every phrase.
 
-Eighteen are his own and share those turns as well:
+Fifteen are his own and share those turns as well:
 
 - Orbit, Tunnel, Spiral, Kaleidoscope (`_rounds`): the phrase on a ring about a small sun, rushing at
   you as a tunnel, winding into the middle, or the sung word mirrored round and round.
 - Ticker, Ribbons, Poster, Stickers (`_print`): a wall of words whose rows run past one another, tape
   across the screen, a poster struck in word by word, stickers slapped on.
-- Blocks, Tumble, Highway, Departures, Arcade (`_solid`): letters of solid block falling onto a
-  mirror, a box that turns its next side to you, words painted on a road, a station's board of flaps,
-  a game whose small fellow jumps from word to word.
+- Blocks, Tumble (`_solid`): letters of solid block falling onto a mirror, a box that turns its next
+  side to you.
 - Tide, Stardust, Swing, Neon Sign, Equaliser (`_matter`): the sea rising through the letters, words
   gathering out of dust, letters on strings, tubes of light on a brick wall, letters as high as the
   music is loud.
