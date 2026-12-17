@@ -86,7 +86,8 @@ pub(super) fn highlighter(cx: &mut Cx, phrase: usize) {
     for (under, colour) in [(false, lit), (true, if cx.bright() { lit } else { rgb(look.on_mark) })] {
         let mark = cx.out.mark();
         for (w, (from, _)) in score.words[p.first..p.first + p.n].iter().zip(&ends) {
-            draw(cx, face, &w.text, left + from * size, drift, size, colour, 0.0);
+            let x = left + (from + text(face, &w.text).width / 2.0) * size;
+            cx.hued(face, &w.text, size * u, holo::a(colour, fade), &|v| Some(mid + tilt * vec2(x + v.x * size, drift + v.y * size) * u));
         }
         let end = mid.x + (left + (to + 0.12) * size) * u;
         cx.out.keep(mark, &|at| if under { end - at.x } else if to > 0.0 { at.x - end } else { 1.0 });

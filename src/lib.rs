@@ -139,6 +139,7 @@ mod idle_screen;
 mod live_subtitles;
 mod music_lyrics;
 mod lyric_source;
+mod lyric_sound;
 mod lyric_clock;
 mod lyric_ear;
 mod object_sizes;

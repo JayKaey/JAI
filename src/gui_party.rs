@@ -108,7 +108,10 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             }
             crate::pc_audio::want(crate::pc_audio::Use::Spectrum, true);
             crate::music_lyrics::want(true, true, &rt);
-            let song = crate::music_lyrics::timed();
+            // (All of it as it is when this picture is on the screen: when in a refresh it is drawn
+            // changes, and whatever glides trembled with that.)
+            let ahead = super::refresh_times().1.as_secs_f32();
+            let song = crate::music_lyrics::timed().map(|s| crate::music_lyrics::Timed { position: s.position + ahead, ..s });
             let (_, level) = crate::pc_audio::bass_and_level();
             let (kick, _) = crate::pc_audio::pulses();
             let (style, colours, acts) = app.config().read(|c| (c.interface.party_style.clone(), c.interface.party_colours.clone(), c.interface.party_effects));
@@ -124,7 +127,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
                 score: score.as_deref(),
                 none: song.as_ref().is_some_and(|s| s.searched && s.lyrics.is_none()),
                 position: song.as_ref().map_or(0.0, |s| s.position),
-                now: ctx.input(|i| i.time) as f32,
+                now: since_it_opened() + ahead,
                 drift: drifted(level),
                 kick,
                 bands: &crate::pc_audio::bands(),
@@ -210,7 +213,7 @@ fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
 /// What stands in the corner: the words' timing while Sir looks at it, else for a moment what he
 /// just changed.
 fn corner(ctx: &egui::Context, song: Option<&crate::music_lyrics::Timed>, [style, colours, effects]: [&str; 3]) -> String {
-    let (told, error, delay, shift) = crate::music_lyrics::timing();
+    let (told, error, delay, late, shift) = crate::music_lyrics::timing();
     let shifts = format!("Words   this song {}, every song {}", party_lyrics::shift_in_words(shift.song), party_lyrics::shift_in_words(shift.all));
     let looks = format!("Style   {}\nColours {}\nEffects {effects}", if style.is_empty() { "changing" } else { style }, if party_styles::set_named(colours).is_some() { colours } else { "from the cover" });
     if !party_lyrics::timing_shown() {
@@ -223,7 +226,17 @@ fn corner(ctx: &egui::Context, song: Option<&crate::music_lyrics::Timed>, [style
         format!("{}, timed by the {}, line {} of {}, word {}", l.source, if l.by_word() { "word" } else { "line" }, at.map_or(0, |i| i + 1), l.lines.len(), word.map_or(0, |w| w + 1))
     });
     let dt = ctx.input(|i| i.unstable_dt).max(1e-4);
-    format!("Player  {told:.3} s, {delay:.0} ms ahead of the sound\nClock   {position:.3} s, {error:+.0} ms to lean\n{shifts}\nLyrics  {from}\n{looks}\nFrame   {:.1} ms, {:.0} a second", dt * 1000.0, 1.0 / dt)
+    format!("Player  {told:.3} s, {delay:.0} ms ahead of the sound\nClock   {position:.3} s, {error:+.0} ms to lean\nSinging {late:+.0} ms behind the words' times, by its sound\n{shifts}\nLyrics  {from}\n{looks}\nFrame   {:.1} ms, {:.0} a second", dt * 1000.0, 1.0 / dt)
+}
+
+/// How long the party has been on (s). (J.A.I.'s own time is days: too coarse by then to glide by.)
+fn since_it_opened() -> f32 {
+    static OPEN: Mutex<Option<(Instant, Instant)>> = Mutex::new(None);
+    let now = Instant::now();
+    let mut open = OPEN.lock().unwrap_or_else(|e| e.into_inner());
+    let since = open.filter(|o| now.duration_since(o.1).as_secs() < 5).map_or(now, |o| o.0);
+    *open = Some((since, now));
+    now.duration_since(since).as_secs_f32()
 }
 
 /// The light's own clock: it runs quicker the louder the music, and a change of pace never makes
@@ -279,7 +292,7 @@ mod tests {
     /// The moment `position` of a song in these styles and this look, and how much of
     /// the screen its words take (0-1).
     fn moment(turns: &[Kind], look: Look, position: f32, size: (f32, f32)) -> (Canvas, f32) {
-        let lyrics = Lyrics { lines: LINES.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), checked: true };
+        let lyrics = Lyrics { lines: LINES.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
         let score = party_styles::score(&lyrics, turns, 1);
         let shown = Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position, now: 3.7, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" };
         let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (position, 3.7), 0.4, 1.0)));
@@ -310,7 +323,7 @@ mod tests {
     fn party_lyrics_draw_every_effect() {
         let _look = crate::holo_theme::look_for_pictures();
         let says = party_styles::ACTS.iter().filter_map(|(_, words)| words.split(' ').find(|word| !word.contains('_')));
-        let lyrics = Lyrics { lines: says.enumerate().map(|(i, text)| Line { at: 1.0 + 2.0 * i as f32, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), checked: true };
+        let lyrics = Lyrics { lines: says.enumerate().map(|(i, text)| Line { at: 1.0 + 2.0 * i as f32, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
         let score = party_styles::score(&lyrics, &[Kind::Visual], 1);
         let doing: Vec<_> = score.words.iter().filter(|w| w.act.is_some()).collect();
         assert!(doing.len() > 50, "{}", doing.len());

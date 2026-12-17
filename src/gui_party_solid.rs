@@ -236,6 +236,7 @@ pub(super) fn departures(cx: &mut Cx, phrase: usize) {
                 let size = flap * 1.62;
                 let narrow = (flap * 0.8 / (cx.wide(&set) * size)).min(1.0);
                 let colour = if left > 0.0 { holo::mix(ink, board, 0.45) } else if lit { rgb(look.sung) } else { ink };
+                let colour = cell.filter(|_| left <= 0.0).and_then(|(_, j, _)| cx.named(&score.words[j].text, Color32::WHITE)).unwrap_or(colour);
                 let way = Box::new(move |v: Vec2| Some(at + vec2(v.x * narrow, v.y * squash) * size));
                 cx.stamp(&set, Stand { size, way, colour, alpha: 1.0 }, 1.0, Blur::None);
             }

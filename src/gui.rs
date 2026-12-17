@@ -5250,7 +5250,7 @@ impl HudApp {
             let lines_top = if frame.dock < 0.5 { crate::hud_lines::top_under(frame.centre, frame.radius) + vec2(0.0, self.clock_room(iface, frame.rest)) } else { pos2(screen.center().x, screen.bottom() - TELEMETRY_H - 110.0) };
             // The music's spectrum is the core's own voice ring (when Sir's voice is not there).
             self.emblem_music = music && frame.dock < 0.5 && self.voice_rim < 0.05;
-            if let Some(next) = music_frame(self.emblem_music, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front()) {
+            if let Some(next) = music_frame(self.emblem_music, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front(), crate::party_lyrics::is_on()) {
                 ctx.request_repaint_after(next);
             }
             // Under it: the line being sung (lyrics on), else what plays.
@@ -6842,6 +6842,7 @@ impl HudApp {
         let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
         let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
+        let fps = if crate::party_lyrics::is_on() && !(busy || pointer || moving) { fps.min(1.0 / BESIDE_PARTY.as_secs_f32()) } else { fps };
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         board_due_in(Duration::from_secs_f32(1.0 / fps));
     }
@@ -6850,11 +6851,16 @@ impl HudApp {
 /// The fastest the HUD ever draws.
 pub const MAX_FPS: f32 = 180.0;
 
+/// How long his board and his orb rest between two frames while the party lyrics show: all his
+/// windows draw on one thread, and every frame of the board took a refresh from the lyrics, so
+/// whatever glides there went in steps (Sir, 2026-12-17: "really laggy").
+const BESIDE_PARTY: Duration = Duration::from_millis(50);
+
 /// When the music's spectrum on the emblem wants its next frame: never while nobody sees the
 /// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, 25
-/// beside a game.
-fn music_frame(music: bool, unseen: bool, gaming: bool) -> Option<Duration> {
-    (music && !unseen).then(|| Duration::from_millis(if gaming { 40 } else { 16 }))
+/// beside a game, 20 beside the party lyrics (`party`).
+fn music_frame(music: bool, unseen: bool, gaming: bool, party: bool) -> Option<Duration> {
+    (music && !unseen).then(|| if party { BESIDE_PARTY } else { Duration::from_millis(if gaming { 40 } else { 16 }) })
 }
 
 /// The frames a second he draws for nobody (covered, hidden, or no key or pointer for two
@@ -10719,9 +10725,9 @@ impl HudApp {
         // (The board draws on while it is out: every frame while it flies; as smoothly as the
         // board itself while he listens, thinks, speaks or a search turns its ring (at twenty
         // frames a second its rings went round in steps); as the board at rest while it only
-        // waits or a timer fills its ring; beside a game a few frames are enough.)
+        // waits or a timer fills its ring; beside a game or the party lyrics a few frames are enough.)
         let lively = talking || progress == Some(None);
-        let next = Duration::from_millis(if !resting { 8 } else if gaming { 50 } else if lively { 16 } else { 33 });
+        let next = Duration::from_millis(if !resting { 8 } else if gaming || !lively && crate::party_lyrics::is_on() { 50 } else if lively { 16 } else { 33 });
         ctx.request_repaint_after(next);
         board_due_in(next);
     }
@@ -12109,11 +12115,12 @@ mod tests {
         assert_eq!(background_fps(rest, false, false, true), 2.0, "at rest beside a game");
         assert_eq!(background_fps(60.0, true, false, true), 60.0, "spoken to beside a game, on a monitor the game is not on");
         // The music's spectrum asked for 25 frames a second behind a game that covered it.
-        assert_eq!(music_frame(true, true, true), None, "a game covers the emblem: no frames for its spectrum");
-        assert_eq!(music_frame(true, true, false), None, "a window covers it");
-        assert_eq!(music_frame(true, false, true), Some(Duration::from_millis(40)));
-        assert_eq!(music_frame(true, false, false), Some(Duration::from_millis(16)));
-        assert_eq!(music_frame(false, false, false), None);
+        assert_eq!(music_frame(true, true, true, false), None, "a game covers the emblem: no frames for its spectrum");
+        assert_eq!(music_frame(true, true, false, true), None, "a window covers it");
+        assert_eq!(music_frame(true, false, true, false), Some(Duration::from_millis(40)));
+        assert_eq!(music_frame(true, false, false, false), Some(Duration::from_millis(16)));
+        assert_eq!(music_frame(true, false, false, true), Some(BESIDE_PARTY), "the party lyrics get the refreshes");
+        assert_eq!(music_frame(false, false, false, true), None);
     }
 
     /// "Move yourself to my second monitor" as the desktop's background: his emblem's spot,

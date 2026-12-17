@@ -479,7 +479,8 @@ mod sni {
         let _ = bus.object_server().at(PATH, Instance);
         match bus.request_name_with_flags(name, RequestNameFlags::DoNotQueue.into()) {
             Ok(RequestNameReply::PrimaryOwner | RequestNameReply::AlreadyOwner) => Some(true),
-            Ok(_) => Some(false),
+            // (A taken name is an error to zbus. Read as "no bus", it let two J.A.I.s run side by side.)
+            Ok(_) | Err(zbus::Error::NameTaken) => Some(false),
             Err(e) => {
                 warn!("[TRAY] Could not take the bus name {name}: {e}");
                 None
@@ -768,6 +769,20 @@ mod tests {
         assert_eq!(starting.iter().rev().nth(1).map(|(c, _, tick)| (*c, *tick)), Some((CMD_AUTOSTART, Some(true))));
         assert_eq!(picked(CMD_AUTOSTART, TrayState { autostart: true, ..TrayState::default() }), Some(TrayAction::Autostart(false)));
         assert_eq!(picked(CMD_AUTOSTART, TrayState::default()), Some(TrayAction::Autostart(true)));
+    }
+
+    /// A second J.A.I. finds his name on the bus taken, and so does not start beside him.
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn a_name_is_not_had_twice() {
+        // (Where there is no session bus, as on a build server, there is none to take.)
+        let Ok(other) = zbus::blocking::Connection::session() else { return };
+        let name = format!("org.jai.Test{}", std::process::id());
+        other.request_name(name.as_str()).unwrap();
+        assert_eq!(own_bus_name(&name), Some(false));
+        other.release_name(name.as_str()).unwrap();
+        assert_eq!(own_bus_name(&name), Some(true));
+        release_bus_name(&name);
     }
 
     #[test]

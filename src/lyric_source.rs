@@ -1,6 +1,7 @@
-//! Where a song's timed words come from: those kept from before, else NetEase (word by word) and
-//! LRCLIB (mostly line by line), and only ever those of the very version that plays: the lyrics
-//! of a remix or a live take run off by seconds (Sir, 2026-12-16).
+//! Where a song's timed words come from: Apple's own times, as Sonora keeps them of every song it
+//! plays or as Better Lyrics hands them on, else NetEase's (word by word), else LRCLIB's lines; and
+//! only ever those of the very version that plays: the lyrics of a remix or a live take run off by
+//! seconds (Sir, 2026-12-16).
 
 use crate::music_lyrics::clean_title;
 use regex::Regex;
@@ -13,6 +14,9 @@ use std::time::Duration;
 const SAME_LENGTH: f32 = 2.0;
 /// What found lyrics are kept under (`kit::put`).
 const KEPT: &str = "lyrics";
+/// Whose times Sonora's own are, and who hands the same ones on: nobody has better ones.
+pub const EXACT: &str = "Apple Music";
+const BETTER: &str = "Better Lyrics";
 
 /// A line, when it begins (s), and from when to when each of its words is sung (one for each
 /// word between blanks; empty when only the line is timed).
@@ -28,14 +32,20 @@ pub struct Line {
 pub struct Lyrics {
     pub lines: Vec<Line>,
     pub source: String,
-    /// Whisper has heard whether the whole of it is off (`lyric_ear`).
-    #[serde(default)]
-    pub checked: bool,
+    /// Whisper has heard whether the lines are off as a whole (`lyric_ear`). (What was kept before
+    /// 3.26.1 does not have this: Whisper's own error was worked into it, so it is looked up anew.)
+    pub placed: bool,
 }
 
 impl Lyrics {
+    /// The words themselves are timed (a line or two without may be among them).
     pub fn by_word(&self) -> bool {
-        self.lines.iter().any(|l| !l.words.is_empty())
+        self.lines.iter().filter(|l| !l.words.is_empty()).count() * 10 >= self.lines.len() * 9
+    }
+
+    /// Apple's own times.
+    pub fn exact(&self) -> bool {
+        [EXACT, BETTER].contains(&self.source.as_str())
     }
 
     /// Mostly Chinese or Japanese: Whisper writes those without blanks, so what it hears cannot be
@@ -60,6 +70,20 @@ impl Song {
     }
 }
 
+/// Apple's own times of `song`, if Sonora plays it and has them by now (it looks a song up as it
+/// begins). Blocking.
+pub fn from_sonora(song: &Song) -> Option<Lyrics> {
+    let now = crate::sonora::ask(&crate::sonora::playback("current-track"), crate::sonora::QUICK).ok()?;
+    let track = &now["current"]["track"];
+    let id = track["id"].as_str().filter(|_| track["title"] == song.title.as_str())?;
+    let store = crate::music::library_roots().into_iter().map(|root| root.join("cache.sqlite")).find(|file| file.is_file())?;
+    let store = rusqlite::Connection::open_with_flags(store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
+    store.busy_timeout(Duration::from_millis(300)).ok()?;
+    let found: String = store.query_row("SELECT value FROM lyrics WHERE key = ?1", [format!("spotify:{id}:lyrics")], |row| row.get(0)).ok()?;
+    let lyrics = Lyrics { lines: only_sung(song, parse_sonora(&serde_json::from_str(&found).ok()?)), source: EXACT.into(), placed: true };
+    (!lyrics.lines.is_empty() && lyrics.by_word()).then_some(lyrics)
+}
+
 /// The timed words of `song`: the kept ones, else the best of what is found now. LRCLIB answers at
 /// once and NetEase takes seconds: `early` gets the first one's lines meanwhile.
 pub async fn find(song: &Song, early: impl Fn(Lyrics) + Send + Sync) -> Option<Lyrics> {
@@ -68,6 +92,10 @@ pub async fn find(song: &Song, early: impl Fn(Lyrics) + Send + Sync) -> Option<L
         return Some(Lyrics { lines: only_sung(song, kept.lines), ..kept });
     }
     let http = reqwest::Client::builder().timeout(Duration::from_secs(8)).user_agent("hud-lyrics/1.0").build().ok()?;
+    if let Some(exact) = better_lyrics(&http, song).await {
+        keep(song, &exact);
+        return Some(exact);
+    }
     let (netease, lrclib) = tokio::join!(netease(&http, song), async {
         let lines = lrclib(&http, song).await;
         lines.iter().cloned().for_each(&early);
@@ -100,6 +128,17 @@ async fn ask(http: &reqwest::Client, url: &str, query: &[(&str, &str)]) -> Optio
     http.get(url).query(query).send().await.ok()?.json().await.ok()
 }
 
+/// Apple's times from Better Lyrics' public service (it hands on what it has already; a song it
+/// would have to look up itself it refuses).
+async fn better_lyrics(http: &reqwest::Client, song: &Song) -> Option<Lyrics> {
+    let length = song.length?;
+    let query = [("s", clean_title(&song.title)), ("a", song.artist.clone()), ("d", length.round().to_string())];
+    let found: Value = http.get("https://lyrics-api.boidu.dev/getLyrics").query(&query).timeout(Duration::from_secs(3)).send().await.ok()?.json().await.ok()?;
+    let (lines, theirs) = parse_ttml(found["ttml"].as_str()?)?;
+    let lyrics = Lyrics { lines: only_sung(song, lines), source: BETTER.into(), placed: true };
+    ((theirs - length).abs() <= SAME_LENGTH && !lyrics.lines.is_empty() && lyrics.by_word()).then_some(lyrics)
+}
+
 /// What NetEase has of the song; None when it did not answer.
 async fn netease(http: &reqwest::Client, song: &Song) -> Option<Option<Lyrics>> {
     let words = format!("{} {}", clean_title(&song.title), song.artist);
@@ -115,7 +154,7 @@ async fn netease(http: &reqwest::Client, song: &Song) -> Option<Option<Lyrics>> 
             answered = false;
             continue;
         };
-        let timed = |key: &str, read: fn(&str) -> Vec<Line>| got[key]["lyric"].as_str().map(|l| only_sung(song, read(l))).filter(|l| !l.is_empty()).map(|lines| Lyrics { lines, source: "NetEase".into(), checked: false });
+        let timed = |key: &str, read: fn(&str) -> Vec<Line>| got[key]["lyric"].as_str().map(|l| only_sung(song, read(l))).filter(|l| !l.is_empty()).map(|lines| Lyrics { lines, source: "NetEase".into(), placed: false });
         if let Some(by_word) = timed("yrc", parse_yrc) {
             return Some(Some(by_word));
         }
@@ -136,7 +175,7 @@ async fn lrclib(http: &reqwest::Client, song: &Song) -> Option<Lyrics> {
         });
         let lines = best.min_by(|a, b| off(a).total_cmp(&off(b))).and_then(|hit| hit["syncedLyrics"].as_str()).map(|l| only_sung(song, parse_lrc(l))).unwrap_or_default();
         if !lines.is_empty() {
-            return Some(Lyrics { lines, source: "LRCLIB".into(), checked: false });
+            return Some(Lyrics { lines, source: "LRCLIB".into(), placed: false });
         }
     }
     None
@@ -171,6 +210,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\[(\d+):(\d+(?:\.\d+)?)\]").expect("valid line time"));
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(\d+):(\d+(?:\.\d+)?)>").expect("valid word time"));
     static OFFSET: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?im)^\s*\[offset:\s*([+-]?\d+)\s*\]").expect("valid offset"));
+    let text = &crate::image_viewer::html_unescape(text);
     let early = OFFSET.captures(text).and_then(|c| c[1].parse::<f32>().ok()).unwrap_or(0.0) / 1000.0;
     let seconds = |c: &regex::Captures| (c[1].parse::<f32>().unwrap_or(0.0) * 60.0 + c[2].parse::<f32>().unwrap_or(0.0) - early).max(0.0);
     let mut lines = Vec::new();
@@ -205,6 +245,7 @@ pub fn parse_yrc(text: &str) -> Vec<Line> {
     static LINE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^\s*\[(\d+),\d+\]").expect("valid line time"));
     static WORD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\((\d+),(\d+),\d+\)").expect("valid word time"));
     let seconds = |ms: &str| ms.parse::<f32>().unwrap_or(0.0) / 1000.0;
+    let text = &crate::image_viewer::html_unescape(text);
     let mut lines: Vec<Line> = text
         .lines()
         .filter_map(|raw| {
@@ -220,8 +261,128 @@ pub fn parse_yrc(text: &str) -> Vec<Line> {
     lines
 }
 
+/// Apple's times by the syllable, as they are handed on (TTML), and how long the recording is (s):
+/// a `<p>` is a line, each `<span>` of it a syllable, and syllables with no blank between them are
+/// one word.
+fn parse_ttml(text: &str) -> Option<(Vec<Line>, f32)> {
+    static PIECE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"<(/?[\w:]+)([^>]*)>|[^<]+").expect("valid piece"));
+    static TIME: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"\b(begin|end|dur)="(?:(\d+):)?(?:(\d+):)?([\d.]+)s?""#).expect("valid time"));
+    let number = |c: &regex::Captures, i: usize| c.get(i).and_then(|m| m.as_str().parse::<f32>().ok()).unwrap_or(0.0);
+    // (Hours only stand before minutes.)
+    let seconds = |c: &regex::Captures| if c.get(3).is_some() { number(c, 2) * 3600.0 + number(c, 3) * 60.0 + number(c, 4) } else { number(c, 2) * 60.0 + number(c, 4) };
+    let times = |tag: &str| { let mut all = TIME.captures_iter(tag); Some((all.next().map(|c| seconds(&c))?, all.next().map(|c| seconds(&c))?)) };
+    // (The line, its pieces, those of the voices behind it, the syllable that is open, whether it is theirs.)
+    let (mut lines, mut behind) = (Vec::new(), Vec::new());
+    let (mut at, mut pieces, mut theirs) = ((0.0, 0.0), Vec::<(f32, f32, String)>::new(), Vec::<(f32, f32, String)>::new());
+    let (mut open, mut back, mut spoken) = (None::<(f32, f32)>, false, String::new());
+    let body = text.split_once("<body")?.1;
+    let length = TIME.captures(body.split('>').next()?).map(|c| seconds(&c))?;
+    for c in PIECE.captures_iter(body) {
+        let tag = &c.get(2).map_or("", |m| m.as_str());
+        match c.get(1).map(|m| m.as_str()) {
+            Some("p") => { (at, open, back) = (times(tag).unwrap_or_default(), None, false); (pieces, theirs, spoken) = Default::default(); }
+            Some("span") if tag.contains("x-bg") => back = true,
+            Some("span") => open = times(tag),
+            Some("/span") => if open.take().is_none() { back = false; },
+            Some("/p") => {
+                let set = |of: &[(f32, f32, String)]| set(of.first()?.0, &of.iter().map(|(from, to, s)| (*from, *to, s.as_str())).collect::<Vec<_>>());
+                // (Timed by the line alone: no syllables in it.)
+                let line = if pieces.is_empty() { set(&[(at.0, at.0, std::mem::take(&mut spoken))]).map(|l| Line { words: Vec::new(), ..l }) } else { set(&pieces) };
+                lines.extend(line);
+                behind.extend(set(&theirs));
+            }
+            Some(_) => {}
+            None => {
+                let letters = crate::image_viewer::html_unescape(&c[0]);
+                let of = if back { &mut theirs } else { &mut pieces };
+                match (open, of.last_mut()) {
+                    (Some((from, to)), _) => of.push((from, to, letters)),
+                    (None, Some(last)) if letters.trim().is_empty() => last.2.push(' '),
+                    _ => spoken.push_str(&letters),
+                }
+            }
+        }
+    }
+    Some((with_those_behind(lines, behind), length))
+}
+
+/// The lines, and between them those of the voices behind them that nobody sings over.
+fn with_those_behind(mut lines: Vec<Line>, behind: Vec<Line>) -> Vec<Line> {
+    let over = |l: &Line| l.words.last().map_or(l.at, |w| w.1);
+    let alone: Vec<Line> = behind.into_iter().filter(|b| lines.iter().all(|l| over(l) <= b.at + 0.1 || l.at >= over(b) - 0.1)).collect();
+    lines.extend(alone);
+    lines.sort_by(|a, b| a.at.total_cmp(&b.at));
+    lines
+}
+
+/// Apple's lines among the answers Sonora keeps of a song; a line timed as one piece has no words.
+fn parse_sonora(found: &Value) -> Vec<Line> {
+    let seconds = |v: &Value| (v["secs"].as_f64().unwrap_or(0.0) + v["nanos"].as_f64().unwrap_or(0.0) / 1e9) as f32;
+    let line = |l: &Value| {
+        let at = seconds(&l["start"]);
+        let pieces: Vec<(f32, f32, &str)> = l["words"].as_array().into_iter().flatten().map(|w| (seconds(&w["start"]), seconds(&w["end"]), w["text"].as_str().unwrap_or(""))).collect();
+        if pieces.len() > 1 || l["text"].as_str().is_some_and(|t| pieces.len() == 1 && !t.trim().contains(' ')) {
+            set(at, &pieces)
+        } else {
+            set(at, &[(at, at, l["text"].as_str()?)]).map(|l| Line { words: Vec::new(), ..l })
+        }
+    };
+    let apples = found["hits"].as_array().into_iter().flatten().find(|hit| hit["source"] == EXACT);
+    let all = apples.and_then(|hit| hit["lyrics"]["Synced"]["lines"].as_array()).map_or(&[][..], Vec::as_slice);
+    let behind = all.iter().flat_map(|l| l["secondary"].as_array().into_iter().flatten()).filter_map(&line).collect();
+    with_those_behind(all.iter().filter_map(&line).collect(), behind)
+}
+
+/// The line with a blank where its writer left one out behind a comma or a sentence's end: "here,
+/// now.then" and "Oh...yes" were shown as one word (Sir, 2026-12-17: "this shouldn't happen").
+/// "will.i.am", "U.S.A.", "P!nk", "10:30" and "24/7" are whole as they are.
+fn apart(line: Line) -> Line {
+    const MARKS: &str = ".,;:!?\u{2026}~\u{2013}\u{2014}";
+    const OPENS: &str = "([\u{201C}";
+    // (Where a word is cut: the place of each letter that begins a new one.)
+    let cuts = |word: &[char]| -> Vec<usize> {
+        let between = |c: char| MARKS.contains(c) || "()[]\"\u{201C}\u{201D}".contains(c);
+        let mut runs = Vec::<(bool, usize, usize)>::new();
+        for (i, c) in word.iter().enumerate() {
+            match runs.last_mut() {
+                Some(run) if run.0 == between(*c) => run.2 = i + 1,
+                _ => runs.push((between(*c), i, i + 1)),
+            }
+        }
+        // (A single letter is a word of its own at the front as "I", and at the end as "a" and "O" too.)
+        let whole = |part: &[char], alone: &str| part.iter().filter(|c| c.is_alphabetic()).count() > 1 || part.len() == 1 && alone.contains(part[0]);
+        let cut = |(k, run): (usize, &[(bool, usize, usize)])| {
+            let [before, marks, after] = [0, 1, 2].map(|r| &word[run[r].1..run[r].2]);
+            let both = whole(before, if k == 0 { "I" } else { "" }) && whole(after, if runs[k + 3..].iter().all(|r| r.0) { "IiAaOo" } else { "" });
+            let cut = match marks.iter().filter(|c| MARKS.contains(**c)).count() {
+                0 => marks.ends_with(&['(']) && both,
+                _ if before[before.len() - 1].is_ascii_digit() && after[0].is_ascii_digit() => false,
+                1 if marks.contains(&'!') => both && before.iter().any(|c| "aeiouyäöü".contains(c.to_ascii_lowercase())),
+                1 if marks.contains(&'.') => both,
+                // (A service that lost its umlauts writes "sch?n".)
+                1 if marks == ['?'] => after[0].is_uppercase(),
+                _ => true,
+            };
+            (run[1].0 && cut).then(|| run[1].2 - marks.iter().rev().take_while(|c| OPENS.contains(**c)).count())
+        };
+        runs.windows(3).enumerate().filter_map(cut).collect()
+    };
+    let (mut text, mut words) = (Vec::new(), Vec::new());
+    for (w, word) in line.text.split_whitespace().enumerate() {
+        let letters: Vec<char> = word.chars().collect();
+        for part in [vec![0], cuts(&letters), vec![letters.len()]].concat().windows(2) {
+            text.push(letters[part[0]..part[1]].iter().collect::<String>());
+            if let Some((from, to)) = line.words.get(w) {
+                let at = |letter: usize| from + (to - from) * letter as f32 / letters.len() as f32;
+                words.push((at(part[0]), at(part[1])));
+            }
+        }
+    }
+    Line { text: text.join(" "), words, ..line }
+}
+
 /// Those of the lines that are sung: without the song's own name at the top, without who wrote
-/// and mixed it, and with the wide signs of Chinese type as plain ones.
+/// and mixed it, with the wide signs of Chinese type as plain ones and each word by itself.
 fn only_sung(song: &Song, lines: Vec<Line>) -> Vec<Line> {
     static CREDIT: LazyLock<Regex> = LazyLock::new(|| {
         const ROLES: &str = "producer|composer|lyricist|arranger|(?:bass |acoustic |electric )?guitars?|bass|drums|keyboards?|piano|strings|(?:backing |lead )?vocals?|(?:mixing|mastering|recording)(?: engineer)?|engineer|programming|publisher|label|op|sp";
@@ -240,7 +401,7 @@ fn only_sung(song: &Song, lines: Vec<Line>) -> Vec<Line> {
     let plain_sign = |c: char| if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c };
     // (Chinese has blanks between its signs by now: `set`.)
     let credit = |text: &str| CREDIT.is_match(text) || CREDIT.is_match(&text.replace(' ', ""));
-    let lines = lines.into_iter().map(|l| Line { text: l.text.chars().map(plain_sign).collect(), ..l });
+    let lines = lines.into_iter().map(|l| apart(Line { text: l.text.chars().map(plain_sign).collect(), ..l }));
     let lines: Vec<Line> = lines.enumerate().filter(|(i, l)| !credit(&l.text) && !(*i < 4 && heading(&l.text))).map(|(_, l)| l).collect();
     let thanks = |l: &&Line| THANKS.is_match(&l.text);
     let first = lines.iter().take_while(thanks).count();
@@ -352,7 +513,57 @@ mod tests {
         assert_eq!(words("Rock'n'Roll, 24/7 (so-called) été"), "Rock'n'Roll, 24/7 (so-called) été");
         let line = &parse_yrc("[1000,900](1000,300,0)你(1300,300,0)好(1600,300,0)吗")[0];
         assert_eq!((line.text.as_str(), line.words.len()), ("你 好 吗", 3));
-        assert!((line.words[1].0 - 1.3).abs() < 0.01 && Lyrics { lines: vec![line.clone()], source: String::new(), checked: false }.in_signs());
+        assert!((line.words[1].0 - 1.3).abs() < 0.01 && Lyrics { lines: vec![line.clone()], source: String::new(), placed: false }.in_signs());
+    }
+
+    /// What a writer ran together is shown as the words it is, each with its share of the time.
+    #[test]
+    fn words_run_together_are_taken_apart() {
+        let shown = |text: &str| apart(Line { at: 1.0, text: text.into(), words: Vec::new() }).text;
+        for (written, words) in [
+            ("the last evening.come in", "the last evening. come in"),
+            ("see that.that", "see that. that"),
+            ("Ahn,ahn,ahn...", "Ahn, ahn, ahn..."),
+            ("Oh...yes", "Oh... yes"),
+            ("Stop.I know,I do", "Stop. I know, I do"),
+            ("Mr.Muster(oh)sings", "Mr. Muster (oh)sings"),
+            ("wait\u{2014}no", "wait\u{2014} no"),
+            ("Hey!you", "Hey! you"),
+            ("What?No", "What? No"),
+        ] {
+            assert_eq!(shown(written), words);
+        }
+        for whole in ["will.i.am", "U.S.A.", "C.I.A", "a.m. P!nk", "sh!t", "10:30 and 1,000", "24/7", "No.1", "J.Lo", "Rock'n'Roll (so-called)", "w(h)ere", "(oh) ...and", "sch?n"] {
+            assert_eq!(shown(whole), whole);
+        }
+        let line = apart(Line { at: 1.0, text: "evening.come in".into(), words: vec![(1.0, 2.2), (2.2, 2.5)] });
+        assert_eq!(line.text, "evening. come in");
+        assert!(line.words.len() == 3 && (line.words[1].0 - 1.8).abs() < 0.01 && line.words[1].1 == 2.2, "{:?}", line.words);
+        assert_eq!(parse_lrc("[00:01.00]It&apos;s you &amp; me")[0].text, "It's you & me");
+    }
+
+    /// Apple's own times, from Sonora's store and as Better Lyrics hands them on; the voices behind
+    /// a line are a line only where nobody sings over them.
+    #[test]
+    fn apples_times_are_read() {
+        let time = |s: f32| serde_json::json!({"secs": s as u32, "nanos": ((s.fract() * 1000.0).round() as u32) * 1_000_000});
+        let word = |from: f32, to: f32, text: &str| serde_json::json!({"start": time(from), "end": time(to), "text": text});
+        let found = serde_json::json!({"hits": [
+            {"source": "Spotify", "lyrics": {"Synced": {"lines": [{"start": time(9.0), "text": "Light the city", "words": []}]}}},
+            {"source": "Apple Music", "lyrics": {"Synced": {"lines": [
+                {"start": time(10.0), "text": "Light the city", "words": [word(10.0, 10.5, "Light "), word(10.5, 10.75, "the "), word(11.0, 11.5, "ci"), word(11.5, 12.0, "ty")], "secondary": [
+                    {"start": time(11.0), "text": "ooh", "words": [word(11.0, 11.75, "ooh")]}, {"start": time(13.0), "text": "(light it)", "words": [word(13.0, 13.25, "(light "), word(13.25, 14.0, "it)")]}]},
+                {"start": time(16.0), "text": "Once more", "words": []}]}}}]});
+        let lines = parse_sonora(&found);
+        assert_eq!(lines.iter().map(|l| (l.at, l.text.as_str(), l.words.len())).collect::<Vec<_>>(), [(10.0, "Light the city", 3), (13.0, "(light it)", 2), (16.0, "Once more", 0)]);
+        assert_eq!(lines[0].words[2], (11.0, 12.0));
+        assert!(parse_sonora(&serde_json::json!({"hits": [{"source": "Apple Music", "lyrics": "Plain"}]})).is_empty());
+        let ttml = r#"<tt itunes:timing="Word"><head><x begin="1"/></head><body dur="3:15.200"><div begin="10.0" end="20.0"><p begin="10.0" end="12.0"><span begin="10.0" end="10.5">Light</span> <span begin="10.5" end="10.75">the</span> <span begin="11.0" end="11.5">ci</span><span begin="11.5" end="12.0">ty</span><span ttm:role="x-bg"><span begin="13.0" end="13.25">(light</span> <span begin="13.25" end="14.0">it)</span></span></p><p begin="1:02.5" end="1:05.0"><span begin="1:02.5" end="1:03.0">It&apos;s</span> <span begin="1:03.0" end="1:05.0">on</span></p></div></body></tt>"#;
+        let (lines, length) = parse_ttml(ttml).unwrap();
+        assert_eq!(lines.iter().map(|l| (l.at, l.text.as_str(), l.words.len())).collect::<Vec<_>>(), [(10.0, "Light the city", 3), (13.0, "(light it)", 2), (62.5, "It's on", 2)]);
+        assert!((length - 195.2).abs() < 0.01 && parse_ttml("<tt/>").is_none());
+        // (Lyrics of before 3.26.1 were moved by Whisper's own error: they are looked up anew.)
+        assert!(serde_json::from_str::<Lyrics>(r#"{"lines": [], "source": "NetEase", "checked": true}"#).is_err());
     }
 
     /// What stands in the lines and is not sung, as NetEase has it, is not shown; a sung line that

@@ -618,10 +618,11 @@ now playing" (or its row under SCREENS) and comes back with "show the now playin
 fills a whole monitor with the words of the song that plays, in time with the singing, like a lyric
 video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, and a glow in the
 colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
-stand out in the cover, each as light as it takes to be read; a song without a cover takes one of
+stand out in the cover, each as light as it takes to look like itself; a song without a cover takes one of
 four sets; the next song's colours come up over the last one's). The words come in short phrases,
 each word as it is sung, and at every line or two one style hands over to the next
-(`party_styles.rs`, placed by `gui_party_styles.rs`). There are 49, and one that comes back mostly
+(`party_styles.rs`, placed by `gui_party_styles.rs`); where four words come within two thirds of a
+second, only to one in which each can still be read. There are 49, and one that comes back mostly
 wears other type or other colours. Seven are made for the glow and take half the turns:
 
 - Reel: a column runs through the middle, each word swelling as it passes.
@@ -664,9 +665,12 @@ Eighteen are his own and share those turns as well:
 Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
 like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
 Goblin" past on its glider, a fairy, a dragon, a king's crown), and the sky comes up behind its words
-(`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). There are 61 such effects, for
-English and German words, in every style; a word that is held stretches and echoes, one that is said
-again leans the other way. "Party lyrics effects off", the E key or the settings switch them off.
+(`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). Batman stands in his searchlight,
+a billionaire on gold bars, each of the seven sins has its picture, and a word that names a colour
+glows in it (`gui_party_vices.rs`). There are 71 such effects, for English and German words, in every
+style but Tide and Stardust, which take the plainer ones; a word that is held stretches and echoes,
+one that is said again leans the other way. "Party lyrics effects off", the E key or the settings
+switch them off.
 While nobody sings, the song's title moves with the music in one of four pictures
 (`gui_party_breaks.rs`), and three dots below it fill, one a second, just before the words go on.
 
@@ -681,13 +685,17 @@ those lack comes from the fonts on the PC. Arabic letters are not joined and Ind
 Chinese and Japanese, written without blanks, are cut into words. The light runs with the loudness
 and lifts with the kick (on Linux he hears the speakers through PipeWire's `pw-record`).
 
-The words come from LRCLIB and NetEase (`lyric_source.rs`; only the title and the artist are
-sent). They must fit the song's title, artist and length (within two seconds), and are kept on this
-PC; titles and credits written between the lines are left out. LRCLIB's lines show at once;
-NetEase's, often timed by the word, take over seconds later, between two lines. Where only the lines
-are timed, Whisper listens along on this PC (`lyric_ear.rs`, never while a game runs), lays what it
-hears against the known words and so finds when each one is sung; a song whose lyrics are off as a
-whole is moved. The clock
+The words come from the best source that has them timed (`lyric_source.rs`): the lyrics Sonora keeps
+on this PC, the Better Lyrics service (it is sent the song's title, artist and length), NetEase, and
+LRCLIB (both are sent the title and the artist). They must fit the song's title, artist and length
+(within two seconds), and are kept on this PC; titles and credits written between the lines are left
+out, and words run together ("stay.now") are taken apart. The first lines found show at once; word
+times that come later take over between two lines. No source is right to the tenth of a second for
+every recording, so he listens to the music itself (`lyric_sound.rs`, `lyric_ear.rs`): where its
+sounds begin tells how far the words are off, mostly within the first lines, and they glide to where
+they are sung, all through the song and from its first word the next time it plays. Where only the
+lines are timed, Whisper listens along as well, on this PC (never while a game runs), lays what it
+hears against the known words and so finds when each one is sung. The clock
 (`lyric_clock.rs`) runs by itself between the player's words for its place: it leans towards them
 where it is a little off, and follows a pause, a jump or the next song at once. "The lyrics are too
 late", "party lyrics 200 ms earlier for every song" or the left and right arrows (50 ms, with Shift

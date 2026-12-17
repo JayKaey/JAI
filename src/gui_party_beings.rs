@@ -52,12 +52,12 @@ pub(super) const SLASHES: [(f32, f32); 2] = [(0.07, -0.3), (0.27, 0.55)];
 pub(super) const CLAWS: (f32, f32) = (1.12, 0.36);
 
 /// How far above its place something still is that falls onto a word: it lands and hops once.
-fn landing(s: f32) -> f32 {
+pub(super) fn landing(s: f32) -> f32 {
     let q = s / 0.17;
     if q < 1.0 { -1.1 * (1.0 - q * q) } else { -0.13 * (PI * ((q - 1.0) / 1.2).min(1.0)).sin() }
 }
 
-fn oval(at: Vec2, radii: Vec2) -> Vec<Pos2> {
+pub(super) fn oval(at: Vec2, radii: Vec2) -> Vec<Pos2> {
     circle(Pos2::ZERO, 1.0).iter().map(|p| (at + p.to_vec2() * radii).to_pos2()).collect()
 }
 
@@ -69,6 +69,17 @@ pub(super) fn burst(at: Vec2, radius: f32, inner: f32, n: usize, turn: f32) -> V
 /// The colours of a word's letters from their top to their foot, where what it names has its own.
 pub(super) fn tones(act: Act) -> Option<[Color32; 3]> {
     let tones: [[u8; 3]; 3] = match act {
+        Act::Colour(0, 0, 0) => [[58, 62, 82], [14, 14, 20], [0, 0, 0]],
+        Act::Colour(r, g, b) => return Some([holo::mix(Color32::from_rgb(r, g, b), WHITE, 0.4), Color32::from_rgb(r, g, b), holo::mix(Color32::from_rgb(r, g, b), Color32::BLACK, 0.22)]),
+        Act::Bat => [[255, 248, 180], [255, 220, 50], [240, 158, 0]],
+        Act::Mogul => [[255, 248, 200], [255, 204, 64], [196, 118, 14]],
+        Act::Pride => [[226, 252, 255], [96, 206, 255], [60, 110, 240]],
+        Act::Envy => [[186, 255, 150], [34, 200, 88], [0, 104, 60]],
+        Act::Greed => [[255, 236, 130], [230, 168, 28], [138, 84, 10]],
+        Act::Lust => [[255, 150, 170], [232, 22, 72], [146, 0, 50]],
+        Act::Gluttony => [[255, 232, 170], [250, 158, 60], [190, 84, 24]],
+        Act::Sloth => [[240, 228, 192], [190, 158, 114], [120, 94, 62]],
+        Act::Wrath => [[255, 232, 120], [255, 78, 22], [172, 0, 0]],
         Act::Goblin => [[206, 250, 84], [92, 206, 52], [20, 112, 44]],
         Act::Fairy => [[255, 228, 246], [255, 146, 218], [160, 134, 255]],
         Act::Magic => [[232, 204, 255], [172, 104, 255], [98, 56, 226]],
@@ -103,6 +114,11 @@ pub(super) fn tones(act: Act) -> Option<[Color32; 3]> {
 pub(super) fn beside(act: Act) -> f32 {
     match act {
         Act::Angel | Act::Dragon => 1.48,
+        Act::Bat => 1.42,
+        Act::Wrath | Act::Greed => 1.1,
+        Act::Pride => 0.9,
+        Act::Gluttony => 0.75,
+        Act::Lust | Act::Mogul => 0.3,
         Act::Fairy | Act::Devil => 1.0,
         Act::Goblin | Act::Snake | Act::Rainbow => 0.88,
         Act::Spider | Act::Webbed | Act::Space => 0.52,
@@ -116,6 +132,8 @@ impl Doing {
     /// How a letter of such a word moves.
     pub(super) fn carry(&self, l: Letter, p: &mut Pose) {
         let (e, t, i) = (self.on, self.t, l.i as f32);
+        // (Where it stands in its word, -1 to 1.)
+        let u = (i + 0.5) / l.n as f32 * 2.0 - 1.0;
         let mut float = |high: f32, fast: f32, each: f32, turn: f32| {
             p.by.y += high * e * (t * fast + i * each).sin();
             p.turn += turn * e * (t * fast * 0.8 + i * each * 1.3).cos();
@@ -134,6 +152,12 @@ impl Doing {
             Some(Act::Space) => float(0.08, 1.7, 1.6, 0.13),
             Some(Act::Star) => p.grown *= 1.0 + 0.05 * e * (t * 5.0 + i * 2.1).sin(),
             Some(Act::Hero) => p.lean = 0.16 * e * spring(self.s, 0.3, 0.6),
+            Some(Act::Lust) => float(0.035, 2.2, 0.9, 0.03),
+            Some(Act::Envy) => p.lean = 0.2 * e * super::vices::glance(t - 0.12),
+            Some(Act::Pride) => { p.by.y -= 0.09 * e * (1.0 - u * u); p.turn = 0.07 * e * u; }
+            Some(Act::Sloth) => { p.by.y += self.sags(u); p.turn = -0.8 * self.sags(0.0) * u / self.wide; }
+            // (It gets fatter and fatter, and wobbles.)
+            Some(Act::Gluttony) => { p.wide = 1.0 + 0.1 * e * smooth(self.s / 0.8); p.grown = 1.0 + 0.035 * e * (t * 8.0 + i * 1.1).sin(); }
             Some(Act::Wind) => { p.lean = e * (0.26 + 0.1 * (t * 5.0 - i * 0.6).sin()); p.by.x += 0.02 * e * (t * 31.0 + i * 1.9).sin(); p.turn = 0.05 * e * (t * 6.0 - i * 0.8).sin(); }
             _ => {}
         }

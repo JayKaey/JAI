@@ -4,20 +4,30 @@
 use super::*;
 use std::f32::consts::TAU;
 
-/// The word stands in the sea, which rises through its letters as it is sung, and falls back
-/// before the next.
+/// The word stands in the sea, which rises through its letters as it is sung, and sinks before
+/// the next as far as there is time for: between quick words it only heaves. It ebbs away as the
+/// singing rests. (It fell to the ground for every word and was cut short by the next one: Sir,
+/// 2026-12-17.)
 pub(super) fn tide(cx: &mut Cx, phrase: usize) {
     let (score, look, t, half) = (cx.score, *cx.look, cx.t, cx.half);
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
     let w = &score.words[word];
-    // (A picture half under water would be none.)
-    let set = Set { own: cx.fixed(word).filter(|j| cx.score.words[*j].act <= Some(Act::Sleep)), ..cx.word(word, false) };
+    let set = Set { own: cx.bare(word), ..cx.word(word, false) };
     let size = cx.fit(&set, 430.0, (half.x * 1.6).min(1420.0));
     let (sung, past, depth, ground, crest) = (rgb(look.sung), rgb(look.past), rgb(look.depth), rgb(look.ground), holo::mix(rgb(look.mark), Color32::WHITE, 0.35));
-    let full = |j: usize, t: f32| { let w = &score.words[j]; smooth((t - w.from) / (w.to - w.from).clamp(0.24, 1.6)) };
-    let before = if word > p.first { full(word - 1, w.from) } else { 0.0 };
-    let risen = full(word, t).max(before * (1.0 - smooth((t - w.from) / 0.16)));
+    // (How high it is: from where the last word left it, it sinks and rises over this one.)
+    let risen = |j: usize, t: f32, before: f32| {
+        let w = &score.words[j];
+        let long = (w.to - w.from).clamp(0.2, 1.6);
+        let low = before.min((1.1 - 1.4 * long).clamp(0.0, 0.8));
+        mix(before, low, smooth((t - w.from) / (0.45 * long).min(0.4))).max(mix(low, 1.0, smooth((t - w.from) / long)))
+    };
+    let last = phrase.checked_sub(1).map(|i| &score.phrases[i]).filter(|last| last.kind == Kind::Tide && p.from - last.until < 0.01);
+    let first = last.map_or(p.first, |last| last.first).max(word.saturating_sub(6));
+    let before = (first..word).fold(0.0, |before, j| risen(j, score.words[j + 1].from, before));
+    let ebbs = if score.phrases.get(phrase + 1).is_some_and(|n| n.from - p.until < 0.01) { 0.0 } else { smooth((t - p.until + 1.1) / 1.0) };
+    let risen = risen(word, t, before) * (1.0 - ebbs);
     let level = mix(size * 0.36 + 60.0, -size * 0.36 - 45.0, risen);
     let sea = move |x: f32, back: f32| level + 17.0 * (x * 0.0062 + t * 2.4 + back).sin() + 10.0 * (x * 0.0131 - t * 3.3 + 2.0 * back).sin() - 16.0 * back;
     let water = |cx: &mut Cx, back: f32, colour: Color32, top: f32, low: f32| {
@@ -78,9 +88,10 @@ pub(super) fn stardust(cx: &mut Cx, phrase: usize) {
         if comes <= 0.0 || leaves >= 1.0 {
             continue;
         }
-        let set = cx.word(j, false);
+        let set = Set { own: cx.bare(j), ..cx.word(j, false) };
         let size = cx.fit(&set, 430.0, (cx.half.x * 1.6).min(1450.0));
         let (wide, way) = (cx.wide(&set) * size, flat(Vec2::ZERO, size, 0.0));
+        let sung = cx.named(&w.text, sung).unwrap_or(sung);
         if j == word {
             // (A breath of the letters themselves, so it is read at once.)
             cx.stamp(&set, Stand { size, way: flat(Vec2::ZERO, size, 0.0), colour: sung, alpha: 0.5 * smooth((t - w.from + 0.04) / 0.1) }, 1.0, Blur::None);

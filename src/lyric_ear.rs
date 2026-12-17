@@ -1,9 +1,10 @@
-//! When each word of a song is sung, as Whisper hears it on this PC: for the songs of which
-//! only the lines are timed, and once for every other one, whose times may be another pressing's.
-//! What it hears is laid against the words that are known, so a word it mishears costs that
-//! word's time and never the text (Sir, 2026-12-16).
+//! Listens along to the song that plays. Its sound alone tells by how much the words' times are
+//! off, all through the song (`lyric_sound`). Where only the lines are timed, Whisper hears on this
+//! PC when each word is sung: what it hears is laid against the words that are known, so a word it
+//! mishears costs that word's time and never the text (Sir, 2026-12-16).
 
 use crate::app::Jai;
+use crate::lyric_sound::{self, LOOKS, UNHEARD};
 use crate::lyric_source::{Line, Lyrics};
 use crate::pc_audio::{self, Use, SPEECH_RATE};
 use std::ops::Range;
@@ -85,64 +86,82 @@ async fn listen(app: Jai) {
     let mut whisper_thread: Option<mpsc::Sender<Clip>> = None;
     let mut samples: Vec<f32> = Vec::new();
     let (mut song, mut began) = (String::new(), 0.0f32);
-    let mut off: Vec<f32> = Vec::new();
+    // (What begins in the song, by the look, and where it was last looked at.)
+    let (mut begun, mut looked) = (Vec::<f32>::new(), 0.0f32);
+    let (mut source, mut off) = (String::new(), Vec::<f32>::new());
     let mut rests = true;
     let mut needed = std::time::Instant::now();
     while crate::party_lyrics::is_on() {
         tokio::time::sleep(Duration::from_millis(200)).await;
         let wanted = crate::music_lyrics::to_hear();
         let game = crate::vram_guard::game_now().is_some();
-        if wanted.is_some() {
+        // (Whisper is for the words nobody timed, and never beside a game.)
+        let untimed = !game && wanted.as_ref().is_some_and(|w| !w.2.by_word() && !w.2.in_signs());
+        if untimed {
             needed = std::time::Instant::now();
         }
-        let other = game || crate::hud_feel::subtitles().is_some() || app.hud_state().state == "speaking";
-        if wanted.is_none() || other {
-            // (A game, the subtitles' turn, or his own voice over the music. With nothing to hear, what
-            // was heard is kept: one failed answer of the player is no end of the song, and whether it
-            // goes on where it was is seen below.)
+        // (The model makes room for a game at once, and goes after a minute without use.)
+        if game || needed.elapsed() > Duration::from_secs(60) {
+            whisper_thread = None;
+        }
+        let other = crate::hud_feel::subtitles().is_some() || app.hud_state().state == "speaking";
+        let Some((key, place, lyrics, late)) = wanted.filter(|_| !other) else {
+            // (The subtitles' turn, or his own voice over the music. With nothing to hear, what was heard
+            // is kept: one failed answer of the player is no end of the song, and whether it goes on
+            // where it was is seen below.)
             if !std::mem::replace(&mut rests, true) {
                 tracing::debug!("[MUSIC] Does not listen to the words ({})", if other { "something else goes first" } else { "nothing to hear" });
             }
             if other {
                 samples.clear();
             }
-            // (The model makes room for a game at once, and goes after a minute without use.)
-            if game || needed.elapsed() > Duration::from_secs(60) {
-                whisper_thread = None;
-            }
             continue;
-        }
-        let Some((key, place, lyrics)) = wanted else { continue };
+        };
         rests = false;
         pc_audio::listen_to(Use::Speech, pc_audio::source(Use::Spectrum));
         pc_audio::want(Use::Speech, true);
         samples.extend(pc_audio::take_speech());
-        let starts = place - TAP - samples.len() as f32 / SPEECH_RATE as f32;
-        // (Another song or other lyrics, a jump in it, or a hole in what was heard: from here on anew.)
+        let seconds = |samples: usize| samples as f32 / SPEECH_RATE as f32;
+        let starts = place - TAP - seconds(samples.len());
+        // (Another song, a jump in it, or a hole in what was heard: from here on anew.)
         if key != song || (starts - began).abs() > 0.4 {
             if key != song {
-                off.clear();
+                begun.clear();
             }
             if !samples.is_empty() {
                 tracing::debug!("[MUSIC] Listens to the words anew from {place:.1} s ({:+.2} s off)", starts - began);
             }
             (song, began) = (key, place - TAP);
+            (source, looked) = (String::new(), began);
             samples.clear();
             continue;
         }
-        let end = starts + samples.len() as f32 / SPEECH_RATE as f32;
-        let Some(lines) = next_lines(&lyrics, starts, end) else {
-            // (A break in the singing: only the last bit is kept, for the line after it.)
-            let over = samples.len().saturating_sub((CLIP.1 * SPEECH_RATE as f32) as usize);
+        if source != lyrics.source {
+            source = lyrics.source.clone();
+            off.clear();
+        }
+        // (The sound comes in blocks: one look at the clock is off by up to one, many are not.)
+        began += 0.1 * (starts - began);
+        let (starts, end) = (began, began + seconds(samples.len()));
+        if end - looked > 1.0 {
+            looked = end;
+            note(&mut begun, &samples, starts);
+            if let Some((place, by)) = sung_off(&begun, &lyrics, end, late) {
+                crate::music_lyrics::sung_later(&lyrics, place, by).await;
+            }
+        }
+        let Some(lines) = next_lines(&lyrics, starts, end).filter(|_| untimed) else {
+            // (A break in the singing, or nothing for Whisper: only the last bit is kept.)
+            let over = samples.len().saturating_sub((if untimed { CLIP.1 } else { NOTED } * SPEECH_RATE as f32) as usize);
             samples.drain(..over);
-            began = starts + over as f32 / SPEECH_RATE as f32;
+            began = starts + seconds(over);
             continue;
         };
         let at = |s: f32| (((s - starts) * SPEECH_RATE as f32).max(0.0) as usize).min(samples.len());
         let (from, to, next) = (at(lyrics.lines[lines.start].at - ROUND), at(ends(&lyrics.lines, lines.end - 1) + ROUND), at(ends(&lyrics.lines, lines.end - 1) - ROUND));
-        let (clip, clip_at) = (samples[from..to].to_vec(), starts + from as f32 / SPEECH_RATE as f32);
+        let (clip, clip_at) = (samples[from..to].to_vec(), starts + seconds(from));
         samples.drain(..next);
-        began = starts + next as f32 / SPEECH_RATE as f32;
+        began = starts + seconds(next);
         let known = lyrics.lines[lines.clone()].iter().map(|l| l.text.as_str()).collect::<Vec<_>>().join(" ");
         let sent = std::time::Instant::now();
         let (called_off, (reply, mut words)) = (Arc::new(AtomicBool::new(false)), oneshot::channel());
@@ -164,17 +183,50 @@ async fn listen(app: Jai) {
     pc_audio::want(Use::Speech, false);
 }
 
+/// How much of the sound is looked at each time (s).
+const NOTED: f32 = 4.0;
+
+/// Notes into `begun`, the whole song's, what begins in the last seconds of `samples` (they begin
+/// `starts` into the song).
+fn note(begun: &mut Vec<f32>, samples: &[f32], starts: f32) {
+    /// How far from either end of a piece a look knows what is usual about it.
+    const EDGE: usize = 45;
+    let from = samples.len().saturating_sub((NOTED * SPEECH_RATE as f32) as usize);
+    let first = ((starts + from as f32 / SPEECH_RATE as f32) * LOOKS).round() as isize;
+    let looks = lyric_sound::begins(&samples[from..]);
+    for (i, look) in looks.iter().enumerate().take(looks.len().saturating_sub(EDGE)).skip(EDGE) {
+        let Ok(at) = usize::try_from(first + i as isize) else { continue };
+        if begun.len() <= at {
+            begun.resize(at + 1, UNHEARD);
+        }
+        begun[at] = *look;
+    }
+}
+
+/// How much later than their times the words up to `now` are sung, and where in the song that is
+/// true (s), by the sound of the last of them; `late`: how much it was until now.
+fn sung_off(begun: &[f32], lyrics: &Lyrics, now: f32, late: f32) -> Option<(f32, f32)> {
+    /// How many words are asked: fewer are soon unsure, more are too slow where a song drifts.
+    const LAST: usize = 60;
+    let heard = |at: &f32| *at < now && begun.get((at * LOOKS) as usize).is_some_and(|b| *b != UNHEARD);
+    let words: Vec<f32> = lyrics.lines.iter().flat_map(|l| &l.words).map(|w| w.0 + late).filter(heard).collect();
+    let words = &words[words.len().saturating_sub(LAST)..];
+    // (Apple's times are off by a tenth of a second now and then, NetEase's by a third.)
+    let more = lyric_sound::off(begun, words, if lyrics.exact() { 0.1 } else { 0.2 })?;
+    Some((words[words.len() / 2], late + more))
+}
+
 /// When line `i` is over (s): as the next one begins, eight seconds after its own beginning at
 /// the latest.
 fn ends(lines: &[Line], i: usize) -> f32 {
     lines.get(i + 1).map_or(f32::MAX, |next| next.at).min(lines[i].at + 8.0)
 }
 
-/// The lines to hear next: those that were sung whole between `from` and `to`, once they are
-/// enough; none while there is nothing left to learn of them.
+/// The lines to hear next: those without words that were sung whole between `from` and `to`, once
+/// they are enough.
 fn next_lines(lyrics: &Lyrics, from: f32, to: f32) -> Option<Range<usize>> {
     let lines = &lyrics.lines;
-    let start = lines.iter().position(|l| l.at >= from && (!lyrics.checked || l.words.is_empty()))?;
+    let start = lines.iter().position(|l| l.at >= from && l.words.is_empty())?;
     let count = (start..lines.len()).take_while(|i| ends(lines, *i) + ROUND <= to && ends(lines, *i) - lines[start].at <= CLIP.1 - 2.0 * ROUND).count();
     let end = start + count;
     // (Enough, or no more comes: the song's last line, or a long one after it.)
@@ -182,21 +234,16 @@ fn next_lines(lyrics: &Lyrics, from: f32, to: f32) -> Option<Range<usize>> {
     full.then_some(start..end)
 }
 
-/// Works what was heard of `lines` into the lyrics: the whole song moved where it is off as a
-/// whole (`off`: by how much its words were so far), and times for the words that had none.
+/// Works what was heard of `lines` into the lyrics: all the lines nobody heard yet moved where they
+/// are off as a whole (`off`: by how much those heard were), and times for the words.
 fn work_in(lyrics: &mut Lyrics, lines: Range<usize>, heard: &[Heard], off: &mut Vec<f32>) {
-    // (In lyrics timed by the line, a line before these that has words was heard before: it stands.)
-    let by_word = lyrics.lines[lines.start..].iter().any(|l| !l.words.is_empty());
-    if !lyrics.checked {
+    if !lyrics.placed {
         off.extend(misses(&lyrics.lines[lines.clone()], heard));
-        if let Some(shift) = shifted(off, if by_word { 12 } else { 4 }) {
-            lyrics.checked = true;
+        if let Some(shift) = shifted(off) {
+            lyrics.placed = true;
             // (Less than this is as much Whisper's own error as the lyrics'.)
-            if shift.abs() > if by_word { 0.06 } else { 0.15 } {
-                for line in lyrics.lines.iter_mut().filter(|l| by_word || l.words.is_empty()) {
-                    line.at += shift;
-                    line.words.iter_mut().for_each(|w| *w = (w.0 + shift, w.1 + shift));
-                }
+            if shift.abs() > 0.15 {
+                lyrics.lines.iter_mut().filter(|l| l.words.is_empty()).for_each(|line| line.at += shift);
                 tracing::info!("[MUSIC] The lyrics were {:.0} ms {}: moved", shift.abs() * 1000.0, if shift > 0.0 { "early" } else { "late" });
             }
         }
@@ -320,21 +367,20 @@ fn place(lines: &mut [Line], heard: &[Heard]) -> usize {
     placed
 }
 
-/// How far each word that was heard is off its time in the lyrics (s; more: they have it too
-/// early): every word of a line that tells them, the first one of any other.
+/// How far each line's first word was heard off the line's time (s; more: the lyrics have it too
+/// early).
 fn misses(lines: &[Line], heard: &[Heard]) -> Vec<f32> {
     let known = known(lines);
-    let told = |(l, w): (usize, usize)| lines[l].words.get(w).map(|w| w.0).or((w == 0).then_some(lines[l].at));
-    pair(&known, heard).into_iter().filter_map(|(k, h)| Some(heard[h].from - told((known[k].0, known[k].1))?)).collect()
+    pair(&known, heard).into_iter().filter(|(k, _)| known[*k].1 == 0).map(|(k, h)| heard[h].from - lines[known[k].0].at).collect()
 }
 
-/// By how much a whole song is off: the middle of what its words are, once there are enough of
-/// them and they agree.
-fn shifted(off: &[f32], enough: usize) -> Option<f32> {
+/// By how much a whole song is off: the middle of what its lines are, once there are four of them
+/// and they agree.
+fn shifted(off: &[f32]) -> Option<f32> {
     let mut off = off.to_vec();
     off.sort_by(f32::total_cmp);
     let (n, agree) = (off.len(), |a: usize, b: usize| off[b] - off[a] < 0.35);
-    (n >= enough && agree(n / 4, n - 1 - n / 4)).then(|| off[n / 2])
+    (n >= 4 && agree(n / 4, n - 1 - n / 4)).then(|| off[n / 2])
 }
 
 #[cfg(test)]
@@ -379,33 +425,53 @@ mod tests {
     fn a_whole_song_that_is_off_is_moved_and_its_words_timed() {
         let lines: Vec<Line> = ["One two", "Three four", "Five six", "Seven eight", "Nine ten"].iter().enumerate().map(|(i, t)| line(10.0 + 4.0 * i as f32, t)).collect();
         let late = heard(&[("one", 10.8), ("two", 11.3), ("three", 14.9), ("five", 18.7), ("seven", 22.8), ("nine", 27.5)]);
-        let mut lyrics = Lyrics { lines: lines.clone(), source: "a test".into(), checked: false };
+        let mut lyrics = Lyrics { lines: lines.clone(), source: "a test".into(), placed: false };
         work_in(&mut lyrics, 0..5, &late, &mut Vec::new());
-        assert!(lyrics.checked && (lyrics.lines[1].at - 14.9).abs() < 0.01, "{:?}", lyrics.lines[1]);
+        assert!(lyrics.placed && (lyrics.lines[1].at - 14.9).abs() < 0.01, "{:?}", lyrics.lines[1]);
         assert!(lyrics.lines.iter().all(|l| l.words.len() == 2), "each line had half its words heard");
         // (Told only by the second clip: what the first one timed stays where it was heard.)
-        let (mut lyrics, mut off) = (Lyrics { lines: lines.clone(), source: "a test".into(), checked: false }, Vec::new());
+        let (mut lyrics, mut off) = (Lyrics { lines: lines.clone(), source: "a test".into(), placed: false }, Vec::new());
         work_in(&mut lyrics, 0..2, &late[..3], &mut off);
         work_in(&mut lyrics, 2..5, &late[3..], &mut off);
-        assert!(lyrics.checked && (lyrics.lines[0].at - 10.8).abs() < 0.01 && (lyrics.lines[4].at - 27.5).abs() < 0.01, "{:?}", lyrics.lines);
+        assert!(lyrics.placed && (lyrics.lines[0].at - 10.8).abs() < 0.01 && (lyrics.lines[4].at - 27.5).abs() < 0.01, "{:?}", lyrics.lines);
         // (Too few lines to tell, or other words altogether: nothing is moved.)
         for (words, n) in [(&late[..3], 2), (&heard(&[("zebra", 10.0), ("cloud", 14.0), ("paper", 18.0), ("stone", 22.0)])[..], 5)] {
-            let mut lyrics = Lyrics { lines: lines.clone(), source: "a test".into(), checked: false };
+            let mut lyrics = Lyrics { lines: lines.clone(), source: "a test".into(), placed: false };
             work_in(&mut lyrics, 0..n, words, &mut Vec::new());
-            assert!(!lyrics.checked && lyrics.lines[4].at == 26.0, "{words:?}");
+            assert!(!lyrics.placed && lyrics.lines[4].at == 26.0, "{words:?}");
         }
-        assert_eq!(shifted(&[0.0, 0.9, -0.7, 0.5, -0.4], 4), None, "words that don't agree say nothing");
+        assert_eq!(shifted(&[0.0, 0.9, -0.7, 0.5, -0.4]), None, "words that don't agree say nothing");
+    }
+
+    /// The song is heard a second at a time, as the tap brings it; its words are 0.3 s too early.
+    #[test]
+    fn the_words_follow_the_sound() {
+        let sung: Vec<f32> = (0..60).map(|i| 2.0 + i as f32 * 1.02 + 0.31 * (i as f32 * 2.4).sin()).collect();
+        let pcm = lyric_sound::tests::song(&sung);
+        let lines = sung.chunks(6).map(|l| Line { at: l[0] - 0.3, text: "six words of a line here".into(), words: l.iter().map(|w| (w - 0.3, *w)).collect() }).collect();
+        let lyrics = Lyrics { lines, source: "a test".into(), placed: false };
+        let (mut begun, mut late, mut first) = (Vec::new(), 0.0, None);
+        for now in 2..70 {
+            note(&mut begun, &pcm[(now as usize).saturating_sub(5) * SPEECH_RATE..now as usize * SPEECH_RATE], (now as f32 - 5.0).max(0.0));
+            if let Some((place, by)) = sung_off(&begun, &lyrics, now as f32, late) {
+                assert!(place < now as f32 && (by - 0.3).abs() < 0.04, "at {now} s: {by} about {place} s");
+                (late, first) = (by, first.or(Some(now)));
+            }
+        }
+        assert!(first.is_some_and(|s| s < 40), "told after {first:?} s");
+        assert_eq!(sung_off(&begun, &lyrics, 1.0, 0.0), None, "nothing was sung yet");
+        assert_eq!(sung_off(&[], &lyrics, 60.0, 0.0), None, "nothing was heard");
     }
 
     #[test]
     fn whole_lines_are_heard_a_few_at_a_time() {
         let lines: Vec<Line> = (0..12).map(|i| line(10.0 + 4.0 * i as f32, "words of a line")).collect();
-        let mut lyrics = Lyrics { lines, source: "a test".into(), checked: false };
+        let mut lyrics = Lyrics { lines, source: "a test".into(), placed: false };
         assert_eq!(next_lines(&lyrics, 9.0, 20.0), None, "too little yet");
         assert_eq!(next_lines(&lyrics, 9.0, 27.5), Some(0..4), "four whole lines, sixteen seconds");
         assert_eq!(next_lines(&lyrics, 12.0, 31.5), Some(1..5), "not the line it came in on");
         assert_eq!(next_lines(&lyrics, 45.0, 64.0), Some(9..12), "the song's last lines, however few");
-        (lyrics.checked, lyrics.lines[1].words) = (true, vec![(14.0, 14.5); 4]);
+        (lyrics.placed, lyrics.lines[1].words) = (true, vec![(14.0, 14.5); 4]);
         assert_eq!(next_lines(&lyrics, 12.0, 40.0), Some(2..7), "a line whose words are timed is passed over");
         lyrics.lines.iter_mut().for_each(|l| l.words = vec![(l.at, l.at); 4]);
         assert_eq!(next_lines(&lyrics, 12.0, 40.0), None, "nothing left to learn");

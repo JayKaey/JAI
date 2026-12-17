@@ -45,6 +45,20 @@ fn readable(ground: Rgb, least: f32, darker: bool, (light, vivid, hue): (f32, f3
     (0..45).map(|k| tone((light + step * k as f32).clamp(0.0, 1.0), vivid, hue)).find(|c| apart(*c, ground) >= least).unwrap_or(if darker { [0; 3] } else { [255; 3] })
 }
 
+/// As light, from `light` on, as a hue must be to look like itself: where red and blue are full,
+/// yellow is still olive and green dull.
+fn full(light: f32, vivid: f32, hue: f32) -> f32 {
+    let vivid_at = |l: f32| seen(tone(l, vivid, hue)).1;
+    (1..=10).map(|k| light + 0.022 * k as f32).fold(light, |best, l| if vivid_at(l) > vivid_at(best) + 0.004 { l } else { best })
+}
+
+/// Yellow falls off through amber: dim yellow reads as olive.
+fn amber(hue: f32) -> f32 {
+    if YELLOW.contains(&hue) { 0.195 } else { hue }
+}
+
+const YELLOW: std::ops::Range<f32> = 0.195..0.34;
+
 /// The hues that stand out in a picture, the strongest first, three at most, each with how vivid
 /// it is there.
 fn hues(pixels: &[Rgb]) -> Vec<(f32, f32)> {
@@ -82,24 +96,25 @@ fn from_cover(pixels: &[Rgb], seed: u64) -> Look {
         let ground = if black { [0; 3] } else { [0x0D, 0x0D, 0x0F] };
         return Look { sung: [0xF4, 0xF4, 0xF2], past: [0xA6, 0xA6, 0xAC], next: [0xC6, 0xC6, 0xCA], mark: [0xF4, 0xF4, 0xF2], on_mark: [0x10, 0x10, 0x12], depth: [0x86, 0x86, 0x8E], glow: [[0xA8, 0xA8, 0xB0], [0xE0, 0xE0, 0xE4], [0x6E, 0x6E, 0x78]], ground, ..way };
     };
-    // (A cover in one hue gives its neighbours too.)
-    let (b, some) = found.get(1).copied().unwrap_or(((a + 0.09) % 1.0, strong * 0.8));
+    // (A cover in one hue gives its neighbours too: yellow the warm one, not the green.)
+    let (b, some) = found.get(1).copied().unwrap_or(((a + if YELLOW.contains(&a) { 0.91 } else { 0.09 }) % 1.0, strong * 0.8));
     let (c, third) = found.get(2).copied().unwrap_or(((a + 0.94) % 1.0, strong * 0.7));
     let ground = if black { [0; 3] } else { tone(0.16, 0.018, a) };
     let vivid = (strong * 1.5).clamp(0.09, 0.27);
-    let sung = readable(ground, 4.5, false, (0.64, vivid, a));
+    let sung = readable(ground, 4.5, false, (full(0.64, vivid, a), vivid, a));
     // (Close to the sung word's hue, the others are told from it by being paler.)
     let near = (a - b).abs().min(1.0 - (a - b).abs()) < 0.12;
     let calm = (some * 1.1).clamp(0.04, 0.15) * if near { 0.65 } else { 1.0 };
+    let pale = near || YELLOW.contains(&b);
     let mark = tone(0.82, (third * 1.3).clamp(0.05, 0.15), c);
     Look {
         sung,
-        past: readable(ground, 4.5, false, (if near { 0.8 } else { 0.66 }, calm, b)),
-        next: readable(ground, 4.5, false, (if near { 0.84 } else { 0.72 }, calm, b)),
+        past: readable(ground, 4.5, false, (if pale { 0.8 } else { 0.66 }, calm, b)),
+        next: readable(ground, 4.5, false, (if pale { 0.84 } else { 0.72 }, calm, b)),
         mark,
-        on_mark: readable(mark, 4.5, true, (0.58, vivid, a)),
+        on_mark: readable(mark, 4.5, true, (0.58, vivid, amber(a))),
         depth: tone(0.74, (some * 1.4).clamp(0.06, 0.18), b),
-        glow: [tone(0.69, (third * 1.1).clamp(0.05, 0.13), c), tone(0.57, (strong * 1.2).clamp(0.07, 0.2), a), tone(0.56, (some * 1.1).clamp(0.05, 0.14), b)],
+        glow: [tone(0.69, (third * 1.1).clamp(0.05, 0.13), amber(c)), tone(0.57, (strong * 1.2).clamp(0.07, 0.2), amber(a)), tone(0.56, (some * 1.1).clamp(0.05, 0.14), amber(b))],
         ground,
         ..way
     }
@@ -187,6 +202,10 @@ mod tests {
             let look = from_cover(&[cover; 50], 0);
             assert!(away(seen(look.sung).2, seen(cover).2) < 0.04, "{cover:?} gave {:?}", look.sung);
         }
+        // (Yellow is yellow, not olive, and so is what it lights.)
+        let gold = from_cover(&[[242, 200, 30]; 50], 0);
+        assert!(seen(gold.sung).0 > 0.8, "{:?}", gold.sung);
+        assert!(gold.glow.iter().all(|c| seen(*c).2 < 0.21), "{:?}", gold.glow);
         let two = from_cover(&[vec![[200, 30, 20]; 60], vec![[20, 60, 200]; 40]].concat(), 0);
         assert!(away(seen(two.sung).2, seen([200, 30, 20]).2) < 0.04 && away(seen(two.past).2, seen([20, 60, 200]).2) < 0.04, "{two:?}");
         // (A colour goes there and back.)

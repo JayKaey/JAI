@@ -177,6 +177,14 @@ const OTHERS: [Kind; 32] = [
     Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign, Kind::Equaliser,
 ];
 
+/// Those in which the line stands while its words come: what is sung quickly can be read in them.
+/// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
+/// that never came to rest: Sir, 2026-12-17.)
+const CALM: [Kind; 15] = [
+    Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
+    Kind::Departures, Kind::Arcade,
+];
+
 impl Kind {
     pub fn all() -> impl Iterator<Item = Kind> {
         NAMES.iter().map(|(kind, _)| *kind)
@@ -473,6 +481,14 @@ fn cuts(words: &[&str], first: usize, into: &mut Vec<usize>) {
     cuts(&words[k..], first + k, into);
 }
 
+/// Whether words that begin at `starts` are sung quickly: four in a row (or all three) with less
+/// than this between them (s).
+fn hurried(starts: &[f32]) -> bool {
+    const QUICK: f32 = 0.22;
+    let n = starts.len().min(4);
+    n > 2 && starts.windows(n).any(|w| w[n - 1] - w[0] < QUICK * (n - 1) as f32)
+}
+
 /// The song's words as they are shown, in those styles in turn.
 /// `seed` is the song's own number (`seed`), so it always looks the same.
 pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
@@ -480,11 +496,14 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
     let lines: Vec<&Line> = lyrics.lines.iter().filter(|l| l.text.chars().any(char::is_alphanumeric)).collect();
     // (When each phrase would begin by its line alone: the styles take turns by that, so none
     // changes under Sir's eyes as Whisper works the words' own times in.)
-    let (mut out, mut written) = (Score::default(), Vec::new());
+    let (mut out, mut written, mut quick) = (Score::default(), Vec::new(), Vec::new());
     for (i, line) in lines.iter().enumerate() {
         let next = lines.get(i + 1).map_or(line.at + 8.0, |l| l.at);
         let untimed = Line { words: Vec::new(), ..(*line).clone() };
         let by_line: Vec<f32> = sung(&untimed, next).into_iter().filter(|w| !plain(w.0).is_empty()).map(|w| w.1).collect();
+        // (A line whose words nobody timed yet is sung as the same one was before it: a chorus.)
+        let before = lines[..i].iter().rev().find(|l| line.words.is_empty() && !l.words.is_empty() && l.text.eq_ignore_ascii_case(&line.text) && l.words[l.words.len() - 1].0 - l.at < next - line.at);
+        let line = &before.map_or_else(|| (*line).clone(), |l| Line { words: l.words.iter().map(|w| (w.0 - l.at + line.at, w.1 - l.at + line.at)).collect(), ..(*line).clone() });
         // (Cut into phrases by the line as it is written, shown plain.)
         let timed: Vec<_> = sung(line, next).into_iter().filter(|w| !plain(w.0).is_empty()).collect();
         let words: Vec<&str> = timed.iter().map(|w| w.0).collect();
@@ -509,23 +528,37 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
             }
             out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false });
             written.push(by_line[*start]);
+            quick.push(hurried(&if lyrics.by_word() { timed[*start..end].iter().map(|w| w.1).collect() } else { by_line[*start..end].to_vec() }));
         }
     }
-    let (mut pack, mut since) = (Pack::new(turns, seed), f32::MIN);
-    let mut now = pack.next();
+    // (Whether a style that begins with phrase `i` will have quick words to show.)
+    let ahead = |i: usize| (i..written.len()).take_while(|j| written[*j] - written[i] < TURN).any(|j| quick[j]);
+    // (Where Sir keeps a few styles alone, there may be none for quick words among them.)
+    let mut calm: Vec<Kind> = turns.iter().copied().filter(|k| CALM.contains(k)).collect();
+    if calm.len() <= CALM.len() / 2 {
+        calm = turns.to_vec();
+    }
+    // (Every turn has a card in both packs: words timed later change the style of no other turn.)
+    let deal = |cards: &[Kind]| { let mut pack = Pack::new(cards, seed); (0..written.len() + 3).map(|_| pack.next()).collect::<Vec<_>>() };
+    let (all, calm) = (deal(turns), deal(&calm));
+    let (mut now, mut turn, mut since) = (None, 0, 0.0);
     for i in 0..out.phrases.len() {
         let next = out.phrases.get(i + 1).map_or(f32::MAX, |p| p.from);
         let p = &mut out.phrases[i];
-        if since == f32::MIN {
-            since = written[i];
-        } else if written[i] - since >= TURN {
-            (now, since) = (pack.next(), written[i]);
+        if now.is_none() || written[i] - since >= TURN {
+            let cards = if ahead(i) { &calm } else { &all };
+            // (The same style from the one pack and then the other: a later card, none of its neighbours.)
+            let twice = now.is_some_and(|n: Card| n.0 == cards[turn].0);
+            (now, turn, since) = (Some(cards[turn + if twice { 3 } else { 0 }]), turn + 1, written[i]);
         }
-        (p.kind, p.letters, p.swapped) = now;
+        (p.kind, p.letters, p.swapped) = now.unwrap_or(all[0]);
         p.until = next.min(out.words[p.first + p.n - 1].to + STAYS);
     }
     out
 }
+
+/// A style, letters of its own and whether its colours are swapped.
+type Card = (Kind, Option<Type>, bool);
 
 /// The styles that take turns as a pack of cards: shuffled, gone through, shuffled again, and
 /// none so soon after it was there. Each turn has its own type and its own use of the colours,
@@ -550,7 +583,7 @@ impl<'a> Pack<'a> {
         (self.chance >> 24) as usize % n
     }
 
-    fn next(&mut self) -> (Kind, Option<Type>, bool) {
+    fn next(&mut self) -> Card {
         if let [only] = self.cards {
             return (*only, None, false);
         }
@@ -808,6 +841,17 @@ pub enum Act {
     Snake,
     Shark,
     Steel,
+    /// The man of the bats, a colour, a fortune and the seven sins (`gui_party_vices`).
+    Bat,
+    Colour(u8, u8, u8),
+    Mogul,
+    Pride,
+    Envy,
+    Greed,
+    Lust,
+    Gluttony,
+    Sloth,
+    Wrath,
     /// The sky and what lives under it (`gui_party_nature`).
     Sun,
     Moon,
@@ -822,7 +866,7 @@ pub enum Act {
 }
 
 /// What the words do, in English and German. (`iron_man`: those two together.)
-pub const ACTS: [(Act, &str); 61] = [
+pub const ACTS: [(Act, &str); 83] = [
     (Act::Fire, "fire fires burn burning burns burned burnt flame flames hot heat hell feuer brennen brennt brenn brenne brennend flamme flammen heiß hitze hölle glut lava volcano vulkan phoenix phönix"),
     (Act::Ice, "cold ice icy frozen freeze freezing froze winter snow snowing chill kalt kalte kälte eis frost frieren friert schnee gefroren eiskalt"),
     (Act::Blood, "blood bleed bleeding bleeds bloody kill killer knife blut bluten blutet töten messer"),
@@ -835,8 +879,8 @@ pub const ACTS: [(Act, &str); 61] = [
     (Act::Shake, "shake shaking loud louder scream screaming shout bass boom bang earthquake noise roar rumble laut lauter schrei schreien schreit beben bebt krach wackelt"),
     (Act::Burst, "explode explodes explosion bomb dynamite blow party celebrate fireworks surprise explodieren bombe feier feiern knall knallt"),
     (Act::Love, "love loves loving lover loved heart hearts kiss kisses kissing kissed liebe lieben liebst liebt herz herzen kuss küsse küssen verliebt cupid amor"),
-    (Act::Shine, "shine shining shines gold golden diamond diamonds glitter sparkle light lights bright brighter glow glowing licht lichter glanz glänzen scheinen scheint leuchten leuchtet"),
-    (Act::Dark, "dark darkness darker night nights midnight black shadow shadows blind dunkel dunkelheit nacht nächte schwarz schatten"),
+    (Act::Shine, "shine shining shines gold golden goldene goldener goldenes goldenen diamond diamonds glitter sparkle light lights bright brighter glow glowing licht lichter glanz glänzen scheinen scheint leuchten leuchtet"),
+    (Act::Dark, "dark darkness darker night nights midnight shadow shadows blind dunkel dunkelheit nacht nächte schatten"),
     (Act::Spin, "spin spinning spins turn turning turned turns around round circle circles twist twisted roll rolling dizzy wheel drehen dreh dreht rund kreis rollen"),
     (Act::Speed, "run running runs ran fast faster drive driving race racing speed rush quick hurry ride riding rennen renn rennt laufen lauf schnell schneller fahren fahr rasen"),
     (Act::Dance, "dance dancing dances dancer move moving moves jump jumping bounce bouncing groove tanz tanzen tanzt tanze spring springen springt beweg bewegen"),
@@ -844,6 +888,28 @@ pub const ACTS: [(Act, &str); 61] = [
     (Act::Shock, "electric electricity lightning thunder shock power energy voltage strom blitz blitze donner energie elektrisch thor zeus flash"),
     (Act::Glitch, "glitch crazy insane mad madness wrong lie lies liar lying error robot computer machine sick verrückt wahnsinn falsch lüge lügen irre krank maschine"),
     (Act::Rich, "money cash rich dollar dollars bag bags bank millions million billion geld reich millionen kohle"),
+    (Act::Mogul, "billionaire billionaires millionaire millionaires trillionaire trillionaires tycoon mogul milliardär milliardäre milliardärin millionär millionäre millionärin luxury luxurious luxus wealth wealthy fortune reichtum vermögen mansion mansions yacht casino jackpot"),
+    // (The seven sins. What is black glows pale; „weiß“ is left out, for it mostly means „knows“.)
+    (Act::Pride, "pride proud prideful arrogant arrogance vanity peacock stolz stolze stolzer hochmut hochmütig eitel eitelkeit arroganz pfau"),
+    (Act::Envy, "envy envious jealous jealousy neid neidisch eifersucht eifersüchtig"),
+    (Act::Greed, "greed greedy gier gierig habgier habgierig geizig"),
+    (Act::Lust, "lust lustful desire desires seduce seduction temptation sexy lips lipstick wollust begierde verführen verführung lippen lippenstift"),
+    (Act::Gluttony, "gluttony glutton hungry hunger eat eats eating ate feast dinner food völlerei hungrig essen isst fressen frisst gefräßig"),
+    (Act::Sloth, "sloth sloths lazy laziness faul faulheit faultier trägheit träge"),
+    (Act::Wrath, "wrath anger angry rage raging furious fury hate hates hated hatred zorn zornig wut wütend hass hasse hasst hassen"),
+    (Act::Colour(255, 34, 34), "red redder crimson scarlet ruby rubies rot rote roter rotes roten rotem rubin"),
+    (Act::Colour(255, 128, 14), "orange oranges"),
+    (Act::Colour(255, 226, 24), "yellow gelb gelbe gelber gelbes gelben gelbem"),
+    (Act::Colour(34, 216, 84), "green greener emerald emeralds grün grüne grüner grünes grünen grünem smaragd"),
+    (Act::Colour(20, 214, 206), "turquoise teal cyan aqua türkis"),
+    (Act::Colour(44, 118, 255), "blue blues bluer sapphire navy blau blaue blauer blaues blauen blauem saphir"),
+    (Act::Colour(156, 66, 255), "purple violet violets indigo ultraviolet lavender lila violett violette"),
+    (Act::Colour(255, 92, 186), "pink magenta rosa rosarot rosarote pinke"),
+    (Act::Colour(178, 106, 50), "brown chocolate bronze braun braune brauner braunes braunen schokolade"),
+    (Act::Colour(150, 158, 176), "grey gray grau graue grauer graues grauen"),
+    (Act::Colour(204, 218, 240), "silver silbern silber platinum chrome"),
+    (Act::Colour(255, 255, 255), "white whiter ivory weiße weißer weißes weißen weißem"),
+    (Act::Colour(0, 0, 0), "black blacker blackest ebony schwarz schwarze schwarzer schwarzes schwarzen schwarzem"),
     (Act::Music, "music song songs sing singing sings sang melody beat beats radio guitar musik lied lieder singen singt melodie gitarre"),
     (Act::Grow, "big bigger biggest huge giant grow growing grows everything forever strong stronger groß größer riesig wachsen alles ewig stark"),
     (Act::Shrink, "small smaller little tiny alone lonely quiet whisper nothing less klein kleiner leise allein einsam nichts weniger"),
@@ -855,7 +921,8 @@ pub const ACTS: [(Act, &str); 61] = [
     (Act::Ghost, "ghost ghosts phantom phantoms haunted haunting haunts haunt spooky casper geist geister gespenst gespenster spuk spukt"),
     (Act::Devil, "devil devils demon demons satan lucifer evil villain villains wicked sin sins sinner sinners teufel dämon dämonen böse bösewicht sünde sünden"),
     (Act::Angel, "angel angels angelic halo holy saint saints engel heilig heilige heiligen heiligenschein schutzengel"),
-    (Act::Vampire, "vampire vampires dracula bats batman bat_man fangs halloween vampir fledermaus fledermäuse"),
+    (Act::Vampire, "vampire vampires dracula bats fangs halloween vampir fledermaus fledermäuse"),
+    (Act::Bat, "batman bat_man dark_knight gotham"),
     (Act::Monster, "monster monsters beast beasts creature creatures godzilla king_kong dinosaur dinosaurs frankenstein kraken biest ungeheuer dinosaurier"),
     (Act::Slime, "zombie zombies undead slime slimy toxic poison poisonous poisoned venom venomous acid radioactive giftig schleim säure vergiftet"),
     (Act::Dragon, "dragon dragons drache drachen"),
@@ -887,7 +954,7 @@ pub const ACTS: [(Act, &str); 61] = [
 ];
 
 /// What a word of the song does while it is sung, if it does anything.
-fn act(word: &str) -> Option<Act> {
+pub fn act(word: &str) -> Option<Act> {
     static BY_WORD: LazyLock<HashMap<&'static str, Act>> = LazyLock::new(|| ACTS.iter().flat_map(|(act, words)| words.split(' ').map(|w| (w, *act))).collect());
     BY_WORD.get(&*stem(word)).copied()
 }
@@ -897,7 +964,7 @@ mod tests {
     use super::*;
 
     fn song(lines: &[(f32, &str)]) -> Lyrics {
-        Lyrics { lines: lines.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), checked: true }
+        Lyrics { lines: lines.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true }
     }
 
     /// Short phrases in order, each word in its time, whatever the lines are: a long one, one that
@@ -941,7 +1008,7 @@ mod tests {
     #[test]
     fn words_timed_later_leave_the_styles_as_they_are() {
         let lines: Vec<(f32, String)> = (0..60).map(|i| (10.0 + i as f32 * 2.9, format!("Word number {i}, and then a good many others, until the line is over"))).collect();
-        let mut lyrics = song(&lines.iter().map(|(at, text)| (*at, text.as_str())).collect::<Vec<_>>());
+        let mut lyrics = song(&lines.iter().map(|(at, text)| (*at, text.as_str())).chain([(184.0, "The end")]).collect::<Vec<_>>());
         let kinds = |lyrics: &Lyrics| score(lyrics, &Kind::turns(""), 9).phrases.iter().map(|p| p.kind).collect::<Vec<_>>();
         let before = kinds(&lyrics);
         for (i, line) in lyrics.lines.iter_mut().enumerate() {
@@ -949,6 +1016,7 @@ mod tests {
             line.words = (0..n).map(|w| { let at = line.at + 0.3 + (w as f32 / n as f32).powf(0.5 + (i % 4) as f32 * 0.5) * 2.2; (at, at + 0.1) }).collect();
         }
         assert_eq!(kinds(&lyrics), before);
+
     }
 
     /// The styles take turns, every two seconds or so and never within a phrase: each comes once
@@ -977,6 +1045,36 @@ mod tests {
         assert_eq!((Kind::named(""), Kind::named("fish eye"), Kind::named("purple")), (None, Some(Kind::Fisheye), None));
         assert_eq!((Kind::named("neon signs"), Kind::named("Sticker"), Kind::named("equalizer")), (Some(Kind::NeonSign), Some(Kind::Stickers), Some(Kind::Equaliser)));
         assert_eq!(score("", seed("A Song", "Max Mustermann")), score("", seed(" a song", "MAX MUSTERMANN")), "a song always looks the same");
+    }
+
+    /// Quick words come in a style that can be read at their pace, all through the turn it has.
+    #[test]
+    fn quick_words_get_a_style_they_can_be_read_in() {
+        assert!(hurried(&[1.0, 1.2, 1.4, 1.6, 4.0]) && hurried(&[1.0, 1.15, 1.35]));
+        assert!(!hurried(&[1.0, 1.3, 1.6, 1.9]) && !hurried(&[1.0, 1.1]) && !hurried(&[]));
+        // (Every third line is rapped.)
+        let mut lyrics = song(&(0..300).map(|i| (10.0 + i as f32 * 2.0, "One two three four five")).collect::<Vec<_>>());
+        for (i, line) in lyrics.lines.iter_mut().enumerate() {
+            let each = if i % 3 == 0 { 0.15 } else { 0.38 };
+            line.words = (0..5).map(|w| (line.at + w as f32 * each, line.at + (w + 1) as f32 * each)).collect();
+        }
+        for style in ["", EVERY] {
+            let s = score(&lyrics, &Kind::turns(style), 3);
+            assert!(s.phrases.iter().step_by(3).all(|p| CALM.contains(&p.kind)), "{style}: a quick line in a style for quick ones");
+            assert!(s.phrases.iter().any(|p| !CALM.contains(&p.kind)), "{style}: the others have their turns");
+            assert!(s.phrases.iter().step_by(3).map(|p| p.kind).collect::<std::collections::HashSet<_>>().len() > 7, "{style}: and not always the same one");
+        }
+        assert!(score(&lyrics, &Kind::turns(GLOWING), 3).phrases.iter().all(|p| GLOW.contains(&p.kind)), "what Sir keeps stays");
+        // (A line that turns out quick while the song plays changes its own turn, and no later one.)
+        let kinds = |lyrics: &Lyrics| score(lyrics, &Kind::turns(""), 3).phrases.iter().map(|p| p.kind).collect::<Vec<_>>();
+        let before = kinds(&lyrics);
+        let now_quick: Vec<usize> = (100..130).step_by(3).filter(|i| !CALM.contains(&before[*i])).collect();
+        for i in &now_quick {
+            let at = lyrics.lines[*i].at;
+            lyrics.lines[*i].words = (0..5).map(|w| (at + w as f32 * 0.15, at + (w + 1) as f32 * 0.15)).collect();
+        }
+        let other: Vec<usize> = kinds(&lyrics).iter().zip(&before).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
+        assert!(now_quick.iter().all(|i| other.contains(i)) && other.iter().all(|i| now_quick.contains(i) || now_quick.contains(&(i - 1))), "{now_quick:?}: {other:?}");
     }
 
     /// A word is shown without the signs that only a written line needs.
@@ -1030,7 +1128,7 @@ mod tests {
     fn a_name_of_two_words_is_one() {
         let acts = |line: &str| score(&song(&[(10.0, line)]), &Kind::turns(""), 1).words.into_iter().map(|w| w.act).collect::<Vec<_>>();
         assert_eq!(acts("The Green Goblin came"), [None, Some(Act::Goblin), Some(Act::Goblin), None]);
-        assert_eq!(acts("Green door"), [None, None]);
+        assert!(matches!(acts("Green door")[..], [Some(Act::Colour(..)), None]), "a colour, and no goblin");
         assert_eq!(acts("Iron Man, iron door"), [Some(Act::Armour), Some(Act::Armour), Some(Act::Steel), None]);
         assert_eq!(acts("Der grüne Kobold und Spider-Man"), [None, Some(Act::Goblin), Some(Act::Goblin), None, Some(Act::Webbed)]);
     }

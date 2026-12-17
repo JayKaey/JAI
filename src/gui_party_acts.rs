@@ -15,6 +15,8 @@ use std::f32::consts::{PI, TAU};
 mod beings;
 #[path = "gui_party_nature.rs"]
 mod nature;
+#[path = "gui_party_vices.rs"]
+mod vices;
 
 /// The word that does it, at one moment.
 #[derive(Clone, Copy)]
@@ -118,7 +120,10 @@ impl Doing {
             // (It bursts out of its shirt, and the ground shakes.)
             Some(Act::Hulk) => (grown, by) = (mix(0.8, 1.2, spring(s, 0.4, 0.5)) * e + 1.0 - e, 0.07 * e * (-s * 5.0).exp() * vec2((t * 79.0).sin(), (t * 91.0).cos())),
             // (Under the crown, and between the jaws.)
-            Some(Act::King) => grown -= 0.07 * e * (-((s - 0.2) / 0.06).powi(2)).exp(),
+            Some(Act::King | Act::Mogul) => grown -= 0.07 * e * (-((s - 0.2) / 0.06).powi(2)).exp(),
+            Some(Act::Pride) => (grown, by) = (grown + 0.1 * e * spring(s, 0.5, 0.6), vec2(0.0, -0.05 * e)),
+            Some(Act::Greed) => grown += 0.1 * part * e,
+            Some(Act::Wrath) => (grown, by) = (grown + e * (0.06 + 0.04 * (t * 9.0).sin()), e * 0.026 * vec2((t * 83.0).sin() + 0.5 * (t * 131.0).sin(), (t * 97.0).cos())),
             Some(Act::Monster) => by = 0.02 * e * vec2((t * 37.0).sin(), (t * 43.0).cos()),
             Some(Act::Ghost | Act::Cloud) => by = e * vec2(0.05 * (t * 1.9).sin(), 0.05 * (t * 2.3).cos()),
             _ => {}
@@ -189,6 +194,8 @@ impl Doing {
         let down = |v: Vec2| (v.y / 0.74 + 0.5).clamp(0.0, 1.0);
         let three = move |x: f32, a: Color32, b: Color32, c: Color32| if x < 0.5 { holo::mix(a, b, x * 2.0) } else { holo::mix(b, c, x * 2.0 - 1.0) };
         let act = self.act?;
+        // (What stands on something of its own may be bright on paper too.)
+        let bright = matches!(act, Act::Hero | Act::Rainbow | Act::Bat) || vices::faint_on_paper(act);
         let dyed: Box<dyn Fn(Vec2) -> Color32> = match act {
             Act::Fire => { let foot = if self.light > 0.0 { c(255, 150, 0) } else { c(255, 236, 130) }; Box::new(move |v| holo::mix(ink, three(down(v) + 0.16 * (v.x * 7.0 + t * 9.0).sin() * (t * 5.0 + v.x * 3.0).cos(), c(222, 34, 8), c(255, 122, 14), foot), e)) }
             Act::Ice => { let top = if self.light > 0.0 { c(90, 170, 235) } else { c(240, 252, 255) }; Box::new(move |v| holo::mix(ink, holo::mix(top, c(86, 176, 255), down(v) + 0.14 * (v.x * 9.0).sin()), e)) }
@@ -214,7 +221,7 @@ impl Doing {
                 let mut tones = beings::tones(act)?;
                 // (On something light they are richer: gold, not mustard.
                 // The cape is behind a hero's.)
-                if light > 0.0 && act != Act::Hero {
+                if light > 0.0 && !bright {
                     if holo::contrast(tones[0], WHITE) < 1.1 {
                         tones[0] = tones[1];
                     }
@@ -226,12 +233,12 @@ impl Doing {
                     }
                 }
                 // (A gleam runs over what is of metal.)
-                let gleam = if matches!(act, Act::King | Act::Armour | Act::Steel) { e } else { 0.0 };
+                let gleam = if matches!(act, Act::King | Act::Armour | Act::Steel | Act::Mogul) { e } else { 0.0 };
                 let band = -wide / 2.0 - 0.6 + (wide + 1.6) * ((t * 0.75).fract() * 1.3);
                 Box::new(move |v| { let x = v.x + v.y * 0.5 - band; holo::mix(holo::mix(ink, three(down(v), tones[0], tones[1], tones[2]), e), WHITE, gleam * (-(x / 0.16).powi(2)).exp()) })
             }
         };
-        if light == 0.0 || matches!(act, Act::Hero | Act::Rainbow) {
+        if light == 0.0 || bright {
             return Some(dyed);
         }
         // (And as dark as it takes to be read there.)
@@ -281,6 +288,12 @@ impl Doing {
                 let open = self.on * em * 0.055 * smooth((self.s - 0.05) / 0.1);
                 let lines = [-1.0, 0.0, 1.0].map(|i| (a + along * i * gap * em, steep));
                 out.cut(mark, &lines, &|code, p| p + along * (1.5 - code.count_ones() as f32) * open * 2.0);
+            }
+            // (Bite by bite it is eaten: what lies within all eight sides of one is gone.)
+            Some(Act::Gluttony) => {
+                let bites: Vec<Pos2> = vices::BITES.iter().filter(|(from, _)| self.s > *from).filter_map(|(_, at)| on(vec2(at.x * self.wide / 2.0, at.y))).collect();
+                let lines: Vec<(Pos2, Vec2)> = bites.iter().flat_map(|bite| (0..8).map(|i| { let out = Vec2::angled(i as f32 * TAU / 8.0 + 0.2); (*bite + out * 0.2 * self.size() * self.on * em, out.rot90()) })).collect();
+                out.cut(mark, &lines, &|code, p| (0..bites.len()).find(|i| code >> (i * 8) & 0xff == 0xff).map_or(p, |i| bites[i]));
             }
             // (Plate by plate it shuts, with a clank.)
             Some(Act::Armour | Act::Steel) if self.s < 0.34 => {
@@ -417,6 +430,7 @@ impl Doing {
                 let at = vec2((rnd(i + j, 122) * 2.0 - 1.0) * (half + 0.15) + 0.1 * (t * 2.2 + i as f32 * 1.9).sin(), 0.2 - 1.5 * p);
                 pen.sign("\u{2764}", at, (0.14 + 0.22 * rnd(i, 123)) * smooth(p / 0.2), 0.25 * (t * 1.7 + i as f32).sin(), holo::mix(c(255, 60, 110), c(255, 150, 180), rnd(i, 124)), 0.9 * puff(p) * e);
             },
+            (Some(Act::Shine), true) if !self.paper => pen.glow(word, 0.4, c(255, 184, 44), 0.75 * e),
             (Some(Act::Shine), false) => for i in 0..many(0.34) {
                 let (k, p) = ((t * 0.9 + rnd(i, 125)) as usize, round(t * 0.9, i, 125));
                 let at = vec2((rnd(i * 5 + k + j, 126) * 2.0 - 1.0) * (half + 0.1), (rnd(i * 3 + k * 7 + j, 127) - 0.5) * 1.1);
@@ -494,6 +508,7 @@ impl Doing {
             _ => {
                 self.being(pen, word, behind);
                 self.nature(pen, word, behind);
+                self.vice(pen, word, behind);
             }
         }
     }
@@ -544,10 +559,25 @@ impl Pen<'_> {
 
     /// A soft spot of light, from `core` to `reach` wide.
     fn haze(&mut self, at: Pos2, core: f32, reach: f32, colour: Color32, strong: f32) {
+        self.halo(at.to_vec2(), Vec2::splat(core), Vec2::splat(reach), colour, strong);
+    }
+
+    /// The same, as wide and as high as they say.
+    fn halo(&mut self, at: Vec2, core: Vec2, reach: Vec2, colour: Color32, strong: f32) {
         let on = self.on;
         // (Not where a part of it lies behind the eye.)
-        if circle(at, reach).iter().all(|p| on(p.to_vec2()).is_some()) {
-            self.out.haze(holo::a(colour, strong * self.alpha), &|x| circle(at, mix(core, reach, x)).iter().map(|p| on(p.to_vec2()).unwrap_or_default()).collect());
+        if beings::oval(at, reach).iter().all(|p| on(p.to_vec2()).is_some()) {
+            self.out.haze(holo::a(colour, strong.min(1.0) * self.alpha), &|x| beings::oval(at, core + (reach - core) * x).iter().map(|p| on(p.to_vec2()).unwrap_or_default()).collect());
+        }
+    }
+
+    /// The word's own light about it, `wide` ems far.
+    fn glow(&mut self, word: &Text, wide: f32, colour: Color32, strong: f32) {
+        // (Out of focus nobody sees it.)
+        if self.out.soft == 0.0 {
+            let mark = self.out.mark();
+            self.ghost(word, Vec2::ZERO, holo::a(colour, strong.min(1.0)));
+            self.out.soften(mark, wide * self.em);
         }
     }
 
@@ -557,9 +587,9 @@ impl Pen<'_> {
         if top.iter().any(|v| on(*v).is_none() || on(low(*v)).is_none()) {
             return;
         }
-        self.out.net(n, 2, &|x, y| {
+        self.out.net(n, 7, &|x, y| {
             let v = top[(x * (n - 1) as f32).round() as usize];
-            (on(if y > 0.5 { low(v) } else { v }).unwrap_or_default(), colour(&v, y > 0.5).gamma_multiply(alpha))
+            (on(v + (low(v) - v) * y).unwrap_or_default(), colour(&v, false).lerp_to_gamma(colour(&v, true), y).gamma_multiply(alpha))
         });
     }
 

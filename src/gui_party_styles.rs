@@ -5,8 +5,8 @@
 use super::draw::{circle, mix, rnd, rounded, smooth, spring, Blur, Canvas, Letter, Pose, STILL};
 use super::type_::{text, Face, Text};
 use crate::holo;
-use crate::party_styles::{Act, Air, Kind, Look, Score, Type, Word};
-use eframe::egui::{emath::Rot2, vec2, Color32, Painter, Pos2, Rect, Vec2};
+use crate::party_styles::{act, Act, Air, Kind, Look, Score, Type, Word};
+use eframe::egui::{emath::Rot2, vec2, Color32, Painter, Pos2, Rect, Rgba, Vec2};
 use std::f32::consts::FRAC_PI_2;
 
 #[path = "gui_party_acts.rs"]
@@ -168,6 +168,12 @@ fn rgb([r, g, b]: [u8; 3]) -> Color32 {
     Color32::from_rgb(r, g, b)
 }
 
+/// What gives each letter of a line the colour its word names, the others that of the line.
+fn dyes(hues: Vec<(f32, f32, Color32)>, ink: Color32) -> Option<Box<dyn Fn(Vec2) -> Color32>> {
+    let ink = Color32::from(Rgba::from(ink) * (1.0 / Rgba::from(ink).a().max(0.004)));
+    (!hues.is_empty()).then(|| Box::new(move |v: Vec2| hues.iter().find(|(from, to, _)| (*from..*to).contains(&v.x)).map_or(ink, |hue| hue.2)) as _)
+}
+
 impl<'a> Cx<'a> {
     fn face(&self) -> Face {
         match self.look.letters {
@@ -198,6 +204,11 @@ impl<'a> Cx<'a> {
     /// and may not come from elsewhere.
     fn fixed(&self, j: usize) -> Option<usize> {
         Some(j).filter(|j| !matches!(self.score.words[*j].act, Some(Act::Fall | Act::Rise | Act::Spin)))
+    }
+
+    /// The same where a picture about the word would be half a one: under water, in dust.
+    fn bare(&self, j: usize) -> Option<usize> {
+        self.fixed(j).filter(|j| self.score.words[*j].act.is_none_or(|act| act <= Act::Sleep || matches!(act, Act::Colour(..))))
     }
 
     /// The words about the one being sung: none from before this style came or before a break.
@@ -255,6 +266,7 @@ impl<'a> Cx<'a> {
             return self.out.spell(text, &|l, at| place(l, at).map(|(to, size, turn, colour, alpha)| (mid + to * u, size * u, Pose { turn, ..STILL }, holo::a(colour, alpha.clamp(0.0, 1.0) * fade))));
         };
         let whole = d.whole();
+        let grown = (whole(vec2(1.0, 0.0)) - whole(Vec2::ZERO)).length();
         let on = |v: Vec2| place(middle, whole(v)).map(|p| mid + p.0 * u);
         let each = |l: Letter, at: Vec2| d.pose(l, at.x);
         d.about(&mut acts::Pen { out: &mut self.out, on: &on, em, alpha, paper, each: &each }, text, true);
@@ -263,7 +275,7 @@ impl<'a> Cx<'a> {
         self.out.spell(text, &|l, at| {
             let p = d.pose(l, at.x)?;
             let (to, size, turn, colour, alpha) = place(l, whole(at + p.by))?;
-            Some((mid + to * u, size * u * p.grown, Pose { turn: turn + p.turn, ..p }, holo::a(colour, (alpha * p.alpha).clamp(0.0, 1.0) * fade)))
+            Some((mid + to * u, size * u * p.grown * grown, Pose { turn: turn + p.turn, ..p }, holo::a(colour, (alpha * p.alpha).clamp(0.0, 1.0) * fade)))
         });
         self.out.shade = None;
         d.cut(&mut self.out, mark, em, &on);
@@ -283,15 +295,49 @@ impl<'a> Cx<'a> {
     /// A line of type: its left end, middle or right end (`align` 0, 0.5, 1) at `at`, `size` large,
     /// stretched sideways and turned. Says how wide it is.
     fn line(&mut self, face: Face, words: &str, at: Vec2, [size, stretch, turn, align]: [f32; 4], colour: Color32) -> f32 {
-        let text = text(face, words);
-        let (turn, colour) = (Rot2::from_angle(turn), holo::a(colour, self.fade));
-        if colour.a() > 0 {
-            let (mid, u) = (self.mid, self.u);
-            // (What is out of focus is drawn coarser.)
-            let blur = if self.out.soft > 0.0 { Blur::Few } else { Blur::None };
-            self.out.word(&text, size * u, colour, blur, &|_, _| Some(STILL), &|v| Some(mid + (at + turn * vec2((v.x + (0.5 - align) * text.width) * size * stretch, v.y * size)) * u));
+        let (wide, turn, mid, u) = (text(face, words).width, Rot2::from_angle(turn), self.mid, self.u);
+        self.hued(face, words, size * u, holo::a(colour, self.fade), &|v| Some(mid + (at + turn * vec2((v.x + (0.5 - align) * wide) * size * stretch, v.y * size)) * u));
+        wide * size * stretch
+    }
+
+    /// Words no effect belongs to: where one names a colour, it glows in it.
+    fn hued(&mut self, face: Face, words: &str, size: f32, colour: Color32, onto: &dyn Fn(Vec2) -> Option<Pos2>) {
+        if colour.a() == 0 {
+            return;
         }
-        text.width * size * stretch
+        let (line, hues) = (text(face, words), self.hues(face, words, colour));
+        // (What is out of focus is drawn coarser.)
+        let blur = if self.out.soft > 0.0 { Blur::Few } else { Blur::None };
+        for (from, to, own) in hues.iter().filter(|_| blur == Blur::None) {
+            let mark = self.out.mark();
+            self.out.word(&line, size, holo::a(*own, colour.a() as f32 / 255.0), blur, &|_, at| (*from..*to).contains(&at.x).then_some(STILL), onto);
+            self.out.soften(mark, 0.3 * size);
+        }
+        self.out.shade = dyes(hues, colour);
+        self.out.word(&line, size, colour, blur, &|_, _| Some(STILL), onto);
+        self.out.shade = None;
+    }
+
+    /// The colours that are named in a line, and from where to where in it (ems from its middle).
+    fn hues(&self, face: Face, words: &str, ink: Color32) -> Vec<(f32, f32, Color32)> {
+        words.split(' ').filter_map(|word| {
+            let own = self.named(word, ink)?;
+            let from = word.as_ptr() as usize - words.as_ptr() as usize;
+            let x = |to: usize| text(face, &words[..to]).width - text(face, words).width / 2.0;
+            // (With half the blank at each side, for what a letter sticks out.)
+            Some((x(from) - 0.1, x(from + word.len()) + 0.1, own))
+        }).collect()
+    }
+
+    /// The colour a word names, as it is read where others are written in `ink`.
+    fn named(&self, word: &str, ink: Color32) -> Option<Color32> {
+        let Some(Act::Colour(r, g, b)) = act(word).filter(|_| self.acts) else { return None };
+        let (own, ink) = (Color32::from_rgb(r, g, b), Rgba::from(ink));
+        // (How bright the ink is says what it stands on.)
+        if ink.intensity() > if self.bright() { 0.6 } else { 0.2 } * ink.a() {
+            return Some(own).filter(|own| holo::contrast(*own, Color32::BLACK) > 2.5);
+        }
+        (0..8).map(|k| holo::mix(own, Color32::BLACK, 0.1 * k as f32)).find(|own| holo::contrast(*own, Color32::WHITE) > 2.8)
     }
 
     /// As `line`, for word `j` of the song, which does what it says.
@@ -428,7 +474,8 @@ impl<'a> Cx<'a> {
             d.about(&mut acts::Pen { out: &mut self.out, on: &on, em: size, alpha: s.alpha * self.fade, paper, each: &each }, &words, true);
         }
         let mark = self.out.mark();
-        self.out.shade = doing.and_then(|d| d.shade(&words));
+        // (Two words that are one picture, as in Warp, are nobody's own.)
+        self.out.shade = if set.own.is_none() && set.crisp { dyes(self.hues(set.face, set.text, colour), colour) } else { doing.and_then(|d| d.shade(&words)) };
         self.out.word(&words, size, colour, blur, &each, &on);
         self.out.shade = None;
         if let Some(d) = acting {

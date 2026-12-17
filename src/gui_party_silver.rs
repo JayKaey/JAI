@@ -43,10 +43,12 @@ pub(super) fn silver_type(cx: &mut Cx, phrase: usize) {
         let since = t - score.words[j].from;
         let each = |l: Letter, _: Vec2| (since > l.i as f32 * 0.05).then_some(STILL);
         let onto = |v: Vec2| { let at = vec2(at + v.x * size * narrow, v.y * size - 22.0); Some(mid + (at + vec2(0.0, at.x * lean)) * u) };
+        let own = cx.named(&score.words[j].text, if white { Color32::BLACK } else { Color32::WHITE });
         cx.out.tint = Some(Box::new(move |p| {
             let v = (p - mid) / u;
             let shine = 0.5 + 0.5 * (v.x * 0.0125 + v.y * 0.0045 + t * 0.5).sin();
-            Color32::from_gray(if white { 70.0 * (1.0 - shine) } else { 150.0 + 105.0 * shine } as u8)
+            let silver = Color32::from_gray(if white { 70.0 * (1.0 - shine) } else { 150.0 + 105.0 * shine } as u8);
+            own.map_or(silver, |own| holo::mix(own, silver, 0.35 * shine))
         }));
         let mark = cx.out.mark();
         cx.out.word(&text, size * u, holo::a(Color32::WHITE, 0.75 * fade), Blur::Few, &each, &onto);

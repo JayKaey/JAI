@@ -397,7 +397,7 @@ fn library_current(age: Option<Duration>, sources: &[(PathBuf, Option<FileStamp>
 }
 
 /// Bounded, read-only roots; the walker never follows links out into unrelated user folders.
-fn library_roots() -> Vec<PathBuf> {
+pub fn library_roots() -> Vec<PathBuf> {
     let mut roots = vec![PathBuf::from(r"D:\Program Files\Sonora")];
     for variable in ["APPDATA", "LOCALAPPDATA"] {
         if let Some(root) = std::env::var_os(variable) { roots.push(PathBuf::from(root).join("Sonora")); }

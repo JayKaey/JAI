@@ -64,7 +64,7 @@ pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
                 // (About the eye: a long word stands further out, and its tails are still on the screen.)
                 let half = text.width * size / 2.0;
                 let spot = if scene == 2 { vec2(x.signum() * (x.abs() * wide + (half - 150.0 * wide).max(0.0)).min(cx.half.x * 0.95 - half), y.min(cx.half.y - 40.0 - text.reach()[1] * size - half * turn.abs())) } else { vec2(x * wide, y) };
-                let (at, since, colour) = (spot + eye, t - w.from, red(j));
+                let (at, since, colour) = (spot + eye, t - w.from, cx.named(&w.text, red(j)).unwrap_or(red(j)));
                 let alpha = 1.0 - smooth((age - 2.6) / 1.2);
                 // (Large as it comes, and letter by letter.)
                 lit.push((text, Box::new(move |l, mid| {
