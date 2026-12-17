@@ -109,6 +109,7 @@ pub const RELEASES: &[Release] = &[
             added("Lyrics timed by the word", "Word times come from NetEase; where it has none, Whisper hears them on this PC."),
             added("Lyrics earlier or later", "\"The lyrics are too late\" or the arrow keys move them, for this song or for every song."),
             added("The lyrics' timing on show", "\"Show the lyrics timing\" or D shows the clock, the source and the word it is at."),
+            fixed("Built with the newest tools", "On an up-to-date Arch Linux, J.A.I. can be built from source again: its new shader compiler refused a part of Whisper."),
             fixed("Another song's lyrics", "Lyrics now have to fit the song's title, artist and length, and are kept on this PC."),
             better("Lyrics at once", "A new song's lines show as soon as one service has them; its word times follow when they come."),
             better_see("Party lyrics in a glow", "The words stand on black in a flowing glow, in styles that take turns through the song.", "party_lyrics"),
