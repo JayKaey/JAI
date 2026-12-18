@@ -20,6 +20,8 @@ struct Texture {
     width: usize,
     height: usize,
     texels: Vec<[f32; 4]>,
+    /// Enlarged, its pixels stay square (`TextureFilter::Nearest`).
+    nearest: bool,
 }
 
 impl Texture {
@@ -28,6 +30,9 @@ impl Texture {
         // pictures never leave 0-1.
         let wrap = |t: f32| if (0.0..=1.0).contains(&t) { t } else { t.rem_euclid(1.0) };
         let (u, v) = (wrap(u), wrap(v));
+        if self.nearest {
+            return self.texels[((v * self.height as f32) as usize).min(self.height - 1) * self.width + ((u * self.width as f32) as usize).min(self.width - 1)];
+        }
         let x = (u * self.width as f32 - 0.5).clamp(0.0, (self.width - 1) as f32);
         let y = (v * self.height as f32 - 0.5).clamp(0.0, (self.height - 1) as f32);
         let (x0, y0) = (x.floor() as usize, y.floor() as usize);
@@ -76,7 +81,7 @@ impl Snapshot {
             };
             match d.pos {
                 None => {
-                    self.textures.insert(*id, Texture { width: w, height: h, texels });
+                    self.textures.insert(*id, Texture { width: w, height: h, texels, nearest: d.options.magnification == egui::TextureFilter::Nearest });
                 }
                 Some([px, py]) => {
                     if let Some(t) = self.textures.get_mut(id) {

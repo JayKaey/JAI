@@ -110,6 +110,11 @@ impl Shape {
         Self { mid: if lines.is_empty() { Vec2::ZERO } else { (low + high) / 2.0 }, lines, cuts: Default::default() }
     }
 
+    /// Whether `p` (ems from its origin) lies in its ink.
+    pub fn holds(&self, p: Vec2) -> bool {
+        self.lines.iter().filter(|line| inside(line, p)).count() % 2 == 1
+    }
+
     /// The coarsest cut that strays no farther than `stray` (ems).
     pub fn cut(&self, stray: f32) -> &Cut {
         let k = FINE.iter().rposition(|(most, _)| *most <= stray).unwrap_or(0);

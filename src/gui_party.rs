@@ -151,8 +151,10 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             let (style, colours, acts) = app.config().read(|c| (c.interface.party_style.clone(), c.interface.party_colours.clone(), c.interface.party_effects));
             let set = party_styles::set_named(&colours);
             let seed = song.as_ref().map_or(0, |s| party_styles::seed(&s.title, &s.artist));
-            let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, Kind::turns(&style), seed));
-            let want = set.or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
+            // (A song with a show of its own has it where the styles take turns.)
+            let show = song.as_ref().and_then(|s| crate::party_shows::of(&s.title, &s.artist)).filter(|_| style.is_empty());
+            let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, Kind::turns(&style), seed, show));
+            let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
             let (before, look, come) = worn(want);
             let note = corner(ctx, song.as_ref(), [&style, &colours, if acts { "on" } else { "off" }]);
             let shown = Shown {
@@ -178,16 +180,21 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
 }
 
 /// The words of `lyrics` as they are shown: worked out once, and anew when they change (Whisper
-/// works the words' times in) or another style is chosen.
-fn score_of(lyrics: &Arc<Lyrics>, turns: Vec<Kind>, seed: u64) -> Arc<Score> {
-    static LAST: Mutex<Option<(Arc<Lyrics>, Vec<Kind>, Arc<Score>)>> = Mutex::new(None);
+/// works the words' times in) or another style is chosen; as the song's own show has it, if given.
+fn score_of(lyrics: &Arc<Lyrics>, turns: Vec<Kind>, seed: u64, show: Option<&'static crate::party_shows::Show>) -> Arc<Score> {
+    type Kept = (Arc<Lyrics>, Vec<Kind>, Option<&'static crate::party_shows::Show>, Arc<Score>);
+    static LAST: Mutex<Option<Kept>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, _, score)) = last.as_ref().filter(|(l, k, _)| Arc::ptr_eq(l, lyrics) && *k == turns) {
+    if let Some((_, _, _, score)) = last.as_ref().filter(|(l, k, s, _)| Arc::ptr_eq(l, lyrics) && *k == turns && s.map(std::ptr::from_ref) == show.map(std::ptr::from_ref)) {
         return Arc::clone(score);
     }
-    let score = Arc::new(party_styles::score(lyrics, &turns, seed));
+    let mut score = party_styles::score(lyrics, &turns, seed);
+    if let Some(show) = show {
+        crate::party_shows::stage(&mut score, lyrics, show);
+    }
+    let score = Arc::new(score);
     score.words.iter().for_each(|w| type_::ready(&w.text));
-    *last = Some((Arc::clone(lyrics), turns, Arc::clone(&score)));
+    *last = Some((Arc::clone(lyrics), turns, show, Arc::clone(&score)));
     score
 }
 

@@ -102,10 +102,22 @@ pub enum Kind {
     NeonSign,
     /// The letters stand as high as the music is loud.
     Equaliser,
+    /// A world of blocks, a place of its own for each line, the words built in it as they are sung.
+    World,
+    /// Each word struck white-hot into iron that cools and cracks, sparks flying (Highway to Hell's).
+    Forge,
+    /// The line in black lacquer rimmed in gold, the word sung in gold (Back In Black's).
+    Vinyl,
+    /// Each word painted on in colour, then painted over in black (Paint It, Black's).
+    Brushwork,
+    /// Every word a punch in a comic: a burst, its dots, lines of speed (...Baby One More Time's).
+    Pow,
+    /// Every word on a playing card, dealt face down and turned over as it is sung (Ace of Spades').
+    Deal,
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 46] = [
+const NAMES: [(Kind, &str); 52] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -152,6 +164,12 @@ const NAMES: [(Kind, &str); 46] = [
     (Kind::Swing, "Swing"),
     (Kind::NeonSign, "Neon Sign"),
     (Kind::Equaliser, "Equaliser"),
+    (Kind::World, "Block World"),
+    (Kind::Forge, "Forge"),
+    (Kind::Vinyl, "Vinyl"),
+    (Kind::Brushwork, "Brushwork"),
+    (Kind::Pow, "Pow"),
+    (Kind::Deal, "Deal"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.
@@ -171,8 +189,9 @@ const OTHERS: [Kind; 29] = [
 /// Those in which the line stands while its words come: what is sung quickly can be read in them.
 /// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
 /// that never came to rest: Sir, 2026-12-17.)
-const CALM: [Kind; 13] = [
+pub(crate) const CALM: [Kind; 18] = [
     Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
+    Kind::Forge, Kind::Vinyl, Kind::Brushwork, Kind::Pow, Kind::Deal,
 ];
 
 impl Kind {
@@ -210,6 +229,7 @@ impl Kind {
             "kaleidoskop" | "collidoscope" => "kaleidoscope",
             "tied" => "tide",
             "leuchtschild" | "neonschild" => "neonsign",
+            "minecraft" | "mindcraft" | "blockwelt" | "klotzwelt" => "blockworld",
             other => other,
         };
         NAMES.iter().find(|(_, name)| plain(name) == said).map(|(kind, _)| *kind)
@@ -362,6 +382,50 @@ impl Look {
     }
 }
 
+/// Where the words of a line stand in the world of blocks (`Kind::World`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Place {
+    /// Down a shaft of stone and moss, the words falling past.
+    Fall,
+    /// A meadow of flowers at dawn, petals in the air.
+    Meadow,
+    /// A fairy with great wings in a grey wood.
+    Wings,
+    /// A great heart over a garden.
+    Heart,
+    /// An open book on a desk by candlelight, the words rising from its page.
+    Book,
+    /// A gate of dark stone about a whirl of violet light, rocks floating round it.
+    Portal,
+    /// A full moon over a still lake, a terrace at its edge and pillars standing in it.
+    Moon,
+    /// A path between hedges of roses at night.
+    Garden,
+    /// Under the sea, a heart hanging on a line.
+    Sea,
+    /// A wood by moonlight: lanterns along a path, glowing mushrooms, fireflies.
+    Forest,
+}
+
+impl Place {
+    pub const ALL: [Place; 10] = [Place::Fall, Place::Meadow, Place::Wings, Place::Heart, Place::Book, Place::Portal, Place::Moon, Place::Garden, Place::Sea, Place::Forest];
+}
+
+/// What stands behind a whole song's words, whatever style they are in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Backdrop {
+    /// Flames rising from below, embers in the air.
+    Inferno,
+    /// A black record turning under golden beams.
+    Record,
+    /// Coloured panels painted over in black.
+    Paint,
+    /// A card table under a lamp: felt, chips and dice.
+    Table,
+    /// Stage lights through smoke over a crowd.
+    Stage,
+}
+
 // ------------------------------------------------------------------------------ the score ----
 
 /// A word and from when to when it is sung (s into the song), the phrase it stands in, and its
@@ -394,13 +458,20 @@ pub struct Phrase {
     /// sung word and of those before it change places.
     pub letters: Option<Type>,
     pub swapped: bool,
+    /// The sung line it stands in (`sung_lines`), and where in the world of blocks (None: as the
+    /// line falls).
+    pub line: usize,
+    pub place: Option<Place>,
 }
 
-/// A song's words as they are shown.
+/// A song's words as they are shown, and, where the song has a show of its own (`party_shows`),
+/// what stands behind them all and where the world of blocks is while nothing is sung.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Score {
     pub words: Vec<Word>,
     pub phrases: Vec<Phrase>,
+    pub backdrop: Option<Backdrop>,
+    pub between: Option<Place>,
 }
 
 /// A word stands on the screen this much before it is sung (s): its entrance lands on it.
@@ -473,17 +544,22 @@ fn cuts(words: &[&str], first: usize, into: &mut Vec<usize>) {
 
 /// Whether words that begin at `starts` are sung quickly: four in a row (or all three) with less
 /// than this between them (s).
-fn hurried(starts: &[f32]) -> bool {
+pub(crate) fn hurried(starts: &[f32]) -> bool {
     const QUICK: f32 = 0.22;
     let n = starts.len().min(4);
     n > 2 && starts.windows(n).any(|w| w[n - 1] - w[0] < QUICK * (n - 1) as f32)
+}
+
+/// The lines of the song that have words.
+pub fn sung_lines(lyrics: &Lyrics) -> Vec<&Line> {
+    lyrics.lines.iter().filter(|l| l.text.chars().any(char::is_alphanumeric)).collect()
 }
 
 /// The song's words as they are shown, in those styles in turn.
 /// `seed` is the song's own number (`seed`), so it always looks the same.
 pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
     let others = others_words(lyrics);
-    let lines: Vec<&Line> = lyrics.lines.iter().filter(|l| l.text.chars().any(char::is_alphanumeric)).collect();
+    let lines = sung_lines(lyrics);
     // (When each phrase would begin by its line alone: the styles take turns by that, so none
     // changes under Sir's eyes as Whisper works the words' own times in.)
     let (mut out, mut written, mut quick) = (Score::default(), Vec::new(), Vec::new());
@@ -516,7 +592,7 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
                 let what = named(j).or_else(|| named(j.checked_sub(1)?)).or_else(|| act(text).filter(|_| meant));
                 out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: what, again });
             }
-            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false });
+            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, place: None });
             written.push(by_line[*start]);
             quick.push(hurried(&if lyrics.by_word() { timed[*start..end].iter().map(|w| w.1).collect() } else { by_line[*start..end].to_vec() }));
         }

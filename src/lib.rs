@@ -110,6 +110,7 @@ mod focus;
 mod focus_sounds;
 mod party_colours;
 mod party_lyrics;
+mod party_shows;
 mod party_styles;
 mod tones;
 mod drill;

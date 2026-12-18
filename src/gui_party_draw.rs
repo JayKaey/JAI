@@ -3,7 +3,7 @@
 //! (`gui_party_styles`) place them; nothing here knows a song. Everything ends in one mesh.
 
 use super::type_::{Shape, Text};
-use eframe::egui::{emath::Rot2, epaint::{Mesh, Vertex, WHITE_UV}, vec2, Color32, Painter, Pos2, Rect, Vec2};
+use eframe::egui::{emath::Rot2, epaint::{Mesh, Vertex, WHITE_UV}, vec2, Color32, Context, Painter, Pos2, Rect, TextureId, Vec2};
 use std::f32::consts::TAU;
 
 /// A letter of a word: the `i`th of `n`.
@@ -38,6 +38,8 @@ pub(super) struct Canvas {
     pixel: f32,
     /// What may be seen of it, with as much round it as the picture sways: no letter beyond is drawn.
     pub seen: Rect,
+    /// The context it is drawn for (whose textures a style may add to).
+    pub ctx: Context,
     /// While it is set, letters take their colour from where they stand, or from where in their
     /// word a point lies (ems).
     pub tint: Option<Box<dyn Fn(Pos2) -> Color32>>,
@@ -66,7 +68,7 @@ impl Canvas {
     }
 
     pub fn new(p: &Painter) -> Self {
-        Self { mesh: Mesh::default(), done: Vec::new(), within: Rect::EVERYTHING, seen: p.clip_rect().expand(0.12 * p.clip_rect().height()), tint: None, shade: None, raw: false, pixel: 1.0 / p.ctx().pixels_per_point(), soft: 0.0, lamps: None }
+        Self { mesh: Mesh::default(), done: Vec::new(), within: Rect::EVERYTHING, seen: p.clip_rect().expand(0.12 * p.clip_rect().height()), ctx: p.ctx().clone(), tint: None, shade: None, raw: false, pixel: 1.0 / p.ctx().pixels_per_point(), soft: 0.0, lamps: None }
     }
 
     /// A word whose type shows `size` points large: `onto` carries each point of it (ems from the
@@ -287,6 +289,28 @@ impl Canvas {
             let first = self.mesh.vertices.len() as u32;
             self.mesh.vertices.extend([a, vec2(b.x, a.y), b, vec2(a.x, b.y)].map(|v| Vertex { pos: v.to_pos2(), uv: WHITE_UV, color }));
             self.mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+        }
+    }
+
+    /// Four corners filled in one colour, without a soft edge: the faces of the world of blocks,
+    /// whose neighbours meet them edge to edge.
+    pub fn quad(&mut self, corners: [Pos2; 4], color: Color32) {
+        self.tile(corners, [WHITE_UV; 4], [color; 4]);
+    }
+
+    /// Four corners, each with its point of the texture (`texture`) and its own colour.
+    pub fn tile(&mut self, corners: [Pos2; 4], uv: [Pos2; 4], colours: [Color32; 4]) {
+        let first = self.mesh.vertices.len() as u32;
+        self.mesh.vertices.extend((0..4).map(|k| Vertex { pos: corners[k], uv: uv[k], color: colours[k] }));
+        self.mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| first + i));
+    }
+
+    /// What is drawn from here on is painted with `id`, a texture whose top left pixels are white
+    /// as egui's own are, so that all else is drawn as before.
+    pub fn texture(&mut self, id: TextureId) {
+        if self.mesh.texture_id != id {
+            self.done.push((self.within, std::mem::take(&mut self.mesh)));
+            self.mesh.texture_id = id;
         }
     }
 
@@ -516,7 +540,9 @@ impl Canvas {
 
     /// From here on only what lies within `part` shows.
     pub fn clip(&mut self, part: Rect) {
+        let texture = self.mesh.texture_id;
         self.done.push((std::mem::replace(&mut self.within, part), std::mem::take(&mut self.mesh)));
+        self.mesh.texture_id = texture;
     }
 
     pub fn paint(mut self, p: &Painter) {

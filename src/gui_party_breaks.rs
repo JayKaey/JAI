@@ -6,7 +6,7 @@ use super::*;
 use std::f32::consts::TAU;
 
 /// A title without what a shop writes behind it: "(feat. …)", "- Remastered".
-fn name(title: &str) -> &str {
+pub(super) fn name(title: &str) -> &str {
     let end = [" - ", " (", " ["].iter().filter_map(|cut| title.find(cut)).filter(|at| *at > 0).min();
     title[..end.unwrap_or(title.len())].trim()
 }

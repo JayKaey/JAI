@@ -622,7 +622,7 @@ stand out in the cover, each as light as it takes to look like itself; a song wi
 four sets; the next song's colours come up over the last one's). The words come in short phrases,
 each word as it is sung, and at every line or two one style hands over to the next
 (`party_styles.rs`, placed by `gui_party_styles.rs`); where four words come within two thirds of a
-second, only to one in which each can still be read. There are 46, and one that comes back mostly
+second, only to one in which each can still be read. There are 52, and one that comes back mostly
 wears other type or other colours. Seven are made for the glow and take half the turns:
 
 - Reel: a column runs through the middle, each word swelling as it passes.
@@ -660,6 +660,26 @@ Fifteen are his own and share those turns as well:
 - Tide, Stardust, Swing, Neon Sign, Equaliser (`_matter`): the sea rising through the letters, words
   gathering out of dust, letters on strings, tubes of light on a brick wall, letters as high as the
   music is loud.
+
+Six were made for songs with a show of their own, and come otherwise only with "party lyrics in all
+styles" or by name:
+
+- Block World (`gui_party_world.rs`): the words built of blocks where they are sung, in ten places
+  of a world of blocks, each with its own sky, light and mist: a book by candlelight, a wood by
+  moonlight, a meadow at dawn, a shaft of moss, a gate of violet light, a lake under the full moon, a
+  fairy on great wings, a great heart, a rose garden and the sea.
+- Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
+  cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
+  in comic bursts, dealt face down on playing cards and turned as they are sung.
+
+A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
+styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
+Howell) tells its tale in the world of blocks, its verses and its chorus each going from place to
+place and its last line ending in the wood; Highway to Hell (AC/DC) burns over rising flames, Back In
+Black (AC/DC) turns on a record under golden beams, Paint It, Black (The Rolling Stones) is painted
+over, ...Baby One More Time (Tenacious D) plays to a crowd, and Ace of Spades (Motörhead) is dealt
+on a card table. No word of a song is kept in him: its chorus is what comes again in its lyrics. A
+style Sir keeps comes before the show; colours he keeps colour it.
 
 Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
 like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green

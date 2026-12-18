@@ -41,6 +41,12 @@ mod solid;
 mod matter;
 #[path = "gui_party_breaks.rs"]
 mod breaks;
+#[path = "gui_party_world.rs"]
+mod world;
+#[path = "gui_party_backdrops.rs"]
+mod backdrops;
+#[path = "gui_party_rock.rs"]
+mod rock;
 
 /// A moment of a song: its words and colours, where it is (s), how hard it kicks right now (0-1),
 /// how loud each band of it is (0-1, low to high), whether words act out what they say, and what
@@ -533,6 +539,13 @@ const LEAVES: f32 = 0.24;
 /// waits (`breaks::card`). As one style follows another, the words of the last go out behind the first of
 /// the next: past the eye, back into the dark, aside, or down.
 pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
+    // (What stands behind a song's whole show, under its words and between them alike.)
+    if let Some(backdrop) = s.score.backdrop {
+        let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(1e-3);
+        let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score: s.score, look: s.look, t: s.t, kick: s.kick, bands: s.bands, acts: false, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
+        backdrops::paint(&mut cx, backdrop);
+        cx.out.paint(p);
+    }
     if let Some((phrase, _)) = s.score.at(s.t).filter(|(phrase, _)| *phrase > 0) {
         let (last, now) = (&s.score.phrases[phrase - 1], &s.score.phrases[phrase]);
         let gone = (s.t - now.from) / LEAVES;
@@ -581,7 +594,9 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
     let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score, look: &look, t, kick: s.kick, bands: s.bands, acts: s.acts, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
     match at {
         Some((phrase, _)) => {
-            cx.fade = smooth((score.phrases[phrase].until - t) / 0.25).max(if score.phrases.get(phrase + 1).is_some_and(|n| n.from - score.phrases[phrase].until < 0.01) { 1.0 } else { 0.0 });
+            // (The world of blocks stays to the end of its line where the song's world waits after it.)
+            let stays = score.phrases.get(phrase + 1).is_some_and(|n| n.from - score.phrases[phrase].until < 0.01) || score.phrases[phrase].kind == Kind::World && score.between.is_some();
+            cx.fade = smooth((score.phrases[phrase].until - t) / 0.25).max(if stays { 1.0 } else { 0.0 });
             if let Some((gone, _)) = leaving {
                 cx.fade *= (1.0 - gone).powi(2);
             }
@@ -632,13 +647,22 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Swing => matter::swing(&mut cx, phrase),
                 Kind::NeonSign => matter::neon_sign(&mut cx, phrase),
                 Kind::Equaliser => matter::equaliser(&mut cx, phrase),
+                Kind::World => world::line(&mut cx, phrase),
+                Kind::Forge => rock::forge(&mut cx, phrase),
+                Kind::Vinyl => rock::vinyl(&mut cx, phrase),
+                Kind::Brushwork => rock::brushwork(&mut cx, phrase),
+                Kind::Pow => rock::pow(&mut cx, phrase),
+                Kind::Deal => rock::deal(&mut cx, phrase),
             }
         }
-        None => breaks::card(&mut cx, s),
+        None => match score.between {
+            Some(place) => world::between(&mut cx, s, place),
+            None => breaks::card(&mut cx, s),
+        },
     }
     // (Nothing ever stands quite still: the eye floats, and the beat brings it nearer. A picture
     // that fills the screen is only come nearer to, or its edges would show.)
-    let full = phrase.is_some_and(|p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser));
+    let full = phrase.map_or(score.between.is_some(), |p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser | Kind::World));
     let float = |pace: f32, from: f32| if full { 0.0 } else { (t * pace + from).sin() };
     let (mut turn, mut near) = (0.011 * float(0.71, 0.0) + 0.005 * float(1.27, 1.7), 1.012 + 0.01 * float(0.83, 0.8) + 0.024 * s.kick);
     let mut by = vec2(15.0 * float(0.67, 2.1), 10.0 * float(0.91, 0.4));
