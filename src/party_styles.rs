@@ -382,33 +382,88 @@ impl Look {
     }
 }
 
-/// Where the words of a line stand in the world of blocks (`Kind::World`).
+/// What a line is in the world of blocks (`Kind::World`): an act of Fairy's film, after the
+/// owner's video (2026-12-18). The chorus is the video's own shots, word by word; the verses go on
+/// in its style (a verse after the chorus tells what came later: `later`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
-    /// Down a shaft of stone and moss, the words falling past.
+    /// The boy walks through a meadow at sunrise; something glints ahead.
+    Dawn,
+    /// He follows the glint into the wood: her light between the trees.
+    Glint,
+    /// A brook at dusk, fireflies, her light hovering over the water.
+    Brook,
+    /// Islands of blocks floating in pastel clouds.
+    Dream,
+    /// She, close and glowing; he looks up at her.
+    Glow,
+    /// Her magic: sparks whirl and the world blooms.
+    Magic,
+    /// At the rim of a shaft in a cave of moss and blossom; he steps off.
+    Edge,
+    /// Down the shaft, each word a block of its own stuff; he lands in petals; white.
     Fall,
-    /// A meadow of flowers at dawn, petals in the air.
-    Meadow,
-    /// A fairy with great wings in a grey wood.
-    Wings,
-    /// A great heart over a garden.
-    Heart,
-    /// An open book on a desk by candlelight, the words rising from its page.
+    /// The meadow, she flies in; her wings; her love in serif and chrome; a heart in a garden.
+    Fairy,
+    /// Back out through the village; a book opens in a library.
     Book,
-    /// A gate of dark stone about a whirl of violet light, rocks floating round it.
-    Portal,
-    /// A full moon over a still lake, a terrace at its edge and pillars standing in it.
-    Moon,
-    /// A path between hedges of roses at night.
-    Garden,
-    /// Under the sea, a heart hanging on a line.
-    Sea,
-    /// A wood by moonlight: lanterns along a path, glowing mushrooms, fireflies.
-    Forest,
+    /// A page turns, written by hand; a heart cut through the page; a whirl of violet.
+    Spell,
+    /// A path of light, a moon of pixels, a floor of squares, streaks of fire.
+    Daring,
+    /// A path in the wood drawn as a heart; a heart of glass; a chain, a hook, the sea.
+    Hooked,
+    /// A pond in a dark wood where she fishes; words of light; his own hand.
+    Real,
+    /// The chorus's last words, under the moon.
+    Echo,
+    /// Years go by over the village: suns and moons, the seasons.
+    Years,
+    /// Her light fades away, block by block.
+    Gone,
+    /// He walks a long road alone at dusk.
+    Road,
+    /// A fire at night; he sits by it.
+    Fire,
+    /// Embers rise into the stars.
+    Embers,
 }
 
 impl Place {
-    pub const ALL: [Place; 10] = [Place::Fall, Place::Meadow, Place::Wings, Place::Heart, Place::Book, Place::Portal, Place::Moon, Place::Garden, Place::Sea, Place::Forest];
+    pub const ALL: [Place; 20] = [
+        Place::Dawn,
+        Place::Glint,
+        Place::Brook,
+        Place::Dream,
+        Place::Glow,
+        Place::Magic,
+        Place::Edge,
+        Place::Fall,
+        Place::Fairy,
+        Place::Book,
+        Place::Spell,
+        Place::Daring,
+        Place::Hooked,
+        Place::Real,
+        Place::Echo,
+        Place::Years,
+        Place::Gone,
+        Place::Road,
+        Place::Fire,
+        Place::Embers,
+    ];
+
+    /// The same line of a verse sung after the chorus: what came later.
+    pub fn later(self) -> Place {
+        match self {
+            Place::Dawn => Place::Years,
+            Place::Glint => Place::Gone,
+            Place::Brook => Place::Road,
+            Place::Dream => Place::Fire,
+            Place::Glow | Place::Magic => Place::Embers,
+            other => other,
+        }
+    }
 }
 
 /// What stands behind a whole song's words, whatever style they are in.
@@ -815,8 +870,8 @@ pub fn symbol(word: &str) -> Option<&'static str> {
 /// beside a German "die", and no child beside "kind of". The small words tell the language; in a
 /// third one neither is meant.
 fn others_words(lyrics: &Lyrics) -> Vec<&'static str> {
-    const ENGLISH: &str = "die hell fast fall falls fell gift ran drum lies bell elf sin mist";
-    const GERMAN: &str = "kind lied brief boot tag spring fort stark strand tot fee held hai";
+    const ENGLISH: &str = "die dies hell fast fall falls fell gift ran drum lies bell elf sin mist";
+    const GERMAN: &str = "kind lied brief boot tag spring fort stark strand tot tote fee held hai grab";
     let count = |small: &[&str]| lyrics.lines.iter().flat_map(|l| l.text.split_whitespace()).filter(|w| small.iter().any(|s| s.eq_ignore_ascii_case(w))).count();
     let (english, german) = (count(&["the", "and", "you", "my", "it's", "don't"]), count(&["und", "ich", "nicht", "der", "das", "ist", "mich"]));
     let mut others = Vec::new();
@@ -895,6 +950,9 @@ pub enum Act {
     Alien,
     Skull,
     Santa,
+    /// a grave, and death,
+    Grave,
+    Dead,
     /// out of the comics,
     Hero,
     Webbed,
@@ -932,7 +990,7 @@ pub enum Act {
 }
 
 /// What the words do, in English and German. (`iron_man`: those two together.)
-pub const ACTS: [(Act, &str); 83] = [
+pub const ACTS: [(Act, &str); 85] = [
     (Act::Fire, "fire fires burn burning burns burned burnt flame flames hot heat hell feuer brennen brennt brenn brenne brennend flamme flammen heiß hitze hölle glut lava volcano vulkan phoenix phönix"),
     (Act::Ice, "cold ice icy frozen freeze freezing froze winter snow snowing chill kalt kalte kälte eis frost frieren friert schnee gefroren eiskalt"),
     (Act::Blood, "blood bleed bleeding bleeds bloody kill killer knife blut bluten blutet töten messer"),
@@ -996,6 +1054,8 @@ pub const ACTS: [(Act, &str); 83] = [
     (Act::Joker, "joker jokers clown clowns circus jester harlequin zirkus"),
     (Act::Alien, "alien aliens ufo ufos spaceship martian martians extraterrestrial abducted außerirdische außerirdischer außerirdischen raumschiff"),
     (Act::Skull, "skull skulls skeleton skeletons bone bones pirate pirates reaper skelett skelette knochen totenkopf pirat piraten sensenmann"),
+    (Act::Grave, "grave graves gravestone gravestones tomb tombs tombstone tombstones coffin coffins cemetery cemeteries graveyard graveyards bury buried burying burial funeral funerals grab gräber grabstein grabsteine sarg särge friedhof friedhöfe begraben begräbnis beerdigt beerdigung gruft"),
+    (Act::Dead, "dead death deaths deadly die dies died dying corpse corpses tot tote toten toter tod todes sterben stirbt starb gestorben leiche leichen"),
     (Act::Santa, "santa santa_claus christmas merry_christmas xmas reindeer rudolph snowman jingle weihnachten weihnacht weihnachtsmann nikolaus rentier schneemann christkind"),
     (Act::Hero, "hero heroes superhero superheroes superman super_man superwoman supergirl wonder_woman captain_america avengers captain held helden heldin superheld superhelden"),
     (Act::Webbed, "spiderman spider-man spider_man"),

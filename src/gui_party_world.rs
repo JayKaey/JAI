@@ -1,10 +1,9 @@
-//! The world of blocks (`Kind::World`; Fairy's show in `party_shows`): a place built of cubes for
-//! each line of the song, seen by an eye that flies through it, the line's words built into it
-//! block by block as they are sung. Lengths here are blocks: x right, y up, z away from the eye.
+//! The world of blocks (`Kind::World`): Fairy's film (`fairy`) built of cubes, seen by an eye that
+//! flies through it, the song's words built into it as they are sung. Lengths here are blocks: x
+//! right, y up, z away from the eye.
 
 use super::super::draw::haze_ring;
 use super::*;
-use crate::party_styles::{Phrase, Place};
 use eframe::egui::{epaint::WHITE_UV, pos2, ColorImage, Context, Id, TextureFilter, TextureHandle, TextureId, TextureOptions, TextureWrapMode};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -12,6 +11,9 @@ use std::f32::consts::TAU;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+
+#[path = "gui_party_fairy.rs"]
+mod fairy;
 
 // ---------------------------------------------------------------------------------- space ----
 
@@ -176,7 +178,6 @@ impl Block {
 const GRASS: Block = Block { top: [98, 170, 64], side: [134, 96, 64], low: [134, 96, 64], rim: Some([98, 170, 64]), grain: 0.2, pattern: Pattern::Fine, lit: false };
 const MOSSY: Block = Block { top: [104, 176, 70], side: [148, 148, 146], low: [148, 148, 146], rim: Some([104, 176, 70]), grain: 0.2, pattern: Pattern::Stone, lit: false };
 const STONE: Block = made([116, 116, 122], 0.18, Pattern::Stone);
-const DEEP: Block = made([62, 58, 78], 0.2, Pattern::Stone);
 const PLANK: Block = made([196, 154, 92], 0.14, Pattern::Planks);
 const BARK: Block = Block { top: [160, 126, 82], side: [98, 74, 50], low: [160, 126, 82], rim: None, grain: 0.22, pattern: Pattern::Log, lit: false };
 const BIRCH: Block = Block { top: [200, 184, 150], side: [226, 222, 212], low: [200, 184, 150], rim: None, grain: 0.12, pattern: Pattern::Birch, lit: false };
@@ -191,15 +192,8 @@ const PATH: Block = made([156, 126, 84], 0.2, Pattern::Stone);
 const WATER: Block = made([60, 118, 206], 0.08, Pattern::Water);
 const SAND: Block = one([224, 208, 152], 0.1);
 const PAGE: Block = one([242, 234, 214], 0.03);
-const PRINT: Block = one([200, 182, 156], 0.0);
-const COVER: Block = one([130, 46, 40], 0.12);
 const WAX: Block = one([244, 236, 218], 0.04);
-const INK: Block = made([58, 44, 84], 0.08, Pattern::Cut);
-const PALE: Block = one([226, 226, 234], 0.06);
-const TERRACE: Block = one([150, 152, 170], 0.08);
-const TERRACE_DARK: Block = one([124, 126, 146], 0.08);
 const NIGHT_WATER: Block = made([34, 56, 104], 0.06, Pattern::Water);
-const COAL: Block = one([38, 36, 46], 0.1);
 const OBSIDIAN: Block = made([34, 20, 52], 0.22, Pattern::Stone);
 const AMETHYST: Block = one([140, 84, 210], 0.3);
 const HEART: Block = one([228, 40, 72], 0.1);
@@ -209,24 +203,12 @@ const HEDGE: Block = made([40, 94, 46], 0.26, Pattern::Leaves);
 const CORAL: [Block; 4] = [one([250, 104, 120], 0.2), one([255, 168, 60], 0.2), one([178, 90, 232], 0.22), one([72, 206, 208], 0.2)];
 const KELP: Block = made([58, 152, 78], 0.2, Pattern::Leaves);
 const SKIN: Block = one([250, 210, 182], 0.04);
-const HAIR: Block = one([252, 214, 104], 0.14);
-const DRESS: Block = one([255, 162, 206], 0.08);
-const SHOE: Block = one([208, 92, 152], 0.08);
-const EYES: Block = one([60, 70, 140], 0.0);
 const SPINES: [Block; 5] = [one([150, 46, 46], 0.16), one([46, 84, 146], 0.16), one([58, 116, 66], 0.16), one([182, 138, 58], 0.16), one([104, 58, 126], 0.16)];
-const SHINE: Block = light([255, 252, 240]);
-const MOON_LIGHT: Block = light([236, 238, 248]);
-const MOON_SEA: Block = light([190, 196, 216]);
-const MOON_STONE: Block = light([186, 198, 255]);
 const PINK: Block = made([246, 166, 200], 0.08, Pattern::Cut);
 const LANTERN: Block = light([255, 206, 120]);
 const FLAME: Block = light([255, 192, 86]);
 const SPELL: Block = light([214, 172, 255]);
-const SEA_LIGHT: Block = light([172, 255, 236]);
 const ROSE_LIGHT: Block = light([255, 124, 160]);
-const DUSK_LIGHT: Block = light([255, 236, 208]);
-/// Clouds: lit by the sky, so darker below than above, and not lost in the haze.
-const CLOUD: Block = Block { top: [250, 250, 255], side: [230, 234, 246], low: [204, 210, 228], rim: None, grain: 0.0, pattern: Pattern::Fine, lit: true };
 
 /// The way to the sun: high, a little to the left, behind the eye.
 const SUN: V3 = [-0.35, 0.85, -0.4];
@@ -243,7 +225,7 @@ fn shade(normal: V3) -> f32 {
 /// A box: its low corner, its edges along its width, height and depth, its block, how strongly it
 /// shows, which of its faces another box of its own covers (bits: left, right, below, above,
 /// before, behind), its cell where it stands in the grid, whether it lies under all else (a page,
-/// a desk), and whether it rises with its place.
+/// a desk), whether it rises with its place, and the skin it wears (a part of a body).
 #[derive(Clone, Copy)]
 struct Cube {
     at: V3,
@@ -254,6 +236,19 @@ struct Cube {
     cell: Option<[i32; 3]>,
     under: bool,
     rises: bool,
+    skin: Option<Skinned>,
+}
+
+/// A part of a body: whose skin it wears, where each of its faces stands in that skin (pixels:
+/// across, down, wide, high; by face as `draw` counts them: left, right, below, above, before,
+/// behind), whether it is the outer layer (hair, clothes: partly see-through), and how much light
+/// it takes (0: a silhouette).
+#[derive(Clone, Copy)]
+struct Skinned {
+    who: usize,
+    faces: [[u8; 4]; 6],
+    outer: bool,
+    light: f32,
 }
 
 /// A picture of pixels: its middle, one pixel across and one up, its rows, the colour of each
@@ -299,7 +294,7 @@ impl World {
     /// A block in the grid: where two touch, the faces between them are not drawn.
     fn put(&mut self, cell: [i32; 3], block: Block) {
         if self.solid.insert(cell) {
-            self.cubes.push(Cube { at: cell.map(|c| c as f32), edges: UNIT, block, alpha: 1.0, covered: 0, cell: Some(cell), under: false, rises: true });
+            self.cubes.push(Cube { at: cell.map(|c| c as f32), edges: UNIT, block, alpha: 1.0, covered: 0, cell: Some(cell), under: false, rises: true, skin: None });
         }
     }
 
@@ -311,7 +306,7 @@ impl World {
         for (i, j, k) in (0..n[0]).flat_map(|i| (0..n[1]).flat_map(move |j| (0..n[2]).map(move |k| (i, j, k)))) {
             let covered = u8::from(i > 0) | u8::from(i + 1 < n[0]) << 1 | u8::from(j > 0) << 2 | u8::from(j + 1 < n[1]) << 3 | u8::from(k > 0) << 4 | u8::from(k + 1 < n[2]) << 5;
             let at = add(at, [i as f32 * piece[0], j as f32 * piece[1], k as f32 * piece[2]]);
-            self.cubes.push(Cube { at, edges: [[piece[0], 0.0, 0.0], [0.0, piece[1], 0.0], [0.0, 0.0, piece[2]]], block, alpha: 1.0, covered, cell: None, under, rises: true });
+            self.cubes.push(Cube { at, edges: [[piece[0], 0.0, 0.0], [0.0, piece[1], 0.0], [0.0, 0.0, piece[2]]], block, alpha: 1.0, covered, cell: None, under, rises: true, skin: None });
         }
     }
 
@@ -330,7 +325,7 @@ impl World {
             let beside = |c: [i32; 2]| set.contains(&c) && far(lay(c).0, by) < 0.05;
             let covered = u8::from(beside([x - 1, y])) | u8::from(beside([x + 1, y])) << 1 | u8::from(beside([x, y - 1])) << 2 | u8::from(beside([x, y + 1])) << 3;
             let at = add(add(origin, by), add(times(across, x as f32), times(up, y as f32)));
-            self.cubes.push(Cube { at, edges: [across, up, times(away, deep)], block: block([x, y]), alpha, covered, cell: None, under: false, rises: false });
+            self.cubes.push(Cube { at, edges: [across, up, times(away, deep)], block: block([x, y]), alpha, covered, cell: None, under: false, rises: false, skin: None });
         }
     }
 
@@ -510,7 +505,8 @@ fn sky(cx: &mut Cx, eye: &Eye, air: &Air) {
 
 /// A face of a box as it is drawn: its corner and its edges along and up it (blocks), where the
 /// eye sees its corners, its block and which face of it this is (its top, a side, its bottom), the
-/// light on it, how strongly it shows, and how dark each corner is for the blocks round it.
+/// light on it, how strongly it shows, how dark each corner is for the blocks round it, and the
+/// skin it wears: which face of the part it is, and whether its picture is laid the other way.
 struct Side {
     base: V3,
     along: V3,
@@ -521,6 +517,7 @@ struct Side {
     light: f32,
     alpha: f32,
     dark: [f32; 4],
+    skin: Option<(Skinned, usize, bool)>,
 }
 
 /// The world as `eye` sees it in `air`, while it rises into its place.
@@ -536,7 +533,7 @@ fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
         let (along, up) = ([side, 0.0, 0.0], [0.0, 0.0, side]);
         let Some(corners) = eye.corners([base, add(base, along), add(add(base, along), up), add(base, up)]) else { continue };
         let depth = far(add(base, [side / 2.0, 0.0, side / 2.0]), eye.at);
-        under.push((at[1], depth, Mark::Face(Side { base, along, up, corners, block, face: 0, light: shade([0.0, 1.0, 0.0]), alpha: rise * fade, dark: [1.0; 4] })));
+        under.push((at[1], depth, Mark::Face(Side { base, along, up, corners, block, face: 0, light: shade([0.0, 1.0, 0.0]), alpha: rise * fade, dark: [1.0; 4], skin: None })));
     }
     under.extend(w.shadows.iter().enumerate().map(|(i, (c, _))| (c[0][1], far(lerp(c[0], c[2], 0.5), eye.at), Mark::Shadow(i))));
     under.extend(w.blobs.iter().enumerate().map(|(i, (at, _))| (at[1], far(*at, eye.at), Mark::Blob(i))));
@@ -576,12 +573,15 @@ fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
                 let (a, b) = (before(da, 0), before(0, db));
                 1.0 - 0.15 * if a && b { 3.0 } else { f32::from(u8::from(a) + u8::from(b) + u8::from(before(da, db))) }
             });
+            // (A face whose way along it runs the other way as the eye sees it from outside shows
+            // its picture turned over.)
+            let skin = cube.skin.map(|k| (k, face, dot(cross(along, up), normal) > 0.0));
             let face = match (axis, high) {
                 (1, true) => 0,
                 (1, false) => 2,
                 _ => 1,
             };
-            let mark = Mark::Face(Side { base, along, up, corners, block: cube.block, face, light: shade(normal), alpha: cube.alpha * rise * fade, dark });
+            let mark = Mark::Face(Side { base, along, up, corners, block: cube.block, face, light: shade(normal), alpha: cube.alpha * rise * fade, dark, skin });
             if cube.under {
                 under.push((middle[1] + low, far(middle, eye.at), mark));
             } else {
@@ -607,10 +607,12 @@ fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
                 let Some((at, z)) = eye.see(add(s.at, [0.0, -low, 0.0])).filter(|(at, _)| eye.seen.contains(*at)) else { continue };
                 let r = (s.size * eye.lens / z / 2.0).max(0.7);
                 let c = seen_as(s.colour, 0.95, s.lit, *depth, air);
+                // (One that drifts up to the eye would be a great square: it goes before it gets there.)
+                let alpha = s.alpha * rise * fade * (1.0 - smooth((r - 12.0) / 12.0));
                 if s.lit {
-                    cx.out.haze(colour([c[0], c[1], c[2], 0.3 * s.alpha * rise * fade]), &|x| haze_ring(at, r * (1.5 + 4.0 * x)));
+                    cx.out.haze(colour([c[0], c[1], c[2], 0.3 * alpha]), &|x| haze_ring(at, r * (1.5 + 4.0 * x)));
                 }
-                cx.out.quad([at + vec2(-r, -r), at + vec2(r, -r), at + vec2(r, r), at + vec2(-r, r)], colour([c[0], c[1], c[2], s.alpha * rise * fade]));
+                cx.out.quad([at + vec2(-r, -r), at + vec2(r, -r), at + vec2(r, r), at + vec2(-r, r)], colour([c[0], c[1], c[2], alpha]));
             }
             Mark::Shadow(i) => {
                 let (corners, alpha) = w.shadows[*i];
@@ -648,24 +650,31 @@ fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
 
 /// A face as the eye sees it: block by block in its own pixels where a block of it is large
 /// enough on the screen to show them, else in the colour it has on the whole; it fades into the
-/// haze as far as it is (one that gives light, less).
+/// haze as far as it is (one that gives light, less). A part of a body shows its skin, whole.
 fn face(cx: &mut Cx, atlas: &mut Atlas, eye: &Eye, air: &Air, depth: f32, s: &Side) {
-    let (uv, whole) = atlas.tile(&s.block, s.face);
+    let (uv, whole) = match s.skin {
+        Some((k, side, _)) => (atlas.skin(k.who, k.faces[side]), [0.0; 3]),
+        None => atlas.tile(&s.block, s.face),
+    };
     let lit = s.block.lit;
     let haze = (1.0 - clear(depth, air)) * if lit { 0.3 } else { 1.0 };
     // (Faces toward the sun warmer and those away from it cooler; by night the other way about.)
     let sun = (s.light - 0.75) * 4.0 * if air.stars { -0.6 } else { 1.0 };
-    let light: [f32; 3] = std::array::from_fn(|k| if lit { 1.0 } else { (s.light * air.light[k] * (1.0 + 0.1 * sun * [1.0, 0.15, -1.0][k])).min(1.0) });
+    let own = s.skin.map_or(1.0, |k| k.0.light);
+    let light: [f32; 3] = std::array::from_fn(|k| if lit { 1.0 } else { (own * s.light * air.light[k] * (1.0 + 0.1 * sun * [1.0, 0.15, -1.0][k])).min(1.0) });
     let (a, c) = (s.alpha.clamp(0.0, 1.0), s.corners);
     let (na, nu) = (dot(s.along, s.along).sqrt().round().max(1.0) as usize, dot(s.up, s.up).sqrt().round().max(1.0) as usize);
-    if s.block.plain() || (c[2] - c[0]).length().max((c[3] - c[1]).length()) < 10.0 * na.max(nu) as f32 {
+    if s.skin.is_none() && (s.block.plain() || (c[2] - c[0]).length().max((c[3] - c[1]).length()) < 10.0 * na.max(nu) as f32) {
         let colours = s.dark.map(|d| colour(std::array::from_fn(|k| if k < 3 { mix(whole[k] * light[k] * d, f32::from(air.haze[k]), haze) } else { a })));
         cx.out.tile(c, [WHITE_UV; 4], colours);
         return;
     }
     let tint = |d: f32| colour(std::array::from_fn(|k| if k < 3 { 255.0 * light[k] * d * (1.0 - haze) } else { a }));
-    let pixels = [uv.left_bottom(), uv.right_bottom(), uv.right_top(), uv.left_top()];
-    if na * nu == 1 {
+    let pixels = match s.skin {
+        Some((_, _, true)) => [uv.right_bottom(), uv.left_bottom(), uv.left_top(), uv.right_top()],
+        _ => [uv.left_bottom(), uv.right_bottom(), uv.right_top(), uv.left_top()],
+    };
+    if na * nu == 1 || s.skin.is_some() {
         cx.out.tile(c, pixels, s.dark.map(tint));
     } else {
         // (Block by block, each corner seen where it is, so that a long face keeps its perspective.)
@@ -683,8 +692,9 @@ fn face(cx: &mut Cx, atlas: &mut Atlas, eye: &Eye, air: &Air, depth: f32, s: &Si
             }
         }
     }
-    if haze * a > 0.004 {
-        // (The haze laid over it, added: it was drawn with as much less of its own light.)
+    if haze * a > 0.004 && !s.skin.is_some_and(|k| k.0.outer) {
+        // (The haze laid over it, added: it was drawn with as much less of its own light. Not
+        // over clothes, which are mostly holes.)
         let fog = air.haze.map(|v| (f32::from(v) * haze * a) as u8);
         cx.out.quad(c, Color32::from_rgba_premultiplied(fog[0], fog[1], fog[2], 0));
     }
@@ -693,7 +703,8 @@ fn face(cx: &mut Cx, atlas: &mut Atlas, eye: &Eye, air: &Air, depth: f32, s: &Si
 /// The pictures of the blocks' faces, sixteen pixels a side, made as each is first drawn. Each
 /// stands in a cell with its edge pixels once more round it, so that smoothing a small face never
 /// takes its neighbour's; the first cell is white, where egui's own white pixel is, so that all
-/// else is drawn with the atlas as before.
+/// else is drawn with the atlas as before. The skins of the film's bodies stand along its foot,
+/// below the last row of cells there ever is.
 struct Atlas {
     image: ColorImage,
     tiles: HashMap<u64, (Rect, [f32; 3]), Fast>,
@@ -705,6 +716,10 @@ const TILE: usize = 16;
 const CELL: usize = TILE + 2;
 const CELLS: usize = 24;
 const ATLAS: TextureOptions = TextureOptions { magnification: TextureFilter::Nearest, minification: TextureFilter::Linear, wrap_mode: TextureWrapMode::ClampToEdge, mipmap_mode: None };
+/// The rows of cells blocks may take; the skins stand below them.
+const ROWS_OF_CELLS: usize = 20;
+/// Where the first skin's top left pixel stands, and how far apart the skins are (pixels).
+const SKINS: [usize; 3] = [1, CELL * CELLS - 65, 66];
 
 impl Atlas {
     /// The atlas `ctx` draws with.
@@ -717,6 +732,12 @@ impl Atlas {
         let mut image = ColorImage::new([side; 2], Color32::TRANSPARENT);
         for y in 0..CELL {
             image.pixels[y * side..y * side + CELL].fill(Color32::WHITE);
+        }
+        for (k, skin) in fairy::skins().iter().enumerate() {
+            for (y, row) in skin.chunks(64).enumerate() {
+                let at = (SKINS[1] + y) * side + SKINS[0] + k * SKINS[2];
+                image.pixels[at..at + 64].copy_from_slice(row);
+            }
         }
         let handle = ctx.load_texture("party world blocks", image.clone(), ATLAS);
         let atlas = Arc::new(Mutex::new(Atlas { image, tiles: HashMap::default(), handle, changed: false }));
@@ -733,8 +754,8 @@ impl Atlas {
         if let Some(tile) = self.tiles.get(&key) {
             return *tile;
         }
-        // (The blocks there are fill a fourth of it; were it ever full, it would begin again.)
-        if self.tiles.len() + 1 >= CELLS * CELLS {
+        // (The blocks there are fill a fourth of it; were its rows ever full, it would begin again.)
+        if self.tiles.len() + 1 >= CELLS * ROWS_OF_CELLS {
             self.tiles.clear();
         }
         let (k, side) = (self.tiles.len() + 1, CELL * CELLS);
@@ -754,6 +775,14 @@ impl Atlas {
         self.tiles.insert(key, tile);
         self.changed = true;
         tile
+    }
+
+    /// Where the part `[x, y, wide, high]` (pixels) of skin `who` stands in the atlas, a breath
+    /// within its edges so that no neighbour's pixel shows along them.
+    fn skin(&self, who: usize, [x, y, wide, high]: [u8; 4]) -> Rect {
+        let side = (CELL * CELLS) as f32;
+        let (x0, y0) = ((SKINS[0] + who * SKINS[2]) as f32 + f32::from(x), SKINS[1] as f32 + f32::from(y));
+        Rect::from_min_max(pos2((x0 + 0.02) / side, (y0 + 0.02) / side), pos2((x0 + f32::from(wide) - 0.02) / side, (y0 + f32::from(high) - 0.02) / side))
     }
 }
 
@@ -881,16 +910,22 @@ fn cut(word: &str) -> Rc<Cut> {
     })
 }
 
-/// `word` in capitals of blocks (across from its left, up from its foot line), and how wide it is;
-/// None if a letter of it has none.
+/// `word` in letters of blocks (across from its left, up from its foot line), and how wide it is: a
+/// small letter as it is where the blocks have one, else in capitals; None if a letter has neither.
 fn blocky(word: &str) -> Option<(Vec<[i32; 2]>, i32)> {
+    let glyph = |c: char| GLYPHS.iter().find(|(k, _, _)| *k == c);
     let (mut cells, mut x) = (Vec::new(), 0);
-    for c in word.chars().flat_map(char::to_uppercase) {
-        let (_, top, lines) = GLYPHS.iter().find(|(k, _, _)| *k == c)?;
-        for (j, line) in lines.iter().enumerate() {
-            cells.extend(line.bytes().enumerate().filter(|(_, b)| *b == b'#').map(|(i, _)| [x + i as i32, top - j as i32]));
+    for c in word.chars() {
+        let letters: Vec<_> = match glyph(c) {
+            Some(letter) => vec![letter],
+            None => c.to_uppercase().map(glyph).collect::<Option<_>>()?,
+        };
+        for (_, top, lines) in letters {
+            for (j, line) in lines.iter().enumerate() {
+                cells.extend(line.bytes().enumerate().filter(|(_, b)| *b == b'#').map(|(i, _)| [x + i as i32, top - j as i32]));
+            }
+            x += lines.iter().map(|l| l.len()).max().unwrap_or(0) as i32 + 1;
         }
-        x += lines.iter().map(|l| l.len()).max().unwrap_or(0) as i32 + 1;
     }
     Some((cells, (x - 1).max(1)))
 }
@@ -916,9 +951,41 @@ fn traced(word: &str) -> (Vec<[i32; 2]>, i32) {
     (cells, columns)
 }
 
-/// Capitals of blocks, five by seven (a few narrower), of my own drawing: each letter, the row of
-/// its first line (its foot line's is 0), and its lines from the top.
-const GLYPHS: [(char, i32, &[&str]); 52] = [
+/// Letters of blocks, five by seven (a few narrower), of my own drawing: each letter, the row of its
+/// first line (its foot line's is 0; small letters stand five high, their tails two below it), and
+/// its lines from the top.
+const GLYPHS: &[(char, i32, &[&str])] = &[
+    ('a', 4, &[".###.", "....#", ".####", "#...#", ".####"]),
+    ('b', 6, &["#....", "#....", "####.", "#...#", "#...#", "#...#", "####."]),
+    ('c', 4, &[".###.", "#...#", "#....", "#...#", ".###."]),
+    ('d', 6, &["....#", "....#", ".####", "#...#", "#...#", "#...#", ".####"]),
+    ('e', 4, &[".###.", "#...#", "#####", "#....", ".####"]),
+    ('f', 6, &["..##", ".#..", "####", ".#..", ".#..", ".#..", ".#.."]),
+    ('g', 4, &[".####", "#...#", "#...#", "#...#", ".####", "....#", "####."]),
+    ('h', 6, &["#....", "#....", "####.", "#...#", "#...#", "#...#", "#...#"]),
+    ('i', 6, &["#", ".", "#", "#", "#", "#", "#"]),
+    ('j', 6, &["...#", "....", "...#", "...#", "...#", "...#", "...#", "#..#", ".##."]),
+    ('k', 6, &["#...", "#...", "#..#", "#.#.", "##..", "#.#.", "#..#"]),
+    ('l', 6, &["#.", "#.", "#.", "#.", "#.", "#.", ".#"]),
+    ('m', 4, &["##.#.", "#.#.#", "#.#.#", "#...#", "#...#"]),
+    ('n', 4, &["####.", "#...#", "#...#", "#...#", "#...#"]),
+    ('o', 4, &[".###.", "#...#", "#...#", "#...#", ".###."]),
+    ('p', 4, &["####.", "#...#", "#...#", "#...#", "####.", "#....", "#...."]),
+    ('q', 4, &[".####", "#...#", "#...#", "#...#", ".####", "....#", "....#"]),
+    ('r', 4, &["#.##.", "##..#", "#....", "#....", "#...."]),
+    ('s', 4, &[".####", "#....", ".###.", "....#", "####."]),
+    ('t', 5, &[".#..", "####", ".#..", ".#..", ".#..", "..##"]),
+    ('u', 4, &["#...#", "#...#", "#...#", "#...#", ".####"]),
+    ('v', 4, &["#...#", "#...#", "#...#", ".#.#.", "..#.."]),
+    ('w', 4, &["#...#", "#...#", "#.#.#", "#.#.#", ".#.#."]),
+    ('x', 4, &["#...#", ".#.#.", "..#..", ".#.#.", "#...#"]),
+    ('y', 4, &["#...#", "#...#", "#...#", "#...#", ".####", "....#", "####."]),
+    ('z', 4, &["#####", "...#.", "..#..", ".#...", "#####"]),
+    ('ä', 6, &[".#.#.", ".....", ".###.", "....#", ".####", "#...#", ".####"]),
+    ('ö', 6, &[".#.#.", ".....", ".###.", "#...#", "#...#", "#...#", ".###."]),
+    ('ü', 6, &[".#.#.", ".....", "#...#", "#...#", "#...#", "#...#", ".####"]),
+    ('é', 6, &["...#.", "..#..", ".###.", "#...#", "#####", "#....", ".####"]),
+    ('ß', 6, &[".##..", "#..#.", "#..#.", "#.##.", "#...#", "#...#", "#.##."]),
     ('A', 6, &[".###.", "#...#", "#...#", "#####", "#...#", "#...#", "#...#"]),
     ('B', 6, &["####.", "#...#", "#...#", "####.", "#...#", "#...#", "####."]),
     ('C', 6, &[".###.", "#...#", "#....", "#....", "#....", "#...#", ".###."]),
@@ -1031,526 +1098,28 @@ fn build_words(w: &mut World, said: &[Said], t: f32, pop: bool, shadows: bool) {
     }
 }
 
-// --------------------------------------------------------------------------------- places ----
+// ----------------------------------------------------------------------------------- film ----
 
-/// The place a phrase stands in: its own, else one for each line in turn.
-fn place_of(p: &Phrase) -> Place {
-    p.place.unwrap_or(Place::ALL[p.line % Place::ALL.len()])
-}
-
-/// The line `phrase` stands in, built into its place as its words are sung.
+/// The line `phrase` stands in: Fairy's film where the song is.
 pub(super) fn line(cx: &mut Cx, phrase: usize) {
-    let score = cx.score;
-    let place = place_of(&score.phrases[phrase]);
-    // (Phrases one after another in the same place share it: a line cut in two.)
-    let same = |p: &usize| score.phrases[*p].kind == Kind::World && place_of(&score.phrases[*p]) == place;
-    let first = (0..=phrase).rev().take_while(same).last().unwrap_or(phrase);
-    let last = (phrase..score.phrases.len()).take_while(same).last().unwrap_or(phrase);
-    let words = &score.words[score.phrases[first].first..score.phrases[last].first + score.phrases[last].n];
-    let texts: Vec<(&str, f32)> = words.iter().map(|w| (w.text.as_str(), w.from)).collect();
-    stage(cx, place, &texts, cx.t - score.phrases[first].from + 0.08);
+    fairy::frame(cx, phrase);
 }
 
-/// While nothing is sung: before the first line, the song's title built in its own place; in a
-/// pause, the last line's place as it was; after the last line, that place going dark.
-pub(super) fn between(cx: &mut Cx, s: &Scene, place: Place) {
+/// While nothing is sung: before the first line, the film's opening with the song's title; in a
+/// pause, the last line's act going on; after the last line, that act held and going down to
+/// black, as the video ends.
+pub(super) fn between(cx: &mut Cx, s: &Scene) {
     let score = cx.score;
     let done = score.phrases.iter().take_while(|p| p.until <= cx.t).count();
     if done == 0 {
-        let texts: Vec<(&str, f32)> = super::breaks::name(s.title).split_whitespace().enumerate().map(|(k, word)| (word, 0.8 + 0.45 * k as f32)).collect();
-        return stage(cx, place, &texts, cx.t);
+        return fairy::opening(cx, s.title);
     }
-    if score.next(cx.t).is_none() {
-        cx.fade *= 1.0 - smooth((cx.t - score.phrases[done - 1].until - 1.0) / 5.0);
+    let dark = if score.next(cx.t).is_none() { smooth((cx.t - score.phrases[done - 1].until - 1.0) / 5.0) } else { 0.0 };
+    if dark < 1.0 {
+        line(cx, done - 1);
     }
-    line(cx, done - 1);
-}
-
-/// `place` with `texts` (each word, and when it is sung) built into it, `since` seconds after it
-/// began to be built.
-fn stage(cx: &mut Cx, place: Place, texts: &[(&str, f32)], since: f32) {
-    let t = cx.t;
-    let (air, blocks) = look(place);
-    let cuts: Vec<Rc<Cut>> = texts.iter().map(|(text, _)| cut(text)).collect();
-    let feet = lay(place, &cuts.iter().map(|c| c.wide).collect::<Vec<_>>());
-    let said: Vec<Said> = cuts.into_iter().zip(feet).zip(texts).enumerate().map(|(k, ((cut, foot), (_, from)))| Said { cut, from: *from, foot, block: blocks[k % blocks.len()] }).collect();
-    // (The eye rests on the last word begun, and goes on to the next as it begins.)
-    let reach: f32 = said.iter().skip(1).map(|w| spring(t - w.from + 0.1, 0.5, 0.85)).sum();
-    let k = (reach.max(0.0) as usize).min(said.len().saturating_sub(1));
-    let (focus, wide) = match (said.get(k), said.get(k + 1)) {
-        (Some(a), Some(b)) => {
-            let x = (reach - k as f32).clamp(0.0, 1.0);
-            (lerp(a.middle(), b.middle(), x), mix(a.cut.wide, b.cut.wide, x))
-        }
-        (Some(a), None) => (a.middle(), a.cut.wide),
-        _ => ([0.0, 3.0 + ROWS / 2.0, 0.0], 30.0),
-    };
-    let across = (FOV / 2.0).tan() * cx.half.x / cx.half.y;
-    let (at, to, roll) = rig(place, focus, (wide / (0.9 * across)).clamp(24.0, 90.0), since);
-    let eye = Eye::new(cx, at, to, roll);
-    let mut w = World::default();
-    build(&mut w, place, focus, at, t, cx.kick);
-    build_words(&mut w, &said, t, place == Place::Book, !matches!(place, Place::Fall | Place::Book));
-    draw(cx, &w, &eye, &air, &Rising { middle: focus, since });
-    match place {
-        Place::Sea => rays(cx, t, Color32::from_rgb(200, 240, 255)),
-        Place::Meadow => rays(cx, t, Color32::from_rgb(255, 232, 190)),
-        _ => {}
-    }
-    // (The edges of the picture a little darker, as through a lens.)
-    let (mid, half, u, fade) = (cx.mid, cx.half, cx.u, cx.fade);
-    cx.out.net(8, 6, &|x, y| {
-        let r = vec2(x * 2.0 - 1.0, y * 2.0 - 1.0).length();
-        (mid + vec2((x * 2.0 - 1.0) * half.x, (y * 2.0 - 1.0) * half.y) * u, Color32::from_rgba_premultiplied(0, 0, 0, (90.0 * fade * smooth((r - 0.55) / 0.85)) as u8))
-    });
-}
-
-/// The light of a place, and what its words are built of, in turn.
-fn look(place: Place) -> (Air, &'static [Block]) {
-    let air = |sky, haze, fades, light, stars| Air { sky, haze, fades, light, stars, moon: false };
-    match place {
-        Place::Fall => (air([[14, 10, 30], [64, 46, 96]], [40, 30, 64], [30.0, 150.0], [0.8, 0.8, 0.95], false), &[PLANK, SPELL]),
-        Place::Meadow => (air([[104, 156, 232], [255, 214, 192]], [232, 214, 206], [70.0, 230.0], [1.0, 0.97, 0.92], false), &[PLANK, PINK]),
-        Place::Wings => (air([[36, 24, 70], [238, 152, 196]], [176, 124, 172], [50.0, 200.0], [0.9, 0.8, 0.95], true), &[SHINE]),
-        Place::Heart => (air([[70, 40, 110], [255, 162, 140]], [222, 142, 150], [60.0, 210.0], [1.0, 0.88, 0.86], false), &[SHINE]),
-        Place::Book => (air([[22, 13, 8], [66, 40, 22]], [38, 24, 14], [90.0, 260.0], [1.0, 0.86, 0.66], false), &[INK]),
-        Place::Portal => (air([[8, 4, 26], [58, 20, 96]], [36, 12, 64], [60.0, 220.0], [0.82, 0.72, 1.0], true), &[SPELL, SHINE]),
-        Place::Moon => (air([[4, 6, 18], [26, 32, 62]], [16, 20, 40], [90.0, 300.0], [0.72, 0.76, 0.95], true), &[MOON_STONE]),
-        Place::Garden => (Air { moon: true, ..air([[6, 10, 26], [34, 44, 72]], [14, 22, 34], [40.0, 170.0], [0.6, 0.7, 0.9], true) }, &[ROSE_LIGHT, DUSK_LIGHT]),
-        Place::Sea => (air([[34, 140, 190], [8, 40, 80]], [18, 70, 116], [24.0, 120.0], [0.62, 0.86, 1.0], false), &[SEA_LIGHT]),
-        Place::Forest => (Air { moon: true, ..air([[4, 10, 18], [22, 42, 50]], [18, 36, 42], [30.0, 160.0], [0.52, 0.62, 0.74], true) }, &[SHINE]),
-    }
-}
-
-/// Where words as wide as `wides` (blocks) stand in `place`.
-fn lay(place: Place, wides: &[f32]) -> Vec<V3> {
-    match place {
-        // (Down the shaft, one below the other, a little to either side.)
-        Place::Fall => (0..wides.len()).map(|k| [if k % 2 == 0 { -3.0 } else { 3.0 }, -18.0 * k as f32, 0.0]).collect(),
-        // (Down the path, one further on than the other.)
-        Place::Garden => (0..wides.len()).map(|k| [0.0, 3.0, 34.0 * k as f32]).collect(),
-        // (Line by line down the left page, then the right one.)
-        Place::Book => {
-            let (mut x, mut row) = (0.0, 0);
-            wides
-                .iter()
-                .map(|wide| {
-                    if x > 0.0 && x + wide > 60.0 {
-                        (x, row) = (0.0, row + 1);
-                    }
-                    let foot = [-63.0 + 68.0 * (row / 5) as f32 + x + wide / 2.0, 0.6, 26.0 - 14.0 * (row % 5) as f32];
-                    x += wide + 4.0;
-                    foot
-                })
-                .collect()
-        }
-        // (In a row.)
-        _ => {
-            let (y, z) = match place {
-                Place::Wings => (3.0, -10.0),
-                Place::Heart | Place::Portal => (3.0, -6.0),
-                Place::Sea => (4.0, 0.0),
-                _ => (3.0, 0.0),
-            };
-            let mut x = 0.0;
-            wides
-                .iter()
-                .map(|wide| {
-                    x += wide + 6.0;
-                    [x - wide / 2.0 - 6.0, y, z]
-                })
-                .collect()
-        }
-    }
-}
-
-/// Where the eye is, what it looks at and how it is tipped, `distance` from `focus`, `s` seconds
-/// into a place: it comes nearer as the place is built, and never stands quite still.
-fn rig(place: Place, focus: V3, distance: f32, s: f32) -> (V3, V3, f32) {
-    let d = distance * (1.0 + 0.4 * (1.0 - smooth(s / 1.4)));
-    let sway = |pace: f32| (s * pace).sin();
-    match place {
-        Place::Fall => (add(focus, [2.0 * sway(0.6), d * 0.62, -d * 0.72]), add(focus, [0.0, -2.0, 0.0]), 0.05 * sway(0.8)),
-        Place::Meadow => (add(focus, [-0.2 * d + 1.4 * s.min(8.0), 4.0 + 0.4 * sway(0.9), -d]), add(focus, [0.0, 1.0, 0.0]), 0.0),
-        Place::Wings => {
-            let a = 0.25 * sway(0.35);
-            (add(focus, [d * a.sin(), 3.0, -d * a.cos()]), add(focus, [0.0, 5.0, 0.0]), 0.0)
-        }
-        Place::Heart => (add(focus, [0.0, 3.0 + 0.6 * sway(0.7), -d]), add(focus, [0.0, 3.0, 0.0]), 0.0),
-        Place::Book => {
-            // (Over the middle of the page, turned a little toward the word: the whole page in sight.)
-            let page = [mix(if focus[0] < 0.0 { -34.0 } else { 35.0 }, focus[0], 0.3), focus[1], mix(-2.0, focus[2], 0.3)];
-            let d = d.max(76.0);
-            (add(page, [0.0, d * 0.85, -d * 0.53]), add(page, [0.0, 1.0, 0.0]), 0.0)
-        }
-        Place::Portal => (add(focus, [3.0 * sway(0.4), 2.0, -d]), add(focus, [0.0, 2.0, 0.0]), 0.08 * sway(0.45)),
-        Place::Moon => (add(focus, [0.0, 6.0, -d]), add(focus, [0.0, 2.0, 0.0]), 0.0),
-        Place::Garden => (add(focus, [1.5 * sway(0.5), 7.0, -d]), focus, 0.0),
-        Place::Sea => (add(focus, [2.0 * sway(0.4), 2.0 + sway(0.7), -d]), add(focus, [0.0, 1.0 + 0.5 * sway(0.5), 0.0]), 0.04 * sway(0.5)),
-        Place::Forest => (add(focus, [0.12 * d * sway(0.25), 3.5, -d]), add(focus, [0.0, 2.5, 0.0]), 0.0),
-    }
-}
-
-/// Builds `place` about `focus` as the eye at `eye` sees it at `t`, its heart beating with `kick`.
-fn build(w: &mut World, place: Place, focus: V3, eye: V3, t: f32, kick: f32) {
-    let [fx, fy, fz] = focus;
-    // (From behind the eye, so the ground never ends in front of it.)
-    let (xs, zs) = ([fx - 100.0, fx + 100.0], [fz.min(eye[2]) - 12.0, fz + 180.0]);
-    match place {
-        Place::Fall => {
-            // (A deep shaft: its stone in layers, hollows in it, moss in patches and lichen glowing
-            // in clusters on it, beams across it, and dust rushing up past the eye as it falls.)
-            let fy = fy as i32;
-            let rock = |a: f32, b: f32| (b * 0.3 + 1.6 * (a * 0.16).sin()).sin() + 0.7 * (a * 0.11 + b * 0.05).sin();
-            let moss = |a: f32, b: f32| (a * 0.23 + 2.0 * (b * 0.13).sin()).sin() * (b * 0.19 + (a * 0.07).sin()).sin();
-            for y in fy - 40..fy + 26 {
-                for x in -24..=24 {
-                    let (r, m) = (rock(x as f32, y as f32), moss(x as f32, y as f32));
-                    let back = 9 + i32::from(r > 0.95);
-                    w.put([x, y, back], if m > 0.5 { MOSSY } else if r < -0.6 { DEEP } else { STONE });
-                    if m > 0.62 && hash(x, y) % 4 == 0 {
-                        w.speck([x as f32 + 0.5, y as f32 + 0.5, back as f32 - 0.3], 0.5, [140, 255, 200], 1.0, true);
-                    }
-                }
-                for x in [-25, 25] {
-                    for z in -10..9 {
-                        w.put([x, y, z], if rock(z as f32 * 1.3 + x as f32, y as f32) < -0.6 { DEEP } else if moss(z as f32 + x as f32, y as f32) > 0.6 { MOSSY } else { STONE });
-                    }
-                }
-                if y.rem_euclid(23) == 0 {
-                    w.boxed([-24.0, y as f32, 7.0], [49.0, 1.0, 1.5], PLANK, false);
-                }
-            }
-            for band in (fy - 40).div_euclid(60)..=(fy + 26).div_euclid(60) {
-                for k in 0..36 {
-                    let n = hash(band, k);
-                    let y = band as f32 * 60.0 + (t * 26.0 + 60.0 * rnd(n, 86)).rem_euclid(60.0);
-                    w.speck([(rnd(n, 87) - 0.5) * 44.0, y, (rnd(n, 88) - 0.5) * 16.0], 0.3, [210, 200, 255], 0.5, false);
-                }
-            }
-        }
-        Place::Meadow => {
-            // (Grassland in the morning: oaks, birches, pines and trees in blossom, flowers in the
-            // grass, butterflies, petals blown across it.)
-            land(w, focus, eye, t, &[(BARK, LEAF, false), (BARK, BLOSSOM, false), (BIRCH, LEAF, false), (BARK, PINE, true)], MOSSY);
-            flowers(w, focus, eye, [&FLOWER, &TULIP, &TUFT]);
-            butterflies(w, focus, t);
-            petals(w, focus, t, [255, 190, 216]);
-            clouds(w, eye, t);
-        }
-        Place::Wings => {
-            // (A lilac dusk over birches in bloom and pines; the fairy above the words, her wings
-            // beating.)
-            land(w, focus, eye, t, &[(BIRCH, LILAC, false), (BIRCH, LEAF, false), (BARK, PINE, true)], LILAC);
-            flowers(w, focus, eye, [&FLOWER, &TUFT, &FLOWER]);
-            let flying = add(focus, [0.0, 7.0 + 0.6 * (t * 1.7).sin(), 14.0]);
-            fairy(w, flying, t, 1.5);
-            sparks(w, add(flying, [0.0, 6.0, 0.0]), t, 60, 16.0);
-        }
-        Place::Heart => {
-            // (Grassland at sunset: a great heart of blocks beating over it, little hearts rising.)
-            land(w, focus, eye, t, &[(BARK, BLOSSOM, false), (BARK, LEAF, false), (BIRCH, BLOSSOM, false)], MOSSY);
-            flowers(w, focus, eye, [&TULIP, &MUSHROOM, &FLOWER]);
-            butterflies(w, focus, t);
-            heart(w, add(focus, [0.0, 10.0, 24.0]), 1.5 * (1.0 + 0.06 * kick), 2.0);
-            clouds(w, eye, t);
-            for k in 0..16 {
-                let y = (t * 2.4 + 34.0 * rnd(k, 101)).rem_euclid(34.0);
-                w.sprite([fx + (rnd(k, 102) - 0.5) * 70.0, y, fz + 4.0 + 14.0 * rnd(k, 103)], 0.45, &LITTLE_HEART, &BLOOMS);
-            }
-            sparks(w, add(focus, [0.0, 10.0, 16.0]), t, 40, 24.0);
-        }
-        Place::Book => {
-            // (A book open on a desk by candlelight, shelves behind: its words stand up from its
-            // pages as they are sung.)
-            w.boxed([-120.0, -2.4, -70.0], [240.0, 1.6, 170.0], PLANK, true);
-            for (at, size) in [([-69.0, -0.8, -40.0], [2.0, 1.1, 78.0]), ([67.0, -0.8, -40.0], [2.0, 1.1, 78.0]), ([-67.0, -0.8, -40.0], [134.0, 1.1, 2.0]), ([-67.0, -0.8, 36.0], [134.0, 1.1, 2.0]), ([-2.0, -0.8, -38.0], [4.0, 1.1, 74.0])] {
-                w.boxed(at, size, COVER, true);
-            }
-            for x in [-67.0, 2.0] {
-                w.boxed([x, -0.4, -38.0], [65.0, 1.0, 74.0], PAGE, true);
-                // (Lines of print, too small to read.)
-                for k in 0..24 {
-                    let n = hash(x as i32, k);
-                    w.boxed([x + 4.0, 0.6, 32.0 - 2.9 * k as f32], [44.0 + 13.0 * rnd(n, 104), 0.03, 0.45], PRINT, true);
-                }
-            }
-            let candle = [80.0, -0.8, 18.0];
-            w.boxed(candle, [3.0, 10.0, 3.0], WAX, false);
-            let flicker = 0.2 * (t * 13.0).sin() * (t * 7.3).cos();
-            w.boxed(add(candle, [1.0, 10.0, 1.0]), [1.0, 2.2 + flicker, 1.0], FLAME, false);
-            w.glows.push((add(candle, [1.5, 11.5, 1.5]), 30.0, [255, 190, 110], 0.34 + 0.1 * flicker));
-            // (A shorter candle on the other side, an inkwell with its quill by the right page.)
-            let other = [-86.0, -0.8, 24.0];
-            w.boxed(other, [3.0, 6.5, 3.0], WAX, false);
-            w.boxed(add(other, [1.0, 6.5, 1.0]), [1.0, 2.0 - flicker, 1.0], FLAME, false);
-            w.glows.push((add(other, [1.5, 7.8, 1.5]), 24.0, [255, 186, 100], 0.26 - 0.08 * flicker));
-            w.boxed([76.0, -0.8, -14.0], [5.0, 4.0, 5.0], COAL, false);
-            w.boxed([77.0, 3.2, -13.0], [3.0, 0.3, 3.0], INK, false);
-            w.sprite([79.0, 3.4, -11.5], 1.0, &QUILL_FEATHER, &QUILL);
-            for row in 0..6 {
-                let y = -0.8 + 13.0 * row as f32;
-                w.boxed([-150.0, y, 104.0], [300.0, 1.0, 7.0], BARK, false);
-                let mut x = -149.0;
-                while x < 147.0 {
-                    let n = hash(x as i32, row);
-                    let (wide, tall) = (2.6 + 2.2 * rnd(n, 104), 8.0 + 3.5 * rnd(n, 105));
-                    w.boxed([x, y + 1.0, 104.5], [wide, tall, 5.5], SPINES[n % SPINES.len()], false);
-                    x += wide + 0.25;
-                }
-            }
-            sparks(w, add(focus, [0.0, 6.0, 0.0]), t, 24, 20.0);
-        }
-        Place::Portal => {
-            // (A gate of dark stone, runes glowing on it, a whirl of violet blocks turning in it
-            // behind the words, sparks drawn into its heart; a floor of dark stone veined with
-            // crystal, crystals growing from it, rocks afloat about the gate.)
-            let vein = |x: f32, z: f32| (x * 0.21 + 2.0 * (z * 0.11).sin()).sin() + (z * 0.17 + 1.5 * (x * 0.09).sin()).sin();
-            w.floor(xs, zs, 0.0, eye, &|x, z| {
-                let v = vein(x as f32, z as f32);
-                Some(if v > 1.55 { AMETHYST } else if v < -1.3 { DEEP } else { OBSIDIAN })
-            });
-            let middle = add(focus, [0.0, 8.0, 34.0]);
-            for k in 0..76 {
-                let a = k as f32 / 76.0 * TAU;
-                let at = add(middle, [37.0 * a.cos() - 1.5, 35.0 * a.sin() - 1.5, 5.0]);
-                if at[1] > -1.5 {
-                    w.boxed(at, [3.0; 3], if k % 6 == 0 { SPELL } else { OBSIDIAN }, false);
-                }
-            }
-            for k in 0..240 {
-                let ring = rnd(k, 106);
-                let a = rnd(k, 107) * TAU + t * (1.1 - 0.6 * ring);
-                let size = 0.8 + 1.8 * rnd(k, 108) * (1.0 - 0.5 * ring);
-                let r = 6.0 + 26.0 * ring;
-                w.boxed(add(middle, [r * a.cos() - size / 2.0, r * a.sin() * 0.9 - size / 2.0, 4.0 * ring]), [size; 3], if k % 5 == 0 { SPELL } else { AMETHYST }, false);
-            }
-            w.glows.push((middle, 26.0, [190, 120, 255], 0.5 + 0.15 * kick));
-            for k in 0..80 {
-                let x = (t * 0.45 + rnd(k, 109)).fract();
-                let a = rnd(k, 110) * TAU + x * 4.0;
-                let r = 36.0 * (1.0 - x);
-                w.speck(add(middle, [r * a.cos(), r * a.sin() * 0.9, -2.0]), 0.5, [230, 200, 255], smooth(x * 4.0) * (1.0 - smooth((x - 0.85) / 0.15)), true);
-            }
-            // (Crystals growing from the floor, and rocks afloat about the whirl, rising and falling.)
-            for (x, z, n) in scatter([fx - 90.0, fx + 90.0], [fz + 8.0, fz + 150.0], 13.0, 190) {
-                if rnd(n, 191) < 0.5 {
-                    for k in 0..3 + n % 4 {
-                        let (dx, dz, high) = ((rnd(n, 192 + k as u32) - 0.5) * 2.5, (rnd(n, 196 + k as u32) - 0.5) * 2.5, 1.0 + 4.5 * rnd(n, 200 + k as u32));
-                        w.boxed([x + dx, 0.0, z + dz], [0.7, high, 0.7], AMETHYST, false);
-                        w.boxed([x + dx, high, z + dz], [0.7, 0.5, 0.7], SPELL, false);
-                    }
-                    w.glows.push(([x, 2.0, z], 6.0, [190, 120, 255], 0.16));
-                }
-            }
-            for k in 0..9 {
-                let at = add(middle, [(rnd(k, 205) - 0.5) * 110.0, -4.0 + 26.0 * rnd(k, 206) + 1.5 * (t * 0.6 + k as f32).sin(), 20.0 * rnd(k, 207) - 6.0]);
-                let size = 3.0 + 4.0 * rnd(k, 208);
-                // (Narrower and narrower below, crystals on top.)
-                for (step, (wide, deep)) in [(1.0, 0.3), (0.66, 0.3), (0.34, 0.25)].into_iter().enumerate() {
-                    let down = [0.0, 0.3, 0.6][step];
-                    w.boxed(add(at, [-size * wide / 2.0, -size * (down + deep), -size * wide / 2.0]), [size * wide, size * deep, size * wide], OBSIDIAN, false);
-                }
-                for c in 0..3 {
-                    let (dx, dz, high) = ((rnd(k * 3 + c, 209) - 0.5) * size * 0.6, (rnd(k * 3 + c, 210) - 0.5) * size * 0.6, 0.8 + 1.6 * rnd(k * 3 + c, 211));
-                    w.boxed(add(at, [dx - 0.3, 0.0, dz - 0.3]), [0.6, high, 0.6], AMETHYST, false);
-                    w.boxed(add(at, [dx - 0.3, high, dz - 0.3]), [0.6, 0.4, 0.6], SPELL, false);
-                }
-            }
-        }
-        Place::Moon => {
-            // (A still lake under a full moon and the stars, the words over its water: a terrace of
-            // pale stone at its edge, moonstones glowing along it, pillars of old standing in the
-            // water, the moon's light glittering on it, hills dark beyond.)
-            let shore = (fz / 4.0).floor() * 4.0 - 4.0;
-            w.floor(xs, [zs[0], shore - 0.01], 0.0, eye, &|x, z| Some(if (x.div_euclid(3) + z.div_euclid(3)).rem_euclid(2) == 0 { TERRACE } else { TERRACE_DARK }));
-            w.floor(xs, [shore, fz + 300.0], -0.8, eye, &|_, _| Some(NIGHT_WATER));
-            hills(w, focus);
-            let disc: Vec<[i32; 2]> = (-15..=15).flat_map(|x| (-15..=15).map(move |y| [x, y])).filter(|[x, y]| x * x + y * y <= 225).collect();
-            let middle = add(focus, [-40.0, 95.0, 320.0]);
-            let sea = |x: i32, y: i32| [(5, -3, 20), (-6, 5, 12), (-2, -8, 6), (7, 7, 5), (-9, -2, 4)].iter().any(|(a, b, r)| (x - a).pow(2) + (y - b).pow(2) < *r);
-            w.cells(&disc, middle, [[3.0, 0.0, 0.0], [0.0, 3.0, 0.0], [0.0, 0.0, 3.0]], 1.0, &|[x, y]| if sea(x, y) { MOON_SEA } else { MOON_LIGHT }, &|_| ([0.0; 3], 1.0));
-            w.glows.push((add(middle, [0.0, 0.0, -20.0]), 110.0, [200, 210, 255], 0.26));
-            // (Its light on the water: glints along the way from the eye to it, as wide as near.)
-            let (near, end) = (shore + 2.0 - eye[2], 300.0 - eye[2]);
-            for k in 0..240 {
-                let ahead = near * (end / near).powf(rnd(k, 213));
-                let x = eye[0] + (middle[0] - eye[0]) * ahead / (middle[2] - eye[2]) + (rnd(k, 214) - 0.5) * 0.12 * ahead;
-                let glint = (t * (1.6 + 2.0 * rnd(k, 215)) + 9.0 * rnd(k, 216)).sin();
-                if glint > 0.1 {
-                    w.speck([x, -0.7, eye[2] + ahead], 0.5 + 0.004 * ahead, [226, 234, 255], glint, true);
-                }
-            }
-            // (Moonstones along the terrace's edge.)
-            for i in ((fx - 120.0) / 11.0) as i32..=((fx + 120.0) / 11.0) as i32 {
-                let x = i as f32 * 11.0;
-                w.boxed([x - 0.4, 0.0, shore - 1.6], [0.8, 0.9, 0.8], MOON_STONE, false);
-                w.glows.push(([x, 0.9, shore - 1.2], 4.0, [186, 198, 255], 0.16));
-            }
-            // (Pillars of pale stone standing in the water, some whole, some broken.)
-            for (x, z, n) in scatter([fx - 130.0, fx + 130.0], [shore + 16.0, fz + 130.0], 24.0, 217) {
-                if rnd(n, 218) < 0.6 {
-                    let high = 5.0 + (10.0 * rnd(n, 219)).floor();
-                    w.boxed([x - 1.0, -0.8, z - 1.0], [2.0, high + 0.8, 2.0], PALE, false);
-                    if high > 10.0 {
-                        w.boxed([x - 1.6, high, z - 1.6], [3.2, 1.0, 3.2], PALE, false);
-                    }
-                }
-            }
-        }
-        Place::Garden => {
-            // (A path of checks between hedges at night, under the moon: roses on the hedges,
-            // lanterns along the path, round trees and trees in blossom beyond, fireflies over it.)
-            let fz = fz as i32;
-            w.floor([-70.0, 70.0], [zs[0].min(fz as f32 - 30.0), fz as f32 + 170.0], 0.0, eye, &|x, z| Some(if x.abs() > 6 { GRASS } else if (x.div_euclid(2) + z.div_euclid(2)).rem_euclid(2) == 0 { PALE } else { STONE }));
-            for z in fz - 30..fz + 170 {
-                for side in [-1, 1] {
-                    // (A little uneven along its top.)
-                    for y in 0..5 + i32::from(hash(z.div_euclid(3), side) % 3 == 0) {
-                        for d in 9..12 {
-                            w.put([side * d - i32::from(side < 0), y, z], HEDGE);
-                        }
-                    }
-                    let n = hash(z, side);
-                    if rnd(n, 111) < 0.45 {
-                        w.sprite([side as f32 * 8.8, 1.0 + 3.0 * rnd(n, 112), z as f32], 0.2, &TULIP, &BLOOMS);
-                    }
-                    if z.rem_euclid(16) == 0 {
-                        w.put([side * 7 - i32::from(side < 0), 0, z], LANTERN);
-                        w.glows.push(([side as f32 * 7.5, 1.5, z as f32 + 0.5], 8.0, [255, 200, 120], 0.35));
-                    }
-                }
-            }
-            for (x, z, n) in scatter([-64.0, 64.0], [fz as f32 - 30.0, fz as f32 + 120.0], 11.0, 117) {
-                if x.abs() > 17.0 && rnd(n, 118) < 0.7 {
-                    w.tree([x as i32, 0, z as i32], 4 + (rnd(n, 119) * 3.0) as i32, BARK, if n % 3 == 0 { BLOSSOM } else { LEAF }, n);
-                }
-            }
-            for (x, z, n) in scatter([-8.0, 8.0], [fz as f32 - 20.0, fz as f32 + 150.0], 6.0, 113) {
-                let at = [x + 2.0 * (t * 0.7 + n as f32).sin(), 2.0 + 8.0 * rnd(n, 114) + (t * 1.3 + n as f32).sin(), z];
-                w.speck(at, 0.3, [220, 255, 140], 0.4 + 0.6 * (t * 3.0 + n as f32).sin().abs(), true);
-            }
-        }
-        Place::Sea => {
-            // (The sea floor: sand, coral and kelp swaying; a heart hanging on a line from above;
-            // fish swimming by, bubbles rising.)
-            w.floor(xs, [zs[0], fz + 130.0], 0.0, eye, &|x, z| Some(if hash(x, z) % 23 == 0 { STONE } else { SAND }));
-            for (x, z, n) in scatter([fx - 70.0, fx + 70.0], [fz + 6.0, fz + 90.0], 7.0, 115) {
-                if rnd(n, 116) < 0.35 {
-                    for y in 0..1 + (rnd(n, 117) * 4.0) as i32 {
-                        w.put([x as i32, y, z as i32], CORAL[n % 4]);
-                    }
-                } else if rnd(n, 118) < 0.4 {
-                    for y in 0..10 {
-                        let sway = (t * 1.1 + y as f32 * 0.4 + n as f32).sin() * 0.12 * y as f32;
-                        w.boxed([x + sway, y as f32, z], [0.8, 1.0, 0.8], KELP, false);
-                    }
-                }
-            }
-            let swing = 0.07 * (t * 0.9).sin();
-            let top = add(focus, [3.0, 52.0, 16.0]);
-            let hang = add(top, [40.0 * swing, -40.0, 0.0]);
-            for k in 0..40 {
-                w.boxed(lerp(top, hang, k as f32 / 40.0), [0.25, 1.0, 0.25], PALE, false);
-            }
-            heart(w, add(hang, [0.0, -6.5, 0.0]), 0.9 * (1.0 + 0.05 * kick), 2.0);
-            for k in 0..10 {
-                let x = (t * (2.0 + 2.0 * rnd(k, 119)) + 120.0 * rnd(k, 120)).rem_euclid(120.0) - 60.0;
-                let way = if k % 2 == 0 { 1.0 } else { -1.0 };
-                let at = add(focus, [-x * way, 2.0 + 16.0 * rnd(k, 121), 10.0 + 30.0 * rnd(k, 122)]);
-                w.sprites.push(Sprite { at, across: [0.45 * way, 0.0, 0.0], up: [0.0, 0.45, 0.0], rows: &FISH, colours: &BLOOMS, lit: false });
-            }
-            for k in 0..60 {
-                let y = (t * 3.0 + 40.0 * rnd(k, 123)).rem_euclid(40.0);
-                w.speck(add(focus, [(rnd(k, 124) - 0.5) * 60.0 + (t * 2.0 + k as f32).sin() * 0.5, y - 6.0, (rnd(k, 125) - 0.4) * 30.0]), 0.4, [210, 240, 255], 0.55, false);
-            }
-        }
-        Place::Forest => {
-            // (A clearing in a wood at night, a path through it lit by lanterns, the words standing
-            // in it: great trees behind it with broad dark crowns, pale birches and pines among
-            // them, the trees further off lost in the mist; moss, fallen leaves, ferns, rocks and
-            // mushrooms on the ground, some of them glowing, fireflies over all of it. Nothing of
-            // it moves with the eye.)
-            let path = |x: f32| -6.0 + 1.6 * (x * 0.07).sin() + 0.8 * (x * 0.19 + 1.0).sin();
-            let patch = |x: f32, z: f32| (x * 0.11 + 1.8 * (z * 0.07).sin()).sin() + (z * 0.13 + 0.03 * x).sin();
-            let open = |x: f32, z: f32| (z - path(x)).abs() > 3.0;
-            w.floor([fx - 110.0, fx + 110.0], zs, 0.0, eye, &|x, z| {
-                let (xf, zf) = (x as f32 + 0.5, z as f32 + 0.5);
-                let (off, n) = ((zf - path(xf)).abs(), patch(xf, zf));
-                Some(if off < 1.3 || off < 2.0 && hash(x, z) % 3 == 0 {
-                    PATH
-                } else if n > 0.9 {
-                    MOSSY
-                } else {
-                    GRASS
-                })
-            });
-            // (The trees: none in the clearing.)
-            for (x, z, n) in scatter([fx - 150.0, fx + 150.0], [9.0, 170.0], 9.0, 126) {
-                let ahead = z - eye[2];
-                if rnd(n, 127) < 0.12 || ahead > 165.0 || (x - eye[0]).abs() > ahead + 12.0 {
-                    continue;
-                }
-                let foot = [x.floor() as i32, 0, z.floor() as i32];
-                match n % 8 {
-                    _ if ahead > 70.0 => far_tree(w, foot, n),
-                    0 | 1 => w.tree(foot, 7 + (rnd(n, 132) * 4.0) as i32, BIRCH, NIGHT_LEAF, n),
-                    2 if z > 30.0 => w.pine(foot, 13 + (rnd(n, 132) * 5.0) as i32, BARK, PINE),
-                    _ => oak(w, foot, n),
-                }
-                // (Glowing mushrooms in the moss at the foot of some.)
-                if n % 3 == 0 {
-                    for k in 0..3 {
-                        let at = [x + 2.6 * (rnd(n + k, 141) - 0.3), 0.0, z - 1.2 - 1.6 * rnd(n + k, 142)];
-                        w.sprite(at, 0.16, &GLOW_SHROOM, &GLOW_SHROOMS);
-                        w.sprites.last_mut().expect("just put").lit = true;
-                    }
-                    w.glows.push(([x + 0.8, 0.6, z - 2.0], 3.4, [110, 220, 255], 0.3));
-                }
-            }
-            // (Lanterns on posts along the path, on either side of it by turns.)
-            for k in ((fx - 120.0) / 14.0).floor() as i32..=((fx + 120.0) / 14.0).ceil() as i32 {
-                let x = 14.0 * k as f32 + 3.0;
-                let z = if k % 2 == 0 { path(x) - 3.2 } else { 6.5 };
-                w.boxed([x - 0.15, 0.0, z - 0.15], [0.3, 2.4, 0.3], BARK, false);
-                w.boxed([x - 0.4, 2.4, z - 0.4], [0.8, 0.12, 0.8], COAL, false);
-                w.boxed([x - 0.32, 2.52, z - 0.32], [0.64, 0.7, 0.64], LANTERN, false);
-                w.boxed([x - 0.45, 3.22, z - 0.45], [0.9, 0.16, 0.9], COAL, false);
-                w.glows.push(([x, 2.9, z], 7.5, [255, 178, 96], 0.42 + 0.06 * (t * 7.0 + k as f32).sin()));
-            }
-            // (Logs fallen in the wood, moss on them; rocks and bushes at its edge.)
-            for (x, z, n) in scatter([fx - 100.0, fx + 100.0], [10.0, 110.0], 26.0, 135) {
-                let long = 5.0 + (6.0 * rnd(n, 136)).floor();
-                let size = if n % 2 == 0 { [long, 1.0, 1.0] } else { [1.0, 1.0, long] };
-                w.boxed([x.floor(), 0.0, z.floor()], size, BARK, false);
-                w.boxed([x.floor(), 1.0, z.floor()], [size[0], 0.2, size[2]], MOSSY, false);
-            }
-            for (x, z, n) in scatter([fx - 90.0, fx + 90.0], [9.0, 60.0], 11.0, 143) {
-                let (i, j) = (x as i32, z as i32);
-                if rnd(n, 144) < 0.45 {
-                    continue;
-                }
-                for (di, dy, dj) in [(0, 0, 0), (1, 0, 0), (0, 0, 1), (0, 1, 0), (1, 0, 1)].into_iter().take(1 + n % 5) {
-                    w.put([i + di, dy, j + dj], if n % 3 == 0 { LEAF } else if rnd(n ^ hash(di, dj + 5 * dy), 145) < 0.4 { MOSSY } else { STONE });
-                }
-            }
-            // (Ferns, grass, flowers and mushrooms near enough to be seen.)
-            for (x, z, n) in scatter([fx - 70.0, fx + 70.0], [zs[0], 50.0], 3.2, 137) {
-                if far([x, 0.0, z], eye) > 80.0 || !open(x, z) || (-1.0..2.5).contains(&z) {
-                    continue;
-                }
-                match n % 9 {
-                    0 | 1 => w.sprite([x, 0.0, z], 0.22, &FERN, &BLOOMS),
-                    2 => w.sprite([x, 0.0, z], 0.16, &MUSHROOM, &BLOOMS),
-                    3 => w.sprite([x, 0.0, z], 0.15, &FLOWER, &NIGHT_BLOOMS),
-                    _ => w.sprite([x, 0.0, z], 0.2, &TUFT, &BLOOMS),
-                }
-            }
-            for k in 0..70 {
-                let at = [fx - 50.0 + rnd(k, 128) * 100.0 + (t * 0.6 + k as f32).sin() * 2.0, 0.8 + 11.0 * rnd(k, 129) + (t * 0.9 + k as f32).cos() * 1.5, -14.0 + rnd(k, 130) * 50.0];
-                w.speck(at, 0.24, [220, 255, 150], 0.4 + 0.6 * (t * 2.0 + k as f32 * 1.7).sin().abs(), true);
-            }
-        }
+    if dark > 0.0 {
+        fairy::wash(cx, holo::a(Color32::BLACK, dark * cx.fade));
     }
 }
 
@@ -1582,17 +1151,6 @@ fn oak(w: &mut World, [x, y, z]: [i32; 3], n: usize) {
         w.boxed([x as f32 + 1.0 + (r as f32 - 0.6) * a.cos(), base as f32 - long, z as f32 + 1.0 + (r as f32 - 0.6) * a.sin()], [0.2, long, 0.2], VINE, false);
     }
     w.blobs.push(([x as f32 + 1.0 + SLANT[0] * high as f32, y as f32 + 0.02, z as f32 + 1.0 + SLANT[1] * high as f32], r as f32 + 1.5));
-}
-
-/// A tree far off in the mist, in a few boxes: a birch's or an oak's.
-fn far_tree(w: &mut World, [x, y, z]: [i32; 3], n: usize) {
-    let (x, y, z) = (x as f32, y as f32, z as f32);
-    let (high, r) = ((9.0 + 8.0 * rnd(n, 132)).floor(), 3.5 + (n % 3) as f32);
-    let (bark, thick) = if n % 8 < 2 { (BIRCH, 1.0) } else { (BARK, 2.0) };
-    w.boxed([x, y, z], [thick, high, thick], bark, false);
-    let [cx, cz] = [x + thick / 2.0, z + thick / 2.0];
-    w.boxed([cx - r, y + high, cz - r], [2.0 * r, 3.0, 2.0 * r], NIGHT_LEAF, false);
-    w.boxed([cx - r + 1.0, y + high + 3.0, cz - r + 1.0], [2.0 * r - 2.0, 1.5, 2.0 * r - 2.0], NIGHT_LEAF, false);
 }
 
 /// Flowers in the grass about `focus`, of the `kinds` given, where `eye` is near enough to see them.
@@ -1647,178 +1205,12 @@ fn butterflies(w: &mut World, focus: V3, t: f32) {
     }
 }
 
-/// The fairy, `size` blocks to a pixel of her: a pink dress, golden hair with a wreath, and four
-/// great wings that beat slowly.
-fn fairy(w: &mut World, at: V3, t: f32, size: f32) {
-    let wave = 0.4 * (t * 2.3).sin();
-    let wreath = (0..8).map(|k| {
-        let a = k as f32 / 8.0 * TAU;
-        ([-0.25 + 1.45 * a.cos(), 8.2, -0.05 + 1.45 * a.sin()], [0.5, 0.5, 0.5], if k % 2 == 0 { DRESS } else { LEAF })
-    });
-    let body = [
-        ([-0.9, 0.0, -0.4], [0.7, 2.2, 0.8], SKIN),
-        ([0.2, 0.0, -0.4], [0.7, 2.2, 0.8], SKIN),
-        ([-0.95, -0.3, -0.5], [0.8, 0.4, 1.0], SHOE),
-        ([0.15, -0.3, -0.5], [0.8, 0.4, 1.0], SHOE),
-        ([-1.6, 1.8, -0.9], [3.2, 1.8, 1.8], DRESS),
-        ([-1.2, 3.6, -0.7], [2.4, 2.0, 1.4], DRESS),
-        ([-2.0, 3.0 + wave, -0.4], [0.7, 2.5, 0.8], SKIN),
-        ([1.3, 3.0 - wave, -0.4], [0.7, 2.5, 0.8], SKIN),
-        ([-1.2, 5.6, -1.2], [2.4, 2.4, 2.4], SKIN),
-        ([-0.75, 6.6, -1.3], [0.4, 0.5, 0.1], EYES),
-        ([0.35, 6.6, -1.3], [0.4, 0.5, 0.1], EYES),
-        ([-1.4, 7.6, -1.4], [2.8, 0.8, 2.9], HAIR),
-        ([-1.4, 4.2, 0.2], [2.8, 3.5, 1.3], HAIR),
-    ];
-    for (from, dims, block) in body.into_iter().chain(wreath) {
-        w.boxed(add(at, times(from, size)), times(dims, size), block, false);
-    }
-    // (The wings sweep back as they beat: an upper and a lower one to each side, the same picture
-    // laid the other way on the left.)
-    let beat = 0.35 + 0.3 * (t * 3.1).sin();
-    for side in [1.0, -1.0] {
-        let across = times([side * beat.cos(), 0.0, beat.sin()], 0.55 * size);
-        let root = add(at, times([side * 0.4, 4.6, 0.6], size));
-        for (rows, by) in [(&WING_HIGH[..], 3.0), (&WING_LOW[..], -1.9)] {
-            let middle = add(add(root, times(across, rows[0].len() as f32 / 2.0)), [0.0, by * size, 0.0]);
-            w.sprites.push(Sprite { at: middle, across, up: [0.0, 0.55 * size, 0.0], rows, colours: &WING, lit: true });
-        }
-    }
-    w.glows.push((add(at, times([0.0, 5.0, 1.0], size)), 12.0 * size, [255, 190, 240], 0.26));
-}
-
 /// Sparkles drifting about `at`, `reach` blocks round it.
 fn sparks(w: &mut World, at: V3, t: f32, n: usize, reach: f32) {
     for k in 0..n {
         let p = add(at, [(rnd(k, 132) - 0.5) * reach * 2.0 + (t * 0.7 + k as f32).sin(), (rnd(k, 133) - 0.5) * reach + (t * 0.5 + k as f32).cos(), (rnd(k, 134) - 0.5) * reach]);
         let on = (t * (1.5 + 2.0 * rnd(k, 135)) + k as f32).sin().max(0.0);
         w.speck(p, 0.3, if k % 3 == 0 { [255, 200, 240] } else { [255, 250, 230] }, on, true);
-    }
-}
-
-/// Grassland about `focus`, as the eye at `eye` sees it at `t`: a river winding across it behind
-/// the words, sand on its banks and a light glinting on it, paths crossing it on bridges of
-/// planks, low mounds and boulders beyond it, bushes, trees of the kinds `trees` names (bark,
-/// leaves, whether a pine) by turns, flowers, `strewn` here and there in the grass, and hills far
-/// off. Everything stands where it is in the world, wherever the eye goes.
-fn land(w: &mut World, focus: V3, eye: V3, t: f32, trees: &[(Block, Block, bool)], strewn: Block) {
-    let [fx, _, fz] = focus;
-    let river = |x: f32| fz + 36.0 + 7.0 * (x * 0.045).sin() + 3.0 * (x * 0.11 + 1.0).sin();
-    // (A path every ninety blocks, from the front to the back, crossing the river.)
-    let path = |x: f32, z: f32| {
-        let k = ((x - 25.0) / 90.0).round();
-        (x - 90.0 * k - 25.0 - 5.0 * (z * 0.05 + k).sin()).abs()
-    };
-    let free = |x: f32, z: f32, room: f32| (z - river(x)).abs() > 4.0 + room && path(x, z) > 1.5 + room;
-    w.floor([fx - 110.0, fx + 110.0], [fz.min(eye[2]) - 12.0, fz + 180.0], 0.0, eye, &|x, z| {
-        let (xf, zf) = (x as f32 + 0.5, z as f32 + 0.5);
-        let r = (zf - river(xf)).abs();
-        Some(if r < 2.6 {
-            WATER
-        } else if path(xf, zf) < 1.5 {
-            PATH
-        } else if r < 4.0 {
-            SAND
-        } else if hash(x, z) % 23 == 0 {
-            strewn
-        } else {
-            GRASS
-        })
-    });
-    hills(w, focus);
-    for k in ((fx - 140.0) / 90.0).round() as i32..=((fx + 140.0) / 90.0).round() as i32 {
-        let z = river(90.0 * k as f32 + 25.0);
-        let x = 90.0 * k as f32 + 25.0 + 5.0 * (z * 0.05 + k as f32).sin();
-        w.boxed([x - 2.0, 0.0, z - 5.0], [4.0, 0.5, 10.0], PLANK, false);
-        for (dx, dz) in [(-2.0, -5.0), (1.7, -5.0), (-2.0, 4.7), (1.7, 4.7)] {
-            w.boxed([x + dx, 0.5, z + dz], [0.3, 1.2, 0.3], BARK, false);
-        }
-    }
-    // (Light glinting on the water.)
-    for k in 0..40 {
-        let x = fx + (rnd(k, 171) - 0.5) * 140.0;
-        let glint = (t * (1.5 + rnd(k, 172)) + 7.0 * rnd(k, 173)).sin();
-        if glint > 0.4 {
-            w.speck([x, 0.08, river(x) + (rnd(k, 174) - 0.5) * 4.0], 0.22, [255, 255, 255], glint - 0.4, true);
-        }
-    }
-    // (Low mounds of grass beyond the river, a block to three high.)
-    for i in (fx - 90.0) as i32..=(fx + 90.0) as i32 {
-        for j in (fz + 46.0) as i32..=(fz + 125.0) as i32 {
-            let (x, z) = (i as f32 + 0.5, j as f32 + 0.5);
-            let n = (x * 0.09 + 2.0 * (z * 0.05).sin()).sin() + 0.8 * (z * 0.08 + x * 0.03).sin();
-            let high = (((n - 0.75) * 2.4).floor() as i32).clamp(0, 3);
-            if high > 0 && free(x, z, 2.0) {
-                for y in 0..high {
-                    w.put([i, y, j], if y + 1 == high { GRASS } else { DIRT });
-                }
-            }
-        }
-    }
-    // (Boulders, some grown with moss.)
-    for (x, z, n) in scatter([fx - 110.0, fx + 110.0], [fz + 16.0, fz + 150.0], 26.0, 175) {
-        if rnd(n, 176) < 0.4 && free(x, z, 3.0) {
-            let (i, j) = (x as i32, z as i32);
-            for (di, dy, dj) in [(0, 0, 0), (1, 0, 0), (0, 0, 1), (1, 0, 1), (0, 1, 0), (1, 1, 1), (-1, 0, 0)].into_iter().take(3 + n % 5) {
-                w.put([i + di, dy, j + dj], if rnd(n ^ hash(di, dj + 7 * dy), 177) < 0.35 { MOSSY } else { STONE });
-            }
-        }
-    }
-    // (Bushes.)
-    for (x, z, n) in scatter([fx - 90.0, fx + 90.0], [fz - 24.0, fz + 130.0], 11.0, 178) {
-        if rnd(n, 179) < 0.3 && free(x, z, 1.0) && (z > fz + 12.0 || z < fz - 8.0) {
-            let (i, j, leaf) = (x as i32, z as i32, trees[n % trees.len()].1);
-            for (di, dy, dj) in [(0, 0, 0), (1, 0, 0), (0, 1, 0), (0, 0, 1)].into_iter().take(1 + n % 4) {
-                w.put([i + di, dy, j + dj], leaf);
-            }
-        }
-    }
-    // (Trees behind the words, a kind for each by turns.)
-    for (x, z, n) in scatter([fx - 130.0, fx + 130.0], [fz + 16.0, fz + 175.0], 15.0, 180) {
-        if rnd(n, 181) < 0.55 && free(x, z, 3.0) {
-            let (bark, leaf, pine) = trees[n % trees.len()];
-            let foot = [x as i32, 0, z as i32];
-            if pine {
-                w.pine(foot, 6 + (rnd(n, 182) * 4.0) as i32, bark, leaf);
-            } else {
-                w.tree(foot, 4 + (rnd(n, 182) * 3.0) as i32, bark, leaf, n);
-            }
-        }
-    }
-}
-
-/// Hills of grass along the far side of a place, in columns four blocks wide; a side is drawn
-/// only where its neighbour is lower.
-fn hills(w: &mut World, focus: V3) {
-    let high = |i: i32, j: i32| {
-        let (x, z) = (i as f32 * 4.0, j as f32 * 4.0);
-        let rise = smooth((z - focus[2] - 150.0) / 70.0);
-        (rise * (6.0 + 4.0 * (x * 0.031).sin() + 3.0 * (z * 0.043 + x * 0.012).cos() + 2.0 * rnd(hash(i, j), 161))).round()
-    };
-    for i in ((focus[0] - 220.0) / 4.0) as i32..=((focus[0] + 220.0) / 4.0) as i32 {
-        for j in ((focus[2] + 150.0) / 4.0) as i32..=((focus[2] + 300.0) / 4.0) as i32 {
-            let h = high(i, j);
-            if h >= 1.0 {
-                let covered = u8::from(high(i - 1, j) >= h) | u8::from(high(i + 1, j) >= h) << 1 | 1 << 2 | u8::from(high(i, j - 1) >= h) << 4 | u8::from(high(i, j + 1) >= h) << 5;
-                w.cubes.push(Cube { at: [i as f32 * 4.0, 0.0, j as f32 * 4.0], edges: [[4.0, 0.0, 0.0], [0.0, h, 0.0], [0.0, 0.0, 4.0]], block: GRASS, alpha: 1.0, covered, cell: None, under: false, rises: true });
-            }
-        }
-    }
-}
-
-/// Clouds of blocks drifting high over a place.
-fn clouds(w: &mut World, eye: V3, t: f32) {
-    let drift = t * 1.5;
-    for (x, z, n) in scatter([eye[0] - 300.0 - drift, eye[0] + 300.0 - drift], [eye[2] + 20.0, eye[2] + 460.0], 56.0, 150) {
-        if rnd(n, 151) < 0.4 {
-            continue;
-        }
-        let first = w.cubes.len();
-        w.boxed([x + drift, 62.0 + 16.0 * rnd(n, 152), z], [14.0 + 26.0 * rnd(n, 153), 4.0, 10.0 + 16.0 * rnd(n, 154)], CLOUD, false);
-        for cube in &mut w.cubes[first..] {
-            cube.alpha = 0.9;
-            cube.rises = false;
-        }
     }
 }
 
@@ -1862,7 +1254,6 @@ const BLOOMS: [(u8, [u8; 4]); 9] = [
 const FLOWER: [&str; 7] = [".p.p.", "ppcpp", ".ppp.", "..s..", ".ls..", "..sl.", "..s.."];
 const TULIP: [&str; 6] = ["r.r.r", "rrrrr", ".rrr.", "..s..", ".ls..", "..s.."];
 const TUFT: [&str; 3] = ["s.l.s", ".sls.", "sslss"];
-const MUSHROOM: [&str; 5] = [".rrrr.", "rrwrrw", "rwrrrr", "..ww..", "..ww.."];
 const GLOW_SHROOM: [&str; 5] = [".bbb.", "bbwbb", "bbbbb", "..s..", "..s.."];
 const QUILL_FEATHER: [&str; 14] = ["......ww", ".....www", "....wwws", "....wwsw", "...wwsww", "...wsww.", "..wwsw..", "..wsww..", ".wwsw...", ".wsw....", ".ws.....", "ws......", "s.......", "s......."];
 const FERN: [&str; 6] = ["l..l.l..l", ".l.lsl.l.", "..lslsl..", "l.lsssl.l", ".llsssll.", "...sss..."];
@@ -1871,9 +1262,8 @@ const FISH: [&str; 5] = ["...oooo....", ".oowoowo.oo", "oeowoowoooo", ".oowoowo.
 
 /// A quill's feather and its shaft.
 const QUILL: [(u8, [u8; 4]); 2] = [(b'w', [246, 242, 232, 255]), (b's', [150, 136, 120, 255])];
-/// Mushrooms that glow, and flowers at night.
+/// Mushrooms that glow.
 const GLOW_SHROOMS: [(u8, [u8; 4]); 3] = [(b'b', [110, 214, 255, 255]), (b'w', [224, 250, 255, 255]), (b's', [200, 230, 240, 255])];
-const NIGHT_BLOOMS: [(u8, [u8; 4]); 4] = [(b'p', [140, 176, 255, 255]), (b'c', [255, 244, 200, 255]), (b's', [50, 120, 60, 255]), (b'l', [70, 150, 70, 255])];
 
 /// A butterfly, its wings open and shut, in orange and in blue.
 const BUTTERFLY_OPEN: [&str; 4] = ["oo.b.oo", "oyoboyo", ".ooboo.", ".o.b.o."];

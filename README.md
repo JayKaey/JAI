@@ -664,34 +664,39 @@ Fifteen are his own and share those turns as well:
 Six were made for songs with a show of their own, and come otherwise only with "party lyrics in all
 styles" or by name:
 
-- Block World (`gui_party_world.rs`): the words built of blocks where they are sung, in ten places
-  of a world of blocks, each with its own sky, light and mist: a book by candlelight, a wood by
-  moonlight, a meadow at dawn, a shaft of moss, a gate of violet light, a lake under the full moon, a
-  fairy on great wings, a great heart, a rose garden and the sea.
+- Block World (`gui_party_world.rs`, `gui_party_fairy*.rs`): a film in a world of blocks after a fan
+  video of Fairy, shot by shot and word by word: a fall down a lush shaft past words of calcite,
+  amethyst, moss and planks, a fairy on pastel wings, words in serif and chrome on a heart, a
+  village and a pop-up book, a page cut into a heart, a moon of pixels, a floor of squares, a heart
+  of glass, a hook in the sea and a pond in a dark wood, its verses told in the same style. The boy
+  wears Sir's own player skin; another song in this style takes its acts line by line.
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
 
 A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
 styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
-Howell) tells its tale in the world of blocks, its verses and its chorus each going from place to
-place and its last line ending in the wood; Highway to Hell (AC/DC) burns over rising flames, Back In
-Black (AC/DC) turns on a record under golden beams, Paint It, Black (The Rolling Stones) is painted
-over, ...Baby One More Time (Tenacious D) plays to a crowd, and Ace of Spades (Motörhead) is dealt
-on a card table. No word of a song is kept in him: its chorus is what comes again in its lyrics. A
-style Sir keeps comes before the show; colours he keeps colour it.
+Howell) plays the film: its chorus is the video's shots, its verses tell what came before and after,
+and its last line ends at the pond; Highway to Hell (AC/DC) burns over rising flames, Back In
+Black (AC/DC) turns on a record under golden beams, Paint It, Black (The Rolling Stones) is brushed
+on and painted over beside a red door turning black, ...Baby One More Time (Tenacious D) plays to a
+crowd, and Ace of Spades (Motörhead) is dealt on a card table. No word of a song is kept in him: its
+chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
+colour it.
 
 Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
 like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
 Goblin" past on its glider, a fairy, a dragon, a king's crown), and the sky comes up behind its words
 (`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). Batman stands in his searchlight,
 a billionaire on gold bars, each of the seven sins has its picture, and a word that names a colour
-glows in it (`gui_party_vices.rs`). There are 71 such effects, for English and German words, in every
-style but Tide and Stardust, which take the plainer ones; a word that is held stretches and echoes,
-one that is said again leans the other way. "Party lyrics effects off", the E key or the settings
-switch them off.
+glows in it (`gui_party_vices.rs`); a grave rises behind "grave", and "dead" beats on a heart monitor
+until it flatlines. There are 73 such effects, for English and German words, in every style but
+Tide and Stardust, which take the plainer ones; a word that is held stretches and echoes, one that
+is said again leans the other way. "Party lyrics effects off", the E key or the settings switch them
+off.
 While nobody sings, the song's title moves with the music in one of four pictures
-(`gui_party_breaks.rs`), and three dots below it fill, one a second, just before the words go on.
+(`gui_party_breaks.rs`), as steady under a heavy bass as under a quiet one, and three dots below it
+fill, one a second, just before the words go on.
 
 "Party lyrics in the Torque style" shows them in it, "next lyrics style" or the S key goes on to
 another, "party lyrics in all styles" gives every one the same share, "party lyrics in the glow

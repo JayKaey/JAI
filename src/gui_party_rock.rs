@@ -189,83 +189,92 @@ pub(super) fn vinyl(cx: &mut Cx, phrase: usize) {
 /// The colours a wall is painted in before it is painted black.
 const PAINTS: [[u8; 3]; 5] = [[0xD8, 0x1E, 0x26], [0xF2, 0x9C, 0x1C], [0x2C, 0x70, 0xDA], [0x30, 0xA2, 0x4E], [0xEC, 0xCC, 0x2C]];
 
-/// Paint It, Black's own: each word painted on in one stroke of colour as it is sung, its
-/// bristles showing; a little after, a broad stroke of black goes over it and runs, and only the
-/// gloss of the paint shows where it was. The words to come are chalked.
+/// Paint It, Black's own: each word is painted on as it is sung, in one broad stroke of colour
+/// that lands round and lifts dry, the word light on it (dark on a light paint); a little after, a
+/// stroke of glossy black goes over the colour and runs, and only the word is left on it. The
+/// words to come wait faintly.
 pub(super) fn brushwork(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
-    let black = rgb(cx.look.ground);
-    let laid = laid(cx, phrase, cx.face(), true, [(half.x * 1.6).min(1400.0), (half.y * 1.3).min(1000.0), 1.02, 0.0], None);
+    let (cream, black) = (rgb(cx.look.sung), Color32::from_rgb(14, 14, 16));
+    let laid = laid(cx, phrase, cx.face(), true, [(half.x * 1.5).min(1320.0), (half.y * 1.2).min(940.0), 1.3, 0.0], None);
+    // (Each word sung so far: its box, its paint, how far that has come, and how far black has.)
+    let mut sung = Vec::new();
     for l in &laid {
-        let w = &score.words[l.j];
-        let (since, at, size) = (t - w.from, l.at, l.size);
-        let onto = |v: Vec2| Some(mid + (at + v * size) * u);
-        if since < 0.0 {
-            cx.out.outline(&l.text, size * u, holo::a(Color32::from_gray(210), 0.14 * fade * smooth((t - p.from) / 0.3)), u, 1.0, &onto);
+        let (w, at, size) = (&score.words[l.j], l.at, l.size);
+        if t < w.from {
+            cx.out.word(&l.text, size * u, holo::a(cream, 0.06 * fade * smooth((t - p.from) / 0.3)), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + (at + v * size) * u));
             continue;
         }
         let [up, down] = l.text.reach();
-        let wide = l.text.width * size;
-        let (left, top, low) = (at.x - wide / 2.0 - 0.12 * size, at.y - up * size, at.y + down * size);
-        // (The brush's ragged edge at height `y`.)
-        let ragged = |x: f32, y: f32, salt: u32| x + 0.06 * size * (rnd(((y - top) / size * 23.0).max(0.0) as usize + l.j * 61, salt) - 0.5);
-        let full = wide + 0.24 * size;
-        let front = left + full * smooth(since / 0.24);
-        let mark = cx.out.mark();
-        let paint = rgb(PAINTS[(l.j - p.first + p.line) % PAINTS.len()]);
-        cx.out.word(&l.text, size * u, holo::a(paint, fade), Blur::None, &|_, _| Some(STILL), &onto);
-        // (Its bristles: streaks along the stroke, darker and lighter, on the paint alone.)
-        for k in 0..14 {
-            let n = l.j * 13 + k;
-            let y = mix(-up, down, (k as f32 + 0.5) / 14.0) + 0.02 * (rnd(n, 40) - 0.5);
-            let (streak, width) = if k % 3 == 0 { (holo::mix(paint, Color32::WHITE, 0.3), 0.012) } else { (holo::mix(paint, Color32::BLACK, 0.4), 0.006 + 0.01 * rnd(n, 41)) };
-            let mut run: Vec<Pos2> = Vec::new();
-            for i in 0..=48 {
-                let x = mix(-l.text.width / 2.0, l.text.width / 2.0, i as f32 / 48.0);
-                let v = vec2(x, y + 0.012 * (x * 9.0 + k as f32).sin());
-                if l.text.letters.iter().any(|(shape, origin)| (0.0..1.2).contains(&(v.x - origin.x)) && shape.holds(v - *origin)) {
-                    run.push(mid + (at + v * size) * u);
-                    continue;
-                }
-                if run.len() > 1 {
-                    cx.out.stroke(&run, false, width * size * u, holo::a(streak, (0.3 + 0.3 * rnd(n, 42)) * fade));
-                }
-                run.clear();
-            }
-            if run.len() > 1 {
-                cx.out.stroke(&run, false, width * size * u, holo::a(streak, (0.3 + 0.3 * rnd(n, 42)) * fade));
-            }
-        }
-        if front < left + full {
-            cx.out.keep(mark, &|q| mid.x + ragged(front, (q.y - mid.y) / u, 43) * u - q.x);
-        }
-        // (Painted over in black once the next word has been sung a while.)
+        let (left, right) = (at.x - l.text.width * size / 2.0, at.x + l.text.width * size / 2.0);
         let after = score.words.get(l.j + 1).filter(|n| n.phrase == w.phrase).map_or(f32::MAX, |n| n.from.max(w.to));
         let cover = smooth((t - after - 0.9) / 0.5);
-        if cover <= 0.0 {
-            continue;
-        }
-        let (x0, y0, y1) = (left - 0.08 * size, top - 0.14 * size, low + 0.14 * size);
-        let x1 = x0 + (wide + 0.4 * size) * cover;
-        let edge: Vec<Pos2> = (0..=12)
-            .map(|i| mid + vec2(mix(x0, x1, i as f32 / 12.0), y0 + 0.05 * size * (rnd(l.j * 29 + i, 44) - 0.5)) * u)
-            .chain((0..=6).map(|i| { let y = mix(y0, y1, i as f32 / 6.0); mid + vec2(ragged(x1, y, 45), y) * u }))
-            .chain((0..=12).rev().map(|i| mid + vec2(mix(x0, x1, i as f32 / 12.0), y1 + 0.05 * size * (rnd(l.j * 29 + i, 46) - 0.5)) * u))
-            .collect();
-        cx.out.fill(&edge, holo::a(black, 0.98 * fade));
-        // (The letters under the paint: only its gloss shows them.)
-        let mark = cx.out.mark();
-        cx.out.word(&l.text, size * u, holo::a(Color32::from_gray(30), 0.9 * fade), Blur::None, &|_, _| Some(STILL), &onto);
-        cx.out.keep(mark, &|q| mid.x + x1 * u - q.x);
-        // (A sheen along the wet stroke, and drops running down from it.)
-        cx.out.stroke(&[mid + vec2(x0 + 0.1 * size, y0 + 0.22 * size) * u, mid + vec2(x1 - 0.1 * size, y0 + 0.2 * size) * u], false, 0.04 * size * u, holo::a(Color32::WHITE, 0.05 * fade));
+        let front = mix(left - 0.4 * size, right + 0.6 * size, smooth((t - w.from) / 0.3));
+        let reach = if cover > 0.0 { mix(left - 0.8 * size, right + 1.6 * size, cover) } else { f32::MIN };
+        sung.push((l, [left, right, at.y - up * size, at.y + down * size], rgb(PAINTS[(l.j - p.first + p.line) % PAINTS.len()]), front, reach, after));
+    }
+    // (All the colour first, then the black over it, then the words: no stroke covers a word.)
+    for (l, [left, right, top, low], paint, front, ..) in &sung {
+        let size = l.size;
+        brush(cx, l.j, [left - 0.3 * size, right + 0.5 * size, top - 0.2 * size, low + 0.2 * size], *front, *paint, fade, 1.0);
+    }
+    for (l, [left, right, top, low], _, _, reach, after) in sung.iter().filter(|s| s.4 > f32::MIN) {
+        let (size, y1) = (l.size, low + 0.27 * l.size);
+        brush(cx, l.j + 5000, [left - 0.6 * size, right + 1.3 * size, top - 0.27 * size, y1], *reach, black, fade, 1.0);
+        // (The wet black runs.)
         for d in 0..3 {
             let n = l.j * 7 + d;
-            let x = mix(x0 + 0.1 * size, x1 - 0.1 * size, rnd(n, 47));
-            let run = (0.1 + 0.7 * smooth((t - after - 1.2 - 0.5 * rnd(n, 48)) / 2.5)) * size * rnd(n, 49);
-            cx.out.fill(&rod(mid + vec2(x, y1 - 0.05 * size) * u, mid + vec2(x, y1 + run) * u, 0.07 * size * u), holo::a(black, 0.98 * fade));
+            let (x, run) = (mix(*left, *right, rnd(n, 47)), (0.1 + 0.7 * smooth((t - after - 1.2 - 0.5 * rnd(n, 48)) / 2.5)) * size * rnd(n, 49));
+            if x < reach - 0.3 * size {
+                cx.out.fill(&rod(mid + vec2(x, y1 - 0.08 * size) * u, mid + vec2(x, y1 + run) * u, 0.07 * size * u), holo::a(black, fade));
+            }
         }
+    }
+    // (Each word as far as its paint has come: on the black it is light again.)
+    for (l, _, paint, front, reach, _) in &sung {
+        let (at, size) = (l.at, l.size);
+        let on_paint = if holo::contrast(cream, *paint) < 2.6 { Color32::from_rgb(22, 18, 16) } else { cream };
+        let (front, reach) = (mid.x + front * u, mid.x + reach * u);
+        for (ink, keep) in [(on_paint, &(|q: Pos2| (front - q.x).min(q.x - reach)) as &dyn Fn(Pos2) -> f32), (holo::mix(cream, black, 0.22), &|q: Pos2| (front - q.x).min(reach - q.x))] {
+            let mark = cx.out.mark();
+            cx.out.word(&l.text, size * u, holo::a(ink, fade), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + (at + v * size) * u));
+            cx.out.keep(mark, keep);
+        }
+    }
+}
+
+/// One stroke of a broad brush over `[left, right, top, low]` (units), laid as far as `front`:
+/// bristles run along it in lighter and darker shades of `paint` (as `rough` as it says), with a
+/// wet gloss along its upper third where it is rough; it lands round and lifts thin, dry and ragged.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn brush(cx: &mut Cx, n: usize, [left, right, top, low]: [f32; 4], front: f32, paint: Color32, alpha: f32, rough: f32) {
+    const STRANDS: usize = 24;
+    let (mid, u, high) = (cx.mid, cx.u, low - top);
+    let shade = |k: f32| if k < 0.0 { holo::mix(paint, Color32::BLACK, -k) } else { holo::mix(paint, Color32::WHITE, k) };
+    let strand = |i: usize, from: f32, to: f32| -> (f32, f32, f32) {
+        let (q, salt) = (i as f32 / STRANDS as f32, n * 53 + i);
+        let edge = (q * 2.0 - 1.0).abs();
+        let start = left + high * (0.34 * (1.0 - (1.0 - edge * edge).sqrt()) + 0.05 * rnd(salt, 50)) + from;
+        let end = (right - rough * high * (0.45 * edge.powi(3) + 0.3 * rnd(salt, 51))).min(front - 0.08 * high * rnd(salt, 52)) - to;
+        (start, end, top + high * q)
+    };
+    let draw = |cx: &mut Cx, (start, end, y): (f32, f32, f32), width: f32, colour: Color32| {
+        if end > start {
+            let (long, lift) = (end - start, (0.9 * high).min(0.5 * (end - start)));
+            cx.out.net(16, 2, &|x, across| {
+                let along = x * long;
+                let thick = width * (along / (0.5 * width)).min(1.0).sqrt() * (1.0 - 0.8 * smooth((along - long + lift) / lift));
+                let at = vec2(start + along, y + 0.012 * high * ((start + along) / high * 3.0 + y).sin() + (across - 0.5) * thick);
+                (mid + at * u, holo::a(colour, alpha * (1.0 - 0.45 * smooth((along - long + lift * 0.7) / (lift * 0.7)))))
+            });
+        }
+    };
+    for i in 0..=STRANDS {
+        draw(cx, strand(i, 0.0, 0.0), high / STRANDS as f32 * 2.0, shade(rough * (0.22 * rnd(n * 53 + i, 53) - 0.14)));
+    }
+    if rough > 0.5 {
+        draw(cx, strand(STRANDS / 4, 0.2 * high, 0.3 * high), high / STRANDS as f32 * 0.9, holo::a(shade(0.45), 0.6));
     }
 }
 

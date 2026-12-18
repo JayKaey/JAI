@@ -126,6 +126,8 @@ impl Doing {
             Some(Act::Wrath) => (grown, by) = (grown + e * (0.06 + 0.04 * (t * 9.0).sin()), e * 0.026 * vec2((t * 83.0).sin() + 0.5 * (t * 131.0).sin(), (t * 97.0).cos())),
             Some(Act::Monster) => by = 0.02 * e * vec2((t * 37.0).sin(), (t * 43.0).cos()),
             Some(Act::Ghost | Act::Cloud) => by = e * vec2(0.05 * (t * 1.9).sin(), 0.05 * (t * 2.3).cos()),
+            // (Its heart beats twice.)
+            Some(Act::Dead) => grown += 0.07 * e * beings::BEATS.iter().map(|b| (-((s - b - 0.02) / 0.05).powi(2)).exp()).sum::<f32>(),
             _ => {}
         }
         if self.again > 0 {
@@ -217,6 +219,8 @@ impl Doing {
                 let letters: Vec<f32> = word.letters.iter().map(|(_, at)| at.x).collect();
                 Box::new(move |v| { let i = letters.iter().rposition(|x| v.x > x - 0.01).unwrap_or(0); holo::mix(ink, if i % 2 == 0 { holo::mix(c(196, 110, 255), c(120, 30, 210), down(v)) } else { holo::mix(c(160, 250, 90), c(40, 170, 50), down(v)) }, e) })
             }
+            // (Its colour leaves it once its line runs flat.)
+            Act::Dead => { let gone = e * smooth((s - beings::FLAT) / 0.4); Box::new(move |v| holo::mix(ink, three(down(v), c(214, 218, 224), c(150, 156, 166), c(96, 102, 114)), gone)) }
             act => {
                 let mut tones = beings::tones(act)?;
                 // (On something light they are richer: gold, not mustard.

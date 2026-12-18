@@ -51,6 +51,22 @@ pub(super) const SLASHES: [(f32, f32); 2] = [(0.07, -0.3), (0.27, 0.55)];
 /// Where the claws go through it: how steeply, and how far apart (ems).
 pub(super) const CLAWS: (f32, f32) = (1.12, 0.36);
 
+/// When a dying word's heart beats (s after it is sung), and when its line runs flat.
+pub(super) const BEATS: [f32; 2] = [0.14, 0.44];
+pub(super) const FLAT: f32 = 0.62;
+
+/// A heartbeat on a monitor's line, `d` ems after its peak (up is less).
+fn ecg(d: f32) -> f32 {
+    let g = |at: f32, wide: f32| (-((d - at) / wide).powi(2)).exp();
+    -0.1 * g(-0.2, 0.045) + 0.1 * g(-0.045, 0.015) - 0.85 * g(0.0, 0.02) + 0.28 * g(0.045, 0.02) - 0.16 * g(0.22, 0.055)
+}
+
+/// A gravestone's face: straight sides down to its `foot`, arched `high` over its shoulders.
+fn stone(at: Vec2, half: f32, shoulder: f32, high: f32, foot: f32) -> Vec<Pos2> {
+    let arch = (0..=24).map(|k| { let a = PI * (1.0 + k as f32 / 24.0); at + vec2(half * a.cos(), shoulder + high * a.sin()) });
+    arch.chain([at + vec2(half, foot), at + vec2(-half, foot)]).map(Vec2::to_pos2).collect()
+}
+
 /// How far above its place something still is that falls onto a word: it lands and hops once.
 pub(super) fn landing(s: f32) -> f32 {
     let q = s / 0.17;
@@ -97,6 +113,7 @@ pub(super) fn tones(act: Act) -> Option<[Color32; 3]> {
         Act::Armour => [[255, 216, 100], [224, 24, 30], [140, 6, 18]],
         Act::Steel => [[250, 253, 255], [162, 178, 196], [82, 96, 116]],
         Act::Skull => [[255, 252, 236], [228, 218, 188], [166, 152, 118]],
+        Act::Grave => [[238, 240, 244], [196, 202, 212], [134, 142, 158]],
         Act::Snake => [[210, 244, 96], [76, 178, 64], [24, 102, 54]],
         Act::Santa => [[255, 66, 56], [220, 16, 32], [184, 2, 24]],
         Act::Sun => [[255, 252, 206], [255, 198, 52], [244, 106, 18]],
@@ -117,9 +134,9 @@ pub(super) fn beside(act: Act) -> f32 {
         Act::Bat => 1.42,
         Act::Wrath | Act::Greed => 1.1,
         Act::Pride => 0.9,
-        Act::Gluttony => 0.75,
+        Act::Gluttony | Act::Dead => 0.75,
         Act::Lust | Act::Mogul => 0.3,
-        Act::Fairy | Act::Devil => 1.0,
+        Act::Fairy | Act::Devil | Act::Grave => 1.0,
         Act::Goblin | Act::Snake | Act::Rainbow => 0.88,
         Act::Spider | Act::Webbed | Act::Space => 0.52,
         Act::Santa | Act::Hero => 0.42,
@@ -147,6 +164,9 @@ impl Doing {
             Some(Act::Rainbow | Act::Bloom) => float(0.04, 4.0, 0.7, 0.03),
             Some(Act::Joker) => { float(0.0, 6.5, PI * 0.8, 0.13); p.by.y -= 0.1 * e * (t * 6.5 + i * PI / 2.0).sin().abs(); }
             Some(Act::Skull) => p.by.y += 0.02 * e * (t * 44.0 + i * PI).sin(),
+            // (It sinks a little, crooked as old stones; once its line runs flat it slumps.)
+            Some(Act::Grave) => { p.by.y += 0.07 * e * smooth(self.s / 0.9); p.turn += 0.07 * e * (rnd(self.j * 5 + l.i, 246) - 0.5); }
+            Some(Act::Dead) => { let gone = e * smooth((self.s - FLAT - 0.04 * i) / 0.35); p.by.y += 0.07 * gone * rnd(self.j + l.i, 247); p.turn += 0.16 * gone * (rnd(self.j * 3 + l.i, 248) - 0.5); }
             Some(Act::Snake) => { let a = i * 0.85 - t * 4.6; (p.by.y, p.turn) = (p.by.y + 0.085 * e * a.sin(), 0.11 * e * a.cos()); }
             Some(Act::Santa) => float(0.02, 8.0, PI * 0.9, 0.06),
             Some(Act::Space) => float(0.08, 1.7, 1.6, 0.13),
@@ -567,6 +587,90 @@ impl Doing {
                         let on = |y: f32| at + by + Rot2::from_angle(turn) * vec2(x, y) * size;
                         pen.line(&[on(y), on(y + 0.07)], 0.022, c(50, 42, 36), e);
                     }
+                }
+            }
+            (Act::Grave, true) => {
+                // (A stone comes up behind it with its epitaph; older ones stand crooked beside it.)
+                let by = vec2(0.0, 0.5 * (1.0 - pop.min(1.15)));
+                let (w, high) = (half + 0.34, (0.3 * k).min(0.4 * (half + 0.34)));
+                let far = c(46, 50, 60);
+                for side in SIDES {
+                    let x = side * (w + 0.36 * k);
+                    if (side > 0.0) == (j % 2 == 0) {
+                        let (tilt, foot) = (Rot2::from_angle(0.12 * side), by + vec2(x, 0.62));
+                        let at = |v: Vec2| (foot + tilt * (v * k)).to_pos2();
+                        pen.shape(&rod(at(Vec2::ZERO), at(vec2(0.0, -1.1)), 0.1 * k), far, 0.9 * e);
+                        pen.shape(&rod(at(vec2(-0.24, -0.82)), at(vec2(0.24, -0.82)), 0.1 * k), far, 0.9 * e);
+                    } else {
+                        pen.shape(&stone(by + vec2(x, 0.0), 0.22 * k, -0.1, 0.16 * k, 0.62), far, 0.9 * e);
+                    }
+                }
+                let lines = |p: Vec<Pos2>| p.iter().map(|p| p.to_vec2()).collect::<Vec<_>>();
+                pen.shape(&stone(by, w, -0.5, high, 0.62), c(64, 70, 84), e);
+                pen.ring(&lines(stone(by, w, -0.5, high, 0.62)), 0.03, c(124, 132, 150), e);
+                pen.ring(&lines(stone(by, w - 0.1, -0.48, high - 0.06, 0.56)), 0.016, c(40, 44, 54), e);
+                pen.letter("R.I.P.", by + vec2(0.0, -0.6), 0.24 * k, 0.0, c(160, 168, 184), e);
+                let top = -0.48 - high * 0.8;
+                let crack = [(0.6, 0.0), (0.66, 0.16), (0.59, 0.3), (0.7, 0.48)].map(|(x, y)| by + vec2(x * w, top + y));
+                pen.line(&crack, 0.018, c(32, 36, 44), e);
+            }
+            (Act::Grave, false) => {
+                // (It is laid in the earth: clods fly, grass stands on the mound, a mist drifts over it
+                // and a light wanders above.)
+                let w = half + 0.34;
+                for i in 0..14 {
+                    let age = s - 0.03 - 0.03 * rnd(i + j, 241);
+                    if age > 0.0 && age < 0.7 {
+                        let at = vec2(across(i, 14) * w, 0.6) + vec2(1.1 * (rnd(i + j, 242) - 0.5), -1.6 - 0.8 * rnd(i, 243)) * age + vec2(0.0, 3.2 * age * age);
+                        pen.shape(&circle(at.to_pos2(), 0.035 * k), c(110, 76, 46), e * (1.0 - smooth((age - 0.5) / 0.2)));
+                    }
+                }
+                let (mid, radii) = (vec2(0.0, 0.8), vec2(w + 0.55, 0.26));
+                pen.shape(&oval(mid, radii), c(56, 38, 26), e);
+                let n = many(0.16);
+                for i in 0..n {
+                    let x = across(i, n) * (w + 0.3);
+                    let y = mid.y - radii.y * (1.0 - (x / radii.x).powi(2)).max(0.0).sqrt();
+                    let sway = 0.04 * (t * 2.2 + i as f32 * 1.3).sin();
+                    for lean in [-0.05, 0.0, 0.06] {
+                        pen.line(&[vec2(x + lean * 0.4, y + 0.03), vec2(x + lean + sway, y - 0.09 - 0.05 * rnd(i * 3 + j, 244))], 0.018, c(84, 140, 64), e);
+                    }
+                }
+                for i in 0..4 {
+                    let p = round(t * 0.1, i, 245);
+                    let at = vec2((p * 2.0 - 1.0) * (w + 0.8), 0.52 + 0.07 * (t * 0.8 + i as f32 * 1.9).sin());
+                    pen.halo(at, vec2(0.3, 0.04), vec2(1.15, 0.2), pale(c(200, 212, 234)), 0.3 * (PI * p).sin() * e);
+                }
+                let (lit, at) = (e * smooth((s - 0.3) / 0.4), vec2((half + 0.1) * (t * 0.7 + j as f32).sin(), -1.05 + 0.14 * (t * 1.9).sin()));
+                pen.haze(at.to_pos2(), 0.03, 0.3, c(120, 255, 210), 0.55 * lit);
+                pen.shape(&circle(at.to_pos2(), 0.035), c(226, 255, 246), lit);
+            }
+            (Act::Dead, true) => {
+                // (A monitor's line: two beats, and then it runs flat.)
+                let (from, to) = (-half - 0.62, half + 0.62);
+                let (head, beats) = ((from + 2.6 * s).min(to), BEATS.map(|b| from + 2.6 * b));
+                let y = |x: f32| beats.iter().map(|b| ecg(x - b)).sum::<f32>() * k;
+                let (mut line, mut x) = (Vec::new(), from);
+                while x < head {
+                    line.push(vec2(x, y(x)));
+                    x += if beats.iter().any(|b| (x - b).abs() < 0.3) { 0.006 } else { 0.05 };
+                }
+                line.push(vec2(head, y(head)));
+                let green = if self.paper { c(24, 150, 74) } else { c(110, 255, 160) };
+                pen.line(&line, 0.12, holo::a(green, 0.25), e);
+                pen.line(&line, 0.035, green, e);
+                pen.haze(vec2(head, y(head)).to_pos2(), 0.03, 0.3, green, 0.8 * e);
+                for b in beats.into_iter().filter(|b| head > *b) {
+                    pen.haze(vec2(b, -0.85 * k).to_pos2(), 0.05, 0.5, green, 0.6 * e * (-(head - b) / 2.6 * 6.0).exp());
+                }
+            }
+            (Act::Dead, false) => {
+                // (And something pale leaves it, upwards.)
+                let q = (s - FLAT - 0.1) / 1.5;
+                if (0.0..1.0).contains(&q) {
+                    let at = vec2(0.12 * (t * 2.6).sin(), -0.35 - 1.2 * smooth(q));
+                    pen.haze(at.to_pos2(), 0.05, 0.45, pale(c(210, 226, 255)), 0.4 * e * (1.0 - q));
+                    pen.picture(GHOST, at, 0.46 * k, (1.0, 0.12 * (t * 2.0).sin()), [c(250, 252, 255), c(160, 180, 226)], 0.75 * e * smooth(q * 6.0) * (1.0 - q));
                 }
             }
             (Act::Snake, _) => {

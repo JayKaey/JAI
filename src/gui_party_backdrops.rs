@@ -91,50 +91,86 @@ fn spotlights(cx: &mut Cx) {
     }
 }
 
-/// A row of coloured doors behind the words, painted black one after another as the song goes on,
-/// stroke by stroke from the top, the wet black running.
+/// Paint It, Black's: a red door in a wall of dark brick, painted black over the song in strokes
+/// from its top down; the newest stroke runs, and under the black only the gloss on its panels
+/// shows them. Its brass stays.
 fn paint_black(cx: &mut Cx) {
-    const DOORS: [[u8; 3]; 5] = [[0xD0, 0x1C, 0x22], [0xF0, 0x9A, 0x1A], [0x2A, 0x6C, 0xD8], [0x2E, 0x9E, 0x4A], [0xE8, 0xC8, 0x2A]];
-    // (The red one first.)
-    const ORDER: [f32; 5] = [0.0, 3.0, 1.0, 4.0, 2.0];
-    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
+    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
+    let c = Color32::from_rgb;
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
-    // (All of them black by four fifths of the song.)
+    let quad = |x0: f32, y0: f32, x1: f32, y1: f32| [on(x0, y0), on(x1, y0), on(x1, y1), on(x0, y1)];
+    // (All of it black by four fifths of the song.)
     let done = (t / cx.score.phrases.last().map_or(180.0, |p| p.until).max(30.0) * 1.25).clamp(0.0, 1.0);
-    let black = rgb(cx.look.ground);
-    let wide = half.x * 2.0 / DOORS.len() as f32;
-    let (top, bottom) = (-half.y * 0.78, half.y * 0.95);
-    let bands = 6;
-    let band = (bottom - top) / bands as f32;
-    for (k, door) in DOORS.iter().enumerate() {
-        let (left, right) = (-half.x + wide * (k as f32 + 0.14), -half.x + wide * (k as f32 + 0.86));
-        let paint = holo::a(rgb(*door), 0.3 + 0.08 * kick);
-        cx.out.fill(&[on(left, top), on(right, top), on(right, bottom), on(left, bottom)], paint);
-        for (y0, y1) in [(top + 30.0, -40.0), (10.0, bottom - 40.0)] {
-            cx.out.stroke(&[on(left + 26.0, y0), on(right - 26.0, y0), on(right - 26.0, y1), on(left + 26.0, y1)], true, 2.0 * u, paint);
+    let brick = half.y / 11.0;
+    for row in 0..=(2.0 * half.y / brick) as usize + 1 {
+        let y = -half.y + row as f32 * brick;
+        cx.out.stroke(&[on(-half.x, y), on(half.x, y)], false, 1.5 * u, c(30, 22, 20));
+        let mut x = -half.x - if row % 2 == 0 { 0.0 } else { brick * 1.3 };
+        while x < half.x {
+            cx.out.stroke(&[on(x, y), on(x, y + brick)], false, 1.5 * u, c(30, 22, 20));
+            x += brick * 2.6;
         }
-        let painted = (done * DOORS.len() as f32 - ORDER[k]).clamp(0.0, 1.0);
-        for j in 0..bands {
-            let x = (painted * bands as f32 - j as f32).clamp(0.0, 1.0);
-            if x <= 0.0 {
-                break;
-            }
-            let (y0, y1) = (top - 8.0 + band * j as f32, top + band * (j + 1) as f32 + 10.0);
-            let reach = mix(left - 10.0, right + 14.0, smooth(x));
-            let edge = |i: usize, y: f32, salt: u32| on(mix(left - 10.0, reach, i as f32 / 10.0), y + 7.0 * (rnd(k * 97 + j * 11 + i, salt) - 0.5));
-            let stroke: Vec<Pos2> = (0..=10).map(|i| edge(i, y0, 31)).chain([on(reach + 10.0, mix(y0, y1, 0.5))]).chain((0..=10).rev().map(|i| edge(i, y1, 32))).collect();
-            cx.out.fill(&stroke, holo::a(black, 0.97));
-            cx.out.stroke(&[on(left, mix(y0, y1, 0.3)), on(reach - 4.0, mix(y0, y1, 0.33))], false, 3.0 * u, holo::a(Color32::WHITE, 0.05));
-            // (The wet edge of the newest stroke runs.)
-            if x < 1.0 || j + 1 == bands {
-                for d in 0..3 {
-                    let at = mix(left + 10.0, reach - 10.0, rnd(k * 7 + j * 3 + d, 33));
-                    let run = 50.0 * ((t * 0.25 + rnd(k + d, 34)).fract());
-                    cx.out.fill(&rod(on(at, y1 - 4.0), on(at, y1 + run), 7.0 * u), holo::a(black, 0.97));
-                }
+    }
+    let (h, top) = (half.y * 1.86, -half.y * 0.8);
+    let (w, low) = (h * 0.44, top + h);
+    let (left, right, stile) = (-w / 2.0, w / 2.0, w * 0.13);
+    cx.out.haze(holo::a(c(255, 190, 120), 0.1), &|x| ellipse(on(0.0, top), vec2(w * (0.6 + 0.9 * x), h * (0.25 + 0.4 * x)) * u, 24));
+    cx.out.fill(&quad(left - w * 0.08, top - w * 0.08, right + w * 0.08, low), c(52, 48, 46));
+    cx.out.fill(&quad(left, top, right, low), c(118, 16, 22));
+    let pw = (w - 3.0 * stile) / 2.0;
+    let panels: Vec<[f32; 4]> = [(0.07, 0.27), (0.33, 0.62), (0.69, 0.93)].iter().flat_map(|(a, b)| [0.0, 1.0].map(|k| { let x0 = left + stile + k * (pw + stile); [x0, top + a * h, x0 + pw, top + b * h] })).collect();
+    // (Light from above: a sunk edge is dark at its top and lit at its foot, the field the other way.)
+    let bevel = |cx: &mut Cx, [x0, y0, x1, y1]: [f32; 4], lit: Color32, dark: Color32| {
+        let i = pw * 0.14;
+        for (a, b, colour) in [(0.0, 0.0, dark), (i, -i, lit)] {
+            let (x0, y0, x1, y1) = (x0 + a, y0 + a, x1 + b, y1 + b);
+            cx.out.stroke(&[on(x0, y1), on(x0, y0), on(x1, y0)], false, 2.5 * u, colour);
+            cx.out.stroke(&[on(x1, y0), on(x1, y1), on(x0, y1)], false, 2.5 * u, if colour == lit { dark } else { lit });
+        }
+    };
+    for panel in &panels {
+        bevel(cx, *panel, c(204, 70, 70), c(54, 6, 10));
+    }
+    // (Black, a stroke at a time from the top, each laid from the left.)
+    let bands = 9usize;
+    let (band, painted) = (h / bands as f32, done * bands as f32);
+    let front = |k: f32| mix(left - 0.3 * w, right + 0.4 * w + 1.6 * band, smooth((painted - k).clamp(0.0, 1.0)));
+    let mark = cx.out.mark();
+    for k in 0..(painted.ceil() as usize).min(bands) {
+        let (y0, y1) = (top + band * (k as f32 - 0.15), top + band * (k as f32 + 1.15));
+        super::rock::brush(cx, 900 + k, [left - 0.7 * band, right + 1.6 * band, y0, y1], front(k as f32), c(14, 14, 16), 0.98, 0.3);
+    }
+    let (x0, x1, y0) = (on(left, 0.0).x, on(right, 0.0).x, on(0.0, top).y);
+    cx.out.keep(mark, &|q| (q.x - x0).min(x1 - q.x).min(q.y - y0));
+    let mark = cx.out.mark();
+    for panel in &panels {
+        bevel(cx, *panel, c(78, 78, 84), c(0, 0, 0));
+    }
+    // (A gloss runs down the wet black.)
+    for (x, wide, strong) in [(0.27, 0.07, 0.06), (0.37, 0.02, 0.08)] {
+        cx.out.fill(&quad(left + (x - wide / 2.0) * w, top, left + (x + wide / 2.0) * w, low), holo::a(Color32::WHITE, strong));
+    }
+    let painted_at = |q: Pos2| { let k = (((q.y - mid.y) / u - top) / band).floor(); if k < painted.floor() { 1.0 } else if k < painted { on(front(k), 0.0).x - q.x } else { -1.0 } };
+    cx.out.keep(mark, &painted_at);
+    // (The wet black runs down over the red.)
+    for k in 0..(painted.ceil() as usize).min(bands) {
+        for d in 0..3 {
+            let n = k * 5 + d;
+            let x = mix(left + 0.08 * w, right - 0.08 * w, rnd(n, 35));
+            let run = band * (0.15 + 0.6 * rnd(n, 36)) * smooth((painted - k as f32 - 0.4 * rnd(n, 37)) / 0.8);
+            if run > 1.0 && on(x, 0.0).x < on(front(k as f32), 0.0).x {
+                let y = top + band * (k as f32 + 1.1);
+                cx.out.fill(&rod(on(x, y - 4.0), on(x, (y + run).min(low)), (5.0 + 4.0 * rnd(n, 38)) * u), c(14, 14, 16));
             }
         }
     }
+    // (The brass: a letter slot on the middle rail and the knob.)
+    let slot = top + 0.655 * h;
+    cx.out.fill(&quad(-0.17 * w, slot - 0.018 * h, 0.17 * w, slot + 0.018 * h), c(150, 112, 44));
+    cx.out.fill(&quad(-0.14 * w, slot - 0.006 * h, 0.14 * w, slot + 0.006 * h), c(26, 18, 8));
+    let knob = on(right - stile * 0.55, top + 0.56 * h);
+    cx.out.fill(&haze_ring(knob, w * 0.045 * u), c(178, 136, 54));
+    cx.out.fill(&haze_ring(knob - vec2(0.3, 0.3) * w * 0.045 * u, w * 0.016 * u), c(255, 232, 166));
 }
 
 /// A black record turning on its deck below the words: its grooves catch the light in two bright
@@ -190,9 +226,9 @@ fn record(cx: &mut Cx) {
 }
 
 /// A card table under a lamp: green felt lit in the middle, its padded rail and brass trim
-/// about it, stacks of chips, and two dice that jump with the beat.
+/// about it, stacks of chips, and two dice at rest (dice hopping on every kick looked wrong).
 fn table(cx: &mut Cx) {
-    let (mid, u, half, kick) = (cx.mid, cx.u, cx.half, cx.kick);
+    let (mid, u, half) = (cx.mid, cx.u, cx.half);
     let (felt, trim) = (rgb(cx.look.depth), rgb(cx.look.mark));
     cx.ground(Color32::from_rgb(22, 13, 10));
     let (c, r) = (vec2(0.0, -0.15 * half.y), vec2(1.15 * half.x, half.y));
@@ -205,7 +241,7 @@ fn table(cx: &mut Cx) {
         chips(cx, at * half, n, rgb(colour));
     }
     for (k, at) in [vec2(0.5, 0.78), vec2(0.62, 0.84)].into_iter().enumerate() {
-        die(cx, at * half - vec2(0.0, 18.0 * kick * (1.0 - 0.3 * k as f32)), 0.2 + 0.5 * k as f32);
+        die(cx, at * half, 0.2 + 0.5 * k as f32);
     }
 }
 

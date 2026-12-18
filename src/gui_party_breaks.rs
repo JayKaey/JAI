@@ -11,7 +11,8 @@ pub(super) fn name(title: &str) -> &str {
     title[..end.unwrap_or(title.len())].trim()
 }
 
-/// The title as a block of lines about `at`, its letters jumping with the bands.
+/// The title as a block of lines about `at`, its letters lifting with the bands: by how much
+/// louder their band is than the whole song, so heavy bass alone does not keep them jumping.
 fn title(cx: &mut Cx, words: &str, at: Vec2, wide: f32, high: f32) {
     let face = cx.face();
     let words: Vec<&str> = words.split_whitespace().collect();
@@ -21,7 +22,8 @@ fn title(cx: &mut Cx, words: &str, at: Vec2, wide: f32, high: f32) {
     let (sung, past, t) = (rgb(cx.look.sung), rgb(cx.look.past), cx.t);
     for (k, (line, size, y)) in block(face, &words, wide, high, 1.0).into_iter().enumerate() {
         let text = text(face, &words[line].join(" "));
-        let jumps: Vec<f32> = (0..text.letters.len()).map(|i| cx.loud(i as f32 / text.letters.len().max(2) as f32)).collect();
+        let level = (0..6).map(|k| cx.loud(k as f32 / 5.0)).sum::<f32>() / 6.0;
+        let jumps: Vec<f32> = (0..text.letters.len()).map(|i| (cx.loud(i as f32 / text.letters.len().max(2) as f32) - level).clamp(0.0, 0.6)).collect();
         let colour = if k % 2 == 1 { past } else { sung };
         cx.spell(None, &text, &|l, mid| {
             let jump = jumps[l.i as usize];
@@ -29,6 +31,12 @@ fn title(cx: &mut Cx, words: &str, at: Vec2, wide: f32, high: f32) {
             Some((at + vec2(mid.x * size, y + mid.y * size - (0.11 * jump + sway) * size), size * (1.0 + 0.08 * jump), sway, colour, 1.0))
         });
     }
+}
+
+/// A bar's or a ray's own share of its band: neighbours that a loud band fills alike would stand as
+/// one flat block under heavy bass.
+fn ripple(k: usize, t: f32) -> f32 {
+    0.78 + 0.22 * (k as f32 * 1.7 + t * 2.3).sin()
 }
 
 /// Who sings it, in one line that fits (a song often has several).
@@ -45,7 +53,7 @@ fn burst(cx: &mut Cx, s: &Scene) {
     for k in 0..RAYS {
         // (The lows below, the highs above, alike on both sides.)
         let round = k as f32 / RAYS as f32;
-        let loud = cx.loud(1.0 - (round * 2.0 - 1.0).abs());
+        let loud = cx.loud(1.0 - (round * 2.0 - 1.0).abs()) * ripple(k, t);
         let way = Vec2::angled(round * TAU + FRAC_PI_2 + 0.06 * t);
         let ray = rod(cx.on(at + way * (ring + 26.0)), cx.on(at + way * (ring + 34.0 + 140.0 * loud)), 7.0 * cx.u);
         cx.out.fill(&ray, holo::a(holo::mix(past, sung, loud * 1.6), cx.fade));
@@ -66,7 +74,7 @@ fn skyline(cx: &mut Cx, s: &Scene) {
     let step = cx.half.x * 2.0 / BARS as f32;
     for k in 0..BARS {
         let x = (k as f32 + 0.5) * step - cx.half.x;
-        let loud = cx.loud((x / cx.half.x).abs());
+        let loud = cx.loud((x / cx.half.x).abs()) * ripple(k, cx.t);
         let colour = holo::mix(past, sung, loud * 1.5);
         for (up, high, strong) in [(-1.0, 250.0, 1.0), (1.0, 120.0, 0.22)] {
             let ray = rod(cx.on(vec2(x, 228.0 + up * 8.0)), cx.on(vec2(x, 228.0 + up * (10.0 + high * loud))), step * 0.5 * cx.u);
@@ -98,21 +106,26 @@ fn strings(cx: &mut Cx, s: &Scene) {
     singer(cx, Face::Light, s.artist, 66.0, 58.0);
 }
 
-/// The title in rows that run past one another, one of them lit at a time with the beat.
+/// The title in rows that run past one another, the middle one lit. The music only breathes in
+/// the others, as loud as the whole song is: rows that each flashed with a band and a middle one
+/// that grew with every kick strobed under heavy bass and ran into one another (Sir, 2026-12-18).
 fn rows(cx: &mut Cx, s: &Scene) {
+    const PITCH: f32 = 172.0;
     let (sung, past, ground, t) = (rgb(cx.look.sung), rgb(cx.look.past), rgb(cx.look.ground), cx.t);
     let (face, name) = (cx.face(), name(s.title));
-    let once = text(face, name).width + 0.5;
-    let (size, count) = (175.0, (cx.half.x * 2.0 / (once * 175.0)) as usize + 3);
+    let words = text(face, name);
+    // (As large as leaves room between the rows for every letter's reach.)
+    let [up, down] = words.reach();
+    let size = (PITCH * 0.86 / (up + down).max(0.1)).min(175.0);
+    let count = (cx.half.x * 2.0 / ((words.width + 0.5) * size)) as usize + 3;
     let line = format!("{name}  ").repeat(count);
-    let long = text(face, &format!("{name}  {name}")).width - text(face, name).width;
+    let long = text(face, &format!("{name}  {name}")).width - words.width;
+    let level = (0..6).map(|k| cx.loud(k as f32 / 5.0)).sum::<f32>() / 6.0;
     for row in -3i32..=3 {
         let way = if row % 2 == 0 { 1.0 } else { -1.0 };
         let shift = (t * 0.55 * way + row as f32 * 0.37).rem_euclid(long);
-        let loud = cx.loud((row + 3) as f32 / 6.0);
-        let lit = row == 0;
-        let colour = if lit { sung } else { holo::mix(ground, past, 0.2 + 0.75 * loud) };
-        cx.line(face, &line, vec2(-cx.half.x - (shift + long * 0.5) * size, row as f32 * 172.0), [size * if lit { 1.0 + 0.05 * cx.kick } else { 1.0 }, 1.0, 0.0, 0.0], colour);
+        let colour = if row == 0 { sung } else { holo::a(holo::mix(ground, past, 0.45 + 0.15 * level), 0.75) };
+        cx.line(face, &line, vec2(-cx.half.x - (shift + long * 0.5) * size, row as f32 * PITCH), [size, 1.0, 0.0, 0.0], colour);
     }
 }
 

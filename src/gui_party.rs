@@ -387,6 +387,34 @@ mod tests {
         }
     }
 
+    /// Any song in the world of blocks goes line by line through every act of Fairy's film, and
+    /// Fairy through its own: a line of one word, a long line of long words, one of letters no block
+    /// spells and one sung all at once, each drawn as it begins and after it, on a wide and on a tall
+    /// screen; every picture shows something, and after Fairy its film goes dark.
+    #[test]
+    fn every_act_of_the_block_world_draws_any_line() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let texts = ["Hey", "Über die Straße läuft ein unbeschreiblichwunderschönes Mädchen mit zweiundzwanzig Luftballons durch die Nacht", "\u{6771}\u{4eac} \u{306e} \u{591c} \u{266a} \u{bf}qué?", "all at once"];
+        let lines = (0..80).map(|i| {
+            let at = 2.0 + 5.0 * i as f32;
+            Line { at, text: texts[i / 20].to_string(), words: if i / 20 == 3 { vec![(at, at); 3] } else { Vec::new() } }
+        });
+        let lyrics = Arc::new(Lyrics { lines: lines.collect(), source: "a test".into(), placed: true });
+        let look = party_styles::SETS[0].1;
+        let fairy = crate::party_shows::of("Fairy", "John Michael Howell");
+        assert!(fairy.is_some());
+        for (show, size) in [(None, (320.0, 180.0)), (fairy, (180.0, 320.0))] {
+            let score = score_of(&lyrics, vec![Kind::World], 1, show);
+            let moments: Vec<f32> = score.phrases.iter().flat_map(|p| [p.from + 0.05, p.until + 0.3]).chain([0.5, 450.0]).collect();
+            for position in moments {
+                let canvas = picture(size, |p, r| paint(p, r, &Shown { title: "A Song", artist: "Max Mustermann", score: Some(&score), none: false, position, now: position, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" }));
+                let all = canvas.width * canvas.height;
+                let lit = (0..all).filter(|i| canvas.pixel(i % canvas.width, i / canvas.width).iter().take(3).any(|c| *c > 24)).count() as f32 / all as f32;
+                assert!(if position > 400.0 && show.is_some() { lit < 0.01 } else { lit > 0.02 }, "Fairy's show {} at {position}: {lit}", show.is_some());
+            }
+        }
+    }
+
     /// Whatever it shows, a look that comes up over another one starts as that one and ends as
     /// itself, and one asked for half-way starts where the light stands.
     #[test]

@@ -656,7 +656,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
             }
         }
         None => match score.between {
-            Some(place) => world::between(&mut cx, s, place),
+            Some(_) => world::between(&mut cx, s),
             None => breaks::card(&mut cx, s),
         },
     }

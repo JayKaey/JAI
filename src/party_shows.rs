@@ -41,26 +41,26 @@ pub const SHOWS: [Show; 6] = [
         title: "fairy",
         artist: "johnmichaelhowell",
         look: None,
-        // (The verses tell the tale; the chorus goes from place to place as the video does: the
-        // fall, the meadow, the fairy, the heart, the book, the spell, the moon, the garden, the
-        // sea; the last line goes dark in the wood.)
-        verse: &[world(Place::Book), world(Place::Forest), world(Place::Meadow), world(Place::Portal), world(Place::Moon), world(Place::Wings)],
+        // (The chorus is the video's shots, line by line; the verses tell the tale round it, the
+        // one after the chorus what came later; the last line is the video's own.)
+        verse: &[world(Place::Dawn), world(Place::Glint), world(Place::Brook), world(Place::Dream), world(Place::Glow), world(Place::Magic)],
         chorus: &[
+            world(Place::Edge),
             world(Place::Fall),
-            world(Place::Meadow),
-            world(Place::Wings),
-            world(Place::Heart),
+            world(Place::Fairy),
             world(Place::Book),
-            world(Place::Portal),
-            world(Place::Moon),
-            world(Place::Garden),
-            world(Place::Sea),
-            world(Place::Heart),
-            world(Place::Wings),
+            world(Place::Spell),
+            world(Place::Daring),
+            world(Place::Hooked),
+            world(Place::Real),
+            // (Its tag is sung twice after the first chorus, three times after the second.)
+            world(Place::Echo),
+            world(Place::Echo),
+            world(Place::Echo),
         ],
-        last: Some(world(Place::Forest)),
+        last: Some(world(Place::Real)),
         backdrop: None,
-        between: Some(Place::Forest),
+        between: Some(Place::Real),
     },
     Show {
         title: "highwaytohell",
@@ -292,7 +292,7 @@ mod tests {
     }
 
     #[test]
-    fn fairy_goes_from_place_to_place_and_ends_in_the_dark_wood() {
+    fn fairy_is_the_videos_film_line_by_line() {
         let mut lines: Vec<&str> = VERSE.to_vec();
         lines.extend(CHORUS);
         lines.extend(CHORUS);
@@ -302,10 +302,24 @@ mod tests {
         stage(&mut s, &lyrics, show);
         assert!(s.phrases.iter().all(|p| p.kind == Kind::World && p.place.is_some()), "every line in the world of blocks");
         let place = |line: usize| s.phrases.iter().find(|p| p.line == line).and_then(|p| p.place);
-        assert_eq!((place(0), place(3), place(4)), (Some(Place::Book), Some(Place::Fall), Some(Place::Meadow)));
-        assert_eq!(place(6), Some(Place::Fall), "the chorus again begins where it began");
-        assert_eq!(place(8), Some(Place::Forest), "the song's last line");
-        assert_eq!(s.between, Some(Place::Forest));
+        assert_eq!((place(0), place(3), place(4)), (Some(Place::Dawn), Some(Place::Edge), Some(Place::Fall)));
+        assert_eq!(place(6), Some(Place::Edge), "the chorus again begins where it began");
+        assert_eq!(place(8), Some(Place::Real), "the song's last line");
+        assert_eq!(s.between, Some(Place::Real));
+        assert_eq!((Place::Dawn.later(), Place::Fall.later()), (Place::Years, Place::Fall), "a later verse tells what came later");
+        // (A chorus of ten lines whose tag comes twice, then the chorus with its tag three times.)
+        let chorus = ["oh paper moon", "hold the silver line", "and never let it go", "the river knows", "the lantern sways", "we count the stars", "a bell above", "the stones remember", "only a dream", "only a dream"];
+        let mut lines: Vec<&str> = VERSE.to_vec();
+        lines.extend(chorus);
+        lines.extend(["the lamp burns low", "a road runs on", "the fire is warm"]);
+        lines.extend(chorus);
+        lines.extend(["only a dream", "and the gate is open"]);
+        let lyrics = song(&lines);
+        let mut s = score(&lyrics, &Kind::turns(""), 1);
+        stage(&mut s, &lyrics, show);
+        let place = |line: usize| s.phrases.iter().find(|p| p.line == line).and_then(|p| p.place);
+        assert!([11, 12, 24, 25, 26].iter().all(|l| place(*l) == Some(Place::Echo)), "every time the tag is sung: {:?}", (0..28).map(place).collect::<Vec<_>>());
+        assert_eq!((place(16), place(27)), (Some(Place::Edge), Some(Place::Real)));
     }
 
     #[test]
