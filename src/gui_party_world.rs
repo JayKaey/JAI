@@ -39,8 +39,15 @@ pub(super) fn line(cx: &mut Cx, phrase: usize) {
 /// line before held, the end going down to black).
 pub(super) fn between(cx: &mut Cx, s: &Scene) {
     let end = cx.score.phrases.last().map_or(0.0, |p| p.until);
-    if !film(cx) && cx.t < end + 1.0 {
+    if film(cx) {
+        return;
+    }
+    if cx.t < end + 1.0 {
         breaks::card(cx, s);
+    } else {
+        // (Without the card the show ends as its film does: the screen goes down to black.)
+        let r = Rect::from_center_size(cx.mid, cx.half * 2.4 * cx.u);
+        cx.out.fill(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()], holo::a(egui::Color32::BLACK, smooth((cx.t - end - 1.0) / 2.0)));
     }
 }
 

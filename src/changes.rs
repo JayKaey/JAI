@@ -94,6 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-18",
         name: "Shows of their own",
         entries: &[
+            fixed("Fairy ends in black without the card", "Where the graphics card cannot draw Block World, Fairy's show still ends going down to black."),
             better_see("Fairy as a Minecraft film", "All of Fairy plays in the game's own blocks and light, its chorus shot for shot after the video.", "party_lyrics_shows"),
             added("Skins for Block World", "Block World's hero and fairy wear the skins of the Minecraft names set under LOOK."),
             better_see("Fairy in shader light", "Fairy's blocks cast sun shadows, lamps light what is near, water mirrors and clouds drift by.", "party_lyrics_shows"),
