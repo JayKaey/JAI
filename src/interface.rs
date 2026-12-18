@@ -173,6 +173,10 @@ pub struct InterfaceSettings {
     pub party_style: String,
     pub party_colours: String,
     pub party_effects: bool,
+    /// The Minecraft names whose skins Block World's hero and fairy wear (`gui_party_world`;
+    /// empty: the game's own Steve and Alex).
+    pub party_hero: String,
+    pub party_fairy: String,
     /// The `COMMS // LIVE RESPONSE` block above the bottom strip. Off by default, like the
     /// reference board: the strip shows what Sir said, the voice carries the answer and the text
     /// console keeps every written reply.
@@ -287,6 +291,8 @@ impl Default for InterfaceSettings {
             party_style: String::new(),
             party_colours: String::new(),
             party_effects: true,
+            party_hero: String::new(),
+            party_fairy: String::new(),
             comms_block: false,
             status_pill: true,
             voice_rim: true,

@@ -106,7 +106,7 @@ macro_rules! warning {
     };
 }
 
-static ROWS: [Row; 74 + cfg!(target_os = "linux") as usize] = [
+static ROWS: [Row; 76 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Theme", "The HUD's colours: one click on a swatch changes them.", "colour color palette gold cyan red green farbe farben design", Control::Theme),
     row("LOOK", "Your own theme", "Build a theme from your own colours, name it and save it.", "theme studio custom create", Control::Open(Tool::ThemeStudio, "THEME STUDIO")),
     // (Only Plasma takes a whole colour scheme from him: no row where nothing would read it.)
@@ -142,6 +142,8 @@ static ROWS: [Row; 74 + cfg!(target_os = "linux") as usize] = [
     row("LOOK", "Party lyrics style", "How the words move: in changing styles, in every one, in those of the glow, or in one.", "lyrics animation party songtext stil effekt", Control::Pick("Changing", || crate::party_lyrics::choices(false), |s| &s.party_style, |s, v| s.party_style = v)),
     row("LOOK", "Party lyrics colours", "The colours of the song's cover, or the same set for every song.", "lyrics party songtext farben cover color", Control::Pick("From the cover", || crate::party_lyrics::choices(true), |s| &s.party_colours, |s, v| s.party_colours = v)),
     row("LOOK", "Party lyrics effects", "Words act out what they say: fire burns, a goblin grins, the sun comes up.", "lyrics party songtext effekte word words special animation", Control::Switch(|s| s.party_effects, |s, v| s.party_effects = v)),
+    row("LOOK", "Block World hero", "The Minecraft name whose skin the hero of Block World wears; empty, and he is Steve.", "party lyrics minecraft skin player hero spieler fairy block world", Control::Text(|s| s.party_hero.clone(), |s, v| s.party_hero = v.trim().to_string())),
+    row("LOOK", "Block World fairy", "The Minecraft name whose skin the fairy of Block World wears; empty, and she is Alex.", "party lyrics minecraft skin player fairy fee spielerin block world", Control::Text(|s| s.party_fairy.clone(), |s, v| s.party_fairy = v.trim().to_string())),
     // (He is always the desktop's background, Sir's own wish of 2026-11-20: the shapes of a
     // board in a window of its own, fullscreen, spanned, framed, on top, are no setting of his.)
     row("SCREENS", "Floating core", "Only the core, in a small window that floats over your work.", "pure orb mode kugel", Control::Switch(|s| s.orb_mode, |s, v| s.orb_mode = v)),

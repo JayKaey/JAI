@@ -382,85 +382,62 @@ impl Look {
     }
 }
 
-/// What a line is in the world of blocks (`Kind::World`): an act of Fairy's film, after the
-/// owner's video (2026-12-18). The chorus is the video's own shots, word by word; the verses go on
-/// in its style (a verse after the chorus tells what came later: `later`).
+/// What a line is in the world of blocks (`Kind::World`): a scene of Fairy's film (`mc_film`),
+/// after the owner's video (2026-12-18). The chorus is the video's own shots, word by word; the
+/// verses go on in its style (a verse after the chorus tells what came later: `later`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Place {
-    /// The boy walks through a meadow at sunrise; something glints ahead.
-    Dawn,
-    /// He follows the glint into the wood: her light between the trees.
-    Glint,
-    /// A brook at dusk, fireflies, her light hovering over the water.
-    Brook,
+    /// He walks through a meadow at sunrise; something glints ahead.
+    Wander,
+    /// A lush cave's mouth: he first sees her in the shafts of light.
+    Sight,
+    /// Her wings unfold in stained glass.
+    Design,
     /// Islands of blocks floating in pastel clouds.
     Dream,
-    /// She, close and glowing; he looks up at her.
-    Glow,
-    /// Her magic: sparks whirl and the world blooms.
+    /// The two together; hearts and her warm light.
+    Charm,
+    /// Her magic: glyphs whirl and a ring of flowers blooms.
     Magic,
-    /// At the rim of a shaft in a cave of moss and blossom; he steps off.
-    Edge,
-    /// Down the shaft, each word a block of its own stuff; he lands in petals; white.
+    /// Carried up a shaft of moss and blossom to its rim.
+    Higher,
+    /// Down the shaft, each word a block of its own stuff; he lands in petals.
     Fall,
-    /// The meadow, she flies in; her wings; her love in serif and chrome; a heart in a garden.
+    /// She flies in; her wings; the world goes grey; a heart in the void, a heart over a village.
     Fairy,
-    /// Back out through the village; a book opens in a library.
+    /// The village; a book opens on a library's desk.
     Book,
-    /// A page turns, written by hand; a heart cut through the page; a whirl of violet.
+    /// Words in ink on the pages; a heart torn through; a whirl of amethyst.
     Spell,
-    /// A path of light, a moon of pixels, a floor of squares, streaks of fire.
+    /// A beam of light, a moon of pixels, a runway of squares with fire and gold.
     Daring,
-    /// A path in the wood drawn as a heart; a heart of glass; a chain, a hook, the sea.
-    Hooked,
-    /// A pond in a dark wood where she fishes; words of light; his own hand.
+    /// A garden drawn as a heart; a heart in chains; a golden hook; the reef.
+    Took,
+    /// She fishes his heart out of a pond; his own hand; she dissolves.
     Real,
-    /// The chorus's last words, under the moon.
-    Echo,
-    /// Years go by over the village: suns and moons, the seasons.
+    /// A pond at night: a ripple at each hum, and her stars.
+    Hum,
+    /// Years go by over one hill: suns and moons, the seasons.
     Years,
-    /// Her light fades away, block by block.
-    Gone,
+    /// Her flowers wilt; the words crumble.
+    Vanish,
     /// He walks a long road alone at dusk.
     Road,
-    /// A fire at night; he sits by it.
+    /// A fire at night; her figure in the flames.
     Fire,
-    /// Embers rise into the stars.
-    Embers,
+    /// Flint and steel; candles lit one by one.
+    Lighter,
 }
 
 impl Place {
-    pub const ALL: [Place; 20] = [
-        Place::Dawn,
-        Place::Glint,
-        Place::Brook,
-        Place::Dream,
-        Place::Glow,
-        Place::Magic,
-        Place::Edge,
-        Place::Fall,
-        Place::Fairy,
-        Place::Book,
-        Place::Spell,
-        Place::Daring,
-        Place::Hooked,
-        Place::Real,
-        Place::Echo,
-        Place::Years,
-        Place::Gone,
-        Place::Road,
-        Place::Fire,
-        Place::Embers,
-    ];
-
     /// The same line of a verse sung after the chorus: what came later.
     pub fn later(self) -> Place {
         match self {
-            Place::Dawn => Place::Years,
-            Place::Glint => Place::Gone,
-            Place::Brook => Place::Road,
+            Place::Wander => Place::Years,
+            Place::Sight => Place::Vanish,
+            Place::Design => Place::Road,
             Place::Dream => Place::Fire,
-            Place::Glow | Place::Magic => Place::Embers,
+            Place::Charm | Place::Magic => Place::Lighter,
             other => other,
         }
     }

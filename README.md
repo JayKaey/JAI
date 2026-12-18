@@ -664,16 +664,23 @@ Fifteen are his own and share those turns as well:
 Six were made for songs with a show of their own, and come otherwise only with "party lyrics in all
 styles" or by name:
 
-- Block World (`gui_party_world.rs`, `gui_party_fairy*.rs`): a film in a world of blocks after a fan
-  video of Fairy, shot by shot and word by word, each line where it is about: a stair of floating
-  stones into golden clouds, a fall down a lush shaft, a fairy on pastel wings in a rose garden,
-  words in serif and chrome on a heart, a village and a pop-up book in a sunlit library, a page cut
-  into a heart, a cliff ledge under a moon of pixels, a heart on a hook in the sea and a moonlit
-  mirror pond, its verses told in the same style. It is lit as by a shader (`gui_party_light.rs`):
-  soft sun shadows, lamps, mirroring water, drifting clouds and rays of light, stepping down by
-  itself on a slower computer. A sung word is built of what it means (fire of embers, glass of
-  glass). The boy wears Sir's own player skin; another song in this style takes its acts line by
-  line.
+- Block World (`gui_party_world.rs`; the film in `mc_film*.rs`, drawn by `mc_render.rs`): Fairy as
+  a Minecraft film from its first second to its last, in the game's own textures and blocks
+  (`mc_world.rs`: cross plants, lanterns and chains, fences, stairs, slabs, trapdoors, petals,
+  amethyst and dripstone, built in chunks and meshed greedily): a title over a sunrise meadow, a
+  birch wood, a cave where a fairy shows herself, a hall of stained glass, islands in the clouds and
+  a glade at night, then its fan video's chorus shot for shot (the fall down a lush shaft, her wings,
+  the pixel heart, the storybook, the spell, the moon and the neon road, the heart on a hook, his own
+  arm reaching for her), the later verses in that look and the second chorus by night. It is lit on
+  the graphics card like a shader pack: sun shadows, ambient occlusion, rays, bloom, ACES tone
+  mapping, water that mirrors and bends the light, depth of field and colours graded by the line,
+  stepping down by itself on a slower computer. Its words stand in the world in blocks, glowing
+  serif and script, and the game's own font (`mc_text.rs`). The hero and the fairy (`mc_actors.rs`:
+  both skin layers, slim or wide arms, wings of stained glass) wear the skins of two Minecraft names,
+  "Block World hero" and "Block World fairy" under LOOK in the settings, fetched once from Mojang and
+  kept; without names they are the game's Steve and Alex. Another song in this style plays the
+  film's scenes by turns.
+
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
@@ -681,12 +688,23 @@ styles" or by name:
 A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
 styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
 Howell) plays the film: its chorus is the video's shots, its verses tell what came before and after,
-and its last line ends at the pond; Highway to Hell (AC/DC) burns over rising flames, Back In
+and its last line ends in her stars; Highway to Hell (AC/DC) burns over rising flames, Back In
 Black (AC/DC) turns on a record under golden beams, Paint It, Black (The Rolling Stones) is brushed
 on and painted over beside a red door turning black, ...Baby One More Time (Tenacious D) plays to a
 crowd, and Ace of Spades (Motörhead) is dealt on a card table. No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
+
+Block World's pictures come from the Minecraft on this PC, never from the repository (`mc_assets.rs`).
+J.A.I. takes the newest client .jar of the official launcher (`.minecraft/versions`, also its
+Flatpak), Prism Launcher, MultiMC, PolyMC, the Modrinth app, CurseForge or LabyMod, and copies its
+`assets/minecraft` (textures, the font, animation strips and colour maps) once into the folder
+`minecraft` beside him; a new game version is copied again. Without a launcher, drop a client .jar
+into `minecraft/`, or the textures in the game's own layout (`minecraft/assets/minecraft/textures/
+block/stone.png` and the rest). Skins are kept as `minecraft/skins/<name>.png` with their arm width
+in `<name>.json`; a 64×64 skin dropped there under a name is worn as it is. A scripted session draws
+with what is there and fetches nothing.
+
 
 Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
 like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green

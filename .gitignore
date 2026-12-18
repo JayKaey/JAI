@@ -81,3 +81,6 @@ Thumbs.db
 desktop.ini
 .DS_Store
 /setup/target/
+
+# --- Block World: the game's pictures, copied from an installed Minecraft, and the skins ---
+/minecraft/

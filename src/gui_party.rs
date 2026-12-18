@@ -79,6 +79,7 @@ fn find_window(rt: &Handle) {
 pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     if !party_lyrics::is_on() {
         *ASKED.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        styles::release(ctx);
         #[cfg(not(windows))]
         {
             *WINDOW.lock().unwrap_or_else(|e| e.into_inner()) = None;
@@ -148,7 +149,8 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             let song = crate::music_lyrics::timed().map(|s| crate::music_lyrics::Timed { position: s.position + ahead, ..s });
             let (_, level) = crate::pc_audio::bass_and_level();
             let (kick, _) = crate::pc_audio::pulses();
-            let (style, colours, acts) = app.config().read(|c| (c.interface.party_style.clone(), c.interface.party_colours.clone(), c.interface.party_effects));
+            let (style, colours, acts, players) = app.config().read(|c| (c.interface.party_style.clone(), c.interface.party_colours.clone(), c.interface.party_effects, [c.interface.party_hero.clone(), c.interface.party_fairy.clone()]));
+            styles::wear(&players[0], &players[1]);
             let set = party_styles::set_named(&colours);
             let seed = song.as_ref().map_or(0, |s| party_styles::seed(&s.title, &s.artist));
             // (A song with a show of its own has it where the styles take turns.)
@@ -387,12 +389,12 @@ mod tests {
         }
     }
 
-    /// Any song in the world of blocks goes line by line through every act of Fairy's film, and
-    /// Fairy through its own: a line of one word, a long line of long words, one of letters no block
-    /// spells and one sung all at once, each drawn as it begins and after it, on a wide and on a tall
-    /// screen; every picture shows something, and after Fairy its film goes dark.
+    /// Where no graphics card draws the world of blocks (an offscreen picture has none), any song
+    /// in it, and Fairy in its show, still shows every line: a line of one word, a long line of long
+    /// words, one of letters no block spells and one sung all at once, each drawn as it begins and
+    /// after it, on a wide and on a tall screen; and after Fairy's last line it goes dark.
     #[test]
-    fn every_act_of_the_block_world_draws_any_line() {
+    fn the_block_world_without_its_card_still_shows_every_line() {
         let _look = crate::holo_theme::look_for_pictures();
         let texts = ["Hey", "Über die Straße läuft ein unbeschreiblichwunderschönes Mädchen mit zweiundzwanzig Luftballons durch die Nacht", "\u{6771}\u{4eac} \u{306e} \u{591c} \u{266a} \u{bf}qué?", "all at once"];
         let lines = (0..80).map(|i| {

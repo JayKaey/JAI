@@ -62,6 +62,8 @@ pdf-extract = "0.7"
 
 # HUD board photo and gallery blocks: PNG / JPEG / WebP decoding into egui textures.
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp"] }
+# Block World's words of light and of blocks: the party's fonts rasterised (`mc_text`).
+ab_glyph = "0.2"
 
 # The film-voice reference clip (`voice_reference`): MP3 / WAV decoding in pure Rust.
 symphonia = { version = "0.5.4", default-features = false, features = ["mp3", "wav", "pcm", "aac"] }

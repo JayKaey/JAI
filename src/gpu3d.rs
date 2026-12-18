@@ -159,7 +159,7 @@ unsafe fn paint(gl: &glow::Context, info: &egui::PaintCallbackInfo, frame: &Fram
 }
 
 /// What egui does not set again itself after a callback.
-unsafe fn restore(gl: &glow::Context, es: bool) {
+pub(crate) unsafe fn restore(gl: &glow::Context, es: bool) {
     gl.depth_mask(true);
     gl.disable(glow::DEPTH_TEST);
     gl.disable(glow::CULL_FACE);

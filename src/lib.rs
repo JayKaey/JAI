@@ -112,6 +112,17 @@ mod party_colours;
 mod party_lyrics;
 mod party_shows;
 mod party_styles;
+// Block World: the party's film in the game's own blocks (`Kind::World`).
+mod mc_actors;
+mod mc_assets;
+mod mc_film;
+mod mc_film_fall;
+mod mc_film_later;
+mod mc_film_spell;
+mod mc_film_tale;
+mod mc_render;
+mod mc_text;
+mod mc_world;
 mod tones;
 mod drill;
 mod formula_sheet;

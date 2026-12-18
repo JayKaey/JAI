@@ -43,6 +43,7 @@ mod matter;
 mod breaks;
 #[path = "gui_party_world.rs"]
 mod world;
+pub(super) use world::{release, wear};
 #[path = "gui_party_backdrops.rs"]
 mod backdrops;
 #[path = "gui_party_rock.rs"]
@@ -76,6 +77,8 @@ pub(super) struct Cx<'a> {
     kick: f32,
     bands: &'a [f32],
     acts: bool,
+    /// The song's title (the world's opening shows it).
+    title: &'a str,
     /// Everything fades with it (a phrase that nothing follows).
     fade: f32,
     /// How long the shutter is open (s): what moves is smeared over the way it goes meanwhile.
@@ -542,7 +545,7 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
     // (What stands behind a song's whole show, under its words and between them alike.)
     if let Some(backdrop) = s.score.backdrop {
         let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(1e-3);
-        let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score: s.score, look: s.look, t: s.t, kick: s.kick, bands: s.bands, acts: false, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
+        let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score: s.score, look: s.look, t: s.t, kick: s.kick, bands: s.bands, acts: false, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
         backdrops::paint(&mut cx, backdrop);
         cx.out.paint(p);
     }
@@ -591,7 +594,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
             std::mem::swap(&mut look.sung, &mut look.past);
         }
     }
-    let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score, look: &look, t, kick: s.kick, bands: s.bands, acts: s.acts, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
+    let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score, look: &look, t, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
     match at {
         Some((phrase, _)) => {
             // (The world of blocks stays to the end of its line where the song's world waits after it.)
