@@ -665,11 +665,15 @@ Six were made for songs with a show of their own, and come otherwise only with "
 styles" or by name:
 
 - Block World (`gui_party_world.rs`, `gui_party_fairy*.rs`): a film in a world of blocks after a fan
-  video of Fairy, shot by shot and word by word: a fall down a lush shaft past words of calcite,
-  amethyst, moss and planks, a fairy on pastel wings, words in serif and chrome on a heart, a
-  village and a pop-up book, a page cut into a heart, a moon of pixels, a floor of squares, a heart
-  of glass, a hook in the sea and a pond in a dark wood, its verses told in the same style. The boy
-  wears Sir's own player skin; another song in this style takes its acts line by line.
+  video of Fairy, shot by shot and word by word, each line where it is about: a stair of floating
+  stones into golden clouds, a fall down a lush shaft, a fairy on pastel wings in a rose garden,
+  words in serif and chrome on a heart, a village and a pop-up book in a sunlit library, a page cut
+  into a heart, a cliff ledge under a moon of pixels, a heart on a hook in the sea and a moonlit
+  mirror pond, its verses told in the same style. It is lit as by a shader (`gui_party_light.rs`):
+  soft sun shadows, lamps, mirroring water, drifting clouds and rays of light, stepping down by
+  itself on a slower computer. A sung word is built of what it means (fire of embers, glass of
+  glass). The boy wears Sir's own player skin; another song in this style takes its acts line by
+  line.
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.

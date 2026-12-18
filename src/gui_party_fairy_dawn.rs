@@ -5,9 +5,9 @@ use super::*;
 /// The sun just up: a gold horizon, a warm haze, a low amber light.
 const SUNRISE: Air = Air { sky: [[104, 146, 232], [255, 190, 132]], haze: [255, 204, 160], fades: [46.0, 190.0], light: [1.0, 0.88, 0.72], stars: false, moon: false };
 /// The hour after sunset: a violet sky, a rose horizon, blue shade.
-const DUSK: Air = Air { sky: [[46, 48, 118], [248, 144, 136]], haze: [170, 124, 150], fades: [34.0, 150.0], light: [0.8, 0.72, 0.88], stars: false, moon: false };
+const DUSK: Air = Air { sky: [[46, 48, 118], [248, 144, 136]], haze: [170, 124, 150], fades: [34.0, 150.0], light: [1.0, 0.82, 0.9], stars: false, moon: false };
 /// Heights: a deep blue-violet above, rose and peach at the horizon, no ground in sight.
-const HEIGHTS: Air = Air { sky: [[30, 46, 176], [166, 120, 232]], haze: [168, 134, 232], fades: [60.0, 240.0], light: [1.0, 0.94, 0.98], stars: false, moon: false };
+const HEIGHTS: Air = Air { sky: [[112, 150, 238], [255, 206, 232]], haze: [236, 200, 244], fades: [60.0, 240.0], light: [1.0, 0.94, 0.98], stars: false, moon: false };
 /// Dusk close to her: a deep violet above, rose below, a thin haze, so that her light stands out.
 const EVENING: Air = Air { sky: [[30, 30, 104], [226, 112, 148]], haze: [120, 84, 140], fades: [40.0, 180.0], light: [0.8, 0.7, 0.9], stars: false, moon: false };
 /// A birch wood in the early light: green shade, pale gold haze.
@@ -15,13 +15,13 @@ const WOOD: Air = Air { sky: [[132, 178, 214], [240, 226, 168]], haze: [214, 226
 
 /// Pale birch trunks with black marks.
 const BIRCH_LOG: Block = made([226, 222, 210], 0.12, Pattern::Birch);
-/// Cloud letters: white on top, lilac in the shade, so they read against a deep sky.
-const CLOUD_WORD: Block = Block { top: [255, 255, 255], side: [216, 200, 252], low: [176, 154, 234], rim: None, grain: 0.04, pattern: Pattern::Fine, lit: true };
 /// Letters in gold and in rose, each with a darker edge to the block, so that they read
 /// against leaves.
 const GOLD_WORD: Block = Block { top: [255, 214, 98], side: [226, 158, 50], low: [170, 112, 40], rim: None, grain: 0.0, pattern: Pattern::Cut, lit: false };
 const ROSE_WORD: Block = Block { top: [255, 176, 210], side: [226, 120, 170], low: [170, 84, 130], rim: None, grain: 0.0, pattern: Pattern::Cut, lit: false };
-/// Clouds drifting between the islands: pale lilac, so that the white letters stand out from them.
+/// The sea of cloud far below the islands: bright on top, a soft lilac on the sides.
+const SEA_CLOUD: Block = Block { top: [255, 248, 255], side: [238, 224, 252], low: [222, 206, 246], rim: None, grain: 0.03, pattern: Pattern::Fine, lit: false };
+/// Clouds drifting between the islands: pale lilac.
 const CLOUD_SLAB: Block = Block { top: [240, 226, 255], side: [206, 190, 242], low: [176, 156, 228], rim: None, grain: 0.0, pattern: Pattern::Fine, lit: false };
 /// A lily pad.
 const PAD: Block = made([58, 148, 70], 0.16, Pattern::Fine);
@@ -54,6 +54,8 @@ const MEADOW: [(u8, [u8; 4]); 14] = [
     (b'e', [60, 40, 40, 255]),
     (b'm', [238, 206, 226, 255]),
 ];
+/// A reed: a long stem with a dark brown head.
+const REEDS: [&str; 9] = ["..e..", "..e..", "..e.e", ".gG.e", ".gG.g", ".GG.g", "gG.Gg", ".G.G.", "dGdGd"];
 const BLADES: [&str; 7] = ["y..y.", "g..g.", "gy.gy", "gg.gg", "GgGgG", "GGdGG", "dGdGd"];
 const BLADES_LOW: [&str; 5] = [".y.y.", "g.g.g", "gGgGg", "GGdGG", "dGdGd"];
 const SEEDS: [&str; 8] = ["..y..", "..y.y", ".gl.g", "..g.g", ".gGgG", "gGGgG", "GGdGG", "dGdGd"];
@@ -69,14 +71,19 @@ struct Plot {
     crowns: [(Block, Block); 4],
     pollen: [u8; 3],
     petal: [u8; 3],
+    /// How strongly dew glints on the flowers (0: none).
+    dew: f32,
 }
 
+/// The way to the low morning sun: from the right and a little behind the eye, so that shadows fall long across the meadow and the words face the light.
+const MORNING_SUN: V3 = [0.62, 0.4, -0.5];
+
 /// Spring meadow: oak, birch and cherry.
-const SPRING_PLOT: Plot = Plot { ground: [SUNNY, LUSH, SHADED], crowns: [(BARK, LEAF), (BIRCH_LOG, SPRING), (BARK, BLOSSOM), (BARK, SPRING)], pollen: [255, 238, 170], petal: [255, 228, 236] };
+const SPRING_PLOT: Plot = Plot { ground: [SUNNY, LUSH, SHADED], crowns: [(BARK, LEAF), (BIRCH_LOG, SPRING), (BARK, BLOSSOM), (BARK, SPRING)], pollen: [255, 238, 170], petal: [255, 228, 236], dew: 1.0 };
 /// The wood: birches nearly all, a few cherries.
-const WOOD_PLOT: Plot = Plot { ground: [LUSH, SHADED, SHADED], crowns: [(BIRCH_LOG, SPRING), (BIRCH_LOG, LEAF), (BIRCH_LOG, SPRING), (BARK, BLOSSOM)], pollen: [255, 246, 190], petal: [255, 240, 230] };
+const WOOD_PLOT: Plot = Plot { ground: [LUSH, SHADED, SHADED], crowns: [(BIRCH_LOG, SPRING), (BIRCH_LOG, LEAF), (BIRCH_LOG, SPRING), (BARK, BLOSSOM)], pollen: [255, 246, 190], petal: [255, 240, 230], dew: 0.5 };
 /// Dusk: dark crowns and cherries.
-const DUSK_PLOT: Plot = Plot { ground: [LUSH, SHADED, SHADED], crowns: [(BARK, NIGHT_LEAF), (BARK, BLOSSOM), (BARK, NIGHT_LEAF), (BARK, LILAC)], pollen: [255, 220, 200], petal: [255, 206, 226] };
+const DUSK_PLOT: Plot = Plot { ground: [LUSH, SHADED, SHADED], crowns: [(BARK, NIGHT_LEAF), (BARK, BLOSSOM), (BARK, NIGHT_LEAF), (BARK, LILAC)], pollen: [255, 220, 200], petal: [255, 206, 226], dew: 0.0 };
 
 
 /// Two rows below its foot line a tail (g, j, p, q, y) reaches: such a word stands that much up.
@@ -273,7 +280,7 @@ fn scene(w: &mut World, eye: V3, said: &[Said], t: f32, plot: &Plot, wet: bool) 
             }
             // (Before a word the grass is cropped, so that nothing hides its foot.)
             let low = z < 0.0 && z > 0.45 * ez && lane(said, x, z, 3.0);
-            let size = if low { 0.17 } else { size * thin };
+            let size = if low { 0.17 } else { size * thin * if wet { 0.6 } else { 1.0 } };
             let bloom = drift(x * 1.9 + 9.0, z * 1.9) > 0.5;
             let pick = rnd(n, 882);
             if bloom && pick < 0.7 {
@@ -283,27 +290,35 @@ fn scene(w: &mut World, eye: V3, said: &[Said], t: f32, plot: &Plot, wet: bool) 
             }
         }
     }
-    // (Pollen in the light, and petals blown across.)
-    for k in 0..48 {
-        let fall = (t * 0.5 + rnd(k, 896)).fract();
-        let p = [ex + (rnd(k, 897) - 0.5) * 70.0 + 3.0 * (t + k as f32).sin(), 11.0 * (1.0 - fall), ez + 8.0 + 44.0 * rnd(k, 898)];
-        w.speck(p, 0.2, plot.petal, 0.9, false);
+    // (Pollen in the light, and petals falling: each in a cell of the world, fading out toward the edge
+    // of the air about the eye, so that they stay where they are as the eye goes by.)
+    let edge = |p: V3, from: f32| 1.0 - smooth((far([p[0], 0.0, p[2]], [ex, 0.0, ez]) - from) / 14.0);
+    for (x, z, k) in scatter([ex - 44.0, ex + 44.0], [ez + 8.0, ez + 56.0], 8.0, 896) {
+        let fall = (t * 0.5 + rnd(k, 897)).fract();
+        let p = [x + 3.0 * (t + k as f32).sin(), 11.0 * (1.0 - fall), z];
+        w.speck(p, 0.2, plot.petal, 0.9 * (fall * std::f32::consts::PI).sin() * edge(p, 34.0), false);
     }
-    for k in 0..36 {
+    for (x, z, k) in scatter([ex - 40.0, ex + 40.0], [ez + 6.0, ez + 48.0], 7.0, 891) {
         let s = t * (0.2 + 0.2 * rnd(k, 891)) + 9.0 * rnd(k, 892);
-        let p = [ex + (rnd(k, 893) - 0.5) * 60.0 + 3.0 * s.sin(), 1.0 + 8.0 * rnd(k, 894) + (s * 1.3).sin(), ez + 6.0 + 40.0 * rnd(k, 895)];
-        w.speck(p, 0.12, plot.pollen, 0.5 + 0.4 * (s * 3.0).sin().abs(), true);
+        let p = [x + 3.0 * s.sin(), 1.0 + 8.0 * rnd(k, 894) + (s * 1.3).sin(), z + 2.0 * s.cos()];
+        w.speck(p, 0.12, plot.pollen, (0.5 + 0.4 * (s * 3.0).sin().abs()) * edge(p, 30.0), true);
+    }
+    // (Dew on the flowers near the eye: a point of light that catches the sun now and then.)
+    if plot.dew > 0.0 {
+        for (x, z, k) in scatter([ex - 26.0, ex + 26.0], [ez + 8.0, ez + 40.0], 1.9, 905) {
+            let glint = (t * (0.6 + rnd(k, 906)) + TAU * rnd(k, 907)).sin().max(0.0).powi(3);
+            if rnd(k, 908) < 0.4 && glint > 0.05 && drift(x * 1.9 + 9.0, z * 1.9) > 0.5 {
+                let p = [x, 0.12 + 0.3 * rnd(k, 909), z];
+                w.speck(p, 0.09, [255, 255, 250], plot.dew * glint * edge(p, 22.0), true);
+            }
+        }
     }
 }
 
-/// Butterflies fluttering about `c`, `scale` times the usual size.
-fn flutter(w: &mut World, c: V3, d: f32, t: f32) {
-    for k in 0..10 {
-        let s = t * (0.5 + 0.3 * rnd(k, 185)) + 6.0 * rnd(k, 186);
-        let at = [c[0] + (rnd(k, 187) - 0.5) * d * 1.5 + 0.12 * d * s.sin(), 1.5 + 0.08 * d * rnd(k, 188) + 0.4 * (s * 1.7).sin(), c[2] - d * (0.15 + 0.5 * rnd(k, 189))];
-        let rows: &'static [&'static str] = if (t * 11.0 + 3.0 * k as f32).sin() > 0.0 { &BUTTERFLY_OPEN } else { &BUTTERFLY_SHUT };
-        w.sprite(at, 0.004 * d + 0.09, rows, if k % 2 == 0 { &BUTTERFLY_ORANGE } else { &BUTTERFLY_BLUE });
-    }
+/// Butterflies over the meadow near `eye`, at home among its flowers, none in the words' lanes:
+/// they stay where they live as the eye flies past them.
+fn flutter(w: &mut World, eye: V3, said: &[Said], t: f32) {
+    butterflies(w, eye, t, &|x, z| (!lane(said, x, z, 2.0)).then_some(0.0));
 }
 
 /// Her light as a flying fairy, with a glow of its own and motes falling off it.
@@ -333,16 +348,11 @@ fn boy_at(w: &mut World, c: V3, d: f32, t: f32) {
 
 /// The words built as they are sung, each with a breath of warm light before it so that it reads
 /// against the leaves behind.
-fn words(w: &mut World, said: &[Said], t: f32, shadows: bool) {
-    build_words(w, said, t, false, shadows);
+fn words(w: &mut World, said: &[Said], t: f32) {
+    build_words(w, said, t, false);
     for s in said.iter().filter(|s| s.from <= t && !s.block.lit) {
         w.glows.push((add(s.middle(), [0.0, 0.0, -3.0]), s.cut.wide * 0.55 + 4.0, [255, 236, 190], 0.1 * smooth((t - s.from) / 0.4)));
     }
-}
-
-/// A few seconds of light falling through the leaves.
-fn shafts(cx: &mut Cx, t: f32, colour: [u8; 3], strong: f32) {
-    rays(cx, t, holo::a(Color32::from_rgb(colour[0], colour[1], colour[2]), strong));
 }
 
 /// The opening: the song's title as great letters of blocks standing in a sunrise meadow while the
@@ -356,13 +366,13 @@ pub(super) fn opening(cx: &mut Cx, title: &str) {
     let eye = lens(cx, c, d * mix(1.25, 1.0, slide), mix(-0.25, 0.1, slide) * cut.wide);
     let mut w = World::default();
     scene(&mut w, eye.at, &said, t, &SPRING_PLOT, false);
-    words(&mut w, &said, t, true);
-    flutter(&mut w, c, d, t);
+    (w.sun, w.clouds) = (Some(MORNING_SUN), 0.25);
+    words(&mut w, &said, t);
+    flutter(&mut w, eye.at, &said, t);
     petals(&mut w, c, t, [255, 214, 226]);
     fairy_at(&mut w, c, d, t, mix(-1.0, 1.0, smooth(t / 3.0)));
     w.glows.push(([cut.wide * 0.4, 14.0, 90.0], 70.0, [255, 190, 120], 0.35));
     draw(cx, &w, &eye, &SUNRISE, &STILL_WORLD);
-    shafts(cx, t, [255, 224, 170], 0.7);
     vignette(cx, 0.35);
 }
 
@@ -379,7 +389,8 @@ pub(super) fn dawn(cx: &mut Cx, now: &Now) {
     let eye = lens(cx, c, d, 0.1 * d * ((t - 3.63) * 0.25).sin());
     let mut w = World::default();
     scene(&mut w, eye.at, &said, t, &SPRING_PLOT, false);
-    words(&mut w, &said, t, true);
+    (w.sun, w.clouds) = (Some(MORNING_SUN), 0.25);
+    words(&mut w, &said, t);
     boy_at(&mut w, c, d, t);
     // (The glint: a star of light in the bushes ahead from the ninth word on.)
     let g = now.since(9, n);
@@ -391,12 +402,11 @@ pub(super) fn dawn(cx: &mut Cx, now: &Now) {
         w.speck(at, 0.02 * d, [255, 240, 200], on, true);
         w.glows.push((at, 0.3 * d, [255, 230, 170], 0.5 * on));
     }
-    flutter(&mut w, c, d, t);
+    flutter(&mut w, eye.at, &said, t);
     fairy_at(&mut w, c, d, t, 1.0);
     petals(&mut w, c, t, [255, 214, 226]);
     w.glows.push((add(c, [40.0, 22.0, 120.0]), 90.0, [255, 190, 120], 0.35));
     draw(cx, &w, &eye, &SUNRISE, &STILL_WORLD);
-    shafts(cx, t, [255, 224, 170], 0.8);
     vignette(cx, 0.3);
 }
 
@@ -406,26 +416,38 @@ pub(super) fn glint(cx: &mut Cx, now: &Now) {
     let (t, n) = (now.t, 9);
     let said = said_row(now, n, &|k| if k % 2 == 0 { GOLD_WORD } else { ROSE_WORD });
     let (c, d) = rig(&said, t);
-    let eye = lens(cx, c, d, 0.08 * d * ((t - 11.24) * 0.3).sin());
+    let slow = t - 11.24;
+    let eye = lens(cx, c, d, 0.08 * d * (slow * 0.3).sin());
     let mut w = World::default();
     scene(&mut w, eye.at, &said, t, &WOOD_PLOT, false);
+    (w.sun, w.clouds) = (Some([0.28, 0.6, -0.3]), 0.0);
     // (Slender birches close behind and before the words, their crowns high.)
     for (x, z, k) in scatter([eye.at[0] - 60.0, eye.at[0] + 60.0], [-0.7 * d, 30.0], 7.0, 741) {
         if rnd(k, 742) < 0.45 && !lane(&said, x, z, 7.0) && z > eye.at[2] + 5.0 {
             canopy(&mut w, [x, z], k, (BIRCH_LOG, SPRING), 1.2 + 0.5 * rnd(k, 743));
         }
     }
-    words(&mut w, &said, t, true);
+    // (A roof of leaves high above, with gaps for the sun to find: broad plates on the world's grid.)
+    for (x, z, k) in scatter([eye.at[0] - 70.0, eye.at[0] + 70.0], [eye.at[2] - 8.0, eye.at[2] + 60.0], 11.0, 745) {
+        if rnd(k, 746) < 0.42 {
+            mass(&mut w, [x - 5.0, 15.0 + 4.0 * rnd(k, 747), z - 5.0], [10.0 + 4.0 * rnd(k, 748), 2.2, 10.0 + 4.0 * rnd(k, 749)], if k % 2 == 0 { SPRING } else { LEAF });
+        }
+    }
+    words(&mut w, &said, t);
     boy_at(&mut w, c, d, t);
-    fairy_at(&mut w, c, d, t, 1.0);
-    flutter(&mut w, c, d, t);
-    for k in 0..40 {
-        let s = (t * 0.12 + rnd(k, 750)).fract();
-        w.speck([eye.at[0] - 40.0 + 80.0 * rnd(k, 751), 14.0 * (1.0 - s), eye.at[2] + 8.0 + 40.0 * rnd(k, 752)], 0.18, [255, 246, 200], 0.6, true);
+    // (Her light between the trunks ahead, now near, now far, lighting the bark as a lamp.)
+    let (aside, ahead) = (0.3 * d * (slow * 0.45).sin(), 5.0 + 6.0 * (slow * 0.3).sin());
+    let her = [c[0] + 0.15 * d + aside, 3.4 + 0.6 * (t * 1.1).sin(), c[2] + ahead];
+    her_light(&mut w, her, 0.0, t, 0.09 * d, 0.5 * d);
+    w.glows.push((her, 13.0, [255, 214, 236], 0.8));
+    flutter(&mut w, eye.at, &said, t);
+    // (Pollen sinking through the light, each mote in a cell of the wood as the eye goes by.)
+    for (x, z, k) in scatter([eye.at[0] - 40.0, eye.at[0] + 40.0], [eye.at[2] - 10.0, eye.at[2] + 48.0], 9.0, 750) {
+        let s = (t * 0.12 + rnd(k, 751)).fract();
+        w.speck([x, 14.0 * (1.0 - s), z], 0.18, [255, 246, 200], 0.6 * (1.0 - smooth((far([x, 0.0, z], [eye.at[0], 0.0, eye.at[2]]) - 30.0) / 10.0)), true);
     }
     w.glows.push((add(c, [10.0, 20.0, 30.0]), 50.0, [255, 232, 170], 0.3));
     draw(cx, &w, &eye, &WOOD, &STILL_WORLD);
-    shafts(cx, t, [255, 244, 190], 0.9);
     vignette(cx, 0.4);
 }
 
@@ -438,6 +460,7 @@ pub(super) fn brook(cx: &mut Cx, now: &Now) {
     let eye = lens(cx, c, d, 0.1 * d * ((t - 18.95) * 0.2).sin());
     let mut w = World::default();
     scene(&mut w, eye.at, &said, t, &DUSK_PLOT, true);
+    (w.sun, w.clouds) = (Some([-0.85, 0.2, 0.85]), 0.1);
     // (Lily pads and their flowers on the water; reeds on the banks.)
     for (x, z, k) in scatter([eye.at[0] - 50.0, eye.at[0] + 50.0], [-10.0, 15.0], 3.2, 765) {
         let near = -(10.0 + 2.0 * (x * 0.07).sin());
@@ -446,19 +469,38 @@ pub(super) fn brook(cx: &mut Cx, now: &Now) {
             w.boxed([x, 0.05 + bob, z], [1.6, 0.12, 1.6], PAD, false);
             if k % 3 == 0 {
                 w.sprite([x + 0.6, 0.17 + bob, z + 0.6], 0.16, &FLOWER, &MEADOW);
+                w.glows.push(([x + 0.6, 0.6, z + 0.6], 3.0, [255, 190, 230], 0.45));
             }
         }
     }
-    words(&mut w, &said, t, false);
+    // (Stepping stones of mossy cut stone across the brook, a crossing every 38 blocks; reeds along both banks.)
+    for m in ((eye.at[0] - 60.0) / 38.0).floor() as i32..=((eye.at[0] + 60.0) / 38.0).ceil() as i32 {
+        let x0 = m as f32 * 38.0 + 30.0 * rnd(m as usize & 0xffff, 731);
+        for i in 0..8 {
+            let (x, z) = (x0 + 1.3 * (i as f32 * 1.3).sin(), -9.0 + 3.4 * i as f32);
+            if !lane(&said, x, z, 3.0) && z > -10.0 + 2.0 * (x * 0.07).sin() {
+                w.boxed([x - 0.9, -0.05, z - 0.9], [1.8, 0.4, 1.8], CUT_STONE, false);
+            }
+        }
+    }
+    for (x, z, k) in scatter([eye.at[0] - 60.0, eye.at[0] + 60.0], [-16.0, 22.0], 2.1, 735) {
+        let (near, far_bank) = (-(11.0 + 2.0 * (x * 0.07).sin()), 16.0 + 2.5 * (x * 0.08 + 1.0).sin());
+        if (rnd(k, 736) < 0.7) && ((z - near).abs() < 2.6 || (z - far_bank).abs() < 2.6) && !lane(&said, x, z, 1.5) {
+            w.sprite([x, 0.0, z], 0.3 + 0.12 * rnd(k, 737), &REEDS, &MEADOW);
+        }
+    }
+    words(&mut w, &said, t);
     for s in said.iter().filter(|s| s.from <= t) {
         w.glows.push((add(s.foot, [0.0, 0.5, -1.0]), s.cut.wide * 0.6 + 3.0, [250, 190, 200], 0.14));
     }
-    for k in 0..40 {
-        let s = t * (0.3 + 0.3 * rnd(k, 711)) + 9.0 * rnd(k, 712);
-        let p = [c[0] + (rnd(k, 713) - 0.5) * 70.0 + 2.0 * s.sin(), 0.8 + 3.0 * rnd(k, 714) + 0.6 * (s * 1.7).sin(), c[2] + (rnd(k, 715) - 0.6) * d * 1.2 + 2.0 * s.cos()];
-        let on = (0.5 + 0.5 * (t * (1.0 + rnd(k, 716)) + 6.0 * rnd(k, 717)).sin()).powi(2);
-        w.speck(p, 0.2, FIREFLY, on, true);
-        w.glows.push((p, 2.2, FIREFLY, 0.2 * on));
+    // (Fireflies at home over the banks and the water: the helper's near ones, and far ones for the far bank.)
+    let free = |x: f32, z: f32| (!lane(&said, x, z, 1.0)).then_some(0.0);
+    fireflies(&mut w, eye.at, t, FIREFLY, &free);
+    for (x, z, k) in scatter([eye.at[0] - 70.0, eye.at[0] + 70.0], [16.0, 80.0], 6.0, 721) {
+        let s = t * (0.25 + 0.2 * rnd(k, 722)) + TAU * rnd(k, 723);
+        let p = [x + 1.4 * s.sin(), 0.8 + 2.4 * rnd(k, 724), z + 1.4 * s.cos()];
+        let on = (0.5 + 0.5 * (t * (1.2 + rnd(k, 725)) + TAU * rnd(k, 726)).sin()).powi(2) * (1.0 - smooth((far(p, eye.at) - 56.0) / 14.0));
+        w.speck(p, 0.3, FIREFLY, on * 0.8, true);
     }
     fairy_at(&mut w, c, d, t, 1.0);
     w.glows.push(([c[0] + 0.3 * d, 0.2, c[2] - 0.32 * d], 0.3 * d, HER, 0.35));
@@ -508,7 +550,7 @@ fn waterfall(w: &mut World, rim: V3, drop: f32, t: f32, n: usize) {
     for k in 0..16 {
         let s = (t * 0.5 + rnd(k + n, 791)).fract();
         let a = rnd(k + n, 792) * TAU;
-        w.speck([rim[0] + a.cos() * (2.0 + 5.0 * s), rim[1] - drop + 5.0 * s, rim[2] + a.sin() * (2.0 + 5.0 * s) - 1.0], 2.4, [255, 255, 255], 0.2 * (1.0 - s), true);
+        w.speck([rim[0] + a.cos() * (2.0 + 5.0 * s), rim[1] - drop + 5.0 * s + 1.0, rim[2] + a.sin() * (2.0 + 5.0 * s) - 1.0], 2.4, [255, 255, 255], 0.2 * (1.0 - s), true);
     }
     w.glows.push(([rim[0], rim[1] - drop, rim[2] - 1.0], 14.0, [240, 246, 255], 0.35));
 }
@@ -518,7 +560,7 @@ fn waterfall(w: &mut World, rim: V3, drop: f32, t: f32, n: usize) {
 pub(super) fn dream(cx: &mut Cx, now: &Now) {
     let (t, n) = (now.t, 9);
     let slow = t - 26.29;
-    let mut said = said_row(now, n, &|_| CLOUD_WORD);
+    let mut said = said_row(now, n, &|k| if k % 2 == 0 { GOLD_WORD } else { ROSE_WORD });
     for s in &mut said {
         s.foot[1] += 2.0 * (t * 0.7 + s.foot[0] * 0.1).sin();
     }
@@ -526,34 +568,48 @@ pub(super) fn dream(cx: &mut Cx, now: &Now) {
     let a = 0.25 * (slow * 0.2).sin();
     let eye = Eye::new(cx, [c[0] + d * a, c[1] + 1.0 + 0.04 * d, c[2] - d * a.cos()], add(c, [0.0, 0.1 * d, 0.0]), 0.03 * (slow * 0.5).sin());
     let mut w = World::default();
+    w.sun = Some([0.45, 0.55, -0.35]);
     // (Islands high and low about the words; the same wherever the eye goes.)
     let mut falls = 0;
     for (x, z, k) in scatter([eye.at[0] - 90.0, eye.at[0] + 90.0], [-0.6 * d, 90.0], 22.0, 781) {
-        let y = -8.0 + 26.0 * rnd(k, 783);
+        let y = -2.0 + 24.0 * rnd(k, 783);
         let ahead = z < 6.0 && lane(&said, x, z, 20.0);
-        if (z > 6.0 || y > 12.0 || y < -4.0) && !ahead && rnd(k, 782) < 0.75 {
+        if (z > 6.0 || y > 12.0 || y < 1.0) && !ahead && rnd(k, 782) < 0.75 {
             let r = 3 + (rnd(k, 784) * 4.0) as i32;
             island(&mut w, [x, y, z], r, t, k);
             if falls < 5 && k % 3 == 0 && z > 4.0 {
-                waterfall(&mut w, [x + r as f32 * 0.7, y - 1.0, z], 20.0 + 12.0 * rnd(k, 785), t, k);
+                waterfall(&mut w, [x + r as f32 * 0.7, y - 1.0, z], y + 5.0, t, k);
                 falls += 1;
             }
         }
     }
-    // (Clouds of blocks drifting between.)
-    for (x, z, k) in scatter([eye.at[0] - 110.0, eye.at[0] + 110.0], [-0.5 * d, 110.0], 19.0, 786) {
-        if (z < 8.0 && lane(&said, x, z, 14.0)) || rnd(k, 790) < 0.3 {
-            continue;
-        }
+    // (A sea of cloud far below: broad overlapping slabs on the world's grid, drifting slowly, where the waterfalls end.)
+    for (x, z, k) in scatter([eye.at[0] - 130.0, eye.at[0] + 130.0], [-0.9 * d, 140.0], 13.0, 786) {
+        let (wide, deep) = (17.0 + 9.0 * rnd(k, 788), 17.0 + 9.0 * rnd(k, 789));
         let first = w.cubes.len();
-        let y = -14.0 + 34.0 * rnd(k, 787) + 1.5 * (t * 0.3 + k as f32).sin();
-        w.boxed([x + t, y, z], [9.0 + 12.0 * rnd(k, 788), 2.5, 5.0 + 8.0 * rnd(k, 789)], CLOUD_SLAB, false);
+        mass(&mut w, [x + 0.4 * t - wide / 2.0, -11.0 + 0.7 * rnd(k, 787), z - deep / 2.0], [wide, 4.0, deep], SEA_CLOUD);
         for cube in &mut w.cubes[first..] {
-            cube.alpha = 0.85;
             cube.rises = false;
         }
     }
-    words(&mut w, &said, t, false);
+    // (Mist rising off the sea, each puff in a cell of the world, fading toward the edge of the sea.)
+    for (x, z, k) in scatter([eye.at[0] - 100.0, eye.at[0] + 100.0], [-0.5 * d, 120.0], 17.0, 792) {
+        let p = [x + 0.4 * t, -6.0 + 1.5 * (t * 0.3 + k as f32).sin(), z];
+        w.speck(p, 9.0 + 5.0 * rnd(k, 793), [255, 240, 255], 0.22 * (1.0 - smooth((far(p, eye.at) - 90.0) / 30.0)), true);
+    }
+    // (A few high clouds of blocks drifting between the islands.)
+    for (x, z, k) in scatter([eye.at[0] - 110.0, eye.at[0] + 110.0], [-0.5 * d, 110.0], 31.0, 796) {
+        if (z < 8.0 && lane(&said, x, z, 14.0)) || rnd(k, 797) < 0.45 {
+            continue;
+        }
+        let first = w.cubes.len();
+        w.boxed([x + 0.8 * t, 6.0 + 16.0 * rnd(k, 798) + 1.5 * (t * 0.3 + k as f32).sin(), z], [9.0 + 8.0 * rnd(k, 799), 2.2, 5.0 + 6.0 * rnd(k, 800)], CLOUD_SLAB, false);
+        for cube in &mut w.cubes[first..] {
+            cube.alpha = 0.8;
+            cube.rises = false;
+        }
+    }
+    words(&mut w, &said, t);
     for s in said.iter().filter(|s| s.from <= t) {
         w.glows.push((add(s.middle(), [0.0, 0.0, -1.0]), s.cut.wide * 0.6 + 4.0, [255, 236, 246], 0.12));
     }
@@ -561,7 +617,6 @@ pub(super) fn dream(cx: &mut Cx, now: &Now) {
     sparks(&mut w, c, t, 40, 40.0);
     w.glows.push((add(c, [-30.0, 20.0, 160.0]), 110.0, [255, 190, 190], 0.4));
     draw(cx, &w, &eye, &HEIGHTS, &STILL_WORLD);
-    shafts(cx, t, [255, 244, 255], 0.9);
     vignette(cx, 0.2);
 }
 
@@ -589,10 +644,13 @@ pub(super) fn glow(cx: &mut Cx, now: &Now) {
     let mut w = World::default();
     let open = [Said { cut: cut("garden"), from: 0.0, foot: [0.0; 3], block: GOLD_WORD }];
     scene(&mut w, eye.at, &open, t, &DUSK_PLOT, false);
+    (w.sun, w.clouds) = (Some([-0.7, 0.14, 0.7]), 0.15);
     let look = Pose { head: [-0.2, -0.28], arms: [[0.0, 0.1], [0.0, 0.1]], legs: [0.0; 2] };
     figure(&mut w, Who::Boy, boy, [yaw_to([0.5, 0.0, -1.0]), 0.0, 0.0], 1.0, &look, 1.0);
     w.glows.push((add(boy, [1.2, 1.9, -0.8]), 3.6, HER, 0.5));
     her_light(&mut w, her, yaw_to([-0.5, 0.0, -1.0]), t, 1.1, 9.0);
+    // (Her light as a lamp: it lights his face, the grass and the flowers about him.)
+    w.glows.push((add(her, [0.0, -0.4, -0.5]), 13.0, HER, 0.3));
     sparks(&mut w, her, t, 30, 3.0);
     petals(&mut w, her, t, [255, 214, 236]);
     draw(cx, &w, &eye, &EVENING, &STILL_WORLD);
@@ -619,6 +677,18 @@ pub(super) fn glow(cx: &mut Cx, now: &Now) {
     vignette(cx, 0.4);
 }
 
+/// Petals of amethyst glass drifting down through the air about `at`, each in a cell of the world and
+/// shining a little: they stay where they are while the eye goes by.
+fn crystals(w: &mut World, at: V3, t: f32) {
+    for (x, z, k) in scatter([at[0] - 40.0, at[0] + 40.0], [at[2] - 16.0, at[2] + 36.0], 6.0, 931) {
+        let life = 6.0 + 3.0 * rnd(k, 932);
+        let age = (t / life + rnd(k, 933)).fract();
+        let p = [x + 1.5 * (age * life * 1.3 + k as f32).sin(), 9.0 * (1.0 - age) + 0.5, z + 1.2 * (age * life).cos()];
+        let edge = 1.0 - smooth((far([p[0], 0.0, p[2]], [at[0], 0.0, at[2]]) - 28.0) / 12.0);
+        w.speck(p, 0.22, if k % 2 == 0 { [214, 172, 255] } else { [255, 214, 250] }, 0.9 * (age * std::f32::consts::PI).sin() * edge, true);
+    }
+}
+
 /// Line 5: sparks whirl round her and flowers bloom in a wave across the meadow from where she
 /// hovers; the magic word (the third) stands in glowing amethyst blocks, the rest in wood.
 pub(super) fn magic(cx: &mut Cx, now: &Now) {
@@ -629,11 +699,13 @@ pub(super) fn magic(cx: &mut Cx, now: &Now) {
     let eye = lens(cx, c, d, 0.1 * d * slow.sin());
     let mut w = World::default();
     scene(&mut w, eye.at, &said, t, &SPRING_PLOT, false);
+    (w.sun, w.clouds) = (Some(MORNING_SUN), 0.25);
     // (The bloom: a wave spreading from her; each flower grows as it passes.)
+    let (home, _) = rig(&said, 37.11);
     let wave = 8.0 + 26.0 * slow.max(0.0);
     let thin = (d / 60.0).max(1.0);
     for (x, z, k) in scatter([c[0] - 0.9 * d, c[0] + 0.9 * d], [c[2] - 0.8 * d, c[2] + 40.0], 2.4 * thin, 791) {
-        let r = ((x - c[0]).powi(2) + (z - c[2] + 4.0).powi(2)).sqrt();
+        let r = ((x - home[0]).powi(2) + (z - home[2] + 4.0).powi(2)).sqrt();
         let grow = smooth((wave - r) / 6.0);
         if grow > 0.0 && !lane(&said, x, z, 3.0) {
             w.sprite([x, 0.0, z], 0.3 * grow * thin, BLOOM_KINDS[k % 6], &MEADOW);
@@ -642,23 +714,24 @@ pub(super) fn magic(cx: &mut Cx, now: &Now) {
             }
         }
     }
-    words(&mut w, &said, t, true);
+    words(&mut w, &said, t);
     let spell = now.since(2, n);
     if spell >= 0.0 {
         w.glows.push((add(said[2.min(said.len() - 1)].middle(), [0.0, 0.0, -2.0]), 24.0, [200, 150, 255], 0.5 * smooth(spell / 0.3)));
     }
-    let her = [c[0] + 0.28 * d, c[1] + 0.2 * d, c[2] - 0.3 * d];
+    // (Where she flies at a moment: a loop over the word on view; the trail she leaves stays where she was.)
+    let path = |tt: f32| {
+        let (c, d) = rig(&said, tt);
+        [c[0] + 0.28 * d + 0.05 * d * (tt * 1.7).sin(), c[1] + 0.2 * d + 0.03 * d * (tt * 2.3).sin(), c[2] - 0.3 * d + 0.04 * d * (tt * 1.3).cos()]
+    };
+    let her = path(t);
     her_light(&mut w, her, 0.0, t, 0.07 * d, 0.5 * d);
-    // (Sparks whirling about her in rings that widen as they rise.)
-    for k in 0..48 {
-        let up = (t * 0.35 + rnd(k, 801)).fract();
-        let a = t * (1.5 + rnd(k, 802)) + rnd(k, 803) * TAU;
-        let r = 0.05 * d + 0.3 * d * up * up + 0.04 * d * rnd(k, 804);
-        let col = if k % 3 == 0 { [214, 172, 255] } else { [255, 244, 214] };
-        w.speck(add(her, [a.cos() * r, -0.25 * d + 0.45 * d * up, a.sin() * r * 0.8]), 0.012 * d + 0.1, col, (1.0 - up).sqrt(), true);
-    }
-    flutter(&mut w, c, d, t);
+    w.glows.push((her, 14.0, [214, 172, 255], 0.5));
+    trail(&mut w, &path, t, [255, 244, 214], 0.012 * d + 0.1);
+    trail(&mut w, &|tt| path(tt - 0.15), t, [214, 172, 255], 0.012 * d + 0.1);
+    sparks(&mut w, her, t, 40, 0.3 * d);
+    crystals(&mut w, c, t);
+    flutter(&mut w, eye.at, &said, t);
     draw(cx, &w, &eye, &SUNRISE, &STILL_WORLD);
-    shafts(cx, t, [255, 224, 220], 0.6);
     vignette(cx, 0.3);
 }

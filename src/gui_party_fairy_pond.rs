@@ -1,25 +1,24 @@
-//! Fairy's film: the pond where she fishes, the words of light, his hand; the chorus's last words.
+//! Fairy's film: the silver pond that mirrors her, the words of light, his hand; the chorus's last words.
 
 use super::*;
 
-/// The forest at night: a black green sky, mist between the trunks.
-const FOREST: Air = Air { sky: [[3, 7, 8], [14, 26, 24]], haze: [9, 18, 17], fades: [26.0, 120.0], light: [0.78, 0.86, 0.8], stars: false, moon: false };
+/// The silver pond under its moon: a clear night sky, the moon high ahead and the haze of the far shore.
+const SILVER_NIGHT: Air = Air { sky: [[2, 6, 18], [30, 46, 78]], haze: [34, 50, 78], fades: [40.0, 160.0], light: [0.72, 0.82, 1.0], stars: true, moon: true };
+/// Water that holds the moon: a dark silver for the sky to shine in.
+const SILVER_WATER: Block = made([86, 108, 148], 0.03, Pattern::Water);
 /// The forest under the moon of the echo.
 const MOONLIT: Air = Air { sky: [[2, 6, 16], [20, 38, 52]], haze: [12, 24, 34], fades: [16.0, 110.0], light: [0.5, 0.62, 0.84], stars: true, moon: true };
 /// Moss, dark and short, over the pond's banks.
 const MOSS: Block = made([30, 64, 38], 0.24, Pattern::Fine);
-/// Leaves gone to autumn, lit orange by the lanterns of the roof.
-const AUTUMN: Block = made([156, 86, 34], 0.26, Pattern::Leaves);
 /// A stone of the fence word: bright white stone with moss growing over its top and down its sides.
 const WHITE_MOSS: Block = Block { top: [64, 128, 48], side: [236, 240, 228], low: [196, 200, 188], rim: Some([58, 120, 44]), grain: 0.12, pattern: Pattern::Cut, lit: false };
 /// The cap of a glowing mushroom of the banks.
 const BLUE_CAP: [(u8, [u8; 4]); 3] = [(b'b', [120, 220, 255, 255]), (b'w', [230, 252, 255, 255]), (b's', [170, 210, 220, 255])];
 
 /// The wood about the pond as the eye at `eye` sees it at `t`: moss and the black water behind the
-/// words, great oaks with vines, lanterns and glowing mushrooms in them, grass, fireflies. `warm`
-/// lights the roof of leaves orange (the words' shot) and leaves the little near pond dry.
-fn wood(w: &mut World, eye: V3, t: f32, fire: V3, warm: bool) {
-    let pond = |x: i32, z: i32| in_pond(x, z, !warm);
+/// words, great oaks with vines, lanterns and glowing mushrooms in them, grass, fireflies.
+fn wood(w: &mut World, eye: V3, t: f32, fire: V3) {
+    let pond = |x: i32, z: i32| in_pond(x, z, true);
     w.floor([-80.0, 80.0], [-30.0, 90.0], 0.0, eye, &|x, z| Some(if pond(x, z) { NIGHT_WATER } else { MOSS }));
     for (k, (x, z)) in [(-17, 4), (15, 8), (-34, 20), (30, 22), (-4, 38), (-12, -6), (13, -3)].into_iter().enumerate() {
         oak(w, [x, 0, z], k + 3);
@@ -28,10 +27,7 @@ fn wood(w: &mut World, eye: V3, t: f32, fire: V3, warm: bool) {
     for k in 0..48 {
         let (x, z) = (-45.0 + 90.0 * rnd(k, 450), -6.0 + 50.0 * rnd(k, 451));
         let (wide, y) = (6.0 + 8.0 * rnd(k, 452), 13.0 + 8.0 * rnd(k, 453));
-        w.boxed([x, y, z], [wide, 2.0 + 2.0 * rnd(k, 454), wide], if warm && k % 3 == 1 { AUTUMN } else { NIGHT_LEAF }, false);
-        if warm && k % 4 == 0 {
-            w.glows.push(([x + wide / 2.0, y - 1.0, z + wide / 2.0], 9.0, [255, 150, 50], 0.3));
-        }
+        w.boxed([x, y, z], [wide, 2.0 + 2.0 * rnd(k, 454), wide], NIGHT_LEAF, false);
         if k % 3 == 0 {
             let long = 2.0 + 5.0 * rnd(k, 455);
             w.boxed([x + 1.0, y - long, z + 1.0], [0.2, long, 0.2], VINE, false);
@@ -62,6 +58,7 @@ fn wood(w: &mut World, eye: V3, t: f32, fire: V3, warm: bool) {
         }
     }
     sparks(w, fire, t, 26, 6.0);
+    fireflies(w, eye, t, [255, 236, 150], &|x, z| Some(if pond(x as i32, z as i32) { 0.3 } else { 0.1 }));
 }
 
 /// Whether the ground at (`x`, `z`) is water: the far pond, and the near one too when `near`.
@@ -113,49 +110,65 @@ fn first_person_arm(w: &mut World, eye: &Eye, reach: f32, t: f32) {
     part(w, Who::Boy, 2, at, [times(side, thick * 0.75), times(way, -long), times(up, thick)], 1.0);
 }
 
-/// The foreground of the words' shot: two trunks framing the picture, a path, and a low hedge
-/// with white blossoms across the front.
-fn foreground(w: &mut World, t: f32) {
-    for (x, k) in [(-15.5, 0), (13.5, 1)] {
-        w.boxed([x, 0.0, -2.0 + 2.0 * k as f32], [2.4, 30.0, 2.4], BARK, false);
-        for j in 0..6 {
-            let long = 3.0 + 6.0 * rnd(j + 6 * k, 470);
-            w.boxed([x + 0.2 + 2.2 * rnd(j + 6 * k, 471), 22.0 - long - 2.0 * j as f32, -2.2 + 2.0 * k as f32], [0.2, long, 0.2], VINE, false);
-        }
+/// The silver pond of the words' shot: a still water from just before the eye to the far shore,
+/// reeds and a hedge with white blossoms on the near bank, oaks black against the sky across the
+/// water, lily pads, mist drifting low and fireflies, all kept where they are in the world.
+fn mirror_pond(w: &mut World, eye: V3, t: f32) {
+    w.floor([-96.0, 96.0], [-30.0, 100.0], 0.0, eye, &|_, z| Some(if z < -14 { MOSS } else { SILVER_WATER }));
+    w.sun = Some([0.1, 0.36, 0.92]);
+    for (k, (x, z)) in [(-60, 52), (-38, 66), (-16, 58), (6, 72), (26, 60), (48, 70), (70, 54), (-76, 36), (84, 40)].into_iter().enumerate() {
+        oak(w, [x, 0, z], k + 3);
     }
-    w.boxed([-10.0, -0.02, -7.0], [20.0, 0.06, 8.0], PATH, true);
+    // (A hedge with white blossoms along the bank, and reeds standing in the shallows, a few with
+    // a seed head.)
     for k in 0..16 {
-        let (x, high) = (-17.0 + 2.2 * k as f32, 0.4 + 1.0 * rnd(k, 472));
-        w.boxed([x, 0.0, -11.0 + 0.5 * rnd(k, 473)], [2.3, high, 1.8], HEDGE, false);
+        let (x, high) = (-17.0 + 2.2 * k as f32, 0.3 + 0.5 * rnd(k, 472));
+        w.boxed([x, 0.0, -17.5 + 0.5 * rnd(k, 473)], [2.3, high, 1.4], HEDGE, false);
         for j in 0..3 {
-            let (fx, fz) = (x + 2.0 * rnd(k * 3 + j, 474), -11.0 + 1.4 * rnd(k * 3 + j, 475));
-            w.speck([fx, high + 0.05, fz], 0.14, [250, 250, 244], 1.0, false);
+            w.speck([x + 2.0 * rnd(k * 3 + j, 474), high + 0.05, -17.5 + 1.2 * rnd(k * 3 + j, 475)], 0.14, [250, 250, 244], 1.0, false);
         }
     }
-    // (Fireflies drifting low between the hedge and the word.)
-    for k in 0..22 {
-        let a = t * (0.3 + 0.3 * rnd(k, 476)) + k as f32;
-        let p = [-12.0 + 24.0 * rnd(k, 477) + 1.2 * a.sin(), 1.2 + 6.0 * rnd(k, 478) + 0.6 * (a * 1.3).cos(), -9.0 + 8.0 * rnd(k, 479)];
-        w.speck(p, 0.16, [255, 232, 150], 0.5 + 0.5 * (t * 2.0 + 5.0 * k as f32).sin().abs(), true);
-        w.glows.push((p, 1.6, [255, 200, 90], 0.12));
+    for (x, z, n) in scatter([-40.0, 40.0], [-9.0, 16.0], 2.2, 481).filter(|(x, _, n)| n % 3 != 0 && x.abs() > 14.0) {
+        let high = 1.2 + 2.0 * rnd(n, 482);
+        w.boxed([x + 0.1 * (t * 0.8 + n as f32).sin(), 0.0, z], [0.14, high, 0.14], NIGHT_LEAF, false);
+        if n % 4 == 0 {
+            w.boxed([x - 0.05, high, z - 0.05], [0.24, 0.5, 0.24], BARK, false);
+        }
+    }
+    // (Lily pads on the water, a few in flower.)
+    for (x, z, n) in scatter([-30.0, 30.0], [-6.0, 40.0], 3.6, 483).filter(|(_, _, n)| n % 2 == 0) {
+        let r = 0.8 + 0.8 * rnd(n, 484);
+        w.boxed([x - r / 2.0, 0.02, z - r / 2.0], [r, 0.08, r], LEAF, false);
+        if n % 5 == 0 {
+            w.speck([x, 0.25, z], 0.3, [255, 220, 236], 1.0, true);
+            w.glows.push(([x, 0.5, z], 2.2, [255, 210, 230], 0.1));
+        }
+    }
+    // (Mist: wisps lying on the water, each at home in a square of the world and drifting along
+    // the wind; they thin out toward the edge of the area.)
+    for (x, z, n) in scatter([eye[0] - 70.0, eye[0] + 70.0], [-6.0, 70.0], 7.0, 485) {
+        let drift = (t * 0.25 + 9.0 * rnd(n, 486)).sin() * 3.0;
+        let edge = (1.0 - smooth((x - eye[0]).abs() / 70.0)) * (1.0 - smooth((z - 40.0).abs() / 30.0));
+        w.speck([x + drift, 0.5 + 0.5 * rnd(n, 487), z], 5.0 + 3.0 * rnd(n, 488), [150, 175, 205], 0.12 * edge, false);
     }
 }
 
-/// The pond at night, the words of light and his hand: her floating before the fence of moss
-/// (the fourth word), a heart bursting into petals (the second and third words), then the rest
-/// in glowing pixels while she goes into light and his arm reaches in. Held at the song's end it
-/// is the last picture: the words, the moss word and the fireflies, she gone.
+/// The pond at night, the words of light and his hand: the silver pond holding the moon, her
+/// only in the water's mirror (the fourth word's white stones stand on it), a heart bursting into
+/// petals (the second and third words), then the rest in glowing pixels while her image goes into
+/// light and his arm reaches toward the water. Held at the song's end it is the last picture: the
+/// words, the stones and the fireflies, her image gone.
 pub(super) fn real(cx: &mut Cx, now: &Now) {
     const N: usize = 8;
     let t = now.t;
     let (shot, _) = now.shot(&[0, 3, 4], N);
     let lt = now.since(0, N).max(0.0);
-    // (The camera stands low and pushes in slowly, then drifts for as long as the picture is held.)
+    // (The camera stands low on the bank and pushes in slowly, then drifts for as long as the picture is held.)
     let drift = smooth(lt / 16.0);
-    let eye = Eye::new(cx, [0.9 - 1.6 * drift + 0.4 * (t * 0.3).sin(), 2.0 + 0.3 * drift, -16.0 + 2.4 * (lt / 6.0).min(1.0) + 0.5 * drift], [0.0, 6.6 + 0.3 * (t * 0.23).sin(), 0.0], 0.01 * (t * 0.4).sin());
+    let eye = Eye::new(cx, [0.9 - 1.6 * drift + 0.4 * (t * 0.3).sin(), 1.7 + 0.3 * drift, -16.0 + 2.4 * (lt / 6.0).min(1.0) + 0.5 * drift], [0.0, 3.2 + 0.3 * (t * 0.23).sin(), 20.0], 0.01 * (t * 0.4).sin());
     let mut w = World::default();
-    wood(&mut w, eye.at, t, [0.0, 4.0, -4.0], true);
-    foreground(&mut w, t);
+    mirror_pond(&mut w, eye.at, t);
+    fireflies(&mut w, eye.at, t, [255, 240, 170], &|_, _| Some(0.4));
 
     // The fourth word in white stone and moss, a fence across the scene (it stays while the rest is sung).
     let moss = cut(now.text(3, N));
@@ -164,30 +177,36 @@ pub(super) fn real(cx: &mut Cx, now: &Now) {
     if s >= 0.0 {
         let drop = |x: i32| s - 0.16 * (x as f32 / moss.wide + 0.5);
         let lay = |[x, _]: [i32; 2]| ([0.0, 6.0 * (1.0 - spring(drop(x), 0.3, 0.7)), 0.0], smooth(drop(x) / 0.06));
-        w.cells(&moss.cells, [0.0, 2.0 * scale, 0.0], [[scale, 0.0, 0.0], [0.0, scale, 0.0], [0.0, 0.0, scale]], 1.0, &|_| WHITE_MOSS, &lay);
-        w.glows.push(([0.0, 4.0, -2.0], 14.0, [220, 255, 200], 0.14));
+        w.cells(&moss.cells, [0.0, 0.3, 6.0], [[scale, 0.0, 0.0], [0.0, scale, 0.0], [0.0, 0.0, scale]], 1.0, &|_| WHITE_MOSS, &lay);
+        w.glows.push(([0.0, 3.0, 4.0], 14.0, [200, 225, 255], 0.14));
     }
-    w.glows.push(([0.0, 7.0, -2.5], 14.0, [255, 215, 150], 0.18));
 
-    // Her, floating before it facing us, going into light when the last words come.
+    // Her, only as the water mirrors her: floating over the pond she is not seen, just her image
+    // head down below the face of the water, faint, going into light when the last words come.
     let gone = if shot >= 2 { now.since(4, N) / 1.4 } else { 0.0 };
-    let her = [0.0, 6.0 + 0.2 * (t * 1.1).sin(), -6.0];
+    let (hover, size) = (1.8 + 0.2 * (t * 1.1).sin(), 3.0);
+    let her = [0.0, hover, 8.0];
     if gone < 0.45 {
-        figure(&mut w, Who::Girl, her, [0.08 * (t * 0.9).sin(), 0.0, 0.0], 2.1, &Pose::stand(t), 1.0);
+        let first = w.cubes.len();
+        figure(&mut w, Who::Girl, [0.0, -hover - 32.0 * size * PX, 8.0], [0.08 * (t * 0.9).sin(), 0.0, PI], size, &Pose::stand(t), 0.7);
+        for cube in &mut w.cubes[first..] {
+            cube.alpha = 0.7 * (1.0 - gone / 0.45);
+        }
     }
-    w.glows.push((add(her, [0.0, 1.9, 0.0]), 9.0 + 6.0 * gone.clamp(0.0, 1.0), [255, 190, 230], 0.16 + 0.12 * (gone * (3.0 - 3.0 * gone)).clamp(0.0, 1.0) * (1.0 - smooth((gone - 0.5) / 0.5))));
-    // (Her shape breaks into white sparks that rise.)
+    ripples(&mut w, [0.0, 0.0, 8.0], t);
+    w.glows.push((add(her, [0.0, -2.0 * hover, 0.0]), 9.0 + 6.0 * gone.clamp(0.0, 1.0), [200, 215, 255], 0.14 + 0.12 * (gone * (3.0 - 3.0 * gone)).clamp(0.0, 1.0) * (1.0 - smooth((gone - 0.5) / 0.5))));
+    // (Her image breaks into white sparks that rise out of the water.)
     if gone >= 0.45 {
         for k in 0..60 {
             let s = (gone - 0.45) * 1.4;
-            let p = add(her, [(rnd(k, 460) - 0.5) * 1.8, 3.8 * rnd(k, 461) - 0.2 + 2.6 * s * (0.4 + rnd(k, 462)), (rnd(k, 463) - 0.5) * 0.5]);
+            let p = add([0.0, -hover - 2.6, 8.0], [(rnd(k, 460) - 0.5) * 1.8, 3.8 * rnd(k, 461) - 1.9 + 2.6 * s * (0.4 + rnd(k, 462)) * 2.0, (rnd(k, 463) - 0.5) * 0.5]);
             w.speck(p, 0.1 + 0.1 * rnd(k, 464), [255, 245, 250], (1.0 - s).clamp(0.0, 1.0), true);
         }
     }
 
     // The heart rises beside her with the second word and bursts into petals with the third.
     let (beat, burst) = (now.since(1, N), now.since(2, N));
-    let heart_at = add(her, [2.6, 2.2 + 0.15 * (t * 3.0).sin(), -0.5]);
+    let heart_at = [3.2, 2.6 + 0.15 * (t * 3.0).sin(), 8.0];
     if beat >= 0.0 && burst < 0.0 {
         heart(&mut w, heart_at, 0.11 * spring(beat, 0.4, 0.6), 1.0);
     }
@@ -205,7 +224,7 @@ pub(super) fn real(cx: &mut Cx, now: &Now) {
     let reach = if shot >= 2 { smooth((now.since(4, N) + 0.1) / 0.6) * (1.0 - smooth((now.since(4, N) - 1.9) / 0.6)) } else { 0.0 };
     first_person_arm(&mut w, &eye, reach, t);
 
-    draw(cx, &w, &eye, &FOREST, &STILL_WORLD);
+    draw(cx, &w, &eye, &SILVER_NIGHT, &STILL_WORLD);
     vignette(cx, 0.75);
 
     // The rest: small white pixel letters, glowing, a word to a line, stacked in the middle.
@@ -273,13 +292,14 @@ pub(super) fn echo(cx: &mut Cx, now: &Now) {
     let pair = [0.0, 3.8 + 0.3 * (t * 1.2).sin(), 13.0];
     let eye = Eye::new(cx, add(pair, [6.5 * a.sin() * (1.0 + 0.25 * v as f32), -1.5 + 1.3 * v as f32 + 0.3 * lt, -6.5 * a.cos() + 0.5 * lt]), add(pair, [0.0, 1.4, 0.0]), 0.03 * dir * (t * 0.4).sin());
     let mut w = World::default();
-    wood(&mut w, eye.at, t, pair, false);
+    wood(&mut w, eye.at, t, pair);
     pondside(&mut w, eye.at, t);
     let float = |k: f32| 0.3 * (t * 1.3 + k).sin();
     figure(&mut w, Who::Boy, add(pair, [-1.3, float(0.0) - 1.4, 0.0]), [yaw_to([1.0, 0.0, -0.5]), 0.0, 0.0], 1.7, &Pose::fly(t), 1.0);
     winged(&mut w, add(pair, [1.4, float(2.0) - 1.0, 0.0]), yaw_to([-1.0, 0.0, -0.5]), t, 1.7);
     w.glows.push((pair, 9.0, tone, 0.1));
     ripples(&mut w, [0.0, 0.0, 12.0], t);
+    w.sun = Some([0.25, 0.4, 0.88]);
     draw(cx, &w, &eye, &MOONLIT, &STILL_WORLD);
     vignette(cx, 0.6);
 

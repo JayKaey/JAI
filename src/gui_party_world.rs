@@ -11,9 +11,14 @@ use std::f32::consts::TAU;
 use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex, PoisonError};
+use std::time::Instant;
 
 #[path = "gui_party_fairy.rs"]
 mod fairy;
+#[path = "gui_party_light.rs"]
+mod light;
+
+use light::{seen, Sun, Water};
 
 // ---------------------------------------------------------------------------------- space ----
 
@@ -143,7 +148,11 @@ struct Block {
 
 /// What the pixels of a block's faces make: a fine speckle, stone, planks, a log (rings on its
 /// ends), birch bark, leaves, a cut block (a darker edge round it, so that each block of a word
-/// shows), or water (ripples of light across it).
+/// shows), water (ripples of light across it, and the world mirrored in it), glass (a pale frame
+/// and streaks, the world behind it showing through), metal (brushed, the light glinting off it),
+/// crystal (bright facets), paper (fibres, a deckled edge), cut stone (bricks in their mortar),
+/// embers (glowing veins in dark crust), rose petals (curling crimson), or the light under water
+/// in one of its moments (`grain`).
 #[derive(Clone, Copy, PartialEq, Eq, Hash)]
 enum Pattern {
     Fine,
@@ -154,6 +163,14 @@ enum Pattern {
     Leaves,
     Cut,
     Water,
+    Glass,
+    Metal,
+    Crystal,
+    Paper,
+    Bricks,
+    Ember,
+    Petals,
+    Caustic,
 }
 
 const fn one(c: [u8; 3], grain: f32) -> Block {
@@ -210,14 +227,19 @@ const FLAME: Block = light([255, 192, 86]);
 const SPELL: Block = light([214, 172, 255]);
 const ROSE_LIGHT: Block = light([255, 124, 160]);
 
-/// The way to the sun: high, a little to the left, behind the eye.
+/// The way to the sun, where a place sets none of its own (`World::sun`): high, a little to the
+/// left, behind the eye.
 const SUN: V3 = [-0.35, 0.85, -0.4];
-/// How far a shadow falls beyond what casts it, across and away, for each block of its height.
-const SLANT: [f32; 2] = [-SUN[0] / SUN[1], -SUN[2] / SUN[1]];
 
-/// The light a face gets by the way it faces the sun.
-fn shade(normal: V3) -> f32 {
-    0.5 + 0.25 * (dot(normal, unit(SUN)) + 1.0)
+/// How open a corner of a face is to the sky for the blocks beside it before the face: none, one,
+/// two (or the one between them), all three.
+const OPEN: [f32; 4] = [1.0, 0.8, 0.63, 0.5];
+
+/// The light under water, each of its eight moments a picture of its own (its `grain`).
+const CAUSTICS: [Block; 8] = [caustic(0.0), caustic(1.0), caustic(2.0), caustic(3.0), caustic(4.0), caustic(5.0), caustic(6.0), caustic(7.0)];
+
+const fn caustic(moment: f32) -> Block {
+    Block { grain: moment, ..made([170, 226, 255], 0.0, Pattern::Caustic) }
 }
 
 // ---------------------------------------------------------------------------------- world ----
@@ -280,12 +302,19 @@ struct World {
     tiles: Vec<(V3, f32, Block)>,
     sprites: Vec<Sprite>,
     specks: Vec<Speck>,
-    /// Soft light about a point: where, how far it reaches (blocks), its colour and strength.
+    /// Soft light about a point: where, how far it reaches (blocks), its colour and strength. It
+    /// lights what stands near it too, as a lamp.
     glows: Vec<(V3, f32, [u8; 3], f32)>,
-    /// Shadows of words on the ground: their corners there, and how strongly they show.
-    shadows: Vec<([V3; 4], f32)>,
-    /// Soft shadows on the ground (of trees): their middle there, and how far they reach.
+    /// The dark beneath things close over the ground (a crown of leaves, a body): their middle
+    /// there, and how far they reach. Their shadows from the sun fall of themselves.
     blobs: Vec<(V3, f32)>,
+    /// The way to the sun (the moon by night), where the place has one of its own.
+    sun: Option<V3>,
+    /// How much of the sky clouds of blocks cover (0: none).
+    clouds: f32,
+    /// The height of the water's face over a place under water: the light dancing on what lies
+    /// beneath it.
+    caustics: Option<f32>,
 }
 
 const UNIT: [V3; 3] = [[1.0, 0.0, 0.0], [0.0, 1.0, 0.0], [0.0, 0.0, 1.0]];
@@ -363,8 +392,7 @@ impl World {
 
     /// A tree on `foot`: a trunk `high` blocks tall and a round crown about its top.
     fn tree(&mut self, [x, y, z]: [i32; 3], high: i32, bark: Block, leaf: Block, n: usize) {
-        let top = (high + 1) as f32;
-        self.blobs.push(([x as f32 + 0.5 + SLANT[0] * top, y as f32 + 0.02, z as f32 + 0.5 + SLANT[1] * top], 3.0 + (n % 2) as f32));
+        self.blobs.push(([x as f32 + 0.5, y as f32 + 0.02, z as f32 + 0.5], 2.4 + (n % 2) as f32));
         for k in 0..high {
             self.put([x, y + k, z], bark);
         }
@@ -381,7 +409,7 @@ impl World {
     /// each a little narrower than the one under it, every other one narrower still.
     fn pine(&mut self, [x, y, z]: [i32; 3], high: i32, bark: Block, leaf: Block) {
         let top = y + high + 1;
-        self.blobs.push(([x as f32 + 0.5 + SLANT[0] * high as f32, y as f32 + 0.02, z as f32 + 0.5 + SLANT[1] * high as f32], 2.6));
+        self.blobs.push(([x as f32 + 0.5, y as f32 + 0.02, z as f32 + 0.5], 2.0));
         for k in 0..high {
             self.put([x, y + k, z], bark);
         }
@@ -425,14 +453,17 @@ struct Air {
     moon: bool,
 }
 
-/// What is drawn.
+/// What is drawn: a face (mirrored or not), a picture, a speck, a glow or the dark under
+/// something; the last three also as the water mirrors them.
 enum Mark {
     Face(Side),
     Sprite(usize),
     Speck(usize),
     Glow(usize),
-    Shadow(usize),
     Blob(usize),
+    MirroredSprite(usize),
+    MirroredSpeck(usize),
+    MirroredGlow(usize),
 }
 
 /// A place being built rises into it: what is nearest the middle first.
@@ -454,10 +485,16 @@ fn clear(depth: f32, air: &Air) -> f32 {
     1.0 - smooth((depth - air.fades[0]) / (air.fades[1] - air.fades[0]))
 }
 
-/// The colour (0-255) of something of `base` lit by `light` (or by itself), `depth` blocks away.
-fn seen_as(base: [u8; 3], light: f32, lit: bool, depth: f32, air: &Air) -> [f32; 3] {
-    let haze = (1.0 - clear(depth, air)) * if lit { 0.3 } else { 1.0 };
-    std::array::from_fn(|k| mix(f32::from(base[k]) * if lit { 1.0 } else { light * air.light[k] }, f32::from(air.haze[k]), haze))
+/// The colour (0-255) of something of `base` in the light `l` (none: it gives its own), `depth`
+/// blocks away.
+fn seen_as(base: [u8; 3], l: Option<[f32; 3]>, depth: f32, air: &Air) -> [f32; 3] {
+    let haze = (1.0 - clear(depth, air)) * if l.is_none() { 0.3 } else { 1.0 };
+    std::array::from_fn(|k| mix(f32::from(base[k]) * l.map_or(1.0, |l| seen(l[k])), f32::from(air.haze[k]), haze))
+}
+
+/// `p` stirred by the wind at `t`: leaves and grass sway a breath about where they stand.
+fn sway(p: V3, t: f32) -> V3 {
+    add(p, [0.06 * (t * 1.6 + p[0] * 0.55 + p[2] * 0.35).sin(), 0.0, 0.045 * (t * 1.25 + p[2] * 0.6 - p[0] * 0.25).sin()])
 }
 
 /// A colour (0-255) as strong as its fourth (0-1) says.
@@ -467,46 +504,12 @@ fn colour([r, g, b, a]: [f32; 4]) -> Color32 {
     Color32::from_rgba_premultiplied(c(r), c(g), c(b), (a * 255.0) as u8)
 }
 
-/// The sky over the whole screen, from its top down to the horizon where the eye sees it, with
-/// the stars in it where there are any.
-fn sky(cx: &mut Cx, eye: &Eye, air: &Air) {
-    let (mid, half, u, fade) = (cx.mid, cx.half * 1.1, cx.u, cx.fade);
-    let horizon = eye.ahead[1] / (1.0 - eye.ahead[1] * eye.ahead[1]).sqrt().max(0.1) * eye.lens / u;
-    let [top, low] = air.sky;
-    cx.out.net(2, 16, &|x, y| {
-        let y = (y * 2.0 - 1.0) * half.y;
-        let k = smooth((y - horizon + 900.0) / 900.0);
-        (mid + vec2((x * 2.0 - 1.0) * half.x, y) * u, colour(std::array::from_fn(|i| if i < 3 { mix(f32::from(top[i]), f32::from(low[i]), k) } else { fade })))
-    });
-    if air.stars {
-        for k in 0..360 {
-            let (a, b) = (rnd(k, 61) * TAU, 0.04 + 0.9 * rnd(k, 62));
-            let dir = [a.cos() * (1.0 - b * b).sqrt(), b, a.sin() * (1.0 - b * b).sqrt()];
-            if let Some((at, _)) = eye.see(add(eye.at, times(dir, 500.0))).filter(|(at, _)| eye.seen.contains(*at)) {
-                let r = (0.6 + 1.5 * rnd(k, 63) * rnd(k, 64)) * u;
-                let twinkle = 0.75 + 0.25 * (cx.t * (1.0 + 2.0 * rnd(k, 66)) + k as f32).sin();
-                cx.out.quad([at + vec2(-r, -r), at + vec2(r, -r), at + vec2(r, r), at + vec2(-r, r)], colour([235.0, 238.0, 255.0, (0.35 + 0.65 * rnd(k, 65)) * twinkle * fade]));
-            }
-        }
-    }
-    // (The moon: a disc of square pixels with its seas, far off where it stands whatever the eye
-    // does, its light about it.)
-    if let Some((at, _)) = eye.see(add(eye.at, times(unit([0.45, 0.18, 1.0]), 500.0))).filter(|_| air.moon) {
-        let s = 0.013 * eye.lens;
-        cx.out.haze(colour([190.0, 210.0, 255.0, 0.2 * fade]), &|x| haze_ring(at, s * (6.0 + 22.0 * x)));
-        for (i, j) in (-5..=5).flat_map(|i| (-5..=5).map(move |j| (i, j))).filter(|(i, j)| i * i + j * j <= 29) {
-            let sea = (i - 2) * (i - 2) + (j + 1) * (j + 1) < 5 || (i + 2) * (i + 2) + (j - 2) * (j - 2) < 3 || hash(i, j) % 7 == 0;
-            let c = at + vec2(i as f32, j as f32) * s;
-            let r = s / 2.0 + 0.3;
-            cx.out.quad([c + vec2(-r, -r), c + vec2(r, -r), c + vec2(r, r), c + vec2(-r, r)], colour(if sea { [196.0, 204.0, 226.0, fade] } else { [238.0, 242.0, 252.0, fade] }));
-        }
-    }
-}
-
 /// A face of a box as it is drawn: its corner and its edges along and up it (blocks), where the
 /// eye sees its corners, its block and which face of it this is (its top, a side, its bottom), the
-/// light on it, how strongly it shows, how dark each corner is for the blocks round it, and the
-/// skin it wears: which face of the part it is, and whether its picture is laid the other way.
+/// way it faces, how strongly it shows, how open each corner is to the sky for the blocks round
+/// it, the skin it wears (which face of the part it is, and whether its picture is laid the other
+/// way), the height of the water it is seen in (a face of the world as the water mirrors it), and
+/// whether the wind stirs it.
 struct Side {
     base: V3,
     along: V3,
@@ -514,32 +517,54 @@ struct Side {
     corners: [Pos2; 4],
     block: Block,
     face: usize,
-    light: f32,
+    normal: V3,
     alpha: f32,
     dark: [f32; 4],
     skin: Option<(Skinned, usize, bool)>,
+    mirror: Option<f32>,
+    sways: bool,
 }
 
-/// The world as `eye` sees it in `air`, while it rises into its place.
+/// The world as `eye` sees it in `air`, while it rises into its place: the sky and its clouds,
+/// what the water mirrors, the ground, then all else, the farthest first, each lit as `light` has
+/// it; then the beams through the leaves and the sun in the eye.
 fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
-    sky(cx, eye, air);
-    let fade = cx.fade;
+    let began = Instant::now();
+    let mut sun = Sun::of(w, eye.at, air, cx.t);
+    let water = Water::of(w, eye.at);
+    sun.mirror = water.is_some();
+    light::sky(cx, eye, air, &sun, sun.mirror);
+    light::clouds(cx, eye, air, &sun);
+    let (fade, t) = (cx.fade, cx.t);
+    let reflect = [0.0, 40.0, 70.0][light::tier()];
     // (What lies under all else first, layer by layer from the lowest, each the farthest first;
-    // then the rest, the farthest first.)
-    let (mut under, mut marks): (Vec<(f32, f32, Mark)>, Vec<(f32, Mark)>) = Default::default();
+    // then the rest, the farthest first. What the water mirrors comes before all of it: it is
+    // seen through the water.)
+    let (mut under, mut marks, mut mirrored): (Vec<(f32, f32, Mark)>, Vec<(f32, Mark)>, Vec<(f32, Mark)>) = Default::default();
     for &(at, side, block) in &w.tiles {
         let (low, rise) = rising.at(at);
         let base = add(at, [0.0, -low, 0.0]);
         let (along, up) = ([side, 0.0, 0.0], [0.0, 0.0, side]);
         let Some(corners) = eye.corners([base, add(base, along), add(add(base, along), up), add(base, up)]) else { continue };
         let depth = far(add(base, [side / 2.0, 0.0, side / 2.0]), eye.at);
-        under.push((at[1], depth, Mark::Face(Side { base, along, up, corners, block, face: 0, light: shade([0.0, 1.0, 0.0]), alpha: rise * fade, dark: [1.0; 4], skin: None })));
+        // (The ground is darker at a corner where blocks stand about it.)
+        let (x, y, z) = (at[0].floor() as i32, at[1].round() as i32, at[2].floor() as i32);
+        let dark = if side > 1.0 || depth > 40.0 {
+            [1.0; 4]
+        } else {
+            // (The blocks about it, looked up once each; each corner has four of them.)
+            let around: [[bool; 3]; 3] = std::array::from_fn(|b| std::array::from_fn(|a| w.solid.contains(&[x - 1 + a as i32, y, z - 1 + b as i32])));
+            let open = |i: usize, k: usize| OPEN[[around[k][i], around[k][i + 1], around[k + 1][i], around[k + 1][i + 1]].iter().filter(|s| **s).count().min(3)];
+            [open(0, 0), open(1, 0), open(1, 1), open(0, 1)]
+        };
+        under.push((at[1], depth, Mark::Face(Side { base, along, up, corners, block, face: 0, normal: [0.0, 1.0, 0.0], alpha: rise * fade, dark, skin: None, mirror: None, sways: false })));
     }
-    under.extend(w.shadows.iter().enumerate().map(|(i, (c, _))| (c[0][1], far(lerp(c[0], c[2], 0.5), eye.at), Mark::Shadow(i))));
     under.extend(w.blobs.iter().enumerate().map(|(i, (at, _))| (at[1], far(*at, eye.at), Mark::Blob(i))));
     for cube in &w.cubes {
         let (low, rise) = if cube.rises { rising.at(cube.at) } else { (0.0, 1.0) };
         let at = add(cube.at, [0.0, -low, 0.0]);
+        let sways = cube.block.pattern == Pattern::Leaves && cube.skin.is_none() && far(at, eye.at) < 50.0;
+        let mirrors = water.as_ref().filter(|water| cube.alpha > 0.05 && !cube.under && (cube.skin.is_some() || far(at, eye.at) < reflect) && at[1] + cube.edges[1][1] > water.level);
         for face in 0..6 {
             let (axis, high) = (face / 2, face % 2 == 1);
             // (Whether a block of the grid stands before the face, moved along it and up it.)
@@ -564,24 +589,34 @@ fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
                 _ => (cube.edges[0], cube.edges[1]),
             };
             let middle = add(base, times(add(along, up), 0.5));
-            if dot(normal, sub(eye.at, middle)) <= 0.0 {
-                continue;
-            }
-            let Some(corners) = eye.corners([base, add(base, along), add(add(base, along), up), add(base, up)]) else { continue };
-            // (A corner is darker for each block beside it before the face; two make it darkest.)
-            let dark = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(da, db)| {
-                let (a, b) = (before(da, 0), before(0, db));
-                1.0 - 0.15 * if a && b { 3.0 } else { f32::from(u8::from(a) + u8::from(b) + u8::from(before(da, db))) }
-            });
-            // (A face whose way along it runs the other way as the eye sees it from outside shows
-            // its picture turned over.)
-            let skin = cube.skin.map(|k| (k, face, dot(cross(along, up), normal) > 0.0));
-            let face = match (axis, high) {
+            let kind = match (axis, high) {
                 (1, true) => 0,
                 (1, false) => 2,
                 _ => 1,
             };
-            let mark = Mark::Face(Side { base, along, up, corners, block: cube.block, face, light: shade(normal), alpha: cube.alpha * rise * fade, dark, skin });
+            // (The face as the water mirrors it, where the water shows it.)
+            if let Some(water) = mirrors {
+                let flip = |v: V3| [v[0], -v[1], v[2]];
+                let (mb, ma, mu, mn, mm) = (water.mirror(base), flip(along), flip(up), flip(normal), water.mirror(middle));
+                if let Some(corners) = eye.corners([mb, add(mb, ma), add(add(mb, ma), mu), add(mb, mu)]).filter(|_| dot(mn, sub(eye.at, mm)) > 0.0 && water.shows(eye.at, mm)) {
+                    let skin = cube.skin.map(|k| (k, face, dot(cross(ma, mu), mn) > 0.0));
+                    mirrored.push((far(mm, eye.at), Mark::Face(Side { base: mb, along: ma, up: mu, corners, block: cube.block, face: kind, normal: mn, alpha: 0.75 * cube.alpha * rise * fade, dark: [1.0; 4], skin, mirror: Some(water.level), sways: false })));
+                }
+            }
+            if dot(normal, sub(eye.at, middle)) <= 0.0 {
+                continue;
+            }
+            let points = [base, add(base, along), add(add(base, along), up), add(base, up)];
+            let Some(corners) = eye.corners(if sways { points.map(|p| sway(p, t)) } else { points }) else { continue };
+            // (A corner is darker for each block beside it before the face; two make it darkest.)
+            let dark = [(-1, -1), (1, -1), (1, 1), (-1, 1)].map(|(da, db)| {
+                let (a, b) = (before(da, 0), before(0, db));
+                OPEN[if a && b { 3 } else { usize::from(a) + usize::from(b) + usize::from(before(da, db)) }]
+            });
+            // (A face whose way along it runs the other way as the eye sees it from outside shows
+            // its picture turned over.)
+            let skin = cube.skin.map(|k| (k, face, dot(cross(along, up), normal) > 0.0));
+            let mark = Mark::Face(Side { base, along, up, corners, block: cube.block, face: kind, normal, alpha: cube.alpha * rise * fade, dark, skin, mirror: None, sways });
             if cube.under {
                 under.push((middle[1] + low, far(middle, eye.at), mark));
             } else {
@@ -592,111 +627,206 @@ fn draw(cx: &mut Cx, w: &World, eye: &Eye, air: &Air, rising: &Rising) {
     marks.extend(w.sprites.iter().enumerate().map(|(i, s)| (far(s.at, eye.at), Mark::Sprite(i))));
     marks.extend(w.specks.iter().enumerate().map(|(i, s)| (far(s.at, eye.at), Mark::Speck(i))));
     marks.extend(w.glows.iter().enumerate().map(|(i, g)| (far(g.0, eye.at) + g.1 * 0.5, Mark::Glow(i))));
+    if let Some(water) = &water {
+        let shown = |p: V3| p[1] > water.level && far(p, eye.at) < reflect.max(30.0) && water.shows(eye.at, water.mirror(p));
+        let apart = |p: V3| far(water.mirror(p), eye.at);
+        mirrored.extend(w.sprites.iter().enumerate().filter(|(_, s)| shown(s.at)).map(|(i, s)| (apart(s.at), Mark::MirroredSprite(i))));
+        mirrored.extend(w.specks.iter().enumerate().filter(|(_, s)| shown(s.at)).map(|(i, s)| (apart(s.at), Mark::MirroredSpeck(i))));
+        mirrored.extend(w.glows.iter().enumerate().filter(|(_, g)| shown(g.0)).map(|(i, g)| (apart(g.0) + g.1 * 0.5, Mark::MirroredGlow(i))));
+    }
     under.sort_unstable_by(|a, b| a.0.total_cmp(&b.0).then(b.1.total_cmp(&a.1)));
     marks.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
+    mirrored.sort_unstable_by(|a, b| b.0.total_cmp(&a.0));
     let atlas = Atlas::of(&cx.out.ctx);
     let mut atlas = atlas.lock().unwrap_or_else(PoisonError::into_inner);
     cx.out.texture(atlas.handle.id());
-    for (depth, mark) in under.iter().map(|(_, d, m)| (d, m)).chain(marks.iter().map(|(d, m)| (d, m))) {
+    let all = mirrored.iter().map(|(d, m)| (d, m)).chain(under.iter().map(|(_, d, m)| (d, m))).chain(marks.iter().map(|(d, m)| (d, m)));
+    for (depth, mark) in all {
+        // (The water it is seen in, if it is the water's picture of it.)
+        let mirror = water.as_ref().filter(|_| matches!(mark, Mark::MirroredSprite(_) | Mark::MirroredSpeck(_) | Mark::MirroredGlow(_)));
+        let seen_at = |p: V3| mirror.map_or(p, |water| water.mirror(p));
+        let dim = if mirror.is_some() { 0.6 } else { 1.0 };
         match mark {
-            Mark::Face(side) => face(cx, &mut atlas, eye, air, *depth, side),
-            Mark::Sprite(i) => picture(cx, &w.sprites[*i], eye, air, *depth, rising),
-            Mark::Speck(i) => {
+            Mark::Face(side) => face(cx, &mut atlas, eye, air, &sun, *depth, side),
+            Mark::Sprite(i) | Mark::MirroredSprite(i) => picture(cx, &w.sprites[*i], eye, air, &sun, *depth, rising, mirror),
+            Mark::Speck(i) | Mark::MirroredSpeck(i) => {
                 let s = &w.specks[*i];
                 let (low, rise) = rising.at(s.at);
-                let Some((at, z)) = eye.see(add(s.at, [0.0, -low, 0.0])).filter(|(at, _)| eye.seen.contains(*at)) else { continue };
+                let p = add(s.at, [0.0, -low, 0.0]);
+                let Some((at, z)) = eye.see(seen_at(p)).filter(|(at, _)| eye.seen.contains(*at)) else { continue };
                 let r = (s.size * eye.lens / z / 2.0).max(0.7);
-                let c = seen_as(s.colour, 0.95, s.lit, *depth, air);
+                let c = seen_as(s.colour, (!s.lit).then(|| sun.on(p, unit(sub(eye.at, p)), 1.0, false)), *depth, air);
                 // (One that drifts up to the eye would be a great square: it goes before it gets there.)
-                let alpha = s.alpha * rise * fade * (1.0 - smooth((r - 12.0) / 12.0));
+                let alpha = s.alpha * rise * fade * dim * (1.0 - smooth((r - 12.0) / 12.0));
                 if s.lit {
                     cx.out.haze(colour([c[0], c[1], c[2], 0.3 * alpha]), &|x| haze_ring(at, r * (1.5 + 4.0 * x)));
                 }
                 cx.out.quad([at + vec2(-r, -r), at + vec2(r, -r), at + vec2(r, r), at + vec2(-r, r)], colour([c[0], c[1], c[2], alpha]));
-            }
-            Mark::Shadow(i) => {
-                let (corners, alpha) = w.shadows[*i];
-                if let Some(c) = eye.corners(corners) {
-                    cx.out.quad(c, Color32::from_rgba_premultiplied(0, 0, 0, (80.0 * alpha * fade * clear(*depth, air)) as u8));
-                }
             }
             Mark::Blob(i) => {
                 let (at, reach) = w.blobs[*i];
                 let (low, rise) = rising.at(at);
                 let ring = |x: f32| (0..16).map(|k| eye.see(add(at, [(k as f32 / 16.0 * TAU).cos() * reach * (0.3 + 0.7 * x), -low, (k as f32 / 16.0 * TAU).sin() * reach * (0.3 + 0.7 * x)])).map(|p| p.0)).collect::<Option<Vec<Pos2>>>();
                 if let Some(edge) = ring(1.0).filter(|edge| edge.iter().any(|p| eye.seen.contains(*p))) {
-                    cx.out.haze(Color32::from_rgba_premultiplied(0, 0, 0, (70.0 * rise * fade * clear(*depth, air)) as u8), &|x| ring(x).unwrap_or_else(|| edge.clone()));
+                    cx.out.haze(Color32::from_rgba_premultiplied(0, 0, 0, (55.0 * rise * fade * clear(*depth, air)) as u8), &|x| ring(x).unwrap_or_else(|| edge.clone()));
                 }
             }
-            Mark::Glow(i) => {
+            Mark::Glow(i) | Mark::MirroredGlow(i) => {
                 // (A glow comes with what gives it, and fades into the haze as a light does.)
                 let (at, reach, c, strong) = w.glows[*i];
                 let (low, rise) = rising.at(at);
-                if let Some((p, z)) = eye.see(add(at, [0.0, -low, 0.0])) {
+                if let Some((p, z)) = eye.see(seen_at(add(at, [0.0, -low, 0.0]))) {
                     let r = reach * eye.lens / z;
-                    let strong = strong * fade * rise * (1.0 - 0.7 * (1.0 - clear(*depth, air)));
+                    let strong = strong * fade * rise * dim * (1.0 - 0.7 * (1.0 - clear(*depth, air)));
                     cx.out.haze(colour([f32::from(c[0]), f32::from(c[1]), f32::from(c[2]), strong]), &|x| haze_ring(p, r * (0.2 + 0.8 * x)));
                 }
             }
         }
     }
     cx.out.texture(TextureId::default());
+    light::beams(cx, w, eye, &sun);
+    light::glare(cx, eye, &sun);
     if atlas.changed {
         atlas.changed = false;
         let image = atlas.image.clone();
         atlas.handle.set(image, ATLAS);
     }
+    light::spent(began.elapsed().as_micros().min(u128::from(u32::MAX)) as u32);
 }
 
-/// A face as the eye sees it: block by block in its own pixels where a block of it is large
-/// enough on the screen to show them, else in the colour it has on the whole; it fades into the
-/// haze as far as it is (one that gives light, less). A part of a body shows its skin, whole.
-fn face(cx: &mut Cx, atlas: &mut Atlas, eye: &Eye, air: &Air, depth: f32, s: &Side) {
+/// A face as the eye sees it, lit corner by corner as `sun` has it: block by block in its own
+/// pixels where a block of it is large enough on the screen to show them, else in the colour it
+/// has on the whole; it fades into the haze as far as it is (one that gives light, less). A part
+/// of a body shows its skin, whole. Water and glass let what lies behind them show through.
+fn face(cx: &mut Cx, atlas: &mut Atlas, eye: &Eye, air: &Air, sun: &Sun, depth: f32, s: &Side) {
     let (uv, whole) = match s.skin {
         Some((k, side, _)) => (atlas.skin(k.who, k.faces[side]), [0.0; 3]),
         None => atlas.tile(&s.block, s.face),
     };
-    let lit = s.block.lit;
+    let (lit, pattern) = (s.block.lit, s.block.pattern);
     let haze = (1.0 - clear(depth, air)) * if lit { 0.3 } else { 1.0 };
-    // (Faces toward the sun warmer and those away from it cooler; by night the other way about.)
-    let sun = (s.light - 0.75) * 4.0 * if air.stars { -0.6 } else { 1.0 };
     let own = s.skin.map_or(1.0, |k| k.0.light);
-    let light: [f32; 3] = std::array::from_fn(|k| if lit { 1.0 } else { (own * s.light * air.light[k] * (1.0 + 0.1 * sun * [1.0, 0.15, -1.0][k])).min(1.0) });
+    // (A face in the water is lit as the one it mirrors.)
+    let real = |p: V3| s.mirror.map_or(p, |y| [p[0], 2.0 * y - p[1], p[2]]);
+    let normal = if s.mirror.is_some() { [s.normal[0], -s.normal[1], s.normal[2]] } else { s.normal };
+    let facing = (!lit).then(|| sun.facing(normal, pattern == Pattern::Leaves));
+    let light = |p: V3, open: f32| facing.as_ref().map_or([1.0; 3], |f| f.at(real(p), open).map(|v| seen(v * own)));
+    let glints = matches!(pattern, Pattern::Water | Pattern::Glass | Pattern::Metal | Pattern::Crystal) || sun.caustics.is_some();
+    // (How much of what lies behind them water and glass hide: water less the flatter the eye
+    // looks across it, where it mirrors the world.)
+    let hides = |p: V3| match pattern {
+        Pattern::Water if sun.mirror && s.mirror.is_none() => 0.9 - 0.55 * (1.0 - dot(unit(sub(eye.at, p)), normal).abs()).powi(3),
+        Pattern::Glass => 0.5,
+        _ => 1.0,
+    };
     let (a, c) = (s.alpha.clamp(0.0, 1.0), s.corners);
+    let points = [s.base, add(s.base, s.along), add(add(s.base, s.along), s.up), add(s.base, s.up)];
     let (na, nu) = (dot(s.along, s.along).sqrt().round().max(1.0) as usize, dot(s.up, s.up).sqrt().round().max(1.0) as usize);
-    if s.skin.is_none() && (s.block.plain() || (c[2] - c[0]).length().max((c[3] - c[1]).length()) < 10.0 * na.max(nu) as f32) {
-        let colours = s.dark.map(|d| colour(std::array::from_fn(|k| if k < 3 { mix(whole[k] * light[k] * d, f32::from(air.haze[k]), haze) } else { a })));
+    let span = (c[2] - c[0]).length().max((c[3] - c[1]).length());
+    // (A face a few pixels across is lit once, at its middle: its corners would not differ to the
+    // eye. A smaller computer takes the light of larger faces so too.)
+    let once = (span < [24.0, 12.0, 6.0][light::tier()]).then(|| light(times(add(points[0], points[2]), 0.5), s.dark.iter().sum::<f32>() / 4.0));
+    let light = |p: V3, open: f32| once.unwrap_or_else(|| light(p, open));
+    if s.skin.is_none() && (s.block.plain() || span < 10.0 * na.max(nu) as f32) {
+        let colours = std::array::from_fn(|k| {
+            let l = light(points[k], s.dark[k]);
+            colour(std::array::from_fn(|i| if i < 3 { mix(whole[i] * l[i], f32::from(air.haze[i]), haze) } else { a * hides(points[k]) }))
+        });
         cx.out.tile(c, [WHITE_UV; 4], colours);
+        if glints {
+            gleam(cx, atlas, sun, s, points, c, a * (1.0 - haze), false);
+        }
         return;
     }
-    let tint = |d: f32| colour(std::array::from_fn(|k| if k < 3 { 255.0 * light[k] * d * (1.0 - haze) } else { a }));
+    let tint = |l: [f32; 3], p: V3| colour(std::array::from_fn(|i| if i < 3 { 255.0 * l[i] * (1.0 - haze) } else { a * hides(p) }));
     let pixels = match s.skin {
         Some((_, _, true)) => [uv.right_bottom(), uv.left_bottom(), uv.left_top(), uv.right_top()],
         _ => [uv.left_bottom(), uv.right_bottom(), uv.right_top(), uv.left_top()],
     };
     if na * nu == 1 || s.skin.is_some() {
-        cx.out.tile(c, pixels, s.dark.map(tint));
+        cx.out.tile(c, pixels, std::array::from_fn(|k| tint(light(points[k], s.dark[k]), points[k])));
+        if glints {
+            gleam(cx, atlas, sun, s, points, c, a * (1.0 - haze), na * nu == 1);
+        }
     } else {
-        // (Block by block, each corner seen where it is, so that a long face keeps its perspective.)
-        let grid: Vec<Option<Pos2>> = (0..=nu).flat_map(|j| (0..=na).map(move |i| (i, j))).map(|(i, j)| eye.see(add(s.base, add(times(s.along, i as f32 / na as f32), times(s.up, j as f32 / nu as f32)))).map(|p| p.0)).collect();
-        let dark = |i: usize, j: usize| {
+        // (Block by block, each corner seen where it is, so that a long face keeps its perspective,
+        // and lit where it is, so that shadows fall across it: on a large face every `k`th corner
+        // each way, those between taking the light of the four about them, a shadow's edge soft
+        // across `k` blocks.)
+        let at = |i: usize, j: usize| add(s.base, add(times(s.along, i as f32 / na as f32), times(s.up, j as f32 / nu as f32)));
+        let open = |i: usize, j: usize| {
             let (x, y) = (i as f32 / na as f32, j as f32 / nu as f32);
-            tint(mix(mix(s.dark[0], s.dark[1], x), mix(s.dark[3], s.dark[2], x), y))
+            mix(mix(s.dark[0], s.dark[1], x), mix(s.dark[3], s.dark[2], x), y)
         };
+        let corners: Vec<(usize, usize)> = (0..=nu).flat_map(|j| (0..=na).map(move |i| (i, j))).collect();
+        let grid: Vec<Option<Pos2>> = corners.iter().map(|&(i, j)| eye.see(if s.sways { sway(at(i, j), sun.t) } else { at(i, j) }).map(|p| p.0)).collect();
+        let k = if na * nu < 16 { 1 } else { [4, 2, 2][light::tier()] };
+        let (la, lu) = (na.div_ceil(k), nu.div_ceil(k));
+        let lit: Vec<[f32; 3]> = (0..=lu).flat_map(|j| (0..=la).map(move |i| ((i * k).min(na), (j * k).min(nu)))).map(|(i, j)| light(at(i, j), open(i, j))).collect();
+        // (Where a corner stands between the lit ones about it, and how far along.)
+        let between = |i: usize, n: usize, ln: usize| {
+            let l = (i / k).min(ln - 1);
+            let (a, b) = ((l * k).min(n), ((l + 1) * k).min(n));
+            (l, (i - a) as f32 / (b - a) as f32)
+        };
+        let paints: Vec<Color32> = corners
+            .iter()
+            .map(|&(i, j)| {
+                let ((x, fx), (y, fy)) = (between(i, na, la), between(j, nu, lu));
+                let l = |di: usize, dj: usize| lit[(y + dj) * (la + 1) + x + di];
+                tint(std::array::from_fn(|c| mix(mix(l(0, 0)[c], l(1, 0)[c], fx), mix(l(0, 1)[c], l(1, 1)[c], fx), fy)), at(i, j))
+            })
+            .collect();
         for j in 0..nu {
             for i in 0..na {
-                let at = |di: usize, dj: usize| grid[(j + dj) * (na + 1) + i + di];
-                if let (Some(p0), Some(p1), Some(p2), Some(p3)) = (at(0, 0), at(1, 0), at(1, 1), at(0, 1)) {
-                    cx.out.tile([p0, p1, p2, p3], pixels, [dark(i, j), dark(i + 1, j), dark(i + 1, j + 1), dark(i, j + 1)]);
+                let k = |di: usize, dj: usize| (j + dj) * (na + 1) + i + di;
+                if let (Some(p0), Some(p1), Some(p2), Some(p3)) = (grid[k(0, 0)], grid[k(1, 0)], grid[k(1, 1)], grid[k(0, 1)]) {
+                    cx.out.tile([p0, p1, p2, p3], pixels, [paints[k(0, 0)], paints[k(1, 0)], paints[k(1, 1)], paints[k(0, 1)]]);
+                    if glints {
+                        gleam(cx, atlas, sun, s, [at(i, j), at(i + 1, j), at(i + 1, j + 1), at(i, j + 1)], [p0, p1, p2, p3], a * (1.0 - haze), true);
+                    }
                 }
             }
         }
     }
     if haze * a > 0.004 && !s.skin.is_some_and(|k| k.0.outer) {
-        // (The haze laid over it, added: it was drawn with as much less of its own light. Not
-        // over clothes, which are mostly holes.)
-        let fog = air.haze.map(|v| (f32::from(v) * haze * a) as u8);
+        // (The haze laid over it, added: it was drawn with as much less of its own light; toward
+        // the sun the haze takes its light. Not over clothes, which are mostly holes.)
+        let toward = if sun.day { 0.45 * dot(unit(sub(points[0], eye.at)), sun.to).max(0.0).powi(8) } else { 0.0 };
+        let fog: [u8; 3] = std::array::from_fn(|k| (mix(f32::from(air.haze[k]), 255.0 * sun.colour[k], toward) * haze * a * hides(points[0])) as u8);
         cx.out.quad(c, Color32::from_rgba_premultiplied(fog[0], fog[1], fog[2], 0));
+    }
+}
+
+/// The light off a piece of a face (its corners `p` in the world and `c` on the screen), added
+/// over it as strongly as `strong`: the sun (the moon by night) glinting off water, glass, metal
+/// and crystal, and under water, on a block's top (`one` for a piece one block wide), the light
+/// dancing on it.
+fn gleam(cx: &mut Cx, atlas: &mut Atlas, sun: &Sun, s: &Side, p: [V3; 4], c: [Pos2; 4], strong: f32, one: bool) {
+    if s.mirror.is_some() || strong < 0.01 {
+        return;
+    }
+    let (sharp, shine) = match s.block.pattern {
+        Pattern::Water => (90, 1.5),
+        Pattern::Glass => (40, 1.1),
+        Pattern::Metal => (16, 0.75),
+        Pattern::Crystal => (24, 0.5),
+        _ => (0, 0.0),
+    };
+    if shine > 0.0 {
+        let light = if sun.day { sun.colour.map(|v| v * 255.0) } else { [196.0, 214.0, 255.0] };
+        // (Water ripples: the way it faces stirs from block to block and moment to moment.)
+        let n = |q: V3| if s.block.pattern == Pattern::Water { unit([0.09 * (sun.t * 1.7 + q[0] * 1.3 + q[2] * 0.7).sin(), 1.0, 0.09 * (sun.t * 1.3 + q[2] * 1.5 - q[0] * 0.6).cos()]) } else { s.normal };
+        let g = p.map(|q| shine * strong * sun.glint(q, n(q), sharp));
+        if g.iter().any(|v| *v > 0.01) {
+            cx.out.tile(c, [WHITE_UV; 4], g.map(|g| Color32::from_rgba_premultiplied((light[0] * g).min(255.0) as u8, (light[1] * g).min(255.0) as u8, (light[2] * g).min(255.0) as u8, 0)));
+        }
+    }
+    if let Some(level) = sun.caustics.filter(|level| one && s.normal[1] > 0.9 && p.iter().all(|q| q[1] < *level)) {
+        let (uv, _) = atlas.tile(&CAUSTICS[(sun.t * 8.0).rem_euclid(8.0) as usize % 8], 0);
+        let k = strong * 0.5 * (1.0 - smooth((level - p[0][1]) / 30.0));
+        let glow = Color32::from_rgba_premultiplied((170.0 * k) as u8, (226.0 * k) as u8, (255.0 * k) as u8, 0);
+        cx.out.tile(c, [uv.left_bottom(), uv.right_bottom(), uv.right_top(), uv.left_top()], [glow; 4]);
     }
 }
 
@@ -843,6 +973,57 @@ fn texel(b: &Block, face: usize, x: usize, y: usize) -> [f32; 3] {
                 v *= 0.78;
             }
         }
+        // (A pale frame, and streaks of light across the pane.)
+        Pattern::Glass => {
+            let streak = matches!(x + y, 9 | 10 | 14) && (3..13).contains(&x);
+            v = if x == 0 || y == 0 || x == TILE - 1 || y == TILE - 1 { 1.2 } else if streak { 1.14 } else { 0.94 + 0.04 * one };
+        }
+        // (Brushed along, its bevel bright at the upper left and dark at the lower right.)
+        Pattern::Metal => {
+            v = 1.0 + b.grain * 1.6 * (rnd(hash(yi, 7), 94) - 0.5) + 0.03 * one;
+            if x == 0 || y == 0 {
+                v *= 1.16;
+            } else if x == TILE - 1 || y == TILE - 1 {
+                v *= 0.72;
+            }
+        }
+        // (Facets slanting each way, a bright edge on each.)
+        Pattern::Crystal => {
+            let (p, q) = ((x + y) % 8, (x + TILE - y) % 8);
+            v = if p == 0 || q == 0 { 1.22 } else { 0.84 + 0.05 * p.min(q) as f32 + 0.04 * one };
+        }
+        // (Fibres, faint ruled lines, and a deckled edge a shade darker.)
+        Pattern::Paper => {
+            v = 1.0 + 0.03 * one + 0.02 * lump;
+            if y % 4 == 2 && (2..14).contains(&x) {
+                v *= 0.93;
+            }
+            if x == 0 || y == 0 || x == TILE - 1 || y == TILE - 1 || (x == 1 || x == TILE - 2) && rnd(hash(xi, yi), 95) < 0.4 {
+                v *= 0.84;
+            }
+        }
+        // (Bricks half a block long and a quarter high, every other row moved along, in darker
+        // mortar, a few of them cracked.)
+        Pattern::Bricks => {
+            let (row, along) = (y / 4, x + 4 * (y / 4 % 2));
+            if y % 4 == 3 || along % 8 == 7 {
+                v = 0.64;
+            } else {
+                v = 1.0 + b.grain * (0.9 * (rnd(hash(along as i32 / 8 + 11 * row as i32, yi / 4), 96) - 0.5) + 0.6 * one);
+                if rnd(hash(xi, yi), 97) < 0.03 {
+                    v *= 0.72;
+                }
+            }
+        }
+        // (A dark crust broken by glowing veins.)
+        Pattern::Ember => v = if lump.abs() < 0.07 || one.abs() < 0.05 && lump < 0.15 { 1.3 } else { 0.5 + 0.35 * (0.5 + lump) },
+        // (Petals curling over one another, a darker crimson between them.)
+        Pattern::Petals => {
+            let (dx, dy) = (x as f32 - 7.5, y as f32 - 7.5);
+            let ring = ((dx * dx + dy * dy).sqrt() + 1.6 * (dy.atan2(dx) * 2.0).sin()).max(0.0) as usize % 4;
+            v = if ring == 0 { 0.7 } else { 1.0 + 0.08 * one };
+        }
+        Pattern::Caustic => return c.map(|k| f32::from(k) * light::caustic(b.grain as usize, x, y)),
     }
     // (Grass hangs over the top of the sides, raggedly.)
     if let (Some(rim), 1) = (b.rim, face) {
@@ -853,26 +1034,45 @@ fn texel(b: &Block, face: usize, x: usize, y: usize) -> [f32; 3] {
     c.map(|k| f32::from(k) * v)
 }
 
-/// A picture of pixels as `eye` sees it.
-fn picture(cx: &mut Cx, s: &Sprite, eye: &Eye, air: &Air, depth: f32, rising: &Rising) {
+/// A picture of pixels as `eye` sees it, lit where it stands, its top stirred by the wind more than
+/// its foot; or as the `water` mirrors it.
+#[allow(clippy::too_many_arguments)]
+fn picture(cx: &mut Cx, s: &Sprite, eye: &Eye, air: &Air, sun: &Sun, depth: f32, rising: &Rising, water: Option<&Water>) {
     let (low, rise) = rising.at(s.at);
     let (h, w) = (s.rows.len(), s.rows.iter().map(|r| r.len()).max().unwrap_or(0));
     let at = add(s.at, [0.0, -low, 0.0]);
+    let seen_at = |p: V3| water.map_or(p, |water| water.mirror(p));
     // (Too small to be seen, or off the screen: nothing.)
-    let Some((middle, z)) = eye.see(at) else { return };
+    let Some((middle, z)) = eye.see(seen_at(at)) else { return };
     let r = h.max(w) as f32 * dot(s.across, s.across).sqrt() * eye.lens / z;
     if r < 3.0 || !eye.seen.expand(r).contains(middle) {
         return;
     }
     let corner = add(add(at, times(s.across, -(w as f32) / 2.0)), times(s.up, h as f32 / 2.0));
-    let points: Vec<Option<Pos2>> = (0..=h).flat_map(|j| (0..=w).map(move |i| (i, j))).map(|(i, j)| eye.see(add(add(corner, times(s.across, i as f32)), times(s.up, -(j as f32)))).map(|p| p.0)).collect();
+    let wind = times(sub(sway(at, sun.t), at), 2.5);
+    let points: Vec<Option<Pos2>> = (0..=h)
+        .flat_map(|j| (0..=w).map(move |i| (i, j)))
+        .map(|(i, j)| {
+            let p = add(add(corner, times(s.across, i as f32)), times(s.up, -(j as f32)));
+            eye.see(seen_at(add(p, times(wind, 1.0 - j as f32 / h as f32)))).map(|p| p.0)
+        })
+        .collect();
     let point = |i: usize, j: usize| points[j * (w + 1) + i];
-    let fade = cx.fade * rise;
+    let l = (!s.lit).then(|| sun.on(at, unit(add([0.0, 1.0, 0.0], times(unit(sub(eye.at, at)), 0.6))), 1.0, false));
+    let fade = cx.fade * rise * if water.is_some() { 0.6 } else { 1.0 };
+    // (Each of its colours as it is seen there, once.)
+    let paints: Vec<(u8, Color32)> = s
+        .colours
+        .iter()
+        .map(|&(sign, [r, g, b, a])| {
+            let c = seen_as([r, g, b], l, depth, air);
+            (sign, colour([c[0], c[1], c[2], f32::from(a) / 255.0 * fade]))
+        })
+        .collect();
     for (j, row) in s.rows.iter().enumerate() {
         for (i, sign) in row.bytes().enumerate() {
-            let (Some((_, [r, g, b, a])), Some(p0), Some(p1), Some(p2), Some(p3)) = (s.colours.iter().find(|(k, _)| *k == sign), point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)) else { continue };
-            let c = seen_as([*r, *g, *b], 0.95, s.lit, depth, air);
-            cx.out.quad([p0, p1, p2, p3], colour([c[0], c[1], c[2], f32::from(*a) / 255.0 * fade]));
+            let (Some(&(_, paint)), Some(p0), Some(p1), Some(p2), Some(p3)) = (paints.iter().find(|(k, _)| *k == sign), point(i, j), point(i + 1, j), point(i + 1, j + 1), point(i, j + 1)) else { continue };
+            cx.out.quad([p0, p1, p2, p3], paint);
         }
     }
 }
@@ -882,11 +1082,52 @@ fn picture(cx: &mut Cx, s: &Sprite, eye: &Eye, air: &Air, depth: f32, rising: &R
 /// How many blocks high a capital letter stands.
 const ROWS: f32 = 7.0;
 
-/// A word cut into blocks: where each stands (across from its middle, up from its foot line), and
-/// how many blocks wide it is.
+/// A word cut into blocks: where each stands (across from its middle, up from its foot line), how
+/// many blocks wide it is, and what it is built of where it means a stuff of its own.
 struct Cut {
     cells: Vec<[i32; 2]>,
     wide: f32,
+    stuff: Option<Block>,
+}
+
+/// Words built of what they mean (English and German): fire of embers, glass and windows of glass,
+/// ice and snow of pale glass, water of clear blue glass, stone of cut stone with moss on it,
+/// silver and steel of brushed metal, gold of gold, paper and books of paper, roses of petals,
+/// love of rose crystal, magic and dreams of crystal, the moon and the stars of starlight, woods
+/// of planks and leaves of leaves.
+const STUFFS: &[(&[&str], Block)] = &[
+    (&["fire", "fires", "flame", "flames", "burn", "burning", "burned", "burnt", "blaze", "ember", "embers", "spark", "sparks", "lighter", "feuer", "flamme", "flammen", "glut", "funken", "brennen"], EMBERS),
+    (&["glass", "glasses", "window", "windows", "mirror", "mirrors", "glas", "fenster", "spiegel"], GLASS),
+    (&["ice", "icy", "frozen", "snow", "frost", "winter", "eis", "schnee"], ICE),
+    (&["water", "river", "rivers", "sea", "ocean", "rain", "lake", "wave", "waves", "tears", "stream", "wasser", "fluss", "meer", "regen", "welle", "tränen"], CLEAR_WATER),
+    (&["stone", "stones", "rock", "rocks", "wall", "walls", "castle", "tower", "stairs", "mountain", "stein", "steine", "fels", "mauer", "burg", "turm", "treppe", "berg"], CUT_STONE),
+    (&["silver", "steel", "iron", "metal", "chrome", "chain", "chains", "sword", "silber", "stahl", "eisen", "kette"], SILVER),
+    (&["gold", "golden", "crown", "treasure", "coin", "krone", "schatz"], GILDED),
+    (&["paper", "page", "pages", "book", "books", "letter", "letters", "story", "note", "notes", "scroll", "papier", "seite", "seiten", "buch", "brief", "geschichte"], PAPER),
+    (&["rose", "roses", "flower", "flowers", "bloom", "blossom", "petal", "petals", "rosen", "blume", "blumen", "blüte"], ROSES),
+    (&["love", "loved", "heart", "hearts", "kiss", "darling", "liebe", "herz", "kuss"], LOVE),
+    (&["fairy", "fairies", "magic", "magical", "spell", "dream", "dreams", "wonder", "extraordinary", "enchanted", "wish", "fee", "zauber", "magie", "traum", "wunder"], MAGIC),
+    (&["moon", "star", "stars", "starlight", "night", "mond", "stern", "sterne", "nacht"], STARLIGHT),
+    (&["wood", "tree", "trees", "forest", "oak", "branch", "holz", "baum", "wald"], PLANK),
+    (&["leaf", "leaves", "grass", "green", "vine", "blatt", "blätter", "gras"], LEAF),
+];
+const EMBERS: Block = Block { top: [255, 176, 64], side: [240, 112, 34], low: [190, 60, 24], rim: None, grain: 0.2, pattern: Pattern::Ember, lit: true };
+const GLASS: Block = Block { top: [214, 240, 250], side: [190, 228, 244], low: [170, 210, 232], rim: None, grain: 0.04, pattern: Pattern::Glass, lit: false };
+const ICE: Block = Block { top: [240, 250, 255], side: [200, 228, 250], low: [172, 206, 240], rim: None, grain: 0.04, pattern: Pattern::Glass, lit: false };
+const CLEAR_WATER: Block = Block { top: [150, 210, 250], side: [96, 170, 236], low: [70, 132, 210], rim: None, grain: 0.05, pattern: Pattern::Glass, lit: false };
+const CUT_STONE: Block = Block { top: [128, 150, 104], side: [136, 136, 140], low: [104, 104, 108], rim: Some([96, 146, 72]), grain: 0.16, pattern: Pattern::Bricks, lit: false };
+const SILVER: Block = Block { top: [236, 238, 244], side: [196, 200, 212], low: [150, 154, 168], rim: None, grain: 0.1, pattern: Pattern::Metal, lit: false };
+const GILDED: Block = Block { top: [255, 222, 110], side: [232, 172, 56], low: [176, 120, 40], rim: None, grain: 0.1, pattern: Pattern::Metal, lit: false };
+const PAPER: Block = Block { top: [248, 240, 220], side: [236, 224, 196], low: [206, 192, 164], rim: None, grain: 0.04, pattern: Pattern::Paper, lit: false };
+const ROSES: Block = Block { top: [226, 40, 70], side: [196, 26, 56], low: [140, 16, 40], rim: None, grain: 0.1, pattern: Pattern::Petals, lit: false };
+const LOVE: Block = Block { top: [255, 170, 204], side: [250, 122, 170], low: [214, 84, 140], rim: None, grain: 0.06, pattern: Pattern::Crystal, lit: true };
+const MAGIC: Block = Block { top: [240, 214, 255], side: [206, 164, 252], low: [160, 120, 236], rim: None, grain: 0.06, pattern: Pattern::Crystal, lit: true };
+const STARLIGHT: Block = Block { top: [248, 250, 255], side: [214, 226, 255], low: [180, 196, 240], rim: None, grain: 0.04, pattern: Pattern::Crystal, lit: true };
+
+/// What `word` is built of by what it means, if it means a stuff of its own.
+fn stuff(word: &str) -> Option<Block> {
+    let word: String = word.chars().filter(|c| c.is_alphabetic()).flat_map(char::to_lowercase).collect();
+    STUFFS.iter().find(|(words, _)| words.contains(&word.as_str())).map(|(_, block)| *block)
 }
 
 thread_local! {
@@ -901,7 +1142,7 @@ fn cut(word: &str) -> Rc<Cut> {
             return cut.clone();
         }
         let (cells, wide) = blocky(word).unwrap_or_else(|| traced(word));
-        let cut = Rc::new(Cut { cells: cells.into_iter().map(|[x, y]| [x - wide / 2, y]).collect(), wide: wide as f32 });
+        let cut = Rc::new(Cut { cells: cells.into_iter().map(|[x, y]| [x - wide / 2, y]).collect(), wide: wide as f32, stuff: stuff(word) });
         if cuts.len() > 500 {
             cuts.clear();
         }
@@ -1055,17 +1296,31 @@ impl Said {
     }
 }
 
-/// Builds the words into the world as they are sung: the columns of a word drop into place one
-/// after another, the whole of it standing a fifth of a second after it began, a puff of dust
-/// where they land; in a book (`pop`) a word rises from its page instead, leaning back a little,
-/// and lies down on it again as the next is sung.
-fn build_words(w: &mut World, said: &[Said], t: f32, pop: bool, shadows: bool) {
+/// Builds the words into the world as they are sung, each of what it means where it means a stuff
+/// (`Cut::stuff`), else of its block: the columns of a word drop into place one after another, the
+/// whole of it standing a fifth of a second after it began, a puff of dust where they land; in a
+/// book (`pop`) a word rises from its page instead, leaning back a little, and lies down on it
+/// again as the next is sung. A word of embers sends up sparks, one of roses sheds petals, one of
+/// crystal twinkles.
+fn build_words(w: &mut World, said: &[Said], t: f32, pop: bool) {
     for (k, word) in said.iter().enumerate() {
         let since = t - word.from;
         if since < 0.0 {
             continue;
         }
-        let (block, wide) = (word.block, word.cut.wide);
+        let (block, wide) = (word.cut.stuff.unwrap_or(word.block), word.cut.wide);
+        let (low, high) = (add(word.foot, [-wide / 2.0, 0.0, 0.0]), add(word.foot, [wide / 2.0, ROWS, 1.0]));
+        let within = |n: usize, salt: u32| [mix(low[0], high[0], rnd(n, salt)), mix(low[1], high[1], rnd(n, salt + 1)), mix(low[2], high[2], rnd(n, salt + 2))];
+        for j in 0..(wide as usize).min(24) {
+            let n = k * 64 + j;
+            let age = (since * 0.6 + rnd(n, 160)).fract();
+            match block.pattern {
+                Pattern::Ember => w.speck(add(within(n, 161), [0.3 * (t * 3.0 + n as f32).sin(), 4.0 * age, 0.0]), 0.22, [255, (150.0 + 90.0 * (1.0 - age)) as u8, 60], (1.0 - age) * smooth(since / 0.3), true),
+                Pattern::Petals => w.speck(add(within(n, 164), [0.8 * (t * 1.7 + n as f32).sin() * age, -5.0 * age, 0.6 * age]), 0.3, [210, 30, 60], (1.0 - age) * smooth(since / 0.3), false),
+                Pattern::Crystal => w.speck(within(n, 167), 0.25, [255, 255, 255], (t * (2.0 + 2.0 * rnd(n, 170)) + TAU * rnd(n, 171)).sin().max(0.0) * smooth(since / 0.4), true),
+                _ => {}
+            }
+        }
         if pop {
             let (sin, cos) = (1.22 * (spring(since, 0.55, 0.55) - smooth((since - 1.4) / 0.7))).sin_cos();
             w.cells(&word.cut.cells, add(word.foot, [0.0, cos, 0.0]), [[1.0, 0.0, 0.0], [0.0, sin, cos], [0.0, -cos, sin]], 1.0, &|_| block, &|_| ([0.0; 3], 1.0));
@@ -1073,15 +1328,6 @@ fn build_words(w: &mut World, said: &[Said], t: f32, pop: bool, shadows: bool) {
             let drop = |x: i32| since - 0.16 * (x as f32 / wide + 0.5);
             let lay = |[x, _]: [i32; 2]| ([0.0, 5.0 * (1.0 - spring(drop(x), 0.3, 0.7)), 0.0], smooth(drop(x) / 0.06));
             w.cells(&word.cut.cells, word.foot, UNIT, 1.0, &|_| block, &lay);
-            // (Its shadow on the ground, cell by cell: they meet edge to edge, as the cells do.)
-            for &cell in word.cut.cells.iter().filter(|_| shadows) {
-                let (by, alpha) = lay(cell);
-                let at = |dx: f32, dy: f32| {
-                    let p = add(add(word.foot, by), [cell[0] as f32 + dx, cell[1] as f32 + dy, 0.5]);
-                    [p[0] + SLANT[0] * p[1], 0.02, p[2] + SLANT[1] * p[1]]
-                };
-                w.shadows.push(([at(0.0, 0.0), at(1.0, 0.0), at(1.0, 1.0), at(0.0, 1.0)], alpha));
-            }
             let puff = since - 0.14;
             if (0.0..0.7).contains(&puff) {
                 for j in 0..16 {
@@ -1150,7 +1396,7 @@ fn oak(w: &mut World, [x, y, z]: [i32; 3], n: usize) {
         let long = 2.0 + 4.0 * rnd(n + k, 147);
         w.boxed([x as f32 + 1.0 + (r as f32 - 0.6) * a.cos(), base as f32 - long, z as f32 + 1.0 + (r as f32 - 0.6) * a.sin()], [0.2, long, 0.2], VINE, false);
     }
-    w.blobs.push(([x as f32 + 1.0 + SLANT[0] * high as f32, y as f32 + 0.02, z as f32 + 1.0 + SLANT[1] * high as f32], r as f32 + 1.5));
+    w.blobs.push(([x as f32 + 1.0, y as f32 + 0.02, z as f32 + 1.0], r as f32 + 1.0));
 }
 
 /// Flowers in the grass about `focus`, of the `kinds` given, where `eye` is near enough to see them.
@@ -1195,31 +1441,97 @@ fn heart(w: &mut World, at: V3, size: f32, deep: f32) {
     w.glows.push((add(at, [0.0, 0.0, size * deep + 1.0]), 11.0 * size, [255, 110, 140], 0.2));
 }
 
-/// Butterflies fluttering about the words, their wings opening and shutting.
-fn butterflies(w: &mut World, focus: V3, t: f32) {
-    for k in 0..8 {
-        let s = t * (0.5 + 0.3 * rnd(k, 185)) + 6.0 * rnd(k, 186);
-        let at = add(focus, [(rnd(k, 187) - 0.5) * 50.0 + 6.0 * s.sin(), -2.0 + 3.0 * rnd(k, 188) + 1.2 * (s * 1.7).sin(), 3.0 + 16.0 * rnd(k, 189) + 4.0 * (s * 0.8).cos()]);
-        let rows: &'static [&'static str] = if (t * 11.0 + 3.0 * k as f32).sin() > 0.0 { &BUTTERFLY_OPEN } else { &BUTTERFLY_SHUT };
-        w.sprite(at, 0.16, rows, if k % 2 == 0 { &BUTTERFLY_ORANGE } else { &BUTTERFLY_BLUE });
+/// Butterflies over the flowers near `eye`: one at home in some of the world's squares of 9 blocks
+/// (where `meadow` gives the ground's height; None where none flies), fluttering from bloom to bloom
+/// about its home and now and then resting on one, wings slow. Each keeps to where it lives while
+/// the eye flies past it, and darts aside when the eye comes close.
+fn butterflies(w: &mut World, eye: V3, t: f32, meadow: &dyn Fn(f32, f32) -> Option<f32>) {
+    const REACH: f32 = 46.0;
+    for (x, z, n) in scatter([eye[0] - REACH, eye[0] + REACH], [eye[2] - REACH, eye[2] + REACH], 9.0, 185) {
+        let Some(y) = meadow(x, z).filter(|_| rnd(n, 188) < 0.45) else { continue };
+        let s = t * (0.45 + 0.3 * rnd(n, 186)) + TAU * rnd(n, 187);
+        let cycle = (t / 9.0 + rnd(n, 189)).fract();
+        let rest = smooth((cycle - 0.7) / 0.06) * (1.0 - smooth((cycle - 0.92) / 0.06));
+        let fly = [x + 2.6 * s.sin() + (s * 2.3).sin(), y + 1.1 + 0.8 * rnd(n, 190) + 0.35 * (s * 1.9).sin(), z + 2.2 * (s * 0.8).cos()];
+        let mut at = lerp(fly, [x + rnd(n, 191) - 0.5, y + 0.55, z + rnd(n, 192) - 0.5], rest);
+        let away = sub(at, eye);
+        let near = dot(away, away).sqrt();
+        if near < 4.0 {
+            at = add(at, times(away, (4.0 - near) * 0.6 / near.max(0.1)));
+        }
+        if far(at, eye) < REACH {
+            let beat = t * mix(11.0, 2.5, rest) + (n % 7) as f32;
+            w.sprite(at, 0.1, if beat.sin() > 0.0 { &BUTTERFLY_OPEN } else { &BUTTERFLY_SHUT }, if n % 2 == 0 { &BUTTERFLY_ORANGE } else { &BUTTERFLY_BLUE });
+        }
     }
 }
 
-/// Sparkles drifting about `at`, `reach` blocks round it.
+/// `n` sparkles twinkling about `at`, `reach` blocks round it. Each keeps its own place in the world
+/// (a cell of the world's grid), so that when `at` moves they stay behind, fading as it leaves
+/// them, and new ones twinkle where it comes: a trail of light behind her, and still air while
+/// the eye flies through it.
 fn sparks(w: &mut World, at: V3, t: f32, n: usize, reach: f32) {
-    for k in 0..n {
-        let p = add(at, [(rnd(k, 132) - 0.5) * reach * 2.0 + (t * 0.7 + k as f32).sin(), (rnd(k, 133) - 0.5) * reach + (t * 0.5 + k as f32).cos(), (rnd(k, 134) - 0.5) * reach]);
-        let on = (t * (1.5 + 2.0 * rnd(k, 135)) + k as f32).sin().max(0.0);
-        w.speck(p, 0.3, if k % 3 == 0 { [255, 200, 240] } else { [255, 250, 230] }, on, true);
+    let cell = (8.0 * reach * reach * reach / n.max(1) as f32).cbrt().max(0.4);
+    let r = (reach / cell).ceil() as i32;
+    let c = at.map(|v| (v / cell).floor() as i32);
+    for (i, j, k) in (-r..=r).flat_map(|i| (-r..=r).flat_map(move |j| (-r..=r).map(move |k| (i, j, k)))) {
+        let (i, j, k) = (c[0] + i, c[1] + j, c[2] + k);
+        let m = hash(i, hash(j, k) as i32);
+        let p = [(i as f32 + rnd(m, 132)) * cell + 0.3 * cell * (t * 0.7 + TAU * rnd(m, 136)).sin(), (j as f32 + rnd(m, 133)) * cell + 0.3 * cell * (t * 0.5 + TAU * rnd(m, 137)).cos(), (k as f32 + rnd(m, 134)) * cell];
+        let d = far(p, at) / reach;
+        if d < 1.0 {
+            let on = (t * (1.5 + 2.0 * rnd(m, 135)) + TAU * rnd(m, 138)).sin().max(0.0) * (1.0 - smooth((d - 0.6) / 0.4));
+            w.speck(p, 0.3, if m % 3 == 0 { [255, 200, 240] } else { [255, 250, 230] }, on, true);
+        }
     }
 }
 
-/// Petals blown across the air about `at`.
+/// Petals blown on the wind through the air near `at`: two in each of the world's squares of 10
+/// blocks, each crossing from where it came into the air and fading in and out as it goes, so that
+/// they stay where they are while the eye moves through them.
 fn petals(w: &mut World, at: V3, t: f32, colour: [u8; 3]) {
-    for k in 0..80 {
-        let x = (t * 4.0 + 90.0 * rnd(k, 136)).rem_euclid(90.0) - 45.0;
-        let y = 26.0 - (t * 1.8 + 26.0 * rnd(k, 137)).rem_euclid(26.0);
-        w.speck(add(at, [x, y - 6.0, -12.0 + 40.0 * rnd(k, 138)]), 0.35, colour, 0.9, false);
+    for (x, z, n) in scatter([at[0] - 45.0, at[0] + 45.0], [at[2] - 14.0, at[2] + 30.0], 7.0, 136) {
+        let life = 5.0 + 3.0 * rnd(n, 137);
+        let age = (t / life + rnd(n, 138)).fract();
+        let s = age * life;
+        let p = [x - 7.0 + 2.6 * s + 0.6 * (s * 2.1 + n as f32).sin(), at[1] + 12.0 + 8.0 * rnd(n, 139) - 1.9 * s, z + 0.8 * s + 0.5 * (s * 1.4).cos()];
+        let edge = 1.0 - smooth((far([p[0], 0.0, p[2]], [at[0], 0.0, at[2]]) - 30.0) / 15.0);
+        w.speck(p, 0.35, colour, 0.9 * (age * std::f32::consts::PI).sin().min(1.0) * edge, false);
+    }
+}
+
+/// Fireflies over the ground near `eye`: one at home in some of the world's squares of 5 blocks
+/// (where `ground` gives the height; None where there are none), wandering slowly about it and
+/// blinking, each lighting the grass under it.
+fn fireflies(w: &mut World, eye: V3, t: f32, colour: [u8; 3], ground: &dyn Fn(f32, f32) -> Option<f32>) {
+    const REACH: f32 = 36.0;
+    for (x, z, n) in scatter([eye[0] - REACH, eye[0] + REACH], [eye[2] - REACH, eye[2] + REACH], 5.0, 193) {
+        let Some(y) = ground(x, z).filter(|_| rnd(n, 194) < 0.5) else { continue };
+        let s = t * (0.25 + 0.2 * rnd(n, 195)) + TAU * rnd(n, 196);
+        let at = [x + 1.4 * s.sin(), y + 0.6 + 1.6 * rnd(n, 197) + 0.4 * (s * 1.7).sin(), z + 1.4 * (s * 0.8).cos()];
+        let on = (0.5 + 0.5 * (t * (1.2 + rnd(n, 198)) + TAU * rnd(n, 199)).sin()).powi(2) * (1.0 - smooth((far(at, eye) - 26.0) / 10.0));
+        if on > 0.02 {
+            w.speck(at, 0.18, colour, on, true);
+            w.glows.push((at, 2.2, colour, 0.12 * on));
+        }
+    }
+}
+
+/// Motes falling from something that flies along `path` (where it is at each moment): each left
+/// where it was a while ago, drifting down and fading, so that the trail stays in the world
+/// behind it.
+fn trail(w: &mut World, path: &dyn Fn(f32) -> V3, t: f32, colour: [u8; 3], size: f32) {
+    const RATE: f32 = 24.0;
+    const LIFE: f32 = 1.8;
+    let last = (t * RATE).floor() as i64;
+    for m in last - (RATE * LIFE) as i64..=last {
+        let born = m as f32 / RATE;
+        let age = t - born;
+        let n = m.rem_euclid(1 << 20) as usize;
+        if (0.0..LIFE).contains(&age) {
+            let at = add(path(born), [(rnd(n, 711) - 0.5) * 0.6 + 0.3 * age * (rnd(n, 712) - 0.5), -0.3 * age * age - 0.25 * age, (rnd(n, 713) - 0.5) * 0.6]);
+            w.speck(at, size * (1.0 - 0.5 * age / LIFE), colour, (1.0 - age / LIFE) * (0.6 + 0.4 * rnd(n, 714)), true);
+        }
     }
 }
 

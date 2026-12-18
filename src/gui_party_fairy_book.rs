@@ -45,7 +45,7 @@ const LETTER_STONE: Block = made([220, 220, 228], 0.05, Pattern::Cut);
 const GREY_BLOCK: Block = Block { lit: true, ..made([176, 178, 188], 0.08, Pattern::Cut) };
 
 /// The library by candlelight.
-const LIBRARY: Air = Air { sky: [[30, 18, 12], [86, 52, 30]], haze: [60, 38, 24], fades: [110.0, 300.0], light: [1.0, 0.9, 0.74], stars: false, moon: false };
+const LIBRARY: Air = Air { sky: [[120, 170, 232], [255, 232, 188]], haze: [60, 38, 24], fades: [110.0, 300.0], light: [1.0, 0.9, 0.74], stars: false, moon: false };
 
 /// A village in the morning under a great tree: green and gold haze.
 const VILLAGE: Air = Air { sky: [[120, 176, 104], [238, 236, 170]], haze: [206, 222, 164], fades: [30.0, 150.0], light: [1.0, 0.96, 0.82], stars: false, moon: false };
@@ -99,13 +99,20 @@ fn library(w: &mut World, t: f32, hollow: bool) {
     for k in 0..16 {
         w.boxed([-190.0, -0.02, -120.0 + 12.5 * k as f32], [380.0, 0.04, 0.3], DESK_DARK, true);
     }
-    // (Shelves along the back: boards, and rows of spines of every colour and height.)
-    for row in 0..4 {
+    // (Shelves along the back: boards, and rows of spines of every colour and height; the window's recess is left bare above the lowest row.)
+    for row in 0..5 {
         let y = -0.5 + 14.0 * row as f32;
-        w.boxed([-150.0, y, 42.0], [300.0, 1.0, 8.0], DESK_DARK, false);
-        let mut x = -146.0;
+        let mut x: f32 = -146.0;
+        let gap = WINDOW_HALF + 3.0;
+        for side in [-1.0f32, 1.0] {
+            w.boxed([if side < 0.0 { -150.0 } else { gap }, y, 42.0], [150.0 - gap, 1.0, 8.0], DESK_DARK, false);
+        }
         while x < 146.0 {
             let n = hash(x as i32, row);
+            if x.abs() < gap {
+                x += 2.6;
+                continue;
+            }
             let (wide, tall) = (2.4 + 2.0 * rnd(n, 104), 8.5 + 3.5 * rnd(n, 105));
             w.boxed([x, y + 0.5, 42.5], [wide, tall, 6.5], SPINES[n % SPINES.len()], false);
             if rnd(n, 106) < 0.5 {
@@ -136,6 +143,11 @@ fn library(w: &mut World, t: f32, hollow: bool) {
     w.boxed([-55.0, 3.0, -33.0], [1.0, 0.8, 1.0], BARK, false);
     w.boxed([-72.0, 0.0, -30.0], [12.0, 0.1, 16.0], PAGE, false);
     w.sprite([-66.0, 0.2, -23.0], 0.5, &LITTLE_HEART, &BLOOMS);
+    // (Two more candles by the window's light, at the far right and far left of the desk.)
+    candle(w, [40.0, 0.0, 34.0], 7.0, t, 3);
+    candle(w, [-100.0, 0.0, 30.0], 9.0, t, 4);
+    window(w, !hollow);
+    dust(w, t);
 }
 
 /// The book itself: its covers, the two stacks of leaves with their edges, the pages with their
@@ -642,6 +654,7 @@ fn the_page_turns(cx: &mut Cx, now: &Now) {
     if turn > 0.0 && turn < 1.0 {
         turning_leaf(&mut w, turn);
     }
+    enchantment(&mut w, t, [3.5, 19.5, 6.2], smooth(now.since(0, 7) / 1.2));
     for k in 0..24 {
         w.speck([34.0 * (rnd(k, 380) - 0.5) + 2.0 * (t + k as f32).sin(), 5.0 + 20.0 * rnd(k, 381), 20.0 * (rnd(k, 382) - 0.5)], 0.18, [255, 226, 160], 0.7, true);
     }
@@ -750,6 +763,7 @@ fn the_heart_in_the_page(cx: &mut Cx, now: &Now) {
     let mut w = World::default();
     library(&mut w, t, true);
     cut_page(&mut w, eye.at, 15.0 * open);
+    enchantment(&mut w, t, [0.0, 4.0, 0.0], 1.0);
     the_shaft(&mut w, eye.at, t, 0.08 + 0.4 * fall, 1.0);
     draw(cx, &w, &eye, &VIOLET, &STILL_WORLD);
     wash(cx, holo::a(Color32::WHITE, 0.6 * (1.0 - smooth(s / 0.25))));
@@ -782,6 +796,18 @@ fn into_the_vortex(cx: &mut Cx, now: &Now) {
     let mut w = World::default();
     the_shaft(&mut w, at, t, 0.45, 2.0);
     figure(&mut w, Who::Boy, [0.0, at[1] - 36.0 + 18.0 * fall, 0.0], [0.0, 0.0, 0.0], 3.0, &Pose::fall(t), 1.0);
+    // (Magic falls with him: comets of violet light winding round his way down the shaft.)
+    let (t0, boy) = (t - s, [0.0, at[1] - 36.0 + 18.0 * fall, 0.0]);
+    let boy_y = |tm: f32| mix(18.0, -72.0, smooth((tm - t0) / 1.3)) - 36.0 + 18.0 * smooth((tm - t0) / 1.3);
+    for (k, colour) in [[200, 150, 255], [150, 190, 255], [255, 170, 240]].into_iter().enumerate() {
+        let path = move |tm: f32| {
+            let a = 4.0 * tm + TAU * k as f32 / 3.0;
+            [(5.0 + 2.5 * k as f32) * a.cos(), boy_y(tm) + 2.0, (5.0 + 2.5 * k as f32) * a.sin()]
+        };
+        trail(&mut w, &path, t, colour, 0.6);
+        w.glows.push((path(t), 10.0, colour, 0.35));
+    }
+    sparks(&mut w, boy, t, 70, 9.0);
     draw(cx, &w, &eye, &VIOLET, &STILL_WORLD);
     // (Light welling from the middle, and the word along three arms of a spiral, turning, each
     // letter turned to follow it.)
@@ -807,5 +833,118 @@ pub(super) fn spell(cx: &mut Cx, now: &Now) {
         0 => the_page_turns(cx, now),
         1 => the_heart_in_the_page(cx, now),
         _ => into_the_vortex(cx, now),
+    }
+}
+
+// ------------------------------------------------------------------------------- the window ----
+
+/// Half the width of the library's arched window.
+const WINDOW_HALF: f32 = 18.0;
+/// Where the window's straight part ends and its arch begins, and its sill.
+const WALL_Z: f32 = 50.0;
+const WINDOW_SPRING: f32 = 28.0;
+const WINDOW_SILL: f32 = 4.0;
+/// The way to the sun through the window: from behind it, a little to the side and well up.
+const WINDOW_SUN: V3 = [0.22, 0.5, 0.85];
+const WALL: Block = made([112, 74, 50], 0.14, Pattern::Planks);
+const FRAME: Block = made([70, 44, 28], 0.12, Pattern::Planks);
+/// A pane of the window: glass that shines with the morning behind it.
+const PANE: Block = Block { lit: true, ..GLASS };
+
+/// The window's height at `x` (blocks from its middle): the top of its arch.
+fn window_top(x: f32) -> f32 {
+    WINDOW_SPRING + (WINDOW_HALF * WINDOW_HALF - x * x).max(0.0).sqrt()
+}
+
+/// The back wall with its arched window of glass panes in a timber frame, a sill, and the sun
+/// that comes in through it (set only when the scene is not the hollow one).
+fn window(w: &mut World, sunny: bool) {
+    // (The wall in slices of two blocks, bare where the window opens.)
+    let mut x: f32 = -150.0;
+    while x < 150.0 {
+        let mid = x + 1.0;
+        if mid.abs() < WINDOW_HALF {
+            let top = window_top(mid);
+            w.boxed([x, -4.0, WALL_Z], [2.0, WINDOW_SILL + 4.0, 3.0], WALL, false);
+            w.boxed([x, top, WALL_Z], [2.0, 90.0 - top, 3.0], WALL, false);
+            w.boxed([x, top, WALL_Z - 1.0], [2.0, 1.8, 1.6], FRAME, false);
+            // (A pane of glass that lets the light through: not a caster of shadow.)
+            let ways = [[2.0, 0.0, 0.0], [0.0, top - WINDOW_SILL, 0.0], [0.0, 0.0, 1.0]];
+            w.cells(&[[0, 0]], [x, WINDOW_SILL, WALL_Z + 1.0], ways, 0.4, &|_| PANE, &|_| ([0.0; 3], 0.35));
+        } else {
+            w.boxed([x, -4.0, WALL_Z], [2.0, 94.0, 3.0], WALL, false);
+        }
+        x += 2.0;
+    }
+    // (The frame: two jambs, a sill and the bars that cross the panes, standing before them.)
+    for side in [-1.0f32, 1.0] {
+        w.boxed([if side < 0.0 { -WINDOW_HALF - 1.8 } else { WINDOW_HALF }, WINDOW_SILL, WALL_Z - 1.0], [1.8, WINDOW_SPRING - WINDOW_SILL, 2.0], FRAME, false);
+    }
+    w.boxed([-WINDOW_HALF - 2.0, WINDOW_SILL - 1.5, WALL_Z - 3.0], [2.0 * WINDOW_HALF + 4.0, 1.6, 5.0], FRAME, false);
+    for bar in [-9.0f32, 0.0, 9.0] {
+        w.boxed([bar - 0.5, WINDOW_SILL, WALL_Z - 0.5], [1.0, window_top(bar) - WINDOW_SILL, 1.2], FRAME, false);
+    }
+    for y in [16.0f32, WINDOW_SPRING] {
+        w.boxed([-WINDOW_HALF, y - 0.5, WALL_Z - 0.5], [2.0 * WINDOW_HALF, 1.0, 1.2], FRAME, false);
+    }
+    if sunny {
+        w.sun = Some(WINDOW_SUN);
+        // (The room bright with what the sun throws back from the page and the boards.)
+        w.glows.push(([0.0, 46.0, -10.0], 100.0, [255, 214, 160], 0.22));
+    }
+}
+
+/// Specks of dust turning slowly in the sunlight that comes in through the window: each at its
+/// own place in the world, shown only where the beam goes.
+fn dust(w: &mut World, t: f32) {
+    let to = unit(WINDOW_SUN);
+    for (x, z, n) in scatter([-60.0, 60.0], [-60.0, 48.0], 3.4, 77) {
+        let s = t * (0.12 + 0.1 * rnd(n, 78)) + TAU * rnd(n, 79);
+        let p = [x + 2.0 * s.sin(), 3.0 + 50.0 * rnd(n, 80) + 1.5 * (s * 1.7).cos(), z + 2.0 * (s * 0.8).cos()];
+        // (Back along the sun's way to the wall: does it pass through the window?)
+        let k = (WALL_Z - p[2]) / to[2];
+        let (wx, wy) = (p[0] + to[0] * k, p[1] + to[1] * k);
+        if wx.abs() < WINDOW_HALF - 1.0 && wy > WINDOW_SILL && wy < window_top(wx) {
+            w.speck(p, 0.22, [255, 232, 180], 0.5 + 0.4 * (s * 3.0).sin(), true);
+        }
+    }
+}
+
+// ------------------------------------------------------------------------------ enchantment ----
+
+/// The spell's violet lamps, runes and crystals on the pages and the comets of light that wheel
+/// about the book, `power` (0-1) as strong as the spell has grown: all of it stays in the world,
+/// the comets leaving their motes behind them where they flew.
+fn enchantment(w: &mut World, t: f32, her: V3, power: f32) {
+    // (A ring of runes of magic crystal on the pages, each a little lamp that breathes in turn.)
+    for k in 0..20 {
+        let a = TAU * k as f32 / 20.0;
+        let lit = power * (0.6 + 0.4 * (t * 2.0 - 0.7 * k as f32).sin());
+        w.boxed([26.0 * a.cos() - 0.7, 2.6, 15.0 * a.sin() - 0.7], [1.4, 0.3 + 0.5 * lit, 1.4], MAGIC, false);
+        w.glows.push(([26.0 * a.cos(), 3.4, 15.0 * a.sin()], 7.0, [176, 120, 255], 0.2 * lit));
+    }
+    // (Four crystals at the corners of the spread, of unequal height.)
+    for (k, (x, z)) in [(-30.0f32, -15.0f32), (29.0, -15.0), (-30.0, 15.0), (29.0, 15.0)].into_iter().enumerate() {
+        let high = (5.0 + 2.5 * k as f32) * power;
+        w.boxed([x - 0.8, 2.6, z - 0.8], [1.6, high, 1.6], MAGIC, false);
+        w.boxed([x - 0.4, 2.6 + high, z - 0.4], [0.8, 1.2 * power, 0.8], STARLIGHT, false);
+        w.glows.push(([x, 2.6 + high, z], 16.0, [190, 130, 255], 0.25 * power));
+    }
+    w.glows.push(([0.0, 12.0, 4.0], 50.0, [160, 100, 255], 0.14 * power));
+    w.glows.push((her, 14.0, [210, 160, 255], 0.5 * power));
+    sparks(w, her, t, (50.0 * power) as usize, 8.0);
+    // (Three comets wheeling about the book, at three heights, a trail of motes behind each.)
+    for (k, colour) in [[200, 150, 255], [150, 190, 255], [255, 170, 240]].into_iter().enumerate() {
+        let (turn, phase) = (0.8 + 0.25 * k as f32, TAU * k as f32 / 3.0);
+        let path = move |tm: f32| {
+            let a = tm * turn + phase;
+            [(30.0 - 3.0 * k as f32) * a.cos(), 7.0 + 5.0 * k as f32 + 4.0 * (tm * 1.3 + phase).sin(), 0.62 * (30.0 - 3.0 * k as f32) * a.sin()]
+        };
+        if power > 0.01 {
+            trail(w, &path, t, colour, 0.5 * power);
+            let head = path(t);
+            w.speck(head, 0.9, [255, 245, 255], power, true);
+            w.glows.push((head, 10.0, colour, 0.4 * power));
+        }
     }
 }

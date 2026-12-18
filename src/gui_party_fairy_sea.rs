@@ -24,6 +24,10 @@ const GOLD: Block = light([255, 206, 128]);
 const BEAD: Block = light([238, 160, 120]);
 /// The sea floor and its roses.
 const SEA_SAND: Block = one([226, 210, 154], 0.1);
+/// The height of the water's face over the sea floor, and the line of the hook, and a stone.
+const SURFACE: f32 = 40.0;
+const SILK: Block = light([232, 238, 252]);
+const ROCK: Block = made([104, 112, 120], 0.22, Pattern::Fine);
 const SEA_SAND_PALE: Block = one([238, 224, 172], 0.1);
 /// A rose seen from above: petals curling in to its heart, in four colourings.
 const ROSE: [&str; 7] = [".aaaaa.", "abbbbca", "abddcba", "abdcdba", "abcddba", "acbbbba", ".aaaaa."];
@@ -429,8 +433,8 @@ fn under(cx: &mut Cx, now: &Now) {
     let t = cx.t;
     let since = now.since(10, N).max(0.0);
     let near = smooth(since / 1.6);
-    let heart = Heart { at: [0.0, 15.0, 0.0], size: 1.25, yaw: 0.22 * (t * 0.8).sin(), pitch: 0.06 };
-    let eye = Eye::new(cx, [3.0 * (t * 0.35).sin(), 10.5, -46.0 + 6.0 * near], [0.0, 13.0, 0.0], 0.02 * (t * 0.5).sin());
+    let heart = Heart { at: [0.0, 13.0, 0.0], size: 1.25, yaw: 0.22 * (t * 0.8).sin(), pitch: 0.06 };
+    let eye = Eye::new(cx, [3.0 * (t * 0.35).sin(), 8.0, -44.0 + 6.0 * near], [0.0, 19.0, 0.0], 0.02 * (t * 0.5).sin());
     let mut w = World::default();
     heart.build(&mut w, &glossy([236, 88, 128], [255, 138, 170], [255, 226, 236]));
     // (A wreath of roses round its edge: blocks of red, pink and white among leaves.)
@@ -446,30 +450,51 @@ fn under(cx: &mut Cx, now: &Now) {
             w.sprites.push(Sprite { at, across: [px, 0.0, 0.0], up: [0.0, px, 0.0], rows: &ROSE, colours: &ROSE_COLOURS[[0, 1, 3, 0, 2, 1, 3][k % 7]], lit: false });
         }
     }
-    // (The line and its hook, on the heart's top.)
+    // (The silken line from the water's face down to a silver hook, the heart hanging in its bend.)
     let top = heart.world([0.0, 10.0, 0.0]);
-    w.boxed([top[0] - 0.1, top[1], top[2]], [0.2, 50.0, 0.2], GOLD, false);
-    for k in 0..=10 {
-        let a = PI * k as f32 / 10.0;
-        w.boxed([top[0] + 0.9 * a.cos() - 0.2, top[1] - 0.9 * a.sin() - 0.2, top[2] - 1.0], [0.4; 3], GOLD, false);
+    let (face, bend, r) = (SURFACE, [top[0] + 1.6, top[1] + 5.0, top[2] - 1.0], 1.6);
+    let sway = |y: f32| 0.25 * ((t * 0.9 + 0.12 * y).sin());
+    for y in (top[1] as i32 + 12..face as i32 + 2).step_by(4) {
+        w.boxed([top[0] - 0.08 + sway(y as f32), y as f32, top[2] - 1.0], [0.16, 4.0, 0.16], SILK, false);
     }
+    w.boxed([top[0] - 0.3, top[1] + 5.0, top[2] - 1.3], [0.6, 7.0, 0.6], SILVER, false);
+    // (A ring of silver holds the heart to the bend.)
+    for (x, y, wide, high) in [(-0.5, 0.0, 0.3, 3.2), (0.4, 0.0, 0.3, 3.2), (-0.5, 0.0, 1.2, 0.3), (-0.5, 2.9, 1.2, 0.3)] {
+        w.boxed([top[0] + x, top[1] + y + 0.2, top[2] - 1.3], [wide, high, 0.4], SILVER, false);
+    }
+    for (k, a) in (0..=14).map(|k| (k, PI + 3.5 * k as f32 / 14.0)) {
+        w.boxed([bend[0] + r * a.cos() - 0.3, bend[1] + r * a.sin() - 0.3, top[2] - 1.3], [0.6; 3], SILVER, false);
+        if k == 14 {
+            w.boxed([bend[0] + r * a.cos() - 0.15, bend[1] + r * a.sin() - 0.9, top[2] - 1.15], [0.3, 1.0, 0.3], SILVER, false);
+        }
+    }
+    w.boxed([top[0] - 0.7, top[1] + 12.0, top[2] - 1.3], [1.4, 0.3, 0.6], SILVER, false);
+    w.glows.push(([top[0], top[1] + 6.0, top[2] - 3.0], 8.0, [230, 246, 255], 0.3));
+    w.caustics = Some(SURFACE);
+    w.sun = Some([0.25, 1.0, 0.2]);
     // (The floor: sand, coral in clumps, kelp swaying.)
     for (x, z) in (-14..14).flat_map(|x| (-10..18).map(move |z| (x, z))) {
         w.tiles.push(([x as f32 * 4.0, 0.0, z as f32 * 4.0], 4.0, if (x + z) % 3 == 0 { SEA_SAND_PALE } else { SEA_SAND }));
     }
-    for (x, z, n) in scatter([-42.0, 42.0], [-6.0, 44.0], 3.6, 251) {
+    for (x, z, n) in scatter([-48.0, 48.0], [-8.0, 46.0], 3.4, 251) {
         let (cell, r) = ([x.floor() as i32, z.floor() as i32], rnd(n, 252));
-        if r < 0.5 {
+        if r < 0.3 {
             for (dx, dz) in (0..2).flat_map(|dx| (0..2).map(move |dz| (dx, dz))) {
                 for y in 0..1 + (rnd(n + dx as usize * 3 + dz as usize, 253) * 2.6) as i32 {
                     w.put([cell[0] + dx, y, cell[1] + dz], CORAL[(n + (dx + dz) as usize) % 4]);
                 }
             }
-        } else if r < 0.7 {
-            for y in 0..6 {
-                let sway = (t * 1.1 + y as f32 * 0.4 + n as f32).sin() * 0.12 * y as f32;
-                w.boxed([x + sway, y as f32, z], [0.6, 1.0, 0.6], KELP, false);
+        } else if r < 0.55 {
+            // (Kelp: a stalk of fronds, taller and swaying more toward the top.)
+            for y in 0..6 + (rnd(n, 256) * 9.0) as i32 {
+                let sway = (t * 0.9 + y as f32 * 0.35 + n as f32).sin() * 0.09 * y as f32;
+                w.boxed([x + sway, y as f32, z + 0.4 * sway], [0.6, 1.0, 0.6], KELP, false);
             }
+        } else if r < 0.68 {
+            // (A rock with a smaller one leaning on it.)
+            let big = 1.2 + 1.6 * rnd(n, 257);
+            w.boxed([x, 0.0, z], [big * 1.3, big, big], ROCK, false);
+            w.boxed([x + big, 0.0, z + 0.3], [big * 0.6, big * 0.55, big * 0.6], ROCK, false);
         }
     }
     // (Fish going by, bubbles going up.)
@@ -479,12 +504,17 @@ fn under(cx: &mut Cx, now: &Now) {
         let at = [-x * way, 3.0 + 16.0 * rnd(k, 245), -4.0 + 30.0 * rnd(k, 246)];
         w.sprites.push(Sprite { at, across: [0.5 * way, 0.0, 0.0], up: [0.0, 0.5, 0.0], rows: &FISH, colours: &BLOOMS, lit: false });
     }
-    for k in 0..90 {
-        let y = (t * (2.0 + 2.0 * rnd(k, 247)) + 40.0 * rnd(k, 248)).rem_euclid(40.0);
-        w.speck([(rnd(k, 249) - 0.5) * 70.0 + (t * 1.5 + k as f32).sin() * 0.6, y, -12.0 + 30.0 * rnd(k, 250)], 0.3 + 0.3 * rnd(k, 255), [214, 240, 255], 0.55, false);
+    // (Bubbles: a stream at home in some of the world's squares, rising wobbling to the face.)
+    for (x, z, n) in scatter([-40.0, 40.0], [-8.0, 36.0], 5.0, 261).filter(|(_, _, n)| n % 3 != 0) {
+        for j in 0..4 {
+            let life = 7.0 + 5.0 * rnd(n + j, 262);
+            let y = ((t / life + rnd(n + j, 263)).fract()) * (SURFACE + 2.0);
+            let edge = 1.0 - smooth((x.abs() - 32.0) / 8.0);
+            w.speck([x + 0.5 * (t * 1.3 + y * 0.6 + j as f32).sin(), y, z + 0.3 * j as f32], 0.22 + 0.2 * rnd(n + j, 264), [214, 240, 255], 0.6 * edge * (1.0 - smooth((y - SURFACE + 3.0) / 3.0)), false);
+        }
     }
-    w.glows.push(([0.0, 12.0, -6.0], 20.0, [255, 150, 190], 0.14));
-    let air = Air { sky: [[28, 96, 186], [96, 176, 232]], haze: [66, 146, 214], fades: [18.0, 96.0], light: [0.96, 1.0, 1.0], stars: false, moon: false };
+    w.glows.push(([0.0, 13.0, -9.0], 24.0, [255, 170, 200], 0.34));
+    let air = Air { sky: [[28, 96, 186], [96, 176, 232]], haze: [66, 146, 214], fades: [18.0, 96.0], light: [0.9, 1.0, 1.0], stars: false, moon: false };
     draw(cx, &w, &eye, &air, &STILL_WORLD);
     surface(cx, t);
     rays(cx, t, Color32::from_rgb(200, 240, 255));

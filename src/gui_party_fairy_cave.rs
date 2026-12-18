@@ -27,7 +27,6 @@ const MOSS_WORD: Block = Block { top: [188, 238, 104], ..made([124, 200, 64], 0.
 const OAK_WORD: Block = made([208, 162, 98], 0.12, Pattern::Planks);
 const MOSS_STONE: Block = Block { rim: Some([126, 196, 74]), top: [126, 196, 74], ..made([206, 208, 202], 0.12, Pattern::Cut) };
 const LUSH: Block = made([88, 150, 62], 0.24, Pattern::Fine);
-const LUSH_DARK: Block = made([60, 112, 52], 0.26, Pattern::Leaves);
 const FLOOR_STONE: Block = made([84, 88, 86], 0.2, Pattern::Stone);
 const PETAL_PINK: Block = one([250, 168, 204], 0.12);
 const PETAL_WHITE: Block = one([248, 242, 242], 0.1);
@@ -36,6 +35,14 @@ const FALL_WORDS: [Block; 5] = [CALCITE, GLOW_AMETHYST, MOSS_WORD, OAK_WORD, MOS
 
 /// A lush cave: dark teal and green, the light of berries and lanterns the only warmth.
 const CAVE: Air = Air { sky: [[10, 18, 20], [34, 56, 52]], haze: [34, 62, 58], fades: [22.0, 100.0], light: [1.0, 1.0, 0.9], stars: false, moon: false };
+
+/// The morning above the clouds: a low warm sun, a deep blue sky going to gold at the horizon.
+const GOLD: Air = Air { sky: [[96, 140, 214], [255, 190, 120]], haze: [255, 204, 150], fades: [60.0, 340.0], light: [1.0, 0.86, 0.66], stars: false, moon: false };
+/// The way to that sun.
+const SUN_LOW: V3 = [0.6, 0.5, -0.55];
+/// Where the shaft begins under the clouds.
+const MOUTH: f32 = -34.0;
+const CLOUD: Block = Block { top: [255, 252, 244], side: [255, 226, 200], low: [238, 188, 188], rim: None, grain: 0.05, pattern: Pattern::Fine, lit: true };
 
 const FERNS: [(u8, [u8; 4]); 2] = [(b'l', [104, 184, 64, 255]), (b's', [60, 126, 46, 255])];
 
@@ -82,12 +89,12 @@ fn dripstone(w: &mut World, top: V3, n: usize) {
 /// moss, ledges carpeted in moss with azalea bushes, ferns, curtains of vines with glow berries and
 /// a few clusters of dripstone under them; thin waterfalls and clusters of amethyst. `rough` adds
 /// chunks on the face of the rock (for a near look).
-fn wall(w: &mut World, fy: f32, reach: f32, rough: bool) {
+fn wall(w: &mut World, fy: f32, reach: f32) {
     const N: usize = 40;
     const BAND: f32 = 8.0;
-    // (Only below the rim: above it is the cave, not the shaft.)
+    // (Only below the clouds: above them is the sky, not the shaft.)
     // (And above the floor: the floor is drawn first, so a wall under it would show through.)
-    let (low, high) = ((fy - reach).clamp(FLOOR, -6.0), (fy + reach).clamp(FLOOR + 6.0, 0.0));
+    let (low, high) = ((fy - reach).clamp(FLOOR, MOUTH - 6.0), (fy + reach).clamp(FLOOR + 6.0, MOUTH));
     let (fy, reach) = ((low + high) / 2.0, (high - low) / 2.0);
     let (lo, hi) = (((fy - reach) / BAND).floor() as i32, ((fy + reach) / BAND).ceil() as i32);
     for (j, k) in (lo..hi).flat_map(|j| (0..N).map(move |k| (j, k))) {
@@ -95,7 +102,7 @@ fn wall(w: &mut World, fy: f32, reach: f32, rough: bool) {
         let a = (k as f32 + 0.5) * TAU / N as f32;
         // (Moss grows in patches three columns wide, not block by block.)
         let block = match (rnd(hash(j, k as i32 / 3), 17), n % 16) {
-            (m, _) if m < 0.5 || j == -1 => MOSS_WALL,
+            (m, _) if m < 0.5 || j == (MOUTH / BAND) as i32 - 1 => MOSS_WALL,
             (m, 0..=1) if m > 0.7 => COPPER_ROCK,
             (_, 2..=4) => SLATE,
             _ => DEEPSLATE,
@@ -104,7 +111,7 @@ fn wall(w: &mut World, fy: f32, reach: f32, rough: bool) {
         // (A block under the rim, so that the moss floor of the cave is the one thing at its height.)
         w.boxed([x - 2.6, j as f32 * BAND - 1.0, z - 2.6], [5.2, BAND, 5.2], block, false);
         // (Rough chunks on its face, so that the wall is not a smooth drum of big plates.)
-        for m in 0..if rough { 3 } else { 0 } {
+        for m in 0..3 {
             let q = n + m * 31;
             let (s, y) = (1.4 + 1.6 * rnd(q, 51), j as f32 * BAND + (BAND - 2.0) * rnd(q, 52));
             let [px, _, pz] = ring(R + 0.2 + 1.2 * rnd(q, 53), a + (rnd(q, 54) - 0.5) * 0.12, 0.0);
@@ -169,7 +176,7 @@ fn word_of(w: &mut World, c: &Cut, foot: V3, ways: [V3; 3], deep: f32, fall: f32
 fn rail(w: &mut World, fy: f32, reach: f32) {
     const SLOPE: f32 = 0.37;
     const AT: f32 = R - 4.5;
-    let (lo, hi) = ((-(fy + reach).min(0.0) / SLOPE).floor() as i32, (-(fy - reach).clamp(FLOOR + 16.0, 0.0) / SLOPE).ceil() as i32);
+    let (lo, hi) = ((-(fy + reach).min(MOUTH) / SLOPE).floor() as i32, (-(fy - reach).clamp(FLOOR + 16.0, MOUTH) / SLOPE).ceil() as i32);
     for m in lo..hi {
         let (a, y) = (0.4 + m as f32 / AT, -(m as f32) * SLOPE);
         let [x, _, z] = ring(AT, a, y);
@@ -256,117 +263,134 @@ fn fall_eye(tau: f32, d: f32, since_land: f32) -> (V3, V3) {
 /// Where he lies at the bottom.
 const REST: V3 = [1.6, FLOOR - 0.5, -8.0];
 
-/// The rim of the shaft: a lush cave, the shaft a round hole in the moss, and the boy at its
-/// edge with the words standing on the ground round it, two beside him and the rest along the far
-/// rim, none covering another. On the last word he steps off and the eye tips over the edge to
-/// look down.
+/// How high one step of the stair rises, and how many steps one word lifts him.
+const RISE: f32 = 2.33;
+const FLIGHT: f32 = 3.0;
+
+/// Where the stair's stone `k` steps below its top one lies from that one (negative: above it): the
+/// stair winds across the picture as it climbs.
+fn step(k: f32) -> V3 {
+    let a = 0.45 * k;
+    [8.5 * a.sin(), -RISE * k, 2.0 * (1.0 - a.cos())]
+}
+
+/// The stair's floating stones, those `ks` steps below the top one (which stands at `top`): each a
+/// mossy block over a hanging heap of rock, now and then with a fern or a glow mushroom on it.
+fn stair(w: &mut World, top: V3, ks: std::ops::Range<i32>) {
+    for k in ks {
+        let [x, y, z] = add(top, step(k as f32));
+        w.boxed([x - 1.8, y - 0.9, z - 1.6], [3.6, 0.9, 3.2], CUT_STONE, false);
+        w.boxed([x - 1.2, y - 2.0, z - 1.0], [2.4, 1.1, 2.0], DEEPSLATE, false);
+        w.boxed([x - 0.6, y - 3.0, z - 0.5], [1.2, 1.0, 1.0], SLATE, false);
+        match hash(k, 61) % 3 {
+            0 => w.sprite([x, y, z + 0.4], 0.26, &FERN, &FERNS),
+            1 => w.sprite([x + 0.6, y, z], 0.26, &GLOW_SHROOM, &GLOW_SHROOMS),
+            _ => {}
+        }
+    }
+}
+
+/// The top stone, its edge a block beyond where he stands at `at`, rock hanging under it.
+fn summit(w: &mut World, at: V3) {
+    w.boxed([at[0] - 11.0, at[1] - 1.6, at[2] - 4.5], [11.8, 1.6, 9.0], CUT_STONE, false);
+    w.boxed([at[0] - 9.0, at[1] - 3.6, at[2] - 3.0], [8.0, 2.0, 6.0], DEEPSLATE, false);
+    w.boxed([at[0] - 6.0, at[1] - 6.0, at[2] - 2.0], [3.5, 2.4, 3.0], SLATE, false);
+}
+
+/// A shelf of stone for a word to stand on, `wide` blocks across, centred at `at`, with a lantern
+/// at its end.
+fn shelf(w: &mut World, at: V3, wide: f32) {
+    w.boxed([at[0] - wide / 2.0, at[1] - 1.2, at[2] - 3.0], [wide, 1.2, 6.0], CUT_STONE, false);
+    w.boxed([at[0] - wide / 3.0, at[1] - 3.0, at[2] - 2.0], [wide * 0.66, 1.8, 4.0], DEEPSLATE, false);
+    w.boxed([at[0] - wide / 6.0, at[1] - 5.0, at[2] - 1.0], [wide / 3.0, 2.0, 2.0], SLATE, false);
+    let lamp = [at[0] + wide / 2.0 - 1.0, at[1], at[2] - 2.0];
+    w.boxed([lamp[0] - 0.25, lamp[1], lamp[2] - 0.25], [0.5, 2.2, 0.5], POST, false);
+    w.boxed([lamp[0] - 0.4, lamp[1] + 2.2, lamp[2] - 0.4], [0.8, 0.8, 0.8], BERRY, false);
+    w.glows.push((add(lamp, [0.0, 2.6, 0.0]), 10.0, [255, 190, 100], 0.3));
+}
+
+/// A puff of cloud `wide` blocks across with its flat base at `y`.
+fn puff(w: &mut World, x: f32, y: f32, z: f32, wide: f32, n: usize) {
+    let h = 0.3 * wide;
+    w.boxed([x - wide / 2.0, y, z - 0.4 * wide], [wide, h, 0.8 * wide], CLOUD, false);
+    w.boxed([x - 0.3 * wide + 0.2 * wide * (rnd(n, 74) - 0.5), y + h, z - 0.2 * wide], [0.55 * wide, 0.7 * h, 0.45 * wide], CLOUD, false);
+}
+
+/// The ascent: a winding stair of floating mossy stones rising out of a sea of golden clouds in
+/// the low morning sun; she floats a step ahead and lifts him, a flight on each word, and each
+/// word stands on a shelf of stone a flight higher than the one before. On the last he stands at
+/// the edge of the topmost stone, the clouds far below.
 pub(super) fn edge(cx: &mut Cx, now: &Now) {
     let t = now.t;
-    let (first, last) = (now.words.first().map_or(t, |w| w.from), now.words.last().map_or(t, |w| w.from));
-    let step = t - last - 0.12;
-    let go = smooth(step / 0.3);
-    let drop = (step - 0.3).max(0.0);
-    let stand = [0.0, 0.0, -(R + 1.2) + 3.0 * go];
-    // (He leaps out over the hole, and falls.)
-    let at = add(stand, [-5.0 * smooth(drop / 0.9), -12.0 * drop * drop, 10.0 * smooth(drop / 0.9)]);
-    // (From behind and above, far enough back to see the words; then it rises over his head and tips down the shaft.)
-    let push = smooth((t - first) / 3.5);
-    let tip = smooth((step - 0.2) / 1.0);
-    let base = [0.0, 11.0, -(R + 31.0) + 5.0 * push];
-    let from = lerp(base, add(at, [3.0, 10.0, -9.0]), tip);
-    let to = lerp(add(stand, [0.0, 12.0, 30.0]), add(at, [0.0, -8.0, 2.0]), tip);
+    let words = now.words.len().max(1);
+    let top = [0.0, RISE * FLIGHT * words as f32, -4.0];
+    // (How many steps under the top stone he is at a moment: each word lifts him a flight.)
+    let below = |at: f32| FLIGHT * (words as f32 - now.words.iter().map(|w| smooth((at - w.from) / 0.55)).sum::<f32>());
+    let boy_at = |at: f32| {
+        let k = below(at);
+        add(add(top, step(k)), [0.0, 0.9 * (PI * k.fract()).sin(), 0.0])
+    };
+    let her_at = |at: f32| add(add(top, step(below(at) - 2.3)), [0.0, 2.6 + 0.3 * (at * 3.0).sin(), 0.0]);
+    let (b, her) = (boy_at(t), her_at(t));
+    let lifted = (boy_at(t + 0.1)[1] - b[1]).abs() > 0.01;
+    // (From the front and a little below, following him up; at the end it rises over the edge.)
+    let fin = smooth((t - (now.end() - 1.6)) / 1.6);
+    let from = [0.6 * b[0] + 6.0 * fin, b[1] + 9.0 + 8.0 * fin, b[2] - 38.0 + 8.0 * fin];
+    let to = [0.7 * b[0] + 4.0 * fin, b[1] + 5.0 - 6.0 * fin, b[2] + 30.0];
     let eye = Eye::new(cx, from, to, 0.0);
     let mut w = World::default();
-    wall(&mut w, -16.0, if tip > 0.3 { 48.0 } else { 14.0 }, tip > 0.3);
-    // (The mossy floor of the cave about the hole, with ferns and glow mushrooms on it.)
-    let ground = |x: i32, z: i32| {
-        let (fx, fz) = (x as f32 + 0.5, z as f32 + 0.5);
-        (fx * fx + fz * fz > R * R).then(|| match hash(x, z) % 9 {
-            0 => MOSSY,
-            1 => FLOOR_STONE,
-            2 | 3 => LUSH_DARK,
-            _ => LUSH,
-        })
-    };
-    w.floor([-68.0, 68.0], [-62.0, 68.0], 0.0, eye.at, &ground);
-    undergrowth(&mut w, 0.0, [-64.0, 64.0], [-58.0, 64.0], 8.0, &|x, z| x * x + z * z > (R + 1.5) * (R + 1.5) && far([x, 0.0, z], eye.at) < 90.0);
-    // (Azalea bushes in clumps, kept clear of the two places the words stand.)
-    for (x, z, n) in scatter([-60.0, 60.0], [-52.0, 60.0], 18.0, 83) {
-        if x * x + z * z > (R + 5.0) * (R + 5.0) && !(-40.0..-22.0).contains(&z) && !(26.0..42.0).contains(&z) && far([x, 0.0, z], eye.at) > 14.0 {
-            azalea(&mut w, [x, 0.0, z], 1.2 + rnd(n, 94), n);
-        }
+    w.sun = Some(SUN_LOW);
+    // (No drifting cloud layer: it would hang at his height, a dark ceiling; the sea of puffs is
+    // the clouds here.)
+    stair(&mut w, top, -1..(FLIGHT as i32 * words as i32 + 5));
+    summit(&mut w, top);
+    // (The sea of clouds under the stair, and clouds round it, behind the words and off to the sides.)
+    for (x, z, n) in scatter([-100.0, 100.0], [-30.0, 150.0], 16.0, 71) {
+        puff(&mut w, x, -26.0 + 6.0 * rnd(n, 72), z, 14.0 + 10.0 * rnd(n, 73), n);
     }
-    // (The far wall of the cave round the rim: the same dark rock under moss, higher, with vines.)
-    // (Boxes eight blocks across and high: bigger ones are cut into several.)
-    for (j, k) in (0..6).flat_map(|j| (0..54).map(move |k| (j, k))) {
-        let n = hash(j, k + 400);
-        let a = (k as f32 + 0.5) * TAU / 54.0;
-        let r = 66.0 + 6.0 * rnd(n, 12);
-        let [x, _, z] = ring(r, a, 0.0);
-        let block = match (rnd(hash(j, k / 2 + 400), 17), n % 6) {
-            (m, _) if m < 0.5 => MOSS_WALL,
-            (_, 0) => SLATE,
-            _ => DEEPSLATE,
-        };
-        w.boxed([x - 4.0, j as f32 * 8.0, z - 4.0], [8.0, 8.0, 8.0], block, false);
-        if j > 1 && rnd(n, 24) < 0.3 {
-            let [vx, _, vz] = ring(r - 4.2, a, 0.0);
-            curtain(&mut w, [vx, j as f32 * 8.0 + 8.0, vz], [-a.sin(), 0.0, a.cos()], 4, n);
-        }
+    for (x, z, n) in scatter([-140.0, 140.0], [40.0, 170.0], 34.0, 75).chain(scatter([-130.0, 130.0], [-20.0, 40.0], 30.0, 76).filter(|p| p.0.abs() > 60.0)) {
+        puff(&mut w, x, top[1] * rnd(n, 77) - 10.0, z, 20.0 + 14.0 * rnd(n, 73), n);
     }
-    // (Dripstone and vines with glow berries hanging from the roof of the cave.)
-    for (x, z, n) in scatter([-64.0, 64.0], [-20.0, 62.0], 11.0, 67) {
-        if n % 7 == 0 {
-            dripstone(&mut w, [x, 45.0, z], n);
-        } else {
-            curtain(&mut w, [x, 45.0, z], [1.0, 0.0, 0.0], 2, n);
-        }
-    }
-    // (The words, as mossy stone and calcite, chunky, standing on the ground: the first two beside
-    // him, one each side; the others side by side along the far rim, each size as big as it can be.)
-    let cuts: Vec<_> = now.words.iter().map(|word| cut(&word.text)).collect();
-    let view = 2.0 * (FOV / 2.0).tan() * cx.half.x / cx.half.y;
-    let (near, far_row) = (cuts.iter().take(2), cuts.iter().skip(2));
-    let (near_d, far_d) = (24.0, 90.0);
-    // (Beside him out to the edge of the screen there: on a narrow screen the gap and the margin
-    // shrink with it, so the words get smaller but never turn over.)
-    let half = 0.5 * view * near_d;
-    let gap = (0.3 * half).min(6.0);
-    let near_size = near.map(|c| (half - gap - (0.15 * half).min(3.5)) / c.wide.max(1.0)).fold(0.9f32, f32::min);
-    let far_len = far_row.clone().map(|c| c.wide + 3.0).sum::<f32>().max(1.0);
-    // (Inside the far wall of the cave, which stands about 60 blocks from the middle.)
-    let far_size = (0.8 * view * far_d / far_len).min(100.0 / far_len).min(2.0);
-    let mut x_far = -far_len * far_size / 2.0;
-    for (k, (word, c)) in now.words.iter().zip(&cuts).enumerate() {
-        let (size, foot) = if k < 2 {
-            let len = c.wide * near_size;
-            let side = if k == 0 { -1.0 } else { 1.0 };
-            (near_size, [side * (gap + len / 2.0), 2.0 * near_size, -(R + 2.0)])
-        } else {
-            let len = c.wide * far_size;
-            let x = x_far + len / 2.0;
-            x_far += len + 3.0 * far_size;
-            (far_size, [x, 2.0 * far_size, R + 5.0])
-        };
+    // (The words, as mossy stone and calcite, each on a shelf beside the stone he reaches with it.)
+    for (k, word) in now.words.iter().enumerate() {
+        let c = cut(&word.text);
+        let size = (20.0 / c.wide.max(1.0)).min(1.2);
+        let stone = add(top, step(FLIGHT * (words - 1 - k) as f32));
+        let at = [stone[0] + if k % 2 == 0 { 16.0 } else { -16.0 }, stone[1], 6.0];
+        shelf(&mut w, at, 26.0);
         let since = t - word.from;
-        // (Far off the haze eats the stone, so the far words shine of their own.)
-        let block = Block { lit: k >= 2, ..if k % 2 == 0 { MOSS_STONE } else { CALCITE } };
+        let foot = [at[0], at[1] + 2.0 * size, at[2] - 1.5];
         w.glows.push((add(foot, [0.0, 3.0 * size, -3.0 * size]), c.wide * size * 0.5 + 6.0, [236, 244, 210], 0.22 * smooth(since / 0.4)));
         if since >= 0.0 {
-            word_of(&mut w, c, foot, [[size, 0.0, 0.0], [0.0, size, 0.0], [0.0, 0.0, 1.0]], 1.5 * size, 7.0 * size, since, &|_| block);
+            let block = if k % 2 == 0 { MOSS_STONE } else { CALCITE };
+            word_of(&mut w, &c, foot, [[size, 0.0, 0.0], [0.0, size, 0.0], [0.0, 0.0, 1.0]], 1.5 * size, 7.0 * size, since, &|_| block);
         }
     }
-    // (The boy at the edge, his back to the eye, looking down; then stepping off.)
-    let pose = if drop > 0.0 { Pose::fall(t) } else { Pose { head: [0.0, -0.5 * (1.0 - go)], ..Pose::walk(t, 3.0, 0.5 * go) } };
-    figure(&mut w, Who::Boy, at, [PI, -0.5 * smooth(drop / 0.5), 0.0], 2.2, &pose, 1.0);
-    w.blobs.push((stand, 1.8));
-    if tip > 0.3 {
-        bottom(&mut w, eye.at);
+    // (Him, lifted by her from stone to stone, then standing at the edge looking out; her light
+    // before him and a trail of it in the air behind her.)
+    let pose = if lifted { Pose::fly(t) } else { Pose::walk(t, 1.0, 0.0) };
+    let ahead = if lifted { sub(boy_at(t + 0.1), b) } else { [1.0, 0.0, 0.0] };
+    figure(&mut w, Who::Boy, b, [yaw_to(ahead), 0.0, 0.0], 3.0, &pose, 1.0);
+    winged(&mut w, her, yaw_to(sub(b, her)), t, 3.0);
+    w.glows.push((her, 18.0, [255, 226, 150], 0.5));
+    trail(&mut w, &her_at, t, [255, 226, 150], 0.35);
+    petals(&mut w, b, t, [255, 226, 150]);
+    w.blobs.push(([b[0], b[1] + 0.02, b[2]], 1.8));
+    draw(cx, &w, &eye, &GOLD, &STILL_WORLD);
+    rays(cx, t, holo::a(Color32::from_rgb(255, 214, 140), 0.5));
+    vignette(cx, 0.5);
+}
+
+/// The air `m` of the way from `a` to `b`.
+fn blended(a: &Air, b: &Air, m: f32) -> Air {
+    let colour = |a: [u8; 3], b: [u8; 3]| -> [u8; 3] { std::array::from_fn(|k| mix(f32::from(a[k]), f32::from(b[k]), m) as u8) };
+    Air {
+        sky: [colour(a.sky[0], b.sky[0]), colour(a.sky[1], b.sky[1])],
+        haze: colour(a.haze, b.haze),
+        fades: [mix(a.fades[0], b.fades[0], m), mix(a.fades[1], b.fades[1], m)],
+        light: std::array::from_fn(|k| mix(a.light[k], b.light[k], m)),
+        ..*a
     }
-    sparks(&mut w, [0.0, 6.0, 4.0], t, 26, 30.0);
-    draw(cx, &w, &eye, &Air { fades: [90.0, 260.0], ..CAVE }, &STILL_WORLD);
-    rays(cx, t, holo::a(Color32::from_rgb(230, 220, 160), 0.5));
-    vignette(cx, 0.7);
 }
 
 /// The fall: down the shaft past the words, each of a stone of its own, the camera following,
@@ -384,9 +408,29 @@ pub(super) fn fall(cx: &mut Cx, now: &Now) {
     let lie = smooth(since_land / 0.25);
     let eye = Eye::new(cx, from, to, 0.04 * (1.0 - lie) * (tau * 1.3).sin());
     let mut w = World::default();
+    w.sun = Some(SUN_LOW);
     let fy = from[1] - 6.0;
-    wall(&mut w, fy, 46.0, true);
+    wall(&mut w, fy, 46.0);
     rail(&mut w, fy, 44.0);
+    // (She dives a little ahead of him, a few blocks to the side.)
+    let her_at = |at: f32| add(falling(at - start + 0.3, d), [2.8, 3.0, 1.0]);
+    // (The top stone he stepped off and the stair under it, the sea of clouds he falls into
+    // through a gap, and wisps of it in the gap.)
+    if from[1] > MOUTH - 30.0 {
+        let top = [-8.0, 0.0, -8.0];
+        summit(&mut w, top);
+        stair(&mut w, top, 1..9);
+        for (x, z, n) in scatter([-110.0, 110.0], [-110.0, 110.0], 20.0, 71) {
+            if (x + 2.0).hypot(z + 10.0) > 40.0 && far([x, MOUTH, z], eye.at) < 110.0 {
+                puff(&mut w, x, MOUTH - 6.0 + 8.0 * rnd(n, 72), z, 14.0 + 10.0 * rnd(n, 73), n);
+            }
+        }
+        for (x, z, n) in scatter([-35.0, 35.0], [-45.0, 25.0], 9.0, 78) {
+            if (18.0..34.0).contains(&(x + 1.0).hypot(z + 11.0)) {
+                puff(&mut w, x, -8.0 - 40.0 * rnd(n, 79), z, 4.0 + 4.0 * rnd(n, 73), n);
+            }
+        }
+    }
     // (The first four words arrive each wholly in the picture, a third of its width, lower and
     // further right than the one before; they hang with the camera for a moment, then it passes.)
     const AT: [[f32; 2]; 4] = [[-0.3, -0.1], [0.28, 0.0], [-0.26, -0.14], [0.16, -0.2]];
@@ -421,7 +465,7 @@ pub(super) fn fall(cx: &mut Cx, now: &Now) {
         word_of(&mut w, c, foot, [times(right, s), times(up, s), ahead], 1.5 * s, 8.0 * s, since, block);
     }
     let said = [Said { cut: cut(now.text(4, 5)), from: t - now.since(4, 5), foot: [0.0, FLOOR, 6.0], block: FALL_WORDS[4] }];
-    build_words(&mut w, &said, t, false, false);
+    build_words(&mut w, &said, t, false);
     if fy < FLOOR + 70.0 {
         bottom(&mut w, eye.at);
     }
@@ -461,7 +505,15 @@ pub(super) fn fall(cx: &mut Cx, now: &Now) {
     }
     w.blobs.push(([b[0], FLOOR + 0.02, b[2]], 1.6));
     sparks(&mut w, add(b, [4.0, -2.0, 8.0]), t, 22, 22.0);
-    draw(cx, &w, &eye, &CAVE, &STILL_WORLD);
+    // (Her light and petals streaming past him in the air: left where she was, so that he drops
+    // through them, and petals in the air all about.)
+    let her = her_at(t);
+    winged(&mut w, her, yaw_to(sub(b, her)), t, 1.6);
+    w.glows.push((her, 16.0, [255, 226, 150], 0.5));
+    trail(&mut w, &her_at, t, [255, 226, 150], 0.4);
+    trail(&mut w, &|at| add(her_at(at), [-0.8, 0.4, 0.5]), t, [252, 170, 208], 0.3);
+    petals(&mut w, b, t, [250, 170, 208]);
+    draw(cx, &w, &eye, &blended(&GOLD, &CAVE, smooth((-from[1] - 20.0) / 50.0)), &STILL_WORLD);
     // (The amethyst word's bloom: a violet haze about it on the screen.)
     if let Some((p, z)) = glow.and_then(|m| eye.see(m)) {
         for (strong, reach) in [(0.1, 0.9), (0.28, 0.4)] {

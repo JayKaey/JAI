@@ -37,7 +37,9 @@ const LEAVES: [Block; 4] = [BLOSSOM, LEAF, AUTUMN, SNOWY];
 const GROUNDS: [Block; 4] = [GRASS, GRASS, GRASS_DRY, SNOW];
 const ROOFS: [Block; 4] = [ROOF, ROOF, ROOF, ROOF_SNOW];
 /// What falls in each season: petals, nothing, leaves, snow.
-const FALLING: [[u8; 3]; 4] = [[250, 190, 216], [255, 244, 200], [228, 132, 40], [255, 255, 255]];
+/// The way to the sun at the road's dusk (not as a unit: low over the horizon ahead, a little to the left).
+const SETTING: V3 = [-0.25, 0.12, 1.0];
+const FALLING: [u8; 3] = [250, 190, 216];
 
 /// `a` to `b` by `x`, colour by colour.
 fn blend(a: [u8; 3], b: [u8; 3], x: f32) -> [u8; 3] {
@@ -112,7 +114,7 @@ fn house(w: &mut World, [x, z]: [i32; 2], [wide, deep, high]: [i32; 3], walls: B
         w.put([x + wide - 2, high + dy, z + deep - 2], OLD_STONE);
     }
     if night > 0.5 {
-        w.glows.push(([x as f32 + wide as f32 / 2.0, 1.6, z as f32 - 1.0], 7.0, [255, 190, 100], 0.25 * night));
+        w.glows.push(([x as f32 + wide as f32 / 2.0, 1.6, z as f32 - 1.0], 8.0, [255, 190, 100], 0.5 * night));
     }
 }
 
@@ -182,7 +184,7 @@ fn village(w: &mut World, eye: V3, t: f32, season: f32, night: f32) {
         let at = [4.0, 0.0, 14.0 + 14.0 * k as f32];
         w.boxed(at, [0.3, 2.6, 0.3], BARK, false);
         w.boxed(add(at, [-0.1, 2.6, -0.1]), [0.5, 0.5, 0.5], LANTERN, false);
-        w.glows.push((add(at, [0.1, 2.8, 0.1]), 8.0, [255, 196, 110], 0.2 * night));
+        w.glows.push((add(at, [0.1, 2.8, 0.1]), 11.0, [255, 196, 110], 0.5 * night));
     }
     w.floor([-100.0, 100.0], [-24.0, 160.0], 0.0, eye, &|x, z| {
         let (xf, zf) = (x as f32 + 0.5, z as f32 + 0.5);
@@ -214,10 +216,12 @@ fn village(w: &mut World, eye: V3, t: f32, season: f32, night: f32) {
     if s < 2 {
         flowers(w, [0.0, 0.0, 30.0], eye, [&FLOWER, &TULIP, &TUFT]);
     }
-    if s == 1 {
-        butterflies(w, [0.0, 6.0, 30.0], t);
-    } else {
-        petals(w, [0.0, 12.0, 36.0], t, FALLING[s]);
+    match s {
+        0 => petals(w, [0.0, 12.0, 36.0], t, FALLING),
+        1 => butterflies(w, eye, t, &|_, _| Some(0.0)),
+        // (Autumn leaves tumble down on the wind; the winter's snow falls slow and straight.)
+        2 => falling(w, eye, t, 1.7, 1.6, 0.4, &[[228, 132, 40], [196, 84, 28], [236, 178, 60]]),
+        _ => falling(w, eye, t, 0.9, 0.35, 0.3, &[[255, 255, 255], [226, 236, 252]]),
     }
     // (Smoke from each chimney.)
     for (k, ([x, z], [wide, deep, high])) in houses.into_iter().enumerate() {
@@ -226,6 +230,21 @@ fn village(w: &mut World, eye: V3, t: f32, season: f32, night: f32) {
             let top = [(x + wide - 2) as f32 + 0.5, (high + deep / 2 + 3) as f32 + 6.0 * age, (z + deep - 2) as f32 + 0.5];
             w.speck(add(top, [age * 2.0, 0.0, 0.0]), 0.5 + age, [214, 214, 220], 0.5 * (1.0 - age), false);
         }
+    }
+}
+
+/// Leaves or flakes falling through the air about `eye`, each in a cell of the world's grid (so
+/// that they stay where they are while the eye moves through them): `speed` blocks a second down,
+/// `sway` blocks to either side, `size` blocks wide, one of `colours` each, fading at the edge of
+/// the area.
+fn falling(w: &mut World, eye: V3, t: f32, speed: f32, sway: f32, size: f32, colours: &[[u8; 3]]) {
+    const FALL: f32 = 22.0;
+    for (x, z, n) in scatter([eye[0] - 42.0, eye[0] + 42.0], [eye[2] - 12.0, eye[2] + 60.0], 4.4, 440) {
+        let s = t * speed + FALL * rnd(n, 441);
+        let fall = s % FALL;
+        let at = [x + sway * (s * 0.7 + n as f32).sin() + 0.4 * fall * sway, FALL - fall, z + sway * (s * 0.5 + 2.0 * n as f32).cos()];
+        let edge = 1.0 - smooth((far([at[0], 0.0, at[2]], [eye[0], 0.0, eye[2]]) - 34.0) / 12.0);
+        w.speck(at, size * (0.7 + 0.6 * rnd(n, 442)), colours[n % colours.len()], 0.95 * edge * smooth((FALL - fall) / 2.0).min(1.0) * smooth(fall / 1.5), true);
     }
 }
 
@@ -241,9 +260,13 @@ pub(super) fn years(cx: &mut Cx, now: &Now) {
     let eye = Eye::new(cx, lerp([-36.0, 20.0, -10.0], [-12.0, 9.0, -2.0], smooth(p)), lerp([0.0, 7.0, 40.0], [0.0, 5.0, 40.0], p), 0.0);
     let mut w = World::default();
     village(&mut w, eye.at, now.t, p * 3.999, night);
+    // (The light comes from the sun by day and the moon by night, from where each stands.)
+    let s = if h >= 0.0 { 1.0 } else { -1.0 };
+    w.sun = Some([-(turn * TAU).cos() * s, (h * s * 0.3).max(0.1), 1.0]);
+    w.clouds = 0.3 + 0.3 * p;
     heavens(&mut w, eye.at, turn, night);
     let from = now.word(5, 6).map_or(1e4, |word| word.from);
-    build_words(&mut w, &[Said { cut: cut(now.text(5, 6)), from, foot: [0.0, 0.0, 14.0], block: OLD_STONE }], now.t, false, true);
+    build_words(&mut w, &[Said { cut: cut(now.text(5, 6)), from, foot: [0.0, 0.0, 14.0], block: OLD_STONE }], now.t, false);
     draw(cx, &w, &eye, &clock(h), &STILL_WORLD);
 }
 
@@ -341,10 +364,10 @@ pub(super) fn gone(cx: &mut Cx, now: &Now) {
     let u = ((t - t0) / span).clamp(0.0, 1.0);
     let d = smooth((u - 0.2) / 0.6);
     let air = Air {
-        sky: [blend([42, 34, 94], [18, 16, 50], d * 0.6), blend([255, 150, 112], [190, 100, 116], d * 0.5)],
-        haze: blend([236, 150, 132], [170, 100, 120], d * 0.5),
-        fades: [50.0, 270.0],
-        light: [mix(1.0, 0.62, d), mix(0.74, 0.5, d), mix(0.7, 0.62, d)],
+        sky: [blend([84, 92, 120], [48, 54, 76], d), blend([164, 170, 188], [104, 112, 134], d)],
+        haze: blend([158, 164, 182], [100, 108, 130], d),
+        fades: [30.0, 200.0],
+        light: [mix(0.78, 0.44, d), mix(0.84, 0.5, d), mix(0.94, 0.64, d)],
         stars: false,
         moon: false,
     };
@@ -353,7 +376,10 @@ pub(super) fn gone(cx: &mut Cx, now: &Now) {
     let eye = Eye::new(cx, lerp([-5.5, 3.8, -4.5], [-4.0, 4.0, -2.5], smooth(u)), [-1.5, 3.2, 14.0], 0.0);
     let mut w = World::default();
     meadow(&mut w, eye.at);
-    low_sun(&mut w, eye.at, [0.1, 0.06, 1.0]);
+    // (An overcast evening: a high, hidden sun, thick clouds and cool light, a few petals left drifting.)
+    w.sun = Some([0.2, 0.55, 0.8]);
+    w.clouds = 0.7;
+    petals(&mut w, [0.0, 4.0, 12.0], t, [214, 204, 222]);
     sparks(&mut w, her, t, 30, 8.0);
     let mut pose = Pose::reach(t);
     pose.arms[0] = [mix(1.45, 0.1, d), 0.0];
@@ -403,7 +429,6 @@ pub(super) fn gone(cx: &mut Cx, now: &Now) {
         w.glows.push(([mid, 9.5 + 3.0 * size, 33.0], c.wide * size * 0.6, [255, 190, 230], 0.12 * (1.0 - smooth((since - 0.5) / 0.8))));
     }
     draw(cx, &w, &eye, &air, &STILL_WORLD);
-    rays(cx, t, holo::a(Color32::from_rgb(255, 196, 140), 0.55));
 }
 
 /// How far the road lies across the world at `z`: it winds.
@@ -446,12 +471,12 @@ fn road_land(w: &mut World, eye: V3, zb: f32) {
         w.boxed([x, 0.0, z], [0.3, 1.3, 0.3], BARK, false);
         w.boxed([x - 0.05, 0.8, z], [0.2, 0.2, 5.0], BARK, false);
     }
-    for k in 0..4 {
-        let z = ((zb - 40.0) / 40.0).floor() * 40.0 + 40.0 * k as f32;
-        let at = [bend(z) + 4.4, 0.0, z];
+    for k in 0..8 {
+        let z = ((zb - 40.0) / 20.0).floor() * 20.0 + 20.0 * k as f32;
+        let at = [bend(z) + if (z / 20.0).round() as i32 % 2 == 0 { 4.4 } else { -4.8 }, 0.0, z];
         w.boxed(at, [0.3, 2.8, 0.3], BARK, false);
         w.boxed(add(at, [-0.1, 2.8, -0.1]), [0.5, 0.5, 0.5], LANTERN, false);
-        w.glows.push((add(at, [0.1, 3.0, 0.1]), 9.0, [255, 190, 100], 0.25));
+        w.glows.push((add(at, [0.1, 3.0, 0.1]), 10.0, [255, 190, 100], 0.5));
     }
     rolling(w, [bend(zb), 0.0, zb], zb + 150.0, GRASS, LEAF);
     rolling(w, [bend(zb), 0.0, zb], zb - 330.0, GRASS, LEAF);
@@ -485,8 +510,10 @@ pub(super) fn road(cx: &mut Cx, now: &Now) {
     let mut w = World::default();
     road_land(&mut w, eye.at, zb);
     let level = unit([ahead[0] - from[0], 0.0, ahead[2] - from[2]]);
+    w.sun = Some(SETTING);
+    w.clouds = 0.35;
     if shot < 2 {
-        low_sun(&mut w, eye.at, [level[0], 0.07, level[2]]);
+        low_sun(&mut w, eye.at, SETTING);
     }
     figure(&mut w, Who::Boy, boy, [yaw_to(way), 0.0, 0.0], 1.0, &Pose::walk(t, 3.0, 0.6), 1.0);
     w.blobs.push((add(boy, [0.0, 0.02, 0.0]), 1.2));
@@ -514,12 +541,25 @@ pub(super) fn road(cx: &mut Cx, now: &Now) {
         let foot = add(mid, [0.0, 1.0 + (tails + if *k == 3 { 8.5 } else { 0.0 }) * size, 0.0]);
         w.cells(&c.cells, foot, [times(across, size), [0.0, size, 0.0], times(level, size)], 1.0, &|[x, y]| if (x + y) % 5 == 0 { WARM_EARTH.0 } else { WARM_EARTH.1 }, &lay);
     }
-    // (Leaves blowing across the road on the wind.)
-    for k in 0..90 {
-        let life = (t * (0.12 + 0.1 * rnd(k, 431)) + rnd(k, 432)).fract();
-        let at = add(from, add(times(level, 3.0 + 40.0 * rnd(k, 433)), add(times(across, 22.0 - 44.0 * life + 2.0 * (t * 2.0 + k as f32).sin()), [0.0, 0.4 + 5.0 * rnd(k, 434) + 0.8 * (t * 3.0 + k as f32).cos(), 0.0])));
-        w.speck(at, 0.16 + 0.1 * rnd(k, 435), [[226, 118, 34], [196, 84, 28], [236, 178, 60]][k % 3], 0.95, false);
+    // (Leaves blowing across the road on the wind: each in a cell of the world, crossing it and fading.)
+    for (x, z, n) in scatter([eye.at[0] - 34.0, eye.at[0] + 34.0], [eye.at[2] - 6.0, eye.at[2] + 46.0], 5.0, 436) {
+        let life = 6.0 + 3.0 * rnd(n, 437);
+        let age = (t / life + rnd(n, 438)).fract();
+        let s = age * life;
+        let at = [x - 9.0 + 3.0 * s + 0.5 * (s * 2.0 + n as f32).sin(), 0.5 + 4.0 * rnd(n, 439) + 0.8 * (s * 3.0 + n as f32).cos(), z + 0.6 * (s * 1.3).sin()];
+        let edge = 1.0 - smooth((far([at[0], 0.0, at[2]], [eye.at[0], 0.0, eye.at[2]]) - 30.0) / 12.0);
+        w.speck(at, 0.16 + 0.1 * rnd(n, 435), [[226, 118, 34], [196, 84, 28], [236, 178, 60]][n % 3], 0.95 * edge * (age * PI).sin(), false);
     }
+    // (Her light, far ahead on the road: it keeps its distance, motes dropping behind it.)
+    let her = |ts: f32| {
+        let z = 8.0 + 2.8 * (ts - t0) + 34.0;
+        [bend(z), 1.3 + 0.2 * (ts * 1.1).sin(), z]
+    };
+    let at = her(t);
+    w.speck(at, 0.45, [255, 230, 246], 1.0, true);
+    w.glows.push((at, 7.0, [255, 196, 238], 0.5));
+    w.glows.push((at, 40.0, [255, 170, 220], 0.1));
+    trail(&mut w, &her, t, [255, 214, 240], 0.2);
     draw(cx, &w, &eye, &air, &STILL_WORLD);
     rays(cx, t, holo::a(Color32::from_rgb(255, 190, 120), 0.5));
 }
@@ -602,14 +642,32 @@ fn campfire(w: &mut World, t: f32, size: f32) {
         let at = [(rnd(k, 380) - 0.5) * 0.8, 2.2 * size + age * 1.4 * size, (rnd(k, 381) - 0.5) * 0.8];
         w.boxed(at, [0.2 * (1.0 - age), 0.3 * (1.0 - age), 0.2 * (1.0 - age)], FLAME_YELLOW, false);
     }
-    let flare = 0.85 + 0.15 * (t * 9.0).sin();
-    w.glows.push(([0.0, 1.6, 0.0], 9.0 * size.max(0.5), [255, 160, 70], 0.3 * flare));
-    w.glows.push(([0.0, 1.8, 0.0], 24.0 * size.max(0.5), [255, 110, 40], 0.05 * flare));
+    let flare = 0.8 + 0.12 * (t * 7.3).sin() + 0.08 * (t * 17.0 + 1.0).sin() + 0.05 * (t * 3.1).sin();
+    w.glows.push(([0.0, 1.6, 0.0], 11.0 * size.max(0.5), [255, 160, 70], 0.3 * flare));
+    w.glows.push(([0.0, 1.8, 0.0], 24.0 * size.max(0.5), [255, 110, 40], 0.04 * flare));
     for k in 0..48 {
         let age = (t * (0.5 + 0.9 * rnd(k, 372)) + rnd(k, 373)).fract();
         let at = [(rnd(k, 374) - 0.5) * 1.2 + 0.5 * age * (t * 2.0 + k as f32).sin(), 1.2 + age * (4.0 + 5.0 * rnd(k, 375)) * size.max(0.6), (rnd(k, 376) - 0.5) * 1.2 + 0.5 * age * (t * 1.7 + k as f32).cos()];
         w.speck(at, 0.1 + 0.12 * rnd(k, 377), [255, (190.0 - 100.0 * age) as u8, 60], (1.0 - age).powf(1.3), true);
     }
+    // (Smoke climbing on the wind, thin and grey, lit red from below near the flames.)
+    for k in 0..18 {
+        let age = (t * 0.16 + rnd(k, 382)).fract();
+        let at = [0.4 * (age * 5.0 + k as f32).sin() + 2.6 * age * age, 2.4 * size + 9.0 * age, 0.3 * (age * 4.0 + k as f32).cos() + 1.2 * age];
+        w.speck(at, 0.5 + 1.2 * age, [150, 112, 100], 0.2 * (1.0 - age) * smooth(age / 0.1), true);
+    }
+}
+
+/// He sits on a log by the fire, turned three quarters to the eye, the fire warming him; `reach`
+/// (0-1) holds his hand out toward the flames, the log and he drawn nearer as he does.
+fn seated(w: &mut World, t: f32, reach: f32) {
+    let x = -3.4 + 0.9 * reach;
+    w.boxed([x, 0.0, -1.5], [1.0, 0.7, 3.0], warmed(BARK, 0.5, [2.0, 0.8, 0.2]), false);
+    let boy = [x + 0.5, 0.1, -0.2];
+    let mut pose = Pose::sit(t);
+    pose.arms[0] = [mix(0.5, 1.35, reach), 0.0];
+    figure(w, Who::Boy, boy, [yaw_to([1.0, 0.0, -0.75 * (1.0 - reach)]), 0.0, 0.0], 1.8, &pose, 1.5);
+    w.glows.push(([x + 1.2, 1.6, -0.4], 4.0, [255, 150, 70], 0.2));
 }
 
 /// A night camp: he sits by a fire among the pines, sparks rising; the word, sung last, rises
@@ -627,11 +685,7 @@ pub(super) fn fire(cx: &mut Cx, now: &Now) {
     let mut w = World::default();
     camp_land(&mut w, eye.at, t, [2.0, 0.9, 0.2], 7.0);
     campfire(&mut w, t, 1.0);
-    // (He sits on a log, turned three quarters to the eye, the fire warming him.)
-    w.boxed([-3.4, 0.0, -1.5], [1.0, 0.7, 3.0], warmed(BARK, 0.5, [2.0, 0.8, 0.2]), false);
-    let boy = [-2.9, 0.1, -0.2];
-    figure(&mut w, Who::Boy, boy, [yaw_to([1.0, 0.0, -0.75]), 0.0, 0.0], 1.8, &Pose::sit(t), 1.5);
-    w.glows.push(([-2.2, 1.6, -0.4], 4.0, [255, 150, 70], 0.2));
+    seated(&mut w, t, 0.0);
     // (The word: its blocks light up in the fire's colours, red at their feet and yellow at their
     // tops, rising out of the fire as it is sung.)
     let since = now.since(6, 7);
@@ -660,6 +714,12 @@ pub(super) fn embers(cx: &mut Cx, now: &Now) {
         let eye = Eye::new(cx, at, add(at, times([0.0, pitch.sin(), pitch.cos()], 10.0)), 0.0);
         camp_land(&mut w, eye.at, t, [2.0, 0.9, 0.2], 8.0);
         campfire(&mut w, t, 0.4);
+        // (His hand held out to the dying flames; far off in the dark the hill falls away into ridges.)
+        seated(&mut w, t, 1.0);
+        for k in 0..14 {
+            let x = -150.0 + 24.0 * k as f32;
+            w.boxed([x, -6.0, 120.0 + 20.0 * rnd(k, 387)], [26.0, 12.0 + 8.0 * rnd(k, 388), 30.0], DEEPSLATE, false);
+        }
         for k in 0..130 {
             let high = 14.0 + 50.0 * rnd(k, 381);
             let age = (t * (0.07 + 0.1 * rnd(k, 382)) + rnd(k, 383)).fract();

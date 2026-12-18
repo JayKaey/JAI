@@ -14,6 +14,9 @@ const SLATE: Block = made([44, 38, 58], 0.1, Pattern::Cut);
 const GOLD: Block = Block { lit: true, ..made([252, 224, 134], 0.08, Pattern::Cut) };
 const PAVING: Block = made([150, 152, 150], 0.16, Pattern::Stone);
 const PAVING_MOSS: Block = Block { rim: Some([96, 150, 70]), ..made([132, 136, 134], 0.18, Pattern::Stone) };
+const PAVING_DARK: Block = made([112, 114, 116], 0.2, Pattern::Stone);
+const ROSE_STEM: Block = made([72, 142, 62], 0.2, Pattern::Leaves);
+const GLOWCAP: Block = Block { lit: true, ..made([255, 156, 206], 0.1, Pattern::Fine) };
 const RED_CAP: Block = made([222, 52, 58], 0.14, Pattern::Cut);
 const ROOF: Block = made([138, 70, 58], 0.16, Pattern::Planks);
 const WHITE_BIRCH: Block = made([236, 230, 214], 0.1, Pattern::Planks);
@@ -23,8 +26,12 @@ const FLAT_PETAL: [&str; 3] = [".p.", "pwp", ".p."];
 const FLAT_PETALS: [(u8, [u8; 4]); 2] = [(b'p', [250, 186, 212, 255]), (b'w', [255, 248, 252, 255])];
 const WHITE_WING: [(u8, [u8; 4]); 3] = [(b'o', [255, 255, 255, 255]), (b'y', [210, 235, 255, 255]), (b'b', [150, 170, 220, 255])];
 
-/// Where she flies in: the woods about a meadow of petals, a green dusk with the sun low behind it.
-const MEADOW: Air = Air { sky: [[24, 46, 40], [96, 126, 92]], haze: [52, 78, 58], fades: [14.0, 64.0], light: [0.86, 0.9, 0.78], stars: false, moon: false };
+/// Where she flies in: the woods about a meadow of petals in the warm light of a morning.
+const MEADOW: Air = Air { sky: [[104, 164, 232], [255, 228, 184]], haze: [250, 226, 190], fades: [30.0, 130.0], light: [1.0, 0.9, 0.74], stars: false, moon: false };
+/// The low morning sun, behind and to the side of the eye: long shadows fall across the meadow.
+const MORNING_SUN: V3 = [0.55, 0.3, -0.75];
+/// The sun of the garden, low in the west: its shadows lean across the path.
+const GOLDEN_SUN: V3 = [-0.55, 0.33, -0.5];
 /// The golden hour of the village garden.
 const GOLDEN: Air = Air { sky: [[255, 214, 150], [255, 238, 196]], haze: [252, 220, 168], fades: [34.0, 130.0], light: [1.0, 0.92, 0.76], stars: false, moon: false };
 
@@ -254,7 +261,10 @@ fn arrival(cx: &mut Cx, now: &Now, from: &dyn Fn(usize) -> f32) {
     let e = smooth(p / 0.5);
     let eye = Eye::new(cx, [mix(-2.4, 1.0, p), mix(2.0, 3.0, smooth(p * 1.4)), mix(-4.6, -6.2, e)], [0.0, mix(0.9, 2.4, e), mix(3.0, 2.0, p)], 0.09 * (1.0 - e));
     let mut w = World::default();
-    glade(&mut w, eye.at, 0.0, 0.74);
+    glade(&mut w, eye.at, 0.0, 1.0);
+    w.sun = Some(MORNING_SUN);
+    w.clouds = 0.4;
+    butterflies(&mut w, eye.at, t, &|x, z| (x.abs() < 26.0 && z < 30.0).then_some(0.0));
     // (The words, in dark blocks, a row each, standing before the ruins as they are sung.)
     let s = 0.5;
     for (row, k) in (0..3).enumerate() {
@@ -354,7 +364,7 @@ fn wings(cx: &mut Cx, now: &Now, from: &dyn Fn(usize) -> f32) {
     let at = add(add(f, times(back, dist)), [0.0, 0.8 + 0.4 * (t * 0.9).sin(), 0.0]);
     let eye = Eye::new(cx, at, add(add(f, times(e1, -shift)), [0.0, if shot == 1 { 2.8 } else { 1.4 }, 0.0]), 0.1 * (t * 0.8).sin());
     let mut w = World::default();
-    let drain = if shot == 1 { smooth(b * 3.0) } else { 1.0 };
+    let drain = if shot == 1 { smooth(b * 2.0) } else { 1.0 };
     let br = match shot {
         1 => 1.0 - 0.3 * smooth(b * 1.2),
         2 => 0.7 - 0.5 * smooth(c * 1.6),
@@ -362,6 +372,7 @@ fn wings(cx: &mut Cx, now: &Now, from: &dyn Fn(usize) -> f32) {
     };
     if br > 0.03 {
         glade(&mut w, eye.at, drain, br.max(0.06));
+        w.sun = Some(MORNING_SUN);
     }
     wing_pair(&mut w, add(add(f, [0.0, 0.5, 0.0]), times(back, -0.9)), e1, 0.16 / FINE, (t * 5.0).sin());
     // (The word's two halves, in gold, one on each upper wing; the first half on the left one.)
@@ -404,8 +415,9 @@ fn wings(cx: &mut Cx, now: &Now, from: &dyn Fn(usize) -> f32) {
             }
         }
     }
-    let dark = |c: [u8; 3]| c.map(|v| (f32::from(v) * br) as u8);
-    let air = Air { sky: [dark([60, 64, 76]), dark([130, 134, 146])], haze: dark([96, 98, 108]), fades: [14.0, 70.0], light: [0.95; 3], stars: shot >= 2, moon: false };
+    // (Shot B starts in the morning of shot A and drains with the world, then falls to black.)
+    let grey = |c: [u8; 3], m: [u8; 3]| std::array::from_fn(|i| mix(f32::from(m[i]), f32::from(c[i]) * br, drain) as u8);
+    let air = Air { sky: [grey([60, 64, 76], MEADOW.sky[0]), grey([130, 134, 146], MEADOW.sky[1])], haze: grey([96, 98, 108], MEADOW.haze), fades: [14.0, 70.0], light: [0.95; 3], stars: shot >= 2, moon: false };
     draw(cx, &w, &eye, &air, &STILL_WORLD);
     // (Dust dropping as the picture falls to black.)
     if shot == 1 {
@@ -497,7 +509,7 @@ fn great_heart(w: &mut World, mid: V3, pitch: f32) {
             HEART_RAMP[band]
         }
     };
-    let origin = add(mid, [0.0, 0.0, 0.0]);
+    let origin = add(mid, [0.0; 3]);
     w.cells(&cells, origin, [[pitch, 0.0, 0.0], [0.0, pitch, 0.0], [0.0, 0.0, pitch]], 3.0, &block, &|_| ([0.0; 3], 1.0));
     w.glows.push((add(mid, [0.0, 0.0, -4.0]), 30.0, [255, 70, 110], 0.16));
     for (k, (dx, dy)) in [(-6, 5), (-2, 7), (3, 4), (-4, 1), (5, 8), (1, 2)].into_iter().enumerate() {
@@ -521,6 +533,8 @@ fn garden(cx: &mut Cx, now: &Now, since: f32, span: f32) {
                 PAVING_MOSS
             } else if rnd(hash(x, z), 63) < 0.05 {
                 PETAL
+            } else if rnd(hash(x, z), 64) < 0.4 {
+                PAVING_DARK
             } else {
                 PAVING
             }
@@ -532,6 +546,7 @@ fn garden(cx: &mut Cx, now: &Now, since: f32, span: f32) {
     });
     // (The great heart, standing in the plaza, a glow behind it.)
     great_heart(&mut w, [0.0, 12.0, 22.0], 1.2);
+    w.sun = Some(GOLDEN_SUN);
     // (Hedges and the flowers on them, lanterns on posts down the path.)
     let kinds: [&'static [&'static str]; 4] = [&FLOWER, &TULIP, &TUFT, &FERN];
     for side in [-1.0f32, 1.0] {
@@ -603,6 +618,7 @@ fn garden(cx: &mut Cx, now: &Now, since: f32, span: f32) {
             w.boxed([x + dx * big - 0.3, 3.0 * big, z + dz * big - 0.3], [0.6, 0.5, 0.6], PETAL, false);
         }
     }
+    rose_garden(&mut w, t);
     // (The two of them hover side by side before the heart's middle.)
     figure(&mut w, Who::Boy, [-2.2, 3.6, 10.0], [0.0, 0.1, 0.0], 2.2, &Pose::fly(t), 1.0);
     figure(&mut w, Who::Girl, [2.2, 3.6, 10.0], [0.0, 0.1, 0.0], 2.2, &Pose::fly(t + 0.7), 1.0);
@@ -638,5 +654,71 @@ fn garden(cx: &mut Cx, now: &Now, since: f32, span: f32) {
             let o = vec2(0.0, -130.0);
             cx.out.fill(&rod(screen(cx, o + way * a), screen(cx, o + way * b), 2.5 * cx.u), holo::a(Color32::from_rgb(255, 214, 236), (1.0 - burst) * cx.fade));
         }
+    }
+}
+
+// ------------------------------------------------------------------------------ the roses ----
+
+/// A round bush of leaves at `foot` with `n` blooms of roses over its skin, `r` blocks wide.
+fn rose_bush(w: &mut World, [x, z]: [f32; 2], r: f32, n: usize) {
+    w.boxed([x - r, 0.0, z - r], [2.0 * r, 1.2 * r, 2.0 * r], ROSE_STEM, false);
+    w.boxed([x - 0.7 * r, 1.2 * r, z - 0.7 * r], [1.4 * r, 0.5 * r, 1.4 * r], ROSE_STEM, false);
+    for k in 0..9 {
+        let (a, h) = (TAU * rnd(n * 9 + k, 401), rnd(n * 9 + k, 402));
+        let (reach, y) = (r * (1.0 - 0.3 * h), 0.3 * r + 1.4 * r * h);
+        let bloom = [ROSES, ROSE_LIGHT, ROSES, LOVE][(n + k) % 4];
+        w.boxed([x + a.cos() * reach - 0.25, y, z + a.sin() * reach - 0.25], [0.5, 0.5, 0.5], bloom, false);
+    }
+}
+
+/// A trellis arch over the path at `z`, posts and beams of wood under climbing leaves and roses.
+fn trellis(w: &mut World, z: f32) {
+    for side in [-1.0f32, 1.0] {
+        w.boxed([side * 4.0 - 0.18, 0.0, z - 0.18], [0.36, 5.0, 0.36], PLANK, false);
+        w.boxed([side * 4.0 - 0.3, 0.0, z - 0.3], [0.6, 5.0, 0.6], ROSE_STEM, false);
+    }
+    for (x, y, wide) in [(4.4f32, 5.0f32, 8.8f32), (3.0, 5.5, 6.0), (1.5, 6.0, 3.0)] {
+        w.boxed([-x, y, z - 0.25], [wide, 0.36, 0.36], PLANK, false);
+        w.boxed([-x, y + 0.3, z - 0.4], [wide, 0.3, 0.6], ROSE_STEM, false);
+    }
+    for k in 0..30 {
+        let (side, h) = (if k % 2 == 0 { -1.0f32 } else { 1.0 }, rnd(k, 411));
+        let up = k as f32 / 29.0;
+        let (x, y) = if up < 0.5 { (side * 4.0, 5.2 * h) } else { (side * (4.4 - 7.0 * h), 5.2 + 0.9 * h) };
+        w.boxed([x - 0.3, y, z - 0.45 + 0.5 * rnd(k, 412)], [0.6, 0.6, 0.6], [ROSES, ROSE_LIGHT, LOVE][k % 3], false);
+    }
+}
+
+/// Everything of the rose garden: bushes and blooms down the path, two arches, a ring of glowing
+/// mushrooms on the plaza, and rose petals falling from the canopy.
+fn rose_garden(w: &mut World, t: f32) {
+    trellis(w, -7.0);
+    for side in [-1.0f32, 1.0] {
+        for j in 0..5 {
+            let z = 3.0 + 3.0 * j as f32;
+            for k in 0..3 {
+                let bloom = [ROSES, ROSE_LIGHT, LOVE][(j + k) % 3];
+                w.boxed([side * 4.2 - 0.25, 0.3 + 0.45 * k as f32, z + 0.9 * k as f32 - 0.5], [0.5, 0.5, 0.5], bloom, false);
+            }
+        }
+        for (n, (x, z, r)) in [(4.8f32, 22.0f32, 1.5f32), (6.6, 25.5, 1.8), (3.2, 27.5, 1.3), (8.4, 23.0, 1.6)].into_iter().enumerate() {
+            rose_bush(w, [side * x, z], r, n + if side > 0.0 { 5 } else { 0 });
+        }
+    }
+    // (The fairy ring: twelve little mushrooms of pink light about the plaza's middle, each a lamp.)
+    for k in 0..12 {
+        let a = TAU * k as f32 / 12.0;
+        let (x, z) = (5.4 * a.cos(), 15.5 + 5.4 * a.sin());
+        let s = 1.4 + 0.6 * rnd(k, 413);
+        w.boxed([x - 0.1 * s, 0.0, z - 0.1 * s], [0.2 * s, 0.5 * s, 0.2 * s], WHITE_BIRCH, false);
+        w.boxed([x - 0.32 * s, 0.5 * s, z - 0.32 * s], [0.64 * s, 0.28 * s, 0.64 * s], GLOWCAP, false);
+        w.glows.push(([x, 0.8 * s, z], 5.0, [255, 150, 206], 0.3 * (0.8 + 0.2 * (t * 1.3 + k as f32).sin())));
+    }
+    // (Red petals falling slowly through the whole garden, each at its own place in the world.)
+    for (x, z, n) in scatter([-16.0, 16.0], [-8.0, 30.0], 2.4, 140) {
+        let (life, sway) = (6.0 + 4.0 * rnd(n, 141), rnd(n, 143) * TAU);
+        let age = (t / life + rnd(n, 142)).fract();
+        let p = [x + 1.2 * (age * life * 0.9 + sway).sin(), 18.0 * (1.0 - age), z + 1.2 * (age * life * 0.7 + sway).cos()];
+        w.speck(p, 0.3, if n % 3 == 0 { [255, 150, 186] } else { [232, 58, 90] }, 0.9 * (age * PI).sin().min(1.0), false);
     }
 }
