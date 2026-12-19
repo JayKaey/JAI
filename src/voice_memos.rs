@@ -222,6 +222,11 @@ pub fn stop_playback() -> bool {
     lock(&PLAYING).take().is_some()
 }
 
+/// Whether a memo plays now.
+pub fn playing() -> bool {
+    lock(&PLAYING).is_some()
+}
+
 // ------------------------------------------------------------------------ the memos ----
 
 /// The memos kept, oldest first: when each was taken, and its WAV.

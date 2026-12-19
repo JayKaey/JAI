@@ -114,10 +114,49 @@ pub enum Kind {
     Pow,
     /// Every word on a playing card, dealt face down and turned over as it is sung (Ace of Spades').
     Deal,
+    /// Heavy chrome capitals that slam down on the beat, sparks flying, the sung one white-hot
+    /// (Back In Black's chorus).
+    Slam,
+    /// Each word struck by a forked bolt from above, white, then electric blue (Thunderstruck's).
+    Bolt,
+    /// A burning fuse runs along the line and each word goes off as it reaches it (T.N.T.'s).
+    Fuse,
+    /// The words cast on the rim of a great bell that swings and rings with each (Hells Bells').
+    Toll,
+    /// Three claw marks tear the dark open and the word burns through them (Eye of the Tiger's).
+    Claw,
+    /// Each word cut into ice stroke by stroke, frost in its cuts (Immigrant Song's).
+    Runes,
+    /// The words pour together out of falling sand and crumble away (Enter Sandman's).
+    Sand,
+    /// The words stamped down one to a beat, marching across in red, white and black (Seven Nation
+    /// Army's).
+    March,
+    /// Gilded capitals rising from the footlights under a proscenium (Bohemian Rhapsody's).
+    Aria,
+    /// The words grow out of vines that curl in from the edges and flower (Welcome to the Jungle's).
+    Vines,
+    /// The words keep their place while the floor slides away under them (Virtual Insanity's).
+    Floor,
+    /// The words ride a heartbeat's trace and jump with each beat (Kickstart My Heart's).
+    Pulse,
+    /// Wireframe letters of early computer pictures that turn into place and fill (Money for
+    /// Nothing's).
+    Polygon,
+    /// Narrow capitals along steep diagonals on bars of red, as on a poster of the twenties (Take
+    /// Me Out's).
+    Diagonal,
+    /// Frost grows across each word as it is sung, and it melts as it goes (Snowman's).
+    Frost,
+    /// A crooner's words in one warm spotlight on a dark stage (My Way's).
+    Spotlight,
+    /// The words tiled in mirrors that flash as the ball's light sweeps over them (I Was Made for
+    /// Lovin' You's).
+    Mirrorball,
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 52] = [
+const NAMES: [(Kind, &str); 69] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -170,6 +209,23 @@ const NAMES: [(Kind, &str); 52] = [
     (Kind::Brushwork, "Brushwork"),
     (Kind::Pow, "Pow"),
     (Kind::Deal, "Deal"),
+    (Kind::Slam, "Slam"),
+    (Kind::Bolt, "Bolt"),
+    (Kind::Fuse, "Fuse"),
+    (Kind::Toll, "Toll"),
+    (Kind::Claw, "Claw"),
+    (Kind::Runes, "Runes"),
+    (Kind::Sand, "Sand"),
+    (Kind::March, "March"),
+    (Kind::Aria, "Aria"),
+    (Kind::Vines, "Vines"),
+    (Kind::Floor, "Floor"),
+    (Kind::Pulse, "Pulse"),
+    (Kind::Polygon, "Polygon"),
+    (Kind::Diagonal, "Diagonal"),
+    (Kind::Frost, "Frost"),
+    (Kind::Spotlight, "Spotlight"),
+    (Kind::Mirrorball, "Mirror Ball"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.
@@ -189,9 +245,10 @@ const OTHERS: [Kind; 29] = [
 /// Those in which the line stands while its words come: what is sung quickly can be read in them.
 /// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
 /// that never came to rest: Sir, 2026-12-17.)
-pub(crate) const CALM: [Kind; 18] = [
+pub(crate) const CALM: [Kind; 35] = [
     Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
-    Kind::Forge, Kind::Vinyl, Kind::Brushwork, Kind::Pow, Kind::Deal,
+    Kind::Forge, Kind::Vinyl, Kind::Brushwork, Kind::Pow, Kind::Deal, Kind::Slam, Kind::Bolt, Kind::Fuse, Kind::Toll, Kind::Claw, Kind::Runes, Kind::Sand, Kind::March, Kind::Aria, Kind::Vines,
+    Kind::Floor, Kind::Pulse, Kind::Polygon, Kind::Diagonal, Kind::Frost, Kind::Spotlight, Kind::Mirrorball,
 ];
 
 impl Kind {
@@ -456,6 +513,50 @@ pub enum Backdrop {
     Table,
     /// Stage lights through smoke over a crowd.
     Stage,
+    /// A night of rolling cloud lit from within, forks of lightning on the hits, rain.
+    Storm,
+    /// Crates of dynamite at the edges, a hazard band, smoke and dust shaken loose on the hits.
+    Blast,
+    /// A dark bell tower: its arch and beam, the great bell swinging, rings of sound.
+    Belfry,
+    /// A boxing ring under one hard light, its ropes and posts, stripes in the dark.
+    Ring,
+    /// Curtains of northern lights over a dark sea, ice floes, a longship, snow.
+    Aurora,
+    /// A window at night: a large pale moon, stars, sand drifting through the air.
+    Night,
+    /// Broad bands of red, white and black that move a notch on the hits.
+    Stripes,
+    /// A theatre: velvet curtains, a gilded arch, footlights and a spotlight.
+    Theatre,
+    /// Fronds at the edges, a neon city glowing through the leaves, eyes in the dark.
+    Jungle,
+    /// A bright empty room in perspective whose floor slides slowly away.
+    Room,
+    /// A night road rushing at Sir and a rev counter that jumps into the red on the hits.
+    Speed,
+    /// A wireframe floor of early computer pictures running at Sir, a wall of screens.
+    Grid,
+    /// Diagonal wedges of red and black, a circle and crop marks, as on a poster of the twenties.
+    Agitprop,
+    /// Snow falling in layers, a frosted window's edges, a warm light far off.
+    Snowfall,
+    /// A dark lounge: a microphone on its stand, a soft cone of light, the lights of a bar behind.
+    Lounge,
+    /// A lit dance floor in perspective and a mirror ball scattering spots of light.
+    Dancefloor,
+}
+
+/// Where in a song a moment stands, for what stands behind its words (`Score::part`): before its
+/// first phrase (s until it), in a verse or a chorus, in a break between phrases (how long the
+/// break is, and how far into it, s), or after the last phrase (s since).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Part {
+    Intro { left: f32 },
+    Verse,
+    Chorus,
+    Break { long: f32, into: f32 },
+    Outro { since: f32 },
 }
 
 // ------------------------------------------------------------------------------ the score ----
@@ -494,6 +595,8 @@ pub struct Phrase {
     /// line falls).
     pub line: usize,
     pub place: Option<Place>,
+    /// Whether its line stands in the chorus (set by a song's own show, `party_shows::stage`).
+    pub chorus: bool,
 }
 
 /// A song's words as they are shown, and, where the song has a show of its own (`party_shows`),
@@ -624,7 +727,7 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
                 let what = named(j).or_else(|| named(j.checked_sub(1)?)).or_else(|| act(text).filter(|_| meant));
                 out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: what, again });
             }
-            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, place: None });
+            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, place: None, chorus: false });
             written.push(by_line[*start]);
             quick.push(hurried(&if lyrics.by_word() { timed[*start..end].iter().map(|w| w.1).collect() } else { by_line[*start..end].to_vec() }));
         }
@@ -633,7 +736,8 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
     let ahead = |i: usize| (i..written.len()).take_while(|j| written[*j] - written[i] < TURN).any(|j| quick[j]);
     // (Where Sir keeps a few styles alone, there may be none for quick words among them.)
     let mut calm: Vec<Kind> = turns.iter().copied().filter(|k| CALM.contains(k)).collect();
-    if calm.len() <= CALM.len() / 2 {
+    // (Half of the calm styles every look shares: the 17 of the shows of their own aside.)
+    if calm.len() <= (CALM.len() - 17) / 2 {
         calm = turns.to_vec();
     }
     // (Every turn has a card in both packs: words timed later change the style of no other turn.)
@@ -715,6 +819,19 @@ impl Score {
     /// When the next phrase begins after `t`.
     pub fn next(&self, t: f32) -> Option<f32> {
         self.phrases.iter().map(|p| p.from).find(|from| *from > t)
+    }
+
+    /// Where in the song `t` stands (`Part`). A song without words is all intro.
+    pub fn part(&self, t: f32) -> Part {
+        if let Some((phrase, _)) = self.at(t) {
+            return if self.phrases[phrase].chorus { Part::Chorus } else { Part::Verse };
+        }
+        let before = self.phrases.iter().rev().find(|p| p.until <= t);
+        match (before, self.next(t)) {
+            (None, next) => Part::Intro { left: next.map_or(f32::MAX, |n| n - t) },
+            (Some(p), Some(next)) => Part::Break { long: next - p.until, into: t - p.until },
+            (Some(p), None) => Part::Outro { since: t - p.until },
+        }
     }
 }
 

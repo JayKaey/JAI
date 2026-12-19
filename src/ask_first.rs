@@ -377,6 +377,11 @@ pub fn insists(text: &str) -> bool {
 }
 
 /// How long a warning counts as given: a repeat of the order inside it is carried out.
+/// How sure he must be of a reading to act on it unasked (Sir, 2026-12-19: at 80 % and up he
+/// acts and says what he did; below it he asks one question with his best guess). Only what
+/// cannot be taken back asks regardless: a deletion, the PC's power, the background closed.
+pub const AUTONOMY: f32 = 0.80;
+
 const WARN_MEMORY: Duration = Duration::from_secs(180);
 static WARNED: Mutex<Vec<(String, Instant)>> = Mutex::new(Vec::new());
 

@@ -91,6 +91,19 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-19",
+        name: "Stop, close and sixteen shows",
+        entries: &[
+            new("Close all but a few", "\"Close everything except Discord\" or \"close all but a few\": the rest close gracefully.", "close_applications"),
+            new("A stop that knows what you mean", "\"Stop\" or \"that's enough\" ends what he just started, else his own doings, else the music.", "stop_activity"),
+            better("Quiet means the music too", "\"Shut up\" or \"be quiet\" while he is not speaking pauses the music instead."),
+            better("Lock in", "\"I can't focus\" or \"lock in mode\" starts a focus session, and the party lyrics turn off with it."),
+            better("My ears", "\"My ears!\" turns the sound well down."),
+            better_see("Back In Black in high voltage", "Chrome capitals slam down on a stage of amps and lightning, from count-in through the solo.", "party_lyrics_shows"),
+            better_see("Sixteen more songs with a show", "Thunderstruck, Bohemian Rhapsody and fourteen more Focus songs each wear a look of their own.", "party_lyrics_shows"),
+        ],
+    },
+    Release {
         date: "2026-12-18",
         name: "Shows of their own",
         entries: &[
@@ -1209,6 +1222,20 @@ pub const RELEASES: &[Release] = &[
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
+        id: "close_applications",
+        title: "Closing all your programs at once",
+        what: "J.A.I. closes every program with a window on your taskbar in one go, each as its close button would, so a program with unsaved work can still ask. The ones you name stay open: by name, by kind (the browser, your music, the editor, the terminal, the chat), by a window's title, or \"this one\" for the one you work in. He can also keep a few at random and tells you which. Background programs close only when you ask for them too.",
+        say: &["Jay, close everything except Discord.", "Jay, close all my apps except Discord and Spotify.", "Jay, close all apps but a few random ones.", "Jay, there's way too much stuff open.", "Jay, close all programs including the background tasks."],
+        know: "The system, your sound, lights, decks and mice, the graphics helpers, updaters and J.A.I. himself are never closed. Nothing is ended by force unless you say \"by force\". \"Close everything\" on its own still closes his own windows, and \"clear my screen\" clears his board while one is up.",
+    },
+    Explanation {
+        id: "stop_activity",
+        title: "Stop, the way you mean it",
+        what: "\"Stop\" ends what J.A.I. just started, else whatever of his runs (his voice, the party lyrics, his rain and beeps, a ringing alarm or a Workshop job), else the music. \"Stop what you're doing\" leaves the music playing; \"stop everything\" stops every player too. \"Shut up\" cuts his voice, and pauses the music when he was not speaking.",
+        say: &["Jay, stop.", "Jay, that's enough.", "Alright Jay, it's time to stop.", "Jay, stop what you're doing.", "Jay, stop everything."],
+        know: "\"Pause\" and \"stop the music\" are the players' alone, as before. He tells you what stopped and what plays on.",
+    },
+    Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
         what: "Say \"party lyrics\" and the song that plays fills a whole monitor with its words, each as it is sung. They stand on black, and a glow in the colours of the song's cover flows round the edges of the screen, running with the loudness and lifting with the kick. The words come in short phrases, and at every line or two another style takes over; quick lines only get those in which every word can still be read. There are 52, and one that comes back mostly wears other type or other colours. Seven are made for the glow and take half the turns: Reel, a column in which each word swells as it passes; Fisheye Visual, the sung word large through a lens; Ship, the sung word between the last and the next; Fisheye, the words on a turning globe; Torque, the words stacked on a pole that turns; Warp, two words from edge to edge, composed anew each time; and Visual, where the words pile up. The others range from Prism, Stomp and Hinge to fifteen of his own, among them Tide, where the sea rises through the letters, Neon Sign, Blocks and Kaleidoscope. Ten bring a page or a picture of their own, such as Highlighter and Cutscene, and six were made for songs with a show of their own: Block World, Forge, Vinyl, Brushwork, Pow and Deal. \"Party lyrics in all styles\" shows those as well, \"party lyrics in the glow styles\" keeps to the seven, \"party lyrics in changing styles\" goes back to the mix. Keep the one you like, or the colours you like; both are remembered. While nobody sings, the song's title moves with the music. If no music is playing he starts your playlist: it is named in the step of the \"party lyrics\" protocol, which you change in the protocol window (\"show party lyrics, if no music is playing play Party Hits\").",
@@ -1226,9 +1253,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
         id: "party_lyrics_shows",
         title: "Songs with a show of their own",
         what: "A few songs come with a show made for them alone, which the party lyrics play in place of the styles in turn. Fairy by John Michael Howell plays from its first second to its last as a Minecraft film, drawn on the graphics card in the game's own textures: a title over a meadow at sunrise, a walk through a birch wood, a cave where a fairy first shows herself, a hall of stained glass, islands in the clouds and a glade at night. The chorus follows its fan video shot for shot: he falls down a lush shaft past words built of blocks and lands in cherry petals, she comes down on huge glowing wings with her word written across them, her love becomes a pixel heart over a village, a storybook opens in a library and he dives through its page into a spell, runs a checkered road under the moon between neon words, a heart is hooked out of the sea, and when she turns out not to be real his own arm reaches for her. The later verses go on in that look (the years passing, a road, a campfire, candles), the second chorus plays by night, and at the very end what is left of her gathers into a butterfly of stars. The hero and the fairy wear the skins of the Minecraft names set under LOOK in the settings (without names: the game's own Steve and Alex). The world is lit as by a shader: soft sun shadows, rays through the leaves, bloom, water that mirrors and bends the light, depth of field, and colours graded by the line. On a slower computer the light steps down by itself to keep the film smooth.
- Five rock songs wear a look of their own: Highway to Hell strikes its words white-hot into iron over rising flames, Back In Black lays them in black and gold over a turning record, Paint It, Black brushes them on in colour and paints them over in black beside a red door turning black, ...Baby One More Time punches them out in comic bursts over a crowd, and Ace of Spades deals them face down on a card table and turns each as it is sung.",
+ Twenty-one songs wear a look of their own: Highway to Hell strikes its words white-hot into iron over rising flames, Back In Black slams them down in chrome on a stage of amps, beams and ember sparks that follows the song from its count-in through the solo, Paint It, Black brushes them on in colour and paints them over in black beside a red door turning black, ...Baby One More Time punches them out in comic bursts over a crowd, and Ace of Spades deals them face down on a card table and turns each as it is sung. Sixteen of them come from the Focus playlist: Thunderstruck strikes each word with forked lightning in a storm, T.N.T. burns a fuse to each word over crates of dynamite, Hells Bells casts them on a swinging bronze bell in a belfry, Eye of the Tiger cuts them with claw slashes over a boxing ring, Immigrant Song chisels them as runes under northern lights, Enter Sandman pours them together from falling sand by moonlight, Seven Nation Army stamps them down over marching red, white and black stripes, Bohemian Rhapsody raises them in gold from a theatre's footlights, Welcome To The Jungle grows a neon vine under them over a jungle city, Virtual Insanity carries them across the moving floor of a white room, Kickstart My Heart fires a heartbeat trace under each word, Money For Nothing draws them in wireframe over a grid, Take Me Out sets them on the diagonals of a poster, Snowman freezes them in frost under falling snow, My Way stands them in a spotlight in a lounge, and I Was Made For Lovin' You throws them off a mirror ball over a dance floor.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in the Block World style.", "Jay, party lyrics in the Forge style.", "Jay, party lyrics in changing styles."],
-        know: "A show is found by the song's title and artist and plays while the styles take turns: a style you keep comes first (\"party lyrics in changing styles\" brings the show back), and colours you keep colour the show. Its six styles also come with \"party lyrics in all styles\" and by name, in any song. No word of a song is kept in him: its chorus is found as what comes again in its own lyrics. Block World takes the game's pictures from a Minecraft installed with any launcher, or from a client .jar or an assets folder dropped into the folder minecraft beside him; a skin fetched once is kept there, and a skin of your own goes in as minecraft/skins/<name>.png.",
+        know: "A show is found by the song's title and artist and plays while the styles take turns: a style you keep comes first (\"party lyrics in changing styles\" brings the show back), and colours you keep colour the show. Their styles also come with \"party lyrics in all styles\" and by name, in any song. No word of a song is kept in him: its chorus is found as what comes again in its own lyrics. Block World takes the game's pictures from a Minecraft installed with any launcher, or from a client .jar or an assets folder dropped into the folder minecraft beside him; a skin fetched once is kept there, and a skin of your own goes in as minecraft/skins/<name>.png.",
     },
     Explanation {
         id: "update_yourself",

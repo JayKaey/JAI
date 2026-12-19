@@ -765,7 +765,7 @@ pub(crate) mod tests {
     #[test]
     fn a_line_cut_into_phrases_is_one_line_and_a_verse_after_the_fall_is_later() {
         let words = vec![word("a", 1.0, 0, 0), word("b", 1.5, 1, 0), word("c", 4.0, 2, 0), word("d", 8.0, 3, 0)];
-        let phrase = |first, from, line, place| Phrase { first, n: 1, from, until: from + 1.0, kind: Kind::World, letters: None, swapped: false, line, place: Some(place) };
+        let phrase = |first, from, line, place| Phrase { first, n: 1, from, until: from + 1.0, kind: Kind::World, letters: None, swapped: false, line, place: Some(place), chorus: false };
         let score = Score { words, phrases: vec![phrase(0, 1.0, 0, Place::Wander), phrase(1, 1.5, 0, Place::Wander), phrase(2, 4.0, 1, Place::Fall), phrase(3, 8.0, 2, Place::Wander)], backdrop: None, between: None };
         let song = Song::of(&score, "t");
         assert_eq!(song.lines.len(), 3);

@@ -34,9 +34,27 @@ const fn style(kind: Kind) -> Shot {
     Shot(kind, None)
 }
 
-/// Every show: Fairy in the world of blocks, after the owner's video (2026-12-17), and five rock
-/// songs.
-pub const SHOWS: [Show; 6] = [
+/// A song with a style of its own: every chorus line and its last line in it, its verses in it
+/// and in two others in turn, all over its own backdrop, in its own colours.
+macro_rules! own {
+    ($title:literal, $artist:literal, $look:ident, $own:ident, [$a:ident, $b:ident], $backdrop:ident) => {
+        Show {
+            title: $title,
+            artist: $artist,
+            look: Some($look),
+            verse: &[style(Kind::$own), style(Kind::$a), style(Kind::$own), style(Kind::$b)],
+            chorus: &[style(Kind::$own)],
+            last: Some(style(Kind::$own)),
+            backdrop: Some(Backdrop::$backdrop),
+            between: None,
+        }
+    };
+}
+
+/// Every show: Fairy in the world of blocks, after the owner's video (2026-12-17), five rock songs
+/// with a style of their own, and sixteen more from Sir's Focus playlist (2026-12-19), each with
+/// its own style, backdrop and colours.
+pub const SHOWS: [Show; 22] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
@@ -75,10 +93,10 @@ pub const SHOWS: [Show; 6] = [
     Show {
         title: "backinblack",
         artist: "acdc",
-        look: Some(BLACK_GOLD),
-        verse: &[style(Kind::Vinyl), style(Kind::Hinge), style(Kind::Vinyl), style(Kind::Iris)],
-        chorus: &[style(Kind::Vinyl)],
-        last: Some(style(Kind::Vinyl)),
+        look: Some(HIGH_VOLTAGE),
+        verse: &[style(Kind::Vinyl), style(Kind::Hinge), style(Kind::Vinyl), style(Kind::Slant)],
+        chorus: &[style(Kind::Slam)],
+        last: Some(style(Kind::Slam)),
         backdrop: Some(Backdrop::Record),
         between: None,
     },
@@ -112,6 +130,22 @@ pub const SHOWS: [Show; 6] = [
         backdrop: Some(Backdrop::Table),
         between: None,
     },
+    own!("thunderstruck", "acdc", STORM, Bolt, [Slant, Stomp], Storm),
+    own!("tnt", "acdc", DYNAMITE, Fuse, [Recoil, Poster], Blast),
+    own!("hellsbells", "acdc", BRONZE, Toll, [Glide, Echo], Belfry),
+    own!("eyeofthetiger", "survivor", TIGER, Claw, [Stomp, Flex], Ring),
+    own!("immigrantsong", "ledzeppelin", NORTH, Runes, [Slant, Hinge], Aurora),
+    own!("entersandman", "metallica", NIGHTMARE, Sand, [Glide, Echo], Night),
+    own!("sevennationarmy", "whitestripes", TRICOLOUR, March, [Poster, Hinge], Stripes),
+    own!("bohemianrhapsody", "queen", OPERA, Aria, [Constellation, Glide], Theatre),
+    own!("welcometothejungle", "gunsnroses", JUNGLE, Vines, [Slant, Recoil], Jungle),
+    own!("virtualinsanity", "jamiroquai", WHITE_ROOM, Floor, [Glide, Typeset], Room),
+    own!("kickstartmyheart", "motleycrue", REDLINE, Pulse, [Rush, Slant], Speed),
+    own!("moneyfornothing", "direstraits", WIREFRAME, Polygon, [Tumble, Blocks], Grid),
+    own!("takemeout", "franzferdinand", AGITPROP, Diagonal, [Hinge, Poster], Agitprop),
+    own!("snowman", "sia", FROST, Frost, [Glide, Stardust], Snowfall),
+    own!("myway", "franksinatra", LOUNGE, Spotlight, [Glide, SilverType], Lounge),
+    own!("iwasmadeforlovinyou", "kiss", DISCO, Mirrorball, [Elastic, Swing], Dancefloor),
 ];
 
 /// Fire: yellow-hot words, red ones gone by, on embers.
@@ -127,18 +161,18 @@ const FIRE: Look = Look {
     air: Air::Grain,
     letters: Type::Heavy,
 };
-/// Gold on black, grey gone by.
-const BLACK_GOLD: Look = Look {
-    sung: [0xFF, 0xC4, 0x2E],
-    past: [0x9A, 0x96, 0x8E],
-    next: [0x6E, 0x6A, 0x60],
-    mark: [0xE8, 0xB0, 0x30],
-    on_mark: [0x0A, 0x08, 0x04],
-    depth: [0x8A, 0x62, 0x14],
-    glow: [[0xB8, 0x8A, 0x24], [0x5A, 0x46, 0x18], [0xE0, 0xB0, 0x40]],
-    ground: [0x05, 0x05, 0x05],
+/// Obsidian and brushed chrome, embers and white-gold lightning.
+const HIGH_VOLTAGE: Look = Look {
+    sung: [0xFF, 0xE8, 0xA8],
+    past: [0xB4, 0xB8, 0xC0],
+    next: [0x5C, 0x5E, 0x64],
+    mark: [0xFF, 0x6A, 0x1C],
+    on_mark: [0x08, 0x06, 0x05],
+    depth: [0xB8, 0x1C, 0x14],
+    glow: [[0xFF, 0x6A, 0x1C], [0xB8, 0x1C, 0x14], [0xFF, 0xE0, 0x90]],
+    ground: [0x03, 0x03, 0x04],
     air: Air::Edge,
-    letters: Type::Wide,
+    letters: Type::Heavy,
 };
 /// White on black, the red of a door.
 const PAINTED: Look = Look {
@@ -178,6 +212,214 @@ const CARDS: Look = Look {
     ground: [0x03, 0x06, 0x04],
     air: Air::Grain,
     letters: Type::Heavy,
+};
+/// White lightning and electric blue in a night of storm.
+const STORM: Look = Look {
+    sung: [0xEC, 0xF6, 0xFF],
+    past: [0x6C, 0x9E, 0xFF],
+    next: [0x34, 0x48, 0x84],
+    mark: [0x9C, 0xC8, 0xFF],
+    on_mark: [0x02, 0x06, 0x14],
+    depth: [0x2A, 0x4A, 0xC8],
+    glow: [[0x7A, 0xB4, 0xFF], [0x3A, 0x5A, 0xE0], [0xD8, 0xE8, 0xFF]],
+    ground: [0x02, 0x03, 0x08],
+    air: Air::Edge,
+    letters: Type::Heavy,
+};
+/// The yellow of a flash, dynamite's red, smoke.
+const DYNAMITE: Look = Look {
+    sung: [0xFF, 0xE0, 0x30],
+    past: [0xE8, 0x2A, 0x1A],
+    next: [0x8A, 0x20, 0x14],
+    mark: [0xE8, 0x2A, 0x1A],
+    on_mark: [0xFF, 0xF4, 0xD0],
+    depth: [0xB0, 0x18, 0x0C],
+    glow: [[0xFF, 0x6A, 0x14], [0xE0, 0x24, 0x10], [0xFF, 0xC0, 0x30]],
+    ground: [0x0A, 0x05, 0x03],
+    air: Air::Grain,
+    letters: Type::Heavy,
+};
+/// Old bronze in the dark of a tower, a red storm far off.
+const BRONZE: Look = Look {
+    sung: [0xFF, 0xCC, 0x78],
+    past: [0xA8, 0x76, 0x44],
+    next: [0x5A, 0x40, 0x28],
+    mark: [0xC8, 0x8A, 0x3C],
+    on_mark: [0x10, 0x08, 0x04],
+    depth: [0x6A, 0x3E, 0x18],
+    glow: [[0xC0, 0x80, 0x30], [0x6A, 0x1A, 0x10], [0xFF, 0xD0, 0x80]],
+    ground: [0x05, 0x03, 0x02],
+    air: Air::Haze,
+    letters: Type::Serif,
+};
+/// A tiger's orange and black, the white of the ring's light.
+const TIGER: Look = Look {
+    sung: [0xFF, 0x9A, 0x1A],
+    past: [0xF4, 0xEE, 0xE4],
+    next: [0x7A, 0x50, 0x2A],
+    mark: [0xFF, 0x9A, 0x1A],
+    on_mark: [0x0A, 0x06, 0x02],
+    depth: [0xC0, 0x5A, 0x0C],
+    glow: [[0xFF, 0x8A, 0x10], [0x40, 0x2A, 0x14], [0xFF, 0xC8, 0x60]],
+    ground: [0x06, 0x04, 0x02],
+    air: Air::Grain,
+    letters: Type::Heavy,
+};
+/// Ice, the green and violet of the northern lights, a dark sea.
+const NORTH: Look = Look {
+    sung: [0xDC, 0xFF, 0xF6],
+    past: [0x4C, 0xE0, 0xA8],
+    next: [0x2A, 0x5A, 0x7A],
+    mark: [0x6C, 0xD8, 0xFF],
+    on_mark: [0x02, 0x10, 0x14],
+    depth: [0x1A, 0x6A, 0x8A],
+    glow: [[0x3C, 0xF0, 0xA0], [0x7A, 0x4A, 0xE0], [0x9C, 0xE8, 0xFF]],
+    ground: [0x01, 0x05, 0x08],
+    air: Air::Haze,
+    letters: Type::Wide,
+};
+/// Moonlight and sand in a midnight blue.
+const NIGHTMARE: Look = Look {
+    sung: [0xF2, 0xE8, 0xCC],
+    past: [0xCC, 0xA2, 0x62],
+    next: [0x3A, 0x42, 0x64],
+    mark: [0xCC, 0xA2, 0x62],
+    on_mark: [0x06, 0x06, 0x10],
+    depth: [0x24, 0x2E, 0x5E],
+    glow: [[0x5A, 0x6A, 0xC0], [0xC8, 0x9A, 0x50], [0x2E, 0x2E, 0x70]],
+    ground: [0x02, 0x02, 0x06],
+    air: Air::Grain,
+    letters: Type::Bold,
+};
+/// Red, white and black, nothing else.
+const TRICOLOUR: Look = Look {
+    sung: [0xF6, 0xF2, 0xEE],
+    past: [0xD8, 0x10, 0x18],
+    next: [0x5A, 0x08, 0x0C],
+    mark: [0xD8, 0x10, 0x18],
+    on_mark: [0xF6, 0xF2, 0xEE],
+    depth: [0x9A, 0x0A, 0x10],
+    glow: [[0xD8, 0x10, 0x18], [0x48, 0x44, 0x44], [0xF6, 0xF2, 0xEE]],
+    ground: [0x04, 0x02, 0x02],
+    air: Air::Edge,
+    letters: Type::Heavy,
+};
+/// A stage's gold and crimson velvet.
+const OPERA: Look = Look {
+    sung: [0xFF, 0xE2, 0x9A],
+    past: [0xD0, 0x24, 0x34],
+    next: [0x6A, 0x18, 0x22],
+    mark: [0xB0, 0x14, 0x24],
+    on_mark: [0xFF, 0xF0, 0xD0],
+    depth: [0x5A, 0x08, 0x12],
+    glow: [[0xC8, 0x1A, 0x2A], [0xFF, 0xC8, 0x60], [0x60, 0x10, 0x18]],
+    ground: [0x05, 0x01, 0x02],
+    air: Air::Haze,
+    letters: Type::Serif,
+};
+/// Acid green leaves and a city's neon pink.
+const JUNGLE: Look = Look {
+    sung: [0xB8, 0xFF, 0x3C],
+    past: [0xFF, 0x2E, 0x7A],
+    next: [0x2A, 0x6A, 0x2A],
+    mark: [0xFF, 0x2E, 0x7A],
+    on_mark: [0x02, 0x08, 0x02],
+    depth: [0x1A, 0x5A, 0x1A],
+    glow: [[0x5A, 0xFF, 0x3A], [0xFF, 0x2E, 0x7A], [0x18, 0x50, 0x20]],
+    ground: [0x01, 0x04, 0x01],
+    air: Air::Grain,
+    letters: Type::Heavy,
+};
+/// A white room: ink, greys and one red.
+const WHITE_ROOM: Look = Look {
+    sung: [0x16, 0x16, 0x1C],
+    past: [0x6A, 0x6E, 0x78],
+    next: [0x9A, 0x9E, 0xA8],
+    mark: [0xE0, 0x30, 0x22],
+    on_mark: [0xFA, 0xFA, 0xF8],
+    depth: [0x8A, 0x8E, 0x98],
+    glow: [[0xC4, 0xC8, 0xD0]; 3],
+    ground: [0xF4, 0xF4, 0xF2],
+    air: Air::Plain,
+    letters: Type::Wide,
+};
+/// A heart monitor's red and chrome.
+const REDLINE: Look = Look {
+    sung: [0xFF, 0x30, 0x3C],
+    past: [0xF0, 0xF0, 0xF4],
+    next: [0x6A, 0x14, 0x1A],
+    mark: [0xFF, 0x30, 0x3C],
+    on_mark: [0x0A, 0x02, 0x02],
+    depth: [0x9A, 0x0C, 0x14],
+    glow: [[0xFF, 0x20, 0x30], [0xA0, 0xA4, 0xB0], [0xFF, 0x80, 0x40]],
+    ground: [0x05, 0x02, 0x03],
+    air: Air::Edge,
+    letters: Type::Heavy,
+};
+/// The cyan, magenta and gold of the first computer pictures.
+const WIREFRAME: Look = Look {
+    sung: [0x40, 0xF0, 0xFF],
+    past: [0xFF, 0x50, 0xC8],
+    next: [0x30, 0x40, 0x80],
+    mark: [0xFF, 0xD0, 0x40],
+    on_mark: [0x04, 0x04, 0x10],
+    depth: [0x30, 0x30, 0xA0],
+    glow: [[0x30, 0xD0, 0xFF], [0xFF, 0x40, 0xB0], [0xFF, 0xD0, 0x40]],
+    ground: [0x02, 0x02, 0x08],
+    air: Air::Edge,
+    letters: Type::Wide,
+};
+/// A poster's cream, red and black.
+const AGITPROP: Look = Look {
+    sung: [0xF4, 0xEC, 0xD8],
+    past: [0xD8, 0x1E, 0x1E],
+    next: [0x4A, 0x40, 0x38],
+    mark: [0xD8, 0x1E, 0x1E],
+    on_mark: [0xF4, 0xEC, 0xD8],
+    depth: [0x1A, 0x16, 0x14],
+    glow: [[0xD8, 0x1E, 0x1E], [0x2A, 0x26, 0x22], [0xF4, 0xEC, 0xD8]],
+    ground: [0x0A, 0x08, 0x07],
+    air: Air::Grain,
+    letters: Type::Narrow,
+};
+/// Snow, ice blue and a far rose light.
+const FROST: Look = Look {
+    sung: [0xF4, 0xFA, 0xFF],
+    past: [0x9A, 0xC8, 0xF0],
+    next: [0x4A, 0x6A, 0x8A],
+    mark: [0xC8, 0xE4, 0xFF],
+    on_mark: [0x0A, 0x14, 0x22],
+    depth: [0x5A, 0x8A, 0xC0],
+    glow: [[0xA8, 0xD8, 0xFF], [0xF0, 0xC8, 0xE8], [0x6A, 0x9A, 0xD8]],
+    ground: [0x04, 0x07, 0x0C],
+    air: Air::Haze,
+    letters: Type::Serif,
+};
+/// A lounge's warm light, brass and the dark.
+const LOUNGE: Look = Look {
+    sung: [0xFF, 0xE6, 0xB0],
+    past: [0xC8, 0xA0, 0x60],
+    next: [0x5A, 0x48, 0x30],
+    mark: [0xB0, 0x84, 0x40],
+    on_mark: [0x0C, 0x08, 0x04],
+    depth: [0x4A, 0x30, 0x14],
+    glow: [[0xE8, 0xB0, 0x60], [0x6A, 0x3A, 0x20], [0xFF, 0xE0, 0xA0]],
+    ground: [0x04, 0x03, 0x02],
+    air: Air::Haze,
+    letters: Type::Serif,
+};
+/// A disco's magenta, violet and a mirror's white.
+const DISCO: Look = Look {
+    sung: [0xFF, 0xF0, 0xFF],
+    past: [0xFF, 0x3C, 0xC8],
+    next: [0x5A, 0x2A, 0x8A],
+    mark: [0x8A, 0x3C, 0xFF],
+    on_mark: [0xFF, 0xFF, 0xFF],
+    depth: [0x4A, 0x1A, 0x9A],
+    glow: [[0xFF, 0x3C, 0xC8], [0x6A, 0x3C, 0xFF], [0x3C, 0xD8, 0xFF]],
+    ground: [0x04, 0x01, 0x06],
+    air: Air::Edge,
+    letters: Type::Retro,
 };
 
 /// Lower case letters and figures alone, the marks on a few letters taken off.
@@ -240,7 +482,7 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
         if kind != Kind::World && !CALM.contains(&kind) && hurried(&starts) {
             kind = STEADY[p.line % STEADY.len()];
         }
-        (p.kind, p.place, p.letters, p.swapped) = (kind, place, None, false);
+        (p.kind, p.place, p.letters, p.swapped, p.chorus) = (kind, place, None, false, parts[p.line].0);
     }
     (score.backdrop, score.between) = (show.backdrop, show.between);
 }
@@ -270,6 +512,65 @@ mod tests {
         assert!(of("...Baby One More Time", "Britney Spears").is_none());
         assert!(of("Fairytale", "John Michael Howell").is_none());
         assert!(of("", "").is_none());
+    }
+
+    /// The sixteen of the Focus playlist (2026-12-19), as the player names them, each with a
+    /// style and a backdrop no other song has.
+    #[test]
+    fn the_focus_songs_each_have_a_show_of_their_own() {
+        let focus = [
+            ("Thunderstruck", "AC/DC", "thunderstruck"),
+            ("T.N.T.", "AC/DC", "tnt"),
+            ("Hells Bells", "AC/DC", "hellsbells"),
+            ("Eye of the Tiger", "Survivor", "eyeofthetiger"),
+            ("Immigrant Song - Remaster", "Led Zeppelin", "immigrantsong"),
+            ("Enter Sandman - Remastered 2021", "Metallica", "entersandman"),
+            ("Seven Nation Army", "The White Stripes", "sevennationarmy"),
+            ("Bohemian Rhapsody", "Queen", "bohemianrhapsody"),
+            ("Welcome To The Jungle", "Guns N' Roses", "welcometothejungle"),
+            ("Virtual Insanity", "Jamiroquai", "virtualinsanity"),
+            ("Kickstart My Heart", "Mötley Crüe", "kickstartmyheart"),
+            ("Money For Nothing - Remastered 1996", "Dire Straits", "moneyfornothing"),
+            ("Take Me Out", "Franz Ferdinand", "takemeout"),
+            ("Snowman", "Sia", "snowman"),
+            ("My Way - 2008 Remastered", "Frank Sinatra", "myway"),
+            ("I Was Made For Lovin' You", "KISS", "iwasmadeforlovinyou"),
+        ];
+        for (title, artist, show) in focus {
+            assert_eq!(of(title, artist).map(|s| s.title), Some(show), "{title} by {artist}");
+        }
+        // (A live take or a feature keeps it; a cover by someone else does not get it.)
+        assert_eq!(of("Thunderstruck (Live)", "AC/DC").map(|s| s.title), Some("thunderstruck"));
+        assert!(of("Snowman", "Max Mustermann").is_none());
+        // (No two songs share their own style or their backdrop.)
+        let mut own: Vec<Kind> = SHOWS.iter().filter_map(|s| s.chorus.first()).map(|s| s.0).filter(|k| *k != Kind::World).collect();
+        let mut behind: Vec<Backdrop> = SHOWS.iter().filter_map(|s| s.backdrop).collect();
+        let (styles, backdrops) = (own.len(), behind.len());
+        own.sort_by_key(|k| k.name());
+        own.dedup();
+        behind.sort_by_key(|b| format!("{b:?}"));
+        behind.dedup();
+        assert_eq!((own.len(), behind.len()), (styles, backdrops), "a style or a backdrop is shared");
+        assert_eq!(backdrops, 21);
+    }
+
+    #[test]
+    fn a_shows_lines_know_their_part_of_the_song() {
+        use crate::party_styles::Part;
+        let mut lines: Vec<&str> = VERSE.to_vec();
+        lines.extend(CHORUS);
+        lines.extend(CHORUS);
+        let lyrics = song(&lines);
+        let mut s = score(&lyrics, &Kind::turns(""), 1);
+        stage(&mut s, &lyrics, of("Thunderstruck", "AC/DC").unwrap());
+        assert!(s.phrases.iter().all(|p| p.chorus == (p.line >= 3)), "{:?}", s.phrases.iter().map(|p| (p.line, p.chorus)).collect::<Vec<_>>());
+        assert!(s.phrases.iter().filter(|p| p.chorus).all(|p| p.kind == Kind::Bolt));
+        assert!(matches!(s.part(0.5), Part::Intro { left } if (left - 1.45).abs() < 0.05), "{:?}", s.part(0.5));
+        assert_eq!(s.part(2.5), Part::Verse);
+        assert_eq!(s.part(14.5), Part::Chorus);
+        assert!(matches!(s.part(80.0), Part::Outro { since } if since > 30.0));
+        // (A song of no words at all is all intro.)
+        assert!(matches!(crate::party_styles::Score::default().part(3.0), Part::Intro { .. }));
     }
 
     #[test]

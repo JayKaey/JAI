@@ -487,6 +487,11 @@ fn resume(keep_working: bool) -> bool {
     was
 }
 
+/// Whether a job is under way.
+pub fn working() -> bool {
+    lock(&CONTROL).running
+}
+
 /// Stops the job (the window's key, "stop the job").
 pub fn stop() {
     let mut c = lock(&CONTROL);

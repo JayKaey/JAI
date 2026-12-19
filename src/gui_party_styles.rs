@@ -48,6 +48,39 @@ pub(super) use world::{release, wear};
 mod backdrops;
 #[path = "gui_party_rock.rs"]
 mod rock;
+// (The songs of Sir's Focus playlist with a show of their own, 2026-12-19: one module each.)
+#[path = "gui_party_storm.rs"]
+mod storm;
+#[path = "gui_party_blast.rs"]
+mod blast;
+#[path = "gui_party_bell.rs"]
+mod bell;
+#[path = "gui_party_tiger.rs"]
+mod tiger;
+#[path = "gui_party_north.rs"]
+mod north;
+#[path = "gui_party_sleep.rs"]
+mod sleep;
+#[path = "gui_party_march.rs"]
+mod march;
+#[path = "gui_party_opera.rs"]
+mod opera;
+#[path = "gui_party_jungle.rs"]
+mod jungle;
+#[path = "gui_party_room.rs"]
+mod room;
+#[path = "gui_party_pulse.rs"]
+mod pulse;
+#[path = "gui_party_wire.rs"]
+mod wire;
+#[path = "gui_party_agit.rs"]
+mod agit;
+#[path = "gui_party_frost.rs"]
+mod frost;
+#[path = "gui_party_lounge.rs"]
+mod lounge;
+#[path = "gui_party_disco.rs"]
+mod disco;
 
 /// A moment of a song: its words and colours, where it is (s), how hard it kicks right now (0-1),
 /// how loud each band of it is (0-1, low to high), whether words act out what they say, and what
@@ -656,6 +689,23 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Brushwork => rock::brushwork(&mut cx, phrase),
                 Kind::Pow => rock::pow(&mut cx, phrase),
                 Kind::Deal => rock::deal(&mut cx, phrase),
+                Kind::Slam => rock::slam(&mut cx, phrase),
+                Kind::Bolt => storm::bolt(&mut cx, phrase),
+                Kind::Fuse => blast::fuse(&mut cx, phrase),
+                Kind::Toll => bell::toll(&mut cx, phrase),
+                Kind::Claw => tiger::claw(&mut cx, phrase),
+                Kind::Runes => north::runes(&mut cx, phrase),
+                Kind::Sand => sleep::sand(&mut cx, phrase),
+                Kind::March => march::march(&mut cx, phrase),
+                Kind::Aria => opera::aria(&mut cx, phrase),
+                Kind::Vines => jungle::vines(&mut cx, phrase),
+                Kind::Floor => room::floor(&mut cx, phrase),
+                Kind::Pulse => pulse::pulse(&mut cx, phrase),
+                Kind::Polygon => wire::polygon(&mut cx, phrase),
+                Kind::Diagonal => agit::diagonal(&mut cx, phrase),
+                Kind::Frost => frost::frost(&mut cx, phrase),
+                Kind::Spotlight => lounge::spotlight(&mut cx, phrase),
+                Kind::Mirrorball => disco::mirrorball(&mut cx, phrase),
             }
         }
         None => match score.between {

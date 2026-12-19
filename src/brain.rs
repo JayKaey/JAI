@@ -370,7 +370,7 @@ pub(crate) fn text_tool_calls(raw: &str) -> Vec<Value> {
 /// Tools an offer or a confirmation may run (names as `'static` for the fast path).
 fn static_tool(name: &str) -> Option<&'static str> {
     const NAMES: &[&str] = &[
-        "spawn_native_window", "update_native_window", "close_native_window", "close_application", "open_application", "move_window_to_monitor",
+        "spawn_native_window", "update_native_window", "close_native_window", "close_application", "close_applications", "stop_activity", "open_application", "move_window_to_monitor",
         "place_application_window", "control_music", "manage_stark_protocol", "customize_hud_and_windows", "window_management", "top_processes",
         "create_or_update_widget", "open_website", "media_and_volume_control", "inspect_screen_or_selection",
         "send_whatsapp_message", "reply_to_last_whatsapp", "teleport_content", "launch_interactive_simulation", "adjust_simulation",
@@ -486,7 +486,7 @@ fn is_action_tool(name: &str) -> bool {
     matches!(
         name,
         "configure_interface" | "control_jai_interface" | "control_orb_mode" | "control_audio_mixer" | "set_listening_mode"
-            | "media_and_volume_control" | "control_music" | "open_application" | "close_application" | "window_management" | "move_window_to_monitor"
+            | "media_and_volume_control" | "control_music" | "open_application" | "close_application" | "close_applications" | "stop_activity" | "window_management" | "move_window_to_monitor"
             | "place_application_window" | "spawn_native_window" | "update_native_window" | "close_native_window" | "customize_hud_and_windows"
             | "create_or_update_widget" | "remove_widget" | "launch_interactive_simulation" | "adjust_simulation" | "set_response_modality"
             | "control_jai_lifecycle" | "save_instant_replay" | "manage_stark_protocol" | "focus_mode" | "open_website" | "clipboard"
@@ -1189,7 +1189,8 @@ impl Brain {
         // "Pause", "mute", "volume 40", "orb mode": carried out without a word or the model.
         // "Stop" / "pause" stop everything at once, JAI's own voice included — also when Sir
         // says it over him (the dispatcher already silenced him and paused every player).
-        let silent = intents::silent_quick_command(&text);
+        // (In an oral exam "that's enough" ends the exam: a bare "stop" stays the stop.)
+        let silent = intents::silent_quick_command(&text).filter(|a| a.tool != crate::stop_activity::TOOL || !stark.features.exam.active() || intents::is_media_stop(&text));
         crate::mind_activity::chain(&["intents.rs", "intent_engine.rs", "brain.rs"]);
         let fast_intent = if let Some(answer) = &selection_answer {
             Some(Intent::Answer(answer.clone()))
@@ -2128,7 +2129,7 @@ impl Brain {
                 };
                 report(&outcome, st.events);
                 st.acted = true;
-                let label = if outcome.success { action.label } else { format!("FAILED: {}", first_sentence(outcome.output.trim_start_matches("Error: "))) };
+                let label = if outcome.success && action.tool == crate::stop_activity::TOOL { crate::stop_activity::badge(&outcome.output) } else if outcome.success { action.label } else { format!("FAILED: {}", first_sentence(outcome.output.trim_start_matches("Error: "))) };
                 let _ = st.events.send(BrainEvent::Quick { label, ok: outcome.success });
                 return false;
             }
@@ -4763,6 +4764,8 @@ fn speaks_for_itself(tool: &str) -> bool {
         || crate::model3d::is_tool(tool)
         || crate::kit::is_tool(tool)
         || tool == crate::whatsapp_client::LINK_TOOL
+        || tool == crate::close_apps::TOOL
+        || tool == crate::stop_activity::TOOL
 }
 
 /// The courtesies a confirmation may consist of on its own.

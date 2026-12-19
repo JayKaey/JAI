@@ -14,6 +14,22 @@ pub(super) fn paint(cx: &mut Cx, backdrop: Backdrop) {
         Backdrop::Paint => paint_black(cx),
         Backdrop::Table => table(cx),
         Backdrop::Stage => stage(cx),
+        Backdrop::Storm => super::storm::storm(cx),
+        Backdrop::Blast => super::blast::blast(cx),
+        Backdrop::Belfry => super::bell::belfry(cx),
+        Backdrop::Ring => super::tiger::ring(cx),
+        Backdrop::Aurora => super::north::aurora(cx),
+        Backdrop::Night => super::sleep::night(cx),
+        Backdrop::Stripes => super::march::stripes(cx),
+        Backdrop::Theatre => super::opera::theatre(cx),
+        Backdrop::Jungle => super::jungle::jungle(cx),
+        Backdrop::Room => super::room::room(cx),
+        Backdrop::Speed => super::pulse::speed(cx),
+        Backdrop::Grid => super::wire::grid(cx),
+        Backdrop::Agitprop => super::agit::agitprop(cx),
+        Backdrop::Snowfall => super::frost::snowfall(cx),
+        Backdrop::Lounge => super::lounge::lounge(cx),
+        Backdrop::Dancefloor => super::disco::dancefloor(cx),
     }
 }
 
@@ -61,33 +77,6 @@ fn inferno(cx: &mut Cx) {
         let (r, strong) = ((2.0 + 2.5 * rnd(k, 6)) * u, (1.0 - life) * smooth(life * 8.0));
         cx.out.haze(holo::a(hot, 0.4 * strong), &|x| haze_ring(at, r * (1.0 + 4.0 * x)));
         cx.out.fill(&haze_ring(at, r), holo::a(base, strong));
-    }
-}
-
-/// Golden beams from above sweeping slowly over a dark stage, dust drifting in their light, a
-/// pool of it where each falls.
-fn spotlights(cx: &mut Cx) {
-    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
-    let gold = rgb(cx.look.glow[2]);
-    let reach = half.y * 2.0 + 80.0;
-    let beams: Vec<(Vec2, Vec2)> = (0..4)
-        .map(|k| {
-            let a = (k as f32 / 3.0 - 0.5) * -0.7 + 0.3 * (t * (0.21 + 0.05 * k as f32) + k as f32 * 1.9).sin();
-            (vec2((k as f32 / 3.0 * 2.0 - 1.0) * half.x * 0.8, -half.y - 80.0), vec2(a.sin(), a.cos()))
-        })
-        .collect();
-    for &(from, dir) in &beams {
-        beam(cx, from, dir, reach, 0.2, gold, 0.2 + 0.08 * kick);
-        let land = from + dir * ((half.y * 0.9 - from.y) / dir.y);
-        cx.out.haze(holo::a(gold, 0.16 + 0.08 * kick), &|x| ellipse(mid + land * u, vec2(120.0, 26.0) * (0.4 + 1.2 * x) * u, 20));
-    }
-    for k in 0..90 {
-        let (from, dir) = beams[k % beams.len()];
-        let b = (rnd(k, 11) + t * 0.02 * (1.0 + rnd(k, 12))).fract();
-        let across = (rnd(k, 13) * 2.0 - 1.0) * 0.8 + 0.2 * (t * 0.5 + k as f32).sin();
-        let at = from + dir * b * reach + vec2(dir.y, -dir.x) * across * (12.0 + b * reach * 0.2);
-        let glint = 0.3 + 0.7 * (t * (1.0 + 2.0 * rnd(k, 14)) + k as f32).sin().abs();
-        cx.out.fill(&haze_ring(mid + at * u, (1.2 + 1.6 * rnd(k, 15)) * u), holo::a(gold, 0.5 * glint * (1.0 - 0.5 * b)));
     }
 }
 
@@ -173,56 +162,305 @@ fn paint_black(cx: &mut Cx) {
     cx.out.fill(&haze_ring(knob - vec2(0.3, 0.3) * w * 0.045 * u, w * 0.016 * u), c(255, 232, 166));
 }
 
-/// A black record turning on its deck below the words: its grooves catch the light in two bright
-/// spokes that point to the lamp, its golden label turns, the arm lies on it; golden beams sweep
-/// over all of it from above.
-fn record(cx: &mut Cx) {
-    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
-    let (c, r) = (vec2(0.0, 0.88 * half.y), vec2(0.98 * half.x, 0.6 * half.y));
-    let at = |a: f32, k: f32| mid + (c + Vec2::angled(a) * r * k) * u;
-    let ring = |k: f32, n: usize| (0..n).map(|i| at(i as f32 / n as f32 * TAU, k)).collect::<Vec<_>>();
-    cx.out.fill(&ring(1.0, 120), Color32::from_rgb(10, 10, 11));
-    for k in 0..48 {
-        let gap = k % 12 == 0;
-        let (grey, strong) = if gap { (6, 0.9) } else { (140, 0.06 + 0.05 * rnd(k, 52)) };
-        cx.out.stroke(&ring(0.36 + 0.62 * k as f32 / 47.0, 120), true, if gap { 2.4 } else { 1.0 } * u, holo::a(Color32::from_gray(grey), strong));
+/// One beat of Back In Black (s): about 94 to the minute.
+const BEAT: f32 = 60.0 / 94.0;
+
+/// How the song stands for its stage: how brightly it is lit (0-1), how much of a chorus it is
+/// (0-1), how far into a long break (a solo, 0 outside it, 1 within) and whether the riff
+/// has begun after the count-in.
+struct Rig {
+    lit: f32,
+    chorus: f32,
+    solo: f32,
+    riff: bool,
+    count: bool,
+}
+
+/// Where the song is: the count-in, the riff, a verse, the climb to a chorus, a chorus, a solo,
+/// the finale and the lights sweeping down.
+fn rig_of(cx: &Cx) -> Rig {
+    let (t, ph) = (cx.t, &cx.score.phrases);
+    let done = ph.partition_point(|p| p.until <= t);
+    let (last, next) = (done.checked_sub(1).map(|i| &ph[i]), ph.get(done));
+    let mut chorus = match (last, next) {
+        (_, Some(n)) if n.from <= t => f32::from(n.chorus),
+        (Some(l), Some(n)) if l.chorus => if n.chorus { 1.0 } else { 1.0 - smooth((t - l.until) / 2.5) },
+        _ => 0.0,
+    };
+    let coming = ph[done..].iter().find(|p| p.chorus).map_or(f32::MAX, |p| p.from - t);
+    let pre = if chorus < 1.0 && coming > 0.0 && coming < 6.0 { smooth(1.0 - coming / 6.0) } else { 0.0 };
+    let (mut solo, mut riff, mut count) = (0.0, false, false);
+    let lit = match cx.score.part(t) {
+        crate::party_styles::Part::Intro { .. } => {
+            (riff, count) = (t >= 2.6, t < 2.6);
+            if count { 0.08 } else { 0.2 + 0.45 * smooth((t - 2.6) / 2.5) }
+        }
+        crate::party_styles::Part::Outro { since } => {
+            let down = 1.0 - 0.9 * smooth((since - 8.0) / 12.0);
+            chorus = down;
+            down
+        }
+        crate::party_styles::Part::Break { long, into } if long > 6.0 => {
+            solo = smooth(into / 0.8) * smooth((long - into) / 0.8);
+            1.0
+        }
+        _ => 0.3 + 0.7 * chorus.max(0.5 * pre),
+    };
+    Rig { lit, chorus, solo, riff, count }
+}
+
+/// How hard the band hits now (0-1): the riff's stabs in the intro, snare on the second and
+/// fourth beat, the kick on the others, the offbeats too in a blaze.
+fn rig_hit(t: f32, riff: bool, dense: bool) -> f32 {
+    const EIGHTH: f32 = BEAT / 2.0;
+    let e = t / EIGHTH;
+    let k0 = e.floor() as i32;
+    (0..4)
+        .map(|d| {
+            let k = k0 - d;
+            if k < 0 {
+                return 0.0;
+            }
+            let w = if riff {
+                [1.0, 0.0, 0.0, 0.8, 0.9, 0.0, 0.7, 0.0][k as usize % 8]
+            } else {
+                match k % 8 {
+                    2 | 6 => 1.0,
+                    0 | 4 => 0.65,
+                    _ if dense => 0.3,
+                    _ => 0.0,
+                }
+            };
+            w * (-(e - k as f32) * EIGHTH * 9.0).exp()
+        })
+        .fold(0.0, f32::max)
+}
+
+/// A lamp of the rig over the stage: where it hangs, which way it shines (unit), how strongly
+/// (0-1 of its beam), how brightly its head burns and in which colour.
+struct Lamp {
+    x: f32,
+    dir: Vec2,
+    strong: f32,
+    burn: f32,
+    colour: Color32,
+}
+
+/// The five lamps of the truss: they fan out, sweep faster and wider the more the stage is lit,
+/// take turns in the solo, and flash one by one on the count-in's clicks.
+fn rig_lamps(cx: &Cx, rig: &Rig, h: f32) -> Vec<Lamp> {
+    let (half, t) = (cx.half, cx.t);
+    let [ember, _, gold] = cx.look.glow.map(rgb);
+    let eighth = (t / (BEAT / 2.0)) as usize;
+    let click = (t / BEAT) as usize % 5;
+    (0..5)
+        .map(|k| {
+            let f = k as f32 / 4.0;
+            let swing = (0.12 + 0.3 * rig.lit + 0.25 * rig.solo) * (t * (0.45 + 1.1 * rig.lit + 0.9 * rig.solo) + k as f32 * 1.7).sin();
+            let a = (f - 0.5) * -0.55 + swing;
+            let turn = if (eighth + k) % 2 == 0 { 1.0 } else { 0.2 };
+            let gate = mix(1.0, turn, rig.solo);
+            let strong = ((0.03 + 0.19 * rig.lit + 0.1 * rig.solo) * (0.85 + 0.3 * h + 0.2 * cx.loud(0.8)) * gate).min(0.4);
+            let flash = if rig.count && k == click { 0.8 * (-(t % BEAT) * 16.0).exp() } else { 0.0 };
+            let stab = if rig.riff && rig.lit < 0.7 { h * 0.5 } else { 0.0 };
+            Lamp { x: (f * 2.0 - 1.0) * half.x * 0.84, dir: vec2(a.sin(), a.cos()), strong, burn: (strong * 3.5 + flash + stab).min(1.0), colour: if k % 2 == 0 { holo::mix(gold, ember, 0.45) } else { ember } }
+        })
+        .collect()
+}
+
+/// A jagged bolt from `a` to `b` (units), bowed by `bow` (towards the side, units), `n` strokes
+/// long; `seed` makes a new one.
+fn rig_bolt(a: Vec2, b: Vec2, bow: Vec2, seed: usize, jag: f32, n: usize) -> Vec<Vec2> {
+    let side = vec2(b.y - a.y, a.x - b.x).normalized();
+    (0..=n)
+        .map(|i| {
+            let f = i as f32 / n as f32;
+            let arch = (f * PI).sin();
+            a + (b - a) * f + bow * arch + side * jag * (rnd(seed + i, 77) * 2.0 - 1.0) * arch
+        })
+        .collect()
+}
+
+/// A shower of sparks from `at` thrown about `way` (radians), `age` seconds after the blow: each
+/// a short streak, white-gold, then ember, then crimson as it dies.
+fn rig_sparks(cx: &mut Cx, at: Vec2, way: f32, spread: f32, seed: usize, age: f32, n: usize, strength: f32) {
+    const LIFE: f32 = 0.9;
+    if !(0.0..LIFE).contains(&age) {
+        return;
     }
-    // (The light the grooves catch: two spokes toward the lamp, and the far edge.)
-    let light = -FRAC_PI_2 + 0.3 * (t * 0.21).sin();
-    for side in [light, light + PI] {
-        for (spread, strong) in [(0.22, 0.05), (0.08, 0.09), (0.025, 0.12)] {
-            let spoke: Vec<Pos2> = (0..=8).map(|i| at(side - spread + 2.0 * spread * i as f32 / 8.0, 0.98)).chain((0..=8).rev().map(|i| at(side - spread * 0.3 + 0.6 * spread * i as f32 / 8.0, 0.36))).collect();
-            cx.out.fill(&spoke, holo::a(Color32::WHITE, strong));
+    let (mid, u) = (cx.mid, cx.u);
+    let [ember, crimson, gold] = cx.look.glow.map(rgb);
+    let left = 1.0 - age / LIFE;
+    for i in 0..n {
+        let (dir, speed) = (Vec2::angled(way + (rnd(i, seed as u32) - 0.5) * spread), (300.0 + 500.0 * rnd(i, seed as u32 + 7)) * strength);
+        let (run, drop) = (speed * (1.0 - (-age * 3.0).exp()) / 3.0, 420.0 * age * age);
+        let vel = dir * speed * (-age * 3.0).exp() + vec2(0.0, 840.0 * age);
+        let head = at + dir * run + vec2(0.0, drop);
+        let colour = if left > 0.6 { holo::mix(gold, Color32::WHITE, 0.5) } else if left > 0.3 { holo::mix(ember, gold, (left - 0.3) / 0.3) } else { holo::mix(crimson, ember, left / 0.3) };
+        cx.out.stroke(&[mid + head * u, mid + (head - vel * 0.035) * u], false, 2.4 * u * (0.5 + 0.5 * left), holo::a(colour, left.powf(1.2)));
+    }
+}
+
+/// A ring of 28 points about `c`: enough for a speaker's rim.
+fn rig_ring(c: Pos2, r: f32) -> Vec<Pos2> {
+    (0..28).map(|k| c + Vec2::angled(k as f32 * TAU / 28.0) * r).collect()
+}
+
+/// An amp cabinet about `c` (units) `size` large that trembles with the bass: black glass edged
+/// in chrome, lit by the ember from its inner side (`inward`, 1 or -1), with four speakers whose
+/// cones swell and glow on a hit, or, as a head, six knobs and a pilot lamp.
+fn rig_cab(cx: &mut Cx, c: Vec2, size: Vec2, inward: f32, h: f32, lit: f32, cones: bool) {
+    let (mid, u, t) = (cx.mid, cx.u, cx.t);
+    let [ember, _, gold] = cx.look.glow.map(rgb);
+    let c = c + vec2((t * 97.0).sin(), (t * 83.0).cos()) * 1.8 * h;
+    let on = |v: Vec2| mid + (c + v) * u;
+    let (hw, hh) = (size.x / 2.0, size.y / 2.0);
+    let rect = [on(vec2(-hw, -hh)), on(vec2(hw, -hh)), on(vec2(hw, hh)), on(vec2(-hw, hh))];
+    cx.out.fill(&rect, Color32::from_rgb(8, 8, 9));
+    cx.out.net(2, 2, &|a, b| (on(vec2((a * 2.0 - 1.0) * hw, (b * 2.0 - 1.0) * hh)), holo::a(ember, (if inward > 0.0 { a } else { 1.0 - a }).powi(2) * (0.06 + 0.26 * lit) * (1.0 - 0.4 * b))));
+    cx.out.stroke(&rect, true, 1.6 * u, holo::a(Color32::from_gray(200), 0.5 + 0.25 * lit));
+    cx.out.stroke(&rect[..2], false, 2.4 * u, holo::a(Color32::WHITE, 0.85));
+    if size.x < 70.0 {
+        return;
+    }
+    if cones {
+        let r = hw.min(hh) * 0.42 * (1.0 + 0.09 * h + 0.05 * cx.loud(0.08));
+        for (sx, sy) in [(-0.25, -0.25), (0.25, -0.25), (-0.25, 0.25), (0.25, 0.25)] {
+            let at = on(vec2(sx * size.x, sy * size.y));
+            if h > 0.1 {
+                cx.out.fill(&haze_ring(at, r * 1.2 * u), holo::a(ember, 0.3 * h * lit));
+            }
+            cx.out.stroke(&rig_ring(at, r * u), true, 2.0 * u, holo::a(Color32::from_gray(210), 0.6));
+            cx.out.stroke(&rig_ring(at, r * 0.62 * u), true, 1.2 * u, holo::a(Color32::from_gray(160), 0.3));
+            cx.out.fill(&haze_ring(at, r * 0.2 * u), Color32::BLACK);
+        }
+    } else {
+        cx.out.stroke(&[on(vec2(-hw + 6.0, -hh * 0.5)), on(vec2(hw - 6.0, -hh * 0.5))], false, 3.0 * u, holo::a(Color32::WHITE, 0.5));
+        for k in 0..6 {
+            let at = on(vec2((k as f32 - 2.5) * size.x * 0.13 - size.x * 0.06, hh * 0.28));
+            cx.out.fill(&haze_ring(at, hh * 0.2 * u), Color32::from_rgb(30, 30, 32));
+            cx.out.stroke(&[at, at + Vec2::angled(-FRAC_PI_2 + (k as f32 - 2.5) * 0.7) * hh * 0.2 * u], false, 1.6 * u, holo::a(Color32::WHITE, 0.8));
+        }
+        let pilot = on(vec2(hw * 0.78, hh * 0.28));
+        cx.out.fill(&haze_ring(pilot, 5.0 * u), holo::a(ember, 0.5 + 0.5 * lit));
+        cx.out.fill(&haze_ring(pilot, 2.5 * u), holo::mix(gold, Color32::WHITE, 0.6));
+    }
+}
+
+/// The stage of Back In Black: an ember wash on the floor, a truss of lamps whose beams sweep
+/// the more the song is lit, amp stacks that tremble with the bass, embers rising, sparks on
+/// the snare, and in the solo lightning arcing between the stacks.
+fn record(cx: &mut Cx) {
+    let rig = rig_of(cx);
+    let blaze = rig.chorus > 0.5 || rig.solo > 0.0;
+    let h = rig_hit(cx.t, rig.riff, blaze).max(cx.kick * 0.9) * (0.35 + 0.65 * rig.lit);
+    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
+    let [ember, crimson, gold] = cx.look.glow.map(rgb);
+    // (The wash: ember along the floor, crimson in the corners, a hot core in the chorus.)
+    let floor = mid + vec2(0.0, half.y * 1.05) * u;
+    cx.out.haze(holo::a(ember, (0.05 + 0.30 * rig.lit) * (0.8 + 0.4 * h + 0.2 * cx.loud(0.08))), &|x| ellipse(floor, vec2(half.x * 1.1, half.y * 0.42) * (0.35 + 0.9 * x) * u, 28));
+    cx.out.haze(holo::a(gold, 0.16 * rig.chorus * (0.7 + 0.5 * h)), &|x| ellipse(floor, vec2(half.x * 0.5, half.y * 0.3) * (0.3 + 0.8 * x) * u, 24));
+    for side in [-1.0, 1.0] {
+        let at = mid + vec2(side * half.x * 0.95, half.y * 0.8) * u;
+        cx.out.haze(holo::a(crimson, 0.04 + 0.24 * rig.lit), &|x| ellipse(at, vec2(half.x * 0.35, half.y * 0.7) * (0.3 + 0.9 * x) * u, 24));
+    }
+    // (The beams, each with a white core, and the pool it lays on the floor.)
+    let lamps = rig_lamps(cx, &rig, h);
+    let (top, reach) = (-half.y * 0.9, half.y * 2.0 + 80.0);
+    for l in &lamps {
+        let from = vec2(l.x, top);
+        beam(cx, from, l.dir, reach, 0.2, l.colour, l.strong);
+        beam(cx, from, l.dir, reach, 0.06, holo::mix(l.colour, Color32::WHITE, 0.5), l.strong * 0.9);
+        let land = from + l.dir * ((half.y * 0.92 - from.y) / l.dir.y);
+        cx.out.haze(holo::a(l.colour, l.strong * 0.5), &|x| ellipse(mid + land * u, vec2(150.0, 30.0) * (0.4 + 1.2 * x) * u, 20));
+    }
+    // (From their heads the stacks throw a beam up and inward in a chorus and the solo, and the
+    // hardest hits flash the whole truss.)
+    let sw = (half.x * 0.19).min(172.0);
+    let (ch, hh) = (sw * 1.12, sw * 0.5);
+    let xc = half.x - sw / 2.0 - 8.0;
+    let ytop = half.y - 2.0 * ch - hh;
+    let up = (rig.chorus * 0.6).max(rig.solo) * rig.lit;
+    for side in [-1.0, 1.0] {
+        let dir = vec2(-side * 0.5, -0.86);
+        beam(cx, vec2(side * xc, ytop), dir, half.y * 1.4, 0.12, holo::mix(gold, ember, 0.3), (0.06 + 0.18 * h) * up);
+    }
+    cx.out.haze(holo::a(gold, 0.3 * h * up), &|x| ellipse(mid + vec2(0.0, top) * u, vec2(half.x * 1.05, 70.0) * (0.3 + 0.8 * x) * u, 24));
+    // (The truss: two chords of chrome and steel, a zigzag between, a lamp head at each beam.)
+    let (chord, steel) = (holo::a(Color32::from_gray(215), 0.75), holo::a(Color32::from_gray(150), 0.5));
+    let on = |x: f32, y: f32| mid + vec2(x, y) * u;
+    cx.out.stroke(&[on(-half.x, top - 14.0), on(half.x, top - 14.0)], false, 2.6 * u, chord);
+    cx.out.stroke(&[on(-half.x, top + 14.0), on(half.x, top + 14.0)], false, 1.6 * u, steel);
+    let zig: Vec<Pos2> = (0..=36).map(|k| on((k as f32 / 18.0 - 1.0) * half.x, top + if k % 2 == 0 { -14.0 } else { 14.0 })).collect();
+    cx.out.stroke(&zig, false, 1.1 * u, holo::a(Color32::from_gray(170), 0.3));
+    for l in &lamps {
+        let at = on(l.x, top + 28.0);
+        cx.out.fill(&haze_ring(at, 40.0 * u), holo::a(l.colour, 0.3 * l.burn));
+        cx.out.fill(&haze_ring(at, 13.0 * u), Color32::from_rgb(14, 14, 16));
+        cx.out.stroke(&rig_ring(at, 13.0 * u), true, 1.8 * u, holo::a(Color32::from_gray(210), 0.7));
+        cx.out.fill(&haze_ring(at, 8.0 * u * (0.4 + 0.6 * l.burn)), holo::mix(l.colour, Color32::WHITE, 0.4 + 0.5 * l.burn));
+    }
+    // (The stacks at the two edges: two cabinets and a head each.)
+    for side in [-1.0, 1.0] {
+        let x = side * xc;
+        rig_cab(cx, vec2(x, half.y - ch / 2.0), vec2(sw, ch), -side, h, rig.lit, true);
+        rig_cab(cx, vec2(x, half.y - ch * 1.5), vec2(sw, ch), -side, h, rig.lit, true);
+        rig_cab(cx, vec2(x, half.y - 2.0 * ch - hh / 2.0), vec2(sw, hh), -side, h, rig.lit, false);
+    }
+    // (Embers rise from the floor, more of them the brighter the stage.)
+    for i in 0..14 + (24.0 * rig.lit) as usize {
+        let period = 6.0 + 6.0 * rnd(i, 2);
+        let f = (t / period + rnd(i, 3)).fract();
+        let at = vec2((rnd(i, 1) * 2.0 - 1.0) * half.x + 25.0 * (t * 0.7 + i as f32).sin(), half.y * 1.05 - f * half.y * 1.5);
+        let glint = 0.5 + 0.5 * (t * (1.5 + 2.0 * rnd(i, 4)) + i as f32).sin();
+        cx.out.fill(&haze_ring(mid + at * u, (1.5 + 2.0 * rnd(i, 5)) * u), holo::a(if i % 3 == 0 { gold } else { ember }, 0.6 * glint * (1.0 - f)));
+    }
+    // (Lightning between the stacks: in the solo always, in a chorus on the hardest hits.)
+    let flash = (rig.chorus * smooth((h - 0.45) * 3.0) * 0.7).max(rig.solo);
+    if flash > 0.02 {
+        let seed = (t * 16.0) as usize * 40;
+        let arcs = [
+            (vec2(-xc, half.y - ch * 0.5), vec2(xc, half.y - ch * 0.5), vec2(0.0, half.y * 0.04)),
+            (vec2(-xc, half.y - ch), vec2(xc, half.y - ch), vec2(0.0, -half.y * 0.1)),
+            (vec2(-xc, top + 14.0), vec2(-xc, ytop), vec2(-half.x * 0.03, 0.0)),
+            (vec2(xc, top + 14.0), vec2(xc, ytop), vec2(half.x * 0.03, 0.0)),
+        ];
+        for (n, (a, b, bow)) in arcs.into_iter().enumerate() {
+            let on_now = rnd(seed + n, 5) > 0.35;
+            let g = flash * if on_now { 1.0 } else { 0.25 } * (0.8 + 0.3 * cx.loud(0.8));
+            for (back, fade) in [(1, 0.35), (0, 1.0)] {
+                let line: Vec<Pos2> = rig_bolt(a, b, bow, seed.saturating_sub(back * 40) + n * 10, 26.0, 22).into_iter().map(|v| mid + v * u).collect();
+                cx.out.stroke(&line, false, 24.0 * u, holo::a(ember, 0.4 * g * fade));
+                cx.out.stroke(&line, false, 4.6 * u, holo::a(holo::mix(gold, Color32::WHITE, 0.4), 0.9 * g * fade));
+                cx.out.stroke(&line, false, 1.8 * u, holo::a(Color32::WHITE, g * fade));
+                if back == 0 {
+                    let k = 6 + n * 3;
+                    let at = line_at(&line, k, mid, u);
+                    let fork: Vec<Pos2> = rig_bolt(at, at + vec2(rnd(seed + n, 9) - 0.5, 0.6) * 120.0, Vec2::ZERO, seed + n * 10 + 5, 14.0, 6).into_iter().map(|v| mid + v * u).collect();
+                    cx.out.stroke(&fork, false, 1.8 * u, holo::a(gold, 0.7 * g));
+                }
+            }
         }
     }
-    cx.out.stroke(&(0..=40).map(|i| at(PI + PI * i as f32 / 40.0, 1.0)).collect::<Vec<_>>(), false, 2.0 * u, holo::a(Color32::WHITE, 0.18));
-    // (Its label, and what is printed on it turning with it.)
-    let gold = rgb(cx.look.mark);
-    cx.out.fill(&ring(0.34, 72), holo::mix(gold, Color32::BLACK, 0.25));
-    cx.out.fill(&ring(0.31, 72), gold);
-    for k in [0.2, 0.26] {
-        cx.out.stroke(&ring(k, 64), true, u, holo::a(Color32::BLACK, 0.25));
+    // (Sparks on the snare, thrown from the stack that side; in a blaze every beat also showers
+    // from a lamp.)
+    let bi = (t / BEAT) as i32;
+    for b in (bi - 1).max(0)..=bi {
+        let age = t - b as f32 * BEAT;
+        if b % 2 == 1 && rig.lit > 0.28 {
+            let side = if (b / 2) % 2 == 0 { -1.0 } else { 1.0 };
+            rig_sparks(cx, vec2(side * xc, ytop), -FRAC_PI_2 - side * 0.5, 1.4, b as usize * 3 + 1, age, if blaze { 16 } else { 8 }, 0.5 + 0.5 * rig.lit);
+        }
+        if blaze {
+            let l = &lamps[b as usize % 5];
+            rig_sparks(cx, vec2(l.x, top + 28.0), FRAC_PI_2, 1.2, b as usize * 3 + 2, age, 8, 0.7);
+        }
     }
-    let spin = t * 3.49;
-    for (from, to, k) in [(0.0, 1.1, 0.235), (1.4, 2.0, 0.235), (3.3, 4.6, 0.15), (3.1, 3.4, 0.275)] {
-        let print: Vec<Pos2> = (0..=10).map(|i| at(spin + mix(from, to, i as f32 / 10.0), k)).collect();
-        cx.out.stroke(&print, false, 3.0 * u, holo::a(Color32::from_rgb(40, 26, 6), 0.6));
-    }
-    cx.out.fill(&ring(0.03, 24), Color32::from_rgb(4, 4, 4));
-    // (The arm, from its pivot on the deck to the groove it plays.)
-    let on = |v: Vec2| mid + v * u;
-    let (pivot, stylus) = (vec2(0.86 * half.x, 0.12 * half.y), c + Vec2::angled(-0.62) * r * 0.8);
-    let elbow = pivot + (stylus - pivot) * 0.72 + vec2(-26.0, -18.0);
-    let silver = Color32::from_rgb(176, 176, 182);
-    cx.out.fill(&rod(on(pivot - (elbow - pivot).normalized() * 52.0), on(pivot), 26.0 * u), Color32::from_rgb(60, 60, 64));
-    cx.out.fill(&circle(on(pivot), 40.0 * u), Color32::from_rgb(30, 30, 33));
-    cx.out.stroke(&circle(on(pivot), 40.0 * u), true, 2.0 * u, holo::a(silver, 0.6));
-    cx.out.fill(&rod(on(pivot), on(elbow), 9.0 * u), silver);
-    cx.out.fill(&rod(on(elbow), on(stylus), 9.0 * u), silver);
-    let way = (stylus - elbow).normalized();
-    let side = vec2(way.y, -way.x);
-    cx.out.fill(&[on(stylus - way * 10.0 + side * 14.0), on(stylus + way * 26.0 + side * 12.0), on(stylus + way * 26.0 - side * 12.0), on(stylus - way * 10.0 - side * 14.0)], Color32::from_rgb(40, 40, 44));
-    spotlights(cx);
+}
+
+/// The point of the screen stroke `line` that its `k`-th point is at, back in units.
+fn line_at(line: &[Pos2], k: usize, mid: Pos2, u: f32) -> Vec2 {
+    (line[k.min(line.len() - 1)] - mid) / u
 }
 
 /// A card table under a lamp: green felt lit in the middle, its padded rail and brass trim

@@ -137,14 +137,14 @@ pub(super) fn forge(cx: &mut Cx, phrase: usize) {
     }
 }
 
-/// Back In Black's own: the line in black lacquer rimmed in gold, the word being sung in gold
-/// itself, a gleam running over each as it comes and over them all now and then, their
-/// reflections on the black below. The words to come are engraved lines.
+/// Back In Black's own: the line in black lacquer rimmed in light, the word being sung white-hot
+/// in a bloom of ember with sparks from each blow, a gleam running over each as it comes and over
+/// them all now and then, their reflections on the black below. The words to come are engraved lines.
 pub(super) fn vinyl(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
-    let (gold, deep) = (rgb(cx.look.sung), rgb(cx.look.depth));
+    let (gold, deep, ember) = (rgb(cx.look.sung), rgb(cx.look.depth), rgb(cx.look.glow[0]));
     let laid = laid(cx, phrase, cx.face(), true, [(half.x * 1.55).min(1380.0), (half.y * 0.92).min(760.0), 0.94, -0.3 * half.y], None);
     // (The black they stand on mirrors them, from just below the lowest.)
     let floor = laid.iter().map(|l| l.at.y + l.text.reach()[1] * l.size).fold(f32::MIN, f32::max) + 12.0;
@@ -157,17 +157,29 @@ pub(super) fn vinyl(cx: &mut Cx, phrase: usize) {
             continue;
         }
         let now = l.j == word;
-        let size = l.size * (1.0 + 0.08 * (1.0 - spring(since, 0.26, 0.7)));
+        let size = l.size * (1.0 + 0.16 * (1.0 - spring(since, 0.26, 0.6)) + if l.j == word { 0.03 * cx.kick } else { 0.0 });
         let [up, down] = l.text.reach();
         let onto = |v: Vec2| Some(mid + (at + v * size) * u);
         let come = smooth(since / 0.06) * fade;
+        if now {
+            // (The sung word burns: a bloom of ember behind it, a wider glow on its rim, and sparks from the blow.)
+            let c = mid + at * u;
+            let wide = l.text.width * size;
+            cx.out.haze(holo::a(ember, (0.28 + 0.2 * cx.kick) * come), &|x| ellipse(c, vec2(wide * 0.6, size * 0.65) * (0.4 + 0.9 * x) * u, 24));
+            cx.out.outline(&l.text, size * u, holo::a(ember, 0.35 * come), (0.12 * size).min(10.0) * u, 1.0, &onto);
+            for i in 0..6 {
+                let (dir, speed) = (Vec2::angled(-FRAC_PI_2 + (rnd(l.j * 6 + i, 31) - 0.5) * 2.4), 320.0 + 380.0 * rnd(l.j * 6 + i, 32));
+                let head = at + vec2((rnd(l.j * 6 + i, 33) - 0.5) * wide, down * size * 0.4) + dir * speed * (1.0 - (-since * 4.0).exp()) / 4.0 + vec2(0.0, 600.0 * since * since);
+                cx.out.stroke(&[mid + head * u, mid + (head - dir * speed * 0.03) * u], false, 2.2 * u, holo::a(holo::mix(ember, Color32::WHITE, (1.0 - since * 2.5).max(0.0)), (1.0 - since / 0.7).max(0.0) * fade));
+            }
+        }
         let mark = cx.out.mark();
         cx.out.word(&l.text, size * u, holo::a(if now { gold } else { Color32::from_gray(96) }, if now { 0.2 } else { 0.09 } * come), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + vec2(at.x + v.x * size, 2.0 * floor - at.y - v.y * size) * u));
         let (below, reach) = (mid.y + floor * u, (up + down) * size * u * 0.7);
         cx.out.dim(mark, &|q| 1.0 - (q.y - below) / reach);
         // (A rim of gold; within it the lacquer, or the gold, lighter above.)
         cx.out.outline(&l.text, size * u, holo::a(gold, 0.9 * come), (0.045 * size).min(4.5) * u, 1.0, &onto);
-        let (top, low) = if now { (holo::mix(gold, Color32::WHITE, 0.5), deep) } else { (Color32::from_rgb(52, 50, 48), Color32::from_rgb(7, 7, 8)) };
+        let (top, low) = if now { (Color32::WHITE, holo::mix(ember, deep, 0.5)) } else { (Color32::from_rgb(52, 50, 48), Color32::from_rgb(7, 7, 8)) };
         cx.out.shade = Some(Box::new(move |v: Vec2| holo::mix(top, low, ((v.y + up) / (up + down).max(0.1)).clamp(0.0, 1.0))));
         cx.out.word(&l.text, size * u, holo::a(Color32::WHITE, come), Blur::None, &|_, _| Some(STILL), &onto);
         cx.out.shade = None;
@@ -442,5 +454,108 @@ pub(super) fn deal(cx: &mut Cx, phrase: usize) {
         let size = (card.x * 0.8 / text(face, &said).width.max(0.1)).min(card.y * 0.2);
         let set = Set { own: cx.fixed(j), ..Set::plain(&said, face) };
         cx.stamp(&set, Stand { size, way: Box::new(move |v| Some(pos + turn * vec2(v.x * size * wide, v.y * size) * lift)), colour: ink, alpha: 1.0 }, 1.0, Blur::None);
+    }
+}
+
+/// How chrome looks down a capital (0 its top, 1 its foot): a white sky, a dark horizon, a steel
+/// floor that takes the ember's warmth (dark ink on a bright ground).
+fn chrome(x: f32, warm: Color32, bright: bool) -> Color32 {
+    const RAMP: [(f32, f32); 6] = [(0.0, 252.0), (0.34, 196.0), (0.5, 36.0), (0.56, 130.0), (0.78, 218.0), (1.0, 150.0)];
+    let k = RAMP.iter().rposition(|(at, _)| *at <= x).unwrap_or(0).min(RAMP.len() - 2);
+    let ((a, low), (b, high)) = (RAMP[k], RAMP[k + 1]);
+    let g = mix(low, high, ((x - a) / (b - a)).clamp(0.0, 1.0));
+    if bright {
+        return Color32::from_gray((g * 0.3) as u8 + 8);
+    }
+    holo::mix(Color32::from_gray(g as u8), warm, 0.5 * smooth((x - 0.52) / 0.4))
+}
+
+/// Back In Black's chorus: each word is a capital of brushed chrome slammed down on its beat,
+/// first larger and from above, landing with a shockwave along the floor and a burst of sparks;
+/// the sung word is white-hot in a bloom of ember and the line shakes with the kick. The words
+/// to come are engraved lines, those sung stand on the black with their reflections below.
+pub(super) fn slam(cx: &mut Cx, phrase: usize) {
+    let (score, t, mid, u, fade, half, kick) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half, cx.kick);
+    let p = &score.phrases[phrase];
+    let word = cx.own(phrase, 0).start;
+    let bright = cx.bright();
+    let [ember, crimson, gold] = cx.look.glow.map(rgb);
+    let ink = if bright { Color32::BLACK } else { Color32::WHITE };
+    let hot = holo::mix(rgb(cx.look.sung), ink, 0.6);
+    let laid = laid(cx, phrase, Face::Heavy, true, [(half.x * 1.5).min(1360.0), (half.y * 0.9).min(740.0), 0.9, -0.12 * half.y], None);
+    let floor = laid.iter().map(|l| l.at.y + l.text.reach()[1] * l.size).fold(f32::MIN, f32::max) + 10.0;
+    let shake = vec2((t * 83.0).sin(), (t * 71.0).cos()) * 3.5 * kick;
+    for l in &laid {
+        let w = &score.words[l.j];
+        let (since, at) = (t - w.from, l.at + shake);
+        if since < 0.0 {
+            let size = l.size;
+            cx.out.outline(&l.text, size * u, holo::a(holo::mix(rgb(cx.look.next), ink, 0.3), 0.7 * fade * smooth((t - p.from) / 0.3)), 1.4 * u, 1.0, &|v| Some(mid + (at + v * size) * u));
+            continue;
+        }
+        let now = l.j == word;
+        // (The blow: it comes in large and from above, and bounces once.)
+        let k = 1.0 - spring(since, 0.2, 0.5);
+        let size = l.size * (1.0 + 0.5 * k.max(-0.2));
+        let at = at + vec2(0.0, -110.0 * k.max(0.0) * l.size / 200.0);
+        let [up, down] = l.text.reach();
+        let onto = |v: Vec2| Some(mid + (at + v * size) * u);
+        let come = smooth(since / 0.04) * fade;
+        let base = vec2(at.x, at.y + down * size * 0.5);
+        // (The sung one burns: a bloom behind it.)
+        if now {
+            let wide = l.text.width * size;
+            let c = mid + at * u;
+            cx.out.haze(holo::a(ember, (0.3 + 0.25 * kick) * come), &|x| ellipse(c, vec2(wide * 0.62, size * 0.7) * (0.4 + 0.9 * x) * u, 24));
+        }
+        // (The body: a dark extrusion below and behind, chrome on it, a rim of light about it.)
+        let slab = if bright { Color32::from_gray(150) } else { Color32::from_rgb(22, 20, 22) };
+        for step in [0.045] {
+            cx.out.word(&l.text, size * u, holo::a(slab, come), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + (at + vec2(v.x * size, v.y * size + step * size)) * u));
+        }
+        let mark = cx.out.mark();
+        cx.out.word(&l.text, size * u, holo::a(Color32::from_gray(90), 0.14 * come), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + vec2(at.x + v.x * size, 2.0 * floor - at.y - v.y * size) * u));
+        let (below, reach) = (mid.y + floor * u, (up + down) * size * u * 0.7);
+        cx.out.dim(mark, &|q| 1.0 - (q.y - below) / reach);
+        let warm = if now { holo::mix(ember, Color32::WHITE, 0.3) } else { ember };
+        cx.out.shade = Some(Box::new(move |v: Vec2| {
+            let x = ((v.y + up) / (up + down).max(0.1)).clamp(0.0, 1.0);
+            if now && bright { holo::mix(ember, Color32::BLACK, 0.3 + 0.4 * x) } else if now { holo::mix(holo::mix(hot, Color32::WHITE, 0.6), warm, smooth((x - 0.3) / 0.7)) } else { chrome(x, warm, bright) }
+        }));
+        cx.out.word(&l.text, size * u, holo::a(Color32::WHITE, (if now { 1.0 } else { 0.94 }) * come), Blur::None, &|_, _| Some(STILL), &onto);
+        cx.out.shade = None;
+        cx.out.outline(&l.text, size * u, holo::a(if now { gold } else { ink }, 0.85 * come), (0.03 * size).min(3.0) * u, 1.0, &onto);
+        // (A band of light across it as it lands.)
+        let pass = since / 0.35;
+        if pass < 1.0 {
+            let wide = l.text.width * size;
+            let c = mid + (at + vec2(mix(-wide / 2.0 - size, wide / 2.0 + size, smooth(pass)), 0.0)) * u;
+            let across = Vec2::angled(1.2 + FRAC_PI_2);
+            let band = 0.14 * size * u;
+            let mark = cx.out.mark();
+            cx.out.word(&l.text, size * u, holo::a(ink, 0.6 * come), Blur::None, &|_, _| Some(STILL), &onto);
+            cx.out.keep(mark, &|q| band - (q - c).dot(across).abs());
+        }
+        // (The shockwave: a flat ring spreading from its foot, and the sparks it throws.)
+        if since < 0.55 {
+            let e = smooth(since / 0.55);
+            let r = vec2(1.0, 0.26) * (l.text.width * size * 0.5 + size * 0.3) * (0.4 + 1.5 * e);
+            let ring = |m: f32| (0..40).map(|i| mid + (base + Vec2::angled(i as f32 * TAU / 40.0) * r * m) * u).collect::<Vec<_>>();
+            cx.out.stroke(&ring(1.0), true, (4.0 * (1.0 - e) + 1.0) * u, holo::a(ink, 0.7 * (1.0 - e).powf(1.5) * fade));
+            cx.out.stroke(&ring(1.25), true, 2.0 * u, holo::a(ember, 0.5 * (1.0 - e) * fade));
+        }
+        if since < 0.7 {
+            let life = since / 0.7;
+            let reach = (l.text.width * size).max(size);
+            for i in 0..9 {
+                let start = base + vec2((rnd(l.j * 9 + i, 21) - 0.5) * reach, 0.0);
+                let dir = Vec2::angled(-FRAC_PI_2 + (rnd(l.j * 9 + i, 22) - 0.5) * 2.2);
+                let speed = (500.0 + 700.0 * rnd(l.j * 9 + i, 23)) * (0.4 + size / 300.0);
+                let head = start + dir * speed * (1.0 - (-since * 4.0).exp()) / 4.0 + vec2(0.0, 700.0 * since * since);
+                let tail = head - (dir * speed * (-since * 4.0).exp() + vec2(0.0, 1400.0 * since)) * 0.03;
+                let colour = holo::mix(holo::mix(ember, gold, 0.5), Color32::WHITE, (1.0 - life * 1.6).max(0.0));
+                cx.out.stroke(&[mid + head * u, mid + tail * u], false, 2.6 * u * (1.0 - 0.5 * life), holo::a(if bright { crimson } else { colour }, (1.0 - life) * fade));
+            }
+        }
     }
 }

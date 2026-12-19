@@ -39,8 +39,8 @@ pub struct CapabilityCategory {
 /// Human-readable capability taxonomy. The help response joins this with the live tool
 /// schemas, saved skills, protocols and voice macros so no installed tool is omitted.
 pub const JAI_CAPABILITY_MANIFEST: &[CapabilityCategory] = &[
-    CapabilityCategory { name: "Music and welcome", summary: "Sonora/Spotify player selection; named playlists, songs and tracks within playlists; local-library indexing; playback, skip, volume and now playing. Say 'Play JaysRock', 'Play Back in Black in JaysRock', or 'Wake up, Daddy's home'. Playback depends on available local files, installed players and streaming access. Rain, the sea and white, pink or brown noise he makes himself ('Play rain sounds'), and his own beeps: a metronome ('Give me a metronome at 120'), Morse code both ways ('Say SOS in Morse') and a workout's rounds ('Eight rounds of 20 seconds on and 10 seconds off'). Party lyrics: the song's words over a whole monitor, each as it is sung, in 49 styles (39 take turns, or keep one), with words that act out what they say, in the colours of the song's cover, with your playlist when nothing plays ('Party lyrics', 'Party lyrics in the Torque style', 'Move the party lyrics to my third monitor'), moved by hand where they come early or late ('The lyrics are too late', 'Show the lyrics timing').", tools: &["control_music", "media_and_volume_control", crate::focus_sounds::TOOL, crate::tones::TOOL, crate::party_lyrics::TOOL] },
-    CapabilityCategory { name: "Windows, monitors and desktop", summary: "Launch and close applications; focus, resize, snap, maximize and move real windows between monitors; inspect the screen or selected text; clipboard and system telemetry; \"tell me when\" watches (a download finishing, an app closing or starting, a website coming back); J.A.I.OS beside Windows (\"is my PC ready for J.A.I.OS?\", \"make room for J.A.I.OS\", \"make a J.A.I.OS stick\"); notes in light on the desktop that stay until they are done (\"Put a note on my screen: call mom at 5\", \"Done with the mom note\").", tools: &[crate::desktop_notes::TOOL, "jaios_setup", "open_application", "close_application", "window_management", "move_window_to_monitor", "inspect_screen_or_selection", "clipboard", "get_system_status", "top_processes", "network_status", "get_current_datetime", "focus_mode", "is_app_running", "watch_and_tell"] },
+    CapabilityCategory { name: "Music and welcome", summary: "Sonora/Spotify player selection; a stop read off what is going on: his own doings, the players or both (\"that's enough\", \"stop what you're doing\", \"stop everything\"); named playlists, songs and tracks within playlists; local-library indexing; playback, skip, volume and now playing. Say 'Play JaysRock', 'Play Back in Black in JaysRock', or 'Wake up, Daddy's home'. Playback depends on available local files, installed players and streaming access. Rain, the sea and white, pink or brown noise he makes himself ('Play rain sounds'), and his own beeps: a metronome ('Give me a metronome at 120'), Morse code both ways ('Say SOS in Morse') and a workout's rounds ('Eight rounds of 20 seconds on and 10 seconds off'). Party lyrics: the song's words over a whole monitor, each as it is sung, in 49 styles (39 take turns, or keep one), with words that act out what they say, in the colours of the song's cover, with your playlist when nothing plays ('Party lyrics', 'Party lyrics in the Torque style', 'Move the party lyrics to my third monitor'), moved by hand where they come early or late ('The lyrics are too late', 'Show the lyrics timing').", tools: &["control_music", "media_and_volume_control", crate::stop_activity::TOOL, crate::focus_sounds::TOOL, crate::tones::TOOL, crate::party_lyrics::TOOL] },
+    CapabilityCategory { name: "Windows, monitors and desktop", summary: "Launch and close applications, or all of them at once but the ones named or a few at random (\"close everything except Discord\", \"clear my screen\", \"… including the background tasks\"); focus, resize, snap, maximize and move real windows between monitors; inspect the screen or selected text; clipboard and system telemetry; \"tell me when\" watches (a download finishing, an app closing or starting, a website coming back); J.A.I.OS beside Windows (\"is my PC ready for J.A.I.OS?\", \"make room for J.A.I.OS\", \"make a J.A.I.OS stick\"); notes in light on the desktop that stay until they are done (\"Put a note on my screen: call mom at 5\", \"Done with the mom note\").", tools: &[crate::desktop_notes::TOOL, "jaios_setup", "open_application", "close_application", crate::close_apps::TOOL, "window_management", "move_window_to_monitor", "inspect_screen_or_selection", "clipboard", "get_system_status", "top_processes", "network_status", "get_current_datetime", "focus_mode", "is_app_running", "watch_and_tell"] },
     CapabilityCategory { name: "Calendar, school and study", summary: "Apple/iCloud CalDAV and local calendar reads, creation, edits, conflicts and offline synchronization; WebUntis classes and cancellations; itslearning tasks and materials; signing in to all of them, or to any website, at its own page ('Log into Google', 'Log into example.com', 'Fix my connections'); deadline syncing, watchers, briefings and oral exam practice. 'Plan my day' lays today's events, lessons, reminders and due flashcards out with proposed blocks in the free gaps, and 'accept the plan' turns the blocks into reminders. 'Quiz me on the 7 times table' and 'Ten mental maths questions' are a drill said aloud: he asks, Sir says the number, and the score comes at the end.", tools: &["get_calendar_schedule", "create_calendar_event", "modify_or_delete_calendar_event", "check_school_schedule", "check_course_updates", "sync_study_materials_and_deadlines", "manage_schedule_watcher", "configure_productivity_service", "run_executive_briefing", "start_oral_exam_session", "answer_oral_exam", "set_smart_morning_alarm", crate::day_plan::TOOL, crate::drill::TOOL] },
     CapabilityCategory { name: "Workout coach", summary: "Detect calendar workout entries such as Arme, record sets/reps/weights, estimate one-repetition personal records, display strength progression and share persistent rest timers between desktop and phone.", tools: &["manage_workout"] },
     CapabilityCategory { name: "Worldwide phone and remote PC", summary: "Token-protected mobile satellite with local and public HTTPS pairing URLs and QR codes; live CPU/GPU/process telemetry; remote locking, sleep, protocol execution and configured Wake-on-LAN. Internet access requires an active tunnel; waking a sleeping host requires another reachable device or relay. The J.A.I. iPhone app (paired by its SCAN CODE key from any code of the pairing window): his voice rendered by the PC, and orders on the phone itself ('Call Max on my phone', 'Turn on my phone's flashlight', 'Set an alarm for seven on my phone', 'How much battery does my phone have', 'Find my phone'); phone settings iOS keeps from apps through Sir's Shortcuts ('Turn off Wi-Fi on my phone', 'Set my phone's volume to 40'); its PC key is a remote for this PC (music, volume, lock, sleep, apps, protocols); spoken into the app, the same orders act on the phone.", tools: &["get_remote_pc_status", "control_remote_pc", "manage_remote_node", "manage_location_settings", "beam_to_device", "scan_with_phone", "teleport_content", crate::phone_link::DO, crate::phone_link::STATUS] },
@@ -152,6 +152,8 @@ pub(crate) fn canonical_tool_name(name: &str, known: &[String]) -> Option<String
     let alias = match n.as_str() {
         "open_app" | "launch_app" | "launch_application" | "start_application" | "open" | "launch" | "start_app" | "run_app" => "open_application",
         "close_app" | "kill_app" | "kill_application" | "quit_application" | "close" | "terminate_application" => "close_application",
+        "close_apps" | "close_all_apps" | "close_all_applications" | "close_programs" | "close_all_programs" => crate::close_apps::TOOL,
+        "stop_jai_activity" | "stop_everything" | "stop_all" | "stop_activities" => crate::stop_activity::TOOL,
         "search" | "search_web" | "websearch" | "google" | "internet_search" | "web" => "web_search",
         "read_url" | "fetch_url" | "fetch_webpage" | "read_page" | "get_webpage" => "read_webpage",
         "open_url" | "open_site" | "open_web" | "browse" | "browse_to" | "navigate" | "go_to_website" | "open_channel" | "open_profile"
@@ -814,6 +816,8 @@ impl ToolContext {
                 self.focus.note_site(&o.url);
                 o.summary
             }),
+            crate::close_apps::TOOL => crate::close_apps::run(&args).await,
+            crate::stop_activity::TOOL => crate::stop_activity::run(&args).await,
             "close_application" => match str_arg(&args, &["app_name", "name", "app", "application"]) {
                 Some(app) if names_jai(app) => {
                     shutdown_requested = true;
@@ -1080,7 +1084,10 @@ impl ToolContext {
                     self.protocols.end_focus(&self.modality, &self.widgets).ok_or_else(|| "Focus mode is not active.".to_string())
                 } else {
                     let minutes = args.get("minutes").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(25.0);
-                    self.protocols.start_focus(minutes, &self.modality, &self.widgets).inspect(|_| gui::refresh())
+                    // (The party lyrics are no company for focus: they end with it.)
+                    let lyrics_off = crate::party_lyrics::is_on();
+                    crate::party_lyrics::stop();
+                    self.protocols.start_focus(minutes, &self.modality, &self.widgets).map(|line| if lyrics_off { format!("{line} The party lyrics are off.") } else { line }).inspect(|_| gui::refresh())
                 }
             }
             "clipboard" => clipboard::tool(&args).await,
@@ -1171,6 +1178,7 @@ impl ToolContext {
                     // … and what "it" means for a moment: "throw it on all monitors" right
                     // after the live background was switched on (`just_did`).
                     crate::just_did::note(name, &outcome.args);
+                    crate::stop_activity::note(name, &outcome.args);
                 }
                 outcome
             }
@@ -2152,6 +2160,23 @@ fn pc_tool_definitions() -> Vec<Value> {
                 "app_name": {"type": "string"},
                 "force": {"type": "boolean", "description": "Terminate if it refuses to close (default true)"}
             }, "required": ["app_name"]}
+        }}),
+        json!({"type": "function", "function": {
+            "name": crate::close_apps::TOOL,
+            "description": "Close all of Sir's open apps at once, except the ones he names or a few kept at random. Never the system, his sound, lights or J.A.I.",
+            "parameters": {"type": "object", "properties": {
+                "scope": {"type": "string", "enum": ["open_apps_only", "include_background_tasks"], "description": "Background tasks only when Sir asks for them"},
+                "exclude_names": {"type": "array", "items": {"type": "string"}, "description": "Apps to keep open: names, kinds (browser, music, editor, terminal) or \"this one\" (the app in front)"},
+                "exclude_random_count": {"type": "integer", "description": "Keep this many open apps at random; \"a few\" for two or three"},
+                "force": {"type": "boolean", "description": "End what refuses to close (default false)"}
+            }}
+        }}),
+        json!({"type": "function", "function": {
+            "name": crate::stop_activity::TOOL,
+            "description": "Stop: what J.A.I. himself is doing (his voice, party lyrics, focus sounds, an alarm, a Workshop job), every player too, or whichever is going on.",
+            "parameters": {"type": "object", "properties": {
+                "scope": {"type": "string", "enum": ["auto", "jai", "everything", "speech"], "description": "auto: read off what is going on; jai: his own doings, the music plays on; everything: his and every player; speech: his voice"}
+            }}
         }}),
         json!({"type": "function", "function": {
             "name": "window_management",

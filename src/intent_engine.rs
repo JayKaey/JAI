@@ -1320,6 +1320,10 @@ fn block_close(core: &[&str]) -> Option<SilentAction> {
     let name = own_view_name(&object.join(" "));
     let silent = |args: Value, label: &str| Some(SilentAction { tool: "hud_board", args, label: label.to_string() });
     if clearing {
+        // ("Clear my screen" with no board up is Sir's programs: `close_apps`.)
+        if matches!(name.as_str(), "screen" | "display" | "bildschirm") && !crate::hud_board::is_active() {
+            return None;
+        }
         // "Clear my calendar" / "clear the chat" are other things entirely.
         return matches!(name.as_str(), "board" | "hud" | "hud board" | "view" | "screen" | "display" | "blocks" | "everything" | "all" | "canvas" | "bildschirm").then(|| silent(json!({ "action": "clear" }), "CLEARED")).flatten();
     }

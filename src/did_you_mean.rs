@@ -476,7 +476,9 @@ pub fn offer_for(said: &str) -> bool {
 pub fn guess(said: &str) -> Option<Choice> {
     let ranked = ranked(said);
     let (best, choice) = ranked.first()?;
-    let ahead = ranked.get(1).is_none_or(|(next, _)| best - next >= 0.3);
+    // (How sure: half for being the best reading, the rest for how far it stands ahead.)
+    let sure = ranked.get(1).map_or(1.0, |(next, _)| 0.5 + best - next);
+    let ahead = sure >= crate::ask_first::AUTONOMY - f32::EPSILON;
     let own = choice.order != crate::ear::words(said).join(" ");
     (own && ahead && harmless(&choice.order)).then(|| choice.clone())
 }
@@ -488,7 +490,7 @@ fn harmless(order: &str) -> bool {
     const LEADS: &[&str] = &[
         "open ", "show ", "list ", "read ", "what", "how ", "who ", "why ", "where ", "when ", "explain ", "translate ", "summarise ", "brief ", "system status", "privacy board", "zoom ", "subtitles ", "night mode",
         "calm mode", "live desktop ", "put the live background", "portrait dashboard", "volume ", "set the volume", "mute", "pause the music", "resume the music", "next song", "previous song", "make the screens",
-        "dim the ", "brightness ", "set a timer", "scroll ", "go to the ", "page ", "next tab", "previous tab", "use all monitors", "use one monitor",
+        "dim the ", "brightness ", "set a timer", "scroll ", "go to the ", "page ", "next tab", "previous tab", "use all monitors", "use one monitor", "stop", "pause", "skip", "play ", "party lyrics", "focus ",
     ];
     LEADS.iter().any(|lead| order.starts_with(lead))
 }

@@ -235,7 +235,8 @@ pub fn looks_like_chatter(text: &str) -> bool {
 /// his name (Sir, 2026-11-21: "even if i dont say the wake word JAI should execute it
 /// immidiatly"), also where the clip is too short for the voice lock to judge.
 pub fn bare_media_order(text: &str) -> bool {
-    crate::intents::silent_quick_command(text).is_some_and(|a| matches!(a.tool, "control_music" | "control_audio_mixer"))
+    // (A bare "stop" is `stop_activity`'s now, still at once: `intents::instant_stop`.)
+    crate::intents::silent_quick_command(text).is_some_and(|a| matches!(a.tool, "control_music" | "control_audio_mixer")) || crate::intents::instant_stop(text).is_some()
 }
 
 /// "Close", "minimise" on their own: a word anyone in the room or on Discord says. They act on

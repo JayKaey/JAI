@@ -84,6 +84,11 @@ fn playing() -> Option<(What, Instant)> {
     lock(&TRACK).as_ref().filter(|t| t.at < t.steps.len()).map(|t| (t.what, t.since))
 }
 
+/// Whether a track of his beeps sounds now.
+pub fn sounding() -> bool {
+    playing().is_some()
+}
+
 /// Adds the track's beeps to `out` (mono, at `rate`), cleared first where nothing wrote it yet
 /// (`clear`). None, and nothing written, while no track plays; else whether a beep sounded that
 /// the microphone must take for his own (Morse and the rounds; under the metronome's click he

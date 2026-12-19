@@ -66,6 +66,11 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
     if resumes_speech(text) {
         return None;
     }
+    // "It's time to stop", "that's enough", "stop what you're doing", "shut up": read off what
+    // is going on (`stop_activity`).
+    if let Some(args) = crate::stop_activity::order(text) {
+        return Some(SilentAction { tool: crate::stop_activity::TOOL, args, label: "Stopped".to_string() });
+    }
     let s = quick_words(text);
     if s.is_empty() || s.split_whitespace().count() > 4 {
         return None;
@@ -94,8 +99,10 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
         // Whatever is playing — every media session at once — and JAI's own voice.
         "pause" | "pause music" | "pause music please" | "pausieren" | "pausiere" | "musik pause" | "musik pausieren" | "pause it" | "pause playback"
         | "pause everything" | "pause all" | "paus" | "pos" | "pause musik" | "pausiere musik" | "musik anhalten" | "halte musik an" => music("stop_all", "Paused"),
-        "stop" | "stopp" | "halt" | "stop music" | "stop it" | "stoppe" | "musik stopp" | "musik stoppen" | "stopp musik" | "musik aus" | "stop playing"
-        | "stop playback" | "stop everything" | "stop all" | "stop that" => music("stop_all", "Stopped"),
+        "stop music" | "musik stopp" | "musik stoppen" | "stopp musik" | "musik aus" | "stop playing" | "stop playback" => music("stop_all", "Stopped"),
+        // A bare stop: what he just started, else what runs, his or the players' (`stop_activity`).
+        "stop" | "stopp" | "halt" | "stop it" | "stoppe" | "stop that" => act(crate::stop_activity::TOOL, json!({ "scope": "auto" }), "Stopped"),
+        "stop everything" | "stop all" => act(crate::stop_activity::TOOL, json!({ "scope": "everything" }), "Stopped"),
         "play" | "resume" | "continue" | "weiter" | "play music" | "fortsetzen" | "spiel weiter" | "musik weiter" | "unpause" | "resume music" | "weitermachen"
         | "mach weiter" | "weiter machen" | "weiterspielen" => {
             music("resume", "Playing")
@@ -194,10 +201,23 @@ fn volume_follow_up(last: crate::audio_mixer::Step, s: &str) -> Option<Value> {
 }
 
 /// "Stop", "pause", "stopp", "halt", "stop music", "JAI, pause" (and Whisper's "post" / "paws",
-/// already corrected to "pause"): stop everything that is playing, at once and silently.
-pub fn is_media_stop(text: &str) -> bool {
+/// already corrected to "pause"): what stops at once, before the turn even queues, and how much
+/// ("pause" and "stop music" are the players'; a bare "stop" is read off what is going on).
+pub fn instant_stop(text: &str) -> Option<crate::stop_activity::Scope> {
     // (Not "stop the music on Max's PC": that is Max's PC's to stop.)
-    crate::fleet::command(text).is_none() && silent_quick_command(text).is_some_and(|a| a.tool == "control_music" && a.args["action"] == "stop_all")
+    if crate::fleet::command(text).is_some() {
+        return None;
+    }
+    let a = silent_quick_command(text)?;
+    if a.tool == "control_music" && a.args["action"] == "stop_all" {
+        return Some(crate::stop_activity::Scope::Media);
+    }
+    // (Only the bare words: "that's enough" in an oral exam is the exam's, decided in the turn.)
+    (a.tool == crate::stop_activity::TOOL && crate::stop_activity::order(text).is_none()).then(|| crate::stop_activity::Scope::of(&a.args))
+}
+
+pub fn is_media_stop(text: &str) -> bool {
+    instant_stop(text).is_some()
 }
 
 /// "What's up? Can you change the interface to red?": several sentences of which exactly one is
@@ -820,6 +840,9 @@ fn level_at(words: &[&str]) -> Option<(i64, usize)> {
 /// case words, per cent signs kept. None for anything that is no volume request or names no app
 /// the mixer knows (the brightness, the lights, a timer).
 fn volume_phrase(s: &str) -> Option<Value> {
+    // "My ears!", "ouch, my ears", "meine Ohren": far too loud.
+    static EARS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:ouch|ow|oh|argh|aua|au)\s+)*(?:my|meine)\s+(?:ears?|ohren)(?:\s+(?:hurt|are bleeding|tun weh|bluten))?$"));
+    let s = if EARS.is_match(s) { "way too loud" } else { s };
     let mut words: Vec<&str> = s.split_whitespace().collect();
     // What the older rules of `parse` answer stays theirs (the plain master volume).
     if words.len() > 14 || [&*VOLUME_SET, &*VOLUME_SET_REV, &*VOLUME_SET_PC, &*VOLUME_UP, &*VOLUME_DOWN, &*MUTE, &*UNMUTE].iter().any(|r| r.is_match(s)) {
@@ -1047,7 +1070,7 @@ static TIMER: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:set|start|create|make)\s+(?:a\s+|an\s+)?)?(?:(?P<n1>[a-z]+)\s+)?(?:timer|countdown)\s+(?:for\s+|of\s+)?(\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|fifty|sixty)\s+(seconds?|minutes?|mins?|hours?)$|^(?:(?:set|start)\s+)?(?:a\s+|an\s+)?(\d+)[\s-]*(second|minute|min|hour)s?\s+(?:(?P<n2>[a-z]+)\s+)?(?:timer|countdown)$|^(?:stell|stelle|starte|start)\s+(?:einen\s+|ein\s+)?(?:(?P<n3>[a-zäöüß]+?)[\s-]?)?(?:timer|countdown)\s+(?:auf|für|fuer|von)\s+(\d+|eine|einen|zwei|drei|fünf|zehn|fünfzehn|zwanzig|dreißig)\s+(sekunden?|minuten?|stunden?)$|^timer\s+(\d+)\s+(sekunden?|minuten?|stunden?|seconds?|minutes?)$")
 });
 static FOCUS_START: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:start|engage|enter|activate|begin|turn on|switch to|starte|aktiviere)\s+)?(?:a\s+|the\s+|den\s+)?(?:focus|deep work|fokus|konzentration)(?:\s*(?:mode|session|time|modus|zeit))?(?:\s+(?:for|für)\s+(\d+)\s*(?:minutes?|mins?|minuten?))?$|^(?:i need to|let me|ich muss mich)\s+(?:focus|konzentrieren)(?:\s+for\s+(\d+)\s*minutes)?$")
+    re(r"^(?:(?:start|engage|enter|activate|begin|turn on|switch to|starte|aktiviere)\s+)?(?:a\s+|the\s+|den\s+)?(?:focus|deep work|fokus|konzentration)(?:\s*(?:mode|session|time|modus|zeit))?(?:\s+(?:for|für)\s+(\d+)\s*(?:minutes?|mins?|minuten?))?$|^(?:i need to|let me|ich muss mich)\s+(?:focus|konzentrieren)(?:\s+for\s+(\d+)\s*minutes)?$|^(?:i cant|i cannot|i can not)\s+(?:focus|concentrate)(?:\s+(?:at all|anymore|right now))?$|^(?:(?:its |it is )?time to |let me |lets |i need to |i have to |gotta )?lock in(?:\s+(?:mode|now|time))?$|^i need to concentrate$|^ich kann mich nicht konzentrieren$")
 });
 static FOCUS_STOP: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:stop|end|exit|cancel|leave|finish|turn off|disengage)\s+(?:the\s+)?(?:focus|fokus)(?:\s*(?:mode|session|modus))?$|^(?:fokusmodus|fokus)\s+(?:beenden|aus|stoppen)$")
@@ -5527,6 +5550,10 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if let Some(intent) = app_switch(&s) {
         return Some(intent);
     }
+    // "Close everything except Discord", "clear my screen": his programs at once (`close_apps`).
+    if let Some(args) = crate::close_apps::command(&s) {
+        return tool(crate::close_apps::TOOL, args);
+    }
     // ("Shut down the PC" is the PC, and its double-check is the brain's: never a program.)
     const MACHINE: &[&str] = &["pc", "my pc", "computer", "my computer", "laptop", "rechner", "system", "monitor", "screen", "bildschirm"];
     for re in [&*CLOSE, &*CLOSE_DE, &*CLOSE_DE_SUFFIX] {
@@ -7508,10 +7535,19 @@ mod tests {
     #[test]
     fn silent_quick_commands() {
         let quick = |text: &str| silent_quick_command(text).map(|a| (a.tool, a.args));
-        // Stop / pause: everything that plays, at once.
-        for text in ["Pause", "JAI, pause.", "Stop", "Stopp!", "Halt", "stop music", "Pause the music", "JAI stop", "Musik pausieren", "stop playing"] {
+        // Pause: everything that plays, at once.
+        for text in ["Pause", "JAI, pause.", "stop music", "Pause the music", "Musik pausieren", "stop playing"] {
             assert_eq!(quick(text), Some(("control_music", json!({"action": "stop_all"}))), "{text}");
+            assert_eq!(instant_stop(text), Some(crate::stop_activity::Scope::Media), "{text}");
+        }
+        // A bare stop is read off what is going on, at once too; the longer words in the turn.
+        for (text, scope) in [("Stop", "auto"), ("Stopp!", "auto"), ("Halt", "auto"), ("JAI stop", "auto"), ("stop that", "auto"), ("Stop everything", "everything"), ("stop all", "everything")] {
+            assert_eq!(quick(text), Some((crate::stop_activity::TOOL, json!({"scope": scope}))), "{text}");
             assert!(is_media_stop(text), "{text}");
+        }
+        for (text, scope) in [("Alright, it's time to stop.", "auto"), ("That's enough", "auto"), ("stop what you're doing", "jai"), ("shut up", "speech"), ("stop it all", "everything")] {
+            assert_eq!(quick(text), Some((crate::stop_activity::TOOL, json!({"scope": scope}))), "{text}");
+            assert!(!is_media_stop(text), "{text}");
         }
         assert!(!is_media_stop("Stop the timer") && !is_media_stop("What does stop mean") && !is_media_stop("weiter"));
         assert_eq!(quick("weiter"), Some(("control_music", json!({"action": "resume"}))));

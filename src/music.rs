@@ -2357,7 +2357,7 @@ fn pause_by_window(audible: Vec<(String, u32)>, paused: &[String], own: u32) -> 
 }
 
 #[cfg(windows)]
-async fn stop_everything() -> MediaStop {
+pub(crate) async fn stop_everything() -> MediaStop {
     const APPCOMMAND_MEDIA_PAUSE: u32 = 47;
     let (sonora, paused, audible) = tokio::join!(pause_sonora(), tokio::task::spawn_blocking(smtc::pause_all), crate::audio_mixer::audible_apps());
     let mut sessions: Vec<String> = paused.unwrap_or_default().iter().map(|app| player_name(app)).collect();
@@ -2378,7 +2378,7 @@ async fn stop_everything() -> MediaStop {
 }
 
 #[cfg(not(windows))]
-async fn stop_everything() -> MediaStop {
+pub(crate) async fn stop_everything() -> MediaStop {
     if crate::platform::hands_off() {
         return MediaStop::default();
     }

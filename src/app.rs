@@ -2512,16 +2512,23 @@ impl Jai {
         };
         // A turn for JAI: out of the zero-VRAM standby, and the idle countdown starts over.
         crate::vram_guard::touch();
-        // "Stop" / "pause" (also "stopp", "halt", "pause music", "JAI, stop"): whatever is
-        // playing stops right now — every playing media session and JAI's own voice (stopped
-        // just below) — before the turn even queues. The brain's silent command reports the
-        // same run (`stop_all_active_media` shares one result per burst).
-        if crate::intents::is_media_stop(&text) {
-            // (A ringing alarm is what "stop" means first.)
-            crate::smart_alarm::hush();
-            tokio::spawn(async {
-                crate::music::stop_all_active_media().await;
-            });
+        // Whether his voice was sounding as this turn began: what "stop" and "quiet" mean hangs
+        // on it (`stop_activity`; the voice is cut just below).
+        crate::stop_activity::turn_began(self.inner.tts.is_speaking());
+        // "Stop" / "pause" (also "stopp", "halt", "pause music", "JAI, stop"): what it means
+        // stops right now — the players for "pause", for a bare "stop" whatever is going on —
+        // before the turn even queues. The brain's silent command reports the same run (one
+        // result per burst).
+        if let Some(scope) = crate::intents::instant_stop(&text) {
+            if scope == crate::stop_activity::Scope::Media {
+                // (A ringing alarm is what "pause" means first.)
+                crate::smart_alarm::hush();
+                tokio::spawn(async {
+                    crate::music::stop_all_active_media().await;
+                });
+            } else {
+                tokio::spawn(crate::stop_activity::stop(scope));
+            }
         }
         *self.inner.last_source.lock().unwrap_or_else(|e| e.into_inner()) = source;
         let barge_in = self.inner.barge_in_turn.swap(false, Ordering::AcqRel) && source == InputSource::Voice;

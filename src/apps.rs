@@ -286,7 +286,7 @@ pub static APPS: &[AppSpec] = &[
 ];
 
 /// Never terminated, whatever the request.
-const PROTECTED: &[&str] = &[
+pub(crate) const PROTECTED: &[&str] = &[
     "system", "idle", "registry", "smss", "csrss", "wininit", "winlogon", "services", "lsass", "svchost",
     "dwm", "explorer", "fontdrvhost", "sihost", "taskhostw", "ctfmon", "conhost", "runtimebroker",
     "jai", "llama-server", "systemd", "init", "kthreadd", "xorg",

@@ -128,6 +128,11 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
     if let Some((game, played)) = crate::vram_guard::game_now() {
         out.push_str(&format!("Sir is playing {game} (for {} min); a question about a game, level or item means this one.\n", played.as_secs() / 60));
     }
+    // What he does himself: what "stop that" and "what are you doing" are about.
+    let doing = crate::stop_activity::his_doings();
+    if !doing.is_empty() {
+        out.push_str(&format!("Running on your side now: {}.\n", doing.join(", ")));
+    }
     if desktop_asked || carry {
         match &foreground {
             Some((title, process)) if !title.is_empty() => out.push_str(&format!(
