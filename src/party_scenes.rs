@@ -350,6 +350,22 @@ mod tests {
         assert!(of("Attention", "Max Mustermann").is_none());
     }
 
+    /// Every scene's words stand out of its dark: the one sung, those sung and to come, and the
+    /// third colour some styles give a word stay light enough to read on the scene behind them
+    /// (dark ones sank into it, 2026-12-19).
+    #[test]
+    fn every_scenes_words_can_be_read() {
+        let light = |c: [u8; 3]| -> f32 {
+            let lin = |v: u8| { let v = f32::from(v) / 255.0; if v <= 0.04045 { v / 12.92 } else { ((v + 0.055) / 1.055).powf(2.4) } };
+            0.2126 * lin(c[0]) + 0.7152 * lin(c[1]) + 0.0722 * lin(c[2])
+        };
+        for song in songs() {
+            let look = song.show.look.expect("a scene has its colours");
+            let (sung, past, next, third) = (light(look.sung), light(look.past), light(look.next), light(look.third()));
+            assert!(sung > 0.24 && past > 0.3 && next > 0.2 && third > 0.15, "{}: sung {sung:.2}, past {past:.2}, next {next:.2}, third {third:.2}", song.show.title);
+        }
+    }
+
     /// Every scene has an emblem no other song wears, a tempo, black under it, and the styles any
     /// song may wear: none of the glow styles and none another show has made its own.
     #[test]

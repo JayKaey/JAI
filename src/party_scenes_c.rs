@@ -9,7 +9,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "blitzkriegbop",
         "ramones",
-        look(0xFFFFFF, 0xB4B4AE, 0x5E5E5A, 0xE8261C, 0xFFFFFF, 0x7A120C, [0xFFFFFF, 0xE8261C, 0x8C8C88], 0x050505, Air::Grain, Type::Narrow),
+        look(0xFFFFFF, 0xB4B4AE, 0x898984, 0xCB746C, 0xFFFFFF, 0x7A120C, [0xFFFFFF, 0xE8261C, 0x8C8C88], 0x050505, Air::Grain, Type::Narrow),
         &[style(Kind::Slant), style(Kind::Clippings), style(Kind::Stickers)],
         &[style(Kind::Poster)],
         177.0,
@@ -30,7 +30,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "shouldistayorshouldigo",
         "theclash",
-        look(0xFF5442, 0xF4D8D0, 0x2FC4B8, 0x14B8AA, 0x021412, 0x7A1E16, [0xFF5442, 0x14B8AA, 0xFFE9B0], 0x040608, Air::Edge, Type::Marker),
+        look(0xFF5442, 0xF4D8D0, 0x92CEC4, 0x14B8AA, 0x021412, 0x7A1E16, [0xFF5442, 0x14B8AA, 0xFFE9B0], 0x040608, Air::Edge, Type::Marker),
         &[style(Kind::Glide), style(Kind::Elastic), style(Kind::Typeset)],
         &[style(Kind::Hinge)],
         113.0,
@@ -51,7 +51,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "thekidsarentalright",
         "offspring",
-        look(0xFF6A1F, 0xBDC0C6, 0x6E737C, 0x2C2F36, 0xEDEDF0, 0x555A63, [0xFF6A1F, 0x8A909A, 0x3C4048], 0x08090B, Air::Haze, Type::Bold),
+        look(0xFF6A1F, 0xBDC0C6, 0x969AA1, 0x7C7F85, 0xEDEDF0, 0x555A63, [0xFF6A1F, 0x8A909A, 0x3C4048], 0x08090B, Air::Haze, Type::Bold),
         &[style(Kind::Glide), style(Kind::Storyboard), style(Kind::Echo)],
         &[style(Kind::Stickers)],
         175.0,
@@ -67,23 +67,23 @@ pub(super) const SONGS: [Song; 6] = [
             Layer { paint: Paint::Motif { art: BOARD, at: (0.0, 0.78), size: 0.22, n: 1, moves: Move::March }, colours: [0xFF6A1F, 0xBDC0C6], level: Level { intro: 1.0, verse: 0.8, build: 0.9, chorus: 1.0, solo: 1.0, outro: 0.9, beat: 0.2 } },
         ],
     ),
-    // Feel It Still (Portugal. The Man): retro rebel cool. Sixties op-art rings rush from the middle
-    // behind a big seventies sun cut into bands, stripes slide across it, and a pair of sunglasses
-    // floats in front, sly and unbothered, tilting with the groove.
+    // Feel It Still (Portugal. The Man): retro rebel cool. Sixties op-art rings rush from the middle,
+    // a big seventies sun cut into bands sets at the foot (below the words, which are its gold),
+    // stripes slide across, and a pair of sunglasses floats, sly and unbothered, tilting with the groove.
     song(
         "feelitstill",
         "portugaltheman",
-        look(0xFFC83D, 0xF2E6C8, 0x2FB3A8, 0xE8501C, 0xFFF2D6, 0x7A2E0C, [0xE8501C, 0xFFC83D, 0x1FA39A], 0x0A0604, Air::Haze, Type::Retro),
+        look(0xFFC83D, 0xF2E6C8, 0x91CDB8, 0xE8501C, 0xFFF2D6, 0x7A2E0C, [0xE8501C, 0xFFC83D, 0x1FA39A], 0x0A0604, Air::Haze, Type::Retro),
         &[style(Kind::Flex), style(Kind::Typeset), style(Kind::Swing)],
         &[style(Kind::Prism)],
         158.0,
         &[
             Layer { paint: Paint::Sky { horizon: 0.55 }, colours: [0x2A0E06, 0xE8501C], level: STEADY },
             Layer { paint: Paint::Tunnel { at: (0.0, 0.0), n: 14, sides: 0, twist: 0.0, speed: 0.25 }, colours: [0x1FA39A, 0xE8501C], level: Level { intro: 0.9, verse: 0.3, build: 0.5, chorus: 0.7, solo: 1.0, outro: 0.5, beat: 0.2 } },
-            Layer { paint: Paint::Sun { at: (0.0, 0.1), r: 0.5, bands: 6 }, colours: [0xFFC83D, 0xE8501C], level: STEADY },
+            Layer { paint: Paint::Sun { at: (0.0, 0.72), r: 0.4, bands: 6 }, colours: [0xFFC83D, 0xE8501C], level: STEADY },
             Layer { paint: Paint::Stripes { n: 7, angle: 0.9, speed: 0.06 }, colours: [0x1FA39A, 0x2A0E06], level: Level { intro: 0.5, verse: 0.15, build: 0.3, chorus: 0.5, solo: 0.8, outro: 0.4, beat: 0.15 } },
             Layer { paint: Paint::Dots { size: 0.06 }, colours: [0xFFC83D, 0x0A0604], level: Level { intro: 0.4, verse: 0.15, build: 0.25, chorus: 0.4, solo: 0.7, outro: 0.3, beat: 0.3 } },
-            Layer { paint: Paint::Rays { at: (0.0, 0.1), n: 18, turn: 0.1 }, colours: [0xFFC83D, 0xE8501C], level: Level { intro: 0.3, verse: 0.2, build: 0.4, chorus: 0.7, solo: 1.0, outro: 0.3, beat: 0.3 } },
+            Layer { paint: Paint::Rays { at: (0.0, 0.72), n: 18, turn: 0.1 }, colours: [0xFFC83D, 0xE8501C], level: Level { intro: 0.3, verse: 0.2, build: 0.4, chorus: 0.7, solo: 1.0, outro: 0.3, beat: 0.3 } },
             Layer { paint: Paint::Fall { shape: Shape::Petal, n: 20, size: 0.03, speed: 0.15, sway: 0.8 }, colours: [0xFFC83D, 0xE8501C], level: Level { intro: 0.6, verse: 0.4, build: 0.5, chorus: 0.7, solo: 0.8, outro: 0.7, beat: 0.0 } },
             Layer { paint: Paint::Motif { art: SHADES, at: (0.0, -0.55), size: 0.25, n: 1, moves: Move::Float }, colours: [0x1B0F0A, 0xFFC83D], level: Level { intro: 1.0, verse: 0.8, build: 0.9, chorus: 1.0, solo: 1.0, outro: 0.9, beat: 0.1 } },
         ],
@@ -94,7 +94,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "gossip",
         "maneskin",
-        look(0xFF3D5A, 0xF4C6CE, 0x9A4A5A, 0xD4A537, 0x1A0008, 0x6E0A1E, [0xFF2D55, 0xFFD36B, 0xFFFFFF], 0x120206, Air::Grain, Type::Wide),
+        look(0xFF3D5A, 0xF4C6CE, 0xC78894, 0xD4A537, 0x1A0008, 0x6E0A1E, [0xFF2D55, 0xFFD36B, 0xFFFFFF], 0x120206, Air::Grain, Type::Wide),
         &[style(Kind::Stickers), style(Kind::Scatter), style(Kind::Portal)],
         &[style(Kind::Slant)],
         140.0,
@@ -116,7 +116,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "feedthemachine",
         "poormanspoison",
-        look(0xFFB03B, 0xE8D3A8, 0x8A6A3A, 0x7A3E10, 0xFFF0D0, 0x4A2408, [0xFF7A18, 0xC8873A, 0x3FA7A0], 0x0C0704, Air::Grain, Type::Sign),
+        look(0xFFB03B, 0xE8D3A8, 0xB99F71, 0xB79064, 0x4A2408, 0x4A2408, [0xFF7A18, 0xC8873A, 0x3FA7A0], 0x0C0704, Air::Grain, Type::Sign),
         &[style(Kind::Slant), style(Kind::Typeset), style(Kind::Scatter)],
         &[style(Kind::Blocks)],
         163.0,

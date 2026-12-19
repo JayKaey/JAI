@@ -10,7 +10,7 @@ pub(super) const SONGS: [Song; 2] = [
     song(
         "crabrave",
         "noisestorm",
-        look(0xFF5A3C, 0xFFC4A8, 0x6A3A86, 0xFF3D6E, 0x12051A, 0x7A1E3C, [0xFF3D6E, 0x7B2CFF, 0x00E5FF], 0x05020A, Air::Clear, Type::Heavy),
+        look(0xFF5A3C, 0xFFC4A8, 0xB57F97, 0xFF3D6E, 0x12051A, 0x7A1E3C, [0xFF3D6E, 0x7B2CFF, 0x00E5FF], 0x05020A, Air::Clear, Type::Heavy),
         &[style(Kind::Elastic), style(Kind::Tumble)],
         &[style(Kind::Stomp)],
         125.0,
@@ -32,13 +32,13 @@ pub(super) const SONGS: [Song; 2] = [
     song(
         "thechain",
         "fleetwoodmac",
-        look(0xFFB347, 0xF2E3C6, 0x6B5B4B, 0xC2410C, 0xFFF4E0, 0x5A2A0C, [0xC2410C, 0x7C2D12, 0xF59E0B], 0x080503, Air::Haze, Type::Serif),
+        look(0xFFB347, 0xF2E3C6, 0xAF9F89, 0xDC9A72, 0x5A2A0C, 0x5A2A0C, [0xC2410C, 0x7C2D12, 0xF59E0B], 0x080503, Air::Haze, Type::Serif),
         &[style(Kind::Glide), style(Kind::Typeset), style(Kind::Glide), style(Kind::Hinge)],
         &[style(Kind::Iris)],
         96.0,
         &[
             Layer { paint: Paint::Sky { horizon: 0.35 }, colours: [0x1A0B2E, 0xC2410C], level: STEADY },
-            Layer { paint: Paint::Sun { at: (0.35, 0.3), r: 0.28, bands: 0 }, colours: [0xFFB347, 0xC2410C], level: STEADY },
+            Layer { paint: Paint::Sun { at: (0.4, 0.42), r: 0.25, bands: 0 }, colours: [0xE8501C, 0xC2410C], level: STEADY },
             Layer { paint: Paint::Ridge { horizon: 0.48, height: 0.22, rough: 0.15, speed: 0.02, rows: 3 }, colours: [0xF59E0B, 0x3B1F0E], level: STEADY },
             Layer { paint: Paint::Fog { n: 7, y: 0.6, size: 0.3, speed: 0.04 }, colours: [0xC2410C, 0xF2E3C6], level: STEADY },
             Layer { paint: Paint::Beams { n: 4, from: Edge::Bottom, spread: 0.9, sweep: 0.12 }, colours: [0xF59E0B, 0xFFB347], level: Level { intro: 0.2, verse: 0.1, build: 0.5, chorus: 0.8, solo: 1.0, outro: 0.3, beat: 0.3 } },

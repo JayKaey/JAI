@@ -9,7 +9,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "lyingfromyou",
         "linkinpark",
-        look(0x8EC5FF, 0xA7B4C4, 0x56687F, 0xD01C2A, 0xFFF1F1, 0x5E0C14, [0xD01C2A, 0x3C7BC4, 0xB5DBFF], 0x04070C, Air::Grain, Type::Narrow),
+        look(0x8EC5FF, 0xA7B4C4, 0x7F8EA2, 0xB9707F, 0xFFF1F1, 0x5E0C14, [0xD01C2A, 0x3C7BC4, 0xB5DBFF], 0x04070C, Air::Grain, Type::Narrow),
         &[style(Kind::Echo), style(Kind::Slant), style(Kind::Elastic)],
         &[style(Kind::Mosaic)],
         160.0,
@@ -31,7 +31,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "whativedone",
         "linkinpark",
-        look(0xFF7A4D, 0xE0B8A6, 0x7A5A60, 0xB3261E, 0xFFEFE6, 0x5A1410, [0xFF4A2E, 0xB3261E, 0xFFB45C], 0x080406, Air::Haze, Type::Bold),
+        look(0xFF7A4D, 0xE0B8A6, 0xAD8983, 0xCC7669, 0x5A1410, 0x5A1410, [0xFF4A2E, 0xB3261E, 0xFFB45C], 0x080406, Air::Haze, Type::Bold),
         &[style(Kind::Glide), style(Kind::Typeset), style(Kind::Prism)],
         &[style(Kind::Orbit)],
         120.0,
@@ -53,7 +53,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "figure09",
         "linkinpark",
-        look(0x4DFF9C, 0xA6D9BE, 0x4A6F5C, 0x0F8F54, 0x02140B, 0x0A4A2A, [0x4DFF9C, 0x0F8F54, 0xB8FFD8], 0x020A06, Air::Edge, Type::Narrow),
+        look(0x4DFF9C, 0xA6D9BE, 0x78A48D, 0x0F8F54, 0x02140B, 0x0A4A2A, [0x4DFF9C, 0x0F8F54, 0xB8FFD8], 0x020A06, Air::Edge, Type::Narrow),
         &[style(Kind::Script), style(Kind::Typeset), style(Kind::Ticker)],
         &[style(Kind::Equaliser)],
         98.0,
@@ -74,13 +74,13 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "toxicity",
         "systemofadown",
-        look(0xB6FF3C, 0xC9D6A0, 0x66704A, 0x5A8A12, 0x0A1004, 0x2E4A06, [0xB6FF3C, 0x5A8A12, 0xE8FF9A], 0x050802, Air::Haze, Type::Heavy),
+        look(0xB6FF3C, 0xC9D6A0, 0x98A375, 0x5A8A12, 0x0A1004, 0x2E4A06, [0xB6FF3C, 0x5A8A12, 0xE8FF9A], 0x050802, Air::Haze, Type::Heavy),
         &[style(Kind::Hinge), style(Kind::Scatter), style(Kind::Portal)],
         &[style(Kind::Rush)],
         79.0,
         &[
             Layer { paint: Paint::Sky { horizon: 0.7 }, colours: [0x0C1A04, 0x3A5A0A], level: STEADY },
-            Layer { paint: Paint::Sun { at: (0.55, -0.15), r: 0.3, bands: 0 }, colours: [0x9ACD32, 0x3A5A0A], level: Level { intro: 0.4, verse: 0.2, build: 0.4, chorus: 0.6, solo: 0.8, outro: 0.3, beat: 0.1 } },
+            Layer { paint: Paint::Sun { at: (0.66, -0.58), r: 0.2, bands: 0 }, colours: [0x9ACD32, 0x3A5A0A], level: Level { intro: 0.4, verse: 0.2, build: 0.4, chorus: 0.6, solo: 0.8, outro: 0.3, beat: 0.1 } },
             Layer { paint: Paint::Skyline { horizon: 0.85, height: 0.5, seed: 4 }, colours: [0x0A1004, 0xE8FF70], level: Level { intro: 1.0, verse: 1.0, build: 1.0, chorus: 1.2, solo: 1.0, outro: 1.0, beat: 0.4 } },
             Layer { paint: Paint::Fog { n: 8, y: 0.6, size: 0.4, speed: 0.06 }, colours: [0x3A5A0A, 0x9ACD32], level: Level { intro: 0.7, verse: 0.7, build: 0.9, chorus: 1.2, solo: 1.0, outro: 0.8, beat: 0.1 } },
             Layer { paint: Paint::Fall { shape: Shape::Dot, n: 50, size: 0.012, speed: 0.1, sway: 0.7 }, colours: [0xC9D6A0, 0x66704A], level: STEADY },
@@ -95,7 +95,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "forwhomthebelltolls",
         "metallica",
-        look(0xE6E0D8, 0xA8A39C, 0x5E5A56, 0x8E1B1B, 0xF2EEE8, 0x3A0A0A, [0x8E1B1B, 0x6A7078, 0xFF8A3C], 0x070707, Air::Grain, Type::Heavy),
+        look(0xE6E0D8, 0xA8A39C, 0x837F79, 0x9C6662, 0xF2EEE8, 0x3A0A0A, [0x8E1B1B, 0x6A7078, 0xFF8A3C], 0x070707, Air::Grain, Type::Heavy),
         &[style(Kind::Glide), style(Kind::Slant), style(Kind::Prism)],
         &[style(Kind::Blocks)],
         114.0,
@@ -117,7 +117,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "canyoufeelmyheart",
         "bringmethehorizon",
-        look(0xFF4A5E, 0xBCD4EA, 0x5A7088, 0xC4152A, 0xFFF0F2, 0x5E0A18, [0xC4152A, 0x2F8FD8, 0xBFE6FF], 0x03060C, Air::Clear, Type::Wide),
+        look(0xFF4A5E, 0xBCD4EA, 0x8BA2B9, 0xC07E94, 0x5E0A18, 0x5E0A18, [0xC4152A, 0x2F8FD8, 0xBFE6FF], 0x03060C, Air::Clear, Type::Wide),
         &[style(Kind::Glide), style(Kind::Storyboard), style(Kind::Iris)],
         &[style(Kind::Echo)],
         64.0,

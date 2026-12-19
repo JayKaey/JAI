@@ -11,7 +11,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "chaboswissenwerderbaboist",
         "martifischer",
-        look(0xFFE3A3, 0xF5E6C8, 0x6E6A5A, 0x0F7B6C, 0xFFF6E0, 0x062E2A, [0xFF9F1C, 0xFFF1D6, 0x12806F], 0x050807, Air::Grain, Type::Retro),
+        look(0xFFE3A3, 0xF5E6C8, 0xB2A891, 0x8EB69F, 0x062E2A, 0x062E2A, [0xFF9F1C, 0xFFF1D6, 0x12806F], 0x050807, Air::Grain, Type::Retro),
         &[style(Kind::Slant), style(Kind::Elastic), style(Kind::Echo), style(Kind::Glide)],
         &[style(Kind::Swing)],
         180.0,
@@ -33,7 +33,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "houdini",
         "eminem",
-        look(0xFFD36E, 0xE6D8FF, 0x7B4FC8, 0x6A2FC0, 0xFFF1C8, 0x3A1670, [0x9B5CFF, 0xFFD36E, 0xFF5CC8], 0x07040E, Air::Haze, Type::Bold),
+        look(0xFFD36E, 0xE6D8FF, 0xB194E4, 0xAE8CE3, 0x3A1670, 0x3A1670, [0x9B5CFF, 0xFFD36E, 0xFF5CC8], 0x07040E, Air::Haze, Type::Bold),
         &[style(Kind::Portal), style(Kind::Prism), style(Kind::Scatter)],
         &[style(Kind::Stardust)],
         127.0,
@@ -55,7 +55,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "funfunfun",
         "pharrellwilliams",
-        look(0xFFE600, 0xDDF0FF, 0x2E7BE8, 0x1E6FE0, 0xFFF9C0, 0x0A2A6A, [0xFFE600, 0x2E9BFF, 0xFF6A3D], 0x050A14, Air::Clear, Type::Marker),
+        look(0xFFE600, 0xDDF0FF, 0x86B6F4, 0x87B6F1, 0x0A2A6A, 0x0A2A6A, [0xFFE600, 0x2E9BFF, 0xFF6A3D], 0x050A14, Air::Clear, Type::Marker),
         &[style(Kind::Elastic), style(Kind::Tumble), style(Kind::Blocks)],
         &[style(Kind::Flex)],
         127.0,
@@ -76,7 +76,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "survivoriwillsurvive",
         "gleecast",
-        look(0xE6E6FF, 0xB8B8D0, 0x9B6BFF, 0x7A3FD8, 0xFFFFFF, 0x3A1A78, [0xB07CFF, 0xE6E6FF, 0xFF5CC8], 0x08060F, Air::Edge, Type::Wide),
+        look(0xE6E6FF, 0xB8B8D0, 0xAA92E8, 0x9C82D4, 0xFFFFFF, 0x3A1A78, [0xB07CFF, 0xE6E6FF, 0xFF5CC8], 0x08060F, Air::Edge, Type::Wide),
         &[style(Kind::Typeset), style(Kind::Glide), style(Kind::Hinge)],
         &[style(Kind::Echo)],
         128.0,
@@ -98,7 +98,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "carnival",
         "johnmichaelhowell",
-        look(0xFFF1D6, 0xE8C8A8, 0xE0262F, 0xE0262F, 0xFFF1D6, 0x7A0F18, [0xE0262F, 0xFFF1D6, 0xFFB03D], 0x0C0505, Air::Haze, Type::Sign),
+        look(0xFFF1D6, 0xE8C8A8, 0xE4776C, 0xE47F72, 0x7A0F18, 0x7A0F18, [0xE0262F, 0xFFF1D6, 0xFFB03D], 0x0C0505, Air::Haze, Type::Sign),
         &[style(Kind::Scatter), style(Kind::Slant), style(Kind::Prism)],
         &[style(Kind::Constellation)],
         131.0,
@@ -119,7 +119,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "thebidding",
         "tallyhall",
-        look(0xF2C14E, 0xD9C3A0, 0x6B8F5E, 0x1F5A36, 0xF6E8C8, 0x0F2E1C, [0xFFB347, 0x1F6B45, 0x8A3B1E], 0x060805, Air::Haze, Type::Serif),
+        look(0xF2C14E, 0xD9C3A0, 0xA2A97F, 0x859470, 0x0F2E1C, 0x0F2E1C, [0xFFB347, 0x1F6B45, 0x8A3B1E], 0x060805, Air::Haze, Type::Serif),
         &[style(Kind::Hinge), style(Kind::Typeset), style(Kind::Scatter)],
         &[style(Kind::Recoil)],
         146.0,

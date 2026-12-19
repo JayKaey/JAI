@@ -14,7 +14,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "ohno",
         "marina",
-        look(0xFF7AC8, 0xBFF5E0, 0x8A6A9A, 0xFF5FA8, 0x14081A, 0x2A9D8F, [0xFF5FA8, 0x7FFFD4, 0xB48CFF], 0x0A0610, Air::Clear, Type::Wide),
+        look(0xFF7AC8, 0xBFF5E0, 0xA5B0BD, 0xFF5FA8, 0x14081A, 0x2A9D8F, [0xFF5FA8, 0x7FFFD4, 0xB48CFF], 0x0A0610, Air::Clear, Type::Wide),
         &[style(Kind::Portal), style(Kind::Typeset), style(Kind::Echo)],
         &[style(Kind::Stickers)],
         127.0,
@@ -36,14 +36,14 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "youmakemydreams",
         "darylhall",
-        look(0xFFD84A, 0xFFFFFF, 0x6C8FD8, 0xFF7A3C, 0x1A0A00, 0x1B3C9A, [0x3C8CFF, 0xFFD84A, 0xFF6FA8], 0x04081A, Air::Haze, Type::Retro),
+        look(0xFFD84A, 0xFFFFFF, 0xB6C7EC, 0xFF7A3C, 0x1A0A00, 0x1B3C9A, [0x3C8CFF, 0xFFD84A, 0xFF6FA8], 0x04081A, Air::Haze, Type::Retro),
         &[style(Kind::Elastic), style(Kind::Scatter), style(Kind::Glide)],
         &[style(Kind::Flex)],
         167.0,
         &[
             Layer { paint: Paint::Sky { horizon: 0.8 }, colours: [0x1C5CD0, 0x7CC4FF], level: Level { intro: 1.1, verse: 1.0, build: 1.1, chorus: 1.3, solo: 1.3, outro: 0.8, beat: 0.0 } },
             Layer { paint: Paint::Rays { at: (0.0, 0.7), n: 14, turn: 0.15 }, colours: [0xFFD84A, 0xFF9AC8], level: LIFT },
-            Layer { paint: Paint::Sun { at: (-0.62, 0.5), r: 0.22, bands: 0 }, colours: [0xFFF0A0, 0xFFB03C], level: STEADY },
+            Layer { paint: Paint::Sun { at: (-0.66, 0.6), r: 0.2, bands: 0 }, colours: [0xFFF0A0, 0xFFB03C], level: STEADY },
             Layer { paint: Paint::Fog { n: 8, y: -0.55, size: 0.4, speed: 0.05 }, colours: [0xFFFFFF, 0xDCEBFF], level: Level { intro: 1.5, verse: 1.2, build: 1.2, chorus: 1.0, solo: 1.5, outro: 1.4, beat: 0.0 } },
             Layer { paint: Paint::Ridge { horizon: 0.8, height: 0.12, rough: 0.0, speed: 0.03, rows: 3 }, colours: [0x3CC87A, 0x0A2A24], level: STEADY },
             Layer { paint: Paint::Fall { shape: Shape::Spark, n: 24, size: 0.03, speed: 0.07, sway: 0.4 }, colours: [0xFFFFFF, 0xFFE27A], level: WARM },
@@ -58,7 +58,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "dontstopthemusic",
         "rihanna",
-        look(0x39FFB0, 0xE8FFF6, 0x4A7A6A, 0xFF2D55, 0xFFFFFF, 0x0A5A44, [0x39FFB0, 0xFF2D55, 0x2D8CFF], 0x040808, Air::Edge, Type::Narrow),
+        look(0x39FFB0, 0xE8FFF6, 0x99BDB0, 0xFF2D55, 0xFFFFFF, 0x0A5A44, [0x39FFB0, 0xFF2D55, 0x2D8CFF], 0x040808, Air::Edge, Type::Narrow),
         &[style(Kind::Rush), style(Kind::Slant), style(Kind::Echo)],
         &[style(Kind::Equaliser)],
         123.0,
@@ -81,7 +81,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "lockedoutofheaven",
         "brunomars",
-        look(0xFFD36A, 0xFFF3D6, 0x8A7450, 0xE0A030, 0x1A1000, 0x2A3A6A, [0xFFF3D6, 0xFFB347, 0x7FA8FF], 0x06070E, Air::Clear, Type::Wide),
+        look(0xFFD36A, 0xFFF3D6, 0xC5B493, 0xE0A030, 0x1A1000, 0x2A3A6A, [0xFFF3D6, 0xFFB347, 0x7FA8FF], 0x06070E, Air::Clear, Type::Wide),
         &[style(Kind::Glide), style(Kind::Iris), style(Kind::Hinge)],
         &[style(Kind::Prism)],
         144.0,
@@ -102,13 +102,13 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "cakebytheocean",
         "dnce",
-        look(0xFFE066, 0xFFE4F2, 0x8A6A7A, 0xFF4FA0, 0x1A0610, 0x1AA89A, [0xFF7A3C, 0xFF4FA0, 0x22E0D0], 0x120808, Air::Clear, Type::Marker),
+        look(0xFFE066, 0xFFE4F2, 0xC5A7B6, 0xFF4FA0, 0x1A0610, 0x1AA89A, [0xFF7A3C, 0xFF4FA0, 0x22E0D0], 0x120808, Air::Clear, Type::Marker),
         &[style(Kind::Tide), style(Kind::Swing), style(Kind::Glide)],
         &[style(Kind::Kaleidoscope)],
         119.0,
         &[
             Layer { paint: Paint::Sky { horizon: 0.55 }, colours: [0x9A3A9A, 0xFFA05A], level: Level { intro: 1.0, verse: 1.0, build: 1.2, chorus: 1.4, solo: 1.4, outro: 0.8, beat: 0.0 } },
-            Layer { paint: Paint::Sun { at: (0.0, 0.2), r: 0.34, bands: 6 }, colours: [0xFFE066, 0xFF4FA0], level: WARM },
+            Layer { paint: Paint::Sun { at: (-0.58, 0.64), r: 0.26, bands: 6 }, colours: [0xFFE066, 0xFF4FA0], level: WARM },
             Layer { paint: Paint::Ridge { horizon: 1.0, height: 0.5, rough: 0.0, speed: 0.12, rows: 3 }, colours: [0x22E0D0, 0x0A6A8A], level: Level { intro: 1.2, verse: 1.0, build: 1.1, chorus: 1.2, solo: 1.3, outro: 1.0, beat: 0.1 } },
             Layer { paint: Paint::Fall { shape: Shape::Confetti, n: 32, size: 0.025, speed: 0.2, sway: 0.7 }, colours: [0xFF4FA0, 0x22E0D0], level: LIFT },
             Layer { paint: Paint::Burst { shape: Shape::Confetti, at: (0.0, 0.7), n: 18, size: 0.03, every: 2 }, colours: [0xFFE066, 0xFF4FA0], level: PEAKS },
@@ -123,7 +123,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "loveyoulikealovesong",
         "selenagomez",
-        look(0xFF6AE6, 0xF2D4FF, 0x7A5A9A, 0xB04CFF, 0x10041A, 0x5A1A8A, [0xB04CFF, 0xFF4FB8, 0x4C8CFF], 0x080412, Air::Grain, Type::Bold),
+        look(0xFF6AE6, 0xF2D4FF, 0xB697CD, 0xB04CFF, 0x10041A, 0x5A1A8A, [0xB04CFF, 0xFF4FB8, 0x4C8CFF], 0x080412, Air::Grain, Type::Bold),
         &[style(Kind::Glide), style(Kind::Echo), style(Kind::Slant)],
         &[style(Kind::Ribbons)],
         117.0,

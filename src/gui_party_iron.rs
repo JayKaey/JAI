@@ -196,7 +196,9 @@ fn telemetry(cx: &mut Cx, s: &Suit, show: f32, sweep: f32) {
                 let major = (whole + k).rem_euclid(5) == 0;
                 cx.out.stroke(&[arc(a, 0.968), arc(a, if major { 0.995 } else { 0.982 })], false, 1.2 * u, holo::a(ICE, (if major { 0.7 } else { 0.4 }) * show));
             }
-            let (at, align) = if base == 0.0 { (vec2(r.x * 0.93, 0.0), 1.0) } else { (vec2(-r.x * 0.93, 0.0), 0.0) };
+            // (Each reading stands under its tape's foot, where no line of the song ever reaches.)
+            let foot = vec2(0.42f32.cos() * r.x, 0.42f32.sin() * r.y + 0.16 * side);
+            let (at, align) = if base == 0.0 { (foot, 1.0) } else { (vec2(-foot.x, foot.y), 0.0) };
             readout(cx, &words, at, 0.042 * side, align, ICE, 0.85 * show * smooth((sweep - 0.5) / 0.3));
         }
     }
@@ -615,7 +617,13 @@ pub(super) fn visor(cx: &mut Cx, phrase: usize) {
             let c = bend(at + vec2(0.0, (down - up) * size / 2.0));
             let r = vec2(l.text.width * size / 2.0 + 0.22 * size, (up + down) * size / 2.0 + 0.16 * size) * (1.0 + 0.7 * (1.0 - snap));
             reticle(cx, c, r, 0.7 * (1.0 - snap), holo::mix(AMBER, Color32::WHITE, snap), fade);
-            readout(cx, &format!("LOCK {:02}", (l.j % 100)), c + vec2(r.x, -r.y - 0.12 * size), 0.16 * size, 1.0, AMBER, 0.9 * fade * snap);
+            // (Its number stands above the lock, below it on the phrase's lower line; a line between
+            // two has no room for it.)
+            let (over, under) = (laid.iter().any(|o| o.at.y < l.at.y - 0.5 * l.size), laid.iter().any(|o| o.at.y > l.at.y + 0.5 * l.size));
+            if !(over && under) {
+                let y = if over { r.y + 0.12 * size } else { -r.y - 0.12 * size };
+                readout(cx, &format!("LOCK {:02}", l.j % 100), c + vec2(r.x, y), 0.16 * size, 1.0, AMBER, 0.9 * fade * snap);
+            }
         }
     }
     // (Scan lines across the projection, rolling down: dark on the black, they show on the light.)

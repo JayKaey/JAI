@@ -151,6 +151,9 @@ pub(super) fn card(cx: &mut Cx, s: &Scene) {
         // (The song's own scene carries the break: its title stands low, small.)
         let (title, sung) = (name(s.title), rgb(cx.look.sung));
         let size = 54.0f32.min(cx.half.x * 1.5 / text(Face::Bold, title).width.max(0.1));
+        // (On a pool of dark of its own, so no skyline, crowd or ring behind it muddles it.)
+        let (c, wide, u) = (cx.mid + vec2(0.0, 0.62 * cx.half.y + 0.3 * size) * cx.u, text(Face::Bold, title).width * size, cx.u);
+        cx.out.haze(holo::a(Color32::BLACK, 0.6 * cx.fade), &|x| super::backdrops::ellipse(c, vec2(0.62 * wide + size, 1.3 * size) * (0.4 + 0.9 * x) * u, 24));
         cx.line(Face::Bold, title, vec2(0.0, 0.62 * cx.half.y), [size, 1.0, 0.0, 0.5], sung);
         singer(cx, Face::Bold, s.artist, 0.62 * cx.half.y + size * 0.95, size * 0.5);
     } else {

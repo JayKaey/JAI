@@ -11,7 +11,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "cupid",
         "fiftyfifty",
-        look(0xFF8FC8, 0xE3C8FF, 0x9A7BD6, 0xFF6FB5, 0x1A0A24, 0x8A3F8F, [0xFF8FC8, 0xB9A0FF, 0xFFD1E8], 0x0E0814, Air::Haze, Type::Bold),
+        look(0xFF8FC8, 0xE3C8FF, 0xBFA2EB, 0xFF6FB5, 0x1A0A24, 0x8A3F8F, [0xFF8FC8, 0xB9A0FF, 0xFFD1E8], 0x0E0814, Air::Haze, Type::Bold),
         &[style(Kind::Glide), style(Kind::Echo), style(Kind::Scatter), style(Kind::Portal)],
         &[style(Kind::Elastic)],
         120.0,
@@ -32,7 +32,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "attention",
         "charlieputh",
-        look(0x3DF2E0, 0x9ADAD6, 0x4A6A72, 0xE63950, 0xFFF0F0, 0x7A1428, [0x3DF2E0, 0xE63950, 0x2A5A7A], 0x040A0C, Air::Edge, Type::Narrow),
+        look(0x3DF2E0, 0x9ADAD6, 0x72A2A4, 0xE63950, 0xFFF0F0, 0x7A1428, [0x3DF2E0, 0xE63950, 0x2A5A7A], 0x040A0C, Air::Edge, Type::Narrow),
         &[style(Kind::Typeset), style(Kind::Script), style(Kind::Storyboard)],
         &[style(Kind::Stardust)],
         100.0,
@@ -53,7 +53,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "gods",
         "newjeans",
-        look(0xFFD56A, 0xBBD2FF, 0x5A78C0, 0xC9972B, 0x07122E, 0x1B3A8A, [0xFFD56A, 0x4A7CFF, 0xEAF2FF], 0x040612, Air::Clear, Type::Serif),
+        look(0xFFD56A, 0xBBD2FF, 0x8BA5E0, 0xC9972B, 0x07122E, 0x1B3A8A, [0xFFD56A, 0x4A7CFF, 0xEAF2FF], 0x040612, Air::Clear, Type::Serif),
         &[style(Kind::Iris), style(Kind::Glide), style(Kind::Constellation)],
         &[style(Kind::Poster)],
         73.0,
@@ -75,7 +75,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "luxury",
         "azealiabanks",
-        look(0xFFC93C, 0xD9B66A, 0x7A6020, 0xFFC93C, 0x120C00, 0x5C1033, [0xFF9A00, 0xFFF1B0, 0x5C1033], 0x080406, Air::Grain, Type::Wide),
+        look(0xFFC93C, 0xD9B66A, 0xAA8B45, 0xFFC93C, 0x120C00, 0x5C1033, [0xFF9A00, 0xFFF1B0, 0x5C1033], 0x080406, Air::Grain, Type::Wide),
         &[style(Kind::Echo), style(Kind::Slant), style(Kind::Typeset)],
         &[style(Kind::Prism)],
         122.0,
@@ -97,7 +97,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "lettheworldburn",
         "chrisgrey",
-        look(0xFFC08A, 0xE8A58A, 0x7A3A30, 0xC8102E, 0xFFEFE0, 0x6A0A14, [0xE0182D, 0xFF6A00, 0xFFB347], 0x0C0303, Air::Haze, Type::Brush),
+        look(0xFFC08A, 0xE8A58A, 0xB1705D, 0xDA6261, 0xFFEFE0, 0x6A0A14, [0xE0182D, 0xFF6A00, 0xFFB347], 0x0C0303, Air::Haze, Type::Brush),
         &[style(Kind::Glide), style(Kind::Typeset), style(Kind::Scatter)],
         &[style(Kind::Mosaic)],
         93.0,
@@ -119,15 +119,15 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "shadow",
         "livingston",
-        look(0xDCE6FF, 0x9AA6D6, 0x4A528A, 0x8C96E8, 0x080A1E, 0x2A2F7A, [0xAEB9FF, 0x4B4FD0, 0xE8EEFF], 0x04050C, Air::Edge, Type::Heavy),
+        look(0xDCE6FF, 0x9AA6D6, 0x727CB0, 0x8C96E8, 0x080A1E, 0x2A2F7A, [0xAEB9FF, 0x4B4FD0, 0xE8EEFF], 0x04050C, Air::Edge, Type::Heavy),
         &[style(Kind::Glide), style(Kind::FollowFocus), style(Kind::Scatter)],
         &[style(Kind::Orbit)],
         140.0,
         &[
             Layer { paint: Paint::Sky { horizon: 0.6 }, colours: [0x0A0C2E, 0x2A2F7A], level: STEADY },
             Layer { paint: Paint::Stars { n: 80, drift: 0.002, warp: 0.0 }, colours: [0xFFFFFF, 0xAEB9FF], level: STEADY },
-            Layer { paint: Paint::Sun { at: (0.45, -0.3), r: 0.3, bands: 0 }, colours: [0xEAF0FF, 0x8C96E8], level: Level { intro: 0.9, verse: 0.8, build: 0.9, chorus: 1.1, solo: 1.0, outro: 0.8, beat: 0.1 } },
-            Layer { paint: Paint::Rings { at: (0.45, -0.3), every: 4, reach: 1.1, width: 0.006 }, colours: [0xAEB9FF, 0x4B4FD0], level: PEAKS },
+            Layer { paint: Paint::Sun { at: (0.55, -0.55), r: 0.22, bands: 0 }, colours: [0xEAF0FF, 0x8C96E8], level: Level { intro: 0.9, verse: 0.8, build: 0.9, chorus: 1.1, solo: 1.0, outro: 0.8, beat: 0.1 } },
+            Layer { paint: Paint::Rings { at: (0.55, -0.55), every: 4, reach: 1.1, width: 0.006 }, colours: [0xAEB9FF, 0x4B4FD0], level: PEAKS },
             Layer { paint: Paint::Ridge { horizon: 0.62, height: 0.2, rough: 0.2, speed: 0.01, rows: 3 }, colours: [0x4B4FD0, 0x070820], level: STEADY },
             Layer { paint: Paint::Fog { n: 7, y: 0.7, size: 0.35, speed: 0.04 }, colours: [0x4B4FD0, 0xAEB9FF], level: STEADY },
             Layer { paint: Paint::Fall { shape: Shape::Dot, n: 30, size: 0.012, speed: -0.03, sway: 0.8 }, colours: [0xDCE6FF, 0xAEB9FF], level: STEADY },

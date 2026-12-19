@@ -111,6 +111,8 @@ pub const RELEASES: &[Release] = &[
             fixed("Fairy's time-lapse without glitches", "In Fairy's time-lapse the seasons change one at a time, cleanly, the snow on snowy grass."),
             fixed("Fairy's words never cut off", "Words in Fairy's time-lapse, library, climb and dives are no longer cut off at the edge."),
             fixed("Party lyrics smooth beside the board", "The party lyrics no longer stutter at each minute's turn or while he speaks."),
+            fixed("The scenes let the words through", "No sun stands behind the words, emblems step back while a line is sung, and no word is too dark."),
+            fixed("The helmet's readings in the clear", "In Back In Black the altitude, speed and lock readings no longer stand under the words."),
         ],
     },
     Release {

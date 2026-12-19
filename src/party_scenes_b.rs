@@ -9,7 +9,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "dirtydeedsdonedirtcheap",
         "acdc",
-        look(0x4DF0E0, 0xA9BCCB, 0x4A5C70, 0xE0245E, 0xFFF2E0, 0x6B1030, [0xE0245E, 0x2EC4B6, 0xFFC857], 0x04070A, Air::Edge, Type::Narrow),
+        look(0x4DF0E0, 0xA9BCCB, 0x7A8C9E, 0xC2789A, 0x6B1030, 0x6B1030, [0xE0245E, 0x2EC4B6, 0xFFC857], 0x04070A, Air::Edge, Type::Narrow),
         &[style(Kind::Storyboard), style(Kind::Script), style(Kind::Glide)],
         &[style(Kind::Poster)],
         135.0,
@@ -31,7 +31,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "itsalongwaytothetop",
         "acdc",
-        look(0xFF9E5E, 0xE8D5F2, 0x6E5A8A, 0x7A3FBF, 0xFFF4E8, 0x4B1E6B, [0xFF7B54, 0xB05CFF, 0xFFC24D], 0x07040C, Air::Haze, Type::Bold),
+        look(0xFF9E5E, 0xE8D5F2, 0xAB98BE, 0xB792DB, 0x4B1E6B, 0x4B1E6B, [0xFF7B54, 0xB05CFF, 0xFFC24D], 0x07040C, Air::Haze, Type::Bold),
         &[style(Kind::Glide), style(Kind::Iris), style(Kind::Hinge)],
         &[style(Kind::Flex)],
         136.0,
@@ -52,7 +52,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "shoottothrill",
         "acdc",
-        look(0xFFE94D, 0xFFE3B0, 0x6A5A5A, 0xE63946, 0xFFF8E8, 0x7A1020, [0xE63946, 0xFFE94D, 0x3DDCFF], 0x0A0305, Air::Edge, Type::Sign),
+        look(0xFFE94D, 0xFFE3B0, 0xB59F85, 0xE63946, 0xFFF8E8, 0x7A1020, [0xE63946, 0xFFE94D, 0x3DDCFF], 0x0A0305, Air::Edge, Type::Sign),
         &[style(Kind::Mosaic), style(Kind::Portal), style(Kind::Scatter)],
         &[style(Kind::Recoil)],
         141.0,
@@ -75,7 +75,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "rocknrolltrain",
         "acdc",
-        look(0xBFE3FF, 0xD9E4EE, 0x56677A, 0xFF7A1A, 0x1A0E04, 0x5A2A08, [0xFF7A1A, 0x3D7BFF, 0xFFD39A], 0x04070C, Air::Grain, Type::Heavy),
+        look(0xBFE3FF, 0xD9E4EE, 0x98A6B4, 0xFF7A1A, 0x1A0E04, 0x5A2A08, [0xFF7A1A, 0x3D7BFF, 0xFFD39A], 0x04070C, Air::Grain, Type::Heavy),
         &[style(Kind::Slant), style(Kind::Echo), style(Kind::Hinge)],
         &[style(Kind::Rush)],
         119.0,
@@ -97,7 +97,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "jukeboxhero",
         "foreigner",
-        look(0xFF6EC7, 0xFFD9F0, 0x6A4A7A, 0x00B3A4, 0x04120F, 0x5A1E55, [0xFF6EC7, 0x00E5D0, 0xFFD23F], 0x070410, Air::Haze, Type::Retro),
+        look(0xFF6EC7, 0xFFD9F0, 0xB592B5, 0x00B3A4, 0x04120F, 0x5A1E55, [0xFF6EC7, 0x00E5D0, 0xFFD23F], 0x070410, Air::Haze, Type::Retro),
         &[style(Kind::Elastic), style(Kind::Portal), style(Kind::Echo)],
         &[style(Kind::Equaliser)],
         177.0,
@@ -118,7 +118,7 @@ pub(super) const SONGS: [Song; 6] = [
     song(
         "detroitrockcity",
         "kiss",
-        look(0xFF3B3B, 0xF2F5FF, 0x5A6070, 0xFFFFFF, 0x10131A, 0x7A1414, [0xFF3B3B, 0xFFE9A8, 0x3D7BFF], 0x06070B, Air::Edge, Type::Wide),
+        look(0xFF3B3B, 0xF2F5FF, 0xA6ABB8, 0xFFFFFF, 0x10131A, 0x7A1414, [0xFF3B3B, 0xFFE9A8, 0x3D7BFF], 0x06070B, Air::Edge, Type::Wide),
         &[style(Kind::Rush), style(Kind::Hinge), style(Kind::Prism)],
         &[style(Kind::Slant)],
         181.0,

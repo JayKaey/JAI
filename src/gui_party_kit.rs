@@ -22,6 +22,8 @@ pub(super) struct Feel {
     pub(super) parts: [f32; 6],
     /// How much nothing is sung now (0-1): the motif takes the middle.
     pub(super) free: f32,
+    /// How much the song's title stands low on the screen, as the card shows it between the words.
+    title: f32,
     /// How much of the scene stands: down after the last words.
     on: f32,
     /// When its first words come (s): the beats are counted from there.
@@ -40,7 +42,7 @@ pub(super) fn feel(cx: &Cx, bpm: f32) -> Feel {
     let b = (t - start) / len;
     let (beat, phase) = (b.floor() as i64, b.rem_euclid(1.0));
     let hit = (-phase * len * 8.0).exp().max(cx.kick);
-    let mut f = Feel { parts: [0.0; 6], free: 0.0, on: 1.0, start, len, beat, phase, hit };
+    let mut f = Feel { parts: [0.0; 6], free: 0.0, title: 0.0, on: 1.0, start, len, beat, phase, hit };
     if ph.is_empty() {
         // (A song without words: its own loudness tells a drop from a lull.)
         let loud = smooth(((cx.loud(0.05) + cx.loud(0.3) + cx.loud(0.6)) / 3.0 - 0.18) / 0.35);
@@ -63,17 +65,21 @@ pub(super) fn feel(cx: &Cx, bpm: f32) -> Feel {
         Part::Intro { left } => {
             let climb = smooth(1.0 - left / 6.0);
             (f.parts, f.free) = ([1.0 - climb, 0.0, climb, 0.0, 0.0, 0.0], smooth((left - 0.3) / 0.8));
+            f.title = if t + left < 1.6 { 0.0 } else { smooth(t / 0.45) * smooth(left / 0.3) };
         }
         Part::Outro { since } => {
             let out = smooth(since / 2.5);
             f.parts = [0.0, verse * (1.0 - out), 0.0, chorus * (1.0 - out), 0.0, out];
-            (f.free, f.on) = (smooth((since - 0.5) / 0.8), 1.0 - 0.88 * smooth((since - 6.0) / 10.0));
+            (f.free, f.on, f.title) = (smooth((since - 0.5) / 0.8), 1.0 - 0.88 * smooth((since - 6.0) / 10.0), smooth(since / 0.45));
         }
-        Part::Break { long, into } if long > 6.0 => {
-            let solo = smooth(into / 0.8) * smooth((long - into - 0.3) / 0.8) * (1.0 - build);
+        Part::Break { long, into } => {
+            // (A long break is a solo: the motif takes the middle.)
+            let open = if long > 6.0 { smooth(into / 0.8) * smooth((long - into - 0.3) / 0.8) } else { 0.0 };
+            let solo = open * (1.0 - build);
             let rest = 1.0 - solo;
             f.parts = [0.0, verse * rest, build, chorus * rest, solo, 0.0];
-            f.free = smooth(into / 0.8) * smooth((long - into - 0.3) / 0.8);
+            f.free = open;
+            f.title = if long < 1.6 { 0.0 } else { smooth(into / 0.45) * smooth((long - into) / 0.3) };
         }
         _ => f.parts = [0.0, verse, build, chorus, 0.0, 0.0],
     }
@@ -730,7 +736,8 @@ fn motif(cx: &mut Cx, art: &[Mark], at: Vec2, size: f32, n: u8, moves: Move, [a,
                 turn = 0.36 * (beats * PI).sin();
                 pivot = vec2(0.0, -scale);
             }
-            Move::Spin => turn = t * (0.35 + 1.4 * alpha) * if j % 2 == 0 { 1.0 } else { -1.0 },
+            // (A tick on every beat, eased, so it never jumps.)
+            Move::Spin => turn = (f.beat as f32 + 1.0 - (1.0 - f.phase).powi(3)) * 0.25 * if j % 2 == 0 { 1.0 } else { -1.0 },
             Move::March => {
                 let span = 2.0 * half.x + 4.0 * scale;
                 p.x = (k * gap + t * 0.14 * half.x).rem_euclid(span) - span / 2.0;
@@ -750,6 +757,10 @@ fn motif(cx: &mut Cx, art: &[Mark], at: Vec2, size: f32, n: u8, moves: Move, [a,
             }
             Move::Shake => p += vec2(rnd((t * 30.0) as usize + j * 7, 91) - 0.5, rnd((t * 30.0) as usize + j * 7, 92) - 0.5) * 0.12 * scale * f.hit,
         }
+        // (Half as bright while words are sung over it; low in the middle, it gives way to the
+        // song's title between the words.)
+        let low = smooth((p.y / half.y - 0.25) / 0.15) * smooth((0.75 - p.x.abs() / half.x) / 0.15);
+        let alpha = alpha * (0.5 + 0.5 * free) * (1.0 - f.title * low);
         let spin = Rot2::from_angle(turn);
         let place = |q: (f32, f32)| mid + (p + pivot + spin * (vec2(q.0 * flip, q.1) * scale * grow - pivot)) * u;
         let at = place((0.0, 0.0));
