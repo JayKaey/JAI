@@ -106,7 +106,7 @@ pub enum Kind {
     World,
     /// Each word struck white-hot into iron that cools and cracks, sparks flying (Highway to Hell's).
     Forge,
-    /// The line in black lacquer rimmed in gold, the word sung in gold (Back In Black's).
+    /// The line in black lacquer rimmed in gold, the word sung in gold.
     Vinyl,
     /// Each word painted on in colour, then painted over in black (Paint It, Black's).
     Brushwork,
@@ -114,8 +114,7 @@ pub enum Kind {
     Pow,
     /// Every word on a playing card, dealt face down and turned over as it is sung (Ace of Spades').
     Deal,
-    /// Heavy chrome capitals that slam down on the beat, sparks flying, the sung one white-hot
-    /// (Back In Black's chorus).
+    /// Heavy chrome capitals that slam down on the beat, sparks flying, the sung one white-hot.
     Slam,
     /// Each word struck by a forked bolt from above, white, then electric blue (Thunderstruck's).
     Bolt,
@@ -153,10 +152,16 @@ pub enum Kind {
     /// The words tiled in mirrors that flash as the ball's light sweeps over them (I Was Made for
     /// Lovin' You's).
     Mirrorball,
+    /// The line projected on an iron suit's visor, a reticle locking onto each word as it is sung
+    /// (Back In Black's verses).
+    Visor,
+    /// Red and gold capitals slammed down by a repulsor's blast, a ring of its light round each
+    /// (Back In Black's chorus).
+    Repulsor,
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 69] = [
+const NAMES: [(Kind, &str); 71] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -226,6 +231,8 @@ const NAMES: [(Kind, &str); 69] = [
     (Kind::Frost, "Frost"),
     (Kind::Spotlight, "Spotlight"),
     (Kind::Mirrorball, "Mirror Ball"),
+    (Kind::Visor, "Visor"),
+    (Kind::Repulsor, "Repulsor"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.
@@ -245,10 +252,10 @@ const OTHERS: [Kind; 29] = [
 /// Those in which the line stands while its words come: what is sung quickly can be read in them.
 /// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
 /// that never came to rest: Sir, 2026-12-17.)
-pub(crate) const CALM: [Kind; 35] = [
+pub(crate) const CALM: [Kind; 37] = [
     Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
     Kind::Forge, Kind::Vinyl, Kind::Brushwork, Kind::Pow, Kind::Deal, Kind::Slam, Kind::Bolt, Kind::Fuse, Kind::Toll, Kind::Claw, Kind::Runes, Kind::Sand, Kind::March, Kind::Aria, Kind::Vines,
-    Kind::Floor, Kind::Pulse, Kind::Polygon, Kind::Diagonal, Kind::Frost, Kind::Spotlight, Kind::Mirrorball,
+    Kind::Floor, Kind::Pulse, Kind::Polygon, Kind::Diagonal, Kind::Frost, Kind::Spotlight, Kind::Mirrorball, Kind::Visor, Kind::Repulsor,
 ];
 
 impl Kind {
@@ -505,8 +512,6 @@ impl Place {
 pub enum Backdrop {
     /// Flames rising from below, embers in the air.
     Inferno,
-    /// A black record turning under golden beams.
-    Record,
     /// Coloured panels painted over in black.
     Paint,
     /// A card table under a lamp: felt, chips and dice.
@@ -545,6 +550,17 @@ pub enum Backdrop {
     Lounge,
     /// A lit dance floor in perspective and a mirror ball scattering spots of light.
     Dancefloor,
+    /// The inside of an iron suit's helmet: its visor's readouts, the arc reactor, the sky it flies.
+    Helmet,
+    /// A scene the kit draws from the song's recipe (`party_scenes`, by its show's title).
+    Scene(&'static str),
+}
+
+impl Backdrop {
+    /// Whether it carries the breaks between words itself: the card there stays a caption.
+    pub fn owns_breaks(self) -> bool {
+        matches!(self, Backdrop::Scene(_) | Backdrop::Helmet)
+    }
 }
 
 /// Where in a song a moment stands, for what stands behind its words (`Score::part`): before its

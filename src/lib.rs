@@ -111,6 +111,7 @@ mod focus;
 mod focus_sounds;
 mod party_colours;
 mod party_lyrics;
+mod party_scenes;
 mod party_shows;
 mod party_styles;
 // Block World: the party's film in the game's own blocks (`Kind::World`).

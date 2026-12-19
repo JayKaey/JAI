@@ -661,8 +661,8 @@ Fifteen are his own and share those turns as well:
   gathering out of dust, letters on strings, tubes of light on a brick wall, letters as high as the
   music is loud.
 
-Six were made for songs with a show of their own, and come otherwise only with "party lyrics in all
-styles" or by name:
+These were made for songs with a show of their own, and come otherwise only with "party lyrics in
+all styles" or by name:
 
 - Block World (`gui_party_world.rs`; the film in `mc_film*.rs`, drawn by `mc_render.rs`): Fairy as
   a Minecraft film from its first second to its last, in the game's own textures and blocks
@@ -684,16 +684,39 @@ styles" or by name:
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
+- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor, a
+  reticle locking onto each as it is sung, and capitals of red and gold slammed down by a repulsor's
+  blast.
+- Bolt, Fuse, Toll, Claw, Runes, Sand, March, Aria, Vines, Floor, Pulse, Polygon, Diagonal, Frost,
+  Spotlight, Mirrorball: one for each of the sixteen shows below, in a module of its own (such as
+  `gui_party_storm.rs` for Thunderstruck and `gui_party_disco.rs` for I Was Made For Lovin' You).
 
 A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
 styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
 Howell) plays the film: its chorus is the video's shots, its verses tell what came before and after,
 and its last line ends in her stars; Highway to Hell (AC/DC) burns over rising flames, Back In
-Black (AC/DC) turns on a record under golden beams, Paint It, Black (The Rolling Stones) is brushed
+Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`: the visor boots with
+the count-in, reads the flight in the verses, charges the repulsors before the chorus, goes supersonic
+in it, turns a hologram of its arc reactor in the solo and lands after the last words, all of it by
+the song's clock), Paint It, Black (The Rolling Stones) is brushed
 on and painted over beside a red door turning black, ...Baby One More Time (Tenacious D) plays to a
-crowd, and Ace of Spades (Motörhead) is dealt on a card table. No word of a song is kept in him: its
+crowd, and Ace of Spades (Motörhead) is dealt on a card table. Sixteen more have a style and a stage
+of their own: Thunderstruck in a storm, T.N.T. in a blast, Hells Bells in a belfry, Eye of the Tiger
+in a boxing ring, Immigrant Song under an aurora, Enter Sandman by night, Seven Nation Army in
+stripes, Bohemian Rhapsody in a theatre, Welcome To The Jungle in a jungle, Virtual Insanity in a
+white room, Kickstart My Heart at speed, Money For Nothing on a wireframe grid, Take Me Out on an
+agitprop poster, Snowman in snowfall, My Way in a lounge and I Was Made For Lovin' You on a dance
+floor. No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
+
+The other fifty songs of the Focus playlist each have a scene (`party_scenes.rs`; the songs in
+`party_scenes_a.rs` to `party_scenes_i.rs`, painted by `gui_party_kit.rs`): a recipe of layers in
+data (sky, stars, falling things, bursts, rain, grid, sun, skyline, ridges, beams, lasers, rings,
+bars, fog, tunnel, rays, ribbons, stripes, dots, scan lines, a crowd, a frame, an emblem and a
+flash), each as strong as the part of the song (intro, verse, the climb to a chorus, chorus, solo,
+outro) and moving on its beat, with colours, letters and styles of its own. A new scene is a recipe,
+not code.
 
 Block World's pictures come from the Minecraft on this PC, never from the repository (`mc_assets.rs`).
 J.A.I. takes the newest client .jar of the official launcher (`.minecraft/versions`, also its

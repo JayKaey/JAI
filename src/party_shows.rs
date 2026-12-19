@@ -30,7 +30,8 @@ const fn world(place: Place) -> Shot {
     Shot(Kind::World, Some(place))
 }
 
-const fn style(kind: Kind) -> Shot {
+/// A line in `kind`.
+pub(crate) const fn style(kind: Kind) -> Shot {
     Shot(kind, None)
 }
 
@@ -93,11 +94,12 @@ pub const SHOWS: [Show; 22] = [
     Show {
         title: "backinblack",
         artist: "acdc",
-        look: Some(HIGH_VOLTAGE),
-        verse: &[style(Kind::Vinyl), style(Kind::Hinge), style(Kind::Vinyl), style(Kind::Slant)],
-        chorus: &[style(Kind::Slam)],
-        last: Some(style(Kind::Slam)),
-        backdrop: Some(Backdrop::Record),
+        // (Inside an iron suit's helmet: the verses on its visor, the chorus in red and gold.)
+        look: Some(IRON),
+        verse: &[style(Kind::Visor)],
+        chorus: &[style(Kind::Repulsor)],
+        last: Some(style(Kind::Repulsor)),
+        backdrop: Some(Backdrop::Helmet),
         between: None,
     },
     Show {
@@ -161,18 +163,18 @@ const FIRE: Look = Look {
     air: Air::Grain,
     letters: Type::Heavy,
 };
-/// Obsidian and brushed chrome, embers and white-gold lightning.
-const HIGH_VOLTAGE: Look = Look {
-    sung: [0xFF, 0xE8, 0xA8],
-    past: [0xB4, 0xB8, 0xC0],
-    next: [0x5C, 0x5E, 0x64],
-    mark: [0xFF, 0x6A, 0x1C],
-    on_mark: [0x08, 0x06, 0x05],
-    depth: [0xB8, 0x1C, 0x14],
-    glow: [[0xFF, 0x6A, 0x1C], [0xB8, 0x1C, 0x14], [0xFF, 0xE0, 0x90]],
-    ground: [0x03, 0x03, 0x04],
+/// An iron suit's helmet: the visor's cyan light and its white heart, hot-rod red, a night sky's blue.
+const IRON: Look = Look {
+    sung: [0xE8, 0xFF, 0xFF],
+    past: [0x4C, 0xF4, 0xFF],
+    next: [0x3A, 0x5C, 0x68],
+    mark: [0xB3, 0x12, 0x1B],
+    on_mark: [0xFF, 0xE7, 0xA0],
+    depth: [0x4A, 0x08, 0x0C],
+    glow: [[0xB3, 0x12, 0x1B], [0x1E, 0x4E, 0x8C], [0x4C, 0xF4, 0xFF]],
+    ground: [0x03, 0x05, 0x08],
     air: Air::Edge,
-    letters: Type::Heavy,
+    letters: Type::Wide,
 };
 /// White on black, the red of a door.
 const PAINTED: Look = Look {
@@ -425,7 +427,9 @@ const DISCO: Look = Look {
 /// Lower case letters and figures alone, the marks on a few letters taken off.
 fn squash(text: &str) -> String {
     text.to_lowercase().chars().map(|c| match c {
-        'ä' | 'á' | 'à' | 'â' => 'a',
+        'ä' | 'á' | 'à' | 'â' | 'å' | 'ã' => 'a',
+        'ñ' => 'n',
+        'ç' => 'c',
         'ö' | 'ó' | 'ò' | 'ô' | 'ø' => 'o',
         'ü' | 'ú' | 'ù' | 'û' => 'u',
         'é' | 'è' | 'ê' | 'ë' => 'e',
@@ -433,12 +437,12 @@ fn squash(text: &str) -> String {
     }).filter(char::is_ascii_alphanumeric).collect()
 }
 
-/// The show of this song, if it has one: its title without what follows it (" - Remaster",
-/// "(from …)", "[Live]"), its artist holding the show's.
+/// The show of this song, if it has one (its own, or one the scene kit draws): its title without
+/// what follows it (" - Remaster", "(feat. …)", "[Live]"), its artist holding the show's.
 pub fn of(title: &str, artist: &str) -> Option<&'static Show> {
     let title = squash(title.split(" - ").next().unwrap_or(title).split(['(', '[']).next().unwrap_or(title));
     let artist = squash(artist);
-    SHOWS.iter().find(|show| show.title == title && artist.contains(show.artist))
+    SHOWS.iter().chain(crate::party_scenes::songs().map(|song| &song.show)).find(|show| show.title == title && artist.contains(show.artist))
 }
 
 /// Each sung line's part: whether it stands in the chorus, and which of its part it is (in the

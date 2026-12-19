@@ -145,7 +145,17 @@ pub(super) fn card(cx: &mut Cx, s: &Scene) {
     let turns = smooth(spell.fract() * each / 0.45) * smooth((1.0 - spell.fract()) * each / 0.3);
     cx.fade = shows * if spells > 1.0 { turns } else { 1.0 };
     let first = crate::party_styles::seed(s.title, s.artist) as usize % 4;
-    [burst, skyline, strings, rows][(first + done + spell as usize) % 4](cx, s);
+    if cx.score.backdrop == Some(crate::party_styles::Backdrop::Helmet) {
+        // (The helmet reads out the song itself.)
+    } else if cx.score.backdrop.is_some_and(crate::party_styles::Backdrop::owns_breaks) {
+        // (The song's own scene carries the break: its title stands low, small.)
+        let (title, sung) = (name(s.title), rgb(cx.look.sung));
+        let size = 54.0f32.min(cx.half.x * 1.5 / text(Face::Bold, title).width.max(0.1));
+        cx.line(Face::Bold, title, vec2(0.0, 0.62 * cx.half.y), [size, 1.0, 0.0, 0.5], sung);
+        singer(cx, Face::Bold, s.artist, 0.62 * cx.half.y + size * 0.95, size * 0.5);
+    } else {
+        [burst, skyline, strings, rows][(first + done + spell as usize) % 4](cx, s);
+    }
     cx.fade = shows;
     let past = rgb(cx.look.past);
     if !s.status.is_empty() {

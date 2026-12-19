@@ -156,6 +156,8 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             // (A song with a show of its own has it where the styles take turns.)
             let show = song.as_ref().and_then(|s| crate::party_shows::of(&s.title, &s.artist)).filter(|_| style.is_empty());
             let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, Kind::turns(&style), seed, show));
+            // (A song with a show and no words yet, or none at all, has its scene all the same.)
+            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, ..Score::default() })));
             let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
             let (before, look, come) = worn(want);
             let note = corner(ctx, song.as_ref(), [&style, &colours, if acts { "on" } else { "off" }]);
@@ -419,6 +421,29 @@ mod tests {
 
     /// Whatever it shows, a look that comes up over another one starts as that one and ends as
     /// itself, and one asked for half-way starts where the light stands.
+    /// Every show with a backdrop of its own (Back In Black's helmet, the scenes of the kit and
+    /// the rest) draws its whole song on a wide and on a tall screen: before the words, in a verse,
+    /// in a chorus, in a break and after the last words.
+    #[test]
+    fn every_show_draws_its_whole_song() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let (verse, chorus) = (["the lantern sways above the gate", "a river hums beneath the stones"], ["oh paper moon", "hold the silver line"]);
+        let sung = [(4.0, verse[0]), (6.0, verse[1]), (9.0, chorus[0]), (11.0, chorus[1]), (28.0, verse[1]), (30.0, verse[0]), (33.0, chorus[0]), (35.0, chorus[1])];
+        let lyrics = Lyrics { lines: sung.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
+        let shows = crate::party_shows::SHOWS.iter().chain(crate::party_scenes::songs().map(|s| &s.show)).filter(|s| s.backdrop.is_some());
+        for show in shows {
+            let mut score = party_styles::score(&lyrics, &Kind::turns(""), 1);
+            crate::party_shows::stage(&mut score, &lyrics, show);
+            let look = show.look.unwrap_or(party_styles::NEON);
+            for (at, size) in [(1.0, (320.0, 180.0)), (5.0, (180.0, 320.0)), (10.0, (320.0, 180.0)), (20.0, (180.0, 320.0)), (48.0, (320.0, 180.0))] {
+                let shown = Shown { title: show.title, artist: show.artist, score: Some(&score), none: false, position: at, now: at, drift: at, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" };
+                let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (at, at), 0.4, 1.0)));
+                let drawn = (0..with.width * with.height).filter(|i| { let (x, y) = (i % with.width, i / with.width); with.pixel(x, y).iter().zip(bare.pixel(x, y)).any(|(a, b)| a.abs_diff(b) > 40) }).count();
+                assert!(drawn as f32 > 0.004 * (with.width * with.height) as f32, "{} at {at} on {size:?}: {drawn}", show.title);
+            }
+        }
+    }
+
     #[test]
     fn one_look_comes_up_over_another() {
         use party_styles::{CLEAR, EMBER};

@@ -48,6 +48,12 @@ pub(super) use world::{release, wear};
 mod backdrops;
 #[path = "gui_party_rock.rs"]
 mod rock;
+// (The scene kit: the rest of the Focus playlist, each song a recipe of `party_scenes`.)
+#[path = "gui_party_kit.rs"]
+mod kit;
+// (Back In Black's helmet: its visor, its verses and its chorus.)
+#[path = "gui_party_iron.rs"]
+mod iron;
 // (The songs of Sir's Focus playlist with a show of their own, 2026-12-19: one module each.)
 #[path = "gui_party_storm.rs"]
 mod storm;
@@ -690,6 +696,8 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Pow => rock::pow(&mut cx, phrase),
                 Kind::Deal => rock::deal(&mut cx, phrase),
                 Kind::Slam => rock::slam(&mut cx, phrase),
+                Kind::Visor => iron::visor(&mut cx, phrase),
+                Kind::Repulsor => iron::repulsor(&mut cx, phrase),
                 Kind::Bolt => storm::bolt(&mut cx, phrase),
                 Kind::Fuse => blast::fuse(&mut cx, phrase),
                 Kind::Toll => bell::toll(&mut cx, phrase),

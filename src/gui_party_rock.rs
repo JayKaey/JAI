@@ -1,5 +1,5 @@
 //! The styles of the songs with a show of their own (`party_shows`) that is no world of blocks:
-//! Forge (Highway to Hell), Vinyl (Back In Black), Brushwork (Paint It, Black), Pow (...Baby One
+//! Forge (Highway to Hell), Vinyl (Back In Black's first), Brushwork (Paint It, Black), Pow (...Baby One
 //! More Time) and Deal (Ace of Spades). Each lays its whole line out at once, so quick words can
 //! be read in them too (`CALM`); what stands behind them is the song's backdrop.
 
@@ -11,17 +11,17 @@ use std::rc::Rc;
 
 /// A word of a phrase laid out with the others: which word of the song it is, its letters, where
 /// its middle stands (units) and how large it is.
-struct Laid {
-    j: usize,
-    text: Rc<Text>,
-    at: Vec2,
-    size: f32,
+pub(super) struct Laid {
+    pub(super) j: usize,
+    pub(super) text: Rc<Text>,
+    pub(super) at: Vec2,
+    pub(super) size: f32,
 }
 
 /// The words of `phrase` in `face` (in capitals where `upper`) as a block at most `wide` by
 /// `high` about `y`, its rows `lead` of their size apart: as `block` lays them, or (`most` words
 /// a row at most) all as large, a row no more than half of it.
-fn laid(cx: &Cx, phrase: usize, face: Face, upper: bool, [wide, high, lead, y]: [f32; 4], most: Option<usize>) -> Vec<Laid> {
+pub(super) fn laid(cx: &Cx, phrase: usize, face: Face, upper: bool, [wide, high, lead, y]: [f32; 4], most: Option<usize>) -> Vec<Laid> {
     let p = &cx.score.phrases[phrase];
     let said: Vec<String> = cx.score.words[p.first..p.first + p.n].iter().map(|w| if upper { w.text.to_uppercase() } else { w.text.clone() }).collect();
     let words: Vec<&str> = said.iter().map(String::as_str).collect();
@@ -137,7 +137,7 @@ pub(super) fn forge(cx: &mut Cx, phrase: usize) {
     }
 }
 
-/// Back In Black's own: the line in black lacquer rimmed in light, the word being sung white-hot
+/// The line in black lacquer rimmed in light, the word being sung white-hot
 /// in a bloom of ember with sparks from each blow, a gleam running over each as it comes and over
 /// them all now and then, their reflections on the black below. The words to come are engraved lines.
 pub(super) fn vinyl(cx: &mut Cx, phrase: usize) {
@@ -470,7 +470,7 @@ fn chrome(x: f32, warm: Color32, bright: bool) -> Color32 {
     holo::mix(Color32::from_gray(g as u8), warm, 0.5 * smooth((x - 0.52) / 0.4))
 }
 
-/// Back In Black's chorus: each word is a capital of brushed chrome slammed down on its beat,
+/// Each word a capital of brushed chrome slammed down on its beat,
 /// first larger and from above, landing with a shockwave along the floor and a burst of sparks;
 /// the sung word is white-hot in a bloom of ember and the line shakes with the kick. The words
 /// to come are engraved lines, those sung stand on the black with their reflections below.
