@@ -14,7 +14,8 @@ use crate::mc_render::{id_of, Camera, Draw, Frame, Lamp, Mesh, Post, Sky, Sprite
 use crate::mc_text::{self, Face, Mask, MineFont};
 use crate::mc_world::{add, cross, norm, scale, sub, Affine, Block, MeshData, Textures, Vertex, World, LIT, NONE, V3};
 use crate::party_styles::{Place, Score};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 
 // ----------------------------------------------------------------------------------- song ----
@@ -109,28 +110,25 @@ impl Font {
     }
 }
 
-/// A world a scene asks for, built on the worker.
-type Job = (String, Box<dyn FnOnce(&Kit) -> World + Send>);
+/// A world a scene asks for, built on the worker: its name, when the last line that shows it
+/// ends (s), and how it is built.
+type Job = (String, f32, Box<dyn FnOnce(&Kit) -> World + Send>);
 
 /// What the scenes will need, gathered before the song begins.
 #[derive(Default)]
 pub struct Plan {
     jobs: Vec<Job>,
-    names: HashSet<String>,
-    words: Vec<(Font, String)>,
+    /// When the line being planned ends (s).
+    until: f32,
 }
 
 impl Plan {
     /// A world named `name` (once, however often it is asked for), built by `build`.
     pub fn world(&mut self, name: &str, build: impl FnOnce(&Kit) -> World + Send + 'static) {
-        if self.names.insert(name.to_string()) {
-            self.jobs.push((name.to_string(), Box::new(build)));
+        match self.jobs.iter_mut().find(|j| j.0 == name) {
+            Some(job) => job.1 = job.1.max(self.until),
+            None => self.jobs.push((name.to_string(), self.until, Box::new(build))),
         }
-    }
-
-    /// A word of light to have ready.
-    pub fn word(&mut self, font: Font, text: &str) {
-        self.words.push((font, text.to_string()));
     }
 }
 
@@ -144,12 +142,19 @@ pub struct Kit {
     salt: String,
     worlds: Mutex<HashMap<String, Arc<Mesh>>>,
     masks: Mutex<HashMap<(Font, String), Arc<Mask>>>,
+    /// Where the song was last drawn (s, as bits): the worker works on from there.
+    clock: AtomicU32,
 }
 
 impl Kit {
     pub fn new(pack: Arc<Pack>, slim: [bool; 2], salt: &str) -> Kit {
         let mine = pack.font.as_ref().map(|f| MineFont::new(&f.rgba, f.w, f.h));
-        Kit { pack, mine, slim, salt: salt.to_string(), worlds: Mutex::default(), masks: Mutex::default() }
+        Kit { pack, mine, slim, salt: salt.to_string(), worlds: Mutex::default(), masks: Mutex::default(), clock: AtomicU32::new(0) }
+    }
+
+    /// Where the song was last drawn (s).
+    fn clock(&self) -> f32 {
+        f32::from_bits(self.clock.load(Ordering::Relaxed))
     }
 
     /// A world a scene planned, once it is built.
@@ -167,18 +172,28 @@ impl Kit {
         self.worlds.lock().unwrap_or_else(PoisonError::into_inner).insert(name.to_string(), mesh);
     }
 
-    /// Builds `plan` on a worker thread (the first lines' worlds first), then writes its words.
-    pub fn start(self: &Arc<Self>, plan: Plan) {
+    /// Builds `plan` on a worker thread, the worlds of the lines still to come first, then writes
+    /// every word `song`'s film shows, from where it is drawn on: nothing is built or written on
+    /// the screen's own time (a word written there cost a frame or two).
+    pub fn start(self: &Arc<Self>, plan: Plan, song: Song) {
         let kit = Arc::downgrade(self);
         let work = move || {
-            for (name, build) in plan.jobs {
+            let mut jobs = plan.jobs;
+            while !jobs.is_empty() {
                 let Some(k) = kit.upgrade() else { return };
+                let now = k.clock();
+                let (name, _, build) = jobs.remove(jobs.iter().position(|j| j.1 >= now).unwrap_or(0));
                 let world = build(&k);
                 k.put(&name, &world);
             }
-            for (font, text) in plan.words {
-                let Some(k) = kit.upgrade() else { return };
-                k.mask(font, &text);
+            // (The film a tenth of a second apart, from 3 s before the song: no word shows shorter.)
+            let slots = ((song.lines.last().map_or(0.0, |l| l.until) + 4.0) * 10.0) as usize;
+            let mut done = vec![false; slots];
+            while let Some(k) = kit.upgrade() {
+                let now = ((k.clock() + 3.0) * 10.0).clamp(0.0, slots as f32) as usize;
+                let Some(i) = (now..slots).chain(0..now).find(|&i| !done[i]) else { return };
+                done[i] = true;
+                frame_of(&song, &k, i as f32 / 10.0 - 3.0, 0.0);
             }
         };
         // (Without a thread of their own the worlds stay unbuilt: the film shows its skies and players.)
@@ -187,7 +202,7 @@ impl Kit {
 
     /// Builds a planned world now, on this thread (the lab, and tests).
     pub fn build_now(&self, plan: Plan) {
-        for (name, build) in plan.jobs {
+        for (name, _, build) in plan.jobs {
             let world = build(self);
             self.put(&name, &world);
         }
@@ -345,19 +360,26 @@ pub fn rnd(k: usize, salt: u32) -> f32 {
     (h >> 40) as f32 / (1u64 << 24) as f32
 }
 
-/// The point at `t` on a smooth path through `keys` (time, place), held at its ends.
+/// The point at `t` on a smooth path through `keys` (time, place), held at its ends. Its speed
+/// runs on through each key, measured over the key's neighbours in seconds (in steps, it rushed
+/// through a short stretch and crept along a long one, and the eye lurched at every key between
+/// them); it sets off from rest and comes to rest, as it is held before and after.
 pub fn rail(keys: &[(f32, V3)], t: f32) -> V3 {
     match keys {
         [] => [0.0; 3],
         [(_, p)] => *p,
         _ => {
             let i = keys.iter().rposition(|(k, _)| *k <= t).unwrap_or(0).min(keys.len() - 2);
-            let ((t0, p1), (t1, p2)) = (keys[i], keys[i + 1]);
-            let u = clamp01((t - t0) / (t1 - t0).max(1e-4));
-            let p0 = if i > 0 { keys[i - 1].1 } else { sub(scale(p1, 2.0), p2) };
-            let p3 = keys.get(i + 2).map_or(sub(scale(p2, 2.0), p1), |k| k.1);
+            let ((t1, p1), (t2, p2)) = (keys[i], keys[i + 1]);
+            let span = (t2 - t1).max(1e-4);
+            let pace = |j: usize| match (j.checked_sub(1).map(|j| keys[j]), keys.get(j + 1)) {
+                (Some((ta, a)), Some(&(tb, b))) => scale(sub(b, a), span / (tb - ta).max(1e-4)),
+                _ => [0.0; 3],
+            };
+            let (m1, m2, u) = (pace(i), pace(i + 1), clamp01((t - t1) / span));
             let (u2, u3) = (u * u, u * u * u);
-            std::array::from_fn(|c| 0.5 * (2.0 * p1[c] + (p2[c] - p0[c]) * u + (2.0 * p0[c] - 5.0 * p1[c] + 4.0 * p2[c] - p3[c]) * u2 + (3.0 * p1[c] - p0[c] - 3.0 * p2[c] + p3[c]) * u3))
+            let h = [2.0 * u3 - 3.0 * u2 + 1.0, u3 - 2.0 * u2 + u, 3.0 * u2 - 2.0 * u3, u3 - u2];
+            std::array::from_fn(|c| h[0] * p1[c] + h[1] * m1[c] + h[2] * p2[c] + h[3] * m2[c])
         }
     }
 }
@@ -667,41 +689,65 @@ pub struct Film {
 
 impl Film {
     /// The film of `song`, in the textures of `pack` (skins `skin:hero` and `skin:fairy`), its
-    /// worlds begun on a worker thread (`now`: built here first, for the lab and tests).
-    pub fn new(pack: Arc<Pack>, slim: [bool; 2], song: Song, now: bool) -> Film {
+    /// worlds begun on a worker thread (`now`: built here first, for the lab and tests). `was`, an
+    /// earlier film of the same song (its words newly timed), lends its worlds and words until
+    /// these are built: they do not blink out.
+    pub fn new(pack: Arc<Pack>, slim: [bool; 2], song: Song, now: bool, was: Option<&Film>) -> Film {
         let salt = format!("{}|{}", song.title, song.lines.iter().map(|l| l.words.len()).sum::<usize>());
         let kit = Arc::new(Kit::new(pack, slim, &salt));
-        let mut plan = Plan::default();
+        if let Some(was) = was.filter(|w| w.song.title == song.title && Arc::ptr_eq(&w.kit.pack, &kit.pack)) {
+            kit.worlds.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&was.kit.worlds.lock().unwrap_or_else(PoisonError::into_inner));
+            kit.masks.lock().unwrap_or_else(PoisonError::into_inner).clone_from(&was.kit.masks.lock().unwrap_or_else(PoisonError::into_inner));
+        }
+        let mut plan = Plan { until: song.lines.first().map_or(0.0, |l| l.from), ..Plan::default() };
         crate::mc_film_tale::opening_plan(&mut plan);
         for line in &song.lines {
+            plan.until = line.until;
             prepare(line, &mut plan);
         }
         if now {
             kit.build_now(plan);
         } else {
-            kit.start(plan);
+            kit.start(plan, song.clone());
         }
         Film { song, kit }
     }
 
     /// What the eye sees at `t` (s into the song), on the beat `kick` (0-1).
     pub fn frame(&self, t: f32, kick: f32) -> Option<Frame> {
-        let first = self.song.lines.first()?;
-        let i = self.song.at(t);
-        let line = i.map_or(first, |i| &self.song.lines[i]);
-        let s = Shot { t, line, kit: &self.kit };
-        let mut f = base(&self.kit, t);
-        match i {
-            None => crate::mc_film_tale::opening(&s, &self.song.title, &mut f),
-            Some(_) => draw(&s, &mut f),
-        }
-        // (The beat breathes in the light; after the last line the picture goes down to black.)
-        f.post.bloom *= 1.0 + 0.35 * kick;
-        if i == Some(self.song.lines.len() - 1) {
-            f.post.fade = f.post.fade.max(smooth((t - line.until + 1.0) / 6.0));
-        }
-        Some(f)
+        self.kit.clock.store(t.to_bits(), Ordering::Relaxed);
+        frame_of(&self.song, &self.kit, t, kick)
     }
+}
+
+/// What the eye sees of `song` at `t`, on the beat `kick` (`Film::frame`; the worker's too).
+fn frame_of(song: &Song, kit: &Kit, t: f32, kick: f32) -> Option<Frame> {
+    let first = song.lines.first()?;
+    let i = song.at(t);
+    let line = i.map_or(first, |i| &song.lines[i]);
+    let s = Shot { t, line, kit };
+    let mut f = base(kit, t);
+    match i {
+        None => crate::mc_film_tale::opening(&s, &song.title, &mut f),
+        Some(_) => draw(&s, &mut f),
+    }
+    // (The beat breathes in the light; after the last line the picture goes down to black.)
+    f.post.bloom *= 1.0 + 0.35 * kick;
+    if i == Some(song.lines.len() - 1) {
+        f.post.fade = f.post.fade.max(smooth((t - line.until + 1.0) / 6.0));
+    }
+    // (A flash or a fade a line ends in dies away in the next one's first moments: cut off at the
+    // cut, the picture jumped from white to the next scene.)
+    if i.is_some_and(|i| i > 0) && t - line.from < 0.3 {
+        if let Some(was) = frame_of(song, kit, line.from - 1e-3, 0.0) {
+            let k = 1.0 - smooth((t - line.from) / 0.3);
+            if was.post.flash[3] * k > f.post.flash[3] {
+                f.post.flash = [was.post.flash[0], was.post.flash[1], was.post.flash[2], was.post.flash[3] * k];
+            }
+            f.post.fade = f.post.fade.max(was.post.fade * k);
+        }
+    }
+    Some(f)
 }
 
 /// A frame with nothing in it yet: noon over nothing.
@@ -808,13 +854,17 @@ pub(crate) mod tests {
         assert_eq!(rail(&keys, -1.0), [0.0, 0.0, 0.0]);
         assert_eq!(rail(&keys, 1.0), [1.0, 2.0, 0.0]);
         assert_eq!(rail(&keys, 9.0), [4.0, 0.0, 1.0]);
+        // (Its speed runs on through a key between a short stretch and a long one, and from rest.)
+        let speed = |a: f32| crate::mc_world::len(sub(rail(&keys, a + 0.001), rail(&keys, a))) / 0.001;
+        assert!((speed(1.0) / speed(0.999) - 1.0).abs() < 0.05, "{} then {}", speed(0.999), speed(1.0));
+        assert!(speed(0.0) < 0.05 && speed(2.999) < 0.05, "{} {}", speed(0.0), speed(2.999));
         assert!((0..100).all(|k| rnd(k, 3) >= 0.0 && rnd(k, 3) < 1.0));
         assert!(heart(9).len() > 30);
     }
 
     #[test]
     fn every_moment_of_the_song_draws_and_draws_the_same_again() {
-        let film = Film::new(pack(), [true, false], fixture_song(), true);
+        let film = Film::new(pack(), [true, false], fixture_song(), true, None);
         let end = film.song.lines.last().map_or(0.0, |l| l.until) + 4.0;
         let mut t = -2.0;
         while t < end {

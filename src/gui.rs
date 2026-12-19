@@ -1527,7 +1527,7 @@ fn refresh_times() -> (i64, Duration) {
 fn refresh_times() -> (i64, Duration) {
     let board = || (SHARED.hwnd.load(Ordering::Acquire), 1e6 / f64::from(display_hz().clamp(30.0, 500.0)));
     let (under, rate) = party_view::refreshes_under().unwrap_or_else(board);
-    refresh_by(crate::x11::now_us() as f64, crate::x11::refreshes(under), rate)
+    refresh_by(crate::x11::now_us() as f64, crate::x11::refreshes(under, rate), rate)
 }
 
 /// The number of the refresh at or before `now` and the time until the next one (microseconds):

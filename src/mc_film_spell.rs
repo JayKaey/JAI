@@ -92,8 +92,10 @@ fn row(widths: &[f32], gap: f32) -> Vec<f32> {
         .collect()
 }
 
+/// A flash of `colour`, `k` of the way in, eased: it is added to the light before the tone curve,
+/// so a straight ramp jumped from black to grey in its first frame.
 fn flash(f: &mut Frame, colour: [f32; 3], k: f32) {
-    f.post.flash = [colour[0], colour[1], colour[2], clamp01(k)];
+    f.post.flash = [colour[0], colour[1], colour[2], smooth(k)];
 }
 
 /// The ways right and up of a word laid on the floor, turned by `yaw`, read from the south with
@@ -330,18 +332,22 @@ fn spell(s: &Shot, f: &mut Frame) {
     lamp(f, add(f.camera.eye, [0.0, -3.0, 0.0]), scale([2.2, 1.7, 2.6], dive), 30.0);
     motes(f, [c[0], c[1] + 4.0, c[2]], 9.0, 70, s.t, [1.2, 0.5, 2.0], 31);
     motes(f, [PIT[0] as f32, 8.0, PIT[1] as f32], 10.0, if late { 110 } else { 40 }, s.t, [1.4, 1.0, 0.6], 41);
-    // (Words: the first four in ink on the pages; two in the pit; the last about the vortex.)
-    let fade = 1.0 - smooth((t - td - 0.3) / 0.6);
-    for (i, (x, z, yaw)) in [(-3.6, 6.6, -0.08), (-3.4, 1.4, 0.06), (4.0, 9.0, 0.04), (10.2, 9.0, -0.05)].into_iter().enumerate() {
+    // (Words: the first three in ink on the pages; three in the pit (the fourth is sung as the eye
+    // dives, so on the page it was never seen); the last about the vortex.)
+    let fade = 1.0 - smooth((t - when(s, 3, N).min(td + 0.3)) / 0.5);
+    for (i, (x, z, yaw)) in [(-3.6, 4.4, -0.08), (-3.4, -0.6, 0.06), (2.6, -1.2, 0.04)].into_iter().enumerate() {
         let (right, up) = flat(yaw);
         light_word(f, s.kit, Font::Script, s.text(i, N), [x, 3.04, z], right, up, 2.4, [0.012, 0.01, 0.014, fade], [0.0; 4], write(s, i, N), true);
     }
-    for i in 4..6 {
+    for i in 3..6 {
         let cam = spell_camera(s, when(s, i, N) + 0.5);
         let at = add(cam.eye, scale(norm(sub(cam.at, cam.eye)), 7.0));
         let (right, up) = facing(&cam, at);
-        let at = add(add(at, scale(right, (i as f32 - 4.5) * 2.4)), scale(up, (i as f32 - 4.5) * -0.8));
-        light_word(f, s.kit, Font::Didone, s.text(i, N), at, right, up, 2.3, [2.6, 2.1, 3.0, 1.0], [1.0, 0.5, 2.0, 0.9], write(s, i, N), false);
+        let o = i.max(4) as f32 - 4.5;
+        let at = add(add(at, scale(right, o * 2.4)), scale(up, o * -0.8));
+        // (The eye spirals through the spot it was placed ahead of: the word dims before it is passed.)
+        let near = smooth((crate::mc_world::len(sub(f.camera.eye, at)) - 3.0) / 3.0);
+        light_word(f, s.kit, Font::Didone, s.text(i, N), at, right, up, 2.3, [2.6, 2.1, 3.0, near], [1.0, 0.5, 2.0, 0.9 * near], write(s, i, N), false);
     }
     // (The last word set round the vortex, letter by letter, turning slowly.)
     let letters: Vec<char> = s.text(6, N).chars().collect();
@@ -430,7 +436,7 @@ fn runway() -> World {
 
 fn moon() -> World {
     let mut w = World::new(Biome::default());
-    let (a, g) = (lit("film_moon", "white_concrete", 55), lit("film_moon_grey", "light_gray_concrete", 55));
+    let (a, g) = (lit("film_moon", "white_concrete", 30), lit("film_moon_grey", "gray_concrete", 30));
     for y in -13..=13 {
         for x in -13..=13 {
             if x * x + y * y <= 13 * 13 {
@@ -474,7 +480,7 @@ fn daring(s: &Shot, f: &mut Frame) {
     if moon_on > 0.0 {
         if let Some(d) = draw_world(f, s.kit, "daring/moon", Affine::at(moon_at).then_inner(&Affine::turn(1, PI / 2.0))) {
             d.shadow = false;
-            d.dissolve = Some(Dissolve { origin: [0.0; 3], radius: moon_on * 18.0, edge: 6.0, colour: [1.2, 1.2, 1.4], inward: false });
+            d.dissolve = Some(Dissolve { origin: [0.0; 3], radius: moon_on * 18.0, edge: 2.5, colour: [1.2, 1.2, 1.4], inward: false });
         }
     }
     // (The hero.)
@@ -502,14 +508,14 @@ fn daring(s: &Shot, f: &mut Frame) {
     let cap = 1.9;
     let widths: Vec<f32> = (0..3).map(|i| word_width(s.kit, Font::Didone, s.text(i, N), cap)).collect();
     for (i, x) in row(&widths, 0.9).into_iter().enumerate() {
-        light_word(f, s.kit, Font::Didone, s.text(i, N), [x, 1.2 + 0.25 * i as f32, 3.6], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], cap, [2.6, 2.6, 2.5, gone], [1.0, 1.0, 1.0, 0.4 * gone], write(s, i, N), false);
+        light_word(f, s.kit, Font::Didone, s.text(i, N), [x, 1.2 + 0.25 * i as f32, 5.6], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], cap, [2.6, 2.6, 2.5, gone], [1.0, 1.0, 1.0, 0.4 * gone], write(s, i, N), false);
     }
     // (Word 3 across the moon, in black.)
     let fade3 = 1.0 - smooth((t - tc - 0.3) / 0.5);
     light_word(f, s.kit, Font::Didone, s.text(3, N), [moon_at[0] + 2.2, moon_at[1], moon_at[2]], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], 6.0, [0.02, 0.02, 0.03, fade3], [0.0; 4], write(s, 3, N), false);
     // (Words 4-8: neon along the runway, each ahead of him where it was sung.)
     let neon = [[3.0, 0.5, 0.45], [3.2, 0.6, 2.0], [1.8, 0.8, 3.4], [3.2, 0.9, 1.2], [3.4, 1.6, 0.4]];
-    let place = [(-4.4, 3.4), (4.2, 5.6), (-3.4, 7.0), (3.8, 3.6), (0.0, 5.0)];
+    let place = [(-4.4, 3.4), (4.2, 5.6), (-5.4, 7.2), (3.8, 3.6), (-0.7, 15.0)];
     for i in 4..9 {
         let z = hz(when(s, i, N)) + 26.0 + 5.0 * (i - 4) as f32;
         let ((x, y), c) = (place[i - 4], neon[i - 4]);
@@ -775,7 +781,10 @@ fn took(s: &Shot, f: &mut Frame) {
         draw_world(f, s.kit, "took/garden", Affine::ID);
         let rise = smooth((t - (t6 - 1.5)) / 1.4);
         if rise > 0.0 {
-            draw_world(f, s.kit, "took/pad", Affine::at([0.0, mix(-4.0, 0.3, rise), 3.0]));
+            // (The pad dissolves in from the middle: a slab rising through the lawn put it all in one frame.)
+            if let Some(d) = draw_world(f, s.kit, "took/pad", Affine::at([0.0, 0.3, 3.0])) {
+                d.dissolve = Some(Dissolve { origin: [0.0, 1.0, 3.0], radius: rise * 24.0, edge: 6.0, colour: [2.0, 0.8, 1.2], inward: false });
+            }
         }
         let hz = mix(-20.0, 3.0, smooth(clamp01(t / (t6 + 0.2))));
         let mut p = hero(s.kit, [0.0, 0.0, hz], 0.0, Pose::run(s.t * 12.0));
@@ -982,7 +991,8 @@ fn real(s: &Shot, f: &mut Frame) {
     let size = 1.5;
     let bank = [3.0, 0.0, -3.5];
     let first = t >= tr;
-    let reveal = clamp01(s.at(3, N) / 0.9);
+    // (The moss wall shows only once the eye is in first person.)
+    let reveal = clamp01((s.at(3, N) - (tr - a3).max(0.0)) / 0.9);
     if reveal > 0.0 {
         let c = [0.0, 0.0, -9.0];
         if let Some(d) = draw_world(f, s.kit, &format!("real/moss/{}", s.line.index), Affine::at(c).then_inner(&Affine::turn(1, PI))) {

@@ -101,6 +101,12 @@ pub const RELEASES: &[Release] = &[
             better("My ears", "\"My ears!\" turns the sound well down."),
             better_see("Back In Black in high voltage", "Chrome capitals slam down on a stage of amps and lightning, from count-in through the solo.", "party_lyrics_shows"),
             better_see("Sixteen more songs with a show", "Thunderstruck, Bohemian Rhapsody and fourteen more Focus songs each wear a look of their own.", "party_lyrics_shows"),
+            fixed("Fairy's film without stutters", "Fairy no longer stutters as its words first appear, or goes blank when its lyrics are retimed."),
+            fixed("Fairy even at 180 Hz", "On a 180 Hz screen Fairy draws fewer pixels rather than show its frames two at a time."),
+            fixed("In step after a late frame", "On KDE, one late frame no longer puts his windows off the screen's refreshes for seconds."),
+            fixed("Fairy's cuts without a pop", "A flash between two of Fairy's scenes now fades into the next one instead of switching off."),
+            fixed("Fairy's camera without jumps", "Fairy's camera no longer jumps between shots or passes through the ground, fairy or letters."),
+            fixed("Every word of Fairy in view", "Fairy's words no longer stand outside the picture, behind a wing or over one another."),
         ],
     },
     Release {

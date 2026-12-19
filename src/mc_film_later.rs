@@ -16,11 +16,6 @@ const DARK: [u8; 4] = [255, 70, 150, 0];
 const WATER_TOP: f32 = -1.0 + 14.0 / 16.0;
 
 pub fn prepare(line: &Line, plan: &mut Plan) {
-    if line.place != Place::Vanish {
-        for w in &line.words {
-            plan.word(Font::Serif, &w.text);
-        }
-    }
     match line.place {
         Place::Hum => plan.world("hum/pond", |_| pond()),
         Place::Years => {
@@ -45,9 +40,6 @@ pub fn prepare(line: &Line, plan: &mut Plan) {
         }
         Place::Fire => {
             plan.world("fire/camp", |_| camp());
-            if let Some(last) = line.words.last() {
-                plan.word(Font::Heavy, &last.text);
-            }
         }
         Place::Lighter => {
             plan.world("lighter/table", |_| table());
@@ -137,9 +129,9 @@ fn clock_sky(a: f32) -> Sky {
     let dir = [ang.cos() * 0.9, e, 0.35];
     let edge = if day < 0.5 { sky_dawn() } else { sky_dusk() };
     let moonlit = Sky { ambient: [0.16, 0.2, 0.36], ..sky_night() };
-    let mut sky = if e > 0.0 { sky_mix(&edge, &sky_noon(), smooth(e / 0.45)) } else { sky_mix(&edge, &moonlit, smooth(-e / 0.08)) };
-    // (Below the horizon the light is the moon's, from the other side.)
-    sky.sun = unit(if e > -0.06 { dir } else { scale(dir, -1.0) });
+    let mut sky = if e > 0.0 { sky_mix(&edge, &sky_noon(), smooth(e / 0.45)) } else { sky_mix(&edge, &moonlit, smooth(-e / 0.4)) };
+    // (Below the horizon the light is the moon's: the sun's path mirrored, so it never swings round in one frame.)
+    sky.sun = unit([dir[0], e.abs().max(0.04), dir[2]]);
     sky
 }
 
@@ -248,7 +240,10 @@ fn hum(s: &Shot, f: &mut Frame) {
     f.shadow = ([0.0, 0.0, 2.0], 16.0);
     f.lamps.push(Lamp { at: [0.0, 7.0, 3.0], colour: [0.5, 0.7, 1.4], reach: 30.0 });
     let tilt = if power > 0.0 { smooth((k - 0.1) / 0.9) * (0.28 + 0.3 * power) } else { 0.0 };
-    f.camera = look(mix3([-3.6, 3.5, -8.2], [-1.2, 3.6, -6.4], smooth(k)), mix3([0.0, 1.6, 7.0], [0.0, 14.0, 30.0], tilt), 1.0);
+    // (The eye sinks as it tilts up, so he stays in the picture instead of falling out of its bottom.)
+    let mut eye = mix3([-3.6, 3.5, -8.2], [-1.2, 3.6, -6.4], smooth(k));
+    eye[1] -= 3.4 * tilt;
+    f.camera = look(eye, mix3([0.0, 1.6, 7.0], [0.0, 14.0, 30.0], tilt), 1.0);
     let me = hero(s.kit, [0.3, 0.0, -1.3], 0.0, Pose { head: [-0.25 * tilt, 0.0, 0.0], ..Pose::STAND });
     put(f, &Player { light: DARK, ..me });
     // (A ripple spreads from where each word falls on the water.)
@@ -358,7 +353,8 @@ fn years(s: &Shot, f: &mut Frame) {
         let at = add(add([0.0, 12.0, 0.0], scale(right, (i as f32 - (n - 1) as f32 / 2.0) * 3.8)), scale(up, 0.5 * ((i % 2) as f32 - 0.5)));
         light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, up, 1.15, [1.9, 1.5, 0.9, 1.0], [1.0, 0.5, 0.2, 0.9], s.sung(i, n), false);
     }
-    f.post.fade = smooth(1.0 - s.since() / 0.3);
+    // (In from black, and out to it: Vanish begins in the dark, and cut to from the light it blinked.)
+    f.post.fade = smooth(1.0 - s.since() / 0.3).max(smooth((s.since() - s.length() + 0.3) / 0.3));
     petals(f, s.kit, [0.0, 9.0, 0.0], [10.0, 6.0, 10.0], (bloom * 40.0) as usize, t);
 }
 
@@ -418,7 +414,7 @@ fn vanish(s: &Shot, f: &mut Frame) {
     f.post.aperture = 0.2;
     f.post.focus = 14.0;
     f.shadow = ([0.0, 3.0, 0.0], 14.0);
-    f.camera = look(mix3([3.5, 6.5, 13.5], [-2.0, 8.0, 11.0], smooth(k)), [0.0, 4.6 + 1.0 * k, -2.0], 1.05);
+    f.camera = look(mix3([3.5, 6.5, 13.5], [-2.0, 8.0, 11.0], smooth(k)), [0.0, 4.6 + 2.0 * k, -2.0], 1.05);
     // (Her light goes out with the flowers.)
     let glow = 1.0 - wilt;
     f.lamps.push(Lamp { at: [0.0, 1.2, 0.0], colour: [1.6 * glow, 0.7 * glow, glow], reach: 9.0 });
@@ -729,10 +725,10 @@ fn lighter(s: &Shot, f: &mut Frame) {
         let (right, up) = face(f, at);
         light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, up, 0.85, [2.0, 1.5, 0.9, 1.0], [1.2, 0.6, 0.2, 0.9], s.sung(i, n), false);
     }
-    // (A spark first, in close; then the camera draws back to the whole row, and climbs.)
+    // (A spark first, in close; then the camera draws back to the whole row, further for a longer row, and climbs.)
     let pull = smooth(k / 0.4);
     let climb = smooth((k - 0.78) / 0.22);
-    let eye = mix3(mix3([x_of(0) - 1.0, 1.7, 3.6], [0.0, 2.6, 9.5], pull), [0.0, 6.0, 11.0], climb);
+    let eye = mix3(mix3([x_of(0) - 1.0, 1.7, 3.6], [0.0, 2.6, 9.5 + 2.6 * (n as f32 - 5.0).max(0.0)], pull), [0.0, 6.0, 11.0 + 2.6 * (n as f32 - 5.0).max(0.0)], climb);
     let aim = mix3(mix3([x_of(0) + 0.3, 1.5, 0.5], [0.0, 1.3, 0.5], pull), [0.0, 16.0, -14.0], climb);
     f.camera = look(eye, aim, 1.0);
     rising(f, [0.0, 1.5, 1.0], [8.0, 10.0, 1.0], 50, t, [2.0, 1.3, 0.5], 140);

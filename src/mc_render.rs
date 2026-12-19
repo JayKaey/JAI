@@ -516,43 +516,73 @@ impl Targets {
 }
 
 /// How costly the frame may be (2 everything, 1 most, 0 the least) and how sharp, settled by how
-/// quickly frames came lately.
+/// quickly frames came lately and how long the card took for them.
 struct Pace {
     tier: usize,
     scale: f32,
     last: Option<std::time::Instant>,
     mean: f32,
+    /// The screen's own pace: the shortest time between frames of late (s).
     best: f32,
+    /// Whether the card keeps a clock (`Renderer::clock`), and its time for a frame of late (s).
+    timed: bool,
+    card: f32,
+    /// Frames to wait before the next change, and frames with room to spare in a row.
+    wait: u32,
+    calm: u32,
 }
 
 impl Pace {
-    fn settle(&mut self) {
+    fn new(timed: bool) -> Pace {
+        Pace { tier: 2, scale: 1.0, last: None, mean: 1.0 / 60.0, best: 1.0 / 60.0, timed, card: 0.0, wait: 30, calm: 0 }
+    }
+
+    /// Takes this frame, and the card's time for one a few frames back (`card`, s). Frames slower
+    /// than the screen's pace draw fewer pixels, then fewer effects; a card leaving less than 4 ms
+    /// of a refresh to the rest draws fewer pixels, then coarser shadows and beams (tier 1). (J.A.I.
+    /// keeps his frames to the screen's refreshes, so they come on time even while the card falls
+    /// behind: with the film at full size a 180 Hz screen showed them two at a time, 90 a second,
+    /// as the compositor got too little of the card.) After seconds with room to spare it draws
+    /// more again. Each change of size lays out the card's pictures anew, so it changes in tenths
+    /// and rests between changes.
+    fn settle(&mut self, card: Option<f32>) {
         let now = std::time::Instant::now();
-        if let Some(last) = self.last.replace(now) {
-            let dt = now.duration_since(last).as_secs_f32();
-            if dt > 0.25 {
-                return;
-            }
-            self.mean = self.mean * 0.95 + dt * 0.05;
-            self.best = (self.best + 0.0005).min(dt.max(1.0 / 400.0));
-            // (Slower than the screen's own pace by a third: less; much quicker: more.)
-            if self.mean > self.best * 1.45 && self.mean > 1.0 / 75.0 {
-                if self.scale > 0.6 {
-                    self.scale -= 0.05;
-                } else if self.tier > 0 {
-                    self.tier -= 1;
-                    self.scale = 0.85;
-                }
-                self.mean = self.best;
-            } else if self.mean < self.best * 1.08 && self.mean < 1.0 / 100.0 {
-                if self.scale < 1.0 {
-                    self.scale = (self.scale + 0.02).min(1.0);
-                } else if self.tier < 2 {
-                    self.tier += 1;
-                }
-                self.mean = self.best * 1.2;
-            }
+        let Some(last) = self.last.replace(now) else { return };
+        let dt = now.duration_since(last).as_secs_f32();
+        // (A frame that waited on something once, such as a world going up to the card, is no pace.)
+        if dt > 0.1 {
+            return;
         }
+        self.mean = self.mean * 0.95 + dt * 0.05;
+        self.best = (self.best + 0.0005).min(dt.max(1.0 / 400.0));
+        if let Some(c) = card {
+            self.card = self.card * 0.9 + c * 0.1;
+        }
+        let budget = (self.best - 0.004).max(self.best * 0.25);
+        let late = self.mean > self.best * 1.45 && self.mean > 1.0 / 75.0;
+        let busy = self.timed && self.card > budget;
+        let room = self.mean < self.best * 1.08 && if self.timed { self.card < budget * 0.6 } else { self.mean < 1.0 / 100.0 };
+        self.calm = if room { self.calm + 1 } else { 0 };
+        self.wait = self.wait.saturating_sub(1);
+        if self.wait > 0 {
+            return;
+        }
+        if (late || busy) && self.scale > 0.65 {
+            self.scale -= 0.1;
+        } else if late && self.tier > 0 || busy && self.tier > 1 {
+            (self.tier, self.scale) = (self.tier - 1, 0.85);
+        } else if self.calm as f32 * self.best > 3.0 && (self.scale < 1.0 || self.tier < 2) {
+            if self.scale < 1.0 {
+                self.scale = (self.scale + 0.1).min(1.0);
+            } else {
+                self.tier += 1;
+            }
+            (self.mean, self.wait, self.calm) = (self.best * 1.2, 30, 0);
+            return;
+        } else {
+            return;
+        }
+        (self.mean, self.wait) = (self.best, 30);
     }
 }
 
@@ -593,6 +623,9 @@ pub struct Renderer {
     float: u32,
     frame: u64,
     pace: Pace,
+    /// The card's clock, three queries in turn (none on a card that keeps no time): how long it
+    /// takes for a frame (`Pace`).
+    clock: Vec<glow::Query>,
 }
 
 impl Renderer {
@@ -615,6 +648,8 @@ impl Renderer {
         if es && !gl.supported_extensions().iter().any(|e| e.contains("color_buffer_half_float") || e.contains("color_buffer_float")) {
             float = glow::RGBA8;
         }
+        // (The card's clock, where it keeps one: OpenGL 3.3 has it.)
+        let clock: Vec<glow::Query> = if !es && (version.major, version.minor) >= (3, 3) { (0..3).filter_map(|_| gl.create_query().ok()).collect() } else { Vec::new() };
         let r = Renderer {
             world: Program::new(gl, &common, WORLD_VS, &world_fs)?,
             shadow_prog: Program::new(gl, &common, WORLD_VS, SHADOW_FS)?,
@@ -648,7 +683,8 @@ impl Renderer {
             targets: None,
             float,
             frame: 0,
-            pace: Pace { tier: 2, scale: 1.0, last: None, mean: 1.0 / 60.0, best: 1.0 / 60.0 },
+            pace: Pace::new(!clock.is_empty()),
+            clock,
         };
         // (The sprites' corners, then each sprite's own: place, size, spin, colour, layer and kind.)
         gl.bind_vertex_array(Some(r.sprite_vao));
@@ -697,6 +733,9 @@ impl Renderer {
             gl.delete_texture(t);
         }
         self.live.into_iter().flatten().for_each(|g| g.free(gl));
+        for q in self.clock {
+            gl.delete_query(q);
+        }
         if let Some((f, t, _)) = self.shadow {
             gl.delete_framebuffer(f);
             gl.delete_texture(t);
@@ -784,6 +823,11 @@ impl Renderer {
         }
         self.meshes.insert(mesh.id, Uploaded { chunks, seen: frame });
         Ok(())
+    }
+
+    /// How much it draws now: its tier of effects (0-2) and the share of the screen's pixels.
+    pub fn quality(&self) -> (usize, f32) {
+        (self.pace.tier, self.pace.scale)
     }
 
     /// Puts worlds on the card before they are drawn: each of `meshes` is kept there, and at most
@@ -900,7 +944,22 @@ impl Renderer {
     /// `gl` must be the context the renderer was made in, current on this thread.
     pub unsafe fn draw(&mut self, gl: &glow::Context, f: &Frame, target: Target) -> Result<(), String> {
         self.frame += 1;
-        self.pace.settle();
+        // (The card's time for the frame that used this query three frames ago: this frame's
+        // would make the card finish it before the next could begin.)
+        let query = self.clock.get(self.frame as usize % 3).copied();
+        let timed = query.filter(|&q| self.frame > 3 && gl.get_query_parameter_u32(q, glow::QUERY_RESULT_AVAILABLE) != 0);
+        self.pace.settle(timed.map(|q| gl.get_query_parameter_u32(q, glow::QUERY_RESULT) as f32 / 1e9));
+        if let Some(q) = query {
+            gl.begin_query(glow::TIME_ELAPSED, q);
+        }
+        let drawn = self.draw_frame(gl, f, target);
+        if query.is_some() {
+            gl.end_query(glow::TIME_ELAPSED);
+        }
+        drawn
+    }
+
+    unsafe fn draw_frame(&mut self, gl: &glow::Context, f: &Frame, target: Target) -> Result<(), String> {
         let [_, _, vw, vh] = target.viewport;
         if vw <= 0 || vh <= 0 {
             return Ok(());

@@ -205,12 +205,15 @@ pub fn opening(s: &Shot, title: &str, f: &mut Frame) {
     // (Clear air while the title stands, the morning haze coming in as the eye comes down to him.)
     f.sky.fog_density = mix(0.002, f.sky.fog_density, e);
     draw_world(f, s.kit, "tale/meadow", Affine::ID);
-    let (end, h) = (wander_cam(0.0), walker_at(0.0));
+    // (He sets off before the line: the eye ends on the pose the walk follows, so it never starts moving from rest.)
+    let (end, h) = (wander_cam(s.since()), walker_at(0.0));
     let eye = mix3([h[0] - 14.0, 18.0, h[2] + 24.0], end.eye, e);
     let at = mix3([h[0] + 44.0, 15.0, -22.0], end.at, ease_out(u));
     f.camera = look(eye, at, mix(0.95, 1.0, e));
     put(f, &walker(s.kit, s.since()));
     meadow_post(f);
+    f.post.focus = mix(10.0, 6.5, e);
+    f.post.aperture = 0.06 * e;
     f.post.fade = 1.0 - smooth(s.t / 1.3);
     f.shadow = (h, 26.0);
     // (The title hangs over the hills in amethyst, dark against the rising sun so its rays break through the letters, and sinks again before the walk begins.)
@@ -403,7 +406,7 @@ fn sight(s: &Shot, f: &mut Frame) {
             continue;
         }
         let side = if i % 2 == 0 { -1.0 } else { 1.0 };
-        let at = [side * (3.9 + 0.3 * (i / 2) as f32), 7.2 - i as f32 * 0.55 + 0.3 * (1.0 - ease_out(clamp01(a / 0.9))), 16.0 + 0.3 * i as f32];
+        let at = [side * (3.9 + 0.3 * (i / 2) as f32), 9.2 - i as f32 * 0.72 + 0.3 * (1.0 - ease_out(clamp01(a / 0.9))), 16.0 + 0.3 * i as f32];
         say(f, s.kit, Font::Didone, s.text(i, n), at, 1.0, [2.3, 2.2, 1.8], [0.55, 1.0, 0.5], clamp01(a / 0.5), 1.0);
     }
     f.post.flash = [1.0, 0.95, 0.9, (1.0 - smooth(since / 0.9)).max(smooth((since - (span - 0.8)) / 0.8))];
@@ -462,7 +465,7 @@ fn hall() -> World {
     w
 }
 
-/// The last word of the line, built of stained glass that shines by itself, in colours that run along it, on a dark pane.
+/// The last word of the line, built of stained glass that shines by itself, in colours that run along it.
 fn glass_word(kit: &Kit, text: &str) -> World {
     let mut w = World::new(Biome::default());
     let wide = kit.cells(Font::Mine, text, 8).1.max(1);
@@ -473,7 +476,6 @@ fn glass_word(kit: &Kit, text: &str) -> World {
             BlockDef::new(&format!("lit_{c}_glass"), cube(tex)).pass(Pass::Translucent).flags(flag::GLOSS | flag::BRIGHT).light(8, 140).add()
         })
         .collect();
-    w.fill([-wide / 2 - 2, -2, -2], [wide / 2 + 2, 10, -2], b("black_concrete"));
     build_word(&mut w, kit, text, Font::Mine, 8, [0, 0, 0], 2, |x, _, _| glass[((x * glass.len() as i32 / wide) as usize).min(glass.len() - 1)]);
     w
 }
@@ -524,7 +526,9 @@ fn design(s: &Shot, f: &mut Frame) {
     let n = 8;
     let at = s.at(n - 1, n);
     if let Some(m) = s.kit.world("tale/glass_word").filter(|_| at > -0.1) {
-        let o = Affine::at([-10.0, 7.2, -5.6]).then_inner(&Affine::turn(1, 0.92).then_inner(&Affine::scale(0.55)));
+        // (Up to the left of her wing, sized to fit there: higher and larger, it stood out of the picture.)
+        let sc = (4.6 / s.kit.cells(Font::Mine, &s.text(n - 1, n), 8).1.max(4) as f32).min(0.3);
+        let o = Affine::at([-6.9, 7.4 - 4.0 * sc, -1.35]).then_inner(&Affine::turn(1, 0.92).then_inner(&Affine::scale(sc)));
         let dissolve = Dissolve { origin: [0.0, 4.0, 0.0], radius: 3.0 + 40.0 * ease_out(clamp01(at / 1.2)), edge: 6.0, colour: [1.8, 0.8, 1.6], inward: false };
         f.draws.push(Draw { at: o, dissolve: Some(dissolve), ..Draw::new(&m) });
     }
@@ -881,7 +885,7 @@ fn magic(s: &Shot, f: &mut Frame) {
     }
     // (The last word is the biggest and burns brightest, over their heads.)
     let a = s.at(n - 1, n);
-    let at = add(c, [0.0, 3.4, 0.0]);
+    let at = add(c, [0.0, 4.0, 0.0]);
     let glow = 0.7 + 0.5 * pulse(a, 0.2, 1.0);
     say(f, s.kit, Font::Didone, s.text(n - 1, n), at, 1.8, [4.0 * glow, 3.2 * glow, 5.0 * glow], [2.0, 0.9, 3.0], clamp01(a / 0.5), 1.0);
     spot(f, at, 7.0 * clamp01(a / 0.4), [1.2, 0.6, 2.0, 0.5 * clamp01(a / 0.5)]);
@@ -895,9 +899,6 @@ pub fn opening_plan(plan: &mut Plan) {
 }
 
 pub fn prepare(line: &Line, plan: &mut Plan) {
-    for w in &line.words {
-        plan.word(font_of(line.place), &w.text);
-    }
     match line.place {
         Place::Wander => plan.world("tale/meadow", |_| meadow()),
         Place::Sight => plan.world("tale/cave", |_| cave()),

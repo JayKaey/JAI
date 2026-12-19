@@ -494,12 +494,14 @@ pub fn now_us() -> u64 {
 }
 
 /// The screen's refreshes under window `hwnd` as the X server counts them (Present; XWayland counts
-/// a window's refreshes by the compositor's frames for it): the last one's number, when it was
-/// (`now_us`'s clock) and how far apart they are, in microseconds. None until two have been
-/// counted. A thread of its own counts them, for one window at a time.
-pub fn refreshes(hwnd: isize) -> Option<(u64, u64, f64)> {
+/// a window's refreshes by the compositor's frames for it), which come `rate` apart on its monitor
+/// (µs): the last one's number, when it was (`now_us`'s clock) and how far apart they are, in
+/// microseconds. None until two have been counted. A thread of its own counts them, for one
+/// window at a time.
+pub fn refreshes(hwnd: isize, rate: f64) -> Option<(u64, u64, f64)> {
     use std::sync::atomic::{AtomicU32, Ordering};
     static WATCHED: AtomicU32 = AtomicU32::new(0);
+    RATE.store(rate.to_bits(), Ordering::Relaxed);
     let win = window(hwnd);
     if win == 0 {
         return None;
@@ -516,6 +518,7 @@ pub fn refreshes(hwnd: isize) -> Option<(u64, u64, f64)> {
 }
 
 static REFRESHES: std::sync::Mutex<Option<(u64, u64, f64)>> = std::sync::Mutex::new(None);
+static RATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 /// Asks the X server for word of each next refresh under `win` while `watched`, and keeps its
 /// number, when it came and the refreshes' mean distance in `REFRESHES`.
@@ -529,7 +532,7 @@ pub(crate) fn count_refreshes(win: u32, watched: impl Fn() -> bool) -> Result<()
     conn.present_select_input(eid, win, present::EventMask::COMPLETE_NOTIFY).map_err(text)?;
     // (Word of the window's end too: a refresh asked for of a window that is gone is never told.)
     conn.change_window_attributes(win, &ChangeWindowAttributesAux::new().event_mask(EventMask::STRUCTURE_NOTIFY)).map_err(text)?;
-    let (mut serial, mut last, mut each) = (0u32, None::<(u64, u64)>, 0.0f64);
+    let (mut serial, mut last, mut each, mut odd, mut count) = (0u32, None::<(u64, u64)>, 0.0f64, 0u32, 0u64);
     while watched() {
         serial = serial.wrapping_add(1);
         // (The one after the last told, by its number plus two: XWayland 24.1 answers a refresh
@@ -548,13 +551,36 @@ pub(crate) fn count_refreshes(win: u32, watched: impl Fn() -> bool) -> Result<()
         };
         // (Not once another window is watched: its count is its own.)
         if let Some((ust0, msc0)) = last.filter(|&(u, m)| ust > u && msc > m && watched()) {
-            let now = (ust - ust0) as f64 / (msc - msc0) as f64;
-            each = if each > 0.0 && (now / each - 1.0).abs() < 0.2 { each * 0.9 + now * 0.1 } else { now };
-            *REFRESHES.lock().unwrap_or_else(|e| e.into_inner()) = Some((msc, ust, each));
+            let rate = f64::from_bits(RATE.load(std::sync::atomic::Ordering::Relaxed));
+            let steps;
+            (each, odd, steps) = step_period(each, odd, (ust - ust0) as f64, msc - msc0, rate);
+            count += steps;
+            *REFRESHES.lock().unwrap_or_else(|e| e.into_inner()) = Some((count, ust, each));
         }
         last = Some((ust, msc));
     }
     Ok(())
+}
+
+/// One more step of the count, `gap` µs and `counted` of the X server's numbers long, on a monitor
+/// whose refreshes come `rate` apart: the refreshes' mean distance after it (`each` before it,
+/// `odd` the steps in a row that lay far from it) and how many refreshes it was. XWayland does not
+/// count a refresh that brought no new frame of his (it counts the compositor's frames for the
+/// window), so by its numbers his count stepped back after each frame late, he took the rate for
+/// changed, and his windows drew by a clock of their own at a phase where every second frame of
+/// his went uncounted (Fairy's film at 180 Hz, 2026-12-19: seconds on end at 90). A step is as
+/// many refreshes as its time holds, and a new rate three steps in a row far from the old.
+fn step_period(each: f64, odd: u32, gap: f64, counted: u64, rate: f64) -> (f64, u32, u64) {
+    let steps = if rate > 0.0 { counted.max((gap / rate).round() as u64) } else { counted };
+    let now = gap / steps as f64;
+    let (each, odd) = if each > 0.0 && (now / each - 1.0).abs() < 0.2 {
+        (each * 0.9 + now * 0.1, 0)
+    } else if each > 0.0 && odd < 2 {
+        (each, odd + 1)
+    } else {
+        (now, 0)
+    };
+    (each, odd, steps)
 }
 
 /// The window is shown.
@@ -716,7 +742,28 @@ pub fn arrange(hwnd: isize, spot: Spot) -> Result<(), String> {
 
 #[cfg(test)]
 mod tests {
-    use super::{spot_in, work_of, Spot};
+    use super::{spot_in, step_period, work_of, Spot};
+
+    /// A refresh the compositor missed is passed over; a rate that has changed is taken.
+    #[test]
+    fn a_missed_refresh_is_no_new_rate() {
+        let rate = 1e6 / 180.0;
+        let (each, odd, steps) = step_period(0.0, 0, 2.0 * rate, 2, rate);
+        assert!((each / rate - 1.0).abs() < 1e-9 && (odd, steps) == (0, 2), "the first step is the rate: {each} {odd} {steps}");
+        // (Two of XWayland's numbers 3 refreshes apart: one refresh brought no new frame of his.)
+        let (each, odd, steps) = step_period(each, odd, 3.0 * rate, 2, rate);
+        assert!((each / rate - 1.0).abs() < 1e-9 && (odd, steps) == (0, 3), "a refresh it did not count is counted: {each} {odd} {steps}");
+        let (mut each, mut odd, steps) = step_period(each, odd, 2.04 * rate, 2, rate);
+        assert!((each / rate - 1.002).abs() < 1e-9 && (odd, steps) == (0, 2), "a step near it is averaged in: {each} {odd} {steps}");
+        // (The window on a monitor of 60 Hz.)
+        let slow = 1e6 / 60.0;
+        for _ in 0..2 {
+            (each, odd, _) = step_period(each, odd, 2.0 * slow, 2, slow);
+        }
+        assert!((each / rate - 1.002).abs() < 1e-9, "two in a row are still passed over: {each}");
+        (each, odd, _) = step_period(each, odd, 2.0 * slow, 2, slow);
+        assert_eq!((each, odd), (slow, 0), "the third in a row is a new rate");
+    }
 
     #[test]
     fn a_monitors_work_area_is_its_share_of_the_desktops() {

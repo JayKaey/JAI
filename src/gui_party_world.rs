@@ -146,7 +146,7 @@ fn film_of(score: &Score, title: &str, pack: Arc<Pack>, slim: [bool; 2]) -> Arc<
     match kept.as_ref().filter(|(k, _)| *k == key) {
         Some((_, film)) => film.clone(),
         None => {
-            let film = Arc::new(Film::new(pack, slim, Song::of(score, title), false));
+            let film = Arc::new(Film::new(pack, slim, Song::of(score, title), false, kept.as_ref().map(|(_, was)| was.as_ref())));
             *kept = Some((key, film.clone()));
             film
         }
@@ -189,12 +189,16 @@ unsafe fn draw(gl: &glow::Context, info: &egui::PaintCallbackInfo, f: &Frame, wo
         viewport: [vp.left_px, vp.from_bottom_px, vp.width_px, vp.height_px],
         scissor: Some([clip.left_px, clip.from_bottom_px, clip.width_px, clip.height_px]),
     };
+    let was = r.quality();
     match r.warm(gl, worlds, 1).and_then(|()| r.draw(gl, f, target)) {
         Ok(()) => CARD.store(1, Ordering::Release),
         Err(e) => {
             tracing::warn!("[party] This graphics card cannot draw Block World: {e}");
             CARD.store(2, Ordering::Release);
         }
+    }
+    if r.quality() != was {
+        tracing::debug!("[party] Block World now draws at tier {} and {:.0} % of the pixels", r.quality().0, r.quality().1 * 100.0);
     }
     // (egui draws on into its own picture, whichever of ours a failed pass left bound.)
     gl.bind_framebuffer(glow::FRAMEBUFFER, fbo);

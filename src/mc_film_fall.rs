@@ -330,7 +330,8 @@ fn higher(s: &Shot, f: &mut Frame) {
     f.lamps.push(Lamp { at: add(pos, [0.0, 1.0, 0.0]), colour: [1.2, 0.9, 0.6], reach: 9.0 });
     motes(f, add(pos, [0.0, 1.6, 0.0]), 4.0, 40 + 30 * s.line.nth, s.t, [1.4, 1.0, 0.6], 91);
     // (The eye climbs with him, below and behind, circling; at the end it settles behind his shoulder.)
-    let ride = [pos[0] + 6.0 * spin.cos(), pos[1] - 1.0, pos[2] + 6.0 * spin.sin()];
+    // (It rises above the rim while still inside the mouth, so it never sits in the ground slab.)
+    let ride = [pos[0] + 6.0 * spin.cos(), pos[1] - 1.0 + 2.6 * smooth((k - 0.6) / 0.2), pos[2] + 6.0 * spin.sin()];
     let end = smooth((k - 0.78) / 0.22);
     let behind = [0.0, LIP[1] + 1.8, LIP[2] + 6.4];
     f.camera = look(mix3(ride, behind, end), mix3(add(pos, [0.0, 2.6, 0.0]), [0.0, RIM - 1.5, LIP[2] - 3.3], end), 1.0);
@@ -410,17 +411,20 @@ fn fall(s: &Shot, f: &mut Frame) {
     }
     // (The eye falls with him, above and behind; at the ground it drops to the petals.)
     let low = smooth(m / 0.3);
-    // (He leaves the lip first: the eye stays above the roof until it is over the mouth.)
+    // (He leaves the lip first: the eye slides over the mouth, above the roof, and only then sinks
+    // down the shaft after him; it never passes through the ring of ground around the mouth.)
     let lip = smooth(s.since() / 0.3);
-    let eye_y = (y + 1.8).max(RIM + 1.0 - 60.0 * clamp01((s.since() - 0.25) / 0.3));
-    let eye = mix3([pos[0] * 0.5 - 0.5, eye_y, mix(LIP[2] + 6.4, pos[2] + 6.4, lip)], [-2.6 + 0.5 * m, 1.8, 3.8 - 0.4 * m], low);
-    f.camera = look(eye, mix3([pos[0], y - 1.5 - 2.5 * smooth(s.since() / 0.8), pos[2] - 3.3], [0.0, 2.4, -7.0], low), mix(1.1, 0.95, low));
+    // (It sets off from where Higher left it, behind him over the lip, with the same width of view.)
+    let eye_y = mix(RIM + 1.8 + 0.7 * lip, y + 1.8, smooth((s.since() - 0.3) / 0.6));
+    // (The eye starts easing toward the petals just before he lands, so it does not stop dead with him.)
+    let near = smooth((s.t - t_imp + 0.5) / 0.5);
+    let eye = mix3([pos[0] * 0.5 - 0.5 * lip, eye_y, mix(LIP[2] + 6.4, 6.0, lip)], [-2.6 + 0.5 * m, 1.8, 3.8 - 0.4 * m], near);
+    f.camera = look(eye, mix3([pos[0], y - 1.5 - 2.5 * smooth(s.since() / 0.8), pos[2] - 3.3], [0.0, 2.4, -7.0], near), mix(mix(1.0, 1.1, lip), 0.95, low));
     f.post.focus = mix(10.0, 5.5, low);
     f.post.aperture = 0.2 * low;
     f.lamps.push(Lamp { at: [0.0, 10.0, -9.0], colour: [1.2, 1.3, 1.0], reach: 24.0 });
-    if u < 1.0 {
-        shake(&mut f.camera, 0.1 * u, s.t);
-    }
+    // (The shaking of the fall dies away over the landing instead of stopping in one frame.)
+    shake(&mut f.camera, 0.1 * u * (1.0 - low), s.t);
     f.post.flash = [1.0, 1.0, 1.0, pulse(s.t - t_imp + 0.05, 0.05, 0.5) * 0.95];
     f.lamps.push(Lamp { at: [pos[0], y - 1.0, 3.0], colour: scale3([1.5, 1.25, 0.9], 1.0 + 0.7 * s.line.nth as f32), reach: 18.0 });
     f.shadow = (if m > 0.0 { [0.0, 2.0, 0.0] } else { pos }, 28.0);
@@ -639,7 +643,7 @@ fn fairy_line(s: &Shot, f: &mut Frame) {
     let aside = mix3([-1.5, FLOOR - 0.5, 0.0], [-4.2, 2.6, -0.8], smooth((t - (from + 0.15)) / (t3 - from + 1.0)));
     let ph = mix3(mix3(aside, [-2.6, 12.2, -2.0], up), [-2.2, 11.2, -6.0], far);
     // (The eye: low behind her at first, then close on her wings, then front of the heart, then back along the road.)
-    let keys = [(from, [-2.3, 1.3, 3.6]), (t3 + 0.2, [0.4, 3.6, 2.4]), (t4 - 0.3, [0.7, 4.1, 1.2]), (t4 + 0.3, [1.2, 13.6, -15.0]), (t7, [1.0, 13.8, -14.0]), (s.line.until, [0.0, 2.6, -30.0])];
+    let keys = [(from, [-2.1, 1.8, 3.4]), (t3 + 0.2, [0.4, 3.6, 2.4]), (t4 - 0.3, [-2.2, 4.1, 1.2]), (t4 + 0.3, [-3.0, 13.6, -15.0]), (t7, [1.0, 13.8, -14.0]), (s.line.until, [0.0, 2.6, -30.0])];
     let looks = [(from, [0.0, 2.4, -7.0]), (t3 + 0.2, [0.9, 3.9, -2.5]), (t4 - 0.3, [0.9, 4.3, -2.0]), (t4 + 0.3, [1.0, 13.6, 0.0]), (t7, [0.5, 13.8, 0.0]), (s.line.until, HEART)];
     f.camera = look(rail(&keys, t), rail(&looks, t), mix(0.95, 1.0, void));
     f.post.focus = mix(5.5, 10.0, up);
@@ -666,14 +670,17 @@ fn fairy_line(s: &Shot, f: &mut Frame) {
     let word = format!("fall/{}/w4", s.line.index - 1);
     if let (Some(mesh), false) = (s.kit.world(&word), void >= 1.0) {
         let width = s.kit.cells(Font::Mine, &s.text(4, 5), 8).1.max(4) as f32;
-        f.draws.push(Draw { at: Affine::at([0.0, FLOOR, -11.5]).then_inner(&Affine::scale((26.0 / width).clamp(0.9, 2.2))), saturation: 1.0 - mist, ..Draw::new(&mesh) });
+        let (o, sc) = ([0.0, FLOOR, -11.5], (26.0 / width).clamp(0.9, 2.2));
+        // (It drains with the shaft, from her; a dissolve is measured in the word's own blocks.)
+        let from = sub(pf, o).map(|v| v / sc);
+        f.draws.push(Draw { at: Affine::at(o).then_inner(&Affine::scale(sc)), saturation: 1.0 - mist, dissolve: (void > 0.0).then_some(Dissolve { origin: from, radius: void * 70.0 / sc, edge: 8.0, colour: [1.4, 1.4, 1.5], inward: true }), ..Draw::new(&mesh) });
     }
     f.sky = sky_mix(&shaft_sky(s.line.nth), &sky_void([0.0; 3]), smooth((t - (t4 - 0.3)) / 0.3));
     f.post.bloom = 0.9;
     f.post.flash = [1.0, 1.0, 1.0, pulse(t - (t4 + 0.55), 0.06, 0.3) * 0.9 + pulse(t - (t7 + 0.5), 0.06, 0.4) * 0.5];
     // (The void: stars, the heart's white outline drawn in, the words floating in it.)
     if void > 0.0 {
-        let k = smooth((t - t4) / 0.6);
+        let k = smooth((t - (t4 - 0.25)) / 0.7);
         if let Some(mesh) = s.kit.world("fall/outline") {
             f.draws.push(Draw { at: Affine::at(HEART).then_inner(&Affine::scale(0.8)), alpha: 1.0 - smooth((t - (t7 + 0.7)) / 0.4), glow: 2.5, dissolve: Some(Dissolve { origin: [0.0, 0.0, 0.0], radius: k * 18.0, edge: 3.0, colour: [1.5, 1.5, 1.5], inward: false }), ..Draw::new(&mesh) });
         }
@@ -723,9 +730,10 @@ fn book(s: &Shot, f: &mut Frame) {
     f.post.flash = [1.0, 1.0, 1.0, flash];
     if t < t3 {
         // (Down the road toward the plaza, faster, under the heart; its words stand on the road ahead.)
-        let go = |t: f32| mix(-30.0, -9.0, ease_in(clamp01((t - from) / (t3 - 0.1 - from))));
+        // (It runs on into the cut under the flash, and turns down from the heart, where the last line left it.)
+        let go = |t: f32| mix(-30.0, -9.0, ease_in(clamp01((t - from) / (t3 - from))));
         let cz = go(t);
-        f.camera = look([0.0, 2.6 + 0.8 * smooth((t - from) / (t3 - from)), cz], [0.0, 10.0, 0.0], 1.0);
+        f.camera = look([0.0, 2.6 + 0.8 * smooth((t - from) / (t3 - from)), cz], mix3(HEART, [0.0, 10.0, 0.0], smooth((t - from) / 0.8)), 1.0);
         f.sky = if s.line.nth == 0 { Sky { beams: 1.0, ..sky_dawn() } } else { sky_night() };
         draw_world(f, s.kit, "fall/village", Affine::ID);
         if let Some(mesh) = s.kit.world("fall/heart") {
@@ -754,11 +762,13 @@ fn book(s: &Shot, f: &mut Frame) {
             f.draws.push(Draw {
                 at: Affine::at([x, 0.0, z]).then_inner(&Affine::turn(1, PI)).then_inner(&Affine::scale(sc)),
                 dissolve: (reach < wd + 11.5).then_some(Dissolve { origin: [wd / 2.0, 4.0, 0.0], radius: reach, edge: 4.0, colour: [1.6, 1.4, 1.0], inward: false }),
+                // (A word fades out before the eye reaches it, so the eye never walks through its letters.)
+                alpha: smooth((z - cz - 2.0) / 6.0),
                 ..Draw::new(&mesh)
             });
         }
         motes(f, [0.0, 4.0, cz + 6.0], 10.0, 60, t, [1.4, 1.3, 1.0], 55);
-        f.post.exposure = 1.1;
+        f.post.exposure = mix(1.0, 1.1, smooth((t - from) / 0.8));
         f.shadow = ([0.0, 2.0, cz + 10.0], 30.0);
         return;
     }
