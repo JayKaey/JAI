@@ -125,7 +125,7 @@ use std::sync::{mpsc, Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use tokio::runtime::Handle;
 use tokio::sync::broadcast;
-use tracing::{info, warn};
+use tracing::{debug, info, warn};
 // The calls on his own windows: Win32 on Windows, X11 (XWayland under KDE Plasma) on Linux.
 #[cfg(windows)]
 use crate::{win32 as wm, win32_desktop as desk};
@@ -188,6 +188,10 @@ fn context() -> Option<egui::Context> {
 }
 
 fn request_repaint() {
+    // (Beside the party lyrics the board keeps its pace: each of its frames takes a refresh from them.)
+    if crate::party_lyrics::is_on() {
+        return request_repaint_soon();
+    }
     if let Some(ctx) = context() {
         ctx.request_repaint_of(ViewportId::ROOT);
         board_due_in(Duration::ZERO);
@@ -3411,7 +3415,7 @@ impl HudApp {
         let now = Instant::now();
         let cards: Vec<crate::hud_notify::Card<'_>> = m.toasts.iter().map(|t| crate::hud_notify::Card { text: &t.text, alert: t.error, age: now.saturating_duration_since(t.since).as_secs_f32(), left: t.until.saturating_duration_since(now).as_secs_f32() }).collect();
         if crate::hud_notify::paint_stack(ctx, area, &cards) {
-            ctx.request_repaint();
+            next_frame(ctx);
         }
     }
 
@@ -5234,7 +5238,7 @@ impl HudApp {
             // He heard his name: the emblem answers with a ripple (his silent "yes?").
             if let Some(age) = crate::hud_lines::woke_age().filter(|_| frame.dock < 0.5) {
                 if crate::holo_core::ripple(&ui.painter_at(stage), frame.centre, frame.radius, age) {
-                    ctx.request_repaint();
+                    next_frame(ctx);
                 }
             }
             if iface.voice_rim {
@@ -5373,7 +5377,7 @@ impl HudApp {
         if self.idle != target {
             // It comes up slowly and is gone at once.
             self.idle = crate::holo_motion::approach(self.idle, target, dt, if idle { 1.2 } else { crate::holo_motion::ARRIVE });
-            ctx.request_repaint();
+            next_frame(ctx);
         }
         // (Its ring stands where the emblem is; with the emblem in its corner, in the middle.)
         let (ring_at, ring) = if frame.dock < 0.5 { (frame.centre, frame.radius) } else { (home.center(), home.width().min(home.height()) * 0.17) };
@@ -5393,7 +5397,7 @@ impl HudApp {
             self.calm = target;
         } else if self.calm != target {
             self.calm = crate::holo_motion::approach(self.calm, target, dt, crate::holo_motion::LEAVE);
-            ctx.request_repaint();
+            next_frame(ctx);
         }
         self.calm
     }
@@ -5885,7 +5889,7 @@ impl HudApp {
         }
         let t = (self.pill.2.elapsed().as_secs_f32() / PILL_FADE).min(1.0);
         if t < 1.0 {
-            ui.ctx().request_repaint();
+            next_frame(ui.ctx());
         }
         let painter = ui.painter_at(screen);
         let Some(rect) = pill_rect(&painter, screen, &self.header_taken) else { return };
@@ -5961,7 +5965,7 @@ impl HudApp {
             self.voice_rim = 0.0;
             return;
         }
-        painter.ctx().request_repaint();
+        next_frame(painter.ctx());
     }
 
     /// `COMMS // LIVE RESPONSE`: the latest exchange as a sharp block in the band above the
@@ -6845,8 +6849,14 @@ impl HudApp {
         let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
         let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
-        // (The music itself keeps him `moving`.)
-        let fps = if crate::party_lyrics::is_on() && !(busy || pointer) { fps.min(1.0 / BESIDE_PARTY.as_secs_f32()) } else { fps };
+        // (The music itself keeps him `moving`; and his speaking or thinking gets no more frames
+        // beside the lyrics: every frame of the board takes a refresh from them. Only Sir's own
+        // drag on the board does.)
+        let paced = crate::party_lyrics::is_on() && !pointer;
+        let fps = if paced { fps.min(1.0 / BESIDE_PARTY.as_secs_f32()) } else { fps };
+        if paced {
+            note_pace_beside_party(ctx);
+        }
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
         board_due_in(Duration::from_secs_f32(1.0 / fps));
     }
@@ -6859,6 +6869,30 @@ pub const MAX_FPS: f32 = 180.0;
 /// windows draw on one thread, and every frame of the board took a refresh from the lyrics, so
 /// whatever glides there went in steps (Sir, 2026-12-17: "really laggy").
 const BESIDE_PARTY: Duration = Duration::from_millis(50);
+
+/// Asks for the next frame of something moving in this window: at once, but on the board
+/// beside the party lyrics at their pace. (The desk clock's minute rolling in asked for every
+/// refresh for a quarter of a second, and the lyrics stuttered at each minute's turn.)
+pub(crate) fn next_frame(ctx: &egui::Context) {
+    if ctx.viewport_id() == ViewportId::ROOT && crate::party_lyrics::is_on() {
+        ctx.request_repaint_after(BESIDE_PARTY);
+    } else {
+        ctx.request_repaint();
+    }
+}
+
+/// Beside the party lyrics, what asked the board for a frame well before `BESIDE_PARTY` (once
+/// a second at most): such frames take the lyrics' refreshes.
+fn note_pace_beside_party(ctx: &egui::Context) {
+    static LAST: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
+    let now = Instant::now();
+    let mut last = lock(&LAST);
+    let soon = last.0.replace(now).is_some_and(|at| now - at < BESIDE_PARTY / 2);
+    if soon && last.1.is_none_or(|told| now - told >= Duration::from_secs(1)) {
+        last.1 = Some(now);
+        debug!("[HUD] Beside the party the board drew again at once: {:?}", ctx.repaint_causes());
+    }
+}
 
 /// When the music's spectrum on the emblem wants its next frame: never while nobody sees the
 /// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, 25
@@ -10201,7 +10235,7 @@ impl HudApp {
             let dim = ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("hud_night")));
             dim.rect_filled(ctx.screen_rect(), Rounding::ZERO, Color32::from_black_alpha((NIGHT_DIM * 255.0 * self.night) as u8));
             if self.night < 1.0 {
-                ctx.request_repaint();
+                next_frame(ctx);
             }
         }
         if iface.edge_light && !windows_still(ctx) {

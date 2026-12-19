@@ -250,6 +250,14 @@ fn wander(s: &Shot, f: &mut Frame) {
         let from = s.t - a - s.line.from;
         let wx = hero_x(from) + 4.5 + 0.9 * i as f32;
         let base = [wx, 2.2 + (i % 3) as f32 * 0.75, path_z(wx) - 3.0 - (i % 2) as f32 * 1.6];
+        // (A word sung as the eye turns to the glint waits where the eye will look, left to right in
+        // the order sung.)
+        let turn = clamp01((from - 0.7 * span) / (0.3 * span));
+        let end = add(walker_at(span), [-2.6, 1.9, 2.5]);
+        let mid = add(end, scale(norm(sub(g, end)), 9.0));
+        let (right, up) = facing(&look(end, g, 0.62), mid);
+        let seen = add(add(mid, scale(right, 7.0 * turn - 3.5)), scale(up, 0.7 * (i % 2) as f32 - 0.9));
+        let base = mix3(base, seen, smooth(clamp01(turn * 3.0)));
         let at = add(base, [0.0, 0.8 * ease_out(clamp01(a / 1.2)), 0.0]);
         let alpha = 1.0 - smooth((a - 3.6) / 1.6);
         say(f, s.kit, Font::Serif, s.text(i, n), at, 1.05, [2.4, 2.1, 1.5], [1.3, 0.8, 0.35], clamp01(a / 0.5), alpha);
@@ -694,8 +702,12 @@ fn dream(s: &Shot, f: &mut Frame) {
     wings_on(s.kit, f, &her, 0.8, 0.2 * (t * 3.0).sin(), 160, None);
     aura(f, add(her_at, [0.0, 1.0, 0.0]), [1.7, 1.0, 1.5], 7.0, t);
     // (The eye trails them, then swings round beside them as they come down.)
+    let eye = |k: f32| {
+        let c = add(route(flow(k)), [0.7, 1.35, 0.0]);
+        look(about(c, mix(0.5, 1.5, smooth(k)), mix(8.0, 5.6, smooth(k)), 0.3 + 0.9 * k), add(c, [2.0 * (1.0 - k), 0.6 * (1.0 - k), 0.0]), 1.0)
+    };
     let c = add(feet, [0.7, 1.35, 0.0]);
-    f.camera = look(about(c, mix(0.5, 1.5, smooth(k)), mix(8.0, 5.6, smooth(k)), 0.3 + 0.9 * k), add(c, [2.0 * (1.0 - k), 0.6 * (1.0 - k), 0.0]), 1.0);
+    f.camera = eye(k);
     f.post.bloom = 1.1;
     f.post.saturation = 1.2;
     f.post.tint = [1.03, 0.97, 1.05];
@@ -705,16 +717,20 @@ fn dream(s: &Shot, f: &mut Frame) {
     f.post.flash = [1.0, 0.92, 1.0, 1.0 - smooth(s.since() / 0.9)];
     petals(f, s.kit, c, [9.0, 5.0, 9.0], 60, t);
     motes(f, c, 8.0, 50, t, [1.6, 1.1, 1.6], 61);
-    // (Each word waits on the way ahead of them, among the clouds.)
+    // (Each word waits on the way ahead of them, among the clouds, to the right of them as the eye
+    // then saw them: where the way turns from the eye they would stand behind her wings.)
     let n = 9;
     for i in 0..n {
         let a = s.at(i, n);
         if a < 0.0 {
             continue;
         }
-        let from = (s.t - a - s.line.from) / span;
-        let at = add(route(flow(clamp01(from)) + 0.4), [0.0, 1.2 + (i % 3) as f32 * 1.0, -1.6 - (i % 3) as f32 * 0.9]);
-        say(f, s.kit, Font::Script, s.text(i, n), at, 1.7, [2.3, 1.9, 2.4], [1.3, 0.5, 1.2], clamp01(a / 0.5), 1.0 - smooth((a - 3.0) / 1.5));
+        let from = clamp01((s.t - a - s.line.from) / span);
+        let (right, _) = facing(&eye(from), route(flow(from)));
+        let at = add(add(route(flow(from) + 0.8), [0.0, 1.0 + (i % 3) as f32 * 0.9, 0.0]), scale(right, 2.5));
+        // (A word they pass close by the eye fades rather than fill the picture.)
+        let near = smooth((dist(sub(at, f.camera.eye)) - 3.0) / 3.0);
+        say(f, s.kit, Font::Script, s.text(i, n), at, 1.7, [2.3, 1.9, 2.4], [1.3, 0.5, 1.2], clamp01(a / 0.5), near * (1.0 - smooth((a - 3.0) / 1.5)));
     }
 }
 
@@ -885,7 +901,7 @@ fn magic(s: &Shot, f: &mut Frame) {
     }
     // (The last word is the biggest and burns brightest, over their heads.)
     let a = s.at(n - 1, n);
-    let at = add(c, [0.0, 4.0, 0.0]);
+    let at = add(c, [0.0, 3.2, 0.0]);
     let glow = 0.7 + 0.5 * pulse(a, 0.2, 1.0);
     say(f, s.kit, Font::Didone, s.text(n - 1, n), at, 1.8, [4.0 * glow, 3.2 * glow, 5.0 * glow], [2.0, 0.9, 3.0], clamp01(a / 0.5), 1.0);
     spot(f, at, 7.0 * clamp01(a / 0.4), [1.2, 0.6, 2.0, 0.5 * clamp01(a / 0.5)]);

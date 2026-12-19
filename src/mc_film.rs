@@ -642,6 +642,27 @@ pub fn word_width(kit: &Kit, font: Font, text: &str, cap: f32) -> f32 {
     mask.w as f32 * cap / mask.cap.max(1.0)
 }
 
+/// Where the centres of words `widths` wide stand in a row with `gap` between them, the row's own
+/// middle at 0.
+pub fn row(widths: &[f32], gap: f32) -> Vec<f32> {
+    let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len().max(1) - 1) as f32;
+    let mut x = -total / 2.0;
+    widths
+        .iter()
+        .map(|w| {
+            let c = x + w / 2.0;
+            x += w + gap;
+            c
+        })
+        .collect()
+}
+
+/// How wide a 16:9 picture is (blocks) as far from the eye as `at` is.
+pub fn picture_width(c: &Camera, at: V3) -> f32 {
+    let depth = crate::mc_world::dot(sub(at, c.eye), norm(sub(c.at, c.eye)));
+    2.0 * depth * (c.fov / 2.0).tan() * 16.0 / 9.0
+}
+
 /// Builds `text` of blocks into `w`: lying in the x-y plane, its baseline's middle at `at`, x
 /// right and y up, `depth` blocks deep toward -z, each block chosen by `block(x, y, z)` (cells
 /// from the word's left end, its baseline and its face); Minecraft's letters 8 cells tall, other
@@ -860,6 +881,41 @@ pub(crate) mod tests {
         assert!(speed(0.0) < 0.05 && speed(2.999) < 0.05, "{} {}", speed(0.0), speed(2.999));
         assert!((0..100).all(|k| rnd(k, 3) >= 0.0 && rnd(k, 3) < 1.0));
         assert!(heart(9).len() > 30);
+    }
+
+    #[test]
+    fn every_word_stays_whole_in_the_picture_while_it_is_read() {
+        let film = Film::new(pack(), [true, false], fixture_song(), true, None);
+        let end = film.song.lines.last().map_or(0.0, |l| l.until);
+        let mut worst = (1.0f32, 0.0f32);
+        for k in -40..(end * 20.0) as i32 {
+            let t = k as f32 / 20.0;
+            let Some(f) = film.frame(t, 0.0) else { continue };
+            // (Only a word written in the last 0.6 s: an older one may be left behind as the eye moves on.)
+            let read: HashMap<u64, f32> = film.frame(t - 0.6, 0.0).map(|g| g.words.iter().map(|w| (w.id, w.reveal)).collect()).unwrap_or_default();
+            let vp = crate::mc_render::view_projection(&f.camera, 16.0 / 9.0);
+            for w in f.words.iter().filter(|w| w.reveal >= 0.99 && w.fill[3] >= 0.3 && read.get(&w.id).is_none_or(|r| *r < 0.99)) {
+                let m = &w.mask;
+                let ink: Vec<(u32, u32)> = (0..m.h).flat_map(|y| (0..m.w).map(move |x| (x, y))).filter(|&(x, y)| m.data[((y * m.w + x) * 2) as usize] > 0).collect();
+                let (Some(x0), Some(x1)) = (ink.iter().map(|p| p.0).min(), ink.iter().map(|p| p.0 + 1).max()) else { continue };
+                let (y0, y1) = (ink.iter().map(|p| p.1).min().unwrap_or(0), ink.iter().map(|p| p.1 + 1).max().unwrap_or(0));
+                let corners = [(x0, y0), (x1, y0), (x0, y1), (x1, y1)].map(|(px, py)| {
+                    let (u, v) = (px as f32 / m.w as f32 * 2.0 - 1.0, 1.0 - py as f32 / m.h as f32 * 2.0);
+                    let p: [f32; 3] = std::array::from_fn(|a| w.at[a] + w.right[a] * u + w.up[a] * v);
+                    std::array::from_fn::<f32, 4, _>(|r| vp[r] * p[0] + vp[4 + r] * p[1] + vp[8 + r] * p[2] + vp[12 + r])
+                });
+                // (Wholly behind the eye it is not seen at all; partly, the eye flies through it.)
+                if corners.iter().all(|c| c[3] <= 0.0) {
+                    continue;
+                }
+                let out = corners.iter().map(|c| if c[3] <= 0.0 { f32::INFINITY } else { (c[0] / c[3]).abs().max((c[1] / c[3]).abs()) }).fold(0.0, f32::max);
+                if out > worst.0 {
+                    worst = (out, t);
+                }
+            }
+        }
+        // (A sliver past the edge for a frame as the eye flies by; a word cut in half was 1.6 and more.)
+        assert!(worst.0 <= 1.25, "a word read at {:.2} s reaches {:.2} times the way to the picture's edge", worst.1, worst.0);
     }
 
     #[test]

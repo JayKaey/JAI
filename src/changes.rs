@@ -107,6 +107,9 @@ pub const RELEASES: &[Release] = &[
             fixed("Fairy's cuts without a pop", "A flash between two of Fairy's scenes now fades into the next one instead of switching off."),
             fixed("Fairy's camera without jumps", "Fairy's camera no longer jumps between shots or passes through the ground, fairy or letters."),
             fixed("Every word of Fairy in view", "Fairy's words no longer stand outside the picture, behind a wing or over one another."),
+            fixed("Fairy's time-lapse without glitches", "In Fairy's time-lapse the seasons change one at a time, cleanly, the snow on snowy grass."),
+            fixed("Fairy's words never cut off", "Words in Fairy's time-lapse, library, climb and dives are no longer cut off at the edge."),
+            fixed("Party lyrics smooth beside the board", "The party lyrics no longer stutter at each minute's turn or while he speaks."),
         ],
     },
     Release {

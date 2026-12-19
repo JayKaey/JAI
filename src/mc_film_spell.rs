@@ -77,21 +77,6 @@ fn view(eye: V3, at: V3, up: V3, fov: f32) -> Camera {
     Camera { up: norm(up), ..look(eye, at, fov) }
 }
 
-/// Where the centres of words `widths` wide stand in a row with `gap` between them, the row's own
-/// middle at 0.
-fn row(widths: &[f32], gap: f32) -> Vec<f32> {
-    let total: f32 = widths.iter().sum::<f32>() + gap * (widths.len().max(1) - 1) as f32;
-    let mut x = -total / 2.0;
-    widths
-        .iter()
-        .map(|w| {
-            let c = x + w / 2.0;
-            x += w + gap;
-            c
-        })
-        .collect()
-}
-
 /// A flash of `colour`, `k` of the way in, eased: it is added to the light before the tone curve,
 /// so a straight ramp jumped from black to grey in its first frame.
 fn flash(f: &mut Frame, colour: [f32; 3], k: f32) {
@@ -335,18 +320,19 @@ fn spell(s: &Shot, f: &mut Frame) {
     // (Words: the first three in ink on the pages; three in the pit (the fourth is sung as the eye
     // dives, so on the page it was never seen); the last about the vortex.)
     let fade = 1.0 - smooth((t - when(s, 3, N).min(td + 0.3)) / 0.5);
-    for (i, (x, z, yaw)) in [(-3.6, 4.4, -0.08), (-3.4, -0.6, 0.06), (2.6, -1.2, 0.04)].into_iter().enumerate() {
+    for (i, (x, z, yaw)) in [(-2.4, 4.4, -0.08), (-3.4, -0.6, 0.06), (2.6, -1.2, 0.04)].into_iter().enumerate() {
         let (right, up) = flat(yaw);
         light_word(f, s.kit, Font::Script, s.text(i, N), [x, 3.04, z], right, up, 2.4, [0.012, 0.01, 0.014, fade], [0.0; 4], write(s, i, N), true);
     }
     for i in 3..6 {
-        let cam = spell_camera(s, when(s, i, N) + 0.5);
-        let at = add(cam.eye, scale(norm(sub(cam.at, cam.eye)), 7.0));
+        let cam = spell_camera(s, when(s, i, N) + 0.7);
+        let at = [PIT[0] as f32 + 0.5, cam.eye[1] - 7.0, PIT[1] as f32 + 0.5];
         let (right, up) = facing(&cam, at);
         let o = i.max(4) as f32 - 4.5;
         let at = add(add(at, scale(right, o * 2.4)), scale(up, o * -0.8));
-        // (The eye spirals through the spot it was placed ahead of: the word dims before it is passed.)
-        let near = smooth((crate::mc_world::len(sub(f.camera.eye, at)) - 3.0) / 3.0);
+        // (Each stands on the pit's axis, where the eye looks, below where the eye will be: the eye
+        // spirals down through it, so it dims before it is passed.)
+        let near = smooth((crate::mc_world::len(sub(f.camera.eye, at)) - 3.5) / 3.5);
         light_word(f, s.kit, Font::Didone, s.text(i, N), at, right, up, 2.3, [2.6, 2.1, 3.0, near], [1.0, 0.5, 2.0, 0.9 * near], write(s, i, N), false);
     }
     // (The last word set round the vortex, letter by letter, turning slowly.)
@@ -503,19 +489,22 @@ fn daring(s: &Shot, f: &mut Frame) {
         spot(f, [mix(-9.0, 0.0, u), mix(16.0, 1.0, u), mix(h[2] - 7.0, h[2], u)], mix(0.9, 5.5, u), [1.0, 0.95, 0.85], 0.04 * beam);
     }
     motes(f, add(h, [-2.0, 5.0, 0.0]), 5.0, 36, s.t, [1.6, 1.5, 1.3], 55);
-    // (Words 0-2: white, high-contrast, standing in the beam in front of him.)
+    // (Words 0-2: white, high-contrast, standing in the beam in front of him, far enough from the
+    // eye that the last is not beside it; he walks through the gap after the second.)
     let gone = 1.0 - smooth((t - tb - 0.3) / 0.6);
-    let cap = 1.9;
+    let cap = 1.6;
     let widths: Vec<f32> = (0..3).map(|i| word_width(s.kit, Font::Didone, s.text(i, N), cap)).collect();
-    for (i, x) in row(&widths, 0.9).into_iter().enumerate() {
-        light_word(f, s.kit, Font::Didone, s.text(i, N), [x, 1.2 + 0.25 * i as f32, 5.6], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], cap, [2.6, 2.6, 2.5, gone], [1.0, 1.0, 1.0, 0.4 * gone], write(s, i, N), false);
+    let xs = row(&widths, 0.9);
+    let shift = -(xs[1] + widths[1] / 2.0 + 0.45);
+    for (i, x) in xs.into_iter().enumerate() {
+        light_word(f, s.kit, Font::Didone, s.text(i, N), [x + shift, 1.2 + 0.25 * i as f32, 4.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], cap, [2.6, 2.6, 2.5, gone], [1.0, 1.0, 1.0, 0.4 * gone], write(s, i, N), false);
     }
     // (Word 3 across the moon, in black.)
     let fade3 = 1.0 - smooth((t - tc - 0.3) / 0.5);
     light_word(f, s.kit, Font::Didone, s.text(3, N), [moon_at[0] + 2.2, moon_at[1], moon_at[2]], [0.0, 0.0, -1.0], [0.0, 1.0, 0.0], 6.0, [0.02, 0.02, 0.03, fade3], [0.0; 4], write(s, 3, N), false);
     // (Words 4-8: neon along the runway, each ahead of him where it was sung.)
     let neon = [[3.0, 0.5, 0.45], [3.2, 0.6, 2.0], [1.8, 0.8, 3.4], [3.2, 0.9, 1.2], [3.4, 1.6, 0.4]];
-    let place = [(-4.4, 3.4), (4.2, 5.6), (-5.4, 7.2), (3.8, 3.6), (-0.7, 15.0)];
+    let place = [(-4.4, 3.4), (4.2, 5.6), (-5.4, 7.2), (3.8, 3.6), (-0.7, 11.0)];
     for i in 4..9 {
         let z = hz(when(s, i, N)) + 26.0 + 5.0 * (i - 4) as f32;
         let ((x, y), c) = (place[i - 4], neon[i - 4]);
@@ -1074,9 +1063,12 @@ fn real(s: &Shot, f: &mut Frame) {
         // (A warm light just above his hand, so his arm reads as his and not as a shadow.)
         lamp(f, add(eye, [0.7, 0.5, -0.4]), [1.6, 1.3, 1.0], 4.0);
         actors_arm(f, &hero_p, eye, smooth((t - tr) / 0.9) * 0.9, s.t);
-        let ys = if last { [3.9, 3.1, 2.3, 1.5] } else { [8.6, 6.6, 4.6, 2.6] };
+        // (The last time they stand low enough for his look down at the water, then rise with his
+        // eyes and fade, gathered up with her into her stars.)
+        let ys = if last { [3.0, 2.25, 1.5, 0.75] } else { [8.6, 6.6, 4.6, 2.6] };
+        let fade = 1.0 - smooth((tilt - 0.4) / 0.4);
         for (j, i) in (4..8).enumerate() {
-            light_word(f, s.kit, Font::Mine, s.text(i, N), [0.0, ys[j], -2.8], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], if last { 1.0 } else { 1.7 }, [2.8, 2.8, 2.9, 1.0], [0.0; 4], write(s, i, N), false);
+            light_word(f, s.kit, Font::Mine, s.text(i, N), [0.0, ys[j] + 16.0 * tilt, -2.8], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0], if last { 1.0 } else { 1.7 }, [2.8, 2.8, 2.9, fade], [0.0; 4], write(s, i, N), false);
         }
     }
 }

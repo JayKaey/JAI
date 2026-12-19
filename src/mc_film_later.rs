@@ -277,8 +277,10 @@ fn hum(s: &Shot, f: &mut Frame) {
 
 // ----------------------------------------------------------------------------------- years ----
 
-fn snow_cube() -> Block {
-    BlockDef::new("snow_cube", Model::Cube(["snow"; 6])).add()
+/// A grass block under snow: white on top, the game's snowy grass on its sides.
+fn snowy_grass() -> Block {
+    let side = "grass_block_snow";
+    BlockDef::new("snowy_grass", Model::Cube([side, side, "snow", "dirt", side, side])).add()
 }
 
 fn hill_h(x: i32, z: i32) -> i32 {
@@ -289,7 +291,7 @@ fn hill_h(x: i32, z: i32) -> i32 {
 fn hill(season: usize) -> World {
     let grass = if season == 2 { [0xB4, 0xCC, 0x6C] } else { [0x91, 0xBD, 0x59] };
     let mut w = World::new(Biome { grass, ..Biome::default() });
-    let top = if season == 1 { snow_cube() } else { b("grass_block") };
+    let top = if season == 1 { snowy_grass() } else { b("grass_block") };
     let blooms = ["pink_tulip", "allium", "oxeye_daisy", "pink_petals", "cornflower"];
     for x in -26..=26 {
         for z in -26..=26 {
@@ -329,11 +331,15 @@ fn years(s: &Shot, f: &mut Frame) {
     f.sky.beams = 0.5;
     let sweep = |from: f32, to: f32| smooth((k - from) / (to - from));
     let (snow, bloom) = (sweep(0.22, 0.4), sweep(0.62, 0.8));
-    draw_world(f, s.kit, "years/0", Affine::ID);
-    for (name, grow, p, glow) in [("years/1", 1.004, snow, [0.3, 0.4, 0.6]), ("years/2", 1.008, bloom, [0.5, 0.2, 0.3])] {
-        if p > 0.0 {
-            if let Some(d) = draw_world(f, s.kit, name, Affine::scale(grow)) {
-                d.dissolve = Some(Dissolve { origin: [20.0, 0.0, -20.0], radius: p * 60.0, edge: 9.0, colour: glow, inward: false });
+    // (One season takes the hill from the last, block by block: the one going is gone wherever the
+    // one coming stands, so no grass shows through the snow, nor snow through the blossom. At the
+    // end the wave is past the hill's far corner, 65 blocks off, by more than its edge.)
+    let (from, p, glow) = if bloom > 0.0 { (1, bloom, [0.5, 0.2, 0.3]) } else { (0, snow, [0.3, 0.4, 0.6]) };
+    let wave = Dissolve { origin: [20.0, 0.0, -20.0], radius: p * 76.0, edge: 9.0, colour: glow, inward: false };
+    for (season, shown, dissolve) in [(from, p < 1.0, Dissolve { inward: true, colour: [0.0; 3], ..wave }), (from + 1, p > 0.0, wave)] {
+        if shown {
+            if let Some(d) = draw_world(f, s.kit, ["years/0", "years/1", "years/2"][season], Affine::ID) {
+                d.dissolve = (p > 0.0 && p < 1.0).then_some(dissolve);
             }
         }
     }
@@ -347,11 +353,17 @@ fn years(s: &Shot, f: &mut Frame) {
     put(f, &Player { light, ..me });
     let a = mix(2.5, 3.6, smooth(k));
     f.camera = look([12.0 * a.sin(), 8.6 + k, 12.0 * a.cos()], [0.0, 8.5, 0.0], 0.95);
-    // (The row of words hangs above him, turned to the eye wherever the eye goes.)
-    let (right, up) = face(f, [0.0, 12.0, 0.0]);
-    for i in 0..n {
-        let at = add(add([0.0, 12.0, 0.0], scale(right, (i as f32 - (n - 1) as f32 / 2.0) * 3.8)), scale(up, 0.5 * ((i % 2) as f32 - 0.5)));
-        light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, up, 1.15, [1.9, 1.5, 0.9, 1.0], [1.0, 0.5, 0.2, 0.9], s.sung(i, n), false);
+    // (The row of words hangs above him, turned to the eye wherever the eye goes, made smaller
+    // where it would stand wider than the picture.)
+    let top = [0.0, 12.0, 0.0];
+    let (right, up) = face(f, top);
+    let widths: Vec<f32> = (0..n).map(|i| word_width(s.kit, Font::Serif, s.text(i, n), 1.15)).collect();
+    let xs = row(&widths, 0.5);
+    let wide = xs.last().zip(widths.last()).map_or(1.0, |(x, w)| 2.0 * x + w);
+    let fit = (0.86 * picture_width(&f.camera, top) / wide).min(1.0);
+    for (i, x) in xs.into_iter().enumerate() {
+        let at = add(add(top, scale(right, x * fit)), scale(up, 0.5 * ((i % 2) as f32 - 0.5)));
+        light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, up, 1.15 * fit, [1.9, 1.5, 0.9, 1.0], [1.0, 0.5, 0.2, 0.9], s.sung(i, n), false);
     }
     // (In from black, and out to it: Vanish begins in the dark, and cut to from the light it blinked.)
     f.post.fade = smooth(1.0 - s.since() / 0.3).max(smooth((s.since() - s.length() + 0.3) / 0.3));
@@ -537,7 +549,7 @@ fn road(s: &Shot, f: &mut Frame) {
     motes(f, [0.0, 1.8, z - 6.0], 7.0, 22, t, [1.6, 1.8, 0.6], 90);
     for i in 0..n {
         let Some(sung) = s.word(i, n) else { continue };
-        let sz = walk(sung.from - s.line.from) - 11.0;
+        let sz = walk(sung.from - s.line.from) - 13.0;
         let width = sign_width(s.kit, &sung.text) as f32;
         // (Four lanes, so a sign behind another is not hidden by it.)
         let out = 4.4 + width / 2.0 + if i % 4 > 1 { 5.5 } else { 0.0 };
@@ -704,6 +716,7 @@ fn lighter(s: &Shot, f: &mut Frame) {
     let layer = s.kit.layer("item/flint_and_steel");
     let steel = Vertex { overlay: NONE, tint: [255; 4], light: [255, 255, 0, 0], ..Vertex::default() };
     actors::item(layer, &s.kit.alpha(layer), &Affine::at(hand).then_inner(&Affine::turn(2, 0.5).then_inner(&Affine::scale(0.8))), steel, &mut f.live[1]);
+    let pull = smooth(k / 0.4);
     let flame = s.kit.layer("particle/flame");
     for i in 0..n {
         let x = x_of(i);
@@ -721,12 +734,12 @@ fn lighter(s: &Shot, f: &mut Frame) {
             f.lamps.push(Lamp { at: [x, 1.8, 1.6], colour: [2.2 * g * flick, 1.15 * g * flick, 0.45 * g * flick], reach: 8.0 });
             burst(f, top, since, 16, 2.4, 0.9, [2.2, 1.5, 0.6], SPOT, 120 + i as u32);
         }
-        let at = [x, 2.7 + 0.3 * smooth(since / 1.5), 1.0];
+        // (Lower while the eye is in close, so the first word stands in the picture.)
+        let at = [x, 2.7 - 0.6 * (1.0 - pull) + 0.3 * smooth(since / 1.5), 1.0];
         let (right, up) = face(f, at);
         light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, up, 0.85, [2.0, 1.5, 0.9, 1.0], [1.2, 0.6, 0.2, 0.9], s.sung(i, n), false);
     }
     // (A spark first, in close; then the camera draws back to the whole row, further for a longer row, and climbs.)
-    let pull = smooth(k / 0.4);
     let climb = smooth((k - 0.78) / 0.22);
     let eye = mix3(mix3([x_of(0) - 1.0, 1.7, 3.6], [0.0, 2.6, 9.5 + 2.6 * (n as f32 - 5.0).max(0.0)], pull), [0.0, 6.0, 11.0 + 2.6 * (n as f32 - 5.0).max(0.0)], climb);
     let aim = mix3(mix3([x_of(0) + 0.3, 1.5, 0.5], [0.0, 1.3, 0.5], pull), [0.0, 16.0, -14.0], climb);

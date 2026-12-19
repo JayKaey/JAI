@@ -335,16 +335,25 @@ fn higher(s: &Shot, f: &mut Frame) {
     let end = smooth((k - 0.78) / 0.22);
     let behind = [0.0, LIP[1] + 1.8, LIP[2] + 6.4];
     f.camera = look(mix3(ride, behind, end), mix3(add(pos, [0.0, 2.6, 0.0]), [0.0, RIM - 1.5, LIP[2] - 3.3], end), 1.0);
-    // (The words stand on the wall opposite the eye as each is sung, above him, and he climbs to them.)
+    // (The words stand on the wall opposite the eye as each is sung, either side of him; each rises
+    // with him for a second, a little slower than he climbs, then stays as he climbs on. One sung
+    // once he is up stands over the far rim, to one side of him or the other.)
     let n = 5;
     for i in 0..n {
         let t_i = s.t - s.at(i, n);
-        let (yi, ai) = (y_of((t_i + 1.0 - s.line.from) / s.length()) + 2.0 + 2.5 * (i % 2) as f32, phi(t_i + 0.5) + PI + 0.35 * (i as f32 - 2.0));
-        let at = [8.0 * ai.cos(), yi.min(RIM - 6.0), 8.0 * ai.sin()];
-        let fade = 1.0 - smooth((k - 0.68) / 0.1);
+        let k_i = (t_i - s.line.from) / s.length();
+        let up = k_i > 0.55;
+        let side = if i % 2 == 0 { 1.0 } else { -1.0 } * if up { 0.65 } else { 0.45 };
+        let rise = y_of(k.clamp(k_i, k_i + 1.0 / s.length())) - y_of(k_i);
+        let yi = if up { RIM + 2.6 } else { y_of(k_i) + 5.5 + 1.6 * (i % 2) as f32 + 0.95 * rise };
+        let ai = phi(t_i + 0.5) + PI + side;
+        let at = [8.0 * ai.cos(), yi, 8.0 * ai.sin()];
+        // (A word on the way up gives way to the next as that one is sung.)
+        let next = if up || i + 1 >= n { 0.0 } else { smooth((s.at(i + 1, n) - 0.15) / 0.3) };
+        let fade = (1.0 - smooth((k - k_i.max(0.58) - 0.16) / 0.1)) * (1.0 - next);
         let to_eye = norm(sub(f.camera.eye, at));
         let right = norm([to_eye[2], 0.0, -to_eye[0]]);
-        light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, [0.0, 1.0, 0.0], 3.8, [2.6 * fade, 2.3 * fade, 1.7 * fade, fade.max(0.001)], [1.3, 0.8, 0.3, 0.7 * fade], s.sung(i, n), false);
+        light_word(f, s.kit, Font::Serif, s.text(i, n), at, right, [0.0, 1.0, 0.0], 3.2, [2.6 * fade, 2.3 * fade, 1.7 * fade, fade.max(0.001)], [1.3, 0.8, 0.3, 0.7 * fade], s.sung(i, n), false);
     }
     f.shadow = (pos, 30.0);
 }
@@ -686,7 +695,7 @@ fn fairy_line(s: &Shot, f: &mut Frame) {
         }
         motes(f, add(HEART, [0.0, 0.0, -4.0]), 22.0, 90, t, [1.3, 1.3, 1.5], 41);
         f.lamps.push(Lamp { at: add(HEART, [0.0, 0.0, -5.0]), colour: [2.5 * (1.0 - town), 2.5 * (1.0 - town), 2.8 * (1.0 - town)], reach: 30.0 });
-        for (i, (dx, dy, font, cap, up_case)) in [(-5.0, 6.0, Font::Serif, 1.4, true), (-0.5, 2.4, Font::Script, 3.8, false), (4.2, -3.0, Font::Serif, 1.3, true)].into_iter().enumerate() {
+        for (i, (dx, dy, font, cap, up_case)) in [(-5.0, 4.9, Font::Serif, 1.4, true), (-0.5, 2.4, Font::Script, 3.8, false), (5.4, -3.4, Font::Serif, 1.3, true)].into_iter().enumerate() {
             let text = if up_case { s.text(4 + i, n).to_uppercase() } else { s.text(4 + i, n).to_string() };
             say(s, f, font, &text, add(HEART, [dx, dy, 0.6]), cap, s.sung(4 + i, n), [2.4, 2.4, 2.6, 1.0], [1.0, 1.0, 1.4, 0.5]);
         }
@@ -798,12 +807,14 @@ fn book(s: &Shot, f: &mut Frame) {
     f.post.focus = len(sub(at, eye));
     f.post.aperture = 0.1;
     let flat = [0.0, 0.3, 0.95];
-    let gold = ([3.0, 2.0, 0.7, 1.0], [1.6, 0.9, 0.2, 0.9]);
-    for (i, (x, z, cap)) in [(-4.4, -1.5, 3.0), (-3.6, 3.2, 1.4), (4.4, 0.5, 3.0)].into_iter().enumerate() {
+    let gold = ([1.1, 0.6, 0.06, 1.0], [1.5, 0.75, 0.1, 0.6]);
+    for (i, (at, cap)) in [([0.8, 8.25, -2.8], 1.3), ([2.0, 8.45, -1.2], 1.0), ([3.6, 8.7, -0.2], 0.8)].into_iter().enumerate() {
         let text = s.text(3 + i, n);
         let reveal = s.sung(3 + i, n);
-        let at = [x, 10.0 + 0.2 * (i as f32), z];
-        light_word(f, s.kit, Font::Script, text, at, [-1.0, 0.0, 0.0], flat, cap, gold.0, gold.1, reveal, false);
+        // (The eye dives at the last one: it fades as the eye comes down on it.)
+        let near = smooth((len(sub(at, eye)) - 1.5) / 2.0);
+        let (fill, halo) = ([gold.0[0], gold.0[1], gold.0[2], near], [gold.1[0], gold.1[1], gold.1[2], 0.9 * near]);
+        light_word(f, s.kit, Font::Script, text, at, [-1.0, 0.0, 0.0], flat, cap, fill, halo, reveal, false);
     }
     motes(f, [0.0, 8.0, 0.0], 7.0, 40, t, [1.8, 1.4, 0.8], 61);
     f.shadow = ([0.0, 5.0, 0.0], 24.0);

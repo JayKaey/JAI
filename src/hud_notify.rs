@@ -371,7 +371,7 @@ pub fn paint_edge(ctx: &egui::Context, screen: Rect, dim: f32) -> bool {
     light.halo(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()], true, EDGE_REACH, holo::lit(colour, 0.34 * strength));
     light.strip(&[r.left_top(), r.right_top(), r.right_bottom(), r.left_bottom()], true, 1.5, holo::a(holo::mix(colour, Color32::WHITE, 0.45), strength));
     light.paint(&p);
-    ctx.request_repaint();
+    crate::gui::next_frame(ctx);
     true
 }
 

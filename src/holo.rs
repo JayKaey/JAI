@@ -872,7 +872,7 @@ pub fn rolling_figures(p: &Painter, id: egui::Id, at: Pos2, text: &str, font: Fo
             clipped.galley_with_override_text_color(at + vec2(0.0, size.y * (1.0 - e)), new.clone(), colour.gamma_multiply(e));
         }
     }
-    ctx.request_repaint();
+    crate::gui::next_frame(ctx);
     size
 }
 
