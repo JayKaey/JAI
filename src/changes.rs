@@ -91,6 +91,13 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-20",
+        name: "Smoother party lyrics",
+        entries: &[
+            fixed("The covered board leaves the lyrics alone", "Behind the party lyrics his covered board rests; his orb keeps their pace while he speaks."),
+        ],
+    },
+    Release {
         date: "2026-12-19",
         name: "Stop, close and sixteen shows",
         entries: &[

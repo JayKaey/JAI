@@ -4650,6 +4650,12 @@ impl HudApp {
         matches!(self.backdrop, crate::wallpaper::Standing::Arriving | crate::wallpaper::Standing::On)
     }
 
+    /// Nobody sees the emblem: windows cover all of it, and the orb is home (out, it is the
+    /// emblem Sir sees, and the board draws it).
+    fn emblem_unseen(&self) -> bool {
+        crate::wallpaper::out_of_sight() && self.corner_orb.is_home()
+    }
+
     /// He as the desktop's background (`wallpaper`), always: the board's window is handed to the
     /// desktop once it stands, plain, where it is to be. Refused, he says why and lies under
     /// every other window until the desktop takes him (it is asked again).
@@ -4873,7 +4879,9 @@ impl HudApp {
             sound_off: crate::audio_mixer::all_muted(),
         };
         self.emblem.step(dt, &feed);
-        if crate::mind_activity::active(Instant::now()) {
+        // (Its layers light up as his mind works: worth frames only where it is seen. Behind the
+        // party lyrics the ear's listening drew it 26 times a second, each frame a refresh of theirs.)
+        if crate::mind_activity::active(Instant::now()) && !self.emblem_unseen() {
             request_repaint_soon();
         }
     }
@@ -5180,10 +5188,11 @@ impl HudApp {
             // (Its stage: the home screen and the monitor it stands on.)
             let stage = screen.union(self.emblem.room_at(screen, frame.centre));
             // (While the orb is out in a corner the background has no emblem: the one fades as
-            // the other comes.)
+            // the other comes. Nor while the party lyrics cover it: its light was most of a frame
+            // of the board, and a frame that long took a refresh from them.)
             let mut p = ui.painter_at(stage);
             p.set_opacity(if self.corner_orb.is_home() { 1.0 } else { 1.0 - self.orb_shown });
-            if p.opacity() > 0.0 {
+            if p.opacity() > 0.0 && !(crate::party_lyrics::is_on() && self.emblem_unseen()) {
                 self.emblem.paint(&p, screen);
             }
             self.emblem_spot = (frame.centre, frame.radius, frame.rest);
@@ -5257,7 +5266,7 @@ impl HudApp {
             let lines_top = if frame.dock < 0.5 { crate::hud_lines::top_under(frame.centre, frame.radius) + vec2(0.0, self.clock_room(iface, frame.rest)) } else { pos2(screen.center().x, screen.bottom() - TELEMETRY_H - 110.0) };
             // The music's spectrum is the core's own voice ring (when Sir's voice is not there).
             self.emblem_music = music && frame.dock < 0.5 && self.voice_rim < 0.05;
-            if let Some(next) = music_frame(self.emblem_music, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front(), crate::party_lyrics::is_on()) {
+            if let Some(next) = music_frame(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_in_front(), crate::party_lyrics::is_on()) {
                 ctx.request_repaint_after(next);
             }
             // Under it: the line being sung (lyrics on), else what plays.
@@ -6846,7 +6855,7 @@ impl HudApp {
         // (As the desktop's background: `background_fps`. The corner orb asks for its own
         // frames while it is out, the pointer over the desktop for one with every move.)
         // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
-        let fps = if self.as_background() { background_fps(fps, active, crate::wallpaper::out_of_sight() && self.corner_orb.is_home(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
+        let fps = if self.as_background() { background_fps(fps, active, self.emblem_unseen(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
         let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
         // (The music itself keeps him `moving`; and his speaking or thinking gets no more frames
@@ -6899,6 +6908,15 @@ fn note_pace_beside_party(ctx: &egui::Context) {
 /// beside a game, 20 beside the party lyrics (`party`).
 fn music_frame(music: bool, unseen: bool, gaming: bool, party: bool) -> Option<Duration> {
     (music && !unseen).then(|| if party { BESIDE_PARTY } else { Duration::from_millis(if gaming { 40 } else { 16 }) })
+}
+
+/// When the corner orb, out, wants the board's next frame: every one while it flies; as smoothly
+/// as the board itself while he listens, thinks, speaks or a search turns its ring (`lively`: at
+/// twenty frames a second its rings went round in steps); as the board at rest while it only
+/// waits or a timer fills its ring; `aside` a game or the party lyrics, a few frames, lively or
+/// not (egui takes 16 ms off every wait: speaking, it drew at every refresh beside the lyrics).
+fn orb_pace(resting: bool, lively: bool, aside: bool) -> Duration {
+    Duration::from_millis(if !resting { 8 } else if aside { 50 } else if lively { 16 } else { 33 })
 }
 
 /// The frames a second he draws for nobody (covered, hidden, or no key or pointer for two
@@ -10760,12 +10778,8 @@ impl HudApp {
         if !matches!(did, OrbClick::Nothing | OrbClick::Menu | OrbClick::Drag | OrbClick::Wheel(_)) {
             self.orb_menu = None;
         }
-        // (The board draws on while it is out: every frame while it flies; as smoothly as the
-        // board itself while he listens, thinks, speaks or a search turns its ring (at twenty
-        // frames a second its rings went round in steps); as the board at rest while it only
-        // waits or a timer fills its ring; beside a game or the party lyrics a few frames are enough.)
-        let lively = talking || progress == Some(None);
-        let next = Duration::from_millis(if !resting { 8 } else if gaming || !lively && crate::party_lyrics::is_on() { 50 } else if lively { 16 } else { 33 });
+        // (The board draws on while it is out: `orb_pace`.)
+        let next = orb_pace(resting, talking || progress == Some(None), gaming || crate::party_lyrics::is_on());
         ctx.request_repaint_after(next);
         board_due_in(next);
     }
@@ -12159,6 +12173,13 @@ mod tests {
         assert_eq!(music_frame(true, false, false, false), Some(Duration::from_millis(16)));
         assert_eq!(music_frame(true, false, false, true), Some(BESIDE_PARTY), "the party lyrics get the refreshes");
         assert_eq!(music_frame(false, false, false, true), None);
+        // The corner orb: every frame in flight; beside a game or the party lyrics their pace,
+        // also while he speaks; else smooth while lively.
+        assert_eq!(orb_pace(false, true, true), Duration::from_millis(8));
+        assert_eq!(orb_pace(true, true, true), Duration::from_millis(50), "speaking beside the party lyrics");
+        assert_eq!(orb_pace(true, false, true), Duration::from_millis(50));
+        assert_eq!(orb_pace(true, true, false), Duration::from_millis(16));
+        assert_eq!(orb_pace(true, false, false), Duration::from_millis(33));
     }
 
     /// "Move yourself to my second monitor" as the desktop's background: his emblem's spot,
