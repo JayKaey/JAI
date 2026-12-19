@@ -526,6 +526,9 @@ impl Canvas {
     pub fn paint(mut self, p: &Painter) {
         self.clip(Rect::EVERYTHING);
         p.extend(std::mem::take(&mut self.under));
+        // (An empty callback ends egui's mesh, so it takes this canvas's as it is instead of
+        // copying it onto the canvas before: tens of thousands of grains a frame in Stardust.)
+        p.add(eframe::egui::PaintCallback { rect: Rect::NOTHING, callback: std::sync::Arc::new(()) });
         for (part, mesh) in self.done.into_iter().filter(|(_, mesh)| !mesh.is_empty()) {
             p.with_clip_rect(part.intersect(p.clip_rect())).add(mesh);
         }

@@ -99,19 +99,28 @@ pub(super) fn stardust(cx: &mut Cx, phrase: usize) {
         let grain = cx.out.mark();
         cx.stamp(&Set { own: None, ..set }, Stand { size, way, colour: sung, alpha: 1.0 }, 1.0, Blur::None);
         let fade = cx.fade;
+        // (Thousands of grains a word, three words at a time: what a grain at rest or out of sight
+        // would only multiply by nothing is not worked out, or 180 Hz has no time for it.)
         cx.out.dust(grain, 21.0 * u * u, &|k, home| {
             let chance = |salt: u32| rnd(k + j * 911, salt);
-            let at = (home - mid) / u;
+            let mut at = (home - mid) / u;
             // (Out of a whirl about the word, each at its own time.)
             let far = (1.0 - smooth((comes * 1.35 - 0.35 * chance(87)).min(1.0))).powi(2);
-            let mut at = Rot2::from_angle(far * 1.7) * (at * (1.0 + 0.9 * far)) + Vec2::angled(chance(88) * TAU) * (far * (160.0 + 520.0 * chance(89)));
+            if far > 0.0 {
+                at = Rot2::from_angle(far * 1.7) * (at * (1.0 + 0.9 * far)) + Vec2::angled(chance(88) * TAU) * (far * (160.0 + 520.0 * chance(89)));
+            }
             // (The wind takes the right end first.)
             let gone = (leaves * 1.6 - 0.6 * (0.5 - at.x / wide).clamp(0.0, 1.0) - 0.15 * chance(90)).clamp(0.0, 1.0);
-            at += vec2(620.0 * gone * gone, (chance(91) - 0.62) * 420.0 * gone * gone + 26.0 * gone * (gone * 9.0 + chance(92) * TAU).sin());
+            let alpha = (1.0 - far).max(0.12) * (1.0 - gone) * if leaves > 0.0 { 0.55 } else { 1.0 } * fade * smooth(comes * 4.0);
+            if alpha <= 0.02 {
+                return None;
+            }
+            if gone > 0.0 {
+                at += vec2(620.0 * gone * gone, (chance(91) - 0.62) * 420.0 * gone * gone + 26.0 * gone * (gone * 9.0 + chance(92) * TAU).sin());
+            }
             at += Vec2::angled(t * (0.7 + chance(93)) + chance(94) * TAU) * (1.6 + 11.0 * kick * chance(95));
-            let shine = 0.62 + 0.38 * (t * (3.0 + 6.0 * chance(96)) + chance(97) * TAU).sin();
+            let alpha = alpha * (0.62 + 0.38 * (t * (3.0 + 6.0 * chance(96)) + chance(97) * TAU).sin());
             let colour = if chance(98) > 0.86 { mark } else { sung };
-            let alpha = (1.0 - far).max(0.12) * (1.0 - gone) * if leaves > 0.0 { 0.55 } else { 1.0 } * shine * fade * smooth(comes * 4.0);
             (alpha > 0.02).then(|| (mid + at * u, (2.3 + 2.5 * chance(99)) * u, holo::a(colour, alpha)))
         });
     }

@@ -113,6 +113,7 @@ pub const RELEASES: &[Release] = &[
             fixed("Party lyrics smooth beside the board", "The party lyrics no longer stutter at each minute's turn or while he speaks."),
             fixed("The scenes let the words through", "No sun stands behind the words, emblems step back while a line is sung, and no word is too dark."),
             fixed("The helmet's readings in the clear", "In Back In Black the altitude, speed and lock readings no longer stand under the words."),
+            fixed("Houdini smoother at 180 Hz", "Houdini's stardust and the scenes behind the words take less work: fewer frames come in pairs."),
         ],
     },
     Release {
