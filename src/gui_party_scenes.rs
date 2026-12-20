@@ -1,6 +1,5 @@
 //! The party lyrics' styles that build a scene out of a phrase: Mosaic, Slant and Recoil.
 
-use super::super::draw::sparkle;
 use super::*;
 
 /// The eases the scenes move with: quick off, soft landing.
@@ -92,25 +91,27 @@ pub(super) fn slant(cx: &mut Cx, phrase: usize) {
     let p = &score.phrases[phrase];
     let own = cx.own(phrase, 5);
     let word = own.end - 1;
-    // (Where each stands from the first one, as the newest and when others have come.)
-    let rise = |t: f32| (p.first + 1..=word).map(|j| [0.0, 67.0, 83.0, 22.0].get(j - p.first).copied().unwrap_or(95.0) * smooth((t - score.words[j].from) / 0.16)).sum::<f32>();
+    // (They stand two to a row, left and right of the middle, so that they read in their order;
+    // each new row lifts the ones above it.)
+    let rise = |t: f32| (p.first + 1..=word).filter(|j| (j - p.first) % 2 == 0).map(|j| 240.0 * smooth((t - score.words[j].from) / 0.25)).sum::<f32>();
     for j in own {
         let (k, w) = (j - p.first, &score.words[j]);
         let caps = w.text.to_uppercase();
         let set = Set { crisp: true, spell: Some(w.from), own: Some(j), ..Set::plain(&caps, Face::Narrow) };
         let colour = if k == 0 { look.past } else if k + 1 == p.n && p.n > 2 { look.third() } else { look.sung };
-        let turn = [-0.09, -0.24, 0.14, -0.17, 0.1, -0.2, 0.08][k % 7];
+        let turn = [-0.05, -0.1, 0.07, -0.08, 0.05, -0.09, 0.04][k % 7];
         let (from, takes) = [(vec2(-545.0, 110.0), 0.3), (vec2(-40.0, 475.0), 0.45), (vec2(-420.0, 440.0), 0.45), (vec2(380.0, 440.0), 0.45)][k % 4];
         // (Left and right in turn, each in its own half: none covers another.)
-        let full = cx.fit(&set, if k == 0 { 330.0 } else { 285.0 }, cx.half.x * 0.9);
-        let (wide, half) = (cx.wide(&set), cx.half.x);
+        let full = cx.fit(&set, if k == 0 { 330.0 } else { 285.0 }, cx.half.x * 0.82);
+        let (wide, half, gap) = (cx.wide(&set), cx.half.x, cx.half.x * 0.05);
         cx.show(&set, |t| {
             let age: f32 = (j + 1..=word).map(|n| smooth((t - score.words[n].from) / 0.14)).sum();
             let size = full * along(age, 0.0, &if k == 0 { [1.0, 0.69, 0.55, 0.5, 0.42, 0.36] } else { [1.0, 0.82, 0.74, 0.62, 0.5, 0.42] });
-            let x = (wide * size / 2.0 + 6.0) * if k == 0 { -age.min(1.0) } else if k % 2 == 1 { 1.0 } else { -1.0 };
-            let y = 70.0 + [0.0, 88.0, 193.0, 337.0].get(k).copied().unwrap_or(337.0 + 110.0 * (k as f32 - 3.0)) - rise(t);
-            let at = vec2(x, y) + from * vec2((half / 889.0).min(1.0), 1.0) * (1.0 - smooth((t - w.from) / takes));
-            Some(Stand { size, way: flat(at, size, turn), colour: rgb(colour), alpha: smooth((t - w.from) / 0.08) * (1.0 - smooth((y + 330.0) / -90.0)) })
+            let x = (wide * size / 2.0 + gap) * if k == 0 { -age.min(1.0) } else if k % 2 == 1 { 1.0 } else { -1.0 };
+            let y = 40.0 + 240.0 * (k / 2) as f32 + 30.0 * (k % 2) as f32 - rise(t);
+            // (A short way in, so no word crosses the screen's edge on its way.)
+            let at = vec2(x, y) + from * 0.3 * vec2((half / 889.0).min(1.0), 1.0) * (1.0 - smooth((t - w.from) / takes));
+            Some(Stand { size, way: flat(at, size, turn), colour: rgb(colour), alpha: smooth((t - w.from) / 0.2) * (1.0 - smooth((y + 330.0) / -90.0)) })
         });
     }
 }
@@ -133,17 +134,15 @@ pub(super) fn recoil(cx: &mut Cx, phrase: usize) {
         // (Where each is once they stand together: the second comes on past it and is thrown back.)
         let rest = vec2(-(wide.1 + 0.3) / 2.0, (wide.0 + 0.3) / 2.0) * size * 0.9;
         let hit = (t - meets - 0.08).max(0.0);
-        let knock = (-hit * 16.0).exp() * (hit * 34.0).sin();
         let alone = vec2(-(cx.half.x - wide.0 * size / 2.0 - 30.0).clamp(0.0, 190.0), 10.0);
-        let met = smooth(hit / 0.12);
+        let met = smooth(hit / 0.3);
         let y = mix(10.0, -78.0, met);
-        let come = land((t - score.words[first].from) / 0.2);
+        let come = land((t - score.words[first].from) / 0.35);
         let s = mix(size, size * 0.9, met);
         for (set, j) in [(&Set { crisp: true, ..a }, 0), (&Set { crisp: true, ..b }, 1)] {
-            let x = if j == 0 { mix(alone.x - 420.0 * (1.0 - come), rest.x, met) - 46.0 * knock } else { mix(620.0, rest.y, land((t - meets) / 0.16)) + 46.0 * knock };
-            let shows = if j == 0 { smooth((t - score.words[first].from) / 0.06) } else { smooth((t - meets) / 0.05) };
-            let squash = 1.0 - 0.16 * knock.abs();
-            cx.stamp(set, Stand { size: s, way: Box::new(move |v| Some(vec2(x + v.x * s * squash, y + v.y * s * (2.0 - squash)))), colour: rgb(look.sung), alpha: shows }, 1.0, Blur::None);
+            let x = if j == 0 { mix(alone.x - 420.0 * (1.0 - come), rest.x, met) } else { mix(620.0, rest.y, land((t - meets) / 0.35)) };
+            let shows = if j == 0 { smooth((t - score.words[first].from) / 0.2) } else { smooth((t - meets) / 0.2) };
+            cx.stamp(set, Stand { size: s, way: flat(vec2(x, y), s, 0.0), colour: rgb(look.sung), alpha: shows }, 1.0, Blur::None);
         }
         return;
     }
@@ -154,26 +153,21 @@ pub(super) fn recoil(cx: &mut Cx, phrase: usize) {
     let wide = text.width + symbol.map_or(0.0, |_| 1.05);
     let size = 245.0f32.min(cx.half.x * 1.5 / wide);
     let side: f32 = if word % 2 == 0 { -1.0 } else { 1.0 };
-    // (In from the side on a slope, flat with a bounce, then open like a fan.)
-    let come = land(since / 0.16);
-    let flat_by = spring(since - 0.16, 0.2, 0.45);
-    let open = if text.letters.len() > 3 && rnd(word, 91) < 0.45 && word + 1 < score.words.len() && score.words[word + 1].from - w.from > 0.45 { spring(since - 0.3, 0.3, 0.6) } else { 0.0 };
-    let squash = 0.2 * (-(since - 0.16).max(0.0) * 14.0).exp() * ((since - 0.16).max(0.0) * 30.0).sin();
+    // (In from the side on a slope, flat, then open like a fan.)
+    let come = land(since / 0.35);
+    let flat_by = smooth((since - 0.35) / 0.3);
+    let open = if text.letters.len() > 3 && rnd(word, 91) < 0.45 && word + 1 < score.words.len() && score.words[word + 1].from - w.from > 0.45 { smooth((since - 0.3) / 0.5) } else { 0.0 };
     let slope = 0.25 * (1.0 - flat_by) * side;
     let reach = wide * size / 2.0;
     let place = |mid: Vec2| {
-        let x = (mid.x - if symbol.is_some() { 0.44 } else { 0.0 }) * size * (1.0 + 0.1 * open) * (1.0 + squash);
+        let x = (mid.x - if symbol.is_some() { 0.44 } else { 0.0 }) * size * (1.0 + 0.1 * open);
         let arc = (x / reach.max(1.0)).powi(2) * 62.0 * open;
-        let at = vec2(x, mid.y * size * (1.0 - squash) + arc - 25.0 * open + x * slope) + vec2(side * 760.0, 60.0) * (1.0 - come);
+        let at = vec2(x, mid.y * size + arc - 25.0 * open + x * slope) + vec2(side * 760.0, 60.0) * (1.0 - come);
         (at, slope.atan() + (x / reach.max(1.0)) * 0.3 * open)
     };
-    cx.spell(Some(word), &text, &|_, mid| { let (at, turn) = place(mid); Some((at, size * (1.0 - 0.1 * open), turn, rgb(look.sung), smooth(since / 0.05))) });
+    cx.spell(Some(word), &text, &|_, mid| { let (at, turn) = place(mid); Some((at, size * (1.0 - 0.1 * open), turn, rgb(look.sung), smooth(since / 0.2))) });
     if let Some(symbol) = symbol {
         let (at, turn) = place(vec2(text.width / 2.0 + 0.44, 0.0));
-        cx.stamp(&cx.sign(symbol), Stand { size: size * 0.82, way: flat(at, size * 0.82, turn), colour: rgb(look.sung), alpha: smooth(since / 0.05) }, 1.0, Blur::None);
-    }
-    for side in [-1.0, 1.0] {
-        let spark = vec2(side * (reach * 1.2 + 42.0), -120.0);
-        cx.out.fill(&sparkle(cx.on(spark), 30.0 * open.min(1.0) * cx.u), holo::a(rgb(look.mark), cx.fade));
+        cx.stamp(&cx.sign(symbol), Stand { size: size * 0.82, way: flat(at, size * 0.82, turn), colour: rgb(look.sung), alpha: smooth(since / 0.2) }, 1.0, Blur::None);
     }
 }

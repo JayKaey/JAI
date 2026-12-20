@@ -193,7 +193,7 @@ impl Kit {
                 let now = ((k.clock() + 3.0) * 10.0).clamp(0.0, slots as f32) as usize;
                 let Some(i) = (now..slots).chain(0..now).find(|&i| !done[i]) else { return };
                 done[i] = true;
-                frame_of(&song, &k, i as f32 / 10.0 - 3.0, 0.0);
+                frame_of(&song, &k, i as f32 / 10.0 - 3.0);
             }
         };
         // (Without a thread of their own the worlds stay unbuilt: the film shows its skies and players.)
@@ -734,15 +734,16 @@ impl Film {
         Film { song, kit }
     }
 
-    /// What the eye sees at `t` (s into the song), on the beat `kick` (0-1).
-    pub fn frame(&self, t: f32, kick: f32) -> Option<Frame> {
+    /// What the eye sees at `t` (s into the song).
+    pub fn frame(&self, t: f32) -> Option<Frame> {
         self.kit.clock.store(t.to_bits(), Ordering::Relaxed);
-        frame_of(&self.song, &self.kit, t, kick)
+        frame_of(&self.song, &self.kit, t)
     }
 }
 
-/// What the eye sees of `song` at `t`, on the beat `kick` (`Film::frame`; the worker's too).
-fn frame_of(song: &Song, kit: &Kit, t: f32, kick: f32) -> Option<Frame> {
+/// What the eye sees of `song` at `t` (`Film::frame`; the worker's too). The light never breathes
+/// with the beat (2026-12-20: a picture that pumps with the music draws the eye off the words).
+fn frame_of(song: &Song, kit: &Kit, t: f32) -> Option<Frame> {
     let first = song.lines.first()?;
     let i = song.at(t);
     let line = i.map_or(first, |i| &song.lines[i]);
@@ -752,15 +753,14 @@ fn frame_of(song: &Song, kit: &Kit, t: f32, kick: f32) -> Option<Frame> {
         None => crate::mc_film_tale::opening(&s, &song.title, &mut f),
         Some(_) => draw(&s, &mut f),
     }
-    // (The beat breathes in the light; after the last line the picture goes down to black.)
-    f.post.bloom *= 1.0 + 0.35 * kick;
+    // (After the last line the picture goes down to black.)
     if i == Some(song.lines.len() - 1) {
         f.post.fade = f.post.fade.max(smooth((t - line.until + 1.0) / 6.0));
     }
     // (A flash or a fade a line ends in dies away in the next one's first moments: cut off at the
     // cut, the picture jumped from white to the next scene.)
     if i.is_some_and(|i| i > 0) && t - line.from < 0.3 {
-        if let Some(was) = frame_of(song, kit, line.from - 1e-3, 0.0) {
+        if let Some(was) = frame_of(song, kit, line.from - 1e-3) {
             let k = 1.0 - smooth((t - line.from) / 0.3);
             if was.post.flash[3] * k > f.post.flash[3] {
                 f.post.flash = [was.post.flash[0], was.post.flash[1], was.post.flash[2], was.post.flash[3] * k];
@@ -833,7 +833,7 @@ pub(crate) mod tests {
     fn a_line_cut_into_phrases_is_one_line_and_a_verse_after_the_fall_is_later() {
         let words = vec![word("a", 1.0, 0, 0), word("b", 1.5, 1, 0), word("c", 4.0, 2, 0), word("d", 8.0, 3, 0)];
         let phrase = |first, from, line, place| Phrase { first, n: 1, from, until: from + 1.0, kind: Kind::World, letters: None, swapped: false, line, place: Some(place), chorus: false };
-        let score = Score { words, phrases: vec![phrase(0, 1.0, 0, Place::Wander), phrase(1, 1.5, 0, Place::Wander), phrase(2, 4.0, 1, Place::Fall), phrase(3, 8.0, 2, Place::Wander)], backdrop: None, between: None };
+        let score = Score { words, phrases: vec![phrase(0, 1.0, 0, Place::Wander), phrase(1, 1.5, 0, Place::Wander), phrase(2, 4.0, 1, Place::Fall), phrase(3, 8.0, 2, Place::Wander)], ..Score::default() };
         let song = Song::of(&score, "t");
         assert_eq!(song.lines.len(), 3);
         assert_eq!(song.lines[0].words.len(), 2);
@@ -890,9 +890,9 @@ pub(crate) mod tests {
         let mut worst = (1.0f32, 0.0f32);
         for k in -40..(end * 20.0) as i32 {
             let t = k as f32 / 20.0;
-            let Some(f) = film.frame(t, 0.0) else { continue };
+            let Some(f) = film.frame(t) else { continue };
             // (Only a word written in the last 0.6 s: an older one may be left behind as the eye moves on.)
-            let read: HashMap<u64, f32> = film.frame(t - 0.6, 0.0).map(|g| g.words.iter().map(|w| (w.id, w.reveal)).collect()).unwrap_or_default();
+            let read: HashMap<u64, f32> = film.frame(t - 0.6).map(|g| g.words.iter().map(|w| (w.id, w.reveal)).collect()).unwrap_or_default();
             let vp = crate::mc_render::view_projection(&f.camera, 16.0 / 9.0);
             for w in f.words.iter().filter(|w| w.reveal >= 0.99 && w.fill[3] >= 0.3 && read.get(&w.id).is_none_or(|r| *r < 0.99)) {
                 let m = &w.mask;
@@ -924,8 +924,8 @@ pub(crate) mod tests {
         let end = film.song.lines.last().map_or(0.0, |l| l.until) + 4.0;
         let mut t = -2.0;
         while t < end {
-            let a = film.frame(t, 0.3).expect("a frame");
-            let b = film.frame(t, 0.3).expect("a frame");
+            let a = film.frame(t).expect("a frame");
+            let b = film.frame(t).expect("a frame");
             assert_eq!((a.camera, a.sky, a.post), (b.camera, b.sky, b.post), "at {t}");
             assert_eq!((a.sprites.len(), a.words.len(), a.live[1].verts.len()), (b.sprites.len(), b.words.len(), b.live[1].verts.len()), "at {t}");
             assert!(a.camera.eye.iter().chain(&a.camera.at).all(|v| v.is_finite()), "at {t}");

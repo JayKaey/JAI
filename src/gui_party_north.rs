@@ -34,12 +34,6 @@ pub(super) fn lay(cx: &Cx, phrase: usize, face: Face, upper: bool, [wide, high, 
     out
 }
 
-/// A slab of stone about `c`, half as large as `h`, its upper left and lower right corners cut.
-fn slab(c: Vec2, h: Vec2) -> Vec<Vec2> {
-    let k = (h.y * 0.55).min(h.x * 0.3);
-    [(-h.x + k, -h.y), (h.x, -h.y), (h.x, h.y - k), (h.x - k, h.y), (-h.x, h.y), (-h.x, -h.y + k)].map(|(x, y)| c + vec2(x, y)).to_vec()
-}
-
 /// A letter's cut edge, as far as `part` of each of its lines (0-1) has been traced: straight
 /// pieces, as a chisel leaves them. Returns where the chisel stands.
 fn trace(cx: &mut Cx, shape: &Shape, part: f32, width: f32, colour: Color32, onto: &dyn Fn(Vec2) -> Pos2) -> Option<Pos2> {
@@ -55,53 +49,38 @@ fn trace(cx: &mut Cx, shape: &Shape, part: f32, width: f32, colour: Color32, ont
     tip
 }
 
-/// Immigrant Song's own: each word is a slab of ice that is cut into letter by letter, stroke by
+/// Immigrant Song's own: each word is cut into the dark letter by letter, stroke by
 /// stroke in the order of the letters, chips flying from the chisel; the cut letters hold frost
-/// that glints, and the word being sung blazes ice-white. The words to come are blank slabs.
+/// that glints, and the word being sung blazes ice-white. The words to come stand dim.
 pub(super) fn runes(cx: &mut Cx, phrase: usize) {
+    super::rock::carry(cx, phrase, runes_line);
+}
+
+fn runes_line(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
     let laid = lay(cx, phrase, cx.face(), true, [(half.x * 1.5).min(1400.0), (half.y * 1.2).min(900.0), 1.14, 0.0]);
-    let (ice, deep, sung, mark, rest) = (rgb(cx.look.past), rgb(cx.look.depth), rgb(cx.look.sung), rgb(cx.look.mark), holo::mix(rgb(cx.look.past), rgb(cx.look.sung), 0.3));
+    let (ice, deep, sung, rest) = (rgb(cx.look.past), rgb(cx.look.depth), rgb(cx.look.sung), holo::mix(rgb(cx.look.past), rgb(cx.look.sung), 0.3));
     let on = |v: Vec2| mid + v * u;
     for (k, l) in laid.iter().enumerate() {
         let w = &score.words[l.j];
         let since = t - w.from;
-        // (Each slab slams down into its place, one after another as the line begins.)
+        // (Each word eases down into its place, one after another as the line begins.)
         let come = ((t - p.from + 0.12 - 0.035 * k as f32) / 0.2).clamp(0.0, 1.0).max(if since > -0.1 { 1.0 } else { 0.0 });
         if come <= 0.0 {
             continue;
         }
         let sung_now = since >= 0.0;
         let heat = if !sung_now { 0.0 } else if t < w.to + 0.1 { 1.0 } else { (-(t - w.to - 0.1) / 0.7).exp() };
-        let size = l.size * (1.0 + 0.07 * (1.0 - spring(since, 0.2, 0.55)));
-        let at = l.at + vec2(0.0, -70.0 * (1.0 - come).powi(3));
+        let size = l.size;
+        let at = l.at + vec2(0.0, -24.0 * (1.0 - come).powi(3));
         let [up, down] = l.text.reach();
-        let c = at + vec2(0.0, (down - up) / 2.0 * size);
-        let h = vec2(l.text.width * size / 2.0 + 0.2 * size, (up + down) / 2.0 * size + 0.12 * size);
-        let edge: Vec<Pos2> = slab(c, h).into_iter().map(on).collect();
         let a = come * fade;
-        if heat > 0.02 {
-            cx.out.haze(holo::a(mark, 0.22 * heat * a), &|x| ellipse(on(c), vec2(h.x + 0.35 * size * x, h.y + 0.3 * size * x) * u * 1.15, 24));
-        }
-        cx.out.fill(&edge, holo::a(deep, (0.13 + 0.17 * heat) * a));
-        cx.out.stroke(&edge, true, 1.5 * u, holo::mix(deep, sung, 0.4 + 0.6 * heat).gamma_multiply((0.4 + 0.5 * heat + 0.3 * cx.kick * heat) * a));
-        // (The grain of the stone: two slanting scratches.)
-        for s in 0..2 {
-            let (y0, x0) = (-0.7 + 0.9 * rnd(l.j, 80 + s), -0.8 + 1.0 * rnd(l.j, 84 + s));
-            cx.out.stroke(&[on(c + vec2(h.x * x0, h.y * y0)), on(c + vec2(h.x * (x0 + 0.35), h.y * (y0 + 0.5)))], false, 1.0 * u, holo::a(ice, 0.16 * a));
-        }
         if !sung_now {
             // (The word to come: its letters only marked on the blank.)
             let onto = |v: Vec2| Some(on(at + v * size));
-            cx.out.outline(&l.text, size * u, holo::a(rgb(cx.look.next), 0.8 * a), 1.2 * u, 1.0, &onto);
+            cx.out.word(&l.text, size * u, holo::a(rest, 0.5 * a), Blur::None, &|_, _| Some(STILL), &onto);
             continue;
-        }
-        if since < 0.3 {
-            // (The blow of the first stroke runs out as a ring over the slab.)
-            let s = since / 0.3;
-            let ring: Vec<Pos2> = slab(c, h * (1.0 + 0.45 * s)).into_iter().map(on).collect();
-            cx.out.stroke(&ring, true, 2.0 * u, holo::a(sung, 0.7 * (1.0 - s) * fade));
         }
         let n = l.text.letters.len().max(1);
         let span = ((w.to - w.from) * 0.75).clamp(0.12, 0.34);
@@ -143,7 +122,7 @@ pub(super) fn runes(cx: &mut Cx, phrase: usize) {
             }
             // (Frost in the cuts: a glint that comes and goes.)
             if cutting >= 1.0 && rnd(l.j * 9 + i, 99) < 0.6 {
-                let glint = (t * 2.1 + rnd(l.j * 9 + i, 100) * TAU).sin().max(0.0).powi(8);
+                let glint = (t * 0.9 + rnd(l.j * 9 + i, 100) * TAU).sin().max(0.0).powi(8);
                 let pts = &shape.cut(0.006).points;
                 if glint > 0.04 && !pts.is_empty() {
                     let spot = pos(pts[(rnd(l.j * 9 + i, 101) * pts.len() as f32) as usize % pts.len()]);
@@ -168,19 +147,19 @@ fn mood(cx: &Cx) -> (f32, f32, f32) {
 /// One curtain of light hanging across the sky: its foot a wavy line, its rays standing up from it
 /// and rising with the bands, from the green of its foot to the violet at its top.
 fn curtain(cx: &mut Cx, k: usize, power: f32) {
-    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
+    // (The lights drift at a quarter of the clock's pace.)
+    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t * 0.25);
     let [green, violet, ice] = cx.look.glow.map(rgb);
     let (kf, top) = (k as f32, -half.y);
-    let loud: Vec<f32> = (0..96).map(|i| cx.loud(i as f32 / 95.0 * 0.7)).collect();
     cx.out.net(96, 7, &|a, b| {
         let x = (a * 2.0 - 1.0) * half.x * 1.1;
         let foot = top * (0.34 + 0.16 * kf) + 46.0 * (a * 3.1 + t * 0.35 + kf * 2.0).sin() + 22.0 * (a * 8.0 - t * 0.8 + kf).sin();
         let ray = (0.5 + 0.5 * (a * 150.0 + kf * 3.0 + 2.2 * (t * 0.6 + a * 5.0).sin()).sin()).powf(1.6) * (0.55 + 0.45 * (a * 23.0 - t * 0.5 + kf * 5.0).sin());
-        let tall = half.y * (0.38 + 0.26 * loud[(a * 95.0).round() as usize] + 0.14 * kick) * (0.55 + 0.45 * ray);
+        let tall = half.y * (0.46 + 0.14 * (a * 6.0 + t * 0.15 + kf * 1.7).sin()) * (0.55 + 0.45 * ray);
         let sway = 40.0 * b * (a * 5.0 + t * 0.9 + kf).sin();
         let colour = holo::mix(holo::mix(green, ice, 0.25 * ray), violet, b.powf(0.8));
-        let alpha = power * (0.25 + 1.1 * ray) * (1.0 - b).powf(1.4) * (0.4 + 0.5 * smooth(1.0 - b * 4.0)) * (0.5 + 0.9 * kick);
-        (mid + vec2(x + sway, foot - b * tall) * u, holo::a(colour, alpha.min(0.6)))
+        let alpha = power * (0.25 + 1.1 * ray) * (1.0 - b).powf(1.4) * (0.4 + 0.5 * smooth(1.0 - b * 4.0)) * 0.65;
+        (mid + vec2(x + sway, foot - b * tall) * u, holo::a(colour, alpha.min(0.5)))
     });
 }
 
@@ -210,10 +189,28 @@ fn longship(cx: &mut Cx, at: Vec2, sc: f32, tilt: f32) {
     }
 }
 
-/// Curtains of northern lights over a dark sea, ice floes, a longship, snow: the lights surge on
-/// every hit, rise in a chorus and fan out above the whole sky in a long solo.
+/// Elder Futhark strokes, each glyph a few lines in a box a unit wide and a unit high about its
+/// middle (x across, y down): the rune of wealth, the aurochs, the giant, the god, the ride, the
+/// torch, the gift, joy, hail, need, ice, the year.
+const GLYPHS: [&[&[(f32, f32)]]; 12] = [
+    &[&[(-0.3, 0.5), (-0.3, -0.5), (0.3, -0.1)], &[(-0.3, 0.0), (0.3, -0.5)]],
+    &[&[(-0.3, 0.5), (-0.3, -0.5), (0.3, 0.0), (0.3, 0.5)]],
+    &[&[(-0.3, -0.5), (-0.3, 0.5)], &[(-0.3, -0.25), (0.3, 0.0), (-0.3, 0.25)]],
+    &[&[(-0.3, -0.5), (-0.3, 0.5)], &[(-0.3, -0.3), (0.3, 0.0)], &[(-0.3, 0.0), (0.3, 0.3)]],
+    &[&[(-0.3, -0.5), (-0.3, 0.5)], &[(-0.3, -0.5), (0.3, -0.2), (-0.3, 0.1), (0.3, 0.5)]],
+    &[&[(0.3, -0.4), (-0.3, 0.0), (0.3, 0.4)]],
+    &[&[(-0.3, -0.4), (0.3, 0.4)], &[(0.3, -0.4), (-0.3, 0.4)]],
+    &[&[(-0.3, -0.5), (-0.3, 0.5)], &[(-0.3, -0.5), (0.3, -0.25), (-0.3, 0.0)]],
+    &[&[(-0.3, -0.5), (-0.3, 0.5)], &[(0.3, -0.5), (0.3, 0.5)], &[(-0.3, -0.15), (0.3, 0.15)]],
+    &[&[(0.0, -0.5), (0.0, 0.5)], &[(-0.3, -0.2), (0.3, 0.2)]],
+    &[&[(0.0, -0.5), (0.0, 0.5)]],
+    &[&[(-0.3, -0.4), (0.0, 0.0), (-0.3, 0.4)], &[(0.3, -0.4), (0.0, 0.0), (0.3, 0.4)]],
+];
+
+/// Curtains of northern lights over a dark sea, ice floes, a longship, snow: the lights rise
+/// in a chorus and fan out above the whole sky in a long solo.
 pub(super) fn aurora(cx: &mut Cx) {
-    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
+    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
     let (power, chorus, solo) = mood(cx);
     let [green, violet, ice] = cx.look.glow.map(rgb);
     let star = rgb(cx.look.sung);
@@ -221,6 +218,7 @@ pub(super) fn aurora(cx: &mut Cx) {
     let hor = half.y * 0.76;
     let sc = (half.x.min(half.y * 1.3) / 900.0).clamp(0.3, 1.0) * 1.7;
     let lights = power * (0.55 + 0.3 * chorus + 0.15 * solo);
+    cx.ground(rgb(cx.look.ground));
     // (Stars, faint and twinkling, high above.)
     for s in 0..34 {
         let (x, y) = ((rnd(s, 1) * 2.0 - 1.0) * half.x, -half.y * (0.15 + 0.82 * rnd(s, 2)));
@@ -236,11 +234,11 @@ pub(super) fn aurora(cx: &mut Cx) {
     if solo > 0.01 {
         let top = on(0.0, -half.y * 1.05);
         for s in 0..16 {
-            let a = PI * (0.12 + 0.76 * s as f32 / 15.0) + 0.1 * (t * 0.5 + s as f32).sin();
-            let (dir, reach) = (Vec2::angled(a), half.y * (1.1 + 0.4 * cx.loud(s as f32 / 16.0)));
+            let a = PI * (0.12 + 0.76 * s as f32 / 15.0) + 0.1 * (t * 0.12 + s as f32).sin();
+            let (dir, reach) = (Vec2::angled(a), half.y * (1.3 + 0.1 * (t * 0.2 + s as f32).sin()));
             cx.out.net(2, 5, &|x, y| {
                 let side = vec2(-dir.y, dir.x) * (x - 0.5) * (14.0 + 90.0 * y) * u;
-                (top + dir * reach * y * u + side, holo::a(holo::mix(violet, green, y), solo * 0.3 * (1.0 - y).powi(2) * (0.6 + kick)))
+                (top + dir * reach * y * u + side, holo::a(holo::mix(violet, green, y), solo * 0.3 * (1.0 - y).powi(2) * 0.8))
             });
         }
     }
@@ -249,10 +247,21 @@ pub(super) fn aurora(cx: &mut Cx) {
     cx.out.net(2, 4, &|a, y| (on((a * 2.0 - 1.0) * half.x * 1.1, hor + y * (half.y - hor + 20.0)), holo::a(holo::mix(green, violet, y), 0.1 * lights * (1.0 - y))));
     for s in 0..14 {
         let x = (s as f32 / 13.0 * 2.0 - 1.0) * half.x * 1.05 + 14.0 * (t * 0.9 + s as f32 * 2.0).sin();
-        let len = (half.y - hor) * (0.5 + 0.7 * cx.loud(s as f32 / 14.0) + 0.3 * kick);
+        let len = (half.y - hor) * (0.8 + 0.2 * (t * 0.3 + s as f32 * 0.9).sin());
         let wide = 5.0 + 9.0 * rnd(s, 7);
         let colour = if s % 3 == 0 { violet } else { green };
         cx.out.net(2, 5, &|a, b| (on(x + (a - 0.5) * wide * (1.0 + b) + 3.0 * (b * 5.0 + t * 1.5 + s as f32).sin(), hor + 6.0 + b * len), holo::a(colour, 0.22 * lights * (1.0 - b) * (0.5 + 0.5 * (t * 1.7 + s as f32).sin().abs()))));
+    }
+    // (Runes carved low in the frame, still: a row of straight strokes, dark in the cut with a pale edge.)
+    for (k, glyph) in GLYPHS.iter().enumerate() {
+        let x = (k as f32 / (GLYPHS.len() - 1) as f32 * 2.0 - 1.0) * half.x * 0.62;
+        let size = 22.0 * sc.max(1.0);
+        for (colour, by, width) in [(holo::a(Color32::BLACK, 0.5), vec2(1.5, 2.0), 3.4), (holo::a(ice, 0.4), Vec2::ZERO, 2.0)] {
+            for line in glyph.iter() {
+                let pts: Vec<Pos2> = line.iter().map(|(gx, gy)| on(x + by.x + gx * size, half.y * 0.85 + by.y + gy * size * 1.5)).collect();
+                cx.out.stroke(&pts, false, width * u, colour);
+            }
+        }
     }
     // (Floes of ice drifting by, lit along their tops.)
     for s in 0..6 {
@@ -267,16 +276,16 @@ pub(super) fn aurora(cx: &mut Cx) {
     // (The longship, sailing on for the whole song, rising and falling on the swell.)
     let span = 2.0 * half.x + 600.0;
     let x = (t * 15.0 + 0.45 * span).rem_euclid(span) - half.x - 300.0;
-    let swell = 6.0 * sc * (t * 1.5).sin() * (0.7 + 0.8 * chorus);
+    let swell = 6.0 * sc * (t * 0.8).sin() * (0.7 + 0.8 * chorus);
     cx.out.haze(holo::a(ice, 0.26 * lights), &|q| ellipse(on(x, hor - 40.0 * sc), vec2(200.0 * sc * (0.8 + 0.5 * q), 90.0 * sc * (0.6 + q)) * u, 20));
-    longship(cx, vec2(x, hor + swell), sc, 0.035 * (t * 1.1).sin());
+    longship(cx, vec2(x, hor + swell), sc * 0.6, 0.035 * (t * 0.6).sin());
     // (Snow drifting across in two depths, blown harder in a chorus.)
-    for s in 0..60 {
+    for s in 0..32 {
         let near = rnd(s, 13) < 0.35;
-        let (fall, drift) = if near { (70.0 + 50.0 * rnd(s, 14), 40.0) } else { (28.0 + 20.0 * rnd(s, 14), 16.0) };
+        let (fall, drift) = if near { (36.0 + 20.0 * rnd(s, 14), 20.0) } else { (16.0 + 10.0 * rnd(s, 14), 8.0) };
         let x = ((rnd(s, 15) - t * drift / (2.3 * half.x)).rem_euclid(1.0) * 2.0 - 1.0) * half.x * 1.15 + 18.0 * (t * 0.7 + s as f32).sin() * (1.0 + chorus);
         let y = ((rnd(s, 16) + t * fall / (2.2 * half.y)).rem_euclid(1.0) * 2.0 - 1.0) * half.y * 1.05;
         let r = if near { 2.6 + 1.8 * rnd(s, 17) } else { 1.2 + 0.9 * rnd(s, 17) };
-        cx.out.fill(&haze_ring(on(x, y), r * u), holo::a(star, if near { 0.5 } else { 0.3 } * power.max(0.3)));
+        cx.out.fill(&haze_ring(on(x, y), r * u), holo::a(star, if near { 0.5 } else { 0.3 } * power.max(0.3) * (0.3 + 0.7 * smooth((x.abs() / half.x - 0.25) / 0.5))));
     }
 }

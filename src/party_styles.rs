@@ -158,10 +158,19 @@ pub enum Kind {
     /// Red and gold capitals slammed down by a repulsor's blast, a ring of its light round each
     /// (Back In Black's chorus).
     Repulsor,
+    /// A marquee's capitals lit in warm tungsten under the spotlights of an arena (Juke Box
+    /// Hero's).
+    Marquee,
+    /// Condensed comic lettering in narrative captions, and inked words of impact whose red and
+    /// blue are printed a hair apart (Loser's).
+    Comic,
+    /// Title cards in wide-spaced capitals that cut to the end credits in the chorus (What I've
+    /// Done's).
+    Credits,
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 71] = [
+const NAMES: [(Kind, &str); 74] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -233,6 +242,9 @@ const NAMES: [(Kind, &str); 71] = [
     (Kind::Mirrorball, "Mirror Ball"),
     (Kind::Visor, "Visor"),
     (Kind::Repulsor, "Repulsor"),
+    (Kind::Marquee, "Marquee"),
+    (Kind::Comic, "Comic"),
+    (Kind::Credits, "Credits"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.
@@ -240,22 +252,31 @@ pub const EVERY: &str = "Every style";
 pub const GLOWING: &str = "Glow styles";
 
 /// The styles made for the glow: where Sir has chosen nothing, every other turn is one of them.
-pub const GLOW: [Kind; 7] = [Kind::Reel, Kind::FisheyeVisual, Kind::Ship, Kind::Fisheye, Kind::Torque, Kind::Warp, Kind::Visual];
+pub const GLOW: [Kind; 6] = [Kind::Reel, Kind::FisheyeVisual, Kind::Ship, Kind::Fisheye, Kind::Torque, Kind::Visual];
 
-/// The others that come up then: those that are read across a room.
-const OTHERS: [Kind; 29] = [
-    Kind::Prism, Kind::Echo, Kind::Elastic, Kind::Scatter, Kind::Portal, Kind::Rush, Kind::Mosaic, Kind::Slant, Kind::Recoil, Kind::Glide, Kind::Flex, Kind::Broadside, Kind::Stomp, Kind::Hinge,
-    Kind::Orbit, Kind::Tunnel, Kind::Spiral, Kind::Kaleidoscope, Kind::Ticker, Kind::Ribbons, Kind::Poster, Kind::Stickers, Kind::Blocks, Kind::Tumble,
-    Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign, Kind::Equaliser,
+/// The others that come up then: those that are read across a room. None of them stands its
+/// words on a label, a plate, a pill or tape, and none rushes rings at Sir (Sir, 2026-12-20: such
+/// a box looked pasted onto the scene); those come only where Sir chooses them by name.
+const OTHERS: [Kind; 17] = [
+    Kind::Prism, Kind::Echo, Kind::Rush, Kind::Slant, Kind::Recoil, Kind::Glide, Kind::Flex, Kind::Stomp, Kind::Hinge, Kind::Spiral, Kind::Ticker, Kind::Poster, Kind::Blocks,
+    Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign,
+];
+
+/// The styles that stand their words in a box, on a plate, a card, a label or tape, or rush rings
+/// or bars at Sir: no show, no scene and no mix wears one, only Sir where he chooses it by name.
+#[cfg(test)]
+pub(crate) const BOXED: [Kind; 18] = [
+    Kind::Warp, Kind::Elastic, Kind::Scatter, Kind::Portal, Kind::Mosaic, Kind::Clippings, Kind::Storyboard, Kind::Broadside, Kind::Typeset, Kind::Highlighter, Kind::Cutscene, Kind::Ribbons,
+    Kind::Stickers, Kind::Tumble, Kind::Kaleidoscope, Kind::Tunnel, Kind::Iris, Kind::Equaliser,
 ];
 
 /// Those in which the line stands while its words come: what is sung quickly can be read in them.
 /// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
 /// that never came to rest: Sir, 2026-12-17.)
-pub(crate) const CALM: [Kind; 37] = [
+pub(crate) const CALM: [Kind; 40] = [
     Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
     Kind::Forge, Kind::Vinyl, Kind::Brushwork, Kind::Pow, Kind::Deal, Kind::Slam, Kind::Bolt, Kind::Fuse, Kind::Toll, Kind::Claw, Kind::Runes, Kind::Sand, Kind::March, Kind::Aria, Kind::Vines,
-    Kind::Floor, Kind::Pulse, Kind::Polygon, Kind::Diagonal, Kind::Frost, Kind::Spotlight, Kind::Mirrorball, Kind::Visor, Kind::Repulsor,
+    Kind::Floor, Kind::Pulse, Kind::Polygon, Kind::Diagonal, Kind::Frost, Kind::Spotlight, Kind::Mirrorball, Kind::Visor, Kind::Repulsor, Kind::Marquee, Kind::Comic, Kind::Credits,
 ];
 
 impl Kind {
@@ -552,15 +573,43 @@ pub enum Backdrop {
     Dancefloor,
     /// The inside of an iron suit's helmet: its visor's readouts, the arc reactor, the sky it flies.
     Helmet,
+    /// An arena seen from backstage: velvet dark, a jukebox's chrome arch, spotlights from above.
+    Jukebox,
+    /// A city's roofs at dusk, webs in the corners, the shadows printed in dots.
+    Rooftops,
+    /// A cinema's screen between black bars, in film grain and drifting smoke.
+    Cinema,
     /// A scene the kit draws from the song's recipe (`party_scenes`, by its show's title).
     Scene(&'static str),
 }
 
-impl Backdrop {
-    /// Whether it carries the breaks between words itself: the card there stays a caption.
-    pub fn owns_breaks(self) -> bool {
-        matches!(self, Backdrop::Scene(_) | Backdrop::Helmet)
-    }
+/// Where a song's words stand on the screen (`Score::stage`), so the scene of a song is composed
+/// round them: the whole screen; a column at one side with the scene beside it; the lower third,
+/// as a subtitle; the upper part, as a headline; or the picture between a cinema screen's black
+/// bars. A tall screen stacks what a wide one sets side by side.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Stage {
+    #[default]
+    Whole,
+    Left,
+    Right,
+    Low,
+    High,
+    Cinema,
+}
+
+/// How a phrase goes as the next one comes (`Score::exit`): one way or another by the phrase, as
+/// the styles in turn have it; or only fading; sliding aside; dropping away; the eye coming closer
+/// through it; or going back from it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
+pub enum Exit {
+    #[default]
+    Any,
+    Fade,
+    Slide,
+    Drop,
+    Closer,
+    Back,
 }
 
 /// Where in a song a moment stands, for what stands behind its words (`Score::part`): before its
@@ -616,13 +665,16 @@ pub struct Phrase {
 }
 
 /// A song's words as they are shown, and, where the song has a show of its own (`party_shows`),
-/// what stands behind them all and where the world of blocks is while nothing is sung.
+/// what stands behind them all, where the world of blocks is while nothing is sung, where on the
+/// screen the words stand and how a phrase goes.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Score {
     pub words: Vec<Word>,
     pub phrases: Vec<Phrase>,
     pub backdrop: Option<Backdrop>,
     pub between: Option<Place>,
+    pub stage: Stage,
+    pub exit: Exit,
 }
 
 /// A word stands on the screen this much before it is sung (s): its entrance lands on it.
@@ -750,10 +802,9 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
     }
     // (Whether a style that begins with phrase `i` will have quick words to show.)
     let ahead = |i: usize| (i..written.len()).take_while(|j| written[*j] - written[i] < TURN).any(|j| quick[j]);
-    // (Where Sir keeps a few styles alone, there may be none for quick words among them.)
+    // (Where Sir keeps a few styles alone, there may be too few for quick words among them.)
     let mut calm: Vec<Kind> = turns.iter().copied().filter(|k| CALM.contains(k)).collect();
-    // (Half of the calm styles every look shares: the 17 of the shows of their own aside.)
-    if calm.len() <= (CALM.len() - 17) / 2 {
+    if calm.iter().collect::<std::collections::HashSet<_>>().len() < 3 {
         calm = turns.to_vec();
     }
     // (Every turn has a card in both packs: words timed later change the style of no other turn.)
@@ -1281,6 +1332,15 @@ mod tests {
         assert_eq!((Kind::named(""), Kind::named("fish eye"), Kind::named("purple")), (None, Some(Kind::Fisheye), None));
         assert_eq!((Kind::named("neon signs"), Kind::named("Sticker"), Kind::named("equalizer")), (Some(Kind::NeonSign), Some(Kind::Stickers), Some(Kind::Equaliser)));
         assert_eq!(score("", seed("A Song", "Max Mustermann")), score("", seed(" a song", "MAX MUSTERMANN")), "a song always looks the same");
+    }
+
+    /// No show and no mix stands its words in a box or rushes rings at Sir (2026-12-20).
+    #[test]
+    fn no_show_and_no_mix_stands_its_words_in_a_box() {
+        let worn = crate::party_shows::SHOWS.iter().flat_map(|s| s.verse.iter().chain(s.chorus).chain(&s.last)).map(|s| s.0);
+        for kind in worn.chain(Kind::turns("")).chain(Kind::turns(GLOWING)) {
+            assert!(!BOXED.contains(&kind), "{kind:?}");
+        }
     }
 
     /// Quick words come in a style that can be read at their pace, all through the turn it has.

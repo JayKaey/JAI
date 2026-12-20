@@ -27,51 +27,46 @@ pub(super) fn laid(cx: &Cx, phrase: usize, upper: bool, [wide, high]: [f32; 2]) 
         let full = text(face, &words[range.clone()].join(" ")).width;
         for i in range.clone() {
             let own = text(face, words[i]);
-            let x = (text(face, &words[range.start..=i].join(" ")).width - (own.width + full) / 2.0) * size;
+            // (A little more than the face's space between the words.)
+            let gap = 0.1 * (i - range.start) as f32;
+            let x = (text(face, &words[range.start..=i].join(" ")).width + gap - (own.width + full + 0.1 * (range.len() - 1) as f32) / 2.0) * size;
             out.push(Laid { j: p.first + i, text: own, at: vec2(x, dy), size });
         }
     }
     out
 }
 
-/// How loud the low and middle of the music is (0-1).
-pub(super) fn swell(cx: &Cx) -> f32 {
-    (cx.loud(0.1) + cx.loud(0.3) + cx.loud(0.5)) / 3.0
-}
-
 /// Gilded capitals that rise from the footlights and hang under the arch, swaying: the sung word
-/// catches a spotlight from above, the rest stand in softer gold, and the whole line breathes with
-/// the music, slow and soft when it is quiet, larger and brighter when it is loud. The words to
-/// come are faint outlines; a gilt rule with a diamond lies under the line.
+/// catches a spotlight from above, the rest stand in softer gold, and the whole line breathes
+/// slowly by the clock. The words to
+/// come stand in the same place in a dim gold; a gilt rule with a diamond lies under the line.
 pub(super) fn aria(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
     let gold = rgb(cx.look.sung);
     let paper = cx.bright();
-    let loud = swell(cx);
+    let loud = 0.5 + 0.5 * (t * 0.25).sin();
     let laid = laid(cx, phrase, true, [(half.x * 1.38).min(1240.0), half.y * 0.8]);
-    let sway = vec2((t * 0.55).sin() * (4.0 + 8.0 * loud), 0.0);
+    let sway = vec2((t * 0.2).sin() * (3.0 + 5.0 * loud), 0.0);
     let breath = 1.0 + 0.045 * loud;
     let (mut low, mut wide) = (f32::MIN, 1.0f32);
     for l in &laid {
         let w = &score.words[l.j];
         let since = t - w.from;
-        let bob = vec2(0.0, (t * 0.8 + l.j as f32 * 0.9).sin() * (2.0 + 5.0 * loud));
-        let at = l.at * breath + sway + bob;
+        let at = l.at * breath + sway;
         low = low.max(at.y + l.text.reach()[1] * l.size * breath);
         wide = wide.max(at.x.abs() + l.text.width * l.size * 0.5);
+        let size = l.size * breath;
         if since < 0.0 {
-            let size = l.size * breath;
-            cx.out.outline(&l.text, size * u, holo::a(gold, 0.22 * fade * smooth((t - p.from) / 0.3)), 1.3 * u, 1.0, &|v| Some(mid + (at + v * size) * u));
+            // (Waiting in a dim gold, readable, in the size it will be sung in.)
+            let onto = |v: Vec2| Some(mid + (at + v * size) * u);
+            cx.out.word(&l.text, size * u, holo::a(gold, 0.4 * fade * smooth((t - p.from) / 0.3)), Blur::None, &|_, _| Some(STILL), &onto);
             continue;
         }
         let now = l.j == word;
-        // (It rises out of the dark below the footlights, and settles with a little overshoot.)
-        let rise = spring(since, 0.55, 0.62);
-        let size = l.size * breath * (1.0 + if now { 0.05 * cx.kick } else { 0.0 });
-        let at = at + vec2(0.0, 70.0 * (1.0 - rise));
-        let come = smooth(since / 0.2) * fade;
+        // (It brightens out of the dim gold it waited in.)
+        let come = (0.4 + 0.6 * smooth(since / 0.25)) * fade;
         let [up, down] = l.text.reach();
         let onto = |v: Vec2| Some(mid + (at + v * size) * u);
         let body = gold;
@@ -124,7 +119,7 @@ pub(super) fn lit(cx: &Cx) -> (f32, f32) {
 }
 
 /// A theatre: crimson velvet curtains at both sides with their folds, tied back and fringed, a
-/// valance and a gilded arch above, footlights along the bottom that follow the bands, a spotlight
+/// valance and a gilded arch above, footlights along the bottom, glowing in a slow wave, a spotlight
 /// and its pool on the stage. The curtains part and the light grows in the loud parts; in a
 /// solo two beams cross over the stage.
 pub(super) fn theatre(cx: &mut Cx) {
@@ -132,7 +127,7 @@ pub(super) fn theatre(cx: &mut Cx) {
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
     let (gold, red, deep, ground) = (rgb(cx.look.sung), rgb(cx.look.past), rgb(cx.look.depth), rgb(cx.look.ground));
     let (energy, solo) = lit(cx);
-    let open = (energy * 0.85 + 0.3 * swell(cx)).clamp(0.0, 1.0);
+    let open = (energy * 0.9 + 0.1 * (0.5 + 0.5 * (t * 0.2).sin())).clamp(0.0, 1.0);
     let edge = half.x * (0.74 + 0.2 * open);
     // (The hall behind the stage: a soft gold in the middle that grows with the light.)
     cx.out.haze(holo::a(holo::mix(gold, red, 0.5), 0.03 + 0.09 * open), &|x| ellipse(on(0.0, -0.1 * half.y), vec2(half.x * 0.9, half.y * 0.8) * (0.3 + 0.7 * x) * u, 28));
@@ -199,11 +194,12 @@ pub(super) fn theatre(cx: &mut Cx) {
     let d = 17.0 * u;
     cx.out.fill(&[key + vec2(0.0, -d), key + vec2(d, 0.0), key + vec2(0.0, d), key + vec2(-d, 0.0)], holo::a(gold, 0.8));
     cx.out.haze(holo::a(gold, 0.3 + 0.3 * open), &|x| haze_ring(key, (14.0 + 60.0 * x) * u));
-    // (The footlights: one lamp to a stretch of the bands, bright as that stretch is loud.)
+    // (The footlights: a slow wave of light travels along the row.)
     let n = 23;
     for k in 0..n {
         let x = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * half.x * 0.97;
-        let lamp = 0.4 + 0.6 * cx.loud(k as f32 / (n - 1) as f32);
+        // (The whole row breathes together, once in seven seconds.)
+        let lamp = 0.8 + 0.2 * (t * 0.9).sin();
         let c = on(x, half.y - 20.0);
         cx.out.haze(holo::a(gold, 0.55 * lamp), &|s| haze_ring(c, (6.0 + 34.0 * s) * u));
         cx.out.fill(&circle(c, 5.0 * u), holo::mix(gold, Color32::WHITE, 0.5 * lamp));

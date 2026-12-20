@@ -27,6 +27,12 @@ Finish every task with this checklist:
    - Run `git grep --cached -n -i -E -f .claude/private-words.txt` (the untracked word list) and check new fixtures for real names, places, logins, IDs or tokens. Read each hit, and don't push personal data. Three known hits are harmless: a crate name in `Cargo.lock` and a video file extension in `disk_map.rs` and `bg_media.rs`.
    - Push with `GCM_INTERACTIVE=never GIT_TERMINAL_PROMPT=0`, so a missing login fails instead of opening a sign-in window.
    - Never force-push, and never push `claude/*`, `worktree-agent-*` or `refs/original/` refs.
+6. Install the new version on the owner's PC, every time (the owner, 2026-12-20: "always install it on my PC"; "Just make it so that my PC has the features"). It needs no test round of its own. On Linux he runs from `~/.local/share/jai`, which his menu and autostart entries start:
+   - Build in the main checkout with `WHISPER_DONT_GENERATE_BINDINGS=1 CARGO_TARGET_DIR=~/.cache/jai-target cargo build --release`, or take the release build of this version you already made.
+   - Ask the running J.A.I. to quit, as the setup does: `busctl --user call org.jai.JAI /org/jai/JAI org.jai.JAI Quit`. If he is still there after 45 s, `kill` his own process id. Never stop a systemd unit for him: the Claude app he started lives on in his `app-jai@autostart.service`, and stopping it ends the Claude session.
+   - Keep the old program (`cp -p jai jai.prev`), copy the new one in as `jai.new` and `mv` it over `jai`.
+   - Start him in a unit of his own, as his autostart does, so he outlives the Claude session: `systemd-run --user --collect --unit=app-jai@$(date +%s).service --slice=app.slice -p Type=exec -p ExitType=cgroup -p TimeoutStopSec=5s -p PartOf=graphical-session.target -p After=graphical-session.target --working-directory=$HOME/.local/share/jai $HOME/.local/share/jai/jai`. His log's start line names the version (`J.A.I. vx.y.z`).
+   - On Windows, `.\build.bat` and start the new `JAI.exe`, as Build and test describes.
 
 ## Build and test
 

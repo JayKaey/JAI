@@ -5,156 +5,49 @@ use super::*;
 
 // ------------------------------------------------------------------------- constellation ----
 
-/// Words on a screen of lamps: they climb over one another, run along an arch, or stand about an
-/// eye that opens for them; what is sung glows.
+/// Words that climb a stair of their own, or stand at the four corners of the screen, or one by one
+/// in the middle; what is sung glows.
 pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     let p = &score.phrases[phrase];
     let own = cx.own(phrase, 6);
     let word = own.end - 1;
-    // (On the lamps the gold is a yellow.)
+    // (On a light ground the gold is a yellow.)
     let gold = holo::mix(rgb(look.past), Color32::from_rgb(0xE8, 0xE0, 0x30), if cx.bright() { 0.3 } else { 0.0 });
-    let (sung, past, ground) = (rgb(look.sung), gold, rgb(look.ground));
-    let (wide, dark) = (cx.half.x / 889.0, if cx.bright() { Color32::from_rgb(0x3A, 0x12, 0x04) } else { ground });
-    type Place<'a> = Box<dyn Fn(Letter, Vec2) -> Option<(Vec2, f32, f32, Color32, f32)> + 'a>;
-    let mut lit: Vec<(std::rc::Rc<Text>, Place)> = Vec::new();
-    let face = cx.face();
+    let (sung, past) = (rgb(look.sung), gold);
+    let (wide, face) = (cx.half.x / 889.0, cx.face());
     let on = |j: usize| smooth((t - score.words[j].from) / 0.16);
     let red = |j: usize| if j < word { holo::mix(sung, past, on(j + 1)) } else { sung };
     let long = p.n == 1 && score.words[p.first].text.chars().count() > 7;
-    let scene = if long { 1 } else if p.n == 1 { 3 } else { phrase % 3 };
-    let mut dashes: Vec<[Vec2; 2]> = Vec::new();
-    match scene {
-        // (Along the arch: the whole phrase, with dashes where its letters are still to come.)
-        1 => {
-            let round = 525.0f32.min(cx.half.x * 0.83);
-            let centre = vec2(68.0 * wide, 300.0 * round / 525.0);
-            let total: f32 = (p.first..p.first + p.n).map(|j| text(face, &score.words[j].text).width + 0.35).sum();
-            let size = 175.0f32.min(round * 3.0 / total);
-            let on_arc = move |x: f32| { let a = std::f32::consts::PI * 0.99 + x / round; (centre + Vec2::angled(a) * round, a + FRAC_PI_2) };
-            let mut x = 0.0;
-            for j in p.first..p.first + p.n {
-                let w = &score.words[j];
-                let text = text(face, &w.text);
-                let (start, full) = (x, text.width);
-                x += (full + 0.35) * size;
-                let come = move |l: Letter| smooth((t - w.from - (w.to - w.from).clamp(0.1, 1.2) * 0.8 * l.i as f32 / l.n as f32) / 0.1);
-                dashes.extend((0..text.letters.len()).filter(|i| come(Letter { i: *i, n: text.letters.len() }) < 0.5).map(|i| on_arc(start + (text.letters[i].1.x + text.letters[i].0.mid.x + full / 2.0) * size)).map(|(at, turn)| [at - Vec2::angled(turn) * 20.0, at + Vec2::angled(turn) * 20.0]));
-                let colour = red(j);
-                lit.push((text, Box::new(move |l, mid| { let (at, turn) = on_arc(start + (mid.x + full / 2.0) * size); Some((at + Vec2::angled(turn + FRAC_PI_2) * mid.y * size, size * mix(1.5, 1.0, come(l)), turn, colour, come(l))) })));
-            }
-            dashes.extend((1..).map(|k| x + k as f32 * 75.0).take_while(|x| *x < 3.085 * round).map(|x| on_arc(x)).map(|(at, turn)| [at - Vec2::angled(turn) * 20.0, at + Vec2::angled(turn) * 20.0]));
-        }
-        _ => {
-            // (Where each stands and how it is turned, and where the eye rests as it is the newest.)
-            let spots: &[(f32, f32, f32)] = match scene {
-                // (Down a stair; or above and below the eye, never on it.)
-                0 => &[(-60.0, 0.0, 0.1), (-260.0, 252.0, -0.13), (230.0, 504.0, 0.07), (-190.0, 758.0, -0.08), (240.0, 1010.0, 0.1), (-200.0, 1262.0, -0.1), (120.0, 1514.0, 0.06)],
-                2 => &[(-425.0, -340.0, -0.1), (425.0, -350.0, 0.06), (-430.0, 360.0, -0.07), (430.0, 362.0, 0.07)],
-                _ => &[(0.0, 0.0, 0.0)],
-            };
-            let eye = |k: usize| if scene == 0 { vec2(-0.75 * spots[k % 7].0, if k == 0 { -20.0 } else { 152.0 } - spots[k % 7].1) } else { Vec2::ZERO };
-            let eye = (p.first + 1..=word).fold(eye(0), |at, j| at + (eye(j - p.first) - eye(j - 1 - p.first)) * spring(t - score.words[j].from, 0.4, 0.9));
-            for j in own.clone() {
-                let (k, w) = (j - p.first, &score.words[j]);
-                let text = text(face, &w.text);
-                let (x, y, turn) = spots[k % spots.len()];
-                let age: f32 = (j + 1..=word).map(on).sum();
-                let size = [275.0f32, 275.0, 195.0, 150.0][scene].min(cx.half.x * if scene == 2 { 0.72 } else { 1.35 } / text.width) * along(age, 0.0, &[1.0, 0.84, 0.74, 0.66, 0.6]);
-                // (About the eye: a long word stands further out, and its tails are still on the screen.)
-                let half = text.width * size / 2.0;
-                let spot = if scene == 2 { vec2(x.signum() * (x.abs() * wide + (half - 150.0 * wide).max(0.0)).min(cx.half.x * 0.95 - half), y.min(cx.half.y - 40.0 - text.reach()[1] * size - half * turn.abs())) } else { vec2(x * wide, y) };
-                let (at, since, colour) = (spot + eye, t - w.from, cx.named(&w.text, red(j)).unwrap_or(red(j)));
-                let alpha = 1.0 - smooth((age - 2.6) / 1.2);
-                // (Large as it comes, and letter by letter.)
-                lit.push((text, Box::new(move |l, mid| {
-                    let come = smooth((since - l.i as f32 * 0.028) / 0.12);
-                    Some((at + Rot2::from_angle(turn) * mid * size, size * mix(1.7, 1.0, come), turn, colour, alpha * come))
-                })));
-            }
-        }
+    let scene = if long || p.n == 1 { 3 } else { phrase % 2 * 2 };
+    // (Where each stands, and where the eye rests as it is the newest.)
+    let spots: &[(f32, f32)] = match scene {
+        0 => &[(-60.0, 0.0), (-260.0, 252.0), (230.0, 504.0), (-190.0, 758.0), (240.0, 1010.0), (-200.0, 1262.0), (120.0, 1514.0)],
+        2 => &[(-425.0, -190.0), (425.0, -195.0), (-430.0, 195.0), (430.0, 197.0)],
+        _ => &[(0.0, 0.0)],
+    };
+    let eye = |k: usize| if scene == 0 { vec2(-0.75 * spots[k % 7].0, if k == 0 { -20.0 } else { 152.0 } - spots[k % 7].1) } else { Vec2::ZERO };
+    let eye = (p.first + 1..=word).fold(eye(0), |at, j| at + (eye(j - p.first) - eye(j - 1 - p.first)) * smooth((t - score.words[j].from) / 0.6));
+    for j in own {
+        let (k, w) = (j - p.first, &score.words[j]);
+        let text = text(face, &w.text);
+        let (x, y) = spots[k % spots.len()];
+        let age: f32 = (j + 1..=word).map(on).sum();
+        let size = [275.0f32, 275.0, 195.0, 150.0][scene].min(cx.half.x * if scene == 2 { 0.72 } else { 1.2 } / text.width) * along(age, 0.0, &[1.0, 0.84, 0.74, 0.66, 0.6]);
+        // (About the middle: a long word stands further out, and its tails are still on the screen.)
+        let half = text.width * size / 2.0;
+        let spot = if scene == 2 { vec2(x.signum() * (x.abs() * wide + (half - 150.0 * wide).max(0.0)).min(cx.half.x * 0.88 - half), y) } else { vec2(x * wide, y) };
+        let (at, since, colour) = (spot + eye, t - w.from, cx.named(&w.text, red(j)).unwrap_or(red(j)));
+        // (Words the stair carries towards an edge fade before they reach it.)
+        let alpha = (1.0 - smooth((age - 2.6) / 1.2)) * (1.0 - smooth((at.y.abs() + size * 0.45 - cx.half.y * 0.88) / 70.0));
+        // (Letter by letter, each easing in.)
+        cx.spell(Some(j), &text, &|l, mid| {
+            let come = smooth((since - l.i as f32 * 0.028) / 0.2);
+            Some((at + mid * size, size * mix(1.1, 1.0, come), 0.0, colour, alpha * come))
+        });
+        let (to, glow) = (cx.on(at), 0.2 * alpha * on(j) * cx.fade);
+        cx.out.haze(holo::a(sung, glow), &|x| haze_ring(to, size * cx.u * mix(0.22, 0.62, x)));
     }
-    // The motes, then the glow of all of it, then the gaps between the lamps.
-    let u = cx.u;
-    for i in 0..34 {
-        let drift = vec2((t * 0.23 + i as f32).sin(), (t * 0.31 + i as f32 * 1.7).cos()) * 22.0;
-        let at = cx.on(vec2((rnd(i, 51) - 0.5) * 1.8 * cx.half.x, (rnd(i, 52) - 0.5) * 880.0) + drift);
-        let strong = cx.fade * (0.45 + 0.55 * (t * 1.3 + i as f32 * 2.1).sin().abs());
-        cx.out.haze(holo::a(sung, 0.16 * strong), &|x| circle(at, (4.0 + 15.0 * x) * u));
-        cx.out.fill(&rounded(at, vec2(7.0 + 5.0 * rnd(i, 53), 6.0) * u, 0.1), holo::a(holo::mix(sung, dark, 0.45), strong));
-    }
-    for (text, place) in &lit {
-        for (i, (shape, at)) in text.letters.iter().enumerate() {
-            if let Some((to, size, _, _, alpha)) = place(Letter { i, n: text.letters.len() }, *at + shape.mid) {
-                let to = cx.on(to);
-                cx.out.haze(holo::a(sung, 0.3 * alpha * cx.fade), &|x| haze_ring(to, size * u * mix(0.22, 0.62, x)));
-            }
-        }
-    }
-    const LAMP: f32 = 8.9;
-    // (On a dark wall they would be stripes across the glow.)
-    for k in if cx.bright() { -60..=60 } else { 0..=-1 } {
-        let y = k as f32 * LAMP;
-        cx.out.net(2, 2, &|a, b| (Pos2::new(cx.mid.x + (a * 2.0 - 1.0) * cx.half.x * u, cx.mid.y + (y + b * 1.6) * u), holo::a(ground, 0.5 * cx.fade)));
-    }
-    cx.out.lamps = Some((LAMP * u, holo::a(dark, 0.32 * cx.fade), holo::a(dark, 0.14 * cx.fade)));
-    if scene == 2 {
-        lamp_eye(cx, phrase, dark);
-    }
-    for [a, b] in dashes {
-        let bar = super::super::draw::rod(cx.on(a), cx.on(b), 9.0 * u);
-        cx.out.fill(&bar, holo::a(sung, cx.fade));
-    }
-    if scene == 0 {
-        // (A square that is drawn about the first word and turns behind it.)
-        let first = &score.words[p.first];
-        let (since, gone) = (t - first.from, smooth((t - score.words.get(p.first + 2).map_or(f32::MAX, |w| w.from)) / 0.2));
-        let (at, reach) = lit.first().and_then(|(text, place)| place(Letter { i: 0, n: 1 }, Vec2::ZERO).map(|p| (p.0, 0.66 * text.width * p.1))).unwrap_or_default();
-        let corner = |k: usize| cx.on(at + Vec2::angled(k as f32 * FRAC_PI_2 + 0.5 - since * 0.4) * reach.max(270.0));
-        let sides = smooth(since / 0.35) * 4.0;
-        let line: Vec<Pos2> = (0..=4).map_while(|k| (k as f32 <= sides).then(|| corner(k)).or_else(|| (k as f32 - 1.0 < sides).then(|| corner(k - 1) + (corner(k) - corner(k - 1)) * sides.fract()))).collect();
-        cx.out.stroke(&line, false, 7.0 * u, holo::a(sung, (1.0 - gone) * cx.fade));
-        cx.out.stroke(&line, false, 2.0 * u, holo::a(dark, 0.7 * (1.0 - gone) * cx.fade));
-    }
-    for (text, place) in &lit {
-        cx.spell(None, text, &**place);
-    }
-    cx.out.lamps = None;
-    if let Some(symbol) = cx.symbol(&score.words[word]) {
-        // (Where no word stands: beside the eye, or in a corner.)
-        let side = if phrase % 2 == 0 { 1.0 } else { -1.0 };
-        let (at, size) = match scene { 2 => (vec2(738.0 * wide * side, 35.0 + 55.0 * side), 150.0), 3 => (vec2(640.0 * wide * side, -240.0), 190.0), _ => (vec2(640.0 * wide * side, 300.0), 190.0) };
-        for (off, colour) in [(vec2(-7.0, 6.0), if cx.bright() { Color32::BLACK } else { rgb(look.depth) }), (Vec2::ZERO, sung)] {
-            cx.stamp(&cx.sign(symbol), Stand { size, way: flat(at + off, size, 0.1 * (t * 1.7).sin()), colour, alpha: on(word) }, 1.0, Blur::None);
-        }
-    }
-}
-
-/// The eye the words stand about: it opens with the phrase, looks round, and shuts at its end.
-fn lamp_eye(cx: &mut Cx, phrase: usize, dark: Color32) {
-    let (p, t, look, u) = (&cx.score.phrases[phrase], cx.t, *cx.look, cx.u);
-    let wide = cx.half.x / 889.0;
-    let open = smooth((t - p.from - 0.05) / 0.3) * smooth((p.until - 0.1 - t) / 0.3);
-    let (reach, high, turn) = (vec2(545.0 * wide, 0.0), 276.0, Rot2::from_angle(-0.15));
-    let lid = move |x: f32, up: bool| { let bow = high * (1.0 - x * x).max(0.0).powf(0.85); if up { mix(bow * 0.94, -bow, open) } else { bow } };
-    let middle = vec2(15.0, 62.0);
-    let (mid, fade) = (cx.mid, cx.fade * smooth((t - p.from) / 0.12));
-    let on = move |x: f32, y: f32| mid + (middle + turn * vec2(x * reach.x, y)) * u;
-    let colour = |y: f32| holo::a(holo::mix(rgb(look.sung), rgb(look.past), smooth((y + 20.0) / 300.0)), fade);
-    cx.out.net(40, 12, &|a, b| { let x = a * 2.0 - 1.0; let y = mix(lid(x, true), lid(x, false), b); (on(x, y), colour(y)) });
-    let edge: Vec<Pos2> = (0..80).map(|k| if k < 40 { let x = k as f32 / 20.0 - 1.0; on(x, lid(x, true)) } else { let x = 1.0 - (k - 40) as f32 / 20.0; on(x, lid(x, false)) }).collect();
-    cx.out.lamps_on(&edge);
-    let looks = (-170.0 + 190.0 * spring(t - p.from - 0.7, 0.6, 0.9) - 60.0 * spring(t - p.from - 1.6, 0.5, 0.9)) * wide;
-    for (round, colour) in [(230.0, holo::mix(rgb(look.mark), Color32::WHITE, 0.2)), (88.0, if cx.bright() { Color32::BLACK } else { rgb(look.ground) })] {
-        let ring: Vec<Pos2> = (0..64).map(|k| { let v = Vec2::angled(k as f32 / 64.0 * std::f32::consts::TAU) * round; let x = ((looks + v.x) / reach.x).clamp(-1.0, 1.0); on(x, (v.y - 30.0).clamp(lid(x, true), lid(x, false))) }).collect();
-        if open > 0.04 {
-            cx.out.fill(&ring, holo::a(colour, fade));
-            if round > 100.0 {
-                cx.out.lamps_on(&ring);
-            }
-        }
-    }
-    cx.out.stroke(&edge, true, 2.5 * u, holo::a(dark, 0.8 * fade));
 }
 
 // ----------------------------------------------------------------------------- clippings ----
