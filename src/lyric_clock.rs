@@ -115,11 +115,6 @@ impl Clock {
         self.place(t) as f32
     }
 
-    /// Presentation lead in song seconds. A paused or stalled clock has none.
-    pub fn advance(&self, seconds: f32) -> f32 {
-        if self.running { seconds * self.rate as f32 } else { 0.0 }
-    }
-
     /// The place the player last told (s).
     pub fn told(&self) -> f32 {
         self.said.0
@@ -190,19 +185,6 @@ mod tests {
         let mut later = 0.0_f64;
         run(&mut clock, 60_000, 90_000, told, |ms, place| later = later.max((place - truth(ms)).abs()));
         assert!(later < 0.03, "{later}");
-    }
-
-    #[test]
-    fn presentation_lead_follows_rate_pause_and_rapid_seeks() {
-        let start = Instant::now();
-        let mut clock = Clock::new(start);
-        for (i, (position, playing)) in [(22.0, true), (183.0, true), (15.0, false), (15.0, true), (201.0, true)].into_iter().enumerate() {
-            let read = start + std::time::Duration::from_millis(i as u64 * 20);
-            clock.hear("same", Told { position, playing, read, rate: 1.5 });
-            let lead = clock.advance(1.0 / 180.0);
-            assert!((clock.now(read) - position).abs() < 0.04);
-            assert!((lead - if playing { 1.5 / 180.0 } else { 0.0 }).abs() < 1e-6);
-        }
     }
 
     #[test]

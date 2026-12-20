@@ -135,10 +135,6 @@ thread_local! {
     static KEPT: RefCell<Kept> = RefCell::default();
 }
 
-pub(super) fn clear_words() {
-    KEPT.with_borrow_mut(|kept| kept.words.clear());
-}
-
 /// `word` set in `face`.
 pub(super) fn text(face: Face, word: &str) -> Rc<Text> {
     KEPT.with_borrow_mut(|kept| {

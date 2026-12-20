@@ -5,8 +5,6 @@
 //! style or colours Sir chose himself are his.
 
 use crate::lyric_source::{Line, Lyrics};
-#[path = "party_records.rs"]
-pub(crate) mod records;
 use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, Place, Score, Stage, Type, CALM};
 
 /// What a line is shown in: a style, and where in the world of blocks (`Kind::World`).
@@ -465,42 +463,9 @@ pub(crate) fn squash(text: &str) -> String {
 /// The show of this song, if it has one (its own, or one the scene kit draws): its title without
 /// what follows it (" - Remaster", "(feat. …)", "[Live]"), its artist holding the show's.
 pub fn of(title: &str, artist: &str) -> Option<&'static Show> {
-    recording(title, artist, None)
-}
-
-pub fn recording(title: &str, artist: &str, length: Option<f32>) -> Option<&'static Show> {
-    let end = [" - ", " – ", " — ", "(", "["].iter().filter_map(|s| title.find(s)).min().unwrap_or(title.len());
-    let short = squash(&title[..end]);
-    let credit = squash(artist);
-    let old = || SHOWS.iter().chain(crate::party_scenes::songs().map(|song| &song.show));
-    if let Some(show) = old().find(|show| show.title == short && credit.contains(show.artist)) {
-        return Some(show);
-    }
-    let mut name = squash(title.split(" - ").next()?);
-    while let Some(base) = ["explicit", "deluxeedition", "deluxe", "radioedit", "singleversion", "live", "remastered", "remaster"].iter().find_map(|s| name.strip_suffix(s)) {
-        name.truncate(base.len());
-    }
-    if let Some(show) = old().find(|s| s.title == name && credit.contains(s.artist)) {
-        return Some(show);
-    }
-    let names = crate::party_genres::names(artist);
-    let live = title.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(|s| s == "live");
-    records::RECORDS.iter().find_map(|r| {
-        let show = &r.song.show;
-        let matches = |s: &str| s == show.title || (show.title == "seekdestroy" && s == "seekanddestroy")
-            || (show.title == "whosthebatman" && s.starts_with("whosthebatman"))
-            || (show.title == "glittergold" && s == "glitterandgold");
-        if !matches(&short) && !matches(&name) { return None }
-        let expected = f32::from(r.seconds);
-        let tolerance = if live { 0.6 } else if title.to_lowercase().contains("edit") { 0.35 } else { 0.12 };
-        if length.is_some_and(|n| n > 0.0 && (n - expected).abs() > (expected * tolerance).max(10.0)) { return None }
-        names.iter().any(|n| {
-            let a = squash(n);
-            a.strip_prefix("the").unwrap_or(&a) == show.artist.strip_prefix("the").unwrap_or(show.artist)
-                || (show.artist == "diearzte" && a == "dieaerzte")
-                || (show.artist == "gunsnroses" && a == "gunsandroses")
-        }).then_some(show)
-    })
+    let title = squash(title.split(" - ").next().unwrap_or(title).split(['(', '[']).next().unwrap_or(title));
+    let artist = squash(artist);
+    SHOWS.iter().chain(crate::party_scenes::songs().map(|song| &song.show)).find(|show| show.title == title && artist.contains(show.artist))
 }
 
 /// Each sung line's part: whether it stands in the chorus, and which of its part it is (in the
@@ -561,30 +526,6 @@ mod tests {
 
     const VERSE: [&str; 3] = ["the lantern sways above the gate", "a river hums beneath the stones", "we count the windows one by one"];
     const CHORUS: [&str; 3] = ["oh paper moon", "hold the silver line", "and never let it go"];
-
-    #[test]
-    fn rock_arrangements_match_their_editions_and_keep_distinct_scenes() {
-        let mut scenes = std::collections::HashSet::new();
-        let mut names = std::collections::HashSet::new();
-        for r in records::RECORDS {
-            let s = &r.song.show;
-            assert!(names.insert(s.title));
-            let paints: Vec<_> = r.song.layers.iter().map(|l| l.paint).collect();
-            assert!(scenes.insert(format!("{paints:?}")), "{}", s.title);
-            assert!(r.rest[0] <= r.rest[1] && r.rest[1] < r.seconds);
-            for suffix in [" - 2015 Remaster", " (Deluxe Edition)", " [Live]", " Radio Edit", " (Explicit)"] {
-                let found = recording(&format!("{}{suffix}", s.title), s.artist, Some(f32::from(r.seconds)));
-                assert!(found.is_some_and(|show| std::ptr::eq(show, s)), "{}{suffix}", s.title);
-            }
-            assert!(recording(s.title, s.artist, Some(12.0)).is_none());
-            assert!(of(s.title, "Max Mustermann").is_none());
-        }
-        assert_eq!(names.len(), 89);
-        for (name, artist) in [("Who's the (Bat)Man", "Patrick Stump"), ("Seek and Destroy", "Metallica"),
-            ("Schrei nach Liebe", "Die Ärzte"), ("B.Y.O.B.", "System of a Down"), ("Big Dawgs", "Hanumankind feat. Kalmi")] {
-            assert!(of(name, artist).is_some(), "{name}");
-        }
-    }
 
     #[test]
     fn a_show_is_found_by_its_title_and_artist() {

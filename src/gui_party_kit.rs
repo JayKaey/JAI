@@ -94,31 +94,7 @@ fn strength(level: &Level, around: &[Feel]) -> f32 {
 pub(super) fn paint(cx: &mut Cx, key: &str) {
     let Some(song) = crate::party_scenes::find(key) else { return };
     let (f, n) = (feel(cx), song.layers.len() as f32);
-    let record = crate::party_shows::records::RECORDS.iter().find(|r| r.song.show.title == key);
-    let ph = &cx.score.phrases;
-    let around: [Feel; 13] = std::array::from_fn(|k| {
-        let t = cx.t + (k as f32 - 6.0) / 6.0;
-        let mut sample = feel_at(cx, t);
-        if let Some(r) = record {
-            if ph.is_empty() {
-                let [start, end] = r.rest.map(f32::from);
-                let intro = 1.0 - smooth(t / 12.0);
-                let outro = smooth((t - f32::from(r.seconds) + 15.0) / 15.0);
-                let solo = smooth((t - start) / 3.0) * smooth((end - t) / 3.0);
-                let rise = 0.5 - 0.5 * (t * 18.85 / f32::from(r.seconds)).cos();
-                let body = (1.0 - intro - outro) * (1.0 - solo);
-                sample.parts = [intro, body * (1.0 - rise), 0.0, body * rise, solo, outro];
-            } else if let Some((i, _)) = cx.score.at(t) {
-                // A contrasting passage after two refrains, before the final return.
-                if !ph[i].chorus && ph[i..].iter().any(|p| p.chorus)
-                    && ph[..=i].windows(2).filter(|pair| pair[0].chorus && !pair[1].chorus).take(2).count() == 2 {
-                    sample.parts[4] += sample.parts[1] * 0.65;
-                    sample.parts[1] *= 0.35;
-                }
-            }
-        }
-        sample
-    });
+    let around: Vec<Feel> = (0..13).map(|k| feel_at(cx, cx.t + (k as f32 - 6.0) / 6.0)).collect();
     for (i, layer) in song.layers.iter().enumerate() {
         let comes = if cx.score.phrases.is_empty() { 1.0 } else { smooth((cx.t - 1.2 * i as f32 / n) / 0.8) };
         let s = strength(&layer.level, &around) * comes;
