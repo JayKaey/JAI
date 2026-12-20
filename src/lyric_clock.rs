@@ -73,9 +73,9 @@ impl Clock {
         }
         let stalled = self.moves && t - self.said.1 > STALL;
         if !told.playing || stalled {
-            // Once paused, a new position is a seek. Ignore rounding when a coarse player
-            // reports its final sample one poll after the pause.
-            let scrubbed = !self.running && moved && (place - self.held).abs() > 0.045;
+            // A coarse player can send its last step after pause, one poll (40 ms) plus
+            // rounding (up to 30 ms) away from the held frame.
+            let scrubbed = !self.running && moved && (place - self.held).abs() > 0.070;
             if self.running {
                 self.held = if stalled { place } else { self.place(t) };
                 self.running = false;
@@ -203,6 +203,8 @@ mod tests {
         tell(&mut clock, 7.0, true);
         assert!((clock.lead(0.01) - 0.015).abs() < 1e-6);
         tell(&mut clock, 7.0, false);
+        tell(&mut clock, 6.94, false);
+        assert_eq!(clock.now(start), 7.0);
         tell(&mut clock, 6.8, false);
         for hz in [60, 120, 144, 180] {
             assert_eq!(clock.lead(1.0 / hz as f32), 0.0);
