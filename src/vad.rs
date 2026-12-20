@@ -35,8 +35,9 @@ const KEEP_TAIL_FRAMES: usize = 3;
 
 pub struct SileroVad {
     session: Session,
-    state: Vec<f32>,
-    context: [f32; CONTEXT],
+    input: Tensor<f32>,
+    state: Tensor<f32>,
+    rate: Tensor<i64>,
     failures: u32,
 }
 
@@ -54,15 +55,16 @@ impl SileroVad {
         info!("[VAD] Silero VAD v5 loaded from {}", path.display());
         Ok(Self {
             session,
-            state: vec![0.0; 2 * 128],
-            context: [0.0; CONTEXT],
+            input: Tensor::from_array(([1usize, CONTEXT + FRAME], vec![0.0; CONTEXT + FRAME])).map_err(|e| e.to_string())?,
+            state: Tensor::from_array(([2usize, 1, 128], vec![0.0; 2 * 128])).map_err(|e| e.to_string())?,
+            rate: Tensor::from_array(([0usize; 0], vec![SAMPLE_RATE as i64])).map_err(|e| e.to_string())?,
             failures: 0,
         })
     }
 
     pub fn reset(&mut self) {
-        self.state.iter_mut().for_each(|v| *v = 0.0);
-        self.context = [0.0; CONTEXT];
+        self.state.extract_tensor_mut().1.fill(0.0);
+        self.input.extract_tensor_mut().1.fill(0.0);
     }
 
     /// Speech probability for one 512-sample frame.
@@ -83,19 +85,16 @@ impl SileroVad {
     }
 
     fn run(&mut self, frame: &[f32]) -> ort::Result<f32> {
-        let mut input = Vec::with_capacity(CONTEXT + FRAME);
-        input.extend_from_slice(&self.context);
-        input.extend_from_slice(frame);
-        self.context.copy_from_slice(&frame[FRAME - CONTEXT..]);
-
-        let input = Tensor::from_array(([1usize, CONTEXT + FRAME], input))?;
-        let state = Tensor::from_array(([2usize, 1, 128], self.state.clone()))?;
-        let sr = Tensor::from_array(([0usize; 0], vec![SAMPLE_RATE as i64]))?;
-        let outputs = self.session.run(ort::inputs!["input" => input, "state" => state, "sr" => sr])?;
+        // The last 64 samples of the previous frame are the next frame's context.
+        let input = self.input.extract_tensor_mut().1;
+        input.copy_within(FRAME.., 0);
+        input[CONTEXT..].copy_from_slice(frame);
+        let outputs = self.session.run(ort::inputs!["input" => &self.input, "state" => &self.state, "sr" => &self.rate])?;
         let prob = outputs[0].try_extract_tensor::<f32>()?.1.first().copied().unwrap_or(0.0);
         let (_, new_state) = outputs[1].try_extract_tensor::<f32>()?;
-        if new_state.len() == self.state.len() {
-            self.state.copy_from_slice(new_state);
+        let state = self.state.extract_tensor_mut().1;
+        if new_state.len() == state.len() {
+            state.copy_from_slice(new_state);
         }
         Ok(prob)
     }
@@ -627,6 +626,28 @@ mod tests {
     fn feed(m: &mut VadMachine, n: usize, (p, r): (f32, f32), ctx: FrameContext) -> Vec<VadEvent> {
         let frame = vec![0.01f32; FRAME];
         (0..n).filter_map(|_| m.process(&frame, p, r, ctx)).collect()
+    }
+
+    #[test]
+    fn silero_reuses_frames_without_carrying_context_past_reset() {
+        let path = Path::new("models/silero_vad.onnx");
+        if !path.is_file() {
+            return;
+        }
+        let mut vad = SileroVad::load(path).unwrap();
+        let signal: [f32; FRAME] = std::array::from_fn(|i| (i as f32 * 0.103).sin() * 0.2);
+        let silence = [0.0; FRAME];
+        let run = |vad: &mut SileroVad| {
+            let first = vad.run(&signal).unwrap();
+            assert_eq!(&vad.input.extract_tensor().1[..CONTEXT], &[0.0; CONTEXT]);
+            let second = vad.run(&silence).unwrap();
+            assert_eq!(&vad.input.extract_tensor().1[..CONTEXT], &signal[FRAME - CONTEXT..]);
+            [first, second]
+        };
+        let first = run(&mut vad);
+        assert!(first.iter().all(|p| (0.0..=1.0).contains(p)));
+        vad.reset();
+        assert_eq!(first, run(&mut vad));
     }
 
     #[test]

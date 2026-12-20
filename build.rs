@@ -13,6 +13,7 @@
 mod app_icon;
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::Path;
 
 fn main() {
@@ -134,6 +135,14 @@ fn write_core_graph() {
             files.insert(name, (loc, text));
         }
     }
+    // A speech cache survives an unrelated release. Reuse the sources already read for
+    // the core graph to invalidate it whenever the path from text to samples changes.
+    let mut speech = DefaultHasher::new();
+    std::env::var("TARGET").unwrap().hash(&mut speech);
+    for module in ["tts", "phonemizer", "pronunciation_lexicon", "prosody", "jai_voice_dsp", "fish_zero_shot_tts", "voice_reference", "dsp", "onnx_cut", "models"] {
+        files[&format!("{module}.rs")].1.hash(&mut speech);
+    }
+    println!("cargo:rustc-env=JAI_SPEECH_BUILD={:016x}", speech.finish());
     let names: Vec<String> = files.keys().cloned().collect();
     let index = |module: &str| names.iter().position(|n| n == &format!("{module}.rs"));
     let mut edges: BTreeMap<(usize, usize), u32> = BTreeMap::new();

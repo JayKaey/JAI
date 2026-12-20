@@ -403,10 +403,7 @@ impl History {
     /// Keeps at most `max_turns` user turns, trimming 5 turns at a time so the cached prompt
     /// prefix is only invalidated every few turns instead of on every turn.
     ///
-    /// Never during a dry run: its turns are taken off the end again when the run is over
-    /// (`Brain::history_truncate`), so they must not push Sir's own turns off the front first
-    /// (the start-up warm-up alone is longer than the window, and what it pushed out was then
-    /// summarised by the model as if Sir had asked for it).
+    /// Dry runs roll back to their own mark. None of their turns needs a summary.
     fn trim(&mut self) {
         if crate::live_self_tester::dry() || self.user_turns() <= self.max_turns {
             return;
@@ -438,14 +435,14 @@ impl History {
             if m["role"] != "tool" {
                 continue;
             }
-            let Some(name) = m["tool_name"].as_str().map(str::to_string) else { continue };
-            let Some(content) = m["content"].as_str().map(str::to_string) else { continue };
-            if !is_action_tool(&name) || content.starts_with(COMPLETED_PREFIX) {
+            let Some(name) = m["tool_name"].as_str() else { continue };
+            let Some(content) = m["content"].as_str() else { continue };
+            if content.starts_with(COMPLETED_PREFIX) || !is_action_tool(name) {
                 continue;
             }
-            let body = content.split("\n\nAnswer Sir").next().unwrap_or(&content).trim();
+            let body = content.split("\n\nAnswer Sir").next().unwrap_or(content).trim();
             // An earlier turn's result is no longer "executed in this turn".
-            let marker = crate::intent_engine::tool_marker(&name);
+            let marker = crate::intent_engine::tool_marker(name);
             let body = body.strip_prefix(marker.as_str()).unwrap_or(body).trim();
             let outcome = if body.starts_with("Error:") { "failed" } else { "done" };
             m["content"] = json!(format!("{COMPLETED_PREFIX} {name} {outcome}: {}", truncate(&first_sentence(body), 160)));
@@ -667,20 +664,6 @@ struct BrainInner {
 
 impl Brain {
     pub fn new(config: ConfigStore, tools: ToolContext, llm: Arc<LlmRuntime>) -> Self {
-        let brain = Self::without_primer(config, tools, llm);
-        brain.spawn_primer();
-        brain
-    }
-
-    /// A brain for someone other than Sir: the same model and tools, a conversation of that
-    /// person's own, and the tools serving that account (what Sir allowed it). No primer: Sir's
-    /// cached prompt stays warm.
-    pub fn for_caller(&self, caller: crate::accounts::Caller) -> Self {
-        let tools = ToolContext { caller, ..self.inner.tools.clone() };
-        Self::without_primer(self.inner.config.clone(), tools, Arc::clone(&self.inner.llm))
-    }
-
-    fn without_primer(config: ConfigStore, tools: ToolContext, llm: Arc<LlmRuntime>) -> Self {
         let client = reqwest::Client::builder()
             .connect_timeout(Duration::from_secs(5))
             // Longer than the first-token window: a slow prompt evaluation is waited out, never
@@ -694,8 +677,21 @@ impl Brain {
             .no_proxy()
             .build()
             .unwrap_or_else(|_| reqwest::Client::new());
+        let brain = Self::without_primer(config, tools, llm, client);
+        brain.spawn_primer();
+        brain
+    }
+
+    /// A separate conversation for another account or the self-test, sharing the running
+    /// model and connection pool. Only the main conversation primes the model.
+    pub fn for_caller(&self, caller: crate::accounts::Caller) -> Self {
+        let tools = ToolContext { caller, ..self.inner.tools.clone() };
+        Self::without_primer(self.inner.config.clone(), tools, Arc::clone(&self.inner.llm), self.inner.client.clone())
+    }
+
+    fn without_primer(config: ConfigStore, tools: ToolContext, llm: Arc<LlmRuntime>, client: reqwest::Client) -> Self {
         let max_turns = config.read(|c| c.history_turns);
-        let brain = Self {
+        Self {
             inner: Arc::new(BrainInner {
                 client,
                 config,
@@ -715,8 +711,7 @@ impl Brain {
                 power_pending: StdMutex::new(None),
                 power_lapsed: StdMutex::new(None),
             }),
-        };
-        brain
+        }
     }
 
     pub fn tools(&self) -> &ToolContext {
@@ -958,7 +953,10 @@ impl Brain {
     /// one to unwind so history stays consistent.
     pub async fn run_turn(&self, req: TurnRequest, tts: &TtsController, events: &UnboundedSender<BrainEvent>) {
         // (The language this request names is the one single words of its reply are said in.)
-        crate::phonemizer::asked_for(&req.text);
+        let dry = crate::live_self_tester::dry();
+        if !dry {
+            crate::phonemizer::asked_for(&req.text);
+        }
         // (Someone else's turn leaves Sir's voice, players and pending questions alone.)
         let sir = self.inner.tools.caller.is_sir();
         // "Stop", "mute", "next", "weiter": carried out the moment they arrive, before waiting for
@@ -1023,12 +1021,11 @@ impl Brain {
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
         // Then his workshop's question ("May I edit two files, Sir?"): its answer goes to the job.
-        let workshop_answer = (!crate::live_self_tester::dry()).then(|| crate::workshop::answer(&text)).flatten();
-        let answered = (!crate::live_self_tester::dry() && workshop_answer.is_none()).then(|| crate::ask_first::answer(&text)).flatten();
+        let workshop_answer = (!dry).then(|| crate::workshop::answer(&text)).flatten();
+        let answered = (!dry && workshop_answer.is_none()).then(|| crate::ask_first::answer(&text)).flatten();
         let step = Instant::now();
         let history_mark = self.inner.history.lock().await.messages.len();
         // A dry run (the live self-test) decides everything and leaves no trace.
-        let dry = crate::live_self_tester::dry();
         if !dry {
             // Off the turn's path: the database may be busy for seconds (3 s seen), the answer must not wait.
             let (memory, typed) = (self.inner.tools.memory.clone(), typed.clone());
@@ -4530,10 +4527,7 @@ const ONE_WORD_REPLIES: &[&str] = &[
 /// Whether a line names one of his tools ("configure_interface moves me"); a file called
 /// "my_notes.txt" is no tool.
 fn names_a_tool(text: &str) -> bool {
-    static NAMES: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
-        tools::definitions_with(Vec::new()).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect()
-    });
-    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| is_identifier(w) && NAMES.contains(w))
+    text.split(|c: char| !(c.is_ascii_alphanumeric() || c == '_')).any(|w| is_identifier(w) && tools::built_in(w))
 }
 
 /// A snake_case identifier ("control_gui_aspect", "hide_panel").
@@ -5118,6 +5112,21 @@ mod tests {
         h.push(json!({"role": "user", "content": "x"}));
         h.trim();
         assert_eq!(h.messages.len(), before + 1);
+    }
+
+    #[test]
+    fn finished_actions_compact_once_and_follow_up_data_stays_intact() {
+        let data = tool_message("web_search", "A result for the next question.");
+        let mut history = History {
+            messages: vec![tool_message("control_music", "Paused."), tool_message("open_application", "Error: unavailable."), data.clone()],
+            max_turns: 20,
+            dropped: Vec::new(),
+        };
+        assert_eq!(history.compact_completed_actions(), 2);
+        assert_eq!(history.compact_completed_actions(), 0);
+        assert!(history.messages[0]["content"].as_str().unwrap().contains("control_music done"));
+        assert!(history.messages[1]["content"].as_str().unwrap().contains("open_application failed"));
+        assert_eq!(history.messages[2], data);
     }
 
     #[test]

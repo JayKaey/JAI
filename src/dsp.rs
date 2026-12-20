@@ -32,7 +32,6 @@ pub struct StreamResampler {
     history: Vec<f32>,
     history_pos: usize,
     prev: f32,
-    curr: f32,
     /// Position of the next output sample, relative to `prev`, in input-sample units.
     frac: f64,
 }
@@ -56,7 +55,6 @@ impl StreamResampler {
             history: vec![0.0; len * 2],
             history_pos: 0,
             prev: 0.0,
-            curr: 0.0,
             frac: 1.0,
         }
     }
@@ -69,7 +67,6 @@ impl StreamResampler {
         self.history.iter_mut().for_each(|s| *s = 0.0);
         self.history_pos = 0;
         self.prev = 0.0;
-        self.curr = 0.0;
         self.frac = 1.0;
     }
 
@@ -82,12 +79,11 @@ impl StreamResampler {
         out.reserve((input.len() as f64 / self.step) as usize + 2);
         for &x in input {
             let filtered = self.filter(x);
-            self.prev = self.curr;
-            self.curr = filtered;
             while self.frac < 1.0 {
-                out.push(self.prev + (self.curr - self.prev) * self.frac as f32);
+                out.push(self.prev + (filtered - self.prev) * self.frac as f32);
                 self.frac += self.step;
             }
+            self.prev = filtered;
             self.frac -= 1.0;
         }
     }
@@ -100,7 +96,15 @@ impl StreamResampler {
         }
         self.history[self.history_pos] = x;
         self.history[self.history_pos + n] = x;
-        self.history_pos = (self.history_pos + 1) % n;
+        self.history_pos += 1;
+        if self.history_pos == n {
+            self.history_pos = 0;
+        }
+        // Keep every input, but only convolve endpoints an output uses. At an exact sample
+        // the right endpoint has zero weight. At 48 → 16 kHz this saves two of three sums.
+        if self.frac >= 2.0 || (self.frac == 0.0 && self.step >= 2.0) {
+            return 0.0;
+        }
         // history[pos .. pos + n] holds the last n samples, oldest first.
         let window = &self.history[self.history_pos..self.history_pos + n];
         window
@@ -306,6 +310,34 @@ mod tests {
         let input = sine(12_000.0, 48_000, 0.5, 0.5);
         let out = resample(&input, 48_000, 16_000);
         assert!(rms(&out[400..out.len() - 400]) < 0.01);
+    }
+
+    #[test]
+    fn downsample_matches_full_filter_across_chunks_and_resets() {
+        for rate in [16_001, 22_050, 24_000, 32_000, 44_100, 48_000, 88_200, 96_000, 192_000] {
+            let input = sine(997.0, rate, 0.1, 0.7);
+            let mut rs = StreamResampler::new(rate, 16_000);
+            let mut reference = Vec::new();
+            let (mut prev, mut frac) = (0.0, 1.0);
+            for i in 0..input.len() {
+                let n = (i + 1).min(rs.taps.len());
+                let filtered: f32 = input[i + 1 - n..=i].iter().zip(rs.taps[..n].iter().rev()).map(|(x, tap)| x * tap).sum();
+                if frac < 1.0 {
+                    reference.push(prev + (filtered - prev) * frac as f32);
+                    frac += rs.step;
+                }
+                prev = filtered;
+                frac -= 1.0;
+            }
+            for size in [1, 127, 960] {
+                rs.reset();
+                let mut out = Vec::new();
+                for block in input.chunks(size) {
+                    rs.process(block, &mut out);
+                }
+                assert_eq!(out, reference, "input rate {rate}, chunk {size}");
+            }
+        }
     }
 
     #[test]

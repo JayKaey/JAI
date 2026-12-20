@@ -194,6 +194,11 @@ He stays light: the language engine runs with flash attention and an 8-bit cache
 holds it to the tools it was shown, the speaker and sound recognisers free their memory after ten
 idle minutes, and a window nobody watches draws 2 frames a second.
 
+The microphone wakes the listener as each block of sound arrives. He still checks every
+32 ms frame for speech. He loads the three stages of his voice one at a time and keeps
+42 common replies in `models/jai_phrases.cache`. Updates can reuse them when the speech
+code, model and voice are unchanged. Only the built-in phrases go into that file.
+
 ## The look
 
 Everything he shows is light drawn on black glass: white structure, and one colour for what is

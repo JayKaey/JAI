@@ -135,8 +135,12 @@ pub fn arc_inside(theta: f32, r: f32, phase: f32, count: usize, span: f32) -> f3
 
 /// How much of a ring's stroke covers the point (r, theta): its arcs cut flat and radial.
 fn on_ring(ring: &Ring, r: f32, theta: f32, px: f32) -> f32 {
-    let inside = if ring.span >= TAU { 1.0 } else { (arc_inside(theta, r, ring.phase, ring.arcs, ring.span) / px + 0.5).clamp(0.0, 1.0) };
-    cover((r - ring.radius).abs(), ring.half.max(px * 0.6), px) * inside
+    // Most samples miss the stroke entirely. Only those on it need the arc ends.
+    let radial = cover((r - ring.radius).abs(), ring.half.max(px * 0.6), px);
+    if radial == 0.0 || ring.span >= TAU {
+        return radial;
+    }
+    radial * (arc_inside(theta, r, ring.phase, ring.arcs, ring.span) / px + 0.5).clamp(0.0, 1.0)
 }
 
 /// A glow round a ring's centre line: light that falls off through the deep tone (never a dim

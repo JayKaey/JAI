@@ -143,6 +143,14 @@ pub struct ToolContext {
     pub caller: crate::accounts::Caller,
 }
 
+/// Only built-in names are fixed. Learned skills can change between calls.
+pub(crate) fn built_in(name: &str) -> bool {
+    static NAMES: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
+        definitions_with(Vec::new()).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect()
+    });
+    NAMES.contains(name)
+}
+
 /// Names small models invent for real tools ("open_app", "search_web", "set_timer" …).
 pub(crate) fn canonical_tool_name(name: &str, known: &[String]) -> Option<String> {
     let n = name.trim().to_lowercase().replace(['-', ' ', '.'], "_");
@@ -542,6 +550,19 @@ impl ToolContext {
         definitions_with(self.skills.tool_definitions())
     }
 
+    fn repair_name(&self, name: &str) -> Option<String> {
+        if built_in(name) {
+            return None;
+        }
+        let known: Vec<String> = self
+            .definitions()
+            .iter()
+            .filter_map(|d| d["function"]["name"].as_str().map(String::from))
+            .chain(["shutdown_jai", "create_skill", "execute_skill", "place_application_window"].map(String::from))
+            .collect();
+        canonical_tool_name(name, &known)
+    }
+
     pub async fn execute(&self, name: &str, raw_args: &Value) -> ToolOutcome {
         // Some models send arguments as a JSON string.
         let mut args = match raw_args {
@@ -549,14 +570,7 @@ impl ToolContext {
             Value::Null => json!({}),
             other => other.clone(),
         };
-        // A misspelled or invented tool name still reaches the right tool.
-        let known: Vec<String> = self
-            .definitions()
-            .iter()
-            .filter_map(|d| d["function"]["name"].as_str().map(String::from))
-            .chain(["shutdown_jai", "create_skill", "execute_skill", "place_application_window"].map(String::from))
-            .collect();
-        let repaired = canonical_tool_name(name, &known);
+        let repaired = self.repair_name(name);
         if let Some(fixed) = repaired.as_deref().filter(|f| *f != name) {
             warn!("[TOOL] '{name}' is not a tool; using '{fixed}'");
             if matches!(name.to_lowercase().as_str(), "set_timer" | "timer" | "start_timer") {
@@ -2439,6 +2453,9 @@ mod tests {
 
     #[test]
     fn invented_tool_names_are_repaired() {
+        assert!(built_in("open_application"));
+        assert!(!built_in("open_app"));
+        assert!(!built_in("skill_greet"));
         let known: Vec<String> = ["open_application", "web_search", "reminders", "create_or_update_widget", "calculate"].map(String::from).to_vec();
         assert_eq!(canonical_tool_name("open_app", &known).as_deref(), Some("open_application"));
         assert_eq!(canonical_tool_name("search-web", &known).as_deref(), Some("web_search"));

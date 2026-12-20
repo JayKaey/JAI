@@ -1097,13 +1097,13 @@ impl JaiConfig {
         fs::rename(&tmp, CONFIG_FILE)
     }
 
-    /// Whisper's threads: Sir's number, else 4-8, no more than the real cores (with the encoder window
+    /// Whisper's threads: Sir's number, else up to eight of the available cores (with the encoder window
     /// scaled to a short clip there is too little work per step for more threads to pay off).
     pub fn whisper_thread_count(&self) -> i32 {
         if self.whisper_threads > 0 {
             self.whisper_threads
         } else {
-            std::thread::available_parallelism().map(|n| n.get()).unwrap_or(4).clamp(4, 8).min(physical_cores()) as i32
+            physical_cores().min(8) as i32
         }
     }
 
@@ -1116,11 +1116,12 @@ impl JaiConfig {
     }
 }
 
-/// The processor's real cores (a hyper-thread is no core: a thread on one slows its twin), at
-/// least one. A Raspberry Pi 5 has 4.
+/// Real cores available to J.A.I. A quota or affinity mask can allow fewer than the
+/// machine has, in which case extra Whisper workers would wait for each other.
 pub fn physical_cores() -> usize {
-    static CORES: std::sync::LazyLock<usize> = std::sync::LazyLock::new(|| sysinfo::System::new().physical_core_count().or_else(|| std::thread::available_parallelism().ok().map(|n| n.get())).unwrap_or(4).max(1));
-    *CORES
+    static CORES: std::sync::LazyLock<Option<usize>> = std::sync::LazyLock::new(|| sysinfo::System::new().physical_core_count());
+    let available = std::thread::available_parallelism().map_or(4, |n| n.get());
+    CORES.unwrap_or(available).clamp(1, available)
 }
 
 /// A model session that nobody asks for is memory for nothing: how long one may sit idle.
@@ -1294,7 +1295,10 @@ mod tests {
     fn physical_cores_are_at_least_one_and_no_more_than_the_logical_ones() {
         let logical = std::thread::available_parallelism().map_or(1, |n| n.get());
         assert!((1..=logical).contains(&physical_cores()));
-        assert!(JaiConfig::default().whisper_thread_count() as usize <= physical_cores().max(1));
+        let mut cfg = JaiConfig::default();
+        assert_eq!(cfg.whisper_thread_count() as usize, physical_cores().min(8));
+        cfg.whisper_threads = 6;
+        assert_eq!(cfg.whisper_thread_count(), 6, "an explicit setting wins");
     }
 
     /// Kokoro and Silero ask for the ONNX environment in the same moment at the start. The second

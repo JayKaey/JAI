@@ -92,8 +92,13 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-20",
-        name: "Changing party lyrics",
+        name: "A lighter J.A.I. and changing party lyrics",
         entries: &[
+            better("Less work while listening", "Sound wakes the listener. He still checks every frame for speech."),
+            better("Less memory to load his voice", "He loads one stage at a time and reuses 42 common replies across compatible updates."),
+            better("Quicker commands", "He keeps an index of the words for each tool and updates it when a skill changes."),
+            better("Less work drawing the HUD", "The glow and app icon take fewer calculations at the same resolution and frame rate."),
+            fixed("Your first request", "Startup checks have their own history so he never summarises them or erases your first turn."),
             new("Changing party lyrics", "Styles change every 2–4 sung lines, including in custom shows and genre scenes.", "party_lyrics_rotation"),
             better_see("47 new song backgrounds", "Scenery replaces permanent icons. Words still trigger their own effects.", "party_lyrics_shows"),
             fixed("Smoother Highlighter", "The page stays steady and the marker follows held notes, pauses and quick words."),

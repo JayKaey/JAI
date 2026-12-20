@@ -128,10 +128,11 @@ fn hashed(kind: u8, piece: &str) -> u64 {
 fn pieces(text: &str, weight: f32, into: &mut HashMap<u64, f32>) {
     for word in crate::ear::words(text) {
         *into.entry(hashed(0, &word)).or_default() += weight;
-        if word.chars().count() >= 4 {
-            let letters: Vec<char> = format!("^{word}$").chars().collect();
-            for triple in letters.windows(3) {
-                *into.entry(hashed(1, &triple.iter().collect::<String>())).or_default() += weight * GRAM;
+        if word.chars().nth(3).is_some() {
+            let letters = format!("^{word}$");
+            let offsets = letters.char_indices().map(|(i, _)| i);
+            for (start, end) in offsets.clone().zip(offsets.skip(3).chain([letters.len()])) {
+                *into.entry(hashed(1, &letters[start..end])).or_default() += weight * GRAM;
             }
         }
     }
@@ -384,13 +385,15 @@ fn line(def: &Value, examples: &[(f32, Known)], text: &str) -> String {
     crate::tools::signature(&slim)
 }
 
-/// The tools whose own words (name, description, arguments and their values) hold some of a
-/// sentence's, each with how much of the sentence that is (0 … 1, a telling word for more than
-/// a common one): for an order no example is near.
-fn by_their_own_words<'a>(text: &str, defs: &'a [Value]) -> Vec<(f32, &'a Value)> {
-    let mut cards: Vec<(HashMap<u64, f32>, &Value)> = Vec::with_capacity(defs.len());
-    let mut found_in: HashMap<u64, f32> = HashMap::new();
-    for def in defs {
+/// For each word or triple, the tools that carry it and how much it counts there.
+struct ToolWords {
+    definitions: Vec<Value>,
+    hits: HashMap<u64, Vec<(usize, f32)>>,
+}
+
+fn tool_words(defs: &[Value]) -> ToolWords {
+    let mut hits: HashMap<u64, Vec<(usize, f32)>> = HashMap::new();
+    for (i, def) in defs.iter().enumerate() {
         let f = &def["function"];
         let arguments: Vec<String> = f["parameters"]["properties"]
             .as_object()
@@ -410,26 +413,37 @@ fn by_their_own_words<'a>(text: &str, defs: &'a [Value]) -> Vec<(f32, &'a Value)
                 *has = has.max(counts);
             }
         }
-        for piece in card.keys() {
-            *found_in.entry(*piece).or_default() += 1.0;
+        for (piece, weight) in card {
+            hits.entry(piece).or_default().push((i, weight));
         }
-        cards.push((card, def));
     }
+    ToolWords { definitions: defs.to_vec(), hits }
+}
+
+/// Score only tools with words in common. A skill can change under the same name, so
+/// keep just the current set and compare its full definitions, in order.
+fn by_their_own_words<'a>(text: &str, defs: &'a [Value]) -> Vec<(f32, &'a Value)> {
+    static WORDS: Mutex<Option<ToolWords>> = Mutex::new(None);
+    let mut previous = WORDS.lock().unwrap_or_else(|e| e.into_inner());
+    if previous.as_ref().is_none_or(|p| p.definitions != defs) {
+        *previous = Some(tool_words(defs));
+    }
+    let hits = &previous.as_ref().unwrap().hits;
     let total = defs.len().max(1) as f32;
-    // (A word no tool has is as telling as one a single tool has: the sentence is that much less a tool's.)
-    let telling = |piece: &u64| ((total + 1.0) / (found_in.get(piece).copied().unwrap_or(0.0) + 1.0)).ln() + 1.0;
     let mut said = HashMap::new();
     pieces(text, 1.0, &mut said);
-    let whole: f32 = said.iter().map(|(piece, weight)| weight * telling(piece)).sum();
-    cards
-        .iter()
-        .map(|(card, def)| {
-            // (How much of what he said the card holds: a long description is no better for its length.)
-            let shared: f32 = said.iter().filter_map(|(piece, weight)| card.get(piece).map(|has| weight * telling(piece) * has)).sum();
-            (shared / whole.max(f32::MIN_POSITIVE), *def)
-        })
-        .filter(|(shared, _)| *shared > 0.0)
-        .collect()
+    let mut whole = 0.0;
+    let mut scores = vec![0.0; defs.len()];
+    for (piece, weight) in said {
+        let tools = hits.get(&piece).map(Vec::as_slice).unwrap_or_default();
+        let telling = ((total + 1.0) / (tools.len() as f32 + 1.0)).ln() + 1.0;
+        let amount = weight * telling;
+        whole += amount;
+        for &(i, has) in tools {
+            scores[i] += amount * has;
+        }
+    }
+    scores.into_iter().zip(defs).filter(|(score, _)| *score > 0.0).map(|(score, def)| (score / whole, def)).collect()
 }
 
 /// Words of talking: what begins with one is said, not done ("tell me a joke").
@@ -651,6 +665,31 @@ mod tests {
 
     fn tools_shown(said: &str) -> Vec<String> {
         brief(said, &crate::tools::definitions_with(Vec::new())).tools
+    }
+
+    #[test]
+    fn tool_word_index_tracks_edits_order_and_unicode() {
+        let mut word = HashMap::new();
+        pieces("Äpfel", 1.0, &mut word);
+        assert_eq!(word.len(), 6);
+        for triple in ["^äp", "äpf", "pfe", "fel", "el$"] {
+            assert_eq!(word[&hashed(1, triple)], GRAM);
+        }
+        let mut defs = vec![
+            json!({"function":{"name":"shuffle"}}),
+            json!({"function":{"name":"music","description":"shuffle"}}),
+            json!({"function":{"name":"player","parameters":{"properties":{"mode":{"enum":["shuffle"]}}}}}),
+        ];
+        let scores = |defs: &[Value]| {
+            by_their_own_words("shuffle", defs).iter().map(|(score, _)| (score * 100.0).round() as i32).collect::<Vec<_>>()
+        };
+        assert_eq!(scores(&defs), [100, 30, 60]);
+        assert_eq!(scores(&defs), [100, 30, 60]);
+        defs[1]["function"]["description"] = json!("pause");
+        defs.reverse();
+        assert_eq!(scores(&defs), [60, 100]);
+        assert!(scores(&[]).is_empty());
+        assert!(by_their_own_words("", &defs).is_empty());
     }
 
     /// What no call carried out is told to the conversation as not done; what is only said

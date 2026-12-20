@@ -111,7 +111,7 @@ pub fn cut(model: &[u8], feed: &[(&str, u64)], want: &[(&str, u64)]) -> Option<V
     let mut nodes: Vec<(Vec<String>, Span)> = Vec::new();
     let mut weights: Vec<(String, Span)> = Vec::new();
     let mut inputs: Vec<(String, Span)> = Vec::new();
-    for &(field, payload, _) in &parts {
+    for &(field, payload, whole) in &parts {
         match field {
             1 => {
                 let mut reads = Vec::new();
@@ -124,10 +124,10 @@ pub fn cut(model: &[u8], feed: &[(&str, u64)], want: &[(&str, u64)]) -> Option<V
                         _ => {}
                     }
                 }
-                nodes.push((reads, payload));
+                nodes.push((reads, whole));
             }
-            5 => weights.push((name(model, payload, 8)?, payload)),
-            11 => inputs.push((name(model, payload, 1)?, payload)),
+            5 => weights.push((name(model, payload, 8)?, whole)),
+            11 => inputs.push((name(model, payload, 1)?, whole)),
             _ => {}
         }
     }
@@ -136,44 +136,42 @@ pub fn cut(model: &[u8], feed: &[(&str, u64)], want: &[(&str, u64)]) -> Option<V
     }
     let fed: HashSet<&str> = feed.iter().map(|f| f.0).collect();
     let mut keep = vec![false; nodes.len()];
-    let mut used: HashSet<String> = HashSet::new();
-    let mut stack: Vec<String> = want.iter().map(|w| w.0.to_string()).collect();
+    let mut used = HashSet::new();
+    let mut stack: Vec<&str> = want.iter().map(|w| w.0).collect();
     while let Some(tensor) = stack.pop() {
-        if tensor.is_empty() || !used.insert(tensor.clone()) || fed.contains(tensor.as_str()) {
+        if tensor.is_empty() || !used.insert(tensor) || fed.contains(tensor) {
             continue;
         }
-        if let Some(&n) = producer.get(&tensor) {
+        if let Some(&n) = producer.get(tensor) {
             if !keep[n] {
                 keep[n] = true;
-                stack.extend(nodes[n].0.iter().cloned());
+                stack.extend(nodes[n].0.iter().map(String::as_str));
             }
         }
     }
-    let mut g = Vec::new();
-    for ((_, at), _) in nodes.iter().zip(&keep).filter(|(_, keep)| **keep) {
-        put_bytes(&mut g, 1, &model[at.0..at.1]);
-    }
-    // The graph's name and the rest; shapes noted for tensors (13) no longer hold for a part.
-    for &(_, _, whole) in parts.iter().filter(|p| !matches!(p.0, 1 | 5 | 11 | 12 | 13)) {
-        g.extend_from_slice(&model[whole.0..whole.1]);
-    }
-    for (_, at) in weights.iter().filter(|(name, _)| used.contains(name)) {
-        put_bytes(&mut g, 5, &model[at.0..at.1]);
-    }
-    for (_, at) in inputs.iter().filter(|(name, _)| used.contains(name)) {
-        put_bytes(&mut g, 11, &model[at.0..at.1]);
-    }
+    // Keep spans until the length is known. The weights go straight from the original
+    // file into the final buffer. Intermediate shapes (13) don't apply to a cut.
+    let mut spans: Vec<Span> = nodes.iter().zip(keep).filter_map(|(node, keep)| keep.then_some(node.1)).collect();
+    spans.extend(parts.iter().filter(|p| !matches!(p.0, 1 | 5 | 11 | 12 | 13)).map(|p| p.2));
+    spans.extend(weights.iter().chain(&inputs).filter(|(name, _)| used.contains(name.as_str())).map(|(_, at)| *at));
+    let mut ends = Vec::new();
     for (tensor, elem) in feed.iter().filter(|(tensor, _)| used.contains(*tensor)) {
-        put_bytes(&mut g, 11, &value_info(tensor, *elem));
+        put_bytes(&mut ends, 11, &value_info(tensor, *elem));
     }
     for (tensor, elem) in want {
-        put_bytes(&mut g, 12, &value_info(tensor, *elem));
+        put_bytes(&mut ends, 12, &value_info(tensor, *elem));
     }
-    let mut out = Vec::with_capacity(g.len() + 1024);
+    let len = spans.iter().map(|(start, end)| end - start).sum::<usize>() + ends.len();
+    let mut out = Vec::with_capacity(len + 1024);
     for &(_, _, whole) in top.iter().filter(|f| f.0 != 7) {
         out.extend_from_slice(&model[whole.0..whole.1]);
     }
-    put_bytes(&mut out, 7, &g);
+    put_varint(&mut out, 7 << 3 | 2);
+    put_varint(&mut out, len as u64);
+    for (start, end) in spans {
+        out.extend_from_slice(&model[start..end]);
+    }
+    out.extend(ends);
     Some(out)
 }
 

@@ -18,6 +18,7 @@ use ort::value::Tensor;
 use regex::Regex;
 use ringbuf::{HeapConsumer, HeapProducer, HeapRb};
 use std::collections::HashMap;
+use std::hash::{DefaultHasher, Hash, Hasher};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex, RwLock};
@@ -811,18 +812,16 @@ enum Model {
 impl Model {
     /// `bytes` cut into the three stages, None where it is another export (`onnx_cut::cut`) or a
     /// stage would not load.
-    fn staged(bytes: &[u8], session: &dyn Fn(&[u8]) -> Result<Session, String>) -> Option<Model> {
+    fn staged(bytes: Vec<u8>, session: &dyn Fn(&[u8]) -> Result<Session, String>) -> Option<Model> {
         use crate::onnx_cut::{cut, F32, I64};
-        let front = cut(bytes, &[], &[(DUR, F32), (D_T, F32), (T_EN, F32)])?;
-        let melody = cut(bytes, &[(D_T, F32), (DUR_INT, I64)], &[(F0, F32), (ENERGY, F32)])?;
-        let decoder = cut(bytes, &[(T_EN, F32), (DUR_INT, I64), (F0, F32), (ENERGY, F32)], &[("audio", F32)])?;
-        match (session(&front), session(&melody), session(&decoder)) {
-            (Ok(front), Ok(melody), Ok(decoder)) => Some(Model::Staged { front, melody, decoder }),
-            (front, melody, decoder) => {
-                warn!("[TTS] Kokoro's stages would not load ({:?}); it speaks in one piece.", [front.err(), melody.err(), decoder.err()]);
-                None
-            }
-        }
+        // Release each cut's weights once its session owns them. The original can go
+        // before the decoder allocates its own copy.
+        let load = |stage: Vec<u8>| session(&stage).inspect_err(|e| warn!("[TTS] Kokoro stage failed ({e}); it speaks in one piece.")).ok();
+        let front = load(cut(&bytes, &[], &[(DUR, F32), (D_T, F32), (T_EN, F32)])?)?;
+        let melody = load(cut(&bytes, &[(D_T, F32), (DUR_INT, I64)], &[(F0, F32), (ENERGY, F32)])?)?;
+        let decoder = cut(&bytes, &[(T_EN, F32), (DUR_INT, I64), (F0, F32), (ENERGY, F32)], &[("audio", F32)])?;
+        drop(bytes);
+        Some(Model::Staged { front, melody, decoder: load(decoder)? })
     }
 }
 
@@ -848,6 +847,9 @@ impl Kokoro {
                 .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
                 .unwrap_or_else(|e| e.recover())
                 .with_intra_threads(cfg.tts_thread_count())
+                .unwrap_or_else(|e| e.recover())
+                // Once a run finishes, a stage has no work until the next clause.
+                .with_config_entry("session.force_spinning_stop", "1")
                 .unwrap_or_else(|e| e.recover());
             #[cfg(windows)]
             if cfg.tts_gpu {
@@ -878,7 +880,7 @@ impl Kokoro {
             .map_err(|e| format!("{}: {e}", path.display()))
         };
         let legacy = !crate::models::is_kokoro_v1(&cfg.kokoro_model_path);
-        let staged = if legacy { None } else { std::fs::read(path).ok().and_then(|bytes| Model::staged(&bytes, &|stage| session(Some(stage)))) };
+        let staged = if legacy { None } else { std::fs::read(path).ok().and_then(|bytes| Model::staged(bytes, &|stage| session(Some(stage)))) };
         let model = match staged {
             Some(model) => model,
             None => Model::Whole(session(None)?),
@@ -2093,11 +2095,11 @@ struct ClauseCache {
 
 impl ClauseCache {
     fn key(voice: &str, speed: f32, mood: jai_voice_dsp::Mood, speech: &str) -> String {
-        format!("{voice}|{}|{speed:.2}|{:.2}|{:.2}|{:.2}|{:.1}|{:.2}|{}", crate::phonemizer::manner(), mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase())
+        format!("{voice}|{}|{speed}|{}|{}|{}|{}|{}|{}", crate::phonemizer::manner(), mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase())
     }
 
     fn cacheable(speech: &str) -> bool {
-        speech.split_whitespace().count() <= 8
+        speech.split_whitespace().nth(8).is_none()
     }
 
     fn get(&self, key: &str) -> Option<Arc<Vec<f32>>> {
@@ -2116,30 +2118,26 @@ impl ClauseCache {
     }
 
     /// The common phrases as rendered last time, kept beside the model: a start (one during a
-    /// game too) plays them at once instead of synthesising them all again. Their first entry
-    /// is the build and voice that rendered them (`phrase_stamp`): another's may sound different.
-    fn load(&mut self, path: &Path, build: &str) -> usize {
+    /// game too) plays them at once instead of synthesising them all again.
+    fn load(&mut self, path: &Path, stamp: &str) -> usize {
         let bytes = std::fs::read(path).unwrap_or_default();
-        let mut rest = bytes.as_slice();
-        let mut kept = Vec::new();
-        while let Some((key, audio, next)) = next_phrase(rest) {
-            kept.push((key, audio));
-            rest = next;
-        }
-        if kept.first().is_none_or(|(key, _)| key != build) {
+        let Some((header, _, mut rest)) = next_phrase(&bytes) else { return 0 };
+        if header != stamp {
             return 0;
         }
-        let n = kept.len() - 1;
-        for (key, audio) in kept.into_iter().skip(1) {
+        let mut kept = 0;
+        while let Some((key, audio, next)) = next_phrase(rest) {
             self.insert(key, Arc::new(audio));
+            kept += 1;
+            rest = next;
         }
-        n
+        kept
     }
 
-    fn save(&self, path: &Path, build: &str, keys: &[String]) -> std::io::Result<()> {
+    fn save(&self, path: &Path, stamp: &str, keys: &[String]) -> std::io::Result<()> {
         let mut out = Vec::new();
         let kept = keys.iter().filter_map(|k| Some((k.as_str(), self.map.get(k)?.as_slice())));
-        for (key, audio) in std::iter::once((build, &[][..])).chain(kept) {
+        for (key, audio) in std::iter::once((stamp, &[][..])).chain(kept) {
             out.extend((key.len() as u32).to_le_bytes());
             out.extend(key.as_bytes());
             out.extend((audio.len() as u32).to_le_bytes());
@@ -2154,21 +2152,41 @@ impl ClauseCache {
 /// One phrase of the phrase file: its key, its samples and what follows.
 fn next_phrase(b: &[u8]) -> Option<(String, Vec<f32>, &[u8])> {
     let n = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
-    let key = String::from_utf8(b.get(4..4 + n)?.to_vec()).ok()?;
-    let b = &b[4 + n..];
-    let m = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize * 4;
-    let audio = b.get(4..4 + m)?.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-    Some((key, audio, &b[4 + m..]))
+    let (key, b) = b[4..].split_at_checked(n)?;
+    let m = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
+    let (samples, rest) = b[4..].split_at_checked(m.checked_mul(4)?)?;
+    let audio = samples.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
+    Some((std::str::from_utf8(key).ok()?.to_owned(), audio, rest))
 }
 
-/// This build, as its exe's size and time: the phrase file of another build is not used.
-fn build_stamp() -> String {
-    std::env::current_exe().and_then(std::fs::metadata).map(|m| format!("{} {:?}", m.len(), m.modified().ok())).unwrap_or_default()
+/// Include the actual speaker tables, even if a voice was replaced under its old name.
+fn renderer_stamp(k: &mut Kokoro, voice: &str, phonemizer: &Phonemizer) -> String {
+    let mut h = DefaultHasher::new();
+    (env!("JAI_SPEECH_BUILD"), ort::info(), phonemizer.backend_name(), k.legacy).hash(&mut h);
+    let staged = matches!(k.model, Model::Staged { .. });
+    staged.hash(&mut h);
+    for name in [voice, LIVELY_VOICE, LEVEL_VOICE].iter().take(if staged { 3 } else { 1 }) {
+        name.hash(&mut h);
+        if let Ok(table) = k.voice(name) {
+            table.len().hash(&mut h);
+            for sample in table.iter() {
+                sample.to_bits().hash(&mut h);
+            }
+        }
+    }
+    format!("{:016x}", h.finish())
 }
 
-/// The phrases' stamp: the build, model and voice (flattening, calibration, clip) that rendered them.
-fn phrase_stamp(build: &str, cfg: &JaiConfig, voice: Option<&crate::fish_zero_shot_tts::ReferenceProfile>) -> String {
-    format!("{build} {} {} {:?}", cfg.kokoro_model_path, cfg.voice_f0_flatten, voice.map(|p| (&p.blend, p.flatten, p.source)))
+/// Check large model files by path, size and modification time without reading them twice.
+fn phrase_stamp(renderer: &str, cfg: &JaiConfig, voice: Option<&crate::fish_zero_shot_tts::ReferenceProfile>) -> String {
+    let mut h = DefaultHasher::new();
+    (renderer, cfg.tts_gpu, cfg.voice_f0_flatten.to_bits(), &cfg.espeak_path).hash(&mut h);
+    let model = Path::new(&cfg.kokoro_model_path);
+    for path in [model.to_owned(), model.with_file_name("kokoro_config.json"), PathBuf::from(&cfg.kokoro_voices_archive_path)] {
+        path.hash(&mut h);
+        std::fs::metadata(path).ok().map(|m| (m.len(), m.modified().ok())).hash(&mut h);
+    }
+    format!("{:016x} {:?}", h.finish(), voice.map(|p| (&p.blend, p.flatten, p.source)))
 }
 
 /// Phonemise + synthesise + post-process one clause (cache-aware).
@@ -2181,12 +2199,9 @@ fn render_clause(
     speed: f32,
     mood: jai_voice_dsp::Mood,
 ) -> Option<Arc<Vec<f32>>> {
-    let cacheable = ClauseCache::cacheable(speech);
-    let key = ClauseCache::key(voice, speed, mood, speech);
-    if cacheable {
-        if let Some(hit) = cache.get(&key) {
-            return Some(hit);
-        }
+    let key = ClauseCache::cacheable(speech).then(|| ClauseCache::key(voice, speed, mood, speech));
+    if let Some(hit) = key.as_ref().and_then(|k| cache.get(k)) {
+        return Some(hit);
     }
     crate::mind_activity::chain(&["pronunciation_lexicon.rs", "phonemizer.rs", "tts.rs", "jai_voice_dsp.rs", "fish_zero_shot_tts.rs"]);
     let audio = match engine {
@@ -2207,7 +2222,7 @@ fn render_clause(
         return None;
     }
     let audio = Arc::new(audio);
-    if cacheable {
+    if let Some(key) = key {
         cache.insert(key, Arc::clone(&audio));
     }
     Some(audio)
@@ -2263,7 +2278,8 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
     };
 
     let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
-    let (phrase_file, build) = (Path::new(&cfg.kokoro_model_path).with_file_name("jai_phrases.cache"), phrase_stamp(&build_stamp(), &cfg, crate::fish_zero_shot_tts::profile()));
+    let phrase_file = Path::new(&cfg.kokoro_model_path).with_file_name("jai_phrases.cache");
+    let mut stamp = String::new();
     let (mut warm_keys, mut warm_rendered) = (Vec::new(), false);
     let mut warm_voice = String::new();
     let mut warm_next = 0usize;
@@ -2312,31 +2328,38 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 if unloaded || inner.controls.turn_active.load(Ordering::Acquire) {
                     continue;
                 }
-                let voice = inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone();
-                if voice != warm_voice {
-                    warm_voice = voice.clone();
+                let current = inner.voice.read().unwrap_or_else(|e| e.into_inner());
+                if *current != warm_voice {
+                    warm_voice.clone_from(&current);
                     warm_next = 0;
                 }
+                drop(current);
+                let voice = &warm_voice;
                 let kokoro = matches!(engine, Engine::Kokoro(_));
                 if let Some(phrase) = WARM_PHRASES.get(warm_next) {
-                    if warm_next == 0 && kokoro {
-                        let kept = cache.load(&phrase_file, &build);
-                        tracing::debug!("[TTS] {kept} common phrases read from {}", phrase_file.display());
-                        (warm_keys, warm_rendered) = (Vec::new(), false);
+                    if warm_next == 0 {
+                        if let Engine::Kokoro(k) = &mut engine {
+                            stamp = phrase_stamp(&renderer_stamp(k, voice, &phonemizer), &cfg, crate::fish_zero_shot_tts::profile());
+                            let kept = cache.load(&phrase_file, &stamp);
+                            tracing::debug!("[TTS] {kept} common phrases read from {}", phrase_file.display());
+                        }
+                        warm_keys.clear();
+                        warm_rendered = false;
                     }
                     warm_next += 1;
                     let speech = normalize_for_speech(phrase);
                     // (In the mood a reply will ask for it: "All done, Sir." is good news.)
                     let mood = jai_voice_dsp::Mood::of(phrase);
                     let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * mood.tempo;
-                    let key = ClauseCache::key(&voice, speed, mood, &speech);
-                    warm_rendered |= cache.get(&key).is_none();
-                    let _ = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed, mood);
+                    let key = ClauseCache::key(voice, speed, mood, &speech);
+                    if !cache.map.contains_key(&key) {
+                        warm_rendered |= render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood).is_some();
+                    }
                     warm_keys.push(key);
                     if warm_next == WARM_PHRASES.len() {
                         tracing::debug!("[TTS] {} common phrases pre-rendered for '{voice}'", WARM_PHRASES.len());
                         if warm_rendered && kokoro {
-                            if let Err(e) = cache.save(&phrase_file, &build, &warm_keys) {
+                            if let Err(e) = cache.save(&phrase_file, &stamp, &warm_keys) {
                                 warn!("[TTS] The common phrases could not be kept on disk: {e}");
                             }
                         }
@@ -2600,7 +2623,7 @@ mod tests {
     }
 
     #[test]
-    fn common_phrases_are_kept_on_disk_for_this_build_only() {
+    fn common_phrases_are_kept_on_disk_for_the_same_renderer() {
         let path = std::env::temp_dir().join(format!("jai_phrases_test_{}.cache", std::process::id()));
         let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
         let (yes, done) = (ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, "Yes, Sir?"), ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, "Done, Sir."));
@@ -2608,7 +2631,8 @@ mod tests {
         cache.insert(done.clone(), Arc::new(vec![0.125; 3]));
         cache.save(&path, "build 1", &[yes.clone(), done.clone(), "not rendered".into()]).unwrap();
         let mut fresh = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
-        assert_eq!(fresh.load(&path, "build 2"), 0, "another build's voice is not used");
+        assert_eq!(fresh.load(&path, "build 2"), 0, "another renderer's voice is not used");
+        assert!(fresh.map.is_empty());
         assert_eq!(fresh.load(&path, "build 1"), 2);
         assert_eq!(fresh.get(&yes).as_deref(), Some(&vec![0.25, -0.5, 1.0]));
         assert_eq!(fresh.get(&done).as_deref(), Some(&vec![0.125; 3]));
@@ -2619,6 +2643,23 @@ mod tests {
         assert_eq!(cut.load(&path, "build 1"), 1);
         let _ = std::fs::remove_file(&path);
         assert_eq!(cut.load(&path, "build 1"), 0, "no file, nothing kept");
+    }
+
+    #[test]
+    fn common_phrases_follow_replaced_files_and_exact_speed() {
+        let path = std::env::temp_dir().join(format!("jai_model_{}.onnx", std::process::id()));
+        let mut cfg = JaiConfig { kokoro_model_path: path.to_string_lossy().into_owned(), ..Default::default() };
+        std::fs::write(&path, b"one").unwrap();
+        let stamp = phrase_stamp(env!("JAI_SPEECH_BUILD"), &cfg, None);
+        cfg.history_turns += 1;
+        assert_eq!(stamp, phrase_stamp(env!("JAI_SPEECH_BUILD"), &cfg, None));
+        std::fs::write(&path, b"another model").unwrap();
+        assert_ne!(stamp, phrase_stamp(env!("JAI_SPEECH_BUILD"), &cfg, None));
+        let _ = std::fs::remove_file(path);
+        let key = |speed| ClauseCache::key("bf_fable", speed, jai_voice_dsp::Mood::PLAIN, "Done, Sir.");
+        assert_ne!(key(1.002), key(1.003));
+        assert!(next_phrase(&u32::MAX.to_le_bytes()).is_none());
+        assert!(next_phrase(&[0, 0, 0, 0, 255, 255, 255, 255]).is_none());
     }
 
     #[test]

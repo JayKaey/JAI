@@ -204,16 +204,18 @@ fn smoothstep(lo: f32, hi: f32, x: f32) -> f32 {
 /// The colour of light at brightness `x` (0-1): dim light is the deep tone, brighter the
 /// accent, the brightest nearly white. A dim yellow would read as olive; a glow that falls off
 /// through amber reads as light.
-pub fn glow_colour(t: &Theme, x: f32) -> [f32; 3] {
-    let x = x.clamp(0.0, 1.0);
+fn glow_colour(t: &Theme) -> impl Fn(f32) -> [f32; 3] {
     let (deep, accent, hot) = (t.deep(), t.accent(), t.hot());
-    let warm = smoothstep(0.04, 0.50, x);
-    let white = smoothstep(0.55, 1.0, x);
-    let ch = |d: u8, a: u8, h: u8| {
-        let v = d as f32 + (a as f32 - d as f32) * warm;
-        (v + (h as f32 + (255.0 - h as f32) * 0.5 - v) * white) / 255.0 * x
-    };
-    [ch(deep.r(), accent.r(), hot.r()), ch(deep.g(), accent.g(), hot.g()), ch(deep.b(), accent.b(), hot.b())]
+    move |x| {
+        let x = x.clamp(0.0, 1.0);
+        let warm = smoothstep(0.04, 0.50, x);
+        let white = smoothstep(0.55, 1.0, x);
+        let ch = |d: u8, a: u8, h: u8| {
+            let v = d as f32 + (a as f32 - d as f32) * warm;
+            (v + (h as f32 + (255.0 - h as f32) * 0.5 - v) * white) / 255.0 * x
+        };
+        [ch(deep.r(), accent.r(), hot.r()), ch(deep.g(), accent.g(), hot.g()), ch(deep.b(), accent.b(), hot.b())]
+    }
 }
 
 /// Light from dark to its brightest in [`glow_colour`]'s tones, ready to be added to what is
@@ -222,8 +224,9 @@ pub struct Tones([Color32; 129]);
 
 impl Tones {
     pub fn new(t: &Theme) -> Self {
+        let colour = glow_colour(t);
         Self(std::array::from_fn(|i| {
-            let [r, g, b] = glow_colour(t, i as f32 / 128.0).map(|c| (c * 255.0).round().min(255.0) as u8);
+            let [r, g, b] = colour(i as f32 / 128.0).map(|c| (c * 255.0).round().min(255.0) as u8);
             Color32::from_rgba_premultiplied(r, g, b, 0)
         }))
     }
@@ -288,17 +291,15 @@ impl Bloom {
     }
 
     /// A box blur of `radius` cells, `passes` times over (three passes are close to a Gaussian).
-    fn blurred(&self, radius: usize, passes: usize) -> Vec<f32> {
-        let (w, h) = (self.w, self.h);
-        let mut a = self.energy.clone();
-        let mut b = vec![0.0; w * h];
+    fn blur(a: &mut [f32], b: &mut [f32], w: usize, radius: usize, passes: usize) {
+        let h = a.len() / w;
+        let mut columns = vec![0.0; w];
         let span = (2 * radius + 1) as f32;
         for _ in 0..passes {
-            for y in 0..h {
-                let row = &a[y * w..(y + 1) * w];
+            for (row, out) in a.chunks_exact(w).zip(b.chunks_exact_mut(w)) {
                 let mut sum: f32 = row[..(radius + 1).min(w)].iter().sum();
-                for x in 0..w {
-                    b[y * w + x] = sum / span;
+                for (x, cell) in out.iter_mut().enumerate() {
+                    *cell = sum / span;
                     if x + radius + 1 < w {
                         sum += row[x + radius + 1];
                     }
@@ -307,40 +308,54 @@ impl Bloom {
                     }
                 }
             }
-            for x in 0..w {
-                let mut sum: f32 = (0..(radius + 1).min(h)).map(|y| b[y * w + x]).sum();
-                for y in 0..h {
-                    a[y * w + x] = sum / span;
-                    if y + radius + 1 < h {
-                        sum += b[(y + radius + 1) * w + x];
+            // Slide all columns together, reading consecutive memory in both passes.
+            columns.fill(0.0);
+            for y in 0..h + radius {
+                if y < h {
+                    for (sum, v) in columns.iter_mut().zip(&b[y * w..(y + 1) * w]) {
+                        *sum += v;
                     }
-                    if y >= radius {
-                        sum -= b[(y - radius) * w + x];
+                }
+                if y > 2 * radius {
+                    let start = (y - 2 * radius - 1) * w;
+                    for (sum, v) in columns.iter_mut().zip(&b[start..start + w]) {
+                        *sum -= v;
+                    }
+                }
+                if y >= radius {
+                    let start = (y - radius) * w;
+                    for (cell, sum) in a[start..start + w].iter_mut().zip(&columns) {
+                        *cell = sum / span;
                     }
                 }
             }
         }
-        a
     }
 
     /// The glow as a picture: premultiplied light with no alpha (it adds to what is under it).
-    fn image(&self, strength: f32) -> egui::ColorImage {
-        let t = theme();
-        let tight = self.blurred(1, 2);
-        let wide = self.blurred((self.w.max(self.h) / 26).max(3), 3);
+    fn image(&mut self, strength: f32) -> egui::ColorImage {
+        let colour = glow_colour(&theme());
+        let mut tight = self.energy.clone();
+        let mut scratch = vec![0.0; tight.len()];
+        Self::blur(&mut tight, &mut scratch, self.w, 1, 2);
+        Self::blur(&mut self.energy, &mut scratch, self.w, (self.w.max(self.h) / 26).max(3), 3);
         let pixels = tight
             .iter()
-            .zip(&wide)
+            .zip(&self.energy)
             .map(|(n, f)| {
-                let x = 1.0 - (-(n * 1.15 + f * 2.6) * strength).exp();
-                let [r, g, b] = glow_colour(&t, x);
+                let energy = (n * 1.15 + f * 2.6) * strength;
+                // 1 - exp(-energy) is at most energy. All three bytes are zero below this.
+                if energy <= 1.0 / 255.0 {
+                    return Color32::TRANSPARENT;
+                }
+                let [r, g, b] = colour(1.0 - (-energy).exp());
                 Color32::from_rgba_premultiplied((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 0)
             })
             .collect();
         egui::ColorImage { size: [self.w, self.h], pixels }
     }
 
-    pub fn paint(self, p: &Painter, strength: f32) {
+    pub fn paint(mut self, p: &Painter, strength: f32) {
         if strength <= 0.0 || self.energy.iter().all(|e| *e <= 0.0) {
             return;
         }
@@ -905,9 +920,35 @@ mod tests {
         assert_eq!(lit(Color32::from_rgb(255, 212, 0), 0.0), Color32::from_rgba_premultiplied(0, 0, 0, 0));
         // Dim light is the deep tone, bright light the accent, the brightest nearly white.
         let t = crate::holo_theme::preset("stark_gold").unwrap();
-        let (dim, mid, bright) = (glow_colour(&t, 0.12), glow_colour(&t, 0.5), glow_colour(&t, 1.0));
+        let glow = glow_colour(&t);
+        let (dim, mid, bright) = (glow(0.12), glow(0.5), glow(1.0));
         assert!(dim[1] / dim[0] < mid[1] / mid[0], "a faint glow is more orange than a strong one: {dim:?} {mid:?}");
         assert!(bright[2] > 0.6 && mid[2] < 0.1, "only the brightest light is white: {mid:?} {bright:?}");
+    }
+
+    #[test]
+    fn bloom_matches_a_full_box_at_the_edges_and_on_narrow_surfaces() {
+        for (w, h) in [(2usize, 2usize), (3, 19), (23, 4), (29, 31)] {
+            for (r, passes) in [(1usize, 2), (3, 3), (8, 3)] {
+                let mut actual: Vec<f32> = (0..w * h).map(|i| (i * 13 % 37) as f32 / 37.0).collect();
+                let mut expected = actual.clone();
+                Bloom::blur(&mut actual, &mut vec![0.0; w * h], w, r, passes);
+                for _ in 0..passes {
+                    let start = expected.clone();
+                    for (i, value) in expected.iter_mut().enumerate() {
+                        let (x, y) = (i % w, i / w);
+                        let mut sum = 0.0f64;
+                        for row in y.saturating_sub(r)..=(y + r).min(h - 1) {
+                            for col in x.saturating_sub(r)..=(x + r).min(w - 1) {
+                                sum += start[row * w + col] as f64;
+                            }
+                        }
+                        *value = (sum / (2 * r + 1).pow(2) as f64) as f32;
+                    }
+                }
+                assert!(actual.iter().zip(expected).all(|(a, b)| (a - b).abs() < 0.000002), "{w}×{h}, radius {r}");
+            }
+        }
     }
 
     #[test]

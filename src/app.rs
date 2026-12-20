@@ -154,6 +154,8 @@ struct Inner {
     config: ConfigStore,
     controls: Arc<AudioControls>,
     brain: Brain,
+    /// Startup and live probes can overlap a real turn. Their history and turn lock are private.
+    checks: Brain,
     stt: SttEngine,
     tts: TtsController,
     events: broadcast::Sender<HudEvent>,
@@ -263,6 +265,7 @@ impl Jai {
             inner: Arc::new(Inner {
                 config,
                 controls,
+                checks: brain.for_caller(crate::accounts::Caller::Sir),
                 brain,
                 stt,
                 tts,
@@ -375,7 +378,7 @@ impl Jai {
             link: Arc::new(TurnLink::default()),
             barge_in: false,
         };
-        recorded.extend(crate::live_self_tester::record(Box::pin(self.inner.brain.run_turn(req, &self.inner.tts, &events))).await);
+        recorded.extend(crate::live_self_tester::record(Box::pin(self.inner.checks.run_turn(req, &self.inner.tts, &events))).await);
         (recorded, started.elapsed())
     }
 
@@ -482,13 +485,13 @@ impl Jai {
         wake.matched.then_some(wake.command)
     }
 
-    /// Where the conversation history stands (the self-test rolls its dry turns back to here).
+    /// Where the self-test will roll its own conversation back to.
     pub async fn history_mark(&self) -> usize {
-        self.inner.brain.history_len().await
+        self.inner.checks.history_len().await
     }
 
     pub async fn history_rollback(&self, mark: usize) {
-        self.inner.brain.history_truncate(mark).await;
+        self.inner.checks.history_truncate(mark).await;
     }
 
     /// Something Sir must hear about (reminder, finished timer, overheating GPU). Spoken right

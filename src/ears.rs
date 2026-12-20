@@ -1191,11 +1191,25 @@ struct DeviceFeed {
     consumer: HeapConsumer<f32>,
 }
 
+/// One notification per block, shared by every microphone. Unpark keeps a pending wake
+/// even if the block arrives between the reader checking the ring and going to sleep.
+struct Deliveries {
+    count: AtomicU64,
+    reader: std::thread::Thread,
+}
+
+impl Deliveries {
+    fn ready(&self) {
+        self.count.fetch_add(1, Ordering::Relaxed);
+        self.reader.unpark();
+    }
+}
+
 fn build_input<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut producer: HeapProducer<f32>,
-    (failed, alive): (Arc<AtomicBool>, Arc<AtomicU64>),
+    (failed, alive): (Arc<AtomicBool>, Arc<Deliveries>),
     name: String,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
@@ -1206,11 +1220,9 @@ where
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
-            alive.fetch_add(1, Ordering::Relaxed);
             if channels == 1 {
-                for &s in data {
-                    let _ = producer.push(f32::from_sample(s));
-                }
+                producer.push_iter(&mut data.iter().copied().map(f32::from_sample));
+                alive.ready();
                 return;
             }
             // Some USB mics deliver signal on one channel of a stereo stream only; averaging
@@ -1229,14 +1241,14 @@ where
                 .fold((0, 0.0f32), |acc, (i, &e)| if e > acc.1 { (i, e) } else { acc });
             let min_e = energy[..tracked].iter().copied().fold(f32::MAX, f32::min);
             let single = max_e > 1e-9 && min_e < max_e * 0.01;
-            for frame in data.chunks_exact(channels) {
-                let v = if single {
+            producer.push_iter(&mut data.chunks_exact(channels).map(|frame| {
+                if single {
                     f32::from_sample(frame[best])
                 } else {
                     frame.iter().map(|&s| f32::from_sample(s)).sum::<f32>() / channels as f32
-                };
-                let _ = producer.push(v);
-            }
+                }
+            }));
+            alive.ready();
         },
         move |err| {
             if first_fault(&failed) {
@@ -1248,7 +1260,7 @@ where
 }
 
 /// Opens one microphone: what keeps it open (dropped, it stops) and its feed.
-fn open_input(input: &Input, name: &str, failed: &Arc<AtomicBool>, alive: &Arc<AtomicU64>) -> Result<(Box<dyn std::any::Any>, DeviceFeed), String> {
+fn open_input(input: &Input, name: &str, failed: &Arc<AtomicBool>, alive: &Arc<Deliveries>) -> Result<(Box<dyn std::any::Any>, DeviceFeed), String> {
     let device = match input {
         Input::Cpal(device) => device,
         #[cfg(target_os = "linux")]
@@ -1257,8 +1269,8 @@ fn open_input(input: &Input, name: &str, failed: &Arc<AtomicBool>, alive: &Arc<A
             let (mut producer, consumer) = HeapRb::<f32>::new(rate as usize * 2).split();
             let alive = Arc::clone(alive);
             let capture = crate::pulse_mic::capture(*index, move |samples| {
-                alive.fetch_add(1, Ordering::Relaxed);
                 let _ = producer.push_slice(samples);
+                alive.ready();
             })?;
             info!("[MIC] Capturing '{name}' ({rate} Hz, 1 ch, through the sound server)");
             return Ok((Box::new(capture), DeviceFeed { name: name.to_string(), sample_rate: rate, channels: 1, consumer }));
@@ -1295,14 +1307,14 @@ fn open_input(input: &Input, name: &str, failed: &Arc<AtomicBool>, alive: &Arc<A
     ))
 }
 
-fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFeed>>) {
+fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFeed>>, reader: std::thread::Thread) {
     // The phone gives him the microphone once Sir has allowed it.
     #[cfg(target_os = "android")]
     crate::android::hear();
     let failed = Arc::new(AtomicBool::new(false));
     // (Each delivery of sound counts here: a stream that stops delivering without an error, as
     // one through a sound server that restarted does, is opened again.)
-    let alive = Arc::new(AtomicU64::new(0));
+    let alive = Arc::new(Deliveries { count: AtomicU64::new(0), reader });
     let mut warned_empty = false;
     loop {
         let requested = controls.requested_mic();
@@ -1335,19 +1347,20 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
         if feeds_tx.send(feeds).is_err() {
             return;
         }
+        alive.reader.unpark();
         failed.store(false, Ordering::Release);
         // (His chosen microphone can come after J.A.I., as at login: on another one, it is looked
         // for every few seconds and taken once it is there.)
         let missing = requested.filter(|p| chosen_at(devices.iter().map(|(_, n)| n.as_str()), p).is_none());
         let mut looked = Instant::now();
-        let mut heard = (alive.load(Ordering::Relaxed), Instant::now());
+        let mut heard = (alive.count.load(Ordering::Relaxed), Instant::now());
         while !controls.device_switch.swap(false, Ordering::AcqRel) {
             if failed.swap(false, Ordering::AcqRel) {
                 warn!("[MIC] Input stream failed (device unplugged?); reopening.");
                 std::thread::sleep(Duration::from_millis(500));
                 break;
             }
-            let count = alive.load(Ordering::Relaxed);
+            let count = alive.count.load(Ordering::Relaxed);
             if count != heard.0 {
                 heard = (count, Instant::now());
             } else if heard.1.elapsed() >= MIC_STALL {
@@ -1384,20 +1397,22 @@ struct FeedState {
 pub fn spawn(cfg: &JaiConfig, controls: Arc<AudioControls>, events: UnboundedSender<AudioEvent>) {
     let (feeds_tx, feeds_rx) = mpsc::channel::<Vec<DeviceFeed>>();
     let mic_controls = Arc::clone(&controls);
-    if let Err(e) = std::thread::Builder::new()
-        .name("jai-mic".into())
-        .spawn(move || crate::crash_guard::supervise("jai-mic", || mic_thread(Arc::clone(&mic_controls), feeds_tx.clone())))
-    {
-        error!("[MIC] Could not start capture thread: {e}");
-        return;
-    }
-
     let cfg = cfg.clone();
-    if let Err(e) = std::thread::Builder::new()
+    let reader = match std::thread::Builder::new()
         .name("jai-vad".into())
         .spawn(move || crate::crash_guard::supervise("jai-vad", || vad_thread(cfg.clone(), Arc::clone(&controls), &feeds_rx, events.clone())))
     {
-        error!("[VAD] Could not start VAD thread: {e}");
+        Ok(handle) => handle.thread().clone(),
+        Err(e) => {
+            error!("[VAD] Could not start VAD thread: {e}");
+            return;
+        }
+    };
+    if let Err(e) = std::thread::Builder::new()
+        .name("jai-mic".into())
+        .spawn(move || crate::crash_guard::supervise("jai-mic", || mic_thread(Arc::clone(&mic_controls), feeds_tx.clone(), reader.clone())))
+    {
+        error!("[MIC] Could not start capture thread: {e}");
     }
 }
 
@@ -1467,7 +1482,7 @@ fn vad_thread(
             Err(_) => {}
         }
         if feeds.is_empty() {
-            std::thread::sleep(Duration::from_millis(50));
+            std::thread::park_timeout(Duration::from_secs(2));
             continue;
         }
 
@@ -1714,7 +1729,8 @@ fn vad_thread(
         pcm16.drain(..offset);
 
         if !got_audio {
-            std::thread::sleep(Duration::from_millis(4));
+            // The timeout is only for a stalled stream. Each incoming block wakes us directly.
+            std::thread::park_timeout(Duration::from_millis(100));
         }
     }
 }
