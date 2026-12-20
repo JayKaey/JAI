@@ -51,6 +51,8 @@ mod rock;
 // (The scene kit: the rest of the Focus playlist, each song a recipe of `party_scenes`.)
 #[path = "gui_party_kit.rs"]
 mod kit;
+#[path = "gui_party_verse.rs"]
+mod verse;
 // (Back In Black's helmet: its visor, its verses and its chorus.)
 #[path = "gui_party_iron.rs"]
 mod iron;
@@ -608,6 +610,10 @@ fn stage(r: Rect, stage: Stage) -> Rect {
     }
 }
 
+pub(super) fn own_light(score: &Score) -> bool {
+    matches!(score.backdrop, Some(crate::party_styles::Backdrop::Scene(key)) if verse::motion(key).is_some())
+}
+
 /// Draws a moment of a song: its words in the style of their phrase, or, between phrases, what
 /// waits (`breaks::card`). As one style follows another, the words of the last go out behind the
 /// first of the next: past the eye, back into the dark, aside, or down, as the song has it.
@@ -616,6 +622,12 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
     if let Some(backdrop) = s.score.backdrop {
         let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(1e-3);
         let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score: s.score, look: s.look, t: s.t, kick: s.kick, bands: s.bands, acts: false, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
+        if let crate::party_styles::Backdrop::Scene(key) = backdrop {
+            if let Some(motion) = verse::motion(key) {
+                verse::paint(&mut cx, s, key, motion);
+                return cx.out.paint(p);
+            }
+        }
         backdrops::paint(&mut cx, backdrop);
         cx.out.paint(p);
     }

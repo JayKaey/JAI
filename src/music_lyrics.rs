@@ -19,6 +19,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub struct Track {
     pub title: String,
     pub artist: String,
+    album: String,
     /// The program that plays it, as Windows' media session names it ("sonora.exe").
     pub app: String,
     pub playing: bool,
@@ -156,6 +157,7 @@ pub fn line_at(lines: &[Line], position: f32) -> Option<&str> {
 /// The words of the song that plays, and whether the search for them is over.
 struct Words {
     song: Song,
+    genres: [Option<crate::party_genres::Genre>; 2],
     found: Option<Arc<Lyrics>>,
     searched: bool,
     /// They begin with another service's lines, for the picture's sake alone (`joined`).
@@ -166,6 +168,40 @@ struct Words {
 }
 
 static WORDS: Mutex<Option<Words>> = Mutex::new(None);
+
+/// Read only matching rows, off the audio, polling and paint threads. Membership is
+/// weak evidence, since one recording can be in several quite different playlists.
+fn local_genres(song: Song) {
+    use crate::party_genres::tag;
+    let mut hints = [None; 2];
+    for root in crate::music::library_roots() {
+        for (file, source) in [
+            ("cache.sqlite", "snapshots WHERE key LIKE '%/playlist-pages/%'"),
+            ("state.sqlite", "downloaded_sets WHERE kind='playlist'"),
+        ] {
+            let Ok(db) = rusqlite::Connection::open_with_flags(root.join(file), rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) else { continue };
+            let sql = format!("SELECT value FROM {source} AND instr(lower(value), lower(?1)) > 0");
+            let Ok(mut query) = db.prepare(&sql) else { continue };
+            let Ok(rows) = query.query_map([&song.title], |row| row.get::<_, String>(0)) else { continue };
+            for raw in rows.flatten() {
+                let Ok(page) = serde_json::from_str::<serde_json::Value>(&raw) else { continue };
+                let Some(t) = page["tracks"].as_array().and_then(|list| list.iter().find(|t| {
+                    t["name"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&song.title))
+                        && t["artists"].as_str().is_some_and(|s| s.eq_ignore_ascii_case(&song.artist))
+                })) else { continue };
+                let head = page["head"].as_object().and_then(|h| h.values().next()).unwrap_or(&page["playlist"]);
+                hints[0] = t["genres"].as_array().and_then(|tags| tags.iter().filter_map(|s| s.as_str()).find_map(tag));
+                hints[1] = hints[1].or_else(|| head["name"].as_str().and_then(tag));
+                if hints[0].is_some() { break }
+            }
+            if hints[0].is_some() { break }
+        }
+        if hints[0].is_some() { break }
+    }
+    if let Some(words) = lock(&WORDS).as_mut().filter(|w| w.song == song) {
+        words.genres = hints;
+    }
+}
 
 /// The lyrics for a picture that shows `shown` until now: those up to a line that stands in both,
 /// after one that ends alike, and `better` from there on, so nothing jumps in the middle of a line,
@@ -392,7 +428,7 @@ async fn follow() {
         let now = tokio::time::timeout(Duration::from_millis(800), crate::music::now_playing()).await.ok().flatten();
         let track = now.filter(|n| !n.title.trim().is_empty()).map(|n| {
             let since = lock(&TRACK).as_ref().filter(|t| t.title == n.title && t.artist == n.artist).map_or_else(Instant::now, |t| t.since);
-            let track = Track { title: n.title, artist: n.artist, app: n.app, playing: n.playing, length: n.length, since };
+            let track = Track { title: n.title, artist: n.artist, album: n.album, app: n.app, playing: n.playing, length: n.length, since };
             // (A player that tells no place is taken to have begun as its title came up. One that
             // told it before and does not now is only busy: the clock runs on.)
             let key = track.song().key();
@@ -435,7 +471,11 @@ async fn follow() {
                     old.abort();
                 }
                 *lock(&SHIFT) = kept_shift(&song);
-                *lock(&WORDS) = Some(Words { song: song.clone(), found: None, searched: false, joined: false, late: Vec::new() });
+                *lock(&WORDS) = Some(Words { song: song.clone(), genres: [None; 2], found: None, searched: false, joined: false, late: Vec::new() });
+                if crate::party_shows::of(&song.title, &song.artist).is_none() {
+                    let current = song.clone();
+                    tokio::task::spawn_blocking(move || local_genres(current));
+                }
                 search = Some(tokio::spawn(look_for(song)));
             }
             let found = lock(&WORDS).as_ref().and_then(|w| w.found.clone());
@@ -455,7 +495,7 @@ async fn follow() {
 
 /// Whether lyrics were looked for and none were found for the playing track (he says so once).
 pub fn none_found() -> bool {
-    timed().is_some_and(|t| t.searched && t.lyrics.is_none())
+    timed(0.0).is_some_and(|t| t.searched && t.lyrics.is_none())
 }
 
 /// The song the party lyrics show (a paused one stands still), where it is (s), and its words
@@ -465,16 +505,19 @@ pub struct Timed {
     pub app: String,
     pub title: String,
     pub artist: String,
+    pub album: String,
+    pub length: Option<f32>,
+    pub genres: [Option<crate::party_genres::Genre>; 2],
     pub position: f32,
     pub lyrics: Option<Arc<Lyrics>>,
     pub searched: bool,
 }
 
-pub fn timed() -> Option<Timed> {
+pub fn timed(ahead: f32) -> Option<Timed> {
     let t = lock(&TRACK).clone().filter(|t| is_music_player(&t.app))?;
     let song = t.song();
-    let (lyrics, searched) = lock(&WORDS).as_ref().filter(|w| w.song == song).map_or((None, false), |w| (w.found.clone(), w.searched));
-    Some(Timed { app: t.app, title: t.title, artist: t.artist, position: position(), lyrics, searched })
+    let (lyrics, searched, genres) = lock(&WORDS).as_ref().filter(|w| w.song == song).map_or((None, false, [None; 2]), |w| (w.found.clone(), w.searched, w.genres));
+    Some(Timed { app: t.app, title: t.title, artist: t.artist, album: t.album, length: t.length, genres, position: position() + lock(&CLOCK).advance(ahead), lyrics, searched })
 }
 
 /// How the clock does, for the timing Sir can look at: the place the player last told (s), how

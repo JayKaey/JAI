@@ -739,15 +739,19 @@ verse, the climb to a chorus, chorus, solo, outro) and easing between them over 
 the beat, with colours, letters, a stage, an exit and styles of its own. No two scenes share their
 scenery or the look of their words (`every_scene_is_its_own`). A new scene is a recipe, not code.
 
-A song with neither a show nor a scene wears its genre's look (`party_genres.rs`): rock, metal,
-hip-hop, pop, electronic, indie or cinematic, each a scene of the same kit with its own stage, type,
-light and styles (rock low in condensed capitals before a crowd, metal high in angular crimson and
-bone under a jagged ridge, hip-hop flush left in bold capitals, pop airy with words that fill as
-they are sung, electronic beside a striped sun over a grid, indie in a serif through a warm haze,
-cinematic between black bars under tall lit arches). The genre comes from the artist (about four
-hundred are known; "A feat. B", "A & B" and "A, B" are tried name by name), else from the title (a
-remix, an acoustic take, a main title) or, for rap, from how fast the words come; what was found is
-kept for the session. A song of no known genre keeps the styles in turn.
+Eighty-nine further recordings have individual arrangements in `party_records.rs`. Urgent puts
+its sax break above a rainy skyline, Master of Puppets hangs strings over a ridge, and Roundabout
+reflects the mountains in water. Each recording has its own layer sequence. The words determine
+when the light builds, when the refrain returns and when a long gap opens the scene for a solo.
+A verse between the second and final refrains gets a quieter bridge treatment. Without timed
+words the recording length and any known long break guide the lighting instead.
+
+For other songs, `party_genres.rs` uses recording and album cues, local Sonora tags, artist
+credits, vocal pace and playlist hints. Rock gets tungsten stage light, metal cut steel, punk
+a halftone poster, rap a flush-left column, pop a satin sweep, electronic a cyan horizon,
+folk warm book type and soundtracks a widescreen title sequence. An unknown song gets a simple
+cover-lit layout. The grids in `gui_party_verse.rs` follow the playback clock even when paused
+or seeking. Choose “party lyrics in changing styles” to return from a pinned style.
 
 Block World's pictures come from the Minecraft on this PC, never from the repository (`mc_assets.rs`).
 J.A.I. takes the newest client .jar of the official launcher (`.minecraft/versions`, also its

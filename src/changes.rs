@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-20",
         name: "Calm party lyrics, by genre",
         entries: &[
+            new("89 more Party Lyrics shows", "From Urgent to Roundabout, each recording has its own stage and light for the solos.", "party_lyrics_records"),
+            better_see("Eight lyric layouts by genre", "From halftone punk to cinema titles, the type and motion follow the music.", "party_lyrics_genres"),
             new("Party lyrics by genre", "A song without a show of its own wears its genre's look: rock, metal, hip-hop, pop and more.", "party_lyrics_genres"),
             better_see("Party lyrics without the jitter", "Nothing behind the words shakes, jumps or pumps with the beat any more: no rings, no flashes.", "party_lyrics_shows"),
             better_see("Words on a grid, not in boxes", "The words stand free on a calm grid; a frame only where the song's world has one.", "party_lyrics_shows"),
@@ -1290,11 +1292,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "A show is found by the song's title and artist and plays while the styles take turns: a style you keep comes first (\"party lyrics in changing styles\" brings the show back), and colours you keep colour the show. Their styles also come with \"party lyrics in all styles\" and by name, in any song. No word of a song is kept in him: its chorus is found as what comes again in its own lyrics. Block World takes the game's pictures from a Minecraft installed with any launcher, or from a client .jar or an assets folder dropped into the folder minecraft beside him; a skin fetched once is kept there, and a skin of your own goes in as minecraft/skins/<name>.png.",
     },
     Explanation {
+        id: "party_lyrics_records",
+        title: "89 more Party Lyrics shows",
+        what: "Urgent puts the sax break above rain on the city. Master of Puppets drops strings over a ridge. Each show brings up a different part of the scenery when the singing stops.",
+        say: &["Jay, party lyrics in changing styles."],
+        know: "He matches the recording by title, artist and length. Repeated lines guide the chorus and gaps in the words make space for the solos. With no timed lyrics he uses the length and any known instrumental break.",
+    },
+    Explanation {
         id: "party_lyrics_genres",
         title: "Party lyrics by genre",
-        what: "A song with no show of its own wears the look of its kind of music, each with its own place for the words, its own type, light and pace. Rock stands its words low under stage beams over a crowd, in condensed capitals on amber and steel with analog grain; metal sets sharp, heavy capitals high in crimson and ash under a dark vignette; hip-hop stands the whole line flush left in bold capitals like a magazine page and lights each word as it comes, without a shake; pop sweeps them in clean, wide type through a luminous gradient; electronic sets them beside a sun on a horizon grid, with cyan, violet and magenta hairlines and scan lines; indie, acoustic, folk and lo-fi set them in an editorial serif on warm earth tones and let them fade slowly; and a soundtrack plays in a widescreen letterbox in slate and black under tall lit arches, with theatrical fades. He tells the genre by the song's artist, from nearly four hundred he knows, else by its title (a remix, an acoustic take, a main title) or by how fast its words come, and keeps it for that artist.",
+        what: "Rock stands low in tungsten light. Metal cuts heavy capitals into steel. Punk uses a halftone poster, rap a sharp left column and pop a sweep of light across the words. Electronic glides above a cool horizon. Folk drifts on warm paper and soundtracks fade between cinema bars. Local song tags, album titles, artists, vocal pace and playlist names help him choose.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in changing styles."],
-        know: "A song whose genre he cannot tell keeps the styles in turn, in its cover's colours. A style or colours you keep come first, as they do for a song with a show of its own, and \"party lyrics in changing styles\" brings the genre's look back.",
+        know: "An unknown track gets a simple layout lit by its cover. Your choice of style or colours comes first. Ask for changing styles to bring back the shows.",
     },
     Explanation {
         id: "update_yourself",

@@ -47,7 +47,7 @@ pub fn songs() -> impl Iterator<Item = &'static Song> {
 
 /// The song whose scene is `key` (its show's title).
 pub fn find(key: &str) -> Option<&'static Song> {
-    songs().chain(&crate::party_genres::SONGS).find(|s| s.show.title == key)
+    songs().chain(&crate::party_genres::SONGS).chain(crate::party_shows::records::RECORDS.iter().map(|r| &r.song)).find(|s| s.show.title == key)
 }
 
 /// A song of the kit: `title` and words of its `artist` as `party_shows::of` squashes them (lower
