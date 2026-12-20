@@ -98,17 +98,17 @@ pub(super) fn slant(cx: &mut Cx, phrase: usize) {
         let (k, w) = (j - p.first, &score.words[j]);
         let caps = w.text.to_uppercase();
         let set = Set { crisp: true, spell: Some(w.from), own: Some(j), ..Set::plain(&caps, Face::Narrow) };
-        let colour = if k == 0 { look.past } else if k + 1 == p.n && p.n > 2 { look.third() } else { look.sung };
+        let colour = if k == 0 { look.past } else if k + 1 == p.n && p.n > 2 { look.mark } else { look.sung };
         let turn = [-0.05, -0.1, 0.07, -0.08, 0.05, -0.09, 0.04][k % 7];
         let (from, takes) = [(vec2(-545.0, 110.0), 0.3), (vec2(-40.0, 475.0), 0.45), (vec2(-420.0, 440.0), 0.45), (vec2(380.0, 440.0), 0.45)][k % 4];
         // (Left and right in turn, each in its own half: none covers another.)
-        let full = cx.fit(&set, if k == 0 { 330.0 } else { 285.0 }, cx.half.x * 0.82);
+        let full = cx.fit(&set, if k == 0 { 330.0 } else { 285.0 }, cx.half.x * 0.68);
         let (wide, half, gap) = (cx.wide(&set), cx.half.x, cx.half.x * 0.05);
         cx.show(&set, |t| {
             let age: f32 = (j + 1..=word).map(|n| smooth((t - score.words[n].from) / 0.14)).sum();
             let size = full * along(age, 0.0, &if k == 0 { [1.0, 0.69, 0.55, 0.5, 0.42, 0.36] } else { [1.0, 0.82, 0.74, 0.62, 0.5, 0.42] });
             let x = (wide * size / 2.0 + gap) * if k == 0 { -age.min(1.0) } else if k % 2 == 1 { 1.0 } else { -1.0 };
-            let y = 40.0 + 240.0 * (k / 2) as f32 + 30.0 * (k % 2) as f32 - rise(t);
+            let y = 104.0 + 240.0 * (k / 2) as f32 + 30.0 * (k % 2) as f32 - rise(t);
             // (A short way in, so no word crosses the screen's edge on its way.)
             let at = vec2(x, y) + from * 0.3 * vec2((half / 889.0).min(1.0), 1.0) * (1.0 - smooth((t - w.from) / takes));
             Some(Stand { size, way: flat(at, size, turn), colour: rgb(colour), alpha: smooth((t - w.from) / 0.2) * (1.0 - smooth((y + 330.0) / -90.0)) })
@@ -130,7 +130,7 @@ pub(super) fn recoil(cx: &mut Cx, phrase: usize) {
         let (a, b) = (cx.word(first, true), cx.word(first + 1, true));
         let meets = score.words[first + 1].from;
         let wide = (cx.wide(&a), cx.wide(&b));
-        let size = 157.0f32.min(cx.half.x * 1.6 / (wide.0 + wide.1 + 0.3));
+        let size = 130.0f32.min(cx.half.x * 1.6 / (wide.0 + wide.1 + 0.3));
         // (Where each is once they stand together: the second comes on past it and is thrown back.)
         let rest = vec2(-(wide.1 + 0.3) / 2.0, (wide.0 + 0.3) / 2.0) * size * 0.9;
         let hit = (t - meets - 0.08).max(0.0);

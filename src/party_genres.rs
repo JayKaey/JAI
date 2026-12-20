@@ -1,12 +1,9 @@
-//! The party lyrics of a song with no show of its own, by its genre (2026-12-20): what kind of
-//! music it is, read from its artist (a table of artists), else from its title and its words, and
-//! kept per artist once found; and for each genre a scene of the kit (`party_scenes`) with its
-//! own type, colours, layout and pace. A song whose genre is not found keeps the styles in turn.
+//! An artist, the title or the pace of the words identifies a genre. Each genre supplies a
+//! palette, lighting and a range of presets. The playlist chooses once per recording.
 
 use crate::lyric_source::Lyrics;
-use crate::party_scenes::{look, song, Layer, Level, Paint, Rim, Song, Edge, STEADY, PEAKS};
-use crate::party_shows::{squash, style, Show};
-use crate::party_styles::{Air, Exit, Kind, Stage, Type};
+use crate::party_scenes::{scene, Song};
+use crate::party_shows::{squash, Show};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
@@ -78,133 +75,15 @@ const ARTISTS: [(Genre, &[&str]); 7] = [
     ]),
 ];
 
-/// The scenes of the genres, one each, drawn by the kit (`party_scenes::find`).
-pub(crate) const SONGS: [Song; 7] = [
-    // Rock: an amber arena. Stage lights fan from the ceiling, a crowd stands in silhouette along
-    // the floor, steel-blue ground and film grain; the words sit low and bold.
-    song(
-        "genre-rock",
-        "",
-        look(0xFFC24D, 0xF2E6CC, 0xB9B3A4, 0x8A9BA8, 0x15191D, 0x15191D, [0xE8A33D, 0x8FA3B3, 0xC4622D], 0x070605, Air::Grain, Type::Narrow),
-        &[style(Kind::Slant)],
-        &[style(Kind::Slant)],
-        Stage::Low,
-        Exit::Slide,
-        &[
-            Layer { paint: Paint::Sky { horizon: 0.8 }, colours: [0x1A1208, 0x4A3418], level: STEADY },
-            Layer { paint: Paint::Beams { n: 4, from: Edge::Top, spread: 1.0, sweep: 0.05 }, colours: [0xFFD27A, 0xC98A2E], level: PEAKS },
-            Layer { paint: Paint::Fog { n: 5, y: 0.7, size: 0.5, speed: 0.02 }, colours: [0x8FA3B3, 0x3A4650], level: Level { intro: 0.5, verse: 0.4, build: 0.5, chorus: 0.6, solo: 0.6, outro: 0.4 } },
-            Layer { paint: Paint::Crowd { n: 22, height: 0.14 }, colours: [0x050403, 0x0A0806], level: STEADY },
-            Layer { paint: Paint::Vignette { reach: 0.55 }, colours: [0x2A1C0A, 0x000000], level: STEADY },
-        ],
-    ),
-    // Metal: ash and crimson. A cold dark, jagged ridges, slow crimson shards cut across the
-    // dark and black fog about the foot; the words stand high in heavy capitals, hard and still.
-    song(
-        "genre-metal",
-        "",
-        look(0xFF3B30, 0xE4E0DC, 0xB8B2AE, 0xE0302A, 0x120606, 0x120606, [0xC1272D, 0x8C8C8C, 0xFFFFFF], 0x050404, Air::Edge, Type::Heavy),
-        &[style(Kind::Hinge)],
-        &[style(Kind::Poster)],
-        Stage::High,
-        Exit::Fade,
-        &[
-            Layer { paint: Paint::Sky { horizon: 0.9 }, colours: [0x0C0707, 0x3A0A0A], level: STEADY },
-            Layer { paint: Paint::Ridge { horizon: 0.95, height: 0.35, rough: 1.0, speed: 0.004, rows: 3 }, colours: [0x1A0808, 0x050303], level: STEADY },
-            Layer { paint: Paint::Stripes { n: 3, angle: 0.55, speed: 0.004 }, colours: [0x5A1212, 0x1A0606], level: STEADY },
-            Layer { paint: Paint::Fog { n: 6, y: 0.85, size: 0.5, speed: 0.015 }, colours: [0x5A1010, 0x1A0505], level: Level { intro: 0.6, verse: 0.5, build: 0.7, chorus: 0.9, solo: 0.9, outro: 0.5 } },
-            Layer { paint: Paint::Vignette { reach: 0.35 }, colours: [0x1A0505, 0x000000], level: STEADY },
-        ],
-    ),
-    // Hip-Hop: an editorial page. Broad flat diagonal fields, ruled lines and a print of dots, no
-    // scenery that moves; the whole line stands flush left in bold capitals, the sung word lit.
-    song(
-        "genre-hiphop",
-        "",
-        look(0xFFE14D, 0xF5F5F0, 0xB5B5AE, 0xFF4F2E, 0x120A08, 0x120A08, [0xFFE14D, 0xFF4F2E, 0xF5F5F0], 0x060606, Air::Edge, Type::Bold),
-        &[style(Kind::Poster)],
-        &[style(Kind::Poster)],
-        Stage::Left,
-        Exit::Drop,
-        &[
-            Layer { paint: Paint::Stripes { n: 2, angle: 0.4, speed: 0.003 }, colours: [0x4A3A1C, 0x1A120A], level: STEADY },
-            Layer { paint: Paint::Rules { n: 6, at: -0.8, gap: 0.32, across: true }, colours: [0x6A6A66, 0x8A8A84], level: STEADY },
-            Layer { paint: Paint::Rules { n: 3, at: -0.9, gap: 0.12, across: false }, colours: [0xFFE14D, 0x6A6A66], level: STEADY },
-            Layer { paint: Paint::Dots { size: 0.05 }, colours: [0xFFE14D, 0x6A6A66], level: Level { intro: 0.4, verse: 0.2, build: 0.3, chorus: 0.3, solo: 0.5, outro: 0.3 } },
-        ],
-    ),
-    // Pop: airy and luminous. Ribbons of pink and sky blue flow slowly over a soft violet-rose
-    // sky, a pool of light behind the words; clean wide type in the middle.
-    song(
-        "genre-pop",
-        "",
-        look(0xFFFFFF, 0xFFE6F4, 0xC7B8F0, 0xFF7AC8, 0x2A0A3A, 0x2A0A3A, [0xFF7AC8, 0x7AD7FF, 0xFFE27A], 0x07040C, Air::Clear, Type::Wide),
-        &[style(Kind::Flex)],
-        &[style(Kind::Flex)],
-        Stage::Whole,
-        Exit::Closer,
-        &[
-            Layer { paint: Paint::Sky { horizon: 0.7 }, colours: [0x3A1F6A, 0x9A4A8A], level: STEADY },
-            Layer { paint: Paint::Ribbons { n: 4, y: 0.1, waves: 1.4, speed: 0.04 }, colours: [0xFF7AC8, 0x7AD7FF], level: Level { intro: 0.8, verse: 0.5, build: 0.7, chorus: 1.0, solo: 1.0, outro: 0.6 } },
-            Layer { paint: Paint::Light { at: (0.0, 0.0), r: 0.9 }, colours: [0xFFB8E4, 0x6A2A7A], level: STEADY },
-            Layer { paint: Paint::Vignette { reach: 0.8 }, colours: [0x2A0A3A, 0x000000], level: STEADY },
-        ],
-    ),
-    // Electronic: a night grid. A neon horizon with a banded sun low at the left, a floor of lines running slowly
-    // to the eye, scan lines and hairlines in cyan and violet, nothing that flashes.
-    song(
-        "genre-electronic",
-        "",
-        look(0x4DF0FF, 0xDDE8FF, 0x9AA8D8, 0xB44DFF, 0x07021A, 0x07021A, [0x00E5FF, 0xB44DFF, 0xFF3DAA], 0x040310, Air::Edge, Type::Sign),
-        &[style(Kind::Stardust)],
-        &[style(Kind::Stardust)],
-        Stage::Right,
-        Exit::Back,
-        &[
-            Layer { paint: Paint::Sky { horizon: 0.55 }, colours: [0x0A0420, 0x3A0A5A], level: STEADY },
-            Layer { paint: Paint::Sun { at: (-0.62, 0.05), r: 0.3, bands: 6 }, colours: [0xFF3DAA, 0xFFB000], level: STEADY },
-            Layer { paint: Paint::Grid { horizon: 0.55, speed: 0.15, cells: 14 }, colours: [0x00E5FF, 0xB44DFF], level: STEADY },
-            Layer { paint: Paint::Rules { n: 2, at: 0.55, gap: 0.02, across: true }, colours: [0x00E5FF, 0xB44DFF], level: STEADY },
-            Layer { paint: Paint::Scan { gap: 0.012 }, colours: [0x6A6AFF, 0x000000], level: STEADY },
-            Layer { paint: Paint::Frame { rim: Rim::Ticks, inset: 0.05 }, colours: [0x00E5FF, 0xB44DFF], level: STEADY },
-        ],
-    ),
-    // Indie: a paper-warm room at dusk. Pools of lamp light, a warm haze drifting very slowly,
-    // a few ruled lines like a notebook; the words are set in a serif and fade in and out.
-    song(
-        "genre-indie",
-        "",
-        look(0xFFE2B0, 0xF3E6D0, 0xB8A98F, 0xC98F5A, 0x1A120A, 0x1A120A, [0x7A5232, 0x4E5638, 0x6A5C48], 0x0A0705, Air::Haze, Type::Serif),
-        &[style(Kind::FollowFocus)],
-        &[style(Kind::Glide)],
-        Stage::Whole,
-        Exit::Fade,
-        &[
-            Layer { paint: Paint::Sky { horizon: 0.9 }, colours: [0x1E150C, 0x4A3220], level: STEADY },
-            Layer { paint: Paint::Light { at: (-0.6, -0.3), r: 0.8 }, colours: [0xE0A060, 0x4A2A12], level: STEADY },
-            Layer { paint: Paint::Light { at: (0.7, 0.4), r: 0.7 }, colours: [0xC98F5A, 0x3A2412], level: Level { intro: 0.6, verse: 0.5, build: 0.6, chorus: 0.8, solo: 0.8, outro: 0.5 } },
-            Layer { paint: Paint::Rules { n: 5, at: -0.6, gap: 0.3, across: true }, colours: [0x8A7458, 0x6A5840], level: Level { intro: 0.4, verse: 0.3, build: 0.3, chorus: 0.3, solo: 0.4, outro: 0.3 } },
-            Layer { paint: Paint::Fog { n: 4, y: 0.6, size: 0.5, speed: 0.01 }, colours: [0x6A5238, 0x2A1E12], level: STEADY },
-        ],
-    ),
-    // Cinematic: a widescreen frame. Black bars above and below, tall lit windows in slate stone,
-    // slow smoke along the floor; the words stand in the picture in one silver serif, one at a time.
-    song(
-        "genre-cinematic",
-        "",
-        look(0xE8EEF5, 0xC9D2DC, 0x96A2B0, 0x6A7A8A, 0x080C10, 0x080C10, [0x8FA3B8, 0xD8C8A0, 0x4A5A6A], 0x04060A, Air::Haze, Type::Serif),
-        &[style(Kind::Echo)],
-        &[style(Kind::Echo)],
-        Stage::Cinema,
-        Exit::Fade,
-        &[
-            Layer { paint: Paint::Sky { horizon: 0.8 }, colours: [0x0A0F16, 0x2A3644], level: STEADY },
-            Layer { paint: Paint::Arches { n: 5, height: 0.8 }, colours: [0x8FA3B8, 0x1A222C], level: STEADY },
-            Layer { paint: Paint::Fog { n: 7, y: 0.6, size: 0.45, speed: 0.012 }, colours: [0x5A6A7A, 0x1A222C], level: STEADY },
-            Layer { paint: Paint::Vignette { reach: 0.5 }, colours: [0x0A1018, 0x000000], level: STEADY },
-            Layer { paint: Paint::Letterbox, colours: [0xD8C8A0, 0x000000], level: STEADY },
-        ],
-    ),
+/// In Genre order. Keep at least two fast-reading options per genre.
+pub(crate) static SONGS: [Song; 7] = [
+    scene!("genre-rock", "", [Slant, Ship, Rush, Stomp, Hinge, Broadside, Recoil], Shafts, -21.0, 0.62, 0.09, [0xFFE0A6, 0xD5D5DA, 0xFFA46C, 0xFF8217, 0x436DA1]),
+    scene!("genre-metal", "", [Hinge, Torque, Echo, Slant, Warp, SilverType], Split, 53.0, -0.46, 0.10, [0xFFF0EA, 0xD1C2C5, 0xFF9276, 0xD4102A, 0x5C6E87]),
+    scene!("genre-hiphop", "", [Flex, FollowFocus, Script, Hinge, Typeset, Mosaic, Clippings], Veil, 62.0, 0.75, 0.11, [0xFFF8DE, 0xCCC3D7, 0xF5CD73, 0xE9973A, 0x774FEA]),
+    scene!("genre-pop", "", [Visual, Elastic, Prism, Glide, Reel, Scatter, Portal, Storyboard], Silk, 35.0, 0.68, 0.10, [0xFFF1FA, 0xBCD7FF, 0xFEA8D9, 0xFF3292, 0x297AEC]),
+    scene!("genre-electronic", "", [Fisheye, FisheyeVisual, Warp, Torque, Constellation, Flex, Reel], Tide, -43.0, -0.44, 0.13, [0xB4FAFF, 0xC0C9ED, 0xF5AFF4, 0x01BFCB, 0x7637E6]),
+    scene!("genre-indie", "", [Glide, Reel, Highlighter, Ship, FollowFocus, Typeset], Mist, 28.0, 0.54, 0.05, [0xFFF2D3, 0xBDE2CF, 0xF7BA88, 0xCE804C, 0x257561]),
+    scene!("genre-cinematic", "", [Iris, SilverType, Cutscene, Echo, Glide, Constellation], Dusk, -6.0, -0.62, 0.04, [0xE2EAFF, 0xCCD8E9, 0xF5D99A, 0x448FDB, 0x98412F]),
 ];
 
 /// A name as the table is read: letters and figures alone, without a leading "the".
@@ -291,20 +170,9 @@ pub fn genre(title: &str, artist: &str, lyrics: Option<&Lyrics>) -> Option<Genre
     lyrics.and_then(of_pace).and_then(kept)
 }
 
-/// The show of the song's genre, for a song with no show of its own. (Asked for every frame: the
-/// answer for the song that plays is kept until another plays or its words come.)
+/// The party window asks once per track and again when previously missing lyrics arrive.
 pub fn show(title: &str, artist: &str, lyrics: Option<&Lyrics>) -> Option<&'static Show> {
-    static LAST: Mutex<Option<(String, String, bool, Option<Genre>)>> = Mutex::new(None);
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    let genre = match &*last {
-        Some((t, a, words, kept)) if t == title && a == artist && *words == lyrics.is_some() => *kept,
-        _ => {
-            let found = genre(title, artist, lyrics);
-            *last = Some((title.into(), artist.into(), lyrics.is_some(), found));
-            found
-        }
-    };
-    SONGS.get(genre? as usize).map(|s| &s.show)
+    SONGS.get(genre(title, artist, lyrics)? as usize).map(|s| &s.show)
 }
 
 #[cfg(test)]
@@ -312,14 +180,13 @@ mod tests {
     use super::*;
     use crate::lyric_source::Line;
     use crate::party_scenes::find;
-    use crate::party_styles::{BOXED, GLOW};
 
     const ALL: [Genre; 7] = [Rock, Metal, HipHop, Pop, Electronic, Indie, Cinematic];
 
     fn lyrics(words_per_line: usize, step: f32, lines: usize) -> Lyrics {
         let lines = (0..lines).map(|i| {
             let at = i as f32 * 8.0;
-            Line { at, text: "word ".repeat(words_per_line), words: (0..words_per_line).map(|w| (at + w as f32 * step, at + w as f32 * step + step * 0.9)).collect() }
+            Line { syllables: Vec::new(), at, text: "word ".repeat(words_per_line), words: (0..words_per_line).map(|w| (at + w as f32 * step, at + w as f32 * step + step * 0.9)).collect() }
         }).collect();
         Lyrics { lines, source: "own".into(), placed: true }
     }
@@ -368,7 +235,7 @@ mod tests {
             assert!(!seen.contains(&key), "{name} repeats another genre: {key}");
             seen.push(key);
             for shot in scene.show.verse.iter().chain(scene.show.chorus) {
-                assert!(!GLOW.contains(&shot.0) && !BOXED.contains(&shot.0), "{name}: {:?}", shot.0);
+                assert!(shot.0.is_verse(), "{name}: {:?}", shot.0);
             }
             assert!(scene.show.look.is_some_and(|l| l.ground.iter().all(|c| *c <= 0x20)), "{name}: its ground is not dark");
         }

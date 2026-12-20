@@ -25,6 +25,10 @@ pub struct Line {
     pub at: f32,
     pub text: String,
     pub words: Vec<(f32, f32)>,
+    /// Word index, character boundary and seconds from this line's start. Keeping these
+    /// relative lets repeated LRC timestamps share the same syllable timings.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub syllables: Vec<(usize, usize, f32)>,
 }
 
 /// A song's timed lines and who timed them.
@@ -234,7 +238,7 @@ pub fn parse_lrc(text: &str) -> Vec<Line> {
             set(first, &[(first, first, rest)]).map(|line| Line { words: Vec::new(), ..line })
         };
         let Some(line) = line else { continue };
-        lines.extend(times.into_iter().map(|at| Line { at, text: line.text.clone(), words: line.words.iter().map(|(from, to)| (from + at - first, to + at - first)).collect() }));
+        lines.extend(times.into_iter().map(|at| Line { at, words: line.words.iter().map(|(from, to)| (from + at - first, to + at - first)).collect(), ..line.clone() }));
     }
     lines.sort_by(|a, b| a.at.total_cmp(&b.at));
     lines
@@ -367,10 +371,13 @@ fn apart(line: Line) -> Line {
         };
         runs.windows(3).enumerate().filter_map(cut).collect()
     };
-    let (mut text, mut words) = (Vec::new(), Vec::new());
+    let (mut text, mut words, mut syllables) = (Vec::new(), Vec::new(), Vec::new());
     for (w, word) in line.text.split_whitespace().enumerate() {
         let letters: Vec<char> = word.chars().collect();
         for part in [vec![0], cuts(&letters), vec![letters.len()]].concat().windows(2) {
+            for &(_, ch, t) in line.syllables.iter().filter(|(index, ch, _)| *index == w && part[0] < *ch && *ch < part[1]) {
+                syllables.push((text.len(), ch - part[0], t));
+            }
             text.push(letters[part[0]..part[1]].iter().collect::<String>());
             if let Some((from, to)) = line.words.get(w) {
                 let at = |letter: usize| from + (to - from) * letter as f32 / letters.len() as f32;
@@ -378,7 +385,7 @@ fn apart(line: Line) -> Line {
             }
         }
     }
-    Line { text: text.join(" "), words, ..line }
+    Line { text: text.join(" "), words, syllables, ..line }
 }
 
 /// Those of the lines that are sung: without the song's own name at the top, without who wrote
@@ -424,6 +431,7 @@ fn script(c: char) -> u8 {
 /// is a word, and one begins where other signs follow hiragana.
 fn set(at: f32, pieces: &[(f32, f32, &str)]) -> Option<Line> {
     let (mut text, mut words) = (String::new(), Vec::<(f32, f32)>::new());
+    let (mut syllables, mut chars) = (Vec::new(), 0);
     let (mut between, mut before) = (true, ' ');
     let kana = pieces.iter().any(|p| p.2.chars().any(|c| script(c) > 1));
     for (from, to, piece) in pieces {
@@ -439,6 +447,11 @@ fn set(at: f32, pieces: &[(f32, f32, &str)]) -> Option<Line> {
                 before = c;
             }
             let ends = from + share * (i + 1) as f32;
+            if between {
+                chars = 0;
+            } else if i == 0 && !words.is_empty() {
+                syllables.push((words.len() - 1, chars, from - at));
+            }
             match words.last_mut() {
                 Some(word) if !between => word.1 = ends,
                 first => {
@@ -449,10 +462,11 @@ fn set(at: f32, pieces: &[(f32, f32, &str)]) -> Option<Line> {
                 }
             }
             between = false;
+            chars += 1;
             text.push(c);
         }
     }
-    (!text.is_empty()).then_some(Line { at, text, words })
+    (!text.is_empty()).then_some(Line { at, text, words, syllables })
 }
 
 #[cfg(test)]
@@ -519,7 +533,7 @@ mod tests {
     /// What a writer ran together is shown as the words it is, each with its share of the time.
     #[test]
     fn words_run_together_are_taken_apart() {
-        let shown = |text: &str| apart(Line { at: 1.0, text: text.into(), words: Vec::new() }).text;
+        let shown = |text: &str| apart(Line { syllables: Vec::new(), at: 1.0, text: text.into(), words: Vec::new() }).text;
         for (written, words) in [
             ("the last evening.come in", "the last evening. come in"),
             ("see that.that", "see that. that"),
@@ -536,7 +550,7 @@ mod tests {
         for whole in ["will.i.am", "U.S.A.", "C.I.A", "a.m. P!nk", "sh!t", "10:30 and 1,000", "24/7", "No.1", "J.Lo", "Rock'n'Roll (so-called)", "w(h)ere", "(oh) ...and", "sch?n"] {
             assert_eq!(shown(whole), whole);
         }
-        let line = apart(Line { at: 1.0, text: "evening.come in".into(), words: vec![(1.0, 2.2), (2.2, 2.5)] });
+        let line = apart(Line { syllables: Vec::new(), at: 1.0, text: "evening.come in".into(), words: vec![(1.0, 2.2), (2.2, 2.5)] });
         assert_eq!(line.text, "evening. come in");
         assert!(line.words.len() == 3 && (line.words[1].0 - 1.8).abs() < 0.01 && line.words[1].1 == 2.2, "{:?}", line.words);
         assert_eq!(parse_lrc("[00:01.00]It&apos;s you &amp; me")[0].text, "It's you & me");

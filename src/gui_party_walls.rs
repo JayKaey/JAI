@@ -2,44 +2,41 @@
 
 use super::*;
 
-/// Where each word of a phrase sung so far stands when the whole phrase is set large in a few
-/// lines (`caps` in capitals): the word, the middle of it and its size.
-pub(super) fn rows(cx: &Cx, phrase: usize, caps: bool) -> Vec<(usize, Vec2, f32)> {
-    let (score, face) = (cx.score, cx.face());
+/// Two faces of a fold share the same vertical edge. As the next phrase takes the
+/// other face, the previous stack recedes with that edge instead of sliding through it.
+pub(super) fn hinge(cx: &mut Cx, phrase: usize) {
+    let (score, t, face) = (cx.score, cx.t, cx.face());
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
-    let said: Vec<String> = (p.first..p.first + p.n).map(|j| if caps { score.words[j].text.to_uppercase() } else { score.words[j].text.to_string() }).collect();
-    let refs: Vec<&str> = said.iter().map(String::as_str).collect();
-    let mut out = Vec::new();
-    // (No line is a headline of its own: at most 25% of the height.)
-    for (range, size, y) in block(face, &refs, cx.half.x * 1.7, 560.0f32.min(cx.half.y * 1.3), 1.15) {
-        let size = size.min(250.0);
-        let left = -text(face, &refs[range.clone()].join(" ")).width * size / 2.0;
-        for k in range.clone().filter(|k| p.first + k <= word) {
-            let before = if k > range.start { text(face, &format!("{} ", refs[range.start..k].join(" "))).width } else { 0.0 };
-            out.push((p.first + k, vec2(left + (before + text(face, refs[k]).width / 2.0) * size, y), size));
-        }
-    }
-    out
-}
-
-/// The phrase set large in a few lines; the wall they stand on folds from one lean to the other
-/// with every phrase, and each word slides in along it.
-pub(super) fn hinge(cx: &mut Cx, phrase: usize) {
-    let (score, look, t) = (cx.score, *cx.look, cx.t);
-    let (p, word, face) = (&score.phrases[phrase], cx.own(phrase, 0).start, cx.face());
-    // (Leaning one way for one phrase and the other for the next, over about half a second.)
-    let side = if phrase % 2 == 0 { 1.0 } else { -1.0 };
-    let slope = 0.07 * side * (2.0 * smooth((t - p.from) / 0.6) - 1.0);
-    let (sung, ground) = (rgb(look.sung), rgb(look.ground));
-    for (j, mid, size) in rows(cx, phrase, true) {
-        let come = smooth((t - score.words[j].from) / 0.25);
-        let at = mid - vec2(side * size * 0.5 * (1.0 - come), 0.0);
-        let colour = if j == word { sung } else { holo::mix(sung, ground, 0.12) };
-        let held = if j == word { 1.0 } else { 1.0 - 0.38 * cx.held(word) };
-        let shear = flat(at, size, 0.0);
-        let way: Way = Box::new(move |v| shear(v).map(|q| q + vec2(0.0, (q.x - at.x) * slope)));
-        cx.stamp(&Set { own: Some(j), ..Set::plain(&score.words[j].text.to_uppercase(), face) }, Stand { size, way, colour, alpha: come * held }, 1.0, Blur::None);
+    let side = if phrase % 2 == 0 { -1.0 } else { 1.0 };
+    let enter = spring(t - p.from, 0.46, 0.88);
+    let opening = phrase == 0;
+    let pivot = side * cx.half.x * mix(0.25, if opening { -0.51 } else { -0.15 }, enter);
+    let rise = (flow(&score.words, t, p.first, 0.32) - p.first as f32).clamp(0.0, (word - p.first) as f32);
+    let seam = (rise * if opening { 23.0 } else { 92.0 }).min(246.0);
+    for j in cx.near(7, 0).filter(|&j| j <= word) {
+        let w = &score.words[j];
+        let old = w.phrase < phrase;
+        if w.phrase + 1 < phrase || (if old { p.first } else { word + 1 }) - j > 4 { continue }
+        let name = w.text.to_uppercase();
+        let width = text(face, &name).width.max(0.1);
+        let direction = if old { -side } else { side };
+        let age = if old { (p.first - 1 - j) as f32 + 1.6 * enter } else { (rise - (j - p.first) as f32).max(0.0) };
+        let arrive = spring(t - w.from, 0.32, 0.8);
+        let depth = if opening { 0.55f32 } else { 0.78f32 }.powf(age);
+        let size = (if opening { 205.0 } else { 323.0 }) * depth;
+        let stretch = if opening { 1.34 } else if old { 0.75 - 0.32 * enter } else { 0.75 };
+        let size = size.min(cx.half.x * 1.4 / (width * stretch)) * mix(0.72, 1.0, arrive);
+        let pitch = if opening { 0.10 * rise.min(1.0) } else if old { 0.52 * enter } else { 0.26 * (rise + 0.5).min(1.0) };
+        let x = if opening { mix(-side * width * size * stretch / 2.0, pivot, rise.min(1.0)) } else { pivot };
+        let y = seam - (if opening { 273.0 } else { 724.0 }) * (1.0 - depth) - if old { rise * 60.0 } else { 0.0 };
+        let way: Way = Box::new(move |v| {
+            let along = (width / 2.0 + direction * v.x) * size * stretch;
+            let scale = 1.0 / (1.0 + along / if opening { 6200.0 } else { 2100.0 });
+            Some(vec2(x + direction * along * scale, y + (v.y * size + along * pitch) * scale))
+        });
+        let alpha = smooth((t - w.from) / 0.07) * mix(1.0, 0.33, smooth(age)) * (1.0 - smooth((age - 3.0) / 1.5));
+        cx.stamp(&Set { own: Some(j), ..Set::plain(&name, face) }, Stand { size, way, colour: rgb(cx.look.sung), alpha }, 1.0, Blur::None);
     }
 }
 

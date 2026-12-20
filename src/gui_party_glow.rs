@@ -120,7 +120,7 @@ pub(super) fn paint(p: &Painter, r: Rect, look: &Look, (t, now): (f32, f32), com
 /// Film grain: specks of black of every strength, soft by a pixel, jumping two dozen times a
 /// second. They darken what is lit and leave black alone; a breath of it always, or a dark
 /// gradient on a screen of 256 steps shows its steps as bands.
-fn grain(p: &Painter, r: Rect, strength: f32, now: f32) {
+pub(super) fn grain(p: &Painter, r: Rect, strength: f32, now: f32) {
     const SIDE: usize = 256;
     let ctx = p.ctx();
     let id = egui::Id::new("party-grain");

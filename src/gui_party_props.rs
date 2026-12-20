@@ -40,10 +40,25 @@ pub(super) fn constellation(cx: &mut Cx, phrase: usize) {
         let (at, since, colour) = (spot + eye, t - w.from, cx.named(&w.text, red(j)).unwrap_or(red(j)));
         // (Words the stair carries towards an edge fade before they reach it.)
         let alpha = (1.0 - smooth((age - 2.6) / 1.2)) * (1.0 - smooth((at.y.abs() + size * 0.45 - cx.half.y * 0.88) / 70.0));
-        // (Letter by letter, each easing in.)
-        cx.spell(Some(j), &text, &|l, mid| {
-            let come = smooth((since - l.i as f32 * 0.028) / 0.2);
-            Some((at + mid * size, size * mix(1.1, 1.0, come), 0.0, colour, alpha * come))
+        // A regular lattice inside the actual glyphs. In small windows the underprint
+        // carries the outline as the points drop below one physical pixel.
+        let tilt = (age * 0.11 + 0.16) * if k % 2 == 0 { -1.0 } else { 1.0 };
+        let rot = Rot2::from_angle(tilt);
+        let arch = |v: Vec2| v + vec2(0.0, v.x * v.x * 0.18 / half.max(1.0));
+        let (mid, u) = (cx.mid, cx.u);
+        let onto = |v: Vec2| Some(mid + (at + rot * arch(v * size)) * u);
+        let alpha = alpha * smooth(since / 0.12) * cx.fade;
+        if alpha < 0.01 { continue }
+        let step = (size / 24.0).clamp(4.0, 10.0) * u;
+        let tint = holo::a(colour, alpha * mix(0.78, 0.24, smooth((step - 1.0) / 3.0)));
+        cx.out.word(&text, size * u, tint, Blur::None, &|_, _| Some(STILL), &onto);
+        let dots = cx.out.mark();
+        cx.out.word(&text, size * u, Color32::WHITE, Blur::None, &|_, _| Some(STILL), &onto);
+        let origin = cx.on(at);
+        cx.out.dust(dots, 0.28 * step * step, &|_, point| {
+            let offset = (point - origin) / step;
+            let q = origin + vec2(offset.x.round(), offset.y.round()) * step;
+            Some((q, step * 0.56, holo::a(colour, alpha)))
         });
         let (to, glow) = (cx.on(at), 0.2 * alpha * on(j) * cx.fade);
         cx.out.haze(holo::a(sung, glow), &|x| haze_ring(to, size * cx.u * mix(0.22, 0.62, x)));

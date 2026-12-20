@@ -388,7 +388,7 @@ mod tests {
     use super::*;
 
     fn line(at: f32, text: &str) -> Line {
-        Line { at, text: text.into(), words: Vec::new() }
+        Line { syllables: Vec::new(), at, text: text.into(), words: Vec::new() }
     }
 
     fn heard(words: &[(&str, f32)]) -> Vec<Heard> {
@@ -448,7 +448,7 @@ mod tests {
     fn the_words_follow_the_sound() {
         let sung: Vec<f32> = (0..60).map(|i| 2.0 + i as f32 * 1.02 + 0.31 * (i as f32 * 2.4).sin()).collect();
         let pcm = lyric_sound::tests::song(&sung);
-        let lines = sung.chunks(6).map(|l| Line { at: l[0] - 0.3, text: "six words of a line here".into(), words: l.iter().map(|w| (w - 0.3, *w)).collect() }).collect();
+        let lines = sung.chunks(6).map(|l| Line { syllables: Vec::new(), at: l[0] - 0.3, text: "six words of a line here".into(), words: l.iter().map(|w| (w - 0.3, *w)).collect() }).collect();
         let lyrics = Lyrics { lines, source: "a test".into(), placed: false };
         let (mut begun, mut late, mut first) = (Vec::new(), 0.0, None);
         for now in 2..70 {

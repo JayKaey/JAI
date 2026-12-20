@@ -35,13 +35,10 @@ fn singer(cx: &mut Cx, face: Face, name: &str, at: Vec2, size: f32, wide: f32) {
 /// The title card where the show's words stand (so no two shows hold the same card): the title
 /// large, a hairline drawn out from its middle, the artist in wide capitals under it.
 fn still(cx: &mut Cx, s: &Scene, since: f32) {
-    let (x, y, tall) = (cx.half.x, cx.half.y, cx.half.x < cx.half.y);
+    let (x, tall) = (cx.half.x, cx.half.x < cx.half.y);
     let (at, wide) = match cx.score.stage {
         _ if tall => (Vec2::ZERO, 1.5 * x),
         Stage::Left => (vec2(-0.42 * x, 0.0), 0.8 * x),
-        Stage::Right => (vec2(0.42 * x, 0.0), 0.8 * x),
-        Stage::Low => (vec2(0.0, 0.3 * y), 1.5 * x),
-        Stage::High => (vec2(0.0, -0.32 * y), 1.5 * x),
         _ => (Vec2::ZERO, 1.5 * x),
     };
     title(cx, name(s.title), at + vec2(0.0, -70.0), wide, 300.0);
@@ -49,17 +46,6 @@ fn still(cx: &mut Cx, s: &Scene, since: f32) {
     let rule = [cx.on(at + vec2(-reach, 128.0)), cx.on(at + vec2(reach, 128.0))];
     cx.out.stroke(&rule, false, 1.2 * cx.u, holo::a(past, 0.7 * cx.fade));
     singer(cx, Face::Wide, &s.artist.to_uppercase(), at + vec2(0.0, 190.0), 42.0, 1.2 * wide);
-}
-
-/// A scene of the kit carries the break: its title stands low, small, on a pool of dark of its
-/// own, so no skyline, crowd or ring behind it muddles it.
-fn caption(cx: &mut Cx, s: &Scene) {
-    let (title, sung) = (name(s.title), rgb(cx.look.sung));
-    let size = 54.0f32.min(cx.half.x * 1.5 / text(Face::Bold, title).width.max(0.1));
-    let (c, wide, u) = (cx.mid + vec2(0.0, 0.62 * cx.half.y + 0.3 * size) * cx.u, text(Face::Bold, title).width * size, cx.u);
-    cx.out.haze(holo::a(Color32::BLACK, 0.6 * cx.fade), &|x| super::backdrops::ellipse(c, vec2(0.62 * wide + size, 1.3 * size) * (0.4 + 0.9 * x) * u, 24));
-    cx.line(Face::Bold, title, vec2(0.0, 0.62 * cx.half.y), [size, 1.0, 0.0, 0.5], sung);
-    singer(cx, Face::Bold, s.artist, vec2(0.0, 0.62 * cx.half.y + size * 0.95), size * 0.5, cx.half.x * 1.8);
 }
 
 /// What stands while nothing is sung: the title, and the way to the next words.
@@ -74,7 +60,10 @@ pub(super) fn card(cx: &mut Cx, s: &Scene) {
     match cx.score.backdrop {
         // (The helmet, the arena, the rooftops and the cinema carry their own breaks.)
         Some(Backdrop::Helmet | Backdrop::Jukebox | Backdrop::Rooftops | Backdrop::Cinema) => {}
-        Some(Backdrop::Scene(_)) => caption(cx, s),
+        Some(Backdrop::Scene(_)) => {
+            title(cx, name(s.title), vec2(0.0, -62.0), cx.half.x * 1.53, 246.0);
+            singer(cx, Face::Light, s.artist, vec2(0.0, 122.0), 57.0, cx.half.x * 1.48);
+        }
         _ => still(cx, s, cx.t - from),
     }
     let past = rgb(cx.look.past);
