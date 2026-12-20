@@ -78,9 +78,7 @@ pub(super) fn iris(cx: &mut Cx, phrase: usize) {
     for line in fine {
         cx.out.stroke(&line[..drawn], drawn == 72, 1.8 * u, holo::a(gold, 0.75 * (1.0 - opens) * cx.fade));
     }
-    let mark = cx.out.mark();
-    cx.out.stroke(&broad, true, 16.0 * u, holo::a(gold, 0.11 * opens * (1.0 - ends) * cx.fade));
-    cx.out.soften(mark, 9.0 * u);
+    cx.out.soft_stroke(&broad, true, 16.0 * u, holo::a(gold, 0.11 * opens * (1.0 - ends) * cx.fade), 15.0 * u);
     if ends < 1.0 {
         // (The one to come waits below, once the ring is full.)
         let coming = (word + 1..=last).take(usize::from(word > p.first + 2 && word + 1 < last + usize::from(p.n < 3)));
