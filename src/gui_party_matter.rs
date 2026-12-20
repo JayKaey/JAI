@@ -15,7 +15,7 @@ pub(super) fn tide(cx: &mut Cx, phrase: usize) {
     let w = &score.words[word];
     let set = Set { own: cx.bare(word), ..cx.word(word, false) };
     let size = cx.fit(&set, 430.0, (half.x * 1.6).min(1420.0));
-    let (sung, past, depth, ground, crest) = (rgb(look.sung), rgb(look.past), rgb(look.depth), rgb(look.ground), holo::mix(rgb(look.mark), Color32::WHITE, 0.35));
+    let (sung, past, depth, ground) = (rgb(look.sung), rgb(look.past), rgb(look.depth), rgb(look.ground));
     // (How high it is: from where the last word left it, it sinks and rises over this one.)
     let risen = |j: usize, t: f32, before: f32| {
         let w = &score.words[j];
@@ -36,36 +36,16 @@ pub(super) fn tide(cx: &mut Cx, phrase: usize) {
             let x = (x * 2.0 - 1.0) * half.x * 1.06;
             let from = sea(x, back);
             // (The light comes from above and is soon lost.)
-            (mid + vec2(x, mix(from, half.y * 1.08, y * y)) * u, holo::a(colour, mix(low, top, (-5.5 * y * y).exp()) * fade))
+            (mid + vec2(x, mix(from, half.y * 1.08, y * y)) * u, holo::a(colour, mix(low, top, (-5.5 * y * y).exp()) * smooth(y * 5.0) * fade))
         });
     };
-    let edge = |cx: &mut Cx, back: f32, width: f32, colour: Color32| {
-        let line: Vec<Pos2> = (0..=90).map(|k| { let x = (k as f32 / 45.0 - 1.0) * half.x * 1.06; cx.on(vec2(x, sea(x, back))) }).collect();
-        cx.out.stroke(&line, false, width * cx.u, holo::a(colour, cx.fade));
-    };
-    let behind = holo::mix(ground, depth, 0.85);
-    water(cx, 1.2, behind, 0.6, 0.0);
-    edge(cx, 1.2, 3.0, holo::a(behind, 0.8));
-    let size = size * mix(0.8, 1.0, spring(t - w.from, 0.24, 0.7));
-    let stand = |colour: Color32, alpha: f32| Stand { size, way: flat(Vec2::ZERO, size, 0.0), colour, alpha: alpha * smooth((t - w.from) / 0.05) };
-    cx.stamp(&Set { own: None, ..set }, stand(holo::mix(ground, sung, 0.26), 0.95), 1.0, Blur::None);
-    let (mid, u, fade) = (cx.mid, cx.u, cx.fade);
-    if set.own.is_none() || w.act.is_none() || !cx.acts {
-        cx.out.outline(&text(set.face, set.text), size * u, holo::a(sung, 0.9 * fade), 2.6 * u, 1.0, &|v| Some(mid + v * size * u));
-    }
-    water(cx, 0.0, depth, 0.78, 0.07);
-    // (What is under water shines.)
-    let mark = cx.out.mark();
-    cx.stamp(&set, stand(sung, 1.0), 1.0, Blur::None);
-    cx.out.keep(mark, &|at| { let v = (at - mid) / u; v.y - sea(v.x, 0.0) });
-    for k in 0..34 {
-        let x = (rnd(k, 83) * 2.0 - 1.0) * half.x;
-        let way = (t * (0.16 + 0.2 * rnd(k, 84)) + rnd(k, 85)).fract();
-        let (from, to) = (half.y * 1.05, sea(x, 0.0) + 14.0);
-        let at = cx.on(vec2(x + 12.0 * (t * 3.0 + k as f32).sin(), mix(from, to, way)));
-        cx.out.stroke(&circle(at, (4.0 + 11.0 * rnd(k, 86)) * u), true, 2.0 * u, holo::a(crest, 0.5 * smooth(way / 0.1) * fade));
-    }
-    edge(cx, 0.0, 5.0 + 4.0 * cx.kick, holo::a(crest, 0.9));
+    // (The tide is a soft wash across the whole width, behind the word, which is never cut by it.)
+    water(cx, 1.2, holo::mix(ground, depth, 0.85), 0.2, 0.0);
+    water(cx, 0.0, depth, 0.24, 0.03);
+    let size = size * mix(0.8, 1.0, smooth((t - w.from) / 0.4));
+    // (The sea rises through the colour of the letters, which are all there from the start.)
+    let colour = holo::mix(holo::mix(ground, sung, 0.88), sung, risen);
+    cx.stamp(&set, Stand { size, way: flat(Vec2::ZERO, size, 0.0), colour, alpha: smooth((t - w.from) / 0.2) }, 1.0, Blur::None);
     if word > p.first {
         let said = cx.said(p.first..word);
         let size = 84.0f32.min(half.x * 1.7 / text(set.face, &said).width);
@@ -79,12 +59,12 @@ pub(super) fn stardust(cx: &mut Cx, phrase: usize) {
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
     let (sung, mark) = (rgb(look.sung), holo::mix(rgb(look.mark), Color32::WHITE, 0.4));
-    let (mid, u, kick) = (cx.mid, cx.u, cx.kick);
+    let (mid, u) = (cx.mid, cx.u);
     for j in word.saturating_sub(1).max(p.first)..(word + 2).min(p.first + p.n) {
         let w = &score.words[j];
         let lead = if j > p.first { ((w.from - score.words[j - 1].from) * 0.45).min(0.26) } else { 0.26 };
         let comes = (t - w.from + lead) / (lead + 0.08);
-        let leaves = if j < word { (t - score.words[j + 1].from + 0.04) / 0.5 } else { 0.0 };
+        let leaves = if j < word { (t - score.words[j + 1].from + 0.04) / 0.3 } else { 0.0 };
         if comes <= 0.0 || leaves >= 1.0 {
             continue;
         }
@@ -92,10 +72,9 @@ pub(super) fn stardust(cx: &mut Cx, phrase: usize) {
         let size = cx.fit(&set, 430.0, (cx.half.x * 1.6).min(1450.0));
         let (wide, way) = (cx.wide(&set) * size, flat(Vec2::ZERO, size, 0.0));
         let sung = cx.named(&w.text, sung).unwrap_or(sung);
-        if j == word {
-            // (A breath of the letters themselves, so it is read at once.)
-            cx.stamp(&set, Stand { size, way: flat(Vec2::ZERO, size, 0.0), colour: sung, alpha: 0.5 * smooth((t - w.from + 0.04) / 0.1) }, 1.0, Blur::None);
-        }
+        // (The letters themselves stand solid, so they are read at once; the dust only edges them.)
+        let solid = smooth((t - w.from - 0.12) / 0.35) * (1.0 - smooth(leaves * 3.0));
+        cx.stamp(&set, Stand { size, way: flat(Vec2::ZERO, size, 0.0), colour: sung, alpha: solid }, 1.0, Blur::None);
         let grain = cx.out.mark();
         cx.stamp(&Set { own: None, ..set }, Stand { size, way, colour: sung, alpha: 1.0 }, 1.0, Blur::None);
         let fade = cx.fade;
@@ -107,21 +86,21 @@ pub(super) fn stardust(cx: &mut Cx, phrase: usize) {
             // (Out of a whirl about the word, each at its own time.)
             let far = (1.0 - smooth((comes * 1.35 - 0.35 * chance(87)).min(1.0))).powi(2);
             if far > 0.0 {
-                at = Rot2::from_angle(far * 1.7) * (at * (1.0 + 0.9 * far)) + Vec2::angled(chance(88) * TAU) * (far * (160.0 + 520.0 * chance(89)));
+                at = Rot2::from_angle(far * 1.7) * (at * (1.0 + 0.3 * far)) + Vec2::angled(chance(88) * TAU) * (far * (50.0 + 170.0 * chance(89)));
             }
             // (The wind takes the right end first.)
             let gone = (leaves * 1.6 - 0.6 * (0.5 - at.x / wide).clamp(0.0, 1.0) - 0.15 * chance(90)).clamp(0.0, 1.0);
-            let alpha = (1.0 - far).max(0.12) * (1.0 - gone) * if leaves > 0.0 { 0.55 } else { 1.0 } * fade * smooth(comes * 4.0);
+            let alpha = (1.0 - far).max(0.12) * (1.0 - gone) * if leaves > 0.0 { 0.35 } else { 1.0 } * fade * smooth(comes * 4.0);
             if alpha <= 0.02 {
                 return None;
             }
             if gone > 0.0 {
-                at += vec2(620.0 * gone * gone, (chance(91) - 0.62) * 420.0 * gone * gone + 26.0 * gone * (gone * 9.0 + chance(92) * TAU).sin());
+                at += vec2(240.0 * gone * gone, (chance(91) - 0.62) * 160.0 * gone * gone);
             }
-            at += Vec2::angled(t * (0.7 + chance(93)) + chance(94) * TAU) * (1.6 + 11.0 * kick * chance(95));
-            let alpha = alpha * (0.62 + 0.38 * (t * (3.0 + 6.0 * chance(96)) + chance(97) * TAU).sin());
-            let colour = if chance(98) > 0.86 { mark } else { sung };
-            (alpha > 0.02).then(|| (mid + at * u, (2.3 + 2.5 * chance(99)) * u, holo::a(colour, alpha)))
+            at += Vec2::angled(t * (0.7 + chance(93)) + chance(94) * TAU) * 1.6;
+            let alpha = alpha * (0.85 + 0.15 * (t * (0.8 + 1.4 * chance(96)) + chance(97) * TAU).sin());
+            let colour = if chance(98) > 0.95 { mark } else { sung };
+            (alpha > 0.02).then(|| (mid + at * u, (1.6 + 1.6 * chance(99)) * u, holo::a(colour, alpha)))
         });
     }
 }
@@ -131,32 +110,36 @@ pub(super) fn swing(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
-    let top = -cx.half.y - 80.0;
+    // (The strings are tied to a rail inside the safe margin, not to nothing.)
+    let top = -cx.half.y * 0.8;
     for j in word.saturating_sub(1).max(p.first)..=word {
         let w = &score.words[j];
-        let loose = if j < word { (t - score.words[j + 1].from) / 0.26 } else { 0.0 };
+        let loose = if j < word { (t - score.words[j + 1].from) / 0.4 } else { 0.0 };
         if loose >= 1.0 {
             continue;
         }
         let (word, set) = (text(cx.face(), &w.text), cx.word(j, false));
         // (How far it swings is told in units, whatever the length of its strings: never off the screen.)
-        let (s, kick, room, far) = (t - w.from, cx.kick, (cx.half.x / 889.0).min(1.0), 45.0 - top);
-        let size = cx.fit(&set, 430.0, (1.87 * (cx.half.x - 195.0 * room * room - 25.0)).min(1450.0));
+        let (s, room, far) = (t - w.from, (cx.half.x / 889.0).min(1.0), 45.0 - top);
+        let size = cx.fit(&set, 260.0, (1.87 * (cx.half.x - 195.0 * room * room - 25.0)).min(1450.0));
         let side = if j % 2 == 0 { 1.0 } else { -1.0 };
         let hang = move |l: Letter, at: Vec2| {
             let i = l.i as f32;
             let q = s + 0.07 - 0.024 * i;
-            let turn = (side * 218.0 * room * room * (-1.0 * q.max(0.0)).exp() * (q * 4.6 + 0.07 * i).sin() + 19.0 * room * (t * 1.7 + i * 0.35).sin() + 0.04 * size * kick * if l.i % 2 == 0 { 1.0 } else { -1.0 }) / far;
-            let long = far * mix(0.25, 1.0, spring(q, 0.32, 0.6)) + (520.0 + 2100.0 * loose) * loose;
-            (vec2(at.x * size * 1.07, top), turn, long, smooth(q / 0.05))
+            let turn = (side * 70.0 * room * room * (-0.8 * q.max(0.0)).exp() * (q * 2.4 + 0.03 * i).sin() + 8.0 * room * (t * 0.9 + i * 0.2).sin()) / far;
+            let long = far * mix(0.25, 1.0, smooth(q / 0.5));
+            (vec2(at.x * size * 1.07, top), turn, long, smooth(q / 0.25) * (1.0 - smooth(loose)))
         };
         let colour = holo::a(holo::mix(rgb(look.past), rgb(look.ground), 0.25), 0.85 * cx.fade);
+        let rail = cx.wide(&set) * size / 2.0 * 1.07 + 20.0;
+        let rail_colour = holo::a(holo::mix(rgb(look.past), rgb(look.ground), 0.25), 0.6 * cx.fade * smooth(s / 0.25) * (1.0 - smooth(loose)));
+        cx.out.stroke(&[cx.on(vec2(-rail, top)), cx.on(vec2(rail, top))], false, 3.0 * cx.u, rail_colour);
         for (i, (shape, at)) in word.letters.iter().enumerate() {
             let high = shape.cut(0.002).points.iter().map(|v| at.y + v.y).fold(f32::MAX, f32::min);
             let (pin, turn, long, shown) = hang(Letter { i, n: word.letters.len() }, *at + shape.mid);
-            if high < f32::MAX && shown > 0.0 && loose == 0.0 {
+            if high < f32::MAX && shown > 0.0 {
                 let line = [cx.on(pin), cx.on(pin + Vec2::angled(FRAC_PI_2 - turn) * (long + high * size + 4.0))];
-                cx.out.stroke(&line, false, 3.0 * cx.u, colour);
+                cx.out.stroke(&line, false, 3.0 * cx.u, holo::a(colour, shown));
             }
         }
         cx.spell(Some(j), &word, &|l, at| {
@@ -174,10 +157,10 @@ pub(super) fn neon_sign(cx: &mut Cx, phrase: usize) {
     let word = cx.own(phrase, 0).start;
     let w = &score.words[word];
     let (ground, hot) = (rgb(look.ground), |c: Color32| holo::mix(c, Color32::WHITE, 0.62));
-    // (On with a stutter, then steady; louder where the music kicks. Each word after the first only
-    // shivers: a screen that flashes with every word would hurt.)
+    // (On with a stutter, then steady. Each word after the first only shivers: a screen that
+    // flashes with every word would hurt.)
     let s = t - w.from;
-    let on = if s < 0.3 && rnd((t * 28.0) as usize, 101) < 0.42 * (1.0 - s / 0.3) + 0.1 { if word == p.first { 0.3 } else { 0.74 } } else { 0.86 + 0.14 * cx.kick };
+    let on = if s < 0.3 && rnd((t * 28.0) as usize, 101) < 0.42 * (1.0 - s / 0.3) + 0.1 { if word == p.first { 0.3 } else { 0.74 } } else { 0.93 };
     let sign = w.text.to_uppercase();
     let set = Set { own: cx.fixed(word), ..Set::plain(&sign, Face::Tubes) };
     // (What has accents is set smaller and lower: they stay within the frame.)

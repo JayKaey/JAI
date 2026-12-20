@@ -156,29 +156,29 @@ impl Doing {
             p.turn += turn * e * (t * fast * 0.8 + i * each * 1.3).cos();
         };
         match self.act {
-            Some(Act::Goblin) => { float(0.0, 7.0, 1.3, 0.05); p.by.y -= 0.06 * e * (t * 7.0 + i * 1.3).sin().abs(); }
+            Some(Act::Goblin) => { float(0.0, 7.0, 1.3, 0.05); p.by.y -= 0.06 * e * (t * 2.5 + i * 1.3).sin().abs(); }
             Some(Act::Fairy | Act::Butterfly | Act::Magic) => float(0.045, 3.0, 0.7, 0.04),
             Some(Act::Ghost | Act::Cloud | Act::Moon) => float(0.06, 2.4, 0.8, 0.03),
             Some(Act::Slime) => float(0.03, 2.4, 2.0, 0.12),
             Some(Act::Alien) => { float(0.06, 2.8, 1.1, 0.1); p.by.y -= 0.1 * e * smooth((self.s - 0.05) / 0.4); }
             Some(Act::Rainbow | Act::Bloom) => float(0.04, 4.0, 0.7, 0.03),
-            Some(Act::Joker) => { float(0.0, 6.5, PI * 0.8, 0.13); p.by.y -= 0.1 * e * (t * 6.5 + i * PI / 2.0).sin().abs(); }
-            Some(Act::Skull) => p.by.y += 0.02 * e * (t * 44.0 + i * PI).sin(),
+            Some(Act::Joker) => { float(0.0, 6.5, PI * 0.8, 0.13); p.by.y -= 0.1 * e * (t * 2.0 + i * PI / 2.0).sin().abs(); }
+            Some(Act::Skull) => p.by.y += 0.01 * e * (t * 2.0 + i * PI).sin(),
             // (It sinks a little, crooked as old stones; once its line runs flat it slumps.)
             Some(Act::Grave) => { p.by.y += 0.07 * e * smooth(self.s / 0.9); p.turn += 0.07 * e * (rnd(self.j * 5 + l.i, 246) - 0.5); }
             Some(Act::Dead) => { let gone = e * smooth((self.s - FLAT - 0.04 * i) / 0.35); p.by.y += 0.07 * gone * rnd(self.j + l.i, 247); p.turn += 0.16 * gone * (rnd(self.j * 3 + l.i, 248) - 0.5); }
             Some(Act::Snake) => { let a = i * 0.85 - t * 4.6; (p.by.y, p.turn) = (p.by.y + 0.085 * e * a.sin(), 0.11 * e * a.cos()); }
             Some(Act::Santa) => float(0.02, 8.0, PI * 0.9, 0.06),
             Some(Act::Space) => float(0.08, 1.7, 1.6, 0.13),
-            Some(Act::Star) => p.grown *= 1.0 + 0.05 * e * (t * 5.0 + i * 2.1).sin(),
+            Some(Act::Star) => p.grown *= 1.0 + 0.05 * e * (t * 1.5 + i * 2.1).sin(),
             Some(Act::Hero) => p.lean = 0.16 * e * spring(self.s, 0.3, 0.6),
             Some(Act::Lust) => float(0.035, 2.2, 0.9, 0.03),
             Some(Act::Envy) => p.lean = 0.2 * e * super::vices::glance(t - 0.12),
             Some(Act::Pride) => { p.by.y -= 0.09 * e * (1.0 - u * u); p.turn = 0.07 * e * u; }
             Some(Act::Sloth) => { p.by.y += self.sags(u); p.turn = -0.8 * self.sags(0.0) * u / self.wide; }
             // (It gets fatter and fatter, and wobbles.)
-            Some(Act::Gluttony) => { p.wide = 1.0 + 0.1 * e * smooth(self.s / 0.8); p.grown = 1.0 + 0.035 * e * (t * 8.0 + i * 1.1).sin(); }
-            Some(Act::Wind) => { p.lean = e * (0.26 + 0.1 * (t * 5.0 - i * 0.6).sin()); p.by.x += 0.02 * e * (t * 31.0 + i * 1.9).sin(); p.turn = 0.05 * e * (t * 6.0 - i * 0.8).sin(); }
+            Some(Act::Gluttony) => { p.wide = 1.0 + 0.1 * e * smooth(self.s / 0.8); p.grown = 1.0 + 0.035 * e * (t * 2.0 + i * 1.1).sin(); }
+            Some(Act::Wind) => { p.lean = e * (0.26 + 0.1 * (t * 2.0 - i * 0.6).sin()); p.turn = 0.05 * e * (t * 2.5 - i * 0.8).sin(); }
             _ => {}
         }
     }
@@ -214,7 +214,7 @@ impl Doing {
                 }
                 pen.ghost(word, vec2(0.05, 0.05), holo::a(c(116, 44, 180), 0.9 * e));
                 for side in SIDES {
-                    let (root, way) = (vec2(side * (half - 0.06), -0.12), (side, side * (0.07 * (t * 8.0).sin() - 0.1)));
+                    let (root, way) = (vec2(side * (half - 0.06), -0.12), (side, side * (0.07 * (t * 2.0).sin() - 0.1)));
                     pen.picture(EAR, root, 0.95 * k * pop, way, [c(170, 238, 78), c(44, 146, 50)], e);
                     pen.picture(EAR_INSIDE, root, 0.95 * k * pop, way, [c(120, 60, 160), c(66, 24, 98)], 0.85 * e);
                 }
@@ -252,9 +252,9 @@ impl Doing {
             }
             (Act::Fairy, true) => for side in SIDES {
                 // (Wings so fine that the light goes through them.)
-                let (root, beat) = (vec2(side * (half - 0.1), 0.0), side * (0.76 + 0.24 * (t * 17.0).sin()));
+                let (root, beat) = (vec2(side * (half - 0.1), 0.0), side * (0.76 + 0.24 * (t * 10.0).sin()));
                 for (wing, size, turn, colours) in [(WING_LOW, 1.15, 0.1, [c(255, 190, 240), c(170, 220, 255)]), (WING_HIGH, 1.2, 0.0, [c(190, 246, 255), c(255, 186, 240)])] {
-                    let (size, way) = (size * k * pop, (beat, side * (turn - 0.06 * (t * 17.0).cos())));
+                    let (size, way) = (size * k * pop, (beat, side * (turn - 0.06 * (t * 10.0).cos())));
                     pen.picture(wing, root, size, way, colours, 0.4 * e);
                     pen.frame(wing, root, size, way, 0.02, pale(c(255, 240, 255)), 0.95 * e);
                     for tip in if wing == WING_HIGH { [vec2(0.5, -0.74), vec2(0.8, -0.7), vec2(0.84, -0.46)] } else { [vec2(0.62, 0.14), vec2(0.64, 0.34), vec2(0.42, 0.42)] } {
@@ -270,14 +270,14 @@ impl Doing {
                     let (old, age) = (i as f32 / 46.0, i as f32 * 0.022);
                     if age < s {
                         let at = fly(t - age) + vec2(0.16 * (rnd(i * 7 + j, 151) - 0.5) * (0.3 + old), 0.1 * (rnd(i * 5 + j, 152) - 0.5) + 0.5 * age * age);
-                        let size = 0.1 * (1.0 - old).sqrt() * (0.55 + 0.45 * (t * 13.0 + i as f32 * 2.4).sin());
+                        let size = 0.1 * (1.0 - old).sqrt() * (0.55 + 0.45 * (t * 4.0 + i as f32 * 2.4).sin());
                         pen.shape(&sparkle(at.to_pos2(), size.max(0.02)), [c(255, 246, 200), c(255, 176, 236), c(190, 240, 255)][i % 3], (1.0 - old * 0.7) * e);
                     }
                 }
                 let at = fly(t);
                 pen.haze(at.to_pos2(), 0.04, 0.34, c(255, 244, 190), 0.7 * e);
                 for side in SIDES {
-                    pen.picture(WING_HIGH, at, 0.24, (side * (0.65 + 0.35 * (t * 31.0).sin()), 0.0), [WHITE, c(200, 240, 255)], 0.9 * e);
+                    pen.picture(WING_HIGH, at, 0.24, (side * (0.65 + 0.35 * (t * 12.0).sin()), 0.0), [WHITE, c(200, 240, 255)], 0.9 * e);
                 }
                 pen.shape(&oval(at, vec2(0.035, 0.085)), c(255, 252, 226), e);
                 pen.shape(&haze_ring((at - vec2(0.0, 0.1)).to_pos2(), 0.04), c(255, 252, 226), e);
@@ -288,7 +288,7 @@ impl Doing {
                     let a = t * 2.4 + i as f32 * TAU / n as f32;
                     if (a.sin() < 0.0) == behind {
                         let at = vec2(a.cos() * (half + 0.3), 0.08 + 0.46 * a.sin() + 0.1 * (t * 3.0 + i as f32 * 2.0).sin());
-                        let size = 0.15 * (1.0 + 0.4 * a.sin()) * (0.75 + 0.25 * (t * 8.0 + i as f32 * 1.9).sin());
+                        let size = 0.15 * (1.0 + 0.4 * a.sin()) * (0.75 + 0.25 * (t * 3.0 + i as f32 * 1.9).sin());
                         pen.shape(&sparkle(at.to_pos2(), size), [c(255, 226, 120), c(206, 150, 255), c(150, 255, 206)][i % 3], e);
                     }
                 }
@@ -359,7 +359,7 @@ impl Doing {
             (Act::Vampire, true) => for i in 0..11 {
                 // (Bats burst out from behind it.)
                 let (way, far) = (Vec2::angled(-PI * (0.04 + 0.92 * rnd(i * 3 + j, 161))), (1.0 - (-s * (2.2 + 1.6 * rnd(i, 162))).exp()) * (0.9 + 1.0 * rnd(i + j, 163)));
-                let at = vec2(way.x * (half * 0.75 + far), 0.1 + way.y * far * 0.95 + 0.1 * (t * 5.0 + i as f32).sin());
+                let at = vec2(way.x * (half * 0.75 + far), 0.1 + way.y * far * 0.95 + 0.1 * (t * 2.0 + i as f32).sin());
                 let flap = 0.62 + 0.38 * (t * (15.0 + 5.0 * rnd(i, 164)) + i as f32 * 2.0).sin();
                 pen.picture(BAT, at, (0.34 + 0.34 * rnd(i, 165)) * k, (flap, 0.3 * way.x), [holo::mix(c(150, 116, 196), self.other, 0.25), c(70, 40, 110)], smooth(s * 9.0) * e);
             },
@@ -404,7 +404,7 @@ impl Doing {
                 }
                 for i in 0..many(0.26) {
                     let p = round(t * (0.6 + 0.3 * rnd(i, 171)), i, 172);
-                    let (at, size) = (vec2((rnd(i * 3 + j, 173) * 2.0 - 1.0) * half + 0.04 * (t * 5.0 + i as f32).sin(), 0.1 - 0.95 * p), 0.05 + 0.06 * rnd(i, 174));
+                    let (at, size) = (vec2((rnd(i * 3 + j, 173) * 2.0 - 1.0) * half + 0.04 * (t * 2.0 + i as f32).sin(), 0.1 - 0.95 * p), 0.05 + 0.06 * rnd(i, 174));
                     let grown = if p > 0.9 { 1.0 + 6.0 * (p - 0.9) } else { smooth(p / 0.2) };
                     pen.ring(&oval(at, vec2(size, size) * grown).iter().map(|p| p.to_vec2()).collect::<Vec<_>>(), 0.018, c(190, 255, 90), e * (1.0 - smooth((p - 0.9) / 0.1)));
                 }
@@ -431,7 +431,7 @@ impl Doing {
                 if behind {
                     for i in 0..many(0.2) {
                         let p = round(t * 0.7, i, 177);
-                        let (at, flip) = (vec2((rnd(i + j, 178) * 2.0 - 1.0) * (half + 0.25), -1.1 + 2.0 * p), (t * 7.0 + i as f32).cos());
+                        let (at, flip) = (vec2((rnd(i + j, 178) * 2.0 - 1.0) * (half + 0.25), -1.1 + 2.0 * p), (t * 3.0 + i as f32).cos());
                         pen.shape(&[vec2(0.0, -1.0), vec2(0.7 * flip, 0.0), vec2(0.0, 1.0), vec2(-0.7 * flip, 0.0)].map(|v| (at + v * 0.055).to_pos2()), if i % 3 == 0 { c(255, 246, 200) } else { c(255, 190, 50) }, puff(p) * e);
                     }
                     return;
@@ -453,8 +453,8 @@ impl Doing {
                 let (n, open) = (30, pop.min(1.1));
                 let top: Vec<Vec2> = (0..=n).map(|i| vec2((i as f32 / n as f32 * 2.0 - 1.0) * (half + 0.06), -0.34)).collect();
                 // (Its far end blows out, the near one hangs.)
-                let low = |v: Vec2| { let a = v.x / half; vec2(v.x * 1.06 - 0.22 * open * (1.0 - a) + 0.07 * (a * 5.0 + t * 7.0).sin(), 0.2 + 0.8 * open + 0.09 * (a * 8.0 - t * 9.0).sin()) };
-                pen.sheet(&top, low, |v, foot| { let fold = 0.5 + 0.5 * (v.x * 7.0 + t * 6.0).sin(); holo::a(holo::mix(c(244, 34, 48), c(120, 2, 20), fold * if foot { 0.85 } else { 0.4 }), e) });
+                let low = |v: Vec2| { let a = v.x / half; vec2(v.x * 1.06 - 0.22 * open * (1.0 - a) + 0.07 * (a * 5.0 + t * 2.0).sin(), 0.2 + 0.8 * open + 0.09 * (a * 8.0 - t * 3.0).sin()) };
+                pen.sheet(&top, low, |v, foot| { let fold = 0.5 + 0.5 * (v.x * 7.0 + t * 2.0).sin(); holo::a(holo::mix(c(244, 34, 48), c(120, 2, 20), fold * if foot { 0.85 } else { 0.4 }), e) });
                 pen.line(&top.iter().map(|v| low(*v)).collect::<Vec<_>>(), 0.03, c(255, 110, 90), 0.7 * e);
                 for i in 0..many(0.3) {
                     let p = round(t * (1.6 + rnd(i, 180)), i, 181);
@@ -512,7 +512,7 @@ impl Doing {
                 if behind {
                     let beam: Vec<Vec2> = (0..=16).map(|i| ship + vec2((i as f32 / 8.0 - 1.0) * 0.2 * k, 0.1)).collect();
                     let low = |v: Vec2| vec2((v.x - ship.x) * (half * 0.85 + 0.3) / (0.2 * k) + ship.x, 0.75);
-                    pen.sheet(&beam, low, |v, foot| { let side = 1.0 - ((v.x - ship.x) / (0.2 * k)).powi(2); holo::a(c(130, 255, 170), if foot { 0.0 } else { 0.62 * side.max(0.0) * e * (0.85 + 0.15 * (t * 23.0).sin()) }) });
+                    pen.sheet(&beam, low, |v, foot| { let side = 1.0 - ((v.x - ship.x) / (0.2 * k)).powi(2); holo::a(c(130, 255, 170), if foot { 0.0 } else { 0.62 * side.max(0.0) * e * (0.85 + 0.15 * (t * 2.0).sin()) }) });
                     return;
                 }
                 let (size, way) = (1.0 * k, (1.0, 0.1 * (t * 1.6).cos()));
@@ -521,7 +521,7 @@ impl Doing {
                 for i in 0..5 {
                     let x = (i as f32 - 2.0) * 0.28;
                     let on = ship + Rot2::from_angle(way.1) * vec2(x, 0.11 - 0.14 * x * x) * size;
-                    let lit = ((t * 7.0) as usize + i) % 3 == 0;
+                    let lit = ((t * 0.5) as usize + i) % 3 == 0;
                     pen.shape(&circle(on.to_pos2(), 0.04 * size), if lit { c(255, 250, 140) } else { c(60, 210, 120) }, e);
                 }
             }
@@ -546,7 +546,7 @@ impl Doing {
             (Act::Armour, true) => {
                 // (The light in its breast: rings, ten coils, and the word before it.)
                 let (r, blue) = (0.78 * k * pop.min(1.15), c(120, 214, 255));
-                let beat = 0.85 + 0.15 * (t * 5.0).sin() + 0.2 * self.kick;
+                let beat = 0.85 + 0.15 * (t * 2.0).sin();
                 pen.haze(Pos2::ZERO, r * 0.3, r * 1.75, blue, 0.5 * beat * e);
                 let ring = |r: f32| -> Vec<Vec2> { circle(Pos2::ZERO, r).iter().map(|p| p.to_vec2()).collect() };
                 pen.ring(&ring(r), 0.05, pale(c(214, 244, 255)), e);
@@ -579,7 +579,7 @@ impl Doing {
                     }
                 }
                 let turn = 0.07 * (t * 3.1).sin();
-                let chatter = vec2(0.0, 0.07 * (t * 16.0).sin().abs() * size);
+                let chatter = vec2(0.0, 0.07 * (t * 4.0).sin().abs() * size);
                 pen.picture(JAW, at + chatter, size, (1.0, turn), [bone, foot], e);
                 pen.picture(SKULL, at, size, (1.0, turn), [bone, foot], e);
                 for x in [-0.17, -0.06, 0.06, 0.17] {
@@ -693,7 +693,7 @@ impl Doing {
                 if ((head * 2.9 - t * 3.0).cos() < 0.0) == behind {
                     let (at, turn) = (vec2(head, mid(head)), (0.5 * 2.9 * (head * 2.9 - t * 3.0).cos()).atan() * 0.6);
                     let on = |x: f32, y: f32| at + Rot2::from_angle(turn) * vec2(x, y) * k;
-                    let flick = 0.5 + 0.5 * (t * 14.0).sin();
+                    let flick = 0.5 + 0.5 * (t * 3.0).sin();
                     pen.line(&[on(0.3, 0.0), on(0.42 + 0.1 * flick, 0.0), on(0.52 + 0.14 * flick, -0.07)], 0.018, c(240, 30, 60), e);
                     pen.line(&[on(0.42 + 0.1 * flick, 0.0), on(0.52 + 0.14 * flick, 0.07)], 0.018, c(240, 30, 60), e);
                     pen.picture(SNAKE, at, 0.95 * k, (1.0, turn), [c(170, 236, 80), c(24, 120, 54)], e);
@@ -704,7 +704,7 @@ impl Doing {
             (Act::Shark, false) => {
                 let p = round(t * 0.42, j, 198);
                 let x = dir * mix(half + 0.5, -half - 0.5, p);
-                let at = vec2(x, 0.1 + 0.07 * (x * 4.0 - t * 5.2).sin());
+                let at = vec2(x, 0.1 + 0.07 * (x * 4.0 - t * 3.0).sin());
                 pen.picture("M -34 14 C -18 -10 2 -36 32 -50 C 23 -26 25 -2 36 14 C 14 8 -14 8 -34 14", at, 0.95 * k, (-dir, -0.06 * dir), [c(166, 186, 208), c(70, 92, 122)], (smooth(p * 8.0) * (1.0 - smooth(p * 8.0 - 7.0))).min(1.0) * e);
             }
             (Act::Santa, true) => for i in 0..many(0.16) {

@@ -31,7 +31,7 @@ fn branch(from: Vec2, angle: f32, len: f32, depth: u32, seed: usize, grown: f32,
 
 /// Snowman's own: frost grows out of each letter slowly as its word is sung, fine branches that
 /// fork again and again, the word itself glittering; when the line is about to go the frost
-/// melts, shrinking and letting go of drops that fall. The words to come are a breath on glass.
+/// melts, shrinking and letting go of drops that fall. The words to come stand in a pale ice blue.
 pub(super) fn frost(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
@@ -47,9 +47,10 @@ pub(super) fn frost(cx: &mut Cx, phrase: usize) {
         let size = l.size;
         let at = l.at;
         let onto = |v: Vec2| Some(on(at + v * size));
+        // (Not yet sung: the word stands at two fifths of its light, in the same size.)
+        let come = smooth((t - p.from + 0.3) / 0.6);
         if since < 0.0 {
-            // (Not yet sung: only the breath of it on the glass.)
-            cx.out.outline(&l.text, size * u, holo::a(rgb(cx.look.next), 0.7 * fade * smooth((t - p.from + 0.3) / 0.6)), 1.3 * u, 1.0, &onto);
+            cx.out.word(&l.text, size * u, holo::a(sung, 0.4 * fade * come), Blur::None, &|_, _| Some(STILL), &onto);
             continue;
         }
         let glow = if t < w.to + 0.2 { 1.0 } else { (-(t - w.to - 0.2) / 1.4).exp() };
@@ -60,7 +61,7 @@ pub(super) fn frost(cx: &mut Cx, phrase: usize) {
             cx.out.haze(holo::a(ice, 0.3 * glow * rise * fade), &|x| ellipse(on(at), round * (0.6 + 0.7 * x), 24));
         }
         let colour = holo::mix(past, sung, 0.35 + 0.65 * glow);
-        cx.out.word(&l.text, size * u, holo::a(colour, rise * fade), Blur::None, &|_, _| Some(STILL), &onto);
+        cx.out.word(&l.text, size * u, holo::a(colour, (0.4 + 0.6 * rise) * fade), Blur::None, &|_, _| Some(STILL), &onto);
         // (The word glitters: a lit edge, and sparkles that open and close.)
         cx.out.outline(&l.text, size * u, holo::a(sung, (0.25 + 0.4 * glow) * rise * fade), 1.0 * u, 1.0, &onto);
         let grow = smooth(since / 1.6) * (1.0 - melt);
@@ -82,16 +83,16 @@ pub(super) fn frost(cx: &mut Cx, phrase: usize) {
                     // (Late letters of a word start a little later, as the frost spreads along it.)
                     let wave = smooth((since - 0.35 * i as f32 / n as f32) / 1.4) * (1.0 - melt);
                     let mut lines: Vec<(Vec2, Vec2, u32)> = Vec::new();
-                    branch(root, angle, 0.34 + 0.2 * rnd(seed, 118 + q), 3, seed * 7 + q as usize, wave, &mut |a, b, d| lines.push((a, b, d)));
+                    branch(root, angle, 0.14 + 0.08 * rnd(seed, 118 + q), 2, seed * 7 + q as usize, wave, &mut |a, b, d| lines.push((a, b, d)));
                     for (a, b, d) in lines {
                         let (a, b) = (on(at + (a) * size), on(at + b * size));
-                        cx.out.stroke(&[a, b], false, (0.6 + 0.5 * d as f32) * u, holo::a(holo::mix(ice, sung, 0.5), (0.35 + 0.12 * d as f32) * fade));
+                        cx.out.stroke(&[a, b], false, (0.6 + 0.5 * d as f32) * u, holo::a(holo::mix(ice, sung, 0.5), (0.25 + 0.1 * d as f32) * fade));
                     }
                 }
             }
-            // (A sparkle of the frost, opening and closing on its own beat.)
+            // (A sparkle of the frost, opening and closing slowly.)
             if rnd(seed, 130) < 0.7 {
-                let twinkle = (t * (0.9 + 0.8 * rnd(seed, 131)) + rnd(seed, 132) * TAU).sin().max(0.0).powi(6) * rise * (1.0 - melt);
+                let twinkle = (t * (0.25 + 0.3 * rnd(seed, 131)) + rnd(seed, 132) * TAU).sin().max(0.0).powi(6) * rise * (1.0 - melt);
                 if twinkle > 0.05 {
                     let spot = on(at + (*lat + pts[(rnd(seed, 133) * pts.len() as f32) as usize % pts.len()]) * size);
                     cx.out.haze(holo::a(ice, 0.35 * twinkle * fade), &|x| haze_ring(spot, (4.0 + 14.0 * x) * u));
@@ -117,12 +118,11 @@ pub(super) fn frost(cx: &mut Cx, phrase: usize) {
 }
 
 /// Snow falling in layers (large soft flakes near, small ones far), the edges of a frosted
-/// window, a warm light far off; a gust swirls the flakes on the strong hits, a long solo is a
-/// storm of them, and the outro lets them thin out.
+/// window, a warm light far off; a long solo is a
+/// thicker fall of them, and the outro lets them thin out.
 pub(super) fn snowfall(cx: &mut Cx) {
-    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
+    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
-    let rose = rgb(cx.look.glow[1]);
     let (white, ice) = (rgb(cx.look.sung), rgb(cx.look.mark));
     let phrases = &cx.score.phrases;
     let (chorus, solo) = (
@@ -131,25 +131,27 @@ pub(super) fn snowfall(cx: &mut Cx) {
     );
     let thin = phrases.last().map_or(1.0, |p| smooth((p.until + 8.0 - t) / 8.0).max(0.15));
     let calm = (0.5 + 0.35 * chorus + 0.5 * solo) * thin;
-    // (A warm light far off, low on the right, a small window of the dark that someone left lit.)
-    let lamp = vec2(half.x * 0.62, half.y * 0.5);
-    cx.out.haze(holo::a(rose, (0.3 + 0.08 * (t * 0.7).sin() + 0.1 * kick) * thin), &|x| ellipse(on(lamp.x, lamp.y), vec2(50.0 + 130.0 * x, 40.0 + 100.0 * x) * u, 24));
-    cx.out.fill(&haze_ring(on(lamp.x, lamp.y), 7.0 * u), holo::a(holo::mix(rose, white, 0.6), 0.85 * thin));
-    // (Far snow, small and still; then the middle layer; then the near flakes, large and soft.)
-    for (layer, (count, size, fall, strength)) in [(46usize, 1.4f32, 22.0f32, 0.3f32), (30, 2.8, 42.0, 0.4), (14, 7.0, 74.0, 0.28)].into_iter().enumerate() {
-        let n = (count as f32 * (0.55 + 0.6 * calm)).ceil() as usize;
-        for s in 0..n {
+    // (Far snow, small and slow; then the middle layer; then a few near flakes, large and soft.
+    // Each fades where the words stand, and as the song gets calm or lively flakes come and go
+    // one by one, each fading in.)
+    for (layer, (count, size, fall, strength)) in [(110usize, 1.6f32, 14.0f32, 0.7f32), (60, 3.4, 26.0, 0.75), (10, 15.0, 36.0, 0.45)].into_iter().enumerate() {
+        let wanted = count as f32 * (0.55 + 0.6 * calm);
+        for s in 0..(count as f32 * 1.15).ceil() as usize {
             let i = layer * 100 + s;
             let (span_x, span_y) = (2.3 * half.x, 2.2 * half.y);
-            // (A gust: it takes each flake sideways and round on the strong hits.)
-            let gust = kick * (1.0 + layer as f32 * 0.5) * (t * 3.0 + rnd(i, 21) * TAU).sin();
-            let x = ((rnd(i, 22) - t * (6.0 + 8.0 * layer as f32) / span_x).rem_euclid(1.0) - 0.5) * span_x + 22.0 * (t * (0.5 + 0.4 * rnd(i, 23)) + rnd(i, 24) * TAU).sin() * (1.0 + layer as f32 * 0.5) + 70.0 * gust;
-            let y = ((rnd(i, 25) + t * fall * (0.8 + 0.4 * rnd(i, 26)) / span_y).rem_euclid(1.0) - 0.5) * span_y - 30.0 * kick * layer as f32;
+            let x = ((rnd(i, 22) - t * (4.0 + 5.0 * layer as f32) / span_x).rem_euclid(1.0) - 0.5) * span_x + 22.0 * (t * (0.2 + 0.2 * rnd(i, 23)) + rnd(i, 24) * TAU).sin() * (1.0 + layer as f32 * 0.5);
+            let y = ((rnd(i, 25) + t * fall * (0.8 + 0.4 * rnd(i, 26)) / span_y).rem_euclid(1.0) - 0.5) * span_y;
+            // (Thin out over the text: the box where the words stand.)
+            let over = smooth((0.85 * half.x - x.abs()) / 90.0) * smooth((0.6 * half.y - y.abs()) / 70.0);
             let r = size * (0.7 + 0.6 * rnd(i, 27)) * u;
+            let seen = strength * (1.0 - 0.85 * over) * smooth(wanted - s as f32) * smooth((half.y * 1.05 - y.abs()) / 40.0);
+            if seen < 0.01 {
+                continue;
+            }
             if layer == 2 {
-                cx.out.haze(holo::a(white, strength * 0.9), &|q| haze_ring(on(x, y), r * (0.5 + 2.4 * q)));
+                cx.out.haze(holo::a(white, seen * 0.9), &|q| haze_ring(on(x, y), r * (0.5 + 2.4 * q)));
             } else {
-                cx.out.fill(&haze_ring(on(x, y), r), holo::a(white, strength));
+                cx.out.fill(&haze_ring(on(x, y), r), holo::a(white, seen));
             }
         }
     }
@@ -165,11 +167,11 @@ pub(super) fn snowfall(cx: &mut Cx) {
     // (The panes of a frosted window: ice thick in the corners, fine ferns reaching in.)
     for (c, (sx, sy)) in [(-1.0f32, -1.0f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)].into_iter().enumerate() {
         let corner = vec2(sx * (half.x - 40.0), sy * (half.y - 40.0));
-        let (reach, grown) = (0.22 * half.y.min(half.x * 1.3), 0.8 + 0.2 * (t * 0.2 + c as f32).sin());
+        let (reach, grown) = (0.13 * half.y.min(half.x * 1.3), 0.85 + 0.15 * (t * 0.1 + c as f32).sin());
         for s in 0..5 {
             let toward = -vec2(sx, sy).normalized();
             let dir = (toward * 0.8 + vec2(-toward.y, toward.x) * (s as f32 - 2.0) * 0.34).normalized();
-            let len = reach * (1.0 + 1.2 * rnd(c * 7 + s, 30)) * grown;
+            let len = reach * (0.8 + 0.5 * rnd(c * 7 + s, 30)) * grown;
             let mut lines: Vec<(Vec2, Vec2, u32)> = Vec::new();
             branch(corner, dir.angle(), len, 3, c * 7 + s, grown, &mut |a, b, d| lines.push((a, b, d)));
             for (a, b, d) in lines {

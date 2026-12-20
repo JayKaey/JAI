@@ -292,10 +292,6 @@ impl Canvas {
         }
     }
 
-    /// As `grid`, for a shape given by its outline.
-    pub fn lamps_on(&mut self, points: &[Pos2]) {
-        self.grid(&[points]);
-    }
 
     /// A shape filled from its middle (any that sees all of its edge from there).
     pub fn fill(&mut self, points: &[Pos2], colour: Color32) {

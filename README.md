@@ -622,34 +622,38 @@ stand out in the cover, each as light as it takes to look like itself; a song wi
 four sets; the next song's colours come up over the last one's). The words come in short phrases,
 each word as it is sung, and at every line or two one style hands over to the next
 (`party_styles.rs`, placed by `gui_party_styles.rs`); where four words come within two thirds of a
-second, only to one in which each can still be read. There are 52, and one that comes back mostly
-wears other type or other colours. Seven are made for the glow and take half the turns:
+second, only to one in which each can still be read. There are 46, and one that comes back mostly
+wears other type or other colours. Six are made for the glow and take half the turns:
 
 - Reel: a column runs through the middle, each word swelling as it passes.
 - Fisheye Visual: the sung word large through a lens, the last ones small above it.
 - Ship: the sung word in the middle, the last one above it, the next one below.
 - Fisheye: the words on a globe that turns to each of them.
 - Torque: the words stacked on a pole that turns them to you and away.
-- Warp: two words from edge to edge, a new composition each time.
 - Visual: the words pile up, the newest largest at the bottom.
 
-Twenty-four more (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
-`_camera`, `_walls`, `_marker`, `_film`) share the other turns, but for ten that bring a page or a
-picture of their own (marked *): those come with "party lyrics in all styles" or by name:
+Twenty-five more (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
+`_camera`, `_walls`, `_marker`, `_film`) and fifteen of his own follow. Seventeen of them share the
+other turns: Prism, Echo, Rush, Slant, Recoil, Glide, Flex, Stomp, Hinge, Spiral, Ticker,
+Poster, Blocks, Tide, Stardust, Swing and Neon Sign. The rest come only with "party lyrics in all
+styles" or by name: Constellation, Script, Silver Type, Follow Focus and Orbit bring a page or a picture of
+their own, and the others stand their words in a box, on a label, a plate, a pill or tape, or rush
+rings or bars at Sir (the owner, 2026-12-20: such a box looked pasted onto the scene).
 
+- Warp: two words from edge to edge, a new composition each time.
 - Prism, Echo, Elastic, Scatter, Portal, Rush: one word at a time, cast in two colours, trailing its
   outlines, on a springing label, sliding into a frame, in a pill, or flying at you and past.
 - Mosaic, Slant, Recoil: words as large as the screen, narrow capitals that lean, heavy ones that
   knock into place.
-- Constellation*, Clippings*, Storyboard*: a wall of lamps, pages cut together, messages being written.
-- Glide, Script*: a light line giving way to a heavy one; the words typed as code.
-- Silver Type*, Iris*: tall silver capitals on black and white; words about the rim of a ring.
+- Constellation, Clippings, Storyboard: a wall of lamps, pages cut together, messages being written.
+- Glide, Script: a light line giving way to a heavy one; the words typed as code.
+- Silver Type, Iris: tall silver capitals on black and white; words about the rim of a ring.
 - Flex, Broadside: letters that stretch, a wave running through them; a huge word with labels on it.
-- Stomp, Follow Focus*: an eye that whips from picture to picture, or follows a page from close by.
-- Hinge, Typeset*: words on two walls that fold; a word picked out as in a program that sets type.
-- Highlighter*, Cutscene*: a marker running along a printed page; a small scene to every phrase.
+- Stomp, Follow Focus: an eye that whips from picture to picture, or follows a page from close by.
+- Hinge, Typeset: words on two walls that fold; a word picked out as in a program that sets type.
+- Highlighter, Cutscene: a marker running along a printed page; a small scene to every phrase.
 
-Fifteen are his own and share those turns as well:
+His own fifteen:
 
 - Orbit, Tunnel, Spiral, Kaleidoscope (`_rounds`): the phrase on a ring about a small sun, rushing at
   you as a tunnel, winding into the middle, or the sung word mirrored round and round.
@@ -684,39 +688,66 @@ all styles" or by name:
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
-- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor, a
-  reticle locking onto each as it is sung, and capitals of red and gold slammed down by a repulsor's
-  blast.
+- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor,
+  brackets locking onto each as it is sung, and capitals in the red and gold of its armour.
+- Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
+  concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
+  title cards and end credits between a film's black bars.
 - Bolt, Fuse, Toll, Claw, Runes, Sand, March, Aria, Vines, Floor, Pulse, Polygon, Diagonal, Frost,
-  Spotlight, Mirrorball: one for each of the sixteen shows below, in a module of its own (such as
+  Spotlight, Mirrorball: one for each of sixteen shows below, in a module of its own (such as
   `gui_party_storm.rs` for Thunderstruck and `gui_party_disco.rs` for I Was Made For Lovin' You).
+
+Nothing in a show, a scene or a genre's look moves with the beat (the owner, 2026-12-20): nothing
+shakes, jumps or pumps, and no ring grows out of the middle; light drifts, breathes and turns slowly
+by the song's clock. Each stands its words where it wants them (`party_styles::Stage`: the whole
+screen, the left or the right, low, high, or between a film's black bars) and has them leave in its
+own way (`Exit`): fading, sliding aside, dropping, passing the eye or falling back into the dark.
 
 A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
 styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
 Howell) plays the film: its chorus is the video's shots, its verses tell what came before and after,
-and its last line ends in her stars; Highway to Hell (AC/DC) burns over rising flames, Back In
-Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`: the visor boots with
-the count-in, reads the flight in the verses, charges the repulsors before the chorus, goes supersonic
-in it, turns a hologram of its arc reactor in the solo and lands after the last words, all of it by
-the song's clock), Paint It, Black (The Rolling Stones) is brushed
-on and painted over beside a red door turning black, ...Baby One More Time (Tenacious D) plays to a
-crowd, and Ace of Spades (Motörhead) is dealt on a card table. Sixteen more have a style and a stage
-of their own: Thunderstruck in a storm, T.N.T. in a blast, Hells Bells in a belfry, Eye of the Tiger
-in a boxing ring, Immigrant Song under an aurora, Enter Sandman by night, Seven Nation Army in
-stripes, Bohemian Rhapsody in a theatre, Welcome To The Jungle in a jungle, Virtual Insanity in a
-white room, Kickstart My Heart at speed, Money For Nothing on a wireframe grid, Take Me Out on an
-agitprop poster, Snowman in snowfall, My Way in a lounge and I Was Made For Lovin' You on a dance
-floor. No word of a song is kept in him: its
+and its last line ends in her stars; Highway to Hell (AC/DC) is struck white-hot beside a road to a
+red horizon, Back In Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`:
+the faceplate frames the screen, telemetry stands on the visor's edges, and a machined arc reactor
+of gunmetal, copper coils and a crystal emitter glows below the words, its light alone answering
+the heavy hits), Juke Box Hero (Foreigner) stands under a jukebox's chrome arch and steps into
+stadium beams for the chorus (`gui_party_jukebox.rs`), Loser (Tame Impala) is a comic over New
+York's rooftops at dusk (`gui_party_web.rs`: caption boxes, red and cyan misprint on the strong
+words, still webs in the corners), What I've Done (Linkin Park) runs as a film's end credits between
+black bars (`gui_party_credits.rs`: title cards in the verses, a main title under a quiet
+anamorphic flare and credit blocks of role and line in the chorus), Paint It, Black (The Rolling
+Stones) is brushed on and painted over beside a red door turning black, ...Baby One More Time
+(Tenacious D) bursts in comic stars on a stage, and Ace of Spades (Motörhead) is dealt face up on a
+card table. Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
+T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a slowly swinging bell, Eye of
+the Tiger in a boxing ring in steel light, Immigrant Song under an aurora over carved runes, Enter
+Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody in a theatre, Welcome To The
+Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed, Money For
+Nothing on a green wireframe grid, Take Me Out on a cream paper poster, Snowman in snowfall, My Way
+in a smoky club and I Was Made For Lovin' You under a mirror ball. A show's title card stands where
+its words do (`gui_party_breaks.rs`). No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
 
-The other fifty songs of the Focus playlist each have a scene (`party_scenes.rs`; the songs in
+The other forty-seven songs of the Focus playlist each have a scene (`party_scenes.rs`; the songs in
 `party_scenes_a.rs` to `party_scenes_i.rs`, painted by `gui_party_kit.rs`): a recipe of layers in
-data (sky, stars, falling things, bursts, rain, grid, sun, skyline, ridges, beams, lasers, rings,
-bars, fog, tunnel, rays, ribbons, stripes, dots, scan lines, a crowd, a frame, an emblem and a
-flash), each as strong as the part of the song (intro, verse, the climb to a chorus, chorus, solo,
-outro) and moving on its beat, with colours, letters and styles of its own. A new scene is a recipe,
-not code.
+data (sky, stars, falling things, rain, a grid, a sun, a skyline, ridges, beams, lasers, fog, rays,
+ribbons, stripes, dots, scan lines, a crowd, a road, a fence, light from under water, a record
+sleeve's wedge, gothic arches, a castle, marble, a lighting truss, a pool of light, rules, a
+letterbox, a frame of bulbs or ticks and an emblem), each as strong as the part of the song (intro,
+verse, the climb to a chorus, chorus, solo, outro) and easing between them over seconds, never on
+the beat, with colours, letters, a stage, an exit and styles of its own. No two scenes share their
+scenery or the look of their words (`every_scene_is_its_own`). A new scene is a recipe, not code.
+
+A song with neither a show nor a scene wears its genre's look (`party_genres.rs`): rock, metal,
+hip-hop, pop, electronic, indie or cinematic, each a scene of the same kit with its own stage, type,
+light and styles (rock low in condensed capitals before a crowd, metal high in angular crimson and
+bone under a jagged ridge, hip-hop flush left in bold capitals, pop airy with words that fill as
+they are sung, electronic beside a striped sun over a grid, indie in a serif through a warm haze,
+cinematic between black bars under tall lit arches). The genre comes from the artist (about four
+hundred are known; "A feat. B", "A & B" and "A, B" are tried name by name), else from the title (a
+remix, an acoustic take, a main title) or, for rap, from how fast the words come; what was found is
+kept for the session. A song of no known genre keeps the styles in turn.
 
 Block World's pictures come from the Minecraft on this PC, never from the repository (`mc_assets.rs`).
 J.A.I. takes the newest client .jar of the official launcher (`.minecraft/versions`, also its
@@ -729,8 +760,9 @@ in `<name>.json`; a 64×64 skin dropped there under a name is worn as it is. A s
 with what is there and fetches nothing.
 
 
-Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
-like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
+Words act out what they say (`gui_party_acts.rs`), calmly (2026-12-20: nothing of them shakes, hops
+or strobes; lightning stands still and eases in and out): "fire" burns, "cold" freezes over, "love"
+swells once like a heartbeat, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
 Goblin" past on its glider, a fairy, a dragon, a king's crown), and the sky comes up behind its words
 (`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). Batman stands in his searchlight,
 a billionaire on gold bars, each of the seven sins has its picture, and a word that names a colour
