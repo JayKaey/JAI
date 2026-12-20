@@ -5,46 +5,47 @@ use super::*;
 use crate::party_styles::Part;
 use std::f32::consts::TAU;
 
-/// How fast the dancers sway (turns a second): slow, by the clock.
-const SWAY: f32 = 0.12;
+/// The beats a second of the song (92 a minute).
+const BEAT: f32 = 92.0 / 60.0;
 
 /// The words keep their place while the floor slides away under them: they glide and lean like a
 /// dancer on a moving floor, one phase behind the next, each with a soft grey shadow on the
-/// floor below. The word being sung is the darkest.
+/// floor below. The word being sung is the darkest and hops.
 pub(super) fn floor(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
     let (face, sung) = (cx.face(), cx.own(phrase, 0).start);
-    let (ink, past) = (rgb(cx.look.sung), rgb(cx.look.past));
+    let (ink, past, next) = (rgb(cx.look.sung), rgb(cx.look.past), rgb(cx.look.next));
     let said: Vec<&str> = score.words[p.first..p.first + p.n].iter().map(|w| w.text.as_str()).collect();
     let rows = block(face, &said, (half.x * 1.5).min(1300.0), (half.y * 1.2).min(900.0), 1.22);
-    let beat = t * TAU * SWAY;
-    for (r, (range, size, dy)) in rows.into_iter().enumerate() {
+    let beat = t * TAU * BEAT;
+        for (r, (range, size, dy)) in rows.into_iter().enumerate() {
         let full = text(face, &said[range.clone()].join(" ")).width;
         for i in range.clone() {
             let (j, w) = (p.first + i, &score.words[p.first + i]);
             let own = text(face, said[i]);
             let x = (text(face, &said[range.start..=i].join(" ")).width - (own.width + full) / 2.0) * size;
-            // (The floor carries each word in as the line begins, fading in over 0.4 s while it
-            // glides a short way, a row from one side, the next from the other, then lets it
-            // ride a little to and fro.)
-            let come = smooth((t - p.from - 0.05 * r as f32 - 0.012 * i as f32) / 0.4);
+            // (The floor carries each word in as the line begins, a row from one side, the next
+            // from the other, then lets it ride a little to and fro.)
+            let come = spring(t - p.from + 0.3 - 0.05 * r as f32 - 0.012 * i as f32, 0.8, 0.9).min(1.0);
             let side = if r % 2 == 0 { -1.0 } else { 1.0 };
-            let at = vec2(x + side * (1.0 - come) * 70.0 + 16.0 * (t * 0.62 + 0.9 * r as f32 + 0.3 * i as f32).sin(), dy);
-            let alpha = come * fade;
+            let at = vec2(x + side * (1.0 - come) * 300.0 + 16.0 * (t * 0.62 + 0.9 * r as f32 + 0.3 * i as f32).sin(), dy);
+            let alpha = smooth(come * 2.0) * fade;
             let since = t - w.from;
             let now = j == sung && since >= 0.0;
-            let colour = if since < 0.0 { holo::mix(past, rgb(cx.look.ground), 0.15) } else if now { ink } else { past };
+            let hop = if now { (-since * 6.0).exp() * smooth(since / 0.05) * 0.14 } else { 0.0 };
+            let size = size * if now { 1.0 + 0.05 * (-since * 4.0).exp() } else { 1.0 };
+            let colour = if since < 0.0 { holo::mix(next, past, 0.5) } else if now { ink } else { past };
             let [up, down] = own.reach();
             let drift = (come - 1.0) * side * 0.6;
             let lean = |l: Letter| 0.1 * (beat * 0.5 - 0.45 * l.i as f32 + 1.3 * r as f32).sin() + drift + if now { 0.08 } else { 0.0 };
-            // (Its shadow lies flat on the floor below, flat and soft.)
+            // (Its shadow lies flat on the floor below, softer and wider as the word hops.)
             let flat = 0.24;
-            let base = at.y + (down + 0.16) * size + up * flat * size;
+            let base = at.y + (down + 0.16 + hop * 0.7) * size + up * flat * size;
             let tone = Color32::from_gray(70);
-            let shadow = holo::a(tone, (if now { 0.3 } else { 0.17 }) * alpha);
+            let shadow = holo::a(tone, (if now { 0.3 } else { 0.17 }) * alpha * (1.0 - 0.3 * hop * 7.0));
             cx.out.word(&own, size * u, shadow, Blur::Few, &|l, _| Some(Pose { lean: lean(l) * 1.4 - 0.6, ..STILL }), &|v| Some(mid + vec2(at.x + v.x * size, base + v.y * flat * size) * u));
-            let bob = |l: Letter| -0.03 * (0.5 + 0.5 * (beat - 0.45 * l.i as f32).sin());
+            let bob = |l: Letter| -0.03 * (0.5 + 0.5 * (beat - 0.45 * l.i as f32).sin()) - hop;
             cx.out.word(&own, size * u, holo::a(colour, alpha), Blur::None, &|l, _| Some(Pose { lean: lean(l), by: vec2(0.0, bob(l)), ..STILL }), &|v| Some(mid + (at + v * size) * u));
         }
     }
@@ -89,27 +90,21 @@ fn solid(cx: &mut Cx, k: usize, x: f32, z: f32, size: f32, fade: f32) {
     }
 }
 
-/// How lively the room is at `t` (0-1) and whether it is a long solo (0 or 1).
-fn mood(cx: &Cx, t: f32) -> (f32, f32) {
-    match cx.score.part(t) {
+/// A bright empty room in perspective whose floor slides slowly away: seams crossing it and
+/// running along it, soft shapes gliding over it and their shadows. In the choruses more of
+/// them come; in a long break the floor's tiles light with the music.
+pub(super) fn room(cx: &mut Cx) {
+    let (t, u, half, kick) = (cx.t, cx.u, cx.half, cx.kick);
+    let (ink, grey) = (rgb(cx.look.sung), rgb(cx.look.depth));
+    let part = cx.score.part(t);
+    let (lively, solo) = match part {
         Part::Intro { .. } => (0.55, 0.0),
         Part::Verse => (0.8, 0.0),
         Part::Chorus => (1.0, 0.0),
         Part::Break { long, .. } if long > 6.0 => (1.0, 1.0),
         Part::Break { .. } => (0.85, 0.0),
         Part::Outro { since } => ((1.0f32 - since / 8.0).clamp(0.3, 1.0) * 0.6, 0.0),
-    }
-}
-
-/// A bright empty room in perspective whose floor slides slowly away: seams crossing it and
-/// running along it, soft shapes gliding over it and their shadows. In the choruses more of
-/// them come; in a long break the floor's tiles glow in a slow wave.
-pub(super) fn room(cx: &mut Cx) {
-    let (t, u) = (cx.t, cx.u);
-    let (ink, grey) = (rgb(cx.look.sung), rgb(cx.look.depth));
-    let part = cx.score.part(t);
-    // (Averaged over three seconds about now, so the room's life rises and falls and never jumps.)
-    let (lively, solo) = (0..9).map(|k| mood(cx, t + (k as f32 - 4.0) * 0.4)).fold((0.0, 0.0), |s, (a, b)| (s.0 + a / 9.0, s.1 + b / 9.0));
+    };
     let (mid, cy) = (cx.mid, cx.half.y);
     let on = |[x, y, z]: [f32; 3]| mid + (vec2(0.0, -0.1 * cy) + vec2(x, y) * 330.0 / z) * u;
     let (near, far, wall) = (0.6f32, 5.6f32, 3.6f32);
@@ -137,52 +132,51 @@ pub(super) fn room(cx: &mut Cx) {
     // away; both fade at the walls and in the distance.)
     let (seam, long) = (0.6f32, 12);
     for k in 0..long {
-        let slide = (k as f32 + t * 0.02).rem_euclid(long as f32);
+        let slide = (k as f32 + t * 0.06).rem_euclid(long as f32);
         let x = -wall + slide * seam * 1.0;
         let edge = smooth(slide * 3.0) * smooth((long as f32 - slide) * 3.0);
-        cx.out.stroke(&[on([x, floor, near]), on([x, floor, far])], false, 1.2 * u, holo::a(ink, (0.1 + 0.05 * lively) * edge));
+        cx.out.stroke(&[on([x, floor, near]), on([x, floor, far])], false, 1.2 * u, holo::a(ink, (0.1 + 0.05 * lively + 0.07 * kick) * edge));
     }
     let joins = 12;
     for k in 0..joins {
-        let slide = (k as f32 + t * 0.08).rem_euclid(joins as f32);
+        let slide = (k as f32 + t * 0.24).rem_euclid(joins as f32);
         let z = near + slide * 0.5;
         let strong = smooth((far - z) / 2.5) * smooth((z - near) / 0.3);
-        cx.out.stroke(&[on([-wall, floor, z]), on([wall, floor, z])], false, 1.2 * u, holo::a(ink, (0.1 + 0.05 * lively) * strong));
+        cx.out.stroke(&[on([-wall, floor, z]), on([wall, floor, z])], false, 1.2 * u, holo::a(ink, (0.1 + 0.05 * lively + 0.07 * kick) * strong));
     }
-    // (A long break: the floor's tiles, each a board between two joins, glow in a slow wave.)
+    // (A long break: the floor's tiles, each a board between two joins, light with the bands.)
     if solo > 0.0 {
         let into = if let Part::Break { into, .. } = part { smooth(into / 1.5) } else { 1.0 };
         for c in 0..12 {
             for r in 0..12 {
-                let (x0, slide) = (-wall + c as f32 * seam, (r as f32 + t * 0.08).rem_euclid(12.0));
+                let (x0, slide) = (-wall + c as f32 * seam, (r as f32 + t * 0.24).rem_euclid(12.0));
                 let z = near + slide * 0.5;
-                let strength = (0.5 + 0.5 * (t * 0.2 - 0.5 * c as f32 + 0.4 * r as f32).sin()).powf(1.4) * smooth((far - z) / 2.5) * into;
+                let strength = cx.loud(((c * 3 + r) % 24) as f32 / 24.0).powf(1.4) * smooth((far - z) / 2.5) * into;
                 if (c + r) % 2 == 0 && strength > 0.04 {
                     let quad = [[x0, z], [x0 + seam, z], [x0 + seam, z + 0.5], [x0, z + 0.5]].map(|[x, z]| at(cx, [x, floor, z]));
-                    cx.out.fill(&quad, holo::a(grey, 0.13 * strength));
+                    cx.out.fill(&quad, holo::a(grey, 0.4 * strength));
                 }
             }
         }
     }
     // (Soft shapes glide over the floor from one wall to the other, each at its own pace and
     // depth; the nearest are drawn last.)
-    // (Nine of them stand ready; the room's life says how many are in view, each fading in at a wall.)
-    let count = 3.0 + 4.0 * lively + 2.0 * solo;
-    let mut shapes: Vec<(f32, usize, f32, f32, f32)> = (0..9)
+    let count = if solo > 0.0 { 9 } else { (3.0 + 4.0 * lively) as usize };
+    let mut shapes: Vec<(f32, usize, f32, f32, f32)> = (0..count)
         .map(|k| {
-            let pace = 0.008 + 0.006 * rnd(k, 3);
+            let pace = 0.012 + 0.012 * rnd(k, 3);
             let run = (t * pace + rnd(k, 1)).rem_euclid(1.0);
             let x = mix(-wall - 0.5, wall + 0.5, run);
-            // (Small and near, so they stand low on the floor, below the words.)
-            let size = 0.14 + 0.12 * rnd(k, 2);
-            let edge = smooth((wall - 0.1 - x.abs()) / 0.5) * smooth(count - k as f32);
-            (0.62 + 0.18 * rnd(k, 4), k, x, size, edge)
+            let size = 0.5 + 0.5 * rnd(k, 2);
+            let edge = smooth((wall - 0.1 - x.abs()) / 0.5);
+            (1.5 + 3.2 * rnd(k, 4), k, x, size, edge)
         })
         .collect();
     shapes.sort_by(|a, b| b.0.total_cmp(&a.0));
     for (z, k, x, size, edge) in shapes {
         if edge > 0.01 {
-            solid(cx, k, x, z, size, edge);
+            solid(cx, k, x, z, size, edge * (1.0 - 0.3 * smooth((z - 3.5) / 2.0)));
         }
     }
+    let _ = half;
 }

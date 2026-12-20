@@ -73,14 +73,11 @@ impl Clock {
         }
         let stalled = self.moves && t - self.said.1 > STALL;
         if !told.playing || stalled {
-            // A coarse player can send its last step after pause, one poll (40 ms) plus
-            // rounding (up to 30 ms) away from the held frame.
-            let scrubbed = !self.running && moved && (place - self.held).abs() > 0.070;
             if self.running {
                 self.held = if stalled { place } else { self.place(t) };
                 self.running = false;
             }
-            if (place - self.held).abs() > STEP || scrubbed {
+            if (place - self.held).abs() > STEP {
                 self.held = place;
             }
             return;
@@ -116,11 +113,6 @@ impl Clock {
         let error = self.offset - self.shown;
         self.shown += if error.abs() > SNAP { error } else { error.clamp(-most, most) };
         self.place(t) as f32
-    }
-
-    /// Project to scan-out in song seconds. A paused or stalled clock has no lead.
-    pub fn lead(&self, seconds: f32) -> f32 {
-        if self.running { seconds * self.rate as f32 } else { 0.0 }
     }
 
     /// The place the player last told (s).
@@ -193,23 +185,6 @@ mod tests {
         let mut later = 0.0_f64;
         run(&mut clock, 60_000, 90_000, told, |ms, place| later = later.max((place - truth(ms)).abs()));
         assert!(later < 0.03, "{later}");
-    }
-
-    #[test]
-    fn scan_out_follows_rate_pause_and_short_paused_seeks() {
-        let start = Instant::now();
-        let mut clock = Clock::new(start);
-        let tell = |clock: &mut Clock, position, playing| clock.hear("sample", Told { position, playing, rate: 1.5, read: start });
-        tell(&mut clock, 7.0, true);
-        assert!((clock.lead(0.01) - 0.015).abs() < 1e-6);
-        tell(&mut clock, 7.0, false);
-        tell(&mut clock, 6.94, false);
-        assert_eq!(clock.now(start), 7.0);
-        tell(&mut clock, 6.8, false);
-        for hz in [60, 120, 144, 180] {
-            assert_eq!(clock.lead(1.0 / hz as f32), 0.0);
-            assert_eq!(clock.now(start + Duration::from_secs(hz)), 6.8);
-        }
     }
 
     #[test]

@@ -12,18 +12,12 @@ fn pairs(score: &Score, phrase: usize) -> Vec<[usize; 3]> {
     groups.into_iter().map(|(from, to)| [from, (from + 1..to).min_by_key(|cut| (letters(from, *cut) - letters(*cut, to)).abs()).unwrap_or(to), to]).collect()
 }
 
-/// The first part large and pale; it makes way and pales as the second comes, heavy, below it.
+/// The first part large and light; it makes way and pales as the second comes, heavy, below it.
 pub(super) fn glide(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     let word = cx.own(phrase, 0).start;
     let all = pairs(score, phrase);
-    // Fairy uses its original two-line composition when 3D is unavailable.
-    let (font, top, bottom, rise, speed, drop, ink, lightness) = if score.phrases[phrase].kind == Kind::World {
-        (Face::Book, 250.0, 290.0, -250.0, 14.0, 150.0, look.third(), 0.75)
-    } else {
-        (Face::Light, 334.0, 315.0, -206.0, 10.0, 208.0, look.mark, 0.46)
-    };
-    let pale = holo::mix(rgb(look.ground), rgb(look.sung), lightness);
+    let pale = holo::mix(rgb(look.ground), rgb(look.sung), 0.5);
     for (i, [from, cut, to]) in all.iter().copied().enumerate().filter(|(_, pair)| pair[0] <= word) {
         let (first, second, face) = (cx.said(from..cut), cx.said(cut..to), cx.face());
         let (starts, joins) = (score.words[from].from, if cut < to { score.words[cut].from } else { f32::MAX });
@@ -34,66 +28,87 @@ pub(super) fn glide(cx: &mut Cx, phrase: usize) {
         let k = phrase * 2 + i;
         let turn = (0.035 + 0.075 * rnd(k, 61)) * if k % 2 == 0 { -1.0 } else { 1.0 };
         let sized = |face: Face, words: &str, size: f32| size.min(cx.half.x * 1.5 / text(face, words).width.max(0.1));
-        let (light, heavy) = (sized(font, &first, top), sized(face, &second, bottom));
+        let (light, heavy) = (sized(Face::Light, &first, 322.0), sized(face, &second, 375.0));
         let up = move |t: f32| 130.0 * smooth((t - leaves) / 0.2);
         let shows = move |t: f32, from: f32| smooth((t - from) / 0.08) * (1.0 - smooth((t - leaves) / 0.2));
         let joined = move |t: f32| spring(t - joins, 0.55, 0.95);
         let colour = holo::mix(rgb(look.sung), pale, smooth((t - joins) / 0.35));
-        cx.line(font, &first, vec2(-8.0, mix(0.0, rise, joined(t)) - speed * (t - starts) - up(t)), [light * mix(0.25, 1.0, spring(t - starts, 0.3, 0.9)), 1.0, turn * 0.7, 0.5], holo::a(colour, shows(t, starts)));
+        cx.line(Face::Light, &first, vec2(-8.0, mix(8.0, -290.0, joined(t)) - 14.0 * (t - starts) - up(t)), [light * mix(0.25, 1.0, spring(t - starts, 0.3, 0.9)), 1.0, turn * 0.7, 0.5], holo::a(colour, shows(t, starts)));
         if t > joins {
-            cx.line(face, &second, vec2(mix(140.0, -5.0, joined(t)), mix(300.0, drop, joined(t)) - 8.0 * (t - joins) - up(t)), [heavy * mix(0.28, 1.0, joined(t)), 1.0, turn, 0.5], holo::a(rgb(ink), shows(t, joins)));
+            cx.line(face, &second, vec2(mix(140.0, -5.0, joined(t)), mix(315.0, 172.0, joined(t)) - 8.0 * (t - joins) - up(t)), [heavy * mix(0.28, 1.0, joined(t)), 1.0, turn, 0.5], holo::a(rgb(look.third()), shows(t, joins)));
         }
     }
 }
 
-/// Short, lowercase statements are typed at the caret. Keep the last two statements in the
-/// depth of field, and stop at a break. Measure the complete line so typing never reflows it.
-pub(super) fn script(cx: &mut Cx, phrase: usize) {
-    let (score, t, face) = (cx.score, cx.t, Face::Wide);
-    let first = score.words[cx.near(24, 0).start].phrase.max(phrase.saturating_sub(2));
-    let up = smooth((t - score.phrases[phrase].from) / 0.22);
-    for q in first..=phrase {
-        let p = &score.phrases[q];
-        let age = (phrase - q) as f32;
-        let mut tokens = Vec::new();
-        let mut width = 0.0;
-        for i in 0..p.n {
-            let w = &score.words[p.first + i];
-            let prefix = match i {
-                0 if q == first && q == 0 => "// ",
-                0 => "",
-                2 if q % 2 == 1 => "(",
-                _ => ".",
-            };
-            let suffix = if i + 1 < p.n || q == 0 { "" } else if q % 2 == 1 && i >= 2 { ");" } else { ";" };
-            let token = format!("{prefix}{}{suffix}", w.text.to_lowercase());
-            let symbol = cx.symbol(w);
-            width += text(face, &token).width + if symbol.is_some() { 1.0 } else { 0.0 };
-            tokens.push((token, symbol));
+/// A word in small letters. (A Turkish \u{130} becomes an i and a loose dot, which fell on the next letter.)
+fn small(word: &str) -> String {
+    word.to_lowercase().replace('\u{307}', "")
+}
+
+/// A piece of the line of code: what it says, in what, and the word it stands for.
+type Piece = (String, Face, Color32, usize);
+
+/// A phrase as a line of code: a comment, a call with its last word, or a chain.
+fn code(cx: &Cx, phrase: usize) -> Vec<Piece> {
+    let (p, look) = (&cx.score.phrases[phrase], cx.look);
+    let (sung, ground) = (rgb(look.sung), rgb(look.ground));
+    let (sign, inner, way) = (holo::mix(sung, ground, 0.35), holo::mix(sung, rgb(look.past), 0.55), phrase % 3);
+    let mut line = Vec::new();
+    for j in p.first..p.first + p.n {
+        let (w, last) = (&cx.score.words[j], j + 1 == p.first + p.n);
+        let colour = if way == 0 { holo::mix(sung, ground, 0.25) } else if way == 1 && last { inner } else if j == p.first && w.text.chars().count() < 3 { rgb(look.third()) } else { sung };
+        let mut put = |said: &str, face: Face, colour: Color32| line.push((said.to_string(), face, colour, j));
+        if way == 0 && j == p.first {
+            put("// ", Face::Wide, colour);
         }
-        let size = 94.0f32.min(cx.half.x * 1.72 / (width + 0.55));
-        let y = 84.0 - 120.0 * if q == phrase { 0.0 } else { age - 1.0 + up };
-        let depth = if q == phrase { 0.0 } else { age - 1.0 + up };
-        let alpha = 0.32f32.powf(depth);
-        cx.blurred(5.5 * depth, |cx| {
-            let mut x = -width * size * 0.5;
-            for (i, (token, symbol)) in tokens.iter().enumerate() {
-                let j = p.first + i;
-                if score.words[j].from > t { break }
-                let ink = rgb(if i % 3 == 2 { cx.look.mark } else { cx.look.sung });
-                if let Some(sign) = symbol {
-                    let at = vec2(x + size * 0.48, y);
-                    cx.stamp(&cx.sign(sign), Stand { size, way: flat(at, size * 0.8, 0.0), colour: ink, alpha }, 1.0, Blur::None);
-                    x += size;
+        if way == 1 && last && p.n > 1 {
+            put("(", Face::Wide, sign);
+        }
+        if let Some(symbol) = cx.symbol(w) {
+            put(symbol, Face::Symbols, colour);
+        }
+        put(&small(&w.text), Face::Wide, colour);
+        put(match (way, last) { (0, false) => " ", (0, true) => "", (1, true) if p.n > 1 => ")", (_, true) => ";", _ if way == 1 && j + 2 == p.first + p.n => "", _ => "." }, Face::Wide, sign);
+    }
+    line
+}
+
+/// The words typed as a line of code, those before it above, smaller and out of focus.
+pub(super) fn script(cx: &mut Cx, phrase: usize) {
+    let (score, look, t) = (cx.score, *cx.look, cx.t);
+    let since = t - score.phrases[phrase].from;
+    for back in (0..=phrase.min(3)).rev().filter(|back| score.phrases[phrase - back].kind == Kind::Script) {
+        let line = code(cx, phrase - back);
+        let slot = if back == 0 { 0.0 } else { back as f32 - 1.0 + spring(since, 0.35, 0.95) };
+        let wide = |(said, face, _, _): &Piece| text(*face, said).width * if *face == Face::Symbols { 0.85 } else { 1.0 };
+        let total: f32 = line.iter().map(wide).sum();
+        let size = 90.0f32.min(cx.half.x * 1.66 / (total + 0.6)) * along(slot, 0.0, &[1.0, 0.58, 0.5, 0.45]);
+        let (y, alpha) = (along(slot, 0.0, &[72.0, -40.0, -145.0, -225.0]), along(slot, 0.0, &[1.0, 0.5, 0.22, 0.0]));
+        let (mut x, mut typing) = (-total * size / 2.0, false);
+        cx.blurred(along(slot, 0.0, &[0.0, 2.2, 5.0, 8.0]), |cx| {
+            for piece in &line {
+                let (said, face, colour, j) = piece;
+                let (w, word) = (&score.words[*j], small(&score.words[*j].text));
+                let n = word.chars().count();
+                let typed = if back > 0 { n } else { ((t - w.from) / (w.to - w.from).clamp(0.04, 0.05 * n as f32) * n as f32).clamp(0.0, n as f32) as usize };
+                typing |= typed < n && t > w.from;
+                let own = *said == word;
+                // (What comes before a word stands as soon as it begins, what follows it when it is typed.)
+                let shown: String = if own { said.chars().take(typed).collect() } else if typed >= n || (t > w.from && (*face == Face::Symbols || said.starts_with(['/', '(']))) { said.clone() } else { String::new() };
+                if shown.is_empty() {
+                    continue;
                 }
-                let n = (score.progress(j, t) * 1.45 * token.chars().count() as f32) as usize;
-                let visible: String = token.chars().take(1 + n).collect();
-                x += cx.line(face, &visible, vec2(x, y), [size, 1.0, 0.0, 0.0], holo::a(ink, alpha));
-            }
-            if q == phrase {
-                let caret = vec2(x + 0.27 * size, y);
-                cx.slab(caret, vec2(0.44, 0.84) * size, [0.0, 0.0], holo::a(rgb(cx.look.mark), 0.83 + 0.17 * (t * 6.0).sin()));
+                let small = if *face == Face::Symbols { 0.85 } else { 1.0 };
+                x += cx.line(*face, &shown, vec2(x, y), [size * small, 1.0, 0.0, 0.0], holo::a(*colour, alpha));
             }
         });
+        if back == 0 {
+            let blink = if typing || (t * 1.9).fract() < 0.5 { 1.0 } else { 0.45 };
+            let block = rounded(cx.on(vec2(x + 0.3 * size, y)), vec2(0.5, 0.92) * size * cx.u, 0.1);
+            cx.out.fill(&block, holo::a(rgb(look.mark), blink * cx.fade));
+            let last = score.phrases[phrase].first + score.phrases[phrase].n - 1;
+            let done = smooth((t - score.words[last].to) / 0.2);
+            cx.line(Face::Wide, &format!("// {}:{:02}", t as u32 / 60, t as u32 % 60), vec2(0.0, y + 0.95 * size), [size * 0.25, 1.0, 0.0, 0.5], holo::a(rgb(look.sung), 0.4 * done));
+        }
     }
 }

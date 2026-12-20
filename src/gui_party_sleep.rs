@@ -5,7 +5,6 @@ use super::backdrops::ellipse;
 use super::bell::lay;
 use super::*;
 use crate::party_styles::Part;
-use std::f32::consts::PI;
 
 /// How long a word takes to pour together (s), and how long its sand takes to slip away.
 const POUR: f32 = 0.42;
@@ -15,15 +14,12 @@ const SLIP: f32 = 0.5;
 /// streams that settle into its letters from the foot up; it stands, the sung one lit by the
 /// moon; and as the line goes its grains slip and run down, the top first, and it crumbles away.
 pub(super) fn sand(cx: &mut Cx, phrase: usize) {
-    super::rock::carry(cx, phrase, sand_line);
-}
-
-fn sand_line(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
-    let laid = lay(cx, phrase, [(half.x * 1.55).min(1400.0), (half.y * 1.1).min(860.0), 1.0, 0.0], Some(if half.x < half.y || p.n <= 3 { 2 } else { 4 }));
+    let laid = lay(cx, phrase, [(half.x * 1.55).min(1400.0), (half.y * 1.1).min(860.0), 1.0, 0.0], Some(if p.n <= 3 { 2 } else { 4 }));
     let (moon, grain, dusk, deep) = (rgb(cx.look.sung), rgb(cx.look.past), rgb(cx.look.next), rgb(cx.look.depth));
-        let lift = if rgb(cx.look.ground).g() < 128 { Color32::WHITE } else { Color32::BLACK };
+    let halo = rgb(cx.look.glow[0]);
+    let lift = if rgb(cx.look.ground).g() < 128 { Color32::WHITE } else { Color32::BLACK };
     for (i, l) in laid.iter().enumerate() {
         let w = &score.words[l.j];
         let (since, at, size) = (t - w.from, l.at, l.size);
@@ -31,16 +27,20 @@ fn sand_line(cx: &mut Cx, phrase: usize) {
         let (top, foot) = ((at.y - up * size) * u + mid.y, (at.y + down * size) * u + mid.y);
         let tall = (foot - top).max(1.0);
         // (When it begins to pour, and when it begins to slip away: the sung word is the last to go.)
-        let begin = (p.from + 0.04 * i as f32).min(w.from);
-        let slip = (p.until - 0.3 + 0.04 * i as f32).max(w.from + 0.28).min(p.until - 0.05);
+        let begin = (p.from + 0.07 * i as f32).min(w.from);
+        let slip = (p.until - SLIP + 0.04 * i as f32).max(w.from + 0.28).min(p.until - 0.12);
         let (made, gone) = ((t - begin) / POUR, (t - slip) / SLIP);
         // (Dim sand to come, the moon's light on the one sung, the sand's own gold after.)
         let heat = if since < 0.0 { 0.0 } else { (-since / 0.9).exp() };
-        let ink = if since < 0.0 { holo::mix(grain, dusk, 0.12) } else { holo::mix(grain, holo::mix(moon, lift, 0.3 * heat), heat) };
+        let ink = if since < 0.0 { holo::mix(grain, dusk, 0.35) } else { holo::mix(grain, holo::mix(moon, lift, 0.3 * heat), heat) };
         let onto = |v: Vec2| Some(mid + (at + v * size) * u);
         let wide = l.text.width * size;
+        let round = vec2(wide / 2.0 + 0.5 * size, (up + down) * size / 2.0 + 0.3 * size) * u;
+        if heat > 0.02 && gone < 0.3 {
+            cx.out.haze(holo::a(halo, 0.34 * heat * fade * smooth(made * 2.0 - 0.6) * (1.0 - smooth(gone * 3.5))), &|x| ellipse(mid + at * u, round * (0.7 + 0.6 * x), 24));
+        }
         // (The body, once the grains have settled in it, and until they slip.)
-        let body = smooth((made - 0.4) / 0.4) * (1.0 - smooth(gone * 2.5));
+        let body = smooth((made - 0.7) / 0.3) * (1.0 - smooth(gone * 4.0));
         if body > 0.01 {
             let (high, low) = (holo::mix(ink, lift, 0.15 + 0.25 * heat), holo::mix(ink, deep, 0.28));
             cx.out.shade = Some(Box::new(move |v: Vec2| holo::mix(high, low, ((v.y + up) / (up + down).max(0.1)).clamp(0.0, 1.0))));
@@ -107,9 +107,9 @@ fn storm(score: &Score, t: f32) -> f32 {
 }
 
 /// A window at night: a large pale moon, stars, the frame's long shadows, and sand drifting
-/// through the air in a glittering stream, thicker in the choruses.
+/// through the air in a glittering stream, swept up into storms in the choruses.
 pub(super) fn night(cx: &mut Cx) {
-    let (score, t, mid, u, half) = (cx.score, cx.t, cx.mid, cx.u, cx.half);
+    let (score, t, mid, u, half, kick) = (cx.score, cx.t, cx.mid, cx.u, cx.half, cx.kick);
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
     let (moon, grain, deep, [sky, gold, _]) = (rgb(cx.look.sung), rgb(cx.look.past), rgb(cx.look.depth), cx.look.glow.map(rgb));
     let first = score.phrases.first().map_or(8.0, |p| p.from);
@@ -120,12 +120,6 @@ pub(super) fn night(cx: &mut Cx) {
         _ => 1.0,
     };
     let wild = storm(score, t);
-    cx.ground(rgb(cx.look.ground));
-    // (Two pools of night light, still but for a slow breath.)
-    let breath = 0.85 + 0.15 * (t * 0.2).sin();
-    for (side, colour) in [(-1.0f32, gold), (1.0, sky)] {
-        cx.out.haze(holo::a(colour, 0.22 * breath * lit), &|x| ellipse(on(side * half.x * 0.9, half.y * 0.5), vec2(half.x * 0.55, half.y * 0.8) * (0.3 + 0.8 * x) * u, 28));
-    }
     // (The sky in the window: a faint gradient, deeper in the middle where the words stand.)
     cx.out.net(8, 6, &|x, y| {
         let (a, b) = (x * 2.0 - 1.0, y * 2.0 - 1.0);
@@ -143,8 +137,8 @@ pub(super) fn night(cx: &mut Cx) {
     }
     // (The moon, large and pale, high at the right, rising slowly: a sphere lit from the left, its
     // halo, a few soft dark seas.)
-    let r = (half.x * 0.16).clamp(40.0, 100.0);
-    let c = vec2(half.x * 0.9 - 1.3 * r, -half.y * 0.9 + 1.1 * r);
+    let c = vec2(half.x * 0.7 - 0.3 * t.min(240.0), -half.y * 0.5 - 0.15 * t.min(240.0));
+    let r = 190.0;
     let rise = 0.12 + 0.88 * smooth(t / (first * 0.8).max(3.0));
     cx.out.haze(holo::a(gold, 0.12 * rise * lit), &|x| haze_ring(on(c.x, c.y), r * (1.1 + 2.4 * x) * u));
     cx.out.haze(holo::a(sky, 0.2 * rise * lit), &|x| haze_ring(on(c.x, c.y), r * (1.0 + 1.5 * x) * u));
@@ -161,26 +155,31 @@ pub(super) fn night(cx: &mut Cx) {
         let wide = 60.0 + 20.0 * k as f32;
         cx.out.net(2, 4, &|a, b| (on(x0 - 1.15 * (b * 2.0 * half.y) + (a - 0.5) * wide * (1.0 + b), c.y + b * 2.2 * half.y), holo::a(moon, 0.032 * rise * lit * (1.0 - b))));
     }
-    // (A soft letterbox, the same above and below: no frame, no bars at the sides.)
+    // (The window's frame against the sky, and its sill: at the edges, so that the middle is clear.)
+    let bar = holo::a(Color32::BLACK, 0.8 * lit);
     for side in [-1.0f32, 1.0] {
-        cx.out.net(2, 2, &|a, b| (on((a * 2.0 - 1.0) * half.x * 1.1, side * half.y * (1.1 - 0.3 * b)), holo::a(Color32::BLACK, 0.6 * lit * (1.0 - b))));
+        cx.out.stroke(&[on(side * half.x * 0.955, -half.y * 1.1), on(side * half.x * 0.955, half.y * 1.1)], false, 36.0 * u, bar);
+        cx.out.stroke(&[on(side * half.x * 0.935, -half.y * 1.1), on(side * half.x * 0.935, half.y * 1.1)], false, 1.4 * u, holo::a(moon, 0.22 * lit));
+        cx.out.stroke(&[on(-half.x * 1.1, side * half.y * 0.94), on(half.x * 1.1, side * half.y * 0.94)], false, 34.0 * u, bar);
     }
-    // (Sand in the air: a slow glittering drift from the left; in a chorus it comes thicker,
-    // in long streaks, with banks of it swept low across the room.)
+    cx.out.stroke(&[on(-half.x * 1.1, half.y * 0.8), on(half.x * 1.1, half.y * 0.8)], false, 1.6 * u, holo::a(moon, 0.25 * lit));
+    cx.out.net(2, 2, &|a, b| (on((a * 2.0 - 1.0) * half.x * 1.1, half.y * (0.8 + 0.4 * b)), holo::a(Color32::BLACK, 0.55 * lit)));
+    // (Sand in the air: a slow glittering drift from the left; in a storm it comes thick and
+    // fast, in long streaks, with banks of it swept low across the room.)
     for bank in 0..3 {
         let y = half.y * (0.1 + 0.28 * bank as f32);
-        let slide = (t * (0.02 + 0.008 * bank as f32) + 0.33 * bank as f32).fract();
-        cx.out.haze(holo::a(grain, (0.03 + 0.12 * wild) * lit * (PI * slide).sin()), &|x| ellipse(on((slide * 2.0 - 1.0) * half.x * 1.5, y + 20.0 * (t * 0.5 + bank as f32).sin()), vec2(half.x * 0.9, 70.0 + 50.0 * bank as f32) * (0.5 + 0.8 * x) * u, 20));
+        let slide = (t * (0.06 + 0.03 * bank as f32) + 0.33 * bank as f32).fract();
+        cx.out.haze(holo::a(grain, (0.03 + 0.14 * wild * (0.6 + 0.4 * kick)) * lit), &|x| ellipse(on((slide * 2.0 - 1.0) * half.x * 1.5, y + 20.0 * (t * 0.5 + bank as f32).sin()), vec2(half.x * 0.9, 70.0 + 50.0 * bank as f32) * (0.5 + 0.8 * x) * u, 20));
     }
-    let n = 40 + (60.0 * wild) as usize;
+    let n = 90 + (230.0 * wild) as usize;
     for k in 0..n {
-        let speed = (10.0 + 16.0 * rnd(k, 31)) * (1.0 + 0.8 * wild);
+        let speed = (22.0 + 40.0 * rnd(k, 31)) * (1.0 + 4.0 * wild);
         let x = (rnd(k, 32) * 2.4 - 1.2) * half.x + t * speed;
         let x = (x + 1.2 * half.x).rem_euclid(2.4 * half.x) - 1.2 * half.x;
         let y = (rnd(k, 33) * 2.0 - 1.0) * half.y + 30.0 * (t * (0.4 + rnd(k, 34)) + 7.0 * rnd(k, 35)).sin() + t * 8.0 * rnd(k, 36) % (2.0 * half.y);
         let y = (y + half.y).rem_euclid(2.0 * half.y) - half.y;
-        let glint = 0.5 + 0.5 * (t * (0.5 + 0.7 * rnd(k, 37)) + 12.0 * rnd(k, 38)).sin();
-        let alpha = (0.25 + 0.45 * glint) * lit * (0.5 + 0.5 * smooth(0.5 + 0.5 * (t * 0.3 + rnd(k, 39) * 6.0).sin())) * (0.3 + 0.7 * smooth((((x / half.x).powi(2) + (y / half.y * 1.4).powi(2)).sqrt() - 0.3) / 0.5));
+        let glint = 0.35 + 0.65 * (t * (1.2 + 2.0 * rnd(k, 37)) + 12.0 * rnd(k, 38)).sin().abs();
+        let alpha = (0.25 + 0.45 * glint) * lit * (0.5 + 0.5 * smooth(0.5 + 0.5 * (t * 0.3 + rnd(k, 39) * 6.0).sin()));
         let colour = holo::a(holo::mix(grain, moon, rnd(k, 40) * 0.6), alpha);
         if wild > 0.45 && rnd(k, 41) < wild {
             let tail = (10.0 + 30.0 * wild) * (0.5 + rnd(k, 42));

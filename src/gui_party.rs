@@ -7,8 +7,7 @@
 use crate::holo::{self, Face};
 use crate::lyric_source::Lyrics;
 use crate::party_lyrics;
-use crate::party_shows::{self, Show};
-use crate::party_styles::{self, Backdrop, Kind, Look, Score};
+use crate::party_styles::{self, Kind, Look, Score};
 use eframe::egui::{self, pos2, vec2, Color32, Painter, Rect, ViewportBuilder, ViewportId};
 use std::sync::{Arc, Mutex};
 use std::time::Instant;
@@ -147,47 +146,35 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             // (All of it as it is when this picture is on the screen: when in a refresh it is drawn
             // changes, and whatever glides trembled with that.)
             let ahead = super::refresh_times().1.as_secs_f32();
-            let song = crate::music_lyrics::timed(ahead);
+            let song = crate::music_lyrics::timed().map(|s| crate::music_lyrics::Timed { position: s.position + ahead, ..s });
+            let (_, level) = crate::pc_audio::bass_and_level();
             let (kick, _) = crate::pc_audio::pulses();
             let (style, colours, acts, players) = app.config().read(|c| (c.interface.party_style.clone(), c.interface.party_colours.clone(), c.interface.party_effects, [c.interface.party_hero.clone(), c.interface.party_fairy.clone()]));
             styles::wear(&players[0], &players[1]);
             let set = party_styles::set_named(&colours);
-            thread_local! { static PLAYLIST: std::cell::RefCell<Playlist> = Default::default(); }
-            let (show, score, chosen) = song.as_ref().map_or((None, None, None), |song| {
-                PLAYLIST.with_borrow_mut(|list| list.frame(song, &style, &rt))
-            });
-            let atmospheric = show.is_some_and(|s| matches!(s.backdrop, Some(Backdrop::Scene(_))));
-            let verse = chosen.is_some_and(Kind::is_verse) || atmospheric;
-            let acts = acts && !verse && (!style.is_empty() || show.is_some());
-            let want = set.or_else(|| {
-                let mut look = show?.look?;
-                if show?.artist.is_empty() {
-                    if let Some(cover) = crate::party_colours::of(song.as_ref()?, &rt) {
-                        look.glow = look.mixed(&cover, 0.52).glow;
-                    }
-                }
-                Some(look)
-            }).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
+            let seed = song.as_ref().map_or(0, |s| party_styles::seed(&s.title, &s.artist));
+            // (A song with a show of its own has it where the styles take turns.)
+            let show = song.as_ref().and_then(|s| crate::party_shows::of(&s.title, &s.artist)).filter(|_| style.is_empty());
+            let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, Kind::turns(&style), seed, show));
+            // (A song with a show and no words yet, or none at all, has its scene all the same.)
+            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, ..Score::default() })));
+            let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
             let (before, look, come) = worn(want);
-            let label = match chosen { Some(kind) => kind.name(), None => &style };
-            let note = corner(ctx, song.as_ref(), [label, &colours, if acts { "on" } else { "off" }]);
-            let position = song.as_ref().map_or(0.0, |s| s.position);
-            let now = if verse { position.max(0.0) } else { since_it_opened() + ahead };
+            let note = corner(ctx, song.as_ref(), [&style, &colours, if acts { "on" } else { "off" }]);
             let shown = Shown {
                 title: song.as_ref().map_or("", |s| s.title.as_str()),
                 artist: song.as_ref().map_or("", |s| s.artist.as_str()),
                 score: score.as_deref(),
                 none: song.as_ref().is_some_and(|s| s.searched && s.lyrics.is_none()),
-                position,
-                now,
-                // (The light's own clock runs evenly: quicker with louder music, it pumped.)
-                drift: now * 0.9,
+                position: song.as_ref().map_or(0.0, |s| s.position),
+                now: since_it_opened() + ahead,
+                drift: drifted(level),
                 kick,
                 bands: &crate::pc_audio::bands(),
                 acts,
                 before,
                 look,
-                come: if verse { 1.0 } else { come },
+                come,
                 note: &note,
             };
             egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| paint(ui.painter(), ui.max_rect(), &shown));
@@ -196,95 +183,23 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     });
 }
 
-/// Retain the sequence across seeks, new word timings and monitor changes. Only the UI thread
-/// owns the receiver. Replacing it on a skip discards late results from the previous song.
-#[derive(Default)]
-struct Playlist {
-    track: Option<u64>,
-    previous: Option<Kind>,
-    chosen: Option<Kind>,
-    order: Vec<Kind>,
-    style: String,
-    show: Option<&'static Show>,
-    lyrics: Option<Arc<Lyrics>>,
-    pending: Option<std::sync::mpsc::Receiver<Arc<Score>>>,
-    shown: Option<Arc<Score>>,
-}
-
-impl Playlist {
-    fn frame(&mut self, song: &crate::music_lyrics::Timed, style: &str, rt: &Handle) -> (Option<&'static Show>, Option<Arc<Score>>, Option<Kind>) {
-        let seed = party_styles::seed(&song.title, &song.artist);
-        let changed = self.track != Some(seed);
-        if changed || self.style != style {
-            let previous = if changed { self.chosen.or(self.previous) } else { self.previous };
-            *self = Self { track: Some(seed), previous, style: style.to_owned(), ..Self::default() };
-            if style.is_empty() {
-                self.show = party_shows::of(&song.title, &song.artist)
-                    .or_else(|| crate::party_genres::show(&song.title, &song.artist, song.lyrics.as_deref()));
-            } else {
-                self.chosen = Kind::named(style);
-            }
-            self.shown = self.show.map(|s| Arc::new(Score { backdrop: s.backdrop, ..Score::default() }));
-        }
-        if let Some(lyrics) = song.lyrics.as_ref().filter(|l| !self.lyrics.as_ref().is_some_and(|old| Arc::ptr_eq(l, old))) {
-            if style.is_empty() && self.order.is_empty() {
-                self.show = self.show.or_else(|| crate::party_genres::show(&song.title, &song.artist, Some(lyrics)));
-                self.order = party_shows::presets(self.show, &song.title, lyrics, seed, self.previous);
-                self.chosen = self.order.first().copied();
-            }
-            self.lyrics = Some(lyrics.clone());
-            let (send, receive) = std::sync::mpsc::channel();
-            self.pending = Some(receive);
-            let (lyrics, show, automatic) = (lyrics.clone(), self.show, style.is_empty());
-            let turns = if automatic { self.order.clone() } else { Kind::turns(style) };
-            rt.spawn_blocking(move || {
-                let _ = send.send(score_of(&lyrics, &turns, seed, show, automatic));
-            });
-        }
-        if let Some(receive) = self.pending.take() {
-            match receive.try_recv() {
-                Ok(score) => self.shown = Some(score),
-                Err(std::sync::mpsc::TryRecvError::Empty) => self.pending = Some(receive),
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics = None,
-            }
-        }
-        // During an instrumental remember the last visible layout, including after a seek.
-        if self.order.len() > 1 {
-            if let Some(score) = &self.shown {
-                let next = score.phrases.partition_point(|p| p.from <= song.position);
-                self.chosen = score.phrases.get(next.saturating_sub(1)).map(|p| p.kind).or_else(|| self.order.first().copied());
-            }
-        }
-        (self.show, self.shown.clone(), self.chosen)
+/// The words of `lyrics` as they are shown: worked out once, and anew when they change (Whisper
+/// works the words' times in) or another style is chosen; as the song's own show has it, if given.
+fn score_of(lyrics: &Arc<Lyrics>, turns: Vec<Kind>, seed: u64, show: Option<&'static crate::party_shows::Show>) -> Arc<Score> {
+    type Kept = (Arc<Lyrics>, Vec<Kind>, Option<&'static crate::party_shows::Show>, Arc<Score>);
+    static LAST: Mutex<Option<Kept>> = Mutex::new(None);
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((_, _, _, score)) = last.as_ref().filter(|(l, k, s, _)| Arc::ptr_eq(l, lyrics) && *k == turns && s.map(std::ptr::from_ref) == show.map(std::ptr::from_ref)) {
+        return Arc::clone(score);
     }
-}
-
-/// Prepare the track off the render thread, including any search for missing glyphs.
-fn score_of(lyrics: &Lyrics, turns: &[Kind], seed: u64, show: Option<&Show>, automatic: bool) -> Arc<Score> {
-    let mut score = party_styles::score(lyrics, if automatic { &turns[..1] } else { turns }, seed);
-    if automatic && turns.len() > 1 {
-        party_shows::rotate(&mut score, lyrics, show, turns, seed);
-    } else if let Some(show) = show {
-        party_shows::stage(&mut score, lyrics, show);
+    let mut score = party_styles::score(lyrics, &turns, seed);
+    if let Some(show) = show {
+        crate::party_shows::stage(&mut score, lyrics, show);
     }
-    for (i, line) in party_styles::sung_lines(lyrics).into_iter().enumerate().filter(|(_, l)| !l.syllables.is_empty()) {
-        let Some(p) = score.phrases.iter().find(|p| p.line == i) else { continue };
-        let mut j = p.first;
-        for (index, word) in line.text.split_whitespace().enumerate() {
-            let plain = party_styles::plain(word);
-            if plain.is_empty() { continue }
-            let prefix = word[..word.find(plain).unwrap_or(0)].chars().count();
-            for &(_, ch, time) in line.syllables.iter().filter(|s| s.0 == index) {
-                let fraction = ch.saturating_sub(prefix) as f32 / plain.chars().count() as f32;
-                if fraction > 0.0 && fraction < 1.0 {
-                    score.syllables.entry(j).or_default().push((line.at + time, fraction));
-                }
-            }
-            j += 1;
-        }
-    }
+    let score = Arc::new(score);
     score.words.iter().for_each(|w| type_::ready(&w.text));
-    Arc::new(score)
+    *last = Some((Arc::clone(lyrics), turns, show, Arc::clone(&score)));
+    score
 }
 
 /// The look on the screen and the one before it: another one wanted (the next song, another set
@@ -345,7 +260,7 @@ fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
 fn corner(ctx: &egui::Context, song: Option<&crate::music_lyrics::Timed>, [style, colours, effects]: [&str; 3]) -> String {
     let (told, error, delay, late, shift) = crate::music_lyrics::timing();
     let shifts = format!("Words   this song {}, every song {}", party_lyrics::shift_in_words(shift.song), party_lyrics::shift_in_words(shift.all));
-    let looks = format!("Style   {}\nColours {}\nEffects {effects}", if style.is_empty() { "automatic" } else { style }, if party_styles::set_named(colours).is_some() { colours } else { "from the cover" });
+    let looks = format!("Style   {}\nColours {}\nEffects {effects}", if style.is_empty() { "changing" } else { style }, if party_styles::set_named(colours).is_some() { colours } else { "from the cover" });
     if !party_lyrics::timing_shown() {
         return if crate::music_lyrics::just_shifted() { shifts } else if party_lyrics::just_chosen() { looks } else { String::new() };
     }
@@ -369,16 +284,25 @@ fn since_it_opened() -> f32 {
     now.duration_since(since).as_secs_f32()
 }
 
+/// The light's own clock: it runs quicker the louder the music, and a change of pace never makes
+/// the light jump.
+fn drifted(level: f32) -> f32 {
+    static CLOCK: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
+    let now = Instant::now();
+    let mut kept = CLOCK.lock().unwrap_or_else(|e| e.into_inner());
+    let (drift, last) = kept.unwrap_or((0.0, now));
+    let drift = drift + now.duration_since(last).as_secs_f32().min(0.1) * (0.55 + 1.1 * level.clamp(0.0, 1.0));
+    *kept = Some((drift, now));
+    drift
+}
 
 fn paint(p: &Painter, r: Rect, s: &Shown) {
     let come = draw::smooth(s.come);
-    if !s.score.is_some_and(|score| matches!(score.backdrop, Some(Backdrop::Scene(_)))) {
-        if come < 1.0 {
-            glow::paint(p, r, &s.before, (s.drift, s.now), 1.0);
-        }
-        glow::paint(p, r, &s.look, (s.drift, s.now), come);
+    if come < 1.0 {
+        glow::paint(p, r, &s.before, (s.drift, s.now), s.kick, 1.0);
     }
-    let status = match (s.score.filter(|score| !score.words.is_empty()), s.title.is_empty(), s.none) {
+    glow::paint(p, r, &s.look, (s.drift, s.now), s.kick, come);
+    let status = match (s.score, s.title.is_empty(), s.none) {
         (_, true, _) => "Waiting for music",
         (None, _, true) => "No timed lyrics for this song",
         (None, ..) => "Finding the lyrics",
@@ -402,113 +326,6 @@ mod tests {
     use crate::ui_snapshot::Canvas;
 
     const LINES: [(f32, &str); 5] = [(10.0, "We light the city up tonight"), (14.0, "Every word in a colour of its own, and the bass shakes the whole room down"), (20.0, "Hey"), (24.0, "Max (you know) Mustermann"), (36.0, "One more time")];
-
-    fn lrc(text: &str) -> Lyrics {
-        Lyrics { lines: crate::lyric_source::parse_lrc(text), source: "test".into(), placed: true }
-    }
-
-    #[test]
-    fn a_syllable_fills_at_its_timestamp_even_after_a_repeat_or_seek() {
-        let timed = lrc("[00:01.00][00:11.00]<00:01.00>sun<00:01.20>rise<00:02.00>");
-        let score = score_of(&timed, &[Kind::Ship], 8, None, false);
-        assert_eq!(score.words.len(), 2);
-        for j in [1, 0] {
-            let start = 1.0 + j as f32 * 10.0;
-            assert!((score.progress(j, start + 0.2) - 3.0 / 7.0).abs() < 1e-4);
-            assert!((score.progress(j, start + 0.6) - 5.0 / 7.0).abs() < 1e-4);
-            for hz in [60, 120, 144, 180] {
-                let mut previous = 0.0;
-                for frame in 0..=hz {
-                    let t = start + frame as f32 / hz as f32;
-                    let now = score.progress(j, t);
-                    assert!(now >= previous && now <= 1.0);
-                    previous = now;
-                }
-                assert_eq!(previous, 1.0);
-            }
-        }
-        let old: Line = serde_json::from_str(r#"{"at":1.0,"text":"rain","words":[]}"#).unwrap();
-        assert!(old.syllables.is_empty());
-        let score = score_of(&lrc("[00:02.00]rivers flow\n[00:04.00]running"), &[Kind::Reel], 8, None, false);
-        assert!(score.syllables.is_empty());
-        let w = &score.words[0];
-        assert!((score.progress(0, (2.0 + w.to) * 0.5) - 0.5).abs() < 0.001);
-    }
-
-    #[tokio::test]
-    async fn playlist_drops_stale_work_and_keeps_the_choice_through_retiming() {
-        let mut list = Playlist::default();
-        let rt = Handle::current();
-        let mut song = crate::music_lyrics::Timed {
-            title: "It's a Long Way to the Top".into(), artist: "AC/DC".into(), app: String::new(),
-            position: 11.0, lyrics: Some(Arc::new(lrc("[00:01.00]earlier"))), searched: true,
-        };
-        assert_eq!(list.frame(&song, "", &rt).2, Some(Kind::Ship));
-        song.title = "Cool & Fresh".into();
-        song.artist = "Julien Bam".into();
-        song.lyrics = None;
-        assert!(list.frame(&song, "", &rt).1.unwrap().words.is_empty());
-        for line in ["[00:02.00]later", "[00:02.00]<00:02.00>la<00:02.10>ter"] {
-            song.position -= 3.0;
-            song.lyrics = Some(Arc::new(lrc(line)));
-            assert_eq!(list.frame(&song, "", &rt).2, Some(Kind::FisheyeVisual));
-            tokio::time::timeout(std::time::Duration::from_secs(10), async {
-                while list.pending.is_some() {
-                    tokio::task::yield_now().await;
-                    list.frame(&song, "", &rt);
-                }
-            }).await.unwrap();
-            let score = list.shown.as_ref().unwrap();
-            assert_eq!(score.words[0].text, "later");
-            assert_eq!(score.phrases[0].kind, Kind::FisheyeVisual);
-        }
-        assert!(!list.shown.as_ref().unwrap().syllables.is_empty());
-        for name in ["Cool & Fresh", "Another song"] {
-            song.title = name.into();
-            assert_eq!(list.frame(&song, "Prism", &rt).2, Some(Kind::Prism));
-        }
-    }
-
-    #[test]
-    fn rotation_follows_seeks_and_the_next_song_skips_the_last_visible_layout() {
-        let lyrics = Arc::new(lrc("[00:01.00]one\n[00:04.00]two\n[00:07.00]three\n[00:10.00]four"));
-        let mut song = crate::music_lyrics::Timed {
-            title: "Cool & Fresh".into(), artist: "Julien Bam".into(), app: String::new(),
-            position: 1.0, lyrics: Some(lyrics.clone()), searched: true,
-        };
-        let show = party_shows::of(&song.title, &song.artist);
-        let seed = party_styles::seed(&song.title, &song.artist);
-        let order = party_shows::presets(show, &song.title, &lyrics, seed, None);
-        let shown = score_of(&lyrics, &order, seed, show, true);
-        let mut list = Playlist { track: Some(seed), show, order, shown: Some(shown), lyrics: Some(lyrics.clone()), ..Default::default() };
-        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
-        for (t, want) in [(1.0, Kind::Ship), (8.0, Kind::FisheyeVisual), (2.0, Kind::Ship), (30.0, Kind::FisheyeVisual)] {
-            song.position = t;
-            assert_eq!(list.frame(&song, "", rt.handle()).2, Some(want));
-        }
-        song.title = "Crab Rave".into();
-        song.artist = "Noisestorm".into();
-        song.position = 1.0;
-        assert_eq!(list.frame(&song, "", rt.handle()).2, Some(Kind::Warp));
-        assert!(score_of(&lyrics, &[Kind::Prism], seed, None, false).phrases.iter().all(|p| p.kind == Kind::Prism));
-    }
-
-    #[test]
-    fn the_new_backdrop_and_verse_return_to_the_same_frame_without_extra_word_effects() {
-        let _look = crate::holo_theme::look_for_pictures();
-        let song = party_shows::of("Cool & Fresh", "Julien Bam").unwrap();
-        let score = score_of(&lrc("[00:01.00]ice fire moon\n[00:05.00]blue sun"), &[Kind::Ship, Kind::FisheyeVisual], 0, Some(song), true);
-        let look = song.look.unwrap();
-        let draw = |t, acts| picture((512.0, 288.0), |p, r| styles::paint(p, r, &styles::Scene {
-            score: &score, look: &look, t, kick: 0.0, bands: &[], acts, title: "", artist: "", status: "",
-        }));
-        let first = draw(1.5, true);
-        let later = draw(5.5, true);
-        let back = draw(1.5, false);
-        let same = |other: Canvas| (0..first.height).all(|y| (0..first.width).all(|x| first.pixel(x, y) == other.pixel(x, y)));
-        assert!(!same(later));
-        assert!(same(back));
-    }
     /// What `draw` paints on a screen of `size`.
     fn picture(size: (f32, f32), draw: impl Fn(&Painter, Rect)) -> Canvas {
         crate::ui_snapshot::Snapshot::new(vec2(size.0, size.1)).render(2, |ctx| {
@@ -520,10 +337,10 @@ mod tests {
     /// The moment `position` of a song in these styles and this look, and how much of
     /// the screen its words take (0-1).
     fn moment(turns: &[Kind], look: Look, position: f32, size: (f32, f32)) -> (Canvas, f32) {
-        let lyrics = Lyrics { lines: LINES.iter().map(|(at, text)| Line { syllables: Vec::new(), at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
+        let lyrics = Lyrics { lines: LINES.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
         let score = party_styles::score(&lyrics, turns, 1);
         let shown = Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position, now: 3.7, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" };
-        let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (position, 3.7), 1.0)));
+        let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (position, 3.7), 0.4, 1.0)));
         let words = (0..with.width * with.height).filter(|i| { let (x, y) = (i % with.width, i / with.width); with.pixel(x, y).iter().zip(bare.pixel(x, y)).any(|(a, b)| a.abs_diff(b) > 40) }).count();
         let share = words as f32 / (with.width * with.height) as f32;
         (with, share)
@@ -551,7 +368,7 @@ mod tests {
     fn party_lyrics_draw_every_effect() {
         let _look = crate::holo_theme::look_for_pictures();
         let says = party_styles::ACTS.iter().filter_map(|(_, words)| words.split(' ').find(|word| !word.contains('_')));
-        let lyrics = Lyrics { lines: says.enumerate().map(|(i, text)| Line { syllables: Vec::new(), at: 1.0 + 2.0 * i as f32, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
+        let lyrics = Lyrics { lines: says.enumerate().map(|(i, text)| Line { at: 1.0 + 2.0 * i as f32, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
         let score = party_styles::score(&lyrics, &[Kind::Visual], 1);
         let doing: Vec<_> = score.words.iter().filter(|w| w.act.is_some()).collect();
         assert!(doing.len() > 50, "{}", doing.len());
@@ -584,14 +401,14 @@ mod tests {
         let texts = ["Hey", "Über die Straße läuft ein unbeschreiblichwunderschönes Mädchen mit zweiundzwanzig Luftballons durch die Nacht", "\u{6771}\u{4eac} \u{306e} \u{591c} \u{266a} \u{bf}qué?", "all at once"];
         let lines = (0..80).map(|i| {
             let at = 2.0 + 5.0 * i as f32;
-            Line { syllables: Vec::new(), at, text: texts[i / 20].to_string(), words: if i / 20 == 3 { vec![(at, at); 3] } else { Vec::new() } }
+            Line { at, text: texts[i / 20].to_string(), words: if i / 20 == 3 { vec![(at, at); 3] } else { Vec::new() } }
         });
         let lyrics = Arc::new(Lyrics { lines: lines.collect(), source: "a test".into(), placed: true });
         let look = party_styles::SETS[0].1;
         let fairy = crate::party_shows::of("Fairy", "John Michael Howell");
         assert!(fairy.is_some());
         for (show, size) in [(None, (320.0, 180.0)), (fairy, (180.0, 320.0))] {
-            let score = score_of(&lyrics, &[Kind::World], 1, show, true);
+            let score = score_of(&lyrics, vec![Kind::World], 1, show);
             let moments: Vec<f32> = score.phrases.iter().flat_map(|p| [p.from + 0.05, p.until + 0.3]).chain([0.5, 450.0]).collect();
             for position in moments {
                 let canvas = picture(size, |p, r| paint(p, r, &Shown { title: "A Song", artist: "Max Mustermann", score: Some(&score), none: false, position, now: position, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" }));
@@ -602,60 +419,31 @@ mod tests {
         }
     }
 
-    /// A little song with a verse and a chorus twice and a break between them, and every show
-    /// (Back In Black's helmet, the scenes of the kit and of the genres and the rest).
-    fn every_show() -> (Lyrics, impl Iterator<Item = &'static crate::party_shows::Show>) {
-        let (verse, chorus) = (["the lantern sways above the gate", "a river hums beneath the stones"], ["oh paper moon", "hold the silver line"]);
-        let sung = [(4.0, verse[0]), (6.0, verse[1]), (9.0, chorus[0]), (11.0, chorus[1]), (28.0, verse[1]), (30.0, verse[0]), (33.0, chorus[0]), (35.0, chorus[1])];
-        let lyrics = Lyrics { lines: sung.iter().map(|(at, text)| Line { syllables: Vec::new(), at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
-        (lyrics, crate::party_shows::SHOWS.iter().chain(crate::party_scenes::songs().chain(&crate::party_genres::SONGS).map(|s| &s.show)))
-    }
-    /// Before the words, in a verse, in a chorus, in a break and after the last words, on a wide
-    /// and on a tall screen.
-    const MOMENTS: [(f32, (f32, f32)); 5] = [(1.0, (320.0, 180.0)), (5.0, (180.0, 320.0)), (10.0, (320.0, 180.0)), (20.0, (180.0, 320.0)), (48.0, (320.0, 180.0))];
-
-    /// Every show with a backdrop of its own draws its whole song on a wide and on a tall screen.
+    /// Whatever it shows, a look that comes up over another one starts as that one and ends as
+    /// itself, and one asked for half-way starts where the light stands.
+    /// Every show with a backdrop of its own (Back In Black's helmet, the scenes of the kit and
+    /// the rest) draws its whole song on a wide and on a tall screen: before the words, in a verse,
+    /// in a chorus, in a break and after the last words.
     #[test]
     fn every_show_draws_its_whole_song() {
         let _look = crate::holo_theme::look_for_pictures();
-        let (lyrics, shows) = every_show();
-        for show in shows.filter(|s| s.backdrop.is_some()) {
+        let (verse, chorus) = (["the lantern sways above the gate", "a river hums beneath the stones"], ["oh paper moon", "hold the silver line"]);
+        let sung = [(4.0, verse[0]), (6.0, verse[1]), (9.0, chorus[0]), (11.0, chorus[1]), (28.0, verse[1]), (30.0, verse[0]), (33.0, chorus[0]), (35.0, chorus[1])];
+        let lyrics = Lyrics { lines: sung.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
+        let shows = crate::party_shows::SHOWS.iter().chain(crate::party_scenes::songs().map(|s| &s.show)).filter(|s| s.backdrop.is_some());
+        for show in shows {
             let mut score = party_styles::score(&lyrics, &Kind::turns(""), 1);
             crate::party_shows::stage(&mut score, &lyrics, show);
             let look = show.look.unwrap_or(party_styles::NEON);
-            for (at, size) in MOMENTS {
+            for (at, size) in [(1.0, (320.0, 180.0)), (5.0, (180.0, 320.0)), (10.0, (320.0, 180.0)), (20.0, (180.0, 320.0)), (48.0, (320.0, 180.0))] {
                 let shown = Shown { title: show.title, artist: show.artist, score: Some(&score), none: false, position: at, now: at, drift: at, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" };
-                let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (at, at), 1.0)));
+                let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (at, at), 0.4, 1.0)));
                 let drawn = (0..with.width * with.height).filter(|i| { let (x, y) = (i % with.width, i / with.width); with.pixel(x, y).iter().zip(bare.pixel(x, y)).any(|(a, b)| a.abs_diff(b) > 40) }).count();
                 assert!(drawn as f32 > 0.004 * (with.width * with.height) as f32, "{} at {at} on {size:?}: {drawn}", show.title);
             }
         }
     }
 
-    /// Nothing moves with the music (the owner, 2026-12-20: nothing shakes, jumps or pumps with the
-    /// beat): every show, scene and turn of styles draws the same picture on the loudest beat as in
-    /// silence. Back In Black's arc reactor alone glows a little brighter on a heavy hit.
-    #[test]
-    fn nothing_moves_with_the_beat() {
-        let _look = crate::holo_theme::look_for_pictures();
-        let (lyrics, shows) = every_show();
-        for (style, show) in [("", None), (party_styles::GLOWING, None)].into_iter().chain(shows.map(|s| ("", Some(s)))) {
-            let mut score = party_styles::score(&lyrics, &Kind::turns(style), 1);
-            if let Some(show) = show {
-                crate::party_shows::stage(&mut score, &lyrics, show);
-            }
-            let (name, look) = (show.map_or(style, |s| s.title), show.and_then(|s| s.look).unwrap_or(party_styles::NEON));
-            for (at, size) in MOMENTS {
-                let [calm, loud] = [0.0, 1.0].map(|beat| picture(size, |p, r| paint(p, r, &Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position: at, now: at, drift: at, kick: beat, bands: &[beat; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" })));
-                let moved = (0..calm.width * calm.height).filter(|i| calm.pixel(i % calm.width, i / calm.width) != loud.pixel(i % calm.width, i / calm.width)).count();
-                let bound = if name == "backinblack" { calm.width * calm.height / 25 } else { 0 };
-                assert!(moved <= bound, "{name:?} at {at} on {size:?}: {moved} pixels follow the beat");
-            }
-        }
-    }
-
-    /// Whatever it shows, a look that comes up over another one starts as that one and ends as
-    /// itself, and one asked for half-way starts where the light stands.
     #[test]
     fn one_look_comes_up_over_another() {
         use party_styles::{CLEAR, EMBER};

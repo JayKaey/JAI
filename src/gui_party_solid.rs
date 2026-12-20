@@ -15,14 +15,9 @@ pub(super) fn blocks(cx: &mut Cx, phrase: usize) {
     let side = |j: usize| if j % 2 == 0 { 0.4 } else { -0.4 };
     let turn = move |t: f32| side(first) + (first + 1..=word).map(|j| (side(j) - side(j - 1)) * spring(t - score.words[j].from, 0.55, 0.95)).sum::<f32>() + 0.06 * (t * 0.6).sin();
     let (sung, past, depth, ground) = (rgb(look.sung), rgb(look.past), rgb(look.depth), rgb(look.ground));
-    // (The word before leaves as the new one falls: none stands behind another.)
-    for j in own.filter(|j| j + 1 >= word) {
+    for j in own {
         let w = &score.words[j];
         let front = j == word;
-        let leave = if front { 1.0 } else { 1.0 - smooth((cx.t - score.words[word].from) / 0.2) };
-        if leave <= 0.0 {
-            continue;
-        }
         let set = Set { falls: Some(w.from), ..cx.word(j, false) };
         let size = cx.fit(&set, 350.0, (cx.half.x * 1.35).min(1250.0));
         let face = if front { sung } else { past };
@@ -44,7 +39,7 @@ pub(super) fn blocks(cx: &mut Cx, phrase: usize) {
                         let up = (0.36 - v.y) * size;
                         seen([v.x * size, FLOOR + if mirrored { up + 10.0 } else { -up }, back + (deep - 0.5) * DEEP * size], pose, FAR).map(|(at, _)| at)
                     });
-                    Stand { size, way, colour, alpha: leave * smooth((t - w.from) / 0.2) * (1.0 - smooth((back - 1300.0) / 800.0)) }
+                    Stand { size, way, colour, alpha: 1.0 - smooth((back - 1300.0) / 800.0) }
                 };
                 let now = place(cx.t);
                 cx.stamp(&set, now, 1.0, if k == 0 { Blur::None } else { Blur::Few });
@@ -65,7 +60,7 @@ pub(super) fn tumble(cx: &mut Cx, phrase: usize) {
     let sizes: Vec<f32> = (word.saturating_sub(1).max(p.first)..=word).map(|j| cx.fit(&cx.word(j, false), 345.0, (cx.half.x * 1.34).min(1280.0))).collect();
     let wide = |j: usize, size: f32| cx.wide(&cx.word(j, false)) * size / 2.0 + 80.0;
     let (last, now) = (wide(word.saturating_sub(1).max(p.first), sizes[0]), wide(word, *sizes.last().unwrap_or(&200.0)));
-    let half = mix(last, now, spring(t - from, 0.3, 0.8));
+    let half = mix(last, now, spring(t - from, 0.3, 0.8)) * (1.0 + 0.02 * cx.kick);
     // (A quarter turn to each word; seen from a little above, from the left and the right in turn.)
     let turned = flow(&score.words, t, p.first, 0.34) - word as f32;
     let aside = |j: usize| if j % 2 == 0 { 0.3 } else { -0.3 };

@@ -1,6 +1,6 @@
 //! Party lyrics (2026-12-15): the playing song's words over a whole monitor, in time with the
 //! song, the way a lyric video shows them, in the colours of the song's cover (`party_colours`) and
-//! by recording, by genre, or in a style Sir chose (`party_styles`). The "party lyrics"
+//! in several styles in turn, or in the one Sir chose (`party_styles`). The "party lyrics"
 //! protocol starts it; its step names the playlist he plays when nothing plays (`run`), in Sir's
 //! words, changed in the protocol window like any step. "Move it to my third monitor" moves
 //! it there (`to_monitor`). `gui_party` draws it.
@@ -114,7 +114,7 @@ fn choice(said: &str) -> Option<Value> {
     const CHANGE: &[&str] = &["change", "switch", "next", "another", "different", "other", "new", "wechsle", "wechsel", "ändere", "ändre", "nächste", "nächster", "nächsten", "nächstes", "andere", "anderer", "anderen", "neue", "neuer", "neuen"];
     const SHOW: &[&str] = &["show", "start", "open", "play", "begin", "activate", "starte", "zeig", "zeige", "spiel", "spiele", "aktiviere"];
     const ALL: &[&str] = &["all", "every", "alle", "allen"];
-    const MIX: &[&str] = &["mix", "mixed", "changing", "shuffle", "turn", "automatic", "automatisch", "automatische", "verse", "abwechselnd", "wechselnd", "wechselnden"];
+    const MIX: &[&str] = &["mix", "mixed", "changing", "shuffle", "turn", "abwechselnd", "wechselnd", "wechselnden"];
     const SET: &[&str] = &["use", "set", "make", "put", "give", "let", "pick", "take", "mix", "shuffle", "nimm", "mach", "stell", "stelle"];
     const FILLER: &[&str] = &["hey", "jai", "jay", "please", "bitte", "party", "mode", "the", "a", "an", "my", "me", "in", "to", "into", "with", "for", "of", "from", "on", "as", "der", "die", "das", "den", "dem", "des", "im", "mit", "auf", "für", "von", "vom", "aus", "mir", "einen", "einem", "einer", "eine"];
     let said = said.to_lowercase();
@@ -153,7 +153,9 @@ fn choice(said: &str) -> Option<Value> {
     Some(json!({ "action": action("style"), "style": style }))
 }
 
-/// The empty choice follows the song for styles, or its cover for colours.
+/// What Sir can choose: every style in turn, those made for the glow, or one; or a set of
+/// colours. "" stands for the glow's styles and the others by turns, or for the colours of the
+/// song's cover.
 pub fn choices(colours: bool) -> Vec<&'static str> {
     let names: Vec<&str> = if colours { party_styles::SETS.iter().map(|s| s.0).collect() } else { [party_styles::EVERY, party_styles::GLOWING].into_iter().chain(Kind::all().map(Kind::name)).collect() };
     std::iter::once("").chain(names).collect()
@@ -198,7 +200,7 @@ pub fn words(args: &Value) -> String {
     let look = match (args["style"].as_str(), args["colours"].as_str()) {
         (Some("all"), _) => " in all styles".into(),
         (Some("glow"), _) => " in the glow styles".into(),
-        (Some("mix"), _) => " in automatic styles".into(),
+        (Some("mix"), _) => " in changing styles".into(),
         (Some(style), _) => format!(" in the {style} style"),
         (_, Some("cover")) => " in the colours of the cover".into(),
         (_, Some(set)) => format!(" in {set} colours"),
@@ -304,9 +306,9 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         let only = args["action"] == what;
         let Some(choice) = args[what].as_str().or(only.then_some("next")) else { continue };
         let now = match (choose(&ctx.config, colours, choice), colours) {
-            ("", false) => "A show or a Verse style for each song",
+            ("", false) => "The glow's styles and the others by turns",
             (party_styles::EVERY, _) => "Every style in turn",
-            (party_styles::GLOWING, _) => "The six of the glow in turn",
+            (party_styles::GLOWING, _) => "The seven of the glow in turn",
             ("", true) => "The cover's colours",
             (name, _) => name,
         };
@@ -425,7 +427,6 @@ mod tests {
         for (said, what, choice) in [
             ("party lyrics in the Torque style", "style", "Torque"), ("set the party lyrics style to warp", "style", "Warp"), ("party lyrics in fish eye", "style", "Fisheye"), ("lyrics style real", "style", "Reel"), ("use the fisheye visual style for the party lyrics", "style", "Fisheye Visual"),
             ("next party lyrics style", "style", "next"), ("change the lyrics style", "style", "next"), ("another look for the party lyrics", "style", "next"), ("Nächster Songtext-Stil", "style", "next"), ("mix the party lyrics styles", "style", "mix"), ("party lyrics in changing styles", "style", "mix"), ("next lyrics effect", "style", "next"), ("party lyrics with the warp effect", "style", "Warp"), ("party lyrics in neon signs", "style", "Neon Sign"), ("party lyrics in all styles", "style", "all"),
-            ("party lyrics in the automatic style", "style", "mix"), ("party lyrics in Verse styles", "style", "mix"), ("Songtext Stil automatisch", "style", "mix"),
             ("party lyrics in neon", "colours", "neon"), ("set the party lyrics colours to ember", "colours", "ember"), ("next party lyrics colors", "colours", "next"), ("party lyrics in the colours of the album cover", "colours", "cover"), ("Party-Songtexte in den Farben vom Cover", "colours", "cover"),
         ] {
             let args = command(said).unwrap_or_default();

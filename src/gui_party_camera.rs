@@ -2,26 +2,49 @@
 
 use super::*;
 
-/// Quick landings at three scales. The last impact hangs behind the new word.
+/// Three words to a picture, small, huge and middling, each letter popping out of a dot; the eye
+/// whips on to the next picture.
 pub(super) fn stomp(cx: &mut Cx, phrase: usize) {
-    let (score, t, face) = (cx.score, cx.t, cx.face());
+    let (score, look, t) = (cx.score, *cx.look, cx.t);
     let word = cx.own(phrase, 0).start;
-    for j in cx.near(2, 0).filter(|&j| word - j <= 2) {
-        let (w, age) = (&score.words[j], word - j);
-        let since = t - w.from;
-        let retreat = if age > 0 { smooth((t - score.words[j + 1].from) / 0.13) } else { 0.0 };
-        let dir = if j / 3 % 2 == 0 { 1.0 } else { -1.0 };
-        let (x, y, em, tilt, ink) = match j % 3 {
-            0 => (0.0, -235.0, 156.0, 0.0, cx.look.past),
-            1 => (-0.11, 72.0, 368.0, -0.16, cx.look.mark),
-            _ => (-0.38, 278.0, 220.0, 0.09, cx.look.sung),
-        };
-        let size = (em * mix(1.24, 1.0, smooth(since / 0.09))).min(cx.half.x * 1.79 / text(face, &w.text).width.max(0.1));
-        let extent = (cx.half.x * 0.92 - size * text(face, &w.text).width / 2.0).max(0.0);
-        let at = vec2((dir * x * cx.half.x).clamp(-extent, extent), y + retreat * 18.0);
-        let alpha = mix(1.0, if age == 2 { 0.08 } else { 0.2 }, retreat);
-        cx.blurred(3.0 * retreat, |cx| cx.said_line(j, face, at, [size, 1.0, dir * tilt, 0.5], rgb(ink), alpha));
-    }
+    let face = cx.face();
+    let before = phrase.checked_sub(1).filter(|b| score.phrases[*b].kind == Kind::Stomp);
+    let pictures: Vec<(usize, usize)> = before.into_iter().chain([phrase]).flat_map(|q| { let p = &score.phrases[q]; (p.first..p.first + p.n).step_by(3).map(move |first| (first, (first + 3).min(p.first + p.n))) }).collect();
+    let Some(here) = pictures.iter().rposition(|p| p.0 <= word) else { return };
+    let apart = cx.half.x * 2.0 + 500.0;
+    let eye = |t: f32| vec2((1..=here).map(|i| smooth((t - score.words[pictures[i].0].from + 0.06) / 0.2)).sum::<f32>() * apart, 0.0);
+    let (half, dim) = (cx.half.x, 1.0 - 0.8 * cx.held(word));
+    cx.swept(&eye, &|cx, eye| {
+        for (i, &(first, end)) in pictures.iter().enumerate().take(here + 1) {
+            let off = i as f32 * apart - eye.x;
+            if off.abs() >= apart {
+                continue;
+            }
+            let wide = |j: usize, size: f32, room: f32| size.min(room / text(face, &score.words[j].text).width.max(0.1));
+            let (beside, lean) = (first % 2 == 1 && end - first > 1, if first % 4 < 2 { -0.175 } else { 0.2 });
+            let small = wide(first, 150.0, half * 0.8);
+            let huge = if first + 1 < end { wide(first + 1, 330.0, half * if beside { 1.15 } else { 1.48 }) } else { 0.0 };
+            let long = if first + 1 < end { text(face, &score.words[first + 1].text).width * huge } else { 0.0 };
+            for j in first..end.min(word + 1) {
+                let (w, text) = (&score.words[j], text(face, &score.words[j].text));
+                let (at, size, turn, colour) = match j - first {
+                    0 if end - first == 1 => (vec2(0.0, 0.0), wide(j, 330.0, half * 1.6), lean, look.third()),
+                    0 if beside => (vec2(-half * 0.9 + text.width * small / 2.0, -215.0), small, 0.0, look.past),
+                    0 => (vec2(0.0, -245.0), small, 0.0, look.past),
+                    1 if beside => (vec2(half * 0.9 - long / 2.0, -150.0), huge, lean, look.third()),
+                    1 => (vec2(if end - first > 2 { long / 2.0 - half * 0.9 } else { 0.0 }, 105.0), huge, lean, look.third()),
+                    _ if beside => (vec2(-half * 0.2, 225.0), wide(j, 190.0, half * 1.2), -lean * 0.7, look.sung),
+                    _ => { let left = long - half * 0.87; let size = wide(j, 170.0, (half * 0.9 - left).max(half * 0.4)); (vec2(left.min(half * 0.9 - text.width * size) + text.width * size / 2.0, 60.0), size, -lean * 0.75, look.sung) }
+                };
+                let (rot, alpha) = (Rot2::from_angle(turn), if j == word { 1.0 } else { dim });
+                cx.spell(Some(j), &text, &|l, mid| {
+                    let since = t - w.from - l.i as f32 * 0.035;
+                    let pop = if since < -0.035 { return None } else { 0.07 + 0.93 * spring(since, 0.18, 0.62) };
+                    Some((vec2(off, 0.0) + at + rot * (mid * size), size * pop, turn, rgb(colour), alpha))
+                });
+            }
+        }
+    });
 }
 
 /// A page of lines that the eye follows from close by: the next word is out of focus until it is
@@ -64,10 +87,8 @@ pub(super) fn follow_focus(cx: &mut Cx, phrase: usize) {
 
         let far = nth(q) == 0 && at.y == 0.0;
         // (Near enough to read, far enough for the whole line.)
-        let width = text(face, &score.words[j].text).width;
-        let near = if far { mix(77.0, 86.0, smooth(at.x / 5.0)) } else { mix(165.0, 215.0, rnd(j, 71)) };
-        let near = near.min(cx.half.x * 1.68 / width.max(0.1));
-        let left = (-cx.half.x * 0.45).min(cx.half.x * 0.88 - (at.x + width).min(long) * near);
+        let near = if far { 130.0 } else { mix(165.0, 215.0, rnd(j, 71)) }.min(cx.half.x * 1.76 / long.max(0.1));
+        let left = if far { -long * near / 2.0 } else { (-cx.half.x * 0.56).min(cx.half.x * 0.88 - long * near) };
         let to = [near.ln(), left, at.y, if far { 0.0 } else if q % 2 == 0 { 0.05 } else { -0.055 }];
         let go = if i == 0 { 1.0 } else { smooth((t - score.words[j].from + 0.08) / 0.42) };
         for (now, to) in eye.iter_mut().zip(to) {
@@ -81,13 +102,14 @@ pub(super) fn follow_focus(cx: &mut Cx, phrase: usize) {
         let come = smooth(since / 0.3);
         let done = smooth((t - w.to + 0.04) / 0.1);
         let gone = if page_of(q) < page_of(phrase) { smooth((t - score.phrases[turned].from) / 0.15) } else { 0.0 };
-        let colour = holo::mix(holo::mix(rgb(look.mark), rgb(look.sung), done), rgb(look.past), gone);
-        let alpha = smooth((since + 0.04) / 0.11) * (1.0 - 0.42 * gone);
-        let stands = rot * (vec2(at.x + (1.0 - come) * 0.1, at.y - eye[2] + (1.0 - come) * 0.12) * near + vec2(eye[1], mix(-109.0, 25.0, smooth(eye[2]))));
+        let colour = holo::mix(holo::mix(rgb(look.third()), rgb(look.sung), done), rgb(look.past), gone);
+        // (What is still to come is there, out of focus, as soon as its phrase is.)
+        let alpha = mix(0.2 * smooth((t - score.phrases[q].from) / 0.3), 1.0, come) * (1.0 - 0.42 * gone);
+        let stands = rot * (vec2(at.x + (1.0 - come) * 0.1, at.y - eye[2] + (1.0 - come) * 0.12) * near + vec2(eye[1], 25.0));
         if stands.y.abs() > cx.half.y + 140.0 || stands.x > cx.half.x * 1.1 || alpha <= 0.0 {
             continue;
         }
-        let soft = (1.0 - come) * 3.0 + gone * 2.0 + whip * 3.0;
-        cx.blurred(if soft > 0.6 { soft } else { 0.0 }, |cx| cx.said_line(j, face, stands, [near * size, 1.0, eye[3], 0.0], colour, alpha));
+        let soft = (1.0 - come) * 15.0 + gone * 4.5 + whip * 9.0;
+        cx.blurred(if soft > 0.4 { soft } else { 0.0 }, |cx| cx.said_line(j, face, stands, [near * size, 1.0, eye[3], 0.0], colour, alpha));
     }
 }

@@ -41,21 +41,17 @@ pub(super) fn highlighter(cx: &mut Cx, phrase: usize) {
         x += wide + 0.27;
     }
     let long = x - 0.27;
-    let at = |t: f32| (p.first..p.first + p.n).zip(&ends).filter(|(j, _)| score.words[*j].from <= t)
-        .map(|(j, (from, to))| mix(*from, *to, score.progress(j, t))).fold(0.0, f32::max);
-    // Let long phrases pass under the marker. Shrinking a whole book to fit the longest
-    // line made portrait screens unreadable and tessellated hundreds of unnecessary rows.
-    let size = mix(88.0, 99.0, smooth(since / 4.0));
+    let at = |t: f32| (p.first..p.first + p.n).zip(&ends).filter(|(j, _)| score.words[*j].from <= t).map(|(j, (from, to))| { let w = &score.words[j]; mix(*from, *to, ((t - w.from) / (w.to - w.from).clamp(0.08, 0.1 * w.text.chars().count() as f32)).min(1.0)) }).fold(0.0, f32::max);
+    let size = mix(88.0, 99.0, smooth(since / 4.0)).min(cx.half.x * 1.8 / long);
     let (step, read) = (size * 1.03, (0..6).map(|k| at(t - 0.06 * k as f32)).sum::<f32>() / 6.0);
-    let left = 120.0 - read * size - 14.0 * since + comes * 900.0;
+    let left = (120.0 - 0.62 * read * size - 14.0 * since).max(40.0 - cx.half.x * 0.95) + comes * 900.0;
     let tilt = Rot2::from_angle(-0.006);
     let rows = ((half.y + 60.0) / step) as i32 + 1;
     let drift = comes * 260.0;
     let draw = |cx: &mut Cx, face: Face, words: &str, x: f32, y: f32, size: f32, colour: Color32, shear: f32| {
         let text = text(face, words);
         let shift = x + text.width * size / 2.0;
-        let visible = |_: Letter, at: Vec2| ((shift + at.x * size).abs() <= half.x + size).then_some(STILL);
-        cx.out.word(&text, size * u, holo::a(colour, fade), Blur::Few, &visible, &|v| Some(mid + tilt * vec2(shift + (v.x - v.y * shear) * size, y + v.y * size) * u));
+        cx.out.word(&text, size * u, holo::a(colour, fade), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + tilt * vec2(shift + (v.x - v.y * shear) * size, y + v.y * size) * u));
     };
     let letters: Vec<char> = BOOK.chars().collect();
     // (A stretch of the book that begins with a word, long enough for what it has to fill.)
@@ -69,7 +65,6 @@ pub(super) fn highlighter(cx: &mut Cx, phrase: usize) {
     let room = cx.half.x * 2.0 / size;
     for r in -rows..=rows {
         let (y, slanted) = (r as f32 * step + drift, (phrase as i32 * 7 + r).rem_euclid(13) > 10 && r.abs() > 2);
-        if y.abs() > half.y + size { continue }
         let colour = if slanted { other } else { type_ };
         if r == 0 {
             let before = piece(phrase * 31 + 5, room);
@@ -77,9 +72,8 @@ pub(super) fn highlighter(cx: &mut Cx, phrase: usize) {
             draw(cx, Face::Book, before, left - (text(Face::Book, before).width + 0.3) * size, y, size * 0.98, colour, 0.0);
             draw(cx, Face::Book, &piece(phrase * 31 + 9, room), left + (long + 0.32) * size, y, size * 0.98, colour, 0.0);
         } else {
-            let salt = phrase * 128 + (r + rows) as usize;
-            let slide = left * 0.9 - cx.half.x * 1.3 - size * (2.0 + 6.0 * rnd(salt, 89));
-            draw(cx, Face::Book, &piece(salt, room * 1.6 + long), slide, y, size * 0.98, colour, if slanted { 0.22 } else { 0.0 });
+            let slide = left * 0.9 - cx.half.x * 0.9 - size * (2.0 + 6.0 * rnd((phrase * 64) + (r + 32) as usize, 89));
+            draw(cx, Face::Book, &piece(phrase * 64 + (r + 32) as usize, room * 1.75), slide - cx.half.x * 0.4, y, size * 0.98, colour, if slanted { 0.22 } else { 0.0 });
         }
     }
     let to = at(t);

@@ -1,9 +1,10 @@
 //! The party lyrics' styles that go round: Orbit, Tunnel, Spiral and Kaleidoscope.
 
+use super::super::draw::haze_ring;
 use super::*;
 use std::f32::consts::TAU;
 
-/// The phrase on a ring that turns, the sung word always in front; a word fades out as it turns away.
+/// The phrase on a ring that turns about a small sun, the sung word always in front.
 pub(super) fn orbit(cx: &mut Cx, phrase: usize) {
     const FAR: f32 = 1450.0;
     cx.shutter = QUICK;
@@ -25,36 +26,43 @@ pub(super) fn orbit(cx: &mut Cx, phrase: usize) {
     let down = words.clone().map(|j| text(face, &score.words[j].text).reach()[1]).fold(0.0, f32::max);
     let lift = seen([0.0, down * size, -radius], [0.0, 0.32], FAR).map_or(0.0, |(low, _)| low.y + 25.0 - cx.half.y).max(70.0);
     let (sung, past, next, ground) = (rgb(look.sung), rgb(look.past), rgb(look.next), rgb(look.ground));
-    for lap in 0..laps {
-        for j in words.clone() {
-            let k = j - p.first;
-            let angle = move |t: f32, spots: &[f32]| spots[k] - front(spots, t, p, score, word) + lap as f32 * TAU / laps as f32;
-            let now = angle(t, &spots);
-            // (A word turned away is never drawn, so nothing shows mirrored.)
-            let turned = smooth((now.cos() / 0.35).clamp(0.0, 1.0));
-            if turned <= 0.0 {
-                continue;
-            }
-            let near = 0.5 + 0.5 * now.cos();
-            let colour = if lap > 0 { past } else if j == word { sung } else if j < word { past } else { next };
-            let colour = holo::mix(holo::mix(ground, colour, 0.3), colour, smooth(near * 1.1));
-            let alpha = turned * if lap > 0 { 0.5 } else if j > word { 0.6 } else { 1.0 };
-            let set = Set { own: (lap == 0 && j == word).then_some(j), ..Set::plain(&score.words[j].text, face) };
-            cx.show(&set, |t| {
-                let at = angle(t, &spots);
-                let way: Way = Box::new(move |v| {
-                    let a = at + v.x * size / radius;
-                    seen([radius * a.sin(), v.y * size, -radius * a.cos()], [0.0, tip], FAR).map(|(at, _)| at - vec2(0.0, lift))
+    for back in [true, false] {
+        for lap in 0..laps {
+            for j in words.clone() {
+                let k = j - p.first;
+                let angle = move |t: f32, spots: &[f32]| spots[k] - front(spots, t, p, score, word) + lap as f32 * TAU / laps as f32;
+                let now = angle(t, &spots);
+                if (now.cos() < 0.0) != back {
+                    continue;
+                }
+                let near = 0.5 + 0.5 * now.cos();
+                let colour = if lap > 0 { past } else if j == word { sung } else if j < word { past } else { next };
+                let colour = holo::mix(holo::mix(ground, colour, 0.3), colour, smooth(near * 1.1));
+                let alpha = if lap > 0 { 0.5 } else if j > word { 0.6 } else { 1.0 };
+                let set = Set { own: (lap == 0 && j == word).then_some(j), ..Set::plain(&score.words[j].text, face) };
+                cx.show(&set, |t| {
+                    let at = angle(t, &spots);
+                    let way: Way = Box::new(move |v| {
+                        let a = at + v.x * size / radius;
+                        seen([radius * a.sin(), v.y * size, -radius * a.cos()], [0.0, tip], FAR).map(|(at, _)| at - vec2(0.0, lift))
+                    });
+                    Some(Stand { size, way, colour, alpha })
                 });
-                Some(Stand { size, way, colour, alpha })
-            });
+            }
+        }
+        if back {
+            // (The sun, a little larger at every beat.)
+            let sun = cx.on(vec2(0.0, -lift));
+            let (u, kick, fade) = (cx.u, cx.kick, cx.fade);
+            cx.out.haze(holo::a(rgb(look.mark), 0.45 * fade), &|x| haze_ring(sun, (70.0 + (190.0 + 60.0 * kick) * x) * u));
+            cx.out.fill(&circle(sun, (78.0 + 14.0 * kick) * u), holo::a(rgb(look.mark), fade));
         }
     }
 }
 
 /// Which angle of the ring is in front at `t`: it turns on with every word, and a little by itself.
 fn front(spots: &[f32], t: f32, p: &crate::party_styles::Phrase, score: &Score, word: usize) -> f32 {
-    spots[0] + (p.first + 1..=word).map(|j| (spots[j - p.first] - spots[j - p.first - 1]) * spring(t - score.words[j].from, 0.5, 0.9)).sum::<f32>() + 0.05 * (t - score.words[word].from).clamp(0.0, 1.5)
+    spots[0] + (p.first + 1..=word).map(|j| (spots[j - p.first] - spots[j - p.first - 1]) * spring(t - score.words[j].from, 0.26, 0.84)).sum::<f32>() + 0.05 * (t - score.words[word].from).clamp(0.0, 1.5)
 }
 
 /// A tunnel whose rings are the phrase, rushing on with every word; the sung one in its middle.
@@ -77,7 +85,7 @@ pub(super) fn tunnel(cx: &mut Cx, phrase: usize) {
     let room = |j: usize| (cx.wide(&cx.word(j, false)) * size(j) / 2.0 + 5.0).max(215.0);
     let inner = mix(room(word.saturating_sub(1).max(p.first)), room(word), spring(t - score.words[word].from, 0.3, 1.0));
     for ring in 0..14 {
-        let radius = 205.0 * STEP.powf(ring as f32 + deep.fract());
+        let radius = 205.0 * STEP.powf(ring as f32 + deep.fract()) * (1.0 + 0.02 * cx.kick);
         if radius * (1.0 - em) > reach {
             break;
         }
@@ -111,7 +119,7 @@ pub(super) fn spiral(cx: &mut Cx, phrase: usize) {
     cx.shutter = QUICK;
     let (score, look) = (cx.score, *cx.look);
     let word = cx.own(phrase, 0).start;
-    let (near, face) = (word.saturating_sub(8)..(word + 2).min(score.phrases[phrase].first + score.phrases[phrase].n), cx.face());
+    let (near, face) = (word.saturating_sub(16)..(word + 2).min(score.phrases[phrase].first + score.phrases[phrase].n), cx.face());
     // (Where the middle of each stands along it, in ems.)
     let mut at = 0.0;
     let spots: Vec<f32> = near.clone().map(|j| { let w = text(face, &score.words[j].text).width + 0.36; at += w; at - w / 2.0 }).collect();
@@ -123,9 +131,7 @@ pub(super) fn spiral(cx: &mut Cx, phrase: usize) {
         (-6..=6).map(|i| fits(round * i as f32 / 6.0)).fold(545.0f32.min(cx.half.x * 0.86), f32::min)
     };
     let (before, now) = (room(word.max(first + 1) - 1), room(word));
-    // (It draws in over half a second, and the oldest words fade before they get too small to read.)
-    let drawn = smooth((cx.t - score.phrases[phrase].from) / 0.5);
-    let head = |t: f32| spots[0] + (first + 1..=word).map(|j| (spots[j - first] - spots[j - first - 1]) * spring(t - score.words[j].from, 0.45, 0.9)).sum::<f32>();
+    let head = |t: f32| spots[0] + (first + 1..=word).map(|j| (spots[j - first] - spots[j - first - 1]) * spring(t - score.words[j].from, 0.24, 0.85)).sum::<f32>();
     for j in near {
         let (spot, set) = (spots[j - first], cx.word(j, false));
         cx.show(&set, |t| {
@@ -137,7 +143,7 @@ pub(super) fn spiral(cx: &mut Cx, phrase: usize) {
             });
             let a = EM * back;
             let colour = if j == word { rgb(look.sung) } else { holo::mix(rgb(look.past), rgb(look.depth), smooth(a / 9.0)) };
-            let alpha = drawn * if j > word { 0.5 * (1.0 - smooth((-a - 1.0) / 1.2)) } else { mix(1.0, 0.6, smooth(a / 6.0)) * (1.0 - smooth((a - 5.5) / 3.0)) };
+            let alpha = if j > word { 0.4 * (1.0 - smooth((-a - 1.0) / 1.2)) } else { mix(1.0, 0.25, smooth(a / 14.0)) };
             Some(Stand { size: EM * outer * (-IN * a).exp(), way, colour, alpha })
         });
     }
@@ -150,6 +156,7 @@ pub(super) fn kaleidoscope(cx: &mut Cx, phrase: usize) {
     let p = &score.phrases[phrase];
     let word = cx.own(phrase, 0).start;
     let reach = cx.half.length();
+    let beat = 1.0 + 0.05 * cx.kick;
     let widths: Vec<f32> = (p.first..=word).map(|j| text(cx.face(), &score.words[j].text).width).collect();
     let disc = |j: usize| ((widths[j - p.first] * 200.0).min(520.0) / 2.0 + 40.0).max(150.0);
     for j in word.saturating_sub(1).max(p.first)..=word {
@@ -159,7 +166,7 @@ pub(super) fn kaleidoscope(cx: &mut Cx, phrase: usize) {
             continue;
         }
         let (come, wide) = (spring(t - w.from, 0.3, 0.8), cx.wide(&set).max(0.6));
-        let grown = mix(0.35, 1.0, come) * (1.0 + 1.1 * gone * gone);
+        let grown = beat * mix(0.35, 1.0, come) * (1.0 + 1.1 * gone * gone);
         let alpha = smooth((t - w.from) / 0.08) * (1.0 - gone).powi(2);
         // (Crown by crown outwards, each the size its wedge has room for, turning the other way;
         // the second in lines alone.)
@@ -188,7 +195,7 @@ pub(super) fn kaleidoscope(cx: &mut Cx, phrase: usize) {
     }
     let set = cx.word(word, false);
     let (size, since) = (cx.fit(&set, 200.0, 520.0), t - score.words[word].from);
-    let disc = mix(disc(word.saturating_sub(1).max(p.first)), disc(word), spring(since, 0.24, 0.8));
+    let disc = mix(disc(word.saturating_sub(1).max(p.first)), disc(word), spring(since, 0.24, 0.8)) * beat;
     cx.out.fill(&circle(cx.mid, disc * cx.u), holo::a(rgb(look.ground), 0.94 * cx.fade));
     cx.out.stroke(&circle(cx.mid, disc * cx.u), true, 4.0 * cx.u, holo::a(rgb(look.mark), cx.fade));
     let size = size * mix(0.7, 1.0, spring(since, 0.22, 0.6));

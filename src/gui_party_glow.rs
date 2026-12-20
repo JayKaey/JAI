@@ -44,7 +44,7 @@ const EDGES: [(f32, f32, f32); 4] = [(1.0, 0.84, 0.0), (0.93, 1.12, 0.42), (0.81
 
 /// The light at a point: `x` and `y` along the screen (0-1), `w` and `h` its size (thousandths
 /// of its height), at time `t`.
-fn light(d: &Draws, glow: &[[f32; 3]; 3], ground: [f32; 3], (x, y): (f32, f32), (w, h): (f32, f32), t: f32) -> [f32; 3] {
+fn light(d: &Draws, glow: &[[f32; 3]; 3], ground: [f32; 3], (x, y): (f32, f32), (w, h): (f32, f32), t: f32, beat: f32) -> [f32; 3] {
     // (Along each edge the way its bands run, from which corner, and how far in.)
     let edges = [(1.0 - x, y * h), (y, (1.0 - x) * w), (x, (1.0 - y) * h), (1.0 - y, x * w)];
     let mut left = [1.0f32; 3];
@@ -68,7 +68,7 @@ fn light(d: &Draws, glow: &[[f32; 3]; 3], ground: [f32; 3], (x, y): (f32, f32), 
         let lean = (off + 0.35).clamp(0.0, 0.85) * 0.6;
         for c in 0..3 {
             let colour = a[c] + (b[c] - a[c]) * lean;
-            let soft = colour * (body + tail).min(1.0);
+            let soft = colour * ((body + tail) * beat).min(1.0);
             // (The line is the same light burnt towards white.)
             let hot = (colour * 1.25 + 0.16) * line;
             left[c] *= (1.0 - soft).max(0.0) * (1.0 - hot).max(0.0);
@@ -86,8 +86,9 @@ fn lines(len: f32) -> Vec<f32> {
 }
 
 /// Fills `r` with it, over what stands there as strongly as `come` (0-1). Of the two clocks `t`
-/// moves the light, slowly and evenly (never with the music), `now` is the grain's.
-pub(super) fn paint(p: &Painter, r: Rect, look: &Look, (t, now): (f32, f32), come: f32) {
+/// moves the light and runs a little quicker the louder the music, `now` is the grain's; `beat`
+/// (0-1) lifts the light.
+pub(super) fn paint(p: &Painter, r: Rect, look: &Look, (t, now): (f32, f32), beat: f32, come: f32) {
     let Some(d) = draws(look.air) else {
         p.rect_filled(r, 0.0, holo::a(Color32::from_rgb(look.ground[0], look.ground[1], look.ground[2]), come));
         return;
@@ -97,12 +98,13 @@ pub(super) fn paint(p: &Painter, r: Rect, look: &Look, (t, now): (f32, f32), com
     let part = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
     let (glow, ground) = (look.glow.map(part), part(look.ground));
     let (xs, ys) = (lines(w), lines(h));
+    let lift = 1.0 + 0.14 * beat;
     // (Grain takes light away: the light under it is that much brighter.)
     let whole = 1.0 / (1.0 - d.grain * 0.5);
     let mut mesh = Mesh::default();
     for y in &ys {
         for x in &xs {
-            let c = light(&d, &glow, ground, (x / w, y / h), (w, h), t).map(|v| (v * whole * 255.0).round().min(255.0) as u8);
+            let c = light(&d, &glow, ground, (x / w, y / h), (w, h), t, lift).map(|v| (v * whole * 255.0).round().min(255.0) as u8);
             mesh.vertices.push(Vertex { pos: r.min + egui::vec2(*x, *y) * unit, uv: WHITE_UV, color: holo::a(Color32::from_rgb(c[0], c[1], c[2]), come) });
         }
     }
@@ -120,7 +122,7 @@ pub(super) fn paint(p: &Painter, r: Rect, look: &Look, (t, now): (f32, f32), com
 /// Film grain: specks of black of every strength, soft by a pixel, jumping two dozen times a
 /// second. They darken what is lit and leave black alone; a breath of it always, or a dark
 /// gradient on a screen of 256 steps shows its steps as bands.
-pub(super) fn grain(p: &Painter, r: Rect, strength: f32, now: f32) {
+fn grain(p: &Painter, r: Rect, strength: f32, now: f32) {
     const SIDE: usize = 256;
     let ctx = p.ctx();
     let id = egui::Id::new("party-grain");

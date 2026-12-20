@@ -187,7 +187,7 @@ impl Doing {
                     let p = round(t * (0.75 + 0.3 * rnd(i, 220)), i, 221);
                     let at = vec2(mix(-half - 0.7, half + 0.7, p), (rnd(i + j, 222) - 0.5) * 1.7 + 0.16 * (t * 4.0 + i as f32 * 2.0).sin());
                     let colours = [[c(255, 190, 60), c(230, 110, 20)], [c(190, 226, 80), c(90, 160, 40)], [c(255, 120, 60), c(196, 50, 30)]][i % 3];
-                    pen.picture(LEAF, at, 0.3, ((t * 2.0 + i as f32).cos(), t * 1.5 + i as f32), colours, puff(p) * e);
+                    pen.picture(LEAF, at, 0.3, ((t * 6.0 + i as f32).cos(), t * 3.0 + i as f32), colours, puff(p) * e);
                 }
             }
             (Act::Rainbow, true) => {

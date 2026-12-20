@@ -30,14 +30,16 @@ pub(super) fn paint(cx: &mut Cx, backdrop: Backdrop) {
         Backdrop::Lounge => super::lounge::lounge(cx),
         Backdrop::Dancefloor => super::disco::dancefloor(cx),
         Backdrop::Helmet => super::iron::helmet(cx),
-        Backdrop::Jukebox => super::jukebox::arena(cx),
-        Backdrop::Rooftops => super::web::rooftops(cx),
-        Backdrop::Cinema => super::credits::cinema(cx),
         Backdrop::Scene(key) => super::kit::paint(cx, key),
     }
 }
 
-
+/// From `a` to `b` as `x` goes from 0 to 1.
+fn blend(a: Color32, b: Color32, x: f32) -> Color32 {
+    let x = x.clamp(0.0, 1.0);
+    let c = |a: u8, b: u8| mix(f32::from(a), f32::from(b), x) as u8;
+    Color32::from_rgb(c(a.r(), b.r()), c(a.g(), b.g()), c(a.b(), b.b()))
+}
 
 /// An ellipse of `n` points about `c`, `r` across and down (points).
 pub(super) fn ellipse(c: Pos2, r: Vec2, n: usize) -> Vec<Pos2> {
@@ -52,44 +54,35 @@ pub(super) fn beam(cx: &mut Cx, from: Vec2, dir: Vec2, reach: f32, spread: f32, 
     cx.out.net(3, 6, &|a, b| (mid + (from + dir * b * reach + side * (a * 2.0 - 1.0) * (12.0 + b * reach * spread)) * u, holo::a(colour, (1.0 - (a * 2.0 - 1.0).abs()).powf(1.5) * strong * (1.0 - 0.6 * b))));
 }
 
-/// Highway to Hell's: a road in perspective running to a vanishing point under a red sky, its
-/// edges and centre dashes lit, the horizon aglow, a few embers rising slowly. The sky is darkest
-/// at the left, where the words stand.
+/// Flames along the bottom of the screen, taller as the song kicks, embers rising from them.
 fn inferno(cx: &mut Cx) {
-    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
+    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
-    let ([hot, red, gold], black) = (cx.look.glow.map(rgb), Color32::from_rgb(8, 3, 2));
-    let (vp, low) = (vec2(0.5 * half.x, -0.1 * half.y), half.y);
-    let (road_l, road_r) = (vp.x - 0.75 * half.x, vp.x + 0.95 * half.x);
-    cx.ground(black);
-    // (The sky: from the dark overhead to a red glow at the horizon, dimmer towards the words.)
-    cx.out.net(9, 6, &|x, y| (on((x * 2.0 - 1.0) * half.x, mix(-half.y, vp.y, y)), holo::mix(black, holo::mix(red, hot, 0.3), (0.14 + 0.75 * y.powf(1.5)) * (0.25 + 0.75 * smooth(x * 1.5 - 0.2)))));
-    cx.out.haze(holo::a(hot, 0.3 + 0.04 * (t * 0.3).sin()), &|x| ellipse(on(vp.x, vp.y), vec2(half.x * (0.2 + 0.4 * x), 90.0 * (0.4 + 0.8 * x)) * u, 28));
-    // (The road, lit by the sky at its far end.)
-    cx.out.net(2, 6, &|x, y| (on(mix(vp.x - 3.0, road_l, y) * (1.0 - x) + mix(vp.x + 3.0, road_r, y) * x, mix(vp.y, low, y)), holo::mix(holo::mix(black, red, 0.4), Color32::from_rgb(14, 6, 5), y.sqrt())));
-    for edge in [road_l, road_r] {
-        cx.out.stroke(&[on(vp.x, vp.y), on(edge, low)], false, 3.0 * u, holo::a(gold, 0.4));
+    let (base, [hot, red, gold]) = (rgb(cx.look.sung), cx.look.glow.map(rgb));
+    cx.out.haze(holo::a(red, 0.4 + 0.3 * kick), &|x| ellipse(on(0.0, half.y), vec2(half.x * (0.7 + 0.6 * x), 240.0 * (0.6 + 0.8 * x)) * u, 20));
+    let n = 13;
+    for k in 0..n {
+        let x0 = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * half.x * 1.05 + 24.0 * (t * 0.7 + k as f32).sin();
+        let wide = 2.6 * half.x / n as f32;
+        let tall = (140.0 + 130.0 * rnd(k, 1)) * (0.8 + 0.2 * (t * (3.0 + 2.0 * rnd(k, 2)) + k as f32).sin() + 0.45 * kick);
+        cx.out.net(3, 9, &|a, b| {
+            let sway = 30.0 * b * b * (t * 4.2 + b * 3.0 + k as f32 * 1.7).sin();
+            let at = on(x0 + sway + (a * 2.0 - 1.0) * wide * 0.5 * (1.0 - b).powf(0.7), half.y + 10.0 - b * tall);
+            let c = if b < 0.3 { blend(base, gold, b / 0.3) } else if b < 0.6 { blend(gold, hot, (b - 0.3) / 0.3) } else { blend(hot, red, (b - 0.6) / 0.4) };
+            (at, holo::a(c, (1.0 - (a * 2.0 - 1.0).abs()).powf(0.7) * (1.0 - b).powf(1.2) * 0.6))
+        });
     }
-    // (The centre dashes come on one after another, a dash a long while.)
-    for k in 0..8 {
-        let p = (k as f32 + t / 12.0) / 8.0;
-        let f = |q: f32| (q.fract()).powf(2.2);
-        let (a, b) = (f(p), f(p + 0.04).max(f(p)));
-        if b < a {
-            continue;
-        }
-        let at = |f: f32, side: f32| on(mix(vp.x, (road_l + road_r) / 2.0, f) + side * (2.0 + 16.0 * f), mix(vp.y, low, f));
-        cx.out.fill(&[at(a, -1.0), at(a, 1.0), at(b, 1.0), at(b, -1.0)], holo::a(gold, 0.55 * smooth(a / 0.08)));
-    }
-    // (Embers rise from the road on the right, slowly.)
-    for k in 0..14 {
-        let life = (t * (0.025 + 0.015 * rnd(k, 3)) + rnd(k, 4)).fract();
-        let at = on(mix(0.15, 0.95, rnd(k, 5)) * half.x, vp.y + (low - vp.y) * 0.6 * (1.0 - life) - life * half.y * 0.5);
-        let strong = (1.0 - life) * smooth(life * 6.0);
-        cx.out.haze(holo::a(hot, 0.3 * strong), &|x| haze_ring(at, (2.0 + 2.0 * rnd(k, 6)) * u * (1.0 + 4.0 * x)));
-        cx.out.fill(&haze_ring(at, (2.0 + 1.5 * rnd(k, 6)) * u), holo::a(gold, 0.8 * strong));
+    for k in 0..48 {
+        let life = (t * (0.16 + 0.12 * rnd(k, 3)) + rnd(k, 4)).fract();
+        let at = on((rnd(k, 5) * 2.0 - 1.0) * half.x + 60.0 * (t * 1.3 + k as f32).sin() * life, half.y - life * half.y * 1.5);
+        let (r, strong) = ((2.0 + 2.5 * rnd(k, 6)) * u, (1.0 - life) * smooth(life * 8.0));
+        cx.out.haze(holo::a(hot, 0.4 * strong), &|x| haze_ring(at, r * (1.0 + 4.0 * x)));
+        cx.out.fill(&haze_ring(at, r), holo::a(base, strong));
     }
 }
+
+/// Paint It, Black's: a red door in a wall of dark brick, painted black over the song in strokes
+/// from its top down; the newest stroke runs, and under the black only the gloss on its panels
 /// shows them. Its brass stays.
 fn paint_black(cx: &mut Cx) {
     let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
@@ -98,11 +91,6 @@ fn paint_black(cx: &mut Cx) {
     let quad = |x0: f32, y0: f32, x1: f32, y1: f32| [on(x0, y0), on(x1, y0), on(x1, y1), on(x0, y1)];
     // (All of it black by four fifths of the song.)
     let done = (t / cx.score.phrases.last().map_or(180.0, |p| p.until).max(30.0) * 1.25).clamp(0.0, 1.0);
-    // (The wall's red light is fixed at its corners: drifting glows read as floating blobs.)
-    cx.ground(c(6, 4, 5));
-    for corner in [vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0)] {
-        cx.out.haze(holo::a(c(176, 20, 28), 0.3), &|x| ellipse(on(corner.x * half.x, corner.y * half.y), vec2(half.x * (0.15 + 0.35 * x), half.y * (0.2 + 0.6 * x)) * u, 28));
-    }
     let brick = half.y / 11.0;
     for row in 0..=(2.0 * half.y / brick) as usize + 1 {
         let y = -half.y + row as f32 * brick;
@@ -167,7 +155,7 @@ fn paint_black(cx: &mut Cx) {
         }
     }
     // (The brass: a letter slot on the middle rail and the knob.)
-    let slot = top + 0.87 * h;
+    let slot = top + 0.655 * h;
     cx.out.fill(&quad(-0.17 * w, slot - 0.018 * h, 0.17 * w, slot + 0.018 * h), c(150, 112, 44));
     cx.out.fill(&quad(-0.14 * w, slot - 0.006 * h, 0.14 * w, slot + 0.006 * h), c(26, 18, 8));
     let knob = on(right - stile * 0.55, top + 0.56 * h);
@@ -176,7 +164,7 @@ fn paint_black(cx: &mut Cx) {
 }
 
 /// A card table under a lamp: green felt lit in the middle, its padded rail and brass trim
-/// about it, stacks of chips, and two dice at rest (dice that hop looked wrong).
+/// about it, stacks of chips, and two dice at rest (dice hopping on every kick looked wrong).
 fn table(cx: &mut Cx) {
     let (mid, u, half) = (cx.mid, cx.u, cx.half);
     let (felt, trim) = (rgb(cx.look.depth), rgb(cx.look.mark));
@@ -241,25 +229,41 @@ fn die(cx: &mut Cx, at: Vec2, turn: f32) {
     }
 }
 
-/// A rock stage: coloured beams sweeping slowly from above, smoke along the floor, the crowd's
-/// raised hands in front of it.
+/// A rock stage: coloured beams swinging from above to the beat, smoke along the floor, the
+/// crowd's raised hands in front of it.
 fn stage(cx: &mut Cx) {
-    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
+    let (mid, u, half, t, kick) = (cx.mid, cx.u, cx.half, cx.t, cx.kick);
     let on = |p: Vec2| mid + p * u;
     let lights = cx.look.glow.map(rgb);
     for k in 0..6 {
         let from = vec2((k as f32 / 5.0 * 2.0 - 1.0) * half.x * 0.9, -half.y - 40.0);
-        // (Each beam sweeps a narrow angle in forty seconds.)
-        let a = ((k % 2) as f32 * 2.0 - 1.0) * (0.22 + 0.1 * (t * 0.157 + k as f32 * 0.7).sin());
+        let a = ((k % 2) as f32 * 2.0 - 1.0) * (0.25 + 0.35 * (t * 0.9 + k as f32 * 0.7).sin()) + 0.08 * kick * (k as f32 - 2.5);
         let dir = vec2(a.sin(), a.cos());
-        beam(cx, from, dir, half.y * 2.1, 0.12, lights[k % 3], 0.2);
+        beam(cx, from, dir, half.y * 2.1, 0.12, lights[k % 3], 0.17 + 0.12 * kick);
         cx.out.haze(holo::a(lights[k % 3], 0.5), &|x| haze_ring(on(from + dir * 60.0), (8.0 + 30.0 * x) * u));
     }
-    // (The stage floor, lit in pools by the beams, in place of a crowd.)
-    cx.out.net(2, 4, &|x, y| (on(vec2((x * 2.0 - 1.0) * half.x, mix(0.62, 1.0, y) * half.y)), holo::a(holo::mix(rgb(cx.look.ground), lights[0], 0.5), 0.22 * y * y)));
     for k in 0..9 {
         let x = (rnd(k, 41) * 2.0 - 1.0) * half.x + 80.0 * (t * 0.13 + k as f32).sin();
         let r = 160.0 + 80.0 * rnd(k, 42);
-        cx.out.haze(holo::a(lights[1], 0.14), &|s| ellipse(on(vec2(x, half.y - 60.0)), vec2(r * 1.6, r * 0.6) * (0.3 + 0.9 * s) * u, 20));
+        cx.out.haze(holo::a(lights[1], 0.12 + 0.06 * kick), &|s| ellipse(on(vec2(x, half.y - 60.0)), vec2(r * 1.6, r * 0.6) * (0.3 + 0.9 * s) * u, 20));
+    }
+    let dark = holo::a(rgb(cx.look.ground), 0.97);
+    let n = 16;
+    for k in 0..n {
+        let x = ((k as f32 + 0.5) / n as f32 * 2.0 - 1.0) * half.x * 1.06 + 12.0 * rnd(k, 43);
+        let bob = 14.0 * kick * (0.5 + rnd(k, 44)) + 4.0 * (t * 2.0 + k as f32).sin();
+        let head = vec2(x, half.y - 70.0 - bob);
+        cx.out.fill(&circle(on(head), 30.0 * u), dark);
+        cx.out.fill(&rounded(on(vec2(x, half.y - 10.0 - bob * 0.5)), vec2(110.0, 90.0) * u, 34.0 * u), dark);
+        // (Some with a hand up, two fingers raised.)
+        if rnd(k, 45) < 0.6 {
+            let side = if rnd(k, 46) < 0.5 { -1.0 } else { 1.0 };
+            let hand = head + vec2(side * (40.0 + 20.0 * rnd(k, 47)), -110.0 - 50.0 * rnd(k, 48) - 10.0 * kick);
+            cx.out.fill(&rod(on(head + vec2(side * 34.0, 30.0)), on(hand), 18.0 * u), dark);
+            for finger in [-1.0, 1.0] {
+                cx.out.fill(&rod(on(hand), on(hand + vec2(finger * 9.0, -26.0)), 7.0 * u), dark);
+            }
+            cx.out.fill(&circle(on(hand), 11.0 * u), dark);
+        }
     }
 }

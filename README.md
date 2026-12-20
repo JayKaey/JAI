@@ -616,43 +616,40 @@ now playing" (or its row under SCREENS) and comes back with "show the now playin
 
 "Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
 fills a whole monitor with the words of the song that plays, in time with the singing, like a lyric
-video (`party_lyrics.rs` and `gui_party.rs`). Under LOOK, **Party lyrics style → Automatic**
-keeps the 25 handmade shows intact. For every other recording it selects a sequence from 31
-Verse layouts. The layout changes every 2–4 sung lines, with a separate look for a chorus
-detected from repeated lines. A section boundary can shorten a group. A long line keeps its
-layout even when it takes several screens. Seeking returns to that line's layout. Moving to a
-different monitor or refining word times keeps the sequence. The next song avoids the last
-layout shown. Choose a layout by name to keep it through the song and across tracks.
-
-The layouts follow the [Verse preview gallery](https://voxelwall.app/verse#verse-styles).
-Their type and motion are drawn locally in Rust. The previews show the results but do not
-publish the exact font files or animation parameters. Six layouts also form the Glow collection.
+video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, and a glow in the
+colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
+stand out in the cover, each as light as it takes to look like itself; a song without a cover takes one of
+four sets; the next song's colours come up over the last one's). The words come in short phrases,
+each word as it is sung, and at every line or two one style hands over to the next
+(`party_styles.rs`, placed by `gui_party_styles.rs`); where four words come within two thirds of a
+second, only to one in which each can still be read. There are 52, and one that comes back mostly
+wears other type or other colours. Seven are made for the glow and take half the turns:
 
 - Reel: a column runs through the middle, each word swelling as it passes.
 - Fisheye Visual: the sung word large through a lens, the last ones small above it.
 - Ship: the sung word in the middle, the last one above it, the next one below.
 - Fisheye: the words on a globe that turns to each of them.
 - Torque: the words stacked on a pole that turns them to you and away.
+- Warp: two words from edge to edge, a new composition each time.
 - Visual: the words pile up, the newest largest at the bottom.
 
-The other 25 Verse layouts include their own frames, marks and inline symbols where those
-belong to the design (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
-`_camera`, `_walls`, `_marker` and `_film`).
+Twenty-four more (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
+`_camera`, `_walls`, `_marker`, `_film`) share the other turns, but for ten that bring a page or a
+picture of their own (marked *): those come with "party lyrics in all styles" or by name:
 
-- Warp: two words from edge to edge, a new composition each time.
 - Prism, Echo, Elastic, Scatter, Portal, Rush: one word at a time, cast in two colours, trailing its
   outlines, on a springing label, sliding into a frame, in a pill, or flying at you and past.
 - Mosaic, Slant, Recoil: words as large as the screen, narrow capitals that lean, heavy ones that
   knock into place.
-- Constellation, Clippings, Storyboard: a wall of lamps, pages cut together, messages being written.
-- Glide, Script: a light line giving way to a heavy one; the words typed as code.
-- Silver Type, Iris: tall silver capitals on black and white; words about the rim of a ring.
+- Constellation*, Clippings*, Storyboard*: a wall of lamps, pages cut together, messages being written.
+- Glide, Script*: a light line giving way to a heavy one; the words typed as code.
+- Silver Type*, Iris*: tall silver capitals on black and white; words about the rim of a ring.
 - Flex, Broadside: letters that stretch, a wave running through them; a huge word with labels on it.
-- Stomp, Follow Focus: an eye that whips from picture to picture, or follows a page from close by.
-- Hinge, Typeset: words on two walls that fold; a word picked out as in a program that sets type.
-- Highlighter, Cutscene: a marker running along a printed page; a small scene to every phrase.
+- Stomp, Follow Focus*: an eye that whips from picture to picture, or follows a page from close by.
+- Hinge, Typeset*: words on two walls that fold; a word picked out as in a program that sets type.
+- Highlighter*, Cutscene*: a marker running along a printed page; a small scene to every phrase.
 
-His own fifteen:
+Fifteen are his own and share those turns as well:
 
 - Orbit, Tunnel, Spiral, Kaleidoscope (`_rounds`): the phrase on a ring about a small sun, rushing at
   you as a tunnel, winding into the middle, or the sung word mirrored round and round.
@@ -687,59 +684,39 @@ all styles" or by name:
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
-- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor,
-  brackets locking onto each as it is sung, and capitals in the red and gold of its armour.
-- Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
-  concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
-  title cards and end credits between a film's black bars.
+- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor, a
+  reticle locking onto each as it is sung, and capitals of red and gold slammed down by a repulsor's
+  blast.
 - Bolt, Fuse, Toll, Claw, Runes, Sand, March, Aria, Vines, Floor, Pulse, Polygon, Diagonal, Frost,
-  Spotlight, Mirrorball: one for each of sixteen shows below, in a module of its own (such as
+  Spotlight, Mirrorball: one for each of the sixteen shows below, in a module of its own (such as
   `gui_party_storm.rs` for Thunderstruck and `gui_party_disco.rs` for I Was Made For Lovin' You).
 
-The backdrop follows playback time. The 25 handcrafted shows keep their own staging and
-transitions. In Back In Black the light of the reactor still answers the heavy hits.
-
-Automatic finds the show by title and artist (`party_shows.rs`). Fairy (John Michael
+A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
+styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
 Howell) plays the film: its chorus is the video's shots, its verses tell what came before and after,
-and its last line ends in her stars; Highway to Hell (AC/DC) is struck white-hot beside a road to a
-red horizon, Back In Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`:
-the faceplate frames the screen, telemetry stands on the visor's edges, and a machined arc reactor
-of gunmetal, copper coils and a crystal emitter glows below the words, its light alone answering
-the heavy hits), Juke Box Hero (Foreigner) stands under a jukebox's chrome arch and steps into
-stadium beams for the chorus (`gui_party_jukebox.rs`), Loser (Tame Impala) is a comic over New
-York's rooftops at dusk (`gui_party_web.rs`: caption boxes, red and cyan misprint on the strong
-words, still webs in the corners), What I've Done (Linkin Park) runs as a film's end credits between
-black bars (`gui_party_credits.rs`: title cards in the verses, a main title under a quiet
-anamorphic flare and credit blocks of role and line in the chorus), Paint It, Black (The Rolling
-Stones) is brushed on and painted over beside a red door turning black, ...Baby One More Time
-(Tenacious D) bursts in comic stars on a stage, and Ace of Spades (Motörhead) is dealt face up on a
-card table. Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
-T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a slowly swinging bell, Eye of
-the Tiger in a boxing ring in steel light, Immigrant Song under an aurora over carved runes, Enter
-Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody in a theatre, Welcome To The
-Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed, Money For
-Nothing on a green wireframe grid, Take Me Out on a cream paper poster, Snowman in snowfall, My Way
-in a smoky club and I Was Made For Lovin' You under a mirror ball. A show's title card stands where
-its words do (`gui_party_breaks.rs`). No word of a song is kept in him: its
+and its last line ends in her stars; Highway to Hell (AC/DC) burns over rising flames, Back In
+Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`: the visor boots with
+the count-in, reads the flight in the verses, charges the repulsors before the chorus, goes supersonic
+in it, turns a hologram of its arc reactor in the solo and lands after the last words, all of it by
+the song's clock), Paint It, Black (The Rolling Stones) is brushed
+on and painted over beside a red door turning black, ...Baby One More Time (Tenacious D) plays to a
+crowd, and Ace of Spades (Motörhead) is dealt on a card table. Sixteen more have a style and a stage
+of their own: Thunderstruck in a storm, T.N.T. in a blast, Hells Bells in a belfry, Eye of the Tiger
+in a boxing ring, Immigrant Song under an aurora, Enter Sandman by night, Seven Nation Army in
+stripes, Bohemian Rhapsody in a theatre, Welcome To The Jungle in a jungle, Virtual Insanity in a
+white room, Kickstart My Heart at speed, Money For Nothing on a wireframe grid, Take Me Out on an
+agitprop poster, Snowman in snowfall, My Way in a lounge and I Was Made For Lovin' You on a dance
+floor. No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
 
-The other 47 Focus songs each have a preferred pair of Verse layouts, further layouts for
-later lines and a distinct combination of lighting, colours, direction and drift (`party_scenes.rs`). The
-47 first choices cover all 31 layouts. Cool & Fresh pairs Ship with turquoise light, for example.
-`gui_party_kit.rs` paints a moving gradient with darker edges and room for the type in the middle.
-Only the layout's own effects appear over the light.
-
-For other songs, `party_genres.rs` recognises rock, metal, hip-hop, pop, electronic, indie and
-cinematic music by artist, title or vocal pace. Each genre has a palette and a selection of
-layouts. The cover colours tint the light when available. Acoustic versions favour quieter
-layouts and rapid passages favour layouts where several words stay visible. Without a genre
-the full Verse collection is available, with colours from the cover or a built-in palette.
-
-The score is prepared away from the window thread. Enhanced LRC syllable times guide the
-progress of a word. When only a line is timed, the words share the interval according to
-their lengths. The playback clock accounts for speed and display refresh, freezes on pause
-and follows seeks. During a break, three lights count down to the next phrase.
+The other fifty songs of the Focus playlist each have a scene (`party_scenes.rs`; the songs in
+`party_scenes_a.rs` to `party_scenes_i.rs`, painted by `gui_party_kit.rs`): a recipe of layers in
+data (sky, stars, falling things, bursts, rain, grid, sun, skyline, ridges, beams, lasers, rings,
+bars, fog, tunnel, rays, ribbons, stripes, dots, scan lines, a crowd, a frame, an emblem and a
+flash), each as strong as the part of the song (intro, verse, the climb to a chorus, chorus, solo,
+outro) and moving on its beat, with colours, letters and styles of its own. A new scene is a recipe,
+not code.
 
 Block World's pictures come from the Minecraft on this PC, never from the repository (`mc_assets.rs`).
 J.A.I. takes the newest client .jar of the official launcher (`.minecraft/versions`, also its
@@ -752,25 +729,30 @@ in `<name>.json`; a 64×64 skin dropped there under a name is worn as it is. A s
 with what is there and fetches nothing.
 
 
-Words act out what they say (`gui_party_acts.rs`), calmly (2026-12-20: nothing of them shakes, hops
-or strobes; lightning stands still and eases in and out): "fire" burns, "cold" freezes over, "love"
-swells once like a heartbeat, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
+Words act out what they say (`gui_party_acts.rs`): "fire" burns, "cold" freezes over, "love" beats
+like a heart, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
 Goblin" past on its glider, a fairy, a dragon, a king's crown), and the sky comes up behind its words
 (`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). Batman stands in his searchlight,
 a billionaire on gold bars, each of the seven sins has its picture, and a word that names a colour
 glows in it (`gui_party_vices.rs`); a grave rises behind "grave", and "dead" beats on a heart monitor
-until it flatlines. These optional effects apply to classic layouts and shows. Press E or say
-"Party lyrics effects off" to switch them off. The Verse presets keep their own effects.
+until it flatlines. There are 73 such effects, for English and German words, in every style but
+Tide and Stardust, which take the plainer ones; a word that is held stretches and echoes, one that
+is said again leans the other way. "Party lyrics effects off", the E key or the settings switch them
+off.
+While nobody sings, the song's title moves with the music in one of four pictures
+(`gui_party_breaks.rs`), as steady under a heavy bass as under a quiet one, and three dots below it
+fill, one a second, just before the words go on.
 
-"Party lyrics in the Torque style" keeps Torque. Say "next lyrics style" or press S to move
-on. "Party lyrics in all styles" rotates through the full collection and "party lyrics in the
-glow styles" rotates through six. "Party lyrics in the automatic style" or "party lyrics in
-changing styles" restores the choice by song. "Party lyrics in neon colours", "next lyrics
-colours" or C change the palette. "Party lyrics colours from the cover" restores automatic colours.
+"Party lyrics in the Torque style" shows them in it, "next lyrics style" or the S key goes on to
+another, "party lyrics in all styles" gives every one the same share, "party lyrics in the glow
+styles" keeps to the seven, and "party lyrics in changing styles" goes back to the mix. "Party
+lyrics in neon colours" (or ember, haze, clear, or paper: red and gold on white), "next lyrics
+colours" or C choose the colours, "party lyrics colours from the cover" goes back to the cover's.
 All of it stands under LOOK in the settings as well, and is kept. The letters are drawn as shapes
 (`gui_party_type.rs`) from free fonts he carries (`assets/fonts/party`), sharp at any size; what
 those lack comes from the fonts on the PC. Arabic letters are not joined and Indic ones not composed;
-Chinese and Japanese, written without blanks, are cut into words.
+Chinese and Japanese, written without blanks, are cut into words. The light runs with the loudness
+and lifts with the kick (on Linux he hears the speakers through PipeWire's `pw-record`).
 
 The words come from the best source that has them timed (`lyric_source.rs`): the lyrics Sonora keeps
 on this PC, the Better Lyrics service (it is sent the song's title, artist and length), NetEase, and

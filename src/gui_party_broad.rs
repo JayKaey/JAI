@@ -40,7 +40,7 @@ pub(super) fn flex(cx: &mut Cx, phrase: usize) {
             let (half, broad) = (text.width / 2.0, stretch(j));
             let at = x + half * broad * size;
             x += (text.width * broad + 0.33) * size;
-            let colour = if huge { [look.sung, look.mark][r.min(1)] } else if j == word { look.mark } else if r == row { look.sung } else { look.past };
+            let colour = if huge { [look.sung, look.third()][r.min(1)] } else if j == word { look.third() } else if r == row { look.sung } else { look.past };
             // (A wave of width runs through a word that is held.)
             let held = (w.to - w.from).max(0.2);
             let much = if j == word && held > 0.45 && !huge { 0.8 * smooth((since - 0.2) / 0.12) * smooth((held + 0.3 - since) / 0.2) } else { 0.0 };

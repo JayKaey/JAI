@@ -110,7 +110,6 @@ mod translate;
 mod focus;
 mod focus_sounds;
 mod party_colours;
-mod party_genres;
 mod party_lyrics;
 mod party_scenes;
 mod party_shows;

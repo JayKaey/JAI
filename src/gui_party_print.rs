@@ -10,15 +10,11 @@ pub(super) fn ticker(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     let word = cx.own(phrase, 0).start;
     let face = cx.face();
-    // (The rows roll quickly, so no blur: it would smear the sung word.)
-    cx.shutter = 0.004;
     let (sung, past) = (rgb(look.sung), rgb(look.past));
     let (tilt, reach) = (if rnd(phrase, 61) < 0.5 { -0.1 } else { 0.1 }, cx.half.length());
     let turn = Rot2::from_angle(tilt);
     let rows = (cx.half.y / ROW) as usize + 2;
     let rolled = |t: f32| flow(&score.words, t, 0, 0.3);
-    // (The wall of ghosts comes up over half a second, so a change of style is never a cut.)
-    let wall = smooth((t - score.phrases[phrase].from) / 0.5);
     for j in word.saturating_sub(rows)..(word + rows + 1).min(score.words.len()) {
         let w = &score.words[j];
         let once = text(face, &w.text).width + 0.5;
@@ -29,8 +25,8 @@ pub(super) fn ticker(cx: &mut Cx, phrase: usize) {
         let run = move |t: f32| way * (t - w.from - long / 2.0);
         let y = move |t: f32| (j as f32 - rolled(t)) * ROW;
         // (How far it is the sung one: the middle row lights up as it comes there.)
-        let lit = if j <= word && w.phrase == phrase { 1.0 - smooth((y(t) / ROW).abs() * 1.5) } else { 0.0 };
-        let dim = (0.4 - 0.06 * (y(t) / ROW).abs().min(4.0)) * wall;
+        let lit = if j <= word { 1.0 - smooth((y(t) / ROW).abs() * 1.5) } else { 0.0 };
+        let dim = 0.4 - 0.06 * (y(t) / ROW).abs().min(4.0);
         let step = once * size;
         let (first, n) = (run(t).rem_euclid(step), (reach / step) as i32 + 1);
         let own = ((run(t) - first) / step).round() as i32;
@@ -40,9 +36,14 @@ pub(super) fn ticker(cx: &mut Cx, phrase: usize) {
                 continue;
             }
             cx.line(face, &w.text, at, [size, 1.0, tilt, 0.5], holo::a(past, dim * (1.0 - 0.85 * lit)));
+            if lit > 0.02 {
+                let (mid, u, colour) = (cx.mid, cx.u, holo::a(sung, 0.7 * lit * cx.fade));
+                cx.out.outline(&text(face, &w.text), size * u, colour, 2.2 * u, 1.0, &|v| Some(mid + (at + turn * (v * size)) * u));
+            }
         }
         if lit > 0.0 {
-            cx.show(&cx.word(j, false), |t| Some(Stand { size, way: flat(turn * vec2(run(t), y(t)), size, tilt), colour: holo::mix(past, sung, lit), alpha: mix(dim, 1.0, lit) }));
+            let beat = 1.0 + 0.06 * cx.kick;
+            cx.show(&cx.word(j, false), |t| Some(Stand { size: size * beat, way: flat(turn * vec2(run(t), y(t)), size * beat, tilt), colour: holo::mix(past, sung, lit), alpha: mix(dim, 1.0, lit) }));
         }
     }
 }
@@ -89,7 +90,7 @@ pub(super) fn ribbons(cx: &mut Cx, phrase: usize) {
     let spots: Vec<f32> = widths.iter().map(|w| { x += w + 0.6; (x - w / 2.0) * size }).collect();
     let head = |t: f32| spots[0] + (1..=word - p.first).map(|k| (spots[k] - spots[k - 1]) * spring(t - score.words[p.first + k].from, 0.21, 0.84)).sum::<f32>();
     let turn = -0.1 * side;
-    let (along, high) = (Vec2::angled(turn), size * 1.36);
+    let (along, high) = (Vec2::angled(turn), size * 1.36 + 12.0 * cx.kick);
     let at = vec2(0.0, 12.0) - along * (2.0 * reach * (1.0 - spring(since + 0.05, 0.3, 0.95)));
     band(cx, at, high, turn, sung);
     for edge in [-1.0, 1.0] {
@@ -102,8 +103,8 @@ pub(super) fn ribbons(cx: &mut Cx, phrase: usize) {
     }
 }
 
-/// The whole phrase as a poster, every line as wide as the others: its words stand dim and are
-/// lit as they are sung.
+/// The whole phrase as a poster, every line as wide as the others: its words are drawn as
+/// outlines and struck in as they are sung.
 pub(super) fn poster(cx: &mut Cx, phrase: usize) {
     let (score, look, t) = (cx.score, *cx.look, cx.t);
     let p = &score.phrases[phrase];
@@ -113,7 +114,7 @@ pub(super) fn poster(cx: &mut Cx, phrase: usize) {
     let script = matches!(look.letters, Type::Brush | Type::Retro);
     let said: Vec<String> = score.words[p.first..p.first + p.n].iter().map(|w| if script { w.text.clone() } else { w.text.to_uppercase() }).collect();
     let words: Vec<&str> = said.iter().map(String::as_str).collect();
-    let lines = block(face, &words, (cx.half.x * 1.55).min(1380.0), (cx.half.y * 1.4).min(1100.0), if script { 1.0 } else { 0.84 });
+    let lines = block(face, &words, (cx.half.x * 1.55).min(1380.0), (cx.half.y * 1.72).min(1300.0), if script { 1.0 } else { 0.84 });
     let tilt = if phrase % 2 == 0 { -0.06 } else { 0.06 };
     let turn = Rot2::from_angle(tilt);
     for (row, (range, size, y)) in lines.into_iter().enumerate() {
@@ -123,16 +124,16 @@ pub(super) fn poster(cx: &mut Cx, phrase: usize) {
             let at = turn * vec2((text(face, &words[range.start..=i].join(" ")).width - (own.width + full) / 2.0) * size, y);
             let w = &score.words[j];
             if j > word {
-                // (Not yet sung: the same size, plain and readable, never an outline.)
-                let alpha = 0.55 * smooth((t - p.from) / 0.4);
-                cx.show(&Set::plain(words[i], face), |_| Some(Stand { size, way: flat(at, size, tilt), colour: rgb(look.next), alpha }));
+                let (mid, u) = (cx.mid, cx.u);
+                let colour = holo::a(rgb(look.next), 0.45 * smooth((t - p.from) / 0.2) * cx.fade);
+                cx.out.outline(&own, size * u, colour, 2.4 * u, smooth((t - p.from) / 0.35), &|v| Some(mid + (at + turn * (v * size)) * u));
                 continue;
             }
             let said = rgb([look.past, look.third(), look.next][row % 3]);
             let colour = if j == word { rgb(look.sung) } else { holo::mix(rgb(look.sung), said, (t - score.words[j + 1].from) / 0.2) };
             cx.show(&Set { own: Some(j), ..Set::plain(words[i], face) }, |t| {
-                let size = size * (1.0 + 0.12 * (1.0 - smooth((t - w.from) / 0.3)));
-                Some(Stand { size, way: flat(at, size, tilt), colour, alpha: smooth((t - w.from) / 0.2) })
+                let size = size * (1.0 + 0.6 * (1.0 - spring(t - w.from, 0.19, 0.72)));
+                Some(Stand { size, way: flat(at, size, tilt), colour, alpha: smooth((t - w.from) / 0.05) })
             });
         }
     }

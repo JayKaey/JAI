@@ -68,7 +68,7 @@ fn film(cx: &mut Cx) -> bool {
     let Some((pack, slim)) = pack() else { return false };
     let film = film_of(cx.score, cx.title, pack, slim);
     let rect = Rect::from_center_size(cx.mid, cx.half * 2.0 * cx.u);
-    let Some(frame) = film.frame(cx.t) else { return false };
+    let Some(frame) = film.frame(cx.t, cx.kick) else { return false };
     let (frame, kit) = (Mutex::new(Some(frame)), film.kit.clone());
     let cb = egui_glow::CallbackFn::new(move |info, painter| {
         if let Some(f) = frame.lock().unwrap_or_else(PoisonError::into_inner).take() {

@@ -292,6 +292,10 @@ impl Canvas {
         }
     }
 
+    /// As `grid`, for a shape given by its outline.
+    pub fn lamps_on(&mut self, points: &[Pos2]) {
+        self.grid(&[points]);
+    }
 
     /// A shape filled from its middle (any that sees all of its edge from there).
     pub fn fill(&mut self, points: &[Pos2], colour: Color32) {
@@ -310,17 +314,12 @@ impl Canvas {
 
     /// A line `width` points wide along `points`, back to its start if `closed`.
     pub fn stroke(&mut self, points: &[Pos2], closed: bool, width: f32, colour: Color32) {
-        self.soft_stroke(points, closed, width, colour, self.pixel);
-    }
-
-    /// Feather each edge of the ribbon directly, leaving the space it encloses alone.
-    pub fn soft_stroke(&mut self, points: &[Pos2], closed: bool, width: f32, colour: Color32, feather: f32) {
         let n = points.len();
         if n < 2 || colour.a() == 0 {
             return;
         }
         // (Thinner than a pixel, it is a pixel wide and that much fainter.)
-        let (core, soft) = (width.max(self.pixel) / 2.0, feather.min(width).max(self.pixel) / 2.0);
+        let (core, soft) = (width.max(self.pixel) / 2.0, self.pixel / 2.0);
         let colour = colour.gamma_multiply((width / self.pixel).min(1.0));
         let first = self.mesh.vertices.len() as u32;
         for i in 0..n {
@@ -410,16 +409,10 @@ impl Canvas {
     /// the last one first), so faintly that all of them together are as strong as it was.
     pub fn smear(&mut self, (v, i): (usize, usize), way: &[Vec2]) {
         let (points, corners) = (self.mesh.vertices.split_off(v), self.mesh.indices.split_off(i));
-        if points.is_empty() || way.is_empty() {
-            return;
-        }
-        // Keep both ends of the exposure even when a long title limits the samples at 180 Hz.
-        let samples = way.len().min((96_000 / points.len()).max(2));
-        let share = 1.0 - 0.04f32.powf(1.0 / samples as f32);
-        self.mesh.vertices.reserve(points.len() * samples);
-        self.mesh.indices.reserve(corners.len() * samples);
-        for sample in 0..samples {
-            let by = way[sample * (way.len() - 1) / (samples - 1).max(1)];
+        // (No more than the card draws in time.)
+        let way: Vec<Vec2> = way.iter().copied().step_by((points.len() * way.len() / 240_000) + 1).collect();
+        let share = 1.0 - 0.04f32.powf(1.0 / way.len() as f32);
+        for by in way {
             let first = (self.mesh.vertices.len() - v) as u32;
             self.mesh.vertices.extend(points.iter().map(|p| Vertex { pos: p.pos + by, uv: WHITE_UV, color: p.color.gamma_multiply(share) }));
             self.mesh.indices.extend(corners.iter().map(|i| first + i));

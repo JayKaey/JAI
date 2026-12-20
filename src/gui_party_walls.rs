@@ -2,41 +2,65 @@
 
 use super::*;
 
-/// Two faces of a fold share the same vertical edge. As the next phrase takes the
-/// other face, the previous stack recedes with that edge instead of sliding through it.
+/// Wide flat words on one another; then the wall folds, and the next ones stand on the other side
+/// of the corner, each slamming in below the last.
 pub(super) fn hinge(cx: &mut Cx, phrase: usize) {
-    let (score, t, face) = (cx.score, cx.t, cx.face());
-    let p = &score.phrases[phrase];
+    let (score, look) = (cx.score, *cx.look);
     let word = cx.own(phrase, 0).start;
-    let side = if phrase % 2 == 0 { -1.0 } else { 1.0 };
-    let enter = spring(t - p.from, 0.46, 0.88);
-    let opening = phrase == 0;
-    let pivot = side * cx.half.x * mix(0.25, if opening { -0.51 } else { -0.15 }, enter);
-    let rise = (flow(&score.words, t, p.first, 0.32) - p.first as f32).clamp(0.0, (word - p.first) as f32);
-    let seam = (rise * if opening { 23.0 } else { 92.0 }).min(246.0);
-    for j in cx.near(7, 0).filter(|&j| j <= word) {
-        let w = &score.words[j];
-        let old = w.phrase < phrase;
-        if w.phrase + 1 < phrase || (if old { p.first } else { word + 1 }) - j > 4 { continue }
-        let name = w.text.to_uppercase();
-        let width = text(face, &name).width.max(0.1);
-        let direction = if old { -side } else { side };
-        let age = if old { (p.first - 1 - j) as f32 + 1.6 * enter } else { (rise - (j - p.first) as f32).max(0.0) };
-        let arrive = spring(t - w.from, 0.32, 0.8);
-        let depth = if opening { 0.55f32 } else { 0.78f32 }.powf(age);
-        let size = (if opening { 205.0 } else { 323.0 }) * depth;
-        let stretch = if opening { 1.34 } else if old { 0.75 - 0.32 * enter } else { 0.75 };
-        let size = size.min(cx.half.x * 1.4 / (width * stretch)) * mix(0.72, 1.0, arrive);
-        let pitch = if opening { 0.10 * rise.min(1.0) } else if old { 0.52 * enter } else { 0.26 * (rise + 0.5).min(1.0) };
-        let x = if opening { mix(-side * width * size * stretch / 2.0, pivot, rise.min(1.0)) } else { pivot };
-        let y = seam - (if opening { 273.0 } else { 724.0 }) * (1.0 - depth) - if old { rise * 60.0 } else { 0.0 };
-        let way: Way = Box::new(move |v| {
-            let along = (width / 2.0 + direction * v.x) * size * stretch;
-            let scale = 1.0 / (1.0 + along / if opening { 6200.0 } else { 2100.0 });
-            Some(vec2(x + direction * along * scale, y + (v.y * size + along * pitch) * scale))
-        });
-        let alpha = smooth((t - w.from) / 0.07) * mix(1.0, 0.33, smooth(age)) * (1.0 - smooth((age - 3.0) / 1.5));
-        cx.stamp(&Set { own: Some(j), ..Set::plain(&name, face) }, Stand { size, way, colour: rgb(cx.look.sung), alpha }, 1.0, Blur::None);
+    // (Four phrases to a pair of walls, then a new one.)
+    let run = (0..=phrase).rev().take_while(|q| score.phrases[*q].kind == Kind::Hinge).count().max(1) - 1;
+    let start = &score.phrases[phrase - run % 4];
+    let (first, flat, face) = (start.first, start.first + start.n, cx.face());
+    // (The second phrase opens the corner, however long its first word is.)
+    let left = |j: usize| j < flat || j > flat && score.words[j].text.chars().count() > 7;
+    let opens = (flat..=word).find(|j| !left(*j)).map_or(f32::MAX, |j| score.words[j].from);
+    let (zoom, edge, caps) = ((cx.half.x / 889.0).min(1.0), cx.half.y - 30.0, |j: usize| score.words[j].text.to_uppercase());
+    let place = |j: usize, t: f32| -> Way {
+        let come = |k: usize| spring(t - score.words[k].from, 0.3, 0.72);
+        // (With every word on the right wall all before it goes back by a fifth.)
+        let after = |k: usize| 0.8f32.powf((k + 1..=word).filter(|i| !left(*i)).map(|i| come(i).min(1.0)).sum::<f32>());
+        let open = smooth((t - opens + 0.08) / 0.5);
+        let swing = (flat..=word).filter(|k| left(*k) && score.words[*k].from > opens).map(|k| smooth((t - score.words[k].to + 0.12) / 0.14) * (1.0 - smooth((t - score.words[k].to - 0.06) / 0.16))).fold(0.0, f32::max);
+        let rows = |j: usize| -> f32 { (first..j).filter(|k| !left(*k)).map(|k| 252.0 * after(k) * come(k)).sum() };
+        let top = -rows(word + 1) / 2.0;
+        // (As near as leaves every row on the screen.)
+        let zoom = zoom * (880.0 / (rows(word + 1) * zoom * open).max(880.0));
+        let grown = come(flat - 1);
+        let (slope, narrow) = (mix(mix(0.2, 0.5, smooth((t - opens) / 1.2)), 0.1, swing) * open, mix(1.0, mix(0.8, 1.2, swing), open));
+        let scale = mix(1.0, 0.6, open) * after(first);
+        let sized = |k: usize| match k {
+            _ if k + 1 == flat => vec2(1590.0, 237.0) * mix(0.35, 1.0, come(k)),
+            _ if k < flat => vec2(510.0, 62.0) * vec2(1.0, come(k)),
+            _ => { let then = 0.6 * 0.8f32.powi((flat..k).filter(|i| !left(*i)).count() as i32); vec2(560.0, 92.0) / then * come(k) }
+        };
+        let above = |j: usize| (first..j).filter(|k| left(*k)).map(|k| sized(k).y * 1.13).sum::<f32>();
+        // (A high left wall stands higher, so that the foot of it is still on the screen.)
+        let foot = (first..=word).filter(|k| left(*k)).map(|k| (above(k) + sized(k).y + sized(k).x * slope) * scale).fold(0.0, f32::max);
+        let corner = vec2(mix(mix(273.0, 777.0, grown), -210.0, open) + 560.0 * swing, mix(-75.0, top, open).min(edge / zoom - foot));
+        let wide = text(face, &caps(j)).width.max(0.1);
+        if left(j) {
+            let (size, above) = (sized(j), above(j));
+            Box::new(move |v| { let s = (0.5 - v.x / wide) * size.x * scale; Some((corner + vec2(-s * narrow, (above + (v.y / 0.8 + 0.5) * size.y) * scale + s * slope)) * zoom) })
+        } else {
+            let high = 232.0 * after(j) * come(j);
+            let long = (wide / 0.7 * high * 0.64).min(900.0);
+            let y = rows(j);
+            Box::new(move |v| { let s = (v.x / wide + 0.5) * long; Some((corner + vec2(s * (1.0 - 0.72 * swing), (y + (v.y / 0.8 + 0.5) * high) * (1.0 - 0.00016 * s) + s * 0.17)) * zoom) })
+        }
+    };
+    let held = cx.held(word);
+    for j in first..=word {
+        let caps = caps(j);
+        let (sung, ground) = (rgb(look.sung), rgb(look.ground));
+        let colour = if j == word { sung } else { holo::mix(sung, ground, 0.12) };
+        let set = Set { own: Some(j), ..Set::plain(&caps, face) };
+        let stand = |t: f32| Stand { size: 100.0, way: place(j, t), colour, alpha: if j == word { 1.0 } else { 1.0 - 0.62 * held } };
+        // (Only the word that slams in is smeared.)
+        if j == word && cx.t - score.words[j].from < 0.3 {
+            cx.show(&set, |t| (t >= score.words[j].from).then(|| stand(t)));
+        } else {
+            cx.stamp(&set, stand(cx.t), 1.0, Blur::None);
+        }
     }
 }
 

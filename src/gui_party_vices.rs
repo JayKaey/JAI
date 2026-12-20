@@ -75,7 +75,7 @@ impl Doing {
                 // (Its own light; what is black stands before a pale one, what paper swallows before a dark one.)
                 let own = c(r, g, b);
                 let light = if self.light > 0.0 && faint_on_paper(act) { c(52, 58, 84) } else if black(own) && !self.paper { c(222, 230, 255) } else { own };
-                let beat = 0.9 + 0.1 * (t * 3.0).sin();
+                let beat = 0.9 + 0.1 * (t * 3.0).sin() + 0.1 * self.kick;
                 pen.glow(word, 0.46, light, beat * e);
                 pen.glow(word, 0.13, light, beat * e);
                 if light != own {
@@ -173,14 +173,14 @@ impl Doing {
                 // (Coins fly to it from all sides.)
                 let p = round(t * (0.6 + 0.4 * rnd(i, 217)), i, 218);
                 let (way, far) = (Vec2::angled(rnd(i + j, 219) * TAU), 1.0 - p * p);
-                let (at, flip) = (vec2(way.x * (half * 0.8 + 1.1 * far), way.y * (0.15 + 1.1 * far)), (t * 2.0 + i as f32 * 2.0).cos());
+                let (at, flip) = (vec2(way.x * (half * 0.8 + 1.1 * far), way.y * (0.15 + 1.1 * far)), (t * 8.0 + i as f32 * 2.0).cos());
                 for (size, colour) in [(0.12, c(196, 124, 10)), (0.09, c(255, 212, 80))] {
                     pen.shape(&oval(at, vec2(size * flip.abs().max(0.14), size)), colour, smooth(p / 0.2) * e);
                 }
             },
             (Act::Greed, false) => for side in SIDES {
                 // (Two hands close about it.)
-                let (away, clench) = (0.7 * (1.0 - smooth(s / 0.2)), 0.035 * (t * 2.0 + side).sin());
+                let (away, clench) = (0.7 * (1.0 - smooth(s / 0.2)), 0.035 * (t * 5.0 + side).sin());
                 let on = |x: f32, y: f32| vec2(side * (half + 0.12 + x * k + away), y * k);
                 let (skin, shade) = (c(158, 184, 92), c(62, 84, 34));
                 pen.limb(&[on(0.5, 0.04), on(1.15, 0.2)], 0.3 * k, shade, e);
@@ -197,7 +197,7 @@ impl Doing {
                 }
             },
             (Act::Lust, true) => {
-                let beat = 0.9 + 0.1 * (t * 2.0).sin();
+                let beat = 0.8 + 0.2 * (t * 4.4).sin();
                 pen.glow(word, 0.4, c(230, 0, 60), 0.85 * beat * e);
                 self.kisses(pen, 0..4, k);
             }
@@ -222,7 +222,7 @@ impl Doing {
             }
             (Act::Gluttony, false) => {
                 for (side, path) in [(-1.0, FORK), (1.0, KNIFE)] {
-                    let at = vec2(side * (half + 0.3 + 0.3 * k), 0.02 - 0.12 * (t * 2.0 + side).sin().abs());
+                    let at = vec2(side * (half + 0.3 + 0.3 * k), 0.02 - 0.12 * (t * 6.5 + side).sin().abs());
                     pen.picture(path, at, 1.1 * k * pop, (1.0, 0.1 * side), [WHITE, c(150, 162, 186)], e);
                 }
                 for (i, (from, at)) in (0..21).map(|i| (i, BITES[i % 3])).filter(|(_, b)| s > b.0) {
@@ -262,7 +262,7 @@ impl Doing {
                 pen.line(&curve([on(-0.11, 0.63), on(-0.05, 0.69), on(0.05, 0.69), on(0.11, 0.63)]), 0.02, c(90, 58, 40), e);
             }
             (Act::Wrath, true) => {
-                pen.glow(word, 0.4, c(255, 34, 8), (0.85 + 0.15 * (t * 2.0).sin()) * e);
+                pen.glow(word, 0.4, c(255, 34, 8), (0.75 + 0.25 * (t * 9.0).sin()) * e);
                 for i in 0..36 {
                     // (Steam shoots from its ears, in thrusts.)
                     let (p, side) = (round(t * 1.7, i, 222), if i % 2 == 0 { 1.0 } else { -1.0 });
@@ -272,7 +272,7 @@ impl Doing {
                 }
             }
             (Act::Wrath, false) => {
-                let (at, size) = (vec2(dir * (half - 0.02), word.top(-half, half) - 0.16 * k), 1.25 * k * pop * (1.0 + 0.06 * (t * 2.5).sin()));
+                let (at, size) = (vec2(dir * (half - 0.02), word.top(-half, half) - 0.16 * k), 1.25 * k * pop * (1.0 + 0.14 * (t * 11.0).sin()));
                 for q in 0..4 {
                     let turn = Rot2::from_angle(q as f32 * PI / 2.0 + 0.2);
                     let on = |x: f32, y: f32| at + turn * vec2(x, y) * size;

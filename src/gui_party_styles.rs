@@ -5,7 +5,7 @@
 use super::draw::{circle, mix, rnd, rounded, smooth, spring, Blur, Canvas, Letter, Pose, STILL};
 use super::type_::{text, Face, Text};
 use crate::holo;
-use crate::party_styles::{act, Act, Air, Backdrop, Exit, Kind, Look, Score, Stage, Type, Word};
+use crate::party_styles::{act, Act, Air, Kind, Look, Score, Type, Word};
 use eframe::egui::{emath::Rot2, vec2, Color32, Painter, Pos2, Rect, Rgba, Vec2};
 use std::f32::consts::FRAC_PI_2;
 
@@ -87,14 +87,6 @@ mod frost;
 mod lounge;
 #[path = "gui_party_disco.rs"]
 mod disco;
-// (Three songs made over from the scene kit, 2026-12-20: Juke Box Hero's marquee in an arena,
-// Loser's comic over the rooftops, What I've Done's end credits.)
-#[path = "gui_party_jukebox.rs"]
-mod jukebox;
-#[path = "gui_party_web.rs"]
-mod web;
-#[path = "gui_party_credits.rs"]
-mod credits;
 
 /// A moment of a song: its words and colours, where it is (s), how hard it kicks right now (0-1),
 /// how loud each band of it is (0-1, low to high), whether words act out what they say, and what
@@ -135,7 +127,7 @@ pub(super) struct Cx<'a> {
 
 /// The shutter of most styles (s), and of those that turn all their words at once: they would
 /// be smeared beyond reading.
-const SHUTTER: f32 = 0.02;
+const SHUTTER: f32 = 0.05;
 const QUICK: f32 = 0.014;
 /// The room a symbol takes beside its word (ems).
 const SYMBOL: f32 = 1.0;
@@ -151,12 +143,14 @@ struct Stand {
     alpha: f32,
 }
 
-/// What is drawn: the words, their face, and a symbol beside them (and whether at the right).
+/// What is drawn: the words, their face, a symbol beside them (and whether at the right), and
+/// the label behind them.
 #[derive(Clone, Copy)]
 struct Set<'a> {
     text: &'a str,
     face: Face,
     symbol: Option<(&'static str, bool)>,
+    label: Option<Color32>,
     /// Never smeared by its motion.
     crisp: bool,
     /// Its letters come one after another from then on, each growing out of a dot.
@@ -172,7 +166,7 @@ struct Set<'a> {
 impl Set<'_> {
     /// Words that are none of the song's.
     fn plain(text: &str, face: Face) -> Set<'_> {
-        Set { text, face, symbol: None, crisp: false, spell: None, falls: None, on: None, own: None }
+        Set { text, face, symbol: None, label: None, crisp: false, spell: None, falls: None, on: None, own: None }
     }
 }
 
@@ -282,17 +276,7 @@ impl<'a> Cx<'a> {
                 break;
             }
         }
-        let mut end = (word + after + 1).min(words.len());
-        if self.score.phrases[words[word].phrase].kind.is_verse() {
-            for j in word + 1..end {
-                let i = words[j].phrase;
-                if i > 0 && phrases[i].first == j && (phrases[i - 1].kind != phrases[i].kind || phrases[i].from - phrases[i - 1].until > 0.01) {
-                    end = j;
-                    break;
-                }
-            }
-        }
-        start..end
+        start..(word + after + 1).min(words.len())
     }
 
     /// How loud the music is at `x` of its bands (0 the lowest, 1 the highest); never quite still.
@@ -325,7 +309,7 @@ impl<'a> Cx<'a> {
         let (mid, u, fade, paper) = (self.mid, self.u, self.fade, self.bright());
         let n = text.letters.len();
         let middle = Letter { i: n / 2, n };
-        let doing = own.filter(|_| self.acts).and_then(|j| Some((place(middle, Vec2::ZERO)?, j))).and_then(|((_, size, _, colour, alpha), j)| acts::Doing::of(self.score, self.look, j, self.t, text, colour).map(|d| (d.fitted(|v| Some(place(middle, v)?.0), self.half), size * u, alpha.clamp(0.0, 1.0) * fade)));
+        let doing = own.filter(|_| self.acts).and_then(|j| Some((place(middle, Vec2::ZERO)?, j))).and_then(|((_, size, _, colour, alpha), j)| acts::Doing::of(self.score, self.look, j, self.t, self.kick, text, colour).map(|d| (d.fitted(|v| Some(place(middle, v)?.0), self.half), size * u, alpha.clamp(0.0, 1.0) * fade)));
         let Some((d, em, alpha)) = doing else {
             return self.out.spell(text, &|l, at| place(l, at).map(|(to, size, turn, colour, alpha)| (mid + to * u, size * u, Pose { turn, ..STILL }, holo::a(colour, alpha.clamp(0.0, 1.0) * fade))));
         };
@@ -374,8 +358,7 @@ impl<'a> Cx<'a> {
         let blur = if self.out.soft > 0.0 { Blur::Few } else { Blur::None };
         for (from, to, own) in hues.iter().filter(|_| blur == Blur::None) {
             let mark = self.out.mark();
-            // (A soft glow of its colour, not a patch of light that reads as a box.)
-            self.out.word(&line, size, holo::a(*own, 0.45 * colour.a() as f32 / 255.0), blur, &|_, at| (*from..*to).contains(&at.x).then_some(STILL), onto);
+            self.out.word(&line, size, holo::a(*own, colour.a() as f32 / 255.0), blur, &|_, at| (*from..*to).contains(&at.x).then_some(STILL), onto);
             self.out.soften(mark, 0.3 * size);
         }
         self.out.shade = dyes(hues, colour);
@@ -398,9 +381,8 @@ impl<'a> Cx<'a> {
     fn named(&self, word: &str, ink: Color32) -> Option<Color32> {
         let Some(Act::Colour(r, g, b)) = act(word).filter(|_| self.acts) else { return None };
         let (own, ink) = (Color32::from_rgb(r, g, b), Rgba::from(ink));
-        // (How bright the ink is says what it stands on: on a dark ground only nearly black ink
-        // stands on paper; a deep red there is still light, and "black" in it must not go black.)
-        if ink.intensity() > if self.bright() { 0.6 } else { 0.1 } * ink.a() {
+        // (How bright the ink is says what it stands on.)
+        if ink.intensity() > if self.bright() { 0.6 } else { 0.2 } * ink.a() {
             return Some(own).filter(|own| holo::contrast(*own, Color32::BLACK) > 2.5);
         }
         (0..8).map(|k| holo::mix(own, Color32::BLACK, 0.1 * k as f32)).find(|own| holo::contrast(*own, Color32::WHITE) > 2.8)
@@ -462,6 +444,12 @@ impl<'a> Cx<'a> {
         self.out.net(2, 2, &|x, y| (mid + vec2((x * 2.0 - 1.0) * half.x, (y * 2.0 - 1.0) * half.y) * u, colour));
     }
 
+    /// How far word `j` is held right now (0-1): while it is, the others step back.
+    fn held(&self, j: usize) -> f32 {
+        let w = &self.score.words[j];
+        smooth((self.t - w.from - 0.1) / 0.12) * (1.0 - smooth((self.t - w.to + 0.06) / 0.12))
+    }
+
     /// A box with round corners, turned about its middle.
     fn slab(&mut self, at: Vec2, size: Vec2, [radius, turn]: [f32; 2], colour: Color32) {
         let turned = Rot2::from_angle(turn);
@@ -510,10 +498,13 @@ impl<'a> Cx<'a> {
         let (mid, u, size, colour, paper) = (self.mid, self.u, s.size * self.u, holo::a(s.colour, alpha), self.bright());
         let words = text(set.face, set.text);
         let side = set.symbol.map_or(0.0, |(_, right)| if right { -SYMBOL / 2.0 } else { SYMBOL / 2.0 });
-        let doing = set.own.filter(|_| self.acts).and_then(|j| acts::Doing::of(self.score, self.look, j, self.t, &words, s.colour)).map(|d| set.on.map_or(d, |plate| d.on(plate)).fitted(|v| (s.way)(v), self.half));
+        let doing = set.own.filter(|_| self.acts).and_then(|j| acts::Doing::of(self.score, self.look, j, self.t, self.kick, &words, s.colour)).map(|d| set.on.map_or(d, |plate| d.on(plate)).fitted(|v| (s.way)(v), self.half));
         let whole = doing.map(|d| d.whole());
         let on = |v: Vec2| (s.way)(whole.as_ref().map_or(v, |whole| whole(v)) + vec2(side, 0.0)).map(|q| mid + q * u);
-
+        if let Some(label) = set.label {
+            let points: Option<Vec<Pos2>> = dense(&rounded(Pos2::ZERO, vec2(words.width + 0.3, 1.12), 0.07)).iter().map(|v| on(v.to_vec2() - vec2(side, 0.0))).collect();
+            self.out.fill(&points.unwrap_or_default(), holo::a(label, alpha));
+        }
         // (Spelled, the letters come one after another, and what is there stays in the middle.)
         let since = set.spell.map_or(f32::MAX, |from| (self.t - from) / 0.028);
         let each = |l: Letter, at: Vec2| {
@@ -533,17 +524,6 @@ impl<'a> Cx<'a> {
         let mark = self.out.mark();
         // (Two words that are one picture, as in Warp, are nobody's own.)
         self.out.shade = if set.own.is_none() && set.crisp { dyes(self.hues(set.face, set.text, colour), colour) } else { doing.and_then(|d| d.shade(&words)) };
-        // The reveal belongs to the letter outlines, before rotation, perspective and lensing.
-        // A short soft edge avoids flickering on rapid words. Leave an effect's own ink intact.
-        if let Some(j) = set.own.filter(|_| blur == Blur::None && self.out.shade.is_none()) {
-            let w = &self.score.words[j];
-            if self.score.phrases[w.phrase].kind.is_verse() && self.t >= w.from && self.t < w.to {
-                let edge = (self.score.progress(j, self.t) - 0.5) * (words.width + 0.18);
-                let ink = s.colour;
-                let unlit = holo::mix(ink, set.on.unwrap_or(rgb(self.look.ground)), 0.29);
-                self.out.shade = Some(Box::new(move |v| holo::mix(unlit, ink, smooth(0.5 + (edge - v.x) * 7.0))));
-            }
-        }
         self.out.word(&words, size, colour, blur, &each, &on);
         self.out.shade = None;
         if let Some(d) = acting {
@@ -557,9 +537,9 @@ impl<'a> Cx<'a> {
     }
 }
 
-/// Words as a block at most `wide` and `high`, each line as wide as the block but at most a quarter
-/// larger than the smallest (a lone short word is no headline): which words make each line, how
-/// large it is, where its middle is (down from the block's). The lines are `lead` of their size apart.
+/// Words as a block at most `wide` and `high`, each line as wide as the block, so a short one is
+/// large: which words make each line, how large it is, where its middle is (down from the block's).
+/// The lines are `lead` of their size apart.
 fn block(face: Face, words: &[&str], wide: f32, high: f32, lead: f32) -> Vec<(std::ops::Range<usize>, f32, f32)> {
     let mut best = (0.0, Vec::new());
     // (Every way to cut them into lines, seven words at most.)
@@ -572,13 +552,11 @@ fn block(face: Face, words: &[&str], wide: f32, high: f32, lead: f32) -> Vec<(st
             }
         }
         let widths: Vec<f32> = lines.iter().map(|l| text(face, &words[l.0.clone()].join(" ")).width.max(0.3)).collect();
-        let least = widths.iter().map(|w| wide / w).fold(f32::INFINITY, f32::min);
-        let sizes: Vec<f32> = widths.iter().map(|w| (wide / w).min(1.25 * least)).collect();
-        let sum: f32 = sizes.iter().map(|s| s * lead).sum();
+        let sum: f32 = widths.iter().map(|w| wide / w * lead).sum();
         let scale = (high / sum).min(1.0);
         let (mut y, mut ink) = (-sum * scale / 2.0, 0.0);
-        for ((line, width), size) in lines.iter_mut().zip(&widths).zip(&sizes) {
-            line.1 = size * scale;
+        for (line, width) in lines.iter_mut().zip(&widths) {
+            line.1 = wide / width * scale;
             line.2 = y + line.1 * lead / 2.0;
             y += line.1 * lead;
             ink += line.1 * line.1 * width;
@@ -599,29 +577,9 @@ fn dense(points: &[Pos2]) -> Vec<Pos2> {
 /// How long a style takes to make way for the next one (s).
 const LEAVES: f32 = 0.24;
 
-/// The half height of a cinema's picture between its black bars, for a screen of `half` (in any
-/// measure): 2.39 times as wide as it is high; a tall screen keeps thin bars (a tenth each) rather
-/// than a strip of picture.
-pub(super) fn picture(half: Vec2) -> f32 {
-    (half.x / 2.39).max(if half.x < half.y { 0.8 * half.y } else { 0.0 }).min(half.y)
-}
-
-/// Where a song's words stand on the screen `r` (`Score::stage`), inside safe margins, so the
-/// scene is composed round them; a tall screen stacks what a wide one sets side by side.
-fn stage(r: Rect, stage: Stage) -> Rect {
-    let (w, h, tall) = (r.width(), r.height(), r.width() < r.height());
-    let part = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(r.min + vec2(x0 * w, y0 * h), r.min + vec2(x1 * w, y1 * h));
-    match stage {
-        Stage::Whole => r,
-        Stage::Left if tall => part(0.06, 0.06, 0.94, 0.56),
-        Stage::Left => part(0.05, 0.08, 0.58, 0.92),
-        Stage::Cinema => Rect::from_center_size(r.center(), vec2(0.9 * w, 1.72 * picture(r.size() / 2.0))),
-    }
-}
-
 /// Draws a moment of a song: its words in the style of their phrase, or, between phrases, what
-/// waits (`breaks::card`). As one style follows another, the words of the last go out behind the
-/// first of the next: past the eye, back into the dark, aside, or down, as the song has it.
+/// waits (`breaks::card`). As one style follows another, the words of the last go out behind the first of
+/// the next: past the eye, back into the dark, aside, or down.
 pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
     // (What stands behind a song's whole show, under its words and between them alike.)
     if let Some(backdrop) = s.score.backdrop {
@@ -629,31 +587,19 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
         let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score: s.score, look: s.look, t: s.t, kick: s.kick, bands: s.bands, acts: false, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
         backdrops::paint(&mut cx, backdrop);
         cx.out.paint(p);
-        if matches!(backdrop, Backdrop::Scene(_)) {
-            super::glow::grain(p, r, 0.115, s.t.max(0.0));
-        }
     }
     if let Some((phrase, _)) = s.score.at(s.t).filter(|(phrase, _)| *phrase > 0) {
         let (last, now) = (&s.score.phrases[phrase - 1], &s.score.phrases[phrase]);
         let gone = (s.t - now.from) / LEAVES;
         if gone < 1.0 && last.kind != now.kind && now.from - last.until < 0.01 {
-            let way = match s.score.exit {
-                Exit::Any => rnd(phrase, 8),
-                Exit::Closer => 0.1,
-                Exit::Back => 0.35,
-                Exit::Slide => if phrase % 2 == 0 { 0.55 } else { 0.65 },
-                Exit::Drop => 0.85,
-                Exit::Fade => 1.0,
-            };
-            moment(p, r, s, now.from - 1e-3, Some((gone, way)));
+            moment(p, r, s, now.from - 1e-3, Some((gone, rnd(phrase, 8))));
         }
     }
     // (Where a word stands alone, the one before it stays until it is seen.)
     if let Some((phrase, word)) = s.score.at(s.t) {
         let (now, from) = (&s.score.phrases[phrase], s.score.words[word].from);
         let gone = (s.t - from) / 0.09;
-        // Clippings cuts to a complete, opaque page immediately. No previous page shows through.
-        let alone = matches!(now.kind, Kind::Prism | Kind::Echo | Kind::Elastic | Kind::Recoil | Kind::Mosaic | Kind::Typeset);
+        let alone = matches!(now.kind, Kind::Prism | Kind::Echo | Kind::Elastic | Kind::Recoil | Kind::Mosaic | Kind::Typeset | Kind::Clippings);
         if gone < 1.0 && alone && (word > now.first || phrase > 0 && s.score.phrases[phrase - 1].kind == now.kind && now.from - s.score.phrases[phrase - 1].until < 0.01) {
             moment(p, r, s, from - 1e-3, Some((gone, 1.0)));
         }
@@ -661,13 +607,13 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
     moment(p, r, s, s.t, None);
 }
 
-/// Scale relative to the 1440 by 810 preview aperture. The camera styles do their own zoom.
+/// How near the eye is to a style: those whose words would be too small to read across a room.
 fn nearness(kind: Kind) -> f32 {
     match kind {
-        Kind::Typeset => 1.48,
-        Kind::Prism | Kind::Storyboard | Kind::Clippings => 1.05,
-        Kind::Echo | Kind::Iris | Kind::Script | Kind::Flex | Kind::Recoil => 1.04,
-        Kind::Rush => 0.92,
+        Kind::Typeset => 1.75,
+        Kind::Prism | Kind::Storyboard | Kind::Clippings => 1.45,
+        Kind::Echo | Kind::Iris | Kind::Script | Kind::Flex | Kind::Recoil => 1.3,
+        Kind::Elastic | Kind::Scatter | Kind::Portal | Kind::Rush | Kind::Torque => 1.18,
         Kind::NeonSign | Kind::Blocks => 1.14,
         _ => 1.0,
     }
@@ -676,21 +622,18 @@ fn nearness(kind: Kind) -> f32 {
 /// The moment `t` by itself; `leaving`: how far it has gone out (0-1), and by which way (under 1;
 /// 1: it only fades).
 fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) {
-    let whole = (r.height() / 1000.0).min(r.width() / 1150.0);
-    let (score, at, r) = (s.score, s.score.at(t), stage(r, s.score.stage));
+    let (score, at) = (s.score, s.score.at(t));
     let phrase = at.map(|(phrase, _)| &score.phrases[phrase]);
-    // (A narrow monitor gets larger words than its height alone would give; words on a part of the
-    // screen keep most of the size they have on the whole of it.)
-    let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(0.62 * whole).max(1e-3) * phrase.map_or(1.0, |p| nearness(p.kind));
+    // (A narrow monitor gets larger words than its height alone would give.)
+    let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(1e-3) * phrase.map_or(1.0, |p| nearness(p.kind));
     let mut look = *s.look;
     if let Some(p) = phrase {
-        look.letters = if p.kind.is_verse() { Type::Wide } else { p.letters.unwrap_or(look.letters) };
+        look.letters = p.letters.unwrap_or(look.letters);
         if p.swapped {
             std::mem::swap(&mut look.sung, &mut look.past);
         }
     }
-    let scene = matches!(score.backdrop, Some(Backdrop::Scene(_)));
-    let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score, look: &look, t, kick: s.kick, bands: s.bands, acts: s.acts && !scene, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
+    let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score, look: &look, t, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
     match at {
         Some((phrase, _)) => {
             // (The world of blocks stays to the end of its line where the song's world waits after it.)
@@ -771,9 +714,6 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Frost => frost::frost(&mut cx, phrase),
                 Kind::Spotlight => lounge::spotlight(&mut cx, phrase),
                 Kind::Mirrorball => disco::mirrorball(&mut cx, phrase),
-                Kind::Marquee => jukebox::marquee(&mut cx, phrase),
-                Kind::Comic => web::comic(&mut cx, phrase),
-                Kind::Credits => credits::credits(&mut cx, phrase),
             }
         }
         None => match score.between {
@@ -781,16 +721,11 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
             None => breaks::card(&mut cx, s),
         },
     }
-    // The preview cameras already move. A second global pan made resting type drift off centre.
-    if leaving.is_none() && (scene || phrase.is_some_and(|p| p.kind.is_verse())) {
-        cx.out.paint(p);
-        return;
-    }
-    // (Nothing ever stands quite still: the eye floats, slowly, by the clock and never by the beat.
-    // A picture that fills the screen is only come nearer to, or its edges would show.)
+    // (Nothing ever stands quite still: the eye floats, and the beat brings it nearer. A picture
+    // that fills the screen is only come nearer to, or its edges would show.)
     let full = phrase.map_or(score.between.is_some(), |p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser | Kind::World));
     let float = |pace: f32, from: f32| if full { 0.0 } else { (t * pace + from).sin() };
-    let (mut turn, mut near) = (0.011 * float(0.71, 0.0) + 0.005 * float(1.27, 1.7), 1.012 + 0.01 * float(0.83, 0.8));
+    let (mut turn, mut near) = (0.011 * float(0.71, 0.0) + 0.005 * float(1.27, 1.7), 1.012 + 0.01 * float(0.83, 0.8) + 0.024 * s.kick);
     let mut by = vec2(15.0 * float(0.67, 2.1), 10.0 * float(0.91, 0.4));
     if let Some((gone, way)) = leaving.filter(|(_, way)| !full && *way < 1.0) {
         let gone = gone * gone;
@@ -812,12 +747,12 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
 fn reel(cx: &mut Cx) {
     let (score, sung, limit) = (cx.score, rgb(cx.look.sung), cx.half.x * 1.72);
     for j in cx.near(2, 2) {
-        let set = Set { crisp: true, face: Face::Light, ..cx.word(j, false) };
-        let (size, turn) = (cx.fit(&set, 232.0, limit), (rnd(j, 5) - 0.5) * 0.10);
+        let set = Set { crisp: true, ..cx.word(j, false) };
+        let (size, turn) = (cx.fit(&set, 322.0, limit), (rnd(j, 5) - 0.5) * 0.15);
         cx.show(&set, |t| {
             let s = flow(&score.words, t, 0, 0.3) - j as f32;
-            let big = 1.0 - smooth((s.abs() - 0.35) / 0.96);
-            let y = -182.0 * (1.05 * s).clamp(-FRAC_PI_2, FRAC_PI_2).sin();
+            let big = 1.0 - smooth((s.abs() - 0.5) / 0.85);
+            let y = -262.0 * (1.05 * s).clamp(-FRAC_PI_2, FRAC_PI_2).sin();
             (big > 0.02).then(|| Stand { size: size * big, way: flat(vec2(0.0, y), size * big, turn), colour: sung, alpha: 1.0 })
         });
     }
@@ -828,31 +763,31 @@ fn fisheye_visual(cx: &mut Cx) {
     let (score, half, sung, past) = (cx.score, cx.half, rgb(cx.look.sung), rgb(cx.look.past));
     for j in cx.near(3, 0) {
         let set = cx.word(j, true);
-        let size = cx.fit(&set, 303.0, half.x * 2.35);
+        let size = cx.fit(&set, if cx.look.letters == Type::Serif { 375.0 } else { 440.0 }, half.x * 2.5);
         cx.show(&set, |t| {
             let s = flow(&score.words, t, 0, 0.21) - j as f32;
-            let size = along(s, -1.0, &[size * 0.8, size, size.min(161.0), size.min(92.0), size.min(65.0)]);
-            let at = vec2(0.0, along(s, -1.0, &[520.0, 108.0, -207.0, -352.0, -570.0]));
+            let size = along(s, -1.0, &[size * 0.8, size, size.min(190.0), size.min(112.0), size.min(80.0)]);
+            let at = vec2(0.0, along(s, -1.0, &[520.0, 112.0, -248.0, -425.0, -620.0]));
             Some(Stand { size, way: lens(flat(at, size, 0.0), half, 1.05), colour: holo::mix(sung, past, s), alpha: along(s, -1.0, &[0.0, 1.0, 1.0, 1.0, 0.0]) })
         });
     }
 }
 
 /// The sung word in the middle, the one before it and the one to come small above and below;
-/// a strong one in the song's third colour. As they move on a lens swells over them.
+/// some stand on a label. As they move on a lens swells over them.
 fn ship(cx: &mut Cx) {
     let (score, half, look) = (cx.score, cx.half, *cx.look);
     for j in cx.near(2, 2) {
         let strong = score.words[j].strong;
-        let set = cx.word(j, false);
-        let size = cx.fit(&set, 145.0, half.x * 1.12);
-        let (off, turn) = ((rnd(j, 11) - 0.5) * 82.0, (rnd(j, 12) - 0.5) * 0.05);
+        let set = Set { label: strong.then(|| rgb(look.mark)), ..cx.word(j, false) };
+        let size = cx.fit(&set, 260.0, half.x * 1.12);
+        let (off, turn) = ((rnd(j, 11) - 0.5) * 130.0, (rnd(j, 12) - 0.5) * 0.05);
         let place = |t: f32| {
             let f = flow(&score.words, t, 0, 0.19);
             let s = f - j as f32;
-            let small = size.min(54.0);
+            let small = size.min(88.0);
             let size = along(s, -2.0, &[small * 0.5, small, size, small, small * 0.6]);
-            let at = vec2(off * s.abs().min(1.0), along(s, -2.0, &[330.0, 184.0, 0.0, -182.0, -330.0]));
+            let at = vec2(off * s.abs().min(1.0), along(s, -2.0, &[330.0, 197.0, 0.0, -218.0, -330.0]));
             let swell = ((f - flow(&score.words, t - 0.012, 0, 0.19)) * 2.6).clamp(0.0, 0.5);
             let colour = if strong { rgb(look.on_mark) } else if s > 0.0 { holo::mix(rgb(look.sung), holo::mix(rgb(look.past), rgb(look.ground), 0.25), s * 1.4) } else { holo::mix(rgb(look.sung), rgb(look.next), -s * 1.4) };
             Some(Stand { size, way: lens(flat(at, size, turn), half, swell), colour, alpha: along(s, -2.0, &[0.0, 1.0, 1.0, 1.0, 0.0]) })
@@ -862,41 +797,28 @@ fn ship(cx: &mut Cx) {
         let face = match look.letters {
             Type::Heavy if slanted => Face::HeavySlanted,
             Type::Bold if slanted => Face::BoldSlanted,
-            Type::Wide if slanted => Face::WideSlanted,
             _ => set.face,
         };
-        let on = strong.then(|| rgb(look.mark));
-        if let Some(ink) = on {
-            if let Some(stand) = place(cx.t) {
-                let extent = vec2(text(face, set.text).width + 0.25, 1.36);
-                let corners = rounded(Pos2::ZERO, extent, 0.05).into_iter()
-                    .filter_map(|v| (stand.way)(v.to_vec2()).map(|x| cx.on(x))).collect::<Vec<_>>();
-                cx.out.fill(&corners, holo::a(ink, stand.alpha * cx.fade));
-            }
-        }
-        cx.show(&Set { face, on, ..set }, place);
+        cx.show(&Set { face, ..set }, place);
     }
 }
 
 /// The words on a globe that turns to each of them: two and two, one under the other, the pairs
 /// far apart; a strong one is come up to until it fills the screen.
 fn fisheye(cx: &mut Cx) {
-    const SIZE: f32 = 205.0;
+    const SIZE: f32 = 280.0;
     let (score, look) = (cx.score, *cx.look);
     let rim = vec2(cx.half.x * 0.8, 455.0);
     let spot = |j: usize| {
         // (Two on one another, to the left and to the right in turn, and never where one of the
         // last few stood.)
-        let w = &score.words[j];
-        let pair = w.phrase * 4 + w.place / 2;
+        let pair = j / 2;
         let (side, rows) = if pair % 2 == 0 { (-1.0, [-620.0, 620.0, 0.0]) } else { (1.0, [0.0, -620.0, 620.0]) };
-        vec2(side * (610.0 + 150.0 * rnd(pair, 21)), rows[pair / 2 % 3] + 40.0 * rnd(pair, 22) + if w.place % 2 == 1 { 210.0 } else { 0.0 })
+        vec2(side * (610.0 + 150.0 * rnd(pair, 21)), rows[pair / 2 % 3] + 40.0 * rnd(pair, 22) + if j % 2 == 1 { 304.0 } else { 0.0 })
     };
     let near = cx.near(6, 5);
-    let close: Vec<f32> = near.clone().map(|j| {
-        let size = if score.words[j].strong { 283.0 } else { SIZE };
-        cx.fit(&cx.word(j, false), size, cx.half.x * 1.48) / SIZE
-    }).collect();
+    // (How close the eye is at each: a strong word is as wide as the screen allows.)
+    let close: Vec<f32> = near.clone().map(|j| if score.words[j].strong { (cx.half.x * 1.25 / (cx.wide(&cx.word(j, false)) * SIZE)).clamp(1.0, 2.6) } else { cx.fit(&cx.word(j, false), SIZE, cx.half.x * 1.3) / SIZE }).collect();
     let first = near.start;
     let eye = |t: f32| {
         let begun = score.words.partition_point(|w| w.from <= t).max(first + 1).min(first + close.len());
@@ -913,21 +835,14 @@ fn fisheye(cx: &mut Cx) {
         let (set, at) = (cx.word(j, false), spot(j));
         cx.show(&set, |t| {
             let (about, zoom) = eye(t);
-            let index = flow(&score.words, t, 0, 0.24);
-            let s = (index - j as f32).abs();
-            let w = &score.words[j];
-            let paired = |k: usize| w.phrase == score.words[k].phrase && w.place / 2 == score.words[k].place / 2;
-            let last = (index.floor() as usize).min(score.words.len() - 1);
-            let next = (last + 1).min(score.words.len() - 1);
-            let visible = mix(u8::from(paired(last)) as f32, u8::from(paired(next)) as f32, index.fract().max(0.0));
-            if visible < 0.001 { return None }
+            let s = (flow(&score.words, t, 0, 0.24) - j as f32).abs();
             let way: Way = Box::new(move |v| {
                 let n = (at + v * SIZE - about) * zoom / rim;
                 Some(n * rim / (1.0 + n.length_sq()).sqrt())
             });
             // (Turned so far away that it would be a line, it is gone.)
             let far = ((at - about) * zoom / rim).length();
-            Some(Stand { size: SIZE * zoom, way, colour: rgb(if strong { look.mark } else { look.sung }), alpha: visible * mix(1.0, 0.42, smooth(s)) * (1.0 - smooth((far - 1.7) / 0.8)) })
+            Some(Stand { size: SIZE * zoom, way, colour: rgb(if strong { look.third() } else { look.sung }), alpha: mix(1.0, if strong { 0.5 } else { 0.42 }, smooth(s)) * (1.0 - smooth((far - 1.7) / 0.8)) })
         });
     }
 }
@@ -954,30 +869,30 @@ fn torque(cx: &mut Cx, phrase: usize) {
         let (mut all, mut above) = (0.0, 0.0);
         for k in start..range.end {
             let s = f - k as f32;
-            let tall = size(t, k) * 0.71 * shown(t, k) * (s + 1.0).clamp(0.0, 1.0) * (1.0 - smooth((s - 2.6) / 1.0));
+            let tall = size(t, k) * 0.98 * shown(t, k) * (s + 1.0).clamp(0.0, 1.0) * (1.0 - smooth((s - 2.6) / 1.0));
             all += tall;
             above += if k > j { tall } else if k == j { tall / 2.0 } else { 0.0 };
         }
-        (above - all / 2.0 - 34.0, f - j as f32)
+        (above - all / 2.0 - 60.0, f - j as f32)
     };
     for j in range.clone() {
         let own = &score.words[j];
         let set = Set { crisp: true, spell: (!own.strong && own.place > 0).then_some(own.from), ..cx.word(j, false) };
         let aside = -0.52 + (rnd(j, 31) - 0.5) * 0.2;
         let gone = if follows && j < score.phrases[phrase].first { 0.0 } else { 1.0 };
-        let angle = |t: f32| aside + stack(t, j).1.max(0.0) * 1.48 + (t - own.from).clamp(0.0, 4.0) * 0.06;
+        let angle = |t: f32| aside + stack(t, j).1.max(0.0) * 1.08 + (t - own.from).clamp(0.0, 4.0) * 0.06;
         // (`back`: how far behind the front of the letters.)
         let place = |t: f32, back: f32| {
             let (y, s) = stack(t, j);
             let (sin, cos) = angle(t).sin_cos();
-            let size = size(t, j) * mix(1.0, 0.58, smooth(s));
+            let size = size(t, j);
             let way: Way = Box::new(move |v| {
                 // (Turned about the pole, seen from a little above.)
                 let (x, z) = (v.x * size * cos - back * sin, v.x * size * sin + back * cos);
                 let (y, z) = (y + v.y * size - z * 0.38, z * 0.93);
                 (z > -EYE * 0.8).then(|| vec2(x, y) * (EYE / (EYE + z)))
             });
-            let colour = if own.strong { holo::mix(rgb(look.mark), rgb(look.sung), (s - 1.6) * 1.2) } else { rgb(look.sung) };
+            let colour = if own.strong { holo::mix(rgb(look.third()), rgb(look.sung), (s - 1.6) * 1.2) } else { rgb(look.sung) };
             Some(Stand { size, way, colour: holo::mix(colour, rgb(look.ground), smooth(s - if own.strong { 1.8 } else { 0.1 }) * 0.42), alpha: gone * (1.0 - smooth((s - 2.8) / 0.8)) })
         };
         if own.strong {
@@ -1011,37 +926,58 @@ fn warp(cx: &mut Cx, phrase: usize) {
         let first = p.first + pair * 2;
         let words = &score.words[first..(first + 2).min(p.first + p.n)];
         let (begins, ends) = (words[0].from, score.words.get(first + 2).filter(|w| w.phrase == phrase).map(|w| w.from));
-        let kind = (phrase * 2 + pair) % 6;
-        let panel = matches!(kind, 1 | 4);
+        // (Only what can be sung on and on is said again and again: no "l" or "t".)
+        let again = words[0].text.char_indices().last().filter(|(_, c)| "aeiouyäöühsmrwz".contains(c.to_ascii_lowercase())).map(|(i, _)| words[0].text[i..].to_lowercase()).filter(|_| words.len() == 2);
+        let kind = match (phrase * 4 + pair) % 6 { 3 if again.is_none() => 5, kind => kind };
         let since = cx.t - begins;
-        let slide = move |t: f32| (half.y + if panel { 510.0 } else { 350.0 }) * (if pair > 0 { 1.0 - spring(t - begins, 0.2, 0.95) } else { 0.0 } - ends.map_or(0.0, |e| spring(t - e, 0.2, 0.95)));
+        let slide = move |t: f32| (half.y + if kind == 4 { 510.0 } else { 320.0 }) * (if pair > 0 { 1.0 - spring(t - begins, 0.2, 0.95) } else { 0.0 } - ends.map_or(0.0, |e| spring(t - e, 0.2, 0.95)));
         let line = words.iter().map(|w| w.text.as_str()).collect::<Vec<_>>().join(" ");
-        let set = Set { crisp: true, ..Set::plain(&line, cx.face()) };
+        let face = cx.face();
+        let part = |text| Set { crisp: true, ..Set::plain(text, face) };
+        // (Wide as the screen, and taller than the type is by nature.)
         let (full, tall, most, colour) = match kind {
-            0 => (half.x * 1.68, 1.36, 560.0, look.mark),
-            1 | 4 => (half.x * if half.x < half.y { 1.5 } else { 1.08 }, 1.15, 340.0, if cx.bright() { look.sung } else { look.on_mark }),
-            3 => (half.x * 1.72, 1.14, 560.0, look.past),
-            _ => (half.x * 1.68, 1.08, 620.0, look.sung),
+            0 => (half.x * 1.86, 0.95, 560.0, look.sung),
+            1 => (half.x * 1.82, 1.16, 700.0, look.past),
+            3 => (half.x * 1.78, 1.06, 560.0, look.sung),
+            4 => (half.x * if half.x < half.y { 1.5 } else { 1.08 }, 1.15, 340.0, look.on_mark),
+            _ => (half.x * 1.82, 1.2, 620.0, look.third()),
         };
-        let width = cx.wide(&set).max(0.1);
-        let y_size = (tall * full / width).min(most);
-        let x_size = (full / width).min(y_size * 1.1);
-        if panel {
+        let y_size = (tall * full / cx.wide(&part(&line))).min(most);
+        // (The last letter of the first word said again and again, each opening from nothing.)
+        let parts: Vec<(&str, f32)> = match &again {
+            Some(letter) if kind == 3 => std::iter::once((words[0].text.as_str(), 1.0)).chain((0..3).map(|k| (letter.as_str(), smooth((since - 0.02 - k as f32 * 0.07) / 0.08)))).chain([(words[1].text.as_str(), 1.0)]).collect(),
+            _ => vec![(line.as_str(), 1.0)],
+        };
+        let wide: f32 = parts.iter().map(|(text, k)| (cx.wide(&part(text)) + 0.28) * k).sum::<f32>() - 0.28;
+        let x_size = (full / wide).min(y_size * 1.1);
+        if kind == 4 {
             // (A panel as large as the screen, its edges bowed.)
             // (On a tall one it is no higher than wide, or its words are lost on it.)
-            let panel_scale = if kind == 1 { 0.76 } else { 0.87 };
-            let (mid, u, w, y) = (cx.mid, cx.u, vec2(half.x, half.y.min(half.x * 1.1)) * panel_scale * (1.0 + 0.01 * since.clamp(0.0, 3.0)), slide(cx.t));
+            let (mid, u, w, y) = (cx.mid, cx.u, vec2(half.x, half.y.min(half.x * 1.1)) * 0.965 * (1.0 + 0.01 * since.clamp(0.0, 3.0)), slide(cx.t));
             let points: Vec<Pos2> = dense(&rounded(Pos2::ZERO, vec2(8.0, 8.0), 0.02)).into_iter().map(|v| { let v = v.to_vec2() / 4.0; mid + (w * v * vec2(1.0 - 0.028 * v.y * v.y, 1.0 - 0.028 * v.x * v.x) + vec2(0.0, y)) * u }).collect();
             cx.out.fill(&points, holo::a(rgb(look.mark), cx.fade));
         }
-        cx.show(&set, |t| {
-            let y = 15.0 + slide(t);
-            let way: Way = Box::new(move |v| {
-                let v = vec2(v.x * x_size, v.y * y_size + y);
-                Some(if kind == 5 { v + vec2(0.0, 62.0 * (v.x / half.x * 4.2 - t * 3.4).sin()) } else { v })
+        let mut x = -wide / 2.0;
+        for (text, k) in &parts {
+            let own = cx.wide(&part(text));
+            let (mid, k) = (x + own * k / 2.0, *k);
+            x += (own + 0.28) * k;
+            cx.show(&part(text), |t| {
+                let y = 15.0 + slide(t);
+                let way: Way = Box::new(move |v| {
+                    let v = vec2((mid + v.x * k) * x_size, v.y * y_size + y);
+                    // (One runs through a wave.)
+                    Some(if kind == 5 { v + vec2(0.0, 62.0 * (v.x / half.x * 4.2 - t * 3.4).sin()) } else { v })
+                });
+                (k > 0.03).then_some(Stand { size: y_size, way, colour: rgb(colour), alpha: 1.0 })
             });
-            Some(Stand { size: y_size, way, colour: rgb(colour), alpha: 1.0 })
-        });
+        }
+        if kind == 0 {
+            for (x, y) in [(-1.0, -1.0), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                let note = cx.sign("\u{1F3B5}");
+                cx.show(&note, |t| Some(Stand { size: 125.0, way: { let at = vec2(x * half.x * 0.8, y * (y_size * 0.4 + 120.0).clamp(230.0, 300.0) + slide(t) * if y > 0.0 { 1.12 } else { 1.0 }); Box::new(move |v| Some(at + vec2(v.x * -x, v.y) * 125.0)) }, colour: rgb(look.past), alpha: 1.0 }));
+            }
+        }
     }
 }
 
@@ -1067,7 +1003,7 @@ fn visual(cx: &mut Cx, phrase: usize) {
                 // (A phrase's first word does not travel: it is there.)
                 let s = if j == first { s.max(0.0) } else { s };
                 let y = low - sung * (0.94 * s.clamp(-1.0, 1.0) + 0.7 * (s - 1.0).max(0.0));
-                let size = (sung * mix(0.86, 0.61, smooth((rows - 1.0) / 2.0)) * mix(1.0, 0.73, s.clamp(0.0, 1.0))).min(fits);
+                let size = (sung * mix(1.0, 0.69, s.clamp(0.0, 1.0))).min(fits);
                 let colour = if s < 0.5 { holo::mix(rgb(look.sung), rgb(look.depth), s * 2.0) } else { holo::mix(rgb(look.depth), rgb(look.past), s * 2.0 - 1.0) };
                 Some(Stand { size, way: flat(vec2(0.0, y), size, turn), colour, alpha: fade * if j == first { ((t - score.words[j].from) / 0.07).clamp(0.0, 1.0) } else { 1.0 } * along(s, -1.0, &[0.0, 1.0, 1.0, 1.0, 1.0, 0.0]) })
             });
