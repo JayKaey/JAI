@@ -94,7 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-20",
         name: "Party lyrics for each song",
         entries: &[
-            better_see("Changing lyrics through a song", "Automatic changes layout every 2–4 lines and gives the chorus its own look. The 25 handmade shows keep their choreography.", "party_lyrics_verse"),
+            better_see("Changing lyrics through a song", "Automatic changes layout every 2–4 sung lines and gives the chorus its own look.", "party_lyrics_verse"),
             new("Automatic Verse layouts", "Choose from 31 layouts or let each track open with a different one from the last.", "party_lyrics_verse"),
             better_see("New lighting for 47 songs", "Soft moving light replaces the floating icons. The 25 handmade shows stay as they were.", "party_lyrics_shows"),
             fixed("Syllables and pauses", "Timed syllables guide the highlight and pausing stops the lyrics at any refresh rate."),
