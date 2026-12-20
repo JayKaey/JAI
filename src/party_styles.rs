@@ -1,6 +1,6 @@
 //! What a song shows as party lyrics: its words in short phrases with the time of each
 //! (`score`), the style each phrase is shown in (`Kind`: one Sir pinned, or several in turn,
-//! changing every two lines or so), the symbol beside a word and what it does (`Act`), the colours
+//! changing every two to four lines), the symbol beside a word and what it does (`Act`), the colours
 //! (`Look`). `gui_party_styles` draws it.
 
 use crate::lyric_source::{Line, Lyrics};
@@ -257,16 +257,16 @@ pub const GLOW: [Kind; 6] = [Kind::Reel, Kind::FisheyeVisual, Kind::Ship, Kind::
 /// The others that come up then: those that are read across a room. None of them stands its
 /// words on a label, a plate, a pill or tape, and none rushes rings at Sir (Sir, 2026-12-20: such
 /// a box looked pasted onto the scene); those come only where Sir chooses them by name.
-const OTHERS: [Kind; 17] = [
+const OTHERS: [Kind; 18] = [
     Kind::Prism, Kind::Echo, Kind::Rush, Kind::Slant, Kind::Recoil, Kind::Glide, Kind::Flex, Kind::Stomp, Kind::Hinge, Kind::Spiral, Kind::Ticker, Kind::Poster, Kind::Blocks,
-    Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign,
+    Kind::Tide, Kind::Stardust, Kind::Swing, Kind::NeonSign, Kind::Highlighter,
 ];
 
 /// The styles that stand their words in a box, on a plate, a card, a label or tape, or rush rings
 /// or bars at Sir: no show, no scene and no mix wears one, only Sir where he chooses it by name.
 #[cfg(test)]
-pub(crate) const BOXED: [Kind; 18] = [
-    Kind::Warp, Kind::Elastic, Kind::Scatter, Kind::Portal, Kind::Mosaic, Kind::Clippings, Kind::Storyboard, Kind::Broadside, Kind::Typeset, Kind::Highlighter, Kind::Cutscene, Kind::Ribbons,
+pub(crate) const BOXED: [Kind; 17] = [
+    Kind::Warp, Kind::Elastic, Kind::Scatter, Kind::Portal, Kind::Mosaic, Kind::Clippings, Kind::Storyboard, Kind::Broadside, Kind::Typeset, Kind::Cutscene, Kind::Ribbons,
     Kind::Stickers, Kind::Tumble, Kind::Kaleidoscope, Kind::Tunnel, Kind::Iris, Kind::Equaliser,
 ];
 
@@ -687,8 +687,6 @@ const WORDS: usize = 7;
 const LETTERS: usize = 36;
 /// How long a phrase stands after its last word when nothing follows (s).
 const STAYS: f32 = 2.2;
-/// A style of the mix holds at least this long (s), then goes with the phrase.
-const TURN: f32 = 1.7;
 
 fn letters(words: &[&str]) -> usize {
     words.iter().map(|w| w.chars().count()).sum()
@@ -763,18 +761,22 @@ pub fn sung_lines(lyrics: &Lyrics) -> Vec<&Line> {
 pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
     let others = others_words(lyrics);
     let lines = sung_lines(lyrics);
-    // (When each phrase would begin by its line alone: the styles take turns by that, so none
-    // changes under Sir's eyes as Whisper works the words' own times in.)
-    let (mut out, mut written, mut quick) = (Score::default(), Vec::new(), Vec::new());
+    let by_word = lyrics.by_word();
+    let (mut out, mut quick) = (Score::default(), vec![false; lines.len()]);
     for (i, line) in lines.iter().enumerate() {
         let next = lines.get(i + 1).map_or(line.at + 8.0, |l| l.at);
-        let untimed = Line { words: Vec::new(), ..(*line).clone() };
-        let by_line: Vec<f32> = sung(&untimed, next).into_iter().filter(|w| !plain(w.0).is_empty()).map(|w| w.1).collect();
         // (A line whose words nobody timed yet is sung as the same one was before it: a chorus.)
         let before = lines[..i].iter().rev().find(|l| line.words.is_empty() && !l.words.is_empty() && l.text.eq_ignore_ascii_case(&line.text) && l.words[l.words.len() - 1].0 - l.at < next - line.at);
         let line = &before.map_or_else(|| (*line).clone(), |l| Line { words: l.words.iter().map(|w| (w.0 - l.at + line.at, w.1 - l.at + line.at)).collect(), ..(*line).clone() });
         // (Cut into phrases by the line as it is written, shown plain.)
         let timed: Vec<_> = sung(line, next).into_iter().filter(|w| !plain(w.0).is_empty()).collect();
+        let pace = if by_word || line.words.is_empty() {
+            timed.iter().map(|w| w.1).collect::<Vec<_>>()
+        } else {
+            let untimed = Line { at: line.at, text: line.text.clone(), words: Vec::new() };
+            sung(&untimed, next).into_iter().filter(|w| !plain(w.0).is_empty()).map(|w| w.1).collect()
+        };
+        quick[i] = hurried(&pace);
         let words: Vec<&str> = timed.iter().map(|w| w.0).collect();
         let mut starts = Vec::new();
         cuts(&words, 0, &mut starts);
@@ -796,31 +798,43 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
                 out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: what, again });
             }
             out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, place: None, chorus: false });
-            written.push(by_line[*start]);
-            quick.push(hurried(&if lyrics.by_word() { timed[*start..end].iter().map(|w| w.1).collect() } else { by_line[*start..end].to_vec() }));
         }
     }
-    // (Whether a style that begins with phrase `i` will have quick words to show.)
-    let ahead = |i: usize| (i..written.len()).take_while(|j| written[*j] - written[i] < TURN).any(|j| quick[j]);
-    // (Where Sir keeps a few styles alone, there may be too few for quick words among them.)
-    let mut calm: Vec<Kind> = turns.iter().copied().filter(|k| CALM.contains(k)).collect();
-    if calm.iter().collect::<std::collections::HashSet<_>>().len() < 3 {
-        calm = turns.to_vec();
+    // Two to four sung lines per turn. Leave room for a pair at the end, and count neither
+    // phrase cuts nor seconds: a seek or a new word timing must land on the same turn.
+    let mut pack = Pack::new(turns, seed);
+    let mut runs = Vec::new();
+    let mut start = 0;
+    while start < lines.len() {
+        let left = lines.len() - start;
+        let end = start + if left < 4 { left } else { 2 + pack.one_of((left - 3).min(3)) };
+        runs.push((start..end, pack.next()));
+        start = end;
     }
-    // (Every turn has a card in both packs: words timed later change the style of no other turn.)
-    let deal = |cards: &[Kind]| { let mut pack = Pack::new(cards, seed); (0..written.len() + 3).map(|_| pack.next()).collect::<Vec<_>>() };
-    let (all, calm) = (deal(turns), deal(&calm));
-    let (mut now, mut turn, mut since) = (None, 0, 0.0);
+    // Deal an alternative for every turn, even if it is never used. It must differ from
+    // both neighbours, so retiming one quick passage cannot move a later change of style.
+    let calm: Vec<_> = turns.iter().copied().filter(|k| CALM.contains(k)).collect();
+    let mut steady = (calm.iter().collect::<std::collections::HashSet<_>>().len() >= 3).then(|| Pack::new(&calm, seed));
+    let mut phrases = out.phrases.iter_mut().peekable();
+    for (i, (lines, card)) in runs.iter().enumerate() {
+        let mut chosen = *card;
+        if let Some(steady) = &mut steady {
+            let neighbours = [i.checked_sub(1), Some(i + 1)].map(|j| runs.get(j?).map(|(_, c)| c.0));
+            let mut other = steady.next();
+            while neighbours.contains(&Some(other.0)) {
+                other = steady.next();
+            }
+            if quick[lines.clone()].contains(&true) {
+                chosen = other;
+            }
+        }
+        while let Some(p) = phrases.next_if(|p| p.line < lines.end) {
+            (p.kind, p.letters, p.swapped) = chosen;
+        }
+    }
     for i in 0..out.phrases.len() {
         let next = out.phrases.get(i + 1).map_or(f32::MAX, |p| p.from);
         let p = &mut out.phrases[i];
-        if now.is_none() || written[i] - since >= TURN {
-            let cards = if ahead(i) { &calm } else { &all };
-            // (The same style from the one pack and then the other: a later card, none of its neighbours.)
-            let twice = now.is_some_and(|n: Card| n.0 == cards[turn].0);
-            (now, turn, since) = (Some(cards[turn + if twice { 3 } else { 0 }]), turn + 1, written[i]);
-        }
-        (p.kind, p.letters, p.swapped) = now.unwrap_or(all[0]);
         p.until = next.min(out.words[p.first + p.n - 1].to + STAYS);
     }
     out
@@ -1306,7 +1320,22 @@ mod tests {
 
     }
 
-    /// The styles take turns, every two seconds or so and never within a phrase: each comes once
+    /// Even a four-line song gets a change. Never leave just one line for the last style.
+    #[test]
+    fn short_songs_change_style_without_a_lone_last_line() {
+        let turns = Kind::turns("");
+        for n in 1..=12 {
+            let lyrics = song(&(0..n).map(|i| (i as f32 * 1.5, "Here we go")).collect::<Vec<_>>());
+            for seed in 0..16 {
+                let s = score(&lyrics, &turns, seed);
+                let turns = s.phrases.chunk_by(|a, b| a.kind == b.kind).collect::<Vec<_>>();
+                assert_eq!(turns.len() > 1, n >= 4);
+                assert!(n == 1 || turns.iter().all(|g| (2..=4).contains(&g.len())));
+            }
+        }
+    }
+
+    /// The styles take turns every two to four whole lines: each comes once
     /// before any comes again, and none right after it was there. A pinned one stays as it is.
     #[test]
     fn the_styles_take_turns_unless_one_is_pinned() {
@@ -1314,7 +1343,12 @@ mod tests {
         let score = |style: &str, seed: u64| score(&song(&lines), &Kind::turns(style), seed);
         let shown = |style: &str| { let mut shown: Vec<Kind> = score(style, 3).phrases.iter().map(|p| p.kind).collect(); shown.dedup(); shown };
         let every = shown(EVERY);
-        assert_eq!(every.len(), 200, "every other phrase");
+        for style in ["", EVERY, GLOWING] {
+            let s = score(style, 3);
+            let lengths: Vec<_> = s.phrases.chunk_by(|a, b| a.kind == b.kind).map(|g| g.len()).collect();
+            assert!(lengths.iter().all(|n| (2..=4).contains(n)), "{style}: {lengths:?}");
+            assert!((2..=4).all(|n| lengths.contains(&n)), "{style}: {lengths:?}");
+        }
         assert!(Kind::all().all(|k| every[..NAMES.len()].contains(&k)), "every style comes up: {every:?}");
         let mixed = shown("");
         let glowing = mixed[..64].iter().filter(|k| GLOW.contains(k)).count();
@@ -1356,6 +1390,7 @@ mod tests {
         }
         for style in ["", EVERY] {
             let s = score(&lyrics, &Kind::turns(style), 3);
+            assert!(s.phrases.chunk_by(|a, b| a.kind == b.kind).all(|g| (2..=4).contains(&g.len())));
             assert!(s.phrases.iter().step_by(3).all(|p| CALM.contains(&p.kind)), "{style}: a quick line in a style for quick ones");
             assert!(s.phrases.iter().any(|p| !CALM.contains(&p.kind)), "{style}: the others have their turns");
             assert!(s.phrases.iter().step_by(3).map(|p| p.kind).collect::<std::collections::HashSet<_>>().len() > 5, "{style}: and not always the same one");
@@ -1364,13 +1399,14 @@ mod tests {
         // (A line that turns out quick while the song plays changes its own turn, and no later one.)
         let kinds = |lyrics: &Lyrics| score(lyrics, &Kind::turns(""), 3).phrases.iter().map(|p| p.kind).collect::<Vec<_>>();
         let before = kinds(&lyrics);
-        let now_quick: Vec<usize> = (100..130).step_by(3).filter(|i| !CALM.contains(&before[*i])).collect();
-        for i in &now_quick {
-            let at = lyrics.lines[*i].at;
-            lyrics.lines[*i].words = (0..5).map(|w| (at + w as f32 * 0.15, at + (w + 1) as f32 * 0.15)).collect();
-        }
-        let other: Vec<usize> = kinds(&lyrics).iter().zip(&before).enumerate().filter(|(_, (a, b))| a != b).map(|(i, _)| i).collect();
-        assert!(now_quick.iter().all(|i| other.contains(i)) && other.iter().all(|i| now_quick.contains(i) || now_quick.contains(&(i - 1))), "{now_quick:?}: {other:?}");
+        let i = before.iter().position(|k| !CALM.contains(k)).unwrap();
+        let at = lyrics.lines[i].at;
+        lyrics.lines[i].words = (0..5).map(|w| (at + w as f32 * 0.15, at + (w + 1) as f32 * 0.15)).collect();
+        let after = kinds(&lyrics);
+        let end = i + before[i..].iter().take_while(|k| **k == before[i]).count();
+        assert_eq!(&after[..i], &before[..i]);
+        assert!(after[i..end].iter().all(|&k| k == after[i] && CALM.contains(&k)));
+        assert_eq!(&after[end..], &before[end..]);
     }
 
     /// A word is shown without the signs that only a written line needs.

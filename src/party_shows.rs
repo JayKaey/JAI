@@ -1,8 +1,8 @@
 //! Songs with a show of their own in the party lyrics: what each line is shown in, by the part of
 //! the song it stands in, the colours of the whole song, and what stands behind its words. Nothing
 //! of a song's words is kept here: the part a line stands in is read from the song itself (its
-//! chorus is what comes again). A show stands in for the styles in turn (`party_style` ""): a
-//! style or colours Sir chose himself are his.
+//! chorus is what comes again). A show shares the turns of the automatic mix. A style or
+//! colours Sir chose himself are his.
 
 use crate::lyric_source::{Line, Lyrics};
 use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, Place, Score, Stage, Type, CALM};
@@ -38,9 +38,7 @@ pub(crate) const fn style(kind: Kind) -> Shot {
     Shot(kind, None)
 }
 
-/// A song with a style of its own: every line of it in that style alone (a style shared with
-/// other songs made them look alike), over its own backdrop, in its own colours, each phrase
-/// going its own way.
+/// A song with a signature style, backdrop, colours and exit.
 macro_rules! own {
     ($title:literal, $artist:literal, $look:ident, $own:ident, $backdrop:ident, $exit:ident) => {
         own!($title, $artist, $look, $own, $backdrop, $exit, Whole)
@@ -501,15 +499,32 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
         let list = if chorus && !show.chorus.is_empty() || show.verse.is_empty() { show.chorus } else { show.verse };
         show.last.filter(|_| line + 1 == lines.len()).or_else(|| list.get(k % list.len().max(1)).copied()).unwrap_or(Shot(Kind::Reel, None))
     };
-    // (Words sung quickly get a style in which each can still be read.)
-    const STEADY: [Kind; 4] = [Kind::Slant, Kind::Flex, Kind::Hinge, Kind::Poster];
-    for p in &mut score.phrases {
-        let Shot(mut kind, place) = shot(p.line);
-        let starts: Vec<f32> = score.words[p.first..p.first + p.n].iter().map(|w| w.from).collect();
-        if kind != Kind::World && !CALM.contains(&kind) && hurried(&starts) {
-            kind = STEADY[p.line % STEADY.len()];
+    // Keep the mix's line boundaries. The song opens in its own style and returns to it
+    // every other turn. The film's places and the chorus lighting still follow each line.
+    const STEADY: [Kind; 6] = [Kind::Slant, Kind::Flex, Kind::Hinge, Kind::Poster, Kind::Reel, Kind::Glide];
+    let mut previous = None;
+    for (turn, group) in score.phrases.chunk_by_mut(|a, b| a.kind == b.kind).enumerate() {
+        let own = shot(group[0].line).0;
+        let mixed = group[0].kind;
+        let quick = group.iter().any(|p| hurried(&score.words[p.first..p.first + p.n].iter().map(|w| w.from).collect::<Vec<_>>()));
+        let fits = |kind: Kind| {
+            Some(kind) != previous && (!quick || kind == Kind::World || CALM.contains(&kind))
+                // Highlighter needs a full page. Glide is already the film's fallback without a card.
+                && (show.stage == Stage::Whole || kind != Kind::Highlighter)
+                && (own != Kind::World || kind != Kind::Glide)
+        };
+        let kind = if turn % 2 == 0 && fits(own) {
+            own
+        } else if fits(mixed) && !show.verse.iter().chain(show.chorus).any(|s| s.0 == mixed) {
+            mixed
+        } else {
+            let (before, after) = STEADY.split_at(turn % STEADY.len());
+            *after.iter().chain(before).find(|&&k| k != own && fits(k)).unwrap()
+        };
+        for p in group {
+            (p.kind, p.place, p.letters, p.swapped, p.chorus) = (kind, shot(p.line).1, None, false, parts[p.line].0);
         }
-        (p.kind, p.place, p.letters, p.swapped, p.chorus) = (kind, place, None, false, parts[p.line].0);
+        previous = Some(kind);
     }
     (score.backdrop, score.between, score.stage, score.exit) = (show.backdrop, show.between, show.stage, show.exit);
 }
@@ -594,7 +609,9 @@ mod tests {
         let mut s = score(&lyrics, &Kind::turns(""), 1);
         stage(&mut s, &lyrics, of("Thunderstruck", "AC/DC").unwrap());
         assert!(s.phrases.iter().all(|p| p.chorus == (p.line >= 3)), "{:?}", s.phrases.iter().map(|p| (p.line, p.chorus)).collect::<Vec<_>>());
-        assert!(s.phrases.iter().filter(|p| p.chorus).all(|p| p.kind == Kind::Bolt));
+        assert_eq!(s.phrases[0].kind, Kind::Bolt);
+        assert!(s.phrases.iter().any(|p| p.chorus && p.kind == Kind::Bolt));
+        assert!(s.phrases.iter().any(|p| p.chorus && p.kind != Kind::Bolt));
         assert!(matches!(s.part(0.5), Part::Intro { left } if (left - 1.45).abs() < 0.05), "{:?}", s.part(0.5));
         assert_eq!(s.part(2.5), Part::Verse);
         assert_eq!(s.part(14.5), Part::Chorus);
@@ -631,7 +648,9 @@ mod tests {
         let show = of("Fairy", "John Michael Howell").unwrap();
         let mut s = score(&lyrics, &Kind::turns(""), 1);
         stage(&mut s, &lyrics, show);
-        assert!(s.phrases.iter().all(|p| p.kind == Kind::World && p.place.is_some()), "every line in the world of blocks");
+        assert!(s.phrases.iter().all(|p| p.place.is_some()), "the film keeps every line's place");
+        assert_eq!(s.phrases[0].kind, Kind::World);
+        assert!(s.phrases.iter().any(|p| !matches!(p.kind, Kind::World | Kind::Glide)));
         let place = |line: usize| s.phrases.iter().find(|p| p.line == line).and_then(|p| p.place);
         assert_eq!((place(0), place(3), place(4)), (Some(Place::Wander), Some(Place::Higher), Some(Place::Fall)));
         assert_eq!(place(6), Some(Place::Higher), "the chorus again begins where it began");
@@ -651,6 +670,28 @@ mod tests {
         let place = |line: usize| s.phrases.iter().find(|p| p.line == line).and_then(|p| p.place);
         assert!([11, 12, 24, 25, 26].iter().all(|l| place(*l) == Some(Place::Hum)), "every time the tag is sung: {:?}", (0..28).map(place).collect::<Vec<_>>());
         assert_eq!((place(16), place(27)), (Some(Place::Higher), Some(Place::Real)));
+    }
+
+    #[test]
+    fn every_show_scene_and_genre_rotates_on_whole_sung_lines() {
+        let lyrics = song(&[
+            "One two three", "we cross the water, with enough words to fill several different phrases in one line",
+            "\u{266a}", "Du und ich", "one step", "one more", "in the morning", "when we wake",
+            "Du und ich", "one step", "one more", "good night", "and again", "at the end",
+        ]);
+        let shows = SHOWS.iter().chain(crate::party_scenes::songs().chain(&crate::party_genres::SONGS).map(|s| &s.show));
+        for show in shows {
+            let mut s = score(&lyrics, &Kind::turns(""), crate::party_styles::seed(show.title, show.artist));
+            let groups = |s: &Score| s.phrases.chunk_by(|a, b| a.kind == b.kind).map(|g| (g[0].line, g.last().unwrap().line)).collect::<Vec<_>>();
+            let turns = groups(&s);
+            assert!(s.phrases.len() > sung_lines(&lyrics).len());
+            stage(&mut s, &lyrics, show);
+            assert_eq!(groups(&s), turns, "{}", show.title);
+            assert!(turns.iter().all(|&(a, b)| (2..=4).contains(&(b + 1 - a))), "{}: {turns:?}", show.title);
+            assert_eq!((s.stage, s.exit, s.backdrop), (show.stage, show.exit, show.backdrop));
+            assert!(s.phrases.windows(2).all(|p| p[0].line != p[1].line || p[0].kind == p[1].kind));
+            assert!(s.phrases.iter().all(|p| p.letters.is_none() && !p.swapped));
+        }
     }
 
     #[test]

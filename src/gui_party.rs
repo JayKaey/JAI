@@ -186,10 +186,10 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
 /// The words of `lyrics` as they are shown: worked out once, and anew when they change (Whisper
 /// works the words' times in) or another style is chosen; as the song's own show has it, if given.
 fn score_of(lyrics: &Arc<Lyrics>, turns: Vec<Kind>, seed: u64, show: Option<&'static crate::party_shows::Show>) -> Arc<Score> {
-    type Kept = (Arc<Lyrics>, Vec<Kind>, Option<&'static crate::party_shows::Show>, Arc<Score>);
+    type Kept = (Arc<Lyrics>, Vec<Kind>, u64, Option<&'static crate::party_shows::Show>, Arc<Score>);
     static LAST: Mutex<Option<Kept>> = Mutex::new(None);
     let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, _, _, score)) = last.as_ref().filter(|(l, k, s, _)| Arc::ptr_eq(l, lyrics) && *k == turns && s.map(std::ptr::from_ref) == show.map(std::ptr::from_ref)) {
+    if let Some((_, _, _, _, score)) = last.as_ref().filter(|(l, k, song, s, _)| Arc::ptr_eq(l, lyrics) && *k == turns && *song == seed && s.map(std::ptr::from_ref) == show.map(std::ptr::from_ref)) {
         return Arc::clone(score);
     }
     let mut score = party_styles::score(lyrics, &turns, seed);
@@ -198,7 +198,7 @@ fn score_of(lyrics: &Arc<Lyrics>, turns: Vec<Kind>, seed: u64, show: Option<&'st
     }
     let score = Arc::new(score);
     score.words.iter().for_each(|w| type_::ready(&w.text));
-    *last = Some((Arc::clone(lyrics), turns, show, Arc::clone(&score)));
+    *last = Some((Arc::clone(lyrics), turns, seed, show, Arc::clone(&score)));
     score
 }
 
@@ -333,6 +333,38 @@ mod tests {
         let words = (0..with.width * with.height).filter(|i| { let (x, y) = (i % with.width, i / with.width); with.pixel(x, y).iter().zip(bare.pixel(x, y)).any(|(a, b)| a.abs_diff(b) > 40) }).count();
         let share = words as f32 / (with.width * with.height) as f32;
         (with, share)
+    }
+
+    #[test]
+    fn party_rotation_follows_the_song_and_keeps_a_named_style() {
+        let lyrics = Arc::new(every_show().0);
+        let a = score_of(&lyrics, Kind::turns(""), 17, None);
+        let b = score_of(&lyrics, Kind::turns(""), 83, None);
+        assert_ne!(a.phrases, b.phrases);
+        let pinned = score_of(&lyrics, Kind::turns("Highlighter"), 83, None);
+        assert!(pinned.phrases.iter().all(|p| p.kind == Kind::Highlighter));
+        assert_eq!(b, score_of(&lyrics, Kind::turns(""), 83, None));
+    }
+
+    #[test]
+    fn highlighter_band_stays_in_frame_on_wide_and_tall_pages() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let look = party_styles::HAZE;
+        for size in [(800.0, 360.0), (360.0, 640.0)] {
+            let mut last = 0;
+            for t in [10.1, 11.6, 12.9, 13.6] {
+                let (canvas, _) = moment(&[Kind::Highlighter], look, t, size);
+                let band = (0..canvas.width).filter(|&x| {
+                    (canvas.height * 2 / 5..canvas.height * 3 / 5).any(|y| {
+                        let [r, g, b] = canvas.pixel(x, y);
+                        r > 165 && g < 190 && b > 185 && b > r
+                    })
+                }).collect::<Vec<_>>();
+                assert!(band.len() > last, "{size:?} at {t}: {} after {last}", band.len());
+                assert!(band[0] > 0 && band[band.len() - 1] + 1 < canvas.width);
+                last = band.len();
+            }
+        }
     }
 
     /// Every style in every set of colours, on a wide, a tall and a small screen: its words stand

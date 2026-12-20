@@ -619,11 +619,12 @@ fills a whole monitor with the words of the song that plays, in time with the si
 video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, and a glow in the
 colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
 stand out in the cover, each as light as it takes to look like itself; a song without a cover takes one of
-four sets; the next song's colours come up over the last one's). The words come in short phrases,
-each word as it is sung, and at every line or two one style hands over to the next
-(`party_styles.rs`, placed by `gui_party_styles.rs`); where four words come within two thirds of a
-second, only to one in which each can still be read. There are 46, and one that comes back mostly
-wears other type or other colours. Six are made for the glow and take half the turns:
+four sets, with a fade between songs). The words come in short phrases, each word as it is sung.
+Automatic styles change every two to four sung lines in every song, including custom shows and
+genre scenes. A line split into phrases keeps its style. Seeking returns to the same turn.
+Fast passages favour styles that keep the words on screen together. Pick a style by name to
+keep it until you choose another (`party_styles.rs`, placed by `gui_party_styles.rs`).
+Of the 74 styles, six are made for the glow and take half the turns in the regular mix.
 
 - Reel: a column runs through the middle, each word swelling as it passes.
 - Fisheye Visual: the sung word large through a lens, the last ones small above it.
@@ -633,9 +634,9 @@ wears other type or other colours. Six are made for the glow and take half the t
 - Visual: the words pile up, the newest largest at the bottom.
 
 Twenty-five more (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
-`_camera`, `_walls`, `_marker`, `_film`) and fifteen of his own follow. Seventeen of them share the
+`_camera`, `_walls`, `_marker`, `_film`) and fifteen of his own follow. Eighteen of them share the
 other turns: Prism, Echo, Rush, Slant, Recoil, Glide, Flex, Stomp, Hinge, Spiral, Ticker,
-Poster, Blocks, Tide, Stardust, Swing and Neon Sign. The rest come only with "party lyrics in all
+Poster, Blocks, Tide, Stardust, Swing, Neon Sign and Highlighter. The rest come only with "party lyrics in all
 styles" or by name: Constellation, Script, Silver Type, Follow Focus and Orbit bring a page or a picture of
 their own, and the others stand their words in a box, on a label, a plate, a pill or tape, or rush
 rings or bars at Sir (the owner, 2026-12-20: such a box looked pasted onto the scene).
@@ -651,7 +652,8 @@ rings or bars at Sir (the owner, 2026-12-20: such a box looked pasted onto the s
 - Flex, Broadside: letters that stretch, a wave running through them; a huge word with labels on it.
 - Stomp, Follow Focus: an eye that whips from picture to picture, or follows a page from close by.
 - Hinge, Typeset: words on two walls that fold; a word picked out as in a program that sets type.
-- Highlighter, Cutscene: a marker running along a printed page; a small scene to every phrase.
+- Highlighter follows the sung words across a printed page. The marker holds during pauses and
+  the whole phrase stays in view. Cutscene gives each phrase a small scene.
 
 His own fifteen:
 
@@ -703,10 +705,10 @@ by the song's clock. Each stands its words where it wants them (`party_styles::S
 screen, the left or the right, low, high, or between a film's black bars) and has them leave in its
 own way (`Exit`): fading, sliding aside, dropping, passing the eye or falling back into the dark.
 
-A song with a show of its own (`party_shows.rs`, found by its title and artist) plays it while the
-styles take turns, with what stands behind its words (`gui_party_backdrops.rs`). Fairy (John Michael
-Howell) plays the film: its chorus is the video's shots, its verses tell what came before and after,
-and its last line ends in her stars; Highway to Hell (AC/DC) is struck white-hot beside a road to a
+A song with a show of its own (`party_shows.rs`, found by its title and artist) alternates its
+signature style with styles from the mix. It keeps its colours, backdrop (`gui_party_backdrops.rs`),
+type and placement. Fairy (John Michael Howell) returns to its film at the current line on each
+Block World turn. Pick Block World by name to stay in that style. Highway to Hell (AC/DC) is struck white-hot beside a road to a
 red horizon, Back In Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`:
 the faceplate frames the screen, telemetry stands on the visor's edges, and a machined arc reactor
 of gunmetal, copper coils and a crystal emitter glows below the words, its light alone answering
@@ -734,10 +736,11 @@ The other forty-seven songs of the Focus playlist each have a scene (`party_scen
 data (sky, stars, falling things, rain, a grid, a sun, a skyline, ridges, beams, lasers, fog, rays,
 ribbons, stripes, dots, scan lines, a crowd, a road, a fence, light from under water, a record
 sleeve's wedge, gothic arches, a castle, marble, a lighting truss, a pool of light, rules, a
-letterbox, a frame of bulbs or ticks and an emblem), each as strong as the part of the song (intro,
+letterbox and a frame of bulbs or ticks), each as strong as the part of the song (intro,
 verse, the climb to a chorus, chorus, solo, outro) and easing between them over seconds, never on
 the beat, with colours, letters, a stage, an exit and styles of its own. No two scenes share their
-scenery or the look of their words (`every_scene_is_its_own`). A new scene is a recipe, not code.
+scenery or the look of their words (`every_scene_is_its_own`). The 47 scenes use scenery in
+place of permanent icons. The brief effects triggered by individual words still work.
 
 A song with neither a show nor a scene wears its genre's look (`party_genres.rs`): rock, metal,
 hip-hop, pop, electronic, indie or cinematic, each a scene of the same kit with its own stage, type,
@@ -777,7 +780,7 @@ fill, one a second, just before the words go on.
 
 "Party lyrics in the Torque style" shows them in it, "next lyrics style" or the S key goes on to
 another, "party lyrics in all styles" gives every one the same share, "party lyrics in the glow
-styles" keeps to the seven, and "party lyrics in changing styles" goes back to the mix. "Party
+styles" keeps to the six, and "party lyrics in changing styles" goes back to the mix. "Party
 lyrics in neon colours" (or ember, haze, clear, or paper: red and gold on white), "next lyrics
 colours" or C choose the colours, "party lyrics colours from the cover" goes back to the cover's.
 All of it stands under LOOK in the settings as well, and is kept. The letters are drawn as shapes

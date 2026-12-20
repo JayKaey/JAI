@@ -16,83 +16,150 @@ nothing else for a long time. When the fog lifted they could see the bridge, and
 pub(super) fn highlighter(cx: &mut Cx, phrase: usize) {
     let (score, look, t, u, mid, fade) = (cx.score, *cx.look, cx.t, cx.u, cx.mid, cx.fade);
     let p = &score.phrases[phrase];
-    let (sung, face) = (rgb(look.sung), Face::Wide);
-    let (paper, type_, other, lit) = if cx.bright() { (Color32::from_rgb(0xD6, 0xDB, 0xE7), holo::mix(sung, Color32::BLACK, 0.2), Color32::from_rgb(0x4A, 0x4C, 0x22), sung) } else { (cx.sheet().0, holo::mix(cx.sheet().0, cx.sheet().1, 0.5), holo::mix(cx.sheet().0, rgb(look.past), 0.5), cx.sheet().1) };
+    let face = Face::Wide;
+    let (paper, lit) = if cx.bright() { (Color32::from_rgb(0xD6, 0xDB, 0xE7), rgb(look.sung)) } else { cx.sheet() };
+    let type_ = holo::mix(paper, if cx.bright() { Color32::BLACK } else { lit }, 0.5);
+    let other = holo::mix(paper, rgb(look.past), 0.5);
     let half = cx.half;
     cx.out.net(40, 14, &|x, y| { let (i, j) = ((x * 39.0).round() as usize, (y * 13.0).round() as usize); let grain = rnd(i, 81) * 0.7 + rnd(i * 14 + j, 83) * 0.3; (mid + vec2((x * 2.0 - 1.0) * half.x, (y * 2.0 - 1.0) * half.y) * u, holo::a(holo::mix(paper, Color32::BLACK, 0.06 * grain), fade)) });
-    let since = t - p.from;
-    let comes = 1.0 - spring(since + 0.1, 0.34, 1.0);
-    // (On its way to the next line the page is only streaks.)
-    let streaks = |cx: &mut Cx, strong: f32| {
-        let way = Rot2::from_angle(0.2);
-        let far = half.length() * 1.05;
-        cx.out.net(26, 90, &|x, y| { let (i, j) = ((x * 25.0).round() as usize, (y * 89.0).round() as usize); let ink = rnd(j, 91) * 0.5 + rnd(i / 3 * 97 + j, 92) * 0.5; (mid + way * vec2((x * 2.0 - 1.0) * far, (y * 2.0 - 1.0) * far) * u, holo::a(holo::mix(paper, type_, 0.5 * ink * ink), strong * fade)) });
-    };
-    let pans = if phrase > 0 { smooth((comes - 0.03) / 0.3) } else { 0.0 };
-    if pans > 0.97 {
-        return streaks(cx, 1.0);
-    }
-    // (How far the voice is in the line, in ems; the page follows it.)
-    let mut ends = Vec::new();
-    let mut x = 0.0;
-    for w in &score.words[p.first..p.first + p.n] {
-        let wide = text(face, &w.text).width;
-        ends.push((x, x + wide));
-        x += wide + 0.27;
-    }
-    let long = x - 0.27;
-    let at = |t: f32| (p.first..p.first + p.n).zip(&ends).filter(|(j, _)| score.words[*j].from <= t).map(|(j, (from, to))| { let w = &score.words[j]; mix(*from, *to, ((t - w.from) / (w.to - w.from).clamp(0.08, 0.1 * w.text.chars().count() as f32)).min(1.0)) }).fold(0.0, f32::max);
-    let size = mix(88.0, 99.0, smooth(since / 4.0)).min(cx.half.x * 1.8 / long);
-    let (step, read) = (size * 1.03, (0..6).map(|k| at(t - 0.06 * k as f32)).sum::<f32>() / 6.0);
-    let left = (120.0 - 0.62 * read * size - 14.0 * since).max(40.0 - cx.half.x * 0.95) + comes * 900.0;
+    let words = &score.words[p.first..p.first + p.n];
+    let mut width = 0.0;
+    let ends: Vec<_> = words.iter().map(|w| {
+        let start = width;
+        let end = start + text(face, &w.text).width;
+        width = end + 0.27;
+        (start, end)
+    }).collect();
+    let long = width - 0.27;
+    let read = progress(words, &ends, p.until, t);
+
+    // Keep the entire line in view. Only the bold type needs to shrink for a long word.
+    // The camera glides once along the phrase, independent of how fast each word is sung.
+    let page = 94.0_f32;
+    let size = page.min(1.74 * half.x / long.max(0.1));
+    let span = long * size;
+    let travel = (half.x * 0.91 - span * 0.5).min(span * 0.21).min(130.0 * (p.until - p.from));
+    let finish = words.last().unwrap().to.min(p.until);
+    let left = -0.5 * span + travel * (1.0 - 2.0 * smooth((t - p.from) / (finish - p.from).max(0.2)));
     let tilt = Rot2::from_angle(-0.006);
-    let rows = ((half.y + 60.0) / step) as i32 + 1;
-    let drift = comes * 260.0;
-    let draw = |cx: &mut Cx, face: Face, words: &str, x: f32, y: f32, size: f32, colour: Color32, shear: f32| {
-        let text = text(face, words);
-        let shift = x + text.width * size / 2.0;
-        cx.out.word(&text, size * u, holo::a(colour, fade), Blur::None, &|_, _| Some(STILL), &|v| Some(mid + tilt * vec2(shift + (v.x - v.y * shear) * size, y + v.y * size) * u));
-    };
-    let letters: Vec<char> = BOOK.chars().collect();
-    // (A stretch of the book that begins with a word, long enough for what it has to fill.)
-    let piece = |salt: usize, room: f32| -> String {
-        let mut from = (rnd(salt, 87) * letters.len() as f32) as usize % letters.len();
-        while letters[(from + letters.len() - 1) % letters.len()] != ' ' {
-            from += 1;
-        }
-        (0..(room / 0.36).max(0.0) as usize).map(|k| letters[(from + k) % letters.len()]).collect()
-    };
-    let room = cx.half.x * 2.0 / size;
+    let on = |v: Vec2| mid + tilt * (v * u);
+
+    // The same printed page keeps moving between phrases. Set whole words, only as far
+    // as the edge, so neither the text nor its cached shapes change as the camera moves.
+    let book: Vec<_> = BOOK.split_ascii_whitespace().map(|s| text(Face::Book, s)).collect();
+    let space = text(Face::Book, " ").width;
+    let scroll = (14.0 * t).rem_euclid(book.iter().map(|w| (w.width + space) * page).sum());
+    let step = page * 1.06;
+    let rows = ((half.y + half.x * 0.006) / step + 0.6) as i32;
+    let mut print = [Vec::new(), Vec::new()];
     for r in -rows..=rows {
-        let (y, slanted) = (r as f32 * step + drift, (phrase as i32 * 7 + r).rem_euclid(13) > 10 && r.abs() > 2);
-        let colour = if slanted { other } else { type_ };
+        let (y, slanted) = (r as f32 * step, (r + 3).rem_euclid(13) > 10 && r.abs() > 2);
+        let mut draw = |mut x: f32, direction: f32, mut k: usize| {
+            let edge = half.x + 0.006 * y.abs() + 0.25 * page;
+            while direction * x < edge {
+                let word = &book[k];
+                let centre = x + direction * word.width * page * 0.5;
+                x += direction * (word.width + space) * page;
+                k = if direction > 0.0 { (k + 1) % book.len() } else { (k + book.len() - 1) % book.len() };
+                if direction * x > -edge {
+                    print[slanted as usize].push((word.as_ref(), on(vec2(centre, y))));
+                }
+            }
+        };
         if r == 0 {
-            let before = piece(phrase * 31 + 5, room);
-            let before = before.rsplit_once(' ').map_or("", |(line, _)| line);
-            draw(cx, Face::Book, before, left - (text(Face::Book, before).width + 0.3) * size, y, size * 0.98, colour, 0.0);
-            draw(cx, Face::Book, &piece(phrase * 31 + 9, room), left + (long + 0.32) * size, y, size * 0.98, colour, 0.0);
+            draw(left - 0.3 * page, -1.0, (phrase * 31 + 5) % book.len());
+            draw(left + span + 0.3 * page, 1.0, (phrase * 31 + 6) % book.len());
         } else {
-            let slide = left * 0.9 - cx.half.x * 0.9 - size * (2.0 + 6.0 * rnd((phrase * 64) + (r + 32) as usize, 89));
-            draw(cx, Face::Book, &piece(phrase * 64 + (r + 32) as usize, room * 1.75), slide - cx.half.x * 0.4, y, size * 0.98, colour, if slanted { 0.22 } else { 0.0 });
+            let k = (r * 47).rem_euclid(book.len() as i32) as usize;
+            draw(-half.x - 0.5 * page - scroll, 1.0, k);
         }
     }
-    let to = at(t);
-    if to > 0.0 {
-        let (from, to) = (left - 0.12 * size, left + (to + 0.12) * size);
-        let ring: Vec<Pos2> = rounded(Pos2::ZERO, vec2(to - from, 0.98 * size), 0.36 * size).iter().map(|v| mid + tilt * (v.to_vec2() + vec2((from + to) / 2.0, drift)) * u).collect();
+    cx.out.print(&print[0], page * u, tilt, 0.0, holo::a(type_, fade));
+    cx.out.print(&print[1], page * u, tilt, 0.22, holo::a(other, fade));
+
+    // Clip the two inks to the actual tilted, rounded band, including low letters.
+    let pad = read.min(0.12);
+    let centre = vec2(left + read * size * 0.5, 0.06 * size);
+    let extent = vec2((read * 0.5 + pad) * size, 0.53 * size);
+    let radius = (0.36 * size).min(extent.x);
+    if read > 0.0 {
+        let ring: Vec<Pos2> = rounded(Pos2::ZERO, extent * 2.0, radius).iter().map(|v| on(centre + v.to_vec2())).collect();
         cx.out.fill(&ring, holo::a(rgb(look.mark), 0.94 * fade));
     }
-    // (As far as the marker has come the type is that on it, from there on the page's.)
-    for (under, colour) in [(false, lit), (true, if cx.bright() { lit } else { rgb(look.on_mark) })] {
-        let mark = cx.out.mark();
-        for (w, (from, _)) in score.words[p.first..p.first + p.n].iter().zip(&ends) {
-            let x = left + (from + text(face, &w.text).width / 2.0) * size;
-            cx.hued(face, &w.text, size * u, holo::a(colour, fade), &|v| Some(mid + tilt * vec2(x + v.x * size, drift + v.y * size) * u));
+    let inside = |at: Pos2| {
+        let delta = (tilt.inverse() * ((at - mid) / u) - centre).abs();
+        radius - (delta - extent + Vec2::splat(radius)).max(Vec2::ZERO).length()
+    };
+    let ink = marker_ink(look);
+    for (w, &(from, to)) in words.iter().zip(&ends) {
+        let x = left + (from + to) * size * 0.5;
+        let draw = |cx: &mut Cx, colour| cx.hued(face, &w.text, size * u, holo::a(colour, fade), &|v| Some(on(vec2(x, 0.0) + v * size)));
+        if read == 0.0 || read + pad < from || ink == lit {
+            draw(cx, lit);
+        } else if read >= to + 0.24 {
+            draw(cx, ink);
+        } else {
+            let mark = cx.out.mark();
+            draw(cx, lit);
+            cx.out.keep(mark, &|at| -inside(at));
+            let mark = cx.out.mark();
+            draw(cx, ink);
+            cx.out.keep(mark, &inside);
         }
-        let end = mid.x + (left + (to + 0.12) * size) * u;
-        cx.out.keep(mark, &|at| if under { end - at.x } else if to > 0.0 { at.x - end } else { 1.0 });
     }
-    if pans > 0.0 {
-        streaks(cx, pans);
+}
+
+/// Keep the theme's ink where it reads well, including on the pale paper preset.
+fn marker_ink(look: Look) -> Color32 {
+    let (ink, mark) = (rgb(look.on_mark), rgb(look.mark));
+    let towards = if holo::contrast(mark, Color32::BLACK) >= 4.5 { Color32::BLACK } else { Color32::WHITE };
+    (0..10).map(|k| holo::mix(ink, towards, k as f32 * 0.1)).find(|c| holo::contrast(mark, *c) >= 4.5).unwrap_or(towards)
+}
+
+/// A held note uses its full time. Cross the space just before the next onset, even
+/// where timestamps overlap, so the first letter starts lighting on that onset.
+fn progress(words: &[Word], ends: &[(f32, f32)], until: f32, t: f32) -> f32 {
+    let Some(i) = words.partition_point(|w| w.from <= t).checked_sub(1) else { return 0.0 };
+    let w = &words[i];
+    let mut end = w.to.min(until);
+    if let Some(next) = words.get(i + 1) {
+        let space = 0.045_f32.min((next.from - w.from) * 0.15);
+        end = end.min(next.from - space);
+        if t > next.from - space {
+            return mix(ends[i].1, ends[i + 1].0, smooth(1.0 - (next.from - t) / space));
+        }
+    }
+    mix(ends[i].0, ends[i].1, ((t - w.from) / (end - w.from).max(0.001)).clamp(0.0, 1.0))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lyric_source::{Line, Lyrics};
+    use crate::party_styles::{score, SETS};
+
+    #[test]
+    fn highlighter_follows_holds_gaps_overlaps_and_seeks() {
+        let line = Line { at: 1.0, text: "I sing again".into(), words: vec![(1.0, 2.5), (3.0, 4.5), (4.0, 4.3)] };
+        let lyrics = Lyrics { lines: vec![line], source: "test".into(), placed: true };
+        let score = score(&lyrics, &[Kind::Highlighter], 1);
+        let words = &score.words;
+        let at = |t| progress(words, &[(0.0, 0.4), (0.67, 2.4), (2.67, 5.0)], 5.0, t);
+        assert_eq!(at(0.0), 0.0);
+        assert!((at((words[0].from + words[0].to) * 0.5) - 0.2).abs() < 0.001);
+        assert_eq!(at(2.7), 0.4);
+        for (i, start) in [0.0, 0.67, 2.67].into_iter().enumerate() {
+            assert_eq!(at(words[i].from), start);
+        }
+        assert_eq!(at(4.5), 5.0);
+        let mut last = 0.0;
+        for i in 0..900 {
+            let x = at(i as f32 / 180.0);
+            assert!((last..=last + 0.06).contains(&x), "{last} to {x}");
+            last = x;
+        }
+        for (_, look) in SETS {
+            assert!(holo::contrast(marker_ink(look), rgb(look.mark)) >= 4.5);
+        }
     }
 }

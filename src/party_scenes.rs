@@ -2,9 +2,8 @@
 //! that have no module of their own (2026-12-19). Each is a recipe, data alone: its show (its
 //! colours, the styles of its verses and of its chorus, where its words stand and how a phrase
 //! goes), and the layers of its scene from the back to the front. A layer is one of the kit's
-//! painters with its own numbers, two colours and how strongly it stands in each part of the song;
-//! the song's emblem (`Paint::Motif`) is drawn from a few marks and brightens where it stands while
-//! nothing is sung. Nothing in a scene moves with the beat (Sir, 2026-12-20: shaking, jumping and
+//! painters with its own numbers, two colours and how strongly it stands in each part of the song.
+//! Nothing in a scene moves with the beat (Sir, 2026-12-20: shaking, jumping and
 //! beat-pumped shapes and growing rings distract from the words): it drifts, sways or turns slowly.
 //!
 //! Places are halves of the screen from its middle: x from -1 (the left edge) to 1 (the right), y
@@ -98,6 +97,13 @@ pub const STEADY: Level = Level { intro: 0.8, verse: 0.8, build: 0.9, chorus: 1.
 /// Quiet in the verses, full in the chorus and the solo.
 pub const PEAKS: Level = Level { intro: 0.3, verse: 0.25, build: 0.6, chorus: 1.0, solo: 1.0, outro: 0.3 };
 
+/// Hardly there before the chorus, full in it and in the break.
+const LATE: Level = Level { intro: 0.2, verse: 0.1, build: 0.5, chorus: 0.9, solo: 1.0, outro: 0.2 };
+/// Strongest where nothing is sung: the intro, the break and the end.
+const BARE: Level = Level { intro: 1.0, verse: 0.35, build: 0.4, chorus: 0.3, solo: 1.0, outro: 1.0 };
+/// Fully there in every part of the song.
+const ALWAYS: Level = Level { intro: 1.0, verse: 0.8, build: 0.9, chorus: 1.0, solo: 1.0, outro: 0.9 };
+
 /// Where a layer stands at an edge.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Edge {
@@ -129,46 +135,6 @@ pub enum Rim {
 
     /// Brackets in the corners and ticks along the edges, as on an instrument.
     Ticks,
-}
-
-/// How a motif moves.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Move {
-    /// Stands, its light breathing slowly.
-    Still,
-    /// Swings slowly from its top like a pendulum.
-    Sway,
-    /// Turns round slowly, like a machine.
-    Spin,
-    /// Drifts up and down slowly, tilting.
-    Float,
-}
-
-/// Which colour a mark of a motif takes: the layer's main or second colour, white light, or near
-/// black (a hole, an eye).
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Ink {
-    Main,
-    Second,
-    Light,
-    Dark,
-}
-
-/// A mark of a motif, in its own box from -1 to 1 each way (y down).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mark {
-    /// A filled ellipse about `at`, `r` its half width and half height, turned by `turn` (radians).
-    Oval { at: (f32, f32), r: (f32, f32), turn: f32, ink: Ink },
-    /// A filled shape through `pts` whose whole edge is seen from its middle (cut a bent one into
-    /// several such parts).
-    Shape { pts: &'static [(f32, f32)], ink: Ink },
-    /// A line through `pts`, `width` thick.
-    Line { pts: &'static [(f32, f32)], width: f32, ink: Ink },
-    /// A circle's outline about `at`, `r` its radius, `width` thick.
-    Ring { at: (f32, f32), r: f32, width: f32, ink: Ink },
-    /// A pictograph of the party's symbol font (the outlines of the Noto Emoji), written as an
-    /// escape (`"\u{1F682}"`, a steam engine), `size` high about `at`, turned by `turn`.
-    Glyph { text: &'static str, at: (f32, f32), size: f32, turn: f32, ink: Ink },
 }
 
 /// What a layer draws.
@@ -218,9 +184,6 @@ pub enum Paint {
     Crowd { n: u8, height: f32 },
     /// A frame round the screen, `inset` from its edges.
     Frame { rim: Rim, inset: f32 },
-    /// The song's emblem drawn from `art`: `n` of them in a row about `at`, each `size` high,
-    /// moving as `moves`. While nothing is sung it brightens where it stands.
-    Motif { art: &'static [Mark], at: (f32, f32), size: f32, n: u8, moves: Move },
     /// A cinema's black bars above and below the picture (2.39 times as wide as it is high; on a
     /// tall screen nearly square), a hairline in the main colour along their edges. The words of a
     /// song on `Stage::Cinema` stand inside it.
@@ -351,27 +314,16 @@ mod tests {
         }
     }
 
-    /// Every scene has an emblem no other song wears, black under it, and the styles any song may
-    /// wear: none of the glow styles, none another show has made its own, and none that stands its
-    /// words in a box or rushes rings at Sir.
+    /// Every scene has its own scenery and type over a dark ground.
     #[test]
     fn every_scene_is_its_own() {
         let own: Vec<Kind> = SHOWS.iter().filter_map(|s| s.chorus.first()).map(|s| s.0).chain([Kind::World, Kind::Visor]).collect();
-        let (mut emblems, mut sceneries, mut words) = (Vec::new(), Vec::new(), Vec::new());
-        for song in songs() {
-            let name = song.show.title;
-            let glyphs: Vec<&str> = song.layers.iter().flat_map(|l| match l.paint {
-                Paint::Motif { art, .. } => art.iter().filter_map(|m| match m { Mark::Glyph { text, .. } => Some(*text), _ => None }).collect(),
-                _ => Vec::new(),
-            }).collect();
-            assert!(!glyphs.is_empty(), "{name} has no emblem");
-            emblems.extend(glyphs.iter().map(|g| g.to_string()));
-        }
+        let (mut sceneries, mut words) = (Vec::new(), Vec::new());
         // (No scene is another's in other colours, the genres' included: none draws the same things
         // behind its words, and none sets them the same way: where, in what type and styles.)
         for song in songs().chain(&crate::party_genres::SONGS) {
             let (name, letters) = (song.show.title, song.show.look.map(|l| l.letters));
-            let mut things: Vec<String> = song.layers.iter().filter(|l| !matches!(l.paint, Paint::Motif { .. })).map(|l| format!("{:?}", l.paint).split([' ', '(']).next().unwrap_or_default().to_string()).collect();
+            let mut things: Vec<String> = song.layers.iter().map(|l| format!("{:?}", l.paint).split([' ', '(']).next().unwrap_or_default().to_string()).collect();
             things.sort();
             things.dedup();
             sceneries.push((things.join(" "), name));
@@ -381,8 +333,6 @@ mod tests {
                 assert!(!GLOW.contains(&shot.0) && !own.contains(&shot.0) && !BOXED.contains(&shot.0), "{name}: {:?}", shot.0);
             }
         }
-        emblems.sort();
-        assert!(emblems.windows(2).all(|w| w[0] != w[1]), "two scenes share an emblem");
         for list in [&mut sceneries, &mut words] {
             list.sort();
             assert!(list.windows(2).all(|w| w[0].0 != w[1].0), "{:?}", list.windows(2).find(|w| w[0].0 == w[1].0));

@@ -93,6 +93,37 @@ impl Canvas {
         self.raw = false;
     }
 
+    /// A page of type in one size and ink. Set each distinct letter with its usual smooth
+    /// outline once, then translate that geometry for all its other impressions on the page.
+    pub fn print(&mut self, words: &[(&Text, Pos2)], size: f32, turn: Rot2, shear: f32, colour: Color32) {
+        let stray = self.stray(0.3, size);
+        let visible = self.seen.expand(size);
+        let mut stamps = std::collections::HashMap::new();
+        let place = |v: Vec2| turn * vec2(v.x - shear * v.y, v.y) * size;
+        for &(word, origin) in words {
+            for (shape, at) in &word.letters {
+                let here = origin + place(*at);
+                if !visible.contains(here) {
+                    continue;
+                }
+                let (v, i) = self.mark();
+                let key = std::rc::Rc::as_ptr(shape);
+                if let Some(&(base, start, end, first, last)) = stamps.get(&key) {
+                    let delta = here - base;
+                    self.mesh.vertices.extend_from_within(start..end);
+                    self.mesh.vertices[v..].iter_mut().for_each(|p| p.pos += delta);
+                    self.mesh.indices.extend_from_within(first..last);
+                    self.mesh.indices[i..].iter_mut().for_each(|j| *j += (v - start) as u32);
+                } else {
+                    self.letter(shape, stray, colour, *at, &|p| Some(here + place(p)));
+                    if self.mesh.vertices.len() > v {
+                        stamps.insert(key, (here, v, self.mesh.vertices.len(), i, self.mesh.indices.len()));
+                    }
+                }
+            }
+        }
+    }
+
     /// A word letter by letter: `place` says where the middle of each stands, how large it is, how
     /// it is turned, leant and how wide seen (`Pose`) and its colour, told which letter it is and
     /// where its middle is in the word (in ems from the word's own middle).

@@ -12,7 +12,7 @@
 use super::super::draw::{haze_ring, rod, sparkle};
 use super::backdrops::{beam, ellipse};
 use super::*;
-use crate::party_scenes::{hex, Edge, Ink, Layer, Level, Mark, Move, Paint, Rim, Shape};
+use crate::party_scenes::{hex, Edge, Layer, Level, Paint, Rim, Shape};
 use crate::party_styles::Part;
 use std::f32::consts::{PI, TAU};
 
@@ -21,10 +21,8 @@ pub(super) struct Feel {
     /// How much it is in each part now (they cross over, and add up to 1): the intro, a verse, the
     /// climb to a chorus, a chorus, a solo, the outro.
     pub(super) parts: [f32; 6],
-    /// How much nothing is sung now (0-1): the motif brightens.
+    /// How much of the screen is free of words now (0-1).
     pub(super) free: f32,
-    /// How much the song's title stands low on the screen, as the card shows it between the words.
-    title: f32,
     /// How much of the scene stands: down after the last words.
     on: f32,
 }
@@ -36,7 +34,7 @@ pub(super) fn feel(cx: &Cx) -> Feel {
 /// Where the song stands at the moment `t`.
 fn feel_at(cx: &Cx, t: f32) -> Feel {
     let ph = &cx.score.phrases;
-    let mut f = Feel { parts: [0.0; 6], free: 0.0, title: 0.0, on: 1.0 };
+    let mut f = Feel { parts: [0.0; 6], free: 0.0, on: 1.0 };
     if ph.is_empty() {
         // (A song without words stands between a chorus and a solo all through: its loudness
         // would pump the scene.)
@@ -59,21 +57,20 @@ fn feel_at(cx: &Cx, t: f32) -> Feel {
         Part::Intro { left } => {
             let climb = smooth(1.0 - left / 6.0);
             (f.parts, f.free) = ([1.0 - climb, 0.0, climb, 0.0, 0.0, 0.0], smooth((left - 0.3) / 2.0));
-            f.title = if t + left < 1.6 { 0.0 } else { smooth(t / 0.45) * smooth(left / 0.3) };
         }
         Part::Outro { since } => {
             let out = smooth(since / 2.5);
             f.parts = [0.0, verse * (1.0 - out), 0.0, chorus * (1.0 - out), 0.0, out];
-            (f.free, f.on, f.title) = (smooth((since - 0.5) / 2.0), 1.0 - 0.88 * smooth((since - 6.0) / 10.0), smooth(since / 0.45));
+            f.free = smooth((since - 0.5) / 2.0);
+            f.on = 1.0 - 0.88 * smooth((since - 6.0) / 10.0);
         }
         Part::Break { long, into } => {
-            // (A long break is a solo: the motif brightens.)
+            // A long break is a solo.
             let open = if long > 6.0 { smooth(into / 2.0) * smooth((long - into - 0.3) / 2.0) } else { 0.0 };
             let solo = open * (1.0 - build);
             let rest = 1.0 - solo;
             f.parts = [0.0, verse * rest, build, chorus * rest, solo, 0.0];
             f.free = open;
-            f.title = if long < 1.6 { 0.0 } else { smooth(into / 0.45) * smooth((long - into) / 0.3) };
         }
         _ => f.parts = [0.0, verse, build, chorus, 0.0, 0.0],
     }
@@ -383,7 +380,6 @@ fn draw(cx: &mut Cx, layer: &Layer, s: f32, f: &Feel, i: usize) {
         }
         Paint::Crowd { n, height } => crowd(cx, n, height, [a, b], alpha, salt),
         Paint::Frame { rim, inset } => frame(cx, rim, inset, [a, b], alpha),
-        Paint::Motif { art, at, size, n, moves } => motif(cx, art, place(at), size, n, moves, [a, b], s, f),
         Paint::Letterbox => {
             let high = picture(half);
             for sy in [-1.0, 1.0] {
@@ -783,15 +779,6 @@ fn piece(cx: &mut Cx, shape: Shape, at: Pos2, r: f32, turn: f32, [a, b]: [Color3
     }
 }
 
-/// A pictograph of the symbol font, `high` points tall about `c`, turned by `turn`.
-fn glyph(cx: &mut Cx, sign: &str, c: Pos2, high: f32, turn: f32, colour: Color32) {
-    let g = text(Face::Symbols, sign);
-    let [up, down] = g.reach();
-    let size = high / (up + down).max(0.05);
-    let (middle, turn) = (vec2(0.0, (down - up) / 2.0), Rot2::from_angle(turn));
-    cx.out.word(&g, size, colour, Blur::None, &|_, _| Some(STILL), &|v| Some(c + turn * ((v - middle) * size)));
-}
-
 /// A frame round the screen.
 fn frame(cx: &mut Cx, rim: Rim, inset: f32, [a, b]: [Color32; 2], alpha: f32) {
     let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
@@ -830,78 +817,6 @@ fn frame(cx: &mut Cx, rim: Rim, inset: f32, [a, b]: [Color32; 2], alpha: f32) {
                 }
                 x += 0.05 * half.x;
                 k += 1;
-            }
-        }
-    }
-}
-
-/// The song's emblem: `n` in a row about `at` (units), `size` high (halves of the screen's
-/// height), moving as `moves`; while nothing is sung it brightens where it stands, a little larger.
-#[allow(clippy::too_many_arguments)]
-fn motif(cx: &mut Cx, art: &[Mark], at: Vec2, size: f32, n: u8, moves: Move, [a, b]: [Color32; 2], s: f32, f: &Feel) {
-    let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
-    let n = n.max(1) as usize;
-    let free = smooth(f.free);
-    // (Half its height, in units: the art's box is two high; a row keeps within the screen's
-    // width, a tall screen's too, and its pieces a step apart.)
-    let scale = (size * half.min_elem() / 2.0 * (1.0 + 0.08 * free)).min(1.84 * half.x / (3.4 * (n - 1) as f32 + 2.6));
-    let gap = 3.4 * scale;
-    let alpha = s.min(1.0);
-    let ink = |i: Ink| match i {
-        Ink::Main => a,
-        Ink::Second => b,
-        Ink::Light => Color32::WHITE,
-        Ink::Dark => Color32::from_rgb(6, 6, 9),
-    };
-    for j in 0..n {
-        let k = j as f32 - (n as f32 - 1.0) / 2.0;
-        let mut p = at + vec2(k * gap, 0.0);
-        let (mut turn, mut pivot, mut breath) = (0.0, Vec2::ZERO, 1.0);
-        match moves {
-            Move::Still => breath = 0.9 + 0.1 * (t * 0.8 + j as f32).sin(),
-            Move::Sway => {
-                turn = 0.2 * (t * 0.5 + j as f32).sin();
-                pivot = vec2(0.0, -scale);
-            }
-            Move::Spin => turn = t * 0.12 * if j % 2 == 0 { 1.0 } else { -1.0 },
-            Move::Float => {
-                p.y += 0.07 * half.y * (t * 0.7 + j as f32 * 1.3).sin();
-                turn = 0.1 * (t * 0.5 + j as f32).sin();
-            }
-        }
-        // (Half as bright while words are sung over it; low in the middle, it gives way to the
-        // song's title between the words.)
-        let low = smooth((p.y / half.y - 0.25) / 0.15) * smooth((0.75 - p.x.abs() / half.x) / 0.15);
-        let alpha = alpha * breath * (0.5 + 0.5 * free) * (1.0 - f.title * low);
-        let spin = Rot2::from_angle(turn);
-        let place = |q: (f32, f32)| mid + (p + pivot + spin * (vec2(q.0, q.1) * scale - pivot)) * u;
-        let at = place((0.0, 0.0));
-        cx.out.haze(holo::a(a, 0.16 * alpha * (0.6 + 0.6 * free)), &|x| ellipse(at, Vec2::splat(scale * u) * (0.5 + 1.2 * x), 22));
-        for mark in art {
-            match *mark {
-                Mark::Oval { at, r, turn: tilt, ink: i } => {
-                    let ring: Vec<Pos2> = (0..28).map(|e| { let v = Vec2::angled(e as f32 * TAU / 28.0); let q = Rot2::from_angle(tilt) * vec2(v.x * r.0, v.y * r.1); place((at.0 + q.x, at.1 + q.y)) }).collect();
-                    cx.out.fill(&ring, holo::a(ink(i), alpha));
-                }
-                Mark::Shape { pts, ink: i } => {
-                    let shape: Vec<Pos2> = pts.iter().map(|q| place(*q)).collect();
-                    cx.out.fill(&shape, holo::a(ink(i), alpha));
-                }
-                Mark::Line { pts, width, ink: i } => {
-                    let line: Vec<Pos2> = pts.iter().map(|q| place(*q)).collect();
-                    let w = width * scale * u;
-                    cx.out.stroke(&line, false, w * 3.0, holo::a(ink(i), 0.18 * alpha));
-                    cx.out.stroke(&line, false, w, holo::a(ink(i), alpha));
-                }
-                Mark::Ring { at, r, width, ink: i } => {
-                    let ring: Vec<Pos2> = (0..40).map(|e| { let v = Vec2::angled(e as f32 * TAU / 40.0) * r; place((at.0 + v.x, at.1 + v.y)) }).collect();
-                    let w = width * scale * u;
-                    cx.out.stroke(&ring, true, w * 3.0, holo::a(ink(i), 0.18 * alpha));
-                    cx.out.stroke(&ring, true, w, holo::a(ink(i), alpha));
-                }
-                Mark::Glyph { text: sign, at, size, turn: tilt, ink: i } => {
-                    glyph(cx, sign, place(at), size * scale * u, turn + tilt, holo::a(ink(i), alpha));
-                }
             }
         }
     }
