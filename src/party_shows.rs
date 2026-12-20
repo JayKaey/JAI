@@ -468,30 +468,53 @@ pub fn of(title: &str, artist: &str) -> Option<&'static Show> {
     SHOWS.iter().chain(crate::party_scenes::songs().map(|song| &song.show)).find(|show| show.title == title && artist.contains(show.artist))
 }
 
-/// Choose once on the first timed lines. A recording has a deliberate first and second choice.
-/// For other songs use vocal density or a quiet arrangement before drawing from the genre.
-pub fn preset(show: Option<&Show>, title: &str, lyrics: &Lyrics, seed: u64, previous: Option<Kind>) -> Kind {
+/// Choose once per track. A recording supplies its opening pair, the genre the other layouts.
+/// A handmade show keeps its own sequence.
+pub fn presets(show: Option<&Show>, title: &str, lyrics: &Lyrics, seed: u64, previous: Option<Kind>) -> Vec<Kind> {
     use Kind::*;
-    if let Some(record) = show.filter(|s| !s.artist.is_empty() && !s.verse.is_empty()) {
-        return record.verse.iter().map(|s| s.0).find(|k| Some(*k) != previous).unwrap_or(record.verse[0].0);
+    let mut order = Vec::new();
+    let mut genre = show;
+    if let Some(record) = show.filter(|s| !s.artist.is_empty()) {
+        if !matches!(record.backdrop, Some(Backdrop::Scene(_))) {
+            return vec![record.verse[0].0];
+        }
+        order.extend(record.verse.iter().map(|s| s.0));
+        if order.first().copied() == previous {
+            order.rotate_left(1);
+        }
+        genre = crate::party_genres::show(title, record.artist, Some(lyrics));
     }
     let title = title.to_lowercase();
     let quiet = ["acoustic", "unplugged", "lullaby", "ballad", "piano", "akustik", "reprise"].iter().any(|s| title.contains(s));
     let mut choices = if quiet {
         vec![Glide, Reel, FollowFocus, Highlighter, Iris]
     } else {
-        show.map_or_else(|| Kind::verse().collect(), |s| s.verse.iter().map(|k| k.0).collect())
+        genre.map_or_else(|| Kind::verse().collect(), |s| s.verse.iter().map(|k| k.0).collect())
     };
     let fast = lyrics.lines.iter().filter(|l| l.words.len() >= 4).take(12)
         .filter(|l| l.words.windows(4).any(|w| w[3].0 - w[0].0 < 0.66)).count() >= 3;
     if fast {
         choices.retain(|k| CALM.contains(k));
     }
-    choices.retain(|k| Some(*k) != previous);
-    if choices.is_empty() {
-        choices.extend(Kind::verse().filter(|k| Some(*k) != previous && CALM.contains(k)));
+    if order.is_empty() {
+        let mut opening: Vec<_> = choices.iter().copied().filter(|k| Some(*k) != previous).collect();
+        if opening.is_empty() {
+            opening.extend(Kind::verse().filter(|k| Some(*k) != previous && CALM.contains(k)));
+        }
+        order.push(opening[seed as usize % opening.len()]);
     }
-    choices[seed as usize % choices.len()]
+    // Keep at least two verse and two chorus looks even for a sparse genre or rapid singing.
+    for mut pool in [choices, Kind::verse().filter(|k| !fast || CALM.contains(k)).collect()] {
+        pool.retain(|k| !order.contains(k));
+        while !pool.is_empty() && order.len() < 8 {
+            let i = seed.rotate_right(7 * order.len() as u32) as usize % pool.len();
+            order.push(pool.swap_remove(i));
+        }
+        if order.len() >= 5 {
+            break;
+        }
+    }
+    order
 }
 
 /// Each sung line's part: whether it stands in the chorus, and which of its part it is (in the
@@ -518,14 +541,53 @@ fn parts(lines: &[&Line]) -> Vec<(bool, usize)> {
     out
 }
 
+/// Group whole sung lines, independent of word timing and of how many phrases fit on screen.
+/// The chorus has its own pair and starts the same way each time it returns.
+pub fn rotate(score: &mut Score, lyrics: &Lyrics, show: Option<&Show>, order: &[Kind], seed: u64) {
+    if let Some(show) = show {
+        score.backdrop = show.backdrop;
+        score.exit = show.exit;
+    }
+    let parts = parts(&sung_lines(lyrics));
+    let mut verse = order.to_vec();
+    let mut chorus = Vec::new();
+    if order.len() >= 4 && parts.windows(2).any(|p| p[0].0 != p[1].0) {
+        chorus.push(verse.remove(usize::from(!parts[0].0)));
+        chorus.push(verse.pop().unwrap());
+    }
+    let mut lines = Vec::with_capacity(parts.len());
+    let mut verse_turn = 0;
+    for section in parts.chunk_by(|a, b| a.0 == b.0) {
+        let mut chorus_turn = 0;
+        let (looks, turn) = if section[0].0 && !chorus.is_empty() {
+            (&chorus, &mut chorus_turn)
+        } else {
+            (&verse, &mut verse_turn)
+        };
+        let mut left = section.len();
+        while left > 0 {
+            // Avoid leaving a single trailing line. A short isolated section keeps its boundary.
+            let count = match left {
+                4 if parts.len() == 4 => 2,
+                1..=4 => left,
+                _ => 2 + seed.rotate_right(11 * *turn as u32) as usize % (left - 3).min(3),
+            };
+            lines.extend(std::iter::repeat_n(looks[*turn % looks.len()], count));
+            *turn += 1;
+            left -= count;
+        }
+    }
+    for p in &mut score.phrases {
+        (p.kind, p.chorus, p.letters, p.swapped) = (lines[p.line], parts[p.line].0, None, false);
+    }
+}
+
 /// Shows `score` (the song `lyrics`) as `show` has it.
 pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
     if matches!(show.backdrop, Some(Backdrop::Scene(_))) {
-        score.backdrop = show.backdrop;
-        score.exit = show.exit;
-        for phrase in &mut score.phrases {
-            (phrase.kind, phrase.letters, phrase.swapped) = (show.verse[0].0, None, false);
-        }
+        let seed = crate::party_styles::seed(show.title, show.artist);
+        let order = presets(Some(show), show.title, lyrics, seed, None);
+        rotate(score, lyrics, Some(show), &order, seed);
         return;
     }
     let lines = sung_lines(lyrics);
@@ -566,16 +628,16 @@ mod tests {
         let mut lyrics = song(&["one two three four", "five six seven eight", "two three four five"]);
         let mut available = std::collections::HashSet::new();
         for s in crate::party_scenes::songs() {
-            let first = preset(Some(&s.show), "", &lyrics, 8, None);
+            let first = presets(Some(&s.show), "", &lyrics, 8, None)[0];
             assert_eq!(first, s.show.verse[0].0);
             for other in crate::party_scenes::songs() {
-                let next = preset(Some(&other.show), "", &lyrics, 8, Some(first));
+                let next = presets(Some(&other.show), "", &lyrics, 8, Some(first))[0];
                 assert_ne!(first, next, "{} then {}", s.show.title, other.show.title);
             }
         }
         for seed in 0..31 {
-            available.insert(preset(None, "", &lyrics, seed, None));
-            let kind = preset(None, "Acoustic", &lyrics, seed, Some(Kind::Reel));
+            available.insert(presets(None, "", &lyrics, seed, None)[0]);
+            let kind = presets(None, "Acoustic", &lyrics, seed, Some(Kind::Reel))[0];
             assert!(matches!(kind, Kind::Glide | Kind::FollowFocus | Kind::Highlighter | Kind::Iris));
         }
         assert_eq!(available, Kind::verse().collect());
@@ -586,11 +648,56 @@ mod tests {
         for s in &crate::party_genres::SONGS {
             genres.extend(s.show.verse.iter().map(|k| k.0));
             for previous in Kind::verse() {
-                let k = preset(Some(&s.show), "", &lyrics, 1, Some(previous));
+                let k = presets(Some(&s.show), "", &lyrics, 1, Some(previous))[0];
                 assert!(CALM.contains(&k) && k != previous && s.show.verse.iter().any(|shot| shot.0 == k));
             }
         }
         assert_eq!(genres, available);
+    }
+
+    #[test]
+    fn automatic_changes_every_two_to_four_whole_lines_and_reserves_the_chorus() {
+        let mut lines = VERSE.to_vec();
+        lines.extend(CHORUS);
+        lines.extend(["this line is long enough to take more than one whole screen of words", "a different turn"]);
+        lines.extend(CHORUS);
+        let lyrics = song(&lines);
+        let shows = crate::party_scenes::songs().chain(&crate::party_genres::SONGS).map(|s| Some(&s.show));
+        for show in shows.chain([None]) {
+            let order = presets(show, "", &lyrics, 7, None);
+            assert!(order.len() >= 5 && order.iter().all(|k| k.is_verse()));
+            let mut s = score(&lyrics, &order[..1], 7);
+            rotate(&mut s, &lyrics, show, &order, 7);
+            let expected = [order[0], order[1], order[2], order[1]];
+            assert!(s.phrases.iter().filter(|p| p.line == 6).count() >= 2);
+            for p in &s.phrases {
+                let group = match p.line { 0..=2 => 0, 3..=5 => 1, 6..=7 => 2, _ => 3 };
+                assert_eq!((p.kind, p.chorus), (expected[group], group % 2 == 1));
+            }
+        }
+        for show in &SHOWS {
+            assert_eq!(presets(Some(show), "", &lyrics, 7, None), [show.verse[0].0]);
+        }
+    }
+
+    #[test]
+    fn automatic_handles_short_songs_long_verses_and_a_chorus_first() {
+        let words: Vec<_> = (0..32).map(|i| format!("line {i}")).collect();
+        let lines: Vec<_> = words.iter().map(String::as_str).collect();
+        for n in 0..=lines.len() {
+            let lyrics = song(&lines[..n]);
+            let order = presets(None, "", &lyrics, n as u64, None);
+            let mut s = score(&lyrics, &order[..1], 9);
+            rotate(&mut s, &lyrics, None, &order, n as u64);
+            let groups: Vec<_> = s.phrases.chunk_by(|a, b| a.kind == b.kind).collect();
+            assert!(groups.iter().all(|g| n < 2 || (2..=4).contains(&g.len())), "{n}");
+            assert!(n < 4 || groups.len() >= 2);
+        }
+        let lyrics = song(&[CHORUS[0], CHORUS[1], VERSE[0], VERSE[1], CHORUS[0], CHORUS[1]]);
+        let order = presets(None, "", &lyrics, 7, None);
+        let mut s = score(&lyrics, &order[..1], 7);
+        rotate(&mut s, &lyrics, None, &order, 7);
+        assert_eq!(s.phrases.iter().map(|p| p.kind).collect::<Vec<_>>(), [order[0], order[0], order[1], order[1], order[0], order[0]]);
     }
 
     #[test]

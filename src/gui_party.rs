@@ -196,13 +196,14 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     });
 }
 
-/// Retain the choice across seeks, new word timings and monitor changes. Only the UI thread
+/// Retain the sequence across seeks, new word timings and monitor changes. Only the UI thread
 /// owns the receiver. Replacing it on a skip discards late results from the previous song.
 #[derive(Default)]
 struct Playlist {
     track: Option<u64>,
     previous: Option<Kind>,
     chosen: Option<Kind>,
+    order: Vec<Kind>,
     style: String,
     show: Option<&'static Show>,
     lyrics: Option<Arc<Lyrics>>,
@@ -226,15 +227,19 @@ impl Playlist {
             self.shown = self.show.map(|s| Arc::new(Score { backdrop: s.backdrop, ..Score::default() }));
         }
         if let Some(lyrics) = song.lyrics.as_ref().filter(|l| !self.lyrics.as_ref().is_some_and(|old| Arc::ptr_eq(l, old))) {
-            if style.is_empty() && self.chosen.is_none() {
+            if style.is_empty() && self.order.is_empty() {
                 self.show = self.show.or_else(|| crate::party_genres::show(&song.title, &song.artist, Some(lyrics)));
-                self.chosen = Some(party_shows::preset(self.show, &song.title, lyrics, seed, self.previous));
+                self.order = party_shows::presets(self.show, &song.title, lyrics, seed, self.previous);
+                self.chosen = self.order.first().copied();
             }
             self.lyrics = Some(lyrics.clone());
             let (send, receive) = std::sync::mpsc::channel();
             self.pending = Some(receive);
-            let (lyrics, show, turns) = (lyrics.clone(), self.show, self.chosen.map_or_else(|| Kind::turns(style), |k| vec![k]));
-            rt.spawn_blocking(move || { let _ = send.send(score_of(&lyrics, turns, seed, show)); });
+            let (lyrics, show, automatic) = (lyrics.clone(), self.show, style.is_empty());
+            let turns = if automatic { self.order.clone() } else { Kind::turns(style) };
+            rt.spawn_blocking(move || {
+                let _ = send.send(score_of(&lyrics, &turns, seed, show, automatic));
+            });
         }
         if let Some(receive) = self.pending.take() {
             match receive.try_recv() {
@@ -243,20 +248,24 @@ impl Playlist {
                 Err(std::sync::mpsc::TryRecvError::Disconnected) => self.lyrics = None,
             }
         }
+        // During an instrumental remember the last visible layout, including after a seek.
+        if self.order.len() > 1 {
+            if let Some(score) = &self.shown {
+                let next = score.phrases.partition_point(|p| p.from <= song.position);
+                self.chosen = score.phrases.get(next.saturating_sub(1)).map(|p| p.kind).or_else(|| self.order.first().copied());
+            }
+        }
         (self.show, self.shown.clone(), self.chosen)
     }
 }
 
 /// Prepare the track off the render thread, including any search for missing glyphs.
-fn score_of(lyrics: &Lyrics, turns: Vec<Kind>, seed: u64, show: Option<&Show>) -> Arc<Score> {
-    let mut score = party_styles::score(lyrics, &turns, seed);
-    if let Some(show) = show {
-        if matches!(show.backdrop, Some(Backdrop::Scene(_))) {
-            score.backdrop = show.backdrop;
-            score.exit = show.exit;
-        } else {
-            party_shows::stage(&mut score, lyrics, show);
-        }
+fn score_of(lyrics: &Lyrics, turns: &[Kind], seed: u64, show: Option<&Show>, automatic: bool) -> Arc<Score> {
+    let mut score = party_styles::score(lyrics, if automatic { &turns[..1] } else { turns }, seed);
+    if automatic && turns.len() > 1 {
+        party_shows::rotate(&mut score, lyrics, show, turns, seed);
+    } else if let Some(show) = show {
+        party_shows::stage(&mut score, lyrics, show);
     }
     for (i, line) in party_styles::sung_lines(lyrics).into_iter().enumerate().filter(|(_, l)| !l.syllables.is_empty()) {
         let Some(p) = score.phrases.iter().find(|p| p.line == i) else { continue };
@@ -401,7 +410,7 @@ mod tests {
     #[test]
     fn a_syllable_fills_at_its_timestamp_even_after_a_repeat_or_seek() {
         let timed = lrc("[00:01.00][00:11.00]<00:01.00>sun<00:01.20>rise<00:02.00>");
-        let score = score_of(&timed, vec![Kind::Ship], 8, None);
+        let score = score_of(&timed, &[Kind::Ship], 8, None, false);
         assert_eq!(score.words.len(), 2);
         for j in [1, 0] {
             let start = 1.0 + j as f32 * 10.0;
@@ -420,7 +429,7 @@ mod tests {
         }
         let old: Line = serde_json::from_str(r#"{"at":1.0,"text":"rain","words":[]}"#).unwrap();
         assert!(old.syllables.is_empty());
-        let score = score_of(&lrc("[00:02.00]rivers flow\n[00:04.00]running"), vec![Kind::Reel], 8, None);
+        let score = score_of(&lrc("[00:02.00]rivers flow\n[00:04.00]running"), &[Kind::Reel], 8, None, false);
         assert!(score.syllables.is_empty());
         let w = &score.words[0];
         assert!((score.progress(0, (2.0 + w.to) * 0.5) - 0.5).abs() < 0.001);
@@ -461,10 +470,34 @@ mod tests {
     }
 
     #[test]
+    fn rotation_follows_seeks_and_the_next_song_skips_the_last_visible_layout() {
+        let lyrics = Arc::new(lrc("[00:01.00]one\n[00:04.00]two\n[00:07.00]three\n[00:10.00]four"));
+        let mut song = crate::music_lyrics::Timed {
+            title: "Cool & Fresh".into(), artist: "Julien Bam".into(), app: String::new(),
+            position: 1.0, lyrics: Some(lyrics.clone()), searched: true,
+        };
+        let show = party_shows::of(&song.title, &song.artist);
+        let seed = party_styles::seed(&song.title, &song.artist);
+        let order = party_shows::presets(show, &song.title, &lyrics, seed, None);
+        let shown = score_of(&lyrics, &order, seed, show, true);
+        let mut list = Playlist { track: Some(seed), show, order, shown: Some(shown), lyrics: Some(lyrics.clone()), ..Default::default() };
+        let rt = tokio::runtime::Builder::new_current_thread().build().unwrap();
+        for (t, want) in [(1.0, Kind::Ship), (8.0, Kind::FisheyeVisual), (2.0, Kind::Ship), (30.0, Kind::FisheyeVisual)] {
+            song.position = t;
+            assert_eq!(list.frame(&song, "", rt.handle()).2, Some(want));
+        }
+        song.title = "Crab Rave".into();
+        song.artist = "Noisestorm".into();
+        song.position = 1.0;
+        assert_eq!(list.frame(&song, "", rt.handle()).2, Some(Kind::Warp));
+        assert!(score_of(&lyrics, &[Kind::Prism], seed, None, false).phrases.iter().all(|p| p.kind == Kind::Prism));
+    }
+
+    #[test]
     fn the_new_backdrop_and_verse_return_to_the_same_frame_without_extra_word_effects() {
         let _look = crate::holo_theme::look_for_pictures();
         let song = party_shows::of("Cool & Fresh", "Julien Bam").unwrap();
-        let score = score_of(&lrc("[00:01.00]ice fire moon\n[00:05.00]blue sun"), vec![Kind::Ship], 0, Some(song));
+        let score = score_of(&lrc("[00:01.00]ice fire moon\n[00:05.00]blue sun"), &[Kind::Ship, Kind::FisheyeVisual], 0, Some(song), true);
         let look = song.look.unwrap();
         let draw = |t, acts| picture((512.0, 288.0), |p, r| styles::paint(p, r, &styles::Scene {
             score: &score, look: &look, t, kick: 0.0, bands: &[], acts, title: "", artist: "", status: "",
@@ -558,7 +591,7 @@ mod tests {
         let fairy = crate::party_shows::of("Fairy", "John Michael Howell");
         assert!(fairy.is_some());
         for (show, size) in [(None, (320.0, 180.0)), (fairy, (180.0, 320.0))] {
-            let score = score_of(&lyrics, vec![Kind::World], 1, show);
+            let score = score_of(&lyrics, &[Kind::World], 1, show, true);
             let moments: Vec<f32> = score.phrases.iter().flat_map(|p| [p.from + 0.05, p.until + 0.3]).chain([0.5, 450.0]).collect();
             for position in moments {
                 let canvas = picture(size, |p, r| paint(p, r, &Shown { title: "A Song", artist: "Max Mustermann", score: Some(&score), none: false, position, now: position, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" }));

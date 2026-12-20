@@ -94,7 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-20",
         name: "Party lyrics for each song",
         entries: &[
-            new("Automatic Verse layouts", "Choose from 31 layouts or let each track pick one that differs from the last.", "party_lyrics_verse"),
+            better_see("Changing lyrics through a song", "Automatic changes layout every 2–4 lines and gives the chorus its own look. The 25 handmade shows keep their choreography.", "party_lyrics_verse"),
+            new("Automatic Verse layouts", "Choose from 31 layouts or let each track open with a different one from the last.", "party_lyrics_verse"),
             better_see("New lighting for 47 songs", "Soft moving light replaces the floating icons. The 25 handmade shows stay as they were.", "party_lyrics_shows"),
             fixed("Syllables and pauses", "Timed syllables guide the highlight and pausing stops the lyrics at any refresh rate."),
             new("Party lyrics by genre", "A song without a show of its own wears its genre's look: rock, metal, hip-hop, pop and more.", "party_lyrics_genres"),
@@ -1273,14 +1274,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics_verse",
         title: "Automatic Verse layouts",
-        what: "Automatic chooses a layout for the song and avoids the one you just saw. Cool & Fresh puts Ship over a turquoise tide. The Chain pairs Glide with warm light. If the last song used the same layout, the next one has a second choice.",
+        what: "Automatic changes the layout every 2–4 sung lines. A chorus gets its own look each time it returns. Cool & Fresh can open in Ship and switch to Fisheye Visual over the same turquoise light. A new track avoids the last layout you saw. The 25 handmade shows keep their own choreography.",
         say: &["Jay, party lyrics in the automatic style.", "Jay, party lyrics in the Hinge style.", "Jay, party lyrics in the Highlighter style."],
-        know: "Under LOOK, choose Automatic in Party lyrics style, or select a layout by name to keep it. The 31 Verse layouts keep their own marks, frames and highlights. A seek or a move to another screen keeps your layout.",
+        know: "Under LOOK, choose Automatic in Party lyrics style, or select a layout by name to keep it. The 31 Verse layouts keep their own marks, frames and highlights. Seeking takes you to the layout for that line, even after moving to another screen.",
     },
     Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
-        what: "Say \"party lyrics\" and the song fills a monitor with its words as they are sung. Automatic selects a show or a Verse layout for each recording. You can keep a favourite style or palette, or ask for all styles in turn. During a break three lights count down to the next phrase. If no music is playing, he starts the playlist named in your party lyrics protocol.",
+        what: "Say \"party lyrics\" and the song fills a monitor with its words as they are sung. Automatic selects a show or rotates Verse layouts through the song. You can keep a favourite style or palette, or ask for all styles in turn. During a break three lights count down to the next phrase. If no music is playing, he starts the playlist named in your party lyrics protocol.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in the Torque style.", "Jay, next lyrics style.", "Jay, party lyrics in all styles.", "Jay, party lyrics in changing styles.", "Jay, party lyrics in neon colours.", "Jay, party lyrics colours from the cover.", "Jay, the lyrics are too late.", "Jay, party lyrics 200 ms earlier for every song.", "Jay, reset the lyrics timing.", "Jay, show the lyrics timing.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
         know: "The words come from the lyrics Sonora keeps on this PC, else from the Better Lyrics service (it is sent the song's title, artist and length), lrclib.net and NetEase's music.163.com (title and artist), must fit the song's title, artist and length within two seconds, and are kept on this PC. As a song plays he hears where its words begin, moves the lyrics to fit, mostly within the first lines, and keeps that for the next time. Where they are timed by the line alone, Whisper listens along as well, on this PC and never while a game runs, and finds when each word is sung. They follow the player's own clock, Sonora or Spotify and the like, not a browser. The colours are read from the cover the player hands out; without one a song takes one of four sets: ember, haze, clear or neon (a fifth, paper, is red and gold on white). While they show, S goes to the next style, C to the next colours, E switches the words' effects, the left and right arrows move them by 50 ms (with Shift for every song), Backspace puts them back, D shows their timing and Escape ends them. A song with no timed words shows its title. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package).",
     },
@@ -1302,7 +1303,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics_genres",
         title: "Party lyrics by genre",
-        what: "Rock, metal, hip-hop, pop, electronic, indie and film music each get their own lighting and choice of layouts. The cover tints the light. The artist, title and speed of the singing help him choose a layout that keeps the words readable.",
+        what: "Rock, metal, hip-hop, pop, electronic, indie and film music each get their own lighting and choice of layouts. The cover tints the light. The artist, title and speed of the singing help him choose a sequence of layouts that keeps the words readable.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in changing styles."],
         know: "If the genre is unknown he picks from all 31 layouts and uses the cover for colour. A style or colours you keep come first, as they do for a song with a show of its own, and \"party lyrics in changing styles\" brings the genre's look back.",
     },

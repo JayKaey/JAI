@@ -617,9 +617,12 @@ now playing" (or its row under SCREENS) and comes back with "show the now playin
 "Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
 fills a whole monitor with the words of the song that plays, in time with the singing, like a lyric
 video (`party_lyrics.rs` and `gui_party.rs`). Under LOOK, **Party lyrics style → Automatic**
-chooses a show for the recording or one of 31 Verse layouts for the song. It skips the previous
-layout when the next track starts. A seek, a change of monitor or better word timings keep the
-current choice. You can also name a layout to keep it across tracks.
+keeps the 25 handmade shows intact. For every other recording it selects a sequence from 31
+Verse layouts. The layout changes every 2–4 sung lines, with a separate look for a chorus
+detected from repeated lines. A section boundary can shorten a group. A long line keeps its
+layout even when it takes several screens. Seeking returns to that line's layout. Moving to a
+different monitor or refining word times keeps the sequence. The next song avoids the last
+layout shown. Choose a layout by name to keep it through the song and across tracks.
 
 The layouts follow the [Verse preview gallery](https://voxelwall.app/verse#verse-styles).
 Their type and motion are drawn locally in Rust. The previews show the results but do not
@@ -721,8 +724,8 @@ its words do (`gui_party_breaks.rs`). No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
 
-The other 47 Focus songs each pair a Verse layout with a second choice for consecutive tracks
-and a distinct combination of lighting, colours, direction and drift (`party_scenes.rs`). The
+The other 47 Focus songs each have a preferred pair of Verse layouts, further layouts for
+later lines and a distinct combination of lighting, colours, direction and drift (`party_scenes.rs`). The
 47 first choices cover all 31 layouts. Cool & Fresh pairs Ship with turquoise light, for example.
 `gui_party_kit.rs` paints a moving gradient with darker edges and room for the type in the middle.
 Only the layout's own effects appear over the light.

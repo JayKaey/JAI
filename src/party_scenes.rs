@@ -1,5 +1,5 @@
-//! One lighting composition and a preferred lyric preset for each recording. The second choice
-//! is used only when the previous track already wore the first. Neither owns any lyric text.
+//! One lighting composition and the preferred first two layouts for each recording. The pair
+//! swaps if the previous track ended on the first. Neither owns any lyric text.
 
 use crate::party_shows::Show;
 use crate::party_styles::{Air, Look, Rgb, Type};
