@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-20",
         name: "A lighter J.A.I. and changing party lyrics",
         entries: &[
+            fixed("When an audio device disconnects", "He closes the failed stream before waiting to retry, freeing the processor straight away."),
+            better("Less CPU while audio is idle", "The speaker and call output wake when a device changes, even during a retry."),
             better("Less work while listening", "Sound wakes the listener. He still checks every frame for speech."),
             better("Less memory to load his voice", "He loads one stage at a time and reuses 42 common replies across compatible updates."),
             better("Quicker commands", "He keeps an index of the words for each tool and updates it when a skill changes."),

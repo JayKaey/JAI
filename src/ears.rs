@@ -759,11 +759,17 @@ pub fn now_ms() -> u64 {
     CLOCK.elapsed().as_millis() as u64
 }
 
-/// Marks a sound stream as failed: true the first time alone, so its fault is logged once.
-/// (ALSA's worker reports a device that is gone without a pause: 34,000 lines in half a second
-/// at a login, 2026-12-05.)
-pub fn first_fault(failed: &AtomicBool) -> bool {
-    !failed.swap(true, Ordering::AcqRel)
+/// ALSA can report a lost device in a tight loop. Wake the thread that owns the
+/// stream on the first error so it can close it, even if opening hasn't returned yet.
+pub(crate) fn stream_fault(failed: Arc<AtomicBool>) -> impl Fn() -> bool {
+    let owner = std::thread::current();
+    move || {
+        let first = !failed.swap(true, Ordering::AcqRel);
+        if first {
+            owner.unpark();
+        }
+        first
+    }
 }
 
 /// True the first time a device name is reported as missing: a stale saved name (another OS's)
@@ -1217,6 +1223,7 @@ where
     f32: FromSample<T>,
 {
     let channels = config.channels.max(1) as usize;
+    let first_fault = stream_fault(failed);
     device.build_input_stream(
         config,
         move |data: &[T], _: &cpal::InputCallbackInfo| {
@@ -1251,7 +1258,7 @@ where
             alive.ready();
         },
         move |err| {
-            if first_fault(&failed) {
+            if first_fault() {
                 warn!("[MIC] Stream error on '{name}': {err}");
             }
         },
@@ -1311,7 +1318,6 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
     // The phone gives him the microphone once Sir has allowed it.
     #[cfg(target_os = "android")]
     crate::android::hear();
-    let failed = Arc::new(AtomicBool::new(false));
     // (Each delivery of sound counts here: a stream that stops delivering without an error, as
     // one through a sound server that restarted does, is opened again.)
     let alive = Arc::new(Deliveries { count: AtomicU64::new(0), reader });
@@ -1329,6 +1335,7 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
         }
         warned_empty = false;
 
+        let failed = Arc::new(AtomicBool::new(false));
         let mut streams = Vec::new();
         let mut feeds = Vec::new();
         for (device, name) in &devices {
@@ -1348,16 +1355,13 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
             return;
         }
         alive.reader.unpark();
-        failed.store(false, Ordering::Release);
         // (His chosen microphone can come after J.A.I., as at login: on another one, it is looked
         // for every few seconds and taken once it is there.)
         let missing = requested.filter(|p| chosen_at(devices.iter().map(|(_, n)| n.as_str()), p).is_none());
         let mut looked = Instant::now();
         let mut heard = (alive.count.load(Ordering::Relaxed), Instant::now());
         while !controls.device_switch.swap(false, Ordering::AcqRel) {
-            if failed.swap(false, Ordering::AcqRel) {
-                warn!("[MIC] Input stream failed (device unplugged?); reopening.");
-                std::thread::sleep(Duration::from_millis(500));
+            if failed.load(Ordering::Acquire) {
                 break;
             }
             let count = alive.count.load(Ordering::Relaxed);
@@ -1381,9 +1385,14 @@ fn mic_thread(controls: Arc<AudioControls>, feeds_tx: mpsc::Sender<Vec<DeviceFee
                     break;
                 }
             }
-            std::thread::sleep(Duration::from_millis(100));
+            std::thread::park_timeout(Duration::from_millis(100));
         }
+        let retry = failed.load(Ordering::Acquire);
         drop(streams);
+        if retry {
+            warn!("[MIC] Input stream failed (device unplugged?); reopening.");
+            std::thread::sleep(Duration::from_millis(500));
+        }
     }
 }
 
@@ -1741,8 +1750,13 @@ mod stream_tests {
 
     #[test]
     fn a_streams_fault_is_said_once() {
-        let failed = AtomicBool::new(false);
-        assert!(first_fault(&failed), "the first fault is not said");
-        assert!((0..1000).all(|_| !first_fault(&failed)) && failed.load(Ordering::Acquire), "said again, or not marked");
+        let failed = Arc::new(AtomicBool::new(false));
+        let first = stream_fault(failed.clone());
+        let second = stream_fault(failed.clone());
+        assert!(first());
+        assert!((0..1000).all(|_| !second()) && failed.load(Ordering::Acquire));
+        let reopened = Arc::new(AtomicBool::new(false));
+        assert!(!first() && !reopened.load(Ordering::Acquire));
+        assert!(stream_fault(reopened)());
     }
 }

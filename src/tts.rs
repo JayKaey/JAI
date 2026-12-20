@@ -1422,7 +1422,7 @@ struct Output {
     flush: Arc<AtomicBool>,
     volume: Arc<AtomicU8>,
     switch: AtomicBool,
-    failed: Arc<AtomicBool>,
+    worker: std::sync::OnceLock<std::thread::Thread>,
     requested: Mutex<Option<String>>,
     active: Mutex<String>,
     /// The Discord copy of his voice: open only on the device asked for (never the default
@@ -1439,11 +1439,41 @@ impl Output {
             flush: Arc::new(AtomicBool::new(false)),
             volume,
             switch: AtomicBool::new(false),
-            failed: Arc::new(AtomicBool::new(false)),
+            worker: std::sync::OnceLock::new(),
             requested: Mutex::new(requested),
             active: Mutex::new("—".into()),
             mirror,
             level: if mirror { &MIRROR_LEVEL } else { &OUTPUT_LEVEL },
+        }
+    }
+
+    fn request(&self, name: Option<String>) {
+        *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = name;
+        self.switch.store(true, Ordering::Release);
+        if let Some(worker) = self.worker.get() {
+            worker.unpark();
+        }
+    }
+
+    /// True for a failed stream, false for a change requested by the user.
+    fn wait_for_disconnect(&self, fault: &AtomicBool) -> bool {
+        while !self.switch.load(Ordering::Acquire) && !fault.load(Ordering::Acquire) {
+            std::thread::park();
+        }
+        !self.switch.swap(false, Ordering::AcqRel)
+    }
+
+    /// A new selection interrupts a retry. A leftover wake from a failed stream
+    /// must not shorten the backoff.
+    fn wait_for_device(&self, delay: Option<Duration>) {
+        let start = Instant::now();
+        while !self.switch.swap(false, Ordering::AcqRel) {
+            if let Some(delay) = delay {
+                let Some(left) = delay.checked_sub(start.elapsed()) else { break };
+                std::thread::park_timeout(left);
+            } else {
+                std::thread::park();
+            }
         }
     }
 
@@ -1555,6 +1585,7 @@ where
     if own {
         VOICED_RATE.store(rate, Ordering::Relaxed);
     }
+    let first_fault = crate::ears::stream_fault(failed);
     device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
@@ -1617,7 +1648,9 @@ where
         move |err| {
             // At most one line per 5 s, however often ALSA reports a gone device (34,000 lines, 2026-12-05).
             static LAST_WARN: Mutex<Option<Instant>> = Mutex::new(None);
-            crate::ears::first_fault(&failed);
+            if !first_fault() {
+                return;
+            }
             let mut last = LAST_WARN.lock().unwrap_or_else(|e| e.into_inner());
             if last.map_or(true, |t| t.elapsed() >= Duration::from_secs(5)) {
                 *last = Some(Instant::now());
@@ -1635,30 +1668,26 @@ fn reopen_delay(quick_fails: &mut u32, lived: Duration) -> Duration {
 }
 
 fn speaker_thread(out: Arc<Output>) {
+    out.worker.get_or_init(std::thread::current);
     let mut quick_fails = 0u32;
     loop {
         let preferred = out.requested.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let selected = if out.mirror { preferred.as_deref().and_then(find_output_device) } else { select_output_device(preferred.as_deref()) };
         if out.mirror && selected.is_none() {
             // The Discord copy: only on the device asked for; idle until one is (or it appears).
-            *out.active.lock().unwrap_or_else(|e| e.into_inner()) = "—".into();
-            MIRROR_LEVEL.store(0, Ordering::Relaxed);
-            let since = Instant::now();
-            while !out.switch.swap(false, Ordering::AcqRel) && (preferred.is_none() || since.elapsed() < Duration::from_secs(5)) {
-                std::thread::sleep(Duration::from_millis(100));
-            }
+            out.wait_for_device(preferred.map(|_| Duration::from_secs(5)));
             continue;
         }
         let Some((device, name)) = selected else {
             warn!("[TTS] No audio output device; retrying in 2 s.");
-            std::thread::sleep(Duration::from_secs(2));
+            out.wait_for_device(Some(Duration::from_secs(2)));
             continue;
         };
         let supported = match device.default_output_config() {
             Ok(c) => c,
             Err(e) => {
                 warn!("[TTS] Output device '{name}' unusable: {e}");
-                std::thread::sleep(Duration::from_secs(2));
+                out.wait_for_device(Some(Duration::from_secs(2)));
                 continue;
             }
         };
@@ -1667,7 +1696,8 @@ fn speaker_thread(out: Arc<Output>) {
         let format = supported.sample_format();
         let config: cpal::StreamConfig = supported.into();
         let (producer, consumer) = HeapRb::<f32>::new(rate as usize * 30).split();
-        let (flush, volume, failed, level) = (Arc::clone(&out.flush), Arc::clone(&out.volume), Arc::clone(&out.failed), out.level);
+        let fault = Arc::new(AtomicBool::new(false));
+        let (flush, volume, failed, level) = (Arc::clone(&out.flush), Arc::clone(&out.volume), Arc::clone(&fault), out.level);
         let bed = !out.mirror;
         let stream = match format {
             SampleFormat::F32 => build_output::<f32>(&device, &config, consumer, flush, volume, failed, level, bed),
@@ -1677,7 +1707,7 @@ fn speaker_thread(out: Arc<Output>) {
             SampleFormat::F64 => build_output::<f64>(&device, &config, consumer, flush, volume, failed, level, bed),
             other => {
                 warn!("[TTS] Unsupported output sample format {other:?} on '{name}'");
-                std::thread::sleep(Duration::from_secs(2));
+                out.wait_for_device(Some(Duration::from_secs(2)));
                 continue;
             }
         };
@@ -1685,32 +1715,32 @@ fn speaker_thread(out: Arc<Output>) {
             Ok(s) => s,
             Err(e) => {
                 warn!("[TTS] Could not open output on '{name}': {e}");
-                std::thread::sleep(Duration::from_secs(2));
+                out.wait_for_device(Some(Duration::from_secs(2)));
                 continue;
             }
         };
         if let Err(e) = stream.play() {
+            drop(stream);
             warn!("[TTS] Could not start output on '{name}': {e}");
-            std::thread::sleep(Duration::from_secs(2));
+            out.wait_for_device(Some(Duration::from_secs(2)));
             continue;
         }
         out.device_rate.store(rate, Ordering::Release);
         *out.producer.lock().unwrap_or_else(|e| e.into_inner()) = Some(producer);
         *out.active.lock().unwrap_or_else(|e| e.into_inner()) = name.clone();
-        out.failed.store(false, Ordering::Release);
         let opened = Instant::now();
         info!("[TTS] {} output: '{name}' ({rate} Hz, {channels} ch, {format:?})", if out.mirror { "Discord voice" } else { "Speaker" });
 
-        while !out.switch.swap(false, Ordering::AcqRel) {
-            if out.failed.swap(false, Ordering::AcqRel) {
-                warn!("[TTS] Output stream failed (device removed?); reopening.");
-                std::thread::sleep(reopen_delay(&mut quick_fails, opened.elapsed()));
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(100));
-        }
+        let retry = out.wait_for_disconnect(&fault);
         *out.producer.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        // A failed ALSA stream can still run its error callback at full speed.
         drop(stream);
+        out.level.store(0, Ordering::Relaxed);
+        *out.active.lock().unwrap_or_else(|e| e.into_inner()) = "—".into();
+        if retry {
+            warn!("[TTS] Output stream failed (device removed?); reopening.");
+            out.wait_for_device(Some(reopen_delay(&mut quick_fails, opened.elapsed())));
+        }
     }
 }
 
@@ -1721,6 +1751,49 @@ fn speaker_thread(out: Arc<Output>) {
 #[cfg(test)]
 mod reopen_tests {
     use super::*;
+
+    #[test]
+    fn a_device_change_wakes_the_mirror_and_interrupts_a_retry() {
+        let out = Arc::new(Output::new(None, Arc::new(AtomicU8::new(100)), true));
+        let mirror = Arc::clone(&out);
+        let (ready, step) = mpsc::channel();
+        let join = std::thread::spawn(move || {
+            mirror.worker.get_or_init(std::thread::current);
+            ready.send(()).unwrap();
+            mirror.wait_for_device(None);
+            assert_eq!(mirror.requested.lock().unwrap().as_deref(), Some("Test speaker"));
+            let fault = Arc::new(AtomicBool::new(false));
+            let report = crate::ears::stream_fault(fault.clone());
+            assert!(std::thread::spawn(report).join().unwrap());
+            assert!(mirror.wait_for_disconnect(&fault));
+            ready.send(()).unwrap();
+            mirror.wait_for_device(Some(Duration::from_secs(30)));
+            assert!(mirror.requested.lock().unwrap().is_none());
+            ready.send(()).unwrap();
+            assert!(!mirror.wait_for_disconnect(&AtomicBool::new(false)));
+            ready.send(()).unwrap();
+        });
+        let next = || step.recv_timeout(Duration::from_secs(3)).unwrap();
+        next();
+        out.request(Some("Test speaker".into()));
+        next();
+        out.request(None);
+        next();
+        out.request(Some("New speaker".into()));
+        next();
+        join.join().unwrap();
+    }
+
+    #[test]
+    fn a_stale_wake_cannot_skip_the_retry_delay() {
+        let out = Output::new(None, Arc::new(AtomicU8::new(100)), false);
+        let delay = Duration::from_millis(10);
+        let start = Instant::now();
+        std::thread::current().unpark();
+        out.wait_for_device(Some(delay));
+        assert!(start.elapsed() >= delay);
+    }
+
     #[test]
     fn reopen_backs_off_and_resets() {
         let mut n = 0;
@@ -2035,16 +2108,14 @@ impl TtsController {
 
     pub fn set_output_device(&self, name: Option<String>) {
         let name = name.filter(|n| !n.trim().is_empty() && !n.eq_ignore_ascii_case("auto"));
-        *self.inner.output.requested.lock().unwrap_or_else(|e| e.into_inner()) = name;
-        self.inner.output.switch.store(true, Ordering::Release);
+        self.inner.output.request(name);
     }
 
     /// Also plays his voice on `name` (the output that reaches Sir's Discord call; resampled to
     /// that device), or stops doing so. The normal speaker keeps playing either way.
     pub fn set_mirror_device(&self, name: Option<String>) {
         let name = name.filter(|n| !n.trim().is_empty());
-        *self.inner.mirror.requested.lock().unwrap_or_else(|e| e.into_inner()) = name;
-        self.inner.mirror.switch.store(true, Ordering::Release);
+        self.inner.mirror.request(name);
     }
 
     /// The device the Discord copy of his voice plays on ("—" while there is none).
