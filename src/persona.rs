@@ -288,31 +288,13 @@ impl PersonaStream {
     }
 
     pub fn push(&mut self, token: &str) -> String {
+        let mut out = String::new();
         self.held.push_str(token);
-        // The last sentence end followed by whitespace (or a newline).
-        let bytes = self.held.as_bytes();
-        let mut cut = None;
-        for i in 0..bytes.len() {
-            let end = matches!(bytes[i], b'.' | b'!' | b'?') && bytes.get(i + 1).is_some_and(|b| *b == b' ' || *b == b'\n');
-            if end || bytes[i] == b'\n' {
-                cut = Some(i + 1);
-            }
+        while let Some(at) = crate::anti_repeat::speech_break(&self.held) {
+            let ready: String = self.held.drain(..at).collect();
+            out.push_str(&self.finish(&ready));
         }
-        // A long clause without punctuation goes out at a word boundary, unless it ends on "Sir"
-        // (the next word decides how that is phrased).
-        if cut.is_none() && self.held.split_whitespace().count() >= 14 && self.held.ends_with(' ') {
-            let last = self.held.split_whitespace().last().unwrap_or("").trim_matches(|c: char| !c.is_alphabetic()).to_lowercase();
-            if !matches!(last.as_str(), "sir" | "sirs" | "the") {
-                cut = Some(self.held.len());
-            }
-        }
-        match cut {
-            Some(at) => {
-                let ready: String = self.held.drain(..at).collect();
-                self.finish(&ready)
-            }
-            None => String::new(),
-        }
+        out
     }
 
     pub fn flush(&mut self) -> String {
@@ -535,6 +517,31 @@ mod tests {
         assert_eq!(plain_maths(r"\[t = \frac{v}{g}\]"), "t = (v)/(g)");
         assert_eq!(plain_maths(r"about 9.9 \text{m/s}"), "about 9.9 m/s");
         assert_eq!(plain_maths("No maths here."), "No maths here.");
+    }
+
+    #[test]
+    fn speech_starts_at_a_checked_pause_while_more_words_are_coming() {
+        use crate::tts::{ClauseSplitter, MetaStreamFilter};
+        for line in [
+            "The engine runs at 3.5 GHz.",
+            "The little wooden boat reached the other side of the river just before the sun came up;",
+        ] {
+            let mut meta = MetaStreamFilter::new();
+            let mut persona = PersonaStream::new();
+            let mut ground = crate::intent_engine::GroundingFilter::new();
+            let mut gate = crate::anti_repeat::SentenceGate::new(Vec::new(), false);
+            let mut voice = ClauseSplitter::new();
+            let mut feed = |token: &str| {
+                let part = persona.push(&meta.push(token));
+                voice.push(&gate.push(&ground.push(&part)))
+            };
+            for ch in line.chars() {
+                assert!(feed(&ch.to_string()).is_empty());
+            }
+            assert!(feed(" ").is_empty());
+            assert_eq!(feed("Then"), [line]);
+            assert_eq!(persona.flush(), "Then");
+        }
     }
 
     #[test]

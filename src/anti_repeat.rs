@@ -150,13 +150,9 @@ pub fn split_sentences(text: &str) -> Vec<String> {
 /// End (exclusive, after the following whitespace) of the first complete sentence in `s`. A
 /// full stop needs one character of look-ahead ("3.5", "e.g.").
 fn sentence_end(s: &str) -> Option<usize> {
-    let chars: Vec<(usize, char)> = s.char_indices().collect();
-    for (k, &(i, c)) in chars.iter().enumerate() {
-        if !matches!(c, '.' | '!' | '?' | '\n' | '…') {
-            continue;
-        }
-        let next = chars.get(k + 1).map(|&(_, n)| n);
-        if c != '\n' && !next.is_some_and(char::is_whitespace) {
+    for (i, c) in s.char_indices().filter(|(_, c)| matches!(c, '.' | '!' | '?' | '\n' | '…')) {
+        let rest = &s[i + c.len_utf8()..];
+        if c != '\n' && !rest.starts_with(char::is_whitespace) {
             continue;
         }
         if c == '.' {
@@ -165,13 +161,21 @@ fn sentence_end(s: &str) -> Option<usize> {
                 continue;
             }
         }
-        let mut end = i + c.len_utf8();
-        while let Some(ch) = s[end..].chars().next().filter(|ch| ch.is_whitespace()) {
-            end += ch.len_utf8();
-        }
-        return Some(end);
+        return Some(s.len() - rest.trim_start().len());
     }
     None
+}
+
+/// Keep the space that confirms a pause. The voice needs that look-ahead too.
+/// A long clause at a semicolon can be checked and spoken before its sentence ends.
+pub(crate) fn speech_break(s: &str) -> Option<usize> {
+    let end = sentence_end(s);
+    if let Some((clause, _)) = s[..end.unwrap_or(s.len())].split_once("; ") {
+        if clause.split_whitespace().nth(13).is_some() {
+            return Some(clause.len() + 2);
+        }
+    }
+    end
 }
 
 /// Sentences that carry an answer of their own ("Yes, Sir.", "I'm afraid not.") are never

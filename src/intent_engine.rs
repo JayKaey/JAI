@@ -558,19 +558,11 @@ pub fn unbacked_claim(sentence: &str, tools_run: &[String]) -> bool {
     !found.iter().all(|f| tools_run.iter().any(|t| family_tools(*f).contains(&t.as_str())))
 }
 
-/// First words after which a sentence is held until it ends (it may be a claim).
-const HOLD_OPENERS: [&str; 30] = [
-    "i", "i've", "i'm", "i'll", "i’ve", "i’m", "i’ll", "opening", "closing", "creating", "launching", "starting", "moving", "lowering", "raising", "playing", "got",
-    "right", "alright", "okay", "ok", "sure", "certainly", "of", "very", "done", "shall", "should", "absolutely", "understood",
-];
-
-/// Streams the model's text sentence by sentence and drops unbacked action claims. Sentences
-/// that cannot be a claim pass at once (no added latency).
+/// Check each complete piece from the persona filter, including passive claims
+/// and claims after an ordinary opening. Never let one check carry into the next.
 #[derive(Debug, Default)]
 pub struct GroundingFilter {
     buf: String,
-    /// The current sentence: Some(true) passes through, Some(false) is held.
-    pass: Option<bool>,
     tools_run: Vec<String>,
     dropped: Vec<String>,
 }
@@ -595,45 +587,22 @@ impl GroundingFilter {
         &self.dropped
     }
 
-    fn judge(&mut self, sentence: String, out: &mut String) {
-        if self.pass != Some(true) && unbacked_claim(&sentence, &self.tools_run) {
-            info!("[GROUND] Withheld an unbacked claim: '{}'", sentence.trim());
-            self.dropped.push(sentence.trim().to_string());
+    fn release(&mut self, end: usize, out: &mut String) {
+        let piece = &self.buf[..end];
+        if unbacked_claim(piece, &self.tools_run) {
+            info!("[GROUND] Withheld an unbacked claim: '{}'", piece.trim());
+            self.dropped.push(piece.trim().to_string());
         } else {
-            out.push_str(&sentence);
+            out.push_str(piece);
         }
-        self.pass = None;
+        self.buf.drain(..end);
     }
 
     pub fn push(&mut self, text: &str) -> String {
         let mut out = String::new();
         self.buf.push_str(text);
-        loop {
-            let chars: Vec<(usize, char)> = self.buf.char_indices().collect();
-            let end = chars.windows(2).find(|w| matches!(w[0].1, '.' | '!' | '?') && w[1].1.is_whitespace()).map(|w| w[1].0);
-            match end {
-                Some(at) => {
-                    let sentence: String = self.buf[..at].to_string();
-                    self.buf = self.buf[at..].to_string();
-                    if self.pass == Some(true) {
-                        out.push_str(&sentence);
-                        self.pass = None;
-                    } else {
-                        self.judge(sentence, &mut out);
-                    }
-                }
-                None => break,
-            }
-        }
-        if self.pass.is_none() {
-            let first = self.buf.split_whitespace().next().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric() && c != '\'' && c != '’').to_lowercase());
-            let enough = self.buf.split_whitespace().count() >= 2 || self.buf.trim().len() >= 12;
-            if let Some(first) = first.filter(|_| enough) {
-                self.pass = Some(!HOLD_OPENERS.contains(&first.as_str()));
-            }
-        }
-        if self.pass == Some(true) {
-            out.push_str(&std::mem::take(&mut self.buf));
+        while let Some(at) = crate::anti_repeat::speech_break(&self.buf) {
+            self.release(at, &mut out);
         }
         out
     }
@@ -641,14 +610,8 @@ impl GroundingFilter {
     /// The rest of the round.
     pub fn flush(&mut self) -> String {
         let mut out = String::new();
-        let rest = std::mem::take(&mut self.buf);
-        if self.pass == Some(true) {
-            out.push_str(&rest);
-            self.pass = None;
-        } else if !rest.trim().is_empty() {
-            self.judge(rest, &mut out);
-        } else {
-            out.push_str(&rest);
+        if !self.buf.is_empty() {
+            self.release(self.buf.len(), &mut out);
         }
         out
     }
@@ -1820,6 +1783,18 @@ mod tests {
         assert_eq!(history_start(&history, true), 7);
         assert_eq!(history_start(&history, false), 2);
         assert_eq!(history_start(&history[..3], false), 0);
+    }
+
+    #[test]
+    fn grounding_checks_each_claim_even_after_a_plain_opener() {
+        let mut g = GroundingFilter::new();
+        assert_eq!(g.push("The file is ready. "), "The file is ready. ");
+        assert!(g.push("Your browser has been ").is_empty());
+        assert!(g.push("launched. I have paused the music.").is_empty());
+        assert!(g.flush().is_empty());
+        assert_eq!(g.dropped(), ["Your browser has been launched.", "I have paused the music."]);
+        g.note_tool("control_music");
+        assert_eq!(g.push("Your music has been paused. "), "Your music has been paused. ");
     }
 
     #[test]

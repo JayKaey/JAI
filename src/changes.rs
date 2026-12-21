@@ -95,6 +95,8 @@ pub const RELEASES: &[Release] = &[
         name: "Making things, everyday questions and lighter games",
         entries: &[
             better("Lighter speech", "J.A.I. uses less CPU time to speak with the same voice while you play."),
+            better("Earlier answers", "He can start speaking at a natural pause while the rest of his answer is still coming."),
+            fixed("Checking each action", "He checks later sentences too before saying he opened an app or paused your music."),
             fixed("Gaming with J.A.I.", "Your game keeps the keyboard when J.A.I. starts."),
             better("Fullscreen games", "His voice stays on. His animation moves to a second screen or pauses on a single screen."),
             better_see("Speaking light", "A bright line and finer strands move with his voice in the colours of your theme.", "voice_waves"),
