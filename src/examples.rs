@@ -127,7 +127,10 @@ fn hashed(kind: u8, piece: &str) -> u64 {
 /// mistyped by a letter still shares most of its triples).
 fn pieces(text: &str, weight: f32, into: &mut HashMap<u64, f32>) {
     for word in crate::ear::words(text) {
-        *into.entry(hashed(0, &word)).or_default() += weight;
+        // A title repeated on both sides of a comparison is still only one
+        // clue. Count its triples once too, keeping the original over aliases.
+        let std::collections::hash_map::Entry::Vacant(first) = into.entry(hashed(0, &word)) else { continue };
+        first.insert(weight);
         if word.chars().nth(3).is_some() {
             let letters = format!("^{word}$");
             let offsets = letters.char_indices().map(|(i, _)| i);
@@ -472,7 +475,8 @@ impl Brief {
         // What begins with a word of talking is the conversation's unless a tool plainly is
         // meant ("tell me a joke" shared its "tell me" with an order and came back as a rule
         // for when he hears a joke; "tell me what is on my calendar" is a rule's anyway).
-        let talks = crate::ear::words(text).first().is_some_and(|first| TALKING.contains(&first.as_str()));
+        let words = crate::ear::words(text);
+        let talks = words.first().is_some_and(|first| TALKING.contains(&first.as_str()));
         // (An order may follow a remark: "I can't hear anything, make it louder".)
         if !talks && text.split([',', ';', '.', '!']).any(crate::did_you_mean::looks_like_an_order) {
             return self.likely >= WORTH_ORDER;
@@ -481,7 +485,6 @@ impl Brief {
         // screen time of today, live, 2026-12-01: it shares "today" with that order and with the
         // tool's values): only an order that is very near makes it one of his. Any other remark
         // or question needs an order that is near, or a tool that is likely and named.
-        let words = crate::ear::words(text);
         let to_him = words.iter().any(|w| ["you", "your", "youre", "yourself", "du", "dich", "dir", "dein", "deine"].contains(&w.as_str()));
         let near = self.best >= (if to_him { WORTH_LIKELY } else { WORTH });
         words.len() >= 3 && (near || (!to_him && self.named && self.likely >= WORTH_LIKELY))
@@ -665,6 +668,16 @@ mod tests {
 
     fn tools_shown(said: &str) -> Vec<String> {
         brief(said, &crate::tools::definitions_with(Vec::new())).tools
+    }
+
+    #[test]
+    fn a_repeated_name_does_not_outweigh_the_request() {
+        let mut once = HashMap::new();
+        pieces("which camera is better, red or blue?", 1.0, &mut once);
+        let mut repeated = HashMap::new();
+        pieces("which camera is better, red camera or blue CAMERA?", 1.0, &mut repeated);
+        pieces("camera", 0.5, &mut repeated);
+        assert_eq!(once, repeated);
     }
 
     #[test]

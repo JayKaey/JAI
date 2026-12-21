@@ -109,6 +109,7 @@ pub const RELEASES: &[Release] = &[
             better("Lighter voice synthesis", "The CPU voice spends less time waiting between steps on an eight-core, 16-thread PC."),
             better("Lighter system checks", "Linux checks the running game first and reads CPU speeds on one thread."),
             fixed("Minecraft game detection", "Linux recognises the game even when its launcher hides the path to Java."),
+            fixed("Comparisons in conversation", "Repeating a title in a question no longer makes a command more likely."),
             fixed("Quiet audio tails", "Filters settle after sound ends without slowing the next quiet phrase."),
         ],
     },
