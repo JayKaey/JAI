@@ -18,9 +18,9 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 ## Try saying
 
 - “Jay, set a timer for ten minutes.”
-- “Jay, turn down the volume in Firefox.”
+- While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” Later, say “Jay, the party is over.”
-- “Jay, check my latest STL.”
+- Save a 3D model in Downloads, then say “Jay, check my latest STL.”
 - “Jay, show the ESP32 wiring for a DHT22 and an OLED.”
 
 Say **“Jay, open the Feature Lab”** to browse more commands, or **“Jay, open settings”** to change how he listens and looks.

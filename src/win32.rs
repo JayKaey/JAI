@@ -786,17 +786,8 @@ pub fn foreground_is_fullscreen() -> bool {
         if matches!(class.as_str(), "Progman" | "WorkerW" | "Shell_TrayWnd") {
             return false;
         }
-        let mut rect = RECT::default();
-        if GetWindowRect(hwnd, &mut rect).is_err() {
-            return false;
-        }
-        let monitor = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
-        let mut info = MONITORINFO { cbSize: std::mem::size_of::<MONITORINFO>() as u32, ..Default::default() };
-        if !GetMonitorInfoW(monitor, &mut info).as_bool() {
-            return false;
-        }
-        let m = info.rcMonitor;
-        rect.left <= m.left && rect.top <= m.top && rect.right >= m.right && rect.bottom >= m.bottom
+        // With an auto-hidden taskbar a maximised window can span the monitor too.
+        !IsZoomed(hwnd).as_bool() && covers_monitor(hwnd.0)
     }
 }
 

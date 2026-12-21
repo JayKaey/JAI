@@ -1123,7 +1123,7 @@ pub fn look_at(emblem: [i32; 4]) {
 
 #[cfg(not(windows))]
 pub fn look_at(emblem: [i32; 4]) {
-    look(emblem, &lying_on_it());
+    look(emblem, &crate::plasma::covering());
 }
 
 /// Keeps what the `windows` lying on the `emblem` (each left, top, right, bottom) make of it:
@@ -1184,20 +1184,7 @@ pub fn covered_share(rect: [i32; 4]) -> f32 {
 // virtual-desktop list.
 #[cfg(not(windows))]
 pub fn covered_share(rect: [i32; 4]) -> f32 {
-    most_covered(rect, &lying_on_it())
-}
-
-/// The windows lying on his background (each left, top, right, bottom). As on Windows: every
-/// other program's, and of his own those that carry a name, never the orb; his background
-/// itself is the one kept below.
-#[cfg(not(windows))]
-fn lying_on_it() -> Vec<[i32; 4]> {
-    use crate::plasma::state;
-    let rect = |w: crate::plasma::Window| {
-        let [x, y, width, height] = w.geometry;
-        [x, y, x + width, y + height]
-    };
-    crate::plasma::windows().into_iter().filter(|w| !w.is(state::MINIMIZED) && !w.is(state::KEEP_BELOW) && !w.his_layer()).map(rect).collect()
+    most_covered(rect, &crate::plasma::covering())
 }
 
 /// The corner orb's window, by its title.

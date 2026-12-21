@@ -61,6 +61,14 @@ impl Window {
         self.pid == std::process::id() && (self.title.is_empty() || self.title == crate::wallpaper::ORB_TITLE)
     }
 
+    fn cover(&self) -> Option<[i32; 4]> {
+        if self.is(state::MINIMIZED | state::KEEP_BELOW) || self.his_layer() {
+            return None;
+        }
+        let [x, y, width, height] = self.geometry;
+        Some([x, y, x + width, y + height])
+    }
+
     /// Its program as `/proc` names it ("firefox", "Discord"; empty once it is gone).
     pub fn program(&self) -> String {
         std::fs::read_to_string(format!("/proc/{}/comm", self.pid)).map(|c| c.trim().to_string()).unwrap_or_default()
@@ -81,6 +89,16 @@ struct Inner {
     notifier: Option<(ExtIdleNotifierV1, u32)>,
     watching_idle: bool,
     idle_since: Option<Instant>,
+}
+
+impl Inner {
+    fn ready(&self) -> impl Iterator<Item = &Window> {
+        self.windows.values().map(|(_, w)| w).filter(|w| w.ready)
+    }
+
+    fn order(&self, w: &Window) -> std::cmp::Reverse<usize> {
+        std::cmp::Reverse(self.stacking.iter().position(|u| *u == w.uuid).unwrap_or(0))
+    }
 }
 
 /// How long without input before KWin calls Sir idle (the precision of `idle_seconds`).
@@ -151,17 +169,22 @@ pub fn available() -> bool {
 /// Every window KWin manages, the topmost first (J.A.I.'s own among them).
 pub fn windows() -> Vec<Window> {
     with(|inner| {
-        let mut list: Vec<Window> = inner.windows.values().map(|(_, w)| w.clone()).filter(|w| w.ready).collect();
-        let height = |w: &Window| inner.stacking.iter().position(|u| *u == w.uuid).unwrap_or(0);
-        list.sort_by_key(|w| std::cmp::Reverse(height(w)));
+        let mut list: Vec<Window> = inner.ready().cloned().collect();
+        list.sort_by_cached_key(|w| inner.order(w));
         list
     })
     .unwrap_or_default()
 }
 
-/// The window in front.
+/// Screen rectangles over the background. The HUD needs neither the titles
+/// nor the stacking order to measure how much of the emblem is visible.
+pub(crate) fn covering() -> Vec<[i32; 4]> {
+    with(|inner| inner.ready().filter_map(Window::cover).collect()).unwrap_or_default()
+}
+
+/// The window in front. During a focus change KWin can still mark two active.
 pub fn active() -> Option<Window> {
-    windows().into_iter().find(|w| w.is(state::ACTIVE))
+    with(|inner| inner.ready().filter(|w| w.is(state::ACTIVE)).min_by_key(|w| inner.order(w)).cloned()).ok().flatten()
 }
 
 fn window(inner: &Inner, uuid: &str) -> Result<OrgKdePlasmaWindow, String> {
@@ -401,6 +424,27 @@ mod tests {
         assert_eq!(key_code("0", "us"), Some(11));
         assert_eq!(key_code("banana", "us"), None);
         assert_eq!(key_code("f13", "us"), None);
+    }
+
+    #[test]
+    fn desktop_coverage_ignores_the_orb_hidden_and_background_windows() {
+        let mut w = Window { geometry: [-1200, 40, 1000, 640], ..Window::default() };
+        assert_eq!(w.cover(), Some([-1200, 40, -200, 680]));
+        for state in [state::MINIMIZED, state::KEEP_BELOW, state::MINIMIZED | state::MAXIMIZED] {
+            w.state = state;
+            assert_eq!(w.cover(), None);
+        }
+        w.state = state::FULLSCREEN;
+        w.pid = std::process::id();
+        w.title = crate::wallpaper::ORB_TITLE.into();
+        assert_eq!(w.cover(), None);
+        w.title = "J.A.I. // mixer".into();
+        assert!(w.cover().is_some());
+        let inner = Inner { stacking: vec!["back".into(), "front".into()], ..Default::default() };
+        let mut back = w.clone();
+        back.uuid = "back".into();
+        w.uuid = "front".into();
+        assert!(inner.order(&w) < inner.order(&back));
     }
 
     #[test]

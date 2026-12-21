@@ -41,11 +41,12 @@ struct Window {
     maximised: bool,
     minimised: bool,
     fullscreen: bool,
+    active: bool,
 }
 
 impl Window {
     fn his(hwnd: isize, rect: [i32; 4]) -> Self {
-        Self { who: Who::His(hwnd), rect, maximised: false, minimised: false, fullscreen: false }
+        Self { who: Who::His(hwnd), rect, maximised: false, minimised: false, fullscreen: false, active: false }
     }
 
     /// Whether it glides right now. (KWin's script is waited for: see `send`.)
@@ -217,7 +218,10 @@ fn look() {
     let home: Vec<(Window, Option<[i32; 4]>)> = back
         .iter()
         .filter(|a| monitors.iter().any(|m| meets(a.window.rect, m.rect)))
-        .filter_map(|a| now.iter().find(|w| w.who == a.window.who && (untouched(a, w) || w.on_its_way(&gliding))).map(|w| (Window { minimised: a.put.is_none(), ..w.clone() }, Some(a.window.rect))))
+        .filter_map(|a| {
+            let w = now.iter().find(|w| w.who == a.window.who && (untouched(a, w) || w.on_its_way(&gliding)))?;
+            Some((Window { minimised: a.put.is_none(), active: a.window.active, ..w.clone() }, Some(a.window.rect)))
+        })
         .collect();
     tracing::info!("[HUD] {} of {} window(s) go back to where they were", home.len(), back.len());
     for (window, to) in &home {
@@ -348,25 +352,35 @@ fn others() -> Vec<Window> {
     crate::plasma::windows()
         .into_iter()
         .filter(|w| w.pid != std::process::id() && !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR) && w.on_desktop(&here))
-        .map(|w| Window { rect: ltrb(w.geometry), maximised: w.is(state::MAXIMIZED), minimised: w.is(state::MINIMIZED), fullscreen: w.is(state::FULLSCREEN), who: Who::Other(w.uuid) })
+        .map(|w| Window { rect: ltrb(w.geometry), maximised: w.is(state::MAXIMIZED), minimised: w.is(state::MINIMIZED), fullscreen: w.is(state::FULLSCREEN), active: w.is(state::ACTIVE), who: Who::Other(w.uuid) })
         .collect()
 }
 
 #[cfg(windows)]
 fn others() -> Vec<Window> {
-    crate::win32_desktop::other_windows().into_iter().map(|(hwnd, rect, maximised, minimised)| Window { who: Who::Other(hwnd), rect, maximised, minimised, fullscreen: false }).collect()
+    crate::win32_desktop::other_windows().into_iter().map(|(hwnd, rect, maximised, minimised)| Window { who: Who::Other(hwnd), rect, maximised, minimised, fullscreen: false, active: false }).collect()
+}
+
+// KWin can leave the keyboard with the desktop after showing the brain.
+// Return it only to the original app, and only while our desktop has it.
+#[cfg(not(windows))]
+fn give_focus_back(window: &Window, front: &crate::plasma::Window) -> bool {
+    window.active && window.minimised && front.pid == std::process::id() && front.is(crate::plasma::state::KEEP_BELOW)
 }
 
 /// Sends each other program's window of `moves` (as it stands now) to its new place, gliding;
 /// None: minimised. One that is minimised and has a place to go comes up there.
 #[cfg(not(windows))]
 fn send(moves: &[(Window, Option<[i32; 4]>)]) {
-    use crate::plasma::{set_state, state::MINIMIZED};
+    use crate::plasma::{active, set_state, state};
     let mut glides = Vec::new();
     for (window, to) in moves {
         let Who::Other(id) = &window.who else { continue };
         if to.is_none() || window.minimised {
-            let _ = set_state(id, MINIMIZED, to.is_none());
+            let _ = set_state(id, state::MINIMIZED, to.is_none());
+            if to.is_some() && active().is_some_and(|front| give_focus_back(window, &front)) {
+                let _ = set_state(id, state::ACTIVE, true);
+            }
         }
         if let Some([l, t, r, b]) = to {
             glides.push(serde_json::json!({ "id": id, "x": l, "y": t, "w": r - l, "h": b - t }));
@@ -470,7 +484,7 @@ mod tests {
         let id = id.bytes().map(isize::from).sum();
         #[cfg(not(windows))]
         let id = id.to_string();
-        Window { who: Who::Other(id), rect, maximised: false, minimised: false, fullscreen: false }
+        Window { who: Who::Other(id), rect, maximised: false, minimised: false, fullscreen: false, active: false }
     }
 
     fn room(title: &str, rect: [i32; 4], new: bool) -> Room {
@@ -534,6 +548,25 @@ mod tests {
         let (left, right) = (room("Radar", [100, 100, 900, 900], false), room("Changes", [4000, 400, 4600, 1000], false));
         let browser = Window { maximised: true, ..window("browser", desk[0].work) };
         assert!(plan(&[left, right, room("Mixer", mixer, true)], &[], &[browser], &desk).is_empty());
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn closing_the_brain_hands_the_keyboard_back_unless_sir_switched_apps() {
+        let mut app = window("editor", BRAIN);
+        app.active = true;
+        app.minimised = true;
+        let mut front = crate::plasma::Window::default();
+        front.pid = std::process::id();
+        front.state = crate::plasma::state::KEEP_BELOW;
+        assert!(give_focus_back(&app, &front));
+        assert!(!give_focus_back(&Window { active: false, ..app.clone() }, &front));
+        assert!(!give_focus_back(&Window { minimised: false, ..app.clone() }, &front));
+        front.state = 0;
+        assert!(!give_focus_back(&app, &front), "one of his views is in front");
+        front.pid += 1;
+        front.state = crate::plasma::state::KEEP_BELOW;
+        assert!(!give_focus_back(&app, &front), "another desktop took focus");
     }
 
     #[test]

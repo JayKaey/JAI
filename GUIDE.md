@@ -255,6 +255,8 @@ live, selected or measured. The canvas is always black; the colour is the theme.
   slanted with the gimbal turning right over. When he speaks, the rings draw in and a bright
   line unfolds across the centre. Finer lines follow different pitches in his voice. They
   use your selected theme on the board and in the corner, then settle as his voice fades.
+  A fullscreen game keeps its screen clear. The corner animation moves to a second
+  display if one is available. On a single display it pauses until you leave fullscreen.
   His icon is that core with "J.A.I." in its
   middle; on the taskbar and in the tray it is a white "J" in its rings. It takes the colours of
   his theme: his windows, the taskbar, the tray, the start menu's entry (on KDE its button too,

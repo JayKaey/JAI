@@ -5092,7 +5092,7 @@ impl HudApp {
     }
 
     /// The whole HUD board canvas.
-    fn canvas(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, dt: f32) {
+    fn canvas(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, dt: f32, game_only: bool) {
         egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| {
             // The empty canvas moves the frameless window (not the fullscreen board, nor the one
             // that spans the monitors); a double-click toggles fullscreen.
@@ -5223,7 +5223,7 @@ impl HudApp {
             // of the board, and a frame that long took a refresh from them.)
             let mut p = ui.painter_at(stage);
             p.set_opacity(if self.corner_orb.is_home() { 1.0 } else { 1.0 - self.orb_shown });
-            if p.opacity() > 0.0 && !(board_steps_back() && crate::wallpaper::out_of_sight()) {
+            if !game_only && p.opacity() > 0.0 && !(board_steps_back() && crate::wallpaper::out_of_sight()) {
                 self.emblem.paint(&p, screen);
             }
             self.emblem_spot = (frame.centre, frame.radius, frame.rest);
@@ -5275,6 +5275,13 @@ impl HudApp {
                 }
             }
 
+            // The mic rim, live words and moving dots would keep waking the entire
+            // hidden board. Its other windows and the voice still run independently.
+            if game_only {
+                self.voice_rim = 0.0;
+                self.emblem_music = false;
+                return;
+            }
             // He heard his name: the emblem answers with a ripple (his silent "yes?").
             if let Some(age) = crate::hud_lines::woke_age().filter(|_| frame.dock < 0.5) {
                 if crate::holo_core::ripple(&ui.painter_at(stage), frame.centre, frame.radius, age) {
@@ -6909,6 +6916,12 @@ pub const MAX_FPS: f32 = 180.0;
 /// The board gives way to a game or the lyrics. The game orb keeps this pace
 /// independently once it reaches its corner.
 const BOARD_PAUSE: Duration = Duration::from_millis(50);
+
+// On two screens the orb has a visible home beside the game. A maximised
+// window on the only screen also leaves room for the orb above it.
+fn game_has_only_screen(gaming: bool, screens: usize, fullscreen: impl FnOnce() -> bool) -> bool {
+    gaming && screens == 1 && fullscreen()
+}
 
 fn board_steps_back() -> bool {
     crate::party_lyrics::is_on() || crate::wallpaper::game_covers_emblem()
@@ -10284,7 +10297,9 @@ impl HudApp {
                 .show_animated(ctx, self.drawer_open, |ui| self.settings_drawer(ui, &m, &iface));
         }
         mark("board and emblem");
-        self.canvas(ctx, &m, &iface, dt);
+        let monitors = if self.as_background() { crate::monitors::recent() } else { Vec::new() };
+        let game_only = game_has_only_screen(crate::hud_feel::game_in_front(), monitors.len(), crate::platform::foreground_is_fullscreen);
+        self.canvas(ctx, &m, &iface, dt, game_only);
         mark("overlays");
         // The media alone, while the board waits to be called (whole mode).
         crate::bg_media::curtain(ctx, &media_rects(ctx));
@@ -10321,8 +10336,11 @@ impl HudApp {
         }
         // As the desktop's background: the orb that leaves it when Sir speaks to him unseen,
         // and in orb mode (or mini mode) the floating orb (or the strip) in front of everything.
-        self.corner_orb_frame(ctx, &m, &iface, feed);
-        self.floating_orb(ctx, &m, &iface);
+        self.corner_orb_frame(ctx, &m, &iface, feed, &monitors, game_only);
+        // Keep a pinned orb's position while the game hides its window.
+        if !game_only {
+            self.floating_orb(ctx, &m, &iface);
+        }
         if m.offline {
             self.offline_overlay(ctx);
         }
@@ -10591,25 +10609,37 @@ impl HudApp {
     /// beside it; five seconds after the last of it, it flies back and fades into the
     /// background. Sir can drag it anywhere (it comes out there on that monitor from then on);
     /// a click opens the console, a double click brings the board back.
-    fn corner_orb_frame(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, feed: crate::holo_core::Feed) {
+    fn corner_orb_frame(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, feed: crate::holo_core::Feed, monitors: &[crate::monitors::Monitor], game_only: bool) {
         use crate::wallpaper::{OrbFrame, OrbPhase, Standing};
         let (centre, radius, rest) = self.emblem_spot;
         // (In orb mode the floating orb stands out in front already: this one stays home. Nor
         // does it come out when Sir switched it off.)
-        if iface.orb_mode || !iface.corner_orb {
+        let show = iface.corner_orb && !iface.orb_mode && !game_only;
+        if !show {
             (self.corner_orb, self.orb_out_on) = (Default::default(), None);
+            self.orb_menu = None;
+            self.orb_monitor = None;
+            self.orb_handled = None;
         }
-        if self.backdrop != Standing::On || self.boot.is_some() || radius <= 0.0 || iface.orb_mode || !iface.corner_orb {
+        let watch = self.backdrop == Standing::On && self.boot.is_none() && radius > 0.0 && (show || game_only);
+        if !watch || !show {
             crate::wallpaper::set_orb_out(false);
+        }
+        if !watch {
             crate::wallpaper::look_away();
             return;
         }
-        let viewport = ViewportId::from_hash_of("jai_corner_orb");
         let ppp = ctx.pixels_per_point();
         let Some(origin) = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min)) else { return };
         let px = |p: Pos2| pos2(((origin.x + p.x) * ppp).round(), ((origin.y + p.y) * ppp).round());
         let seat = Rect::from_center_size(px(centre), Vec2::splat((radius * 2.0 * ppp).round()));
         crate::wallpaper::look_at([seat.left() as i32, seat.top() as i32, seat.right() as i32, seat.bottom() as i32]);
+        // Keep watching for the desktop to become visible. There is no corner
+        // window to create, fade or repaint under a fullscreen game.
+        if !show {
+            return;
+        }
+        let viewport = ViewportId::from_hash_of("jai_corner_orb");
         let now = Instant::now();
         // Spoken to (his name was heard, he thinks or speaks, or the conversation is open), or
         // at work on something that shows (a badge, an offer waiting for an answer).
@@ -10644,7 +10674,7 @@ impl HudApp {
         // (A scripted session can ask to see it fly although nothing covers its emblem: `JAI_DEMO=orb`.)
         let hidden = crate::wallpaper::orb_called(crate::wallpaper::hidden() || demo("orb"));
         // The monitor it would come out on (a scripted session's: only its own).
-        let in_use = if was_home { crate::wallpaper::monitor_in_use(&crate::monitors::recent()) } else { None };
+        let in_use = if was_home { crate::wallpaper::monitor_in_use(monitors) } else { None };
         if was_home && in_use.is_none() {
             return;
         }
@@ -10701,7 +10731,6 @@ impl HudApp {
         // window moving or changing its size under the orb. Beside a game the orb alone.
         let side = if gaming { 0.0 } else { ((12.0 + WORDS_WIDTH) * ppp).round() };
         let window_px = vec2(orb_px + 2.0 * side, if gaming { orb_px } else { orb_px.max(96.0 * ppp) });
-        let monitors = crate::monitors::recent();
         let on = monitors.iter().find(|m| m.contains(frame.rect.center().x as i32, frame.rect.center().y as i32));
         // (The plate on the side that has the room: left of an orb in the right half.)
         let words_left = on.is_some_and(|m| frame.rect.center().x as i32 > (m.work[0] + m.work[2]) / 2);
@@ -10709,7 +10738,6 @@ impl HudApp {
         if let Some(actual) = ctx.input(|i| i.raw.viewports.get(&viewport).and_then(|v| v.outer_rect)) {
             let at = pos2((actual.min.x * ppp).round() + side, (actual.min.y * ppp).round());
             if let Some(moved) = self.corner_orb.let_go(at, crate::wallpaper::button_down()) {
-                let monitors = crate::monitors::recent();
                 if let Some(on) = monitors.iter().find(|m| m.contains(moved.center().x as i32, moved.center().y as i32)) {
                     crate::wallpaper::remember_spot(on.work, crate::wallpaper::spot_of(on.work, orb_px as i32, at));
                     info!("[DESKTOP] Sir put the orb at {:.0},{:.0}: its place on that monitor from now on", at.x, at.y);
@@ -10755,7 +10783,7 @@ impl HudApp {
             // At rest it goes with Sir to the monitor he goes to (his choice of 2026-11-14:
             // "Orb follows you"), and takes the size he gave it, where it stands.
             if let Some(rest) = self.corner_orb.resting() {
-                let in_use = crate::wallpaper::monitor_in_use(&monitors).map(|m| m.work);
+                let in_use = crate::wallpaper::monitor_in_use(monitors).map(|m| m.work);
                 let went = in_use.filter(|work| self.orb_monitor.replace(*work).is_some_and(|was| was != *work));
                 let to = match (went, on.map(|m| m.work)) {
                     (Some(work), _) => Some(crate::wallpaper::corner(work, size, crate::wallpaper::spot_on(work))),
@@ -12219,6 +12247,15 @@ mod tests {
         assert_eq!(cues.iter().map(|(k, _)| *k).collect::<Vec<_>>(), (0..TOUR.len()).collect::<Vec<_>>());
         assert!(cues.windows(2).all(|w| w[0].1 < w[1].1));
         assert!(line.starts_with("Here's the tour, Sir.") && TOUR.iter().all(|(_, said)| line.contains(said)));
+    }
+
+    #[test]
+    fn a_fullscreen_game_leaves_no_hidden_orb_on_a_single_display() {
+        assert!(game_has_only_screen(true, 1, || true));
+        assert!(!game_has_only_screen(true, 1, || false), "maximised or windowed");
+        assert!(!game_has_only_screen(false, 1, || panic!("idle desktop")));
+        assert!(!game_has_only_screen(true, 2, || panic!("the other display is free")));
+        assert!(!game_has_only_screen(true, 0, || panic!("displays changing")));
     }
 
     #[test]
