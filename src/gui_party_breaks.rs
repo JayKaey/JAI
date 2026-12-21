@@ -3,7 +3,7 @@
 //! the bands and spectrum pictures drew the eye like a visualiser): it is drawn in, and it stands.
 
 use super::*;
-use crate::party_styles::{Backdrop, Stage};
+use crate::party_styles::Backdrop;
 
 /// A title without what a shop writes behind it: "(feat. …)", "- Remastered".
 pub(super) fn name(title: &str) -> &str {
@@ -35,20 +35,12 @@ fn singer(cx: &mut Cx, face: Face, name: &str, at: Vec2, size: f32, wide: f32) {
 /// The title card where the show's words stand (so no two shows hold the same card): the title
 /// large, a hairline drawn out from its middle, the artist in wide capitals under it.
 fn still(cx: &mut Cx, s: &Scene, since: f32) {
-    let (x, y, tall) = (cx.half.x, cx.half.y, cx.half.x < cx.half.y);
-    let (at, wide) = match cx.score.stage {
-        _ if tall => (Vec2::ZERO, 1.5 * x),
-        Stage::Left => (vec2(-0.42 * x, 0.0), 0.8 * x),
-        Stage::Right => (vec2(0.42 * x, 0.0), 0.8 * x),
-        Stage::Low => (vec2(0.0, 0.3 * y), 1.5 * x),
-        Stage::High => (vec2(0.0, -0.32 * y), 1.5 * x),
-        _ => (Vec2::ZERO, 1.5 * x),
-    };
-    title(cx, name(s.title), at + vec2(0.0, -70.0), wide, 300.0);
+    let wide = 1.5 * cx.half.x;
+    title(cx, name(s.title), vec2(0.0, -70.0), wide, 300.0);
     let (reach, past) = (0.16 * wide / 1.5 * smooth(since / 0.6), rgb(cx.look.past));
-    let rule = [cx.on(at + vec2(-reach, 128.0)), cx.on(at + vec2(reach, 128.0))];
+    let rule = [cx.on(vec2(-reach, 128.0)), cx.on(vec2(reach, 128.0))];
     cx.out.stroke(&rule, false, 1.2 * cx.u, holo::a(past, 0.7 * cx.fade));
-    singer(cx, Face::Wide, &s.artist.to_uppercase(), at + vec2(0.0, 190.0), 42.0, 1.2 * wide);
+    singer(cx, Face::Wide, &s.artist.to_uppercase(), vec2(0.0, 190.0), 42.0, 1.2 * wide);
 }
 
 /// A scene of the kit carries the break: its title stands low, small, on a pool of dark of its

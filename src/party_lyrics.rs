@@ -358,7 +358,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         let only = args["action"] == what;
         let Some(choice) = args[what].as_str().or(only.then_some("next")) else { continue };
         let now = match (choose(&ctx.config, colours, choice), colours) {
-            ("", false) => "A new style every two to four lines",
+            ("", false) => "A new style every one or two lines",
             (party_styles::EVERY, _) => "Every style in turn",
             (party_styles::GLOWING, _) => "The six glow styles in turn",
             ("", true) => "The cover's colours",

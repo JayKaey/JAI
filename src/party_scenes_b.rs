@@ -31,7 +31,7 @@ pub(super) const SONGS: [Song; 5] = [
         look(0xFF9E5E, 0xE8D5F2, 0xAB98BE, 0xB792DB, 0x4B1E6B, 0x4B1E6B, [0xFF7B54, 0xB05CFF, 0xFFC24D], 0x07040C, Air::Haze, Type::Bold),
         &[style(Kind::Rush)],
         &[style(Kind::Flex)],
-        Stage::High,
+        Stage::Band,
         Exit::Closer,
         &[
             Layer { paint: Paint::Sky { horizon: 0.62 }, colours: [0x1E0B3A, 0xFF7B54], level: STEADY },
@@ -50,7 +50,7 @@ pub(super) const SONGS: [Song; 5] = [
         look(0xFFE94D, 0xFFE3B0, 0xB59F85, 0xE63946, 0xFFF8E8, 0x7A1020, [0xE63946, 0xFFE94D, 0x3DDCFF], 0x0A0305, Air::Edge, Type::Sign),
         &[style(Kind::Ticker)],
         &[style(Kind::Prism)],
-        Stage::Low,
+        Stage::Band,
         Exit::Drop,
         &[
             Layer { paint: Paint::Sky { horizon: 0.7 }, colours: [0x2A0A18, 0x7A1A2E], level: STEADY },
@@ -69,7 +69,7 @@ pub(super) const SONGS: [Song; 5] = [
         look(0xBFE3FF, 0xD9E4EE, 0x98A6B4, 0xFF7A1A, 0x1A0E04, 0x5A2A08, [0xFF7A1A, 0x3D7BFF, 0xFFD39A], 0x04070C, Air::Grain, Type::Heavy),
         &[style(Kind::Rush)],
         &[style(Kind::Flex)],
-        Stage::Low,
+        Stage::Band,
         Exit::Slide,
         &[
             Layer { paint: Paint::Sky { horizon: 0.5 }, colours: [0x08102A, 0x2A4A82], level: STEADY },
@@ -90,7 +90,7 @@ pub(super) const SONGS: [Song; 5] = [
         look(0xFF3B3B, 0xF2F5FF, 0xE0E4F0, 0xFFFFFF, 0x10131A, 0x7A1414, [0xFF3B3B, 0xFFE9A8, 0x3D7BFF], 0x06070B, Air::Edge, Type::Wide),
         &[style(Kind::Stomp)],
         &[style(Kind::Poster)],
-        Stage::Low,
+        Stage::Band,
         Exit::Slide,
         &[
             Layer { paint: Paint::Sky { horizon: 0.5 }, colours: [0x0C1020, 0x8A3A20], level: STEADY },

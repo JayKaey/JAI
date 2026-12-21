@@ -139,7 +139,7 @@ fn write_core_graph() {
     // the core graph to invalidate it whenever the path from text to samples changes.
     let mut speech = DefaultHasher::new();
     std::env::var("TARGET").unwrap().hash(&mut speech);
-    for module in ["tts", "phonemizer", "pronunciation_lexicon", "prosody", "jai_voice_dsp", "fish_zero_shot_tts", "voice_reference", "dsp", "onnx_cut", "models"] {
+    for module in ["tts", "phonemizer", "pronunciation_lexicon", "prosody", "jai_voice_dsp", "fish_zero_shot_tts", "voice_reference", "dsp", "onnx_cut", "voice_block", "models"] {
         files[&format!("{module}.rs")].1.hash(&mut speech);
     }
     println!("cargo:rustc-env=JAI_SPEECH_BUILD={:016x}", speech.finish());

@@ -810,16 +810,29 @@ enum Model {
 }
 
 impl Model {
-    /// `bytes` cut into the three stages, None where it is another export (`onnx_cut::cut`) or a
+    /// Kokoro cut into the three stages, None where it is another export (`onnx_cut::cut`) or a
     /// stage would not load.
-    fn staged(bytes: Vec<u8>, session: &dyn Fn(&[u8]) -> Result<Session, String>) -> Option<Model> {
+    fn staged(path: &Path, cpu: bool, session: &dyn Fn(&[u8], bool) -> Result<Session, String>) -> Option<Model> {
         use crate::onnx_cut::{cut, F32, I64};
+        let mut bytes = std::fs::read(path).ok()?;
         // Release each cut's weights once its session owns them. The original can go
         // before the decoder allocates its own copy.
-        let load = |stage: Vec<u8>| session(&stage).inspect_err(|e| warn!("[TTS] Kokoro stage failed ({e}); it speaks in one piece.")).ok();
+        let load = |stage: Vec<u8>| session(&stage, false).inspect_err(|e| warn!("[TTS] Kokoro stage failed ({e}); it speaks in one piece.")).ok();
         let front = load(cut(&bytes, &[], &[(DUR, F32), (D_T, F32), (T_EN, F32)])?)?;
         let melody = load(cut(&bytes, &[(D_T, F32), (DUR_INT, I64)], &[(F0, F32), (ENERGY, F32)])?)?;
-        let decoder = cut(&bytes, &[(T_EN, F32), (DUR_INT, I64), (F0, F32), (ENERGY, F32)], &[("audio", F32)])?;
+        let feed = [(T_EN, F32), (DUR_INT, I64), (F0, F32), (ENERGY, F32)];
+        if cpu {
+            if let Some(graph) = crate::voice_block::decoder(&bytes, &feed) {
+                drop(bytes);
+                match session(&graph, true) {
+                    Ok(decoder) => return Some(Model::Staged { front, melody, decoder }),
+                    Err(e) => tracing::debug!("[TTS] Using the ordinary decoder ({e})"),
+                }
+                drop(graph);
+                bytes = std::fs::read(path).ok()?;
+            }
+        }
+        let decoder = cut(&bytes, &feed, &[("audio", F32)])?;
         drop(bytes);
         Some(Model::Staged { front, melody, decoder: load(decoder)? })
     }
@@ -843,12 +856,15 @@ impl Kokoro {
         let threads = cfg.tts_thread_count();
         let short_spin = cfg.tts_threads == 0 && threads == 12 && crate::config::physical_cores() == 8;
         // A session of the model's file, or of a stage cut from it.
-        let session = |stage: Option<&[u8]>| -> Result<Session, String> {
+        let session = |stage: Option<&[u8]>, fused: bool| -> Result<Session, String> {
+            // On the 8-core/16-thread machine the fused decoder with six workers
+            // finished sooner than twelve used to and left more time for the game.
+            let workers = if fused && short_spin { 6 } else { threads };
             let mut builder = Session::builder(env)
                 .map_err(|e| e.to_string())?
                 .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
                 .unwrap_or_else(|e| e.recover())
-                .with_intra_threads(threads)
+                .with_intra_threads(workers)
                 .unwrap_or_else(|e| e.recover())
                 // Once a run finishes, a stage has no work until the next clause.
                 .with_config_entry("session.force_spinning_stop", "1")
@@ -873,6 +889,10 @@ impl Kokoro {
                 };
             }
             if device.get() == "CPU" {
+                if fused {
+                    let domain = crate::voice_block::domain().map_err(|e| e.to_string())?;
+                    builder = builder.with_operators(domain).map_err(|e| e.to_string())?;
+                }
                 // Keep all workers for the next operator, but let them sleep
                 // after 50 us on the measured 8-core / 16-thread setup.
                 if short_spin {
@@ -884,17 +904,22 @@ impl Kokoro {
                 }
                 builder = crate::config::lean(builder);
             }
-            match stage {
+            let loaded = match stage {
                 Some(bytes) => builder.commit_from_memory(bytes),
                 None => builder.commit_from_file(path),
             }
-            .map_err(|e| format!("{}: {e}", path.display()))
+            .map_err(|e| format!("{}: {e}", path.display()))?;
+            if fused {
+                info!("[TTS] Fused voice decoder ({workers} CPU threads)");
+            }
+            Ok(loaded)
         };
         let legacy = !crate::models::is_kokoro_v1(&cfg.kokoro_model_path);
-        let staged = if legacy { None } else { std::fs::read(path).ok().and_then(|bytes| Model::staged(bytes, &|stage| session(Some(stage)))) };
+        let cpu = !cfg!(windows) || !cfg.tts_gpu;
+        let staged = if legacy { None } else { Model::staged(path, cpu, &|stage, fused| session(Some(stage), fused)) };
         let model = match staged {
             Some(model) => model,
-            None => Model::Whole(session(None)?),
+            None => Model::Whole(session(None, false)?),
         };
         let models_dir = path.parent().map(Path::to_path_buf).unwrap_or_else(|| PathBuf::from("models"));
         let vocab = load_vocab(&models_dir.join("kokoro_config.json"));

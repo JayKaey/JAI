@@ -284,19 +284,9 @@ static PLATES: LazyLock<Vec<(usize, [f32; 4])>> = LazyLock::new(|| {
     plates
 });
 
-pub fn paint(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
+pub fn paint(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, gone: f32) {
     // Speaking, the globe falls in to a point and his voice rises from there (`holo_voice`).
-    let gone = crate::holo_voice::risen(look);
-    if gone < 0.995 {
-        paint_mind(p, id, c, r * (1.0 - 0.72 * gone), &CoreLook { alpha: look.alpha * (1.0 - gone), ..*look }, &mul(&stance(look.clock), &rot_y(0.30 * (look.clock * 0.17).sin())), &[]);
-    }
-    if gone > 0.002 {
-        let full = r / 0.74;
-        let mut light = crate::holo_core::glow(p, id.with("voice"), c, full * 1.70, look.crisp);
-        light.spill = crate::holo_voice::spill(look);
-        crate::holo_voice::draw(&mut light, c, full, px(p), look);
-        light.paint(p);
-    }
+    paint_mind(p, id, c, r * (1.0 - 0.72 * gone), &CoreLook { alpha: look.alpha * (1.0 - gone), ..*look }, &mul(&stance(look.clock), &rot_y(0.30 * (look.clock * 0.17).sin())), &[]);
 }
 
 /// How the globe faces Sir: its opening a little to the right, seen from a little above.
@@ -394,7 +384,7 @@ fn paint_mind(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, turn:
     }
 
     // His voice: the veils, folded while he is silent.
-    crate::holo_voice::veils(&mut light, c, r * REACH[0], w, look, 1.0, 2.6 * alpha);
+    crate::holo_voice::veils(&mut light, c, r * REACH[0], w, look, 2.6 * alpha);
     light.haze(c, 9.0 * alpha * (r / 150.0).max(0.4));
 
     // His language: circuits, signals running along them, faster while he thinks.

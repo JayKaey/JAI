@@ -1,6 +1,6 @@
-//! What he shows can be seen: the windows in its way step aside, and go back when it closes. It
-//! is a window of his that opens, or the core view, which lies on the desktop behind every
-//! window. A window goes to the nearest free spot beside it; one too big for that goes to
+//! Normal windows step aside and go back when what he shows closes. A maximised app stays
+//! under a new window. Only asking for the brain reveals the desktop behind it.
+//! A window goes to the nearest free spot beside it; one too big for that goes to
 //! another monitor, at its size; with none to go to it is minimised. One that Sir moves
 //! meanwhile stays there. (Sir, 2026-12-14: "he should make sure that i can see it", "move the
 //! windows back exept if in the time the windows where moved to the side i moved them manually".)
@@ -70,6 +70,8 @@ struct Room {
     seen: bool,
     /// Other programs' windows are still to make way for it.
     new: bool,
+    /// Only an explicit request to see his brain reveals it behind maximised windows.
+    reveal_brain: bool,
 }
 
 /// A window that stepped aside: as it stood, and since when.
@@ -98,6 +100,10 @@ pub fn asked() {
 /// windows". From the board's frame. (Other programs' windows only for Sir's own orders, and
 /// never in a test or a scripted session.)
 pub fn clear(title: &str, room: [i32; 4]) {
+    clear_for(title, room, false);
+}
+
+pub fn clear_for(title: &str, room: [i32; 4], reveal_brain: bool) {
     if crate::hud_dock::overlap_allowed() {
         return;
     }
@@ -105,10 +111,10 @@ pub fn clear(title: &str, room: [i32; 4]) {
     {
         let mut rooms = lock(&ROOMS);
         rooms.retain(|r| r.title != title);
-        rooms.push(Room { title: title.to_string(), rect: room, since: Instant::now(), seen: false, new: others });
+        rooms.push(Room { title: title.to_string(), rect: room, since: Instant::now(), seen: false, new: others, reveal_brain });
     }
     let before = gliding();
-    for (hwnd, from, to) in crate::own_windows::make_room(room, title) {
+    for (hwnd, from, to) in crate::own_windows::make_room(room, title, reveal_brain) {
         note(&mut lock(&AWAY), Away { window: Window::his(hwnd, ltrb(from)), since: Instant::now(), of: title.to_string(), put: Some(ltrb(to)) }, &before);
     }
     if others {
@@ -263,7 +269,7 @@ fn free_again(rooms: &[Room], away: &mut Vec<Away>) -> Vec<Away> {
         if rooms.iter().any(|r| r.title == a.of) {
             return true;
         }
-        let next = rooms.iter().find(|r| r.since > a.since && meets(a.window.rect, r.rect));
+        let next = rooms.iter().find(|r| r.since > a.since && (!a.window.maximised || r.reveal_brain) && meets(a.window.rect, r.rect));
         match next {
             Some(room) => a.of = room.title.clone(),
             None => back.push(a.clone()),
@@ -289,14 +295,14 @@ fn meets(a: [i32; 4], b: [i32; 4]) -> bool {
 /// room for that, else at least off what is new. A window that fills its screen (a game, a film)
 /// is left alone, and nothing is put on that monitor.
 fn plan(rooms: &[Room], his: &[[i32; 4]], windows: &[Window], monitors: &[Monitor]) -> Vec<Away> {
-    let fills = |w: &Window, m: &Monitor| !w.minimised && !w.maximised && meets(w.rect, m.rect) && (w.fullscreen || px(w.rect).contains_rect(px(m.rect)));
+    let fills = |w: &Window, m: &Monitor| !w.minimised && meets(w.rect, m.rect) && (w.fullscreen || !w.maximised && px(w.rect).contains_rect(px(m.rect)));
     let free: Vec<&Monitor> = monitors.iter().filter(|m| !windows.iter().any(|w| fills(w, m))).collect();
     let new: Vec<&Room> = rooms.iter().filter(|r| r.new && free.iter().any(|m| meets(r.rect, m.rect))).collect();
     let [shown, opening]: [Vec<Rect>; 2] = [rooms.iter().map(|r| px(r.rect)).collect(), new.iter().map(|r| px(r.rect)).collect()];
     let mut taken: Vec<Rect> = shown.iter().copied().chain(his.iter().map(|r| px(*r))).collect();
     let mut moves = Vec::new();
     for window in windows.iter().filter(|w| !w.minimised && !monitors.iter().any(|m| fills(w, m))) {
-        let Some(room) = new.iter().find(|r| meets(window.rect, r.rect)) else { continue };
+        let Some(room) = new.iter().find(|r| (!window.maximised || r.reveal_brain) && meets(window.rect, r.rect)) else { continue };
         let put = [&taken, &shown, &opening].into_iter().find_map(|taken| spot(window.rect, window.maximised, taken, &free));
         taken.extend(put.map(px));
         moves.push(Away { window: window.clone(), since: Instant::now(), of: room.title.clone(), put });
@@ -468,7 +474,7 @@ mod tests {
     }
 
     fn room(title: &str, rect: [i32; 4], new: bool) -> Room {
-        Room { title: title.into(), rect, since: Instant::now(), seen: true, new }
+        Room { title: title.into(), rect, since: Instant::now(), seen: true, new, reveal_brain: title == CORE }
     }
 
     const BRAIN: [i32; 4] = [1512, 250, 3208, 1580];
@@ -524,10 +530,43 @@ mod tests {
         for (i, a) in put.iter().enumerate() {
             assert!([mixer, radar, his].iter().chain(&put[i + 1..]).all(|b| !meets(*a, *b)), "{a:?} of {put:?}");
         }
-        // With a window of his on every other monitor a maximised one covers that, not what is new.
+        // Even when every display has a window on it, a maximised app stays put.
         let (left, right) = (room("Radar", [100, 100, 900, 900], false), room("Changes", [4000, 400, 4600, 1000], false));
         let browser = Window { maximised: true, ..window("browser", desk[0].work) };
-        assert_eq!(plan(&[left, right, room("Mixer", mixer, true)], &[], &[browser], &desk)[0].put, Some(desk[1].work));
+        assert!(plan(&[left, right, room("Mixer", mixer, true)], &[], &[browser], &desk).is_empty());
+    }
+
+    #[test]
+    fn a_maximised_app_only_stays_aside_for_an_explicit_brain_request() {
+        let desk = desk();
+        let app = Window { maximised: true, ..window("editor", desk[0].work) };
+        let core = Room { reveal_brain: false, ..room(CORE, BRAIN, true) };
+        assert!(plan(&[core], &[], std::slice::from_ref(&app), &desk).is_empty());
+        let mut away = for_brain(&[app], &desk);
+        assert_eq!(away.len(), 1);
+        let mixer = room("Mixer", BRAIN, true);
+        assert!(free_again(&[room(CORE, BRAIN, false), mixer.clone()], &mut away).is_empty());
+        assert_eq!(free_again(&[mixer], &mut away).len(), 1);
+    }
+
+    #[test]
+    fn new_windows_open_over_maximised_apps_and_only_the_desktop_view_can_move_them() {
+        let desk = desk();
+        let browser = Window { maximised: true, ..window("browser", desk[0].work) };
+        let app = std::slice::from_ref(&browser);
+        for monitors in [&desk[..1], &desk[..]] {
+            let mixer = room("Mixer", BRAIN, true);
+            assert!(plan(&[mixer.clone(), room(CORE, BRAIN, false)], &[], app, monitors).is_empty());
+            let moves = plan(&[mixer, room(CORE, BRAIN, true)], &[], app, monitors);
+            assert_eq!(moves.len(), 1);
+            assert_eq!(moves[0].of, CORE);
+            assert_eq!(moves[0].put, monitors.get(1).map(|m| m.work));
+        }
+        let chat = window("chat", [1800, 400, 2180, 1100]);
+        let moves = plan(&[room("Earth", BRAIN, true)], &[], &[chat.clone(), browser.clone()], &desk);
+        assert_eq!(moves.len(), 1);
+        assert_eq!(moves[0].window, chat);
+        assert!(for_brain(&[Window { fullscreen: true, ..browser }], &desk).is_empty());
     }
 
     /// "All windows that werent moved should go back": to where each first stood, however often

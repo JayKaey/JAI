@@ -91,7 +91,7 @@ pub const SHOWS: [Show; 25] = [
         stage: Stage::Whole,
         exit: Exit::Any,
     },
-    own!("highwaytohell", "acdc", FIRE, Forge, Inferno, Drop, Left),
+    own!("highwaytohell", "acdc", FIRE, Forge, Inferno, Drop, Column),
     Show {
         title: "backinblack",
         artist: "acdc",
@@ -110,7 +110,7 @@ pub const SHOWS: [Show; 25] = [
     own!("aceofspades", "motorhead", CARDS, Deal, Table, Slide),
     own!("thunderstruck", "acdc", STORM, Bolt, Storm, Closer),
     own!("tnt", "acdc", DYNAMITE, Fuse, Blast, Drop),
-    own!("hellsbells", "acdc", BRONZE, Toll, Belfry, Back, Left),
+    own!("hellsbells", "acdc", BRONZE, Toll, Belfry, Back, Belfry),
     own!("eyeofthetiger", "survivor", TIGER, Claw, Ring, Slide),
     own!("immigrantsong", "ledzeppelin", NORTH, Runes, Aurora, Slide),
     own!("entersandman", "metallica", NIGHTMARE, Sand, Night, Fade),
@@ -687,7 +687,7 @@ mod tests {
             assert!(s.phrases.len() > sung_lines(&lyrics).len());
             stage(&mut s, &lyrics, show);
             assert_eq!(groups(&s), turns, "{}", show.title);
-            assert!(turns.iter().all(|&(a, b)| (2..=4).contains(&(b + 1 - a))), "{}: {turns:?}", show.title);
+            assert!(turns.iter().all(|&(a, b)| b - a <= 1), "{}: {turns:?}", show.title);
             assert_eq!((s.stage, s.exit, s.backdrop), (show.stage, show.exit, show.backdrop));
             assert!(s.phrases.windows(2).all(|p| p[0].line != p[1].line || p[0].kind == p[1].kind));
             assert!(s.phrases.iter().all(|p| p.letters.is_none() && !p.swapped));

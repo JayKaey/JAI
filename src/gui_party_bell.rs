@@ -45,42 +45,34 @@ pub(super) fn lay(cx: &Cx, phrase: usize, [wide, high, lead, y]: [f32; 4], most:
 
 /// A beat of the song (s): 107 to the minute.
 const BEAT: f32 = 60.0 / 107.0;
-/// The blows that ring the bell in the last four seconds before `t`: when, how hard, to which side.
-/// A sung word strikes it; the intro and the outro toll it alone.
-fn blows(score: &Score, t: f32) -> Vec<(f32, f32, f32)> {
-    let mut out = Vec::new();
+/// Damped motion of the bell, its lighter clapper and the light on the bronze. Sample from
+/// song time so a seek needs no simulation. A blow starts at rest and dies away before expiry.
+fn ringing(score: &Score, t: f32) -> [f32; 3] {
+    let (mut shell, mut clapper, mut light) = (0.0, 0.0, 0.0f32);
+    let mut strike = |at: f32, strong: f32, index: usize| {
+        let age = t - at;
+        let energy = strong * (-age / 1.5).exp() * smooth(4.0 - age);
+        let impulse = if index % 2 == 0 { energy } else { -energy };
+        shell += impulse * (age * 3.4).sin();
+        clapper -= impulse * (age * 5.2).sin();
+        light = light.max(energy * smooth(age / 0.14));
+    };
     let words = &score.words;
     let (a, b) = (words.partition_point(|w| w.from <= t - 4.0), words.partition_point(|w| w.from <= t));
-    out.extend((a..b).map(|j| (words[j].from, if score.phrases[words[j].phrase].chorus { 1.0 } else { 0.7 }, if j % 2 == 0 { 1.0 } else { -1.0 })));
+    for j in a..b {
+        strike(words[j].from, if score.phrases[words[j].phrase].chorus { 1.0 } else { 0.7 }, j);
+    }
     let tolls = BEAT * 4.0;
-    for k in ((t - 4.6) / tolls).ceil() as i32..=((t - 0.6) / tolls).floor() as i32 {
+    for k in ((t - 4.6) / tolls).ceil().max(0.0) as i32..=((t - 0.6) / tolls).floor() as i32 {
         let at = 0.6 + k as f32 * tolls;
         let strong = match score.part(at) {
             Part::Intro { left } if left > 0.8 => 1.0,
             Part::Outro { since } => (0.95 - since / 16.0).max(0.25),
             _ => continue,
         };
-        out.push((at, strong, if k % 2 == 0 { 1.0 } else { -1.0 }));
+        strike(at, strong, k as usize);
     }
-    out
-}
-
-/// How far the bell is swung at `t` (radians): a slow pendulum by the clock, under two degrees,
-/// one swing in nine seconds.
-fn sway(t: f32) -> f32 {
-    0.03 * (t * TAU / 9.0).sin()
-}
-
-/// How strongly the bell is ringing at `t` (0-1): the last blow's glow dying away.
-fn shine(score: &Score, t: f32) -> f32 {
-    blows(score, t).iter().filter(|b| b.0 <= t).map(|&(at, strong, _)| strong * (-(t - at) / 1.6).exp() * smooth((t - at) / 0.3)).fold(0.0, f32::max)
-}
-
-/// `v` turned by `a` about `pivot`.
-fn turned(v: Vec2, pivot: Vec2, a: f32) -> Vec2 {
-    let (s, c) = a.sin_cos();
-    let d = v - pivot;
-    pivot + vec2(d.x * c - d.y * s, d.x * s + d.y * c)
+    [0.062 * shell.tanh(), 0.24 * clapper.tanh(), light]
 }
 
 /// The great bell as it hangs now, on the whole screen (`half`): how tall it is (headstock to
@@ -89,39 +81,38 @@ fn turned(v: Vec2, pivot: Vec2, a: f32) -> Vec2 {
 struct Hang {
     high: f32,
     pivot: Vec2,
-    turn: f32,
+    turn: Rot2,
 }
 
 impl Hang {
     /// On a wide screen the bell hangs on the right, beside the words; on a tall one, below them.
-    fn new(cx: &Cx, t: f32) -> Hang {
-        let half = cx.half;
-        let (at, high) = if half.x < half.y { (vec2(0.0, 0.5 * half.y), 0.82 * half.y) } else { (vec2(0.55 * half.x, 0.0), 1.42 * half.y) };
-        Hang { high, pivot: at - vec2(0.0, high / 2.0), turn: sway(t) }
+    fn new(half: Vec2, turn: f32) -> Hang {
+        let (at, high) = if half.x < half.y {
+            (vec2(0.0, 0.56 * half.y), (0.70 * half.y).min(1.6 * half.x))
+        } else {
+            (vec2(0.55 * half.x, 0.0), (1.42 * half.y).min(0.78 * half.x))
+        };
+        Hang { high, pivot: at - vec2(0.0, high / 2.0), turn: Rot2::from_angle(turn) }
     }
 
     /// Where a point of the bell stands on the screen (units).
     fn on(&self, local: Vec2) -> Vec2 {
-        turned(self.pivot + local, self.pivot, self.turn)
+        self.pivot + self.turn * local
     }
 
-    /// The bell's lip, half across: the same on every screen.
-    fn lip(&self) -> f32 {
-        self.high * 0.36
+    /// Turn the rounded shoulder, waist and flared sound bow about the axis. Looking up
+    /// slightly from below, the front edge of the mouth sits higher than the back edge.
+    fn surface(&self, side: f32, y: f32) -> Vec2 {
+        let shoulder = ((y - 0.1) / 0.12).clamp(0.0, 1.0);
+        let waist = ((y - 0.22) / 0.74).max(0.0);
+        let r = 0.095 + 0.135 * (shoulder * (2.0 - shoulder)).sqrt() + 0.05 * waist + 0.13 * waist.powi(4);
+        self.on(vec2(side * r, y - 0.15 * r * (1.0 - side * side).max(0.0).sqrt()) * self.high)
     }
 
-    /// Half the bell's width at `y` down from the pivot: crown and shoulders narrow, the waist
-    /// slim, the lip flaring out. Zero above the crown.
-    fn girth(&self, y: f32) -> f32 {
-        let s = ((y / self.high - 0.1) / 0.86).clamp(0.0, 1.0);
-        self.lip() * (0.2 + 0.8 * s.powf(1.5)) * (1.0 + 0.14 * smooth((s - 0.85) / 0.15)) * smooth(s * 40.0).max(0.001)
-    }
-
-    /// A rule round the bell at `y`, bowed down in the middle as a ring seen from above.
+    /// Raised moulding follows the same surface as the bronze.
     fn rule(&self, cx: &mut Cx, y: f32, width: f32, colour: Color32) {
-        let g = self.girth(y) * 0.98;
-        let line: Vec<Pos2> = (0..=36).map(|i| { let x = (i as f32 / 36.0 * 2.0 - 1.0) * g; cx.mid + self.on(vec2(x, y + 12.0 * (1.0 - (x / g).powi(2)))) * cx.u }).collect();
-        cx.out.stroke(&line, false, width * cx.u, colour);
+        let line = std::array::from_fn::<_, 49, _>(|i| cx.mid + self.surface(i as f32 / 24.0 - 1.0, y) * cx.u);
+        cx.out.stroke(&line, false, width * self.high * cx.u, colour);
     }
 }
 
@@ -142,7 +133,7 @@ fn toll_line(cx: &mut Cx, phrase: usize) {
         let heat = if since < 0.0 { 0.0 } else { (-since / 0.75).exp() };
         let size = l.size;
         let [up, down] = l.text.reach();
-        let c = if since < 0.0 { holo::mix(past, mark, 0.5) } else { holo::mix(holo::mix(past, mark, smooth(since / 0.3)), holo::mix(sung, lift, 0.55 * heat), heat) };
+        let c = if since < 0.0 { holo::mix(rgb(cx.look.next), past, 0.45) } else { holo::mix(holo::mix(past, mark, smooth(since / 0.3)), holo::mix(sung, lift, 0.55 * heat), heat) };
         let place = |off: Vec2| move |v: Vec2| Some(mid + (l.at + off + v * size) * u);
         // (Cast in relief: its shadow below, the metal, a lit edge above.)
         cx.out.word(&l.text, size * u, holo::a(Color32::BLACK, if lift == Color32::WHITE { 0.6 } else { 0.3 } * fade), Blur::None, &|_, _| Some(STILL), &place(vec2(2.6, 3.4)));
@@ -157,20 +148,25 @@ fn toll_line(cx: &mut Cx, phrase: usize) {
 /// How lit the tower is: dark until the tolls of the intro have rung, dimmer as the song ends.
 fn lit(score: &Score, t: f32) -> f32 {
     match score.part(t) {
-        Part::Intro { .. } => { let first = score.phrases.first().map_or(8.0, |p| p.from); smooth((t - 2.5) / (first - 2.5).max(1.0)) }
+        Part::Intro { .. } => smooth(t / score.phrases.first().map_or(8.0, |p| p.from.clamp(0.1, 8.0))),
         Part::Outro { since } => 1.0 - 0.6 * smooth(since / 10.0),
         _ => 1.0,
     }
 }
 
 /// A dark bell tower: its arch and the beam across it, the whole great bell hanging from its
-/// headstock and swinging a degree or two in nine seconds, a red storm far off that glows and
+/// headstock and swinging with the tolls, a red storm far off that glows and
 /// ebbs slowly behind the stone, a few embers drifting up.
 pub(super) fn belfry(cx: &mut Cx) {
     let (score, t, mid, u, half) = (cx.score, cx.t, cx.mid, cx.u, cx.half);
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
     let (sung, mark, depth, [warm, storm, flare]) = (rgb(cx.look.sung), rgb(cx.look.mark), rgb(cx.look.depth), cx.look.glow.map(rgb));
-    let (lit, glow, bell) = (lit(score, t), shine(score, t), Hang::new(cx, t));
+    let [turn, clapper, glow] = ringing(score, t);
+    let (lit, bell) = (lit(score, t), Hang::new(half, turn));
+    let h = bell.high;
+    let local = |x: f32, y: f32| mid + bell.on(vec2(x, y) * h) * u;
+    let dark = holo::mix(rgb(cx.look.ground), depth, 0.12);
+    let gold = holo::mix(mark, flare, 0.35 + 0.6 * glow);
     let chorus = matches!(score.part(t), Part::Chorus | Part::Break { .. });
     cx.ground(rgb(cx.look.ground));
     // (The far storm's glow ebbs and swells over many seconds.)
@@ -178,6 +174,7 @@ pub(super) fn belfry(cx: &mut Cx) {
     for side in [-1.0f32, 1.0] {
         cx.out.haze(holo::a(storm, (0.3 + 0.12 * breath) * lit), &|x| ellipse(on(side * half.x * 0.78, half.y * 0.82), vec2(half.x * 0.55, 330.0) * (0.45 + 0.9 * x) * u, 24));
     }
+    cx.out.haze(holo::a(warm, (0.25 + 0.42 * glow) * lit), &|x| ellipse(local(0.0, 0.52), vec2(0.59, 0.77) * h * (0.26 + x) * u, 40));
     // (The arch: piers of masonry at the edges, a pointed curve over them.)
     let a = half.x * 0.93;
     let stone = holo::a(holo::mix(depth, mark, 0.35), (0.28 + 0.1 * breath) * lit);
@@ -193,36 +190,70 @@ pub(super) fn belfry(cx: &mut Cx) {
         cx.out.stroke(&[on(side * a, -half.y), on(side * a, half.y + 40.0)], false, 4.0 * u, stone);
     }
     // (The belfry's beam across the arch, and the headstock the bell hangs from.)
-    let beam = bell.pivot.y - 18.0;
+    let beam = if half.x < half.y { 0.16 * half.y } else { -0.78 * half.y };
+    for side in [-1.0, 1.0] {
+        let curve = std::array::from_fn::<_, 33, _>(|j| {
+            let f = j as f32 / 32.0;
+            on(side * a * (1.0 - f * f), mix(beam, -half.y * 1.08, f))
+        });
+        cx.out.stroke(&curve, false, 12.0 * u, holo::a(stone, 0.6));
+    }
     cx.out.fill(&[on(-a, beam - 14.0), on(a, beam - 14.0), on(a, beam + 14.0), on(-a, beam + 14.0)], holo::a(holo::mix(depth, Color32::BLACK, 0.3), 0.95 * lit));
     cx.out.stroke(&[on(-a, beam - 14.0), on(a, beam - 14.0)], false, 1.6 * u, holo::a(mark, 0.5 * lit));
-    let hs = bell.lip() * 0.34;
-    let head: Vec<Pos2> = [vec2(-hs, -8.0), vec2(hs, -8.0), vec2(hs, bell.high * 0.075), vec2(-hs, bell.high * 0.075)].map(|v| mid + bell.on(v) * u).to_vec();
-    cx.out.fill(&head, holo::a(holo::mix(depth, Color32::BLACK, 0.2), 0.97 * lit));
-    cx.out.stroke(&head, true, 1.6 * u, holo::a(mark, 0.6 * lit));
-    // (The bell, whole: dark bronze in the shade at the right, lit along the left and its rim.)
-    let (rows, columns) = (24, 11);
-    let (top, low) = (bell.high * 0.075, bell.high * 0.96);
-    cx.out.net(columns, rows, &|x, y| {
+    let light = lit.max(glow);
+    for side in [-1.0, 1.0] {
+        let pivot = local(side * 0.07, 0.0);
+        cx.out.stroke(&[Pos2::new(pivot.x, mid.y + beam * u), pivot], false, 0.025 * h * u, holo::a(depth, light));
+        let strap = std::array::from_fn::<_, 24, _>(|i| {
+            let d = Vec2::angled(TAU * i as f32 / 24.0);
+            local(side * 0.049 + d.x * 0.042, 0.077 + d.y * 0.06)
+        });
+        cx.out.stroke(&strap, true, 0.025 * h * u, holo::a(depth, light));
+        cx.out.stroke(&strap, true, 0.005 * h * u, holo::a(gold, 0.7 * light));
+    }
+    let head = [local(-0.15, -0.012), local(0.15, -0.012), local(0.125, 0.04), local(-0.125, 0.04)];
+    cx.out.fill(&head, holo::a(dark, light));
+    cx.out.stroke(&head, true, 1.6 * u, holo::a(mark, 0.8 * light));
+    // The light stays in the tower as the bronze turns. The shoulder catches a narrow
+    // reflection, the waist a long one and the far edge the glow of the storm.
+    let shine = holo::mix(flare, Color32::WHITE, 0.24 + 0.42 * glow);
+    cx.out.net(53, 38, &|x, y| {
         let side = x * 2.0 - 1.0;
-        let ly = mix(top, low, y);
-        let p = bell.on(vec2(side * bell.girth(ly), ly));
-        let sheen = smooth((0.55 - (side + 0.45).abs()) / 0.55);
-        let c = holo::mix(holo::mix(depth, mark, 0.25 + 0.45 * sheen), sung, 0.2 * glow);
-        (on(p.x, p.y), holo::a(c, (0.78 + 0.2 * glow) * (0.4 + 0.6 * lit)))
+        let p = bell.surface(side, mix(0.1, 0.96, y));
+        let shoulder = 1.0 - smooth(y / 0.16);
+        let ray = side + 0.43 + 2.2 * turn + 0.25 * shoulder - 0.24 * y.powi(5);
+        let band = |x: f32| 1.0 / (1.0 + x * x);
+        let flame = band(ray * 3.2) + 0.42 * band((side - 0.73) * 5.0);
+        let rim = side.powi(16);
+        let c = holo::mix(dark, mark, (0.09 + 0.66 * flame + 0.21 * shoulder) * (1.0 - 0.68 * y.powi(3)));
+        let c = holo::mix(c, gold, (0.52 * rim + 0.5 * band(ray * 8.0) + 0.28 * glow * y).min(1.0));
+        let glint = band(ray * 24.0) * (0.4 + 0.55 * shoulder + 0.22 * glow);
+        (on(p.x, p.y), holo::a(holo::mix(c, shine, glint + 0.42 * rim), light))
     });
     for side in [-1.0f32, 1.0] {
-        let edge: Vec<Pos2> = (0..=24).map(|i| { let ly = mix(top, low, i as f32 / 24.0); let q = bell.on(vec2(side * bell.girth(ly), ly)); on(q.x, q.y) }).collect();
-        cx.out.stroke(&edge, false, 2.6 * u, holo::a(holo::mix(mark, sung, glow), (0.55 * lit + 0.4 * glow).min(0.95)));
+        let edge = std::array::from_fn::<_, 38, _>(|i| mid + bell.surface(side, mix(0.1, 0.96, i as f32 / 37.0)) * u);
+        cx.out.stroke(&edge, false, 2.3 * u, holo::a(sung, 0.77 * light));
     }
     // (Its bands and the moulding of the lip; the clapper hanging just below, swung the other way.)
-    for (y, w, al) in [(0.3, 1.4, 0.45), (0.55, 1.4, 0.4), (0.62, 1.4, 0.3), (0.92, 3.4, 0.7)] {
-        bell.rule(cx, bell.high * y, w, holo::a(holo::mix(mark, sung, glow), (al * lit + 0.4 * glow).min(1.0)));
+    for y in [0.19, 0.225, 0.30, 0.315, 0.755, 0.815, 0.835, 0.935] {
+        bell.rule(cx, y, 0.012, holo::a(dark, 0.85 * light));
+        bell.rule(cx, y - 0.005, 0.004, holo::a(gold, 0.92 * light));
     }
-    let ball = turned(bell.pivot + vec2(0.0, bell.high * 1.03), bell.pivot, bell.turn - 0.7 * sway(t - 0.3));
-    cx.out.haze(holo::a(flare, 0.4 * glow), &|x| haze_ring(on(ball.x, ball.y), 50.0 * (0.4 + x) * u));
-    cx.out.fill(&circle(on(ball.x, ball.y), 24.0 * u), holo::a(holo::mix(depth, mark, 0.5), 0.9));
-    cx.out.stroke(&circle(on(ball.x, ball.y), 24.0 * u), true, 1.6 * u, holo::a(mark, 0.8 * lit.max(glow)));
+    let mouth = |r: f32| std::array::from_fn::<_, 72, _>(|i| {
+        let d = Vec2::angled(TAU * i as f32 / 72.0);
+        local(r * d.x, 0.96 + 0.15 * r * d.y)
+    });
+    cx.out.fill(&mouth(0.41), holo::a(dark, light));
+    cx.out.stroke(&mouth(0.41), true, 0.012 * h * u, holo::a(gold, light));
+    cx.out.stroke(&mouth(0.37), true, 0.006 * h * u, holo::a(depth, light));
+    let dir = Vec2::angled(clapper + TAU / 4.0);
+    let ball = local(0.84 * dir.x, 0.18 + 0.84 * dir.y);
+    let radius = 0.052 * h * u;
+    cx.out.haze(holo::a(flare, 0.5 * glow), &|x| haze_ring(ball, radius * (0.6 + 2.5 * x)));
+    cx.out.stroke(&[local(0.72 * dir.x, 0.18 + 0.72 * dir.y), ball], false, 0.6 * radius, holo::a(mark, light));
+    cx.out.fill(&circle(ball, radius), holo::a(depth, light));
+    cx.out.stroke(&circle(ball, radius), true, 1.6 * u, holo::a(gold, light));
+    cx.out.haze(holo::a(gold, 0.85 * light), &|x| haze_ring(ball - Vec2::splat(0.3 * radius), radius * (0.1 + 0.55 * x)));
     // (A few embers blown up from the storm, more of them in a chorus, slowly.)
     for k in 0..if chorus { 14 } else { 8 } {
         let life = (t * (0.03 + 0.02 * rnd(k, 3)) + rnd(k, 4)).fract();
@@ -231,4 +262,35 @@ pub(super) fn belfry(cx: &mut Cx) {
         cx.out.haze(holo::a(warm, 0.3 * strong), &|x| haze_ring(at, (2.0 + 2.5 * rnd(k, 6)) * u * (1.0 + 3.0 * x)));
         cx.out.fill(&haze_ring(at, (1.2 + 1.2 * rnd(k, 6)) * u), holo::a(flare, 0.7 * strong));
     }
+}
+
+#[test]
+fn bell_clears_the_lyrics_and_the_frame_at_full_swing() {
+    for half in [vec2(1280.0, 720.0), vec2(540.0, 960.0), vec2(500.0, 500.0), vec2(375.0, 1100.0)] {
+        let screen = Rect::from_center_size(Pos2::ZERO, half * 2.0);
+        let words = stage(screen, Stage::Belfry);
+        for turn in [-0.062, 0.0, 0.062] {
+            let bell = Hang::new(half, turn);
+            for i in 0..=72 {
+                let d = Vec2::angled(TAU * i as f32 / 72.0);
+                let p = bell.on(vec2(0.41 * d.x, 0.96 + 0.0615 * d.y) * bell.high).to_pos2();
+                assert!(screen.contains(p) && !words.contains(p), "{half:?} {p:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn bell_starts_at_rest_and_tolls_by_song_time() {
+    let score = Score::default();
+    assert_eq!(ringing(&score, 0.0), [0.0; 3]);
+    let at = ringing(&score, 0.91);
+    assert!(at[0] > 0.0 && at[1] < 0.0 && at[2] > 0.5);
+    for frame in 0..1200 {
+        let t = frame as f32 / 60.0;
+        let [angle, clapper, light] = ringing(&score, t);
+        assert!(angle.abs() <= 0.062 && clapper.abs() <= 0.24 && (0.0..=1.0).contains(&light));
+        assert!((ringing(&score, t + 0.0001)[0] - angle).abs() < 0.0001);
+    }
+    assert_eq!(at, ringing(&score, 0.91));
 }

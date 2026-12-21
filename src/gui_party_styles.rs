@@ -591,20 +591,39 @@ pub(super) fn picture(half: Vec2) -> f32 {
     (half.x / 2.39).max(if half.x < half.y { 0.8 * half.y } else { 0.0 }).min(half.y)
 }
 
-/// Where a song's words stand on the screen `r` (`Score::stage`), inside safe margins, so the
-/// scene is composed round them; a tall screen stacks what a wide one sets side by side.
+/// Keep each composition's wrapping and scale, centred on its monitor. Only the bell shares
+/// the stage with the words, beside them on a wide screen and below them on a tall one.
 fn stage(r: Rect, stage: Stage) -> Rect {
     let (w, h, tall) = (r.width(), r.height(), r.width() < r.height());
-    let part = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(r.min + vec2(x0 * w, y0 * h), r.min + vec2(x1 * w, y1 * h));
-    match stage {
-        Stage::Whole => r,
-        Stage::Left if tall => part(0.06, 0.06, 0.94, 0.56),
-        Stage::Left => part(0.05, 0.08, 0.58, 0.92),
-        Stage::Right if tall => part(0.06, 0.44, 0.94, 0.94),
-        Stage::Right => part(0.42, 0.08, 0.95, 0.92),
-        Stage::Low => part(0.06, if tall { 0.52 } else { 0.46 }, 0.94, 0.95),
-        Stage::High => part(0.06, 0.05, 0.94, if tall { 0.48 } else { 0.54 }),
-        Stage::Cinema => Rect::from_center_size(r.center(), vec2(0.9 * w, 1.72 * picture(r.size() / 2.0))),
+    let size = match stage {
+        Stage::Whole => return r,
+        Stage::Column | Stage::Belfry if tall => vec2(0.88 * w, 0.5 * h),
+        Stage::Column | Stage::Belfry => vec2(0.53 * w, 0.84 * h),
+        Stage::Band => vec2(0.88 * w, if tall { 0.43 } else { 0.49 } * h),
+        Stage::Cinema => vec2(0.9 * w, 1.72 * picture(r.size() / 2.0)),
+    };
+    let mut at = r.center();
+    if stage == Stage::Belfry {
+        at += if tall { vec2(0.0, -0.19 * h) } else { vec2(-0.185 * w, 0.0) };
+    }
+    Rect::from_center_size(at, size)
+}
+
+#[test]
+fn party_lyrics_centre_each_show_except_the_bell() {
+    use crate::{party_genres, party_scenes, party_shows};
+    for (w, h) in [(2560.0, 1440.0), (3440.0, 1440.0), (1080.0, 1920.0), (900.0, 900.0)] {
+        let screen = Rect::from_min_size(Pos2::new(-1740.0, 62.0), vec2(w, h));
+        let scenes = party_scenes::songs().chain(&party_genres::SONGS).map(|s| &s.show);
+        for show in party_shows::SHOWS.iter().chain(scenes) {
+            let words = stage(screen, show.stage);
+            assert!(screen.contains_rect(words) && words.is_positive(), "{}", show.title);
+            if show.title == "hellsbells" {
+                assert!(if w < h { words.center().y < screen.center().y } else { words.center().x < screen.center().x });
+            } else {
+                assert!(words.center().distance(screen.center()) < 0.01, "{} on {w}×{h}", show.title);
+            }
+        }
     }
 }
 

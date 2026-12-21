@@ -12,7 +12,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xFF8FC8, 0xE3C8FF, 0xBFA2EB, 0xFF6FB5, 0x1A0A24, 0x8A3F8F, [0xFF8FC8, 0xB9A0FF, 0xFFD1E8], 0x0E0814, Air::Haze, Type::Serif),
         &[style(Kind::Constellation)],
         &[style(Kind::Flex)],
-        Stage::High,
+        Stage::Band,
         Exit::Fade,
         &[
             Layer { paint: Paint::Sky { horizon: 0.95 }, colours: [0x3A2060, 0xB0509A], level: STEADY },
@@ -30,7 +30,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0x3DF2E0, 0x9ADAD6, 0x72A2A4, 0xE63950, 0xFFF0F0, 0x7A1428, [0x3DF2E0, 0xE63950, 0x2A5A7A], 0x040A0C, Air::Edge, Type::Bold),
         &[style(Kind::FollowFocus)],
         &[style(Kind::Echo)],
-        Stage::Left,
+        Stage::Column,
         Exit::Slide,
         &[
             Layer { paint: Paint::Sky { horizon: 0.5 }, colours: [0x06222A, 0x4A1020], level: STEADY },
@@ -67,7 +67,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xFFC93C, 0xD9B66A, 0xAA8B45, 0xFFC93C, 0x120C00, 0x5C1033, [0xFF9A00, 0xFFF1B0, 0x5C1033], 0x080406, Air::Grain, Type::Wide),
         &[style(Kind::Poster)],
         &[style(Kind::Prism)],
-        Stage::Low,
+        Stage::Band,
         Exit::Back,
         &[
             Layer { paint: Paint::Marble { veins: 7 }, colours: [0xFFC93C, 0x5C1033], level: STEADY },
@@ -84,7 +84,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xFFC08A, 0xE8A58A, 0xB1705D, 0xDA6261, 0xFFEFE0, 0x6A0A14, [0xE0182D, 0xFF6A00, 0xFFB347], 0x0C0303, Air::Haze, Type::Heavy),
         &[style(Kind::Stomp)],
         &[style(Kind::Recoil)],
-        Stage::High,
+        Stage::Band,
         Exit::Drop,
         &[
             Layer { paint: Paint::Sky { horizon: 0.9 }, colours: [0x1A0306, 0xC8102E], level: STEADY },
@@ -103,7 +103,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xDCE6FF, 0x9AA6D6, 0x727CB0, 0x8C96E8, 0x080A1E, 0x2A2F7A, [0xAEB9FF, 0x4B4FD0, 0xE8EEFF], 0x04050C, Air::Edge, Type::Narrow),
         &[style(Kind::FollowFocus)],
         &[style(Kind::Echo)],
-        Stage::Right,
+        Stage::Column,
         Exit::Fade,
         &[
             Layer { paint: Paint::Sky { horizon: 0.6 }, colours: [0x0A0C2E, 0x2A2F7A], level: STEADY },

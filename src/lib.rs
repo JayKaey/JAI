@@ -259,6 +259,7 @@ mod news;
 mod network_radar;
 mod omni_inbox;
 mod onnx_cut;
+mod voice_block;
 mod persona;
 mod phonemizer;
 mod phone_link;

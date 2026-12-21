@@ -94,6 +94,15 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-21",
         name: "Making things, everyday questions and lighter games",
         entries: &[
+            better("Lighter speech", "J.A.I. uses less CPU time to speak with the same voice while you play."),
+            fixed("Gaming with J.A.I.", "The game keeps the keyboard when J.A.I. starts. Only the corner orb animates over the game."),
+            better_see("Speaking light", "A bright line and finer strands move with his voice in the colours of your theme.", "voice_waves"),
+            better_see("Faster lyric changes", "Automatic styles change every one or two sung lines, even in custom shows. A named style stays.", "party_lyrics_rotation"),
+            fixed("Centred lyrics", "Lyrics sit in the middle, even in narrow layouts. Hells Bells leaves room for its bell."),
+            better("Hells Bells", "A bronze bell swings and the clapper follows each strike, even after you skip ahead."),
+            fixed("Maximised apps", "J.A.I. opens windows in front. Only “show me your brain” moves a maximised app aside."),
+            better("Numbers in words", "Try “How many minutes are in two hours?” in English or German for an immediate calculation."),
+            better("GitHub quick start", "The shorter README links straight to both installers and the full guide."),
             new("ESP32 serial monitor", "Read the board's output and graph the last 60 samples of each measurement.", "esp32_monitor"),
             fixed("Open from the tray", "The 3D print desk and ESP32 workbench now open even if the main window has never been shown."),
             fixed("Spoken filament names", "PLACF and PLA CF now update the PLA-CF spool and leave plain PLA alone."),
@@ -1399,14 +1408,14 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics_rotation",
         title: "Changing party lyrics",
-        what: "The style changes every two to four sung lines. A long line keeps its style even when it takes several phrases to show it. Songs with their own shows alternate their signature styles with the mix. Highlighter is in the mix too.",
+        what: "The style changes every one or two sung lines. A long line keeps its style even when it takes several phrases to show it. Songs with their own shows alternate their signature styles with the mix. Highlighter is in the mix too.",
         say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Highlighter style."],
         know: "Choose a style by name to keep it for every line. Say \"party lyrics in changing styles\" to bring the mix back.",
     },
     Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
-        what: "Say \"party lyrics\" to fill a monitor with the words of the song as they are sung. A song can have its own scene or use its genre’s look. Otherwise the glow takes its colours from the cover. The styles change every two to four sung lines. Fast passages favour styles that keep the words together. Choose a style by name to keep it. Try \"party lyrics in the Highlighter style\" to follow a marker across a printed page, or \"party lyrics in changing styles\" to go back to the mix. You can also choose all 74 styles or just the six glow styles. During breaks the song title appears. If no music is playing, the party lyrics protocol starts the playlist you chose in the protocol window.",
+        what: "Say \"party lyrics\" to fill a monitor with the words of the song as they are sung. A song can have its own scene or use its genre’s look. Otherwise the glow takes its colours from the cover. The styles change every one or two sung lines. Fast passages favour styles that keep the words together. Choose a style by name to keep it. Try \"party lyrics in the Highlighter style\" to follow a marker across a printed page, or \"party lyrics in changing styles\" to go back to the mix. You can also choose all 74 styles or just the six glow styles. During breaks the song title appears. If no music is playing, the party lyrics protocol starts the playlist you chose in the protocol window.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in the Torque style.", "Jay, next lyrics style.", "Jay, party lyrics in all styles.", "Jay, party lyrics in changing styles.", "Jay, party lyrics in neon colours.", "Jay, party lyrics colours from the cover.", "Jay, the lyrics are too late.", "Jay, party lyrics 200 ms earlier for every song.", "Jay, reset the lyrics timing.", "Jay, show the lyrics timing.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
         know: "The words come from the lyrics Sonora keeps on this PC, else from the Better Lyrics service (it is sent the song's title, artist and length), lrclib.net and NetEase's music.163.com (title and artist), must fit the song's title, artist and length within two seconds, and are kept on this PC. As a song plays he hears where its words begin, moves the lyrics to fit, mostly within the first lines, and keeps that for the next time. Where they are timed by the line alone, Whisper listens along as well, on this PC and never while a game runs, and finds when each word is sung. They follow the player's own clock, Sonora or Spotify and the like, not a browser. The colours are read from the cover the player hands out; without one a song takes one of four sets: ember, haze, clear or neon (a fifth, paper, is red and gold on white). While they show, S goes to the next style, C to the next colours, E switches the words' effects, the left and right arrows move them by 50 ms (with Shift for every song), Backspace puts them back, D shows their timing and Escape ends them. A song with no timed words shows its title. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package).",
     },
@@ -1829,9 +1838,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "voice_waves",
         title: "You can see him speak",
-        what: "While he speaks nothing of his core stays. It falls in to a point of light, and from there his voice takes a body of its own: seven veils of light, each hung between six strings. Every one of the 42 strings has its own part of his voice and its own place. When that part sounds, the string bends out and lifts the cloth with it, and what it says runs along it as a sound wave, so no two words look alike. Between them hangs a faint cloth of finer threads. A moment after his last word it all falls back and his core stands there again.",
+        what: "While he speaks, his core opens into one bright line with six more around it. Each follows a different pitch in his voice. The full view weaves fine strands between them. The lines settle in a pause and the core returns after his last word.",
         say: &["Jay, what time is it?"],
-        know: "It is drawn from the sound that leaves his speaker, not made up: a deep vowel bends other strings than an s does. Both cores do it, and so does the corner orb.",
+        know: "The lines take their colours from the selected theme. Both cores and the corner orb follow the sound leaving his speaker.",
     },
     Explanation {
         id: "his_brain",
@@ -1843,7 +1852,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "room_to_see",
         title: "Room for what he shows",
-        what: "Ask him to show you something, his brain, the Earth, any window of his, and nothing stands in front of it. The windows in its way glide to the side, to the nearest free spot on that monitor. One that is too large for that, a maximised browser for instance, goes to another monitor at its own size, and where there is no other monitor it is minimised. When you close what he showed, by hand or by voice, they all go back to where they were. A window you moved yourself meanwhile stays where you put it.",
+        what: "His windows open in front of maximised apps, leaving them where they are. Only the brain view needs to uncover the desktop. Ordinary windows in the way glide to a free spot nearby or on another monitor. If there is no room, he minimises them. When you close what he showed, they go back unless you moved them yourself.",
         say: &["Jay, show me your brain.", "Jay, close your brain.", "Jay, overlap the windows."],
         know: "A game or a film that fills its screen is left alone, and nothing is put on that monitor. Other programs' windows move only for something you have just asked for: a timer's card that comes up by itself moves none of them. \"Overlap the windows\", or the switch Windows may overlap in his settings, turns it off.",
     },

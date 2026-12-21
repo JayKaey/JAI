@@ -1,0 +1,2026 @@
+# J.A.I. guide
+
+[Back to quick start](README.md) · [Install](#jai-on-other-pcs) · [First start](#first-start) · [Windows build](#build) · [Linux](#linux)
+
+| I want to… | Go to |
+| --- | --- |
+| Learn what to say | [Commands](#how-he-understands-you) · [Wake word](#who-he-listens-to) · [Daily tasks](#everyday-helpers) |
+| Set up my desktop | [Appearance](#the-look) · [Windows and screens](#screens) · [Settings by voice](#desktop-settings-by-word) |
+| Play music | [Volume](#volume) · [Music and lyrics](#music) · [Party Lyrics](#party-lyrics) |
+| Make something | [The Workshop](#the-workshop) · [3D printing](#3d-printing) · [ESP32](#esp32-workbench) |
+| Connect devices | [Phone page](#phone-page) · [iPhone](#iphone-app) · [Android](#android) · [Accounts](#accounts) |
+| Work on the code | [Tests](#tests) · [Developer commands](#developer-orders) |
+
+A local voice assistant for Windows (and Linux) in native Rust. Speech recognition (Whisper), voice
+activity detection (Silero), speech synthesis (Kokoro), the language model (llama.cpp's server,
+on the processor) and the egui HUD all run on the PC; there is no cloud speech or text-to-speech.
+
+His name is J.A.I., said "Jay". He answers to it said or spelt a little wrong ("Jai", "Jae",
+"J A I", "Hey Jay"); what the letters stand for is yours to set (`name_meaning` in
+`jai_config.json`). His files carry his name too: `JAI.exe`, `jai_config.json`,
+`jai_memory.db`, `jai.log` and his folders (`Documents\JAI Models`, `Documents\JAI_Research`,
+...).
+
+## Build
+
+You need a stable Rust toolchain, the Visual Studio C++ build tools with the Windows SDK, CMake,
+Ninja, libclang and the Vulkan SDK (`whisper-rs-sys` compiles whisper.cpp with its Vulkan path,
+`VULKAN_SDK` set). `build.bat` sets the paths for the PC it was written on (CMake and Ninja from
+Visual Studio, `LIBCLANG_PATH`); change them at its top for yours.
+
+```
+build.bat
+```
+
+That runs `cargo build --release` and then `tools\package.ps1`, which copies
+`target\release\jai.exe` to `JAI.exe` together with the DLLs it needs.
+
+## First start
+
+The models and runtimes are too large for git and are not in this repository:
+
+- `models\`: Whisper, Kokoro and Silero. `JAI.exe --download-models` installs what is missing;
+  `--check-models` only reports. Whisper hears on the CPU from the first second and moves to the
+  graphics card (any make, through Vulkan) with the larger `ggml-large-v3-turbo-q5_0.bin` once
+  that has loaded, when the card has room for it. Playing a game keeps the same speech model
+  while there is enough video memory. If the card runs short, he can listen on the CPU.
+- `models\llm\`: the language model, one file (`Qwen3.5-2B-Q4_K_M.gguf`, 1.3 GB), fetched from
+  Hugging Face at the first start and checked by its SHA-256. He answers on the processor: no
+  graphics card is needed, and the model takes about 2.3 GB of RAM.
+- Instant Replay ("clip that") records the screen only once its rolling buffer is
+  switched on in the Integrations window.
+- `runtime\llama` and `runtime\espeak-ng`: when they are missing, `tools\package.ps1` fetches
+  llama.cpp's server (release b12774, checked by its SHA-256; only the server and its libraries
+  are kept) and copies eSpeak NG from a local install.
+- `bin\cloudflared.exe`: downloaded on first use for the phone page's tunnel (SHA-256 verified).
+
+The app writes `jai_config.json` and `jai_memory.db` next to the executable. They hold
+personal data (settings, the phone pairing key, conversations, sealed account tokens), so git
+ignores them, as it does the logs, the phone page's TLS key and the packaged executables.
+
+The film-voice reference recording is not included either. To calibrate the voice, put your own
+clip at `assets\jai_voice_reference.mp3` and run `JAI.exe --voice-calibrate`.
+
+JAI speaks Received Pronunciation through a dry studio chain. This is an approximation built
+from stock voices, not a clone of an actor. Besides the similarity of the voice to its clip, the
+exhaustive verifier measures that the speech recogniser understands it.
+
+To have him start whenever you log in, say "start with Windows" ("starte mit Windows"), tick
+"Start with Windows" in the tray menu, or switch it on in the settings (PRESENCE). That is a `JAI`
+entry of your own under Windows' Run key, so Task Manager's Startup page shows it too (on KDE:
+`~/.config/autostart/jai.desktop`). "Don't start with Windows any more" takes it out again.
+
+## How he understands you
+
+Most orders never reach the language model: his own rules read them in a few milliseconds, in
+English, in German and as they are misheard. An order no rule reads is carried out by example.
+He looks up the orders he knows that are nearest to the sentence (several hundred, each with
+the call that carries it out) and the tools whose own words the sentence shares, shows the
+model those few, and the model writes the one call for the sentence or says that it is none;
+then he answers. So "activate shuffle", "could you put the core away" or "das Lied nervt,
+nächstes" are carried out though no rule holds them, and a new way of saying something works
+for every tool he has. The checks are those of every order: a plain question only reads, and
+what cannot be taken back with a word is asked first.
+
+Several orders in one sentence run side by side ("open the earth and zoom into New York": a
+panel one of them opens is up for the ones after it), and orders said one right after another
+all happen: the next one stops his voice, never the work of the one before. Asked to open a
+window, he opens it and says that it is open, nothing more.
+
+He learns your wording. An order the model worked out and carried out is kept with its call;
+the next time you say it he needs no model and does it at once (music, volume, programs,
+windows, his own views and whatever only reads; a message, a file or a command is worked out
+anew each time). "What have you learnt?" lists them, "that's not what I meant" takes back what
+he learnt or replayed in the last three minutes (that call is never made for that sentence
+again), and "forget what you learnt" all of it. Nothing is trained and nothing leaves the PC.
+
+What the model writes is checked before it is carried out: an argument the tool does not have
+is left out, a value outside a tool's fixed set is put right from the nearest order of that
+tool or the call is dropped, and a sentence that begins with a word of talking ("tell me a
+joke", "explain …") goes to the conversation unless a tool is plainly meant. Measured on
+2026-12-01 over twenty sentences no rule reads (thirteen orders, seven of small talk), on an
+eight-core desktop processor while a game ran beside it: the right tool, or rightly none, for
+seventeen; eight of the twelve calls written were right in every argument; two to three and a
+half seconds for a new order, none for a learnt one.
+
+The model is Qwen3.5 2B in 4 bits (one file of 1.3 GB) on llama.cpp's server, which he starts
+hidden on a port of its own and stops with himself. It runs on the processor alone: about
+2.3 GB of memory, no video memory. `primary_model` in `jai_config.json` names another GGUF
+file (`owner/repo/file.gguf` on Hugging Face, or a file in `models\llm`), `num_thread` how
+many threads it may take (0 lets the engine choose). On an eight-core, 16-thread desktop
+with a limit of 8 or automatic, the stock voice model uses eight threads to read a prompt and
+seven to generate the answer. Other models and thread limits keep their own settings.
+On the same desktop, Kokoro with automatic CPU threads limits how long its workers spin
+between operations to 50 microseconds. The worker count and speech model stay the same.
+While the processor is busy with something else he thinks more slowly.
+
+## Who he listens to
+
+The MODE key in the strip at the top switches between two ways, and so do "switch to free hand
+mode" and "switch to wake word mode". With his wake word only a sentence with his name in it is
+his (the answer to a question of his needs none). In free hand mode, in a conversation with him
+and with his window in front, he decides for himself whether a sentence was meant for him.
+
+No single sign decides that; many weak ones are added up (`addressee`), as the studies of it do:
+
+- **The words.** An order he knows, a question about the world or your own day, "please" speak for
+  him; a friend's name, "bro", "he said", "we", a story, "are you hungry?", "pass me the charger"
+  against.
+- **What was said before.** An answer to his own question or his own subject is his; the subject
+  you were on with somebody else is not.
+- **How things stand.** How long ago he spoke, whether another voice is talking, a game in front.
+- **How you say it.** People speak to a machine louder and more evenly than to a friend. He learns
+  how you do it from your sentences that held his name.
+
+On 153 invented sentences in English and German, 80 of them meant for somebody else
+(`tests/fixtures/addressee.json`), he is right nine times out of ten. `jai.log` says for every sentence what
+tipped the scales (`[ADDRESSEE]`).
+
+## How he behaves
+
+Like the butler of the films, he speaks up only when it matters and steps back otherwise.
+
+- **Warns once, then obeys.** Before a delete or an overwrite he says what it costs in one line
+  and waits. Repeat the order, or say "do it anyway" / "trotzdem", and it is done with no second
+  warning. A shutdown or restart first names a running build, install, download or unsaved window.
+- **One gate for what he says on his own.** Guardian warnings, butler cards and dry lines stay
+  quiet in a game, a call, a focus session, over a full-screen app, at night and while you talk.
+  Minor faults are a card only, major ones are said when you are idle, critical ones at once.
+  What was held comes later as one line.
+- **Quiet hours and the late hour.** Settings, Presence: quiet hours (22–07 by default) and the
+  late-night remark (off, 1, 2 or 3 am). "Quiet mode on" / "quiet mode off" is night mode by hand.
+- **Call mode** (Settings, Notices): while Discord, Zoom, Teams or a browser meeting records from
+  the microphone he says nothing unasked; in any call his own load steps back (the Workshop
+  pauses, speech recognition runs at normal priority on four threads, the HUD draws at most 30
+  frames a second). He never changes another program's volume by himself. Linux reads
+  PipeWire's recording streams through `pactl`, Windows the capture sessions.
+- **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
+  and nothing when nothing did. "Go on" / "weiter" resumes a reply you cut off.
+- **Fewer Sirs.** A reply no longer ends with Sir when one of the last two did.
+- **Feelings you can hear.** Before he answers in his own words he picks the feeling he says it
+  with (calm, warm, cheerful, excited, amused, concerned, serious or sorry): his voice takes its
+  pace, pitch, strength and pauses, and the word itself is never heard (`jai.log` names it:
+  `[VOICE] He says it warm`). He talks like a person: glad or sorry for you when you tell him
+  about your day, with no praise for the question, no eager yes and no offer of further help.
+- **A voice that rises and falls.** The feeling is set inside the voice model, not on the
+  finished sound: Kokoro's graph is cut into three stages when it loads (`onnx_cut`: how long
+  each sound lasts; the pitch and the energy over those lengths; the sound), and between them
+  `prosody` sets his pitch, how wide his melody swings, his pauses at commas and a share of a
+  livelier or a calmer speaker's manner, so the colour of his voice stays his own. In a sentence
+  of more than three words he leans on its strong word ("absolutely", "never", "only", "sofort"):
+  about a fifth longer, a rise on its stressed vowel and 2.5 dB louder. English and German alike,
+  nothing new to download, no later first word. `jai.log` says `in three stages` when the model
+  was cut; another export of it (v0.19) speaks in one piece with its own melody.
+  `cargo test --release mood_samples -- --ignored` writes every feeling beside the same line
+  said calmly into `target/voice-samples/`.
+- **A speaker's rhythm.** Kokoro leaves the same 50 ms after every word, which is what sounds read
+  out: 12 % of all his speaking time. `prosody` times the words as people do. Between two words of
+  one phrase there is no pause; a phrase ends before a light word ("and", "with", "the") once
+  enough has been said, and there he lingers on the last word and leaves a short gap; light words
+  go by quickly, the others keep their time; a short line is said more calmly, a long one faster,
+  and the pause after a sentence grows with the sentence. The model also ends every sentence on
+  half a second in which its last sound is no longer heard: that sound takes 0.2 s at most, so
+  that he goes on after 0.3 to 0.5 s, not 0.8. He is a seventh quicker for it, and Whisper
+  understood him as well as before in English and German. He never puts in a "hm" or a stutter:
+  every sound the sentence has is said once.
+- **German in his own voice.** German sentences, and German words inside English ones, are said
+  by the same model in the same voice, in the sounds it says well: the r with the tip of the
+  tongue, a glide after a vowel ("für"), a clear "-e" and an open "-er", so that "bitte" and
+  "bitter" stay apart. Whisper, reading twelve German sentences back, got one word in nine
+  wrong before and one in a hundred now. "Sir" stays the English word in a German sentence.
+- **Other languages.** A whole sentence in French, Spanish, Italian, Portuguese or Dutch is read
+  by that language's eSpeak voice and said in his own voice ("Bonjour, Sir. Le dîner sera prêt.").
+  A sentence counts as one of them when it holds two of the language's commonest words and no
+  English one. When your request names the language ("say thank you in Spanish", "was heißt
+  danke auf Italienisch"), single words of the reply and what stands in quotation marks are said
+  in it too. A language he is to learn is one row in `phonemizer::TONGUES` (eSpeak's voice, its
+  names, its commonest words); these five are in because Whisper understood them in his voice
+  (Spanish, Italian, Portuguese: every word; French one in twenty-three wrong, Dutch one in
+  twelve), and Polish, Swedish and Turkish are not (one in four and worse). A time or a sum
+  inside such a sentence is still said in English.
+- **Accents.** "Speak with an American accent", "speak with a Scottish accent", "drop the
+  accent" (German: "sprich mit amerikanischem Akzent"): his English is read by eSpeak's voice for
+  that accent, in the same voice. It is kept (`voice_accent` in the settings file) until you
+  change it; German and the other languages are not touched.
+
+He stays light: the language engine runs with flash attention and an 8-bit cache
+(`-fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256`), the router answers greedily under a grammar that
+holds it to the tools it was shown, the speaker and sound recognisers free their memory after ten
+idle minutes, and a window nobody watches draws 2 frames a second.
+
+On GeForce RTX 30 cards Whisper uses flash attention automatically for spoken requests.
+It keeps the same model, languages and audio window. If initialization fails, it retries
+with standard attention. The separate lyric timing engine keeps its original alignment.
+Version 33 of the settings file turns the previous default `whisper_flash_attn: false`
+into automatic selection. Set that key to `false` after the update to force standard
+attention, or `true` to opt in on another device. Remove the key to choose automatically.
+In games the covered board also steps back while J.A.I. speaks. A visible desktop on a
+second monitor keeps its normal speaking animation. "What game am I playing?" and
+"How long has this game been running?" give the name and the time since J.A.I. detected
+it, even if he started after the game. "How long have I played today?" and "How long
+have I played this week?" still give totals across games.
+
+"How do I craft a ladder in Minecraft?" reads the recipe from the newest installed
+Minecraft Java client. He says the ingredients and shows the output count, version
+and recipe rows in chat. While Minecraft is running, "What do I need to craft a
+stone pickaxe?" works too. Use the English item name. This covers crafting recipes
+stored under the item's own name. Mods, server rules and other versions may differ.
+
+The microphone wakes the listener as each block of sound arrives. He still checks every
+32 ms frame for speech. He loads the three stages of his voice one at a time and keeps
+42 common replies in `models/jai_phrases.cache`. Updates can reuse them when the speech
+code, model and voice are unchanged. Only the built-in phrases go into that file.
+
+## The look
+
+Everything he shows is light drawn on black glass: white structure, and one colour for what is
+live, selected or measured. The canvas is always black; the colour is the theme.
+
+- **Themes.** Eight ready-made ones: Stark Gold (his yellow, the default), Mono (black and
+  white), Arc Reactor, Hot Rod, Gamma, Vibranium, Ember and Graphite. "Switch to the arc reactor
+  theme", "make the interface red" (a colour that names a theme is that theme, any other colour
+  becomes a light of its own), "make it darker" (Graphite) and "a bit lighter" (Mono). "Create a
+  new theme" opens the Theme Studio; "save this theme as …" and "load my … theme" keep and bring
+  back his own.
+- **Two cores.** The simple one is an instrument of rings whose scale is the clock; the complex
+  one is his mind, a globe cut open: the veils of his voice at the heart, round them the circuits
+  of his language, the plates of his tools and the grain of his memory, each shell lit while that
+  part of him works, and the day as a ring outside.
+  "Switch to the complex core", "use the simple core", "make the orb bigger", "set the orb size
+  to 150 percent". While he thinks, the simple core turns side on as ROSE's does: its rings
+  stand as ellipses on one axis, the orbits come forward in white and the clock falls back, a
+  white gimbal swings on the hinge across the band and the axis lights up as a streak; done, he
+  turns back to face you and the rings slide together. Each time he starts to think he takes one
+  of four ways at random: side on, bowed over a level hinge, turning round like a gyroscope, or
+  slanted with the gimbal turning right over. When he speaks, the rings draw in and a bright
+  line unfolds across the centre. Finer lines follow different pitches in his voice. They
+  use your selected theme on the board and in the corner, then settle as his voice fades.
+  His icon is that core with "J.A.I." in its
+  middle; on the taskbar and in the tray it is a white "J" in its rings. It takes the colours of
+  his theme: his windows, the taskbar, the tray, the start menu's entry (on KDE its button too,
+  when that shows his icon) and the phone page change with it. On Linux he writes it to
+  `~/.local/share/icons/hicolor/256x256/apps/jaios.png` and tells KDE to read it again; on
+  Windows his shortcuts name a picture file beside the program, whose own icon stays yellow.
+- **His core, his brain.** "Show me your core" opens the core view; its keys MIND, BRAIN, FILES and
+  RINGS, or a sentence, choose what it shows. "Show me your brain" ("zeig mir dein Gehirn"): his
+  real source files in a human brain, each in the lobe that does the same work (the frontal lobe
+  thinks, decides and speaks, the temporal lobe hears, understands and remembers, the cerebellum
+  keeps time …), the lobes at work lit and their files named. "Show your core as dots" is the same
+  files as a galaxy: an arm for each lobe, and what he uses most nearest the middle. Drag to turn
+  it, the wheel zooms, and pointing at a light names the file.
+- **Windows.** Everything he opens is a window of Windows itself, never a block on the board
+  behind your icons. A new window opens in the middle of your main monitor, or of the monitor you
+  clicked on in J.A.I. to open it (a game's monitor never), in front of the others and never
+  larger than that monitor; a report's cards come up there together. His
+  windows standing in its way glide aside to the nearest free spot, on another monitor when
+  theirs is full, else to where they cover least ("overlap the windows" leaves them where they
+  are); nothing lines up until you
+  say "tidy the windows". A line ties each window to the core, and its header wears its number
+  among the open ones, its title and a lamp for what it is doing. Every one of them is sized by
+  hand at its edges and corners, and a view opens at the size you last gave it. The system
+  column, the history and the camera come up where you last dragged them; a place he himself
+  put or pushed a window to is never remembered.
+- **Room for what he shows.** A new window opens in front of a maximised app. The app
+  stays maximised where you put it. “Show me your brain” is the one exception because it
+  uncovers the desktop itself. Ordinary windows in the way glide to the nearest free spot on
+  their monitor or another screen. If there is no room, J.A.I. minimises them.
+  When you close what he showed, by hand or by voice,
+  each goes back to where it stood, also as he quits; one you moved, sized, minimised or
+  closed yourself meanwhile stays as you left it. A window that fills its screen (a game, a
+  film) is left alone and nothing is put on its monitor, and other programs' windows move only
+  for what you asked for or clicked in the last two minutes: a card that comes up by itself
+  moves none. "Overlap the windows", or Windows may overlap in his settings, turns it off.
+- **His extra windows** take the HUD's theme unless told otherwise: "make that window red",
+  "make that window arc reactor", "make that window transparent", "pin that window". With the
+  mouse over it, its title row shows LOOK and X: LOOK opens its theme, opacity, text size and
+  "on top" in a row under the title.
+- **The desktop in his colours** (KDE Plasma). Plasma's whole colour scheme follows his theme:
+  panels, menus, window frames, buttons and the selection. He writes a scheme called JAI from
+  the theme's colours (`~/.local/share/color-schemes/JAI.colors`) and puts it on with Plasma's
+  own `plasma-apply-colorscheme`, again whenever his theme changes: at once, with KWin's blend
+  and no hold before it. Once the tool has written the colours he tells KDE's and GTK's
+  programs himself (the tool's own notice comes before its colours do, and a program that
+  read at once kept the theme before). A Plasma style that brings colours of
+  its own (a `colors` file in its folder) keeps them, as does a window decoration drawn from
+  fixed pictures: such a taskbar or frame follows no colour scheme, his neither. "Give Plasma
+  its own colours back" (or the switch "Desktop in his colours" under LOOK in his settings)
+  brings back the scheme and the accent you had; "make Plasma follow your theme" switches it on
+  again. On Windows the system's colours are not his to set, and he says so.
+- **What steps back.** "Calm mode" lets the readouts at the top and bottom step back until the
+  mouse comes near; "show everything" brings them back. "Close the chat" and "show the chat"
+  take the conversation block above the bottom strip away and bring it back: "the chat" is
+  never the chat application. "Hide everything" is about the desktop (it minimises every
+  window, as "minimize everything" does), or about the Earth's layers while the Earth is open.
+- **Settings.** "Open settings" is one panel with a search field. Every setting has a row there
+  with a line that says what it does: the theme, the core and its size, text size, zoom,
+  opacity, the window's size, and every switch.
+
+## Screens
+
+He is your desktop's background, always and on every PC, from the first start: the board stands
+behind your icons, across every monitor or on the first one alone ("use all monitors", "stop
+spanning", "toggle span mode", the SCREENS menu). He has no window of his own to hide, minimise
+or move, and says so when asked. Across several monitors the HUD proper (header, console,
+emblem) stays on the primary one; the others are room for windows, each of which stands whole
+on one monitor. The emblem rests in the middle of that screen; it leaves it for a report on the
+board, or when told to "move out of the way" (until "come back"); "move yourself to monitor 2"
+and the SCREENS menu's MOVE HERE send it to another monitor. Should the desktop not take him
+(Explorer still starting), he lies under every other window and asks it again every half minute.
+
+Spoken to while a window covers his emblem, his orb comes out to a corner of the monitor you are
+using and glides back when you are done. "Orb mode" keeps his orb floating in front of your work
+at its corner (drag it anywhere; the mouse wheel resizes it), "mini mode" a slim strip along the
+top. A double click on an orb, or BOARD on the strip, shows the desktop.
+
+Your own pictures and videos can lie on his black: a picture (PNG, JPEG, WebP), an H.264 MP4
+(silent unless you ask for its sound) or a folder of pictures as a slideshow, for every monitor
+or for one ("set my background to D:\Pictures\sunset.png", "use my Pictures folder as a
+slideshow on monitor 2", "change the slideshow every 2 minutes", "background video with sound",
+"remove my background picture"; the same in the Background window, "open the background window",
+with FILE, FOLDER or NONE for each monitor, and in the SCREENS settings). Behind the board they are
+dimmed so the board reads; as the whole background ("fill the whole background") the board
+fades out and comes back when you speak to him or say "show the board". A game in front, a
+locked PC or a window covering the whole monitor pauses them.
+
+His black can also let your own wallpaper through, Wallpaper Engine's too: "make your background
+transparent" ("mach deinen Hintergrund durchsichtig"), "make your background solid again", or
+the Opacity row in the settings (anything under 100). On Windows the black is then gone
+altogether, never half, and his core is drawn sharp without its glow, so no dark seam rims it;
+on Linux (KDE Plasma) it fades as far as the Opacity says. The display finish's grain stays off
+meanwhile. Wallpaper Engine unloads its wallpaper when less than a fifth of the graphics card is
+free, so while his black is see-through and he has been quiet for two minutes his models leave
+the card for it (the first answer after that takes longer while they load again).
+
+"Make Discord full screen" is about Discord, "full screen" alone about the window in front, and
+neither ever about him; "move Discord to another monitor" takes it to the next one. A window he
+opens or moves goes where it covers none of the others (on a full monitor, where it covers the
+least), and a moved one slides there quickly instead of jumping.
+
+JAI starts with an empty HUD. "Open that widget again next time" keeps one for the next
+start; "bring back my windows" reopens what was open last, also after a restart.
+
+## Panels
+
+Three panels open by voice, each in a window of its own, and close with "close the radar",
+"close the disk map", "close the globe":
+
+- **Network radar**: "check the network", "who's on my wifi?", "scan my network again" sweep
+  the local network and place every device that answers; "is my network secure?" looks over
+  what the sweep found and says what stands out.
+- **Disk map**: "what is taking up space?" maps the system drive as a treemap, "map my D drive"
+  another drive or folder; clicking a box goes into it, a right-click, BACK, the breadcrumb or
+  "go up a folder" comes back out, and when the reading is done JAI says in two sentences
+  what fills it.
+- **Earth**: "show me the earth" opens the globe, "switch to satellite view" and "go back to
+  the hologram" change its face, "fly to Tokyo" turns it and goes down until the town is in
+  view to its outline (a small town from lower than a large one). On it: "were there any earthquakes
+  near Tokyo recently?", "show me the flights over New York", "show me the storms", "show me
+  the fires", "where is the space station?", and "hide the flights" takes a layer off. The
+  globe fetches public data while it is open (NASA GIBS imagery, USGS and EONET events, the
+  ISS position, OpenSky flights). Place names and borders show on both faces (Esri). From a
+  town's outline down, the hologram draws its streets by rank, its rails, rivers and lakes,
+  and the streets' names along them (OpenFreeMap; the names go with "hide the labels"). Down at
+  street level the houses of any town in the world that is on OpenStreetMap rise on the map
+  as holograms, traced on the ground and raised in a wave from the middle of the view, with
+  their heights (estimated from a house's ground where the map gives none), a line for every
+  storey, windows up close, a tower's height scale, hipped roofs on small houses (a guess: the
+  map knows no roof shapes), their house numbers and the height of every tower (OpenFreeMap): "show me the houses of Musterstadt in 3D" flies there,
+  "show me the buildings" goes down where the map is, "hide the buildings" takes them off.
+  The wheel and "zoom in" come down to 30 m, a house filling the window (the satellite photo
+  is sharp to about 250 m and drawn larger below; a house reaching over the camera steps
+  aside). Near the ground the map leans back into 3D as Google Earth does: the 3D key, "switch to 3D"
+  or "tilt the map", or a drag with the right mouse button (up and down tilts it, across turns
+  it); "back to 2D" or the key again stands it straight down, north up. Zooming out keeps the
+  angle, the globe included; while the map is turned a needle beside the keys points north, and
+  a click on it turns north up. While the globe is up,
+  "show me the Statue of Liberty", "zoom to the Empire State Building" or "fly me to the Golden
+  Gate Bridge" flies to any landmark OpenStreetMap knows by name (its best-known one, before a
+  town of the same name): a building or a square close up among the houses in 3D, the one asked
+  for brightest, a tower from as far back as its top stands in view (up to ~450 m), a bridge or
+  a mountain whole. "Show me my house" (or "my home", "mein Zuhause") flies to the home in the
+  settings, "show me my school" to the school there, never to a place called that; a small house
+  marks the home whenever the map is close enough. Of several towns of one name the one near the
+  home is shown, else the biggest. "How far is Paris?" draws the great circle from the home with
+  both ends named and its length halfway, and says it with the way it lies ("London is about 345
+  kilometres north-west of Paris, Sir, as the crow flies"); "how far is it from Berlin to Tokyo?"
+  measures between two places, "how far is that?" to the place on the map ("how far is it to
+  Freiburg?" stays the road's: the distance and driving time from where you are); past 300 km
+  he adds about how long a plane takes, as "how long is the flight to Tokyo?" asks. "Fly me from
+  Berlin to Tokyo" (or "flieg von Berlin nach Rom") draws the route, flies over the start and
+  then along it with a plane, saying its length and time in the air; a drag stops it. "What time is it in Tokyo?" flies there and reads the place's clock by its
+  own time zone (Open-Meteo's; offline he says he can't reach it, never a guess from the
+  longitude), and "what time is it there?" tells the time of the place on the map, as "what's
+  the weather there?" (or "is it raining there?") tells its weather. "There" in an order of the
+  Earth is never a town of that name: it is the place marked, else the far end of the line
+  measured ("fly there"), and for the earthquakes, flights, buildings and mountains the area in
+  view. "When does
+  the sun set?" (or rise, today or tomorrow) is worked out offline for the home, with how long
+  until then. With the Earth's window in front, the arrow keys move the map, plus and minus (or
+  Page Up and Page Down) zoom, T tilts it into 3D and back, N turns north up and Home flies back
+  out to the globe; the wheel zooms on the spot under the pointer. A right-click on the map opens
+  its menu (FLY HERE, HOW FAR FROM HOME, LOCAL TIME, WEATHER, SAVE THIS PLACE); Shift +
+  right-click marks the points of a path with its length beside the last, and Esc clears it. The
+  field at the top, FIND A PLACE, flies to what is typed into it on Enter. "Remember this place as
+  the cabin" (or "merk dir diesen Ort als Hütte") keeps the place on the map under that name in
+  his memory database and pins it; it is then a place like any town ("show me the cabin", "how
+  far is the cabin?"), "show my places" shows them all and "forget the cabin" takes one away.
+  "Show the wind" ("zeig mir den Wind") draws the wind over the part of the Earth in view as
+  streaks of light drifting with it, longer and brighter the stronger it blows; "show the
+  temperatures" sets the temperature now across the view, warm in the accent, cold in the deep
+  tone; "show the world clocks" the local time of sixteen big cities beside their dials, ticking.
+  All three come from Open-Meteo (a grid for the view in one request once it rests, kept half an
+  hour; the time zones for the day); "hide the wind" takes one off again. "What's the weather
+  there tomorrow?", "what's the weather like this weekend in Rome?" or "wie wird das Wetter
+  morgen in Tokio?" says the forecast of the days asked and sets the next three on a card beside
+  the place (while the Earth is up; "what's the weather tomorrow?" names no place and stays the
+  weather at home). A place found once is kept (`config/earth_cache/places.json`, the newest
+  400), so the next time it flies at once and needs no network; the map loads the tiles around
+  the view, and where a flight will end, ahead. With a photo up, "where was this photo taken?"
+  ("wo wurde dieses Foto aufgenommen?") reads the position in its EXIF and flies the Earth there,
+  a pin with the photo's name and the day it was taken; a photo without one is said as such.
+
+"Open a few random windows" leaves the choice to him: he opens two to four of his own views
+and says which ("open three random windows" opens three). Asked for his opinion he gives one,
+in English unless the sentence itself asks for German.
+
+An unclear "show me" is his to decide, and he says what he chose: "show me the moon" or "zeig
+mir ein Herz" opens a 3D model, "show me waves" or "show me how a pendulum swings" a simulation,
+"show me a sine wave" a plot, anything else a picture ("show me a volcano"); "draw a cat" gets a
+picture too, and he says he can't draw. What is Sir's own (his calendar, a program, a window, a
+place on the open globe) keeps its own order. Where no tool of his can do a thing, he says so and
+asks "Shall I build a tool for it?"; a yes builds it in the Tool Forge.
+
+An "open …" that finds no program is not the end of it: when one order of his own is close and
+all it does is open or show something, he carries it out and says what he took it as ("open the
+backgrounds window" opens the Background window). A program is still never started on a
+guess.
+
+The Simulation Lab works the physics out itself: a thrown ball, a pendulum and a double pendulum,
+collisions, bouncing balls, a mass on a spring, orbits ("simulate the sun, the earth and a
+comet", "zeig mir das Sonnensystem"), ripples ("show me ripples with a single slit"), standing
+waves, the Doppler effect and a sonic boom, sound waves, light through a double slit ("simuliere
+den Doppelspalt"), a formula as a curve or as a surface in 3D ("plot z = sin(x) * cos(y)"),
+gradient descent and sorting. Its sliders answer by name ("set the speed to 200"), and "simulate
+it again" or "plot it with 3 m" changes the one just shown. Beside a game a running simulation
+slows to four frames a second. The orbits, the ripple tank and surfaces turn 3D and back ("can
+you make it 3D?", "show the orbits in 3D", "back to 2D", "mach es 3D", or the 3D key in their
+window): the orbits' plane leans back and sinks into the wells of their gravity, the tank stands
+up as a relief of the water's height, and a surface made 2D is seen from straight above. The run
+goes on through that, as through a pause; the other simulations are flat and say so.
+
+Every window of his opens as in the films: a spark leaves his core and runs out along the
+window's leader, a line draws out from where it lands, the frame unfolds from it, flickers once
+as it locks and the content resolves; it leaves with an exit (it folds into a line), whether it
+is opened or closed by voice, by its CLOSE key or by Esc. Asked for again while it is leaving,
+it stays. On Windows all his windows wait for the screen's refresh together, once per refresh,
+so dragging and scrolling run at the screen's full rate however many of them are open.
+
+A pill at the top of the HUD says what he is doing: LISTENING, THINKING, SPEAKING, MUTED or
+STANDBY. While Sir speaks, his voice shows as a ring of ticks round the emblem. Both can be
+switched off in the VIEW menu. F1 (or M) mutes the microphone; the key hints at the bottom right
+can be clicked.
+
+"Open the hotkeys window" (or "change my mute key", "zeig mir die Tastenkürzel"; the settings
+panel's HOTKEYS, the admin window's tile) lists his keys that work in every program and in games:
+the microphone on and off (no key at first), his windows to the front (Ctrl+Alt+J), the console
+(Ctrl+Alt+K) and waking him from standby (Alt+J). SET, then the new key, changes one (a letter,
+digit or Space needs Ctrl or Alt; F1-F24, Pause and Scroll Lock may stand alone; a key another of
+his has is refused; Esc gives up); CLEAR takes it away; a key another program holds shows TAKEN.
+The microphone key sounds rising on and falling off (with the sound cues on). A scripted session
+takes no key.
+
+"Open the protocol window" (or "make a new protocol"; the settings panel's PROTOCOLS, the admin
+window's tile) shows everything that starts by itself in one list: your protocols (the built-in
+ones too, yours to change), the rules said aloud ("when I clap twice, open Spotify") and his own
+reactions to two claps and to knocking (MY OWN: switched there, and replaced by a rule or protocol
+of yours on the same sound). The line on top makes one of a sentence, typed there or said aloud:
+"when I clap twice and say party time, play my party playlist". One without a name finds its own.
+On the form a protocol reads in steps. 01 STARTS WHEN, any one of its lines: a phrase you SAY
+("wake up, daddy's home": a protocol's phrase wins over every other reading of it), a sound, a
+WhatsApp message ("Mom messages me"), a program starting or closing, a time of day or a friend's
+PC ("whenever Max plays Minecraft", "whenever Max's PC comes online"), each added with its ADD
+key; "engage the gaming protocol" always works. 02 ONLY IF, all of its lines: words you say right
+after the start ("I say something" is any words), music playing or not, a game running or not, a
+program open or closed, a time of day, weekdays or the weekend. So one start does different
+things: two claps play music, two claps and "party time" open your party. Of the protocols that
+start sets off, the one that asks for most runs in place of the others; after a clap he waits two
+seconds for the words (a message waits for none). Naming a protocol, its phrase and RUN NOW ask
+for nothing. 03 THEN I DO, the orders as you would say them ("open the earth on Max's PC"
+runs on that PC), or TELL ME. A toggle has 04 THE NEXT TIME as well, other orders for every
+second time ("when I snap my fingers, open Spotify, the next time close Spotify"); where
+one side starts music and the other stops it, what plays decides. "Play or pause the music"
+is that switch in one order. They all start at once, the moment the protocol is engaged; only
+a step "wait 10 seconds" ("warte 2 Minuten") holds back the steps after it, which then run even if
+you speak meanwhile. A line he does not understand is refused when you save, with the reason; RUN
+NOW runs it; MAKE IT A PROTOCOL turns a rule said aloud into one. Every PC of the link tells the
+main PC which game it runs. As a protocol starts he says one line, "Activating the Gaming Protocol,
+Sir." (its switch under the steps leaves it out), and runs its orders without a word: only an order
+that asks something ("what's the weather") is answered aloud, after the rest, and one that failed
+is told afterwards.
+
+Sounds start rules and protocols too: "when I clap twice, open Spotify", "when someone knocks,
+tell me", "if the doorbell rings, pause the music", "wenn es klopft, sag mir Bescheid", "when
+someone else talks, tell me". He hears two and three claps (soft ones too, at any pace), a finger
+snap, knocking, the doorbell,
+a phone, an alarm, a dog, breaking glass and whistling: the radar notices a sound and a small sound
+model (CED-mini in `models\sound`, offline, optional) names it, so typing, music and applause are
+no claps. A cracked finger is duller than a snap and is none either; if one slips through, "that
+wasn't a snap" teaches him, and "learn how I crack my fingers" keeps five of yours. Someone else talking is your voice print saying it is not you (told at most once a
+minute). "Tell me" as the order makes him say what happened. He listens for sounds only while
+something waits for one; the protocol window's I HEAR line shows the last two he heard.
+
+"Give me an overview of the most important news from Germany" (or "what's happening in France?",
+"die wichtigsten Nachrichten aus Deutschland", "what's the news?" for your own country, by the
+country code of the WhatsApp settings) opens a card with that country's headlines, word for word,
+and reads the first three. In English: DW for Germany, the BBC for the UK, NPR for the US, the
+Guardian's country page for the others; in German: the tagesschau's front page for Germany (its
+own news first) and ORF for Austria, English headlines elsewhere. Nothing older than three days is
+told; a country without a newsroom goes to the web search.
+
+"Activate goon mode" opens a private window of your default browser (Edge InPrivate, Chrome,
+Brave, Vivaldi or Chromium incognito, a Firefox private window). "Open youtube.com in a private
+window" (or "… incognito", "… im privaten Fenster") opens that site in one.
+
+"Explain what's on my screen" (and every other look at the screen) leaves his own windows out
+of the capture, so he reads what is behind them; they stay on the monitor (Windows 10 2004 or
+later). The HUD frosts over for a moment while he looks, and a card under the emblem names what
+he saw ("VIDEO DETECTED", "ERROR DETECTED", "CODE DETECTED") with three quick actions.
+
+He always sees the window you work in (`screen_sense`): after you type, click or scroll, he
+compares a small grey thumbnail of it with the last one, and only when it changed does he read it
+with OCR (Tesseract on Linux, Windows' own OCR on Windows), on a background thread at the lowest
+priority. A question that points at it ("what do you think of this hook?", "what does this error
+mean?", "fix this sentence", "was steht hier?") is answered at once from that read, and a look you
+ask for is answered from it when the window still showed it a few seconds ago. Brackets close round
+the window while he reads it, and the lines his answer is about are underlined on the screen for
+eight seconds, each with its number, in a window over everything that takes no clicks. He never
+reads a password manager or a private browser window, nor while a game runs, the screen is
+locked, he is thinking or speaking, or you have been away for two minutes; only the newest
+window's text is kept, in memory. "Stop watching my screen" ("hör auf meinen Bildschirm zu lesen")
+switches it off, "watch my screen" on again; Settings has it under Presence.
+
+A file dropped on the HUD becomes the file of the conversation: "summarize this file" or "what
+is in this file?" are about it. The console shows which file is loaded.
+
+## Volume
+
+Every volume request is carried out on the Windows mixer without the language model: the
+master volume, one app's own ("lower my browser's volume by 50 %", "Discord to 80 %"), "it" for
+what was just changed, "mute everything except Discord", and "make everything loud again",
+which undoes his own changes. A level with a sign is always a step, never a level.
+
+"Save this mix as gaming" keeps the master volume and every app's own level under that name
+(`config/audio_mixes.json`); "load my gaming mix", or just "gaming mix", brings them back in one
+go, and "undo that" takes all of it back. "Which mixes do I have?" and "delete the gaming mix"
+do what they say.
+
+Right after a change, for 30 seconds and until anything else is asked, short answers go on from
+it: "more", "a bit more", "less", "too much", "the other way", "up a bit", "same for Firefox",
+"and Discord too". "Make Discord loud again" puts back one app; "solo Discord" mutes the others.
+"Make it quiet" and "make it loud" go to a level, never past it the wrong way; "it's very quiet"
+is one step up on what was just changed.
+
+"Mute Discord for 10 minutes" ends by itself (a mute or unmute in between takes the timer's job
+away). "Fade out the music" takes five seconds in the background, "fade it back in" returns to
+where it was, "turn it down slowly" is a step taken the same way, and any volume change he asks
+for meanwhile ends a fade. "Make Firefox as loud as Discord" and "make Firefox quieter than
+Discord" read the other app's level off the mixer. "Set all apps to 100 %" (or "every volume",
+"all the volumes") sets their own levels and leaves the master alone; "my PC's volume" is the
+master. Questions ("is the sound on?") only ever read. Which device plays is
+not his to change: "switch to my speakers" says so, "which audio device am I using?" tells.
+
+"Keep Discord at 30 percent" ("always set Spotify to 20 %", "Discord immer auf 30 Prozent") sets
+it now and again whenever that app starts to play: every three seconds he looks at the mixer and
+sets each kept app once per run of it, so you can still move it by hand. "Which volumes do you
+keep?" lists them and "forget Discord's volume" lets one go. A router's mix (Wave Link) and his
+own voice are never kept. The levels live in his memory database (`kit` store `app_volume`).
+
+"Open the mixer" opens a window with a fader for every channel: the master first, then
+each app that has a session. "I can't hear anything" (or "there's no sound", "ich höre Discord
+nicht") looks for the sound: a muted master, a muted or nearly silent app, and says where it went.
+"Is anything muted?" names only what is.
+
+"Turn the game down" finds whatever game has a channel, listed or not; the background agents of
+hardware makers (Logitech, Razer, Corsair and the like) are never taken for one. "Turn Firefox
+off" closes a program and "turn Firefox back on" opens it again; these two sentences work for
+real programs only, never for the PC or the sound.
+
+## Music
+
+Sonora is the player he drives, through its own pipe (`sonora.rs`). A song, an album, an artist
+or one of Sir's playlists starts there at once, private and not downloaded ones too: by its link
+from the library, else by Sonora's own search. "Shuffle my playlist Gym" plays it with shuffle on.
+A playlist or an album plays as it does when you open it and press Play: he opens its page in
+Sonora and presses that page's own Play, through the accessibility interface (UI Automation on
+Windows, AT-SPI on KDE). Sonora's pipe can only put a list's songs into the queue by hand, where
+shuffle cannot mix them again, so a list never goes there: where its page does not start it, he
+says so. Sonora's window comes up for that moment, and the window you were in gets the keyboard
+back.
+A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
+his own before others', then the one he played last. "Play Highway to Hell from my rock playlist"
+plays it as a click on its row in that playlist does: the playlist is what plays, from that song
+on, and nothing goes into the queue (Sonora 0.52: muted, the playlist starts by its page's own
+Play and Sonora skips to the song, back as well as forward where that playlist plays already;
+then repeat and sound come back as they were, and shuffle shuffles the rest of the playlist as a
+click with shuffle on does; where the playlist does not start as itself, the song plays alone
+and he says so).
+"What's in the queue?" reads what comes next; "play Highway to Hell next" puts it right after the
+song playing, "add Thunderstruck to the queue" at the end. "Turn on shuffle", "repeat this song"
+("repeat the playlist", "repeat off"), "skip ahead 30 seconds", "go back 10 seconds", "jump to
+1:30", "restart the song", "like this song" and "unlike it" are Sonora's own switches. Sonora
+lets nobody clear its queue or change a playlist from outside: "clear the queue" and "add this
+song to my playlist Gym" say so. When Sonora is not running he starts it and waits for it; a test
+session never reaches it.
+
+"Pause", "play", "mute", "unmute", "continue" or "next song" said alone are carried out at once,
+without his name; while music plays, a sung line without his name is the song's, not an order.
+"Mute" (or "mute all audio", "alles stumm") silences every sound output, not only the default
+one (behind a mixer such as Wave Link the apps play on others; on Linux every PulseAudio or
+PipeWire sink), but never a microphone's own output (so he still hears "unmute") nor the one
+his own voice plays on (so he still answers); "unmute" brings back only the outputs it muted,
+and so does the end of "mute for ten minutes". An alarm unmutes first, so it is always heard.
+"Mute" lowers the sound in a fifth of a second first and then sets the outputs' levels back
+under the mute; "unmute" starts them at zero and brings them up the same way. While every output
+is muted, a speaker with a cross and SOUND OFF stand under his core (both cores) and the corner
+orb, in white; they go with the unmute.
+"Pause" and "stop" pause every player that plays: Sonora through its own pipe (looked at again a
+moment later, and paused once more should it still play), the others through their media
+sessions; he names only what took the pause. A
+song he starts he names, without the player's notes. The song beside his orb goes with "hide the
+now playing" (or its row under SCREENS) and comes back with "show the now playing".
+
+### Party Lyrics
+
+"Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
+fills a whole monitor with the words of the song that plays, in time with the singing, like a lyric
+video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, and a glow in the
+colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
+stand out in the cover, each as light as it takes to look like itself; a song without a cover takes one of
+four sets, with a fade between songs). The words come in short phrases, each word as it is sung.
+Automatic styles change after one or two sung lines in every song, including custom shows and
+genre scenes. A line split into phrases keeps its style. Seeking returns to the same turn.
+When a game is running with multiple monitors, opening the lyrics leaves the keyboard with the game.
+Click the lyrics to use their shortcuts, or control them by voice while you play.
+Fast passages favour styles that keep the words on screen together. Pick a style by name to
+keep it until you choose another (`party_styles.rs`, placed by `gui_party_styles.rs`).
+Of the 74 styles, six are made for the glow and take half the turns in the regular mix.
+
+- Reel: a column runs through the middle, each word swelling as it passes.
+- Fisheye Visual: the sung word large through a lens, the last ones small above it.
+- Ship: the sung word in the middle, the last one above it, the next one below.
+- Fisheye: the words on a globe that turns to each of them.
+- Torque: the words stacked on a pole that turns them to you and away.
+- Visual: the words pile up, the newest largest at the bottom.
+
+Twenty-five more (`gui_party_stack.rs`, `_scenes`, `_props`, `_lines`, `_silver`, `_broad`,
+`_camera`, `_walls`, `_marker`, `_film`) and fifteen of his own follow. Eighteen of them share the
+other turns: Prism, Echo, Rush, Slant, Recoil, Glide, Flex, Stomp, Hinge, Spiral, Ticker,
+Poster, Blocks, Tide, Stardust, Swing, Neon Sign and Highlighter. The rest come only with "party lyrics in all
+styles" or by name: Constellation, Script, Silver Type, Follow Focus and Orbit bring a page or a picture of
+their own, and the others stand their words in a box, on a label, a plate, a pill or tape, or rush
+rings or bars at Sir (the owner, 2026-12-20: such a box looked pasted onto the scene).
+
+- Warp: two words from edge to edge, a new composition each time.
+- Prism, Echo, Elastic, Scatter, Portal, Rush: one word at a time, cast in two colours, trailing its
+  outlines, on a springing label, sliding into a frame, in a pill, or flying at you and past.
+- Mosaic, Slant, Recoil: words as large as the screen, narrow capitals that lean, heavy ones that
+  knock into place.
+- Constellation, Clippings, Storyboard: a wall of lamps, pages cut together, messages being written.
+- Glide, Script: a light line giving way to a heavy one; the words typed as code.
+- Silver Type, Iris: tall silver capitals on black and white; words about the rim of a ring.
+- Flex, Broadside: letters that stretch, a wave running through them; a huge word with labels on it.
+- Stomp, Follow Focus: an eye that whips from picture to picture, or follows a page from close by.
+- Hinge, Typeset: words on two walls that fold; a word picked out as in a program that sets type.
+- Highlighter follows the sung words across a printed page. The marker holds during pauses and
+  the whole phrase stays in view. While the page covers the whole screen, J.A.I. skips the
+  lighting and animation hidden behind it. Cutscene gives each phrase a small scene.
+
+His own fifteen:
+
+- Orbit, Tunnel, Spiral, Kaleidoscope (`_rounds`): the phrase on a ring about a small sun, rushing at
+  you as a tunnel, winding into the middle, or the sung word mirrored round and round.
+- Ticker, Ribbons, Poster, Stickers (`_print`): a wall of words whose rows run past one another, tape
+  across the screen, a poster struck in word by word, stickers slapped on.
+- Blocks, Tumble (`_solid`): letters of solid block falling onto a mirror, a box that turns its next
+  side to you.
+- Tide, Stardust, Swing, Neon Sign, Equaliser (`_matter`): the sea rising through the letters, words
+  gathering out of dust, letters on strings, tubes of light on a brick wall, letters as high as the
+  music is loud.
+
+These were made for songs with a show of their own, and come otherwise only with "party lyrics in
+all styles" or by name:
+
+- Block World (`gui_party_world.rs`; the film in `mc_film*.rs`, drawn by `mc_render.rs`): Fairy as
+  a Minecraft film from its first second to its last, in the game's own textures and blocks
+  (`mc_world.rs`: cross plants, lanterns and chains, fences, stairs, slabs, trapdoors, petals,
+  amethyst and dripstone, built in chunks and meshed greedily): a title over a sunrise meadow, a
+  birch wood, a cave where a fairy shows herself, a hall of stained glass, islands in the clouds and
+  a glade at night, then its fan video's chorus shot for shot (the fall down a lush shaft, her wings,
+  the pixel heart, the storybook, the spell, the moon and the neon road, the heart on a hook, his own
+  arm reaching for her), the later verses in that look and the second chorus by night. It is lit on
+  the graphics card like a shader pack: sun shadows, ambient occlusion, rays, bloom, ACES tone
+  mapping, water that mirrors and bends the light, depth of field and colours graded by the line,
+  stepping down by itself on a slower computer. Its words stand in the world in blocks, glowing
+  serif and script, and the game's own font (`mc_text.rs`). The hero and the fairy (`mc_actors.rs`:
+  both skin layers, slim or wide arms, wings of stained glass) wear the skins of two Minecraft names,
+  "Block World hero" and "Block World fairy" under LOOK in the settings, fetched once from Mojang and
+  kept; without names they are the game's Steve and Alex. Another song in this style plays the
+  film's scenes by turns.
+
+- Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
+  cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
+  in comic bursts, dealt face down on playing cards and turned as they are sung.
+- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor,
+  brackets locking onto each as it is sung, and capitals in the red and gold of its armour.
+- Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
+  concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
+  title cards and end credits between a film's black bars.
+- Bolt, Fuse, Toll, Claw, Runes, Sand, March, Aria, Vines, Floor, Pulse, Polygon, Diagonal, Frost,
+  Spotlight, Mirrorball: one for each of sixteen shows below, in a module of its own (such as
+  `gui_party_storm.rs` for Thunderstruck and `gui_party_disco.rs` for I Was Made For Lovin' You).
+
+Nothing in a show, a scene or a genre's look moves with the beat (the owner, 2026-12-20): nothing
+shakes, jumps or pumps, and no ring grows out of the middle; light drifts, breathes and turns slowly
+by the song's clock. The lyrics are centred, even in narrow columns and between a film's black
+bars. Hells Bells leaves room beside the words for the bell. Each scene keeps its own exit
+(`Exit`), fading, sliding aside, dropping, passing the eye or falling back into the dark.
+
+A song with a show of its own (`party_shows.rs`, found by its title and artist) alternates its
+signature style with styles from the mix. It keeps its colours, backdrop (`gui_party_backdrops.rs`),
+type and placement. Fairy (John Michael Howell) returns to its film at the current line on each
+Block World turn. Pick Block World by name to stay in that style. Highway to Hell (AC/DC) is struck white-hot beside a road to a
+red horizon, Back In Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`:
+the faceplate frames the screen, telemetry stands on the visor's edges, and a machined arc reactor
+of gunmetal, copper coils and a crystal emitter glows below the words, its light alone answering
+the heavy hits), Juke Box Hero (Foreigner) stands under a jukebox's chrome arch and steps into
+stadium beams for the chorus (`gui_party_jukebox.rs`), Loser (Tame Impala) is a comic over New
+York's rooftops at dusk (`gui_party_web.rs`: caption boxes, red and cyan misprint on the strong
+words, still webs in the corners), What I've Done (Linkin Park) runs as a film's end credits between
+black bars (`gui_party_credits.rs`: title cards in the verses, a main title under a quiet
+anamorphic flare and credit blocks of role and line in the chorus), Paint It, Black (The Rolling
+Stones) is brushed on and painted over beside a red door turning black, ...Baby One More Time
+(Tenacious D) bursts in comic stars on a stage, and Ace of Spades (Motörhead) is dealt face up on a
+card table. Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
+T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a bronze bell that swings
+and settles after each toll, Eye of
+the Tiger in a boxing ring in steel light, Immigrant Song under an aurora over carved runes, Enter
+Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody in a theatre, Welcome To The
+Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed, Money For
+Nothing on a green wireframe grid, Take Me Out on a cream paper poster, Snowman in snowfall, My Way
+in a smoky club and I Was Made For Lovin' You under a mirror ball. A show's title card stands where
+its words do (`gui_party_breaks.rs`). No word of a song is kept in him: its
+chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
+colour it.
+
+The other forty-seven songs of the Focus playlist each have a scene (`party_scenes.rs`; the songs in
+`party_scenes_a.rs` to `party_scenes_i.rs`, painted by `gui_party_kit.rs`): a recipe of layers in
+data (sky, stars, falling things, rain, a grid, a sun, a skyline, ridges, beams, lasers, fog, rays,
+ribbons, stripes, dots, scan lines, a crowd, a road, a fence, light from under water, a record
+sleeve's wedge, gothic arches, a castle, marble, a lighting truss, a pool of light, rules, a
+letterbox and a frame of bulbs or ticks), each as strong as the part of the song (intro,
+verse, the climb to a chorus, chorus, solo, outro) and easing between them over seconds, never on
+the beat, with colours, letters, a stage, an exit and styles of its own. No two scenes share their
+scenery or the look of their words (`every_scene_is_its_own`). The 47 scenes use scenery in
+place of permanent icons. The brief effects triggered by individual words still work.
+
+A song with neither a show nor a scene wears its genre's look (`party_genres.rs`): rock, metal,
+hip-hop, pop, electronic, indie or cinematic, each a scene of the same kit with its own stage, type,
+light and styles (rock low in condensed capitals before a crowd, metal high in angular crimson and
+bone under a jagged ridge, hip-hop flush left in bold capitals, pop airy with words that fill as
+they are sung, electronic beside a striped sun over a grid, indie in a serif through a warm haze,
+cinematic between black bars under tall lit arches). The genre comes from the artist (about four
+hundred are known; "A feat. B", "A & B" and "A, B" are tried name by name), else from the title (a
+remix, an acoustic take, a main title) or, for rap, from how fast the words come; what was found is
+kept for the session. A song of no known genre keeps the styles in turn.
+
+Block World's pictures come from the Minecraft on this PC, never from the repository (`mc_assets.rs`).
+J.A.I. takes the newest client .jar of the official launcher (`.minecraft/versions`, also its
+Flatpak), Prism Launcher, MultiMC, PolyMC, the Modrinth app, CurseForge or LabyMod, and copies its
+`assets/minecraft` (textures, the font, animation strips and colour maps) once into the folder
+`minecraft` beside him; a new game version is copied again. Without a launcher, drop a client .jar
+into `minecraft/`, or the textures in the game's own layout (`minecraft/assets/minecraft/textures/
+block/stone.png` and the rest). Skins are kept as `minecraft/skins/<name>.png` with their arm width
+in `<name>.json`; a 64×64 skin dropped there under a name is worn as it is. A scripted session draws
+with what is there and fetches nothing.
+
+
+Words act out what they say (`gui_party_acts.rs`), calmly (2026-12-20: nothing of them shakes, hops
+or strobes; lightning stands still and eases in and out): "fire" burns, "cold" freezes over, "love"
+swells once like a heartbeat, "money" lets coins fall. Names bring who they name (`gui_party_beings.rs`: "Green
+Goblin" past on its glider, a fairy, a dragon, a king's crown), and the sky comes up behind its words
+(`gui_party_nature.rs`: sun, moon, stars, a turning globe, wind). Batman stands in his searchlight,
+a billionaire on gold bars, each of the seven sins has its picture, and a word that names a colour
+glows in it (`gui_party_vices.rs`); a grave rises behind "grave", and "dead" beats on a heart monitor
+until it flatlines. There are 73 such effects, for English and German words, in every style but
+Tide and Stardust, which take the plainer ones; a word that is held stretches and echoes, one that
+is said again leans the other way. "Party lyrics effects off", the E key or the settings switch them
+off.
+While nobody sings, the song's title moves with the music in one of four pictures
+(`gui_party_breaks.rs`), as steady under a heavy bass as under a quiet one, and three dots below it
+fill, one a second, just before the words go on.
+
+"Party lyrics in the Torque style" shows them in it, "next lyrics style" or the S key goes on to
+another, "party lyrics in all styles" gives every one the same share, "party lyrics in the glow
+styles" keeps to the six, and "party lyrics in changing styles" goes back to the mix. "Party
+lyrics in neon colours" (or ember, haze, clear, or paper: red and gold on white), "next lyrics
+colours" or C choose the colours, "party lyrics colours from the cover" goes back to the cover's.
+All of it stands under LOOK in the settings as well, and is kept. The letters are drawn as shapes
+(`gui_party_type.rs`) from free fonts he carries (`assets/fonts/party`), sharp at any size; what
+those lack comes from the fonts on the PC. Arabic letters are not joined and Indic ones not composed;
+Chinese and Japanese, written without blanks, are cut into words. The light runs with the loudness
+and lifts with the kick (on Linux he hears the speakers through PipeWire's `pw-record`).
+
+The words come from the best source that has them timed (`lyric_source.rs`): the lyrics Sonora keeps
+on this PC, the Better Lyrics service (it is sent the song's title, artist and length), NetEase, and
+LRCLIB (both are sent the title and the artist). They must fit the song's title, artist and length
+(within two seconds), and are kept on this PC; titles and credits written between the lines are left
+out, and words run together ("stay.now") are taken apart. The first lines found show at once; word
+times that come later take over between two lines. No source is right to the tenth of a second for
+every recording, so he listens to the music itself (`lyric_sound.rs`, `lyric_ear.rs`): where its
+sounds begin tells how far the words are off, mostly within the first lines, and they glide to where
+they are sung, all through the song and from its first word the next time it plays. Where only the
+lines are timed, Whisper listens along as well, on this PC (never while a game runs), lays what it
+hears against the known words and so finds when each one is sung. The clock
+(`lyric_clock.rs`) runs by itself between the player's words for its place: it leans towards them
+where it is a little off, and follows a pause, a jump or the next song at once. "The lyrics are too
+late", "party lyrics 200 ms earlier for every song" or the left and right arrows (50 ms, with Shift
+for every song) move the words, "reset the lyrics timing" or Backspace puts them back, and "show
+the lyrics timing" or D shows the clock, the source and the word it is at.
+
+It opens on the monitor you work on; "move the party lyrics to my third monitor" (or, while it shows,
+"move it to my 3rd monitor") fills that one instead. "Party lyrics off", "stop the party lyrics",
+"deactivate party lyrics mode" or Escape ends it. The "party lyrics" protocol (in the protocol
+window) starts it, and its step names the playlist he plays when nothing is playing: "show party
+lyrics, if no music is playing play Party Mix". Change that step there to pick another list.
+
+While the words are up, "the party is over", "just the music" or "die Party ist vorbei"
+leaves the music playing and ends the lyrics. "Bring them back" shortly afterwards brings
+the lyrics back. "They're too early", "next style", "use Highlighter" and "rotate the styles"
+work in the show. Try "switch to the next style", "turn off the word effects" or
+"turn the word effects back on". A song request or a question about a party stays a separate request.
+
+"Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
+Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays
+(`focus_sounds.rs`: no recording, no internet), fading in on the speaker his voice uses for an
+hour unless you say how long. They step back while he speaks; "the sounds quieter" or "louder"
+sets them, and "stop the sounds" or plain "stop" fades them out. They never go into a Discord
+call. "Play Rain" alone is still a song.
+
+A metronome, Morse code and the rounds of a workout are beeps he makes himself too (`tones.rs`),
+on the speaker his voice uses and never into a call:
+
+- **Metronome.** "A metronome at 120", "metronome at 90 in three four", "Metronom auf 100": 30 to
+  240 beats a minute and one to twelve beats in a bar, the one higher than the rest. "Faster" and
+  "slower" move it by ten beats a minute ("a bit faster" by five), "in six eight" changes the
+  bar, and "start the metronome" takes the tempo it had last. It is exact to the sample, and he
+  keeps listening while it ticks.
+- **Morse code.** "Say SOS in Morse" beeps it at fifteen words a minute and shows the dots and
+  dashes; "what does dot dot dot, dash dash dash, dot dot dot mean?" (a pause or a comma between
+  the letters) or a typed "decode ... --- ..." reads Morse back. Letters, digits and the German
+  umlauts, eighty letters at most.
+- **Rounds.** "Eight rounds of 20 seconds on and 10 seconds off", "start a Tabata" (exactly
+  that), "5 rounds of 1 minute work and 30 seconds rest": three beeps in, a high beep to work and
+  a low one to rest, three quick ones and a long one at the end. "How many rounds are left?"
+  says where you stand.
+
+"Stop the metronome" (or "the intervals"), or plain "stop", ends any of them.
+
+He also listens for what you mean while a sound is active. "That's too loud" after starting a
+focus sound lowers that sound. "The rain can stop" applies to rain. If he hears "the rain
+can't stop" or "the ocean can't stop" with the matching sound playing, he asks before stopping it.
+"I can't keep up" slows the running metronome by ten, "practice is over" ends it and
+"I'm done exercising" ends rounds.
+
+## Voice memos
+
+"Record a memo" ("take a voice memo", "nimm ein Memo auf"): after his "Recording, Sir", what you
+say is the memo and never an order. It ends when you pause for two and a half seconds, or after
+ten minutes. He keeps it as a 16-bit WAV named by its date and time in `voice_memos/` beside his
+memory database (never committed), and Whisper writes its words into a text file beside it, a
+closing "end the memo" or "stop" left out. "Play my last memo" or "play the memo from yesterday"
+plays it on his speaker ("stop" ends it), "what did I say in my last memo?" reads its words and
+"how many memos do I have?" counts them. A test or scripted session keeps none.
+
+## Journal
+
+"Let's do my journal" ("lass uns Tagebuch schreiben") has him ask three questions about your day
+(how it was, what went well, what is on your mind for tomorrow). While they run, what you say is
+the answer and never an order: "skip" passes one, "that's all" ends early, and three quiet minutes
+end it with what was said. The answers are kept under the day's date in his memory, on this PC
+only; a second round the same day adds to the first. "What did I do last Tuesday?" ("was habe ich
+gestern gemacht?") reads one day back, "how was my week?" the last seven. "What did I do today?"
+stays the recap of your screen time.
+
+## Your documents
+
+He learns the words inside your documents (PDF, Word, text and Markdown in Documents, Desktop and
+Downloads, hidden folders left out) in the background: first two minutes after he starts, then
+every half hour, paused while a game is in front, only new or changed files. "Where did I write
+about the tax return?" ("wo habe ich etwas über die Steuer geschrieben?") shows the files that
+hold those words, best first, with the lines they were found in; "how many documents have you
+read?" counts them.
+"What does this PDF say about the deadline?" reads a document and answers from it, naming the
+page: the one you name ("what does my contract PDF say about …"), the one selected in Explorer or
+Dolphin, or the one open in front. The index and the answers stay on this PC.
+
+## Widgets by voice
+
+Notes, lists, clocks and charts go up without the language model: "add a note saying call Tom at
+5", "make a shopping list with milk and eggs", "add butter to my shopping list", "check off milk",
+"start a stopwatch", "pause the timer", "show me a CPU chart". "The note", "the timer", "the list"
+mean the latest one of that kind. "… in a new window" gives a note a window of its own, and "close
+the note" closes that too. "What's open?" names his board, blocks, windows and widgets.
+
+"Put a note on my screen: call mom at 5" ("leg mir eine Notiz auf den Bildschirm: …") puts the
+note on the desktop in light, a card of its own that stays across restarts until you say it is
+done ("done with the mom note": a word or two of it is enough), close its window, or say "take all
+notes off my screen".
+
+Questions are looked up, not guessed at: "is Firefox open?", "läuft Discord?", "is the mixer
+open?", "how long is left on the timer?", "is my mic muted?", "why is it so quiet?", "are you in
+orb mode?", "did you mute Discord?". And a plain question only reads: whatever the language model
+reaches for beyond reading ("what happens if I close Firefox?") is left undone and it is told so,
+and a question about the PC's power ("should I lock my PC?") never starts it. "How do I mute
+Discord?" and "should I close Firefox?" are answered with the words that do it, and do nothing;
+"what happens if I close Firefox?" says what closing it costs; "what is orb mode?" and "what does
+the mixer do?" are told as they are.
+"Can you close Firefox?" and "would you mind opening the mixer?" are orders in good manners and
+are carried out. A thing he is told not to do stays undone: "don't close it", "schließ das nicht"
+get a plain "I'll leave it".
+
+"Close it" means the last thing of his that came up (a window, a widget, the mixer, the Theme
+Studio) and only then the program the conversation is about. "Get rid of that" (or "weg damit")
+is about his own things alone: with none up he says so, and no program is touched.
+
+## PC power
+
+"Shut down my PC" (or "put my PC into shutdown mode") and "restart the whole system" ask once and
+run on a yes within 30 seconds; anything else said meanwhile calls it off. "Put my PC to sleep"
+and "lock my PC" run straight away. A "yes" that comes after the question has lapsed runs
+nothing, and for two minutes he says that it lapsed and which words start it again. "What
+happens if I restart my PC?" is told what that does (what closes, what is lost), "how do I shut
+down my PC?" the words that do it, and none of these questions starts anything.
+
+The quick settings run straight away too: "turn off the Wi-Fi", "Bluetooth on", "airplane mode
+on" (every radio off), "switch to high performance mode" (or balanced, or power saving: Windows'
+power plans, of which many PCs have only Balanced) and "switch Windows to dark mode" (or light:
+its apps and taskbar). "Dark mode" alone is still his own look.
+
+"Keep the PC awake for two hours" (or "don't let the PC sleep until 6 pm", "keep it awake",
+"lass den PC zwei Stunden wach") keeps the PC from sleeping until then, through Windows' own
+`SetThreadExecutionState`; "keep the screen on" holds the screen on as well. It ends by itself, or
+at "let the PC sleep again", and "what is scheduled?" tells until when. It lasts while he runs.
+
+## Desktop settings by word
+
+The settings changed most are changed at once, without the language model, and read back to be
+sure: "move my taskbar to the top", "make my taskbar hide itself", "make my terminal font 14",
+"make my terminal 30 percent transparent", "turn on night light", "Nachtlicht an". "Is night
+light on?" only reads. "Undo that" puts the old value back. Say "taskbar" (or "Plasma panel") for
+the taskbar: any other "panel" is one of his own windows, and "clock with seconds" is his own clock
+on the desktop.
+
+- **On KDE:**
+  - the taskbar: where it stands, hiding itself, height, floating, width, see-through and alignment;
+  - the clock's seconds, night light and how warm it is ("make night light warmer"), animations, opening files with one click, and when the screen locks itself;
+  - the title bars of maximised windows ("hide the title bars of maximized windows");
+  - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through.
+- **On Windows:**
+  - the taskbar's alignment and hiding itself;
+  - the clock's seconds, file extensions and hidden files;
+  - Windows Terminal's font size and see-through.
+
+Each setting is a recipe in `assets/pc_settings.json`: where the setting lives, the words for it
+and its values. A new one needs no code. Anything else about the desktop goes to the Workshop,
+which finds the setting's file and asks before it changes it.
+
+## Programs from GitHub
+
+"Install that on my screen" with a GitHub page open, "install https://github.com/owner/project",
+"install the link I copied", or only a name: "install LocalSend", "installiere Obsidian". He finds
+the project, works out how it gets onto this PC, installs it and checks that the PC has all it needs
+(a program of the terminal he also starts once).
+
+- **Finding it.** On the screen he reads the browser's window title, then the addresses in sight,
+  then the page's name. A name is looked up with GitHub's search ("rip grep" is ripgrep). Where it is
+  not plain which project is meant, or the project is little known, he says whose it is and asks.
+  "Yes" or "install it" is the answer, and it may come late: the window keeps the question, with
+  a key that opens the project's page.
+- **Installing it**, the first way that works:
+  1. the release's file for this system and processor, checked against GitHub's checksum: an
+     AppImage, an archive, a bare program, on Windows also a setup (run quietly where its kind is known);
+  2. Flathub or the system's own package of the same project (pacman, after KDE has asked for the
+     password), on Windows winget;
+  3. another distribution's package, unpacked;
+  4. its source: Cargo, Go, npm, Python, CMake, Meson, configure, make or a script. Missing tools and
+     libraries come from pacman. Building runs at the lowest priority and waits while a game runs.
+- **Where it goes.** A folder of its own (`~/.local/opt/<name>`, on Windows
+  `%LOCALAPPDATA%\Programs\<name>`), a launcher in `~/.local/bin` and, when it has windows, an entry in
+  the applications menu. A command the system has already is not shadowed: his is `<name>-github`.
+  A program that is on the PC already he asks about first, and what was there before him he never
+  takes off.
+- **The window** shows each step, how much of the download or the build is there and how fast it
+  comes, and what the tools print. STOP ends it and leaves nothing behind; a version that was there
+  before comes back. When it is in, OPEN starts it and REMOVE takes it off again.
+- **What cannot be installed he says, and why**: made for macOS only, a library and no program, a
+  web app for a server, something the PC lacks, or the line the build ended with.
+
+"How far is the installation?", "stop the installation", "what have you installed?", "update
+LocalSend" and "uninstall LocalSend" (he asks first, and leaves alone what he did not install) work by
+voice too. He asks GitHub without an
+account, which allows 60 questions an hour: enough for a dozen installations.
+
+## The Workshop
+
+What no tool of his does, and coding, goes to his workshop: "code me a pomodoro timer app in
+Rust", "fix the failing test in my project", "programmier mir ein Spiel". An order he simply has
+no tool for is offered first ("I have no tool for that, Sir. Shall my workshop try it?") and starts
+only on a yes; a coding order starts at once. The workshop is a
+coding model on the PC (Ornith-1.5-35B-A3B, MIT licence). It works step by step, with tools to:
+- read, search, write and edit files, and run commands;
+- search and read the web;
+- keep a plan;
+- use his own tools and the desktop settings.
+
+Only the job's web searches leave the PC.
+
+- **It asks before every change.** It reads and plans freely, then asks: "May I edit two files and
+  run cargo test, Sir?", with the change shown in its window. Answer "yes", "yes to all" or "no",
+  with what to do instead ("no, use tabs"); German works too. "Yes to all" means no more questions
+  this job, except for what cannot be undone: deleting, pushing, installing, root.
+- **Other orders:**
+  - "How far are you?", "pause the job", "stop the job" and "open the workshop".
+  - "Also add a pause key" adds to the job at work, or the last one.
+  - "Plan only: …" gives a plan and changes nothing.
+  - "Undo that" takes back every file the job changed.
+  - "Give me the file" (or "send me the code", "where are the files?", "gib mir die Datei") puts
+    the files the last job wrote on your desktop, in a folder named after the job, and opens it.
+- **How it works.** It first settles what the task is and when it is done, asks once if the order
+  is unclear, runs what it built to check it, never calls something done it did not test, and
+  tries another way instead of the same failing step. Its report says what it checked and lists
+  the files.
+- **Its window** shows:
+  - the task, where the engine runs and how fast;
+  - the plan, and every step (folding open to its output or change);
+  - the question with YES, YES TO ALL and NO;
+  - its report, the files it wrote and TO MY DESKTOP;
+  - a line to add to the job.
+- **Its folder** is the one named; a new app ("code me a …") gets a folder of its own in
+  `JAI-Projects` in your home folder; otherwise the project open in VS Code; otherwise the one he
+  last worked in; otherwise home. `AGENTS.md`, `CLAUDE.md` or `JAI.md` there are read first.
+- **What worked is remembered.** After a job of several steps, what worked is kept and offered to
+  the next job like it.
+
+**The model** is fetched once, after a yes, and is chosen by the PC's memory:
+
+| Memory | File | Size |
+|---|---|---|
+| 24 GB or more | APEX I-Mini | 13.5 GB |
+| 16 GB (a Raspberry Pi 5) | IQ2_XXS | 10.3 GB |
+| Less | none: desktop settings only | |
+
+`workshop_model` in `jai_config.json` names another GGUF file instead. The model and its prompt
+cache live in `workshop/` beside J.A.I. (`~/.local/share/jai/workshop` on Linux).
+
+**Games come first.**
+- While no game runs and the graphics card has 3 GB free, as much of the model as fits goes on
+  the card, leaving 1.5 GB free. This uses llama.cpp's Vulkan build, 37 MB, fetched on the first job.
+- When a game starts (one he knows, a Windows game under Wine or Proton included, or the card's
+  free memory falls under half a gigabyte), he stops the engine within seconds and the job waits.
+  After the game it goes on by itself.
+- "Keep working" during a game lets it go on with the processor alone, at idle priority, so the
+  game keeps every core it needs.
+- After 15 minutes without a job (`workshop_idle_minutes`) the engine is unloaded, so it holds
+  nothing while idle.
+
+**How fast**, measured on 2026-12-08 on a PC with an i7-10700F, an RTX 3060 Ti (8 GB) and 32 GB,
+with five test jobs: a new Rust program, a failing test, a rename across three files, a font in a
+config file, and a plan. All five succeeded each way.
+
+| | On the card | On the processor | Beside Fortnite, "keep working" |
+|---|---|---|---|
+| Model | APEX I-Mini | APEX I-Mini | IQ2_XXS |
+| Video memory | 4.5 GB (1.4 GB stays free) | none | none |
+| Memory | about 12.5 GB, most of it the model file | about 14 GB | under 12 GB |
+| Reading | about 180 tokens a second | 30–50 | 15–20 |
+| Writing | about 22 tokens a second | about 8 | 2–5 |
+| A job | 20–45 seconds (the first, with loading: 3 minutes) | 1–4 minutes | 2–16 minutes |
+
+The engine loads in 8 seconds from an SSD. Its system prompt and tools are read once and kept on
+disk (about 240 MB), so later jobs start from them. Beside a game the engine only gets the
+processor's spare time, so letting the job wait for the game's end is usually quicker. The
+Raspberry Pi's model ran here inside a 12 GB memory limit; on a Pi itself it is not yet tested.
+Desktop settings by word take about 30 milliseconds, and "undo that" as long.
+
+## 3D printing
+
+"Open my 3D print desk" opens a separate window with a first-print checklist. The profile is for
+the [ELEGOO Centauri 2](https://global.elegoo.com/products/centauri-2) with a 256 × 256 × 256 mm
+build volume and a stock 0.4 mm nozzle. Use the profile for the exact printer, plate, nozzle
+and filament in [ELEGOO Slicer](https://eu.elegoo.com/blogs/3d-printer-user-guide/how-to-use-elegoo-slicer).
+Calibrate following the printer's prompts. [Ventilate the workspace](https://www.cdc.gov/niosh/bulletin/2024/safe-3d-printing.html)
+and keep clear of moving and hot parts.
+
+| Try saying | What happens |
+|---|---|
+| "Will 300 by 20 by 20 mm fit my printer?" | Compares the part with the bed and height, tries each face and a 45° turn, then checks room for a 5 mm brim. |
+| "What about 80 percent?" or "What if I lay it flat?" | Rechecks the displayed dimensions. The file stays unchanged. He reads measurements in digits or words, like "a hundred by sixty by thirty millimetres". |
+| "Check my latest STL" | Measures it in millimetres. On smaller meshes he also checks edge pairing and estimates enclosed volume where possible. |
+| "Make a 100 by 60 by 30 mm parts tray" | Saves a new open-top STL with 2 mm walls and floor in `Documents/JAI Models`. Those are outside dimensions. |
+| "My PLA spool has 350 grams left at 20 euros per kilo" | Records the net weight and optional price. With a scale, try "My PLA spool weighs 540 g, empty spool 190 g". |
+| "Check my latest G-code" | Reads slicer comments for profile, time and filament. He flags mismatched profiles and leaves your stock unchanged. |
+| "How much will 45 grams of PLA cost?" | Uses your price and tells you how much would remain. "I used 24 grams of PLA" records real consumption. |
+| "It costs 18 euros per kilo" or "What about 30 grams?" | Recalculates the open filament estimate for 75 seconds after a quote or a single-material slicer estimate. Trial prices and amounts leave the stored spool alone. |
+| "Show my filament stock" | Lists the current spool for each of PLA, PETG, TPU and PLA-CF. “PLA CF” and “PLACF” both refer to PLA-CF. |
+| "My first layer is not sticking" | Shows checks for [adhesion](https://help.prusa3d.com/article/first-layer-issues_1804). You can also ask about [warping](https://help.prusa3d.com/article/warping_2011) and [stringing](https://help.prusa3d.com/article/stringing-and-oozing_1805). |
+
+"Latest" searches Downloads and `Documents/JAI Models`. You can give the full path to an
+`.stl` (up to 64 MiB) or text `.gcode` instead. Check the original units, supports, brim and
+clearances in the slicer. A bounding box can overestimate the footprint of an irregular part.
+The desk reads estimates only. It never runs G-code or sends a print.
+
+## ESP32 workbench
+
+1. "Detect my ESP32" or "Open the ESP32 workbench". With one positively identified board,
+   he selects it automatically. For a USB bridge or several devices, choose the correct board
+   **and** port. "Use my ESP32-S3", "select ESP32 port 2" and "select ESP32 board auto" work too.
+   You can design and compile without a board attached.
+2. "Show the ESP32 wiring for a DHT22 and an OLED" or "write an ESP32 program for a button
+   and an LED". Choose the parts you actually have. The wiring checklist, source and required
+   libraries come from the same pin assignments. Try "add a button to it", "move the LED to
+   GPIO 27" on a WROOM or "remove the button from it". Adding parts keeps the existing pins
+   on the same board. Review all pins whenever the board changes.
+3. "Save my ESP32 sketch" writes a new project with `Wiring.txt` under `Documents/JAI ESP32`.
+   "Compile my ESP32 sketch" uses Arduino CLI. The serial monitor speed is 115200 baud.
+   "Load my ESP32 sketch" followed by the full path opens an existing `Project/Project.ino`.
+   Review the entire folder, including its other source files. For other modules or custom logic,
+   say "Write a custom ESP32 program …" or "Extend my ESP32 project …" to use the Workshop.
+4. "Prepare the upload to my ESP32" compiles an image for review. Check the code, board and
+   USB device. Disconnect motor power. Close any serial monitor using the port. **Flash**
+   replaces the firmware on the chosen board. Only that button starts the
+   [upload](https://docs.arduino.cc/arduino-cli/commands-reference/arduino-cli_upload).
+   The review expires in five minutes. J.A.I. checks the port again and asks Arduino CLI to
+   verify the upload. A USB bridge without a serial number may look identical after a swap.
+5. "Open the ESP32 serial monitor" or press **Serial**. Select the board and USB port and
+   press **Connect**. Opening the port can restart a board. Disconnect motor power first.
+   The monitor reads at 115200 baud and sends no commands. On the [S3](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html)
+   and [C6](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html)
+   DevKitC-1, use the USB-to-UART connector for the starter sketches. The Button sketch
+   reports **Released** and **Pressed**. The DHT22 shows separate temperature and humidity
+   graphs. A bare number on a line works for a custom sensor. Recent output stays in memory
+   only, up to eight lines and 60 samples per measurement. **Disconnect** keeps the display
+   for inspection. "Close the ESP32 serial monitor", changing the target, starting an upload
+   or closing the workbench releases the port and clears the display. For sending commands,
+   disconnect J.A.I.'s reader first and use an external serial terminal.
+
+**Board profiles** cover [ESP32 DevKitC with WROOM](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html),
+DOIT DevKit V1, [ESP32-S3 DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html),
+[ESP32-C3 DevKitM-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkitm-1/user_guide.html),
+[ESP32-C6 DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html)
+and [Arduino Nano ESP32](https://docs.arduino.cc/tutorials/nano-esp32/cheat-sheet/).
+Nano builds use GPIO numbering. The generated sketches use the D and A labels.
+Check numeric pin constants in imported sketches before using this mode.
+For a Nano upload, connect just one Nano and select its detected port. The DFU uploader
+identifies that model by its USB product ID.
+
+| Module group | Built-in projects and parts |
+|---|---|
+| Controls and lights | Button, LED, potentiometer, photoresistor, passive piezo, WS2812B |
+| Environment | DHT11, DHT22, DS18B20, BME280, BMP280, AHT20, SHT31, BH1750 |
+| Displays and time | SSD1306 and SH1106 I²C OLEDs, DS3231 |
+| Movement and distance | SG90 positional servo, DRV8833 DC motor driver, MPU6050, HC-SR04, VL53L0X |
+| Diagnostics | I²C address scanner |
+
+**Disconnect power before wiring.** Follow the wire list by header label and check the
+specific breakout's pinout and ratings. Use 3.3 V logic and a shared ground. Follow the
+[HC-SR04](https://learn.adafruit.com/distance-measurement-ultrasound-hcsr04?view=all)
+divider and [WS2812B](https://learn.adafruit.com/adafruit-neopixel-uberguide/best-practices/)
+level conversion instructions. Use separate, correctly rated supplies for servos and
+[DC motors](https://learn.adafruit.com/adafruit-drv8833-dc-stepper-motor-driver-breakout-board/pinouts).
+Motor examples wait for a serial command. Test them unloaded.
+
+**Toolchain setup.** Install [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation)
+on the PATH for J.A.I. (Arch package `arduino-cli`). Install the Espressif package and
+libraries once with internet access. With the packages present, generated projects build
+locally on Windows and Linux. These are the versions of the CLI and core used to compile
+the examples, Arduino CLI 1.5.1 and esp32:esp32 4.0.0.
+
+```
+arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core install esp32:esp32@4.0.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli lib update-index
+arduino-cli lib install --no-deps --no-overwrite "Adafruit BusIO" "Adafruit Unified Sensor" "Adafruit GFX Library" "Adafruit SSD1306" "Adafruit SH110X"
+arduino-cli lib install --no-deps --no-overwrite "Adafruit AHTX0" "Adafruit BMP280 Library" "Adafruit BME280 Library" "Adafruit SHT31 Library" "DHT sensor library" "Adafruit MPU6050"
+arduino-cli lib install --no-deps --no-overwrite "Adafruit NeoPixel" "Adafruit_VL53L0X" "BH1750" "RTClib" "Esp32RmtOneWire" "Esp32RmtDs18b20"
+```
+
+## Undo
+
+"Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
+he changed of his own, for ten minutes after it: a volume, a window or widget of his that opened
+or closed, the look and layout of the HUD, the music he stopped or skipped, a file he edited. One step, the latest; a second "undo that" finds nothing rather than redoing. Nothing of
+anybody else's (another program's window, a sent message) comes back this way. "What did you just
+do?" tells his last actions as they went, and "what's new?" what this build does that the last one
+did not.
+
+An order he can take back may say for how long: "make the HUD red for an hour", "set Discord to
+20 percent for half an hour", "show the radar for ten minutes", "mach das HUD für eine Stunde
+rot". It is done now and put back by itself when the time is up: only what that order changed,
+and what Sir changed since stays. These ends are listed in "what is scheduled?"; "cancel that"
+keeps the change, "undo that" puts it back at once. Orders with a time of their own keep it
+("mute for ten minutes", the sleep timer, timers, keeping the PC awake). A restart drops the
+putting back and says so once.
+
+## Phone page
+
+The mobile page is served over HTTPS and reached through a tunnel. Without any setup that is a
+Cloudflare quick tunnel whose address changes on every start. For an address that never
+changes, set a permanent address in the Integrations hub (Quick Connections, Worldwide address):
+a Cloudflare named tunnel (token plus your own hostname), Tailscale Funnel or your own server.
+The free one: install Tailscale on this PC (tailscale.com/download), sign in, and restart JAI.
+With the provider on "auto" he takes Funnel by himself; the first time he shows a link to switch
+Funnel on for this PC (or run `tailscale funnel 8444` once). The address is then
+`https://<pc>.<tailnet>.ts.net` for good, and so is the pairing link. This PC reaches its own
+Funnel address through Tailscale itself, so its check proves nothing for a phone outside your
+tailnet: the pairing window then says CHECKED INSIDE YOUR TAILNET ONLY and opens the link for
+home. A phone with the Tailscale app switched on opens the address anywhere.
+
+On Linux Tailscale serves Funnel only to root or to the user named its operator, and ufw shuts
+the phone port to the home network. So the first time you ask for the phone link after Funnel
+was refused, JAI asks for your password once (KDE's own dialog, through `pkexec`): it names you
+Tailscale's operator (`tailscale set --operator`) and lets your home network (its /24) reach the
+phone port in ufw. Until then the quick tunnel stands in at once, instead of after two more
+Funnel tries.
+
+## iPhone app
+
+J.A.I. has an iPhone app (`ios/`, its own crate, pure Rust: UIKit through objc2 and Core Animation
+layers, no render loop). It records 16 kHz sound, plays J.A.I.'s own voice from the PC and carries
+out what the PC asks of the phone. Everything heavy (Whisper, the language model, Kokoro) runs on
+the PC; the phone only listens, shows and acts.
+
+- **Install, and keep it installed (no App Store):** a free Apple ID signs an app for 7 days. The
+  way with the least hassle is SideStore, which signs J.A.I. again on the phone itself:
+  1. On the PC, put SideStore on the iPhone with iloader (Linux, Windows or a Mac; your Apple ID
+     signs it). On the iPhone trust your Apple ID once (Settings > General > VPN & Device
+     Management) and switch on Developer Mode (Settings > Privacy & Security).
+  2. Install LocalDevVPN from the App Store and keep it on: SideStore signs through it.
+  3. Open `JAI-iOS.ipa` from the release in SideStore.
+  4. Add the Shortcuts automation from SideStore's guide that refreshes its apps every day.
+
+  The app's SETUP shows how long the signature lasts, the phone notifies you a day before it runs
+  out, and the PC's phone status says so two days ahead. AltStore and Sideloadly work too (they
+  re-sign from a PC); a paid Apple developer account signs for a year.
+- **Pairing:** on the PC say "pair my phone" ("Handy koppeln"), then tap SCAN CODE in the app and
+  point the camera at any code in the pairing window: it pairs and connects by itself. Scanning the
+  IPHONE APP code with the Camera app works too (`jai://pair?u=…&k=…&fp=…`; the app shows the PC's
+  address and asks before it pairs, so a stranger's link cannot take it over), and PASTE LINK takes
+  that link from the clipboard. On the home network the app accepts exactly the PC's certificate
+  (pinned by its fingerprint, which both codes carry); through the tunnel it verifies normally.
+  SETUP > UNPAIR forgets the PC.
+- **Use:** hold the key and speak (let go to send), tap once for hands-free (the phone's own voice
+  detector ends the sentence and he listens again after each answer), or type; the conversation
+  scrolls. Orders said into the phone act on the phone; from the PC say "on my phone" / "auf meinem
+  Handy" ("call Max on my phone", "turn on my phone's flashlight", "set an alarm for 7 on my
+  phone", "how much battery does my phone have"). He says so truthfully when the phone is not
+  connected or refused.
+- **Phone settings:** iOS lets no app switch Wi-Fi, Bluetooth, Focus, Low Power Mode, dark mode,
+  airplane mode, mobile data or the volume, but Shortcuts can, and J.A.I. runs them. Make the ones
+  you want in the Shortcuts app, named exactly `JAI Wi-Fi On` and `JAI Wi-Fi Off` (action Set
+  Wi-Fi), `JAI Bluetooth On`/`Off` (Set Bluetooth), `JAI Focus On`/`Off` (Set Focus), `JAI Low
+  Power On`/`Off` (Set Low Power Mode), `JAI Dark Mode On`/`Off` (Set Appearance), `JAI Airplane
+  Mode On`/`Off` (Set Airplane Mode), `JAI Mobile Data On`/`Off` (Set Cellular Data) and `JAI
+  Volume` (Set Volume to the Shortcut Input). Then "turn off Wi-Fi on my phone" or "set my phone's
+  volume to 40" runs them; a Shortcut that is missing is reported, never pretended.
+- **Find my phone:** "find my phone" ("wo ist mein Handy") makes it ring, buzz and flash its torch
+  for half a minute; the talk key stops it. It rings while the app is open: iOS lets no app ring
+  from the background.
+- **PC remote:** the app's PC key shows what this PC is doing (processor, memory, the graphics
+  card's heat, what plays) and has keys for music, volume, lock and sleep (sleep asks "SURE?"
+  first), a field that opens an app, folder or site, and a key for each saved protocol.
+- **Hey Siri, Jay:** Shortcuts app > + > Open URLs > `jai://listen`, named "Jay". iOS unlocks the
+  phone first, and the microphone can only start with the app in front.
+- **What iOS allows:** a call (iOS confirms), FaceTime, a message or WhatsApp with the text filled in
+  (you tap send), mail, links, known apps, Maps, music play/pause/next and library songs, timers and
+  alarms as notifications, reminders, flashlight, brightness, clipboard, Shortcuts, location and
+  battery. It cannot send or call without your tap, switch a setting without a Shortcut, listen in
+  the background all the time, ring a real alarm without a Shortcut ("JAI Alarm": Get Text from
+  Shortcut Input, then Create Alarm; switch on Alarm via Shortcut in SETUP), or search Apple
+  Music's catalogue. Torch, brightness, ringing and links need the app in front.
+- **The link (API 1)**, served by `satellite.rs` with `X-JAI-Key` on every request:
+  `POST /api/phone/hello` (status, every 60 s; the PC answers with its name), `GET
+  /api/phone/events?since=&wait=` (long poll, 25 s at most; each outbox entry is an action `{id,
+  kind, args}`), `POST /api/phone/ack {id, ok, detail}`, `POST /api/tts {text}` (a 24 kHz WAV in his
+  voice), and `audio=1` on `/api/voice` and `/api/chat`, which adds his reply as WAV and keeps the
+  PC quiet. The remote reads `GET /api/phone/pc` and sends `POST /api/pc/control {action, …}`; both
+  take Sir's key only. The tools are `phone_do` and `phone_status`. Nothing of it is OS-specific:
+  Linux serves it as Windows does.
+- Built by the `iOS` workflow (`ios.yml`) on macOS; the release attaches the `.ipa` when it built.
+  `--demo chat|pair|remote|setup` shows each screen with sample data, and the workflow photographs
+  each in the simulator. It has been compiled for iOS and run in the simulator by CI, never on a
+  real iPhone.
+
+## Accounts
+
+Only Sir may do everything: his voice, his paired phone, this PC. Anyone else needs an account.
+On the phone page anyone can ask for one with a name and a password (3 to 20 characters each); a
+six-digit key appears on Sir's screen only, and the account is made when it is typed in. A new
+account may ask questions and nothing else: it gets its own conversation and nothing of Sir's
+(not his place, his messages, his PC). "Open the accounts list" ("öffne die Kontenliste") shows
+every account with its password and what it may do in two places apart, on its own PC and on
+Sir's: talk only, what Sir switches on (tools by the Feature Lab's groups, down to single options:
+the Earth, but not its satellites), or everything. Everything on its own PC is all Sir can do, on
+that PC alone (its settings, Feature Lab and Discord included); on Sir's PC (his phone page, or a
+known voice at his PC) it never opens his own windows, and those switches all start off. Sir
+closes topics (where they are, maths, words of his own), pauses an
+account ("time out Max for two hours") or removes it. "What did you do for Max today?" (or this
+week, or for everyone) reports what JAI did for others. Logging in and asking for accounts are
+limited per address, so the page cannot be flooded.
+
+A voice JAI has never heard that calls him is asked "Who am I speaking with?". Its answer ("I'm
+Erika", "ich bin Erika", the name alone) starts learning it; after a few sentences it may ask
+questions. A name that belongs to an account or a known voice already is refused: Sir introduces
+that person himself.
+
+## J.A.I. on other PCs
+
+Every PC logged into Sir's admin account is a Main PC of his; any other PC is registered at one of
+them. The one-file setup below (`JAI-setup.exe` from GitHub's Releases page; the phone page's
+"J.A.I. for your Windows PC" leads there too) opens on that choice. LOG IN takes Sir's admin
+account, the same name and password as on his other Main PCs, and asks no other PC: this PC
+becomes one of his Main PCs, its admin account made with them (on a second try they must match).
+REGISTER is a friend's: the address of Sir's Main PC, then log in there with an account, or ask
+for one (a key appears on Sir's screen); that is all it takes from Sir's PC. No graphics card is
+needed: he answers on the processor, and his brain (Qwen3.5 2B) takes about 2.3 GB of RAM.
+Everything else is downloaded from GitHub: JAI and eSpeak NG come inside the setup,
+his engine from llama.cpp's release (the version Sir's PC runs, checked by its SHA-256), the voice
+lock's model from sherpa-onnx's. Then come the voice, ears and brain, from where every JAI fetches
+them; the setup adds JAI to the Start menu and starts him. A download the connection cuts off
+goes on where it stopped, by itself or when the setup is started again. Until it is logged in,
+such a JAI answers nobody.
+
+"Open the earth on Max's PC", "turn the volume down on Max's computer", "shut down Max's PC": the
+order goes to Max's PC (it waits ten minutes if that PC is offline) and never acts on Sir's. A JAI
+on another PC sends no orders anywhere but in Sir's admin mode (see Admin): asked to act on Sir's
+PC, it says it can't. It always runs
+the version Sir's PC runs (a newer one is fetched at once and started; Sir's own PC updates only
+when he says "update yourself", which fetches GitHub's newest release on any PC and restarts with
+it). Every half hour it also looks at GitHub's newest release and takes it by itself when it is
+newer, even while Sir's PC is off, as long as its account's key was good when Sir's PC last
+answered (the release's `JAI.exe` or `jai-linux`); it never goes back to an older version. It shows
+in the accounts list with its version and its
+PC's load. Voice prints are shared both ways and held in memory only: each stays on its owner's PC.
+A Linux PC installs him as well (see Linux).
+
+GitHub's Releases page has one file for each: `JAI-setup.exe` (Windows) and `JAI-setup-linux`
+(`chmod +x` first). Each carries the installer with everything it starts with (on Windows the
+Visual C++ runtime, DirectML and eSpeak NG, so nothing has to be installed first; on Arch it
+installs the packages below with pacman, asking for the password). On a PC where JAI is installed
+already, the same file updates him: the running JAI quits, UPDATE puts in the version the file
+carries with the key that PC holds, or on a Main PC with its admin account (no login either way),
+and he starts again (and then takes the version
+Sir's PC runs, if that is another); called off, he starts as he was. It never
+touches a JAI that runs from another folder, such as Sir's own. The files are built from `setup/`
+(a crate of its own that packs the built JAI) by the `Release` workflow, which publishes them when
+a tag `v…` is pushed; `--check` unpacks the installer and starts it with `--help` only.
+
+## Admin
+
+"Open the admin window" ("activate admin mode", "öffne das Admin-Fenster") shows every window JAI
+can open, in groups, Sir's own first; a click on one opens it. His own are his alone on every PC:
+the accounts list and the report, and the settings, the Feature Lab (the Tool Forge is in it) and
+Discord unless that PC's account may do everything there.
+"Close the admin window" ("admin mode off") closes it.
+
+A Main PC of Sir's (one with no main PC of its own) installed without LOG IN asks once for his
+admin account, a name and a password typed twice, and answers nobody until it is made; from then
+on it is his. That account
+logs in nowhere: it only signs Sir in at another PC, and it is never paused, removed or shown from
+there.
+
+On another PC, JAI does what that PC's account may: Sir's switches in the accounts list under "On
+Max's PC", each window among them. A new account only talks to him. A window it may not open
+does not open: a pop-up asks for Sir's admin sign-in instead, and the PC stays logged in with its
+own account. Signed in, that window is his until it closes; opened again, it asks again. The admin
+window there is admin mode: everything on that PC is his until it closes, his accounts list (the
+main PC's, changed there) and his orders to other PCs included. When the last window his sign-in
+opened closes, the sign-in ends at once, there and at his main PC (which also lets one go that its
+PC has not asked about for two minutes). An order Sir sends to that PC from his main PC opens its
+window there all the same.
+
+## Linux
+
+On Linux J.A.I. is made for KDE Plasma 6 (Wayland) on Arch. The same crate builds on Linux; the
+`Linux` GitHub workflow builds it on Ubuntu, runs every test (one that fails turns it red) and keeps
+`target/release/jai` as the run's artifact, and on Arch checks the KDE parts against a real KWin
+without a screen (`live_checks::kde`). To build it yourself on Arch:
+
+```
+sudo pacman -S --needed base-devel rust cmake clang alsa-lib opus vulkan-headers vulkan-icd-loader shaderc
+WHISPER_DONT_GENERATE_BINDINGS=1 cargo build --release
+```
+
+(The variable keeps whisper's own bindings: generated with Arch's newer clang, they lose the
+fields of `whisper_full_params`. After a build without it, run `cargo clean -p whisper-rs-sys
+--release` once, as whisper's build script does not run again for the variable.)
+`vulkan-headers` and `shaderc` (its `glslc`) are for whisper.cpp's Vulkan path: as on Windows, Whisper
+moves onto the graphics card (any make with a Vulkan driver, the larger model with it) and stays
+on the processor where there is none.
+
+At run time he needs `espeak-ng` (his voice), `vulkan-icd-loader` (Vulkan's loader, which he starts
+with: Whisper on the graphics card), `libpulse` (`pactl`: the volume of every app and
+the microphone), `tesseract` with its English and German data (reading the screen),
+`pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
+and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin), `polkit` (`pkexec`: the rights to write a J.A.I.OS stick)
+`webkit2gtk-4.1` (the sign-in window), `pipewire-audio` (`pw-record` for the
+party lyrics and the light that moves with the music) and `arduino-cli` for the
+[ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
+
+```
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 pipewire-audio arduino-cli
+```
+
+Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
+`kreadconfig6`/`kwriteconfig6`, which come with every Plasma. The Workshop's engine on the card
+is llama.cpp's Vulkan build, fetched on its first job, and uses the same `vulkan-icd-loader` as
+Whisper.
+
+Programs from GitHub need nothing more either: archives are unpacked by `bsdtar`, which pacman itself
+brings, and a build's tools are installed when the first project asks for them. With `flatpak` there,
+Flathub is asked as well.
+
+On an NVIDIA card both engines keep their buffers in the card's own memory
+(`GGML_VK_DISABLE_HOST_VISIBLE_VIDMEM`): without Resizable BAR the processor sees the card
+through a 256 MB window, and the driver's Wayland path ran out of it while Discord shared a
+screen (`can't alloc VA space for mapping`, then a frozen desktop). In a call the Workshop pauses,
+Whisper decodes at normal priority and his windows draw at 30 frames a second. Turning on
+"Above 4G Decoding" and "Resizable BAR" in the board's firmware widens that window for good.
+
+The file orders ("rename this", "zip these", "print it twice", "copy the path of this") read
+Dolphin's selection by copying it, so "make a new folder here" needs something selected in that
+folder. Zips are made and unpacked by `bsdtar` (libarchive, which pacman itself needs); printing
+needs CUPS (`lp`). "Free up some space" empties only the Trash: Linux clears its temp files
+itself. "What colour is this?" brings up KWin's own colour picker, since Wayland lets no program
+read the screen: click the colour. Waking another PC works on the same network only, as on
+Windows. Duplicate files go to the freedesktop Trash in the home folder (Dolphin can put them
+back); a copy on another drive than the home folder's stays where it is. "Keep the PC awake"
+asks KDE's power management (`org.freedesktop.PowerManagement.Inhibit`, and the screen saver's
+inhibit for "keep the screen on"). Time limits and break reminders read the window in front
+and the idle time from KWin. The PowerShell skills (`.ps1`) are Windows' own: on Linux they are not
+among his tools, and one called by its name says so.
+
+The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
+volume is set on its sink input as it appears, and the rain and noise and the memos play and
+record through ALSA as his voice does. He hears through the sound server itself (PipeWire's
+Pulse side, in Rust): there every microphone has the name Plasma's settings give it, while ALSA
+offers only the default one. He listens to the default microphone and keeps the PC's others
+open beside it, and when the default stays silent while another hears speech (a headset whose
+microphone is off) he switches to that one, as on Windows. A microphone chosen in his settings
+is heard alone. Without a Pulse server (no `pipewire-pulse`) he hears ALSA's default microphone.
+
+His own windows are X11 windows (XWayland). As the background he lies beneath Plasma's desktop
+itself, its icons, their selection and its menu in front of him: his board is a window of the
+desktop's own type, and Plasma's desktop wears his own wallpaper (`org.jai.background`, which he
+writes into `~/.local/share/plasma/wallpapers` and sets over D-Bus on the screens his board
+covers; the other screens keep theirs). It draws nothing, so the desktop is clear. Plasma's
+desktop window still tells KWin that it hides what lies beneath it (it was made opaque, and Qt
+never takes that back), and KWin would draw nothing there: the screen would keep whatever it
+showed last. So KWin gets a small script from him first (`jai-desktop`, loaded over D-Bus and
+gone when he quits): while he lies beneath one, every desktop window of Plasma's is 99 % opaque
+as a whole, wherever it stands (a monitor that drops out as the screens wake comes back with a
+desktop made anew), and KWin blends them over him. KWin numbers a script by how many it holds, and a
+program runs and stops its script under that number (OpenDeck loads one every second): he
+loads his where the next script's number is not his, and again within ten seconds should
+another program have stopped it. He then looks once at KWin's own picture of the screen;
+where he is not drawn beneath the desktop, it gets its wallpaper back and he stands over it,
+under every window, for that run. He stands over it too where KWin shows a desktop on a
+hardware plane of its own, which no script reaches: on Intel graphics, and with
+`KWIN_USE_OVERLAYS=1`. Your wallpaper stays in the desktop's
+settings beside his and comes back when he quits. His wallpaper is clear only while he holds the
+name `org.jai.Desktop` on the session bus, which the bus takes back when he ends, however he
+ends: killed, crashed, or logged out before Plasma answered him, he leaves a black desktop, never
+a hole, and gives your wallpaper back at his next end (or choose it again in the desktop's
+settings). A Plasma without the D-Bus watcher for QML shows his wallpaper clear at all times. A
+second J.A.I. leaves the desktops to the one that holds that name. A clear layer over the desktop takes the clicks on his keys alone.
+His orbs (the one that comes out to a corner, the floating one) are see-through windows over the
+others (the floating one unless its "always on top" is off) that never take the keyboard; they
+take clicks on the orb and on the plate beside it alone, so what lies under the rest of their
+window keeps the pointer. The layer and the orbs are on every virtual desktop, as his background
+is: KWin takes no word for that from an X11 window itself, so he takes them off their one desktop
+through KWin's window list, which puts them on all. His windows close with their own fold alone:
+what the fold has left is clear at once, and KWin's closing effects pass them by
+(`_KDE_NET_WM_SKIP_CLOSE_ANIMATION`). While he is
+see-through (Opacity under 100) he stands over the desktop instead, your wallpaper showing
+through him and the icons behind him, since Plasma draws wallpaper and icons as one window. His
+hearing, Whisper's reading of it and his windows' thread ask rtkit (part of every Plasma) for
+the higher priority Windows gives them. His frames keep to the screen's own refreshes as the X
+server counts them under his board (Present), as they keep to DWM's on Windows, while those come
+at the fastest monitor's rate; otherwise to a clock of that rate. Other programs' windows, the keys he presses for Sir
+and screenshots go through KWin, which allows them only to a program its menu entry names: at
+every start he writes `~/.local/share/applications/jai.desktop` for the program he is, so start
+him once more after the first start (or after moving him). Music and media keys go over MPRIS,
+power and sleep over logind, the lock to KDE's own lock screen, and his tray icon is a
+StatusNotifierItem. Other desktops get what works without KDE (`wmctrl` and `xdotool` on X11,
+`hyprctl` on Hyprland, `xprintidle` for the idle time). The Wi-Fi, Bluetooth and airplane mode
+switch through `rfkill` (util-linux, which every Arch has), dark or light through
+`plasma-apply-colorscheme` (Breeze), and the power plans through `powerprofilesctl`:
+power-profiles-daemon, which Plasma's battery applet uses too. It is not in the list above, as it
+cannot stand beside TLP; without it he says so.
+
+Started on its own, `jai` is the installer, with the same LOG IN and REGISTER as on Windows: it
+fetches llama.cpp's server for Linux (x86-64 or ARM64, checked by its SHA-256) into
+`runtime/llama` and the models, and installs into `~/.local/share/jai` with an entry in the
+applications menu. J.A.I. himself is built for x86-64 only so far: on a Raspberry Pi he does not
+run yet, though his engine and his model do (a phone: see Android below). Only on Windows: WhatsApp Desktop
+(Linux opens WhatsApp Web; his own link to WhatsApp is the same on both and needs no package)
+and the microphone's level meter. A playlist's Play in Sonora is
+pressed through AT-SPI, which needs KDE's accessibility service running (`at-spi2-core`, part of
+every Plasma). Sonora shows itself there only while the desktop's accessibility is on
+(`org.a11y.Status`), which KDE keeps off but for a screen reader: he switches it on for the
+press and off again at once. KDE's own programs and Firefox, once listed there, stay listed
+until they restart, answering only when asked. Where the switch does not take, no list starts
+as itself that run, and none is ever queued.
+
+"Make a J.A.I.OS stick" works on Linux too: polkit (`pkexec`) asks for the rights, the stick's
+partitions are unmounted and the device is written directly and read back; drives are read with
+`lsblk`. "Is my PC ready for J.A.I.OS?" tells UEFI, Secure Boot and the newest image. Making room
+for J.A.I.OS is not offered on Linux, as Linux cannot shrink a BitLocker partition: ask J.A.I. on
+Windows.
+
+## J.A.I.OS
+
+> **Archived.** J.A.I.OS was discontinued on 9 December 2026. For the desktop assistant on
+> Linux, follow the [Linux instructions](#linux).
+
+J.A.I.OS is an operating system made of J.A.I.: Arch Linux with CachyOS's repositories and kernel
+(`linux-cachyos`), KWin as the compositor, and J.A.I. in place of the Plasma shell, the login
+screen and the system's control. Everything for it lives in `os/` in this repository; the program
+is the same `jai`, started in other modes. It has been installed on one real PC (2026-11-27,
+where it lagged and did not hear; what was changed since has only run in the build's virtual
+machine).
+
+**From Windows.** "Is my PC ready for J.A.I.OS?" shows UEFI, Secure Boot, GPT, BitLocker, Fast
+Startup, the room after C: (40 GB needed) and the newest install image. "Make room for J.A.I.OS"
+(or "make 150 GB of room for J.A.I.OS") shrinks C: with Windows' own storage API, which works
+with BitLocker on: he says how much C: can give, suggests 100 GB, never leaves C: under 30 GB
+free, and shrinks only after your yes and Windows' own permission question. Keep the BitLocker
+recovery key at hand. "Switch off Fast Startup" does that (a dual boot needs it off). "Make a
+J.A.I.OS stick" (optionally "on the SanDisk" or "to drive E") fetches the newest
+`jaios-<version>-x86_64.iso` from the GitHub releases, checks its SHA-256, asks before erasing the
+stick, writes it and reads it back. Only USB sticks up to 300 GB that hold nothing of the system
+are written to. Rufus and Ventoy work with the same ISO. The steps that need rights are flags of
+the same program, started by him with Windows' permission question: `--make-room`,
+`--write-stick`, `--fast-startup-off`.
+
+**Installing J.A.I.OS.** Start the stick in UEFI mode; the installer (`jai --os-install`) opens by
+itself. It asks for the language (English or German), the time zone and keyboard, where on the
+disk J.A.I.OS goes, your J.A.I. account, and a user. Three ways onto the disk: *beside Windows,
+into free space* (chosen by itself when a disk with Windows has 40 GiB or more unallocated; make
+that room from Windows first, the installer never shrinks Windows), *erase this disk* (type the
+disk's name), or *replace a partition*. Windows' partitions, its EFI partition and the stick are
+never taken. A summary lists every change before anything is touched. J.A.I.OS gets its own
+4 GiB boot partition and a btrfs root (@, @home, @root, @srv, @cache, @tmp, @log), encrypted with
+LUKS2 if you switch that on. Packages come from CachyOS's repositories for your processor
+(x86-64-v3, v4, znver4), Arch's and `[jaios]`; the list is `os/packages/target.txt`. `chwd`
+installs the graphics driver; an NVIDIA card from 2018 on that it leaves without one gets
+NVIDIA's open driver (`linux-cachyos-nvidia-open`), and an installed system whose NVIDIA card
+runs without NVIDIA's driver does the same by itself twenty seconds after the desktop is up and
+tells you to restart (without the driver everything is drawn by the processor and lags). His
+engine, llama.cpp's server, comes inside the `jai` package
+(`/usr/lib/jai/runtime/llama`), and the language model answers on the processor. Limine
+starts what was started last after 3 seconds and has an entry for Windows. Secure Boot: with the
+firmware in Setup Mode J.A.I. enrolls his own keys next to Microsoft's; otherwise he tells you at
+the first start how to finish. With Secure Boot on and the maker's keys, J.A.I.OS does not start
+until you do that or turn it off. Account: LOG IN makes this PC a Main PC with your admin
+account; REGISTER joins a Main PC. Anywhere but on the stick, `jai --os-install` is a preview on a
+sample PC and changes nothing.
+
+**The desktop.** On J.A.I.OS, J.A.I. draws the desktop himself, on KWin: `jai --shell` is a small
+process beside the assistant (no models, no voice), started with the session by
+`jai-shell.service`. Every monitor gets a taskbar: the [J] key, a key per open program (a click
+brings its window to the front or steps it back, another click goes round a program's windows,
+a middle click opens another), the tray, his lamp with what he is doing, and the clock. The [J]
+key or the Meta key opens the menu: type to search programs; whatever matches none is an order
+for J.A.I. on Enter; a right click pins a program to the favourites; shut down, restart and log
+out ask for a second press. The desktop shows his core and the icons of your Desktop folder.
+The assistant has no board of his own there: it stays unseen behind the shell's desktop, and his
+views and cards open as windows, as everywhere. He hears through the sound server's default
+microphone. Five seconds after the desktop is up he looks at it (`pactl`): if the default is no
+microphone (the loudspeakers' monitor) or a jack with nothing in it, the first real one becomes
+the default, a headset on USB before the board's own; it is unmuted, and turned up when it
+stands under a third. System Settings → Sound chooses another.
+Notifications from every program appear as cards at the top right; the volume and brightness
+keys show their reading at the bottom. If the shell crashes it starts again; after three crashes
+in a minute KDE's own desktop opens as safe mode (`systemctl --user start jai-shell.service`
+brings his back). The shell is drawn on the CPU into shared memory, so it comes up on any
+graphics driver.
+
+**Root core.** `jai-system.service` runs `jai --system` as root: the D-Bus service
+`org.jaios.System1` on the system bus. Only root and members of the group `jai` may call it; it
+checks each caller's Unix user itself. It runs pacman, the update (`pacman -Syu`, then Flatpak;
+snap-pac takes snapshots before and after), snapper's way back, Secure Boot's enrolment and single
+commands as root, always as argument lists, never as a shell line. Whoever is in `jai` is root
+through it.
+
+**By voice.** "Install Firefox", "uninstall VLC", "update yourself", "are there system updates",
+"undo the last update", "show the snapshots", "go back to snapshot 12", "finish Secure Boot", "run …
+as root". Installing from the repositories and updating run at once (never during a game).
+Removing, going back, Secure Boot's keys, any command as root and a package from the AUR are asked
+aloud first. AUR packages are built by paru as you, never as root. Once a day he tells what updates
+wait.
+
+**Undoing an update.** He takes back exactly what the last update changed (`snapper undochange`),
+makes a snapshot of now first and rebuilds the boot files; restart afterwards. If the system no
+longer starts, pick a snapshot in Limine's menu.
+
+**Secure Boot.** If the firmware was not in Setup Mode at installation he tells you on the first
+start: clear the Secure Boot keys in the firmware's setup, start again, say "finish Secure Boot".
+
+**Login.** greetd starts `jai --greeter` inside KWin. He greets when the screen is up; if he knows
+your voice he greets you by name and chooses your user. The password is always required. Voice
+prints for the login screen live in `/var/lib/jaios/voices` (root's, readable by the login screen
+only).
+
+**Accounts.** Root is the switch "System" in an account's list, off by default and not part of
+"everything".
+
+**The look.** `jai --os-look <folder>` writes what the OS shows outside J.A.I.'s windows, from his
+theme: Plymouth's theme `jaios` (a light runs round his reference ring while the PC starts, then
+his core draws itself and settles), Limine's wallpaper and colour lines, KDE's colour scheme `JAI`
+and the system's kdeglobals, Konsole's colours, the install stick's boot picture and the logo.
+`jaios-settings` runs it when it is built.
+
+**The repository.** `[jaios]` is the rolling GitHub release `jaios-repo`: `Server =
+https://github.com/JayKaey/JAI/releases/download/jaios-repo`. Every push to `main` replaces its
+packages; the release number of a package is the commit count. The packages are not signed yet.
+
+**The release.** A tag `v…` attaches `jaios-<version>-x86_64.iso` and its `.sha256` to that
+version's release (under 2 GiB, GitHub's limit for one file). The stick's own boot loaders are not
+signed: switch Secure Boot off for the install; the installed system signs its own with sbctl.
+
+**Building it.** J.A.I.OS's files are in `os/`: `os/settings/` (the tree of the package
+`jaios-settings`), `os/pkg/` (the PKGBUILDs of `jai`, `jaios-settings` and `jaios`) and `os/iso/`
+(the install stick's archiso profile). The `J.A.I.OS` workflow builds all of it on Arch, packs the
+repository, builds the stick and starts it in QEMU until the installer's window is up. By hand, on
+Arch:
+
+```
+WHISPER_DONT_GENERATE_BINDINGS=1 cargo build --release
+for p in jai jaios-settings jaios; do (cd os/pkg/$p && PKGDEST=$PWD/../../../repo makepkg -d -f); done
+(cd repo && repo-add jaios.db.tar.zst *.pkg.tar.zst)
+sed -i "s|%JAIOS_REPO%|$PWD/repo|" os/iso/pacman.conf
+bsdtar -xf repo/jaios-settings-*.pkg.tar.zst -C /tmp usr/share/jaios/iso && cp /tmp/usr/share/jaios/iso/* os/iso/syslinux/
+sudo mkarchiso -v -w /tmp/archiso -o out os/iso
+```
+
+(The builder's pacman must trust CachyOS's key first: `pacman-key --recv-keys F3B607488DB35A47
+--keyserver keyserver.ubuntu.com && pacman-key --lsign-key F3B607488DB35A47`, then install
+`cachyos-keyring`.)
+
+## Android
+
+J.A.I. as an Android app (his home screen and the assistant) is being built; nothing of it is in a
+release yet. The same crate becomes `libjai.so`, which Android's NativeActivity loads
+(`src/android.rs`; `src/main.rs` is only the program around the library). The app's manifest, its
+icon and the two small classes Android itself must be able to start (the activity and the
+"listening" notice's service) are in `os/phone/`. To build it:
+
+```
+rustup target add aarch64-linux-android x86_64-linux-android
+export ANDROID_HOME=~/Android/Sdk ANDROID_NDK_HOME=$ANDROID_HOME/ndk/27.3.13750724
+tools/phone.sh            # a phone (arm64-v8a): target/phone/JAI.apk
+tools/phone.sh x86_64     # the emulator on a PC
+adb install -r target/phone/JAI.apk
+```
+
+That needs the Android NDK (r27), the SDK's build-tools and a platform, CMake and Ninja (the
+system's or the SDK's own) and a JDK. The app is signed with Android's debug key unless
+`JAI_KEYSTORE` names yours. For a phone, llama.cpp's own Android build of his engine rides in the
+app; the emulator runs him without his language model.
+
+What he does there so far, seen on the Android 14 emulator: at the first start his window comes up
+at once (with the admin account to make, as on a main PC) and he fetches his models beside it
+(850 MB, and 1.3 GB more where the phone has room for the language model; the line over the HUD's
+bottom strip says which one he is at and how far, and his ears
+and voice come up when they are there), he draws the HUD between Android's bars (its strips stay
+lit there, as no mouse comes near), takes touch and Android's keyboard, asks for the microphone
+and for notifications and opens the microphone once you allow it (a "J.A.I. is listening" notice
+keeps his ears while another app is in front, and he is as he was when you come back), loads
+Silero, Whisper and Kokoro, routes typed orders as on a PC, shows one view at a time, filling the
+screen above the bottom strip, and "open the clock" starts the phone's own app of that name. The
+changes list, the Feature Lab, the text console and the settings keep to a phone's width (a row
+too wide for it takes a second line; the settings were only drawn at that width on a PC, not
+opened on the emulator). Android's Back (the key or the swipe from the edge, from Android 13 on)
+puts away what is on top: Android's keyboard, an open menu, then a view; with nothing left it
+puts J.A.I. himself behind the app you came from, where he goes on listening.
+On a real phone (6 GB of memory, Android 16) the phone's build starts, fetches his
+models, opens the phone's own microphone and stays up. A phone with less than 7 GB of memory goes
+without the language model, which is neither fetched nor started: Android closed him over and over
+with it. He knows his fixed orders there and holds no free conversation. His ears take their time
+to come up (40 s for Whisper on that phone). Untried: spoken orders, his voice out of the speaker,
+and the engine with his language model on a bigger phone. A PC's emulator cannot start that build as it is: the ARM translator in
+Google's emulator images lists a single processor, numbered 1, on which ONNX Runtime stops as it
+loads, and it answers one JNI question (whether an exception is pending) wrongly, on which the
+window toolkit's glue stops. With both worked round for a trial, the phone's build came up there
+(his window, his log, the fetch of his models). Not there yet: a layout made for a phone (the
+PC's board and panels are shown, and a row of another view may still run off the right edge),
+Back before Android 13, signing in to your main PC's account from the phone, eSpeak NG (it is
+not built for Android, so Kokoro spells with its own plainer rules), and everything he does on a
+PC through Windows or KDE (windows, the mixer, the tray, global keys). A test starts him with a
+command line in the intent, and his log is in logcat (`RustStdoutStderr`) and in his folder:
+
+```
+adb shell "am start -n io.github.jaykaey.jai/.Main --esa args '--chat,what time is it'"
+```
+
+## Signing in
+
+"Log into Google", "connect my calendar", "sign in to WebUntis", "log into itslearning", "log into
+example.com" (German: "melde mich bei Google an", "verbinde dich mit meinem Kalender"). The site's
+own sign-in page opens in a window; Sir logs in there as he always does, and J.A.I. takes what he
+needs, fills in the settings, tests the connection, closes the window and says so. "Fix my
+connections" ("repariere meine Verbindungen") opens the Integrations hub on its Sign in tab: every
+connection with its state and a key, and a field for any other site. A connection that fails puts
+a card up with the same key.
+
+| Connection | What he takes |
+|---|---|
+| Google | an app password he has Google make for him ("JAI"), for the mail; it needs 2-Step Verification |
+| Apple | an app-specific password he has Apple make for him ("JAI"), for the iCloud calendar |
+| WebUntis | the login typed there; where the school signs in elsewhere, the session once the window is closed |
+| itslearning | the session of its app, which renews itself (Schule@BW schools too) |
+| any other site | the login it leaves behind once the window is closed: its web feeds are read with it |
+
+All of it is sealed in the vault. The one password he reads is WebUntis's, which takes nothing
+else, and its window says so. What runs in the page is `assets/sign_in.js`, in a world of its own
+that the page cannot see; what it saw counts only from the site it belongs to (`sign_in.rs`).
+
+On Linux the window is WebKitGTK (`webkit2gtk-4.1`), in a program of its own. On Windows, and on
+Linux without it, it is a window of Edge or Chrome with a profile of its own, deleted with it. If
+Google lets neither in, its page opens in Sir's own browser and the app password he copies there
+is taken off the clipboard.
+
+## WhatsApp
+
+"Log into WhatsApp" (or "open the WhatsApp settings" and LOG IN) shows a code; scan it with your
+phone under WhatsApp → Linked devices. From then on J.A.I. is a linked device of your account, as
+WhatsApp Web is one, without a browser: he sees what comes in, knows how each contact is saved on
+your phone, and writes himself. **This is an unofficial way in.** WhatsApp's terms allow only its
+own apps, and an account that uses another client can be suspended; the window says so before you
+link. "Log out of WhatsApp" ends the link and removes its key (`jai_whatsapp.db`) from the PC.
+
+- "Write mom that I'll be late", "tell Tim on WhatsApp that I'm on my way", "schreib Mama, dass
+  ich später komme": he shows the message and sends it on your yes ("send WhatsApp messages
+  without asking" drops the question, "ask me before sending WhatsApp messages" brings it back).
+- "Read mom's message" reads it out word for word; "what did Tim write?" and "what should I answer
+  mom?" have him read it and give his own view and a reply you could send; "reply that I'm on my
+  way" answers the last one; "react to Tim's message with a thumbs up" puts an emoji on it.
+- He finds people by how your phone has them saved: "mom" finds "Mama", a first name finds the
+  full one, and when two fit he asks which. Where the saved name has nothing of what you say, tell
+  him once: "Tim is saved as Mustermann Mobile" ("forget who Tim is on WhatsApp" drops it).
+- A message starts rules and protocols: "whenever mom messages me, tell me" (that she wrote),
+  "… read it out" (what she wrote), or any other order; "someone" is anyone. In the protocol
+  window, ADD → A MESSAGE gives a protocol that start and READ IT OUT is a step. While he is not
+  listening such a line goes to the board, unless you said always: "always tell me when mom
+  messages me, even when you're not listening", or afterwards "always tell me that, even when
+  you're not listening". Then he says it whatever mode he is in.
+- Photos and documents people send you are kept on this PC as they arrive: "show me the picture
+  mom sent" opens the newest in a window, "read me the document Max sent" reads it out, "what does
+  the document Max sent say about the price?" answers from it, and "send mom the last screenshot"
+  sends your newest screenshot (on your yes, like every message).
+- When a message names a day and a time ("dinner at mom's Saturday at 7"), he offers to put it in
+  your calendar with the place and who wrote it; when you promise something ("I'll send it
+  tomorrow") or are asked for something ("can you send me the photos by Friday?"), he offers a
+  reminder for that day. A "yes" within a minute does it; nothing happens without it. E-mails are
+  looked at the same way when you check them.
+- Group chats are left out until you switch them on ("include WhatsApp groups", the window). A
+  rule about a person hears them anyway: "tell me when mom messages me" also tells you when she
+  writes in one of your groups, and he says which ("Mom writes in Family: …").
+
+The WhatsApp window holds all of it: the link, the two switches, the rules on messages (with the
+key to the protocol window) and your names for people. Without the link the older ways remain:
+WhatsApp Desktop's own window for sending, and its notifications for reading.
+
+## Notifications
+
+What he brings up on his own has switches, in the settings under NOTICES and by voice. "Stop
+warning me about memory" (or graphics memory, heat, the processor, drive space) ends that warning
+alone, "warn me about memory again" brings it back, "turn off your notifications" ends everything
+he brings up by himself, and "which warnings are on?" lists them. The rain heads-up, the weather
+warnings and the knock alert stand in the same group. What you asked for yourself (a timer, a
+reminder, a rule of yours) is still said.
+
+## JAI's own Discord account
+
+JAI can have a Discord account of his own: a bot you create once.
+
+1. On discord.com/developers, make a New Application. On its Bot page, copy the token (Reset
+   Token) and switch on the Message Content Intent. Switch on the Presence Intent too if he
+   should tell you who comes online.
+2. Under OAuth2 → URL Generator, tick the scope `bot` and the permissions View Channels, Send
+   Messages, Read Message History, Connect, Speak and Use Voice Activity. Open the link it gives
+   and invite him to your server.
+3. Paste the token into the Integrations hub (Quick Connections, JAI's Discord account) and
+   save. The token is sealed in the vault, never in the settings file.
+4. Say "pair my Discord" (or press Pair my account) and send him the six-digit code as a direct
+   message. From then on your DMs to him are orders from anywhere ("what's my GPU temperature",
+   "lock my PC"), answered in the DM.
+
+Friends who DM or mention him get a short answer in character (never a tool, never your private
+things), one every five seconds and twenty an hour per person at most. "Join my call" puts him
+into your voice channel as himself, end-to-end encrypted (DAVE): he hears everyone, answers
+whoever says his name, and what he says goes into the call. What he hears stays in memory for 30
+minutes and is never written down; the first time in a channel he says so in its chat. "What did
+they say?", "summarise the call", "who's in the call?", "only listen", "leave the call". "Write in
+#general that I'm late" asks first; "what did they write on Discord?" reads it out. Bots can join
+server voice channels, not private calls.
+
+## Away Mode
+
+"I'm heading out" (or "ich bin weg", "away mode on") and he minds the PC; it also turns on by
+itself after the PC has been locked for ten minutes (Quick Connections, Away Mode). While it is on,
+friends' Discord and WhatsApp messages are kept for you (a Discord DM gets the answering machine
+once), and every alert (a reminder, the Guardian, an urgent WhatsApp, a finished download, a drive
+plugged in, someone using the PC after you said you were leaving) also reaches your phone as a DM
+from his account. When you're back (you say so, or unlock the PC after an automatic Away Mode) he
+says how long you were gone and what came in; "what did I miss?" goes through it.
+
+"Tell me when my download is done", "tell me when Blender is finished" and "tell me when GitHub is
+back up" are watched until they happen (eight at a time, twelve hours at most).
+
+## Tests
+
+```
+cargo test --release
+JAI.exe --selftest --no-llm     # silent TTS -> VAD -> Whisper check, no language model
+JAI.exe --live-test             # every probe in the running app; nothing is sent or changed
+JAI.exe --live-test --headless  # the same with the HUD drawn offscreen (no window)
+JAI.exe --exhaustive 5          # the live test plus the exhaustive matrices, five runs in a row
+JAI.exe --silent --chat "..."   # ask him for real, unseen and unheard; answers go to jai.log
+JAI.exe --silent --show --monitor 2 --chat "..."   # the same in the real window, on monitor 2
+JAI.exe --live-test --monitor 2   # the live test with its window on monitor 2
+JAI.exe --silent --show --window-drill --chat "What time is it?"   # SCREENS buttons in the real window
+```
+
+`--monitor <n>` puts a test session on monitor n (1 = the primary) for that session only: its
+background covers that monitor alone, so a test never lands on the monitor you are playing on.
+His other windows open on that monitor too. A test session never moves the focus: none of its
+windows asks to be brought forward, and without `--monitor` its board is a borderless window
+rather than winit's fullscreen (which forces a new window to the front with an Alt tap).
+
+`--window-drill` (without `--monitor`, where a test session's board is a window) clicks every
+SCREENS button (each monitor, the span and back, CLOSE) in the real window, one step at a time,
+and checks where Windows really put the window after each (`[DRILL]` lines in `jai.log`).
+The clicks go into the window's own input, so the cursor and keyboard are never touched. The
+checks that change real things on the PC (the real mixer, a
+shutdown that is scheduled and cancelled, the lock screen, voice samples) are ignored tests in
+`src/live_checks.rs`, each behind its own environment switch.
+
+On KDE a scripted session never touches Sir's desktop: its board stands over Plasma's desktop
+on its monitor. `JAI_TAKE_DESKTOP=1 jai --silent --show --monitor 2` lets one take the desktop
+of that monitor alone, as the real one takes his, and lie beneath its icons (while he runs
+himself it stands over the desktop instead: the desktops are his who holds them); KWin's own picture
+must show him there then (`spectacle -b -n -f -o <file>`: a clear pixel on that monitor is a
+place KWin draws nothing). A Plasma of its own inside a window (a
+virtual KWin with Xwayland, `kwin_wayland --virtual --xwayland --socket <name>` starting
+`plasmashell`, under its own `dbus-run-session`, `HOME` and `XDG_*` folders) takes the same
+session and shows his keys beneath the icons, but not what a real KWin does with a clear
+desktop: it drew him where the real one left him out. `JAI_PROBE_DESKTOP=<seconds> cargo test
+--release probe_a_desktop_window -- --ignored --nocapture` is a red desktop window with one
+key on it whose clicks are printed.
+
+`--silent` (with one or more `--chat` requests) is a scripted session through the real
+pipeline, language model included, that nobody sees or hears and that leaves no trace in the
+conversation log or the settings. It acts inside JAI only: reads and his own HUD are carried
+out, the volume works on a copy of the mixer, and anything that would reach the PC around him
+(an application, the music, another window, a message) is logged and left undone. `--show` runs
+it in the real window.
+
+`--exhaustive` needs no window and makes no sound: the real HUD is drawn into a private egui
+context and inspected as geometry (text against clip rectangles, blocks against each other and
+the orb, stroke colours against the theme, animations frame by frame) at four screen sizes.
+Every command family goes through the real dispatcher in five passes (English, German, misheard,
+four commands spoken over JAI, compound sentences), both voices are measured against their
+clips and against each other, and every Feature Lab button is pressed five times. What Sir says
+to the screens, his windows and the volume is also said aloud as samples: two stock voices at
+speech level over room hiss, through Whisper, the wake word and the dispatcher. They stand in
+for a person; they do not show how his own accent and microphone fare. The microphone is deaf for
+the whole run, whatever its switch says. Requests are dry runs: tool calls are recorded, not
+carried out, except reads and what only draws inside the HUD. The settings file and the
+conversation log stay untouched. The report is `exhaustive_report.json`.
+
+A test session runs where nobody sees it, so it gives way: starting JAI.exe while one is
+running ends it and starts him normally. Its tray tip says so, and a run cut short exits with a
+failure code.
+
+Time budgets are for the running app, not for its start: once per process the pipelines, the
+routes and the read-only tools are gone through first without being counted (the first time
+anything runs costs two to three times what it costs afterwards), and the time is taken from
+the second pass on. Only the time is forgiven: a wrong result in that first pass fails the run
+that follows, and the probes that were late in it are named in the log and in the report
+(`first_pass_late`).
+
+`JAI.exe --help` lists all options.
+
+## Workbench
+
+Ten everyday tools with voice routes in English and German: spaced-repetition flashcards, a
+maths/physics/chemistry formula sheet, molar masses and mole conversion, keyboard-shortcut
+sheets for the program in front, screen time with a break coach, routines learned from what is
+asked at the same time on several days, a thermal advisor with a fan-curve suggestion,
+clipboard history (in memory only, secrets never kept), tiling program windows on a monitor,
+and predictive command completion in the text console (Ctrl+K).
+
+"Quiz me on the 7 times table" ("drill me on my times tables", "frag mich das 7er-Einmaleins
+ab") or "ten mental maths questions" ("Kopfrechnen üben") is a drill said aloud (`drill.rs`): he
+asks, you say the number ("42", "it's forty-two", "zweiundvierzig"), he says whether it was right
+and asks the next; the score, the time and what to practise come at the end. While it runs a
+number is your answer, "skip" passes a question, "again" repeats it and "stop" ends the drill; any
+other sentence is an order as always. Ten questions unless you name a number (fifty at most), any
+table up to 99, and two quiet minutes end it. "Quiz me on my flashcards" is still the deck.
+
+"Remind me to take breaks" has him suggest standing up after about 50 minutes at the PC without
+a break, and again after the next 50, never in a game, a call or a full-screen presentation;
+"stop the break reminders" ends it, and on or off is kept across a restart. "Warn me after two
+hours of Fortnite" or "limit YouTube to an hour a day" ("sag mir nach zwei Stunden Fortnite
+Bescheid") counts the time that program or site is in front of him (by the program's name and
+the window's title) and says once a day when today's time passes the limit, in a game too;
+"what limits do I have?" lists them and "remove the Fortnite limit" takes one away.
+
+"Remind me to call Max when I'm back" ("erinnere mich, wenn ich zurück bin, Max anzurufen") is
+kept, across a restart too, until he has been away (five minutes without input, the screen
+locked or Away Mode) and is said once as soon as he is back at the PC. A reminder for a time
+names it: "in 10 minutes", "at 6 pm", "tomorrow at 9", or a weekday ("on Monday at 9", "am
+Montag um 7", "next Friday"), at 9 in the morning when no time is said, "Friday evening" at 7 pm.
+
+"Find duplicate files in my Downloads" ("find duplicate photos in my Pictures", "finde doppelte
+Dateien in Downloads") compares the files of the same size by their SHA-256 and lists the groups
+in a window of their own, the most space wasted first. Sir switches on the copies that are to
+go; nothing is chosen for him, the last copy of a group always stays, and one key moves what he
+chose to the Recycle Bin. Without a folder it looks in Downloads (Pictures for photos).
+
+A drive that runs low (under 5 GB free, or under 10 % and under 20 GB) is named once a day with
+what is left, and the disk map is offered.
+
+Every block of a report on the board has a right-click menu (copy, pin, maximize, export to
+Markdown or JSON, close), and new windows are placed so that they never open on each other or
+on the core.
+
+## Everyday helpers
+
+Small helpers with no model and no network, in English and German:
+
+| Say | He does |
+|---|---|
+| "Flip a coin", "roll a d20", "roll two dice", "würfle" | a coin or dice |
+| "Pick a number between 1 and 50", "choose between pizza and pasta" | a random pick |
+| "What day is 100 days from now", "add six weeks to 2 February", "welcher Tag ist in 100 Tagen" | date sums |
+| "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
+| "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
+| "2026 in Roman numerals", "what is MMXXVI in numbers" | Roman numerals both ways, 1 to 3999 |
+| "Subnet for 192.168.1.0/24" | network, broadcast, host range and count |
+| "Base64 encode my clipboard", "sha256 of my clipboard", "pretty print the JSON in my clipboard", "make my clipboard uppercase", "sort the lines in my clipboard", "count the words in my clipboard" | the result back to the clipboard |
+| "Make me a strong password (with 24 characters)" | 8 to 128 characters, to the clipboard only: never said, shown or logged |
+| "Split 84 euros between 3 with 10 percent tip" | a bill split to the cent |
+| "Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?" | Compares up to six offers by unit price. Try "compare prices 6 x 330 ml for 3 or 2 litres for 3.20" for multipacks or "which is cheaper, two for five euros or three for seven euros?" |
+| "I lent Max my charger", "who has my charger?", "Max gave it back" | A local lending list. Say "show my lending history" to include items already returned. |
+| "Max lent me a book", "I borrowed a book from Max", "what do I need to return?", "I gave it back to Max" | Keeps incoming loans separate. He asks for the item if several could match. |
+| "Finish together at 19:00, rice 20 minutes and vegetables 10 minutes" | Works back from the next local finish time. Say "set those start reminders" within ten minutes to add reminders. |
+| "When is golden hour (tomorrow)", "moon phase tonight", "when is the next full moon" | at your home, worked out offline |
+| "When should I go to bed if I have to get up at 6:30", "if I go to bed now, when should I get up" | bedtimes or alarm times in 90-minute cycles of sleep |
+
+Golden hour is the sun from the horizon to six degrees up; the moon's phase is the mean synodic
+month (right to about a day), and the next full or new moon is worked out to a few minutes. Sleep
+is counted as six, five or four cycles of ninety minutes plus a quarter of an hour to fall
+asleep; a bedtime with no am or pm is the evening. Days until a date and unit conversions stay
+with the calculator, sunrise and sunset with the sun order. The clipboard is Klipper on KDE.
+
+## Reminders, habits and your day
+
+- **Recurring reminders.** "Every weekday at 7 remind me to take my vitamins", "remind me every
+  Monday at 18:00 to put the bins out", "erinnere mich jeden Montag um 18 Uhr an die Mülltonne".
+  Every day, weekdays, weekends or named weekdays. "What are my recurring reminders" lists them;
+  "cancel the Monday reminder" or "cancel the vitamins reminder" ends one. The time is a local
+  clock time, so it survives the clock change.
+- **Habits.** "Log that I worked out", "I drank water", "did I work out today", "show my streaks",
+  "how long is my reading streak", "ich habe trainiert". After three logs a habit has a usual
+  time; if it is still missing then, one gentle line a day (never in a game, a call or Away Mode).
+- **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
+  gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
+  blocks still ahead into reminders.
+- **Reading list.** "Save this page for later" keeps the page in front (a private window is
+  refused); "what did I save", "open the first one", "remove that one", "clear my reading list".
+
+## Developer orders
+
+- **Standup.** "My standup", "what did I commit today / yesterday / this week": your commits
+  (by `git config user.email`) across your projects folder, ~/Code, ~/Projects and the open VS
+  Code project's neighbours, on a card, with one sentence of counts.
+- **Git on the open project** (VS Code's last folder): "pull" (fast-forward only), "stash my
+  changes", "switch to branch fix-login", "what changed since yesterday", "push" (asks first,
+  never forced). git runs without a shell and never prompts.
+- **Containers and ports.** "Which containers are running", "restart the postgres container"
+  (asks first), "is port 5432 open". Docker, else Podman, on Linux and Windows.
+- **Release and feed watcher.** "Tell me when ripgrep ships a new release", "watch this feed
+  <address>", "what are you watching", "stop watching ripgrep". Checked every hour; each new item
+  is said once and shown on a card.

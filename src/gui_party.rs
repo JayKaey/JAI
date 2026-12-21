@@ -384,8 +384,8 @@ mod tests {
         let lyrics = Lyrics { lines: vec![Line { at: 2.0, text: "The rain rolls away".into(), words: Vec::new() }], source: "a test".into(), placed: true };
         let mut score = party_styles::score(&lyrics, &[Kind::Highlighter], 1);
         let end = score.phrases[0].until;
-        use party_styles::Stage::{Left, Whole};
-        for (stage, time, lit) in [(Whole, 0.1, true), (Whole, 2.2, false), (Left, 2.2, true), (Whole, end - 0.1, true), (Whole, end, true)] {
+        use party_styles::Stage::{Column, Whole};
+        for (stage, time, lit) in [(Whole, 0.1, true), (Whole, 2.2, false), (Column, 2.2, true), (Whole, end - 0.1, true), (Whole, end, true)] {
             score.stage = stage;
             let scene = styles::Scene { score: &score, look: &party_styles::HAZE, t: time, kick: 0.0, bands: &[0.0; crate::pc_audio::BANDS], acts: true, title: "", artist: "", status: "" };
             let called = std::cell::Cell::new(false);

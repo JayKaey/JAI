@@ -53,17 +53,16 @@ pub(super) fn beam(cx: &mut Cx, from: Vec2, dir: Vec2, reach: f32, spread: f32, 
 }
 
 /// Highway to Hell's: a road in perspective running to a vanishing point under a red sky, its
-/// edges and centre dashes lit, the horizon aglow, a few embers rising slowly. The sky is darkest
-/// at the left, where the words stand.
+/// edges and centre dashes lit, the horizon aglow, a few embers rising slowly below the words.
 fn inferno(cx: &mut Cx) {
     let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
     let on = |x: f32, y: f32| mid + vec2(x, y) * u;
     let ([hot, red, gold], black) = (cx.look.glow.map(rgb), Color32::from_rgb(8, 3, 2));
-    let (vp, low) = (vec2(0.5 * half.x, -0.1 * half.y), half.y);
-    let (road_l, road_r) = (vp.x - 0.75 * half.x, vp.x + 0.95 * half.x);
+    let (vp, low) = (vec2(0.0, 0.69 * half.y), half.y);
+    let (road_l, road_r) = (-0.68 * half.x, 0.68 * half.x);
     cx.ground(black);
     // (The sky: from the dark overhead to a red glow at the horizon, dimmer towards the words.)
-    cx.out.net(9, 6, &|x, y| (on((x * 2.0 - 1.0) * half.x, mix(-half.y, vp.y, y)), holo::mix(black, holo::mix(red, hot, 0.3), (0.14 + 0.75 * y.powf(1.5)) * (0.25 + 0.75 * smooth(x * 1.5 - 0.2)))));
+    cx.out.net(9, 12, &|x, y| (on((x * 2.0 - 1.0) * half.x, mix(-half.y, vp.y, y)), holo::mix(black, holo::mix(red, hot, 0.3), 0.6 * y.powi(9) + 0.32 * (x * 2.0 - 1.0).powi(2))));
     cx.out.haze(holo::a(hot, 0.3 + 0.04 * (t * 0.3).sin()), &|x| ellipse(on(vp.x, vp.y), vec2(half.x * (0.2 + 0.4 * x), 90.0 * (0.4 + 0.8 * x)) * u, 28));
     // (The road, lit by the sky at its far end.)
     cx.out.net(2, 6, &|x, y| (on(mix(vp.x - 3.0, road_l, y) * (1.0 - x) + mix(vp.x + 3.0, road_r, y) * x, mix(vp.y, low, y)), holo::mix(holo::mix(black, red, 0.4), Color32::from_rgb(14, 6, 5), y.sqrt())));
@@ -81,10 +80,10 @@ fn inferno(cx: &mut Cx) {
         let at = |f: f32, side: f32| on(mix(vp.x, (road_l + road_r) / 2.0, f) + side * (2.0 + 16.0 * f), mix(vp.y, low, f));
         cx.out.fill(&[at(a, -1.0), at(a, 1.0), at(b, 1.0), at(b, -1.0)], holo::a(gold, 0.55 * smooth(a / 0.08)));
     }
-    // (Embers rise from the road on the right, slowly.)
+    // (Embers rise slowly on both sides.)
     for k in 0..14 {
         let life = (t * (0.025 + 0.015 * rnd(k, 3)) + rnd(k, 4)).fract();
-        let at = on(mix(0.15, 0.95, rnd(k, 5)) * half.x, vp.y + (low - vp.y) * 0.6 * (1.0 - life) - life * half.y * 0.5);
+        let at = on(mix(-0.95, 0.95, rnd(k, 5)) * half.x, vp.y + (low - vp.y) * 0.6 * (1.0 - life) - life * half.y * 0.5);
         let strong = (1.0 - life) * smooth(life * 6.0);
         cx.out.haze(holo::a(hot, 0.3 * strong), &|x| haze_ring(at, (2.0 + 2.0 * rnd(k, 6)) * u * (1.0 + 4.0 * x)));
         cx.out.fill(&haze_ring(at, (2.0 + 1.5 * rnd(k, 6)) * u), holo::a(gold, 0.8 * strong));

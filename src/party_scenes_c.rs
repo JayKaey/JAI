@@ -28,7 +28,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xFF5442, 0xF4D8D0, 0x92CEC4, 0x14B8AA, 0x021412, 0x7A1E16, [0xFF5442, 0x14B8AA, 0xFFE9B0], 0x040608, Air::Edge, Type::Marker),
         &[style(Kind::Swing)],
         &[style(Kind::Echo)],
-        Stage::Left,
+        Stage::Column,
         Exit::Back,
         &[
             Layer { paint: Paint::Sky { horizon: 0.9 }, colours: [0x06161A, 0x0A2A2C], level: STEADY },
@@ -48,7 +48,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xFFE600, 0xFFC8E4, 0xE59CC4, 0xE0187A, 0xFFFFFF, 0x7A0A44, [0xFFE600, 0xE0187A, 0x2EC4FF], 0x12040C, Air::Haze, Type::Bold),
         &[style(Kind::Recoil)],
         &[style(Kind::Prism)],
-        Stage::Right,
+        Stage::Column,
         Exit::Fade,
         &[
             Layer { paint: Paint::Sky { horizon: 0.95 }, colours: [0x8A0A50, 0x12040C], level: STEADY },
@@ -102,7 +102,7 @@ pub(super) const SONGS: [Song; 6] = [
         look(0xFFB03B, 0xE8D3A8, 0xB99F71, 0xB79064, 0x4A2408, 0x4A2408, [0xFF7A18, 0xC8873A, 0x3FA7A0], 0x0C0704, Air::Grain, Type::Sign),
         &[style(Kind::Blocks)],
         &[style(Kind::Stomp)],
-        Stage::Right,
+        Stage::Column,
         Exit::Slide,
         &[
             Layer { paint: Paint::Sky { horizon: 0.85 }, colours: [0x1A0C04, 0x7A3A10], level: STEADY },

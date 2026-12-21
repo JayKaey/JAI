@@ -1,12 +1,10 @@
-//! What J.A.I. is while he speaks: nothing of his core stays. It falls in to a point of light,
-//! and from there his voice takes a body of its own: seven veils, each hung between six
-//! strings, and every string one part of his real voice (`holo_core::voice_bands`). Silent and
-//! small, they are the heart of his mind as well.
+//! While he speaks, a bright line and fine threads follow the sound at his speaker.
+//! The veils at the heart of his resting mind stay there.
 
 use crate::holo::{self, lit, Light, Tones};
 use crate::holo_core::{CoreLook, BANDS, SAID};
 use crate::holo_mind::{apply, mul, nearness, rot_x, rot_z};
-use eframe::egui::{pos2, Pos2};
+use eframe::egui::{pos2, vec2, Color32, Id, Painter, Pos2, Rect};
 use std::f32::consts::TAU;
 
 const VEILS: usize = 7;
@@ -29,12 +27,6 @@ fn said(look: &CoreLook, ago: f32, pitch: f32) -> f32 {
     let (s, t) = (soft(at.fract()), soft(band.fract()));
     let row = |m: usize| look.said[m][b] + (look.said[m][b2] - look.said[m][b]) * t;
     row(m) + (row(m2) - row(m)) * s
-}
-
-
-/// How far the light of it spills into the air round it (`Light::spill`).
-pub(crate) fn spill(look: &CoreLook) -> f32 {
-    (0.34 + 0.22 * look.voice) * risen(look) * look.alpha
 }
 
 /// What he sounds at `pitch` this moment, dying away softly after it.
@@ -91,27 +83,78 @@ fn strand(look: &CoreLook, q: usize, points: usize) -> Strand {
     }
 }
 
-/// The core's radius under which he stands in the corner orb, over other windows.
-const CORNER: f32 = 84.0;
+/// Six traces around the bright one. On the board two finer threads run between
+/// each pair. A small orb keeps the same seven main curves at the same pitches.
+const TRACES: usize = 7;
+const SAMPLES: usize = 240;
 
-/// Seven veils round a heart of light. They stand evenly about it and turn as one, but every
-/// string bends on its own: the moment its pitch sounds, it alone swings out into the space
-/// about him and lifts the cloth with it, and falls back as softly. What it says also runs along
-/// it as a sound wave, its peaks burning white. `r` is the core's radius, `w` the width of a pixel.
-pub(crate) fn draw(light: &mut Light, c: Pos2, r: f32, w: f32, look: &CoreLook) {
-    let open = risen(look);
-    if open > 0.002 {
-        // (Small, over other windows, he burns brighter, or the corner would not show him.)
-        veils(light, c, r, w, look, open, look.alpha * open * if r < CORNER { 2.2 } else { 1.0 });
+pub(crate) fn paint(p: &Painter, id: Id, c: Pos2, r: f32, look: &CoreLook, open: f32) {
+    let alpha = look.alpha * open;
+    if alpha <= 0.002 || r < 4.0 {
+        return;
     }
+    let tones = Tones::new(&holo::theme());
+    let mut light = if look.crisp {
+        crate::holo_core::glow(p, id, c, r, true)
+    } else {
+        Light::glowing(p, id, Rect::from_center_size(c, vec2(3.0 * r, 1.65 * r)), (r as usize).clamp(44, 176))
+    };
+    let small = r < 84.0;
+    let stride = if small { 1 } else { 3 };
+    let last = (TRACES - 1) * stride;
+    let steps = ((r * 0.67) as usize).clamp(56, SAMPLES);
+    let radius = r * (0.12 + 0.88 * open);
+    let width = holo::px(p).max(r / 405.0);
+    let (t, loud) = (look.clock, look.voice.sqrt());
+    light.spill = if small { 0.26 } else { 0.17 };
+    let mut points = [Pos2::ZERO; SAMPLES + 1];
+    let mut colours = [Color32::TRANSPARENT; SAMPLES + 1];
+    // Carry the last few syllables out towards both ends. All threads share the
+    // low and middle registers. The other part of each wave is its own pitch.
+    let mut body = [0.0; SAMPLES + 1];
+    let x_at = |i| 2.0 * i as f32 / steps as f32 - 1.0;
+    for (i, b) in body[..=steps].iter_mut().enumerate() {
+        let delay = 0.36 * x_at(i).abs();
+        *b = 0.45 * loud + 0.29 * said(look, delay, 0.26) + 0.26 * said(look, delay, 0.54);
+    }
+    // On a transparent desktop the front line must cover its fainter neighbours.
+    let mid = last / 2;
+    for j in (0..mid).chain((mid..=last).rev()) {
+        let (lead, trace) = (j * 2 == last, j % stride == 0);
+        let q = j as f32 / last as f32;
+        let z = 2.0 * q - 1.0;
+        let pitch = 0.06 + 0.86 * q;
+        let now = look.bands[(pitch * (BANDS - 1) as f32).round() as usize] * loud;
+        let hit = said(look, 0.05 + q * 0.11, pitch);
+        let phase = q * 10.0;
+        for i in 0..=steps {
+            let x = x_at(i);
+            let edge = 1.0 - x * x;
+            let a = said(look, 0.36 * x.abs() + 0.07 * q, pitch);
+            let b = body[i];
+            let fold = (0.28 * b + 0.008) * (8.1 * x - 4.9 * t + 2.2 * z + 1.35 * b).sin()
+                + (0.075 * b + 0.018 * a) * ((16.0 + 2.6 * z) * x + 5.4 * t + 0.8 * z + 0.7 * hit).sin();
+            let peak = 0.70 * ((12.0 + 2.7 * z) * x - 5.8 * t + phase + 0.2 * hit).sin()
+                + 0.28 * (23.5 * x + 8.9 * t - 2.0 * phase + 0.7 * now).sin()
+                + (0.06 + 0.12 * now) * (42.7 * x - 10.0 * t + phase).sin();
+            let wave = peak * (0.19 * b + 0.18 * a + 0.13 * now);
+            let height = if lead { wave } else { 0.72 * fold + 0.43 * wave + z * 0.013 };
+            let shine = if lead { 0.92 + 0.1 * a } else if trace { 0.34 + 0.28 * b + 0.15 * a + 0.15 * now } else { 0.16 + 0.12 * b + 0.04 * now };
+            points[i] = c + vec2(1.29 * x, height * edge * edge * if small { 1.6 } else { 1.0 }) * radius;
+            colours[i] = tones.at(shine * (0.43 + 0.57 * edge)).gamma_multiply(alpha * (5.2 * edge).min(1.0));
+        }
+        let weight = if lead { if small { 1.38 } else { 2.15 } } else if trace { 1.10 } else { 0.83 };
+        light.ribbon(&points[..=steps], &colours[..=steps], false, width * weight);
+    }
+    light.paint(p);
 }
 
-/// The veils, `open` (0-1) as far as they have risen from the heart.
-pub(crate) fn veils(light: &mut Light, c: Pos2, r: f32, w: f32, look: &CoreLook, open: f32, alpha: f32) {
+/// The veils at the centre of the quiet mind.
+pub(crate) fn veils(light: &mut Light, c: Pos2, r: f32, w: f32, look: &CoreLook, alpha: f32) {
     let t = holo::theme();
     let tones = Tones::new(&t);
     let (clock, loud) = (look.clock, look.voice.sqrt());
-    let (body, focal) = (r * (0.10 + 1.10 * open), r * 3.3);
+    let (body, focal) = (r * 1.2, r * 3.3);
     // (The cloth between two strings: a row of it for every fine thread.)
     let (rows, points) = ((r / 84.0).clamp(1.0, 4.0) as usize, (r * 0.6).clamp(44.0, 132.0) as usize);
     let line = w.max(r / 230.0);
@@ -173,11 +216,61 @@ pub(crate) fn veils(light: &mut Light, c: Pos2, r: f32, w: f32, look: &CoreLook,
     light.spark(c, r * 0.03, lit(t.hot(), alpha));
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::holo_core::{Core, Feed, Mood, Pose};
+
+    #[test]
+    fn speaking_lines_follow_the_voice_and_the_selected_theme_on_both_cores() {
+        use crate::holo_core::{paint, CoreStyle};
+        use crate::holo_theme;
+        use eframe::egui::{self, Vec2};
+        let _picture = holo_theme::look_for_pictures();
+        let mut core = Core::new(Pose::Front);
+        core.set_mood(Mood::Speaking);
+        for _ in 0..100 {
+            core.step(1.0 / 60.0, &Feed { voice: 0.78, bands: Some([0.6; BANDS]), ..Default::default() });
+        }
+        for (size, crisp) in [(112.0, true), (640.0, false)] {
+            let mut snap = crate::ui_snapshot::Snapshot::new(Vec2::splat(size));
+            let centre = snap.screen().center();
+            for style in [CoreStyle::Simple, CoreStyle::Complex] {
+                for name in ["graphite", "stark_gold", "arc_reactor", "mono"] {
+                    let theme = holo_theme::preset(name).unwrap();
+                    let _wear = holo_theme::wear(Some(theme));
+                    let mut draw = |look: CoreLook| {
+                        let image = snap.render(2, |ctx| {
+                            let p = ctx.layer_painter(egui::LayerId::background());
+                            let radius = size * if style == CoreStyle::Simple { 0.32 } else { 0.24 };
+                            paint(&p, Id::new("speech"), style, centre, radius, &CoreLook { crisp, ..look });
+                        });
+                        assert_eq!(holo::theme(), theme);
+                        let mut lit = Rect::NOTHING;
+                        let mut warmth = 0i64;
+                        for y in 0..image.height {
+                            for x in 0..image.width {
+                                let [r, g, b] = image.pixel(x, y);
+                                if r.max(g).max(b) >= 70 {
+                                    lit.extend_with(pos2(x as f32, y as f32));
+                                    warmth += r as i64 - b as i64;
+                                }
+                            }
+                        }
+                        assert!(lit.width() > 0.5 * size && lit.height() < 0.5 * size);
+                        assert!(snap.screen().shrink(1.0).contains_rect(lit));
+                        (lit.height(), warmth)
+                    };
+                    let (height, warmth) = draw(core.look());
+                    let (quiet, _) = draw(CoreLook { talk: 1.0, ..Default::default() });
+                    assert!(height > quiet * 2.0, "{name} {style:?}: {height} vs {quiet}");
+                    if name != "mono" {
+                        assert_eq!(warmth > 0, name == "stark_gold", "{name} {style:?}: {warmth}");
+                    }
+                }
+            }
+        }
+    }
 
     /// What he says runs along the veils at its own pace, and nothing of it jumps: what sounded
     /// three tenths of a second ago is the same sound a frame later, a frame further on.

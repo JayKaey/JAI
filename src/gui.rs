@@ -1289,7 +1289,7 @@ fn room_to_grow(ctx: &egui::Context, title: &str, height: f32) {
         return;
     }
     ctx.data_mut(|d| d.insert_temp(asked, height));
-    crate::own_windows::make_room(in_pixels(Rect::from_min_size(at.min, vec2(at.width(), height))), title);
+    crate::own_windows::make_room(in_pixels(Rect::from_min_size(at.min, vec2(at.width(), height))), title, false);
 }
 
 /// Where a window of JAI's own that has no place of its own opens (points): in the middle of
@@ -1411,6 +1411,12 @@ fn open_window(app: &Jai, rt: &Handle, model: &Arc<Mutex<HudModel>>) -> Result<(
         "J.A.I.",
         options,
         Box::new(move |cc| {
+            // On KWin an inactive window can still take focus when first mapped.
+            // A desktop behind the game must leave the keyboard with the game.
+            #[cfg(not(windows))]
+            if background || quiet {
+                wm::open_inactive(&window_title(&iface));
+            }
             // Every window of his draws on this thread: a busy PC's own work waits for its frames.
             crate::platform::raise_thread_priority(false);
             pace_by_the_screen(&cc.egui_ctx);
@@ -4024,6 +4030,8 @@ struct HudApp {
     orb_geometry: Option<((f32, String, u8), [i32; 4])>,
     /// The gyroscopic ring emblem.
     emblem: Core,
+    /// While a game covers the board, its small window advances the emblem on its own.
+    game_orb: Option<Arc<Mutex<GameOrb>>>,
     /// The board of blocks (textures).
     board: crate::hud_board::BoardView,
     /// `[ CONSOLE ]` (Ctrl+L, "open text interface"): the slide-out text console, its
@@ -4153,6 +4161,26 @@ fn timer_word(title: &str, countdown: bool) -> String {
         n if !n.is_empty() && !n.starts_with(|c: char| c.is_ascii_digit()) && !matches!(n, "timer" | "stopwatch" | "countdown") => name.to_uppercase(),
         _ if countdown => "TIMER".to_string(),
         _ => "STOPWATCH".to_string(),
+    }
+}
+
+struct GameOrb {
+    core: Core,
+    meter: Reactor,
+    last: Instant,
+}
+
+impl GameOrb {
+    fn advance(&mut self, state: &str, mut feed: crate::holo_core::Feed) {
+        let now = Instant::now();
+        let dt = crate::holo_core::safe_dt(now.duration_since(self.last).as_secs_f32());
+        self.last = now;
+        self.meter.step(state, None, dt);
+        feed.voice = self.meter.emblem_voice();
+        if state == "speaking" {
+            feed.bands = Some(crate::tts::voice_bands());
+        }
+        self.core.step(dt, &feed);
     }
 }
 
@@ -4582,6 +4610,7 @@ impl HudApp {
             confirm_shutdown: false,
             confirm_delete_skill: None,
             emblem: Core::new(crate::holo_core::resolve(inputs)),
+            game_orb: None,
             board: crate::hud_board::BoardView::default(),
             core: crate::holo_mind::MindView::default(),
             core_open: false,
@@ -4651,10 +4680,9 @@ impl HudApp {
         matches!(self.backdrop, crate::wallpaper::Standing::Arriving | crate::wallpaper::Standing::On)
     }
 
-    /// Nobody sees the emblem: windows cover all of it, and the orb is home (out, it is the
-    /// emblem Sir sees, and the board draws it).
+    /// The board has no visible emblem to animate. A game's orb draws independently.
     fn emblem_unseen(&self) -> bool {
-        crate::wallpaper::out_of_sight() && self.corner_orb.is_home()
+        crate::wallpaper::out_of_sight() && (self.corner_orb.is_home() || crate::wallpaper::game_covers_emblem())
     }
 
     /// He as the desktop's background (`wallpaper`), always: the board's window is handed to the
@@ -4827,7 +4855,7 @@ impl HudApp {
     /// The emblem's state (`rose_emblem_renderer::resolve_state`): docked only while something
     /// covers the centre of the screen (left of the text console when it is out), the thinking
     /// stack while he thinks, researches, sleeps or is signed off, else the front emblem.
-    fn step_emblem(&mut self, m: &HudModel, dt: f32) {
+    fn step_emblem(&mut self, m: &HudModel, dt: f32) -> crate::holo_core::Feed {
         // Idle: no turn, no speech and no click or key for 12 s (the idle morph may run).
         if m.state != "idle" {
             self.last_activity = Instant::now();
@@ -4885,6 +4913,7 @@ impl HudApp {
         if crate::mind_activity::active(Instant::now()) && !self.emblem_unseen() {
             request_repaint_soon();
         }
+        feed
     }
 
     /// Where the window really is, in the log whenever it has changed and come to rest (in
@@ -5101,8 +5130,9 @@ impl HudApp {
             self.board_area_now = area;
             let asked = std::mem::take(&mut *lock(&CORE_REQUESTS));
             let again = !asked.is_empty();
+            use crate::holo_mind::{CoreCommand, CoreKind};
+            let brain = asked.contains(&CoreCommand::Kind(CoreKind::Brain));
             for cmd in asked {
-                use crate::holo_mind::CoreCommand;
                 match cmd {
                     CoreCommand::Open(open) => self.core_open = open,
                     other => {
@@ -5111,11 +5141,11 @@ impl HudApp {
                     }
                 }
             }
-            // (The core view lies on the desktop, behind every window: those over it step aside, and
-            // again whenever Sir asks for it again.)
+            // Opening the last core view, zooming and turning it are not requests to reveal the brain.
             if self.core_open && (again || !self.core_shown) && self.as_background() {
                 let room = crate::holo_mind::MindView::room(area);
-                crate::aside::clear(crate::aside::CORE, in_pixels(Rect::from_min_max(board_to_screen(ctx, room.min), board_to_screen(ctx, room.max))));
+                let area = in_pixels(Rect::from_min_max(board_to_screen(ctx, room.min), board_to_screen(ctx, room.max)));
+                crate::aside::clear_for(crate::aside::CORE, area, brain && self.core.kind == CoreKind::Brain);
             } else if !self.core_open && self.core_shown {
                 crate::aside::closed(crate::aside::CORE);
             }
@@ -6876,9 +6906,8 @@ impl HudApp {
 /// The fastest the HUD ever draws.
 pub const MAX_FPS: f32 = 180.0;
 
-/// The corner orb draws in the board's frame. While it was out, speaking made the whole
-/// covered desktop redraw at the monitor's refresh rate, overriding the orb's own pace.
-/// Its flight and direct input still ask for their own frames.
+/// The board gives way to a game or the lyrics. The game orb keeps this pace
+/// independently once it reaches its corner.
 const BOARD_PAUSE: Duration = Duration::from_millis(50);
 
 fn board_steps_back() -> bool {
@@ -10198,10 +10227,19 @@ impl HudApp {
         let model = Arc::clone(&self.model);
         let mut m = lock(&model);
         m.toasts.retain(|t| t.until > now);
+        // Continue exactly where the smaller window left off, including its sound history.
+        let emblem_dt = if let Some(orb) = self.game_orb.take() {
+            let orb = lock(&orb);
+            self.emblem.clone_from(&orb.core);
+            self.reactor = orb.meter;
+            dt.min(orb.last.elapsed().as_secs_f32())
+        } else {
+            dt
+        };
         if iface.animations {
-            self.reactor.step(&m.state, m.level.as_ref(), dt);
+            self.reactor.step(&m.state, m.level.as_ref(), emblem_dt);
         }
-        self.step_emblem(&m, if iface.animations { dt } else { 0.0 });
+        let feed = self.step_emblem(&m, if iface.animations { emblem_dt } else { 0.0 });
 
         // The HUD's text scale (JAI's extra windows set their own while they draw).
         TEXT_SCALE.with(|s| s.set(iface.font_scale));
@@ -10283,7 +10321,7 @@ impl HudApp {
         }
         // As the desktop's background: the orb that leaves it when Sir speaks to him unseen,
         // and in orb mode (or mini mode) the floating orb (or the strip) in front of everything.
-        self.corner_orb_frame(ctx, &m, &iface);
+        self.corner_orb_frame(ctx, &m, &iface, feed);
         self.floating_orb(ctx, &m, &iface);
         if m.offline {
             self.offline_overlay(ctx);
@@ -10553,7 +10591,7 @@ impl HudApp {
     /// beside it; five seconds after the last of it, it flies back and fades into the
     /// background. Sir can drag it anywhere (it comes out there on that monitor from then on);
     /// a click opens the console, a double click brings the board back.
-    fn corner_orb_frame(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings) {
+    fn corner_orb_frame(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, feed: crate::holo_core::Feed) {
         use crate::wallpaper::{OrbFrame, OrbPhase, Standing};
         let (centre, radius, rest) = self.emblem_spot;
         // (In orb mode the floating orb stands out in front already: this one stays home. Nor
@@ -10752,6 +10790,25 @@ impl HudApp {
             question: crate::ask_first::pending().map(|(question, _)| question),
             choices: crate::did_you_mean::current().map(|offer| offer.choices.into_iter().map(|c| c.label).collect()).unwrap_or_default(),
         };
+        // Beside a game the orb takes no clicks. Let just its small surface repaint
+        // with the voice instead of swapping the entire hidden desktop along with it.
+        if resting && gaming && iface.animations && crate::wallpaper::game_covers_emblem() {
+            let orb = Arc::new(Mutex::new(GameOrb { core: self.emblem.clone(), meter: self.reactor, last: now }));
+            self.game_orb = Some(Arc::clone(&orb));
+            ctx.show_viewport_deferred(viewport, builder, move |ctx, _| {
+                let mut orb = lock(&orb);
+                orb.advance(&content.state, feed);
+                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| corner_orb_ui(ui, &orb.core, &content));
+                crate::live_shots::tick(ctx);
+                ctx.request_repaint_after(BOARD_PAUSE);
+            });
+            ctx.request_repaint_of(viewport);
+            // Still follow the active monitor and close promptly after the quiet period.
+            let next = Duration::from_millis(250);
+            ctx.request_repaint_after(next);
+            board_due_in(next);
+            return;
+        }
         let mut did = OrbClick::Nothing;
         let emblem = &self.emblem;
         ctx.show_viewport_immediate(viewport, builder, |ctx, _class| {
@@ -10788,7 +10845,7 @@ impl HudApp {
             self.orb_menu = None;
         }
         // (The board draws on while it is out: `orb_pace`.)
-        let next = orb_pace(resting, talking || progress == Some(None), gaming || crate::party_lyrics::is_on());
+        let next = orb_pace(resting || gaming, talking || progress == Some(None), gaming || crate::party_lyrics::is_on());
         ctx.request_repaint_after(next);
         board_due_in(next);
     }
@@ -12162,6 +12219,27 @@ mod tests {
         assert_eq!(cues.iter().map(|(k, _)| *k).collect::<Vec<_>>(), (0..TOUR.len()).collect::<Vec<_>>());
         assert!(cues.windows(2).all(|w| w[0].1 < w[1].1));
         assert!(line.starts_with("Here's the tour, Sir.") && TOUR.iter().all(|(_, said)| line.contains(said)));
+    }
+
+    #[test]
+    fn game_orb_advances_while_the_board_sleeps_and_hands_the_voice_back() {
+        use crate::holo_core::{Feed, Mood};
+        let mut board = emblem_at_rest();
+        let start = board.look().clock;
+        board.set_mood(Mood::Speaking);
+        let mut orb = GameOrb { core: board.clone(), meter: Reactor::default(), last: Instant::now() };
+        for _ in 0..15 {
+            orb.last -= Duration::from_millis(32);
+            orb.advance("speaking", Feed::default());
+        }
+        assert_eq!(board.look().clock, start);
+        assert!(orb.core.look().clock >= start + 0.47 && orb.core.look().talk > 0.9);
+        assert!(orb.meter.phase > 1.0);
+        board.clone_from(&orb.core);
+        board.set_mood(Mood::Rest);
+        board.step(0.016, &Feed::default());
+        assert!(board.look().clock > orb.core.look().clock);
+        assert!((0.7..orb.core.look().talk).contains(&board.look().talk));
     }
 
     #[test]

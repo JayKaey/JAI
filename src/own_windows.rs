@@ -224,12 +224,21 @@ pub fn out_of_the_way(room: [i32; 4], windows: &[(isize, [i32; 4])], monitors: &
 /// glide out of its way, unless Sir said "overlap the windows": which, from where and to where.
 /// (Sir, 2026-11-26: "when i say \"move the earth window to the middle of the screen\" and there
 /// are already windows there than he should move those windows away".)
-pub fn make_room(room: [i32; 4], keep: &str) -> Vec<(isize, [i32; 4], [i32; 4])> {
+pub fn make_room(room: [i32; 4], keep: &str, reveal_brain: bool) -> Vec<(isize, [i32; 4], [i32; 4])> {
+    #[cfg(windows)]
+    use crate::win32::window_state;
+    #[cfg(not(windows))]
+    use crate::x11::window_state;
     if crate::hud_dock::overlap_allowed() {
         return Vec::new();
     }
-    // (The party lyrics fill their monitor: nothing moves them but Sir's word.)
-    let windows: Vec<(isize, [i32; 4])> = list().into_iter().filter(|w| w.title != keep && w.title != crate::party_lyrics::TITLE).map(|w| (w.hwnd, w.rect)).collect();
+    // Leave his own maximised windows in place too. The party lyrics never move.
+    let windows: Vec<_> = list()
+        .into_iter()
+        .filter(|w| w.title != keep && w.title != crate::party_lyrics::TITLE)
+        .filter(|w| reveal_brain || !px(w.rect).intersects(px(room)) || !window_state(w.hwnd).is_some_and(|(_, maximised, _)| maximised))
+        .map(|w| (w.hwnd, w.rect))
+        .collect();
     let moves = out_of_the_way(room, &windows, &crate::monitors::recent());
     for (hwnd, from, to) in &moves {
         glide(*hwnd, *from, *to);
@@ -259,7 +268,7 @@ pub fn arrange(name: &str, position: Option<Position>, size: Option<Size>) -> Op
     let [x, y, w, h] = within(on.work, window.rect, position, size);
     // (A place Sir named is cleared for it; a window made larger where it stands pushes none.)
     if position.is_some() {
-        make_room([x, y, x + w, y + h], &window.title);
+        make_room([x, y, x + w, y + h], &window.title, false);
     }
     by_hand(&window.title);
     glide(window.hwnd, [l, t, r - l, b - t], [x, y, w, h]);
@@ -283,7 +292,7 @@ pub fn to_monitor(name: &str, monitor: &serde_json::Value) -> Option<Result<Stri
         return Some(Ok(format!("My window '{}' is already on Monitor {index}.", called(&window.title))));
     }
     let [x, y, w, h] = within(on.work, window.rect, Some(Position::Centre), None);
-    make_room([x, y, x + w, y + h], &window.title);
+    make_room([x, y, x + w, y + h], &window.title, false);
     by_hand(&window.title);
     glide(window.hwnd, [l, t, r - l, b - t], [x, y, w, h]);
     desk::raise(window.hwnd);

@@ -149,9 +149,16 @@ pub fn voice_bands(window: &[f32], rate: f32) -> [f32; BANDS] {
 /// Draws the core. `id` names this core on screen (its glow map is kept under it): the HUD's
 /// core, the corner orb and a preview each have their own.
 pub fn paint(p: &Painter, id: egui::Id, style: CoreStyle, centre: Pos2, radius: f32, look: &CoreLook) {
-    match style {
-        CoreStyle::Simple => paint_simple(p, id, centre, radius, look),
-        CoreStyle::Complex => crate::holo_mind::paint(p, id, centre, radius, look),
+    let speaking = crate::holo_voice::risen(look);
+    if speaking < 0.995 {
+        match style {
+            CoreStyle::Simple => paint_simple(p, id, centre, radius, look, speaking),
+            CoreStyle::Complex => crate::holo_mind::paint(p, id, centre, radius, look, speaking),
+        }
+    }
+    if speaking > 0.002 {
+        let full = if style == CoreStyle::Complex { radius / 0.74 } else { radius };
+        crate::holo_voice::paint(p, id.with("voice"), centre, full, look, speaking);
     }
     if look.sound_off {
         paint_sound_off(p, pos2(centre.x, centre.y + sound_off_below(style, radius)), look.alpha);
@@ -313,11 +320,10 @@ pub(crate) fn hands(look: &CoreLook) -> [(&'static str, f32, f32); 2] {
     [("the hour", 0.832, of(43_200.0)), ("the minute", 0.80, of(3_600.0))]
 }
 
-fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
+fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook, gone: f32) {
     let t = holo::theme();
     // Speaking, nothing of this instrument stays: it falls in to a point, and his voice rises
     // from there (`holo_voice`).
-    let gone = crate::holo_voice::risen(look);
     let alpha = look.alpha * (0.30 + 0.70 * look.wake) * (1.0 - gone);
     let full = r;
     let r = r * (1.0 - 0.72 * gone);
@@ -343,7 +349,7 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
     let stand = look.tilt.clamp(0.0, 1.0);
     let depth = look.busy * stand;
     let mut light = glow(p, id, c, full * (1.34 + 0.36 * stand.max(gone)), look.crisp);
-    light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha + crate::holo_voice::spill(look);
+    light.spill = (0.62 + 0.30 * look.voice + 0.16 * look.busy) * alpha;
     let focal = r * 5.0;
     // Which way he thinks this time: the hinge's lean and turn, how far over the rings go.
     let way = THOUGHTS[look.thought % WAYS_OF_THINKING];
@@ -507,7 +513,6 @@ fn paint_simple(p: &Painter, id: egui::Id, c: Pos2, r: f32, look: &CoreLook) {
         light.tapered(&pts, &cols, false, &widths);
         light.spark(c, 6.0 * u * depth, a(hot, 0.7 * depth * alpha));
     }
-    crate::holo_voice::draw(&mut light, c, full, w, look);
     light.paint(p);
 
     // The name, and under it what he is doing. Side on, the name gives way to the rings and
@@ -790,6 +795,7 @@ pub struct Feed {
 static NEXT_CORE: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(1);
 
 /// The core as it lives on the HUD: which core, where it stands, how it moves there.
+#[derive(Clone)]
 pub struct Core {
     pub style: CoreStyle,
     id: u32,

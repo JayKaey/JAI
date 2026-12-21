@@ -81,14 +81,14 @@ const ARTISTS: [(Genre, &[&str]); 7] = [
 /// The scenes of the genres, one each, drawn by the kit (`party_scenes::find`).
 pub(crate) const SONGS: [Song; 7] = [
     // Rock: an amber arena. Stage lights fan from the ceiling, a crowd stands in silhouette along
-    // the floor, steel-blue ground and film grain; the words sit low and bold.
+    // the floor, steel-blue ground and film grain; the words stand in bold type.
     song(
         "genre-rock",
         "",
         look(0xFFC24D, 0xF2E6CC, 0xB9B3A4, 0x8A9BA8, 0x15191D, 0x15191D, [0xE8A33D, 0x8FA3B3, 0xC4622D], 0x070605, Air::Grain, Type::Narrow),
         &[style(Kind::Slant)],
         &[style(Kind::Slant)],
-        Stage::Low,
+        Stage::Band,
         Exit::Slide,
         &[
             Layer { paint: Paint::Sky { horizon: 0.8 }, colours: [0x1A1208, 0x4A3418], level: STEADY },
@@ -99,14 +99,14 @@ pub(crate) const SONGS: [Song; 7] = [
         ],
     ),
     // Metal: ash and crimson. A cold dark, jagged ridges, slow crimson shards cut across the
-    // dark and black fog about the foot; the words stand high in heavy capitals, hard and still.
+    // dark and black fog about the foot; the words stand in heavy capitals.
     song(
         "genre-metal",
         "",
         look(0xFF3B30, 0xE4E0DC, 0xB8B2AE, 0xE0302A, 0x120606, 0x120606, [0xC1272D, 0x8C8C8C, 0xFFFFFF], 0x050404, Air::Edge, Type::Heavy),
         &[style(Kind::Hinge)],
         &[style(Kind::Poster)],
-        Stage::High,
+        Stage::Band,
         Exit::Fade,
         &[
             Layer { paint: Paint::Sky { horizon: 0.9 }, colours: [0x0C0707, 0x3A0A0A], level: STEADY },
@@ -117,14 +117,14 @@ pub(crate) const SONGS: [Song; 7] = [
         ],
     ),
     // Hip-Hop: an editorial page. Broad flat diagonal fields, ruled lines and a print of dots, no
-    // scenery that moves; the whole line stands flush left in bold capitals, the sung word lit.
+    // scenery that moves; the words form a centred poster in bold capitals, the sung word lit.
     song(
         "genre-hiphop",
         "",
         look(0xFFE14D, 0xF5F5F0, 0xB5B5AE, 0xFF4F2E, 0x120A08, 0x120A08, [0xFFE14D, 0xFF4F2E, 0xF5F5F0], 0x060606, Air::Edge, Type::Bold),
         &[style(Kind::Poster)],
         &[style(Kind::Poster)],
-        Stage::Left,
+        Stage::Column,
         Exit::Drop,
         &[
             Layer { paint: Paint::Stripes { n: 2, angle: 0.4, speed: 0.003 }, colours: [0x4A3A1C, 0x1A120A], level: STEADY },
@@ -158,7 +158,7 @@ pub(crate) const SONGS: [Song; 7] = [
         look(0x4DF0FF, 0xDDE8FF, 0x9AA8D8, 0xB44DFF, 0x07021A, 0x07021A, [0x00E5FF, 0xB44DFF, 0xFF3DAA], 0x040310, Air::Edge, Type::Sign),
         &[style(Kind::Stardust)],
         &[style(Kind::Stardust)],
-        Stage::Right,
+        Stage::Column,
         Exit::Back,
         &[
             Layer { paint: Paint::Sky { horizon: 0.55 }, colours: [0x0A0420, 0x3A0A5A], level: STEADY },

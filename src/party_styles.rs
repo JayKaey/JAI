@@ -1,6 +1,6 @@
 //! What a song shows as party lyrics: its words in short phrases with the time of each
 //! (`score`), the style each phrase is shown in (`Kind`: one Sir pinned, or several in turn,
-//! changing every two to four lines), the symbol beside a word and what it does (`Act`), the colours
+//! changing every one or two lines), the symbol beside a word and what it does (`Act`), the colours
 //! (`Look`). `gui_party_styles` draws it.
 
 use crate::lyric_source::{Line, Lyrics};
@@ -583,18 +583,14 @@ pub enum Backdrop {
     Scene(&'static str),
 }
 
-/// Where a song's words stand on the screen (`Score::stage`), so the scene of a song is composed
-/// round them: the whole screen; a column at one side with the scene beside it; the lower third,
-/// as a subtitle; the upper part, as a headline; or the picture between a cinema screen's black
-/// bars. A tall screen stacks what a wide one sets side by side.
+/// The shape of a song's text area. Only the bell needs the words beside it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Default)]
 pub enum Stage {
     #[default]
     Whole,
-    Left,
-    Right,
-    Low,
-    High,
+    Column,
+    Band,
+    Belfry,
     Cinema,
 }
 
@@ -800,14 +796,14 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
             out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, place: None, chorus: false });
         }
     }
-    // Two to four sung lines per turn. Leave room for a pair at the end, and count neither
-    // phrase cuts nor seconds: a seek or a new word timing must land on the same turn.
+    // Count sung lines, independent of phrase cuts, playback position and word timing.
+    // Even a two-line song gets a change.
     let mut pack = Pack::new(turns, seed);
     let mut runs = Vec::new();
     let mut start = 0;
     while start < lines.len() {
-        let left = lines.len() - start;
-        let end = start + if left < 4 { left } else { 2 + pack.one_of((left - 3).min(3)) };
+        let span = if lines.len() == 2 { 1 } else { 1 + pack.one_of(2) };
+        let end = (start + span).min(lines.len());
         runs.push((start..end, pack.next()));
         start = end;
     }
@@ -1320,22 +1316,21 @@ mod tests {
 
     }
 
-    /// Even a four-line song gets a change. Never leave just one line for the last style.
     #[test]
-    fn short_songs_change_style_without_a_lone_last_line() {
+    fn even_two_sung_lines_get_a_change() {
         let turns = Kind::turns("");
         for n in 1..=12 {
             let lyrics = song(&(0..n).map(|i| (i as f32 * 1.5, "Here we go")).collect::<Vec<_>>());
             for seed in 0..16 {
                 let s = score(&lyrics, &turns, seed);
                 let turns = s.phrases.chunk_by(|a, b| a.kind == b.kind).collect::<Vec<_>>();
-                assert_eq!(turns.len() > 1, n >= 4);
-                assert!(n == 1 || turns.iter().all(|g| (2..=4).contains(&g.len())));
+                assert_eq!(turns.len() > 1, n >= 2);
+                assert!(turns.iter().all(|g| g.len() <= 2));
             }
         }
     }
 
-    /// The styles take turns every two to four whole lines: each comes once
+    /// The styles take turns every one or two whole lines: each comes once
     /// before any comes again, and none right after it was there. A pinned one stays as it is.
     #[test]
     fn the_styles_take_turns_unless_one_is_pinned() {
@@ -1346,8 +1341,8 @@ mod tests {
         for style in ["", EVERY, GLOWING] {
             let s = score(style, 3);
             let lengths: Vec<_> = s.phrases.chunk_by(|a, b| a.kind == b.kind).map(|g| g.len()).collect();
-            assert!(lengths.iter().all(|n| (2..=4).contains(n)), "{style}: {lengths:?}");
-            assert!((2..=4).all(|n| lengths.contains(&n)), "{style}: {lengths:?}");
+            assert!(lengths.iter().all(|n| (1..=2).contains(n)), "{style}: {lengths:?}");
+            assert!(lengths.contains(&1) && lengths.contains(&2), "{style}: {lengths:?}");
         }
         assert!(Kind::all().all(|k| every[..NAMES.len()].contains(&k)), "every style comes up: {every:?}");
         let mixed = shown("");
@@ -1390,7 +1385,7 @@ mod tests {
         }
         for style in ["", EVERY] {
             let s = score(&lyrics, &Kind::turns(style), 3);
-            assert!(s.phrases.chunk_by(|a, b| a.kind == b.kind).all(|g| (2..=4).contains(&g.len())));
+            assert!(s.phrases.chunk_by(|a, b| a.kind == b.kind).all(|g| g.len() <= 2));
             assert!(s.phrases.iter().step_by(3).all(|p| CALM.contains(&p.kind)), "{style}: a quick line in a style for quick ones");
             assert!(s.phrases.iter().any(|p| !CALM.contains(&p.kind)), "{style}: the others have their turns");
             assert!(s.phrases.iter().step_by(3).map(|p| p.kind).collect::<std::collections::HashSet<_>>().len() > 5, "{style}: and not always the same one");

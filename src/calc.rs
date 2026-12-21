@@ -170,13 +170,52 @@ pub fn format_number(v: f64) -> String {
 
 // --------------------------------------------------------------------- natural text ----
 
-const NUMBER_WORDS: &[(&str, &str)] = &[
-    ("zero", "0"), ("one", "1"), ("two", "2"), ("three", "3"), ("four", "4"), ("five", "5"), ("six", "6"), ("seven", "7"),
-    ("eight", "8"), ("nine", "9"), ("ten", "10"), ("eleven", "11"), ("twelve", "12"), ("twenty", "20"), ("hundred", "100"),
-    ("thousand", "1000"), ("million", "1000000"), ("null", "0"), ("eins", "1"), ("zwei", "2"), ("drei", "3"), ("vier", "4"),
-    ("fünf", "5"), ("sechs", "6"), ("sieben", "7"), ("acht", "8"), ("neun", "9"), ("zehn", "10"), ("elf", "11"), ("zwölf", "12"),
-    ("zwanzig", "20"), ("hundert", "100"), ("tausend", "1000"),
-];
+/// Whisper may write the same quantity as "23", "twenty three" or "twenty-three".
+fn as_digits(s: &str) -> String {
+    fn number(word: &str) -> Option<u32> {
+        Some(match word {
+            "zero" | "null" => 0,
+            "thirteen" | "dreizehn" => 13,
+            "fourteen" | "vierzehn" => 14,
+            "sixteen" | "sechzehn" => 16,
+            "seventeen" | "siebzehn" => 17,
+            "eighteen" | "achtzehn" => 18,
+            "nineteen" | "neunzehn" => 19,
+            "seventy" | "siebzig" => 70,
+            "eighty" | "achtzig" => 80,
+            "ninety" | "neunzig" => 90,
+            "thousand" | "tausend" => 1000,
+            "million" => 1000000,
+            // Articles belong to the unit grammar. Leave digits and signs intact.
+            "a" | "an" | "ein" | "eine" | "einen" | "einem" => return None,
+            _ if word.starts_with(char::is_alphabetic) => crate::kit_quick::num(word)?,
+            _ => return None,
+        })
+    }
+    let mut out = String::with_capacity(s.len());
+    let mut words = s.split_whitespace().peekable();
+    while let Some(word) = words.next() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let (first, next) = word.split_once('-').map_or((word, words.peek().copied()), |(a, b)| (a, Some(b)));
+        let Some(n) = number(first) else {
+            out.push_str(word);
+            continue;
+        };
+        if let (20..=90, Some(unit @ 1..=9)) = (n, next.and_then(number)) {
+            if first == word {
+                words.next();
+            }
+            out.push_str(&(n + unit).to_string());
+        } else if first == word {
+            out.push_str(&n.to_string());
+        } else {
+            out.push_str(word);
+        }
+    }
+    out
+}
 
 /// "3,5" (German decimal comma) vs "1,000" (thousands separator).
 fn fix_commas(s: &str) -> String {
@@ -191,7 +230,7 @@ fn to_expression(text: &str) -> String {
     let mut s = format!(" {} ", fix_commas(&text.to_lowercase()));
     for (from, to) in [
         ("multiplied by", "*"), ("times", "*"), ("mal", "*"), (" x ", " * "), ("×", "*"), ("divided by", "/"), ("geteilt durch", "/"),
-        ("durch", "/"), ("over", "/"), ("÷", "/"), ("plus", "+"), ("und", "+"), ("minus", "-"), ("weniger", "-"),
+        ("durch", "/"), ("over", "/"), ("÷", "/"), ("plus", "+"), (" und ", " + "), ("minus", "-"), ("weniger", "-"),
         ("to the power of", "^"), ("hoch", "^"), ("squared", "^2"), ("cubed", "^3"), ("quadrat", "^2"),
         ("the square root of", "sqrt "), ("square root of", "sqrt "), ("die wurzel aus", "sqrt "), ("wurzel aus", "sqrt "),
         ("wurzel von", "sqrt "),
@@ -199,15 +238,7 @@ fn to_expression(text: &str) -> String {
     ] {
         s = s.replace(from, to);
     }
-    let mut out: Vec<String> = Vec::new();
-    for w in s.split_whitespace() {
-        let w = w.trim_matches(|c: char| matches!(c, '?' | '!' | ','));
-        match NUMBER_WORDS.iter().find(|(word, _)| *word == w) {
-            Some((_, n)) => out.push(n.to_string()),
-            None => out.push(w.to_string()),
-        }
-    }
-    out.join(" ")
+    as_digits(&s.replace(['?', '!', ','], " "))
 }
 
 static ASK_MATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -361,15 +392,16 @@ pub fn convert(value: f64, from: &str, to: &str) -> Result<(f64, &'static str, &
 }
 
 static CONVERT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:(?:please\s+)?(?:convert|change|turn|rechne|umrechnen|wandle)\s+|what(?:'s| is)\s+|whats\s+|how much is\s+|wie ?viel (?:sind|ist)\s+|was sind\s+)?(-?[\d.,]+)\s*([a-zäöüß°²/ €£$]{1,24}?)\s+(?:to|in|into|as|nach|zu|in)\s+([a-zäöüß°²/ €£$]{1,24}?)(?:\s+(?:um|umrechnen|please|bitte))?[?.!]*$")
+    re(r"^(?:jai\s*,?\s*)?(?:(?:please\s+)?(?:convert|change|turn|rechne|umrechnen|wandle)\s+|what(?:'s| is)\s+|whats\s+|how much is\s+|wie ?viel (?:sind|ist)\s+|was sind\s+)?(-?[\d.,]+)\s*([a-zäöüß°²/ €£$]{1,24}?)\s+(?:to|in|into|as|nach|zu)\s+([a-zäöüß°²/ €£$]{1,24}?)(?:\s+(?:um|umrechnen|please|bitte))?[?.!]*$")
 });
 static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+([a-zäöüß°²/ €£$]{1,24}?)\s+(?:are\s+in|are|in|sind in|sind|hat|haben)\s+(?:a\s+|an\s+|one\s+|ein\s+|einer\s+|einem\s+)?(-?[\d.,]*)\s*([a-zäöüß°²/ €£$]{1,24}?)[?.!]*$")
+    re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+([a-zäöüß°²/ €£$]{1,24}?)\s+(?:are (?:there )?in|are|in|sind in|sind|hat|haben)\s+(?:an?\s+|ein(?:e[rm]?)?\s+)?(-?[\d.,]*)\s*([a-zäöüß°²/ €£$]{1,24}?)[?.!]*$")
 });
 
 /// "convert 5 miles to km", "100 F in C", "how many grams in 3 pounds".
 pub fn answer_conversion(text: &str) -> Option<String> {
-    let lower = fix_commas(&text.trim().to_lowercase());
+    let lower = text.trim().to_lowercase();
+    let lower = if lower.bytes().any(|b| b.is_ascii_digit()) { fix_commas(&lower) } else { as_digits(&lower) };
     let (value, from, to) = if let Some(c) = CONVERT.captures(&lower) {
         (c[1].parse::<f64>().ok()?, c[2].trim().to_string(), c[3].trim().to_string())
     } else {
@@ -870,6 +902,24 @@ mod tests {
         assert_eq!(try_answer("What is the square root of 2 to five decimal places?").unwrap(), "The square root of 2 is 1.41421, Sir.");
         assert_eq!(try_answer("calculate 10 divided by 3 to 2 decimal places").unwrap(), "10 divided by 3 is 3.33, Sir.");
         assert_eq!(try_answer("Was ist die Wurzel aus 2 auf drei Nachkommastellen?").unwrap(), "The square root of 2 is 1.414, Sir.");
+    }
+
+    #[test]
+    fn spoken_quantities_use_the_calculator_without_a_model() {
+        for (text, answer) in [
+            ("How many minutes are in two hours?", "2 hours is 120 minutes, Sir."),
+            ("Wie viele Minuten sind in zwei Stunden?", "2 hours is 120 minutes, Sir."),
+            ("Wie viele Sekunden hat eine Minute?", "1 minute is 60 seconds, Sir."),
+            ("How many seconds are there in twenty three minutes?", "23 minutes is 1380 seconds, Sir."),
+            ("Convert seventeen hours to minutes.", "17 hours is 1020 minutes, Sir."),
+            ("What is seventeen times twenty-three?", "17 times 23 is 391, Sir."),
+        ] {
+            assert_eq!(try_answer(text).as_deref(), Some(answer), "{text}");
+            assert_eq!(crate::phrasings::route(text).map(|p| p.0).as_deref(), Some("(answer)"), "{text}");
+        }
+        for text in ["How many minutes are left?", "How many minutes are in two games?", "How many minutes are in two hours and ten seconds?", "Wie viele Minuten hat der Film?"] {
+            assert!(try_answer(text).is_none(), "{text}");
+        }
     }
 
     #[test]

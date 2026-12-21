@@ -10,7 +10,7 @@ pub(super) const SONGS: [Song; 2] = [
         look(0xFF5A3C, 0xFFC4A8, 0xB57F97, 0xFF3D6E, 0x12051A, 0x7A1E3C, [0xFF3D6E, 0x7B2CFF, 0x00E5FF], 0x05020A, Air::Clear, Type::Heavy),
         &[style(Kind::Tide)],
         &[style(Kind::Prism)],
-        Stage::High,
+        Stage::Band,
         Exit::Drop,
         &[
             Layer { paint: Paint::Sky { horizon: 0.9 }, colours: [0x1E0840, 0x0B3A52], level: STEADY },
@@ -29,7 +29,7 @@ pub(super) const SONGS: [Song; 2] = [
         look(0xFFB347, 0xF2E3C6, 0xAF9F89, 0xDC9A72, 0x5A2A0C, 0x5A2A0C, [0xC2410C, 0x7C2D12, 0xF59E0B], 0x080503, Air::Haze, Type::Serif),
         &[style(Kind::Hinge)],
         &[style(Kind::Flex)],
-        Stage::Right,
+        Stage::Column,
         Exit::Slide,
         &[
             Layer { paint: Paint::Sky { horizon: 0.8 }, colours: [0x1A0B2E, 0x8A2E10], level: STEADY },
