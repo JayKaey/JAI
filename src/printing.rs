@@ -56,7 +56,12 @@ fn dimensions(raw: &str) -> Option<[f32; 3]> {
         let by = r"\s*(?:x|×|by|times|mal)\s*";
         Regex::new(&format!(r"(?i)(?:^|[\s(]){n}{by}{n}{by}{n}\b")).unwrap()
     });
-    let c = SIZE.captures(raw)?;
+    let text = crate::drill::measurements(raw);
+    let c = SIZE.captures(&text)?;
+    let before = text[..c.get(1)?.start()].trim_end();
+    if before.ends_with("minus") || before.ends_with('-') || before.ends_with(char::is_numeric) {
+        return None;
+    }
     let unit = [6, 4, 2].into_iter().find_map(|i| c.get(i)).map_or("mm", |u| u.as_str());
     let read = |i| {
         let unit = c.get(i + 1).map_or(unit, |u| u.as_str()).to_lowercase();
@@ -82,7 +87,7 @@ pub fn command(s: &str, raw: &str) -> Option<Value> {
         }
     }
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
-    if has(&["pla ", "pla-", "petg", "tpu", "spool", "spule", "filament", "gram", "g pla"]) {
+    if has(&["pla-", "petg", "tpu", "spool", "spule", "filament"]) || s.split_whitespace().any(|word| word == "pla") {
         if let Some(args) = print_job::command(raw) {
             return Some(args);
         }
@@ -119,9 +124,7 @@ pub fn command(s: &str, raw: &str) -> Option<Value> {
         return Some(json!({"action":"tray","mm":dimensions(raw)}));
     }
     let desk = || crate::gui::maker::printer_open();
-    if raw.contains(|ch: char| ch.is_ascii_digit())
-        && (about || has(&["print", "druck"]) || (s.ends_with(" fit") && desk()))
-    {
+    if about || has(&["print", "druck"]) || (s.ends_with(" fit") && desk()) {
         if let Some(mm) = dimensions(raw) {
             return Some(json!({"action":"fit","mm":mm}));
         }
@@ -225,7 +228,7 @@ fn adjust(s: &str, [x, d, h]: [f32; 3]) -> Option<[f32; 3]> {
     static SCALE: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:what if i scale it to|what about(?: at)?|and at|und bei) (\d+(?:\.\d+)?)\s*(?:%|percent|per cent|prozent)(?: scale)?$").unwrap()
     });
-    let percentage = SCALE.captures(s)?[1].parse::<f32>().ok()?;
+    let percentage = SCALE.captures(&crate::drill::measurements(s))?[1].parse::<f32>().ok()?;
     (0.0 < percentage && percentage <= 1000.0).then(|| [x, d, h].map(|n| n * percentage / 100.))
 }
 
@@ -351,6 +354,19 @@ mod tests {
             "don't make a 10x20x30 parts tray", "Will 60 by 30 by 20 cm fit in my car?", "Passt 10x20x30 cm in meine Tasche?"] {
             assert!(ask(s).is_none(), "{s}");
         }
+    }
+
+    #[test]
+    fn a_spoken_tray_uses_the_same_three_lengths_as_the_fit_check() {
+        let ask = |s| command(&crate::intents::normalize_phrase(s), s).unwrap();
+        let size = json!([100., 60., 30.]);
+        assert_eq!(ask("Make a hundred by sixty by thirty millimeter parts tray.")["mm"], size);
+        assert_eq!(ask("Will a hundred by sixty by thirty millimeters fit on my printer?")["mm"], size);
+        assert_eq!(ask("Passt einhundert mal sechzig mal dreißig Millimeter auf mein Druckbett?")["mm"], size);
+        assert_eq!(dimensions("two hundred and fifty-six by 20 by twelve mm"), Some([256., 20., 12.]));
+        assert_eq!(dimensions("twelve point five by three by 2 cm"), Some([125., 30., 20.]));
+        assert_eq!(dimensions("minus five by 10 by 10 mm"), None);
+        assert_eq!(adjust("what about eighty percent", [100., 60., 30.]), Some([80., 48., 24.]));
     }
 
     #[test]

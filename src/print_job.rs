@@ -29,7 +29,7 @@ pub fn command(raw: &str) -> Option<Value> {
         r"^(i used|log|ich habe|how much (?:will|does|would|is)|do i have enough for|can i print|was kosten|reichen) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: of)? (pla(?:[ -]cf)?|petg|tpu)(?: cost| verbraucht)?$"
     ).unwrap()
     });
-    let text = raw.trim_end_matches(['.', '?', '!']).trim().to_lowercase();
+    let text = crate::drill::measurements(raw);
     let s = text.trim_start_matches("hey ").trim_start_matches("jai").trim_start_matches("jay").trim_start_matches([',', ' ']).trim_start_matches("please ");
     if let Some(c) = SPOOL.captures(s) {
         let gross = number(&c[2])?;
@@ -215,6 +215,8 @@ mod tests {
         let _lock = kit::test_lock();
         let ask = |s| spool(&command(s).unwrap());
         ask("My PLA spool has 350g left at 20 euros per kilo.").unwrap();
+        assert_eq!(command("My PLA spool has three hundred and fifty grams left at twenty euros per kilo."), command("My PLA spool has 350g left at 20 euros per kilo."));
+        assert_eq!(command("How much will forty-five grams of PLA cost?"), command("How much will 45 grams of PLA cost?"));
         let quote = ask("How much will 45 grams of PLA cost?").unwrap().answer;
         assert!(quote.contains("305.00 g") && quote.contains("0.90 EUR"), "{quote}");
         assert!(ask("I used 400 g of PLA").is_err());

@@ -563,6 +563,7 @@ mod tests {
             ("Will 200 by 40 by 60 mm fit on my printer?",crate::printing::TOOL,"fit"),
             ("Check this model for printing",crate::printing::TOOL,"model"),
             ("Make a 100 by 60 by 30 mm parts tray",crate::printing::TOOL,"tray"),
+            ("Will a hundred by sixty by thirty millimeters fit on my printer?",crate::printing::TOOL,"fit"),
             ("My PLA spool has 350 grams left at 20 euros per kilo",crate::printing::TOOL,"set_spool"),
             ("How much will 45 grams of PLA cost?",crate::printing::TOOL,"quote"),
             ("My first layer is not sticking",crate::printing::TOOL,"adhesion"),

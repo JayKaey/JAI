@@ -172,6 +172,38 @@ fn number(words: &[&str]) -> Option<i64> {
     english(words).or_else(|| german(&words.concat()))
 }
 
+/// Whisper may spell out just one axis or a whole measurement. Keep units,
+/// existing digits and decimal separators, and read the longest number first.
+pub(crate) fn measurements(s: &str) -> String {
+    let text = s.trim().trim_end_matches(['.', '?', '!']).to_lowercase();
+    let words: Vec<_> = text.split_whitespace().collect();
+    let mut rest = words.as_slice();
+    let mut out = String::with_capacity(text.len());
+    while let Some(&first) = rest.first() {
+        if !out.is_empty() {
+            out.push(' ');
+        }
+        let start = first.split('-').next().unwrap_or("");
+        if first == "a" || start.starts_with(char::is_alphabetic) && number(&[start]).is_some() {
+            let found = (1..=rest.len().min(6)).rev().find_map(|n| {
+                if matches!(rest[n - 1], "and" | "und") {
+                    return None;
+                }
+                let parts: Vec<_> = rest[..n].iter().flat_map(|w| w.split('-')).collect();
+                number(&parts).map(|value| (n, value))
+            });
+            if let Some((n, value)) = found {
+                out.push_str(&value.to_string());
+                rest = &rest[n..];
+                continue;
+            }
+        }
+        out.push_str(first);
+        rest = &rest[1..];
+    }
+    out.replace(" point ", ".").replace(" komma ", ".")
+}
+
 fn english(words: &[&str]) -> Option<i64> {
     const SMALL: [&str; 20] =
         ["zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve", "thirteen", "fourteen", "fifteen", "sixteen", "seventeen", "eighteen", "nineteen"];

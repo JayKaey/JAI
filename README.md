@@ -1100,7 +1100,7 @@ and keep clear of moving and hot parts.
 | Try saying | What happens |
 |---|---|
 | "Will 300 by 20 by 20 mm fit my printer?" | Compares the part with the bed and height, tries each face and a 45° turn, then checks room for a 5 mm brim. |
-| "What about 80 percent?" or "What if I lay it flat?" | Rechecks the displayed dimensions. The file stays unchanged. |
+| "What about 80 percent?" or "What if I lay it flat?" | Rechecks the displayed dimensions. The file stays unchanged. He reads measurements in digits or words, like "a hundred by sixty by thirty millimetres". |
 | "Check my latest STL" | Measures it in millimetres. On smaller meshes he also checks edge pairing and estimates enclosed volume where possible. |
 | "Make a 100 by 60 by 30 mm parts tray" | Saves a new open-top STL with 2 mm walls and floor in `Documents/JAI Models`. Those are outside dimensions. |
 | "My PLA spool has 350 grams left at 20 euros per kilo" | Records the net weight and optional price. With a scale, try "My PLA spool weighs 540 g, empty spool 190 g". |

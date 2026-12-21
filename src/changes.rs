@@ -95,7 +95,7 @@ pub const RELEASES: &[Release] = &[
         name: "Making things, everyday questions and lighter games",
         entries: &[
             new("Centauri 2 print desk", "Check fit, rotate or scale a part, inspect an STL and troubleshoot your first layers.", "print_desk"),
-            new("A parts tray to your measurements", "Design an open tray in millimetres and save a ready-to-slice STL.", "print_tray"),
+            new("A parts tray to your measurements", "Say the dimensions in words or digits and save a ready-to-slice tray STL.", "print_tray"),
             new("Spools and print costs", "Read slicer estimates, check filament stock and calculate the material cost.", "print_stock"),
             new("ESP32 workbench", "Choose a board, add parts, keep existing pins and tick off each wire.", "esp32_design"),
             new("ESP32 builds and uploads", "Save code, compile it locally and review the exact board and port before flashing.", "esp32_build"),
@@ -1295,7 +1295,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         id: "print_tray",
         title: "Make a printable parts tray",
         what: "Set outside width, depth and height on the print desk or say them together. The floor and walls are 2 mm thick. A tray 100 by 60 by 30 mm gives you 96 by 56 by 28 mm inside.",
-        say: &["Jay, make a 100 by 60 by 30 mm parts tray."],
+        say: &["Jay, make a 100 by 60 by 30 mm parts tray.", "Jay, make a hundred by sixty by thirty millimetre parts tray."],
         know: "Find the new STL in Documents/JAI Models. Slice it for your own material and plate.",
     },
     Explanation {

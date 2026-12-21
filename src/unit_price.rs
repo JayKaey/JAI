@@ -25,8 +25,11 @@ pub fn command(original: &str) -> Option<Value> {
     static CENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)\b(euros?|dollars?)\s+(?:and|und)\s+({NUMBER})\s+cents?\b")).unwrap());
     let captures = ASK.captures(original.trim().trim_end_matches(['?', '!', '.']))?;
     let terms = CENTS.replace_all(&captures[1], "$1 $2 cents");
-    let offers: Vec<_> = OR.split(&terms).map(str::trim).collect();
-    ((2..=6).contains(&offers.len()) && offers.iter().all(|o| price(o).is_some())).then(|| json!({"offers":offers}))
+    let compare = |s: &str| {
+        let offers: Vec<_> = OR.split(s).map(str::trim).collect();
+        ((2..=6).contains(&offers.len()) && offers.iter().all(|o| price(o).is_some())).then(|| json!({"offers":offers}))
+    };
+    compare(&terms).or_else(|| compare(&crate::drill::measurements(&terms)))
 }
 
 struct Price {
@@ -123,7 +126,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             format!("At least two tie at {}.", rate(best))
         }
     } else {
-        format!("{label} is cheaper at {}, {:.1}% less per {basis} than the next offer.", rate(best), 100.0 * (1.0 - best.per / next))
+        format!("{label} is cheaper. At {}, you save {:.1}% over the next offer.", rate(best), 100.0 * (1.0 - best.per / next))
     };
     let rows = prices.iter().map(|(label, p)| format!("{label}   /   {}", rate(p))).collect::<Vec<_>>().join("\n");
     Ok(crate::kit::say(format!("{answer}\n\n{rows}"), &answer))
@@ -146,6 +149,7 @@ mod tests {
             ("Was ist günstiger, ein Liter für zwei Euro oder zwei Liter für drei Euro?", "zwei Liter"),
             ("Which is cheaper, one kg for two euros and fifty cents or two kg for five euros?", "Both cost"),
             ("Was ist günstiger, ein Liter für zwei Euro fünfzig oder 2 l für 4,90 Euro?", "2 l"),
+            ("Which is cheaper, two hundred and fifty grams for one euro or one kilogram for four euros?", "Both cost"),
         ] {
             let answer = compare(s).unwrap();
             assert!(answer.starts_with(winner), "{answer}");
