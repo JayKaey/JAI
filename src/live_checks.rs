@@ -466,16 +466,20 @@ mod kde {
     use crate::plasma::{self, state, Window};
     use crate::winctl::{manage, WindowAction::*, WindowTarget};
 
-    /// Waits up to `secs` seconds for `ok`.
-    fn until(secs: u64, mut ok: impl FnMut() -> bool) -> bool {
+    /// Keep the successful lookup. KWin can refresh its list between two reads.
+    fn wait_for<T>(secs: u64, mut read: impl FnMut() -> Option<T>) -> Option<T> {
         let end = Instant::now() + Duration::from_secs(secs);
-        while !ok() {
-            if Instant::now() > end {
-                return false;
+        loop {
+            let value = read();
+            if value.is_some() || Instant::now() >= end {
+                return value;
             }
             std::thread::sleep(Duration::from_millis(100));
         }
-        true
+    }
+
+    fn until(secs: u64, mut ok: impl FnMut() -> bool) -> bool {
+        wait_for(secs, || ok().then_some(())).is_some()
     }
 
     fn kwin() -> bool {
@@ -519,11 +523,10 @@ mod kde {
             .spawn()
             .expect("xterm, the stand-in for another program");
         let target = WindowTarget::Named("terminal".into());
-        assert!(until(20, || crate::winctl::kde_windows(&target).is_ok()), "the terminal never came into KWin's list");
-        let uuid = crate::winctl::kde_windows(&target).unwrap().remove(0).uuid;
-        let now = || plasma::windows().into_iter().find(|w| w.uuid == uuid);
+        let found = wait_for(20, || crate::winctl::kde_windows(&target).ok()?.into_iter().next()).expect("the terminal never came into KWin's list");
+        let now = || plasma::windows().into_iter().find(|w| w.uuid == found.uuid);
         let screen = |w: &Window| crate::monitors::monitor_at(&monitors, w.geometry[0] + w.geometry[2] / 2, w.geometry[1] + w.geometry[3] / 2);
-        crate::winctl::to_front(&now().unwrap()).expect("the terminal in front");
+        crate::winctl::to_front(&found).expect("the terminal in front");
         for key in ["j", "a", "i", "Enter"] {
             plasma::press(key).expect("a key");
         }
@@ -574,17 +577,17 @@ mod kde {
         conn.change_property32(PropMode::REPLACE, win, motif, motif, &[2, 0, 0, 0, 0]).expect("no frame");
         conn.map_window(win).expect("shown");
         conn.flush().expect("sent");
-        assert!(until(10, || crate::x11::own_window(TITLE).is_some()), "KWin never managed the window");
-        let hwnd = crate::x11::own_window(TITLE).unwrap();
+        let hwnd = wait_for(10, || crate::x11::own_window(TITLE)).expect("KWin never managed the window");
+        assert_eq!(hwnd, win as isize);
         crate::x11::cover_monitor(hwnd).expect("over its monitor");
         assert!(until(5, || crate::x11::covers_monitor(hwnd)), "the window does not cover its monitor");
         let mine = || plasma::windows().into_iter().find(|w| w.title == TITLE);
         crate::wallpaper::stand(hwnd, Some([100, 100, 500, 400]));
         let standing = |w: &Window| w.is(state::KEEP_BELOW) && w.is(state::SKIP_TASKBAR);
-        assert!(until(5, || mine().is_some_and(|w| standing(&w) && w.geometry == [100, 100, 400, 300])), "standing as {:?}", mine());
+        let placed = wait_for(5, || mine().filter(|w| standing(w) && w.geometry == [100, 100, 400, 300])).unwrap_or_else(|| panic!("standing as {:?}", mine()));
         // (A window of his that carries a name keeps its one virtual desktop: his keys' layer
         // and his orb alone are taken off theirs.)
-        assert!(mine().is_some_and(|w| !w.is(state::ON_ALL_DESKTOPS)), "a named window of his is on every virtual desktop");
+        assert!(!placed.is(state::ON_ALL_DESKTOPS), "a named window of his is on every virtual desktop");
         crate::wallpaper::stand(hwnd, None);
         assert!(until(5, || mine().is_some_and(|w| !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR))), "still standing as {:?}", mine());
     }
