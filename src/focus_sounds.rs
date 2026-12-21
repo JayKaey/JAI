@@ -389,10 +389,16 @@ mod tests {
         let _one = ONE_BED.lock().unwrap_or_else(|e| e.into_inner());
         start(Kind::Rain, Duration::from_secs(60));
         crate::just_did::note(TOOL, &json!({"action":"play", "kind":"rain"}));
-        for (said, action) in [("That's too loud.", "quieter"), ("Mach es lauter!", "louder"), ("Fade it out", "stop")] {
+        for (said, action) in [
+            ("That's too loud.", "quieter"), ("Make it a little quieter", "quieter"), ("Make that a bit softer", "quieter"),
+            ("Mach es lauter!", "louder"), ("Mach das ein bisschen leiser", "quieter"), ("Fade it out", "stop"),
+        ] {
             assert_eq!(crate::just_did::follow_up(said), Some((TOOL, json!({"action":action}))));
         }
         assert_eq!(crate::just_did::follow_up("Make the music quieter"), None);
+        assert_eq!(crate::just_did::follow_up("Make the game a little quieter"), None);
+        assert_eq!(crate::just_did::follow_up("No louder"), None);
+        assert_eq!(crate::just_did::follow_up("Don't make it a bit louder"), None);
         assert_eq!(command("the rain can stop"), Some(json!({"action":"stop"})));
         assert_eq!(command("the ocean can stop"), None);
         assert_eq!(command("im done focusing"), Some(json!({"action":"stop"})));

@@ -96,14 +96,14 @@ pub fn module(name: &str) -> Option<&'static str> {
 #[derive(Clone, Debug)]
 pub struct Recipe {
     pub parts: Vec<&'static str>,
-    pub interval: u32,
+    pub interval: Option<u32>,
     pub pixels: u16,
     pub pins: Vec<(String, String)>,
 }
 
 impl Default for Recipe {
     fn default() -> Self {
-        Self { parts: vec![], interval: 500, pixels: 1, pins: vec![] }
+        Self { parts: vec![], interval: None, pixels: 1, pins: vec![] }
     }
 }
 
@@ -116,7 +116,7 @@ impl Recipe {
         if self.parts.is_empty() || self.parts.iter().any(|n| !MODULES.contains(n)) {
             return Err("Choose a module first. Tell me the part number printed on it.".into());
         }
-        if !(20..=60_000).contains(&self.interval) || !(1..=300).contains(&self.pixels) {
+        if self.interval.is_some_and(|ms| !(20..=60_000).contains(&ms)) || !(1..=300).contains(&self.pixels) {
             return Err("Use a blink interval of 20 to 60000 ms and between 1 and 300 pixels.".into());
         }
         for (a, b, why) in [
@@ -137,6 +137,7 @@ impl Recipe {
 #[derive(Clone, Default)]
 pub struct Sketch {
     pub code: String,
+    pub pins: Vec<(String, String)>,
     pub wires: Vec<[String; 3]>,
     pub notes: Vec<String>,
     pub libraries: Vec<&'static str>,
@@ -162,7 +163,6 @@ struct Builder<'a> {
     spec: &'a Recipe,
     board: Board,
     out: Sketch,
-    used: Vec<&'static str>,
     constants: String,
     includes: String,
     globals: String,
@@ -200,7 +200,7 @@ impl Builder<'_> {
             .iter()
             .copied()
             .find(|p| {
-                !self.used.contains(p)
+                !self.out.pins.iter().any(|(_, n)| n == p)
                     && match wanted {
                         Some((_, n)) => n == p,
                         None => !self.spec.pins.iter().any(|(_, n)| n == p),
@@ -213,7 +213,7 @@ impl Builder<'_> {
                     pins.join(", ")
                 )
             })?;
-        self.used.push(pin);
+        self.out.pins.push((name.to_owned(), pin.to_owned()));
         let _ = writeln!(self.constants, "constexpr uint8_t PIN_{name} = {pin};");
         Ok(label(pin))
     }
@@ -246,11 +246,14 @@ impl Builder<'_> {
             self.wire(p, "330 ohm", "LED anode (+)");
             self.wire("GND", "direct", "LED cathode (-)");
             self.setup.push_str("  pinMode(PIN_LED, OUTPUT);\n  digitalWrite(PIN_LED, LOW);\n");
-            if r.has("Button") {
+            if r.has("Button") && r.interval.is_none() {
                 self.tick.push_str("  digitalWrite(PIN_LED, pressed);\n");
                 self.note("Hold the button to light the LED.");
             } else {
-                let _ = writeln!(self.tick, "  digitalWrite(PIN_LED, (now / {}UL) & 1);", r.interval);
+                let _ = writeln!(self.tick, "  digitalWrite(PIN_LED, (now / {}UL) & 1);", r.interval.unwrap_or(500));
+                if r.has("Button") {
+                    self.note("The LED keeps blinking. Check the button separately in Serial Monitor.");
+                }
             }
         }
         if r.has("Potentiometer") {
@@ -283,7 +286,7 @@ impl Builder<'_> {
             self.note("Use a 5 V supply rated for the entire strip. Fit a 1000 uF capacitor rated at least 6.3 V across the strip supply, stripe to ground, and 100 nF across IC power. Tie unused buffer inputs to GND and unused OE pins to 5 V.");
             let _ = writeln!(self.globals, "Adafruit_NeoPixel pixels({}, PIN_PIXEL, NEO_GRB + NEO_KHZ800);", r.pixels);
             self.setup.push_str("  pixels.begin();\n  pixels.clear();\n  pixels.show();\n");
-            let _ = writeln!(self.tick, "  static uint32_t lastPixel = 0;\n  if (now - lastPixel >= {}UL) {{", r.interval);
+            let _ = writeln!(self.tick, "  static uint32_t lastPixel = 0;\n  if (now - lastPixel >= {}UL) {{", r.interval.unwrap_or(500));
             self.tick.push_str("    lastPixel = now;\n    static uint16_t index = 0;\n    pixels.clear();\n    pixels.setPixelColor(index, pixels.Color(16, 8, 0));\n    pixels.show();\n    index = (index + 1) % pixels.numPixels();\n  }\n");
         }
         Ok(())
@@ -562,7 +565,6 @@ pub fn generate(board: Board, recipe: &Recipe) -> Result<Sketch, String> {
         spec: recipe,
         board,
         out: Sketch::default(),
-        used: vec![],
         constants: String::new(),
         includes: String::new(),
         globals: String::new(),

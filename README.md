@@ -97,8 +97,10 @@ The model is Qwen3.5 2B in 4 bits (one file of 1.3 GB) on llama.cpp's server, wh
 hidden on a port of its own and stops with himself. It runs on the processor alone: about
 2.3 GB of memory, no video memory. `primary_model` in `jai_config.json` names another GGUF
 file (`owner/repo/file.gguf` on Hugging Face, or a file in `models\llm`), `num_thread` how
-many threads it may take (0: as many as the processor has cores). While the processor is busy
-with something else he thinks more slowly.
+many threads it may take (0 lets the engine choose). On an eight-core, 16-thread desktop
+with a limit of 8 or automatic, the stock voice model uses eight threads to read a prompt and
+seven to generate the answer. Other models and thread limits keep their own settings.
+While the processor is busy with something else he thinks more slowly.
 
 ## Who he listens to
 
@@ -1117,7 +1119,8 @@ The desk reads estimates only. It never runs G-code or sends a print.
 2. "Show the ESP32 wiring for a DHT22 and an OLED" or "write an ESP32 program for a button
    and an LED". Choose the parts you actually have. The wiring checklist, source and required
    libraries come from the same pin assignments. Try "add a button to it", "move the LED to
-   GPIO 27" on a WROOM or "remove the button from it". Review all pins whenever the board changes.
+   GPIO 27" on a WROOM or "remove the button from it". Adding parts keeps the existing pins
+   on the same board. Review all pins whenever the board changes.
 3. "Save my ESP32 sketch" writes a new project with `Wiring.txt` under `Documents/JAI ESP32`.
    "Compile my ESP32 sketch" uses Arduino CLI. The serial monitor speed is 115200 baud.
    "Load my ESP32 sketch" followed by the full path opens an existing `Project/Project.ino`.

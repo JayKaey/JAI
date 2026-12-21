@@ -532,10 +532,22 @@ fn command_line(profile: &Profile, port: u16, model: &Path) -> Vec<std::ffi::OsS
     let (c, np) = ((profile.ctx * profile.slots).to_string(), profile.slots.to_string());
     line.extend(["--host", "127.0.0.1", "--port", &port.to_string(), "-c", &c, "-np", &np].map(Into::into));
     line.extend(profile.args.iter().map(Into::into));
-    if profile.threads > 0 {
+    let logical = std::thread::available_parallelism().map_or(0, |n| n.get());
+    if split_threads(profile, model, crate::config::physical_cores(), logical) {
+        line.extend(["-t", "7", "--poll", "0", "-tb", "8"].map(Into::into));
+    } else if profile.threads > 0 {
         line.extend(["-t".into(), profile.threads.to_string().into()]);
     }
     line
+}
+
+// On an 8-core/16-thread desktop the stock model still needs eight workers
+// to read a prompt. Seven keep up with it when generating one token at a time.
+fn split_threads(profile: &Profile, model: &Path, physical: usize, logical: usize) -> bool {
+    (physical, logical) == (8, 16)
+        && profile.slots == SLOTS
+        && matches!(profile.threads, 0 | 8)
+        && model.file_name().and_then(|n| n.to_str()) == Some(model_file(crate::config::PRIMARY_MODEL))
 }
 
 /// Where a model named "owner/repository/file.gguf" is fetched from (a stock one at its
@@ -690,6 +702,27 @@ mod tests {
         assert_eq!(line(&cfg), "-m m.gguf --host 127.0.0.1 --port 11435 -c 24576 -np 3 --no-webui --reasoning off --cache-ram 256 -fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256");
         cfg.num_thread = 6;
         assert!(line(&cfg).ends_with("-ub 256 -t 6"));
+    }
+
+    #[test]
+    fn only_the_stock_voice_on_eight_cores_splits_prompt_and_answer_workers() {
+        let model = Path::new(model_file(crate::config::PRIMARY_MODEL));
+        let mut profile = Profile::voice(&JaiConfig::default());
+        for n in [0, 8] {
+            profile.threads = n;
+            assert!(split_threads(&profile, model, 8, 16));
+        }
+        assert!(!split_threads(&profile, Path::new("other.gguf"), 8, 16));
+        for (physical, logical) in [(4, 8), (8, 8), (12, 16)] {
+            assert!(!split_threads(&profile, model, physical, logical));
+        }
+        profile.slots = 1;
+        assert!(!split_threads(&profile, model, 8, 16));
+        profile.slots = SLOTS;
+        for n in [4, 7, 9] {
+            profile.threads = n;
+            assert!(!split_threads(&profile, model, 8, 16));
+        }
     }
 
     /// Every stock model is pinned to a revision and a SHA-256, and fetched at that revision.

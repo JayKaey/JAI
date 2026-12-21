@@ -59,7 +59,7 @@ fn components(s: &str, compact: &str) -> Vec<&'static str> {
     let mut list = vec![];
     for &m in MODULES {
         let found = match m {
-            "LED" => word(&["led", "blink", "blinken", "blinking", "blinkt"]) || (s.contains("l e d") && !s.contains("o l e d")),
+            "LED" => word(&["led", "blink", "blinks", "blinken", "blinking", "blinkt"]) || (s.contains("l e d") && !s.contains("o l e d")),
             "Button" => word(&["button", "pushbutton", "switch", "knopf", "taster", "druckknopf"]),
             "Piezo" => word(&["piezo", "buzzer", "summer", "piezoelectric"]),
             "Photoresistor" => word(&["photoresistor", "ldr", "fotowiderstand"]),
@@ -140,6 +140,7 @@ fn parse(s: &str, raw: &str, active: bool) -> Option<Value> {
             "scan esp",
             "which board",
             "is connected",
+            "disconnected",
             "is my esp",
             "erkenn",
             "suche",
@@ -207,11 +208,12 @@ fn parse(s: &str, raw: &str, active: bool) -> Option<Value> {
         return None;
     }
     let modules = components(s, &compact);
-    if !named && !follow && modules.is_empty() {
-        return None;
-    }
-    if !named && !follow && !has(&["to it", "module", "to the sketch", "to the project", "to the circuit", "from it", "hinzu", "from the circuit"]) {
-        return None;
+    if !named && !follow {
+        let part_at_end = modules.iter().any(|m| compact.ends_with(&m.to_ascii_lowercase().replace([' ', '-'], "")))
+            || [" oled", " servo", " buzzer", " taster", " knopf", " piezo", " neopixel"].iter().any(|w| s.ends_with(w));
+        if modules.is_empty() || !(part_at_end || has(&["to it", "to the sketch", "to the project", "to the circuit", "from it", "hinzu", "from the circuit"])) {
+            return None;
+        }
     }
     let write = starts(&["write ", "code ", "create ", "make ", "generate ", "program ", "schreib", "erstelle ", "programmiere "]);
     let custom = has(&[" when ", " whenever ", " if ", " unless ", " until ", " sobald ", " wenn ", "wifi", "wi-fi", "bluetooth", "mqtt", "web server"]);
@@ -263,7 +265,7 @@ fn parse(s: &str, raw: &str, active: bool) -> Option<Value> {
         Regex::new(r"(?i)(?:every|alle|each|interval(?: of)?)\s*(\d+(?:[.,]\d+)?|one|half a)\s*(ms|milliseconds?|millisekunden|s|seconds?|sekunden?)\b")
             .unwrap()
     });
-    static PIXELS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d+)\s*(?:leds|pixels|neopixels|ws2812)").unwrap());
+    static PIXELS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d+)\s*(?:leds|pixels|neopixels|ws2812)").unwrap());
     if let Some(c) = BLINK.captures(raw) {
         let amount = match &c[1].to_lowercase()[..] {
             "one" => 1.,
@@ -272,9 +274,14 @@ fn parse(s: &str, raw: &str, active: bool) -> Option<Value> {
         };
         let factor = if c[2].to_lowercase().starts_with('m') { 1. } else { 1000. };
         args["interval_ms"] = json!((amount * factor).round() as u64);
+    } else if modules.contains(&"LED") && s.split_whitespace().any(|w| w.starts_with("blink")) {
+        args["interval_ms"] = json!(500);
     }
     if modules.contains(&"WS2812B") {
-        if let Some(c) = PIXELS.captures(s) {
+        if let Some(c) = PIXELS.captures_iter(s).find(|c| {
+            let before = s[..c.get(1).unwrap().start()].trim_end();
+            !before.ends_with("esp") && !before.ends_with("e s p")
+        }) {
             args["pixels"] = json!(c[1].parse::<u64>().ok()?)
         }
     }
@@ -310,7 +317,7 @@ pub fn revise(previous: &Recipe, args: &Value) -> Result<Recipe, String> {
         r.pins.push((signal, pin));
     }
     if !args["interval_ms"].is_null() {
-        r.interval = args["interval_ms"].as_u64().and_then(|v| v.try_into().ok()).ok_or("Give the blink interval in milliseconds.")?;
+        r.interval = Some(args["interval_ms"].as_u64().and_then(|v| v.try_into().ok()).ok_or("Give the blink interval in milliseconds.")?);
     }
     if !args["pixels"].is_null() {
         r.pixels = args["pixels"].as_u64().and_then(|v| v.try_into().ok()).ok_or("Give the number of pixels.")?;
@@ -341,6 +348,21 @@ mod tests {
     use super::*;
     fn ask(text: &str, active: bool) -> Option<Value> {
         parse(&crate::intents::normalize_phrase(text), text, active)
+    }
+
+    #[test]
+    fn module_followups_need_a_recent_desk_and_keep_board_numbers_out_of_pixel_counts() {
+        for (text, part) in [("Add a temperature sensor, a DHT22", "DHT22"), ("Add a button", "Button"), ("Remove the OLED", "SSD1306")] {
+            assert_eq!(ask(text, true).unwrap()["modules"], json!([part]));
+            assert!(ask(text, false).is_none());
+        }
+        for text in ["Add a button to my website", "Add a DHT22 to my shopping list", "Remove an LED from my cart"] {
+            assert!(ask(text, true).is_none());
+        }
+        for text in ["Show ESP32 WS2812B wiring", "Show ESP 32 WS2812B wiring", "Show E S P 32 WS2812B wiring"] {
+            assert!(ask(text, false).unwrap()["pixels"].is_null());
+        }
+        assert_eq!(ask("Show ESP32 wiring for 32 WS2812B pixels", false).unwrap()["pixels"], 32);
     }
 
     #[test]

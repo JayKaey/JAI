@@ -67,6 +67,11 @@ async fn execute(cmd: &mut Command, seconds: u64, limit: usize) -> Result<String
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).trim().to_string());
     }
+    if let Ok(value) = serde_json::from_slice::<Value>(&out.stdout) {
+        if let Some(msg) = ["compiler_err", "error"].iter().find_map(|k| value[*k].as_str().filter(|v| !v.trim().is_empty())) {
+            return Err(crate::crash_guard::clip(msg.trim(), limit).to_string());
+        }
+    }
     Err(crate::shell::combine_output(&out.stdout, &out.stderr, limit))
 }
 
@@ -120,27 +125,38 @@ impl Build {
     }
 }
 
+// Arduino CLI's --output-dir also exports an entire build under the user's
+// sketch. Leave the cache in place and freeze only this project's images.
+fn images(cache: &Path, sketch: &Path, save: Option<&Path>) -> Result<(), String> {
+    let name = sketch.file_name().and_then(|n| n.to_str()).ok_or("Invalid sketch name.")?;
+    for suffix in [".bin", ".bootloader.bin", ".partitions.bin"] {
+        let file = format!("{name}{suffix}");
+        let from = cache.join(&file);
+        if !from.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() > 0) {
+            return Err(format!("Missing or invalid firmware image {file}."));
+        }
+        if let Some(dir) = save {
+            std::fs::copy(from, dir.join(&file)).map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(())
+}
+
 pub async fn compile(sketch: &Path, board: Board, upload: Option<Port>) -> Result<Build, String> {
     let mut cmd = cli("compile")?;
     if let Some(port) = &upload {
         confirm(port, board, &discover().await?)?;
     }
+    cmd.args(["--fqbn", board.fqbn, "--jobs", "2", "--export-binaries=false", "--json"]).arg(sketch);
+    let text = execute(&mut cmd, 600, 3000).await?;
+    let result: Value = serde_json::from_str(&text).map_err(|_| "I couldn't read the Arduino build result.")?;
+    let cache = result["builder_result"]["build_path"].as_str().map(Path::new).filter(|p| p.is_absolute())
+        .ok_or("Arduino CLI didn't return its build folder.")?;
+    let report = crate::crash_guard::clip(result["compiler_out"].as_str().unwrap_or("").trim(), 1200).to_string();
     let path = std::env::temp_dir().join(format!("jai-board-{}", uuid::Uuid::new_v4()));
     std::fs::create_dir(&path).map_err(|e| e.to_string())?;
-    let mut built = Build { path, board, target: upload, report: String::new(), completed: Instant::now() };
-    // Use Arduino's core cache, but keep the exact image under review in a
-    // fresh directory. An edit after compilation can't replace that image.
-    cmd.args(["--fqbn", board.fqbn, "--jobs", "2", "--output-dir"]).arg(&built.path).arg(sketch);
-    let summary = execute(&mut cmd, 600, 3000).await?;
-    let has_bin = std::fs::read_dir(&built.path)
-        .map_err(|e| e.to_string())?
-        .flatten()
-        .any(|e| e.file_name().to_string_lossy().ends_with(".ino.bin") && e.metadata().is_ok_and(|m| m.is_file() && m.len() > 0));
-    if !has_bin {
-        return Err("Arduino CLI produced no ESP32 application image.".into());
-    }
-    built.completed = Instant::now();
-    built.report = crate::crash_guard::clip(&summary, 1200).to_string();
+    let built = Build { path, board, target: upload, report, completed: Instant::now() };
+    images(cache, sketch, built.target.as_ref().map(|_| built.path.as_path()))?;
     Ok(built)
 }
 
@@ -148,6 +164,28 @@ pub async fn compile(sketch: &Path, board: Board, upload: Option<Port>) -> Resul
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_review_keeps_only_the_requested_firmware_even_after_a_rebuild() {
+        let cache = std::env::temp_dir().join(format!("test-images-{}", uuid::Uuid::new_v4()));
+        let review = cache.join("review");
+        std::fs::create_dir_all(&review).unwrap();
+        let sketch = Path::new("Clock/Clock.ino");
+        for file in ["Other.ino.bin", "Clock.ino.elf", "Clock.ino.partitions.bin", "Clock.ino.bootloader.bin", "Clock.ino.merged.bin"] {
+            std::fs::write(cache.join(file), b"first").unwrap();
+        }
+        assert!(images(&cache, sketch, None).is_err());
+        let app = cache.join("Clock.ino.bin");
+        std::fs::write(&app, b"").unwrap();
+        assert!(images(&cache, sketch, None).is_err());
+        std::fs::write(&app, b"first").unwrap();
+        images(&cache, sketch, Some(&review)).unwrap();
+        std::fs::write(&app, b"second").unwrap();
+        assert_eq!(std::fs::read(review.join("Clock.ino.bin")).unwrap(), b"first");
+        assert!(review.join("Clock.ino.partitions.bin").is_file() && review.join("Clock.ino.bootloader.bin").is_file());
+        assert_eq!(std::fs::read_dir(&review).unwrap().count(), 3);
+        std::fs::remove_dir_all(cache).unwrap();
+    }
 
     #[test]
     fn nano_dfu_needs_one_detected_board_even_with_manual_selection() {

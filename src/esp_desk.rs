@@ -55,8 +55,10 @@ impl Desk {
         self.board().unwrap_or(circuits::BOARDS[0])
     }
 
-    fn generate(&mut self, r: Recipe) -> Result<(), String> {
-        let sketch = circuits::generate(self.pin_map(), &r)?;
+    fn generate(&mut self, mut r: Recipe) -> Result<(), String> {
+        let mut sketch = circuits::generate(self.pin_map(), &r)?;
+        // Keep even automatically chosen pins when the next part is added.
+        r.pins = std::mem::take(&mut sketch.pins);
         self.recipe = r;
         self.sketch = Some(Arc::new(sketch));
         self.file = None;
@@ -210,7 +212,7 @@ pub async fn run(ctx: &crate::tools::ToolContext, a: &Value) -> Result<String, S
     let mut d = previous.as_deref().cloned().unwrap_or_else(|| Desk::new(kit::get("esp32", "board").and_then(|v| circuits::board(v.as_str()?))));
     d.review = None;
     let action = a["action"].as_str().unwrap_or("open");
-    let before = d.board();
+    let before = d.pin_map();
     let mut scan = String::new();
     if a["board"] == "auto" {
         d.manual = None;
@@ -233,7 +235,7 @@ pub async fn run(ctx: &crate::tools::ToolContext, a: &Value) -> Result<String, S
         }
         d.target = Some(p.clone());
     }
-    if before != d.board() && !d.recipe.parts.is_empty() {
+    if before != d.pin_map() && !d.recipe.parts.is_empty() {
         let mut r = d.recipe.clone();
         r.pins.clear();
         d.generate(r)?;
@@ -390,6 +392,28 @@ mod tests {
         d.set_ports(one);
         assert!(d.target.is_none());
         assert_eq!(d.board().unwrap().key, "c3");
+    }
+
+    #[test]
+    fn adding_parts_keeps_the_existing_wires_and_blink_speed() {
+        for b in circuits::BOARDS {
+            let mut d = Desk::new(Some(*b));
+            let apply = |d: &mut Desk, a: Value| {
+                let r = crate::esp32::revise(&d.recipe, &a)?;
+                d.generate(r)
+            };
+            apply(&mut d, json!({"action":"wire","modules":["LED"],"interval_ms":250})).unwrap();
+            let first = d.recipe.pins[0].clone();
+            apply(&mut d, json!({"action":"add","modules":["Button"]})).unwrap();
+            let code = &d.sketch.as_ref().unwrap().code;
+            assert!(code.contains("(now / 250UL)") && code.contains(&format!("PIN_LED = {};", first.1)));
+            assert!(apply(&mut d, json!({"action":"pin","signal":"BUTTON","pin":first.1})).is_err());
+            assert!(d.recipe.pins.contains(&first));
+            apply(&mut d, json!({"action":"omit","modules":["Button"]})).unwrap();
+            assert_eq!(d.recipe.pins, [first]);
+            apply(&mut d, json!({"action":"wire","modules":["Button","LED"]})).unwrap();
+            assert!(d.sketch.as_ref().unwrap().code.contains("digitalWrite(PIN_LED, pressed)"));
+        }
     }
 
     #[test]

@@ -118,7 +118,10 @@ pub fn command(s: &str, raw: &str) -> Option<Value> {
     if tray && (s.starts_with("make ") || s.starts_with("create ") || s.starts_with("design ") || s.starts_with("erstelle ")) {
         return Some(json!({"action":"tray","mm":dimensions(raw)}));
     }
-    if (about || has(&["fit", "passt", "passen", "print", "druck"])) && raw.contains(|ch: char| ch.is_ascii_digit()) {
+    let desk = || crate::gui::maker::printer_open();
+    if raw.contains(|ch: char| ch.is_ascii_digit())
+        && (about || has(&["print", "druck"]) || (s.ends_with(" fit") && desk()))
+    {
         if let Some(mm) = dimensions(raw) {
             return Some(json!({"action":"fit","mm":mm}));
         }
@@ -157,7 +160,6 @@ pub fn command(s: &str, raw: &str) -> Option<Value> {
         return Some(json!({"action":"model"}));
     }
     // A broad phrase such as "it's lifting" refers to a print only at the print desk.
-    let desk = || crate::gui::maker::printer_open();
     let action = if has(&["first layer", "erste schicht", "ersten schicht", "bed adhesion"])
         || ((about || has(&["my print", "filament"]) || desk()) && has(&["not sticking", "isn t sticking", "won t stick", "haftet nicht", "hält nicht"]))
     {
@@ -345,7 +347,8 @@ mod tests {
         assert_eq!(ask("My first layer is not sticking").unwrap()["action"], "adhesion");
         assert_eq!(ask("My print is warping").unwrap()["action"], "warping");
         assert_eq!(ask("Check this model for printing").unwrap()["action"], "model");
-        for s in ["open the STL I downloaded", "print this document", "will this fit my schedule", "what is a printer", "don't make a 10x20x30 parts tray"] {
+        for s in ["open the STL I downloaded", "print this document", "will this fit my schedule", "what is a printer",
+            "don't make a 10x20x30 parts tray", "Will 60 by 30 by 20 cm fit in my car?", "Passt 10x20x30 cm in meine Tasche?"] {
             assert!(ask(s).is_none(), "{s}");
         }
     }

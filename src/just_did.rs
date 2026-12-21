@@ -161,9 +161,16 @@ pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
                 .then(|| (crate::party_lyrics::TOOL, json!({"action":"start","playlist":""})));
         }
         Subject::Sounds => {
-            let action = match s.as_str() {
-                "too loud" | "thats too loud" | "its too loud" | "make it softer" | "make it quieter" | "a little quieter" | "das ist zu laut" | "mach es leiser" => "quieter",
-                "too quiet" | "thats too quiet" | "its too quiet" | "make it louder" | "a little louder" | "das ist zu leise" | "mach es lauter" => "louder",
+            if lower.trim_start().starts_with("no ") {
+                return None;
+            }
+            let request = ["make it ", "make that ", "make them ", "mach es ", "mach das "]
+                .iter().find_map(|p| s.strip_prefix(p)).unwrap_or(&s);
+            let change = ["a little bit ", "a little ", "a bit ", "slightly ", "ein bisschen ", "etwas "]
+                .iter().find_map(|p| request.strip_prefix(p)).unwrap_or(request);
+            let action = match change {
+                "too loud" | "thats too loud" | "its too loud" | "softer" | "quieter" | "turn it down" | "das ist zu laut" | "leiser" => "quieter",
+                "too quiet" | "thats too quiet" | "its too quiet" | "louder" | "turn it up" | "das ist zu leise" | "lauter" => "louder",
                 "fade it out" | "fade them out" | "turn them off" => "stop",
                 _ if IT_OFF.is_match(&s) => "stop",
                 _ => return None,
