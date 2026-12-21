@@ -22,7 +22,7 @@ pub fn printer_size() -> Option<[f32; 3]> {
 pub fn show_print(sheet: Sheet) {
     *super::lock(&PRINT) = Some(Arc::new(sheet));
     crate::hud_dock::cancel_close(PRINT_ID);
-    super::refresh();
+    super::sync_windows();
 }
 
 fn text(ui: &mut Ui, words: &str, face: Face, px: f32, colour: Color32) {

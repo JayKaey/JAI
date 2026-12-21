@@ -181,7 +181,7 @@ fn present(mut desk: Desk) -> Arc<Desk> {
     if !cfg!(test) && !crate::live_self_tester::dry() {
         *VIEW.lock().unwrap_or_else(|e| e.into_inner()) = Some(next.clone());
         crate::hud_dock::cancel_close(ID);
-        crate::gui::refresh();
+        crate::gui::sync_windows();
     }
     next
 }

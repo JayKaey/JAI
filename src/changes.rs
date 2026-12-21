@@ -95,6 +95,7 @@ pub const RELEASES: &[Release] = &[
         name: "Making things, everyday questions and lighter games",
         entries: &[
             new("ESP32 serial monitor", "Read the board's output and graph the last 60 samples of each measurement.", "esp32_monitor"),
+            fixed("Open from the tray", "The 3D print desk and ESP32 workbench now open even if the main window has never been shown."),
             fixed("Switch styles by voice", "“Switch to the next style” and “turn the word effects back on” now act on the lyrics."),
             fixed("Keep playing beside the lyrics", "On two screens the game keeps the keyboard when lyrics open. Click the words to use their keys."),
             better("A lighter Highlighter", "When the printed page hides everything behind it, J.A.I. skips that hidden work."),
