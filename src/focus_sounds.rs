@@ -82,7 +82,11 @@ pub fn start(kind: Kind, length: Duration) {
 
 /// Fades the bed out; whether one was playing.
 pub fn stop() -> bool {
-    bed().as_mut().filter(|b| !b.stopping).map(|b| b.stopping = true).is_some()
+    stop_if(None)
+}
+
+fn stop_if(kind: Option<&str>) -> bool {
+    bed().as_mut().filter(|b| !b.stopping && kind.is_none_or(|k| b.kind.id() == k)).map(|b| b.stopping = true).is_some()
 }
 
 /// "Quieter" / "louder": the level the bed glides to now. None: nothing plays.
@@ -232,7 +236,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             let (said, how_long) = (kind.said(), span(length));
             Ok(crate::kit::say(format!("{} for {how_long}, fading in. \"Stop the sounds\" ends them.", capital(said)), format!("{}, Sir, for {how_long}.", capital(said))))
         }
-        "stop" => if stop() { Ok(crate::kit::say("The sounds fade out.", "")) } else { Err(quiet()) },
+        "stop" => if stop_if(args["kind"].as_str()) { Ok(crate::kit::say("The sounds fade out.", "")) } else { Err("That sound isn't playing, Sir.".into()) },
         "quieter" | "louder" => match step(action == "louder") {
             Some(level) => Ok(crate::kit::say(format!("The sounds {action}: {:.0} %.", level * 100.0), "")),
             None => Err(quiet()),
@@ -262,6 +266,20 @@ fn kind_in(words: &str) -> Option<Kind> {
     } else {
         return None;
     })
+}
+
+/// Whisper sometimes turns "can stop" into "can't stop". Never discard
+/// the negation or look up the weather on this ambiguous voice follow-up.
+pub fn check_heard_stop(text: &str) -> Option<String> {
+    let (kind, _) = playing()?;
+    match (kind, crate::intents::normalize_phrase(text).as_str()) {
+        (Kind::Rain, "the rain cant stop" | "the rain cannot stop") |
+        (Kind::Waves, "the ocean cant stop" | "the ocean cannot stop") => {}
+        _ => return None,
+    }
+    let question = format!("Did you want me to stop the {}, Sir?", kind.said());
+    crate::ask_first::hold(text, TOOL, &json!({"action":"stop","kind":kind.id()}), &question);
+    Some(question)
 }
 
 /// "Play rain sounds", "brown noise for an hour", "spiel Regengeräusche"; "stop the rain",
@@ -405,6 +423,32 @@ mod tests {
         stop();
         assert_eq!(command("im done focusing"), None);
         assert_eq!(crate::just_did::follow_up("Make it quieter"), None);
+        *bed() = None;
+    }
+
+    #[test]
+    fn a_misheard_stop_waits_for_a_yes_about_that_sound_only() {
+        use crate::ask_first::{self, Answer};
+        let _one = ONE_BED.lock().unwrap_or_else(|e| e.into_inner());
+        *bed() = None;
+        assert!(check_heard_stop("the rain can't stop").is_none());
+        start(Kind::Rain, Duration::from_secs(60));
+        for other in ["the rain can stop", "don't stop the rain", "the ocean can't stop", "when will the rain stop?", "the rain can't stop me"] {
+            assert!(check_heard_stop(other).is_none());
+        }
+        assert!(check_heard_stop("The rain can't stop.").unwrap().contains("rain sounds"));
+        assert_eq!(ask_first::answer("no"), Some(Answer::No));
+        assert_eq!(playing().unwrap().0, Kind::Rain);
+        check_heard_stop("The rain can’t stop.").unwrap();
+        let Some(Answer::Yes(held)) = ask_first::answer("yes") else { panic!("no stop offer") };
+        assert_eq!(held.tool, TOOL);
+        start(Kind::Waves, Duration::from_secs(60));
+        assert!(run(&held.args).is_err());
+        assert_eq!(playing().unwrap().0, Kind::Waves);
+        check_heard_stop("the ocean cannot stop").unwrap();
+        let Some(Answer::Yes(held)) = ask_first::answer("ja") else { panic!("no ocean offer") };
+        assert!(run(&held.args).is_ok());
+        assert!(playing().is_none());
         *bed() = None;
     }
 

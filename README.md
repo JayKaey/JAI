@@ -100,6 +100,8 @@ file (`owner/repo/file.gguf` on Hugging Face, or a file in `models\llm`), `num_t
 many threads it may take (0 lets the engine choose). On an eight-core, 16-thread desktop
 with a limit of 8 or automatic, the stock voice model uses eight threads to read a prompt and
 seven to generate the answer. Other models and thread limits keep their own settings.
+On the same desktop, Kokoro with automatic CPU threads limits how long its workers spin
+between operations to 50 microseconds. The worker count and speech model stay the same.
 While the processor is busy with something else he thinks more slowly.
 
 ## Who he listens to
@@ -860,8 +862,10 @@ on the speaker his voice uses and never into a call:
 "Stop the metronome" (or "the intervals"), or plain "stop", ends any of them.
 
 He also listens for what you mean while a sound is active. "That's too loud" after starting a
-focus sound lowers that sound. "The rain can stop" applies to rain. "I can't keep up" slows
-the running metronome by ten, "practice is over" ends it and "I'm done exercising" ends rounds.
+focus sound lowers that sound. "The rain can stop" applies to rain. If he hears "the rain
+can't stop" or "the ocean can't stop" with the matching sound playing, he asks before stopping it.
+"I can't keep up" slows the running metronome by ten, "practice is over" ends it and
+"I'm done exercising" ends rounds.
 
 ## Voice memos
 
@@ -1939,9 +1943,9 @@ Small helpers with no model and no network, in English and German:
 | "Base64 encode my clipboard", "sha256 of my clipboard", "pretty print the JSON in my clipboard", "make my clipboard uppercase", "sort the lines in my clipboard", "count the words in my clipboard" | the result back to the clipboard |
 | "Make me a strong password (with 24 characters)" | 8 to 128 characters, to the clipboard only: never said, shown or logged |
 | "Split 84 euros between 3 with 10 percent tip" | a bill split to the cent |
-| "Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?" | Compares up to six offers by unit price. Try "compare prices 6 x 330 ml for 3 or 2 litres for 3.20" for multipacks. |
+| "Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?" | Compares up to six offers by unit price. Try "compare prices 6 x 330 ml for 3 or 2 litres for 3.20" for multipacks or "which is cheaper, two for five euros or three for seven euros?" |
 | "I lent Max my charger", "who has my charger?", "Max gave it back" | A local lending list. Say "show my lending history" to include items already returned. |
-| "I borrowed a book from Max", "what do I need to return?", "I gave it back to Max" | Keeps incoming loans separate. He asks for the item if several could match. |
+| "Max lent me a book", "I borrowed a book from Max", "what do I need to return?", "I gave it back to Max" | Keeps incoming loans separate. He asks for the item if several could match. |
 | "Finish together at 19:00, rice 20 minutes and vegetables 10 minutes" | Works back from the next local finish time. Say "set those start reminders" within ten minutes to add reminders. |
 | "When is golden hour (tomorrow)", "moon phase tonight", "when is the next full moon" | at your home, worked out offline |
 | "When should I go to bed if I have to get up at 6:30", "if I go to bed now, when should I get up" | bedtimes or alarm times in 90-minute cycles of sleep |

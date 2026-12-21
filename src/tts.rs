@@ -840,13 +840,15 @@ impl Kokoro {
         let path = Path::new(&cfg.kokoro_model_path);
         let env = crate::config::ort_env().map_err(|e| e.to_string())?;
         let device = std::cell::Cell::new("CPU");
+        let threads = cfg.tts_thread_count();
+        let short_spin = cfg.tts_threads == 0 && threads == 12 && crate::config::physical_cores() == 8;
         // A session of the model's file, or of a stage cut from it.
         let session = |stage: Option<&[u8]>| -> Result<Session, String> {
             let mut builder = Session::builder(env)
                 .map_err(|e| e.to_string())?
                 .with_optimization_level(ort::session::builder::GraphOptimizationLevel::Level3)
                 .unwrap_or_else(|e| e.recover())
-                .with_intra_threads(cfg.tts_thread_count())
+                .with_intra_threads(threads)
                 .unwrap_or_else(|e| e.recover())
                 // Once a run finishes, a stage has no work until the next clause.
                 .with_config_entry("session.force_spinning_stop", "1")
@@ -871,6 +873,15 @@ impl Kokoro {
                 };
             }
             if device.get() == "CPU" {
+                // Keep all workers for the next operator, but let them sleep
+                // after 50 us on the measured 8-core / 16-thread setup.
+                if short_spin {
+                    builder = builder
+                        .with_config_entry("session.intra_op.spin_duration_us", "50")
+                        .unwrap_or_else(|e| e.recover())
+                        .with_config_entry("session.intra_op.spin_backoff_max", "4")
+                        .unwrap_or_else(|e| e.recover());
+                }
                 builder = crate::config::lean(builder);
             }
             match stage {
@@ -891,7 +902,7 @@ impl Kokoro {
             "[TTS] Kokoro loaded from {} on {} ({} CPU threads, vocab {} symbols, {})",
             path.display(),
             device.get(),
-            cfg.tts_thread_count(),
+            threads,
             vocab.len(),
             if matches!(model, Model::Staged { .. }) { "in three stages" } else { "in one piece" }
         );

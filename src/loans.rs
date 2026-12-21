@@ -55,14 +55,16 @@ pub fn command(s: &str) -> Option<Value> {
             (r"^i (?:lent|loaned) (?P<item>.+?) to (?P<who>.+)$", "lend", "out"),
             (r"^i lent (?P<who>.+?) (?:my|a|an|the) (?P<item>.+)$", "lend", "out"),
             (r"^i borrowed (?P<item>.+?) from (?P<who>.+)$", "borrow", "in"),
-            (r"^(?P<who>[\pL-]+) borrowed my (?P<item>.+)$", "lend", "out"),
+            (r"^(?P<who>[\pL -]+?) (?:lent|loaned) me (?P<item>.+)$", "borrow", "in"),
+            (r"^(?P<who>[\pL -]+?) borrowed my (?P<item>.+)$", "lend", "out"),
             (r"^ich habe mir (?P<item>.+?) von (?P<who>.+?) (?:aus)?geliehen$", "borrow", "in"),
+            (r"^(?P<who>[\pL -]+?) hat mir (?P<item>.+?) (?:aus)?geliehen$", "borrow", "in"),
             (r"^ich habe (?P<who>.+?) (?:mein|meine|meinen) (?P<item>.+?) (?:verliehen|geliehen)$", "lend", "out"),
-            (r"^(?P<who>[\pL-]+) (?:gave|brought) (?:me )?(?P<item>.+?) back$", "return", "out"),
-            (r"^(?P<who>[\pL-]+) returned my (?P<item>.+)$", "return", "out"),
+            (r"^(?P<who>[\pL -]+?) (?:gave|brought) (?:me )?(?P<item>.+?) back$", "return", "out"),
+            (r"^(?P<who>[\pL -]+?) returned my (?P<item>.+)$", "return", "out"),
             (r"^i got my (?P<item>.+?) back(?: from (?P<who>.+))?$", "return", "out"),
             (r"^i (?:gave (?P<gave>.+?) back|returned (?P<item>.+?)) to (?P<who>.+)$", "return", "in"),
-            (r"^(?P<who>[\pL-]+) hat mir (?P<item>.+?) zurückgegeben$", "return", "out"),
+            (r"^(?P<who>[\pL -]+?) hat mir (?P<item>.+?) zurückgegeben$", "return", "out"),
             (r"^ich habe (?P<who>[\pL-]+) (?P<item>.+?) zurückgegeben$", "return", "in"),
         ]
         .into_iter()
@@ -73,7 +75,8 @@ pub fn command(s: &str) -> Option<Value> {
     let (c, action, direction) = ORDERS.iter().find_map(|(re, a, d)| Some((re.captures(s)?, *a, *d)))?;
     let person = c.name("who").map_or("", |v| v.as_str());
     let what = item(c.name("item").or_else(|| c.name("gave"))?.as_str());
-    if ["i", "who", "what", "you", "he", "she", "they", "wer", "ich"].contains(&person) || person.split_whitespace().count() > 3 || what.is_empty() {
+    let not_a_name = |w| matches!(w, "i" | "who" | "what" | "you" | "he" | "she" | "they" | "if" | "when" | "did" | "never" | "not" | "wer" | "ich" | "wenn" | "nie" | "nicht");
+    if person.split_whitespace().any(not_a_name) || person.split_whitespace().count() > 3 || what.is_empty() || action == "borrow" && what == "hand" {
         return None;
     }
     let what = if action == "return" && matches!(what, "it" | "es" | "them") && !person.is_empty() { "" } else { what };
@@ -82,7 +85,7 @@ pub fn command(s: &str) -> Option<Value> {
 
 fn describe(record: &Value) -> String {
     let (what, who) = (record["item"].as_str().unwrap_or(""), record["person"].as_str().unwrap_or(""));
-    let who = who.chars().next().map(|c| c.to_uppercase().collect::<String>() + &who[c.len_utf8()..]).unwrap_or_default();
+    let who = who.split_whitespace().map(crate::kit_notes::capitalised).collect::<Vec<_>>().join(" ");
     if record["direction"] == "out" {
         format!("{who} has your {what}")
     } else {
@@ -161,6 +164,24 @@ pub fn run(args: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn both_sides_can_describe_the_same_loan() {
+        let _kit = kit::test_lock();
+        let ask = |said| run(&command(said).unwrap());
+        assert!(ask("max mustermann lent me a camera").unwrap().contains("from Max Mustermann"));
+        assert!(ask("i borrowed the camera from max mustermann").unwrap().contains("Already"));
+        ask("max mustermann borrowed my camera").unwrap();
+        ask("max mustermann gave it back").unwrap();
+        assert!(ask("who has my camera").unwrap().contains("No matching"));
+        assert!(ask("what have i borrowed").unwrap().contains("camera"));
+        ask("i gave it back to max mustermann").unwrap();
+        ask("max hat mir ein buch geliehen").unwrap();
+        assert!(ask("was muss ich zurückgeben").unwrap().contains("buch"));
+        for s in ["who lent me a book", "i never borrowed my jacket", "max never borrowed my camera", "if max gave it back", "max lent me a hand"] {
+            assert!(command(s).is_none(), "{s}");
+        }
+    }
 
     #[test]
     fn matches_only_the_right_loan_even_when_two_items_have_the_same_name() {

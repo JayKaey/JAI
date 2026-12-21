@@ -106,6 +106,7 @@ pub const RELEASES: &[Release] = &[
             better("Less work behind a game", "A covered desktop takes fewer frames while you talk. The microphone stays ready."),
             better("Quicker speech recognition", "Whisper uses less graphics memory on GeForce RTX 30 cards while keeping the same speech model."),
             better("Less CPU time per reply", "The stock model can use one fewer thread per answer on eight-core, 16-thread PCs."),
+            better("Lighter voice synthesis", "The CPU voice spends less time waiting between steps on an eight-core, 16-thread PC."),
             better("Lighter system checks", "Linux checks the running game first and reads CPU speeds on one thread."),
             fixed("Quiet audio tails", "Filters settle after sound ends without slowing the next quiet phrase."),
         ],
@@ -1344,7 +1345,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "Short follow-ups while something is on",
         what: "With party lyrics showing, the party can be over while the music keeps playing. Tell him if the words are early or late. After starting a focus sound, tell him if it is too loud.",
         say: &["Jay, the party is over.", "Jay, bring them back.", "Jay, the words are behind.", "Jay, rotate the styles.", "Jay, make it quieter.", "Jay, I can't keep up."],
-        know: "He checks what is active. The beat changes when the metronome is running. An unrelated change clears a recent reference.",
+        know: "He checks what is active. If he hears 'the rain can't stop' while playing rain sounds, he asks whether you want them off. An unrelated change clears a recent reference.",
     },
     Explanation {
         id: "close_applications",

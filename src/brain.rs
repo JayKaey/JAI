@@ -1249,6 +1249,9 @@ impl Brain {
             // "None of them": the orders he offered are taken down, and that is all.
             self.inner.tools.focus.clear_offer();
             Some(Intent::Answer("Very well, Sir.".to_string()))
+        } else if let Some(line) = (sir && !dry && req.source == InputSource::Voice).then(|| crate::focus_sounds::check_heard_stop(&text)).flatten() {
+            self.inner.tools.focus.clear_offer();
+            Some(Intent::Answer(line))
         } else if let Some((name, args)) = crate::just_did::follow_up(&text) {
             // "Throw it on all monitors" a moment after the live background was switched on,
             // "turn it off again" after a switch: "it" is what he just did (`just_did`).

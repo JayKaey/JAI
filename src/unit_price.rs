@@ -21,12 +21,12 @@ pub fn command(original: &str) -> Option<Value> {
     ).unwrap()
     });
     static OR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i),?\s+(?:or|oder|versus|vs\.?|compared to|against|and|und)\s+").unwrap());
-    if !original.contains(|c: char| c.is_ascii_digit()) {
-        return None;
-    }
+    // Keep "two euros and fifty cents" in one offer when "and" also separates packages.
+    static CENTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)\b(euros?|dollars?)\s+(?:and|und)\s+({NUMBER})\s+cents?\b")).unwrap());
     let captures = ASK.captures(original.trim().trim_end_matches(['?', '!', '.']))?;
-    let offers: Vec<_> = OR.split(&captures[1]).map(str::trim).collect();
-    (offers.len() >= 2 && offers.iter().all(|o| o.contains(|c: char| c.is_ascii_digit()))).then(|| json!({"offers":offers}))
+    let terms = CENTS.replace_all(&captures[1], "$1 $2 cents");
+    let offers: Vec<_> = OR.split(&terms).map(str::trim).collect();
+    ((2..=6).contains(&offers.len()) && offers.iter().all(|o| price(o).is_some())).then(|| json!({"offers":offers}))
 }
 
 struct Price {
@@ -38,13 +38,19 @@ struct Price {
 fn price(s: &str) -> Option<Price> {
     static OFFER: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(&format!(
-        r"^(?:(?P<count>{NUMBER})\s*(?:x|×|times|mal|bottles? of|cans? of|packs? of)\s*)?(?P<size>\d+(?:[.,]\d{{1,3}})?|{NUMBER})\s*(?P<unit>[a-zäöüß]*)\s+(?:for|at|für|fuer|costs?|kostet|kosten)\s*(?P<symbol>[€£$]?)\s*(?P<price>\d+(?:[.,]\d{{1,2}})?)\s*(?P<cur>€|£|\$|eur|euros?|dollars?|usd|pounds?|gbp|cents?)?$"
+        r"(?x)^
+        (?:(?P<count>{NUMBER})\s*(?:x|×|times|mal|bottles?\s+of|cans?\s+of|packs?\s+of)\s*)?
+        (?P<size>\d+[.,]\d{{1,3}}|{NUMBER})\s*(?P<unit>[a-zäöüß]*)\s+
+        (?:for|at|für|fuer|costs?|kostet|kosten)\s*(?P<symbol>[€£$]?)\s*
+        (?P<price>\d+[.,]\d{{1,2}}|{NUMBER})\s*(?P<cur>€|£|\$|eur|euros?|dollars?|usd|pounds?|gbp|cents?)?
+        (?:\s+(?P<cents>{NUMBER})(?:\s*cents?)?)?$"
     )).unwrap()
     });
     let s = s.trim().to_lowercase();
     let c = OFFER.captures(&s)?;
     let count = num(c.name("count").map_or("1", |m| m.as_str()))?;
-    let size = c["size"].replace(',', ".").parse::<f64>().ok().or_else(|| num(&c["size"]).map(f64::from))?;
+    let value = |s: &str| s.replace(',', ".").parse::<f64>().ok().or_else(|| num(s).map(f64::from));
+    let size = value(&c["size"])?;
     let (basis, factor) = match &c["unit"] {
         "g" | "gram" | "grams" | "gramm" => ("kg", 0.001),
         "kg" | "kilo" | "kilos" | "kilogram" | "kilograms" | "kilogramm" => ("kg", 1.0),
@@ -56,7 +62,7 @@ fn price(s: &str) -> Option<Price> {
         "" | "pcs" | "pieces" | "items" | "rolls" | "sheets" | "stück" => ("piece", 1.0),
         _ => return None,
     };
-    let mut total = c["price"].replace(',', ".").parse::<f64>().ok()?;
+    let mut total = value(&c["price"])?;
     let cur = c.name("cur").map_or("", |m| m.as_str());
     if !cur.is_empty() && !c["symbol"].is_empty() {
         return None;
@@ -71,6 +77,13 @@ fn price(s: &str) -> Option<Price> {
         }
         _ => "",
     };
+    if let Some(part) = c.name("cents") {
+        let cents = num(part.as_str())?;
+        if !matches!(cur, "euro" | "euros" | "dollar" | "dollars") || c["price"].contains(['.', ',']) || cents > 99 {
+            return None;
+        }
+        total += f64::from(cents) / 100.0;
+    }
     if count == 0 || !(0.001..=1e9).contains(&size) || !(0.0..=1e9).contains(&total) || basis == "piece" && size.fract() != 0.0 {
         return None;
     }
@@ -129,6 +142,10 @@ mod tests {
             ("Compare prices 6 x 330 ml for $3 vs. 2 l for $3.20", "6 x 330"),
             ("Which costs less 3 for 4 dollars or 10 for 11 dollars", "10 for"),
             ("Which is cheaper 100cm for 50 cents or 2m for 1 euro", "Both cost"),
+            ("Which one is cheaper, two for five euros or three for seven euros?", "three for"),
+            ("Was ist günstiger, ein Liter für zwei Euro oder zwei Liter für drei Euro?", "zwei Liter"),
+            ("Which is cheaper, one kg for two euros and fifty cents or two kg for five euros?", "Both cost"),
+            ("Was ist günstiger, ein Liter für zwei Euro fünfzig oder 2 l für 4,90 Euro?", "2 l"),
         ] {
             let answer = compare(s).unwrap();
             assert!(answer.starts_with(winner), "{answer}");
@@ -139,9 +156,12 @@ mod tests {
             ["0 g for 1", "2 g for 3"],
             ["1 for -3", "2 for 3"],
             ["1.5 pieces for 2", "1 for 2"],
+            ["1 kg for 2.5 euros 20", "2 kg for 3"],
+            ["1 l for 1 euro 500 cents", "3 l for 7 euros"],
         ] {
             assert!(run(&json!({"offers":pair})).is_err(), "{pair:?}");
         }
         assert!(command("Compare my grocery lists").is_none());
+        assert!(command("Which is cheaper, monitor 1 or monitor 2?").is_none());
     }
 }

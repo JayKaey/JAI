@@ -575,10 +575,13 @@ mod tests {
             ("Compile my ESP32 sketch",crate::esp32::TOOL,"build"),
             ("Prepare the upload to my ESP32",crate::esp32::TOOL,"upload"),
             ("I lent Max my charger",crate::loans::TOOL,"lend"),
+            ("Max lent me a camera",crate::loans::TOOL,"borrow"),
+            ("Max Mustermann gave it back",crate::loans::TOOL,"return"),
             ("Who has my charger?",crate::loans::TOOL,"list"),
             ("What do I need to return?",crate::loans::TOOL,"list"),
             ("Ich habe mir ein Buch von Max geliehen",crate::loans::TOOL,"borrow"),
             ("Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?",crate::unit_price::TOOL,""),
+            ("Which one is cheaper, two for five euros or three for seven euros?",crate::unit_price::TOOL,""),
             ("Finish together at 19:00, rice 20 minutes and soup 35 minutes",crate::finish_together::TOOL,"plan"),
             ("Set those start reminders",crate::finish_together::TOOL,"accept"),
         ] {
