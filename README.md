@@ -1149,6 +1149,17 @@ The desk reads estimates only. It never runs G-code or sends a print.
    [upload](https://docs.arduino.cc/arduino-cli/commands-reference/arduino-cli_upload).
    The review expires in five minutes. J.A.I. checks the port again and asks Arduino CLI to
    verify the upload. A USB bridge without a serial number may look identical after a swap.
+5. "Open the ESP32 serial monitor" or press **Serial**. Select the board and USB port and
+   press **Connect**. Opening the port can restart a board. Disconnect motor power first.
+   The monitor reads at 115200 baud and sends no commands. On the [S3](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html)
+   and [C6](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html)
+   DevKitC-1, use the USB-to-UART connector for the starter sketches. The Button sketch
+   reports **Released** and **Pressed**. The DHT22 shows separate temperature and humidity
+   graphs. A bare number on a line works for a custom sensor. Recent output stays in memory
+   only, up to eight lines and 60 samples per measurement. **Disconnect** keeps the display
+   for inspection. "Close the ESP32 serial monitor", changing the target, starting an upload
+   or closing the workbench releases the port and clears the display. For sending commands,
+   disconnect J.A.I.'s reader first and use an external serial terminal.
 
 **Board profiles** cover [ESP32 DevKitC with WROOM](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html),
 DOIT DevKit V1, [ESP32-S3 DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html),

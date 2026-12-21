@@ -225,9 +225,86 @@ fn modules(ui: &mut Ui, d: &esp_desk::Desk) {
     });
 }
 
-fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> bool {
+enum DeskKey {
+    Connect,
+    Flash,
+}
+
+fn serial(ui: &mut Ui, m: &crate::esp_monitor::Monitor, d: &esp_desk::Desk) -> bool {
+    use crate::esp_monitor::Phase;
     let t = holo::theme();
-    let mut flash = false;
+    let mut s = m.snapshot();
+    let mut connect = false;
+    let ready = d.board().is_some() && d.target.is_some() && !d.busy;
+    let status = match &s.phase {
+        Phase::Live => "Connected. Readings stay in this window.",
+        Phase::Checking => "Checking the USB device…",
+        Phase::Stopping => "Closing the serial port…",
+        Phase::Failed(e) => e,
+        Phase::Idle if !s.lines.is_empty() => "Disconnected. Showing the last readings.",
+        Phase::Idle => &d.status,
+    };
+    text(ui, status, Face::Body, 15., if matches!(s.phase, Phase::Failed(_)) { t.warn() } else { t.ink() });
+    ui.horizontal_wrapped(|ui| {
+        text(ui, "SERIAL   /   115200 BAUD", Face::Label, 10., t.accent());
+        match &s.phase {
+            Phase::Idle | Phase::Failed(_) => {
+                ui.add_enabled_ui(ready, |ui| connect = holo_ui::key(ui, "CONNECT").clicked());
+            }
+            Phase::Live | Phase::Checking => {
+                if holo_ui::key(ui, "DISCONNECT").clicked() {
+                    m.stop();
+                }
+            }
+            Phase::Stopping => {}
+        }
+        if (!s.lines.is_empty() || !s.pending().is_empty()) && holo_ui::key(ui, "CLEAR").clicked() {
+            m.clear();
+            s.clear();
+        }
+        ask(ui, "CLOSE SERIAL", "Close the ESP32 serial monitor");
+    });
+    match &s.phase {
+        Phase::Idle | Phase::Failed(_) if !ready => text(ui, "Scan USB and select both the board and port.", Face::Body, 14., t.muted()),
+        Phase::Idle | Phase::Failed(_) => text(ui, "Read only. Connecting can restart the board. Disconnect motor power first.", Face::Body, 14., t.ink()),
+        Phase::Live if s.lines.is_empty() && s.pending().is_empty() => text(ui, "Listening for a line. Check the baud rate and USB-to-UART port.", Face::Body, 14., t.muted()),
+        _ => {}
+    }
+    if !s.series.is_empty() {
+        let id = ui.make_persistent_id("serial_series");
+        let mut index = ui.data(|d| d.get_temp::<usize>(id)).filter(|&i| i < s.series.len()).unwrap_or(0);
+        ui.horizontal_wrapped(|ui| {
+            for (i, row) in s.series.iter().enumerate() {
+                if holo_ui::key_on(ui, row.label, index == i).clicked() {
+                    index = i;
+                }
+            }
+        });
+        ui.data_mut(|d| d.insert_temp(id, index));
+        let points = s.series[index].points.make_contiguous();
+        let latest = points[points.len() - 1];
+        let (lo, hi) = points.iter().fold((latest, latest), |(lo, hi), &x| (lo.min(x), hi.max(x)));
+        let caption = format!("Last {latest}    Min {lo}    Max {hi}    /    {} samples", points.len());
+        text(ui, &caption, Face::Mono, 14., t.ink());
+        if points.len() > 1 {
+            let r = ui.allocate_exact_size(vec2(ui.available_width(), 60.), Sense::hover()).0;
+            let pad = if hi == lo { (hi.abs() * 0.01).max(1.) } else { (hi - lo) * 0.1 };
+            crate::holo_kit::area(ui.painter(), r.shrink(5.), points, lo - pad, hi + pad, t.accent(), 1.);
+        }
+    }
+    for (i, line) in s.lines.iter().enumerate() {
+        text(ui, line, Face::Mono, 14., if i + 1 == s.lines.len() { t.accent() } else { t.muted() });
+    }
+    let pending = s.pending();
+    if !pending.is_empty() {
+        text(ui, &pending, Face::Mono, 14., t.muted());
+    }
+    connect
+}
+
+fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> Option<DeskKey> {
+    let t = holo::theme();
+    let mut key = None;
     crate::holo_block::faded(ui, egui::ScrollArea::vertical().id_salt(esp_desk::ID), |ui| {
         let name = d.board().map_or("CHOOSE YOUR BOARD", |b| b.name);
         ui.horizontal_wrapped(|ui| {
@@ -246,6 +323,9 @@ fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> bool {
                     }
                 }
                 ask(ui, "SCAN USB", "Detect my ESP32");
+                if d.monitor.is_none() && d.review.is_none() {
+                    ask(ui, "SERIAL", "Open the ESP32 serial monitor");
+                }
             });
             if !d.ports.is_empty() {
                 ui.horizontal_wrapped(|ui| {
@@ -259,7 +339,9 @@ fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> bool {
             }
         });
         ui.add_space(5.);
-        text(ui, &d.status, Face::Body, 15., t.ink());
+        if d.monitor.is_none() {
+            text(ui, &d.status, Face::Body, 15., t.ink());
+        }
         if d.board().is_some_and(|b| b.key == "nano") {
             text(ui, "Nano uses GPIO numbering. Match D and A labels. Check numeric pins in imported sketches.", Face::Strong, 14., t.warn());
         }
@@ -267,7 +349,9 @@ fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> bool {
             if let Some(p) = &build.target {
                 ui.horizontal_wrapped(|ui| {
                     if build.fresh() {
-                        flash = holo_ui::key_alert(ui, format!("FLASH {}", p.address)).clicked();
+                        if holo_ui::key_alert(ui, format!("FLASH {}", p.address)).clicked() {
+                            key = Some(DeskKey::Flash);
+                        }
                     } else {
                         text(ui, "Review expired", Face::Strong, 14., t.warn());
                     }
@@ -275,9 +359,15 @@ fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> bool {
                 });
             }
         }
+        if let Some(m) = &d.monitor {
+            ui.add_space(6.);
+            if serial(ui, m, d) {
+                key = Some(DeskKey::Connect);
+            }
+        }
         ui.add_space(5.);
         ui.add_enabled_ui(!d.busy, |ui| {
-            holo_ui::fold(ui, "parts", "CHOOSE MODULES", d.sketch.is_none(), |ui| modules(ui, d));
+            holo_ui::fold(ui, "parts", "CHOOSE MODULES", d.sketch.is_none() && d.monitor.is_none(), |ui| modules(ui, d));
         });
         let Some(s) = &d.sketch else { return };
         if let Some(path) = &d.file {
@@ -335,7 +425,7 @@ fn electronics(ui: &mut Ui, d: &esp_desk::Desk) -> bool {
             }
         }
     });
-    flash
+    key
 }
 
 pub(super) fn show(ctx: &egui::Context, rt: &tokio::runtime::Handle) {
@@ -347,12 +437,16 @@ pub(super) fn show(ctx: &egui::Context, rt: &tokio::runtime::Handle) {
         }
     }
     if let Some(d) = esp_desk::view() {
-        let mut flash = false;
-        if super::block(ctx, esp_desk::ID, "ESP32 Workbench", [754., 734.], |ui| flash = electronics(ui, &d)) {
+        let mut key = None;
+        if super::block(ctx, esp_desk::ID, "ESP32 Workbench", [754., 734.], |ui| key = electronics(ui, &d)) {
             esp_desk::close();
-        } else if flash {
+        } else if let Some(DeskKey::Flash) = key {
             if let Some(review) = d.review.clone() {
                 rt.spawn(esp_desk::flash(review));
+            }
+        } else if let Some(DeskKey::Connect) = key {
+            if let (Some(m), Some(p), Some(b)) = (&d.monitor, &d.target, d.board()) {
+                m.connect(rt, p.clone(), b);
             }
         }
     }
@@ -361,6 +455,32 @@ pub(super) fn show(ctx: &egui::Context, rt: &tokio::runtime::Handle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn serial_monitor_fits_the_workbench_and_a_narrow_window() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let _dock = crate::hud_dock::test_lock();
+        let mut d = esp_desk::example();
+        d.ports = crate::esp_cli::parse(&serde_json::json!({"detected_ports":[
+            {"port":{"protocol":"serial","address":"/dev/ttyUSB0"},"matching_boards":[{"fqbn":"esp32:esp32:esp32s3"}]}
+        ]}));
+        d.target = Some(d.ports[0].clone());
+        d.monitor = Some(Arc::new(crate::esp_monitor::example()));
+        d.status = "Serial monitor open. Check the board and USB port before connecting.".into();
+        for (name, width) in [("esp32_serial", 754.), ("esp32_serial_narrow", 378.)] {
+            let size = vec2(width, 734.);
+            let mut snap = crate::ui_snapshot::Snapshot::new(size);
+            let image = snap.render(3, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(super::super::block_slate()).inner_margin(egui::Margin::same(16.))).show(ctx, |ui| {
+                    assert!(electronics(ui, &d).is_none());
+                    assert!(ui.min_rect().right() <= width + 1.);
+                });
+            });
+            image.save(name);
+            assert!(image.brightness(snap.screen()) > 0.);
+        }
+    }
+
     #[test]
     fn maker_windows_fit_and_expose_real_connections() {
         let _look = crate::holo_theme::look_for_pictures();
@@ -383,7 +503,7 @@ mod tests {
                         if is_print {
                             printer(ui, if size.x < 400. { &angled } else { &s });
                         } else {
-                            assert!(!electronics(ui, &d));
+                            assert!(electronics(ui, &d).is_none());
                         }
                         extent = ui.min_rect().right();
                     },

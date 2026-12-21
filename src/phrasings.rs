@@ -553,6 +553,21 @@ mod tests {
     }
 
     #[test]
+    fn serial_monitor_orders_reach_the_workbench() {
+        let _dock = crate::hud_dock::test_lock();
+        for (text, action) in [
+            ("Open the ESP32 serial monitor", "monitor"),
+            ("Show the serial output from my E S P 32", "monitor"),
+            ("Show my ESP32 sensor readings", "monitor"),
+            ("Öffne den seriellen Monitor für den ESP32", "monitor"),
+            ("Close the ESP32 serial monitor", "disconnect"),
+        ] {
+            let (name, args) = route(text).unwrap_or_else(|| panic!("{text} went to the model"));
+            assert_eq!((name.as_str(), args["action"].as_str()), (crate::esp32::TOOL, Some(action)), "{text}: {args}");
+        }
+    }
+
+    #[test]
     fn maker_and_everyday_orders_reach_their_tools() {
         let _dock=crate::hud_dock::test_lock();
         let mut errors=Vec::new();

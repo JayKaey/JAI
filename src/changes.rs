@@ -94,6 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-21",
         name: "Making things, everyday questions and lighter games",
         entries: &[
+            new("ESP32 serial monitor", "Read the board's output and graph the last 60 samples of each measurement.", "esp32_monitor"),
             fixed("Switch styles by voice", "“Switch to the next style” and “turn the word effects back on” now act on the lyrics."),
             fixed("Keep playing beside the lyrics", "On two screens the game keeps the keyboard when lyrics open. Click the words to use their keys."),
             better("A lighter Highlighter", "When the printed page hides everything behind it, J.A.I. skips that hidden work."),
@@ -1326,6 +1327,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "J.A.I. saves the program with Wiring.txt in Documents/JAI ESP32. He can also load the main .ino of an existing sketch. Arduino CLI runs locally and shows its result in the workbench.",
         say: &["Jay, write an ESP32 program for a button and an LED.", "Jay, move the LED to GPIO 27.", "Jay, compile my ESP32 sketch.", "Jay, prepare the upload to my ESP32."],
         know: "Review the source, board and USB port. Disconnect motor power. Only the Flash key replaces firmware. Review expires after five minutes.",
+    },
+    Explanation {
+        id: "esp32_monitor",
+        title: "Read a sensor over USB",
+        what: "Select the board and port, then press Connect. The serial monitor shows the last eight lines at 115200 baud. Choose a measurement to see its recent values, minimum and maximum.",
+        say: &["Jay, open the ESP32 serial monitor.", "Jay, show my ESP32 sensor readings.", "Jay, close the ESP32 serial monitor."],
+        know: "Connecting can restart the board. Disconnect motor power first. The monitor sends no data and keeps readings only in the open window. Preparing an upload closes the monitor.",
     },
     Explanation {
         id: "item_loans",

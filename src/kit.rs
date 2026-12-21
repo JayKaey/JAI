@@ -313,7 +313,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     only_looks(name, args)
         || name == crate::loans::TOOL
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
-        || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin"))
+        || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
         || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")

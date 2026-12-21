@@ -3,6 +3,7 @@
 use crate::{
     circuits::{self, Board, Recipe, Sketch},
     esp_cli::{self, Build, Port},
+    esp_monitor::Monitor,
     kit,
 };
 use serde_json::{json, Value};
@@ -25,6 +26,7 @@ pub struct Desk {
     pub imported: bool,
     pub show_code: bool,
     pub review: Option<Arc<Build>>,
+    pub monitor: Option<Arc<Monitor>>,
     pub busy: bool,
     pub status: String,
     pub last: Instant,
@@ -42,6 +44,7 @@ impl Desk {
             imported: false,
             show_code: false,
             review: None,
+            monitor: None,
             busy: false,
             status: String::new(),
             last: Instant::now(),
@@ -212,6 +215,16 @@ pub async fn run(ctx: &crate::tools::ToolContext, a: &Value) -> Result<String, S
     let mut d = previous.as_deref().cloned().unwrap_or_else(|| Desk::new(kit::get("esp32", "board").and_then(|v| circuits::board(v.as_str()?))));
     d.review = None;
     let action = a["action"].as_str().unwrap_or("open");
+    if action == "disconnect" && d.monitor.is_none() {
+        return Ok("The ESP32 serial monitor is already closed.".into());
+    }
+    // Never carry a live port over to a different target, project or review.
+    d.monitor = match action {
+        "monitor" if a.get("board").is_none() => Some(d.monitor.unwrap_or_default()),
+        "monitor" => Some(Arc::default()),
+        "scan" | "select" | "port" if d.monitor.is_some() => Some(Arc::default()),
+        _ => None,
+    };
     let before = d.pin_map();
     let mut scan = String::new();
     if a["board"] == "auto" {
@@ -241,6 +254,8 @@ pub async fn run(ctx: &crate::tools::ToolContext, a: &Value) -> Result<String, S
         d.generate(r)?;
     }
     match action {
+        "monitor" => d.status = "Serial monitor open. Check the board and USB port before connecting.".into(),
+        "disconnect" => d.status = "Serial monitor closed.".into(),
         "open" | "scan" => {
             d.status = if !scan.is_empty() { scan } else { "Choose modules, or ask for a project by name. Try an ESP32 weather station.".into() };
         }

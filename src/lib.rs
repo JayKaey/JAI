@@ -196,6 +196,7 @@ mod circuits;
 mod esp32;
 mod esp_cli;
 mod esp_desk;
+mod esp_monitor;
 mod print_check;
 mod print_job;
 mod printing;

@@ -9,9 +9,9 @@ pub const TOOL: &str = "esp32_project";
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-    "description":"Choose or detect an ESP32 board. Draw wiring, combine modules, write and build Arduino sketches or prepare an upload for manual review.",
+    "description":"Detect an ESP32, show wiring, write and build sketches, review an upload or open the serial monitor for sensor readings.",
     "parameters":{"type":"object","required":["action"],"properties":{
-        "action":{"type":"string","enum":["open","scan","select","port","wire","code","add","omit","pin","save","load","build","upload","custom"]},
+        "action":{"type":"string","enum":["open","scan","select","port","wire","code","add","omit","pin","save","load","build","upload","custom","monitor","disconnect"]},
         "board":{"type":"string","enum":["classic","doit","s3","c3","c6","nano","auto"]},
         "modules":{"type":"array","items":{"type":"string","enum":MODULES}},
         "interval_ms":{"type":"integer"},"pixels":{"type":"integer"},
@@ -21,7 +21,7 @@ pub fn definition() -> Value {
 }
 
 pub fn only_looks(action: &str) -> bool {
-    matches!(action, "open" | "scan" | "wire" | "code")
+    matches!(action, "open" | "scan" | "wire" | "code" | "monitor")
 }
 
 fn board_name(s: &str, compact: &str) -> Option<&'static str> {
@@ -114,6 +114,17 @@ fn parse(s: &str, raw: &str, active: bool) -> Option<Value> {
     let starts = |ws: &[&str]| ws.iter().any(|w| s.starts_with(w));
     let board = board_name(s, &compact);
     let intent = |a| Some(json!({"action":a}));
+    let serial = has(&["serial monitor", "serial output", "serial readings", "seriellen monitor", "serieller monitor", "serielle ausgabe"]);
+    if serial || (named && has(&["sensor readings", "messwerte"])) {
+        if starts(&["close ", "stop ", "disconnect ", "hide ", "schließe ", "schliesse ", "beende ", "trenne "]) {
+            return intent("disconnect");
+        }
+        if starts(&["open ", "start ", "show ", "view ", "read ", "monitor ", "öffne ", "zeige ", "zeig ", "lies "])
+            || matches!(compact.as_str(), "esp32serialmonitor" | "espthirtytwoserialmonitor" | "serialmonitor")
+        {
+            return intent("monitor");
+        }
+    }
     if named {
         if starts(&["extend ", "customize ", "customise ", "have the workshop ", "ask the workshop ", "erweitere ", "program a custom ", "write a custom "]) {
             return Some(json!({"action":"custom","task":raw}));
@@ -348,6 +359,22 @@ mod tests {
     use super::*;
     fn ask(text: &str, active: bool) -> Option<Value> {
         parse(&crate::intents::normalize_phrase(text), text, active)
+    }
+
+    #[test]
+    fn serial_monitor_followups_require_a_desk_and_never_grant_a_connection() {
+        for text in ["show the serial output", "open the serial monitor"] {
+            assert!(ask(text, false).is_none());
+            assert_eq!(ask(text, true), Some(json!({"action":"monitor"})));
+        }
+        for text in ["Show sensor readings from my ESP 32", "ESP thirty two serial monitor", "Zeig mir die ESP32 Messwerte"] {
+            assert_eq!(ask(text, false), Some(json!({"action":"monitor"})), "{text}");
+        }
+        assert_eq!(ask("Schließe den seriellen Monitor", true), Some(json!({"action":"disconnect"})));
+        assert_eq!(ask("Write a custom ESP32 program that prints to the serial monitor", false).unwrap()["action"], "custom");
+        for text in ["don't open the ESP32 serial monitor", "show readings from my weather station", "move my second monitor"] {
+            assert!(!ask(text, true).is_some_and(|a| a["action"] == "monitor"));
+        }
     }
 
     #[test]

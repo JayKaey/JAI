@@ -112,6 +112,7 @@ whatsapp-rust = { version = "0.8.0", default-features = false, features = ["sqli
 # Telemetry & process control
 sysinfo = "0.31.4"
 nvml-wrapper = { version = "0.10.0", optional = true }
+serial2 = "0.2.41"
 
 # Serialization, errors, logging, time, ids
 serde = { version = "1.0.210", features = ["derive"] }

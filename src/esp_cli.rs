@@ -81,13 +81,21 @@ pub async fn discover() -> Result<Vec<Port>, String> {
     Ok(parse(&list))
 }
 
-fn confirm(expected: &Port, board: Board, current: &[Port]) -> Result<(), String> {
+// A reader can still be releasing the port as an upload is requested.
+pub static USB: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+pub fn same_port(expected: &Port, board: Board, current: &[Port]) -> Result<(), String> {
     if expected.board.is_some_and(|b| b != board) {
         return Err("The detected board doesn't match your selection.".into());
     }
     if current.iter().filter(|p| p.address == expected.address).count() != 1 || !current.contains(expected) {
         return Err("The USB device or port changed. Scan again and review the new target.".into());
     }
+    Ok(())
+}
+
+fn confirm(expected: &Port, board: Board, current: &[Port]) -> Result<(), String> {
+    same_port(expected, board, current)?;
     // The Nano's DFU recipe selects by USB product ID, not serial port. A
     // manual choice of an unrelated adapter must never flash another Nano.
     if board.key == "nano" && (expected.board != Some(board) || current.iter().filter(|p| p.board == Some(board)).count() != 1) {
@@ -117,6 +125,7 @@ impl Build {
 
     pub async fn upload(&self) -> Result<String, String> {
         let port = self.target.as_ref().filter(|_| self.fresh()).ok_or("Upload review expired. Prepare the upload again.")?;
+        let _usb = USB.try_lock().map_err(|_| "The serial monitor is still using the port. Disconnect and prepare the upload again.")?;
         confirm(port, self.board, &discover().await?)?;
         let mut cmd = cli("upload")?;
         cmd.args(["--fqbn", self.board.fqbn, "--protocol", "serial", "--port", &port.address, "--verify", "--input-dir"]).arg(&self.path);
