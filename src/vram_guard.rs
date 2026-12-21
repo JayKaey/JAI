@@ -431,7 +431,9 @@ fn detect_game(last: &mut GameScan, games: &[String]) -> Option<String> {
 fn linux_command(program: &str, args: &[u8], games: &[String]) -> Option<String> {
     let mut args = args.split(|&b| b == 0);
     let cmd = String::from_utf8_lossy(args.next()?);
-    if program == "java" && args.any(|arg| arg == b"net.minecraft.client.main.Main") {
+    // Sandboxed launchers can expose argv while /proc/<pid>/exe is unreadable.
+    let java = program == "java" || (program.is_empty() && cmd.rsplit('/').next() == Some("java"));
+    if java && args.any(|arg| arg == b"net.minecraft.client.main.Main") {
         return Some("Minecraft".into());
     }
     game_title(&cmd, wine_program(&cmd)?, games)
@@ -699,6 +701,11 @@ mod tests {
         assert_eq!(t("", "SavageWind.EXE").as_deref(), Some("Savage Wind"));
         assert_eq!(t("", "savagewind-launcher"), None);
         assert_eq!(linux_command("java", b"java\0-Xmx4G\0net.minecraft.client.main.Main\0--demo", &listed).as_deref(), Some("Minecraft"));
+        let hidden = b"/runtime/bin/java\0-cp\0client.jar\0net.minecraft.client.main.Main\0--demo";
+        assert_eq!(linux_command("", hidden, &listed).as_deref(), Some("Minecraft"));
+        assert_eq!(linux_command("", b"java\0-jar\0minecraft-tools.jar", &listed), None);
+        assert_eq!(linux_command("", b"echo\0net.minecraft.client.main.Main", &listed), None);
+        assert_eq!(linux_command("echo", hidden, &listed), None);
         assert_eq!(linux_command("java", b"java\0-jar\0minecraft-tools.jar", &listed), None);
         // Under Wine or Proton the program is only in the command; the process is a thread's name.
         let wine = r"Z:\run\media\max\Data\EpicGames\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe";
