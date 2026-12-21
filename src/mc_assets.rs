@@ -173,7 +173,14 @@ impl Zip {
 
     /// The content of one entry, or `None` when it is missing or cannot be unpacked.
     pub fn read(&self, name: &str) -> Option<Vec<u8>> {
+        self.read_limited(name, usize::MAX)
+    }
+
+    pub fn read_limited(&self, name: &str, limit: usize) -> Option<Vec<u8>> {
         let e = self.entries.get(name)?;
+        if e.csize > limit as u64 {
+            return None;
+        }
         let mut f = self.file.lock().unwrap_or_else(PoisonError::into_inner);
         let mut head = [0u8; 30];
         f.seek(SeekFrom::Start(e.offset)).ok()?;
@@ -186,7 +193,7 @@ impl Zip {
         f.read_exact(&mut data).ok()?;
         match e.method {
             0 => Some(data),
-            8 => miniz_oxide::inflate::decompress_to_vec(&data).ok(),
+            8 => miniz_oxide::inflate::decompress_to_vec_with_limit(&data, limit).ok(),
             _ => None,
         }
     }
@@ -700,6 +707,9 @@ mod tests {
         assert_eq!(z.names(), ["a.txt", "dir/b.txt"]);
         assert_eq!(z.read("a.txt").unwrap(), b"plain");
         assert_eq!(z.read("dir/b.txt").unwrap(), text);
+        assert_eq!(z.read_limited("a.txt", 5).unwrap(), b"plain");
+        assert!(z.read_limited("a.txt", 4).is_none());
+        assert!(z.read_limited("dir/b.txt", text.len() - 1).is_none());
         assert!(z.read("nope").is_none());
         put(&d, "junk.zip", b"not a zip at all, just text");
         assert!(Zip::open(&d.join("junk.zip")).is_err());

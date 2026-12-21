@@ -7,6 +7,7 @@
 use crate::tools::ToolContext;
 use std::collections::BTreeSet;
 
+#[derive(Default)]
 pub struct Desktop {
     /// Title and process of the window Sir is working in (never JAI's own).
     pub foreground: Option<(String, String)>,
@@ -26,7 +27,7 @@ pub async fn desktop() -> Desktop {
         Desktop { foreground, apps: apps.into_iter().take(16).collect() }
     })
     .await
-    .unwrap_or(Desktop { foreground: None, apps: Vec::new() })
+    .unwrap_or_default()
 }
 
 #[cfg(not(windows))]
@@ -63,7 +64,7 @@ pub async fn desktop() -> Desktop {
         Desktop { foreground: title.map(|t| (t, String::new())), apps: apps.into_iter().take(16).collect() }
     })
     .await
-    .unwrap_or(Desktop { foreground: None, apps: Vec::new() })
+    .unwrap_or_default()
 }
 
 /// The block for one turn (built once per turn; it is not stored in the history). `carry` =
@@ -90,7 +91,9 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
         return out;
     }
     // What his words touch: a section stands in the notes only when they do.
-    let said: BTreeSet<String> = crate::ear::words(request).into_iter().collect();
+    let words = crate::ear::words(request);
+    let personal = about_sir(&words);
+    let said: BTreeSet<String> = words.into_iter().collect();
     let about = |words: &[&str]| words.iter().any(|w| said.contains(*w));
     let desktop_asked = about(&["window", "windows", "fenster", "screen", "bildschirm", "monitor", "monitors", "desktop", "app", "apps", "program", "programs", "programm", "programme", "tab", "browser", "running", "open", "offen"]);
     let music_asked = about(&["music", "musik", "song", "songs", "lied", "track", "playing", "playlist", "album", "artist", "band", "singer", "listening", "läuft"]);
@@ -101,18 +104,22 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
     let (desk, playing, ahead) = match crate::hyper_cortex::take_prefetched() {
         Some(p) => (p.desktop, p.music, true),
         None => {
-            let (desk, playing) = tokio::join!(desktop(), tokio::time::timeout(std::time::Duration::from_millis(300), crate::music::now_playing()));
-            (desk, playing.ok().flatten().map(|np| np.describe()), false)
+            let (desk, playing) = tokio::join!(
+                async { if desktop_asked || carry { desktop().await } else { Desktop::default() } },
+                async {
+                    if !music_asked { return None; }
+                    tokio::time::timeout(std::time::Duration::from_millis(300), crate::music::now_playing())
+                        .await.ok().flatten().map(|np| np.describe())
+                }
+            );
+            (desk, playing, false)
         }
     };
-    // The window Sir was working in before this request (captured at the start of the turn); the
-    // raw foreground is JAI's own HUD whenever Sir typed into it.
-    let foreground = tools.focus.foreground().map(|w| (w.title, w.process)).or(desk.foreground.clone());
     // The few core facts about Sir (per turn here, so the cached system prompt never changes)
     // plus the ones relevant to this request: when his words are about himself. A question
     // about the world is answered better without them, and sooner.
     let mut memories = Vec::new();
-    if about_sir(&crate::ear::words(request)) {
+    if personal {
         memories = tools.memory.core_for_prompt(tools.config.read(|c| c.core_memories_in_prompt));
         for m in tools.memory.recall(Some(request), None, 5).unwrap_or_default() {
             if !memories.iter().any(|k| k.key == m.key) {
@@ -125,16 +132,14 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
     // whole block, and the 2B model answered "wie viele Tage hat ein Schaltjahr" in German,
     // 2026-12-02. Text or speech, the answer is the same one sentence.)
     let mut out = String::new();
-    if let Some((game, played)) = crate::vram_guard::game_now() {
-        out.push_str(&format!("Sir is playing {game} (for {} min); a question about a game, level or item means this one.\n", played.as_secs() / 60));
-    }
     // What he does himself: what "stop that" and "what are you doing" are about.
     let doing = crate::stop_activity::his_doings();
     if !doing.is_empty() {
         out.push_str(&format!("Running on your side now: {}.\n", doing.join(", ")));
     }
     if desktop_asked || carry {
-        match &foreground {
+        // The raw foreground is JAI's own HUD whenever Sir typed into it.
+        match tools.focus.foreground().map(|w| (w.title, w.process)).or(desk.foreground) {
             Some((title, process)) if !title.is_empty() => out.push_str(&format!(
                 "Sir's window (before this request): \"{}\"{}\n",
                 title.chars().take(90).collect::<String>(),
@@ -208,7 +213,7 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
         }
     }
     tracing::debug!("[CORTEX] Live context fused in {} ms ({})", fusing.elapsed().as_millis(), if ahead { "desktop and media read ahead" } else { "read now" });
-    notes(&now.format("%A %-d %B %Y, %H:%M").to_string(), request, &out)
+    notes(&now.format("%A %-d %B %Y, %H:%M").to_string(), request, &out, crate::vram_guard::game_now())
 }
 
 /// Whether Sir's words are about himself ("what's my name", "I'm hungry", "what do you know
@@ -227,12 +232,22 @@ fn about_sir(words: &[String]) -> bool {
 /// reads every token of them anew each turn: a 150-token block cost a second before each answer);
 /// else the block under plain headings (a bracketed block invites the model to write bracketed
 /// notes of its own). German beside it: `brain` ends his message with the reply language.
-fn notes(time: &str, request: &str, lines: &str) -> String {
-    if lines.is_empty() {
+fn notes(time: &str, request: &str, lines: &str, game: Option<(String, std::time::Duration)>) -> String {
+    if lines.is_empty() && game.is_none() {
         let german = if crate::brain::german_requested(request) { " Sir asked for German: answer in German." } else { "" };
         return format!("(It is {time}.{german})");
     }
-    format!("LIVE SYSTEM CONTEXT (private notes for you; never read, quote or mention them):\nTime: {time}\nReply language: {}\n{lines}END OF LIVE SYSTEM CONTEXT", language_rule(request))
+    let mut playing = String::new();
+    if let Some((game, played)) = game {
+        let minutes = played.as_secs() / 60;
+        // A game by itself needn't cost a full block on every request.
+        // Keep the explicit language rule for German and all private notes.
+        if lines.is_empty() && !crate::brain::german_requested(request) && !crate::brain::looks_german(request) {
+            return format!("(It is {time}. Sir is playing {game} (for {minutes} min). Assume this game for levels and items.)");
+        }
+        playing = format!("Sir is playing {game} (for {minutes} min); a question about a game, level or item means this one.\n");
+    }
+    format!("LIVE SYSTEM CONTEXT (private notes for you; never read, quote or mention them):\nTime: {time}\nReply language: {}\n{playing}{lines}END OF LIVE SYSTEM CONTEXT", language_rule(request))
 }
 
 #[cfg(test)]
@@ -242,9 +257,9 @@ mod tests {
     #[test]
     fn a_plain_question_carries_one_short_line() {
         let time = "Wednesday 2 December 2026, 00:40";
-        assert_eq!(notes(time, "what is the capital of Australia", ""), "(It is Wednesday 2 December 2026, 00:40.)");
-        assert!(notes(time, "antworte auf Deutsch: wie spät ist es", "").ends_with("answer in German.)"));
-        let block = notes(time, "what's my name", "What you know about Sir:\n- name: Max Mustermann\n");
+        assert_eq!(notes(time, "what is the capital of Australia", "", None), "(It is Wednesday 2 December 2026, 00:40.)");
+        assert!(notes(time, "antworte auf Deutsch: wie spät ist es", "", None).ends_with("answer in German.)"));
+        let block = notes(time, "what's my name", "What you know about Sir:\n- name: Max Mustermann\n", None);
         assert!(block.starts_with("LIVE SYSTEM CONTEXT") && block.contains("\nTime: Wednesday 2 December 2026, 00:40\nReply language: British English only\n"), "{block}");
         assert!(block.ends_with("- name: Max Mustermann\nEND OF LIVE SYSTEM CONTEXT"), "{block}");
         let about = |s: &str| about_sir(&crate::ear::words(s));
@@ -253,6 +268,24 @@ mod tests {
         }
         for s in ["what is the capital of Australia", "who wrote Faust", "tell me a joke", "erzähl mir einen Witz", "how far away is the moon"] {
             assert!(!about(s), "{s}");
+        }
+    }
+
+    #[test]
+    fn a_game_alone_keeps_the_title_without_a_full_block() {
+        let now = "Wednesday 2 December 2026, 00:40";
+        let game = || Some(("Example Game".into(), std::time::Duration::from_secs(2221)));
+        let line = notes(now, "Where do I find this item?", "", game());
+        assert_eq!(line.lines().count(), 1);
+        assert!(line.contains("Example Game (for 37 min)") && line.contains("levels and items"));
+        for (request, extra, language) in [
+            ("Wie spät ist es?", "", "British English only"),
+            ("Please answer in German", "", "German, because"),
+            ("What am I doing?", "Focus mode active.\n", "British English only"),
+        ] {
+            let block = notes(now, request, extra, game());
+            assert!(block.starts_with("LIVE SYSTEM CONTEXT") && block.contains(language) && block.contains(extra), "{block}");
+            assert_eq!(block.matches("Example Game").count(), 1);
         }
     }
 }

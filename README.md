@@ -205,7 +205,16 @@ Version 33 of the settings file turns the previous default `whisper_flash_attn: 
 into automatic selection. Set that key to `false` after the update to force standard
 attention, or `true` to opt in on another device. Remove the key to choose automatically.
 In games the covered board also steps back while J.A.I. speaks. A visible desktop on a
-second monitor keeps its normal speaking animation.
+second monitor keeps its normal speaking animation. "What game am I playing?" and
+"How long has this game been running?" give the name and the time since J.A.I. detected
+it, even if he started after the game. "How long have I played today?" and "How long
+have I played this week?" still give totals across games.
+
+"How do I craft a ladder in Minecraft?" reads the recipe from the newest installed
+Minecraft Java client. He says the ingredients and shows the output count, version
+and recipe rows in chat. While Minecraft is running, "What do I need to craft a
+stone pickaxe?" works too. Use the English item name. This covers crafting recipes
+stored under the item's own name. Mods, server rules and other versions may differ.
 
 The microphone wakes the listener as each block of sound arrives. He still checks every
 32 ms frame for speech. He loads the three stages of his voice one at a time and keeps

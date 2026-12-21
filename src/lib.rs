@@ -204,6 +204,7 @@ mod kit_dev;
 mod kit_desk;
 mod kit_files;
 mod kit_games;
+mod mc_craft;
 mod kit_insight;
 mod kit_notes;
 mod kit_pc;

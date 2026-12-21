@@ -239,6 +239,14 @@ fn evening_time(t: &str) -> Option<String> {
     ((17..24).contains(&h) && m < 60).then(|| format!("{h:02}:{m:02}"))
 }
 
+// The game must be named as such. "What am I playing?" can be about music,
+// and "How long have I been playing?" already asks for today's total.
+static THIS_GAME: LazyLock<Regex> = LazyLock::new(|| re(concat!(
+    r"^(?:(?:what|which) game (?:am i (?:currently )?playing|is (?:currently )?(?:running|open))(?: (?:right )?now)?(?:,? and (?:for )?how long)?",
+    r"|how long (?:has (?:this|the|my) game been (?:running|open)|have i been (?:playing this game|playing this session|in this game))",
+    r"|welches spiel (?:spiele ich|läuft)(?: gerade)?|wie lange (?:läuft (?:das|dieses|mein) spiel|spiele ich (?:das|dieses) spiel)(?: schon)?)$"
+)));
+
 /// An order of the games kit in Sir's words.
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().to_lowercase();
@@ -246,6 +254,15 @@ pub fn command(s: &str) -> Option<Value> {
     let cap = |c: &regex::Captures, names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str().trim().to_string());
     if LIST.is_match(s) {
         return Some(json!({"action": "list"}));
+    }
+    if THIS_GAME.is_match(s) {
+        return Some(json!({"action": "playtime", "span": "session"}));
+    }
+    if s.contains("craft") {
+        let playing = crate::vram_guard::game_now().is_some_and(|(name, _)| name.eq_ignore_ascii_case("Minecraft"));
+        if let Some(item) = crate::mc_craft::item(s, playing) {
+            return Some(json!({"action": "craft", "item": item}));
+        }
     }
     if let Some(c) = PLAYTIME.captures(s) {
         let week = c.name("week").or(c.name("week2")).is_some();
@@ -324,6 +341,11 @@ pub async fn run(args: &Value) -> Result<String, String> {
             crate::kit::show_text("games_library", "GAMES // INSTALLED", &names.join("\n"), [360.0, 420.0]);
             Ok(say(format!("{} games: {}", names.len(), names.join(", ")), format!("You have {} games installed, Sir; they're on the board.", names.len())))
         }
+        "craft" => {
+            let item = args["item"].as_str().ok_or("Which item, Sir?")?.to_owned();
+            tokio::task::spawn_blocking(move || crate::mc_craft::lookup(&item)).await.map_err(|e| e.to_string())?
+        }
+        "playtime" if args["span"] == "session" => Ok(session_answer(crate::vram_guard::game_now())),
         "playtime" => Ok(playtime_answer(args["span"].as_str() == Some("week"), chrono::Local::now())),
         "unplayed" => {
             let rows: Vec<(String, u64, u64)> = steam_libraries()
@@ -537,6 +559,15 @@ fn unplayed_answer(rows: &[(String, u64, u64)], now: u64) -> (String, String) {
     (lines.join("\n"), spoken)
 }
 
+fn session_answer(game: Option<(String, std::time::Duration)>) -> String {
+    let Some((name, elapsed)) = game else {
+        return say("No game detected.", "I don't see a game running, Sir.");
+    };
+    let name = plain(&name);
+    let span = spoken_minutes((elapsed.as_secs() / 60) as f64);
+    say(format!("{name} · {span}"), format!("I've seen {name} running for {span}, Sir."))
+}
+
 fn playtime_answer(week: bool, now: chrono::DateTime<chrono::Local>) -> String {
     let days = if week { 7 } else { 1 };
     let since = (now - chrono::Duration::days(days - 1)).format("%Y-%m-%d").to_string();
@@ -560,7 +591,7 @@ fn playtime_answer(week: bool, now: chrono::DateTime<chrono::Local>) -> String {
     }
     let span = if week { "this week" } else { "today" };
     let total: f64 = per.iter().map(|(_, m)| m).sum();
-    if total < 1.0 {
+    if per.is_empty() {
         return say(format!("No play time {span}."), format!("You haven't played {span}, Sir."));
     }
     per.sort_by(|a, b| b.1.total_cmp(&a.1));
@@ -569,6 +600,9 @@ fn playtime_answer(week: bool, now: chrono::DateTime<chrono::Local>) -> String {
 }
 
 fn spoken_minutes(m: f64) -> String {
+    if m < 1.0 {
+        return "less than a minute".to_string();
+    }
     let m = m.round() as i64;
     match (m / 60, m % 60) {
         (0, m) => format!("{m} minute{}", if m == 1 { "" } else { "s" }),
@@ -957,6 +991,24 @@ not a row
     }
 
     #[test]
+    fn the_current_game_comes_from_the_tracker_without_guessing() {
+        for order in ["What game am I playing right now?", "Which game is running and for how long?",
+            "How long has this game been running?", "How long have I been playing this game?",
+            "Welches Spiel spiele ich gerade?", "Wie lange läuft mein Spiel schon?"] {
+            let road = crate::phrasings::route(order);
+            assert_eq!(road, Some(("games".into(), json!({"action":"playtime","span":"session"}))), "{order}");
+        }
+        for other in ["what am i playing", "what game should i play", "how long has this song been playing", "what game am i playing tomorrow"] {
+            assert!(command(other).is_none(), "{other}");
+        }
+        assert!(session_answer(None).contains("No game detected"));
+        for (seconds, span) in [(12, "less than a minute"), (119, "1 minute"), (5820, "1 hour 37 minutes")] {
+            let answer = session_answer(Some(("Example Game™".into(), std::time::Duration::from_secs(seconds))));
+            assert!(answer.contains("Example Game") && !answer.contains('™') && answer.contains(span), "{answer}");
+        }
+    }
+
+    #[test]
     fn his_words_for_the_games_kit() {
         let action = |s: &str| command(s).map(|v| v["action"].as_str().unwrap_or("").to_string());
         assert_eq!(command("start batman"), Some(json!({"action": "start", "game": "Batman™: Arkham Knight"})));
@@ -1158,6 +1210,8 @@ not a row
         let _one = crate::kit::test_lock();
         let now = chrono::Local::now();
         let today = now.format("%Y-%m-%d").to_string();
+        crate::kit::put("playtime", &format!("{today}|Grand Theft Auto V"), &json!(0.25)).unwrap();
+        assert!(playtime_answer(false, now).contains("less than a minute"));
         crate::kit::put("playtime", &format!("{today}|Grand Theft Auto V"), &json!(95.0)).unwrap();
         crate::kit::put("playtime", "2001-01-01|Old Game", &json!(500.0)).unwrap();
         let said = playtime_answer(false, now);
