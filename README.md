@@ -845,7 +845,8 @@ lyrics, if no music is playing play Party Mix". Change that step there to pick a
 While the words are up, "the party is over", "just the music" or "die Party ist vorbei"
 leaves the music playing and ends the lyrics. "Bring them back" shortly afterwards brings
 the lyrics back. "They're too early", "next style", "use Highlighter" and "rotate the styles"
-work in the show. A song request or a question about a party stays a separate request.
+work in the show. Try "switch to the next style", "turn off the word effects" or
+"turn the word effects back on". A song request or a question about a party stays a separate request.
 
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
 Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays

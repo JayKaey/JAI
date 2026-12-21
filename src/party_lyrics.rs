@@ -122,7 +122,7 @@ fn during_show(said: &str, showing: bool) -> Option<Value> {
         "i dont need the lyrics anymore" | "i dont need the lyrics any more" | "im done with the lyrics" |
         "die party ist vorbei" | "die party ist zu ende" | "party vorbei" | "die feier ist vorbei" | "die party ist aus" |
         "nur noch musik" | "weg mit dem text" | "blende die lyrics aus" => Some(json!({"action":"stop"})),
-        "another style" | "next style" | "change the style" | "try a different style" | "anderer stil" | "nächster stil" =>
+        "another style" | "next style" | "change the style" | "anderer stil" | "nächster stil" =>
             Some(json!({"action":"style","style":"next"})),
         "mix them up" | "keep changing styles" | "rotate the styles" | "go back to changing styles" | "wechsel die stile" =>
             Some(json!({"action":"style","style":"mix"})),
@@ -131,14 +131,20 @@ fn during_show(said: &str, showing: bool) -> Option<Value> {
         "the words are ahead" | "theyre ahead of the song" => shift("lyrics too early"),
         "the words are behind" | "theyre behind the song" => shift("lyrics too late"),
         "more word effects" if said.to_lowercase().contains("no more word effects") => Some(json!({"action":"effects","effects":false})),
-        "turn off the word effects" | "keine worteffekte mehr" => Some(json!({"action":"effects","effects":false})),
-        "bring back the word effects" | "turn the word effects on" | "worteffekte wieder an" => Some(json!({"action":"effects","effects":true})),
+        "keine worteffekte mehr" | "worteffekte aus" | "schalte die worteffekte aus" => Some(json!({"action":"effects","effects":false})),
+        "bring back the word effects" | "worteffekte wieder an" | "schalte die worteffekte wieder ein" => Some(json!({"action":"effects","effects":true})),
+        _ if s.contains("word effects") || s.contains("word-effects") =>
+            choice(&format!("lyrics {s}")).filter(|call| call["action"] == "effects"),
         _ => {
-            if let Some(name) = ["switch to ", "go back to ", "use ", "try ", "wechsel zu ", "nimm "].into_iter().find_map(|p|s.strip_prefix(p)) {
-                let name = name.trim_start_matches("the ").trim_start_matches("den ");
+            if let Some(name) = ["switch to ", "change to ", "go to ", "go back to ", "use ", "try ", "wechsel zu ", "wechsel zum ", "wechsle zum ", "nimm "].into_iter().find_map(|p| s.strip_prefix(p)) {
+                let name = name.strip_prefix("the ").or_else(|| name.strip_prefix("den ")).unwrap_or(name);
                 let style = name.strip_suffix(" style").or_else(|| name.strip_suffix(" stil"))
                     .or_else(|| matches!(name, "highlighter" | "high lighter").then_some(name))?;
-                return Some(json!({"action":"style","style":Kind::named(style)?.name()}));
+                let style = match style {
+                    "next" | "another" | "a different" | "a new" | "nächsten" | "anderen" => "next",
+                    _ => Kind::named(style)?.name(),
+                };
+                return Some(json!({"action":"style","style":style}));
             }
             let rest = ["theyre ", "they are ", "the words are ", "move them ", "shift them ", "make them ", "sie sind ", "die wörter sind ", "schieb sie "]
                 .iter().find_map(|p| s.strip_prefix(p))?;
@@ -155,7 +161,7 @@ fn choice(said: &str) -> Option<Value> {
     const STYLE: &[&str] = &["style", "styles", "look", "looks", "animation", "animations", "effect", "effects", "stil", "stile", "stilen", "animationen", "effekt", "effekte", "effekten"];
     const OFF: &[&str] = &["off", "without", "no", "disable", "deactivate", "stop", "hide", "remove", "aus", "ohne", "keine", "deaktivier", "deaktiviere"];
     const ON: &[&str] = &["on", "with", "enable", "activate", "an", "ein", "mit", "aktivier", "aktiviere"];
-    const WORD: &[&str] = &["word", "words", "special", "wort", "worte", "wörter", "schalt", "schalte"];
+    const WORD: &[&str] = &["word", "words", "special", "back", "wort", "worte", "wörter", "wieder", "schalt", "schalte"];
     const COLOURS: &[&str] = &["colour", "colours", "color", "colors", "farbe", "farben"];
     const CHANGE: &[&str] = &["change", "switch", "next", "another", "different", "other", "new", "wechsle", "wechsel", "ändere", "ändre", "nächste", "nächster", "nächsten", "nächstes", "andere", "anderer", "anderen", "neue", "neuer", "neuen"];
     const SHOW: &[&str] = &["show", "start", "open", "play", "begin", "activate", "starte", "zeig", "zeige", "spiel", "spiele", "aktiviere"];
@@ -452,6 +458,29 @@ mod tests {
         assert_eq!(during_show("No more word effects", true).map(|a|a["effects"].clone()), Some(json!(false)));
         assert_eq!(during_show("Rotate the styles", true).unwrap()["style"], "mix");
         assert_eq!(during_show("They're out of sync", true).unwrap()["action"], "show_timing");
+    }
+
+    #[test]
+    fn a_style_or_word_effect_change_belongs_to_the_active_lyrics() {
+        for (said, args) in [
+            ("Hey Jay, switch to the next style.", json!({"action":"style","style":"next"})),
+            ("Change to a different style", json!({"action":"style","style":"next"})),
+            ("Try a different style", json!({"action":"style","style":"next"})),
+            ("Wechsle bitte zum nächsten Stil", json!({"action":"style","style":"next"})),
+            ("Try the high lighter style", json!({"action":"style","style":"Highlighter"})),
+            ("Turn the word effects back on.", json!({"action":"effects","effects":true})),
+            ("Switch on word effects", json!({"action":"effects","effects":true})),
+            ("Turn off the word effects", json!({"action":"effects","effects":false})),
+            ("Word effects off", json!({"action":"effects","effects":false})),
+            ("Schalte die Worteffekte wieder ein", json!({"action":"effects","effects":true})),
+        ] {
+            assert_eq!(during_show(said, true), Some(args), "{said}");
+            assert_eq!(during_show(said, false), None, "{said}");
+        }
+        for said in ["Switch to Minecraft", "Switch to the next song", "Don't switch to the next style", "Are the word effects on?", "Play Word Effects", "Don't turn the word effects off"] {
+            assert_eq!(during_show(said, true), None, "{said}");
+        }
+        assert_eq!(command("Turn the party lyrics word effects back on"), Some(json!({"action":"effects","effects":true})));
     }
 
     /// What he says reaches them on the fast path, before the music takes "play …" for a song.
