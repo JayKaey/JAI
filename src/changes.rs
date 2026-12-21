@@ -98,6 +98,8 @@ pub const RELEASES: &[Release] = &[
             fixed("Open from the tray", "The 3D print desk and ESP32 workbench now open even if the main window has never been shown."),
             fixed("Spoken filament names", "PLACF and PLA CF now update the PLA-CF spool and leave plain PLA alone."),
             fixed("Board IDs and spool prices", "J.A.I. no longer fills in unknown board IDs or missing prices from a similar request."),
+            better("Filament estimates", "Try another weight or price per kilo on the open estimate. Saved stock stays the same."),
+            fixed("Weighing a spool", "“Wiegt” now needs the empty spool weight, just like “weighs”."),
             fixed("Switch styles by voice", "“Switch to the next style” and “turn the word effects back on” now act on the lyrics."),
             fixed("Keep playing beside the lyrics", "On two screens the game keeps the keyboard when lyrics open. Click the words to use their keys."),
             better("A lighter Highlighter", "When the printed page hides everything behind it, J.A.I. skips that hidden work."),
@@ -1315,7 +1317,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "How far your filament goes",
         what: "Keep one current spool per material. Give its remaining filament weight and the price per kilogram in euros. J.A.I. reads time and weight estimates from slicer comments.",
         say: &["Jay, show my filament stock.", "Jay, my PLA spool has 350 grams left at 20 euros per kilo.", "Jay, check my latest G-code.", "Jay, how much will 45 grams of PLA cost?", "Jay, I used 24 grams of PLA."],
-        know: "Use the filament's net weight. Estimates leave your balance alone. Nothing is sent to the printer.",
+        know: "Use the net weight. With the estimate open, try “It costs 20 euros per kilo” or “What about 30 grams?” within 75 seconds. This leaves saved stock and prices alone.",
     },
     Explanation {
         id: "esp32_design",

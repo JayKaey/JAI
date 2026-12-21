@@ -18,6 +18,9 @@ pub fn printer_open() -> bool {
 pub fn printer_size() -> Option<[f32; 3]> {
     Some(super::lock(&PRINT).as_ref()?.placement?.original)
 }
+pub fn printer_estimate() -> Option<crate::print_job::Estimate> {
+    super::lock(&PRINT).as_ref()?.estimate
+}
 
 pub fn show_print(sheet: Sheet) {
     *super::lock(&PRINT) = Some(Arc::new(sheet));

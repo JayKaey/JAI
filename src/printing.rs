@@ -31,11 +31,12 @@ pub struct Sheet {
     pub answer: String,
     pub body: String,
     pub placement: Option<print_check::Placement>,
+    pub estimate: Option<print_job::Estimate>,
 }
 
 impl Sheet {
     pub fn new(item: impl Into<String>, answer: impl Into<String>, body: impl Into<String>) -> Self {
-        Self { item: item.into(), answer: answer.into(), body: body.into(), placement: None }
+        Self { item: item.into(), answer: answer.into(), body: body.into(), placement: None, estimate: None }
     }
 
     pub fn measured(item: impl Into<String>, fit: print_check::Fit) -> Self {
@@ -87,6 +88,11 @@ pub fn command(s: &str, raw: &str) -> Option<Value> {
         }
     }
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
+    if has(&["kilo", "kg", "gram"]) || s.strip_suffix('g').is_some_and(|p| p.ends_with(' ') || p.ends_with(char::is_numeric)) {
+        if let Some(args) = crate::gui::maker::printer_estimate().and_then(|e| e.follow_up(raw)) {
+            return Some(args);
+        }
+    }
     if has(&["pla-", "placf", "petg", "tpu", "spool", "spule", "filament", " gram", "g of "])
         || s.split_whitespace().any(|word| matches!(word, "pla" | "g"))
     {

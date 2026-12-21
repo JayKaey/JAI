@@ -5,10 +5,12 @@ use regex::Regex;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::LazyLock;
+use std::time::Instant;
 
 const STOCK: &str = "print_spool";
 pub const TYPES: &[&str] = &["PLA", "PETG", "TPU", "PLA-CF"];
 const LABEL: &str = r"(?:p[. -]*l[. -]*a(?:[. -]*c[. -]*f)?|p[. -]*e[. -]*t[. -]*g|t[. -]*p[. -]*u)\.?";
+const PER_KG: &str = r"€?\s*(\d+(?:[.,]\d+)?)\s*(?:€|eur|euros?)?\s*(?:per |pro |/|a )(?:kilo(?:gramm?)?|kg)";
 
 pub fn material(s: &str) -> Option<&'static str> {
     let name = s.trim().to_ascii_uppercase().replace([' ', '.', '-'], "");
@@ -51,18 +53,22 @@ fn number(s: &str) -> Option<f64> {
     s.trim().replace(',', ".").parse::<f64>().ok().filter(|x| (0.0..=1_000_000.0).contains(x))
 }
 
+fn request(text: &str) -> &str {
+    text.trim_start_matches("hey ").trim_start_matches("jai").trim_start_matches("jay").trim_start_matches([',', ' ']).trim_start_matches("please ")
+}
+
 pub fn command(raw: &str) -> Option<Value> {
     static SPOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(
-        r"^(?:my |meine )?({LABEL})[ -](?:spool|roll|rolle|spule) (?:has |weighs |hat |noch |hat noch )?(\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: left| remaining| übrig)?(?:,? (?:empty spool|tare|leerspule)(?: weighs| wiegt)? (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g))?(?: (?:at|kosten?|für|zu) €?(\d+(?:[.,]\d+)?)\s*(?:€|eur|euros?)?\s*(?:per |pro |/|a )(?:kilo(?:gramm?)?|kg))?$"
+        r"^(?:my |meine )?({LABEL})[ -](?:spool|roll|rolle|spule) (?:has |weighs |wiegt |hat |noch |hat noch )?(\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: left| remaining| übrig)?(?:,? (?:empty spool|tare|leerspule)(?: weighs| wiegt)? (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g))?(?: (?:at|kosten?|für|zu) {PER_KG})?$"
     )).unwrap());
     static USE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(
         r"^(i used|log|ich habe|how much (?:will|does|would|is)|do i have enough for|can i print|was kosten|reichen) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: of)? ({LABEL})(?: cost| verbraucht)?$"
     )).unwrap());
     let text = crate::drill::measurements(raw);
-    let s = text.trim_start_matches("hey ").trim_start_matches("jai").trim_start_matches("jay").trim_start_matches([',', ' ']).trim_start_matches("please ");
+    let s = request(&text);
     if let Some(c) = SPOOL.captures(s) {
         let gross = number(&c[2])?;
-        if s.contains("weighs ") && c.get(3).is_none() {
+        if (s.contains("weighs ") || s.contains("wiegt ")) && c.get(3).is_none() {
             return Some(json!({"action":"spools"}));
         }
         let tare = if let Some(v) = c.get(3) { number(v.as_str())? } else { 0.0 };
@@ -74,7 +80,39 @@ pub fn command(raw: &str) -> Option<Value> {
     Some(json!({"action":if used {"used"} else {"quote"}, "material":material(&c[3])?,"grams":number(&c[2])?}))
 }
 
-fn quote(m: &str, grams: f64, stock: Option<Value>) -> String {
+/// A price tried on the open estimate belongs to this calculation alone.
+#[derive(Clone, Copy)]
+pub struct Estimate {
+    material: &'static str,
+    grams: f64,
+    rate: Option<f64>,
+    at: Instant,
+}
+
+impl Estimate {
+    pub fn follow_up(self, raw: &str) -> Option<Value> {
+        if self.at.elapsed() >= crate::just_did::MEANT_FOR {
+            return None;
+        }
+        static RATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(
+            r"^(?:(?:it costs|it['’]s|it is|what about|and at|at|es kostet|das kostet|und bei|bei) )?{PER_KG}$"
+        )).unwrap());
+        static WEIGHT: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+            r"^(?:what about|how about|what if i use|and for|und für|und bei|was kosten) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)$"
+        ).unwrap());
+        let text = crate::drill::measurements(raw);
+        let s = request(&text);
+        let (grams, rate) = if let Some(c) = RATE.captures(s) {
+            (self.grams, Some(number(&c[1])?))
+        } else {
+            (number(&WEIGHT.captures(s)?[1])?, self.rate)
+        };
+        Some(json!({"action":"quote","material":self.material,"grams":grams,"eur_kg":rate}))
+    }
+}
+
+fn quote(m: &str, grams: f64, rate: Option<f64>) -> String {
+    let stock = kit::get(STOCK, m);
     let mut line = format!("{grams:.2} g of {m}.");
     if let Some(left) = stock.as_ref().and_then(|s| s["grams"].as_f64()) {
         let balance = left - grams;
@@ -83,11 +121,13 @@ fn quote(m: &str, grams: f64, stock: Option<Value>) -> String {
         } else {
             line.push_str(&format!(" About {balance:.2} g would remain."));
         }
-        if let Some(eur) = stock.and_then(|s| s["eur_kg"].as_f64()) {
-            line.push_str(&format!(" Material cost about {:.2} EUR.", grams * eur / 1000.));
-        }
     } else {
-        line.push_str(&format!(" For a cost and balance, say “My {m} spool has 350 g left at 20 euros per kilo” with your own values."));
+        line.push_str(&format!(" No {m} weight on record."));
+    }
+    if let Some(eur) = rate.or_else(|| stock.and_then(|s| s["eur_kg"].as_f64())) {
+        line.push_str(&format!(" Material cost about {:.2} EUR at {eur:.2} EUR/kg.", grams * eur / 1000.));
+    } else {
+        line.push_str(" For the cost, tell me the price in euros per kilo.");
     }
     line
 }
@@ -111,19 +151,23 @@ pub fn spool(a: &Value) -> Result<Sheet, String> {
     }
     let m = a["material"].as_str().and_then(material).ok_or("Choose PLA, PETG, TPU or PLA-CF.")?;
     let grams = a["grams"].as_f64().filter(|g| (0.0..=100_000.).contains(g)).ok_or("Give the filament weight in grams.")?;
-    let old = kit::get(STOCK, m);
+    let price = || a["eur_kg"].as_f64().filter(|r| (0.0..=100_000.).contains(r)).ok_or("Give the price in euros per kilogram.");
     if a["action"] == "quote" {
-        return Ok(Sheet::new(
+        let rate = (!a["eur_kg"].is_null()).then(price).transpose()?;
+        let mut sheet = Sheet::new(
             "Filament estimate",
-            quote(m, grams, old),
-            "Stock stays the same until you record actual use. Allow extra for a purge or a restart.",
-        ));
+            quote(m, grams, rate),
+            "Try a price per kilo or ask “What about 30 grams?” Your saved weight and price stay the same. Allow extra for a purge or a restart.",
+        );
+        sheet.estimate = Some(Estimate { material: m, grams, rate, at: Instant::now() });
+        return Ok(sheet);
     }
+    let old = kit::get(STOCK, m);
     let mut rate = old.as_ref().and_then(|s| s["eur_kg"].as_f64());
     let left = match a["action"].as_str() {
         Some("set_spool") => {
             if !a["eur_kg"].is_null() {
-                rate = Some(a["eur_kg"].as_f64().filter(|r| (0.0..=100_000.).contains(r)).ok_or("Give the price in euros per kilogram.")?);
+                rate = Some(price()?);
             }
             grams
         }
@@ -196,7 +240,7 @@ impl Job {
         }
         if let Some(g) = self.total.or(self.grams) {
             lines.push(match self.kind {
-                Some(t) => quote(t, g, kit::get(STOCK, t)),
+                Some(t) => quote(t, g, None),
                 None => format!("{g:.2} g total. Check each spool in the slicer."),
             });
         }
@@ -214,6 +258,8 @@ impl Job {
         let mut sheet = Sheet::new(name, lines.join(" "), format!("{profile}\nOnly slicer estimates were read. Toolpaths are unchecked. Stock is unchanged."));
         if self.profile == Some(false) {
             std::mem::swap(&mut sheet.answer, &mut sheet.body);
+        } else if let (Some(material), Some(grams)) = (self.kind, self.total.or(self.grams)) {
+            sheet.estimate = Some(Estimate { material, grams, rate: None, at: Instant::now() });
         }
         sheet
     }
@@ -261,6 +307,53 @@ mod tests {
             assert!(material(other).is_none());
             assert!(command(&format!("I used 5 grams of {other}")).is_none());
         }
+    }
+
+    #[test]
+    fn estimate_follow_ups_never_change_saved_weights_or_prices() {
+        let _lock = kit::test_lock();
+        let ask = |s| spool(&command(s).unwrap()).unwrap();
+        ask("My PLACF spool has 50 g left");
+        let q = ask("How much will 8 grams of PLA-CF cost?");
+        assert!(q.answer.contains("price in euros") && q.answer.contains("42.00 g"));
+        let mut estimate = q.estimate.unwrap();
+        for price in ["It costs twenty euros per kilo", "Jay, it's €20/kg.", "Und bei 20 Euro pro Kilo?", "20 EUR/kg"] {
+            let trial = spool(&estimate.follow_up(price).unwrap()).unwrap();
+            assert!(trial.answer.contains("0.16 EUR"), "{price}: {}", trial.answer);
+            let again = trial.estimate.unwrap().follow_up("What about thirty grams?").unwrap();
+            let answer = spool(&again).unwrap().answer;
+            assert!(answer.contains("20.00 g") && answer.contains("0.60 EUR"), "{answer}");
+        }
+        for other in ["I paid €12", "What about 30 mm?", "I used 12 g", "40 euros per hour", "It costs -5 euros per kg", "20 dollars per kg", "What about 30 g of PLA?"] {
+            assert!(estimate.follow_up(other).is_none(), "{other}");
+        }
+        let q = ask("How much will 8 grams of PLA-CF cost?");
+        assert!(q.answer.contains("price in euros") && q.answer.contains("42.00 g"));
+        estimate.at -= crate::just_did::MEANT_FOR;
+        assert!(estimate.follow_up("It costs 20 euros per kilo").is_none());
+        ask("My PLA spool has 55 grams left at 19 euros per kilo");
+        let q = ask("How much will 10 grams of PLA cost?").estimate.unwrap();
+        let trial = spool(&q.follow_up("Und bei 24,50 Euro pro kg?").unwrap()).unwrap();
+        assert!(trial.answer.contains("24.50 EUR/kg"));
+        assert!(ask("How much will 10 grams of PLA cost?").answer.contains("0.19 EUR"));
+    }
+
+    #[test]
+    fn estimates_from_one_slicer_material_and_scale_measurements_are_separate() {
+        let _lock = kit::test_lock();
+        let ask = |s| spool(&command(s).unwrap()).unwrap();
+        ask("Meine PLA-Spule wiegt 540 Gramm, Leerspule wiegt 190 Gramm");
+        assert_eq!(command("Meine PLA-Spule wiegt 400 Gramm").unwrap()["action"], "spools");
+        let mut job = Job::default();
+        job.comments(b";filament_type = PLA\n;filament used [g] = 50\n");
+        let q = job.sheet("one.gcode").estimate.unwrap();
+        let result = spool(&q.follow_up("It costs 15 euros per kilo").unwrap()).unwrap();
+        assert!(result.answer.contains("300.00 g") && result.answer.contains("0.75 EUR"), "{}", result.answer);
+        let q = result.estimate.unwrap();
+        assert!(spool(&q.follow_up("Und für 20 Gramm?").unwrap()).unwrap().answer.contains("0.30 EUR"));
+        let mut mixed = Job::default();
+        mixed.comments(b";filament_type = PLA;PETG\n;filament used [g] = 8,5\n");
+        assert!(mixed.sheet("two.gcode").estimate.is_none());
     }
 
     #[test]
