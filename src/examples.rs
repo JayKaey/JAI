@@ -530,6 +530,9 @@ fn tidy(args: Value) -> Value {
 /// taken as written).
 pub fn fitted(text: &str, call: (String, Value), defs: &[Value]) -> Option<(String, Value)> {
     fit(text, call, defs).filter(|(tool, args)| {
+        if tool == crate::printing::TOOL && !crate::print_job::names_spool(text, args) {
+            return false;
+        }
         let taken_back = refused(text, tool, args);
         if taken_back {
             tracing::info!("[EXAMPLES] {tool} {args} is what Sir took back for this sentence: not again");
@@ -544,11 +547,25 @@ fn fit(text: &str, (tool, args): (String, Value), defs: &[Value]) -> Option<(Str
     let words = |value: &str| value.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).map(str::to_string).collect::<HashSet<String>>();
     let mut fitted = serde_json::Map::new();
     for (name, value) in given.iter().filter(|(name, _)| properties.contains_key(*name)) {
+        if tool == crate::printing::TOOL && name == "eur_kg" && !crate::print_job::gave_price(text, value) {
+            continue;
+        }
         let allowed: Vec<&str> = properties[name]["enum"].as_array().into_iter().flatten().filter_map(Value::as_str).collect();
         let Some(written) = value.as_str().filter(|v| !allowed.is_empty() && !allowed.contains(v)) else {
             fitted.insert(name.clone(), value.clone());
             continue;
         };
+        // A hardware ID or material can't be inferred from a similar order.
+        if tool == crate::printing::TOOL && name == "material" {
+            fitted.insert(name.clone(), json!(crate::print_job::material(written)?));
+            continue;
+        }
+        if tool == crate::esp32::TOOL && name == "board" {
+            let id = written.to_ascii_lowercase().replace([' ', '-', '.'], "");
+            let key = crate::circuits::board(written).map_or_else(|| id.strip_prefix("esp32").unwrap_or(&id), |b| b.key);
+            fitted.insert(name.clone(), json!(allowed.into_iter().find(|&v| v == key)?));
+            continue;
+        }
         let own = words(written);
         let mut shared: Vec<(usize, &str)> = allowed.iter().map(|v| (words(v).intersection(&own).count(), *v)).collect();
         shared.sort_by(|a, b| b.0.cmp(&a.0));
@@ -597,6 +614,9 @@ pub fn remembered(text: &str) -> Option<(String, Value)> {
     let said = key(text);
     let mut index = index();
     let (tool, args) = index.learnt.get(&said).filter(|(tool, args)| replayable(tool, args))?.clone();
+    if tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
+        return None;
+    }
     index.last = Some((said, Instant::now()));
     Some((tool, args))
 }
@@ -866,6 +886,31 @@ mod tests {
         assert_eq!(fit("dim the lights a little", json!({"brightness": "low"})), None);
         // A tool without a schema (the fast path's own) is taken as written.
         assert_eq!(fitted("x", ("privacy_board".to_string(), json!({"action": "show"})), &[]), Some(("privacy_board".to_string(), json!({"action": "show"}))));
+    }
+
+    #[test]
+    fn a_maker_call_never_guesses_a_spool_or_board_from_an_example() {
+        let _kit = crate::kit::test_lock();
+        let defs = [crate::printing::definition(), crate::esp32::definition()];
+        let spool = |text: &str, id: &str| fitted(text, (crate::printing::TOOL.into(),
+            json!({"action":"set_spool","material":id,"grams":50,"eur_kg":20})), &defs).map(|(_, a)| a);
+        let said = "My PLACF spool has 50 grams left";
+        let a = spool(said, "PLACF").unwrap();
+        assert_eq!(a["material"], "PLA-CF");
+        assert!(a.get("eur_kg").is_none());
+        assert!(spool(said, "PLA").is_none());
+        assert!(spool(said, "ABS").is_none());
+        for wrong in ["PLA+", "PLA-CF", "PETG", "unknown", "PLA and TPU"] {
+            assert!(spool(&format!("My {wrong} spool has 50 g left"), "PLA").is_none());
+        }
+        let a = spool("Meine PLA-CF-Spule hat noch 50 g zu 20 Euro pro kg", "pla cf").unwrap();
+        assert_eq!(a["eur_kg"], 20);
+        let board = |id: &str| fitted("select my ESP32 board", (crate::esp32::TOOL.into(),
+            json!({"action":"select","board":id})), &defs).map(|(_, a)| a["board"].clone());
+        assert_eq!(board("ESP32-C3"), Some(json!("c3")));
+        assert_eq!(board("esp32:esp32:esp32s3"), Some(json!("s3")));
+        assert!(board("ESP32-S2").is_none());
+        assert!(board("ESP32-C3 or C6").is_none());
     }
 
     /// What the model worked out once is known from then on, replayed without it when that is

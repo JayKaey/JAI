@@ -1119,7 +1119,7 @@ and keep clear of moving and hot parts.
 | "My PLA spool has 350 grams left at 20 euros per kilo" | Records the net weight and optional price. With a scale, try "My PLA spool weighs 540 g, empty spool 190 g". |
 | "Check my latest G-code" | Reads slicer comments for profile, time and filament. He flags mismatched profiles and leaves your stock unchanged. |
 | "How much will 45 grams of PLA cost?" | Uses your price and tells you how much would remain. "I used 24 grams of PLA" records real consumption. |
-| "Show my filament stock" | Lists the current spool for each of PLA, PETG, TPU and PLA-CF. |
+| "Show my filament stock" | Lists the current spool for each of PLA, PETG, TPU and PLA-CF. “PLA CF” and “PLACF” both refer to PLA-CF. |
 | "My first layer is not sticking" | Shows checks for [adhesion](https://help.prusa3d.com/article/first-layer-issues_1804). You can also ask about [warping](https://help.prusa3d.com/article/warping_2011) and [stringing](https://help.prusa3d.com/article/stringing-and-oozing_1805). |
 
 "Latest" searches Downloads and `Documents/JAI Models`. You can give the full path to an

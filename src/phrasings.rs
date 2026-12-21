@@ -580,6 +580,8 @@ mod tests {
             ("Make a 100 by 60 by 30 mm parts tray",crate::printing::TOOL,"tray"),
             ("Will a hundred by sixty by thirty millimeters fit on my printer?",crate::printing::TOOL,"fit"),
             ("My PLA spool has 350 grams left at 20 euros per kilo",crate::printing::TOOL,"set_spool"),
+            ("My PLACF spool has 50 grams left",crate::printing::TOOL,"set_spool"),
+            ("I used 4 grams of P L A C F",crate::printing::TOOL,"used"),
             ("How much will 45 grams of PLA cost?",crate::printing::TOOL,"quote"),
             ("My first layer is not sticking",crate::printing::TOOL,"adhesion"),
             ("Open my ESP32 workbench",crate::esp32::TOOL,"open"),

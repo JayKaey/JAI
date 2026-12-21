@@ -17,7 +17,7 @@ pub fn definition() -> Value {
         "action":{"type":"string","enum":["guide","adhesion","warping","stringing","fit","model","stl","gcode","tray","spools","set_spool","quote","used"]},
         "mm":{"type":"array","description":"Outside width, depth and height in mm","items":{"type":"number"},"minItems":3,"maxItems":3},
         "path":{"type":"string","description":"Named local file. Omit for latest."},
-        "material":{"type":"string","enum":["PLA","PETG","TPU","PLA-CF"]},
+        "material":{"type":"string","enum":print_job::TYPES},
         "grams":{"type":"number"},"eur_kg":{"type":"number"}
     }}}})
 }
@@ -87,7 +87,9 @@ pub fn command(s: &str, raw: &str) -> Option<Value> {
         }
     }
     let has = |words: &[&str]| words.iter().any(|w| s.contains(w));
-    if has(&["pla-", "petg", "tpu", "spool", "spule", "filament"]) || s.split_whitespace().any(|word| word == "pla") {
+    if has(&["pla-", "placf", "petg", "tpu", "spool", "spule", "filament", " gram", "g of "])
+        || s.split_whitespace().any(|word| matches!(word, "pla" | "g"))
+    {
         if let Some(args) = print_job::command(raw) {
             return Some(args);
         }

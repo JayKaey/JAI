@@ -7,11 +7,44 @@ use std::io::{Read, Seek, SeekFrom};
 use std::sync::LazyLock;
 
 const STOCK: &str = "print_spool";
-const TYPES: &[&str] = &["PLA", "PETG", "TPU", "PLA-CF"];
+pub const TYPES: &[&str] = &["PLA", "PETG", "TPU", "PLA-CF"];
+const LABEL: &str = r"(?:p[. -]*l[. -]*a(?:[. -]*c[. -]*f)?|p[. -]*e[. -]*t[. -]*g|t[. -]*p[. -]*u)\.?";
 
-fn material(s: &str) -> Option<&'static str> {
-    let name = s.trim().to_ascii_uppercase().replace("PLA CF", "PLA-CF");
-    TYPES.iter().copied().find(|&t| t == name)
+pub fn material(s: &str) -> Option<&'static str> {
+    let name = s.trim().to_ascii_uppercase().replace([' ', '.', '-'], "");
+    TYPES.iter().copied().find(|t| t.chars().filter(|&c| c != '-').eq(name.chars()))
+}
+
+// A nearby example can supply a different spool. Check both new and learnt
+// model calls against what was actually said before changing any balance.
+pub fn names_spool(text: &str, args: &Value) -> bool {
+    if !matches!(args["action"].as_str(), Some("set_spool" | "used")) {
+        return true;
+    }
+    static NAME: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)\b{LABEL}\b")).unwrap());
+    let mut found = false;
+    for label in NAME.find_iter(text) {
+        let tail = text[label.end()..].to_ascii_lowercase();
+        if tail.starts_with('+')
+            || (tail.starts_with('-') && !["-spule", "-spool", "-roll"].iter().any(|s| tail.starts_with(s)))
+            || material(label.as_str()) != args["material"].as_str()
+        {
+            return false;
+        }
+        found = true;
+    }
+    found
+}
+
+// A model may copy a price from its nearest example even when only the
+// remaining weight was given. Leave the existing price alone in that case.
+pub fn gave_price(text: &str, value: &Value) -> bool {
+    static PRICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(
+        r"€\s*(\d+(?:[.,]\d+)?)|(\d+(?:[.,]\d+)?)\s*(?:€|eur(?:os?)?\b|(?:per |pro |/)(?:kilo(?:gramm?)?|kg)\b)"
+    ).unwrap());
+    let Some(price) = value.as_f64() else { return false };
+    PRICE.captures_iter(&crate::drill::measurements(text))
+        .any(|c| c.get(1).or_else(|| c.get(2)).and_then(|v| number(v.as_str())) == Some(price))
 }
 
 fn number(s: &str) -> Option<f64> {
@@ -19,16 +52,12 @@ fn number(s: &str) -> Option<f64> {
 }
 
 pub fn command(raw: &str) -> Option<Value> {
-    static SPOOL: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"^(?:my |meine )?(pla(?:[ -]cf)?|petg|tpu)[ -](?:spool|roll|rolle|spule) (?:has |weighs |hat |noch |hat noch )?(\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: left| remaining| übrig)?(?:,? (?:empty spool|tare|leerspule)(?: weighs| wiegt)? (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g))?(?: (?:at|kosten?|für|zu) €?(\d+(?:[.,]\d+)?)\s*(?:€|eur|euros?)?\s*(?:per |pro |/|a )(?:kilo(?:gramm?)?|kg))?$"
-    ).unwrap()
-    });
-    static USE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(
-        r"^(i used|log|ich habe|how much (?:will|does|would|is)|do i have enough for|can i print|was kosten|reichen) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: of)? (pla(?:[ -]cf)?|petg|tpu)(?: cost| verbraucht)?$"
-    ).unwrap()
-    });
+    static SPOOL: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(
+        r"^(?:my |meine )?({LABEL})[ -](?:spool|roll|rolle|spule) (?:has |weighs |hat |noch |hat noch )?(\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: left| remaining| übrig)?(?:,? (?:empty spool|tare|leerspule)(?: weighs| wiegt)? (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g))?(?: (?:at|kosten?|für|zu) €?(\d+(?:[.,]\d+)?)\s*(?:€|eur|euros?)?\s*(?:per |pro |/|a )(?:kilo(?:gramm?)?|kg))?$"
+    )).unwrap());
+    static USE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(
+        r"^(i used|log|ich habe|how much (?:will|does|would|is)|do i have enough for|can i print|was kosten|reichen) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: of)? ({LABEL})(?: cost| verbraucht)?$"
+    )).unwrap());
     let text = crate::drill::measurements(raw);
     let s = text.trim_start_matches("hey ").trim_start_matches("jai").trim_start_matches("jay").trim_start_matches([',', ' ']).trim_start_matches("please ");
     if let Some(c) = SPOOL.captures(s) {
@@ -210,6 +239,30 @@ pub fn read(mut file: std::fs::File, name: &str) -> std::io::Result<Sheet> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn spoken_materials_keep_their_own_balances() {
+        let _lock = kit::test_lock();
+        let ask = |s| spool(&command(s).unwrap());
+        ask("My PLA spool has 155 grams left at 20 euros per kilo").unwrap();
+        ask("My PLACF spool has fifty grams left").unwrap();
+        for label in ["PLA-CF", "PLACF", "P L A C F", "P.L.A. C.F.", "PLA CF"] {
+            let a = command(&format!("I used 1 g of {label}")).unwrap();
+            assert_eq!(a["material"], "PLA-CF");
+            spool(&a).unwrap();
+        }
+        assert!(ask("Reichen 45 Gramm PLA-CF?").unwrap().answer.contains("0.00 g"));
+        let plain = ask("How much will 45 grams of PLA cost?").unwrap().answer;
+        assert!(plain.contains("110.00 g") && plain.contains("0.90 EUR"));
+        assert_eq!(command("Meine P.E.T.G.-Spule hat noch 210 Gramm").unwrap()["material"], "PETG");
+        assert_eq!(command("My T P U spool has 325 g left").unwrap()["material"], "TPU");
+        assert!(gave_price("My spool has 30 g left at €24,90", &json!(24.9)));
+        assert!(!gave_price("My spool has 30 g left at €24,90", &json!(30)));
+        for other in ["PLA+", "ABS", "PLA Silk", "PETG-CF", "PLA;PETG"] {
+            assert!(material(other).is_none());
+            assert!(command(&format!("I used 5 grams of {other}")).is_none());
+        }
+    }
+
     #[test]
     fn stock_changes_only_for_measurements_and_real_usage() {
         let _lock = kit::test_lock();
