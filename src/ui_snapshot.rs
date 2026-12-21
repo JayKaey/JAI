@@ -202,7 +202,10 @@ fn fill(band: &mut [[f32; 4]], width: usize, top: usize, mesh: &epaint::Mesh, cl
                 }
                 let mut src = [0.0f32; 4];
                 for (c, s) in src.iter_mut().enumerate() {
-                    *s = colours[0][c] * w0 + colours[1][c] * w1 + colours[2][c] * w2;
+                    // Interpolate differences so a constant channel stays exact. The three
+                    // weights can sum to just under 1 and let light through an opaque page.
+                    let base = colours[0][c];
+                    *s = base + (colours[1][c] - base) * w1 + (colours[2][c] - base) * w2;
                 }
                 if let Some(tex) = flat.or_else(|| texture.map(|t| t.sample(v[0].uv.x * w0 + v[1].uv.x * w1 + v[2].uv.x * w2, v[0].uv.y * w0 + v[1].uv.y * w1 + v[2].uv.y * w2))) {
                     for c in 0..4 {

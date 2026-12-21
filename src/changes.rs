@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-21",
         name: "Making things, everyday questions and lighter games",
         entries: &[
+            fixed("Keep playing beside the lyrics", "On two screens the game keeps the keyboard when lyrics open. Click the words to use their keys."),
+            better("A lighter Highlighter", "When the printed page hides everything behind it, J.A.I. skips that hidden work."),
             new("Centauri 2 print desk", "Check fit, rotate or scale a part, inspect an STL and troubleshoot your first layers.", "print_desk"),
             new("A parts tray to your measurements", "Say the dimensions in words or digits and save a ready-to-slice tray STL.", "print_tray"),
             new("Spools and print costs", "Read slicer estimates, check filament stock and calculate the material cost.", "print_stock"),

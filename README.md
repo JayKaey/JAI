@@ -649,6 +649,8 @@ stand out in the cover, each as light as it takes to look like itself; a song wi
 four sets, with a fade between songs). The words come in short phrases, each word as it is sung.
 Automatic styles change every two to four sung lines in every song, including custom shows and
 genre scenes. A line split into phrases keeps its style. Seeking returns to the same turn.
+When a game is running with multiple monitors, opening the lyrics leaves the keyboard with the game.
+Click the lyrics to use their shortcuts, or control them by voice while you play.
 Fast passages favour styles that keep the words on screen together. Pick a style by name to
 keep it until you choose another (`party_styles.rs`, placed by `gui_party_styles.rs`).
 Of the 74 styles, six are made for the glow and take half the turns in the regular mix.
@@ -680,7 +682,8 @@ rings or bars at Sir (the owner, 2026-12-20: such a box looked pasted onto the s
 - Stomp, Follow Focus: an eye that whips from picture to picture, or follows a page from close by.
 - Hinge, Typeset: words on two walls that fold; a word picked out as in a program that sets type.
 - Highlighter follows the sung words across a printed page. The marker holds during pauses and
-  the whole phrase stays in view. Cutscene gives each phrase a small scene.
+  the whole phrase stays in view. While the page covers the whole screen, J.A.I. skips the
+  lighting and animation hidden behind it. Cutscene gives each phrase a small scene.
 
 His own fifteen:
 

@@ -35,6 +35,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_MAXIMIZED_VERT,
         _NET_WM_STATE_SKIP_PAGER,
         _NET_WM_STATE_SKIP_TASKBAR,
+        _NET_WM_USER_TIME,
         _NET_WM_WINDOW_OPACITY,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DESKTOP,
@@ -193,6 +194,29 @@ pub fn frames_itself(title: &str) {
         let _ = x.conn.change_property32(PropMode::REPLACE, window(win), x.atoms._GTK_FRAME_EXTENTS, AtomEnum::CARDINAL, &[0, 0, 0, 1]);
         let _ = x.conn.flush();
     }
+}
+
+/// A zero user time before the window is mapped tells KWin to leave the keyboard
+/// where it is. Unlike an orb's WM_HINTS, this still allows a click to focus it.
+pub fn open_inactive(title: &str) {
+    let Some(x) = x() else { return };
+    if let Some(win) = hidden_window(x, title) {
+        if let Ok(change) = x.conn.change_property32(PropMode::REPLACE, window(win), x.atoms._NET_WM_USER_TIME, AtomEnum::CARDINAL, &[0]) {
+            let _ = change.check();
+        }
+    }
+}
+
+/// Ask KWin directly. Winit's X11 fullscreen command also calls SetInputFocus.
+pub fn fullscreen_inactive(title: &str) -> Option<bool> {
+    let x = x()?;
+    let hwnd = own_window(title)?;
+    let fullscreen = x.atoms._NET_WM_STATE_FULLSCREEN;
+    let there = property32(x, window(hwnd), x.atoms._NET_WM_STATE).contains(&fullscreen);
+    if !there {
+        wm_state(hwnd, fullscreen, true);
+    }
+    Some(there)
 }
 
 /// His window in front, if one of his is.
@@ -856,6 +880,8 @@ mod tests {
         }
         assert!(super::own_windows().is_empty());
         assert_eq!(super::own_window("J.A.I."), None);
+        super::open_inactive("J.A.I.");
+        assert_eq!(super::fullscreen_inactive("J.A.I."), None);
         assert!(super::displays().is_empty());
         assert_eq!(super::primary_screen().2, 1.0);
         assert!(super::click_through(1, true).is_err());

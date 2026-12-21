@@ -97,13 +97,19 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             party_lyrics::place(m.index);
         }
     }
-    let chosen = party_lyrics::monitor().and_then(|i| monitors.into_iter().find(|m| m.index == i)).filter(|_| !quiet);
+    let monitor = party_lyrics::monitor();
+    let viewport = ViewportId::from_hash_of(("jai_party_lyrics", monitor));
+    let chosen = monitor.and_then(|i| monitors.iter().find(|m| m.index == i)).filter(|_| !quiet);
+    // Decide once per new window. Changing the active hint later recreates it.
+    let beside_game = chosen.is_some() && monitors.len() > 1 && ctx.cumulative_pass_nr_for(viewport) == 0
+        && (crate::vram_guard::game_now().is_some() || crate::hud_feel::game_in_front());
     let builder = ViewportBuilder::default().with_title(party_lyrics::TITLE).with_app_id("jai").with_decorations(false).with_inner_size(vec2(1280.0, 720.0));
     // (A monitor of its own is a window of its own, opened anew there, inset on it, and full
     // screen once it stands there: one made full screen goes where the window manager likes,
     // on KDE the monitor under the pointer. With no monitor known, full screen where it opens;
     // a scripted session's stays a plain window.)
-    let builder = match &chosen {
+    let builder = if beside_game { builder.with_visible(false).with_active(false) } else { builder };
+    let builder = match chosen {
         Some(m) => {
             let (scale, inset) = (super::points_scale(), (m.width().min(m.height()) / 8).max(40));
             builder.with_position(pos2((m.rect[0] + inset) as f32, (m.rect[1] + inset) as f32) / scale).with_inner_size(vec2((m.width() - 2 * inset) as f32, (m.height() - 2 * inset) as f32) / scale)
@@ -113,7 +119,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     let target = chosen.map(|m| m.rect);
     crate::lyric_ear::show(app, rt);
     let (app, rt) = (app.clone(), rt.clone());
-    ctx.show_viewport_deferred(ViewportId::from_hash_of(("jai_party_lyrics", party_lyrics::monitor())), builder, move |ctx, _| {
+    ctx.show_viewport_deferred(viewport, builder, move |ctx, _| {
         crate::crash_guard::guard("party lyrics", || {
             if ctx.input(|i| i.viewport().close_requested() || i.key_pressed(egui::Key::Escape)) {
                 party_lyrics::stop();
@@ -121,7 +127,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
                 return;
             }
             if let Some(rect) = target {
-                fill_monitor(ctx, rect);
+                fill_monitor(ctx, rect, beside_game);
             }
             // (Left and right: the words 50 ms later or earlier in this song, with Shift in every
             // song; Backspace puts them back. D shows how the timing does.)
@@ -177,7 +183,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
                 come,
                 note: &note,
             };
-            egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::BLACK)).show(ctx, |ui| paint(ui.painter(), ui.max_rect(), &shown));
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| paint(ui.painter(), ui.max_rect(), &shown));
             ctx.request_repaint();
         });
     });
@@ -216,13 +222,19 @@ fn worn(want: Option<Look>) -> (Look, Look, f32) {
     (before, look, (since.elapsed().as_secs_f32() / 0.9).min(1.0))
 }
 
-/// The monitor the window was last asked to fill, when, and how many times.
-static ASKED: Mutex<Option<([i32; 4], Instant, u8)>> = Mutex::new(None);
+/// The monitor, when it was last asked to fill it, attempts, and who keeps the keys.
+static ASKED: Mutex<Option<([i32; 4], Instant, u8, bool)>> = Mutex::new(None);
 
 /// Full screen on the monitor `rect` (pixels): asked a moment after the window stands there
 /// (once the window manager has put it there), or sent there first; a few tries a monitor,
 /// never a loop.
-fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
+fn fill_monitor(ctx: &egui::Context, rect: [i32; 4], beside_game: bool) {
+    let first = beside_game && ctx.cumulative_pass_nr() == 0;
+    if first {
+        #[cfg(not(windows))]
+        crate::x11::open_inactive(party_lyrics::TITLE);
+        ctx.send_viewport_cmd(egui::ViewportCommand::Visible(true));
+    }
     // (In the window's own scale, as egui reads and moves it: monitors may differ. A window
     // whose place is not told, as on Wayland itself, is taken to stand there.)
     let (full, outer, scale) = ctx.input(|i| (i.viewport().fullscreen.unwrap_or(false), i.viewport().outer_rect, i.pixels_per_point));
@@ -231,20 +243,39 @@ fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
         (rect[0] as f32..rect[2] as f32).contains(&c.x) && (rect[1] as f32..rect[3] as f32).contains(&c.y)
     });
     let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    let tries = match *asked {
-        Some((r, at, n)) if r == rect => {
+    let (tries, keep_keys) = match *asked {
+        Some((r, at, n, keep)) if r == rect && !first => {
             if n >= 6 || at.elapsed() < std::time::Duration::from_millis(400) {
                 return;
             }
-            n
+            (n, keep)
         }
         _ => {
-            *asked = Some((rect, Instant::now(), 0));
+            *asked = Some((rect, Instant::now(), 0, first));
             return;
         }
     };
     if full && there {
         return;
+    }
+    *asked = Some((rect, Instant::now(), tries + 1, keep_keys));
+    if keep_keys && there {
+        #[cfg(not(windows))]
+        if let Some(done) = crate::x11::fullscreen_inactive(party_lyrics::TITLE) {
+            if done {
+                *asked = Some((rect, Instant::now(), 6, true));
+            }
+            return;
+        }
+        #[cfg(windows)]
+        {
+            crate::win32::run_detached(|| {
+                if let Some(hwnd) = crate::win32::own_window(party_lyrics::TITLE).filter(|&w| !crate::win32::covers_monitor(w)) {
+                    let _ = crate::win32::cover_monitor(hwnd);
+                }
+            });
+            return;
+        }
     }
     let inset = ((rect[2] - rect[0]).min(rect[3] - rect[1]) / 8).max(40);
     ctx.send_viewport_cmd(match (full, there) {
@@ -252,7 +283,6 @@ fn fill_monitor(ctx: &egui::Context, rect: [i32; 4]) {
         (true, _) => egui::ViewportCommand::Fullscreen(false),
         (false, false) => egui::ViewportCommand::OuterPosition(pos2((rect[0] + inset) as f32, (rect[1] + inset) as f32) / scale),
     });
-    *asked = Some((rect, Instant::now(), tries + 1));
 }
 
 /// What stands in the corner: the words' timing while Sir looks at it, else for a moment what he
@@ -284,13 +314,8 @@ fn since_it_opened() -> f32 {
     now.duration_since(since).as_secs_f32()
 }
 
-
 fn paint(p: &Painter, r: Rect, s: &Shown) {
     let come = draw::smooth(s.come);
-    if come < 1.0 {
-        glow::paint(p, r, &s.before, (s.drift, s.now), 1.0);
-    }
-    glow::paint(p, r, &s.look, (s.drift, s.now), come);
     let status = match (s.score, s.title.is_empty(), s.none) {
         (_, true, _) => "Waiting for music",
         (None, _, true) => "No timed lyrics for this song",
@@ -298,7 +323,14 @@ fn paint(p: &Painter, r: Rect, s: &Shown) {
         _ => "",
     };
     let (silent, look) = (Score::default(), s.before.mixed(&s.look, come));
-    styles::paint(p, r, &styles::Scene { score: s.score.unwrap_or(&silent), look: &look, t: s.position, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, artist: s.artist, status });
+    let scene = styles::Scene { score: s.score.unwrap_or(&silent), look: &look, t: s.position, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, artist: s.artist, status };
+    styles::paint(p, r, &scene, || {
+        p.rect_filled(r, 0.0, Color32::BLACK);
+        if come < 1.0 {
+            glow::paint(p, r, &s.before, (s.drift, s.now), 1.0);
+        }
+        glow::paint(p, r, &s.look, (s.drift, s.now), come);
+    });
     if !s.note.is_empty() {
         let ink = holo::theme().ink();
         let at = r.left_bottom() + vec2(24.0, -24.0);
@@ -344,6 +376,36 @@ mod tests {
         let pinned = score_of(&lyrics, Kind::turns("Highlighter"), 83, None);
         assert!(pinned.phrases.iter().all(|p| p.kind == Kind::Highlighter));
         assert_eq!(b, score_of(&lyrics, Kind::turns(""), 83, None));
+    }
+
+    #[test]
+    fn highlighter_skips_only_the_light_its_page_covers() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let lyrics = Lyrics { lines: vec![Line { at: 2.0, text: "The rain rolls away".into(), words: Vec::new() }], source: "a test".into(), placed: true };
+        let mut score = party_styles::score(&lyrics, &[Kind::Highlighter], 1);
+        let end = score.phrases[0].until;
+        use party_styles::Stage::{Left, Whole};
+        for (stage, time, lit) in [(Whole, 0.1, true), (Whole, 2.2, false), (Left, 2.2, true), (Whole, end - 0.1, true), (Whole, end, true)] {
+            score.stage = stage;
+            let scene = styles::Scene { score: &score, look: &party_styles::HAZE, t: time, kick: 0.0, bands: &[0.0; crate::pc_audio::BANDS], acts: true, title: "", artist: "", status: "" };
+            let called = std::cell::Cell::new(false);
+            for size in [(640.0, 360.0), (270.0, 480.0)] {
+                let page = picture(size, |p, r| styles::paint(p, r, &scene, || called.set(true)));
+                assert_eq!(called.get(), lit, "{stage:?} at {time}");
+                if !lit {
+                    let original = picture(size, |p, r| {
+                        p.rect_filled(r, 0.0, Color32::BLACK);
+                        glow::paint(p, r, scene.look, (time, time), 1.0);
+                        styles::paint(p, r, &scene, || {});
+                    });
+                    for y in 0..page.height {
+                        for x in 0..page.width {
+                            assert_eq!(page.pixel(x, y), original.pixel(x, y), "{size:?} at {x},{y}");
+                        }
+                    }
+                }
+            }
+        }
     }
 
     #[test]

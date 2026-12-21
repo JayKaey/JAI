@@ -608,10 +608,28 @@ fn stage(r: Rect, stage: Stage) -> Rect {
     }
 }
 
+/// A phrase stays until the next one arrives. Across a break it fades in its last quarter second.
+fn opacity(score: &Score, phrase: usize, t: f32) -> f32 {
+    let p = &score.phrases[phrase];
+    if score.phrases.get(phrase + 1).is_some_and(|n| n.from - p.until < 0.01) || p.kind == Kind::World && score.between.is_some() {
+        1.0
+    } else {
+        smooth((p.until - t) / 0.25)
+    }
+}
+
 /// Draws a moment of a song: its words in the style of their phrase, or, between phrases, what
 /// waits (`breaks::card`). As one style follows another, the words of the last go out behind the
 /// first of the next: past the eye, back into the dark, aside, or down, as the song has it.
-pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
+pub(super) fn paint(p: &Painter, r: Rect, s: &Scene, background: impl FnOnce()) {
+    // The full page is opaque right to the edges. Save the glow, grain, backdrop and
+    // departing words underneath it only while none of them can show through.
+    let at = s.score.at(s.t);
+    if s.score.stage == Stage::Whole && at.is_some_and(|(i, _)| s.score.phrases[i].kind == Kind::Highlighter && opacity(s.score, i, s.t) == 1.0) {
+        moment(p, r, s, s.t, None);
+        return;
+    }
+    background();
     // (What stands behind a song's whole show, under its words and between them alike.)
     if let Some(backdrop) = s.score.backdrop {
         let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(1e-3);
@@ -619,7 +637,7 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
         backdrops::paint(&mut cx, backdrop);
         cx.out.paint(p);
     }
-    if let Some((phrase, _)) = s.score.at(s.t).filter(|(phrase, _)| *phrase > 0) {
+    if let Some((phrase, _)) = at.filter(|(phrase, _)| *phrase > 0) {
         let (last, now) = (&s.score.phrases[phrase - 1], &s.score.phrases[phrase]);
         let gone = (s.t - now.from) / LEAVES;
         if gone < 1.0 && last.kind != now.kind && now.from - last.until < 0.01 {
@@ -635,7 +653,7 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene) {
         }
     }
     // (Where a word stands alone, the one before it stays until it is seen.)
-    if let Some((phrase, word)) = s.score.at(s.t) {
+    if let Some((phrase, word)) = at {
         let (now, from) = (&s.score.phrases[phrase], s.score.words[word].from);
         let gone = (s.t - from) / 0.09;
         let alone = matches!(now.kind, Kind::Prism | Kind::Echo | Kind::Elastic | Kind::Recoil | Kind::Mosaic | Kind::Typeset | Kind::Clippings);
@@ -677,9 +695,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
     let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score, look: &look, t, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
     match at {
         Some((phrase, _)) => {
-            // (The world of blocks stays to the end of its line where the song's world waits after it.)
-            let stays = score.phrases.get(phrase + 1).is_some_and(|n| n.from - score.phrases[phrase].until < 0.01) || score.phrases[phrase].kind == Kind::World && score.between.is_some();
-            cx.fade = smooth((score.phrases[phrase].until - t) / 0.25).max(if stays { 1.0 } else { 0.0 });
+            cx.fade = opacity(score, phrase, t);
             if let Some((gone, _)) = leaving {
                 cx.fade *= (1.0 - gone).powi(2);
             }
