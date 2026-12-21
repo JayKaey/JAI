@@ -1215,7 +1215,7 @@ mod tests {
 
     #[test]
     fn a_voice_chat_in_front_is_no_game() {
-        assert!(is_game("javaw.exe") && is_game("cs2") && is_game("Cyberpunk2077.exe"));
+        assert!(is_game("javaw.exe") && is_game("cs2") && is_game("Cyberpunk2077.exe") && is_game("savagewind"));
         assert!(!is_game("Discord.exe") && !is_game("firefox.exe") && !is_game("Code.exe"));
         assert!(is_player("Firefox.exe") && is_player("vlc") && !is_player("javaw.exe"));
     }

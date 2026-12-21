@@ -194,8 +194,7 @@ fn resolve_any(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
         .or_else(|| intents::orb_mode_command(clause).map(call("control_orb_mode")))
         .or_else(|| intents::listening_mode_command(clause).map(call("set_listening_mode")))
         // ("Start the metronome and open the console": his beeps, not a program of that name.)
-        .or_else(|| crate::tones::command(&intents::normalize_phrase(clause), clause).map(call(crate::tones::TOOL)))
-        .or_else(|| crate::party_lyrics::command(clause).map(call(crate::party_lyrics::TOOL)))
+        .or_else(|| crate::brain::own_sound_order(clause).map(|(name, args)| Resolved::Call(name, args)))
         .or_else(|| intents::mixer_command(clause).map(call("control_audio_mixer")))
         .or_else(|| intents::internal_view_command(clause).map(call("open_jai_view")))
         .or_else(|| {
@@ -333,6 +332,8 @@ mod tests {
     fn the_metronome_is_his_in_a_compound() {
         let first = |said: &str| plan(said, &idle()).map(|p| (p.calls.len(), p.calls[0].tool));
         assert_eq!(first("Start the metronome and open the console"), Some((2, crate::tones::TOOL)));
+        assert_eq!(first("Play rain sounds and open the console"), Some((2, crate::focus_sounds::TOOL)));
+        assert_eq!(first("Play my last memo and open the console"), Some((2, crate::voice_memos::TOOL)));
         assert_eq!(first("What does dot dot dot, dash dash dash, dot dot dot mean?"), None);
     }
 

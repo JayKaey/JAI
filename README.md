@@ -194,6 +194,15 @@ He stays light: the language engine runs with flash attention and an 8-bit cache
 holds it to the tools it was shown, the speaker and sound recognisers free their memory after ten
 idle minutes, and a window nobody watches draws 2 frames a second.
 
+On GeForce RTX 30 cards Whisper uses flash attention automatically for spoken requests.
+It keeps the same model, languages and audio window. If initialization fails, it retries
+with standard attention. The separate lyric timing engine keeps its original alignment.
+Version 33 of the settings file turns the previous default `whisper_flash_attn: false`
+into automatic selection. Set that key to `false` after the update to force standard
+attention, or `true` to opt in on another device. Remove the key to choose automatically.
+In games the covered board also steps back while J.A.I. speaks. A visible desktop on a
+second monitor keeps its normal speaking animation.
+
 The microphone wakes the listener as each block of sound arrives. He still checks every
 32 ms frame for speech. He loads the three stages of his voice one at a time and keeps
 42 common replies in `models/jai_phrases.cache`. Updates can reuse them when the speech
@@ -817,6 +826,11 @@ It opens on the monitor you work on; "move the party lyrics to my third monitor"
 window) starts it, and its step names the playlist he plays when nothing is playing: "show party
 lyrics, if no music is playing play Party Mix". Change that step there to pick another list.
 
+While the words are up, "the party is over", "just the music" or "die Party ist vorbei"
+leaves the music playing and ends the lyrics. "Bring them back" shortly afterwards brings
+the lyrics back. "They're too early", "next style", "use Highlighter" and "rotate the styles"
+work in the show. A song request or a question about a party stays a separate request.
+
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
 Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays
 (`focus_sounds.rs`: no recording, no internet), fading in on the speaker his voice uses for an
@@ -842,6 +856,10 @@ on the speaker his voice uses and never into a call:
   says where you stand.
 
 "Stop the metronome" (or "the intervals"), or plain "stop", ends any of them.
+
+He also listens for what you mean while a sound is active. "That's too loud" after starting a
+focus sound lowers that sound. "The rain can stop" applies to rain. "I can't keep up" slows
+the running metronome by ten, "practice is over" ends it and "I'm done exercising" ends rounds.
 
 ## Voice memos
 
@@ -1064,6 +1082,95 @@ processor's spare time, so letting the job wait for the game's end is usually qu
 Raspberry Pi's model ran here inside a 12 GB memory limit; on a Pi itself it is not yet tested.
 Desktop settings by word take about 30 milliseconds, and "undo that" as long.
 
+## 3D printing
+
+"Open my 3D print desk" opens a separate window with a first-print checklist. The profile is for
+the [ELEGOO Centauri 2](https://global.elegoo.com/products/centauri-2) with a 256 × 256 × 256 mm
+build volume and a stock 0.4 mm nozzle. Use the profile for the exact printer, plate, nozzle
+and filament in [ELEGOO Slicer](https://eu.elegoo.com/blogs/3d-printer-user-guide/how-to-use-elegoo-slicer).
+Calibrate following the printer's prompts. [Ventilate the workspace](https://www.cdc.gov/niosh/bulletin/2024/safe-3d-printing.html)
+and keep clear of moving and hot parts.
+
+| Try saying | What happens |
+|---|---|
+| "Will 300 by 20 by 20 mm fit my printer?" | Compares the part with the bed and height, tries each face and a 45° turn, then checks room for a 5 mm brim. |
+| "What about 80 percent?" or "What if I lay it flat?" | Rechecks the displayed dimensions. The file stays unchanged. |
+| "Check my latest STL" | Measures it in millimetres. On smaller meshes he also checks edge pairing and estimates enclosed volume where possible. |
+| "Make a 100 by 60 by 30 mm parts tray" | Saves a new open-top STL with 2 mm walls and floor in `Documents/JAI Models`. Those are outside dimensions. |
+| "My PLA spool has 350 grams left at 20 euros per kilo" | Records the net weight and optional price. With a scale, try "My PLA spool weighs 540 g, empty spool 190 g". |
+| "Check my latest G-code" | Reads slicer comments for profile, time and filament. He flags mismatched profiles and leaves your stock unchanged. |
+| "How much will 45 grams of PLA cost?" | Uses your price and tells you how much would remain. "I used 24 grams of PLA" records real consumption. |
+| "Show my filament stock" | Lists the current spool for each of PLA, PETG, TPU and PLA-CF. |
+| "My first layer is not sticking" | Shows checks for [adhesion](https://help.prusa3d.com/article/first-layer-issues_1804). You can also ask about [warping](https://help.prusa3d.com/article/warping_2011) and [stringing](https://help.prusa3d.com/article/stringing-and-oozing_1805). |
+
+"Latest" searches Downloads and `Documents/JAI Models`. You can give the full path to an
+`.stl` (up to 64 MiB) or text `.gcode` instead. Check the original units, supports, brim and
+clearances in the slicer. A bounding box can overestimate the footprint of an irregular part.
+The desk reads estimates only. It never runs G-code or sends a print.
+
+## ESP32 workbench
+
+1. "Detect my ESP32" or "Open the ESP32 workbench". With one positively identified board,
+   he selects it automatically. For a USB bridge or several devices, choose the correct board
+   **and** port. "Use my ESP32-S3", "select ESP32 port 2" and "select ESP32 board auto" work too.
+   You can design and compile without a board attached.
+2. "Show the ESP32 wiring for a DHT22 and an OLED" or "write an ESP32 program for a button
+   and an LED". Choose the parts you actually have. The wiring checklist, source and required
+   libraries come from the same pin assignments. Try "add a button to it", "move the LED to
+   GPIO 27" on a WROOM or "remove the button from it". Review all pins whenever the board changes.
+3. "Save my ESP32 sketch" writes a new project with `Wiring.txt` under `Documents/JAI ESP32`.
+   "Compile my ESP32 sketch" uses Arduino CLI. The serial monitor speed is 115200 baud.
+   "Load my ESP32 sketch" followed by the full path opens an existing `Project/Project.ino`.
+   Review the entire folder, including its other source files. For other modules or custom logic,
+   say "Write a custom ESP32 program …" or "Extend my ESP32 project …" to use the Workshop.
+4. "Prepare the upload to my ESP32" compiles an image for review. Check the code, board and
+   USB device. Disconnect motor power. Close any serial monitor using the port. **Flash**
+   replaces the firmware on the chosen board. Only that button starts the
+   [upload](https://docs.arduino.cc/arduino-cli/commands-reference/arduino-cli_upload).
+   The review expires in five minutes. J.A.I. checks the port again and asks Arduino CLI to
+   verify the upload. A USB bridge without a serial number may look identical after a swap.
+
+**Board profiles** cover [ESP32 DevKitC with WROOM](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32/esp32-devkitc/user_guide.html),
+DOIT DevKit V1, [ESP32-S3 DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32s3/esp32-s3-devkitc-1/user_guide_v1.1.html),
+[ESP32-C3 DevKitM-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c3/esp32-c3-devkitm-1/user_guide.html),
+[ESP32-C6 DevKitC-1](https://docs.espressif.com/projects/esp-dev-kits/en/latest/esp32c6/esp32-c6-devkitc-1/user_guide.html)
+and [Arduino Nano ESP32](https://docs.arduino.cc/tutorials/nano-esp32/cheat-sheet/).
+Nano builds use GPIO numbering. The generated sketches use the D and A labels.
+Check numeric pin constants in imported sketches before using this mode.
+For a Nano upload, connect just one Nano and select its detected port. The DFU uploader
+identifies that model by its USB product ID.
+
+| Module group | Built-in projects and parts |
+|---|---|
+| Controls and lights | Button, LED, potentiometer, photoresistor, passive piezo, WS2812B |
+| Environment | DHT11, DHT22, DS18B20, BME280, BMP280, AHT20, SHT31, BH1750 |
+| Displays and time | SSD1306 and SH1106 I²C OLEDs, DS3231 |
+| Movement and distance | SG90 positional servo, DRV8833 DC motor driver, MPU6050, HC-SR04, VL53L0X |
+| Diagnostics | I²C address scanner |
+
+**Disconnect power before wiring.** Follow the wire list by header label and check the
+specific breakout's pinout and ratings. Use 3.3 V logic and a shared ground. Follow the
+[HC-SR04](https://learn.adafruit.com/distance-measurement-ultrasound-hcsr04?view=all)
+divider and [WS2812B](https://learn.adafruit.com/adafruit-neopixel-uberguide/best-practices/)
+level conversion instructions. Use separate, correctly rated supplies for servos and
+[DC motors](https://learn.adafruit.com/adafruit-drv8833-dc-stepper-motor-driver-breakout-board/pinouts).
+Motor examples wait for a serial command. Test them unloaded.
+
+**Toolchain setup.** Install [Arduino CLI](https://docs.arduino.cc/arduino-cli/installation)
+on the PATH for J.A.I. (Arch package `arduino-cli`). Install the Espressif package and
+libraries once with internet access. With the packages present, generated projects build
+locally on Windows and Linux. These are the versions of the CLI and core used to compile
+the examples, Arduino CLI 1.5.1 and esp32:esp32 4.0.0.
+
+```
+arduino-cli core update-index --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli core install esp32:esp32@4.0.0 --additional-urls https://espressif.github.io/arduino-esp32/package_esp32_index.json
+arduino-cli lib update-index
+arduino-cli lib install --no-deps --no-overwrite "Adafruit BusIO" "Adafruit Unified Sensor" "Adafruit GFX Library" "Adafruit SSD1306" "Adafruit SH110X"
+arduino-cli lib install --no-deps --no-overwrite "Adafruit AHTX0" "Adafruit BMP280 Library" "Adafruit BME280 Library" "Adafruit SHT31 Library" "DHT sensor library" "Adafruit MPU6050"
+arduino-cli lib install --no-deps --no-overwrite "Adafruit NeoPixel" "Adafruit_VL53L0X" "BH1750" "RTClib" "Esp32RmtOneWire" "Esp32RmtDs18b20"
+```
+
 ## Undo
 
 "Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
@@ -1282,11 +1389,12 @@ with: Whisper on the graphics card), `libpulse` (`pactl`: the volume of every ap
 the microphone), `tesseract` with its English and German data (reading the screen),
 `pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
 and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin), `polkit` (`pkexec`: the rights to write a J.A.I.OS stick)
-`webkit2gtk-4.1` (the sign-in window) and `pipewire-audio` (`pw-record`: what the speakers play, for the
-party lyrics and the light that moves with the music); the NVIDIA driver's `nvidia-smi` tells him the video memory:
+`webkit2gtk-4.1` (the sign-in window), `pipewire-audio` (`pw-record` for the
+party lyrics and the light that moves with the music) and `arduino-cli` for the
+[ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 pipewire-audio
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 pipewire-audio arduino-cli
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
@@ -1828,6 +1936,10 @@ Small helpers with no model and no network, in English and German:
 | "Base64 encode my clipboard", "sha256 of my clipboard", "pretty print the JSON in my clipboard", "make my clipboard uppercase", "sort the lines in my clipboard", "count the words in my clipboard" | the result back to the clipboard |
 | "Make me a strong password (with 24 characters)" | 8 to 128 characters, to the clipboard only: never said, shown or logged |
 | "Split 84 euros between 3 with 10 percent tip" | a bill split to the cent |
+| "Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?" | Compares up to six offers by unit price. Try "compare prices 6 x 330 ml for 3 or 2 litres for 3.20" for multipacks. |
+| "I lent Max my charger", "who has my charger?", "Max gave it back" | A local lending list. Say "show my lending history" to include items already returned. |
+| "I borrowed a book from Max", "what do I need to return?", "I gave it back to Max" | Keeps incoming loans separate. He asks for the item if several could match. |
+| "Finish together at 19:00, rice 20 minutes and vegetables 10 minutes" | Works back from the next local finish time. Say "set those start reminders" within ten minutes to add reminders. |
 | "When is golden hour (tomorrow)", "moon phase tonight", "when is the next full moon" | at your home, worked out offline |
 | "When should I go to bed if I have to get up at 6:30", "if I go to bed now, when should I get up" | bedtimes or alarm times in 90-minute cycles of sleep |
 

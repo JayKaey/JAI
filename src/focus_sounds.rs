@@ -268,6 +268,13 @@ fn kind_in(words: &str) -> Option<Kind> {
 /// "the sounds quieter". `s`: the fast path's normalised phrase. "The sounds" alone is the
 /// bed's only while one plays (otherwise it is the mixer's, or the universal stop's).
 pub fn command(s: &str) -> Option<Value> {
+    if matches!(s, "im done focusing" | "my focus session is over" | "the rain can stop" | "the ocean can stop" | "konzentrationszeit vorbei" | "ich bin fertig mit lernen") {
+        let (kind, _) = playing()?;
+        if (s == "the rain can stop" && kind != Kind::Rain) || (s == "the ocean can stop" && kind != Kind::Waves) {
+            return None;
+        }
+        return Some(json!({"action":"stop"}));
+    }
     parse(s).filter(|(_, any_sound)| !any_sound || playing().is_some()).map(|(call, _)| call)
 }
 
@@ -374,6 +381,25 @@ mod tests {
         let seconds: Vec<f32> = sea.chunks(RATE as usize / 2).map(rms).collect();
         let (low, high) = seconds.iter().fold((f32::MAX, 0.0f32), |(l, h), v| (l.min(*v), h.max(*v)));
         assert!(high > 2.5 * low, "the sea swells and falls back: {low:.3} … {high:.3}");
+    }
+
+    #[test]
+    fn a_relative_volume_change_stays_with_the_sound_he_just_started() {
+        let _dock = crate::hud_dock::test_lock();
+        let _one = ONE_BED.lock().unwrap_or_else(|e| e.into_inner());
+        start(Kind::Rain, Duration::from_secs(60));
+        crate::just_did::note(TOOL, &json!({"action":"play", "kind":"rain"}));
+        for (said, action) in [("That's too loud.", "quieter"), ("Mach es lauter!", "louder"), ("Fade it out", "stop")] {
+            assert_eq!(crate::just_did::follow_up(said), Some((TOOL, json!({"action":action}))));
+        }
+        assert_eq!(crate::just_did::follow_up("Make the music quieter"), None);
+        assert_eq!(command("the rain can stop"), Some(json!({"action":"stop"})));
+        assert_eq!(command("the ocean can stop"), None);
+        assert_eq!(command("im done focusing"), Some(json!({"action":"stop"})));
+        stop();
+        assert_eq!(command("im done focusing"), None);
+        assert_eq!(crate::just_did::follow_up("Make it quieter"), None);
+        *bed() = None;
     }
 
     /// A bed fades in, steps back under his voice, follows "quieter" and "louder", and fades out

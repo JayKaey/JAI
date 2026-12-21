@@ -194,10 +194,30 @@ struct Sampler {
     profile: HardwareProfile,
 }
 
+/// Linux sysinfo dispatches one frequency read per core to the global Rayon pool.
+/// The panel needs only the peak. Read the same sysfs counters on the sampler
+/// thread, keeping sysinfo's fallback for machines without cpufreq.
+fn sample_cpu(sys: &mut System) -> u64 {
+    #[cfg(target_os = "linux")]
+    {
+        sys.refresh_cpu_usage();
+        let peak = (0..sys.cpus().len()).filter_map(|i| {
+            std::fs::read_to_string(format!("/sys/devices/system/cpu/cpu{i}/cpufreq/scaling_cur_freq")).ok()?.trim().parse::<u64>().ok()
+        }).max();
+        if let Some(khz) = peak.filter(|n| *n >= 1000) {
+            return khz / 1000;
+        }
+        sys.refresh_cpu_frequency();
+    }
+    #[cfg(not(target_os = "linux"))]
+    sys.refresh_cpu_all();
+    sys.cpus().iter().map(|c| c.frequency()).max().unwrap_or(0)
+}
+
 impl Sampler {
     fn new(profile: HardwareProfile) -> Self {
         let mut sys = System::new();
-        sys.refresh_cpu_all();
+        sys.refresh_cpu_usage();
         sys.refresh_memory();
         let gpu = GpuProbe::detect();
         Self {
@@ -243,7 +263,7 @@ impl Sampler {
     }
 
     fn sample(&mut self) -> SystemTelemetry {
-        self.sys.refresh_cpu_all();
+        let cpu_freq_mhz = sample_cpu(&mut self.sys);
         self.sys.refresh_memory();
         if self.disk_list_refreshed.elapsed() > DISK_LIST_INTERVAL {
             self.disks.refresh_list();
@@ -309,7 +329,7 @@ impl Sampler {
             cpu_cores: cpus.len(),
             cpu_usage_pct: round1(self.sys.global_cpu_usage()),
             cpu_per_core: cpus.iter().map(|c| round1(c.cpu_usage())).collect(),
-            cpu_freq_mhz: cpus.iter().map(|c| c.frequency()).max().unwrap_or(0),
+            cpu_freq_mhz,
             cpu_temp_c,
             ram_used_gb: round2((used / gib) as f32),
             ram_total_gb: round2((total / gib) as f32),

@@ -24,6 +24,13 @@ const CORPORA: [&str; 4] = [
 
 /// Each order by its id, said the one way it was written for.
 const CANON: &[(&str, &str)] = &[
+    ("print.guide", "Open my 3D print desk"),
+    ("print.fit", "Will 100 by 60 by 30 mm fit on my printer?"),
+    ("esp.wire", "Show the ESP32 wiring for a DHT22 and an OLED"),
+    ("loan.out", "I lent Max my charger"),
+    ("loan.in", "What do I need to return?"),
+    ("prices.compare", "Compare prices 500 g for 2 or 1 kg for 3"),
+    ("finish.together", "Finish together at 19:00, rice 20 minutes and soup 35 minutes"),
     // --- the kit, part one
     ("dictation.start", "start dictating"),
     ("dictation.stop", "stop dictating"),
@@ -543,6 +550,44 @@ mod tests {
         for said in ["open the terminal", "change the theme to mono", "dark mode on", "create a new rust project called Forge", "make the text bigger", "what time is it"] {
             assert!(route(said).is_none_or(|(tool, _)| tool != "pc_setting" && tool != "workshop"), "{said}");
         }
+    }
+
+    #[test]
+    fn maker_and_everyday_orders_reach_their_tools() {
+        let _dock=crate::hud_dock::test_lock();
+        let mut errors=Vec::new();
+        for (text,tool,action) in [
+            ("Open my 3D print desk",crate::printing::TOOL,"guide"),
+            ("Check my latest STL",crate::printing::TOOL,"stl"),
+            ("Check my latest G-code",crate::printing::TOOL,"gcode"),
+            ("Will 200 by 40 by 60 mm fit on my printer?",crate::printing::TOOL,"fit"),
+            ("Check this model for printing",crate::printing::TOOL,"model"),
+            ("Make a 100 by 60 by 30 mm parts tray",crate::printing::TOOL,"tray"),
+            ("My PLA spool has 350 grams left at 20 euros per kilo",crate::printing::TOOL,"set_spool"),
+            ("How much will 45 grams of PLA cost?",crate::printing::TOOL,"quote"),
+            ("My first layer is not sticking",crate::printing::TOOL,"adhesion"),
+            ("Open my ESP32 workbench",crate::esp32::TOOL,"open"),
+            ("Select ESP32 board c3",crate::esp32::TOOL,"select"),
+            ("Detect my ESP32",crate::esp32::TOOL,"scan"),
+            ("How do I wire a DHT22 and an OLED to my ESP32?",crate::esp32::TOOL,"wire"),
+            ("Write an ESP 32 program for a button and an LED",crate::esp32::TOOL,"save"),
+            ("Add ESP32 module Button",crate::esp32::TOOL,"add"),
+            ("Compile my ESP32 sketch",crate::esp32::TOOL,"build"),
+            ("Prepare the upload to my ESP32",crate::esp32::TOOL,"upload"),
+            ("I lent Max my charger",crate::loans::TOOL,"lend"),
+            ("Who has my charger?",crate::loans::TOOL,"list"),
+            ("What do I need to return?",crate::loans::TOOL,"list"),
+            ("Ich habe mir ein Buch von Max geliehen",crate::loans::TOOL,"borrow"),
+            ("Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?",crate::unit_price::TOOL,""),
+            ("Finish together at 19:00, rice 20 minutes and soup 35 minutes",crate::finish_together::TOOL,"plan"),
+            ("Set those start reminders",crate::finish_together::TOOL,"accept"),
+        ] {
+            let got=route(text);
+            if !got.as_ref().is_some_and(|(t,a)| t==tool && a["action"].as_str().unwrap_or("")==action) {
+                errors.push(format!("{text} => {got:?}"));
+            }
+        }
+        assert!(errors.is_empty(),"{}",errors.join("\n"));
     }
 
     fn same_road(a: &Option<(String, Value)>, b: &Option<(String, Value)>) -> bool {

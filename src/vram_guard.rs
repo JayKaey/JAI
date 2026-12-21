@@ -21,7 +21,8 @@ use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::{Duration, Instant};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
+#[cfg(not(target_os = "linux"))]
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate};
 use tracing::info;
 
 /// A worker that served a job while dormant (Sir spoke in standby) keeps its engine this long
@@ -353,6 +354,9 @@ const NOT_GAMES: &[&str] = &[
 pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<String> {
     let stem = name.to_ascii_lowercase();
     let stem = stem.trim_end_matches(".exe");
+    if stem == "savagewind" {
+        return Some("Savage Wind".into());
+    }
     let path = exe_path.replace('/', "\\");
     let lower = path.to_ascii_lowercase();
     // (`to_ascii_lowercase` keeps byte offsets, so a hit in `lower` cuts `path` at the same place.)
@@ -360,7 +364,11 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
         .iter()
         .find_map(|f| lower.find(f).map(|at| at + f.len()))
         .and_then(|from| path[from..].split('\\').next().filter(|s| !s.is_empty() && from + s.len() < path.len()).map(str::to_string));
-    let is_listed = listed.iter().any(|g| g.trim().to_ascii_lowercase().trim_end_matches(".exe") == stem);
+    let is_listed = listed.iter().any(|g| {
+        let g = g.trim();
+        let base = g.rsplit_once('.').filter(|(_, ext)| ext.eq_ignore_ascii_case("exe")).map_or(g, |(base, _)| base);
+        base.eq_ignore_ascii_case(stem)
+    });
     // (On Linux Minecraft's program is "java", run from its launcher's own runtime: jai.log
     // 2026-12-07, LabyMod's window read as Sir played.)
     let minecraft = stem == "java" && ["minecraft", "labymod", "lunarclient", "prismlauncher", "multimc", "modrinth"].iter().any(|l| lower.contains(l));
@@ -374,8 +382,12 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
     }))
 }
 
+#[cfg(not(target_os = "linux"))]
+type GameScan = sysinfo::System;
+
 /// The running game, if any: a listed program or one started from a game folder.
-fn detect_game(sys: &mut System, games: &[String]) -> Option<String> {
+#[cfg(not(target_os = "linux"))]
+fn detect_game(sys: &mut GameScan, games: &[String]) -> Option<String> {
     let kind = ProcessRefreshKind::new().with_exe(sysinfo::UpdateKind::OnlyIfNotSet);
     sys.refresh_processes_specifics(ProcessesToUpdate::All, if cfg!(unix) { kind.with_cmd(sysinfo::UpdateKind::OnlyIfNotSet) } else { kind });
     sys.processes().values().find_map(|p| {
@@ -385,6 +397,44 @@ fn detect_game(sys: &mut System, games: &[String]) -> Option<String> {
             game_title(&cmd, wine_program(&cmd)?, games)
         })
     })
+}
+
+// On Linux sysinfo also visits every thread. Recheck the game we found first, and
+// only walk the process leaders when it exits. Never trust a reused pid by itself.
+#[cfg(target_os = "linux")]
+type GameScan = Option<u32>;
+
+#[cfg(target_os = "linux")]
+fn detect_game(last: &mut GameScan, games: &[String]) -> Option<String> {
+    let check = |pid| {
+        let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+        let name = std::fs::read_to_string(dir.join("comm")).ok()?;
+        let exe = std::fs::read_link(dir.join("exe")).unwrap_or_default();
+        let title = game_title(&exe.to_string_lossy(), name.trim(), games).or_else(|| {
+            let program = exe.file_name().unwrap_or_default().to_string_lossy();
+            if !program.is_empty() && !program.starts_with("wine") && program != "java" && !program.ends_with(".exe") {
+                return None;
+            }
+            let args = std::fs::read(dir.join("cmdline")).ok()?;
+            linux_command(&program, &args, games)
+        })?;
+        Some((pid, title))
+    };
+    let (pid, title) = last.take().and_then(check).or_else(|| {
+        std::fs::read_dir("/proc").ok()?.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok()).find_map(check)
+    })?;
+    *last = Some(pid);
+    Some(title)
+}
+
+#[cfg(any(target_os = "linux", test))]
+fn linux_command(program: &str, args: &[u8], games: &[String]) -> Option<String> {
+    let mut args = args.split(|&b| b == 0);
+    let cmd = String::from_utf8_lossy(args.next()?);
+    if program == "java" && args.any(|arg| arg == b"net.minecraft.client.main.Main") {
+        return Some("Minecraft".into());
+    }
+    game_title(&cmd, wine_program(&cmd)?, games)
 }
 
 /// The Windows program a Wine or Proton process runs, from its command's first word: Linux
@@ -409,7 +459,7 @@ fn came_back(away: bool, last_idle: u64, idle: u64) -> (bool, bool) {
 }
 
 async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
-    let mut sys = System::new();
+    let mut sys = GameScan::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let poll = config.poll_secs.max(1);
     // The first tick looks at once.
@@ -426,7 +476,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
             continue;
         }
         let games = config.game_processes.clone();
-        let (found, back) = tokio::task::spawn_blocking(move || (detect_game(&mut sys, &games), sys)).await.unwrap_or_else(|_| (None, System::new()));
+        let (found, back) = tokio::task::spawn_blocking(move || (detect_game(&mut sys, &games), sys)).await.unwrap_or_default();
         sys = back;
         let (decision, changed) = {
             let mut g = guard();
@@ -645,10 +695,16 @@ mod tests {
         // On Linux Minecraft is "java" from its launcher's runtime; another Java program is no game.
         assert_eq!(t("/home/max/.local/share/LabyMod/runtime/java-runtime-epsilon/bin/java", "java").as_deref(), Some("Minecraft"));
         assert_eq!(t("/usr/lib/jvm/java-21-openjdk/bin/java", "java"), None);
+        assert_eq!(t("/opt/games/savagewind", "savagewind").as_deref(), Some("Savage Wind"));
+        assert_eq!(t("", "SavageWind.EXE").as_deref(), Some("Savage Wind"));
+        assert_eq!(t("", "savagewind-launcher"), None);
+        assert_eq!(linux_command("java", b"java\0-Xmx4G\0net.minecraft.client.main.Main\0--demo", &listed).as_deref(), Some("Minecraft"));
+        assert_eq!(linux_command("java", b"java\0-jar\0minecraft-tools.jar", &listed), None);
         // Under Wine or Proton the program is only in the command; the process is a thread's name.
         let wine = r"Z:\run\media\max\Data\EpicGames\Fortnite\FortniteGame\Binaries\Win64\FortniteClient-Win64-Shipping.exe";
         assert_eq!(t("", "GameThread"), None);
         assert_eq!(wine_program(wine).and_then(|name| t(wine, name)).as_deref(), Some("Fortnite"));
+        assert_eq!(linux_command("wine64", format!("{wine}\0-something").as_bytes(), &listed).as_deref(), Some("Fortnite"));
         assert_eq!(t(r"Z:\home\max\Games\Heroic\Hades\Hades.exe", "Hades.exe").as_deref(), Some("Hades"));
         assert_eq!(wine_program(r"C:\windows\system32\explorer.exe").and_then(|name| t(r"C:\windows\system32\explorer.exe", name)), None);
         assert_eq!(wine_program("/usr/bin/kwin_wayland"), None);

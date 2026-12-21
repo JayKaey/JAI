@@ -1,5 +1,12 @@
 {
   "dev": {
+    "print.guide": ["help me with 3D printing", "show the Centauri 2 profile", "Hilfe zum 3D Druck"],
+    "print.fit": ["Can I print 10 x 6 x 3 cm?", "Passt 100 mal 60 mal 30 mm auf mein Druckbett?"],
+    "esp.wire": ["How do I wire an OLED and a DHT 22 to an ESP 32?", "Show my ESP thirty-two wiring for DHT22 and SSD1306"],
+    "loan.out": ["I lent my charger to Max", "Max borrowed my charger"],
+    "loan.in": ["what have I borrowed?", "Was muss ich zurückgeben?"],
+    "prices.compare": ["Which costs less 500 g for 2 or 1 kg for 3?", "Which is cheaper, 500 g for 2 versus 1 kg for 3?"],
+    "finish.together": ["I want dinner ready at 7 pm, rice 20 minutes and soup 35 minutes"],
     "news.country": [
       "Give me an overview of the most important news from Germany",
       "what's the news in Germany?",

@@ -91,6 +91,25 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-21",
+        name: "Making things, everyday questions and lighter games",
+        entries: &[
+            new("Centauri 2 print desk", "Check fit, rotate or scale a part, inspect an STL and troubleshoot your first layers.", "print_desk"),
+            new("A parts tray to your measurements", "Design an open tray in millimetres and save a ready-to-slice STL.", "print_tray"),
+            new("Spools and print costs", "Read slicer estimates, check filament stock and calculate the material cost.", "print_stock"),
+            new("ESP32 workbench", "Choose a board, combine modules and tick off each connection as you wire it.", "esp32_design"),
+            new("ESP32 builds and uploads", "Save code, compile it locally and review the exact board and port before flashing.", "esp32_build"),
+            new("Lent and borrowed", "Keep track of who has your things and what you still need to return.", "item_loans"),
+            new("Compare package prices", "Compare different sizes and multipacks by price per unit.", "unit_prices"),
+            new("Finish together", "Work backwards from one deadline and set a start reminder for each task.", "finish_together"),
+            new("Follow the conversation", "End the lyrics without stopping the music, adjust a sound or change the beat by feel.", "context_orders"),
+            better("Less work behind a game", "A covered desktop takes fewer frames while you talk. The microphone stays ready."),
+            better("Quicker speech recognition", "Whisper uses less graphics memory on GeForce RTX 30 cards while keeping the same speech model."),
+            better("Lighter system checks", "Linux checks the running game first and reads CPU speeds on one thread."),
+            fixed("Quiet audio tails", "Filters settle after sound ends without slowing the next quiet phrase."),
+        ],
+    },
+    Release {
         date: "2026-12-20",
         name: "A lighter J.A.I. and changing party lyrics",
         entries: &[
@@ -1263,6 +1282,69 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "print_desk",
+        title: "Check a print on the Centauri 2",
+        what: "J.A.I. shows the 256 mm print volume from above and in front. He checks a part at full size and with space for a 5 mm brim. A long part may fit diagonally.",
+        say: &["Jay, open my 3D print desk.", "Jay, will 300 by 20 by 20 mm fit my printer?", "Jay, what about 80 percent?", "Jay, check my latest STL.", "Jay, my first layer is not sticking."],
+        know: "He can also measure the open 3D model before export. An STL is read in millimetres. Confirm orientation, supports and clearances in ELEGOO Slicer.",
+    },
+    Explanation {
+        id: "print_tray",
+        title: "Make a printable parts tray",
+        what: "Set outside width, depth and height on the print desk or say them together. The floor and walls are 2 mm thick. A tray 100 by 60 by 30 mm gives you 96 by 56 by 28 mm inside.",
+        say: &["Jay, make a 100 by 60 by 30 mm parts tray."],
+        know: "Find the new STL in Documents/JAI Models. Slice it for your own material and plate.",
+    },
+    Explanation {
+        id: "print_stock",
+        title: "How far your filament goes",
+        what: "Keep one current spool per material. Give its remaining filament weight and the price per kilogram in euros. J.A.I. reads time and weight estimates from slicer comments.",
+        say: &["Jay, show my filament stock.", "Jay, my PLA spool has 350 grams left at 20 euros per kilo.", "Jay, check my latest G-code.", "Jay, how much will 45 grams of PLA cost?", "Jay, I used 24 grams of PLA."],
+        know: "Use the filament's net weight. Estimates leave your balance alone. Nothing is sent to the printer.",
+    },
+    Explanation {
+        id: "esp32_design",
+        title: "Design a circuit with the ESP32 workbench",
+        what: "Scan for an ESP32 or choose a board. Each module adds its connections and code together. Select a wire to mark it done and check each supply with power disconnected.",
+        say: &["Jay, open my ESP32 workbench.", "Jay, detect my ESP32.", "Jay, use an ESP32-S3.", "Jay, show the ESP32 wiring for a DHT22 and an OLED.", "Jay, add a button to it."],
+        know: "An unidentified USB adapter needs your selection. Match the exact board and module labels before wiring. A preview with no board selected is a DevKitC example.",
+    },
+    Explanation {
+        id: "esp32_build",
+        title: "Build and flash an ESP32 sketch",
+        what: "J.A.I. saves the program with Wiring.txt in Documents/JAI ESP32. He can also load the main .ino of an existing sketch. Arduino CLI runs locally and shows its result in the workbench.",
+        say: &["Jay, write an ESP32 program for a button and an LED.", "Jay, move the LED to GPIO 27.", "Jay, compile my ESP32 sketch.", "Jay, prepare the upload to my ESP32."],
+        know: "Review the source, board and USB port. Disconnect motor power. Only the Flash key replaces firmware. Review expires after five minutes.",
+    },
+    Explanation {
+        id: "item_loans",
+        title: "Remember what you lent and borrowed",
+        what: "Keep a list of physical items on loan in either direction. A name alone can close a loan when only one item matches.",
+        say: &["Jay, show my lending list.", "Jay, I lent Max my charger.", "Jay, who has my charger?", "Jay, Max gave it back.", "Jay, what do I need to return?"],
+        know: "If two items match, give the item and the person. The lending history keeps the dates.",
+    },
+    Explanation {
+        id: "unit_prices",
+        title: "Compare offers of different sizes",
+        what: "J.A.I. converts compatible units, includes the number of packs and ranks up to six offers by cost per unit.",
+        say: &["Jay, which is cheaper, 750 g for 2.49 or 1 kg for 3.10?", "Jay, compare prices 6 x 330 ml for 3 or 2 litres for 3.20."],
+        know: "Give all prices in the same currency. Grams go with kilograms, millilitres with litres and centimetres with metres.",
+    },
+    Explanation {
+        id: "finish_together",
+        title: "Time several jobs to finish together",
+        what: "Say when everything should be ready and how long each job takes. J.A.I. puts the longest first, shows the start times and points out any that have passed.",
+        say: &["Jay, finish together at 19:00, rice 20 minutes and vegetables 10 minutes.", "Jay, set those start reminders."],
+        know: "Start times are local. He uses the next occurrence of the finish time. Only a separate request within ten minutes sets reminders.",
+    },
+    Explanation {
+        id: "context_orders",
+        title: "Short follow-ups while something is on",
+        what: "With party lyrics showing, the party can be over while the music keeps playing. Tell him if the words are early or late. After starting a focus sound, tell him if it is too loud.",
+        say: &["Jay, the party is over.", "Jay, bring them back.", "Jay, the words are behind.", "Jay, rotate the styles.", "Jay, make it quieter.", "Jay, I can't keep up."],
+        know: "He checks what is active. The beat changes when the metronome is running. An unrelated change clears a recent reference.",
+    },
     Explanation {
         id: "close_applications",
         title: "Closing all your programs at once",

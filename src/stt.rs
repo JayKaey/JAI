@@ -454,7 +454,7 @@ pub const ON_CARD: &str = "graphics card";
 struct Models {
     cpu: Vec<String>,
     gpu: Vec<String>,
-    flash_attn: bool,
+    flash_attn: Option<bool>,
     gpu_allowed: bool,
     /// What it takes on the card (MB): the model and its buffers.
     gpu_need_mb: u64,
@@ -474,7 +474,8 @@ impl Models {
     /// The engine to hear with at once: the CPU's, ready in about a second as before (the card's
     /// first load takes 10 s and more); the card's follows in the background (`fetch_gpu`).
     fn load(&mut self, settings: &mut Settings) -> Option<WhisperEngine> {
-        let engine = WhisperEngine::load(&self.cpu, self.flash_attn, false, settings).or_else(|| self.wants_gpu(false).then(|| WhisperEngine::load(&self.gpu, self.flash_attn, true, settings)).flatten())?;
+        let engine = WhisperEngine::load(&self.cpu, self.flash_attn.unwrap_or(false), false, settings)
+            .or_else(|| self.wants_gpu(false).then(|| WhisperEngine::on_card(&self.gpu, self.flash_attn, settings)).flatten())?;
         self.in_use(&engine);
         if !engine.gpu {
             self.fetch_gpu(settings);
@@ -494,7 +495,7 @@ impl Models {
         let (tx, rx) = mpsc::channel();
         let (paths, flash_attn, mut settings) = (self.gpu.clone(), self.flash_attn, settings.clone());
         let spawned = std::thread::Builder::new().name("jai-stt-card".into()).spawn(move || {
-            let engine = WhisperEngine::load(&paths, flash_attn, true, &mut settings);
+            let engine = WhisperEngine::on_card(&paths, flash_attn, &mut settings);
             let _ = tx.send(engine.map(|e| (e, settings)));
         });
         if spawned.is_ok() {
@@ -556,7 +557,26 @@ fn first_language(languages: &[String]) -> &'static str {
     allowed.iter().copied().find(|l| *l == "en").or_else(|| allowed.first().copied()).unwrap_or("en")
 }
 
+// Measured with the same full encoder window and multilingual model on RTX 30.
+// Leave other devices and the separate lyric alignment engine on their own settings.
+fn card_attention(choice: Option<bool>, name: &str) -> bool {
+    choice.unwrap_or_else(|| name.contains("GeForce RTX 30"))
+}
+
 impl WhisperEngine {
+    fn on_card(paths: &[String], choice: Option<bool>, settings: &mut Settings) -> Option<Self> {
+        let name = card().map(|(name, _)| name).unwrap_or_default();
+        if card_attention(choice, &name) {
+            let mut candidate = settings.clone();
+            if let Some(engine) = Self::load(paths, true, true, &mut candidate) {
+                *settings = candidate;
+                return Some(engine);
+            }
+            warn!("[STT] Flash attention unavailable. Retrying standard attention.");
+        }
+        Self::load(paths, false, true, settings)
+    }
+
     /// Loads the first model that works and warms it up (also used to re-load after standby).
     fn load(paths: &[String], flash_attn: bool, gpu: bool, settings: &mut Settings) -> Option<Self> {
         let t0 = Instant::now();
@@ -582,7 +602,12 @@ impl WhisperEngine {
         // the last `audio_ctx` per state and language detection reuses it, so a second state
         // pinned to a 3.2 s window makes detection ~3× cheaper than on the main state.
         let warm: Vec<f32> = (0..MIN_SAMPLES).map(|i| ((i as f32) * 0.37).sin() * 0.0005).collect();
-        let _ = run_full(&mut state, &warm, settings, &settings.prompt, Some("en"), None, false, None);
+        if let Err(e) = run_full(&mut state, &warm, settings, &settings.prompt, Some("en"), None, false, None) {
+            if gpu && flash_attn {
+                warn!("[STT] Card warm-up failed: {e}");
+                return None;
+            }
+        }
         // The one-pass decoding reads the language from the main state; the separate
         // detection state is the v22 path's only.
         let detect_state = if settings.languages.len() > 1 && !settings.fast {
@@ -604,7 +629,8 @@ impl WhisperEngine {
             _ => format!("on the CPU, {} threads", settings.threads),
         };
         info!(
-            "[STT] Whisper ready: {path} ({place}, {}, load + warm-up {} ms)",
+            "[STT] Whisper ready: {path} ({place}, {}, {}, load + warm-up {} ms)",
+            if flash_attn { "flash attention" } else { "standard attention" },
             match (settings.fast, settings.beam_size > 1) {
                 (true, true) => format!("one pass, greedy, beam search {} for unsure sentences", settings.beam_size),
                 (true, false) => "one pass, greedy".to_string(),
@@ -1761,9 +1787,19 @@ mod tests {
     /// The card's engine loads beside the CPU's; a load that fails keeps him on the CPU for the
     /// rest of the session, without another try.
     #[test]
+    fn card_attention_is_automatic_only_on_the_measured_family() {
+        assert!(card_attention(None, "NVIDIA GeForce RTX 3060 Ti"));
+        assert!(!card_attention(Some(false), "NVIDIA GeForce RTX 3060 Ti"));
+        for adapter in ["", "Intel", "NVIDIA GeForce GTX 1080", "Radeon RX", "GeForce RTX 2080"] {
+            assert!(!card_attention(None, adapter));
+            assert!(card_attention(Some(true), adapter));
+        }
+    }
+
+    #[test]
     fn a_failed_load_on_the_card_keeps_him_on_the_cpu() {
         let (tx, rx) = mpsc::channel();
-        let mut models = Models { cpu: Vec::new(), gpu: Vec::new(), flash_attn: false, gpu_allowed: true, gpu_need_mb: 0, name: Arc::default(), coming: Some(rx) };
+        let mut models = Models { cpu: Vec::new(), gpu: Vec::new(), flash_attn: None, gpu_allowed: true, gpu_need_mb: 0, name: Arc::default(), coming: Some(rx) };
         assert!(models.arrived().is_none() && models.coming.is_some(), "still loading");
         tx.send(None).unwrap();
         assert!(models.arrived().is_none());

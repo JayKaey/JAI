@@ -85,6 +85,8 @@ mod github_view;
 /// His workshop at work.
 #[path = "gui_workshop.rs"]
 mod workshop_view;
+#[path = "gui_maker.rs"]
+pub(crate) mod maker;
 
 /// Pictures, live cameras and street view.
 #[path = "gui_media.rs"]
@@ -188,8 +190,7 @@ fn context() -> Option<egui::Context> {
 }
 
 fn request_repaint() {
-    // (Beside the party lyrics the board keeps its pace: each of its frames takes a refresh from them.)
-    if crate::party_lyrics::is_on() {
+    if board_steps_back() {
         return request_repaint_soon();
     }
     if let Some(ctx) = context() {
@@ -202,7 +203,7 @@ fn request_repaint() {
 /// becomes one frame instead of one repaint per event.
 fn request_repaint_soon() {
     if let Some(ctx) = context() {
-        let soon = if crate::party_lyrics::is_on() { BESIDE_PARTY } else { Duration::from_millis(16) };
+        let soon = if board_steps_back() { BOARD_PAUSE } else { Duration::from_millis(16) };
         ctx.request_repaint_after_for(soon, ViewportId::ROOT);
         board_due_in(soon);
     }
@@ -5192,7 +5193,7 @@ impl HudApp {
             // of the board, and a frame that long took a refresh from them.)
             let mut p = ui.painter_at(stage);
             p.set_opacity(if self.corner_orb.is_home() { 1.0 } else { 1.0 - self.orb_shown });
-            if p.opacity() > 0.0 && !(crate::party_lyrics::is_on() && self.emblem_unseen()) {
+            if p.opacity() > 0.0 && !(board_steps_back() && crate::wallpaper::out_of_sight()) {
                 self.emblem.paint(&p, screen);
             }
             self.emblem_spot = (frame.centre, frame.radius, frame.rest);
@@ -6822,6 +6823,7 @@ impl HudApp {
         party_view::show(ctx, &self.app, &self.rt);
         duplicates_view::show(ctx);
         workshop_view::show(ctx);
+        maker::show(ctx, &self.rt);
         github_view::show(ctx);
         // The spatial workspace: floating glass windows.
         crate::workspace_canvas::show(ctx, &self.app, &self.rt);
@@ -6861,9 +6863,9 @@ impl HudApp {
         // (The music itself keeps him `moving`; and his speaking or thinking gets no more frames
         // beside the lyrics: every frame of the board takes a refresh from them. Only Sir's own
         // drag on the board does.)
-        let paced = crate::party_lyrics::is_on() && !pointer;
-        let fps = if paced { fps.min(1.0 / BESIDE_PARTY.as_secs_f32()) } else { fps };
-        if paced {
+        let paced = board_steps_back() && !pointer;
+        let fps = if paced { fps.min(1.0 / BOARD_PAUSE.as_secs_f32()) } else { fps };
+        if paced && crate::party_lyrics::is_on() {
             note_pace_beside_party(ctx);
         }
         ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
@@ -6874,29 +6876,33 @@ impl HudApp {
 /// The fastest the HUD ever draws.
 pub const MAX_FPS: f32 = 180.0;
 
-/// How long his board and his orb rest between two frames while the party lyrics show: all his
-/// windows draw on one thread, and every frame of the board took a refresh from the lyrics, so
-/// whatever glides there went in steps (Sir, 2026-12-17: "really laggy").
-const BESIDE_PARTY: Duration = Duration::from_millis(50);
+/// The corner orb draws in the board's frame. While it was out, speaking made the whole
+/// covered desktop redraw at the monitor's refresh rate, overriding the orb's own pace.
+/// Its flight and direct input still ask for their own frames.
+const BOARD_PAUSE: Duration = Duration::from_millis(50);
+
+fn board_steps_back() -> bool {
+    crate::party_lyrics::is_on() || crate::wallpaper::game_covers_emblem()
+}
 
 /// Asks for the next frame of something moving in this window: at once, but on the board
 /// beside the party lyrics at their pace. (The desk clock's minute rolling in asked for every
 /// refresh for a quarter of a second, and the lyrics stuttered at each minute's turn.)
 pub(crate) fn next_frame(ctx: &egui::Context) {
-    if ctx.viewport_id() == ViewportId::ROOT && crate::party_lyrics::is_on() {
-        ctx.request_repaint_after(BESIDE_PARTY);
+    if ctx.viewport_id() == ViewportId::ROOT && board_steps_back() {
+        ctx.request_repaint_after(BOARD_PAUSE);
     } else {
         ctx.request_repaint();
     }
 }
 
-/// Beside the party lyrics, what asked the board for a frame well before `BESIDE_PARTY` (once
+/// Beside the party lyrics, what asked the board for a frame well before `BOARD_PAUSE` (once
 /// a second at most): such frames take the lyrics' refreshes.
 fn note_pace_beside_party(ctx: &egui::Context) {
     static LAST: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
     let now = Instant::now();
     let mut last = lock(&LAST);
-    let soon = last.0.replace(now).is_some_and(|at| now - at < BESIDE_PARTY / 2);
+    let soon = last.0.replace(now).is_some_and(|at| now - at < BOARD_PAUSE / 2);
     if soon && last.1.is_none_or(|told| now - told >= Duration::from_secs(1)) {
         last.1 = Some(now);
         debug!("[HUD] Beside the party the board drew again at once: {:?}", ctx.repaint_causes());
@@ -6907,7 +6913,7 @@ fn note_pace_beside_party(ctx: &egui::Context) {
 /// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, 25
 /// beside a game, 20 beside the party lyrics (`party`).
 fn music_frame(music: bool, unseen: bool, gaming: bool, party: bool) -> Option<Duration> {
-    (music && !unseen).then(|| if party { BESIDE_PARTY } else { Duration::from_millis(if gaming { 40 } else { 16 }) })
+    (music && !unseen).then(|| if party { BOARD_PAUSE } else { Duration::from_millis(if gaming { 40 } else { 16 }) })
 }
 
 /// When the corner orb, out, wants the board's next frame: every one while it flies; as smoothly
@@ -6916,7 +6922,10 @@ fn music_frame(music: bool, unseen: bool, gaming: bool, party: bool) -> Option<D
 /// waits or a timer fills its ring; `aside` a game or the party lyrics, a few frames, lively or
 /// not (egui takes 16 ms off every wait: speaking, it drew at every refresh beside the lyrics).
 fn orb_pace(resting: bool, lively: bool, aside: bool) -> Duration {
-    Duration::from_millis(if !resting { 8 } else if aside { 50 } else if lively { 16 } else { 33 })
+    if resting && aside {
+        return BOARD_PAUSE;
+    }
+    Duration::from_millis(if !resting { 8 } else if lively { 16 } else { 33 })
 }
 
 /// The frames a second he draws for nobody (covered, hidden, or no key or pointer for two
@@ -12171,7 +12180,7 @@ mod tests {
         assert_eq!(music_frame(true, true, false, true), None, "a window covers it");
         assert_eq!(music_frame(true, false, true, false), Some(Duration::from_millis(40)));
         assert_eq!(music_frame(true, false, false, false), Some(Duration::from_millis(16)));
-        assert_eq!(music_frame(true, false, false, true), Some(BESIDE_PARTY), "the party lyrics get the refreshes");
+        assert_eq!(music_frame(true, false, false, true), Some(BOARD_PAUSE), "the party lyrics get the refreshes");
         assert_eq!(music_frame(false, false, false, true), None);
         // The corner orb: every frame in flight; beside a game or the party lyrics their pace,
         // also while he speaks; else smooth while lively.

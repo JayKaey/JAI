@@ -366,6 +366,19 @@ fn parse(s: &str, original: &str, now: Option<What>) -> Option<Value> {
     let ticking = matches!(now, Some(What::Metronome { .. }));
     let beats = |c: &regex::Captures| c.name("beats").and_then(|m| num(m.as_str()));
 
+    if !original.contains(['?', '"', '“', '”']) {
+        match s {
+            "i cant keep up" | "thats too fast" | "the beats too fast" | "das ist zu schnell" | "ich komme nicht mit" if ticking =>
+                return Some(json!({"action":"metronome","step":-10})),
+            "thats too slow" | "the beats too slow" | "das ist zu langsam" if ticking =>
+                return Some(json!({"action":"metronome","step":10})),
+            "practice is over" | "im done practicing" | "genug geübt" if ticking => return Some(json!({"action":"stop"})),
+            "workouts over" | "workout is over" | "im done exercising" | "training beendet" if matches!(now, Some(What::Intervals { .. })) =>
+                return Some(json!({"action":"stop"})),
+            _ => {}
+        }
+    }
+
     // Morse to be read, on the words as they were said.
     static DECODE: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:hey\s+)?(?:jai|jay)[,.!]?\s+)?(?P<verb>what\s+(?:does|is)|what'?s|decode|translate|read|was\s+(?:heißt|bedeutet|ist)|entschlüssele?|übersetze?)\s+(?:the\s+morse(?:\s+code)?\s+)?(?P<code>(?:[.\-·•−–—_/|,;\s]|\b(?:dot|dit|dash|dah|punkt|strich|kurz|lang|slash|space|pause|then|next|dann)\b)+)(?P<tail>mean|in\s+(?:morse(?:\s+code)?|letters|english|text|buchstaben)|from\s+morse(?:\s+code)?)?\s*[?!.]*$")
@@ -491,6 +504,10 @@ mod tests {
             ("Mach das Metronom an", None, json!({"action": "metronome"})),
             ("Faster", ticks, json!({"action": "metronome", "step": 10})),
             ("A bit slower.", ticks, json!({"action": "metronome", "step": -5})),
+            ("I can't keep up.", ticks, json!({"action":"metronome", "step":-10})),
+            ("Das ist zu langsam!", ticks, json!({"action":"metronome", "step":10})),
+            ("Practice is over.", ticks, json!({"action":"stop"})),
+            ("I'm done exercising.", rounds, json!({"action":"stop"})),
             ("Make the metronome faster", None, json!({"action": "metronome", "step": 10})),
             ("Etwas schneller", ticks, json!({"action": "metronome", "step": 5})),
             ("In three four", ticks, json!({"action": "metronome", "beats": 3})),
@@ -524,6 +541,10 @@ mod tests {
         for (said, now) in [
             ("Faster", None),
             ("Slower", rounds),
+            ("I can't keep up", rounds),
+            ("Practice is over", None),
+            ("I'm done exercising", ticks),
+            ("That's too fast?", ticks),
             ("In three four", None),
             ("Stop the beeping", None),
             ("How many rounds are left?", ticks),

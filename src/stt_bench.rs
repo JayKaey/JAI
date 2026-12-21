@@ -242,7 +242,7 @@ fn spoken_commands_keep_his_name() {
         eot: 0,
     };
     let model = models.join("ggml-small.bin").to_string_lossy().replace('\\', "/");
-    let mut engine = WhisperEngine::load(&[model], cfg.whisper_flash_attn, false, &mut s).expect("Whisper loads");
+    let mut engine = WhisperEngine::load(&[model], cfg.whisper_flash_attn.unwrap_or(false), false, &mut s).expect("Whisper loads");
     let wake = crate::wake::WakeWordMatcher::new(&cfg.wake_words, cfg.wake_word_similarity_threshold);
     let same_order = |heard: &str, said: &str| {
         let plain = |t: &str| normalize(&crate::typos::normalize_user_input_typos(&crate::typos::imperative_after_name(t)));

@@ -1512,7 +1512,7 @@ pub fn load_stl(bytes: &[u8]) -> Result<Model, String> {
     let head = String::from_utf8_lossy(&bytes[..bytes.len().min(512)]).to_string();
     let exact_binary = bytes.len() >= 84 && {
         let n = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
-        84 + n.saturating_mul(50) == bytes.len()
+        84usize.saturating_add(n.saturating_mul(50)) == bytes.len()
     };
     let ascii = !exact_binary && head.trim_start().starts_with("solid");
     let mut part = Part { name: "model".into(), ..Part::default() };
@@ -1546,7 +1546,10 @@ pub fn load_stl(bytes: &[u8]) -> Result<Model, String> {
         if bytes.len() < 84 {
             return Err("that STL file is cut short".into());
         }
-        let n = (u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize).min((bytes.len() - 84) / 50);
+        let n = u32::from_le_bytes([bytes[80], bytes[81], bytes[82], bytes[83]]) as usize;
+        if n > (bytes.len() - 84) / 50 {
+            return Err("that STL file is cut short".into());
+        }
         if n > MAX_TRIANGLES {
             return Err(format!("that model has more than {} million triangles; I draw up to that many", MAX_TRIANGLES / 1_000_000));
         }
@@ -1871,6 +1874,12 @@ fn file_name_of(path: &Path) -> String {
 
 /// Binary STL in millimetres, Z up (what slicers expect).
 pub fn export_stl(model: &Model, path: &Path, scale: f32) -> Result<Exported, String> {
+    let (out, size_m) = stl_bytes(model, scale);
+    std::fs::write(path, out).map_err(|e| format!("I couldn't write {}: {e}", path.display()))?;
+    Ok(Exported { path: path.to_path_buf(), triangles: model.triangles(), size_m })
+}
+
+pub(crate) fn stl_bytes(model: &Model, scale: f32) -> (Vec<u8>, [f32;3]) {
     let (m, size) = placed(model, scale);
     let tris = model.triangles();
     let mut out: Vec<u8> = Vec::with_capacity(84 + tris * 50);
@@ -1893,8 +1902,7 @@ pub fn export_stl(model: &Model, path: &Path, scale: f32) -> Result<Exported, St
             out.extend_from_slice(&[0, 0]);
         }
     }
-    std::fs::write(path, out).map_err(|e| format!("I couldn't write {}: {e}", path.display()))?;
-    Ok(Exported { path: path.to_path_buf(), triangles: tris, size_m: size })
+    (out, size)
 }
 
 fn png_bytes(t: &Texture) -> Option<Vec<u8>> {

@@ -202,6 +202,13 @@ impl Biquad {
 
     #[inline]
     pub fn process(&mut self, x: f32) -> f32 {
+        // After a sound ends, feedback can circulate subnormal floats forever.
+        // Settle only a silent input with both delays below -600 dBFS.
+        if x == 0.0 && self.z1.abs() < 1e-30 && self.z2.abs() < 1e-30 {
+            self.z1 = 0.0;
+            self.z2 = 0.0;
+            return 0.0;
+        }
         let y = self.b0 * x + self.z1;
         self.z1 = self.b1 * x - self.a1 * y + self.z2;
         self.z2 = self.b2 * x - self.a2 * y;
@@ -368,6 +375,22 @@ mod tests {
         let mut hp = Biquad::high_pass(80.0, 16_000.0);
         let x: Vec<f32> = (0..16_000).map(|_| hp.process(0.5)).collect();
         assert!(x[8_000..].iter().all(|s| s.abs() < 0.01));
+    }
+
+    #[test]
+    fn silent_filters_settle_and_hear_the_next_quiet_sample() {
+        for mut filter in [Biquad::high_pass(100.0, 16_000.0), Biquad::low_pass(3500.0, 16_000.0)] {
+            let mut fresh = filter;
+            filter.process(0.5);
+            assert_ne!(filter.process(0.0), 0.0, "keep the audible tail");
+            for _ in 0..8000 {
+                assert!(!filter.process(0.0).is_subnormal());
+            }
+            assert_eq!(filter.process(0.0), 0.0);
+            let quiet = filter.process(1e-12);
+            assert_ne!(quiet, 0.0);
+            assert_eq!(quiet, fresh.process(1e-12));
+        }
     }
 
     #[test]

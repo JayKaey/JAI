@@ -78,6 +78,11 @@ pub const TOOLS: &[&str] = &[
     crate::desktop_notes::TOOL,
     crate::docs::TOOL,
     crate::kit_quick::TOOL,
+    crate::loans::TOOL,
+    crate::unit_price::TOOL,
+    crate::finish_together::TOOL,
+    crate::printing::TOOL,
+    crate::esp32::TOOL,
     crate::kit_dev::TOOL,
     crate::feeds::TOOL,
     crate::whatsapp_media::TOOL,
@@ -117,6 +122,11 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // ("Write me a note on my screen" before WhatsApp's "write …".)
         .or_else(|| crate::desktop_notes::command(s, original).map(|a| (crate::desktop_notes::TOOL, a)))
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
+        .or_else(|| crate::printing::command(s, original).map(|a| (crate::printing::TOOL, a)))
+        .or_else(|| crate::esp32::command(s, original).map(|a| (crate::esp32::TOOL, a)))
+        .or_else(|| crate::loans::command(s).map(|a| (crate::loans::TOOL, a)))
+        .or_else(|| crate::unit_price::command(original).map(|a| (crate::unit_price::TOOL, a)))
+        .or_else(|| crate::finish_together::command(s, original).map(|a| (crate::finish_together::TOOL, a)))
         .or_else(|| crate::drill::command(s).map(|a| (crate::drill::TOOL, a)))
         .or_else(|| crate::habits::command(s).map(|a| (crate::habits::TOOL, a)))
         .or_else(|| crate::day_plan::command(s).map(|a| (crate::day_plan::TOOL, a)))
@@ -246,6 +256,11 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::desktop_notes::TOOL => crate::desktop_notes::run(args),
         crate::docs::TOOL => crate::docs::run(args),
         crate::kit_quick::TOOL => crate::kit_quick::run(args).await,
+        crate::loans::TOOL => crate::loans::run(args),
+        crate::unit_price::TOOL => crate::unit_price::run(args),
+        crate::finish_together::TOOL => crate::finish_together::run(&ctx.reminders, args),
+        crate::printing::TOOL => crate::printing::run(args).await,
+        crate::esp32::TOOL => crate::esp_desk::run(ctx, args).await,
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
         crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
         crate::feeds::TOOL => crate::feeds::run(args).await,
@@ -276,6 +291,11 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
             || (name == crate::habits::TOOL && matches!(action, "streak" | "streaks"))
             || (name == crate::day_plan::TOOL && action == "plan")
+            || (name == crate::finish_together::TOOL && action == "plan")
+            || (name == crate::printing::TOOL && crate::printing::only_looks(action))
+            || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
+            || (name == crate::loans::TOOL && action == "history")
+            || name == crate::unit_price::TOOL
             || name == crate::docs::TOOL
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
@@ -291,6 +311,9 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
     // (An order put off is a line in his own store; what it does when it falls due goes
     // through this same door, call by call.)
     only_looks(name, args)
+        || name == crate::loans::TOOL
+        || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
+        || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
         || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")

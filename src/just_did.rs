@@ -2,7 +2,7 @@
 //!
 //! "Show me your live desktop background", and a moment later "throw it on all monitors": the
 //! language model stretched the board across the monitors, because nothing told it what "it"
-//! was. For about a minute after Sir switches something of the interface on or off, a sentence
+//! was. For about a minute after an interface, lyrics or focus sound change, a sentence
 //! that points at it means that thing (`follow_up`):
 //!
 //! * after the live background was switched on, "put it on all monitors", "on every monitor",
@@ -27,10 +27,17 @@ fn re(pattern: &str) -> Regex {
 /// How long "it" means what he just switched.
 pub const MEANT_FOR: Duration = Duration::from_secs(75);
 
-/// The switch of the interface he flipped last: its argument, how it stands, and when.
+/// A recent change supplies the subject of "it" until the next change.
+#[derive(Debug, Clone, PartialEq)]
+enum Subject {
+    Setting(String),
+    Lyrics,
+    Sounds,
+}
+
 #[derive(Debug, Clone, PartialEq)]
 struct Switched {
-    key: String,
+    subject: Subject,
     on: bool,
     at: Instant,
 }
@@ -54,18 +61,21 @@ fn last<R>(f: impl FnOnce(&mut Option<Switched>) -> R) -> R {
     }
 }
 
-/// A call went through that changed something (`ToolContext::execute`): a switch of the
-/// interface is what "it" means from now on; anything else is something else, and "it" no
-/// longer means the switch before it.
+/// Remember the subject of a successful change. An unrelated change clears it.
 pub fn note(tool: &str, args: &Value) {
-    let switch = (tool == "configure_interface").then(|| args.as_object()).flatten().filter(|o| o.len() == 1).and_then(|o| o.iter().next()).and_then(|(key, value)| Some((key.as_str(), value.as_bool()?)));
-    let now = match switch {
-        // (Where the background shows is said of the background: it stays what "it" is.)
-        Some(("background_all_monitors", _)) => Some(Switched { key: "desktop_background".to_string(), on: true, at: Instant::now() }),
-        Some((key, on)) => Some(Switched { key: key.to_string(), on, at: Instant::now() }),
-        None => None,
+    let action = args["action"].as_str().unwrap_or("");
+    let now = match tool {
+        "configure_interface" => args.as_object().filter(|o| o.len() == 1).and_then(|o| {
+            let (key, value) = o.iter().next()?;
+            let on = value.as_bool()?;
+            // Moving the background leaves it the subject.
+            Some(if key == "background_all_monitors" { (Subject::Setting("desktop_background".into()), true) } else { (Subject::Setting(key.clone()), on) })
+        }),
+        crate::party_lyrics::TOOL if matches!(action, "start" | "stop") || crate::party_lyrics::is_on() => Some((Subject::Lyrics, action != "stop")),
+        crate::focus_sounds::TOOL if matches!(action, "play" | "quieter" | "louder") => Some((Subject::Sounds, true)),
+        _ => None,
     };
-    last(|last| *last = now);
+    last(|last| *last = now.map(|(subject, on)| Switched { subject, on, at: Instant::now() }));
 }
 
 /// The switch "it" means now: fresh, and nothing of his own opened or moved since.
@@ -138,7 +148,31 @@ pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
         return interface(json!({"background_all_monitors": false}));
     }
     let it = it?;
-    if it.key == "desktop_background" && it.on {
+    let key = match it.subject {
+        Subject::Lyrics => {
+            if it.on != crate::party_lyrics::is_on() {
+                return None;
+            }
+            if it.on && (IT_OFF.is_match(&s) || matches!(s.as_str(), "turn them off" | "hide them" | "take them down" | "blende sie aus")) {
+                return Some((crate::party_lyrics::TOOL, json!({"action":"stop"})));
+            }
+            // Explicitly skip the default playlist if the listener has since paused the song.
+            return (!it.on && (IT_ON.is_match(&s) || matches!(s.as_str(), "bring them back" | "turn them back on" | "zeige sie wieder")))
+                .then(|| (crate::party_lyrics::TOOL, json!({"action":"start","playlist":""})));
+        }
+        Subject::Sounds => {
+            let action = match s.as_str() {
+                "too loud" | "thats too loud" | "its too loud" | "make it softer" | "make it quieter" | "a little quieter" | "das ist zu laut" | "mach es leiser" => "quieter",
+                "too quiet" | "thats too quiet" | "its too quiet" | "make it louder" | "a little louder" | "das ist zu leise" | "mach es lauter" => "louder",
+                "fade it out" | "fade them out" | "turn them off" => "stop",
+                _ if IT_OFF.is_match(&s) => "stop",
+                _ => return None,
+            };
+            return crate::focus_sounds::playing().map(|_| (crate::focus_sounds::TOOL, json!({"action":action})));
+        }
+        Subject::Setting(key) => key,
+    };
+    if key == "desktop_background" && it.on {
         if IT_ALL.is_match(&s) {
             return interface(json!({"background_all_monitors": true}));
         }
@@ -147,7 +181,7 @@ pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
         }
     }
     if (it.on && IT_OFF.is_match(&s)) || (!it.on && IT_ON.is_match(&s)) {
-        return interface(json!({ it.key.as_str(): !it.on }));
+        return interface(json!({ key.as_str(): !it.on }));
     }
     None
 }
@@ -196,6 +230,20 @@ mod tests {
         for said in ["change the background to blue", "make the background darker", "what is on all monitors"] {
             assert_eq!(follow_up(said), None, "{said}");
         }
+    }
+
+    #[test]
+    fn a_recent_party_can_come_back_without_restarting_the_music() {
+        let _dock = crate::hud_dock::test_lock();
+        note(crate::party_lyrics::TOOL, &json!({"action":"stop"}));
+        for said in ["Turn it back on", "Bring them back.", "Mach das wieder an"] {
+            assert_eq!(follow_up(said), Some((crate::party_lyrics::TOOL, json!({"action":"start","playlist":""}))), "{said}");
+        }
+        for said in ["Should I turn it back on?", "Don't turn them back on", "turn that off"] {
+            assert_eq!(follow_up(said), None);
+        }
+        note("control_music", &json!({"action":"play"}));
+        assert_eq!(follow_up("Bring them back"), None);
     }
 
     #[test]

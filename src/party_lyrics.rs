@@ -75,12 +75,8 @@ static TIMING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{NA
 /// no music is playing play JaysRock" (the playlist as it was said, capitals and all).
 pub fn command(said: &str) -> Option<Value> {
     let s = said.trim().trim_end_matches(['.', '!', '?']).trim();
-    if let Some(c) = SHIFT.captures(s) {
-        let how = c["how"].to_lowercase();
-        let ms: i64 = c.name("ms").and_then(|m| m.as_str().parse().ok()).unwrap_or(if c.name("bit").is_some() { 50 } else { 100 });
-        // (Words that come too late are wanted earlier.)
-        let earlier = ["late", "spät", "earlier", "früher"].iter().any(|w| how.ends_with(w));
-        return Some(json!({ "action": "shift", "ms": if earlier { ms } else { -ms }, "every_song": c.name("all").is_some() }));
+    if let Some(call) = shift(s).or_else(|| during_show(said, is_on())) {
+        return Some(call);
     }
     if let Some(c) = UNSHIFT.captures(s) {
         return Some(json!({ "action": "reset_shift", "every_song": c.name("all").is_some() }));
@@ -99,6 +95,56 @@ pub fn command(said: &str) -> Option<Value> {
         Some(list) => json!({ "action": "start", "playlist": list }),
         None => json!({ "action": "start" }),
     })
+}
+
+fn shift(s: &str) -> Option<Value> {
+    let c = SHIFT.captures(s)?;
+    let how = c["how"].to_lowercase();
+    let ms: i64 = c.name("ms").and_then(|m| m.as_str().parse().ok()).unwrap_or(if c.name("bit").is_some() { 50 } else { 100 });
+    // Words that come too late are wanted earlier.
+    let earlier = ["late", "spät", "earlier", "früher"].iter().any(|w| how.ends_with(w));
+    Some(json!({ "action": "shift", "ms": if earlier { ms } else { -ms }, "every_song": c.name("all").is_some() }))
+}
+
+/// Only the show that's actually up supplies the missing noun. Match the whole
+/// utterance so that a song title, a quote or a future plan stays one.
+fn during_show(said: &str, showing: bool) -> Option<Value> {
+    if !showing || said.contains(['"', '“', '”', '„', '?']) || said.trim_start().starts_with('\'') {
+        return None;
+    }
+    let s = crate::intents::normalize_phrase(said);
+    let s = s.strip_prefix("hey jay ").or_else(|| s.strip_prefix("jay ")).unwrap_or(&s);
+    match s {
+        "the party is over" | "party is over" | "partys over" | "the partys over" | "party over" | "the party is done" |
+        "the party has ended" | "the party is finished" | "thats it for karaoke" | "karaoke is over" |
+        "end the party" | "partys finished" | "thats enough karaoke" | "were done with karaoke" | "karaokes over" |
+        "just the music" | "music only" | "leave just the music" | "hide the words" | "hide the lyrics" | "turn the lyrics off" |
+        "i dont need the lyrics anymore" | "i dont need the lyrics any more" | "im done with the lyrics" |
+        "die party ist vorbei" | "die party ist zu ende" | "party vorbei" | "die feier ist vorbei" | "die party ist aus" |
+        "nur noch musik" | "weg mit dem text" | "blende die lyrics aus" => Some(json!({"action":"stop"})),
+        "another style" | "next style" | "change the style" | "try a different style" | "anderer stil" | "nächster stil" =>
+            Some(json!({"action":"style","style":"next"})),
+        "mix them up" | "keep changing styles" | "rotate the styles" | "go back to changing styles" | "wechsel die stile" =>
+            Some(json!({"action":"style","style":"mix"})),
+        "theyre out of sync" | "the words are out of sync" | "the timings off" | "das timing stimmt nicht" =>
+            Some(json!({"action":"show_timing"})),
+        "the words are ahead" | "theyre ahead of the song" => shift("lyrics too early"),
+        "the words are behind" | "theyre behind the song" => shift("lyrics too late"),
+        "more word effects" if said.to_lowercase().contains("no more word effects") => Some(json!({"action":"effects","effects":false})),
+        "turn off the word effects" | "keine worteffekte mehr" => Some(json!({"action":"effects","effects":false})),
+        "bring back the word effects" | "turn the word effects on" | "worteffekte wieder an" => Some(json!({"action":"effects","effects":true})),
+        _ => {
+            if let Some(name) = ["switch to ", "go back to ", "use ", "try ", "wechsel zu ", "nimm "].into_iter().find_map(|p|s.strip_prefix(p)) {
+                let name = name.trim_start_matches("the ").trim_start_matches("den ");
+                let style = name.strip_suffix(" style").or_else(|| name.strip_suffix(" stil"))
+                    .or_else(|| matches!(name, "highlighter" | "high lighter").then_some(name))?;
+                return Some(json!({"action":"style","style":Kind::named(style)?.name()}));
+            }
+            let rest = ["theyre ", "they are ", "the words are ", "move them ", "shift them ", "make them ", "sie sind ", "die wörter sind ", "schieb sie "]
+                .iter().find_map(|p| s.strip_prefix(p))?;
+            shift(&format!("lyrics {rest}"))
+        }
+    }
 }
 
 /// "Party lyrics in the torque style", "next lyrics style", "party lyrics colours from the cover",
@@ -384,6 +430,28 @@ mod tests {
         for said in ["show the lyrics", "party mode", "party time", "play party music", "what are the lyrics of this party song", "lyrics on"] {
             assert_eq!(command(said), None, "{said}");
         }
+    }
+
+    #[test]
+    fn the_party_is_over_only_while_the_lyrics_are_up() {
+        for said in ["The party is over.", "Hey Jay, the party’s over!", "Party over", "Just the music now", "Die Feier ist vorbei.", "JAI, die Party ist zu Ende!"] {
+            assert_eq!(during_show(said, true), Some(json!({"action":"stop"})), "{said}");
+            assert_eq!(during_show(said, false), None, "{said}");
+        }
+        for said in ["play The Party Is Over", "The party isn't over", "Don't end the party", "Is the party over?", "The party is over?", "When the party is over", "The party is over tomorrow", "Is it true the party is over", "“the party is over”", "they are going to be late", "change the song"] {
+            assert_eq!(during_show(said, true), None, "{said}");
+        }
+        for (said, ms) in [("They're too early.", -100), ("The words are behind", 100), ("Move them 250 ms earlier.", 250), ("Sie sind zu spät", 100)] {
+            assert_eq!(during_show(said, true), Some(json!({"action":"shift","ms":ms,"every_song":false})), "{said}");
+            assert_eq!(during_show(said, false), None);
+        }
+        assert_eq!(during_show("Next style", true).unwrap()["style"], "next");
+        assert_eq!(during_show("Switch to the Highlighter style.", true).unwrap()["style"], "Highlighter");
+        assert_eq!(during_show("Use Highlighter", false), None);
+        assert_eq!(during_show("Switch to Minecraft", true), None);
+        assert_eq!(during_show("No more word effects", true).map(|a|a["effects"].clone()), Some(json!(false)));
+        assert_eq!(during_show("Rotate the styles", true).unwrap()["style"], "mix");
+        assert_eq!(during_show("They're out of sync", true).unwrap()["action"], "show_timing");
     }
 
     /// What he says reaches them on the fast path, before the music takes "play …" for a song.

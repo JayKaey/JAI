@@ -15,7 +15,7 @@ use tracing::{error, info, warn};
 
 pub const CONFIG_FILE: &str = "jai_config.json";
 /// Bump whenever tuned defaults change and old persisted values must be migrated.
-pub const CONFIG_VERSION: u32 = 32;
+pub const CONFIG_VERSION: u32 = 33;
 
 /// His name as the settings list it (`wake::WakeWordMatcher` knows how it is misheard and spelt;
 /// further names may be added here).
@@ -246,8 +246,10 @@ pub struct JaiConfig {
     pub whisper_dynamic_audio_ctx: bool,
     /// Smallest encoder window (frames, 50 per second) used with the dynamic window.
     pub whisper_min_audio_ctx: i32,
-    pub whisper_flash_attn: bool,
-    /// Whisper runs on the graphics card (Vulkan) when there is one and no game runs, with
+    /// Omitted = select attention for the device. True and false force a choice.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub whisper_flash_attn: Option<bool>,
+    /// Whisper runs on the graphics card (Vulkan) when there is room, with
     /// `whisper_gpu_model_path`; on the CPU it keeps `whisper_model_path` (`stt::Models`).
     pub whisper_gpu: bool,
     /// The model on the graphics card; missing, the CPU's model is used there too.
@@ -699,7 +701,7 @@ impl Default for JaiConfig {
             whisper_dynamic_audio_ctx: true,
             // The encoder window follows the clip ((secs / 30 × 1500) + 64 frames); 128 is the floor.
             whisper_min_audio_ctx: 128,
-            whisper_flash_attn: false,
+            whisper_flash_attn: None,
             whisper_gpu: true,
             whisper_gpu_model_path: "models/ggml-large-v3-turbo-q5_0.bin".to_string(),
             whisper_priority_boost: true,
@@ -942,6 +944,10 @@ impl JaiConfig {
             // v32 (Sir, 2026-12-06: his voice "sounds very robotic"): the stock flattening of his
             // pitch is gone; an amount Sir chose himself stays.
             self.voice_f0_flatten = defaults.voice_f0_flatten;
+        }
+        if self.config_version < 33 && self.whisper_flash_attn == Some(false) {
+            // v33: the old off-by-default setting becomes automatic. Keep an existing opt-in.
+            self.whisper_flash_attn = None;
         }
         if self.config_version < 24 {
             // v24 (2026-11-11): his name is J.A.I. ("Jay"). The stock wake words of before leave
@@ -1459,7 +1465,18 @@ mod tests {
             cfg.sanitize();
             assert_eq!(cfg.interface.hud_palette, now);
         }
-        assert_eq!(CONFIG_VERSION, 32);
+        assert_eq!(CONFIG_VERSION, 33);
+    }
+
+    #[test]
+    fn whisper_attention_migrates_the_old_default_and_respects_new_overrides() {
+        for (v, value, expected) in [(32, false, None), (32, true, Some(true)), (33, false, Some(false)), (33, true, Some(true))] {
+            let mut cfg = JaiConfig { config_version: v, whisper_flash_attn: Some(value), ..JaiConfig::default() };
+            cfg.migrate();
+            let text = serde_json::to_string(&cfg).unwrap();
+            assert_eq!(text.contains("whisper_flash_attn"), expected.is_some());
+            assert_eq!(serde_json::from_str::<JaiConfig>(&text).unwrap().whisper_flash_attn, expected);
+        }
     }
 
     /// v32: the stock flattening of his pitch leaves; an amount Sir chose stays.

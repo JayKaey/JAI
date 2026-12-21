@@ -377,7 +377,7 @@ fn unit_secs(word: &str) -> Option<u64> {
 /// "half an hour", "eine halbe Stunde", "an hour and a half", "two and a half hours", "1 hour
 /// and 30 minutes", "anderthalb Stunden", "a quarter of an hour". Between five seconds and a
 /// day.
-fn span_in(w: &[&str]) -> Option<(Duration, Range<usize>)> {
+pub(crate) fn span_in(w: &[&str]) -> Option<(Duration, Range<usize>)> {
     let found = |secs: u64, words: Range<usize>| Some((Duration::from_secs(secs.clamp(5, 24 * 3600)), words));
     for (i, word) in w.iter().enumerate() {
         if *word == "viertelstunde" {

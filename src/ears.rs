@@ -186,6 +186,7 @@ fn plain_order(text: &str) -> bool {
         || music_request(text)
         // ("Throw it on all monitors" a moment after the live background was switched on, and
         // "cancel that" right after an order was put off: his while they mean something.)
+        || crate::brain::own_sound_order(text).is_some()
         || crate::just_did::follow_up(text).is_some()
         || crate::later::cancel_just_made(text).is_some()
         || crate::sound_sense::no_snap(text)
@@ -631,7 +632,7 @@ pub fn is_game_or_voice_chat(process: &str) -> bool {
         "discord", "discordptb", "discordcanary", "teamspeak", "ts3client_win64", "ts3client", "mumble", "guilded", "javaw", "minecraft", "minecraftlauncher",
         "valorant", "valorant-win64-shipping", "cs2", "csgo", "fortniteclient-win64-shipping", "r5apex", "league of legends", "leagueclient", "overwatch",
         "rocketleague", "gta5", "eldenring", "rainbowsix", "cod", "modernwarfare", "destiny2", "dota2", "pubg", "tslgame", "apex", "robloxplayerbeta",
-        "witcher3", "cyberpunk2077", "starfield", "bg3", "helldivers2", "deadlock", "marvelrivals",
+        "witcher3", "cyberpunk2077", "starfield", "bg3", "helldivers2", "deadlock", "marvelrivals", "savagewind",
     ]
     .iter()
     // Short names only exactly ("cod" must not catch VS Code's "code").

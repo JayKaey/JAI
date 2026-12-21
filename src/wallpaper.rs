@@ -1223,6 +1223,12 @@ pub fn out_of_sight() -> bool {
     behind_shell() || OUT_OF_SIGHT.load(Ordering::Acquire)
 }
 
+/// The desktop can stay visible on another monitor while a game has the focus.
+/// Use the last frame's observation here, also from the audio and event threads.
+pub(crate) fn game_covers_emblem() -> bool {
+    GAME.load(Ordering::Acquire) && OUT_OF_SIGHT.load(Ordering::Acquire)
+}
+
 /// Whether the orb is called out of the background: its emblem is `covered` and he listens.
 /// Not listening he does not show himself either (Sir, 2026-11-16): every noise is still
 /// transcribed then, and that read as him thinking.

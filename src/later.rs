@@ -510,6 +510,7 @@ fn reading(text: &str) -> Reading {
 /// Tools that read a time as part of what they are asked: a sentence one of them reads is
 /// understood as a whole, whatever its words are.
 const TIME_IS_THEIRS: &[&str] = &[
+    crate::finish_together::TOOL,
     "reminders", "create_calendar_event", "modify_or_delete_calendar_event", "set_smart_morning_alarm", "sleep_timer", "whenever_rule", "focus_mode", "create_or_update_widget", "set_auto_responder",
     "manage_deep_research", "listening_lock", TOOL,
 ];
