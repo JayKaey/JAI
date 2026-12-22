@@ -142,7 +142,8 @@ fn instruments(cx: &mut Cx, s: &Suit, light: f32, camera: &reactor::Shot) {
     let sec = cx.t as u32;
     readout(cx, &format!("{:02}:{:02}", sec / 60, sec % 60), vec2(0., -0.949 * h.y), 0.056 * unit, 0.5, ICE, light);
     let projection = light * smooth((camera.lens[0] - 1.43) / 0.21) * smooth((camera.deck[3] - 0.84) / 0.16) * smooth((camera.stage[0] - 0.86) / 0.14);
-    if projection > 0.01 && reactor::allocated() && !reactor::failed() {
+    // The queued GL callback allocates and draws both projections on this very frame.
+    if projection > 0.01 && !reactor::failed() {
         for (dir, label) in [(-1., "BREASTPLATE"), (1., "GAUNTLET")] {
             let at = vec2(dir * 0.423 * h.x, -0.577 * h.y);
             readout(cx, label, at, 0.039 * unit, 0.5, ICE, projection);

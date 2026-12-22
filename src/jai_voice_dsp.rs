@@ -573,12 +573,19 @@ pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood) -> Vec<f32> {
     let mut audio = close_mic(&crate::dsp::resample(input, from, MASTER_RATE));
     set_level(&mut audio);
     let rate = MASTER_RATE as f32;
-    let mut eq = StudioEq::new(rate);
-    eq.contour = Bq::peaking(3050., 0.9, 0.9, rate);
-    let mut low_mid = Bq::peaking(285., 0.96, -1.6, rate);
-    let mut comp = Compressor::new(rate);
+    // Lift the fundamental and consonants around the hollow low mids.
+    let mut eq = StudioEq {
+        fundamental: Bq::peaking(142., 0.97, 5.9, rate),
+        mud: Bq::peaking(420., 1.5, -3.9, rate),
+        contour: Bq::peaking(2780., 0.9, 3.8, rate),
+        air: Bq::high_shelf(4200., 2.9, rate),
+        ..StudioEq::new(rate)
+    };
+    let mut low_mid = Bq::peaking(285., 0.96, -1.9, rate);
+    let mut mid = Bq::peaking(775., 1.2, -2.35, rate);
+    let mut comp = Compressor { ratio: 1.85, ..Compressor::new(rate) };
     for s in &mut audio {
-        *s = comp.process(low_mid.process(eq.process(*s)));
+        *s = comp.process(mid.process(low_mid.process(eq.process(*s))));
     }
     energy(audio, mood)
 }
@@ -588,13 +595,17 @@ pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood) -> Vec<f32> {
 /// band passes immediately, even in a quiet consonant between two vowels.
 fn close_mic(audio: &[f32]) -> Vec<f32> {
     use crate::fish_zero_shot_tts::{filter_frames, FFT_SIZE};
+    const STRENGTH: f32 = 1.6;
     let mut peak = [0.0f32; FFT_SIZE / 8 + 1];
     filter_frames(audio, |re, im| {
         for (i, (r, j)) in re.chunks_mut(4).zip(im.chunks_mut(4)).enumerate() {
             let power = r.iter().chain(j.iter()).map(|x| x * x).sum::<f32>();
             let history = peak[i];
-            peak[i] = power.max(history * 0.81);
-            let gain = (power / (power + 0.075 * history + 1e-14)).sqrt().max(if i >= 48 { 0.69 } else { 0.24 });
+            // The peak falls by 10 dB in 158 ms. Normalise the gain to one
+            // for a sustained note and protect soft sibilants above 4.5 kHz.
+            peak[i] = power.max(history * 0.856);
+            let floor = if i >= 48 { 0.63 } else { 0.095 };
+            let gain = ((1. + STRENGTH) * power / (power + STRENGTH * history + 1e-14)).sqrt().clamp(floor, 1.);
             for x in r.iter_mut().chain(j) {
                 *x *= gain;
             }
@@ -842,9 +853,33 @@ mod tests {
         let onset = reply(&fresh);
         let direct = rms(&faded[1_920..start - 1_920]) / rms(&vowel);
         let residue = |x: &[f32]| rms(&x[start + 1_440..start + 3_120]);
-        assert!((0.951..=1.01).contains(&direct), "{direct}");
-        assert!(residue(&faded) < 0.5 * rms(&tail));
+        assert!((0.99..=1.01).contains(&direct), "{direct}");
+        assert!(residue(&faded) < 0.2 * rms(&tail));
         assert!(residue(&onset) > 0.91 * rms(&fresh));
+    }
+
+    #[test]
+    fn private_voice_preserves_a_soft_s_ending_and_the_next_onset() {
+        let hiss = sine(6_750., 0.16, 0.2);
+        let soft = sine(6_750., 0.12, 0.009);
+        let start = hiss.len();
+        let next = start + soft.len();
+        let audio = close_mic(&[hiss.as_slice(), &soft, &hiss].concat());
+        let level = rms(&audio[start + 1_920..next - 1_920]) / rms(&soft);
+        assert!((0.6..0.7).contains(&level), "{level}");
+        assert!(rms(&audio[next + 960..next + 2_880]) > 0.98 * rms(&hiss));
+    }
+
+    #[test]
+    fn private_voice_brings_the_body_and_consonants_forward() {
+        // Quiet input keeps the compressor and de-esser below threshold.
+        let level = |hz| {
+            let sound = master_private(&sine(hz, 0.2, 0.01), MASTER_RATE, Mood::PLAIN);
+            gain_to_db(rms(&sound[2_400..7_200]))
+        };
+        let middle = level(775.);
+        assert!(level(142.) > middle + 5.);
+        assert!(level(2_780.) > middle + 5.);
     }
 
     #[test]

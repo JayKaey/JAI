@@ -249,7 +249,8 @@ Short English replies use [Chatterbox Nano](https://huggingface.co/ResembleAI/ch
 languages and accents use the existing speech engine with [OpenVoice V2](https://github.com/myshell-ai/OpenVoice)
 ([ONNX](https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX)) to carry the tone across.
 The private voice keeps its pitch and plays without simulated room reflections. J.A.I.
-softens the sound trailing each syllable before adjusting the volume.
+reduces lingering sound in each frequency band as a syllable fades. A fresh consonant
+comes through immediately, and soft endings keep their detail.
 Delivery and pronunciation can vary on new sentences. If a model fails, the built-in voice
 can still speak. Choosing a different named voice also bypasses this profile.
 

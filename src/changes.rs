@@ -94,6 +94,9 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-22",
         name: "Private voice, object tracking and music videos",
         entries: &[
+            better_see("A closer voice", "His private voice sounds brighter, with less lingering echo and clearer word endings.", "private_voice"),
+            fixed("German pronunciation", "Short German replies about devices and object locations stay in German."),
+            fixed("Hologram labels", "Open Back in Black mid-song and both labels appear with the armour on the first frame."),
             new("A private voice", "Give J.A.I. a voice from a local sample. His replies sound close, with no added echo.", "private_voice"),
             new("Show me where my mouse is", "Find and highlight objects across cameras. Recall where and when he last saw them.", "room_objects"),
             new("Export a song's party lyrics", "Save the full show with music as a 1080p video in Downloads.", "party_export"),
@@ -1338,7 +1341,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "private_voice",
         title: "A private voice",
-        what: "J.A.I. can use a voice you import for his spoken replies. The voice keeps its pitch and J.A.I. softens lingering room sound. Try a short answer, then something longer or in another language.",
+        what: "J.A.I. can use a voice you import for his spoken replies. He keeps its pitch, brings out consonants and reduces room sound between syllables. Try a short answer, then something longer or in another language.",
         say: &["Jay, what time is it?", "Jay, what's on my calendar today?"],
         know: "Use --voice-import with four to ten seconds of clear speech you have permission to use. The first import downloads the models. The voice stays on this PC. Synthesis is an approximation. The original voice remains available if a model cannot load.",
     },

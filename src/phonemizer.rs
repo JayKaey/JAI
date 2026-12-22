@@ -531,20 +531,22 @@ const GERMAN_STRONG: &[&str] = &[
     "immer", "nie", "etwas", "nichts", "alles", "vom", "zum", "zur", "beim", "aus", "bei", "nach", "vor", "seit", "ohne", "gegen",
     "durch", "wieder", "mehr", "weniger", "ganz", "gibt", "geht", "mache", "machen", "gehen", "kommen", "sagen", "der", "das", "diese",
     "dieser", "dieses", "nächste", "nächsten", "naechste", "welche", "welcher", "hallo", "tschüss", "guten", "abend", "nacht", "woche",
+    "bereit", "liegt", "neben", "rechts", "eingeschaltet", "ausgeschaltet",
 ];
 /// German words that are also English (they count only beside unambiguous German).
 const GERMAN_WEAK: &[&str] = &[
     "die", "was", "will", "so", "also", "in", "am", "an", "man", "war", "bin", "den", "um", "da", "ja", "hand", "kind", "rat", "hat", "gut", "bald", "ins",
     "dir", "mach",
 ];
-/// German content words JAI says inside English sentences (school, gym, calendar, people).
+/// German content words JAI says inside English sentences (school, gym, calendar, people, devices).
 const GERMAN_TERMS: &[&str] = &[
     "mathematik", "mathe", "geschichte", "klausur", "klausuren", "probeklausur", "klassenarbeit", "hausaufgaben", "hausaufgabe", "stundenplan",
     "vertretung", "vertretungsplan", "freistunde", "entfall", "ausfall", "unterricht", "leistungskurs", "grundkurs", "lk", "gk", "physik", "chemie",
     "biologie", "erdkunde", "geographie", "informatik", "kunst", "musik", "deutsch", "englisch", "französisch", "franzoesisch", "spanisch", "latein",
-    "ethik", "politik", "wirtschaft", "philosophie", "pädagogik", "sozialkunde", "beine", "arme", "brust", "rücken", "schultern", "bauch", "uhr",
+    "ethik", "politik", "wirtschaft", "philosophie", "pädagogik", "sozialkunde", "beine", "arme", "brust", "rücken", "schultern", "bauch",
     "herr", "frau", "straße", "strasse", "termin", "termine", "zahnarzt", "arzt", "schule", "lehrer", "lehrerin", "klasse", "raum", "kalender",
     "geburtstag", "abitur", "abi", "stunde", "stunden", "minuten", "mittagspause", "sporthalle", "turnhalle",
+    "systeme", "maus", "tastatur", "schreibtisch", "kamera", "schalter", "wohnzimmer",
 ];
 
 fn word_key(word: &str) -> String {
@@ -1042,6 +1044,17 @@ mod tests {
         assert!(sentence_is_german("Morgen um 16 Uhr hast du Mathe."));
         assert!(!sentence_is_german("You have Mathematik and Geschichte tomorrow."));
         assert!(!sentence_is_german("I will die on that hill, man."));
+    }
+
+    #[test]
+    fn german_device_replies_stay_in_one_language() {
+        for text in ["Alle Systeme sind bereit.", "Die Maus liegt rechts neben der Tastatur.", "Die Kamera ist eingeschaltet.", "Das Licht ist aus."] {
+            assert_eq!(sentence_language(text), Lang::De, "{text}");
+        }
+        for text in ["Your mouse is next to the keyboard.", "The camera is on.", "I found two links.", "The batteries will die soon."] {
+            assert_eq!(sentence_language(text), Lang::En, "{text}");
+            assert_eq!(language_runs(text), vec![(Lang::En, text.to_owned())]);
+        }
     }
 
     #[test]
