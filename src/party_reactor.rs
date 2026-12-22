@@ -5,16 +5,12 @@ mod model;
 #[path = "reactor_hologram.rs"]
 mod projection;
 
-use super::{world, Cx, Rect};
+use super::super::projection::{self as cinema, Pictures, Projector, Slot};
 use crate::mc_render::{as_bytes, bloom, Fbo, Program, Target, DOWN_FS, SCREEN_VS, UP_FS};
-use eframe::{
-    egui, egui_glow,
-    glow::{self, HasContext},
-};
-use std::{cell::RefCell, sync::Arc};
+use eframe::glow::{self, HasContext};
 
 #[derive(Clone, Copy)]
-pub(super) struct Shot {
+pub(crate) struct Shot {
     pub lens: [f32; 4],  // aspect, projected radius, centre in clip space
     pub pose: [f32; 4],  // pitch, yaw, roll, separation
     pub drive: [f32; 4], // time, charge, impulse, heat
@@ -22,36 +18,10 @@ pub(super) struct Shot {
     pub deck: [f32; 4],  // half span, projector height, model scale, deployment
 }
 
-struct Pictures {
-    scene: Fbo,
-    pyramid: Vec<Fbo>,
-}
+thread_local! { static STATE: Slot<Renderer> = const { Slot::new(None) }; }
+pub(crate) const STAGE: Projector<Renderer> = Projector(&STATE);
 
-impl Pictures {
-    unsafe fn free(self, gl: &glow::Context) {
-        self.scene.free(gl);
-        for f in self.pyramid {
-            f.free(gl);
-        }
-    }
-
-    unsafe fn new(gl: &glow::Context, size: [i32; 2]) -> Result<Self, String> {
-        let format = (glow::RGBA16F as i32, glow::RGBA, glow::HALF_FLOAT);
-        let mut p = Self { scene: Fbo::new(gl, size, format, true)?, pyramid: Vec::new() };
-        for level in 1..=6 {
-            match Fbo::new(gl, size.map(|x| (x >> level).max(1)), format, false) {
-                Ok(fbo) => p.pyramid.push(fbo),
-                Err(e) => {
-                    p.free(gl);
-                    return Err(e);
-                }
-            }
-        }
-        Ok(p)
-    }
-}
-
-struct Renderer {
+pub(crate) struct Renderer {
     body: Program,
     shadow: Program,
     hologram: Program,
@@ -67,28 +37,18 @@ struct Renderer {
     pictures: Option<Pictures>,
 }
 
-impl Renderer {
+impl cinema::Renderer for Renderer {
+    type Shot = Shot;
+
     unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
-        let header = if gl.version().is_embedded { "#version 300 es\nprecision highp float;\nprecision highp int;\n" } else { "#version 330 core\n" };
-        let mut programs = Vec::new();
-        for (vs, fs) in [
+        let [film, up, down, shadow, body, hologram] = cinema::programs(gl, [
             (SCREEN_VS, GRADE),
             (SCREEN_VS, UP_FS),
             (SCREEN_VS, DOWN_FS),
             (VERTEX, "void main(){}"),
             (VERTEX, METAL),
             (projection::VERTEX, projection::FRAGMENT),
-        ] {
-            match Program::new(gl, header, vs, fs) {
-                Ok(p) => programs.push(p),
-                Err(e) => {
-                    for p in programs {
-                        gl.delete_program(p.id);
-                    }
-                    return Err(e);
-                }
-            }
-        }
+        ])?;
         let mut m = model::Mesh::build();
         let count = m.indices.len() as i32;
         projection::append(&mut m);
@@ -105,12 +65,7 @@ impl Renderer {
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
         gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, as_bytes(&m.indices), glow::STATIC_DRAW);
         Ok(Self {
-            hologram: programs.pop().unwrap(),
-            body: programs.pop().unwrap(),
-            shadow: programs.pop().unwrap(),
-            down: programs.pop().unwrap(),
-            up: programs.pop().unwrap(),
-            film: programs.pop().unwrap(),
+            hologram, body, shadow, down, up, film,
             light: Fbo::new(gl, [2048, 2048], (glow::R8 as i32, glow::RED, glow::UNSIGNED_BYTE), true)?,
             vao,
             vertices,
@@ -142,13 +97,7 @@ impl Renderer {
         // Supersample the thin wire, with a bound on memory on 4K displays.
         let scale = (2640. / w.max(h) as f32).min(1.33);
         let size = [w, h].map(|x| ((x as f32 * scale).round() as i32).max(2));
-        if self.pictures.as_ref().is_none_or(|p| p.scene.size != size) {
-            if let Some(old) = self.pictures.take() {
-                old.free(gl);
-            }
-            self.pictures = Some(Pictures::new(gl, size)?);
-        }
-        let p = self.pictures.as_ref().unwrap();
+        let p = Pictures::sized(gl, &mut self.pictures, size)?;
         let uniforms = |program: &mut Program| {
             gl.use_program(Some(program.id));
             program.f4(gl, "u_lens", shot.lens);
@@ -198,53 +147,6 @@ impl Renderer {
         gl.draw_arrays(glow::TRIANGLES, 0, 3);
         Ok(())
     }
-}
-
-#[derive(Default)]
-struct State {
-    renderer: Option<Renderer>,
-    failed: bool,
-}
-thread_local! { static STATE:RefCell<State> = RefCell::new(State::default()); }
-
-pub(crate) fn allocated() -> bool {
-    STATE.with_borrow(|s| s.renderer.is_some() || s.failed)
-}
-pub(crate) fn failed() -> bool {
-    STATE.with_borrow(|s| s.failed)
-}
-
-pub(crate) fn release(gl: &glow::Context) {
-    if let Some(r) = STATE.take().renderer {
-        unsafe {
-            r.free(gl);
-        }
-    }
-}
-
-pub(super) fn project(cx: &mut Cx, shot: Shot) {
-    if failed() {
-        return;
-    }
-    let rect = Rect::from_center_size(cx.mid, cx.half * 2. * cx.u);
-    let callback = egui_glow::CallbackFn::new(move |info, painter| {
-        let gl = painter.gl();
-        let drawn = world::with_target(gl, &info, |target| {
-            // SAFETY: the painter has made this thread's context current.
-            STATE.with_borrow_mut(|s| unsafe {
-                if s.renderer.is_none() {
-                    s.renderer = Some(Renderer::new(gl)?);
-                }
-                s.renderer.as_mut().unwrap().draw(gl, target, shot)
-            })
-        });
-        if let Err(e) = drawn {
-            tracing::warn!("[party] Reactor renderer unavailable: {e}");
-            release(gl);
-            STATE.with_borrow_mut(|s| s.failed = true);
-        }
-    });
-    cx.out.under.push(egui::Shape::Callback(egui::PaintCallback { rect, callback: Arc::new(callback) }));
 }
 
 const VERTEX: &str = r#"

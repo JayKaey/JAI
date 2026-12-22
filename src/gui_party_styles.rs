@@ -5,7 +5,7 @@
 use super::draw::{circle, mix, rnd, rounded, smooth, spring, Blur, Canvas, Letter, Pose, STILL};
 use super::type_::{text, Face, Text};
 use crate::holo;
-use crate::party_styles::{act, Act, Air, Exit, Kind, Look, Score, Stage, Type, Word};
+use crate::party_styles::{act, Act, Air, Backdrop, Exit, Kind, Look, Score, Stage, Type, Word};
 use eframe::egui::{emath::Rot2, vec2, Color32, Painter, Pos2, Rect, Rgba, Vec2};
 use std::f32::consts::FRAC_PI_2;
 
@@ -73,6 +73,10 @@ mod sleep;
 mod march;
 #[path = "gui_party_opera.rs"]
 mod opera;
+#[path = "party_projection.rs"]
+mod projection;
+#[path = "gui_party_rhapsody.rs"]
+mod rhapsody;
 #[path = "gui_party_jungle.rs"]
 mod jungle;
 #[path = "gui_party_room.rs"]
@@ -658,6 +662,13 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene, background: impl FnOnce()) 
         backdrops::paint(&mut cx, backdrop);
         cx.out.paint(p);
     }
+    if s.score.backdrop == Some(Backdrop::Rhapsody) {
+        // Use the song's camera across line changes and instrumental passages.
+        if at.is_some() {
+            moment(p, r, s, s.t, None);
+        }
+        return;
+    }
     if let Some((phrase, _)) = at.filter(|(phrase, _)| *phrase > 0) {
         let (last, now) = (&s.score.phrases[phrase - 1], &s.score.phrases[phrase]);
         let gone = (s.t - now.from) / LEAVES;
@@ -721,6 +732,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 cx.fade *= (1.0 - gone).powi(2);
             }
             match score.phrases[phrase].kind {
+                Kind::Aria | Kind::Constellation if score.backdrop == Some(Backdrop::Rhapsody) => rhapsody::sing(&mut cx, phrase),
                 Kind::Reel => reel(&mut cx),
                 Kind::FisheyeVisual => fisheye_visual(&mut cx),
                 Kind::Ship => ship(&mut cx),
@@ -802,7 +814,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
     }
     // (Nothing ever stands quite still: the eye floats, slowly, by the clock and never by the beat.
     // A picture that fills the screen is only come nearer to, or its edges would show.)
-    let full = phrase.map_or(score.film, |p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser | Kind::World));
+    let full = score.backdrop == Some(Backdrop::Rhapsody) || phrase.map_or(score.film, |p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser | Kind::World));
     let float = |pace: f32, from: f32| if full { 0.0 } else { (t * pace + from).sin() };
     let (mut turn, mut near) = (0.011 * float(0.71, 0.0) + 0.005 * float(1.27, 1.7), 1.012 + 0.01 * float(0.83, 0.8));
     let mut by = vec2(15.0 * float(0.67, 2.1), 10.0 * float(0.91, 0.4));

@@ -55,7 +55,7 @@ pub(crate) fn for_video(gl: &glow::Context, score: &Score, players: &[String; 2]
 
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn video_failed() -> bool {
-    OUTPUT.with_borrow(|out| out.failed && out.file.is_some()) || super::iron::reactor::failed()
+    OUTPUT.with_borrow(|out| out.failed && out.file.is_some()) || super::iron::reactor::STAGE.failed() || super::rhapsody::STAGE.failed()
 }
 
 /// A sung line of the world.
@@ -249,13 +249,14 @@ fn paint(gl: &glow::Context, info: &egui::PaintCallbackInfo, frame: Option<&Fram
 
 pub(crate) fn release_gl(gl: &glow::Context) {
     if let Some(renderer) = OUTPUT.take().renderer { unsafe { renderer.destroy(gl) }; }
-    super::iron::reactor::release(gl);
+    super::iron::reactor::STAGE.release(gl);
+    super::rhapsody::STAGE.release(gl);
 }
 
 /// Once the party has closed: the film goes, and the card's memory on the next frame.
 pub(crate) fn release(ctx: &egui::Context) {
     let film = FILM.lock().unwrap_or_else(PoisonError::into_inner).take();
-    if film.is_none() && !super::iron::reactor::allocated() && OUTPUT.with_borrow(|out| out.renderer.is_none()) {
+    if film.is_none() && !super::iron::reactor::STAGE.allocated() && !super::rhapsody::STAGE.allocated() && OUTPUT.with_borrow(|out| out.renderer.is_none()) {
         return;
     }
     let cb = egui_glow::CallbackFn::new(|_, painter| {

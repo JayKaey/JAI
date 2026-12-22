@@ -850,6 +850,11 @@ They change every one or two sung lines, with a turn for the automatic mix. A ch
 brings back the song's own lettering. Back in Black by AC/DC stays in the visor for
 the entire song. Its instruments count down to the vocals and show progress through the
 track and the current line. Fairy by John Michael Howell plays as one continuous film.
+Bohemian Rhapsody by Queen follows a path of piano keys over moonlit water. The guitar
+solo breaks the path apart, lightning crosses the opera section and the sky turns red
+before the stars form a crown. The words stay centred and a point of light crosses the
+word being sung. Pausing freezes the scene. Seeking takes you straight to the matching
+moment. Exports use the same timing and scenery.
 Choosing a style by name still pins it. “Party lyrics in changing styles” restores the
 automatic show. Each show keeps its colours, backdrop (`gui_party_backdrops.rs`), type
 and placement. Highway to Hell (AC/DC) is struck white-hot beside a road to a
@@ -865,7 +870,7 @@ card table. Sixteen more have a style and a stage of their own: Thunderstruck un
 T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a bronze bell that swings
 between arched windows and settles after each toll, Eye of the Tiger in a boxing ring in steel
 light, Immigrant Song under an aurora over carved runes, Enter
-Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody in a theatre, Welcome To The
+Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody under the stars, Welcome To The
 Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed, Money For
 Nothing on a green wireframe grid, Take Me Out on a cream paper poster, Snowman in snowfall, My Way
 in a smoky club and I Was Made For Lovin' You under a mirror ball. A show's title card stands where

@@ -131,7 +131,7 @@ pub enum Kind {
     /// The words stamped down one to a beat, marching across in red, white and black (Seven Nation
     /// Army's).
     March,
-    /// Gilded capitals rising from the footlights under a proscenium (Bohemian Rhapsody's).
+    /// Gilded capitals rising from the footlights under a proscenium.
     Aria,
     /// The words grow out of vines that curl in from the edges and flower (Welcome to the Jungle's).
     Vines,
@@ -492,8 +492,8 @@ pub enum Backdrop {
     Night,
     /// Broad bands of red, white and black that move a notch on the hits.
     Stripes,
-    /// A theatre: velvet curtains, a gilded arch, footlights and a spotlight.
-    Theatre,
+    /// A flight through the stars, a storm and the falling stage.
+    Rhapsody,
     /// Fronds at the edges, a neon city glowing through the leaves, eyes in the dark.
     Jungle,
     /// A bright empty room in perspective whose floor slides slowly away.

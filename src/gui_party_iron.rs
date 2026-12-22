@@ -143,7 +143,7 @@ fn instruments(cx: &mut Cx, s: &Suit, light: f32, camera: &reactor::Shot) {
     readout(cx, &format!("{:02}:{:02}", sec / 60, sec % 60), vec2(0., -0.949 * h.y), 0.056 * unit, 0.5, ICE, light);
     let projection = light * smooth((camera.lens[0] - 1.43) / 0.21) * smooth((camera.deck[3] - 0.84) / 0.16) * smooth((camera.stage[0] - 0.86) / 0.14);
     // The queued GL callback allocates and draws both projections on this very frame.
-    if projection > 0.01 && !reactor::failed() {
+    if projection > 0.01 && !reactor::STAGE.failed() {
         for (dir, label) in [(-1., "BREASTPLATE"), (1., "GAUNTLET")] {
             let at = vec2(dir * 0.423 * h.x, -0.577 * h.y);
             readout(cx, label, at, 0.039 * unit, 0.5, ICE, projection);
@@ -177,7 +177,7 @@ pub(super) fn helmet(cx: &mut Cx) {
     let (h, t) = (cx.half, cx.t);
     let side = h.min_elem();
     let light = (0.65 + 0.35 * smooth(t / 1.35)) * (1. - s.standby * 0.72);
-    if !reactor::allocated() || reactor::failed() {
+    if !reactor::STAGE.allocated() || reactor::STAGE.failed() {
         // Still read the instruments on systems with no custom GL callbacks.
         let c = cx.on(vec2(camera.lens[2] * h.x, -camera.lens[3] * h.y));
         let r = camera.lens[1] * h.y * cx.u;
@@ -185,7 +185,7 @@ pub(super) fn helmet(cx: &mut Cx) {
             cx.out.under.push(eframe::egui::Shape::circle_filled(c, r * size, holo::a(ink, light)));
         }
     }
-    reactor::project(cx, camera);
+    reactor::STAGE.project(cx, camera);
     instruments(cx, &s, light, &camera);
     let doing = if let Some(since) = s.since {
         if s.standby > 0.3 {
@@ -210,7 +210,7 @@ pub(super) fn helmet(cx: &mut Cx) {
     };
     let edge = vec2(h.x * 0.917, h.y * 0.928);
     let title = camera.stage[3];
-    if title > 0.6 && reactor::failed() {
+    if title > 0.6 && reactor::STAGE.failed() {
         let alpha = smooth((title - 0.6) / 0.4);
         let x = h.x * (0.385 + 0.056 * (1. - alpha));
         let wide = h.x * 0.60;

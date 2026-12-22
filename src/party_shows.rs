@@ -86,7 +86,7 @@ pub const SHOWS: [Show; 25] = [
     own!("immigrantsong", "ledzeppelin", NORTH, Runes, Tide, Echo, Aurora, Slide),
     own!("entersandman", "metallica", NIGHTMARE, Sand, Constellation, Stardust, Night, Fade),
     own!("sevennationarmy", "whitestripes", TRICOLOUR, March, Blocks, Stomp, Stripes, Slide),
-    own!("bohemianrhapsody", "queen", OPERA, Aria, Script, Echo, Theatre, Back),
+    own!("bohemianrhapsody", "queen", RHAPSODY, Aria, Constellation, Constellation, Rhapsody, Fade),
     own!("welcometothejungle", "gunsnroses", JUNGLE, Vines, Swing, Rush, Jungle, Drop),
     own!("virtualinsanity", "jamiroquai", WHITE_ROOM, Floor, Glide, Hinge, Room, Slide),
     own!("kickstartmyheart", "motleycrue", REDLINE, Pulse, Rush, Recoil, Speed, Closer),
@@ -256,16 +256,16 @@ const TRICOLOUR: Look = Look {
     air: Air::Edge,
     letters: Type::Heavy,
 };
-/// A stage's gold and crimson velvet.
-const OPERA: Look = Look {
-    sung: [0xFF, 0xE2, 0x9A],
-    past: [0xD0, 0x24, 0x34],
-    next: [0x6A, 0x18, 0x22],
-    mark: [0xB0, 0x14, 0x24],
-    on_mark: [0xFF, 0xF0, 0xD0],
-    depth: [0x5A, 0x08, 0x12],
-    glow: [[0xC8, 0x1A, 0x2A], [0xFF, 0xC8, 0x60], [0x60, 0x10, 0x18]],
-    ground: [0x05, 0x01, 0x02],
+/// Moonlight and old gold above dark water.
+const RHAPSODY: Look = Look {
+    sung: [0xFF, 0xD6, 0x82],
+    past: [0xC2, 0xD8, 0xF9],
+    next: [0x86, 0xA6, 0xCC],
+    mark: [0x64, 0x8B, 0xEA],
+    on_mark: [0xFF, 0xF8, 0xDF],
+    depth: [0x18, 0x15, 0x36],
+    glow: [[0x26, 0x3E, 0x92], [0x81, 0x3C, 0xA8], [0x04, 0x12, 0x33]],
+    ground: [0x02, 0x04, 0x10],
     air: Air::Haze,
     letters: Type::Serif,
 };
@@ -493,7 +493,10 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
         let own = last.or_else(|| shots.get(cue % shots.len().max(1)).copied()).map_or(Kind::Reel, |s| s.0);
         // Keep a turn for the automatic mix. For a fast line, try its companion
         // before falling back to the mix's steady styles.
-        let scheduled = if directed {
+        let scheduled = if show.backdrop == Some(Backdrop::Rhapsody) {
+            // Call and answer on every turn, even during the fast exchanges.
+            true
+        } else if directed {
             entering || last.is_some() || (turn % 3 != 2 && !(mixed == Kind::Highlighter && fits(mixed)))
         } else {
             turn % 2 == 0
