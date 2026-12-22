@@ -1356,9 +1356,9 @@ impl Brain {
         } else if let Some(args) = intents::listening_mode_command(&text) {
             self.inner.tools.focus.clear_offer();
             Some(Intent::Tool { name: "set_listening_mode", args })
-        } else if let Some((name, args)) = own_sound_order(&text) {
+        } else if let Some(intent) = sound_intent(&text) {
             self.inner.tools.focus.clear_offer();
-            Some(Intent::Tool { name, args })
+            Some(intent)
         } else if let Some(args) = intents::mixer_command(&text) {
             // "Set Sonora to 30 % and Discord to 100 %", "mute Chrome".
             self.inner.tools.focus.clear_offer();
@@ -4204,8 +4204,8 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(args) = intents::listening_mode_command(text) {
         return tool("set_listening_mode", args);
     }
-    if let Some((name, args)) = own_sound_order(text) {
-        return tool(name, args);
+    if let Some(intent) = sound_intent(text) {
+        return Some(Fast::Intent(intent));
     }
     if let Some(args) = intents::mixer_command(text) {
         return tool("control_audio_mixer", args);
@@ -4419,6 +4419,12 @@ pub(crate) fn rewording() -> bool {
 fn static_route_tool(name: &str) -> Option<&'static str> {
     const NAMES: &[&str] = &["show_mobile_satellite_instructions", "create_calendar_event", "manage_deep_research"];
     NAMES.iter().copied().find(|n| *n == name).or_else(|| crate::features::static_name(name))
+}
+
+fn sound_intent(text: &str) -> Option<Intent> {
+    // "Be right back in a minute" is a break now. Try the whole sentence first.
+    own_sound_order(text).map(|(name, args)| Intent::Tool { name, args })
+        .or_else(|| crate::situations::future_update(text).map(|line| Intent::Answer(line.into())))
 }
 
 /// His own sounds and Sir's memos ("play rain sounds", "stop the sounds", "record a memo", "play

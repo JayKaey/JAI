@@ -108,6 +108,24 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
     Some((TOOL, args))
 }
 
+/// A time attached to a personal update belongs to the speaker. Leave neither a
+/// command for the scheduler nor a missing action for the model to invent.
+pub fn future_update(text: &str) -> Option<&'static str> {
+    let rest = crate::later::clause(text)?.rest;
+    let s = crate::intents::normalize_phrase(&rest);
+    if !uncertain(text) && !s.contains("mode") && !s.contains("modus") {
+        if let Some(away) = crate::away_mode::intent(&s) {
+            return match away["action"].as_str()? {
+                "on" => Some("Alright."),
+                "off" => Some("See you then, Sir."),
+                _ => None,
+            };
+        }
+    }
+    let (tool, _) = command(&s, text)?;
+    (tool == TOOL).then_some(if s.ends_with(" back") { "See you then, Sir." } else { "Alright." })
+}
+
 fn uncertain(original: &str) -> bool {
     static UNCERTAIN: LazyLock<Regex> =
         LazyLock::new(|| re(r#"[?"“”„]|\b(?:maybe|perhaps|vielleicht|if|later|tomorrow|yesterday|morgen|gestern|said|says|example|suppose that)\b"#));
@@ -601,11 +619,22 @@ mod tests {
 
     #[test]
     fn a_future_plan_is_not_an_invitation_to_act_now() {
-        for remark in ["I'm heading to bed in 20 minutes", "I will be back in half an hour", "Ich gehe schlafen um 22 Uhr"] {
+        for remark in [
+            "I'm heading to bed in 20 minutes",
+            "I will be back in half an hour",
+            "I'm leaving in ten minutes",
+            "Ich gehe schlafen um 22 Uhr",
+            "Ich bin in einer halben Stunde wieder da",
+            "In ten minutes I'm going to bed",
+        ] {
             assert!(!indirect(remark), "{remark}");
             assert!(parse(remark).is_none(), "{remark}");
+            assert_eq!(crate::phrasings::route(remark).unwrap().0, "(answer)", "{remark}");
         }
-        assert_eq!(parse("I'll be right back in a minute"), Some(json!({"action":"break"})));
+        for order in ["Play me some YouTube in ten minutes", "What if I'm going to bed in 20 minutes?", "Mute the sound for half an hour", "Turn on away mode in ten minutes"] {
+            assert_eq!(future_update(order), None, "{order}");
+        }
+        assert_eq!(crate::phrasings::route("I'll be right back in a minute"), Some((TOOL.into(), json!({"action":"break"}))));
         assert!(indirect("There's a delivery person at my door"));
     }
 

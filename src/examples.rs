@@ -532,7 +532,7 @@ pub fn fitted(text: &str, call: (String, Value), defs: &[Value]) -> Option<(Stri
     fit(text, call, defs).filter(|(tool, args)| {
         // A model guess must never become a search query or an unverified shortcut.
         // Situations have their own bounded, scene-aware interpretation.
-        if matches!(tool.as_str(), crate::situations::TOOL | crate::youtube::TOOL) || sleep_guess(text, tool, args) {
+        if matches!(tool.as_str(), crate::situations::TOOL | crate::youtube::TOOL) || unsupported_guess(text, tool, args) {
             return false;
         }
         if tool == crate::printing::TOOL && !crate::print_job::names_spool(text, args) {
@@ -609,7 +609,7 @@ pub fn continues_read(text: &str) -> bool {
 /// an order he knows, and the nearest example for the ones like it. (Never in a dry run.)
 pub fn learn(wording: &str, tool: &str, args: &Value) {
     let said = key(wording);
-    if said.split(' ').count() < 2 || crate::live_self_tester::dry() || NOT_BY_EXAMPLE.contains(&tool) || continues_read(wording) {
+    if said.split(' ').count() < 2 || crate::live_self_tester::dry() || NOT_BY_EXAMPLE.contains(&tool) || continues_read(wording) || unsupported_guess(wording, tool, args) {
         return;
     }
     let uses = crate::kit::get(KIND, &said).and_then(|kept| kept["uses"].as_u64()).unwrap_or(0) + 1;
@@ -630,16 +630,35 @@ pub fn remembered(text: &str) -> Option<(String, Value)> {
     let said = key(text);
     let mut index = index();
     let (tool, args) = index.learnt.get(&said).filter(|(tool, args)| replayable(tool, args))?.clone();
-    if sleep_guess(text, &tool, &args) || tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
+    if unsupported_guess(text, &tool, &args) || tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
         return None;
     }
     index.last = Some((said, Instant::now()));
     Some((tool, args))
 }
 
-fn sleep_guess(text: &str, tool: &str, args: &Value) -> bool {
-    tool == crate::kit_quick::TOOL && args["action"] == "sleep" && !crate::intents::only_asks(text)
-        && !crate::ear::words(text).iter().any(|w| matches!(w.as_str(), "when" | "wann" | "calculate" | "berechne" | "cycles" | "schlafzyklen" | "much" | "long" | "lange" | "viel"))
+/// A duration alone is neither a sleep calculation nor permission to change
+/// all the PC's sound. Apply the same check to older learnt calls.
+fn unsupported_guess(text: &str, tool: &str, args: &Value) -> bool {
+    let action = args["action"].as_str().unwrap_or_default();
+    if tool == crate::kit_quick::TOOL && action == "sleep" {
+        return !crate::intents::only_asks(text)
+            && !crate::ear::words(text).iter().any(|w| matches!(w.as_str(), "when" | "wann" | "calculate" | "berechne" | "cycles" | "schlafzyklen" | "much" | "long" | "lange" | "viel"));
+    }
+    if !matches!(tool, "control_audio_mixer" | "media_and_volume_control") {
+        return false;
+    }
+    let cues: &[&str] = match action {
+        "mute_master" | "mute" => &["mute", "silence", "sound off", "audio off", "stumm", "stummschalten", "lautlos", "ton aus"],
+        "unmute_master" | "unmute" => &["unmute", "sound on", "audio on", "sound back", "ton an", "ton wieder an", "laut schalten"],
+        "set_master" | "change_master" | "set_volume" | "volume_up" | "volume_down" =>
+            &["volume", "sound", "audio", "quieter", "louder", "softer", "turn it down", "turn it up", "lautstärke", "lautstaerke", "leiser", "lauter", "ton"],
+        _ => return false,
+    };
+    let words = crate::ear::words(text);
+    let phrase = format!(" {} ", words.join(" "));
+    crate::intents::only_asks(text) || words.iter().any(|w| matches!(w.as_str(), "dont" | "not" | "never" | "nicht" | "nie"))
+        || !cues.iter().any(|cue| phrase.contains(&format!(" {cue} ")))
 }
 
 /// "That's not what I meant": what was learnt or replayed a moment ago is forgotten, and that
@@ -890,9 +909,6 @@ mod tests {
         assert!(calls("Call: control_music {\"action\":", &known).is_empty());
     }
 
-    /// The model's own word for a fixed value is put right or the call is dropped: a tool is
-    /// never handed an action it does not have (2026-12-01, live: "skip this track please" came
-    /// back as `{"action":"skip_track"}`, which the player has no such action for).
     #[test]
     fn contextual_guesses_are_never_permanent_or_unrequested_searches() {
         assert!(fitted("it's time to go to sleep", (crate::kit_quick::TOOL.into(), json!({"action":"sleep","bed":"now"})), &[]).is_none());
@@ -903,6 +919,25 @@ mod tests {
         assert!(!replayable(crate::situations::TOOL, &json!({"action":"break"})));
     }
 
+    #[test]
+    fn a_personal_update_cannot_mute_or_change_the_master_volume() {
+        let accepts = |said: &str, tool: &str, action: &str| fitted(said, (tool.into(), json!({"action":action,"seconds":1800})), &[]).is_some();
+        for (tool, action) in [("control_audio_mixer", "mute_master"), ("media_and_volume_control", "mute")] {
+            for said in ["I will be back in half an hour", "Ich bin gleich wieder da", "I like this music", "Don't mute me", "Why did you mute the PC?", "Unmute everything"] {
+                assert!(!accepts(said, tool, action), "{said}");
+            }
+            assert!(accepts("Could you mute everything for half an hour?", tool, action));
+            assert!(accepts("Mach alles stumm", tool, action));
+        }
+        assert!(!accepts("I'm back", "control_audio_mixer", "unmute_master"));
+        assert!(accepts("Turn the sound back on", "control_audio_mixer", "unmute_master"));
+        assert!(!accepts("I need 20 minutes", "media_and_volume_control", "set_volume"));
+        assert!(accepts("Make it a little quieter", "control_audio_mixer", "change_master"));
+    }
+
+    /// The model's own word for a fixed value is put right or the call is dropped: a tool is
+    /// never handed an action it does not have (2026-12-01, live: "skip this track please" came
+    /// back as `{"action":"skip_track"}`, which the player has no such action for).
     #[test]
     fn a_call_is_fitted_to_its_tool() {
         let defs = crate::tools::definitions_with(Vec::new());

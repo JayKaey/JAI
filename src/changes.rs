@@ -94,7 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-22",
         name: "Everyday context, YouTube and smoother party lyrics",
         entries: &[
-            fixed("Return times", "Saying when you'll be back no longer makes him pause your media at that time."),
+            fixed("Return times", "Saying when you'll be back leaves your sound and schedule alone."),
+            fixed("Opening a video", "He gives the browser time to show all your tabs before picking one."),
             new("Everyday context", "Going to bed, taking a call or needing quiet can change what he does with the music.", "everyday_context"),
             new("YouTube in your browser", "He picks from open videos first, then recommendations, and can drive the player.", "youtube_player"),
             new("Quieter replies", "A window opening can be enough. He can also give a short, varied reply.", "quieter_replies"),

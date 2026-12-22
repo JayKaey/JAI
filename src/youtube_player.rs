@@ -127,13 +127,18 @@ fn tabs(desktop: &Desktop) -> Vec<Tab> {
     tabs
 }
 
-// A browser may publish its document a little before its tab strip.
-fn loaded_tabs(desktop: &Desktop) -> Vec<Tab> {
-    until(1100, || {
-        let tabs = tabs(desktop);
-        (!tabs.is_empty()).then_some(tabs)
-    })
-    .unwrap_or_default()
+// A cold browser can expose its active document first, then the tab strip
+// one title at a time. Don't rank an incomplete first sample.
+fn loaded_tabs(desktop: &Desktop, which: Option<&str>) -> Vec<Tab> {
+    let minimum = which.and_then(|n| n.parse().ok()).unwrap_or(1);
+    let mut found = Vec::new();
+    until(if minimum > 1 { 3500 } else { 1100 }, || {
+        let current = tabs(desktop);
+        let ready = current.len() >= minimum && current.len() == found.len();
+        found = current;
+        ready.then_some(())
+    });
+    found
 }
 
 impl Page {
@@ -529,9 +534,10 @@ fn open(desktop: &Desktop, query: Option<&str>) -> Result<Page, String> {
     .ok_or_else(|| "I opened YouTube but can't read the page, Sir. It may need your attention.".into())
 }
 
-fn choose(desktop: &Desktop, mut tabs: Vec<Tab>, pick: &Interests, args: &Value, selecting: bool) -> Result<Page, String> {
+fn choose(desktop: &Desktop, pick: &Interests, args: &Value, selecting: bool) -> Result<Page, String> {
     let topic = args["topic"].as_str();
     let which = args["tab"].as_str();
+    let mut tabs = loaded_tabs(desktop, which);
     if let Some(tab) = which {
         let n = if tab == "last" { tabs.len() } else { tab.parse().unwrap_or(0) };
         if n == 0 || n > tabs.len() {
@@ -613,7 +619,7 @@ pub(super) fn run(args: &Value, pick: Interests) -> Result<String, String> {
     let desktop = Desktop::connect()?;
     let action = args["action"].as_str().ok_or(UNAVAILABLE)?;
     if action == "list" {
-        let tabs = loaded_tabs(&desktop);
+        let tabs = loaded_tabs(&desktop, None);
         let count = tabs.len();
         let names: Vec<_> = tabs.iter().map(|t| t.title.as_str()).collect();
         return Ok(say(names.join("\n"), format!("I can see {count} YouTube tabs, Sir.")));
@@ -634,7 +640,7 @@ pub(super) fn run(args: &Value, pick: Interests) -> Result<String, String> {
     let mut page = if let Some(page) = (!selecting).then(|| until(600, front)).flatten() {
         page
     } else {
-        choose(&desktop, loaded_tabs(&desktop), &pick, args, selecting)?
+        choose(&desktop, &pick, args, selecting)?
     };
     page.ready()?;
     if matches!(action, "seek" | "seek_to" | "progress" | "restart" | "next_chapter" | "previous_chapter" | "quality" | "speed" | "faster" | "slower")

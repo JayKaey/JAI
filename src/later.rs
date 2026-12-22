@@ -369,7 +369,9 @@ pub fn clause(text: &str) -> Option<Clause> {
     }
     // German puts it after the verb ("spiel in einer Minute Musik", "zeig mir um 18:30 das
     // Briefing") or before the part of the verb that stands last ("mach es in zehn Minuten zu").
-    let after_verb = first + 1 + usize::from(all.get(first + 1).is_some_and(|t| AFTER_THE_VERB.contains(&t.plain.as_str())));
+    // A personal update places "ich" before the verb ("ich bin in zehn Minuten wieder da").
+    let verb = first + usize::from(all[first].plain == "ich");
+    let after_verb = verb + 1 + usize::from(all.get(verb + 1).is_some_and(|t| AFTER_THE_VERB.contains(&t.plain.as_str())));
     if after_verb < last && begins(after_verb) {
         if let Some((to, when)) = (after_verb + 1..=(after_verb + LONGEST).min(last - 1)).rev().find_map(|to| when_of(&joined(after_verb, to)).filter(|(_, tongue)| *tongue != Tongue::English).map(|(when, _)| (to, when))) {
             take(after_verb, to, when, false);
