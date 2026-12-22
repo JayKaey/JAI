@@ -111,19 +111,18 @@ mod translate;
 mod focus;
 mod focus_sounds;
 mod party_colours;
+#[cfg(any(windows, target_os = "linux"))]
+mod party_export;
 mod party_genres;
+#[cfg(any(windows, target_os = "linux"))]
+mod party_gl;
 mod party_lyrics;
 mod party_scenes;
 mod party_shows;
 mod party_styles;
 // Block World: the party's film in the game's own blocks (`Kind::World`).
-mod mc_actors;
+mod fairy;
 mod mc_assets;
-mod mc_film;
-mod mc_film_fall;
-mod mc_film_later;
-mod mc_film_spell;
-mod mc_film_tale;
 mod mc_render;
 mod mc_text;
 mod mc_world;
@@ -332,6 +331,7 @@ mod vault;
 mod venue_guide;
 mod visual_ui_verifier;
 mod voice_reference;
+mod private_voice;
 mod vram_guard;
 mod wake;
 mod watch_and_tell;
@@ -445,6 +445,7 @@ struct Cli {
     /// Test every integration and print the report, then exit.
     diagnose: bool,
     /// Pick the Kokoro blend closest to the reference clip (silent), then exit.
+    voice_import: Vec<std::path::PathBuf>,
     voice_calibrate: bool,
     /// Synthesise the clip's sentence and measure it against the clip (silent), then exit.
     voice_verify: bool,
@@ -485,6 +486,7 @@ impl Cli {
             shell: false,
             jaios_step: None,
             selftest: false,
+            voice_import: Vec::new(),
             voice_calibrate: false,
             voice_verify: false,
             call_check: false,
@@ -522,6 +524,7 @@ impl Cli {
                 "--shell" => cli.shell = true,
                 "--make-room" | "--write-stick" | "--fast-startup-off" => cli.jaios_step = Some(std::iter::once(arg.clone()).chain(args.by_ref()).collect()),
                 "--selftest" => cli.selftest = true,
+                "--voice-import" => cli.voice_import.push(args.next().ok_or("--voice-import needs a clean speech recording")?.into()),
                 "--voice-calibrate" => cli.voice_calibrate = true,
                 "--voice-verify" => cli.voice_verify = true,
                 "--call-check" => cli.call_check = true,
@@ -585,7 +588,7 @@ impl Cli {
 
     /// One-shot diagnostics that print and exit (no tray icon, no single-instance lock).
     fn is_diagnostic(&self) -> bool {
-        self.check_models || self.download_models || self.selftest || self.diagnose || self.voice_calibrate || self.voice_verify || self.call_check || self.ear_check || self.ear_bench
+        self.check_models || self.download_models || self.selftest || self.diagnose || !self.voice_import.is_empty() || self.voice_calibrate || self.voice_verify || self.call_check || self.ear_check || self.ear_bench
     }
 }
 
@@ -622,6 +625,7 @@ USAGE: JAI.exe [OPTIONS]
   --speak             with --selftest: also play a test sentence on the speakers
   --bench             with --selftest: time Whisper across settings (threads, encoder window, ...)
   --no-llm            with --selftest: skip the language-model stage (while gaming / JAI runs)
+  --voice-import WAV  use a private 4–10 second reference for spoken replies (silent)
   --voice-calibrate   pick the Kokoro blend closest to the reference clip (silent)
   --voice-verify      measure the voice chain against the reference clip (silent)
   --call-check        check that JAI's voice reaches your Discord mic (Wave Link Chat Mix; plays one sentence)
@@ -905,7 +909,7 @@ pub fn run() -> ExitCode {
     // A self-test (or a silent scripted session) leaves the settings file as it is from the
     // first read on (loading writes the file back otherwise): whatever is switched, is switched
     // in memory.
-    if cli.live_test || cli.silent {
+    if cli.live_test || cli.silent || !cli.voice_import.is_empty() {
         config::set_read_only(true);
     }
     let mut cfg = JaiConfig::load();
@@ -1232,6 +1236,18 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     );
     info!("═══════════════════════════════════════════════════════════════");
 
+    if !cli.voice_import.is_empty() {
+        return Started::Done(match private_voice::import(&cfg, &cli.voice_import).await {
+            Ok(()) => {
+                info!("[VOICE] Private speech profile ready. Restart J.A.I. to use it.");
+                ExitCode::SUCCESS
+            }
+            Err(e) => {
+                error!("[VOICE] Could not import the voice: {e}");
+                ExitCode::FAILURE
+            }
+        });
+    }
     if cli.check_models {
         return Started::Done(if models::report(&cfg) { ExitCode::SUCCESS } else { ExitCode::FAILURE });
     }

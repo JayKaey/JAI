@@ -9,7 +9,7 @@
 
 use crate::mc_assets::Pack;
 use crate::mc_text::Mask;
-use crate::mc_world::{add, cross, dot, norm, scale, sub, Affine, Built, MeshData, Textures, Vertex, NONE, V3};
+use crate::mc_world::{add, cross, dot, norm, scale, sub, Affine, Built, MeshData, Textures, Vertex, V3};
 use eframe::glow::{self, HasContext};
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -133,21 +133,7 @@ pub struct Mesh {
     pub chunks: Vec<Built>,
 }
 
-/// Blocks vanish from `radius` outward (a block farther from `origin` is gone, each at its own
-/// moment within `edge`), their last moment glowing in `colour`; `inward` turns it the other way
-/// (blocks nearer than `radius` are gone).
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Dissolve {
-    pub origin: V3,
-    pub radius: f32,
-    pub edge: f32,
-    pub colour: [f32; 3],
-    pub inward: bool,
-}
-
-/// A world drawn where it stands: turned and scaled by `at`, how opaque (under 1 it is dithered
-/// away), how much colour it keeps, how strongly it glows, whether it dissolves, whether it casts
-/// shadows.
+/// A mesh transformed into the scene. Partial opacity uses dithered coverage on solid blocks.
 #[derive(Clone)]
 pub struct Draw {
     pub mesh: Arc<Mesh>,
@@ -155,18 +141,17 @@ pub struct Draw {
     pub alpha: f32,
     pub saturation: f32,
     pub glow: f32,
-    pub dissolve: Option<Dissolve>,
     pub shadow: bool,
 }
 
 impl Draw {
     pub fn new(mesh: &Arc<Mesh>) -> Draw {
-        Draw { mesh: mesh.clone(), at: Affine::ID, alpha: 1.0, saturation: 1.0, glow: 1.0, dissolve: None, shadow: true }
+        Draw { mesh: mesh.clone(), at: Affine::ID, alpha: 1.0, saturation: 1.0, glow: 1.0, shadow: true }
     }
 }
 
 /// A particle: always facing the eye, `size` blocks across, turned by `spin`, showing a 16-texel
-/// texture (`NONE`: a soft round spot of light), its colour (linear light, may be over 1) and
+/// texture, its colour (linear light, may be over 1) and
 /// opacity; added to what is behind it (light) or laid over it.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Sprite {
@@ -191,6 +176,7 @@ pub struct Word3 {
     pub up: V3,
     pub fill: [f32; 4],
     pub halo: [f32; 4],
+    pub iridescence: f32,
     pub reveal: f32,
     pub crisp: bool,
     pub hidden: bool,
@@ -211,6 +197,18 @@ pub struct Target {
     pub fbo: Option<glow::Framebuffer>,
     pub viewport: [i32; 4],
     pub scissor: Option<[i32; 4]>,
+}
+
+impl Target {
+    pub(crate) unsafe fn bind(&self, gl: &glow::Context) {
+        gl.bind_framebuffer(glow::FRAMEBUFFER, self.fbo);
+        let [x, y, w, h] = self.viewport;
+        gl.viewport(x, y, w, h);
+        if let Some([sx, sy, sw, sh]) = self.scissor {
+            gl.enable(glow::SCISSOR_TEST);
+            gl.scissor(sx, sy, sw, sh);
+        }
+    }
 }
 
 // --------------------------------------------------------------------------------- maths ----
@@ -293,13 +291,13 @@ fn visible(vp: &M4, m: &Affine, lo: V3, hi: V3) -> bool {
 
 const SHADOW_SIZE: [i32; 3] = [0, 1536, 2048];
 
-struct Program {
-    id: glow::Program,
+pub(crate) struct Program {
+    pub(crate) id: glow::Program,
     uniforms: HashMap<&'static str, Option<glow::UniformLocation>>,
 }
 
 impl Program {
-    unsafe fn new(gl: &glow::Context, header: &str, vs: &str, fs: &str) -> Result<Program, String> {
+    pub(crate) unsafe fn new(gl: &glow::Context, header: &str, vs: &str, fs: &str) -> Result<Program, String> {
         let id = gl.create_program()?;
         let mut shaders = Vec::new();
         for (kind, src) in [(glow::VERTEX_SHADER, vs), (glow::FRAGMENT_SHADER, fs)] {
@@ -310,7 +308,7 @@ impl Program {
                 let log = gl.get_shader_info_log(s);
                 gl.delete_shader(s);
                 gl.delete_program(id);
-                return Err(format!("a shader of the world did not compile: {log}"));
+                return Err(format!("a party shader did not compile: {log}"));
             }
             gl.attach_shader(id, s);
             shaders.push(s);
@@ -323,7 +321,7 @@ impl Program {
         if !gl.get_program_link_status(id) {
             let log = gl.get_program_info_log(id);
             gl.delete_program(id);
-            return Err(format!("a shader of the world did not link: {log}"));
+            return Err(format!("a party shader did not link: {log}"));
         }
         Ok(Program { id, uniforms: HashMap::new() })
     }
@@ -333,12 +331,12 @@ impl Program {
         self.uniforms.entry(name).or_insert_with(|| gl.get_uniform_location(id, name)).clone()
     }
 
-    unsafe fn f1(&mut self, gl: &glow::Context, name: &'static str, v: f32) {
+    pub(crate) unsafe fn f1(&mut self, gl: &glow::Context, name: &'static str, v: f32) {
         let at = self.at(gl, name);
         gl.uniform_1_f32(at.as_ref(), v);
     }
 
-    unsafe fn f2(&mut self, gl: &glow::Context, name: &'static str, v: [f32; 2]) {
+    pub(crate) unsafe fn f2(&mut self, gl: &glow::Context, name: &'static str, v: [f32; 2]) {
         let at = self.at(gl, name);
         gl.uniform_2_f32(at.as_ref(), v[0], v[1]);
     }
@@ -348,12 +346,12 @@ impl Program {
         gl.uniform_3_f32(at.as_ref(), v[0], v[1], v[2]);
     }
 
-    unsafe fn f4(&mut self, gl: &glow::Context, name: &'static str, v: [f32; 4]) {
+    pub(crate) unsafe fn f4(&mut self, gl: &glow::Context, name: &'static str, v: [f32; 4]) {
         let at = self.at(gl, name);
         gl.uniform_4_f32(at.as_ref(), v[0], v[1], v[2], v[3]);
     }
 
-    unsafe fn i1(&mut self, gl: &glow::Context, name: &'static str, v: i32) {
+    pub(crate) unsafe fn i1(&mut self, gl: &glow::Context, name: &'static str, v: i32) {
         let at = self.at(gl, name);
         gl.uniform_1_i32(at.as_ref(), v);
     }
@@ -410,7 +408,7 @@ impl Gpu {
     }
 }
 
-fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
+pub(crate) fn as_bytes<T: Copy>(v: &[T]) -> &[u8] {
     // SAFETY: plain old data (`Vertex` is repr(C) of numbers, the rest are numbers), read only.
     unsafe { std::slice::from_raw_parts(v.as_ptr().cast::<u8>(), std::mem::size_of_val(v)) }
 }
@@ -441,15 +439,15 @@ struct Uploaded {
 }
 
 /// A colour picture to draw into and its depth.
-struct Fbo {
+pub(crate) struct Fbo {
     fbo: glow::Framebuffer,
-    colour: glow::Texture,
-    depth: Option<glow::Texture>,
-    size: [i32; 2],
+    pub(crate) colour: glow::Texture,
+    pub(crate) depth: Option<glow::Texture>,
+    pub(crate) size: [i32; 2],
 }
 
 impl Fbo {
-    unsafe fn new(gl: &glow::Context, size: [i32; 2], format: (i32, u32, u32), depth: bool) -> Result<Fbo, String> {
+    pub(crate) unsafe fn new(gl: &glow::Context, size: [i32; 2], format: (i32, u32, u32), depth: bool) -> Result<Fbo, String> {
         let fbo = gl.create_framebuffer()?;
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
         let colour = texture_2d(gl, size, format, glow::LINEAR, glow::CLAMP_TO_EDGE)?;
@@ -470,7 +468,7 @@ impl Fbo {
         Ok(made)
     }
 
-    unsafe fn free(self, gl: &glow::Context) {
+    pub(crate) unsafe fn free(self, gl: &glow::Context) {
         gl.delete_framebuffer(self.fbo);
         gl.delete_texture(self.colour);
         if let Some(d) = self.depth {
@@ -478,7 +476,7 @@ impl Fbo {
         }
     }
 
-    unsafe fn bind(&self, gl: &glow::Context) {
+    pub(crate) unsafe fn bind(&self, gl: &glow::Context) {
         gl.bind_framebuffer(glow::FRAMEBUFFER, Some(self.fbo));
         gl.viewport(0, 0, self.size[0], self.size[1]);
     }
@@ -493,6 +491,37 @@ unsafe fn texture_2d(gl: &glow::Context, [w, h]: [i32; 2], (internal, format, ty
     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_S, wrap as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D, glow::TEXTURE_WRAP_T, wrap as i32);
     Ok(t)
+}
+
+/// The same thresholded HDR bloom for block worlds and the reactor.
+pub(crate) unsafe fn bloom(gl: &glow::Context, hdr: &Fbo, pyramid: &[Fbo], down: &mut Program, up: &mut Program) {
+    let n = pyramid.len();
+    for k in 0..n {
+        let (src, src_size) = if k == 0 { (hdr.colour, hdr.size) } else { (pyramid[k - 1].colour, pyramid[k - 1].size) };
+        pyramid[k].bind(gl);
+        let p = &mut *down;
+        gl.use_program(Some(p.id));
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(src));
+        p.i1(gl, "u_src", 0);
+        p.f2(gl, "u_px", [1.0 / src_size[0] as f32, 1.0 / src_size[1] as f32]);
+        p.f1(gl, "u_first", if k == 0 { 1.0 } else { 0.0 });
+        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+    gl.enable(glow::BLEND);
+    gl.blend_func(glow::ONE, glow::ONE);
+    for k in (0..n - 1).rev() {
+        pyramid[k].bind(gl);
+        let p = &mut *up;
+        gl.use_program(Some(p.id));
+        gl.active_texture(glow::TEXTURE0);
+        gl.bind_texture(glow::TEXTURE_2D, Some(pyramid[k + 1].colour));
+        p.i1(gl, "u_src", 0);
+        let s = pyramid[k + 1].size;
+        p.f2(gl, "u_px", [1.0 / s[0] as f32, 1.0 / s[1] as f32]);
+        gl.draw_arrays(glow::TRIANGLES, 0, 3);
+    }
+    gl.disable(glow::BLEND);
 }
 
 /// The pictures one frame is drawn through, for one size of the screen.
@@ -959,6 +988,15 @@ impl Renderer {
         drawn
     }
 
+    /// File export has no live refresh deadline. Encoding time must never change the grade,
+    /// pixel count or depth of field of a frame.
+    pub unsafe fn draw_full(&mut self, gl: &glow::Context, f: &Frame, target: Target) -> Result<(), String> {
+        self.frame += 1;
+        self.pace.tier = 2;
+        self.pace.scale = 1.;
+        self.draw_frame(gl, f, target)
+    }
+
     unsafe fn draw_frame(&mut self, gl: &glow::Context, f: &Frame, target: Target) -> Result<(), String> {
         let [_, _, vw, vh] = target.viewport;
         if vw <= 0 || vh <= 0 {
@@ -1000,7 +1038,7 @@ impl Renderer {
             self.pass_shadow(gl, f, &shadow_vp);
         }
         self.bind_textures(gl);
-        let mirror = f.water.filter(|_| tier > 0 && f.sky.under.is_none());
+        let mirror = f.water.filter(|_| tier > 0);
         if let Some(h) = mirror {
             // (The world upside down about the water's surface, seen from the same eye.)
             let flip: M4 = [1.0, 0.0, 0.0, 0.0, 0.0, -1.0, 0.0, 0.0, 0.0, 0.0, 1.0, 0.0, 0.0, 2.0 * h, 0.0, 1.0];
@@ -1104,7 +1142,7 @@ impl Renderer {
         for d in f.draws.iter().filter(|d| d.shadow && d.alpha > 0.02) {
             let Some(up) = self.meshes.get(&d.mesh.id) else { continue };
             p.m4(gl, "u_model", &affine(&d.at));
-            dissolve_uniforms(p, gl, d.dissolve);
+            p.f1(gl, "u_alpha", d.alpha);
             for (bounds, passes) in &up.chunks {
                 if !visible(svp, &d.at, bounds[0], bounds[1]) {
                     continue;
@@ -1115,7 +1153,7 @@ impl Renderer {
             }
         }
         p.m4(gl, "u_model", &affine(&Affine::ID));
-        dissolve_uniforms(p, gl, None);
+        p.f1(gl, "u_alpha", 1.0);
         for g in self.live[..2].iter().flatten() {
             g.draw(gl);
         }
@@ -1163,7 +1201,10 @@ impl Renderer {
         Self::light_uniforms(p, gl, f, svp, tier);
         p.m4(gl, "u_viewproj", vp);
         p.f1(gl, "u_wind", 1.0);
-        p.f4(gl, "u_clip", clip.map_or([0.0, 0.0, 0.0, 1.0], |h| [0.0, 1.0, 0.0, -h]));
+        p.f4(gl, "u_clip", clip.map_or([0.0, 0.0, 0.0, 1.0], |h| {
+            let up = if f.sky.under.is_some() { -1.0 } else { 1.0 };
+            [0.0, up, 0.0, -h * up]
+        }));
         p.f1(gl, "u_detail", if main { 1.0 } else { 0.0 });
         for pass in 0..2 {
             p.i1(gl, "u_pass", pass);
@@ -1173,7 +1214,6 @@ impl Renderer {
                 p.f1(gl, "u_alpha", d.alpha);
                 p.f1(gl, "u_sat", d.saturation);
                 p.f1(gl, "u_glow", d.glow);
-                dissolve_uniforms(p, gl, d.dissolve);
                 for (bounds, passes) in &up.chunks {
                     if let Some(g) = passes[pass as usize].as_ref().filter(|_| visible(vp, &d.at, bounds[0], bounds[1])) {
                         g.draw(gl);
@@ -1184,7 +1224,6 @@ impl Renderer {
             p.f1(gl, "u_alpha", 1.0);
             p.f1(gl, "u_sat", 1.0);
             p.f1(gl, "u_glow", 1.0);
-            dissolve_uniforms(p, gl, None);
             if let Some(g) = self.live[pass as usize].as_ref() {
                 g.draw(gl);
             }
@@ -1271,7 +1310,6 @@ impl Renderer {
             p.f1(gl, "u_alpha", d.alpha);
             p.f1(gl, "u_sat", d.saturation);
             p.f1(gl, "u_glow", d.glow);
-            dissolve_uniforms(p, gl, d.dissolve);
             if let Some(g) = self.meshes.get(&d.mesh.id).and_then(|u| u.chunks[c].1[2].as_ref()) {
                 g.draw(gl);
             }
@@ -1280,7 +1318,6 @@ impl Renderer {
         p.f1(gl, "u_alpha", 1.0);
         p.f1(gl, "u_sat", 1.0);
         p.f1(gl, "u_glow", 1.0);
-        dissolve_uniforms(p, gl, None);
         gl.disable(glow::CULL_FACE);
         if let Some(g) = self.live[2].as_ref() {
             g.draw(gl);
@@ -1316,14 +1353,14 @@ impl Renderer {
         p.f3(gl, "u_right", right);
         p.f3(gl, "u_up", up);
         p.f3(gl, "u_eye", eye);
-        p.f3(gl, "u_fog_col", f.sky.fog);
         p.f1(gl, "u_fog", f.sky.fog_density);
         gl.bind_vertex_array(Some(self.sprite_vao));
         gl.bind_buffer(glow::ARRAY_BUFFER, Some(self.sprite_buf));
         gl.buffer_data_u8_slice(glow::ARRAY_BUFFER, &data, glow::STREAM_DRAW);
         gl.enable(glow::BLEND);
         gl.blend_func(glow::ONE, glow::ONE_MINUS_SRC_ALPHA);
-        gl.depth_mask(false);
+        // The lens needs the ink's own depth, especially in front of the night sky.
+        gl.depth_mask(true);
         gl.disable(glow::CULL_FACE);
         gl.draw_arrays_instanced(glow::TRIANGLES, 0, 6, (data.len() / 40) as i32);
         gl.enable(glow::CULL_FACE);
@@ -1354,9 +1391,9 @@ impl Renderer {
             p.f4(gl, "u_fill", w.fill);
             p.f4(gl, "u_halo", w.halo);
             p.f1(gl, "u_reveal", w.reveal);
+            p.f1(gl, "u_iridescence", w.iridescence);
             p.f1(gl, "u_crisp", if w.crisp { 1.0 } else { 0.0 });
             p.f3(gl, "u_eye", eye);
-            p.f3(gl, "u_fog_col", f.sky.fog);
             p.f1(gl, "u_fog", f.sky.fog_density);
             p.i1(gl, "u_mask", 11);
             gl.active_texture(glow::TEXTURE11);
@@ -1404,40 +1441,14 @@ impl Renderer {
             p.f3(gl, "u_eye", f.camera.eye);
             p.f3(gl, "u_sun_dir", norm(f.sky.sun));
             p.f3(gl, "u_sun_col", f.sky.sun_light);
-            p.f1(gl, "u_density", f.sky.fog_density * f.sky.beams * 4.0);
+            p.f1(gl, "u_density", f.sky.fog_density * f.sky.beams * 1.75);
             p.f1(gl, "u_time", f.time);
             p.i1(gl, "u_steps", if tier == 2 { 28 } else { 16 });
             p.f2(gl, "u_under", f.sky.under.map_or([0.0, 0.0], |h| [1.0, h]));
             gl.draw_arrays(glow::TRIANGLES, 0, 3);
         }
         // (Bloom: the bright halved again and again, then added back up.)
-        let n = t.bloom.len();
-        for k in 0..n {
-            let (src, src_size) = if k == 0 { (hdr_colour, t.size) } else { (t.bloom[k - 1].colour, t.bloom[k - 1].size) };
-            t.bloom[k].bind(gl);
-            let p = &mut self.down_prog;
-            gl.use_program(Some(p.id));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(src));
-            p.i1(gl, "u_src", 0);
-            p.f2(gl, "u_px", [1.0 / src_size[0] as f32, 1.0 / src_size[1] as f32]);
-            p.f1(gl, "u_first", if k == 0 { 1.0 } else { 0.0 });
-            gl.draw_arrays(glow::TRIANGLES, 0, 3);
-        }
-        gl.enable(glow::BLEND);
-        gl.blend_func(glow::ONE, glow::ONE);
-        for k in (0..n - 1).rev() {
-            t.bloom[k].bind(gl);
-            let p = &mut self.up_prog;
-            gl.use_program(Some(p.id));
-            gl.active_texture(glow::TEXTURE0);
-            gl.bind_texture(glow::TEXTURE_2D, Some(t.bloom[k + 1].colour));
-            p.i1(gl, "u_src", 0);
-            let s = t.bloom[k + 1].size;
-            p.f2(gl, "u_px", [1.0 / s[0] as f32, 1.0 / s[1] as f32]);
-            gl.draw_arrays(glow::TRIANGLES, 0, 3);
-        }
-        gl.disable(glow::BLEND);
+        bloom(gl, &t.hdr, &t.bloom, &mut self.down_prog, &mut self.up_prog);
         // (Depth of field: a blurred copy at half size, mixed in by how far from the focus.)
         let dof = tier > 0 && f.post.aperture > 0.0;
         if dof {
@@ -1493,13 +1504,7 @@ impl Renderer {
         // (Smoothed onto the target, at its own size.)
         let ldr = t.ldr.colour;
         let size = t.size;
-        gl.bind_framebuffer(glow::FRAMEBUFFER, target.fbo);
-        let [x, y, w, h] = target.viewport;
-        gl.viewport(x, y, w, h);
-        if let Some([sx, sy, sw, sh]) = target.scissor {
-            gl.enable(glow::SCISSOR_TEST);
-            gl.scissor(sx, sy, sw, sh);
-        }
+        target.bind(gl);
         let p = &mut self.fxaa_prog;
         gl.use_program(Some(p.id));
         gl.active_texture(glow::TEXTURE0);
@@ -1514,21 +1519,11 @@ impl Renderer {
 
 unsafe fn array_filters(gl: &glow::Context) {
     gl.generate_mipmap(glow::TEXTURE_2D_ARRAY);
-    gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_MIN_FILTER, glow::NEAREST_MIPMAP_LINEAR as i32);
+    gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_MIN_FILTER, glow::NEAREST_MIPMAP_NEAREST as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_MAG_FILTER, glow::NEAREST as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_WRAP_S, glow::REPEAT as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_WRAP_T, glow::REPEAT as i32);
     gl.tex_parameter_i32(glow::TEXTURE_2D_ARRAY, glow::TEXTURE_MAX_LEVEL, 4);
-}
-
-unsafe fn dissolve_uniforms(p: &mut Program, gl: &glow::Context, d: Option<Dissolve>) {
-    match d {
-        Some(d) => {
-            p.f4(gl, "u_dissolve", [d.origin[0], d.origin[1], d.origin[2], d.radius]);
-            p.f4(gl, "u_dissolve_edge", [d.colour[0], d.colour[1], d.colour[2], d.edge.max(0.01) * if d.inward { -1.0 } else { 1.0 }]);
-        }
-        None => p.f4(gl, "u_dissolve", [0.0, 0.0, 0.0, -1.0]),
-    }
 }
 
 const LAMP_AT: [&str; 16] = ["u_lamp_at[0]", "u_lamp_at[1]", "u_lamp_at[2]", "u_lamp_at[3]", "u_lamp_at[4]", "u_lamp_at[5]", "u_lamp_at[6]", "u_lamp_at[7]", "u_lamp_at[8]", "u_lamp_at[9]", "u_lamp_at[10]", "u_lamp_at[11]", "u_lamp_at[12]", "u_lamp_at[13]", "u_lamp_at[14]", "u_lamp_at[15]"];
@@ -1540,9 +1535,6 @@ pub fn id_of(parts: &[&str]) -> u64 {
     parts.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, p| p.bytes().chain([0xff]).fold(h, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3)))
 }
 
-/// The layer `NONE` names no texture: a sprite of it is a round spot of light.
-pub const SPOT: u16 = NONE;
-
 // -------------------------------------------------------------------------------- shaders ----
 
 const COMMON: &str = r#"
@@ -1550,6 +1542,13 @@ float lum(vec3 c) { return dot(c, vec3(0.2126, 0.7152, 0.0722)); }
 float hash12(vec2 p) { vec3 p3 = fract(vec3(p.xyx) * 0.1031); p3 += dot(p3, p3.yzx + 33.33); return fract((p3.x + p3.y) * p3.z); }
 float hash13(vec3 p3) { p3 = fract(p3 * 0.1031); p3 += dot(p3, p3.zyx + 31.32); return fract((p3.x + p3.y) * p3.z); }
 float ign(vec2 p) { return fract(52.9829189 * fract(dot(p, vec2(0.06711056, 0.00583715)))); }
+// Keep dissolving blocks and their shadows together, including while the camera turns.
+// A skin comes apart at its own texel scale, the terrain in individual voxel faces.
+bool gone(float alpha, uint flags, vec3 p, vec2 uv) {
+    if (alpha >= 0.999) return false;
+    vec3 pixel = (flags & 4u) != 0u ? vec3(floor(uv * 64.0), 0.0) : floor(p * 4.0 + 0.005);
+    return alpha <= hash13(pixel + vec3(9.3, 5.2, 1.1));
+}
 "#;
 
 const WORLD_VS: &str = r#"
@@ -1565,12 +1564,12 @@ uniform mat4 u_viewproj;
 uniform float u_time;
 uniform float u_wind;
 out vec3 v_world;
-out vec3 v_local;
 out vec2 v_uv;
 flat out uvec2 v_layer;
 out vec3 v_normal;
 flat out uint v_flags;
 out vec4 v_tint;
+out vec3 v_local;
 out vec4 v_light;
 void main() {
     vec4 world = u_model * vec4(a_pos, 1.0);
@@ -1581,8 +1580,8 @@ void main() {
         world.y += sin(phase * 0.83) * 0.012 * u_wind;
     }
     v_world = world.xyz;
-    v_local = a_pos;
     v_uv = a_uv;
+    v_local = a_pos;
     v_layer = a_layer;
     v_normal = normalize(mat3(u_model) * a_normal);
     v_flags = a_flags;
@@ -1741,8 +1740,6 @@ uniform float u_sat;
 uniform float u_glow;
 uniform float u_detail;
 uniform vec4 u_clip;
-uniform vec4 u_dissolve;
-uniform vec4 u_dissolve_edge;
 layout(location = 0) out vec4 o_col;
 
 void main() {
@@ -1762,19 +1759,9 @@ void main() {
     alpha *= v_tint.a * u_alpha;
     if (u_pass < 2) {
         if (tex.a < 0.1) discard;
-        if (v_tint.a * u_alpha < 0.999 && v_tint.a * u_alpha <= ign(gl_FragCoord.xy + vec2(17.0, 31.0))) discard;
+        if (gone(v_tint.a * u_alpha, v_flags, v_local, v_uv)) discard;
     } else if (alpha < 0.004) {
         discard;
-    }
-    vec3 edge = vec3(0.0);
-    if (u_dissolve.w >= 0.0) {
-        vec3 cell = floor(v_local - v_normal * 0.01);
-        float d = length(cell + 0.5 - u_dissolve.xyz);
-        float width = abs(u_dissolve_edge.w);
-        float k = hash13(cell + 0.5) * width;
-        float over = u_dissolve_edge.w > 0.0 ? d - u_dissolve.w - k : u_dissolve.w + k - d;
-        if (over > 0.0) discard;
-        edge = u_dissolve_edge.rgb * smoothstep(-0.6, 0.0, over) * 4.0;
     }
     vec3 n = normalize(v_normal);
     bool plant = abs(n.y) > 0.99 && (v_flags & 1u) != 0u && u_pass == 1;
@@ -1785,11 +1772,15 @@ void main() {
     float glow = v_light.w * 8.0 * u_glow;
     if ((v_flags & 16u) != 0u) {
         c = albedo * max(glow, 0.6);
+        if (u_pass == 2) {
+            // Light scattered through a stained pane stays tinted even against a night sky.
+            c = mix(c, sqrt(albedo) * 1.24 + 0.19, 0.74);
+        }
     } else {
         c = albedo * light_at(v_world, n, v_light, plant ? 1.0 : 0.0);
         vec3 view = normalize(u_eye - v_world);
         bool gloss = (v_flags & 32u) != 0u;
-        float rough = gloss ? 0.16 : 0.62;
+        float rough = mix(gloss ? 0.29 : 0.76, gloss ? 0.15 : 0.46, sqrt(lum(tex.rgb)));
         vec3 h = normalize(u_sun_dir + view);
         float nh = max(dot(n, h), 0.0);
         float a2 = rough * rough * rough * rough;
@@ -1802,10 +1793,15 @@ void main() {
             vec3 sky = mix(u_horizon, u_top, clamp(r.y, 0.0, 1.0));
             c = mix(c, sky * bright(v_light.y) + c * 0.3, fres * 0.55);
         }
-        float mask = smoothstep(0.42, 0.78, lum(tex.rgb));
-        c += albedo * glow * mask;
+        float mask = smoothstep(0.24, 0.80, max(lum(tex.rgb), max(tex.r, tex.b) * 0.73));
+        // Subsurface light in the raised letters is strongest on the front.
+        if ((v_flags & 128u) != 0u) {
+            float facing = max(dot(normalize(v_normal), view), 0.0);
+            c += albedo * glow * (0.25 + 0.75 * facing * facing);
+        } else {
+            c += albedo * glow * mask;
+        }
     }
-    c += edge;
     c = fogged(c, v_world);
     c = mix(vec3(lum(c)), c, u_sat);
     o_col = vec4(c, u_pass >= 2 ? alpha : 1.0);
@@ -1813,14 +1809,12 @@ void main() {
 "#;
 
 const SHADOW_FS: &str = r#"
-in vec3 v_world;
-in vec3 v_local;
 in vec2 v_uv;
-flat in uvec2 v_layer;
-in vec3 v_normal;
-flat in uint v_flags;
+in vec3 v_local;
 in vec4 v_tint;
-in vec4 v_light;
+uniform float u_alpha;
+flat in uvec2 v_layer;
+flat in uint v_flags;
 uniform highp sampler2DArray u_small0;
 uniform highp sampler2DArray u_small1;
 uniform highp sampler2DArray u_small2;
@@ -1828,9 +1822,8 @@ uniform highp sampler2DArray u_small3;
 uniform highp sampler2DArray u_big;
 uniform highp usampler2D u_remap;
 uniform int u_per;
-uniform vec4 u_dissolve;
-uniform vec4 u_dissolve_edge;
 void main() {
+    if (gone(v_tint.a * u_alpha, v_flags, v_local, v_uv)) discard;
     if ((v_flags & 64u) != 0u) discard;
     vec4 t;
     if ((v_flags & 4u) != 0u) {
@@ -1845,19 +1838,11 @@ void main() {
         else t = textureLod(u_small3, at, 0.0);
     }
     if (t.a < 0.5) discard;
-    if (u_dissolve.w >= 0.0) {
-        vec3 cell = floor(v_local - v_normal * 0.01);
-        float d = length(cell + 0.5 - u_dissolve.xyz);
-        float k = hash13(cell + 0.5) * abs(u_dissolve_edge.w);
-        float over = u_dissolve_edge.w > 0.0 ? d - u_dissolve.w - k : u_dissolve.w + k - d;
-        if (over > 0.0) discard;
-    }
 }
 "#;
 
 const WATER_FS: &str = r#"
 in vec3 v_world;
-in vec3 v_local;
 in vec2 v_uv;
 flat in uvec2 v_layer;
 in vec3 v_normal;
@@ -1879,7 +1864,12 @@ float linear(float z) {
 }
 
 float waves(vec2 p) {
-    return sin(p.x * 1.3 + u_time * 1.1) * 0.5 + sin(p.y * 1.7 - u_time * 0.9) * 0.5 + sin((p.x + p.y) * 2.9 + u_time * 1.7) * 0.25;
+    // Capillary ripples ride on three longer gravity waves. Both faces of
+    // the surface use the same gradient as the eye passes through it.
+    return sin(p.x * 1.3 + u_time * 1.1) * 0.5 + sin(p.y * 1.7 - u_time * 0.9) * 0.5
+        + sin((p.x + p.y) * 2.9 + u_time * 1.7) * 0.25
+        + sin(dot(p, vec2(-5.3, 10.1)) + u_time * 4.1 + sin(p.y * 3.2)) * 0.083
+        + sin(dot(p, vec2(12.1, 4.2)) - u_time * 5.2) * 0.051;
 }
 
 void main() {
@@ -1910,12 +1900,17 @@ void main() {
     float fres = 0.02 + 0.98 * pow(1.0 - cosv, 5.0);
     vec3 sky_dir = reflect(-view, n);
     vec3 sky = mix(u_horizon, u_top, clamp(sky_dir.y, 0.0, 1.0)) * bright(v_light.y);
-    vec3 mirror = u_mirrored > 0.5 ? texture(u_reflection, screen + n.xz * 0.02).rgb : sky;
+    vec3 mirror = u_mirrored > 0.5 ? texture(u_reflection, screen + n.xz * (below ? 0.24 : 0.058)).rgb : sky;
     if (below) {
         // (From below: the sky only within the window straight up, else the water's own depths.)
-        float window = smoothstep(0.62, 0.75, dot(-view, vec3(0.0, 1.0, 0.0)) * -1.0 + 1.0);
-        mirror = mix(u_fog_col * 0.7, sky * 1.5, 1.0 - window);
-        fres = 1.0 - window;
+        // Water to air, index 1.333. Above the critical angle there is total internal reflection.
+        float mu = clamp(dot(-view, n), 0.0, 1.0);
+        float window = smoothstep(0.646, 0.677, mu);
+        vec3 transmitted = refract(-view, -n, 1.333);
+        float caustic = pow(max(dot(transmitted, u_sun_dir), 0.0), 64.0);
+        seen = mix(under, sky + u_sun_col * caustic, 0.46);
+        mirror = mix(u_fog_col * 0.58, mirror, 0.81) + tex.rgb * tint * 0.1;
+        fres = 1.0 - window * (0.98 - 0.98 * pow(1.0-mu, 5.0));
     }
     vec3 c = mix(seen, mirror, clamp(fres, 0.0, 1.0));
     vec3 h = normalize(u_sun_dir + view);
@@ -1926,7 +1921,7 @@ void main() {
 }
 "#;
 
-const SCREEN_VS: &str = r#"
+pub(crate) const SCREEN_VS: &str = r#"
 out vec2 v_uv;
 void main() {
     vec2 p = vec2(float((gl_VertexID << 1) & 2), float(gl_VertexID & 2));
@@ -2044,24 +2039,18 @@ uniform highp sampler2DArray u_small3;
 uniform highp usampler2D u_remap;
 uniform int u_per;
 uniform vec3 u_eye;
-uniform vec3 u_fog_col;
 uniform float u_fog;
 layout(location = 0) out vec4 o_col;
 void main() {
     vec4 t;
-    if (v_layer.x == 65535u) {
-        float r = length(v_uv - 0.5) * 2.0;
-        t = vec4(1.0, 1.0, 1.0, exp(-r * r * 4.0) * smoothstep(1.0, 0.8, r));
-    } else {
-        uint l = texelFetch(u_remap, ivec2(int(v_layer.x) % 1024, int(v_layer.x) / 1024), 0).x;
-        int k = int(l) / u_per;
-        vec3 at = vec3(v_uv, float(int(l) - k * u_per));
-        if (k == 0) t = textureLod(u_small0, at, 0.0);
-        else if (k == 1) t = textureLod(u_small1, at, 0.0);
-        else if (k == 2) t = textureLod(u_small2, at, 0.0);
-        else t = textureLod(u_small3, at, 0.0);
-        if (t.a < 0.1) discard;
-    }
+    uint l = texelFetch(u_remap, ivec2(int(v_layer.x) % 1024, int(v_layer.x) / 1024), 0).x;
+    int k = int(l) / u_per;
+    vec3 at = vec3(v_uv, float(int(l) - k * u_per));
+    if (k == 0) t = textureLod(u_small0, at, 0.0);
+    else if (k == 1) t = textureLod(u_small1, at, 0.0);
+    else if (k == 2) t = textureLod(u_small2, at, 0.0);
+    else t = textureLod(u_small3, at, 0.0);
+    if (t.a < 0.1) discard;
     float a = t.a * v_colour.a;
     float d = length(v_world - u_eye);
     float fog = clamp(exp(-d * u_fog), 0.0, 1.0);
@@ -2096,23 +2085,24 @@ uniform vec4 u_halo;
 uniform float u_reveal;
 uniform float u_crisp;
 uniform vec3 u_eye;
-uniform vec3 u_fog_col;
+uniform float u_iridescence;
 uniform float u_fog;
 layout(location = 0) out vec4 o_col;
 void main() {
     vec2 m = texture(u_mask, v_uv).rg;
-    float edge = 0.5;
-    float w = max(fwidth(m.g) * 0.75, 0.01);
-    float ink = u_crisp > 0.5 ? m.r : smoothstep(edge - w, edge + w, m.g);
-    float halo = smoothstep(0.0, edge, m.g) * (1.0 - ink);
-    halo = halo * halo;
-    float written = smoothstep(u_reveal * 1.08 - 0.04, u_reveal * 1.08 - 0.08, v_uv.x);
-    float front = smoothstep(0.06, 0.0, abs(v_uv.x - (u_reveal * 1.08 - 0.06))) * step(u_reveal, 0.999);
-    float a = ink * u_fill.a * written;
-    vec3 c = u_fill.rgb * a + u_halo.rgb * halo * u_halo.a * written + u_fill.rgb * front * ink * 2.0;
-    float d = length(v_world - u_eye);
-    float fog = clamp(exp(-d * u_fog), 0.0, 1.0);
-    o_col = vec4(c * fog, a * fog);
+    float w = clamp(fwidth(m.g) * 0.52, 0.012, 0.22);
+    float ink = u_crisp > 0.5 ? m.r : smoothstep(0.5 - w, 0.5 + w, m.g);
+    float written = 1.0 - smoothstep(u_reveal * 1.08 - 0.08, u_reveal * 1.08 - 0.04, v_uv.x);
+    float front = (1.0 - smoothstep(0.0, 0.06, abs(v_uv.x - u_reveal * 1.08 + 0.06))) * step(u_reveal, 0.999);
+    float alpha = u_fill.a * written;
+    if (alpha * m.g < 0.001 && ink * alpha < 0.001) discard;
+    vec3 enamel = 0.63 + 0.44 * cos(6.283 * (v_uv.x + vec3(0.0, -0.37, 0.28)));
+    vec3 fill = mix(u_fill.rgb, enamel, u_iridescence);
+    float rim = smoothstep(0.255 - w, 0.35 + w, m.g) * (1.0 - ink) * step(0.001, u_halo.a);
+    float halo = pow(smoothstep(0.0, 0.45, m.g), 3.0) * (1.0 - ink);
+    vec3 c = vec3(0.028,0.005,0.037) * rim * alpha + fill * ink * alpha * (1.0 + 1.5 * front) + u_halo.rgb * halo * u_halo.a * written;
+    float fog = exp(-length(v_world - u_eye) * u_fog * 0.36);
+    o_col = vec4(c * fog, (ink + 0.98 * rim) * alpha * fog);
 }
 "#;
 
@@ -2151,7 +2141,14 @@ void main() {
         vec4 s = u_shadow_vp * vec4(q, 1.0);
         vec3 k = s.xyz / s.w * 0.5 + 0.5;
         float sun = (k.x > 0.0 && k.x < 1.0 && k.y > 0.0 && k.y < 1.0 && k.z < 1.0) ? texture(u_shadow_map, vec3(k.xy, k.z - 0.001)) : 1.0;
-        if (u_under.x > 0.5 && q.y > u_under.y) sun = 0.0;
+        if (u_under.x > 0.5) {
+            // Trace back to the rippling surface. Caustics at the same
+            // intersection light successive points along a submerged shaft.
+            vec2 surface = q.xz + u_sun_dir.xz * max(u_under.y - q.y, 0.0) / max(u_sun_dir.y, 0.14);
+            vec2 a = surface * vec2(0.84, 0.57) + u_time * vec2(0.59,-0.43);
+            float stripe = sin(2.1 * a.x + sin(a.y)) + 0.68 * sin(3.2 * a.y + a.x);
+            sun *= q.y > u_under.y ? 0.0 : 0.28 + 3.8 * smoothstep(0.66, 1.68, stripe);
+        }
         lit += sun * through * step_len;
         through *= exp(-u_density * step_len * 0.6);
     }
@@ -2159,7 +2156,7 @@ void main() {
 }
 "#;
 
-const DOWN_FS: &str = r#"
+pub(crate) const DOWN_FS: &str = r#"
 in vec2 v_uv;
 uniform sampler2D u_src;
 uniform vec2 u_px;
@@ -2185,7 +2182,7 @@ void main() {
 }
 "#;
 
-const UP_FS: &str = r#"
+pub(crate) const UP_FS: &str = r#"
 in vec2 v_uv;
 uniform sampler2D u_src;
 uniform vec2 u_px;
@@ -2218,7 +2215,7 @@ void main() {
     float here = coc(v_uv);
     vec3 sum = vec3(0.0);
     float weight = 0.0;
-    float radius = 14.0;
+    float radius = 0.006 / u_px.y;
     for (int i = 0; i < 32; i++) {
         float r = sqrt((float(i) + 0.5) / 32.0);
         float a = float(i) * 2.39996;
@@ -2278,7 +2275,7 @@ void main() {
         vec4 b = texture(u_blur, v_uv);
         float d = linear(texture(u_depth, v_uv).r);
         float k = clamp(abs(d - u_focus.x) / max(d, 0.1) * u_focus.y, 0.0, 1.0);
-        c = mix(c, b.rgb, smoothstep(0.05, 0.35, k));
+        c = mix(c, b.rgb, smoothstep(0.13, 0.62, k));
     }
     if (u_beams_on > 0.5) c += texture(u_beams, v_uv).rgb;
     c += texture(u_bloom, v_uv).rgb * u_bloom_amount;

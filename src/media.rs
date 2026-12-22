@@ -254,6 +254,9 @@ pub mod mpris {
         pub rate: Option<f32>,
         /// Where its cover is (`file://…`, `https://…`), or nothing.
         pub cover: String,
+        pub uri: String,
+        pub track_id: Option<zbus::zvariant::OwnedObjectPath>,
+        pub can_seek: bool,
     }
 
     /// The bus names of the running players.
@@ -281,6 +284,11 @@ pub mod mpris {
         kde::call::<_, ()>(name, PATH, PLAYER, method, &())
     }
 
+    #[cfg(target_os = "linux")]
+    pub fn restart(name: &str, track: &zbus::zvariant::OwnedObjectPath) -> Result<(), String> {
+        kde::call(name, PATH, PLAYER, "SetPosition", &(track, 0i64))
+    }
+
     /// A track URI the player opens itself (`spotify:track:…`).
     pub fn open_uri(name: &str, uri: &str) -> Result<(), String> {
         kde::call::<_, ()>(name, PATH, PLAYER, "OpenUri", &(uri,))
@@ -300,7 +308,7 @@ pub mod mpris {
         let mut all: HashMap<String, OwnedValue> = kde::call(name, PATH, "org.freedesktop.DBus.Properties", "GetAll", &(PLAYER,)).ok()?;
         let read = std::time::Instant::now();
         let status = String::try_from(all.remove("PlaybackStatus")?).ok()?;
-        let meta: HashMap<String, OwnedValue> = all.remove("Metadata").and_then(|v| v.try_into().ok()).unwrap_or_default();
+        let mut meta: HashMap<String, OwnedValue> = all.remove("Metadata").and_then(|v| v.try_into().ok()).unwrap_or_default();
         // (Microseconds: signed by the standard, unsigned from some players.)
         let seconds = |v: &OwnedValue| i64::try_from(v).ok().or_else(|| u64::try_from(v).ok().map(|us| us as i64)).map(|us| us as f32 / 1e6);
         Some(Info {
@@ -315,6 +323,9 @@ pub mod mpris {
             length: meta.get("mpris:length").and_then(seconds).filter(|s| *s > 0.0),
             rate: all.get("Rate").and_then(|r| f64::try_from(r).ok()).map(|r| r as f32).filter(|r| *r > 0.0),
             cover: text(&meta, "mpris:artUrl"),
+            uri: text(&meta, "xesam:url"),
+            track_id: meta.remove("mpris:trackid").and_then(|v| v.try_into().ok()),
+            can_seek: all.get("CanSeek").is_some_and(|v| bool::try_from(v) == Ok(true)),
         })
     }
 

@@ -34,27 +34,49 @@ fn roots() -> Vec<(PathBuf, Shape)> {
     let env = |k: &str| std::env::var_os(k).filter(|v| !v.is_empty()).map(PathBuf::from);
     // (A client jar dropped into J.A.I.'s own folder for the game's pictures counts as installed.)
     let mut r = vec![(PathBuf::from(DIR), Shape::Flat)];
-    if let Some(h) = env("HOME") {
-        for p in [".minecraft", ".local/share/ModrinthApp/meta", "curseforge/minecraft/Install", ".var/app/com.mojang.Minecraft/.minecraft", "Library/Application Support/minecraft", "Library/Application Support/ModrinthApp/meta"] {
+    for h in [env("HOME"), env("USERPROFILE")].into_iter().flatten() {
+        for p in [".minecraft", ".var/app/com.mojang.Minecraft/.minecraft", "Library/Application Support/minecraft"] {
             r.push((h.join(p).join("versions"), Shape::Versions));
         }
-        r.push((h.join(".local/share/LabyMod/versions"), Shape::Flat));
-        for p in [".local/share/PrismLauncher", ".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher", ".local/share/multimc", ".local/share/PolyMC", "Library/Application Support/PrismLauncher"] {
-            r.push((h.join(p), Shape::Prism));
+        for p in ["curseforge/minecraft", "CurseForge/Minecraft"] {
+            let base=h.join(p);
+            r.push((base.join("Install/versions"), Shape::Versions));
+            instances(&mut r, &base.join("Instances"));
+        }
+        for p in [".local/share", ".var/app/org.prismlauncher.PrismLauncher/data",
+                  ".var/app/com.modrinth.ModrinthApp/data", "Library/Application Support"] {
+            launchers(&mut r, &h.join(p));
         }
     }
-    for k in ["APPDATA", "LOCALAPPDATA"] {
-        if let Some(a) = env(k) {
-            r.push((a.join(".minecraft/versions"), Shape::Versions));
-            r.push((a.join("ModrinthApp/meta/versions"), Shape::Versions));
-            r.push((a.join("LabyMod/versions"), Shape::Flat));
-            r.push((a.join("PrismLauncher"), Shape::Prism));
-        }
-    }
-    if let Some(u) = env("USERPROFILE") {
-        r.push((u.join("curseforge/minecraft/Install/versions"), Shape::Versions));
+    for a in ["XDG_DATA_HOME", "APPDATA", "LOCALAPPDATA"].into_iter().filter_map(env) {
+        r.push((a.join(".minecraft/versions"), Shape::Versions));
+        launchers(&mut r, &a);
     }
     r
+}
+
+fn launchers(roots: &mut Vec<(PathBuf, Shape)>, base: &Path) {
+    for name in ["ModrinthApp", "com.modrinth.theseus"] {
+        let app = base.join(name);
+        roots.push((app.join("meta/versions"), Shape::Versions));
+        instances(roots, &app.join("profiles"));
+    }
+    roots.push((base.join("LabyMod/versions"), Shape::Flat));
+    for name in ["PrismLauncher", "multimc", "PolyMC"] {
+        let app = base.join(name);
+        instances(roots, &app.join("instances"));
+        roots.push((app, Shape::Prism));
+    }
+}
+
+// Inspect only client locations. Mod, shader and resource-pack jars do not qualify.
+fn instances(roots: &mut Vec<(PathBuf, Shape)>, base: &Path) {
+    for instance in list(base) {
+        for sub in ["versions", ".minecraft/versions", "minecraft/versions"] {
+            let dir = instance.join(sub);
+            if dir.is_dir() { roots.push((dir, Shape::Versions)); }
+        }
+    }
 }
 
 /// The entries of a folder, sorted; empty when it is not there.
@@ -211,7 +233,7 @@ pub struct Source {
 }
 
 fn wanted(name: &str) -> bool {
-    const SUBS: [&str; 10] = ["block", "item", "particle", "environment", "colormap", "entity/player", "entity/fishing", "font", "painting", "misc"];
+    const SUBS: [&str; 13] = ["block", "item", "particle", "environment", "colormap", "entity/player", "entity/fishing", "entity/fish", "entity/enchantment", "map", "font", "painting", "misc"];
     if name.contains("..") || name.starts_with('/') || name.contains('\\') {
         return false;
     }
@@ -254,9 +276,9 @@ pub fn ensure(dir: &Path) -> Result<Source, String> {
     };
     let version = jar.file_stem().unwrap_or_default().to_string_lossy().into_owned();
     let (size, modified) = stamp(&jar);
-    let want = serde_json::json!({ "jar": jar.to_string_lossy(), "size": size, "modified": modified, "version": version });
+    let want = serde_json::json!({ "jar": jar.to_string_lossy(), "size": size, "modified": modified, "version": version, "atlas": 2 });
     let have: Option<serde_json::Value> = fs::read(dir.join("source.json")).ok().and_then(|b| serde_json::from_slice(&b).ok());
-    let same = have.as_ref().is_some_and(|h| ["jar", "size", "modified"].iter().all(|k| h[k] == want[k]));
+    let same = have.as_ref().is_some_and(|h| ["jar", "size", "modified", "atlas"].iter().all(|k| h[k] == want[k]));
     if !same || !dir.join(STONE).is_file() {
         let zip = Zip::open(&jar).map_err(|e| format!("Cannot read the game's jar {}: {e}", jar.display()))?;
         extract(&zip, dir)?;
@@ -424,13 +446,16 @@ pub fn fetch_skin(dir: &Path, name: &str) -> Result<Skin, String> {
     }
     let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().map_err(|e| e.to_string())?;
     let (id, model, url, png) = rt.block_on(async {
-        let client = reqwest::Client::builder().timeout(std::time::Duration::from_secs(10)).user_agent("jai-party/1.0").build().map_err(|e| e.to_string())?;
+        let client = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none()).timeout(std::time::Duration::from_secs(10)).user_agent("jai-party/1.0").build().map_err(|e| e.to_string())?;
         let profile = json(&get(&client, &format!("https://api.mojang.com/users/profiles/minecraft/{name}")).await?)?;
         let id = profile["id"].as_str().ok_or("Mojang knows no such player.")?.to_string();
         let full = json(&get(&client, &format!("https://sessionserver.mojang.com/session/minecraft/profile/{id}")).await?)?;
         let value = full["properties"].as_array().and_then(|p| p.iter().find(|p| p["name"] == "textures")).and_then(|p| p["value"].as_str()).ok_or("That player has no skin data.")?;
         let tex = json(&base64::Engine::decode(&base64::engine::general_purpose::STANDARD, value).map_err(|_| "The skin data was not readable.")?)?;
         let url = tex["textures"]["SKIN"]["url"].as_str().ok_or("That player has no skin.")?.replacen("http://", "https://", 1);
+        if !url.strip_prefix("https://textures.minecraft.net/texture/").is_some_and(|s| !s.is_empty() && s.bytes().all(|c| c.is_ascii_hexdigit())) {
+            return Err("Unexpected skin location.".into());
+        }
         let model = if tex["textures"]["SKIN"]["metadata"]["model"] == "slim" { "slim" } else { "default" };
         let png = get(&client, &url).await?;
         Ok::<_, String>((id, model, url, png))
@@ -517,11 +542,6 @@ impl Textures for Pack {
     }
 }
 
-/// The missing texture: magenta and black checks of 8 pixels, `size` wide.
-fn checks(size: usize) -> Vec<u8> {
-    (0..size * size).flat_map(|i| if (i % size / 8 + i / size / 8) % 2 == 0 { [255, 0, 255, 255] } else { [0, 0, 0, 255] }).collect()
-}
-
 /// A part of a picture scaled to `tw` x `th` pixels, nearest neighbour.
 fn scaled(img: &Image, (x0, y0, w, h): (u32, u32, u32, u32), tw: u32, th: u32) -> Vec<u8> {
     let mut out = Vec::with_capacity((tw * th * 4) as usize);
@@ -560,18 +580,35 @@ impl Pack {
     }
 
     fn add_small(&mut self, name: &str, img: &Image, meta: Option<&str>) {
-        let s = match img.w {
-            1..=16 => img.w,
-            32 | 64 => return self.add_big(name.to_string(), &scaled(img, (0, 0, img.w, img.w.min(img.h)), 64, 64)),
-            _ => return,
-        };
-        if img.h == 0 || img.h % s != 0 || self.layers + (img.h / s) as usize >= u16::MAX as usize {
+        let anim = meta.and_then(|m| serde_json::from_str::<serde_json::Value>(m).ok()).and_then(|v| v.get("animation").cloned());
+        let dim = |key: &str| anim.as_ref()?.get(key)?.as_u64().and_then(|v| u32::try_from(v).ok());
+        let side = img.w.min(img.h);
+        let w = dim("width").unwrap_or(if dim("height").is_some() { img.w } else { side });
+        let h = dim("height").unwrap_or(if dim("width").is_some() { img.h } else { side });
+        if img.w > 16 && anim.is_none() {
+            if matches!(img.w, 32 | 64) {
+                self.add_big(name.to_string(), &scaled(img, (0, 0, img.w, img.h), 64, 64));
+            }
             return;
         }
-        let count = img.h / s;
+        if w == 0 || h == 0 || img.w % w != 0 || img.h % h != 0 {
+            return;
+        }
+        let across = img.w / w;
+        let count = across * (img.h / h);
+        if self.layers + count as usize >= u16::MAX as usize {
+            return;
+        }
         let first = self.layers as u16;
         for f in 0..count {
-            self.small.extend(scaled(img, (0, f * s, s, s), 16, 16));
+            let (x, y) = (f % across * w, f / across * h);
+            // Flowing faces use the central tile of the game's double-size rotation area.
+            let rect = if name == "block/water_flow" && w == 32 && h == 32 {
+                (x + 8, y + 8, 16, 16)
+            } else {
+                (x, y, w, h)
+            };
+            self.small.extend(scaled(img, rect, 16, 16));
         }
         self.layers += count as usize;
         self.names.insert(name.to_string(), first);
@@ -587,11 +624,10 @@ impl Pack {
 /// Stacks the game's textures (and `skins`, each as `skin:<role>`) into the layers the renderer uploads.
 pub fn load_pack(dir: &Path, skins: &[(&str, &Skin)]) -> Result<Pack, String> {
     let root = dir.join(TEXTURES);
-    if !root.join("block/stone.png").is_file() {
-        return Err(format!("There are no Minecraft textures in {}.", dir.display()));
-    }
-    let mut p = Pack { small: checks(16), layers: 1, names: HashMap::new(), anims: Vec::new(), big: checks(64), big_layers: 1, big_names: HashMap::new(), missing: 0, clouds: None, font: None, plains: None };
-    for name in ["block", "item", "particle"].iter().flat_map(|s| pngs(&root, s)) {
+    let (stone, _) = texture(dir, "block/stone").ok_or_else(|| format!("Missing vanilla stone in {}.", dir.display()))?;
+    let tile = |size| scaled(&stone, (0, 0, stone.w, stone.h), size, size);
+    let mut p = Pack { small: tile(16), layers: 1, names: HashMap::new(), anims: Vec::new(), big: tile(64), big_layers: 1, big_names: HashMap::new(), missing: 0, clouds: None, font: None, plains: None };
+    for name in ["block", "item", "particle", "entity/fishing"].iter().flat_map(|s| pngs(&root, s)) {
         let file = root.join(format!("{name}.png"));
         let Some(img) = fs::read(&file).ok().and_then(|b| decode(&b)) else { continue };
         let meta = fs::read_to_string(root.join(format!("{name}.png.mcmeta"))).ok();
@@ -601,6 +637,16 @@ pub fn load_pack(dir: &Path, skins: &[(&str, &Skin)]) -> Result<Pack, String> {
         p.add_big(format!("skin:{role}"), &s.rgba);
     }
     let pick = |names: &[&str]| names.iter().find_map(|n| fs::read(root.join(format!("{n}.png"))).ok().and_then(|b| decode(&b)));
+    for path in ["entity/fish/tropical_a", "entity/fish/tropical_a_pattern_2", "entity/enchantment/enchanting_table_book", "map/map_background"] {
+        if let Some(img) = pick(&[path]) {
+            p.add_big(path.to_owned(), &scaled(&img, (0, 0, img.w, img.h), 64, 64));
+        }
+    }
+    for (old, new) in [("chain", "iron_chain"), ("grass", "short_grass")] {
+        if let Some(&layer) = p.names.get(&format!("block/{old}")) {
+            p.names.entry(format!("block/{new}")).or_insert(layer);
+        }
+    }
     if let Some(sun) = pick(&["environment/sun", "environment/celestial/sun"]) {
         p.add_big("environment/sun".into(), &scaled(&sun, (0, 0, sun.w, sun.h), 64, 64));
     }
@@ -837,6 +883,43 @@ mod tests {
     }
 
     #[test]
+    fn fairy_launcher_profiles_only_select_client_versions() {
+        let d = tempfile::tempdir().unwrap();
+        let base = d.path().join("PrismLauncher/instances/local");
+        for sub in ["mods", ".minecraft/versions/1.2", "shaderpacks"] {
+            fs::create_dir_all(base.join(sub)).unwrap();
+        }
+        let mut roots=vec![];
+        launchers(&mut roots, d.path());
+        assert!(roots.iter().any(|(p,_)| *p==base.join(".minecraft/versions")));
+        assert!(roots.iter().all(|(p,_)| !p.ends_with("mods") && !p.ends_with("shaderpacks")));
+    }
+
+    #[test]
+    fn fairy_flow_and_grid_sprites_keep_their_animation_order_and_dimensions() {
+        let dir = tempfile::tempdir().unwrap();
+        let d = dir.path();
+        let mut flow=solid(32,64,[2,3,4,255]);
+        flow.rgba[(32*8+8)*4]=90;
+        flow.rgba[(32*40+8)*4]=180;
+        put(d,&format!("{TEXTURES}/block/stone.png"),&encode(&solid(16,16,[1;4])));
+        put(d,&format!("{TEXTURES}/block/water_flow.png"),&encode(&flow));
+        put(d,&format!("{TEXTURES}/block/water_flow.png.mcmeta"),br#"{"animation":{"frametime":3}}"#);
+        put(d,&format!("{TEXTURES}/block/fire_1.png"),&encode(&flow));
+        put(d,&format!("{TEXTURES}/block/fire_1.png.mcmeta"),br#"{"animation":{"width":16,"height":16,"frames":[0,{"index":7,"time":5},2]}}"#);
+        let pack=load_pack(d,&[]).unwrap();
+        let flow=pack.small("block/water_flow");
+        let fire=pack.small("block/fire_1");
+        assert_eq!(pack.small[flow as usize*1024],90);
+        assert_eq!(pack.small[(flow as usize+1)*1024],180);
+        let anim=|base|pack.anims.iter().find(|a|a.first==base).unwrap();
+        assert_eq!(anim(flow).at(3.0).0,flow+1);
+        assert_eq!(anim(flow).at(6.0).0,flow);
+        assert_eq!(anim(fire).at(5.5).0,fire+7);
+        assert_eq!(anim(fire).at(6.0).0,fire+2);
+    }
+
+    #[test]
     fn the_pack_stacks_small_and_big_textures_and_names_them() {
         let d = scratch("pack");
         let t = |rel: &str, img: &Image| put(&d, &format!("{TEXTURES}/{rel}"), &encode(img));
@@ -864,8 +947,7 @@ mod tests {
         assert_eq!(p.small.len(), p.layers * 16 * 16 * 4);
         assert_eq!(p.layers, 1 + 1 + 1 + 3); // missing, stone, apple, three water frames
         assert_eq!((p.small("nothing"), p.missing), (0, 0));
-        assert_eq!(&p.small[..4], [255, 0, 255, 255]); // the missing texture's checks
-        assert_eq!(&p.small[8 * 4..][..4], [0, 0, 0, 255]);
+        assert_eq!(&p.small[..4], [10, 20, 30, 255]); // layer zero is also from the installed game
         let (stone, apple, water) = (p.small("block/stone") as usize, p.small("item/apple") as usize, p.small("block/water_still") as usize);
         assert_eq!(&p.small[stone * 1024..][..4], [10, 20, 30, 255]);
         assert_eq!(&p.small[apple * 1024..][..4], [200, 0, 0, 255]);

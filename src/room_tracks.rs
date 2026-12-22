@@ -143,9 +143,15 @@ pub struct Mark {
     pub class: &'static str,
     pub rect: Rect,
     pub id: u32,
+    pub score: f32,
+    pub hits: u16,
 }
 
 impl Mark {
+    pub fn confirmed(&self) -> bool {
+        self.hits >= 2 && self.score >= 0.46
+    }
+
     pub fn matches(&self, target: &str) -> bool {
         self.label == target || self.class == target
     }
@@ -202,8 +208,8 @@ impl Tracker {
         let mut previous = if self.last.fresh(now) { std::mem::take(&mut self.last.marks) } else { Vec::new() };
         let mut people = 0;
         for d in detected {
-            let mut candidates: Vec<_> =
-                previous.iter().enumerate().filter(|(_, m)| m.class == d.label).map(|(i, m)| (i, overlap(m.rect, d.rect))).filter(|(_, iou)| *iou > 0.32).collect();
+            let mut candidates: Vec<_> = previous.iter().enumerate().filter(|(_, m)| m.class == d.label)
+                .map(|(i, m)| (i, overlap(m.rect, d.rect))).filter(|(_, iou)| *iou > if d.label == "person" { 0.32 } else { 0.15 }).collect();
             candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
             let matched = match candidates.as_slice() {
                 &[(i, _)] => Some(previous.swap_remove(i)),
@@ -229,7 +235,8 @@ impl Tracker {
                     label = identity.unwrap_or_else(|| format!("person {id}"));
                 }
             }
-            scene.marks.push(Mark { label, class: d.label, rect: d.rect, id });
+            let hits = matched.map_or(1, |m| m.hits.saturating_add(1));
+            scene.marks.push(Mark { label, class: d.label, rect: d.rect, id, score: d.score, hits });
         }
         if people == 0 {
             scene.reading.present = Some(false);

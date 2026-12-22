@@ -121,7 +121,7 @@ fn from_cover(pixels: &[Rgb], seed: u64) -> Look {
 }
 
 /// The look of a song whose cover is not known: one of the four that glow.
-fn own(seed: u64) -> Look {
+pub(crate) fn own(seed: u64) -> Look {
     SETS[(seed / 7 % 4) as usize].1
 }
 

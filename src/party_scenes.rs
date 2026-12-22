@@ -54,7 +54,7 @@ pub fn find(key: &str) -> Option<&'static Song> {
 /// its chorus in those of `chorus`, where its words stand and how a phrase goes, and its scene.
 #[allow(clippy::too_many_arguments)]
 pub const fn song(title: &'static str, artist: &'static str, look: Look, verse: &'static [Shot], chorus: &'static [Shot], stage: Stage, exit: Exit, layers: &'static [Layer]) -> Song {
-    Song { show: Show { title, artist, look: Some(look), verse, chorus, last: None, backdrop: Some(Backdrop::Scene(title)), between: None, stage, exit }, layers }
+    Song { show: Show { title, artist, look: Some(look), verse, chorus, last: None, backdrop: Some(Backdrop::Scene(title)), stage, exit }, layers }
 }
 
 /// 0xRRGGBB as a colour.

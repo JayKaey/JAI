@@ -28,10 +28,8 @@ use crate::jai_voice_dsp;
 use tracing::{error, info, warn};
 
 pub const KOKORO_RATE: u32 = 24_000;
-/// The film voice (`bm_jai_movie_1to1`): one style vector interpolated row by row at load time
-/// from 75 % Fable (crisp, non-rhotic RP diction, dry cadence) and 25 % George (calm baritone chest
-/// authority), matched to the film clip. A component the installed voice pack lacks (`bm_fable`
-/// ships only with Kokoro v1.0) is skipped and the other weights are renormalised.
+/// J.A.I.'s own voice. When no private reference has been imported, use
+/// the calibrated Kokoro blend or the stock British voice below.
 pub const JAI_VOICE: &str = "bm_jai_movie_1to1";
 pub const JAI_VOICE_BLEND: &str = "bm_fable:0.75+bm_george:0.25";
 /// The v15 film blend (config v17 moves it back to the alias).
@@ -846,9 +844,19 @@ pub struct Kokoro {
     voices: HashMap<String, Arc<Vec<f32>>>,
     models_dir: PathBuf,
     archive: PathBuf,
+    personal: Option<Box<crate::private_voice::Voice>>,
 }
 
 impl Kokoro {
+    fn live(cfg: &JaiConfig) -> Result<Self, String> {
+        std::thread::scope(|scope| {
+            let profile = scope.spawn(|| crate::private_voice::Voice::load(cfg));
+            let mut k = Self::load(cfg)?;
+            k.personal = profile.join().unwrap_or_default();
+            Ok(k)
+        })
+    }
+
     pub fn load(cfg: &JaiConfig) -> Result<Self, String> {
         let path = Path::new(&cfg.kokoro_model_path);
         let env = crate::config::ort_env().map_err(|e| e.to_string())?;
@@ -938,6 +946,7 @@ impl Kokoro {
             voices: HashMap::new(),
             models_dir,
             archive: PathBuf::from(&cfg.kokoro_voices_archive_path),
+            personal: None,
         })
     }
 
@@ -1194,7 +1203,11 @@ fn breath_ms(text: &str) -> usize {
 /// attack) and out over 25 ms, and appends the clause's pause, as long as the mood takes it.
 /// `said`: where his last sound ends, when the synthesis knows that (`Kokoro::speak`); nothing
 /// before it is trimmed as silence. Returns `jai_voice_dsp::MASTER_RATE` audio.
-pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize) -> Vec<f32> {
+pub(crate) fn finish_clause_audio(audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize) -> Vec<f32> {
+    finish_voice(audio, text, mood, lean, said, false)
+}
+
+fn finish_voice(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize, personal: bool) -> Vec<f32> {
     let thresh = 0.003;
     let first = audio.iter().position(|s| s.abs() > thresh).unwrap_or(0);
     let last = audio.iter().rposition(|s| s.abs() > thresh).unwrap_or(audio.len().saturating_sub(1));
@@ -1204,7 +1217,11 @@ pub(crate) fn finish_clause_audio(mut audio: Vec<f32>, text: &str, mood: jai_voi
         audio = audio[start..end].to_vec();
     }
     let trimmed = audio.len().max(1) as f32;
-    let mut audio = jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), mood);
+    let mut audio = if personal {
+        jai_voice_dsp::master_private(&audio, KOKORO_RATE, mood)
+    } else {
+        jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), mood)
+    };
     let rate = jai_voice_dsp::MASTER_RATE as usize;
     // (Where a place lies now: the trim took `start`, the mastering doubled the rate and stretched.)
     let stretch = audio.len() as f32 / trimmed;
@@ -2270,6 +2287,9 @@ fn next_phrase(b: &[u8]) -> Option<(String, Vec<f32>, &[u8])> {
 fn renderer_stamp(k: &mut Kokoro, voice: &str, phonemizer: &Phonemizer) -> String {
     let mut h = DefaultHasher::new();
     (env!("JAI_SPEECH_BUILD"), ort::info(), phonemizer.backend_name(), k.legacy).hash(&mut h);
+    if voice == JAI_VOICE {
+        k.personal.as_ref().map(|p| &p.stamp).hash(&mut h);
+    }
     let staged = matches!(k.model, Model::Staged { .. });
     staged.hash(&mut h);
     for name in [voice, LIVELY_VOICE, LEVEL_VOICE].iter().take(if staged { 3 } else { 1 }) {
@@ -2305,6 +2325,7 @@ fn render_clause(
     voice: &str,
     speed: f32,
     mood: jai_voice_dsp::Mood,
+    cancelled: &dyn Fn() -> bool,
 ) -> Option<Arc<Vec<f32>>> {
     let key = ClauseCache::cacheable(speech).then(|| ClauseCache::key(voice, speed, mood, speech));
     if let Some(hit) = key.as_ref().and_then(|k| cache.get(k)) {
@@ -2314,18 +2335,37 @@ fn render_clause(
     let audio = match engine {
         // In one piece: Kokoro's melody spans what it is given ("Sir," synthesised on its own was
         // a sentence of its own, finished and flat).
-        Engine::Kokoro(k) => match k.speak(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed), mood, &phonemizer.words(&crate::prosody::stressed_words(speech), speech)) {
-            Ok((a, lean, said)) if !a.is_empty() => finish_clause_audio(a, speech, mood, &lean, said),
-            Ok(_) => Vec::new(),
-            Err(e) => {
-                warn!("[TTS] Synthesis failed for '{speech}': {e}");
+        Engine::Kokoro(k) => {
+            let personal = voice == JAI_VOICE && k.personal.is_some();
+            let direct = k.personal.as_mut().filter(|_| personal).and_then(|v| v.speak(speech, speed, mood, cancelled));
+            if cancelled() {
                 return None;
             }
-        },
+            if let Some(line) = direct {
+                finish_voice(line, speech, mood, &[], 0, true)
+            } else {
+                let lean = phonemizer.words(&crate::prosody::stressed_words(speech), speech);
+                let (raw, stress, said) = match k.speak(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed), mood, &lean) {
+                    Ok(a) => a,
+                    Err(e) => {
+                        warn!("[TTS] Synthesis failed for '{speech}': {e}");
+                        return None;
+                    }
+                };
+                if raw.is_empty() || cancelled() {
+                    return None;
+                }
+                if let Some(line) = k.personal.as_mut().filter(|_| personal).and_then(|v| v.convert(&raw)) {
+                    finish_voice(line, speech, mood, &stress, said, true)
+                } else {
+                    finish_clause_audio(raw, speech, mood, &stress, said)
+                }
+            }
+        }
         Engine::Sapi => resample_voice(&sapi_synthesize(speech), KOKORO_RATE, jai_voice_dsp::MASTER_RATE),
         Engine::None => return None,
     };
-    if audio.is_empty() {
+    if audio.is_empty() || cancelled() {
         return None;
     }
     let audio = Arc::new(audio);
@@ -2338,7 +2378,7 @@ fn render_clause(
 /// Re-creates Kokoro after the zero-VRAM standby.
 fn reload_kokoro(cfg: &JaiConfig, engine: &mut Engine, unloaded: &mut bool) {
     let t0 = Instant::now();
-    match Kokoro::load(cfg) {
+    match Kokoro::live(cfg) {
         Ok(k) => {
             *engine = Engine::Kokoro(Box::new(k));
             *unloaded = false;
@@ -2353,7 +2393,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
     let phonemizer = Phonemizer::new(cfg.espeak_path.as_deref());
     crate::phonemizer::set_accent(&cfg.voice_accent);
     crate::models::wait();
-    let mut engine = match Kokoro::load(&cfg) {
+    let mut engine = match Kokoro::live(&cfg) {
         Ok(k) => Engine::Kokoro(Box::new(k)),
         Err(e) => {
             error!("[TTS] Kokoro unavailable: {e}");
@@ -2379,6 +2419,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
         crate::vram_guard::report_tts(true);
     }
     *inner.status.write().unwrap_or_else(|e| e.into_inner()) = match &engine {
+        Engine::Kokoro(k) if k.personal.is_some() && cfg.kokoro_voice == JAI_VOICE => "private voice · local CPU".into(),
         Engine::Kokoro(_) => format!("kokoro + {}", phonemizer.backend_name()),
         Engine::Sapi => "windows sapi (fallback)".into(),
         Engine::None => "unavailable".into(),
@@ -2460,7 +2501,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * mood.tempo;
                     let key = ClauseCache::key(voice, speed, mood, &speech);
                     if !cache.map.contains_key(&key) {
-                        warm_rendered |= render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood).is_some();
+                        warm_rendered |= render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood, &|| inner.controls.turn_active.load(Ordering::Acquire)).is_some();
                     }
                     warm_keys.push(key);
                     if warm_next == WARM_PHRASES.len() {
@@ -2487,7 +2528,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 let mood = jai_voice_dsp::Mood::within(&text, mood);
                 // At night he speaks a little slower, as one does late in the evening.
                 let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * if crate::hud_feel::night_active() { NIGHT_TEMPO } else { 1.0 } * mood.tempo;
-                let Some(audio48) = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed, mood)
+                let Some(audio48) = render_clause(&mut engine, &phonemizer, &mut cache, &speech, &voice, speed, mood, &|| generation != inner.generation.load(Ordering::Acquire))
                 else {
                     continue;
                 };
@@ -2552,7 +2593,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 let mut audio = Vec::new();
                 for clause in clauses {
                     let mood = jai_voice_dsp::Mood::of(&clause);
-                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * mood.tempo, mood) {
+                    if let Some(a) = render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &voice, speed * mood.tempo, mood, &|| false) {
                         audio.extend_from_slice(&a);
                     }
                 }
@@ -3012,7 +3053,7 @@ mod tests {
                 let mut audio = Vec::new();
                 for clause in clauses {
                     let mood = reply.map_or(jai_voice_dsp::Mood::PLAIN, |m| jai_voice_dsp::Mood::within(&clause, Some(m)));
-                    audio.extend_from_slice(&render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &cfg.kokoro_voice, cfg.kokoro_speed * mood.tempo, mood).expect("speech"));
+                    audio.extend_from_slice(&render_clause(&mut engine, &phonemizer, &mut cache, &normalize_for_speech(&clause), &cfg.kokoro_voice, cfg.kokoro_speed * mood.tempo, mood, &|| false).expect("speech"));
                 }
                 std::fs::write(dir.join(&file), wav_i16(&audio, jai_voice_dsp::MASTER_RATE)).unwrap();
                 println!("{file}: {:.1} s", audio.len() as f32 / jai_voice_dsp::MASTER_RATE as f32);

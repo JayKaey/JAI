@@ -190,7 +190,7 @@ fn joined(shown: &Lyrics, better: &Lyrics, now: f32) -> Option<Lyrics> {
 async fn look_for(song: Song) {
     let show = |found: Option<Lyrics>, searched: bool| {
         let now = position().0;
-        let late = found.as_ref().and_then(|l| crate::kit::get(LATE, &late_key(&song, &l.source))).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
+        let late = found.as_ref().map(|l| kept_timing(&song, l)).unwrap_or_default();
         if let Some(words) = lock(&WORDS).as_mut().filter(|w| w.song == song) {
             words.searched = searched;
             // (Nothing better than what shows already: it stays as it is.)
@@ -241,6 +241,27 @@ const LATE: &str = "lyrics_late";
 
 fn late_key(song: &Song, source: &str) -> String {
     format!("{}|{source}", song.key())
+}
+
+fn kept_timing(song: &Song, lyrics: &Lyrics) -> Vec<(f32, f32)> {
+    crate::kit::get(LATE, &late_key(song, &lyrics.source)).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default()
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn for_export(song: &Song) -> Option<Arc<Lyrics>> {
+    lock(&WORDS).as_ref().filter(|w| !w.joined && w.song == *song)?.found.clone().filter(|l| !l.lines.is_empty())
+}
+
+/// Keep the same corrections for every frame even if another song starts. The
+/// audio in a file has no speaker latency or jitter from the player's clock.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn file_clock(song: &Song, lyrics: &Lyrics) -> impl Fn(f32) -> f32 {
+    file_position(kept_shift(song), kept_timing(song, lyrics))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn file_position(shift: Shift, late: Vec<(f32, f32)>) -> impl Fn(f32) -> f32 {
+    move |t| t - late_at(&late, t) + (shift.all + shift.song) as f32 * 0.001
 }
 
 /// How much later the words are sung at `place`, by what was told before and behind it.
@@ -511,6 +532,14 @@ pub fn timing() -> (f32, f32, f32, f32, Shift) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn party_export_clock_follows_the_recording_even_after_a_seek() {
+        let clock = file_position(Shift { all: 200, song: -75 }, vec![(3.0, 0.125), (11.0, 0.625)]);
+        for (t, want) in [(0.0, 0.0), (12.0, 11.5), (7.0, 6.75), (3.0, 3.0), (7.0, 6.75)] {
+            assert!((clock(t) - want).abs() < 0.0001);
+        }
+    }
 
     #[test]
     fn the_line_being_sung_is_found() {

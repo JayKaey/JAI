@@ -187,6 +187,12 @@ pub fn manner() -> String {
     format!("{}/{:?}", ACCENTS[ACCENT.load(Ordering::Relaxed) as usize].0[0], asked())
 }
 
+/// Direct English synthesis must leave custom accents and mixed-language lines to eSpeak.
+pub(crate) fn plain_english(text: &str) -> bool {
+    ACCENT.load(Ordering::Relaxed) == 0 && asked() == Lang::En && sentence_language(text) == Lang::En &&
+        language_runs(text).iter().all(|(language, _)| *language == Lang::En)
+}
+
 /// The language a request asks an answer in ("say good morning in French", "was heißt danke auf
 /// Italienisch"): its name after "in", "auf" and the like, or before "for" and "word".
 fn language_named(request: &str) -> Lang {

@@ -147,6 +147,7 @@ pub(super) struct Engine {
 pub(super) struct Detection {
     pub label: &'static str,
     pub rect: Rect,
+    pub score: f32,
     pub face: Vec<f32>,
     pub headset: Vec<f32>,
     pub standing: Option<bool>,
@@ -375,13 +376,26 @@ impl Engine {
         Ok(Self { objects: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, headset: open(4)? })
     }
 
-    pub(super) fn observe(&mut self, image: &ColorImage) -> ort::Result<Vec<Detection>> {
+    pub(super) fn observe(&mut self, image: &ColorImage, detail: Option<(&str, usize)>) -> ort::Result<Vec<Detection>> {
         let extent = vec2(image.width() as f32, image.height() as f32);
         let bounds = Rect::from_min_size(Pos2::ZERO, extent);
-        let mut objects = objects(&mut self.objects, image, bounds)?;
+        let mut found = objects(&mut self.objects, image, bounds)?;
+        // A mouse on a large desk can be just a few model pixels. While
+        // looking for it, examine one overlapping tile per fresh frame.
+        if let Some((label, tile)) = detail.filter(|(label, _)| !found.iter().any(|p| CLASSES[p.class] == *label && p.score >= 0.46)) {
+            let size = extent * vec2(0.48, 0.64);
+            let origin = (extent - size) * vec2((tile % 3) as f32 * 0.5, (tile / 3 % 2) as f32);
+            let part = Rect::from_min_size(origin.to_pos2(), size);
+            for p in objects(&mut self.objects, image, part)? {
+                if CLASSES[p.class] == label && p.score > 0.48 && part.expand(0.01).contains_rect(p.rect.expand(2.0).intersect(bounds)) {
+                    found.retain(|q| q.class != p.class || overlap(q.rect, p.rect) < 0.25);
+                    found.push(p);
+                }
+            }
+        }
         let faces = faces(&mut self.faces, image, bounds)?;
-        let mut detections: Vec<_> =
-            objects.drain(..).map(|p| Detection { label: CLASSES[p.class], rect: p.rect, face: Vec::new(), headset: Vec::new(), standing: None, eye_level: None }).collect();
+        let mut detections: Vec<_> = found.into_iter()
+            .map(|p| Detection { label: CLASSES[p.class], rect: p.rect, score: p.score, face: Vec::new(), headset: Vec::new(), standing: None, eye_level: None }).collect();
         for face in faces.iter().take(6) {
             let at = face.rect.center();
             let index = detections
@@ -391,7 +405,7 @@ impl Engine {
                 .min_by(|(_, a), (_, b)| a.rect.area().total_cmp(&b.rect.area()))
                 .map(|(i, _)| i)
                 .unwrap_or_else(|| {
-                    detections.push(Detection { label: "person", rect: face.rect, face: Vec::new(), headset: Vec::new(), standing: None, eye_level: None });
+                    detections.push(Detection { label: "person", rect: face.rect, score: face.score, face: Vec::new(), headset: Vec::new(), standing: None, eye_level: None });
                     detections.len() - 1
                 });
             let d = &mut detections[index];

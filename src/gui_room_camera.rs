@@ -156,9 +156,9 @@ impl Panel {
         order
     }
 
-    fn picture(&mut self, ui: &mut Ui, side: usize, view: &camera::View) {
+    fn picture(&mut self, ui: &mut Ui, side: usize, view: &camera::View, highlight: Option<&str>) {
         let title = if side == ROOM { "Room" } else { "Front" };
-        let tag = if view.image.is_some() { "LIVE" } else { "WAITING" };
+        let tag = if highlight.is_some() { "LIVE  /  BEST VIEW" } else if view.image.is_some() { "LIVE" } else { "WAITING" };
         hud::titled_plate(ui, title, tag, |ui| {
             let w = ui.available_width();
             let (area, _) = ui.allocate_exact_size(vec2(w, (w * 0.5625).clamp(95., 360.)), Sense::hover());
@@ -182,6 +182,33 @@ impl Panel {
             p.image(tex.id(), dst, unit, egui::Color32::WHITE);
             let transform = egui::emath::RectTransform::from_to(unit, dst);
             let mut labels: Vec<Rect> = Vec::new();
+            if let Some(target) = highlight {
+                let mut n = 0;
+                let mut small = None;
+                for mark in view.marks.iter().filter(|m| m.class == target) {
+                    let bounds = transform.transform_rect(mark.rect).expand(4.).intersect(dst.shrink(2.));
+                    if !bounds.is_positive() { continue; }
+                    n += 1;
+                    p.rect_stroke(bounds, 0., (5., holo::a(theme.void(), 0.74)));
+                    p.rect_stroke(bounds, 0., (2.5, theme.alert()));
+                    let text = if mark.confirmed() { target.to_uppercase() } else { format!("{} ?", target.to_uppercase()) };
+                    let g = holo::galley_within(&p, Face::Head, &text, 14., theme.ink(), dst.width() - 16.);
+                    let size = g.size() + vec2(12., 6.);
+                    let x = bounds.left().min(dst.right() - size.x);
+                    let y = if bounds.top() >= dst.top() + size.y { bounds.top() - size.y } else { bounds.bottom().min(dst.bottom() - size.y) };
+                    let label = Rect::from_min_size(pos2(x, y), size);
+                    p.rect_filled(label, 0., holo::a(theme.void(), 0.9));
+                    p.rect_filled(Rect::from_min_size(label.min, vec2(3., size.y)), 0., theme.alert());
+                    p.galley(label.min + vec2(7., 3.), g, theme.ink());
+                    small = magnify(dst, mark.rect);
+                }
+                if let Some((inset, crop)) = small.filter(|_| n == 1) {
+                    p.rect_filled(inset.expand(3.), 0., theme.void());
+                    p.image(tex.id(), inset, crop, egui::Color32::WHITE);
+                    p.rect_stroke(inset, 0., (1.5, theme.alert()));
+                }
+                return;
+            }
             for mark in &view.marks {
                 let bounds = transform.transform_rect(mark.rect).intersect(dst);
                 let mine = mark.label == "me";
@@ -217,16 +244,21 @@ impl Panel {
         });
         ui.add_space(5.);
         let both = preview.views.iter().all(Option::is_some);
-        if both && ui.available_width() >= 600. {
+        let highlight = |i| preview.highlight.as_ref().and_then(|(side, target)| (i == *side).then_some(target.as_str()));
+        if let Some((side, target)) = preview.highlight.as_ref().filter(|_| !preview.overview) {
+            if let Some(view) = &preview.views[*side] {
+                self.picture(ui, *side, view, Some(target));
+            }
+        } else if both && ui.available_width() >= 600. {
             ui.columns(2, |cols| {
                 for (i, col) in cols.iter_mut().enumerate() {
-                    self.picture(col, i, preview.views[i].as_ref().unwrap());
+                    self.picture(col, i, preview.views[i].as_ref().unwrap(), highlight(i));
                 }
             });
         } else {
             for (i, view) in preview.views.iter().enumerate() {
                 if let Some(view) = view {
-                    self.picture(ui, i, view);
+                    self.picture(ui, i, view, highlight(i));
                 }
             }
         }
@@ -254,11 +286,17 @@ impl Panel {
         });
         ui.horizontal_wrapped(|ui| {
             hud::slot(ui, egui::TextEdit::singleline(&mut self.target).hint_text("Person 2, bottle, dog…").desired_width(170.));
-            for action in ["Follow", "Find"] {
+            for action in ["Locate", "Follow", "Find"] {
                 if hud::key(ui, action).clicked() {
                     order = Some(json!({"action":action.to_lowercase(),"target":self.target}));
                 }
             }
+        });
+        ui.horizontal_wrapped(|ui| {
+            if hud::key(ui, "Last seen").clicked() {
+                order = Some(json!({"action":"recall","target":self.target}));
+            }
+            super::muted(ui, "Only the last camera, place and time are kept.");
         });
         hud::rule(ui);
         let mut teach = None;
@@ -305,6 +343,19 @@ impl Panel {
     }
 }
 
+/// Enlarge a small object in the unused opposite corner. Crop and destination
+/// are squares in display pixels, so a mouse keeps its shape on any camera.
+fn magnify(view: Rect, subject: Rect) -> Option<(Rect, Rect)> {
+    let size = subject.size() * view.size();
+    let side = (view.height() * 0.34).min(view.width() * 0.24).min(146.);
+    if side < 56. || size.max_elem() > side * 0.56 { return None; }
+    let extent = egui::Vec2::splat((size.max_elem() * 1.65).max(16.)) / view.size();
+    let centre = subject.center().to_vec2().clamp(extent * 0.5, egui::Vec2::splat(1.) - extent * 0.5);
+    let x = if subject.center().x > 0.5 { view.left() + 10. } else { view.right() - 10. - side };
+    let y = if subject.center().y > 0.5 { view.top() + 10. } else { view.bottom() - 10. - side };
+    Some((Rect::from_min_size(pos2(x,y), vec2(side, side)), Rect::from_center_size(centre.to_pos2(), extent)))
+}
+
 pub(super) fn show(ctx: &egui::Context, panel: &mut Option<Panel>, tools: &ToolContext, rt: &Handle) {
     if !camera::is_open() {
         if panel.take().is_some() {
@@ -339,7 +390,11 @@ pub(super) fn show(ctx: &egui::Context, panel: &mut Option<Panel>, tools: &ToolC
     if closed {
         camera::close();
     } else if let Some(args) = order {
-        panel.message = camera::run(tools, rt, &args).err().unwrap_or_default();
+        panel.message = match camera::run(tools, rt, &args) {
+            Ok(line) if args["action"] == "recall" => line,
+            Ok(_) => String::new(),
+            Err(e) => e,
+        };
     }
 }
 
@@ -369,6 +424,8 @@ fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
                                 label: if i == FRONT { "me" } else { "person 2" }.into(),
                                 class: "person",
                                 id: 2,
+                                score: 0.9,
+                                hits: 3,
                                 rect: Rect::from_min_max(pos2(0.26, 0.12), pos2(0.70, 0.93)),
                             }],
                         })
@@ -377,6 +434,8 @@ fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
                         ui,
                         camera::Preview {
                             views,
+                            highlight: None,
+                            overview: false,
                             info: "Local recognition ready".into(),
                             mode: "Follow me".into(),
                             reading: camera::Reading { present: Some(true), standing: Some(false), wearing: Some(true) },
@@ -395,4 +454,59 @@ fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
             assert!(!frame.find_text(key).is_empty(), "{key} at {width}");
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn room_object_highlight_enlarges_small_targets_on_the_correct_feed_without_covering_them() {
+    use crate::visual_ui_verifier::{self as visual, Stage};
+    let _look = crate::holo_theme::look_for_pictures();
+    let dst = Rect::from_min_size(pos2(40., 20.), vec2(640., 360.));
+    let unit = Rect::from_min_size(pos2(0., 0.), vec2(1., 1.));
+    for (x,y) in [(0.,0.), (0.95, 0.9), (0.96, 0.), (0.01, 0.9), (0.48, 0.47)] {
+        let subject = Rect::from_min_size(pos2(x, y), vec2(0.04, 0.09));
+        let (inset, crop) = magnify(dst, subject).unwrap();
+        assert!(unit.expand(1e-6).contains_rect(crop) && crop.expand(1e-6).contains_rect(subject));
+        let size = crop.size() * dst.size();
+        assert!((size.x - size.y).abs() < 0.001 && inset.width() > size.x);
+        assert!(dst.contains_rect(inset) && !inset.intersects(egui::emath::RectTransform::from_to(unit, dst).transform_rect(subject)));
+    }
+    assert!(magnify(dst, unit).is_none());
+    let t = holo::theme();
+    let mut image = ColorImage::new([640, 360], t.glass());
+    for y in 0..360_i32 {
+        for x in 0..640_i32 {
+            let px = &mut image[(x as usize,y as usize)];
+            if (90..410).contains(&x) && (132..262).contains(&y) && x%20 > 1 && y%26 > 1 {
+                *px = t.muted();
+            }
+            if ((x-483) as f32/14.).powi(2) + ((y-189) as f32/23.).powi(2) < 1. {
+                *px = if x == 483 && y < 186 { t.void() } else { t.ink() };
+            }
+        }
+    }
+    let image = Arc::new(image);
+    let mut panel = Panel::new(&Vault::in_memory());
+    let mut stage = Stage::new(vec2(800., 840.));
+    let frame = stage.frames(4, &mut |ctx| {
+        egui::Window::new("locate").title_bar(false).fixed_pos(pos2(20.,20.)).fixed_size(vec2(740.,770.)).show(ctx, |ui| {
+            let views = std::array::from_fn(|i| Some(camera::View {
+                image:Some(image.clone()), status:"Live".into(),
+                marks: if i == FRONT { vec![camera::Mark { class:"mouse", label:"mouse".into(), id:2, score:0.91, hits:4,
+                    rect:Rect::from_min_max(pos2(469./640.,166./360.),pos2(497./640.,212./360.)) }] } else { Vec::new() },
+            }));
+            panel.live(ui, camera::Preview { views, highlight:Some((FRONT, "mouse".into())), overview:false,
+                info:"I see the mouse on the front camera, right of the keyboard.".into(), mode:"Follow mouse".into(),
+                reading:camera::Reading::default() });
+        });
+    });
+    let pixels = stage.raster(&frame);
+    pixels.save("room_camera_locate");
+    assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
+    assert_eq!(visual::text_over_text(&frame), Vec::<String>::new());
+    assert!(!frame.find_text("MOUSE").is_empty());
+    assert!(panel.textures[ROOM].is_none() && panel.textures[FRONT].is_some());
+    let [r,g,b,_] = t.alert().to_array();
+    let count = (0..pixels.height).map(|y| (0..pixels.width).filter(|x| pixels.pixel(*x,y) == [r,g,b]).count()).sum::<usize>();
+    assert!(count > 160, "{count} highlight pixels");
 }

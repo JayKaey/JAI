@@ -15,6 +15,18 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Beobachte das Zimmer", "watch", ""),
         ("Show the Tapo camera", "preview", ""),
         ("Show both cameras", "preview", ""),
+        ("Show me my camera feed", "preview", ""),
+        ("Jay, show me where my mouse is.", "locate", "mouse"),
+        ("Show me my keyboard on camera", "locate", "keyboard"),
+        ("Put a red box around my gaming mouse", "locate", "mouse"),
+        ("Zeig mir, wo meine Maus ist", "locate", "mouse"),
+        ("Track my mouse live", "follow", "mouse"),
+        ("Verfolge meine Computermaus", "follow", "mouse"),
+        ("Stop tracking the mouse", "manual", "mouse"),
+        ("Where did you last see my phone?", "recall", "cell phone"),
+        ("Where is my mouse?", "recall", "mouse"),
+        ("Wo hast du mein Handy zuletzt gesehen?", "recall", "cell phone"),
+        ("Forget object locations", "clear_locations", ""),
         ("Hide the camera preview", "hide", ""),
         ("What can you see?", "describe", ""),
         ("Follow me", "follow", "me"),
@@ -43,18 +55,23 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         "play watch me",
         "find files",
         "find my phone",
+        "show me where my mouse pointer is",
+        "track my mouse cursor",
+        "don't track my mouse",
+        "show me where my mouse is and start playing music",
+        "where is my keyboard driver",
         "look up the weather",
     ] {
         assert!(command(text).is_none(), "{text}");
     }
     assert!(is_stop("Jay, stop watching!"));
     assert!(!is_stop("stop watching a download"));
-    for action in ["watch", "preview", "follow", "find", "aim"] {
+    for action in ["watch", "preview", "follow", "find", "aim", "locate", "clear_locations"] {
         let args = json!({"action":action,"target":"me"});
         assert!(!crate::tools::only_looks(TOOL, &args), "{action}");
         assert!(crate::ask_first::question("watch", TOOL, &args).is_some(), "{action}");
     }
-    for action in ["describe", "status", "setup"] {
+    for action in ["describe", "status", "setup", "recall"] {
         assert!(crate::tools::only_looks(TOOL, &json!({"action":action})), "{action}");
     }
     assert!(crate::smart_home::guarded());
@@ -111,6 +128,7 @@ fn room_camera_uses_a_sealed_camera_account_only_on_its_original_lan_address() {
 fn sample(face: Vec<f32>, x: f32, top: f32, wearing: bool) -> Detection {
     Detection {
         label: "person",
+        score: 0.93,
         rect: Rect::from_center_size(pos2(x, 0.5), vec2(0.27, 0.7)),
         face,
         headset: if wearing { vec![0., 1.] } else { vec![1., 0.] },
@@ -268,7 +286,7 @@ fn room_camera_departure_requires_clear_valid_views_and_fresh_headset_state() {
 #[test]
 fn room_camera_follow_centres_only_the_selected_track_and_limits_an_unsuccessful_search() {
     let mut data = Live::new();
-    let mark = |name: &str, x| Mark { label: name.into(), class: "person", rect: Rect::from_center_size(pos2(x, 0.5), vec2(0.14, 0.26)), id: 1 };
+    let mark = |name: &str, x| Mark { label: name.into(), class: "person", rect: Rect::from_center_size(pos2(x, 0.5), vec2(0.14, 0.26)), id: 1, score: 0.9, hits: 3 };
     data.scenes[ROOM].marks = vec![mark("max", 0.9), mark("me", 0.5)];
     data.scenes[ROOM].at = Some(0);
     data.steer(ROOM, 0);
@@ -296,4 +314,95 @@ fn room_camera_follow_centres_only_the_selected_track_and_limits_an_unsuccessful
     assert!(data.steer(ROOM, 12500).unwrap().contains("couldn't find"));
     assert!(matches!(data.mode, Mode::Manual));
     assert!(data.take_move().is_none());
+}
+
+fn desk_item(class: &'static str, x: f32, size: f32) -> Mark {
+    Mark { class, label: class.into(), rect: Rect::from_center_size(pos2(x, 0.5), vec2(size, size)), id: 8, score: 0.81, hits: 2 }
+}
+
+#[test]
+fn room_object_best_fresh_view_changes_only_for_a_better_picture_and_never_aims_from_the_other_camera() {
+    let mut live = Live::new();
+    live.mode = Mode::Follow("mouse".into());
+    for (i, view) in live.scenes.iter_mut().enumerate() {
+        view.at = Some(0);
+        view.marks.push(desk_item("mouse", 0.75, if i == FRONT { 0.21 } else { 0.06 }));
+    }
+    let (line, alert) = live.objects.locate(&live.scenes, "mouse", 5);
+    assert!(alert && line.contains("front camera") && line.contains("right"));
+    live.steer(ROOM, 6);
+    assert!(live.take_move().is_none());
+    live.scenes[ROOM].marks[0].rect = desk_item("mouse", 0.75, 0.23).rect;
+    assert!(!live.objects.locate(&live.scenes, "mouse", 66).1);
+    assert_eq!(live.objects.selected, Some(FRONT));
+    live.scenes[FRONT].marks[0].rect = desk_item("mouse", 0.10, 0.20).rect;
+    live.objects.locate(&live.scenes, "mouse", 150);
+    assert_eq!(live.objects.selected, Some(ROOM));
+    live.steer(ROOM, 150);
+    assert!(live.take_move().unwrap().pan > 0);
+    live.moved(Err("Fixed webcam".into()), 160);
+    assert!(matches!(live.mode, Mode::Show(_)));
+    assert!(live.objects.locate(&live.scenes, "mouse", 1201).0.contains("lost sight"));
+    assert_eq!(live.objects.selected, None);
+    live.objects.reset();
+    live.scenes[ROOM].at = Some(1500);
+    live.scenes[ROOM].marks.push(desk_item("mouse", 0.35, 0.12));
+    let (line, alert) = live.objects.locate(&live.scenes, "mouse", 1500);
+    assert!(!alert && line.contains("2 possible"));
+}
+
+#[test]
+fn room_object_vault_keeps_one_confirmed_place_and_time_without_faces_pictures_or_stale_boxes() {
+    let vault = Vault::in_memory();
+    let mut book = objects::Objects::load(&vault);
+    let mut views = [Scene::default(), Scene::default()];
+    views[ROOM].at = Some(100);
+    views[ROOM].marks = vec![
+        desk_item("mouse", 0.71, 0.1), desk_item("keyboard", 0.45, 0.38), desk_item("person", 0.1, 0.1),
+        desk_item("cup", 0.35, 0.1), desk_item("cup", 0.15, 0.1),
+        Mark { hits: 1, ..desk_item("bottle", 0.81, 0.1) }, Mark { score: 0.42, ..desk_item("laptop", 0.18, 0.1) },
+    ];
+    book.remember(&views, ROOM, 100, 1_700_000_000);
+    book.save(&vault, 100, false).unwrap();
+    assert!(vault.secret(TOOL, "last_objects").is_none());
+    book.save(&vault, 200, true).unwrap();
+    let saved: Value = serde_json::from_str(&vault.secret(TOOL, "last_objects").unwrap()).unwrap();
+    assert_eq!(saved.as_object().unwrap().len(), 2);
+    assert_eq!(saved["mouse"], json!({"camera":ROOM, "where_in_view":"right of the keyboard", "time":1_700_000_000}));
+    let mut reloaded = objects::Objects::load(&vault);
+    assert!(reloaded.recall("mouse").contains("last saw the mouse on the room camera"));
+    assert_eq!(reloaded.selected, None);
+    views[ROOM].marks[0] = desk_item("mouse", 0.25, 0.10);
+    reloaded.remember(&views, ROOM, 2000, 1_700_000_002);
+    assert!(reloaded.locate(&views, "mouse", 2000).0.contains("right of the keyboard"));
+    assert_eq!(reloaded.selected, None);
+    reloaded.clear(&vault);
+    assert!(objects::Objects::load(&vault).recall("mouse").contains("no confirmed"));
+}
+
+#[test]
+fn room_object_motion_refines_position_until_occlusion_and_holds_a_successful_zoom() {
+    use eframe::egui::Color32;
+    let mut offset = 0;
+    let mut scene = Scene::default();
+    for i in 0..10 { assert_eq!(objects::detail_tile(&scene, "mouse", &mut offset), i % 6); }
+    let mut m = desk_item("mouse", 0.25, 0.15);
+    scene.marks.push(m.clone());
+    for _ in 0..3 { assert_eq!(objects::detail_tile(&scene, "mouse", &mut offset), 3); }
+    let blank = ColorImage::new([400, 200], Color32::BLACK);
+    let frame = |x: usize| {
+        let mut f = blank.clone();
+        for y in 85..115 {
+            for dx in 0..60 {
+                f[(dx+x, y)] = Color32::from_gray(if (dx/8 + y/8)%2 == 0 { 180 } else { 248 });
+            }
+        }
+        f
+    };
+    let signature = objects::Motion::from(&frame(70), &scene, "mouse").unwrap();
+    assert!(signature.follow(&frame(94), &mut m));
+    assert!((m.rect.center().x - 0.31).abs() < 0.015, "{:?}", m.rect);
+    assert!(!signature.follow(&blank, &mut m));
+    scene.marks.push(m);
+    assert!(objects::Motion::from(&frame(94), &scene, "mouse").is_none());
 }

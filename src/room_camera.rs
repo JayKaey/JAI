@@ -2,6 +2,8 @@
 //! delivery live outside the HUD so minimizing the preview changes no rules.
 #[path = "room_events.rs"]
 mod events;
+#[path = "room_objects.rs"]
+mod objects;
 #[path = "room_tapo.rs"]
 mod tapo;
 #[path = "room_tracks.rs"]
@@ -47,9 +49,12 @@ pub fn is_open() -> bool {
 }
 
 pub fn open() {
-    OPEN.store(true, Ordering::Release);
+    let already_open = OPEN.swap(true, Ordering::AcqRel);
     crate::hud_dock::restore(TOOL);
     crate::gui::show();
+    if already_open && !crate::smart_home::guarded() {
+        crate::own_windows::to_front("Room camera");
+    }
 }
 
 pub fn close() {
@@ -60,7 +65,11 @@ pub fn close() {
 pub fn stop() {
     if let Some(session) = lock(&SESSION).take() {
         session.stop.cancel();
-        lock(&session.data).cancel_moves();
+        let mut data = lock(&session.data);
+        data.cancel_moves();
+        if data.objects.save(&session.vault, session.now(), true).is_err() {
+            tracing::warn!("[camera] Couldn't save the last object locations");
+        }
     }
     crate::gui::refresh();
 }
@@ -138,6 +147,7 @@ struct Frame {
 #[derive(Clone)]
 enum Mode {
     Manual,
+    Show(String),
     Follow(String),
     Find(String, u8),
 }
@@ -146,8 +156,16 @@ impl Mode {
     fn label(&self) -> String {
         match self {
             Self::Manual => "Manual".to_string(),
+            Self::Show(t) => format!("Show {t}"),
             Self::Follow(t) => format!("Follow {t}"),
             Self::Find(t, _) => format!("Find {t}"),
+        }
+    }
+
+    fn object(&self) -> Option<&str> {
+        match self {
+            Self::Show(t) | Self::Follow(t) | Self::Find(t, _) if objects::known(t) => Some(t),
+            _ => None,
         }
     }
 }
@@ -168,6 +186,9 @@ struct Live {
     moving: bool,
     usb_moved: bool,
     scenes: [Scene; 2],
+    objects: objects::Objects,
+    overview: bool,
+    motion: [Option<objects::Motion>; 2],
     source: [String; 2],
     info: String,
     teach: Option<(usize, Teach)>,
@@ -185,6 +206,9 @@ impl Live {
             moving: false,
             usb_moved: false,
             scenes: Default::default(),
+            objects: Default::default(),
+            overview: false,
+            motion: Default::default(),
             source: ["Connecting".into(), "Connecting".into()],
             info: "Preparing local vision".into(),
             teach: None,
@@ -236,7 +260,7 @@ impl Live {
         if let Err(why) = result {
             self.blocked = true;
             self.info = why;
-            self.mode = Mode::Manual;
+            self.mode = self.mode.object().map(|t| Mode::Show(t.into())).unwrap_or(Mode::Manual);
         }
     }
 
@@ -245,9 +269,11 @@ impl Live {
             return None;
         }
         let target = match &self.mode {
-            Mode::Manual => return None,
+            Mode::Manual | Mode::Show(_) => return None,
             Mode::Follow(t) | Mode::Find(t, _) => t.clone(),
         };
+        // A better view from the stationary camera needs no motor movement.
+        if objects::known(&target) && self.objects.selected.is_some_and(|side| side != primary) { return None; }
         let mut matches = self.scenes[primary].marks.iter().filter(|m| m.matches(&target));
         let found = matches.next();
         if matches.next().is_some() {
@@ -255,6 +281,7 @@ impl Live {
             return None;
         }
         if let Some(mark) = found {
+            if objects::known(&target) && !mark.confirmed() { return None; }
             let centre = mark.rect.center();
             let step = |error: f32| if error.abs() < 0.145 { 0 } else { (error * 23.).round() as i32 };
             let (x, y) = (step(centre.x - 0.5), step(0.5 - centre.y));
@@ -293,6 +320,7 @@ impl Live {
 
 struct Session {
     stop: CancellationToken,
+    vault: Vault,
     start: Instant,
     frames: [watch::Receiver<Option<Frame>>; 2],
     enabled: [bool; 2],
@@ -313,6 +341,13 @@ impl Session {
         let mut data = lock(&self.data);
         data.source[side] = error;
         data.scenes[side] = Scene::default();
+        data.motion[side] = None;
+        if data.objects.selected == Some(side) {
+            data.objects.selected = None;
+            if let Some(t) = data.mode.object() {
+                data.info = format!("View unavailable. {}", data.objects.recall(t));
+            }
+        }
         data.edges = Default::default();
         if side == self.primary {
             data.cancel_moves();
@@ -390,16 +425,34 @@ impl Session {
         }
     }
 
-    fn process(&self, side: usize, scene: Scene, note: Option<String>) -> (Vec<Event>, Option<String>) {
+    fn process(&self, side: usize, scene: Scene, image: &ColorImage, note: Option<String>) -> (Vec<Event>, Option<String>) {
         let now = self.now();
-        let mut data = lock(&self.data);
+        let mut guard = lock(&self.data);
+        if self.stop.is_cancelled() { return (Vec::new(), None); }
+        let data = &mut *guard;
         data.source[side] = "Live".into();
+        data.motion[side] = data.mode.object().and_then(|label| objects::Motion::from(image, &scene, label));
         data.scenes[side] = scene;
+        let mut found = None;
+        if !data.moving || side != self.primary {
+            data.objects.remember(&data.scenes, side, now, chrono::Utc::now().timestamp());
+        }
+        if let Some(label) = data.mode.object() {
+            let (line, announce) = data.objects.locate(&data.scenes, label, now);
+            if announce {
+                if matches!(data.mode, Mode::Find(..)) { data.mode = Mode::Follow(label.to_string()); }
+                found = Some(line.clone());
+            }
+            data.info = line;
+        }
+        if data.objects.save(&self.vault, now, false).is_err() { data.info = "Couldn't save the last object locations.".into(); }
         if let Some(note) = note {
             data.info = note;
             data.edges = Default::default();
         }
-        let found = if side == self.primary { data.steer(self.primary, now) } else { None };
+        if side == self.primary {
+            found = data.steer(self.primary, now).or(found);
+        }
         (data.events(side, self.enabled == [true, true], now), found)
     }
 
@@ -408,10 +461,11 @@ impl Session {
         let mut profiles = Profiles::load(&vault);
         let mut trackers = [Tracker::default(), Tracker::default()];
         let mut last = [None, None];
+        let mut tiles = [0; 2];
         {
             let mut data = lock(&self.data);
             data.info = if profiles.people.contains_key(ME) { "Local recognition ready" } else { "Use Learn my face to enable personal triggers." }.into();
-            if self.primary == FRONT && profiles.levels != [None; 2] {
+            if self.primary == FRONT && profiles.levels != [None; 2] && matches!(&data.mode, Mode::Follow(t) if t == ME) {
                 data.mode = Mode::Manual;
             }
         }
@@ -426,7 +480,11 @@ impl Session {
                     continue;
                 }
                 last[side] = Some(frame.at);
-                let Ok(seen) = engine.observe(&frame.image) else {
+                let detail = {
+                    let data = lock(&self.data);
+                    data.mode.object().map(|t| (t.to_string(), objects::detail_tile(&data.scenes[side], t, &mut tiles[side])))
+                };
+                let Ok(seen) = engine.observe(&frame.image, detail.as_ref().map(|(s, i)| (s.as_str(), *i))) else {
                     self.failed(side, "Couldn't read the picture.".into());
                     continue;
                 };
@@ -441,7 +499,7 @@ impl Session {
                         Err(e) => e,
                     };
                 }
-                let fixed = side == FRONT && (self.primary != FRONT || matches!(lock(&self.data).mode, Mode::Manual));
+                let fixed = side == FRONT && (self.primary != FRONT || matches!(lock(&self.data).mode, Mode::Manual | Mode::Show(_)));
                 let mut scene = trackers[side].update(&seen, &profiles, now, fixed);
                 let teach = {
                     let mut data = lock(&self.data);
@@ -467,7 +525,7 @@ impl Session {
                         Err(e) => e,
                     }
                 });
-                let (events, found) = self.process(side, scene, note);
+                let (events, found) = self.process(side, scene, &frame.image, note);
                 if self.stop.is_cancelled() {
                     return;
                 }
@@ -493,7 +551,9 @@ impl Session {
 }
 
 fn start(tools: &ToolContext, rt: &Handle) -> Result<String, String> {
-    let setup = Setup::load(tools.pim.config().vault());
+    if watching() { return Ok("I'm already watching.".into()); }
+    let vault = tools.pim.config().vault();
+    let setup = Setup::load(vault);
     let enabled = [setup.tapo.is_some(), setup.usb.is_some()];
     if enabled == [false, false] {
         return Err("Select a USB webcam or add a Tapo in Room camera first.".into());
@@ -502,11 +562,12 @@ fn start(tools: &ToolContext, rt: &Handle) -> Result<String, String> {
     let (b, front) = watch::channel(None);
     let session = Arc::new(Session {
         stop: CancellationToken::new(),
+        vault: vault.clone(),
         start: Instant::now(),
         frames: [room, front],
         enabled,
         primary: if enabled[0] { ROOM } else { FRONT },
-        data: Mutex::new(Live::new()),
+        data: Mutex::new(Live { objects: objects::Objects::load(vault), ..Live::new() }),
     });
     {
         let mut slot = lock(&SESSION);
@@ -551,7 +612,9 @@ pub struct View {
 }
 
 pub struct Preview {
+    pub overview: bool,
     pub views: [Option<View>; 2],
+    pub highlight: Option<(usize, String)>,
     pub info: String,
     pub mode: String,
     pub reading: Reading,
@@ -561,7 +624,7 @@ pub fn preview() -> Option<Preview> {
     let live = lock(&SESSION).clone()?;
     let now = live.now();
     let data = lock(&live.data);
-    let views = std::array::from_fn(|i| {
+    let mut views: [Option<View>; 2] = std::array::from_fn(|i| {
         live.enabled[i].then(|| {
             let image = live.frame(i).map(|f| f.image);
             let seen = &data.scenes[i];
@@ -576,7 +639,20 @@ pub fn preview() -> Option<Preview> {
             View { image, marks, status }
         })
     });
-    Some(Preview { views, info: data.info.clone(), mode: data.mode.label(), reading: data.edges.reading(now) })
+    let mut info = data.info.clone();
+    let highlight = data.mode.object().and_then(|label| {
+        let side = data.objects.selected?;
+        let view = views[side].as_mut()?;
+        if let (Some(image), Some(refine)) = (&view.image, &data.motion[side]) {
+            view.marks.retain_mut(|m| m.class != label || refine.follow(image, m));
+        }
+        if !view.marks.iter().any(|m| m.class == label) {
+            info = format!("Out of sight. {}", data.objects.recall(label));
+            return None;
+        }
+        Some((side, label.into()))
+    });
+    Some(Preview { views, highlight, overview: data.overview, info, mode: data.mode.label(), reading: data.edges.reading(now) })
 }
 
 pub fn reading() -> Reading {
@@ -608,9 +684,10 @@ pub fn teach(side: usize, what: Teach) -> Result<(), String> {
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"Open room camera setup, watch local Tapo and USB video, describe visible objects, aim, follow me or find an object. Start video only on explicit request. Never request credentials.",
+        "description":"Watch local Tapo and USB video, describe objects, aim, follow or find. Locate opens the clearest live view and highlights an object. Recall its last known location without starting a camera. Start video only on explicit request. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","aim","follow","find","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","aim","follow","find","locate","recall","clear_locations","manual","stop"]},
+            "overview":{"type":"boolean","description":"Show both views together in preview."},
             "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object."}
         }}
     }})
@@ -629,7 +706,13 @@ fn subject(name: &str) -> &str {
         "water bottle" | "flasche" | "wasserflasche" => "bottle",
         "chair" | "stuhl" => "chair",
         "tastatur" => "keyboard",
-        "maus" => "mouse",
+        "maus" | "computermaus" | "computer mouse" | "gaming mouse" | "wireless mouse" | "pc mouse" | "gaming maus" => "mouse",
+        "monitor" | "television" | "fernseher" => "tv",
+        "rucksack" => "backpack",
+        "buch" => "book",
+        "schere" => "scissors",
+        "tisch" => "dining table",
+        "notebook" => "laptop",
         "remote control" | "fernbedienung" => "remote",
         "person one" | "person eins" => "person 1",
         "person two" | "person zwei" => "person 2",
@@ -644,6 +727,22 @@ pub fn is_stop(text: &str) -> bool {
 
 pub fn command(s: &str) -> Option<Value> {
     let s = s.strip_prefix("jay ").unwrap_or(s);
+    let s = s.strip_prefix("please ").or_else(|| s.strip_prefix("bitte ")).unwrap_or(s);
+    for (before, after, action) in [
+        ("stop tracking ", "", "manual"), ("stop following ", "", "manual"), ("stop highlighting ", "", "manual"),
+        ("show me where ", " is", "locate"), ("show me where is ", "", "locate"), ("show where ", " is", "locate"),
+        ("show me ", " on camera", "locate"), ("show me ", " on the camera", "locate"), ("show me ", " in the room", "locate"),
+        ("highlight ", "", "locate"), ("put a red box around ", "", "locate"), ("put a box around ", "", "locate"),
+        ("zeig mir wo ", " ist", "locate"), ("zeige mir wo ", " ist", "locate"), ("markiere ", "", "locate"),
+        ("where did you last see ", "", "recall"), ("where did you see ", " last", "recall"), ("where was ", " last seen", "recall"),
+        ("where is ", "", "recall"), ("where's ", "", "recall"), ("wheres ", "", "recall"),
+        ("wo ist ", "", "recall"), ("wo hast du ", " zuletzt gesehen", "recall"),
+    ] {
+        if let Some(name) = s.strip_prefix(before).and_then(|n| n.strip_suffix(after)) {
+            let target = subject(name);
+            if objects::known(target) { return Some(json!({"action":action,"target":target})); }
+        }
+    }
     let action = match s {
         "open room camera"
         | "open the room camera"
@@ -675,19 +774,23 @@ pub fn command(s: &str) -> Option<Value> {
         | "hör auf mich zu beobachten"
         | "stoppe die raumkamera"
         | "kamera aus" => "stop",
+        "show both cameras" | "show me my cameras" | "show me my camera feeds" | "show my cameras" | "zeig mir meine kameras" | "zeig mir beide kameras" => {
+            return Some(json!({"action":"preview","overview":true}));
+        }
         "show the camera preview"
-        | "show my cameras"
+        | "show my camera feed"
+        | "show me my camera feed"
+        | "show the camera feed"
         | "show the room camera"
         | "show me the room camera"
         | "show my room camera"
         | "show the tapo camera"
         | "show tapo"
-        | "show both cameras"
         | "zeig mir die kamera"
-        | "zeig die raumkamera"
-        | "zeig mir beide kameras" => "preview",
+        | "zeig die raumkamera" => "preview",
         "hide the camera preview" | "hide camera preview" | "hide the room camera" | "minimize the camera" | "kamera ausblenden" => "hide",
-        "stop following" | "stop following me" | "stop tracking" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => {
+        "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",
+        "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => {
             "manual"
         }
         "what can you see"
@@ -720,6 +823,7 @@ pub fn command(s: &str) -> Option<Value> {
                 ("finde ", "find"),
             ] {
                 if let Some(name) = s.strip_prefix(prefix) {
+                    let name = name.strip_suffix(" live").unwrap_or(name);
                     let explicit = name.strip_suffix(" with the camera").or_else(|| name.strip_suffix(" in the room")).or_else(|| name.strip_suffix(" mit der kamera"));
                     let target = subject(explicit.unwrap_or(name));
                     let person = target.strip_prefix("person ").is_some_and(|n| n.parse::<u32>().is_ok());
@@ -779,6 +883,9 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
     if crate::smart_home::guarded() {
         return Ok(crate::tools::NOT_CARRIED_OUT.into());
     }
+    let target = args["target"].as_str().unwrap_or("").trim().to_lowercase();
+    let target = subject(&target);
+    let vault = tools.pim.config().vault();
     match action {
         "stop" => {
             stop();
@@ -786,7 +893,11 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
         }
         "watch" | "preview" => {
             open();
-            return start(tools, rt);
+            let result = start(tools, rt)?;
+            if let Some(session) = lock(&SESSION).as_ref() {
+                lock(&session.data).overview = args["overview"].as_bool().unwrap_or(false);
+            }
+            return Ok(result);
         }
         "hide" => {
             OPEN.store(false, Ordering::Release);
@@ -800,14 +911,33 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
             })
         }
         "describe" => return Ok(preview().as_ref().map(describe).unwrap_or_else(|| OFF.into())),
+        "recall" if objects::known(target) => {
+            if let Some(session) = lock(&SESSION).clone() {
+                let data = lock(&session.data);
+                let mut current = objects::Objects::default();
+                let (line, _) = current.locate(&data.scenes, target, session.now());
+                if current.selected.is_some() { return Ok(line); }
+                return Ok(data.objects.recall(target));
+            }
+            return Ok(objects::Objects::load(vault).recall(target));
+        }
+        "clear_locations" => {
+            if let Some(session) = lock(&SESSION).clone() { lock(&session.data).objects.clear(vault); }
+            else { objects::Objects::default().clear(vault); }
+            return Ok("I've forgotten the last object locations.".into());
+        }
+        "recall" | "locate" if !objects::known(target) => return Err("Choose a supported object, such as a mouse, keyboard, phone or cup.".into()),
+        "locate" | "follow" | "find" if objects::known(target) => {
+            open();
+            start(tools, rt)?;
+        }
         _ => {}
     }
     let live = lock(&SESSION).clone().ok_or(OFF)?;
-    let target = args["target"].as_str().unwrap_or("").trim().to_lowercase();
-    let target = subject(&target);
     let mut data = lock(&live.data);
     let mode = match action {
         "manual" => Mode::Manual,
+        "locate" if objects::known(target) => Mode::Show(target.into()),
         "aim" if ["left", "right", "up", "down"].contains(&target) => Mode::Manual,
         "find" | "follow" if !target.is_empty() => {
             let known = target == ME
@@ -826,6 +956,9 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
         _ => return Err("Choose left, right, up, down or a tracking target.".into()),
     };
     data.cancel_moves();
+    data.objects.reset();
+    data.overview = false;
+    data.motion = Default::default();
     data.mode = mode;
     data.blocked = false;
     data.info = match action {
@@ -842,6 +975,7 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
             data.aim(x, y, live.now());
             format!("Requested a move {target}.")
         }
+        "locate" => format!("Looking for the {target}. I'll mark it in the clearest camera view."),
         "follow" if target == ME => "I'll follow you when I recognize you.".into(),
         "follow" => format!("I'll follow {target} when it's in view."),
         "find" => format!("Looking for {target}."),

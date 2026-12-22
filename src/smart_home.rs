@@ -636,7 +636,7 @@ fn target(raw: &str, explicit: bool) -> Option<String> {
     }
     let (room, noun) = [" in der ", " in ", " im "].into_iter().find_map(|in_room| raw.split_once(in_room)).map_or(("", raw), |(noun, room)| (article(room), noun));
     if !explicit {
-        if ["night light", "nightlight", "nachtlicht", "night mode", "keyboard", "tastatur", "monitor", "screen", "gpu", "cpu", "case fan", "pc fan", "flashlight"]
+        if ["edge light", "randlicht", "night light", "nightlight", "nachtlicht", "night mode", "keyboard", "tastatur", "monitor", "screen", "gpu", "cpu", "case fan", "pc fan", "flashlight"]
             .iter()
             .any(|w| raw.contains(w))
         {
@@ -691,6 +691,9 @@ pub fn command(s: &str) -> Option<Value> {
                 return None;
             }
             let name = rest.rsplit_once(' ').filter(|(_, v)| power(v).is_some() || matches!(*v, "open" | "closed" | "auf" | "zu")).map_or(rest, |(n, _)| n);
+            if !explicit && matches!(article(name), "lights" | "lamps" | "lichter" | "lampen") {
+                return call("status", "all lights");
+            }
             return call("status", name);
         }
         "turn" | "switch" | "schalt" | "schalte" | "mach" | "mache" => {

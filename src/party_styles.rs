@@ -467,67 +467,6 @@ impl Look {
     }
 }
 
-/// What a line is in the world of blocks (`Kind::World`): a scene of Fairy's film (`mc_film`),
-/// after the owner's video (2026-12-18). The chorus is the video's own shots, word by word; the
-/// verses go on in its style (a verse after the chorus tells what came later: `later`).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Place {
-    /// He walks through a meadow at sunrise; something glints ahead.
-    Wander,
-    /// A lush cave's mouth: he first sees her in the shafts of light.
-    Sight,
-    /// Her wings unfold in stained glass.
-    Design,
-    /// Islands of blocks floating in pastel clouds.
-    Dream,
-    /// The two together; hearts and her warm light.
-    Charm,
-    /// Her magic: glyphs whirl and a ring of flowers blooms.
-    Magic,
-    /// Carried up a shaft of moss and blossom to its rim.
-    Higher,
-    /// Down the shaft, each word a block of its own stuff; he lands in petals.
-    Fall,
-    /// She flies in; her wings; the world goes grey; a heart in the void, a heart over a village.
-    Fairy,
-    /// The village; a book opens on a library's desk.
-    Book,
-    /// Words in ink on the pages; a heart torn through; a whirl of amethyst.
-    Spell,
-    /// A beam of light, a moon of pixels, a runway of squares with fire and gold.
-    Daring,
-    /// A garden drawn as a heart; a heart in chains; a golden hook; the reef.
-    Took,
-    /// She fishes his heart out of a pond; his own hand; she dissolves.
-    Real,
-    /// A pond at night: a ripple at each hum, and her stars.
-    Hum,
-    /// Years go by over one hill: suns and moons, the seasons.
-    Years,
-    /// Her flowers wilt; the words crumble.
-    Vanish,
-    /// He walks a long road alone at dusk.
-    Road,
-    /// A fire at night; her figure in the flames.
-    Fire,
-    /// Flint and steel; candles lit one by one.
-    Lighter,
-}
-
-impl Place {
-    /// The same line of a verse sung after the chorus: what came later.
-    pub fn later(self) -> Place {
-        match self {
-            Place::Wander => Place::Years,
-            Place::Sight => Place::Vanish,
-            Place::Design => Place::Road,
-            Place::Dream => Place::Fire,
-            Place::Charm | Place::Magic => Place::Lighter,
-            other => other,
-        }
-    }
-}
-
 /// What stands behind a whole song's words, whatever style they are in.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Backdrop {
@@ -652,23 +591,20 @@ pub struct Phrase {
     /// sung word and of those before it change places.
     pub letters: Option<Type>,
     pub swapped: bool,
-    /// The sung line it stands in (`sung_lines`), and where in the world of blocks (None: as the
-    /// line falls).
+    /// Index in the sung lines, ignoring instrumental markers.
     pub line: usize,
-    pub place: Option<Place>,
     /// Whether its line stands in the chorus (set by a song's own show, `party_shows::stage`).
     pub chorus: bool,
 }
 
-/// A song's words as they are shown, and, where the song has a show of its own (`party_shows`),
-/// what stands behind them all, where the world of blocks is while nothing is sung, where on the
-/// screen the words stand and how a phrase goes.
+/// A song's words and the stage they share.
 #[derive(Clone, Debug, PartialEq, Default)]
 pub struct Score {
     pub words: Vec<Word>,
     pub phrases: Vec<Phrase>,
     pub backdrop: Option<Backdrop>,
-    pub between: Option<Place>,
+    /// Keep a single continuous camera running through instrumental passages.
+    pub film: bool,
     pub stage: Stage,
     pub exit: Exit,
 }
@@ -793,7 +729,7 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
                 let what = named(j).or_else(|| named(j.checked_sub(1)?)).or_else(|| act(text).filter(|_| meant));
                 out.words.push(Word { text: text.to_string(), from, to: to.min(next).max(from + 0.05), phrase, place: j - start, symbol: symbol(text).filter(|_| meant), strong: strong == Some(j), act: what, again });
             }
-            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, place: None, chorus: false });
+            out.phrases.push(Phrase { first, n: end - start, from: out.words[first].from, until: 0.0, kind: turns[0], letters: None, swapped: false, line: i, chorus: false });
         }
     }
     // Count sung lines, independent of phrase cuts, playback position and word timing.

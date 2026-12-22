@@ -543,7 +543,10 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
     let rise = if question && flatten > 0.0 { crate::fish_zero_shot_tts::QUESTION_RISE_ST } else { 0.0 };
     // (Nothing to reshape: no pitch track either, the clause goes straight on.)
     let reshaped = (flatten > 0.0 || target.is_some()).then(|| crate::fish_zero_shot_tts::lock_f0(input, from, flatten, target, rise));
-    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from);
+    polish(pitch_lock(reshaped.as_deref().unwrap_or(input), from))
+}
+
+fn polish(mut audio: Vec<f32>) -> Vec<f32> {
     let level = crate::dsp::rms(&audio);
     if level > 1e-4 {
         let gain = (PRE_GAIN_RMS / level).clamp(0.5, 2.2);
@@ -559,6 +562,16 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
 pub fn master(input: &[f32], from: u32, question: bool, mood: Mood) -> Vec<f32> {
     let mut audio = master_dry_to(input, from, None, question);
     crate::fish_zero_shot_tts::transfer_clause(&mut audio, MASTER_RATE);
+    energy(audio, mood)
+}
+
+/// The private model already supplies the target timbre and pitch. Keep J.A.I.'s
+/// de-esser, short room response, dynamics and level, without the old clip's EQ.
+pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood) -> Vec<f32> {
+    energy(polish(crate::dsp::resample(input, from, MASTER_RATE)), mood)
+}
+
+fn energy(mut audio: Vec<f32>, mood: Mood) -> Vec<f32> {
     if mood.gain_db != 0.0 {
         let gain = db_to_gain(mood.gain_db);
         audio.iter_mut().for_each(|s| *s = limit(*s * gain));

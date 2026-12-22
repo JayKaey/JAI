@@ -42,7 +42,7 @@ mod matter;
 #[path = "gui_party_breaks.rs"]
 mod breaks;
 #[path = "gui_party_world.rs"]
-mod world;
+pub(super) mod world;
 pub(super) use world::{release, wear};
 #[path = "gui_party_backdrops.rs"]
 mod backdrops;
@@ -630,7 +630,7 @@ fn party_lyrics_centre_each_show_except_the_bell() {
 /// A phrase stays until the next one arrives. Across a break it fades in its last quarter second.
 fn opacity(score: &Score, phrase: usize, t: f32) -> f32 {
     let p = &score.phrases[phrase];
-    if score.phrases.get(phrase + 1).is_some_and(|n| n.from - p.until < 0.01) || p.kind == Kind::World && score.between.is_some() {
+    if score.phrases.get(phrase + 1).is_some_and(|n| n.from - p.until < 0.01) || score.film {
         1.0
     } else {
         smooth((p.until - t) / 0.25)
@@ -795,14 +795,12 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Credits => credits::credits(&mut cx, phrase),
             }
         }
-        None => match score.between {
-            Some(_) => world::between(&mut cx, s),
-            None => breaks::card(&mut cx, s),
-        },
+        None if score.film => world::between(&mut cx, s),
+        None => breaks::card(&mut cx, s),
     }
     // (Nothing ever stands quite still: the eye floats, slowly, by the clock and never by the beat.
     // A picture that fills the screen is only come nearer to, or its edges would show.)
-    let full = phrase.map_or(score.between.is_some(), |p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser | Kind::World));
+    let full = phrase.map_or(score.film, |p| matches!(p.kind, Kind::Highlighter | Kind::Cutscene | Kind::SilverType | Kind::Clippings | Kind::Constellation | Kind::Storyboard | Kind::Ticker | Kind::Tide | Kind::NeonSign | Kind::Equaliser | Kind::World));
     let float = |pace: f32, from: f32| if full { 0.0 } else { (t * pace + from).sin() };
     let (mut turn, mut near) = (0.011 * float(0.71, 0.0) + 0.005 * float(1.27, 1.7), 1.012 + 0.01 * float(0.83, 0.8));
     let mut by = vec2(15.0 * float(0.67, 2.1), 10.0 * float(0.91, 0.4));

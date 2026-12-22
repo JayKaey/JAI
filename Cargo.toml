@@ -128,6 +128,7 @@ thiserror = "1.0.64"
 tracing = "0.1.40"
 tracing-subscriber = { version = "0.3.18", features = ["env-filter"] }
 chrono = { version = "0.4.38", features = ["serde"] }
+tempfile = "3"
 uuid = { version = "1.10.0", features = ["v4"] }
 aho-corasick = "1.1"
 
@@ -138,6 +139,10 @@ audiopus = "0.3.0-rc.0"
 davey = "0.2"
 # The voice transport's fallback mode (aead_xchacha20_poly1305_rtpsize), next to aes-gcm's AES-256-GCM.
 chacha20poly1305 = "0.10"
+
+# An independent GL context on the export thread, even with no lyrics window.
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+glutin = { version = "0.32.3", default-features = false, features = ["egl", "wgl"] }
 
 [target.'cfg(windows)'.dependencies]
 # The prebuilt Windows ONNX Runtime always ships with DirectML; this only exposes the API so
@@ -154,7 +159,9 @@ winit = { version = "0.30", default-features = false }
 # The vault's master key lives in the Windows Credential Manager.
 keyring = { version = "3", features = ["windows-native"] }
 # Same major as cpal's own `windows` dependency, so it is compiled once.
+windows-core = "0.54"
 windows = { version = "0.54", features = [
+    "implement",
     # WinRT: the Windows location service ("where am I" on the Earth).
     "Devices_Geolocation",
     # WinRT: Wi-Fi, Bluetooth and airplane mode switched ("turn off the Wi-Fi").

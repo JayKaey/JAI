@@ -70,7 +70,7 @@ fn documents_dir() -> PathBuf {
     shell_folder("Personal").or_else(|| crate::apps::home_dir().map(|h| h.join("Documents"))).unwrap_or_else(|| PathBuf::from("Documents"))
 }
 
-fn downloads_dir() -> Option<PathBuf> {
+pub(crate) fn downloads_dir() -> Option<PathBuf> {
     shell_folder("{374DE290-123F-4565-9164-39C4925E467B}").or_else(|| crate::apps::home_dir().map(|h| h.join("Downloads"))).filter(|p| p.is_dir())
 }
 

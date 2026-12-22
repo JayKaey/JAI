@@ -305,7 +305,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::printing::TOOL && crate::printing::only_looks(action))
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
             || (matches!(name, crate::smart_home::TOOL | crate::room_camera::TOOL) && action == "setup")
-            || (name == crate::room_camera::TOOL && action == "describe")
+            || (name == crate::room_camera::TOOL && matches!(action, "describe" | "recall"))
+            || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || name == crate::unit_price::TOOL
             || name == crate::docs::TOOL

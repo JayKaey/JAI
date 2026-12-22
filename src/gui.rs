@@ -78,6 +78,8 @@ mod departures_view;
 /// The party lyrics, a whole monitor of the song's words.
 #[path = "gui_party.rs"]
 mod party_view;
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) use party_view::export as party_video;
 pub(crate) use party_view::wake as wake_lyrics;
 /// The duplicate files Sir asked for.
 #[path = "gui_duplicates.rs"]

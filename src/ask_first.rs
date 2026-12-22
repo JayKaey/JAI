@@ -120,8 +120,10 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
     // (A thing run or loaded by its name: the name in the order is word enough.)
     let named = |keys: &[&str]| names(order, &text(keys));
     Some(match (tool, action) {
+        (crate::party_lyrics::TOOL, "export") => ("export the whole song to Downloads and restart it once if it is streaming".into(), Vec::new()),
         (crate::room_camera::TOOL, "watch" | "preview") => ("start watching through your cameras".into(), Vec::new()),
-        (crate::room_camera::TOOL, "follow" | "find" | "aim") => (format!("use your camera to {action} {}", quoted(&["target"], "that")), Vec::new()),
+        (crate::room_camera::TOOL, "follow" | "find" | "aim" | "locate") => (format!("use your camera to {action} {}", quoted(&["target"], "that")), Vec::new()),
+        (crate::room_camera::TOOL, "clear_locations") => ("forget the remembered object locations".into(), Vec::new()),
         // A model guess can affect real equipment. Hold it even when the
         // wording mentions a device. Direct smart home orders use the parser.
         (crate::smart_home::TOOL, _) => {

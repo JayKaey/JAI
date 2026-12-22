@@ -231,6 +231,26 @@ The microphone wakes the listener as each block of sound arrives. He still check
 42 common replies in `models/jai_phrases.cache`. Updates can reuse them when the speech
 code, model and voice are unchanged. Only the built-in phrases go into that file.
 
+## Private voice
+
+For J.A.I.'s own voice, choose a clear WAV of a single speaker you have permission to use.
+Use four to ten seconds of English speech without music for the first sample. Close J.A.I.,
+then run `jai --voice-import "/absolute/path/voice.wav"` from his folder. On Windows use
+`JAI.exe --voice-import "C:\Recordings\voice.wav"`. Repeat the flag on the same command
+for up to 23 more examples of one to ten seconds each from that speaker.
+
+Only the import fetches the extra models (about 562 MB) and verifies their checksums.
+The reference stays on the PC. Keep the resulting `models/private_voice` folder private.
+Start him again and try “What time is it?” with J.A.I.'s own voice selected. Moving
+`profile.json` out of that folder and restarting restores the built-in voice.
+
+Short English replies use [Chatterbox Nano](https://huggingface.co/ResembleAI/chatterbox-nano)
+([Q4 ONNX](https://huggingface.co/Masterx/chatterbox-nano-ONNX)). Longer passages, other
+languages and accents use the existing speech engine with [OpenVoice V2](https://github.com/myshell-ai/OpenVoice)
+([ONNX](https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX)) to carry the tone across.
+Delivery and pronunciation can vary on new sentences. If a model fails, the built-in voice
+can still speak. Choosing a different named voice also bypasses this profile.
+
 ## The look
 
 Everything he shows is light drawn on black glass: white structure, and one colour for what is
@@ -707,6 +727,25 @@ The browser must expose the tab and player controls. Firefox on KDE has been exe
 with the live player. Sign-in, consent and unavailable controls can require your attention.
 During an ad, wait for the video to start before changing its position, speed or quality.
 
+### Exporting a song
+
+While a song is playing, say “Export me this song” or “Export me this song's party lyrics”.
+The lyrics window can stay closed. J.A.I. renders the full song with the current style,
+timed words and timing corrections in the background. The finished file in Downloads is
+`Party Lyrics - Artist - Title.mp4` (1920 × 1080 at 60 fps, H.264 and stereo AAC). A repeat
+gets a number so you keep both. Ask “How far is the export?” or say “Cancel the export”.
+
+- For a local file the player identifies, he reads from the beginning without touching playback.
+- For a stream he must be able to identify and isolate a single player, seek to the beginning
+  and check its playback position. He restarts it once. Leave the song playing normally until
+  he starts rendering. Anything else from that player can be audible too.
+- This needs a player with MPRIS and PipeWire on Linux, or application loopback on Windows
+  build 20348 or later. He skips capture if he cannot isolate the player. He never switches to
+  the microphone or whole-desktop sound.
+- Use media you have permission to save. You need timed lyrics and FFmpeg with libx264 and
+  AAC (“Install the media tools”). Allow space for both the temporary uncompressed audio and
+  the finished video. Cancellation discards the temporary files.
+
 ### Party Lyrics
 
 "Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
@@ -715,8 +754,9 @@ video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, an
 colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
 stand out in the cover, each as light as it takes to look like itself; a song without a cover takes one of
 four sets, with a fade between songs). The words come in short phrases, each word as it is sung.
-Automatic styles change after one or two sung lines in every song, including custom shows and
-genre scenes. A line split into phrases keeps its style. Seeking returns to the same turn.
+The automatic mix changes after one or two sung lines. Fairy and Back in Black stay in
+their own shows throughout. A line split into phrases keeps its style. Seeking moves the
+show back to the same point.
 When a game is running with multiple monitors, opening the lyrics leaves the keyboard with the game.
 Click the lyrics to use their shortcuts, or control them by voice while you play.
 Fast passages favour styles that keep the words on screen together. Pick a style by name to
@@ -768,28 +808,24 @@ His own fifteen:
 These were made for songs with a show of their own, and come otherwise only with "party lyrics in
 all styles" or by name:
 
-- Block World (`gui_party_world.rs`; the film in `mc_film*.rs`, drawn by `mc_render.rs`): Fairy as
-  a Minecraft film from its first second to its last, in the game's own textures and blocks
-  (`mc_world.rs`: cross plants, lanterns and chains, fences, stairs, slabs, trapdoors, petals,
-  amethyst and dripstone, built in chunks and meshed greedily): a title over a sunrise meadow, a
-  birch wood, a cave where a fairy shows herself, a hall of stained glass, islands in the clouds and
-  a glade at night, then its fan video's chorus shot for shot (the fall down a lush shaft, her wings,
-  the pixel heart, the storybook, the spell, the moon and the neon road, the heart on a hook, his own
-  arm reaching for her), the later verses in that look and the second chorus by night. It is lit on
-  the graphics card like a shader pack: sun shadows, ambient occlusion, rays, bloom, ACES tone
-  mapping, water that mirrors and bends the light, depth of field and colours graded by the line,
-  stepping down by itself on a slower computer. Its words stand in the world in blocks, glowing
-  serif and script, and the game's own font (`mc_text.rs`). The hero and the fairy (`mc_actors.rs`:
-  both skin layers, slim or wide arms, wings of stained glass) wear the skins of two Minecraft names,
-  "Block World hero" and "Block World fairy" under LOOK in the settings, fetched once from Mojang and
-  kept; without names they are the game's Steve and Alex. Another song in this style plays the
-  film's scenes by turns.
+- Block World (`gui_party_world.rs`, `fairy*.rs` and `mc_render.rs`) takes Fairy from a
+  feather on a pier to the last page of a storybook. The fall through a lush cave, stained
+  glass wings, a village that folds into paper, a moonlit race and a dive into a reef follow
+  the sung words. The second pass follows the new vocal timing at night. The winter road,
+  forge and final return to the water connect the verses. The film uses the song clock for
+  the camera, characters, shadows, water and words. Pausing freezes all of them.
+  Pick Block World hero and Block World fairy under LOOK. J.A.I. retrieves the named skins
+  from Mojang once and keeps them under `minecraft/skins`. Both inner and outer layers move
+  with the limbs, with slim or classic arms. The built-in game skins are the fallback.
+  Other songs in this style use the pier and their own words.
 
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
 - Visor and Repulsor (`gui_party_iron.rs`) project Back in Black across a curved visor.
-  Cool white letters alternate with red and gold capitals. A glint follows each sung word.
+  The camera moves past the reactor's copper coils, glass, blades and metalwork into a
+  wider view of red and gold armour (`party_reactor.rs`, `reactor_mesh.rs`). A narrow
+  reflection travels along each sung line.
 - Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
   concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
   title cards and end credits between a film's black bars.
@@ -804,13 +840,12 @@ bars. Hells Bells leaves room beside the words for the bell. Each scene keeps it
 (`Exit`), fading, sliding aside, dropping, passing the eye or falling back into the dark.
 
 A song with a show of its own (`party_shows.rs`, found by its title and artist) usually alternates its
-signature style with styles from the mix. Back in Black by AC/DC keeps the visor for the entire
-song and changes between its two projections at lyric breaks. Its red and gold rim frames a
-reactor below the words. The instruments count down to the vocals and show progress through
-the track and the current line. Choosing a style by name still pins it.
-Each show keeps its colours, backdrop (`gui_party_backdrops.rs`),
-type and placement. Fairy (John Michael Howell) returns to its film at the current line on each
-Block World turn. Pick Block World by name to stay in that style. Highway to Hell (AC/DC) is struck white-hot beside a road to a
+signature style with styles from the mix. Back in Black by AC/DC stays in the visor for
+the entire song. Its instruments count down to the vocals and show progress through the
+track and the current line. Fairy by John Michael Howell plays as one continuous film.
+Choosing a style by name still pins it. “Party lyrics in changing styles” restores the
+automatic show. Each show keeps its colours, backdrop (`gui_party_backdrops.rs`), type
+and placement. Highway to Hell (AC/DC) is struck white-hot beside a road to a
 red horizon. Juke Box Hero (Foreigner) stands under a jukebox's chrome arch and steps into
 stadium beams for the chorus (`gui_party_jukebox.rs`), Loser (Tame Impala) is a comic over New
 York's rooftops at dusk (`gui_party_web.rs`: caption boxes, red and cyan misprint on the strong
@@ -1497,7 +1532,7 @@ party lyrics and the light that moves with the music) and `arduino-cli` for the
 [ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire-audio arduino-cli
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire pipewire-audio arduino-cli
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and
@@ -1866,8 +1901,24 @@ and height samples too. Unknown people get temporary numbers.
 | “Look left” or “Schau nach unten” | Move the primary camera a short way and switch to manual control. |
 | “Follow me” or “Follow person two” | Keep one recognized or numbered subject near the middle of the primary view. |
 | “Find my bottle with the camera” | Look in the primary view and make a short sweep if needed. |
+| “Show me where my mouse is” or “Zeig mir, wo meine Maus ist” | Open or restore the preview, compare the room and front feeds and draw a box around the physical mouse. The camera stays still. |
+| “Track my mouse” | Update the box as the mouse moves. If the best view is the motorized camera, it can also turn to follow. |
+| “Show both cameras” | Return to the side-by-side view. The best view keeps its box. |
+| “Where did you last see my phone?” | Report a live sighting if available, otherwise give the last confirmed camera, position and local time. This never starts a camera. |
+| “Forget object locations” | Clear all saved locations. Stop watching first to prevent new sightings. |
 | “Stop following me” | Keep watching with the motor still. |
 | “Stop watching” | End the entire session, including hidden previews. |
+
+**Locate**, **Follow** and **Find** also work from the camera window. The local detector knows
+common categories such as mouse, keyboard, laptop, phone, remote, cup, bottle, bag (backpack)
+and book. It cannot tell who owns an object. A question mark means the match is tentative.
+With several candidates J.A.I. marks them all and holds the motor still. The magnified inset
+uses the same live image. A remembered location never appears as a live box.
+
+While watching, J.A.I. keeps one confirmed location per object type in the PC vault. This
+contains the camera, a description such as “right of the keyboard” and a time. It contains no
+pictures, people or movement history. Moving a camera changes what left and right mean.
+Small, covered or poorly lit objects can be missed. Aim at a well-lit desk and check the box.
 
 ### Camera protocols
 

@@ -8609,7 +8609,8 @@ mod tests {
         for text in ["How long is left on the timer?", "How much time is left?", "What's the timer at?", "What is the stopwatch at?", "How long until the timer goes off?", "Is my timer done?", "Is the timer running?", "Ist der Timer an?", "Wie lange noch?", "Wie viel Zeit ist noch übrig?"] {
             assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");
         }
-        for text in ["Is my PC on?", "Is it on?", "Are the lights on?", "Is that on?"] {
+        assert_eq!(tool("Are the lights on?"), Some(("smart_home", json!({"action":"status","target":"all lights"}))));
+        for text in ["Is my PC on?", "Is it on?", "Is that on?"] {
             assert_eq!(tool(text), None, "{text}");
         }
     }

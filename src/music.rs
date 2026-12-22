@@ -2521,6 +2521,9 @@ async fn session_of(app: &str) -> Option<NowPlaying> {
     sessions().await.into_iter().find(|s| s.app.to_lowercase().contains(&app))
 }
 
+#[cfg(windows)]
+pub(crate) use smtc::export_track;
+
 /// The system media sessions, served by one thread that owns the session manager: asking
 /// Windows for the manager costs tens of milliseconds, so it is done once and kept (and asked
 /// again only if it stops answering).
@@ -2645,6 +2648,22 @@ mod smtc {
         run(move |manager| {
             let players: Vec<_> = list(manager).into_iter().filter_map(|s| Some((s.SourceAppUserModelId().ok()?.to_string(), s))).collect();
             super::pick_lyrics(players, &previous, |(app, _)| app.as_str(), |(_, s)| describe(&s))
+        }).flatten()
+    }
+
+    /// Only the one session that still plays the requested recording may be rewound.
+    pub fn export_track(want: NowPlaying, restart: bool) -> Option<NowPlaying> {
+        run(move |manager| {
+            let mut matching = all(manager).into_iter().filter(|(_, n)| n.playing && n.app == want.app);
+            let (session, info) = matching.next()?;
+            if matching.next().is_some() || info.title != want.title || info.artist != want.artist || info.album != want.album || info.length != want.length {
+                return None;
+            }
+            if restart && (!session.GetPlaybackInfo().ok()?.Controls().ok()?.IsPlaybackPositionEnabled().ok()?
+                || !session.TryChangePlaybackPositionAsync(0).ok()?.get().ok()?) {
+                return None;
+            }
+            Some(info)
         }).flatten()
     }
 

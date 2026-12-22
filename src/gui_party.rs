@@ -15,6 +15,9 @@ use tokio::runtime::Handle;
 
 #[path = "gui_party_draw.rs"]
 mod draw;
+#[cfg(any(windows, target_os = "linux"))]
+#[path = "gui_party_export.rs"]
+pub(crate) mod export;
 #[path = "gui_party_glow.rs"]
 mod glow;
 #[path = "gui_party_styles.rs"]
@@ -184,8 +187,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             } else {
                 frame.lyrics = None;
             }
-            // (A song with a show of its own has it where the styles take turns.)
-            let show = song.as_ref().filter(|_| style.is_empty()).and_then(|s| crate::party_shows::of(&s.title, &s.artist).or_else(|| crate::party_genres::show(&s.title, &s.artist, s.lyrics.as_deref())));
+            let show = song.as_ref().and_then(|s| staging(&s.title, &s.artist, s.lyrics.as_deref(), &style));
             let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
             let (before, look, come) = frame.worn(want, paused && (frame.seed != seed || set.is_some() || party_lyrics::just_chosen()));
             frame.seed = seed;
@@ -193,7 +195,7 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             drop(motion);
             let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, &style, seed, show));
             // (A song with a show and no words yet, or none at all, has its scene all the same.)
-            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, ..Score::default() })));
+            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, film: s.title == "fairy", ..Score::default() })));
             let note = corner(ctx, song.as_ref(), [&style, &colours, if acts { "on" } else { "off" }]);
             let shown = Shown {
                 title: song.as_ref().map_or("", |s| s.title.as_str()),
@@ -223,6 +225,16 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
     });
 }
 
+fn staging(title: &str, artist: &str, lyrics: Option<&Lyrics>, style: &str) -> Option<&'static crate::party_shows::Show> {
+    if style.is_empty() {
+        crate::party_shows::of(title, artist).or_else(|| crate::party_genres::show(title, artist, lyrics))
+    } else if Kind::named(style) == Some(Kind::World) {
+        crate::party_shows::of(title, artist).filter(|s| s.title == "fairy")
+    } else {
+        None
+    }
+}
+
 /// The words of `lyrics` as they are shown: worked out once, and anew when they change (Whisper
 /// works the words' times in) or another style is chosen; as the song's own show has it, if given.
 fn score_of(lyrics: &Arc<Lyrics>, style: &str, seed: u64, show: Option<&'static crate::party_shows::Show>) -> Arc<Score> {
@@ -232,13 +244,18 @@ fn score_of(lyrics: &Arc<Lyrics>, style: &str, seed: u64, show: Option<&'static 
     if let Some((_, _, _, _, score)) = last.as_ref().filter(|(l, k, song, s, _)| Arc::ptr_eq(l, lyrics) && k == style && *song == seed && s.map(std::ptr::from_ref) == show.map(std::ptr::from_ref)) {
         return Arc::clone(score);
     }
+    let score = compose(lyrics, style, seed, show);
+    *last = Some((Arc::clone(lyrics), style.to_owned(), seed, show, Arc::clone(&score)));
+    score
+}
+
+fn compose(lyrics: &Lyrics, style: &str, seed: u64, show: Option<&'static crate::party_shows::Show>) -> Arc<Score> {
     let mut score = party_styles::score(lyrics, &Kind::turns(style), seed);
     if let Some(show) = show {
         crate::party_shows::stage(&mut score, lyrics, show);
     }
     let score = Arc::new(score);
     score.words.iter().for_each(|w| type_::ready(&w.text));
-    *last = Some((Arc::clone(lyrics), style.to_owned(), seed, show, Arc::clone(&score)));
     score
 }
 

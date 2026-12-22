@@ -48,6 +48,16 @@ pub fn stop() {
 const WORDS: &str = r"party[\s-]*(?:lyrics?|songtexte?|liedtexte?)(?:[\s-]*(?:mode|modus|video))?";
 const NAME: &str = r"(?:(?:hey\s+)?(?:jai|jay|j\.a\.i\.?)[\s,]+)?(?:please\s+|bitte\s+)?";
 
+// "Export me this song" always means the whole video. "Save this song" on its
+// own still belongs to the player. A title or a question about a file stays one.
+static EXPORT: LazyLock<Regex> = LazyLock::new(|| {
+    let song = r"(?:(?:this|the (?:current|playing)) (?:song|track)(?:['’]?s)?|(?:dieses|das(?: aktuelle)?) lied|(?:diesen|den(?: aktuellen)?) (?:song|track))";
+    let video = r"(?:(?:the |die |my |meine )?party[ -]*(?:lyrics?|songtexte?|liedtexte?)(?:[ -]*video)?)";
+    Regex::new(&format!(
+        r"(?i)^{NAME}(?:(?P<cancel>(?:cancel|stop|abort) (?:my |the )?(?:party lyrics |song |video )?export|(?:brich|stoppe?) (?:den )?(?:video[ -]?)?export(?: ab)?)|(?P<status>(?:how far (?:is|along is)|check|show|what['’]?s the status of) (?:the |my )?(?:party lyrics |song |video )?export|(?:video[ -]?)?export[ -]?status|wie weit ist (?:der )?export)|(?:export(?:ier(?:e)?)? (?:me |mir )?(?:{song}(?: {video})?|{video}(?: (?:of|for|to|von|für) {song})?)(?: (?:as|als) (?:a |an |ein )?(?:video|mp4))?|(?:save|speicher(?:e)?) (?:me |mir )?(?:{song} (?:as|als) (?:a |an |ein )?(?:video|mp4)|{video}(?: (?:as|als) (?:a |an |ein )?(?:video|mp4))?)))(?: please| bitte)?$"
+    )).expect("valid party export order")
+});
+
 static START: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         r"(?i)^{NAME}(?:(?:start|show|open|begin|enable|engage|activate|(?:turn|switch|put)(?:\s+on)?|starte|zeig(?:e)?(?:\s+mir)?|mach|aktivier(?:e)?|schalt(?:e)?)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+)?)?{WORDS}(?:\s+(?:on|an|ein))?(?:[\s,;:-]+(?:and\s+|or\s+|else\s+|otherwise\s+|und\s+|sonst\s+)?(?:if|when|wenn|falls)\s+(?:no|nothing|keine?|nichts)\s+(?:music\s+|musik\s+)?(?:is\s+)?(?:playing|plays|on|l(?:ä|ae)uft|spielt)[\s,]+(?:then\s+|dann\s+)?(?:play|spiel(?:e)?)\s+(?:my\s+|the\s+|meine?\s+|die\s+)?(?P<list>.+?)(?:\s+play\s*liste?)?)?$"
@@ -75,6 +85,9 @@ static TIMING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{NA
 /// no music is playing play JaysRock" (the playlist as it was said, capitals and all).
 pub fn command(said: &str) -> Option<Value> {
     let s = said.trim().trim_end_matches(['.', '!', '?']).trim();
+    if let Some(c) = EXPORT.captures(s) {
+        return Some(json!({"action": if c.name("cancel").is_some() { "cancel_export" } else if c.name("status").is_some() { "export_status" } else { "export" }}));
+    }
     if let Some(call) = shift(s).or_else(|| during_show(said, is_on())) {
         return Some(call);
     }
@@ -260,6 +273,9 @@ pub fn words(args: &Value) -> String {
     };
     match (args["action"].as_str(), args["playlist"].as_str().map(str::trim).filter(|p| !p.is_empty())) {
         (Some("stop"), _) => "Stop the party lyrics".into(),
+        (Some("export"), _) => "Export this song's party lyrics".into(),
+        (Some("cancel_export"), _) => "Cancel the party lyrics export".into(),
+        (Some("export_status"), _) => "How far is the party lyrics export".into(),
         (Some("shift"), _) => {
             let ms = args["ms"].as_i64().unwrap_or(100);
             format!("Party lyrics {} ms {}{all}", ms.abs(), if ms < 0 { "later" } else { "earlier" })
@@ -336,6 +352,12 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     use crate::kit::say;
     if crate::live_self_tester::dry() {
         return Ok(say("Party lyrics.", "Party lyrics, Sir."));
+    }
+    if let Some(action @ ("export" | "cancel_export" | "export_status")) = args["action"].as_str() {
+        #[cfg(any(windows, target_os = "linux"))]
+        return crate::party_export::order(ctx, action).await;
+        #[cfg(not(any(windows, target_os = "linux")))]
+        return Err(format!("Please ask the PC for the {}.", action.replace('_', " ")));
     }
     if let Some(answer) = set_timing(args) {
         return answer;
@@ -481,6 +503,31 @@ mod tests {
             assert_eq!(during_show(said, true), None, "{said}");
         }
         assert_eq!(command("Turn the party lyrics word effects back on"), Some(json!({"action":"effects","effects":true})));
+    }
+
+    #[test]
+    fn party_export_orders_are_specific_and_round_trip() {
+        for (said, action) in [
+            ("Export me this songs party lyrics", "export"),
+            ("Jay, export me this song.", "export"),
+            ("Export this song’s party-lyrics video please", "export"),
+            ("Export the party lyrics for the current track", "export"),
+            ("Save this song as an MP4", "export"),
+            ("Exportiere mir dieses Lied", "export"),
+            ("Speichere mir die Party-Songtexte als Video", "export"),
+            ("How far is the export?", "export_status"),
+            ("Check my party lyrics export", "export_status"),
+            ("Wie weit ist der Export?", "export_status"),
+            ("Stop the video export", "cancel_export"),
+            ("Brich den Export ab", "cancel_export"),
+        ] {
+            let (tool, args) = crate::phrasings::route(&crate::wake::canon(said)).unwrap_or_default();
+            assert_eq!((tool.as_str(), args["action"].as_str()), (TOOL, Some(action)), "{said}: {args}");
+            assert_eq!(command(&words(&args)), Some(args), "{said}");
+        }
+        for said in ["save this song", "play export this song", "how do I export this song", "export this song to the car", "don't export this song", "export this playlist", "export the video from Downloads"] {
+            assert!(command(said).is_none(), "{said}");
+        }
     }
 
     /// What he says reaches them on the fast path, before the music takes "play …" for a song.

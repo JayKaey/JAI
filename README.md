@@ -19,9 +19,12 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 
 - “Jay, set a timer for ten minutes.”
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
-- “Jay, start party lyrics.” Back in Black by AC/DC gets a red and gold visor for the whole song.
+- “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.
+- “Jay, export me this song.” [Keep the full video with music](GUIDE.md#exporting-a-song) in Downloads.
 - “Jay, open smart home.” [Connect a Shelly, WLED or Home Assistant](GUIDE.md#smart-home), then try “Jay, turn on the desk lamp.”
 - “Jay, open room camera.” [Set up Tapo, a USB webcam or both](GUIDE.md#room-camera). “Jay, start watching” starts a session and “Jay, stop watching” ends it.
+- “Jay, show me where my mouse is.” He marks it on the clearest camera. Ask “Where did you last see my mouse?” to check his memory.
+- [Import a private voice](GUIDE.md#private-voice) for spoken replies on your PC.
 - “Jay, it's time to go to bed.” He can close Party Lyrics and quiet active media.
 - “Jay, play me some YouTube.” He checks your open videos first. Try “Jay, I missed that” to rewind.
 - Save a 3D model in Downloads, then say “Jay, check my latest STL.”

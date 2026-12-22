@@ -5,17 +5,15 @@
 //! colours Sir chose himself are his.
 
 use crate::lyric_source::{Line, Lyrics};
-use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, Place, Score, Stage, Type, CALM};
+use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, Score, Stage, Type, CALM};
 
-/// What a line is shown in: a style, and where in the world of blocks (`Kind::World`).
+/// One style for a sung line.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shot(pub Kind, pub Option<Place>);
+pub struct Shot(pub Kind);
 
 /// A song's own show: which song (its title and words of its artist, as `squash` leaves them), its
 /// colours, what the lines of its verses and of its chorus are shown in (the first, the second, …
-/// of each, then round again), its last line, what stands behind all of it, and where the world
-/// of blocks is while nothing is sung, where on the screen its words stand and how a
-/// phrase of it goes.
+/// of each, then round again), its last line, what stands behind all of it, and how a phrase goes.
 pub struct Show {
     pub title: &'static str,
     pub artist: &'static str,
@@ -24,18 +22,13 @@ pub struct Show {
     pub chorus: &'static [Shot],
     pub last: Option<Shot>,
     pub backdrop: Option<Backdrop>,
-    pub between: Option<Place>,
     pub stage: Stage,
     pub exit: Exit,
 }
 
-const fn world(place: Place) -> Shot {
-    Shot(Kind::World, Some(place))
-}
-
 /// A line in `kind`.
 pub(crate) const fn style(kind: Kind) -> Shot {
-    Shot(kind, None)
+    Shot(kind)
 }
 
 /// A song with a signature style, backdrop, colours and exit.
@@ -52,42 +45,22 @@ macro_rules! own {
             chorus: &[style(Kind::$own)],
             last: Some(style(Kind::$own)),
             backdrop: Some(Backdrop::$backdrop),
-            between: None,
             stage: Stage::$stage,
             exit: Exit::$exit,
         }
     };
 }
 
-/// Every show: Fairy in the world of blocks, after the owner's video (2026-12-17), five rock songs
-/// with a style of their own, sixteen more from Sir's Focus playlist (2026-12-19), each with its
-/// own style, backdrop and colours, and three made over from the scene kit (2026-12-20): a
-/// marquee in an arena, a comic over the rooftops, a film's end credits.
+/// Songs with their own staging.
 pub const SHOWS: [Show; 25] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
         look: None,
-        // (The chorus is the video's shots, line by line; the verses tell the tale round it, the
-        // one after the chorus what came later; the last line is the video's own.)
-        verse: &[world(Place::Wander), world(Place::Sight), world(Place::Design), world(Place::Dream), world(Place::Charm), world(Place::Magic)],
-        chorus: &[
-            world(Place::Higher),
-            world(Place::Fall),
-            world(Place::Fairy),
-            world(Place::Book),
-            world(Place::Spell),
-            world(Place::Daring),
-            world(Place::Took),
-            world(Place::Real),
-            // (Its tag is sung twice after the first chorus, three times after the second.)
-            world(Place::Hum),
-            world(Place::Hum),
-            world(Place::Hum),
-        ],
-        last: Some(world(Place::Real)),
+        verse: &[style(Kind::World)],
+        chorus: &[style(Kind::World)],
+        last: None,
         backdrop: None,
-        between: Some(Place::Real),
         stage: Stage::Whole,
         exit: Exit::Any,
     },
@@ -101,7 +74,6 @@ pub const SHOWS: [Show; 25] = [
         chorus: &[style(Kind::Repulsor)],
         last: Some(style(Kind::Repulsor)),
         backdrop: Some(Backdrop::Helmet),
-        between: None,
         stage: Stage::Whole,
         exit: Exit::Fade,
     },
@@ -497,10 +469,10 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
     let shot = |line: usize| -> Shot {
         let (chorus, k) = parts[line];
         let list = if chorus && !show.chorus.is_empty() || show.verse.is_empty() { show.chorus } else { show.verse };
-        show.last.filter(|_| line + 1 == lines.len()).or_else(|| list.get(k % list.len().max(1)).copied()).unwrap_or(Shot(Kind::Reel, None))
+        show.last.filter(|_| line + 1 == lines.len()).or_else(|| list.get(k % list.len().max(1)).copied()).unwrap_or(style(Kind::Reel))
     };
-    // Keep the mix's line boundaries. The song opens in its own style and returns to it
-    // every other turn. The film's places and the chorus lighting still follow each line.
+    score.film = show.verse.first().is_some_and(|s| s.0 == Kind::World);
+    // The automatic mix changes on line breaks. A continuous film owns every frame.
     const STEADY: [Kind; 6] = [Kind::Slant, Kind::Flex, Kind::Hinge, Kind::Poster, Kind::Reel, Kind::Glide];
     let mut previous = None;
     for (turn, group) in score.phrases.chunk_by_mut(|a, b| a.kind == b.kind).enumerate() {
@@ -508,12 +480,12 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
         let mixed = group[0].kind;
         let quick = group.iter().any(|p| hurried(&score.words[p.first..p.first + p.n].iter().map(|w| w.from).collect::<Vec<_>>()));
         let fits = |kind: Kind| {
-            Some(kind) != previous && (!quick || kind == Kind::World || CALM.contains(&kind))
-                // Highlighter needs a full page. Glide is already the film's fallback without a card.
+            Some(kind) != previous && (!quick || CALM.contains(&kind))
                 && (show.stage == Stage::Whole || kind != Kind::Highlighter)
-                && (own != Kind::World || kind != Kind::Glide)
         };
-        let kind = if show.backdrop == Some(Backdrop::Helmet) {
+        let kind = if score.film {
+            Kind::World
+        } else if show.backdrop == Some(Backdrop::Helmet) {
             // A full page or a flying word would cover the instruments. Both projections
             // hold a complete phrase still, even in a fast passage.
             if fits(own) { own } else if own == Kind::Visor { Kind::Repulsor } else { Kind::Visor }
@@ -526,11 +498,11 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
             *after.iter().chain(before).find(|&&k| k != own && fits(k)).unwrap()
         };
         for p in group {
-            (p.kind, p.place, p.letters, p.swapped, p.chorus) = (kind, shot(p.line).1, None, false, parts[p.line].0);
+            (p.kind, p.letters, p.swapped, p.chorus) = (kind, None, false, parts[p.line].0);
         }
         previous = Some(kind);
     }
-    (score.backdrop, score.between, score.stage, score.exit) = (show.backdrop, show.between, show.stage, show.exit);
+    (score.backdrop, score.stage, score.exit) = (show.backdrop, show.stage, show.exit);
 }
 
 #[cfg(test)]
@@ -644,39 +616,6 @@ mod tests {
     }
 
     #[test]
-    fn fairy_is_the_videos_film_line_by_line() {
-        let mut lines: Vec<&str> = VERSE.to_vec();
-        lines.extend(CHORUS);
-        lines.extend(CHORUS);
-        let lyrics = song(&lines);
-        let show = of("Fairy", "John Michael Howell").unwrap();
-        let mut s = score(&lyrics, &Kind::turns(""), 1);
-        stage(&mut s, &lyrics, show);
-        assert!(s.phrases.iter().all(|p| p.place.is_some()), "the film keeps every line's place");
-        assert_eq!(s.phrases[0].kind, Kind::World);
-        assert!(s.phrases.iter().any(|p| !matches!(p.kind, Kind::World | Kind::Glide)));
-        let place = |line: usize| s.phrases.iter().find(|p| p.line == line).and_then(|p| p.place);
-        assert_eq!((place(0), place(3), place(4)), (Some(Place::Wander), Some(Place::Higher), Some(Place::Fall)));
-        assert_eq!(place(6), Some(Place::Higher), "the chorus again begins where it began");
-        assert_eq!(place(8), Some(Place::Real), "the song's last line");
-        assert_eq!(s.between, Some(Place::Real));
-        assert_eq!((Place::Wander.later(), Place::Fall.later()), (Place::Years, Place::Fall), "a later verse tells what came later");
-        // (A chorus of ten lines whose tag comes twice, then the chorus with its tag three times.)
-        let chorus = ["oh paper moon", "hold the silver line", "and never let it go", "the river knows", "the lantern sways", "we count the stars", "a bell above", "the stones remember", "only a dream", "only a dream"];
-        let mut lines: Vec<&str> = VERSE.to_vec();
-        lines.extend(chorus);
-        lines.extend(["the lamp burns low", "a road runs on", "the fire is warm"]);
-        lines.extend(chorus);
-        lines.extend(["only a dream", "and the gate is open"]);
-        let lyrics = song(&lines);
-        let mut s = score(&lyrics, &Kind::turns(""), 1);
-        stage(&mut s, &lyrics, show);
-        let place = |line: usize| s.phrases.iter().find(|p| p.line == line).and_then(|p| p.place);
-        assert!([11, 12, 24, 25, 26].iter().all(|l| place(*l) == Some(Place::Hum)), "every time the tag is sung: {:?}", (0..28).map(place).collect::<Vec<_>>());
-        assert_eq!((place(16), place(27)), (Some(Place::Higher), Some(Place::Real)));
-    }
-
-    #[test]
     fn every_show_scene_and_genre_rotates_on_whole_sung_lines() {
         let lyrics = song(&[
             "One two three", "we cross the water, with enough words to fill several different phrases in one line",
@@ -690,7 +629,12 @@ mod tests {
             let turns = groups(&s);
             assert!(s.phrases.len() > sung_lines(&lyrics).len());
             stage(&mut s, &lyrics, show);
-            assert_eq!(groups(&s), turns, "{}", show.title);
+            if show.title == "fairy" {
+                assert!(s.film && s.phrases.iter().all(|p| p.kind == Kind::World));
+            } else {
+                assert!(!s.film);
+                assert_eq!(groups(&s), turns, "{}", show.title);
+            }
             assert!(turns.iter().all(|&(a, b)| b - a <= 1), "{}: {turns:?}", show.title);
             assert_eq!((s.stage, s.exit, s.backdrop), (show.stage, show.exit, show.backdrop));
             assert!(s.phrases.windows(2).all(|p| p[0].line != p[1].line || p[0].kind == p[1].kind));
@@ -722,6 +666,6 @@ mod tests {
         stage(&mut s, &lyrics, show);
         assert_eq!(s.backdrop, Some(Backdrop::Inferno));
         assert!(s.phrases.iter().filter(|p| p.line == 1).all(|p| CALM.contains(&p.kind)), "{:?}", s.phrases);
-        assert!(s.phrases.iter().all(|p| p.place.is_none() && p.letters.is_none()));
+        assert!(s.phrases.iter().all(|p| p.letters.is_none()));
     }
 }

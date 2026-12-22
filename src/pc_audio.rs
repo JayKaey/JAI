@@ -17,7 +17,7 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 pub const BANDS: usize = 24;
 /// (4096 samples: at 48 kHz a bin is 12 Hz wide, so each band from 40 Hz up has one of its own.
 /// With 1024 the four lowest bands shared one bin and the bass moved as a block.)
-const FFT: usize = 4096;
+pub(crate) const FFT: usize = 4096;
 /// The speech tap's rate, and how much it holds at most.
 pub const SPEECH_RATE: usize = 16_000;
 const SPEECH_KEEP: usize = SPEECH_RATE * 30;
@@ -130,6 +130,14 @@ pub fn pulses() -> (f32, f32) {
 /// stages each (one stage lets a loud kick through into the highs), `averages` the two levels'
 /// recent averages.
 fn beat(chunk: &[f32], rate: f32, filters: &mut [f32; 4], averages: &mut (f32, f32)) {
+    let mut held = pulses();
+    beat_in(chunk, rate, filters, averages, &mut held);
+    KICK.store(held.0.to_bits(), Ordering::Relaxed);
+    SNAP.store(held.1.to_bits(), Ordering::Relaxed);
+}
+
+/// A file export has its own moving averages. It must not move the live meters.
+pub(crate) fn beat_in(chunk: &[f32], rate: f32, filters: &mut [f32; 4], averages: &mut (f32, f32), held: &mut (f32, f32)) {
     let (low, high) = (1.0 - (-std::f32::consts::TAU * 150.0 / rate).exp(), 1.0 - (-std::f32::consts::TAU * 4000.0 / rate).exp());
     let (mut lows, mut highs) = (0.0f32, 0.0f32);
     for s in chunk {
@@ -143,7 +151,7 @@ fn beat(chunk: &[f32], rate: f32, filters: &mut [f32; 4], averages: &mut (f32, f
     }
     let n = chunk.len().max(1) as f32;
     let dt = n / rate;
-    for (energy, average, out) in [(lows / n, &mut averages.0, &KICK), (highs / n, &mut averages.1, &SNAP)] {
+    for (energy, average, out) in [(lows / n, &mut averages.0, &mut held.0), (highs / n, &mut averages.1, &mut held.1)] {
         let level = energy.sqrt();
         // (The first chunk heard is the average: the start of a capture is no beat.)
         if *average == 0.0 {
@@ -152,8 +160,7 @@ fn beat(chunk: &[f32], rate: f32, filters: &mut [f32; 4], averages: &mut (f32, f
         // (Under -48 dB of full scale is no beat: a hum, or a rest.)
         let rise = if level < 0.004 { 0.0 } else { ((level - *average * 1.3) / (*average * 1.2 + 1e-4)).clamp(0.0, 1.0) };
         *average += (level - *average) * (dt / 0.5).min(1.0);
-        let held = f32::from_bits(out.load(Ordering::Relaxed));
-        out.store((if rise > held { rise } else { (held - 5.0 * dt).max(rise) }).to_bits(), Ordering::Relaxed);
+        *out = (*out - 5.0 * dt).max(rise);
     }
 }
 

@@ -24,6 +24,8 @@ pub mod flag {
     pub const GLOSS: u8 = 32;
     /// It casts no shadow.
     pub const NO_SHADOW: u8 = 64;
+    /// A solid typeface. Keep the material's colour legible in a shadowed cave.
+    pub const RELIEF: u8 = 128;
 }
 
 /// One corner of a face, as `mc_render` reads it (36 bytes).
@@ -48,9 +50,6 @@ pub struct Vertex {
 
 /// No layer.
 pub const NONE: u16 = u16::MAX;
-
-/// Full light, no shade, no glow.
-pub const LIT: [u8; 4] = [255, 255, 0, 0];
 
 /// Triangles.
 #[derive(Clone, Default, Debug)]
@@ -330,7 +329,7 @@ pub enum Model {
     /// A pane of glass joined to its neighbours; `edge` is its narrow side's texture.
     Pane { tex: &'static str, edge: &'static str },
     /// A shut trapdoor, lying at the bottom or the top.
-    Trapdoor { tex: &'static str, top: bool },
+    Trapdoor { tex: &'static str, open: bool },
     /// A thin layer on the floor (carpets, moss carpet, snow), its height in sixteenths.
     Layer { tex: &'static str, height: u8 },
     /// Pink petals: 1-4 clusters lying on the ground.
@@ -483,6 +482,7 @@ fn common(name: &str) -> BlockDef {
         "dirt_path" => BlockDef::new(name, Model::Cube(["dirt_path_side", "dirt_path_side", "dirt_path_top", "dirt", "dirt_path_side", "dirt_path_side"])),
         "moss_carpet" => BlockDef::new(name, Model::Layer { tex: "moss_block", height: 1 }),
         "snow" => BlockDef::new(name, Model::Layer { tex: "snow", height: 2 }),
+        "snow_block" => BlockDef::new(name, cube("snow")),
         "white_carpet" | "red_carpet" | "pink_carpet" | "black_carpet" | "purple_carpet" | "yellow_carpet" => BlockDef::new(name, Model::Layer { tex: Box::leak(name.replace("_carpet", "_wool").into_boxed_str()), height: 1 }),
         "oak_leaves" | "jungle_leaves" | "acacia_leaves" | "dark_oak_leaves" | "mangrove_leaves" => leaves(Tint::Foliage),
         "birch_leaves" => leaves(Tint::Rgb([0x80, 0xA7, 0x55])),
@@ -494,7 +494,7 @@ fn common(name: &str) -> BlockDef {
         n if n.ends_with("_fence") => BlockDef::new(name, Model::Fence { tex: material(n, "_fence") }),
         n if n.ends_with("_stairs") => BlockDef::new(name, Model::Stairs { tex: [material(n, "_stairs"); 3], upside: false }),
         n if n.ends_with("_slab") => BlockDef::new(name, Model::Slab { tex: [material(n, "_slab"); 3], upper: false }),
-        n if n.ends_with("_trapdoor") => BlockDef::new(name, Model::Trapdoor { tex, top: false }),
+        n if n.ends_with("_trapdoor") => BlockDef::new(name, Model::Trapdoor { tex: tex.trim_start_matches("open_"), open: n.starts_with("open_") }),
         "mushroom_stem" => BlockDef::new(name, cube("mushroom_stem")),
         "bookshelf" | "chiseled_bookshelf" => BlockDef::new(name, Model::Cube(["bookshelf", "bookshelf", "oak_planks", "oak_planks", "bookshelf", "bookshelf"])),
         "short_grass" | "fern" => cross(1.0).tint(Tint::Grass),
@@ -552,7 +552,7 @@ fn common(name: &str) -> BlockDef {
         "pumpkin" | "melon" => BlockDef::new(name, column(Box::leak(format!("{name}_top").into_boxed_str()), Box::leak(format!("{name}_side").into_boxed_str()))),
         "hay_block" => BlockDef::new(name, column("hay_block_top", "hay_block_side")),
         "red_mushroom_block" | "brown_mushroom_block" => BlockDef::new(name, cube(tex)),
-        "dripstone_block" | "moss_block" | "stone" | "cobblestone" | "mossy_cobblestone" | "stone_bricks" | "mossy_stone_bricks" | "cracked_stone_bricks" | "deepslate" | "cobbled_deepslate" | "tuff" | "andesite" | "diorite" | "granite" | "dirt" | "coarse_dirt" | "rooted_dirt" | "clay" | "gravel" | "sand" | "red_sand" | "oak_planks" | "spruce_planks" | "birch_planks" | "dark_oak_planks" | "cherry_planks" | "bamboo_planks" | "obsidian" | "crying_obsidian" | "blackstone" | "white_wool" | "pink_wool" | "red_wool" | "black_wool" | "bricks" | "terracotta" | "mud_bricks" | "packed_mud" | "snow_block" | "bone_block" => BlockDef::new(name, cube(tex)),
+        "dripstone_block" | "moss_block" | "stone" | "cobblestone" | "mossy_cobblestone" | "stone_bricks" | "mossy_stone_bricks" | "cracked_stone_bricks" | "deepslate" | "cobbled_deepslate" | "tuff" | "andesite" | "diorite" | "granite" | "dirt" | "coarse_dirt" | "rooted_dirt" | "clay" | "gravel" | "sand" | "red_sand" | "oak_planks" | "spruce_planks" | "birch_planks" | "dark_oak_planks" | "cherry_planks" | "bamboo_planks" | "obsidian" | "crying_obsidian" | "blackstone" | "white_wool" | "pink_wool" | "red_wool" | "black_wool" | "bricks" | "terracotta" | "mud_bricks" | "packed_mud" | "bone_block" => BlockDef::new(name, cube(tex)),
         _ => BlockDef::new(name, cube(tex)),
     }
 }
@@ -992,7 +992,6 @@ impl Mesher<'_> {
             let d = m.def(q);
             d.wet || d.model == Model::Water
         };
-        let layer = self.layer("water_still");
         let tint = self.tint(Tint::Water);
         let top = if wet(self, [p[0], p[1] + 1, p[2]]) { 1.0 } else { 14.0 / 16.0 };
         let lo = p.map(|v| v as f32);
@@ -1004,6 +1003,7 @@ impl Mesher<'_> {
             }
             let corners = box_faces(lo, hi)[d];
             let (sky, block) = self.light.at(q);
+            let layer = self.layer(if dir[1] == 0 { "water_flow" } else { "water_still" });
             let base = Vertex { layer, overlay: NONE, normal: dir.map(|v| (v * 127) as i8), flags: flag::WATER | flag::NO_SHADOW, tint, light: [255, level(sky), level(block), 0], ..Vertex::default() };
             let (fu, fv) = face_axes(d);
             let uv = corners.map(|c| [c[fu.0] * fu.1, c[fv.0] * fv.1]);
@@ -1084,10 +1084,10 @@ impl Mesher<'_> {
                     mesh.cuboid([at[0] + 7.0 / 16.0, at[1], at[2] + z0 / 16.0], [at[0] + 9.0 / 16.0, at[1] + 1.0, at[2] + z1 / 16.0], &faces, base, &Affine::ID);
                 }
             }
-            Model::Trapdoor { tex, top } => {
-                let faces = self.six([tex; 3], [0.0, 0.0, 16.0, 16.0]);
-                let (from, to) = if top { ([0.0, 13.0, 0.0], [16.0, 16.0, 16.0]) } else { ([0.0; 3], [16.0, 3.0, 16.0]) };
-                self.part(out.pass(pass), at, &Part { from, to, faces, turn: [0.0; 3] }, base);
+            Model::Trapdoor { tex, open } => {
+                let faces = self.six([tex; 3], [0.0, 13.0, 16.0, 16.0]);
+                let turn = [if open { std::f32::consts::FRAC_PI_2 } else { 0.0 }, 0., 0.];
+                self.part(out.pass(pass), at, &Part { from: [0.;3], to: [16.,3.,16.], faces, turn }, base);
             }
             Model::Layer { tex, height } => {
                 let h = f32::from(height.max(1)) / 16.0 * if height == 0 { 0.1 } else { 1.0 };
@@ -1234,6 +1234,7 @@ impl Mesher<'_> {
             }
             Model::Fire { tex } => {
                 let layer = self.layer(tex);
+                let other = self.layer(if tex == "fire_0" { "fire_1" } else { "soul_fire_1" });
                 let mesh = out.pass(pass);
                 let (x0, x1, z0, z1, y0, y1) = (at[0], at[0] + 1.0, at[2], at[2] + 1.0, at[1], at[1] + 1.4);
                 let lean = 0.25;
@@ -1246,6 +1247,7 @@ impl Mesher<'_> {
                     ([x0, y1, z1 - lean], [x1, y1, z1 - lean], [x1, y0, z1], [x0, y0, z1]),
                 ] {
                     mesh.both([a, b, c, d], [[0.0, 0.0], [1.0, 0.0], [1.0, 1.0], [0.0, 1.0]], bright);
+                    bright.layer = if bright.layer == layer { other } else { layer };
                 }
             }
             Model::Cube(_) | Model::Grassy { .. } | Model::Water | Model::Air => {}
