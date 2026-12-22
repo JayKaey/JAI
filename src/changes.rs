@@ -94,6 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-22",
         name: "Private voice, object tracking and music videos",
         entries: &[
+            better_see("A gentler voice", "An imported voice can keep its natural tone with softer consonants and less processing on quiet syllables.", "private_voice"),
             better_see("Bohemian Rhapsody", "Follow a path of piano keys into a storm and watch the stars form a crown as the song ends.", "party_lyrics_shows"),
             new("Twelve more shows for Focus", "Party Lyrics now has a show for all 84 songs, from N.I.B. to War Machine.", "party_lyrics_focus"),
             better_see("Seventy Party Lyrics shows reworked", "The scenery follows each song and the lettering changes as verses give way to the chorus.", "party_lyrics_shows"),
@@ -1345,7 +1346,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "private_voice",
         title: "A private voice",
-        what: "J.A.I. can use a voice you import for his spoken replies. He keeps its pitch, brings out consonants and reduces room sound between syllables. Try a short answer, then something longer or in another language.",
+        what: "J.A.I. can use a voice you import for his spoken replies. The natural mix uses gentler filtering on soft syllables. The bright mix brings out consonants and reduces room sound more strongly. Both keep the speaker's pitch. Try a short answer, then something longer or in another language.",
         say: &["Jay, what time is it?", "Jay, what's on my calendar today?"],
         know: "Use --voice-import with four to ten seconds of clear speech you have permission to use. The first import downloads the models. The voice stays on this PC. Synthesis is an approximation. The original voice remains available if a model cannot load.",
     },

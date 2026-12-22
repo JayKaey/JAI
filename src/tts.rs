@@ -1204,10 +1204,10 @@ fn breath_ms(text: &str) -> usize {
 /// `said`: where his last sound ends, when the synthesis knows that (`Kokoro::speak`); nothing
 /// before it is trimmed as silence. Returns `jai_voice_dsp::MASTER_RATE` audio.
 pub(crate) fn finish_clause_audio(audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize) -> Vec<f32> {
-    finish_voice(audio, text, mood, lean, said, false)
+    finish_voice(audio, text, mood, lean, said, None)
 }
 
-fn finish_voice(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize, personal: bool) -> Vec<f32> {
+fn finish_voice(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean: &[(usize, usize)], said: usize, mix: Option<jai_voice_dsp::PrivateMix>) -> Vec<f32> {
     let thresh = 0.003;
     let first = audio.iter().position(|s| s.abs() > thresh).unwrap_or(0);
     let last = audio.iter().rposition(|s| s.abs() > thresh).unwrap_or(audio.len().saturating_sub(1));
@@ -1217,8 +1217,8 @@ fn finish_voice(mut audio: Vec<f32>, text: &str, mood: jai_voice_dsp::Mood, lean
         audio = audio[start..end].to_vec();
     }
     let trimmed = audio.len().max(1) as f32;
-    let mut audio = if personal {
-        jai_voice_dsp::master_private(&audio, KOKORO_RATE, mood)
+    let mut audio = if let Some(mix) = mix {
+        jai_voice_dsp::master_private(&audio, KOKORO_RATE, mood, mix)
     } else {
         jai_voice_dsp::master(&audio, KOKORO_RATE, jai_voice_dsp::is_question(text), mood)
     };
@@ -2336,13 +2336,14 @@ fn render_clause(
         // In one piece: Kokoro's melody spans what it is given ("Sir," synthesised on its own was
         // a sentence of its own, finished and flat).
         Engine::Kokoro(k) => {
-            let personal = voice == JAI_VOICE && k.personal.is_some();
-            let direct = k.personal.as_mut().filter(|_| personal).and_then(|v| v.speak(speech, speed, mood, cancelled));
+            let personal = k.personal.as_deref_mut().filter(|_| voice == JAI_VOICE);
+            let mix = personal.as_deref().map(|v| v.mix());
+            let direct = personal.and_then(|v| v.speak(speech, speed, mood, cancelled));
             if cancelled() {
                 return None;
             }
             if let Some(line) = direct {
-                finish_voice(line, speech, mood, &[], 0, true)
+                finish_voice(line, speech, mood, &[], 0, mix)
             } else {
                 let lean = phonemizer.words(&crate::prosody::stressed_words(speech), speech);
                 let (raw, stress, said) = match k.speak(&phonemizer.phonemize(speech), voice, jai_voice_dsp::synthesis_speed(speed), mood, &lean) {
@@ -2355,8 +2356,8 @@ fn render_clause(
                 if raw.is_empty() || cancelled() {
                     return None;
                 }
-                if let Some(line) = k.personal.as_mut().filter(|_| personal).and_then(|v| v.convert(&raw)) {
-                    finish_voice(line, speech, mood, &stress, said, true)
+                if let Some(line) = k.personal.as_mut().filter(|_| mix.is_some()).and_then(|v| v.convert(&raw)) {
+                    finish_voice(line, speech, mood, &stress, said, mix)
                 } else {
                     finish_clause_audio(raw, speech, mood, &stress, said)
                 }

@@ -248,9 +248,12 @@ Short English replies use [Chatterbox Nano](https://huggingface.co/ResembleAI/ch
 ([Q4 ONNX](https://huggingface.co/Masterx/chatterbox-nano-ONNX)). Longer passages, other
 languages and accents use the existing speech engine with [OpenVoice V2](https://github.com/myshell-ai/OpenVoice)
 ([ONNX](https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX)) to carry the tone across.
-The private voice keeps its pitch and plays without simulated room reflections. J.A.I.
-reduces lingering sound in each frequency band as a syllable fades. A fresh consonant
-comes through immediately, and soft endings keep their detail.
+The private voice keeps its pitch and plays without simulated room reflections. To soften
+the treble and let quiet syllables fade more naturally, close J.A.I. and set the top-level
+`"mix"` field in `models/private_voice/profile.json` to `"natural"`. Restart him to hear it.
+`"bright"` reduces lingering room sound more strongly and brings consonants forward.
+Profiles without this field keep the bright mix. The setting applies to short replies,
+longer passages and other languages.
 Delivery and pronunciation can vary on new sentences. If a model fails, the built-in voice
 can still speak. Choosing a different named voice also bypasses this profile.
 

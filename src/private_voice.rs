@@ -1,7 +1,7 @@
 //! Optional private voice for J.A.I.'s own replies. Only an explicit local import
 //! can fetch weights. Inference never reads the original recordings or uses a network.
 //! This has no connection to enrolling the owner or recognising who spoke.
-use crate::{config::JaiConfig, dsp, installer, jai_voice_dsp::Mood, tts::KOKORO_RATE, voice_reference};
+use crate::{config::JaiConfig, dsp, installer, jai_voice_dsp::{Mood, PrivateMix}, tts::KOKORO_RATE, voice_reference};
 use ort::session::Session;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -49,6 +49,8 @@ fn session(path: &Path, threads: usize) -> Result<Session> {
 struct Profile {
     prompt: nano::Prompt,
     colour: Vec<f32>,
+    #[serde(default)]
+    mix: PrivateMix,
 }
 
 fn clip(path: &Path, min: f32, max: f32) -> Result<Vec<f32>> {
@@ -95,7 +97,7 @@ pub(crate) async fn import(cfg: &JaiConfig, paths: &[PathBuf]) -> std::result::R
 fn write_profile(dir: &Path, samples: &[Vec<f32>]) -> Result<()> {
     let prompt = nano::Prompt::make(dir, &samples[0])?;
     let colour = colour::reference(dir, samples)?;
-    let profile = Profile { prompt, colour };
+    let profile = Profile { prompt, colour, mix: PrivateMix::default() };
     if !profile.valid() {
         return Err("Could not measure a usable voice.".into());
     }
@@ -131,6 +133,10 @@ pub(crate) struct Voice {
 }
 
 impl Voice {
+    pub(crate) fn mix(&self) -> PrivateMix {
+        self.profile.mix
+    }
+
     pub(crate) fn load(cfg: &JaiConfig) -> Option<Box<Self>> {
         let dir = directory(cfg);
         if !dir.join(PROFILE).is_file() {
@@ -138,7 +144,7 @@ impl Voice {
         }
         match Self::open(&dir, cfg.tts_thread_count().clamp(1, 9)) {
             Ok(voice) => {
-                info!("[VOICE] Private speech profile ready (local CPU).");
+                info!("[VOICE] Private speech profile ready (local CPU). Mix {:?}", voice.mix());
                 Some(Box::new(voice))
             }
             Err(e) => {
@@ -271,6 +277,16 @@ fn tempo(x: Vec<f32>, factor: f32) -> Vec<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn private_voice_keeps_older_profiles_bright_and_remembers_a_natural_mix() {
+        let old = r#"{"prompt":{"audio":[],"tokens":[],"speaker":[],"features":[]},"colour":[]}"#;
+        let mut profile: Profile = serde_json::from_str(old).unwrap();
+        assert_eq!(profile.mix, PrivateMix::Bright);
+        profile.mix = PrivateMix::Natural;
+        let json = serde_json::to_string(&profile).unwrap();
+        assert_eq!(serde_json::from_str::<Profile>(&json).unwrap().mix, PrivateMix::Natural);
+    }
+
     #[test]
     fn private_voice_matches_only_whole_statements_and_keeps_a_fallback() {
         assert_eq!(words(" Very good, Sir. "), words("very good sir"));

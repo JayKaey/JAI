@@ -566,26 +566,42 @@ pub fn master(input: &[f32], from: u32, question: bool, mood: Mood) -> Vec<f32> 
     energy(audio, mood)
 }
 
+/// Stored with an imported voice so changing one recording keeps the others intact.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(crate) enum PrivateMix {
+    Natural,
+    #[default]
+    Bright,
+}
+
 /// The private voice is close to the microphone. Keep the direct sound,
 /// bypass the booth reflection and soften the tail of each syllable before
 /// the compressor can bring it forward again.
-pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood) -> Vec<f32> {
-    let mut audio = close_mic(&crate::dsp::resample(input, from, MASTER_RATE));
+pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood, mix: PrivateMix) -> Vec<f32> {
+    let mut audio = close_mic(&crate::dsp::resample(input, from, MASTER_RATE), mix);
     set_level(&mut audio);
     let rate = MASTER_RATE as f32;
-    // Lift the fundamental and consonants around the hollow low mids.
-    let mut eq = StudioEq {
-        fundamental: Bq::peaking(142., 0.97, 5.9, rate),
-        mud: Bq::peaking(420., 1.5, -3.9, rate),
-        contour: Bq::peaking(2780., 0.9, 3.8, rate),
-        air: Bq::high_shelf(4200., 2.9, rate),
-        ..StudioEq::new(rate)
+    let mut eq = StudioEq::new(rate);
+    let mut comp = Compressor::new(rate);
+    let (cut, mut mid) = match mix {
+        PrivateMix::Natural => {
+            eq.contour = Bq::peaking(3050., 0.9, 0.9, rate);
+            (-1.6, None)
+        }
+        PrivateMix::Bright => {
+            eq.fundamental = Bq::peaking(142., 0.97, 5.9, rate);
+            eq.mud = Bq::peaking(420., 1.5, -3.9, rate);
+            eq.contour = Bq::peaking(2780., 0.9, 3.8, rate);
+            eq.air = Bq::high_shelf(4200., 2.9, rate);
+            comp.ratio = 1.85;
+            (-1.9, Some(Bq::peaking(775., 1.2, -2.35, rate)))
+        }
     };
-    let mut low_mid = Bq::peaking(285., 0.96, -1.9, rate);
-    let mut mid = Bq::peaking(775., 1.2, -2.35, rate);
-    let mut comp = Compressor { ratio: 1.85, ..Compressor::new(rate) };
+    let mut low_mid = Bq::peaking(285., 0.96, cut, rate);
     for s in &mut audio {
-        *s = comp.process(mid.process(low_mid.process(eq.process(*s))));
+        let signal = low_mid.process(eq.process(*s));
+        *s = comp.process(mid.as_mut().map_or(signal, |b| b.process(signal)));
     }
     energy(audio, mood)
 }
@@ -593,19 +609,22 @@ pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood) -> Vec<f32> {
 /// At 48 kHz four bins span 94 Hz and each hop is 10.7 ms. Only attenuate
 /// energy trailing a stronger sound in the same band. A new onset in another
 /// band passes immediately, even in a quiet consonant between two vowels.
-fn close_mic(audio: &[f32]) -> Vec<f32> {
+fn close_mic(audio: &[f32], mix: PrivateMix) -> Vec<f32> {
     use crate::fish_zero_shot_tts::{filter_frames, FFT_SIZE};
-    const STRENGTH: f32 = 1.6;
+    // The gentler curve lets quiet vowels decay naturally. In both mixes
+    // retain more of a soft consonant above 4.5 kHz.
+    let (strength, scale, decay, low, high) = match mix {
+        PrivateMix::Natural => (0.075, 1., 0.81, 0.24, 0.69),
+        PrivateMix::Bright => (1.6, 2.6, 0.856, 0.095, 0.63),
+    };
     let mut peak = [0.0f32; FFT_SIZE / 8 + 1];
     filter_frames(audio, |re, im| {
         for (i, (r, j)) in re.chunks_mut(4).zip(im.chunks_mut(4)).enumerate() {
             let power = r.iter().chain(j.iter()).map(|x| x * x).sum::<f32>();
             let history = peak[i];
-            // The peak falls by 10 dB in 158 ms. Normalise the gain to one
-            // for a sustained note and protect soft sibilants above 4.5 kHz.
-            peak[i] = power.max(history * 0.856);
-            let floor = if i >= 48 { 0.63 } else { 0.095 };
-            let gain = ((1. + STRENGTH) * power / (power + STRENGTH * history + 1e-14)).sqrt().clamp(floor, 1.);
+            peak[i] = power.max(history * decay);
+            let floor = if i >= 48 { high } else { low };
+            let gain = (scale * power / (power + strength * history + 1e-14)).sqrt().clamp(floor, 1.);
             for x in r.iter_mut().chain(j) {
                 *x *= gain;
             }
@@ -848,14 +867,19 @@ mod tests {
         let tail = sine(375., 0.12, 0.013);
         let fresh = sine(6_750., 0.12, 0.013);
         let start = vowel.len();
-        let reply = |part: &[f32]| close_mic(&[vowel.as_slice(), part].concat());
-        let faded = reply(&tail);
-        let onset = reply(&fresh);
+        let reply = |part: &[f32], mix| close_mic(&[vowel.as_slice(), part].concat(), mix);
+        let faded = reply(&tail, PrivateMix::Bright);
+        let onset = reply(&fresh, PrivateMix::Bright);
         let direct = rms(&faded[1_920..start - 1_920]) / rms(&vowel);
         let residue = |x: &[f32]| rms(&x[start + 1_440..start + 3_120]);
         assert!((0.99..=1.01).contains(&direct), "{direct}");
         assert!(residue(&faded) < 0.2 * rms(&tail));
         assert!(residue(&onset) > 0.91 * rms(&fresh));
+        let natural = reply(&tail, PrivateMix::Natural);
+        let direct = rms(&natural[1_920..start - 1_920]) / rms(&vowel);
+        assert!((0.951..=1.01).contains(&direct), "{direct}");
+        assert!(residue(&natural) > residue(&faded) && residue(&natural) < 0.5 * rms(&tail));
+        assert!(residue(&reply(&fresh, PrivateMix::Natural)) > 0.91 * rms(&fresh));
     }
 
     #[test]
@@ -864,7 +888,7 @@ mod tests {
         let soft = sine(6_750., 0.12, 0.009);
         let start = hiss.len();
         let next = start + soft.len();
-        let audio = close_mic(&[hiss.as_slice(), &soft, &hiss].concat());
+        let audio = close_mic(&[hiss.as_slice(), &soft, &hiss].concat(), PrivateMix::Bright);
         let level = rms(&audio[start + 1_920..next - 1_920]) / rms(&soft);
         assert!((0.6..0.7).contains(&level), "{level}");
         assert!(rms(&audio[next + 960..next + 2_880]) > 0.98 * rms(&hiss));
@@ -873,25 +897,29 @@ mod tests {
     #[test]
     fn private_voice_brings_the_body_and_consonants_forward() {
         // Quiet input keeps the compressor and de-esser below threshold.
-        let level = |hz| {
-            let sound = master_private(&sine(hz, 0.2, 0.01), MASTER_RATE, Mood::PLAIN);
+        let level = |hz, mix| {
+            let sound = master_private(&sine(hz, 0.2, 0.01), MASTER_RATE, Mood::PLAIN, mix);
             gain_to_db(rms(&sound[2_400..7_200]))
         };
-        let middle = level(775.);
-        assert!(level(142.) > middle + 5.);
-        assert!(level(2_780.) > middle + 5.);
+        for hz in [142., 2_780.] {
+            let contrast = |mix| level(hz, mix) - level(775., mix);
+            assert!(contrast(PrivateMix::Bright) > 5.);
+            assert!(contrast(PrivateMix::Natural) < 5.);
+        }
     }
 
     #[test]
     fn private_voice_keeps_silence_duration_and_ceiling_at_the_output() {
-        for input in [&[][..], &[0.0], &[0.0; 1_111]] {
-            assert_eq!(master_private(input, MASTER_RATE, Mood::PLAIN), input);
+        for mix in [PrivateMix::Natural, PrivateMix::Bright] {
+            for input in [&[][..], &[0.0], &[0.0; 1_111]] {
+                assert_eq!(master_private(input, MASTER_RATE, Mood::PLAIN, mix), input);
+            }
+            let input = sine(240., 0.16, 2.);
+            let out = master_private(&input, 24_000, Mood::EXCITED, mix);
+            assert!(out.len().abs_diff(2 * input.len()) <= 2);
+            assert!(out.iter().all(|v| v.abs() <= db_to_gain(LIMIT_CEILING_DB) + 1e-5));
+            assert!(rms(&out) > 0.04);
         }
-        let input = sine(240., 0.16, 2.);
-        let out = master_private(&input, 24_000, Mood::EXCITED);
-        assert!(out.len().abs_diff(2 * input.len()) <= 2);
-        assert!(out.iter().all(|v| v.abs() <= db_to_gain(LIMIT_CEILING_DB) + 1e-5));
-        assert!(rms(&out) > 0.04);
     }
 
     #[test]
