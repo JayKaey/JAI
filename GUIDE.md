@@ -844,7 +844,8 @@ they are sung, all through the song and from its first word the next time it pla
 lines are timed, Whisper listens along as well, on this PC (never while a game runs), lays what it
 hears against the known words and so finds when each one is sung. The clock
 (`lyric_clock.rs`) runs by itself between the player's words for its place: it leans towards them
-where it is a little off, and follows a pause, a jump or the next song at once. "The lyrics are too
+where it is a little off. Pausing holds the words, effects and lighting still. You can seek to
+another line while paused. Playback resumes from there. "The lyrics are too
 late", "party lyrics 200 ms earlier for every song" or the left and right arrows (50 ms, with Shift
 for every song) move the words, "reset the lyrics timing" or Backspace puts them back, and "show
 the lyrics timing" or D shows the clock, the source and the word it is at.

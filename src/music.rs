@@ -2451,8 +2451,11 @@ pub async fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
     return tokio::task::spawn_blocking(move || smtc::cover(&app, &title)).await.ok().flatten();
     #[cfg(not(windows))]
     {
-        let players = tokio::task::spawn_blocking(crate::media::mpris::all).await.ok()?;
-        let place = players.into_iter().find(|i| i.app == app && i.title == title).map(|i| i.cover).filter(|c| !c.is_empty())?;
+        use crate::media::mpris;
+        let place = tokio::task::spawn_blocking(move || {
+            mpris::names().ok()?.iter().filter(|n| mpris::short(n) == app).filter_map(|n| mpris::info(n))
+                .find(|i| i.title == title).map(|i| i.cover).filter(|c| !c.is_empty())
+        }).await.ok()??;
         if let Some(file) = place.strip_prefix("file://") {
             return tokio::fs::read(crate::websearch::percent_decode(&file.replace('+', "%2B"))).await.ok();
         }
@@ -2463,6 +2466,37 @@ pub async fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
 /// What is playing now (the system's current media session).
 pub async fn now_playing() -> Option<NowPlaying> {
     sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")))
+}
+
+/// Keep following the same music player when two report the song. Ask it first,
+/// so a lyric clock tick normally needs just one player's timeline and no browser metadata.
+pub(crate) async fn lyric_player(previous: String) -> Option<NowPlaying> {
+    #[cfg(windows)]
+    return tokio::task::spawn_blocking(move || smtc::lyric_player(previous)).await.ok().flatten();
+    #[cfg(not(windows))]
+    {
+        use crate::media::mpris;
+        tokio::task::spawn_blocking(move || {
+            pick_lyrics(mpris::names().ok()?, &previous, |n| mpris::short(n), |n| mpris::info(&n).map(NowPlaying::from))
+        }).await.ok().flatten()
+    }
+}
+
+fn pick_lyrics<T>(mut sessions: Vec<T>, previous: &str, app: impl Fn(&T) -> &str, read: impl Fn(T) -> Option<NowPlaying>) -> Option<NowPlaying> {
+    sessions.retain(|s| crate::music_lyrics::is_music_player(app(s)));
+    sessions.sort_by_key(|s| {
+        let name = app(s);
+        let lower = name.to_ascii_lowercase();
+        (name != previous, !lower.starts_with("sonora"), !lower.starts_with("spotify"))
+    });
+    let mut paused = None;
+    for session in sessions.into_iter().filter_map(read).filter(|s| !s.title.trim().is_empty()) {
+        if session.playing {
+            return Some(session);
+        }
+        paused.get_or_insert(session);
+    }
+    paused
 }
 
 /// Whether music plays: what a music player plays where there is one, else anything (a tab).
@@ -2598,11 +2632,18 @@ mod smtc {
         run(|manager| all(manager).into_iter().map(|(_, d)| d).collect()).unwrap_or_default()
     }
 
+    pub fn lyric_player(previous: String) -> Option<NowPlaying> {
+        run(move |manager| {
+            let players: Vec<_> = list(manager).into_iter().filter_map(|s| Some((s.SourceAppUserModelId().ok()?.to_string(), s))).collect();
+            super::pick_lyrics(players, &previous, |(app, _)| app.as_str(), |(_, s)| describe(&s))
+        }).flatten()
+    }
+
     /// The cover of the song `title` in the session of `app`.
     pub fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
         let (app, title) = (app.to_string(), title.to_string());
         run(move |manager| {
-            let (session, _) = all(manager).into_iter().find(|(_, d)| d.app == app && d.title == title)?;
+            let session = list(manager).into_iter().find(|s| s.SourceAppUserModelId().is_ok_and(|id| id.to_string() == app) && describe(s).is_some_and(|d| d.title == title))?;
             let stream = session.TryGetMediaPropertiesAsync().ok()?.get().ok()?.Thumbnail().ok()?.OpenReadAsync().ok()?.get().ok()?;
             let size = u32::try_from(stream.Size().ok()?).ok().filter(|s| (1..=16 << 20).contains(s))?;
             let reader = windows::Storage::Streams::DataReader::CreateDataReader(&stream.GetInputStreamAt(0).ok()?).ok()?;
@@ -2652,9 +2693,16 @@ async fn control_session(app: Option<String>, op: SessionOp) -> Result<Option<No
 }
 
 #[cfg(not(windows))]
+impl From<crate::media::mpris::Info> for NowPlaying {
+    fn from(i: crate::media::mpris::Info) -> Self {
+        Self { app: i.app, playing: i.playing, title: i.title, artist: i.artist, album: i.album, position: i.position, position_at: Some(i.read), length: i.length, rate: i.rate }
+    }
+}
+
+#[cfg(not(windows))]
 async fn sessions() -> Vec<NowPlaying> {
     let all = tokio::task::spawn_blocking(crate::media::mpris::all).await.unwrap_or_default();
-    all.into_iter().map(|i| NowPlaying { app: i.app, playing: i.playing, title: i.title, artist: i.artist, album: i.album, position: i.position, position_at: Some(i.read), length: i.length, rate: i.rate }).collect()
+    all.into_iter().map(NowPlaying::from).collect()
 }
 
 #[cfg(not(windows))]
@@ -2790,6 +2838,24 @@ mod tests {
         assert_eq!(members.get("jaysrock").map(Vec::len), Some(3));
         assert_eq!(members["jaysrock"][1].name, "Highway to Hell");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn party_lyrics_follow_the_player_through_a_pause_without_polling_tabs() {
+        let player = |app: &str, playing| NowPlaying { app: app.into(), title: "Test track".into(), playing, ..Default::default() };
+        let choose = |all, previous: &str| pick_lyrics(all, previous, |s: &NowPlaying| &s.app, |s| {
+            assert_ne!(s.app, "firefox");
+            Some(s)
+        }).map(|s| s.app);
+        let browser = player("firefox", true);
+        let paused = player("sonora", false);
+        let playing = player("spotify", true);
+        assert_eq!(choose(vec![browser.clone(), paused.clone()], "sonora").as_deref(), Some("sonora"));
+        assert_eq!(choose(vec![paused, playing.clone()], "sonora").as_deref(), Some("spotify"));
+        assert_eq!(choose(vec![player("sonora", true), playing], "spotify").as_deref(), Some("spotify"));
+        assert_eq!(choose(vec![browser], ""), None);
+        let read = |s: NowPlaying| { assert_eq!(s.app, "Sonora.exe"); Some(s) };
+        assert!(pick_lyrics(vec![player("Spotify.exe", true), player("Sonora.exe", true)], "", |s| &s.app, read).is_some());
     }
 
     #[test]

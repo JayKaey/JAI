@@ -36,6 +36,7 @@ x11rb::atom_manager! {
         _NET_WM_STATE_SKIP_PAGER,
         _NET_WM_STATE_SKIP_TASKBAR,
         _NET_WM_USER_TIME,
+        _NET_WM_OPAQUE_REGION,
         _NET_WM_WINDOW_OPACITY,
         _NET_WM_WINDOW_TYPE,
         _NET_WM_WINDOW_TYPE_DESKTOP,
@@ -290,6 +291,19 @@ pub fn sink(hwnd: isize) {
 pub fn own_exit(hwnd: isize) {
     if let Some(x) = x() {
         let _ = x.conn.change_property32(PropMode::REPLACE, window(hwnd), x.atoms._KDE_NET_WM_SKIP_CLOSE_ANIMATION, AtomEnum::CARDINAL, &[1]);
+        let _ = x.conn.flush();
+    }
+}
+
+/// A window painted edge to edge, even though its X visual has an alpha channel.
+/// Let KWin skip the windows underneath. Update the region if the window changed size.
+pub(crate) fn opaque(w: &OwnWindow) {
+    let Some(x) = x() else { return };
+    let (win, atom) = (window(w.hwnd), x.atoms._NET_WM_OPAQUE_REGION);
+    let [l, t, r, b] = w.rect;
+    let area = [0, 0, (r - l) as u32, (b - t) as u32];
+    if property32(x, win, atom) != area {
+        let _ = x.conn.change_property32(PropMode::REPLACE, win, atom, AtomEnum::CARDINAL, &area);
         let _ = x.conn.flush();
     }
 }

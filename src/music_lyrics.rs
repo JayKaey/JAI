@@ -189,7 +189,7 @@ fn joined(shown: &Lyrics, better: &Lyrics, now: f32) -> Option<Lyrics> {
 
 async fn look_for(song: Song) {
     let show = |found: Option<Lyrics>, searched: bool| {
-        let now = position();
+        let now = position().0;
         let late = found.as_ref().and_then(|l| crate::kit::get(LATE, &late_key(&song, &l.source))).and_then(|v| serde_json::from_value(v).ok()).unwrap_or_default();
         if let Some(words) = lock(&WORDS).as_mut().filter(|w| w.song == song) {
             words.searched = searched;
@@ -279,14 +279,13 @@ static LATE_NOW: Mutex<Option<(f32, Instant)>> = Mutex::new(None);
 
 /// How much later than their times the words are sung where the song is: it goes to what the
 /// sound told a little at a time, so no word jumps or comes twice.
-fn late() -> f32 {
+fn late(place: f32, running: bool) -> f32 {
     /// How much faster or slower than the song they may run meanwhile.
     const PACE: f32 = 0.12;
-    let place = sounding();
     let told = lock(&WORDS).as_ref().map_or(0.0, |w| late_at(&w.late, place));
     let mut now = lock(&LATE_NOW);
     let (was, since) = now.unwrap_or((told, Instant::now()));
-    let step = since.elapsed().as_secs_f32() * PACE;
+    let step = if running { since.elapsed().as_secs_f32() * PACE } else { 0.0 };
     let is = was + (told - was).clamp(-step, step);
     *now = Some((is, Instant::now()));
     is
@@ -321,6 +320,9 @@ pub fn shift(ms: Option<i32>, every_song: bool) -> Result<Shift, String> {
         *shift
     };
     *lock(&SHIFTED) = Some(Instant::now());
+    if crate::party_lyrics::is_on() {
+        crate::gui::wake_lyrics();
+    }
     crate::kit::put(SHIFTS, &key, &serde_json::json!(if every_song { moved.all } else { moved.song }))?;
     Ok(moved)
 }
@@ -334,22 +336,27 @@ pub fn just_shifted() -> bool {
 static DELAY: AtomicU32 = AtomicU32::new(0);
 
 /// Where the song that can be heard is (s): by the clock, less the player's delay.
-fn sounding() -> f32 {
-    lock(&CLOCK).now(Instant::now()) - f32::from_bits(DELAY.load(Ordering::Relaxed))
+fn sounding() -> (f32, bool) {
+    let mut clock = lock(&CLOCK);
+    (clock.now(Instant::now()) - f32::from_bits(DELAY.load(Ordering::Relaxed)), clock.running())
 }
 
 /// Where its words are (s): the same, as much earlier as they are sung late, with Sir's own shift
 /// of them.
-fn position() -> f32 {
+fn position() -> (f32, bool) {
     let shift = *lock(&SHIFT);
-    sounding() - late() + (shift.all + shift.song) as f32 / 1000.0
+    let (place, running) = sounding();
+    (place - late(place, running) + (shift.all + shift.song) as f32 / 1000.0, running)
 }
 
 /// Which song plays, where it is (s), its lyrics, and how much later than their times its words are
 /// sung there, for what listens along (`lyric_ear`).
 pub fn to_hear() -> Option<(String, f32, Arc<Lyrics>, f32)> {
     let song = lock(&TRACK).as_ref().filter(|t| t.playing && is_music_player(&t.app)).map(Track::song)?;
-    let place = sounding();
+    let (place, running) = sounding();
+    if !running {
+        return None;
+    }
     let words = lock(&WORDS);
     let words = words.as_ref().filter(|w| w.song == song)?;
     Some((song.key(), place, words.found.clone()?, late_at(&words.late, place)))
@@ -386,31 +393,44 @@ async fn follow() {
     let mut heard_music: Option<Instant> = None;
     let mut listened: Option<Instant> = None;
     let mut search: Option<tokio::task::JoinHandle<()>> = None;
-    // (The song whose place the player has told.)
-    let mut placed = String::new();
+    let mut last_seen = Instant::now();
     while wanted() {
-        let now = tokio::time::timeout(Duration::from_millis(800), crate::music::now_playing()).await.ok().flatten();
+        let party = crate::party_lyrics::is_on();
+        let previous = lock(&TRACK).clone();
+        let read = async {
+            if party {
+                crate::music::lyric_player(previous.as_ref().map(|t| t.app.clone()).unwrap_or_default()).await
+            } else {
+                crate::music::now_playing().await
+            }
+        };
+        let now = tokio::time::timeout(Duration::from_millis(800), read).await.ok().flatten();
+        // A missed reply while a player changes state must not flash the waiting screen.
+        if party && now.is_none() && previous.is_some() && last_seen.elapsed() < ASKED_FOR_LINE {
+            tokio::time::sleep(ASKED_FOR_PARTY).await;
+            continue;
+        }
+        let mut wake = false;
         let track = now.filter(|n| !n.title.trim().is_empty()).map(|n| {
-            let since = lock(&TRACK).as_ref().filter(|t| t.title == n.title && t.artist == n.artist).map_or_else(Instant::now, |t| t.since);
+            last_seen = Instant::now();
+            let since = previous.as_ref().filter(|t| t.title == n.title && t.artist == n.artist).map_or(last_seen, |t| t.since);
             let track = Track { title: n.title, artist: n.artist, app: n.app, playing: n.playing, length: n.length, since };
-            // (A player that tells no place is taken to have begun as its title came up. One that
-            // told it before and does not now is only busy: the clock runs on.)
-            let key = track.song().key();
-            if n.position.is_some() || key != placed {
-                let told = Told { position: n.position.unwrap_or(0.0), playing: n.playing, rate: n.rate.unwrap_or(1.0), read: n.position_at.unwrap_or_else(Instant::now) };
-                lock(&CLOCK).hear(&key, told);
-            }
-            if n.position.is_some() {
-                placed = key;
-            }
+            let told = Told { position: n.position, playing: n.playing, rate: n.rate.unwrap_or(1.0), read: n.position_at.unwrap_or(last_seen) };
+            let mut clock = lock(&CLOCK);
+            let (running, place) = (clock.running(), clock.told());
+            clock.hear(&track.song().key(), told);
+            wake = !running && (clock.running() || place != clock.told());
             track
         });
         *lock(&TRACK) = track.clone();
+        if party && (wake || previous != track) {
+            crate::gui::wake_lyrics();
+        }
         // Where the music is right now: the emblem listens there, and nowhere while none plays.
         if WANT_VISUALS.load(Ordering::Acquire) && listened.is_none_or(|at| at.elapsed() >= ASKED_FOR_LIGHT) {
             listened = Some(Instant::now());
             let (source, delay) = music_source().await;
-            if let Some(delay) = delay {
+            if let Some(delay) = delay.filter(|_| track.as_ref().is_some_and(|t| t.playing)) {
                 DELAY.store(delay.to_bits(), Ordering::Relaxed);
             }
             // (The silence between two songs, or a rest in one, is not the end of the music: it
@@ -439,7 +459,7 @@ async fn follow() {
                 search = Some(tokio::spawn(look_for(song)));
             }
             let found = lock(&WORDS).as_ref().and_then(|w| w.found.clone());
-            line = found.and_then(|l| line_at(&l.lines, position()).map(str::to_string));
+            line = found.and_then(|l| line_at(&l.lines, position().0).map(str::to_string));
         }
         crate::hud_feel::publish_lyric_line(line);
         tokio::time::sleep(if crate::party_lyrics::is_on() { ASKED_FOR_PARTY } else if words { ASKED_FOR_LINE } else { ASKED_FOR_LIGHT }).await;
@@ -466,6 +486,7 @@ pub struct Timed {
     pub title: String,
     pub artist: String,
     pub position: f32,
+    pub running: bool,
     pub lyrics: Option<Arc<Lyrics>>,
     pub searched: bool,
 }
@@ -474,14 +495,15 @@ pub fn timed() -> Option<Timed> {
     let t = lock(&TRACK).clone().filter(|t| is_music_player(&t.app))?;
     let song = t.song();
     let (lyrics, searched) = lock(&WORDS).as_ref().filter(|w| w.song == song).map_or((None, false), |w| (w.found.clone(), w.searched));
-    Some(Timed { app: t.app, title: t.title, artist: t.artist, position: position(), lyrics, searched })
+    let (position, running) = position();
+    Some(Timed { app: t.app, title: t.title, artist: t.artist, position, running, lyrics, searched })
 }
 
 /// How the clock does, for the timing Sir can look at: the place the player last told (s), how
 /// far off that the clock still is (ms), how much the sound is behind it and the words are sung
 /// behind their times (ms), and the shifts.
 pub fn timing() -> (f32, f32, f32, f32, Shift) {
-    let late = late() * 1000.0;
+    let late = lock(&LATE_NOW).map_or(0.0, |(by, _)| by * 1000.0);
     let clock = lock(&CLOCK);
     (clock.told(), clock.error() * 1000.0, f32::from_bits(DELAY.load(Ordering::Relaxed)) * 1000.0, late, *lock(&SHIFT))
 }

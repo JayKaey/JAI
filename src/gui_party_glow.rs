@@ -42,27 +42,54 @@ fn draws(air: Air) -> Option<Draws> {
 /// stand on it, and where it starts.
 const EDGES: [(f32, f32, f32); 4] = [(1.0, 0.84, 0.0), (0.93, 1.12, 0.42), (0.81, 1.08, 0.9), (0.73, 0.96, 0.35)];
 
-/// The light at a point: `x` and `y` along the screen (0-1), `w` and `h` its size (thousandths
-/// of its height), at time `t`.
-fn light(d: &Draws, glow: &[[f32; 3]; 3], ground: [f32; 3], (x, y): (f32, f32), (w, h): (f32, f32), t: f32) -> [f32; 3] {
-    // (Along each edge the way its bands run, from which corner, and how far in.)
-    let edges = [(1.0 - x, y * h), (y, (1.0 - x) * w), (x, (1.0 - y) * h), (1.0 - y, x * w)];
+/// All points in a column share the same position along the top and bottom bands,
+/// and the same distance from each side. Do their trigonometry once per column or row.
+struct Band {
+    phase: f32,
+    sway: f32,
+    reach: f32,
+}
+
+struct Depth {
+    deep: f32,
+    sway: f32,
+    tail: f32,
+    line: f32,
+}
+
+fn band(d: &Draws, k: usize, along: f32, t: f32) -> Band {
+    let (pace, many, start) = EDGES[k];
+    Band {
+        phase: t / (d.period * pace) - along * many + start,
+        sway: 0.04 * (TAU * (along * 1.7 - t * 0.07 + k as f32 * 0.55)).sin(),
+        reach: d.reach * (0.82 + 0.18 * (TAU * (along * 0.9 + t * 0.053 + k as f32 * 0.37)).sin()),
+    }
+}
+
+fn depth(d: &Draws, k: usize, deep: f32, t: f32) -> Depth {
+    Depth {
+        deep,
+        sway: 0.07 * (TAU * (deep / 460.0 + t * 0.11 + k as f32 * 0.3)).sin(),
+        tail: (-deep / (d.reach * 1.6)).exp(),
+        line: d.line * (-deep / d.line_reach).exp(),
+    }
+}
+
+fn light(d: &Draws, glow: &[[f32; 3]; 3], ground: [f32; 3], edges: [(&Band, &Depth); 4]) -> [f32; 3] {
     let mut left = [1.0f32; 3];
-    for (k, ((along, deep), (pace, many, start))) in edges.into_iter().zip(EDGES).enumerate() {
-        if deep > d.reach * 4.0 {
+    for (along, inside) in edges {
+        if inside.deep > d.reach * 4.0 {
             continue;
         }
         // (The bands lean and breathe as they go in, so no edge of one is straight.)
-        let sway = 0.07 * (TAU * (deep / 460.0 + t * 0.11 + k as f32 * 0.3)).sin() + 0.04 * (TAU * (along * 1.7 - t * 0.07 + k as f32 * 0.55)).sin();
-        let phase = t / (d.period * pace) - along * many + start + sway;
+        let phase = along.phase + (inside.sway + along.sway);
         let band = phase.round();
         let off = phase - band;
         let wave = (0.5 + 0.5 * (TAU * off).cos()).powf(d.narrow);
-        let reach = d.reach * (0.82 + 0.18 * (TAU * (along * 0.9 + t * 0.053 + k as f32 * 0.37)).sin());
         let full = 0.1 + 0.9 * wave;
-        let body = d.body * full * (-(deep / (reach * (0.2 + 0.8 * full.powf(1.3)))).powf(1.3)).exp();
-        let tail = d.tail * full * (-deep / (d.reach * 1.6)).exp();
-        let line = d.line * (-deep / d.line_reach).exp() * (d.line_rest + (1.0 - d.line_rest) * wave);
+        let body = d.body * full * (-(inside.deep / (along.reach * (0.2 + 0.8 * full.powf(1.3)))).powf(1.3)).exp();
+        let tail = d.tail * full * inside.tail;
+        let line = inside.line * (d.line_rest + (1.0 - d.line_rest) * wave);
         // (A band's colour leans to the next one's towards its tail.)
         let (a, b) = (glow[(band as i32).rem_euclid(3) as usize], glow[(band as i32 + 1).rem_euclid(3) as usize]);
         let lean = (off + 0.35).clamp(0.0, 0.85) * 0.6;
@@ -96,14 +123,24 @@ pub(super) fn paint(p: &Painter, r: Rect, look: &Look, (t, now): (f32, f32), com
     let (w, h) = (r.width() / unit, 1000.0);
     let part = |c: [u8; 3]| c.map(|v| f32::from(v) / 255.0);
     let (glow, ground) = (look.glow.map(part), part(look.ground));
-    let (xs, ys) = (lines(w), lines(h));
+    let xs: Vec<_> = lines(w).into_iter().map(|pos| {
+        let x = pos / w;
+        (pos, band(&d, 0, 1.0 - x, t), depth(&d, 1, (1.0 - x) * w, t), band(&d, 2, x, t), depth(&d, 3, x * w, t))
+    }).collect();
+    let ys = lines(h);
     // (Grain takes light away: the light under it is that much brighter.)
     let whole = 1.0 / (1.0 - d.grain * 0.5);
     let mut mesh = Mesh::default();
+    mesh.vertices.reserve(xs.len() * ys.len());
+    mesh.indices.reserve((xs.len() - 1) * (ys.len() - 1) * 6);
     for y in &ys {
-        for x in &xs {
-            let c = light(&d, &glow, ground, (x / w, y / h), (w, h), t).map(|v| (v * whole * 255.0).round().min(255.0) as u8);
-            mesh.vertices.push(Vertex { pos: r.min + egui::vec2(*x, *y) * unit, uv: WHITE_UV, color: holo::a(Color32::from_rgb(c[0], c[1], c[2]), come) });
+        let v = y / h;
+        let (top, right, bottom, left) = (depth(&d, 0, v * h, t), band(&d, 1, v, t), depth(&d, 2, (1.0 - v) * h, t), band(&d, 3, 1.0 - v, t));
+        for (x, north, east, south, west) in &xs {
+            let edges = [(north, &top), (&right, east), (south, &bottom), (&left, west)];
+            let [red, green, blue] = light(&d, &glow, ground, edges).map(|v| (v * whole * 255.0).round().min(255.0) as u8);
+            let color = Color32::from_rgb(red, green, blue);
+            mesh.vertices.push(Vertex { pos: r.min + egui::vec2(*x, *y) * unit, uv: WHITE_UV, color: if come == 1.0 { color } else { holo::a(color, come) } });
         }
     }
     let row = xs.len() as u32;

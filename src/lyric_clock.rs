@@ -22,7 +22,7 @@ const STEP: f64 = 1.2;
 /// What the player said, and when.
 #[derive(Clone, Copy, Debug)]
 pub struct Told {
-    pub position: f32,
+    pub position: Option<f32>,
     pub playing: bool,
     pub rate: f32,
     pub read: Instant,
@@ -56,28 +56,35 @@ impl Clock {
     /// Takes the player's word for where `song` is.
     pub fn hear(&mut self, song: &str, told: Told) {
         let t = self.time(told.read);
-        let (place, rate) = (f64::from(told.position), f64::from(told.rate));
+        let rate = f64::from(told.rate);
         if song != self.song {
+            let position = told.position.unwrap_or(0.0);
             self.song = song.to_string();
             (self.running, self.rate) = (told.playing, rate);
-            (self.said, self.moves, self.heard) = ((told.position, t), false, (t, false));
-            return self.jump(place, t);
+            (self.said, self.moves, self.heard) = ((position, t), false, (t, false));
+            return self.jump(f64::from(position), t);
         }
-        let moved = told.position != self.said.0;
+        // A player can omit its timeline on pause or resume. Follow the transport even then.
+        let position = told.position.unwrap_or(self.said.0);
+        let place = f64::from(position);
+        let moved = position != self.said.0;
         // (A place that stood still at the last look moved between that look and this one.)
         let since = if moved && self.heard.1 { (self.heard.0 + t) / 2.0 } else { t };
-        self.heard = (t, !moved);
+        self.heard = (t, !moved && self.running && told.playing && told.position.is_some());
         if moved || !told.playing {
-            self.said = (told.position, t);
+            self.said = (position, t);
             self.moves |= moved;
         }
-        let stalled = self.moves && t - self.said.1 > STALL;
+        let stalled = told.position.is_some() && self.moves && t - self.said.1 > STALL;
         if !told.playing || stalled {
+            // The first paused report can be a whole tick old. Once held, a fresh position
+            // follows a short seek too, ignoring small corrections and a permanent zero.
+            let seek = if !self.running && moved { SNAP } else { STEP };
             if self.running {
                 self.held = if stalled { place } else { self.place(t) };
                 self.running = false;
             }
-            if (place - self.held).abs() > STEP {
+            if told.position.is_some() && (self.moves || position > 0.0) && (place - self.held).abs() > seek {
                 self.held = place;
             }
             return;
@@ -110,9 +117,16 @@ impl Clock {
         let t = self.time(now);
         let most = LEAN * (t - self.asked).max(0.0);
         self.asked = t;
+        if !self.running {
+            return self.held as f32;
+        }
         let error = self.offset - self.shown;
         self.shown += if error.abs() > SNAP { error } else { error.clamp(-most, most) };
         self.place(t) as f32
+    }
+
+    pub fn running(&self) -> bool {
+        self.running
     }
 
     /// The place the player last told (s).
@@ -153,7 +167,7 @@ mod tests {
             let at = origin + Duration::from_millis(ms);
             if ms % 40 == 0 {
                 let (position, playing) = told(ms);
-                clock.hear("song", Told { position: position as f32, playing, rate: 1.0, read: at });
+                clock.hear("song", Told { position: Some(position as f32), playing, rate: 1.0, read: at });
             }
             if ms % 6 == 0 {
                 seen(ms, f64::from(clock.now(at)));
@@ -224,8 +238,32 @@ mod tests {
             }
         });
         let at = clock.origin + Duration::from_millis(4000);
-        clock.hear("another", Told { position: 0.5, playing: true, rate: 1.0, read: at });
+        clock.hear("another", Told { position: Some(0.5), playing: true, rate: 1.0, read: at });
         assert!((clock.now(at + Duration::from_millis(100)) - 0.6).abs() < 0.001);
+    }
+
+    #[test]
+    fn a_pause_without_a_timeline_and_seeks_while_held() {
+        let start = Instant::now();
+        let mut clock = Clock::new(start);
+        let mut check = |song, sec, position, playing, expected: f32| {
+            let read = start + Duration::from_secs(sec);
+            clock.hear(song, Told { position, playing, rate: 1.0, read });
+            assert_eq!(clock.running(), playing);
+            assert!((clock.now(read) - expected).abs() < 0.001, "at {sec}");
+        };
+        check("one", 0, Some(21.0), true, 21.0);
+        check("one", 3, None, false, 24.0);
+        check("one", 20, None, false, 24.0);
+        check("one", 21, Some(24.02), false, 24.0);
+        check("one", 22, Some(25.0), false, 25.0);
+        check("one", 25, Some(9.0), false, 9.0);
+        check("one", 26, None, true, 9.0);
+        check("one", 27, Some(10.0), true, 10.0);
+        check("two", 28, Some(0.0), true, 0.0);
+        check("two", 35, Some(0.0), false, 7.0);
+        check("two", 90, Some(0.0), false, 7.0);
+        check("three", 95, Some(5.0), false, 5.0);
     }
 
     #[test]

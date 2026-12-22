@@ -190,13 +190,8 @@ impl Canvas {
             return;
         }
         let share = (1.0 - (1.0 - strong).powf(1.0 / n)) / strong;
-        let (points, lines) = (self.mesh.vertices.split_off(v), self.mesh.indices.split_off(i));
-        for k in 0..n as usize {
-            let off = Vec2::angled(k as f32 * 2.399_963) * radius * ((k as f32 + 0.5) / n).powf(0.7);
-            let first = (self.mesh.vertices.len() - v) as u32;
-            self.mesh.vertices.extend(points.iter().map(|p| Vertex { pos: p.pos + off, uv: WHITE_UV, color: p.color.gamma_multiply(share) }));
-            self.mesh.indices.extend(lines.iter().map(|i| first + i));
-        }
+        let offsets = (0..n as usize).map(|k| Vec2::angled(k as f32 * 2.399_963) * radius * ((k as f32 + 0.5) / n).powf(0.7));
+        self.copies((v, i), offsets, share);
     }
 
     /// A wide blur: what was drawn since is measured on a coarse net, smoothed there, and the net
@@ -263,10 +258,13 @@ impl Canvas {
         }
         // (A net as `net` draws it, without what is empty.)
         let first = self.mesh.vertices.len() as u32;
-        self.mesh.vertices.extend(net.iter().enumerate().map(|(k, c)| {
-            let [r, g, b, a] = c.map(|c| (c + 0.5).min(255.0) as u8);
-            Vertex { pos: bounds.min + vec2((k % nx) as f32, (k / nx) as f32) * step, uv: WHITE_UV, color: Color32::from_rgba_premultiplied(r, g, b, a) }
-        }));
+        self.mesh.vertices.reserve(net.len());
+        for (y, row) in net.chunks_exact(nx).enumerate() {
+            self.mesh.vertices.extend(row.iter().enumerate().map(|(x, c)| {
+                let [r, g, b, a] = c.map(|c| (c + 0.5).min(255.0) as u8);
+                Vertex { pos: bounds.min + vec2(x as f32, y as f32) * step, uv: WHITE_UV, color: Color32::from_rgba_premultiplied(r, g, b, a) }
+            }));
+        }
         for k in (1..ny).flat_map(|y| (1..nx).map(move |x| y * nx + x)).filter(|k| [k - nx - 1, k - nx, k - 1, *k].iter().any(|k| net[*k][3] >= 0.5)) {
             let (i, w) = (first + k as u32, nx as u32);
             self.mesh.indices.extend([i - w - 1, i - w, i - 1, i - 1, i - w, i]);
@@ -404,24 +402,27 @@ impl Canvas {
         // (Seen from behind, as it may be, out is the other side.)
         let held: f32 = lines().map(|line| line.clone().map(|i| { let (o, a, b) = (at(line.start), at(i), at(next(i, &line))); (a - o).x * (b - o).y - (a - o).y * (b - o).x }).sum::<f32>()).sum();
         let half = self.pixel / 2.0 * held.signum();
-        let side = |i: usize, j: usize| { let d = (at(j) - at(i)).normalized(); vec2(d.y, -d.x) };
-        let mut moves = Vec::with_capacity(ends.last().copied().unwrap_or(0));
+        let side = |a: Pos2, b: Pos2| { let d = (b - a).normalized(); vec2(d.y, -d.x) };
+        let count = ends.last().copied().unwrap_or(0);
+        let outer = self.mesh.vertices.len() as u32;
+        self.mesh.vertices.reserve(count);
+        self.mesh.indices.reserve(6 * count);
         for line in lines() {
-            let mut before = side(line.end - 1, line.start);
+            // Save the closing normal so the outline can be inset in place as we go.
+            let closing = side(self.mesh.vertices[first + line.end - 1].pos, self.mesh.vertices[first + line.start].pos);
+            let mut before = closing;
             for i in line.clone() {
-                let after = side(i, next(i, &line));
+                let j = next(i, &line);
+                let pos = self.mesh.vertices[first + i].pos;
+                let after = if j == line.start { closing } else { side(pos, self.mesh.vertices[first + j].pos) };
                 // (As far as keeps the edge's width round a corner.)
-                moves.push((i, next(i, &line), (before + after) / (1.0 + before.dot(after)).max(0.4) * half));
+                let off = (before + after) / (1.0 + before.dot(after)).max(0.4) * half;
+                self.mesh.vertices[first + i].pos -= off;
+                self.mesh.vertices.push(Vertex { pos: pos + off, uv: WHITE_UV, color: Color32::TRANSPARENT });
+                let (a, b, out) = ((first + i) as u32, (first + j) as u32, |k: usize| outer + k as u32);
+                self.mesh.indices.extend([a, b, out(i), out(i), b, out(j)]);
                 before = after;
             }
-        }
-        let outer = self.mesh.vertices.len() as u32;
-        let clear: Vec<Vertex> = moves.iter().map(|(i, _, off)| Vertex { pos: at(*i) + *off, uv: WHITE_UV, color: Color32::TRANSPARENT }).collect();
-        self.mesh.vertices.extend(clear);
-        for (i, j, off) in moves {
-            self.mesh.vertices[first + i].pos -= off;
-            let (a, b, out) = ((first + i) as u32, (first + j) as u32, |k: usize| outer + k as u32);
-            self.mesh.indices.extend([a, b, out(i), out(i), b, out(j)]);
         }
     }
 
@@ -435,13 +436,23 @@ impl Canvas {
     /// Draws what was drawn since `mark` at each of the places it was (`way`: how far from there,
     /// the last one first), so faintly that all of them together are as strong as it was.
     pub fn smear(&mut self, (v, i): (usize, usize), way: &[Vec2]) {
-        let (points, corners) = (self.mesh.vertices.split_off(v), self.mesh.indices.split_off(i));
         // (No more than the card draws in time.)
-        let way: Vec<Vec2> = way.iter().copied().step_by((points.len() * way.len() / 240_000) + 1).collect();
+        let way = way.iter().copied().step_by(((self.mesh.vertices.len() - v) * way.len() / 240_000) + 1);
         let share = 1.0 - 0.04f32.powf(1.0 / way.len() as f32);
+        self.copies((v, i), way, share);
+    }
+
+    /// Motion and defocus both reuse the same faded vertices at every offset.
+    fn copies(&mut self, (v, i): (usize, usize), way: impl ExactSizeIterator<Item = Vec2>, share: f32) {
+        let (mut points, corners) = (self.mesh.vertices.split_off(v), self.mesh.indices.split_off(i));
+        for p in &mut points {
+            p.color = p.color.gamma_multiply(share);
+        }
+        self.mesh.vertices.reserve(points.len() * way.len());
+        self.mesh.indices.reserve(corners.len() * way.len());
         for by in way {
             let first = (self.mesh.vertices.len() - v) as u32;
-            self.mesh.vertices.extend(points.iter().map(|p| Vertex { pos: p.pos + by, uv: WHITE_UV, color: p.color.gamma_multiply(share) }));
+            self.mesh.vertices.extend(points.iter().map(|p| Vertex { pos: p.pos + by, uv: WHITE_UV, color: p.color }));
             self.mesh.indices.extend(corners.iter().map(|i| first + i));
         }
     }
