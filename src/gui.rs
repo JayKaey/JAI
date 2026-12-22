@@ -8316,10 +8316,35 @@ fn window_stands(ctx: &egui::Context, viewport: ViewportId) -> bool {
 static WINDOW_ASKS: Mutex<Vec<(ViewportId, ViewportCommand)>> = Mutex::new(Vec::new());
 
 /// From any thread: window `viewport` is told `command` by the board's next frame.
-#[cfg(windows)]
 fn ask_window(viewport: ViewportId, command: ViewportCommand) {
     lock(&WINDOW_ASKS).push((viewport, command));
     request_repaint();
+}
+
+/// Only JAI's visible panels with a title bar. Minimise them on request so
+/// their contents survive, including work in progress in a separate window.
+pub(crate) fn unpinned_panels(minimize: bool) -> usize {
+    let Some(ctx) = context() else { return 0 };
+    let panels = visible_panels(&ctx);
+    if minimize {
+        for &viewport in &panels {
+            ask_window(viewport, ViewportCommand::Minimized(true));
+        }
+    }
+    panels.len()
+}
+
+fn visible_panels(ctx: &egui::Context) -> Vec<ViewportId> {
+    let panels: Vec<_> = {
+        let motions = lock(&DETACHED_MOTIONS);
+        motions.barred.iter()
+            .filter(|(v, id)| **v != ViewportId::ROOT && id.as_str() != "console" && !motions.leaving.contains_key(v))
+            .map(|(v, id)| (*v, id.clone())).collect()
+    };
+    panels.into_iter().filter_map(|(v, id)| {
+        let visible = ctx.input(|i| i.raw.viewports.get(&v).is_some_and(|info| info.minimized != Some(true)));
+        (visible && !crate::hud_dock::is_pinned(&id) && own_title(ctx, v).is_some_and(|t| !crate::own_windows::is_pinned(&t))).then_some(v)
+    }).collect()
 }
 
 /// From the board's frame: what was `asked` of his windows meanwhile is told to those that
@@ -12106,6 +12131,36 @@ mod tests {
         assert!(held.iter().all(|v| [ViewportId::ROOT, pairing].contains(v)), "a window nobody asked for stands: {held:?}");
         assert_eq!(known, [false, true], "the settings are forgotten, the pairing window is not");
         assert!(wears < wore, "the window that is gone is no longer counted: \"{wore:02}\", then \"{wears:02}\"");
+    }
+
+    #[test]
+    fn clearing_the_view_spares_pinned_hidden_and_unrelated_windows() {
+        let _g = crate::hud_dock::test_lock();
+        let ctx = egui::Context::default();
+        ctx.set_embed_viewports(false);
+        let ids = ["stats_probe", "pinned_probe", "hidden_probe", "closed_probe", "console", "other_probe"];
+        let views = ids.map(|id| ViewportId::from_hash_of(("panel_probe", id)));
+        let mut input = egui::RawInput::default();
+        for (id, v) in ids.into_iter().zip(views) {
+            input.viewports.entry(v).or_default().minimized = Some(v == views[2]);
+            if v != views[5] {
+                lock(&DETACHED_MOTIONS).barred.insert(v, id.into());
+            }
+        }
+        lock(&DETACHED_MOTIONS).leaving.insert(views[3], (Instant::now(), true));
+        crate::hud_dock::toggle_pin(ids[1]);
+        let mut live = Vec::new();
+        let _ = ctx.run(input, |ctx| {
+            for v in views {
+                ctx.show_viewport_deferred(v, egui::ViewportBuilder::default().with_title("Probe"), |_, _| {});
+            }
+            live = visible_panels(ctx);
+        });
+        crate::hud_dock::toggle_pin(ids[1]);
+        for v in views {
+            lock(&DETACHED_MOTIONS).forget(v);
+        }
+        assert_eq!(live, [views[0]]);
     }
 
     /// What a thread wants a window told is told by a frame, and only to a window that stands:

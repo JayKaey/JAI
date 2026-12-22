@@ -11,6 +11,7 @@ const LOST: &str = "The video is no longer in front, Sir.";
 const UNAVAILABLE: &str = "I couldn't reach the YouTube player, Sir.";
 const NOT_PLAYING: &str = "I opened the video, Sir, but couldn't confirm playback.";
 const ATTENTION: &str = "YouTube needs you to answer a prompt in the browser, Sir.";
+const AD: &str = "There's an ad on, Sir. Try that when the video starts.";
 
 fn youtube(url: &str) -> Option<reqwest::Url> {
     let url = reqwest::Url::parse(url).ok()?;
@@ -322,13 +323,29 @@ impl Page {
         self.check()
     }
 
+    // The ad has its own timeline. Identify its overlay before the player's
+    // Play button, never from a link to an advertiser elsewhere on the page.
+    fn ad_button(&self, skip_only: bool) -> Option<Node> {
+        for (role, node) in walk(&self.document, 480) {
+            if role != Role::Button {
+                continue;
+            }
+            let label = node.name().to_lowercase();
+            if shortcut_label(&label, 'k') {
+                break;
+            }
+            if ad_control(&label, skip_only) && node.showing() {
+                return Some(node);
+            }
+        }
+        None
+    }
+
     fn skip_ad(&self) -> Result<(), String> {
-        let skip = walk(&self.document, 480).find(|(role, node)| {
-            *role == Role::Button
-                && node.showing()
-                && matches!(node.name().to_lowercase().as_str(), "skip ad" | "skip ads" | "skip" | "werbung überspringen" | "überspringen")
-        });
-        let (_, button) = skip.ok_or("There isn't a Skip button available, Sir.")?;
+        // The countdown may still be running when the request arrives.
+        let wait = if self.ad_button(false).is_some() { 5000 } else { 0 };
+        let button = until(wait, || self.check().ok().and_then(|_| self.ad_button(true)))
+            .ok_or("There isn't a Skip button available, Sir.")?;
         self.click(&button)
     }
 
@@ -431,7 +448,9 @@ impl Page {
             "autoplay" => 'a',
             _ => return Err(UNAVAILABLE.into()),
         };
-        let (button, label) = self.button(shortcut).ok_or("That control isn't available for this video, Sir.")?;
+        let (button, label) = self.button(shortcut).ok_or_else(|| {
+            if self.ad_button(false).is_some() { AD } else { "That control isn't available for this video, Sir." }
+        })?;
         let enabled = |button: &Node, label: &str| match action {
             "mute" | "unmute" => label.starts_with("unmute") || label.contains("aufheben") || label.contains("aktivieren") && !label.contains("deaktivieren"),
             "fullscreen" => label.contains("exit") || label.contains("beenden") || label.contains("verlassen"),
@@ -448,6 +467,11 @@ impl Page {
         }
         Ok(())
     }
+}
+
+fn ad_control(label: &str, skip_only: bool) -> bool {
+    matches!(label, "skip ad" | "skip ads" | "skip" | "werbung überspringen" | "überspringen")
+        || (!skip_only && matches!(label, "my ad center" | "mein anzeigen-center" | "mein anzeigen-center öffnen"))
 }
 
 fn resolution(label: &str, height: i64) -> bool {
@@ -602,7 +626,9 @@ pub(super) fn run(args: &Value, pick: Interests) -> Result<String, String> {
         page.ready()?;
         let (_, running) = page.transport().ok_or(UNAVAILABLE)?;
         let title = page.document.name();
-        let line = format!("{} is {}.", video_title(&title).unwrap_or("The video"), if running { "playing" } else { "paused" });
+        let name = video_title(&title).unwrap_or("The video");
+        let state = if running { "playing" } else { "paused" };
+        let line = if page.ad_button(false).is_some() { format!("An ad is {state} on {name}.") } else { format!("{name} is {state}.") };
         return Ok(say(&line, &line));
     }
     let mut page = if let Some(page) = (!selecting).then(|| until(600, front)).flatten() {
@@ -611,6 +637,11 @@ pub(super) fn run(args: &Value, pick: Interests) -> Result<String, String> {
         choose(&desktop, loaded_tabs(&desktop), &pick, args, selecting)?
     };
     page.ready()?;
+    if matches!(action, "seek" | "seek_to" | "progress" | "restart" | "next_chapter" | "previous_chapter" | "quality" | "speed" | "faster" | "slower")
+        && page.ad_button(false).is_some()
+    {
+        return Err(AD.into());
+    }
     let amount = args["amount"].as_i64().unwrap_or_default();
     let on = args["on"].as_bool();
     match action {
@@ -663,6 +694,20 @@ mod tests {
             "https://youtube.com:8443/watch?v=Abc_123-Xyz",
         ] {
             assert_eq!(watch(url), None, "{url}");
+        }
+    }
+
+    #[test]
+    fn ad_indicators_do_not_double_as_skip_buttons() {
+        for label in ["my ad center", "mein anzeigen-center"] {
+            assert!(ad_control(label, false));
+            assert!(!ad_control(label, true));
+        }
+        for label in ["skip", "skip ad", "werbung überspringen"] {
+            assert!(ad_control(label, true));
+        }
+        for label in ["visit advertiser", "next (shift+n)", "skip to content", "skip navigation"] {
+            assert!(!ad_control(label, false));
         }
     }
 

@@ -120,8 +120,8 @@ fn uncertain(original: &str) -> bool {
 pub fn indirect(text: &str) -> bool {
     static HINT: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
-            r"\b(?:i|im|ive|ill|my|we|were|our|its|this|that|these|those|here|now|someone|somebody|everybody|",
-            r"ich|mir|mich|mein|meine|wir|hier|jetzt|das|diese|jemand|alle|youtube|you tube)\b"
+            r"\b(?:i|im|ive|ill|my|we|were|our|your|its|this|that|these|those|here|now|someone|somebody|everybody|",
+            r"ich|mir|mich|mein|meine|deine|wir|hier|jetzt|das|diese|jemand|alle|youtube|you tube)\b"
         ))
     });
     static REPORT: LazyLock<Regex> = LazyLock::new(|| {
@@ -158,14 +158,15 @@ pub struct Offer {
 
 const INFER: &str = r#"Classify the implied practical need in English or German. Return JSON {"choice":"none"} or ONE available choice. Background activity is not a request.
 Examples of meaning:
-"Love this music", "not now", "don't stop", opinions, feelings, food or stories -> none
+"Love this music", "not now", "don't stop", opinions, purchases, feelings, food or stories -> none
 "Our neighbours will complain", "Die Kinder werden davon wach", "Das hört die ganze Straße" -> quiet
 "Parcel at the door", "muss kurz weg", "Telefon!", stepping away -> break
-"I'm off to dreamland", "my duvet beckons", "Schluss für heute", "Augen fallen zu" -> bedtime
+"I'm off to dreamland", "my duvet beckons", "Schluss für heute", "Augen zu", "Augen fallen zu" -> bedtime
 "Can't understand their speech", "kaum zu verstehen" -> captions
 "Missed the last bit", "das ging zu schnell" -> repeat
 "Bored of watching this one" -> different
 "The words cover my game" -> lyrics
+"Your panels are blocking my view", "Die Fenster sind im Weg" -> clear
 "Too much on my plate today", "wie schaffe ich das alles" -> plan
 "Which subject do I have next", "Unterricht vergessen" -> class
 Earlier context only resolves references. If the problem is unrelated or unclear choose none."#;
@@ -173,6 +174,27 @@ Earlier context only resolves references. If the problem is unrelated or unclear
 impl Scene {
     fn choices(&self, text: &str) -> Vec<(&'static str, &'static str, &'static str, Value)> {
         let mut choices = Vec::new();
+        let s = text.to_lowercase();
+        static PURCHASE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:buying|to buy|shopping for|just bought|got (?:some |a )?new|kaufen|gekauft)\b"));
+        if PURCHASE.is_match(&s) {
+            return choices;
+        }
+        static PANELS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:panels?|windows?|boxes|pop[ -]?ups?|fenstern?|tafeln)\b"));
+        static WORDS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:lyrics|words|letters|text|songtext\w*|buchstaben|wörter)\b"));
+        static BLOCKING: LazyLock<Regex> = LazyLock::new(|| {
+            re(r"\b(?:in (?:my|the) way|hid(?:es?|ing)|cover(?:ing|s|ed)?|block\w*|obscur\w*|clutter\w*|too many|can['’]?t see|behind|im weg|verdeckt?|verdecken|versperr\w*|zu viele|vor lauter)\b")
+        });
+        // An explicitly named obstruction takes precedence over unrelated playback.
+        // Apply the same restriction when validating the model's answer.
+        let lyrics = ("lyrics", "close just Party Lyrics", TOOL, json!({"action":"discreet"}));
+        if BLOCKING.is_match(&s) && (PANELS.is_match(&s) || WORDS.is_match(&s)) {
+            if self.party && WORDS.is_match(&s) {
+                choices.push(lyrics);
+            } else if self.panels && PANELS.is_match(&s) {
+                choices.push(("clear", "minimise my unpinned panels", TOOL, json!({"action":"clear"})));
+            }
+            return choices;
+        }
         if self.playing || self.party {
             choices.push(("bedtime", "wind down the music and close any Party Lyrics for sleep", TOOL, json!({"action":"bedtime"})));
         }
@@ -184,10 +206,7 @@ impl Scene {
             choices.push(("resume", "resume what I paused for your break", TOOL, json!({"action":"return"})));
         }
         if self.party {
-            choices.push(("lyrics", "close just Party Lyrics", TOOL, json!({"action":"discreet"})));
-        }
-        if self.panels {
-            choices.push(("clear", "clear my panels so you can see your work", TOOL, json!({"action":"clear"})));
+            choices.push(lyrics);
         }
         if self.video {
             choices.push(("captions", "turn on YouTube captions", crate::youtube::TOOL, json!({"action":"captions","on":true})));
@@ -208,7 +227,7 @@ impl Scene {
         static AUDIO: LazyLock<Regex> = LazyLock::new(|| {
             re(r"\b(?:audio|headphones|microphone|mic|speaker\w*|sound|levels|mixer|headset|volume|lautstärke|mikro\w*|kopfhörer|lautsprecher)\b")
         });
-        let s = text.to_lowercase();
+        let background = choices.len();
         if WORK.is_match(&s) {
             choices.push(("plan", "put together a plan for today's work", crate::day_plan::TOOL, json!({"action":"plan"})));
         }
@@ -221,10 +240,20 @@ impl Scene {
         if AUDIO.is_match(&s) {
             choices.push(("sound", "open the mixer to sort out sound levels", "configure_interface", json!({"mixer_view":true})));
         }
+        if choices.len() > background {
+            // A specific problem narrows the possible solutions. Keep media options
+            // when the user has connected the problem to sound or playback.
+            static MEDIA: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:music|video|youtube|play\w*|listen\w*|hear|loud|quiet|musik|hören|laut|leise)\b"));
+            if !MEDIA.is_match(&s) {
+                let sound = AUDIO.is_match(&s);
+                choices.retain(|(key, ..)| matches!(*key, "plan" | "class" | "performance" | "sound") || (sound && *key == "quiet"));
+            }
+        }
         choices
     }
 
     fn messages(&self, text: &str, previous: Option<&str>) -> Value {
+        let choices = self.choices(text);
         let mut state = Vec::new();
         if self.playing {
             state.push("media playing");
@@ -238,14 +267,14 @@ impl Scene {
         if self.video {
             state.push("YouTube in front");
         }
-        if self.panels {
+        if choices.iter().any(|(key, ..)| *key == "clear") {
             state.push("assistant panels open");
         }
         if self.back {
             state.push("paused for a break");
         }
         let mut prompt = format!("Background: {}.\nAvailable choices:\nnone: no relevant action\n", state.join(", "));
-        for (key, need, _, _) in self.choices(text) {
+        for (key, need, _, _) in choices {
             prompt.push_str(&format!("{key}: {need}\n"));
         }
         if let Some(previous) = previous {
@@ -290,7 +319,7 @@ pub async fn suggest(llm: &crate::runtime::LlmRuntime, text: &str, previous: Opt
         playing,
         back: has_break() && !crate::away_mode::is_away(),
         video: crate::youtube::in_front(),
-        panels: !crate::hud_dock::open_titles().is_empty(),
+        panels: crate::gui::unpinned_panels(false) > 0,
         call: crate::call_mode::active(),
     };
     if scene.choices(text).is_empty() {
@@ -365,8 +394,12 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     }
     let action = args["action"].as_str().unwrap_or_default();
     if action == "clear" {
-        let n = crate::hud_dock::close_all_blocks();
-        return Ok(say(format!("Closed {n} of my panels."), ""));
+        let count = crate::gui::unpinned_panels(true);
+        if count == 0 {
+            return Err("None of my unpinned panels are still in the way, Sir.".into());
+        }
+        let display = if count == 1 { "Minimised my panel.".to_string() } else { format!("Minimised {count} of my panels.") };
+        return Ok(say(display, ""));
     }
     if action == "return" {
         let paused = PAUSED.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|(at, _)| at.elapsed() < RECENT);
@@ -563,6 +596,32 @@ mod tests {
         assert_eq!(probe("quiet"), "Shall I quiet things down, Sir?");
         assert_eq!(probe("break"), "Shall I pause that for a moment, Sir?");
         assert!(!probe("bedtime").contains("Lyrics"));
+    }
+
+    #[test]
+    fn a_named_problem_takes_priority_over_background_media() {
+        let scene = Scene { playing: true, party: true, video: true, panels: true, ..Default::default() };
+        for remark in ["All these panels are hiding the thing I'm working on", "Your window is in my way", "Deine Fenster verdecken meine Arbeit"] {
+            assert!(indirect(remark), "{remark}");
+            assert_eq!(scene.offer(remark, r#"{"choice":"clear"}"#).unwrap().args, json!({"action":"clear"}));
+            assert!(scene.offer(remark, r#"{"choice":"break"}"#).is_none());
+            assert!(Scene { playing: true, ..Default::default() }.choices(remark).is_empty());
+        }
+        for (remark, need) in [
+            ("I've got too many tasks to fit into today", "plan"),
+            ("Mein Rechner ruckelt schon wieder", "performance"),
+            ("I've forgotten my next class", "class"),
+            ("My headphones sound strange", "sound"),
+        ] {
+            assert!(scene.offer(remark, &json!({"choice":need}).to_string()).is_some(), "{remark}");
+            assert!(scene.offer(remark, r#"{"choice":"break"}"#).is_none());
+            assert!(scene.offer(remark, r#"{"choice":"clear"}"#).is_none());
+        }
+        assert!(scene.offer("The music is too loud for my headphones", r#"{"choice":"quiet"}"#).is_some());
+        assert!(scene.offer("The words are covering my game", r#"{"choice":"lyrics"}"#).is_some());
+        assert!(scene.offer("The words are covering my game", r#"{"choice":"clear"}"#).is_none());
+        assert!(scene.choices("I'm thinking about buying new speakers").is_empty());
+        assert!(scene.offer("I can't understand this video", r#"{"choice":"clear"}"#).is_none());
     }
 
     #[test]

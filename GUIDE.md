@@ -667,8 +667,8 @@ noise down” can lower an active, separate OpenXLR Music output or pause media.
 raises a fader on your return.
 
 When a remark is less direct, his local model can suggest one concrete step based on
-what is happening. For example, he can offer to clear his panels if they obscure your
-work or help plan a day that feels overloaded. Say yes or no. A short question like
+what is happening. For example, he can offer to minimise his unpinned panels if they
+obscure your work or help plan a day that feels overloaded. Say yes or no. A short question like
 “and for next week?” can refer to the last lookup. A vague follow-up stays out of
 his learned orders.
 
@@ -705,6 +705,7 @@ the order. He checks the actual watch address before controlling the player. He 
 Windows UI Automation or KDE's accessibility service and [YouTube's player keys](https://support.google.com/youtube/answer/7631406?hl=en).
 The browser must expose the tab and player controls. Firefox on KDE has been exercised
 with the live player. Sign-in, consent and unavailable controls can require your attention.
+During an ad, wait for the video to start before changing its position, speed or quality.
 
 ### Party Lyrics
 
