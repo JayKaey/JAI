@@ -94,7 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-22",
         name: "Private voice, object tracking and music videos",
         entries: &[
-            better_see("A gentler voice", "An imported voice can keep its natural tone with softer consonants and less processing on quiet syllables.", "private_voice"),
+            better_see("A gentler voice", "The natural mix softens the treble and lets quiet syllables fade more gently.", "private_voice"),
             better_see("Bohemian Rhapsody", "Follow a path of piano keys into a storm and watch the stars form a crown as the song ends.", "party_lyrics_shows"),
             new("Twelve more shows for Focus", "Party Lyrics now has a show for all 84 songs, from N.I.B. to War Machine.", "party_lyrics_focus"),
             better_see("Seventy Party Lyrics shows reworked", "The scenery follows each song and the lettering changes as verses give way to the chorus.", "party_lyrics_shows"),
