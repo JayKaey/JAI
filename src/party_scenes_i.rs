@@ -88,7 +88,7 @@ pub(super) const SONGS: [Song; 6] = [
         "carnival",
         "johnmichaelhowell",
         look(0xFFF1D6, 0xE8C8A8, 0xE4776C, 0xE47F72, 0x7A0F18, 0x7A0F18, [0xE0262F, 0xFFF1D6, 0xFFB03D], 0x0C0505, Air::Haze, Type::Sign),
-        &[style(Kind::Recoil), style(Kind::Swing)],
+        &[style(Kind::Recoil), style(Kind::Swing), style(Kind::Poster)],
         &[style(Kind::Flex), style(Kind::Ticker)],
         Stage::Band,
         Exit::Drop,
@@ -109,7 +109,7 @@ pub(super) const SONGS: [Song; 6] = [
         "tallyhall",
         look(0xF2C14E, 0xD9C3A0, 0xA2A97F, 0x859470, 0x0F2E1C, 0x0F2E1C, [0xFFB347, 0x1F6B45, 0x8A3B1E], 0x060805, Air::Haze, Type::Serif),
         &[style(Kind::Stardust), style(Kind::Hinge)],
-        &[style(Kind::Recoil), style(Kind::Blocks)],
+        &[style(Kind::Recoil), style(Kind::Blocks), style(Kind::FollowFocus)],
         Stage::Column,
         Exit::Closer,
         &[

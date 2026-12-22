@@ -760,9 +760,9 @@ video (`party_lyrics.rs`; its window is `gui_party.rs`). They stand on black, an
 colours of the song's cover flows round the edges of the screen (`party_colours.rs`: the hues that
 stand out in the cover, each as light as it takes to look like itself; a song without a cover takes one of
 four sets, with a fade between songs). The words come in short phrases, each word as it is sung.
-The automatic mix changes after one or two sung lines. Fairy and Back in Black stay in
-their own shows throughout. A line split into phrases keeps its style. Seeking moves the
-show back to the same point.
+The automatic mix changes with each sung line. On a long line it also changes at the
+first phrase break at least 1.7 seconds into the current style. A song with a signature
+effect keeps it for the whole line. Seeking returns to the same point in the show.
 When a game is running with multiple monitors, opening the lyrics leaves the keyboard with the game.
 Click the lyrics to use their shortcuts, or control them by voice while you play.
 Fast passages favour styles that keep the words on screen together. Pick a style by name to
@@ -827,7 +827,7 @@ all styles" or by name:
 
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
-  in comic bursts, dealt face down on playing cards and turned as they are sung.
+  in comic bursts, or dealt one at a time on playing cards as they are sung.
 - Visor and Repulsor (`gui_party_iron.rs`) project Back in Black across a curved visor.
   The camera moves past the reactor's copper coils, glass, blades and metalwork into a
   wider view of red and gold armour (`party_reactor.rs`, `reactor_mesh.rs`). A pair of
@@ -848,9 +848,10 @@ bars. Hells Bells leaves room beside the words for the bell. Each scene keeps it
 (`Exit`), fading, sliding aside, dropping, passing the eye or falling back into the dark.
 
 Party Lyrics recognises all 84 distinct songs in Focus by title and artist, wherever they play.
-Most shows (`party_shows.rs`) have a pair of styles for the verses and another for the chorus.
-They change every one or two sung lines, with a turn for the automatic mix. A change of section
-brings back the song's own lettering. Back in Black by AC/DC stays in the visor for
+Where a song has a signature effect, such as the lightning in Thunderstruck, it takes at
+least three lines out of four, including the opening, title refrains and last line.
+Other custom scenes use their own lettering for three turns out of four, with an extra
+choice for quick passages. Back in Black by AC/DC stays in the visor for
 the entire song. Its instruments count down to the vocals and show progress through the
 track and the current line. Fairy by John Michael Howell plays as one continuous film.
 Bohemian Rhapsody by Queen follows a path of piano keys over moonlit water. The guitar
@@ -875,8 +876,10 @@ words, still webs in the corners), What I've Done (Linkin Park) runs as a film's
 black bars (`gui_party_credits.rs`: title cards in the verses, a main title under a quiet
 anamorphic flare and credit blocks of role and line in the chorus), Paint It, Black (The Rolling
 Stones) is brushed on and painted over beside a red door turning black, ...Baby One More Time
-(Tenacious D) bursts in comic stars on a stage, and Ace of Spades (Motörhead) is dealt face up on a
-card table. Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
+(Tenacious D) bursts in comic stars on a stage, and in Ace of Spades (Motörhead) each word slides
+onto the felt on its own card. The four aces arrive on the refrain, with the spade last.
+On tall screens the hand forms two rows. The table clears for the guitar solo.
+Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
 T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a bronze bell that swings
 between arched windows and settles after each toll, Eye of the Tiger in a boxing ring in steel
 light, Immigrant Song under an aurora over carved runes, Enter

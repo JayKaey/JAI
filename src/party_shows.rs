@@ -1,8 +1,8 @@
 //! Songs with a show of their own in the party lyrics: what each line is shown in, by the part of
 //! the song it stands in, the colours of the whole song, and what stands behind its words. Nothing
 //! of a song's words is kept here: the part a line stands in is read from the song itself (its
-//! chorus is what comes again). A show shares the turns of the automatic mix. A style or
-//! colours Sir chose himself are his.
+//! chorus is what comes again). The scene kit follows the mix's phrase breaks. A featured effect
+//! keeps its whole line. A style or colours Sir chose himself are his.
 
 use crate::lyric_source::{Line, Lyrics};
 use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, Score, Stage, Type, CALM};
@@ -471,61 +471,64 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
     let lines = sung_lines(lyrics);
     let parts = parts(&lines);
     score.film = show.verse.first().is_some_and(|s| s.0 == Kind::World);
-    // The automatic mix changes on line breaks. A continuous film owns every frame.
+    let scene = matches!(show.backdrop, Some(Backdrop::Scene(_)));
+    let story = show.backdrop.is_some_and(Backdrop::continuous);
     const STEADY: [Kind; 6] = [Kind::Slant, Kind::Flex, Kind::Hinge, Kind::Poster, Kind::Reel, Kind::Glide];
     let mut previous = None;
     let mut section = None;
     let mut cue = 0;
-    let directed = show.verse.len() > 1;
-    for (turn, group) in score.phrases.chunk_by_mut(|a, b| a.kind == b.kind).enumerate() {
-        // A two-line turn must not skip the second cue. Start the hook on the turn
-        // containing its first line, even when the previous verse ends on that turn.
+    let groups = score.phrases.chunk_by_mut(|a, b| a.line == b.line && (!scene || a.kind == b.kind));
+    for (turn, group) in groups.enumerate() {
         let line = group[0].line;
-        let (chorus, offset) = if directed {
-            group.iter().map(|p| parts[p.line]).find(|p| p.0).unwrap_or(parts[line])
-        } else {
-            parts[line]
-        };
-        let shots = if chorus { show.chorus } else { show.verse };
+        let (chorus, offset) = parts[line];
+        let (shots, other) = if chorus { (show.chorus, show.verse) } else { (show.verse, show.chorus) };
         let entering = section.replace(chorus) != Some(chorus);
         if entering { cue = offset; }
-        let end = if directed { group.last().unwrap().line } else { line };
-        let last = show.last.filter(|_| end + 1 == lines.len());
+        let last = show.last.filter(|_| line + 1 == lines.len());
         let mixed = group[0].kind;
         let quick = group.iter().any(|p| hurried(&score.words[p.first..p.first + p.n].iter().map(|w| w.from).collect::<Vec<_>>()));
         let fits = |kind: Kind| {
             Some(kind) != previous && (!quick || CALM.contains(&kind))
                 && (show.stage == Stage::Whole || kind != Kind::Highlighter)
         };
-        let own = last.or_else(|| shots.get(cue % shots.len().max(1)).copied()).map_or(Kind::Reel, |s| s.0);
-        // Keep a turn for the automatic mix. For a fast line, try its companion
-        // before falling back to the mix's steady styles.
-        let scheduled = if show.backdrop.is_some_and(Backdrop::continuous) {
-            // Call and answer on every turn, even during the fast exchanges.
-            true
-        } else if directed {
-            entering || last.is_some() || (turn % 3 != 2 && !(mixed == Kind::Highlighter && fits(mixed)))
-        } else {
-            turn % 2 == 0
-        };
-        let choice = std::iter::once(own).chain(shots.iter().map(|s| s.0)).find(|&k| fits(k));
+        let lead = shots.first().map_or(Kind::Reel, |s| s.0);
+        // Scenes use their own lettering for three turns in four. Genres have one
+        // style at a time and trade places with the mix. A story keeps both voices.
+        let scheduled = story || if shots.len() > 1 { entering || turn % 4 != 3 } else { turn % 2 == 0 };
         let kind = if score.film {
             Kind::World
         } else if show.backdrop == Some(Backdrop::Helmet) {
             // A full page or a flying word would cover the instruments. Both projections
             // hold a complete phrase still, even in a fast passage.
-            if fits(own) { own } else if own == Kind::Visor { Kind::Repulsor } else { Kind::Visor }
-        } else if let Some(selected) = choice.filter(|_| scheduled) {
-            cue += 1;
-            selected
-        } else if fits(mixed) && !show.verse.iter().chain(show.chorus).any(|s| s.0 == mixed) {
-            mixed
+            let projection = last.map_or(lead, |s| s.0);
+            if fits(projection) { projection } else if projection == Kind::Visor { Kind::Repulsor } else { Kind::Visor }
+        } else if !scene && !story {
+            // Give the signature effect the first and last lines, every title
+            // refrain (even a single repeated line), and three lines out of four.
+            let answer = shots.get(1).filter(|s| !scheduled && last.is_none() && fits(s.0));
+            answer.filter(|_| !squash(&lines[line].text).contains(show.title)).map_or(lead, |s| s.0)
         } else {
-            let (before, after) = STEADY.split_at(turn % STEADY.len());
-            *after.iter().chain(before).find(|&&k| k != own && fits(k)).unwrap()
+            let own = last.or_else(|| shots.get(cue % shots.len().max(1)).copied()).map_or(lead, |s| s.0);
+            // In a fast passage try the other section's readable lettering before
+            // leaving the song's palette of styles.
+            let reserve = other.iter().filter(|_| quick && shots.len() > 1);
+            let mut choices = std::iter::once(own).chain(shots.iter().chain(reserve).map(|s| s.0));
+            if let Some(selected) = choices.find(|&k| scheduled && fits(k)) {
+                cue += 1;
+                selected
+            } else if fits(mixed) && !shots.iter().chain(other).any(|s| s.0 == mixed) {
+                mixed
+            } else {
+                let (before, after) = STEADY.split_at(turn % STEADY.len());
+                *after.iter().chain(before).find(|&&k| k != own && fits(k)).unwrap()
+            }
         };
         for p in group {
-            (p.kind, p.letters, p.swapped, p.chorus) = (kind, None, false, parts[p.line].0);
+            (p.kind, p.letters, p.swapped, p.chorus) = (kind, None, false, chorus);
+            if show.backdrop == Some(Backdrop::Table) {
+                // Some word timings run the last syllable all the way through a solo.
+                p.until = p.until.min(score.words[p.first + p.n - 1].from + 3.2);
+            }
         }
         previous = Some(kind);
     }
@@ -643,28 +646,59 @@ mod tests {
     }
 
     #[test]
-    fn focus_shows_keep_both_verse_cues_and_pick_up_the_hook_on_a_shared_turn() {
-        let lyrics = song(&["first light", "over town", "windows open", "we look up", "one more step", "come home", "stay close", "last train", "come home", "stay close"]);
-        let mut base = score(&lyrics, &Kind::turns(""), 1);
-        for p in &mut base.phrases {
-            p.kind = [Kind::Reel, Kind::Glide, Kind::Reel, Kind::Glide, Kind::Reel][p.line / 2];
-        }
-        let shows = SHOWS.iter().filter(|s| !matches!(s.title, "fairy" | "backinblack")).chain(crate::party_scenes::songs().map(|s| &s.show));
-        for show in shows {
-            let mut s = base.clone();
+    fn signature_effects_lead_the_verses_partial_choruses_and_title_refrains() {
+        for show in SHOWS.iter().filter(|s| s.verse.len() > 1 && !s.backdrop.is_some_and(Backdrop::continuous)) {
+            let lyrics = song(&[
+                "first light", "over town", "windows open", "we look up",
+                "come home", "stay close", "one more step", show.title,
+                "last train", "stay close", "come home", "one last line",
+            ]);
+            let mut s = score(&lyrics, &Kind::turns(""), 1);
             stage(&mut s, &lyrics, show);
-            assert_eq!(s.phrases[0].kind, show.verse[0].0, "{}", show.title);
-            assert_eq!(s.phrases[2].kind, show.verse[1].0, "{}", show.title);
-            // The words on line four finish the verse, but the next line shares
-            // the turn. Use a chorus style without moving the music's dividing line.
-            assert!(!s.phrases[4].chorus && s.phrases[5].chorus);
-            assert!(show.chorus.iter().any(|shot| shot.0 == s.phrases[4].kind), "{}", show.title);
-            assert_eq!(s.phrases[4].kind, s.phrases[5].kind);
+            let lead = show.verse[0].0;
+            assert_eq!(s.phrases[3].kind, show.verse[1].0, "{}", show.title);
+            for i in [0, 4, 7, 9, 10, 11] {
+                assert_eq!(s.phrases[i].kind, lead, "{} at {i}", show.title);
+            }
+            assert!(s.phrases.iter().filter(|p| p.kind == lead).count() * 4 >= s.phrases.len() * 3);
         }
     }
 
     #[test]
-    fn every_show_scene_and_genre_rotates_on_whole_sung_lines() {
+    fn ace_of_spades_clears_the_hand_for_the_solo() {
+        let mut lyrics = song(&["three chips", "black felt", "one more", "Ace of Spades!", "after the solo"]);
+        lyrics.lines[3].words = vec![(14., 14.2), (14.2, 14.3), (14.3, 42.)];
+        lyrics.lines[4].at = 42.;
+        let mut s = score(&lyrics, &Kind::turns(""), 1);
+        let original = s.words.clone();
+        stage(&mut s, &lyrics, of("Ace of Spades", "Motörhead").unwrap());
+        assert_eq!(s.words, original);
+        assert!(s.phrases.iter().all(|p| p.kind == Kind::Deal));
+        assert!(s.at(15.).is_some() && s.at(25.).is_none() && s.at(42.).is_some());
+        assert_eq!(s.next(25.), Some(s.phrases[4].from));
+    }
+
+    #[test]
+    fn fast_verses_keep_the_songs_own_readable_styles() {
+        let mut lyrics = song(&["one quick word here"; 20]);
+        for (i, l) in lyrics.lines.iter_mut().enumerate() {
+            l.text = format!("one quick word {i}");
+            l.words = (0..4).map(|w| (l.at + 0.12 * w as f32, l.at + 0.12 * (w + 1) as f32)).collect();
+        }
+        let base = score(&lyrics, &Kind::turns(""), 17);
+        for song in crate::party_scenes::songs() {
+            let mut s = base.clone();
+            let show = &song.show;
+            stage(&mut s, &lyrics, show);
+            assert!(s.phrases.iter().all(|p| CALM.contains(&p.kind)), "{}", show.title);
+            assert!(s.phrases.windows(2).all(|p| p[0].kind != p[1].kind), "{}", show.title);
+            let own = s.phrases.iter().filter(|p| show.verse.iter().chain(show.chorus).any(|s| s.0 == p.kind)).count();
+            assert!(4 * own >= 3 * s.phrases.len(), "{}", show.title);
+        }
+    }
+
+    #[test]
+    fn scenes_and_genres_follow_the_mix_while_a_signature_keeps_its_line() {
         let lyrics = song(&[
             "One two three", "we cross the water, with enough words to fill several different phrases in one line",
             "\u{266a}", "Du und ich", "one step", "one more", "in the morning", "when we wake",
@@ -673,19 +707,20 @@ mod tests {
         let shows = SHOWS.iter().chain(crate::party_scenes::songs().chain(&crate::party_genres::SONGS).map(|s| &s.show));
         for show in shows {
             let mut s = score(&lyrics, &Kind::turns(""), crate::party_styles::seed(show.title, show.artist));
-            let groups = |s: &Score| s.phrases.chunk_by(|a, b| a.kind == b.kind).map(|g| (g[0].line, g.last().unwrap().line)).collect::<Vec<_>>();
+            let groups = |s: &Score| s.phrases.chunk_by(|a, b| a.kind == b.kind).map(|g| g[0].first).collect::<Vec<_>>();
             let turns = groups(&s);
             assert!(s.phrases.len() > sung_lines(&lyrics).len());
             stage(&mut s, &lyrics, show);
-            if show.title == "fairy" {
+            if matches!(show.backdrop, Some(Backdrop::Scene(_))) {
+                assert_eq!(groups(&s), turns, "{}", show.title);
+            } else if show.title == "fairy" {
                 assert!(s.film && s.phrases.iter().all(|p| p.kind == Kind::World));
             } else {
                 assert!(!s.film);
-                assert_eq!(groups(&s), turns, "{}", show.title);
+                assert!(s.phrases.windows(2).all(|p| p[0].line != p[1].line || p[0].kind == p[1].kind));
+                assert!(s.phrases.iter().all(|p| show.verse.iter().chain(show.chorus).any(|s| s.0 == p.kind)), "{}", show.title);
             }
-            assert!(turns.iter().all(|&(a, b)| b - a <= 1), "{}: {turns:?}", show.title);
             assert_eq!((s.stage, s.exit, s.backdrop), (show.stage, show.exit, show.backdrop));
-            assert!(s.phrases.windows(2).all(|p| p[0].line != p[1].line || p[0].kind == p[1].kind));
             assert!(s.phrases.iter().all(|p| p.letters.is_none() && !p.swapped));
         }
     }

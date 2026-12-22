@@ -47,7 +47,7 @@ pub(super) const SONGS: [Song; 12] = [
     song(
         "anotheronebitesthedust", "queen",
         look(0xFFF6DE, 0xE6C894, 0xDBA967, 0xFF963F, 0x231308, 0x79370D, [0xF9861B, 0xEE4320, 0xFFDE92], 0x0D0905, Air::Grain, Type::Heavy),
-        &[style(Slant), style(Ticker)], &[style(Blocks), style(Recoil)], Stage::Band, Exit::Drop,
+        &[style(Slant), style(Ticker)], &[style(Blocks), style(Recoil), style(Glide)], Stage::Band, Exit::Drop,
         &[
             layer(Rays { at: (-0.92, 0.88), n: 19, turn: 0.017 }, 0xF4A446, 0x7A2C0F, PEAKS),
             layer(Set(S::Record), 0xF4BE72, 0xEE491B, ALWAYS),
@@ -84,7 +84,7 @@ pub(super) const SONGS: [Song; 12] = [
     song(
         "ifyouwantblood", "acdc",
         look(0xFFFFFF, 0xF5CACA, 0xEDA1A8, 0xFF5968, 0x160307, 0x940B21, [0xF51129, 0xD93938, 0xFAE5DC], 0x100307, Air::Grain, Type::Marker),
-        &[style(Recoil), style(Poster)], &[style(Stomp), style(Echo)], Stage::Band, Exit::Drop,
+        &[style(Recoil), style(Poster)], &[style(Stomp), style(Echo), style(Slant)], Stage::Band, Exit::Drop,
         &[
             layer(Stripes { n: 6, angle: -0.42, speed: 0.008 }, 0xAF0A20, 0x590514, STEADY),
             layer(Set(S::Ink), 0xCA0A20, 0xFF4052, ALWAYS),
@@ -120,7 +120,7 @@ pub(super) const SONGS: [Song; 12] = [
     song(
         "haveadrinkonme", "acdc",
         look(0xFFDF94, 0xF3DAC8, 0x82CBC9, 0x38DBDD, 0x051A23, 0x126159, [0xFFAF29, 0xE96112, 0x15B5B4], 0x0A0908, Air::Haze, Type::Brush),
-        &[style(NeonSign), style(Glide)], &[style(Swing), style(Recoil)], Stage::Whole, Exit::Slide,
+        &[style(NeonSign), style(Glide)], &[style(Swing), style(Recoil), style(Script)], Stage::Whole, Exit::Slide,
         &[
             layer(Light { at: (0.9, -0.68), r: 1.22 }, 0x119695, 0x073849, STEADY),
             layer(Fog { n: 4, y: -0.72, size: 0.32, speed: 0.033 }, 0x4DBEBE, 0xDB6317, PEAKS),
@@ -144,7 +144,7 @@ pub(super) const SONGS: [Song; 12] = [
     song(
         "warmachine", "acdc",
         look(0xFFAA52, 0xDDDFDE, 0xABBDC4, 0xF38951, 0x160905, 0x663827, [0xEE471B, 0x52859E, 0xF9BD72], 0x060C10, Air::Grain, Type::Heavy),
-        &[style(Hinge), style(Ticker)], &[style(Blocks), style(Stomp)], Stage::Band, Exit::Back,
+        &[style(Hinge), style(Ticker)], &[style(Blocks), style(Stomp), style(Poster)], Stage::Band, Exit::Back,
         &[
             layer(Sky { horizon: 0.68 }, 0x406984, 0xDB3C13, ALWAYS),
             layer(Set(S::Furnaces), 0xFF7F18, 0x679CB7, ALWAYS),

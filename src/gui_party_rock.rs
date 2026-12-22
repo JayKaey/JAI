@@ -1,7 +1,6 @@
 //! The styles of the songs with a show of their own (`party_shows`) that is no world of blocks:
 //! Forge (Highway to Hell), Vinyl (Back In Black's first), Brushwork (Paint It, Black), Pow (...Baby One
-//! More Time) and Deal (Ace of Spades). Each lays its whole line out at once, so quick words can
-//! be read in them too (`CALM`); what stands behind them is the song's backdrop.
+//! More Time) and Deal (Ace of Spades). They keep earlier words in sight during quick lines.
 
 use super::super::draw::rod;
 use super::backdrops::ellipse;
@@ -50,8 +49,8 @@ pub(super) fn laid(cx: &Cx, phrase: usize, face: Face, upper: bool, [wide, high,
 /// carries a line over only between two styles); `line` draws one phrase.
 pub(super) fn carry(cx: &mut Cx, phrase: usize, line: fn(&mut Cx, usize)) {
     let now = &cx.score.phrases[phrase];
-    let gone = (cx.t - now.from) / 0.35;
-    if phrase > 0 && (0.0..1.0).contains(&gone) && now.from - cx.score.phrases[phrase - 1].until < 0.01 {
+    let gone = (cx.t - now.from) / if now.kind == Kind::Deal { 0.16 } else { 0.35 };
+    if phrase > 0 && (0.0..1.0).contains(&gone) && cx.score.phrases[phrase - 1].kind == now.kind && now.from - cx.score.phrases[phrase - 1].until < 0.01 {
         let (t, fade, mid) = (cx.t, cx.fade, cx.mid);
         (cx.t, cx.fade) = (now.from - 1e-3, fade * (1.0 - smooth(gone)));
         cx.mid.y -= 70.0 * smooth(gone) * cx.u;
@@ -397,46 +396,135 @@ fn suit(kind: usize, size: f32) -> Vec<Vec<Vec2>> {
     }
 }
 
-/// Ace of Spades' own: a card to each word, face up in a fixed grid, dim until its word is
-/// sung and bright after, the sung one underlined in gold; the last of a line is the ace of
-/// spades. A line's cards ease in at their places and the old line's ease out.
+/// The first word of a row slides in from the left. The rest join from the right,
+/// in reading order. A full hand sheds its oldest card as the next lands.
 pub(super) fn deal(cx: &mut Cx, phrase: usize) {
     carry(cx, phrase, deal_line);
 }
 
+const HAND: usize = 4;
+
+/// One clock for the whole hand. Even a fast word lands before the next one starts.
+fn landing(t: f32, from: f32, next: f32) -> f32 {
+    let flight = (0.72 * (next - from)).clamp(0.001, 0.2);
+    1.0 - (1.0 - (t - from) / flight).clamp(0.0, 1.0).powi(3)
+}
+
+struct Hand {
+    wide: f32,
+    edge: f32,
+    tall: bool,
+}
+
+impl Hand {
+    fn new(half: Vec2, words: usize) -> Self {
+        let tall = half.x < half.y;
+        let columns = words.min(if tall { 2 } else { HAND });
+        let high = if tall && words > 2 { 0.53 } else { 0.85 };
+        let wide = (half.x * 1.65 / columns as f32).min(half.y * high).min(460.0);
+        Self { wide, edge: half.x + wide, tall }
+    }
+
+    /// Where word k rests once word live has landed. On a tall screen, two
+    /// rows of two, with the older pair slipping out at the sides.
+    fn seat(&self, live: usize, k: usize) -> Vec2 {
+        if self.tall {
+            let row = live / 2 - k / 2;
+            let y = if live < 2 { 0.0 } else if row == 0 { 0.8 } else { -0.8 };
+            let side = if k % 2 == 0 { -1.0 } else { 1.0 };
+            let x = if row >= 2 { self.edge } else if k == live && k % 2 == 0 { 0.0 } else { 0.54 * self.wide };
+            vec2(x * side, y * self.wide)
+        } else if live - k >= HAND {
+            vec2(-self.edge, 0.0)
+        } else {
+            let slot = live.min(HAND - 1) as f32 * 0.5 - (live - k) as f32;
+            vec2(slot * 1.08 * self.wide, 0.0)
+        }
+    }
+
+    /// Centre, angle and light of a card, evaluated directly on a seek or a paused frame.
+    fn pose(&self, live: usize, k: usize, landed: f32) -> (Vec2, f32, f32) {
+        let end = self.seat(live, k);
+        let start = if k == live {
+            vec2(if k == 0 || self.tall && k % 2 == 0 { -self.edge } else { self.edge }, end.y)
+        } else {
+            self.seat(live - 1, k)
+        };
+        let mut at = start + (end - start) * landed;
+        let light = match live - k { 0 => landed, 1 => 1.0 - landed, _ => 0.0 };
+        let tilt = (at.x / self.wide).clamp(-2.0, 2.0);
+        let lift = if k == live { 0.5 * landed * (1.0 - landed) } else { 0.0 };
+        at.y += self.wide * (0.05 * tilt * tilt - 0.12 * light - lift);
+        (at, 0.062 * tilt - 0.18 * lift, light)
+    }
+}
+
+#[test]
+fn dealt_words_slide_in_settle_and_make_room_on_every_screen() {
+    for gap in [0.01, 0.06, 0.18, 0.3, 1.8] {
+        assert_eq!(landing(1.0, 1.0, 1.0 + gap), 0.0);
+        assert_eq!(landing(1.0 + gap * 0.8, 1.0, 1.0 + gap), 1.0);
+    }
+    for half in [vec2(575., 500.), vec2(889., 500.), vec2(1340., 500.), vec2(575., 1022.)] {
+        for n in 1..=7 {
+            let hand = Hand::new(half, n);
+            for live in 0..n {
+                let at = |t| hand.pose(live, live, t).0.x;
+                assert!(at(0.).abs() > half.x + hand.wide * 0.5);
+                assert!((at(0.) - at(0.5)) * (at(0.5) - at(1.)) > 0., "travel in one direction");
+                for k in live.saturating_sub(HAND)..=live {
+                    if k < live {
+                        let before = hand.pose(live - 1, k, 1.);
+                        let now = hand.pose(live, k, 0.);
+                        assert!((before.0 - now.0).length() < 0.01 && before.2 == now.2, "no jump on the next word");
+                    }
+                    let (centre, angle, light) = hand.pose(live, k, 1.);
+                    assert_eq!(light == 1., k == live);
+                    if (hand.tall && live / 2 - k / 2 >= 2) || live - k >= HAND {
+                        assert!(centre.x.abs() > half.x + hand.wide * 0.5);
+                        continue;
+                    }
+                    for corner in [vec2(0.5, 0.7), vec2(-0.5, 0.7), vec2(-0.5, -0.7), vec2(0.5, -0.7)] {
+                        let p = centre + Rot2::from_angle(angle) * corner * hand.wide;
+                        assert!(p.x.abs() < half.x && p.y.abs() < half.y, "{p:?} on {half:?}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn deal_line(cx: &mut Cx, phrase: usize) {
-    let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
+    let (score, t, mid, u, a, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
     let (face, word) = (cx.face(), cx.own(phrase, 0).start);
-    let rows = p.n.div_ceil(if half.x < half.y { 3 } else { 5 }).clamp(1, 3);
-    let cols = p.n.div_ceil(rows);
-    let high = ((half.y * 1.6 - 34.0 * (rows - 1) as f32) / rows as f32).min(((half.x * 1.76 - 26.0 * (cols - 1) as f32) / cols as f32).min(340.0) * 1.4);
-    let card = vec2(high / 1.4, high);
+    let live = word - p.first;
+    let next = score.words.get(word + 1).map_or(p.until, |w| w.from);
+    let landed = landing(t, score.words[word].from, next);
+    let hand = Hand::new(half, p.n);
+    let wide = hand.wide;
+    let card = vec2(wide, wide * 1.4);
+    let aces = score.backdrop == Some(Backdrop::Table) && p.n == HAND
+        && score.words[p.first + HAND - 1].text.trim_end_matches(['!', '?']).eq_ignore_ascii_case("spades");
     let (paper, red, black, gold) = (Color32::from_rgb(246, 242, 232), Color32::from_rgb(198, 22, 34), Color32::from_rgb(18, 18, 20), rgb(cx.look.mark));
     let ring: Vec<Vec2> = rounded(Pos2::ZERO, card, card.x * 0.07).into_iter().map(|q| q.to_vec2()).collect();
-    for k in 0..p.n {
+    for k in live.saturating_sub(HAND)..=live {
         let j = p.first + k;
         let w = &score.words[j];
-        let (row, col) = (k / cols, k % cols);
-        let in_row = (p.n - row * cols).min(cols);
-        let pos = vec2((col as f32 - (in_row - 1) as f32 / 2.0) * (card.x + 26.0), (row as f32 - (rows - 1) as f32 / 2.0) * (card.y + 34.0));
-        // (Eased in at its place one after another as the line begins; dim until its word comes.)
-        let come = smooth((t - p.from + 0.25 - 0.06 * k as f32) / 0.3);
-        if come <= 0.0 {
-            continue;
-        }
-        let sung = smooth((t - w.from + 0.1) / 0.3);
-        let a = fade * come * (0.5 + 0.5 * sung);
-        let to = move |v: Vec2| mid + (pos + v) * u;
+        let (pos, angle, light) = hand.pose(live, k, landed);
+        if pos.x.abs() >= hand.edge { continue; }
+        let turn = Rot2::from_angle(angle);
+        let to = move |v: Vec2| mid + (pos + turn * v) * u;
         let outline: Vec<Pos2> = ring.iter().map(|v| to(*v)).collect();
-        cx.out.fill(&outline.iter().map(|q| *q + vec2(7.0, 10.0) * u).collect::<Vec<_>>(), holo::a(Color32::BLACK, 0.45 * a));
-        cx.out.fill(&outline, holo::a(paper, a));
-        cx.out.stroke(&outline, true, 1.4 * u, holo::a(Color32::from_rgb(160, 152, 140), a));
+        let shade = vec2(0.018, 0.028) * wide * (1.0 + light) * u;
+        cx.out.fill(&outline.iter().map(|q| *q + shade).collect::<Vec<_>>(), holo::a(Color32::BLACK, 0.45 * a));
+        cx.out.fill(&outline, holo::a(holo::mix(paper, black, 0.16 * (1.0 - light)), a));
+        cx.out.stroke(&outline, true, (1.4 + 4.0 * light) * u, holo::a(holo::mix(paper, gold, light), a));
         // (Its face: rank and suit in two corners, the word across the middle.)
         let last = k + 1 == p.n;
-        let kind = if last { 0 } else { (rnd(j, 74) * 4.0) as usize % 4 };
+        let kind = if aces { [2, 3, 1, 0][k] } else if last { 0 } else { (rnd(j, 74) * 4.0) as usize % 4 };
         let ink = if kind == 1 || kind == 2 { red } else { black };
-        let rank = if last { "A" } else { ["K", "Q", "J", "10", "9", "7", "5"][(rnd(j, 75) * 7.0) as usize % 7] };
+        let rank = if aces || last { "A" } else { ["K", "Q", "J", "10", "9", "7", "5"][(rnd(j, 75) * 7.0) as usize % 7] };
         for sign in [1.0, -1.0] {
             let (c, small) = (vec2(-card.x * 0.38, -card.y * 0.4) * sign, card.x * 0.15);
             cx.out.word(&text(Face::Heavy, rank), small * u, holo::a(ink, a), Blur::None, &|_, _| Some(STILL), &|v| Some(to(c + v * small * sign)));
@@ -444,18 +532,19 @@ fn deal_line(cx: &mut Cx, phrase: usize) {
                 cx.out.fill(&part.iter().map(|v| to(c + (vec2(0.0, card.x * 0.16) + *v) * sign)).collect::<Vec<_>>(), holo::a(ink, a));
             }
         }
-        if last {
-            for part in suit(0, card.x * 0.78) {
-                cx.out.fill(&part.iter().map(|v| to(*v)).collect::<Vec<_>>(), holo::a(black, 0.1 * a));
+        if aces || last {
+            let tint = holo::mix(paper, ink, 0.12 + 0.14 * (1.0 - light));
+            for part in suit(kind, card.x * 0.78) {
+                cx.out.fill(&part.iter().map(|v| to(*v)).collect::<Vec<_>>(), holo::a(tint, a));
             }
         }
-        let said = w.text.to_uppercase();
-        let size = (card.x * 0.8 / text(face, &said).width.max(0.1)).min(card.y * 0.2);
-        cx.out.word(&text(face, &said), size * u, holo::a(ink, a), Blur::None, &|_, _| Some(STILL), &|v| Some(to(v * size)));
+        let said = text(face, &w.text.to_uppercase());
+        let size = (card.x * 0.84 / said.width.max(0.1)).min(card.y * 0.2);
+        cx.out.word(&said, size * u, holo::a(ink, a), Blur::None, &|_, _| Some(STILL), &|v| Some(to(v * size)));
         // (A thin gold line under the word being sung.)
-        if j == word {
-            let (half_w, y) = (text(face, &said).width * size / 2.0, size * 0.62);
-            cx.out.stroke(&[to(vec2(-half_w, y)), to(vec2(half_w, y))], false, 3.0 * u, holo::a(gold, a * smooth((t - w.from) / 0.2)));
+        if light > 0.0 {
+            let (half_w, y) = (said.width * size * 0.5 * light, size * 0.62);
+            cx.out.stroke(&[to(vec2(-half_w, y)), to(vec2(half_w, y))], false, 4.0 * u, holo::a(gold, a * light));
         }
     }
 }

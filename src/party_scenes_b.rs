@@ -51,7 +51,7 @@ pub(super) const SONGS: [Song; 5] = [
         "acdc",
         look(0xFFE94D, 0xFFE3B0, 0xB59F85, 0xE63946, 0xFFF8E8, 0x7A1020, [0xE63946, 0xFFE94D, 0x3DDCFF], 0x0A0305, Air::Edge, Type::Sign),
         &[style(Kind::Ticker), style(Kind::Slant)],
-        &[style(Kind::Stomp), style(Kind::Prism)],
+        &[style(Kind::Stomp), style(Kind::Prism), style(Kind::FollowFocus)],
         Stage::Band,
         Exit::Drop,
         &[
@@ -70,7 +70,7 @@ pub(super) const SONGS: [Song; 5] = [
         "rocknrolltrain",
         "acdc",
         look(0xBFE3FF, 0xD9E4EE, 0x98A6B4, 0xFF7A1A, 0x1A0E04, 0x5A2A08, [0xFF7A1A, 0x3D7BFF, 0xFFD39A], 0x04070C, Air::Grain, Type::Heavy),
-        &[style(Kind::Rush), style(Kind::Ticker)],
+        &[style(Kind::Rush), style(Kind::Ticker), style(Kind::Glide)],
         &[style(Kind::Flex), style(Kind::Blocks)],
         Stage::Band,
         Exit::Slide,

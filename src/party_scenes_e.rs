@@ -8,8 +8,8 @@ pub(super) const SONGS: [Song; 6] = [
         "ohno",
         "marina",
         look(0xFF7AC8, 0xBFF5E0, 0xA5B0BD, 0xFF5FA8, 0x14081A, 0x2A9D8F, [0xFF5FA8, 0x7FFFD4, 0xB48CFF], 0x0A0610, Air::Clear, Type::Wide),
-        &[style(Kind::Prism), style(Kind::Ticker)],
-        &[style(Kind::Stomp), style(Kind::Stardust)],
+        &[style(Kind::Prism), style(Kind::Ticker), style(Kind::Slant)],
+        &[style(Kind::Stomp), style(Kind::Stardust), style(Kind::Flex)],
         Stage::Whole,
         Exit::Fade,
         &[
@@ -50,7 +50,7 @@ pub(super) const SONGS: [Song; 6] = [
         "rihanna",
         look(0x39FFB0, 0xE8FFF6, 0x99BDB0, 0xFF2D55, 0xFFFFFF, 0x0A5A44, [0x39FFB0, 0xFF2D55, 0x2D8CFF], 0x040808, Air::Edge, Type::Narrow),
         &[style(Kind::Ticker), style(Kind::Glide)],
-        &[style(Kind::NeonSign), style(Kind::Prism)],
+        &[style(Kind::NeonSign), style(Kind::Prism), style(Kind::Flex)],
         Stage::Band,
         Exit::Fade,
         &[
@@ -109,7 +109,7 @@ pub(super) const SONGS: [Song; 6] = [
         "selenagomez",
         look(0xFF6AE6, 0xF2D4FF, 0xB697CD, 0xB04CFF, 0x10041A, 0x5A1A8A, [0xB04CFF, 0xFF4FB8, 0x4C8CFF], 0x080412, Air::Grain, Type::Bold),
         &[style(Kind::Script), style(Kind::Prism)],
-        &[style(Kind::NeonSign), style(Kind::Echo)],
+        &[style(Kind::NeonSign), style(Kind::Echo), style(Kind::Glide)],
         Stage::Column,
         Exit::Back,
         &[

@@ -52,7 +52,7 @@ pub(super) const SONGS: [Song; 5] = [
         "ptasinski",
         look(0x4A8AFF, 0xBFD4FF, 0x8597C5, 0xD187A6, 0x7A0A14, 0x7A0A14, [0x2A6BFF, 0xFF2A3A, 0x9FC0FF], 0x03050C, Air::Edge, Type::Heavy),
         &[style(Kind::Rush), style(Kind::Hinge)],
-        &[style(Kind::Echo), style(Kind::Ticker)],
+        &[style(Kind::Echo), style(Kind::Ticker), style(Kind::FollowFocus)],
         Stage::Band,
         Exit::Fade,
         &[
@@ -90,8 +90,8 @@ pub(super) const SONGS: [Song; 5] = [
         "discord",
         "thelivingtombstone",
         look(0xC8FF5A, 0xFFE0FA, 0xC595C2, 0xFF2BD6, 0x12021A, 0x6A0A5A, [0xFF2BD6, 0x9BFF2B, 0x2BF0FF], 0x0A0210, Air::Clear, Type::Bold),
-        &[style(Kind::Ticker), style(Kind::Tide)],
-        &[style(Kind::Prism), style(Kind::Spiral)],
+        &[style(Kind::Ticker), style(Kind::Tide), style(Kind::Glide)],
+        &[style(Kind::Prism), style(Kind::Spiral), style(Kind::Constellation)],
         Stage::Whole,
         Exit::Closer,
         &[

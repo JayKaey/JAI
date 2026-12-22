@@ -397,7 +397,11 @@ fn only_sung(song: &Song, lines: Vec<Line>) -> Vec<Line> {
     });
     let letters = |s: &str| s.to_lowercase().chars().filter(|c| c.is_alphanumeric()).collect::<String>();
     let names = [letters(&clean_title(&song.title)), letters(song.artist.split([',', '&', '/', ';']).next().unwrap_or(""))];
-    let heading = |text: &str| [" - ", "\u{2013}", "\u{2014}"].iter().any(|dash| text.contains(dash)) && names.iter().all(|n| !n.is_empty() && letters(text).contains(n));
+    let heading = |text: &str| {
+        // Some tracks time the artist and song title as two separate lines before the intro.
+        text.split_once(':').is_some_and(|(label, _)| matches!(letters(label).as_str(), "artist" | "songtitle" | "songstitle"))
+            || [" - ", "\u{2013}", "\u{2014}"].iter().any(|dash| text.contains(dash)) && names.iter().all(|n| !n.is_empty() && letters(text).contains(n))
+    };
     let plain_sign = |c: char| if ('\u{FF01}'..='\u{FF5E}').contains(&c) { char::from_u32(c as u32 - 0xFEE0).unwrap_or(c) } else { c };
     // (Chinese has blanks between its signs by now: `set`.)
     let credit = |text: &str| CREDIT.is_match(text) || CREDIT.is_match(&text.replace(' ', ""));
@@ -572,6 +576,8 @@ mod tests {
     fn only_what_is_sung_is_shown() {
         let plays = song("Night Lamps - Remastered 1996", "Max Mustermann, Erika Muster", 200.0);
         let shown = |text: &str| only_sung(&plays, parse_lrc(text)).into_iter().map(|l| l.text).collect::<Vec<_>>();
+        let labels = "[00:01.00]Artist: max mustermann\n[00:01.48]Songs Title: night lamps\n[00:14.26]Night lamps\n[00:17.47]An artist: someone who paints";
+        assert_eq!(shown(labels), ["Night lamps", "An artist: someone who paints"]);
         let credits = "[00:00.00]Night Lamps (Remastered) - Max Mustermann/Erika Muster\n[00:01.00]作词\u{FF1A}Max\n[00:02.00]\u{FF08}作曲 : Erika\u{FF09}\n[00:02.50]【编曲】Max\n[00:03.00]Lyrics by\u{FF1A}Max\n[00:04.00]Mixing Engineer: Erika\n[00:05.00]Bass Guitar\u{FF1A}Max\n[00:06.00]OP\u{FF1A}Muster Music\n";
         assert_eq!(shown(&format!("{credits}[00:12.00]Max Mustermann\u{FF0C} he sings night lamps\n[00:15.00]Written by the sea \u{FF08}yeah\u{FF09}\n[00:18.00]Bass in my bones\n[00:21.00]Open your eyes: see")), ["Max Mustermann, he sings night lamps", "Written by the sea (yeah)", "Bass in my bones", "Open your eyes: see"]);
         let ends = "[00:00.10]/Muster Music Inc./Muster Mu\n[00:00.20]Performance Arranger:Max Mustermann/Erika Muster\n[00:12.00]Mama: no\n[00:14.00]Night : Day\n[00:16.00]Elle a dit : Au revoir\n[03:00.00]Lead & Backing Vocals : Max Mustermann\n[03:01.00]E-muster CS-80 : Erika van Muster (Low) / Max Mustermann\n[03:02.00]Recorded and mixed at Musterstadt Studios\n";

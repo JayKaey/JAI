@@ -10,7 +10,7 @@ pub(super) const SONGS: [Song; 6] = [
         "bombsaway",
         "shotgunwilly",
         look(0xFF4A3C, 0xFFD2C4, 0xBE877D, 0xED8180, 0x5E0C14, 0x5E0C14, [0xFF3B30, 0xFFC93C, 0x8A1020], 0x0A0304, Air::Grain, Type::Marker),
-        &[style(Kind::Blocks), style(Kind::Rush)],
+        &[style(Kind::Blocks), style(Kind::Rush), style(Kind::Poster)],
         &[style(Kind::Recoil), style(Kind::Slant)],
         Stage::Cinema,
         Exit::Back,
@@ -67,7 +67,7 @@ pub(super) const SONGS: [Song; 6] = [
         "waifujackson",
         look(0xFFE2B8, 0xEBCFA8, 0xC9A47C, 0xA87D5B, 0xFFF1DC, 0x3A1D0C, [0xC8742F, 0xFFF1DC, 0x5A2A10], 0x070302, Air::Haze, Type::Retro),
         &[style(Kind::Poster), style(Kind::Swing)],
-        &[style(Kind::Prism), style(Kind::Blocks)],
+        &[style(Kind::Prism), style(Kind::Blocks), style(Kind::Flex)],
         Stage::Band,
         Exit::Drop,
         &[

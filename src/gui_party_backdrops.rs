@@ -5,7 +5,7 @@
 use super::super::draw::{haze_ring, rod};
 use super::*;
 use crate::party_scenes::Scenery;
-use crate::party_styles::Backdrop;
+use crate::party_styles::{Backdrop, Part};
 use std::f32::consts::{PI, TAU};
 
 pub(super) fn paint(cx: &mut Cx, backdrop: Backdrop) {
@@ -203,11 +203,30 @@ fn table(cx: &mut Cx) {
     cx.out.stroke(&ellipse(mid + c * u, (r + Vec2::splat(20.0)) * u, 96), true, 24.0 * u, holo::a(Color32::from_rgb(64, 36, 24), 0.5));
     cx.out.stroke(&ellipse(mid + c * u, r * u, 96), true, 3.0 * u, holo::a(trim, 0.6));
     cx.out.haze(holo::a(Color32::from_rgb(255, 236, 190), 0.06), &|x| ellipse(mid + c * u, r * (0.3 + 0.5 * x) * u, 24));
-    // A fan of cards spreads across the top of the felt during the deal.
-    let fan = 0.1 + 0.64 * smooth(cx.t / 4.0);
+    // The backs fold away before the first word. Only the sung cards belong on the felt.
+    let fan = match cx.score.part(cx.t) {
+        Part::Intro { left } => cx.t.min(left),
+        Part::Break { long, into } if long >= 1.6 => into.min(long - into),
+        Part::Outro { since } => since,
+        _ => 0.0,
+    };
+    if fan > 0.0 {
+        fan_cards(cx, smooth(fan / 0.8), felt, trim);
+    }
+    for (at, n, colour) in [(vec2(-0.86, 0.8), 7, [196, 30, 40]), (vec2(-0.72, 0.88), 4, [30, 70, 180]), (vec2(-0.95, 0.9), 9, [24, 24, 28]), (vec2(0.8, 0.86), 6, [232, 194, 70]), (vec2(0.93, 0.78), 3, [40, 150, 80])] {
+        chips(cx, at * half, n, rgb(colour));
+    }
+    for (k, at) in [vec2(0.5, 0.78), vec2(0.62, 0.84)].into_iter().enumerate() {
+        die(cx, at * half, 0.2 + 0.5 * k as f32);
+    }
+}
+
+fn fan_cards(cx: &mut Cx, fan: f32, felt: Color32, trim: Color32) {
+    let (mid, u, half) = (cx.mid, cx.u, cx.half);
     for k in -3..=3 {
-        let angle = fan * k as f32 * 0.22;
-        let centre = mid + vec2(0.75 * half.x * angle.sin(), half.y * (-0.84 + 0.13 * angle * angle)) * u;
+        let angle = fan * k as f32 * 0.16;
+        let y = mix(-half.y - 115.0, half.y * (-0.84 + 0.13 * angle * angle), fan);
+        let centre = mid + vec2(0.75 * half.x * angle.sin(), y) * u;
         let at = |v: Vec2| centre + Rot2::from_angle(angle) * v * u;
         let card = rounded(Pos2::ZERO, vec2(128.0, 174.0), 9.0).into_iter().map(|p| at(p.to_vec2())).collect::<Vec<_>>();
         cx.out.fill(&card, holo::mix(felt, Color32::BLACK, 0.74));
@@ -216,12 +235,6 @@ fn table(cx: &mut Cx) {
             let x = i as f32 * 14.0;
             cx.out.stroke(&[at(vec2(x - 9.0, -72.0)), at(vec2(x + 9.0, 72.0))], false, 5.0 * u, holo::a(trim, 0.47));
         }
-    }
-    for (at, n, colour) in [(vec2(-0.86, 0.8), 7, [196, 30, 40]), (vec2(-0.72, 0.88), 4, [30, 70, 180]), (vec2(-0.95, 0.9), 9, [24, 24, 28]), (vec2(0.8, 0.86), 6, [232, 194, 70]), (vec2(0.93, 0.78), 3, [40, 150, 80])] {
-        chips(cx, at * half, n, rgb(colour));
-    }
-    for (k, at) in [vec2(0.5, 0.78), vec2(0.62, 0.84)].into_iter().enumerate() {
-        die(cx, at * half, 0.2 + 0.5 * k as f32);
     }
 }
 

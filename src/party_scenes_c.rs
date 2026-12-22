@@ -68,7 +68,7 @@ pub(super) const SONGS: [Song; 6] = [
         "portugaltheman",
         look(0xFFC83D, 0xF2E6C8, 0x91CDB8, 0xE8501C, 0xFFF2D6, 0x7A2E0C, [0xE8501C, 0xFFC83D, 0x1FA39A], 0x0A0604, Air::Haze, Type::Retro),
         &[style(Kind::Flex), style(Kind::Ticker)],
-        &[style(Kind::Swing), style(Kind::Prism)],
+        &[style(Kind::Swing), style(Kind::Prism), style(Kind::Poster)],
         Stage::Whole,
         Exit::Closer,
         &[
@@ -87,7 +87,7 @@ pub(super) const SONGS: [Song; 6] = [
         "maneskin",
         look(0xFF3D5A, 0xF4C6CE, 0xC78894, 0xD4A537, 0x1A0008, 0x6E0A1E, [0xFF2D55, 0xFFD36B, 0xFFFFFF], 0x120206, Air::Grain, Type::Wide),
         &[style(Kind::Ticker), style(Kind::Flex)],
-        &[style(Kind::Echo), style(Kind::NeonSign)],
+        &[style(Kind::Echo), style(Kind::NeonSign), style(Kind::FollowFocus)],
         Stage::Whole,
         Exit::Fade,
         &[

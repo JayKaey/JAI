@@ -9,7 +9,7 @@ pub(super) const SONGS: [Song; 2] = [
         "noisestorm",
         look(0xFF5A3C, 0xFFC4A8, 0xB57F97, 0xFF3D6E, 0x12051A, 0x7A1E3C, [0xFF3D6E, 0x7B2CFF, 0x00E5FF], 0x05020A, Air::Clear, Type::Heavy),
         &[style(Kind::Tide), style(Kind::Glide)],
-        &[style(Kind::Prism), style(Kind::Stardust)],
+        &[style(Kind::Prism), style(Kind::Stardust), style(Kind::Constellation)],
         Stage::Band,
         Exit::Drop,
         &[

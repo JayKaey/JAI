@@ -91,6 +91,16 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-23",
+        name: "Party Lyrics on the card table",
+        entries: &[
+            new("A card for every word", "In Ace of Spades each word slides in from the side. The refrain deals all four aces.", "party_lyrics_deal"),
+            better_see("More of each song's own effects", "Signature effects lead at least three lines out of four, including the title refrains.", "party_lyrics_shows"),
+            better_see("Quicker changes in the mix", "The mix changes with each sung line and at phrase breaks in longer lines.", "party_lyrics_rotation"),
+            fixed("A clear intro", "Party Lyrics skips artist and song title labels that were timed as sung words."),
+        ],
+    },
+    Release {
         date: "2026-12-22",
         name: "Private voice, object tracking and music videos",
         entries: &[
@@ -1513,16 +1523,23 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "\"Pause\" and \"stop the music\" are the players' alone, as before. He tells you what stopped and what plays on.",
     },
     Explanation {
+        id: "party_lyrics_deal",
+        title: "A card for every word",
+        what: "Play Ace of Spades by Motörhead with Party Lyrics in changing styles. The first card slides in from the left. New words join it from the right, with a gold edge around the word being sung. The title brings out the four aces. During the solo the hand clears away.",
+        say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Deal style."],
+        know: "On a tall screen the cards form two rows. Choose Deal by name to use the sliding cards for any song. Choose changing styles to bring each song's own show back.",
+    },
+    Explanation {
         id: "party_lyrics_rotation",
         title: "Changing party lyrics",
-        what: "The style changes every one or two sung lines. A long line keeps its style even when it takes several phrases to show it. Songs with their own shows alternate their signature styles with the mix. Highlighter is in the mix too.",
+        what: "The mix changes on each new line. In long lines it can switch again at a phrase break after 1.7 seconds. Fast words stay together so you can read them. Highlighter still takes its turn. A song's signature effect stays with the whole line and returns for at least three lines out of four.",
         say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Highlighter style."],
         know: "Choose a style by name to keep it for every line. Say \"party lyrics in changing styles\" to bring the mix back.",
     },
     Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
-        what: "Say \"party lyrics\" to fill a monitor with the words of the song as they are sung. A song can have its own scene or use its genre’s look. Otherwise the glow takes its colours from the cover. The styles change every one or two sung lines. Fast passages favour styles that keep the words together. Choose a style by name to keep it. Try \"party lyrics in the Highlighter style\" to follow a marker across a printed page, or \"party lyrics in changing styles\" to go back to the mix. You can also choose all 74 styles or just the six glow styles. During breaks the song title appears. If no music is playing, the party lyrics protocol starts the playlist you chose in the protocol window.",
+        what: "Say \"party lyrics\" to fill a monitor with the words of the song as they are sung. A song can have its own scene or use its genre’s look. Otherwise the glow takes its colours from the cover. The mix changes at line and phrase breaks. Fast passages favour styles that keep the words together. Choose a style by name to keep it. Try \"party lyrics in the Highlighter style\" to follow a marker across a printed page, or \"party lyrics in changing styles\" to go back to the mix. You can also choose all 74 styles or just the six glow styles. During breaks the song title appears. If no music is playing, the party lyrics protocol starts the playlist you chose in the protocol window.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in the Torque style.", "Jay, next lyrics style.", "Jay, party lyrics in all styles.", "Jay, party lyrics in changing styles.", "Jay, party lyrics in neon colours.", "Jay, party lyrics colours from the cover.", "Jay, the lyrics are too late.", "Jay, party lyrics 200 ms earlier for every song.", "Jay, reset the lyrics timing.", "Jay, show the lyrics timing.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
         know: "The words come from the lyrics Sonora keeps on this PC, else from the Better Lyrics service (it is sent the song's title, artist and length), lrclib.net and NetEase's music.163.com (title and artist), must fit the song's title, artist and length within two seconds, and are kept on this PC. As a song plays he hears where its words begin, moves the lyrics to fit, mostly within the first lines, and keeps that for the next time. Where they are timed by the line alone, Whisper listens along as well, on this PC and never while a game runs, and finds when each word is sung. They follow the player's own clock, Sonora or Spotify and the like, not a browser. The colours are read from the cover the player hands out; without one a song takes one of four sets: ember, haze, clear or neon (a fifth, paper, is red and gold on white). While they show, S goes to the next style, C to the next colours, E switches the words' effects, the left and right arrows move them by 50 ms (with Shift for every song), Backspace puts them back, D shows their timing and Escape ends them. A song with no timed words shows its title. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package).",
     },
@@ -1550,7 +1567,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics_shows",
         title: "Songs with a show of their own",
-        what: "Each verse and chorus has its own pair of styles. The mix takes a turn between them, with steadier lettering for fast lines. Fairy, Back in Black and Bohemian Rhapsody each keep one continuous scene. In Fairy the two skins you choose under LOOK step into a storybook, with light through stained glass, words in relief, a moonlit race and a dive beneath the water. In Back in Black the view sweeps from the copper coils around the luminous glass to the full assembly inside red and gold armour. A holographic breastplate and gauntlet rotate over the two projectors beside the reactor. Both settle below the words as the singing begins. A glint follows each sung word on the curved visor.\nIn Bohemian Rhapsody, a piano path winds over moonlit water. A storm pulls the keys and columns apart, the sky turns red and a crown forms in the stars. A point of light crosses the word being sung. You see the same journey in the exported video.\nThe light moves with the song clock and holds still when you pause. In Hells Bells the words leave room for the swinging bell. Highway to Hell looks down a road between banks of fire. A fan of cards spreads across the table in Ace of Spades. Juke Box Hero steps from a jukebox into stadium beams and What I've Done rolls the chorus as end credits.\nThe other scenes have their own lettering and scenery too. In Crab Rave, currents pass over a coral reef. The Chain looks out over a suspension bridge at dusk. The city lights in Dirty Deeds Done Dirt Cheap shimmer on the water.",
+        what: "A signature effect such as the lightning in Thunderstruck carries at least three lines out of four. It opens the song, returns for the title refrains and closes the last line. Other scenes use their own verse and chorus lettering with an occasional change from the mix.\nIn Fairy the two skins you choose under LOOK step into a storybook, with light through stained glass, words in relief, a moonlit race and a dive beneath the water. In Back in Black the view sweeps from the copper coils around the luminous glass to the full assembly inside red and gold armour. A holographic breastplate and gauntlet rotate over the two projectors beside the reactor. Both settle below the words as the singing begins. A glint follows each sung word on the curved visor.\nIn Bohemian Rhapsody, a piano path winds over moonlit water. A storm pulls the keys and columns apart, the sky turns red and a crown forms in the stars. A point of light crosses the word being sung. You see the same journey in the exported video.\nThe light moves with the song clock and holds still when you pause. In Hells Bells the words leave room for the swinging bell. Highway to Hell looks down a road between banks of fire. In Ace of Spades a card slides in for each word. Juke Box Hero steps from a jukebox into stadium beams and What I've Done rolls the chorus as end credits.\nThe other scenes have their own lettering and scenery too. In Crab Rave, currents pass over a coral reef. The Chain looks out over a suspension bridge at dusk. The city lights in Dirty Deeds Done Dirt Cheap shimmer on the water.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in the Block World style.", "Jay, party lyrics in the Forge style.", "Jay, party lyrics in changing styles."],
         know: "A show is found by the song's title and artist. A style you keep comes first (\"party lyrics in changing styles\" brings the show back), and colours you keep colour the show. Their styles also come with \"party lyrics in all styles\" and by name, in any song. No word of a song is kept in him: its chorus is found as what comes again in its own lyrics. Block World takes the game's pictures from a Minecraft installed with any launcher, or from a client .jar or an assets folder dropped into the folder minecraft beside him; a skin fetched once is kept there, and a skin of your own goes in as minecraft/skins/<name>.png.",
     },
