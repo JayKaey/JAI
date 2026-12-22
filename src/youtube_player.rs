@@ -620,9 +620,12 @@ pub(super) fn run(args: &Value, pick: Interests) -> Result<String, String> {
     let action = args["action"].as_str().ok_or(UNAVAILABLE)?;
     if action == "list" {
         let tabs = loaded_tabs(&desktop, None);
-        let count = tabs.len();
         let names: Vec<_> = tabs.iter().map(|t| t.title.as_str()).collect();
-        return Ok(say(names.join("\n"), format!("I can see {count} YouTube tabs, Sir.")));
+        return Ok(match names.as_slice() {
+            [] => "I can't see any open YouTube videos, Sir.".into(),
+            [title] => say(title, "I can see one YouTube tab, Sir."),
+            _ => say(names.join("\n"), format!("I can see {} YouTube tabs, Sir.", names.len())),
+        });
     }
     let selecting = matches!(action, "play" | "another");
     // In full screen there is a watch document but the browser hides the tab strip.
