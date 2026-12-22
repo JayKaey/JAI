@@ -94,10 +94,14 @@ fn shot(cx: &Cx, s: &Suit) -> reactor::Shot {
         _ => 0.,
     };
     let close = catch * 0.61 + scan * (0.34 + 0.31 * (t * 0.4).cos()) + out * 0.07;
-    let radius = mix(0.198 + 0.02 * heat, 0.62 + close + 0.034 * (t * 0.27).sin() - 0.15 * intro_card, free) * aspect.min(1.);
+    let radius = mix(0.198 + 0.02 * heat, 0.401 + 0.056 * intro_card + close + 0.014 * (t * 0.27).sin() + 0.15 * catch, free) * aspect.min(1.);
     let x = free * (0.26 * catch - 0.25 * scan * (t * 0.26).sin()) / aspect.max(1.) - 0.361 * intro_card;
     let y = mix(-0.743, 0.086 * catch + 0.129 * scan * (t * 0.35).cos(), free);
+    // The emitters slide under the lower fairing during the title and macro shots.
+    let deploy = smooth((aspect - 1.10) / 0.25) * (1. - smooth((radius - 0.431) / 0.18)) * (1. - smooth(intro_card / 0.82));
+    let deck = [mix(0.315, 0.573, free) * aspect, mix(-0.90, -0.441, free) - (1. - deploy) * 0.90, mix(0.189, 0.445, free) * (aspect / 1.72).min(1.13), deploy];
     reactor::Shot {
+        deck,
         lens: [aspect, radius, x, y],
         pose: [
             mix(0.16, 0.109 * (0.35 * t).cos() + 0.23 * scan - 0.21 * catch, free),
@@ -137,6 +141,17 @@ fn instruments(cx: &mut Cx, s: &Suit, light: f32, camera: &reactor::Shot) {
     cx.out.fill(&[here, here + vec2(-7., 9.) * u, here + vec2(7., 9.) * u], holo::a(ICE, light));
     let sec = cx.t as u32;
     readout(cx, &format!("{:02}:{:02}", sec / 60, sec % 60), vec2(0., -0.949 * h.y), 0.056 * unit, 0.5, ICE, light);
+    let projection = light * smooth((camera.lens[0] - 1.43) / 0.21) * smooth((camera.deck[3] - 0.84) / 0.16) * smooth((camera.stage[0] - 0.86) / 0.14);
+    if projection > 0.01 && reactor::allocated() && !reactor::failed() {
+        for (dir, label) in [(-1., "BREASTPLATE"), (1., "GAUNTLET")] {
+            let at = vec2(dir * 0.423 * h.x, -0.577 * h.y);
+            readout(cx, label, at, 0.039 * unit, 0.5, ICE, projection);
+            for s in [-1., 1.] {
+                let a = mid + at * u + vec2(0.157 * s, 0.) * unit * u;
+                cx.out.stroke(&[a, a + vec2(0.061 * s, 0.) * unit * u], false, 1.65 * u, holo::a(colour, projection));
+            }
+        }
+    }
     let alpha = light * smooth((h.x / h.y - 0.82) / 0.45) * (1. - camera.stage[0]);
     for (sign, n, total, name) in [(-1., line, last.line + 1, "LINE"), (1., word, score.words.len(), "WORD")] {
         let x = sign * 0.708;

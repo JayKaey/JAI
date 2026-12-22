@@ -739,6 +739,17 @@ pub fn apply_band_gains(audio: &[f32], rate: u32, gains_db: &[f32; MEL_BANDS]) -
             db_to_gain(db)
         })
         .collect();
+    filter_frames(audio, |re, im| {
+        for (k, gain) in gains.iter().enumerate() {
+            re[k] *= *gain;
+            im[k] *= *gain;
+        }
+    })
+}
+
+/// Run a narrow-band filter on overlapping frames. The callback sees only
+/// the positive half of the spectrum. Reflect it once for a real output.
+pub(crate) fn filter_frames(audio: &[f32], mut filter: impl FnMut(&mut [f32], &mut [f32])) -> Vec<f32> {
     let window: Vec<f32> = WINDOW.iter().map(|w| w.sqrt()).collect();
     let hop = FFT_SIZE / 4;
     // Padded so every sample is covered by four frames.
@@ -755,13 +766,10 @@ pub fn apply_band_gains(audio: &[f32], rate: u32, gains_db: &[f32; MEL_BANDS]) -
             im[i] = 0.0;
         }
         fft(&mut re, &mut im, false);
-        for k in 0..=FFT_SIZE / 2 {
-            re[k] *= gains[k];
-            im[k] *= gains[k];
-            if k > 0 && k < FFT_SIZE / 2 {
-                re[FFT_SIZE - k] = re[k];
-                im[FFT_SIZE - k] = -im[k];
-            }
+        filter(&mut re[..=FFT_SIZE / 2], &mut im[..=FFT_SIZE / 2]);
+        for k in 1..FFT_SIZE / 2 {
+            re[FFT_SIZE - k] = re[k];
+            im[FFT_SIZE - k] = -im[k];
         }
         fft(&mut re, &mut im, true);
         // 1/n for the inverse FFT, and √Hann² at 75 % overlap sums to 2.

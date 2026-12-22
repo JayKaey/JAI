@@ -1,7 +1,7 @@
 //! The film voice's mastering chain, matched to the reference clip of the film's J.A.I.
 //! (`assets/jai_voice_reference.mp3`): an ultra-clean, dry, intimate close-mic studio voice — calm
-//! baritone, crisp non-rhotic RP diction, no chorus and no echo. Every synthesised clause runs
-//! through these stages at 48 kHz (f32) before it reaches the speaker.
+//! baritone, crisp non-rhotic RP diction, no chorus and no echo. The built-in voice uses the
+//! stages below at 48 kHz. Imported voices have their own dry chain in `master_private`.
 //!
 //! 1. Pitch & formant lock: −0.55 semitones (×0.9687) by resampling the 24 kHz synthesis straight
 //!    to 48 kHz, which puts the voice's fundamental on Paul Bettany's 118–128 Hz baritone. Pitch and
@@ -543,17 +543,18 @@ pub fn master_dry_to(input: &[f32], from: u32, lock_to_hz: Option<f32>, question
     let rise = if question && flatten > 0.0 { crate::fish_zero_shot_tts::QUESTION_RISE_ST } else { 0.0 };
     // (Nothing to reshape: no pitch track either, the clause goes straight on.)
     let reshaped = (flatten > 0.0 || target.is_some()).then(|| crate::fish_zero_shot_tts::lock_f0(input, from, flatten, target, rise));
-    polish(pitch_lock(reshaped.as_deref().unwrap_or(input), from))
+    let mut audio = pitch_lock(reshaped.as_deref().unwrap_or(input), from);
+    set_level(&mut audio);
+    JaiVoiceDsp::new(MASTER_RATE).process(&mut audio);
+    audio
 }
 
-fn polish(mut audio: Vec<f32>) -> Vec<f32> {
-    let level = crate::dsp::rms(&audio);
+fn set_level(audio: &mut [f32]) {
+    let level = crate::dsp::rms(audio);
     if level > 1e-4 {
         let gain = (PRE_GAIN_RMS / level).clamp(0.5, 2.2);
         audio.iter_mut().for_each(|s| *s *= gain);
     }
-    JaiVoiceDsp::new(MASTER_RATE).process(&mut audio);
-    audio
 }
 
 /// The whole chain for one clause: `master_dry_to`, the reference transfer (stage 5: the clip's
@@ -565,10 +566,40 @@ pub fn master(input: &[f32], from: u32, question: bool, mood: Mood) -> Vec<f32> 
     energy(audio, mood)
 }
 
-/// The private model already supplies the target timbre and pitch. Keep J.A.I.'s
-/// de-esser, short room response, dynamics and level, without the old clip's EQ.
+/// The private voice is close to the microphone. Keep the direct sound,
+/// bypass the booth reflection and soften the tail of each syllable before
+/// the compressor can bring it forward again.
 pub(crate) fn master_private(input: &[f32], from: u32, mood: Mood) -> Vec<f32> {
-    energy(polish(crate::dsp::resample(input, from, MASTER_RATE)), mood)
+    let mut audio = close_mic(&crate::dsp::resample(input, from, MASTER_RATE));
+    set_level(&mut audio);
+    let rate = MASTER_RATE as f32;
+    let mut eq = StudioEq::new(rate);
+    eq.contour = Bq::peaking(3050., 0.9, 0.9, rate);
+    let mut low_mid = Bq::peaking(285., 0.96, -1.6, rate);
+    let mut comp = Compressor::new(rate);
+    for s in &mut audio {
+        *s = comp.process(low_mid.process(eq.process(*s)));
+    }
+    energy(audio, mood)
+}
+
+/// At 48 kHz four bins span 94 Hz and each hop is 10.7 ms. Only attenuate
+/// energy trailing a stronger sound in the same band. A new onset in another
+/// band passes immediately, even in a quiet consonant between two vowels.
+fn close_mic(audio: &[f32]) -> Vec<f32> {
+    use crate::fish_zero_shot_tts::{filter_frames, FFT_SIZE};
+    let mut peak = [0.0f32; FFT_SIZE / 8 + 1];
+    filter_frames(audio, |re, im| {
+        for (i, (r, j)) in re.chunks_mut(4).zip(im.chunks_mut(4)).enumerate() {
+            let power = r.iter().chain(j.iter()).map(|x| x * x).sum::<f32>();
+            let history = peak[i];
+            peak[i] = power.max(history * 0.81);
+            let gain = (power / (power + 0.075 * history + 1e-14)).sqrt().max(if i >= 48 { 0.69 } else { 0.24 });
+            for x in r.iter_mut().chain(j) {
+                *x *= gain;
+            }
+        }
+    })
 }
 
 fn energy(mut audio: Vec<f32>, mood: Mood) -> Vec<f32> {
@@ -798,6 +829,34 @@ mod tests {
         let mut eq = StudioEq::new(R);
         vowel.iter_mut().for_each(|s| *s = eq.process(*s));
         assert!(gain_to_db(rms(&vowel[4800..]) / v0).abs() < 1.0);
+    }
+
+    #[test]
+    fn private_voice_drains_the_vowel_tail_and_keeps_quiet_consonants() {
+        let vowel = sine(375., 0.18, 0.23);
+        let tail = sine(375., 0.12, 0.013);
+        let fresh = sine(6_750., 0.12, 0.013);
+        let start = vowel.len();
+        let reply = |part: &[f32]| close_mic(&[vowel.as_slice(), part].concat());
+        let faded = reply(&tail);
+        let onset = reply(&fresh);
+        let direct = rms(&faded[1_920..start - 1_920]) / rms(&vowel);
+        let residue = |x: &[f32]| rms(&x[start + 1_440..start + 3_120]);
+        assert!((0.951..=1.01).contains(&direct), "{direct}");
+        assert!(residue(&faded) < 0.5 * rms(&tail));
+        assert!(residue(&onset) > 0.91 * rms(&fresh));
+    }
+
+    #[test]
+    fn private_voice_keeps_silence_duration_and_ceiling_at_the_output() {
+        for input in [&[][..], &[0.0], &[0.0; 1_111]] {
+            assert_eq!(master_private(input, MASTER_RATE, Mood::PLAIN), input);
+        }
+        let input = sine(240., 0.16, 2.);
+        let out = master_private(&input, 24_000, Mood::EXCITED);
+        assert!(out.len().abs_diff(2 * input.len()) <= 2);
+        assert!(out.iter().all(|v| v.abs() <= db_to_gain(LIMIT_CEILING_DB) + 1e-5));
+        assert!(rms(&out) > 0.04);
     }
 
     #[test]

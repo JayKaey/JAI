@@ -248,6 +248,8 @@ Short English replies use [Chatterbox Nano](https://huggingface.co/ResembleAI/ch
 ([Q4 ONNX](https://huggingface.co/Masterx/chatterbox-nano-ONNX)). Longer passages, other
 languages and accents use the existing speech engine with [OpenVoice V2](https://github.com/myshell-ai/OpenVoice)
 ([ONNX](https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX)) to carry the tone across.
+The private voice keeps its pitch and plays without simulated room reflections. J.A.I.
+softens the sound trailing each syllable before adjusting the volume.
 Delivery and pronunciation can vary on new sentences. If a model fails, the built-in voice
 can still speak. Choosing a different named voice also bypasses this profile.
 
@@ -824,8 +826,10 @@ all styles" or by name:
   in comic bursts, dealt face down on playing cards and turned as they are sung.
 - Visor and Repulsor (`gui_party_iron.rs`) project Back in Black across a curved visor.
   The camera moves past the reactor's copper coils, glass, blades and metalwork into a
-  wider view of red and gold armour (`party_reactor.rs`, `reactor_mesh.rs`). A narrow
-  reflection travels along each sung line.
+  wider view of red and gold armour (`party_reactor.rs`, `reactor_mesh.rs`). A pair of
+  projectors flank the reactor. The breastplate and articulated gauntlet
+  (`reactor_hologram.rs`) rotate and open up between verses. They settle below the
+  words as a narrow reflection travels along each sung line.
 - Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
   concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
   title cards and end credits between a film's black bars.

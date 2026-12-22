@@ -2,6 +2,8 @@
 //! the block film. The export thread owns its own context and GPU objects.
 #[path = "reactor_mesh.rs"]
 mod model;
+#[path = "reactor_hologram.rs"]
+mod projection;
 
 use super::{world, Cx, Rect};
 use crate::mc_render::{as_bytes, bloom, Fbo, Program, Target, DOWN_FS, SCREEN_VS, UP_FS};
@@ -17,6 +19,7 @@ pub(super) struct Shot {
     pub pose: [f32; 4],  // pitch, yaw, roll, separation
     pub drive: [f32; 4], // time, charge, impulse, heat
     pub stage: [f32; 4], // free of words, standby, solo, projection
+    pub deck: [f32; 4],  // half span, projector height, model scale, deployment
 }
 
 struct Pictures {
@@ -51,6 +54,7 @@ impl Pictures {
 struct Renderer {
     body: Program,
     shadow: Program,
+    hologram: Program,
     light: Fbo,
     down: Program,
     up: Program,
@@ -59,6 +63,7 @@ struct Renderer {
     vertices: glow::Buffer,
     indices: glow::Buffer,
     count: i32,
+    projected: i32,
     pictures: Option<Pictures>,
 }
 
@@ -66,7 +71,14 @@ impl Renderer {
     unsafe fn new(gl: &glow::Context) -> Result<Self, String> {
         let header = if gl.version().is_embedded { "#version 300 es\nprecision highp float;\nprecision highp int;\n" } else { "#version 330 core\n" };
         let mut programs = Vec::new();
-        for (vs, fs) in [(SCREEN_VS, GRADE), (SCREEN_VS, UP_FS), (SCREEN_VS, DOWN_FS), (VERTEX, "void main(){}"), (VERTEX, METAL)] {
+        for (vs, fs) in [
+            (SCREEN_VS, GRADE),
+            (SCREEN_VS, UP_FS),
+            (SCREEN_VS, DOWN_FS),
+            (VERTEX, "void main(){}"),
+            (VERTEX, METAL),
+            (projection::VERTEX, projection::FRAGMENT),
+        ] {
             match Program::new(gl, header, vs, fs) {
                 Ok(p) => programs.push(p),
                 Err(e) => {
@@ -77,7 +89,9 @@ impl Renderer {
                 }
             }
         }
-        let m = model::Mesh::build();
+        let mut m = model::Mesh::build();
+        let count = m.indices.len() as i32;
+        projection::append(&mut m);
         let vao = gl.create_vertex_array()?;
         let vertices = gl.create_buffer()?;
         let indices = gl.create_buffer()?;
@@ -91,6 +105,7 @@ impl Renderer {
         gl.bind_buffer(glow::ELEMENT_ARRAY_BUFFER, Some(indices));
         gl.buffer_data_u8_slice(glow::ELEMENT_ARRAY_BUFFER, as_bytes(&m.indices), glow::STATIC_DRAW);
         Ok(Self {
+            hologram: programs.pop().unwrap(),
             body: programs.pop().unwrap(),
             shadow: programs.pop().unwrap(),
             down: programs.pop().unwrap(),
@@ -100,7 +115,8 @@ impl Renderer {
             vao,
             vertices,
             indices,
-            count: m.indices.len() as i32,
+            count,
+            projected: m.indices.len() as i32 - count,
             pictures: None,
         })
     }
@@ -110,7 +126,7 @@ impl Renderer {
             p.free(gl);
         }
         self.light.free(gl);
-        for p in [self.body, self.shadow, self.down, self.up, self.film] {
+        for p in [self.body, self.shadow, self.hologram, self.down, self.up, self.film] {
             gl.delete_program(p.id);
         }
         gl.delete_vertex_array(self.vao);
@@ -139,6 +155,7 @@ impl Renderer {
             program.f4(gl, "u_pose", shot.pose);
             program.f4(gl, "u_drive", shot.drive);
             program.f4(gl, "u_stage", shot.stage);
+            program.f4(gl, "u_deck", shot.deck);
         };
         gl.disable(glow::SCISSOR_TEST);
         gl.disable(glow::CULL_FACE);
@@ -162,6 +179,13 @@ impl Renderer {
         self.body.i1(gl, "u_shadow", 0);
         gl.draw_elements(glow::TRIANGLES, self.count, glow::UNSIGNED_INT, 0);
         gl.depth_mask(false);
+        if shot.deck[3] > 0.001 {
+            uniforms(&mut self.hologram);
+            gl.enable(glow::BLEND);
+            gl.blend_func(glow::ONE, glow::ONE);
+            gl.draw_elements(glow::TRIANGLES, self.projected, glow::UNSIGNED_INT, self.count * 4);
+            gl.disable(glow::BLEND);
+        }
         gl.disable(glow::DEPTH_TEST);
         bloom(gl, &p.scene, &p.pyramid, &mut self.down, &mut self.up);
         target.bind(gl);
@@ -227,7 +251,7 @@ const VERTEX: &str = r#"
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec3 a_norm;
 layout(location=2) in vec2 a_piece;
-uniform vec4 u_lens, u_pose, u_drive, u_stage;
+uniform vec4 u_lens, u_pose, u_drive, u_stage, u_deck;
 uniform int u_cast;
 out vec3 localPos, worldPos, worldNorm, shadowPos;
 flat out ivec2 piece;
@@ -240,7 +264,17 @@ void main() {
     localPos=p;
     vec2 shift=u_lens.zw;
     float radius=u_lens.y;
-    if(part < 8 || part>=20) {
+    if(part==6) {
+        // A second socket slides out of the side rail for the title shot.
+        p.x-=4.6*(1.-smoothstep(.42,.93,u_stage.w));
+        p.xy*=1.-p.z*.187;
+    } else if(part == 5) {
+        // The projection optics stay level as the rotor banks in its socket.
+        float scale=mix(.177,.439,f);
+        p.xy=vec2(p.x*u_deck.x/2.29,u_deck.y+(p.y+.985)*scale);
+        p.xy*=1.-p.z*.187;
+        radius=1.; shift=vec2(0.);
+    } else if(part < 8 || part>=20) {
         float rot=u_pose.z;
         if(part>=20){
             float iris=smoothstep(.12,.95,u_drive.y);
@@ -284,7 +318,7 @@ void main() {
     worldPos=p;
     shadowPos=vec3((p.xy+vec2(.94,-.77)*p.z)*.58,-.68*p.z);
     if(u_cast==1){
-        gl_Position=part<8||part>=20?vec4(shadowPos,1.):vec4(3.,3.,1.,1.);
+        gl_Position=part<5||part>=20?vec4(shadowPos,1.):vec4(3.,3.,1.,1.);
         return;
     }
     float w=1.-p.z*.187;
@@ -442,7 +476,15 @@ void main(){
         base+=k*peak((p.y+.35*p.x-.21*sin(t*.3))/.3)*.22;
     }
     if(mat==6) base=mix(base,k*diffuse,.63);
-    if(!shell) {
+    if(piece.y==5||piece.y==6){
+        float falloff=peak((abs(p.x)-2.29)*2.65)*peak((p.y+.97)*4.7);
+        float edge=peak((p.y+1.732-.195*abs(p.x))*7.);
+        float sweep=peak(5.*(abs(p.x)-1.44-1.24*sin(.73*t)));
+        float glint=pow(1.-abs(n.z),2.)+.82*pow(abs(n.y),5.);
+        base+=k*(.055+.134*edge+.36*sweep*(.225+glint)+.19*glint);
+        base+=azure*(.25+.75*hot)*(k+vec3(.082))*(.92*falloff+.083*edge+.49*glint);
+        base*=.53+.47*smoothstep(-.79,-.08,p.z);
+    }else if(!shell) {
         float shadow=direct(n);
         base*=.14+.86*shadow;
         // Light reflected from the ring of glass and the recessed optic.
