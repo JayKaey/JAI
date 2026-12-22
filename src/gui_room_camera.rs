@@ -489,7 +489,8 @@ fn room_object_highlight_enlarges_small_targets_on_the_correct_feed_without_cove
     let mut panel = Panel::new(&Vault::in_memory());
     let mut stage = Stage::new(vec2(800., 840.));
     let frame = stage.frames(4, &mut |ctx| {
-        egui::Window::new("locate").title_bar(false).fixed_pos(pos2(20.,20.)).fixed_size(vec2(740.,770.)).show(ctx, |ui| {
+        // Measure the exact highlight colour after the window entrance.
+        egui::Window::new("locate").fade_in(false).title_bar(false).fixed_pos(pos2(20.,20.)).fixed_size(vec2(740.,770.)).show(ctx, |ui| {
             let views = std::array::from_fn(|i| Some(camera::View {
                 image:Some(image.clone()), status:"Live".into(),
                 marks: if i == FRONT { vec![camera::Mark { class:"mouse", label:"mouse".into(), id:2, score:0.91, hits:4,
