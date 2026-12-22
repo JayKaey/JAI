@@ -13,7 +13,7 @@ pub(super) fn name(title: &str) -> &str {
 
 /// The title as a block of lines about `at`, in the song's letters, every other line in the
 /// colour of the words gone by.
-fn title(cx: &mut Cx, words: &str, at: Vec2, wide: f32, high: f32) {
+pub(super) fn title(cx: &mut Cx, words: &str, at: Vec2, wide: f32, high: f32) {
     let face = cx.face();
     let words: Vec<&str> = words.split_whitespace().collect();
     // (In seven pieces at most.)

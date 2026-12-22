@@ -22,6 +22,7 @@ pub(super) fn paint(cx: &mut Cx, backdrop: Backdrop) {
         Backdrop::Night => super::sleep::night(cx),
         Backdrop::Stripes => super::march::stripes(cx),
         Backdrop::Rhapsody => super::rhapsody::sky(cx),
+        Backdrop::Verity => super::verity::story(cx),
         Backdrop::Jungle => super::jungle::jungle(cx),
         Backdrop::Room => super::room::room(cx),
         Backdrop::Speed => super::pulse::speed(cx),

@@ -94,6 +94,7 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-22",
         name: "Private voice, object tracking and music videos",
         entries: &[
+            new("A story for It's me, It's Verity", "A paper bird asks a talking radio a question. Then the radio starts asking its own.", "party_lyrics_verity"),
             better_see("A gentler voice", "The natural mix softens the treble and lets quiet syllables fade more gently.", "private_voice"),
             better_see("Bohemian Rhapsody", "Follow a path of piano keys into a storm and watch the stars form a crown as the song ends.", "party_lyrics_shows"),
             new("Twelve more shows for Focus", "Party Lyrics now has a show for all 84 songs, from N.I.B. to War Machine.", "party_lyrics_focus"),
@@ -1531,6 +1532,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "While the party lyrics show, a word does what it says as it is sung: fire burns, cold freezes over, rain falls through its own letters, love beats like a heart, money lets coins fall, and broken cracks until its pieces drift apart. Names bring who they name: the Green Goblin on its glider, a fairy, a dragon, a king's crown, Spider-Man's web. The sun rises behind its word, the moon fills, the world turns. Batman stands in his searchlight, a billionaire on gold bars with banknotes sailing down, each of the seven sins has its own picture, and a word that names a colour glows in it. A grave rises behind \"grave\", and \"dead\" beats on a heart monitor until it flatlines. There are 73 such effects, for English and German words, and they work in nearly every style: under Tide's water and in Stardust the pictures stay away. A word that is held long stretches and echoes, and one that is said again leans the other way.",
         say: &["Jay, party lyrics with effects.", "Jay, party lyrics effects off.", "Jay, turn the lyrics effects on.", "Jay, Party-Songtext ohne Effekte."],
         know: "E switches them while the party lyrics show, and so does \"Party lyrics effects\" under LOOK in the settings. He goes by the word alone: he does not know what the line means by it.",
+    },
+    Explanation {
+        id: "party_lyrics_verity",
+        title: "A story for It's me, It's Verity",
+        what: "Play It's me, It's Verity by Horror Skunx and open Party Lyrics in changing styles. The paper bird opens its beak for one voice and the radio dial lights up for the other. Paris unfolds over the river, a calf calls back and the house goes dark one window at a time. Watch those windows when the counting starts again.",
+        say: &["Jay, party lyrics in changing styles."],
+        know: "Pausing holds the picture. Skipping through the song turns to the matching page. The story also plays in the exported video.",
     },
     Explanation {
         id: "party_lyrics_focus",

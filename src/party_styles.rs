@@ -494,6 +494,8 @@ pub enum Backdrop {
     Stripes,
     /// A flight through the stars, a storm and the falling stage.
     Rhapsody,
+    /// A paper bird, a talking radio and a house that listens.
+    Verity,
     /// Fronds at the edges, a neon city glowing through the leaves, eyes in the dark.
     Jungle,
     /// A bright empty room in perspective whose floor slides slowly away.
@@ -520,6 +522,13 @@ pub enum Backdrop {
     Cinema,
     /// A scene the kit draws from the song's recipe (`party_scenes`, by its show's title).
     Scene(&'static str),
+}
+
+impl Backdrop {
+    /// These shows supply the camera, lettering and transitions between vocal lines.
+    pub(crate) fn continuous(self) -> bool {
+        matches!(self, Self::Rhapsody | Self::Verity)
+    }
 }
 
 /// The shape of a song's text area. Only the bell needs the words beside it.

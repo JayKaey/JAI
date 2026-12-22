@@ -51,7 +51,7 @@ macro_rules! own {
 }
 
 /// Songs with their own staging.
-pub const SHOWS: [Show; 25] = [
+pub const SHOWS: [Show; 26] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
@@ -87,6 +87,7 @@ pub const SHOWS: [Show; 25] = [
     own!("entersandman", "metallica", NIGHTMARE, Sand, Constellation, Stardust, Night, Fade),
     own!("sevennationarmy", "whitestripes", TRICOLOUR, March, Blocks, Stomp, Stripes, Slide),
     own!("bohemianrhapsody", "queen", RHAPSODY, Aria, Constellation, Constellation, Rhapsody, Fade),
+    own!("itsmeitsverity", "horrorskunx", VERITY, Vinyl, Hinge, Hinge, Verity, Fade),
     own!("welcometothejungle", "gunsnroses", JUNGLE, Vines, Swing, Rush, Jungle, Drop),
     own!("virtualinsanity", "jamiroquai", WHITE_ROOM, Floor, Glide, Hinge, Room, Slide),
     own!("kickstartmyheart", "motleycrue", REDLINE, Pulse, Rush, Recoil, Speed, Closer),
@@ -99,6 +100,12 @@ pub const SHOWS: [Show; 25] = [
     own!("loser", "tameimpala", WEB, Comic, Slant, Prism, Rooftops, Slide),
     own!("whativedone", "linkinpark", CREDITS, Credits, Glide, FollowFocus, Cinema, Fade, Cinema),
 ];
+
+/// Lamplight on cream paper, blue-green shadows and the red of the recording eye.
+const VERITY: Look = crate::party_scenes::look(
+    0xFFD66C, 0xFFF4D9, 0xABD9DB, 0xFF7763, 0x150F21, 0x492337,
+    [0x42E6CC, 0xFFB559, 0xD95345], 0x090D1D, Air::Plain, Type::Retro,
+);
 
 /// Fire: yellow-hot words, red ones gone by, on embers.
 const FIRE: Look = Look {
@@ -493,7 +500,7 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
         let own = last.or_else(|| shots.get(cue % shots.len().max(1)).copied()).map_or(Kind::Reel, |s| s.0);
         // Keep a turn for the automatic mix. For a fast line, try its companion
         // before falling back to the mix's steady styles.
-        let scheduled = if show.backdrop == Some(Backdrop::Rhapsody) {
+        let scheduled = if show.backdrop.is_some_and(Backdrop::continuous) {
             // Call and answer on every turn, even during the fast exchanges.
             true
         } else if directed {
@@ -592,7 +599,7 @@ mod tests {
         behind.sort_by_key(|b| format!("{b:?}"));
         behind.dedup();
         assert_eq!((own.len(), behind.len()), (styles, backdrops), "a style or a backdrop is shared");
-        assert_eq!(backdrops, 24);
+        assert_eq!(backdrops, SHOWS.len() - 1, "only Fairy draws a world instead");
     }
 
     #[test]

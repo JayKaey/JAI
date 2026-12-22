@@ -858,6 +858,13 @@ solo breaks the path apart, lightning crosses the opera section and the sky turn
 before the stars form a crown. The words stay centred and a point of light crosses the
 word being sung. Pausing freezes the scene. Seeking takes you straight to the matching
 moment. Exports use the same timing and scenery.
+
+In *It's me, It's Verity* by Horror Skunx, a paper bird asks a flower-shaped radio
+questions. A tower unfolds over Paris and a calf answers beside a windmill. Then the
+radio starts asking questions of its own. Watch the windows on the two counts.
+The bird's beak and the tuning dial follow the two voices, even when they share a line.
+The pages turn with the song, including when you pause, skip ahead or export the video.
+
 Choosing a style by name still pins it. “Party lyrics in changing styles” restores the
 automatic show. Each show keeps its colours, backdrop (`gui_party_backdrops.rs`), type
 and placement. Highway to Hell (AC/DC) is struck white-hot beside a road to a
