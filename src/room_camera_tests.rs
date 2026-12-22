@@ -51,8 +51,11 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
     assert!(!is_stop("stop watching a download"));
     for action in ["watch", "preview", "follow", "find", "aim"] {
         let args = json!({"action":action,"target":"me"});
-        assert!(!crate::tools::only_looks(TOOL, &args));
-        assert!(crate::ask_first::question("watch", TOOL, &args).is_some());
+        assert!(!crate::tools::only_looks(TOOL, &args), "{action}");
+        assert!(crate::ask_first::question("watch", TOOL, &args).is_some(), "{action}");
+    }
+    for action in ["describe", "status", "setup"] {
+        assert!(crate::tools::only_looks(TOOL, &json!({"action":action})), "{action}");
     }
     assert!(crate::smart_home::guarded());
     assert!(crate::kit::acts_for_whoever_speaks(TOOL));

@@ -48,6 +48,7 @@ pub fn is_open() -> bool {
 
 pub fn open() {
     OPEN.store(true, Ordering::Release);
+    crate::hud_dock::restore(TOOL);
     crate::gui::show();
 }
 

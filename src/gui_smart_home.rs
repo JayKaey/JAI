@@ -202,6 +202,7 @@ impl Setup {
                         }
                     }
                     if let Some(selection) = home.devices.get_mut(id) {
+                        ui.label("Spoken name");
                         text_field(ui, &mut selection.name, "Spoken name");
                         if d.domain() == "switch" {
                             hud::toggle(ui, &mut selection.lamp, "Controls a light (include in “all lights”)");
@@ -240,20 +241,20 @@ async fn smart_home_hub_uses_a_masked_field_and_fits_long_discovery_names() {
     let mut home = Home::connection(&[], Kind::Shelly, "192.168.10.8", "").unwrap();
     setup.address = home.url.clone();
     setup.token = "fake-secret".into();
-    setup.nearby.insert(home.url.clone(), "shelly.fixture".repeat(12));
     let device: Device = serde_json::from_value(serde_json::json!({"entity_id":"switch.desk","state":"off","attributes":{"friendly_name":"Desk lamp"}})).unwrap();
     home.devices.insert(device.entity_id.clone(), Selection { name: "Desk lamp".into(), lamp: true });
     setup.found = Some((home, vec![device]));
     for width in [540., 400.] {
-        let mut stage = Stage::new(egui::vec2(width + 80., 720.));
+        setup.nearby.insert(setup.address.clone(), if width < 500. { "shelly.fixture".repeat(12) } else { "shelly1minig3-desk.local".into() });
+        let mut stage = Stage::new(egui::vec2(width + 54., 465.));
         let frame = stage.frames(4, &mut |ctx| {
-            egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20., 20.)).fixed_size(egui::vec2(width, 660.)).show(ctx, |ui| {
+            egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20., 20.)).fixed_size(egui::vec2(width, 405.)).show(ctx, |ui| {
                 setup.show(ui, &vault, &Handle::current());
             });
         });
         stage.raster(&frame).save(&format!("hub_smart_home_{width}"));
         assert!(frame.find_text("fake-secret").is_empty());
-        for text in ["Desk lamp", "Controls a light", "Local address", "1 of 1"] {
+        for text in ["Desk lamp", "Controls a light", "Local address", "1 of 1", "Spoken name"] {
             assert!(!frame.find_text(text).is_empty(), "{text} at {width}");
         }
         assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width}");

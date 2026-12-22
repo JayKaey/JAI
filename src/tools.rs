@@ -337,6 +337,10 @@ pub const ONLY_ASKED: &str = "Nothing was done: Sir asked a question and gave no
 /// What a plain question may use ("should I close Firefox?" once closed it): what only reads,
 /// works something out or shows it. A tool with actions goes by the action.
 pub fn only_looks(name: &str, args: &Value) -> bool {
+    // Finding something in the room can turn the camera motor.
+    if name == crate::room_camera::TOOL {
+        return crate::kit::only_looks(name, args);
+    }
     const BY_NAME: &[&str] = &["check_", "diagnose_", "find_", "get_", "inspect_", "list_", "lookup_", "read_", "recall_", "search_", "show_", "suggest_", "summarize_"];
     const LOOKING: &[&str] = &["chemistry_helper", "pop_up_ui_card", "run_executive_briefing", "run_sandbox_calculation_or_script", "spawn_topic_knowledge_workspace", "stress_test_idea_or_code", "thermal_advisor"];
     const READ_ACTIONS: &[&str] = &["check", "describe", "due", "find", "get", "history", "info", "list", "overview", "query", "read", "recap", "recent", "recommend", "report", "search", "show", "stats", "status", "summary", "view"];

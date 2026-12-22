@@ -7,7 +7,7 @@ use futures_util::StreamExt;
 use reqwest::{Client, Url};
 use retina::client::{Credentials, Session, SessionOptions, SetupOptions, Transport};
 use retina::codec::{CodecItem, FrameFormat};
-use rust_h264::{decoder::OrderedDecoder, nal};
+use rust_h264::{decoder::Decoder, nal};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 use tokio_util::sync::CancellationToken;
@@ -37,8 +37,7 @@ fn picture(f: rust_h264::decoder::Frame) -> Result<ColorImage, String> {
     Ok(ColorImage { size: [w.div_ceil(step), h.div_ceil(step)], pixels })
 }
 
-fn decode(decoder: &mut OrderedDecoder, bytes: &[u8]) -> Result<Option<ColorImage>, String> {
-    let mut latest = None;
+fn decode(decoder: &mut Decoder, bytes: &[u8]) -> Result<Option<ColorImage>, String> {
     for unit in nal::parse_annex_b(bytes) {
         if unit.nal_unit_type == nal::NalUnitType::Sps {
             let s = nal::parse_sps_info(&unit).map_err(|_| VIDEO)?;
@@ -46,11 +45,11 @@ fn decode(decoder: &mut OrderedDecoder, bytes: &[u8]) -> Result<Option<ColorImag
                 return Err(VIDEO.into());
             }
         }
-        for f in decoder.decode_nal(&unit).map_err(|_| VIDEO)? {
-            latest = Some(f);
-        }
+        decoder.decode_nal(&unit).map_err(|_| VIDEO)?;
     }
-    latest.map(picture).transpose()
+    // Retina supplies a complete access unit. Finish its last slice here so a live
+    // picture never waits in a display-order queue for the next keyframe.
+    decoder.flush().map(picture).transpose()
 }
 
 async fn connect(camera: &Tapo, port: u16) -> Result<retina::client::Demuxed, String> {
@@ -71,18 +70,31 @@ pub(super) async fn receive(camera: &Tapo, frames: &watch::Sender<Option<Frame>>
 
 async fn stream(mut video: retina::client::Demuxed, frames: &watch::Sender<Option<Frame>>) -> Result<(), String> {
     let mut decoder = None;
+    let start = Instant::now();
+    let mut offset = f64::INFINITY;
+    let mut shown = i64::MIN;
     let mut deadline = tokio::time::Instant::now() + Duration::from_secs(8);
     loop {
         let item = tokio::time::timeout_at(deadline, video.next()).await.map_err(|_| OFFLINE)?.ok_or(OFFLINE)?.map_err(|_| OFFLINE)?;
         let CodecItem::VideoFrame(data) = item else { continue };
+        let timestamp = data.timestamp();
+        // Compare the camera clock with our fastest arrival. After a stall, skip the
+        // backlog and reacquire a fresh keyframe before the motor can follow anything.
+        let delay = start.elapsed().as_secs_f64() - timestamp.elapsed_secs();
+        offset = offset.min(delay);
+        let lag = delay - offset;
+        if lag > 0.8 {
+            decoder = None;
+            continue;
+        }
         if data.loss() != 0 {
             decoder = None;
         }
         if decoder.is_none() && !data.is_random_access_point() {
             continue;
         }
-        let at = Instant::now();
-        let mut current = decoder.take().unwrap_or_else(OrderedDecoder::new);
+        let at = Instant::now() - Duration::from_secs_f64(lag);
+        let mut current = decoder.take().unwrap_or_else(Decoder::new);
         let (next, image) = tokio::task::spawn_blocking(move || {
             let image = decode(&mut current, data.data());
             (current, image)
@@ -90,7 +102,8 @@ async fn stream(mut video: retina::client::Demuxed, frames: &watch::Sender<Optio
         .await
         .map_err(|_| VIDEO)?;
         decoder = Some(next);
-        if let Some(image) = image? {
+        if let Some(image) = image?.filter(|_| timestamp.timestamp() > shown) {
+            shown = timestamp.timestamp();
             deadline = tokio::time::Instant::now() + Duration::from_secs(5);
             frames.send_replace(Some(Frame { image: image.into(), at }));
         }
@@ -307,13 +320,12 @@ mod tests {
                 let response = format!("RTSP/1.0 200 OK\r\nCSeq: {seq}\r\n{fields}");
                 socket.get_mut().write_all(response.as_bytes()).await.unwrap();
             }
-            for i in 1u8..=3 {
-                let mut frame = vec![b'$', 0, 0, (12 + IDR.len()) as u8, 0x80, 0xe0, 0, i];
-                frame.extend((u32::from(i) * 18000).to_be_bytes());
-                frame.extend(0x12345678u32.to_be_bytes());
-                frame.extend(IDR);
-                socket.get_mut().write_all(&frame).await.unwrap();
-            }
+            // Only a single picture. Waiting for the next keyframe would leave us blank.
+            let mut frame = vec![b'$', 0, 0, (12 + IDR.len()) as u8, 0x80, 0xe0, 0, 1];
+            frame.extend(18000u32.to_be_bytes());
+            frame.extend(0x12345678u32.to_be_bytes());
+            frame.extend(IDR);
+            socket.get_mut().write_all(&frame).await.unwrap();
         });
         let (send, mut receive) = watch::channel(None);
         let task = tokio::spawn(async move {

@@ -71,15 +71,19 @@ impl Panel {
     fn settings(&mut self, ui: &mut Ui, vault: &Vault, devices: &[String]) -> Option<Value> {
         let mut order = None;
         hud::titled_plate(ui, "Room view", "01  /  TAPO", |ui| {
-            super::muted(ui, "Optional. Create a camera account in the Tapo app under Advanced Settings. Use a trusted local network.");
-            ui.horizontal_wrapped(|ui| {
-                let address = hud::slot(ui, egui::TextEdit::singleline(&mut self.address).hint_text("Camera IP").desired_width(165.));
-                let user = hud::slot(ui, egui::TextEdit::singleline(&mut self.username).hint_text("Camera username").desired_width(165.));
+            super::muted(ui, "Optional. In the Tapo app, open Advanced Settings and create a Camera Account. Use a trusted local network.");
+            ui.columns(2, |cols| {
+                let width = cols[0].available_width().min(300.);
+                cols[0].label("Local camera IP");
+                let address = hud::slot(&mut cols[0], egui::TextEdit::singleline(&mut self.address).hint_text("192.168.10.8").desired_width(width));
+                cols[1].label("Camera username");
+                let user = hud::slot(&mut cols[1], egui::TextEdit::singleline(&mut self.username).desired_width(width));
                 if address.changed() || user.changed() {
                     self.password.clear();
                 }
             });
             let stored = self.saved.tapo.as_ref().is_some_and(|t| t.ip.to_string() == self.address && t.user == self.username);
+            ui.label("Camera password");
             super::integrations::secret_field(ui, &mut self.password, stored);
             ui.horizontal_wrapped(|ui| {
                 hud::toggle(ui, &mut self.hd, "High resolution");
@@ -309,6 +313,9 @@ pub(super) fn show(ctx: &egui::Context, panel: &mut Option<Panel>, tools: &ToolC
         return;
     }
     let vault = tools.pim.config().vault();
+    if panel.as_ref().is_some_and(|p| p.was_live) && !camera::watching() {
+        *panel = Some(Panel::new(vault));
+    }
     let panel = panel.get_or_insert_with(|| {
         if !crate::smart_home::guarded() {
             crate::camera_feed::refresh_devices();
@@ -322,9 +329,6 @@ pub(super) fn show(ctx: &egui::Context, panel: &mut Option<Panel>, tools: &ToolC
                 panel.was_live = true;
                 order = panel.live(ui, snapshot);
             } else {
-                if panel.was_live {
-                    *panel = Panel::new(vault);
-                }
                 order = panel.settings(ui, vault, &crate::camera_feed::devices());
             }
             if !panel.message.is_empty() {
@@ -352,10 +356,10 @@ fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
     panel.usb = Some("USB webcam".into());
     let t = holo::theme();
     let image = Arc::new(ColorImage::new([320, 180], t.glass()));
-    for (width, live) in [(740., false), (400., false), (740., true), (400., true)] {
-        let mut stage = Stage::new(vec2(width + 80., 1100.));
+    for (width, height, live) in [(740., 430., false), (400., 500., false), (740., 540., true), (400., 880., true)] {
+        let mut stage = Stage::new(vec2(width + 54., height));
         let frame = stage.frames(4, &mut |ctx| {
-            egui::Window::new("room").title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(width, 1040.)).show(ctx, |ui| {
+            egui::Window::new("room").title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(width, height - 60.)).show(ctx, |ui| {
                 if live {
                     let views = std::array::from_fn(|i| {
                         Some(camera::View {
@@ -387,7 +391,7 @@ fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
         assert!(frame.find_text("fake-secret").is_empty());
         assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width}, live {live}");
         assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width}, live {live}");
-        for key in if live { ["Local recognition", "Posture", "Face the camera"] } else { ["USB webcam", "192.168.10.8", "Video stays"] } {
+        for key in if live { ["Local recognition", "Posture", "Face the camera", "Hide preview"] } else { ["USB webcam", "192.168.10.8", "Video stays", "Camera password"] } {
             assert!(!frame.find_text(key).is_empty(), "{key} at {width}");
         }
     }
