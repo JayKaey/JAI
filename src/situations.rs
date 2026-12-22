@@ -136,6 +136,7 @@ pub fn indirect(text: &str) -> bool {
         && !uncertain(text)
         && !REPORT.is_match(&s)
         && !crate::intents::only_asks(text)
+        && crate::later::clause(text).is_none()
         && (!s.starts_with("wenn ") || s.starts_with("wenn ich doch"))
         && (["i need ", "i want ", "ich brauche ", "ich möchte "].iter().any(|lead| s.starts_with(lead)) || !crate::examples::asks_a_deed(text))
 }
@@ -596,6 +597,16 @@ mod tests {
         assert_eq!(probe("quiet"), "Shall I quiet things down, Sir?");
         assert_eq!(probe("break"), "Shall I pause that for a moment, Sir?");
         assert!(!probe("bedtime").contains("Lyrics"));
+    }
+
+    #[test]
+    fn a_future_plan_is_not_an_invitation_to_act_now() {
+        for remark in ["I'm heading to bed in 20 minutes", "I will be back in half an hour", "Ich gehe schlafen um 22 Uhr"] {
+            assert!(!indirect(remark), "{remark}");
+            assert!(parse(remark).is_none(), "{remark}");
+        }
+        assert_eq!(parse("I'll be right back in a minute"), Some(json!({"action":"break"})));
+        assert!(indirect("There's a delivery person at my door"));
     }
 
     #[test]

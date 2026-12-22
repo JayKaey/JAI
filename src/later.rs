@@ -520,6 +520,7 @@ const TIME_IS_THEIRS: &[&str] = &[
 /// message or a search holds whatever Sir said, a time too: those are understood as they stand.)
 const NAMES: &[(&str, &[&str])] = &[
     ("control_music", &["song_name", "playlist_name", "artist_name", "album_name"]),
+    (crate::youtube::TOOL, &["topic", "exclude"]),
     ("open_application", &["app_name"]),
     ("close_application", &["app_name"]),
     ("is_app_running", &["app_name"]),
@@ -611,6 +612,9 @@ pub fn order(text: &str) -> Option<Value> {
 
 fn decide(text: &str, found: &Clause) -> Option<Value> {
     let rest = found.rest.as_str();
+    // A time in a personal update belongs to the speaker. "I'll be back in
+    // half an hour" never asks for a media pause half an hour from now.
+    let order = |tool: &str| !matches!(tool, TOOL | crate::situations::TOOL);
     // A plain question never changes anything, and the PC's power has its own dialogue, with
     // its double check ("shut down my PC in ten minutes" is asked about now, as it always was).
     if crate::intents::only_asks(text) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
@@ -626,7 +630,7 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
         if !found.leads {
             return None;
         }
-        let all_orders = crate::compound_planner::plan(rest, &ctx).is_some_and(|plan| plan.privacy.is_none() && plan.calls.len() >= 2 && plan.calls.iter().all(|call| call.tool != TOOL));
+        let all_orders = crate::compound_planner::plan(rest, &ctx).is_some_and(|plan| plan.privacy.is_none() && plan.calls.len() >= 2 && plan.calls.iter().all(|call| order(call.tool)));
         // (Its first order with the time in front may be something understood as a whole:
         // "in 20 minutes stop the music and close the board" sets the sleep timer.)
         let first_with_time = crate::compound_planner::clauses(text).into_iter().next().map(|(clause, _)| clause).unwrap_or_default();
@@ -636,7 +640,7 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
         return Some(found.when.args(rest));
     }
     // Without the clause it must be an order the fast path reads …
-    if !matches!(reading(rest), Reading::Call(ref tool, _) if tool != TOOL) {
+    if !matches!(reading(rest), Reading::Call(ref tool, _) if order(tool)) {
         return None;
     }
     // … and with it, nothing that is understood as it stands.
@@ -1256,6 +1260,8 @@ mod tests {
         for (said, want) in [
             // What Sir said on 2026-11-13: the music rule had taken the clause for the song's name.
             ("Play music in one minute.", secs("Play music", 60)),
+            ("Play me some YouTube in ten minutes", secs("Play me some YouTube", 600)),
+            ("Play a video about space on YouTube in one minute", secs("Play a video about space on YouTube", 60)),
             ("close the board at 18:30", clock("close the board", "18:30", false)),
             ("In ten minutes show the briefing", secs("show the briefing", 600)),
             ("Spiel in einer Minute Musik", secs("Spiel Musik", 60)),
@@ -1312,6 +1318,10 @@ mod tests {
             "at 7 pm there is a show on TV",
             "the train leaves in ten minutes",
             "I will be back in half an hour",
+            "I'll be right back in a minute",
+            "I'm going to bed in 20 minutes",
+            "In ten minutes I'm taking a call",
+            "Ich gehe schlafen um 22 Uhr",
             "we could go for a walk in an hour",
             // A setting with a number is no time.
             "set the volume at 5",
