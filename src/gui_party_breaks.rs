@@ -43,15 +43,13 @@ fn still(cx: &mut Cx, s: &Scene, since: f32) {
     singer(cx, Face::Wide, &s.artist.to_uppercase(), vec2(0.0, 190.0), 42.0, 1.2 * wide);
 }
 
-/// A scene of the kit carries the break: its title stands low, small, on a pool of dark of its
-/// own, so no skyline, crowd or ring behind it muddles it.
+/// A scene keeps its horizon clear. Let the title use the song's lettering and wrap above
+/// the artist, with a soft shadow where it crosses a bright sky.
 fn caption(cx: &mut Cx, s: &Scene) {
-    let (title, sung) = (name(s.title), rgb(cx.look.sung));
-    let size = 54.0f32.min(cx.half.x * 1.5 / text(Face::Bold, title).width.max(0.1));
-    let (c, wide, u) = (cx.mid + vec2(0.0, 0.62 * cx.half.y + 0.3 * size) * cx.u, text(Face::Bold, title).width * size, cx.u);
-    cx.out.haze(holo::a(Color32::BLACK, 0.6 * cx.fade), &|x| super::backdrops::ellipse(c, vec2(0.62 * wide + size, 1.3 * size) * (0.4 + 0.9 * x) * u, 24));
-    cx.line(Face::Bold, title, vec2(0.0, 0.62 * cx.half.y), [size, 1.0, 0.0, 0.5], sung);
-    singer(cx, Face::Bold, s.artist, vec2(0.0, 0.62 * cx.half.y + size * 0.95), size * 0.5, cx.half.x * 1.8);
+    let (mid, r) = (cx.mid, vec2(cx.half.x, 340.0) * cx.u);
+    cx.out.haze(holo::a(rgb(cx.look.ground), 0.72 * cx.fade), &|x| super::backdrops::ellipse(mid, r * (0.35 + 0.8 * x), 24));
+    title(cx, name(s.title), vec2(0.0, -66.0), cx.half.x * 1.44, 244.0);
+    singer(cx, Face::Wide, &s.artist.to_uppercase(), vec2(0.0, 134.0), 43.0, cx.half.x * 1.54);
 }
 
 /// What stands while nothing is sung: the title, and the way to the next words.

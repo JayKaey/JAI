@@ -189,6 +189,7 @@ pub(super) fn cinema(cx: &mut Cx) {
         let s = px * (0.4 + 0.4 * rnd(a, 73));
         cx.out.fill(&[on(x - s, y - s), on(x + s, y - s), on(x + s, y + s), on(x - s, y + s)], holo::a(Color32::WHITE, 0.012 + 0.02 * rnd(a, 74)));
     }
+    scenery::paint(cx, crate::party_scenes::Scenery::Film, [white, smoke], 0.65);
     // (The bars, solid.)
     let bar = |y0: f32, y1: f32| [on(-half.x - 4.0, y0), on(half.x + 4.0, y0), on(half.x + 4.0, y1), on(-half.x - 4.0, y1)];
     cx.out.fill(&bar(-half.y - 4.0, -h), Color32::BLACK);

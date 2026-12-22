@@ -416,6 +416,7 @@ fn draw(cx: &mut Cx, layer: &Layer, s: f32, f: &Feel, i: usize) {
         Paint::Castle { horizon, height, seed } => castle(cx, horizon, height, seed, [a, b], alpha),
         Paint::Marble { veins } => marble(cx, veins, [a, b], alpha, salt),
         Paint::Truss { lamps } => truss(cx, lamps, [a, b], alpha),
+        Paint::Set(set) => scenery::paint(cx, set, [a, b], alpha),
     }
 }
 

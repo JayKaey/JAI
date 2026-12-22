@@ -129,7 +129,7 @@ fn light(cx: &Cx) -> (f32, f32, f32) {
     use crate::party_styles::Part;
     let t = cx.t;
     let part = cx.score.part(t);
-        let (lamp, swing) = match part {
+    let (lamp, swing) = match part {
         Part::Intro { left } => ((0.3 + 0.7 * smooth(1.0 - left.min(8.0) / 8.0)), 0.0),
         Part::Verse => (0.7, 0.0),
         Part::Chorus => (1.0, 0.0),
@@ -171,6 +171,7 @@ pub(super) fn ring(cx: &mut Cx) {
         _ => 0.2,
     };
     cx.ground(rgb(cx.look.ground));
+    scenery::paint(cx, crate::party_scenes::Scenery::Seats, [white, warm], 0.41 + 0.22 * lamp);
     // (The stripes: along the top and down both sides, a band of light walking across them.)
     let bar = (t / 32.0).fract() * 2.5 - 1.25;
     // (A narrow screen has fewer and slimmer ones.)

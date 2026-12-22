@@ -111,8 +111,23 @@ pub(super) fn blast(cx: &mut Cx) {
     let [fire, red, gold] = cx.look.glow.map(rgb);
     let sung = rgb(cx.look.sung);
     let power = feel(cx, t);
-    let wall = Color32::from_rgb(70, 66, 64);
+    let wall = holo::mix(rgb(cx.look.ground), rgb(cx.look.past), 0.12);
     cx.ground(wall);
+    // Light leaks out through the fractured concrete beside the crates.
+    for s in [-1.0, 1.0] {
+        let base = vec2(s * half.x * 0.85, half.y * 0.82);
+        cx.out.haze(holo::a(fire, 0.45), &|r| ellipse(on(base), half * vec2(0.54, 1.25) * r * u, 24));
+        for i in 0..5 {
+            let dir = Vec2::angled(-0.88 - i as f32 * 0.36);
+            let path = std::array::from_fn::<_, 15, _>(|j| {
+                let f = j as f32 / 14.0;
+                let crack = dir * (0.32 + 0.66 * rnd(i, 3)) * f + dir.rot90() * (rnd(i * 15 + j, 4) - 0.5) * 0.085;
+                on(base + crack * vec2(s, 1.0) * half.y.min(half.x))
+            });
+            cx.out.stroke(&path, false, 9.0 * u, holo::a(Color32::BLACK, 0.72));
+            cx.out.stroke(&path, false, 2.8 * u, holo::a(fire, 0.55 + 0.27 * (t * 0.42 + i as f32).sin()));
+        }
+    }
     // (Panels of poured concrete: seams, and a dark edge all round.)
     let seam = holo::a(Color32::BLACK, 0.35);
     let step = half.y * 0.8;
@@ -123,7 +138,6 @@ pub(super) fn blast(cx: &mut Cx) {
     for y in [-0.45 * half.y, 0.3 * half.y] {
         cx.out.stroke(&[on(vec2(-half.x, y)), on(vec2(half.x, y))], false, 1.6 * u, seam);
     }
-    cx.out.haze(holo::a(Color32::BLACK, 0.4), &|x| ellipse(on(Vec2::ZERO), vec2(half.x * (2.2 - 0.9 * x), half.y * (2.2 - 0.9 * x)) * u, 32));
     // (The fuse: from the top left to the bottom right; burnt behind the spark, whole before it.)
     let total = cx.score.phrases.last().map_or(180.0, |p| p.until).max(30.0);
     let (a, b) = (vec2(-half.x, -half.y), vec2(half.x, half.y - 54.0));
@@ -133,6 +147,13 @@ pub(super) fn blast(cx: &mut Cx) {
     cx.out.stroke(&path(spark, 1.0), false, 6.0 * u, holo::a(Color32::from_gray(150), 0.5));
     cx.out.stroke(&path(0.0, spark), false, 3.4 * u, holo::a(Color32::BLACK, 0.5));
     let head = on(cord(spark));
+    // A spray of cinders follows the moving tip, with each arc falling under gravity.
+    for i in 0..18 {
+        let age = (t * (0.58 + 0.31 * rnd(i, 2)) + rnd(i, 9)).fract();
+        let v = Vec2::angled(-0.2 - 2.8 * rnd(i, 5)) * (62.0 + 92.0 * rnd(i, 6));
+        let pos = |f: f32| head + (v * f + vec2(0.0, 192.0 * f * f)) * u;
+        cx.out.stroke(&[pos(age), pos((age - 0.075).max(0.0))], false, 2.9 * u, holo::a(holo::mix(gold, red, age), 0.95 * (1.0 - age)));
+    }
     cx.out.haze(holo::a(gold, 0.4), &|s| haze_ring(head, (8.0 + 40.0 * s) * u));
     cx.out.fill(&circle(head, 5.0 * u), holo::a(holo::mix(sung, Color32::WHITE, 0.5), 1.0));
     // (The band of hazard stripes along the floor.)

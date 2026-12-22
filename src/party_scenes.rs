@@ -31,6 +31,8 @@ mod g;
 mod h;
 #[path = "party_scenes_i.rs"]
 mod i;
+#[path = "party_scenes_j.rs"]
+mod j;
 
 /// A song drawn by the kit.
 pub struct Song {
@@ -41,7 +43,7 @@ pub struct Song {
 
 /// Every song of the kit.
 pub fn songs() -> impl Iterator<Item = &'static Song> {
-    a::SONGS.iter().chain(&b::SONGS).chain(&c::SONGS).chain(&d::SONGS).chain(&e::SONGS).chain(&f::SONGS).chain(&g::SONGS).chain(&h::SONGS).chain(&i::SONGS)
+    [&a::SONGS[..], &b::SONGS, &c::SONGS, &d::SONGS, &e::SONGS, &f::SONGS, &g::SONGS, &h::SONGS, &i::SONGS, &j::SONGS].into_iter().flatten()
 }
 
 /// The song whose scene is `key` (its show's title).
@@ -77,6 +79,10 @@ pub struct Layer {
     pub paint: Paint,
     pub colours: [u32; 2],
     pub level: Level,
+}
+
+const fn layer(paint: Paint, a: u32, b: u32, level: Level) -> Layer {
+    Layer { paint, colours: [a, b], level }
 }
 
 /// How strongly a layer stands in each part of a song (0 not at all, 1 fully, up to 1.5 for more of
@@ -223,6 +229,17 @@ pub enum Paint {
     /// A stage's light truss across the top with `lamps` hanging from it, each throwing a still
     /// beam down in the main colour and the second in turn.
     Truss { lamps: u8 },
+    /// Foreground sets share the kit's fades and lighting with the larger stage shows.
+    Set(Scenery),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Scenery {
+    Water { reflection: f32, horizon: f32 },
+    Bridge, Rails, Streetlights { horizon: f32 }, Pines, Reeds, Reef, Palms, Dunes,
+    Furnaces, Girders, Fire, Windows, Stairs, Curtains, Seats, Piano, Speakers,
+    Strings, Record, Wheel, Film, Paper, Ink, Glass, Facets, Tiles, Neon, Pulse,
+    Peaks, Confetti, Footlights, Spotlights, Blinds, Stars, Ripples, Waves,
 }
 
 #[cfg(test)]
@@ -231,9 +248,7 @@ mod tests {
     use crate::party_shows::{of, SHOWS};
     use crate::party_styles::{BOXED, GLOW};
 
-    /// The songs of the Focus playlist (2026-12-19) that have no show of their own (three of the
-    /// fifty got one on 2026-12-20), as the player names them (remasters, features, covers and
-    /// all): each finds its scene.
+    /// Focus tracks with a scene, as the player names them, including remasters and features.
     #[test]
     fn the_rest_of_the_focus_songs_each_find_their_scene() {
         let focus = [
@@ -284,6 +299,18 @@ mod tests {
             ("Survivor / I Will Survive - Cover of Destiny's Child and Gloria Gaynor", "Glee Cast", "survivoriwillsurvive"),
             ("Carnival", "John Michael Howell", "carnival"),
             ("The Bidding", "Tally Hall", "thebidding"),
+            ("N.I.B. - 2009 Remaster", "Black Sabbath", "nib"),
+            ("My Alcoholic Friends", "The Dresden Dolls", "myalcoholicfriends"),
+            ("Devil in Disguise", "Marino", "devilindisguise"),
+            ("Another One Bites The Dust - Remastered 2011", "Queen", "anotheronebitesthedust"),
+            ("Guns for Hire", "AC/DC", "gunsforhire"),
+            ("Rock 'N' Roll Damnation", "AC/DC", "rocknrolldamnation"),
+            ("If You Want Blood (You've Got It)", "AC/DC", "ifyouwantblood"),
+            ("Evil Walks", "AC/DC", "evilwalks"),
+            ("Hell Ain't a Bad Place to Be", "AC/DC", "hellaintabadplacetobe"),
+            ("Have a Drink on Me", "AC/DC", "haveadrinkonme"),
+            ("Let There Be Rock", "AC/DC", "letthereberock"),
+            ("War Machine", "AC/DC", "warmachine"),
         ];
         assert_eq!(focus.len(), songs().count());
         for (title, artist, key) in focus {
@@ -319,11 +346,13 @@ mod tests {
     fn every_scene_is_its_own() {
         let own: Vec<Kind> = SHOWS.iter().filter_map(|s| s.chorus.first()).map(|s| s.0).chain([Kind::World, Kind::Visor]).collect();
         let (mut sceneries, mut words) = (Vec::new(), Vec::new());
-        // (No scene is another's in other colours, the genres' included: none draws the same things
-        // behind its words, and none sets them the same way: where, in what type and styles.)
+        // Compare painters, ignoring colours, coordinates and layer order.
         for song in songs().chain(&crate::party_genres::SONGS) {
             let (name, letters) = (song.show.title, song.show.look.map(|l| l.letters));
-            let mut things: Vec<String> = song.layers.iter().map(|l| format!("{:?}", l.paint).split([' ', '(']).next().unwrap_or_default().to_string()).collect();
+            let mut things: Vec<String> = song.layers.iter().map(|l| {
+                let name = match l.paint { Paint::Set(set) => format!("{set:?}"), paint => format!("{paint:?}") };
+                name.split(' ').next().unwrap().to_string()
+            }).collect();
             things.sort();
             things.dedup();
             sceneries.push((things.join(" "), name));

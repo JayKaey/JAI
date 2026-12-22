@@ -131,6 +131,21 @@ pub(super) fn theatre(cx: &mut Cx) {
     let edge = half.x * (0.74 + 0.2 * open);
     // (The hall behind the stage: a soft gold in the middle that grows with the light.)
     cx.out.haze(holo::a(holo::mix(gold, red, 0.5), 0.03 + 0.09 * open), &|x| ellipse(on(0.0, -0.1 * half.y), vec2(half.x * 0.9, half.y * 0.8) * (0.3 + 0.7 * x) * u, 28));
+    // Three storeys of private boxes emerge as the velvet draws back.
+    for side in [-1.0, 1.0] {
+        for row in 0..3 {
+            let box_at = |x: f32, y| on(side * half.x * (0.59 + 0.36 * x), half.y * (0.34 * row as f32 - 0.48 + 0.17 * x * x + y));
+            cx.out.net(17, 3, &|x, y| (box_at(x, y * 0.15), holo::a(holo::mix(deep, red, 0.47 * (1.0 - y)), 0.88)));
+            for y in [0.0, 0.12] {
+                let edge = std::array::from_fn::<_, 17, _>(|k| box_at(k as f32 / 16.0, y));
+                cx.out.stroke(&edge, false, u * 3.2, holo::a(gold, 0.43 + 0.49 * open));
+            }
+            for j in 0..7 {
+                let c = box_at((j as f32 + 0.5) / 7.0, -0.042);
+                cx.out.fill(&circle(c, 5.0 * u), holo::a(gold, open));
+            }
+        }
+    }
     // (The spotlight from the arch, and its pool on the boards.)
     let cone = 0.05 + 0.09 * open;
     cx.out.net(3, 6, &|a, b| (on((a * 2.0 - 1.0) * (30.0 + b * 330.0), -0.78 * half.y + b * 1.55 * half.y), holo::a(gold, (1.0 - (a * 2.0 - 1.0).abs()).powf(1.5) * cone * (1.0 - 0.5 * b))));

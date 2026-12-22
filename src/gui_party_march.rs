@@ -106,6 +106,15 @@ pub(super) fn stripes(cx: &mut Cx) {
     let pick = |i: i32| match i.rem_euclid(3) { 0 => Some(red), 1 => Some(white), _ => None };
     let (cell, alpha) = (half.x * 0.34, 0.4 + 0.58 * strong);
     let step = notch(t);
+    // Seven ranks recede into the wings. A single light walks down each flank.
+    for s in [-1.0, 1.0] {
+        for k in 0..7 {
+            let x = 1.02 - 0.049 * k as f32;
+            let path = [on(s * (x + 0.21) * half.x, -half.y), on(s * x * half.x, 0.0), on(s * (x + 0.21) * half.x, half.y)];
+            let light = (0.5 + 0.5 * (step * 2.0 - k as f32 * 0.77).cos()).powi(3);
+            cx.out.stroke(&path, false, u * half.x * 0.043, holo::a(if k % 2 == 0 { red } else { white }, alpha * (0.18 + 0.64 * light)));
+        }
+    }
     for (side, edge) in [(1.0f32, half.y - 8.0), (-1.0, 8.0 - half.y)] {
         let mut inward = 0.0;
         for row in 0..3 {

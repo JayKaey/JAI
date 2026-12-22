@@ -4,7 +4,7 @@ use super::super::draw::haze_ring;
 use super::backdrops::ellipse;
 use super::*;
 use crate::party_styles::Part;
-use std::f32::consts::TAU;
+use std::f32::consts::{PI, TAU};
 use std::rc::Rc;
 
 /// A word of a phrase laid out with the others: which word of the song it is, its letters, where
@@ -174,6 +174,7 @@ pub(super) fn belfry(cx: &mut Cx) {
     for side in [-1.0f32, 1.0] {
         cx.out.haze(holo::a(storm, (0.3 + 0.12 * breath) * lit), &|x| ellipse(on(side * half.x * 0.78, half.y * 0.82), vec2(half.x * 0.55, 330.0) * (0.45 + 0.9 * x) * u, 24));
     }
+    scenery::paint(cx, crate::party_scenes::Scenery::Windows, [storm, warm], 0.82 * lit);
     cx.out.haze(holo::a(warm, (0.25 + 0.42 * glow) * lit), &|x| ellipse(local(0.0, 0.52), vec2(0.59, 0.77) * h * (0.26 + x) * u, 40));
     // (The arch: piers of masonry at the edges, a pointed curve over them.)
     let a = half.x * 0.93;
@@ -238,6 +239,17 @@ pub(super) fn belfry(cx: &mut Cx) {
     for y in [0.19, 0.225, 0.30, 0.315, 0.755, 0.815, 0.835, 0.935] {
         bell.rule(cx, y, 0.012, holo::a(dark, 0.85 * light));
         bell.rule(cx, y - 0.005, 0.004, holo::a(gold, 0.92 * light));
+    }
+    // Cast ribs follow the curve of the sound bow. The face towards the
+    // window catches the light as the bell swings through the vertical.
+    for k in -7..=7 {
+        let x = k as f32 * 0.138;
+        let points = |offset: f32| std::array::from_fn::<_, 17, _>(|j| {
+            let f = j as f32 / 16.0;
+            mid + bell.surface(x + offset + 0.059 * (PI * f).sin(), 0.757 + 0.054 * f) * u
+        });
+        cx.out.stroke(&points(0.0), false, 0.009 * h * u, holo::a(dark, light));
+        cx.out.stroke(&points(0.012), false, 0.004 * h * u, holo::a(shine, (0.42 + 0.48 * glow) * light));
     }
     let mouth = |r: f32| std::array::from_fn::<_, 72, _>(|i| {
         let d = Vec2::angled(TAU * i as f32 / 72.0);

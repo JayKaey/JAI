@@ -4,6 +4,7 @@
 
 use super::super::draw::{haze_ring, rod};
 use super::*;
+use crate::party_scenes::Scenery;
 use crate::party_styles::Backdrop;
 use std::f32::consts::{PI, TAU};
 
@@ -35,9 +36,26 @@ pub(super) fn paint(cx: &mut Cx, backdrop: Backdrop) {
         Backdrop::Cinema => super::credits::cinema(cx),
         Backdrop::Scene(key) => super::kit::paint(cx, key),
     }
+    // Keep the dressing under the letters even when their style changes. The other
+    // stages need their scenery behind a prop and paint it themselves.
+    let [a, b, c] = cx.look.glow.map(rgb);
+    let (set, colours, strength) = match backdrop {
+        Backdrop::Stage => (Scenery::Speakers, [a, c], 0.96),
+        Backdrop::Night => (Scenery::Dunes, [b, a], 0.86),
+        Backdrop::Jungle => (Scenery::Reeds, [b, c], 0.85),
+        Backdrop::Room => (Scenery::Blinds, [rgb(cx.look.mark), rgb(cx.look.sung)], 0.56),
+        Backdrop::Speed => (Scenery::Girders, [a, b], 0.75),
+        Backdrop::Grid => (Scenery::Peaks, [a, c], 0.92),
+        Backdrop::Agitprop => (Scenery::Paper, [c, a], 0.9),
+        Backdrop::Snowfall => (Scenery::Pines, [a, rgb(cx.look.depth)], 0.92),
+        Backdrop::Lounge => (Scenery::Piano, [a, c], 0.86),
+        Backdrop::Dancefloor => (Scenery::Tiles, [a, c], 0.82),
+        Backdrop::Jukebox => (Scenery::Record, [a, b], 0.85),
+        Backdrop::Rooftops => (Scenery::Bridge, [c, a], 0.78),
+        _ => return,
+    };
+    scenery::paint(cx, set, colours, strength * smooth(cx.t / 1.5));
 }
-
-
 
 /// An ellipse of `n` points about `c`, `r` across and down (points).
 pub(super) fn ellipse(c: Pos2, r: Vec2, n: usize) -> Vec<Pos2> {
@@ -64,6 +82,7 @@ fn inferno(cx: &mut Cx) {
     // (The sky: from the dark overhead to a red glow at the horizon, dimmer towards the words.)
     cx.out.net(9, 12, &|x, y| (on((x * 2.0 - 1.0) * half.x, mix(-half.y, vp.y, y)), holo::mix(black, holo::mix(red, hot, 0.3), 0.6 * y.powi(9) + 0.32 * (x * 2.0 - 1.0).powi(2))));
     cx.out.haze(holo::a(hot, 0.3 + 0.04 * (t * 0.3).sin()), &|x| ellipse(on(vp.x, vp.y), vec2(half.x * (0.2 + 0.4 * x), 90.0 * (0.4 + 0.8 * x)) * u, 28));
+    scenery::paint(cx, Scenery::Fire, [red, gold], 0.89);
     // (The road, lit by the sky at its far end.)
     cx.out.net(2, 6, &|x, y| (on(mix(vp.x - 3.0, road_l, y) * (1.0 - x) + mix(vp.x + 3.0, road_r, y) * x, mix(vp.y, low, y)), holo::mix(holo::mix(black, red, 0.4), Color32::from_rgb(14, 6, 5), y.sqrt())));
     for edge in [road_l, road_r] {
@@ -72,11 +91,7 @@ fn inferno(cx: &mut Cx) {
     // (The centre dashes come on one after another, a dash a long while.)
     for k in 0..8 {
         let p = (k as f32 + t / 12.0) / 8.0;
-        let f = |q: f32| (q.fract()).powf(2.2);
-        let (a, b) = (f(p), f(p + 0.04).max(f(p)));
-        if b < a {
-            continue;
-        }
+        let (a, b) = (p.fract().powf(2.2), (p.fract() + 0.04).min(1.0).powf(2.2));
         let at = |f: f32, side: f32| on(mix(vp.x, (road_l + road_r) / 2.0, f) + side * (2.0 + 16.0 * f), mix(vp.y, low, f));
         cx.out.fill(&[at(a, -1.0), at(a, 1.0), at(b, 1.0), at(b, -1.0)], holo::a(gold, 0.55 * smooth(a / 0.08)));
     }
@@ -89,7 +104,7 @@ fn inferno(cx: &mut Cx) {
         cx.out.fill(&haze_ring(at, (2.0 + 1.5 * rnd(k, 6)) * u), holo::a(gold, 0.8 * strong));
     }
 }
-/// shows them. Its brass stays.
+/// Black paint runs down the wall and door. The brass stays bright.
 fn paint_black(cx: &mut Cx) {
     let (mid, u, half, t) = (cx.mid, cx.u, cx.half, cx.t);
     let c = Color32::from_rgb;
@@ -102,6 +117,7 @@ fn paint_black(cx: &mut Cx) {
     for corner in [vec2(-1.0, -1.0), vec2(1.0, -1.0), vec2(-1.0, 1.0), vec2(1.0, 1.0)] {
         cx.out.haze(holo::a(c(176, 20, 28), 0.3), &|x| ellipse(on(corner.x * half.x, corner.y * half.y), vec2(half.x * (0.15 + 0.35 * x), half.y * (0.2 + 0.6 * x)) * u, 28));
     }
+    scenery::paint(cx, Scenery::Ink, [Color32::BLACK, rgb(cx.look.mark)], 0.97);
     let brick = half.y / 11.0;
     for row in 0..=(2.0 * half.y / brick) as usize + 1 {
         let y = -half.y + row as f32 * brick;
@@ -186,6 +202,20 @@ fn table(cx: &mut Cx) {
     cx.out.stroke(&ellipse(mid + c * u, (r + Vec2::splat(20.0)) * u, 96), true, 24.0 * u, holo::a(Color32::from_rgb(64, 36, 24), 0.5));
     cx.out.stroke(&ellipse(mid + c * u, r * u, 96), true, 3.0 * u, holo::a(trim, 0.6));
     cx.out.haze(holo::a(Color32::from_rgb(255, 236, 190), 0.06), &|x| ellipse(mid + c * u, r * (0.3 + 0.5 * x) * u, 24));
+    // A fan of cards spreads across the top of the felt during the deal.
+    let fan = 0.1 + 0.64 * smooth(cx.t / 4.0);
+    for k in -3..=3 {
+        let angle = fan * k as f32 * 0.22;
+        let centre = mid + vec2(0.75 * half.x * angle.sin(), half.y * (-0.84 + 0.13 * angle * angle)) * u;
+        let at = |v: Vec2| centre + Rot2::from_angle(angle) * v * u;
+        let card = rounded(Pos2::ZERO, vec2(128.0, 174.0), 9.0).into_iter().map(|p| at(p.to_vec2())).collect::<Vec<_>>();
+        cx.out.fill(&card, holo::mix(felt, Color32::BLACK, 0.74));
+        cx.out.stroke(&card, true, 3.2 * u, holo::a(trim, 0.87));
+        for i in -3..=3 {
+            let x = i as f32 * 14.0;
+            cx.out.stroke(&[at(vec2(x - 9.0, -72.0)), at(vec2(x + 9.0, 72.0))], false, 5.0 * u, holo::a(trim, 0.47));
+        }
+    }
     for (at, n, colour) in [(vec2(-0.86, 0.8), 7, [196, 30, 40]), (vec2(-0.72, 0.88), 4, [30, 70, 180]), (vec2(-0.95, 0.9), 9, [24, 24, 28]), (vec2(0.8, 0.86), 6, [232, 194, 70]), (vec2(0.93, 0.78), 3, [40, 150, 80])] {
         chips(cx, at * half, n, rgb(colour));
     }

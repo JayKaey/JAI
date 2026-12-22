@@ -226,10 +226,9 @@ pub(super) fn aurora(cx: &mut Cx) {
         cx.out.fill(&haze_ring(on(x, y), (1.2 + 1.4 * rnd(s, 5)) * u), holo::a(star, 0.3 * tw * power));
     }
     // (The lights: the curtains, one more in a chorus and two in a solo, and the fan of rays above.)
-    let curtains = 2 + (chorus > 0.5) as usize + 2 * (solo > 0.5) as usize;
-    for k in 0..curtains {
-        let k_power = lights * if k >= 2 { smooth(chorus.max(solo) * 1.5) } else { 1.0 };
-        curtain(cx, k, k_power);
+    for k in 0..5 {
+        let k_power = lights * match k { 0 | 1 => 1.0, 2 => smooth(chorus.max(solo)), _ => smooth(solo) };
+        if k_power > 0.001 { curtain(cx, k, k_power); }
     }
     if solo > 0.01 {
         let top = on(0.0, -half.y * 1.05);
@@ -240,6 +239,23 @@ pub(super) fn aurora(cx: &mut Cx) {
                 let side = vec2(-dir.y, dir.x) * (x - 0.5) * (14.0 + 90.0 * y) * u;
                 (top + dir * reach * y * u + side, holo::a(holo::mix(violet, green, y), solo * 0.3 * (1.0 - y).powi(2) * 0.8))
             });
+        }
+    }
+    // The fjord narrows around the ship. A bright rim of ice picks out the far cliffs.
+    for side in [-1.0, 1.0] {
+        for ridge in 0..3 {
+            let n = ridge as f32;
+            let top = |x: f32| {
+                let edge = (0.31 + 0.14 * n + x * (0.69 - 0.14 * n)) * half.x;
+                let height = (0.82 - 0.13 * n) * x * (0.76 + 0.24 * rnd((x * 32.0) as usize, 9 + ridge));
+                vec2(side * edge, hor - half.y * height)
+            };
+            cx.out.net(33, 3, &|x, y| {
+                let v = top(x);
+                (on(v.x, mix(v.y, hor, y)), holo::a(holo::mix(rgb(cx.look.depth), ice, 0.18 * (1.0 - y) / (n + 1.0)), 0.9))
+            });
+            let edge = std::array::from_fn::<_, 33, _>(|i| mid + top(i as f32 / 32.0) * u);
+            cx.out.stroke(&edge, false, 2.4 * u, holo::a(ice, 0.33 + 0.46 * lights));
         }
     }
     // (The glow along the horizon, and the black sea under it with the lights lying on it.)

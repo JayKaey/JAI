@@ -12,8 +12,7 @@ use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, 
 pub struct Shot(pub Kind);
 
 /// A song's own show: which song (its title and words of its artist, as `squash` leaves them), its
-/// colours, what the lines of its verses and of its chorus are shown in (the first, the second, …
-/// of each, then round again), its last line, what stands behind all of it, and how a phrase goes.
+/// colours, the turns in its verses and choruses, its last line, backdrop and exit.
 pub struct Show {
     pub title: &'static str,
     pub artist: &'static str,
@@ -31,18 +30,18 @@ pub(crate) const fn style(kind: Kind) -> Shot {
     Shot(kind)
 }
 
-/// A song with a signature style, backdrop, colours and exit.
+/// A signature style and its two answering styles, one for verses and one for choruses.
 macro_rules! own {
-    ($title:literal, $artist:literal, $look:ident, $own:ident, $backdrop:ident, $exit:ident) => {
-        own!($title, $artist, $look, $own, $backdrop, $exit, Whole)
+    ($title:literal, $artist:literal, $look:ident, $own:ident, $verse:ident, $chorus:ident, $backdrop:ident, $exit:ident) => {
+        own!($title, $artist, $look, $own, $verse, $chorus, $backdrop, $exit, Whole)
     };
-    ($title:literal, $artist:literal, $look:ident, $own:ident, $backdrop:ident, $exit:ident, $stage:ident) => {
+    ($title:literal, $artist:literal, $look:ident, $own:ident, $verse:ident, $chorus:ident, $backdrop:ident, $exit:ident, $stage:ident) => {
         Show {
             title: $title,
             artist: $artist,
             look: Some($look),
-            verse: &[style(Kind::$own)],
-            chorus: &[style(Kind::$own)],
+            verse: &[style(Kind::$own), style(Kind::$verse)],
+            chorus: &[style(Kind::$own), style(Kind::$chorus)],
             last: Some(style(Kind::$own)),
             backdrop: Some(Backdrop::$backdrop),
             stage: Stage::$stage,
@@ -64,7 +63,7 @@ pub const SHOWS: [Show; 25] = [
         stage: Stage::Whole,
         exit: Exit::Any,
     },
-    own!("highwaytohell", "acdc", FIRE, Forge, Inferno, Drop, Column),
+    own!("highwaytohell", "acdc", FIRE, Forge, Rush, Stomp, Inferno, Drop, Column),
     Show {
         title: "backinblack",
         artist: "acdc",
@@ -77,30 +76,28 @@ pub const SHOWS: [Show; 25] = [
         stage: Stage::Whole,
         exit: Exit::Fade,
     },
-    own!("paintitblack", "rollingstones", PAINTED, Brushwork, Paint, Back),
-    own!("babyonemoretime", "tenaciousd", PINK_ROCK, Pow, Stage, Closer),
-    own!("aceofspades", "motorhead", CARDS, Deal, Table, Slide),
-    own!("thunderstruck", "acdc", STORM, Bolt, Storm, Closer),
-    own!("tnt", "acdc", DYNAMITE, Fuse, Blast, Drop),
-    own!("hellsbells", "acdc", BRONZE, Toll, Belfry, Back, Belfry),
-    own!("eyeofthetiger", "survivor", TIGER, Claw, Ring, Slide),
-    own!("immigrantsong", "ledzeppelin", NORTH, Runes, Aurora, Slide),
-    own!("entersandman", "metallica", NIGHTMARE, Sand, Night, Fade),
-    own!("sevennationarmy", "whitestripes", TRICOLOUR, March, Stripes, Slide),
-    own!("bohemianrhapsody", "queen", OPERA, Aria, Theatre, Back),
-    own!("welcometothejungle", "gunsnroses", JUNGLE, Vines, Jungle, Drop),
-    own!("virtualinsanity", "jamiroquai", WHITE_ROOM, Floor, Room, Slide),
-    own!("kickstartmyheart", "motleycrue", REDLINE, Pulse, Speed, Closer),
-    own!("moneyfornothing", "direstraits", WIREFRAME, Polygon, Grid, Back),
-    own!("takemeout", "franzferdinand", AGITPROP, Diagonal, Agitprop, Slide),
-    own!("snowman", "sia", FROST, Frost, Snowfall, Fade),
-    own!("myway", "franksinatra", LOUNGE, Spotlight, Lounge, Fade),
-    own!("iwasmadeforlovinyou", "kiss", DISCO, Mirrorball, Dancefloor, Back),
-    // (A marquee's capitals in an arena, backstage in the verses, under the spotlights in the
-    // chorus; a comic over a city's rooftops at dusk; a film's end credits between black bars.)
-    own!("jukeboxhero", "foreigner", JUKEBOX, Marquee, Jukebox, Fade),
-    own!("loser", "tameimpala", WEB, Comic, Rooftops, Slide),
-    own!("whativedone", "linkinpark", CREDITS, Credits, Cinema, Fade, Cinema),
+    own!("paintitblack", "rollingstones", PAINTED, Brushwork, Script, Poster, Paint, Back),
+    own!("babyonemoretime", "tenaciousd", PINK_ROCK, Pow, Recoil, Blocks, Stage, Closer),
+    own!("aceofspades", "motorhead", CARDS, Deal, Hinge, Slant, Table, Slide),
+    own!("thunderstruck", "acdc", STORM, Bolt, Echo, NeonSign, Storm, Closer),
+    own!("tnt", "acdc", DYNAMITE, Fuse, Ticker, Stomp, Blast, Drop),
+    own!("hellsbells", "acdc", BRONZE, Toll, FollowFocus, Hinge, Belfry, Back, Belfry),
+    own!("eyeofthetiger", "survivor", TIGER, Claw, Slant, Recoil, Ring, Slide),
+    own!("immigrantsong", "ledzeppelin", NORTH, Runes, Tide, Echo, Aurora, Slide),
+    own!("entersandman", "metallica", NIGHTMARE, Sand, Constellation, Stardust, Night, Fade),
+    own!("sevennationarmy", "whitestripes", TRICOLOUR, March, Blocks, Stomp, Stripes, Slide),
+    own!("bohemianrhapsody", "queen", OPERA, Aria, Script, Echo, Theatre, Back),
+    own!("welcometothejungle", "gunsnroses", JUNGLE, Vines, Swing, Rush, Jungle, Drop),
+    own!("virtualinsanity", "jamiroquai", WHITE_ROOM, Floor, Glide, Hinge, Room, Slide),
+    own!("kickstartmyheart", "motleycrue", REDLINE, Pulse, Rush, Recoil, Speed, Closer),
+    own!("moneyfornothing", "direstraits", WIREFRAME, Polygon, Hinge, Blocks, Grid, Back),
+    own!("takemeout", "franzferdinand", AGITPROP, Diagonal, Slant, Poster, Agitprop, Slide),
+    own!("snowman", "sia", FROST, Frost, Script, Stardust, Snowfall, Fade),
+    own!("myway", "franksinatra", LOUNGE, Spotlight, FollowFocus, Swing, Lounge, Fade),
+    own!("iwasmadeforlovinyou", "kiss", DISCO, Mirrorball, Prism, NeonSign, Dancefloor, Back),
+    own!("jukeboxhero", "foreigner", JUKEBOX, Marquee, Poster, NeonSign, Jukebox, Fade),
+    own!("loser", "tameimpala", WEB, Comic, Slant, Prism, Rooftops, Slide),
+    own!("whativedone", "linkinpark", CREDITS, Credits, Glide, FollowFocus, Cinema, Fade, Cinema),
 ];
 
 /// Fire: yellow-hot words, red ones gone by, on embers.
@@ -466,31 +463,51 @@ fn parts(lines: &[&Line]) -> Vec<(bool, usize)> {
 pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
     let lines = sung_lines(lyrics);
     let parts = parts(&lines);
-    let shot = |line: usize| -> Shot {
-        let (chorus, k) = parts[line];
-        let list = if chorus && !show.chorus.is_empty() || show.verse.is_empty() { show.chorus } else { show.verse };
-        show.last.filter(|_| line + 1 == lines.len()).or_else(|| list.get(k % list.len().max(1)).copied()).unwrap_or(style(Kind::Reel))
-    };
     score.film = show.verse.first().is_some_and(|s| s.0 == Kind::World);
     // The automatic mix changes on line breaks. A continuous film owns every frame.
     const STEADY: [Kind; 6] = [Kind::Slant, Kind::Flex, Kind::Hinge, Kind::Poster, Kind::Reel, Kind::Glide];
     let mut previous = None;
+    let mut section = None;
+    let mut cue = 0;
+    let directed = show.verse.len() > 1;
     for (turn, group) in score.phrases.chunk_by_mut(|a, b| a.kind == b.kind).enumerate() {
-        let own = shot(group[0].line).0;
+        // A two-line turn must not skip the second cue. Start the hook on the turn
+        // containing its first line, even when the previous verse ends on that turn.
+        let line = group[0].line;
+        let (chorus, offset) = if directed {
+            group.iter().map(|p| parts[p.line]).find(|p| p.0).unwrap_or(parts[line])
+        } else {
+            parts[line]
+        };
+        let shots = if chorus { show.chorus } else { show.verse };
+        let entering = section.replace(chorus) != Some(chorus);
+        if entering { cue = offset; }
+        let end = if directed { group.last().unwrap().line } else { line };
+        let last = show.last.filter(|_| end + 1 == lines.len());
         let mixed = group[0].kind;
         let quick = group.iter().any(|p| hurried(&score.words[p.first..p.first + p.n].iter().map(|w| w.from).collect::<Vec<_>>()));
         let fits = |kind: Kind| {
             Some(kind) != previous && (!quick || CALM.contains(&kind))
                 && (show.stage == Stage::Whole || kind != Kind::Highlighter)
         };
+        let own = last.or_else(|| shots.get(cue % shots.len().max(1)).copied()).map_or(Kind::Reel, |s| s.0);
+        // Keep a turn for the automatic mix. For a fast line, try its companion
+        // before falling back to the mix's steady styles.
+        let scheduled = if directed {
+            entering || last.is_some() || (turn % 3 != 2 && !(mixed == Kind::Highlighter && fits(mixed)))
+        } else {
+            turn % 2 == 0
+        };
+        let choice = std::iter::once(own).chain(shots.iter().map(|s| s.0)).find(|&k| fits(k));
         let kind = if score.film {
             Kind::World
         } else if show.backdrop == Some(Backdrop::Helmet) {
             // A full page or a flying word would cover the instruments. Both projections
             // hold a complete phrase still, even in a fast passage.
             if fits(own) { own } else if own == Kind::Visor { Kind::Repulsor } else { Kind::Visor }
-        } else if turn % 2 == 0 && fits(own) {
-            own
+        } else if let Some(selected) = choice.filter(|_| scheduled) {
+            cue += 1;
+            selected
         } else if fits(mixed) && !show.verse.iter().chain(show.chorus).any(|s| s.0 == mixed) {
             mixed
         } else {
@@ -613,6 +630,27 @@ mod tests {
         let alone = song(&["one small light", "two small lights", "three small lights"]);
         assert_eq!(parts(&sung_lines(&alone)), vec![(false, 0), (false, 1), (false, 2)]);
         assert!(parts(&[]).is_empty());
+    }
+
+    #[test]
+    fn focus_shows_keep_both_verse_cues_and_pick_up_the_hook_on_a_shared_turn() {
+        let lyrics = song(&["first light", "over town", "windows open", "we look up", "one more step", "come home", "stay close", "last train", "come home", "stay close"]);
+        let mut base = score(&lyrics, &Kind::turns(""), 1);
+        for p in &mut base.phrases {
+            p.kind = [Kind::Reel, Kind::Glide, Kind::Reel, Kind::Glide, Kind::Reel][p.line / 2];
+        }
+        let shows = SHOWS.iter().filter(|s| !matches!(s.title, "fairy" | "backinblack")).chain(crate::party_scenes::songs().map(|s| &s.show));
+        for show in shows {
+            let mut s = base.clone();
+            stage(&mut s, &lyrics, show);
+            assert_eq!(s.phrases[0].kind, show.verse[0].0, "{}", show.title);
+            assert_eq!(s.phrases[2].kind, show.verse[1].0, "{}", show.title);
+            // The words on line four finish the verse, but the next line shares
+            // the turn. Use a chorus style without moving the music's dividing line.
+            assert!(!s.phrases[4].chorus && s.phrases[5].chorus);
+            assert!(show.chorus.iter().any(|shot| shot.0 == s.phrases[4].kind), "{}", show.title);
+            assert_eq!(s.phrases[4].kind, s.phrases[5].kind);
+        }
     }
 
     #[test]

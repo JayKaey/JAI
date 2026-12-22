@@ -36,7 +36,8 @@ pub(super) fn tide(cx: &mut Cx, phrase: usize) {
             let x = (x * 2.0 - 1.0) * half.x * 1.06;
             let from = sea(x, back);
             // (The light comes from above and is soon lost.)
-            (mid + vec2(x, mix(from, half.y * 1.08, y * y)) * u, holo::a(colour, mix(low, top, (-5.5 * y * y).exp()) * smooth(y * 5.0) * fade))
+            let edge = smooth((1.06 - x.abs() / half.x) / 0.24) * smooth((1.0 - y) * 4.0);
+            (mid + vec2(x, mix(from, half.y * 1.08, y * y)) * u, holo::a(colour, mix(low, top, (-5.5 * y * y).exp()) * smooth(y * 5.0) * fade * edge))
         });
     };
     // (The tide is a soft wash across the whole width, behind the word, which is never cut by it.)

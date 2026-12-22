@@ -844,8 +844,10 @@ by the song's clock. The lyrics are centred, even in narrow columns and between 
 bars. Hells Bells leaves room beside the words for the bell. Each scene keeps its own exit
 (`Exit`), fading, sliding aside, dropping, passing the eye or falling back into the dark.
 
-A song with a show of its own (`party_shows.rs`, found by its title and artist) usually alternates its
-signature style with styles from the mix. Back in Black by AC/DC stays in the visor for
+Party Lyrics recognises all 84 distinct songs in Focus by title and artist, wherever they play.
+Most shows (`party_shows.rs`) have a pair of styles for the verses and another for the chorus.
+They change every one or two sung lines, with a turn for the automatic mix. A change of section
+brings back the song's own lettering. Back in Black by AC/DC stays in the visor for
 the entire song. Its instruments count down to the vocals and show progress through the
 track and the current line. Fairy by John Michael Howell plays as one continuous film.
 Choosing a style by name still pins it. “Party lyrics in changing styles” restores the
@@ -861,8 +863,8 @@ Stones) is brushed on and painted over beside a red door turning black, ...Baby 
 (Tenacious D) bursts in comic stars on a stage, and Ace of Spades (Motörhead) is dealt face up on a
 card table. Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
 T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a bronze bell that swings
-and settles after each toll, Eye of
-the Tiger in a boxing ring in steel light, Immigrant Song under an aurora over carved runes, Enter
+between arched windows and settles after each toll, Eye of the Tiger in a boxing ring in steel
+light, Immigrant Song under an aurora over carved runes, Enter
 Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody in a theatre, Welcome To The
 Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed, Money For
 Nothing on a green wireframe grid, Take Me Out on a cream paper poster, Snowman in snowfall, My Way
@@ -871,16 +873,13 @@ its words do (`gui_party_breaks.rs`). No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
 
-The other forty-seven songs of the Focus playlist each have a scene (`party_scenes.rs`; the songs in
-`party_scenes_a.rs` to `party_scenes_i.rs`, painted by `gui_party_kit.rs`): a recipe of layers in
-data (sky, stars, falling things, rain, a grid, a sun, a skyline, ridges, beams, lasers, fog, rays,
-ribbons, stripes, dots, scan lines, a crowd, a road, a fence, light from under water, a record
-sleeve's wedge, gothic arches, a castle, marble, a lighting truss, a pool of light, rules, a
-letterbox and a frame of bulbs or ticks), each as strong as the part of the song (intro,
-verse, the climb to a chorus, chorus, solo, outro) and easing between them over seconds, never on
-the beat, with colours, letters, a stage, an exit and styles of its own. No two scenes share their
-scenery or the look of their words (`every_scene_is_its_own`). The 47 scenes use scenery in
-place of permanent icons. The brief effects triggered by individual words still work.
+The other 59 songs each have a scene in `party_scenes_a.rs` through `party_scenes_j.rs`.
+The layers in `gui_party_kit.rs` and `gui_party_scenery.rs` fade between the intro, verse,
+climb to a chorus, chorus, solo and outro. A train crosses a bridge at sunset in Guns for Hire.
+The keys of a cabaret piano light up beneath My Alcoholic Friends. A record turns in Another One
+Bites the Dust, and a wheel carries its cabins above the crowd in Carnival.
+Each scene has its own combination of scenery and lettering (`every_scene_is_its_own`).
+Individual words still trigger brief effects.
 
 A song with neither a show nor a scene wears its genre's look (`party_genres.rs`): rock, metal,
 hip-hop, pop, electronic, indie or cinematic, each a scene of the same kit with its own stage, type,

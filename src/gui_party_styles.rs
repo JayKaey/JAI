@@ -51,6 +51,8 @@ mod rock;
 // (The scene kit: the rest of the Focus playlist, each song a recipe of `party_scenes`.)
 #[path = "gui_party_kit.rs"]
 mod kit;
+#[path = "gui_party_scenery.rs"]
+mod scenery;
 // (Back In Black's helmet: its visor, its verses and its chorus.)
 #[path = "gui_party_iron.rs"]
 mod iron;

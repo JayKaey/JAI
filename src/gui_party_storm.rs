@@ -119,6 +119,18 @@ pub(super) fn storm(cx: &mut Cx) {
         cx.out.stroke(&rim, false, 16.0 * u, holo::a(hot, (0.04 + 0.04 * breath) * power));
         cx.out.stroke(&rim, false, 3.0 * u, holo::a(holo::mix(pale, past, 0.3), (0.2 + 0.12 * breath) * power));
     }
+    // Forks span the gaps between sung lines. Each stays rooted in its cloud
+    // while the light travels down the branches, without a full-frame flash.
+    for (seed, side) in [(31, -1.0), (74, 1.0)] {
+        let stem = jag(vec2(side * 0.79, -0.73) * half, vec2(side * 0.94, 0.84) * half, 28, 43.0, seed);
+        let lit = 0.46 + 0.26 * (t * 0.36 + side).sin();
+        lightning(cx, &stem, 3.8, lit);
+        for i in [3, 10, 15, 20] {
+            let end = stem[i] + vec2(-side * half.x * 0.15, 0.24 * half.y);
+            let branch = jag(stem[i], end, 12, 31.0, seed + i);
+            lightning(cx, &branch, 2.1, lit * (0.72 + 0.25 * (t * 0.56 - i as f32).sin()));
+        }
+    }
     // (A low mist along the foot.)
     cx.out.haze(holo::a(holo::mix(ground, past, 0.4), 0.5), &|s| ellipse(on(vec2(0.0, half.y)), vec2(half.x * (0.8 + 0.5 * s), 150.0 * (0.4 + 0.8 * s)) * u, 24));
     // (Fine rain, slanted and slow, fainter where the words stand.)
