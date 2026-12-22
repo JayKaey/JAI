@@ -2468,6 +2468,15 @@ pub async fn now_playing() -> Option<NowPlaying> {
     sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")))
 }
 
+/// "I'm back" may resume only the same item we paused, never the default player.
+pub(crate) async fn resume_unchanged(before: &NowPlaying) -> bool {
+    let app = before.app.to_lowercase();
+    if crate::platform::hands_off() || !crate::situations::same_pause(before, &sessions().await) {
+        return false;
+    }
+    control_session(Some(app), SessionOp::Play).await.is_ok_and(|done| done.is_some_and(|s| s.playing && s.title == before.title))
+}
+
 /// Keep following the same music player when two report the song. Ask it first,
 /// so a lyric clock tick normally needs just one player's timeline and no browser metadata.
 pub(crate) async fn lyric_player(previous: String) -> Option<NowPlaying> {

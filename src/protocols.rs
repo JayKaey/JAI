@@ -533,7 +533,7 @@ fn lane_of(step: &Step, index: usize) -> Option<String> {
             let app = str_arg(&step.args, &["app_name", "app_or_window_name", "name"])?.trim().to_lowercase();
             Some(if PLAYERS.contains(&app.as_str()) { "media".to_string() } else { format!("app:{app}") })
         }
-        "control_music" | "media_and_volume_control" | "control_audio_mixer" => Some("media".to_string()),
+        "control_music" | "media_and_volume_control" | "control_audio_mixer" | crate::youtube::TOOL | crate::situations::TOOL => Some("media".to_string()),
         "spawn_native_window" | "close_native_window" | "update_native_window" | "configure_interface" | "control_orb_mode" | "open_jai_view" | "hud_board" | "pop_up_ui_card" | "arrange_jai_window" => {
             Some("hud".to_string())
         }

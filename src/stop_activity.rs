@@ -95,6 +95,7 @@ pub fn note(tool: &str, args: &Value) {
 fn side_of(tool: &str, args: &Value) -> Option<Side> {
     let action = args["action"].as_str().unwrap_or("");
     match tool {
+        crate::youtube::TOOL => matches!(action, "play" | "resume" | "next" | "previous" | "another").then_some(Side::Media),
         crate::party_lyrics::TOOL => (action != "stop" && args.get("effects").is_none()).then_some(Side::Jai),
         crate::focus_sounds::TOOL | crate::tones::TOOL | crate::voice_memos::TOOL => matches!(action, "play" | "start" | "morse" | "metronome" | "rounds" | "").then_some(Side::Jai),
         "control_music" => matches!(action, "play" | "play_from_playlist" | "pick_music" | "resume" | "next_track" | "previous_track" | "welcome_home").then_some(Side::Media),

@@ -2394,6 +2394,19 @@ pub async fn output_devices() -> Result<Vec<OutputDevice>, String> {
     com(imp::outputs).await
 }
 
+/// A dedicated music output. If Sir touched the fader in the meantime, leave it alone.
+pub(crate) async fn music_level(id: String, from: f32, to: f32) -> Result<(), String> {
+    if crate::platform::hands_off() || crate::live_self_tester::dry() {
+        return Err("The mixer is left alone in a test.".into());
+    }
+    com(move || {
+        let at = |level: f32| imp::outputs().is_ok_and(|devices| devices.iter().any(|d| d.id == id && !d.muted && (d.level - level).abs() < 0.011));
+        if !at(from) { return Err("The music fader has changed, Sir.".into()); }
+        imp::set_output_levels(&[(id.clone(), to)])?;
+        at(to).then_some(()).ok_or_else(|| "The music fader didn't move, Sir.".into())
+    }).await
+}
+
 /// The output device an app plays to ("Discord" → "Voice chat (Elgato Virtual Audio)"), if it
 /// has an audio session.
 pub async fn app_output_device(app: &str) -> Option<String> {

@@ -96,7 +96,9 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
     let said: BTreeSet<String> = words.into_iter().collect();
     let about = |words: &[&str]| words.iter().any(|w| said.contains(*w));
     let desktop_asked = about(&["window", "windows", "fenster", "screen", "bildschirm", "monitor", "monitors", "desktop", "app", "apps", "program", "programs", "programm", "programme", "tab", "browser", "running", "open", "offen"]);
-    let music_asked = about(&["music", "musik", "song", "songs", "lied", "track", "playing", "playlist", "album", "artist", "band", "singer", "listening", "läuft"]);
+    let media_scene = crate::party_lyrics::is_on() || crate::music_lyrics::playing();
+    let music_asked = about(&["music", "musik", "song", "songs", "lied", "track", "playing", "playlist", "album", "artist", "band", "singer", "listening", "läuft", "lyrics", "youtube", "video"])
+        || media_scene && (carry || crate::situations::indirect(request));
     // The desktop and the media session: read ahead while Sir was still speaking
     // (`hyper_cortex::prefetch_context`), else side by side now (the media session answers in
     // milliseconds, but is never allowed to hold the turn up).
@@ -161,6 +163,9 @@ pub async fn build(tools: &ToolContext, request: &str, earlier: Option<String>, 
     }
     if let Some(music) = playing.filter(|_| music_asked) {
         out.push_str(&format!("Music: {music}\n"));
+    }
+    if (music_asked || desktop_asked) && crate::party_lyrics::is_on() {
+        out.push_str("Party Lyrics is on screen.\n");
     }
     if carry {
         out.push_str(&tools.focus.describe());

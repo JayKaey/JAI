@@ -226,7 +226,7 @@ fn none_open(target: &WindowTarget) -> String {
 /// Focuses a window and checks it really is in front before a key is sent to it, so a hotkey
 /// can never land in another app (or in JAI's HUD).
 #[cfg(windows)]
-fn bring_to_front(w: &crate::win32::WindowInfo) -> Result<(), String> {
+pub(crate) fn bring_to_front(w: &crate::win32::WindowInfo) -> Result<(), String> {
     use std::time::Duration;
     for wait in [120, 250] {
         crate::win32::focus(w.hwnd);

@@ -66,7 +66,7 @@ const REFUSED: &str = "refused_order";
 /// "That's not what I meant" takes back what was learnt or replayed within this time.
 const TAKE_BACK: Duration = Duration::from_secs(180);
 /// Tools no example may teach: another PC's orders, his own end, what Sir taught by hand.
-const NOT_BY_EXAMPLE: &[&str] = &["other_pc", "shutdown_jai", "manage_voice_macro", "run_forged_tool", crate::later::TOOL];
+const NOT_BY_EXAMPLE: &[&str] = &["other_pc", "shutdown_jai", "manage_voice_macro", "run_forged_tool", crate::later::TOOL, crate::situations::TOOL, crate::youtube::TOOL];
 /// What a learnt order may replay without the model, besides what only reads or stays inside
 /// JAI: the everyday things a wrong guess can be told to undo. (Messages, files, commands and
 /// the like are worked out by the model each time, behind its own checks.)
@@ -530,6 +530,11 @@ fn tidy(args: Value) -> Value {
 /// taken as written).
 pub fn fitted(text: &str, call: (String, Value), defs: &[Value]) -> Option<(String, Value)> {
     fit(text, call, defs).filter(|(tool, args)| {
+        // A model guess must never become a search query or an unverified shortcut.
+        // Situations have their own bounded, scene-aware interpretation.
+        if matches!(tool.as_str(), crate::situations::TOOL | crate::youtube::TOOL) || sleep_guess(text, tool, args) {
+            return false;
+        }
         if tool == crate::printing::TOOL && !crate::print_job::names_spool(text, args) {
             return false;
         }
@@ -590,11 +595,21 @@ fn replayable(tool: &str, args: &Value) -> bool {
     !NOT_BY_EXAMPLE.contains(&tool) && (EVERYDAY.contains(&tool) || crate::tools::only_looks(tool, args) || crate::tools::stays_inside(tool, args))
 }
 
+/// An elliptical follow-up changes meaning from one conversation to the next.
+/// Don't memorise e.g. "and tomorrow?" as a permanent calendar order.
+pub fn continues_read(text: &str) -> bool {
+    static MORE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+        r"^(?:(?:jai|jay|hey|please|bitte) )*(?:what about|how about|and (?:what|how|for|on|in|the|next|last|this|tomorrow|today)|same (?:for|but)|instead (?:for|of)|und (?:was|wie|für|am|in|im|nächste\w*|morgen|heute)|wie siehts? .* aus|das gleiche (?:für|mit))\b"
+    ).expect("read follow-ups"));
+    let s = crate::ear::words(text).join(" ");
+    s.len() <= 150 && MORE.is_match(&s) && !asks_a_deed(text)
+}
+
 /// The model worked out what Sir meant and it was carried out: from now on that sentence is
 /// an order he knows, and the nearest example for the ones like it. (Never in a dry run.)
 pub fn learn(wording: &str, tool: &str, args: &Value) {
     let said = key(wording);
-    if said.split(' ').count() < 2 || crate::live_self_tester::dry() || NOT_BY_EXAMPLE.contains(&tool) {
+    if said.split(' ').count() < 2 || crate::live_self_tester::dry() || NOT_BY_EXAMPLE.contains(&tool) || continues_read(wording) {
         return;
     }
     let uses = crate::kit::get(KIND, &said).and_then(|kept| kept["uses"].as_u64()).unwrap_or(0) + 1;
@@ -611,14 +626,20 @@ pub fn learn(wording: &str, tool: &str, args: &Value) {
 /// The call of a sentence Sir has said before and the model worked out then, when it may be
 /// replayed without asking the model again.
 pub fn remembered(text: &str) -> Option<(String, Value)> {
+    if continues_read(text) { return None; }
     let said = key(text);
     let mut index = index();
     let (tool, args) = index.learnt.get(&said).filter(|(tool, args)| replayable(tool, args))?.clone();
-    if tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
+    if sleep_guess(text, &tool, &args) || tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
         return None;
     }
     index.last = Some((said, Instant::now()));
     Some((tool, args))
+}
+
+fn sleep_guess(text: &str, tool: &str, args: &Value) -> bool {
+    tool == crate::kit_quick::TOOL && args["action"] == "sleep" && !crate::intents::only_asks(text)
+        && !crate::ear::words(text).iter().any(|w| matches!(w.as_str(), "when" | "wann" | "calculate" | "berechne" | "cycles" | "schlafzyklen" | "much" | "long" | "lange" | "viel"))
 }
 
 /// "That's not what I meant": what was learnt or replayed a moment ago is forgotten, and that
@@ -872,6 +893,16 @@ mod tests {
     /// The model's own word for a fixed value is put right or the call is dropped: a tool is
     /// never handed an action it does not have (2026-12-01, live: "skip this track please" came
     /// back as `{"action":"skip_track"}`, which the player has no such action for).
+    #[test]
+    fn contextual_guesses_are_never_permanent_or_unrequested_searches() {
+        assert!(fitted("it's time to go to sleep", (crate::kit_quick::TOOL.into(), json!({"action":"sleep","bed":"now"})), &[]).is_none());
+        assert!(fitted("When should I get up?", (crate::kit_quick::TOOL.into(), json!({"action":"sleep","bed":"now"})), &[]).is_some());
+        assert!(fitted("I like films", (crate::youtube::TOOL.into(), json!({"action":"play","topic":"anything"})), &[]).is_none());
+        assert!(fitted("I might take a nap", (crate::situations::TOOL.into(), json!({"action":"bedtime"})), &[]).is_none());
+        assert!(!replayable(crate::youtube::TOOL, &json!({"action":"list"})));
+        assert!(!replayable(crate::situations::TOOL, &json!({"action":"break"})));
+    }
+
     #[test]
     fn a_call_is_fitted_to_its_tool() {
         let defs = crate::tools::definitions_with(Vec::new());

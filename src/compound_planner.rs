@@ -260,9 +260,12 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
         if begins_stage && !plan.calls.is_empty() {
             stage += 1;
         }
-        let found = match opened.then(|| intents::panel_command(&clause, up)).flatten() {
-            Some(args) => Resolved::Call("open_jai_view", args),
-            None => resolve(&clause, ctx)?,
+        let video = plan.calls.last().filter(|c| c.tool == crate::youtube::TOOL)
+            .and_then(|_| crate::youtube::control(&intents::normalize_phrase(&clause)));
+        let found = match (opened.then(|| intents::panel_command(&clause, up)).flatten(), video) {
+            (Some(args), _) => Resolved::Call("open_jai_view", args),
+            (_, Some(args)) => Resolved::Call(crate::youtube::TOOL, args),
+            _ => resolve(&clause, ctx)?,
         };
         match found {
             // The same switch twice in one sentence is one switch; opposite ones are a slip.

@@ -93,7 +93,7 @@ pub fn addressed_to_sir(text: &str) -> String {
 
 // --------------------------------------------------------------------------- parsing ----
 
-fn number(word: &str) -> Option<f64> {
+pub(crate) fn number(word: &str) -> Option<f64> {
     if let Ok(n) = word.replace(',', ".").parse::<f64>() {
         return Some(n);
     }

@@ -213,7 +213,7 @@ struct Front {
 fn private(front: &Front) -> bool {
     let (title, app) = (front.title.to_lowercase(), front.app.to_lowercase());
     ["keepass", "bitwarden", "1password", "lastpass", "proton pass", "seahorse", "kwalletmanager"].iter().any(|p| app.contains(p) || title.contains(p))
-        || ["private browsing", "incognito", "inprivate", "privates fenster", "privater modus", "inkognito"].iter().any(|p| title.contains(p))
+        || crate::read_later::private_window(&title)
 }
 
 #[derive(Default)]
@@ -332,7 +332,7 @@ fn placed(front: &Front, read: Vec<(String, [f32; 4])>, scale: f32) -> Vec<Line>
 // ------------------------------------------------------------------ Linux: KWin and tesseract ----
 
 #[cfg(not(windows))]
-fn locked() -> bool {
+pub(crate) fn locked() -> bool {
     crate::kde::screen_locked().unwrap_or(false)
 }
 
@@ -375,7 +375,7 @@ impl Picture {
 // --------------------------------------------------------------------- Windows: GDI and its OCR ----
 
 #[cfg(windows)]
-fn locked() -> bool {
+pub(crate) fn locked() -> bool {
     false
 }
 

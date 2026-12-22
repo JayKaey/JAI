@@ -392,6 +392,24 @@ struct History {
 }
 
 impl History {
+    /// One completed lookup in the immediately preceding exchange. Never use a
+    /// result's free text as an instruction, or inherit a write from an earlier turn.
+    fn previous_read(&self, before: usize) -> Option<(String, String, Value)> {
+        let history = self.messages.get(..before)?;
+        let turn = &history[history.iter().rposition(|m| m["role"] == "user")?..];
+        let mut calls = turn.iter().filter_map(|m| m["tool_calls"].as_array()).flatten();
+        let call = &calls.next()?["function"];
+        let name = call["name"].as_str()?;
+        let args = &call["arguments"];
+        if calls.next().is_some() || !crate::hyper_cortex::is_read_only(name, args)
+            || matches!(name, "web_search" | "read_webpage" | "query_connected_website" | "read_text_file" | "search_inside_files" | "inspect_own_source")
+            || !turn.iter().any(|m| m["role"] == "tool" && m["tool_name"] == name && m["content"].as_str().is_some_and(|s| !s.contains("Error: ")))
+        {
+            return None;
+        }
+        Some((turn[0]["content"].as_str()?.to_string(), name.to_string(), args.clone()))
+    }
+
     fn user_turns(&self) -> usize {
         self.messages.iter().filter(|m| m["role"] == "user").count()
     }
@@ -489,7 +507,7 @@ fn is_action_tool(name: &str) -> bool {
             | "control_jai_lifecycle" | "save_instant_replay" | "manage_stark_protocol" | "focus_mode" | "open_website" | "clipboard"
             | "undo_last_file_edit" | "undo_last_action" | "manage_voice_macro" | "open_jai_view"
             | "spawn_multi_window_workspace" | "control_spatial_window" | "manage_spatial_scene" | "manage_vram" | "spawn_topic_knowledge_workspace"
-            | "arrange_jai_window"
+            | "arrange_jai_window" | crate::youtube::TOOL | crate::situations::TOOL
             | "show_image" | "show_live_camera" | "show_street_view"
     )
 }
@@ -599,7 +617,7 @@ impl TurnState<'_> {
     /// its natural summary aloud.
     fn say_display(&mut self, display: &str, spoken: &str) {
         self.flush();
-        if self.voice.speaks() {
+        if self.voice.speaks() && !spoken.trim().is_empty() {
             self.tts.speak(spoken, self.req.generation);
         }
         if !self.spoken.is_empty() {
@@ -643,6 +661,7 @@ struct BrainInner {
     prime_requested: AtomicBool,
     prime_signal: tokio::sync::Notify,
     ack_counter: AtomicUsize,
+    visible_replies: AtomicUsize,
     /// The last reply was the model's own: a bare "more" has something to go on from.
     model_spoke_last: AtomicBool,
     /// One prefill at a time (start-up warm-up and re-primes used to overlap).
@@ -703,6 +722,7 @@ impl Brain {
                 prime_requested: AtomicBool::new(false),
                 prime_signal: tokio::sync::Notify::new(),
                 ack_counter: AtomicUsize::new(0),
+                visible_replies: AtomicUsize::new(0),
                 model_spoke_last: AtomicBool::new(false),
                 prime_lock: Mutex::new(()),
                 summary: StdMutex::new(String::new()),
@@ -1592,7 +1612,7 @@ impl Brain {
                     model_used = "instant".to_string();
                     interrupted = req.cancel.is_cancelled();
                 } else {
-                    let (model, was_interrupted) = self.llm_loop(&cfg, &text, &mut st).await;
+                    let (model, was_interrupted) = self.llm_loop(&cfg, &text, history_mark, &mut st).await;
                     model_used = model;
                     interrupted = was_interrupted;
                 }
@@ -2224,6 +2244,9 @@ impl Brain {
                 if let Some(line) = picked.filter(|_| outcome.success) {
                     st.say(&line);
                     hist_msgs.push(json!({ "role": "assistant", "content": line }));
+                } else if let Some((display, spoken)) = self.visible_reply(name, &args, &outcome) {
+                    st.say_display(&display, &spoken);
+                    hist_msgs.push(json!({ "role": "assistant", "content": display }));
                 } else if ((name == "show_mobile_satellite_instructions" || name == "list_jai_features" || name == "open_jai_view") && outcome.success) || crate::features::is_tool(name) || crate::hud_board::is_tool(name) || crate::venue_guide::is_tool(name) || speaks_for_itself(name) {
                     // The details in the chat, the short version aloud.
                     let (display, spoken) = self.read_verbatim(name, &outcome.output);
@@ -2303,13 +2326,22 @@ impl Brain {
         info!("[FAST] {} commands decided and carried out in {} ms", calls.len(), started.elapsed().as_millis());
         let mut lines: Vec<String> = Vec::new();
         let mut failures: Vec<String> = Vec::new();
+        let mut visible = Vec::new();
         for ((name, args), outcome) in prepared.iter().zip(outcomes) {
             let Some(outcome) = outcome else { continue };
             report(&outcome, st.events);
             self.after_tool(&outcome, st);
             hist_msgs.push(json!({ "role": "assistant", "content": "", "tool_calls": [{ "function": { "name": name, "arguments": args } }] }));
             hist_msgs.push(tool_message(name, &outcome.output));
-            let line = self.acknowledge(name, args, &outcome);
+            if let Some(reply) = self.visible_reply(name, args, &outcome) {
+                visible.push(reply);
+                continue;
+            }
+            let line = if matches!(*name, crate::youtube::TOOL | crate::situations::TOOL) {
+                Some(self.read_verbatim(name, &outcome.output).1)
+            } else {
+                self.acknowledge(name, args, &outcome)
+            };
             if outcome.success {
                 lines.extend(line);
             } else {
@@ -2319,6 +2351,12 @@ impl Brain {
         // What went wrong is what Sir needs to hear; what worked he can see.
         if !failures.is_empty() {
             lines = failures;
+        } else if !visible.is_empty() {
+            // A sequence of visible changes needs at most one short acknowledgement.
+            let spoken = visible.last().filter(|_| lines.is_empty()).map_or("", |(_, s)| s.as_str());
+            let display = visible.iter().map(|(d, _)| d.as_str()).collect::<Vec<_>>().join("\n");
+            st.say_display(&display, spoken);
+            hist_msgs.push(json!({ "role": "assistant", "content": display }));
         }
         // "Done, Sir. Discord is on Monitor 2." + "It is bigger." (later courtesies dropped).
         let mut combined = String::new();
@@ -2345,6 +2383,24 @@ impl Brain {
         }
         hist.trim();
         false
+    }
+
+    /// Keep a useful receipt in chat. What Sir can see or hear often needs no narration.
+    fn visible_reply(&self, tool: &str, args: &Value, outcome: &ToolOutcome) -> Option<(String, String)> {
+        if !outcome.success || !self.inner.config.read(|c| c.interface.brief_confirmations) {
+            return None;
+        }
+        let kind = visible_change(tool, args, &outcome.output)?;
+        let display = match tool {
+            crate::youtube::TOOL | crate::situations::TOOL => self.read_verbatim(tool, &outcome.output).0,
+            "open_jai_view" | "arrange_jai_window" => self.read_verbatim(tool, &outcome.output).1,
+            _ => self.acknowledge(tool, args, outcome)?,
+        };
+        let quiet = crate::call_mode::active() || crate::hud_feel::night_active() || crate::music_lyrics::playing()
+            || crate::party_lyrics::is_on() || crate::hud_feel::game_in_front();
+        let always = self.inner.tools.modality.get() == modality::VoiceResponseMode::AlwaysSpeak;
+        let turn = self.inner.visible_replies.fetch_add(1, Ordering::Relaxed);
+        Some((display, kind.words(turn, quiet, always).to_string()))
     }
 
     /// A canned line with a fresh opener (never the same courtesy in three replies running).
@@ -2903,9 +2959,23 @@ impl Brain {
     /// Asks the router which order of his a sentence is (`examples`). `Some`: its calls, as a
     /// round of the model's. `None`: no order (small talk, a question, nothing he knows is near
     /// it), no answer from the engine in time, or Sir went on talking.
-    async fn route(&self, request: &str, tools: &[Value], st: &TurnState<'_>) -> Option<Round> {
-        let brief = crate::examples::brief(request, tools);
-        if !brief.worth_routing(request) {
+    async fn route(&self, request: &str, tools: &[Value], history_mark: usize, st: &TurnState<'_>) -> Option<Round> {
+        let mut brief = crate::examples::brief(request, tools);
+        let standalone = brief.worth_routing(request);
+        // "And for the following week?" can be too short to match any one tool.
+        // Restrict the continuation to the same read, even if the model invents a call.
+        let previous = if !standalone && self.inner.tools.caller.guest().is_none() && crate::examples::continues_read(request) {
+            let prior = self.inner.history.lock().await.previous_read(history_mark);
+            prior.filter(|(said, _, _)| self.inner.recent.lock().unwrap_or_else(|e| e.into_inner()).last()
+                .is_some_and(|last| last.at.elapsed() < Duration::from_secs(180) && last.request == said.trim()))
+        } else { None };
+        let subject = previous.as_ref().map(|(_, name, _)| name.as_str());
+        if let Some((said, name, args)) = &previous {
+            let def = tools.iter().find(|d| d["function"]["name"] == name.as_str())?;
+            if said.len() > 200 || args.to_string().len() > 240 { return None; }
+            brief.tools = vec![name.clone()];
+            brief.message = format!("TOOLS\n{}\n\nEXAMPLES\nSir: {said:?}\nCall: {name} {args}\n\nNOW\nSir: {request}", crate::tools::signature(def));
+        } else if !standalone {
             debug!("[ROUTER] '{}' is no order (the nearest is {:.2} near, a tool {:.2} likely): the conversation's", crate::crash_guard::clip(request, 60), brief.best, brief.likely);
             return None;
         }
@@ -2929,7 +2999,10 @@ impl Brain {
         let said = answer["choices"][0]["message"]["content"].as_str().unwrap_or("").trim().to_string();
         let mut known: Vec<String> = tools.iter().filter_map(|t| t["function"]["name"].as_str().map(String::from)).collect();
         known.extend(brief.tools);
-        let calls: Vec<(String, Value)> = crate::examples::calls(&said, &known).into_iter().filter_map(|call| crate::examples::fitted(request, call, tools)).collect();
+        let calls: Vec<(String, Value)> = crate::examples::calls(&said, &known).into_iter()
+            .filter_map(|call| crate::examples::fitted(request, call, tools))
+            .filter(|(name, args)| subject.is_none_or(|prior| name == prior && crate::hyper_cortex::is_read_only(name, args)))
+            .collect();
         let written = said.replace('\n', " | ");
         info!(
             "[ROUTER] '{}' (nearest {:.2}) → {} in {} ms (prompt {} tok, {} generated)",
@@ -2947,6 +3020,9 @@ impl Brain {
     /// the fast path says for it (shown, spoken). `None`: the conversation puts what it
     /// returned into words (a read, a failure).
     fn own_line(&self, name: &str, args: &Value, outcome: &ToolOutcome, request: &str) -> Option<(String, String)> {
+        if let Some(reply) = self.visible_reply(name, args, outcome) {
+            return Some(reply);
+        }
         let reads_itself = ((name == "show_mobile_satellite_instructions" || name == "list_jai_features" || name == "open_jai_view") && outcome.success)
             || crate::features::is_tool(name)
             || crate::hud_board::is_tool(name)
@@ -2974,7 +3050,7 @@ impl Brain {
     /// calls are carried out as the model's own always were, every check included. Then the
     /// conversation: it answers, or puts into words what a call returned. Returns (model used,
     /// interrupted).
-    async fn llm_loop(&self, cfg: &JaiConfig, request: &str, st: &mut TurnState<'_>) -> (String, bool) {
+    async fn llm_loop(&self, cfg: &JaiConfig, request: &str, history_mark: usize, st: &mut TurnState<'_>) -> (String, bool) {
         crate::mind_activity::chain(&["brain.rs", "examples.rs", "runtime.rs"]);
         let gear = crate::intent_engine::reasoning_gear(request);
         info!("[GEAR] {gear:?} for '{}'", crate::crash_guard::clip(request, 60));
@@ -3008,12 +3084,25 @@ impl Brain {
         // them and no carried-over working memory in the prompt (old actions such as a widget's
         // opacity can never bleed into it). A follow-up sees the last two exchanges.
         let isolate = crate::intent_engine::isolate_turn(request);
+        if st.last_tool.is_none() && self.inner.tools.caller.guest().is_none() && crate::situations::indirect(request) {
+            let earlier = if isolate { None } else { self.previous_request(history_mark).await };
+            let offer = tokio::select! {
+                _ = st.req.cancel.cancelled() => return (model, true),
+                offer = crate::situations::suggest(&self.inner.llm, request, earlier.as_deref()) => offer,
+            };
+            if let Some(offer) = offer {
+                crate::ask_first::hold(request, offer.tool, &offer.args, &offer.question);
+                st.say(&offer.question);
+                self.inner.history.lock().await.push(json!({"role":"assistant","content":offer.question}));
+                return (model, st.req.cancel.is_cancelled());
+            }
+        }
         if isolate {
             info!("[GROUND] New request: answered on its own, without earlier turns");
         }
         // The router, unless something was fetched for this turn already (the model then only
         // has to put it into words).
-        let mut routed = if st.last_tool.is_none() { self.route(request, &tools, st).await } else { None };
+        let mut routed = if st.last_tool.is_none() { self.route(request, &tools, history_mark, st).await } else { None };
         if st.req.cancel.is_cancelled() {
             return (model, true);
         }
@@ -3321,9 +3410,10 @@ impl Brain {
                             crate::examples::learn(request, name, args);
                         }
                         if let Some((display, spoken)) = self.own_line(name, args, outcome, request) {
-                            if !spoken.is_empty() {
+                            if !display.is_empty() || !spoken.is_empty() {
                                 st.say_display(&display, &spoken);
-                                self.inner.history.lock().await.push(json!({ "role": "assistant", "content": spoken }));
+                                let line = if spoken.is_empty() { display } else { spoken };
+                                self.inner.history.lock().await.push(json!({ "role": "assistant", "content": line }));
                             }
                             return (model, st.req.cancel.is_cancelled());
                         }
@@ -4339,6 +4429,8 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
     // (The party lyrics' own step names a playlist in its words, "… play JaysRock": theirs, not the music's.)
     crate::party_lyrics::command(text)
         .map(|a| (crate::party_lyrics::TOOL, a))
+        .or_else(|| crate::situations::command(&s, text))
+        .or_else(|| crate::youtube::command(&s).map(|a| (crate::youtube::TOOL, a)))
         .or_else(|| crate::focus_sounds::command(&s).map(|a| (crate::focus_sounds::TOOL, a)))
         .or_else(|| crate::voice_memos::command(&s).map(|a| (crate::voice_memos::TOOL, a)))
         .or_else(|| crate::tones::command(&s, text).map(|a| (crate::tones::TOOL, a)))
@@ -4765,6 +4857,43 @@ fn speaks_for_itself(tool: &str) -> bool {
         || tool == crate::stop_activity::TOOL
 }
 
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum VisibleChange { Window, Playback, Bedtime }
+
+impl VisibleChange {
+    fn words(self, turn: usize, quiet: bool, always: bool) -> &'static str {
+        if !always && (quiet || self == Self::Playback) { return ""; }
+        let choices: &[&str] = match self {
+            Self::Bedtime => &["Sleep well, Sir.", "Good night.", "Good night, Sir."],
+            _ if always => &["Alright.", "Done, Sir.", "There you are.", "Of course."],
+            _ => &["Alright.", "", "There you are, Sir.", "", "Done.", "Of course.", ""],
+        };
+        choices[turn % choices.len()]
+    }
+}
+
+fn visible_change(tool: &str, args: &Value, output: &str) -> Option<VisibleChange> {
+    if matches!(output, tools::NOT_CARRIED_OUT | tools::ONLY_ASKED) || output.starts_with("Error: ") {
+        return None;
+    }
+    let action = args["action"].as_str().unwrap_or_default();
+    let simple = match tool {
+        crate::youtube::TOOL if !matches!(action, "list" | "status") => return Some(VisibleChange::Playback),
+        crate::situations::TOOL if action == "bedtime" => return Some(VisibleChange::Bedtime),
+        crate::situations::TOOL if !output.starts_with("No unchanged player") => return Some(VisibleChange::Playback),
+        "open_jai_view" => matches!(action, "" | "show" | "open") && matches!(args["view"].as_str(),
+            Some("system_stats" | "simulation_lab" | "contacts" | "network_radar" | "disk_map" | "earth")),
+        "open_application" => args["open_last_file"] != true && args["app_name"] != crate::apps::PRIVATE_WINDOW
+            && !output.starts_with("Started ") && !output.contains(" installed here."),
+        "open_website" => args["target_or_query"].as_str().is_none_or(str::is_empty),
+        "configure_interface" => args.as_object().is_some_and(|o| o.len() == 1 && o.keys().any(|key| matches!(key.as_str(),
+            "mixer_view" | "feature_lab" | "theme_studio" | "core_view" | "text_console" | "open_settings"))),
+        "window_management" | "arrange_jai_window" => matches!(action, "minimize" | "maximize" | "restore" | "snap_left" | "snap_right" | "resize" | "move"),
+        _ => false,
+    };
+    simple.then_some(VisibleChange::Window)
+}
+
 /// The courtesies a confirmation may consist of on its own.
 const ACK_OPENERS: &[&str] = &["done", "right away", "very good", "very well", "certainly", "of course", "as you wish", "at once", "consider it done", "with pleasure", "allow me"];
 
@@ -4995,6 +5124,53 @@ mod tests {
         for line in [COLD_START_FALLBACK, &deterministic_fallback("what is the meaning of life")] {
             assert!(!line.to_lowercase().contains("warm"), "{line}");
         }
+    }
+
+    #[test]
+    fn visible_context_keeps_questions_failures_and_useful_details_audible() {
+        let visible = |name, args: Value, output| visible_change(name, &args, output);
+        assert_eq!(visible("open_application", json!({"app_name":"editor"}), "Opened editor"), Some(VisibleChange::Window));
+        assert!(visible("open_application", json!({}), "Started editor").is_none());
+        assert!(visible("open_application", json!({}), tools::NOT_CARRIED_OUT).is_none());
+        assert!(visible("open_jai_view", json!({"view":"mobile_qr"}), "Pairing instructions").is_none());
+        assert!(visible("open_jai_view", json!({"view":"live"}), "Rain at noon").is_none());
+        assert!(visible("open_jai_view", json!({"view":"earth","action":"find"}), "Found").is_none());
+        assert!(visible("open_jai_view", json!({"view":"system_stats"}), "Error: no display").is_none());
+        assert!(visible(crate::youtube::TOOL, json!({"action":"status"}), "Title").is_none());
+        assert!(visible("configure_interface", json!({"text_console":true, "other":false}), "Details").is_none());
+        let window = visible("configure_interface", json!({"mixer_view":true}), "Mixer").unwrap();
+        let replies: Vec<_> = (0..7).map(|i| window.words(i, false, false)).collect();
+        assert!(replies.contains(&"") && replies.contains(&"Alright."));
+        assert!(replies.windows(2).all(|p| p[0] != p[1]));
+        for i in 0..7 {
+            assert_eq!(window.words(i, true, false), "");
+            assert!(!window.words(i, true, true).is_empty());
+            assert_eq!(VisibleChange::Playback.words(i, false, false), "");
+        }
+    }
+
+    #[test]
+    fn contextual_reads_stay_with_the_preceding_question_only() {
+        let mut history = History { messages: Vec::new(), max_turns: 6, dropped: Vec::new() };
+        let prior = |tool: &str| json!({"role":"assistant","tool_calls":[{"function":{"name":tool,"arguments":{"date_or_range":"today"}}}]});
+        history.push(json!({"role":"user","content":"What's in my calendar today?"}));
+        history.push(prior("get_calendar_schedule"));
+        history.push(tool_message("get_calendar_schedule", "No events"));
+        let (said, tool, args) = history.previous_read(3).unwrap();
+        assert_eq!(said, "What's in my calendar today?");
+        assert_eq!(tool, "get_calendar_schedule");
+        assert_eq!(args["date_or_range"], "today");
+        history.push(json!({"role":"user","content":"Something different"}));
+        assert!(history.previous_read(4).is_none());
+        for tool in ["open_application", "web_search", "read_text_file"] {
+            history.messages.truncate(4);
+            history.push(prior(tool));
+            history.push(tool_message(tool, "Done"));
+            assert!(history.previous_read(6).is_none());
+        }
+        assert!(crate::examples::continues_read("And for the following week?"));
+        assert!(crate::examples::continues_read("Und morgen?"));
+        assert!(!crate::examples::continues_read("Open the calculator."));
     }
 
     #[test]

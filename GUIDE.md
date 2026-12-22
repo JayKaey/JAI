@@ -651,6 +651,61 @@ sessions; he names only what took the pause. A
 song he starts he names, without the player's notes. The song beside his orb goes with "hide the
 now playing" (or its row under SCREENS) and comes back with "show the now playing".
 
+### Everyday context
+
+“It's time to go to bed” or “ich gehe jetzt schlafen” ends Party Lyrics if it is up.
+J.A.I. usually pauses playing media. He leaves his own sleep sounds alone and can recognise
+a sleep track when there is no party. Say “I'm going to bed but leave the music on” to
+keep listening. He leaves alarms, master volume and the PC's power state alone.
+“When should I go to bed if I have to get up at six?” still asks for a calculation.
+“How much sleep would I get if I got up at seven?” gives the time available in bed.
+
+“My phone is ringing”, “someone's at the door” or “be right back” pauses playback for
+a short interruption. “I'm back” can resume the same track within an hour if the player
+still reports it paused in the same place and nothing else is playing. “Let's keep the
+noise down” can lower an active, separate OpenXLR Music output or pause media. He never
+raises a fader on your return.
+
+When a remark is less direct, his local model can suggest one concrete step based on
+what is happening. For example, he can offer to clear his panels if they obscure your
+work or help plan a day that feels overloaded. Say yes or no. A short question like
+“and for next week?” can refer to the last lookup. A vague follow-up stays out of
+his learned orders.
+
+With brief confirmations on, a visible result can get an “Alright”, a different short
+reply or just a line in the chat. Playing media, calls, games and quiet hours favour
+silence. Always Speak keeps a spoken reply. Questions and failures still get an answer.
+
+### YouTube in your browser
+
+“Play me some YouTube” and “I want to watch YouTube” treat open video tabs as a watch
+list. J.A.I. ranks their titles locally using recent conversation and earlier YouTube
+requests. His local model can break a close tie. If he needs another choice, he can
+pick from the recommendations YouTube displays or open YouTube in your default browser.
+On an empty home page he looks for popular videos. Private windows and browser history
+are excluded. A topic you give him, like “play a video about space on YouTube”, can
+become a YouTube search. Conversation and personal notes never become search queries.
+“Play some YouTube but no music” filters out titles containing “music”.
+“Open YouTube” still opens the site without asking him to pick a video.
+
+| Say | What happens |
+| --- | --- |
+| “List YouTube tabs”, “play the second YouTube tab”, “play another one” | See the titles, switch to a tab or choose a different video. |
+| “Pause YouTube”, “resume YouTube”, “what am I watching?” | Pause, play or check the current title and state. |
+| “I missed that”, “go forward thirty seconds”, “jump to 2:15”, “skip to 50 percent” | Move through the video in player steps of about five seconds. |
+| “Set YouTube volume to 40 percent”, “quieter”, “mute YouTube” | Change only the player volume, in steps of five percent. |
+| “Captions on”, “go full screen”, “exit full screen”, “theatre mode”, “miniplayer” | Use controls the video offers. |
+| “Set YouTube speed to 1.5x”, “half speed”, “back to normal speed” | Set playback speed from 0.25× to 2× in 0.05 steps. |
+| “Set YouTube quality to 1080p”, “quality auto” | Select an available resolution or return to automatic quality. |
+| “Stop after this video”, “turn autoplay on” | Switch the player's autoplay off or on. |
+| “Faster”, “slower”, “next chapter”, “restart”, “skip the ad”, “next video”, “previous video” | Use the player's controls. Skipping an ad requires a Skip button. Previous video needs a playlist. |
+
+Short follow-ups work with a YouTube video in front. You can also name YouTube in
+the order. He checks the actual watch address before controlling the player. He uses
+Windows UI Automation or KDE's accessibility service and [YouTube's player keys](https://support.google.com/youtube/answer/7631406?hl=en).
+The browser must expose the tab and player controls. Firefox on KDE has been exercised
+with the live player. Sign-in, consent and unavailable controls can require your attention.
+
 ### Party Lyrics
 
 "Party lyrics" (or "start party lyrics", "activate party lyrics mode", "zeig die Party-Songtexte")
@@ -1435,12 +1490,12 @@ with: Whisper on the graphics card), `libpulse` (`pactl`: the volume of every ap
 the microphone), `tesseract` with its English and German data (reading the screen),
 `pacman-contrib` and `discover` (app updates), `geoclue` (where the PC is), `xdg-utils`, `yt-dlp`
 and `ffmpeg` (the media grabber), `wl-clipboard` (the selection in Dolphin), `polkit` (`pkexec`: the rights to write a J.A.I.OS stick)
-`webkit2gtk-4.1` (the sign-in window), `pipewire-audio` (`pw-record` for the
+`webkit2gtk-4.1` (the sign-in window), `at-spi2-core` (browser accessibility), `pipewire-audio` (`pw-record` for the
 party lyrics and the light that moves with the music) and `arduino-cli` for the
 [ESP32 workbench](#esp32-workbench). The NVIDIA driver's `nvidia-smi` tells him the video memory.
 
 ```
-sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 pipewire-audio arduino-cli
+sudo pacman -S --needed espeak-ng vulkan-icd-loader libpulse tesseract tesseract-data-eng tesseract-data-deu pacman-contrib discover geoclue xdg-utils yt-dlp ffmpeg wl-clipboard polkit webkit2gtk-4.1 at-spi2-core pipewire-audio arduino-cli
 ```
 
 Desktop settings by word and the Workshop need nothing more. The settings use `qdbus6` and

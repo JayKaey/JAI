@@ -128,8 +128,13 @@ static IT_ON: LazyLock<Regex> = LazyLock::new(|| {
 /// What a sentence that points at what he just did asks for: the tool and its arguments.
 /// None for everything else, and for an "it" with nothing recent behind it.
 pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
-    // (Asked of every sentence, so the two things it can be about are looked for first: the
-    // background by its name, or something he switched a moment ago.)
+    let s = crate::intents::normalize_phrase(text);
+    if crate::situations::returning(&s) {
+        return Some((crate::situations::TOOL, json!({"action":"return"})));
+    }
+    if let Some(args) = crate::youtube::follow_up(&s) {
+        return Some((crate::youtube::TOOL, args));
+    }
     let lower = text.to_lowercase();
     let named = ["background", "backdrop", "wallpaper", "hintergrund"].iter().any(|name| lower.contains(name));
     let it = meant();
@@ -137,7 +142,7 @@ pub fn follow_up(text: &str) -> Option<(&'static str, Value)> {
     if (!named && it.is_none()) || crate::intents::only_asks(text) {
         return None;
     }
-    let s = crate::intents::normalize_phrase(text).replace('-', " ");
+    let s = s.replace('-', " ");
     let interface = |args: Value| Some(("configure_interface", args));
     // (Named, it is switched on with it: "the background on all monitors" said while he is the
     // board means the background, there.)

@@ -45,7 +45,7 @@ static REMOVE: LazyLock<Regex> = LazyLock::new(|| {
 static CLEAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:clear|empty|wipe|reset|delete)\s+(?:my\s+|the\s+)?(?:reading|read later)\s+list|(?:leere|lösche|loesche)\s+(?:meine\s+)?leseliste)$"));
 
 /// "first" → "1", "last" → "last", "3rd" → "3", "zweite" → "2".
-fn which(word: &str) -> String {
+pub(crate) fn which(word: &str) -> String {
     match word {
         "first" | "erste" | "erster" | "ersten" | "oldest" => "1".into(),
         "second" | "zweite" | "zweiten" => "2".into(),
@@ -103,6 +103,11 @@ pub(crate) fn is_browser(program: &str) -> bool {
     BROWSERS.iter().any(|b| program.contains(b))
 }
 
+pub(crate) fn private_window(title: &str) -> bool {
+    let title = title.to_lowercase();
+    ["private browsing", "incognito", "inprivate", "privates fenster", "privater modus", "inkognito"].iter().any(|p| title.contains(p))
+}
+
 fn is_url(text: &str) -> bool {
     let t = text.trim();
     (t.starts_with("http://") || t.starts_with("https://")) && !t.contains(char::is_whitespace) && t.len() > 10
@@ -112,11 +117,8 @@ fn is_url(text: &str) -> bool {
 /// what he copied, newest first; `opened`: the last site J.A.I. opened for him.
 pub fn page(front: Option<(&str, &str)>, clips: &[String], opened: Option<&str>) -> Result<(String, String), String> {
     let browser = front.filter(|(_, process)| is_browser(process));
-    if let Some((title, _)) = browser {
-        let t = title.to_lowercase();
-        if ["private browsing", "incognito", "inprivate", "privates fenster", "privater modus", "inkognito"].iter().any(|p| t.contains(p)) {
-            return Err("That is a private window, Sir; I leave it out of the list.".into());
-        }
+    if browser.is_some_and(|(title, _)| private_window(title)) {
+        return Err("That is a private window, Sir; I leave it out of the list.".into());
     }
     let url = clips.iter().find(|c| is_url(c)).map(|c| c.trim().to_string()).or_else(|| opened.filter(|o| is_url(o)).map(str::to_string));
     let url = url.ok_or("I cannot read the page's address, Sir. Press Ctrl+L, then Ctrl+C, and ask me again.")?;

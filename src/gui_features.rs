@@ -81,6 +81,7 @@ const DEMOS: &[(&str, &str)] = &[
     ("sync_study_materials_and_deadlines", r#"{"action": "list"}"#),
     ("server_deck", r#"{"hosts": ["mc.hypixel.net"]}"#),
     ("open_application", r#"{"app_name": "notepad"}"#),
+    (crate::youtube::TOOL, r#"{"action": "status"}"#),
     ("open_website", r#"{"platform_or_url": "https://example.com"}"#),
     ("control_spatial_window", r#"{"action": "retile"}"#),
 ];
@@ -158,6 +159,9 @@ fn probe_args(name: &str) -> Option<Value> {
 pub(super) fn try_plan(def: &Value) -> TryPlan {
     let f = &def["function"];
     let name = f["name"].as_str().unwrap_or("");
+    if name == crate::situations::TOOL {
+        return TryPlan::Console("It's time to go to bed".into());
+    }
     let run = |tool: &str, args: &str| TryPlan::Run { tool: tool.to_string(), args: serde_json::from_str(args).unwrap_or_default() };
     if let Some((_, args)) = SAFE_PROBES.iter().chain(DEMOS).find(|(n, _)| *n == name) {
         return run(name, args);
@@ -510,6 +514,22 @@ mod tests {
             }
         }
         assert!(plans.len() * 2 > features.len(), "most have an example: {} of {}", plans.len(), features.len());
+    }
+
+    #[test]
+    fn the_new_media_controls_have_their_own_safe_try_buttons() {
+        let defs = crate::tools::definitions_with(Vec::new());
+        let grouped = catalogue(&defs);
+        let category = grouped.iter().find(|(name, _)| *name == "Music and welcome").unwrap();
+        for tool in [crate::situations::TOOL, crate::youtube::TOOL] {
+            let def = defs.iter().find(|d| d["function"]["name"] == tool).unwrap();
+            assert!(category.1.iter().any(|(name, _)| name == tool));
+            match try_plan(def) {
+                TryPlan::Console(text) => assert_eq!(crate::phrasings::route(&text).unwrap().0, tool),
+                TryPlan::Run { tool, args } => assert!(crate::tools::only_looks(&tool, &args)),
+                _ => panic!("missing safe example"),
+            }
+        }
     }
 
     #[test]

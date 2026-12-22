@@ -169,6 +169,8 @@ mod speech_repair;
 mod speech_gate;
 mod call_mode;
 mod sonora;
+mod situations;
+mod youtube;
 mod sound_sense;
 mod voice_clips;
 mod voice_memos;

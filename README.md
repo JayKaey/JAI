@@ -20,6 +20,8 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, set a timer for ten minutes.”
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” Later, say “Jay, the party is over.”
+- “Jay, it's time to go to bed.” He can close Party Lyrics and quiet active media.
+- “Jay, play me some YouTube.” He checks your open videos first. Try “Jay, I missed that” to rewind.
 - Save a 3D model in Downloads, then say “Jay, check my latest STL.”
 - “Jay, show the ESP32 wiring for a DHT22 and an OLED.”
 

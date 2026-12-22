@@ -92,8 +92,13 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-22",
-        name: "Smoother party lyrics",
+        name: "Everyday context, YouTube and smoother party lyrics",
         entries: &[
+            new("Everyday context", "Going to bed, taking a call or needing quiet can change what he does with the music.", "everyday_context"),
+            new("YouTube in your browser", "He picks from open videos first, then recommendations, and can drive the player.", "youtube_player"),
+            new("Quieter replies", "A window opening can be enough. He can also give a short, varied reply.", "quieter_replies"),
+            better("Follow-up questions", "A short follow-up can use the last lookup without learning a permanent order."),
+            fixed("Sleep questions", "He tells bedtime apart from asking how much time you have until you get up."),
             fixed("Pausing a song", "The words, lighting and effects hold still. Seek to another line or resume from there."),
             better("Lighter party lyrics", "J.A.I. reuses drawing work and skips browser tabs while following the music player."),
         ],
@@ -1318,6 +1323,27 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "everyday_context",
+        title: "Everyday context",
+        what: "At bedtime he closes Party Lyrics and usually pauses media. He can leave sleep sounds playing. For a call he pauses playback without closing the lyrics. When you need less noise he can lower a dedicated OpenXLR Music output.",
+        say: &["Jay, it's time to go to bed.", "Jay, my phone is ringing.", "Jay, I'm back.", "Jay, let's keep the noise down.", "Jay, ich gehe jetzt schlafen.", "How much sleep would I get if I got up at seven?"],
+        know: "He can ask before acting on an unusual turn of phrase. Coming back can resume only the same item he paused for a short break, while nothing else is playing. Bedtime leaves alarms and PC power alone.",
+    },
+    Explanation {
+        id: "youtube_player",
+        title: "YouTube in your browser",
+        what: "He treats open YouTube videos as your watch list and chooses one using recent conversation and previous requests. He can also choose a recommendation or look for a topic you name.",
+        say: &["Jay, play me some YouTube.", "Jay, I want to watch YouTube.", "Jay, play a video about space on YouTube.", "Jay, play the second YouTube tab.", "Jay, turn on captions on YouTube.", "Jay, go back ten seconds on YouTube.", "Jay, set YouTube speed to 1.5x.", "Jay, set YouTube quality to 1080p.", "Jay, stop YouTube after this video."],
+        know: "He uses browser accessibility on Windows and KDE, leaves private windows out and never reads your browser history. The browser may need you to answer a prompt first.",
+    },
+    Explanation {
+        id: "quieter_replies",
+        title: "Quieter replies",
+        what: "With brief confirmations on, a successful window change can get a short reply or just a line in the chat. He leaves room for a video, a call or a game.",
+        say: &["Jay, open the mixer.", "Jay, open my system stats.", "Jay, open the Feature Lab."],
+        know: "Errors and questions still get an answer. Always Speak keeps a spoken confirmation for these actions.",
+    },
     Explanation {
         id: "print_desk",
         title: "Check a print on the Centauri 2",

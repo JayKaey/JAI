@@ -723,31 +723,42 @@ fn moon(args: &Value, now: chrono::DateTime<Utc>) -> Result<String, String> {
 /// were said: the fast path's phrase has lost the colon of "6:30" and a last "now".
 fn sleep_command(original: &str) -> Option<Value> {
     // (Ended at a word's end: the 23 of "at 230" is no time.)
-    const TIME: &str = r"\d{1,2}(?:[:.]\d{2})?(?:\s*(?:am|pm|a\.m\.?|p\.m\.?|uhr|o'?clock))?\b|midnight|mitternacht";
+    const TIME: &str = r"(?:\d{1,2}(?:[:.]\d{2})?|[a-zäöüß]+)(?:\s+(?:fifteen|thirty|forty five|fünfzehn|dreißig))?(?:\s*(?:am|pm|a\.m\.?|p\.m\.?|uhr|o'?clock))?\b";
     static ASKS: LazyLock<Regex> = LazyLock::new(|| {
         re(r"\b(?:when|what\s+time|wann|um\s+wie\s*viel\s+uhr)\s+(?:should|shall|must|do|would|soll(?:te)?|muss|müsste)\s+i(?:ch)?\s+(?:have\s+to\s+|need\s+to\s+)?(?:(?P<bed>go\s+to\s+(?:bed|sleep)|be\s+in\s+bed|fall\s+asleep|turn\s+in|sleep|ins\s+bett|schlafen|einschlafen)|(?P<wake>get\s+up|wake(?:\s+up)?|be\s+up|aufstehen|aufwachen))\b")
     });
+    static LENGTH: LazyLock<Regex> = LazyLock::new(|| re(
+        r"\b(?:how (?:much sleep|many hours of sleep) (?:will|would|could|can|do) i (?:get|have)|how (?:long|many hours) (?:can|could|would|will) i sleep|wie viel schlaf (?:habe|bekomme|kriege|hätte) ich|wie lange kann ich schlafen)\b"
+    ));
     static WAKES: LazyLock<Regex> =
-        LazyLock::new(|| re(&format!(r"\b(?:get(?:ting)?\s+up|wak(?:e|ing)(?:\s+up)?|be(?:ing)?\s+(?:up|awake))\s+(?:at|by|around|before)\s+(?P<t>{TIME})|\b(?:um|gegen|bis)\s+(?P<t2>{TIME})\s+(?:aufstehen|aufwachen|raus|wach)")));
+        LazyLock::new(|| re(&format!(r"\b(?:(?:get(?:ting)?|got)\s+up|(?:wak(?:e|ing)|woke)(?:\s+up)?|be(?:ing)?\s+(?:up|awake))\s+(?:at|by|around|before)\s+(?P<t>{TIME})|\b(?:um|gegen|bis)\s+(?P<t2>{TIME})\s+(?:aufstehen?|aufwachen?|raus|wach)")));
     static BEDS: LazyLock<Regex> = LazyLock::new(|| {
-        re(&format!(r"\b(?:go(?:ing)?\s+to\s+(?:bed|sleep)|fall(?:ing)?\s+asleep|(?:am|be|i'?m)\s+in\s+bed)(?:\s+(?:at|by|around)\s+(?P<t>{TIME}))?|\b(?:(?:um|gegen)\s+(?P<t2>{TIME})|jetzt|gleich|sofort)\s+(?:ins\s+bett|schlafen\s+gehe|einschlafe)"))
+        re(&format!(r"\b(?:(?:go(?:ing)?|went)\s+to\s+(?:bed|sleep)|fall(?:ing)?\s+asleep|(?:am|be|i'?m)\s+in\s+bed)(?:\s+(?:at|by|around)\s+(?P<t>{TIME}))?|\b(?:(?:um|gegen)\s+(?P<t2>{TIME})|jetzt|gleich|sofort)\s+(?:ins\s+bett|schlafen\s+gehe|einschlafe)"))
     });
     let said = original.to_lowercase();
-    let asks = ASKS.captures(&said)?;
+    let length = LENGTH.is_match(&said);
     let time = |c: &regex::Captures| c.name("t").or_else(|| c.name("t2")).map(|m| m.as_str().to_string());
-    if asks.name("bed").is_some() {
-        let wake = night_clock(&time(&WAKES.captures(&said)?)?, false)?;
-        return Some(json!({ "action": "sleep", "wake": wake }));
+    let wake = || night_clock(&time(&WAKES.captures(&said)?)?, false);
+    if !length && ASKS.captures(&said)?.name("bed").is_some() {
+        return Some(json!({ "action": "sleep", "wake": wake()? }));
     }
-    let found = BEDS.captures(&said)?;
-    let after = said[found.get(0)?.end()..].trim_start();
-    let bed = match time(&found) {
-        Some(t) => night_clock(&t, true)?,
-        // (A time he cannot read is no "now": "… to bed at half past ten".)
-        None if ["at ", "by ", "around "].iter().any(|word| after.starts_with(word)) => return None,
-        None => "now".to_string(),
+    let bed = if let Some(found) = BEDS.captures(&said) {
+        let after = said[found.get(0)?.end()..].trim_start();
+        match time(&found) {
+            Some(t) => night_clock(&t, true)?,
+            None if ["at ", "by ", "around "].iter().any(|w| after.starts_with(w)) => return None,
+            None => "now".to_string(),
+        }
+    } else if length {
+        "now".to_string()
+    } else {
+        return None;
     };
-    Some(json!({ "action": "sleep", "bed": bed }))
+    let mut args = json!({ "action": "sleep", "bed": bed });
+    if length {
+        args["wake"] = json!(wake()?);
+    }
+    Some(args)
 }
 
 /// A time of the night as "HH:MM". With no am or pm, going to bed "at 11" is the evening and
@@ -756,7 +767,18 @@ fn night_clock(said: &str, bed: bool) -> Option<String> {
     if matches!(said, "midnight" | "mitternacht") {
         return Some("00:00".into());
     }
-    let said = said.replace("a.m", "am").replace("p.m", "pm");
+    let mut said = said.replace("a.m", "am").replace("p.m", "pm").replace("forty five", "45");
+    let first = said.split_whitespace().next()?;
+    if first.starts_with(char::is_alphabetic) {
+        let hour = num(first).filter(|n| (1..=12).contains(n))?;
+        said = format!("{hour}{}", &said[first.len()..]);
+    }
+    if let Some((hour, tail)) = said.split_once(' ') {
+        let word = tail.split_whitespace().next()?;
+        if let Some(m) = num(word) {
+            said = format!("{hour}:{m:02}{}", &tail[word.len()..]);
+        }
+    }
     let clock = crate::phone_link::clock(&said)?;
     let (h, m) = clock.split_once(':')?;
     let h: u32 = h.parse().ok()?;
@@ -777,6 +799,14 @@ fn sleep(args: &Value, now: NaiveTime) -> Result<String, String> {
     let night = |cycles: i64| Duration::minutes(cycles * 90 + 15);
     const FALL: &str = "That counts fifteen minutes to fall asleep.";
     if let Some(wake) = at("wake") {
+        // A duration question supplies both endpoints. State time available in bed,
+        // without guessing when the listener will actually fall asleep.
+        if let Some(start) = at("bed") {
+            let from = if args["bed"] == "now" { "now".to_string() } else { clock(start) };
+            let seconds = (wake - start).num_seconds().rem_euclid(86400);
+            let span = if seconds < 60 { "less than a minute".to_string() } else { crate::reminders::spoken_duration(seconds) };
+            return reply(format!("From {from} until {}, you have {span} in bed, Sir.", clock(wake)));
+        }
         let bed = |cycles: i64| clock(wake - night(cycles));
         return reply(format!("To get up at {}, Sir: lights out at {} for six cycles of sleep, {} for five or {} for four. {FALL}", clock(wake), bed(6), bed(5), bed(4)));
     }
@@ -1170,6 +1200,26 @@ mod tests {
 
     /// A night in cycles of ninety minutes, asked from either end, in English and German; a
     /// bedtime without am or pm is the evening.
+    #[test]
+    fn a_question_about_time_in_bed_gets_the_interval_not_a_guess() {
+        let now = NaiveTime::from_hms_opt(3, 10, 0).unwrap();
+        for (text, span) in [
+            ("How much sleep would I get if I got up at seven?", "3 hours and 50 minutes"),
+            ("How long can I sleep if I wake up at seven thirty?", "4 hours and 20 minutes"),
+            ("Wie viel Schlaf bekomme ich, wenn ich um sieben aufstehen muss?", "3 hours and 50 minutes"),
+            ("How much sleep will I get if I go to bed at eleven and wake up at 6:45?", "7 hours and 45 minutes"),
+            ("If I went to bed at midnight and woke up at six, how much sleep would I get?", "6 hours"),
+        ] {
+            let (tool, args) = crate::phrasings::route(text).unwrap_or_else(|| panic!("no route for {text}"));
+            assert_eq!(tool, TOOL, "{text}");
+            let line = sleep(&args, now).unwrap();
+            assert!(line.contains(span), "{text}: {line}");
+        }
+        for other in ["It's time to go to sleep.", "How much sleep did I get last night?", "How much sleep do I need?", "Wake me up at seven"] {
+            assert_eq!(sleep_command(other), None, "{other}");
+        }
+    }
+
     #[test]
     fn sleep_is_counted_in_cycles() {
         for (said, wanted) in [
