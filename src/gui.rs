@@ -64,6 +64,8 @@ pub mod os_install_view;
 
 #[path = "gui_network_radar.rs"]
 mod radar_view;
+#[path = "gui_room_camera.rs"]
+mod room_view;
 
 #[path = "gui_disk_map.rs"]
 mod disk_map_view;
@@ -4058,6 +4060,7 @@ struct HudApp {
     camera_open: bool,
     camera_device: usize,
     camera_texture: Option<(u64, egui::TextureHandle)>,
+    room_camera: Option<room_view::Panel>,
     /// `[ SCREENS ]`.
     screens_open: bool,
     /// `--window-drill`: the real window driven and checked (`window_drill`).
@@ -4627,6 +4630,7 @@ impl HudApp {
             camera_open: false,
             camera_device: 0,
             camera_texture: None,
+            room_camera: None,
             screens_open: false,
             drill: crate::window_drill::enabled().then(crate::window_drill::Drill::new),
             peak_db: -90.0,
@@ -5459,7 +5463,8 @@ impl HudApp {
         use crate::hud_dock::HudViewMode as V;
         let painter = ui.painter_at(screen);
         let devices = crate::camera_feed::devices();
-        let source = devices.get(self.camera_device).map(|d| d.to_uppercase()).filter(|_| self.camera_device > 0).unwrap_or_else(|| "DEFAULT CAMERA".into());
+        let watching = crate::room_camera::watching();
+        let source = if watching { "ROOM WATCH ON".into() } else { devices.get(self.camera_device).map(|d| d.to_uppercase()).filter(|_| self.camera_device > 0).unwrap_or_else(|| "DEFAULT CAMERA".into()) };
         let source = crate::crash_guard::clip(&source, 24).to_string();
         let (reboot_label, rebooting) = crate::llm_reboot::button_label(&crate::llm_reboot::phase());
         let lit = HeaderState {
@@ -5471,7 +5476,7 @@ impl HudApp {
             history: self.history_open,
             console: self.console_open,
             rebooting,
-            camera: self.camera_open,
+            camera: self.camera_open || watching,
             screens: self.screens_open,
             mic_muted: !self.app.config_state().mic_enabled || crate::listening_lock::is_locked(),
             voice: VoiceLock::of(iface.voice_lock, crate::speaker_id::guests_welcome(), crate::hud_feel::voice_known()),
@@ -5600,6 +5605,7 @@ impl HudApp {
                 self.console_open = !self.console_open;
                 lock(&self.console).focus = self.console_open;
             }
+            Some("camera") if watching => crate::room_camera::open(),
             Some("camera") => {
                 self.camera_open = !self.camera_open;
                 if self.camera_open {
@@ -5703,6 +5709,13 @@ impl HudApp {
             egui::popup::popup_below_widget(ui, source_id, &source_button, egui::popup::PopupCloseBehavior::CloseOnClick, |ui| {
                 ui.set_min_width(source_button.rect.width().max(200.0));
                 holo_ui::head(ui, "CAMERA SOURCE");
+                if holo_ui::item(ui, if watching { "Room camera · Show preview" } else { "Room camera · Tapo and USB" }, watching).clicked() {
+                    crate::room_camera::open();
+                }
+                if watching && holo_ui::item(ui, "Stop watching", false).clicked() {
+                    crate::room_camera::stop();
+                }
+                holo_ui::rule(ui);
                 if devices.is_empty() {
                     ui.label(RichText::new("No capture devices found.").color(strip_muted()));
                 }
@@ -6769,6 +6782,7 @@ impl HudApp {
         // The Feature Lab (`[ FEATURES ]`), when open.
         features_view::show(ctx, &self.app, &self.rt);
         discord_view::show(ctx, self.app.tools(), &self.rt);
+        room_view::show(ctx, &mut self.room_camera, self.app.tools(), &self.rt);
         admin_view::show(ctx, &self.app, &self.rt);
         // Orders a block gave (the hearing log's corrected words): carried out as if typed,
         // after what the misheard words changed in the last two minutes is taken back.

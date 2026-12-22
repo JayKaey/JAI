@@ -381,9 +381,20 @@ impl Picker {
 /// chosen. It takes the whole width in a column, its own width in a row.
 pub fn item(ui: &mut Ui, text: impl Into<WidgetText>, on: bool) -> Response {
     let text = plain(text);
-    let t = holo::theme();
     let g = holo::galley(ui.painter(), Face::Body, &text, BODY, Color32::WHITE);
     let width = if ui.layout().is_horizontal() { g.size().x + 20.0 } else { ui.available_width().max(g.size().x + 20.0) };
+    item_row(ui, text, on, g, width)
+}
+
+/// A device name can be arbitrarily long. Keep the full name on hover.
+pub fn device(ui: &mut Ui, name: &str, on: bool) -> Response {
+    let width = ui.available_width().max(40.0);
+    let g = holo::galley_within(ui.painter(), Face::Body, name, BODY, Color32::WHITE, width - 20.0);
+    item_row(ui, name.into(), on, g, width).on_hover_text(name)
+}
+
+fn item_row(ui: &mut Ui, text: String, on: bool, g: std::sync::Arc<egui::Galley>, width: f32) -> Response {
+    let t = holo::theme();
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_H), Sense::click());
     response.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, ui.is_enabled(), on, &text));
     if ui.is_rect_visible(rect) {

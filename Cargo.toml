@@ -2,7 +2,7 @@
 name = "jai"
 version = "3.35.1"
 edition = "2021"
-rust-version = "1.88"
+rust-version = "1.89"
 authors = ["Stark Industries <jai@stark.local>"]
 description = "J.A.I. - local, offline, low-latency voice assistant in Rust"
 publish = false
@@ -43,6 +43,13 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std", "o
 # Persistent keep-alive HTTP client (the language engine's streaming, web search, model downloads). `cookies`
 # gives the Personal Manager's portal sessions (WebUntis, itslearning, any site) their cookie jars.
 reqwest = { version = "0.12.8", default-features = false, features = ["json", "stream", "rustls-tls", "cookies"] }
+# Local discovery and optional password authentication on a Shelly.
+mdns-sd = "0.22"
+digest_auth = "0.4"
+# Tapo on the local network: RTSP video over TCP, H.264 and ONVIF motor control.
+retina = { version = "=0.4.21", default-features = false }
+rust_h264 = "0.6.1"
+roxmltree = "0.20"
 
 # Personal Manager (PIM): the encrypted token vault (AES-256-GCM, master key in the OS keyring),
 # e-mail over IMAP/TLS (same rustls + ring stack as reqwest), MIME parsing, and text from school
@@ -171,6 +178,7 @@ windows = { version = "0.54", features = [
     "Win32_Media_Audio_Endpoints",
     # The HUD's CAMERA block: webcam frames through Media Foundation's source reader.
     "Win32_Media_MediaFoundation",
+    "Win32_Media_DirectShow",
     # The NETWORK RADAR: ICMP echo, the ARP/neighbour table and the adapters (IP Helper).
     "Win32_NetworkManagement_IpHelper",
     "Win32_NetworkManagement_Ndis",

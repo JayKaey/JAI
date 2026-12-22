@@ -50,6 +50,7 @@ enum Adding {
     Nothing,
     Say,
     Sound,
+    Camera,
     Program,
     Time,
     Pc,
@@ -61,13 +62,14 @@ enum Adding {
 /// What a protocol can ask for besides its start: its key, what is typed for it (nothing when
 /// empty), and the keys that add it with the condition each makes ("{}" is what is typed).
 type Asked = (&'static str, &'static str, &'static [(&'static str, &'static str)]);
-const IFS: [Asked; 6] = [
+const IFS: [Asked; 7] = [
     ("I SAY", "party time", &[("RIGHT AFTER IT", "I say {}")]),
     ("MUSIC", "", &[("PLAYS", "music is playing"), ("DOES NOT PLAY", "no music is playing")]),
     ("A GAME", "", &[("RUNS", "a game is running"), ("DOES NOT RUN", "no game is running")]),
     ("A PROGRAM", "Discord", &[("IS OPEN", "{} is open"), ("IS CLOSED", "{} is closed")]),
     ("A TIME", "18:00 to 23:00", &[("BETWEEN THESE", "{}")]),
     ("A DAY", "", &[("ON WEEKDAYS", "on weekdays"), ("AT THE WEEKEND", "at the weekend")]),
+    ("CAMERA", "", &[("HEADSET ON", "my headset is on"), ("HEADSET OFF", "my headset is off"), ("STANDING", "I am standing"), ("SITTING", "I am sitting")]),
 ];
 
 /// A list of steps on the form.
@@ -442,6 +444,7 @@ pub(super) fn row(ui: &mut Ui, tag: &str, words: &str) -> bool {
 fn kind(line: &str) -> &'static str {
     match kit_notes::when_of(line) {
         Some(When::Hears(_)) => "SOUND",
+        Some(When::Sees(_)) => "CAMERA",
         Some(When::Starts(_) | When::Closes(_)) => "PROGRAM",
         Some(When::At(..)) => "TIME",
         Some(When::Pc(..)) => "PC",
@@ -527,7 +530,7 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
         });
     }
     ui.add_space(2.0);
-    kinds(ui, f, [(Adding::Say, "A PHRASE"), (Adding::Sound, "A SOUND"), (Adding::Program, "A PROGRAM"), (Adding::Time, "A TIME"), (Adding::Pc, "A FRIEND'S PC"), (Adding::Message, "A MESSAGE")].into_iter());
+    kinds(ui, f, [(Adding::Say, "A PHRASE"), (Adding::Sound, "A SOUND"), (Adding::Camera, "CAMERA"), (Adding::Program, "A PROGRAM"), (Adding::Time, "A TIME"), (Adding::Pc, "A FRIEND'S PC"), (Adding::Message, "A MESSAGE")].into_iter());
     let mut line: Option<String> = None;
     match f.adding {
         Adding::Nothing | Adding::If(_) => {}
@@ -536,6 +539,15 @@ fn starts_when(ui: &mut Ui, f: &mut Form) {
                 let entered = slot(ui, &mut f.typed, "wake up, daddy's home");
                 if holo_ui::key(ui, "ADD").clicked() || entered {
                     line = Some(f.typed.clone());
+                }
+            });
+        }
+        Adding::Camera => {
+            ui.horizontal_wrapped(|ui| {
+                for event in crate::room_camera::Event::ALL {
+                    if holo_ui::key(ui, event.words().to_uppercase()).clicked() {
+                        line = Some(event.words().to_owned());
+                    }
                 }
             });
         }

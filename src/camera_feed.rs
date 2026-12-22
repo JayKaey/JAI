@@ -60,7 +60,7 @@ pub fn start(index: usize) {
     std::thread::Builder::new()
         .name("jai-camera".into())
         .spawn(move || {
-            let result = platform::capture(index, &|image| {
+            let result = platform::capture(index, None, &mut |image, _| {
                 SEQ.fetch_add(1, Ordering::AcqRel);
                 let mut f = feed();
                 f.frame = Some(Arc::new(image));
@@ -90,6 +90,45 @@ pub fn stop() {
     RUNNING.store(false, Ordering::Release);
 }
 
+// Motor commands stay on the capture thread, on the very device sending
+// these pictures. Zero on both axes returns to centre.
+type FrameHandler<'a> = dyn FnMut(ColorImage, &dyn Fn(i32, i32) -> Result<(), String>) -> bool + 'a;
+
+pub fn watch(device: &str, frames: &mut FrameHandler<'_>) -> Result<(), String> {
+    platform::capture(0, Some(device), frames)
+}
+
+fn select(index: usize, wanted: Option<&str>, names: impl Iterator<Item = String>) -> Result<usize, String> {
+    let Some(wanted) = wanted else { return Ok(index) };
+    let mut matching = names.enumerate().filter(|(_, s)| s == wanted);
+    let (found, _) = matching.next().ok_or("Selected webcam is disconnected.")?;
+    if matching.next().is_some() {
+        return Err("Two webcams have the same name. Disconnect one to select safely.".into());
+    }
+    Ok(found)
+}
+
+const FIXED: &str = "This webcam doesn't offer motor control over USB.";
+
+fn target(current: i32, delta: i32, min: i32, max: i32, step: i32) -> Result<i32, String> {
+    if min >= max || step <= 0 {
+        return Err(FIXED.into());
+    }
+    let d = if delta == 0 { 0 } else { current.saturating_add(delta) }.clamp(min, max);
+    let steps = (i64::from(d) - i64::from(min) + i64::from(step / 2)) / i64::from(step);
+    let value = (i64::from(min) + steps * i64::from(step)).min(i64::from(max)) as i32;
+    if delta != 0 && value == current {
+        return Err("Camera has reached its limit.".into());
+    }
+    Ok(value)
+}
+
+pub fn rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
+    let (u, v) = (i32::from(u) - 128, i32::from(v) - 128);
+    let c = 298 * (i32::from(y) - 16) + 128;
+    [c + 409 * v, c - 100 * u - 208 * v, c + 516 * u].map(|x| (x >> 8).clamp(0, 255) as u8)
+}
+
 /// BGRA / BGRX rows → an RGBA image, every second pixel when wider than 960 px.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn bgra_to_image(data: &[u8], width: usize, height: usize, pitch: isize) -> Option<ColorImage> {
@@ -114,8 +153,8 @@ pub fn bgra_to_image(data: &[u8], width: usize, height: usize, pitch: isize) -> 
 #[cfg(windows)]
 mod platform {
     use super::bgra_to_image;
-    use eframe::egui::ColorImage;
     use windows::core::{Interface, PWSTR};
+    use windows::Win32::Media::DirectShow::{IAMCameraControl, CameraControl_Pan, CameraControl_Tilt, CameraControl_Flags_Manual};
     use windows::Win32::Media::MediaFoundation::*;
     use windows::Win32::System::Com::{CoInitializeEx, CoTaskMemFree, CoUninitialize, COINIT_MULTITHREADED};
 
@@ -180,11 +219,29 @@ mod platform {
         activates().map(|list| list.iter().map(name_of).collect()).unwrap_or_default()
     }
 
-    /// Reads frames until `on_frame` returns false.
-    pub fn capture(index: usize, on_frame: &dyn Fn(ColorImage) -> bool) -> Result<(), String> {
+    fn aim(source: &IMFMediaSource, x: i32, y: i32) -> Result<(), String> {
+        let control: IAMCameraControl = source.cast().map_err(|_| super::FIXED)?;
+        for (property, degrees) in [(CameraControl_Pan.0, x), (CameraControl_Tilt.0, y)] {
+            if degrees == 0 && (x != 0 || y != 0) {
+                continue;
+            }
+            let (mut min, mut max, mut step, mut default, mut flags, mut current) = (0, 0, 0, 0, 0, 0);
+            // SAFETY: all values are local to the COM thread which owns the media source.
+            unsafe {
+                control.GetRange(property, &mut min, &mut max, &mut step, &mut default, &mut flags).map_err(|_| super::FIXED)?;
+                control.Get(property, &mut current, &mut flags).map_err(|_| super::FIXED)?;
+                let value = super::target(current, degrees, min, max, step)?;
+                control.Set(property, value, CameraControl_Flags_Manual.0).map_err(|_| super::FIXED)?;
+            }
+        }
+        Ok(())
+    }
+
+    pub fn capture(index: usize, wanted: Option<&str>, on_frame: &mut super::FrameHandler<'_>) -> Result<(), String> {
         let _session = Session::open()?;
         let list = activates()?;
-        let activate = list.get(index).or(list.first()).ok_or("NO CAMERA")?;
+        let index = super::select(index, wanted, list.iter().map(name_of))?;
+        let activate = list.get(index).ok_or("NO CAMERA")?;
         unsafe {
             let source: IMFMediaSource = activate.ActivateObject().map_err(|e| format!("CAMERA BUSY ({e})"))?;
             let mut attrs: Option<IMFAttributes> = None;
@@ -234,7 +291,7 @@ mod platform {
                     }
                 };
                 if let Some(image) = image {
-                    if !on_frame(image) {
+                    if !on_frame(image, &|x, y| aim(&source, x, y)) {
                         break;
                     }
                 }
@@ -373,13 +430,11 @@ mod platform {
     /// RGBA from packed YUYV (BT.601, limited range); None when the buffer is too short.
     pub(super) fn yuyv_to_rgba(data: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
         let data = data.get(..width * height * 2)?;
-        let clamp = |v: i32| v.clamp(0, 255) as u8;
         let mut out = Vec::with_capacity(width * height * 4);
         for quad in data.chunks_exact(4) {
-            let (u, v) = (i32::from(quad[1]) - 128, i32::from(quad[3]) - 128);
             for y in [quad[0], quad[2]] {
-                let c = 298 * (i32::from(y) - 16);
-                out.extend_from_slice(&[clamp((c + 409 * v + 128) >> 8), clamp((c - 100 * u - 208 * v + 128) >> 8), clamp((c + 516 * u + 128) >> 8), 255]);
+                out.extend_from_slice(&super::rgb(y, quad[1], quad[3]));
+                out.push(255);
             }
         }
         Some(out)
@@ -394,10 +449,31 @@ mod platform {
         }
     }
 
-    /// Reads frames until `on_frame` returns false.
-    pub fn capture(index: usize, on_frame: &dyn Fn(ColorImage) -> bool) -> Result<(), String> {
+    fn aim(fd: &OwnedFd, x: i32, y: i32) -> Result<(), String> {
+        // v4l2_control and v4l2_queryctrl, as in linux/videodev2.h. Pan and
+        // tilt are absolute arc seconds. Respect each driver's granularity.
+        #[repr(C)]
+        struct Query {
+            id: u32, kind: u32, name: [u8; 32], min: i32, max: i32, step: i32, default: i32, flags: u32, reserved: [u32; 2],
+        }
+        for (id, degrees) in [(0x009a_0908, x), (0x009a_0909, y)] {
+            if degrees == 0 && (x != 0 || y != 0) {
+                continue;
+            }
+            let mut query = Query { id, ..zeroed() };
+            ioctl(fd, ioc(3, 36, size_of::<Query>()), &mut query).map_err(|_| super::FIXED)?;
+            let mut value = [id as i32, 0];
+            ioctl(fd, ioc(3, 27, 8), &mut value).map_err(|_| super::FIXED)?;
+            value[1] = super::target(value[1], degrees * 3600, query.min, query.max, query.step)?;
+            ioctl(fd, ioc(3, 28, 8), &mut value).map_err(|_| super::FIXED)?;
+        }
+        Ok(())
+    }
+
+    pub fn capture(index: usize, wanted: Option<&str>, on_frame: &mut super::FrameHandler<'_>) -> Result<(), String> {
         let nodes = nodes();
-        let (path, _) = nodes.get(index).or(nodes.first()).ok_or("NO CAMERA")?;
+        let index = super::select(index, wanted, nodes.iter().map(|(_, name)| name.clone()))?;
+        let (path, _) = nodes.get(index).ok_or("NO CAMERA")?;
         let fd = open(path)?;
         let mut format: Format = zeroed();
         let mut chosen = 0;
@@ -457,7 +533,7 @@ mod platform {
             match image {
                 Some(image) => {
                     bad = 0;
-                    if !on_frame(image) {
+                    if !on_frame(image, &|x, y| aim(&fd, x, y)) {
                         break Ok(());
                     }
                 }
@@ -498,6 +574,20 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn room_camera_uses_the_named_device_and_bounded_motor_steps() {
+        let cameras = ["side", "front", "side"].map(String::from);
+        assert_eq!(select(0, Some("front"), cameras.clone().into_iter()), Ok(1));
+        assert!(select(0, Some("missing"), cameras.clone().into_iter()).is_err());
+        assert!(select(0, Some("side"), cameras.into_iter()).is_err());
+        assert_eq!(target(8, 8, -10, 10, 1), Ok(10));
+        assert_eq!(target(-8, -8, -10, 10, 1), Ok(-10));
+        assert_eq!(target(-10, 0, -10, 10, 1), Ok(0));
+        assert_eq!(target(0, 7*3600, -36000, 36000, 7200), Ok(8*3600));
+        assert!(target(10, 1, -10, 10, 1).is_err());
+        assert!(target(0, 5, 0, 0, 0).is_err());
+    }
 
     #[test]
     fn bgra_rows_convert_to_rgba_in_both_orientations() {

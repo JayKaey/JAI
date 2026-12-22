@@ -120,6 +120,21 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
     // (A thing run or loaded by its name: the name in the order is word enough.)
     let named = |keys: &[&str]| names(order, &text(keys));
     Some(match (tool, action) {
+        (crate::room_camera::TOOL, "watch" | "preview") => ("start watching through your cameras".into(), Vec::new()),
+        (crate::room_camera::TOOL, "follow" | "find" | "aim") => (format!("use your camera to {action} {}", quoted(&["target"], "that")), Vec::new()),
+        // A model guess can affect real equipment. Hold it even when the
+        // wording mentions a device. Direct smart home orders use the parser.
+        (crate::smart_home::TOOL, _) => {
+            let target = quoted(&["target"], "that device");
+            let deed = match action {
+                "on" | "off" => format!("turn {target} {action}"),
+                "brightness" | "speed" => format!("set {target} to {} percent", args["percent"]),
+                "color" => format!("set {target} to {}", text(&["color"])),
+                "temperature" => format!("set {target} to {} degrees", args["degrees"]),
+                _ => format!("{action} {target}"),
+            };
+            (deed, Vec::new())
+        }
         // ------------------------------------------------ protocols, routines, scenes ----
         ("manage_stark_protocol", "create" | "save" | "add" | "update") => (format!("create a protocol called {}", quoted(&["protocol_name", "name", "protocol"], "something")), own(&["protocol", "protokoll", "routine", "macro", "makro"])),
         ("manage_stark_protocol", "delete" | "remove") => (format!("delete the protocol {}", quoted(&["protocol_name", "name", "protocol"], "you mean")), own(&["protocol", "protokoll", "routine", "macro", "makro"])),

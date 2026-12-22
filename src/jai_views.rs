@@ -342,7 +342,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
 
 /// The panels that carry their own state (network radar, disk map, Earth): id, title, whether it
 /// is open, and how it closes.
-const PANELS: [(&str, &str, fn() -> bool, fn()); 8] = [
+const PANELS: [(&str, &str, fn() -> bool, fn()); 9] = [
     ("network_radar", "Network radar", crate::network_radar::is_open, crate::network_radar::close),
     ("disk_map", "Disk map", crate::disk_map::is_open, crate::disk_map::close),
     ("earth", "Earth", crate::earth::is_open, crate::earth::close),
@@ -350,6 +350,7 @@ const PANELS: [(&str, &str, fn() -> bool, fn()); 8] = [
     // Pictures, live cameras, street view.
     ("image_viewer", "Pictures", crate::image_viewer::is_open, crate::image_viewer::close),
     ("webcams", "Live cameras", crate::webcams::is_open, crate::webcams::close),
+    ("room_camera", "Room camera", crate::room_camera::is_open, crate::room_camera::close),
     ("street_view", "Street view", crate::street_view::is_open, crate::street_view::close),
     ("model3d", "3D model", crate::model3d::is_open, crate::model3d::close),
 ];

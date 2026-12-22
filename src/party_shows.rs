@@ -95,7 +95,7 @@ pub const SHOWS: [Show; 25] = [
     Show {
         title: "backinblack",
         artist: "acdc",
-        // (Inside an iron suit's helmet: the verses on its visor, the chorus in red and gold.)
+        // The two projections share one visor throughout the song.
         look: Some(IRON),
         verse: &[style(Kind::Visor)],
         chorus: &[style(Kind::Repulsor)],
@@ -513,7 +513,11 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
                 && (show.stage == Stage::Whole || kind != Kind::Highlighter)
                 && (own != Kind::World || kind != Kind::Glide)
         };
-        let kind = if turn % 2 == 0 && fits(own) {
+        let kind = if show.backdrop == Some(Backdrop::Helmet) {
+            // A full page or a flying word would cover the instruments. Both projections
+            // hold a complete phrase still, even in a fast passage.
+            if fits(own) { own } else if own == Kind::Visor { Kind::Repulsor } else { Kind::Visor }
+        } else if turn % 2 == 0 && fits(own) {
             own
         } else if fits(mixed) && !show.verse.iter().chain(show.chorus).any(|s| s.0 == mixed) {
             mixed
@@ -691,6 +695,20 @@ mod tests {
             assert_eq!((s.stage, s.exit, s.backdrop), (show.stage, show.exit, show.backdrop));
             assert!(s.phrases.windows(2).all(|p| p[0].line != p[1].line || p[0].kind == p[1].kind));
             assert!(s.phrases.iter().all(|p| p.letters.is_none() && !p.swapped));
+        }
+    }
+
+    #[test]
+    fn back_in_black_keeps_the_visor_in_view_on_every_turn() {
+        let show = of("Back In Black (Live)", "AC/DC").unwrap();
+        let lyrics = song(&["Watch the skyline", "A thousand lights below", "Into the night", "We take flight", "A little faster", "Into the night", "We take flight"]);
+        for seed in 0..32 {
+            let mut s = score(&lyrics, &Kind::turns(""), seed);
+            stage(&mut s, &lyrics, show);
+            assert_eq!(s.backdrop, Some(Backdrop::Helmet));
+            assert!(s.phrases.iter().all(|p| matches!(p.kind, Kind::Visor | Kind::Repulsor)));
+            assert!(s.phrases.iter().any(|p| p.kind == Kind::Repulsor));
+            assert!(s.phrases.iter().any(|p| p.chorus));
         }
     }
 

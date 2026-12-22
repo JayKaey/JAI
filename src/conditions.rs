@@ -40,6 +40,8 @@ pub enum If {
     Between(u32, u32),
     /// At the weekend, or on a weekday.
     Weekend(bool),
+    Headset(bool),
+    Standing(bool),
 }
 
 /// The minute of the day in "18 30", "6 pm".
@@ -75,6 +77,13 @@ pub fn if_of(line: &str) -> Option<If> {
     static CLOSED: LazyLock<Regex> = LazyLock::new(|| re(r"^(.+?) (?:is |ist )?(?:closed|geschlossen)$"));
     let said = crate::ear::words(line).join(" ");
     let s = LEAD.replace(&said, "");
+    match s.as_ref() {
+        "my headset is on" | "i have my headset on" | "i am wearing my headset" | "im wearing my headset" | "ich mein headset trage" => return Some(If::Headset(true)),
+        "my headset is off" | "i have my headset off" | "i am not wearing my headset" | "im not wearing my headset" | "ich kein headset trage" => return Some(If::Headset(false)),
+        "i am standing" | "im standing" | "ich stehe" => return Some(If::Standing(true)),
+        "i am sitting" | "im sitting" | "i am seated" | "ich sitze" => return Some(If::Standing(false)),
+        _ => {}
+    }
     if let Some(c) = SAYS.captures(&s) {
         return Some(If::Says(c[1].to_string()));
     }
@@ -111,11 +120,13 @@ impl If {
             If::Between(from, to) => format!("between {} and {}", at(from), at(to)),
             If::Weekend(true) => "at the weekend".into(),
             If::Weekend(false) => "on weekdays".into(),
+            If::Headset(on) => format!("my headset is {}", if *on { "on" } else { "off" }),
+            If::Standing(up) => format!("I am {}", if *up { "standing" } else { "sitting" }),
         }
     }
 
     /// Whether it holds now (his words are waited for: `due`).
-    async fn holds(&self) -> bool {
+    async fn holds(&self, view: crate::room_camera::Reading) -> bool {
         let now = chrono::Local::now();
         match self {
             If::Says(_) => true,
@@ -124,6 +135,8 @@ impl If {
             If::Open(app, open) => crate::apps::is_running(app).await == *open,
             If::Between(from, to) => within(now.hour() * 60 + now.minute(), *from, *to),
             If::Weekend(yes) => (now.weekday().num_days_from_monday() >= 5) == *yes,
+            If::Headset(on) => view.wearing == Some(*on),
+            If::Standing(up) => view.standing == Some(*up),
         }
     }
 }
@@ -160,14 +173,14 @@ fn chosen(ready: Vec<Protocol>, said: Option<&str>) -> Vec<Protocol> {
 /// Of what one thing sets off (his rules' orders, his protocols) what runs now. A rule asks for
 /// nothing, so a protocol that asks for something takes its place. Where one waits for words of
 /// his, he has a moment to say them.
-pub async fn due(rules: Vec<String>, protocols: Vec<Protocol>) -> (Vec<String>, Vec<Protocol>) {
+pub async fn due(rules: Vec<String>, protocols: Vec<Protocol>, view: crate::room_camera::Reading) -> (Vec<String>, Vec<Protocol>) {
     let since = Instant::now();
     let mut ready = Vec::new();
     for p in protocols {
         let mut holds = true;
         for line in &p.only_if {
             holds = holds && match if_of(line) {
-                Some(condition) => condition.holds().await,
+                Some(condition) => condition.holds(view).await,
                 None => false,
             };
         }

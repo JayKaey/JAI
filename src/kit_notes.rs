@@ -540,6 +540,7 @@ pub enum When {
     Pc(String, PcEvent),
     /// A sound he hears (`sound_sense`): two claps, a knock, the doorbell, someone else's voice.
     Hears(Sound),
+    Sees(crate::room_camera::Event),
     /// A WhatsApp message from someone, as Sir calls them ("mom", "tim"; "": from anyone).
     Writes(String),
 }
@@ -551,6 +552,7 @@ impl When {
             When::Closes(app) => format!("whenever {app} closes"),
             When::At(h, m) => format!("every day at {h:02}:{m:02}"),
             When::Hears(sound) => format!("whenever {}", sound.words()),
+            When::Sees(event) => format!("whenever {}", event.words()),
             When::Writes(who) if who.is_empty() => "whenever someone messages me".to_string(),
             When::Writes(who) => format!("whenever {} messages me", names(who)),
             When::Pc(who, what) => {
@@ -587,6 +589,7 @@ impl When {
                 json!({"kind": "pc", "who": who, "event": event, "game": game})
             }
             When::Hears(sound) => json!({"kind": "hears", "sound": sound.key()}),
+            When::Sees(event) => json!({"kind": "sees", "event": event}),
             When::Writes(who) => json!({"kind": "writes", "who": who}),
         }
     }
@@ -598,6 +601,7 @@ impl When {
             When::Closes(app) => format!("{} has just closed, Sir.", capitalised(app)),
             When::At(h, m) => format!("It is {h:02}:{m:02}, Sir."),
             When::Hears(sound) => sound.news().to_string(),
+            When::Sees(event) => event.news().to_string(),
             // (What is said of a message names who really wrote it: `message_line`.)
             When::Writes(_) => "You have a new WhatsApp message, Sir.".to_string(),
             When::Pc(who, what) => {
@@ -616,6 +620,7 @@ impl When {
     fn of(v: &Value) -> Option<When> {
         match v["kind"].as_str()? {
             "hears" => Sound::of_key(v["sound"].as_str()?).map(When::Hears),
+            "sees" => Some(When::Sees(serde_json::from_value(v["event"].clone()).ok()?)),
             "writes" => Some(When::Writes(v["who"].as_str().unwrap_or("").to_string())),
             "starts" => Some(When::Starts(v["app"].as_str()?.to_string())),
             "closes" => Some(When::Closes(v["app"].as_str()?.to_string())),
@@ -647,7 +652,7 @@ impl When {
             When::Closes(app) => closed.iter().any(|p| is_app(app, p)),
             When::At(h, m) => minute == Some((*h, *m)),
             // (A sound is heard as it happens, `heard`; a message comes in as it does, `wrote`.)
-            When::Hears(_) | When::Writes(_) => false,
+            When::Hears(_) | When::Writes(_) | When::Sees(_) => false,
             When::Pc(who, what) => pcs.iter().any(|(name, done)| {
                 crate::fleet::names_in(who).contains(name)
                     && match (what, done) {
@@ -722,6 +727,9 @@ fn pc_event(s: &str, whole: bool) -> Option<(When, String)> {
 pub fn when_of(line: &str) -> Option<When> {
     let said = crate::ear::words(line).join(" ");
     let s = RULE_WHEN.captures(&said).and_then(|c| c.get(1)).map_or(said.as_str(), |m| m.as_str());
+    if let Some((event, rest)) = crate::room_camera::Event::said(s) {
+        return rest.is_empty().then_some(When::Sees(event));
+    }
     if let Some((sound, rest)) = crate::sound_sense::said(s) {
         return rest.is_empty().then_some(When::Hears(sound));
     }
@@ -822,6 +830,9 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
     }
     if let Some(c) = RULE_WRITES_AFTER.captures(s).filter(|_| !RULE_WHEN.is_match(s)) {
         return Some((When::Writes(writer(&c["who"])?), format!("{}{}", c["order"].trim(), c.name("tail").map_or("", |tail| tail.as_str()))));
+    }
+    if let Some((event, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::room_camera::Event::said(c.get(1)?.as_str())) {
+        return (!order.is_empty()).then(|| (When::Sees(event), order.into()));
     }
     // A sound (said with "if" too: "if I clap twice, turn on the lights").
     if let Some((sound, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::sound_sense::said(c.get(1)?.as_str())) {
@@ -1050,7 +1061,7 @@ pub async fn wrote(tools: &crate::tools::ToolContext, m: &crate::whatsapp_client
     let orders: Vec<String> = rules().into_iter().filter(|(_, when, _)| from(when)).map(|(_, _, then)| then).collect();
     // (None that waits for words of his: he does not know of the message yet.)
     let protocols: Vec<crate::protocols::Protocol> = tools.protocols.list().into_iter().filter(|p| !crate::conditions::waits_for_words(p) && p.when.iter().any(|line| when_of(line).is_some_and(|when| from(&when)))).collect();
-    let (orders, protocols) = crate::conditions::due(orders, protocols).await;
+    let (orders, protocols) = crate::conditions::due(orders, protocols, crate::room_camera::reading()).await;
     if orders.is_empty() && protocols.is_empty() {
         return false;
     }
@@ -1104,16 +1115,25 @@ pub fn insist(tools: &crate::tools::ToolContext) -> Result<String, String> {
 /// he does what it says without a word of his own, unless it says to say something (Sir,
 /// 2026-11-22).
 fn without_a_word(when: &When) -> bool {
-    matches!(when, When::Hears(_))
+    matches!(when, When::Hears(_) | When::Sees(_))
 }
 
 /// Something happened that rules and protocols of his wait on: of those, the ones whose
 /// conditions hold (`conditions::due`) are carried out, a rule's order as if Sir had typed it
 /// ("tell me" is said at once, with what happened). Whether any was.
 async fn set_off(tools: &crate::tools::ToolContext, when: &When) -> bool {
-    let orders = rules().into_iter().filter(|(_, w, _)| w == when).map(|(_, _, then)| then).collect();
-    let protocols = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).as_ref() == Some(when))).collect();
-    let (orders, protocols) = crate::conditions::due(orders, protocols).await;
+    let matches = |wanted: &When| match (wanted, when) {
+        (When::Sees(w), When::Sees(event)) => w.accepts(*event),
+        _ => wanted == when,
+    };
+    let orders = rules().into_iter().filter(|(_, w, _)| matches(w)).map(|(_, _, then)| then).collect();
+    let protocols = tools.protocols.list().into_iter().filter(|p| p.when.iter().any(|line| when_of(line).as_ref().is_some_and(matches))).collect();
+    // At departure the live views are already empty. Use the last confident reading at the exit.
+    let view = match when {
+        When::Sees(crate::room_camera::Event::Leave(wearing)) => crate::room_camera::Reading { present: Some(false), wearing: *wearing, standing: None },
+        _ => crate::room_camera::reading(),
+    };
+    let (orders, protocols) = crate::conditions::due(orders, protocols, view).await;
     let any = !orders.is_empty() || !protocols.is_empty();
     let words = when.words();
     for then in orders {
@@ -1140,6 +1160,12 @@ async fn set_off(tools: &crate::tools::ToolContext, when: &When) -> bool {
 /// scripted session run none.)
 pub async fn heard(tools: &crate::tools::ToolContext, sound: Sound) -> bool {
     !cfg!(test) && !crate::platform::in_test_session() && set_off(tools, &When::Hears(sound)).await
+}
+
+pub async fn seen(tools: &crate::tools::ToolContext, event: crate::room_camera::Event) {
+    if !crate::smart_home::guarded() {
+        set_off(tools, &When::Sees(event)).await;
+    }
 }
 
 /// Watches what starts and closes, the clock and the PCs, and has the rules' orders carried out

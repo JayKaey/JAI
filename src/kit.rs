@@ -85,6 +85,8 @@ pub const TOOLS: &[&str] = &[
     crate::finish_together::TOOL,
     crate::printing::TOOL,
     crate::esp32::TOOL,
+    crate::smart_home::TOOL,
+    crate::room_camera::TOOL,
     crate::kit_dev::TOOL,
     crate::feeds::TOOL,
     crate::whatsapp_media::TOOL,
@@ -126,6 +128,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
         .or_else(|| crate::printing::command(s, original).map(|a| (crate::printing::TOOL, a)))
         .or_else(|| crate::esp32::command(s, original).map(|a| (crate::esp32::TOOL, a)))
+        .or_else(|| crate::smart_home::command(s).map(|a| (crate::smart_home::TOOL, a)))
+        .or_else(|| crate::room_camera::command(s).map(|a| (crate::room_camera::TOOL, a)))
         .or_else(|| crate::loans::command(s).map(|a| (crate::loans::TOOL, a)))
         .or_else(|| crate::unit_price::command(original).map(|a| (crate::unit_price::TOOL, a)))
         .or_else(|| crate::finish_together::command(s, original).map(|a| (crate::finish_together::TOOL, a)))
@@ -265,6 +269,8 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::finish_together::TOOL => crate::finish_together::run(&ctx.reminders, args),
         crate::printing::TOOL => crate::printing::run(args).await,
         crate::esp32::TOOL => crate::esp_desk::run(ctx, args).await,
+        crate::smart_home::TOOL => crate::smart_home::run(ctx.pim.config().vault(), args).await,
+        crate::room_camera::TOOL => crate::room_camera::run(ctx, &tokio::runtime::Handle::current(), args),
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
         crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
         crate::feeds::TOOL => crate::feeds::run(args).await,
@@ -298,6 +304,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::finish_together::TOOL && action == "plan")
             || (name == crate::printing::TOOL && crate::printing::only_looks(action))
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
+            || (matches!(name, crate::smart_home::TOOL | crate::room_camera::TOOL) && action == "setup")
+            || (name == crate::room_camera::TOOL && action == "describe")
             || (name == crate::loans::TOOL && action == "history")
             || name == crate::unit_price::TOOL
             || name == crate::docs::TOOL
@@ -330,7 +338,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
 /// Tools that press keys or type in the app in front, or answer aloud about who is in the
 /// room: without his name they are carried out for no one (`ears::classify_addressee`).
 pub fn acts_for_whoever_speaks(name: &str) -> bool {
-    matches!(name, "press_keys" | "type_snippet" | "take_dictation" | "read_aloud" | "known_guest" | "file_helper" | "where_was_i")
+    matches!(name, "press_keys" | "type_snippet" | "take_dictation" | "read_aloud" | "known_guest" | "file_helper" | "where_was_i" | crate::smart_home::TOOL | crate::room_camera::TOOL)
 }
 
 /// A tool's answer: what stands in the chat, and the one line he says.

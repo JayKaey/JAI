@@ -72,7 +72,7 @@ pub(super) fn card(cx: &mut Cx, s: &Scene) {
     let past = rgb(cx.look.past);
     if !s.status.is_empty() {
         cx.line(Face::Bold, s.status, vec2(0.0, 448.0), [40.0, 1.0, 0.0, 0.5], past);
-    } else if next < f32::MAX {
+    } else if next < f32::MAX && cx.score.backdrop != Some(Backdrop::Helmet) {
         // (Three dots fill with light, a second each, as the words come; none of them grows.)
         for k in 0..3 {
             let full = (3.4 - (next - cx.t) - k as f32).clamp(0.0, 1.0);

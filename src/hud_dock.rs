@@ -572,6 +572,9 @@ pub fn id_prefix_for(name: &str) -> Option<&'static str> {
     if has(&["street view", "streetview", "straßenansicht"]) {
         return Some("street_view");
     }
+    if has(&["room camera", "raumkamera", "tapo", "camera preview"]) {
+        return Some("room_camera");
+    }
     if has(&["camera", "webcam", "kamera", "livecam"]) {
         return Some("webcams");
     }

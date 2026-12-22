@@ -2060,7 +2060,8 @@ impl Jai {
         // JAI; everything else is weighed (`ears::classify_addressee`).
         let sound = [loudness, crate::addressee::pace(&transcript.text, speech_ms)];
         let in_call = crate::call_mode::in_call();
-        let addressee = if homecoming || u.ptt || u.barge_in {
+        let end_watch = his && !scripted && crate::room_camera::watching() && crate::room_camera::is_stop(&transcript.text);
+        let addressee = if homecoming || u.ptt || u.barge_in || end_watch {
             crate::ears::Addressee::WakeWord
         } else if wake_required && self.inner.config.read(|c| c.name_only) {
             // "Only answer when I say your name" (Sir, 2026-11-26): his name in the sentence or nothing.
@@ -2518,6 +2519,9 @@ impl Jai {
         // Whether his voice was sounding as this turn began: what "stop" and "quiet" mean hangs
         // on it (`stop_activity`; the voice is cut just below).
         crate::stop_activity::turn_began(self.inner.tts.is_speaking());
+        if crate::room_camera::watching() && crate::room_camera::is_stop(&text) && !crate::smart_home::guarded() {
+            crate::room_camera::stop();
+        }
         // "Stop" / "pause" (also "stopp", "halt", "pause music", "JAI, stop"): what it means
         // stops right now — the players for "pause", for a bare "stop" whatever is going on —
         // before the turn even queues. The brain's silent command reports the same run (one

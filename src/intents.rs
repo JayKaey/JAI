@@ -1138,7 +1138,7 @@ static RECALL: LazyLock<Regex> = LazyLock::new(|| {
 
 /// A level from 0 to 100 spoken as words, English or German: "forty", "forty five",
 /// "twenty-five", "fünfzig", "hundert". None for anything that is not a number.
-fn spoken_level(words: &str) -> Option<u64> {
+pub(crate) fn spoken_level(words: &str) -> Option<u64> {
     let unit = |w: &str| -> Option<u64> {
         Some(match w {
             "zero" | "null" => 0,

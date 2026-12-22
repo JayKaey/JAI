@@ -146,7 +146,7 @@ pub fn voiced(pcm: &[f32]) -> Vec<f32> {
     if out.len() >= MIN_SAMPLES { out } else { pcm.to_vec() }
 }
 
-fn normalised(mut v: Vec<f32>) -> Vec<f32> {
+pub(crate) fn normalised(mut v: Vec<f32>) -> Vec<f32> {
     let norm = v.iter().map(|x| x * x).sum::<f32>().sqrt();
     if norm > 0.0 {
         v.iter_mut().for_each(|x| *x /= norm);

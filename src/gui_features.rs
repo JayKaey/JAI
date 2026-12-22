@@ -65,6 +65,8 @@ const DEMOS: &[(&str, &str)] = &[
     (crate::finish_together::TOOL, r#"{"action":"plan","finish":"19:00","tasks":"rice 20 minutes, vegetables 10 minutes"}"#),
     (crate::printing::TOOL, r#"{"action":"fit","mm":[180,80,40]}"#),
     (crate::esp32::TOOL, r#"{"action":"wire","modules":["BME280","SSD1306"]}"#),
+    (crate::smart_home::TOOL, r#"{"action":"setup"}"#),
+    (crate::room_camera::TOOL, r#"{"action":"setup"}"#),
     ("web_search", r#"{"query": "Stark Industries arc reactor"}"#),
     ("read_webpage", r#"{"url": "https://example.com"}"#),
     ("open_jai_view", r#"{"view": "system_stats"}"#),

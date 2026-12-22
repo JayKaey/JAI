@@ -55,13 +55,13 @@ const CARD_ENGINE: (&str, u64, &str) = ("https://github.com/ggml-org/llama.cpp/r
 /// `/install` sends there).
 pub const SETUP: &str = "https://github.com/JayKaey/JAI/releases/latest/download/JAI-setup.exe";
 
-/// A file from GitHub into `to`, its size and SHA-256 checked (one that is here and right
+/// A file into `to`, its size and SHA-256 checked (one that is here and right
 /// already stays, a damaged one goes); `what` names it in the window.
-async fn fetch(http: &reqwest::Client, (url, size, sha): (&str, u64, &str), to: &Path, what: &str, said: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+pub(crate) async fn fetch(http: &reqwest::Client, (url, size, sha): (&str, u64, &str), to: &Path, what: &str, said: &(dyn Fn(String) + Sync)) -> Result<(), String> {
     if std::fs::metadata(to).is_ok_and(|m| m.len() == size) && sha256(to).is_ok_and(|s| s == sha) {
         return Ok(());
     }
-    crate::models::download_to(http, url, to, Some(size), &|got, _| said(format!("Fetching {what} from GitHub: {} of {} MB", got / 1_000_000, size / 1_000_000)))
+    crate::models::download_to(http, url, to, Some(size), &|got, _| said(format!("Fetching {what} · {} of {} MB", got / 1_000_000, size / 1_000_000)))
         .await
         .map_err(|e| format!("{what} did not come ({e}). Check the internet connection and start the installer again; it goes on where it stopped."))?;
     if sha256(to)? != sha {

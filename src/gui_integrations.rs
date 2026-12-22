@@ -24,6 +24,9 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use tokio::runtime::Handle;
 
+#[path = "gui_smart_home.rs"]
+mod home;
+
 /// "Open my productivity settings" from voice: the tab to show (None = the first).
 static REQUEST: Mutex<Option<Option<&'static str>>> = Mutex::new(None);
 
@@ -43,12 +46,13 @@ enum Tab {
     Study,
     /// WhatsApp, the mobile satellite, location, the acoustic radar, remote nodes, contacts.
     Quick,
+    Home,
     /// The fifteen field systems: state, quick actions and settings.
     Field,
 }
 
 impl Tab {
-    const ALL: [(Tab, &'static str); 9] = [
+    const ALL: [(Tab, &'static str); 10] = [
         (Tab::SignIn, "Sign in"),
         (Tab::Email, "Email"),
         (Tab::Calendar, "Calendar"),
@@ -57,6 +61,7 @@ impl Tab {
         (Tab::Feeds, "Web feeds"),
         (Tab::Study, "Watchers & study"),
         (Tab::Quick, "Quick Connections"),
+        (Tab::Home, "Smart Home"),
         (Tab::Field, "Field Systems"),
     ];
 
@@ -69,6 +74,7 @@ impl Tab {
             Some(FEEDS) => Tab::Feeds,
             Some(pim_config::WATCHERS) | Some(pim_config::STUDY) => Tab::Study,
             Some(crate::stark::QUICK_CONNECTIONS) => Tab::Quick,
+            Some(crate::smart_home::TOOL) => Tab::Home,
             _ => Tab::SignIn,
         }
     }
@@ -80,7 +86,7 @@ impl Tab {
             Tab::WebUntis => Some(WEBUNTIS),
             Tab::Lms => Some(LMS),
             Tab::Feeds => Some(FEEDS),
-            Tab::SignIn | Tab::Study | Tab::Quick | Tab::Field => None,
+            Tab::SignIn | Tab::Study | Tab::Quick | Tab::Field | Tab::Home => None,
         }
     }
 }
@@ -103,6 +109,7 @@ pub(super) struct Hub {
     watch_minutes: HashMap<String, u32>,
     /// Quick Connections: the settings being edited, and its small forms.
     quick: Option<QuickDraft>,
+    home: Option<home::Setup>,
     wa_token: String,
     /// A newly typed Cloudflare tunnel token (blank = keep the stored one).
     tunnel_token: String,
@@ -143,6 +150,7 @@ impl Default for Hub {
             message: None,
             watch_minutes: HashMap::new(),
             quick: None,
+            home: None,
             wa_token: String::new(),
             tunnel_token: String::new(),
             discord_token: String::new(),
@@ -160,9 +168,9 @@ fn text_field(ui: &mut Ui, value: &mut String, hint: &str) {
     crate::holo_ui::slot(ui, egui::TextEdit::singleline(value).hint_text(hint).desired_width(300.0));
 }
 
-fn secret_field(ui: &mut Ui, value: &mut String, stored: bool) {
+pub(super) fn secret_field(ui: &mut Ui, value: &mut String, stored: bool) -> bool {
     let hint = if stored { "•••••• stored encrypted (type to replace)" } else { "app token / password" };
-    crate::holo_ui::slot(ui, egui::TextEdit::singleline(value).password(true).hint_text(hint).desired_width(300.0));
+    crate::holo_ui::slot(ui, egui::TextEdit::singleline(value).password(true).hint_text(hint).desired_width(300.0)).changed()
 }
 
 /// Quick Connections: JAI's own Discord account and Away Mode. Needs nothing of the running
@@ -403,13 +411,17 @@ impl Hub {
                     Tab::Feeds => self.feeds_tab(ui),
                     Tab::Study => self.study_tab(ui, p, pim),
                     Tab::Quick => self.quick_tab(ui, p, app, rt),
+                    Tab::Home => {
+                        let vault = pim.config().vault();
+                        self.home.get_or_insert_with(|| home::Setup::new(vault)).show(ui, vault, rt);
+                    }
                     Tab::Field => self.field_tab(ui, p, app, rt),
                 });
                 crate::holo_ui::rule(ui);
                 if let Some(service) = self.tab.service() {
                     self.status_line(ui, p, pim, service);
                 }
-                if self.tab != Tab::SignIn {
+                if !matches!(self.tab, Tab::SignIn | Tab::Home) {
                     ui.horizontal(|ui| {
                         if button(ui, "Save", Tone::On).clicked() {
                             if self.tab == Tab::Quick {
@@ -433,12 +445,15 @@ impl Hub {
                         }
                     });
                 }
-                if let Some((text, error)) = &self.message {
+                if let Some((text, error)) = self.message.as_ref().filter(|_| self.tab != Tab::Home) {
                     ui.label(RichText::new(text).font(face(Face::Body, 11.0)).color(if *error { p.alert } else { p.nominal }));
                 }
                 muted(ui, format!("Tokens are sealed with AES-256-GCM; master key in {}.", pim.config().vault().key_store()));
             });
         self.open = open;
+        if !self.open || self.tab != Tab::Home {
+            self.home = None;
+        }
         if !self.open {
             self.draft = None;
             self.quick = None;

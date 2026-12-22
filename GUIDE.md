@@ -498,12 +498,12 @@ reactions to two claps and to knocking (MY OWN: switched there, and replaced by 
 of yours on the same sound). The line on top makes one of a sentence, typed there or said aloud:
 "when I clap twice and say party time, play my party playlist". One without a name finds its own.
 On the form a protocol reads in steps. 01 STARTS WHEN, any one of its lines: a phrase you SAY
-("wake up, daddy's home": a protocol's phrase wins over every other reading of it), a sound, a
+("wake up, daddy's home": a protocol's phrase wins over every other reading of it), a sound, a [camera event](#camera-protocols), a
 WhatsApp message ("Mom messages me"), a program starting or closing, a time of day or a friend's
 PC ("whenever Max plays Minecraft", "whenever Max's PC comes online"), each added with its ADD
 key; "engage the gaming protocol" always works. 02 ONLY IF, all of its lines: words you say right
 after the start ("I say something" is any words), music playing or not, a game running or not, a
-program open or closed, a time of day, weekdays or the weekend. So one start does different
+program open or closed, posture, headset state, a time of day, weekdays or the weekend. So one start does different
 things: two claps play music, two claps and "party time" open your party. Of the protocols that
 start sets off, the one that asks for most runs in place of the others; after a clap he waits two
 seconds for the words (a message waits for none). Naming a protocol, its phrase and RUN NOW ask
@@ -788,8 +788,8 @@ all styles" or by name:
 - Forge, Vinyl, Brushwork, Pow, Deal (`gui_party_rock.rs`): words struck white-hot into iron that
   cools and cracks, laid in black lacquer and gold, painted on and painted over in black, punched out
   in comic bursts, dealt face down on playing cards and turned as they are sung.
-- Visor, Repulsor (`gui_party_iron.rs`): Back In Black's words projected on an iron suit's visor,
-  brackets locking onto each as it is sung, and capitals in the red and gold of its armour.
+- Visor and Repulsor (`gui_party_iron.rs`) project Back in Black across a curved visor.
+  Cool white letters alternate with red and gold capitals. A glint follows each sung word.
 - Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
   concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
   title cards and end credits between a film's black bars.
@@ -803,14 +803,15 @@ by the song's clock. The lyrics are centred, even in narrow columns and between 
 bars. Hells Bells leaves room beside the words for the bell. Each scene keeps its own exit
 (`Exit`), fading, sliding aside, dropping, passing the eye or falling back into the dark.
 
-A song with a show of its own (`party_shows.rs`, found by its title and artist) alternates its
-signature style with styles from the mix. It keeps its colours, backdrop (`gui_party_backdrops.rs`),
+A song with a show of its own (`party_shows.rs`, found by its title and artist) usually alternates its
+signature style with styles from the mix. Back in Black by AC/DC keeps the visor for the entire
+song and changes between its two projections at lyric breaks. Its red and gold rim frames a
+reactor below the words. The instruments count down to the vocals and show progress through
+the track and the current line. Choosing a style by name still pins it.
+Each show keeps its colours, backdrop (`gui_party_backdrops.rs`),
 type and placement. Fairy (John Michael Howell) returns to its film at the current line on each
 Block World turn. Pick Block World by name to stay in that style. Highway to Hell (AC/DC) is struck white-hot beside a road to a
-red horizon, Back In Black (AC/DC) is seen from inside an iron suit's helmet (`gui_party_iron.rs`:
-the faceplate frames the screen, telemetry stands on the visor's edges, and a machined arc reactor
-of gunmetal, copper coils and a crystal emitter glows below the words, its light alone answering
-the heavy hits), Juke Box Hero (Foreigner) stands under a jukebox's chrome arch and steps into
+red horizon. Juke Box Hero (Foreigner) stands under a jukebox's chrome arch and steps into
 stadium beams for the chorus (`gui_party_jukebox.rs`), Loser (Tame Impala) is a comic over New
 York's rooftops at dusk (`gui_party_web.rs`: caption boxes, red and cyan misprint on the strong
 words, still webs in the corners), What I've Done (Linkin Park) runs as a film's end credits between
@@ -1791,6 +1792,101 @@ command line in the intent, and his log is in logcat (`RustStdoutStderr`) and in
 ```
 adb shell "am start -n io.github.jaykaey.jai/.Main --esa args '--chat,what time is it'"
 ```
+
+## Smart home
+
+Say **“Jay, open smart home”** or choose **Smart Home** in the Integrations hub.
+Connect the device to your trusted home network first. J.A.I. accepts local addresses and
+keeps your selections and credentials in the PC's vault. Enter credentials only in the setup
+window. Keep device ports inside your network.
+
+1. For a **Shelly 1 Mini Gen3**, use **Find Shellys on Wi-Fi** or type its LAN address.
+   Enter its local password if you enabled one. The local relay can switch a lamp on and off.
+   Have a qualified electrician check the load, space and required neutral before installation.
+   A dimmer needs its own brightness control.
+2. For **WLED**, choose WLED and enter the strip controller's address. A colour order sets
+   a solid colour on the main segment.
+3. For **Home Assistant**, enter the hub address, for example `http://homeassistant.local:8123`,
+   and a long-lived access token from your profile under Security. Prefer HTTPS. The hub
+   can expose lights, switches, plugs, fans, thermostats, blinds, scenes and a selection of
+   sensor readings. Pair Matter devices with the hub before selecting them here.
+4. Choose **Read devices**, select the ones safe for voice control and give each a unique
+   spoken name. Tick **Controls a light** only for relays wired to lamps. Choose **Save selection**.
+
+Try “Jay, list my smart home devices”, “Jay, turn on the desk lamp”, “Jay, is the desk lamp on?”,
+“Jay, mach das Licht an” or “Jay, schalte das Licht im Wohnzimmer aus”. With compatible devices,
+try “Dim the desk lamp to 40 percent”, “Make the desk lamp red”, “Close the bedroom blinds” or
+“Set the hall thermostat to 21 degrees”. For a custom name use “Smart home turn off Aurora”.
+“All lights” includes only the selected lights and marked relays. A generic name needs one
+unambiguous match. If an address changes, read the device at its new address and save it again.
+
+## Room camera
+
+Say **“Jay, open room camera”** or choose **Room camera** under **Camera source** on the
+HUD. You can combine two views. Saving the selection leaves the cameras off.
+
+- **Room view** works with a Tapo such as the C520WS or C200C. Connect it to power and
+  the home network. In the Tapo app create a separate **Camera Account** under Advanced
+  Settings. Enter its username, password and the camera's private IPv4 address in J.A.I.
+  Use the standard stream first. High resolution needs more CPU. Keep the camera clock
+  accurate and disable competing automatic tracking on the camera while J.A.I. aims it.
+  [TP-Link's local streaming guide](https://www.tp-link.com/de/support/faq/2680/) explains
+  third-party access and stream limits. Video is H.264 over RTSP on port 554. The motor
+  uses ONVIF on port 2020. These streams need a trusted local network.
+- **Front view** uses a webcam plugged directly into your PC. Choose it by name. A desk
+  arm beside a tall monitor keeps the lens near eye level. Give both ears and the top of
+  your head room in the picture. A fixed webcam is enough here. If another app needs
+  exclusive access, stop watching before opening the camera there. With two views,
+  movement commands go to the Tapo. With USB alone they use the webcam's standard
+  pan and tilt controls where available.
+
+Choose **Start watching** or say **“Jay, start watching”**. First use downloads about
+62 MB of versioned [OpenCV models](https://huggingface.co/opencv) and verifies them on
+the PC. Recognition runs locally. J.A.I. requests video only and keeps no camera recording.
+Camera-side recording, the camera's own cloud settings and J.A.I.'s ordinary command and
+protocol logs are separate. Hide or minimize the preview to keep watching in the background.
+“Show both cameras” brings it back. **“Jay, stop watching”**, the Stop watching button or
+closing the camera window stops both feeds and tracking. A restart always starts with watching off.
+
+Choose **Teach from front** and **Learn my face** while alone in view. Repeat at a slight
+angle and with the headset on. Calibrate **Headset on** and **Headset off** with the same
+over-ear or on-ear headset in your usual light. Save **Seated** and **Standing** with a
+fixed front view if your desk hides your legs. Recalibrate after moving it. In a room view
+directly above you, the camera may see no face. While alone, select **Teach from room** and
+**This track is me** to identify that track until sight of it is lost. For automatic
+recognition after returning, aim the room camera slightly from the front so it sees your face.
+
+Only teach other people with their consent. The PC vault holds numerical examples.
+After stopping, use **Forget** to remove a profile. Forgetting your own clears your headset
+and height samples too. Unknown people get temporary numbers.
+
+| Say | What happens |
+|---|---|
+| “What can you see?” | Read the detected people and objects in each live view. |
+| “Look left” or “Schau nach unten” | Move the primary camera a short way and switch to manual control. |
+| “Follow me” or “Follow person two” | Keep one recognized or numbered subject near the middle of the primary view. |
+| “Find my bottle with the camera” | Look in the primary view and make a short sweep if needed. |
+| “Stop following me” | Keep watching with the motor still. |
+| “Stop watching” | End the entire session, including hidden previews. |
+
+### Camera protocols
+
+In the protocol window choose **Camera** under **Starts when**. Select standing up, sitting
+down, taking off or putting on your headset, leaving, leaving with the headset on or off, or
+returning. Under **Only if**, combine posture or headset state with other conditions.
+Add orders under **Then I do**. You can also say a rule in one sentence.
+
+- “Whenever I take my headset off, pause the music.”
+- “Whenever I stand up from my chair, only if my headset is on and music is playing, pause the music, turn off the desk lamp.”
+- “When I leave the room with my headset off, turn off the desk lamp.”
+
+Rules do not start a watching session. The first observations establish a baseline. A posture
+or headset change must persist over several frames. Leaving means every configured view has
+been clear of people for about 4.5 seconds after recognizing you. A lost feed, uncertain identity
+or camera movement interrupts that decision. An obstruction can still look like an empty room.
+The models recognize 80 common object classes. Timing, identity, posture and headset estimates
+depend on the light, angle, obstructions and PC load. Use camera triggers for low-risk conveniences.
+Keep access control and safety decisions independent of them.
 
 ## Signing in
 
