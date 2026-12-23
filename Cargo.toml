@@ -1,6 +1,6 @@
 [package]
 name = "jai"
-version = "3.39.0"
+version = "3.39.1"
 edition = "2021"
 rust-version = "1.89"
 authors = ["Stark Industries <jai@stark.local>"]

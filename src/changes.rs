@@ -94,8 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-23",
         name: "A steadier voice, timers and rock shows",
         entries: &[
-            better_see("A consistent voice", "His private English voice stays the same through numbers, short replies, longer answers and slower speech at night.", "private_voice"),
-            fixed("Close a finished timer", "After the alert, “Thank you, can you close that window?” closes that timer. Start runs it again. Closing all windows leaves running and paused timers alone."),
+            better_see("A consistent voice", "His private English voice stays consistent across numbers, longer replies and night mode.", "private_voice"),
+            fixed("Close a finished timer", "After a timer rings, “close that window” dismisses it. Start runs the same countdown again."),
             new("Thirteen rock shows", "From a burning house on a lake to an astronaut in orbit, each song has its own scene.", "party_lyrics_rock"),
             better_see("Money for Nothing", "The words switch between block letters and pink marker on a curved CRT television.", "party_lyrics_rock"),
             added("Master of Puppets", "The album cover fills the stage. If it is missing, strings hang over a field of crosses."),
