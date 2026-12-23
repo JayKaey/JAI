@@ -46,7 +46,7 @@ fn client() -> Result<pulseaudio::Client, String> {
 /// The cookie the server is greeted with: its file's, else 256 zero bytes. (Without a file the
 /// crate sends none, and the server refuses the greeting: "Protocol error", and he heard nothing
 /// again. PipeWire reads no cookie; libpulse would have made one.)
-fn cookie() -> Vec<u8> {
+pub fn cookie() -> Vec<u8> {
     pulseaudio::cookie_path_from_env().and_then(|p| std::fs::read(p).ok()).unwrap_or_else(|| vec![0; 256])
 }
 

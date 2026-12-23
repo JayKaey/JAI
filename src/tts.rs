@@ -1393,8 +1393,31 @@ pub fn play_earcon(kind: jai_voice_dsp::Earcon) {
     let rate = output.device_rate.load(Ordering::Acquire).max(8_000);
     let samples = jai_voice_dsp::earcon(kind, rate);
     controls.guard_echo((samples.len() as u64 * 1000) / rate as u64);
-    if let Some(producer) = output.producer.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-        producer.push_slice(&samples);
+    output.push(&samples);
+}
+
+/// His own stream plays again if it rests (`recorded`), for a sound that comes from no clause of
+/// his: a bed of rain, the metronome, a memo.
+pub fn wake_speaker() {
+    if let Some((output, _)) = EARCONS.get() {
+        output.wake();
+    }
+}
+
+/// A screen share with sound records his stream by itself (`sound_events`). Discord's share mixes
+/// every program's stream so, and Discord 1.0.176 reads on for ever once the one stream left
+/// playing is one it had begun to record late: when Sir paused his music, that was the silence of
+/// J.A.I.'s, never paused, and 16 GB and thirteen seconds later Discord crashed (2026-12-22 and
+/// -23). So as long as he is recorded he plays only while there is something to hear.
+static RECORDED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(target_os = "linux")]
+pub fn recorded(on: bool) {
+    if RECORDED.swap(on, Ordering::AcqRel) != on {
+        info!("[TTS] {}", if on { "A screen share records his voice: he pauses his sound whenever he is silent" } else { "No screen share records his voice any more" });
+        if !on {
+            wake_speaker();
+        }
     }
 }
 
@@ -1472,7 +1495,7 @@ pub fn list_output_devices() -> Vec<String> {
 struct Output {
     producer: Mutex<Option<HeapProducer<f32>>>,
     device_rate: AtomicU32,
-    flush: Arc<AtomicBool>,
+    flush: AtomicBool,
     volume: Arc<AtomicU8>,
     switch: AtomicBool,
     worker: std::sync::OnceLock<std::thread::Thread>,
@@ -1482,6 +1505,10 @@ struct Output {
     /// speaker), closed while none is.
     mirror: bool,
     level: &'static AtomicU32,
+    /// The stream is paused, or about to be: he is recorded and silent (`recorded`).
+    resting: AtomicBool,
+    /// Frames of silence it has played since the last sound.
+    quiet: AtomicU32,
 }
 
 impl Output {
@@ -1489,7 +1516,7 @@ impl Output {
         Self {
             producer: Mutex::new(None),
             device_rate: AtomicU32::new(48_000),
-            flush: Arc::new(AtomicBool::new(false)),
+            flush: AtomicBool::new(false),
             volume,
             switch: AtomicBool::new(false),
             worker: std::sync::OnceLock::new(),
@@ -1497,23 +1524,66 @@ impl Output {
             active: Mutex::new("—".into()),
             mirror,
             level: if mirror { &MIRROR_LEVEL } else { &OUTPUT_LEVEL },
+            resting: AtomicBool::new(false),
+            quiet: AtomicU32::new(0),
+        }
+    }
+
+    fn unpark(&self) {
+        if let Some(worker) = self.worker.get() {
+            worker.unpark();
         }
     }
 
     fn request(&self, name: Option<String>) {
         *self.requested.lock().unwrap_or_else(|e| e.into_inner()) = name;
         self.switch.store(true, Ordering::Release);
-        if let Some(worker) = self.worker.get() {
-            worker.unpark();
-        }
+        self.unpark();
     }
 
-    /// True for a failed stream, false for a change requested by the user.
-    fn wait_for_disconnect(&self, fault: &AtomicBool) -> bool {
+    /// True for a failed stream, false for a change requested by the user. `play` resumes the
+    /// stream (true) or pauses it (false) in between, as he wakes and rests.
+    fn wait_for_disconnect(&self, fault: &AtomicBool, play: impl Fn(bool)) -> bool {
+        let mut playing = true;
         while !self.switch.load(Ordering::Acquire) && !fault.load(Ordering::Acquire) {
+            if self.buffered() > 0 {
+                self.resting.store(false, Ordering::Release); // (Filled just as it went to rest.)
+            }
+            if self.resting.load(Ordering::Acquire) == playing {
+                playing = !playing;
+                play(playing);
+            }
             std::thread::park();
         }
         !self.switch.swap(false, Ordering::AcqRel)
+    }
+
+    /// `frames` were played, silent or not: a second of silence and, while he is recorded, the
+    /// stream goes to rest.
+    fn played(&self, frames: usize, silent: bool, rate: u32) {
+        let quiet = if silent { self.quiet.load(Ordering::Acquire).saturating_add(frames as u32) } else { 0 };
+        self.quiet.store(quiet, Ordering::Release);
+        if quiet >= rate && RECORDED.load(Ordering::Acquire) {
+            self.resting.store(true, Ordering::Release);
+            self.unpark();
+        }
+    }
+
+    /// A resting stream plays again.
+    fn wake(&self) {
+        self.quiet.store(0, Ordering::Release);
+        if self.resting.swap(false, Ordering::AcqRel) {
+            // (Nothing is queued in it: a stop's flush would only take what comes now.)
+            self.flush.store(false, Ordering::Release);
+            self.unpark();
+        }
+    }
+
+    /// `samples` into the stream, as many as it has room for.
+    fn push(&self, samples: &[f32]) -> usize {
+        let pushed = self.producer.lock().unwrap_or_else(|e| e.into_inner()).as_mut().map_or(0, |p| p.push_slice(samples));
+        self.wake();
+        pushed
     }
 
     /// A new selection interrupts a retry. A leftover wake from a failed stream
@@ -1533,8 +1603,8 @@ impl Output {
     /// A clause (at the master rate) into this output at its device's rate, without waiting
     /// for room: the Discord copy plays alongside the speaker.
     fn push_clause(&self, audio48: &[f32]) {
-        if let Some(p) = self.producer.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            p.push_slice(&resample_voice(audio48, jai_voice_dsp::MASTER_RATE, self.device_rate.load(Ordering::Acquire)));
+        if self.producer.lock().unwrap_or_else(|e| e.into_inner()).is_some() {
+            self.push(&resample_voice(audio48, jai_voice_dsp::MASTER_RATE, self.device_rate.load(Ordering::Acquire)));
         }
     }
 
@@ -1615,11 +1685,8 @@ fn build_output<T>(
     device: &cpal::Device,
     config: &cpal::StreamConfig,
     mut consumer: HeapConsumer<f32>,
-    flush: Arc<AtomicBool>,
-    volume: Arc<AtomicU8>,
+    out: Arc<Output>,
     failed: Arc<AtomicBool>,
-    level: &'static AtomicU32,
-    bed: bool,
 ) -> Result<cpal::Stream, cpal::BuildStreamError>
 where
     T: SizedSample + FromSample<f32> + Send + 'static,
@@ -1634,7 +1701,7 @@ where
     let mut under = vec![0.0f32; rate as usize / 2];
     let mut memo = vec![0.0f32; rate as usize / 2];
     // (The speaker's own stream, not the Discord copy: its samples are the shape the core shows.)
-    let own = std::ptr::eq(level, &OUTPUT_LEVEL);
+    let own = !out.mirror;
     if own {
         VOICED_RATE.store(rate, Ordering::Relaxed);
     }
@@ -1642,21 +1709,22 @@ where
     device.build_output_stream(
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
-            if flush.swap(false, Ordering::AcqRel) {
+            if out.flush.swap(false, Ordering::AcqRel) {
                 fading = SoftStop::new(consumer.len(), fade);
             }
             // (At night he speaks more quietly.)
-            let gain = volume.load(Ordering::Relaxed) as f32 / 100.0 * crate::hud_feel::night_gain();
+            let gain = out.volume.load(Ordering::Relaxed) as f32 / 100.0 * crate::hud_feel::night_gain();
             let needed = data.len() / channels;
+            let voiced = consumer.len() > 0;
             if under.len() < needed {
                 under.resize(needed, 0.0);
                 memo.resize(needed, 0.0);
             }
-            let mut with_bed = bed && crate::focus_sounds::fill(&mut under[..needed], rate, consumer.len() > 0);
+            let mut with_bed = own && crate::focus_sounds::fill(&mut under[..needed], rate, voiced);
             // (The metronome, Morse and a workout's beeps share the bed's buffer: `tones`.)
-            let beeps = if bed { crate::tones::mix(&mut under[..needed], rate, !with_bed) } else { None };
+            let beeps = if own { crate::tones::mix(&mut under[..needed], rate, !with_bed) } else { None };
             with_bed |= beeps.is_some();
-            let with_memo = bed && crate::voice_memos::play_into(&mut memo[..needed], rate);
+            let with_memo = own && crate::voice_memos::play_into(&mut memo[..needed], rate);
             if with_memo || beeps == Some(true) {
                 // (His recorded voice and his beeps from the speaker are no order to the microphone.)
                 if let Some((_, controls)) = EARCONS.get() {
@@ -1696,7 +1764,8 @@ where
                     *out = if i < 2 { v } else { T::EQUILIBRIUM };
                 }
             }
-            level.store((energy / frames.max(1) as f32).sqrt().to_bits(), Ordering::Relaxed);
+            out.level.store((energy / frames.max(1) as f32).sqrt().to_bits(), Ordering::Relaxed);
+            out.played(frames, !voiced && !with_bed && !with_memo, rate);
         },
         move |err| {
             // At most one line per 5 s, however often ALSA reports a gone device (34,000 lines, 2026-12-05).
@@ -1750,14 +1819,13 @@ fn speaker_thread(out: Arc<Output>) {
         let config: cpal::StreamConfig = supported.into();
         let (producer, consumer) = HeapRb::<f32>::new(rate as usize * 30).split();
         let fault = Arc::new(AtomicBool::new(false));
-        let (flush, volume, failed, level) = (Arc::clone(&out.flush), Arc::clone(&out.volume), Arc::clone(&fault), out.level);
-        let bed = !out.mirror;
+        let (to, failed) = (Arc::clone(&out), Arc::clone(&fault));
         let stream = match format {
-            SampleFormat::F32 => build_output::<f32>(&device, &config, consumer, flush, volume, failed, level, bed),
-            SampleFormat::I16 => build_output::<i16>(&device, &config, consumer, flush, volume, failed, level, bed),
-            SampleFormat::U16 => build_output::<u16>(&device, &config, consumer, flush, volume, failed, level, bed),
-            SampleFormat::I32 => build_output::<i32>(&device, &config, consumer, flush, volume, failed, level, bed),
-            SampleFormat::F64 => build_output::<f64>(&device, &config, consumer, flush, volume, failed, level, bed),
+            SampleFormat::F32 => build_output::<f32>(&device, &config, consumer, to, failed),
+            SampleFormat::I16 => build_output::<i16>(&device, &config, consumer, to, failed),
+            SampleFormat::U16 => build_output::<u16>(&device, &config, consumer, to, failed),
+            SampleFormat::I32 => build_output::<i32>(&device, &config, consumer, to, failed),
+            SampleFormat::F64 => build_output::<f64>(&device, &config, consumer, to, failed),
             other => {
                 warn!("[TTS] Unsupported output sample format {other:?} on '{name}'");
                 out.wait_for_device(Some(Duration::from_secs(2)));
@@ -1779,12 +1847,15 @@ fn speaker_thread(out: Arc<Output>) {
             continue;
         }
         out.device_rate.store(rate, Ordering::Release);
+        out.wake();
         *out.producer.lock().unwrap_or_else(|e| e.into_inner()) = Some(producer);
         *out.active.lock().unwrap_or_else(|e| e.into_inner()) = name.clone();
         let opened = Instant::now();
         info!("[TTS] {} output: '{name}' ({rate} Hz, {channels} ch, {format:?})", if out.mirror { "Discord voice" } else { "Speaker" });
 
-        let retry = out.wait_for_disconnect(&fault);
+        let retry = out.wait_for_disconnect(&fault, |on| {
+            let _ = if on { stream.play().map_err(|e| e.to_string()) } else { stream.pause().map_err(|e| e.to_string()) };
+        });
         *out.producer.lock().unwrap_or_else(|e| e.into_inner()) = None;
         // A failed ALSA stream can still run its error callback at full speed.
         drop(stream);
@@ -1818,12 +1889,12 @@ mod reopen_tests {
             let fault = Arc::new(AtomicBool::new(false));
             let report = crate::ears::stream_fault(fault.clone());
             assert!(std::thread::spawn(report).join().unwrap());
-            assert!(mirror.wait_for_disconnect(&fault));
+            assert!(mirror.wait_for_disconnect(&fault, |_| {}));
             ready.send(()).unwrap();
             mirror.wait_for_device(Some(Duration::from_secs(30)));
             assert!(mirror.requested.lock().unwrap().is_none());
             ready.send(()).unwrap();
-            assert!(!mirror.wait_for_disconnect(&AtomicBool::new(false)));
+            assert!(!mirror.wait_for_disconnect(&AtomicBool::new(false), |_| {}));
             ready.send(()).unwrap();
         });
         let next = || step.recv_timeout(Duration::from_secs(3)).unwrap();
@@ -1835,6 +1906,47 @@ mod reopen_tests {
         out.request(Some("New speaker".into()));
         next();
         join.join().unwrap();
+    }
+
+    #[test]
+    fn a_recorded_stream_rests_in_silence_and_wakes_for_his_next_word() {
+        let out = Arc::new(Output::new(None, Arc::new(AtomicU8::new(100)), false));
+        let (producer, mut consumer) = HeapRb::<f32>::new(48_000).split();
+        *out.producer.lock().unwrap() = Some(producer);
+        let fault = Arc::new(AtomicBool::new(false));
+        let (told, heard) = mpsc::channel();
+        let (thread, broken) = (Arc::clone(&out), Arc::clone(&fault));
+        let join = std::thread::spawn(move || {
+            thread.worker.get_or_init(std::thread::current);
+            told.send(true).unwrap();
+            thread.wait_for_disconnect(&broken, |on| told.send(on).unwrap())
+        });
+        let next = || heard.recv_timeout(Duration::from_secs(3)).unwrap();
+        let nothing = |why: &str| assert!(heard.recv_timeout(Duration::from_millis(60)).is_err(), "{why}");
+        assert!(next());
+        out.played(96_000, true, 48_000);
+        nothing("nobody records him: his silence plays on");
+        RECORDED.store(true, Ordering::Release);
+        out.played(480, true, 48_000);
+        assert!(!next(), "silent for long when the share began: he rests at once");
+        out.flush.store(true, Ordering::Release);
+        assert_eq!(out.push(&[0.5; 480]), 480);
+        assert!(next(), "his next word wakes it");
+        assert!(!out.flush.load(Ordering::Acquire), "and a stop from before does not take the word");
+        out.played(480, false, 48_000);
+        out.played(24_000, true, 48_000);
+        nothing("half a second between two sentences is no rest");
+        out.played(24_000, true, 48_000);
+        nothing("a word queued just as it goes to rest is played");
+        consumer.skip(480);
+        out.played(48_000, true, 48_000);
+        assert!(!next());
+        RECORDED.store(false, Ordering::Release);
+        out.wake();
+        assert!(next(), "the share is over: it plays on as before");
+        fault.store(true, Ordering::Release);
+        out.unpark();
+        assert!(join.join().unwrap());
     }
 
     #[test]
@@ -2122,9 +2234,7 @@ impl TtsController {
         }
         let ms = (samples.len() as f32 / rate * 1000.0) as u64;
         self.inner.controls.guard_echo(ms);
-        if let Some(producer) = self.inner.output.producer.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
-            producer.push_slice(&samples);
-        }
+        self.inner.output.push(&samples);
     }
 
     pub fn set_voice(&self, voice: &str) {
@@ -2536,6 +2646,9 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     continue;
                 }
                 let t0 = Instant::now();
+                // (A stream that rests is running again by the time the clause is ready.)
+                inner.output.wake();
+                inner.mirror.wake();
                 let speech = normalize_for_speech(&text);
                 let voice = inner.voice.read().unwrap_or_else(|e| e.into_inner()).clone();
                 let mood = jai_voice_dsp::Mood::within(&text, mood);
@@ -2576,14 +2689,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     if generation != inner.generation.load(Ordering::Acquire) {
                         break;
                     }
-                    let pushed = inner
-                        .output
-                        .producer
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner())
-                        .as_mut()
-                        .map(|p| p.push_slice(&audio[offset..]))
-                        .unwrap_or(0);
+                    let pushed = inner.output.push(&audio[offset..]);
                     offset += pushed;
                     if pushed > 0 && !announced {
                         announced = true;
@@ -2619,8 +2725,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 }
                 let mut offset = 0;
                 while offset < tail.len() && generation == inner.generation.load(Ordering::Acquire) {
-                    offset += inner.output.producer.lock().unwrap_or_else(|e| e.into_inner())
-                        .as_mut().map(|p| p.push_slice(&tail[offset..])).unwrap_or(0);
+                    offset += inner.output.push(&tail[offset..]);
                     if offset < tail.len() { std::thread::sleep(Duration::from_millis(5)); }
                 }
                 while generation == inner.generation.load(Ordering::Acquire) && inner.output.buffered() > 0 {

@@ -302,6 +302,7 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
             }
             let samples = pcm.len();
             *lock(&PLAYING) = Some((pcm, 0.0));
+            crate::tts::wake_speaker();
             Ok(say(format!("Your memo of {} ({}). \"Stop\" ends it.", when(at, today), length(samples)), ""))
         }
         "count" => Ok(match kept.last() {

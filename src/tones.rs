@@ -72,6 +72,7 @@ fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 
 fn start(what: What, steps: Vec<Step>) {
     *lock(&TRACK) = Some(Track { what, steps, at: 0, done: 0, phase: 0.0, since: Instant::now() });
+    crate::tts::wake_speaker();
 }
 
 /// Ends the track; whether one was playing.

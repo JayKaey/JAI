@@ -40,7 +40,7 @@ static NOW: LazyLock<Regex> = LazyLock::new(|| {
 static WHY: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(
         r"^(?:why (?:is|does|are|do|am) (?:my |the |this )?(?:game|fps|frames|frame ?rate|i)(?: keep| have)?(?: is| are)?(?: so| running so| running| this| that)? ?(?:lagging|laggy|lag|stuttering|stuttery|stutter|choppy|slow|slowly|badly|bad|poorly|low|dropping|drop|few frames|low frames|low fps)(?: frames| so much| so badly)?",
-        r"|what(?:'?s| is) (?:holding|slowing) (?:my|the|this) game (?:back|down)",
+        r"|what(?:'?s| is) (?:(?:holding|slowing) (?:my|the|this) game (?:back|down)|(?:holding back|slowing down) (?:my|the|this) game)",
         r"|my game (?:lags|is lagging|stutters|is stuttering)",
         r"|(?:warum|wieso|weshalb) (?:laggt|ruckelt|hängt|stottert) (?:mein |das )?(?:spiel|es)(?: so)?",
         r"|(?:warum|wieso|weshalb) habe? ich so wenig (?:frames|fps)",
@@ -336,7 +336,7 @@ mod tests {
         let _one = crate::kit::test_lock();
         for (said, ask) in [
             ("How are my frames?", "now"), ("What's my FPS?", "now"), ("What's my FPS right now?", "now"), ("How many frames do I have?", "now"), ("how is my game running", "now"), ("Wie viele FPS habe ich gerade?", "now"), ("Wie läuft mein Spiel?", "now"),
-            ("Why is my game lagging?", "why"), ("Why is my game so laggy?", "why"), ("Why does my game stutter?", "why"), ("why are my frames so low", "why"), ("Why do I have so few frames?", "why"), ("What's holding my game back?", "why"), ("Warum ruckelt mein Spiel?", "why"), ("Warum laggt es?", "why"), ("Warum habe ich so wenig FPS?", "why"),
+            ("Why is my game lagging?", "why"), ("Why is my game so laggy?", "why"), ("Why does my game stutter?", "why"), ("why are my frames so low", "why"), ("Why do I have so few frames?", "why"), ("What's holding my game back?", "why"), ("What is slowing down my game?", "why"), ("Warum ruckelt mein Spiel?", "why"), ("Warum laggt es?", "why"), ("Warum habe ich so wenig FPS?", "why"),
             ("How did my game run?", "ran"), ("How were my frames?", "ran"), ("Wie lief mein Spiel?", "ran"),
         ] {
             assert_eq!(crate::phrasings::route(&crate::wake::canon(&format!("JAI, {said}"))), Some((TOOL.into(), json!({ "ask": ask }))), "{said}");

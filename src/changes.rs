@@ -105,6 +105,8 @@ pub const RELEASES: &[Release] = &[
             better("Party mode", "“Let's party” starts the party lyrics, and “party mode” does unless a protocol has that name."),
             better("Fewer misheard orders", "He understands “was 5 plus 5”, “OpenKitty” and “move the party lyrics back to monitor one”."),
             better("Pairing mode", "“Pairing mode” alone shows the code for your phone."),
+            fixed("Discord no longer crashes beside him", "Pausing music in a screen share with sound made Discord crash. His silence set it off."),
+            fixed("Fewer questions to the sound server", "He asked it several times a second. Now he listens for changes, which spares every program."),
             fixed("Apps he starts stay open", "On Linux they no longer close with him when you close J.A.I."),
             fixed("Windows opening again", "His views stood up again and again while the monitors slept."),
             fixed("Parts of the desktop", "On a busy PC he no longer offers to close KDE's own programs."),

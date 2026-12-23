@@ -78,6 +78,7 @@ pub fn start(kind: Kind, length: Duration) {
     let (gain, level) = slot.as_ref().filter(|b| !b.stopping).map_or((0.0, START_LEVEL), |b| (b.gain, b.level));
     let seed = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |t| t.subsec_nanos()) ^ 0x9E37_79B9;
     *slot = Some(Bed { kind, noise: Noise::new(seed), gain, level, until: Instant::now() + length, stopping: false });
+    crate::tts::wake_speaker();
 }
 
 /// Fades the bed out; whether one was playing.

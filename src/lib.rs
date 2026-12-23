@@ -375,6 +375,8 @@ mod plasma;
 mod plasma_colours;
 #[cfg(target_os = "linux")]
 mod pulse_mic;
+#[cfg(target_os = "linux")]
+mod sound_events;
 #[cfg(unix)]
 mod x11;
 // The phone: how Android starts him and what he asks of it (apps, calls, the light).
@@ -1483,6 +1485,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     // The window Sir works in, read whenever it changes ("what do you think of this hook?").
     screen_sense::start(store.clone());
     // The app volumes Sir keeps, set as each app starts to play; the core's mute mark.
+    #[cfg(target_os = "linux")]
+    sound_events::start();
     audio_mixer::start_keeper(shutdown.clone());
     where_was_i::start(app.tools().clone(), shutdown.clone());
     // A dry line now and then (a long stretch at the PC, a hot GPU).

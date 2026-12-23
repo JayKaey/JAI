@@ -946,14 +946,77 @@ mod imp {
     use super::{AppSession, Applied, Change, MicState, OutputDevice};
     use serde_json::Value;
     use std::process::Command;
+    use std::sync::{Mutex, MutexGuard};
+    use std::time::{Duration, Instant};
+
+    /// What `pactl` answered since the sound last changed (`sound_events`), by what it was asked.
+    pub(super) struct Known {
+        /// Whether somebody listens for changes: else nothing is kept.
+        pub listening: bool,
+        /// Counts the changes: an answer one of them overtook is not kept.
+        round: u64,
+        said: Vec<(String, Instant, String)>,
+    }
+
+    /// A change nobody told of is seen after this at the latest.
+    const KEPT: Duration = Duration::from_secs(20);
+
+    impl Known {
+        pub const fn new() -> Self {
+            Self { listening: false, round: 0, said: Vec::new() }
+        }
+
+        pub fn changed(&mut self) {
+            self.round += 1;
+            self.said.clear();
+        }
+
+        pub fn get(&self, asked: &str, now: Instant) -> Option<String> {
+            self.said.iter().find(|(of, at, _)| of == asked && now.saturating_duration_since(*at) < KEPT).map(|(.., said)| said.clone())
+        }
+
+        pub fn keep(&mut self, round: u64, asked: String, now: Instant, said: &str) {
+            if self.listening && round == self.round {
+                self.said.retain(|(of, ..)| *of != asked);
+                self.said.push((asked, now, said.to_string()));
+            }
+        }
+
+        pub fn round(&self) -> u64 {
+            self.round
+        }
+    }
+
+    static KNOWN: Mutex<Known> = Mutex::new(Known::new());
+
+    pub(super) fn known() -> MutexGuard<'static, Known> {
+        KNOWN.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Whether `args` only ask: such an answer holds until something changes.
+    /// (Not who the server's clients are: nobody tells of those coming and going.)
+    pub(super) fn asks(args: &[&str]) -> bool {
+        args.contains(&"list") && !args.contains(&"clients") || args.first().is_some_and(|a| a.starts_with("get-"))
+    }
 
     fn pactl(args: &[&str]) -> Result<String, String> {
+        let (asked, now) = (args.join(" "), Instant::now());
+        let round = {
+            let known = known();
+            if let Some(said) = known.get(&asked, now) {
+                return Ok(said);
+            }
+            known.round()
+        };
         let out = Command::new("pactl").args(args).output().map_err(|e| format!("pactl: {e} (install it with: sudo pacman -S libpulse)"))?;
-        if out.status.success() {
-            Ok(String::from_utf8_lossy(&out.stdout).into_owned())
-        } else {
-            Err(format!("pactl failed: {}", String::from_utf8_lossy(&out.stderr).trim()))
+        let said = String::from_utf8_lossy(&out.stdout).into_owned();
+        match (out.status.success(), asks(args)) {
+            (false, _) => return Err(format!("pactl failed: {}", String::from_utf8_lossy(&out.stderr).trim())),
+            (true, true) => known().keep(round, asked, now, &said),
+            // (What he changed himself is known to be old before the server tells of it.)
+            (true, false) => known().changed(),
         }
+        Ok(said)
     }
 
     fn items(kind: &str) -> Result<Vec<Value>, String> {
@@ -1196,6 +1259,21 @@ mod imp {
 
     pub(super) fn recording_in(outputs: &[Value]) -> Vec<AppSession> {
         streams(outputs, "source").into_iter().filter(|s| !s.corked).map(|s| s.session).collect()
+    }
+
+    /// Whether a program records J.A.I.'s own sound by itself, as a screen share does: a recording
+    /// aimed at his stream, not at an output.
+    pub fn records_him() -> Result<bool, String> {
+        let recordings = items("source-outputs")?;
+        Ok(recorded(&recordings, &items("sink-inputs")?, &items("clients")?, &std::process::id().to_string()))
+    }
+
+    pub(super) fn recorded(recordings: &[Value], streams: &[Value], clients: &[Value], pid: &str) -> bool {
+        let of = |v: &Value| v["properties"]["application.process.id"].as_str() == Some(pid);
+        let number = |v: &Value| v["index"].as_u64().unwrap_or(u64::MAX).to_string();
+        // (A stream that came through ALSA names no process itself: its client does.)
+        let his = |s: &&Value| of(s) || clients.iter().any(|c| of(c) && s["client"].as_str() == Some(&number(c)));
+        streams.iter().filter(his).any(|s| recordings.iter().any(|r| r["properties"]["target.object"].as_str() == Some(&number(s))))
     }
 
     /// Mutes or unmutes what `app` records. What the sound server knows the recording by
@@ -2527,6 +2605,21 @@ pub async fn make_heard() -> Result<Vec<String>, String> {
     com(imp::make_heard).await
 }
 
+/// Something about the sound changed (what `pactl` said is old), or nobody hears of such changes
+/// any more (`listening` false: it is asked each time).
+#[cfg(target_os = "linux")]
+pub fn sound_changed(listening: bool) {
+    let mut known = imp::known();
+    known.listening = listening;
+    known.changed();
+}
+
+/// Whether a screen share records his own stream (`imp::records_him`).
+#[cfg(target_os = "linux")]
+pub fn records_him() -> bool {
+    imp::records_him().unwrap_or(false)
+}
+
 /// The sound server's name for an output known by its description (`imp::sink_node`).
 #[cfg(target_os = "linux")]
 pub fn sink_node(device: &str) -> Option<String> {
@@ -3204,6 +3297,44 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[cfg(not(windows))]
+    #[test]
+    fn what_pactl_said_holds_until_the_sound_changes() {
+        let now = std::time::Instant::now();
+        let mut known = imp::Known::new();
+        known.keep(known.round(), "list sinks".into(), now, "old");
+        assert_eq!(known.get("list sinks", now), None, "nobody listens for changes: nothing is kept");
+        known.listening = true;
+        known.keep(known.round(), "list sinks".into(), now, "one");
+        assert_eq!(known.get("list sinks", now).as_deref(), Some("one"));
+        assert_eq!(known.get("list sources", now), None);
+        assert_eq!(known.get("list sinks", now + std::time::Duration::from_secs(21)), None, "a change nobody told of");
+        let asked = known.round();
+        known.changed();
+        assert_eq!(known.get("list sinks", now), None);
+        known.keep(asked, "list sinks".into(), now, "overtaken by a change");
+        assert_eq!(known.get("list sinks", now), None);
+        for (args, asks) in [(&["-f", "json", "list", "sinks"][..], true), (&["-f", "json", "list", "clients"], false), (&["get-sink-mute", "@DEFAULT_SINK@"], true), (&["set-sink-mute", "1", "1"], false), (&["set-default-source", "x"], false)] {
+            assert_eq!(imp::asks(args), asks, "{args:?}");
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_recording_of_his_own_stream_is_told_from_one_of_an_output() {
+        let recordings = |aim: &str| vec![json!({"index": 5, "properties": {"application.name": "discord_capture", "target.object": aim}}), json!({"index": 7, "properties": {}})];
+        // (As pactl writes them: his stream through ALSA, and Sonora's.)
+        let streams = [
+            json!({"index": 55, "client": "52", "properties": {"application.name": "PipeWire ALSA [jai]", "node.name": "alsa_playback.jai"}}),
+            json!({"index": 918, "client": "640", "properties": {"application.name": "Sonora", "application.process.id": "4711"}}),
+        ];
+        let clients = [json!({"index": 52, "properties": {"application.process.id": "12345"}}), json!({"index": 640, "properties": {"application.process.id": "4711"}})];
+        for (aim, pid, wanted) in [("55", "12345", true), ("918", "4711", true), ("918", "12345", false), ("null", "12345", false), ("5", "12345", false), ("55", "1", false)] {
+            assert_eq!(imp::recorded(&recordings(aim), &streams, &clients, pid), wanted, "a recording of {aim}, process {pid}");
+        }
+        assert!(!imp::recorded(&[], &streams, &clients, "12345"));
+    }
 
     #[cfg(not(windows))]
     #[test]

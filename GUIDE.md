@@ -1630,6 +1630,11 @@ inhibit for "keep the screen on"). Time limits and break reminders read the wind
 and the idle time from KWin. The PowerShell skills (`.ps1`) are Windows' own: on Linux they are not
 among his tools, and one called by its name says so.
 
+He listens for the sound server's changes instead of asking it again and again
+(`sound_events.rs`), and while a screen share records his sound he pauses his stream whenever he
+is silent: left running, it crashed Discord 1.0.176 when the music was paused in a share with
+sound. That mistake is Discord's own, and two other programs that play side by side can still
+set it off.
 The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
 volume is set on its sink input as it appears, and the rain and noise and the memos play and
 record through ALSA as his voice does. He hears through the sound server itself (PipeWire's
