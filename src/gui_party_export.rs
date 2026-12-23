@@ -26,6 +26,7 @@ pub(crate) struct Video {
     style: Style,
     score: Arc<Score>,
     look: Look,
+    album: Option<party_colours::Album>,
 }
 
 impl Video {
@@ -41,14 +42,19 @@ impl Video {
         let song = Timed { app: track.app.clone(), title: title.clone(), artist: artist.clone(), position: 0.0, running: true, lyrics: None, searched: true };
         let start = Instant::now();
         let mut look = party_styles::set_named(&style.colours).or(show.and_then(|s| s.look));
-        while look.is_none() && start.elapsed() < Duration::from_secs(2) {
+        let display = super::shows_album(show);
+        let mut album = None;
+        let wait = Duration::from_secs(if display { 4 } else { 2 });
+        while (look.is_none() || display) && start.elapsed() < wait {
             check(cancel)?;
-            look = party_colours::of(&song, rt);
-            if look.is_none() {
-                std::thread::sleep(Duration::from_millis(40));
+            if let Some(cover) = party_colours::of(&song, rt, display) {
+                look.get_or_insert(cover.look);
+                album = cover.art;
+                break;
             }
+            std::thread::sleep(Duration::from_millis(40));
         }
-        Ok(Self { title, artist, style, score, look: look.unwrap_or_else(|| party_colours::own(seed)) })
+        Ok(Self { title, artist, style, score, album, look: look.unwrap_or_else(|| party_colours::own(seed)) })
     }
 
     pub fn draw(
@@ -63,6 +69,7 @@ impl Video {
         crate::party_gl::render(|gl| {
             let ctx = egui::Context::default();
             holo::install_fonts(&ctx);
+            let album = self.album.as_ref().map(|art| super::album_texture(&ctx, art));
             let mut painter = egui_glow::Painter::new(gl.clone(), "", None, true).map_err(|_| "I couldn't open the lyrics renderer.")?;
             let result = (|| {
                 styles::world::for_video(&gl, &self.score, &self.style.players, cancel)?;
@@ -75,6 +82,7 @@ impl Video {
                     let time = (index as f64 / FPS as f64) as f32;
                     meters.advance(&mut file)?;
                     let shown = Shown {
+                        album: album.as_ref(),
                         title: &self.title,
                         artist: &self.artist,
                         score: Some(&self.score),

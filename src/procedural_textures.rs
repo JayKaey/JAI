@@ -187,7 +187,7 @@ fn vnoise(x: f32, y: f32, px: i32, py: i32, seed: u32) -> f32 {
 }
 
 /// Seamless fractal noise over the unit square (0 … 1), `cells` lattice cells at the base.
-fn fbm(u: f32, v: f32, cells: i32, octaves: u32, seed: u32) -> f32 {
+pub(crate) fn fbm(u: f32, v: f32, cells: i32, octaves: u32, seed: u32) -> f32 {
     let (mut sum, mut amp, mut norm, mut c) = (0.0, 0.5, 0.0, cells);
     for o in 0..octaves {
         sum += amp * vnoise(u * c as f32, v * c as f32, c, c, seed.wrapping_add(o * 101));

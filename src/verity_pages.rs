@@ -359,7 +359,7 @@ impl Paper<'_> {
         }
         self.oval(vec2(0., 1.08 * h), vec2(1.38 * w, 0.44 * h), INK);
         let shrink = 1.04 - 0.17 * rise(time, -1.5, 6.7);
-        let counts = self.count;
+        let counts = self.cues.count;
         let centre = vec2(0., 0.832 * h);
         let scale = shrink * (w / 648.).min(1.0);
         let mut house = self.local(centre, scale);

@@ -25,6 +25,17 @@ pub(super) struct Pose {
     pub alpha: f32,
 }
 
+impl Pose {
+    /// Carry a letter and its outline through the same movement.
+    fn place(self, middle: Vec2, pivot: Vec2) -> impl Fn(Vec2) -> Vec2 {
+        let turn = Rot2::from_angle(self.turn);
+        move |point| {
+            let v = (point - pivot) * self.grown;
+            middle + self.by + turn * vec2((v.x - v.y * self.lean) * self.wide, v.y)
+        }
+    }
+}
+
 /// As its word stands.
 pub(super) const STILL: Pose = Pose { grown: 1.0, wide: 1.0, by: Vec2::ZERO, turn: 0.0, lean: 0.0, alpha: 1.0 };
 
@@ -82,12 +93,8 @@ impl Canvas {
         for (i, (shape, at)) in text.letters.iter().enumerate() {
             let mid = *at + shape.mid;
             if let Some(p) = each(Letter { i, n }, mid) {
-                let turn = Rot2::from_angle(p.turn);
-                let onto = |v: Vec2| {
-                    let v = (v - shape.mid) * p.grown;
-                    onto(mid + p.by + turn * vec2((v.x - v.y * p.lean) * p.wide, v.y))
-                };
-                self.letter(shape, stray, colour.gamma_multiply(p.alpha), *at, &onto);
+                let place = p.place(mid, shape.mid);
+                self.letter(shape, stray, colour.gamma_multiply(p.alpha), *at, &|v| onto(place(v)));
             }
         }
         self.raw = false;
@@ -367,11 +374,19 @@ impl Canvas {
     /// The outlines of a word's letters, `width` points wide, as far as they are traced (`part`,
     /// 0-1); as `word` otherwise.
     pub fn outline(&mut self, text: &Text, size: f32, colour: Color32, width: f32, part: f32, onto: &dyn Fn(Vec2) -> Option<Pos2>) {
-        for (shape, at) in &text.letters {
+        self.traced(text, size, colour, width, part, &|_, _| Some(STILL), onto);
+    }
+
+    pub fn traced(&mut self, text: &Text, size: f32, colour: Color32, width: f32, part: f32, each: &dyn Fn(Letter, Vec2) -> Option<Pose>, onto: &dyn Fn(Vec2) -> Option<Pos2>) {
+        for (i, (shape, at)) in text.letters.iter().enumerate() {
+            let mid = *at + shape.mid;
+            let Some(pose) = each(Letter { i, n: text.letters.len() }, mid) else { continue };
+            let place = pose.place(mid, shape.mid);
+            let colour = colour.gamma_multiply(pose.alpha);
             let cut = shape.cut(0.25 * self.pixel / size.max(1.0));
             let mut start = 0;
             for end in &cut.ends {
-                let line: Option<Vec<Pos2>> = cut.points[start..*end].iter().map(|v| onto(*at + *v)).collect();
+                let line: Option<Vec<Pos2>> = cut.points[start..*end].iter().map(|v| onto(place(*v))).collect();
                 let line = line.unwrap_or_default();
                 let upto = (line.len() as f32 * part).round() as usize;
                 self.stroke(&line[..upto.min(line.len())], part >= 1.0, width, colour);

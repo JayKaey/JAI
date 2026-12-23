@@ -767,7 +767,7 @@ When a game is running with multiple monitors, opening the lyrics leaves the key
 Click the lyrics to use their shortcuts, or control them by voice while you play.
 Fast passages favour styles that keep the words on screen together. Pick a style by name to
 keep it until you choose another (`party_styles.rs`, placed by `gui_party_styles.rs`).
-Of the 74 styles, six are made for the glow and take half the turns in the regular mix.
+Of the 87 styles, six are made for the glow and take half the turns in the regular mix.
 
 - Reel: a column runs through the middle, each word swelling as it passes.
 - Fisheye Visual: the sung word large through a lens, the last ones small above it.
@@ -837,9 +837,9 @@ all styles" or by name:
 - Marquee (`gui_party_jukebox.rs`), Comic (`gui_party_web.rs`), Credits (`gui_party_credits.rs`):
   concert-poster capitals in tungsten light, comic print in caption boxes with red and cyan ink, and
   title cards and end credits between a film's black bars.
-- Bolt, Fuse, Toll, Claw, Runes, Sand, March, Aria, Vines, Floor, Pulse, Polygon, Diagonal, Frost,
-  Spotlight, Mirrorball: one for each of sixteen shows below, in a module of its own (such as
-  `gui_party_storm.rs` for Thunderstruck and `gui_party_disco.rs` for I Was Made For Lovin' You).
+- Bolt, Fuse, Toll, Claw, Runes, Sand, March, Aria, Vines, Floor, Pulse, Diagonal, Frost,
+  Spotlight and Mirrorball each belong to a song below. Polygon keeps the original turning
+  wireframe letters. The [thirteen rock shows](#thirteen-rock-shows) add their own lettering.
 
 Nothing in a show, a scene or a genre's look moves with the beat (the owner, 2026-12-20): nothing
 shakes, jumps or pumps, and no ring grows out of the middle; light drifts, breathes and turns slowly
@@ -879,19 +879,19 @@ Stones) is brushed on and painted over beside a red door turning black, ...Baby 
 (Tenacious D) bursts in comic stars on a stage, and in Ace of Spades (Motörhead) each word slides
 onto the felt on its own card. The four aces arrive on the refrain, with the spade last.
 On tall screens the hand forms two rows. The table clears for the guitar solo.
-Sixteen more have a style and a stage of their own: Thunderstruck under storm clouds,
+Fifteen more have their own stage. Thunderstruck plays under storm clouds,
 T.N.T. on a concrete wall with a burning fuse, Hells Bells beside a bronze bell that swings
 between arched windows and settles after each toll, Eye of the Tiger in a boxing ring in steel
 light, Immigrant Song under an aurora over carved runes, Enter
 Sandman by moonlight, Seven Nation Army in stripes, Bohemian Rhapsody under the stars, Welcome To The
-Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed, Money For
-Nothing on a green wireframe grid, Take Me Out on a cream paper poster, Snowman in snowfall, My Way
+Jungle among neon vines, Virtual Insanity in a white room, Kickstart My Heart at speed,
+Take Me Out on a cream paper poster, Snowman in snowfall, My Way
 in a smoky club and I Was Made For Lovin' You under a mirror ball. A show's title card stands where
 its words do (`gui_party_breaks.rs`). No word of a song is kept in him: its
 chorus is what comes again in its lyrics. A style Sir keeps comes before the show; colours he keeps
 colour it.
 
-The other 59 songs each have a scene in `party_scenes_a.rs` through `party_scenes_j.rs`.
+Another 59 songs each have a scene in `party_scenes_a.rs` through `party_scenes_j.rs`.
 The layers in `gui_party_kit.rs` and `gui_party_scenery.rs` fade between the intro, verse,
 climb to a chorus, chorus, solo and outro. A train crosses a bridge at sunset in Guns for Hire.
 The keys of a cabaret piano light up beneath My Alcoholic Friends. A record turns in Another One
@@ -975,6 +975,33 @@ leaves the music playing and ends the lyrics. "Bring them back" shortly afterwar
 the lyrics back. "They're too early", "next style", "use Highlighter" and "rotate the styles"
 work in the show. Try "switch to the next style", "turn off the word effects" or
 "turn the word effects back on". A song request or a question about a party stays a separate request.
+
+#### Thirteen rock shows
+
+Play one of these songs and say “Jay, party lyrics in changing styles.” J.A.I. matches
+the title and artist, including live takes and remasters. The scenery stays in place
+through changes of lettering. Pausing, seeking and exporting follow the same song clock.
+
+| Song | Artist | What you see | Lettering |
+| --- | --- | --- | --- |
+| Master of Puppets | Metallica | The full album cover from your player. If it has no picture, strings reach down to rows of crosses at sunset. | Marionette |
+| Smoke on the Water | Deep Purple | A burning lakeside house, smoke drifting over the roof and firelight on the ripples | Cinders |
+| Money for Nothing | Dire Straits | Chunky yellow type and pink marker strokes on a curved CRT with a rolling scan line and wireframe floor | Music TV |
+| Ride the Lightning | Metallica | Blue arcs converging on an empty electric chair | Strike |
+| High Voltage | AC/DC | Copper coils throwing sparks across a gold lightning bolt | Voltage |
+| Rock ’n’ Roll High School | Ramones | A paper plane looping over a school bus, brick classrooms and a clock | Chalk |
+| Crazy Train | Ozzy Osbourne | A steam locomotive with turning wheels and moving connecting rods under a red moon | Express |
+| Girls, Girls, Girls | Mötley Crüe | A neon club stage with pole dancers in silhouette and spotlights crossing the curtains | Cabaret |
+| Electric Eye | Judas Priest | A mechanical iris with a red scanning beam and brackets around the sung word | Scanner |
+| Sharp Dressed Man | ZZ Top | The red coupé from the *Eliminator* cover, with twin gold stripes and spinning chrome wheels | Chrome |
+| Shout at the Devil | Mötley Crüe | A spark tracing an inverted pentagram in candlelight | Brimstone |
+| Space Oddity | David Bowie | An astronaut tethered to a spacecraft above Earth's sunlit rim | Weightless |
+| Rainbow in the Dark | Dio | Seven bands of light reflected on dark water, with the colours running through the words | Spectrum |
+
+To use just the lettering on any song, say “Jay, party lyrics in the Music TV style.”
+“Party lyrics in changing styles” restores the automatic show.
+
+### Sounds and music
 
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel
 Regengeräusche": rain, the sea, or white, pink or brown noise, made by him as it plays

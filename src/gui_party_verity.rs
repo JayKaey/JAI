@@ -109,62 +109,14 @@ fn ink(hex: u32) -> Color32 {
     rgb(crate::party_scenes::hex(hex))
 }
 
-/// Each moving part has a pivot in its parent's coordinates. All the paper,
-/// lettering and lighting go to the same canvas in the window and in exports.
-struct Paper<'a> {
-    out: &'a mut Canvas,
-    mid: Pos2,
-    u: f32,
-    t: f32,
+#[derive(Clone, Copy)]
+struct Voices {
     chirp: f32,
     dial: f32,
     count: [f32; 3],
 }
 
-impl Paper<'_> {
-    fn at(&self, v: Vec2) -> Pos2 {
-        self.mid + self.u * v
-    }
-
-    fn local(&mut self, pivot: Vec2, scale: f32) -> Paper<'_> {
-        Paper { mid: self.at(pivot), out: self.out, u: self.u * scale, ..*self }
-    }
-
-    fn shape<const N: usize>(&mut self, points: [Vec2; N], c: Color32) {
-        self.out.fill(&points.map(|v| self.at(v)), c);
-    }
-
-    fn line<const N: usize>(&mut self, points: [Vec2; N], width: f32, c: Color32) {
-        self.out.stroke(&points.map(|v| self.at(v)), false, width * self.u, c);
-    }
-
-    fn oval(&mut self, centre: Vec2, r: Vec2, c: Color32) {
-        let n = if r.max_elem() * self.u < 12.0 { 12 } else { 40 };
-        self.out.fill(&ellipse(self.at(centre), r * self.u, n), c);
-    }
-
-    fn dot(&mut self, centre: Vec2, r: f32, c: Color32) {
-        self.oval(centre, Vec2::splat(r), c);
-    }
-
-    fn rim(&mut self, centre: Vec2, r: Vec2, width: f32, c: Color32) {
-        self.out.stroke(&ellipse(self.at(centre), r * self.u, 48), true, self.u * width, c);
-    }
-
-    fn box_at(&mut self, centre: Vec2, size: Vec2, radius: f32, c: Color32) {
-        self.out.fill(&rounded(self.at(centre), self.u * size, self.u * radius), c);
-    }
-
-    fn halo(&mut self, centre: Vec2, r: Vec2, c: Color32) {
-        let (p, r) = (self.at(centre), r * self.u);
-        self.out.haze(c, &|x| ellipse(p, r * (0.03 + x), 16));
-    }
-
-    fn wash(&mut self, centre: Vec2, size: Vec2, top: Color32, bottom: Color32) {
-        let (p, r) = (self.at(centre), size * self.u);
-        self.out.net(2, 2, &|x, y| (p + r * vec2(x - 0.5, y - 0.5), blend(top, bottom, y)));
-    }
-}
+type Paper<'a> = Drawing<'a, Voices>;
 
 // A leaf turns halfway through a change of scene. The crease throws a
 // moving shadow across the new page. The lyrics stay above the fold.
@@ -177,7 +129,7 @@ pub(super) fn story(cx: &mut Cx) {
     let page = TURNS.partition_point(|&at| t >= at + HALF_TURN);
     let (chirp, dial) = voices(cx.score, cx.t);
     let count = if matches!(page, 2 | 3 | 6 | 7) { count_in(cx.score, t) } else { [0.; 3] };
-    let mut scene = Paper { out: &mut cx.out, mid: cx.mid, u: cx.u, t, chirp, dial, count };
+    let mut scene = Paper { out: &mut cx.out, mid: cx.mid, u: cx.u, t, cues: Voices { chirp, dial, count } };
     scene.page(page, half);
     if let Some(&cut) = TURNS.get(page).filter(|&&at| t > at - HALF_TURN) {
         let fold = rise(t, cut - HALF_TURN, cut + HALF_TURN);
@@ -373,7 +325,7 @@ mod tests {
         for size in [vec2(288., 162.), vec2(162., 288.)] {
             let mut snap = crate::ui_snapshot::Snapshot::new(size);
             let mut frame = |t| {
-                let scene = Scene { score: &s, look: &look, t, kick: 0., bands: &[], acts: true, title: TITLE, artist: ARTIST, status: "" };
+                let scene = Scene { score: &s, look: &look, t, kick: 0., bands: &[], acts: true, title: TITLE, artist: ARTIST, album: None, status: "" };
                 let image = snap.render(2, |ctx| {
                     let p = ctx.layer_painter(eframe::egui::LayerId::background());
                     paint(&p, Rect::from_min_size(Pos2::ZERO, size), &scene, || {});

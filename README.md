@@ -20,6 +20,7 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, set a timer for ten minutes.”
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.
+  [Thirteen rock shows](GUIDE.md#thirteen-rock-shows) include the CRT in Money for Nothing and the train in Crazy Train.
 - “Jay, export me this song.” [Keep the full video with music](GUIDE.md#exporting-a-song) in Downloads.
 - “Jay, open smart home.” [Connect a Shelly, WLED or Home Assistant](GUIDE.md#smart-home), then try “Jay, turn on the desk lamp.”
 - “Jay, open room camera.” [Set up Tapo, a USB webcam or both](GUIDE.md#room-camera). “Jay, start watching” starts a session and “Jay, stop watching” ends it.

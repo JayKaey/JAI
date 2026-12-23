@@ -1,4 +1,4 @@
-//! Money for Nothing's own show (`party_shows`): its style and what stands behind it.
+//! The Polygon style and the wireframe landscape on Money for Nothing's CRT.
 
 use super::backdrops::ellipse;
 use super::*;
@@ -157,8 +157,8 @@ fn pulse_at(cx: &Cx, t: f32) -> (f32, f32) {
 /// on its horizon, flat-shaded boxes riding in on the floor's sides. The floor keeps going through
 /// a long intro; in the choruses all brightens; in a long break the floor rises slowly into a
 /// rolling landscape.
-pub(super) fn grid(cx: &mut Cx) {
-    let (t, u, half, mid) = (cx.t, cx.u, cx.half, cx.mid);
+pub(super) fn grid(cx: &mut Cx, half: Vec2, u: f32) {
+    let (t, mid) = (cx.t, cx.mid);
     let [cyan, white, green] = cx.look.glow.map(rgb);
     let (lively, solo) = pulse(cx);
     let horizon = -0.12 * half.y;
@@ -182,7 +182,7 @@ pub(super) fn grid(cx: &mut Cx) {
     // (The floor: lines running away, and lines running across that come at Sir, every fourth
     // brighter; in a long break they roll like hills.)
     let (near, far, reach, n) = (0.55f32, 36.0f32, 14, 36);
-        let hill = |x: f32, z: f32| {
+    let hill = |x: f32, z: f32| {
         -2.2 * solo * (0.5 + 0.5 * (x * 0.25 + 0.2 * z + t * 0.2).sin())
     };
     let seen = 0.4 + 0.6 * smooth(t / 4.0);

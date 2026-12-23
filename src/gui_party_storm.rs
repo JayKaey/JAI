@@ -4,30 +4,10 @@ use super::backdrops::ellipse;
 use super::*;
 use crate::party_styles::Part;
 use std::f32::consts::PI;
-use std::rc::Rc;
-
-/// The words of `phrase` in capitals as a block at most `wide` by `high`: which word of the song
-/// each is, its letters, where its middle stands (units) and how large it is.
-fn lay(cx: &Cx, phrase: usize, wide: f32, high: f32) -> Vec<(usize, Rc<Text>, Vec2, f32)> {
-    let p = &cx.score.phrases[phrase];
-    let said: Vec<String> = cx.score.words[p.first..p.first + p.n].iter().map(|w| w.text.to_uppercase()).collect();
-    let words: Vec<&str> = said.iter().map(String::as_str).collect();
-    let face = cx.face();
-    let mut out = Vec::with_capacity(words.len());
-    for (range, size, y) in block(face, &words, wide, high, 0.96) {
-        let full = text(face, &words[range.clone()].join(" ")).width;
-        for i in range.clone() {
-            let own = text(face, words[i]);
-            let x = (text(face, &words[range.start..=i].join(" ")).width - (own.width + full) / 2.0) * size;
-            out.push((p.first + i, own, vec2(x, y), size));
-        }
-    }
-    out
-}
 
 /// A jagged path from `a` to `b` in `n` steps, straying up to `stray` (units) to the sides; the
 /// same `seed` gives the same bolt.
-fn jag(a: Vec2, b: Vec2, n: usize, stray: f32, seed: usize) -> Vec<Vec2> {
+pub(super) fn jag(a: Vec2, b: Vec2, n: usize, stray: f32, seed: usize) -> Vec<Vec2> {
     let d = b - a;
     let side = vec2(-d.y, d.x).normalized();
     (0..=n).map(|i| {
@@ -71,7 +51,8 @@ pub(super) fn bolt(cx: &mut Cx, phrase: usize) {
 fn bolt_line(cx: &mut Cx, phrase: usize) {
     let (score, t, mid, u, fade, half) = (cx.score, cx.t, cx.mid, cx.u, cx.fade, cx.half);
     let p = &score.phrases[phrase];
-    let words = lay(cx, phrase, (half.x * 1.5).min(1400.0), (half.y * 1.25).min(900.0));
+    let bounds = [(half.x * 1.5).min(1400.0), (half.y * 1.25).min(900.0), 0.96, 0.0];
+    let words = rock::laid(cx, phrase, cx.face(), true, bounds, None);
     let (sung, past, ghost) = (rgb(cx.look.sung), rgb(cx.look.past), holo::mix(rgb(cx.look.past), rgb(cx.look.sung), 0.3));
     // (One bolt, behind the words and out of their way: it stands still, easing in and out.)
     let side = if phrase % 2 == 0 { 1.0 } else { -1.0 };
@@ -82,14 +63,14 @@ fn bolt_line(cx: &mut Cx, phrase: usize) {
         let end = pts[9] + vec2(-side * 70.0, 130.0);
         lightning(cx, &jag(pts[9], end, 6, 18.0, phrase * 3), 2.2, power * 0.7);
     }
-    for (j, text, at, size) in &words {
-        let w = &score.words[*j];
-        let (since, size, at) = (t - w.from, *size, *at);
+    for rock::Laid { j, text, at, size } in words {
+        let w = &score.words[j];
+        let since = t - w.from;
         let onto = |v: Vec2| Some(mid + (at + v * size) * u);
         let hotness = if t < w.to { 1.0 } else { (1.0 - (t - w.to) / 0.5).max(0.0) };
         // (Not yet sung: filled, dim; then white-hot, then blue.)
         let colour = if since < 0.0 { holo::a(ghost, 0.62) } else { holo::mix(past, sung, (1.0 - since / 0.14).max(0.75 * hotness).clamp(0.0, 1.0)) };
-        cx.out.word(text, size * u, holo::a(colour, fade), Blur::None, &|_, _| Some(STILL), &onto);
+        cx.out.word(&text, size * u, holo::a(colour, fade), Blur::None, &|_, _| Some(STILL), &onto);
     }
 }
 

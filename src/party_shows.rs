@@ -5,7 +5,8 @@
 //! keeps its whole line. A style or colours Sir chose himself are his.
 
 use crate::lyric_source::{Line, Lyrics};
-use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Exit, Kind, Look, Score, Stage, Type, CALM};
+use crate::party_scenes::look;
+use crate::party_styles::{hurried, sung_lines, Air, Backdrop, Concert, Exit, Kind, Look, Score, Stage, Type};
 
 /// One style for a sung line.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -36,22 +37,33 @@ macro_rules! own {
         own!($title, $artist, $look, $own, $verse, $chorus, $backdrop, $exit, Whole)
     };
     ($title:literal, $artist:literal, $look:ident, $own:ident, $verse:ident, $chorus:ident, $backdrop:ident, $exit:ident, $stage:ident) => {
+        own!(@set $title, $artist, $look, Kind::$own, $verse, $chorus, Backdrop::$backdrop, $exit, Stage::$stage)
+    };
+    (@set $title:literal, $artist:literal, $look:expr, $own:expr, $verse:ident, $chorus:ident, $backdrop:expr, $exit:ident, $stage:expr) => {
         Show {
             title: $title,
             artist: $artist,
             look: Some($look),
-            verse: &[style(Kind::$own), style(Kind::$verse)],
-            chorus: &[style(Kind::$own), style(Kind::$chorus)],
-            last: Some(style(Kind::$own)),
-            backdrop: Some(Backdrop::$backdrop),
-            stage: Stage::$stage,
+            verse: &[style($own), style(Kind::$verse)],
+            chorus: &[style($own), style(Kind::$chorus)],
+            last: Some(style($own)),
+            backdrop: Some($backdrop),
+            stage: $stage,
             exit: Exit::$exit,
         }
     };
 }
 
+/// The lead type and scenery share a design. The two answering styles keep the set.
+macro_rules! concert {
+    ($title:literal, $artist:literal, $set:ident, $verse:ident, $chorus:ident, $exit:ident, $look:expr) => {
+        own!(@set $title, $artist, $look, Kind::Concert(Concert::$set), $verse, $chorus,
+            Backdrop::Concert(Concert::$set), $exit, Stage::Concert(Concert::$set))
+    };
+}
+
 /// Songs with their own staging.
-pub const SHOWS: [Show; 26] = [
+pub const SHOWS: [Show; 38] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
@@ -91,7 +103,6 @@ pub const SHOWS: [Show; 26] = [
     own!("welcometothejungle", "gunsnroses", JUNGLE, Vines, Swing, Rush, Jungle, Drop),
     own!("virtualinsanity", "jamiroquai", WHITE_ROOM, Floor, Glide, Hinge, Room, Slide),
     own!("kickstartmyheart", "motleycrue", REDLINE, Pulse, Rush, Recoil, Speed, Closer),
-    own!("moneyfornothing", "direstraits", WIREFRAME, Polygon, Hinge, Blocks, Grid, Back),
     own!("takemeout", "franzferdinand", AGITPROP, Diagonal, Slant, Poster, Agitprop, Slide),
     own!("snowman", "sia", FROST, Frost, Script, Stardust, Snowfall, Fade),
     own!("myway", "franksinatra", LOUNGE, Spotlight, FollowFocus, Swing, Lounge, Fade),
@@ -99,6 +110,32 @@ pub const SHOWS: [Show; 26] = [
     own!("jukeboxhero", "foreigner", JUKEBOX, Marquee, Poster, NeonSign, Jukebox, Fade),
     own!("loser", "tameimpala", WEB, Comic, Slant, Prism, Rooftops, Slide),
     own!("whativedone", "linkinpark", CREDITS, Credits, Glide, FollowFocus, Cinema, Fade, Cinema),
+    concert!("masterofpuppets", "metallica", Marionette, Hinge, Slant, Drop,
+        look(0xFFCE76, 0xFFF3DC, 0xDEBFAE, 0xFF5433, 0x16060A, 0x63171C, [0xEC391D, 0xFFB046, 0x982434], 0x16080A, Air::Grain, Type::Narrow)),
+    concert!("smokeonthewater", "deeppurple", Cinders, Glide, Swing, Fade,
+        look(0xFFBD54, 0xFFF6E0, 0xC6BBDD, 0xF97733, 0x180C24, 0x462446, [0xBB6CF8, 0x4C70C5, 0xFF531E], 0x100C20, Air::Haze, Type::Retro)),
+    concert!("moneyfornothing", "direstraits", MusicTv, Hinge, Slant, Back,
+        look(0xFFEA46, 0xF9FAFC, 0x8EEFFA, 0xFF398A, 0x100421, 0x381469, [0x24E9FC, 0xFF60A7, 0x7E50FF], 0x08061A, Air::Edge, Type::Heavy)),
+    concert!("ridethelightning", "metallica", Strike, Slant, Hinge, Closer,
+        look(0xCAFAFF, 0xEFF3FF, 0xA7BEFD, 0x539AFF, 0x040723, 0x142A77, [0x1077FF, 0xA47AFF, 0x6CEAFF], 0x050923, Air::Haze, Type::Heavy)),
+    concert!("highvoltage", "acdc", Voltage, Stomp, Slant, Slide,
+        look(0xFFEA41, 0xFFF9E5, 0xFFB583, 0xFF5C14, 0x160C04, 0x922E0B, [0xFF5809, 0xFFE129, 0xFF2E12], 0x130908, Air::Edge, Type::Sign)),
+    concert!("rocknrollhighschool", "ramones", Chalk, Script, Poster, Slide,
+        look(0xFCE573, 0xFFF9EC, 0xA2DEDA, 0xFF6655, 0x130C19, 0x234146, [0x6AC9B6, 0xF97444, 0x9CC8FF], 0x0C1C1D, Air::Grain, Type::Marker)),
+    concert!("crazytrain", "ozzyosbourne", Express, Hinge, Stomp, Slide,
+        look(0xFF9033, 0xFFEDC4, 0xC4BDCA, 0xF73D28, 0x180815, 0x79192B, [0xDE3819, 0xD7863D, 0x824587], 0x110B18, Air::Grain, Type::Narrow)),
+    concert!("girlsgirlsgirls", "motleycrue", Cabaret, Swing, Script, Fade,
+        look(0xFF74BB, 0xFFF1FA, 0xBB9CEA, 0xFF1971, 0x15051C, 0x710A46, [0xFA0266, 0x7C33EF, 0xD82042], 0x130418, Air::Haze, Type::Brush)),
+    concert!("electriceye", "judaspriest", Scanner, FollowFocus, Hinge, Back,
+        look(0x5CFAFF, 0xF2F9FF, 0x92B8CF, 0xFF392D, 0x0C0D16, 0x1B4156, [0x048DE2, 0x83EFF9, 0xFC1328], 0x040E19, Air::Edge, Type::Wide)),
+    concert!("sharpdressedman", "zztop", Chrome, Glide, Slant, Slide,
+        look(0xFFCA72, 0xFEF5EF, 0xB9C9DB, 0xED152F, 0x0E0309, 0x641427, [0xFF192F, 0xFF963F, 0x675AE9], 0x0F0616, Air::Grain, Type::Retro)),
+    concert!("shoutatthedevil", "motleycrue", Brimstone, Poster, Stomp, Closer,
+        look(0xFF6450, 0xFFF2DA, 0xDAB8BC, 0xEF1518, 0x110103, 0x6D0C12, [0xED080D, 0xFD6022, 0x89051C], 0x0E0207, Air::Haze, Type::Serif)),
+    concert!("spaceoddity", "davidbowie", Weightless, Glide, FollowFocus, Fade,
+        look(0xFFD8A3, 0xF5FAFF, 0xADCBEA, 0xFF854E, 0x081323, 0x234074, [0x215BCE, 0x68D8FF, 0xFC9E5D], 0x020614, Air::Clear, Type::Wide)),
+    concert!("rainbowinthedark", "dio", Spectrum, Flex, Slant, Back,
+        look(0xFFF9E9, 0xF8EEFF, 0xC499EF, 0xFF60AC, 0x0A071A, 0x422C84, [0xED2976, 0x4349EB, 0x25E7B3], 0x060414, Air::Haze, Type::Serif)),
 ];
 
 /// Lamplight on cream paper, blue-green shadows and the red of the recording eye.
@@ -315,20 +352,6 @@ const REDLINE: Look = Look {
     air: Air::Edge,
     letters: Type::Heavy,
 };
-/// The cyan and white of the first computer pictures on a deep blue, with the thin green of a
-/// phosphor screen.
-const WIREFRAME: Look = Look {
-    sung: [0x40, 0xF0, 0xFF],
-    past: [0xE8, 0xF4, 0xFF],
-    next: [0x3A, 0x7C, 0xC0],
-    mark: [0x50, 0xFF, 0x90],
-    on_mark: [0x02, 0x06, 0x1C],
-    depth: [0x24, 0x44, 0xB0],
-    glow: [[0x30, 0xD0, 0xFF], [0xC8, 0xE4, 0xFF], [0x40, 0xFF, 0x80]],
-    ground: [0x02, 0x08, 0x26],
-    air: Air::Edge,
-    letters: Type::Wide,
-};
 /// A cream paper poster, black ink and one red.
 const AGITPROP: Look = Look {
     sung: [0x16, 0x12, 0x10],
@@ -434,10 +457,28 @@ pub(crate) fn squash(text: &str) -> String {
     }).filter(char::is_ascii_alphanumeric).collect()
 }
 
-/// The show of this song, if it has one (its own, or one the scene kit draws): its title without
-/// what follows it (" - Remaster", "(feat. …)", "[Live]"), its artist holding the show's.
+/// Use the same title for matching and for the lettering during a break.
+pub(crate) fn name(title: &str) -> &str {
+    let end = [" - ", "(", "[", "–", "—"].iter().filter_map(|cut| title.find(cut)).filter(|at| *at > 0).min();
+    title[..end.unwrap_or(title.len())].trim()
+}
+
+fn song_words(text: &str) -> String {
+    let s = squash(text);
+    if s.contains("rollhighschool") {
+        s.replace("rockandrollhighschool", "rocknrollhighschool").replace("rockrollhighschool", "rocknrollhighschool")
+    } else {
+        s
+    }
+}
+
+/// The show of this song, if it has one (its own, or one the scene kit draws).
 pub fn of(title: &str, artist: &str) -> Option<&'static Show> {
-    let title = squash(title.split(" - ").next().unwrap_or(title).split(['(', '[']).next().unwrap_or(title));
+    let title = song_words(name(title));
+    // “Dio” on its own or credited in full, never the middle of “Radiohead”.
+    if title == "rainbowinthedark" && !artist.split(|c: char| !c.is_alphanumeric()).any(|name| name.eq_ignore_ascii_case("dio")) {
+        return None;
+    }
     let artist = squash(artist);
     SHOWS.iter().chain(crate::party_scenes::songs().map(|song| &song.show)).find(|show| show.title == title && artist.contains(show.artist))
 }
@@ -488,7 +529,7 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
         let mixed = group[0].kind;
         let quick = group.iter().any(|p| hurried(&score.words[p.first..p.first + p.n].iter().map(|w| w.from).collect::<Vec<_>>()));
         let fits = |kind: Kind| {
-            Some(kind) != previous && (!quick || CALM.contains(&kind))
+            Some(kind) != previous && (!quick || kind.calm())
                 && (show.stage == Stage::Whole || kind != Kind::Highlighter)
         };
         let lead = shots.first().map_or(Kind::Reel, |s| s.0);
@@ -506,7 +547,7 @@ pub fn stage(score: &mut Score, lyrics: &Lyrics, show: &Show) {
             // Give the signature effect the first and last lines, every title
             // refrain (even a single repeated line), and three lines out of four.
             let answer = shots.get(1).filter(|s| !scheduled && last.is_none() && fits(s.0));
-            answer.filter(|_| !squash(&lines[line].text).contains(show.title)).map_or(lead, |s| s.0)
+            answer.filter(|_| !song_words(&lines[line].text).contains(show.title)).map_or(lead, |s| s.0)
         } else {
             let own = last.or_else(|| shots.get(cue % shots.len().max(1)).copied()).map_or(lead, |s| s.0);
             // In a fast passage try the other section's readable lettering before
@@ -563,6 +604,47 @@ mod tests {
         assert!(of("...Baby One More Time", "Britney Spears").is_none());
         assert!(of("Fairytale", "John Michael Howell").is_none());
         assert!(of("", "").is_none());
+    }
+
+    #[test]
+    fn concert_titles_find_their_own_lettering_and_stage() {
+        use Concert::*;
+        for (title, artist, set) in [
+            ("Master Of Puppets", "Metallica", Marionette),
+            ("Smoke On The Water - Remastered 2012", "Deep Purple", Cinders),
+            ("Money For Nothing - Edit", "Dire Straits", MusicTv),
+            ("Ride the Lightning [Live]", "Metallica", Strike),
+            ("High Voltage", "AC/DC", Voltage),
+            ("Rock 'n' Roll High School", "Ramones", Chalk),
+            ("Rock and Roll Highschool", "The Ramones", Chalk),
+            ("Rock & Roll High School", "Ramones", Chalk),
+            ("Crazy Train – Live", "Ozzy Osbourne", Express),
+            ("Girls, Girls, Girls", "Mötley Crüe", Cabaret),
+            ("Electric Eye", "Judas Priest", Scanner),
+            ("Sharp Dressed Man (2008 Remaster)", "ZZ Top", Chrome),
+            ("Shout at the Devil", "Motley Crue", Brimstone),
+            ("Space Oddity — Remaster", "David Bowie", Weightless),
+            ("Rainbow in the Dark", "DIO", Spectrum),
+        ] {
+            let show = of(title, artist).unwrap_or_else(|| panic!("{title} by {artist}"));
+            let lead = Kind::Concert(set);
+            assert_eq!(show.stage, Stage::Concert(set));
+            assert_eq!(show.backdrop, Some(Backdrop::Concert(set)));
+            assert_eq!(Kind::turns(lead.name()), [lead]);
+            assert!(lead.calm() && !Kind::turns("").contains(&lead));
+            assert!(of(title, "Max Mustermann").is_none());
+            let words = song(&["first", "second", "third", name(title), "fifth"]);
+            let mut s = score(&words, &[Kind::Glide], 3);
+            let original = s.words.clone();
+            stage(&mut s, &words, show);
+            assert_eq!(s.words, original);
+            assert!(s.phrases.iter().all(|p| p.kind == lead), "{title}");
+        }
+        assert!(of("High Voltage", "Linkin Park").is_none());
+        assert!(of("Rainbow in the Dark", "Radiohead").is_none());
+        assert!(of("Rainbow in the Dark", "Dion").is_none());
+        assert!(of("Electric Eyes", "Judas Priest").is_none());
+        assert_eq!(Kind::named("M T V"), Some(Kind::Concert(MusicTv)));
     }
 
     /// The sixteen of the Focus playlist (2026-12-19), as the player names them, each with a
@@ -690,7 +772,7 @@ mod tests {
             let mut s = base.clone();
             let show = &song.show;
             stage(&mut s, &lyrics, show);
-            assert!(s.phrases.iter().all(|p| CALM.contains(&p.kind)), "{}", show.title);
+            assert!(s.phrases.iter().all(|p| p.kind.calm()), "{}", show.title);
             assert!(s.phrases.windows(2).all(|p| p[0].kind != p[1].kind), "{}", show.title);
             let own = s.phrases.iter().filter(|p| show.verse.iter().chain(show.chorus).any(|s| s.0 == p.kind)).count();
             assert!(4 * own >= 3 * s.phrases.len(), "{}", show.title);
@@ -748,7 +830,7 @@ mod tests {
         let mut s = score(&lyrics, &Kind::turns(""), 1);
         stage(&mut s, &lyrics, show);
         assert_eq!(s.backdrop, Some(Backdrop::Inferno));
-        assert!(s.phrases.iter().filter(|p| p.line == 1).all(|p| CALM.contains(&p.kind)), "{:?}", s.phrases);
+        assert!(s.phrases.iter().filter(|p| p.line == 1).all(|p| p.kind.calm()), "{:?}", s.phrases);
         assert!(s.phrases.iter().all(|p| p.letters.is_none()));
     }
 }

@@ -48,6 +48,11 @@ pub(super) use world::{release, wear};
 mod backdrops;
 #[path = "gui_party_rock.rs"]
 mod rock;
+#[path = "gui_party_drawing.rs"]
+mod drawing;
+use drawing::Drawing;
+#[path = "gui_party_concert.rs"]
+mod concert;
 // (The scene kit: the rest of the Focus playlist, each song a recipe of `party_scenes`.)
 #[path = "gui_party_kit.rs"]
 mod kit;
@@ -116,6 +121,7 @@ pub(super) struct Scene<'a> {
     pub acts: bool,
     pub title: &'a str,
     pub artist: &'a str,
+    pub album: Option<&'a super::Sleeve>,
     pub status: &'a str,
 }
 
@@ -507,6 +513,12 @@ impl<'a> Cx<'a> {
     /// (`share`: how much of it this one of several copies gives; only the last of them, which is
     /// not `blur`red, has about it what its word does.)
     fn stamp(&mut self, set: &Set, s: Stand, share: f32, blur: Blur) {
+        self.stamp_with(set, s, share, blur, |_, _, _| {});
+    }
+
+    /// The backing shares the letters' movement, including a held note or a repeated word.
+    fn stamp_with(&mut self, set: &Set, s: Stand, share: f32, blur: Blur,
+        behind: impl FnOnce(&mut Canvas, &dyn Fn(Letter, Vec2) -> Option<Pose>, &dyn Fn(Vec2) -> Option<Pos2>)) {
         let alpha = s.alpha * share * self.fade;
         if alpha < 0.004 || s.size < 1.0 {
             return;
@@ -530,6 +542,7 @@ impl<'a> Cx<'a> {
             };
             Some(Pose { grown: own.grown * mix(0.2, 1.0, smooth((since - l.i as f32) / 2.2)), by: own.by + vec2(words.width * missing / 2.0, 0.0), ..own })
         };
+        behind(&mut self.out, &each, &on);
         let acting = doing.filter(|_| blur == Blur::None);
         if let Some(d) = acting {
             d.about(&mut acts::Pen { out: &mut self.out, on: &on, em: size, alpha: s.alpha * self.fade, paper, each: &each }, &words, true);
@@ -608,6 +621,7 @@ fn stage(r: Rect, stage: Stage) -> Rect {
         Stage::Column | Stage::Belfry if tall => vec2(0.88 * w, 0.5 * h),
         Stage::Column | Stage::Belfry => vec2(0.53 * w, 0.84 * h),
         Stage::Band => vec2(0.88 * w, if tall { 0.43 } else { 0.49 } * h),
+        Stage::Concert(set) => concert::stage(r.size(), set),
         Stage::Cinema => vec2(0.9 * w, 1.72 * picture(r.size() / 2.0)),
     };
     let mut at = r.center();
@@ -649,6 +663,9 @@ fn opacity(score: &Score, phrase: usize, t: f32) -> f32 {
 /// waits (`breaks::card`). As one style follows another, the words of the last go out behind the
 /// first of the next: past the eye, back into the dark, aside, or down, as the song has it.
 pub(super) fn paint(p: &Painter, r: Rect, s: &Scene, background: impl FnOnce()) {
+    if !r.is_positive() {
+        return;
+    }
     // The full page is opaque right to the edges. Save the glow, grain, backdrop and
     // departing words underneath it only while none of them can show through.
     let at = s.score.at(s.t);
@@ -656,12 +673,18 @@ pub(super) fn paint(p: &Painter, r: Rect, s: &Scene, background: impl FnOnce()) 
         moment(p, r, s, s.t, None);
         return;
     }
-    background();
+    if !matches!(s.score.backdrop, Some(Backdrop::Concert(_))) {
+        background();
+    }
     // (What stands behind a song's whole show, under its words and between them alike.)
     if let Some(backdrop) = s.score.backdrop {
         let u = (r.height() / 1000.0).min(r.width() / 1150.0).max(1e-3);
         let mut cx = Cx { mid: r.center(), half: r.size() / 2.0 / u, u, score: s.score, look: s.look, t: s.t, kick: s.kick, bands: s.bands, acts: false, title: s.title, fade: 1.0, shutter: SHUTTER, out: Canvas::new(p) };
-        backdrops::paint(&mut cx, backdrop);
+        if let Some(album) = s.album {
+            concert::sleeve(&mut cx, album);
+        } else {
+            backdrops::paint(&mut cx, backdrop);
+        }
         cx.out.paint(p);
     }
     if s.score.backdrop.is_some_and(Backdrop::continuous) {
@@ -810,6 +833,7 @@ fn moment(p: &Painter, r: Rect, s: &Scene, t: f32, leaving: Option<(f32, f32)>) 
                 Kind::Marquee => jukebox::marquee(&mut cx, phrase),
                 Kind::Comic => web::comic(&mut cx, phrase),
                 Kind::Credits => credits::credits(&mut cx, phrase),
+                Kind::Concert(set) => concert::sing(&mut cx, phrase, set),
             }
         }
         None if score.film => world::between(&mut cx, s),

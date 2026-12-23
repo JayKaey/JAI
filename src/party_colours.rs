@@ -5,9 +5,9 @@
 use crate::holo::contrast;
 use crate::music_lyrics::Timed;
 use crate::party_styles::{seed, Air, Look, Rgb, SETS};
-use eframe::egui::Color32;
+use eframe::egui::{Color32, ColorImage};
 use std::f32::consts::TAU;
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 /// A colour as the eye orders them (OKLab): how light, how vivid, which hue (turns).
@@ -125,37 +125,74 @@ pub(crate) fn own(seed: u64) -> Look {
     SETS[(seed / 7 % 4) as usize].1
 }
 
-/// The song whose cover was asked for last, since when, and the look it gave.
-static ASKED: Mutex<Option<(u64, Instant, Option<Look>)>> = Mutex::new(None);
+/// Keep the actual sleeve only for shows that display it. Window and export
+/// share the decoded pixels, but each uploads to its own graphics context.
+#[derive(Clone)]
+pub(crate) struct Album<T = Arc<ColorImage>> {
+    pub sleeve: T,
+    pub light: T,
+}
+
+#[derive(Clone)]
+pub(crate) struct Cover {
+    pub look: Look,
+    pub art: Option<Album>,
+}
+
+fn decode(bytes: &[u8], id: u64, display: bool) -> Option<Cover> {
+    let image = image::load_from_memory(bytes).ok()?;
+    let small = image.thumbnail_exact(64, 64).to_rgb8();
+    let look = from_cover(&small.pixels().map(|p| p.0).collect::<Vec<_>>(), id);
+    let art = display.then(|| {
+        let image = if image.width().max(image.height()) > 1536 { image.thumbnail(1536, 1536) } else { image };
+        let size = [image.width() as usize, image.height() as usize];
+        Album {
+            sleeve: Arc::new(ColorImage::from_rgb(size, &image.into_rgb8())),
+            light: Arc::new(ColorImage::from_rgb([64, 64], &image::imageops::blur(&small, 5.))),
+        }
+    });
+    Some(Cover { look, art })
+}
+
+struct Request {
+    id: u64,
+    app: String,
+    since: Instant,
+    cover: Option<Cover>,
+}
+
+static ASKED: [Mutex<Option<Request>>; 2] = [const { Mutex::new(None) }; 2];
 
 /// The look of the playing song: from its cover, once that is read; its own where it has none
 /// (None: not known yet).
-pub fn of(song: &Timed, rt: &tokio::runtime::Handle) -> Option<Look> {
+pub(crate) fn of(song: &Timed, rt: &tokio::runtime::Handle, display: bool) -> Option<Cover> {
     /// How long a song waits for its cover in the light of the last one.
     const WAITS: Duration = Duration::from_millis(1800);
     let id = seed(&song.title, &song.artist);
-    let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-    if let Some((_, since, look)) = asked.as_ref().filter(|a| a.0 == id) {
-        return look.or_else(|| (since.elapsed() > WAITS).then(|| own(id)));
+    let slot = &ASKED[usize::from(display)];
+    let mut asked = slot.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(a) = asked.as_ref().filter(|a| a.id == id && a.app == song.app) {
+        // A missing sleeve can become available on a later play of the same
+        // track. Keep trying at long intervals only while it is on screen.
+        if !display || a.cover.is_some() || a.since.elapsed() < Duration::from_secs(60) {
+            return a.cover.clone().or_else(|| (!display && a.since.elapsed() > WAITS).then(|| Cover { look: own(id), art: None }));
+        }
     }
-    *asked = Some((id, Instant::now(), None));
+    let since = Instant::now();
+    *asked = Some(Request { id, app: song.app.clone(), since, cover: None });
     let (app, title) = (song.app.clone(), song.title.clone());
     rt.spawn(async move {
         // (A player tells a new song's title at once and its cover when it has loaded it.)
         for wait in [0, 300, 700, 1500, 3000, 6000] {
             tokio::time::sleep(Duration::from_millis(wait)).await;
-            let current = || ASKED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|a| a.0 == id);
-            if !current() {
+            let current = |a: &Request| a.since == since && a.id == id;
+            if !slot.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(current) {
                 return;
             }
             let Some(picture) = crate::music::cover(&app, &title).await else { continue };
-            let look = tokio::task::spawn_blocking(move || {
-                let small = image::load_from_memory(&picture).ok()?.thumbnail_exact(64, 64).to_rgb8();
-                Some(from_cover(&small.pixels().map(|p| p.0).collect::<Vec<_>>(), id))
-            });
-            if let Ok(Some(look)) = look.await {
-                if let Some(asked) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|a| a.0 == id) {
-                    asked.2 = Some(look);
+            if let Ok(Some(cover)) = tokio::task::spawn_blocking(move || decode(&picture, id, display)).await {
+                if let Some(asked) = slot.lock().unwrap_or_else(|e| e.into_inner()).as_mut().filter(|a| current(a)) {
+                    asked.cover = Some(cover);
                 }
                 return;
             }
@@ -167,6 +204,22 @@ pub fn of(song: &Timed, rt: &tokio::runtime::Handle) -> Option<Look> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn concert_sleeve_is_bounded_and_only_kept_when_displayed() {
+        let original = image::RgbImage::from_pixel(2048, 512, image::Rgb([183, 15, 73]));
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        original.write_to(&mut bytes, image::ImageFormat::Png).unwrap();
+        let colours = decode(bytes.get_ref(), 12, false).unwrap();
+        let full = decode(bytes.get_ref(), 12, true).unwrap();
+        assert_eq!(colours.look, full.look);
+        assert!(colours.art.is_none());
+        let art = full.art.unwrap();
+        assert_eq!(art.sleeve.size, [1536, 384]);
+        assert_eq!(art.sleeve[(768, 192)], Color32::from_rgb(183, 15, 73));
+        assert_eq!(art.light.size, [64, 64]);
+        assert!(decode(b"unreadable art", 12, true).is_none());
+    }
 
     /// Whatever the cover, the words read on their ground and on their label.
     #[test]

@@ -92,8 +92,11 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-23",
-        name: "Party Lyrics on the card table",
+        name: "Rock shows and playing cards in Party Lyrics",
         entries: &[
+            new("Thirteen rock shows", "From a burning house on a lake to an astronaut in orbit, each song has its own scene.", "party_lyrics_rock"),
+            better_see("Money for Nothing", "The words switch between block letters and pink marker on a curved CRT television.", "party_lyrics_rock"),
+            added("Master of Puppets", "The album cover fills the stage. If it is missing, strings hang over a field of crosses."),
             new("A card for every word", "In Ace of Spades each word slides in from the side. The refrain deals all four aces.", "party_lyrics_deal"),
             better_see("More of each song's own effects", "Signature effects lead at least three lines out of four, including the title refrains.", "party_lyrics_shows"),
             better_see("Quicker changes in the mix", "The mix changes with each sung line and at phrase breaks in longer lines.", "party_lyrics_rotation"),
@@ -1523,6 +1526,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "\"Pause\" and \"stop the music\" are the players' alone, as before. He tells you what stopped and what plays on.",
     },
     Explanation {
+        id: "party_lyrics_rock",
+        title: "Thirteen rock shows",
+        what: "Play one of these songs and choose changing styles. Master of Puppets shows the cover from your player. Smoke on the Water lights up a lake, Money for Nothing plays on a CRT, and lightning strikes the electric chair in Ride the Lightning. Watch the coils in High Voltage, the paper plane in Rock ’n’ Roll High School and the wheels in Crazy Train. Girls, Girls, Girls has a neon club stage. Electric Eye scans the words. Sharp Dressed Man follows the red Eliminator coupé. A spark traces the pentagram in Shout at the Devil. An astronaut floats above Earth in Space Oddity. Rainbow in the Dark colours the sky and the lyrics.",
+        say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Music TV style.", "Jay, party lyrics in the Spectrum style."],
+        know: "Choose the lettering by name to use it on any song. Changing styles brings the scenery back. If the player has no cover for Master of Puppets, strings hang over a field of crosses. The same scenes appear in exported videos.",
+    },
+    Explanation {
         id: "party_lyrics_deal",
         title: "A card for every word",
         what: "Play Ace of Spades by Motörhead with Party Lyrics in changing styles. The first card slides in from the left. New words join it from the right, with a gold edge around the word being sung. The title brings out the four aces. During the solo the hand clears away.",
@@ -1539,7 +1549,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "party_lyrics",
         title: "Party lyrics",
-        what: "Say \"party lyrics\" to fill a monitor with the words of the song as they are sung. A song can have its own scene or use its genre’s look. Otherwise the glow takes its colours from the cover. The mix changes at line and phrase breaks. Fast passages favour styles that keep the words together. Choose a style by name to keep it. Try \"party lyrics in the Highlighter style\" to follow a marker across a printed page, or \"party lyrics in changing styles\" to go back to the mix. You can also choose all 74 styles or just the six glow styles. During breaks the song title appears. If no music is playing, the party lyrics protocol starts the playlist you chose in the protocol window.",
+        what: "Say \"party lyrics\" to fill a monitor with the words of the song as they are sung. A song can have its own scene or use its genre’s look. Otherwise the glow takes its colours from the cover. The mix changes at line and phrase breaks. Fast passages favour styles that keep the words together. Choose a style by name to keep it. Try \"party lyrics in the Highlighter style\" to follow a marker across a printed page, or \"party lyrics in changing styles\" to go back to the mix. You can also choose all 87 styles or just the six glow styles. During breaks the song title appears. If no music is playing, the party lyrics protocol starts the playlist you chose in the protocol window.",
         say: &["Jay, party lyrics.", "Jay, party lyrics in the Torque style.", "Jay, next lyrics style.", "Jay, party lyrics in all styles.", "Jay, party lyrics in changing styles.", "Jay, party lyrics in neon colours.", "Jay, party lyrics colours from the cover.", "Jay, the lyrics are too late.", "Jay, party lyrics 200 ms earlier for every song.", "Jay, reset the lyrics timing.", "Jay, show the lyrics timing.", "Jay, move the party lyrics to my third monitor.", "Jay, stop the party lyrics.", "Jay, starte den Party-Songtext."],
         know: "The words come from the lyrics Sonora keeps on this PC, else from the Better Lyrics service (it is sent the song's title, artist and length), lrclib.net and NetEase's music.163.com (title and artist), must fit the song's title, artist and length within two seconds, and are kept on this PC. As a song plays he hears where its words begin, moves the lyrics to fit, mostly within the first lines, and keeps that for the next time. Where they are timed by the line alone, Whisper listens along as well, on this PC and never while a game runs, and finds when each word is sung. They follow the player's own clock, Sonora or Spotify and the like, not a browser. The colours are read from the cover the player hands out; without one a song takes one of four sets: ember, haze, clear or neon (a fifth, paper, is red and gold on white). While they show, S goes to the next style, C to the next colours, E switches the words' effects, the left and right arrows move them by 50 ms (with Shift for every song), Backspace puts them back, D shows their timing and Escape ends them. A song with no timed words shows its title. On Linux the light hears the speakers through PipeWire's pw-record (the pipewire-audio package).",
     },

@@ -40,13 +40,13 @@ impl Paper<'_> {
         self.shape([a, c, d], ink(0xF59320));
         self.shape([a, b, d], paper);
         self.line([c, b, a], 2.4 * size, CREAM);
-        let head = Rot2::from_angle(0.14 * (t * 2.5).sin() - 0.16 * self.chirp + 0.31 * pulse(t, 34.8, 0.52));
+        let head = Rot2::from_angle(0.14 * (t * 2.5).sin() - 0.16 * self.cues.chirp + 0.31 * pulse(t, 34.8, 0.52));
         let q = |x, y| p(48. + (head * vec2(x, y)).x, -44. + (head * vec2(x, y)).y);
         let (nape, top, chin, bill) = (q(-39., -3.), q(2., -48.), q(5., 35.), q(51., -10.));
         self.shape([nape, top, chin], paper);
         self.shape([top, chin, bill], ink(0xFFE783));
         self.shape([nape, top, bill], holo::a(CREAM, 0.43));
-        let chirp = self.chirp * (0.76 + 0.24 * (t * 19.).sin());
+        let chirp = self.cues.chirp * (0.76 + 0.24 * (t * 19.).sin());
         self.shape([bill, q(78., 1.), q(37., 4.)], RED);
         self.shape([q(37., 3.), q(73. - 6. * chirp, 3. + chirp * 23.), q(29., 11.)], RUST);
         let blink = 1.0 - 0.95 * pulse((t + 0.5).rem_euclid(3.42), 1.0, 0.11);
@@ -122,7 +122,7 @@ impl Paper<'_> {
         let glance = (target - centre).angle().sin() * 0.25;
         let turn = glance + 0.11 * (1.6 * t).sin() + danger * 0.38;
         let shine = blend(GOLD, RED, danger);
-        self.halo(centre, Vec2::splat(1.69 * r), a(shine, 0.22 + 0.15 * self.dial));
+        self.halo(centre, Vec2::splat(1.69 * r), a(shine, 0.22 + 0.15 * self.cues.dial));
         for k in 0..14 {
             let angle = k as f32 * TAU / 14. + turn;
             let d = Vec2::angled(angle);
@@ -131,7 +131,7 @@ impl Paper<'_> {
             let tip = p(1. + 0.12 * danger, 0.);
             let left = p(0.94 - 0.16 * danger, -0.216);
             let right = p(0.94 - 0.16 * danger, 0.216);
-            let colour = blend(shine, CREAM, 0.15 - 0.24 * d.y + 0.27 * self.dial);
+            let colour = blend(shine, CREAM, 0.15 - 0.24 * d.y + 0.27 * self.cues.dial);
             self.shape([p(0.32, 0.), left, tip], blend(RUST, colour, 0.75));
             self.shape([p(0.32, 0.), right, tip], blend(RUST, colour, 0.31));
             self.line([left, tip, right], 0.021 * r, colour);
@@ -149,7 +149,7 @@ impl Paper<'_> {
     pub(super) fn radio(&mut self, base: Vec2, scale: f32, target: Vec2, danger: f32) {
         let t = self.t;
         let s = &mut self.local(base, scale);
-        let power = rise(t, 0., 0.86) * (1. - rise(t, 118., 119.)) * (0.53 + 0.47 * s.dial);
+        let power = rise(t, 0., 0.86) * (1. - rise(t, 118., 119.)) * (0.53 + 0.47 * s.cues.dial);
         let brass = blend(GOLD, RUST, danger * 0.5);
         let case = blend(TEAL, ink(0x352941), 0.83 * danger);
         let head = vec2(30. + 26. * (t * 1.31).sin(), -330. - 19. * (t * 1.51).cos() - 23. * danger);
@@ -179,7 +179,7 @@ impl Paper<'_> {
             let p = dial + vec2(6. * i as f32 - 36., -21.);
             s.line([p, p + vec2(0., if i % 3 == 0 { 14. } else { 7. })], 2., INK);
         }
-        let knob = 0.49 * (t * 0.72).sin() + 0.19 * (t * 2.2).cos() + 0.33 * s.dial;
+        let knob = 0.49 * (t * 0.72).sin() + 0.19 * (t * 2.2).cos() + 0.33 * s.cues.dial;
         s.line([dial + vec2(0., 24.), dial + vec2(34. * knob, -9.)], 4., RUST);
         for i in [-1., 1.] {
             let p = vec2(68. + i * 28., -73.);

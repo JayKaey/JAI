@@ -7,6 +7,13 @@ use crate::lyric_source::{Line, Lyrics};
 use std::collections::HashMap;
 use std::sync::LazyLock;
 
+/// A concert's lettering can also be chosen without its scenery.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Concert {
+    Marionette, Cinders, MusicTv, Strike, Voltage, Chalk, Express,
+    Cabaret, Scanner, Chrome, Brimstone, Weightless, Spectrum,
+}
+
 /// How the words come, stand and go.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Kind {
@@ -139,8 +146,7 @@ pub enum Kind {
     Floor,
     /// The words ride a heartbeat's trace and jump with each beat (Kickstart My Heart's).
     Pulse,
-    /// Wireframe letters of early computer pictures that turn into place and fill (Money for
-    /// Nothing's).
+    /// Wireframe letters of early computer pictures that turn into place and fill.
     Polygon,
     /// Narrow capitals along steep diagonals on bars of red, as on a poster of the twenties (Take
     /// Me Out's).
@@ -167,10 +173,11 @@ pub enum Kind {
     /// Title cards in wide-spaced capitals that cut to the end credits in the chorus (What I've
     /// Done's).
     Credits,
+    Concert(Concert),
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 74] = [
+const NAMES: [(Kind, &str); 87] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -245,6 +252,19 @@ const NAMES: [(Kind, &str); 74] = [
     (Kind::Marquee, "Marquee"),
     (Kind::Comic, "Comic"),
     (Kind::Credits, "Credits"),
+    (Kind::Concert(Concert::Marionette), "Marionette"),
+    (Kind::Concert(Concert::Cinders), "Cinders"),
+    (Kind::Concert(Concert::MusicTv), "Music TV"),
+    (Kind::Concert(Concert::Strike), "Strike"),
+    (Kind::Concert(Concert::Voltage), "Voltage"),
+    (Kind::Concert(Concert::Chalk), "Chalk"),
+    (Kind::Concert(Concert::Express), "Express"),
+    (Kind::Concert(Concert::Cabaret), "Cabaret"),
+    (Kind::Concert(Concert::Scanner), "Scanner"),
+    (Kind::Concert(Concert::Chrome), "Chrome"),
+    (Kind::Concert(Concert::Brimstone), "Brimstone"),
+    (Kind::Concert(Concert::Weightless), "Weightless"),
+    (Kind::Concert(Concert::Spectrum), "Spectrum"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.
@@ -270,16 +290,16 @@ pub(crate) const BOXED: [Kind; 17] = [
     Kind::Stickers, Kind::Tumble, Kind::Kaleidoscope, Kind::Tunnel, Kind::Iris, Kind::Equaliser,
 ];
 
-/// Those in which the line stands while its words come: what is sung quickly can be read in them.
-/// (Where a word stands alone or the eye flies from one to the next, quick ones were a flicker
-/// that never came to rest: Sir, 2026-12-17.)
-pub(crate) const CALM: [Kind; 40] = [
-    Kind::Reel, Kind::Slant, Kind::Constellation, Kind::Clippings, Kind::Storyboard, Kind::Glide, Kind::Script, Kind::Flex, Kind::FollowFocus, Kind::Hinge, Kind::Highlighter, Kind::Poster, Kind::Stickers,
-    Kind::Forge, Kind::Vinyl, Kind::Brushwork, Kind::Pow, Kind::Deal, Kind::Slam, Kind::Bolt, Kind::Fuse, Kind::Toll, Kind::Claw, Kind::Runes, Kind::Sand, Kind::March, Kind::Aria, Kind::Vines,
-    Kind::Floor, Kind::Pulse, Kind::Polygon, Kind::Diagonal, Kind::Frost, Kind::Spotlight, Kind::Mirrorball, Kind::Visor, Kind::Repulsor, Kind::Marquee, Kind::Comic, Kind::Credits,
-];
-
 impl Kind {
+    /// A quick line needs to stay together while its individual words light up.
+    pub(crate) fn calm(self) -> bool {
+        matches!(self,
+            Kind::Reel | Kind::Slant | Kind::Constellation | Kind::Clippings | Kind::Storyboard | Kind::Glide | Kind::Script | Kind::Flex | Kind::FollowFocus | Kind::Hinge | Kind::Highlighter | Kind::Poster | Kind::Stickers |
+            Kind::Forge | Kind::Vinyl | Kind::Brushwork | Kind::Pow | Kind::Deal | Kind::Slam | Kind::Bolt | Kind::Fuse | Kind::Toll | Kind::Claw | Kind::Runes | Kind::Sand | Kind::March | Kind::Aria | Kind::Vines |
+            Kind::Floor | Kind::Pulse | Kind::Polygon | Kind::Diagonal | Kind::Frost | Kind::Spotlight | Kind::Mirrorball | Kind::Visor | Kind::Repulsor | Kind::Marquee | Kind::Comic | Kind::Credits | Kind::Concert(_)
+        )
+    }
+
     pub fn all() -> impl Iterator<Item = Kind> {
         NAMES.iter().map(|(kind, _)| *kind)
     }
@@ -314,6 +334,7 @@ impl Kind {
             "kaleidoskop" | "collidoscope" => "kaleidoscope",
             "tied" => "tide",
             "leuchtschild" | "neonschild" => "neonsign",
+            "mtv" | "musictelevision" | "musiktv" => "musictv",
             "minecraft" | "mindcraft" | "blockwelt" | "klotzwelt" => "blockworld",
             other => other,
         };
@@ -502,8 +523,8 @@ pub enum Backdrop {
     Room,
     /// A night road rushing at Sir and a rev counter that jumps into the red on the hits.
     Speed,
-    /// A wireframe floor of early computer pictures running at Sir, a wall of screens.
-    Grid,
+    /// The set remains behind the words when a second style answers the lead.
+    Concert(Concert),
     /// Diagonal wedges of red and black, a circle and crop marks, as on a poster of the twenties.
     Agitprop,
     /// Snow falling in layers, a frosted window's edges, a warm light far off.
@@ -538,6 +559,7 @@ pub enum Stage {
     Whole,
     Column,
     Band,
+    Concert(Concert),
     Belfry,
     Cinema,
 }
@@ -746,7 +768,7 @@ pub fn score(lyrics: &Lyrics, turns: &[Kind], seed: u64) -> Score {
     }
     // Deal an alternative for every turn, even if it is never used. It must differ from
     // both neighbours, so retiming one quick passage cannot move a later change of style.
-    let calm: Vec<_> = turns.iter().copied().filter(|k| CALM.contains(k)).collect();
+    let calm: Vec<_> = turns.iter().copied().filter(|k| k.calm()).collect();
     let mut steady = (calm.iter().collect::<std::collections::HashSet<_>>().len() >= 3).then(|| Pack::new(&calm, seed));
     for (i, &(start, mut chosen, quick)) in runs.iter().enumerate() {
         if let Some(steady) = &mut steady {
@@ -1328,20 +1350,20 @@ mod tests {
         for style in ["", EVERY] {
             let s = score(&lyrics, &Kind::turns(style), 3);
             assert!(s.phrases.windows(2).all(|p| p[0].kind != p[1].kind));
-            assert!(s.phrases.iter().step_by(3).all(|p| CALM.contains(&p.kind)), "{style}: a quick line in a style for quick ones");
-            assert!(s.phrases.iter().any(|p| !CALM.contains(&p.kind)), "{style}: the others have their turns");
+            assert!(s.phrases.iter().step_by(3).all(|p| p.kind.calm()), "{style}: a quick line in a style for quick ones");
+            assert!(s.phrases.iter().any(|p| !p.kind.calm()), "{style}: the others have their turns");
             assert!(s.phrases.iter().step_by(3).map(|p| p.kind).collect::<std::collections::HashSet<_>>().len() > 5, "{style}: and not always the same one");
         }
         assert!(score(&lyrics, &Kind::turns(GLOWING), 3).phrases.iter().all(|p| GLOW.contains(&p.kind)), "what Sir keeps stays");
         // (A line that turns out quick while the song plays changes its own turn, and no later one.)
         let kinds = |lyrics: &Lyrics| score(lyrics, &Kind::turns(""), 3).phrases.iter().map(|p| p.kind).collect::<Vec<_>>();
         let before = kinds(&lyrics);
-        let i = before.iter().position(|k| !CALM.contains(k)).unwrap();
+        let i = before.iter().position(|k| !k.calm()).unwrap();
         let at = lyrics.lines[i].at;
         lyrics.lines[i].words = (0..5).map(|w| (at + w as f32 * 0.15, at + (w + 1) as f32 * 0.15)).collect();
         let after = kinds(&lyrics);
         assert_eq!(&after[..i], &before[..i]);
-        assert!(CALM.contains(&after[i]));
+        assert!(after[i].calm());
         assert_eq!(&after[i + 1..], &before[i + 1..]);
     }
 

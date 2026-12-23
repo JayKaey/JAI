@@ -5,11 +5,7 @@
 use super::*;
 use crate::party_styles::Backdrop;
 
-/// A title without what a shop writes behind it: "(feat. …)", "- Remastered".
-pub(super) fn name(title: &str) -> &str {
-    let end = [" - ", " (", " ["].iter().filter_map(|cut| title.find(cut)).filter(|at| *at > 0).min();
-    title[..end.unwrap_or(title.len())].trim()
-}
+pub(super) use crate::party_shows::name;
 
 /// The title as a block of lines about `at`, in the song's letters, every other line in the
 /// colour of the words gone by.
@@ -65,16 +61,22 @@ pub(super) fn card(cx: &mut Cx, s: &Scene) {
         // (The helmet, the arena, the rooftops and the cinema carry their own breaks.)
         Some(Backdrop::Helmet | Backdrop::Jukebox | Backdrop::Rooftops | Backdrop::Cinema) => {}
         Some(Backdrop::Scene(_)) => caption(cx, s),
+        Some(Backdrop::Concert(set)) => concert::heading(cx, s, set),
         _ => still(cx, s, cx.t - from),
     }
     let past = rgb(cx.look.past);
+    let y = match cx.score.backdrop {
+        Some(Backdrop::Concert(crate::party_styles::Concert::MusicTv)) => 0.89 * cx.half.y,
+        Some(Backdrop::Concert(_)) => 0.55 * cx.half.y,
+        _ => 448.0,
+    };
     if !s.status.is_empty() {
-        cx.line(Face::Bold, s.status, vec2(0.0, 448.0), [40.0, 1.0, 0.0, 0.5], past);
-    } else if next < f32::MAX && cx.score.backdrop != Some(Backdrop::Helmet) {
+        cx.line(Face::Bold, s.status, vec2(0.0, y), [40.0, 1.0, 0.0, 0.5], past);
+    } else if next < f32::MAX && cx.score.backdrop != Some(Backdrop::Helmet) && s.album.is_none() {
         // (Three dots fill with light, a second each, as the words come; none of them grows.)
         for k in 0..3 {
             let full = (3.4 - (next - cx.t) - k as f32).clamp(0.0, 1.0);
-            let dot = circle(cx.on(vec2((k as f32 - 1.0) * 58.0, 448.0)), 14.0 * cx.u);
+            let dot = circle(cx.on(vec2((k as f32 - 1.0) * 58.0, y)), 14.0 * cx.u);
             cx.out.fill(&dot, holo::a(holo::mix(holo::mix(past, rgb(cx.look.ground), 0.3), rgb(cx.look.sung), full), shows));
         }
     }

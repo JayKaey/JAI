@@ -29,6 +29,7 @@ mod type_;
 struct Shown<'a> {
     title: &'a str,
     artist: &'a str,
+    album: Option<&'a Sleeve>,
     /// Its words (None: still looked for, or, with `none`, there are none).
     score: Option<&'a Score>,
     none: bool,
@@ -188,16 +189,18 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
                 frame.lyrics = None;
             }
             let show = song.as_ref().and_then(|s| staging(&s.title, &s.artist, s.lyrics.as_deref(), &style));
-            let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt)));
+            let want = set.or(show.and_then(|s| s.look)).or_else(|| song.as_ref().map_or(Some(party_styles::EMBER), |s| crate::party_colours::of(s, &rt, false).map(|c| c.look)));
+            let album = frame.sleeve(ctx, song.as_ref().filter(|_| shows_album(show)), &rt, seed);
             let (before, look, come) = frame.worn(want, paused && (frame.seed != seed || set.is_some() || party_lyrics::just_chosen()));
             frame.seed = seed;
             let (now, kick, bands) = (frame.elapsed.as_secs_f32(), frame.kick, frame.bands);
             drop(motion);
             let score = song.as_ref().and_then(|s| s.lyrics.as_ref()).map(|l| score_of(l, &style, seed, show));
             // (A song with a show and no words yet, or none at all, has its scene all the same.)
-            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, film: s.title == "fairy", ..Score::default() })));
+            let score = score.or_else(|| show.map(|s| Arc::new(Score { backdrop: s.backdrop, stage: s.stage, film: s.title == "fairy", ..Score::default() })));
             let note = corner(ctx, song.as_ref(), [&style, &colours, if acts { "on" } else { "off" }]);
             let shown = Shown {
+                album: album.as_ref(),
                 title: song.as_ref().map_or("", |s| s.title.as_str()),
                 artist: song.as_ref().map_or("", |s| s.artist.as_str()),
                 score: score.as_deref(),
@@ -223,6 +226,19 @@ pub(super) fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &Handle) {
             }
         });
     });
+}
+
+fn shows_album(show: Option<&crate::party_shows::Show>) -> bool {
+    show.is_some_and(|s| s.backdrop == Some(party_styles::Backdrop::Concert(party_styles::Concert::Marionette)))
+}
+
+type Sleeve = crate::party_colours::Album<egui::TextureHandle>;
+
+fn album_texture(ctx: &egui::Context, art: &crate::party_colours::Album) -> Sleeve {
+    Sleeve {
+        sleeve: ctx.load_texture("party album", art.sleeve.clone(), egui::TextureOptions::LINEAR),
+        light: ctx.load_texture("party album light", art.light.clone(), egui::TextureOptions::LINEAR),
+    }
 }
 
 fn staging(title: &str, artist: &str, lyrics: Option<&Lyrics>, style: &str) -> Option<&'static crate::party_shows::Show> {
@@ -269,6 +285,7 @@ struct Motion {
     bands: [f32; crate::pc_audio::BANDS],
     seed: u64,
     lyrics: Option<Arc<Lyrics>>,
+    album: Option<(String, Sleeve)>,
     colours: Option<(Look, Look, Duration)>,
 }
 
@@ -284,6 +301,26 @@ impl Motion {
             self.elapsed += at.saturating_duration_since(last);
         }
         (self.kick, self.bands) = audio();
+    }
+
+    fn sleeve(&mut self, ctx: &egui::Context, song: Option<&crate::music_lyrics::Timed>, rt: &Handle, seed: u64) -> Option<Sleeve> {
+        let Some(song) = song else {
+            self.album = None;
+            return None;
+        };
+        if self.seed == seed {
+            if let Some((_, sleeve)) = self.album.as_ref().filter(|(app, _)| *app == song.app) {
+                return Some(sleeve.clone());
+            }
+            if self.last.is_none() {
+                return None;
+            }
+        }
+        self.album = None;
+        let art = crate::party_colours::of(song, rt, true)?.art?;
+        let sleeve = album_texture(ctx, &art);
+        self.album = Some((song.app.clone(), sleeve.clone()));
+        Some(sleeve)
     }
 
     /// Wait until resume to replace a visible transcription with a better one.
@@ -408,7 +445,7 @@ fn paint(p: &Painter, r: Rect, s: &Shown) {
         _ => "",
     };
     let (silent, look) = (Score::default(), s.before.mixed(&s.look, come));
-    let scene = styles::Scene { score: s.score.unwrap_or(&silent), look: &look, t: s.position, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, artist: s.artist, status };
+    let scene = styles::Scene { score: s.score.unwrap_or(&silent), look: &look, t: s.position, kick: s.kick, bands: s.bands, acts: s.acts, title: s.title, artist: s.artist, album: s.album, status };
     styles::paint(p, r, &scene, || {
         // The first glow is opaque over the entire viewport.
         if come < 1.0 {
@@ -447,7 +484,7 @@ mod tests {
     fn moment(turns: &[Kind], look: Look, position: f32, size: (f32, f32)) -> (Canvas, f32) {
         let lyrics = Lyrics { lines: LINES.iter().map(|(at, text)| Line { at: *at, text: text.to_string(), words: Vec::new() }).collect(), source: "a test".into(), placed: true };
         let score = party_styles::score(&lyrics, turns, 1);
-        let shown = Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position, now: 3.7, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" };
+        let shown = Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position, now: 3.7, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, album: None, note: "" };
         let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (position, 3.7), 1.0)));
         let words = (0..with.width * with.height).filter(|i| { let (x, y) = (i % with.width, i / with.width); with.pixel(x, y).iter().zip(bare.pixel(x, y)).any(|(a, b)| a.abs_diff(b) > 40) }).count();
         let share = words as f32 / (with.width * with.height) as f32;
@@ -468,7 +505,7 @@ mod tests {
             let (before, look, come) = f.worn(None, false);
             let now = f.elapsed.as_secs_f32();
             let score = party_styles::score(&every_show().0, &[Kind::Glide], 12);
-            picture((384.0, 216.0), |p, r| paint(p, r, &Shown { title: "Test", artist: "", score: Some(&score), none: false, position, now, drift: 0.9 * now, kick: f.kick, bands: &f.bands, acts: true, before, look, come, note: "" }))
+            picture((384.0, 216.0), |p, r| paint(p, r, &Shown { title: "Test", artist: "", score: Some(&score), none: false, position, now, drift: 0.9 * now, kick: f.kick, bands: &f.bands, acts: true, before, look, come, album: None, note: "" }))
         };
         let same = |a: &Canvas, b: &Canvas| (0..a.width * a.height).all(|i| a.pixel(i % a.width, i / a.width) == b.pixel(i % b.width, i / b.width));
         let shown = render(&mut frame, 12.0);
@@ -511,6 +548,46 @@ mod tests {
     }
 
     #[test]
+    fn concert_album_is_uncropped_and_reserved_for_the_automatic_show() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let show = |style| staging("Master of Puppets", "Metallica", None, style);
+        assert!(shows_album(show("")));
+        assert!(!shows_album(show("Marionette")));
+        assert!(!shows_album(staging("Ride the Lightning", "Metallica", None, "")));
+        let show = show("").unwrap();
+        let score = Score { stage: show.stage, backdrop: show.backdrop, ..Score::default() };
+        let mut sleeve = egui::ColorImage::new([20, 20], Color32::WHITE);
+        for y in 0..20 {
+            for x in 0..20 {
+                if !(2..18).contains(&x) || !(2..18).contains(&y) {
+                    sleeve[(x, y)] = Color32::RED;
+                }
+            }
+        }
+        let art = crate::party_colours::Album {
+            sleeve: Arc::new(sleeve),
+            light: Arc::new(egui::ColorImage::new([4, 4], Color32::BLUE)),
+        };
+        for size in [(320., 180.), (180., 320.), (180., 180.)] {
+            let frame = picture(size, |p, r| {
+                let album = album_texture(p.ctx(), &art);
+                let scene = styles::Scene { score: &score, look: show.look.as_ref().unwrap(), t: 1., kick: 0., bands: &[], acts: true, title: "Test", artist: "Max Mustermann", album: Some(&album), status: "" };
+                styles::paint(p, r, &scene, || panic!("a full sleeve already covers the glow"));
+            });
+            let (x, y) = (frame.width / 2, frame.height / 2);
+            assert!(frame.pixel(x, y).iter().all(|c| *c > 245));
+            for (x, y) in [(x - 85, y), (x + 85, y), (x, y - 85), (x, y + 85)] {
+                let [r, g, b] = frame.pixel(x, y);
+                assert!(r > 245 && g < 5 && b < 5, "{size:?} at {x},{y}");
+            }
+            if x != y {
+                let [r, g, b] = frame.pixel(5, 5);
+                assert!(b > 70 && b < 150 && r < 5 && g < 5);
+            }
+        }
+    }
+
+    #[test]
     fn highlighter_skips_only_the_light_its_page_covers() {
         let _look = crate::holo_theme::look_for_pictures();
         let lyrics = Lyrics { lines: vec![Line { at: 2.0, text: "The rain rolls away".into(), words: Vec::new() }], source: "a test".into(), placed: true };
@@ -519,7 +596,7 @@ mod tests {
         use party_styles::Stage::{Column, Whole};
         for (stage, time, lit) in [(Whole, 0.1, true), (Whole, 2.2, false), (Column, 2.2, true), (Whole, end - 0.1, true), (Whole, end, true)] {
             score.stage = stage;
-            let scene = styles::Scene { score: &score, look: &party_styles::HAZE, t: time, kick: 0.0, bands: &[0.0; crate::pc_audio::BANDS], acts: true, title: "", artist: "", status: "" };
+            let scene = styles::Scene { score: &score, look: &party_styles::HAZE, t: time, kick: 0.0, bands: &[0.0; crate::pc_audio::BANDS], acts: true, title: "", artist: "", album: None, status: "" };
             let called = std::cell::Cell::new(false);
             for size in [(640.0, 360.0), (270.0, 480.0)] {
                 let page = picture(size, |p, r| styles::paint(p, r, &scene, || called.set(true)));
@@ -589,7 +666,7 @@ mod tests {
         assert!(doing.len() > 50, "{}", doing.len());
         for (i, word) in doing.into_iter().enumerate() {
             let (position, look) = (word.from + 0.4, party_styles::SETS[i % 2 * 4].1);
-            let [with, bare] = [true, false].map(|acts| picture((480.0, 270.0), |p, r| paint(p, r, &Shown { title: "", artist: "", score: Some(&score), none: false, position, now: position, drift: 0.0, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts, before: look, look, come: 1.0, note: "" })));
+            let [with, bare] = [true, false].map(|acts| picture((480.0, 270.0), |p, r| paint(p, r, &Shown { title: "", artist: "", score: Some(&score), none: false, position, now: position, drift: 0.0, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts, before: look, look, come: 1.0, album: None, note: "" })));
             let other = (0..480 * 270).filter(|i| with.pixel(i % 480, i / 480).iter().zip(bare.pixel(i % 480, i / 480)).any(|(a, b)| a.abs_diff(b) > 30)).count();
             assert!(other > 100, "{:?}: {other}", word.act);
         }
@@ -626,7 +703,7 @@ mod tests {
             let score = score_of(&lyrics, Kind::World.name(), 1, show);
             let moments: Vec<f32> = score.phrases.iter().flat_map(|p| [p.from + 0.05, p.until + 0.3]).chain([0.5, 450.0]).collect();
             for position in moments {
-                let canvas = picture(size, |p, r| paint(p, r, &Shown { title: "A Song", artist: "Max Mustermann", score: Some(&score), none: false, position, now: position, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" }));
+                let canvas = picture(size, |p, r| paint(p, r, &Shown { title: "A Song", artist: "Max Mustermann", score: Some(&score), none: false, position, now: position, drift: position, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, album: None, note: "" }));
                 let all = canvas.width * canvas.height;
                 let lit = (0..all).filter(|i| canvas.pixel(i % canvas.width, i / canvas.width).iter().take(3).any(|c| *c > 24)).count() as f32 / all as f32;
                 assert!(if position > 400.0 && show.is_some() { lit < 0.01 } else { lit > 0.02 }, "Fairy's show {} at {position}: {lit}", show.is_some());
@@ -656,7 +733,7 @@ mod tests {
             crate::party_shows::stage(&mut score, &lyrics, show);
             let look = show.look.unwrap_or(party_styles::NEON);
             for (at, size) in MOMENTS {
-                let shown = Shown { title: show.title, artist: show.artist, score: Some(&score), none: false, position: at, now: at, drift: at, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" };
+                let shown = Shown { title: show.title, artist: show.artist, score: Some(&score), none: false, position: at, now: at, drift: at, kick: 0.4, bands: &[0.6; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, album: None, note: "" };
                 let (with, bare) = (picture(size, |p, r| paint(p, r, &shown)), picture(size, |p, r| glow::paint(p, r, &look, (at, at), 1.0)));
                 let drawn = (0..with.width * with.height).filter(|i| { let (x, y) = (i % with.width, i / with.width); with.pixel(x, y).iter().zip(bare.pixel(x, y)).any(|(a, b)| a.abs_diff(b) > 40) }).count();
                 assert!(drawn as f32 > 0.004 * (with.width * with.height) as f32, "{} at {at} on {size:?}: {drawn}", show.title);
@@ -678,7 +755,7 @@ mod tests {
             }
             let (name, look) = (show.map_or(style, |s| s.title), show.and_then(|s| s.look).unwrap_or(party_styles::NEON));
             for (at, size) in MOMENTS {
-                let [calm, loud] = [0.0, 1.0].map(|beat| picture(size, |p, r| paint(p, r, &Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position: at, now: at, drift: at, kick: beat, bands: &[beat; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, note: "" })));
+                let [calm, loud] = [0.0, 1.0].map(|beat| picture(size, |p, r| paint(p, r, &Shown { title: "A Song of His Own", artist: "Max Mustermann", score: Some(&score), none: false, position: at, now: at, drift: at, kick: beat, bands: &[beat; crate::pc_audio::BANDS], acts: true, before: look, look, come: 1.0, album: None, note: "" })));
                 let moved = (0..calm.width * calm.height).filter(|i| calm.pixel(i % calm.width, i / calm.width) != loud.pixel(i % calm.width, i / calm.width)).count();
                 let bound = if name == "backinblack" { calm.width * calm.height / 25 } else { 0 };
                 assert!(moved <= bound, "{name:?} at {at} on {size:?}: {moved} pixels follow the beat");
