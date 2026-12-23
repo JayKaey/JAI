@@ -111,7 +111,7 @@ impl ExamCoach {
         *self.session.lock().unwrap_or_else(|e| e.into_inner()) = Some(session);
         info!("[EXAM] Oral exam on {subject} ({total} questions)");
         Ok(spoken(
-            format!("Oral exam: {subject} — {total} questions. Say \"stop the quiz\" to end early.\n\nQuestion 1: {question}"),
+            format!("Oral exam: {subject} — {total} questions.\n\nQuestion 1: {question}"),
             format!("Very well, Sir. {total} questions on {subject}. First question: {question}"),
         ))
     }
@@ -133,7 +133,7 @@ impl ExamCoach {
     /// `answer_oral_exam`: grades the answer and asks the next question (or ends the session).
     pub async fn answer(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
         let Some(mut s) = self.session.lock().unwrap_or_else(|e| e.into_inner()).clone() else {
-            return Err("No oral exam is running; say \"quiz me on …\" to start one.".into());
+            return Err("No oral exam is running, Sir.".into());
         };
         let answer = str_arg(args, &["answer", "text"]).unwrap_or("").to_string();
         if crate::tools::bool_arg(args, "stop").unwrap_or(false) || is_stop(&answer) {

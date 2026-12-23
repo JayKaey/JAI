@@ -456,7 +456,12 @@ impl LlmRuntime {
         if json_only {
             body["response_format"] = json!({ "type": "json_object" });
         }
-        let resp = self.client.post(format!("{}/v1/chat/completions", self.url)).json(&body).timeout(timeout).send().await.map_err(|e| e.to_string())?;
+        self.answer(&body, timeout).await
+    }
+
+    /// The reply to one request as it stands.
+    pub async fn answer(&self, body: &Value, timeout: Duration) -> Result<String, String> {
+        let resp = self.client.post(format!("{}/v1/chat/completions", self.url)).json(body).timeout(timeout).send().await.map_err(|e| e.to_string())?;
         if !resp.status().is_success() {
             let status = resp.status();
             return Err(format!("HTTP {status}: {}", resp.text().await.unwrap_or_default().chars().take(300).collect::<String>()));

@@ -359,6 +359,10 @@ pub fn game_title(exe_path: &str, name: &str, listed: &[String]) -> Option<Strin
     }
     let path = exe_path.replace('/', "\\");
     let lower = path.to_ascii_lowercase();
+    // (On Linux Roblox is Sober, whose process is named after a thread: "Main".)
+    if matches!(stem, "sober" | "robloxplayerbeta") || lower.ends_with("\\bin\\sober") {
+        return Some("Roblox".into());
+    }
     // (`to_ascii_lowercase` keeps byte offsets, so a hit in `lower` cuts `path` at the same place.)
     let folder = GAME_FOLDERS
         .iter()
@@ -720,6 +724,9 @@ mod tests {
         assert_eq!(t("/opt/games/savagewind", "savagewind").as_deref(), Some("Savage Wind"));
         assert_eq!(t("", "SavageWind.EXE").as_deref(), Some("Savage Wind"));
         assert_eq!(t("", "savagewind-launcher"), None);
+        assert_eq!(t("/app/bin/sober", "Main").as_deref(), Some("Roblox"));
+        assert_eq!(t(r"C:\Users\max\AppData\Local\Roblox\Versions\version-1\RobloxPlayerBeta.exe", "RobloxPlayerBeta.exe").as_deref(), Some("Roblox"));
+        assert_eq!(t("/usr/bin/bwrap", "bwrap"), None);
         assert_eq!(linux_command("java", b"java\0-Xmx4G\0net.minecraft.client.main.Main\0--demo", &listed).as_deref(), Some("Minecraft"));
         let hidden = b"/runtime/bin/java\0-cp\0client.jar\0net.minecraft.client.main.Main\0--demo";
         assert_eq!(linux_command("", hidden, &listed).as_deref(), Some("Minecraft"));

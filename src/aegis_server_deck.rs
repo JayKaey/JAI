@@ -209,7 +209,7 @@ pub async fn run_tool(_tools: &ToolContext, args: &Value) -> Result<String, Stri
         hosts = crate::crash_guard::lock(&LAST).clone();
     }
     if hosts.is_empty() {
-        return Err("Which server, Sir? Give me its address, e.g. \"check server play.example.net\".".into());
+        return Err("Which server, Sir? I need its address.".into());
     }
     *crate::crash_guard::lock(&LAST) = hosts.clone();
     let results = futures_util::future::join_all(hosts.iter().map(|h| check(h))).await;

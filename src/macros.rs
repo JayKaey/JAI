@@ -227,7 +227,7 @@ pub fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
         _ => {
             let all = store.list();
             if all.is_empty() {
-                Ok("No voice macros yet. Teach me one: \"when I say 'study time', open … then …\".".into())
+                Ok("No voice macros yet.".into())
             } else {
                 Ok(all.iter().map(|m| format!("- {} (\"{}\"): {}", m.name, m.trigger_phrases.join("\", \""), m.steps.join(" → "))).collect::<Vec<_>>().join("\n"))
             }

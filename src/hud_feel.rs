@@ -712,7 +712,7 @@ pub fn spoken(args: &Value) -> Option<String> {
     }
     // (He always is the desktop's background: Sir, 2026-11-20.)
     if let Some(v) = on("desktop_background") {
-        return say("I'm your desktop's background, Sir, always. My windows are yours to move, and I come out when you call.", "I stay your desktop, Sir. Say \"orb mode\" and my orb floats over your work.", v);
+        return say("I'm your desktop's background, Sir, always. My windows are yours to move, and I come out when you call.", "I stay your desktop, Sir.", v);
     }
     if on("windows_on_call") == Some(true) {
         return Some("My windows, Sir, in front of the rest.".to_string());
@@ -754,7 +754,7 @@ pub fn spoken(args: &Value) -> Option<String> {
     }
     if let Some(v) = on("voice_lock") {
         if v && !voice_known() {
-            return Some("I'll answer to your voice alone, Sir, as soon as I know it. A few more orders by name will do, or say \"learn my voice\" and read me six lines.".to_string());
+            return Some("I'll answer to your voice alone, Sir, as soon as I know it. A few more orders by name will do.".to_string());
         }
         return say("From now on I answer to your voice alone, Sir.", "I'll answer to anyone again, Sir.", v);
     }

@@ -124,6 +124,12 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
         (crate::room_camera::TOOL, "watch" | "preview") => ("start watching through your cameras".into(), Vec::new()),
         (crate::room_camera::TOOL, "follow" | "find" | "aim" | "locate") => (format!("use your camera to {action} {}", quoted(&["target"], "that")), Vec::new()),
         (crate::room_camera::TOOL, "clear_locations") => ("forget the remembered object locations".into(), Vec::new()),
+        (crate::room_camera::TOOL, "forget") => ("forget everything I saw in your room".into(), Vec::new()),
+        (crate::room_camera::TOOL, "learn") => ("remember the face I see".into(), Vec::new()),
+        (crate::room_camera::TOOL, "unlearn") => (format!("forget the face of {}", quoted(&["target"], "that person")), Vec::new()),
+        (crate::room_camera::TOOL, "gestures") => (format!("turn hand control {}", if args["on"] == false { "off" } else { "on" }), Vec::new()),
+        (crate::room_camera::TOOL, "videos") => (if args["on"] == false { "let your videos play on when you leave" } else { "pause your video when you leave" }.into(), Vec::new()),
+        (crate::room_camera::TOOL, "share") => ("share your camera with other programs".into(), Vec::new()),
         // A model guess can affect real equipment. Hold it even when the
         // wording mentions a device. Direct smart home orders use the parser.
         (crate::smart_home::TOOL, _) => {
@@ -419,7 +425,8 @@ pub fn risk(tool: &str, args: &Value) -> Option<String> {
     Some(line)
 }
 
-/// The risk as one dry line from what is known of the call: what it deletes or replaces.
+/// The risk as one dry line from what is known of the call, what it deletes or replaces, and
+/// the question his yes answers.
 fn risk_line(tool: &str, args: &Value) -> Option<String> {
     let action = args["action"].as_str().unwrap_or("").to_lowercase().replace([' ', '-'], "_");
     let name = ["name", "id", "id_or_key", "title_or_uid", "title", "key", "protocol_name", "node_name", "search_query"].iter().find_map(|k| args[*k].as_str()).map(|s| s.trim().replace('_', " ")).filter(|s| !s.is_empty());
@@ -432,7 +439,7 @@ fn risk_line(tool: &str, args: &Value) -> Option<String> {
         .ok().filter(|m| m.is_file())?;
         let size = if meta.len() >= 1_048_576 { format!("{:.1} megabytes", meta.len() as f64 / 1_048_576.0) } else { format!("{} kilobytes", (meta.len() / 1024).max(1)) };
         let file = std::path::Path::new(path).file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_else(|| path.to_string());
-        return Some(format!("{file} already exists, Sir, at {size}; writing it replaces what is there. Say it again and I shall."));
+        return Some(format!("{file} already exists, Sir, at {size}; writing it replaces what is there. Shall I replace it?"));
     }
     let word = |n: &str| n.split('_').any(|p| matches!(p, "delete" | "remove" | "erase" | "wipe" | "purge" | "uninstall"));
     let destroys = if action.is_empty() { word(tool) } else { word(&action) };
@@ -441,8 +448,8 @@ fn risk_line(tool: &str, args: &Value) -> Option<String> {
         return None;
     }
     Some(match name {
-        Some(n) => format!("That deletes '{n}', Sir, and I keep no copy. Say it again and it is gone."),
-        None => "That deletes it for good, Sir, and I keep no copy. Say it again and it is gone.".to_string(),
+        Some(n) => format!("That deletes '{n}', Sir, and I keep no copy. Shall I delete it?"),
+        None => "That deletes it for good, Sir, and I keep no copy. Shall I delete it?".to_string(),
     })
 }
 
@@ -508,7 +515,7 @@ mod tests {
         let _ = lock(&WARNED).drain(..);
         let delete = json!({"action": "delete", "name": "Max Mustermann"});
         let line = risk("manage_contacts", &delete).expect("a warning");
-        assert!(line.contains("'Max Mustermann'") && line.contains("no copy") && line.ends_with("Say it again and it is gone."), "{line}");
+        assert!(line.contains("'Max Mustermann'") && line.contains("no copy") && line.ends_with("Shall I delete it?"), "{line}");
         assert_eq!(risk("manage_contacts", &delete), None, "the repeat runs without a second warning");
         assert!(risk("manage_contacts", &json!({"action": "delete", "name": "Erika Musterfrau"})).is_some(), "another order is warned of on its own");
         assert_eq!(risk("web_search", &json!({"query": "weather"})), None, "a look needs none");

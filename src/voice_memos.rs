@@ -278,7 +278,7 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
     let kept = memos(&dir);
     let which = args["which"].as_str().unwrap_or("last");
     let none = || match which {
-        "last" => "You have no voice memos, Sir. Say \"record a memo\" to take one.".to_string(),
+        "last" => "You have no voice memos, Sir.".to_string(),
         day => format!("You have no memo from {day}, Sir."),
     };
     match action {
@@ -289,7 +289,7 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
             stop_playback();
             *lock(&RECORDING) = Some(Recording { events: Some(ctx.stark.events.clone()), ..Recording::default() });
             UNTIL.store(now_ms() + 660_000, Ordering::Release);
-            Ok(say("Recording: speak, and the memo ends when you pause (ten minutes at most). \"End the memo\" closes it too.", "Recording, Sir."))
+            Ok(say("Recording: speak, and the memo ends when you pause (ten minutes at most).", "Recording, Sir."))
         }
         "play" => {
             let (at, wav) = pick(&kept, which, today).ok_or_else(none)?;
@@ -303,7 +303,7 @@ pub fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, Stri
             let samples = pcm.len();
             *lock(&PLAYING) = Some((pcm, 0.0));
             crate::tts::wake_speaker();
-            Ok(say(format!("Your memo of {} ({}). \"Stop\" ends it.", when(at, today), length(samples)), ""))
+            Ok(say(format!("Your memo of {} ({}).", when(at, today), length(samples)), ""))
         }
         "count" => Ok(match kept.last() {
             None => say(none(), none()),

@@ -747,7 +747,7 @@ pub fn described(p: &Protocol) -> String {
     let only_if: String = p.only_if.iter().map(|line| format!(", and {line}")).collect();
     let when = if p.when.is_empty() { String::new() } else { format!(" It runs by itself when {}{only_if}.", p.when.join(", or when ")) };
     let next = if p.next.is_empty() { String::new() } else { format!(" The next time: {}.", steps_said(&p.next)) };
-    let also = if p.trigger_phrases.is_empty() { String::new() } else { format!(" You can also say \"{}\".", p.trigger_phrases.join("\" or \"")) };
+    let also = if p.trigger_phrases.is_empty() { String::new() } else { format!(" It answers to \"{}\" as well.", p.trigger_phrases.join("\" and \"")) };
     format!("The {}, Sir: {}.{next}{when}{also}", display_name(&p.name), steps_said(&p.steps))
 }
 
@@ -796,7 +796,7 @@ pub fn edit(was: &Protocol, action: &str, args: &Value) -> Result<(Protocol, Str
         "remove_step" => {
             let at = which_step(&p.steps, said).ok_or_else(|| format!("The {shown} has no step \"{said}\", Sir. Its steps: {}.", steps_said(&p.steps)))?;
             if p.steps.len() == 1 {
-                return Err(format!("That is the {shown}'s only step, Sir. Say \"delete the {} protocol\" to let it go.", p.name));
+                return Err(format!("That is the {shown}'s only step, Sir."));
             }
             let gone = p.steps.remove(at);
             format!("Done, Sir. The {shown} no longer does \"{}\"; {} steps are left.", gone.words(), p.steps.len())

@@ -201,7 +201,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             s.since = Instant::now();
             show_card(s);
             let q = question(s);
-            Ok(say(format!("{q}\n(\"Skip\" passes a question, \"that's all\" ends it.)"), q))
+            Ok(say(q, q))
         }
         "stop" => match lock(&SESSION).take() {
             Some(s) => {
@@ -227,7 +227,7 @@ pub fn run(args: &Value) -> Result<String, String> {
         _ => {
             let days: Vec<(NaiveDate, Vec<(String, String)>)> = (0..7).rev().filter_map(|back| today.checked_sub_days(chrono::Days::new(back))).map(|d| (d, kept(d))).filter(|(_, a)| !a.is_empty()).collect();
             if days.is_empty() {
-                return Ok(say("Your journal has nothing from this week yet. Say \"let's do my journal\" in the evening.", "Your journal has nothing from this week yet, Sir."));
+                return Ok(say("Your journal has nothing from this week yet.", "Your journal has nothing from this week yet, Sir."));
             }
             let text = days.iter().map(|(d, a)| format!("{}\n{}", d.format("%A").to_string().to_uppercase(), a.iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>().join(" "))).collect::<Vec<_>>().join("\n\n");
             crate::kit::show_text(CARD, "JOURNAL // THIS WEEK", &text, [460.0, 90.0 + 52.0 * days.len() as f32]);

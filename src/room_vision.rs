@@ -1,164 +1,232 @@
-//! CPU inference on the newest frame. All model coordinates are mapped back
-//! to the original view before associating a face, a body and a headset.
+//! What one look at a picture tells: who is there and how they hold themselves, their hands, and
+//! the things around them. All of it runs on one core of the processor; every point is brought
+//! back to the picture (in its pixels) before anything is made of it.
+use super::hands::Hand;
 use crate::speaker_id::normalised;
-use eframe::egui::{pos2, vec2, ColorImage, Pos2, Rect, Vec2};
+use eframe::egui::{pos2, vec2, Color32, ColorImage, Pos2, Rect, Vec2};
 use ort::{
     session::{Session, SessionOutputs},
     value::Tensor,
 };
-use std::path::Path;
+use std::{borrow::Cow, path::Path, sync::LazyLock};
 
-const MODELS: [(&str, &str, u64, &str); 5] = [
+/// Where a model lies on Hugging Face (one fixed version), its file here, its size and its
+/// SHA-256.
+pub(super) type Model = (&'static str, &'static str, u64, &'static str);
+const MODELS: [Model; 7] = [
     (
-        "object_detection_nanodet/resolve/5bfd47077350a726ad440dd7bd1e1e35e8ebcfb2",
+        "opencv/object_detection_nanodet/resolve/5bfd47077350a726ad440dd7bd1e1e35e8ebcfb2/object_detection_nanodet_2022nov.onnx",
         "object_detection_nanodet_2022nov.onnx",
         3800954,
         "4b82da9944b88577175ee23a459dce2e26e6e4be573def65b1055dc2d9720186",
     ),
     (
-        "face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310",
+        "opencv/face_detection_yunet/resolve/3cc26e7f1014a5ee5d74a42acee58bafc9d0a310/face_detection_yunet_2023mar.onnx",
         "face_detection_yunet_2023mar.onnx",
         232589,
         "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4",
     ),
     (
-        "face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524",
+        "opencv/face_recognition_sface/resolve/3d7082438a6e4551e840c9b2bb60b71e8da4b524/face_recognition_sface_2021dec.onnx",
         "face_recognition_sface_2021dec.onnx",
         38696353,
         "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79",
     ),
     (
-        "pose_estimation_mediapipe/resolve/8cd55743af63a8578effaf144a68cb58f6450fe9",
+        "opencv/pose_estimation_mediapipe/resolve/8cd55743af63a8578effaf144a68cb58f6450fe9/pose_estimation_mediapipe_2023mar.onnx",
         "pose_estimation_mediapipe_2023mar.onnx",
         5557238,
         "9d89c599319a18fb7d2e28451a883476164543182bafca5f09eb2cf767ed2f3f",
     ),
     (
-        "image_classification_mobilenet/resolve/5fc61f53c3aa055314c5def85b9c3bc24fe61108",
-        "image_classification_mobilenetv2_2022apr.onnx",
-        13964571,
-        "c0c3f76d93fa3fd6580652a45618618a220fced18babf65774ed169de0432ad5",
+        "opencv/palm_detection_mediapipe/resolve/233e619dcea1759bf6de707b9b904fe30881ea55/palm_detection_mediapipe_2023feb.onnx",
+        "palm_detection_mediapipe_2023feb.onnx",
+        3905734,
+        "78ff51c38496b7fc8b8ebdb6cc8c1abb02fa6c38427c6848254cdaba57fcce7c",
+    ),
+    (
+        "opencv/handpose_estimation_mediapipe/resolve/4b2a0b446e5cf2f11fb6b2c7251091c035d2c1f7/handpose_estimation_mediapipe_2023feb.onnx",
+        "handpose_estimation_mediapipe_2023feb.onnx",
+        4099621,
+        "db0898ae717b76b075d9bf563af315b29562e11f8df5027a1ef07b02bef6d81c",
+    ),
+    // D-FINE-S, taught on Objects365: 365 kinds of everyday things.
+    (
+        "onnx-community/dfine_s_obj365-ONNX/resolve/a61e4cdfe4f9d3188a305d91e37dbf38688ffbb8/onnx/model.onnx",
+        "dfine_s_obj365.onnx",
+        42123225,
+        "372feaa33ac6ba67d7df8589628f6abc395b3c6981c4edc70dfcfe2949751120",
     ),
 ];
 
-pub(super) async fn prepare(dir: &Path, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+/// Fetches what is not here yet.
+pub(super) async fn fetch(dir: &Path, models: &[Model], what: &str, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
     let http = reqwest::Client::builder().connect_timeout(std::time::Duration::from_secs(8)).build().map_err(|e| e.to_string())?;
-    for (repo, file, size, hash) in MODELS {
-        let url = format!("https://huggingface.co/opencv/{repo}/{file}");
-        crate::installer::fetch(&http, (&url, size, hash), &dir.join(file), "vision models", report)
-            .await
-            .map_err(|_| "Vision models unavailable. Check your connection and start watching again.".to_string())?;
+    for (path, file, size, hash) in models {
+        crate::installer::fetch(&http, (&format!("https://huggingface.co/{path}"), *size, hash), &dir.join(file), what, report).await?;
     }
     Ok(())
 }
 
-pub(super) const CLASSES: [&str; 80] = [
-    "person",
-    "bicycle",
-    "car",
-    "motorcycle",
-    "airplane",
-    "bus",
-    "train",
-    "truck",
-    "boat",
-    "traffic light",
-    "fire hydrant",
-    "stop sign",
-    "parking meter",
-    "bench",
-    "bird",
-    "cat",
-    "dog",
-    "horse",
-    "sheep",
-    "cow",
-    "elephant",
-    "bear",
-    "zebra",
-    "giraffe",
-    "backpack",
-    "umbrella",
-    "handbag",
-    "tie",
-    "suitcase",
-    "frisbee",
-    "skis",
-    "snowboard",
-    "sports ball",
-    "kite",
-    "baseball bat",
-    "baseball glove",
-    "skateboard",
-    "surfboard",
-    "tennis racket",
-    "bottle",
-    "wine glass",
-    "cup",
-    "fork",
-    "knife",
-    "spoon",
-    "bowl",
-    "banana",
-    "apple",
-    "sandwich",
-    "orange",
-    "broccoli",
-    "carrot",
-    "hot dog",
-    "pizza",
-    "donut",
-    "cake",
-    "chair",
-    "couch",
-    "potted plant",
-    "bed",
-    "dining table",
-    "toilet",
-    "tv",
-    "laptop",
-    "mouse",
-    "remote",
-    "keyboard",
-    "cell phone",
-    "microwave",
-    "oven",
-    "toaster",
-    "sink",
-    "refrigerator",
-    "book",
-    "clock",
-    "vase",
-    "scissors",
-    "teddy bear",
-    "hair drier",
-    "toothbrush",
-];
+pub(super) async fn prepare(dir: &Path, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
+    fetch(dir, &MODELS, "vision models", report).await.map_err(|_| "Vision models unavailable. Check your connection and start watching again.".to_string())
+}
 
-pub(super) struct Engine {
-    objects: Session,
-    faces: Session,
-    identity: Session,
-    pose: Session,
-    headset: Session,
+/// The kinds of things he knows, in the order his detector numbers them (Objects365's), each
+/// with the other names people have for it. The first one is no thing at all.
+static THINGS: LazyLock<Vec<Vec<&'static str>>> =
+    LazyLock::new(|| include_str!("../assets/things.txt").lines().map(|line| line.split([';', ',']).collect()).collect());
+pub(super) const PERSON: &str = "person";
+
+/// The kind of thing a word means ("Handy", "cell phone": "phone").
+pub(super) fn thing(word: &str) -> Option<&'static str> {
+    let known = &THINGS[1..];
+    known.iter().find(|names| names[0] == word).or_else(|| known.iter().find(|names| names.contains(&word))).map(|names| names[0])
+}
+
+/// One look at a picture. All points and lengths are in its pixels.
+#[derive(Clone, Default)]
+pub struct Look {
+    pub size: Vec2,
+    pub people: Vec<Person>,
+    pub hands: Vec<Hand>,
+    /// Too dark (or covered) to tell anything by.
+    pub dark: bool,
 }
 
 #[derive(Clone)]
-pub(super) struct Detection {
-    pub label: &'static str,
+pub struct Person {
     pub rect: Rect,
     pub score: f32,
-    pub face: Vec<f32>,
-    pub headset: Vec<f32>,
-    pub standing: Option<bool>,
-    pub eye_level: Option<f32>,
+    pub face: Option<Rect>,
+    /// The face as numbers, where it was read (`Want::names`) and stands clear enough.
+    pub print: Vec<f32>,
+    pub body: Option<Body>,
+}
+
+#[derive(Clone)]
+pub struct Thing {
+    pub name: &'static str,
+    pub rect: Rect,
+    pub score: f32,
+}
+
+/// MediaPipe's 33 points of a body, each with how surely it is seen (0 to 1).
+#[derive(Clone)]
+pub struct Body(pub [(Pos2, f32); 33]);
+
+impl Body {
+    pub fn point(&self, n: usize) -> Option<Pos2> {
+        let (at, sure) = self.0[n];
+        (sure > 0.55).then_some(at)
+    }
+
+    /// Between the shoulders, and how wide they are: turned sideways they look narrow, so the
+    /// way up to the nose counts as well.
+    pub fn shoulders(&self) -> Option<(Pos2, f32)> {
+        let (left, right) = (self.point(11)?, self.point(12)?);
+        let middle = left + (right - left) * 0.5;
+        let neck = self.point(0).map_or(0., |nose| nose.distance(middle));
+        Some((middle, left.distance(right).max(neck * 1.25)))
+    }
+
+    /// A bent leg with a level thigh is evidence for sitting. Hip and knee have to be seen, so a
+    /// desk that hides them gives no false posture.
+    pub fn standing(&self) -> Option<bool> {
+        let mut observed = None;
+        for side in 0..2 {
+            let (Some(shoulder), Some(hip), Some(knee)) = (self.point(11 + side), self.point(23 + side), self.point(25 + side)) else { continue };
+            let torso = hip - shoulder;
+            // (Lying down, or seen from above.)
+            if torso.y < torso.x.abs() {
+                continue;
+            }
+            let length = (knee - hip).dot(torso) / torso.length_sq();
+            let standing = if length > 0.56 {
+                true
+            } else if (-0.25..0.37).contains(&length) {
+                false
+            } else {
+                continue;
+            };
+            if observed.is_some_and(|s| s != standing) {
+                return None;
+            }
+            observed = Some(standing);
+        }
+        observed
+    }
+}
+
+/// What this look is for.
+#[derive(Clone, Copy, Default)]
+pub(super) struct Want {
+    /// Someone's face has to be read.
+    pub names: bool,
+    pub hands: Hands,
+}
+
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum Hands {
+    #[default]
+    None,
+    /// The ones about each head: where a hand is raised.
+    Near,
+    /// Every one in the picture.
+    All,
+}
+
+/// The sizes his detector reads a part of the picture at: all of it as a rule, small and far
+/// things too for twice the work, or a head alone.
+pub(super) const WIDE: [usize; 2] = [640, 384];
+pub(super) const CLOSELY: [usize; 2] = [640, 640];
+pub(super) const HEAD: [usize; 2] = [384, 384];
+
+/// Where the last look found bodies and hands. The next one starts there.
+#[derive(Default)]
+pub(super) struct Found {
+    bodies: Vec<Place>,
+    hands: Vec<Place>,
+}
+
+/// A square of the picture about something, turned so that it stands upright.
+#[derive(Clone, Copy, Debug)]
+struct Place {
+    centre: Pos2,
+    up: Vec2,
+    span: f32,
+}
+
+impl Place {
+    fn upright(centre: Pos2, span: f32) -> Self {
+        Self { centre, up: vec2(0., -1.), span }
+    }
+
+    fn near(&self, other: &Self) -> bool {
+        self.centre.distance(other.centre) < self.span.min(other.span) * 0.4
+    }
+
+    fn crop(self, size: usize) -> Crop {
+        let turned = Crop { origin: Pos2::ZERO, dx: vec2(-self.up.y, self.up.x).normalized() * (self.span / size as f32) };
+        let half = size as f32 * 0.5;
+        Crop { origin: self.centre - turned.at(half, half).to_vec2(), ..turned }
+    }
+}
+
+pub(super) struct Engine {
+    people: Session,
+    faces: Session,
+    identity: Session,
+    pose: Session,
+    palms: Session,
+    hand: Session,
+    things: Session,
 }
 
 struct Proposal {
-    class: usize,
     score: f32,
     rect: Rect,
-    points: [Pos2; 5],
+    points: [Pos2; 7],
 }
 
 pub(super) fn overlap(a: Rect, b: Rect) -> f32 {
@@ -173,9 +241,9 @@ fn suppress(mut boxes: Vec<Proposal>, threshold: f32) -> Vec<Proposal> {
     boxes.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
     let mut kept: Vec<Proposal> = Vec::new();
     for p in boxes {
-        if p.rect.is_positive() && !kept.iter().any(|k| k.class == p.class && overlap(k.rect, p.rect) > threshold) {
+        if p.rect.is_positive() && !kept.iter().any(|k| overlap(k.rect, p.rect) > threshold) {
             kept.push(p);
-            if kept.len() == 32 {
+            if kept.len() == 16 {
                 break;
             }
         }
@@ -201,11 +269,11 @@ impl Crop {
         self.origin + self.dx * x + vec2(-self.dx.y, self.dx.x) * y
     }
 
-    fn face(points: &[Pos2; 5]) -> Option<Self> {
+    fn face(points: &[Pos2]) -> Option<Self> {
         // Five standard SFace reference landmarks in its 112 px input.
         let reference = [pos2(38.2946, 51.6963), pos2(73.5318, 51.5014), pos2(56.0252, 71.7366), pos2(41.5493, 92.3655), pos2(70.7299, 92.2041)];
-        let centre = |p: &[Pos2; 5]| p.iter().fold(Vec2::ZERO, |v, p| v + p.to_vec2()) / 5.;
-        let (src, dst) = (centre(points), centre(&reference));
+        let centre = |p: &[Pos2]| p.iter().fold(Vec2::ZERO, |v, p| v + p.to_vec2()) / 5.;
+        let (src, dst) = (centre(&points[..5]), centre(&reference));
         let (mut dir, mut energy) = (Vec2::ZERO, 0.);
         for (p, r) in points.iter().zip(reference) {
             let (s, t) = (p.to_vec2() - src, r.to_vec2() - dst);
@@ -234,18 +302,19 @@ fn pixel(image: &ColorImage, p: Pos2) -> [f32; 3] {
 
 fn infer<'a>(net: &'a mut Session, image: &ColorImage, crop: Crop, size: usize) -> ort::Result<SessionOutputs<'a>> {
     let mut input = vec![0.; size * size * 3];
+    // MediaPipe's nets take a picture pixel by pixel, the others colour by colour.
+    let pixels = matches!(size, 192 | 224 | 256);
     for y in 0..size {
         for x in 0..size {
             let index = y * size + x;
             let [r, g, b] = pixel(image, crop.at(x as f32, y as f32));
+            if pixels {
+                input[index * 3..index * 3 + 3].copy_from_slice(&[r / 255., g / 255., b / 255.]);
+                continue;
+            }
             let channels = match size {
                 416 => [(b - 103.53) / 57.375, (g - 116.28) / 57.12, (r - 123.675) / 58.395],
                 640 => [b, g, r],
-                224 => [(r / 255. - 0.485) / 0.229, (g / 255. - 0.456) / 0.224, (b / 255. - 0.406) / 0.225],
-                256 => {
-                    input[index * 3..index * 3 + 3].copy_from_slice(&[r / 255., g / 255., b / 255.]);
-                    continue;
-                }
                 _ => [r, g, b],
             };
             for (k, v) in channels.into_iter().enumerate() {
@@ -253,12 +322,24 @@ fn infer<'a>(net: &'a mut Session, image: &ColorImage, crop: Crop, size: usize) 
             }
         }
     }
-    let dims = if size == 256 { [1, size, size, 3] } else { [1, 3, size, size] };
+    if pixels {
+        // (These nets learnt by daylight. What lies outside the picture is black and no measure.)
+        let (sum, n) = input.iter().filter(|v| **v > 0.).fold((0., 0u32), |(sum, n), v| (sum + v, n + 1));
+        let light = (0.43 * n as f32 / sum).min(4.);
+        if light > 1.2 {
+            input.iter_mut().for_each(|v| *v = (*v * light).min(1.));
+        }
+    }
+    let dims = if pixels { [1, size, size, 3] } else { [1, 3, size, size] };
     net.run(ort::inputs![Tensor::from_array((dims, input))?])
 }
 
 fn tensor<'a>(outputs: &'a SessionOutputs<'_>, index: usize) -> ort::Result<&'a [f32]> {
     Ok(outputs[index].try_extract_tensor::<f32>()?.1)
+}
+
+fn sigmoid(x: f32) -> f32 {
+    1. / (1. + (-x).exp())
 }
 
 fn distance(logits: &[f32]) -> f32 {
@@ -272,7 +353,8 @@ fn distance(logits: &[f32]) -> f32 {
     weighted / sum
 }
 
-fn objects(net: &mut Session, image: &ColorImage, bounds: Rect) -> ort::Result<Vec<Proposal>> {
+/// NanoDet, for the people alone (the first of its 80 classes).
+fn people(net: &mut Session, image: &ColorImage, bounds: Rect) -> ort::Result<Vec<Proposal>> {
     let crop = Crop::square(bounds, 416);
     let out = infer(net, image, crop, 416)?;
     let mut boxes = Vec::new();
@@ -280,21 +362,16 @@ fn objects(net: &mut Session, image: &ColorImage, bounds: Rect) -> ort::Result<V
         let classes = tensor(&out, layer)?;
         let offsets = tensor(&out, layer + 3)?;
         let stride = step as f32;
-        for (i, scores) in classes.chunks_exact(CLASSES.len()).enumerate() {
-            let mut class = 0;
-            for k in 1..scores.len() {
-                if scores[k] > scores[class] {
-                    class = k;
-                }
-            }
-            if scores[class] < 0.39 {
+        for (i, scores) in classes.chunks_exact(80).enumerate() {
+            let score = scores[0];
+            if score < 0.39 {
                 continue;
             }
             let x = ((i % (416 / step)) as f32 + 0.5) * stride - 0.5;
             let y = ((i / (416 / step)) as f32 + 0.5) * stride - 0.5;
             let [l, t, r, b] = [0, 8, 16, 24].map(|j| distance(&offsets[32 * i + j..32 * i + j + 8]) * stride);
             let rect = Rect::from_min_max(crop.at(x - l, y - t), crop.at(x + r, y + b)).intersect(bounds);
-            boxes.push(Proposal { class, score: scores[class], rect, points: [Pos2::ZERO; 5] });
+            boxes.push(Proposal { score, rect, points: Default::default() });
         }
     }
     Ok(suppress(boxes, 0.5))
@@ -316,154 +393,328 @@ fn faces(net: &mut Session, image: &ColorImage, bounds: Rect) -> ort::Result<Vec
             let (x, y) = ((i % (640 / step)) as f32, (i / (640 / step)) as f32);
             let centre = crop.at((x + offsets[i * 4]) * stride, (y + offsets[i * 4 + 1]) * stride);
             let size = vec2(offsets[i * 4 + 2].exp(), offsets[i * 4 + 3].exp()) * stride * crop.dx.x;
-            let rect = Rect::from_center_size(centre, size).intersect(bounds);
-            let points = std::array::from_fn(|j| crop.at((x + keys[i * 10 + j * 2]) * stride, (y + keys[i * 10 + j * 2 + 1]) * stride));
-            boxes.push(Proposal { class: 0, score, rect, points });
+            let mut points = [Pos2::ZERO; 7];
+            for (j, point) in points.iter_mut().take(5).enumerate() {
+                *point = crop.at((x + keys[i * 10 + j * 2]) * stride, (y + keys[i * 10 + j * 2 + 1]) * stride);
+            }
+            boxes.push(Proposal { score, rect: Rect::from_center_size(centre, size).intersect(bounds), points });
         }
     }
     Ok(suppress(boxes, 0.3))
 }
 
-// A bent leg with a horizontal thigh is evidence for sitting. Require the
-// hip and knee to be visible, so a desk hiding them gives no false posture.
-fn posture(landmarks: &[f32], confidence: f32) -> Option<bool> {
-    if confidence < 0.65 {
-        return None;
-    }
-    let point = |n: usize| {
-        let p = &landmarks[n * 5..n * 5 + 5];
-        (p[3] > 0.4 && p[4] > 0.4).then_some(pos2(p[0], p[1]))
-    };
-    let mut observed = None;
-    for side in 0..2 {
-        let (Some(shoulder), Some(hip), Some(knee)) = (point(11 + side), point(23 + side), point(25 + side)) else { continue };
-        let torso = hip - shoulder;
-        if torso.y < 15. {
+/// The palms in a square of the picture: each one's box and its seven points (the wrist first,
+/// the root of the middle finger third).
+fn palms(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Vec<Place>> {
+    let crop = place.crop(192);
+    let out = infer(net, image, crop, 192)?;
+    let (boxes, scores) = (tensor(&out, 0)?, tensor(&out, 1)?);
+    let mut found = Vec::new();
+    for (i, &score) in scores.iter().enumerate() {
+        let score = sigmoid(score);
+        if score < 0.6 {
             continue;
         }
-        let thigh = knee - hip;
-        let length = thigh.dot(torso) / torso.length_sq();
-        let standing = if length > 0.56 {
-            true
-        } else if (-0.25..0.37).contains(&length) {
-            false
-        } else {
-            continue;
-        };
-        if observed.is_some_and(|s| s != standing) {
-            return None;
-        }
-        observed = Some(standing);
+        // Two anchors in each square of a 24 grid, then six in each of a 12 grid.
+        let (cell, grid) = if i < 1152 { (i / 2, 24) } else { ((i - 1152) / 6, 12) };
+        let anchor = vec2((cell % grid) as f32 + 0.5, (cell / grid) as f32 + 0.5) * (192. / grid as f32);
+        let value = &boxes[i * 18..i * 18 + 18];
+        let at = |n: usize| pos2(anchor.x + value[n], anchor.y + value[n + 1]);
+        found.push(Proposal { score, rect: Rect::from_center_size(at(0), vec2(value[2], value[3])), points: std::array::from_fn(|k| at(4 + 2 * k)) });
     }
-    observed
+    Ok(suppress(found, 0.3)
+        .into_iter()
+        .map(|palm| {
+            let [centre, wrist, middle] = [palm.rect.center(), palm.points[0], palm.points[2]].map(|p| crop.at(p.x, p.y));
+            let up = (middle - wrist).normalized();
+            let size = palm.rect.size().max_elem() * crop.dx.length();
+            // The whole hand, fingers and all, from its palm (MediaPipe's own measures).
+            Place { centre: centre + up * size * 0.5, up, span: size * 2.6 }
+        })
+        .collect())
+}
+
+/// The hand at `place`, and where to look for it next time. None: there is none.
+fn hand(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Option<(Hand, Place)>> {
+    let crop = place.crop(224);
+    let out = infer(net, image, crop, 224)?;
+    let (flat, sure, right, solid) = (tensor(&out, 0)?, tensor(&out, 1)?[0], tensor(&out, 2)?[0], tensor(&out, 3)?);
+    if sure < 0.6 {
+        return Ok(None);
+    }
+    let points: [Pos2; 21] = std::array::from_fn(|i| crop.at(flat[i * 3], flat[i * 3 + 1]));
+    let solid = std::array::from_fn(|i| [solid[i * 3], solid[i * 3 + 1], solid[i * 3 + 2]]);
+    let up = (points[9] - points[0]).normalized();
+    let hand = Hand::read(points, &solid, right > 0.5);
+    let reach = Rect::from_points(&points);
+    let span = reach.size().max_elem().max(points[9].distance(points[0]) * 2.) * 1.7;
+    Ok(up.is_finite().then_some((hand, Place { centre: reach.center() + up * span * 0.04, up, span })))
+}
+
+/// The body at `place`, and where to look for it next time. None: there is none.
+fn body(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Option<(Body, Place)>> {
+    let crop = place.crop(256);
+    let out = infer(net, image, crop, 256)?;
+    let (points, sure) = (tensor(&out, 0)?, tensor(&out, 1)?[0]);
+    if sure < 0.5 {
+        return Ok(None);
+    }
+    let at = |n: usize| crop.at(points[n * 5], points[n * 5 + 1]);
+    let body = Body(std::array::from_fn(|n| (at(n), sigmoid(points[n * 5 + 3].min(points[n * 5 + 4])))));
+    // The last points but one: the middle of the body, and one straight above it on the circle
+    // that holds all of it.
+    let (middle, rim) = (at(33), at(34));
+    let next = Place { centre: middle, up: (rim - middle).normalized(), span: middle.distance(rim) * 2.5 };
+    Ok(Some((body, next)))
 }
 
 impl Engine {
     pub(super) fn load(dir: &Path) -> ort::Result<Self> {
         let env = crate::config::ort_env()?;
         let open = |i: usize| -> ort::Result<Session> {
-            let mut builder = crate::config::lean(Session::builder(env)?).with_intra_threads(1).unwrap_or_else(|e| e.recover());
-            let path = dir.join(MODELS[i].1);
-            if i == 4 {
-                // MobileNet's pooled features before the ImageNet classifier.
-                let bytes = std::fs::read(path).map_err(|e| ort::Error::new(e.to_string()))?;
-                let cut = crate::onnx_cut::cut(&bytes, &[], &[("464", crate::onnx_cut::F32)]).ok_or_else(|| ort::Error::new("Headset model output not found"))?;
-                builder.commit_from_memory(&cut)
-            } else {
-                builder.commit_from_file(path)
-            }
+            crate::config::lean(Session::builder(env)?).with_intra_threads(1).unwrap_or_else(|e| e.recover()).commit_from_file(dir.join(MODELS[i].1))
         };
-        Ok(Self { objects: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, headset: open(4)? })
+        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, palms: open(4)?, hand: open(5)?, things: open(6)? })
     }
 
-    pub(super) fn observe(&mut self, image: &ColorImage, detail: Option<(&str, usize)>) -> ort::Result<Vec<Detection>> {
-        let extent = vec2(image.width() as f32, image.height() as f32);
-        let bounds = Rect::from_min_size(Pos2::ZERO, extent);
-        let mut found = objects(&mut self.objects, image, bounds)?;
-        // A mouse on a large desk can be just a few model pixels. While
-        // looking for it, examine one overlapping tile per fresh frame.
-        if let Some((label, tile)) = detail.filter(|(label, _)| !found.iter().any(|p| CLASSES[p.class] == *label && p.score >= 0.46)) {
-            let size = extent * vec2(0.48, 0.64);
-            let origin = (extent - size) * vec2((tile % 3) as f32 * 0.5, (tile / 3 % 2) as f32);
-            let part = Rect::from_min_size(origin.to_pos2(), size);
-            for p in objects(&mut self.objects, image, part)? {
-                if CLASSES[p.class] == label && p.score > 0.48 && part.expand(0.01).contains_rect(p.rect.expand(2.0).intersect(bounds)) {
-                    found.retain(|q| q.class != p.class || overlap(q.rect, p.rect) < 0.25);
-                    found.push(p);
+    /// The hands he is following and nothing else: 4 ms each, so a hand that steers is read in
+    /// every picture. They are looked for again (among `people`) once none is left.
+    pub(super) fn follow(&mut self, image: &ColorImage, people: &[Person], found: &mut Found) -> ort::Result<Vec<Hand>> {
+        let mut read = Vec::new();
+        for place in std::mem::take(&mut found.hands) {
+            self.hand(image, place, &mut read)?;
+        }
+        if read.is_empty() {
+            return self.hands(image, people, false, &mut found.hands);
+        }
+        let (hands, places) = read.into_iter().unzip();
+        found.hands = places;
+        Ok(hands)
+    }
+
+    pub(super) fn look(&mut self, image: &ColorImage, want: Want, found: &mut Found) -> ort::Result<Look> {
+        let size = vec2(image.width() as f32, image.height() as f32);
+        let bounds = Rect::from_min_size(Pos2::ZERO, size);
+        if dark(image) {
+            *found = Found::default();
+            return Ok(Look { size, dark: true, ..Look::default() });
+        }
+        let mut seen: Vec<Person> = people(&mut self.people, image, bounds)?.into_iter().map(|p| Person { rect: p.rect, score: p.score, face: None, print: Vec::new(), body: None }).collect();
+        for face in faces(&mut self.faces, image, bounds)?.into_iter().take(6) {
+            let at = face.rect.center();
+            let whose = seen.iter().enumerate().filter(|(_, p)| p.face.is_none() && p.rect.contains(at)).min_by(|(_, a), (_, b)| a.rect.area().total_cmp(&b.rect.area())).map(|(i, _)| i);
+            let i = whose.unwrap_or_else(|| {
+                // A face alone, close to the camera: the head and the shoulders about it.
+                let (w, h) = (face.rect.width(), face.rect.height());
+                let rect = Rect::from_min_max(face.rect.min - vec2(w * 0.8, h * 0.5), face.rect.max + vec2(w * 0.8, h * 1.5)).intersect(bounds);
+                seen.push(Person { rect, score: face.score, face: None, print: Vec::new(), body: None });
+                seen.len() - 1
+            });
+            seen[i].face = Some(face.rect);
+            if let Some(aligned) = Crop::face(&face.points).filter(|_| want.names) {
+                let output = infer(&mut self.identity, image, aligned, 112)?;
+                seen[i].print = normalised(tensor(&output, 0)?.to_vec());
+            }
+        }
+        let known = std::mem::take(&mut found.bodies);
+        for person in seen.iter_mut().take(4) {
+            let guess = person.stands();
+            let place = known.iter().find(|p| p.near(&guess)).copied();
+            let mut read = body(&mut self.pose, image, place.unwrap_or(guess))?;
+            if let (None, Some((_, better))) = (place, &read) {
+                // (The first guess is rough. The second look stands where the first one points.)
+                read = body(&mut self.pose, image, *better)?.or(read);
+            }
+            if let Some((body, next)) = read.filter(|(_, next)| next.span.is_finite() && next.span > 40.) {
+                person.body = Some(body);
+                found.bodies.push(next);
+            }
+        }
+        let hands = match want.hands {
+            Hands::None => Vec::new(),
+            hands => self.hands(image, &seen, hands == Hands::All, &mut found.hands)?,
+        };
+        Ok(Look { size, people: seen, hands, dark: false })
+    }
+
+    /// The hands: those of the last look where they were, then what else shows itself about each
+    /// head. (In the whole picture a hand across the room is too small to be found: of 98 raised
+    /// ones 21, about the head 50 of the 50 whose face he saw.) The whole picture as well when
+    /// one is asked for, or nobody is there but perhaps a hand held into the camera.
+    fn hands(&mut self, image: &ColorImage, people: &[Person], all: bool, known: &mut Vec<Place>) -> ort::Result<Vec<Hand>> {
+        let mut read = Vec::new();
+        for place in std::mem::take(known) {
+            self.hand(image, place, &mut read)?;
+        }
+        let size = vec2(image.width() as f32, image.height() as f32);
+        let mut about: Vec<Place> = people.iter().take(3).map(Person::reach).collect();
+        if all || about.is_empty() {
+            about.push(Place::upright((size * 0.5).to_pos2(), size.max_elem()));
+        }
+        for place in about {
+            if read.len() < if all { 4 } else { 2 } {
+                for palm in palms(&mut self.palms, image, place)? {
+                    self.hand(image, palm, &mut read)?;
                 }
             }
         }
-        let faces = faces(&mut self.faces, image, bounds)?;
-        let mut detections: Vec<_> = found.into_iter()
-            .map(|p| Detection { label: CLASSES[p.class], rect: p.rect, score: p.score, face: Vec::new(), headset: Vec::new(), standing: None, eye_level: None }).collect();
-        for face in faces.iter().take(6) {
-            let at = face.rect.center();
-            let index = detections
-                .iter()
-                .enumerate()
-                .filter(|(_, d)| d.label == "person" && d.eye_level.is_none() && d.rect.contains(at))
-                .min_by(|(_, a), (_, b)| a.rect.area().total_cmp(&b.rect.area()))
-                .map(|(i, _)| i)
-                .unwrap_or_else(|| {
-                    detections.push(Detection { label: "person", rect: face.rect, score: face.score, face: Vec::new(), headset: Vec::new(), standing: None, eye_level: None });
-                    detections.len() - 1
-                });
-            let d = &mut detections[index];
-            d.eye_level = Some(at.y / extent.y);
-            let Some(aligned) = Crop::face(&face.points) else { continue };
-            let output = infer(&mut self.identity, image, aligned, 112)?;
-            d.face = normalised(tensor(&output, 0)?.to_vec());
-            // Include the band and both ear cups, high above the eye line.
-            let head = Crop { origin: aligned.at(-25., -42.), dx: aligned.dx * (162. / 224.) };
-            if bounds.contains(head.at(28., 28.)) && bounds.contains(head.at(196., 180.)) {
-                let output = infer(&mut self.headset, image, head, 224)?;
-                d.headset = normalised(tensor(&output, 0)?.to_vec());
+        let (hands, places) = read.into_iter().unzip();
+        *known = places;
+        Ok(hands)
+    }
+
+    fn hand(&mut self, image: &ColorImage, place: Place, read: &mut Vec<(Hand, Place)>) -> ort::Result<()> {
+        let known = |place: &Place, read: &[(Hand, Place)]| read.iter().any(|(_, p)| p.near(place));
+        if read.len() < 4 && !known(&place, read) {
+            if let Some((hand, next)) = hand(&mut self.hand, image, place)?.filter(|(_, next)| !known(next, read)) {
+                read.push((hand, next));
             }
         }
-        for d in detections.iter_mut().filter(|d| d.label == "person").take(4) {
-            let crop = Crop::square(d.rect.expand(d.rect.height() * 0.13), 256);
-            let out = infer(&mut self.pose, image, crop, 256)?;
-            d.standing = posture(tensor(&out, 0)?, tensor(&out, 1)?[0]);
+        Ok(())
+    }
+
+    /// The things in this part of the picture.
+    pub(super) fn things(&mut self, image: &ColorImage, part: Rect, [w, h]: [usize; 2]) -> ort::Result<Vec<Thing>> {
+        let mut input = vec![0.; w * h * 3];
+        let step = part.size() / vec2(w as f32, h as f32);
+        for y in 0..h {
+            for x in 0..w {
+                let colour = pixel(image, part.min + vec2(x as f32 + 0.5, y as f32 + 0.5) * step - vec2(0.5, 0.5));
+                for (k, v) in colour.into_iter().enumerate() {
+                    input[k * w * h + y * w + x] = v / 255.;
+                }
+            }
         }
-        for d in &mut detections {
-            d.rect = Rect::from_min_max((d.rect.min.to_vec2() / extent).to_pos2(), (d.rect.max.to_vec2() / extent).to_pos2());
+        let out = self.things.run(ort::inputs![Tensor::from_array(([1, 3, h, w], input))?])?;
+        let (scores, boxes) = (tensor(&out, 0)?, tensor(&out, 1)?);
+        let kinds = THINGS.len();
+        let mut found: Vec<Thing> = Vec::new();
+        for (scores, at) in scores.chunks_exact(kinds).zip(boxes.chunks_exact(4)) {
+            let Some((kind, score)) = scores.iter().enumerate().skip(1).max_by(|a, b| a.1.total_cmp(b.1)) else { continue };
+            let score = sigmoid(*score);
+            if score > 0.3 {
+                let rect = Rect::from_center_size(part.min + vec2(at[0], at[1]) * part.size(), vec2(at[2], at[3]) * part.size());
+                found.push(Thing { name: THINGS[kind][0], rect: rect.intersect(part), score });
+            }
         }
-        Ok(detections)
+        found.sort_unstable_by(|a, b| b.score.total_cmp(&a.score));
+        let mut kept: Vec<Thing> = Vec::new();
+        for thing in found {
+            // (The same thing under a second name, or twice, or a part of it: one cup of a
+            // headset. Someone behind someone else is no part of them.)
+            let same = |k: &Thing| {
+                let both = k.rect.intersect(thing.rect);
+                let part = both.is_positive() && both.area() > 0.75 * k.rect.area().min(thing.rect.area());
+                overlap(k.rect, thing.rect) > if k.name == thing.name { 0.5 } else { 0.8 } || part && k.name == thing.name && thing.name != PERSON
+            };
+            if thing.rect.is_positive() && !kept.iter().any(same) {
+                kept.push(thing);
+            }
+        }
+        Ok(kept)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn room_vision_rejects_occlusion_and_ambiguous_postures() {
-        let mut p = [0.; 195];
-        for (index, y) in [(11, 40.), (23, 110.), (25, 175.)] {
-            p[index * 5..index * 5 + 5].copy_from_slice(&[80., y, 0., 5., 4.]);
+impl Person {
+    /// Where the whole body stands, though the desk or the edge of the picture hides the lower
+    /// half.
+    fn stands(&self) -> Place {
+        match self.face {
+            Some(face) => Place::upright(face.center() + vec2(0., face.height() * 2.9), face.height() * 9.6),
+            None => {
+                let tall = self.rect.height().max(self.rect.width() * 2.6);
+                Place::upright(pos2(self.rect.center().x, self.rect.top() + tall * 0.53), tall * 1.25)
+            }
         }
-        assert_eq!(posture(&p, 0.96), Some(true));
-        p[126] = 115.;
-        assert_eq!(posture(&p, 0.96), Some(false));
-        p[126] = 141.;
-        assert_eq!(posture(&p, 0.96), None);
-        p[126] = 175.;
-        p[128] = -6.;
-        assert_eq!(posture(&p, 0.96), None);
-        assert_eq!(posture(&p, 0.22), None);
-        assert_eq!(overlap(Rect::from_min_size(pos2(0., 0.), Vec2::splat(1.)), Rect::from_min_size(pos2(3., 3.), Vec2::splat(1.))), 0.);
     }
 
-    #[test]
-    fn room_vision_letterboxes_and_aligns_without_stretching() {
-        let rect = Rect::from_min_size(Pos2::ZERO, vec2(1280., 720.));
-        let crop = Crop::square(rect, 640);
-        assert_eq!(crop.at(320., 320.), rect.center());
-        assert_eq!(crop.at(640., 500.), rect.max);
-        assert!(Crop::face(&[Pos2::ZERO; 5]).is_none());
-        let points = [pos2(38.2946, 51.6963), pos2(73.5318, 51.5014), pos2(56.0252, 71.7366), pos2(41.5493, 92.3655), pos2(70.7299, 92.2041)];
-        let rotate = |p: Pos2| pos2(500. - 2. * p.y, 100. + 2. * p.x);
-        let crop = Crop::face(&points.map(rotate)).unwrap();
-        assert!((crop.at(64., 72.) - rotate(pos2(64., 72.))).length() < 0.01);
-        assert!((distance(&[0.; 8]) - 3.5).abs() < 0.01);
+    /// The head with room for what is worn on it: a square of three faces.
+    pub(super) fn head(&self) -> Rect {
+        let (centre, face) = match (self.face, &self.body) {
+            (Some(face), _) => (face.center(), face.height()),
+            // (From the ears and the nose of the body: turned aside, he shows no face.)
+            (_, Some(body)) => {
+                let ears = body.0[7].0 + (body.0[8].0 - body.0[7].0) * 0.5;
+                let neck = body.shoulders().map_or(self.rect.width() * 0.3, |(neck, _)| neck.distance(ears));
+                (ears, neck * 1.1)
+            }
+            _ => (pos2(self.rect.center().x, self.rect.top() + self.rect.width() * 0.3), self.rect.width() * 0.45),
+        };
+        Rect::from_center_size(centre, Vec2::splat(face * 3.))
     }
+
+    /// A hand is at his head: perhaps he puts his headset on or takes it off.
+    pub(super) fn hand_at_head(&self) -> bool {
+        let head = self.head();
+        self.body.as_ref().is_some_and(|body| [15, 16].into_iter().filter_map(|wrist| body.point(wrist)).any(|wrist| head.contains(wrist)))
+    }
+
+    /// Where a raised hand would be.
+    fn reach(&self) -> Place {
+        match self.face {
+            Some(face) => Place::upright(face.center() + vec2(0., face.height() * 0.9), face.height() * 5.),
+            None => Place::upright(pos2(self.rect.center().x, self.rect.top() + self.rect.width() * 0.6), self.rect.width() * 1.7),
+        }
+    }
+}
+
+/// How bright the picture is as a whole (0 to 255).
+fn brightness(image: &ColorImage) -> u32 {
+    let step = (image.pixels.len() / 4096).max(1);
+    let (mut sum, mut n) = (0u32, 0u32);
+    for p in image.pixels.iter().step_by(step) {
+        sum += u32::from(p.r()) + 2 * u32::from(p.g()) + u32::from(p.b());
+        n += 4;
+    }
+    sum / n.max(1)
+}
+
+/// Whether next to nothing can be told apart: the light is out, or the lens is covered.
+fn dark(image: &ColorImage) -> bool {
+    brightness(image) < 9
+}
+
+/// The picture as he looks at it. In the evening a webcam's is dark and full of grain: then
+/// every point is the middle of the nine about it. (Of 84 raised hands by such light he found
+/// 36. With this and the light `infer` adds it is 71, by day 79.)
+pub(super) fn calm(image: &ColorImage) -> Cow<'_, ColorImage> {
+    let [w, h] = image.size;
+    if w < 3 || h < 3 || brightness(image) > 70 {
+        return Cow::Borrowed(image);
+    }
+    // (The sums of three points in a row, for the three rows about the one being written.)
+    let mut rows: [Vec<[u16; 3]>; 3] = Default::default();
+    let add = |rows: &mut [Vec<[u16; 3]>; 3], y: usize| {
+        let row = &mut rows[y % 3];
+        row.clear();
+        row.extend(image.pixels[y * w..(y + 1) * w].windows(3).map(|p| std::array::from_fn(|k| p.iter().map(|p| u16::from(p[k])).sum())));
+    };
+    (add(&mut rows, 0), add(&mut rows, 1));
+    let mut calm = image.clone();
+    for y in 1..h - 1 {
+        add(&mut rows, y + 1);
+        for (x, p) in calm.pixels[y * w + 1..(y + 1) * w - 1].iter_mut().enumerate() {
+            let [r, g, b]: [u8; 3] = std::array::from_fn(|k| ((rows[0][x][k] + rows[1][x][k] + rows[2][x][k]) / 9) as u8);
+            *p = Color32::from_rgb(r, g, b);
+        }
+    }
+    Cow::Owned(calm)
+}
+
+/// The brightness of 32 by 18 squares of the picture: what two pictures are compared by before
+/// a look is spent on the second.
+pub(super) fn outline(image: &ColorImage) -> Vec<u8> {
+    let [w, h] = image.size;
+    let mut squares = Vec::with_capacity(32 * 18);
+    for y in 0..18 {
+        for x in 0..32 {
+            let mut sum = 0u32;
+            for i in 0..64 {
+                let (px, py) = ((x * 8 + i % 8) * w / 256, (y * 8 + i / 8) * h / 144);
+                sum += u32::from(image.pixels[py * w + px].g());
+            }
+            squares.push((sum / 64) as u8);
+        }
+    }
+    squares
 }

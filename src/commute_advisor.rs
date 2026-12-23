@@ -398,7 +398,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
                 if leave < now { " — that is already past, Sir is running late" } else { "" }
             ));
             if a.school && target.is_none() {
-                out.push_str("\n(No school address saved: say \"set my school to <address>\" for real travel times.)");
+                out.push_str("\n(No school address is saved, so the travel time is an estimate.)");
             }
         }
         None if wants_school && day != today => out.push_str(&format!("\nNo lessons found for {} (no WebUntis lessons, or all cancelled).", crate::pim::spoken_day(day, today))),

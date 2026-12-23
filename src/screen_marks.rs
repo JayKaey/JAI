@@ -100,7 +100,7 @@ pub fn show(ctx: &egui::Context) {
         now
     };
     if dress_now {
-        dress();
+        dress(TITLE);
     }
     ctx.request_repaint_after(Duration::from_millis(16));
 }
@@ -157,31 +157,32 @@ fn underlines(p: &Painter, boxes: &[Rect], t: f32, fade: f32) {
     }
 }
 
+/// Lays the window called `title` over everything; clicks go through it.
 #[cfg(windows)]
-fn dress() {
-    crate::win32::run_detached(|| match crate::win32::own_window(TITLE) {
+pub fn dress(title: &'static str) {
+    crate::win32::run_detached(move || match crate::win32::own_window(title) {
         Some(hwnd) => match crate::win32::make_overlay(hwnd, 255) {
             // (Its black is see-through; what is drawn is solid.)
             Ok(()) => crate::win32_desktop::key_black(hwnd, true),
-            Err(why) => tracing::warn!("[SCREEN] The marks' window could not be made an overlay: {why}"),
+            Err(why) => tracing::warn!("[SCREEN] {title} could not be made an overlay: {why}"),
         },
-        None => tracing::warn!("[SCREEN] The marks have no window of their own"),
+        None => tracing::warn!("[SCREEN] {title} has no window of its own"),
     });
 }
 
 /// Linux: over every window, letting clicks through, off the task manager (its black is
 /// see-through where the compositor draws windows' own alpha, as KWin does).
 #[cfg(not(windows))]
-fn dress() {
-    match crate::x11::own_window(TITLE) {
+pub fn dress(title: &'static str) {
+    match crate::x11::own_window(title) {
         Some(hwnd) => {
             crate::x11::topmost(hwnd, true);
             crate::x11::skip_taskbar(hwnd, true);
             if let Err(why) = crate::x11::click_through(hwnd, true) {
-                tracing::warn!("[SCREEN] The marks' window takes clicks still: {why}");
+                tracing::warn!("[SCREEN] {title} takes clicks still: {why}");
             }
         }
-        None => tracing::warn!("[SCREEN] The marks have no window of their own"),
+        None => tracing::warn!("[SCREEN] {title} has no window of its own"),
     }
 }
 

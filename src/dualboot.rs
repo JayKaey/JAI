@@ -472,7 +472,7 @@ fn report(facts: &Facts, iso: &Result<Option<Iso>, String>) -> (String, String) 
     }
     let mut to_do = Vec::new();
     if room < NEEDS {
-        to_do.push(format!("there are {} GB free after C: of the 40 it needs, so say: make room for J.A.I.OS", room / GIB));
+        to_do.push(format!("there are {} GB free after C: of the 40 it needs", room / GIB));
     }
     if facts.fast_startup == Some(true) {
         to_do.push("Fast Startup is on and should be off".to_string());
@@ -675,7 +675,7 @@ mod tests {
         let before = Facts { unallocated: Some(GIB / 2), fast_startup: Some(true), bitlocker: Some(false), ..ready.clone() };
         let (rows, line) = report(&before, &Ok(None));
         assert!(rows.contains("ROOM AFTER C:   0 GB of the 40 it needs") && rows.contains("FAST STARTUP    on: should be off for a dual boot") && rows.contains("INSTALL IMAGE   none released yet"), "{rows}");
-        assert_eq!(line, "Nearly, Sir: there are 0 GB free after C: of the 40 it needs, so say: make room for J.A.I.OS; and Fast Startup is on and should be off. There is no J.A.I.OS release on GitHub yet.");
+        assert_eq!(line, "Nearly, Sir: there are 0 GB free after C: of the 40 it needs; and Fast Startup is on and should be off. There is no J.A.I.OS release on GitHub yet.");
         // An old PC: what cannot be helped comes first.
         let old = Facts { uefi: Some(false), secure_boot: Some(false), gpt: Some(false), ..before };
         let (rows, line) = report(&old, &Err("offline".into()));

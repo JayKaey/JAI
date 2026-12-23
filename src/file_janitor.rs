@@ -177,12 +177,12 @@ impl Janitor {
     pub async fn tool(&self, tools: &ToolContext, args: &Value) -> Result<String, String> {
         let action = str_arg(args, &["action"]).unwrap_or("").to_lowercase();
         if action == "apply" || action == "confirm" {
-            let plan = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("There's no cleanup preview to apply, Sir; ask me to clean up a folder first.")?;
+            let plan = self.pending.lock().unwrap_or_else(|e| e.into_inner()).take().ok_or("There's no cleanup preview to apply, Sir.")?;
             let (moved, failed) = self.apply(&plan)?;
             tools.focus.clear_offer();
             return Ok(spoken(
                 format!("Moved {moved} files in {}.{}", plan.folder.display(), if failed.is_empty() { String::new() } else { format!(" Skipped: {}", failed.join("; ")) }),
-                format!("Done, Sir. {moved} files are filed away{}. Say \"undo the cleanup\" if you want them back.", if failed.is_empty() { String::new() } else { format!(", {} were in use", failed.len()) }),
+                format!("Done, Sir. {moved} files are filed away{}.", if failed.is_empty() { String::new() } else { format!(", {} were in use", failed.len()) }),
             ));
         }
         let folder = resolve_folder(str_arg(args, &["target_folder", "folder", "path"]).unwrap_or("downloads")).ok_or("I can't find that folder, Sir.")?;
@@ -200,7 +200,7 @@ impl Janitor {
         if !bool_arg(args, "dry_run_first", true) {
             let (moved, _) = self.apply(&p)?;
             self.card(tools, &p, "File Janitor — done");
-            return Ok(spoken(format!("Moved {moved} files into {} folders in {}.", by.len(), folder.display()), format!("Done, Sir: {moved} files sorted into {} folders. Say \"undo the cleanup\" to reverse it.", by.len())));
+            return Ok(spoken(format!("Moved {moved} files into {} folders in {}.", by.len(), folder.display()), format!("Done, Sir: {moved} files sorted into {} folders.", by.len())));
         }
         let md = self.card(tools, &p, "File Janitor — preview");
         let n = p.moves.len();

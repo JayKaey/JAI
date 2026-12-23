@@ -137,7 +137,7 @@ pub fn sentence(items: &[Item]) -> String {
     if blocks.is_empty() {
         format!("{held}, Sir, and I find no free gap to fill.")
     } else {
-        format!("{held}, Sir; I propose {}. Say \"accept the plan\" and I will set the reminders.", blocks.join(", "))
+        format!("{held}, Sir; I propose {}. Shall I set the reminders?", blocks.join(", "))
     }
 }
 
@@ -185,7 +185,7 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
     if args["action"].as_str() == Some("accept") {
         let items = std::mem::take(&mut *pending());
         if items.is_empty() {
-            return Err("There is no plan to accept, Sir. Say \"plan my day\" first.".into());
+            return Err("There is no plan to accept, Sir.".into());
         }
         return match accept(&items, &ctx.reminders, now) {
             0 => Ok(say("The plan's blocks are all past.", "Those blocks have all begun already, Sir; nothing left to remind you of.")),
@@ -196,6 +196,10 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
     crate::kit::show_text(CARD, "PLAN // TODAY", &lines(&items), [460.0, 90.0 + 22.0 * items.len().max(2) as f32]);
     let text = if items.is_empty() { "Nothing is planned and nothing is free before the evening.".to_string() } else { lines(&items) };
     let spoken = if items.is_empty() { "Your day holds nothing, Sir, and the evening is near.".to_string() } else { sentence(&items) };
+    if items.iter().any(|i| i.kind == Kind::Block) {
+        // "Yes" sets them.
+        ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({"action": "accept"}), terminate: None });
+    }
     *pending() = items;
     Ok(say(text, spoken))
 }
@@ -273,7 +277,7 @@ mod tests {
         assert!(plan(&Inputs::default(), t(20, 50)).is_empty());
         let free = plan(&Inputs { cards_due: 0, ..Default::default() }, t(9, 0));
         assert_eq!(free.iter().map(|i| i.label.as_str()).collect::<Vec<_>>(), ["Focus block", "Walk or stretch"]);
-        assert!(sentence(&free).contains("focus block at 09:00") && sentence(&free).contains("accept the plan"));
+        assert!(sentence(&free).contains("focus block at 09:00") && sentence(&free).ends_with("Shall I set the reminders?"));
     }
 
     #[test]

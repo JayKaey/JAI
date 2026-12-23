@@ -679,7 +679,7 @@ impl Jai {
         }
         let window = self.inner.controls.window_remaining_ms();
         if lifecycle::is_sleeping() {
-            self.set_state("idle", "Sleeping — say \"JAI, wake up\"");
+            self.set_state("idle", "Sleeping");
         } else if window > 0 {
             self.set_state("listening", "Conversation window open — speak without the wake word");
         } else if self.inner.controls.wake_word_required.load(Ordering::Relaxed) {
@@ -812,6 +812,7 @@ impl Jai {
                     Ok(crate::stark::StarkEvent::Arrived { distance_m }) => app.arrival_protocol(distance_m).await,
                     Ok(crate::stark::StarkEvent::RunMacro { name, steps, quiet }) => app.run_macro(name, steps, quiet),
                     Ok(crate::stark::StarkEvent::Say(line)) => app.speak_when_free(line, Trigger::System),
+                    Ok(crate::stark::StarkEvent::Hush) => app.interrupt("a raised hand"),
                     Err(broadcast::error::RecvError::Lagged(_)) => {}
                     Err(broadcast::error::RecvError::Closed) => break,
                 }
@@ -1303,7 +1304,7 @@ impl Jai {
         if let Some(print) = crate::speaker_id::gather(db, clip, speech_ms, true) {
             crate::hud_feel::set_voice_known(true);
             info!("[VOICE] Sir's voice print was gathered from {} orders given by name (a voice is his from a likeness of {:.2})", print.clips, print.threshold);
-            crate::hud_notify::record("I know your voice now, Sir, from the orders you gave me. I answer to you alone; say \u{201C}listen to everyone\u{201D} to change that.", false);
+            crate::hud_notify::record("I know your voice now, Sir, from the orders you gave me. I answer to you alone.", false);
         }
     }
 
@@ -3301,7 +3302,7 @@ async fn foreground_context() -> (bool, bool) {
     crate::kde::blocking(|| {
         let process = crate::platform::foreground_process().unwrap_or_default();
         let own = process.to_lowercase().starts_with("jai");
-        (own, !own && (crate::ears::is_game_or_voice_chat(&process) || crate::platform::foreground_is_fullscreen()))
+        (own, !own && (crate::ears::is_game_or_voice_chat(&process) || crate::hud_feel::game_in_front() || crate::platform::foreground_is_fullscreen()))
     })
     .await
     .unwrap_or((false, false))

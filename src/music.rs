@@ -2468,6 +2468,11 @@ pub async fn now_playing() -> Option<NowPlaying> {
     sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")))
 }
 
+/// Pauses the player that plays `what`, and no other.
+pub(crate) async fn pause_one(what: &NowPlaying) -> bool {
+    control_session(Some(what.app.to_lowercase()), SessionOp::Pause).await.is_ok_and(|done| done.is_some_and(|s| !s.playing))
+}
+
 /// "I'm back" may resume only the same item we paused, never the default player.
 pub(crate) async fn resume_unchanged(before: &NowPlaying) -> bool {
     let app = before.app.to_lowercase();

@@ -1252,7 +1252,7 @@ pub fn spoken_ack(args: &Value, now: &InterfaceSettings) -> String {
     }
     if let Some(spot) = text(&["orb_board_position", "emblem_position"]) {
         if now.orb_aside {
-            return "Out of your way, Sir. Say the word and I come back.".into();
+            return "Out of your way, Sir.".into();
         }
         if matches!(orb_move(spot), Some(OrbMove::Home)) {
             return "Back in the middle, Sir.".into();
@@ -2023,7 +2023,7 @@ mod tests {
         // "Move out of the way": the emblem docks until it is called back or put somewhere.
         let aside = configure(&now, &json!({"orb_board_position": "aside"})).unwrap().settings;
         assert!(aside.orb_aside && aside.orb_board_pos.is_none());
-        assert_eq!(spoken_ack(&json!({"orb_board_position": "aside"}), &aside), "Out of your way, Sir. Say the word and I come back.");
+        assert_eq!(spoken_ack(&json!({"orb_board_position": "aside"}), &aside), "Out of your way, Sir.");
         let returned = configure(&aside, &json!({"orb_board_position": "center"})).unwrap().settings;
         assert!(!returned.orb_aside);
         assert_eq!(spoken_ack(&json!({"orb_board_position": "center"}), &returned), "Back in the middle, Sir.");

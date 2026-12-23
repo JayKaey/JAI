@@ -1526,7 +1526,7 @@ fn edit(args: &Value) -> Result<String, String> {
         (s.base.is_some(), s.phase == Phase::Working)
     };
     if !is_open() || (!has_model && !working) {
-        return Ok(reply("Nothing is in the 3D studio.", "There's nothing in the studio yet, Sir. Tell me what to render."));
+        return Ok(reply("Nothing is in the 3D studio.", "There's nothing in the studio yet, Sir."));
     }
     let mut said: Vec<String> = Vec::new();
     let mut problems: Vec<String> = Vec::new();
@@ -1787,7 +1787,7 @@ fn edited_model() -> Option<(Model, String, bool)> {
 
 async fn export(args: &Value) -> Result<String, String> {
     let Some((model, title, planet)) = edited_model() else {
-        return Ok(reply("Nothing is in the 3D studio.", "There's nothing to save yet, Sir. Tell me what to render first."));
+        return Ok(reply("Nothing is in the 3D studio.", "There's nothing to save yet, Sir."));
     };
     let format = str_arg(args, "format").unwrap_or("stl").to_ascii_lowercase();
     let size = model.size_m();
@@ -1958,7 +1958,7 @@ async fn enhance(ctx: &ToolContext) -> Result<String, String> {
         (s.query.clone(), s.level, s.doc.clone(), s.edits.clone(), s.view.look, s.base.is_some() && is_open())
     };
     if !ready {
-        return Ok(reply("Nothing is in the 3D studio.", "There's nothing to refine yet, Sir. Tell me what to render first."));
+        return Ok(reply("Nothing is in the 3D studio.", "There's nothing to refine yet, Sir."));
     }
     if let Some(entry) = scene3d::lookup(&query).filter(|e| matches!(e.kind, scene3d::Kind::Detailed(_))) {
         if level >= scene3d::MAX_LEVEL {
@@ -1979,7 +1979,7 @@ async fn enhance(ctx: &ToolContext) -> Result<String, String> {
         return Ok(reply(format!("3D studio: the {} at detail level {next} of {} ({} triangles).", entry.key, scene3d::MAX_LEVEL, triangles), "More detail, Sir."));
     }
     let Some(doc) = doc else {
-        return Ok(reply("This model came from a file or Sketchfab and is shown in full.", "That one is already shown in full detail, Sir. I can compose my own, more detailed version if you name it again."));
+        return Ok(reply("This model came from a file or Sketchfab and is shown in full.", "That one is already shown in full detail, Sir."));
     };
     let base = scene3d::doc_json(&doc);
     let (llm, job) = (ctx.pim.llm().cloned(), studio().job);
@@ -2640,7 +2640,7 @@ async fn open_builtin(entry: &'static scene3d::Entry, args: &Value) -> Result<St
     deliver(job, model, Delivery { source: if photo { "Built-in · NASA Blue Marble".into() } else { "Built-in".into() }, planet, title: Some(title.clone()), doc: kept, ..Delivery::default() });
     let extra = apply_open_extras(args);
     let spoken = format!("Here's {}, Sir.", with_article(&if planet.is_some() { title.clone() } else { title.to_lowercase() }));
-    Ok(reply(format!("3D studio: {title} (built-in){extra}. Drag to turn it, scroll to zoom; say \"make it gold\" or \"hologram mode\"."), spoken))
+    Ok(reply(format!("3D studio: {title} (built-in){extra}."), spoken))
 }
 
 /// "a" or "an" ("the" for the one-of-a-kind, nothing for a planet's name).

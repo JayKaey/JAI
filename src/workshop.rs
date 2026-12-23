@@ -722,7 +722,7 @@ fn start(ctx: &ToolContext, task: &str, folder: Option<PathBuf>, plan_only: bool
     let cfg = ctx.config.snapshot();
     if lock(&CONTROL).running {
         let current = view(|v| v.task.clone());
-        return format!("I'm still at work on '{}', Sir. Say \"stop the job\" first, or add to it with \"also …\".", crate::crash_guard::clip(&current, 60));
+        return format!("I'm still at work on '{}', Sir. One job at a time.", crate::crash_guard::clip(&current, 60));
     }
     let Some(model) = model(&cfg) else {
         return "This device has too little memory for my workshop, Sir.".into();
@@ -1009,7 +1009,7 @@ fn finish(ctx: &ToolContext, job: Job, result: Result<String, String>) {
     let (status, report) = match result {
         Ok(text) if !text.is_empty() => ("DONE", text),
         Ok(_) => ("DONE", "Done, Sir.".to_string()),
-        Err(_) if stopped => ("STOPPED", format!("Stopped, Sir.{}", if job.written.is_empty() { "" } else { " \"Undo that\" takes back what I changed." })),
+        Err(_) if stopped => ("STOPPED", format!("Stopped, Sir.{}", if job.written.is_empty() { "" } else { " What I had changed by then is still in place." })),
         Err(e) => ("FAILED", format!("My workshop ran into trouble, Sir: {e}")),
     };
     info!("[WORKSHOP] {status} after {} steps: {}", job.steps, crate::crash_guard::clip(&report, 120));

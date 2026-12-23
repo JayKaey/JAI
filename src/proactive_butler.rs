@@ -543,7 +543,7 @@ mod tests {
         let browser_only = integration_trouble("itslearning", "the sign-in works only in a browser now: it stopped at an unexpected page on eu1.itslearning.com", site);
         assert!(browser_only.body.contains("at its own page") && !browser_only.body.contains("eu1"), "{}", browser_only.body);
         assert_eq!(browser_only.fixes[0].args, json!({ "service_name": "itslearning", "action": "sign_in" }));
-        let password = integration_trouble("itslearning", "itslearning needs you to sign in once: say \"log into itslearning\"", site);
+        let password = integration_trouble("itslearning", "itslearning needs you to sign in once", site);
         assert_eq!((password.body.as_str(), password.fixes[0].tool), ("itslearning needs you to sign in once.", "configure_productivity_service"));
         let down = integration_trouble("Email", "imap.example.com: connection timed out", None);
         assert!(down.fixes.is_empty() && down.body.contains("didn't answer"), "{}", down.body);

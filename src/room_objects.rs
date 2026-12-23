@@ -1,6 +1,9 @@
 //! Pick a useful live view, and keep only the latest unambiguous place
 //! for each object class. A remembered location never feeds the overlay.
-use super::{vision::CLASSES, Mark, Scene, Vault, FRONT, TOOL};
+use super::{
+    vision::{thing, PERSON},
+    Mark, Scene, Vault, FRONT, TOOL,
+};
 use chrono::{DateTime, Local, Utc};
 use eframe::egui::{pos2, ColorImage, Pos2, Rect};
 use serde::{Deserialize, Serialize};
@@ -8,8 +11,15 @@ use std::collections::BTreeMap;
 
 const KEY: &str = "last_objects";
 
+/// What shows people who are not in the room.
+pub(super) const PICTURES: [&str; 5] = ["screen", "picture frame", "laptop", "tablet", "phone"];
+
+/// What is about a hand without being held in it: worn, or in front of it on the desk.
+pub(super) const WORN: [&str; 13] = ["glasses", "hat", "helmet", "bracelet", "gloves", "necklace", "ring", "watch", "tie", "bow tie", "belt", "shoes", "other shoes"];
+pub(super) const ABOUT: [&str; 8] = ["keyboard", "mouse", "chair", "desk", "table", "couch", "bed", "screen"];
+
 pub(super) fn known(label: &str) -> bool {
-    label != "person" && CLASSES.contains(&label)
+    label != PERSON && thing(label) == Some(label)
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -51,17 +61,13 @@ fn describe(m: &Mark, scene: &Scene) -> String {
             o.class != m.class
                 && o.hits >= 2
                 && o.score >= 0.48
-                && matches!(o.class, "keyboard" | "laptop" | "tv" | "chair" | "couch" | "dining table" | "bed" | "sink" | "refrigerator")
+                && matches!(o.class, "keyboard" | "laptop" | "screen" | "chair" | "couch" | "table" | "desk" | "bed" | "sink" | "fridge" | "cabinet" | "nightstand" | "pillow" | "printer" | "lamp")
         })
         .map(|o| (o, o.rect.distance_to_pos(c)))
         .filter(|(_, d)| *d < 0.22)
         .min_by(|a, b| a.1.total_cmp(&b.1));
     if let Some((landmark, _)) = nearby {
-        let noun = match landmark.class {
-            "tv" => "screen",
-            "dining table" => "table",
-            other => other,
-        };
+        let noun = landmark.class;
         let how = if c.x < landmark.rect.left() {
             "left of"
         } else if c.x > landmark.rect.right() {
@@ -113,19 +119,13 @@ impl Objects {
         Self { last: vault.secret(TOOL, KEY).and_then(|v| serde_json::from_str(&v).ok()).unwrap_or_default(), ..Self::default() }
     }
 
-    pub fn save(&mut self, vault: &Vault, now: u64, force: bool) -> Result<(), String> {
-        if !self.dirty || !force && now.saturating_sub(self.saved) < 15_000 {
-            return Ok(());
+    /// The places to `keep`, where there are new ones and the last time is two minutes ago.
+    pub fn unsaved(&mut self, now: u64, force: bool) -> Option<String> {
+        if !self.dirty || !force && now.saturating_sub(self.saved) < 120_000 {
+            return None;
         }
-        self.saved = now;
-        if self.last.is_empty() {
-            vault.clear_secret(TOOL, KEY);
-        } else {
-            let places = serde_json::to_string(&self.last).map_err(|_| "Could not save object locations.")?;
-            vault.set_secret(TOOL, KEY, &places)?;
-        }
-        self.dirty = false;
-        Ok(())
+        (self.saved, self.dirty) = (now, false);
+        serde_json::to_string(&self.last).ok()
     }
 
     pub fn clear(&mut self, vault: &Vault) {
@@ -141,7 +141,7 @@ impl Objects {
 
     pub fn remember(&mut self, scenes: &[Scene; 2], side: usize, now: u64, time: i64) {
         let scene = &scenes[side];
-        if !scene.fresh(now) {
+        if !scene.fresh(now) || !scene.fresh_things {
             return;
         }
         for m in &scene.marks {
@@ -194,15 +194,10 @@ impl Objects {
     }
 }
 
-/// Keep searching a successful crop while it contains the target. Otherwise
-/// cover the entire frame in six passes without delaying every camera frame.
-pub(super) fn detail_tile(scene: &Scene, label: &str, next: &mut usize) -> usize {
-    if scene.marks.iter().any(|m| m.class == label && m.score >= 0.46) {
-        return (*next + 5) % 6;
-    }
-    let tile = *next;
-    *next = (tile + 1) % 6;
-    tile
+
+/// Saves places for good. (The vault takes its time: never while a session's data is locked.)
+pub(super) fn keep(vault: &Vault, places: &str) -> Result<(), String> {
+    vault.set_secret(TOOL, KEY, places)
 }
 
 /// A sparse colour signature for motion between neural detections. Only the

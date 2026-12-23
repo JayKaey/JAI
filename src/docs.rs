@@ -327,7 +327,7 @@ async fn document(tools: &crate::tools::ToolContext, named: Option<&str>, from: 
         return crate::whatsapp_media::document_from(tools, who);
     }
     if let Some(name) = named {
-        return by_name(name).ok_or_else(|| format!("I know no document called {name}, Sir. Select it in the file manager and ask about \"this document\"."));
+        return by_name(name).ok_or_else(|| format!("I know no document called {name}, Sir."));
     }
     if let Ok((_, items)) = crate::kit_files::selection(tools).await {
         if let Some(file) = items.into_iter().find(|p| p.extension().and_then(|e| e.to_str()).is_some_and(|e| KINDS.contains(&e.to_lowercase().as_str()))) {
@@ -399,7 +399,7 @@ pub async fn answer(tools: &crate::tools::ToolContext, llm: &crate::runtime::Llm
     let paged = pages.len() > 1;
     let parts = excerpts(&pages, &asked.question, 2400);
     let Some((page, first)) = parts.first() else {
-        return format!("{name} holds no text I can read, Sir. A scanned page has none until it is read: \"scan this\" with the webcam keeps its words.");
+        return format!("{name} holds no text I can read, Sir. A scanned page is only a picture.");
     };
     let instruction = format!(
         "You answer Sir's question from excerpts of his document \"{name}\". Use only what the excerpts say, nothing else. {} If the excerpts do not answer it, say the document does not seem to say. One or two short sentences, in the language of the question.",

@@ -147,7 +147,7 @@ pub fn spool(a: &Value) -> Result<Sheet, String> {
         let list = rows();
         return Ok(Sheet::new("Filament",
             if list.is_empty() {"No spool measurements yet."} else {&list},
-            "Use the net weight or subtract the empty spool. Try “My PLA spool has 350 g left at 20 euros per kilo”, “My PLA spool weighs 540 g, empty spool 190 g” or “I used 24 grams of PLA”."));
+            "Use the net weight or subtract the empty spool."));
     }
     let m = a["material"].as_str().and_then(material).ok_or("Choose PLA, PETG, TPU or PLA-CF.")?;
     let grams = a["grams"].as_f64().filter(|g| (0.0..=100_000.).contains(g)).ok_or("Give the filament weight in grams.")?;

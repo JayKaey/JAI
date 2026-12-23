@@ -925,9 +925,9 @@ pub async fn run_tool(ctx: &ToolContext, args: &Value) -> Result<String, String>
     }
     if names_himself(&lower) {
         if matches!(lower.trim_start_matches("the ").trim_start_matches("your ").trim_start_matches("my "), "console" | "text console") {
-            return Err("My text console isn't open, Sir: say \"open your console\" first.".into());
+            return Err("My text console isn't open, Sir.".into());
         }
-        return Err("That's me, Sir, not one of my windows: \"move yourself to monitor 2\" or \"full screen yourself\" moves me.".into());
+        return Err("That's me, Sir, not one of my windows.".into());
     }
     // "Exit full screen": whichever of his views fills a screen.
     let raw = if lower == "fullscreen" || (action == Action::ExitFullscreen && is_it(&lower)) { fullscreen_view().unwrap_or(raw) } else { raw };
@@ -981,7 +981,7 @@ pub async fn run_tool(ctx: &ToolContext, args: &Value) -> Result<String, String>
         Action::ExitFullscreen => format!("{} is back where it was, Sir.", capitalised(&name)),
         Action::Maximize => format!("{} is maximised, Sir.", capitalised(&name)),
         Action::Restore => format!("{} is restored, Sir.", capitalised(&name)),
-        Action::Minimize => format!("{} is put away, Sir. Say \"restore it\" to bring it back.", capitalised(&name)),
+        Action::Minimize => format!("{} is put away, Sir.", capitalised(&name)),
         Action::ToMonitor => format!("{} is on monitor {}, Sir.", capitalised(&name), monitor_word(monitor.as_ref(), &crate::monitors::recent())),
         Action::SideBySide => format!("{} and {} are side by side, Sir.", capitalised(&name), other.as_deref().map_or_else(String::new, spoken_name)),
         Action::Swap => format!("{} and {} have swapped places, Sir.", capitalised(&name), other.as_deref().map_or_else(String::new, spoken_name)),

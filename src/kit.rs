@@ -277,7 +277,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::printing::TOOL => crate::printing::run(args).await,
         crate::esp32::TOOL => crate::esp_desk::run(ctx, args).await,
         crate::smart_home::TOOL => crate::smart_home::run(ctx.pim.config().vault(), args).await,
-        crate::room_camera::TOOL => crate::room_camera::run(ctx, &tokio::runtime::Handle::current(), args),
+        crate::room_camera::TOOL => crate::room_camera::run(ctx, args).await,
         crate::whatsapp_media::TOOL => crate::whatsapp_media::run(ctx, args).await,
         crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
         crate::feeds::TOOL => crate::feeds::run(args).await,
@@ -316,7 +316,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::printing::TOOL && crate::printing::only_looks(action))
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))
             || (matches!(name, crate::smart_home::TOOL | crate::room_camera::TOOL) && action == "setup")
-            || (name == crate::room_camera::TOOL && matches!(action, "describe" | "recall"))
+            || (name == crate::room_camera::TOOL && matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list"))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL)

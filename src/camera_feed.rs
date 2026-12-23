@@ -1,13 +1,16 @@
-//! The HUD's CAMERA block: the PC's webcam through Media Foundation's source reader (RGB32 with
-//! the reader's own video processing), on a capture thread of its own. It only runs while Sir
-//! has the block open: `[ CAMERA ]` starts it, a second click (or closing the block) stops it
-//! and releases the device.
+//! The PC's webcams, through Media Foundation's source reader on Windows and Video4Linux2 on
+//! Linux: for the HUD's small CAMERA block, which reads one only while Sir has the block open
+//! (`start` … `stop`), and for Room camera while he watches (`watch`). A webcam is read by one
+//! of them at a time; on Linux `share` carries its pictures on to other programs as well.
 //!
 //! `CAMERA SOURCE: [ DEFAULT CAMERA v ]` lists the capture devices (`devices`).
+#[cfg(target_os = "linux")]
+#[path = "camera_share.rs"]
+pub mod share;
 
 use eframe::egui::ColorImage;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, LazyLock, Mutex};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 
 struct Feed {
     frame: Option<Arc<ColorImage>>,
@@ -18,9 +21,20 @@ struct Feed {
 static FEED: LazyLock<Mutex<Feed>> = LazyLock::new(|| Mutex::new(Feed { frame: None, status: "OFF".into(), devices: Vec::new() }));
 static RUNNING: AtomicBool = AtomicBool::new(false);
 static SEQ: AtomicU64 = AtomicU64::new(0);
+/// Held by whoever reads a webcam: it sends its pictures to one reader.
+static READER: Mutex<()> = Mutex::new(());
+/// Someone waits for it who also looks at the pictures (`share` only carries them on).
+static WANTED: AtomicBool = AtomicBool::new(false);
 
-fn feed() -> std::sync::MutexGuard<'static, Feed> {
+fn feed() -> MutexGuard<'static, Feed> {
     FEED.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn reader() -> MutexGuard<'static, ()> {
+    WANTED.store(true, Ordering::Release);
+    let reader = READER.lock().unwrap_or_else(|e| e.into_inner());
+    WANTED.store(false, Ordering::Release);
+    reader
 }
 
 /// Capture devices by friendly name (enumerated in the background; empty until then).
@@ -35,6 +49,11 @@ pub fn refresh_devices() {
         feed().devices = list;
         crate::gui::refresh();
     });
+}
+
+/// The webcams there are right now.
+pub fn connected() -> Vec<String> {
+    platform::enumerate()
 }
 
 pub fn is_running() -> bool {
@@ -60,15 +79,19 @@ pub fn start(index: usize) {
     std::thread::Builder::new()
         .name("jai-camera".into())
         .spawn(move || {
-            let result = platform::capture(index, None, &mut |image, _| {
-                SEQ.fetch_add(1, Ordering::AcqRel);
-                let mut f = feed();
-                f.frame = Some(Arc::new(image));
-                f.status = "LIVE".into();
-                drop(f);
-                crate::gui::refresh();
+            let reader = reader();
+            let result = platform::capture(index, None, &mut |picture, _| {
+                if let Some(image) = picture() {
+                    SEQ.fetch_add(1, Ordering::AcqRel);
+                    let mut f = feed();
+                    f.frame = Some(Arc::new(image));
+                    f.status = "LIVE".into();
+                    drop(f);
+                    crate::gui::refresh();
+                }
                 RUNNING.load(Ordering::Acquire)
             });
+            drop(reader);
             let mut f = feed();
             f.status = match result {
                 Ok(()) => "OFF".into(),
@@ -90,13 +113,24 @@ pub fn stop() {
     RUNNING.store(false, Ordering::Release);
 }
 
-// Motor commands stay on the capture thread, on the very device sending
-// these pictures. Zero on both axes returns to centre.
-type FrameHandler<'a> = dyn FnMut(ColorImage, &dyn Fn(i32, i32) -> Result<(), String>) -> bool + 'a;
+/// A picture the webcam just sent, decoded when it is asked for.
+type Picture<'a> = dyn Fn() -> Option<ColorImage> + 'a;
+/// Motor commands stay on the capture thread, on the very device sending these pictures. Zero
+/// on both axes returns to centre.
+type Motor<'a> = dyn Fn(i32, i32) -> Result<(), String> + 'a;
+/// Whether to go on.
+type FrameHandler<'a> = dyn FnMut(&Picture<'_>, &Motor<'_>) -> bool + 'a;
 
+/// Reads the webcam `device` for as long as `frames` says so. The small Camera block, showing
+/// the same webcam, gives way: Room camera has the picture.
 pub fn watch(device: &str, frames: &mut FrameHandler<'_>) -> Result<(), String> {
+    stop();
+    let _reader = reader();
     platform::capture(0, Some(device), frames)
 }
+
+/// The name of the webcam he shares with other programs (`share`), as they list it.
+pub const SHARED: &str = "J.A.I. Camera";
 
 fn select(index: usize, wanted: Option<&str>, names: impl Iterator<Item = String>) -> Result<usize, String> {
     let Some(wanted) = wanted else { return Ok(index) };
@@ -129,13 +163,13 @@ pub fn rgb(y: u8, u: u8, v: u8) -> [u8; 3] {
     [c + 409 * v, c - 100 * u - 208 * v, c + 516 * u].map(|x| (x >> 8).clamp(0, 255) as u8)
 }
 
-/// BGRA / BGRX rows → an RGBA image, every second pixel when wider than 960 px.
+/// BGRA / BGRX rows → an RGBA image, every second pixel when wider than 1280 px.
 #[cfg_attr(not(windows), allow(dead_code))]
 pub fn bgra_to_image(data: &[u8], width: usize, height: usize, pitch: isize) -> Option<ColorImage> {
     if width == 0 || height == 0 {
         return None;
     }
-    let step = if width > 960 { 2 } else { 1 };
+    let step = if width > 1280 { 2 } else { 1 };
     let (w, h) = (width / step, height / step);
     let mut rgba = Vec::with_capacity(w * h * 4);
     for y in 0..h {
@@ -237,13 +271,33 @@ mod platform {
         Ok(())
     }
 
+    /// The webcam, shared: Windows lets another program (a video call) have it as well when it
+    /// is opened to be read only. One with motors is opened for itself, or it could not be aimed.
+    unsafe fn source(activate: &IMFActivate) -> Result<IMFMediaSource, String> {
+        // MF_DEVSOURCE_ATTRIBUTE_FRAMESERVER_SHARE_MODE (mfidl.h), 1: shared.
+        const SHARE_MODE: windows::core::GUID = windows::core::GUID::from_u128(0x44d1a9bc_2999_4238_ae43_0730ceb2ab1b);
+        let _ = activate.SetUINT32(&SHARE_MODE, 1);
+        if let Ok(shared) = activate.ActivateObject::<IMFMediaSource>() {
+            let moves = shared.cast::<IAMCameraControl>().is_ok_and(|control| {
+                let (mut min, mut max, mut step, mut default, mut flags) = (0, 0, 0, 0, 0);
+                control.GetRange(CameraControl_Pan.0, &mut min, &mut max, &mut step, &mut default, &mut flags).is_ok()
+            });
+            if !moves {
+                return Ok(shared);
+            }
+            let _ = activate.ShutdownObject();
+        }
+        let _ = activate.DeleteItem(&SHARE_MODE);
+        activate.ActivateObject().map_err(|_| "Another program is using this webcam.".into())
+    }
+
     pub fn capture(index: usize, wanted: Option<&str>, on_frame: &mut super::FrameHandler<'_>) -> Result<(), String> {
         let _session = Session::open()?;
         let list = activates()?;
         let index = super::select(index, wanted, list.iter().map(name_of))?;
         let activate = list.get(index).ok_or("NO CAMERA")?;
         unsafe {
-            let source: IMFMediaSource = activate.ActivateObject().map_err(|e| format!("CAMERA BUSY ({e})"))?;
+            let source = source(activate)?;
             let mut attrs: Option<IMFAttributes> = None;
             MFCreateAttributes(&mut attrs, 1).map_err(|e| e.to_string())?;
             let attrs = attrs.ok_or("no attributes")?;
@@ -267,11 +321,11 @@ mod platform {
                 }
                 let Some(sample) = sample else { continue };
                 let buffer = sample.ConvertToContiguousBuffer().map_err(|e| e.to_string())?;
-                let image = match buffer.cast::<IMF2DBuffer>() {
+                let picture = || match buffer.cast::<IMF2DBuffer>() {
                     Ok(b2) => {
                         let mut scan0: *mut u8 = std::ptr::null_mut();
                         let mut pitch = 0i32;
-                        b2.Lock2D(&mut scan0, &mut pitch).map_err(|e| e.to_string())?;
+                        b2.Lock2D(&mut scan0, &mut pitch).ok()?;
                         let len = pitch.unsigned_abs() as usize * height;
                         // A negative pitch: scan line 0 is the top row, stored last.
                         let base = if pitch < 0 { scan0.offset(pitch as isize * (height as isize - 1)) } else { scan0 };
@@ -283,17 +337,15 @@ mod platform {
                     Err(_) => {
                         let mut ptr: *mut u8 = std::ptr::null_mut();
                         let mut length = 0u32;
-                        buffer.Lock(&mut ptr, None, Some(&mut length)).map_err(|e| e.to_string())?;
+                        buffer.Lock(&mut ptr, None, Some(&mut length)).ok()?;
                         let data = std::slice::from_raw_parts(ptr, length as usize);
                         let image = bgra_to_image(data, width, height, default_stride);
                         let _ = buffer.Unlock();
                         image
                     }
                 };
-                if let Some(image) = image {
-                    if !on_frame(image, &|x, y| aim(&source, x, y)) {
-                        break;
-                    }
+                if !on_frame(&picture, &|x, y| aim(&source, x, y)) {
+                    break;
                 }
             }
             let _ = source.Shutdown();
@@ -306,13 +358,17 @@ mod platform {
 #[cfg(not(windows))]
 mod platform {
     use eframe::egui::ColorImage;
+    use std::cell::Cell;
+    use std::io;
     use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
 
-    const fn ioc(dir: u32, nr: u32, size: usize) -> libc::c_ulong {
+    pub(super) const fn ioc(dir: u32, nr: u32, size: usize) -> libc::c_ulong {
         ((dir << 30) | ((size as u32) << 16) | (0x56 << 8) | nr) as libc::c_ulong
     }
-    const QUERYCAP: libc::c_ulong = ioc(2, 0, size_of::<Capability>());
-    const S_FMT: libc::c_ulong = ioc(3, 5, size_of::<Format>());
+    pub(super) const QUERYCAP: libc::c_ulong = ioc(2, 0, size_of::<Capability>());
+    pub(super) const S_FMT: libc::c_ulong = ioc(3, 5, size_of::<Format>());
+    #[cfg(target_os = "linux")]
+    const TRY_FMT: libc::c_ulong = ioc(3, 64, size_of::<Format>());
     const REQBUFS: libc::c_ulong = ioc(3, 8, size_of::<RequestBuffers>());
     const QUERYBUF: libc::c_ulong = ioc(3, 9, size_of::<Buffer>());
     const QBUF: libc::c_ulong = ioc(3, 15, size_of::<Buffer>());
@@ -321,14 +377,19 @@ mod platform {
     const STREAMOFF: libc::c_ulong = ioc(1, 19, 4);
     const CAPTURE: u32 = 1;
     const MMAP: u32 = 1;
-    const MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
+    pub(super) const MJPEG: u32 = u32::from_le_bytes(*b"MJPG");
     const YUYV: u32 = u32::from_le_bytes(*b"YUYV");
+
+    /// How a webcam sends its pictures: the pixel format, the width and the height.
+    pub(super) type Form = (u32, u32, u32);
+    /// The forms he can read, the better one first.
+    pub(super) const FORMS: [Form; 2] = [(MJPEG, 1280, 720), (YUYV, 640, 480)];
 
     /// linux/videodev2.h `struct v4l2_capability` (104 bytes).
     #[repr(C)]
-    struct Capability {
+    pub(super) struct Capability {
         driver: [u8; 16],
-        card: [u8; 32],
+        pub card: [u8; 32],
         bus_info: [u8; 32],
         version: u32,
         capabilities: u32,
@@ -338,7 +399,7 @@ mod platform {
 
     /// `struct v4l2_format` with the pixel-format member of its union (208 bytes on 64-bit).
     #[repr(C)]
-    struct Format {
+    pub(super) struct Format {
         kind: u32,
         _pad: u32,
         width: u32,
@@ -348,6 +409,13 @@ mod platform {
         bytesperline: u32,
         sizeimage: u32,
         rest: [u32; 44],
+    }
+
+    impl Format {
+        /// Pictures of `form`, one after the other, for the buffers of `kind`.
+        pub(super) fn of(kind: u32, (pixelformat, width, height): Form) -> Self {
+            Self { kind, width, height, pixelformat, field: 1, ..zeroed() }
+        }
     }
 
     /// `struct v4l2_requestbuffers` (20 bytes).
@@ -381,63 +449,90 @@ mod platform {
         _pad2: u32,
     }
 
-    fn zeroed<T>() -> T {
+    pub(super) fn zeroed<T>() -> T {
         // SAFETY: only used for the plain-integer ioctl structs above, for which zero is valid.
         unsafe { std::mem::zeroed() }
     }
 
-    fn ioctl<T>(fd: &OwnedFd, request: libc::c_ulong, arg: &mut T) -> Result<(), String> {
+    pub(super) fn ioctl<T>(fd: &OwnedFd, request: libc::c_ulong, arg: &mut T) -> io::Result<()> {
         // SAFETY: `arg` is a live repr(C) struct of the size the request number encodes.
         if unsafe { libc::ioctl(fd.as_raw_fd(), request as _, arg as *mut T) } < 0 {
-            return Err(std::io::Error::last_os_error().to_string());
+            return Err(io::Error::last_os_error());
         }
         Ok(())
     }
 
-    fn open(path: &str) -> Result<OwnedFd, String> {
+    pub(super) fn open(path: &str, flags: libc::c_int) -> Result<OwnedFd, String> {
         let c = std::ffi::CString::new(path).map_err(|e| e.to_string())?;
         // SAFETY: a valid C string; the descriptor is owned right away.
-        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC) };
+        let fd = unsafe { libc::open(c.as_ptr(), libc::O_RDWR | libc::O_CLOEXEC | flags) };
         if fd < 0 {
-            return Err(format!("CAMERA BUSY ({})", std::io::Error::last_os_error()));
+            return Err(format!("CAMERA BUSY ({})", io::Error::last_os_error()));
         }
         // SAFETY: just opened, owned by nothing else.
         Ok(unsafe { OwnedFd::from_raw_fd(fd) })
     }
 
-    /// (device node, name) of every capture node, /dev/video0 first (metadata nodes left out).
-    fn nodes() -> Vec<(String, String)> {
+    /// (device node, name, whether it sends pictures now) of every video node, /dev/video0 first.
+    pub(super) fn every_node() -> Vec<(String, String, bool)> {
         let mut numbers: Vec<u32> = std::fs::read_dir("/dev").into_iter().flatten().flatten().filter_map(|e| e.file_name().to_str()?.strip_prefix("video")?.parse().ok()).collect();
         numbers.sort_unstable();
         numbers
             .into_iter()
             .filter_map(|n| {
                 let path = format!("/dev/video{n}");
-                let fd = open(&path).ok()?;
+                let fd = open(&path, 0).ok()?;
                 let mut cap: Capability = zeroed();
                 ioctl(&fd, QUERYCAP, &mut cap).ok()?;
                 let caps = if cap.capabilities & 0x8000_0000 != 0 { cap.device_caps } else { cap.capabilities };
                 let name = String::from_utf8_lossy(&cap.card).trim_end_matches('\0').to_string();
-                (caps & 1 != 0).then_some((path, name))
+                Some((path, name, caps & 1 != 0))
             })
             .collect()
+    }
+
+    /// (device node, name) of the webcams: metadata nodes and his own shared one left out.
+    fn nodes() -> Vec<(String, String)> {
+        every_node().into_iter().filter(|(_, name, sends)| *sends && name != super::SHARED).map(|(path, name, _)| (path, name)).collect()
     }
 
     pub fn enumerate() -> Vec<String> {
         nodes().into_iter().map(|(_, name)| name).collect()
     }
 
-    /// RGBA from packed YUYV (BT.601, limited range); None when the buffer is too short.
-    pub(super) fn yuyv_to_rgba(data: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
+    /// The form the webcam `device` sends its pictures in, asked without touching a stream of its.
+    #[cfg(target_os = "linux")]
+    pub(super) fn form(device: &str) -> Option<Form> {
+        let (path, _) = nodes().into_iter().find(|(_, name)| name == device)?;
+        let fd = open(&path, 0).ok()?;
+        FORMS.into_iter().find_map(|form| {
+            let mut format = Format::of(CAPTURE, form);
+            (ioctl(&fd, TRY_FMT, &mut format).is_ok() && format.pixelformat == form.0).then_some((form.0, format.width, format.height))
+        })
+    }
+
+    /// RGB from packed YUYV (BT.601, limited range); None when the buffer is too short.
+    fn yuyv_to_rgb(data: &[u8], width: usize, height: usize) -> Option<Vec<u8>> {
         let data = data.get(..width * height * 2)?;
-        let mut out = Vec::with_capacity(width * height * 4);
-        for quad in data.chunks_exact(4) {
-            for y in [quad[0], quad[2]] {
-                out.extend_from_slice(&super::rgb(y, quad[1], quad[3]));
-                out.push(255);
-            }
+        Some(data.chunks_exact(4).flat_map(|quad| [super::rgb(quad[0], quad[1], quad[3]), super::rgb(quad[2], quad[1], quad[3])]).flatten().collect())
+    }
+
+    fn decode(data: &[u8], (kind, width, height): Form) -> Option<ColorImage> {
+        if kind == MJPEG {
+            let image = image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok()?.into_rgb8();
+            return Some(ColorImage::from_rgb([image.width() as usize, image.height() as usize], image.as_raw()));
         }
-        Some(out)
+        let (width, height) = (width as usize, height as usize);
+        yuyv_to_rgb(data, width, height).map(|rgb| ColorImage::from_rgb([width, height], &rgb))
+    }
+
+    /// Who has the webcam: Linux gives its pictures to one program at a time. (PipeWire holds
+    /// every webcam open without reading it.)
+    fn taken(path: &str) -> String {
+        let me = std::process::id();
+        let owners = crate::kit_pc::file_owners(path.as_ref()).unwrap_or_default();
+        let who = owners.into_iter().find(|(pid, name)| *pid != me && !matches!(name.as_str(), "pipewire" | "wireplumber")).map(|(_, name)| name);
+        format!("{} is using this webcam.", who.as_deref().unwrap_or("Another program"))
     }
 
     struct Mapped(*mut libc::c_void, usize);
@@ -474,39 +569,40 @@ mod platform {
         let nodes = nodes();
         let index = super::select(index, wanted, nodes.iter().map(|(_, name)| name.clone()))?;
         let (path, _) = nodes.get(index).ok_or("NO CAMERA")?;
-        let fd = open(path)?;
-        let mut format: Format = zeroed();
-        let mut chosen = 0;
-        for (wanted, width, height) in [(MJPEG, 1280, 720), (YUYV, 640, 480)] {
-            (format.kind, format.width, format.height, format.pixelformat, format.field) = (CAPTURE, width, height, wanted, 1);
-            if ioctl(&fd, S_FMT, &mut format).is_ok() && format.pixelformat == wanted {
-                chosen = wanted;
-                break;
+        let fd = open(path, 0)?;
+        let refused = |what: &str, e: io::Error| if e.raw_os_error() == Some(libc::EBUSY) { taken(path) } else { format!("{what} ({e})") };
+        let mut chosen = None;
+        for form in FORMS {
+            let mut format = Format::of(CAPTURE, form);
+            match ioctl(&fd, S_FMT, &mut format) {
+                Ok(()) if format.pixelformat == form.0 => {
+                    chosen = Some((form.0, format.width, format.height));
+                    break;
+                }
+                Err(e) if e.raw_os_error() == Some(libc::EBUSY) => return Err(taken(path)),
+                _ => {}
             }
         }
-        if chosen == 0 {
-            return Err("CAMERA FORMAT UNSUPPORTED".into());
-        }
-        let (width, height) = (format.width as usize, format.height as usize);
+        let form = chosen.ok_or("CAMERA FORMAT UNSUPPORTED")?;
         let mut request: RequestBuffers = zeroed();
         (request.count, request.kind, request.memory) = (4, CAPTURE, MMAP);
-        ioctl(&fd, REQBUFS, &mut request).map_err(|e| format!("CAMERA BUFFERS ({e})"))?;
+        ioctl(&fd, REQBUFS, &mut request).map_err(|e| refused("CAMERA BUFFERS", e))?;
         let mut maps = Vec::new();
         for index in 0..request.count {
             let mut buf: Buffer = zeroed();
             (buf.index, buf.kind, buf.memory) = (index, CAPTURE, MMAP);
-            ioctl(&fd, QUERYBUF, &mut buf)?;
+            ioctl(&fd, QUERYBUF, &mut buf).map_err(|e| e.to_string())?;
             // SAFETY: maps the driver's own buffer at the offset it reported; checked below.
             let ptr = unsafe { libc::mmap(std::ptr::null_mut(), buf.length as usize, libc::PROT_READ, libc::MAP_SHARED, fd.as_raw_fd(), buf.offset as libc::off_t) };
             if ptr == libc::MAP_FAILED {
                 return Err(std::io::Error::last_os_error().to_string());
             }
             maps.push(Mapped(ptr, buf.length as usize));
-            ioctl(&fd, QBUF, &mut buf)?;
+            ioctl(&fd, QBUF, &mut buf).map_err(|e| e.to_string())?;
         }
         let mut on = CAPTURE as i32;
-        ioctl(&fd, STREAMON, &mut on).map_err(|e| format!("CAMERA BUSY ({e})"))?;
-        let mut bad = 0;
+        ioctl(&fd, STREAMON, &mut on).map_err(|e| refused("CAMERA BUSY", e))?;
+        let bad = Cell::new(0);
         let result = loop {
             let mut ready = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             // SAFETY: one valid pollfd.
@@ -516,33 +612,25 @@ mod platform {
             let mut buf: Buffer = zeroed();
             (buf.kind, buf.memory) = (CAPTURE, MMAP);
             if let Err(e) = ioctl(&fd, DQBUF, &mut buf) {
-                break Err(e);
+                break Err(e.to_string());
             }
             let map = &maps[buf.index as usize];
             // SAFETY: the mapping is `map.1` bytes long and stays alive until `maps` drops.
             let data = unsafe { std::slice::from_raw_parts(map.0 as *const u8, (buf.bytesused as usize).min(map.1)) };
-            let image = if chosen == MJPEG {
-                image::load_from_memory_with_format(data, image::ImageFormat::Jpeg).ok().map(|i| {
-                    let rgba = i.to_rgba8();
-                    ColorImage::from_rgba_unmultiplied([rgba.width() as usize, rgba.height() as usize], rgba.as_raw())
-                })
-            } else {
-                yuyv_to_rgba(data, width, height).map(|rgba| ColorImage::from_rgba_unmultiplied([width, height], &rgba))
+            #[cfg(target_os = "linux")]
+            super::share::pass(form, data);
+            let picture = || {
+                let image = decode(data, form);
+                bad.set(if image.is_some() { 0 } else { bad.get() + 1 });
+                image
             };
+            let more = on_frame(&picture, &|x, y| aim(&fd, x, y));
             let _ = ioctl(&fd, QBUF, &mut buf);
-            match image {
-                Some(image) => {
-                    bad = 0;
-                    if !on_frame(image, &|x, y| aim(&fd, x, y)) {
-                        break Ok(());
-                    }
-                }
-                None => {
-                    bad += 1;
-                    if bad > 30 {
-                        break Err("CAMERA SENDS BAD FRAMES".to_string());
-                    }
-                }
+            if !more {
+                break Ok(());
+            }
+            if bad.get() > 30 {
+                break Err("CAMERA SENDS BAD FRAMES".to_string());
             }
         };
         let _ = ioctl(&fd, STREAMOFF, &mut on);
@@ -563,10 +651,8 @@ mod platform {
             assert_eq!(S_FMT, 0xC0D0_5605);
             assert_eq!(DQBUF, 0xC058_5611);
             // Two pixels: white (Y 235) and black (Y 16) with neutral chroma.
-            let rgba = yuyv_to_rgba(&[235, 128, 16, 128], 2, 1).unwrap();
-            assert_eq!(&rgba[..4], &[255, 255, 255, 255]);
-            assert_eq!(&rgba[4..], &[0, 0, 0, 255]);
-            assert!(yuyv_to_rgba(&[0; 3], 2, 1).is_none());
+            assert_eq!(yuyv_to_rgb(&[235, 128, 16, 128], 2, 1).unwrap(), [255, 255, 255, 0, 0, 0]);
+            assert!(yuyv_to_rgb(&[0; 3], 2, 1).is_none());
         }
     }
 }

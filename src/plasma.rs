@@ -220,10 +220,30 @@ pub fn idle_seconds() -> Option<u64> {
     with(|inner| inner.watching_idle.then(|| inner.idle_since.map_or(0, |since| since.elapsed().as_secs()))).ok().flatten()
 }
 
+fn fake(ask: impl FnOnce(&OrgKdeKwinFakeInput)) -> Result<(), String> {
+    with(|inner| inner.fake.as_ref().map(ask).ok_or_else(|| "KWin lets J.A.I. press no keys here.".to_string()))?
+}
+
 /// Presses (`down`) or lets go of a key by its Linux key code (`linux/input-event-codes.h`), as
 /// if on Sir's keyboard.
 pub fn key(code: u32, down: bool) -> Result<(), String> {
-    with(|inner| inner.fake.as_ref().map(|fake| fake.keyboard_key(code, u32::from(down))).ok_or_else(|| "KWin lets J.A.I. press no keys here.".to_string()))?
+    fake(|fake| fake.keyboard_key(code, u32::from(down)))
+}
+
+/// Moves the pointer by so many points of the screen (`room_camera`: Sir's hand steers it).
+pub fn pointer(x: f64, y: f64) -> Result<(), String> {
+    fake(|fake| fake.pointer_motion(x, y))
+}
+
+/// The pointer's left button goes down, or up.
+pub fn button(down: bool) -> Result<(), String> {
+    const BTN_LEFT: u32 = 0x110;
+    fake(|fake| fake.button(BTN_LEFT, u32::from(down)))
+}
+
+/// Turns the wheel, down the page above zero (a notch is 15 of the protocol's points).
+pub fn wheel(notches: f64) -> Result<(), String> {
+    fake(|fake| fake.axis(0, notches * 15.))
 }
 
 impl Dispatch<wl_registry::WlRegistry, ()> for Watch {
@@ -424,6 +444,29 @@ mod tests {
         assert_eq!(key_code("0", "us"), Some(11));
         assert_eq!(key_code("banana", "us"), None);
         assert_eq!(key_code("f13", "us"), None);
+    }
+
+    /// What Sir's hand asks of KWin, on a hidden one: a window there writes down what comes.
+    #[test]
+    #[ignore = "moves the pointer, clicks and scrolls: JAI_REAL_PLASMA=1 JAI_REAL_POINTER=1, on a hidden KWin only"]
+    fn a_hand_moves_the_real_pointer_clicks_and_scrolls() {
+        assert!(std::env::var_os("JAI_REAL_POINTER").is_some());
+        let pause = |ms| std::thread::sleep(std::time::Duration::from_millis(ms));
+        pointer(1., 1.).unwrap();
+        pause(500);
+        for _ in 0..10 {
+            pointer(20., -10.).unwrap();
+            pause(20);
+        }
+        pause(200);
+        button(true).unwrap();
+        pause(100);
+        button(false).unwrap();
+        pause(200);
+        wheel(2.).unwrap();
+        pause(100);
+        wheel(-1.).unwrap();
+        pause(500);
     }
 
     #[test]

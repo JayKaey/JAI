@@ -185,7 +185,7 @@ impl Vault {
                     warn!("[VAULT] The secret '{name}' of '{service}' was sealed with another key (another PC's, or the key changed): enter it again here.");
                 }
                 if first {
-                    CARDS.lock().unwrap_or_else(|e| e.into_inner()).push("Some logins I saved no longer open on this PC, Sir. Say \"fix my connections\" and sign in once.".into());
+                    CARDS.lock().unwrap_or_else(|e| e.into_inner()).push("Some logins I saved no longer open on this PC, Sir. They need you to sign in once more.".into());
                 }
                 None
             }

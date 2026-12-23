@@ -3341,8 +3341,10 @@ fn held_back(text: &str) -> bool {
         && !NEXT_START.is_match(words)
         // "Don't make the windows overlap" sets the packer.
         && !WINDOWS_APART.is_match(words)
-        // "Don't start with Windows any more" is his own switch.
+        // "Don't start with Windows any more" is his own switch, and "don't pause my videos when
+        // I leave" ends what he does unasked.
         && crate::hud_feel::start_order(&normalize(text)).is_none()
+        && crate::room_camera::command(&normalize(text)).is_none()
 }
 
 /// A plain question: it asks, and asks for nothing to be done. "Can you close Firefox?" is an
@@ -3402,14 +3404,14 @@ fn how_or_whether(text: &str) -> Option<String> {
     // with what follows the order (2026-11-07 "Should I restart my PC?" reached the model, which
     // asked when to schedule it).
     if let Some(action) = crate::system_power::power_request(&order) {
-        let mut letters = order.trim().chars();
-        let said: String = letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect());
-        let checked = action.needs_confirmation();
-        let then = if checked { "I'll ask once more, then it's done" } else { "it's done" };
         return Some(match asked {
-            Asked::How => format!("Just say \"{said}\", Sir, and {then}."),
-            Asked::Whether => format!("That's yours to decide, Sir. Say \"{said}\" and {then}."),
-            Asked::WhatIf => format!("{} Say \"{said}\" if you want that{}.", action.consequence(), if checked { "; I'll ask once more first" } else { "" }),
+            Asked::How => {
+                let mut letters = order.trim().chars();
+                let said: String = letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect());
+                format!("Just say \"{said}\", Sir, and {}.", if action.needs_confirmation() { "I'll ask once more, then it's done" } else { "it's done" })
+            }
+            Asked::Whether => "That's yours to decide, Sir.".to_string(),
+            Asked::WhatIf => action.consequence().to_string(),
         });
     }
     // Only what he would carry out; "how do I cook rice?" is the model's.
@@ -3418,17 +3420,20 @@ fn how_or_whether(text: &str) -> Option<String> {
     if !said_as_an_order(&order, &tool, &args) {
         return None;
     }
-    let mut letters = order.trim().chars();
-    let order: String = letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect());
     Some(match asked {
-        Asked::How => format!("Just say \"{order}\", Sir, and it's done."),
-        Asked::Whether => format!("That's yours to decide, Sir. Say \"{order}\" and it's done."),
+        // (He asks for the words, so he gets them. Nowhere else does J.A.I. tell him what to say.)
+        Asked::How => {
+            let mut letters = order.trim().chars();
+            let order: String = letters.next().map_or(String::new(), |first| first.to_uppercase().chain(letters).collect());
+            format!("Just say \"{order}\", Sir, and it's done.")
+        }
+        Asked::Whether => "That's yours to decide, Sir.".to_string(),
         // What closing or muting a program does; anything else is the model's to explain.
         Asked::WhatIf => {
             let app = args["app_name"].as_str().or(args["app"].as_str()).map(crate::apps::display_name)?;
             match (tool.as_str(), args["action"].as_str()) {
-                ("close_application", _) => format!("{app} closes, Sir, and anything unsaved in it is lost. Say \"{order}\" if you want that."),
-                ("control_audio_mixer", Some("mute_app")) => format!("{app} goes silent until you unmute it, Sir. Nothing else changes. Say \"{order}\" if you want that."),
+                ("close_application", _) => format!("{app} closes, Sir, and anything unsaved in it is lost."),
+                ("control_audio_mixer", Some("mute_app")) => format!("{app} goes silent until you unmute it, Sir. Nothing else changes."),
                 _ => return None,
             }
         }
@@ -3488,11 +3493,11 @@ pub(crate) fn explained(s: &str) -> Option<String> {
         "orb mode" | "pure orb mode" | "orb only mode" | "orbmodus" | "orb modus" => {
             "In orb mode only my orb floats on your screen, Sir: borderless, transparent and always on top. Drag it to move it, scroll to resize it, and double-click it for the full display."
         }
-        "mixer" | "audio mixer" => "My mixer is a fader for every program that makes sound, Sir, and one for the master. Open it, or just tell me what to make louder.",
+        "mixer" | "audio mixer" => "My mixer is a fader for every program that makes sound, Sir, and one for the master.",
         "theme studio" => "The Theme Studio is where you pick my colours, name the theme and save it, Sir.",
         "feature lab" => "The Feature Lab lists everything I can do, Sir, each with a button to try it.",
         "core view" => "My core view shows every module I run on, wired as it runs, Sir. Drag to orbit it.",
-        "span mode" | "spanmodus" => "Span mode stretches my display across all your monitors, Sir. \"Span mode on\" starts it and \"span mode off\" ends it.",
+        "span mode" | "spanmodus" => "Span mode stretches my display across all your monitors, Sir.",
         _ => return None,
     };
     Some(line.to_string())
@@ -5184,7 +5189,7 @@ fn requested_action(request: &str) -> bool {
 
 /// The offer a reply ends with ("Shall I open the drive space window?"), for Sir's "yes".
 pub fn offered_action(reply: &str) -> Option<(&'static str, Value)> {
-    reply_actions(reply).into_iter().find(|a| a.offer).map(|a| (a.name, a.args))
+    reply_actions(reply).into_iter().rfind(|a| a.offer).map(|a| (a.name, a.args))
 }
 
 /// Compiles every pattern up front (first use otherwise costs ~0.5 s on the first command).
@@ -7262,6 +7267,18 @@ mod tests {
         );
         assert_eq!(offered_action("Would you like me to move Spotify to monitor 2?").map(|t| t.1["target_monitor"].clone()), Some(json!(2)));
         assert_eq!(offered_action("The weather is fine, Sir."), None);
+        // Where something is missing he asks, and a yes does it: he never tells Sir what to say.
+        for (question, tool, action) in [
+            ("I'm not watching. Shall I start watching?", "room_camera", "watch"),
+            ("I'm watching. Shall I share your camera with Discord as well?", "room_camera", "share"),
+            ("Hand control is on, but I'm not watching. Shall I start watching?", "room_camera", "watch"),
+            ("I'm not listening to the call, Sir. Shall I listen to the call?", "discord_call", "listen"),
+            ("No smart home is connected yet. Shall I open smart home?", "smart_home", "setup"),
+            ("Pictures go out only while I'm linked to your WhatsApp, Sir. Shall I log into WhatsApp?", "whatsapp_link", "login"),
+            ("Start rice at 18:40 to finish together at Mon 19:00. Shall I set those start reminders?", crate::finish_together::TOOL, "accept"),
+        ] {
+            assert_eq!(offered_action(question), Some((tool, json!({ "action": action }))), "{question}");
+        }
     }
 
     #[test]
@@ -8582,13 +8599,13 @@ mod tests {
         };
         assert_eq!(answer("How do I mute Discord?"), "Just say \"Mute Discord\", Sir, and it's done.");
         assert_eq!(answer("How can I open the mixer?"), "Just say \"Open the mixer\", Sir, and it's done.");
-        assert_eq!(answer("Should I close Firefox?"), "That's yours to decide, Sir. Say \"Close Firefox\" and it's done.");
-        assert_eq!(answer("Should I turn the volume down?"), "That's yours to decide, Sir. Say \"Turn the volume down\" and it's done.");
+        assert_eq!(answer("Should I close Firefox?"), "That's yours to decide, Sir.");
+        assert_eq!(answer("Should I turn the volume down?"), "That's yours to decide, Sir.");
         assert_eq!(answer("Wie öffne ich den Mixer?"), "Just say \"Öffne den Mixer\", Sir, and it's done.");
-        assert_eq!(answer("Soll ich Firefox schließen?"), "That's yours to decide, Sir. Say \"Firefox schließen\" and it's done.");
+        assert_eq!(answer("Soll ich Firefox schließen?"), "That's yours to decide, Sir.");
         // Repro (silent session r1, 2026-11-07): the model answered "I'm not certain what
         // closing Firefox has to do with your query".
-        assert_eq!(answer("What happens if I close Firefox?"), "Firefox closes, Sir, and anything unsaved in it is lost. Say \"Close Firefox\" if you want that.");
+        assert_eq!(answer("What happens if I close Firefox?"), "Firefox closes, Sir, and anything unsaved in it is lost.");
         assert!(answer("What would happen if I mute Discord?").starts_with("Discord goes silent until you unmute it"));
         // His own modes are told as they are, never switched on by the question.
         for text in ["What is orb mode?", "What's pure orb mode?", "What does the mixer do?", "Was ist der Orbmodus?", "What is span mode?"] {
@@ -8619,7 +8636,7 @@ mod tests {
         // "When does the sun set?": worked out for his home (a test has none: he says so).
         for text in ["When does the sun set?", "What time is sunset tomorrow?", "When is sunrise?", "Wann geht die Sonne unter?", "Wann geht morgen die Sonne auf?", "Wann ist Sonnenuntergang?"] {
             let said = parse(text);
-            assert!(matches!(&said, Some(Intent::Answer(line)) if line.starts_with("The sun ") || line.starts_with("I don't know where your home")), "{text}: {said:?}");
+            assert!(matches!(&said, Some(Intent::Answer(line)) if line.starts_with("The sun ") || line == "I don't know your home address yet, Sir."), "{text}: {said:?}");
         }
         let running = |app: &str| Some(("is_app_running", json!({ "app_name": app })));
         for (text, app) in [("Is Firefox open?", "firefox"), ("Is Discord running?", "discord"), ("Läuft Firefox?", "firefox"), ("Ist Firefox offen?", "firefox"), ("Ist Discord an?", "discord")] {
@@ -8940,14 +8957,13 @@ mod tests {
         // A typo of his.
         assert_eq!(crate::typos::normalize_user_input_typos("stop listeting"), "stop listening");
         assert!(fixed("stop listeting").is_none_or(|(name, _)| name != "close_application"));
-        // "Should I restart my PC?" answered with the order (never the model's own plan).
-        for (text, order) in [("Should I restart my PC?", "\"Restart my PC\""), ("How do I shut down my PC?", "\"Shut down my PC\""), ("Should I lock my PC?", "\"Lock my PC\""), ("Should I shut down the PC?", "\"Shut down the PC\"")] {
+        // "Should I restart my PC?" is answered (never the model's own plan).
+        for (text, told) in [("Should I restart my PC?", "yours to decide"), ("How do I shut down my PC?", "\"Shut down my PC\", Sir, and I'll ask once more"), ("Should I lock my PC?", "yours to decide"), ("Should I shut down the PC?", "yours to decide")] {
             match parse(text) {
-                Some(Intent::Answer(line)) => assert!(line.contains(order), "{text}: {line}"),
+                Some(Intent::Answer(line)) => assert!(line.contains(told), "{text}: {line}"),
                 other => panic!("{text}: {other:?}"),
             }
         }
-        assert!(matches!(parse("Should I restart my PC?"), Some(Intent::Answer(line)) if line.contains("ask once more")));
         assert!(matches!(parse("What happens if I restart my PC?"), Some(Intent::Answer(line)) if line.contains("anything unsaved")));
     }
 

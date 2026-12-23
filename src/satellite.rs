@@ -518,7 +518,7 @@ fn show_requests() {
         return;
     }
     let lines: Vec<String> = waiting.iter().map(|(name, code, left)| format!("{name} asks for an account.\nKEY   {} {}   (holds {} more min)", &code[..3], &code[3..], left.div_ceil(60).max(1))).collect();
-    crate::kit::show_text("account_keys", "Account requests", &format!("{}\n\nGive a key only to someone who may use J.A.I.; a new account may ask questions and nothing more until you allow it (\"open the accounts list\").", lines.join("\n\n")), [440.0, 300.0]);
+    crate::kit::show_text("account_keys", "Account requests", &format!("{}\n\nGive a key only to someone who may use J.A.I.; a new account may ask questions and nothing more until you allow it in the accounts list.", lines.join("\n\n")), [440.0, 300.0]);
     crate::hud_notify::record(&format!("{} asks for an account: the key is on your screen.", waiting[0].0), false);
 }
 
@@ -1082,7 +1082,7 @@ pub fn tool_definition() -> Value {
 pub fn permanent_address_guide(settings: &crate::config::SatelliteSettings, token_stored: bool, address: Option<&str>, online: bool) -> (String, String) {
     let port = if settings.tunnel_origin_port == 0 { 8444 } else { settings.tunnel_origin_port };
     let provider = settings.tunnel_provider.to_ascii_lowercase();
-    let hub = "the Integrations hub (say \"open the integrations\"), tab **Quick Connections**, section **Worldwide address**";
+    let hub = "the Integrations hub, tab **Quick Connections**, section **Worldwide address**";
     // Already there: say so, and how it is used.
     if let Some(address) = address {
         let state = if online { "It is online right now." } else { "The tunnel is not online at this moment; it starts with me and I restart it when you ask for the phone link." };

@@ -235,7 +235,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             let length = args["minutes"].as_f64().filter(|m| *m > 0.0).map_or(LENGTH, |m| Duration::from_secs_f64(m.min(24.0 * 60.0) * 60.0));
             start(kind, length);
             let (said, how_long) = (kind.said(), span(length));
-            Ok(crate::kit::say(format!("{} for {how_long}, fading in. \"Stop the sounds\" ends them.", capital(said)), format!("{}, Sir, for {how_long}.", capital(said))))
+            Ok(crate::kit::say(format!("{} for {how_long}, fading in.", capital(said)), format!("{}, Sir, for {how_long}.", capital(said))))
         }
         "stop" => if stop_if(args["kind"].as_str()) { Ok(crate::kit::say("The sounds fade out.", "")) } else { Err("That sound isn't playing, Sir.".into()) },
         "quieter" | "louder" => match step(action == "louder") {

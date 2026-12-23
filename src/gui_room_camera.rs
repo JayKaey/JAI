@@ -1,18 +1,29 @@
-//! The preview is a view onto the watching session. Neither the capture
-//! threads nor protocol delivery depend on the window being drawn.
+//! Room camera's window: what he sees, what he makes of it drawn over it, and what happened.
+//! And the card that shows Sir's hand while it steers the PC. Both draw apart from the board.
+//! He watches just the same while neither is there.
 use crate::{
-    holo::{self, Face},
+    holo::{self, polar, Face, Light},
     holo_ui as hud,
-    room_camera::{self as camera, Setup, Teach, FRONT, ROOM},
+    room_camera::{self as camera, Doing, HandMode, Reading, Setup, FRONT, ROOM},
     tools::ToolContext,
     vault::Vault,
 };
-use eframe::egui::{self, pos2, vec2, ColorImage, Rect, RichText, Sense, TextureHandle, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, ColorImage, Painter, Pos2, Rect, RichText, Sense, TextureHandle, Ui, ViewportId};
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::{
+    f32::consts::TAU,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
 use tokio::runtime::Handle;
 
-pub(super) struct Panel {
+static PANEL: Mutex<Option<Panel>> = Mutex::new(None);
+
+fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
+    m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+struct Panel {
     saved: Setup,
     address: String,
     username: String,
@@ -20,12 +31,18 @@ pub(super) struct Panel {
     hd: bool,
     usb: Option<String>,
     names: Vec<String>,
-    guest: String,
+    name: String,
     target: String,
     message: String,
-    teaching: usize,
-    textures: [Option<(Arc<ColorImage>, TextureHandle)>; 2],
-    was_live: bool,
+    screens: [Screen; 2],
+}
+
+/// One camera's part of the window: its picture, and the lines over it, each on its way to where
+/// the last look saw it.
+#[derive(Default)]
+struct Screen {
+    texture: Option<(Arc<ColorImage>, TextureHandle)>,
+    lines: Vec<Pos2>,
 }
 
 impl Panel {
@@ -40,12 +57,10 @@ impl Panel {
             usb: saved.usb.clone(),
             saved,
             names: camera::profiles(vault),
-            guest: String::new(),
+            name: String::new(),
             target: String::new(),
             message: String::new(),
-            teaching: FRONT,
-            textures: Default::default(),
-            was_live: false,
+            screens: Default::default(),
         }
     }
 
@@ -61,17 +76,71 @@ impl Panel {
         } else {
             Some(self.saved.camera(&self.address, &self.username, &self.password, self.hd)?)
         };
-        let setup = Setup { tapo, usb: self.usb.clone() };
-        setup.save(vault)?;
-        self.saved = setup;
+        camera::set(vault, |setup| (setup.tapo, setup.usb) = (tapo, self.usb.clone()))?;
+        self.saved = Setup::load(vault);
         self.password.clear();
         Ok(())
     }
 
-    fn settings(&mut self, ui: &mut Ui, vault: &Vault, devices: &[String]) -> Option<Value> {
+    fn draw(&mut self, ui: &mut Ui, vault: &Vault, preview: Option<camera::Preview>) -> Option<Value> {
+        match preview {
+            Some(preview) => self.live(ui, vault, preview),
+            None => self.resting(ui, vault),
+        }
+    }
+
+    /// He is not watching: how to have him do it.
+    fn resting(&mut self, ui: &mut Ui, vault: &Vault) -> Option<Value> {
+        let devices = crate::camera_feed::devices();
+        // (The only webcam there is, unless a Tapo is to do it alone.)
+        if let ([only], true) = (devices.as_slice(), self.usb.is_none() && self.address.trim().is_empty()) {
+            self.usb = Some(only.clone());
+        }
         let mut order = None;
-        hud::titled_plate(ui, "Room view", "01  /  TAPO", |ui| {
-            super::muted(ui, "Optional. In the Tapo app, open Advanced Settings and create a Camera Account. Use a trusted local network.");
+        ui.horizontal_wrapped(|ui| {
+            if hud::key_on(ui, "Start watching", true).clicked() {
+                // (What was typed here counts, saved or not.)
+                self.message = self.save(vault).err().unwrap_or_default();
+                if self.message.is_empty() {
+                    order = Some(json!({"action":"watch"}));
+                }
+            }
+            super::muted(ui, "He watches until you tell him to stop, with this window closed too.");
+        });
+        if !self.message.is_empty() {
+            ui.label(&self.message);
+        }
+        ui.add_space(6.);
+        self.cameras(ui, vault, &devices).or(self.faces(ui)).or(order)
+    }
+
+    fn cameras(&mut self, ui: &mut Ui, vault: &Vault, devices: &[String]) -> Option<Value> {
+        let mut order = None;
+        hud::titled_plate(ui, "Webcam", "01  /  FRONT", |ui| {
+            ui.horizontal_wrapped(|ui| {
+                hud::Picker::from_id_salt("front_camera").width((ui.available_width() - 100.).clamp(150., 360.)).selected_text(self.usb.as_deref().unwrap_or("No webcam")).show_ui(ui, |ui| {
+                    if hud::device(ui, "No webcam", self.usb.is_none()).clicked() {
+                        self.usb = None;
+                    }
+                    for name in devices {
+                        if hud::device(ui, name, self.usb.as_ref() == Some(name)).clicked() {
+                            self.usb = Some(name.clone());
+                        }
+                    }
+                });
+                if hud::key(ui, "Refresh").clicked() && !crate::smart_home::guarded() {
+                    crate::camera_feed::refresh_devices();
+                }
+            });
+            if cfg!(target_os = "linux") {
+                super::muted(ui, format!("Discord and other programs can use it at the same time, as \"{}\".", crate::camera_feed::SHARED));
+                if hud::key(ui, "Share with other programs").on_hover_text("Set up once, with your password.").clicked() {
+                    order = Some(json!({"action":"share"}));
+                }
+            }
+        });
+        hud::titled_plate(ui, "Tapo camera", "02  /  ROOM", |ui| {
+            super::muted(ui, "Optional. In the Tapo app, open Advanced Settings and create a Camera Account.");
             ui.columns(2, |cols| {
                 let width = cols[0].available_width().min(300.);
                 cols[0].label("Local camera IP");
@@ -95,36 +164,16 @@ impl Panel {
                 }
             });
         });
-        hud::titled_plate(ui, "Front view", "02  /  USB", |ui| {
-            ui.horizontal_wrapped(|ui| {
-                hud::Picker::from_id_salt("front_camera")
-                    .width((ui.available_width() - 100.).clamp(150., 360.))
-                    .selected_text(self.usb.as_deref().unwrap_or("No USB webcam"))
-                    .show_ui(ui, |ui| {
-                        if hud::device(ui, "No USB webcam", self.usb.is_none()).clicked() {
-                            self.usb = None;
-                        }
-                        for name in devices {
-                            if hud::device(ui, name, self.usb.as_ref() == Some(name)).clicked() {
-                                self.usb = Some(name.clone());
-                            }
-                        }
-                    });
-                if hud::key(ui, "Refresh").clicked() && !crate::smart_home::guarded() {
-                    crate::camera_feed::refresh_devices();
-                }
-            });
-            super::muted(ui, "Use either view or both. Aim the webcam at your face and the room camera at your chair and doorway.");
-        });
         ui.horizontal_wrapped(|ui| {
-            let start = hud::key_on(ui, "Start watching", true).clicked();
-            if hud::key(ui, "Save cameras").clicked() || start {
+            if hud::key(ui, "Save cameras").clicked() {
                 self.message = match self.save(vault) {
-                    Ok(()) if start => {
-                        order = Some(json!({"action":"watch"}));
-                        String::new()
+                    // (He looks through the new ones at once, if one is left.)
+                    Ok(()) if camera::watching() => {
+                        camera::end();
+                        order = (self.saved.tapo.is_some() || self.saved.usb.is_some()).then(|| json!({"action":if self.saved.always { "watch" } else { "preview" }}));
+                        if order.is_some() { String::new() } else { "Cameras saved.".into() }
                     }
-                    Ok(()) => "Camera selection saved.".into(),
+                    Ok(()) => "Cameras saved.".into(),
                     Err(e) => e,
                 };
             }
@@ -132,45 +181,240 @@ impl Panel {
                 crate::gui::open_integrations(Some(crate::smart_home::TOOL));
             }
         });
-        super::muted(ui, "Video stays on this PC. First use downloads about 62 MB of vision models. No microphone or recording. Only teach people who agree.");
-        if !self.names.is_empty() {
-            hud::head(ui, "Saved profiles");
-            let mut remove = None;
-            ui.horizontal_wrapped(|ui| {
-                for name in &self.names {
-                    if hud::key(ui, format!("Forget {name}")).clicked() {
-                        remove = Some(name.clone());
-                    }
-                }
-            });
-            if let Some(name) = remove.filter(|_| !crate::smart_home::guarded()) {
-                self.message = match camera::forget(vault, &name) {
-                    Ok(()) => {
-                        self.names = camera::profiles(vault);
-                        "Profile removed.".into()
-                    }
-                    Err(e) => e,
-                };
-            }
-        }
+        super::muted(ui, "The pictures stay on this PC and are never recorded. The first start fetches about 100 MB of vision models, and 670 MB more for putting what he sees into words.");
         order
     }
 
-    fn picture(&mut self, ui: &mut Ui, side: usize, view: &camera::View, highlight: Option<&str>) {
+    /// The faces he knows.
+    fn faces(&mut self, ui: &mut Ui) -> Option<Value> {
+        let mut order = None;
+        hud::head(ui, "Faces");
+        ui.horizontal_wrapped(|ui| {
+            if hud::key(ui, "Remember my face").clicked() {
+                order = Some(json!({"action":"learn","target":"me"}));
+            }
+            hud::slot(ui, egui::TextEdit::singleline(&mut self.name).hint_text("Someone who agrees").desired_width(150.));
+            if hud::key(ui, "Remember them").clicked() && !self.name.trim().is_empty() {
+                order = Some(json!({"action":"learn","target":std::mem::take(&mut self.name)}));
+            }
+            for name in &self.names {
+                if hud::key(ui, format!("Forget {name}")).clicked() {
+                    order = Some(json!({"action":"unlearn","target":name}));
+                }
+            }
+        });
+        order
+    }
+
+    fn live(&mut self, ui: &mut Ui, vault: &Vault, preview: camera::Preview) -> Option<Value> {
+        let mut order = None;
+        ui.horizontal_wrapped(|ui| {
+            if hud::key_on(ui, "Stop watching", true).clicked() {
+                order = Some(json!({"action":"stop"}));
+            }
+            if hud::key(ui, "Hide").on_hover_text("He watches on.").clicked() {
+                order = Some(json!({"action":"hide"}));
+            }
+            ui.label(RichText::new(&preview.mode).font(holo::font(Face::Head, 15.)).color(holo::theme().accent()));
+        });
+        ui.add_space(5.);
+        const COLUMN: f32 = 282.;
+        if ui.available_width() >= 700. {
+            ui.horizontal_top(|ui| {
+                let width = ui.available_width() - COLUMN - 14.;
+                ui.vertical(|ui| {
+                    ui.set_width(width);
+                    self.pictures(ui, &preview);
+                });
+                ui.add_space(6.);
+                ui.vertical(|ui| {
+                    ui.set_width(COLUMN);
+                    readings(ui, &preview);
+                });
+            });
+        } else {
+            self.pictures(ui, &preview);
+            readings(ui, &preview);
+        }
+        for line in [&preview.info, &self.message] {
+            if !line.is_empty() {
+                ui.label(line);
+            }
+        }
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 22.;
+            let (mut always, mut hands, mut video) = (preview.always, !preview.hands_off, !preview.plays_on);
+            let changed = hud::toggle(ui, &mut always, "Watch with this window closed").changed() | hud::toggle(ui, &mut hands, "My hands steer the PC").changed() | hud::toggle(ui, &mut video, "Pause my video when I leave").changed();
+            if changed && !crate::smart_home::guarded() {
+                let kept = camera::set(vault, |setup| (setup.always, setup.hands_off, setup.plays_on) = (always, !hands, !video));
+                self.message = kept.err().unwrap_or_default();
+            }
+        });
+        let found = hud::fold(ui, "find", "Find and follow", false, |ui| self.aim(ui, &preview)).flatten();
+        let learnt = hud::fold(ui, "faces", "Faces he knows", false, |ui| self.faces(ui)).flatten();
+        let devices = crate::camera_feed::devices();
+        let chosen = hud::fold(ui, "cameras", "Cameras", false, |ui| self.cameras(ui, vault, &devices)).flatten();
+        // (Beside a game this window takes what a slide show needs.)
+        ui.ctx().request_repaint_after(Duration::from_millis(if crate::vram_guard::game_now().is_some() { 150 } else { 33 }));
+        order.or(found).or(learnt).or(chosen)
+    }
+
+    fn aim(&mut self, ui: &mut Ui, preview: &camera::Preview) -> Option<Value> {
+        let mut order = None;
+        ui.horizontal_wrapped(|ui| {
+            hud::slot(ui, egui::TextEdit::singleline(&mut self.target).hint_text("Phone, mouse, person 2…").desired_width(170.));
+            for (name, action) in [("Show me", "locate"), ("Follow", "follow"), ("Find", "find"), ("Last seen", "recall")] {
+                if hud::key(ui, name).clicked() {
+                    order = Some(json!({"action":action,"target":self.target}));
+                }
+            }
+        });
+        ui.horizontal_wrapped(|ui| {
+            for direction in ["Left", "Right", "Up", "Down"] {
+                if hud::key(ui, direction).clicked() {
+                    order = Some(json!({"action":"aim","target":direction}));
+                }
+            }
+            if hud::key(ui, "Follow me").clicked() {
+                order = Some(json!({"action":"follow","target":"me"}));
+            }
+            if preview.mode != "Watching" && hud::key(ui, "Stop tracking").clicked() {
+                order = Some(json!({"action":"manual"}));
+            }
+        });
+        order
+    }
+
+    fn pictures(&mut self, ui: &mut Ui, preview: &camera::Preview) {
+        let highlight = |side: usize| preview.highlight.as_ref().and_then(|(at, target)| (side == *at).then_some(target.as_str()));
+        if let Some((side, _)) = preview.highlight.as_ref().filter(|_| !preview.overview) {
+            if let Some(view) = &preview.views[*side] {
+                self.screens[*side].picture(ui, *side, view, highlight(*side), preview.reading);
+            }
+        } else if let ([Some(room), Some(front)], true) = (&preview.views, ui.available_width() >= 560.) {
+            ui.columns(2, |cols| {
+                for (side, view) in [(ROOM, room), (FRONT, front)] {
+                    self.screens[side].picture(&mut cols[side], side, view, highlight(side), preview.reading);
+                }
+            });
+        } else {
+            for (side, view) in preview.views.iter().enumerate() {
+                if let Some(view) = view {
+                    self.screens[side].picture(ui, side, view, highlight(side), preview.reading);
+                }
+            }
+        }
+    }
+}
+
+/// How long since, as short as it gets: "just now", "42 min", "1:12 h".
+fn since(ms: u64) -> String {
+    match ms / 60_000 {
+        0 => "just now".into(),
+        m @ 1..=59 => format!("{m} min"),
+        m => format!("{}:{:02} h", m / 60, m % 60),
+    }
+}
+
+/// What he reads in the pictures, and what happened of late.
+fn readings(ui: &mut Ui, preview: &camera::Preview) {
+    let reading = preview.reading;
+    let time = |ms: Option<u64>| ms.map(|ms| format!(" / {}", since(ms))).unwrap_or_default();
+    let yes = |v: Option<bool>, on: &str, off: &str| v.map_or("\u{2014}".to_string(), |v| if v { on } else { off }.to_string());
+    hud::titled_plate(ui, "Readings", if preview.always { "ALL THE TIME" } else { "WHILE OPEN" }, |ui| {
+        super::row(ui, "You", match reading.present {
+            Some(true) => format!("here{}", time(preview.here_for)),
+            Some(false) => "not in view".into(),
+            None => "looking".into(),
+        });
+        super::row(ui, "Posture", format!("{}{}", yes(reading.standing, "standing", "sitting"), time(preview.posture_for.filter(|_| reading.standing.is_some()))));
+        super::row(ui, "Headset", yes(reading.wearing, "on", "off"));
+        super::row(ui, "Others", if preview.guests == 0 { "nobody".into() } else { preview.guests.to_string() });
+        let hands: Vec<_> = preview.views.iter().flatten().max_by_key(|view| view.hands.len()).into_iter().flat_map(|view| &view.hands).collect();
+        super::row(ui, "Hands", match (&preview.doing, hands.len()) {
+            (Some(doing), _) => format!("steering / {}", mode(doing.mode).0.to_lowercase()),
+            (None, 0) => "\u{2014}".into(),
+            (None, n) => format!("{n} / {} up", hands.iter().map(|hand| hand.fingers()).sum::<usize>()),
+        });
+    });
+    hud::titled_plate(ui, "What happened", "LOG", |ui| {
+        if preview.news.is_empty() {
+            super::muted(ui, "Nothing yet.");
+        }
+        let t = holo::theme();
+        let today = chrono::Local::now().date_naive();
+        for (at, line) in preview.news.iter().take(6) {
+            let clock = at.format(if at.date_naive() == today { "%H:%M" } else { "%a" }).to_string();
+            let words = ui.painter().layout(line.clone(), holo::font(Face::Body, 13.), t.ink(), ui.available_width() - 46.);
+            let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), words.size().y + 3.), Sense::hover());
+            holo::text(ui.painter(), row.left_top() + vec2(0., 2.), Align2::LEFT_TOP, Face::Mono, &clock, 11., t.muted());
+            ui.painter().galley(row.left_top() + vec2(46., 0.), words, t.ink());
+        }
+    });
+}
+
+/// What the hand does in each mode, and what it can do next.
+fn mode(mode: HandMode) -> (&'static str, &'static str) {
+    match mode {
+        HandMode::Open => ("Ready", "Point, pinch, swipe or close"),
+        HandMode::Pointer => ("Pointer", "Pinch to click"),
+        HandMode::Volume => ("Volume", "Move up or down"),
+        HandMode::Scroll => ("Scroll", "Move up or down"),
+    }
+}
+
+/// The lines of a body: shoulders, arms, trunk, legs (MediaPipe's numbers).
+const BODY: [(usize, usize); 12] = [(11, 12), (11, 13), (13, 15), (12, 14), (14, 16), (11, 23), (12, 24), (23, 24), (23, 25), (25, 27), (24, 26), (26, 28)];
+
+/// A hand as lines of light: the palm, and each finger, lit while it is up.
+fn bones(light: &mut Light, points: &[Pos2], up: [bool; 5], colour: Color32, width: f32) {
+    let t = holo::theme();
+    let along = |line: &[usize]| line.iter().map(|i| points[*i]).collect::<Vec<Pos2>>();
+    light.neon(&along(&[0, 5, 9, 13, 17]), true, width, holo::lit(t.ink(), 0.5), 0.25);
+    for (finger, up) in up.into_iter().enumerate() {
+        let root = 1 + finger * 4;
+        let line = if finger == 0 { along(&[0, 1, 2, 3, 4]) } else { along(&[root, root + 1, root + 2, root + 3]) };
+        if up {
+            light.neon(&line, false, width * 1.3, holo::lit(colour, 0.95), 0.7);
+            light.spark(points[root + 3], width * 2.6, holo::lit(t.hot(), 0.9));
+            light.ring(points[root + 3], width * 3.4, width * 0.6, holo::lit(colour, 0.8));
+        } else {
+            light.strip(&line, false, width * 0.8, holo::lit(t.ink(), 0.4));
+        }
+    }
+}
+
+/// Lettering over the picture, on a plate of its own at the first of `spots` that is free.
+fn label(p: &Painter, dst: Rect, words: &str, ink: Color32, taken: &mut Vec<Rect>, spots: impl Fn(egui::Vec2) -> Vec<Pos2>) -> Option<Rect> {
+    let g = holo::galley_within(p, Face::Mono, words, 11., ink, (dst.width() - 10.).min(240.));
+    let size = g.size() + vec2(8., 4.);
+    let spot = spots(size).into_iter().map(|at| Rect::from_min_size(pos2(at.x.min(dst.right() - size.x).max(dst.left()), at.y), size)).find(|r| dst.contains_rect(*r) && !taken.iter().any(|b| b.intersects(*r)))?;
+    p.rect_filled(spot, 0., holo::a(holo::theme().void(), 0.82));
+    p.galley(spot.min + vec2(4., 2.), g, ink);
+    taken.push(spot);
+    Some(spot)
+}
+
+impl Screen {
+    fn picture(&mut self, ui: &mut Ui, side: usize, view: &camera::View, highlight: Option<&str>, reading: Reading) {
         let title = if side == ROOM { "Room" } else { "Front" };
-        let tag = if highlight.is_some() { "LIVE  /  BEST VIEW" } else if view.image.is_some() { "LIVE" } else { "WAITING" };
-        hud::titled_plate(ui, title, tag, |ui| {
+        let tag = match (&view.image, highlight) {
+            (None, _) => "WAITING".to_string(),
+            (_, Some(_)) => "LIVE  /  BEST VIEW".to_string(),
+            _ => format!("LIVE  /  {} IN VIEW", view.marks.len()),
+        };
+        hud::titled_plate(ui, title, &tag, |ui| {
             let w = ui.available_width();
-            let (area, _) = ui.allocate_exact_size(vec2(w, (w * 0.5625).clamp(95., 360.)), Sense::hover());
+            let (area, _) = ui.allocate_exact_size(vec2(w, (w * 0.5625).clamp(95., 560.)), Sense::hover());
             let theme = holo::theme();
             ui.painter().rect_filled(area, 0., theme.void());
             let Some(frame) = view.image.as_ref() else {
-                self.textures[side] = None;
+                *self = Self::default();
                 crate::holo_kit::empty(ui.painter(), area, &view.status, 1.);
                 return;
             };
             let options = egui::TextureOptions::LINEAR;
-            let (old, tex) = self.textures[side].get_or_insert_with(|| (frame.clone(), ui.ctx().load_texture(title, egui::ImageData::Color(frame.clone()), options)));
+            let (old, tex) = self.texture.get_or_insert_with(|| (frame.clone(), ui.ctx().load_texture(title, egui::ImageData::Color(frame.clone()), options)));
             if !Arc::ptr_eq(old, frame) {
                 tex.set(egui::ImageData::Color(frame.clone()), options);
                 *old = frame.clone();
@@ -179,15 +423,16 @@ impl Panel {
             let dst = Rect::from_center_size(area.center(), size * (area.size() / size).min_elem());
             let unit = Rect::from_min_max(pos2(0., 0.), pos2(1., 1.));
             let p = ui.painter().with_clip_rect(dst.intersect(ui.clip_rect()));
-            p.image(tex.id(), dst, unit, egui::Color32::WHITE);
             let transform = egui::emath::RectTransform::from_to(unit, dst);
-            let mut labels: Vec<Rect> = Vec::new();
             if let Some(target) = highlight {
+                p.image(tex.id(), dst, unit, Color32::WHITE);
                 let mut n = 0;
                 let mut small = None;
                 for mark in view.marks.iter().filter(|m| m.class == target) {
                     let bounds = transform.transform_rect(mark.rect).expand(4.).intersect(dst.shrink(2.));
-                    if !bounds.is_positive() { continue; }
+                    if !bounds.is_positive() {
+                        continue;
+                    }
                     n += 1;
                     p.rect_stroke(bounds, 0., (5., holo::a(theme.void(), 0.74)));
                     p.rect_stroke(bounds, 0., (2.5, theme.alert()));
@@ -204,142 +449,125 @@ impl Panel {
                 }
                 if let Some((inset, crop)) = small.filter(|_| n == 1) {
                     p.rect_filled(inset.expand(3.), 0., theme.void());
-                    p.image(tex.id(), inset, crop, egui::Color32::WHITE);
+                    p.image(tex.id(), inset, crop, Color32::WHITE);
                     p.rect_stroke(inset, 0., (1.5, theme.alert()));
                 }
                 return;
             }
-            for mark in &view.marks {
-                let bounds = transform.transform_rect(mark.rect).intersect(dst);
-                let mine = mark.label == "me";
-                let ink = if mine { theme.accent() } else { theme.ink() };
-                holo::corner_ticks(&p, bounds, 6.0_f32.min(bounds.width() * 0.22).min(bounds.height() * 0.22), ink);
-                let g = holo::galley_within(&p, Face::Mono, &mark.label.to_uppercase(), 11., ink, (dst.width() - 10.).min(146.));
-                let size = g.size() + vec2(8., 4.);
-                let x = bounds.left().min(dst.right() - size.x);
-                for y in [bounds.top(), bounds.bottom() - size.y, bounds.top() - size.y] {
-                    let r = Rect::from_min_size(pos2(x, y), size);
-                    if !dst.contains_rect(r) || labels.iter().any(|b| b.intersects(r)) {
-                        continue;
-                    }
-                    p.rect_filled(r, 0., holo::a(theme.void(), 0.86));
-                    p.galley(r.min + vec2(4., 2.), g, ink);
-                    labels.push(r);
-                    break;
+            // (A little darker than it is: what he draws over it is to be read.)
+            p.image(tex.id(), dst, unit, Color32::from_gray(200));
+            holo::corner_ticks(&p, dst.shrink(5.), 14., holo::a(theme.ink(), 0.8));
+            let mut taken = Vec::new();
+            self.figures(&p, dst, view, reading, crate::holo_motion::dt(ui.ctx()), &mut taken);
+            let mut things: Vec<&camera::Mark> = view.marks.iter().filter(|m| m.class != "person").collect();
+            things.sort_by(|a, b| b.score.total_cmp(&a.score));
+            for mark in things.into_iter().take(16) {
+                let bounds = transform.transform_rect(mark.rect).intersect(dst.shrink(2.));
+                if !bounds.is_positive() {
+                    continue;
+                }
+                // (What he is not sure of yet stays faint and without a name.)
+                let sure = mark.confirmed();
+                holo::corner_ticks(&p, bounds, 6_f32.min(bounds.width() * 0.22).min(bounds.height() * 0.22), holo::a(theme.ink(), if sure { 0.85 } else { 0.35 }));
+                if sure {
+                    label(&p, dst, &mark.label.to_uppercase(), theme.ink(), &mut taken, |size| vec![bounds.left_top(), pos2(bounds.left(), bounds.bottom() - size.y), pos2(bounds.left(), bounds.top() - size.y)]);
                 }
             }
         });
     }
 
-    fn live(&mut self, ui: &mut Ui, preview: camera::Preview) -> Option<Value> {
-        let mut order = None;
-        ui.horizontal_wrapped(|ui| {
-            if hud::key_on(ui, "Stop watching", true).clicked() {
-                order = Some(json!({"action":"stop"}));
-            }
-            if hud::key(ui, "Hide preview").clicked() {
-                order = Some(json!({"action":"hide"}));
-            }
-            ui.label(RichText::new(&preview.mode).font(holo::font(Face::Head, 15.)).color(holo::theme().accent()));
-        });
-        ui.add_space(5.);
-        let both = preview.views.iter().all(Option::is_some);
-        let highlight = |i| preview.highlight.as_ref().and_then(|(side, target)| (i == *side).then_some(target.as_str()));
-        if let Some((side, target)) = preview.highlight.as_ref().filter(|_| !preview.overview) {
-            if let Some(view) = &preview.views[*side] {
-                self.picture(ui, *side, view, Some(target));
-            }
-        } else if both && ui.available_width() >= 600. {
-            ui.columns(2, |cols| {
-                for (i, col) in cols.iter_mut().enumerate() {
-                    self.picture(col, i, preview.views[i].as_ref().unwrap(), highlight(i));
+    /// Who is there, as he reads them: the way they hold themselves, their face and their hands.
+    /// Sir is drawn in the accent.
+    fn figures(&mut self, p: &Painter, dst: Rect, view: &camera::View, reading: Reading, dt: f32, taken: &mut Vec<Rect>) {
+        let (t, look) = (holo::theme(), &view.look);
+        if look.size.min_elem() < 1. {
+            return;
+        }
+        // The looks come a few times a second, the picture more often: the lines glide between.
+        let mut to = Vec::new();
+        for person in &look.people {
+            let head = person.face.unwrap_or(person.rect);
+            to.extend([head.min, head.max]);
+            to.extend(person.body.iter().flat_map(|body| body.0.map(|(at, _)| at)));
+        }
+        to.extend(view.hands.iter().flat_map(|hand| hand.points));
+        let near = to.len() == self.lines.len();
+        self.lines.resize(to.len(), Pos2::ZERO);
+        for (at, to) in self.lines.iter_mut().zip(&to) {
+            let glides = near && at.distance(*to) < look.size.y * 0.25;
+            *at = if glides { pos2(crate::holo_motion::approach(at.x, to.x, dt, 0.22), crate::holo_motion::approach(at.y, to.y, dt, 0.22)) } else { *to };
+        }
+        let scale = dst.size() / look.size;
+        let mut at = self.lines.iter().map(|q| dst.min + q.to_vec2() * scale);
+        let mut light = Light::new(p);
+        light.covers = true;
+        // Whose name goes where, in his light or theirs: the places on the right and on the left
+        // a line to it may begin at.
+        let mut names: Vec<(String, Color32, [Pos2; 2])> = Vec::new();
+        let mut counts: Vec<(String, Pos2)> = Vec::new();
+        for (i, person) in look.people.iter().enumerate() {
+            let mine = view.sir == Some(i);
+            let colour = if mine { t.accent() } else { t.ink() };
+            let head = Rect::from_min_max(at.next().unwrap_or(dst.min), at.next().unwrap_or(dst.min));
+            if let Some(body) = &person.body {
+                let points: Vec<Pos2> = at.by_ref().take(body.0.len()).collect();
+                for (from, to) in BODY.into_iter().filter(|(from, to)| body.point(*from).is_some() && body.point(*to).is_some()) {
+                    light.neon(&[points[from], points[to]], false, 1.6, holo::lit(colour, 0.8), 0.5);
                 }
+                for joint in (11..=16).chain(23..=28).filter(|joint| body.point(*joint).is_some()) {
+                    light.ring(points[joint], 3.6, 1.2, holo::lit(t.ink(), 0.9));
+                }
+            }
+            // (Without a mark of its own it is nobody: a jacket on a chair.)
+            let middle = crate::room_camera::unit(person.rect, look.size).center();
+            let Some(mark) = view.marks.iter().find(|m| m.class == "person" && m.rect.center().distance(middle) < 0.01) else { continue };
+            let ends = if person.face.is_some() {
+                // The ring about a face: filled as far as he is sure someone is there, a mark on
+                // it that steps on with every look.
+                let (c, r) = (head.center(), head.height() * 0.78);
+                let top = -TAU / 4.;
+                light.ring(c, r, 1., holo::lit(t.ink(), 0.35));
+                light.neon_arc(c, r, top, top + TAU * person.score.clamp(0., 1.), 1.9, holo::lit(colour, 0.95), 0.6);
+                light.ticks(c, r * 1.07, r * 1.14, top, top + TAU, 24, 1., holo::lit(t.ink(), 0.45));
+                let step = top + TAU * f32::from(mark.hits % 24) / 24.;
+                light.seg(polar(c, r * 1.05, step), polar(c, r * 1.22, step), 2., holo::lit(colour, 1.));
+                [-TAU / 8., -TAU * 3. / 8.].map(|at| polar(c, r, at))
+            } else {
+                let bounds = head.intersect(dst.shrink(3.));
+                holo::corner_ticks(p, bounds, 14_f32.min(bounds.width() * 0.2), colour);
+                [bounds.right_top(), bounds.left_top()]
+            };
+            let mut words = if mine { "YOU".to_string() } else { mark.label.to_uppercase() };
+            for told in [reading.standing.map(|up| if up { "standing" } else { "sitting" }), reading.wearing.map(|on| if on { "headset on" } else { "no headset" })].into_iter().flatten().filter(|_| mine) {
+                words.push_str("  /  ");
+                words.push_str(told);
+            }
+            names.push((words, colour, ends));
+        }
+        for hand in &view.hands {
+            let points: Vec<Pos2> = at.by_ref().take(21).collect();
+            if points.len() == 21 {
+                bones(&mut light, &points, hand.up, t.accent(), 1.5);
+                counts.push((hand.fingers().to_string(), points[0]));
+            }
+        }
+        light.paint(p);
+        // The lettering lies over the light.
+        for (words, colour, [right, left]) in names {
+            let spot = label(p, dst, &words, colour, taken, |size| {
+                let beside = [right.x + 22., left.x - 22. - size.x].into_iter().filter(|x| *x > dst.left() && x + size.x < dst.right());
+                let middle = (left.x + right.x - size.x) / 2.;
+                beside.flat_map(|x| [pos2(x, right.y - 26.), pos2(x, right.y + 10.)]).chain([pos2(middle, dst.top() + 8.), pos2(middle, dst.bottom() - size.y - 8.)]).collect()
             });
-        } else {
-            for (i, view) in preview.views.iter().enumerate() {
-                if let Some(view) = view {
-                    self.picture(ui, i, view, highlight(i));
-                }
+            match spot {
+                Some(spot) if spot.left() > right.x => holo::leader(p, right, spot.left_center(), holo::a(colour, 0.8)),
+                Some(spot) if spot.right() < left.x => holo::leader(p, left, spot.right_center(), holo::a(colour, 0.8)),
+                _ => {}
             }
         }
-        ui.label(&preview.info);
-        let state = |v, yes, no| match v {
-            Some(true) => yes,
-            Some(false) => no,
-            None => "unknown",
-        };
-        let up = state(preview.reading.standing, "standing", "sitting");
-        let wearing = state(preview.reading.wearing, "on", "off");
-        super::muted(ui, format!("Posture  {up}     /     Headset  {wearing}     /     Hiding or minimizing keeps watching on."));
-        ui.horizontal_wrapped(|ui| {
-            for direction in ["Left", "Right", "Up", "Down"] {
-                if hud::key(ui, direction).clicked() {
-                    order = Some(json!({"action":"aim","target":direction}));
-                }
-            }
-            if hud::key(ui, "Follow me").clicked() {
-                order = Some(json!({"action":"follow","target":"me"}));
-            }
-            if hud::key(ui, "Stop tracking").clicked() {
-                order = Some(json!({"action":"manual"}));
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            hud::slot(ui, egui::TextEdit::singleline(&mut self.target).hint_text("Person 2, bottle, dog…").desired_width(170.));
-            for action in ["Locate", "Follow", "Find"] {
-                if hud::key(ui, action).clicked() {
-                    order = Some(json!({"action":action.to_lowercase(),"target":self.target}));
-                }
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            if hud::key(ui, "Last seen").clicked() {
-                order = Some(json!({"action":"recall","target":self.target}));
-            }
-            super::muted(ui, "Only the last camera, place and time are kept.");
-        });
-        hud::rule(ui);
-        let mut teach = None;
-        if both {
-            ui.horizontal_wrapped(|ui| {
-                for (id, name) in [(FRONT, "Teach from front"), (ROOM, "Teach from room")] {
-                    if hud::key_on(ui, name, self.teaching == id).clicked() {
-                        self.teaching = id;
-                    }
-                }
-            });
-        } else {
-            self.teaching = if preview.views[ROOM].is_some() { ROOM } else { FRONT };
+        for (n, wrist) in counts {
+            label(p, dst, &n, t.accent(), taken, |size| vec![wrist + vec2(-size.x / 2., 10.)]);
         }
-        super::muted(ui, "Face the camera alone. Teach your face first, then both headset positions. Save heights with the webcam fixed.");
-        ui.horizontal_wrapped(|ui| {
-            for (key, what) in [("Learn my face", Teach::Face("me".into())), ("Headset on", Teach::Headset(true)), ("Headset off", Teach::Headset(false))] {
-                if hud::key(ui, key).clicked() {
-                    teach = Some(what);
-                }
-            }
-            if self.teaching == FRONT {
-                if hud::key(ui, "Seated").clicked() {
-                    teach = Some(Teach::Height(false));
-                }
-                if hud::key(ui, "Standing").clicked() {
-                    teach = Some(Teach::Height(true));
-                }
-            } else if hud::key(ui, "This track is me").on_hover_text("For an overhead view with no face. Applies until the track is lost.").clicked() {
-                teach = Some(Teach::Link);
-            }
-        });
-        ui.horizontal_wrapped(|ui| {
-            hud::slot(ui, egui::TextEdit::singleline(&mut self.guest).hint_text("Name with permission").desired_width(170.));
-            if hud::key(ui, "Learn person").clicked() {
-                teach = Some(Teach::Face(self.guest.clone()));
-            }
-        });
-        if let Some(what) = teach {
-            self.message = camera::teach(self.teaching, what).err().unwrap_or_default();
-        }
-        ui.ctx().request_repaint_after(Duration::from_millis(40));
-        order
     }
 }
 
@@ -348,166 +576,344 @@ impl Panel {
 fn magnify(view: Rect, subject: Rect) -> Option<(Rect, Rect)> {
     let size = subject.size() * view.size();
     let side = (view.height() * 0.34).min(view.width() * 0.24).min(146.);
-    if side < 56. || size.max_elem() > side * 0.56 { return None; }
+    if side < 56. || size.max_elem() > side * 0.56 {
+        return None;
+    }
     let extent = egui::Vec2::splat((size.max_elem() * 1.65).max(16.)) / view.size();
     let centre = subject.center().to_vec2().clamp(extent * 0.5, egui::Vec2::splat(1.) - extent * 0.5);
     let x = if subject.center().x > 0.5 { view.left() + 10. } else { view.right() - 10. - side };
     let y = if subject.center().y > 0.5 { view.top() + 10. } else { view.bottom() - 10. - side };
-    Some((Rect::from_min_size(pos2(x,y), vec2(side, side)), Rect::from_center_size(centre.to_pos2(), extent)))
+    Some((Rect::from_min_size(pos2(x, y), vec2(side, side)), Rect::from_center_size(centre.to_pos2(), extent)))
 }
 
-pub(super) fn show(ctx: &egui::Context, panel: &mut Option<Panel>, tools: &ToolContext, rt: &Handle) {
+pub(super) fn show(ctx: &egui::Context, tools: &ToolContext, rt: &Handle) {
     if !camera::is_open() {
-        if panel.take().is_some() {
+        if lock(&PANEL).take().is_some() {
             crate::hud_dock::forget(camera::TOOL);
         }
         return;
     }
-    let vault = tools.pim.config().vault();
-    if panel.as_ref().is_some_and(|p| p.was_live) && !camera::watching() {
-        *panel = Some(Panel::new(vault));
-    }
-    let panel = panel.get_or_insert_with(|| {
-        if !crate::smart_home::guarded() {
-            crate::camera_feed::refresh_devices();
-        }
-        Panel::new(vault)
-    });
-    let mut order = None;
-    let closed = super::block(ctx, camera::TOOL, "Room camera", [790., 650.], |ui| {
-        crate::holo_block::faded(ui, egui::ScrollArea::vertical().auto_shrink([false, true]), |ui| {
-            if let Some(snapshot) = camera::preview() {
-                panel.was_live = true;
-                order = panel.live(ui, snapshot);
-            } else {
-                order = panel.settings(ui, vault, &crate::camera_feed::devices());
+    let version = {
+        use std::hash::{Hash, Hasher};
+        let mut panel = lock(&PANEL);
+        let panel = panel.get_or_insert_with(|| {
+            if !crate::smart_home::guarded() {
+                crate::camera_feed::refresh_devices();
             }
-            if !panel.message.is_empty() {
-                ui.label(&panel.message);
+            Panel::new(tools.pim.config().vault())
+        });
+        let mut drawn = std::collections::hash_map::DefaultHasher::new();
+        (camera::watching(), &panel.message, &panel.names, crate::camera_feed::devices()).hash(&mut drawn);
+        drawn.finish()
+    };
+    let (tools, rt) = (tools.clone(), rt.clone());
+    let closed = super::own_block(ctx, camera::TOOL, "Room camera", [980., 700.], version, true, move |ui| {
+        crate::holo_block::faded(ui, egui::ScrollArea::vertical().auto_shrink([false, true]), |ui| {
+            let order = lock(&PANEL).as_mut().and_then(|panel| panel.draw(ui, tools.pim.config().vault(), camera::preview()));
+            if let Some(args) = order {
+                carry_out(args, &tools, &rt);
             }
         });
     });
     if closed {
         camera::close();
-    } else if let Some(args) = order {
-        panel.message = match camera::run(tools, rt, &args) {
-            Ok(line) if args["action"] == "recall" => line,
-            Ok(_) => String::new(),
-            Err(e) => e,
-        };
     }
 }
 
-#[cfg(test)]
-#[test]
-fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
-    use crate::visual_ui_verifier::{self as visual, Stage};
-    let _look = crate::holo_theme::look_for_pictures();
-    let vault = Vault::in_memory();
-    let mut panel = Panel::new(&vault);
-    panel.address = "192.168.10.8".into();
-    panel.username = "camera".into();
-    panel.password = "fake-secret".into();
-    panel.usb = Some("USB webcam".into());
+/// An order of the window's, and what he says to it.
+fn carry_out(args: Value, tools: &ToolContext, rt: &Handle) {
+    let tools = tools.clone();
+    rt.spawn(async move {
+        let said = camera::run(&tools, &args).await;
+        let names = camera::profiles(tools.pim.config().vault());
+        if let Some(panel) = lock(&PANEL).as_mut() {
+            (panel.names, panel.message) = (names, said.unwrap_or_else(|e| e));
+        }
+        crate::gui::refresh();
+    });
+}
+
+// ------------------------------------------------------------------------------- his hand ----
+
+pub const HAND_TITLE: &str = "J.A.I. hand control";
+const CARD: egui::Vec2 = vec2(196., 252.);
+
+/// While Sir's hand steers the PC: the hand as he sees it, at the edge of the screen in use.
+/// Clicks go through it, and it draws by itself.
+pub(super) fn hand_card(ctx: &egui::Context) {
+    static OPENED: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let monitor = camera::doing().filter(|_| !ctx.embed_viewports()).and_then(|_| crate::wallpaper::monitor_in_use(&crate::monitors::recent()));
+    let Some(monitor) = monitor else {
+        *lock(&OPENED) = None;
+        return;
+    };
+    let ppp = ctx.native_pixels_per_point().unwrap_or(1.).max(0.5);
+    let [_, top, right, bottom] = monitor.work.map(|v| v as f32 / ppp);
+    let builder = egui::ViewportBuilder::default()
+        .with_title(HAND_TITLE)
+        .with_decorations(false)
+        .with_transparent(true)
+        .with_window_type(egui::X11WindowType::Utility)
+        .with_always_on_top()
+        .with_mouse_passthrough(true)
+        .with_taskbar(false)
+        .with_resizable(false)
+        .with_active(false)
+        .with_position(pos2(right - CARD.x - 24., (top + bottom - CARD.y) / 2.))
+        .with_inner_size(CARD);
+    let (since, dress_now) = {
+        let mut opened = lock(&OPENED);
+        let (at, dressed) = opened.get_or_insert((Instant::now(), false));
+        let now = !*dressed && at.elapsed() > Duration::from_millis(250);
+        *dressed |= now;
+        (*at, now)
+    };
+    ctx.show_viewport_deferred(ViewportId::from_hash_of("jai_hand"), builder, move |ctx, class| {
+        // (No window of its own to be had: nothing of it inside the HUD.)
+        if class == egui::ViewportClass::Embedded {
+            return;
+        }
+        if let Some(doing) = camera::doing() {
+            card(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), &doing, since.elapsed().as_secs_f32());
+        }
+        ctx.request_repaint_after(Duration::from_millis(33));
+    });
+    if dress_now {
+        crate::screen_marks::dress(HAND_TITLE);
+    } else if since.elapsed() < Duration::from_millis(300) {
+        ctx.request_repaint_after(Duration::from_millis(60));
+    }
+}
+
+fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
     let t = holo::theme();
-    let image = Arc::new(ColorImage::new([320, 180], t.glass()));
-    for (width, height, live) in [(740., 430., false), (400., 500., false), (740., 540., true), (400., 880., true)] {
-        let mut stage = Stage::new(vec2(width + 54., height));
-        let frame = stage.frames(4, &mut |ctx| {
-            egui::Window::new("room").title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(width, height - 60.)).show(ctx, |ui| {
-                if live {
-                    let views = std::array::from_fn(|i| {
-                        Some(camera::View {
-                            image: Some(image.clone()),
-                            status: "Live".into(),
-                            marks: vec![camera::Mark {
-                                label: if i == FRONT { "me" } else { "person 2" }.into(),
-                                class: "person",
-                                id: 2,
-                                score: 0.9,
-                                hits: 3,
-                                rect: Rect::from_min_max(pos2(0.26, 0.12), pos2(0.70, 0.93)),
-                            }],
-                        })
-                    });
-                    panel.live(
-                        ui,
-                        camera::Preview {
-                            views,
-                            highlight: None,
-                            overview: false,
-                            info: "Local recognition ready".into(),
-                            mode: "Follow me".into(),
-                            reading: camera::Reading { present: Some(true), standing: Some(false), wearing: Some(true) },
-                        },
-                    );
-                } else {
-                    panel.settings(ui, &vault, &["USB webcam".into()]);
+    let open = (open / 0.35).clamp(0., 1.);
+    let r = r.shrink(1.);
+    crate::holo_frame::card(p, crate::holo_frame::unfolded(r, open), 0.75, 1.);
+    let ink = |alpha: f32| holo::a(t.ink(), alpha * ((open - 0.6) / 0.4).max(0.));
+    let (name, next) = mode(doing.mode);
+    holo::text(p, r.min + vec2(14., 13.), Align2::LEFT_TOP, Face::Label, name, 11., holo::a(t.accent(), open));
+    holo::rule(p, r.min + vec2(14., 32.), pos2(r.right() - 14., r.top() + 32.), ink(0.16));
+    // The hand as in a mirror, always as large.
+    let (hand, middle) = (&doing.hand, pos2(r.center().x, r.top() + 146.));
+    let (palm, scale) = (hand.palm(), 58. / hand.size().max(1.));
+    let points: Vec<Pos2> = hand.points.iter().map(|q| middle + vec2(palm.x - q.x, q.y - palm.y) * scale).collect();
+    let mut light = Light::new(p);
+    bones(&mut light, &points, hand.up, t.accent(), 1.8);
+    if doing.mode == HandMode::Pointer && hand.gap < 1. {
+        // How near the thumb is to the click.
+        let near = 1. - (hand.gap / 1.).clamp(0., 1.);
+        light.neon(&[points[4], points[8]], false, 1. + near, holo::lit(if hand.pinch() { t.hot() } else { t.ink() }, 0.3 + 0.7 * near), near);
+    }
+    light.paint(p);
+    let done = doing.last.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(2)).map(|(what, _)| what.as_str());
+    let (words, colour) = done.map_or((next, ink(0.7)), |done| (done, t.accent()));
+    let g = holo::galley_within(p, Face::Body, words, 13., colour, r.width() - 24.);
+    p.galley(pos2(r.center().x - g.size().x / 2., r.bottom() - 28.), g, colour);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        room_camera::{Hand, Look, Mark, Person, Preview, View},
+        visual_ui_verifier::{self as visual, Stage},
+    };
+
+    /// A right hand held up, its middle at `at` and `size` tall from the wrist to the knuckles.
+    fn hand(at: Pos2, size: f32, up: [bool; 5]) -> Hand {
+        let mut points = [at; 21];
+        let place = |x: f32, y: f32| at + vec2(x, y) * size;
+        points[0] = place(0., 0.55);
+        for (k, (x, y)) in [(0.22, 0.38), (0.42, 0.16), (0.56, -0.02), (0.68, -0.18)].into_iter().enumerate() {
+            points[1 + k] = if up[0] || k < 2 { place(x, y) } else { place(0.42 - 0.16 * (k as f32 - 1.), 0.02) };
+        }
+        for (finger, x) in [(1, 0.24), (2, 0.04), (3, -0.15), (4, -0.32)] {
+            let long = [0., 0.8, 0.9, 0.82, 0.62][finger];
+            for k in 0..4 {
+                let along = [0., 0.45, 0.75, 1.][k] * long;
+                let y = if up[finger] { -0.42 - along } else { -0.42 + [0., -0.16, 0.08, 0.2][k] };
+                points[1 + finger * 4 + k] = place(x * (1. + 0.35 * along), y);
+            }
+        }
+        Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, facing: true }
+    }
+
+    fn preview(views: [Option<View>; 2]) -> Preview {
+        Preview {
+            views,
+            highlight: None,
+            overview: false,
+            info: "Watching".into(),
+            mode: "Watching you".into(),
+            reading: Reading { present: Some(true), standing: Some(false), wearing: Some(true) },
+            here_for: Some(72 * 60_000),
+            posture_for: Some(12 * 60_000),
+            guests: 1,
+            always: true,
+            hands_off: false,
+            plays_on: false,
+            doing: None,
+            news: ["Someone else is in the room, Sir.", "You're back in view.", "Paused \u{201c}A film with a very long name indeed\u{201d} for you.", "You left my view."].map(|line| (chrono::Local::now(), line.to_string())).into(),
+        }
+    }
+
+    fn mark(label: &str, class: &'static str, rect: Rect) -> Mark {
+        Mark { label: label.into(), class, id: 2, score: 0.9, hits: 7, rect }
+    }
+
+    #[test]
+    fn room_camera_panels_fit_both_views_and_keep_the_password_private() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let vault = Vault::in_memory();
+        let mut panel = Panel::new(&vault);
+        panel.address = "192.168.10.8".into();
+        panel.username = "camera".into();
+        panel.password = "fake-secret".into();
+        panel.usb = Some("USB webcam".into());
+        panel.names = vec!["me".into(), "max".into()];
+        let image = Arc::new(ColorImage::new([1280, 720], holo::theme().glass()));
+        let size = vec2(1280., 720.);
+        let person = |x: f32| Person {
+            rect: Rect::from_min_max(pos2(x - 190., 90.), pos2(x + 190., 720.)),
+            score: 0.88,
+            face: Some(Rect::from_center_size(pos2(x, 210.), vec2(120., 160.))),
+            print: Vec::new(),
+            body: None,
+        };
+        let look = Arc::new(Look { size, people: vec![person(420.), person(960.)], ..Look::default() });
+        let view = || {
+            Some(View {
+                image: Some(image.clone()),
+                status: "Live".into(),
+                marks: vec![
+                    mark("me", "person", crate::room_camera::unit(look.people[0].rect, size)),
+                    mark("max", "person", crate::room_camera::unit(look.people[1].rect, size)),
+                    mark("mug", "mug", Rect::from_min_max(pos2(0.05, 0.72), pos2(0.12, 0.86))),
+                    mark("keyboard", "keyboard", Rect::from_min_max(pos2(0.3, 0.86), pos2(0.6, 0.97))),
+                ],
+                hands: vec![hand(pos2(700., 420.), 90., [true, true, true, false, false])],
+                look: look.clone(),
+                sir: Some(0),
+            })
+        };
+        for (width, height, live, both) in [(740., 560., false, false), (400., 760., false, false), (940., 700., true, false), (740., 760., true, true), (400., 1080., true, true)] {
+            let mut stage = Stage::new(vec2(width + 54., height));
+            let frame = stage.frames(4, &mut |ctx| {
+                egui::Window::new("room").title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(width, height - 60.)).show(ctx, |ui| {
+                    panel.draw(ui, &vault, live.then(|| preview([view().filter(|_| both), view()])));
+                });
+            });
+            let name = format!("{}_{width}{}", if live { "live" } else { "setup" }, if both { "_both" } else { "" });
+            stage.raster(&frame).save(&format!("room_camera_{name}"));
+            assert!(frame.find_text("fake-secret").is_empty());
+            assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");
+            assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
+            for key in if live { ["YOU", "Headset", "What happened", "Watch with this window closed"] } else { ["USB webcam", "192.168.10.8", "never recorded", "Camera password"] } {
+                assert!(!frame.find_text(key).is_empty(), "{key} in {name}");
+            }
+        }
+    }
+
+    #[test]
+    fn room_object_highlight_enlarges_small_targets_on_the_correct_feed_without_covering_them() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let dst = Rect::from_min_size(pos2(40., 20.), vec2(640., 360.));
+        let unit = Rect::from_min_size(pos2(0., 0.), vec2(1., 1.));
+        for (x, y) in [(0., 0.), (0.95, 0.9), (0.96, 0.), (0.01, 0.9), (0.48, 0.47)] {
+            let subject = Rect::from_min_size(pos2(x, y), vec2(0.04, 0.09));
+            let (inset, crop) = magnify(dst, subject).unwrap();
+            assert!(unit.expand(1e-6).contains_rect(crop) && crop.expand(1e-6).contains_rect(subject));
+            let size = crop.size() * dst.size();
+            assert!((size.x - size.y).abs() < 0.001 && inset.width() > size.x);
+            assert!(dst.contains_rect(inset) && !inset.intersects(egui::emath::RectTransform::from_to(unit, dst).transform_rect(subject)));
+        }
+        assert!(magnify(dst, unit).is_none());
+        let t = holo::theme();
+        let mut image = ColorImage::new([640, 360], t.glass());
+        for y in 0..360_i32 {
+            for x in 0..640_i32 {
+                let px = &mut image[(x as usize, y as usize)];
+                if (90..410).contains(&x) && (132..262).contains(&y) && x % 20 > 1 && y % 26 > 1 {
+                    *px = t.muted();
                 }
+                if ((x - 483) as f32 / 14.).powi(2) + ((y - 189) as f32 / 23.).powi(2) < 1. {
+                    *px = if x == 483 && y < 186 { t.void() } else { t.ink() };
+                }
+            }
+        }
+        let image = Arc::new(image);
+        let mouse = Mark { class: "mouse", label: "mouse".into(), id: 2, score: 0.91, hits: 4, rect: Rect::from_min_max(pos2(469. / 640., 166. / 360.), pos2(497. / 640., 212. / 360.)) };
+        let vault = Vault::in_memory();
+        let mut panel = Panel::new(&vault);
+        let mut stage = Stage::new(vec2(800., 900.));
+        let frame = stage.frames(4, &mut |ctx| {
+            // Measure the exact highlight colour after the window entrance.
+            egui::Window::new("locate").fade_in(false).title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(740., 830.)).show(ctx, |ui| {
+                let views = std::array::from_fn(|i| Some(View { image: Some(image.clone()), status: "Live".into(), marks: if i == FRONT { vec![mouse.clone()] } else { Vec::new() }, hands: Vec::new(), look: Default::default(), sir: None }));
+                panel.draw(ui, &vault, Some(Preview { highlight: Some((FRONT, "mouse".into())), info: "I see the mouse on the front camera, right of the keyboard.".into(), ..preview(views) }));
             });
         });
-        stage.raster(&frame).save(&format!("room_camera_{}_{width}", if live { "live" } else { "setup" }));
-        assert!(frame.find_text("fake-secret").is_empty());
-        assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width}, live {live}");
-        assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width}, live {live}");
-        for key in if live { ["Local recognition", "Posture", "Face the camera", "Hide preview"] } else { ["USB webcam", "192.168.10.8", "Video stays", "Camera password"] } {
-            assert!(!frame.find_text(key).is_empty(), "{key} at {width}");
-        }
+        let pixels = stage.raster(&frame);
+        pixels.save("room_camera_locate");
+        assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
+        assert_eq!(visual::text_over_text(&frame), Vec::<String>::new());
+        assert!(!frame.find_text("MOUSE").is_empty());
+        assert!(panel.screens[ROOM].texture.is_none() && panel.screens[FRONT].texture.is_some());
+        let [r, g, b, _] = t.alert().to_array();
+        let count = (0..pixels.height).map(|y| (0..pixels.width).filter(|x| pixels.pixel(*x, y) == [r, g, b]).count()).sum::<usize>();
+        assert!(count > 120, "{count} highlight pixels");
     }
-}
 
-#[cfg(test)]
-#[test]
-fn room_object_highlight_enlarges_small_targets_on_the_correct_feed_without_covering_them() {
-    use crate::visual_ui_verifier::{self as visual, Stage};
-    let _look = crate::holo_theme::look_for_pictures();
-    let dst = Rect::from_min_size(pos2(40., 20.), vec2(640., 360.));
-    let unit = Rect::from_min_size(pos2(0., 0.), vec2(1., 1.));
-    for (x,y) in [(0.,0.), (0.95, 0.9), (0.96, 0.), (0.01, 0.9), (0.48, 0.47)] {
-        let subject = Rect::from_min_size(pos2(x, y), vec2(0.04, 0.09));
-        let (inset, crop) = magnify(dst, subject).unwrap();
-        assert!(unit.expand(1e-6).contains_rect(crop) && crop.expand(1e-6).contains_rect(subject));
-        let size = crop.size() * dst.size();
-        assert!((size.x - size.y).abs() < 0.001 && inset.width() > size.x);
-        assert!(dst.contains_rect(inset) && !inset.intersects(egui::emath::RectTransform::from_to(unit, dst).transform_rect(subject)));
-    }
-    assert!(magnify(dst, unit).is_none());
-    let t = holo::theme();
-    let mut image = ColorImage::new([640, 360], t.glass());
-    for y in 0..360_i32 {
-        for x in 0..640_i32 {
-            let px = &mut image[(x as usize,y as usize)];
-            if (90..410).contains(&x) && (132..262).contains(&y) && x%20 > 1 && y%26 > 1 {
-                *px = t.muted();
-            }
-            if ((x-483) as f32/14.).powi(2) + ((y-189) as f32/23.).powi(2) < 1. {
-                *px = if x == 483 && y < 186 { t.void() } else { t.ink() };
-            }
+    /// The window over real pictures, read by his real models: every one in `JAI_PICTURES`, the
+    /// models in `JAI_VISION`.
+    #[test]
+    #[ignore = "needs pictures and the vision models"]
+    fn snapshot_room_camera_over_real_pictures() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let folder = |name: &str| std::path::PathBuf::from(std::env::var(name).expect(name));
+        let vault = Vault::in_memory();
+        for file in std::fs::read_dir(folder("JAI_PICTURES")).unwrap().flatten() {
+            let name = file.path().file_stem().unwrap().to_string_lossy().into_owned();
+            let seen = camera::tests::seen_in(&folder("JAI_VISION"), &file.path());
+            let v = seen.views[FRONT].as_ref().unwrap();
+            let mut panel = Panel::new(&vault);
+            let mut stage = Stage::new(vec2(1000., 760.));
+            let frame = stage.frames(4, &mut |ctx| {
+                egui::Window::new("room").title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(940., 700.)).show(ctx, |ui| {
+                    let view = View { image: v.image.clone(), marks: v.marks.clone(), hands: v.hands.clone(), look: v.look.clone(), sir: v.sir, status: v.status.clone() };
+                    panel.draw(ui, &vault, Some(Preview { reading: seen.reading, guests: seen.guests, ..preview([None, Some(view)]) }));
+                });
+            });
+            stage.raster(&frame).save(&format!("room_camera_real_{name}"));
+            assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");
+            assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
         }
     }
-    let image = Arc::new(image);
-    let mut panel = Panel::new(&Vault::in_memory());
-    let mut stage = Stage::new(vec2(800., 840.));
-    let frame = stage.frames(4, &mut |ctx| {
-        // Measure the exact highlight colour after the window entrance.
-        egui::Window::new("locate").fade_in(false).title_bar(false).fixed_pos(pos2(20.,20.)).fixed_size(vec2(740.,770.)).show(ctx, |ui| {
-            let views = std::array::from_fn(|i| Some(camera::View {
-                image:Some(image.clone()), status:"Live".into(),
-                marks: if i == FRONT { vec![camera::Mark { class:"mouse", label:"mouse".into(), id:2, score:0.91, hits:4,
-                    rect:Rect::from_min_max(pos2(469./640.,166./360.),pos2(497./640.,212./360.)) }] } else { Vec::new() },
-            }));
-            panel.live(ui, camera::Preview { views, highlight:Some((FRONT, "mouse".into())), overview:false,
-                info:"I see the mouse on the front camera, right of the keyboard.".into(), mode:"Follow mouse".into(),
-                reading:camera::Reading::default() });
+
+    /// The card in each of the hand's modes, side by side.
+    #[test]
+    fn snapshot_hand_card() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let modes = [
+            (HandMode::Open, [true; 5], None),
+            (HandMode::Pointer, [false, true, false, false, false], None),
+            (HandMode::Volume, [false, false, true, true, true], Some("Volume 42 %")),
+            (HandMode::Scroll, [false, true, true, false, false], None),
+        ];
+        let mut stage = Stage::new(vec2(4. * (CARD.x + 16.) + 16., CARD.y + 32.));
+        let frame = stage.frames(2, &mut |ctx| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            p.rect_filled(ctx.screen_rect(), 0., Color32::from_gray(70));
+            for (i, (mode, up, last)) in modes.iter().enumerate() {
+                let r = Rect::from_min_size(pos2(16. + i as f32 * (CARD.x + 16.), 16.), CARD);
+                card(&p, r, &Doing { mode: *mode, hand: hand(pos2(600., 300.), 110., *up), last: last.map(|l| (l.to_string(), Instant::now())) }, 2.);
+            }
         });
-    });
-    let pixels = stage.raster(&frame);
-    pixels.save("room_camera_locate");
-    assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
-    assert_eq!(visual::text_over_text(&frame), Vec::<String>::new());
-    assert!(!frame.find_text("MOUSE").is_empty());
-    assert!(panel.textures[ROOM].is_none() && panel.textures[FRONT].is_some());
-    let [r,g,b,_] = t.alert().to_array();
-    let count = (0..pixels.height).map(|y| (0..pixels.width).filter(|x| pixels.pixel(*x,y) == [r,g,b]).count()).sum::<usize>();
-    assert!(count > 160, "{count} highlight pixels");
+        stage.raster(&frame).save("hand_card");
+        assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
+        for words in ["Ready", "Pinch to click", "Volume 42 %", "Scroll"] {
+            assert!(!frame.find_text(words).is_empty(), "{words}");
+        }
+    }
 }

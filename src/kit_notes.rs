@@ -116,7 +116,7 @@ pub fn notebook(args: &Value) -> Result<String, String> {
             if n == 0 {
                 return Ok(match query {
                     Some(q) => say(format!("No note about \"{q}\"."), format!("I find no note about {q}, Sir.")),
-                    None => say("The notebook is empty. Say \"note: …\" to keep something.", "Your notebook is empty, Sir."),
+                    None => say("The notebook is empty.", "Your notebook is empty, Sir."),
                 });
             }
             let title = match query {
@@ -359,7 +359,7 @@ pub fn birthday(args: &Value) -> Result<String, String> {
             let line = birthday_when(today, &name, month, day, year);
             Ok(say(line.clone(), line))
         }
-        None => Ok(say(format!("You haven't told me {name}'s birthday yet. Say \"{name}'s birthday is on 3 March\"."), format!("You haven't told me {name}'s birthday yet, Sir."))),
+        None => Ok(say(format!("You haven't told me {name}'s birthday yet."), format!("You haven't told me {name}'s birthday yet, Sir."))),
     }
 }
 
@@ -834,6 +834,15 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
     if let Some((event, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::room_camera::Event::said(c.get(1)?.as_str())) {
         return (!order.is_empty()).then(|| (When::Sees(event), order.into()));
     }
+    // "Pause the music when I leave the room", "tell me when someone comes in": the order first.
+    // (What he asks is no order, and "remind me … when I'm back" is meant for once.)
+    if let Some((event, order)) = crate::room_camera::Event::at_the_end(s) {
+        let first = order.split(' ').next().unwrap_or("");
+        if is_tell_me(order) {
+            return Some((When::Sees(event), "tell me".into()));
+        }
+        return (crate::ears::COMMAND_VERBS.contains(&first) && !first.starts_with("remind") && !first.starts_with("erinner")).then(|| (When::Sees(event), order.into()));
+    }
     // A sound (said with "if" too: "if I clap twice, turn on the lights").
     if let Some((sound, order)) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| crate::sound_sense::said(c.get(1)?.as_str())) {
         return Some((When::Hears(sound), order));
@@ -873,7 +882,7 @@ pub fn rule_command(s: &str) -> Option<Value> {
     }
     let (when, order) = parse_rule(s)?;
     // (Only what he can carry out is a rule: "when Discord closes I feel lonely" is talk.)
-    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order))).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
+    (!order.is_empty() && (is_tell_me(&order) || is_read_out(&order) || crate::ear::is_order(&order) || crate::system_power::power_request(&order).is_some())).then(|| json!({"action": "add", "when": when.to_json(), "then": order}))
 }
 
 /// His rules: (the key each is kept by, when, what then).
@@ -897,7 +906,7 @@ pub(crate) fn drop_rule(key: &str) {
 fn rules_text() -> String {
     let all = rules();
     if all.is_empty() {
-        return "No rules yet. Say, for example: \"whenever Minecraft starts, set the music to 20 percent\".".to_string();
+        return "No rules yet.".to_string();
     }
     let lines: Vec<String> = all.iter().enumerate().map(|(k, (_, when, then))| format!("{}.  {}\n    → {then}", k + 1, capitalised(&when.words()))).collect();
     format!("{}\n\n\"Delete rule 2\" removes one.", lines.join("\n\n"))
@@ -945,7 +954,7 @@ pub fn rule(args: &Value) -> Result<String, String> {
                 all.iter().filter(|(_, when, then)| !about.is_empty() && (when.words().to_lowercase().contains(&about) || then.to_lowercase().contains(&about))).collect()
             };
             if gone.is_empty() {
-                return Err("I have no such rule, Sir. \"List my rules\" shows them with their numbers.".to_string());
+                return Err("I have no such rule, Sir.".to_string());
             }
             for (key, _, _) in &gone {
                 crate::kit::remove(RULE, key);
@@ -1103,7 +1112,7 @@ pub fn insist(tools: &crate::tools::ToolContext) -> Result<String, String> {
         Some((_, when, then)) => vec![(when, format!("always {}", bare(&then).0))],
         None => tools.protocols.list().iter().flat_map(|p| p.when.iter().filter_map(|line| when_of(line))).filter(|when| matches!(when, When::Writes(_))).map(|when| (when, "always tell me".to_string())).collect(),
     };
-    let Some((first, _)) = always.first() else { return Err("I have no rule about a message yet, Sir. Say, for example: \"whenever mom messages me, read it out\".".to_string()) };
+    let Some((first, _)) = always.first() else { return Err("I have no rule about a message yet, Sir.".to_string()) };
     let words = capitalised(&first.words());
     for (when, then) in &always {
         rule(&json!({"action": "add", "when": when.to_json(), "then": then}))?;
@@ -1162,10 +1171,9 @@ pub async fn heard(tools: &crate::tools::ToolContext, sound: Sound) -> bool {
     !cfg!(test) && !crate::platform::in_test_session() && set_off(tools, &When::Hears(sound)).await
 }
 
-pub async fn seen(tools: &crate::tools::ToolContext, event: crate::room_camera::Event) {
-    if !crate::smart_home::guarded() {
-        set_off(tools, &When::Sees(event)).await;
-    }
+/// The room camera saw something: as `heard`, and whether any of them ran.
+pub async fn seen(tools: &crate::tools::ToolContext, event: crate::room_camera::Event) -> bool {
+    !crate::smart_home::guarded() && set_off(tools, &When::Sees(event)).await
 }
 
 /// Watches what starts and closes, the clock and the PCs, and has the rules' orders carried out

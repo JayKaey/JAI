@@ -316,7 +316,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         "status" | "ping" | "players" => {
             let address = arg.filter(|a| a.contains('.') || a.contains(':')).map(String::from).unwrap_or(settings.minecraft_server.clone());
             if address.trim().is_empty() {
-                return Err("Which server, Sir? Set features.minecraft_server (host:port) or name it.".into());
+                return Err("Which server, Sir? I need its address.".into());
             }
             let v = server_status(&address).await?;
             let online = v["players"]["online"].as_i64().unwrap_or(0);

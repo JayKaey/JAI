@@ -25,7 +25,8 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, mute me in Discord.” He still hears you, and it ends with the call.
 - “Jay, export me this song.” [Keep the full video with music](GUIDE.md#exporting-a-song) in Downloads.
 - “Jay, open smart home.” [Connect a Shelly, WLED or Home Assistant](GUIDE.md#smart-home), then try “Jay, turn on the desk lamp.”
-- “Jay, open room camera.” [Set up Tapo, a USB webcam or both](GUIDE.md#room-camera). “Jay, start watching” starts a session and “Jay, stop watching” ends it.
+- “Jay, start watching.” [He sees you through your webcam](GUIDE.md#room-camera), with no window open, until you say “Jay, stop watching me.” Then ask “How many fingers am I holding up?”, “What do I have in my hand?” or “Was anyone in my room?”
+- Hold up an open palm and [steer the PC with your hand](GUIDE.md#your-hand-on-the-pc): point, pinch, swipe or close it.
 - “Jay, show me where my mouse is.” He marks it on the clearest camera. Ask “Where did you last see my mouse?” to check his memory.
 - [Import a private voice](GUIDE.md#private-voice) for spoken replies on your PC.
 - “Jay, it's time to go to bed.” He can close Party Lyrics and quiet active media.

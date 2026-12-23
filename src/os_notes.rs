@@ -318,7 +318,7 @@ mod tests {
         let notes = [
             Note { id: 7, app: "Discord".into(), summary: "Max Mustermann".into(), body: plain("Are you coming to the raid tonight? We start at eight, <b>bring potions</b> and the long sword."), actions: actions(&list), ..Note::default() },
             Note { id: 8, app: "Steam".into(), summary: "Download complete: a game with quite a long name that will not fit".into(), ..Note::default() },
-            Note { id: 9, app: "J.A.I.OS".into(), summary: "Updates are ready".into(), body: "Say \"update the system\" when it suits you.".into(), ..Note::default() },
+            Note { id: 9, app: "J.A.I.OS".into(), summary: "Updates are ready".into(), body: "They wait until it suits you.".into(), ..Note::default() },
         ];
         let shown: Vec<&Note> = notes.iter().collect();
         let (cards, size) = stack(&shown);

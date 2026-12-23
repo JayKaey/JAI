@@ -277,7 +277,7 @@ pub async fn run(ctx: &crate::tools::ToolContext, a: &Value) -> Result<String, S
         "wire" | "code" | "add" | "omit" | "save" | "pin" => {
             d.show_code = action == "code";
             if d.imported && matches!(action, "add" | "omit" | "pin") {
-                return Err("For an edited sketch, say “Extend my ESP32 project” followed by the change.".into());
+                return Err("This sketch was edited, Sir, so its modules can no longer be swapped here. I can only extend it.".into());
             }
             if a["modules"].as_array().is_some_and(|m| !m.is_empty()) || matches!(action, "add" | "omit" | "pin") {
                 let revised = crate::esp32::revise(&d.recipe, a)?;
@@ -373,7 +373,7 @@ pub async fn run(ctx: &crate::tools::ToolContext, a: &Value) -> Result<String, S
             });
             return Ok(answer);
         }
-        _ => return Err("Try “Open my ESP32 workbench”.".into()),
+        _ => return Err("My ESP32 workbench does not know that order, Sir.".into()),
     }
     let reply = kit::say(d.describe(), &d.status);
     present(d);

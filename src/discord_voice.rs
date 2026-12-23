@@ -572,7 +572,7 @@ pub async fn connect(params: VoiceParams, events: mpsc::UnboundedSender<VoiceEve
 pub fn describe_close(code: Option<u16>, reason: &str) -> String {
     match code {
         Some(4014) => "I was disconnected from the call (moved, kicked, or the channel is gone).".into(),
-        Some(4006) | Some(4009) => "Discord ended my voice session; ask me to join again.".into(),
+        Some(4006) | Some(4009) => "Discord ended my voice session.".into(),
         Some(4016) => "Discord's voice server and I share no encryption mode.".into(),
         Some(4017) => "the call requires end-to-end encryption I could not set up.".into(),
         Some(c) => format!("the voice connection closed ({c}: {reason})"),

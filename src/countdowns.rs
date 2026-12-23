@@ -146,7 +146,7 @@ pub fn run(args: &Value) -> Result<String, String> {
         }
         _ => {
             if ahead(today).is_empty() {
-                return Ok(say("You have no countdowns, Sir. Say \"count down to my exam on 12 March\" to start one.", "You have no countdowns, Sir."));
+                return Ok(say("You have no countdowns, Sir.", "You have no countdowns, Sir."));
             }
             show_card(today);
             Ok(say("Your countdowns are on the board, Sir.", "Your countdowns are on the board, Sir."))

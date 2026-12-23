@@ -142,7 +142,7 @@ fn pick(list: &[(String, String, String)], which: &str) -> Result<usize, String>
         "last" => Ok(n - 1),
         "that" | "" => {
             let key = latest().clone();
-            key.and_then(|k| list.iter().position(|(key, _, _)| *key == k)).ok_or_else(|| "Which one, Sir? Say \"remove number two\".".to_string())
+            key.and_then(|k| list.iter().position(|(key, _, _)| *key == k)).ok_or_else(|| "Which one, Sir?".to_string())
         }
         w => match w.parse::<usize>() {
             Ok(i) if (1..=n).contains(&i) => Ok(i - 1),

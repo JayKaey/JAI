@@ -735,7 +735,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         "next" => {
             let v = view();
             if !is_open() || v.cams.is_empty() {
-                return Ok("No camera is open.\nSpoken: There's no camera up, Sir. Name a place and I'll find one.".into());
+                return Ok("No camera is open.\nSpoken: There's no camera up, Sir.".into());
             }
             let i = if v.wall > 0 { 0 } else { (v.index + 1) % v.cams.len() };
             select(i);
@@ -836,7 +836,7 @@ async fn show(tools: &ToolContext, args: &Value, wall_asked: bool) -> Result<Str
         }
     } else {
         let Some(place) = place else {
-            return Err("Which place, Sir? Name a city (\"cameras in London\"), say \"the camera nearest to me\" or \"a random camera\".".into());
+            return Err("Which place, Sir?".into());
         };
         if anywhere(&place) {
             random_place().await?

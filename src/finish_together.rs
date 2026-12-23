@@ -56,7 +56,7 @@ fn plan(finish: &str, tasks: &str, now: NaiveDateTime) -> Result<Vec<Item>, Stri
     let tokens = text.split_whitespace().collect::<Vec<_>>();
     let mut words = tokens.as_slice();
     let mut items = Vec::new();
-    let explain = "Give each task a duration, Sir. Try “Finish together at 19:00, rice 20 minutes and vegetables 10 minutes”.";
+    let explain = "Give each task a duration, Sir.";
     while !words.is_empty() {
         let (duration, range) = crate::listening_lock::span_in(words).ok_or(explain)?;
         if duration.as_secs() % 60 != 0 || duration.as_secs() >= 86400 || items.len() >= 12 {
@@ -94,7 +94,7 @@ pub fn run(store: &crate::reminders::ReminderStore, args: &Value) -> Result<Stri
         if crate::live_self_tester::dry() || crate::platform::hands_off() && !cfg!(test) {
             return Err("Reminders stay off in a rehearsal.".into());
         }
-        let (_, items) = pending.take().filter(|(at, _)| at.elapsed().as_secs() < 600).ok_or("Ask for a fresh finish time plan first, Sir.")?;
+        let (_, items) = pending.take().filter(|(at, _)| at.elapsed().as_secs() < 600).ok_or("I have no finish time plan from the last ten minutes, Sir.")?;
         let n = day_plan::accept(&items, store, now);
         let past = items.len() - n;
         let mut line = format!("I set {n} start reminder{}.", if n == 1 { "" } else { "s" });
@@ -112,12 +112,13 @@ pub fn run(store: &crate::reminders::ReminderStore, args: &Value) -> Result<Stri
     } else {
         format!("Start {} at {} to finish together at {deadline}.", first.label, first.start.format("%a %H:%M"))
     };
-    let text = format!("{line}\n\n{}\n\nSay “Set those start reminders” for the times still ahead.", day_plan::lines(&items));
+    let text = format!("{line}\n\n{}", day_plan::lines(&items));
+    let ask = if items.iter().any(|i| i.start > now) { " Shall I set those start reminders?" } else { "" };
     if !crate::platform::hands_off() {
         crate::kit::show_text(TOOL, "FINISH TOGETHER", &text, [510.0, 330.0]);
     }
     *pending = Some((Instant::now(), items));
-    Ok(say(text, line))
+    Ok(say(text, format!("{line}{ask}")))
 }
 
 #[cfg(test)]

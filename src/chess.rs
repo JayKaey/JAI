@@ -1048,9 +1048,9 @@ fn order(args: &Value) -> Result<String, String> {
             let text = args["text"].as_str().unwrap_or("");
             {
                 let mut game = game();
-                let g = game.as_mut().ok_or("We have no game running, Sir. Say \"play chess with me\".")?;
+                let g = game.as_mut().ok_or("We have no game running, Sir.")?;
                 if let Some(end) = &g.ended {
-                    return Err(format!("{end} Say \"new game\" for another."));
+                    return Err(end.clone());
                 }
                 if !g.his_turn() {
                     return Err("One moment, Sir: it's my move.".into());
@@ -1076,7 +1076,7 @@ fn order(args: &Value) -> Result<String, String> {
         "hint" => hint().map(|m| say(format!("{m}."), format!("{m}, Sir."))).ok_or_else(|| "It's not your move, Sir.".into()),
         "resign" => {
             resign();
-            line("A good game, Sir. Say \"new game\" for another.")
+            line("A good game, Sir.")
         }
         "level" => {
             let now = view(|g| g.level).ok_or("We have no game running, Sir.")?;

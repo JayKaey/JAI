@@ -1,0 +1,366 @@
+nothing
+person
+shoes;sneakers,schuhe,turnschuhe,sneaker
+chair;office chair,desk chair,gaming chair,stuhl,bürostuhl,schreibtischstuhl
+other shoes;schuh,shoe
+hat;cap,beanie,mütze,hut,kappe
+car;auto
+lamp;light,desk lamp,lampe,schreibtischlampe,licht
+glasses;spectacles,sunglasses,brille,sonnenbrille
+bottle;water bottle,flasche,wasserflasche,trinkflasche
+desk;schreibtisch
+cup;mug,coffee cup,coffee mug,tasse,becher,kaffeetasse
+street light;laterne,straßenlaterne
+cabinet;shelf,cupboard,wardrobe,schrank,regal,kleiderschrank
+handbag;bag,handtasche,tasche
+bracelet;armband
+plate;teller
+picture frame;poster,bilderrahmen
+helmet;helm
+book;buch
+gloves;glove,handschuhe,handschuh
+box;storage box,karton,kiste,kasten
+boat
+leather shoes;lederschuhe
+flower;flowers,blume,blumen
+bench;bank
+plant;potted plant,pflanze,topfpflanze
+bowl;schüssel,schale
+flag;flagge,fahne
+pillow;cushion,kissen
+boots;stiefel
+vase
+microphone;mic,mikrofon,mikro
+necklace;halskette,kette
+ring
+suv
+wine glass;glass,weinglas,glas
+belt;gürtel
+screen;monitor,tv,television,bildschirm,fernseher
+backpack;rucksack,school bag,schultasche
+umbrella;regenschirm,schirm
+traffic light;ampel
+speaker;speakers,loudspeaker,lautsprecher
+watch;wristwatch,smartwatch,armbanduhr
+tie;krawatte
+bin;trash can,trash bin,mülleimer,papierkorb
+slippers;hausschuhe
+bicycle;bike,fahrrad
+stool;hocker
+bucket;barrel,eimer
+van;transporter
+couch;sofa
+sandals;sandalen
+basket;korb,wäschekorb
+drum;drums,trommel,schlagzeug
+pen;pencil,stift,kugelschreiber,bleistift
+bus
+bird;vogel
+high heels
+motorcycle;motorbike,motorrad
+guitar;gitarre
+carpet;rug,teppich
+phone;cell phone,mobile phone,smartphone,mobile,handy,telefon
+bread;brot
+camera;kamera
+can;tin,dose
+truck;lkw
+traffic cone;leitkegel
+cymbal
+life ring;rettungsring
+towel;handtuch
+stuffed toy;teddy bear,teddy,plush,kuscheltier,plüschtier
+candle;kerze
+sailboat;segelboot
+laptop;notebook
+awning;markise
+bed;bett
+tap;faucet,wasserhahn
+tent;zelt
+horse;pferd
+mirror;spiegel
+socket;power outlet,steckdose
+sink;waschbecken
+apple;apfel
+air conditioner;klimaanlage
+knife;messer
+hockey stick
+paddle
+pickup truck
+fork;gabel
+traffic sign;verkehrsschild
+balloon;luftballon
+tripod;stativ
+dog;hund
+spoon;löffel
+clock;wall clock,uhr,wanduhr
+pot;topf
+cow;kuh
+cake;kuchen
+table;dining table,tisch,esstisch
+sheep;schaf
+hanger;clothes hanger,kleiderbügel
+whiteboard;blackboard,tafel
+napkin;serviette
+fish;fisch
+orange;mandarine,tangerine
+toiletries
+keyboard;tastatur
+tomato;tomate
+lantern
+digger;bagger
+fan;ventilator
+vegetables;gemüse
+banana;banane
+baseball glove
+airplane;plane,flugzeug
+mouse;computer mouse,gaming mouse,wireless mouse,pc mouse,maus,computermaus,gaming maus
+train;zug
+pumpkin;kürbis
+football;soccer ball,fußball
+skis
+suitcase;luggage,koffer
+nightstand;nachttisch
+teapot;teekanne
+telephone;landline,festnetztelefon
+trolley
+headphones;headset,head set,headphone,kopfhörer
+sports car;sportwagen
+stop sign;stoppschild
+dessert;nachtisch
+scooter;roller
+stroller;kinderwagen
+crane;kran
+remote;remote control,fernbedienung
+fridge;refrigerator,kühlschrank
+oven;ofen,backofen
+lemon;zitrone
+duck;ente
+baseball bat
+security camera;surveillance camera,überwachungskamera
+cat;katze
+jug;krug
+broccoli;brokkoli
+piano;klavier
+pizza
+elephant;elefant
+skateboard
+surfboard
+gun;pistole,waffe
+skates
+gas stove;stove,herd
+donut
+bow tie;fliege
+carrot;karotte
+toilet;toilette
+kite;drachen
+strawberry;erdbeere
+ball
+shovel;schaufel
+pepper;paprika
+computer;pc,computer case,rechner
+toilet paper;klopapier,toilettenpapier
+cleaning spray;cleaning products,putzmittel
+chopsticks;stäbchen
+microwave;mikrowelle
+pigeon;taube
+baseball
+cutting board;schneidebrett
+coffee table;couchtisch
+side table;beistelltisch
+scissors;schere
+marker;textmarker,filzstift
+pie
+ladder;leiter
+snowboard
+cookies;cookie,biscuit,keks,kekse
+radiator;heater,heizung,heizkörper
+fire hydrant;hydrant
+basketball
+zebra
+grapes;grape,trauben,weintrauben
+giraffe
+potato;kartoffel
+sausage;wurst
+tricycle;dreirad
+violin;geige
+egg;ei
+fire extinguisher;feuerlöscher
+candy;sweets,süßigkeiten,bonbon
+fire engine;feuerwehrauto
+billiards;billard
+adapter;converter,netzteil
+bathtub;badewanne
+wheelchair;rollstuhl
+golf club;golfschläger
+briefcase;aktentasche
+cucumber;gurke
+cigarette;cigar,zigarette
+paint brush;pinsel
+pear;birne
+lorry
+burger;hamburger
+extractor;dunstabzug
+extension cord;power strip,verlängerungskabel,steckdosenleiste
+tongs;zange für die küche
+tennis racket;tennisschläger
+binder;aktenordner,mappe
+american football
+earphones;earbuds,ear buds,earphone,airpods,ohrhörer,in ears
+mask;maske
+kettle;wasserkocher
+tennis ball;tennisball
+ship;schiff
+swing;schaukel
+coffee machine;kaffeemaschine
+slide;rutsche
+carriage;kutsche
+onion;zwiebel
+green beans;bohnen
+projector;beamer,projektor
+frisbee
+washing machine;waschmaschine
+chicken;huhn,hähnchen
+printer;drucker
+watermelon;wassermelone
+saxophone;saxofon
+tissue;tissues,taschentuch,taschentücher
+toothbrush;zahnbürste
+ice cream;eis
+hot-air balloon;heißluftballon
+cello
+fries;french fries,pommes
+scale;scales,waage
+trophy;pokal
+cabbage;kohl
+hot dog
+blender;mixer
+peach;pfirsich
+rice;reis
+wallet;purse,geldbeutel,portemonnaie,brieftasche
+volleyball
+deer;hirsch,reh
+goose;gans
+tape;klebeband
+tablet;ipad
+cosmetics;make up,schminke
+trumpet;trompete
+pineapple;ananas
+golf ball;golfball
+ambulance;krankenwagen
+parking meter;parkuhr
+mango
+key;keys,schlüssel,schlüsselbund
+hurdle;hürde
+fishing rod;angel
+medal;medaille
+flute;flöte
+brush;bürste
+penguin;pinguin
+megaphone;megafon
+corn;mais
+lettuce;salat
+garlic;knoblauch
+swan;schwan
+helicopter;hubschrauber
+spring onion;frühlingszwiebel
+sandwich
+nuts;nüsse
+speed limit sign;tempolimit
+induction cooker;kochplatte
+broom;besen
+trombone;posaune
+plum;pflaume
+rickshaw
+goldfish;goldfisch
+kiwi
+router;modem,wlan router
+playing card;card,cards,spielkarte,karte
+toaster
+shrimp;garnele
+sushi
+cheese;käse
+sticky note;notizzettel,zettel
+cherry;kirsche
+pliers;zange
+disc;cd,dvd
+pasta;nudeln
+hammer
+cue;queue
+avocado
+melon;melone
+flask;thermos,thermoskanne
+mushroom;pilz
+screwdriver;schraubenzieher,schraubendreher
+soap;seife
+recorder;blockflöte
+bear;bär
+aubergine;eggplant
+board eraser
+coconut;kokosnuss
+ruler;tape measure,lineal,maßband
+pig;schwein
+shower head;duschkopf
+globe;globus
+crisps;chips
+steak
+crosswalk sign
+stapler;tacker
+camel;kamel
+racing car;formula 1,rennwagen
+pomegranate;granatapfel
+dishwasher;spülmaschine,geschirrspüler
+crab;krabbe
+hoverboard
+meatball;frikadelle
+rice cooker;reiskocher
+tuba
+calculator;taschenrechner
+papaya
+antelope;antilope
+parrot;papagei
+seal;robbe
+butterfly;schmetterling
+dumbbell;dumbbells,weight,hantel
+donkey;esel
+lion;löwe
+urinal
+dolphin;delfin
+drill;electric drill,bohrmaschine,akkuschrauber
+hair dryer;hair drier,föhn,fön
+egg tart
+jellyfish;qualle
+treadmill;laufband
+lighter;feuerzeug
+grapefruit
+board game;game board,brettspiel
+mop;wischmopp
+radish;radieschen
+dumpling bun
+dartboard;zielscheibe,dartscheibe
+french horn
+spring rolls;frühlingsrollen
+monkey;affe
+rabbit;hase,kaninchen
+pencil case;federmäppchen,mäppchen
+yak
+red cabbage;rotkohl
+binoculars;fernglas
+asparagus;spargel
+barbell;langhantel
+scallop
+noodles
+comb;kamm
+dumpling;knödel
+oyster;auster
+table tennis bat;table tennis paddle,tischtennisschläger
+make-up brush
+chainsaw;kettensäge
+eraser;rubber,radiergummi
+lobster;hummer
+durian
+okra
+lipstick;lippenstift
+make-up mirror
+curling stone
+table tennis ball;tischtennisball

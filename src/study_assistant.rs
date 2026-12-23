@@ -351,7 +351,7 @@ async fn read_text(path: &Path) -> Result<String, String> {
 async fn summarize(pim: &Pim, course: Option<&str>, query: Option<&str>) -> Result<String, String> {
     let root = school_dir(pim);
     if !root.is_dir() {
-        return Err(format!("There is no study folder yet ({}); say \"sync my study materials\" first.", root.display()));
+        return Err(format!("There is no study folder yet ({}).", root.display()));
     }
     let subjects = subjects(pim, &root, course).await;
     let subject = subject_for(&subjects, course).cloned();

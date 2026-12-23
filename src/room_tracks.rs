@@ -1,41 +1,24 @@
-//! Face templates and personal calibration live in the vault. Unknown
-//! people get temporary numbers which expire with their own tracks.
+//! Who is in view, from look to look, and which of them is Sir. The faces he was taught live in
+//! the vault; anyone else is a number that goes with them.
 use super::{
-    vision::{overlap, Detection, CLASSES},
+    vision::{overlap, Look, Person, Thing, PERSON},
     Reading, TOOL,
 };
 use crate::{speaker_id::likeness, vault::Vault};
-use eframe::egui::Rect;
+use eframe::egui::{Rect, Vec2};
 use serde::{Deserialize, Serialize};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::Arc};
 
 pub(super) const ME: &str = "me";
 const PRINTS: &str = "recognition";
-type Samples = Vec<Vec<f32>>;
+/// A person he loses for a moment is still the same one this much later (milliseconds).
+const LOST: u64 = 3000;
+/// Who has not moved at all since he came into view this long ago is a photo or a figure.
+const STILL: u64 = 60_000;
 
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub(super) struct Profiles {
-    pub people: BTreeMap<String, Samples>,
-    pub headset: [Samples; 2],
-    pub levels: [Option<f32>; 2],
-}
-
-pub enum Teach {
-    Face(String),
-    Headset(bool),
-    Height(bool),
-    Link,
-}
-
-fn similarity(samples: &Samples, vector: &[f32]) -> f32 {
-    samples.iter().map(|sample| likeness(sample, vector)).fold(0., f32::max)
-}
-
-fn remember(samples: &mut Samples, example: &[f32]) {
-    if samples.len() >= 6 {
-        samples.remove(0);
-    }
-    samples.push(example.to_vec());
+    pub people: BTreeMap<String, Vec<Vec<f32>>>,
 }
 
 impl Profiles {
@@ -48,92 +31,42 @@ impl Profiles {
             vault.clear_secret(TOOL, PRINTS);
             return Ok(());
         }
-        vault.set_secret(TOOL, PRINTS, &serde_json::to_string(self).map_err(|_| "Could not save camera calibration.")?)
+        vault.set_secret(TOOL, PRINTS, &serde_json::to_string(self).map_err(|_| "Could not save the faces.")?)
     }
 
-    fn identify(&self, vector: &[f32]) -> Option<String> {
-        let (mut best, mut next, mut who) = (0., 0., None);
-        for (name, samples) in &self.people {
-            let score = similarity(samples, vector);
-            if score > best {
-                (best, next, who) = (score, best, Some(name.clone()));
-            } else if score > next {
-                next = score;
-            }
-        }
-        who.filter(|_| best >= 0.48 && best - next >= 0.08)
+    fn similarity(&self, name: &str, face: &[f32]) -> Option<f32> {
+        self.people.get(name)?.iter().map(|sample| likeness(sample, face)).max_by(f32::total_cmp)
     }
 
-    fn wearing(&self, vector: &[f32]) -> Option<bool> {
-        if self.headset.iter().any(Vec::is_empty) {
-            return None;
-        }
-        let [off, on] = self.headset.each_ref().map(|s| similarity(s, vector));
-        (off.max(on) >= 0.65 && (on - off).abs() >= 0.035).then_some(on > off)
+    fn identify(&self, face: &[f32]) -> Option<&str> {
+        let mut scores: Vec<_> = self.people.keys().filter_map(|name| Some((self.similarity(name, face)?, name.as_str()))).collect();
+        scores.sort_by(|a, b| b.0.total_cmp(&a.0));
+        let (best, name) = *scores.first()?;
+        (best >= 0.48 && scores.get(1).is_none_or(|(next, _)| best - next >= 0.08)).then_some(name)
     }
 
-    fn standing(&self, eye: f32) -> Option<bool> {
-        let (sitting, standing) = (self.levels[0]?, self.levels[1]?);
-        let progress = (eye - sitting) / (standing - sitting);
-        if (-0.5..0.32).contains(&progress) {
-            Some(false)
-        } else if (0.68..1.5).contains(&progress) {
-            Some(true)
-        } else {
-            None
-        }
+    /// The name a face may be kept under.
+    pub fn name(said: &str) -> Result<String, String> {
+        let name = said.trim().to_lowercase();
+        let fits = !name.is_empty() && name.len() <= 36 && !name.starts_with("person ") && super::vision::thing(&name).is_none() && name.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-'));
+        fits.then_some(name).ok_or_else(|| "Use a short name that isn't the name of a thing.".to_string())
     }
 
-    pub fn learn(&mut self, what: Teach, seen: &[Detection]) -> Result<String, String> {
-        let mut people = seen.iter().filter(|d| d.label == "person");
-        let p = people.next().ok_or("Stand in view and face the camera.")?;
-        if people.next().is_some() || p.face.is_empty() {
-            return Err("I need one person with a clear face in this view.".into());
+    /// Keeps this view of a face. Err: it is someone else's. Ok(false): he knows this view well
+    /// enough already.
+    pub fn add(&mut self, name: &str, face: &[f32]) -> Result<bool, String> {
+        if let Some(known) = self.identify(face).filter(|known| *known != name) {
+            return Err(format!("I know that face as {}.", if known == ME { "yours" } else { known }));
         }
-        if let Teach::Face(name) = what {
-            let name = name.trim().to_lowercase();
-            if name.is_empty()
-                || name.len() > 36
-                || name.starts_with("person ")
-                || CLASSES.contains(&name.as_str())
-                || !name.chars().all(|c| c.is_alphabetic() || matches!(c, ' ' | '-'))
-            {
-                return Err("Use a short name distinct from an object or track number.".into());
-            }
-            if self.identify(&p.face).is_some_and(|known| known != name) {
-                return Err("This face already matches another profile.".into());
-            }
-            let samples = self.people.entry(name).or_default();
-            if !samples.is_empty() && similarity(samples, &p.face) < 0.4 {
-                return Err("That face doesn't match the saved profile. Try facing the camera.".into());
-            }
-            remember(samples, &p.face);
-            return Ok("Face learned. Add another angle for a stronger match.".into());
+        if self.similarity(name, face).is_some_and(|s| s > 0.94) {
+            return Ok(false);
         }
-        if self.identify(&p.face).as_deref() != Some(ME) {
-            return Err("Teach me your face first, then look at the camera.".into());
+        let views = self.people.entry(name.to_string()).or_default();
+        if views.len() >= 8 {
+            views.remove(0);
         }
-        match what {
-            Teach::Headset(on) => {
-                if p.headset.is_empty() {
-                    return Err("Keep both ears and the top of your head in view.".into());
-                }
-                if similarity(&self.headset[!on as usize], &p.headset) > 0.97 {
-                    return Err("These views look too similar. Check the headset and try again.".into());
-                }
-                remember(&mut self.headset[on as usize], &p.headset);
-                Ok(if self.headset.iter().any(Vec::is_empty) { "Saved. Now teach the other headset position." } else { "Headset calibrated. Add more angles as needed." }.into())
-            }
-            Teach::Height(up) => {
-                let y = p.eye_level.ok_or("Look at the front webcam.")?;
-                if self.levels[!up as usize].is_some_and(|other| if up { other - y < 0.09 } else { y - other < 0.09 }) {
-                    return Err("The sitting and standing heights are too close. Adjust the webcam.".into());
-                }
-                self.levels[up as usize] = Some(y);
-                Ok("Height saved for this fixed front view.".into())
-            }
-            _ => Err("Choose a calibration.".into()),
-        }
+        views.push(face.to_vec());
+        Ok(true)
     }
 }
 
@@ -141,6 +74,7 @@ impl Profiles {
 pub struct Mark {
     pub label: String,
     pub class: &'static str,
+    /// In the picture, 0 to 1.
     pub rect: Rect,
     pub id: u32,
     pub score: f32,
@@ -149,7 +83,7 @@ pub struct Mark {
 
 impl Mark {
     pub fn confirmed(&self) -> bool {
-        self.hits >= 2 && self.score >= 0.46
+        self.hits >= 2 && self.score >= 0.4
     }
 
     pub fn matches(&self, target: &str) -> bool {
@@ -157,100 +91,324 @@ impl Mark {
     }
 }
 
+/// What one camera shows, as the last look found it.
 #[derive(Clone, Default)]
 pub(super) struct Scene {
+    /// The people of this look, then the things of the last look at things.
     pub marks: Vec<Mark>,
     pub reading: Reading,
     pub at: Option<u64>,
+    pub look: Arc<Look>,
+    /// Sir among the people of `look`.
+    pub sir: Option<usize>,
+    /// How long he may be out of view before he has left (milliseconds).
+    pub patience: u64,
+    /// People besides him.
+    pub guests: usize,
+    /// The things were looked at just now.
+    pub fresh_things: bool,
 }
 
 impl Scene {
     pub fn fresh(&self, now: u64) -> bool {
-        self.at.is_some_and(|at| now.saturating_sub(at) <= 1200)
+        self.at.is_some_and(|at| now.saturating_sub(at) <= 2500)
     }
 
     pub fn combine(room: &Self, front: &Self) -> Reading {
         let (r, f) = (room.reading, front.reading);
-        let present = if [r.present, f.present].contains(&Some(true)) {
-            Some(true)
-        } else if r.present == Some(false) && f.present == Some(false) {
-            Some(false)
-        } else {
-            None
+        let present = match (r.present, f.present) {
+            (Some(true), _) | (_, Some(true)) => Some(true),
+            (Some(false), Some(false)) => Some(false),
+            _ => None,
         };
         Reading { present, standing: f.standing.or(r.standing), wearing: f.wearing.or(r.wearing) }
     }
+
+    pub fn person(&self) -> Option<&Person> {
+        self.look.people.get(self.sir?)
+    }
+}
+
+/// A rectangle of a picture of this size, from its pixels to 0 to 1.
+pub(crate) fn unit(rect: Rect, size: Vec2) -> Rect {
+    Rect::from_min_max((rect.min.to_vec2() / size).to_pos2(), (rect.max.to_vec2() / size).to_pos2())
+}
+
+struct Track {
+    id: u32,
+    rect: Rect,
+    seen: u64,
+    hits: u16,
+    /// Whose face it showed, and when a face was last read.
+    name: Option<String>,
+    read: Option<u64>,
+    /// Came in while Sir was in view already, or showed a face that is not his.
+    guest: bool,
+    strange: u8,
+    /// How many looks in a row the detector of things found nobody there: a jacket on a chair.
+    doubt: u8,
+    /// Where he was first seen, without and with his face, and since when he has kept still.
+    home: [Option<Rect>; 2],
+    since: u64,
+    /// He has moved since: no photo does. One is a picture once that is clear.
+    alive: bool,
+    picture: bool,
+}
+
+/// Whether someone has left the place he was first seen at, by more than a photo ever seems to:
+/// `share` of his size, or nearer or farther by about as much.
+fn moved(home: Rect, now: Rect, share: f32) -> bool {
+    let by = now.center() - home.center();
+    (by.x / home.width()).abs().max((by.y / home.height()).abs()) > share || (now.width() / home.width()).ln().abs() > 1.4 * share
+}
+
+/// How he sat while he used the keyboard or the mouse: the middle between his shoulders (0 at
+/// the top of the picture, 1 at the bottom) and how broad they were, in heights of the picture.
+#[derive(Clone, Copy)]
+struct Seat {
+    y: f32,
+    broad: f32,
 }
 
 #[derive(Default)]
 pub(super) struct Tracker {
-    last: Scene,
+    tracks: Vec<Track>,
     next: u32,
-    linked: Option<u32>,
+    sir: Option<u32>,
+    things: Vec<Mark>,
+    things_at: u64,
+    seat: Option<Seat>,
+    patience: u64,
+    /// Where photos and figures show a face.
+    pictures: Vec<Rect>,
+    /// When the last look was.
+    looked: u64,
+}
+
+/// What the look itself does not tell.
+#[derive(Default)]
+pub(super) struct Besides {
+    /// The things in the whole picture, when they were looked at.
+    pub things: Option<Vec<Thing>>,
+    /// Sir used the keyboard or the mouse within the last two seconds.
+    pub typing: bool,
+    /// The camera has not moved: a height in the picture is a height in the room.
+    pub fixed: bool,
 }
 
 impl Tracker {
-    pub fn follow_here(&mut self, scene: &mut Scene) -> Result<String, String> {
-        let mut people = scene.marks.iter_mut().filter(|m| m.class == "person");
-        let p = people.next().ok_or("Step into the room view.")?;
-        if people.next().is_some() || !p.label.starts_with("person ") && p.label != ME {
-            return Err("Link only when you are alone in the room view.".into());
-        }
-        self.linked = Some(p.id);
-        p.label = ME.into();
-        scene.reading.present = Some(true);
-        self.last = scene.clone();
-        Ok("Linked this track until I lose sight of you.".into())
+    /// Whether a face should be read in this look: a new one at once, a known one twice a minute.
+    pub fn names(&self, profiles: &Profiles, now: u64) -> bool {
+        let old = |t: &Track| !t.picture && t.read.is_none_or(|at| now.saturating_sub(at) > if t.name.is_some() || t.strange > 2 { 30_000 } else { 900 });
+        !profiles.people.is_empty() && (self.tracks.is_empty() || self.tracks.iter().any(old))
     }
 
-    pub fn update(&mut self, detected: &[Detection], profiles: &Profiles, now: u64, fixed: bool) -> Scene {
-        let mut scene = Scene { at: Some(now), ..Scene::default() };
-        let mut previous = if self.last.fresh(now) { std::mem::take(&mut self.last.marks) } else { Vec::new() };
-        let mut people = 0;
-        for d in detected {
-            let mut candidates: Vec<_> = previous.iter().enumerate().filter(|(_, m)| m.class == d.label)
-                .map(|(i, m)| (i, overlap(m.rect, d.rect))).filter(|(_, iou)| *iou > if d.label == "person" { 0.32 } else { 0.15 }).collect();
-            candidates.sort_by(|a, b| b.1.total_cmp(&a.1));
-            let matched = match candidates.as_slice() {
-                &[(i, _)] => Some(previous.swap_remove(i)),
-                &[(i, best), (_, second), ..] if best - second > 0.25 => Some(previous.swap_remove(i)),
-                _ => None,
-            };
-            let id = matched.as_ref().map(|m| m.id).unwrap_or_else(|| {
+    /// Whether someone may be a jacket on a chair: another look at the things tells it.
+    pub fn doubting(&self) -> bool {
+        self.tracks.iter().any(|t| t.doubt == 1)
+    }
+
+    pub fn update(&mut self, mut look: Look, besides: Besides, profiles: &Profiles, now: u64) -> Scene {
+        let size = look.size;
+        let mut scene = Scene { at: Some(now), fresh_things: besides.things.is_some(), patience: self.patience.max(2000), ..Scene::default() };
+        if look.dark {
+            scene.look = Arc::new(look);
+            return scene;
+        }
+        let watched = besides.things.is_some();
+        if let Some(things) = &besides.things {
+            self.see(things, size, now);
+            // (Someone the quick look misses: turned away, half behind something.)
+            for person in things.iter().filter(|t| t.name == PERSON && t.score > 0.45) {
+                if !look.people.iter().any(|p| overlap(p.rect, person.rect) > 0.25 || p.rect.intersect(person.rect).area() > p.rect.area() * 0.7) {
+                    look.people.push(Person { rect: person.rect, score: person.score, face: None, print: Vec::new(), body: None });
+                }
+            }
+        }
+        // Someone on a screen or in a picture on the wall is not in the room. (A mirror shows
+        // someone who is: only the second one is a picture of the first.)
+        let several = look.people.len() > 1;
+        let frames: Vec<Rect> = self.things.iter().filter(|t| super::objects::PICTURES.contains(&t.class) || (several && t.class == "mirror")).map(|t| t.rect).collect();
+        look.people.retain(|p| {
+            let rect = unit(p.rect, size);
+            !frames.iter().any(|frame| frame.intersect(rect).is_positive() && frame.intersect(rect).area() > rect.area() * 0.85)
+        });
+
+        if !besides.fixed {
+            self.pictures.clear();
+        }
+        // (While nothing moves he looks every five seconds only: nobody is lost by that.)
+        let before = std::mem::replace(&mut self.looked, now);
+        self.tracks.retain(|t| now.saturating_sub(t.seen) <= if t.seen == before { 3 * LOST } else { LOST });
+        let alone = look.people.len() == 1 && self.tracks.len() == 1;
+        let mut whose: Vec<Option<u32>> = vec![None; look.people.len()];
+        for (person, whose) in look.people.iter().zip(&mut whose) {
+            let rect = unit(person.rect, size);
+            let near = |t: &Track| overlap(t.rect, rect).max(0.5 - t.rect.center().distance(rect.center()) / t.rect.width().max(rect.width()));
+            let same = self.tracks.iter().enumerate().filter(|(_, t)| t.seen < now || t.hits == 0).map(|(i, t)| (i, near(t))).max_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, near)| alone || *near > 0.2);
+            let i = same.map_or(self.tracks.len(), |(i, _)| i);
+            if same.is_none() {
                 self.next += 1;
-                self.next
-            });
-            let mut label = d.label.to_owned();
-            if d.label == "person" {
-                people += 1;
-                let identity = profiles.identify(&d.face);
-                let linked = self.linked == Some(id) && d.face.is_empty() && detected.iter().filter(|d| d.label == "person").count() == 1;
-                if identity.as_deref() == Some(ME) || linked {
-                    self.linked = Some(id);
-                    scene.reading.present = Some(true);
-                    scene.reading.standing = d.eye_level.filter(|_| fixed).and_then(|y| profiles.standing(y)).or(d.standing);
-                    scene.reading.wearing = profiles.wearing(&d.headset);
-                    label = ME.into();
-                } else {
-                    label = identity.unwrap_or_else(|| format!("person {id}"));
+                self.tracks.push(Track { id: self.next, rect, seen: now, hits: 0, name: None, read: None, guest: false, strange: 0, doubt: 0, home: [None; 2], since: now, alive: false, picture: false });
+            }
+            let track = &mut self.tracks[i];
+            (track.rect, track.seen, track.hits) = (rect, now, track.hits.saturating_add(1));
+            // (Suddenly elsewhere: Sir in a hurry, or a photo he hid until now.)
+            let jumped = same.is_some_and(|(_, near)| near <= 0.2);
+            if jumped {
+                (track.alive, track.name, track.read, track.strange) = (false, None, None, 0);
+            }
+            if jumped || !besides.fixed {
+                (track.home, track.since) = ([None; 2], now);
+            }
+            let spot = unit(person.face.unwrap_or(person.rect), size);
+            let home = *track.home[usize::from(person.face.is_some())].get_or_insert(spot);
+            if moved(home, spot, if person.face.is_some() { 0.12 } else { 0.3 }) {
+                if std::mem::take(&mut track.picture) {
+                    self.pictures.retain(|p| overlap(*p, home) < 0.5);
+                }
+                track.alive = true;
+            } else if !track.alive && person.face.is_some() {
+                let known = self.pictures.iter().any(|p| overlap(*p, spot) > 0.5);
+                track.picture |= known || now.saturating_sub(track.since) > STILL;
+                if track.picture && !known {
+                    self.pictures.push(spot);
                 }
             }
-            let hits = matched.map_or(1, |m| m.hits.saturating_add(1));
-            scene.marks.push(Mark { label, class: d.label, rect: d.rect, id, score: d.score, hits });
+            if person.face.is_some() || person.body.is_some() {
+                track.doubt = 0;
+            } else if watched {
+                let there = besides.things.iter().flatten().any(|t| t.name == PERSON && t.score > 0.35 && overlap(t.rect, person.rect) > 0.2);
+                track.doubt = if there { 0 } else { track.doubt.saturating_add(1) };
+            }
+            if !person.print.is_empty() {
+                track.read = Some(now);
+                if let Some(name) = profiles.identify(&person.print) {
+                    (track.name, track.strange, track.guest) = (Some(name.to_string()), 0, name != ME);
+                } else if profiles.similarity(ME, &person.print).is_some_and(|s| s < 0.25) {
+                    track.strange = track.strange.saturating_add(1);
+                    // (Twice in a row: a blurred face is like nobody's.)
+                    track.guest |= track.strange >= 2 && track.name.is_none();
+                } else if !track.guest {
+                    track.strange = 0;
+                }
+            }
+            *whose = Some(track.id);
         }
-        if people == 0 {
-            scene.reading.present = Some(false);
-        }
-        if scene.marks.iter().filter(|m| m.label == ME).count() != 1 {
-            self.linked = None;
-            if scene.reading.present == Some(true) {
-                scene.reading = Reading::default();
-                for m in scene.marks.iter_mut().filter(|m| m.label == ME) {
-                    m.label = format!("person {}", m.id);
+        let real = |t: &&Track| t.seen == now && t.doubt < 2 && !t.picture;
+        // Sir: whose face says so; else the one who was him a moment ago; else the only one here,
+        // or the only one of several who moves.
+        let him = self.tracks.iter().filter(real).filter(|t| t.name.as_deref() == Some(ME)).max_by_key(|t| t.alive).map(|t| t.id);
+        let stays = self.sir.filter(|id| self.tracks.iter().filter(real).any(|t| t.id == *id && !t.guest));
+        // (Nor is it him while the first look at the face says it is someone else's.)
+        let open: Vec<&Track> = self.tracks.iter().filter(real).filter(|t| !t.guest && t.strange == 0).collect();
+        let only = |some: Vec<&Track>| <[&Track; 1]>::try_from(some).ok().map(|[one]| one.id);
+        let sir = him.or(stays).or_else(|| only(open.clone())).or_else(|| only(open.iter().copied().filter(|t| t.alive).collect()));
+        // A face that has not moved yet may be a photo's, and which of several is him may be
+        // open: then he cannot tell yet whether Sir is here.
+        let unsure = match sir {
+            Some(id) => besides.fixed && self.tracks.iter().any(|t| t.id == id && !t.alive && t.home[1].is_some()),
+            None => !open.is_empty(),
+        };
+        if sir.is_some() {
+            self.sir = sir;
+            // Who comes in beside him is someone else, and stays so when he leaves.
+            for track in self.tracks.iter_mut().filter(|t| t.seen == now) {
+                if Some(track.id) != sir {
+                    track.guest = true;
+                } else if besides.typing {
+                    // (However still he sits: a photo does not type.)
+                    track.since = now;
                 }
             }
         }
-        self.last = scene.clone();
+        for (person, id) in look.people.iter().zip(&whose) {
+            let Some(track) = self.tracks.iter().find(|t| Some(t.id) == *id).filter(|t| real(t)) else { continue };
+            let label = if sir == Some(track.id) { ME.to_string() } else { track.name.clone().unwrap_or_else(|| format!("person {}", track.id)) };
+            scene.marks.push(Mark { label, class: PERSON, rect: track.rect, id: track.id, score: person.score, hits: track.hits });
+        }
+        // (Who comes in moves. A face that was there and does not is a photo as a rule.)
+        scene.guests = self.tracks.iter().filter(real).filter(|t| Some(t.id) != sir && t.hits >= 3 && t.alive).count();
+        scene.sir = sir.and_then(|id| whose.iter().position(|w| *w == Some(id)));
+        // (Nobody to be seen while someone types: he leans out of the picture.)
+        let typing = besides.typing && (scene.sir.is_some() || look.people.is_empty());
+        scene.reading.present = (typing || !unsure).then_some(typing || scene.sir.is_some());
+        if let Some(i) = scene.sir {
+            let (person, rect) = (&look.people[i], unit(look.people[i].rect, size));
+            scene.reading.standing = self.standing(person, size, &besides);
+            // Out at the side of the picture he walks away; gone from its middle he may only
+            // have bent down, or the look missed him.
+            let away = rect.left() < 0.04 || rect.right() > 0.96 || scene.reading.standing == Some(true);
+            self.patience = if away { 2000 } else { 7000 };
+            scene.patience = self.patience;
+        }
+        if now.saturating_sub(self.things_at) < 60_000 {
+            scene.marks.extend(self.things.iter().cloned());
+        }
+        scene.look = Arc::new(look);
         scene
+    }
+
+    /// The things of a new look, each with the number it had in the last one.
+    fn see(&mut self, things: &[Thing], size: Vec2, now: u64) {
+        let mut before = std::mem::take(&mut self.things);
+        self.things_at = now;
+        for thing in things.iter().filter(|t| t.name != PERSON) {
+            let rect = unit(thing.rect, size);
+            let near = |m: &Mark| overlap(m.rect, rect).max(0.5 - m.rect.center().distance(rect.center()) / m.rect.width().max(rect.width()));
+            let same = before.iter().enumerate().filter(|(_, m)| m.class == thing.name).map(|(i, m)| (i, near(m))).max_by(|a, b| a.1.total_cmp(&b.1)).filter(|(_, near)| *near > 0.1);
+            let (id, hits) = match same {
+                Some((i, _)) => {
+                    let known = before.swap_remove(i);
+                    (known.id, known.hits.saturating_add(1))
+                }
+                None => {
+                    self.next += 1;
+                    (self.next, 1)
+                }
+            };
+            self.things.push(Mark { label: thing.name.to_string(), class: thing.name, rect, id, score: thing.score, hits });
+        }
+    }
+
+    /// His legs tell it where they show. Else his shoulders do, against how he sat at the desk:
+    /// farther back he looks smaller, and everything moves towards the middle of the picture by
+    /// as much. Standing, they are a good half of their own breadth higher than that.
+    fn standing(&mut self, person: &Person, size: Vec2, besides: &Besides) -> Option<bool> {
+        let shoulders = person.body.as_ref().and_then(|body| body.shoulders()).map(|(middle, broad)| Seat { y: middle.y / size.y, broad: broad / size.y });
+        if let Some(standing) = person.body.as_ref().and_then(|body| body.standing()) {
+            return Some(standing);
+        }
+        if !besides.fixed {
+            self.seat = None;
+            return None;
+        }
+        // (The head above the picture and nothing but a body in it: he stands at the desk.)
+        let headless = person.face.is_none() && person.rect.top() < size.y * 0.02 && person.rect.height() > size.y * 0.6;
+        let typing = besides.typing && person.face.is_some();
+        if let (None, true, Some(seen)) = (self.seat, typing, shoulders) {
+            self.seat = Some(seen);
+        }
+        let seat = self.seat.as_mut()?;
+        if headless {
+            return Some(true);
+        }
+        let seen = shoulders?;
+        let expected = 0.5 + (seat.y - 0.5) * seen.broad / seat.broad;
+        let risen = (expected - seen.y) / seen.broad;
+        if typing {
+            // (Slowly while he seems to stand: a click on the way out is no new way to sit, a
+            // quarter of an hour of typing is.)
+            let rate = if risen > 0.3 { 0.002 } else { 0.03 };
+            seat.y += (seen.y - seat.y) * rate;
+            seat.broad += (seen.broad - seat.broad) * rate;
+        }
+        if risen > 0.55 {
+            Some(true)
+        } else if risen < 0.3 {
+            Some(false)
+        } else {
+            None
+        }
     }
 }

@@ -205,8 +205,8 @@ fn waiting_line(names: &[String]) -> Option<String> {
     };
     match names.len() {
         0 => None,
-        1 => Some(format!("One update waits, Sir: {list}. Say \"update yourself\" and I install it.")),
-        n => Some(format!("{n} updates wait, Sir: {list}. Say \"update yourself\" and I install them.")),
+        1 => Some(format!("One update waits, Sir: {list}.")),
+        n => Some(format!("{n} updates wait, Sir: {list}.")),
     }
 }
 
@@ -215,8 +215,8 @@ fn secure_line((keys, setup_mode, on): (bool, bool, bool)) -> &'static str {
     match (on, setup_mode, keys) {
         (true, _, true) => "Secure Boot is on, Sir, with my own keys beside Microsoft's.",
         (true, _, false) => "Secure Boot is on, Sir, but my keys are not enrolled: the firmware's own still decide.",
-        (false, true, _) => "The firmware is in Setup Mode, Sir. Say \"finish Secure Boot\" and I enrol the keys.",
-        (false, false, _) => "Secure Boot is not finished, Sir. Restart into the firmware's setup, clear its Secure Boot keys so that it stands in Setup Mode, start again and tell me to finish Secure Boot.",
+        (false, true, _) => "The firmware is in Setup Mode, Sir. I can enrol the keys now.",
+        (false, false, _) => "Secure Boot is not finished, Sir. Restart into the firmware's setup, clear its Secure Boot keys so that it stands in Setup Mode, and start again.",
     }
 }
 
@@ -556,7 +556,7 @@ mod tests {
         assert!(waiting_line(&names(1)).unwrap().starts_with("One update waits, Sir: paket1."));
         assert!(waiting_line(&names(14)).unwrap().starts_with("14 updates wait, Sir: paket1, paket2, paket3 and 11 more."));
         assert!(secure_line((true, false, true)).contains("is on"));
-        assert!(secure_line((false, true, false)).contains("finish Secure Boot"));
+        assert!(secure_line((false, true, false)).contains("enrol the keys now"));
         assert!(secure_line((true, false, false)).contains("Setup Mode"));
     }
 

@@ -1969,7 +1969,7 @@ pub fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<String,
                 return Err(format!("There is no open workspace window for that ({what})."));
             }
             Ok(match action.as_str() {
-                "ghost" | "ghost_mode" | "click_through" => format!("Ghost mode on for {what}: clicks pass straight through. Say \"disable ghost mode\" or press UN-GHOST ALL in the HUD to undo."),
+                "ghost" | "ghost_mode" | "click_through" => format!("Ghost mode on for {what}: clicks pass straight through."),
                 "unghost" | "disable_ghost" | "disable_ghost_mode" | "solid" => format!("Ghost mode off for {what}."),
                 _ => format!("Done: {action} for {what}."),
             })

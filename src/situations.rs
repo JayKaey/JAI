@@ -376,6 +376,40 @@ pub fn same_pause(before: &music::NowPlaying, now: &[music::NowPlaying]) -> bool
         && before.position.zip(after.position).is_none_or(|(a, b)| (a - b).abs() <= 4.0)
 }
 
+/// The video that waits for him since he walked out of the room.
+static WALKED_OUT: Mutex<Option<(Instant, music::NowPlaying)>> = Mutex::new(None);
+
+/// Something to be watched, not only heard: in a browser or a video player, and no song (a song
+/// there names its album).
+fn is_video(playing: &music::NowPlaying) -> bool {
+    let app = playing.app.to_lowercase();
+    playing.playing
+        && playing.album.trim().is_empty()
+        && ["firefox", "chrom", "edge", "opera", "brave", "vivaldi", "zen", "vlc", "mpv", "haruna", "totem", "celluloid", "dragon", "plasma-browser", "mpc", "potplayer", "video", "netflix", "twitch"].iter().any(|p| app.contains(p))
+}
+
+/// He left the room (`room_camera` saw it): a video that plays waits for him. Its title.
+pub async fn walked_out() -> Option<String> {
+    if crate::platform::hands_off() {
+        return None;
+    }
+    let video = music::now_playing().await.filter(is_video)?;
+    music::pause_one(&video).await.then(|| {
+        let title = video.title.clone();
+        *WALKED_OUT.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), video));
+        title
+    })
+}
+
+/// He is back: the video that waited plays on, unless anything else was done with it since.
+pub async fn came_back() -> bool {
+    let waited = WALKED_OUT.lock().unwrap_or_else(|e| e.into_inner()).take().filter(|(at, _)| at.elapsed() < RECENT);
+    match waited {
+        Some((_, video)) if !crate::call_mode::active() => music::resume_unchanged(&video).await,
+        _ => false,
+    }
+}
+
 fn music_output(devices: &[audio_mixer::OutputDevice]) -> Option<&audio_mixer::OutputDevice> {
     let mut music = devices.iter().filter(|d| {
         let named = [&d.id, &d.name].iter().any(|text| {
@@ -592,6 +626,19 @@ mod tests {
         ] {
             assert!(!same(&[changed]));
         }
+    }
+
+    #[test]
+    fn only_what_is_watched_waits_while_he_is_out() {
+        let playing = |app: &str, album: &str| music::NowPlaying { app: app.into(), title: "A title".into(), album: album.into(), playing: true, ..music::NowPlaying::default() };
+        for app in ["firefox", "Chromium", "vlc", "mpv", "plasma-browser-integration", "Google Chrome"] {
+            assert!(is_video(&playing(app, "")), "{app}");
+        }
+        // His music plays on: from its own player, and from a tab that plays an album.
+        for (app, album) in [("Sonora", ""), ("spotify", ""), ("firefox", "Back in Black")] {
+            assert!(!is_video(&playing(app, album)), "{app}");
+        }
+        assert!(!is_video(&music::NowPlaying { playing: false, ..playing("vlc", "") }));
     }
 
     #[test]

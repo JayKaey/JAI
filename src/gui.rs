@@ -66,6 +66,7 @@ pub mod os_install_view;
 mod radar_view;
 #[path = "gui_room_camera.rs"]
 mod room_view;
+pub use room_view::HAND_TITLE;
 
 #[path = "gui_disk_map.rs"]
 mod disk_map_view;
@@ -310,7 +311,7 @@ pub fn send_emblem_to_monitor(config: &ConfigStore, monitors: &[crate::monitors:
     };
     // (A scripted session's background is its own monitor and no other.)
     if to.index != first.index && (test_session_monitor().is_some() || !config.read(|c| c.interface.background_all_monitors)) {
-        return Err("My background covers one monitor only, Sir. Say \"background on all monitors\" and I can go there.".into());
+        return Err("My background covers one monitor only, Sir.".into());
     }
     let spot = emblem_spot_on(first.work, to.work);
     config.update(|c| {
@@ -835,7 +836,7 @@ pub fn window_command(command: WindowCommand) -> Result<(), String> {
     // As the desktop's background he has no window to hide, shrink or move (Sir, 2026-11-20:
     // "he should always be the desktop"): the floating orb is what comes and goes.
     if crate::wallpaper::in_use() && command != WindowCommand::Show {
-        return Err("I'm your desktop's background, Sir, always: I have no window to change. Say \"orb mode\" and my orb floats over your work.".into());
+        return Err("I'm your desktop's background, Sir, always: I have no window to change.".into());
     }
     match command {
         WindowCommand::Show => show(),
@@ -1446,7 +1447,12 @@ fn pace_by_the_screen(ctx: &egui::Context) {
         "pace",
         Arc::new(|ctx| {
             if ctx.output(|o| o.num_completed_passes) == 0 {
-                pace(ctx.viewport_id());
+                let here = ctx.viewport_id();
+                note_held(&mut lock(&HELD), here, ctx.input(|i| i.pointer.any_down()));
+                // (The board has waited already, before it heard the pointer: `raw_input_hook`.)
+                if here != ViewportId::ROOT {
+                    pace(here);
+                }
                 // (And a press in any window of his: what opens next opens on that monitor.)
                 if ctx.input(|i| i.pointer.any_pressed()) {
                     crate::wallpaper::note_click();
@@ -1471,10 +1477,22 @@ fn pace(viewport: ViewportId) {
     drew.1.push(viewport);
 }
 
+/// The window in which Sir holds a button of the mouse down.
+static HELD: Mutex<Option<ViewportId>> = Mutex::new(None);
+
+/// The window drawn now has a button held `down` in it, or none (what another one holds stays).
+fn note_held(held: &mut Option<ViewportId>, here: ViewportId, down: bool) {
+    if down || *held == Some(here) {
+        *held = down.then_some(here);
+    }
+}
+
 /// His windows draw once a refresh; in a call once every `CALL_FRAME` at most: a shared screen
 /// wants the card and the compositor more than his rings do (Sir, 2026-12-10: "really laggy").
+/// But for what he has in his hand: at that pace the orb trailed the mouse by a tenth of a
+/// second (Sir, 2026-12-23: "it has a huge delay").
 fn rounds() -> (i64, Duration) {
-    if !crate::call_mode::in_call() {
+    if !crate::call_mode::in_call() || lock(&HELD).is_some() {
         return refresh_times();
     }
     let each = CALL_FRAME.as_micros() as i64;
@@ -4071,7 +4089,6 @@ struct HudApp {
     camera_open: bool,
     camera_device: usize,
     camera_texture: Option<(u64, egui::TextureHandle)>,
-    room_camera: Option<room_view::Panel>,
     /// `[ SCREENS ]`.
     screens_open: bool,
     /// `--window-drill`: the real window driven and checked (`window_drill`).
@@ -4538,6 +4555,22 @@ fn hud_age() -> f32 {
 /// takes the middle.
 const EMBLEM_SNAP: f32 = 0.02;
 
+/// Where the emblem lives once Sir has let go of it at `at`, over the monitor `room`, as a share
+/// of the home `screen`: there, or in the middle of that monitor when that is near. None: the
+/// middle of the home screen, its own place. (Until 2026-12-23 it kept to a middle while still in
+/// his hand: a drag from there began with the emblem standing still.)
+fn emblem_let_go(at: Pos2, screen: Rect, room: Rect) -> Option<[f32; 2]> {
+    let near = |r: Rect| (at - r.center()).length() <= EMBLEM_SNAP * r.width().min(r.height());
+    let at = if near(room) { room.center() } else { at };
+    (!near(screen)).then(|| [(at.x - screen.left()) / screen.width(), (at.y - screen.top()) / screen.height()])
+}
+
+/// Where Sir holds the widget `id` with the left button. Asked before it is laid out, so what is
+/// painted in this frame stands under his hand in this frame, not in the next.
+fn held_at(ctx: &egui::Context, id: egui::Id) -> Option<Pos2> {
+    ctx.read_response(id).filter(|r| r.dragged_by(egui::PointerButton::Primary))?.interact_pointer_pos()
+}
+
 /// How dark night mode makes the HUD (the share of black laid over it).
 const NIGHT_DIM: f32 = 0.42;
 
@@ -4650,7 +4683,6 @@ impl HudApp {
             camera_open: false,
             camera_device: 0,
             camera_texture: None,
-            room_camera: None,
             screens_open: false,
             drill: crate::window_drill::enabled().then(crate::window_drill::Drill::new),
             peak_db: -90.0,
@@ -4781,7 +4813,7 @@ impl HudApp {
         self.app.tools().focus.note_file(path);
         let name = path.file_name().map_or_else(|| path.display().to_string(), |n| n.to_string_lossy().into_owned());
         info!("[HUD] File dropped on the HUD: {}", path.display());
-        self.app.notice(format!("FILE LOADED // {name} — ask me about it (\"summarize this file\")"));
+        self.app.notice(format!("FILE LOADED // {name}"));
     }
 
     /// The microphone on / off (F1, Ctrl+M, the strip's `[LIVE]` and `F1 MUTE`).
@@ -5240,6 +5272,14 @@ impl HudApp {
             // it: on any monitor of a board that reaches over several.
             self.emblem.set_rooms(&monitor_regions(ctx));
             self.emblem.glide(screen, dt);
+            // Drag the emblem anywhere on the board, onto any monitor; it stays there (and
+            // windows open around it). No lines are drawn for it any more: Sir wants no alignment
+            // help on his screen, 2026-11-13.
+            let emblem_id = ui.id().with("hud_emblem");
+            if let Some(p) = held_at(ctx, emblem_id) {
+                self.emblem.drag_to(vec2((p.x - screen.left()) / screen.width(), (p.y - screen.top()) / screen.height()));
+                ctx.request_repaint();
+            }
             let frame = self.emblem.frame(screen);
             // (Its stage: the home screen and the monitor it stands on.)
             let stage = screen.union(self.emblem.room_at(screen, frame.centre));
@@ -5266,24 +5306,13 @@ impl HudApp {
             let docked = crate::hud_dock::docked_centre(screen, self.console_reserve());
             crate::hud_dock::publish_docked_spot(Some(Rect::from_center_size(docked, Vec2::splat(crate::holo_core::DOCKED_DIAMETER + 8.0))));
             let hit = Rect::from_center_size(frame.centre, vec2(frame.radius * 1.6, frame.radius * 1.6));
-            let emblem = ui.interact(hit, ui.id().with("hud_emblem"), Sense::click_and_drag());
-            // Drag the emblem anywhere on the board; it stays there (and windows open around it).
-            // (Near the middle of the screen it takes the middle: its home. No lines are drawn
-            // for it any more: Sir wants no alignment help on his screen, 2026-11-13.)
-            let middle = screen.center();
-            let near_middle = |p: Pos2| (p - middle).length() <= EMBLEM_SNAP * screen.width().min(screen.height());
-            if let Some(p) = emblem.interact_pointer_pos().filter(|_| emblem.dragged_by(egui::PointerButton::Primary)) {
-                // (On any monitor: near the middle of the one it is over, it takes that middle.)
-                let room = self.emblem.room_at(screen, p);
-                let p = if (p - room.center()).length() <= EMBLEM_SNAP * room.width().min(room.height()) { room.center() } else { p };
-                self.emblem.drag_to(vec2((p.x - screen.left()) / screen.width(), (p.y - screen.top()) / screen.height()));
-                ctx.request_repaint();
-            }
+            let emblem = ui.interact(hit, emblem_id, Sense::click_and_drag());
             if emblem.drag_stopped() {
                 if let Some(f) = self.emblem.custom_home() {
                     let at = screen.min + vec2(f.x * screen.width(), f.y * screen.height());
                     let mut next = iface.clone();
-                    next.orb_board_pos = if near_middle(at) { None } else { Some([f.x, f.y]) };
+                    next.orb_board_pos = emblem_let_go(at, screen, self.emblem.room_at(screen, at));
+                    self.emblem.set_custom_home(next.orb_board_pos.map(|[x, y]| vec2(x, y)));
                     info!("[HUD] Emblem home: {}", match next.orb_board_pos { None => "the middle of the screen".to_string(), Some([x, y]) => format!("Sir's spot at {:.0} %, {:.0} % of the screen", x * 100.0, y * 100.0) });
                     self.set_interface(next);
                 }
@@ -5384,6 +5413,11 @@ impl HudApp {
         }
         if self.history_open {
             self.history_overlay(ctx, m);
+        }
+        // (Room camera has the picture while he watches.)
+        if crate::room_camera::watching() && std::mem::take(&mut self.camera_open) {
+            crate::camera_feed::stop();
+            self.camera_texture = None;
         }
         if self.camera_open {
             self.camera_block(ctx);
@@ -5626,6 +5660,7 @@ impl HudApp {
                 self.console_open = !self.console_open;
                 lock(&self.console).focus = self.console_open;
             }
+            Some("camera") if crate::room_camera::is_open() => crate::room_camera::close(),
             Some("camera") if watching => crate::room_camera::open(),
             Some("camera") => {
                 self.camera_open = !self.camera_open;
@@ -6800,7 +6835,7 @@ impl HudApp {
         // The Feature Lab (`[ FEATURES ]`), when open.
         features_view::show(ctx, &self.app, &self.rt);
         discord_view::show(ctx, self.app.tools(), &self.rt);
-        room_view::show(ctx, &mut self.room_camera, self.app.tools(), &self.rt);
+        room_view::show(ctx, self.app.tools(), &self.rt);
         admin_view::show(ctx, &self.app, &self.rt);
         // Orders a block gave (the hearing log's corrected words): carried out as if typed,
         // after what the misheard words changed in the last two minutes is taken back.
@@ -6857,6 +6892,8 @@ impl HudApp {
         crate::live_subtitles::show(ctx, &self.app, &self.rt);
         // Where he reads on Sir's screen and the lines his answer is about.
         crate::screen_marks::show(ctx);
+        // What Sir's hand is doing to the PC, while it steers.
+        room_view::hand_card(ctx);
         // The dashboard on an upright monitor the board is not on, behind the desktop's icons.
         // (He as the whole desktop's background is the board's own window: `sync_background`.
         // Then the upright monitor is part of him, and the dashboard is drawn on it there.)
@@ -6931,7 +6968,7 @@ impl HudApp {
         let beside_game = crate::hud_feel::game_on_screen() && !pointer;
         let fps = if beside_game { fps.min(BESIDE_GAME_FPS) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
-        let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
+        let fps = if crate::call_mode::in_call() && !pointer { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
         // (The music itself keeps him `moving`; and his speaking or thinking gets no more frames
         // beside the lyrics: every frame of the board takes a refresh from them. Only Sir's own
         // drag on the board does.)
@@ -10243,6 +10280,11 @@ impl eframe::App for HudApp {
     /// `--window-drill`: its clicks arrive as the window's own pointer input.
     fn raw_input_hook(&mut self, _ctx: &egui::Context, raw_input: &mut egui::RawInput) {
         crate::window_drill::feed(raw_input);
+        // (The board waits for its refresh here and hears the pointer after that: what lay under
+        // Sir's hand was as old as the wait.)
+        if raw_input.viewport_id == ViewportId::ROOT {
+            pace(ViewportId::ROOT);
+        }
         // As the desktop's background: the pointer over the bare desktop is his pointer.
         crate::wallpaper::feed(raw_input);
         // The phone: Android's own bars lie over his window's top and bottom; he draws between them.
@@ -11061,6 +11103,12 @@ mod tests {
         }
         struct Probe(Frames, Instant, Pos2, bool);
         impl eframe::App for Probe {
+            fn raw_input_hook(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+                if raw.viewport_id == ViewportId::ROOT && std::env::var_os("JAI_PROBE_VSYNC").is_none() {
+                    pace(ViewportId::ROOT);
+                }
+            }
+
             fn update(&mut self, ctx: &egui::Context, _: &mut eframe::Frame) {
                 let Probe(frames, started, at, own) = self;
                 for n in 1..=if *own { 4 } else { 2 } {
@@ -11359,6 +11407,60 @@ mod tests {
         crate::hud_lines::dismiss_offer();
         crate::hud_lines::took(0, true);
         crate::hud_lines::speech_over();
+    }
+
+    /// The big orb lagged a tenth of a second behind Sir's mouse in a call (2026-12-23): it was
+    /// painted where the pointer had been in the frame before, and stood still near the middle.
+    #[test]
+    fn the_orb_is_painted_under_his_hand_in_the_same_frame() {
+        let screen = Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0));
+        let (ctx, id) = (egui::Context::default(), egui::Id::new("orb in hand"));
+        let mut at = screen.center();
+        let mut frame = |events: Vec<egui::Event>| {
+            let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), events, ..Default::default() }, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| {
+                    at = held_at(ctx, id).unwrap_or(at);
+                    ui.interact(Rect::from_center_size(at, vec2(200.0, 200.0)), id, Sense::click_and_drag());
+                });
+            });
+            at
+        };
+        let press = |at: Pos2, pressed: bool| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let grip = screen.center() + vec2(5.0, 0.0);
+        frame(vec![]);
+        frame(vec![egui::Event::PointerMoved(grip)]);
+        assert_eq!(frame(vec![press(grip, true)]), screen.center(), "a press alone moves nothing");
+        for step in 1..=12 {
+            let to = grip + vec2(12.0, 7.0) * step as f32;
+            assert_eq!(frame(vec![egui::Event::PointerMoved(to)]), to, "step {step}");
+        }
+        let last = grip + vec2(144.0, 84.0);
+        frame(vec![press(last, false)]);
+        assert_eq!(frame(vec![egui::Event::PointerMoved(pos2(20.0, 20.0))]), last, "let go, it stays");
+    }
+
+    #[test]
+    fn the_orb_takes_a_middle_only_once_he_lets_go_near_it() {
+        let (home, next) = (Rect::from_min_max(pos2(1000.0, 100.0), pos2(3000.0, 1100.0)), Rect::from_min_max(pos2(3000.0, 100.0), pos2(5000.0, 1100.0)));
+        assert_eq!(emblem_let_go(home.center() + vec2(15.0, 0.0), home, home), None, "his own middle");
+        assert_eq!(emblem_let_go(pos2(1500.0, 350.0), home, home), Some([0.25, 0.25]), "anywhere else it stays");
+        assert_eq!(emblem_let_go(next.center() + vec2(0.0, 15.0), home, next), Some([1.5, 0.5]), "the middle of the next monitor");
+        assert_eq!(emblem_let_go(next.center() + vec2(0.0, 100.0), home, next), Some([1.5, 0.6]));
+    }
+
+    /// In a call his windows draw thirty times a second, but not while Sir drags something in one
+    /// of them; another window's frame meanwhile does not take it out of his hand.
+    #[test]
+    fn a_window_holds_what_is_in_his_hand_until_he_lets_go() {
+        let (board, other) = (ViewportId::ROOT, ViewportId::from_hash_of("other"));
+        let mut held = None;
+        note_held(&mut held, other, false);
+        assert_eq!(held, None);
+        note_held(&mut held, board, true);
+        note_held(&mut held, other, false);
+        assert_eq!(held, Some(board));
+        note_held(&mut held, board, false);
+        assert_eq!(held, None);
     }
 
     /// The desktop clock is dragged from one monitor onto the next: each frame's drag began where

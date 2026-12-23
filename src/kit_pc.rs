@@ -352,8 +352,8 @@ pub async fn run(args: &Value) -> Result<String, String> {
             let text: Vec<String> = entries.iter().map(|e| format!("{}  {}  ·  {}", if e.on { "ON " } else { "off" }, e.name, e.place)).collect();
             crate::kit::show_text("startup_apps", &format!("STARTS WITH {}", OS.to_uppercase()), &text.join("\n"), [420.0, 260.0]);
             let on = entries.iter().filter(|e| e.on).count();
-            let line = format!("{on} of {} entries start with {OS}, Sir. Say \"stop <name> from starting with {OS}\" to switch one off.", entries.len());
-            Ok(say(&line, &format!("{on} of {} entries start with {OS}, Sir.", entries.len())))
+            let line = format!("{on} of {} entries start with {OS}, Sir.", entries.len());
+            Ok(say(&line, &line))
         }
         "startup_off" => {
             let said = args["name"].as_str().ok_or("Which entry, Sir?")?.to_string();
@@ -652,7 +652,7 @@ fn port_owners(port: u16) -> Vec<u32> {
 
 /// (pid, app name) of the processes that have `path` open (the Restart Manager's list).
 #[cfg(windows)]
-fn file_owners(path: &std::path::Path) -> Result<Vec<(u32, String)>, String> {
+pub(crate) fn file_owners(path: &std::path::Path) -> Result<Vec<(u32, String)>, String> {
     use windows::core::{PCWSTR, PWSTR};
     use windows::Win32::Foundation::ERROR_MORE_DATA;
     use windows::Win32::System::RestartManager::{RmEndSession, RmGetList, RmRegisterResources, RmStartSession, CCH_RM_SESSION_KEY, RM_PROCESS_INFO};
@@ -1065,7 +1065,7 @@ fn port_owners(port: u16) -> Vec<u32> {
 
 /// (pid, program) of the processes that have `path` open.
 #[cfg(not(windows))]
-fn file_owners(path: &std::path::Path) -> Result<Vec<(u32, String)>, String> {
+pub(crate) fn file_owners(path: &std::path::Path) -> Result<Vec<(u32, String)>, String> {
     let path = path.canonicalize().map_err(|e| e.to_string())?;
     Ok(fd_owners(|target| target == path).into_iter().map(|pid| (pid, process_name(pid).unwrap_or_else(|| format!("process {pid}")))).collect())
 }

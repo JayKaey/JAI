@@ -290,7 +290,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             }
             *lock(&LAST_BAR) = (bpm, beats);
             start(What::Metronome { bpm, beats }, bar(bpm, beats));
-            Ok(say(format!("Metronome: {bpm} beats a minute, {beats} in a bar. \"Faster\", \"slower\", \"in three four\" or \"stop the metronome\"."), ""))
+            Ok(say(format!("Metronome: {bpm} beats a minute, {beats} in a bar."), ""))
         }
         "morse" => {
             let text = args["text"].as_str().unwrap_or("").trim();
@@ -316,7 +316,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             start(What::Intervals { rounds, work, rest }, rounds_track(rounds, work, rest));
             let (on, off, all) = (span(work), span(rest), span(rounds * work + (rounds - 1) * rest));
             Ok(say(
-                format!("{rounds} rounds: {on} on, {off} off, {all} in all. Three beeps, then go: a high beep starts the work, a low one the rest. \"Stop the intervals\" ends them."),
+                format!("{rounds} rounds: {on} on, {off} off, {all} in all. Three beeps, then go: a high beep starts the work, a low one the rest."),
                 format!("{rounds} rounds, Sir: {on} on, {off} off. Three beeps, then go."),
             ))
         }

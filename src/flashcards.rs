@@ -187,6 +187,7 @@ impl Deck {
     fn set_asking(&self, id: Option<i64>) {
         *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = id;
         ASKING.store(id.is_some(), std::sync::atomic::Ordering::Release);
+        SHOWN.store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Asks the next due card: the board shows its front. None when nothing is due.
@@ -194,7 +195,7 @@ impl Deck {
         let card = self.next_due(deck, at)?;
         self.set_asking(Some(card.id));
         let (due, _) = self.counts(deck, at);
-        let board = format!("**{}** — box {} of 5, {due} due\n\n## {}\n\n_Say the answer, \"show the answer\", or \"stop the quiz\"._", card.deck, card.level, card.front);
+        let board = format!("**{}** — box {} of 5, {due} due\n\n## {}", card.deck, card.level, card.front);
         Some(Reply::say(format!("Card ({} due, box {}): {}", due, card.level, card.front), format!("{lead}{}", card.front)).with_board(board))
     }
 
@@ -246,12 +247,12 @@ impl Deck {
                     None => {
                         self.set_asking(None);
                         let (_, total) = self.counts(deck, at);
-                        Ok(Reply::say(format!("Nothing due ({total} cards)."), if total == 0 { "You have no flashcards yet, Sir. Say \"add a flashcard\" and I'll start a deck.".to_string() } else { "Nothing is due right now, Sir. They come back when it's time.".to_string() }))
+                        Ok(Reply::say(format!("Nothing due ({total} cards)."), if total == 0 { "You have no flashcards yet, Sir.".to_string() } else { "Nothing is due right now, Sir. They come back when it's time.".to_string() }))
                     }
                 }
             }
             "answer" | "grade" | "check" => {
-                let id = self.asking().ok_or("No card is being asked right now, Sir. Say \"quiz me on my flashcards\".")?;
+                let id = self.asking().ok_or("No card is being asked right now, Sir.")?;
                 let card = self.get(id).ok_or("That card is gone, Sir.")?;
                 let right = match (crate::tools::bool_arg(args, "correct"), str_arg(args, &["answer", "text"])) {
                     (Some(verdict), _) => verdict,
@@ -272,7 +273,8 @@ impl Deck {
             "reveal" | "show" | "flip" => {
                 let id = self.asking().ok_or("No card is being asked right now, Sir.")?;
                 let card = self.get(id).ok_or("That card is gone, Sir.")?;
-                let board = format!("**{}** — box {} of 5\n\n## {}\n\n{}\n\n_Say \"I got it right\" or \"I got it wrong\"._", card.deck, card.level, card.front, card.back);
+                let board = format!("**{}** — box {} of 5\n\n## {}\n\n{}", card.deck, card.level, card.front, card.back);
+                SHOWN.store(true, std::sync::atomic::Ordering::Release);
                 Ok(Reply::say(format!("Answer: {}", card.back), format!("{}. Did you have it, Sir?", card.back)).with_board(board))
             }
             "stop" | "end" | "finish" => {
@@ -302,6 +304,20 @@ static ASKING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::ne
 
 pub fn quiz_running() -> bool {
     ASKING.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// The card's answer was told and he asked whether Sir had it: a plain yes or no says so.
+static SHOWN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn answer_shown() -> bool {
+    SHOWN.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// Held by a test that runs a quiz: there is one in the program.
+#[cfg(test)]
+pub(crate) fn test_lock() -> std::sync::MutexGuard<'static, ()> {
+    static ONE: Mutex<()> = Mutex::new(());
+    ONE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
 /// Word and meaning on each line of a vocabulary list read by OCR: "house - das Haus",
@@ -408,6 +424,7 @@ mod tests {
 
     #[test]
     fn the_quiz_asks_checks_and_moves_on() {
+        let _one = test_lock();
         let deck = Deck::in_memory();
         let t = 1_800_000_000;
         let run = |args: Value| deck.run(&args, t);

@@ -1232,7 +1232,7 @@ async fn run_tool_args(args: &Value) -> Result<String, String> {
         "where_taken" | "where" | "location" => where_taken(album().current().cloned().filter(|_| is_open())).await,
         "spread" | "split" | "each" | "side_by_side" => {
             if album().items.len() < 2 {
-                return Ok("Fewer than two pictures are open, so there is nothing to spread.\nSpoken: There's only one picture up, Sir. Tell me what else you'd like to see.".into());
+                return Ok("Fewer than two pictures are open, so there is nothing to spread.\nSpoken: There's only one picture up, Sir.".into());
             }
             let n = spread(args.get("count").and_then(|c| c.as_u64().or_else(|| c.as_str()?.trim().parse().ok())).map_or(SPREAD, |c| c as usize));
             Ok(format!("{n} pictures of \"{}\" side by side, each in a block of its own.\nSpoken: {n} of them side by side, Sir.", album().label))
@@ -1326,7 +1326,7 @@ fn exif_spot(t: &[u8]) -> Option<(f64, f64, Option<String>)> {
 
 fn navigate(by: isize) -> Result<String, String> {
     if !is_open() || album().items.is_empty() {
-        return Ok("No pictures are open.\nSpoken: There are no pictures up, Sir. Tell me what you'd like to see.".into());
+        return Ok("No pictures are open.\nSpoken: There are no pictures up, Sir.".into());
     }
     let pic = step(None, by).ok_or("No pictures are open.")?;
     let a = album();
@@ -1363,7 +1363,7 @@ async fn show(args: &Value) -> Result<String, String> {
         return show_local(ask).await;
     }
     if query.is_empty() {
-        return Err("Which picture, Sir? Name a subject (\"a picture of the Eiffel Tower\") or a file.".into());
+        return Err("Which picture, Sir?".into());
     }
     if is_unsafe(&query) {
         return Ok("Refused: the picture viewer shows safe-for-work pictures only.\nSpoken: I keep the pictures on the HUD safe for work, Sir.".into());
@@ -1418,7 +1418,7 @@ async fn show(args: &Value) -> Result<String, String> {
         format!("Here's {label}, Sir — {n} pictures on the HUD.")
     };
     Ok(format!(
-        "The picture viewer is open on the HUD with {n} pictures of \"{label}\" ({sources}). Showing 1 of {n}: \"{}\" — {}. Sir can say \"next picture\", \"save this picture\" or \"detach it\".\nSpoken: {spoken}",
+        "The picture viewer is open on the HUD with {n} pictures of \"{label}\" ({sources}). Showing 1 of {n}: \"{}\" — {}.\nSpoken: {spoken}",
         first.title,
         first.credit()
     ))

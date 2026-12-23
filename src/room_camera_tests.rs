@@ -3,8 +3,10 @@ use crate::{
     conditions,
     kit_notes::{self, When},
 };
-use eframe::egui::{pos2, vec2, Rect};
-use vision::Detection;
+use eframe::egui::pos2;
+use hands::Sign;
+use tracks::{Besides, Tracker};
+use vision::{Body, PERSON};
 
 #[test]
 fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and_feeds() {
@@ -12,8 +14,11 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Jay, open room camera.", "setup", ""),
         ("Start watching", "watch", ""),
         ("Watch the room", "watch", ""),
+        ("You can observe me again", "watch", ""),
         ("Beobachte das Zimmer", "watch", ""),
+        ("Beobachte mich wieder", "watch", ""),
         ("Show the Tapo camera", "preview", ""),
+        ("Show me what you see", "preview", ""),
         ("Show both cameras", "preview", ""),
         ("Show me my camera feed", "preview", ""),
         ("Jay, show me where my mouse is.", "locate", "mouse"),
@@ -23,12 +28,14 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Track my mouse live", "follow", "mouse"),
         ("Verfolge meine Computermaus", "follow", "mouse"),
         ("Stop tracking the mouse", "manual", "mouse"),
-        ("Where did you last see my phone?", "recall", "cell phone"),
+        ("Where did you last see my phone?", "recall", "phone"),
         ("Where is my mouse?", "recall", "mouse"),
-        ("Wo hast du mein Handy zuletzt gesehen?", "recall", "cell phone"),
+        ("Wo hast du mein Handy zuletzt gesehen?", "recall", "phone"),
         ("Forget object locations", "clear_locations", ""),
+        ("Forget what you saw", "forget", ""),
         ("Hide the camera preview", "hide", ""),
         ("What can you see?", "describe", ""),
+        ("Was siehst du gerade?", "describe", ""),
         ("Follow me", "follow", "me"),
         ("Track person two", "follow", "person 2"),
         ("Folge mir", "follow", "me"),
@@ -39,12 +46,110 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Stop following me", "manual", ""),
         ("Stop watching", "stop", ""),
         ("Jay, stop watching me.", "stop", ""),
+        ("Don't observe me anymore", "stop", ""),
+        ("Jay, do not observe me any more.", "stop", ""),
+        ("Give me some privacy", "stop", ""),
         ("Hör auf mich zu beobachten", "stop", ""),
+        ("Beobachte mich nicht mehr", "stop", ""),
+        // (Said in any way: "no" is taken off the front like "well" and "okay".)
+        ("No longer observe me.", "stop", ""),
+        ("Jay, you don't need to watch me any longer", "stop", ""),
+        ("I no longer want you to observe me", "stop", ""),
+        ("I want you to stop looking at me", "stop", ""),
+        ("Quit spying on me", "stop", ""),
+        ("Don't watch me while I sleep", "stop", ""),
+        ("Ich will nicht, dass du mich beobachtest", "stop", ""),
+        ("Du brauchst mir nicht mehr zuzuschauen", "stop", ""),
+        ("Schau mich nicht an", "stop", ""),
+        // His hand, and what is in it.
+        ("How many fingers am I holding up?", "fingers", ""),
+        ("Jay, how many fingers am I holding up right now?", "fingers", ""),
+        ("How many fingers do you see?", "fingers", ""),
+        ("Wie viele Finger halte ich hoch?", "fingers", ""),
+        ("What do I have in my hand?", "holding", ""),
+        ("What am I holding up?", "holding", ""),
+        ("Can you tell me what I'm holding in my hand?", "holding", ""),
+        ("Was habe ich in der Hand?", "holding", ""),
+        ("Was halte ich gerade hoch?", "holding", ""),
+        // What he does, and who is there.
+        ("What am I doing?", "look", ""),
+        ("Was mache ich gerade?", "look", ""),
+        ("What am I wearing?", "look", ""),
+        ("How do I look?", "look", ""),
+        ("Am I alone?", "people", ""),
+        ("Is anyone behind me?", "people", ""),
+        ("Is there someone behind me?", "people", ""),
+        ("Keep watching me at all times", "watch", ""),
+        ("Can you see me?", "people", ""),
+        ("Can you see my phone?", "recall", "phone"),
+        ("Can you see what I'm doing?", "look", ""),
+        ("Can you see how many fingers I'm holding up?", "fingers", ""),
+        ("Is my door open?", "look", "room"),
+        ("Did I leave the door open?", "look", "room"),
+        ("Ist meine Tür zu?", "look", "room"),
+        ("What's behind me?", "look", "room"),
+        ("Did anybody come in while I was gone?", "history", "visitors"),
+        ("I want you to watch me", "watch", ""),
+        ("Turn on the camera", "watch", ""),
+        ("I don't want you to watch me", "stop", ""),
+        ("Turn off my camera", "stop", ""),
+        ("Am I wearing my headset?", "people", ""),
+        ("Ist jemand in meinem Zimmer?", "people", ""),
+        // What he remembers.
+        ("When did I leave my room?", "history", "left"),
+        ("How long was I away?", "history", "away"),
+        ("How long have I been sitting?", "history", "sitting"),
+        ("Was anyone in my room while I was gone?", "history", "visitors"),
+        ("War jemand in meinem Zimmer?", "history", "visitors"),
+        ("What did I show you?", "history", "shown"),
+        ("What was I holding?", "history", "shown"),
+        ("What was I holding in my hand just now?", "history", "shown"),
+        ("Was hatte ich in der Hand?", "history", "shown"),
+        // Through the camera.
+        ("What's on my camera?", "look", ""),
+        ("Who is in front of the camera?", "look", ""),
+        ("Was sieht die Kamera?", "look", ""),
+        // Hands, faces, and other programs.
+        ("Turn on gestures", "gestures", ""),
+        ("Turn off hand control", "gestures", ""),
+        ("Control my computer with hand gestures", "gestures", ""),
+        ("Lass mich den PC mit der Hand steuern", "gestures", ""),
+        ("Schalte die Gestensteuerung aus", "gestures", ""),
+        ("I want to control my PC with hand gestures", "gestures", ""),
+        ("I don't want to control my PC with my hand anymore", "gestures", ""),
+        ("Gesten an", "gestures", ""),
+        ("What gestures do you know?", "gesture_list", ""),
+        ("Welche Gesten gibt es?", "gesture_list", ""),
+        ("How do your gestures work?", "gesture_list", ""),
+        ("Remember my face", "learn", "me"),
+        ("Merk dir mein Gesicht", "learn", "me"),
+        ("Remember this person as Max", "learn", "max"),
+        ("This is my friend Max, remember his face", "learn", "max"),
+        ("Remember my friend Max's face", "learn", "max"),
+        ("Don't pause my videos when I leave the room", "videos", ""),
+        ("Forget my face", "unlearn", "me"),
+        ("Forget Max's face", "unlearn", "max"),
+        ("Share my camera with Discord", "share", ""),
+        ("Teile meine Kamera mit Discord", "share", ""),
     ] {
         let (tool, args) = crate::phrasings::route(words).unwrap_or_else(|| panic!("{words} not routed"));
         assert_eq!(tool, TOOL, "{words} {args}");
         assert_eq!(args["action"], action, "{words} {args}");
         assert_eq!(args["target"].as_str().unwrap_or(""), target, "{words}");
+    }
+    for (words, on) in [
+        ("Turn on gestures", true),
+        ("Turn off hand control", false),
+        ("Schalte die Gestensteuerung aus", false),
+        ("Schalte die Gesten wieder ein", true),
+        ("I want to control my PC with hand gestures", true),
+        ("I don't want to control my PC with my hand anymore", false),
+        ("Don't pause my videos when I leave the room", false),
+        ("Stop pausing my video when I leave", false),
+        ("Pausiere meine Videos nicht, wenn ich rausgehe", false),
+        ("Pause my video whenever I leave the room", true),
+    ] {
+        assert_eq!(crate::phrasings::route(words).unwrap().1["on"], on, "{words}");
     }
     for text in [
         "stop watching ripgrep",
@@ -61,17 +166,84 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         "show me where my mouse is and start playing music",
         "where is my keyboard driver",
         "look up the weather",
+        // Fingers and hands that are not before the camera.
+        "how many fingers do humans have",
+        "how many fingers does a sloth have",
+        "what should i do with my hands",
+        "what hand beats a flush in poker",
+        "what stocks am i holding",
+        "what do i have on my calendar",
+        "what am i supposed to do",
+        "what is the best camera to buy",
+        "is my camera on",
+        "who is behind the company",
+        "can you see my screen",
+        "is the window maximised",
+        "is the door in minecraft made of iron",
+        "ist die tür zu hause abgeschlossen",
+        "pause the video",
+        "pause the video when it is over",
+        "this is my friend max remember his voice",
+        "did anyone call while i was gone",
+        // (With nothing held up, and no question of the kind before it.)
+        "what is this",
+        "was ist das",
+        "read this",
+        "and now",
+        "again",
+        "how long was the war",
+        "when did i leave a comment",
+        "remember my password",
+        "remember my friend is vegetarian",
+        "remember my friend likes pizza",
+        "forget the milk",
+        // The camera, a gesture and a look that are none of his.
+        "who invented the camera",
+        "what is a webcam",
+        "what did i write about the camera",
+        "read my notes about the camera",
+        "what does the red light on my camera mean",
+        "that was a nice gesture",
+        "it's an empty gesture",
+        "das war eine nette geste",
+        "turn off mouse gestures",
+        "what hand gestures are rude in japan",
+        "why did you stop watching me",
+        "don't worry, you can watch it",
+        "don't stop watching me",
+        "stop watching youtube",
+        "i don't want to watch this any more",
+        "ich will nicht mehr zuschauen",
+        "share my screen",
+        "was machst du gerade",
     ] {
-        assert!(command(text).is_none(), "{text}");
+        assert!(command(&crate::intents::normalize_phrase(text)).is_none(), "{text}: {:?}", command(&crate::intents::normalize_phrase(text)));
     }
-    assert!(is_stop("Jay, stop watching!"));
-    assert!(!is_stop("stop watching a download"));
-    for action in ["watch", "preview", "follow", "find", "aim", "locate", "clear_locations"] {
+    // Something is held up: then these are about it. And a short word asks the last one again.
+    let heard = |text: &str| crate::intents::normalize_phrase(text);
+    for text in ["What's this?", "JAI, what is this?", "What is that?", "Look at this!", "Look what I have here", "Hey JAI, look at this, what is it?", "Do you know what this is?", "Was ist das hier?", "Schau mal, was ist das?", "Guess what this is"] {
+        assert!(words::points_out(&heard(text)) && !words::reads_out(&heard(text)), "{text}");
+    }
+    for text in ["What does this say?", "Can you read this for me?", "What's written on it?", "Was steht hier drauf?", "Lies mir das bitte vor"] {
+        assert!(words::reads_out(&heard(text)) && !words::points_out(&heard(text)), "{text}");
+    }
+    for text in ["And now?", "What about now?", "And this?", "How about this one?", "Try again", "Und jetzt?", "And how many now?"] {
+        assert!(words::once_more(&heard(text)), "{text}");
+    }
+    for text in ["What is this song?", "Look at this website and summarise it for me please", "What is it like in Japan?", "Now play some music", "Read this article"] {
+        assert!(!words::points_out(&heard(text)) && !words::reads_out(&heard(text)) && !words::once_more(&heard(text)), "{text}");
+    }
+    assert!(is_stop("Jay, stop watching!") && is_stop("Stop watching me.") && is_stop("Don't observe me anymore."));
+    // (Without his name before it, what players shout at each other is none of his orders.)
+    for text in ["stop watching a download", "Look away!", "Close your eyes", "Give me some privacy", "Don't watch me, watch the door!"] {
+        assert!(!is_stop(text), "{text}");
+    }
+    for action in ["watch", "preview", "follow", "find", "aim", "locate", "clear_locations", "forget", "learn", "unlearn", "gestures", "videos", "share"] {
         let args = json!({"action":action,"target":"me"});
         assert!(!crate::tools::only_looks(TOOL, &args), "{action}");
         assert!(crate::ask_first::question("watch", TOOL, &args).is_some(), "{action}");
     }
-    for action in ["describe", "status", "setup", "recall"] {
+    for action in ["describe", "status", "setup", "recall", "fingers", "holding", "look", "people", "history", "gesture_list"] {
         assert!(crate::tools::only_looks(TOOL, &json!({"action":action})), "{action}");
     }
     assert!(crate::smart_home::guarded());
@@ -93,8 +265,34 @@ fn room_camera_protocols_round_trip_and_compose_with_conditions() {
     assert_eq!(kit_notes::when_of("I take my head set off"), Some(When::Sees(Event::TakeOff)));
     assert_eq!(kit_notes::when_of("I leave the room without my headset"), Some(When::Sees(Event::Leave(Some(false)))));
     assert_eq!(kit_notes::when_of("I leave the room with my headset on"), Some(When::Sees(Event::Leave(Some(true)))));
+    assert_eq!(kit_notes::when_of("I give a thumbs up"), Some(When::Sees(Event::Sign(Sign::ThumbUp))));
+    assert_eq!(kit_notes::when_of("someone enters my room"), Some(When::Sees(Event::Visitor)));
+    assert_eq!(kit_notes::when_of("wenn jemand in mein Zimmer kommt"), Some(When::Sees(Event::Visitor)));
     assert!(Event::Leave(None).accepts(Event::Leave(Some(true))));
     assert!(!Event::Leave(Some(false)).accepts(Event::Leave(None)));
+    assert!(!Event::Sign(Sign::ThumbUp).accepts(Event::Sign(Sign::ThumbDown)));
+    for (said, event, then) in [
+        ("whenever I give a thumbs up, start my playlist", Event::Sign(Sign::ThumbUp), "start my playlist"),
+        ("whenever someone enters my room, pause the music", Event::Visitor, "pause the music"),
+        ("tell me when someone comes into my room", Event::Visitor, "tell me"),
+        ("let me know if anyone comes in", Event::Visitor, "tell me"),
+        ("sag mir bescheid wenn jemand in mein zimmer kommt", Event::Visitor, "tell me"),
+        // The order first, and the short words for coming and going.
+        ("Pause the music when I leave the room", Event::Leave(None), "pause the music"),
+        ("Mach die Musik aus, wenn ich das Zimmer verlasse", Event::Leave(None), "mach die musik aus"),
+        ("Lock the PC when I leave", Event::Leave(None), "lock the pc"),
+        ("When I leave, pause the music", Event::Leave(None), "pause the music"),
+        ("Play my playlist when I give a thumbs up", Event::Sign(Sign::ThumbUp), "play my playlist"),
+        ("When I come back, play some music", Event::Return, "play some music"),
+        ("Lower the volume whenever someone comes in", Event::Visitor, "lower the volume"),
+    ] {
+        let rule = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}")).1;
+        assert_eq!((&rule["when"], &rule["then"]), (&json!({"kind":"sees","event":event}), &json!(then)), "{said}: {rule}");
+    }
+    // A program that is left, a question, a reminder for once and the way home are no such rule.
+    for said in ["when i leave discord mute the music", "do you know when i leave the room", "what do you do when i leave the room", "remind me to call max when im back", "play some music when i come back from school", "when i come back from school play some music"] {
+        assert!(kit_notes::rule_command(said).is_none_or(|rule| rule["when"]["kind"] != "sees"), "{said}: {:?}", kit_notes::rule_command(said));
+    }
     assert!(kit_notes::rule_command("when i stand up i feel tall").is_none());
     let p = conditions::protocol_of("Whenever I stand up from my chair, only if my headset is on and music is playing, pause the music, turn off the desk lamp").unwrap();
     assert_eq!(p.when, ["I stand up"]);
@@ -116,83 +314,261 @@ fn room_camera_uses_a_sealed_camera_account_only_on_its_original_lan_address() {
     setup.tapo = Some(setup.camera("192.168.10.8", "fixture", "example", false).unwrap());
     setup.usb = Some("Front".into());
     setup.save(&v).unwrap();
+    // A switch changes nothing else, and an account saved before there were any still loads.
+    set(&v, |setup| (setup.always, setup.hands_off) = (true, true)).unwrap();
     let saved = Setup::load(&v);
-    assert_eq!(saved.usb.as_deref(), Some("Front"));
+    assert_eq!((saved.usb.as_deref(), saved.always, saved.hands_off, saved.plays_on), (Some("Front"), true, true, false));
     assert_eq!(saved.camera("192.168.10.8", "fixture", "", true).unwrap().password, "example");
     assert!(saved.camera("192.168.10.9", "fixture", "", false).is_err());
     assert!(saved.camera("192.168.10.8", "different", "", false).is_err());
+    let before: Setup = serde_json::from_str(r#"{"tapo":null,"usb":"Front"}"#).unwrap();
+    assert!(!before.always && !before.hands_off && !before.plays_on);
     Setup::default().save(&v).unwrap();
     assert!(v.token(TOOL).is_none());
 }
 
-fn sample(face: Vec<f32>, x: f32, top: f32, wearing: bool) -> Detection {
-    Detection {
-        label: "person",
-        score: 0.93,
-        rect: Rect::from_center_size(pos2(x, 0.5), vec2(0.27, 0.7)),
-        face,
-        headset: if wearing { vec![0., 1.] } else { vec![1., 0.] },
-        standing: None,
-        eye_level: Some(top),
+// ------------------------------------------------------------------------- who is there ----
+
+const SIZE: eframe::egui::Vec2 = eframe::egui::vec2(1000., 500.);
+
+/// Someone about `x` (0 to 1) with this face.
+fn someone(x: f32, print: &[f32]) -> Person {
+    let face = Rect::from_center_size(pos2(x * SIZE.x, 180.), vec2(70., 90.));
+    Person { rect: Rect::from_center_size(pos2(x * SIZE.x, 320.), vec2(240., 360.)), score: 0.9, face: Some(face), print: print.to_vec(), body: None }
+}
+
+/// The same with his shoulders at this height (0 to 1) and this broad (in heights).
+fn shoulders(mut person: Person, y: f32, broad: f32) -> Person {
+    let x = person.rect.center().x;
+    let mut body = [(Pos2::ZERO, 0.); 33];
+    body[11] = (pos2(x + broad * SIZE.y / 2., y * SIZE.y), 0.95);
+    body[12] = (pos2(x - broad * SIZE.y / 2., y * SIZE.y), 0.95);
+    body[0] = (pos2(x, (y - broad * 0.6) * SIZE.y), 0.95);
+    person.body = Some(Body(body));
+    person
+}
+
+fn look(people: Vec<Person>) -> Look {
+    Look { size: SIZE, people, ..Look::default() }
+}
+
+fn still() -> Besides {
+    Besides { fixed: true, ..Besides::default() }
+}
+
+fn names(scene: &Scene) -> Vec<&str> {
+    scene.marks.iter().filter(|m| m.class == PERSON).map(|m| m.label.as_str()).collect()
+}
+
+const MINE: [f32; 2] = [1., 0.];
+const HIS: [f32; 2] = [0., 1.];
+
+#[test]
+fn room_camera_knows_taught_faces_and_refuses_to_teach_one_twice() {
+    let v = Vault::in_memory();
+    let mut p = Profiles::default();
+    assert_eq!(p.add(ME, &MINE), Ok(true));
+    assert_eq!(p.add(ME, &MINE), Ok(false), "he knows this view");
+    assert!(p.add(ME, &HIS).is_ok_and(|fresh| fresh), "another view of the same face is kept");
+    assert!(p.add("max", &MINE).unwrap_err().contains("yours"));
+    p.people.get_mut(ME).unwrap().truncate(1);
+    p.add("max", &HIS).unwrap();
+    p.save(&v).unwrap();
+    assert_eq!(profiles(&v), ["max", "me"]);
+    for name in ["", "person 2", "keyboard", "a name that is far too long to be one of a friend", "max<b>"] {
+        assert!(Profiles::name(name).is_err(), "{name}");
+    }
+    assert_eq!(Profiles::name(" Max Mustermann ").unwrap(), "max mustermann");
+
+    let mut t = Tracker::default();
+    let scene = t.update(look(vec![someone(0.3, &MINE), someone(0.75, &HIS)]), still(), &p, 0);
+    assert_eq!(names(&scene), ["me", "max"]);
+    assert_eq!((scene.sir, scene.reading.present), (Some(0), None), "his face, or a photo of it");
+    // A look without the faces (they are read now and then only) changes nothing.
+    let scene = t.update(look(vec![someone(0.74, &[]), someone(0.31, &[])]), still(), &p, 400);
+    assert_eq!(names(&scene), ["max", "me"]);
+    assert_eq!((scene.sir, scene.reading.present), (Some(1), Some(true)), "he moved");
+    // Sir goes: the friend who stays is not taken for him.
+    let scene = t.update(look(vec![someone(0.74, &[])]), still(), &p, 800);
+    assert_eq!((names(&scene), scene.reading.present, scene.guests), (vec!["max"], Some(false), 1));
+
+    forget(&v, "me").unwrap();
+    assert_eq!(profiles(&v), ["max"]);
+    assert!(forget(&v, "me").unwrap_err().contains("your face"));
+}
+
+#[test]
+fn room_camera_takes_the_only_one_here_for_sir_until_a_face_says_otherwise() {
+    let nobody = Profiles::default();
+    let mut t = Tracker::default();
+    // No face taught: who is alone at the desk is Sir, turned away as well.
+    let back = Person { face: None, ..someone(0.5, &[]) };
+    assert_eq!(names(&t.update(look(vec![back.clone()]), still(), &nobody, 0)), ["me"]);
+    // Who comes in beside him is someone else, and stays so when Sir leaves.
+    for (now, x) in [(300, 0.96), (600, 0.93), (900, 0.9)] {
+        let scene = t.update(look(vec![someone(0.5, &[]), someone(x, &[])]), still(), &nobody, now);
+        assert_eq!(scene.sir, Some(0));
+        assert_eq!(scene.guests, usize::from(now == 900), "counted once he is seen for sure");
+    }
+    let scene = t.update(look(vec![someone(0.9, &[])]), still(), &nobody, 1200);
+    assert_eq!((scene.sir, scene.reading.present, scene.guests), (None, Some(false), 1));
+    assert_ne!(names(&scene), ["me"]);
+
+    // With his face taught, someone else who walks into the empty room is not Sir for a moment.
+    let mut p = Profiles::default();
+    p.add(ME, &MINE).unwrap();
+    let mut t = Tracker::default();
+    assert!(t.names(&p, 0));
+    for now in [0, 1000, 2000] {
+        let scene = t.update(look(vec![someone(0.5, &HIS)]), still(), &p, now);
+        assert_eq!((scene.sir, scene.reading.present), (None, Some(false)), "at {now}");
+    }
+    // And Sir is known the moment his face shows.
+    let scene = t.update(look(vec![someone(0.5, &HIS), someone(0.15, &MINE)]), still(), &p, 2300);
+    assert_eq!(scene.sir, Some(1));
+
+    // His face blurred by the way in, then too dark to be sure of: the only one here is Sir.
+    let mut t = Tracker::default();
+    let mut sees = |now, x, face: &[f32]| t.update(look(vec![someone(x, face)]), still(), &p, now).sir;
+    assert_eq!(sees(0, 0.5, &[0.1, 0.99]), None);
+    assert_eq!(sees(1000, 0.48, &[0.4, 0.92]), Some(0));
+    assert_eq!(sees(2000, 0.46, &[0.1, 0.99]), Some(0), "one blurred look more takes nothing back");
+}
+
+/// A photo on the wall shows a face and never moves: he is neither Sir nor a guest.
+#[test]
+fn room_camera_a_photo_on_the_wall_is_nobody() {
+    let p = Profiles::default();
+    // (The detector's own unrest: a hundredth of the face.)
+    let photo = |now: u64| someone(0.85 + (now / 500 % 3) as f32 * 0.0007, &[]);
+    let typing = || Besides { typing: true, ..still() };
+    // Both are there from the first look on. Who moves is Sir, and nobody visits him.
+    let mut t = Tracker::default();
+    let mut now = 0;
+    let mut go = |t: &mut Tracker, sir: Option<f32>, besides: Besides| {
+        now += 500;
+        t.update(look(sir.map(|x| someone(x, &[])).into_iter().chain([photo(now)]).collect()), besides, &p, now)
+    };
+    assert_eq!(go(&mut t, Some(0.4), still()).sir, None, "either could be him");
+    for x in [0.41, 0.42, 0.42] {
+        let scene = go(&mut t, Some(x), still());
+        assert_eq!((scene.sir, scene.guests), (Some(0), 0));
+    }
+    // He leaves: the photo is not him.
+    for _ in 0..200 {
+        let scene = go(&mut t, None, still());
+        assert_eq!((scene.reading.present, scene.guests), (Some(false), 0));
+    }
+    // Nobody but the photo in view from the start: he cannot tell, and knows after a minute.
+    let mut t = Tracker::default();
+    let seen: Vec<Option<bool>> = (0..140).map(|_| go(&mut t, None, still()).reading.present).collect();
+    assert!(seen[..121].iter().all(Option::is_none) && seen[121..].iter().all(|s| *s == Some(false)), "{seen:?}");
+    now += 60_000;
+    let mut go = |t: &mut Tracker, sir: Option<f32>, besides: Besides| {
+        now += 500;
+        t.update(look(sir.map(|x| someone(x, &[])).into_iter().chain([photo(now)]).collect()), besides, &p, now)
+    };
+    assert_eq!(go(&mut t, None, still()).reading.present, Some(false), "it is known again at once");
+    let scene = go(&mut t, Some(0.3), still());
+    assert_eq!((scene.sir, scene.guests, names(&scene)), (Some(0), 0, vec!["me"]));
+    // Where nothing moves he looks every five seconds. That makes no one of the photo either.
+    let mut t = Tracker::default();
+    let slow: Vec<Option<bool>> = (0..20).map(|i| t.update(look(vec![photo(0)]), still(), &p, i * 5000).reading.present).collect();
+    assert_eq!((slow[12], slow[13], slow[19]), (None, Some(false), Some(false)));
+    // Sir sat before it, so that it shows when he goes: he is not said to be there still.
+    let mut t = Tracker::default();
+    for (i, x) in [0.6, 0.62, 0.6, 0.63].into_iter().enumerate() {
+        t.update(look(vec![someone(x, &[])]), still(), &p, i as u64 * 500);
+    }
+    let after: Vec<Option<bool>> = (4..140).map(|i| t.update(look(vec![photo(i * 500)]), still(), &p, i * 500).reading.present).collect();
+    assert_eq!((after[0], after.last()), (None, Some(&Some(false))));
+    // Sir sits as still as a photo for minutes: he types now and then, and stays himself.
+    let mut t = Tracker::default();
+    for now in (0..300_000).step_by(500) {
+        let x = if now == 1000 { 0.49 } else { 0.5 };
+        let scene = t.update(look(vec![someone(x, &[])]), if now % 40_000 < 1000 { typing() } else { still() }, &p, now);
+        assert_eq!(scene.reading.present, Some(true), "at {now}");
     }
 }
 
 #[test]
-fn room_camera_recognises_only_enrolled_people_and_refuses_ambiguous_teaching() {
-    let me = sample(vec![1., 0.], 0.27, 0.55, true);
-    let visitor = sample(vec![0., 1.], 0.75, 0.4, true);
-    let up = sample(vec![1., 0.], 0.26, 0.2, false);
-    let v = Vault::in_memory();
-    let mut p = Profiles::default();
-    assert!(p.learn(Teach::Headset(true), std::slice::from_ref(&me)).is_err());
-    assert!(p.learn(Teach::Face("me".into()), &[me.clone(), visitor.clone()]).is_err());
-    p.learn(Teach::Face("me".into()), std::slice::from_ref(&me)).unwrap();
-    assert!(p.learn(Teach::Face("me".into()), std::slice::from_ref(&visitor)).is_err());
-    p.learn(Teach::Face("max".into()), std::slice::from_ref(&visitor)).unwrap();
-    p.learn(Teach::Headset(true), std::slice::from_ref(&me)).unwrap();
-    assert!(p.learn(Teach::Headset(false), std::slice::from_ref(&me)).is_err());
-    p.learn(Teach::Headset(false), std::slice::from_ref(&up)).unwrap();
-    p.learn(Teach::Height(false), std::slice::from_ref(&me)).unwrap();
-    p.learn(Teach::Height(true), std::slice::from_ref(&up)).unwrap();
-    p.save(&v).unwrap();
-    let p = Profiles::load(&v);
+fn room_camera_a_picture_a_jacket_or_the_dark_is_nobody() {
+    let p = Profiles::default();
+    let thing = |name, rect: Rect| Thing { name, rect, score: 0.8 };
+    let face_on_screen = Person { rect: Rect::from_min_size(pos2(600., 120.), vec2(90., 120.)), ..someone(0.64, &[]) };
+    let screen = thing("screen", Rect::from_min_size(pos2(560., 90.), vec2(300., 200.)));
     let mut t = Tracker::default();
-    let mut scene = t.update(&[me, visitor.clone()], &p, 0, true);
-    assert_eq!(scene.marks[0].label, "me");
-    assert_eq!(scene.marks[1].label, "max");
-    assert_eq!(scene.reading, Reading { present: Some(true), standing: Some(false), wearing: Some(true) });
-    assert!(t.follow_here(&mut scene).is_err());
-    let scene = t.update(std::slice::from_ref(&up), &p, 400, true);
-    assert_eq!(scene.reading, Reading { present: Some(true), standing: Some(true), wearing: Some(false) });
-    let scene = t.update(&[sample(vec![0.71, 0.71], 0.26, 0.3, true)], &p, 600, true);
-    assert!(scene.marks[0].label.starts_with("person "));
-    assert_eq!(scene.reading, Reading::default());
-    let scene = t.update(&[visitor], &p, 900, true);
-    assert_eq!(scene.reading, Reading::default());
-    forget(&v, "me").unwrap();
-    assert_eq!(profiles(&v), ["max"]);
-    assert!(Profiles::load(&v).headset.iter().all(Vec::is_empty));
+    let scene = t.update(look(vec![face_on_screen.clone()]), Besides { things: Some(vec![screen.clone()]), fixed: true, ..Besides::default() }, &p, 0);
+    assert_eq!((names(&scene).len(), scene.reading.present), (0, Some(false)));
+    // (The screen is still where it was in the looks that do not look for things.)
+    assert_eq!(t.update(look(vec![face_on_screen]), still(), &p, 400).reading.present, Some(false));
+
+    // A jacket on the chair: the quick look calls it a person, the detector of things twice not.
+    let jacket = Person { face: None, ..someone(0.5, &[]) };
+    let mut t = Tracker::default();
+    let looked = |things| Besides { things: Some(things), fixed: true, ..Besides::default() };
+    t.update(look(vec![jacket.clone()]), looked(vec![]), &p, 0);
+    assert!(t.doubting(), "he looks again, though nothing moves");
+    let scene = t.update(look(vec![jacket]), looked(vec![]), &p, 1500);
+    assert_eq!((names(&scene).len(), scene.sir, scene.reading.present, t.doubting()), (0, None, Some(false), false));
+
+    // Someone the quick look misses is found by the detector of things.
+    let mut t = Tracker::default();
+    let scene = t.update(look(vec![]), looked(vec![thing(PERSON, Rect::from_min_size(pos2(300., 100.), vec2(200., 380.)))]), &p, 0);
+    assert_eq!(scene.reading.present, Some(true));
+
+    // The dark tells nothing, and typing tells that he is there.
+    let dark = Look { size: SIZE, dark: true, ..Look::default() };
+    assert_eq!(t.update(dark, still(), &p, 300).reading, Reading::default());
+    let mut t = Tracker::default();
+    assert_eq!(t.update(look(vec![]), Besides { typing: true, ..still() }, &p, 0).reading.present, Some(true));
+    assert_eq!(t.update(look(vec![]), still(), &p, 400).reading.present, Some(false));
 }
 
 #[test]
-fn room_camera_overhead_link_expires_without_continuity() {
+fn room_camera_reads_from_the_shoulders_alone_whether_he_stands_at_his_desk() {
     let p = Profiles::default();
     let mut t = Tracker::default();
-    let anyway = sample(Vec::new(), 0.55, 0.32, false);
-    let mut overhead = t.update(std::slice::from_ref(&anyway), &p, 0, false);
-    assert_eq!(overhead.reading.present, None);
-    t.follow_here(&mut overhead).unwrap();
-    let same = t.update(std::slice::from_ref(&anyway), &p, 200, false);
-    assert_eq!(same.marks[0].label, "me");
-    assert_eq!(same.reading.wearing, None);
-    let empty = t.update(&[], &p, 500, false);
-    assert_eq!(empty.reading.present, Some(false));
-    let visitor = t.update(&[anyway], &p, 600, false);
-    assert_eq!(visitor.reading.present, None);
-    assert_eq!(Scene::combine(&visitor, &empty).present, None);
-    assert_eq!(Scene::combine(&empty, &empty).present, Some(false));
-    assert_eq!(Scene::combine(&empty, &same).present, Some(true));
+    let typing = || Besides { typing: true, ..still() };
+    let mut at = 0;
+    let mut stands = |person: Person, besides: Besides| {
+        at += 400;
+        let scene = t.update(look(vec![person]), besides, &p, at);
+        (scene.reading.standing, scene.patience)
+    };
+    // Before he ever typed there is nothing to compare with.
+    assert_eq!(stands(shoulders(someone(0.5, &[]), 0.62, 0.3), still()).0, None);
+    // He types: that is how he sits.
+    assert_eq!(stands(shoulders(someone(0.5, &[]), 0.62, 0.3), typing()).0, Some(false));
+    // Leaning back he is smaller and nearer to the middle of the picture, and sits.
+    assert_eq!(stands(shoulders(someone(0.5, &[]), 0.56, 0.15), still()), (Some(false), 7000));
+    // Up from the chair; then so close that his head is above the picture.
+    assert_eq!(stands(shoulders(someone(0.5, &[]), 0.36, 0.3), still()), (Some(true), 2000));
+    let headless = Person { rect: Rect::from_min_max(pos2(300., 0.), pos2(700., 500.)), face: None, ..someone(0.5, &[]) };
+    assert_eq!(stands(headless, still()).0, Some(true));
+    // Half way up says neither.
+    assert_eq!(stands(shoulders(someone(0.5, &[]), 0.5, 0.3), still()).0, None);
+    // At the side of the picture he is on his way out: no long wait then.
+    assert_eq!(stands(shoulders(someone(0.1, &[]), 0.62, 0.3), still()).1, 2000);
+    // A camera that turned has no fixed heights.
+    assert_eq!(stands(shoulders(someone(0.5, &[]), 0.62, 0.3), Besides::default()).0, None);
 }
+
+#[test]
+fn room_camera_a_visitor_is_told_once() {
+    let mut guests = Guests::default();
+    assert!(!guests.update(0, true) && !guests.update(600, true), "a glimpse is no visitor");
+    assert!(!guests.update(5000, false));
+    let told: Vec<u64> = (0..20).map(|i| 6000 + i * 500).filter(|now| guests.update(*now, true)).collect();
+    assert_eq!(told, [7500]);
+    // He walks out of view for a while and comes back: the same visit. After a minute, a new one.
+    assert!(!guests.update(30_000, false));
+    assert!((0..10).all(|i| !guests.update(31_000 + i * 500, true)));
+    assert!(!guests.update(100_000, false));
+    assert_eq!((0..10).filter(|i| guests.update(101_000 + i * 500, true)).count(), 1);
+}
+
+// ---------------------------------------------------------------------------- what happens ----
 
 const SEATED: Reading = Reading { present: Some(true), standing: Some(false), wearing: Some(true) };
 const EMPTY: Reading = Reading { present: Some(false), standing: None, wearing: None };
@@ -205,6 +581,18 @@ async fn room_camera_departure_can_select_a_protocol_by_the_last_headset_reading
         assert_eq!(ordinary.is_empty(), wearing == Some(false));
         assert_eq!(selected.len(), usize::from(wearing == Some(false)));
     }
+}
+
+#[test]
+fn room_camera_two_views_make_one_reading() {
+    let scene = |reading| Scene { reading, ..Scene::default() };
+    let unknown = Reading::default();
+    assert_eq!(Scene::combine(&scene(unknown), &scene(EMPTY)).present, None);
+    assert_eq!(Scene::combine(&scene(EMPTY), &scene(EMPTY)).present, Some(false));
+    assert_eq!(Scene::combine(&scene(EMPTY), &scene(SEATED)), SEATED);
+    // The webcam reads him better; the room fills in what it cannot see.
+    let room = Reading { standing: Some(true), ..SEATED };
+    assert_eq!(Scene::combine(&scene(room), &scene(Reading { standing: None, ..SEATED })).standing, Some(true));
 }
 
 #[test]
@@ -221,17 +609,64 @@ fn room_camera_a_pan_keeps_the_front_view_but_cannot_trigger_departure() {
         assert!(live.events(ROOM, true, now).is_empty());
         assert_eq!(live.events(FRONT, true, now), if now == 1350 { vec![Event::Stand] } else { vec![] });
     }
+    assert_eq!(live.news.front().map(|(_, line)| line.as_str()), Some("You stood up."));
+    // While the camera in the room turns, an empty front view tells no departure.
     for now in (1400..7500).step_by(400) {
-        live.scenes = std::array::from_fn(|_| Scene { at: Some(now), reading: EMPTY, ..Scene::default() });
-        assert!(live.events(FRONT, true, now).is_empty());
+        live.aim(8, 0, now);
+        live.scenes = std::array::from_fn(|_| Scene { at: Some(now), reading: EMPTY, patience: 2000, ..Scene::default() });
+        assert!(live.events(FRONT, true, now).is_empty(), "at {now}");
     }
+}
+
+#[test]
+fn room_camera_a_camera_that_follows_him_to_the_door_sees_him_leave_and_come_back() {
+    let mut live = Live::new();
+    let mut told = Vec::new();
+    let mut see = |from: u64, to: u64, reading: Reading, turns: bool| {
+        for now in (from..to).step_by(400) {
+            if turns {
+                live.aim(8, 0, now);
+            }
+            live.scenes[ROOM] = Scene { at: Some(now), reading, patience: 2000, ..Scene::default() };
+            told.extend(live.events(ROOM, false, now).into_iter().map(|event| (now, event)));
+        }
+    };
+    see(0, 4000, SEATED, false);
+    // It turns after him for six seconds, and once more as he is out of the door.
+    see(4000, 10_000, SEATED, true);
+    see(10_000, 11_000, EMPTY, true);
+    see(11_200, 30_000, EMPTY, false);
+    // Back in at the side: it turns to him at once.
+    see(30_000, 33_000, SEATED, true);
+    assert_eq!(told.iter().map(|(_, event)| *event).collect::<Vec<_>>(), [Event::Leave(Some(true)), Event::Return], "{told:?}");
+}
+
+#[test]
+fn room_camera_one_webcam_alone_sees_him_leave_and_come_back() {
+    let mut live = Live::new();
+    let mut told = Vec::new();
+    let mut see = |from: u64, to: u64, reading: Reading, patience: u64| {
+        for now in (from..to).step_by(500) {
+            live.scenes[FRONT] = Scene { at: Some(now), reading, patience, ..Scene::default() };
+            told.extend(live.events(FRONT, false, now).into_iter().map(|event| (now, event)));
+        }
+        live.here.is_some()
+    };
+    assert!(see(0, 10_000, SEATED, 7000));
+    // He bends down for five seconds: gone from the middle of the picture is not gone.
+    see(10_000, 15_000, EMPTY, 7000);
+    assert!(see(15_000, 20_000, SEATED, 7000));
+    // He walks out at the side.
+    assert!(!see(20_000, 40_000, EMPTY, 2000));
+    assert!(see(40_000, 45_000, SEATED, 7000));
+    assert_eq!(told, [(22_000, Event::Leave(Some(true))), (40_500, Event::Return)]);
 }
 
 #[test]
 fn room_camera_requires_stable_transitions_and_never_acts_on_start_or_a_glimpse() {
     let mut edges = events::Edges::default();
     let standing = Reading { standing: Some(true), ..SEATED };
-    let mut step = |at, reading| edges.update(at, reading, true);
+    let mut step = |at, reading| edges.update(at, reading, 4000);
     for time in [0, 300, 600] {
         assert!(step(time, SEATED).is_empty());
     }
@@ -253,40 +688,150 @@ fn room_camera_departure_requires_clear_valid_views_and_fresh_headset_state() {
     for headset in [Some(false), Some(true), None] {
         let mut edges = events::Edges::default();
         for now in [0, 300, 600, 900] {
-            assert!(edges.update(now, Reading { wearing: headset, ..SEATED }, true).is_empty());
+            assert!(edges.update(now, Reading { wearing: headset, ..SEATED }, 4000).is_empty());
         }
-        for now in (1000..5500).step_by(500) {
-            assert!(edges.update(now, EMPTY, true).is_empty());
+        for now in (1000..5000).step_by(500) {
+            assert!(edges.update(now, EMPTY, 4000).is_empty());
+            assert!(edges.leaving() && edges.pending());
         }
-        assert_eq!(edges.update(5500, EMPTY, true), [Event::Leave(headset)]);
-        assert!(edges.update(5800, EMPTY, true).is_empty());
-        assert!(edges.update(6000, SEATED, true).is_empty());
-        assert!(edges.update(6300, SEATED, true).is_empty());
-        assert_eq!(edges.update(6600, SEATED, true), [Event::Return]);
+        assert_eq!(edges.update(5000, EMPTY, 4000), [Event::Leave(headset)]);
+        assert!(edges.update(5800, EMPTY, 4000).is_empty());
+        assert!(edges.update(6000, SEATED, 4000).is_empty());
+        assert!(edges.update(6300, SEATED, 4000).is_empty());
+        assert_eq!(edges.update(6600, SEATED, 4000), [Event::Return]);
     }
-    for (observation, continuous) in [(EMPTY, false), (Reading::default(), true)] {
-        let mut edges = events::Edges::default();
-        for now in [0, 300, 600, 900] {
-            edges.update(now, SEATED, true);
-        }
-        assert!(edges.update(1300, observation, continuous).is_empty());
-        for now in (1500..8000).step_by(500) {
-            assert!(edges.update(now, EMPTY, true).is_empty());
-        }
-    }
+    // After a look into the dark he still knows who could leave.
     let mut edges = events::Edges::default();
     for now in [0, 300, 600, 900] {
-        edges.update(now, SEATED, true);
+        edges.update(now, SEATED, 4000);
+    }
+    assert!(edges.update(1300, Reading::default(), 4000).is_empty());
+    assert_eq!((1500..8000).step_by(500).flat_map(|now| edges.update(now, EMPTY, 4000)).count(), 1);
+    // The PC slept: what happened meanwhile is not told as news.
+    let mut edges = events::Edges::default();
+    for now in [0, 300, 600, 900] {
+        edges.update(now, SEATED, 4000);
     }
     for now in (6000..12000).step_by(500) {
-        assert!(edges.update(now, EMPTY, true).is_empty());
+        assert!(edges.update(now, EMPTY, 4000).is_empty());
+    }
+    // He put the light out as he left: hours of dark later he comes back all the same.
+    for now in (12_000..60_000).step_by(1000) {
+        assert!(edges.update(now, Reading::default(), 4000).is_empty());
+    }
+    assert_eq!((60_000..63_000).step_by(300).flat_map(|now| edges.update(now, SEATED, 4000)).collect::<Vec<_>>(), [Event::Return]);
+    // Another camera that sees him then says nothing about coming back.
+    let mut edges = events::Edges::default();
+    for now in (0..9000).step_by(300) {
+        edges.update(now, EMPTY, 4000);
+    }
+    edges.interrupted(true);
+    assert_eq!((9000..12_000).step_by(300).flat_map(|now| edges.update(now, SEATED, 4000)).count(), 0);
+}
+
+// ------------------------------------------------------------------------- what he answers ----
+
+fn hand(up: [bool; 5]) -> Hand {
+    let mut points = [pos2(500., 300.); 21];
+    points[9] = pos2(500., 220.);
+    Hand { points, up, gap: 1., facing: true }
+}
+
+fn view(marks: Vec<Mark>, reading: Reading) -> Preview {
+    Preview {
+        overview: false,
+        views: [None, Some(View { image: None, marks, hands: Vec::new(), look: Default::default(), sir: None, status: "Live".into() })],
+        highlight: None,
+        info: String::new(),
+        mode: String::new(),
+        reading,
+        here_for: None,
+        posture_for: None,
+        guests: 0,
+        always: true,
+        hands_off: false,
+        plays_on: false,
+        doing: None,
+        news: Vec::new(),
     }
 }
+
+fn desk_item(class: &'static str, x: f32, size: f32) -> Mark {
+    Mark { class, label: class.into(), rect: Rect::from_center_size(pos2(x, 0.5), vec2(size, size)), id: 8, score: 0.81, hits: 2 }
+}
+
+#[test]
+fn room_camera_says_who_and_what_it_sees() {
+    let named = |label: &str| Mark { label: label.into(), ..desk_item(PERSON, 0.5, 0.4) };
+    let said = |marks, reading| people(&view(marks, reading));
+    assert_eq!(said(vec![named(ME)], SEATED), "I see you, sitting, with your headset on. Nobody else is here.");
+    let bare = Reading { present: Some(true), ..Reading::default() };
+    assert_eq!(said(vec![named(ME), named("max")], bare), "I see you. You're not alone: I also see Max.");
+    assert_eq!(said(vec![named(ME), named("person 3"), named("person 4")], bare), "I see you. You're not alone: I also see 2 other people.");
+    assert_eq!(said(vec![named("person 3")], EMPTY), "I can't see you, but I see someone I don't know.");
+    assert_eq!(said(vec![], EMPTY), "I can't see anyone right now.");
+    assert_eq!(said(vec![named(ME)], Reading::default()), "I see you. Nobody else is here.", "he sits as still as a photo");
+    let desk = vec![named(ME), desk_item("keyboard", 0.4, 0.2), desk_item("cup", 0.6, 0.1), desk_item("cup", 0.7, 0.1), desk_item("headphones", 0.5, 0.1), Mark { score: 0.31, ..desk_item("banana", 0.1, 0.1) }];
+    assert_eq!(describe(&view(desk, bare)), "I see you. Nobody else is here. Around: a keyboard, 2 cups and headphones.");
+    assert_eq!(["cup", "apple", "glasses", "ukulele", "glass"].map(a), ["a cup", "an apple", "glasses", "a ukulele", "a glass"]);
+}
+
+#[test]
+fn room_camera_counts_the_fingers_most_looks_agree_on() {
+    assert_eq!(agreed(&[3, 3, 2, 3, 4]), Some(3));
+    assert_eq!(agreed(&[2, 3]), Some(3), "undecided: the finger he saw counts");
+    assert_eq!(agreed(&[0, 0, 1, 0]), Some(0));
+    assert_eq!(agreed(&[]), None);
+    // A hand that hangs down or lies on the desk is not held up.
+    let size = vec2(1000., 500.);
+    let up = hand([false, true, true, false, false]);
+    assert!(shown(&up, size) && up.fingers() == 2);
+    let mut hangs = up.clone();
+    hangs.points[9] = pos2(500., 380.);
+    assert!(!shown(&hangs, size));
+    let mut low = up;
+    for p in &mut low.points {
+        p.y += 260.;
+    }
+    assert!(!shown(&low, size));
+}
+
+#[test]
+fn room_camera_names_the_thing_and_not_the_sentence_about_it() {
+    for (answer, thing) in [
+        ("a blue coffee mug", Some("a blue coffee mug")),
+        ("A blue coffee mug.", Some("a blue coffee mug")),
+        ("The person is holding a black pen.", Some("a black pen")),
+        ("Smartphone", Some("a smartphone")),
+        ("Nintendo Switch", Some("a Nintendo Switch")),
+        ("iPhone", Some("an iPhone")),
+        ("A pair of Sony headphones", Some("a pair of Sony headphones")),
+        ("Holding up a black pen", Some("a black pen")),
+        ("orange", Some("an orange")),
+        ("scissors", Some("scissors")),
+        ("Nothing.", None),
+        ("nothing", None),
+        ("The hand is empty.", None),
+        ("The person is not holding anything.", None),
+        ("", None),
+    ] {
+        assert_eq!(plain(answer).as_deref(), thing, "{answer}");
+    }
+    // The detector's word, when the model with eyes has none: the thing at the hand.
+    let part = Rect::from_min_size(pos2(400., 100.), vec2(400., 400.));
+    let thing = |name, x: f32, y: f32, size: f32, score| Thing { name, rect: Rect::from_center_size(pos2(x, y), vec2(size, size)), score };
+    let held = |things: &[Thing]| super::held(things, part, true).map(|t| t.name);
+    assert_eq!(held(&[thing("cup", 610., 290., 90., 0.7), thing("watch", 600., 300., 40., 0.9), thing(PERSON, 600., 300., 390., 0.95)]), Some("cup"));
+    assert_eq!(held(&[thing("cup", 790., 490., 90., 0.9)]), None, "far from the hand");
+    assert_eq!(held(&[]), None);
+}
+
+// ---------------------------------------------------------------------- the camera's motor ----
 
 #[test]
 fn room_camera_follow_centres_only_the_selected_track_and_limits_an_unsuccessful_search() {
     let mut data = Live::new();
-    let mark = |name: &str, x| Mark { label: name.into(), class: "person", rect: Rect::from_center_size(pos2(x, 0.5), vec2(0.14, 0.26)), id: 1, score: 0.9, hits: 3 };
+    let mark = |name: &str, x| Mark { label: name.into(), class: PERSON, rect: Rect::from_center_size(pos2(x, 0.5), vec2(0.14, 0.26)), id: 1, score: 0.9, hits: 3 };
     data.scenes[ROOM].marks = vec![mark("max", 0.9), mark("me", 0.5)];
     data.scenes[ROOM].at = Some(0);
     data.steer(ROOM, 0);
@@ -300,7 +845,7 @@ fn room_camera_follow_centres_only_the_selected_track_and_limits_an_unsuccessful
     data.moved(Ok(()), 20);
     data.steer(ROOM, 100);
     assert!(data.take_move().is_none());
-    data.steer(ROOM, 1500);
+    data.steer(ROOM, 3000);
     assert!(data.take_move().is_none(), "no steering from a stale frame");
     data.mode = Mode::Find("bottle".into(), 0);
     for i in 2..11 {
@@ -316,9 +861,20 @@ fn room_camera_follow_centres_only_the_selected_track_and_limits_an_unsuccessful
     assert!(data.take_move().is_none());
 }
 
-fn desk_item(class: &'static str, x: f32, size: f32) -> Mark {
-    Mark { class, label: class.into(), rect: Rect::from_center_size(pos2(x, 0.5), vec2(size, size)), id: 8, score: 0.81, hits: 2 }
+#[test]
+fn room_camera_a_webcam_without_a_motor_goes_on_watching_in_peace() {
+    let mut data = Live::new();
+    data.scenes[FRONT] = Scene { at: Some(0), marks: vec![Mark { label: ME.into(), ..desk_item(PERSON, 0.9, 0.2) }], ..Scene::default() };
+    data.steer(FRONT, 0);
+    assert!(data.take_move().is_some(), "the first try finds out");
+    data.moved(Err("no motor".into()), 10);
+    assert!(data.blocked && data.info != "no motor", "following Sir was his own idea");
+    data.scenes[FRONT].at = Some(2000);
+    data.steer(FRONT, 2000);
+    assert!(data.take_move().is_none());
 }
+
+// ----------------------------------------------------------------------------- the things ----
 
 #[test]
 fn room_object_best_fresh_view_changes_only_for_a_better_picture_and_never_aims_from_the_other_camera() {
@@ -342,12 +898,12 @@ fn room_object_best_fresh_view_changes_only_for_a_better_picture_and_never_aims_
     assert!(live.take_move().unwrap().pan > 0);
     live.moved(Err("Fixed webcam".into()), 160);
     assert!(matches!(live.mode, Mode::Show(_)));
-    assert!(live.objects.locate(&live.scenes, "mouse", 1201).0.contains("lost sight"));
+    assert!(live.objects.locate(&live.scenes, "mouse", 2600).0.contains("lost sight"));
     assert_eq!(live.objects.selected, None);
     live.objects.reset();
-    live.scenes[ROOM].at = Some(1500);
+    live.scenes[ROOM].at = Some(2700);
     live.scenes[ROOM].marks.push(desk_item("mouse", 0.35, 0.12));
-    let (line, alert) = live.objects.locate(&live.scenes, "mouse", 1500);
+    let (line, alert) = live.objects.locate(&live.scenes, "mouse", 2700);
     assert!(!alert && line.contains("2 possible"));
 }
 
@@ -358,43 +914,49 @@ fn room_object_vault_keeps_one_confirmed_place_and_time_without_faces_pictures_o
     let mut views = [Scene::default(), Scene::default()];
     views[ROOM].at = Some(100);
     views[ROOM].marks = vec![
-        desk_item("mouse", 0.71, 0.1), desk_item("keyboard", 0.45, 0.38), desk_item("person", 0.1, 0.1),
-        desk_item("cup", 0.35, 0.1), desk_item("cup", 0.15, 0.1),
-        Mark { hits: 1, ..desk_item("bottle", 0.81, 0.1) }, Mark { score: 0.42, ..desk_item("laptop", 0.18, 0.1) },
+        desk_item("mouse", 0.71, 0.1),
+        desk_item("keyboard", 0.45, 0.38),
+        desk_item(PERSON, 0.1, 0.1),
+        desk_item("cup", 0.35, 0.1),
+        desk_item("cup", 0.15, 0.1),
+        Mark { hits: 1, ..desk_item("bottle", 0.81, 0.1) },
+        Mark { score: 0.32, ..desk_item("laptop", 0.18, 0.1) },
     ];
+    // (Only a look that looked for things says where they are.)
     book.remember(&views, ROOM, 100, 1_700_000_000);
-    book.save(&vault, 100, false).unwrap();
-    assert!(vault.secret(TOOL, "last_objects").is_none());
-    book.save(&vault, 200, true).unwrap();
+    assert!(book.unsaved(200, true).is_none());
+    views[ROOM].fresh_things = true;
+    book.remember(&views, ROOM, 100, 1_700_000_000);
+    assert!(book.unsaved(100, false).is_none(), "written down every two minutes only");
+    let places = book.unsaved(200, true).unwrap();
+    objects::keep(&vault, &places).unwrap();
+    assert!(book.unsaved(300, true).is_none(), "nothing new");
     let saved: Value = serde_json::from_str(&vault.secret(TOOL, "last_objects").unwrap()).unwrap();
-    assert_eq!(saved.as_object().unwrap().len(), 2);
+    assert_eq!(saved.as_object().unwrap().len(), 2, "{saved}");
     assert_eq!(saved["mouse"], json!({"camera":ROOM, "where_in_view":"right of the keyboard", "time":1_700_000_000}));
     let mut reloaded = objects::Objects::load(&vault);
     assert!(reloaded.recall("mouse").contains("last saw the mouse on the room camera"));
     assert_eq!(reloaded.selected, None);
     views[ROOM].marks[0] = desk_item("mouse", 0.25, 0.10);
-    reloaded.remember(&views, ROOM, 2000, 1_700_000_002);
-    assert!(reloaded.locate(&views, "mouse", 2000).0.contains("right of the keyboard"));
+    reloaded.remember(&views, ROOM, 3000, 1_700_000_002);
+    assert!(reloaded.locate(&views, "mouse", 3000).0.contains("right of the keyboard"));
     assert_eq!(reloaded.selected, None);
     reloaded.clear(&vault);
     assert!(objects::Objects::load(&vault).recall("mouse").contains("no confirmed"));
 }
 
 #[test]
-fn room_object_motion_refines_position_until_occlusion_and_holds_a_successful_zoom() {
+fn room_object_motion_refines_position_until_occlusion() {
     use eframe::egui::Color32;
-    let mut offset = 0;
     let mut scene = Scene::default();
-    for i in 0..10 { assert_eq!(objects::detail_tile(&scene, "mouse", &mut offset), i % 6); }
     let mut m = desk_item("mouse", 0.25, 0.15);
     scene.marks.push(m.clone());
-    for _ in 0..3 { assert_eq!(objects::detail_tile(&scene, "mouse", &mut offset), 3); }
     let blank = ColorImage::new([400, 200], Color32::BLACK);
     let frame = |x: usize| {
         let mut f = blank.clone();
         for y in 85..115 {
             for dx in 0..60 {
-                f[(dx+x, y)] = Color32::from_gray(if (dx/8 + y/8)%2 == 0 { 180 } else { 248 });
+                f[(dx + x, y)] = Color32::from_gray(if (dx / 8 + y / 8) % 2 == 0 { 180 } else { 248 });
             }
         }
         f
@@ -405,4 +967,60 @@ fn room_object_motion_refines_position_until_occlusion_and_holds_a_successful_zo
     assert!(!signature.follow(&blank, &mut m));
     scene.marks.push(m);
     assert!(objects::Motion::from(&frame(94), &scene, "mouse").is_none());
+}
+
+#[test]
+fn room_camera_every_kind_of_thing_has_one_name_and_everyday_words_mean_it() {
+    for (word, name) in [("cell phone", "phone"), ("handy", "phone"), ("headset", "headphones"), ("maus", "mouse"), ("tasse", "cup"), ("bottle", "bottle"), ("fernbedienung", "remote")] {
+        assert_eq!(vision::thing(word), Some(name), "{word}");
+    }
+    assert_eq!(vision::thing("driver"), None);
+    for name in objects::WORN.iter().chain(&objects::ABOUT).chain(&objects::PICTURES).chain(&["headphones", "earphones", "mirror"]) {
+        assert_eq!(vision::thing(name), Some(*name), "{name} is no name of the detector's");
+    }
+}
+
+#[test]
+fn room_camera_calms_a_picture_full_of_grain_in_the_evening_only() {
+    use eframe::egui::Color32;
+    let striped = |light: u8| {
+        let mut image = ColorImage::new([40, 30], Color32::BLACK);
+        image.pixels.iter_mut().enumerate().for_each(|(i, p)| *p = Color32::from_gray(light + if i % 2 == 0 { 9 } else { 0 }));
+        image
+    };
+    let unrest = |image: &ColorImage| image.pixels[15 * 40 + 1..16 * 40 - 1].windows(2).map(|p| p[0].r().abs_diff(p[1].r())).max().unwrap();
+    let (evening, day) = (striped(30), striped(120));
+    let calm = vision::calm(&evening);
+    assert_eq!((unrest(&evening), calm.size), (9, [40, 30]));
+    assert!(unrest(&calm) <= 3 && calm.pixels.iter().all(|p| (30..=39).contains(&p.r())));
+    assert!(matches!(vision::calm(&day), std::borrow::Cow::Borrowed(_)));
+}
+
+// ------------------------------------------------------------------------- his real models ----
+
+/// What his models see in a picture, as the window shows it. (The pictures are public ones, and
+/// none is in the repository.)
+pub(crate) fn seen_in(models: &Path, picture: &Path) -> Preview {
+    let mut engine = vision::Engine::load(models).unwrap();
+    let image = image::open(picture).unwrap().into_rgb8();
+    let image = ColorImage::from_rgb([image.width() as usize, image.height() as usize], &image);
+    let whole = Rect::from_min_size(Pos2::ZERO, vec2(image.width() as f32, image.height() as f32));
+    let (mut found, mut tracker, mut scene) = (vision::Found::default(), Tracker::default(), Scene::default());
+    let things = engine.things(&image, whole, vision::WIDE).unwrap();
+    for now in [0, 400, 800] {
+        let look = engine.look(&image, Want { names: true, hands: Hands::All }, &mut found).unwrap();
+        scene = tracker.update(look, Besides { things: (now > 0).then(|| things.clone()), typing: now == 0, fixed: true }, &Profiles::default(), now);
+    }
+    if let Some(person) = scene.person() {
+        scene.reading.wearing = engine.things(&image, person.head(), vision::HEAD).unwrap().iter().any(|t| t.name == "headphones" && t.score > 0.4).then_some(true);
+    }
+    let fingers: Vec<usize> = scene.look.hands.iter().map(Hand::fingers).collect();
+    let view = View { image: Some(Arc::new(image)), marks: scene.marks, hands: scene.look.hands.clone(), look: scene.look, sir: scene.sir, status: "Live".into() };
+    let seen = Preview { views: [None, Some(view)], guests: scene.guests, mode: "Watching you".into(), ..self::view(Vec::new(), scene.reading) };
+    // (What he would ask his picture model about, and what the detector finds in it.)
+    let v = seen.views[FRONT].as_ref().unwrap();
+    let hand = v.hands.iter().filter(|h| shown(h, v.look.size)).max_by(|a, b| a.size().total_cmp(&b.size())).map(about);
+    let part = hand.or_else(|| v.look.people.first().map(|p| p.rect.expand2(p.rect.size() * 0.15))).unwrap_or(whole).intersect(whole);
+    println!("{}: fingers {fingers:?}; {} {:.0} {:.0} {:.0} {:.0}, {:?}. {}", picture.file_stem().unwrap().to_string_lossy(), if hand.is_some() { "hand" } else { "person" }, part.left(), part.top(), part.width(), part.height(), held(&things, part, hand.is_some()).map(|t| (t.name, t.score)), describe(&seen));
+    seen
 }

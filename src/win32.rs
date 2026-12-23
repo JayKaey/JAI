@@ -18,8 +18,8 @@ use windows::Win32::System::Threading::{
     OpenProcess, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    VIRTUAL_KEY, VK_MENU,
+    SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_MENU,
 };
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_F, VK_F11, VK_RETURN, VK_SHIFT, VK_W};
 use windows::Win32::UI::Shell::{
@@ -693,6 +693,28 @@ pub fn send_chord(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Result<(), Str
     } else {
         Err("SendInput was blocked (is a higher-integrity window focused?)".into())
     }
+}
+
+fn mouse(flags: MOUSE_EVENT_FLAGS, x: f64, y: f64, turn: f64) -> Result<(), String> {
+    let mi = MOUSEINPUT { dx: x.round() as i32, dy: y.round() as i32, mouseData: turn.round() as i32 as u32, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+    // SAFETY: one valid INPUT with matching element size.
+    let sent = unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }], std::mem::size_of::<INPUT>() as i32) };
+    if sent == 1 { Ok(()) } else { Err("Windows did not take the mouse (is a window with higher rights in front?)".into()) }
+}
+
+/// Moves the pointer by so many points of the screen (`room_camera`: Sir's hand steers it).
+pub fn pointer(x: f64, y: f64) -> Result<(), String> {
+    mouse(MOUSEEVENTF_MOVE, x, y, 0.)
+}
+
+/// The pointer's left button goes down, or up.
+pub fn button(down: bool) -> Result<(), String> {
+    mouse(if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP }, 0., 0., 0.)
+}
+
+/// Turns the wheel, down the page above zero (a notch is 120 of Windows' own).
+pub fn wheel(notches: f64) -> Result<(), String> {
+    mouse(MOUSEEVENTF_WHEEL, 0., 0., notches * -120.)
 }
 
 /// Types `text` into whatever has the keyboard focus, as Unicode key strokes (a line break is

@@ -448,7 +448,7 @@ async fn order(args: &Value) -> Result<String, String> {
     describe(&project);
     project.said = noted(&project.repo).map(|a| a.said).or(args["said"].as_str().map(str::to_string)).unwrap_or_else(|| target.to_string());
     if project.repo.eq_ignore_ascii_case("JayKaey/JAI") {
-        let line = "That is me, Sir. Say \"update yourself\" for my newest version.";
+        let line = "That is me, Sir. I'm here already.";
         set_view(|v| (v.state, v.outcome) = (State::Done, line.to_string()));
         return Ok(say(line, line));
     }
@@ -527,23 +527,20 @@ fn begin(project: Project, at_work: AtWork) {
     *lock(&JOB) = Some(job.abort_handle());
 }
 
-/// What he says of a program that is in: how Sir starts it.
+/// What he says of a program that is in.
 fn ready(app: &Installed) -> String {
     // ("jq-1.8.2" is version 1.8.2; a date and a commit's name are nothing to be said.)
     let version = app.version.find(|c: char| c.is_ascii_digit()).map_or("", |at| &app.version[at..]);
     let name = if version.contains('.') && version.len() < 14 { format!("{} {version}", app.title) } else { app.title.clone() };
-    match app.windowed {
-        true => format!("{name} is installed, Sir. Say \"open {}\" and it starts.", app.title),
-        false if app.command.is_empty() => format!("{name} is installed, Sir."),
-        false => {
-            // (None of several is called like the project: "inferno-flamegraph", "inferno-diff".)
-            let all: Vec<String> = app.files.iter().skip(1).filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).collect();
-            if all.len() > 1 && plain(&app.command) != plain(&app.title) && all.iter().all(|c| plain(c).contains(&plain(&app.title))) {
-                return format!("{name} is installed, Sir. It works in a terminal, where its commands are {}.", crate::briefing::join_and(&all));
-            }
-            format!("{name} is installed, Sir. It works in a terminal, where you type {}.", app.command)
-        }
+    if app.windowed || app.command.is_empty() {
+        return format!("{name} is installed, Sir.");
     }
+    // (None of several is called like the project: "inferno-flamegraph", "inferno-diff".)
+    let all: Vec<String> = app.files.iter().skip(1).filter_map(|f| f.file_name()).map(|n| n.to_string_lossy().to_string()).collect();
+    if all.len() > 1 && plain(&app.command) != plain(&app.title) && all.iter().all(|c| plain(c).contains(&plain(&app.title))) {
+        return format!("{name} is installed, Sir. It works in a terminal, where its commands are {}.", crate::briefing::join_and(&all));
+    }
+    format!("{name} is installed, Sir. It works in a terminal, where you type {}.", app.command)
 }
 
 /// Stops the installation: what it started ends (`github_build`), what it left goes (`Spot`).
@@ -1472,7 +1469,7 @@ mod tests {
     #[test]
     fn he_tells_how_it_is_started_and_how_far_it_is() {
         let app = |version: &str, command: &str, windowed: bool| Installed { title: "Tool".into(), version: version.into(), command: command.into(), windowed, ..Installed::default() };
-        assert_eq!(ready(&app("v2.1.0", "tool", true)), "Tool 2.1.0 is installed, Sir. Say \"open Tool\" and it starts.");
+        assert_eq!(ready(&app("v2.1.0", "tool", true)), "Tool 2.1.0 is installed, Sir.");
         assert_eq!(ready(&app("tool-1.8.2", "tool-github", false)), "Tool 1.8.2 is installed, Sir. It works in a terminal, where you type tool-github.");
         assert_eq!(ready(&app("newest source", "", false)), "Tool is installed, Sir.");
         let _view = lock(&VIEW_TESTS);

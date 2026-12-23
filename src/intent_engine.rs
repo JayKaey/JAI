@@ -27,7 +27,7 @@ pub const CANCEL_REPLY: &str = "Understood, Sir. I have disregarded that.";
 /// Earlier user/assistant exchanges a follow-up request may see.
 pub const MAX_EXCHANGES: usize = 2;
 /// Said when every sentence of a reply was an unbacked claim.
-pub const GROUNDED_FALLBACK: &str = "Forgive me, Sir, I haven't done anything about that yet — tell me what you'd like and I'll do it.";
+pub const GROUNDED_FALLBACK: &str = "Forgive me, Sir, I haven't done anything about that yet.";
 
 /// The first line of every tool result in the history.
 pub fn tool_marker(name: &str) -> String {

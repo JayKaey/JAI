@@ -205,7 +205,7 @@ fn appointment(sentence: &str, from: &str, mine: bool, now: NaiveDateTime) -> Op
     let title = crate::pim::capitalise(&title);
     let when = when_said(at, timed, now);
     let who = if from.is_empty() { "A message".to_string() } else if mine { format!("You wrote to {from}") } else { format!("{from} wrote") };
-    Some(Caught { order: format!("add {title} to my calendar {when}"), line: format!("{who}: {title}, {when}. Into your calendar? Say “yes”.") })
+    Some(Caught { order: format!("add {title} to my calendar {when}"), line: format!("{who}: {title}, {when}. Into your calendar?") })
 }
 
 /// "I'll send it tomorrow" (Sir's own word) or "can you send me the photos by Friday?" (asked of
@@ -278,7 +278,7 @@ fn promise(sentence: &str, from: &str, mine: bool, now: NaiveDateTime) -> Option
         deed = format!("{deed} {} {from}", if german { "für" } else { "for" });
     }
     let who = if from.is_empty() { "A message".to_string() } else if mine { format!("You promised {from}") } else { format!("{from} asked") };
-    Some(Caught { order: format!("remind me {said} to {deed}"), line: format!("{who}: {deed}. A reminder {said}? Say “yes”.") })
+    Some(Caught { order: format!("remind me {said} to {deed}"), line: format!("{who}: {deed}. A reminder {said}?") })
 }
 
 #[cfg(test)]

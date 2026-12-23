@@ -261,7 +261,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
         info!("[CALL] Sir is {} in {program}", if mute { "muted" } else { "heard again" });
     }
     let name = if app.is_empty() || app == "game" || app == "spiel" { programs.iter().map(|p| mixer::called(p)).collect::<Vec<_>>().join(" and ") } else { mixer::called(&app) };
-    Ok(if mute { crate::kit::say(format!("You're muted in {name} until you say \"unmute me\", or the call ends."), format!("You're muted in {name}, Sir.")) } else { crate::kit::say(format!("They hear you in {name} again."), "They can hear you again, Sir.") })
+    Ok(if mute { crate::kit::say(format!("You're muted in {name} until you want to be heard again, or the call ends."), format!("You're muted in {name}, Sir.")) } else { crate::kit::say(format!("They hear you in {name} again."), "They can hear you again, Sir.") })
 }
 
 #[cfg(test)]

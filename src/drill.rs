@@ -421,7 +421,7 @@ pub fn run(args: &Value) -> Result<String, String> {
             };
             let line = format!("{what}, Sir: {many}. {}", s.asks());
             *lock(&SESSION) = Some(s);
-            Ok(say(format!("{line}\n(Say the number. \"Skip\" passes a question, \"again\" repeats it, \"stop\" ends the drill.)"), &line))
+            Ok(say(&line, &line))
         }
         "stop" => match lock(&SESSION).take() {
             Some(s) => {

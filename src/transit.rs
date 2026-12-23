@@ -716,7 +716,7 @@ pub async fn open_board(args: &Value) -> Result<String, String> {
         Some(name) => find_station(name, here.as_ref().map(|h| (h.lat, h.lon))).await,
         None => match &here {
             Some(h) => station_near(h.lat, h.lon).await,
-            None => Err("I don't know where you are, Sir. Name a station, or tell me your home address.".into()),
+            None => Err("I don't know where you are, Sir. From which station?".into()),
         },
     };
     let stop = match stop {

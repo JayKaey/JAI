@@ -195,7 +195,7 @@ impl MediaJobs {
 
         // A local file: ffmpeg cuts / converts it.
         if let Some(path) = crate::features::resolve_path(&raw).filter(|p| p.is_file()) {
-            let ffmpeg = find_tool("ffmpeg").ok_or("FFmpeg is not installed; say \"install the media tools\", Sir.")?;
+            let ffmpeg = find_tool("ffmpeg").ok_or("FFmpeg is not installed, Sir.")?;
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
             let out = dir.join(format!("{stem}_cut.{format}"));
             let mut a: Vec<String> = vec!["-y".into(), "-loglevel".into(), "error".into()];
@@ -216,9 +216,9 @@ impl MediaJobs {
         }
 
         let url = if raw.starts_with("http") { raw.clone() } else { active_browser_url().await? };
-        let ytdlp = find_tool("yt-dlp").ok_or("yt-dlp is not installed. Say \"install the media tools\" and I'll set up yt-dlp and FFmpeg, Sir.")?;
+        let ytdlp = find_tool("yt-dlp").ok_or("yt-dlp is not installed, Sir.")?;
         if (format != "mp4" || section.is_some()) && find_tool("ffmpeg").is_none() {
-            return Err("Audio extraction and cutting need FFmpeg. Say \"install the media tools\", Sir.".into());
+            return Err("Audio extraction and cutting need FFmpeg, Sir, and it is not installed.".into());
         }
         let id = {
             let mut jobs = self.jobs.lock().unwrap_or_else(|e| e.into_inner());

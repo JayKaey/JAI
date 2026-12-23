@@ -309,7 +309,7 @@ pub fn place_tool(args: &serde_json::Value) -> Result<String, String> {
         }
         _ => {
             let words = place_in_words(now);
-            Ok(crate::kit::say(format!("The subtitles stand {words}. Say \"subtitles to the top\", \"subtitles on monitor 2\" or \"subtitles follow my window\"."), format!("They stand {words}, Sir.")))
+            Ok(crate::kit::say(format!("The subtitles stand {words}."), format!("They stand {words}, Sir.")))
         }
     }
 }

@@ -361,7 +361,7 @@ impl LocationEngine {
             tools.stark.graph.set_location(fix.clone());
             (fix.lat, fix.lon, fix.accuracy_m, None, fix.address.as_deref().and_then(label), "IP geolocation", false)
         } else {
-            return Err("I don't know where you are, Sir: open the satellite on your phone, or tell me your home address (\"set my home to …\").".into());
+            return Err("I don't know where you are, Sir. I have neither your phone's position nor your home address.".into());
         };
         let town = match named {
             Some(t) => Some(t),
@@ -619,7 +619,7 @@ pub fn sun_line(now: NaiveDateTime, rise: bool, tomorrow: bool) -> String {
     // The home in the settings (2026-12-03: the one worked out came too late for a fresh
     // start), else the one worked out; a test reads no settings file.
     let Some((lat, lon)) = home_coords() else {
-        return "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string();
+        return "I don't know your home address yet, Sir.".to_string();
     };
     sun_said(now, rise, tomorrow, |day| sun_by_my_clock(lat, lon, day))
 }
@@ -998,7 +998,7 @@ async fn settings_tool(tools: &ToolContext, args: &Value) -> Result<String, Stri
             let on = action == "geofence_on";
             tools.config.update(|c| c.location.geofence_enabled = on);
             let home = tools.config.read(|c| c.location.home_lat.is_some());
-            Ok(format!("Home geofence {}.{}", if on { "on" } else { "off" }, if on && !home { " Note: set your home first (\"set my home here\")." } else { "" }))
+            Ok(format!("Home geofence {}.{}", if on { "on" } else { "off" }, if on && !home { " It starts once I know your home address." } else { "" }))
         }
         "set_arrival_playlist" => {
             tools.config.update(|c| c.location.arrival_playlist = value.clone());

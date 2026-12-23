@@ -170,7 +170,7 @@ pub fn calendar_title(text: &str) -> Option<String> {
     (!title.is_empty() && title.split_whitespace().count() <= 8).then(|| crate::pim::capitalise(&title))
 }
 
-/// The details Sir gives after "Just tell me the title, date, and time": "Maths exam on Friday at
+/// The details Sir gives after "What is it called, and when is it?": "Maths exam on Friday at
 /// 9 AM", or only the time when the title is already known.
 pub fn calendar_details(text: &str, title: Option<&str>) -> Option<Route> {
     let clean = text.trim().trim_end_matches(['.', '!', '?']).trim();

@@ -97,8 +97,8 @@ pub fn dictation(args: &Value) -> Result<String, String> {
             set_dictating(true);
             tracing::info!("[DICTATION] On: what Sir says is typed into the app in front until \"stop dictating\"");
             Ok(say(
-                "Dictation is on. What you say is typed into the app in front. \"New line\", \"new paragraph\" and \"delete that\" do what they say; \"stop dictating\" ends it.",
-                "Go ahead, Sir. I type what you say; \"stop dictating\" ends it.",
+                "Dictation is on. What you say is typed into the app in front.",
+                "Go ahead, Sir. I type what you say.",
             ))
         }
     }
@@ -496,10 +496,10 @@ pub async fn snippet(ctx: &ToolContext, args: &Value) -> Result<String, String> 
         "list" => {
             let all = crate::kit::list(SNIPPET);
             if all.is_empty() {
-                return Ok(say("No snippets yet. Say \"save my clipboard as snippet address\", then \"type my address\".", "You have no snippets yet, Sir."));
+                return Ok(say("No snippets yet.", "You have no snippets yet, Sir."));
             }
             let lines: Vec<String> = all.iter().map(|(_, v, _)| format!("{}  ·  {} characters", v["name"].as_str().unwrap_or("?"), v["text"].as_str().unwrap_or("").chars().count())).collect();
-            crate::kit::show_text("kit_snippets", "Snippets // text I type for you", &format!("{}\n\nSay \"type my <name>\" to have one typed.", lines.join("\n")), [420.0, 320.0]);
+            crate::kit::show_text("kit_snippets", "Snippets // text I type for you", &lines.join("\n"), [420.0, 320.0]);
             Ok(say(lines.join("\n"), format!("{} snippet{}, Sir. On the board.", all.len(), if all.len() == 1 { "" } else { "s" })))
         }
         "delete" => {
@@ -517,7 +517,7 @@ pub async fn snippet(ctx: &ToolContext, args: &Value) -> Result<String, String> 
             }
             let replaced = crate::kit::get(SNIPPET, &snippet_key(name)).is_some();
             crate::kit::put(SNIPPET, &snippet_key(name), &json!({"name": name, "text": text}))?;
-            Ok(say(format!("Snippet \"{name}\" {} ({} characters). Say \"type my {name}\".", if replaced { "replaced" } else { "kept" }, text.chars().count()), format!("Kept, Sir. Say \"type my {name}\" whenever you need it.")))
+            Ok(say(format!("Snippet \"{name}\" {} ({} characters).", if replaced { "replaced" } else { "kept" }, text.chars().count()), "Kept, Sir."))
         }
         "type" => {
             let kept = crate::kit::get(SNIPPET, &snippet_key(name)).ok_or_else(|| format!("I have no snippet called \"{name}\", Sir."))?;

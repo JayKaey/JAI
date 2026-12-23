@@ -505,7 +505,7 @@ fn finish(game: &str, at: chrono::DateTime<chrono::Local>) {
     // Welcome back: what came in while he played.
     let came = came_in(&crate::hud_notify::recent(at), since..=at, &std::mem::take(&mut *lock(&OWN)));
     if came > 0 {
-        alert(format!("Welcome back, Sir. {came} thing{} came in while you played; say \"what did I miss\" to hear {}.", if came == 1 { "" } else { "s" }, if came == 1 { "it" } else { "them" }));
+        alert(format!("Welcome back, Sir. {came} thing{} came in while you played.", if came == 1 { "" } else { "s" }));
     }
 }
 
@@ -709,7 +709,7 @@ async fn on_linux(asked: &str) -> Result<String, String> {
     let search = format!("https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US", urlencoding::encode(asked));
     let (steam, guards) = tokio::join!(get(search), get("https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json".into()));
     let unknown = match &steam {
-        Ok(_) => format!("I find no game called {asked}, Sir. If it's a program, ask me to search the web for it."),
+        Ok(_) => format!("I find no game called {asked}, Sir."),
         Err(_) => "Steam doesn't answer, Sir, so I can't look that up now.".into(),
     };
     let (steam, guards) = (steam.unwrap_or_default(), guards.unwrap_or_default());
@@ -1052,7 +1052,7 @@ fn vram_report() -> String {
     let size = |mb: u64| if mb >= 1024 { format!("{:.1} GB", mb as f64 / 1024.0) } else { format!("{mb} MB") };
     let lines: Vec<String> = top.iter().take(6).map(|(n, mb)| format!("{n} {}", size(*mb))).collect();
     let (big, mb) = &top[0];
-    say(lines.join("\n"), format!("{big} holds the most, {}. Say \"close {big}\" to free it, Sir.", size(*mb)))
+    say(lines.join("\n"), format!("{big} holds the most, Sir: {}.", size(*mb)))
 }
 
 #[cfg(test)]

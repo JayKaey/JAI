@@ -604,7 +604,7 @@ impl WhatsApp {
         let mut kept_as = ("jai", uuid::Uuid::new_v4().to_string());
         let picture = text.strip_prefix(crate::whatsapp_media::PICTURE).map(Path::new);
         if picture.is_some() && !crate::whatsapp_link::linked() {
-            return Err("I can send pictures only while I'm linked to your WhatsApp, Sir: say \"log into WhatsApp\".".into());
+            return Err("Pictures go out only while I'm linked to your WhatsApp, Sir. Shall I log into WhatsApp?".into());
         }
         let result = if crate::whatsapp_link::linked() {
             if to.is_empty() {
@@ -1108,9 +1108,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 let how = if crate::whatsapp_link::linked() {
                     "Nothing has come in since JAI was linked."
                 } else if settings.notification_listener || !settings.bridge_url.is_empty() {
-                    "Nothing has come in yet (JAI is not linked to WhatsApp: he only sees WhatsApp Desktop's notifications; \"log into WhatsApp\" links him)."
+                    "Nothing has come in yet (JAI is not linked to WhatsApp: he only sees WhatsApp Desktop's notifications)."
                 } else {
-                    "JAI is not linked to WhatsApp (\"log into WhatsApp\" links him)."
+                    "JAI is not linked to WhatsApp."
                 };
                 return Ok(format!("No WhatsApp messages{}. {how}", filter.map(|f| format!(" from {f}")).unwrap_or_default()));
             }

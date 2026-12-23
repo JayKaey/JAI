@@ -387,8 +387,7 @@ impl PimConfig {
     /// Why a service cannot be used yet, if it cannot.
     pub fn missing(&self, service: &str) -> Option<String> {
         let s = self.settings();
-        let hint = "say \"fix my connections\"";
-        let need = |what: &str| Some(format!("{} needs {what}; {hint}.", display(service)));
+        let need = |what: &str| Some(format!("{} needs {what}.", display(service)));
         match service {
             EMAIL if !s.email.enabled => need("to be switched on"),
             EMAIL if s.email.imap_host.trim().is_empty() || s.email.address.trim().is_empty() => need("an IMAP host and e-mail address"),

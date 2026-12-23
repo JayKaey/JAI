@@ -126,7 +126,7 @@ impl Finance {
             None => None,
         }
         .cloned()
-        .ok_or_else(|| if goals.is_empty() { "There is no savings goal yet; say \"I'm saving for … with a goal of … euros\".".to_string() } else { format!("Which goal, Sir: {}?", goals.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", ")) })?;
+        .ok_or_else(|| if goals.is_empty() { "There is no savings goal yet, Sir.".to_string() } else { format!("Which goal, Sir: {}?", goals.iter().map(|g| g.name.as_str()).collect::<Vec<_>>().join(", ")) })?;
         let db = self.db();
         db.execute("UPDATE finance_goals SET saved_cents = saved_cents + ?1 WHERE name = ?2", params![cents(amount), goal.name]).map_err(|e| e.to_string())?;
         let saved: i64 = db.query_row("SELECT saved_cents FROM finance_goals WHERE name = ?1", [&goal.name], |r| r.get(0)).optional().map_err(|e| e.to_string())?.unwrap_or(0);

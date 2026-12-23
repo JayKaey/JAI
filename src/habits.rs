@@ -173,7 +173,7 @@ pub fn run(args: &Value) -> Result<String, String> {
         _ => {
             let names: BTreeSet<&String> = logs.iter().map(|(h, _, _)| h).collect();
             if names.is_empty() {
-                return Ok(say("No habits logged yet.", "No habits are logged yet, Sir. Say \"log that I worked out\"."));
+                return Ok(say("No habits logged yet.", "No habits are logged yet, Sir."));
             }
             let mut rows: Vec<(String, u32, u32, bool)> = names.into_iter().map(|h| {
                 let days = days_of(&logs, h);

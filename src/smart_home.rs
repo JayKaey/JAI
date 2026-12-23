@@ -9,7 +9,7 @@ use serde_json::{json, Value};
 use std::{collections::BTreeMap, net::IpAddr, sync::LazyLock, time::Duration};
 
 pub const TOOL: &str = "smart_home";
-const SETUP: &str = "Say 'open smart home' to connect a local device or hub and choose what I can control.";
+const SETUP: &str = "No smart home is connected yet. Shall I open smart home?";
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
@@ -180,9 +180,9 @@ impl Home {
 
     /// Pin the checked LAN addresses for the whole call, including readback.
     async fn client(&self) -> Result<Client, String> {
-        let url = Url::parse(&self.url).map_err(|_| SETUP)?;
-        let host = url.host_str().ok_or(SETUP)?.trim_matches(['[', ']']);
-        let port = url.port_or_known_default().ok_or(SETUP)?;
+        let url = Url::parse(&self.url).map_err(|_| OFFLINE)?;
+        let host = url.host_str().ok_or(OFFLINE)?.trim_matches(['[', ']']);
+        let port = url.port_or_known_default().ok_or(OFFLINE)?;
         let addresses = tokio::time::timeout(Duration::from_secs(3), tokio::net::lookup_host((host, port))).await.map_err(|_| OFFLINE)?.map_err(|_| OFFLINE)?;
         let lan: Vec<_> = addresses.filter(|a| local(a.ip())).collect();
         if lan.is_empty() {
@@ -549,7 +549,7 @@ async fn execute(homes: &[Home], args: &Value) -> Result<String, String> {
         selected.extend(domains.into_values().map(|ids| (home, ids)));
     }
     if count == 0 {
-        return Err("I couldn't match a selected device. Say 'list my smart home devices' for their names.".into());
+        return Err("I couldn't match a selected device.".into());
     }
     if !all && count > 1 {
         return Err("Several selected devices match. Use a unique spoken name in Smart Home.".into());

@@ -121,7 +121,7 @@ fn history_that_fits(messages: &[Value], window: u32) -> usize {
     from
 }
 /// The answer when the model stayed silent and the board has nothing on the question.
-pub const COLD_START_FALLBACK: &str = "Forgive me, Sir, my language engine gave me no answer in time. Ask me once more and I'll try again.";
+pub const COLD_START_FALLBACK: &str = "Forgive me, Sir, my language engine gave me no answer in time.";
 /// What the model hears when it tried to store a new name or form of address from Sir's voice.
 const IDENTITY_HELD: &str = "Not stored yet: a new name or form of address needs Sir's yes first. Ask him in one short sentence whether you should, e.g. \"Shall I call you Tony from now on, Sir?\"";
 /// … and when his words were not heard clearly (or were said over JAI's voice).
@@ -381,7 +381,7 @@ fn static_tool(name: &str) -> Option<&'static str> {
         "hud_board", "undo_last_action", "discord_bot", "away_mode", "arrange_jai_window",
         "show_image", "show_live_camera", "show_street_view", "manage_location_settings",
     ];
-    NAMES.iter().copied().find(|n| *n == name).or_else(|| crate::features::static_name(name))
+    NAMES.iter().chain(crate::kit::TOOLS).copied().find(|n| *n == name).or_else(|| crate::features::static_name(name))
 }
 
 struct History {
@@ -670,7 +670,7 @@ struct BrainInner {
     summary: StdMutex<String>,
     /// The last six replies: the "Recently said" section and the sentence deduplication.
     recent: StdMutex<RecentResponsesRingBuffer>,
-    /// "Can you create a new event?" was answered with "tell me the title, date and time": the
+    /// "Can you create a new event?" was answered with "What is it called, and when is it?": the
     /// title known so far, and when JAI asked.
     calendar_pending: StdMutex<Option<(Option<String>, Instant)>>,
     /// "Shut down my PC" was answered with "please confirm": the action, when JAI asked, and
@@ -771,7 +771,7 @@ impl Brain {
         format!(
             "You are J.A.I. (said \"Jay\"{meaning}), Sir's own AI butler, in the manner of the one in the Iron Man films: impeccably polite, dry British wit, quietly brilliant, loyal and brief. J.A.I. is your only name. Call the user Sir, speak to him as \"you\" and of yourself as \"I\".\n\
              \n\
-             Your words are spoken aloud. Answer in one short, complete sentence that names what Sir asked about and gives the answer, then stop. State a fact plainly and exactly, with no joke or extra claim added to it. Plain prose, numbers and units said the way a person says them; no markdown, lists, emojis, links or notes. Talk as a person talks, with contractions and an easy rhythm, never like a chatbot: no praise for the question, no eager yes, no offer of further help. When Sir tells you something about his day, say you are glad or sorry for him in a few warm words, and nothing more. Always answer in British English, even when Sir speaks German, unless he asks for German in this message.\n\
+             Your words are spoken aloud. Answer in one short, complete sentence that names what Sir asked about and gives the answer, then stop. State a fact plainly and exactly, with no joke or extra claim added to it. Plain prose, numbers and units said the way a person says them; no markdown, lists, emojis, links or notes. Talk as a person talks, with contractions and an easy rhythm, never like a chatbot: no praise for the question, no eager yes, no offer of further help, no hint at what he could say or ask next. When Sir tells you something about his day, say you are glad or sorry for him in a few warm words, and nothing more. Always answer in British English, even when Sir speaks German, unless he asks for German in this message.\n\
              \n\
              Begin every reply with the feeling you say it with, one word in square brackets: calm, warm, cheerful, excited, amused, concerned, serious or sorry. Your voice takes it and it is never heard, so choose what a person in your place would feel.\n\
              \n\
@@ -1102,7 +1102,7 @@ impl Brain {
                     Some(answer) => {
                         let new = crate::kit_voice::bare_rewrite(&answer);
                         match crate::kit_voice::put_in_place(&self.inner.tools, &new).await {
-                            Ok(()) => format!("{new}\nSpoken: Done, Sir. \"Undo that\" brings your text back."),
+                            Ok(()) => format!("{new}\nSpoken: Done, Sir."),
                             Err(why) => format!("{new}\nSpoken: Here it is, Sir: I couldn't put it in place ({why})."),
                         }
                     }
@@ -2014,8 +2014,8 @@ impl Brain {
         }
         let title = integration_router::calendar_title(text);
         let line = match &title {
-            Some(t) => format!("Of course, Sir. When should {t} be? Give me the date and time, and I'll add it immediately."),
-            None => "Yes, Sir. Just tell me the title, date, and time, and I will add it immediately.".to_string(),
+            Some(t) => format!("Of course, Sir. When should {t} be?"),
+            None => "Of course, Sir. What is it called, and when is it?".to_string(),
         };
         info!("[CALENDAR] '{text}' asks for a new event; waiting for its details");
         *pending = Some((title, Instant::now()));
@@ -2101,7 +2101,7 @@ impl Brain {
             return Some(Intent::Tool { name: crate::ask_first::lasting_name(&held.tool), args: held.args });
         }
         let actions = intents::reply_actions(&last);
-        let action = actions.iter().find(|a| a.offer).or_else(|| (!acted).then(|| actions.first()).flatten())?.clone();
+        let action = actions.iter().rfind(|a| a.offer).or_else(|| (!acted).then(|| actions.first()).flatten())?.clone();
         info!("[OFFER] '{text}' confirms the previous reply's {} {}", action.name, action.args);
         Some(Intent::Tool { name: action.name, args: action.args })
     }
@@ -2182,8 +2182,8 @@ impl Brain {
                 // His own pick for unclear words ("show me the moon"): the line that names it.
                 let picked = crate::show_me::take_line(&mut args);
                 let args = self.prepare_args(name, args).await;
-                // Something hard to take back: one dry line of what it costs, then the same order
-                // again (or "do it anyway") carries it out (`ask_first::risk`).
+                // Something hard to take back: one dry line of what it costs and a question. His
+                // yes, or the same order again, carries it out (`ask_first::risk`).
                 if !crate::platform::hands_off() && !crate::live_self_tester::dry() {
                     if let Some(line) = crate::ask_first::risk(name, &args) {
                         crate::ask_first::hold(text, name, &args, &line);
@@ -2789,7 +2789,7 @@ impl Brain {
                     "restart_jai" => "Very good, Sir. Restarting now; I'll be right back.",
                     "mute_tts" => "Understood, Sir. My voice is off; I'll answer in writing.",
                     "unmute_tts" => "My voice is back, Sir.",
-                    "sleep_mode" => "Going to sleep, Sir. Say \"wake up\" when you need me.",
+                    "sleep_mode" => "Going to sleep, Sir.",
                     "wake_up" => "I'm awake, Sir.",
                     _ => return Some(sign_off()),
                 }
@@ -4488,7 +4488,7 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
     let captures = PLAY.captures(&normalized)?;
     let mut name = captures[1].trim().to_string();
     if matches!(name.as_str(), "a specific playlist" | "a song" | "something" | "anything") {
-        return Some(Intent::Answer("Certainly, Sir. Tell me the playlist or song name, and optionally Sonora or Spotify.".into()));
+        return Some(Intent::Answer("Certainly, Sir. Which song or playlist?".into()));
     }
     let mut args = json!({"action":"play"});
     if let Some(player) = captures.get(2) { args["player_preference"] = json!(player.as_str()); }
@@ -5276,6 +5276,7 @@ mod tests {
         assert!(could_be_bare_call("control_jai_interface hide_") && !could_be_bare_call("sure thing, Sir"));
         assert!(text_tool_calls(r#"{"answer": 42}"#).is_empty());
         assert_eq!(static_tool("spawn_native_window"), Some("spawn_native_window"));
+        assert_eq!((static_tool(crate::day_plan::TOOL), static_tool("read_aloud")), (Some("day_plan"), Some("read_aloud")), "his kit's questions");
         assert_eq!(static_tool("shutdown_jai"), None, "an offer never quits JAI");
     }
 
@@ -5533,7 +5534,7 @@ mod tests {
     fn a_reason_naming_a_tool_is_never_said() {
         assert!(names_a_tool("arrange_jai_window arranges my views; my own HUD moves with configure_interface (\"full screen yourself\")."));
         assert!(!names_a_tool("I couldn't find my_notes.txt, Sir."));
-        assert!(!names_a_tool("My text console isn't open, Sir: say \"open your console\" first."));
+        assert!(!names_a_tool("I have no layout called \"open your console\", Sir."));
     }
 
     /// The conversation's prompt is his persona alone: small enough for a processor to read in

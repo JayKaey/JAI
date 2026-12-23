@@ -2009,7 +2009,7 @@ fn forget_app_volume(app: &str) -> Result<String, String> {
 fn kept_apps() -> String {
     let kept: Vec<String> = kept_volumes().iter().map(|(app, level)| format!("{} at {}", display_name(app), pct(*level))).collect();
     if kept.is_empty() {
-        return "I keep no app's volume, Sir. Say \"keep Discord at 30 percent\" and I will.".to_string();
+        return "I keep no app's volume, Sir.".to_string();
     }
     format!("I keep {}.", kept.join(", "))
 }
@@ -2414,7 +2414,7 @@ async fn load_mix(name: &str) -> Result<String, String> {
 fn list_mixes() -> String {
     let known = crate::audio_mixes::names();
     if known.is_empty() {
-        "No mix is saved yet. \"Save this mix as gaming\" keeps the volumes as they stand.".to_string()
+        "No mix is saved yet.".to_string()
     } else {
         format!("Saved mixes: {}.", known.join(", "))
     }

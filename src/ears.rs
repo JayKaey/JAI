@@ -631,7 +631,7 @@ pub fn is_game_or_voice_chat(process: &str) -> bool {
     [
         "discord", "discordptb", "discordcanary", "teamspeak", "ts3client_win64", "ts3client", "mumble", "guilded", "javaw", "minecraft", "minecraftlauncher",
         "valorant", "valorant-win64-shipping", "cs2", "csgo", "fortniteclient-win64-shipping", "r5apex", "league of legends", "leagueclient", "overwatch",
-        "rocketleague", "gta5", "eldenring", "rainbowsix", "cod", "modernwarfare", "destiny2", "dota2", "pubg", "tslgame", "apex", "robloxplayerbeta",
+        "rocketleague", "gta5", "eldenring", "rainbowsix", "cod", "modernwarfare", "destiny2", "dota2", "pubg", "tslgame", "apex", "robloxplayerbeta", "sober",
         "witcher3", "cyberpunk2077", "starfield", "bg3", "helldivers2", "deadlock", "marvelrivals", "savagewind",
     ]
     .iter()

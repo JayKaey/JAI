@@ -729,7 +729,7 @@ fn editor(ui: &mut Ui, f: &mut Form, desk: &Desk) {
     ui.horizontal(|ui| {
         if holo_ui::key(ui, "SAVE").clicked() {
             f.said = match save(f, desk.store) {
-                Ok(p) => (format!("Saved. Say \"engage the {} protocol\"{}.", p.name, p.trigger_phrases.first().map(|t| format!(" or \"{t}\"")).unwrap_or_default()), false),
+                Ok(_) => ("Saved.".into(), false),
                 Err(e) => (e, true),
             };
         }
@@ -1034,7 +1034,7 @@ mod tests {
             steps: ["tell me", "pause the music", "tell Max's PC to open Minecraft"].iter().filter_map(|l| Step::of_line(l)).collect(),
             ..Protocol::default()
         }));
-        form().said = ("Saved. Say \"engage the door watch protocol\" or \"who is at the door\".".into(), false);
+        form().said = ("Saved.".into(), false);
         let mut stage = Stage::new(egui::vec2(940.0, 700.0));
         let draw = |stage: &mut Stage, name: &str| {
             let frame = stage.frames(4, &mut |ctx| {

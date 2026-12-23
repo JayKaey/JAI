@@ -627,7 +627,7 @@ fn golden_hours(lat: f64, lon: f64, day: NaiveDate, offset_min: i32) -> Option<(
 fn golden(args: &Value) -> Result<String, String> {
     use crate::location_engine::sun_by_my_clock_at;
     let Some((lat, lon)) = crate::location_engine::home_coords() else {
-        return reply("I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".into());
+        return reply("I don't know your home address yet, Sir.".into());
     };
     let now = Local::now().naive_local();
     let day_hours = |day: NaiveDate| -> Option<[(Span, bool); 2]> {
@@ -1110,7 +1110,7 @@ mod tests {
         assert_eq!(said("golden hour tomorrow").unwrap()["day"], "tomorrow");
         assert_eq!(said("wann ist die goldene Stunde").unwrap()["action"], "golden");
         // (No home is known in a test: he says so.)
-        assert!(golden(&json!({ "day": "today" })).unwrap().contains("don't know where your home is"));
+        assert!(golden(&json!({ "day": "today" })).unwrap().contains("I don't know your home address yet, Sir."));
     }
 
     #[test]

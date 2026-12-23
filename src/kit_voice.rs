@@ -106,8 +106,12 @@ pub(crate) async fn selected(ctx: &ToolContext) -> Result<Option<String>, String
 
 pub async fn read_aloud(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let read = |part: String, left: usize| {
-        let more = if left > 0 { " Say \"read on\" for the rest." } else { "" };
-        say(format!("{part}{}", if left > 0 { format!("\n\n({left} more part{} to read: \"read on\")", if left == 1 { "" } else { "s" }) } else { String::new() }), format!("{part}{more}"))
+        if left > 0 {
+            // (Kept, so his "yes" is never taken for the answer to a question in the text itself.)
+            ctx.focus.note_offer(crate::focus::PendingOffer { tool: "read_aloud".into(), args: json!({"action": "continue"}), terminate: None });
+        }
+        let more = if left > 0 { " Shall I read on?" } else { "" };
+        say(format!("{part}{}", if left > 0 { format!("\n\n({left} more part{} to read.) Shall I read on?", if left == 1 { "" } else { "s" }) } else { String::new() }), format!("{part}{more}"))
     };
     match args["action"].as_str().unwrap_or("start") {
         "stop" => {
@@ -594,7 +598,7 @@ pub fn coach(args: &Value) -> Result<String, String> {
     crate::hud_dock::cancel_close(COACH);
     tracing::info!("[COACH] The pronunciation coach begins");
     Ok(say(
-        "The pronunciation coach is on the board. Read the sentence aloud; I show you word by word what arrived. \"Next\" skips a sentence, \"stop the coach\" ends it.",
+        "The pronunciation coach is on the board. Read the sentence aloud; I show you word by word what arrived.",
         "Read me the sentence on the board, Sir. I'll show you what arrives.",
     ))
 }
@@ -694,7 +698,7 @@ fn coach_block(ctx: &egui::Context) {
                     x += width + 12.0;
                 }
                 let share = score(words);
-                let verdict = if share >= 0.99 { "Every word arrived.".to_string() } else { format!("{:.0} % of the words arrived. Say it once more, or \"next\".", share * 100.0) };
+                let verdict = if share >= 0.99 { "Every word arrived.".to_string() } else { format!("{:.0} % of the words arrived.", share * 100.0) };
                 crate::holo::text(&p, pos2(rect.left(), rect.bottom() - 16.0), Align2::LEFT_CENTER, Face::Body, &format!("I heard: \u{201C}{heard}\u{201D}   ·   {verdict}"), 12.0, if share >= 0.99 { crate::holo::theme().ink() } else { muted });
             }
         }
@@ -1023,10 +1027,10 @@ pub fn guest(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             }
             *lock(&LEARNING) = Some((name.clone(), Vec::new(), Instant::now()));
             tracing::info!("[VOICE] Learning a guest's voice: {name}");
-            Ok(say(format!("Listening for {name}: three sentences in {name}'s own voice, for example \"Hello Jay, I am {name}\"."), format!("A pleasure. {name}, say three sentences to me, and I'll know your voice.")))
+            Ok(say(format!("Listening for {name}: three sentences in {name}'s own voice."), format!("A pleasure. {name}, say three sentences to me, and I'll know your voice.")))
         }
         "allow" => {
-            let mut guest = crate::speaker_id::guests(&db).into_iter().find(|g| g.name.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("I do not know {name}'s voice yet, Sir. Say \"this is {name}, remember his voice\" first."))?;
+            let mut guest = crate::speaker_id::guests(&db).into_iter().find(|g| g.name.eq_ignore_ascii_case(&name)).ok_or_else(|| format!("I do not know {name}'s voice yet, Sir."))?;
             guest.may = if args["may"] == "music" { "music" } else { "everything" }.to_string();
             crate::speaker_id::keep_guest(&db, &guest, keep)?;
             if keep {
@@ -1053,10 +1057,10 @@ pub fn guest(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         _ => {
             let all = crate::speaker_id::guests(&db);
             if all.is_empty() {
-                return Ok(say("I know no guest's voice. Say \"this is my friend Tom, remember his voice\".", "I know your voice alone, Sir. Introduce someone and I'll remember theirs."));
+                return Ok(say("I know no guest's voice.", "I know your voice alone, Sir."));
             }
             let lines: Vec<String> = all.iter().map(|g| format!("{}  ·  may {}", g.name, match g.may.as_str() { "music" => "control the music", "everything" => "ask for everything", _ => "ask questions" })).collect();
-            crate::kit::show_text("kit_guests", "Known guests // voices I know by name", &format!("{}\n\n\"Tom may only control the music\" limits a guest; \"forget Tom's voice\" removes one.", lines.join("\n")), [460.0, 280.0]);
+            crate::kit::show_text("kit_guests", "Known guests // voices I know by name", &lines.join("\n"), [460.0, 280.0]);
             let names: Vec<&str> = all.iter().map(|g| g.name.as_str()).collect();
             Ok(say(lines.join("\n"), format!("Besides you, Sir: {}.", names.join(" and "))))
         }

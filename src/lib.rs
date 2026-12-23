@@ -1476,6 +1476,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     remote_guardian::start(app.clone(), shutdown.clone());
     // Away Mode's eye on the PC (lock, drives, Sir's return) and the "tell me when …" watches.
     away_mode::start(app.tools().clone(), shutdown.clone());
+    // His eyes: he watches on where Sir had him watch.
+    room_camera::begin(app.tools());
     watch_and_tell::start(shutdown.clone());
     kit_notes::start(app.tools().clone(), shutdown.clone());
     habits::start(app.tools().clone(), shutdown.clone());
@@ -1606,6 +1608,7 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     // Plasma its wallpapers back counted as stopped unexpectedly and was started again.
     llm.shutdown();
     app.announce_shutdown();
+    room_camera::end();
     gui::remember_placement(&store);
     store.save_now();
     tray::remove();

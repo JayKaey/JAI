@@ -1697,7 +1697,7 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
     }
     let today = Local::now().date_naive();
     let date = match text("date") {
-        Some(d) => Some(src::parse_date(&d, today).ok_or_else(|| format!("'{d}' is not a past date the imagery has (\"yesterday\", \"1 March 2024\", 2024-03-01)"))?),
+        Some(d) => Some(src::parse_date(&d, today).ok_or_else(|| format!("'{d}' is not a past date the imagery has"))?),
         None => None,
     };
     let overlay = |name: Option<String>| -> Result<Overlay, String> {
@@ -3970,16 +3970,16 @@ pub fn gazetteer(name: &str) -> Option<GeoHit> {
 async fn resolve(name: &str, offline: bool) -> Result<GeoHit, String> {
     // "Fly there", "from there": the place the map shows, never a town of that name.
     if pointing(name) {
-        return shown_place().ok_or_else(|| "Which place, Sir? Name it, or show it on the Earth first.".to_string());
+        return shown_place().ok_or_else(|| "Which place, Sir?".to_string());
     }
     if is_home(name) {
-        return home_hit(offline).ok_or_else(|| "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string());
+        return home_hit(offline).ok_or_else(|| "I don't know your home address yet, Sir.".to_string());
     }
     if is_school(name) {
         let at = (!offline).then(crate::earth_locate::school).flatten();
         return at
             .map(|(lat, lon)| GeoHit { name: "School".into(), lat, lon, kind: PlaceKind::Landmark { metres: 150, high: 0 }, people: None })
-            .ok_or_else(|| "I don't know where your school is yet, Sir: tell me its address (\"set my school to …\").".to_string());
+            .ok_or_else(|| "I don't know your school's address yet, Sir.".to_string());
     }
     // ("The cabin": a place he saved under that name.)
     if let Some(hit) = saved(name) {
@@ -4840,12 +4840,12 @@ fn not_found(name: &str, e: String) -> (String, String) {
     }
 }
 
-/// The place an order names: for "there" the one the map shows (with none there he asks which,
-/// naming `example`), else the one found by that name. Err: (what happened, what he says).
-pub(crate) async fn place_asked(name: &str, offline: bool, example: &str) -> Result<GeoHit, (String, String)> {
+/// The place an order names: for "there" the one the map shows (with none there he asks which),
+/// else the one found by that name. Err: (what happened, what he says).
+pub(crate) async fn place_asked(name: &str, offline: bool) -> Result<GeoHit, (String, String)> {
     match pointing(name).then(shown_place) {
         Some(Some(hit)) => Ok(hit),
-        Some(None) => Err(("No place on the map.".into(), format!("Which place, Sir? Name it: \"{example}\""))),
+        Some(None) => Err(("No place on the map.".into(), "Which place, Sir?".into())),
         None => resolve(name, offline).await.map_err(|e| not_found(name, e)),
     }
 }
@@ -4894,7 +4894,7 @@ pub(crate) fn mark(hit: &GeoHit) {
 /// "What time is it in Tokyo?": the place on the map, and its clock by its own time zone
 /// (Open-Meteo's, as the place's card reads it; a guess from the longitude is never said).
 async fn local_time(name: &str, offline: bool) -> (String, String) {
-    let hit = match place_asked(name, offline, "what time is it in Tokyo?").await {
+    let hit = match place_asked(name, offline).await {
         Ok(hit) => hit,
         Err(said) => return said,
     };
@@ -4941,7 +4941,7 @@ pub fn clock_there(now: DateTime<Utc>, offset: i32, mine: i32, place: &str) -> S
 /// "What's the weather there?": the place the map shows (or one named), its weather now, as its
 /// card reads it (Open-Meteo). Before, the question went to the search and told his home's.
 async fn weather_there(name: &str, offline: bool) -> (String, String) {
-    let hit = match place_asked(name, offline, "what's the weather in Tokyo?").await {
+    let hit = match place_asked(name, offline).await {
         Ok(hit) => hit,
         Err(said) => return said,
     };
@@ -4988,13 +4988,13 @@ pub fn spoken_km(km: f64) -> String {
 async fn measure(from: Option<String>, to: &str, offline: bool) -> (String, String) {
     let from = from.filter(|f| !means_me(f));
     // ("How far is that?": the place the map shows.)
-    let there = match place_asked(to, offline, "how far is Paris?").await {
+    let there = match place_asked(to, offline).await {
         Ok(hit) => hit,
         Err(said) => return said,
     };
     let here = match &from {
         Some(name) => resolve(name, offline).await.map_err(|e| not_found(name, e)),
-        None => home_hit(offline).ok_or_else(|| ("No home in the settings.".to_string(), "I don't know where your home is yet, Sir: tell me your address (\"set my home to …\").".to_string())),
+        None => home_hit(offline).ok_or_else(|| ("No home in the settings.".to_string(), "I don't know your home address yet, Sir.".to_string())),
     };
     let here = match here {
         Ok(hit) => hit,
@@ -5031,8 +5031,7 @@ async fn measure(from: Option<String>, to: &str, offline: bool) -> (String, Stri
 /// "Fly me from Berlin to Tokyo": the route drawn, the camera over Berlin, then along the route
 /// with a plane; its length and flight time said.
 async fn journey(from: &str, to: &str, offline: bool) -> (String, String) {
-    let example = "fly me from Berlin to Tokyo";
-    let (a, b) = match (place_asked(from, offline, example).await, place_asked(to, offline, example).await) {
+    let (a, b) = match (place_asked(from, offline).await, place_asked(to, offline).await) {
         (Ok(a), Ok(b)) => (a, b),
         (Err(said), _) | (_, Err(said)) => return said,
     };
@@ -5086,7 +5085,7 @@ pub fn saved_places() -> Vec<Marker> {
 fn save_place(name: &str) -> (String, String) {
     let key = saved_key(name);
     if key.is_empty() || pointing(name) || is_home(name) || is_school(name) {
-        return ("No name.".into(), "What shall I call it, Sir? Say: \"remember this place as the cabin\".".into());
+        return ("No name.".into(), "What shall I call it, Sir?".into());
     }
     let view = state().target();
     let (lat, lon) = shown_place().map_or((view.lat, view.lon), |hit| (hit.lat, hit.lon));
@@ -5115,7 +5114,7 @@ fn forget_place(name: &str) -> (String, String) {
 fn show_places() -> (String, String) {
     let places = saved_places();
     let Some(first) = places.first() else {
-        return ("No places saved.".into(), "You haven't saved any places yet, Sir. Say: \"remember this place as the cabin\".".into());
+        return ("No places saved.".into(), "You haven't saved any places yet, Sir.".into());
     };
     // The middle of them all, high enough for the one furthest from it.
     let sum = places.iter().map(|m| unit(m.lat, m.lon)).fold([0.0; 3], |s, v| [s[0] + v[0], s[1] + v[1], s[2] + v[2]]);
@@ -5343,7 +5342,7 @@ async fn area_quakes(place: Option<String>, radius: Option<f64>, offline: bool) 
         }
         Some("my location") => match known_location(offline) {
             Some(p) => (p, AreaName::Mine),
-            None => return ("No location of Sir's is known.".into(), "I don't know where you are yet, Sir. Name a place, or ask about the area in view.".into()),
+            None => return ("No location of Sir's is known.".into(), "I don't know where you are yet, Sir.".into()),
         },
         Some(name) => match resolve(name, offline).await {
             Ok(hit) => {
@@ -6298,7 +6297,7 @@ mod tests {
         assert_eq!(state().saved.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(), ["cabin"], "its pin");
         for name in ["here", "home"] {
             let out = ask(json!({"view": "earth", "action": "save_place", "name": name}));
-            assert!(out.ends_with("Spoken: What shall I call it, Sir? Say: \"remember this place as the cabin\"."), "{name}: {out}");
+            assert!(out.ends_with("Spoken: What shall I call it, Sir?"), "{name}: {out}");
         }
         ask(json!({"view": "earth", "action": "show_place", "place": "london"}));
         ask(json!({"view": "earth", "action": "show_place", "place": "the cabin"}));
@@ -6318,7 +6317,7 @@ mod tests {
         assert!(out.ends_with("Spoken: I have no place called the cabin, Sir."), "{out}");
         crate::kit::clear("earth_place");
         let out = ask(json!({"view": "earth", "action": "show_places"}));
-        assert!(out.ends_with("Spoken: You haven't saved any places yet, Sir. Say: \"remember this place as the cabin\"."), "{out}");
+        assert!(out.ends_with("Spoken: You haven't saved any places yet, Sir."), "{out}");
         close();
     }
 
@@ -6363,10 +6362,10 @@ mod tests {
         assert!(!is_home("My Housemate") && !is_home("the White House") && !is_home("home office") && is_home("the home"));
         // His school is the settings' too (the demo has none), never a place called "My School".
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_place", "place": "My School"}))).unwrap();
-        assert!(out.ends_with("Spoken: I don't know where your school is yet, Sir: tell me its address (\"set my school to …\")."), "{out}");
+        assert!(out.ends_with("Spoken: I don't know your school's address yet, Sir."), "{out}");
         // (The same for the houses there, never "I couldn't find my school".)
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_buildings", "place": "my school"}))).unwrap();
-        assert!(out.ends_with("Spoken: I don't know where your school is yet, Sir: tell me its address (\"set my school to …\")."), "{out}");
+        assert!(out.ends_with("Spoken: I don't know your school's address yet, Sir."), "{out}");
         assert!(is_school("meine Schule") && !is_school("School of Rock") && !is_school("school"));
         // "How far is Paris?": the great circle from his home (the demo's, New York), drawn, said.
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "paris"}))).unwrap();
@@ -6402,7 +6401,7 @@ mod tests {
         };
         clear();
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_distance", "to": "here"}))).unwrap();
-        assert!(out.ends_with("Spoken: Which place, Sir? Name it: \"how far is Paris?\""), "{out}");
+        assert!(out.ends_with("Spoken: Which place, Sir?"), "{out}");
         // "What time is it in Tokyo?": the place shown, its clock by its own time zone (offline
         // there is none to read, and no guess is said).
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_time", "place": "Tokyo"}))).unwrap();
@@ -6427,13 +6426,13 @@ mod tests {
         let out = rt.block_on(run(&json!({"view": "earth", "action": "show_quakes", "place": "there", "radius_km": 600}))).unwrap();
         assert!(!out.contains("couldn't find"), "{out}");
         clear();
-        for (args, said) in [
-            (json!({"view": "earth", "action": "show_time", "place": "here"}), "Which place, Sir? Name it: \"what time is it in Tokyo?\""),
-            (json!({"view": "earth", "action": "show_weather"}), "Which place, Sir? Name it: \"what's the weather in Tokyo?\""),
-            (json!({"view": "earth", "action": "show_place", "place": "there"}), "Which place, Sir? Name it, or show it on the Earth first."),
+        for args in [
+            json!({"view": "earth", "action": "show_time", "place": "here"}),
+            json!({"view": "earth", "action": "show_weather"}),
+            json!({"view": "earth", "action": "show_place", "place": "there"}),
         ] {
             let out = rt.block_on(run(&args)).unwrap();
-            assert!(out.ends_with(&format!("Spoken: {said}")), "{out}");
+            assert!(out.ends_with("Spoken: Which place, Sir?"), "{out}");
         }
         let w = Weather { temp: 12.3, feels: 9.1, humidity: Some(60.0), wind_kmh: Some(14.0), wind_from: Some(0.0), code: Some(2), offset_secs: 9 * 3600, sunrise: None, sunset: None };
         assert_eq!(weather_said(&w, "Tokyo"), "In Tokyo it's 12 degrees and partly cloudy, Sir; it feels like 9.");

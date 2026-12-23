@@ -324,14 +324,14 @@ pub async fn run(a: &Value) -> Result<String, String> {
             }
             "model" => {
                 let view = crate::model3d::snapshot();
-                let scene = view.scene.as_ref().filter(|_| view.open).ok_or("Open a model in the 3D studio first, or ask me to check your latest STL.")?;
+                let scene = view.scene.as_ref().filter(|_| view.open).ok_or("Open a model in the 3D studio first.")?;
                 let mut sheet = Sheet::measured(&view.title, print_check::inspect(&scene.model)?);
                 sheet.body.push_str("\nMeasured at 1:1. Export can resize a model. Check the final STL too.");
                 Ok(sheet)
             }
             ext @ ("gcode" | "stl") => read_file(a, ext),
             "spools" | "set_spool" | "quote" | "used" => print_job::spool(a),
-            _ => Err("Try “Open my 3D print desk”.".into()),
+            _ => Err("My print desk does not know that order, Sir.".into()),
         }
     })
     .await

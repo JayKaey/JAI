@@ -141,8 +141,11 @@ tipped the scales (`[ADDRESSEE]`).
 Like the butler of the films, he speaks up only when it matters and steps back otherwise.
 
 - **Warns once, then obeys.** Before a delete or an overwrite he says what it costs in one line
-  and waits. Repeat the order, or say "do it anyway" / "trotzdem", and it is done with no second
+  and asks. "Yes", the same order again or "do it anyway" / "trotzdem" does it, with no second
   warning. A shutdown or restart first names a running build, install, download or unsaved window.
+- **No lessons.** He says how things are, never which words you should say. Where a next step
+  helps he asks ("Shall I start watching?"), and a plain "yes" does it. Only when you ask "how do I
+  mute Discord?" does he answer with the order itself.
 - **One gate for what he says on his own.** Guardian warnings, butler cards and dry lines stay
   quiet in a game, a call, a focus session, over a full-screen app, at night and while you talk.
   Minor faults are a card only, major ones are said when you are idle, critical ones at once.
@@ -762,8 +765,9 @@ gets a number so you keep both. Ask “How far is the export?” or say “Cance
   build 20348 or later. He skips capture if he cannot isolate the player. He never switches to
   the microphone or whole-desktop sound.
 - Use media you have permission to save. You need timed lyrics and FFmpeg with libx264 and
-  AAC (“Install the media tools”). Allow space for both the temporary uncompressed audio and
-  the finished video. Cancellation discards the temporary files.
+  AAC (on Windows the Integrations window installs it: “Install yt-dlp + FFmpeg”). Allow space
+  for both the temporary uncompressed audio and the finished video. Cancellation discards the
+  temporary files.
 
 ### Party Lyrics
 
@@ -1635,6 +1639,11 @@ He listens for the sound server's changes instead of asking it again and again
 is silent: left running, it crashed Discord 1.0.176 when the music was paused in a share with
 sound. That mistake is Discord's own, and two other programs that play side by side can still
 set it off.
+
+A webcam serves one program at a time on Linux. [One camera for him and
+Discord](#one-camera-for-him-and-discord) makes a second one for the other program. His hand
+control moves the pointer through KWin itself, as his keys do.
+
 The mixer is PipeWire's through `pactl` there: "mute" fades and mutes every sink, a kept app
 volume is set on its sink input as it appears, and the rain and noise and the memos play and
 record through ALSA as his voice does. He hears through the sound server itself (PipeWire's
@@ -1928,87 +1937,140 @@ unambiguous match. If an address changes, read the device at its new address and
 
 ## Room camera
 
-Say **“Jay, open room camera”** or choose **Room camera** under **Camera source** on the
-HUD. You can combine two views. Saving the selection leaves the cameras off.
+He watches through a USB webcam, a Tapo camera or both, for as long as you like and with no
+window open. Say **“Jay, start watching”** once (or “watch me”, “beobachte mich”): from then on he
+sees you whenever he runs, also after a restart. **“Jay, stop watching me”** ends it for good, as
+do “don't observe me anymore”, “give me some privacy”, “beobachte mich nicht mehr” and the Stop
+watching button. The camera's own light shows whether it is on, and so does **ROOM WATCH ON** in
+the HUD's top line.
 
-- **Room view** works with a Tapo such as the C520WS or C200C. Connect it to power and
-  the home network. In the Tapo app create a separate **Camera Account** under Advanced
-  Settings. Enter its username, password and the camera's private IPv4 address in J.A.I.
-  Use the standard stream first. High resolution needs more CPU. Keep the camera clock
-  accurate and disable competing automatic tracking on the camera while J.A.I. aims it.
+**“Jay, show me what you see”** opens the window: your outline and your hands in lines of light,
+the things he knows by name, his readings (here and since when, sitting or standing, headset, who
+else is there) and what happened of late. “Hide the camera preview” or closing it changes nothing
+about the watching. Its three switches are watching with the window closed, hand control, and
+pausing your video when you leave.
+
+Everything is worked out on this PC, on one core of the processor. Pictures stay in its memory:
+none is kept and none is sent. The first start downloads about 98 MB of models
+([OpenCV's](https://huggingface.co/opencv) and
+[D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. While nothing
+moves he looks every five seconds, else about twice a second; beside a game about once a second.
+He never uses the graphics card for it.
+
+- **A webcam** he finds himself if it is the only one; else choose it by name in the window. It
+  should see your head and your shoulders. Above the monitor you use most is a good place. In the
+  evening the light of the monitor is enough for him.
+- **A Tapo** such as the C520WS or C200C sees the room. Connect it to power and the home network.
+  In the Tapo app create a separate **Camera Account** under Advanced Settings. Enter its
+  username, password and the camera's private IPv4 address under **Cameras** in the window. Use the
+  standard stream first: high resolution needs more CPU. Keep the camera's clock accurate and
+  disable its own automatic tracking while J.A.I. aims it.
   [TP-Link's local streaming guide](https://www.tp-link.com/de/support/faq/2680/) explains
-  third-party access and stream limits. Video is H.264 over RTSP on port 554. The motor
-  uses ONVIF on port 2020. These streams need a trusted local network.
-- **Front view** uses a webcam plugged directly into your PC. Choose it by name. A desk
-  arm beside a tall monitor keeps the lens near eye level. Give both ears and the top of
-  your head room in the picture. A fixed webcam is enough here. If another app needs
-  exclusive access, stop watching before opening the camera there. With two views,
-  movement commands go to the Tapo. With USB alone they use the webcam's standard
-  pan and tilt controls where available.
+  third-party access and stream limits. Video is H.264 over RTSP on port 554, the motor uses ONVIF
+  on port 2020, and both need a trusted local network. J.A.I. asks for video only. What the camera
+  records itself is set in its app.
 
-Choose **Start watching** or say **“Jay, start watching”**. First use downloads about
-62 MB of versioned [OpenCV models](https://huggingface.co/opencv) and verifies them on
-the PC. Recognition runs locally. J.A.I. requests video only and keeps no camera recording.
-Camera-side recording, the camera's own cloud settings and J.A.I.'s ordinary command and
-protocol logs are separate. Hide or minimize the preview to keep watching in the background.
-“Show both cameras” brings it back. **“Jay, stop watching”**, the Stop watching button or
-closing the camera window stops both feeds and tracking. A restart always starts with watching off.
-
-Choose **Teach from front** and **Learn my face** while alone in view. Repeat at a slight
-angle and with the headset on. Calibrate **Headset on** and **Headset off** with the same
-over-ear or on-ear headset in your usual light. Save **Seated** and **Standing** with a
-fixed front view if your desk hides your legs. Recalibrate after moving it. In a room view
-directly above you, the camera may see no face. While alone, select **Teach from room** and
-**This track is me** to identify that track until sight of it is lost. For automatic
-recognition after returning, aim the room camera slightly from the front so it sees your face.
-
-Only teach other people with their consent. The PC vault holds numerical examples.
-After stopping, use **Forget** to remove a profile. Forgetting your own clears your headset
-and height samples too. Unknown people get temporary numbers.
+### What you can ask
 
 | Say | What happens |
 |---|---|
-| “What can you see?” | Read the detected people and objects in each live view. |
-| “Look left” or “Schau nach unten” | Move the primary camera a short way and switch to manual control. |
-| “Follow me” or “Follow person two” | Keep one recognized or numbered subject near the middle of the primary view. |
-| “Find my bottle with the camera” | Look in the primary view and make a short sweep if needed. |
-| “Show me where my mouse is” or “Zeig mir, wo meine Maus ist” | Open or restore the preview, compare the room and front feeds and draw a box around the physical mouse. The camera stays still. |
-| “Track my mouse” | Update the box as the mouse moves. If the best view is the motorized camera, it can also turn to follow. |
-| “Show both cameras” | Return to the side-by-side view. The best view keeps its box. |
-| “Where did you last see my phone?” | Report a live sighting if available, otherwise give the last confirmed camera, position and local time. This never starts a camera. |
-| “Forget object locations” | Clear all saved locations. Stop watching first to prevent new sightings. |
-| “Stop following me” | Keep watching with the motor still. |
-| “Stop watching” | End the entire session, including hidden previews. |
+| “How many fingers am I holding up?” | He counts them, on both hands if you hold up two. |
+| “What do I have in my hand?”, “What am I holding up?” | He names it. While you hold something up, “What's this?” will do. |
+| “What does this say?”, “Read this” | He reads what is written on the thing you hold up, if the letters are large enough. |
+| “And now?”, “And this?” | The same question again, for the next thing or number of fingers. |
+| “What am I doing?”, “What am I wearing?”, “How do I look?” | He looks at you and says so in a sentence. |
+| “What colour is my shirt?”, “Is my door open?”, “What's behind me?” | Any question about the picture. |
+| “Am I alone?”, “Can you see me?”, “Am I wearing my headset?” | Who is there, and how he sees you. |
+| “What can you see?” | The people and the things in view. |
+| “When did I leave?”, “How long was I away?”, “How long have I been sitting?” | By the clock. |
+| “Was anyone in my room?”, “What did I show you?”, “What did you see today?” | From what he noted. |
+| “Remember my face”, “Remember this person as Max”, “Forget Max's face” | He tells you from others by name. |
+| “Forget what you saw” | Clears what he noted and where he saw things. |
+| “Where did you last see my phone?” | The last sure sighting: which camera, where and when. |
+| “Show me where my mouse is” | Opens the clearest view and marks it. |
+| “Track my mouse”, “Follow me”, “Follow person two” | Keeps it marked. A camera with a motor turns after it. |
+| “Look left”, “Schau nach unten”, “Find my bottle with the camera” | Aims the camera or searches with it. |
 
-**Locate**, **Follow** and **Find** also work from the camera window. The local detector knows
-common categories such as mouse, keyboard, laptop, phone, remote, cup, bottle, bag (backpack)
-and book. It cannot tell who owns an object. A question mark means the match is tentative.
-With several candidates J.A.I. marks them all and holds the motor still. The magnified inset
-uses the same live image. A remembered location never appears as a live box.
+All of it works in German too (“Wie viele Finger halte ich hoch?”, “Was habe ich in der Hand?”,
+“War jemand in meinem Zimmer?”). While he isn't watching, a question turns the camera on for the
+answer and off again.
 
-While watching, J.A.I. keeps one confirmed location per object type in the PC vault. This
-contains the camera, a description such as “right of the keyboard” and a time. It contains no
-pictures, people or movement history. Moving a camera changes what left and right mean.
-Small, covered or poorly lit objects can be missed. Aim at a well-lit desk and check the box.
+Questions that need words for a picture go to a small model of their own (the picture part of
+[Qwen3.5-2B](https://huggingface.co/unsloth/Qwen3.5-2B-GGUF), 668 MB, fetched the first time). It
+takes about 3 GB of memory while it works, answers within a few seconds and is gone ten minutes
+after the last question. Without the memory for it he falls back on the 365 kinds of things his
+detector knows. Small, covered or blurred things he can only guess.
+
+He notes in words that you left, came back, had a visitor or held something up, for 30 days, and
+per kind of thing the last place he was sure of. In Away Mode a visitor is also told to you on
+Discord. Without a face to go by, whoever sits at your desk alone is you: say “remember my face” to
+be told from visitors. A face is kept as numbers in the PC vault. Only teach people who agree.
+
+### Your hand on the PC
+
+Hold an open palm up to the camera, still, for half a second. A small card at the edge of the
+screen shows your hand as he reads it. Then:
+
+| Your hand | The PC |
+|---|---|
+| First finger up | Moves the pointer. Quick moves go far, slow ones aim. |
+| Thumb and first finger together, while pointing | Presses the mouse button. Keep them together to drag. |
+| First and middle finger up | Scrolls: above where you began up, below it down. |
+| Thumb and first finger together, the other three up | Volume, by moving your hand up or down. |
+| Closing the open hand | Pauses or plays. |
+| A quick swipe with the open hand | The next or the last track. |
+| Taking the hand down | Lets go. So does eight seconds of doing nothing. |
+
+Without taking hold first, an open palm silences him while he speaks, and a thumb up or down
+answers a question of his. A thumb up or down, the peace sign, the OK sign, the horns and a phone
+hand can also start a protocol or a rule of yours: “whenever I give a thumbs up, start my playlist”.
+
+“Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”), and
+“what gestures do you know?” lists them. It rests beside a game. With others in the room, only the
+hand nearest to you counts.
+
+### One camera for him and Discord
+
+On Windows several programs share a webcam, and there is nothing to do. On Linux a webcam serves
+one program at a time, so say **“Jay, share my camera with Discord”** once and enter your password.
+From then on there is a second webcam named **J.A.I. Camera** whenever he runs: choose it in
+Discord, Zoom, OBS or your browser, and he watches on beside it. The other program gets the pictures
+as the webcam sends them. When he isn't watching, he still hands them on, unseen. While no program
+uses it, it shows black.
+
+It uses the kernel module `v4l2loopback`. CachyOS's kernel brings it along; on Arch install
+`v4l2loopback-dkms` and your kernel's headers first. What your password allows is written in two
+files, and deleting them undoes it: `/etc/modprobe.d/jai-camera.conf` and
+`/etc/modules-load.d/jai-camera.conf`.
 
 ### Camera protocols
 
-In the protocol window choose **Camera** under **Starts when**. Select standing up, sitting
-down, taking off or putting on your headset, leaving, leaving with the headset on or off, or
-returning. Under **Only if**, combine posture or headset state with other conditions.
-Add orders under **Then I do**. You can also say a rule in one sentence.
+In the protocol window choose **Camera** under **Starts when**: you stand up, sit down, take your
+headset off or put it on, leave (with the headset on or off), return, someone else comes in, or
+you hold up a sign with your hand. Under **Only if**, combine posture or headset state with other
+conditions. Add orders under **Then I do**. You can also say a rule in one sentence.
 
 - “Whenever I take my headset off, pause the music.”
 - “Whenever I stand up from my chair, only if my headset is on and music is playing, pause the music, turn off the desk lamp.”
 - “When I leave the room with my headset off, turn off the desk lamp.”
+- “Whenever someone enters my room, pause the music.”
+- “Pause the music when I leave the room.”
+- “Lock the PC when I leave the room.”
+- “Tell me when someone comes into my room.”
 
-Rules do not start a watching session. The first observations establish a baseline. A posture
-or headset change must persist over several frames. Leaving means every configured view has
-been clear of people for about 4.5 seconds after recognizing you. A lost feed, uncertain identity
-or camera movement interrupts that decision. An obstruction can still look like an empty room.
-The models recognize 80 common object classes. Timing, identity, posture and headset estimates
-depend on the light, angle, obstructions and PC load. Use camera triggers for low-risk conveniences.
-Keep access control and safety decisions independent of them.
+They run while he is watching. One webcam at your desk is enough, and nothing has to be taught: he
+knows how high your shoulders are while you type, and higher is standing. The first looks only
+tell him how things are. A change must last over several looks. You have left once you were out of
+every view for two seconds after you stood up or walked out at the side, or for seven after you
+vanished from the middle of the picture, because then you may just be bending down; keys you press
+meanwhile say that you are there. A lost picture, the dark or a turning camera say nothing. A face
+that has not moved at all within a minute is a photo or a figure to him, and nobody. Light, angle and
+things in the way can fool him, so use camera protocols for conveniences, and keep access control
+and safety independent of them.
+
+With no rule or protocol of yours for it, a video that plays waits for you when you leave and
+plays on when you are back; with your headset on it plays on, as you still hear it. “Don't pause
+my videos when I leave” ends that, “Pause my videos when I leave” brings it back.
 
 ## Signing in
 

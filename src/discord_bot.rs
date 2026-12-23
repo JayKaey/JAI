@@ -898,7 +898,7 @@ impl Bot {
             }
             return best.map(|(g, c, n, _)| (g, c, n)).ok_or_else(|| format!("I can't find a voice channel called \"{name}\", Sir."));
         }
-        let owner = owner.ok_or("I don't know your Discord account yet, Sir: say \"pair my Discord\" first.")?;
+        let owner = owner.ok_or("I don't know your Discord account yet, Sir.")?;
         for (gid, g) in &s.guilds {
             if let Some(cid) = g.voice.get(&owner) {
                 let name = g.channels.get(cid).map(|c| c.name.clone()).unwrap_or_else(|| "your channel".into());
@@ -1657,7 +1657,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             Ok(spoken(format!("Discord: posted to {to_name}: \"{message}\""), format!("Done, Sir. It's posted to {to_name}.")))
         }
         "notify" => {
-            let owner = bot.host.settings().owner().ok_or("I don't know your Discord account yet, Sir: say \"pair my Discord\" first.")?;
+            let owner = bot.host.settings().owner().ok_or("I don't know your Discord account yet, Sir.")?;
             if message.is_empty() {
                 return Ok(spoken("Discord: nothing to send", "What shall I send you, Sir?"));
             }
@@ -1711,7 +1711,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         }
         "say" => {
             if !in_call() {
-                return Err("I'm not in a call, Sir. Say \"join my call\" first.".into());
+                return Err("I'm not in a call, Sir.".into());
             }
             if message.is_empty() {
                 return Ok(spoken("Discord: nothing to say yet", "What shall I tell them, Sir?"));

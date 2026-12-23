@@ -746,7 +746,7 @@ pub fn known(db: &str) -> Option<VoicePrint> {
                 if !SET_ASIDE.swap(true, std::sync::atomic::Ordering::AcqRel) {
                     tracing::info!("[VOICE LOCK] The stored voice print ({made}) is from before clips were trimmed to their voiced stretches: it is set aside, and Sir's voice is learnt afresh from his orders by name");
                     if !crate::platform::in_test_session() {
-                        crate::hud_notify::record("Voice lock: my print of your voice is from an older build. I am learning your voice afresh from the orders you give me by name; \"learn my voice\" does it in a minute.", false);
+                        crate::hud_notify::record("Voice lock: my print of your voice is from an older build. I am learning your voice afresh from the orders you give me by name.", false);
                     }
                 }
                 None

@@ -49,6 +49,8 @@ pub enum StarkEvent {
     /// A line of his own, once he is free (not an alert: it reaches neither the phone nor the
     /// digest).
     Say(String),
+    /// Sir raised his open hand while he spoke: he falls silent.
+    Hush,
 }
 
 #[derive(Clone)]

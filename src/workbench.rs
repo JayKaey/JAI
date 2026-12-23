@@ -416,10 +416,11 @@ pub fn route_text(text: &str) -> Option<Route> {
         if matches!(s.as_str(), "i dont know" | "i don't know" | "no idea" | "show me the answer" | "show the answer" | "reveal" | "reveal it" | "flip the card" | "flip it" | "keine ahnung" | "weiß ich nicht" | "zeig die antwort" | "zeig mir die antwort" | "auflösen") {
             return verbatim("manage_flashcards", json!({ "action": "reveal" }));
         }
-        if matches!(s.as_str(), "i got it right" | "i knew it" | "i had it" | "correct" | "right" | "richtig" | "wusste ich" | "hatte ich" | "yes i had it") {
+        let shown = crate::flashcards::answer_shown();
+        if matches!(s.as_str(), "i got it right" | "i knew it" | "i had it" | "correct" | "right" | "richtig" | "wusste ich" | "hatte ich" | "yes i had it") || shown && crate::intents::is_affirmation(text) {
             return verbatim("manage_flashcards", json!({ "action": "answer", "correct": true }));
         }
-        if matches!(s.as_str(), "i got it wrong" | "wrong" | "i didnt know" | "i didn't know" | "falsch" | "wusste ich nicht" | "hatte ich nicht" | "no i didnt" | "no i didn't") {
+        if matches!(s.as_str(), "i got it wrong" | "wrong" | "i didnt know" | "i didn't know" | "falsch" | "wusste ich nicht" | "hatte ich nicht" | "no i didnt" | "no i didn't") || shown && crate::intents::is_negation(text) {
             return verbatim("manage_flashcards", json!({ "action": "answer", "correct": false }));
         }
         if matches!(s.as_str(), "next card" | "skip" | "skip it" | "skip this one" | "next one" | "nächste karte" | "überspringen") {
@@ -740,6 +741,7 @@ mod tests {
 
     #[test]
     fn a_running_quiz_hears_its_answers() {
+        let _one = crate::flashcards::test_lock();
         let bench = Workbench::in_memory();
         bench.cards.run(&json!({"action": "add", "front": "Mitosis", "back": "cell division"}), 1_800_000_000).unwrap();
         bench.cards.run(&json!({"action": "quiz"}), 1_800_000_000).unwrap();
@@ -750,6 +752,11 @@ mod tests {
         expect("I got it right", "manage_flashcards", json!({"action": "answer", "correct": true}));
         expect("falsch", "manage_flashcards", json!({"action": "answer", "correct": false}));
         expect("next card", "manage_flashcards", json!({"action": "next"}));
+        // "Did you have it, Sir?": a plain yes or no, once the answer was told.
+        assert_eq!(route("Yes"), None, "nothing was asked yet");
+        bench.cards.run(&json!({"action": "reveal"}), 1_800_000_000).unwrap();
+        expect("Yes, Jay.", "manage_flashcards", json!({"action": "answer", "correct": true}));
+        expect("Nein", "manage_flashcards", json!({"action": "answer", "correct": false}));
         expect("That's enough", "manage_flashcards", json!({"action": "stop"}));
         assert!(bench.live_context().is_some_and(|l| l.contains("Mitosis")));
         bench.cards.run(&json!({"action": "stop"}), 1_800_000_000).unwrap();

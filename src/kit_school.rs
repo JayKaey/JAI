@@ -205,7 +205,7 @@ pub fn grades(args: &Value) -> Result<String, String> {
         _ => {
             let all = all_grades();
             if all.is_empty() {
-                return Ok(say("No points yet, Sir. Tell me \"I got 13 points in physics\" and I keep them.", "No points yet, Sir."));
+                return Ok(say("No points yet, Sir.", "No points yet, Sir."));
             }
             crate::kit::show_text(GRADES, "GRADES", &grades_text(&all), [340.0, 220.0]);
             let spoken = match args["subject"].as_str() {

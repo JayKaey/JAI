@@ -1042,8 +1042,8 @@ async fn pipeline_probes(app: &Jai) {
     });
 
     match source_hygiene(Path::new("src")) {
-        Some((ms, result)) => judge("pipeline", "sources: no emoji, no dead apology line", NETWORK_BUDGET_MS, ms, result),
-        None => skip("pipeline", "sources: no emoji, no dead apology line", "the sources are not next to this executable"),
+        Some((ms, result)) => judge("pipeline", "sources: no emoji, no dead apology line, no words put in his mouth", NETWORK_BUDGET_MS, ms, result),
+        None => skip("pipeline", "sources: no emoji, no dead apology line, no words put in his mouth", "the sources are not next to this executable"),
     }
 }
 
@@ -1053,13 +1053,17 @@ pub fn is_pictograph(c: char) -> bool {
     matches!(c as u32, 0x1F000..=0x1FAFF | 0x2600..=0x27BF | 0x25A0..=0x25FF | 0x2300..=0x23FF | 0x2B00..=0x2BFF | 0x27F0..=0x27FF | 0xFE0F)
 }
 
-/// Scans every source file's code (comments aside) for pictographs and for the apology line Sir
-/// had removed. None when there is no `src` directory here.
+/// Scans every source file's code (comments aside) for pictographs, for the apology line Sir
+/// had removed and for lines that teach him what to say. None when there is no `src` directory
+/// here.
 pub fn source_hygiene(src: &Path) -> Option<(f64, Result<String, String>)> {
     let started = Instant::now();
     let entries = std::fs::read_dir(src).ok()?;
     // Built at run time, so this file does not contain the line it looks for.
     let apology = ["lost the", "thread"].join(" ");
+    // "… came in while you played; say \"what did I miss\" to hear them": he never tells Sir which
+    // words to say (Sir, 2026-12-23). "Just say …" answers his "how do I …?".
+    let teaches = regex::Regex::new(r#"(?:[^I] say|Say|[Tt]ry|[Aa]sk me|[Tt]ell me|[Nn]ame it|for example):? (?:\\"|“|\\u\{201C\})"#).expect("valid hint regex");
     let (mut files, mut found) = (0usize, Vec::new());
     for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")) {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };
@@ -1072,6 +1076,10 @@ pub fn source_hygiene(src: &Path) -> Option<(f64, Result<String, String>)> {
             }
             if line.to_lowercase().contains(&apology) {
                 found.push(format!("{name}:{} has the apology line", number + 1));
+            }
+            // (The changes page is his manual: it quotes the orders.)
+            if name != "changes.rs" && code.contains("Sir") && !code.contains("Just say") && teaches.is_match(code) {
+                found.push(format!("{name}:{} tells Sir what to say", number + 1));
             }
         }
     }
@@ -1407,10 +1415,10 @@ mod tests {
         assert!(!unreachable("No location is set, Sir."));
     }
 
-    /// The whole tree: no emoji, dingbat or symbol glyph in any code line, and the apology line
-    /// Sir had removed stays out.
+    /// The whole tree: no emoji, dingbat or symbol glyph in any code line, the apology line Sir
+    /// had removed stays out, and no line of his tells Sir what to say.
     #[test]
-    fn the_sources_hold_no_pictographs_and_no_dead_apology() {
+    fn the_sources_hold_no_pictographs_no_dead_apology_and_no_hints() {
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
         let (_, result) = source_hygiene(&src).expect("the sources are here");
         result.unwrap_or_else(|found| panic!("{found}"));

@@ -330,7 +330,7 @@ impl Tracker {
                 let day = today();
                 let limits: Vec<Limit> = crate::kit::list(LIMITS).into_iter().filter_map(|(_, value, _)| serde_json::from_value(value).ok()).collect();
                 if limits.is_empty() {
-                    return Ok(spoken("No limits. Say, for example: \"limit YouTube to an hour a day\".", "You have no limits set, Sir."));
+                    return Ok(spoken("No limits.", "You have no limits set, Sir."));
                 }
                 let used = |l: &Limit| if l.day == day { l.used } else { 0 };
                 let lines: Vec<String> = limits.iter().map(|l| format!("{}  {} a day  ({} today)", l.name, span(l.secs), span(used(l)))).collect();

@@ -594,7 +594,7 @@ pub async fn fetch_updates(s: &BwSession) -> Result<Vec<CourseUpdate>, String> {
 
 /// Everything for `Lms::updates` when the settings use Schule@BW.
 pub async fn updates(cfg: &LmsSettings, password: Option<&str>) -> Result<Vec<CourseUpdate>, String> {
-    let password = password.filter(|p| !p.is_empty()).ok_or("itslearning needs you to sign in once: say \"log into itslearning\"")?;
+    let password = password.filter(|p| !p.is_empty()).ok_or("itslearning needs you to sign in once")?;
     crate::mind_activity::pulse("itslearning_bw_sso.rs");
     let s = session(cfg, password).await?;
     match fetch_updates(&s).await {

@@ -236,7 +236,7 @@ pub async fn act(order: Order, offline: bool) -> (String, String) {
 /// "What's the weather there tomorrow?": the place on the map (or one named), its days asked
 /// said, and three days from the first of them on a card beside it.
 async fn forecast(name: &str, day: Option<&str>, offline: bool) -> (String, String) {
-    let hit = match earth::place_asked(name, offline, "what's the weather in Rome tomorrow?").await {
+    let hit = match earth::place_asked(name, offline).await {
         Ok(hit) => hit,
         Err(said) => return said,
     };
@@ -896,7 +896,7 @@ mod tests {
         rt.block_on(earth::run(&json!({"view": "earth", "action": "show"}))).unwrap();
         earth::state().marker = None; // (the demo's New York)
         let out = rt.block_on(earth::run(&json!({"view": "earth", "action": "show_forecast", "place": "here", "day": "tomorrow"}))).unwrap();
-        assert!(out.ends_with("Spoken: Which place, Sir? Name it: \"what's the weather in Rome tomorrow?\""), "{out}");
+        assert!(out.ends_with("Spoken: Which place, Sir?"), "{out}");
         rt.block_on(earth::run(&json!({"view": "earth", "action": "show_place", "place": "Tokyo"}))).unwrap();
         let out = rt.block_on(earth::run(&json!({"view": "earth", "action": "show_forecast", "place": "here", "day": "tomorrow"}))).unwrap();
         assert!(out.contains("\nSpoken: Tomorrow in Tokyo it'll be "), "{out}");

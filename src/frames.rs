@@ -229,7 +229,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         return match (line, ask) {
             (Some(line), "ran") => Ok(say(&line, &line)),
             (Some(line), _) => Ok(say(format!("No game is running. {line}"), format!("No game is running now. {line}"))),
-            (None, "ran") if cfg!(windows) => Err("Windows doesn't tell me a game's frames, Sir. Ask me why your game lags, and I look for what holds it back.".into()),
+            (None, "ran") if cfg!(windows) => Err("Windows doesn't tell me a game's frames, Sir.".into()),
             (None, "ran") if running.is_some() => Err("I haven't watched this game for long enough yet, Sir. Ask me again in a minute.".into()),
             (None, "ran") => Err("I haven't seen a game run yet, Sir.".into()),
             (None, _) => Err("No game is running now, Sir.".into()),

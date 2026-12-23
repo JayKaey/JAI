@@ -448,7 +448,7 @@ pub async fn layout(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("list") {
         "restore" => {
             let Some(protocol) = found(name) else {
-                return Err(format!("I have no layout called \"{name}\", Sir. Arrange your windows and say \"save this layout as {name}\"."));
+                return Err(format!("I have no layout called \"{name}\", Sir."));
             };
             let outcome = Box::pin(ctx.execute("manage_stark_protocol", &json!({"action": "execute_protocol", "protocol_name": protocol.name}))).await;
             if !outcome.success {
@@ -467,10 +467,10 @@ pub async fn layout(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             sync_layouts(ctx);
             let all: Vec<crate::protocols::Protocol> = ctx.protocols.list().into_iter().filter(is_layout).collect();
             if all.is_empty() {
-                return Ok(say("No layouts yet. Arrange your windows and say \"save this layout as study\".", "You have no layouts yet, Sir. Arrange your windows and say: save this layout as study."));
+                return Ok(say("No layouts yet.", "You have no layouts yet, Sir."));
             }
             let lines: Vec<String> = all.iter().map(|p| format!("{}  \u{00B7}  {} windows", p.name, p.steps.iter().filter(|s| s.tool == "place_application_window").count())).collect();
-            crate::kit::show_text("kit_layouts", "Desk layouts // your windows, by name", &format!("{}\n\nSay \"<name> layout\" to put every window back, \"save this layout as <name>\" to keep a new one.", lines.join("\n")), [480.0, 300.0]);
+            crate::kit::show_text("kit_layouts", "Desk layouts // your windows, by name", &lines.join("\n"), [480.0, 300.0]);
             Ok(say(lines.join("\n"), format!("{} layout{}, Sir. On the board.", all.len(), if all.len() == 1 { "" } else { "s" })))
         }
     }

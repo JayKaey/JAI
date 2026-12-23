@@ -92,12 +92,9 @@ impl PowerAction {
 pub fn late_answer(action: PowerAction, text: &str) -> Option<String> {
     let s = words(text);
     let s = s.trim_start_matches("jai ").trim_end_matches(" jai").trim();
-    let (noun, deed) = match action {
-        PowerAction::Restart => ("restart", "restart my PC"),
-        _ => ("shutdown", "shut down my PC"),
-    };
     if CONFIRM_WORDS.contains(&s) {
-        return Some(format!("That {noun} question has lapsed, Sir, so nothing happened. Say \"{deed}\" again if you still want it."));
+        let noun = if action == PowerAction::Restart { "restart" } else { "shutdown" };
+        return Some(format!("That {noun} question has lapsed, Sir, so nothing happened."));
     }
     const NO: &[&str] = &[
         "no", "nope", "nah", "nein", "cancel", "cancel it", "abort", "abbrechen", "no thanks", "no thank you", "never mind", "nevermind", "forget it",
@@ -161,19 +158,19 @@ pub fn power_request(text: &str) -> Option<PowerAction> {
     if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || crate::intents::only_asks(text) {
         return None;
     }
-    if RESTART_PC.is_match(&s) {
-        return Some(PowerAction::Restart);
-    }
-    if SHUTDOWN_PC.is_match(&s) {
-        return Some(PowerAction::Shutdown);
-    }
-    if SLEEP_PC.is_match(&s) {
-        return Some(PowerAction::Sleep);
-    }
-    if LOCK_PC.is_match(&s) {
-        return Some(PowerAction::Lock);
-    }
-    None
+    let action = if RESTART_PC.is_match(&s) {
+        PowerAction::Restart
+    } else if SHUTDOWN_PC.is_match(&s) {
+        PowerAction::Shutdown
+    } else if SLEEP_PC.is_match(&s) {
+        PowerAction::Sleep
+    } else if LOCK_PC.is_match(&s) {
+        PowerAction::Lock
+    } else {
+        return None;
+    };
+    // ("Lock my PC when I leave the room" is a rule for later, not for now.)
+    crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_none().then_some(action)
 }
 
 /// A whole answer that says yes (the late answer only takes these, not "ok, play music").
@@ -335,6 +332,7 @@ mod tests {
         assert_eq!(power_request("sperre den PC"), Some(PowerAction::Lock));
         // An order in good manners is still the order.
         assert_eq!(power_request("Can you lock my PC?"), Some(PowerAction::Lock));
+        assert_eq!(power_request("Lock my PC when I leave the room"), None, "a rule, not for now");
         assert_eq!(power_request("Could you restart the computer?"), Some(PowerAction::Restart));
         // Sir's own words (2026-11-07): his system, a shutdown mode, and "shut on" as heard.
         for t in ["Please shutdown my system.", "shut down my system", "Can you put my PC into shutdown mode?", "can you shut on my PC please?", "restart the whole system"] {
@@ -357,8 +355,8 @@ mod tests {
     #[test]
     fn a_late_yes_is_told_the_question_lapsed_and_nothing_else_is_taken() {
         let line = late_answer(PowerAction::Restart, "Yes").expect("a late yes");
-        assert!(line.contains("lapsed") && line.contains("\"restart my PC\""), "{line}");
-        assert!(late_answer(PowerAction::Shutdown, "Yes, please").unwrap().contains("\"shut down my PC\""));
+        assert!(line.contains("restart question has lapsed"), "{line}");
+        assert!(late_answer(PowerAction::Shutdown, "Yes, please").unwrap().contains("shutdown question has lapsed"));
         assert!(late_answer(PowerAction::Shutdown, "No").unwrap().contains("called off"));
         // A request of its own is no answer to the old question.
         for t in ["ok play some music", "stop the music", "yes open Spotify", "what's the time?", "restart my PC"] {

@@ -224,7 +224,7 @@ impl Setup {
         match home.save(vault, forget) {
             Ok(()) => {
                 *self = Self::new(vault);
-                self.message = if forget { "Connection forgotten." } else { "Saved. Try saying “List my smart home devices”." }.into();
+                self.message = if forget { "Connection forgotten." } else { "Saved." }.into();
             }
             Err(e) => self.message = e,
         }

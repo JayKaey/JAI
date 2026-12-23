@@ -352,7 +352,8 @@ pub fn start(tools: ToolContext, stop: CancellationToken) {
             let locked = desktop_locked();
             let state = lock(&AWAY).as_ref().map(|s| (s.armed, s.started.elapsed(), s.drives));
             // A reminder for when he is back ("remind me to call Max when I'm back").
-            let idle = idle_secs().unwrap_or(0);
+            // (He may sit there and read or watch: the room camera sees him.)
+            let idle = if crate::room_camera::reading().present == Some(true) { 0 } else { idle_secs().unwrap_or(0) };
             if (idle >= 300 || locked) && absent_since.is_none() {
                 absent_since = Some(Instant::now() - Duration::from_secs(idle));
             }

@@ -1,47 +1,80 @@
-//! An explicitly started session. The two sources, inference and protocol
-//! delivery live outside the HUD so minimizing the preview changes no rules.
+//! Room camera: he watches the room through a Tapo, a webcam or both, whether or not its window
+//! is open, from "start watching" until Sir tells him to stop. The pictures stay in memory. What
+//! is kept are the faces Sir taught him, where things lay last (`objects`) and a line for what
+//! happened (`log`).
 #[path = "room_events.rs"]
 mod events;
+#[path = "room_eyes.rs"]
+mod eyes;
+#[path = "room_gestures.rs"]
+mod gestures;
+#[path = "room_hands.rs"]
+mod hands;
+#[path = "room_log.rs"]
+mod log;
 #[path = "room_objects.rs"]
 mod objects;
+#[path = "room_remote.rs"]
+mod remote;
 #[path = "room_tapo.rs"]
 mod tapo;
 #[path = "room_tracks.rs"]
 mod tracks;
 #[path = "room_vision.rs"]
 mod vision;
+#[path = "room_watch.rs"]
+mod watch;
+#[path = "room_words.rs"]
+mod words;
 
 use crate::{
+    reminders::spoken_duration,
     tools::ToolContext,
     vault::{Vault, TOKEN},
 };
-use eframe::egui::ColorImage;
+use eframe::egui::{vec2, ColorImage, Pos2, Rect};
 pub use events::{Event, Reading};
+pub use gestures::Mode as HandMode;
+pub use hands::Hand;
+pub use remote::Doing;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::VecDeque,
     net::Ipv4Addr,
-    path::Path,
+    path::{Path, PathBuf},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU64, Ordering},
         Arc, Mutex,
     },
     time::{Duration, Instant},
 };
-use tokio::{runtime::Handle, sync::watch};
+use tokio::{runtime::Handle, sync::oneshot};
 use tokio_util::sync::CancellationToken;
-pub use tracks::{Mark, Teach};
-use tracks::{Profiles, Scene, Tracker, ME};
+pub(crate) use tracks::unit;
+pub use tracks::Mark;
+use tracks::{Profiles, Scene, ME};
+pub use vision::Look;
+#[cfg(test)]
+pub use vision::Person;
+use vision::{Hands, Thing, Want};
+pub use words::{command, is_stop};
 
 pub const TOOL: &str = "room_camera";
 pub const ROOM: usize = 0;
 pub const FRONT: usize = 1;
-const OFF: &str = "The cameras are off. Say 'start watching' to use them.";
+const OFF: &str = "I'm not watching. Shall I start watching?";
 static OPEN: AtomicBool = AtomicBool::new(false);
 static SESSION: Mutex<Option<Arc<Session>>> = Mutex::new(None);
+/// The last question about his hands, and when he asked it.
+static ASKED: Mutex<Option<(Instant, Value)>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+fn session() -> Option<Arc<Session>> {
+    lock(&SESSION).clone()
 }
 
 pub fn is_open() -> bool {
@@ -57,21 +90,42 @@ pub fn open() {
     }
 }
 
+/// The window goes. He watches on, unless he only looked for the window's sake.
 pub fn close() {
     OPEN.store(false, Ordering::Release);
-    stop();
-}
-
-pub fn stop() {
-    if let Some(session) = lock(&SESSION).take() {
-        session.stop.cancel();
-        let mut data = lock(&session.data);
-        data.cancel_moves();
-        if data.objects.save(&session.vault, session.now(), true).is_err() {
-            tracing::warn!("[camera] Couldn't save the last object locations");
-        }
+    if session().is_some_and(|s| !s.always.load(Ordering::Acquire)) {
+        end();
     }
     crate::gui::refresh();
+}
+
+/// Ends the looking. Whether he watches from his next start on stays as Sir set it.
+pub fn end() {
+    if let Some(session) = lock(&SESSION).take() {
+        session.stop.cancel();
+        let places = {
+            let mut data = lock(&session.data);
+            data.cancel_moves();
+            data.objects.unsaved(session.now(), true)
+        };
+        if places.is_some_and(|places| objects::keep(&session.vault, &places).is_err()) {
+            tracing::warn!("[camera] Couldn't save the last object locations");
+        }
+        tracing::info!("[camera] No longer watching");
+    }
+    crate::gui::refresh();
+}
+
+/// He watches no more, until Sir has him watch again.
+pub fn stop() {
+    let Some(session) = session() else { return };
+    end();
+    // (The vault takes its time, and the window may be asking.)
+    std::thread::spawn(move || {
+        if let Err(e) = set(&session.vault, |setup| setup.always = false) {
+            tracing::warn!("[camera] {e}");
+        }
+    });
 }
 
 pub fn watching() -> bool {
@@ -87,9 +141,16 @@ pub struct Tapo {
 }
 
 #[derive(Default, Clone, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Setup {
     pub tapo: Option<Tapo>,
     pub usb: Option<String>,
+    /// He watches from his start on, until Sir tells him not to.
+    pub always: bool,
+    /// Sir's hands do not steer the PC, and their signs start nothing.
+    pub hands_off: bool,
+    /// A video plays on when Sir walks out of the room.
+    pub plays_on: bool,
 }
 
 impl Setup {
@@ -108,11 +169,6 @@ impl Setup {
     }
 
     pub fn save(&self, vault: &Vault) -> Result<(), String> {
-        if Self::load(vault).usb != self.usb {
-            let mut profiles = Profiles::load(vault);
-            profiles.levels = [None; 2];
-            profiles.save(vault)?;
-        }
         if self.tapo.is_none() && self.usb.is_none() {
             vault.clear_secret(TOOL, TOKEN);
             return Ok(());
@@ -121,21 +177,42 @@ impl Setup {
     }
 }
 
+/// Changes a setting and keeps it. A running session goes by it at once.
+pub fn set(vault: &Vault, change: impl FnOnce(&mut Setup)) -> Result<(), String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    let _one = lock(&ONE_AT_A_TIME);
+    let mut setup = Setup::load(vault);
+    let webcam = setup.usb.clone();
+    change(&mut setup);
+    if let Some(session) = session() {
+        session.hands_off.store(setup.hands_off, Ordering::Release);
+        session.plays_on.store(setup.plays_on, Ordering::Release);
+        session.always.store(setup.always, Ordering::Release);
+    }
+    #[cfg(target_os = "linux")]
+    if setup.usb != webcam && !crate::smart_home::guarded() {
+        crate::camera_feed::share::start(setup.usb.clone());
+    }
+    #[cfg(not(target_os = "linux"))]
+    drop(webcam);
+    setup.save(vault)
+}
+
+/// The names of the faces he knows.
 pub fn profiles(vault: &Vault) -> Vec<String> {
     Profiles::load(vault).people.into_keys().collect()
 }
 
 pub fn forget(vault: &Vault, name: &str) -> Result<(), String> {
-    if watching() {
-        return Err("Stop watching before removing a profile.".into());
-    }
     let mut profiles = Profiles::load(vault);
-    profiles.people.remove(name);
-    if name == ME {
-        profiles.headset = Default::default();
-        profiles.levels = Default::default();
+    if profiles.people.remove(name).is_none() {
+        return Err(if name == ME { "I haven't learnt your face.".into() } else { format!("I don't know a face called {name}.") });
     }
-    profiles.save(vault)
+    profiles.save(vault)?;
+    if let Some(session) = session() {
+        *lock(&session.profiles) = profiles;
+    }
+    Ok(())
 }
 
 #[derive(Clone)]
@@ -155,7 +232,8 @@ enum Mode {
 impl Mode {
     fn label(&self) -> String {
         match self {
-            Self::Manual => "Manual".to_string(),
+            Self::Manual => "Watching".to_string(),
+            Self::Follow(t) if t == ME => "Watching you".to_string(),
             Self::Show(t) => format!("Show {t}"),
             Self::Follow(t) => format!("Follow {t}"),
             Self::Find(t, _) => format!("Find {t}"),
@@ -177,6 +255,39 @@ struct Step {
     cancel: CancellationToken,
 }
 
+/// Someone besides Sir: since when they are seen, when last, in how many looks, and whether it
+/// was told.
+#[derive(Default)]
+struct Guests {
+    since: u64,
+    last: u64,
+    looks: u32,
+    told: bool,
+}
+
+impl Guests {
+    /// Whether someone has just come in: seen in three looks over a second and a half, after a
+    /// minute with nobody.
+    fn update(&mut self, now: u64, there: bool) -> bool {
+        if !there {
+            if now.saturating_sub(self.last) > if self.told { 60_000 } else { 3000 } {
+                *self = Self::default();
+            }
+            return false;
+        }
+        if self.looks == 0 {
+            self.since = now;
+        }
+        (self.last, self.looks) = (now, self.looks + 1);
+        let news = !self.told && self.looks >= 3 && now.saturating_sub(self.since) >= 1500;
+        self.told |= news;
+        news
+    }
+}
+
+/// A line of what happened, for the window.
+pub type News = (chrono::DateTime<chrono::Local>, String);
+
 struct Live {
     mode: Mode,
     next_move: u64,
@@ -184,15 +295,24 @@ struct Live {
     motor: CancellationToken,
     blocked: bool,
     moving: bool,
-    usb_moved: bool,
+    /// A camera that turned has no fixed heights any more.
+    moved: bool,
     scenes: [Scene; 2],
+    /// The hands as they are now: while one steers, every picture brings them anew.
+    hands: [Vec<Hand>; 2],
     objects: objects::Objects,
     overview: bool,
     motion: [Option<objects::Motion>; 2],
     source: [String; 2],
     info: String,
-    teach: Option<(usize, Teach)>,
     edges: events::Edges,
+    guests: Guests,
+    /// How he holds himself (standing: true), and since when.
+    posture: Option<(bool, u64)>,
+    /// Since when he is here.
+    here: Option<u64>,
+    doing: Option<Doing>,
+    news: VecDeque<News>,
 }
 
 impl Live {
@@ -204,15 +324,20 @@ impl Live {
             motor: CancellationToken::new(),
             blocked: false,
             moving: false,
-            usb_moved: false,
+            moved: false,
             scenes: Default::default(),
+            hands: Default::default(),
             objects: Default::default(),
             overview: false,
             motion: Default::default(),
             source: ["Connecting".into(), "Connecting".into()],
             info: "Preparing local vision".into(),
-            teach: None,
             edges: Default::default(),
+            guests: Default::default(),
+            posture: None,
+            here: None,
+            doing: None,
+            news: VecDeque::new(),
         }
     }
 
@@ -227,22 +352,48 @@ impl Live {
         self.next_move = now + 950;
     }
 
+    fn tell(&mut self, line: &str) {
+        self.news.push_front((chrono::Local::now(), line.to_string()));
+        self.news.truncate(8);
+    }
+
     fn events(&mut self, side: usize, both: bool, now: u64) -> Vec<Event> {
         let front = &self.scenes[FRONT];
-        let still = !self.moving && now >= self.next_move;
-        if both && front.fresh(now) && front.reading.present == Some(true) {
-            // A pan upstairs cannot interrupt a clear front view, or count it a second time.
-            if side == ROOM {
-                return vec![];
-            }
-            return self.edges.update(now, front.reading, true);
+        // (A pan upstairs cannot interrupt a clear front view, or count it a second time. And
+        // between two looks at one camera the other may have none yet: that is no break.)
+        let clear = both && front.fresh(now) && front.reading.present == Some(true);
+        if clear && side == ROOM || both && !clear && !self.scenes.iter().all(|scene| scene.fresh(now)) {
+            return vec![];
         }
-        let (reading, fresh) = if both {
-            (Scene::combine(&self.scenes[ROOM], front), self.scenes.iter().all(|scene| scene.fresh(now)))
-        } else {
-            (self.scenes[side].reading, self.scenes[side].fresh(now))
+        let (mut reading, patience) = match both {
+            true if !clear => (Scene::combine(&self.scenes[ROOM], front), front.patience.max(self.scenes[ROOM].patience)),
+            true => (front.reading, front.patience),
+            false => (self.scenes[side].reading, self.scenes[side].patience),
         };
-        self.edges.update(now, reading, still && fresh)
+        if !clear && (self.moving || now < self.next_move) {
+            // While the camera turns, he is there if he is seen. That he is not says nothing,
+            // nor does how high he stands in the picture.
+            (reading.present, reading.standing) = (reading.present.filter(|here| *here), None);
+        }
+        let mut events = self.edges.update(now, reading, patience);
+        if self.guests.update(now, self.scenes.iter().any(|scene| scene.fresh(now) && scene.guests > 0)) {
+            events.push(Event::Visitor);
+        }
+        let reading = self.edges.reading(now);
+        match reading.present {
+            Some(true) => {
+                self.here.get_or_insert(now);
+                if let Some(standing) = reading.standing.filter(|s| self.posture.is_none_or(|(before, _)| before != *s)) {
+                    self.posture = Some((standing, now));
+                }
+            }
+            Some(false) => (self.here, self.posture) = (None, None),
+            None => {}
+        }
+        for event in &events {
+            self.tell(event.news());
+        }
+        events
     }
 
     fn take_move(&mut self) -> Option<Step> {
@@ -257,10 +408,14 @@ impl Live {
     fn moved(&mut self, result: Result<(), String>, now: u64) {
         self.moving = false;
         self.next_move = now + 800;
+        self.moved |= result.is_ok();
         if let Err(why) = result {
             self.blocked = true;
-            self.info = why;
-            self.mode = self.mode.object().map(|t| Mode::Show(t.into())).unwrap_or(Mode::Manual);
+            // (He follows Sir unasked: a webcam that cannot turn is no news then.)
+            if !matches!(&self.mode, Mode::Follow(t) if t == ME) {
+                self.info = why;
+                self.mode = self.mode.object().map(|t| Mode::Show(t.into())).unwrap_or(Mode::Manual);
+            }
         }
     }
 
@@ -318,14 +473,46 @@ impl Live {
     }
 }
 
+/// A question that needs looks of its own.
+struct Ask {
+    side: usize,
+    want: Want,
+    looks: usize,
+    /// With the last look: the things about his hand, or in the whole picture.
+    things: bool,
+    until: Instant,
+    samples: Vec<Sample>,
+    reply: oneshot::Sender<Vec<Sample>>,
+}
+
+/// What one of its looks found.
+struct Sample {
+    image: Arc<ColorImage>,
+    scene: Scene,
+    things: Vec<Thing>,
+}
+
 struct Session {
     stop: CancellationToken,
     vault: Vault,
     start: Instant,
-    frames: [watch::Receiver<Option<Frame>>; 2],
+    frames: [tokio::sync::watch::Receiver<Option<Frame>>; 2],
     enabled: [bool; 2],
     primary: usize,
+    always: AtomicBool,
+    hands_off: AtomicBool,
+    plays_on: AtomicBool,
+    /// The next picture of the webcam is wanted: only then it is decoded.
+    wanted: AtomicBool,
+    /// When the window last showed the pictures (milliseconds of this session).
+    shown: AtomicU64,
+    /// He can look: the models are loaded.
+    ready: AtomicBool,
+    profiles: Mutex<Profiles>,
+    ask: Mutex<Option<Ask>>,
     data: Mutex<Live>,
+    /// The thread that looks, to wake it for a question.
+    looker: Mutex<Option<std::thread::Thread>>,
 }
 
 impl Session {
@@ -334,13 +521,30 @@ impl Session {
     }
 
     fn frame(&self, side: usize) -> Option<Frame> {
-        self.frames[side].borrow().clone().filter(|f| f.at.elapsed() < Duration::from_millis(1300))
+        self.frames[side].borrow().clone().filter(|f| f.at.elapsed() < Duration::from_millis(2500))
+    }
+
+    fn is_shown(&self) -> bool {
+        let shown = self.shown.load(Ordering::Acquire);
+        shown > 0 && self.now().saturating_sub(shown) < 600
+    }
+
+    fn info(&self, line: impl Into<String>) {
+        lock(&self.data).info = line.into();
     }
 
     fn failed(&self, side: usize, error: String) {
         let mut data = lock(&self.data);
+        if data.source[side] != error {
+            tracing::info!("[camera] {} camera: {error}", if side == ROOM { "Room" } else { "Front" });
+        }
+        // (One that never came does not take back what the other one sees.)
+        if data.source[side] == "Live" {
+            data.edges.interrupted(self.enabled == [true, true]);
+        }
         data.source[side] = error;
         data.scenes[side] = Scene::default();
+        data.hands[side].clear();
         data.motion[side] = None;
         if data.objects.selected == Some(side) {
             data.objects.selected = None;
@@ -348,13 +552,12 @@ impl Session {
                 data.info = format!("View unavailable. {}", data.objects.recall(t));
             }
         }
-        data.edges = Default::default();
         if side == self.primary {
             data.cancel_moves();
         }
     }
 
-    async fn network(self: Arc<Self>, camera: Tapo, frames: watch::Sender<Option<Frame>>) {
+    async fn network(self: Arc<Self>, camera: Tapo, frames: tokio::sync::watch::Sender<Option<Frame>>) {
         loop {
             let result = tokio::select! {
                 _ = self.stop.cancelled() => break,
@@ -374,7 +577,7 @@ impl Session {
         loop {
             tokio::select! {
                 _ = self.stop.cancelled() => break,
-                _ = tokio::time::sleep(Duration::from_millis(40)) => {}
+                _ = tokio::time::sleep(Duration::from_millis(100)) => {}
             }
             let step = lock(&self.data).take_move();
             let Some(step) = step else { continue };
@@ -395,24 +598,25 @@ impl Session {
         }
     }
 
-    fn usb(self: Arc<Self>, device: String, frames: watch::Sender<Option<Frame>>) {
+    fn usb(self: Arc<Self>, device: String, frames: tokio::sync::watch::Sender<Option<Frame>>) {
         while !self.stop.is_cancelled() {
-            let result = crate::camera_feed::watch(&device, &mut |image, aim| {
+            let result = crate::camera_feed::watch(&device, &mut |picture, aim| {
                 if self.stop.is_cancelled() {
                     return false;
                 }
                 if self.primary == FRONT {
                     let step = lock(&self.data).take_move();
                     if let Some(step) = step {
-                        let moved = !step.cancel.is_cancelled();
-                        let outcome = if moved { aim(step.pan, step.tilt) } else { Ok(()) };
-                        let mut data = lock(&self.data);
-                        data.usb_moved |= moved && outcome.is_ok();
-                        data.moved(outcome, self.now());
+                        let outcome = if step.cancel.is_cancelled() { Ok(()) } else { aim(step.pan, step.tilt) };
+                        lock(&self.data).moved(outcome, self.now());
                     }
                 }
-                frames.send_replace(Some(Frame { image: image.into(), at: Instant::now() }));
-                !self.stop.is_cancelled()
+                if self.wanted.swap(false, Ordering::AcqRel) || self.is_shown() {
+                    if let Some(image) = picture() {
+                        frames.send_replace(Some(Frame { image: image.into(), at: Instant::now() }));
+                    }
+                }
+                true
             });
             frames.send_replace(None);
             self.failed(FRONT, result.err().unwrap_or_else(|| "Webcam disconnected".into()));
@@ -425,141 +629,61 @@ impl Session {
         }
     }
 
-    fn process(&self, side: usize, scene: Scene, image: &ColorImage, note: Option<String>) -> (Vec<Event>, Option<String>) {
-        let now = self.now();
-        let mut guard = lock(&self.data);
-        if self.stop.is_cancelled() { return (Vec::new(), None); }
-        let data = &mut *guard;
-        data.source[side] = "Live".into();
-        data.motion[side] = data.mode.object().and_then(|label| objects::Motion::from(image, &scene, label));
-        data.scenes[side] = scene;
-        let mut found = None;
-        if !data.moving || side != self.primary {
-            data.objects.remember(&data.scenes, side, now, chrono::Utc::now().timestamp());
-        }
-        if let Some(label) = data.mode.object() {
-            let (line, announce) = data.objects.locate(&data.scenes, label, now);
-            if announce {
-                if matches!(data.mode, Mode::Find(..)) { data.mode = Mode::Follow(label.to_string()); }
-                found = Some(line.clone());
-            }
-            data.info = line;
-        }
-        if data.objects.save(&self.vault, now, false).is_err() { data.info = "Couldn't save the last object locations.".into(); }
-        if let Some(note) = note {
-            data.info = note;
-            data.edges = Default::default();
-        }
-        if side == self.primary {
-            found = data.steer(self.primary, now).or(found);
-        }
-        (data.events(side, self.enabled == [true, true], now), found)
+    /// The camera that sees Sir best, for a question: the webcam at his desk, else the room's.
+    fn sides(&self) -> Vec<usize> {
+        [FRONT, ROOM].into_iter().filter(|side| self.enabled[*side]).collect()
     }
 
-    fn analyse(self: Arc<Self>, mut engine: vision::Engine, tools: ToolContext, rt: Handle) {
-        let vault = tools.pim.config().vault().clone();
-        let mut profiles = Profiles::load(&vault);
-        let mut trackers = [Tracker::default(), Tracker::default()];
-        let mut last = [None, None];
-        let mut tiles = [0; 2];
-        {
-            let mut data = lock(&self.data);
-            data.info = if profiles.people.contains_key(ME) { "Local recognition ready" } else { "Use Learn my face to enable personal triggers." }.into();
-            if self.primary == FRONT && profiles.levels != [None; 2] && matches!(&data.mode, Mode::Follow(t) if t == ME) {
-                data.mode = Mode::Manual;
-            }
+    /// Has the looking thread take `looks` looks at once.
+    async fn look(&self, side: usize, want: Want, looks: usize, things: bool, wait: Duration) -> Vec<Sample> {
+        let (reply, answer) = oneshot::channel();
+        *lock(&self.ask) = Some(Ask { side, want, looks, things, until: Instant::now() + wait, samples: Vec::new(), reply });
+        if let Some(looker) = lock(&self.looker).as_ref() {
+            looker.unpark();
         }
-        while !self.stop.is_cancelled() {
-            let started = Instant::now();
-            for side in [FRONT, ROOM] {
-                if self.stop.is_cancelled() {
-                    return;
-                }
-                let Some(frame) = self.frame(side) else { continue };
-                if last[side] == Some(frame.at) {
-                    continue;
-                }
-                last[side] = Some(frame.at);
-                let detail = {
-                    let data = lock(&self.data);
-                    data.mode.object().map(|t| (t.to_string(), objects::detail_tile(&data.scenes[side], t, &mut tiles[side])))
-                };
-                let Ok(seen) = engine.observe(&frame.image, detail.as_ref().map(|(s, i)| (s.as_str(), *i))) else {
-                    self.failed(side, "Couldn't read the picture.".into());
-                    continue;
-                };
-                if self.stop.is_cancelled() || frame.at.elapsed() > Duration::from_secs(1) {
-                    continue;
-                }
-                let now = self.now();
-                if side == FRONT && std::mem::take(&mut lock(&self.data).usb_moved) && profiles.levels != [None; 2] {
-                    profiles.levels = [None; 2];
-                    lock(&self.data).info = match profiles.save(&vault) {
-                        Ok(()) => "Webcam moved. Teach both heights again in a fixed position.".into(),
-                        Err(e) => e,
-                    };
-                }
-                let fixed = side == FRONT && (self.primary != FRONT || matches!(lock(&self.data).mode, Mode::Manual | Mode::Show(_)));
-                let mut scene = trackers[side].update(&seen, &profiles, now, fixed);
-                let teach = {
-                    let mut data = lock(&self.data);
-                    if data.teach.as_ref().is_some_and(|(i, _)| *i == side) {
-                        data.teach.take()
-                    } else {
-                        None
-                    }
-                };
-                let note = teach.map(|(_, what)| {
-                    if matches!(what, Teach::Link) {
-                        return trackers[side].follow_here(&mut scene).unwrap_or_else(|s| s);
-                    }
-                    let mut updated = profiles.clone();
-                    match updated.learn(what, &seen) {
-                        Ok(message) => match updated.save(&vault) {
-                            Ok(()) => {
-                                profiles = updated;
-                                message
-                            }
-                            Err(e) => e,
-                        },
-                        Err(e) => e,
-                    }
-                });
-                let (events, found) = self.process(side, scene, &frame.image, note);
-                if self.stop.is_cancelled() {
-                    return;
-                }
-                if let Some(line) = found {
-                    let _ = tools.stark.events.send(crate::stark::StarkEvent::Alert(line));
-                }
-                if !events.is_empty() {
-                    let (tools, stop) = (tools.clone(), self.stop.clone());
-                    rt.spawn(async move {
-                        for event in events {
-                            tokio::select! {
-                                biased;
-                                _ = stop.cancelled() => break,
-                                _ = crate::kit_notes::seen(&tools,event) => {}
-                            }
-                        }
-                    });
-                }
-            }
-            std::thread::sleep(Duration::from_millis(115).saturating_sub(started.elapsed()));
+        tokio::select! {
+            _ = self.stop.cancelled() => Vec::new(),
+            answer = tokio::time::timeout(wait + Duration::from_secs(3), answer) => answer.ok().and_then(Result::ok).unwrap_or_default(),
         }
     }
 }
 
-fn start(tools: &ToolContext, rt: &Handle) -> Result<String, String> {
-    if watching() { return Ok("I'm already watching.".into()); }
+/// His own start: he watches on where Sir had him watch, and the webcam is there for other
+/// programs too.
+pub fn begin(tools: &ToolContext) {
+    if crate::smart_home::guarded() {
+        return;
+    }
+    let setup = Setup::load(tools.pim.config().vault());
+    #[cfg(target_os = "linux")]
+    crate::camera_feed::share::start(setup.usb.clone());
+    if setup.always {
+        if let Err(e) = start(tools, &Handle::current(), true) {
+            tracing::warn!("[camera] {e}");
+        }
+    }
+}
+
+fn models(tools: &ToolContext) -> PathBuf {
+    tools.config.read(|c| Path::new(&c.silero_vad_model_path).parent().unwrap_or(Path::new("models")).join("vision"))
+}
+
+fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>, String> {
     let vault = tools.pim.config().vault();
     let setup = Setup::load(vault);
     let enabled = [setup.tapo.is_some(), setup.usb.is_some()];
     if enabled == [false, false] {
-        return Err("Select a USB webcam or add a Tapo in Room camera first.".into());
+        return Err("Choose your camera in Room camera first.".into());
     }
-    let (a, room) = watch::channel(None);
-    let (b, front) = watch::channel(None);
+    let mut slot = lock(&SESSION);
+    if let Some(running) = slot.as_ref() {
+        running.always.fetch_or(always, Ordering::AcqRel);
+        return Ok(running.clone());
+    }
+    let (a, room) = tokio::sync::watch::channel(None);
+    let (b, front) = tokio::sync::watch::channel(None);
+    let mut data = Live { objects: objects::Objects::load(vault), ..Live::new() };
+    data.news = log::entries().iter().rev().take(6).map(|e| (e.at, e.line())).collect();
     let session = Arc::new(Session {
         stop: CancellationToken::new(),
         vault: vault.clone(),
@@ -567,15 +691,20 @@ fn start(tools: &ToolContext, rt: &Handle) -> Result<String, String> {
         frames: [room, front],
         enabled,
         primary: if enabled[0] { ROOM } else { FRONT },
-        data: Mutex::new(Live { objects: objects::Objects::load(vault), ..Live::new() }),
+        always: AtomicBool::new(always),
+        hands_off: AtomicBool::new(setup.hands_off),
+        plays_on: AtomicBool::new(setup.plays_on),
+        wanted: AtomicBool::new(false),
+        shown: AtomicU64::new(0),
+        ready: AtomicBool::new(false),
+        profiles: Mutex::new(Profiles::load(vault)),
+        ask: Mutex::new(None),
+        data: Mutex::new(data),
+        looker: Mutex::new(None),
     });
-    {
-        let mut slot = lock(&SESSION);
-        if slot.is_some() {
-            return Ok("I'm already watching.".into());
-        }
-        *slot = Some(session.clone());
-    }
+    *slot = Some(session.clone());
+    drop(slot);
+    tracing::info!("[camera] Watching{}", if always { "" } else { " for a moment" });
     if let Some(camera) = setup.tapo {
         rt.spawn(session.clone().network(camera.clone(), a));
         rt.spawn(session.clone().motors(camera));
@@ -584,30 +713,44 @@ fn start(tools: &ToolContext, rt: &Handle) -> Result<String, String> {
         let session = session.clone();
         rt.spawn_blocking(move || session.usb(device, b));
     }
-    let tools = tools.clone();
-    let dir = tools.config.read(|c| Path::new(&c.silero_vad_model_path).parent().unwrap_or(Path::new("models")).join("vision"));
+    let (tools, dir, watched) = (tools.clone(), models(tools), session.clone());
     rt.spawn(async move {
-        let report = |line| lock(&session.data).info = line;
+        let session = watched;
+        let report = |line| session.info(line);
         let prepared = tokio::select! {
             _ = session.stop.cancelled() => return,
-            p = vision::prepare(&dir,&report) => p,
+            p = vision::prepare(&dir, &report) => p,
         };
         if let Err(e) = prepared {
-            lock(&session.data).info = e;
-            return;
+            return session.info(e);
         }
-        let rt = Handle::current();
-        tokio::task::spawn_blocking(move || match vision::Engine::load(&dir) {
-            Ok(engine) => session.analyse(engine, tools, rt),
-            Err(_) => lock(&session.data).info = "Couldn't load the vision models. Live preview only.".into(),
+        let (looking, at, rt) = (session.clone(), dir.clone(), Handle::current());
+        // (A thread of its own: it steps behind everything else on the PC for good.)
+        let thread = std::thread::Builder::new().name("jai-eyes".into()).spawn(move || match vision::Engine::load(&at) {
+            Ok(engine) => watch::run(looking, engine, tools, rt),
+            Err(e) => {
+                tracing::warn!("[camera] The vision models did not load: {e}");
+                looking.info("Couldn't load the vision models. Live preview only.");
+            }
         });
+        if thread.is_err() {
+            session.info("Couldn't start looking. Live preview only.");
+        }
+        // What he needs to put a picture into words, for whoever has him watch for good.
+        if always {
+            eyes::fetch(&dir);
+        }
     });
-    Ok("Starting the cameras. Say stop watching to turn them off.".into())
+    Ok(session)
 }
 
 pub struct View {
     pub image: Option<Arc<ColorImage>>,
     pub marks: Vec<Mark>,
+    pub hands: Vec<Hand>,
+    pub look: Arc<Look>,
+    /// Sir among the people of `look`.
+    pub sir: Option<usize>,
     pub status: String,
 }
 
@@ -618,11 +761,22 @@ pub struct Preview {
     pub info: String,
     pub mode: String,
     pub reading: Reading,
+    /// How long he has been here, and how long he has sat or stood, in milliseconds.
+    pub here_for: Option<u64>,
+    pub posture_for: Option<u64>,
+    pub guests: usize,
+    pub always: bool,
+    pub hands_off: bool,
+    pub plays_on: bool,
+    pub doing: Option<Doing>,
+    pub news: Vec<News>,
 }
 
+/// What the window shows. Asking keeps the pictures coming.
 pub fn preview() -> Option<Preview> {
-    let live = lock(&SESSION).clone()?;
+    let live = session()?;
     let now = live.now();
+    live.shown.store(now.max(1), Ordering::Release);
     let data = lock(&live.data);
     let mut views: [Option<View>; 2] = std::array::from_fn(|i| {
         live.enabled[i].then(|| {
@@ -635,8 +789,15 @@ pub fn preview() -> Option<Preview> {
             } else {
                 data.source[i].clone()
             };
-            let marks = if image.is_some() && seen.fresh(now) { seen.marks.clone() } else { vec![] };
-            View { image, marks, status }
+            let fresh = image.is_some() && seen.fresh(now);
+            View {
+                image,
+                marks: if fresh { seen.marks.clone() } else { vec![] },
+                hands: if fresh { data.hands[i].clone() } else { vec![] },
+                look: if fresh { seen.look.clone() } else { Default::default() },
+                sir: seen.sir.filter(|_| fresh),
+                status,
+            }
         })
     });
     let mut info = data.info.clone();
@@ -652,223 +813,425 @@ pub fn preview() -> Option<Preview> {
         }
         Some((side, label.into()))
     });
-    Some(Preview { views, highlight, overview: data.overview, info, mode: data.mode.label(), reading: data.edges.reading(now) })
+    Some(Preview {
+        views,
+        highlight,
+        overview: data.overview,
+        info,
+        mode: data.mode.label(),
+        reading: data.edges.reading(now),
+        here_for: data.here.map(|since| now.saturating_sub(since)),
+        posture_for: data.posture.map(|(_, since)| now.saturating_sub(since)),
+        guests: data.scenes.iter().filter(|s| s.fresh(now)).map(|s| s.guests).max().unwrap_or(0),
+        always: live.always.load(Ordering::Acquire),
+        hands_off: live.hands_off.load(Ordering::Acquire),
+        plays_on: live.plays_on.load(Ordering::Acquire),
+        doing: data.doing.clone(),
+        news: data.news.iter().cloned().collect(),
+    })
+}
+
+/// What Sir's hand is doing to the PC right now, for the card at the edge of the screen.
+pub fn doing() -> Option<Doing> {
+    remote::HELD.load(Ordering::Acquire).then(|| lock(&session()?.data).doing.clone())?
 }
 
 pub fn reading() -> Reading {
-    lock(&SESSION).as_ref().map(|s| lock(&s.data).edges.reading(s.now())).unwrap_or_default()
-}
-
-pub fn teach(side: usize, what: Teach) -> Result<(), String> {
-    let live = lock(&SESSION).clone().ok_or(OFF)?;
-    if side > FRONT || live.frame(side).is_none() {
-        return Err("Wait for a live picture.".into());
-    }
-    let mut data = lock(&live.data);
-    if data.teach.is_some() {
-        return Err("Wait for the current sample to finish.".into());
-    }
-    if matches!(what, Teach::Height(_)) {
-        if side != FRONT || (live.primary == FRONT && (data.moving || live.now() < data.next_move)) {
-            return Err("Wait for a stationary front view.".into());
-        }
-        if live.primary == FRONT {
-            data.cancel_moves();
-            data.mode = Mode::Manual;
-        }
-    }
-    data.info = "Reading this view".into();
-    data.teach = Some((side, what));
-    Ok(())
+    session().map(|s| lock(&s.data).edges.reading(s.now())).unwrap_or_default()
 }
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"Watch local Tapo and USB video, describe objects, aim, follow or find. Locate opens the clearest live view and highlights an object. Recall its last known location without starting a camera. Start video only on explicit request. Never request credentials.",
+        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","aim","follow","find","locate","recall","clear_locations","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
-            "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object."}
+            "on":{"type":"boolean","description":"gestures, videos: on or off."},
+            "question":{"type":"string","description":"look: the question, in English."},
+            "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object. history: left, away, sitting, visitors, shown or today."}
         }}
     }})
 }
 
-fn subject(name: &str) -> &str {
-    let name =
-        ["the ", "my ", "a ", "dem ", "der ", "die ", "den ", "das ", "meinem ", "meiner ", "meine ", "mein "].into_iter().find_map(|p| name.strip_prefix(p)).unwrap_or(name);
-    match name {
-        "mich" | "mir" | "myself" => ME,
-        "phone" | "mobile phone" | "handy" | "telefon" => "cell phone",
-        "dog" | "hund" => "dog",
-        "cat" | "katze" => "cat",
-        "sofa" => "couch",
-        "tasse" | "becher" | "mug" => "cup",
-        "water bottle" | "flasche" | "wasserflasche" => "bottle",
-        "chair" | "stuhl" => "chair",
-        "tastatur" => "keyboard",
-        "maus" | "computermaus" | "computer mouse" | "gaming mouse" | "wireless mouse" | "pc mouse" | "gaming maus" => "mouse",
-        "monitor" | "television" | "fernseher" => "tv",
-        "rucksack" => "backpack",
-        "buch" => "book",
-        "schere" => "scissors",
-        "tisch" => "dining table",
-        "notebook" => "laptop",
-        "remote control" | "fernbedienung" => "remote",
-        "person one" | "person eins" => "person 1",
-        "person two" | "person zwei" => "person 2",
-        "person three" | "person drei" => "person 3",
-        _ => name,
+const TELL: &str = "You can steer the PC with your hand. Hold your open palm up to the camera for half a second to begin. Then point with one finger to move the pointer and pinch to click. Two fingers scroll. Close your hand to pause or play, swipe to the side to skip, and pinch with the other fingers up to change the volume. Take your hand down to let go.";
+/// What the hand is held up for is asked in this wording: the model answers it with a thing.
+const HELD: &str = "What is the person holding up or holding in their hand? Answer with the thing alone, in two to six words, for example \"a blue coffee mug\". If the hand is empty, answer \"nothing\".";
+
+const WRITTEN: &str = "Read out the text on the thing the person holds up to the camera, exactly as it stands there. Answer with the text alone. If no text can be read, answer \"nothing\".";
+
+/// "a mug", "an apple", "headphones".
+fn a(thing: &str) -> String {
+    if thing.ends_with('s') && !thing.ends_with("ss") {
+        thing.to_string()
+    } else if thing.starts_with(['a', 'e', 'i', 'o', 'u']) && !thing.starts_with("uk") {
+        format!("an {thing}")
+    } else {
+        format!("a {thing}")
     }
 }
 
-pub fn is_stop(text: &str) -> bool {
-    command(&crate::intents::normalize_phrase(text)).is_some_and(|args| args["action"] == "stop")
+/// "a, b and c".
+fn listed(words: &[String]) -> String {
+    match words {
+        [] => String::new(),
+        [one] => one.clone(),
+        [first @ .., last] => format!("{} and {last}", first.join(", ")),
+    }
 }
 
-pub fn command(s: &str) -> Option<Value> {
-    let s = s.strip_prefix("jay ").unwrap_or(s);
-    let s = s.strip_prefix("please ").or_else(|| s.strip_prefix("bitte ")).unwrap_or(s);
-    for (before, after, action) in [
-        ("stop tracking ", "", "manual"), ("stop following ", "", "manual"), ("stop highlighting ", "", "manual"),
-        ("show me where ", " is", "locate"), ("show me where is ", "", "locate"), ("show where ", " is", "locate"),
-        ("show me ", " on camera", "locate"), ("show me ", " on the camera", "locate"), ("show me ", " in the room", "locate"),
-        ("highlight ", "", "locate"), ("put a red box around ", "", "locate"), ("put a box around ", "", "locate"),
-        ("zeig mir wo ", " ist", "locate"), ("zeige mir wo ", " ist", "locate"), ("markiere ", "", "locate"),
-        ("where did you last see ", "", "recall"), ("where did you see ", " last", "recall"), ("where was ", " last seen", "recall"),
-        ("where is ", "", "recall"), ("where's ", "", "recall"), ("wheres ", "", "recall"),
-        ("wo ist ", "", "recall"), ("wo hast du ", " zuletzt gesehen", "recall"),
-    ] {
-        if let Some(name) = s.strip_prefix(before).and_then(|n| n.strip_suffix(after)) {
-            let target = subject(name);
-            if objects::known(target) { return Some(json!({"action":action,"target":target})); }
-        }
-    }
-    let action = match s {
-        "open room camera"
-        | "open the room camera"
-        | "open camera setup"
-        | "open room camera settings"
-        | "set up the camera"
-        | "set up my camera"
-        | "open tapo settings"
-        | "öffne die raumkamera"
-        | "kamera einrichten" => "setup",
-        "start watching"
-        | "start watching me"
-        | "watch the room"
-        | "start watching the room"
-        | "watch my room"
-        | "start the room camera"
-        | "start the tapo camera"
-        | "beobachte das zimmer"
-        | "beobachte mich"
-        | "starte die raumkamera" => "watch",
-        "stop watching"
-        | "stop watching me"
-        | "stop watching the room"
-        | "stop the room camera"
-        | "turn off the room camera"
-        | "stop both cameras"
-        | "hör auf zu beobachten"
-        | "hoer auf zu beobachten"
-        | "hör auf mich zu beobachten"
-        | "stoppe die raumkamera"
-        | "kamera aus" => "stop",
-        "show both cameras" | "show me my cameras" | "show me my camera feeds" | "show my cameras" | "zeig mir meine kameras" | "zeig mir beide kameras" => {
-            return Some(json!({"action":"preview","overview":true}));
-        }
-        "show the camera preview"
-        | "show my camera feed"
-        | "show me my camera feed"
-        | "show the camera feed"
-        | "show the room camera"
-        | "show me the room camera"
-        | "show my room camera"
-        | "show the tapo camera"
-        | "show tapo"
-        | "zeig mir die kamera"
-        | "zeig die raumkamera" => "preview",
-        "hide the camera preview" | "hide camera preview" | "hide the room camera" | "minimize the camera" | "kamera ausblenden" => "hide",
-        "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",
-        "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => {
-            "manual"
-        }
-        "what can you see"
-        | "what do you see"
-        | "what can you see in the room"
-        | "who can you see"
-        | "whos in the room"
-        | "what do you see in my room"
-        | "was siehst du"
-        | "wer ist im zimmer" => "describe",
-        "are you watching" | "room camera status" | "camera status" | "beobachtest du mich" => "status",
-        _ => {
-            for (direction, german) in [("left", "links"), ("right", "rechts"), ("up", "oben"), ("down", "unten")] {
-                if ["look ", "pan ", "tilt ", "move the camera ", "turn the camera ", "point the camera ", "look to the ", "camera "]
-                    .iter()
-                    .any(|p| s.strip_prefix(p) == Some(direction))
-                    || ["schau nach ", "schaue nach ", "kamera nach ", "schwenke die kamera nach "].iter().any(|p| s.strip_prefix(p) == Some(german))
-                {
-                    return Some(json!({"action":"aim","target":direction}));
-                }
-            }
-            for (prefix, action) in [
-                ("follow ", "follow"),
-                ("track ", "follow"),
-                ("folge ", "follow"),
-                ("verfolge ", "follow"),
-                ("look for ", "find"),
-                ("find ", "find"),
-                ("suche ", "find"),
-                ("finde ", "find"),
-            ] {
-                if let Some(name) = s.strip_prefix(prefix) {
-                    let name = name.strip_suffix(" live").unwrap_or(name);
-                    let explicit = name.strip_suffix(" with the camera").or_else(|| name.strip_suffix(" in the room")).or_else(|| name.strip_suffix(" mit der kamera"));
-                    let target = subject(explicit.unwrap_or(name));
-                    let person = target.strip_prefix("person ").is_some_and(|n| n.parse::<u32>().is_ok());
-                    let active = watching();
-                    if action == "find" && !active && explicit.is_none() {
-                        return None;
-                    }
-                    if target == ME
-                        || person
-                        || vision::CLASSES.contains(&target)
-                        || explicit.is_some()
-                        || (prefix == "follow " && active && target.split_whitespace().count() <= 2)
-                    {
-                        return Some(json!({"action":action,"target":target}));
-                    }
-                }
-            }
-            return None;
-        }
+/// What he sees of Sir and who is with him.
+fn people(preview: &Preview) -> String {
+    let reading = preview.reading;
+    let others: Vec<String> = preview.views.iter().flatten().max_by_key(|v| v.marks.iter().filter(|m| m.class == vision::PERSON).count()).into_iter().flat_map(|v| v.marks.iter()).filter(|m| m.class == vision::PERSON && m.label != ME && m.hits >= 2).map(|m| if m.label.starts_with("person ") { "someone I don't know".to_string() } else { crate::kit_notes::capitalised(&m.label) }).collect();
+    let with = match others.as_slice() {
+        [] => None,
+        [one] => Some(one.clone()),
+        many => Some(if many.iter().all(|m| m.starts_with("someone")) { format!("{} other people", many.len()) } else { listed(many) }),
     };
-    Some(json!({"action":action}))
+    // (He sits so still that the reading is not sure yet: he asks, so he is no photo.)
+    let here = reading.present == Some(true) || preview.views.iter().flatten().flat_map(|v| &v.marks).any(|m| m.class == vision::PERSON && m.label == ME);
+    if here {
+        let mut seen = "I see you".to_string();
+        if let Some(standing) = reading.standing {
+            seen.push_str(if standing { ", standing" } else { ", sitting" });
+        }
+        if let Some(on) = reading.wearing {
+            seen.push_str(if on { ", with your headset on" } else { ", without your headset" });
+        }
+        return match with {
+            Some(with) => format!("{seen}. You're not alone: I also see {with}."),
+            None => format!("{seen}. Nobody else is here."),
+        };
+    }
+    match with {
+        Some(with) => format!("I can't see you, but I see {with}."),
+        None if preview.views.iter().flatten().any(|v| v.look.dark) => "It's too dark to see anything.".into(),
+        None => "I can't see anyone right now.".into(),
+    }
 }
 
-fn describe(snapshot: &Preview) -> String {
-    let mut lines = Vec::new();
-    for (name, view) in ["Room", "Front"].into_iter().zip(&snapshot.views) {
-        let Some(view) = view else { continue };
-        if view.image.is_none() {
-            lines.push(format!("{name} camera. {}.", view.status));
+fn describe(preview: &Preview) -> String {
+    let mut things: Vec<(&str, usize)> = Vec::new();
+    for view in preview.views.iter().flatten() {
+        let mut here: Vec<(&str, usize)> = Vec::new();
+        // (What someone wears belongs to them, not to the room.)
+        let people: Vec<Rect> = view.look.people.iter().map(|p| unit(p.rect, view.look.size)).collect();
+        let worn = |m: &Mark| (objects::WORN.contains(&m.class) || matches!(m.class, "headphones" | "earphones")) && people.iter().any(|p| p.contains(m.rect.center()));
+        for mark in view.marks.iter().filter(|m| m.class != vision::PERSON && m.score >= 0.4 && !worn(m)) {
+            match here.iter_mut().find(|(name, _)| *name == mark.class) {
+                Some((_, n)) => *n += 1,
+                None => here.push((mark.class, 1)),
+            }
+        }
+        // (Both cameras may see the same thing: the view that shows more of a kind counts.)
+        for (name, n) in here {
+            match things.iter_mut().find(|(known, _)| *known == name) {
+                Some((_, most)) => *most = (*most).max(n),
+                None => things.push((name, n)),
+            }
+        }
+    }
+    let things: Vec<String> = things.iter().take(10).map(|(name, n)| if *n == 1 { a(name) } else { format!("{n} {name}{}", if name.ends_with('s') { "" } else { "s" }) }).collect();
+    let around = if things.is_empty() { String::new() } else { format!(" Around: {}.", listed(&things)) };
+    format!("{}{around}", people(preview))
+}
+
+/// The number most looks agree on, zero only when all of them say so.
+fn agreed(counts: &[usize]) -> Option<usize> {
+    let times = |n: usize| counts.iter().filter(|c| **c == n).count();
+    counts.iter().copied().max_by_key(|n| (times(*n), *n))
+}
+
+/// A hand that is held up to be read: upright enough, above the desk.
+fn shown(hand: &Hand, size: eframe::egui::Vec2) -> bool {
+    hand.points[9].y < hand.points[0].y + hand.size() * 0.5 && hand.palm().y < size.y * 0.97
+}
+
+async fn fingers(session: &Session) -> Result<String, String> {
+    for side in session.sides() {
+        let until = Instant::now() + Duration::from_millis(if session.enabled == [true, true] { 2000 } else { 3000 });
+        while Instant::now() < until {
+            let looks = session.look(side, Want { names: false, hands: Hands::All }, 5, false, Duration::from_millis(1800)).await;
+            let seen: Vec<Vec<&Hand>> = looks.iter().map(|s| s.scene.look.hands.iter().filter(|h| shown(h, s.scene.look.size)).collect::<Vec<_>>()).filter(|hands| !hands.is_empty()).collect();
+            if seen.len() < 2 {
+                if looks.is_empty() {
+                    break;
+                }
+                continue;
+            }
+            let hands = agreed(&seen.iter().map(Vec::len).collect::<Vec<_>>()).unwrap_or(1);
+            let counts: Vec<usize> = seen.iter().filter(|h| h.len() == hands).map(|h| h.iter().map(|hand| hand.fingers()).sum()).collect();
+            let n = agreed(&counts).unwrap_or(0);
+            let word = crate::hud_board::number_words(n);
+            return Ok(match n {
+                0 => "None. I see a closed hand.".into(),
+                1 => "One finger.".into(),
+                n if hands > 1 && n > 5 => format!("{} fingers, on both hands.", crate::kit_notes::capitalised(&word)),
+                _ => format!("{} fingers.", crate::kit_notes::capitalised(&word)),
+            });
+        }
+    }
+    Err("I can't see your hand. Hold it up to the camera.".into())
+}
+
+/// The part of the picture about a hand: what it holds reaches out of it on every side.
+fn about(hand: &Hand) -> Rect {
+    Rect::from_center_size(hand.palm(), eframe::egui::Vec2::splat(hand.size() * 5.5))
+}
+
+/// What he may ask again with an "And now?".
+fn asked_just_now() -> Option<Value> {
+    lock(&ASKED).as_ref().filter(|(at, _)| at.elapsed() < Duration::from_secs(60)).map(|(_, args)| args.clone())
+}
+
+/// Whether he holds a hand up to the camera right now: "What's this?" is then about that.
+fn showing() -> bool {
+    session().is_some_and(|session| {
+        let (data, now) = (lock(&session.data), session.now());
+        data.scenes.iter().any(|scene| scene.fresh(now) && scene.look.hands.iter().any(|hand| shown(hand, scene.look.size)))
+    })
+}
+
+/// Why his picture model has no answer, for Sir: it is still on its way, or `otherwise`.
+fn wordless(tools: &ToolContext, why: &str, otherwise: &str) -> String {
+    tracing::info!("[camera] His picture model did not answer: {why}");
+    if eyes::there(&models(tools)) { otherwise.into() } else { "I'm getting the model that puts pictures into words, 668 megabytes. That takes a few minutes.".into() }
+}
+
+/// What Sir holds up, or with `text` what is written on it.
+async fn holding(session: &Session, tools: &ToolContext, text: bool) -> Result<String, String> {
+    let mut best: Option<(Sample, Option<Rect>)> = None;
+    for side in session.sides() {
+        let mut looks = session.look(side, Want { names: false, hands: Hands::All }, 3, true, Duration::from_millis(2500)).await;
+        let hand = |s: &Sample| s.scene.look.hands.iter().filter(|h| shown(h, s.scene.look.size)).max_by(|a, b| a.size().total_cmp(&b.size())).map(about);
+        let Some(last) = looks.pop() else { continue };
+        let part = hand(&last);
+        if part.is_some() || best.is_none() {
+            best = Some((last, part));
+        }
+        if part.is_some() {
+            break;
+        }
+    }
+    let (sample, hand) = best.ok_or("I have no picture right now.")?;
+    let size = sample.scene.look.size;
+    let whole = Rect::from_min_size(Pos2::ZERO, size);
+    // Something large hides the hand that holds it: then he looks at Sir.
+    let part = hand.or_else(|| sample.scene.person().map(|p| p.rect.expand2(p.rect.size() * 0.15))).unwrap_or(whole).intersect(whole);
+    let thing = held(&sample.things, part, hand.is_some());
+    let cfg = tools.config.snapshot();
+    if text {
+        let words = eyes::ask(&cfg, &models(tools), &sample.image, part, WRITTEN).await.map_err(|e| wordless(tools, &e, "I can't read it right now."))?;
+        return Ok(if words.to_lowercase().starts_with("nothing") { "I can't read anything on it. Hold it closer to the camera.".into() } else { format!("It says: {words}") });
+    }
+    let said = eyes::ask(&cfg, &models(tools), &sample.image, part, HELD).await.map_err(|e| wordless(tools, &e, "I can't tell what it is."));
+    let what = match &said {
+        // (Where something large hides the hand, what the detector is sure of counts too.)
+        Ok(answer) => plain(answer).or_else(|| thing.filter(|t| hand.is_none() && t.score > 0.6).map(|t| a(t.name))),
+        Err(_) => thing.map(|t| a(t.name)),
+    };
+    match what {
+        Some(what) => {
+            log::note("shown", &what);
+            lock(&session.data).tell(&format!("You showed me {what}."));
+            Ok(format!("That's {what}."))
+        }
+        None if hand.is_some() => said.map(|_| "Your hand is empty.".into()),
+        None if said.is_ok() => Ok("I can't see anything in your hands. Hold it up to the camera.".into()),
+        None => Err("I can't see your hand. Hold it up to the camera.".into()),
+    }
+}
+
+/// The thing the detector found in Sir's hand: small enough to be held, nearest to the middle.
+fn held(things: &[Thing], part: Rect, hand: bool) -> Option<&Thing> {
+    let reach = part.width() * if hand { 0.45 } else { 0.7 };
+    let fits = |t: &&Thing| t.name != vision::PERSON && t.score > 0.35 && !objects::WORN.contains(&t.name) && !objects::ABOUT.contains(&t.name) && part.contains(t.rect.center()) && t.rect.area() < part.area() && t.rect.center().distance(part.center()) < reach;
+    things.iter().filter(fits).max_by(|a, b| a.score.total_cmp(&b.score))
+}
+
+/// The model's answer as a thing: "The person is holding a blue mug." → "a blue mug". None: the
+/// hand is empty.
+fn plain(answer: &str) -> Option<String> {
+    let line = answer.lines().next().unwrap_or("").trim().trim_end_matches('.').trim();
+    let lower = line.to_lowercase();
+    if lower.is_empty() || ["nothing", "none", "empty", "an empty hand", "no object"].iter().any(|n| lower == *n || lower.starts_with(&format!("{n} "))) || lower.contains("hand is empty") || lower.contains("holding nothing") || lower.contains("not holding") {
+        return None;
+    }
+    let start = ["is holding up ", "is holding ", "are holding ", "holding up ", "holding "].iter().find_map(|h| lower.find(h).map(|i| i + h.len())).unwrap_or(0);
+    let thing = line.get(start..).unwrap_or(line).trim();
+    let first = thing.split(' ').next().unwrap_or("");
+    let article = matches!(&*first.to_lowercase(), "a" | "an" | "the" | "two" | "three" | "some" | "your" | "his" | "their");
+    // (The capital that begins his sentence goes, the one of a name stays: "a Nintendo Switch".)
+    let thing = if article || !thing.chars().skip(1).any(char::is_uppercase) { format!("{}{}", first.to_lowercase(), &thing[first.len()..]) } else { thing.to_string() };
+    Some(if article || thing.split(' ').count() > 3 { thing } else { a(&thing) })
+}
+
+/// A question the picture model answers.
+async fn answer(session: &Session, tools: &ToolContext, question: &str, room: bool) -> Result<String, String> {
+    for side in session.sides() {
+        let Some(sample) = session.look(side, Want::default(), 1, false, Duration::from_millis(2500)).await.pop() else { continue };
+        let size = sample.scene.look.size;
+        let whole = Rect::from_min_size(Pos2::ZERO, size);
+        if sample.scene.look.dark {
+            return Err("It's too dark to see anything.".into());
+        }
+        let person = sample.scene.person().or(sample.scene.look.people.first());
+        // (Nobody at the desk: he may stand where the room's camera sees him, if it is there.)
+        if person.is_none() && !room && side == FRONT && session.enabled[ROOM] && session.frame(ROOM).is_some() {
             continue;
         }
-        let objects = view.marks.iter().take(12).map(|m| if m.label == ME { "you" } else { m.label.as_str() }).collect::<Vec<_>>();
-        let names = if objects.is_empty() { "No confident detections yet".into() } else { objects.join(", ") };
-        lines.push(format!("{name} camera. {names}."));
+        let part = person.filter(|_| !room).map_or(whole, |p| p.rect.expand2(vec2(p.rect.width() * 0.4, p.rect.height() * 0.15)).intersect(whole));
+        let cfg = tools.config.snapshot();
+        return eyes::ask(&cfg, &models(tools), &sample.image, part, question).await.map_err(|e| wordless(tools, &e, "I can see you, but I can't put it into words right now."));
     }
-    if let Some(up) = snapshot.reading.standing {
-        lines.push(if up { "You're standing." } else { "You're sitting." }.into());
-    }
-    if let Some(on) = snapshot.reading.wearing {
-        lines.push(if on { "Your headset is on." } else { "Your headset is off." }.into());
-    }
-    lines.join(" ")
+    Err("I have no picture right now.".into())
 }
 
-pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, String> {
+/// Keeps a face, from several sides.
+async fn learn(session: &Session, name: &str) -> Result<String, String> {
+    let name = if name.is_empty() || name == ME { ME.to_string() } else { Profiles::name(name)? };
+    let mut profiles = lock(&session.profiles).clone();
+    let (mut views, mut trouble) = (0, None);
+    let until = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < until && views < 6 {
+        let mut looked = false;
+        for side in session.sides() {
+            let Some(sample) = session.look(side, Want { names: true, hands: Hands::None }, 1, false, Duration::from_millis(1500)).await.pop() else { continue };
+            looked = true;
+            let scene = &sample.scene;
+            let clear: Vec<usize> = (0..scene.look.people.len()).filter(|i| !scene.look.people[*i].print.is_empty()).collect();
+            let others: Vec<usize> = clear.iter().copied().filter(|i| Some(*i) != scene.sir).collect();
+            let who = if name == ME { scene.sir.filter(|i| clear.contains(i)).or(clear.first().copied().filter(|_| clear.len() == 1)) } else { others.first().copied().filter(|_| others.len() == 1).or(clear.first().copied().filter(|_| clear.len() == 1)) };
+            let Some(who) = who else {
+                if clear.len() > 1 {
+                    trouble = Some("I see more than one face. Show me one at a time.".to_string());
+                }
+                continue;
+            };
+            match profiles.add(&name, &scene.look.people[who].print) {
+                Ok(fresh) => views += usize::from(fresh),
+                Err(e) => trouble = Some(e),
+            }
+        }
+        if !looked {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    if views == 0 && !profiles.people.contains_key(&name) {
+        return Err(trouble.unwrap_or_else(|| "I can't see a face clearly. Look at the camera in good light.".into()));
+    }
+    profiles.save(&session.vault)?;
+    *lock(&session.profiles) = profiles;
+    Ok(if name == ME { "I'll know your face from now on.".into() } else { format!("I'll recognize {} from now on.", crate::kit_notes::capitalised(&name)) })
+}
+
+/// Answers from what he remembers, and from how long Sir has been sitting here.
+fn history(what: &str) -> String {
+    if what != "sitting" {
+        return log::answer(what, &log::entries(), chrono::Local::now());
+    }
+    let Some(session) = session() else { return OFF.into() };
+    let (now, data) = (session.now(), lock(&session.data));
+    let time = |since: u64| spoken_duration((now.saturating_sub(since) / 1000) as i64);
+    match (data.edges.reading(now).present, data.posture, data.here) {
+        (Some(false), ..) => "You're not in the room.".into(),
+        (_, Some((standing, since)), _) => format!("You've been {} for {}.", if standing { "standing" } else { "sitting" }, time(since)),
+        (_, None, Some(since)) => format!("You've been here for {}.", time(since)),
+        _ => "I haven't seen you long enough to say.".into(),
+    }
+}
+
+/// For a question while he is not watching: the cameras for a moment, and off again with the
+/// last question that needs them.
+struct Glance;
+
+static GLANCES: Mutex<usize> = Mutex::new(0);
+
+impl Glance {
+    fn new() -> Self {
+        *lock(&GLANCES) += 1;
+        Self
+    }
+}
+
+impl Drop for Glance {
+    fn drop(&mut self) {
+        let mut glances = lock(&GLANCES);
+        *glances -= 1;
+        if *glances == 0 && !is_open() && session().is_some_and(|s| !s.always.load(Ordering::Acquire)) {
+            end();
+        }
+    }
+}
+
+async fn glance(tools: &ToolContext) -> Result<(Arc<Session>, Glance), String> {
+    choose_webcam(tools).await?;
+    let after = Glance::new();
+    let session = start(tools, &Handle::current(), false)?;
+    // (The models load in a second or two; at the very first time they are fetched.)
+    let until = Instant::now() + Duration::from_secs(20);
+    loop {
+        if session.ready.load(Ordering::Acquire) && session.sides().iter().any(|side| session.frame(*side).is_some()) {
+            return Ok((session, after));
+        }
+        let (source, info) = {
+            let data = lock(&session.data);
+            (session.sides().iter().map(|side| data.source[*side].clone()).find(|s| s != "Connecting" && s != "Live"), data.info.clone())
+        };
+        session.wanted.store(true, Ordering::Release);
+        if let Some(why) = source.filter(|_| Instant::now() + Duration::from_secs(16) > until) {
+            return Err(why);
+        }
+        if Instant::now() > until || session.stop.is_cancelled() {
+            return Err(if session.ready.load(Ordering::Acquire) { "I get no picture from the camera.".into() } else { format!("I'm not ready to look yet. {info}") });
+        }
+        tokio::time::sleep(Duration::from_millis(60)).await;
+    }
+}
+
+/// With no camera chosen and one webcam on the PC, it is that one.
+async fn choose_webcam(tools: &ToolContext) -> Result<(), String> {
+    let vault = tools.pim.config().vault();
+    let setup = Setup::load(vault);
+    if setup.usb.is_some() || setup.tapo.is_some() {
+        return Ok(());
+    }
+    let found = tokio::task::spawn_blocking(crate::camera_feed::connected).await.unwrap_or_default();
+    match found.as_slice() {
+        [only] => {
+            let only = only.clone();
+            set(vault, |setup| setup.usb = Some(only))
+        }
+        [] => Err("I can't find a webcam on this PC.".into()),
+        _ => {
+            open();
+            Err("I found more than one webcam. Choose yours in Room camera.".into())
+        }
+    }
+}
+
+/// Whether another program can use the webcam while he watches.
+fn shared() -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::camera_feed::share::is_there();
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
+async fn share() -> Result<String, String> {
+    #[cfg(target_os = "linux")]
+    {
+        if !shared() {
+            crate::camera_feed::share::set_up().await?;
+        }
+        Ok(format!("Choose \"{}\" as the camera in Discord or any other program. We can both use it from now on.", crate::camera_feed::SHARED))
+    }
+    #[cfg(not(target_os = "linux"))]
+    Ok("Windows lets us both use the webcam. Just open it in the other program.".into())
+}
+
+pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("");
     if !tools.caller.is_sir() {
         return Err("Only the owner can use Room camera.".into());
@@ -880,39 +1243,115 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
         open();
         return Ok("Room camera is open.".into());
     }
+    if action == "gesture_list" {
+        return Ok(TELL.into());
+    }
     if crate::smart_home::guarded() {
         return Ok(crate::tools::NOT_CARRIED_OUT.into());
     }
     let target = args["target"].as_str().unwrap_or("").trim().to_lowercase();
-    let target = subject(&target);
+    let target = words::subject(&target);
     let vault = tools.pim.config().vault();
+    let rt = Handle::current();
     match action {
         "stop" => {
-            stop();
+            end();
+            set(vault, |setup| setup.always = false)?;
             return Ok("I've stopped watching.".into());
         }
-        "watch" | "preview" => {
-            open();
-            let result = start(tools, rt)?;
-            if let Some(session) = lock(&SESSION).as_ref() {
-                lock(&session.data).overview = args["overview"].as_bool().unwrap_or(false);
+        "watch" => {
+            choose_webcam(tools).await?;
+            let already = session().is_some_and(|s| s.always.load(Ordering::Acquire));
+            set(vault, |setup| setup.always = true)?;
+            start(tools, &rt, true)?;
+            return Ok(match (already, Setup::load(vault).usb.is_some() && !shared()) {
+                (true, _) => "I'm watching already.",
+                (_, false) => "I'm watching.",
+                _ => "I'm watching. Shall I share your camera with Discord as well?",
             }
-            return Ok(result);
+            .into());
+        }
+        "preview" => {
+            choose_webcam(tools).await?;
+            open();
+            let session = start(tools, &rt, Setup::load(vault).always)?;
+            lock(&session.data).overview = args["overview"].as_bool().unwrap_or(false);
+            return Ok("Here is what I see.".into());
         }
         "hide" => {
-            OPEN.store(false, Ordering::Release);
-            crate::gui::refresh();
-            return Ok(if watching() { "Preview hidden. I'm still watching." } else { "Preview hidden." }.into());
+            close();
+            return Ok(if watching() { "Hidden. I'm still watching." } else { "Hidden." }.into());
         }
         "status" => {
-            return Ok(match preview() {
-                None => OFF.into(),
-                Some(v) => format!("{}. {}. {}", v.mode, v.views.iter().flatten().map(|view| view.status.as_str()).collect::<Vec<_>>().join(", "), v.info),
-            })
+            let Some(session) = session() else { return Ok(OFF.into()) };
+            let data = lock(&session.data);
+            let trouble: Vec<&str> = session.sides().into_iter().map(|side| data.source[side].as_str()).filter(|s| *s != "Live").collect();
+            return Ok(if trouble.is_empty() { "Yes, I'm watching.".into() } else { format!("I'm trying to. {}.", trouble.join(". ").trim_end_matches('.')) });
         }
-        "describe" => return Ok(preview().as_ref().map(describe).unwrap_or_else(|| OFF.into())),
+        "gestures" => {
+            let on = args["on"].as_bool().unwrap_or(true);
+            set(vault, |setup| setup.hands_off = !on)?;
+            return Ok(if !on {
+                "Your hands no longer steer the PC.".into()
+            } else if watching() {
+                "Hold your open palm up to the camera, and your hand steers the PC.".into()
+            } else {
+                "Hand control is on, but I'm not watching. Shall I start watching?".to_string()
+            });
+        }
+        "videos" => {
+            let on = args["on"].as_bool().unwrap_or(true);
+            set(vault, |setup| setup.plays_on = !on)?;
+            return Ok(match (on, watching()) {
+                (false, _) => "Your videos play on when you leave the room.",
+                (true, true) => "I'll pause your video when you leave the room.",
+                (true, false) => "I'll pause your video when you leave the room, but for that I have to see you. Shall I start watching?",
+            }
+            .into());
+        }
+        "history" => return Ok(history(target)),
+        "forget" => {
+            log::clear();
+            let session = session();
+            match &session {
+                Some(session) => {
+                    let mut data = lock(&session.data);
+                    data.news.clear();
+                    data.objects.clear(vault);
+                }
+                None => objects::Objects::default().clear(vault),
+            }
+            return Ok("I've forgotten what I saw.".into());
+        }
+        "unlearn" => {
+            forget(vault, target)?;
+            return Ok(if target == ME { "I've forgotten your face.".into() } else { format!("I've forgotten the face of {}.", crate::kit_notes::capitalised(target)) });
+        }
+        "share" => return share().await,
+        "fingers" | "holding" | "look" | "people" | "describe" | "learn" => {
+            let (session, _after) = glance(tools).await?;
+            if matches!(action, "fingers" | "holding") {
+                *lock(&ASKED) = Some((Instant::now(), args.clone()));
+            }
+            return match action {
+                "fingers" => fingers(&session).await,
+                "holding" => holding(&session, tools, target == "text").await,
+                "learn" => learn(&session, target).await,
+                "look" => answer(&session, tools, args["question"].as_str().unwrap_or("What do you see? Answer in one or two short sentences."), target == "room").await,
+                _ => {
+                    // (A session that has just begun has no steady reading yet.)
+                    for side in session.sides() {
+                        session.look(side, Want::default(), if session.now() < 5000 { 5 } else { 1 }, action == "describe", Duration::from_millis(4000)).await;
+                    }
+                    let shown = session.shown.load(Ordering::Acquire);
+                    let preview = preview();
+                    session.shown.store(shown, Ordering::Release);
+                    Ok(preview.as_ref().map(if action == "describe" { describe } else { people }).unwrap_or_else(|| OFF.into()))
+                }
+            };
+        }
         "recall" if objects::known(target) => {
-            if let Some(session) = lock(&SESSION).clone() {
+            if let Some(session) = session() {
                 let data = lock(&session.data);
                 let mut current = objects::Objects::default();
                 let (line, _) = current.locate(&data.scenes, target, session.now());
@@ -922,18 +1361,24 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
             return Ok(objects::Objects::load(vault).recall(target));
         }
         "clear_locations" => {
-            if let Some(session) = lock(&SESSION).clone() { lock(&session.data).objects.clear(vault); }
-            else { objects::Objects::default().clear(vault); }
+            match session() {
+                Some(session) => lock(&session.data).objects.clear(vault),
+                None => objects::Objects::default().clear(vault),
+            }
             return Ok("I've forgotten the last object locations.".into());
         }
-        "recall" | "locate" if !objects::known(target) => return Err("Choose a supported object, such as a mouse, keyboard, phone or cup.".into()),
+        "recall" | "locate" if !objects::known(target) => return Err("I don't know that by sight, Sir.".into()),
         "locate" | "follow" | "find" if objects::known(target) => {
+            choose_webcam(tools).await?;
             open();
-            start(tools, rt)?;
+            start(tools, &rt, Setup::load(vault).always)?;
         }
         _ => {}
     }
-    let live = lock(&SESSION).clone().ok_or(OFF)?;
+    let live = session().ok_or(OFF)?;
+    if matches!(action, "aim" | "follow" | "find") && live.enabled == [false, true] && lock(&live.data).blocked && !objects::known(target) {
+        return Err("This webcam has no motor, so I can't turn it. I still see everything in front of it.".into());
+    }
     let mut data = lock(&live.data);
     let mode = match action {
         "manual" => Mode::Manual,
@@ -941,9 +1386,9 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
         "aim" if ["left", "right", "up", "down"].contains(&target) => Mode::Manual,
         "find" | "follow" if !target.is_empty() => {
             let known = target == ME
-                || vision::CLASSES.contains(&target)
+                || objects::known(target)
                 || data.scenes[live.primary].marks.iter().any(|m| m.matches(target))
-                || Profiles::load(tools.pim.config().vault()).people.contains_key(target);
+                || lock(&live.profiles).people.contains_key(target);
             if !known {
                 return Err("Choose a visible numbered person, a learned name or a supported object.".into());
             }
@@ -973,10 +1418,10 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
                 _ => (0, -10),
             };
             data.aim(x, y, live.now());
-            format!("Requested a move {target}.")
+            format!("Looking {target}.")
         }
         "locate" => format!("Looking for the {target}. I'll mark it in the clearest camera view."),
-        "follow" if target == ME => "I'll follow you when I recognize you.".into(),
+        "follow" if target == ME => "I'll follow you.".into(),
         "follow" => format!("I'll follow {target} when it's in view."),
         "find" => format!("Looking for {target}."),
         _ => "Tracking stopped. I'm still watching.".into(),
@@ -986,4 +1431,4 @@ pub fn run(tools: &ToolContext, rt: &Handle, args: &Value) -> Result<String, Str
 
 #[cfg(test)]
 #[path = "room_camera_tests.rs"]
-mod tests;
+pub(crate) mod tests;

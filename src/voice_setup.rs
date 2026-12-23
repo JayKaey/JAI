@@ -52,9 +52,9 @@ impl Outcome {
     pub fn spoken(&self) -> String {
         let mut line = String::from("Thank you, Sir.");
         if self.print && self.lock {
-            line.push_str(" I know your voice now and answer to you alone, and I keep learning it as you speak. Say \"listen to everyone\" to change that.");
+            line.push_str(" I know your voice now and answer to you alone, and I keep learning it as you speak.");
         } else if self.print {
-            line.push_str(" I know your voice now: say \"only obey me\" whenever I should answer to you alone.");
+            line.push_str(" I know your voice now.");
         } else if let Some(why) = &self.no_print {
             line.push_str(&format!(" I could not take a print of your voice: {why}."));
         }
@@ -347,9 +347,9 @@ pub fn show(ctx: &egui::Context, mic: f32) {
                 };
                 say(
                     if o.print && o.lock {
-                        "I know your voice now and answer to you alone. Say \u{201C}listen to everyone\u{201D} to change that.".to_string()
+                        "I know your voice now and answer to you alone.".to_string()
                     } else if o.print {
-                        "I know your voice now. Say \u{201C}only obey me\u{201D} and I answer to you alone.".to_string()
+                        "I know your voice now.".to_string()
                     } else {
                         format!("No voice print: {}.", o.no_print.clone().unwrap_or_else(|| "the lines were too short".into()))
                     },
@@ -466,9 +466,10 @@ mod tests {
         finished(Outcome { print: true, ..Outcome::default() });
         assert!(lock(&SETUP).as_ref().unwrap().outcome.as_ref().unwrap().print);
         let all = Outcome { spellings: vec!["jey".into()], gate: Some((3.0, 1.8)), soft: Vec::new(), print: true, lock: false, no_print: None };
-        assert!(all.spoken().contains("only obey me") && all.spoken().contains("\"jey\"") && all.spoken().contains("opened my ears"));
+        assert!(all.spoken().contains("I know your voice now.") && all.spoken().contains("\"jey\"") && all.spoken().contains("opened my ears"));
+        let all_said = all.spoken();
         let locked = Outcome { lock: true, ..all };
-        assert!(locked.spoken().contains("answer to you alone") && locked.spoken().contains("listen to everyone") && !locked.spoken().contains("only obey me"));
+        assert!(locked.spoken().contains("answer to you alone") && !all_said.contains("answer to you alone"));
         cancel();
         assert!(!active());
     }

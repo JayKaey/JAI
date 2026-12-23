@@ -1116,7 +1116,7 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
             if planned.is_empty() {
                 return Ok(match awake {
                     Some(awake) => say(format!("Nothing is scheduled, but {awake}."), format!("Nothing is scheduled, Sir, but {awake}.")),
-                    None => say("Nothing is scheduled. Say, for example: \"close the board at 18:30\".", "Nothing is scheduled, Sir."),
+                    None => say("Nothing is scheduled.", "Nothing is scheduled, Sir."),
                 });
             }
             waiting(|w| w.listed = Some(Instant::now()));

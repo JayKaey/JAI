@@ -83,8 +83,8 @@ pub(crate) async fn order(ctx: &ToolContext, action: &str) -> Result<String, Str
         .ok()
         .flatten()
         .filter(|t| t.playing && !t.title.trim().is_empty())
-        .ok_or("Play the song in a music player first, then ask me to export it.")?;
-    let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("I need FFmpeg to export a video. Say “install the media tools”.")?;
+        .ok_or("Play the song in a music player first.")?;
+    let ffmpeg = crate::features::find_tool("ffmpeg").ok_or("I need FFmpeg to export a video, and it is not installed.")?;
     let dir = crate::study_assistant::downloads_dir().unwrap_or_else(|| crate::features::user_folder("Downloads"));
     let style = ctx.config.read(|c| {
         let i = &c.interface;
