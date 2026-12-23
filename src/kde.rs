@@ -161,10 +161,10 @@ pub fn screenshot(shot: &Shot) -> Result<image::RgbaImage, String> {
     kwin_shot(shot, true).or_else(|kwin| spectacle(shot).map_err(|spectacle| format!("{kwin}; {spectacle}")))
 }
 
-/// Every monitor as KWin composes it, his own windows in the picture. Where KWin draws nothing,
-/// the picture is clear.
-pub fn composed() -> Result<image::RgbaImage, String> {
-    kwin_shot(&Shot::Workspace, false).or_else(|kwin| spectacle(&Shot::Workspace).map_err(|spectacle| format!("{kwin}; {spectacle}")))
+/// The same as it looks, his own windows in the picture. Where KWin draws nothing, the picture is
+/// clear.
+pub fn as_shown(shot: &Shot) -> Result<image::RgbaImage, String> {
+    kwin_shot(shot, false).or_else(|kwin| spectacle(shot).map_err(|spectacle| format!("{kwin}; {spectacle}")))
 }
 
 fn kwin_shot(shot: &Shot, without_me: bool) -> Result<image::RgbaImage, String> {

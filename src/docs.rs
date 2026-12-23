@@ -190,7 +190,7 @@ pub fn start(stop: tokio_util::sync::CancellationToken) {
             if let Some(conn) = open() {
                 let rest = || {
                     std::thread::sleep(Duration::from_millis(40));
-                    while crate::hud_feel::game_in_front() && !stop.is_cancelled() {
+                    while crate::hud_feel::game_on_screen() && !stop.is_cancelled() {
                         std::thread::sleep(Duration::from_secs(20));
                     }
                 };

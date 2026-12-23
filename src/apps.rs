@@ -554,6 +554,13 @@ pub async fn open(name: &str, args: &[String]) -> Result<String, String> {
         info!("[TOOL] '{label}' taken as {} (the installed {kind})", entry.name);
         return Ok(if said.starts_with("Opened") { format!("Opened {}: the {kind} installed here.", entry.name) } else { said });
     }
+    // An app that calls itself something else but says it is for that ("start Roblox": Sober).
+    let q = query.clone();
+    if let Some(entry) = tokio::task::spawn_blocking(move || crate::appindex::made_for(&q)).await.ok().flatten() {
+        let said = opened(&entry.name, &entry.keys, launch_entry(&entry, args)).await?;
+        info!("[TOOL] '{label}' taken as {} (its menu entry says so)", entry.name);
+        return Ok(if said.starts_with("Opened") { format!("Opened {}, for {label}.", entry.name) } else { said });
+    }
     // Nothing by that name: the closest installed name is suggested, not started ("open teams" → Steam).
     let q = query.clone();
     let closest = tokio::task::spawn_blocking(move || crate::appindex::nearest(&q)).await.ok().flatten();
@@ -628,13 +635,18 @@ fn guess<T>(query: &str, installed: impl Fn(&str) -> Option<T>) -> Option<(&'sta
     apps.iter().find_map(|app| installed(app)).map(|entry| (*kind, entry))
 }
 
-/// The answer when no app has that name: the closest one only as a suggestion, never launched;
-/// it starts when Sir says its name himself (Sir, 2026-11-15).
+/// The answer when no app has that name: the closest one only as a suggestion, never launched
+/// (Sir, 2026-11-15); it starts when he says yes or its name.
 pub(crate) fn not_found(label: &str, closest: Option<&str>) -> String {
     match closest {
-        Some(name) => format!("No {label} here, Sir. The closest is {name}.\nAsk Sir which app he meant; open one only when he names it himself."),
+        Some(name) => format!("No {label} here, Sir. The closest is {name}. Shall I open it?\nOpen it only when Sir says yes or names it himself."),
         None => format!("I could not find an application called '{label}' on this machine."),
     }
+}
+
+/// The app such an answer suggests.
+pub(crate) fn suggested(answer: &str) -> Option<&str> {
+    answer.lines().next()?.split_once(" here, Sir. The closest is ")?.1.strip_suffix(". Shall I open it?")
 }
 
 const HOME_PAGE: &str = "https://www.google.com";
@@ -909,7 +921,15 @@ pub(crate) fn spawn_detached(program: &str, args: &[String]) -> Result<(), Strin
         return if status.success() { Ok(()) } else { Err("hyprctl exec failed".into()) };
     }
 
-    let mut child = Command::new(program)
+    // (In a scope of its own where systemd runs the session: started bare it lived in his own
+    // unit, and restarting or stopping him took Sir's game or browser along. An address with a "$"
+    // goes without one: systemd-run 258 puts a variable in its place, and 253 has no option that stops it.)
+    let scoped = !args.iter().any(|a| a.contains('$')) && std::env::var_os("XDG_RUNTIME_DIR").is_some_and(|dir| Path::new(&dir).join("systemd/private").exists()) && which("systemd-run").is_some();
+    let mut command = Command::new(if scoped { "systemd-run" } else { program });
+    if scoped {
+        command.args(["--user", "--scope", "--quiet", "--collect", "--slice=app.slice", "--", program]);
+    }
+    let mut child = command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
@@ -918,7 +938,7 @@ pub(crate) fn spawn_detached(program: &str, args: &[String]) -> Result<(), Strin
         .spawn()
         .map_err(|e| format!("{program}: {e}"))?;
     // A launcher that exits immediately with an error means "not really there".
-    std::thread::sleep(Duration::from_millis(150));
+    std::thread::sleep(Duration::from_millis(200));
     match child.try_wait() {
         Ok(Some(status)) if !status.success() => Err(format!("{program} exited with {status}")),
         _ => Ok(()),

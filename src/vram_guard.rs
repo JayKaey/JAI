@@ -404,22 +404,42 @@ fn detect_game(sys: &mut GameScan, games: &[String]) -> Option<String> {
 #[cfg(target_os = "linux")]
 type GameScan = Option<u32>;
 
+/// The game process `pid` is, if it is one.
+#[cfg(target_os = "linux")]
+fn game_of(pid: u32, games: &[String]) -> Option<String> {
+    let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
+    let name = std::fs::read_to_string(dir.join("comm")).ok()?;
+    let exe = std::fs::read_link(dir.join("exe")).unwrap_or_default();
+    game_title(&exe.to_string_lossy(), name.trim(), games).or_else(|| {
+        let program = exe.file_name().unwrap_or_default().to_string_lossy();
+        if !program.is_empty() && !program.starts_with("wine") && program != "java" && !program.ends_with(".exe") {
+            return None;
+        }
+        let args = std::fs::read(dir.join("cmdline")).ok()?;
+        linux_command(&program, &args, games)
+    })
+}
+
+#[cfg(windows)]
+fn game_of(pid: u32, games: &[String]) -> Option<String> {
+    let path = crate::win32::process_path(pid)?;
+    game_title(&path, path.rsplit('\\').next().unwrap_or_default(), games)
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn game_of(_: u32, _: &[String]) -> Option<String> {
+    None
+}
+
+/// Whether process `pid` (a window's) is a game's.
+pub fn is_game_process(pid: u32) -> bool {
+    let games = guard().config.game_processes.clone();
+    game_of(pid, &games).is_some()
+}
+
 #[cfg(target_os = "linux")]
 fn detect_game(last: &mut GameScan, games: &[String]) -> Option<String> {
-    let check = |pid| {
-        let dir = std::path::PathBuf::from(format!("/proc/{pid}"));
-        let name = std::fs::read_to_string(dir.join("comm")).ok()?;
-        let exe = std::fs::read_link(dir.join("exe")).unwrap_or_default();
-        let title = game_title(&exe.to_string_lossy(), name.trim(), games).or_else(|| {
-            let program = exe.file_name().unwrap_or_default().to_string_lossy();
-            if !program.is_empty() && !program.starts_with("wine") && program != "java" && !program.ends_with(".exe") {
-                return None;
-            }
-            let args = std::fs::read(dir.join("cmdline")).ok()?;
-            linux_command(&program, &args, games)
-        })?;
-        Some((pid, title))
-    };
+    let check = |pid| Some((pid, game_of(pid, games)?));
     let (pid, title) = last.take().and_then(check).or_else(|| {
         std::fs::read_dir("/proc").ok()?.flatten().filter_map(|entry| entry.file_name().to_str()?.parse::<u32>().ok()).find_map(check)
     })?;

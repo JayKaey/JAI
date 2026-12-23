@@ -154,6 +154,10 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   pauses, speech recognition runs at normal priority on four threads, the HUD draws at most 30
   frames a second). He never changes another program's volume by himself. Linux reads
   PipeWire's recording streams through `pactl`, Windows the capture sessions.
+- **Mute me in Discord.** "Mute me in Discord", "mute me in the game" or just "mute me" ("schalte
+  mich in Discord stumm") mutes what that program records and nothing else: he still hears you, and
+  the program's own mute button does not change. "Unmute me" ends it, and so does the end of the
+  call. "Mute my mic" without a place is his own ear: he stops listening.
 - **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
   and nothing when nothing did. "Go on" / "weiter" resumes a reply you cut off.
 - **Fewer Sirs.** A reply no longer ends with Sir when one of the last two did.
@@ -388,6 +392,10 @@ the card for it (the first answer after that takes longer while they load again)
 neither ever about him; "move Discord to another monitor" takes it to the next one. A window he
 opens or moves goes where it covers none of the others (on a full monitor, where it covers the
 least), and a moved one slides there quickly instead of jumping.
+
+"Take a screenshot" ("mach einen Screenshot") keeps a picture of the monitor you are using in
+Pictures/Screenshots; add "of this window", "of my second monitor" or "of everything". His own
+windows are in it on Linux; Windows leaves them out.
 
 JAI starts with an empty HUD. "Open that widget again next time" keeps one for the next
 start; "bring back my windows" reopens what was open last, also after a restart.
@@ -2229,6 +2237,35 @@ what is left, and the disk map is offered.
 Every block of a report on the board has a right-click menu (copy, pin, maximize, export to
 Markdown or JSON, close), and new windows are placed so that they never open on each other or
 on the core.
+
+## Games
+
+Beside a game J.A.I. gives way without going quiet. Behind a fullscreen game his board draws a few
+frames a second at most and only the small orb moves, by itself; seen on another monitor he draws
+at most 30. While a game runs, talk near the microphone is first heard by the small Whisper model on
+the processor (`stt.rs`, the scout). Only what may be meant for him, a sentence with something like
+his name in it or the answer to a question of his, goes to the large model on the graphics card, so
+orders are understood as well as without a game. A document index waits while a game is on a screen.
+
+"How are my frames?" ("wie viele FPS habe ich?") counts the game's pictures for two seconds and
+tells the frame rate and the slowest hundredth. "Why is my game lagging?" ("warum ruckelt mein
+Spiel?") adds what holds it back and what helps: the card's memory (and which program holds how much
+of it), heat, the PC's memory, another program on the processor, the card or the processor
+themselves, or a frame limit. "How did my game run?" tells the last session beside the ones before
+it. The frames are read from the X server's Present events (`frames.rs`), so nothing is put into the
+game; Windows shows them to administrators only, and there he only names what holds the game back.
+
+"Does Elden Ring run on Linux?" ("läuft Fortnite unter Linux?") asks Steam for a Linux version,
+ProtonDB for its players' verdict and Are We Anti-Cheat Yet for whether its anti-cheat allows Linux.
+Only the game's name and its Steam number go out.
+
+"Let's play chess" ("lass uns Schach spielen", "play chess on hard as black") opens a board. Say the
+move ("knight to f3", "pawn takes d5", "castle short", "Springer auf f3", "d2" when he asks which
+piece), click it or drag the piece. "Give me a hint", "take my move back", "make it harder", "whose
+move is it?" and "I resign" do what they say. While it is your turn a legal move needs no name in
+front of it, for ten minutes after the last one. A click on the last rank makes a queen; say
+"e8 becomes a knight" for another piece. The engine is his own (`chess.rs`): it thinks up to a second
+on the processor, a third of that beside a game. One game is kept, across a restart too.
 
 ## Everyday helpers
 

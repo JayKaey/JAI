@@ -697,9 +697,10 @@ mod imp {
         }
     }
 
-    /// The programs recording from a microphone right now (an active capture session).
-    pub fn capture_apps() -> Result<Vec<String>, String> {
-        let mut out: Vec<String> = Vec::new();
+    /// The programs recording from a microphone right now (an active capture session), each with
+    /// its session's volume.
+    fn recording() -> Result<Vec<(AppSession, ISimpleAudioVolume)>, String> {
+        let mut out = Vec::new();
         for device in endpoints(eCapture)? {
             // SAFETY: interfaces come from the enumerations above.
             unsafe {
@@ -711,14 +712,34 @@ mod imp {
                         continue;
                     }
                     let Ok(control2) = control.cast::<IAudioSessionControl2>() else { continue };
-                    let name = crate::win32::process_path(control2.GetProcessId().unwrap_or(0)).and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string())).unwrap_or_default();
-                    if !name.is_empty() && !out.contains(&name) {
-                        out.push(name);
+                    let pid = control2.GetProcessId().unwrap_or(0);
+                    let name = crate::win32::process_path(pid).and_then(|p| std::path::Path::new(&p).file_stem().map(|s| s.to_string_lossy().to_string())).unwrap_or_default();
+                    let Ok(volume) = control.cast::<ISimpleAudioVolume>() else { continue };
+                    if !name.is_empty() {
+                        let muted = volume.GetMute().map(|m| m.as_bool()).unwrap_or(false);
+                        out.push((AppSession { name, pid, level: 1.0, muted, labels: Vec::new() }, volume));
                     }
                 }
             }
         }
         Ok(out)
+    }
+
+    pub fn recorders() -> Result<Vec<AppSession>, String> {
+        Ok(recording()?.into_iter().map(|(session, _)| session).collect())
+    }
+
+    /// Mutes or unmutes what `app` records. (Windows keeps no name to forget it by: None.)
+    pub fn mute_recording(app: &str, muted: bool) -> Result<Option<String>, String> {
+        for (_, volume) in recording()?.iter().filter(|(s, _)| s.name.eq_ignore_ascii_case(app)) {
+            // SAFETY: the volume comes from the enumeration above, on this same thread.
+            unsafe { volume.SetMute(BOOL::from(muted), std::ptr::null()) }.map_err(err)?;
+        }
+        Ok(None)
+    }
+
+    pub fn forget_mute(_known: &str) -> Result<(), String> {
+        Err("Windows keeps it until the program records again".into())
     }
 
     fn device_of(app: &str, flow: EDataFlow) -> Result<Option<String>, String> {
@@ -1169,21 +1190,42 @@ mod imp {
     }
 
     /// The programs recording from a microphone right now (a source output that is not paused).
-    pub fn capture_apps() -> Result<Vec<String>, String> {
-        Ok(capture_in(&items("source-outputs")?))
+    pub fn recorders() -> Result<Vec<AppSession>, String> {
+        Ok(recording_in(&items("source-outputs")?))
     }
 
-    pub(super) fn capture_in(outputs: &[Value]) -> Vec<String> {
-        let mut out: Vec<String> = Vec::new();
-        for o in outputs.iter().filter(|o| o["corked"].as_bool() != Some(true)) {
-            let p = &o["properties"];
-            if let Some(name) = p["application.process.binary"].as_str().or_else(|| p["application.name"].as_str()) {
-                if !out.iter().any(|n| n == name) {
-                    out.push(name.to_string());
-                }
-            }
+    pub(super) fn recording_in(outputs: &[Value]) -> Vec<AppSession> {
+        streams(outputs, "source").into_iter().filter(|s| !s.corked).map(|s| s.session).collect()
+    }
+
+    /// Mutes or unmutes what `app` records. What the sound server knows the recording by
+    /// (`forget_mute`), where it has such a name.
+    pub fn mute_recording(app: &str, muted: bool) -> Result<Option<String>, String> {
+        let outputs = items("source-outputs")?;
+        let mut known = None;
+        for s in streams(&outputs, "source").iter().filter(|s| s.session.name.eq_ignore_ascii_case(app)) {
+            pactl(&["set-source-output-mute", &s.index.to_string(), mute_arg(muted)])?;
+            let p = outputs.iter().find(|o| o["index"].as_u64() == Some(s.index)).map(|o| &o["properties"]);
+            known = known.or(p.and_then(|p| ["application.id", "application.name"].iter().find_map(|k| Some(format!("{k}={}", p[*k].as_str()?)))));
         }
-        out
+        Ok(known)
+    }
+
+    /// WirePlumber keeps a recording's mute for the next one of the same name, so a call muted
+    /// here would leave Sir silent in the next one, with nothing to show for it. A recording of
+    /// that name (`known`), thrown away and gone in half a second, is unmuted in its place.
+    pub fn forget_mute(known: &str) -> Result<(), String> {
+        let mut stand_in = Command::new("parecord").arg(format!("--property={known}")).args(["--raw", "/dev/null"]).spawn().map_err(|e| format!("parecord: {e}"))?;
+        let pid = stand_in.id().to_string();
+        let index = (0..20).find_map(|_| {
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            items("source-outputs").ok()?.iter().find(|o| o["properties"]["application.process.id"].as_str() == Some(pid.as_str())).and_then(|o| o["index"].as_u64())
+        });
+        let done = index.ok_or_else(|| "the stand-in recording did not start".to_string()).and_then(|i| pactl(&["set-source-output-mute", &i.to_string(), "0"]));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let _ = stand_in.kill();
+        let _ = stand_in.wait();
+        done.map(|_| ())
     }
 
     /// (process name, pid) of every app whose stream is playing (not paused) right now.
@@ -2436,9 +2478,31 @@ pub async fn app_input_device(app: &str) -> Option<String> {
     com(move || imp::input_device_of(&app)).await.ok().flatten()
 }
 
-/// The programs recording from a microphone right now (empty when unknown).
-pub async fn capture_apps() -> Vec<String> {
-    com(imp::capture_apps).await.unwrap_or_default()
+/// The programs recording from a microphone right now (None when unknown).
+pub async fn recorders() -> Option<Vec<AppSession>> {
+    com(imp::recorders).await.ok()
+}
+
+/// Of `recorders`, the one Sir named.
+pub fn named_among<'a>(recorders: &'a [AppSession], app: &str) -> Option<&'a AppSession> {
+    let wanted = targets(app);
+    recorders.iter().find(|s| session_matches(s, &wanted))
+}
+
+/// How a program is called aloud.
+pub fn called(session: &str) -> String {
+    display_name(session)
+}
+
+/// Mutes or unmutes what `app` records, for it alone; what `forget_mute` knows it by.
+pub async fn mute_recording(app: &str, muted: bool) -> Result<Option<String>, String> {
+    let app = app.to_string();
+    com(move || imp::mute_recording(&app, muted)).await
+}
+
+/// The mute goes with the recording it was made for, not over to the program's next one.
+pub async fn forget_mute(known: String) -> Result<(), String> {
+    com(move || imp::forget_mute(&known)).await
 }
 
 /// Windows' default microphone as the mixer reads it.
@@ -3147,9 +3211,10 @@ mod tests {
         let json = r#"[{"index":3,"corked":false,"properties":{"application.name":"WEBRTC VoiceEngine","application.process.binary":"discord"}},
             {"index":4,"corked":true,"properties":{"application.process.binary":"zoom"}},
             {"index":5,"corked":false,"properties":{"application.name":"Firefox"}},
-            {"index":6,"corked":false,"properties":{"application.process.binary":"discord"}}]"#;
+            {"index":6,"corked":false,"mute":true,"properties":{"application.process.binary":"obs"}}]"#;
         let list: Vec<serde_json::Value> = serde_json::from_str(json).unwrap();
-        assert_eq!(imp::capture_in(&list), vec!["discord".to_string(), "Firefox".to_string()], "paused streams and repeats do not count");
+        let found: Vec<(String, bool)> = imp::recording_in(&list).into_iter().map(|s| (s.name, s.muted)).collect();
+        assert_eq!(found, [("discord".to_string(), false), ("Firefox".to_string(), false), ("obs".to_string(), true)], "a paused stream does not count");
     }
 
     #[cfg(not(windows))]

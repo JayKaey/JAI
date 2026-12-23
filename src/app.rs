@@ -171,6 +171,11 @@ struct Inner {
     /// Incremented whenever Sir starts speaking (an utterance whose epoch moved on while it was
     /// being transcribed is not finished yet).
     speech_epoch: AtomicU64,
+    /// The newest speech (its epoch) known to be for him before all its words are: he waits for
+    /// an answer, or the scout heard his name in the first of them. And the newest the scout has
+    /// looked at for it.
+    his_speech: AtomicU64,
+    scouted: AtomicU64,
     carry: Mutex<Option<Carry>>,
     carry_seq: AtomicU64,
     /// Audio of an unfinished sentence (see `CarryAudio`).
@@ -278,6 +283,8 @@ impl Jai {
                 shutdown,
                 quitting: AtomicBool::new(false),
                 speech_epoch: AtomicU64::new(0),
+                his_speech: AtomicU64::new(0),
+                scouted: AtomicU64::new(0),
                 carry: Mutex::new(None),
                 carry_seq: AtomicU64::new(0),
                 carry_audio: Mutex::new(None),
@@ -1008,7 +1015,10 @@ impl Jai {
                 crate::speech_gate::sir_speaks();
                 crate::lyric_ear::sir_speaks();
                 crate::mind_activity::chain(&["ears.rs", "vad.rs"]);
-                self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel);
+                let epoch = self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel) + 1;
+                if ptt || barge_in || self.awaits_words() {
+                    self.inner.his_speech.store(epoch, Ordering::Release);
+                }
                 // Sir is speaking: the desktop and the media session are read now, so the turn
                 // that follows finds them in memory.
                 crate::hyper_cortex::prefetch_context();
@@ -1101,12 +1111,13 @@ impl Jai {
             return;
         }
         let samples = pcm.len();
-        let Some((called_off, reply)) = self.inner.stt.transcribe_ahead(pcm, speech_ms) else { return };
+        let called_off = Arc::new(AtomicBool::new(false));
         let (ready, transcript) = tokio::sync::watch::channel(None);
-        *self.inner.head_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(HeadStart { samples, speech_ms, at: Instant::now(), called_off, transcript });
+        *self.inner.head_start.lock().unwrap_or_else(|e| e.into_inner()) = Some(HeadStart { samples, speech_ms, at: Instant::now(), called_off: Arc::clone(&called_off), transcript });
+        let his = self.known_his(self.inner.speech_epoch.load(Ordering::Acquire));
         let app = self.clone();
         tokio::spawn(async move {
-            let result = reply.await.unwrap_or_else(|_| Err("speech recognition worker stopped".to_string()));
+            let result = app.hear_sparing(pcm, speech_ms, his, called_off).await;
             if let Ok(t) = &result {
                 if app.live_words_wanted() {
                     crate::hud_lines::heard(&t.text);
@@ -1120,18 +1131,94 @@ impl Jai {
         });
     }
 
-    /// Whether Sir's words are shown while he speaks: the setting is on and no game is in front
+    /// The words of a clip. Beside a game, speech that is not known to be for him (`his`) is
+    /// heard by the scout on the processor first (`stt::start_scout`), and only where it may be
+    /// for him does the good ear on the card hear it: the frames stay the game's.
+    async fn hear_sparing(&self, pcm: Vec<f32>, speech_ms: u32, his: bool, called_off: Arc<AtomicBool>) -> Result<crate::stt::Transcript, String> {
+        let stt = &self.inner.stt;
+        if !his && stt.scouts() {
+            match stt.scout(pcm.clone(), speech_ms, Some(Arc::clone(&called_off))).await {
+                Ok(t) if !t.text.is_empty() && !self.may_be_his(&t.text) => return Ok(t),
+                _ if called_off.load(Ordering::Acquire) => return Err(crate::stt::CALLED_OFF.into()),
+                _ => {}
+            }
+        }
+        stt.transcribe_ahead(pcm, speech_ms, called_off).await
+    }
+
+    /// Whether this speech is known to be for him, or is the rest of an order he holds back.
+    fn known_his(&self, epoch: u64) -> bool {
+        self.inner.his_speech.load(Ordering::Acquire) == epoch || self.has_carry()
+    }
+
+    /// Whether he takes what is said now without his name in it: a question of his is open, he
+    /// listens for something of Sir's (dictation, the journal, a drill), or a conversation is
+    /// under way that needs no name.
+    fn awaits_words(&self) -> bool {
+        let c = &self.inner.controls;
+        let named = c.wake_word_required.load(Ordering::Relaxed);
+        let talking = || c.window_remaining_ms() > 0 || c.turn_active.load(Ordering::Acquire) || self.room().scene(Instant::now()).since_him.is_some_and(|s| s < 25.0);
+        !named
+            || (!self.inner.config.read(|c| c.name_only) && talking())
+            || crate::hud_lines::offered().is_some()
+            || crate::ask_first::pending().is_some()
+            || crate::did_you_mean::current().is_some()
+            || crate::conditions::waits()
+            || crate::voice_setup::active()
+            || crate::kit_voice::waits()
+            || crate::kit_voice::coach_active()
+            || crate::kit_typing::dictating()
+            || crate::chess::awaits()
+            || crate::journal::running()
+            || crate::drill::running()
+    }
+
+    /// Whether what the scout wrote down may be for him: his name (`WakeWordMatcher::may_be_named`),
+    /// an order he knows, or words that lift the privacy lock, wake him or answer the Workshop.
+    fn may_be_his(&self, text: &str) -> bool {
+        self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).may_be_named(text)
+            || crate::ears::known_command(text)
+            || lifecycle::is_wake_up_phrase(text)
+            || crate::workshop::would_answer(text)
+            || (crate::room_camera::watching() && crate::room_camera::is_stop(text))
+            || (crate::listening_lock::is_locked() && crate::listening_lock::verdict(text, true) != crate::listening_lock::Verdict::Ignored)
+            || (!self.inner.config.read(|c| c.name_only) && crate::ears::direct_intent(text))
+    }
+
+    /// Beside a game: the scout looks for his name in the first words while they are still being
+    /// spoken. With it in them the good ear hears the sentence from its first pause on, as ever.
+    fn look_for_his_name(&self, pcm: Vec<f32>, speech_ms: u32) {
+        let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
+        if speech_ms < 400 || self.known_his(epoch) || !crate::vram_guard::voice_wake_allowed() || self.inner.scouted.swap(epoch, Ordering::AcqRel) == epoch {
+            return;
+        }
+        let app = self.clone();
+        tokio::spawn(async move {
+            let Ok(t) = app.inner.stt.scout(pcm, speech_ms, None).await else { return };
+            if app.may_be_his(&t.text) {
+                app.inner.his_speech.fetch_max(epoch, Ordering::AcqRel);
+                if crate::vram_guard::is_dormant() && app.wake_command(&t.text).is_some() {
+                    crate::vram_guard::wake("his name, mid-sentence");
+                }
+            }
+        });
+    }
+
+    /// Whether Sir's words are shown while he speaks: the setting is on and no game is on a screen
     /// (there the extra decodes would cost frames). Not while he is told not to listen: what
     /// the microphone hears then is neither decoded for the screen nor put on it (2026-11-13:
     /// after "don't listen" the song in the room went on appearing under the emblem), unless
     /// Sir asks to see it while the lock is on.
     fn live_words_wanted(&self) -> bool {
-        self.inner.config.read(|c| c.interface.live_words) && crate::listening_lock::may_show_heard() && !crate::hud_feel::game_in_front() && !crate::platform::in_test_session()
+        self.inner.config.read(|c| c.interface.live_words) && crate::listening_lock::may_show_heard() && !crate::hud_feel::game_on_screen() && !crate::platform::in_test_session()
     }
 
     /// The words so far, while Sir is still speaking: transcribed for the HUD's live line when
     /// Whisper has nothing else to do. Called off the moment the utterance pauses or ends.
     fn live_words_ahead(&self, pcm: Vec<f32>, speech_ms: u32) {
+        if self.inner.stt.scouts() {
+            return self.look_for_his_name(pcm, speech_ms);
+        }
         // In standby his name in the words so far starts loading the model before he has finished.
         let warm_up = crate::vram_guard::is_dormant();
         if !(warm_up || self.live_words_wanted()) || !self.inner.stt.is_ready() || !crate::vram_guard::voice_wake_allowed() {
@@ -1145,18 +1232,18 @@ impl Jai {
         if running.is_some() {
             return;
         }
-        let Some((called_off, reply)) = self.inner.stt.transcribe_ahead(pcm, speech_ms) else { return };
+        let called_off = Arc::new(AtomicBool::new(false));
         *running = Some(Arc::clone(&called_off));
         drop(running);
         let app = self.clone();
         tokio::spawn(async move {
-            let result = reply.await;
+            let result = app.inner.stt.transcribe_ahead(pcm, speech_ms, Arc::clone(&called_off)).await;
             let mut running = app.inner.live_decode.lock().unwrap_or_else(|e| e.into_inner());
             if running.as_ref().is_some_and(|flag| Arc::ptr_eq(flag, &called_off)) {
                 *running = None;
             }
             drop(running);
-            if let (Ok(Ok(t)), false) = (result, called_off.load(Ordering::Acquire)) {
+            if let (Ok(t), false) = (result, called_off.load(Ordering::Acquire)) {
                 if warm_up && crate::vram_guard::is_dormant() && app.wake_command(&t.text).is_some() {
                     crate::vram_guard::wake("his name, mid-sentence");
                 }
@@ -1692,6 +1779,7 @@ impl Jai {
         };
         // What this audio is when it is held before anything is known of its words.
         let unjudged = held_for_him(false, joined, u.in_window, u.ptt, u.barge_in);
+        let for_him = u.ptt || u.barge_in || joined == Some(true) || self.known_his(epoch);
         // Sir is already speaking again: the rest of the sentence follows, so this part is not
         // transcribed on its own.
         if stitching_enabled && superseded() {
@@ -1756,7 +1844,7 @@ impl Jai {
         };
         let mut transcript = match heard_ahead {
             Some(t) => t,
-            None => match self.inner.stt.transcribe(pcm, speech_ms).await {
+            None => match self.hear_sparing(pcm, speech_ms, for_him, Arc::default()).await {
                 Ok(t) => t,
                 Err(e) => {
                     warn!("[STT] {e}");
@@ -1860,7 +1948,7 @@ impl Jai {
             // He asked "Did you mean …?" (`ask_first`) or offers the orders he does know
             // (`did_you_mean`), and Sir answers ("yes", "no", "the second one"): the answer is
             // his to hear, with or without his name in it.
-            if crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) {
+            if crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text) {
                 info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
                 crate::hud_lines::settled(&transcript.text);
                 self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("answer".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
@@ -2009,7 +2097,9 @@ impl Jai {
             let first = transcript.text.split_whitespace().next();
             matcher.evaluate(&transcript.text).matched || first.is_some_and(crate::wake::real_name_word) || (his_voice && first.is_some_and(crate::wake::name_word))
         };
-        let spoken_to_him = homecoming || u.ptt || u.barge_in || named || in_window || jai_focused;
+        // (Beside a game talk among friends goes on through his answers: it gets no second and
+        // careful hearing on the card for falling into one.)
+        let spoken_to_him = homecoming || u.ptt || u.barge_in || named || ((in_window || jai_focused) && (for_him || !self.inner.stt.scouts()));
         let first_heard = transcript.text.clone();
         let mut reading = crate::ear::read(&transcript.text, spoken_to_him, &crate::ear::is_order);
         // (first hearing, second hearing) when a second hearing stood for the first.

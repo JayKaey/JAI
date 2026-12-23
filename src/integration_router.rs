@@ -248,7 +248,9 @@ pub fn route_text(text: &str) -> Option<Route> {
         && (has_phrase(&lower, &["use you", "connect", "link", "pair", "qr", "satellite", "set up", "setup", "verbind", "koppel", "benutz", "nutzen", "talk to you", "access you", "on my phone", "from my phone", "auf meinem handy", "mit meinem handy", "auf dem handy", "am handy"])
             || lower.contains("mobile link")
             || anywhere))
-        || (anywhere && use_jai))
+        || (anywhere && use_jai)
+        // ("Pairing mode", "pairing code" by themselves, 2026-12-10: five seconds of the model each.)
+        || (ws.len() <= 4 && has_phrase(&lower, &["pairing mode", "pairing code", "kopplungsmodus", "kopplungscode"]) && !fuzzy_has(&ws, &["bluetooth", "headset", "controller", "headphones", "kopfhörer"])))
         && !lower.contains("whatsapp") {
             return route("show_mobile_satellite_instructions", json!({}), Mode::Act);
         }
@@ -570,9 +572,10 @@ mod tests {
         assert_eq!(tool("send that to Max on WhatsApp"), None);
         assert_eq!(tool("how can i use you from my phone"), Some("show_mobile_satellite_instructions"));
         assert_eq!(tool("connect my phone"), Some("show_mobile_satellite_instructions"));
-        for s in ["pair my iPhone", "pair the iphone app", "Handy koppeln", "mein Handy mit dem PC verbinden"] {
+        for s in ["pair my iPhone", "pair the iphone app", "Handy koppeln", "mein Handy mit dem PC verbinden", "Pairing mode", "Pairing Code."] {
             assert_eq!(tool(s), Some("show_mobile_satellite_instructions"), "{s}");
         }
+        assert_eq!(tool("Bluetooth pairing mode"), None);
         assert_eq!(route_text("how can i use you from my phone").unwrap().args.get("topic"), None);
         // One address that never changes: the setup guide (Sir's own long sentence among them).
         for text in [

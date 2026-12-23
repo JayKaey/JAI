@@ -315,35 +315,50 @@ pub fn command(s: &str) -> Option<Value> {
 /// Whether a game (or another program that fills its screen) is in front: the live words and
 /// the subtitles pause then, so they cost the game nothing. Looked up at most every 3 s.
 pub fn game_in_front() -> bool {
+    games_seen().0
+}
+
+/// Whether a game is on one of his screens, in front or not (he writes to a friend on the other
+/// monitor, the match goes on beside it): what J.A.I. draws and works out on the graphics card
+/// gives way to it. (2026-12-23: with the game out of the focus he drew the board 138 times a
+/// second, and the game lost a quarter of its frames.)
+pub fn game_on_screen() -> bool {
+    games_seen().1
+}
+
+/// A game in front, a game on a screen.
+fn games_seen() -> (bool, bool) {
     // (A scripted session can ask to be looked at as it is with no game in front, while Sir
     // plays on his other monitor: `JAI_DEMO=no-game`.)
     if crate::platform::demo("no-game") {
-        return false;
+        return (false, false);
     }
-    static SEEN: Mutex<Option<(std::time::Instant, bool)>> = Mutex::new(None);
+    static SEEN: Mutex<Option<(std::time::Instant, (bool, bool))>> = Mutex::new(None);
     let mut seen = lock(&SEEN);
-    if let Some((at, gaming)) = *seen {
-        if at.elapsed() < std::time::Duration::from_secs(3) {
-            return gaming;
-        }
+    if let Some((_, games)) = seen.filter(|(at, _)| at.elapsed() < std::time::Duration::from_secs(3)) {
+        return games;
     }
-    let gaming = game_in_front_now();
-    *seen = Some((std::time::Instant::now(), gaming));
-    gaming
+    let games = games_now();
+    *seen = Some((std::time::Instant::now(), games));
+    games
 }
 
+// (Without a game among the processes no other window is asked whose it is.)
 #[cfg(windows)]
-fn game_in_front_now() -> bool {
+fn games_now() -> (bool, bool) {
     let (process, own) = crate::win32::foreground_info().unwrap_or_default();
-    !own && (is_game(&process) || (crate::win32::foreground_is_fullscreen() && !is_player(&process)))
+    let front = !own && (is_game(&process) || (crate::win32::foreground_is_fullscreen() && !is_player(&process)));
+    (front, front || (crate::vram_guard::game_now().is_some() && crate::win32_desktop::any_window_of(crate::vram_guard::is_game_process)))
 }
 
-/// KDE: the window in front (another program's); a Steam game's says so in its program id.
+/// KDE: a Steam game's window says so in its program id; Minecraft's process is only "java".
 #[cfg(not(windows))]
-fn game_in_front_now() -> bool {
-    let Some(w) = crate::plasma::active().filter(|w| w.pid != std::process::id()) else { return false };
-    let process = w.program();
-    [&w.app_id, &w.resource_name].iter().any(|id| id.starts_with("steam_app_")) || is_game(&process) || (w.is(crate::plasma::state::FULLSCREEN) && !is_player(&process))
+fn games_now() -> (bool, bool) {
+    use crate::plasma::{state, Window};
+    let game = |w: &Window| [&w.app_id, &w.resource_name].iter().any(|id| id.starts_with("steam_app_")) || is_game(&w.program()) || crate::vram_guard::is_game_process(w.pid);
+    let others = |w: &Window| w.pid != std::process::id();
+    let front = crate::plasma::active().filter(others).is_some_and(|w| game(&w) || (w.is(state::FULLSCREEN) && !is_player(&w.program())));
+    (front, front || (crate::vram_guard::game_now().is_some() && crate::plasma::windows().iter().any(|w| others(w) && !w.is(state::MINIMIZED) && game(w))))
 }
 
 /// A browser or a media player: full screen, it shows a film, not a game.

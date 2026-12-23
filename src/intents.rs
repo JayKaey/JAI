@@ -138,7 +138,7 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
         // goes to the tray. (Seen live 2026-11-12: "close" with the briefing on the board sent
         // the whole HUD away.)
         "close" | "schließen" | "schliessen" => {
-            let (tool, args, label) = close_alone(crate::hud_board::is_active() || !crate::hud_dock::open_blocks().is_empty());
+            let (tool, args, label) = close_alone_now();
             act(tool, args, label)
         }
         "orb mode" | "orb" | "orb only" | "only orb" | "orbmodus" | "orb modus" | "pure orb" => act("control_orb_mode", json!({ "enabled": true }), "Orb mode"),
@@ -149,14 +149,20 @@ pub fn silent_quick_command(text: &str) -> Option<SilentAction> {
     }
 }
 
-/// What a bare "close" does: with something of his up on the board, that goes; with nothing up,
-/// the HUD itself goes to the tray.
-fn close_alone(something_up: bool) -> (&'static str, Value, &'static str) {
-    if something_up {
-        ("close_all_secondary_windows", json!({}), "Closed")
-    } else {
-        ("configure_interface", json!({ "window": "hide" }), "To the tray")
+/// What a bare "close" does: with something of his up on the board, that goes; else the window
+/// of his that opened last; with nothing up, the HUD itself goes to the tray (as the desktop's
+/// background it has nowhere to go: he says that nothing is open).
+fn close_alone(board_up: bool, window: Option<String>, is_desktop: bool) -> (&'static str, Value, &'static str) {
+    match window {
+        Some(id) if !board_up => ("hud_board", json!({ "action": "close", "target": id }), "Closed"),
+        None if !board_up && !is_desktop => ("configure_interface", json!({ "window": "hide" }), "To the tray"),
+        _ => ("close_all_secondary_windows", json!({}), "Closed"),
     }
+}
+
+fn close_alone_now() -> (&'static str, Value, &'static str) {
+    let board_up = crate::hud_board::is_active() || !crate::hud_dock::open_blocks().is_empty();
+    close_alone(board_up, crate::hud_dock::newest_window().map(|(id, _)| id), crate::wallpaper::in_use())
 }
 
 /// The short answers to how a volume change sounds, said right after it (`last`): the same way
@@ -4633,6 +4639,8 @@ fn monitor_command(s: &str) -> Option<Intent> {
     if let Some(c) = MOVE_TO.captures(s) {
         let monitor = monitor_value(&c[2])?;
         let what = c[1].trim();
+        // ("Move the party lyrics back to monitor one": where to, no part of its name.)
+        let what = what.trim_end_matches(" back").trim_end_matches(" zurück");
         let what = if crate::focus::is_pronoun(what) { "it".to_string() } else { what.trim_start_matches("the ").trim_start_matches("my ").to_string() };
         return Some(Intent::Tool { name: "move_window_to_monitor", args: json!({ "app_or_window_name": what, "target_monitor": monitor }) });
     }
@@ -5391,9 +5399,10 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     }
     // Before the close/open rules, which would read "close ur self" or "kill process" as apps.
     if SHUTDOWN.is_match(&s) || is_self_shutdown(&s) {
-        // A bare "close" / "quit" (JAI not named) only sends the HUD to the tray.
+        // A bare "close" (JAI not named) never quits him ("yeah, close" is no `quick_words`).
         if BARE_QUIT.is_match(&s) && !names_jai(text) {
-            return tool("configure_interface", json!({ "window": "hide" }));
+            let (name, args, _) = close_alone_now();
+            return tool(name, args);
         }
         return tool("shutdown_jai", json!({}));
     }
@@ -7583,8 +7592,11 @@ mod tests {
         // (What "close" alone does depends on what is up on the board: asked of the rule itself,
         // since other tests put blocks up while this one runs.)
         assert!(quick("Close").is_some());
-        assert_eq!(close_alone(false), ("configure_interface", json!({"window": "hide"}), "To the tray"));
-        assert_eq!(close_alone(true), ("close_all_secondary_windows", json!({}), "Closed"));
+        assert_eq!(close_alone(false, None, false), ("configure_interface", json!({"window": "hide"}), "To the tray"));
+        assert_eq!(close_alone(true, None, false), ("close_all_secondary_windows", json!({}), "Closed"));
+        // (2026-12-23: with "What you missed" open, "close" was refused: "I'm your desktop's background".)
+        assert_eq!(close_alone(false, Some("missed".into()), true), ("hud_board", json!({"action": "close", "target": "missed"}), "Closed"));
+        assert_eq!(close_alone(false, None, true).0, "close_all_secondary_windows", "the desktop itself has no tray to go to");
         assert_eq!(quick("Minimize"), Some(("window_management", json!({"action": "minimize"}))));
         // Whole short commands only.
         assert!(quick("Pause the video I was watching on YouTube please").is_none());
@@ -7616,8 +7628,8 @@ mod tests {
         for text in ["Change the interface back to default", "Change it back to those default", "back to the defaults", "Reset the interface", "Stell alles wieder auf Standard"] {
             assert_eq!(hud(text), Some(json!({"reset": true})), "{text}");
         }
-        // A bare "close" hides the HUD; quitting needs JAI named.
-        assert_eq!(tool("Close"), Some(("configure_interface", json!({"window": "hide"}))));
+        // A bare "close" closes what is up (`close_alone`); quitting needs JAI named.
+        assert!(tool("Yeah, close.").is_some_and(|(n, _)| n != "shutdown_jai"));
         assert_eq!(tool("Close JAI").map(|(n, _)| n), Some("shutdown_jai"));
         assert_eq!(tool("Close yourself").map(|(n, _)| n), Some("shutdown_jai"));
     }

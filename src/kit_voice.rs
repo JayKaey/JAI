@@ -977,6 +977,11 @@ pub fn ask_who(print: &[f32], speech_ms: u32) -> bool {
     true
 }
 
+/// Whether he waits for a voice that is not Sir's: its name, or the sentences its print is made of.
+pub fn waits() -> bool {
+    guest_learning() || lock(&INTRODUCING).as_ref().is_some_and(|(_, _, at)| at.elapsed() < ANSWER_WITHIN)
+}
+
 /// The sentence after "who am I speaking with?" in the voice he asked: what he answers. The name
 /// starts the voice's print (its account asks questions only, until Sir allows more); a name
 /// someone has already is Sir's to give. None: no answer (nothing asked, another voice).

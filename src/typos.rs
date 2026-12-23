@@ -253,6 +253,9 @@ fn misheard(text: &str) -> Option<String> {
             // called the 80%" (only there: "what's this called?" stays a question).
             (r"(?i)^(?:set|said)\s+this\s+(?:called|cord|chord)\s+(?:the|to|at)\s+(\d{1,3})\s*(?:%|percent|prozent)$", "set discord to $1 %"),
             (r"(?i)^said\s+(.+?)\s+(?:the|to|at)\s+(\d{1,3})\s*(?:%|percent|prozent)$", "set $1 to $2 %"),
+            // "What's 5 plus 5" (nine times that week, 2026-12-15).
+            (r"(?i)^was(?:\s+at)?\s+(\d+(?:[.,]\d+)?\s*(?:plus|minus|times|divided by|[-+*/x])\s*\d)", "what's $1"),
+            (r"(?i)\bwake\s+world\b", "wake word"),
         ]
         .into_iter()
         .map(|(pattern, with)| (Regex::new(pattern).expect("misheard pair"), with))
@@ -263,6 +266,14 @@ fn misheard(text: &str) -> Option<String> {
         fixed = pattern.replace_all(&fixed, *with).into_owned();
     }
     (fixed != said).then_some(fixed)
+}
+
+/// "OpenKitty" (2026-12-22, it opened ChatGPT): the verb and an app here, written as one word.
+fn glued_to_an_app(text: &str) -> Option<String> {
+    static GLUED: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(Open|Start|Launch|Close)([A-Z][a-z]\w+)\b(.*)$").expect("a verb glued to a name"));
+    let c = GLUED.captures(text.trim())?;
+    let known = |name: &str| crate::apps::find_spec(name).is_some() || crate::appindex::is_known(name);
+    (known(&c[2]) && !known(&format!("{}{}", &c[1], &c[2]))).then(|| format!("{} {}{}", &c[1], &c[2], &c[3]))
 }
 
 /// What follows his name, as an order: with "JAI" heard as the subject the recogniser writes
@@ -285,7 +296,7 @@ pub fn imperative_after_name(command: &str) -> String {
         ("liked", "like"), ("likes", "like"), ("plays", "play"), ("activated", "activate"), ("activates", "activate"),
         ("enabled", "enable"), ("enables", "enable"), ("disabled", "disable"), ("disables", "disable"), ("makes", "make"),
         ("deleted", "delete"), ("deletes", "delete"), ("renamed", "rename"), ("renames", "rename"), ("printed", "print"), ("prints", "print"),
-        ("zipped", "zip"), ("zips", "zip"), ("copies", "copy"), ("locks", "lock"),
+        ("zipped", "zip"), ("zips", "zip"), ("copies", "copy"), ("locks", "lock"), ("fixed", "fix"), ("fixes", "fix"),
         ("translated", "translate"), ("translates", "translate"), ("plotted", "plot"), ("plots", "plot"), ("wakes", "wake"),
         ("öffnet", "öffne"), ("schließt", "schließe"), ("schliesst", "schliesse"), ("zeigt", "zeig"), ("startet", "starte"),
         ("stoppt", "stopp"), ("beendet", "beende"),
@@ -319,7 +330,7 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(order) = polite_gerund(text) {
         return normalize_user_input_typos(&order);
     }
-    if let Some(heard) = misheard(text) {
+    if let Some(heard) = misheard(text).or_else(|| glued_to_an_app(text)) {
         return normalize_user_input_typos(&heard);
     }
     let core = core_homophones(text);
@@ -395,12 +406,24 @@ mod tests {
             // 2026-11-26, an American voice: "close the" run together.
             ("closely earth you.", "close the earth you"),
             ("Closely board.", "close the board"),
+            ("Was 5 plus 5?", "what's 5 plus 5"),
+            ("was at 12 times 14.", "what's 12 times 14"),
+            ("switch to wake world mode", "switch to wake word mode"),
         ] {
             assert_eq!(normalize_user_input_typos(heard), normalize_user_input_typos(meant), "{heard}");
         }
         // As it is, where it is a sentence of its own.
-        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over"] {
+        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over", "was 5 minutes late", "Was ist 5 plus 5"] {
             assert_eq!(misheard(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_verb_glued_to_an_app_is_two_words() {
+        assert_eq!(normalize_user_input_typos("OpenSpotify."), "Open Spotify.");
+        assert_eq!(normalize_user_input_typos("OpenDiscord on monitor 2"), "Open Discord on monitor 2");
+        for said in ["OpenAI is a company", "Openly speaking", "Open Spotify", "StartUp costs", "opendiscord"] {
+            assert_eq!(glued_to_an_app(said), None, "{said}");
         }
     }
 
@@ -410,6 +433,8 @@ mod tests {
         assert_eq!(imperative_after_name("stops spanning."), "stop spanning.");
         assert_eq!(imperative_after_name("saved this mix as gaming."), "save this mix as gaming.");
         assert_eq!(imperative_after_name("Öffnet den Mixer"), "Öffne den Mixer");
+        // (Turned away three times: 2026-12-14 and 2026-12-23.)
+        assert_eq!(imperative_after_name("fixed my connections."), "fix my connections.");
         // Nothing after the verb, or not one of his verbs: as heard.
         for heard in ["muted?", "played football today", "was playing", "is anything muted", "open the mixer"] {
             assert_eq!(imperative_after_name(heard), heard, "{heard}");

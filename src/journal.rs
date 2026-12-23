@@ -126,6 +126,11 @@ fn finish(s: Session) -> String {
     if s.german { "Danke, Sir. Es steht in Ihrem Tagebuch." } else { "Thank you, Sir. It's in your journal." }.to_string()
 }
 
+/// Whether a question of the journal waits for his answer.
+pub fn running() -> bool {
+    lock(&SESSION).as_ref().is_some_and(|s| s.since.elapsed() <= QUIET)
+}
+
 /// A sentence Sir said while the questions run: his answer, "skip" or "that's all". The line
 /// he says next (the next question, or his thanks); None when no questions run (or they ran
 /// out in the quiet), and the sentence goes on as an order.

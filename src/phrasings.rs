@@ -600,6 +600,11 @@ mod tests {
             ("Ich habe mir ein Buch von Max geliehen",crate::loans::TOOL,"borrow"),
             ("Which is cheaper, 750 g for 2.49 or 1 kg for 3.10?",crate::unit_price::TOOL,""),
             ("Which one is cheaper, two for five euros or three for seven euros?",crate::unit_price::TOOL,""),
+            ("Does Elden Ring run on Linux?","games","linux"),
+            ("Let's play chess",crate::chess::TOOL,"start"),
+            ("Mute me in Discord",crate::call_mode::TOOL,""),
+            ("Take a screenshot of this window",crate::screenshot::TOOL,""),
+            ("Why is my game lagging?",crate::frames::TOOL,""),
             ("Finish together at 19:00, rice 20 minutes and soup 35 minutes",crate::finish_together::TOOL,"plan"),
             ("Set those start reminders",crate::finish_together::TOOL,"accept"),
         ] {

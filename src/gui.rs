@@ -195,7 +195,7 @@ fn context() -> Option<egui::Context> {
 }
 
 fn request_repaint() {
-    if board_steps_back() {
+    if board_waits().is_some() {
         return request_repaint_soon();
     }
     if let Some(ctx) = context() {
@@ -208,7 +208,7 @@ fn request_repaint() {
 /// becomes one frame instead of one repaint per event.
 fn request_repaint_soon() {
     if let Some(ctx) = context() {
-        let soon = if board_steps_back() { BOARD_PAUSE } else { Duration::from_millis(16) };
+        let soon = board_waits().unwrap_or(Duration::from_millis(16));
         ctx.request_repaint_after_for(soon, ViewportId::ROOT);
         board_due_in(soon);
     }
@@ -4000,6 +4000,13 @@ fn rim_target(state: &str, phase: &str, mic: f32, dock: f32) -> f32 {
     }
 }
 
+/// The voice rim's next level: quick to come, slower to go.
+fn rim_step(rim: f32, target: f32, dt: f32) -> f32 {
+    let rate: f32 = if target > rim { 0.55 } else { 0.9 };
+    let next = rim + (target - rim) * (1.0 - rate.powf(dt * 60.0));
+    if next < 0.01 { 0.0 } else { next }
+}
+
 struct HudApp {
     app: Jai,
     rt: Handle,
@@ -4037,6 +4044,8 @@ struct HudApp {
     emblem: Core,
     /// While a game covers the board, its small window advances the emblem on its own.
     game_orb: Option<Arc<Mutex<GameOrb>>>,
+    /// What that orb left when the board took over again: Sir's voice round it, his click on it.
+    orb_left: (f32, OrbClick),
     /// The board of blocks (textures).
     board: crate::hud_board::BoardView,
     /// `[ CONSOLE ]` (Ctrl+L, "open text interface"): the slide-out text console, its
@@ -4173,16 +4182,24 @@ fn timer_word(title: &str, countdown: bool) -> String {
 struct GameOrb {
     core: Core,
     meter: Reactor,
+    /// How strongly Sir's voice shows round it (None: he switched that off).
+    rim: Option<f32>,
+    /// What Sir did with it, for the board's next frame.
+    did: OrbClick,
     last: Instant,
 }
 
 impl GameOrb {
-    fn advance(&mut self, state: &str, mut feed: crate::holo_core::Feed) {
+    fn advance(&mut self, state: &str, level: Option<&AudioLevel>, mut feed: crate::holo_core::Feed) {
         let now = Instant::now();
         let dt = crate::holo_core::safe_dt(now.duration_since(self.last).as_secs_f32());
         self.last = now;
-        self.meter.step(state, None, dt);
+        self.meter.step(state, level, dt);
         feed.voice = self.meter.emblem_voice();
+        if let Some(rim) = &mut self.rim {
+            *rim = rim_step(*rim, rim_target(state, level.map_or("muted", |l| l.phase), self.meter.mic, 0.0), dt);
+            feed.heard = *rim;
+        }
         if state == "speaking" {
             feed.bands = Some(crate::tts::voice_bands());
         }
@@ -4617,6 +4634,7 @@ impl HudApp {
             confirm_delete_skill: None,
             emblem: Core::new(crate::holo_core::resolve(inputs)),
             game_orb: None,
+            orb_left: (0.0, OrbClick::Nothing),
             board: crate::hud_board::BoardView::default(),
             core: crate::holo_mind::MindView::default(),
             core_open: false,
@@ -5230,7 +5248,8 @@ impl HudApp {
             // of the board, and a frame that long took a refresh from them.)
             let mut p = ui.painter_at(stage);
             p.set_opacity(if self.corner_orb.is_home() { 1.0 } else { 1.0 - self.orb_shown });
-            if !game_only && p.opacity() > 0.0 && !(board_steps_back() && crate::wallpaper::out_of_sight()) {
+            let behind = board_steps_back() && crate::wallpaper::out_of_sight();
+            if !game_only && p.opacity() > 0.0 && !behind {
                 self.emblem.paint(&p, screen);
             }
             self.emblem_spot = (frame.centre, frame.radius, frame.rest);
@@ -5284,18 +5303,18 @@ impl HudApp {
 
             // The mic rim, live words and moving dots would keep waking the entire
             // hidden board. Its other windows and the voice still run independently.
-            if game_only {
+            if game_only || crate::wallpaper::game_covers_home() {
                 self.voice_rim = 0.0;
                 self.emblem_music = false;
                 return;
             }
             // He heard his name: the emblem answers with a ripple (his silent "yes?").
-            if let Some(age) = crate::hud_lines::woke_age().filter(|_| frame.dock < 0.5) {
+            if let Some(age) = crate::hud_lines::woke_age().filter(|_| frame.dock < 0.5 && !behind) {
                 if crate::holo_core::ripple(&ui.painter_at(stage), frame.centre, frame.radius, age) {
                     next_frame(ctx);
                 }
             }
-            if iface.voice_rim {
+            if iface.voice_rim && !behind {
                 self.voice_rim(&ui.painter_at(stage), m, &frame, dt);
             } else {
                 self.voice_rim = 0.0;
@@ -5311,7 +5330,7 @@ impl HudApp {
             let lines_top = if frame.dock < 0.5 { crate::hud_lines::top_under(frame.centre, frame.radius) + vec2(0.0, self.clock_room(iface, frame.rest)) } else { pos2(screen.center().x, screen.bottom() - TELEMETRY_H - 110.0) };
             // The music's spectrum is the core's own voice ring (when Sir's voice is not there).
             self.emblem_music = music && frame.dock < 0.5 && self.voice_rim < 0.05;
-            if let Some(next) = music_frame(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_in_front(), crate::party_lyrics::is_on()) {
+            if let Some(next) = music_frame(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_on_screen(), crate::party_lyrics::is_on()) {
                 ctx.request_repaint_after(next);
             }
             // Under it: the line being sung (lyrics on), else what plays.
@@ -6021,14 +6040,11 @@ impl HudApp {
             painter.ctx().request_repaint_after(Duration::from_millis(50));
         }
         let target = rim_target(&m.state, phase, self.reactor.mic, frame.dock);
-        let rate: f32 = if target > self.voice_rim { 0.55 } else { 0.9 };
-        self.voice_rim += (target - self.voice_rim) * (1.0 - rate.powf(dt * 60.0));
         // (The core draws the ticks themselves: `step_emblem` hands it this level.)
-        if self.voice_rim < 0.01 {
-            self.voice_rim = 0.0;
-            return;
+        self.voice_rim = rim_step(self.voice_rim, target, dt);
+        if self.voice_rim > 0.0 {
+            next_frame(painter.ctx());
         }
-        next_frame(painter.ctx());
     }
 
     /// `COMMS // LIVE RESPONSE`: the latest exchange as a sharp block in the band above the
@@ -6912,6 +6928,8 @@ impl HudApp {
         // frames while it is out, the pointer over the desktop for one with every move.)
         // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
         let fps = if self.as_background() { background_fps(fps, active, self.emblem_unseen(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
+        let beside_game = crate::hud_feel::game_on_screen() && !pointer;
+        let fps = if beside_game { fps.min(BESIDE_GAME_FPS) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
         let fps = if crate::call_mode::in_call() { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
         // (The music itself keeps him `moving`; and his speaking or thinking gets no more frames
@@ -6922,8 +6940,11 @@ impl HudApp {
         if paced && crate::party_lyrics::is_on() {
             note_pace_beside_party(ctx);
         }
-        ctx.request_repaint_after(Duration::from_secs_f32(1.0 / fps));
-        board_due_in(Duration::from_secs_f32(1.0 / fps));
+        // (egui takes a sixtieth of a second off every wait: beside a game it is put back, or
+        // thirty frames a second were sixty.)
+        let next = Duration::from_secs_f32(1.0 / fps + if beside_game { 1.0 / 60.0 } else { 0.0 });
+        ctx.request_repaint_after(next);
+        board_due_in(next);
     }
 }
 
@@ -6933,6 +6954,25 @@ pub const MAX_FPS: f32 = 180.0;
 /// The board gives way to a game or the lyrics. The game orb keeps this pace
 /// independently once it reaches its corner.
 const BOARD_PAUSE: Duration = Duration::from_millis(50);
+
+/// The most frames a second he draws while a game is on one of the screens and he is seen beside
+/// it (`BOARD_PAUSE`, less the sixtieth of a second egui takes off).
+const BESIDE_GAME_FPS: f32 = 30.0;
+
+/// How long what moves or happens on the board waits for its next frame while the card is needed
+/// more than he needs it. Behind a game that covers him it comes together in a frame about every
+/// tenth of a second: each is a picture of all the monitors, put together again on the card the
+/// game is on. (2026-12-23: people talking near the microphone drew 25 of them a second behind
+/// the game, and it lost a tenth of its frames.)
+fn board_waits() -> Option<Duration> {
+    if crate::party_lyrics::is_on() {
+        Some(BOARD_PAUSE)
+    } else if crate::wallpaper::game_covers_emblem() {
+        Some(Duration::from_millis(120))
+    } else {
+        crate::hud_feel::game_on_screen().then_some(BOARD_PAUSE)
+    }
+}
 
 // On two screens the orb has a visible home beside the game. A maximised
 // window on the only screen also leaves room for the orb above it.
@@ -6945,13 +6985,12 @@ fn board_steps_back() -> bool {
 }
 
 /// Asks for the next frame of something moving in this window: at once, but on the board
-/// beside the party lyrics at their pace. (The desk clock's minute rolling in asked for every
-/// refresh for a quarter of a second, and the lyrics stuttered at each minute's turn.)
+/// beside the party lyrics or a game at their pace. (The desk clock's minute rolling in asked for
+/// every refresh for a quarter of a second, and the lyrics stuttered at each minute's turn.)
 pub(crate) fn next_frame(ctx: &egui::Context) {
-    if ctx.viewport_id() == ViewportId::ROOT && board_steps_back() {
-        ctx.request_repaint_after(BOARD_PAUSE);
-    } else {
-        ctx.request_repaint();
+    match board_waits().filter(|_| ctx.viewport_id() == ViewportId::ROOT) {
+        Some(wait) => ctx.request_repaint_after(wait),
+        None => ctx.request_repaint(),
     }
 }
 
@@ -6969,10 +7008,10 @@ fn note_pace_beside_party(ctx: &egui::Context) {
 }
 
 /// When the music's spectrum on the emblem wants its next frame: never while nobody sees the
-/// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, 25
-/// beside a game, 20 beside the party lyrics (`party`).
+/// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, half
+/// of that beside a game or the party lyrics (`party`).
 fn music_frame(music: bool, unseen: bool, gaming: bool, party: bool) -> Option<Duration> {
-    (music && !unseen).then(|| if party { BOARD_PAUSE } else { Duration::from_millis(if gaming { 40 } else { 16 }) })
+    (music && !unseen).then(|| if party || gaming { BOARD_PAUSE } else { Duration::from_millis(16) })
 }
 
 /// When the corner orb, out, wants the board's next frame: every one while it flies; as smoothly
@@ -10287,8 +10326,10 @@ impl HudApp {
             let orb = lock(&orb);
             self.emblem.clone_from(&orb.core);
             self.reactor = orb.meter;
+            self.orb_left = (orb.rim.unwrap_or(0.0), orb.did);
             dt.min(orb.last.elapsed().as_secs_f32())
         } else {
+            self.orb_left = (0.0, OrbClick::Nothing);
             dt
         };
         if iface.animations {
@@ -10675,7 +10716,9 @@ impl HudApp {
         let Some(origin) = ctx.input(|i| i.viewport().inner_rect.map(|r| r.min)) else { return };
         let px = |p: Pos2| pos2(((origin.x + p.x) * ppp).round(), ((origin.y + p.y) * ppp).round());
         let seat = Rect::from_center_size(px(centre), Vec2::splat((radius * 2.0 * ppp).round()));
-        crate::wallpaper::look_at([seat.left() as i32, seat.top() as i32, seat.right() as i32, seat.bottom() as i32]);
+        let corners = |r: Rect| [r.left() as i32, r.top() as i32, r.right() as i32, r.bottom() as i32];
+        let screen = home_screen(ctx);
+        crate::wallpaper::look_at(corners(seat), corners(Rect::from_min_max(px(screen.min), px(screen.max))));
         // Keep watching for the desktop to become visible. There is no corner
         // window to create, fade or repaint under a fullscreen game.
         if !show {
@@ -10704,6 +10747,7 @@ impl HudApp {
             || crate::ask_first::pending().is_some()
             || crate::did_you_mean::current().is_some();
         let gaming = crate::hud_feel::game_in_front();
+        let beside_game = crate::hud_feel::game_on_screen();
         // (A bit smaller than on the background, smaller still beside a game, and as much
         // larger or smaller as Sir made it: the wheel over it, "make the orb smaller". By the
         // emblem at rest: its swell with the music made it glide to a new size without end.)
@@ -10736,7 +10780,7 @@ impl HudApp {
             return;
         };
         // (Beside a game it comes and goes in its corner: nothing of his crosses the game.)
-        let frame = OrbFrame { rect: if gaming { self.corner_orb.spot() } else { frame.rect }, ..frame };
+        let frame = OrbFrame { rect: if beside_game { self.corner_orb.spot() } else { frame.rect }, ..frame };
         // The half of its way next to the emblem is where it fades: what closes there is a
         // window with nothing in it any more.
         self.orb_shown = (frame.out * 2.0).min(1.0);
@@ -10860,31 +10904,37 @@ impl HudApp {
             question: crate::ask_first::pending().map(|(question, _)| question),
             choices: crate::did_you_mean::current().map(|offer| offer.choices.into_iter().map(|c| c.label).collect()).unwrap_or_default(),
         };
-        // Beside a game the orb takes no clicks. Let just its small surface repaint
-        // with the voice instead of swapping the entire hidden desktop along with it.
-        if resting && gaming && iface.animations && crate::wallpaper::game_covers_emblem() {
-            let orb = Arc::new(Mutex::new(GameOrb { core: self.emblem.clone(), meter: self.reactor, last: now }));
+        // Beside a game just its small surface repaints with the voice, not the entire hidden
+        // desktop along with it; what he does with it is carried out in the board's next frame.
+        let mut did = OrbClick::Nothing;
+        let alone = resting && beside_game && iface.animations && crate::wallpaper::game_covers_emblem();
+        if alone {
+            let (rim, left) = std::mem::replace(&mut self.orb_left, (0.0, OrbClick::Nothing));
+            did = left;
+            let orb = Arc::new(Mutex::new(GameOrb { core: self.emblem.clone(), meter: self.reactor, rim: iface.voice_rim.then_some(rim), did: OrbClick::Nothing, last: now }));
             self.game_orb = Some(Arc::clone(&orb));
+            let model = Arc::clone(&self.model);
             ctx.show_viewport_deferred(viewport, builder, move |ctx, _| {
+                // (Never waited for: a viewport drawn inside the board's own frame finds it held.)
+                let (state, level) = model.try_lock().map_or_else(|_| (content.state.clone(), None), |m| (m.state.clone(), m.level.clone()));
                 let mut orb = lock(&orb);
-                orb.advance(&content.state, feed);
-                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| corner_orb_ui(ui, &orb.core, &content));
+                orb.advance(&state, level.as_ref(), feed);
+                let did = egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| corner_orb_ui(ui, &orb.core, &content)).inner;
+                if did != OrbClick::Nothing {
+                    orb.did = did;
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                }
                 crate::live_shots::tick(ctx);
                 ctx.request_repaint_after(BOARD_PAUSE);
             });
             ctx.request_repaint_of(viewport);
-            // Still follow the active monitor and close promptly after the quiet period.
-            let next = Duration::from_millis(250);
-            ctx.request_repaint_after(next);
-            board_due_in(next);
-            return;
+        } else {
+            let emblem = &self.emblem;
+            ctx.show_viewport_immediate(viewport, builder, |ctx, _class| {
+                egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| did = corner_orb_ui(ui, emblem, &content));
+                crate::live_shots::tick(ctx);
+            });
         }
-        let mut did = OrbClick::Nothing;
-        let emblem = &self.emblem;
-        ctx.show_viewport_immediate(viewport, builder, |ctx, _class| {
-            egui::CentralPanel::default().frame(Frame::none()).show(ctx, |ui| did = corner_orb_ui(ui, emblem, &content));
-            crate::live_shots::tick(ctx);
-        });
         match did {
             OrbClick::Board => show_the_board(&self.rt),
             OrbClick::Console => {
@@ -10914,8 +10964,9 @@ impl HudApp {
         if !matches!(did, OrbClick::Nothing | OrbClick::Menu | OrbClick::Drag | OrbClick::Wheel(_)) {
             self.orb_menu = None;
         }
-        // (The board draws on while it is out: `orb_pace`.)
-        let next = orb_pace(resting || gaming, talking || progress == Some(None), gaming || crate::party_lyrics::is_on());
+        // (The board draws on while it is out: `orb_pace`. Where the orb draws by itself, only to
+        // follow him to another monitor and to close it promptly after the quiet period.)
+        let next = if alone { Duration::from_millis(250) } else { orb_pace(resting || beside_game, talking || progress == Some(None), beside_game || crate::party_lyrics::is_on()) };
         ctx.request_repaint_after(next);
         board_due_in(next);
     }
@@ -12336,10 +12387,10 @@ mod tests {
         let mut board = emblem_at_rest();
         let start = board.look().clock;
         board.set_mood(Mood::Speaking);
-        let mut orb = GameOrb { core: board.clone(), meter: Reactor::default(), last: Instant::now() };
+        let mut orb = GameOrb { core: board.clone(), meter: Reactor::default(), rim: Some(0.0), did: OrbClick::Nothing, last: Instant::now() };
         for _ in 0..15 {
             orb.last -= Duration::from_millis(32);
-            orb.advance("speaking", Feed::default());
+            orb.advance("speaking", None, Feed::default());
         }
         assert_eq!(board.look().clock, start);
         assert!(orb.core.look().clock >= start + 0.47 && orb.core.look().talk > 0.9);
@@ -12349,6 +12400,15 @@ mod tests {
         board.step(0.016, &Feed::default());
         assert!(board.look().clock > orb.core.look().clock);
         assert!((0.7..orb.core.look().talk).contains(&board.look().talk));
+    }
+
+    #[test]
+    fn the_voice_rim_moves_the_same_at_any_pace() {
+        let steps = |from: f32, to: f32, n: usize, dt: f32| (0..n).fold(from, |rim, _| rim_step(rim, to, dt));
+        assert!(steps(0.0, 1.0, 6, 1.0 / 60.0) > 0.9, "quick to come");
+        let (smooth, slow) = (steps(1.0, 0.0, 12, 1.0 / 60.0), steps(1.0, 0.0, 2, 0.1));
+        assert!((smooth - slow).abs() < 1e-3 && smooth > 0.2, "beside a game it fades as fast as on the board: {smooth} and {slow}");
+        assert_eq!(steps(1.0, 0.0, 60, 1.0 / 60.0), 0.0, "and ends");
     }
 
     #[test]
@@ -12365,7 +12425,7 @@ mod tests {
         // The music's spectrum asked for 25 frames a second behind a game that covered it.
         assert_eq!(music_frame(true, true, true, false), None, "a game covers the emblem: no frames for its spectrum");
         assert_eq!(music_frame(true, true, false, true), None, "a window covers it");
-        assert_eq!(music_frame(true, false, true, false), Some(Duration::from_millis(40)));
+        assert_eq!(music_frame(true, false, true, false), Some(BOARD_PAUSE));
         assert_eq!(music_frame(true, false, false, false), Some(Duration::from_millis(16)));
         assert_eq!(music_frame(true, false, false, true), Some(BOARD_PAUSE), "the party lyrics get the refreshes");
         assert_eq!(music_frame(false, false, false, true), None);

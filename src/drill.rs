@@ -282,6 +282,11 @@ static AGAIN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:again|repeat(?:\s+(?:that|it|the\s+question))?|say\s+(?:that|it)\s+again|once\s+more|one\s+more\s+time|what|pardon|sorry|come\s+again|what\s+was\s+(?:that|it|the\s+question)|(?:sag\s+)?(?:das\s+)?noch(?:mal|\s+einmal)?(?:\s+sagen)?|wie\s+bitte|wie|was|wiederhol(?:e|en)?(?:\s+(?:das|die\s+frage))?)$")
 });
 
+/// Whether a question of the drill waits for his answer.
+pub fn running() -> bool {
+    lock(&SESSION).as_ref().is_some_and(|s| s.since.elapsed() <= QUIET)
+}
+
 /// What Sir said while a drill runs: his verdict and the next question (or the score, after
 /// the last one or "stop"), to be said. None when no drill runs, and for a sentence that is no
 /// answer: it is an order like any other.

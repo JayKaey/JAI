@@ -168,6 +168,9 @@ pub struct SttEngine {
     tx: mpsc::Sender<Job>,
     ready: Arc<AtomicBool>,
     model: Arc<std::sync::Mutex<String>>,
+    /// The scout's own queue, and whether its engine is loaded.
+    scout: mpsc::Sender<Job>,
+    scout_ready: Arc<AtomicBool>,
 }
 
 #[derive(Clone)]
@@ -184,6 +187,8 @@ struct Settings {
     /// One encoder pass per clip (see the module notes); false is the v22 decoding (a separate
     /// language-detection pass, the beam search for every sentence).
     fast: bool,
+    /// What the log calls the ear these belong to.
+    ear: &'static str,
     /// `<|startoftranscript|>`, `<|nospeech|>` and `<|endoftext|>` of the loaded model.
     sot: WhisperTokenId,
     no_speech: WhisperTokenId,
@@ -266,10 +271,12 @@ impl SttEngine {
             min_ctx: cfg.whisper_min_audio_ctx.clamp(64, 1500),
             whole_window: false,
             fast: cfg.whisper_fast_decode,
+            ear: "",
             sot: 0,
             no_speech: 0,
             eot: 0,
         };
+        let (scout, scout_ready) = start_scout(cfg, &settings);
         // Multilingual models only (German and English); an `.en` model is swapped for its sibling.
         let cpu = model_candidates(&prefer_multilingual(&cfg.whisper_model_path), &prefer_multilingual(&cfg.whisper_fallback_model_path));
         let gpu = model_candidates(&prefer_multilingual(&cfg.whisper_gpu_model_path), &cpu[0]);
@@ -380,11 +387,22 @@ impl SttEngine {
         if let Err(e) = spawned {
             error!("[STT] Could not start worker thread: {e}");
         }
-        Self { tx, ready, model }
+        Self { tx, ready, model, scout, scout_ready }
     }
 
     pub fn is_ready(&self) -> bool {
         self.ready.load(Ordering::Acquire)
+    }
+
+    /// Whether speech nobody knows the addressee of goes to the scout first: a game is on a
+    /// screen, and the scout's engine is loaded.
+    pub fn scouts(&self) -> bool {
+        self.scout_ready.load(Ordering::Acquire) && crate::hud_feel::game_on_screen()
+    }
+
+    /// What the scout makes of a clip: quick and rough, on the processor alone.
+    pub async fn scout(&self, pcm: Vec<f32>, voiced_ms: u32, called_off: Option<Arc<AtomicBool>>) -> Result<Transcript, String> {
+        ask(&self.scout, pcm, voiced_ms, called_off, None).await
     }
 
     pub fn model_name(&self) -> String {
@@ -394,32 +412,20 @@ impl SttEngine {
     /// `voiced_ms` is the VAD's measure of real speech in the clip; short clips get the strict
     /// hallucination filter ("Thank you." from a cough), long ones keep polite phrases.
     pub async fn transcribe(&self, pcm: Vec<f32>, voiced_ms: u32) -> Result<Transcript, String> {
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(Job { pcm, voiced_ms, reply, called_off: None, subtitle: None, careful: None })
-            .map_err(|_| "speech recognition worker is not running".to_string())?;
-        rx.await.map_err(|_| "speech recognition worker stopped".to_string())?
+        ask(&self.tx, pcm, voiced_ms, None, None).await
     }
 
     /// A second, careful hearing of a clip whose words led nowhere (`ear`): slower and wider
     /// than the first, with `hint` (the names of Sir's applications and views) after the usual
     /// prompt. What it makes of the clip is only taken when that is an order he knows.
     pub async fn transcribe_carefully(&self, pcm: Vec<f32>, voiced_ms: u32, hint: String) -> Result<Transcript, String> {
-        let (reply, rx) = oneshot::channel();
-        self.tx
-            .send(Job { pcm, voiced_ms, reply, called_off: None, subtitle: None, careful: Some(hint) })
-            .map_err(|_| "speech recognition worker is not running".to_string())?;
-        rx.await.map_err(|_| "speech recognition worker stopped".to_string())?
+        ask(&self.tx, pcm, voiced_ms, None, Some(hint)).await
     }
 
     /// A head start: the words so far, transcribed while it is not yet certain that Sir has
-    /// finished. Returns the flag that calls the decode off (set it when he carries on) and the
-    /// transcript to come. None when the worker is gone.
-    pub fn transcribe_ahead(&self, pcm: Vec<f32>, voiced_ms: u32) -> Option<(Arc<AtomicBool>, oneshot::Receiver<Result<Transcript, String>>)> {
-        let (reply, rx) = oneshot::channel();
-        let called_off = Arc::new(AtomicBool::new(false));
-        self.tx.send(Job { pcm, voiced_ms, reply, called_off: Some(Arc::clone(&called_off)), subtitle: None, careful: None }).ok()?;
-        Some((called_off, rx))
+    /// finished. `called_off` stops the decode (set it when he carries on).
+    pub async fn transcribe_ahead(&self, pcm: Vec<f32>, voiced_ms: u32, called_off: Arc<AtomicBool>) -> Result<Transcript, String> {
+        ask(&self.tx, pcm, voiced_ms, Some(called_off), None).await
     }
 
     /// A clip of what the PC plays (16 kHz), for the live subtitles: its words in the language
@@ -431,6 +437,66 @@ impl SttEngine {
         self.tx.send(Job { pcm, voiced_ms: 0, reply, called_off: Some(Arc::clone(&called_off)), subtitle: Some(translate), careful: None }).ok()?;
         Some((called_off, rx))
     }
+}
+
+/// Hands a clip to a worker and waits for its words.
+async fn ask(worker: &mpsc::Sender<Job>, pcm: Vec<f32>, voiced_ms: u32, called_off: Option<Arc<AtomicBool>>, careful: Option<String>) -> Result<Transcript, String> {
+    let (reply, rx) = oneshot::channel();
+    worker.send(Job { pcm, voiced_ms, reply, called_off, subtitle: None, careful }).map_err(|_| "speech recognition worker is not running".to_string())?;
+    rx.await.map_err(|_| "speech recognition worker stopped".to_string())?
+}
+
+/// The scout: the small fallback model on the processor, in memory while a game runs. It hears
+/// first what is said beside the game when nobody knows yet whom it is for, and only what may be
+/// for him goes on to the good ear on the card (`Jai::hear_sparing`). (2026-12-23: of 404 decodes on the
+/// card in 83 minutes of play nine were for him; while one ran the game lost a fifth of its
+/// frames. On the processor the same talk takes nothing of the card the game draws on.)
+fn start_scout(cfg: &JaiConfig, settings: &Settings) -> (mpsc::Sender<Job>, Arc<AtomicBool>) {
+    let (tx, rx) = mpsc::channel::<Job>();
+    let ready = Arc::new(AtomicBool::new(false));
+    let path = prefer_multilingual(&cfg.whisper_fallback_model_path);
+    // (Without a card the good ear is on the processor itself: nothing to spare.)
+    if !cfg.whisper_gpu || !Path::new(&path).exists() {
+        return (tx, ready);
+    }
+    let mut settings = Settings { threads: settings.threads.min(4), beam_size: 1, ear: "Scout: ", ..settings.clone() };
+    let on_duty = Arc::clone(&ready);
+    let spawned = std::thread::Builder::new().name("jai-stt-scout".into()).spawn(move || {
+        let mut engine: Option<WhisperEngine> = None;
+        let (mut played, mut failed) = (Instant::now(), false);
+        loop {
+            match rx.recv_timeout(Duration::from_secs(2)) {
+                Ok(job) => {
+                    let heard = engine.as_mut().filter(|_| !job.called_off.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed))).map(|e| {
+                        crate::crash_guard::guard("Whisper transcription", || transcribe(e, job.pcm, job.voiced_ms, &settings, &settings.prompt, job.called_off.as_ref()))
+                    });
+                    if matches!(heard, Some(None)) {
+                        engine = None;
+                    }
+                    let _ = job.reply.send(heard.flatten().unwrap_or_else(|| Err(CALLED_OFF.into())));
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if crate::vram_guard::game_now().is_some() {
+                played = Instant::now();
+                if engine.is_none() && !failed && has_card() {
+                    engine = WhisperEngine::load(std::slice::from_ref(&path), false, false, &mut settings);
+                    failed = engine.is_none();
+                }
+            } else if played.elapsed() > Duration::from_secs(60) {
+                failed = false;
+                if engine.take().is_some() {
+                    info!("[STT] The game is over: the scout rests.");
+                }
+            }
+            on_duty.store(engine.is_some(), Ordering::Release);
+        }
+    });
+    if let Err(e) = spawned {
+        warn!("[STT] No scout: {e}");
+    }
+    (tx, ready)
 }
 
 /// A loaded Whisper model with its decoding states. Dropping it frees the model and all compute
@@ -629,7 +695,8 @@ impl WhisperEngine {
             _ => format!("on the CPU, {} threads", settings.threads),
         };
         info!(
-            "[STT] Whisper ready: {path} ({place}, {}, {}, load + warm-up {} ms)",
+            "[STT] {}Whisper ready: {path} ({place}, {}, {}, load + warm-up {} ms)",
+            settings.ear,
             if flash_attn { "flash attention" } else { "standard attention" },
             match (settings.fast, settings.beam_size > 1) {
                 (true, true) => format!("one pass, greedy, beam search {} for unsure sentences", settings.beam_size),
@@ -1198,7 +1265,8 @@ fn transcribe(
     let raw = decoded.text;
     if discarded(no_speech, decoded.avg_logprob) {
         info!(
-            "[STT] Discarded {} from {audio_ms} ms of audio: no-speech {no_speech:.2}, log-probability {:.2} (in {} ms)",
+            "[STT] {}Discarded {} from {audio_ms} ms of audio: no-speech {no_speech:.2}, log-probability {:.2} (in {} ms)",
+            s.ear,
             words_for_the_log(&raw),
             decoded.avg_logprob,
             started.elapsed().as_millis()
@@ -1212,7 +1280,8 @@ fn transcribe(
         .unwrap_or_else(|| "auto".into());
     let stt_ms = started.elapsed().as_millis() as u64;
     info!(
-        "[STT] Transcribed {audio_ms} ms of audio in {stt_ms} ms [{lang} p={language_prob:.2}, no-speech {no_speech:.2}, logprob {:.2}, {passes} pass{}]: {}{}",
+        "[STT] {}Transcribed {audio_ms} ms of audio in {stt_ms} ms [{lang} p={language_prob:.2}, no-speech {no_speech:.2}, logprob {:.2}, {passes} pass{}]: {}{}",
+        s.ear,
         decoded.avg_logprob,
         if passes == 1 { "" } else { "es" },
         words_for_the_log(&text),
@@ -1911,6 +1980,7 @@ mod tests {
             min_ctx: 128,
             whole_window: false,
             fast: true,
+            ear: "",
             sot: 0,
             no_speech: 0,
             eot: 0,

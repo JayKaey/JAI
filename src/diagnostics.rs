@@ -87,6 +87,11 @@ pub struct ProcessUsage {
 /// Processes grouped by name (Chrome's dozens of processes count as one), sampled twice ~0.5 s
 /// apart so CPU percentages are real. CPU is a share of the whole machine.
 pub fn top_processes() -> Vec<ProcessUsage> {
+    processes_beside(|_| false)
+}
+
+/// As `top_processes`, without the processes `skip` knows by their id.
+pub fn processes_beside(skip: impl Fn(u32) -> bool) -> Vec<ProcessUsage> {
     let mut sys = System::new();
     let kind = ProcessRefreshKind::new().with_cpu().with_memory();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
@@ -94,9 +99,9 @@ pub fn top_processes() -> Vec<ProcessUsage> {
     sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
     let mut groups: HashMap<String, ProcessUsage> = HashMap::new();
-    for p in sys.processes().values() {
+    for (pid, p) in sys.processes() {
         let name = p.name().to_string_lossy().trim_end_matches(".exe").to_string();
-        if name.is_empty() || matches!(name.to_lowercase().as_str(), "system idle process" | "idle" | "system" | "registry" | "memory compression") {
+        if name.is_empty() || skip(pid.as_u32()) || matches!(name.to_lowercase().as_str(), "system idle process" | "idle" | "system" | "registry" | "memory compression") {
             continue;
         }
         let g = groups.entry(name.to_lowercase()).or_insert(ProcessUsage { name, cpu_pct: 0.0, memory_mb: 0.0, count: 0 });

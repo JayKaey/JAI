@@ -333,7 +333,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     let scan = has(&lower, &["scan my network", "scan the network", "scan my wifi", "scan the wifi", "devices on my network", "devices are on my", "what's on my network", "who is on my wifi", "who's on my wifi", "devices in my wifi", "lan scan", "netzwerk scannen"]);
     let hog = has(&lower, &["bandwidth", "hogging", "using my internet", "eating my internet", "eating my bandwidth", "what's downloading", "what is downloading"]);
     let lag = ws.iter().any(|w| w == "ping" || w == "jitter" || w == "latency")
-        || has(&lower, &["packet loss", "internet is slow", "internet slow", "internet lag", "network lag", "lagging", "why is my internet", "is my internet", "connection is bad", "high ping", "internet ist langsam"]);
+        || has(&lower, &["packet loss", "internet is slow", "internet slow", "internet lag", "network lag", "lagging", "why is my internet", "is my internet", "connection is bad", "high ping", "internet ist langsam"]) && crate::frames::command(&crate::intents::normalize_phrase(text)).is_none();
     // "Diagnose my network": everything at once (before the integrations check claims "diagnose").
     let full = has(&lower, &["diagnose my network", "diagnose the network", "diagnose my internet", "diagnose my connection", "network diagnos", "check my network", "check the network", "test my network", "check my internet", "test my internet", "test my connection", "netzwerk prüfen", "netzwerk diagnose", "internet prüfen"]);
     if scan || hog || lag || full {

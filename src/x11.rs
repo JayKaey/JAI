@@ -558,6 +558,37 @@ pub fn refreshes(hwnd: isize, rate: f64) -> Option<(u64, u64, f64)> {
 static REFRESHES: std::sync::Mutex<Option<(u64, u64, f64)>> = std::sync::Mutex::new(None);
 static RATE: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
+/// When each picture of a program's window was shown (µs), listened to for `length`: of the
+/// biggest window whose process and title `is` takes, and of what it draws into (Wine's games
+/// draw in a window inside theirs). None without such a window, or where it draws none this way.
+pub fn pictures(is: impl Fn(u32, &str) -> bool, length: std::time::Duration) -> Option<Vec<u64>> {
+    use x11rb::protocol::present::{self, ConnectionExt as _};
+    use x11rb::protocol::Event;
+    let x = x()?;
+    let area = |w: u32| rect_of(x, w).map_or(0, |[l, t, r, b]| (r - l) * (b - t));
+    let game = |w: &u32| is(property32(x, *w, x.atoms._NET_WM_PID).first().copied().unwrap_or(0), &title_of(x, *w));
+    let mut windows = vec![property32(x, x.root, x.atoms._NET_CLIENT_LIST_STACKING).into_iter().filter(game).max_by_key(|w| area(*w))?];
+    let (conn, _) = RustConnection::connect(None).ok()?;
+    conn.present_query_version(1, 2).ok()?.reply().ok()?;
+    let mut at = 0;
+    while let Some(&w) = windows.get(at) {
+        windows.extend(conn.query_tree(w).ok()?.reply().map(|t| t.children).unwrap_or_default());
+        conn.present_select_input(conn.generate_id().ok()?, w, present::EventMask::COMPLETE_NOTIFY).ok()?;
+        at += 1;
+    }
+    conn.flush().ok()?;
+    let mut shown: std::collections::HashMap<u32, Vec<u64>> = std::collections::HashMap::new();
+    let over = std::time::Instant::now() + length;
+    while std::time::Instant::now() < over {
+        match conn.poll_for_event().ok()? {
+            Some(Event::PresentCompleteNotify(e)) if e.kind == present::CompleteKind::PIXMAP => shown.entry(e.window).or_default().push(e.ust),
+            Some(_) => {}
+            None => std::thread::sleep(std::time::Duration::from_millis(20)),
+        }
+    }
+    shown.into_values().max_by_key(Vec::len)
+}
+
 /// Asks the X server for word of each next refresh under `win` while `watched`, and keeps its
 /// number, when it came and the refreshes' mean distance in `REFRESHES`.
 pub(crate) fn count_refreshes(win: u32, watched: impl Fn() -> bool) -> Result<(), String> {

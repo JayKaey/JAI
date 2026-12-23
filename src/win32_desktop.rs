@@ -223,6 +223,16 @@ pub fn covering() -> Vec<[i32; 4]> {
     top_level_windows().into_iter().filter(|(hwnd, _, own)| covers(*own, &title_of(*hwnd))).map(|(_, r, _)| r).collect()
 }
 
+/// Whether another program's window on the screen belongs to a process that `is` one looked for.
+pub fn any_window_of(is: impl Fn(u32) -> bool) -> bool {
+    top_level_windows().into_iter().filter(|(_, _, own)| !own).any(|(hwnd, ..)| {
+        let mut pid = 0u32;
+        // SAFETY: a plain query on a window handle; a stale one leaves the id at 0.
+        unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+        is(pid)
+    })
+}
+
 /// Whether a window counts as lying on the emblem: every other program's, and of his own
 /// those that carry a name (a block, a card, the console), never the corner orb itself. (Sir,
 /// 2026-11-14, a window of his over the emblem: "something is blocking the orb and the orb is

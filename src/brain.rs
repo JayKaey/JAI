@@ -1248,6 +1248,9 @@ impl Brain {
             self.inner.tools.focus.clear_offer();
             info!("[LATER] '{text}' → {args}");
             Some(Intent::Tool { name: crate::later::TOOL, args })
+        } else if let Some((name, args)) = before_the_sound(&text) {
+            self.inner.tools.focus.clear_offer();
+            Some(Intent::Tool { name, args })
         } else if let Some(line) = workshop_answer {
             self.inner.tools.focus.clear_offer();
             info!("[WORKSHOP] '{text}' answers the workshop's question");
@@ -1748,8 +1751,8 @@ impl Brain {
         }
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
         // So are his answer to a question that waits, a sentence about what he just did and an
-        // order for another PC ("mute Max's PC" mutes Max's).
-        if crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
+        // order for another PC ("mute Max's PC" mutes Max's), or his microphone in a call.
+        if before_the_sound(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
             return false;
         }
         let routed = crate::intent_engine::route(&text, &ctx);
@@ -4145,6 +4148,9 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     if let Some(args) = crate::fleet::command(text) {
         return tool("other_pc", args);
     }
+    if let Some((name, args)) = before_the_sound(text) {
+        return tool(name, args);
+    }
     // His answer to a question of his own that waits ("Did you mean …?": `ask_first`) or to
     // the orders he offers (`did_you_mean`): understood, by no tool of its own.
     if crate::ask_first::would_answer(text) || crate::workshop::would_answer(text) || crate::did_you_mean::would_answer(text) {
@@ -4427,14 +4433,22 @@ fn sound_intent(text: &str) -> Option<Intent> {
         .or_else(|| crate::situations::future_update(text).map(|line| Intent::Answer(line.into())))
 }
 
+/// Orders whose "mute" and "play" are neither the mixer's nor the music's: Sir's microphone in a
+/// call ("mute me in Discord") and chess ("play chess with me", "knight to f3" at the board).
+pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
+    crate::call_mode::command(text)
+        .map(|a| (crate::call_mode::TOOL, a))
+        .or_else(|| crate::chess::command(&intents::normalize_phrase(text)).map(|a| (crate::chess::TOOL, a)))
+}
+
 /// His own sounds and Sir's memos ("play rain sounds", "stop the sounds", "record a memo", "play
 /// my last memo", "a metronome at 120", "say SOS in Morse"): before the mixer, the music and
 /// the translator, which take those words for theirs.
 pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
     let s = intents::normalize_phrase(text);
     // (The party lyrics' own step names a playlist in its words, "… play JaysRock": theirs, not the music's.)
-    crate::party_lyrics::command(text)
-        .map(|a| (crate::party_lyrics::TOOL, a))
+    before_the_sound(text)
+        .or_else(|| crate::party_lyrics::command(text).map(|a| (crate::party_lyrics::TOOL, a)))
         .or_else(|| crate::situations::command(&s, text))
         .or_else(|| crate::youtube::command(&s).map(|a| (crate::youtube::TOOL, a)))
         .or_else(|| crate::focus_sounds::command(&s).map(|a| (crate::focus_sounds::TOOL, a)))

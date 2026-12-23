@@ -170,6 +170,9 @@ fn resolve_any(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
     if let Some(args) = crate::later::order(clause) {
         return Some(Resolved::Call(crate::later::TOOL, args));
     }
+    if let Some((tool, args)) = crate::brain::before_the_sound(clause) {
+        return Some(Resolved::Call(tool, args));
+    }
     if let Some(routed) = crate::intent_engine::route(clause, ctx) {
         return Some(match routed.reflex {
             Reflex::Privacy(cmd) => Resolved::Privacy(cmd),

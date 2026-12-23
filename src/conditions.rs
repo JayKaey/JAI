@@ -235,6 +235,11 @@ async fn words_after(words: Vec<String>, since: Instant) -> Option<String> {
     }
 }
 
+/// Whether a protocol waits for words of his right now.
+pub fn waits() -> bool {
+    lock(&WAITING).is_some()
+}
+
 /// A sentence in his voice, spoken until `ended`: whether it is what a protocol waits for (then
 /// it is no order of its own).
 pub fn said_next(text: &str, ended: Instant) -> bool {

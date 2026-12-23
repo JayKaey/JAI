@@ -178,6 +178,11 @@ impl FocusTracker {
         })
     }
 
+    /// Whether nothing else came up since `at`: no app, no window, no view or widget of his.
+    pub fn nothing_since(&self, at: Instant) -> bool {
+        self.read(|s| [s.app.as_ref().map(|a| a.at), s.window.as_ref().map(|w| w.at), s.own.as_ref().map(|o| o.at)].into_iter().flatten().all(|other| other <= at))
+    }
+
     /// What `open_application` opened: a URL or website (the browser), a folder or file, or an app.
     pub fn note_opened(&self, name: &str) {
         let trimmed = name.trim().trim_matches('"');

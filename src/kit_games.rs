@@ -247,6 +247,24 @@ static THIS_GAME: LazyLock<Regex> = LazyLock::new(|| re(concat!(
     r"|welches spiel (?:spiele ich|läuft)(?: gerade)?|wie lange (?:läuft (?:das|dieses|mein) spiel|spiele ich (?:das|dieses) spiel)(?: schon)?)$"
 )));
 
+/// "Does Elden Ring run on Linux?", "can I play Valorant on Linux", "läuft Fortnite unter Linux?"
+static LINUX: LazyLock<Regex> = LazyLock::new(|| {
+    const ON: &str = r"(?:(?:on|under|auf|unter)\s+(?:the\s+|dem\s+)?(?:linux|proton|steam ?deck)|(?:with|through|mit)\s+proton)";
+    re(&[
+        format!(r"^(?:does|do|will|would|can)\s+(?P<a>.+?)\s+(?:run|work|be played)(?:\s+(?:well|good|fine|properly))?\s+{ON}$"),
+        format!(r"^can\s+(?:i|you|we|one)\s+(?:play|run)\s+(?P<b>.+?)\s+{ON}$"),
+        format!(r"^is\s+(?P<c>.+?)\s+(?:playable|supported|available)\s+{ON}$"),
+        format!(r"^how\s+(?:well\s+|good\s+)?does\s+(?P<d>.+?)\s+(?:run|work|play)\s+{ON}$"),
+        format!(r"^(?:wie\s+(?:gut\s+)?)?(?:läuft|funktioniert|geht)\s+(?P<e>.+?)\s+{ON}$"),
+        format!(r"^kann\s+(?:ich|man)\s+(?P<f>.+?)\s+{ON}\s+(?:spielen|zocken)$"),
+    ]
+    .join("|"))
+});
+/// What is no game's name in it: "it", "you", "this game", "most games", "my printer".
+static NAMELESS: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:it|this|that|they|you|we|i|one|everything|anything|jai|es|das|sie|du|ich|man|alles|(?:this|that|the|dieses|das)\s(?:game|spiel)|(?:\w+\s)*(?:games|spiele)|(?:my|your|our|mein\w*|dein\w*|unser\w*)\s.+)$")
+});
+
 /// An order of the games kit in Sir's words.
 pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().to_lowercase();
@@ -285,6 +303,12 @@ pub fn command(s: &str) -> Option<Value> {
     if let Some(c) = NEWS.captures(s) {
         let game = find(&cap(&c, &["a", "b", "c"])?)?;
         return Some(json!({"action": "news", "game": game.name}));
+    }
+    if let Some(asked) = LINUX.captures(s).and_then(|c| cap(&c, &["a", "b", "c", "d", "e", "f"])) {
+        let game = ["the game ", "das spiel "].iter().find_map(|lead| asked.strip_prefix(lead)).unwrap_or(&asked);
+        // ("How does Docker work on Linux?" is asked of anything; of a game that it runs, or of one he has.)
+        let of_anything = s.split(' ').any(|w| ["work", "supported", "available", "funktioniert", "geht"].contains(&w)) && game == asked && !s.contains("deck") && !s.contains("proton");
+        return (!NAMELESS.is_match(game) && (!of_anything || find(game).is_some())).then(|| json!({"action": "linux", "game": game}));
     }
     if FREE.is_match(s) {
         return Some(json!({"action": "free"}));
@@ -392,6 +416,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
             Ok(say(lines.join("\n"), format!("{}, Sir.", lines.join("; "))))
         }
         "news" => news(game).await,
+        "linux" => on_linux(game).await,
         "free" => free_games().await,
         "wishlist" => wishlist_answer().await,
         "vram" => Ok(vram_report()),
@@ -471,6 +496,7 @@ fn finish(game: &str, at: chrono::DateTime<chrono::Local>) {
     let before = crate::kit::get("playtime", &key).and_then(|v| v.as_f64()).unwrap_or(0.0);
     let _ = crate::kit::put("playtime", &key, &json!(before + minutes));
     tracing::info!("[GAME] {game}: {minutes:.0} min played");
+    crate::frames::over(&title);
     let after: Vec<String> = crate::kit::get("games", "after").and_then(|v| v.as_array().cloned()).unwrap_or_default().iter().filter_map(|v| v.as_str().map(str::to_string)).collect();
     if !after.is_empty() {
         let _ = crate::kit::remove("games", "after");
@@ -676,6 +702,77 @@ async fn news(game: &str) -> Result<String, String> {
     Ok(say(lines.join("\n"), format!("The latest for {}, from {date}: {title}.", plain(&g.name))))
 }
 
+/// Whether a game runs on Linux: Steam knows a native version, ProtonDB's players how it fares
+/// under Proton, and Are We Anti-Cheat Yet whether its anti-cheat lets Linux in.
+async fn on_linux(asked: &str) -> Result<String, String> {
+    let get = |url: String| async move { http().get(url).send().await.map_err(|e| e.to_string())?.json::<Value>().await.map_err(|e| e.to_string()) };
+    let search = format!("https://store.steampowered.com/api/storesearch/?term={}&l=english&cc=US", urlencoding::encode(asked));
+    let (steam, guards) = tokio::join!(get(search), get("https://raw.githubusercontent.com/AreWeAntiCheatYet/AreWeAntiCheatYet/master/games.json".into()));
+    let unknown = match &steam {
+        Ok(_) => format!("I find no game called {asked}, Sir. If it's a program, ask me to search the web for it."),
+        Err(_) => "Steam doesn't answer, Sir, so I can't look that up now.".into(),
+    };
+    let (steam, guards) = (steam.unwrap_or_default(), guards.unwrap_or_default());
+    let (game, guard) = listed(asked, &steam, &guards);
+    let tier = match game.and_then(|g| g["id"].as_u64()) {
+        Some(id) => get(format!("https://www.protondb.com/api/v1/reports/summaries/{id}.json")).await.unwrap_or_default(),
+        None => Value::Null,
+    };
+    linux_answer(game, guard, &tier).ok_or(unknown)
+}
+
+/// `asked` in Steam's search and in the anti-cheat list: the shortest name that fits (a league's
+/// own "Overwatch 2 (FACEIT)" is not the game), else Steam's own first find where it shares a
+/// word with it ("gta san andreas", or misheard: "hollow night").
+fn listed<'a>(asked: &str, steam: &'a Value, guards: &'a Value) -> (Option<&'a Value>, Option<&'a Value>) {
+    let fits = |list: &'a Value| {
+        let name = |g: &Value| g["name"].as_str().unwrap_or("").to_string();
+        list.as_array().into_iter().flatten().filter(|g| !name(g).contains('(') && names(asked, &name(g))).min_by_key(|g| name(g).len())
+    };
+    let (game, guard) = (fits(&steam["items"]), fits(guards));
+    let shares = |g: &&Value| { let name = words(g["name"].as_str().unwrap_or("")); words(asked).iter().any(|w| w.len() > 3 && name.contains(w)) };
+    let game = game.or_else(|| steam["items"].get(0).filter(|_| guard.is_none()).filter(shares));
+    // (The same game by its number, where the list has it.)
+    let id = game.and_then(|g| g["id"].as_u64()).map(|id| id.to_string());
+    let same = guards.as_array().into_iter().flatten().find(|g| id.is_some() && g["storeIds"]["steam"].as_str() == id.as_deref());
+    (game, same.or(guard))
+}
+
+fn linux_answer(game: Option<&Value>, guard: Option<&Value>, tier: &Value) -> Option<String> {
+    let name = plain(game.or(guard)?["name"].as_str()?);
+    let status = guard.and_then(|g| g["status"].as_str()).unwrap_or("");
+    let anti_cheat = guard.and_then(|g| g["anticheats"][0].as_str()).unwrap_or("its anti-cheat");
+    let native = game.is_some_and(|g| g["platforms"]["linux"] == true);
+    let (tier, reports) = (tier["tier"].as_str().unwrap_or(""), tier["total"].as_u64().unwrap_or(0));
+    let spoken = match (status, tier) {
+        ("Denied", _) => format!("No, Sir. {name}'s maker keeps Linux out, through {anti_cheat}."),
+        ("Broken", _) => format!("No, Sir. {name}'s anti-cheat, {anti_cheat}, doesn't work on Linux."),
+        _ if native => format!("Yes, Sir. {name} has a Linux version of its own."),
+        (_, "platinum") => format!("Yes, Sir. {name} runs perfectly through Proton."),
+        (_, "gold") => format!("Yes, Sir. {name} runs well through Proton, some with a tweak."),
+        (_, "silver") => format!("Yes, Sir, though {name} has small problems under Proton."),
+        (_, "bronze") => format!("Barely, Sir. {name} often crashes or stutters under Proton."),
+        (_, "borked") => format!("No, Sir. {name} doesn't run under Proton."),
+        ("Supported", _) => format!("Yes, Sir. {name} runs on Linux, and its anti-cheat allows it."),
+        ("Running", _) => format!("Yes, Sir. {name} runs on Linux, though its maker doesn't promise it."),
+        _ => format!("Nobody has reported on {name} under Linux yet, Sir."),
+    };
+    let mut lines = vec![name];
+    if native {
+        lines.push("Steam: a native Linux version".into());
+    }
+    if !tier.is_empty() {
+        lines.push(format!("ProtonDB: {tier}, {reports} reports"));
+    }
+    if !status.is_empty() {
+        lines.push(format!("Anti-cheat ({anti_cheat}): {}", status.to_lowercase()));
+    }
+    for note in guard.and_then(|g| g["notes"].as_array()).into_iter().flatten() {
+        lines.push(note.as_array().into_iter().flatten().filter_map(Value::as_str).collect::<Vec<_>>().join(" "));
+    }
+    Some(say(lines.join("\n"), spoken))
+}
+
 /// At a game's start: news newer than what he has seen, said once.
 async fn news_at_start(title: String) {
     let Some(appid) = library().into_iter().find(|g| g.folder == title || names(&title, &g.name)).and_then(|g| g.appid) else { return };
@@ -845,9 +942,10 @@ async fn free_games() -> Result<String, String> {
 
 // --------------------------------------------------------------------------------- VRAM ----
 
-/// Video memory per program (Windows' "GPU Process Memory" counters), the largest first, in MB.
+/// Video memory per program (Windows' "GPU Process Memory" counters), the largest first, in MB;
+/// without the processes `skip` knows by their id.
 #[cfg(windows)]
-pub fn vram_by_program() -> Vec<(String, u64)> {
+pub fn vram_by_program(skip: impl Fn(u32) -> bool) -> Vec<(String, u64)> {
     use windows::core::w;
     use windows::Win32::System::Performance::{PdhAddEnglishCounterW, PdhCloseQuery, PdhCollectQueryData, PdhGetFormattedCounterArrayW, PdhOpenQueryW, PDH_FMT_COUNTERVALUE_ITEM_W, PDH_FMT_LARGE, PDH_MORE_DATA};
     let mut per_pid: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
@@ -881,7 +979,7 @@ pub fn vram_by_program() -> Vec<(String, u64)> {
     sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
     let mut per_name: Vec<(String, u64)> = Vec::new();
     for (pid, bytes) in per_pid {
-        let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) else { continue };
+        let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)).filter(|_| !skip(pid)) else { continue };
         let name = p.name().to_string_lossy().trim_end_matches(".exe").to_string();
         match per_name.iter_mut().find(|(n, _)| *n == name) {
             Some((_, b)) => *b += bytes,
@@ -912,7 +1010,7 @@ fn nvidia_apps(csv: &str) -> Vec<(u32, u64)> {
 /// Video memory per program on Linux: the DRM clients' fdinfo (AMD, Intel) and, for NVIDIA's
 /// driver, which writes none, `nvidia-smi`.
 #[cfg(not(windows))]
-pub fn vram_by_program() -> Vec<(String, u64)> {
+pub fn vram_by_program(skip: impl Fn(u32) -> bool) -> Vec<(String, u64)> {
     let mut per_pid: std::collections::HashMap<u32, u64> = std::collections::HashMap::new();
     for entry in std::fs::read_dir("/proc").into_iter().flatten().flatten() {
         let Some(pid) = entry.file_name().to_str().and_then(|n| n.parse::<u32>().ok()) else { continue };
@@ -934,7 +1032,7 @@ pub fn vram_by_program() -> Vec<(String, u64)> {
     sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
     let mut per_name: Vec<(String, u64)> = Vec::new();
     for (pid, mb) in per_pid {
-        let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)) else { continue };
+        let Some(p) = sys.process(sysinfo::Pid::from_u32(pid)).filter(|_| !skip(pid)) else { continue };
         let name = p.name().to_string_lossy().to_string();
         match per_name.iter_mut().find(|(n, _)| *n == name) {
             Some((_, m)) => *m += mb,
@@ -947,7 +1045,7 @@ pub fn vram_by_program() -> Vec<(String, u64)> {
 }
 
 fn vram_report() -> String {
-    let top = vram_by_program();
+    let top = vram_by_program(|_| false);
     if top.is_empty() {
         return say("No program holds more than 50 MB of video memory.", "Nothing is holding much video memory, Sir.");
     }
@@ -960,6 +1058,50 @@ fn vram_report() -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn whether_a_game_runs_on_linux_is_read_from_the_three_lists() {
+        for (said, game) in [
+            ("does elden ring run on linux", "elden ring"),
+            ("Can I play Valorant on Linux?", "valorant"),
+            ("is the game fortnite playable on linux", "fortnite"),
+            ("how well does gta 5 run on proton", "gta 5"),
+            ("läuft fortnite unter linux", "fortnite"),
+            ("kann ich roblox auf linux spielen", "roblox"),
+            ("will hollow knight silksong work on the steam deck", "hollow knight silksong"),
+        ] {
+            assert_eq!(command(said), Some(json!({"action": "linux", "game": game})), "{said}");
+            let (tool, args) = crate::phrasings::route(said).unwrap_or_default();
+            assert_eq!((tool.as_str(), &args["action"]), ("games", &json!("linux")), "{said}: {args}");
+        }
+        for said in [
+            "does it run on linux", "what runs on linux", "is my pc on linux", "can you play music on my phone", "who made linux", "does this game run on linux", "do most games run on linux", "do you run on linux",
+            "how does docker work on linux", "wie funktioniert wayland unter linux", "does bluetooth work on linux", "does my printer work with linux", "läuft mein drucker unter linux",
+        ] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        let game = |id: u64, name: &str, linux: bool| json!({"id": id, "name": name, "platforms": {"linux": linux}});
+        let steam = json!({"items": [game(2622380, "ELDEN RING NIGHTREIGN", false), game(1245620, "ELDEN RING", false)]});
+        let guards = json!([
+            {"name": "Elden Ring", "status": "Supported", "anticheats": ["Easy Anti-Cheat"], "notes": [["Needs the DLC.", null]], "storeIds": {"steam": "1245620"}},
+            {"name": "Overwatch 2 (FACEIT)", "status": "Broken", "anticheats": ["FACEIT"], "notes": [], "storeIds": {}},
+            {"name": "Overwatch 2", "status": "Supported", "anticheats": ["Warden"], "notes": [], "storeIds": {"steam": "2357570"}},
+            {"name": "Valorant", "status": "Denied", "anticheats": ["Vanguard"], "notes": [], "storeIds": {}},
+        ]);
+        let answer = |asked: &str, steam: &Value, tier: &str| {
+            let (game, guard) = listed(asked, steam, &guards);
+            linux_answer(game, guard, &json!({"tier": tier, "total": 2115}))
+        };
+        let elden = answer("elden ring", &steam, "gold").unwrap();
+        assert!(elden.contains("ELDEN RING runs well through Proton") && elden.contains("gold, 2115 reports") && elden.contains("Needs the DLC.") && !elden.contains("NIGHTREIGN"), "{elden}");
+        // (Not on Steam: another game its search finds is not taken for it.)
+        let valorant = answer("valorant", &json!({"items": [game(5, "Valor Tactics", true)]}), "").unwrap();
+        assert!(valorant.contains("No, Sir. Valorant's maker keeps Linux out, through Vanguard"), "{valorant}");
+        assert!(answer("overwatch", &json!({}), "").unwrap().contains("Overwatch 2 runs on Linux"));
+        assert!(answer("silksong", &json!({"items": [game(1030300, "Hollow Knight: Silksong", true)]}), "").unwrap().contains("a Linux version of its own"));
+        assert!(answer("hollow night", &json!({"items": [game(367520, "Hollow Knight", true)]}), "").unwrap().contains("Hollow Knight has a Linux version"));
+        assert_eq!((answer("photoshop", &json!({"items": []}), ""), answer("photoshop", &json!({"items": [game(7, "Truck Driver", true)]}), "")), (None, None));
+    }
 
     #[test]
     fn video_memory_is_read_from_the_drm_and_nvidia_outputs() {

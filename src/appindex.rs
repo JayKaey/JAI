@@ -17,6 +17,8 @@ use tracing::{debug, info};
 const MAX_AGE: Duration = Duration::from_secs(300);
 const MIN_SCORE: f64 = 0.88;
 const NEAREST_SCORE: f64 = 0.8;
+/// How alike two names must sound (`intent_engine::sound_similarity`) to be offered.
+const SOUNDS_ALIKE: f32 = 0.75;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryKind {
@@ -45,6 +47,8 @@ pub struct AppEntry {
     pub kind: EntryKind,
     /// `normalize`d name, plus the folder name for program-folder executables.
     pub keys: Vec<String>,
+    /// What its menu entry says it is for ("roblox": Sober). Linux only.
+    pub about: Vec<String>,
 }
 
 #[derive(Default)]
@@ -148,8 +152,25 @@ pub fn nearest(name: &str) -> Option<AppEntry> {
 }
 
 fn closest(entries: &[AppEntry], query: &str) -> Option<AppEntry> {
+    use crate::intent_engine::{sound_key, sound_similarity};
     let named: Vec<AppEntry> = entries.iter().filter(|e| !matches!(e.kind, EntryKind::Program | EntryKind::PathBin)).cloned().collect();
-    (query.len() >= 3).then(|| best(&named, query, NEAREST_SCORE)).flatten().map(|(_, e)| e)
+    if query.len() < 3 {
+        return None;
+    }
+    // (By its letters, else by its sound: "load" and "clod" for Claude.)
+    best(&named, query, NEAREST_SCORE).map(|(_, e)| e).or_else(|| {
+        let key = sound_key(query);
+        named.into_iter().map(|e| (sound_similarity(&key, &sound_key(&e.keys[0])), e)).filter(|(alike, _)| *alike >= SOUNDS_ALIKE).max_by(|a, b| a.0.total_cmp(&b.0)).map(|(_, e)| e)
+    })
+}
+
+/// The one app whose menu entry says it is for `name` ("start Roblox" is Sober). None when
+/// several say so ("game").
+pub fn made_for(name: &str) -> Option<AppEntry> {
+    let query = normalize(name);
+    let index = INDEX.read().unwrap_or_else(|e| e.into_inner());
+    let mut found = index.entries.iter().filter(|e| e.about.contains(&query));
+    found.next().filter(|_| found.next().is_none()).cloned()
 }
 
 /// What the installed applications are called (their shortcuts and registered programs: the
@@ -181,7 +202,7 @@ fn entry(name: &str, target: PathBuf, kind: EntryKind, extra_key: Option<&str>) 
             keys.push(extra);
         }
     }
-    Some(AppEntry { name: name.to_string(), target, kind, keys })
+    Some(AppEntry { name: name.to_string(), target, kind, keys, about: Vec::new() })
 }
 
 /// Names that are never what Sir means by "open X".
@@ -429,6 +450,7 @@ fn desktop_entry(path: &Path, text: &str) -> Option<AppEntry> {
     if let [program] = crate::apps::exec_args(line("Exec=").unwrap_or_default()).as_slice() {
         found.keys.extend(Path::new(program).file_name().and_then(|n| n.to_str()).map(normalize));
     }
+    found.about = line("Keywords=").unwrap_or_default().split(';').map(normalize).filter(|w| w.len() >= 4).collect();
     Some(found)
 }
 
@@ -461,6 +483,11 @@ mod tests {
         assert_eq!((find("gimpy"), near("gimpy").as_deref()), (None, Some("GIMP 2.10")));
         assert_eq!(near("photoshop"), None);
         assert_eq!(near("obs studios"), None, "only names Sir would say, not raw executables");
+        // By its sound (his "open Claude" of 2026-12-19, heard as "open, load").
+        let apps = [e("Claude", EntryKind::Desktop, None), e("Discord", EntryKind::Desktop, None), e("Steam", EntryKind::Desktop, None), e("Spotify", EntryKind::Desktop, None)];
+        let near = |q: &str| closest(&apps, &normalize(q)).map(|e| e.name);
+        assert_eq!(near("load").as_deref(), Some("Claude"));
+        assert_eq!((near("photoshop"), near("weather")), (None, None));
         // A program on Linux's PATH is no app name of his: "cat" stays a cat.
         let linux = [e("cat", EntryKind::PathBin, None), e("Firefox", EntryKind::Desktop, None)];
         assert!(!known_in(&linux, "cat") && known_in(&linux, "firefox") && known_in(&entries, "visual studio code"));
@@ -487,6 +514,7 @@ mod tests {
         assert_eq!(find("steam"), Some(("steam".into(), EntryKind::PathBin)), "a game's entry is not Steam");
         assert_eq!((find("htop"), find("htops")), (Some(("htop".into(), EntryKind::PathBin)), None), "a command only by its very name");
         assert!(desktop_entry(Path::new("x.desktop"), "Name=X\nNoDisplay=true").is_none());
+        assert_eq!(desktop("org.vinegarhq.Sober.desktop", "Name=Sober\nKeywords=roblox;vinegar;game;app;\n").about, ["roblox", "vinegar", "game"]);
     }
 
     /// Repro 2026-11-26 (`--exhaustive`, matrix A): "When can I see the ISS?" took 1.97 ms to
@@ -526,5 +554,7 @@ mod tests {
         let reply = crate::apps::not_found("Teams", near("teams").as_deref());
         assert!(reply.starts_with("No Teams here, Sir. The closest is Steam."), "{reply}");
         assert!(!reply.to_lowercase().contains("opened"), "nothing was started: {reply}");
+        assert_eq!(crate::apps::suggested(&reply), Some("Steam"));
+        assert_eq!(crate::apps::suggested(&crate::apps::not_found("Teams", None)), None);
     }
 }

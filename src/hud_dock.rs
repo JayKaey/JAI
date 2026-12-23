@@ -370,14 +370,25 @@ fn spoken_block_name(name: &str) -> String {
     words.join(" ")
 }
 
-/// Blocks that stand in windows of their own (`gui::block` draws them): their title and when
-/// they were last drawn. They are no part of the board's layout, but "close the windows" and
-/// "close the notebook" mean them too.
-static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, (String, Instant)>>> = std::sync::LazyLock::new(Default::default);
+/// A block that stands in a window of its own: its title, since when it has stood there and
+/// when it was last drawn.
+struct Standing {
+    title: String,
+    since: Instant,
+    seen: Instant,
+}
+
+/// The blocks that stand in windows of their own (`gui::block` draws them). They are no part of
+/// the board's layout, but "close the windows" and "close the notebook" mean them too.
+static WINDOWS: std::sync::LazyLock<Mutex<HashMap<String, Standing>>> = std::sync::LazyLock::new(Default::default);
 
 /// A block was drawn in a window of its own this frame.
 pub fn publish_window(id: &str, title: &str) {
-    WINDOWS.lock().unwrap_or_else(|e| e.into_inner()).insert(id.to_string(), (title.to_string(), Instant::now()));
+    let now = Instant::now();
+    let mut windows = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+    windows.retain(|_, w| w.seen.elapsed() < WINDOW_GONE);
+    let window = windows.entry(id.to_string()).or_insert_with(|| Standing { title: String::new(), since: now, seen: now });
+    (window.title, window.seen) = (title.to_string(), now);
 }
 
 /// That window is gone (closed).
@@ -386,11 +397,24 @@ pub fn window_gone(id: &str) {
     with(|s| s.windows.remove(id));
 }
 
+/// A window not drawn for this long is no longer there.
+const WINDOW_GONE: Duration = Duration::from_millis(1500);
+
 /// The blocks that stand in windows of their own right now, as `(id, title)`.
 fn open_windows() -> Vec<(String, String)> {
     let mut windows = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
-    windows.retain(|_, (_, seen)| seen.elapsed() < Duration::from_millis(1500));
-    windows.iter().map(|(id, (title, _))| (id.clone(), title.clone())).collect()
+    windows.retain(|_, w| w.seen.elapsed() < WINDOW_GONE);
+    windows.iter().map(|(id, w)| (id.clone(), w.title.clone())).collect()
+}
+
+/// The one of those windows that opened last (not a pinned one, not one that is closing, and not
+/// the text console, which has a close of its own): its id and since when it stands.
+pub fn newest_window() -> Option<(String, Instant)> {
+    let windows: Vec<(String, Instant)> = {
+        let windows = WINDOWS.lock().unwrap_or_else(|e| e.into_inner());
+        windows.iter().filter(|(id, w)| *id != "console" && w.seen.elapsed() < WINDOW_GONE).map(|(id, w)| (id.clone(), w.since)).collect()
+    };
+    with(|s| windows.into_iter().filter(|(id, _)| !s.closing.contains_key(id) && !s.pinned.contains(id)).max_by_key(|(_, since)| *since))
 }
 
 /// Whether `name` is what he calls block `id` ("privacy board" for `kit_privacy`).
@@ -421,6 +445,11 @@ pub fn blocks_named(name: &str) -> Vec<(String, String)> {
             }
             out
         };
+        // (One known by its id, `newest_window`'s: that one alone.)
+        let by_id = pick(&|id, _| id == name);
+        if !by_id.is_empty() {
+            return by_id;
+        }
         // (By its title, its id, or what he calls it: "the privacy board" is the block titled
         // "Privacy // what I keep about you".)
         let by_title = pick(&|id, title| title.contains(n.as_str()) || id == n || id.replace('_', " ") == n || called(id, &n));
@@ -436,9 +465,10 @@ pub fn blocks_named(name: &str) -> Vec<(String, String)> {
 
 /// What the open in-app blocks are called ("Feature Lab // every system" is the Feature Lab).
 pub fn open_titles() -> Vec<String> {
+    let windows = open_windows();
     with(|s| {
         let mut titles: Vec<String> = Vec::new();
-        for (_, title, _) in s.last_blocks.iter().chain(s.blocks.iter()) {
+        for title in s.last_blocks.iter().chain(s.blocks.iter()).map(|(_, title, _)| title).chain(windows.iter().map(|(_, title)| title)) {
             let title = title.split(" // ").next().unwrap_or(title).trim().to_string();
             if !title.is_empty() && !titles.contains(&title) {
                 titles.push(title);
@@ -606,6 +636,8 @@ pub fn id_prefix_for(name: &str) -> Option<&'static str> {
         "contacts"
     } else if has(&["finance", "gym", "workout"]) {
         "workout_finance"
+    } else if has(&["chess", "schach"]) {
+        crate::chess_board::ID
     } else {
         return None;
     })
@@ -1631,6 +1663,7 @@ mod tests {
         assert_eq!(id_prefix_for("the picture of the Earth"), Some("image_viewer"));
         assert_eq!(id_prefix_for("the webcams"), Some("webcams"));
         assert_eq!(id_prefix_for("street view"), Some("street_view"));
+        assert_eq!(id_prefix_for("the chess board"), Some("chess"));
         assert_eq!(id_prefix_for("bildschirm"), None);
         assert_eq!(HudViewMode::parse("the 3D core"), Some(HudViewMode::CoreArchitectureSphere));
         assert_eq!(HudViewMode::parse("sim lab"), Some(HudViewMode::SimLab));

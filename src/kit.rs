@@ -91,6 +91,10 @@ pub const TOOLS: &[&str] = &[
     crate::feeds::TOOL,
     crate::whatsapp_media::TOOL,
     crate::github_install::TOOL,
+    crate::screenshot::TOOL,
+    crate::frames::TOOL,
+    crate::chess::TOOL,
+    crate::call_mode::TOOL,
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
@@ -125,6 +129,9 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::os_orders::command(s, original).map(|a| (crate::os_orders::TOOL, a)))
         // ("Write me a note on my screen" before WhatsApp's "write …".)
         .or_else(|| crate::desktop_notes::command(s, original).map(|a| (crate::desktop_notes::TOOL, a)))
+        .or_else(|| crate::screenshot::command(s).map(|a| (crate::screenshot::TOOL, a)))
+        .or_else(|| crate::frames::command(s).map(|a| (crate::frames::TOOL, a)))
+        .or_else(|| crate::brain::before_the_sound(original))
         .or_else(|| crate::journal::command(s).map(|a| (crate::journal::TOOL, a)))
         .or_else(|| crate::printing::command(s, original).map(|a| (crate::printing::TOOL, a)))
         .or_else(|| crate::esp32::command(s, original).map(|a| (crate::esp32::TOOL, a)))
@@ -275,6 +282,10 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::kit_dev::TOOL => crate::kit_dev::run(ctx, args).await,
         crate::feeds::TOOL => crate::feeds::run(args).await,
         crate::github_install::TOOL => crate::github_install::tool(args).await,
+        crate::screenshot::TOOL => crate::screenshot::run(args).await,
+        crate::frames::TOOL => crate::frames::run(ctx, args).await,
+        crate::chess::TOOL => crate::chess::run(args).await,
+        crate::call_mode::TOOL => crate::call_mode::run(args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }
@@ -288,7 +299,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         && (matches!(action, "show" | "list" | "status" | "check" | "report")
             || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | "equation" | "what_to_wear" | crate::news::TOOL)
             || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when"))
-            || (name == "games" && matches!(action, "playtime" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist"))
+            || (name == "games" && matches!(action, "playtime" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
             || (name == "school_day" && crate::kit_school::school_only_looks(args))
             || (name == "pc_helper" && crate::kit_pc::only_looks(args))
             || (name == "file_helper" && crate::kit_files::only_looks(args))
@@ -308,8 +319,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::room_camera::TOOL && matches!(action, "describe" | "recall"))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
-            || name == crate::unit_price::TOOL
-            || name == crate::docs::TOOL
+            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL)
+            || (name == crate::chess::TOOL && matches!(action, "hint" | "turn"))
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args))
@@ -328,7 +339,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
         || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")
@@ -503,6 +514,7 @@ pub fn show(ctx: &eframe::egui::Context) {
     crate::kit_voice::show(ctx);
     crate::kit_insight::show(ctx);
     crate::changes::show(ctx);
+    crate::chess_board::show(ctx);
 }
 
 #[cfg(test)]

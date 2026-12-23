@@ -466,8 +466,14 @@ pub fn look_after() {
     for window in own.iter().filter(|w| is_pinned(&w.title)) {
         desk::topmost(window.hwnd, true);
     }
-    // (One that is gone opens anew, at its place again.)
-    lock(&OPENED).retain(|(t, _, _)| own.iter().any(|w| w.title == *t));
+    // (One that is gone opens anew, at its place again. One that only does not show is not gone:
+    // while the monitors slept every window opened anew every two seconds and pushed the others
+    // aside, 10,700 times in eighteen days.)
+    #[cfg(windows)]
+    use crate::win32::own_window;
+    #[cfg(not(windows))]
+    use crate::x11::own_window;
+    lock(&OPENED).retain(|(t, _, _)| own.iter().any(|w| w.title == *t) || own_window(t).is_some());
     if !kept() {
         return;
     }

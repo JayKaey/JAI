@@ -37,6 +37,8 @@ mod room_camera;
 mod catcher;
 mod change_notifier;
 mod changes;
+mod chess;
+mod chess_board;
 mod chem_helper;
 mod clipboard;
 mod clipboard_history;
@@ -110,6 +112,7 @@ mod flight_track;
 mod translate;
 mod focus;
 mod focus_sounds;
+mod frames;
 mod party_colours;
 #[cfg(any(windows, target_os = "linux"))]
 mod party_export;
@@ -289,6 +292,7 @@ mod screen_context;
 mod screen_marks;
 mod screen_sense;
 mod screen_time;
+mod screenshot;
 mod self_improve;
 mod selftest;
 mod shell;
@@ -1483,6 +1487,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     where_was_i::start(app.tools().clone(), shutdown.clone());
     // A dry line now and then (a long stretch at the PC, a hot GPU).
     kit_wit::start(app.tools().monitor.subscribe());
+    // How the game in front runs, a look a minute.
+    frames::start(app.tools().monitor.clone());
     // Another program using the microphone in a call: nothing unprompted, his load steps back.
     call_mode::start(app.tools().config.clone(), shutdown.clone());
     // Once a day: a whole copy of the memory database and the settings, the last seven kept.

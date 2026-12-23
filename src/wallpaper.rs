@@ -57,14 +57,17 @@ static STATE: Mutex<Option<State>> = Mutex::new(None);
 #[cfg(windows)]
 static ASKED: Mutex<Option<Result<(), String>>> = Mutex::new(None);
 /// Read by the mouse hook without a lock: he is the background; one of his keys is under the
-/// pointer; a game is in front.
+/// pointer.
 static ON: AtomicBool = AtomicBool::new(false);
 static HOT: AtomicBool = AtomicBool::new(false);
+/// A game is on a screen.
 static GAME: AtomicBool = AtomicBool::new(false);
 /// Another program's window hides the background's emblem (`hidden_now`).
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 /// Nothing of the emblem is in sight: windows cover all of it (`OUT_OF_SIGHT_FROM`).
 static OUT_OF_SIGHT: AtomicBool = AtomicBool::new(false);
+/// Nothing of the whole home screen (his strips, the lines under the emblem) is in sight.
+static HOME_COVERED: AtomicBool = AtomicBool::new(false);
 
 /// How long the window is given to become plain and stand in place before the desktop is asked.
 const SETTLE: Duration = Duration::from_millis(350);
@@ -110,7 +113,7 @@ pub fn in_use() -> bool {
 #[cfg(windows)]
 pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Standing {
     use crate::win32_desktop as desk;
-    GAME.store(gaming, Ordering::Release);
+    GAME.store(crate::hud_feel::game_on_screen(), Ordering::Release);
     let mut guard = lock(&STATE);
     let now = Instant::now();
     let s = guard.get_or_insert_with(|| State { standing: Standing::Off, since: now, asked: false, hwnd, rect: [0; 4], looked: now, ppp, events: Vec::new(), over: false, held: 0 });
@@ -227,8 +230,8 @@ pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Stan
 /// alone (`x11::show_keys`). Until the desktop is clear (Plasma not up yet, a scripted session,
 /// the wallpaper to show through his black) he stands over it, under every other window.
 #[cfg(not(windows))]
-pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, gaming: bool) -> Standing {
-    GAME.store(gaming, Ordering::Release);
+pub fn tick(hwnd: isize, want: Option<[i32; 4]>, ppp: f32, _gaming: bool) -> Standing {
+    GAME.store(crate::hud_feel::game_on_screen(), Ordering::Release);
     let mut guard = lock(&STATE);
     let now = Instant::now();
     let s = guard.get_or_insert_with(|| State { standing: Standing::Off, since: now, asked: false, hwnd, rect: [0; 4], looked: now, ppp, events: Vec::new(), over: false, held: 0 });
@@ -717,7 +720,7 @@ if (his) {{
         if !CLEAR.load(Ordering::Acquire) || !super::ON.load(Ordering::Acquire) {
             return None;
         }
-        match crate::kde::composed().map(|picture| drawn(&picture, &monitors, &points)) {
+        match crate::kde::as_shown(&crate::kde::Shot::Workspace).map(|picture| drawn(&picture, &monitors, &points)) {
             Ok(Some(true)) => tracing::info!("[DESKTOP] KWin's picture of the screen shows me beneath Plasma's desktop"),
             Ok(Some(false)) => return Some(false),
             // (Nothing to tell by, now or later: no picture is asked for again.)
@@ -952,7 +955,8 @@ pub struct Mouse {
 /// one of his keys, and its release): it then goes no further. Never waits for anything.
 #[cfg(windows)]
 pub fn on_mouse(m: Mouse) -> bool {
-    if !ON.load(Ordering::Relaxed) || GAME.load(Ordering::Relaxed) {
+    // (A game in front has the hook taken off: `tick`. One beside it leaves him his keys.)
+    if !ON.load(Ordering::Relaxed) {
         return false;
     }
     let over = crate::win32_desktop::desktop_at(m.x, m.y);
@@ -1109,28 +1113,30 @@ fn pixels(r: Rect, ppp: f32) -> [i32; 4] {
 // ---------------------------------------------------------------- is he seen? the orb ----
 
 /// Looks (on the Win32 worker) how much of the background's emblem, at `emblem` on the screen
-/// (left, top, right, bottom), other programs' windows cover. A few times a second is plenty.
+/// (left, top, right, bottom), and of its `home` screen other programs' windows cover. A few
+/// times a second is plenty.
 #[cfg(windows)]
-pub fn look_at(emblem: [i32; 4]) {
+pub fn look_at(emblem: [i32; 4], home: [i32; 4]) {
     static LAST: Mutex<Option<Instant>> = Mutex::new(None);
     let mut last = lock(&LAST);
     if last.is_some_and(|at| at.elapsed() < Duration::from_millis(300)) {
         return;
     }
     *last = Some(Instant::now());
-    crate::win32::run_detached(move || look(emblem, &crate::win32_desktop::covering()));
+    crate::win32::run_detached(move || look(emblem, home, &crate::win32_desktop::covering()));
 }
 
 #[cfg(not(windows))]
-pub fn look_at(emblem: [i32; 4]) {
-    look(emblem, &crate::plasma::covering());
+pub fn look_at(emblem: [i32; 4], home: [i32; 4]) {
+    look(emblem, home, &crate::plasma::covering());
 }
 
 /// Keeps what the `windows` lying on the `emblem` (each left, top, right, bottom) make of it:
 /// hidden for the orb once one of them covers a good part, out of sight once nothing shows.
-fn look(emblem: [i32; 4], windows: &[[i32; 4]]) {
+fn look(emblem: [i32; 4], home: [i32; 4], windows: &[[i32; 4]]) {
     HIDDEN.store(hidden_now(HIDDEN.load(Ordering::Acquire), most_covered(emblem, windows)), Ordering::Release);
     OUT_OF_SIGHT.store(all_covered(emblem, windows) >= OUT_OF_SIGHT_FROM, Ordering::Release);
+    HOME_COVERED.store(all_covered(home, windows) >= 1.0, Ordering::Release);
 }
 
 /// Nobody looks at what lies on the emblem (the orb is switched off, or he is no background):
@@ -1139,6 +1145,7 @@ fn look(emblem: [i32; 4], windows: &[[i32; 4]]) {
 pub fn look_away() {
     HIDDEN.store(false, Ordering::Release);
     OUT_OF_SIGHT.store(false, Ordering::Release);
+    HOME_COVERED.store(false, Ordering::Release);
 }
 
 /// The share (0 to 1) of `rect` that the one of the `windows` covering most of it covers (all
@@ -1216,6 +1223,11 @@ pub(crate) fn game_covers_emblem() -> bool {
     GAME.load(Ordering::Acquire) && OUT_OF_SIGHT.load(Ordering::Acquire)
 }
 
+/// A game's window covers the emblem and all of the home screen: nothing drawn there is seen.
+pub(crate) fn game_covers_home() -> bool {
+    game_covers_emblem() && HOME_COVERED.load(Ordering::Acquire)
+}
+
 /// Whether the orb is called out of the background: its emblem is `covered` and he listens.
 /// Not listening he does not show himself either (Sir, 2026-11-16): every noise is still
 /// transcribed then, and that read as him thinking.
@@ -1250,7 +1262,7 @@ pub fn monitor_in_use(monitors: &[crate::monitors::Monitor]) -> Option<crate::mo
 }
 
 /// The monitor the window in front is on (another program's), else the one under the pointer.
-fn in_front(monitors: &[crate::monitors::Monitor]) -> Option<&crate::monitors::Monitor> {
+pub(crate) fn in_front(monitors: &[crate::monitors::Monitor]) -> Option<&crate::monitors::Monitor> {
     #[cfg(windows)]
     let at = crate::win32_desktop::foreground_rect().map(|[l, t, r, b]| ((l + r) / 2, (t + b) / 2)).or_else(crate::win32_desktop::cursor);
     // (KDE: Wayland tells no program where the pointer is.)
@@ -2020,6 +2032,9 @@ mod tests {
         // Beside it, or none at all: nothing covered. A rect of no size is never divided by.
         assert_eq!((all_covered(emblem, &[[0, 0, 1000, 1440], [1400, 0, 2560, 400]]), all_covered(emblem, &[])), (0.0, 0.0));
         assert_eq!((all_covered([5, 5, 5, 5], &half), most_covered([5, 5, 5, 5], &half)), (0.0, 0.0));
+        // (The home screen is covered to its last pixel or not at all: his lines stand anywhere on it.)
+        assert_eq!(all_covered([0, 0, 2560, 1440], &[[0, 0, 1000, 1440], [1000, 0, 2560, 1440]]), 1.0);
+        assert!(all_covered([0, 0, 2560, 1440], &[[0, 0, 2560, 1439]]) < 1.0);
     }
 
     /// 2026-11-14, Sir's own session: the flight's last frames came 59 ms apart, Windows told

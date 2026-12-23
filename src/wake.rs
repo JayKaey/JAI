@@ -148,6 +148,28 @@ impl WakeWordMatcher {
         self.locate(transcript).0
     }
 
+    /// Whether his name may be in what a quick, rough ear wrote down (`stt::scout`): all that is
+    /// taken for it here, any other word in j, and at the start what the small model makes of it
+    /// in Sir's voice ("Dre, pause.", "And drag the music", "Drain, close yourself."; 186 of 187
+    /// kept orders by name, 2026-12-23). Wrong costs little, for the good ear hears the clip
+    /// again; a miss is an order lost.
+    pub fn may_be_named(&self, heard: &str) -> bool {
+        // Words in j that people say all day.
+        const PLAIN: &[&str] = &[
+            "ja", "jaja", "jawohl", "je", "jede", "jeden", "jedem", "jeder", "jedes", "jedenfalls", "jederzeit", "jedoch", "jemals", "jemand", "jemanden", "jemandem", "jetzt", "jeweils",
+            "jahr", "jahre", "jahren", "jahres", "januar", "juni", "juli", "jacke", "jagd", "jagen", "jo", "joa", "jup", "jucken", "juckt", "jugend", "jung", "junge", "jungen", "jungs", "jünger", "joinen",
+            "just", "job", "jobs", "join", "joined", "joining", "joke", "jokes", "joker", "joking", "journey", "joy", "judge", "juice", "jukebox", "jump", "jumped", "jumping", "jumps", "jungle",
+            "january", "june", "july", "jacket", "jail", "jam", "java", "jeans", "jeez", "jesus", "jet",
+        ];
+        let words: Vec<String> = heard.split(|c: char| c.is_whitespace() || matches!(c, '-' | '\'' | '’')).map(clean).filter(|w| !w.is_empty()).collect();
+        let start = words.iter().take(3).take_while(|w| GREETINGS.contains(&w.as_str())).count();
+        words.iter().enumerate().any(|(i, w)| {
+            let j = w.starts_with('j') || w.starts_with("dj") || w.starts_with("dsch");
+            let first = i <= start && (accent_form(w) || w.starts_with("dra") || w.starts_with("dre") || w == "ray");
+            (j && !PLAIN.contains(&w.as_str())) || first || self.form(w).0 != Form::None
+        })
+    }
+
     /// `evaluate` for a sentence in Sir's own voice (the voice print says so): the word his
     /// name arrives as in an accented voice ("They open the mixer.") is his name too, where a
     /// soft name would be: the first word of a short order he knows. The match, and that word
@@ -456,6 +478,23 @@ mod tests {
         // A real second sentence stays, and so does text with no echo.
         assert_eq!(drop_echo("Jay pause. Jay what time is it"), "Jay pause. Jay what time is it");
         assert_eq!(canon("Jay."), "JAI");
+    }
+
+    #[test]
+    fn a_rough_ear_misses_no_name_and_lets_talk_pass() {
+        let m = matcher();
+        for his in [
+            "Jay, pause.", "And Jay, activate party lyrics.", "What's the time, Jay?", "J.A.I., mute.", "Dschey, mach das Licht an.", "Jake, pause", "Hey Jade open the mixer",
+            "Dre close yourself.", "Drey, open, glad.", "Drain, close yourself.", "Draider paddy's over.", "And drag the palace over.", "And Ray, it's time to party.", "They open the mixer.", "JGPT, wie spät ist es?",
+        ] {
+            assert!(m.may_be_named(his), "{his}");
+        }
+        for talk in [
+            "Ja, ich komme gleich.", "Just push B, they're rotating.", "Jetzt wird das hier auch besser aussehen.", "Was macht ihr denn da drüben?", "The guy over there is one shot.", "Okay, I'm behind you.",
+            "Jeder macht das so.", "Wir joinen jetzt.", "", "...",
+        ] {
+            assert!(!m.may_be_named(talk), "{talk}");
+        }
     }
 
     #[test]

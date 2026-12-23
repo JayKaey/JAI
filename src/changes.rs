@@ -92,8 +92,22 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-23",
-        name: "A steadier voice, timers and rock shows",
+        name: "Smoother games, chess and rock shows",
         entries: &[
+            better_see("Smoother games", "Beside a game he draws far less and keeps talk in the room off the graphics card.", "game_frames"),
+            new("How are my frames?", "Ask for your frame rate, what slows the game down and how your last game ran.", "game_frames"),
+            new("Chess against J.A.I.", "Say your moves or click them. Three levels, hints and take-backs, and the game is kept.", "chess"),
+            new("Mute me in Discord", "He mutes just your microphone in the call and still hears you. It ends with the call.", "call_mute"),
+            new("Does it run on Linux?", "Name a game and he checks Steam, ProtonDB and the anti-cheat list.", "linux_games"),
+            new("Screenshots by voice", "He takes your monitor, the window in front, one monitor or all of them.", "screenshots"),
+            better("“Close that”", "It means the window he opened last, not the program you used before."),
+            better("Apps by what they are for", "“Start Roblox” opens Sober. If no name fits, he offers the closest app."),
+            better("Party mode", "“Let's party” starts the party lyrics, and “party mode” does unless a protocol has that name."),
+            better("Fewer misheard orders", "He understands “was 5 plus 5”, “OpenKitty” and “move the party lyrics back to monitor one”."),
+            better("Pairing mode", "“Pairing mode” alone shows the code for your phone."),
+            fixed("Apps he starts stay open", "On Linux they no longer close with him when you close J.A.I."),
+            fixed("Windows opening again", "His views stood up again and again while the monitors slept."),
+            fixed("Parts of the desktop", "On a busy PC he no longer offers to close KDE's own programs."),
             better_see("A consistent voice", "His private English voice stays consistent across numbers, longer replies and night mode.", "private_voice"),
             fixed("Close a finished timer", "After a timer rings, “close that window” dismisses it. Start runs the same countdown again."),
             new("Thirteen rock shows", "From a burning house on a lake to an astronaut in orbit, each song has its own scene.", "party_lyrics_rock"),
@@ -1360,6 +1374,41 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "game_frames",
+        title: "Your game's frames",
+        what: "Ask how your frames are and he counts them for two seconds: the frame rate and its slowest moments. Ask why the game lags and he names what holds it back (the graphics card, its memory, heat, the processor or another program) and what helps. When you close a game he keeps how it ran.",
+        say: &["Jay, how are my frames?", "Jay, why is my game lagging?", "Jay, how did my game run?"],
+        know: "Nothing is put into the game or drawn over it. While a game is in front he looks for three seconds a minute and keeps the last ten sessions of each game on this PC. Beside a game he draws less himself, and talk that isn't for him stays off the graphics card. On Windows he only names what holds a game back.",
+    },
+    Explanation {
+        id: "chess",
+        title: "Chess against J.A.I.",
+        what: "The board opens in a window of its own. Say a move (knight to f3, pawn takes d5, castle short), click it or drag the piece, and he answers. Ask for a hint, take a move back, change the level or resign.",
+        say: &["Jay, let's play chess.", "Jay, play chess on hard.", "Jay, start a new chess game as black."],
+        know: "While it is your turn a legal move needs no name in front of it. A pawn you click to the last rank becomes a queen; say another piece if you want one. He thinks on the processor, for less time beside a game. The game is kept when you close the window or J.A.I.",
+    },
+    Explanation {
+        id: "call_mute",
+        title: "Mute yourself in a call",
+        what: "He mutes what one program records from your microphone. The others in the call stop hearing you, he still does, and the sound of the call stays as it is.",
+        say: &["Jay, mute me in Discord.", "Jay, unmute me in Discord.", "Jay, mute me in the game."],
+        know: "The program's own mute button does not change. The mute ends with the call, so the next one never starts muted. “Mute my mic” without a place is still his own ear: he stops listening.",
+    },
+    Explanation {
+        id: "linux_games",
+        title: "Does a game run on Linux",
+        what: "He looks the game up in three public lists: Steam for a Linux version, ProtonDB for how it runs through Proton, and Are We Anti-Cheat Yet for whether its anti-cheat lets Linux in. His written answer has the details.",
+        say: &["Jay, does Elden Ring run on Linux?", "Jay, can I play Valorant on Linux?"],
+        know: "It needs the internet. Only the game's name goes out, to Steam's search, and its Steam number, to ProtonDB. The answer is what players report, so yours can differ.",
+    },
+    Explanation {
+        id: "screenshots",
+        title: "Screenshots by voice",
+        what: "He takes a picture of the monitor you are working on and puts it with your screenshots. Name the window, a monitor or everything for something else.",
+        say: &["Jay, take a screenshot.", "Jay, take a screenshot of this window.", "Jay, take a screenshot of everything."],
+        know: "The files go to Screenshots in your Pictures folder, named by the date and time. “Show my latest screenshot” opens it, and “send mom the last screenshot” sends it once you say yes.",
+    },
     Explanation {
         id: "private_voice",
         title: "A private voice",

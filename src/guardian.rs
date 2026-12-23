@@ -296,18 +296,20 @@ impl Guardian {
     }
 }
 
-/// Processes JAI never offers to terminate.
-fn untouchable(name: &str) -> bool {
+/// Processes JAI never offers to terminate: the system's own (without KWin or Plasma's shell
+/// Sir's desktop is gone), and his.
+pub(crate) fn untouchable(name: &str) -> bool {
     let n = name.to_lowercase();
     matches!(
         n.as_str(),
         "system" | "registry" | "memory compression" | "dwm" | "csrss" | "svchost" | "explorer" | "jai"
             | "msmpeng" | "wininit" | "services" | "lsass" | "searchindexer" | "audiodg"
-    ) || is_engine(&n)
+    ) || ["kwin_", "xwayland", "plasma", "systemd", "pipewire", "wireplumber", "dbus-", "ksmserver", "kded", "sddm", "xdg-", "wineserver"].iter().any(|system| n.starts_with(system))
+        || is_engine(&n)
 }
 
 /// His language engine's process (llama.cpp's server).
-fn is_engine(name: &str) -> bool {
+pub(crate) fn is_engine(name: &str) -> bool {
     name.to_lowercase().starts_with("llama-server")
 }
 

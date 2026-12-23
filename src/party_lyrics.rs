@@ -45,7 +45,7 @@ pub fn stop() {
     MONITOR.store(0, Ordering::Release);
 }
 
-const WORDS: &str = r"party[\s-]*(?:lyrics?|songtexte?|liedtexte?)(?:[\s-]*(?:mode|modus|video))?";
+const WORDS: &str = r"party[\s-]*(?:(?:lyrics?|songtexte?|liedtexte?)(?:[\s-]*(?:mode|modus|video))?|mode|modus)";
 const NAME: &str = r"(?:(?:hey\s+)?(?:jai|jay|j\.a\.i\.?)[\s,]+)?(?:please\s+|bitte\s+)?";
 
 // "Export me this song" always means the whole video. "Save this song" on its
@@ -85,6 +85,11 @@ static TIMING: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{NA
 /// no music is playing play JaysRock" (the playlist as it was said, capitals and all).
 pub fn command(said: &str) -> Option<Value> {
     let s = said.trim().trim_end_matches(['.', '!', '?']).trim();
+    // ("Party mode" is the house party protocol's phrase, where he still has that one.)
+    static MODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\bparty[\s-]*(?:mode|modus)\b").expect("valid party mode regex"));
+    if MODE.is_match(s) && crate::protocols::his_phrase("party mode").is_some() {
+        return None;
+    }
     if let Some(c) = EXPORT.captures(s) {
         return Some(json!({"action": if c.name("cancel").is_some() { "cancel_export" } else if c.name("status").is_some() { "export_status" } else { "export" }}));
     }
@@ -102,6 +107,10 @@ pub fn command(said: &str) -> Option<Value> {
     }
     if let Some(chosen) = choice(s) {
         return Some(chosen);
+    }
+    static LETS: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?i)^{NAME}(?:(?:now\s+)?(?:it['’]?s|it is)\s+time\s+to\s+party|let['’]?s\s+party|lasst?\s+uns\s+party\s+machen|zeit\s+für\s+(?:eine\s+)?party)$")).expect("valid party time regex"));
+    if LETS.is_match(s) {
+        return Some(json!({ "action": "start" }));
     }
     let found = START.captures(s)?;
     Some(match found.name("list").map(|l| l.as_str().trim()).filter(|l| !l.is_empty()) {
@@ -455,9 +464,12 @@ mod tests {
         ] {
             assert_eq!(command(said), Some(json!({ "action": "start", "playlist": list })), "{said}");
         }
-        for said in ["show the lyrics", "party mode", "party time", "play party music", "what are the lyrics of this party song", "lyrics on"] {
+        for said in ["show the lyrics", "house party mode", "party time", "play party music", "what are the lyrics of this party song", "lyrics on", "when is it time to party"] {
             assert_eq!(command(said), None, "{said}");
         }
+        // (His words of 2026-12-15 to 2026-12-22, which the model took for a new protocol.)
+        assert_eq!(command("It's time to party!"), Some(json!({ "action": "start" })));
+        assert!(START.is_match("activate party mode") && STOP.is_match("turn party mode off") && !START.is_match("activate house party mode"));
     }
 
     #[test]

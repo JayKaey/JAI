@@ -468,6 +468,14 @@ pub fn offer_for(said: &str) -> bool {
     true
 }
 
+/// Offers one order by itself: "yes" or a click carries it out.
+pub fn offer_order(said: &str, order: &str) {
+    tracing::info!("[MEANT] '{}': offering '{order}'", said.chars().take(60).collect::<String>());
+    let choices = vec![Choice { label: label(order), order: order.to_string() }];
+    standing(|s| s.offer = Some(Offer { said: said.trim().to_string(), choices, at: Instant::now() }));
+    crate::gui::refresh();
+}
+
 /// What an order that found nothing most likely was ("open the backgrounds window": no program
 /// of that name): the close order he knows, the only one or well ahead of the next, when it is
 /// harmless (`harmless`). Any other is only ever offered. (Sir, 2026-11-21: "make it so that
