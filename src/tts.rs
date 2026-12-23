@@ -2327,7 +2327,7 @@ fn render_clause(
     mood: jai_voice_dsp::Mood,
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Arc<Vec<f32>>> {
-    let key = ClauseCache::cacheable(speech).then(|| ClauseCache::key(voice, speed, mood, speech));
+    let mut key = ClauseCache::cacheable(speech).then(|| ClauseCache::key(voice, speed, mood, speech));
     if let Some(hit) = key.as_ref().and_then(|k| cache.get(k)) {
         return Some(hit);
     }
@@ -2338,7 +2338,16 @@ fn render_clause(
         Engine::Kokoro(k) => {
             let personal = k.personal.as_deref_mut().filter(|_| voice == JAI_VOICE);
             let mix = personal.as_deref().map(|v| v.mix());
-            let direct = personal.and_then(|v| v.speak(speech, speed, mood, cancelled));
+            let direct = personal.and_then(|v| match v.speak(speech, speed, mood, cancelled) {
+                Ok(line) => line,
+                Err(_) if cancelled() => None,
+                Err(e) => {
+                    // A transient failure must never replace a common reply on disk.
+                    key = None;
+                    tracing::debug!("[VOICE] Using backup speech for this clause ({e}).");
+                    v.recording(speech, speed)
+                }
+            });
             if cancelled() {
                 return None;
             }
@@ -2359,6 +2368,9 @@ fn render_clause(
                 if let Some(line) = k.personal.as_mut().filter(|_| mix.is_some()).and_then(|v| v.convert(&raw)) {
                     finish_voice(line, speech, mood, &stress, said, mix)
                 } else {
+                    if mix.is_some() {
+                        key = None;
+                    }
                     finish_clause_audio(raw, speech, mood, &stress, said)
                 }
             }

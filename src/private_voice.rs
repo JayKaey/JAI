@@ -194,31 +194,22 @@ impl Voice {
 
     /// The English model has its own rhythm and speaker. For mixed languages,
     /// pronunciation overrides, unusual rates or inconclusive output, keep eSpeak's diction.
-    pub(crate) fn speak(&mut self, text: &str, speed: f32, mood: Mood, cancelled: &dyn Fn() -> bool) -> Option<Vec<f32>> {
-        let text = text.trim();
-        if !(0.83..=1.18).contains(&speed) || !crate::phonemizer::plain_english(text) {
-            return None;
-        }
-        let recorded = words(text).and_then(|s| self.lines.get(&s));
-        let raw = if let Some(line) = recorded {
-            line.clone()
-        } else {
-            if !nano::suitable(text) {
-                return None;
-            }
-            match self.direct.speak(&self.profile.prompt, text, cancelled) {
-                Ok(x) => x,
-                Err(e) => {
-                    if !cancelled() {
-                        tracing::debug!("[VOICE] Using phoneme synthesis for this clause ({e}).");
-                    }
-                    return None;
-                }
-            }
-        };
+    pub(crate) fn speak(&mut self, text: &str, speed: f32, mood: Mood, cancelled: &dyn Fn() -> bool) -> Result<Option<Vec<f32>>> {
         let pitch = 2f32.powf(mood.pitch_st / 12.);
+        let factor = speed / pitch;
+        if !TEMPO_RANGE.contains(&factor) || !crate::phonemizer::plain_english(text) {
+            return Ok(None);
+        }
+        let line = nano::script(text);
+        let Some(parts) = nano::parts(&line) else { return Ok(None) };
+        let raw = self.direct.speak(&self.profile.prompt, &parts, cancelled)?;
         let shifted = if mood.pitch_st.abs() > 0.01 { crate::jai_voice_dsp::hermite_resample(&raw, pitch as f64) } else { raw };
-        Some(tempo(shifted, speed / pitch))
+        Ok(Some(tempo(shifted, factor)))
+    }
+
+    /// Recorded answers can have very different acoustics. Only play one as a backup.
+    pub(crate) fn recording(&self, text: &str, speed: f32) -> Option<Vec<f32>> {
+        Some(tempo(self.lines.get(&words(text)?)?.clone(), speed))
     }
 
     pub(crate) fn convert(&mut self, source: &[f32]) -> Option<Vec<f32>> {
@@ -232,13 +223,15 @@ impl Voice {
     }
 }
 
+const TEMPO_RANGE: std::ops::RangeInclusive<f32> = 0.7..=1.35;
+
 /// Waveform-similarity overlap-add. Select the most continuous join within
 /// one pitch period of the next nominal hop. The source clock never accumulates drift.
 fn tempo(x: Vec<f32>, factor: f32) -> Vec<f32> {
     const HOP: usize = 576;
     const FADE: usize = 288;
     const SEARCH: usize = 156;
-    if (factor - 1.).abs() < 0.005 || x.len() < HOP * 3 || !(0.7..=1.35).contains(&factor) {
+    if (factor - 1.).abs() < 0.005 || x.len() < HOP * 3 || !TEMPO_RANGE.contains(&factor) {
         return x;
     }
     let mut out = x[..HOP + FADE].to_vec();
@@ -307,7 +300,9 @@ mod tests {
     fn private_voice_speed_preserves_pitch_and_joins_without_clicks() {
         let tone: Vec<_> = (0..48000).map(|i| (std::f32::consts::TAU * i as f32 / 160.).sin() * 0.16).collect();
         assert_eq!(tempo(tone.clone(), 1.), tone);
-        for speed in [0.83, 0.98, 1.08, 1.18] {
+        let night = 0.98 * 0.94 * Mood::GENTLE.tempo;
+        for speed in [0.7, night, 0.98, 1.08, 1.18, 1.35] {
+            assert!(TEMPO_RANGE.contains(&speed));
             let y = tempo(tone.clone(), speed);
             assert!((y.len() as f32 - 48000. / speed).abs() < 500.);
             let mut up = 0;

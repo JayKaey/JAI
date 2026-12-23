@@ -109,11 +109,118 @@ impl Tokens {
     }
 }
 
-pub(super) fn suitable(text: &str) -> bool {
-    text.len() <= 176
-        && text.chars().filter(char::is_ascii_alphabetic).count() >= 3
-        && text.split_whitespace().count() <= 22
-        && text.chars().all(|c| c.is_ascii_alphabetic() || " .!?,:;-'\"".contains(c))
+// Nano expects words. Expand numbers only in its input, after the shared lexicon
+// has handled times, units and model names. Leave the display and eSpeak text alone.
+fn cardinal(n: u64) -> String {
+    for (unit, scale) in [(1_000_000_000, "billion"), (1_000_000, "million"), (1000, "thousand"), (100, "hundred")] {
+        if n >= unit {
+            let mut s = format!("{} {scale}", cardinal(n / unit));
+            let rest = n % unit;
+            if rest != 0 {
+                s.push_str(if rest < 100 { " and " } else { " " });
+                s.push_str(&cardinal(rest));
+            }
+            return s;
+        }
+    }
+    crate::pronunciation_lexicon::two_digits(n as u32)
+}
+
+fn number(text: &str) -> String {
+    // Stress isolated zeroes so "point zero five" cannot run together as "point five".
+    let digits = |s: &str| s.bytes().map(|b| match b {
+        b'0' => "Zero".into(),
+        _ => crate::pronunciation_lexicon::two_digits((b - b'0') as u32),
+    }).collect::<Vec<_>>().join(" ");
+    let clean = text.replace(',', "");
+    let value = clean.trim_end_matches(char::is_alphabetic);
+    let mut pieces = value.split('.');
+    let whole = pieces.next().unwrap();
+    // Keep every digit of a code or a fractional part, including zeroes.
+    let mut words = if whole.len() > 12 || whole.len() > 1 && whole.starts_with('0') {
+        digits(whole)
+    } else {
+        cardinal(whole.parse().unwrap())
+    };
+    if value != clean {
+        let last = words.rsplit(['-', ' ']).next().unwrap();
+        let ordinal = match last {
+            "one" => "first",
+            "two" => "second",
+            "three" => "third",
+            "five" => "fifth",
+            "eight" => "eighth",
+            "nine" => "ninth",
+            "twelve" => "twelfth",
+            _ if last.ends_with('y') => return format!("{}ieth", words.trim_end_matches('y')),
+            _ => return format!("{words}th"),
+        };
+        words.replace_range(words.len() - last.len().., ordinal);
+    }
+    let separator = if pieces.clone().count() > 1 { " dot " } else { " point " };
+    for part in pieces {
+        words.push_str(separator);
+        words.push_str(&digits(part));
+    }
+    words
+}
+
+pub(super) fn script(text: &str) -> String {
+    static NUMBER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)(?:(^|\s)-)?\b(?:[0-9]{1,3}(?:,[0-9]{3})+|[0-9]+)(?:(?:\.[0-9]+)+|st|nd|rd|th)?\b").unwrap()
+    });
+    let text = text.replace(['’', '‘'], "'").replace(['“', '”'], "\"").replace(['—', '–', '…'], ", ")
+        .replace(['‑', '−'], "-");
+    let text = NUMBER.replace_all(&text, |m: &regex::Captures| {
+        if m.get(1).is_some() {
+            format!(" minus {}", number(m[0].trim_start().trim_start_matches('-')))
+        } else {
+            number(&m[0])
+        }
+    });
+    let line = text.split_whitespace().collect::<Vec<_>>().join(" ").replace(" ,", ",");
+    // On these short replies a vocative pause can swallow the last word or blur a consonant.
+    match line.to_ascii_lowercase().as_str() {
+        "yes, sir?" => "Yes Sir?".into(),
+        "at your service, sir." | "at your service, sir!" => "At your service sir.".into(),
+        "i'm back online, sir." => "I'm back online Sir.".into(),
+        "reply sent, sir." => "Re-pli sent, Sir.".into(),
+        s if s.ends_with(", and") || s.ends_with(", but") => format!("{line},"),
+        _ => line,
+    }
+}
+
+/// Plan the entire clause before synthesis. A long reply can take several
+/// breaths, but a word we cannot pronounce needs the phonemizer for the whole line.
+pub(super) fn parts(text: &str) -> Option<Vec<&str>> {
+    if !text.chars().all(|c| c.is_ascii_alphabetic() || " .!?,:;-'\"".contains(c)) {
+        return None;
+    }
+    let mut parts = Vec::new();
+    let mut pending = vec![text.trim()];
+    while let Some(line) = pending.pop() {
+        if line.len() <= 176 && line.split_whitespace().count() <= 22 {
+            if line.bytes().filter(u8::is_ascii_alphabetic).count() < 2 {
+                return None;
+            }
+            parts.push(line);
+            continue;
+        }
+        if parts.len() + pending.len() >= 3 {
+            return None;
+        }
+        // Prefer a natural pause near the middle to cutting at the word limit.
+        let cut = line.match_indices(' ').map(|(i, _)| i)
+            .filter(|&i| i.min(line.len() - i) >= line.len() / 3)
+            .max_by_key(|&i| {
+                let pause = line[..i].ends_with(['.', '?', '!', ',', ':', ';']);
+                let conjunction = line[i..].starts_with(" and ") || line[i..].starts_with(" but ");
+                (pause, conjunction, std::cmp::Reverse(i.abs_diff(line.len() / 2)))
+            })?;
+        pending.push(&line[cut + 1..]);
+        pending.push(&line[..cut]);
+    }
+    Some(parts)
 }
 
 pub(super) struct Engine {
@@ -135,8 +242,7 @@ impl Engine {
     }
 
     fn emit(&mut self, profile: &Prompt, text: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<i64>> {
-        // Keep the momentary wake reply in one breath.
-        let mut ids = self.bpe.tokenize(if text.eq_ignore_ascii_case("Yes, Sir?") { "Yes Sir?" } else { text });
+        let mut ids = self.bpe.tokenize(text);
         let mut inputs: Vec<(String, DynValue)> = Vec::with_capacity(27);
         let names: Vec<_> = (0..12).flat_map(|i| [format!("{i}.key"), format!("{i}.value")]).collect();
         for name in &names {
@@ -167,8 +273,8 @@ impl Engine {
                 }
                 return Ok(generated);
             }
-            if chosen >= START || generated.iter().rev().take_while(|&&v| v == chosen).count() >= 16 {
-                return Err("repeated sound".into());
+            if chosen >= START {
+                return Err("invalid speech token".into());
             }
             generated.push(chosen);
             ids = vec![chosen];
@@ -180,13 +286,29 @@ impl Engine {
         Err("speech did not finish".into())
     }
 
-    pub(super) fn speak(&mut self, p: &Prompt, text: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+    pub(super) fn speak(&mut self, p: &Prompt, parts: &[&str], cancelled: &dyn Fn() -> bool) -> Result<Vec<f32>> {
+        // Generate each breath with a fresh attention cache, then decode them together
+        // against the same prompt. A continuation needs a pause instead of a full stop.
         let mut all = p.tokens.clone();
-        let tokens = self.emit(p, text, cancelled)?;
+        for (i, &part) in parts.iter().enumerate() {
+            if cancelled() {
+                return Err("interrupted".into());
+            }
+            if i > 0 {
+                all.extend([SILENCE; 2]);
+            }
+            let continuation;
+            let text = if i + 1 < parts.len() && part.ends_with(char::is_alphabetic) {
+                continuation = format!("{part},");
+                &continuation
+            } else {
+                part
+            };
+            all.extend(self.emit(p, text, cancelled)?);
+        }
         if cancelled() {
             return Err("interrupted".into());
         }
-        all.extend_from_slice(&tokens);
         all.extend([SILENCE; 3]);
         let out = self.decoder.run(ort::inputs![
             "speech_tokens"=>Tensor::from_array(([1usize,all.len()],all))?,
@@ -208,6 +330,11 @@ fn next_token(logits: &[f32], previous: &[i64]) -> Result<i64> {
     for &id in previous.iter().chain([&START]) {
         let v = scores[id as usize];
         penalised[id as usize] = if v < 0. { v * 1.2 } else { v / 1.2 };
+    }
+    // A held token can trap the decoder in a pause. Let it choose the next
+    // best sound (including STOP) before the clause has to be discarded.
+    if let Some(&last) = previous.last().filter(|&&id| previous.ends_with(&[id; 5])) {
+        penalised[last as usize] = f32::NEG_INFINITY;
     }
     let (i, value) = penalised.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).ok_or("no scores")?;
     if !value.is_finite() {
@@ -241,12 +368,49 @@ mod tests {
     use super::*;
 
     #[test]
+    fn private_voice_reads_everyday_numbers_and_punctuation_in_the_same_voice() {
+        for (text, spoken) in [
+            ("I’ll check — 2 minutes.", "I'll check, two minutes."),
+            ("Sir, your 10 minute timer has finished.", "Sir, your ten minute timer has finished."),
+            ("It’s −3.05 degrees.", "It's minus three point Zero five degrees."),
+            ("1,250 on the 23rd.", "one thousand two hundred and fifty on the twenty-third."),
+            ("The 12th, 20th and 31st.", "The twelfth, twentieth and thirty-first."),
+            ("Version 3.2.0, code 007.", "Version three dot two dot Zero, code Zero Zero seven."),
+            ("A mouse, a keyboard, and", "A mouse, a keyboard, and,"),
+            ("At your service, Sir.", "At your service sir."),
+            ("Yes, Sir?", "Yes Sir?"),
+            ("No.", "No."),
+        ] {
+            assert_eq!(script(text), spoken, "{text}");
+            assert!(parts(spoken).is_some());
+        }
+        assert_eq!(script("No, Sir?"), "No, Sir?");
+    }
+
+    #[test]
+    fn private_voice_keeps_long_replies_whole_and_bounded() {
+        let line = "I can see the mouse beside your keyboard, and I can also see your headphones on the desk just behind the second monitor.";
+        let split = parts(line).unwrap();
+        assert_eq!(split.len(), 2);
+        assert!(split[0].ends_with(','));
+        assert_eq!(split.join(" "), line);
+        for n in [22, 23, 45, 80] {
+            let words = "word ".repeat(n);
+            let split = parts(&words).unwrap();
+            assert!(split.iter().all(|s| s.len() <= 176 && s.split_whitespace().count() <= 22));
+            assert_eq!(split.join(" "), words.trim());
+        }
+        assert!(parts(&"word ".repeat(89)).is_none());
+        assert!(parts(&"a".repeat(177)).is_none());
+        assert!(parts(&format!("{line} Hör zu.")).is_none());
+    }
+
+    #[test]
     fn private_voice_rejects_bad_or_incomplete_sentences() {
-        assert!(suitable("I've found the mouse, Sir."));
-        assert!(!suitable("Set it to 86."));
-        assert!(!suitable("Hör zu."));
-        assert!(!suitable("[laugh]"));
-        assert!(!suitable(&"word ".repeat(23)));
+        assert!(parts("I've found the mouse, Sir.").is_some());
+        for unsupported in ["", "?", "Set it to 86.", "Hör zu.", "[laugh]"] {
+            assert!(parts(unsupported).is_none());
+        }
         assert!(!audible(&[]));
         assert!(!audible(&[f32::NAN; 10000]));
         assert!(!audible(&[0.; 48000]));
@@ -264,6 +428,8 @@ mod tests {
         logits[width + 7] = 6.;
         logits[width + 9] = 4.8;
         assert_eq!(next_token(&logits, &[7, 7, 7]).unwrap(), 7);
+        assert_eq!(next_token(&logits, &[7; 5]).unwrap(), 9);
+        assert_eq!(next_token(&logits, &[7, 7, 7, 7, 8, 7]).unwrap(), 7);
         logits[width + 9] = 5.1;
         assert_eq!(next_token(&logits, &[7, 7]).unwrap(), 9);
         logits[width + 9] = -1.1;

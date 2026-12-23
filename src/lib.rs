@@ -423,6 +423,8 @@ struct Cli {
     no_llm: bool,
     /// Started by JAI himself (restart): wait for the old instance to let go.
     restarted: bool,
+    /// A maintenance restart skips just this greeting, leaving normal speech enabled.
+    quiet_restart: bool,
     /// The last version that ran well, started because the new JAI.exe failed twice to get going.
     fallback: bool,
     /// Typed requests to run once JAI is up (diagnostics, scripted demos).
@@ -474,7 +476,7 @@ fn started_with() -> Vec<String> {
 }
 
 impl Cli {
-    fn parse() -> Result<Self, String> {
+    fn parse(args: Vec<String>) -> Result<Self, String> {
         let mut cli = Cli {
             headless: false,
             hidden: false,
@@ -496,6 +498,7 @@ impl Cli {
             bench: false,
             no_llm: false,
             restarted: false,
+            quiet_restart: false,
             fallback: false,
             chat: Vec::new(),
             chat_delay: Duration::from_secs(2),
@@ -509,7 +512,7 @@ impl Cli {
             monitor: None,
             os_look: None,
         };
-        let mut args = started_with().into_iter().peekable();
+        let mut args = args.into_iter().peekable();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--headless" => cli.headless = true,
@@ -533,7 +536,10 @@ impl Cli {
                 "--speak" => cli.speak = true,
                 "--bench" => cli.bench = true,
                 "--no-llm" => cli.no_llm = true,
-                "--restarted" => cli.restarted = true,
+                "--restarted" | "--quiet-restart" => {
+                    cli.restarted = true;
+                    cli.quiet_restart = arg == "--quiet-restart";
+                }
                 "--fallback" => cli.fallback = true,
                 "--no-mic" => cli.no_mic = true,
                 "--silent" => cli.silent = true,
@@ -590,6 +596,16 @@ impl Cli {
     fn is_diagnostic(&self) -> bool {
         self.check_models || self.download_models || self.selftest || self.diagnose || !self.voice_import.is_empty() || self.voice_calibrate || self.voice_verify || self.call_check || self.ear_check || self.ear_bench
     }
+}
+
+#[test]
+fn quiet_restart_skips_only_the_startup_greeting() {
+    let quiet = Cli::parse(vec!["--quiet-restart".into()]).unwrap();
+    assert!(quiet.restarted && quiet.quiet_restart);
+    assert!(!quiet.silent && !quiet.no_mic && !quiet.is_diagnostic());
+    let ordinary = Cli::parse(vec!["--restarted".into()]).unwrap();
+    assert!(ordinary.restarted && !ordinary.quiet_restart);
+    assert!(!Cli::parse(vec![]).unwrap().restarted);
 }
 
 const HELP: &str = "J.A.I. — local voice assistant
@@ -816,7 +832,7 @@ pub fn run() -> ExitCode {
         Some("--as-root") => return os_system::run_as_root(&std::env::args().skip(2).collect::<Vec<_>>()),
         _ => {}
     }
-    let parsed = Cli::parse();
+    let parsed = Cli::parse(started_with());
     match &parsed {
         Ok(cli) if cli.console => platform::open_console(),
         Ok(cli) if cli.is_diagnostic() => platform::attach_parent_console(),
@@ -1023,7 +1039,7 @@ pub fn run() -> ExitCode {
         Some(gui::Hud::attach(session.app.clone(), runtime.handle().clone()))
     };
     // Scripted --chat runs stay silent (Sir may be listening to music or in a call).
-    if session.greet && cli.chat.is_empty() && !cli.live_test {
+    if session.greet && !cli.quiet_restart && cli.chat.is_empty() && !cli.live_test {
         let (app, restarted) = (session.app.clone(), cli.restarted);
         runtime.spawn(async move {
             // The greeting comes with the emblem's ignition (when the sequence plays).

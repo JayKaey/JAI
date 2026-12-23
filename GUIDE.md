@@ -244,10 +244,15 @@ The reference stays on the PC. Keep the resulting `models/private_voice` folder 
 Start him again and try “What time is it?” with J.A.I.'s own voice selected. Moving
 `profile.json` out of that folder and restarting restores the built-in voice.
 
-Short English replies use [Chatterbox Nano](https://huggingface.co/ResembleAI/chatterbox-nano)
-([Q4 ONNX](https://huggingface.co/Masterx/chatterbox-nano-ONNX)). Longer passages, other
-languages and accents use the existing speech engine with [OpenVoice V2](https://github.com/myshell-ai/OpenVoice)
-([ONNX](https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX)) to carry the tone across.
+English replies use [Chatterbox Nano](https://huggingface.co/ResembleAI/chatterbox-nano)
+([Q4 ONNX](https://huggingface.co/Masterx/chatterbox-nano)). The same profile speaks short answers,
+numbers, timer alerts and longer replies. He splits long lines at natural pauses and reads
+the parts together. A slower night reply keeps the same speaker. If synthesis fails, a matching
+recording can stand in for that reply. He never saves that fallback in his common phrase cache.
+
+Other languages, mixed-language lines, special accents and text or speeds outside the English
+model's limits use [OpenVoice V2](https://github.com/myshell-ai/OpenVoice)
+([ONNX](https://huggingface.co/moonbox-dev/OpenVoiceV2-ONNX)) with the built-in speech engine.
 The private voice keeps its pitch and plays without simulated room reflections. To soften
 the treble and let quiet syllables fade more naturally, close J.A.I. and set the top-level
 `"mix"` field in `models/private_voice/profile.json` to `"natural"`. Restart him to hear it.
@@ -1074,6 +1079,10 @@ Notes, lists, clocks and charts go up without the language model: "add a note sa
 "start a stopwatch", "pause the timer", "show me a CPU chart". "The note", "the timer", "the list"
 mean the latest one of that kind. "… in a new window" gives a note a window of its own, and "close
 the note" closes that too. "What's open?" names his board, blocks, windows and widgets.
+
+After a timer rings, “Thank you, can you close that window?” dismisses that timer. “Close all
+windows” clears finished timers along with his other cards. Running and paused timers and your
+lists stay open. Start on a finished timer runs it again for the original duration.
 
 "Put a note on my screen: call mom at 5" ("leg mir eine Notiz auf den Bildschirm: …") puts the
 note on the desktop in light, a card of its own that stays across restarts until you say it is

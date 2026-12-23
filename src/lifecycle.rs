@@ -156,7 +156,7 @@ pub fn start_went_well() {
 }
 
 fn current_args() -> Vec<String> {
-    std::env::args().skip(1).filter(|a| a != "--restarted").collect()
+    std::env::args().skip(1).filter(|a| !matches!(a.as_str(), "--restarted" | "--quiet-restart")).collect()
 }
 
 fn spawn(plan: &Restart) -> Result<(), String> {

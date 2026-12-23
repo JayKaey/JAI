@@ -755,6 +755,8 @@ impl Jai {
                 match alerts.recv().await {
                     Ok(alert) => {
                         info!("[WIDGET] Alert from '{}': {}", alert.widget_id, alert.message);
+                        // The timer that just rang is what "close that window" refers to now.
+                        app.tools().focus.note_own_thing(crate::focus::OwnThing::Widget(alert.widget_id));
                         app.raise_alert(alert.message);
                     }
                     Err(broadcast::error::RecvError::Lagged(_)) => {}

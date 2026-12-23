@@ -92,8 +92,10 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-23",
-        name: "Rock shows and playing cards in Party Lyrics",
+        name: "A steadier voice, timers and rock shows",
         entries: &[
+            better_see("A consistent voice", "His private English voice stays the same through numbers, short replies, longer answers and slower speech at night.", "private_voice"),
+            fixed("Close a finished timer", "After the alert, “Thank you, can you close that window?” closes that timer. Start runs it again. Closing all windows leaves running and paused timers alone."),
             new("Thirteen rock shows", "From a burning house on a lake to an astronaut in orbit, each song has its own scene.", "party_lyrics_rock"),
             better_see("Money for Nothing", "The words switch between block letters and pink marker on a curved CRT television.", "party_lyrics_rock"),
             added("Master of Puppets", "The album cover fills the stage. If it is missing, strings hang over a field of crosses."),
@@ -1361,7 +1363,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "private_voice",
         title: "A private voice",
-        what: "J.A.I. can use a voice you import for his spoken replies. The natural mix uses gentler filtering on soft syllables. The bright mix brings out consonants and reduces room sound more strongly. Both keep the speaker's pitch. Try a short answer, then something longer or in another language.",
+        what: "J.A.I. can use a voice you import for his spoken replies. The same English voice reads numbers, short answers and longer replies. The natural mix uses gentler filtering on soft syllables. The bright mix brings out consonants and reduces room sound more strongly. Both keep the speaker's pitch.",
         say: &["Jay, what time is it?", "Jay, what's on my calendar today?"],
         know: "Use --voice-import with four to ten seconds of clear speech you have permission to use. The first import downloads the models. The voice stays on this PC. Synthesis is an approximation. The original voice remains available if a model cannot load.",
     },

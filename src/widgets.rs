@@ -1010,7 +1010,13 @@ impl WidgetEngine {
     /// and stay within reach of "bring back my windows"; his lists and what still runs (timers,
     /// reminders) stay. How many closed. (Sir, 2026-11-16: the briefing card stayed up.)
     pub fn close_cards(&self) -> usize {
-        let cards: Vec<String> = self.widgets().into_iter().filter(|w| w.dock == Dock::Panel && !passing(w) && !matches!(w.kind, WidgetKind::Checklist { .. })).map(|w| w.id).collect();
+        let cards: Vec<String> = self.widgets().into_iter().filter(|w| {
+            w.dock == Dock::Panel && match w.kind {
+                WidgetKind::Checklist { .. } => false,
+                WidgetKind::CountdownOrStopwatch { alerted, running, .. } => alerted && !running,
+                _ => !passing(w),
+            }
+        }).map(|w| w.id).collect();
         cards.iter().filter(|id| self.remove(id)).count()
     }
 
@@ -1886,6 +1892,11 @@ pub fn timer_op(kind: &mut WidgetKind, op: &str) {
     if let WidgetKind::CountdownOrStopwatch { running, started_at_ms, elapsed_ms, alerted, .. } = kind {
         match op {
             "start" | "resume" if !*running => {
+                // Start on a finished timer begins another countdown. A paused one resumes.
+                if *alerted {
+                    *elapsed_ms = 0;
+                    *alerted = false;
+                }
                 *running = true;
                 *started_at_ms = Some(now);
             }
@@ -2213,19 +2224,28 @@ mod tests {
         let e = WidgetEngine::in_memory();
         let mut alerts = e.subscribe_alerts();
         e.create_or_update(&json!({"type": "timer", "title": "Tea", "minutes": 3})).unwrap();
-        let w = e.widget("tea").unwrap();
-        let (_, remaining) = timer_state(&w.kind, now_ms()).unwrap();
-        assert!(remaining.unwrap() > 170_000);
-        // Pretend it started four minutes ago.
-        e.modify("tea", false, |w| {
-            if let WidgetKind::CountdownOrStopwatch { started_at_ms, .. } = &mut w.kind {
-                *started_at_ms = Some(now_ms() - 240_000);
-            }
-        });
-        e.check_timers();
-        e.check_timers();
-        assert_eq!(alerts.try_recv().unwrap().message, "Sir, your Tea timer has finished.");
-        assert!(alerts.try_recv().is_err(), "alerts only once");
+        for _ in 0..2 {
+            e.timer("tea", "start");
+            assert_eq!(e.close_cards(), 0, "running or restarted countdown");
+            let (_, remaining) = timer_state(&e.widget("tea").unwrap().kind, now_ms()).unwrap();
+            assert!(remaining.unwrap() > 170_000);
+            // Pretend it started four minutes ago.
+            e.modify("tea", false, |w| {
+                if let WidgetKind::CountdownOrStopwatch { started_at_ms, .. } = &mut w.kind {
+                    *started_at_ms = Some(now_ms() - 240_000);
+                }
+            });
+            e.check_timers();
+            e.check_timers();
+            let alert = alerts.try_recv().unwrap();
+            assert_eq!(alert.widget_id, "tea");
+            assert_eq!(alert.message, "Sir, your Tea timer has finished.");
+            assert!(alerts.try_recv().is_err(), "alerts only once");
+        }
+        e.create_or_update(&json!({"type": "timer", "title": "Coffee", "minutes": 5})).unwrap();
+        assert_eq!(e.close_cards(), 1);
+        assert!(e.widget("tea").is_none());
+        assert!(e.widget("coffee").is_some());
     }
 
     #[test]

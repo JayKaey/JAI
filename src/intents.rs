@@ -5875,7 +5875,7 @@ static TELEMETRY_WINDOW: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(?:show|put|display|open|give me|zeig|zeige)\s+(?:me\s+|mir\s+)?(?:my\s+|the\s+|meinen\s+|den\s+)?(?:system status|system stats|telemetry|system monitor|performance|hardware status|system info|systemstatus)\s+(?:in|into|on|im)\s+(?:a|an|the|einem)?\s*(?:new|second|separate|own|extra|another|neuen|eigenen|separaten)?\s*(?:window|fenster)\b")
 });
 static CLOSE_JAI_WINDOW: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:close|shut)\s+(?:that|this|the|the jai|the new|the second|the separate|the extra|the last|the other)\s+(?:jai\s+)?window$|^(?:schließ|schließe|schliess|schliesse|mach)\s+(?:das|dieses|dein)\s+(?:neue\s+|zweite\s+)?fenster(?:\s+zu)?$")
+    re(r"^(?:close|shut)\s+(?:that|this|the|the jai|the new|the second|the separate|the extra|the last|the other)\s+(?:jai\s+)?window$|^(?:schließ|schließe|schliess|schliesse|mach)\s+(?:das|dieses|dein)\s+(?:neue\s+|zweite\s+)?fenster(?:\s+zu)?$|^(?:das|dieses|dein) fenster (?:schließen|schliessen|zumachen)$")
 });
 static CLOSE_ALL_JAI_WINDOWS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:close|shut)\s+all\s+(?:of\s+)?(?:your|the|jai|the jai|extra|secondary)?\s*windows$|^(?:schließ|schließe|schliess|schliesse)\s+alle\s+(?:deine\s+|zusätzlichen\s+)?fenster$")
@@ -5977,7 +5977,8 @@ fn lifecycle_or_window_command(s: &str) -> Option<Intent> {
     if CLOSE_ALL_JAI_WINDOWS.is_match(s) {
         return tool("close_native_window", json!({ "id": "all" }));
     }
-    if CLOSE_JAI_WINDOW.is_match(s) {
+    // Strip courtesy on both sides so "thank you, can you close that window?" stays singular.
+    if (s.contains("window") || s.contains("fenster")) && CLOSE_JAI_WINDOW.is_match(&crate::intent_engine::command_core(s)) {
         return tool("close_native_window", json!({ "id": "last", "fallback_to_active_window": true }));
     }
     if NEW_WINDOW.is_match(s) {
@@ -7027,6 +7028,24 @@ mod tests {
         assert_eq!(claimed_action("Closing Discord for you, Sir.", "close discord please").map(|(n, _)| n), Some("close_application"));
         assert_eq!(claimed_action("Opening the pod bay doors is beyond me, Sir.", "open the pod bay doors"), None);
         assert_eq!(claimed_action("The weather is lovely.", "open spotify"), None);
+    }
+
+    #[test]
+    fn a_polite_close_still_targets_one_window() {
+        for said in [
+            "JAI, Thank you, Can you close that window?",
+            "Thank you. Can you close that window?",
+            "Thanks, could you please close this window for me?",
+            "Danke, kannst du das Fenster schließen?",
+            "JAI, mach das Fenster zu, bitte.",
+        ] {
+            let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!(tool, "close_native_window", "{said}");
+            assert_eq!(args["id"], "last", "{said}");
+        }
+        for said in ["Please don't close that window", "Don't close this window", "Bitte das Fenster nicht schließen", "Can you close all the windows?"] {
+            assert!(!matches!(lifecycle_or_window_command(&normalize(said)), Some(Intent::Tool { name: "close_native_window", args }) if args["id"] == "last"), "{said}");
+        }
     }
 
     #[test]
