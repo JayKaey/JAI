@@ -142,7 +142,7 @@ chacha20poly1305 = "0.10"
 
 # An independent GL context on the export thread, even with no lyrics window.
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-glutin = { version = "0.32.3", default-features = false, features = ["egl", "wgl"] }
+glutin = { version = "0.32.3", default-features = false, features = ["egl", "glx", "wgl"] }
 
 [target.'cfg(windows)'.dependencies]
 # The prebuilt Windows ONNX Runtime always ships with DirectML; this only exposes the API so
@@ -243,6 +243,8 @@ libc = "0.2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 winit = { version = "0.30", default-features = false, features = ["x11"] }
+# The same Xlib loader as winit, for the video worker's own GLX connection.
+x11-dl = "2.21"
 # J.A.I.OS's shell (`jai --shell`): its taskbar, menu and desktop are layer-shell surfaces, its
 # keys come through the keyboard's xkb map, and the programs' icons are mostly SVG.
 wayland-protocols-wlr = { version = "0.3", features = ["client"] }

@@ -97,6 +97,7 @@ pub const RELEASES: &[Release] = &[
             new("Thirteen rock shows", "From a burning house on a lake to an astronaut in orbit, each song has its own scene.", "party_lyrics_rock"),
             better_see("Money for Nothing", "The words switch between block letters and pink marker on a curved CRT television.", "party_lyrics_rock"),
             added("Master of Puppets", "The album cover fills the stage. If it is missing, strings hang over a field of crosses."),
+            fixed("Party Lyrics export on Linux", "A video can render while the HUD is open on an NVIDIA desktop."),
             new("A card for every word", "In Ace of Spades each word slides in from the side. The refrain deals all four aces.", "party_lyrics_deal"),
             better_see("More of each song's own effects", "Signature effects lead at least three lines out of four, including the title refrains.", "party_lyrics_shows"),
             better_see("Quicker changes in the mix", "The mix changes with each sung line and at phrase breaks in longer lines.", "party_lyrics_rotation"),
