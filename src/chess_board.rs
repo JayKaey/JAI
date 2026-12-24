@@ -140,8 +140,8 @@ fn body(ui: &mut Ui) {
     }
     if TO_REVIEW.swap(false, Ordering::AcqRel) {
         (hand.page, hand.back) = (Page::Review, None);
-    }
-    if g.ended.is_none() && hand.page == Page::Review {
+    } else if hand.page == Page::Review && (g.ended.is_none() || g.review.is_none() && !g.judging) {
+        // (A game that is not over, or that nobody looks through.)
         hand.page = Page::Moves;
     }
     if ui.input(|i| i.pointer.any_pressed()) {
@@ -894,7 +894,6 @@ fn moves(ui: &mut Ui, g: &Game, hand: &mut Hand) {
     ui.horizontal(|ui| {
         if g.ended.is_some() {
             if ui.add_enabled_ui(!g.moves.is_empty(), |ui| holo_ui::key_on(ui, "REVIEW", g.review.is_none())).inner.on_hover_text("Every move judged").clicked() {
-                (hand.page, hand.back) = (Page::Review, None);
                 chess::aside(|| {
                     chess::review();
                 });
@@ -904,7 +903,7 @@ fn moves(ui: &mut Ui, g: &Game, hand: &mut Hand) {
                 chess::hint();
             });
         }
-        if g.names.is_none() && ui.add_enabled_ui(!g.moves.is_empty(), |ui| holo_ui::key(ui, "TAKE BACK")).inner.clicked() {
+        if g.names.is_none() && ui.add_enabled_ui(!g.moves.is_empty() && !g.flagged(), |ui| holo_ui::key(ui, "TAKE BACK")).inner.clicked() {
             chess::aside(|| {
                 chess::take_back();
             });
@@ -1487,9 +1486,9 @@ mod tests {
         picture(&stage, &frame, "panel_chess_resigned");
         let on = |frame: &visual::Frame, text: &str| frame.find_exact(text).first().unwrap_or_else(|| panic!("{text} is not there")).center();
         stage.click(on(&frame, "REVIEW"), PointerButton::Primary, &mut window);
-        assert_eq!(seen.borrow().page, Page::Review);
         assert!((0..500).any(|_| { std::thread::sleep(std::time::Duration::from_millis(20)); chess::view(|g| g.review.is_some()) == Some(true) }), "it is looked through beside the window");
         let frame = stage.frames(STILL, &mut window);
+        assert_eq!(seen.borrow().page, Page::Review);
         picture(&stage, &frame, "panel_chess_review");
         for text in ["Clara", "You", "Book", "PLAY FROM HERE", "COPY", "BACK"] {
             assert!(!frame.find_text(text).is_empty(), "{text} is not beside the board");

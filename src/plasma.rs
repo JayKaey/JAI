@@ -52,6 +52,14 @@ impl Window {
         self.state & bit != 0
     }
 
+    /// A number that is this window's alone, never 0 (`winctl::WindowTarget::Handle`).
+    pub fn handle(&self) -> isize {
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        let mut number = DefaultHasher::new();
+        self.uuid.hash(&mut number);
+        (number.finish() | 1) as isize
+    }
+
     /// Whether it is on the virtual desktop `id` ("": whichever there is).
     pub fn on_desktop(&self, id: &str) -> bool {
         id.is_empty() || self.desktops.is_empty() || self.desktops.iter().any(|d| d == id)
@@ -165,6 +173,11 @@ fn with<R>(f: impl FnOnce(&Inner) -> R) -> Result<R, String> {
 /// Whether Plasma's window list is reachable.
 pub fn available() -> bool {
     plasma().is_some_and(|p| p.inner.lock().unwrap_or_else(|e| e.into_inner()).manager.is_some())
+}
+
+/// The virtual desktop Sir sees, by its id ("": KWin does not tell).
+pub fn desktop() -> String {
+    crate::kde::property("org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "current").unwrap_or_default()
 }
 
 /// Every window KWin manages, the topmost first (J.A.I.'s own among them).

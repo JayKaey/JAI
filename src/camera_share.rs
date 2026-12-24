@@ -132,9 +132,9 @@ impl Out {
     }
 }
 
-/// A picture the webcam just sent.
-pub(super) fn pass(form: Form, picture: &[u8]) {
-    if USED.load(Ordering::Acquire) {
+/// A picture a webcam just sent: that of the chosen one goes on, of another one none.
+pub(super) fn pass(webcam: &str, form: Form, picture: &[u8]) {
+    if USED.load(Ordering::Acquire) && lock(&WEBCAM).as_deref() == Some(webcam) {
         let out = lock(&OUT);
         if let Some(out) = out.as_ref().filter(|out| out.form == form && USED.load(Ordering::Acquire)) {
             out.show(picture);
@@ -205,7 +205,7 @@ mod tests {
     #[test]
     fn nothing_from_outside_reaches_the_root_command() {
         assert!(MAKE.contains(SHARED) && !MAKE.contains('$') && !MAKE.contains('{'));
-        pass(FORMS[0], &[1, 2, 3]);
+        pass("Max Mustermann's webcam", FORMS[0], &[1, 2, 3]);
         assert!(!is_there());
     }
 }

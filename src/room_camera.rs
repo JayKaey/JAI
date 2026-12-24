@@ -22,6 +22,8 @@ mod objects;
 mod remote;
 #[path = "room_tapo.rs"]
 mod tapo;
+#[path = "room_that.rs"]
+mod that;
 #[path = "room_tracks.rs"]
 mod tracks;
 #[path = "room_vision.rs"]
@@ -40,7 +42,7 @@ use eframe::egui::{vec2, ColorImage, Pos2, Rect};
 pub use events::{Event, Reading};
 pub use gestures::{Deed, Gesture, Moves, Step, Way, MOST};
 pub use hands::{Hand, Sign};
-pub use remote::{holds_view, keep as keep_moves, moves, ring, scaled, screens_known, takes_hold, taught, teach, to_edit, Doing, Edit};
+pub use remote::{holds_view, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -56,6 +58,7 @@ use std::{
 use tokio::{runtime::Handle, sync::oneshot};
 use tokio_util::sync::CancellationToken;
 pub(crate) use tracks::unit;
+pub use that::{at_his_finger, command as at_his_place, heard, points_at};
 pub use tracks::Mark;
 use tracks::{Profiles, Scene, ME};
 pub use vision::Look;
@@ -173,7 +176,8 @@ impl Setup {
     }
 
     pub fn save(&self, vault: &Vault) -> Result<(), String> {
-        if self.tapo.is_none() && self.usb.is_none() {
+        // (Without a camera, what he said about his hands and his videos stays.)
+        if self.tapo.is_none() && self.usb.is_none() && !self.hands_off && !self.plays_on {
             vault.clear_secret(TOOL, TOKEN);
             return Ok(());
         }

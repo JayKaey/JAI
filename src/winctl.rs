@@ -204,7 +204,8 @@ pub fn find_windows(target: &WindowTarget) -> Result<Vec<crate::win32::WindowInf
     let candidates = || win32::app_windows().into_iter().filter(move |w| allow_jai || !win32::is_jai_window(w));
     let chosen: Vec<win32::WindowInfo> = match target {
         WindowTarget::Named(t) | WindowTarget::Focus(t) => candidates().filter(|w| matches_target(t, &w.process, &w.title)).collect(),
-        WindowTarget::Handle { id, .. } if win32::is_window(*id) => candidates().filter(|w| w.hwnd == *id).collect(),
+        // (One by its handle: his own too, when Sir's finger is on it.)
+        WindowTarget::Handle { id, .. } if win32::is_window(*id) => win32::app_windows().into_iter().filter(|w| w.hwnd == *id).collect(),
         WindowTarget::Handle { .. } => Vec::new(),
         WindowTarget::Active => win32::user_window().into_iter().collect(),
     };
@@ -316,6 +317,8 @@ mod linux {
             // (The window Sir works in: the active one, or while JAI's own has the focus the
             // topmost of the others.)
             WindowTarget::Active => candidates.filter(|w| !w.is(state::MINIMIZED)).min_by_key(|w| !w.is(state::ACTIVE)).into_iter().collect(),
+            // (One by its handle: his own too, when Sir's finger is on it.)
+            WindowTarget::Handle { id, .. } if *id != 0 => plasma::windows().into_iter().filter(|w| w.handle() == *id).collect(),
             _ => candidates
                 .filter(|w| {
                     let program = w.app_id.rsplit('.').next().unwrap_or_default().to_string();

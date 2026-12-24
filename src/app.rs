@@ -1795,6 +1795,7 @@ impl Jai {
             }
             None => (u.pcm, u.speech_ms, None),
         };
+        let spoken = Duration::from_millis(pcm.len() as u64 / 16);
         // The head start Whisper got at the pause (void for audio joined with an earlier piece).
         let ahead = if joined.is_some() {
             self.call_off_head_start();
@@ -2530,6 +2531,8 @@ impl Jai {
         if let Some(pcm) = kept {
             *self.inner.turn_audio.lock().unwrap_or_else(|e| e.into_inner()) = Some((pcm, speech_ms));
         }
+        let ago = |time: Duration| u.ended_at.checked_sub(time).unwrap_or(u.ended_at);
+        crate::room_camera::heard(ago(spoken), ago(Duration::from_millis(u.silence_ms.into())));
         self.dispatch_turn(command, u.ended_at, transcript.stt_ms, InputSource::Voice);
     }
 
@@ -2652,8 +2655,9 @@ impl Jai {
         // A turn for JAI: out of the zero-VRAM standby, and the idle countdown starts over.
         crate::vram_guard::touch();
         // Whether his voice was sounding as this turn began: what "stop" and "quiet" mean hangs
-        // on it (`stop_activity`; the voice is cut just below).
-        crate::stop_activity::turn_began(self.inner.tts.is_speaking());
+        // on it (`stop_activity`; the voice is cut just below, or was as Sir spoke over it).
+        let over_him = source == InputSource::Voice && self.inner.barge_in_turn.load(Ordering::Acquire);
+        crate::stop_activity::turn_began(over_him || self.inner.tts.is_speaking());
         if crate::room_camera::watching() && crate::room_camera::is_stop(&text) && !crate::smart_home::guarded() {
             crate::room_camera::stop();
         }

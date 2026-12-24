@@ -348,7 +348,7 @@ pub fn spot(rect: [i32; 4], maximised: bool, taken: &[Rect], monitors: &[&Monito
 #[cfg(not(windows))]
 fn others() -> Vec<Window> {
     use crate::plasma::state;
-    let here = crate::kde::property::<String>("org.kde.KWin", "/VirtualDesktopManager", "org.kde.KWin.VirtualDesktopManager", "current").unwrap_or_default();
+    let here = crate::plasma::desktop();
     crate::plasma::windows()
         .into_iter()
         .filter(|w| w.pid != std::process::id() && !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR) && w.on_desktop(&here))
@@ -366,6 +366,11 @@ fn others() -> Vec<Window> {
 #[cfg(not(windows))]
 fn give_focus_back(window: &Window, front: &crate::plasma::Window) -> bool {
     window.active && window.minimised && front.pid == std::process::id() && front.is(crate::plasma::state::KEEP_BELOW)
+}
+
+/// Has one window glide to the place Sir chose for it (`room_that`).
+pub fn put(who: Handle, rect: [i32; 4], to: [i32; 4]) {
+    send(&[(Window { who: Who::Other(who), rect, maximised: false, minimised: false, fullscreen: false, active: false }, Some(to))]);
 }
 
 /// Sends each other program's window of `moves` (as it stands now) to its new place, gliding;

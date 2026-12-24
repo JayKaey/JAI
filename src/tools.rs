@@ -618,7 +618,9 @@ impl ToolContext {
         // timer or a formula sheet would have fallen through the same way).
         // (2026-11-09: "close that window" after a 3D model closed the Claude window in front.)
         let unnamed_window = name == "close_native_window" && str_arg(&args, &["id", "window_id", "title"]).is_none_or(|id| id == "last" || focus::is_pronoun(id));
-        let own_thing = ((name == "close_application" && str_arg(&args, &["app_name", "name", "app", "application"]).is_some_and(focus::is_pronoun)) || unnamed_window)
+        // (What his finger points at comes before either: `room_that`.)
+        let pointed = crate::room_camera::points_at(name, &args).await;
+        let own_thing = (!pointed && (name == "close_application" && str_arg(&args, &["app_name", "name", "app", "application"]).is_some_and(focus::is_pronoun) || unnamed_window))
             .then(|| self.own_thing_to_close())
             .flatten();
         let (name, args) = match own_thing {
@@ -628,7 +630,7 @@ impl ToolContext {
         // "Make it full screen", "minimise it", "move it to the left" right after one of his own
         // views was opened, moved or arranged mean that view, not the app in front; "exit full
         // screen" means the view of his filling a screen (`window_commands::redirect`).
-        let (name, args) = match crate::window_commands::redirect_for(self, name, &args) {
+        let (name, args) = match (!pointed).then(|| crate::window_commands::redirect_for(self, name, &args)).flatten() {
             Some(call) => {
                 info!("[TOOL] {name} {args} → arrange_jai_window {call} (it is a view of his)");
                 ("arrange_jai_window", call)
@@ -691,7 +693,9 @@ impl ToolContext {
         let mut modality_changed = false;
         let mut state_changed = false;
 
+        let pointed = crate::room_camera::at_his_finger(name, &args).await;
         let result: Result<String, String> = match name {
+            _ if pointed.is_some() => pointed.unwrap_or_else(|| Err(String::new())),
             "list_jai_features" => Ok(self.feature_manifest(str_arg(&args, &["topic"]))),
             "open_jai_view" => crate::jai_views::run(self, &args).await,
             "manage_workout" => crate::workout_coach::run_tool(self, &args),

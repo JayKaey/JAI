@@ -709,10 +709,10 @@ pub fn pointer(x: f64, y: f64) -> Result<(), String> {
 
 /// Puts the pointer at this place of the desktop.
 pub fn point(x: f64, y: f64) -> Result<(), String> {
-    let [l, t, r, b] = crate::monitors::virtual_bounds(&crate::monitors::recent()).ok_or("no monitor")?.map(f64::from);
+    let [l, t, w, h] = crate::monitors::virtual_bounds(&crate::monitors::recent()).ok_or("no monitor")?.map(f64::from);
     // (Windows counts from 0 to 65535 across all screens.)
-    let part = |at: f64, from: f64, to: f64| (at - from) * 65535. / (to - from - 1.).max(1.);
-    mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, part(x, l, r), part(y, t, b), 0.)
+    let part = |at: f64, from: f64, size: f64| (at - from) * 65535. / (size - 1.).max(1.);
+    mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, part(x, l, w), part(y, t, h), 0.)
 }
 
 /// The pointer's left button (or its `right` one) goes down, or up.

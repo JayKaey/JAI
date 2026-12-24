@@ -172,6 +172,8 @@ pub fn resolve(target: &Value, current: Option<usize>, monitors: &[Monitor]) -> 
             let cur = current.unwrap_or(1);
             Some(cur % count + 1)
         }
+        // ("Bring Discord over here": where Sir works.)
+        "here" | "hier" | "hierher" => crate::wallpaper::monitor_in_use(monitors).map(|m| m.index),
         "previous" | "previous one" | "vorherigen" => {
             let cur = current.unwrap_or(1);
             Some(if cur <= 1 { count } else { cur - 1 })
@@ -315,7 +317,7 @@ pub fn tool_definition() -> Value {
         "description": "Move any application window (Discord, Spotify, Sonora, Chrome, VS Code, a game …) or one of YOUR windows (an id/title from the live context, e.g. pc_stats, drive_space) to another monitor. app_or_window_name \"it\"/\"that\" = the app or JAI window just discussed; \"yourself\" = your HUD. target_monitor: 1, 2, 3, \"left\", \"right\", \"primary\", \"next\".",
         "parameters": {"type": "object", "properties": {
             "app_or_window_name": {"type": "string"},
-            "target_monitor": {"type": "string", "description": "1, 2, 3, left, right, primary or next"}
+            "target_monitor": {"type": "string", "description": "1, 2, 3, left, right, primary, next or here"}
         }, "required": ["app_or_window_name", "target_monitor"]}
     }})
 }

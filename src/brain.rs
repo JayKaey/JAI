@@ -4439,6 +4439,7 @@ pub(crate) fn before_the_sound(text: &str) -> Option<(&'static str, Value)> {
     crate::call_mode::command(text)
         .map(|a| (crate::call_mode::TOOL, a))
         .or_else(|| crate::chess::command(&intents::normalize_phrase(text)).map(|a| (crate::chess::TOOL, a)))
+        .or_else(|| crate::room_camera::at_his_place(text))
 }
 
 /// His own sounds and Sir's memos ("play rain sounds", "stop the sounds", "record a memo", "play

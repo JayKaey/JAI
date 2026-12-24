@@ -254,9 +254,11 @@ impl Moves {
         self.all[..which].iter().position(|gesture| gesture.steps == self.all[which].steps)
     }
 
-    /// What comes of one sign held up alone.
+    /// What comes of one sign held up alone, or else of the one it resembles. (Not of a pinch or
+    /// a palm: those mean something only once the hand steers.)
     pub fn sign(&self, sign: Sign) -> Option<&Deed> {
-        self.all.iter().find(|gesture| gesture.steps == [Step::new(sign, Way::Still)]).map(|gesture| &gesture.does)
+        let alone = |sign| self.all.iter().find(|gesture| gesture.steps == [Step::new(sign, Way::Still)]).map(|gesture| &gesture.does);
+        alone(sign).or_else(|| alone(Some(nearest(sign)).filter(|near| !common(*near))?))
     }
 }
 
@@ -907,12 +909,14 @@ impl Control {
             }
         }
         if deed == Deed::Click {
-            // (A desktop allows 400 ms for the second click. A hand may take its time.)
+            // (A desktop allows 400 ms for the second click, Windows 500, and makes one of the
+            // two itself. A hand may take its time.)
+            const PAIRS: u64 = if cfg!(windows) { 500 } else { 400 };
             let since = self.clicked.replace(now).map(|at| now - at);
             if since.is_some_and(|since| since <= 900) {
                 self.clicked = None;
             }
-            if since.is_some_and(|since| (381..=900).contains(&since)) {
+            if since.is_some_and(|since| since > PAIRS && since <= 900) {
                 deed = Deed::DoubleClick;
             }
             self.calm = Some((now + 350, self.hands[0].at[KNUCKLES]));
@@ -1947,5 +1951,7 @@ mod tests {
         moves.all.push(moves.all[1].clone());
         assert_eq!(moves.same_as(moves.all.len() - 1), Some(1));
         assert_eq!((moves.sign(Sign::ThumbUp), moves.sign(Sign::Two)), (Some(&Deed::Yes), None));
+        // An OK sign is no pinch, and clicks nothing.
+        assert_eq!([Sign::Ok, Sign::Four, Sign::Corner].map(|sign| moves.sign(sign)), [None; 3]);
     }
 }

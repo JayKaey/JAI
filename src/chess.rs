@@ -279,6 +279,11 @@ impl Game {
         self.ended.is_none() && !self.thinking && (self.who.is_none() && self.puzzle.is_none() || self.now().white == self.white)
     }
 
+    /// Somebody's time has run out.
+    pub fn flagged(&self) -> bool {
+        [true, false].iter().any(|white| self.left(*white) == Some(Duration::ZERO))
+    }
+
     /// What is left on a side's clock.
     pub fn left(&self, white: bool) -> Option<Duration> {
         self.clock.as_ref().map(|clock| clock.left(white, self.now().white == white))
@@ -708,13 +713,13 @@ fn keep_score() {
 
 /// The rest of the puzzle, played for him. What he would have had to play. (Blocks while it goes.)
 pub fn solve() -> Option<String> {
-    let said = {
+    let (said, start) = {
         let mut game = game();
         let g = game.as_mut().filter(|g| g.his_turn())?;
         let m = *g.puzzle.as_ref()?.moves.get(g.moves.len())?;
         g.puzzle.iter_mut().for_each(|puzzle| puzzle.settle(false));
         g.thinking = true;
-        format!("{}, Sir.", g.now().spoken(m).replace("I castle", "Castle"))
+        (format!("{}, Sir.", g.now().spoken(m).replace("I castle", "Castle")), g.line[0].clone())
     };
     keep_score();
     loop {
@@ -722,7 +727,8 @@ pub fn solve() -> Option<String> {
             let mut game = game();
             let g = game.as_mut()?;
             let next = g.puzzle.as_ref().and_then(|puzzle| puzzle.moves.get(g.moves.len())).copied();
-            match next.filter(|_| g.thinking) {
+            // (He may have gone on to the next puzzle.)
+            match next.filter(|_| g.thinking && g.line[0] == start) {
                 Some(m) => g.play(m),
                 None => break,
             }
@@ -790,7 +796,7 @@ pub fn turn_round() {
 pub fn take_back() -> bool {
     {
         let mut game = game();
-        let Some(g) = game.as_mut().filter(|g| g.his_own() && g.line.iter().take(g.moves.len()).any(|p| p.white == g.white || g.who.is_none())) else { return false };
+        let Some(g) = game.as_mut().filter(|g| g.his_own() && !g.flagged() && g.line.iter().take(g.moves.len()).any(|p| p.white == g.white || g.who.is_none())) else { return false };
         // (The time that was thought away stays away.)
         g.wait();
         loop {
@@ -814,7 +820,8 @@ pub fn take_back() -> bool {
 pub fn review() -> Option<Arc<Review>> {
     let (line, moves) = {
         let mut game = game();
-        let g = game.as_mut().filter(|g| g.ended.is_some() && !g.moves.is_empty() && !g.judging)?;
+        // (A puzzle has its solution, and does not begin as a game does.)
+        let g = game.as_mut().filter(|g| g.ended.is_some() && g.puzzle.is_none() && !g.moves.is_empty() && !g.judging)?;
         crate::chess_board::show_review();
         if g.review.is_some() {
             return g.review.clone();
@@ -845,6 +852,10 @@ pub fn back_to_own() {
     kept.run();
     *game() = Some(kept);
     changed();
+    // (It may have been left while the other side was thinking.)
+    aside(|| {
+        reply();
+    });
 }
 
 /// How the side stands whose move it is not, or is: in Sir's words. (Blocks for a blink.)
@@ -1513,6 +1524,12 @@ mod tests {
         assert!(!awaits() && view(|g| g.names.is_some()) == Some(true));
         back_to_own();
         assert_eq!(view(|g| (g.written.join(" "), g.who.map(|who| who.name))), Some(("d4 d5".into(), Some("Mia"))));
+        // Left while Mia was to move: she does.
+        for_pictures(&["d4"], true, Some("Mia"));
+        keep();
+        bring(&text).unwrap();
+        back_to_own();
+        assert!((0..500).any(|_| { std::thread::sleep(Duration::from_millis(20)); view(|g| g.moves.len()) == Some(2) }), "she never moves");
         bring(&text).unwrap();
         assert!(order(&json!({"action": "start", "new": false})).unwrap().contains("goes on"), "his own again");
         // From here on he plays himself, the side whose move it is.
@@ -1565,6 +1582,14 @@ mod tests {
         let right = view(|g| g.puzzle.as_ref().unwrap().moves.len()).unwrap();
         order(&json!({"action": "resign"})).unwrap();
         assert_eq!(view(|g| (g.moves.len(), g.ended.clone())), Some((right, Some("That was the solution, Sir.".into()))));
+        assert!(review().is_none(), "it began as no game does");
+        // He goes on to the next one while the last is still being played for him.
+        order(&json!({"action": "puzzle", "harder": 0})).unwrap();
+        let played = std::thread::spawn(solve);
+        std::thread::sleep(Duration::from_millis(200));
+        order(&json!({"action": "puzzle", "harder": 0})).unwrap();
+        played.join().unwrap();
+        assert_eq!(view(|g| (g.moves.len(), g.ended.is_none())), Some((1, true)), "that one is his to solve");
         // His own game has waited.
         assert!(order(&json!({"action": "own"})).is_ok() && view(|g| g.written.join(" ")).unwrap() == "d4 d5");
         (forget(), close());
@@ -1609,6 +1634,7 @@ mod tests {
         thinks_by_the_clock((3, 2), [0, 60_000]);
         assert!(order(&json!({"action": "move", "text": "nc6"})).unwrap_err().starts_with("Black's time is up, Sir."));
         assert_eq!(view(|g| (g.won, g.runs(), g.his_turn())), Some((Some(true), false, false)));
+        assert!(!take_back(), "lost time comes back to nobody");
         let mut alone = Game { line: vec![Position::read("4k3/8/8/8/8/8/4Q3/4K3 w - -").unwrap()], moves: vec![Move { from: 0, to: 0, becomes: None }; 2], ..Game::new(true, Opponent::named("Mia")) };
         alone.line = vec![alone.line[0].clone(); 3];
         alone.clock = Some(Clock { left: [Duration::from_secs(9), Duration::ZERO], ..Clock::new((3, 0)) });

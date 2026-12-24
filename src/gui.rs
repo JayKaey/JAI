@@ -5347,6 +5347,7 @@ impl HudApp {
             crate::hud_dock::publish_docked_spot(Some(Rect::from_center_size(docked, Vec2::splat(crate::holo_core::DOCKED_DIAMETER + 8.0))));
             let hit = Rect::from_center_size(frame.centre, vec2(frame.radius * 1.6, frame.radius * 1.6));
             let emblem = ui.interact(hit, emblem_id, Sense::click_and_drag());
+            crate::room_camera::takes_hold(&emblem, true, 0.0);
             if emblem.drag_stopped() {
                 if let Some(f) = self.emblem.custom_home() {
                     let at = screen.min + vec2(f.x * screen.width(), f.y * screen.height());
@@ -10428,6 +10429,11 @@ impl HudApp {
             self.last_activity = now;
         }
 
+        // (The orb went on with the emblem while it was drawn alone: what changes in the settings
+        // is put on that one.)
+        if let Some(orb) = &self.game_orb {
+            self.emblem.clone_from(&lock(orb).core);
+        }
         let iface = self.sync_interface(ctx);
         // Settings → Animations off: windows come and go without their motion.
         REDUCED_MOTION.store(!iface.animations, Ordering::Relaxed);
@@ -10435,6 +10441,8 @@ impl HudApp {
         publish_console_rect(None);
         self.sync_background(ctx, &iface);
         self.enforce_fullscreen(ctx, &iface);
+        // (A hand that pinches there does not carry the whole board away.)
+        crate::room_camera::stays(ctx, self.as_background() || iface.fullscreen || iface.span_all_monitors, self.last_frame);
         self.note_window(ctx, &iface);
         self.handle_close(ctx);
         self.handle_keys(ctx);
@@ -10450,7 +10458,6 @@ impl HudApp {
         // Continue exactly where the smaller window left off, including its sound history.
         let emblem_dt = if let Some(orb) = self.game_orb.take() {
             let orb = lock(&orb);
-            self.emblem.clone_from(&orb.core);
             self.reactor = orb.meter;
             self.orb_left = (orb.rim.unwrap_or(0.0), orb.did);
             dt.min(orb.last.elapsed().as_secs_f32())

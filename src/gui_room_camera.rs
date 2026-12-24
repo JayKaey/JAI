@@ -376,8 +376,10 @@ fn readings(ui: &mut Ui, preview: &camera::Preview) {
 
 /// What his hands do right now, and how they go on.
 fn mode(doing: &Doing) -> (String, &'static str) {
+    if let (Some(Deed::Window | Deed::Size), Some(turns)) = (&doing.deed, camera::holds_view()) {
+        return ("In your hand".into(), if turns { "Turn it, let go and it spins on" } else { "It goes where your hand goes" });
+    }
     let (name, then) = match (&doing.deed, doing.step) {
-        (Some(Deed::Window | Deed::Size), _) if camera::holds_view() => ("In your hand", "Turn it, let go and it spins on"),
         (Some(Deed::Pointer), _) => ("Pointer", "It follows your hand"),
         (Some(Deed::Window), _) => ("Window", "Open your fingers to let go"),
         (Some(Deed::Drag), _) => ("Drag", "Open your fingers to let go"),

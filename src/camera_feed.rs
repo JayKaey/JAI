@@ -618,7 +618,7 @@ mod platform {
             // SAFETY: the mapping is `map.1` bytes long and stays alive until `maps` drops.
             let data = unsafe { std::slice::from_raw_parts(map.0 as *const u8, (buf.bytesused as usize).min(map.1)) };
             #[cfg(target_os = "linux")]
-            super::share::pass(form, data);
+            super::share::pass(&nodes[index].1, form, data);
             let picture = || {
                 let image = decode(data, form);
                 bad.set(if image.is_some() { 0 } else { bad.get() + 1 });

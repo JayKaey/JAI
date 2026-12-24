@@ -8,10 +8,10 @@ use crate::win32 as desk;
 
 use super::{
     aim::{Aim, Finger, Rings, Shown, Turn, View},
-    gestures::{common, nearest, Act, Control, Deed, Lesson, Moves, Seen, Step},
+    gestures::{common, Act, Control, Deed, Lesson, Moves, Seen, Step},
     grip::Grip,
     hands::{Hand, Sign},
-    lock, Event, Look, Session,
+    lock, that, Event, Look, Session,
 };
 use crate::{
     audio_mixer,
@@ -47,11 +47,12 @@ const EVERY: Duration = Duration::from_millis(8);
 // ------------------------------------------------------------------------- his own views ----
 
 /// What of his own the pointer is over that goes with a drag: a model, the globe, a simulation, a
-/// chess piece, a slider. How much a point of the wheel enlarges it (0: not at all), and when it
-/// said so last.
+/// chess piece, a slider. How much a point of the wheel enlarges it (0: not at all; `STAYS`:
+/// that is his bare board), and when it said so last.
 static UNDER: Mutex<Option<(eframe::egui::Id, f32, Instant)>> = Mutex::new(None);
-/// The hand holds such a thing, not a window.
-static HOLDS: AtomicBool = AtomicBool::new(false);
+const STAYS: f32 = -1.;
+/// The hand holds such a thing, not a window; whether it turns.
+static HOLDS: Mutex<Option<bool>> = Mutex::new(None);
 /// Points of the wheel in a notch of it, as egui counts them.
 const NOTCH: f32 = 40.;
 
@@ -69,18 +70,43 @@ pub fn takes_hold(response: &eframe::egui::Response, here: bool, point: f32) {
     }
 }
 
-/// Whether the hand holds one of his own views right now.
-pub fn holds_view() -> bool {
-    HOLDS.load(Ordering::Acquire)
+/// His board says that it stays where it is, whatever hand pinches there: under the pointer
+/// nothing of his took hold since `frame`.
+pub fn stays(ctx: &eframe::egui::Context, here: bool, frame: Instant) {
+    let over = here && ctx.input(|i| i.pointer.hover_pos()).is_some();
+    let mut under = lock(&UNDER);
+    let board = under.is_some_and(|(_, point, _)| point == STAYS);
+    if over && (board || under.is_none_or(|(.., said)| said < frame)) {
+        *under = Some((eframe::egui::Id::NULL, STAYS, Instant::now()));
+    } else if !over && board {
+        *under = None;
+    }
 }
 
-/// Takes hold of what the pointer is over, to turn it (0) or to `size` it (how much a point of
-/// the wheel enlarges it).
-fn view(size: bool) -> Option<f32> {
-    let (_, point, said) = (*lock(&UNDER)).filter(|(_, point, _)| !size || *point > 0.)?;
-    let held = (said.elapsed() < Duration::from_secs(3)).then_some(if size { point } else { 0. });
-    HOLDS.store(held.is_some(), Ordering::Release);
-    held
+/// Whether the hand holds one of his own views right now, and whether that turns.
+pub fn holds_view() -> Option<bool> {
+    *lock(&HOLDS)
+}
+
+/// A view of his in the hand.
+struct InHand {
+    /// How much a point of the wheel enlarges it.
+    point: f32,
+    /// How large he has made it. None: he turns it, or carries it.
+    size: Option<f32>,
+    /// Where he took hold of what he turns.
+    from: Option<Pos2>,
+}
+
+/// Takes hold of what the pointer is over, to turn it or to `size` it. Err: that is his board.
+fn view(size: bool) -> Result<Option<InHand>, ()> {
+    let Some((_, point, _)) = (*lock(&UNDER)).filter(|(.., said)| said.elapsed() < Duration::from_secs(3)) else { return Ok(None) };
+    if point == STAYS && !size {
+        return Err(());
+    }
+    let held = (if size { point > 0. } else { true }).then(|| InHand { point, size: size.then_some(1.), from: None });
+    *lock(&HOLDS) = held.as_ref().map(|held| held.point > 0.);
+    Ok(held)
 }
 
 // ------------------------------------------------------------------------- his gestures ----
@@ -158,7 +184,8 @@ type Known = (Aim, Option<View>);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
 /// Sir shows him his screens: he points at one ring after the other. Since when, and which
 /// screens there are.
-static RINGS: Mutex<Option<(Rings, Vec<Monitor>, Instant)>> = Mutex::new(None);
+/// (With a watch of its own: he looks as long as they are there.)
+static RINGS: Mutex<Option<(Rings, Vec<Monitor>, Instant, super::Glance)>> = Mutex::new(None);
 /// So long at most, whatever became of the camera.
 const SHOWS: Duration = Duration::from_secs(300);
 /// Points of the picture a point of the desktop has (X11's and KWin's differ on a screen that is
@@ -168,6 +195,11 @@ static SCALE: AtomicU32 = AtomicU32::new(0);
 /// The scale of the desktop, as his windows find it.
 pub fn scaled(points: f32) {
     SCALE.store(points.to_bits(), Ordering::Relaxed);
+}
+
+/// Points of the picture in one of those the pointer is set by: KWin counts in its own.
+fn scale() -> f32 {
+    if cfg!(windows) { 1. } else { f32::from_bits(SCALE.load(Ordering::Relaxed)).max(1.) }
 }
 
 fn known<R>(with: impl FnOnce(&mut Known) -> R) -> R {
@@ -199,7 +231,7 @@ pub fn forget_screens() -> Result<(), String> {
 pub fn calibrate(on: bool) {
     let screens = monitors::recent();
     let now = super::session().map_or(0, |session| session.now());
-    let was = std::mem::replace(&mut *lock(&RINGS), on.then(|| (Rings::new(now, &screens), screens, Instant::now())));
+    let was = std::mem::replace(&mut *lock(&RINGS), on.then(|| (Rings::new(now, &screens), screens, Instant::now(), super::Glance::new())));
     if on || was.is_some() {
         crate::gui::refresh();
     }
@@ -208,8 +240,12 @@ pub fn calibrate(on: bool) {
 /// The ring Sir is to point at: where on the desktop, how far it has closed, and the how manieth
 /// of how many it is.
 pub fn ring() -> Option<(Pos2, f32, (usize, usize))> {
-    let rings = lock(&RINGS);
-    let (rings, screens, _) = rings.as_ref().filter(|(.., since)| since.elapsed() < SHOWS)?;
+    let mut rings = lock(&RINGS);
+    if let Some(over) = rings.take_if(|(_, _, since, _)| since.elapsed() >= SHOWS) {
+        // (With the last watch the camera goes off, and that takes its time.)
+        std::thread::spawn(move || drop(over));
+    }
+    let (rings, screens, ..) = rings.as_ref()?;
     let (on, at, closed) = rings.ring()?;
     let [l, t, r, b] = screens.iter().find(|screen| screen.name == on)?.rect.map(|v| v as f32);
     Some((Pos2::new(l + (r - l) * at[0], t + (b - t) * at[1]), closed, rings.count()))
@@ -383,22 +419,24 @@ impl Remote {
         if !matches!(shown, Some(Shown::Done | Shown::GaveUp)) {
             return;
         }
-        let over = rings.take().and_then(|(rings, screens, _)| rings.aim(&screens)).filter(|_| shown == Some(Shown::Done));
+        let Some((over, screens, _, _watch)) = rings.take() else { return };
         drop(rings);
+        let over = over.aim(&screens).filter(|_| shown == Some(Shown::Done));
         crate::gui::refresh();
         let said = match (over, shown) {
             (Some(aim), _) => {
                 (self.turns, self.turn) = (Vec::new(), Turn::default());
                 match keep_known((aim, self.view.clone())) {
-                    Ok(()) => "I know where your screens are now, Sir.",
+                    Ok(()) if self.session.always.load(Ordering::Acquire) || super::is_open() => "I know where your screens are now, Sir.",
+                    Ok(()) => asks(&self.tools, "watch", "I know where your screens are now, Sir. Shall I start watching?"),
                     Err(e) => {
                         tracing::warn!("[camera] Where the screens are could not be kept: {e}");
                         "I couldn't write that down, Sir."
                     }
                 }
             }
-            (None, Some(Shown::Done)) => again(&self.tools, "That didn't fit together, Sir. Shall I show the rings once more?"),
-            _ => again(&self.tools, "I didn't see you point, Sir. Shall I show the rings once more?"),
+            (None, Some(Shown::Done)) => asks(&self.tools, "calibrate", "That didn't fit together, Sir. Shall I show the rings once more?"),
+            _ => asks(&self.tools, "calibrate", "I didn't see you point, Sir. Shall I show the rings once more?"),
         };
         let _ = self.tools.stark.events.send(StarkEvent::Say(said.into()));
     }
@@ -432,14 +470,14 @@ impl Remote {
     fn offers(&mut self) {
         if std::mem::take(&mut self.guessed) && !crate::platform::hands_off() && screens_known().is_none() && crate::kit::get(KEPT, "offered").is_none() {
             let _ = crate::kit::put(KEPT, "offered", &serde_json::json!(true));
-            let _ = self.tools.stark.events.send(StarkEvent::Say(again(&self.tools, "Shall I learn where your screens are, Sir?").into()));
+            let _ = self.tools.stark.events.send(StarkEvent::Say(asks(&self.tools, "calibrate", "Shall I learn where your screens are, Sir?").into()));
         }
     }
 }
 
-/// A yes to this question shows him the rings again.
-fn again<'a>(tools: &ToolContext, question: &'a str) -> &'a str {
-    tools.focus.note_offer(crate::focus::PendingOffer { tool: super::TOOL.into(), args: serde_json::json!({ "action": "calibrate" }), terminate: None });
+/// A yes to this question does `action`.
+fn asks<'a>(tools: &ToolContext, action: &str, question: &'a str) -> &'a str {
+    tools.focus.note_offer(crate::focus::PendingOffer { tool: super::TOOL.into(), args: serde_json::json!({ "action": action }), terminate: None });
     question
 }
 
@@ -452,34 +490,74 @@ fn note(session: &Session, what: &str) {
 
 // ------------------------------------------------------------- the pointer and the windows ----
 
+/// A picture tells where the hand was. While it is quick the pointer goes on ahead, to where it
+/// must be by now: on films of people pointing it is 45 ms behind the hand so, 70 without, and
+/// trembles no more.
+#[derive(Default)]
+struct Ahead {
+    /// The last way: when, and how fast that was (points a second).
+    last: Option<(Instant, Vec2)>,
+    /// How far ahead the pointer is.
+    by: Vec2,
+}
+
+/// So long a way ahead (seconds), a share of it at these speeds: none for a slow hand, all of it
+/// for a quick one.
+const AHEAD: f32 = 0.045;
+const QUICK: std::ops::RangeInclusive<f32> = 400.0..=2000.0;
+
+impl Ahead {
+    /// The hand went on by so much. Returns how much further ahead than before the pointer goes.
+    fn step(&mut self, by: Vec2, now: Instant) -> Vec2 {
+        let gone = self.last.map_or(1., |(then, _)| now.duration_since(then).as_secs_f32()).max(0.01);
+        let speed = by / gone;
+        let before = self.last.replace((now, speed)).map_or(Vec2::ZERO, |(_, speed)| if gone < 0.12 { speed } else { Vec2::ZERO });
+        // (The slower of two ways counts, less when it slows down and less when it turns: it
+        // stops where the hand stops.)
+        let (fast, was) = (speed.length().max(1.), before.length().max(1.));
+        let goes_on = speed * (was / fast).min(1.) * (fast / was).min(1.) * (speed.dot(before) / (fast * was)).max(0.);
+        let by = goes_on * AHEAD * eframe::egui::remap_clamp(goes_on.length(), QUICK, 0.0..=1.0);
+        by - std::mem::replace(&mut self.by, by)
+    }
+}
+
 /// What the hand does to the pointer and to windows. Everything else goes on to `slow`.
 fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
     let mut grip = Grip::default();
-    let (mut way, mut steps) = (Vec2::ZERO, 0);
-    // (Where the pointer stands, once he put it there.)
-    let mut stands: Option<Vec2> = None;
-    // The view he holds: how much a point of the wheel enlarges it (0: he turns it), and how
-    // large he has made it.
-    let mut held: Option<(f32, f32)> = None;
+    let (mut way, mut steps, mut ahead) = (Vec2::ZERO, 0, Ahead::default());
+    // (Where the pointer stands, once he put it there, and where the hand has it.)
+    let (mut stands, mut hand): (Option<Vec2>, Vec2) = (None, Vec2::ZERO);
+    let mut pushes = false;
+    let mut held: Option<InHand> = None;
     loop {
         let next = if steps == 0 { acts.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { acts.recv_timeout(EVERY) };
         let act = match next {
             Ok(Act::Move(by)) => {
                 if stands.take().is_some() {
-                    way = Vec2::ZERO;
+                    (way, ahead) = (Vec2::ZERO, Ahead::default());
                 }
-                (way, steps) = (way + by, STEPS);
+                if !std::mem::replace(&mut pushes, true) {
+                    that::begins();
+                }
+                (way, steps) = (way + by + ahead.step(by, Instant::now()), STEPS);
                 None
             }
             Ok(Act::Point(to)) => {
-                // (The first time it is there at once.)
-                (way, steps) = stands.map_or((Vec2::ZERO, 1), |at| (to - at, STEPS));
-                stands = stands.or(Some(to));
+                if let Some(at) = stands {
+                    ahead.step(to - hand, Instant::now());
+                    (way, steps) = (to + ahead.by - at, STEPS);
+                } else {
+                    // (The first time it is there at once.)
+                    that::went(None);
+                    (way, steps, ahead, stands) = (Vec2::ZERO, 1, Ahead::default(), Some(to));
+                }
+                hand = to;
                 None
             }
             Ok(act) => {
-                // (Where it happens is where the hand is by now.)
-                steps = steps.min(1);
+                // (Where it happens is where the hand is by now, no further.)
+                let over = std::mem::take(&mut ahead.by);
+                (way, steps) = (way - over, if over == Vec2::ZERO { steps.min(1) } else { 1 });
                 Some(act)
             }
             Err(RecvTimeoutError::Timeout) => None,
@@ -492,13 +570,12 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
             let went = match &mut stands {
                 Some(at) => {
                     *at += by;
-                    // (KWin counts in its own points, X11 in those of the screens.)
-                    let scale = if cfg!(windows) { 1. } else { f32::from_bits(SCALE.load(Ordering::Relaxed)).max(1.) };
-                    Some(desk::point((at.x / scale).into(), (at.y / scale).into()))
+                    Some((by / scale(), desk::point((at.x / scale()).into(), (at.y / scale()).into())))
                 }
-                None => (by != Vec2::ZERO).then(|| desk::pointer(by.x.into(), by.y.into())),
+                None => (by != Vec2::ZERO).then(|| (by, desk::pointer(by.x.into(), by.y.into()))),
             };
-            if let Some(went) = went {
+            if let Some((by, went)) = went {
+                that::went(Some(by));
                 if let Err(e) = went {
                     tracing::debug!("[camera] The pointer: {e}");
                 }
@@ -509,31 +586,43 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
         let done = match &act {
             Act::Press(down) => desk::button(false, *down),
             Act::Scroll(notches) => desk::wheel((*notches).into()),
-            Act::Take { carry, pointed } => {
-                held = view(!carry).map(|point| (point, 1.));
-                match held {
-                    None => grip.take(*carry, *pointed),
-                    Some(_) if *carry => desk::button(false, true),
-                    Some(_) => Ok(()),
+            Act::Take { carry, pointed } => match view(!carry) {
+                Err(()) if *pointed => Ok(()),
+                Ok(Some(mut view)) => {
+                    // (Where the finger has the pointer, it is back by itself.)
+                    if *carry && view.point > 0. && stands.is_none() {
+                        view.from = crate::window_physics::cursor_pos();
+                    }
+                    held = Some(view);
+                    if *carry { desk::button(false, true) } else { Ok(()) }
                 }
-            }
+                _ => grip.take(*carry, *pointed),
+            },
             Act::Size(by) => match &mut held {
-                Some((point, was)) => desk::wheel((-(by / std::mem::replace(was, *by)).ln() / (*point * NOTCH)).into()),
-                None => {
+                Some(InHand { point, size: Some(was), .. }) => desk::wheel((-(by / std::mem::replace(was, *by)).ln() / (*point * NOTCH)).into()),
+                _ => {
                     grip.size(*by);
                     Ok(())
                 }
             },
             Act::Drop => {
-                HOLDS.store(false, Ordering::Release);
+                *lock(&HOLDS) = None;
                 match held.take() {
                     None => grip.let_go(),
-                    Some((point, _)) if point == 0. => desk::button(false, false),
+                    Some(InHand { size: None, from, .. }) => desk::button(false, false).and_then(|_| {
+                        // (However far he turned it, the next pinch finds it there again. It sees
+                        // the button go up first, or it would turn back with the pointer.)
+                        let Some(from) = from else { return Ok(()) };
+                        std::thread::sleep(Duration::from_millis(30));
+                        that::went(None);
+                        pushes = false;
+                        desk::point((from.x / scale()).into(), (from.y / scale()).into())
+                    }),
                     Some(_) => Ok(()),
                 }
             }
             Act::Hold(false) => {
-                stands = None;
+                (stands, pushes) = (None, false);
                 grip.rest();
                 Ok(())
             }
@@ -660,8 +749,7 @@ async fn signed(session: &Session, tools: &ToolContext, sign: Sign) -> Option<De
     if crate::kit_notes::seen(tools, Event::Sign(sign)).await {
         return None;
     }
-    let moves = moves();
-    let deed = moves.sign(sign).or_else(|| moves.sign(nearest(sign)))?.clone();
+    let deed = moves().sign(sign)?.clone();
     if matches!(deed, Deed::Yes | Deed::No) {
         asked(&deed)?;
         tokio::time::sleep(MEANT).await;
@@ -678,6 +766,28 @@ mod tests {
 
     fn person(x: f32) -> Person {
         Person { rect: Rect::from_center_size(pos2(x, 400.), vec2(200., 500.)), score: 0.9, face: Some(Rect::from_center_size(pos2(x, 200.), vec2(80., 100.))), eyes: None, print: Vec::new(), body: None }
+    }
+
+    #[test]
+    fn the_pointer_runs_ahead_of_a_quick_hand_and_stops_where_it_stops() {
+        let start = Instant::now();
+        // Thirty pictures a second: how far the pointer is ahead after each way.
+        let runs = |ways: &[Vec2]| {
+            let mut ahead = Ahead::default();
+            let mut at = Vec2::ZERO;
+            ways.iter().enumerate().map(|(i, by)| { at += *by + ahead.step(*by, start + Duration::from_millis(33 * i as u64)); (at - ways[..=i].iter().fold(Vec2::ZERO, |sum, by| sum + *by), ahead.by) }).map(|(off, by)| { assert!((off - by).length() < 0.1); by }).collect::<Vec<_>>()
+        };
+        let quick = vec2(66., 0.);
+        let by = runs(&[quick, quick, quick, quick, quick * 0.5, Vec2::ZERO, Vec2::ZERO]);
+        assert!(by[0] == Vec2::ZERO && (by[3].x - 2000. * AHEAD).abs() < 5., "{by:?}");
+        assert!(by[4].x < by[3].x / 4. && by[5] == Vec2::ZERO, "it slows down, and stops: {by:?}");
+        // Back the way it came: not on.
+        assert_eq!(runs(&[quick, quick, -quick])[2], Vec2::ZERO);
+        // A slow hand, and one that was away for a moment, has the pointer where it is.
+        assert!(runs(&[vec2(12., 0.); 9]).iter().all(|by| *by == Vec2::ZERO));
+        let mut ahead = Ahead::default();
+        ahead.step(quick, start);
+        assert_eq!(ahead.step(quick * 6., start + Duration::from_millis(200)), Vec2::ZERO);
     }
 
     fn hand(at: Pos2, size: f32) -> Hand {

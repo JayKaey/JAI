@@ -322,7 +322,12 @@ pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<Stri
                             keep(&old.app, None);
                         }
                     }
-                    return pressed(&change, now);
+                    let line = pressed(&change, now)?;
+                    // ("Unmute me" is said of every call he is muted in, not of Discord's alone.)
+                    programs.retain(|p| !discords(p, &[]) && muted_in.iter().any(|m| m.eq_ignore_ascii_case(p)));
+                    if !app.is_empty() || programs.is_empty() {
+                        return Ok(line);
+                    }
                 }
                 Err(e) if deaf.is_some() => return Err(e),
                 Err(e) => warn!("[CALL] Discord's own mute: {e}"),

@@ -8,8 +8,10 @@ use crate::{kde, plasma as desk};
 #[cfg(not(windows))]
 mod on_kde {
     use super::*;
+    use eframe::egui::Vec2;
     use std::sync::atomic::{AtomicBool, Ordering};
-    use std::sync::{Mutex, Once};
+    use std::sync::{mpsc, Mutex, Once};
+    use std::time::Duration;
 
     const SCRIPT: &str = "jai-grip";
     const META: u32 = 125;
@@ -17,6 +19,8 @@ mod on_kde {
     static SIZE: Mutex<(f64, bool)> = Mutex::new((1., true));
     /// KWin's script knows the last of it.
     static TOLD: AtomicBool = AtomicBool::new(true);
+    /// Who asked where the pointer is.
+    static ASKS: Mutex<Option<mpsc::Sender<Vec2>>> = Mutex::new(None);
 
     struct Hand;
 
@@ -27,6 +31,40 @@ mod on_kde {
             TOLD.store(size.1, Ordering::Release);
             size
         }
+
+        fn pointer(&self, at: &str) {
+            let mut at = at.split(' ').filter_map(|n| n.parse().ok());
+            if let (Some(x), Some(y), Some(asks)) = (at.next(), at.next(), super::super::lock(&ASKS).take()) {
+                let _ = asks.send(Vec2::new(x, y));
+            }
+        }
+    }
+
+    /// Has KWin run a script that answers to `Hand` (`write` gets his name on the bus).
+    fn run(name: &str, write: impl FnOnce(&str) -> String) -> Result<(), String> {
+        static HAND: Once = Once::new();
+        let bus = kde::bus()?;
+        HAND.call_once(|| {
+            if let Err(e) = bus.object_server().at("/org/jai/Hand", Hand) {
+                tracing::warn!("[camera] {e}");
+            }
+        });
+        // (In Sir's own runtime folder: what KWin runs is nobody else's to write.)
+        let folder = std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime folder")?;
+        let file = std::path::Path::new(&folder).join(format!("{name}.js"));
+        std::fs::write(&file, write(bus.unique_name().map_or("", |name| name.as_str()))).map_err(|e| e.to_string())?;
+        kde::kwin_script(name, &file)
+    }
+
+    /// Where the pointer is, in KWin's points: Wayland tells it to nobody but KWin.
+    pub fn pointer() -> Result<Vec2, String> {
+        const WHERE: &str = "jai-pointer";
+        let (tell, told) = mpsc::channel();
+        *super::super::lock(&ASKS) = Some(tell);
+        run(WHERE, |bus| format!("// J.A.I.: where the pointer is, for Sir's \"that\" and \"there\".\ncallDBus(\"{bus}\", \"/org/jai/Hand\", \"org.jai.Hand\", \"Pointer\", workspace.cursorPos.x + \" \" + workspace.cursorPos.y);\n"))?;
+        let at = told.recv_timeout(Duration::from_millis(800)).map_err(|_| "KWin did not tell where the pointer is.".to_string());
+        kde::kwin_unload(WHERE);
+        at
     }
 
     #[derive(Default)]
@@ -53,19 +91,8 @@ mod on_kde {
             if !carry {
                 *super::super::lock(&SIZE) = (1., false);
                 TOLD.store(false, Ordering::Release);
-                static HAND: Once = Once::new();
-                let bus = kde::bus()?;
-                HAND.call_once(|| {
-                    if let Err(e) = bus.object_server().at("/org/jai/Hand", Hand) {
-                        tracing::warn!("[camera] {e}");
-                    }
-                });
-                // (In Sir's own runtime folder: what KWin runs is nobody else's to write.)
-                let folder = std::env::var_os("XDG_RUNTIME_DIR").ok_or("no runtime folder")?;
-                let file = std::path::Path::new(&folder).join("jai-grip.js");
-                std::fs::write(&file, script(bus.unique_name().map_or("", |name| name.as_str()), pointed)).map_err(|e| e.to_string())?;
                 (self.loaded, self.ends) = (true, Some(End::Sized));
-                return kde::kwin_script(SCRIPT, &file);
+                return run(SCRIPT, |bus| script(bus, pointed));
             }
             if pointed {
                 // shortcut: KWin's own setting for this key; read `CommandAllKey` once someone has Alt.
@@ -75,7 +102,7 @@ mod on_kde {
                 return desk::key(META, false);
             }
             // (Without a window that can be moved the click at its end would be one.)
-            if desk::active().is_some_and(|window| window.is(desk::state::MOVABLE)) {
+            if desk::active().is_some_and(|window| window.is(desk::state::MOVABLE) && !window.is(desk::state::KEEP_BELOW)) {
                 kde::kwin_shortcut("Window Move")?;
                 self.ends = Some(End::Click);
             }
@@ -109,7 +136,7 @@ mod on_kde {
                     if TOLD.load(Ordering::Acquire) {
                         break;
                     }
-                    std::thread::sleep(std::time::Duration::from_millis(10));
+                    std::thread::sleep(Duration::from_millis(10));
                 }
                 kde::kwin_unload(SCRIPT);
             }
@@ -165,7 +192,7 @@ if (free(window)) {{
     }
 }
 #[cfg(not(windows))]
-pub(super) use on_kde::Grip;
+pub(super) use on_kde::{pointer, Grip};
 
 /// A side of a window from `from` to `to`, `by` times as long about its middle, between `low`
 /// and `high`.

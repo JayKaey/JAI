@@ -2089,8 +2089,22 @@ beside a game. With others in the room, only your own hands count.
 Point at something he draws and pinch, and you hold that instead of its window: it turns as your hand
 moves, and spins on when you let go in the movement. Pull two pinching hands apart, or thumb and two
 fingers, and it grows. It works with a 3D model, the Earth, his mind, a simulation, the map of a
-research and a picture you have zoomed into. The same pinch moves a slider and carries a chess piece
-to its square. To move the window itself, pinch it by the bar at its top.
+research and a picture you have zoomed into. When you let go, the pointer is back where you took
+hold: pinch again and turn it further.
+
+The same pinch moves a slider, and carries a chess piece to its square and his core to another place
+on the board. To move a window itself, pinch it by the bar at its top. The board stays where it is.
+
+### That, and there
+
+While your finger moves the pointer, your words may point too. “Put that over there” takes the window
+you pointed at first and stands it where you point in the end, on any screen (“Stell das da hin”).
+“Close that”, “minimise this” and “make that full screen” mean the window under your finger, whichever
+one you worked in last. With a name he needs only the place: “Put Discord over there”. Without your
+finger “here” is the screen you are working on: “Bring Discord over here”.
+
+He goes by where your finger rested while you spoke, and by where it was a moment ago if your hand is
+down again. A window that fills its screen fills the other one as well.
 
 ### Where your finger points
 
