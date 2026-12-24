@@ -11,9 +11,9 @@ pub const TOOL: &str = "respond_to_situation";
 pub fn definition() -> Value {
     json!({"type":"function","function":{
         "name":TOOL,
-        "description":"React to going to bed, needing quiet, taking a call or coming back from a short break, using the current music and party lyrics. Never changes PC power.",
+        "description":"React to going to bed, needing quiet, taking a call, stepping out to the toilet or for food, or coming back from a short break, using the current music and party lyrics. Never changes PC power.",
         "parameters":{"type":"object","properties":{
-            "action":{"type":"string","enum":["bedtime","quiet","break","return","discreet","clear"]},
+            "action":{"type":"string","enum":["bedtime","quiet","break","step_out","return","discreet","clear"]},
             "keep_audio":{"type":"boolean"}
         },"required":["action"]}
     }})
@@ -41,6 +41,16 @@ static BREAK: LazyLock<Regex> = LazyLock::new(|| {
         r"(?:ill |i will )?be (?:right )?back|back in a (?:bit|minute|sec)|brb|",
         r"(?:es |jemand )?klingelt(?: an der tür)?|(?:mein|das) (?:telefon|handy) klingelt|ich (?:muss (?:ans telefon|an die tür|telefonieren|weg)|bin (?:gleich wieder da|weg)|bekomme einen anruf)|bin gleich wieder da)",
         r"(?: for (?:a (?:sec|second|minute|bit|moment)|a few minutes)| real quick| in a (?:minute|second|bit)| gleich)?$"
+    ))
+});
+/// Up for a moment: a video waits for him, his music plays on.
+static STEP_OUT: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:(?:im|i am) (?:just |quickly )?(?:going|gonna go|heading|off) to (?:the )?(?:toilet|bathroom|restroom|loo|kitchen)|",
+        r"i (?:just |really )?(?:need|have|gotta|must)(?: to)? (?:go to )?(?:the (?:toilet|bathroom|restroom|loo)|pee)|",
+        r"(?:im|i am) (?:just |quickly )?(?:going to|gonna)(?: go)? (?:eat(?: something| lunch| dinner| breakfast)?|(?:get|grab|have|make)(?: me| myself)? (?:something to (?:eat|drink)|some (?:food|water)|a (?:snack|drink)|lunch|dinner|breakfast))|",
+        r"ich (?:gehe?|muss)(?: mal| kurz| schnell| jetzt| eben)* (?:aufs klo|auf (?:die )?toilette|ins bad|in die küche|(?:(?:etwas|was) )?essen))",
+        r"(?: quickly| real quick| now| for a (?:sec|second|minute|moment))?$"
     ))
 });
 static QUIET: LazyLock<Regex> = LazyLock::new(|| {
@@ -85,6 +95,8 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         "bedtime"
     } else if BREAK.is_match(s) {
         "break"
+    } else if STEP_OUT.is_match(s) {
+        "step_out"
     } else if QUIET.is_match(s) {
         "quiet"
     } else if matches!(s, "im sharing my screen" | "im about to share my screen" | "i have to share my screen" | "ich teile meinen bildschirm")
@@ -350,7 +362,7 @@ static PAUSED: Mutex<Option<(Instant, music::NowPlaying)>> = Mutex::new(None);
 const RECENT: Duration = Duration::from_secs(60 * 60);
 
 fn has_break() -> bool {
-    PAUSED.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(at, _)| at.elapsed() < RECENT)
+    [&PAUSED, &WALKED_OUT].iter().any(|waits| waits.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|(at, _)| at.elapsed() < RECENT))
 }
 
 pub fn returning(s: &str) -> bool {
@@ -457,7 +469,14 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
                 return Ok(say("Resumed the item paused for the break.", ""));
             }
         }
+        if came_back().await {
+            return Ok(say("Your video plays on.", ""));
+        }
         return Ok(say("No unchanged player to resume.", "Welcome back, Sir."));
+    }
+    if action == "step_out" {
+        let video = walked_out().await;
+        return Ok(say(video.map_or_else(|| "Alright, Sir.".to_string(), |title| format!("Paused “{title}”.")), "Alright, Sir."));
     }
     if !matches!(action, "bedtime" | "break" | "quiet" | "discreet") {
         return Err("I didn't recognise that situation, Sir.".into());
@@ -566,6 +585,10 @@ mod tests {
             ("My phone is ringing", TOOL, "break"),
             ("Someone's at the door", TOOL, "break"),
             ("Ich muss kurz ans Telefon", TOOL, "break"),
+            ("I'm going to the toilet", TOOL, "step_out"),
+            ("I'm gonna go eat something", TOOL, "step_out"),
+            ("I need to go to the bathroom real quick", TOOL, "step_out"),
+            ("Ich geh kurz aufs Klo", TOOL, "step_out"),
             ("I need some quiet", TOOL, "quiet"),
             ("Meine Eltern schlafen schon", TOOL, "quiet"),
             ("What should I tackle first today?", crate::day_plan::TOOL, "plan"),

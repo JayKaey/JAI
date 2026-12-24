@@ -130,7 +130,16 @@ No single sign decides that; many weak ones are added up (`addressee`), as the s
   you were on with somebody else is not.
 - **How things stand.** How long ago he spoke, whether another voice is talking, a game in front.
 - **How you say it.** People speak to a machine louder and more evenly than to a friend. He learns
-  how you do it from your sentences that held his name.
+  how you do it from your sentences that held his name, and which language you keep for him.
+
+**While he speaks.** Talk near the microphone no longer ends his answer. He falls silent within a
+twentieth of a second and listens. If it was for him (his name, an order, a question, or anything
+that sounds meant for him while no call or game is on), he stops and does it. If it was not, he
+goes on from his last pause. "Hold on" keeps him quiet, and "go on" has him finish.
+
+**His name.** It may stand in front, in the middle or at the end, with or without a comma: "Jay my
+headphones are empty", "Show me where my keyboard is Jay". Of several sentences only the one with
+his name is his ("He gets it wrong again. Jay, close yourself.").
 
 On 153 invented sentences in English and German, 80 of them meant for somebody else
 (`tests/fixtures/addressee.json`), he is right nine times out of ten. `jai.log` says for every sentence what
@@ -165,6 +174,8 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   "Mute my mic" without a place is his own ear: he stops listening.
 - **Shut up.** "Shut up" and "be quiet" cut his voice. Your music plays on. Only music he put on
   himself ends, when you say it while he is silent.
+- **Up for a moment.** "I'm going to the toilet" or "I'm gonna eat something": a video waits for
+  you, your music plays on. "I'm back" starts the video again.
 - **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
   and nothing when nothing did. "Go on" / "weiter" resumes a reply you cut off.
 - **Fewer Sirs.** A reply no longer ends with Sir when one of the last two did.

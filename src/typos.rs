@@ -256,6 +256,10 @@ fn misheard(text: &str) -> Option<String> {
             // "What's 5 plus 5" (nine times that week, 2026-12-15).
             (r"(?i)^was(?:\s+at)?\s+(\d+(?:[.,]\d+)?\s*(?:plus|minus|times|divided by|[-+*/x])\s*\d)", "what's $1"),
             (r"(?i)\bwake\s+world\b", "wake word"),
+            // His own orders of 2026-12-23: "learn my face", "open your camera", "close yourself".
+            (r"(?i)^(learn|remember|memori[sz]e|save|forget)\s+my\s+(?:faith|phase|fate|faze)$", "$1 my face"),
+            (r"(?i)^(open|close|show|show\s+me|hide|start|stop|use|turn\s+on|turn\s+off)\s+(your|the|my)\s+(?:cancer|cameron|camry|camaro)$", "$1 $2 camera"),
+            (r"(?i)^((?:.*\b(?:please|you|now|and|okay)\s+)?)(?:cross|crawls?|clothes?|claws|clause)\s+your\s?self$", "${1}close yourself"),
         ]
         .into_iter()
         .map(|(pattern, with)| (Regex::new(pattern).expect("misheard pair"), with))
@@ -409,11 +413,15 @@ mod tests {
             ("Was 5 plus 5?", "what's 5 plus 5"),
             ("was at 12 times 14.", "what's 12 times 14"),
             ("switch to wake world mode", "switch to wake word mode"),
+            ("learn my faith.", "learn my face"),
+            ("open your cancer", "open your camera"),
+            ("Cross yourself.", "close yourself"),
+            ("can you please clothes yourself", "can you please close yourself"),
         ] {
             assert_eq!(normalize_user_input_typos(heard), normalize_user_input_typos(meant), "{heard}");
         }
         // As it is, where it is a sentence of its own.
-        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over", "was 5 minutes late", "Was ist 5 plus 5"] {
+        for said in ["The pulse is fine", "I paused it", "Is the mutant movie good?", "said nothing", "Stop watching me", "What's this called?", "What's this mix's name?", "Watch the earth closely", "closely related topics", "Closely watch my GPU", "Stop. Sing me a song.", "Stop. Bring up the console.", "Stop. Something is wrong.", "End. Meeting over", "was 5 minutes late", "Was ist 5 plus 5", "learn my phases", "show me your cancer research", "They crossed the street themselves", "my clothes"] {
             assert_eq!(misheard(said), None, "{said}");
         }
     }

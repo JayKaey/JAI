@@ -4904,7 +4904,7 @@ fn visible_change(tool: &str, args: &Value, output: &str) -> Option<VisibleChang
     let simple = match tool {
         crate::youtube::TOOL if !matches!(action, "list" | "status") => return Some(VisibleChange::Playback),
         crate::situations::TOOL if action == "bedtime" => return Some(VisibleChange::Bedtime),
-        crate::situations::TOOL if !output.starts_with("No unchanged player") => return Some(VisibleChange::Playback),
+        crate::situations::TOOL if action != "step_out" && !output.starts_with("No unchanged player") => return Some(VisibleChange::Playback),
         "open_jai_view" => matches!(action, "" | "show" | "open") && matches!(args["view"].as_str(),
             Some("system_stats" | "simulation_lab" | "contacts" | "network_radar" | "disk_map" | "earth")),
         "open_application" => args["open_last_file"] != true && args["app_name"] != crate::apps::PRIVATE_WINDOW

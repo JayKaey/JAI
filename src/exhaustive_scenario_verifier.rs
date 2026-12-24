@@ -2234,7 +2234,8 @@ mod tests {
     }
 
     /// Where each sentence of a file goes, one per line: nothing runs, nothing is heard, no model
-    /// is asked. `JAI_ROUTES=<file> jai-test where_these_sentences_go --ignored --nocapture`
+    /// is asked. In front stands whether it is his when it is said over him without his name, at
+    /// the desk and in a call. `JAI_ROUTES=<file> jai-test where_these_sentences_go --ignored --nocapture`
     #[test]
     #[ignore = "a reading aid, wants a file of sentences"]
     fn where_these_sentences_go() {
@@ -2258,7 +2259,12 @@ mod tests {
                     _ => "-> dialogue state or the language model".to_string(),
                 },
             };
-            println!("{line:<52} {went}");
+            let meant = [false, true].map(|call| {
+                let scene = crate::addressee::Scene { over_him: !call, since_him: Some(0.0), ..Default::default() };
+                let ctx = crate::ears::AddresseeContext { wake_required: true, conversation_open: !call, gaming: call, scene, ..Default::default() };
+                if crate::ears::classify_addressee(line, &ctx).accepted() { "his" } else { "-" }
+            });
+            println!("{:<4}{:<4}{line:<52} {went}", meant[0], meant[1]);
         }
     }
 

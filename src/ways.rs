@@ -1287,6 +1287,10 @@ fn second_half() -> Vec<Way> {
 /// (Last come the ones that take any name for an app: every other way is asked before them.)
 fn everyday() -> Vec<Way> {
     let mut ways = vec![
+        // ------------------------------- short or half heard (his orders of 2026-12-23) ----
+        shape("update yourself", &["update", "do an update", "get (?:an|your(?: new| newest| latest)?) update", "mach ein update"]),
+        shape("how long is left on the timer", &["how (?:fast|far|long)(?: is)? (?:the|my) (?:timer|countdown)", "wie (?:weit|lange) (?:ist|geht|läuft) (?:der|mein) (?:timer|countdown)(?: noch)?"]),
+        shape("activate party lyrics", &["(?:start|begin|activate|launch|starte|beginne|aktiviere) (?:the|our|my|die|unsere|meine) party", "get (?:the|this) party started"]),
         // ------------------------------------------------------------------ the volume ----
         shape(
             "set the volume to {n} percent",
@@ -2512,6 +2516,9 @@ mod tests {
             ("i dont need the sleep timer anymore", "cancel the sleep timer"),
             ("schlaftimer aus", "cancel the sleep timer"),
             ("is my sleep timer still running", "how long is left on the sleep timer"),
+            ("How far is my timer?", "how long is left on the timer"),
+            ("Update.", "update yourself"),
+            ("start the party", "activate party lyrics"),
             ("set me a sleep timer for 20 minutes", "sleep timer 20 minutes"),
             ("turn the music off in 20 minutes", "sleep timer 20 minutes"),
             ("add buy milk on Friday to my notes", "note: buy milk on Friday"),

@@ -137,7 +137,7 @@ pub(crate) const COMMAND_VERBS: &[&str] = &[
     "search", "find", "look", "check", "tell", "give", "read", "create", "add", "delete", "remind", "schedule", "send", "text", "mute", "unmute",
     "maximize", "maximise", "minimize", "minimise", "switch", "bring", "clean", "declutter", "translate", "explain", "summarize", "summarise",
     "write", "copy", "save", "run", "restart", "shut", "lock", "pick", "choose", "increase", "decrease", "raise", "lower", "enable", "disable", "zoom",
-    "activate", "deactivate", "engage", "disengage", "aktiviere", "aktivier", "deaktiviere", "deaktivier",
+    "activate", "deactivate", "engage", "disengage", "update", "aktiviere", "aktivier", "deaktiviere", "deaktivier",
     "just", "keep", "leave", "display", "list", "repeat", "cancel", "brief", "calculate", "convert", "go", "take", "get", "plan", "book", "draft",
     "mach", "mache", "öffne", "oeffne", "schließe", "schliesse", "schließ", "spiel", "spiele", "zeig", "zeige", "starte", "stopp", "stoppe", "such",
     "suche", "finde", "sag", "erklär", "erkläre", "setz", "setze", "stell", "stelle", "schalte", "schalt", "trag", "trage", "erinnere", "lies", "schreib",
@@ -170,7 +170,8 @@ pub fn known_command(text: &str) -> bool {
 /// it names the weather or the news, which people do among themselves too, or it reads as an
 /// order said another way (`ways`; over a game an order counts only in its own words).
 pub fn order_or_guess(text: &str, gaming: bool) -> (bool, bool) {
-    let order = plain_order(text);
+    // (In a call or a game "I'm going to the toilet" is told to the friends.)
+    let order = plain_order(text) && !(gaming && crate::situations::command(&crate::intents::normalize_phrase(text), text).is_some());
     (order, !order && (crate::intents::live_info_query(text).is_some() || (!gaming && crate::brain::another_way(text).is_some())))
 }
 
@@ -711,6 +712,24 @@ mod addressee_tests {
         assert_eq!(classify_addressee("Minimize", &hands_free), Addressee::Unaddressed);
         assert_eq!(classify_addressee("Close", &AddresseeContext { wake_word: true, ..ctx() }), Addressee::WakeWord);
         assert_eq!(classify_addressee("Pause", &gaming), Addressee::DirectIntent, "music commands still work over a game");
+    }
+
+    /// What is said while he speaks: at the desk it is his but for talk, in a call or a game only
+    /// an order is (Sir's talk with his friends stopped him and was answered, 2026-12-23).
+    #[test]
+    fn talk_over_him_is_weighed_like_any_other() {
+        let desk = AddresseeContext { conversation_open: true, scene: crate::addressee::Scene { over_him: true, since_him: Some(0.0), ..Default::default() }, ..ctx() };
+        let call = AddresseeContext { gaming: true, scene: crate::addressee::Scene { since_him: Some(0.0), ..Default::default() }, ..ctx() };
+        for his in ["No, the other one", "Wait.", "What does that mean?", "Psst!", "Open Spotify"] {
+            assert!(classify_addressee(his, &desk).accepted(), "{his}");
+        }
+        for theirs in ["Yeah, okay.", "He said he would come later", "Bro, did you see that?", "Alter, was macht der denn da?"] {
+            assert!(!classify_addressee(theirs, &desk).accepted(), "{theirs}");
+        }
+        for theirs in ["No, the other one", "Wait.", "I'm going to the toilet", "I'm gonna eat something real quick", "Hast du das gesehen?"] {
+            assert!(!classify_addressee(theirs, &call).accepted(), "{theirs}");
+        }
+        assert!(classify_addressee("Open Spotify", &call).accepted());
     }
 
     /// Sir, 2026-11-21: "When i simply say things like pause, play, mute, unmute, continue or so
@@ -1565,6 +1584,7 @@ fn vad_thread(
             if controls.deaf.load(Ordering::Acquire) || (!controls.mic_enabled.load(Ordering::Acquire) && !ptt) {
                 if machine.in_utterance() {
                     machine.reset();
+                    let _ = events.send(AudioEvent::Discarded { speech_ms: 0 });
                 }
                 controls.in_speech.store(false, Ordering::Release);
                 if !muted_reported {

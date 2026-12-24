@@ -12,8 +12,8 @@
 //! - what was said before: an answer to his own question, the same subject as his last words, or
 //!   the same subject as the friend's;
 //! - how things stand: how long ago he spoke, whether somebody else is talking, his window, a game;
-//! - how it was said: as loud and as fast as Sir speaks to him, or as he speaks to others
-//!   (`Manner`, learnt from Sir's own sentences).
+//! - how it was said: as loud, as fast and in the language Sir speaks to him, or as he speaks to
+//!   others (`Manner`, learnt from Sir's own sentences).
 
 use crate::pattern::Regex;
 use std::sync::LazyLock;
@@ -36,6 +36,8 @@ pub struct Scene<'a> {
     /// Seconds since somebody else spoke (or Sir to somebody else), if lately, and the words.
     pub since_others: Option<f32>,
     pub others_last: &'a str,
+    /// He was speaking when it was said, and nobody else is around to be spoken to.
+    pub over_him: bool,
     /// One of his windows is in front.
     pub focused: bool,
     /// A game or a voice chat is in front.
@@ -112,6 +114,7 @@ static SIGNS: LazyLock<Vec<Sign>> = LazyLock::new(|| {
         sign("asks to be agreed with", -1.3, r"^.+ .+ .+ (?:right|you know|you know what i mean|isnt it|innit|dont you think|huh|oder|ne|gell|ja|weißt du|weißt du was ich meine|verstehst du|oder so|oder nicht|findest du nicht)$"),
         sign("shows something", -1.4, r"^(?:ey |hey |yo |oh |ok |okay )*(?:look at (?:this|that|him|her|you)|look(?: here)?$|check this|guck|guck mal|schau|schau mal|watch (?:this|out)|listen to (?:this|me)|hör mal|pass auf|stell dir vor|imagine)\b"),
         sign("talks to himself", -1.6, r"\bwhere (?:did|have) i (?:put|leave|left)\b|\bwhere(?:s| is| are) my (?:keys?|charger|phone|shoes|glasses|pen|headphones)\b|\bwo (?:hab|habe) ich\b|\bwo (?:ist|sind) mein\w* (?:schlüssel|handy|ladekabel|schuhe|brille|stift|kopfhörer)\b|\blet me (?:think|see)\b|\b(?:mal sehen|mal überlegen|mal gucken|mal schauen)\b|\bwhat was i\b|\bi (?:hate|love) (?:this|my|that)\b|\bich hasse\b|\boh (?:man|no|god|shit|nein|gott)\b|\bomg\b|\b(?:verdammt|scheiße|scheisse|shit|fuck\w*|damn|ugh|argh|mist)\b|\bcome on\b|\bkomm schon\b|\bwhy (?:is|does|wont|doesnt) (?:this|it|that)\b|\bwarum (?:geht|funktioniert|ist) (?:das|der|die|es)\b|\bi (?:should|gotta|have to|need to) (?:really |probably )?(?:go|sleep|eat|study|finish|start|do|clean)\b|\bich (?:muss|sollte) (?:jetzt |noch |mal |echt |langsam )*(?:los|schlafen|lernen|essen|weg|aufräumen|gehen|duschen)\b"),
+        sign("thinks aloud", -0.9, r"^(?:also |ok |okay |so |hm+ |und |and )*(?:wenn ich (?:jetzt|das|hier|nun|dann|mal)|was wenn ich|if i (?:now|just|then|put|press|click|move)|what if i)\b"),
         sign("wonders aloud", -0.9, r"^(?:hm+|mhm|mm+) (?:where|what|who|how|when|which|wo|was|wer|wie|wann|welche\w?)\b|\b(?:wo|was|wie|wer|wann|warum) (?:\w+ ){1,3}(?:nur|blo(?:ß|ss))\b"),
         sign("on the phone or leaving", -1.9, r"\bcan you hear me\b|\bbist du noch dran\b|\b(?:hörst|hört) (?:du|ihr) mich\b|\b(?:im|ich bin|bin) (?:\w+ )?(?:almost there|on my way|outside|gleich da|unterwegs|unten|vor der tür|zu ?hause)\b|\b(?:see you|bis (?:gleich|später|morgen|dann|nachher)|tschüss|tschau|ciao|bye|call you back|talk to you later|ruf dich|ruf (?:mich )?(?:mal )?(?:später|zurück)|love you|hab dich lieb)\b"),
         sign("a callout in a game", -1.9, r"\b(?:behind (?:you|us|me)|on (?:me|you)|push(?:ing)? (?:him|them|b|a|mid|left|right|now)|rush\w*|flank\w*|reload\w*|respawn\w*|loot\w*|enem(?:y|ies)|one ?shot|gg|ggs|afk|lobby|hinter dir|heal me|revive|rez|cover me|gegner|low hp|im low|hes low|ult|clutch|camper|rotate|ranked|nachladen|drauf da|wiederbeleb\w*|heil mich|deck mich)\b"),
@@ -244,7 +247,8 @@ pub fn judge(text: &str, scene: &Scene) -> Verdict {
         } else if reaction {
             v.add("a reaction", if friend_last { -2.2 } else { -1.0 });
         }
-        if !waits && GOES_ON.is_match(&said) {
+        // ("Im Juli" goes on, "I'm off" does not.)
+        if !waits && GOES_ON.is_match(&said) && !matches!(text.trim_start().chars().nth(1), Some('\'' | '’')) {
             v.add("goes on from his words", if friend_last { 0.9 } else { 1.7 } * open);
         }
         if thanks {
@@ -284,6 +288,9 @@ pub fn judge(text: &str, scene: &Scene) -> Verdict {
     if !scene.order && !question && words > 13 && !addresses && !v.why.iter().any(|(what, _)| *what == "a polite request") {
         v.add("a long statement", -1.0);
     }
+    if scene.over_him {
+        v.add("said over him", 0.8);
+    }
     if scene.focused {
         v.add("his window is in front", 0.7);
     }
@@ -300,14 +307,17 @@ pub fn judge(text: &str, scene: &Scene) -> Verdict {
 
 // --------------------------------------------------------------------- how it was said ----
 
-/// What Sir's own sentences sound like when they are for him and when they are not: how loud (dB)
-/// and how fast (words a second). People speak up and slow down for a machine, each in his own
-/// measure, so nothing is assumed: two running averages, and as long as they do not differ the
-/// evidence is nothing.
+/// What Sir's own sentences sound like when they are for him and when they are not: how loud (dB),
+/// how fast (words a second) and whether in English. People speak up and slow down for a machine,
+/// and many speak one language to it and another to their friends, each in his own measure, so
+/// nothing is assumed: running averages, and as long as they do not differ the evidence is nothing.
 #[derive(Debug, Clone, Copy, Default, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
 pub struct Manner {
     to_him: [Usual; 2],
     to_others: [Usual; 2],
+    /// Sentences in another language and in English: to him, and to others.
+    tongue: [[f32; 2]; 2],
 }
 
 /// A running average and its spread (the newest sixty count most, so a new microphone is learnt).
@@ -350,20 +360,36 @@ impl Manner {
     /// No voice is steadier than this: dB, words a second.
     const LEAST: [f32; 2] = [2.0, 0.5];
 
-    /// A sentence of Sir's that surely was (`to_him`) or surely was not for him.
-    pub fn learn(&mut self, to_him: bool, sound: [f32; 2]) {
+    /// A sentence of Sir's that surely was (`to_him`) or surely was not for him; `english`: None
+    /// where its language is not certain.
+    pub fn learn(&mut self, to_him: bool, sound: [f32; 2], english: Option<bool>) {
         let kind = if to_him { &mut self.to_him } else { &mut self.to_others };
         for (usual, x) in kind.iter_mut().zip(sound) {
             usual.learn(x);
         }
+        if let Some(english) = english {
+            let count = &mut self.tongue[usize::from(!to_him)];
+            count[usize::from(english)] += 1.0;
+            // (The newest count most here too.)
+            if count[0] + count[1] > 200.0 {
+                count.iter_mut().for_each(|n| *n /= 2.0);
+            }
+        }
     }
 
-    /// The evidence in how a sentence was said, at most ±1.2.
-    pub fn says(&self, sound: [f32; 2]) -> f32 {
+    /// The evidence in how a sentence was said: its sound (at most ±1.2) and its language (which
+    /// speaks more against him than for him: an order comes in either).
+    pub fn says(&self, sound: [f32; 2], english: Option<bool>) -> f32 {
         if self.to_him[0].n < Self::ENOUGH || self.to_others[0].n < Self::ENOUGH {
             return 0.0;
         }
-        (0..2).map(|i| self.to_him[i].log_likelihood(sound[i], Self::LEAST[i]) - self.to_others[i].log_likelihood(sound[i], Self::LEAST[i])).sum::<f32>().clamp(-1.2, 1.2)
+        let sound = (0..2).map(|i| self.to_him[i].log_likelihood(sound[i], Self::LEAST[i]) - self.to_others[i].log_likelihood(sound[i], Self::LEAST[i])).sum::<f32>().clamp(-1.2, 1.2);
+        let known = self.tongue.iter().all(|count| count[0] + count[1] >= Self::ENOUGH as f32);
+        let tongue = english.filter(|_| known).map_or(0.0, |english| {
+            let share = |count: &[f32; 2]| (count[usize::from(english)] + 1.0) / (count[0] + count[1] + 2.0);
+            (share(&self.tongue[0]) / share(&self.tongue[1])).ln().clamp(-1.6, 0.8)
+        });
+        sound + tongue
     }
 }
 
@@ -530,16 +556,23 @@ mod tests {
         let mut m = Manner::default();
         for k in 0..30 {
             let wobble = (k % 5) as f32 - 2.0;
-            m.learn(true, [-20.0 + wobble, 2.6 + 0.1 * wobble]);
-            assert!(k > 5 || m.says([-20.0, 2.6]) == 0.0, "too few heard");
-            m.learn(false, [-32.0 + wobble, 4.2 + 0.1 * wobble]);
+            m.learn(true, [-20.0 + wobble, 2.6 + 0.1 * wobble], None);
+            assert!(k > 5 || m.says([-20.0, 2.6], None) == 0.0, "too few heard");
+            m.learn(false, [-32.0 + wobble, 4.2 + 0.1 * wobble], None);
         }
-        assert!(m.says([-20.0, 2.6]) > 1.0 && m.says([-32.0, 4.3]) < -1.0, "louder and slower: for him");
+        assert!(m.says([-20.0, 2.6], None) > 1.0 && m.says([-32.0, 4.3], None) < -1.0, "louder and slower: for him");
+        assert_eq!(m.says([-20.0, 2.6], Some(true)), m.says([-20.0, 2.6], None), "no language was certain yet");
+        // English to him, German to his friends (and now and then the other way round).
         let mut same = Manner::default();
-        for k in 0..30 {
-            same.learn(k % 2 == 0, [-20.0 + (k % 7) as f32, 3.0]);
+        for k in 0..500 {
+            same.learn(k % 2 == 0, [-20.0 + (k % 7) as f32, 3.0], Some(k % 2 == 0 || k % 6 == 1));
         }
-        assert!(same.says([-18.0, 3.0]).abs() < 0.4, "a headset hears both alike: {}", same.says([-18.0, 3.0]));
+        let says = |english| same.says([-18.0, 3.0], english);
+        assert!(says(None).abs() < 0.4, "a headset hears both alike: {}", says(None));
+        assert!(says(Some(false)) - says(None) < -1.5 && (0.5..0.81).contains(&(says(Some(true)) - says(None))), "{} {}", says(Some(false)), says(Some(true)));
+        // What an earlier version learnt is still read.
+        let before = serde_json::json!({ "to_him": m.to_him, "to_others": m.to_others });
+        assert_eq!(serde_json::from_value::<Manner>(before).expect("an older manner").to_him, m.to_him);
         assert!((loudness(&vec![0.1; 16_000]) + 20.0).abs() < 0.1 && (pace("one two three", 1000) - 3.0).abs() < 0.01);
     }
 }

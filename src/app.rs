@@ -55,11 +55,11 @@ struct CarryAudio {
 /// Whether a piece of speech that is held for the rest of its sentence was spoken to him. One
 /// that was judged and accepted was (his name, his window, an order he knows: `judged`); one
 /// that was held before anything was known of it (Sir was already speaking again, or Whisper
-/// found no words in it) was only if it began inside a conversation with him, with the
-/// push-to-talk key held, or over his own voice; and a piece joined to an earlier one inherits
-/// what that one was (`earlier`).
-fn held_for_him(judged: bool, earlier: Option<bool>, began_in_window: bool, ptt: bool, barge_in: bool) -> bool {
-    judged || earlier == Some(true) || began_in_window || ptt || barge_in
+/// found no words in it) was only if it began inside a conversation with him or with the
+/// push-to-talk key held; and a piece joined to an earlier one inherits what that one was
+/// (`earlier`).
+fn held_for_him(judged: bool, earlier: Option<bool>, began_in_window: bool, ptt: bool) -> bool {
+    judged || earlier == Some(true) || began_in_window || ptt
 }
 
 /// Layer A of the addressee detector for one sentence: whether it is heard as part of a
@@ -1017,7 +1017,7 @@ impl Jai {
                 crate::lyric_ear::sir_speaks();
                 crate::mind_activity::chain(&["ears.rs", "vad.rs"]);
                 let epoch = self.inner.speech_epoch.fetch_add(1, Ordering::AcqRel) + 1;
-                if ptt || barge_in || self.awaits_words() {
+                if ptt || self.awaits_words() {
                     self.inner.his_speech.store(epoch, Ordering::Release);
                 }
                 // Sir is speaking: the desktop and the media session are read now, so the turn
@@ -1025,14 +1025,18 @@ impl Jai {
                 crate::hyper_cortex::prefetch_context();
                 // Sir is still finishing his thought: pull back the turn his first words started.
                 let withdrawn = self.withdraw_unanswered_turn();
-                // (With speakers he may be hearing himself: he stops once the words are known to
-                // be Sir's, in `process_utterance`.)
-                if barge_in && !withdrawn && !ptt && self.inner.controls.hears_himself() {
-                    info!("[TURN] Speech over JAI with the speakers on: he goes on until he knows it is Sir's");
-                } else if barge_in && !withdrawn {
-                    info!("[TURN] Barge-in: user speaking over JAI");
-                    self.interrupt(if ptt { "push-to-talk" } else { "barge-in" });
+                // (Whether the words are for him is known once they are heard, in
+                // `process_utterance`: until then he waits, and with speakers, where he may be
+                // hearing himself, he goes on.)
+                if ptt && barge_in && !withdrawn {
+                    self.interrupt("push-to-talk");
                     self.emit(HudEvent::VadEvent { event: "barge_in".into(), detail: String::new() });
+                } else if barge_in && !withdrawn {
+                    let speakers = self.inner.controls.hears_himself();
+                    info!("[TURN] Speech over JAI: he {} until he knows whether he is meant", if speakers { "goes on" } else { "waits" });
+                    if !speakers {
+                        self.inner.tts.hold();
+                    }
                 }
                 self.emit(HudEvent::VadEvent { event: "listening_active".into(), detail: if ptt { "ptt".into() } else { String::new() } });
                 self.set_state("listening", if ptt { "Push-to-talk — listening" } else { "listening_active" });
@@ -1049,6 +1053,7 @@ impl Jai {
                 crate::hud_lines::speech_over();
                 self.emit(HudEvent::VadEvent { event: "discarded".into(), detail: format!("{speech_ms} ms") });
                 self.rest_state();
+                self.go_on();
             }
             AudioEvent::Utterance(u) => {
                 // (The sentence itself must never wait behind a guess at half of it.)
@@ -1087,6 +1092,10 @@ impl Jai {
                         WAITING.fetch_sub(1, Ordering::AcqRel);
                     }
                     app.process_utterance(u, epoch).await;
+                    // (Unless somebody has begun to speak again: then that is heard first.)
+                    if app.inner.speech_epoch.load(Ordering::Acquire) == epoch {
+                        app.go_on();
+                    }
                     STT_PENDING.fetch_sub(1, Ordering::AcqRel);
                 });
             }
@@ -1236,6 +1245,7 @@ impl Jai {
         let called_off = Arc::new(AtomicBool::new(false));
         *running = Some(Arc::clone(&called_off));
         drop(running);
+        let epoch = self.inner.speech_epoch.load(Ordering::Acquire);
         let app = self.clone();
         tokio::spawn(async move {
             let result = app.inner.stt.transcribe_ahead(pcm, speech_ms, Arc::clone(&called_off)).await;
@@ -1245,8 +1255,11 @@ impl Jai {
             }
             drop(running);
             if let (Ok(t), false) = (result, called_off.load(Ordering::Acquire)) {
-                if warm_up && crate::vram_guard::is_dormant() && app.wake_command(&t.text).is_some() {
-                    crate::vram_guard::wake("his name, mid-sentence");
+                if app.wake_command(&t.text).is_some() {
+                    app.inner.his_speech.fetch_max(epoch, Ordering::AcqRel);
+                    if warm_up && crate::vram_guard::is_dormant() {
+                        crate::vram_guard::wake("his name, mid-sentence");
+                    }
                 }
                 if app.live_words_wanted() {
                     crate::hud_lines::heard(&t.text);
@@ -1756,7 +1769,17 @@ impl Jai {
         self.inner.carry.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|c| c.at.elapsed() < CARRY_MAX_AGE)
     }
 
-    async fn process_utterance(&self, u: Utterance, epoch: u64) {
+    /// What was said over him was nothing for him to act on: he takes up his words again.
+    fn go_on(&self) {
+        if self.inner.tts.resume() {
+            info!("[TURN] Nobody meant JAI: he goes on from his last pause");
+        }
+        if self.inner.tts.is_speaking() {
+            self.set_state("speaking", "Speaking");
+        }
+    }
+
+    async fn process_utterance(&self, mut u: Utterance, epoch: u64) {
         // One utterance at a time decides about stitching: a sentence's second half waits until
         // its first half has been set aside.
         let _order = self.inner.utterance_order.lock().await;
@@ -1767,6 +1790,7 @@ impl Jai {
         let (pcm, speech_ms, joined) = match self.take_carry_audio() {
             Some(previous) => {
                 info!("[STITCH] Hearing {} ms + {} ms of speech as one sentence", previous.speech_ms, u.speech_ms);
+                u.barge_in |= previous.barge_in;
                 (join_audio(previous.pcm, u.pcm), previous.speech_ms + u.speech_ms, Some(previous.addressed))
             }
             None => (u.pcm, u.speech_ms, None),
@@ -1779,8 +1803,8 @@ impl Jai {
             self.take_head_start(pcm.len(), speech_ms)
         };
         // What this audio is when it is held before anything is known of its words.
-        let unjudged = held_for_him(false, joined, u.in_window, u.ptt, u.barge_in);
-        let for_him = u.ptt || u.barge_in || joined == Some(true) || self.known_his(epoch);
+        let unjudged = held_for_him(false, joined, u.in_window, u.ptt);
+        let for_him = u.ptt || joined == Some(true) || self.known_his(epoch);
         // Sir is already speaking again: the rest of the sentence follows, so this part is not
         // transcribed on its own.
         if stitching_enabled && superseded() {
@@ -1878,20 +1902,11 @@ impl Jai {
             return;
         }
         // Heard over him: his own words back from the speakers are nothing (Sir, 2026-11-26:
-        // "he hears himself and stops talking / responds to himself"); Sir's stop him now.
-        if u.barge_in && !u.ptt && self.inner.controls.hears_himself() {
-            if crate::tts::echoes_him(&transcript.text) {
-                info!("[ECHO] His own words, heard back from the speakers: '{}'", transcript.text);
-                if self.inner.tts.is_speaking() {
-                    self.set_state("speaking", "Speaking");
-                } else {
-                    self.rest_state();
-                }
-                return;
-            }
-            info!("[TURN] Barge-in: Sir's words over JAI");
-            self.interrupt("barge-in");
-            self.emit(HudEvent::VadEvent { event: "barge_in".into(), detail: String::new() });
+        // "he hears himself and stops talking / responds to himself").
+        if u.barge_in && !u.ptt && self.inner.controls.hears_himself() && crate::tts::echoes_him(&transcript.text) {
+            info!("[ECHO] His own words, heard back from the speakers: '{}'", transcript.text);
+            self.rest_state();
+            return;
         }
 
         // Sir's privacy lock ("stop listening"): nothing gets through — no command, no question,
@@ -2098,9 +2113,14 @@ impl Jai {
             let first = transcript.text.split_whitespace().next();
             matcher.evaluate(&transcript.text).matched || first.is_some_and(crate::wake::real_name_word) || (his_voice && first.is_some_and(crate::wake::name_word))
         };
+        let in_call = crate::call_mode::in_call();
+        // Said over him where nobody else is around to be spoken to: his, by all odds. (In a
+        // call or a game that he is speaking makes no conversation of what is said.)
+        let over_him = u.barge_in && !gaming && !in_call;
+        let in_window = in_window && (over_him || !u.barge_in);
         // (Beside a game talk among friends goes on through his answers: it gets no second and
         // careful hearing on the card for falling into one.)
-        let spoken_to_him = homecoming || u.ptt || u.barge_in || named || ((in_window || jai_focused) && (for_him || !self.inner.stt.scouts()));
+        let spoken_to_him = homecoming || u.ptt || over_him || named || ((in_window || jai_focused) && (for_him || !self.inner.stt.scouts()));
         let first_heard = transcript.text.clone();
         let mut reading = crate::ear::read(&transcript.text, spoken_to_him, &crate::ear::is_order);
         // (first hearing, second hearing) when a second hearing stood for the first.
@@ -2147,33 +2167,43 @@ impl Jai {
         let (wake, new_name) = {
             let matcher = self.inner.wake.read().unwrap_or_else(|e| e.into_inner());
             // (Not over a game or a voice chat: there "they play on PC" is talk about others.)
-            if his_voice && !gaming { matcher.evaluate_in_his_voice(&transcript.text) } else { (matcher.evaluate(&transcript.text), None) }
+            let (wake, new_name) = if his_voice && !gaming { matcher.evaluate_in_his_voice(&transcript.text) } else { (matcher.evaluate(&transcript.text), None) };
+            // (The words so far had his name set off, "Jay, …", and the last hearing lost the comma.)
+            let set_off = (!wake.matched && self.known_his(epoch)).then(|| crate::wake::set_off(&transcript.text)).flatten();
+            (set_off.map_or(wake, |text| matcher.evaluate(&text)), new_name)
         };
-        // Who is Sir talking to? Push-to-talk, a barge-in and the welcome phrase are always for
-        // JAI; everything else is weighed (`ears::classify_addressee`).
+        // Who is Sir talking to? Push-to-talk and the welcome phrase are always for JAI;
+        // everything else is weighed (`ears::classify_addressee`), what is said over him too:
+        // Sir's talk with his friends went on through his answers and was taken for orders.
         let sound = [loudness, crate::addressee::pace(&transcript.text, speech_ms)];
-        let in_call = crate::call_mode::in_call();
+        // (A word or two are no proof of a language.)
+        let english = (transcript.language_prob >= 0.8 && transcript.text.split_whitespace().count() >= 3).then(|| transcript.language == "en");
+        // (What needs no name before it: "stop watching", and "go on" to him who was told to wait.)
         let end_watch = his && !scripted && crate::room_camera::watching() && crate::room_camera::is_stop(&transcript.text);
-        let addressee = if homecoming || u.ptt || u.barge_in || end_watch {
+        let told_on = his && in_window && crate::intents::resumes_speech(&transcript.text);
+        let addressee = if homecoming || u.ptt || end_watch || told_on {
             crate::ears::Addressee::WakeWord
-        } else if wake_required && self.inner.config.read(|c| c.name_only) {
+        } else if wake_required && !u.barge_in && self.inner.config.read(|c| c.name_only) {
             // "Only answer when I say your name" (Sir, 2026-11-26): his name in the sentence or nothing.
             if wake.matched { crate::ears::Addressee::WakeWord } else { crate::ears::Addressee::Unaddressed }
         } else if !wake_required && !self.inner.config.read(|c| c.addressee_detection) {
             crate::ears::Addressee::HandsFree
         } else {
             let mut room = self.room();
-            let manner = if his_voice { room.manner.get_or_insert_with(crate::addressee::Manner::kept).says(sound) } else { 0.0 };
+            let manner = if his_voice { room.manner.get_or_insert_with(crate::addressee::Manner::kept).says(sound, english) } else { 0.0 };
             let began = u.ended_at.checked_sub(Duration::from_millis(speech_ms as u64)).unwrap_or(u.ended_at);
-            let scene = crate::addressee::Scene { manner, logprob: transcript.avg_logprob, ..room.scene(began) };
-            let ctx = crate::ears::AddresseeContext { wake_word: wake.matched, wake_required, finishing: self.has_carry() || joined == Some(true), conversation_open: in_window, jai_focused, gaming: gaming || in_call, scene };
+            let mut scene = crate::addressee::Scene { manner, over_him, logprob: transcript.avg_logprob, ..room.scene(began) };
+            if u.barge_in {
+                scene.since_him = Some(0.0);
+            }
+            let ctx = crate::ears::AddresseeContext { wake_word: wake.matched, wake_required, finishing: self.has_carry() || joined == Some(true), conversation_open: in_window || over_him, jai_focused, gaming: gaming || in_call, scene };
             crate::ears::classify_addressee(&transcript.text, &ctx)
         };
         // How Sir speaks to him and how to others, learnt from the sentences that leave no doubt.
         if his_voice && !scripted && (wake.matched || (!addressee.accepted() && !crate::ears::known_command(&transcript.text))) {
             let mut room = self.room();
             let manner = room.manner.get_or_insert_with(crate::addressee::Manner::kept);
-            manner.learn(wake.matched, sound);
+            manner.learn(wake.matched, sound, english);
             manner.keep();
         }
         let source = if u.ptt {
@@ -2186,7 +2216,8 @@ impl Jai {
 
         // Background speech: humming, sung syllables, Whisper's all-caps lines and (hands-free)
         // implausible fragments never reach the brain without the wake word.
-        let forced = homecoming || u.ptt || u.barge_in || wake.matched;
+        // ("Psst" said over him is no hum.)
+        let forced = homecoming || u.ptt || wake.matched || (u.barge_in && crate::stop_activity::order(&transcript.text).is_some());
         if !forced && addressee.accepted() {
             let hands_free = addressee == crate::ears::Addressee::HandsFree;
             if let Some(reason) = crate::ears::background_speech(&transcript.text, hands_free, &self.recent_turns()) {
@@ -2341,6 +2372,12 @@ impl Jai {
                 _ => {}
             }
         }
+        // Said over him, and for him: now he stops.
+        if u.barge_in && !u.ptt {
+            info!("[TURN] Barge-in: Sir's words over JAI");
+            self.interrupt("barge-in");
+            self.emit(HudEvent::VadEvent { event: "barge_in".into(), detail: String::new() });
+        }
         // His words stand under the emblem as they were understood.
         crate::hud_lines::settled(&transcript.text);
         crate::hud_lines::dismiss_offer();
@@ -2388,7 +2425,7 @@ impl Jai {
         let carried = if heard.trim().is_empty() { None } else { self.take_carry() };
         let named_first = wake.matched && !homecoming && wake_leads(&transcript.text, &wake.word);
         let carried = match carried {
-            Some(earlier) if supersedes(&earlier, heard.trim(), named_first, &crate::command_corrector::routes) => {
+            Some(earlier) if supersedes(&earlier, heard.trim(), named_first, &crate::ear::is_order) => {
                 info!("[STITCH] '{}' is a command of its own; the held '{earlier}' is dropped", heard.trim());
                 None
             }
@@ -2575,6 +2612,11 @@ impl Jai {
         if let Some(line) = brain.is_none().then(|| crate::drill::heard(&text)).flatten() {
             self.speak_standalone(&line, true, Trigger::Input(source));
             return;
+        }
+        // "Hold on": he falls silent and listens. ("Go on" has him finish: `intents::resumes_speech`.)
+        if !quiet && brain.is_none() && crate::stop_activity::told_to_wait(&text) {
+            self.interrupt("told to wait");
+            return self.wake_listening("Told to wait");
         }
         // The privacy lock: answered at once — before music or any other parser, and without the
         // model. ("You can listen again" while he is listening anyway is an ordinary sentence.)
@@ -3397,7 +3439,7 @@ mod tests {
         // The first piece: Whisper found no words in it while the song went on, so it was held
         // before anything was known of it. It began outside any conversation, without the
         // push-to-talk key, and not over his voice.
-        let held = held_for_him(false, None, false, false, false);
+        let held = held_for_him(false, None, false, false);
         assert!(!held, "nothing made the held piece his to hear");
         // The sentence it was stitched into: the window closed, no turn running, no words held.
         let open = in_conversation(false, false, Some(held), false, false);
@@ -3417,15 +3459,14 @@ mod tests {
         }
         // What was his to hear stays his when the sentence goes on: a turn that was pulled
         // back, his name with a breath after it, a first half that was accepted.
-        assert!(in_conversation(false, false, Some(held_for_him(true, None, false, false, false)), false, false));
-        // A piece held unjudged that began inside a conversation, with the key held, or over
-        // his voice.
-        for (window, ptt, barge_in) in [(true, false, false), (false, true, false), (false, false, true)] {
-            assert!(held_for_him(false, None, window, ptt, barge_in));
+        assert!(in_conversation(false, false, Some(held_for_him(true, None, false, false)), false, false));
+        // A piece held unjudged that began inside a conversation or with the key held.
+        for (window, ptt) in [(true, false), (false, true)] {
+            assert!(held_for_him(false, None, window, ptt));
         }
         // Two pauses in one sentence: his to hear if an earlier part was.
-        assert!(held_for_him(false, Some(true), false, false, false));
-        assert!(!held_for_him(false, Some(false), false, false, false));
+        assert!(held_for_him(false, Some(true), false, false));
+        assert!(!held_for_him(false, Some(false), false, false));
         // And as ever: the window, a running turn, words held from before.
         assert!(in_conversation(true, false, None, false, false));
         assert!(in_conversation(false, true, None, false, false));

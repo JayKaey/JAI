@@ -204,53 +204,31 @@ impl WakeWordMatcher {
         if words.is_empty() {
             return (none(0.0), false);
         }
-        let is_punct = |c: char| c.is_whitespace() || matches!(c, ',' | '.' | ':' | ';' | '-' | '!' | '?');
         let set_off_after = |i: usize| words[i].ends_with([',', '.', '!', '?', ':', ';']);
-        // A possessive is a mention ("Jay's playlist").
-        let possessive = |i: usize| words[i].trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase().ends_with("'s") || words[i].to_lowercase().contains("’s");
-        let found = |i: usize, n: usize, score: f64, command: String| WakeMatch {
-            matched: true,
-            score,
-            word: words[i..i + n].join(" ").trim_matches(|c: char| !c.is_alphanumeric()).to_string(),
-            command,
-        };
+        let possessive = |i: usize| possessive(words[i]);
+        let found = |i: usize, n: usize, score: f64, command: String| WakeMatch { matched: true, score, word: named(&words[i..i + n]), command };
 
-        // Skip up to three leading greetings/fillers ("Hey", "Okay so", "Guten Morgen").
-        let mut start = 0;
-        while start < words.len().min(3) && GREETINGS.contains(&cleaned[start].as_str()) {
-            start += 1;
-        }
-        let mut best = 0.0f64;
-
-        // In front: "Jay, open Spotify", "Hey JAI what time is it", and one stray word before a
-        // name that is set off ("In Jay, can you show me my storage?").
-        for i in start..(start + 2).min(words.len()) {
-            let Some((n, form, score)) = self.name_at(&cleaned, i).filter(|_| !possessive(i)) else { continue };
-            // (A soft name is the very first word of something short, or it is the word it is.)
-            if self.soft.contains(&cleaned[i]) && (i != start || words.len() - start > SOFT_WORDS) {
-                continue;
-            }
-            best = best.max(score);
-            let last = i + n - 1;
-            let paused = set_off_after(last);
-            // Keep a trailing '?' (questions read differently), drop '.'/'!'. With his name as
-            // the subject the recogniser writes an order as a report ("Jay opened the mixer").
-            let rest = words[last + 1..].join(" ");
-            let rest = rest.trim_start_matches(is_punct).trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ',' | ';' | ':'));
-            // (A stray word counts only before a name that is set off and followed by the order:
-            // "close JAI." names him as its object.)
-            if i > start && !(paused && form == Form::Sure && !rest.is_empty()) {
-                continue;
-            }
-            let command = crate::typos::imperative_after_name(rest);
-            let his = match form {
-                Form::Sure => command.is_empty() || paused || for_him(&command),
-                _ => !command.is_empty() && his_order(&command),
-            };
-            if his {
-                return (found(i, n, score, command), false);
+        // Several sentences: talk before one that begins with his name was somebody else's ("He
+        // gets it wrong. Jay, close yourself."), but for an order said without it. The same order
+        // said twice, with talk between, is one.
+        let ends = |i: usize| words[i].ends_with(['.', '!', '?', '…']);
+        let own = (1..words.len()).rev().filter(|&i| ends(i - 1)).find_map(|i| self.in_front(&words[i..]).1.filter(|own| !own.command.is_empty()).map(|own| (i, own)));
+        if let Some((i, own)) = own {
+            let from = (0..i - 1).rev().find(|&k| ends(k)).map_or(0, |k| k + 1);
+            let before = self.locate(&words[..i].join(" ")).0;
+            let again = clean(&before.command).starts_with(&clean(&own.command));
+            let ordered = (before.matched && !before.command.is_empty()) || his_order(words[from..i].join(" ").trim_end_matches(is_punct));
+            if again || !ordered {
+                return (own, false);
             }
         }
+
+        // In front: "Jay, open Spotify", "Hey JAI what time is it".
+        let (mut best, front) = self.in_front(&words);
+        if let Some(front) = front {
+            return (front, false);
+        }
+        let start = greetings(&cleaned);
 
         // At the end: "What time is it, Jay?", "turn the music down Jay".
         let last = words.len() - 1;
@@ -275,12 +253,28 @@ impl WakeWordMatcher {
                 }
                 let head = words[start..i].join(" ");
                 let head = head.trim_end_matches(is_punct).to_string();
-                if head.is_empty() || (!comma && (OBJECT_BEFORE.contains(&before) || !for_him(&head))) {
+                let object = OBJECT_BEFORE.contains(&before) && !asks_where_it_is(&head);
+                if head.is_empty() || (!comma && (object || !for_him(&head))) {
                     continue;
                 }
                 // "What time is it, Jay?" → "What time is it?"
                 let command = if transcript.trim_end().ends_with('?') { format!("{head}?") } else { head };
                 return (found(i, n, score, command), false);
+            }
+        }
+
+        // An order that ends in his name with talk going on after it ("Shut up, Jay. Almost, he
+        // even knows the phone.") is all that was for him.
+        for i in (start + 1..words.len().saturating_sub(6)).filter(|&i| ends(i)) {
+            let from = (0..i).rev().find(|&k| ends(k)).map_or(start, |k| k + 1);
+            let before = cleaned[i - 1].as_str();
+            if from == i || !matches!(self.name_at(&cleaned, i), Some((1, Form::Sure, _))) || possessive(i) || OBJECT_BEFORE.contains(&before) || NAMED_IN_ORDER.contains(&before) {
+                continue;
+            }
+            let order = words[from..i].join(" ").trim_end_matches(is_punct).to_string();
+            let goes_on = words[i + 1..=(i + 1..last).find(|&k| ends(k)).unwrap_or(last)].join(" ");
+            if his_order(&order) && !his_order(&goes_on) && !crate::ears::direct_intent(&goes_on) {
+                return (found(i, 1, 1.0, order), false);
             }
         }
 
@@ -303,6 +297,78 @@ impl WakeWordMatcher {
         };
         (found(i, 1, 1.0, command.trim_end_matches(|c: char| c.is_whitespace() || c == '.' || c == '!').to_string()), false)
     }
+
+    /// His name in front of what was said, after a greeting or two ("Jay, open Spotify", "Hey
+    /// JAI what time is it"), or after one stray word where it is set off ("In Jay, can you show
+    /// me my storage?"); and how near anything there came to it.
+    fn in_front(&self, words: &[&str]) -> (f64, Option<WakeMatch>) {
+        let cleaned: Vec<String> = words.iter().map(|w| clean(w)).collect();
+        let start = greetings(&cleaned);
+        let mut best = 0.0f64;
+        for i in start..(start + 2).min(words.len()) {
+            let Some((n, form, score)) = self.name_at(&cleaned, i).filter(|_| !possessive(words[i])) else { continue };
+            // (A soft name is the very first word of something short, or it is the word it is.)
+            if self.soft.contains(&cleaned[i]) && (i != start || words.len() - start > SOFT_WORDS) {
+                continue;
+            }
+            best = best.max(score);
+            let last = i + n - 1;
+            let paused = words[last].ends_with([',', '.', '!', '?', ':', ';']);
+            // Keep a trailing '?' (questions read differently), drop '.'/'!'. With his name as
+            // the subject the recogniser writes an order as a report ("Jay opened the mixer").
+            let rest = words[last + 1..].join(" ");
+            let rest = rest.trim_start_matches(is_punct).trim_end_matches(|c: char| c.is_whitespace() || matches!(c, '.' | '!' | ',' | ';' | ':'));
+            // (A stray word counts only before a name that is set off and followed by the order:
+            // "close JAI." names him as its object.)
+            if i > start && !(paused && form == Form::Sure && !rest.is_empty()) {
+                continue;
+            }
+            let command = crate::typos::imperative_after_name(rest);
+            let his = match form {
+                Form::Sure => command.is_empty() || paused || for_him(&command),
+                _ => !command.is_empty() && his_order(&command),
+            };
+            if his {
+                return (best, Some(WakeMatch { matched: true, score, word: named(&words[i..i + n]), command }));
+            }
+        }
+        (best, None)
+    }
+}
+
+/// Up to three leading greetings and fillers ("Hey", "Okay so", "Guten Morgen").
+fn greetings(cleaned: &[String]) -> usize {
+    cleaned.iter().take(3).take_while(|w| GREETINGS.contains(&w.as_str())).count()
+}
+
+fn is_punct(c: char) -> bool {
+    c.is_whitespace() || matches!(c, ',' | '.' | ':' | ';' | '-' | '!' | '?')
+}
+
+/// A possessive is a mention ("Jay's playlist").
+fn possessive(word: &str) -> bool {
+    word.trim_end_matches(|c: char| !c.is_alphanumeric()).to_lowercase().ends_with("'s") || word.to_lowercase().contains("’s")
+}
+
+/// The name as it was written, without what stands around it.
+fn named(words: &[&str]) -> String {
+    words.join(" ").trim_matches(|c: char| !c.is_alphanumeric()).to_string()
+}
+
+/// "Show me where my keyboard is Jay", "tell me what the time is Jay": the question ends in
+/// "is", and he is who is asked, not what it is ("My best friend is Jay").
+fn asks_where_it_is(head: &str) -> bool {
+    static ASKED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)\b(?:(?:where|when|how)|(?:show|tell|say|check|remember|know|find|look)\b.*\b(?:what|who|which|whether|if))\s+\S.*\s(?:is|was)$").expect("an indirect question")
+    });
+    ASKED.is_match(head)
+}
+
+/// "Jay the new one is louder" → "Jay, the new one is louder": his name in front with the pause
+/// the recogniser heard after it a moment before, while the sentence was still being said.
+pub fn set_off(text: &str) -> Option<String> {
+    let (name, rest) = text.trim().split_once(char::is_whitespace)?;
+    real_name_word(name).then(|| format!("{}, {rest}", name.trim_end_matches(|c: char| !c.is_alphanumeric())))
 }
 
 /// A word the recogniser writes for his name in an accented voice: a "th", "d", "t", "ch", "sh"
@@ -339,10 +405,16 @@ fn for_him(rest: &str) -> bool {
     let Some(first) = plain.get(from).map(String::as_str) else { return polite };
     let second = plain.get(from + 1).map(String::as_str).unwrap_or("");
     const ASKS: &[&str] = &["what", "whats", "when", "where", "wheres", "who", "whos", "why", "which", "how", "hows", "wie", "wann", "wo", "was", "wer", "warum", "welche", "welcher", "welches", "wieviel"];
+    // Another subject right after his name: he is who it is told ("Jay I'm going to eat").
+    const TELLS: &[&str] = &[
+        "i", "im", "ive", "ill", "id", "we", "were", "weve", "you", "youre", "it", "its", "this", "that", "thats", "there", "theres", "these", "those", "my", "the", "our", "your", "lets",
+        "ich", "wir", "du", "es", "das", "mein", "meine", "meinen", "dein", "deine", "dieser", "diese", "dieses", "hier", "lass", "lasst",
+    ];
     polite
         || (first != "just" && crate::ears::COMMAND_VERBS.contains(&first))
         || ASKS.contains(&first)
-        || matches!((first, second), ("can" | "could" | "would" | "will" | "do" | "are" | "have" | "did" | "should" | "may", "you" | "i" | "we") | ("kannst" | "könntest" | "würdest" | "hast" | "bist" | "machst", "du") | ("i", "need" | "want") | ("id", "like") | ("ich", "brauche" | "will" | "möchte"))
+        || (TELLS.contains(&first) && !second.is_empty())
+        || matches!((first, second), ("can" | "could" | "would" | "will" | "do" | "are" | "have" | "did" | "should" | "may", "you" | "i" | "we") | ("kannst" | "könntest" | "würdest" | "hast" | "bist" | "machst", "du"))
         || his_order(rest)
 }
 
@@ -746,6 +818,56 @@ mod tests {
         assert!(r.matched);
         assert_eq!(r.command, "Thank you, that's all for now, can you please close yourself without saying goodbye?");
         assert!(m.evaluate("Okay so, Jay, what's next?").matched);
+    }
+
+    /// Sir talks with his friends and to him in one breath (his log of 2026-12-23): of several
+    /// sentences only the one with his name is for him.
+    #[test]
+    fn talk_around_a_sentence_with_his_name_is_not_for_him() {
+        let m = matcher();
+        for (input, command) in [
+            ("Look, he found it too. He still gets half of it wrong. Jay, close yourself.", "close yourself"),
+            ("I never remember the word for it. Ah, Jay, show me the radar.", "show me the radar"),
+            ("Ja, warte kurz. Jay open the mixer.", "open the mixer"),
+            ("Jay open the mixer. I think it crashed. Jay open the mixer.", "open the mixer"),
+            ("Jay, what time is it? Hello, Jay. Jay, what time is it?", "what time is it?"),
+            ("Shut up, Jay. Fast richtig, und er erkennt sogar das Handy, sehr cool.", "Shut up"),
+            // Two orders of his, an order he had begun without the name, thanks and a request.
+            ("Jay, open the mixer. Jay, close the radar.", "open the mixer. Jay, close the radar"),
+            ("Open Discord. Jay, mute everything.", "Open Discord, mute everything"),
+            ("Thank you Jay. Can you close that window?", "Thank you, Can you close that window?"),
+            ("Play some music, Jay. Something calm.", "Play some music, Something calm"),
+        ] {
+            let r = m.evaluate(input);
+            assert!(r.matched, "{input}");
+            assert_eq!(r.command, command, "{input}");
+        }
+        for input in ["We went to the cinema. Jay said it was great.", "He is late again. Jay is my friend from school."] {
+            assert!(!m.evaluate(input).matched, "{input}");
+        }
+    }
+
+    /// No comma after his name, and none before it (2026-12-22 and 23: both were passed over).
+    #[test]
+    fn his_name_needs_no_comma_before_another_subject_or_after_a_question() {
+        let m = matcher();
+        for (input, command) in [
+            ("Jay I'm gonna go eat something", "I'm gonna go eat something"),
+            ("Jay my headphones are empty", "my headphones are empty"),
+            ("Jay ich bin kurz weg", "ich bin kurz weg"),
+            ("Jay update.", "update"),
+            ("Show me where my keyboard is Jay.", "Show me where my keyboard is"),
+            ("Tell me what the weather in Musterstadt is Jay", "Tell me what the weather in Musterstadt is"),
+        ] {
+            let r = m.evaluate(input);
+            assert!(r.matched && r.command == command, "{input}: {r:?}");
+        }
+        for input in ["My best friend is Jay", "Do you know where is Jay", "What I meant is Jay", "I think this is Jay"] {
+            assert!(!m.evaluate(input).matched, "{input}");
+        }
+        assert_eq!(set_off("Jay der neue ist lauter").as_deref(), Some("Jay, der neue ist lauter"));
+        assert!(m.evaluate("Jay, der neue ist lauter").matched && !m.evaluate("Jay der neue ist lauter").matched);
+        assert_eq!(set_off("The new one is louder"), None);
     }
 
     #[test]

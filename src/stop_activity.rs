@@ -336,8 +336,16 @@ static JAI: LazyLock<Regex> = LazyLock::new(|| {
 
 /// His voice.
 static SPEECH: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:shut up|be quiet|quiet|hush|shush|stop talking|stop speaking|stop yapping|zip it|sei still|sei ruhig|ruhe|halt die klappe|klappe|(?:hör|hoer) auf zu (?:reden|sprechen))$")
+    re(r"^(?:(?:you (?:can|may) )?(?:shut up|be quiet|stop talking|stop speaking|stop yapping)|quiet|hush|shush|sh+|p?sch+t?|ps+t+|zip it|(?:enough|no more) talking|sei (?:still|ruhig|leise)|ruhe|halt die klappe|klappe|(?:hör|hoer) auf zu (?:reden|sprechen)|du kannst aufhören zu (?:reden|sprechen))$")
 });
+
+/// "Hold on", "warte mal": he stops speaking and listens.
+pub fn told_to_wait(text: &str) -> bool {
+    static WAIT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:wait|hold on|hang on|hold up)(?: (?:a|one) (?:moment|second|sec|minute|min))?|(?:just |give me )?(?:a|one) (?:moment|second|sec)|(?:just|give me) (?:a|one) (?:minute|min)|(?:wart|warte)(?: kurz)?(?: (?:einen|eine|ne) (?:moment|sekunde|minute))?|(?:einen )?moment|sekunde)$")
+    });
+    WAIT.is_match(&words(text))
+}
 
 /// Whatever it is.
 static AUTO: LazyLock<Regex> = LazyLock::new(|| {
@@ -430,11 +438,23 @@ mod tests {
             ("Shut up", "speech"),
             ("JAI, be quiet!", "speech"),
             ("sei still", "speech"),
+            ("you can stop talking", "speech"),
+            ("Psst!", "speech"),
         ] {
             assert_eq!(scope(said).as_deref(), Some(want), "{said}");
         }
         for not in ["stop the timer", "I'm done with my homework", "that's enough salt", "what does stop mean", "quieter", "stop the music on Max's PC", "time to wake up", "is it enough"] {
             assert_eq!(scope(not), None, "{not}");
+        }
+    }
+
+    #[test]
+    fn he_waits_at_a_word() {
+        for said in ["Wait.", "Jay, hold on.", "okay hang on a second", "Just a moment, please", "One second", "give me a minute", "Warte mal", "Warte kurz", "Moment mal"] {
+            assert!(told_to_wait(said), "{said}");
+        }
+        for said in ["one", "one minute", "a minute", "give me one", "wait for the download", "hold the window", "wait what", "go on"] {
+            assert!(!told_to_wait(said), "{said}");
         }
     }
 

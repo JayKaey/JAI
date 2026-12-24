@@ -1658,6 +1658,79 @@ fn select_output_device(preferred: Option<&str>) -> Option<(cpal::Device, String
     })
 }
 
+/// Somebody speaks over him and may not mean him: he falls silent where he is, and takes the
+/// phrase up again should nobody have meant him. His voice on its way to the speaker.
+struct Patience {
+    /// The last two and a half seconds as they were heard; the oldest sample stands at `at`.
+    past: Vec<f32>,
+    at: usize,
+    /// The phrase he says again, and how much of it he has said.
+    phrase: Vec<f32>,
+    said: usize,
+    /// 1: he speaks, 0: he waits; `step` a sample on the way to silence (50 ms).
+    open: f32,
+    step: f32,
+}
+
+impl Patience {
+    fn new(rate: usize) -> Self {
+        let most = rate * 5 / 2;
+        Self { past: vec![0.0; most], at: 0, phrase: Vec::with_capacity(most), said: 0, open: 1.0, step: 20.0 / rate as f32 }
+    }
+
+    /// Samples of the phrase he says again that are still to come.
+    fn left(&self) -> usize {
+        self.phrase.len() - self.said
+    }
+
+    /// The next sample of his voice, from the phrase he says again or the `queue`.
+    fn next(&mut self, held: bool, queue: impl FnOnce() -> Option<f32>) -> f32 {
+        if held {
+            self.open = (self.open - self.step).max(0.0);
+            if self.open == 0.0 {
+                return 0.0;
+            }
+        } else if self.open < 1.0 {
+            if self.open == 0.0 {
+                if self.left() == 0 {
+                    self.recall();
+                }
+                self.said = 0;
+            }
+            self.open = (self.open + 5.0 * self.step).min(1.0);
+        }
+        let again = self.phrase.get(self.said).copied();
+        self.said += usize::from(again.is_some());
+        let voice = again.or_else(queue).unwrap_or(0.0);
+        self.past[self.at] = voice;
+        self.at = (self.at + 1) % self.past.len();
+        voice * self.open
+    }
+
+    /// The phrase since his last pause: from the quietest 20 ms of what was heard, the newest of
+    /// them where several are silent, and a word or two (0.3 s) at the least.
+    fn recall(&mut self) {
+        let (most, block) = (self.past.len(), self.past.len() / 125);
+        let sound = |from: usize| (from..from + block).map(|i| self.past[(self.at + i) % most].abs()).sum::<f32>();
+        let quiet = (0..most - 15 * block).step_by(block).min_by(|a, b| sound(*a).total_cmp(&sound(*b)).then(b.cmp(a))).unwrap_or(0);
+        self.phrase.clear();
+        self.phrase.extend((quiet + block / 2..most).map(|i| self.past[(self.at + i) % most]));
+    }
+
+    /// A stop: None while he speaks from the queue; else (nothing of the queue has begun to
+    /// sound) how much of the phrase he says again is left to fade out.
+    fn stopped(&mut self) -> Option<usize> {
+        if self.open == 1.0 && self.left() == 0 {
+            return None;
+        }
+        if self.open == 0.0 {
+            self.said = self.phrase.len();
+        }
+        self.open = 1.0;
+        Some(self.left())
+    }
+}
+
 /// A stop under way at the speaker: `left` of `total` frames of the fade to go, then the `drop`
 /// frames of the old speech still queued behind them are skipped (speech queued after the stop
 /// stays).
@@ -1696,6 +1769,7 @@ where
     // A stop fades what is playing out over 50 ms (a hard cut clicks in a headset).
     let fade = (rate as usize / 20).max(1);
     let mut fading: Option<SoftStop> = None;
+    let mut patience = Patience::new(rate as usize);
     // The focus sounds under his voice and a memo of Sir's played back (the speaker's output
     // only: `focus_sounds`, `voice_memos`).
     let mut under = vec![0.0f32; rate as usize / 2];
@@ -1710,12 +1784,19 @@ where
         config,
         move |data: &mut [T], _: &cpal::OutputCallbackInfo| {
             if out.flush.swap(false, Ordering::AcqRel) {
-                fading = SoftStop::new(consumer.len(), fade);
+                fading = match patience.stopped() {
+                    Some(left) => {
+                        consumer.skip(consumer.len());
+                        SoftStop::new(left, fade)
+                    }
+                    None => SoftStop::new(consumer.len(), fade),
+                };
             }
+            let held = held();
             // (At night he speaks more quietly.)
             let gain = out.volume.load(Ordering::Relaxed) as f32 / 100.0 * crate::hud_feel::night_gain();
             let needed = data.len() / channels;
-            let voiced = consumer.len() > 0;
+            let voiced = consumer.len() > 0 || patience.left() > 0;
             if under.len() < needed {
                 under.resize(needed, 0.0);
                 memo.resize(needed, 0.0);
@@ -1734,14 +1815,18 @@ where
             let mut energy = 0.0f32;
             let mut frames = 0usize;
             for frame in data.chunks_mut(channels) {
-                let mut voice = consumer.pop().unwrap_or(0.0);
+                let mut voice = patience.next(held, || consumer.pop());
                 let mut s = dsp::soft_clip(voice * gain);
                 if let Some(stop) = fading {
                     let (fade_gain, next) = stop.step();
                     voice *= fade_gain;
                     s *= fade_gain;
                     if next.is_none() {
-                        consumer.skip(stop.drop);
+                        if patience.left() > 0 {
+                            patience.said = patience.phrase.len();
+                        } else {
+                            consumer.skip(stop.drop);
+                        }
                     }
                     fading = next;
                 }
@@ -2017,6 +2102,26 @@ static SAID: Mutex<(u64, Vec<(String, Option<Instant>)>)> = Mutex::new((0, Vec::
 /// What a stop cut off, and when ("go on" says it again: `cut_off`).
 static CUT: Mutex<Option<(Instant, String)>> = Mutex::new(None);
 
+/// When he fell silent for somebody who speaks over him (`ears::now_ms`; 0: he did not).
+static HELD: AtomicU64 = AtomicU64::new(0);
+
+/// Whether he waits: 40 s at most, should no end of that speech ever arrive (the microphone
+/// was switched off in the middle of a word).
+fn held() -> bool {
+    let since = HELD.load(Ordering::Acquire);
+    since > 0 && crate::ears::now_ms() < since + 40_000
+}
+
+/// He was silent from `since` until now: what he still had to say ends that much later.
+fn said_later(since: u64) {
+    let late = Duration::from_millis(crate::ears::now_ms().saturating_sub(since));
+    let Some(fell_silent) = Instant::now().checked_sub(late).filter(|_| since > 0) else { return };
+    let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
+    for end in said.1.iter_mut().filter_map(|(_, end)| end.as_mut()).filter(|end| **end > fell_silent) {
+        *end += late;
+    }
+}
+
 /// Whether words heard while he spoke are his own, back from the speakers: most of them are
 /// in the reply he is saying (or was, until a moment ago).
 pub fn echoes_him(heard: &str) -> bool {
@@ -2138,8 +2243,23 @@ impl TtsController {
         self.inner.controls.is_speaking.load(Ordering::Acquire)
     }
 
+    /// Somebody speaks over him: he falls silent and keeps all he still has to say.
+    pub fn hold(&self) {
+        if self.is_speaking() {
+            said_later(HELD.swap(crate::ears::now_ms().max(1), Ordering::AcqRel));
+        }
+    }
+
+    /// Nobody meant him: he goes on from his last pause. False when he was not waiting.
+    pub fn resume(&self) -> bool {
+        let since = HELD.swap(0, Ordering::AcqRel);
+        said_later(since);
+        since > 0
+    }
+
     /// Barge-in / interrupt: drops everything queued or playing. Returns the new generation.
     pub fn stop(&self) -> u64 {
+        self.resume();
         let said = SAID.lock().unwrap_or_else(|e| e.into_inner()).1.clone();
         if let Some(text) = cut_from(&said, Instant::now()) {
             *CUT.lock().unwrap_or_else(|e| e.into_inner()) = Some((Instant::now(), text));
@@ -2556,7 +2676,6 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
     let mut warm_next = 0usize;
     let mut started_generation = 0u64;
     // When the sound queued so far will have played (for what a stop cuts off: `SAID`).
-    let mut plays_until = Instant::now();
     let mut joiner = ClauseJoiner::default();
     // Zero-VRAM standby: Kokoro is dropped (`Engine::None`, its ONNX session and any DirectML
     // buffers freed) and re-created on the next clause or wake-up.
@@ -2673,7 +2792,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     audio.fill(0.0);
                 }
                 tracing::debug!("[TTS] '{speech}' → {:.2}s audio in {synth_ms} ms", audio48.len() as f32 / jai_voice_dsp::MASTER_RATE as f32);
-                plays_until = plays_until.max(Instant::now()) + Duration::from_secs_f32(audio.len() as f32 / rate.max(1) as f32);
+                let plays_until = Instant::now() + Duration::from_secs_f32((inner.output.buffered() + audio.len()) as f32 / rate.max(1) as f32);
                 {
                     let mut said = SAID.lock().unwrap_or_else(|e| e.into_inner());
                     if said.0 == generation {
@@ -2861,6 +2980,35 @@ mod tests {
         *CUT.lock().unwrap() = Some((now, "then sport.".into()));
         assert_eq!(cut_off(Duration::from_secs(30)).as_deref(), Some("then sport."));
         assert_eq!(cut_off(Duration::from_secs(30)), None, "said once");
+    }
+
+    /// Somebody speaks over him and does not mean him: silence where he was, then his words from
+    /// his last pause on and all that was queued, not a sample lost.
+    #[test]
+    fn spoken_over_he_waits_and_takes_the_phrase_up_again() {
+        let rate = 8_000;
+        let mut his = Patience::new(rate);
+        // A phrase, a pause of 100 ms and the next phrase.
+        let said: Vec<f32> = (0..rate).map(|i| if (3_000..3_800).contains(&i) { 0.0 } else { 0.5 + i as f32 * 1e-5 }).collect();
+        let mut queue = said.iter().copied().chain(std::iter::repeat(0.1));
+        let mut heard = |his: &mut Patience, held: bool, samples: usize| (0..samples).map(|_| his.next(held, || queue.next())).collect::<Vec<f32>>();
+        assert_eq!(heard(&mut his, false, 7_000), said[..7_000]);
+        assert!(his.stopped().is_none(), "a stop drops what is queued");
+        let waits = heard(&mut his, true, rate);
+        assert!(waits[0] > 0.5 && waits[200] < 0.3 && waits[400..].iter().all(|s| *s == 0.0), "he fades out in 50 ms and waits");
+        let again = heard(&mut his, false, 4_000);
+        let from = again.iter().position(|s| *s != 0.0).expect("he goes on");
+        assert!(from <= 240, "from the end of his pause: {from}");
+        assert_eq!(again[from..], said[3_800..7_800 - from]);
+        // Spoken over while he says it again: the phrase from its beginning once more.
+        heard(&mut his, true, 1_000);
+        let first = heard(&mut his, false, 500);
+        heard(&mut his, true, 1_000);
+        assert_eq!(heard(&mut his, false, 500), first);
+        // Told to stop while he waits: nothing of it comes back.
+        heard(&mut his, true, 1_000);
+        assert_eq!((his.stopped(), his.left()), (Some(0), 0));
+        assert_eq!(his.next(false, || Some(0.25)), 0.25);
     }
 
 

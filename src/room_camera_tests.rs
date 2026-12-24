@@ -141,7 +141,12 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Lerne, wo meine Bildschirme sind", "calibrate", ""),
         ("Forget where my screens are", "uncalibrate", ""),
         ("Vergiss die Kalibrierung der Kamera", "uncalibrate", ""),
+        ("Open your camera", "preview", ""),
+        ("Show me my room camera", "preview", ""),
+        ("Show me my keyboard", "locate", "keyboard"),
+        ("Zeig mir meine Brille", "locate", "glasses"),
         ("Remember my face", "learn", "me"),
+        ("Person one is me", "learn", "me"),
         ("Merk dir mein Gesicht", "learn", "me"),
         ("Remember this person as Max", "learn", "max"),
         ("This is my friend Max, remember his face", "learn", "max"),
@@ -173,6 +178,10 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
     }
     for text in [
         "stop watching ripgrep",
+        "show me my keyboard shortcuts",
+        "show me my phone",
+        "the person of the year is me",
+        "that's me",
         "calibrate my 3d printer",
         "calibrate the colours of my monitors",
         "show me where my monitors are",

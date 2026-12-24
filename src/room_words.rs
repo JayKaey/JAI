@@ -287,6 +287,11 @@ fn order(s: &str) -> Option<Value> {
     if said.is(&["remember my face", "learn my face", "memorize my face", "memorise my face", "save my face", "remember what i look like", "learn what i look like", "remember how i look", "merk dir mein gesicht", "merke dir mein gesicht", "lern mein gesicht", "lerne mein gesicht", "speicher mein gesicht", "merk dir wie ich aussehe"]) {
         return Some(json!({ "action": "learn", "target": ME }));
     }
+    // "Person one is me": as his window names whom it does not know.
+    let me = s.strip_prefix("person ").and_then(|rest| rest.strip_suffix(" is me").or_else(|| rest.strip_suffix(" bin ich"))).or_else(|| s.strip_prefix("im person ")).or_else(|| s.strip_prefix("ich bin person "));
+    if me.is_some_and(|number| number.split(' ').count() == 1) || super::is_open() && said.is(&["thats me", "that is me", "this is me", "das bin ich"]) {
+        return Some(json!({ "action": "learn", "target": ME }));
+    }
     if said.is(&["forget my face", "delete my face", "vergiss mein gesicht", "lösch mein gesicht", "lösche mein gesicht"]) {
         return Some(json!({ "action": "unlearn", "target": ME }));
     }
@@ -304,9 +309,9 @@ fn order(s: &str) -> Option<Value> {
         "stop watching" | "turn off the camera" | "turn the camera off" | "turn off my camera" | "turn off my webcam" | "turn off the webcam" | "mach die kamera aus" | "stop watching the room" | "stop the room camera" | "turn off the room camera" | "turn the room camera off" | "turn off room camera" | "stop both cameras" | "stop the cameras" | "stop all cameras"
         | "dont watch" | "you can stop watching" | "stop observing" | "stop observing the room" | "stop spying" | "look away" | "close your eyes" | "shut your eyes" | "give me some privacy" | "give me privacy" | "i want privacy" | "i need privacy" | "i need some privacy"
         | "hör auf zu beobachten" | "hoer auf zu beobachten" | "schau mir nicht zu" | "schau mir nicht mehr zu" | "schau mich nicht an" | "schau mich nicht mehr an" | "schau weg" | "guck weg" | "augen zu" | "mach die augen zu" | "schließ die augen" | "schließe deine augen" | "stoppe die raumkamera" | "kamera aus" => "stop",
-        "show the camera preview" | "show my camera feed" | "show me my camera feed" | "show the camera feed" | "show the room camera" | "show me the room camera" | "show my room camera" | "show the tapo camera" | "show tapo" | "show me what you see" | "show me what you can see" | "show what you see"
+        "show the camera preview" | "show my camera feed" | "show me my camera feed" | "show the camera feed" | "show the room camera" | "show me the room camera" | "show my room camera" | "show me my room camera" | "show me your room camera" | "open your camera" | "show your camera" | "show me your camera" | "öffne deine kamera" | "zeig mir deine kamera" | "show the tapo camera" | "show tapo" | "show me what you see" | "show me what you can see" | "show what you see"
         | "zeig mir die kamera" | "zeig die raumkamera" | "zeig mir was du siehst" => "preview",
-        "hide the camera preview" | "hide camera preview" | "hide the room camera" | "minimize the camera" | "close the room camera" | "close room camera" | "kamera ausblenden" | "schließ die raumkamera" => "hide",
+        "hide the camera preview" | "hide camera preview" | "close your camera" | "hide your camera" | "schließ deine kamera" | "hide the room camera" | "minimize the camera" | "close the room camera" | "close room camera" | "kamera ausblenden" | "schließ die raumkamera" => "hide",
         "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",
         "forget what you saw" | "forget what you have seen" | "forget everything you saw" | "delete what you saw" | "clear your camera memory" | "vergiss was du gesehen hast" => "forget",
         "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => "manual",
@@ -558,6 +563,11 @@ fn target(s: &str) -> Option<Value> {
                 return Some(json!({"action":action,"target":target}));
             }
         }
+    }
+    // "Show me my keyboard": what lies about in his room and is nothing on his screens.
+    const LYING: [&str; 16] = ["keyboard", "headphones", "remote", "key", "wallet", "glasses", "backpack", "handbag", "cup", "bottle", "scissors", "hat", "shoes", "gloves", "umbrella", "pen"];
+    if let Some(target) = ["show me my ", "zeig mir meine ", "zeig mir meinen ", "zeig mir mein "].iter().find_map(|p| s.strip_prefix(p)).map(subject).filter(|target| LYING.contains(target)) {
+        return Some(json!({"action":"locate","target":target}));
     }
     for (direction, german) in [("left", "links"), ("right", "rechts"), ("up", "oben"), ("down", "unten")] {
         if ["look ", "pan ", "tilt ", "move the camera ", "turn the camera ", "point the camera ", "look to the ", "camera "].iter().any(|p| s.strip_prefix(p) == Some(direction))
