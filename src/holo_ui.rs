@@ -153,6 +153,7 @@ impl egui::Widget for Slider<'_> {
         let text = (!self.text.is_empty()).then(|| holo::galley(ui.painter(), Face::Body, &self.text, BODY, Color32::WHITE));
         let text_w = text.as_ref().map_or(0.0, |g| g.size().x + 8.0);
         let (rect, mut response) = ui.allocate_exact_size(vec2(track_w + value_w + text_w, kit::KEY_H), Sense::click_and_drag());
+        crate::room_camera::takes_hold(&response, true, 0.0);
         let track = Rect::from_min_size(pos2(rect.left() + 4.0, rect.top()), vec2(track_w - 8.0, rect.height()));
         let mut value = (self.get_set)(None);
         let snap = |v: f64| {
@@ -268,6 +269,7 @@ impl egui::Widget for Number<'_> {
         let shown = format!("{}{}{}", self.prefix, self.shown(value), self.suffix);
         let width = (holo::galley(ui.painter(), Face::Mono, &shown, 12.0, Color32::WHITE).size().x + 18.0).max(46.0);
         let (rect, mut response) = ui.allocate_exact_size(vec2(width, kit::KEY_H), Sense::click_and_drag());
+        crate::room_camera::takes_hold(&response, true, 0.0);
         let edit_id = response.id.with("holo_number_edit");
         let drag_id = response.id.with("holo_number_drag");
         // Typing: a click turns it into a line of text until Enter or a click elsewhere.

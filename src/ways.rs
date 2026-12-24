@@ -1290,7 +1290,7 @@ fn everyday() -> Vec<Way> {
         // ------------------------------- short or half heard (his orders of 2026-12-23) ----
         shape("update yourself", &["update", "do an update", "get (?:an|your(?: new| newest| latest)?) update", "mach ein update"]),
         shape("how long is left on the timer", &["how (?:fast|far|long)(?: is)? (?:the|my) (?:timer|countdown)", "wie (?:weit|lange) (?:ist|geht|läuft) (?:der|mein) (?:timer|countdown)(?: noch)?"]),
-        shape("activate party lyrics", &["(?:start|begin|activate|launch|starte|beginne|aktiviere) (?:the|our|my|die|unsere|meine) party", "get (?:the|this) party started"]),
+        shape("activate party lyrics", &["(?:start|begin|activate|launch|starte|beginne|aktiviere) (?:the|our|my|die|unsere|meine) party", "get (?:the|this|our) party (?:started|going|rolling)", "let the party (?:begin|start)"]),
         // ------------------------------------------------------------------ the volume ----
         shape(
             "set the volume to {n} percent",
@@ -2519,6 +2519,7 @@ mod tests {
             ("How far is my timer?", "how long is left on the timer"),
             ("Update.", "update yourself"),
             ("start the party", "activate party lyrics"),
+            ("let's get the party going", "activate party lyrics"),
             ("set me a sleep timer for 20 minutes", "sleep timer 20 minutes"),
             ("turn the music off in 20 minutes", "sleep timer 20 minutes"),
             ("add buy milk on Friday to my notes", "note: buy milk on Friday"),

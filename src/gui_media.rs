@@ -275,6 +275,7 @@ fn framed(ui: &mut Ui, rect: Rect, id: egui::Id, key: u64, tex: &TextureHandle, 
     if zp.key != key {
         zp = ZoomPan { key, ..ZoomPan::default() };
     }
+    crate::room_camera::takes_hold(&resp, zp.zoom > 1.01, 0.0018);
     if resp.hovered() {
         let (scroll, pinch, pointer) = ui.input(|i| (i.raw_scroll_delta.y, i.zoom_delta(), i.pointer.hover_pos()));
         let factor = pinch * (scroll * 0.0018).exp();
@@ -684,6 +685,7 @@ fn panorama(ui: &mut Ui, rect: Rect, id: egui::Id, key: u64, start_yaw_deg: f32,
         look = Look { key, yaw: start_yaw_deg.to_radians(), ..Look::default() };
     }
     let focal = focal_px(rect.width(), look.fov);
+    crate::room_camera::takes_hold(&resp, true, 0.0015);
     if resp.dragged() {
         let d = resp.drag_delta();
         look.yaw = (look.yaw - d.x / focal + PI).rem_euclid(TAU) - PI;

@@ -260,7 +260,7 @@ async fn detect_player(preference: &str) -> Player {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let (mut sonora, mut spotify) = tokio::task::spawn_blocking(|| {
         let mut system = sysinfo::System::new();
-        system.refresh_processes(sysinfo::ProcessesToUpdate::All);
+        system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
         let mut sonora = false;
         let mut spotify = false;
         for process in system.processes().values() {
@@ -638,7 +638,7 @@ fn scan_library() -> (Vec<LibraryItem>, HashMap<String, Vec<LibraryItem>>, Vec<P
 // playlist, and his saved Spotify songs. Kept in memory and in SQLite (`sonora_tracks`).
 
 /// One song of the track index.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct IndexedTrack {
     pub title: String,
     pub artist: String,
@@ -764,6 +764,11 @@ fn build_track_index() -> Vec<IndexedTrack> {
     tracks
 }
 
+/// The same songs, in whatever order the playlists were read.
+fn same_tracks(had: &[IndexedTrack], now: &[IndexedTrack]) -> bool {
+    had.len() == now.len() && had.iter().collect::<HashSet<_>>() == now.iter().collect()
+}
+
 fn store_tracks(conn: &mut Connection, tracks: &[IndexedTrack]) -> rusqlite::Result<()> {
     let tx = conn.transaction()?;
     tx.execute("DELETE FROM sonora_tracks", [])?;
@@ -814,6 +819,11 @@ fn spawn_track_indexer(db_path: PathBuf) {
                     tracks.len() - local,
                     started.elapsed().as_secs_f32()
                 );
+                // (Thirty thousand rows are not written anew every half hour for nothing.)
+                if TRACKS.read().is_ok_and(|had| same_tracks(&had, &tracks)) {
+                    std::thread::sleep(Duration::from_secs(30 * 60));
+                    continue;
+                }
                 match Connection::open(&db_path) {
                     Ok(mut conn) => {
                         let _ = conn.busy_timeout(Duration::from_secs(5));
@@ -3109,6 +3119,10 @@ mod tests {
         let found = scan_audio_files(std::slice::from_ref(&root));
         assert_eq!(found.len(), 1, "{found:?}");
         assert_eq!((found[0].title.as_str(), found[0].artist.as_str()), ("Highway to Hell", "AC DC"));
+        // The playlists come in another order each time: only another song is a change.
+        let named = |title: &str| IndexedTrack { title: title.into(), ..found[0].clone() };
+        assert!(same_tracks(&[named("a"), named("b")], &[named("b"), named("a")]));
+        assert!(!same_tracks(&[named("a"), named("b")], &[named("a"), named("c")]));
         let _ = std::fs::remove_dir_all(&root);
     }
 

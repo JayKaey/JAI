@@ -313,6 +313,7 @@ impl ResearchGraphView {
     pub fn show(&mut self, ui: &mut Ui, accent: Color32) -> Option<GraphPick> {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
+        crate::room_camera::takes_hold(&response, true, 0.0018);
         let painter = ui.painter_at(rect);
         let t = ui.input(|i| i.time) as f32;
         let dt = crate::holo_motion::dt(ui.ctx());

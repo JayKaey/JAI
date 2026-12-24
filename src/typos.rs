@@ -236,6 +236,7 @@ fn misheard(text: &str) -> Option<String> {
             // nach Berlin" stays the flights).
             (r"(?i)^flüge\s+(einen|ein|eine)\s+", "füge $1 "),
             (r"(?i)\bstop\s+watch\b", "stopwatch"),
+            (r"(?i)\bparty\s+(?:diricks|derricks|leerics|lyrix|larrics)\b", "party lyrics"),
             (r"(?i)\bsystems\s+status\b", "system status"),
             (r"(?i)^(is|are)\s+(.{1,30}?)\s+mutant$", "$1 $2 muted"),
             (r"(?i)\b(?:tuggle|tugle)[\s-]?span\b|\btoggle-span\b", "toggle span"),

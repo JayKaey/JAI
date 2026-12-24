@@ -1182,7 +1182,7 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
         return;
     }
     tokio::spawn(async move {
-        use sysinfo::{ProcessesToUpdate, System};
+        use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
         let mut system = System::new();
         let mut running: Option<std::collections::HashSet<String>> = None;
         let mut last_minute = None;
@@ -1229,7 +1229,7 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
             }
             let (mut started, mut closed) = (Vec::new(), Vec::new());
             if waiting.iter().any(|when| matches!(when, When::Starts(_) | When::Closes(_))) {
-                system.refresh_processes(ProcessesToUpdate::All);
+                system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
                 let now: std::collections::HashSet<String> = system.processes().values().map(|p| p.name().to_string_lossy().to_lowercase().trim_end_matches(".exe").to_string()).collect();
                 // (The first look only learns what runs: a rule fires on a change, not on a start of his own.)
                 if let Some(before) = &running {

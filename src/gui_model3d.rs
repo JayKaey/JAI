@@ -51,11 +51,13 @@ struct Camera {
     last: f64,
     /// The turntable waits after Sir let go.
     idle_until: f64,
+    /// How fast he turned it as he let go (radians a second): it spins on.
+    flick: f32,
 }
 
 impl Camera {
     const fn new() -> Self {
-        Camera { yaw: HOME_YAW, pitch: HOME_PITCH, dist: HOME_DIST, target: [0.0; 3], goal_yaw: HOME_YAW, goal_pitch: HOME_PITCH, goal_dist: HOME_DIST, goal_target: [0.0; 3], spin: 0.0, spin_home: None, last: 0.0, idle_until: 0.0 }
+        Camera { yaw: HOME_YAW, pitch: HOME_PITCH, dist: HOME_DIST, target: [0.0; 3], goal_yaw: HOME_YAW, goal_pitch: HOME_PITCH, goal_dist: HOME_DIST, goal_target: [0.0; 3], spin: 0.0, spin_home: None, last: 0.0, idle_until: 0.0, flick: 0.0 }
     }
 
     fn home(&mut self) {
@@ -69,6 +71,7 @@ impl Camera {
         let turns = ((self.yaw - yaw) / TAU).round();
         self.goal_yaw = yaw + turns * TAU;
         self.goal_pitch = pitch;
+        self.flick = 0.0;
         self.spin_home = Some((self.spin / TAU).round() * TAU);
     }
 
@@ -89,6 +92,11 @@ impl Camera {
     fn step(&mut self, now: f64, spin_speed: f32, holding: bool) -> bool {
         let dt = ((now - self.last) as f32).clamp(0.0, 0.1);
         self.last = now;
+        if !holding && self.flick.abs() > 0.05 {
+            self.goal_yaw += self.flick * dt;
+            self.flick *= (-dt / 1.1).exp();
+            self.idle_until = now + 1.5;
+        }
         let k = 1.0 - (-dt * 9.0).exp();
         let ease = |a: &mut f32, b: f32| *a += (b - *a) * k;
         ease(&mut self.yaw, self.goal_yaw);
@@ -254,6 +262,7 @@ fn view_area(ui: &mut Ui, snap: &Snapshot, rect: Rect, rt: &Handle) {
     // Sir's hands.
     let (drag, secondary, scroll, double, shift) = ui.input(|i| (i.pointer.delta(), i.pointer.secondary_down(), i.smooth_scroll_delta.y, i.pointer.button_double_clicked(egui::PointerButton::Primary), i.modifiers.shift));
     let holding = response.dragged();
+    crate::room_camera::takes_hold(&response, true, 0.0018);
     let moving = {
         let mut cam = lock(&CAMERA);
         for cmd in studio::take_camera() {
@@ -267,9 +276,12 @@ fn view_area(ui: &mut Ui, snap: &Snapshot, rect: Rect, rt: &Handle) {
                 let up = [0.0, 1.0, 0.0];
                 let t = math::add(cam.goal_target, math::add(math::scale(right, -drag.x * k), math::scale(up, drag.y * k)));
                 cam.goal_target = [t[0].clamp(-2.0, 2.0), t[1].clamp(-2.0, 2.0), t[2].clamp(-2.0, 2.0)];
+                cam.flick = 0.0;
             } else {
                 cam.goal_yaw -= drag.x * 0.008;
                 cam.goal_pitch = (cam.goal_pitch + drag.y * 0.006).clamp(-1.5, 1.5);
+                let dt = ((now - cam.last) as f32).clamp(0.002, 0.1);
+                cam.flick += (-drag.x * 0.008 / dt - cam.flick) * (1.0 - (-dt / 0.08).exp());
             }
             cam.spin_home = None;
             cam.idle_until = now + 1.5;

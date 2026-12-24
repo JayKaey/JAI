@@ -5,9 +5,9 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
-use std::sync::{OnceLock, RwLock};
+use std::sync::{atomic::{AtomicU64, Ordering}, OnceLock, RwLock};
 use std::time::{Duration, SystemTime};
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio_util::sync::CancellationToken;
 
 #[derive(Clone, Default, Serialize)]
@@ -37,7 +37,15 @@ fn state() -> &'static RwLock<GuardianSnapshot> {
     STATE.get_or_init(|| RwLock::new(GuardianSnapshot::default()))
 }
 
+/// When somebody last asked for the snapshot (a phone does so all the time), in seconds.
+static ASKED: AtomicU64 = AtomicU64::new(0);
+
+fn seconds() -> u64 {
+    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).map_or(0, |since| since.as_secs())
+}
+
 pub fn snapshot() -> GuardianSnapshot {
+    ASKED.store(seconds(), Ordering::Relaxed);
     state().read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
@@ -62,7 +70,7 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
         let mut files: HashMap<PathBuf, (u64, SystemTime, u8)> = HashMap::new();
         let mut initialized = false;
         while !worker_shutdown.is_cancelled() {
-            system.refresh_processes(ProcessesToUpdate::All);
+            system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cpu().with_memory());
             let mut running = HashMap::new();
             let mut rows = Vec::new();
             for (pid, process) in system.processes() {
@@ -110,8 +118,10 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
                 files.retain(|path, _| path.exists());
             }
             initialized = true;
-            for _ in 0..5 {
+            // (Every five seconds while a phone looks on, else twice a minute.)
+            for waited in 0..30 {
                 if worker_shutdown.is_cancelled() { return; }
+                if waited >= 5 && seconds().saturating_sub(ASKED.load(Ordering::Relaxed)) < 60 { break; }
                 std::thread::sleep(Duration::from_secs(1));
             }
         }

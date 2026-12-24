@@ -399,7 +399,7 @@ pub fn gpu_process_names() -> Vec<String> {
             _ => 0,
         }));
         let mut sys = sysinfo::System::new();
-        sys.refresh_processes(sysinfo::ProcessesToUpdate::All);
+        sys.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
         let mut names: Vec<String> = Vec::new();
         for p in procs {
             if let Some(proc_) = sys.process(sysinfo::Pid::from_u32(p.pid)) {

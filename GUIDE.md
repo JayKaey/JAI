@@ -296,9 +296,9 @@ can still speak. Choosing a different named voice also bypasses this profile.
 Everything he shows is light drawn on black glass: white structure, and one colour for what is
 live, selected or measured. The canvas is always black; the colour is the theme.
 
-- **Themes.** Eight ready-made ones: Stark Gold (his yellow, the default), Mono (black and
-  white), Arc Reactor, Hot Rod, Gamma, Vibranium, Ember and Graphite. "Switch to the arc reactor
-  theme", "make the interface red" (a colour that names a theme is that theme, any other colour
+- **Themes.** Nine ready-made ones: Stark Gold (his yellow, the default), Mono (black and
+  white), Arc Reactor, Hot Rod, Gamma, Vibranium, Neon Rose, Ember and Graphite. "Switch to the arc
+  reactor theme", "make the interface red" (a colour that names a theme is that theme, any other colour
   becomes a light of its own), "make it darker" (Graphite) and "a bit lighter" (Mono). "Create a
   new theme" opens the Theme Studio; "save this theme as …" and "load my … theme" keep and bring
   back his own.
@@ -2066,6 +2066,7 @@ edge of the screen shows your hand as he reads it. Then:
 | Thumb and first finger together, then moving | Picks up the window you point at and carries it. Open your fingers to let go. |
 | Thumb and two fingers apart or together | Makes the window bigger or smaller. |
 | Both hands pinching, apart or together | The same with both hands. |
+| The same pinches over a hologram | [It is in your hand](#holograms-in-your-hand) instead of the window. |
 | Thumb and middle finger together | Right click. Moving with them together drags with the button held. |
 | Two fingers up, moving | Scrolls: above where you began up, below it down. |
 | Three fingers up, moving | Volume, up or down. |
@@ -2082,6 +2083,14 @@ acts, so one bad picture does nothing, and a clear sign counts within a tenth of
 
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
+
+### Holograms in your hand
+
+Point at something he draws and pinch, and you hold that instead of its window: it turns as your hand
+moves, and spins on when you let go in the movement. Pull two pinching hands apart, or thumb and two
+fingers, and it grows. It works with a 3D model, the Earth, his mind, a simulation, the map of a
+research and a picture you have zoomed into. The same pinch moves a slider and carries a chess piece
+to its square. To move the window itself, pinch it by the bar at its top.
 
 ### Where your finger points
 

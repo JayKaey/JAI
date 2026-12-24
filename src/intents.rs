@@ -8902,7 +8902,7 @@ mod tests {
         }
         // The rose palette, as said and as heard.
         for text in ["make the interface rose", "make the theme rose", "switch to the rose theme", "make the interface rows", "Make the entire face a rose"] {
-            assert_eq!(tool(text), Some(("configure_interface", json!({"hud_palette": "hot_rod"}))), "{text}");
+            assert_eq!(tool(text), Some(("configure_interface", json!({"hud_palette": "neon_rose"}))), "{text}");
         }
         // Opacity in his words (0 % ends on the floor, said so by the reply).
         assert_eq!(tool("make the opacity 50%"), Some(("configure_interface", json!({"opacity": 50}))));

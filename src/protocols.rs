@@ -234,6 +234,11 @@ type TriggerTable = Vec<(String, Vec<String>)>;
 /// Names and phrases for the instant command parser (no database access there).
 static TRIGGERS: LazyLock<RwLock<TriggerTable>> = LazyLock::new(|| RwLock::new(Vec::new()));
 
+/// A phrase of his as it is compared: "the party is over" is "the party's over".
+fn spoken(phrase: &str) -> String {
+    crate::intents::normalize_phrase(phrase).replace(" is ", "s ").replace(" am ", "m ").replace(" are ", "re ")
+}
+
 /// The protocol a whole sentence asks for: "engage the house party protocol", "gaming
 /// protocol", "aktiviere das Gaming-Protokoll", or one of its trigger phrases.
 pub fn match_utterance(normalized: &str) -> Option<String> {
@@ -263,7 +268,7 @@ pub fn match_utterance(normalized: &str) -> Option<String> {
 /// The protocol whose own phrase a sentence is ("wake up daddys home"): what Sir set is his
 /// order as it stands, before every other router.
 pub fn his_phrase(text: &str) -> Option<String> {
-    let s = crate::intents::normalize_phrase(text);
+    let s = spoken(text);
     let triggers = TRIGGERS.read().unwrap_or_else(|e| e.into_inner());
     triggers.iter().find(|(_, phrases)| !s.is_empty() && phrases.iter().any(|p| *p == s)).map(|(n, _)| n.clone())
 }
@@ -396,7 +401,7 @@ impl ProtocolStore {
         let triggers = self
             .list()
             .into_iter()
-            .map(|p| (p.name.clone(), p.trigger_phrases.iter().map(|t| crate::intents::normalize_phrase(t)).collect()))
+            .map(|p| (p.name.clone(), p.trigger_phrases.iter().map(|t| spoken(t)).collect()))
             .collect();
         *TRIGGERS.write().unwrap_or_else(|e| e.into_inner()) = triggers;
     }
@@ -1023,7 +1028,7 @@ mod tests {
         let (said, routed) = (0..20)
             .map(|_| {
                 store.publish_triggers();
-                (his_phrase("wake up daddys home"), crate::phrasings::route("Wake up, daddy's home.").map(|(tool, args)| (tool, args["protocol_name"].clone())))
+                (his_phrase("wake up daddy is home"), crate::phrasings::route("Wake up, daddy's home.").map(|(tool, args)| (tool, args["protocol_name"].clone())))
             })
             .find(|(said, routed)| said.is_some() && routed.as_ref().is_some_and(|(tool, _)| tool == "manage_stark_protocol"))
             .unwrap_or_default();

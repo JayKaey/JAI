@@ -889,6 +889,7 @@ impl MindView {
         let t = holo::theme();
         let dt = crate::holo_motion::dt(ui.ctx());
         let response = ui.interact(rect, ui.id().with("holo_mind_view"), egui::Sense::click_and_drag());
+        crate::room_camera::takes_hold(&response, true, 0.0015);
         if response.dragged() {
             self.drag(response.drag_delta(), self.reach(rect));
         }

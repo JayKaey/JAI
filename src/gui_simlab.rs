@@ -384,6 +384,7 @@ fn draw_body(ui: &mut egui::Ui, p: &Palette, sim: &Simulation, host: &WidgetHost
     let deep = sim.three_d && matches!(sim.kind, SimKind::Gravity | SimKind::Ripples | SimKind::Surface);
     let held = deep || sim.kind == SimKind::Function;
     let response = ui.allocate_rect(plot_rect, if held { Sense::click_and_drag() } else { Sense::hover() });
+    crate::room_camera::takes_hold(&response, held, 1.0 / 240.0);
     // (Read before the plot is drawn: the context is never asked inside its own lock.)
     let (wheel, shift, secondary) = if response.hovered() || response.dragged() {
         ui.input(|i| (i.zoom_delta() * (i.smooth_scroll_delta.y / 240.0).exp(), i.modifiers.shift, i.pointer.secondary_down()))

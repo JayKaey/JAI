@@ -1749,7 +1749,7 @@ pub fn tool_definition() -> Value {
             "always_on_top": {"type": "boolean"},
             "fullscreen": {"type": "boolean"},
             "core_view": {"type": "boolean", "description": "The 3D sphere of your source modules ('show me your core')."},
-            "hud_palette": {"type": "string", "enum": ["stark_gold", "mono", "arc_reactor", "hot_rod", "gamma", "vibranium", "ember", "graphite"], "description": "The whole HUD's colour theme; a plain colour is accent_color."},
+            "hud_palette": {"type": "string", "enum": ["stark_gold", "mono", "arc_reactor", "hot_rod", "gamma", "vibranium", "neon_rose", "ember", "graphite"], "description": "The whole HUD's colour theme; a plain colour is accent_color."},
             "create_theme": {"type": "object", "description": "Design, save and apply a named theme ('a theme called Cyberpunk with neon yellow borders').", "properties": {"name": {"type": "string"}, "description": {"type": "string", "description": "Sir's colours per role and/or a mood."}, "core_primary": {"type": "string"}, "core_secondary": {"type": "string"}, "window_border": {"type": "string"}, "background_tint": {"type": "string"}}},
             "save_theme": {"type": "string", "description": "Save the current look under this name."},
             "load_theme": {"type": "string", "description": "Apply a saved theme by name."},

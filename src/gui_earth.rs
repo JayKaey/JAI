@@ -471,6 +471,7 @@ fn handle_input(ctx: &egui::Context, st: &mut Earth, geo: &Geo, resp: &egui::Res
     const GLIDE_TAU: f64 = 0.32;
     const GLIDE_MIN: f32 = 12.0;
     let mut moved = false;
+    crate::room_camera::takes_hold(resp, true, model::ZOOM_STEP.ln() as f32 / 50.0);
     // The right button leans the camera back and turns it, over the map and the globe alike
     // (Google Earth's 3D): up leans it further, across turns it.
     if resp.dragged_by(egui::PointerButton::Secondary) {

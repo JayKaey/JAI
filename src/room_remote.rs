@@ -44,6 +44,45 @@ const MEANT: Duration = Duration::from_millis(700);
 const STEPS: u8 = 4;
 const EVERY: Duration = Duration::from_millis(8);
 
+// ------------------------------------------------------------------------- his own views ----
+
+/// What of his own the pointer is over that goes with a drag: a model, the globe, a simulation, a
+/// chess piece, a slider. How much a point of the wheel enlarges it (0: not at all), and when it
+/// said so last.
+static UNDER: Mutex<Option<(eframe::egui::Id, f32, Instant)>> = Mutex::new(None);
+/// The hand holds such a thing, not a window.
+static HOLDS: AtomicBool = AtomicBool::new(false);
+/// Points of the wheel in a notch of it, as egui counts them.
+const NOTCH: f32 = 40.;
+
+/// A view says of itself that a hand can take hold of it where the pointer is, and how much a
+/// point of the wheel enlarges it (the logarithm; 0 for what has no size).
+pub fn takes_hold(response: &eframe::egui::Response, here: bool, point: f32) {
+    let mut under = lock(&UNDER);
+    if here && response.hovered() {
+        *under = Some((response.id, point, Instant::now()));
+        drop(under);
+        // (One that stands still says it again.)
+        response.ctx.request_repaint_after(Duration::from_secs(2));
+    } else if !response.dragged() && under.is_some_and(|(id, ..)| id == response.id) {
+        *under = None;
+    }
+}
+
+/// Whether the hand holds one of his own views right now.
+pub fn holds_view() -> bool {
+    HOLDS.load(Ordering::Acquire)
+}
+
+/// Takes hold of what the pointer is over, to turn it (0) or to `size` it (how much a point of
+/// the wheel enlarges it).
+fn view(size: bool) -> Option<f32> {
+    let (_, point, said) = (*lock(&UNDER)).filter(|(_, point, _)| !size || *point > 0.)?;
+    let held = (said.elapsed() < Duration::from_secs(3)).then_some(if size { point } else { 0. });
+    HOLDS.store(held.is_some(), Ordering::Release);
+    held
+}
+
 // ------------------------------------------------------------------------- his gestures ----
 
 const KEPT: &str = "hand_control";
@@ -419,6 +458,9 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
     let (mut way, mut steps) = (Vec2::ZERO, 0);
     // (Where the pointer stands, once he put it there.)
     let mut stands: Option<Vec2> = None;
+    // The view he holds: how much a point of the wheel enlarges it (0: he turns it), and how
+    // large he has made it.
+    let mut held: Option<(f32, f32)> = None;
     loop {
         let next = if steps == 0 { acts.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { acts.recv_timeout(EVERY) };
         let act = match next {
@@ -467,12 +509,29 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
         let done = match &act {
             Act::Press(down) => desk::button(false, *down),
             Act::Scroll(notches) => desk::wheel((*notches).into()),
-            Act::Take { carry, pointed } => grip.take(*carry, *pointed),
-            Act::Size(by) => {
-                grip.size(*by);
-                Ok(())
+            Act::Take { carry, pointed } => {
+                held = view(!carry).map(|point| (point, 1.));
+                match held {
+                    None => grip.take(*carry, *pointed),
+                    Some(_) if *carry => desk::button(false, true),
+                    Some(_) => Ok(()),
+                }
             }
-            Act::Drop => grip.let_go(),
+            Act::Size(by) => match &mut held {
+                Some((point, was)) => desk::wheel((-(by / std::mem::replace(was, *by)).ln() / (*point * NOTCH)).into()),
+                None => {
+                    grip.size(*by);
+                    Ok(())
+                }
+            },
+            Act::Drop => {
+                HOLDS.store(false, Ordering::Release);
+                match held.take() {
+                    None => grip.let_go(),
+                    Some((point, _)) if point == 0. => desk::button(false, false),
+                    Some(_) => Ok(()),
+                }
+            }
             Act::Hold(false) => {
                 stands = None;
                 grip.rest();

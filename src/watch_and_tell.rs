@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
-use sysinfo::{ProcessesToUpdate, System};
+use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
@@ -110,7 +110,7 @@ fn running(system: &System, wanted: &str) -> bool {
 
 fn process_list() -> System {
     let mut system = System::new();
-    system.refresh_processes(ProcessesToUpdate::All);
+    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
     system
 }
 
@@ -263,7 +263,7 @@ async fn check(system: &mut System) -> Vec<String> {
         return Vec::new();
     }
     if watches.iter().any(|w| matches!(w.kind, Kind::Closes { .. } | Kind::Starts { .. })) {
-        system.refresh_processes(ProcessesToUpdate::All);
+        system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
     }
     let mut said = Vec::new();
     for w in watches {

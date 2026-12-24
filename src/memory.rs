@@ -617,6 +617,18 @@ mod tests {
         (MemoryManager::open(&path).expect("open db"), path)
     }
 
+    /// Any database of his in WAL mode, though its module sets nothing: `.cargo/config.toml`
+    /// builds SQLite so. (jai.log, 2026-12-23: "database is locked", over a disk busy at login.)
+    #[test]
+    fn a_line_written_does_not_wait_for_the_disk() {
+        let path = std::env::temp_dir().join(format!("jai_wal_test_{}.db", uuid::Uuid::new_v4()));
+        let conn = rusqlite::Connection::open(&path).unwrap();
+        let ask = |what: &str| conn.query_row(&format!("PRAGMA {what}"), [], |r| r.get::<_, rusqlite::types::Value>(0)).unwrap();
+        assert_eq!(ask("journal_mode = WAL"), rusqlite::types::Value::Text("wal".into()));
+        assert_eq!(ask("synchronous"), rusqlite::types::Value::Integer(1));
+        let _ = std::fs::remove_file(path);
+    }
+
     /// Repro (jai.log, 2026-11-08 23:3x): "Call me Earth." — heard over JAI's own voice —
     /// replaced how Sir is addressed.
     #[test]

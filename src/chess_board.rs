@@ -353,7 +353,9 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     let took = (time - hand.took) as f32;
     // (What he has just let go is already where it goes, though this frame still draws the old board.)
     let dragged = from.filter(|_| held && touch.is_pointer_button_down_on() && under(origin) == from).zip(pointer).or(landed);
-    if let Some(over) = under(pointer).filter(|_| touch.hovered() && hand.arrives.is_none()) {
+    let over = under(pointer).filter(|_| touch.hovered() && hand.arrives.is_none());
+    crate::room_camera::takes_hold(&touch, over.is_some_and(mine), 0.0);
+    if let Some(over) = over {
         let goes = legal.iter().any(|m| Some(m.from) == from && m.to == over);
         match (dragged, mine(over), goes) {
             (Some(_), ..) => ui.ctx().set_cursor_icon(CursorIcon::Grabbing),

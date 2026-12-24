@@ -35,13 +35,14 @@ const fn theme(accent: u32, deep: u32, ink: u32, void: u32, alert: u32) -> Theme
 }
 
 /// The presets, his yellow first.
-pub const PRESETS: [(&str, &str, Theme); 8] = [
+pub const PRESETS: [(&str, &str, Theme); 9] = [
     ("stark_gold", "STARK GOLD", theme(0xFFD400, 0xFF8A00, 0xEEF3F7, 0x020304, 0xFF3B30)),
     ("mono", "MONO", theme(0xFFFFFF, 0x8E99A3, 0xF4F6F8, 0x000000, 0xFF3B30)),
     ("arc_reactor", "ARC REACTOR", theme(0x5CE1FF, 0x2B7CFF, 0xEAF6FF, 0x01040A, 0xFF4D3D)),
     ("hot_rod", "HOT ROD", theme(0xFF2D2D, 0xFFC21A, 0xFFF1EC, 0x050202, 0xFFE000)),
     ("gamma", "GAMMA", theme(0x6CFF9A, 0x18B98A, 0xEAF7EF, 0x010503, 0xFF4D3D)),
     ("vibranium", "VIBRANIUM", theme(0xB89CFF, 0x5B6CFF, 0xF1EEFF, 0x030208, 0xFF4D6A)),
+    ("neon_rose", "NEON ROSE", theme(0xFF5FB0, 0xA040FF, 0xFFF0F8, 0x050205, 0xFFE000)),
     ("ember", "EMBER", theme(0xFF7A1A, 0xFF2D2D, 0xFFF3EA, 0x050302, 0xFFE000)),
     ("graphite", "GRAPHITE", theme(0x9FB4C8, 0x5F7388, 0xD5DEE6, 0x000000, 0xFF3B30)),
 ];
@@ -108,9 +109,10 @@ pub fn preset_for_word(word: &str) -> Option<&'static str> {
         | "minimal monochrome" | "silver" | "silber" | "ice" | "eis" | "arctic" | "frost" | "snow" | "polar" | "light" | "bright" | "white mode" => "mono",
         "cyan" | "blue" | "blau" | "türkis" | "tuerkis" | "turquoise" | "aqua" | "arc" | "hellblau" | "stark cyan" | "stark industries" | "midnight" | "mitternacht"
         | "ocean" | "deep blue" => "arc_reactor",
-        // ("Make the interface rows": the recogniser's "rose".)
         "red" | "rot" | "blood red" | "blutrot" | "crimson" | "crimson red" | "crimson mk42" | "stark red" | "iron man" | "ironman" | "mark 42" | "mark42" | "mark xlii"
-        | "red and gold" | "red gold" | "rot gold" | "gold and red" | "gold red" | "rose" | "roses" | "rows" | "pink" | "magenta" | "rosa" | "pinke" => "hot_rod",
+        | "red and gold" | "red gold" | "rot gold" | "gold and red" | "gold red" => "hot_rod",
+        // ("Make the interface rows": the recogniser's "rose".)
+        "pink" | "pinke" | "rose" | "roses" | "rows" | "rosa" | "magenta" | "fuchsia" | "hot pink" | "neon pink" => "neon_rose",
         "green" | "grün" | "gruen" | "emerald" | "smaragd" | "matrix" | "matrix green" | "hacker" | "hulk" | "banner" => "gamma",
         "purple" | "violet" | "lila" | "violett" | "lilac" | "ultraviolet" | "amethyst" | "purple haze" | "vision" => "vibranium",
         "orange" | "amber" | "bernstein" | "solar" | "sunset" | "sonnenuntergang" | "hulkbuster" => "ember",
@@ -400,7 +402,7 @@ mod tests {
         for (old, now) in [("jai_gold", "stark_gold"), ("Arc Cyan", "arc_reactor"), ("ice-monochrome", "mono"), ("stark_red", "hot_rod")] {
             assert_eq!(preset_name(old), Some(now), "{old}");
         }
-        for (word, now) in [("yellow", "stark_gold"), ("Gelb", "stark_gold"), ("black and white", "mono"), ("weiß", "mono"), ("blue", "arc_reactor"), ("rot", "hot_rod"), ("green", "gamma"), ("lila", "vibranium")] {
+        for (word, now) in [("yellow", "stark_gold"), ("Gelb", "stark_gold"), ("black and white", "mono"), ("weiß", "mono"), ("blue", "arc_reactor"), ("rot", "hot_rod"), ("green", "gamma"), ("lila", "vibranium"), ("pink", "neon_rose"), ("Rose", "neon_rose")] {
             assert_eq!(preset_for_word(word), Some(now), "{word}");
         }
         assert_eq!(preset_for_word("louder"), None);
