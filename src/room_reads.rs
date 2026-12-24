@@ -1,6 +1,6 @@
 //! "Translate that", "copy that", "what's that?": the words under Sir's finger on the screen, or
 //! under the mouse where he has nothing selected, and what a picture there shows.
-use super::{eyes, grip, models, that, wordless};
+use super::{eyes, models, that, wordless};
 use crate::{monitors, screen, tools::ToolContext};
 use eframe::egui::{vec2, ColorImage, Pos2, Rect, Vec2};
 use image::RgbaImage;
@@ -67,7 +67,7 @@ fn words_at(at: Vec2) -> Result<Option<String>, String> {
 
 /// Where he points with his finger, or where the mouse stands.
 fn place(finger: bool) -> Option<Vec2> {
-    if finger { that::pointed() } else { grip::pointer().ok() }
+    if finger { that::pointed() } else { that::pointer().ok() }
 }
 
 /// The words his finger points at, or the mouse: none if there are none.

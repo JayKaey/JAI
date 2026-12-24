@@ -13,6 +13,8 @@ use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
+pub(super) use screen::pointer;
+
 type Trail = VecDeque<(Instant, Vec2)>;
 
 /// Where the pointer stood after each way the hand sent it, from a start of its own (points).
