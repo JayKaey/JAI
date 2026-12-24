@@ -1,6 +1,7 @@
 //! "Close that", "put that over there": the window Sir's finger points at as he says so. The way
 //! his hand sends the pointer is kept for a few seconds: "that" is where it rested at the word,
-//! "there" where it rests at the end.
+//! "there" where it rests at the end. "Copy that", "translate that" and "what's that?" are about
+//! what stands there (`room_reads`).
 use super::lock;
 use crate::pattern::{re, Regex};
 use crate::winctl::{self, WindowAction, WindowTarget};
@@ -71,8 +72,22 @@ pub fn heard(began: Instant, ended: Instant) {
 }
 
 /// His finger points at the screen, or did until just now.
-fn pointing() -> bool {
+pub fn pointing() -> bool {
     lock(&TRAIL).back().is_some_and(|(last, _)| super::remote::HELD.load(Ordering::Acquire) || last.elapsed() < Duration::from_secs(4))
+}
+
+/// Where his finger rested as he spoke, seen from the pointer: at "that", and at the end if that
+/// was somewhere else. (Typed orders have no sentence: where he points now.)
+fn meant() -> (Vec2, Option<Vec2>) {
+    let now = Instant::now();
+    let heard = lock(&HEARD).filter(|(_, ended)| ended.elapsed() < Duration::from_secs(10)).unwrap_or((now - Duration::from_secs(2), now));
+    places(&lock(&TRAIL), heard)
+}
+
+/// The place on the screen he points at, if he does. Blocking.
+pub(super) fn pointed() -> Option<Vec2> {
+    let (that, end) = pointing().then(meant)?;
+    Some(screen::pointer().ok()? + end.unwrap_or(that))
 }
 
 struct Rest {
@@ -135,7 +150,7 @@ pub fn command(text: &str) -> Option<(&'static str, Value)> {
     let said = crate::intents::normalize_phrase(text);
     let placed = there(&said);
     if pointing() {
-        return placed.or_else(|| to_that(&said));
+        return placed.or_else(|| to_that(&said)).or_else(|| words_there(&said));
     }
     // (No finger: "here" is the monitor he works on, and "over there" is told that it is nowhere.
     // "Put that there" pastes.)
@@ -184,6 +199,30 @@ fn to_that(s: &str) -> Option<(&'static str, Value)> {
     }
 }
 
+/// "Copy that", "read that to me", "what's that?" of what stands where he points.
+fn words_there(s: &str) -> Option<(&'static str, Value)> {
+    static COPY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:jay |jai |please |bitte |now |jetzt |and |und |okay |ok )*(?:copy (?:that|this|it)(?: text| down)?|(?:kopiere?|kopier) (?:das|dies|den text)(?: da| hier)?)(?: please| bitte| now| jetzt)*$"));
+    if COPY.is_match(s) {
+        return Some(("inspect_screen_or_selection", json!({ "mode": "copy_that" })));
+    }
+    if super::words::reads_out(s) {
+        return Some(("read_aloud", json!({ "action": "start", "from": "selection" })));
+    }
+    super::words::points_out(s).then(|| (super::TOOL, json!({ "action": "on_screen" })))
+}
+
+/// "Translate that", "was heißt das?" as they are said of a text he has marked: "translate this".
+pub fn as_marked(said: &str) -> String {
+    let words: Vec<&str> = said.split_whitespace().collect();
+    let of_it = |i: usize| match words[i] {
+        "that" => "this",
+        "das" | "dies" if !matches!(words.get(i + 1), Some(&("hier" | "markierte"))) => "das hier",
+        "da" if i > 0 && matches!(words[i - 1], "das" | "dies") => "",
+        word => word,
+    };
+    (0..words.len()).map(of_it).filter(|word| !word.is_empty()).collect::<Vec<_>>().join(" ")
+}
+
 /// What a call asks for of a window, and the window if it names one.
 fn deed(tool: &str, args: &Value) -> Option<(Deed, Option<String>)> {
     let named = |keys: &[&str]| keys.iter().find_map(|key| args[*key].as_str()).filter(|name| *name != "last" && !focus::is_pronoun(name)).map(str::to_string);
@@ -220,10 +259,7 @@ pub async fn points_at(tool: &str, args: &Value) -> bool {
         return false;
     }
     let found = tokio::task::spawn_blocking(move || {
-        let now = Instant::now();
-        // (Typed orders have no sentence: where he points now.)
-        let heard = lock(&HEARD).filter(|(_, ended)| ended.elapsed() < Duration::from_secs(10)).unwrap_or((now - Duration::from_secs(2), now));
-        let (that, end) = places(&lock(&TRAIL), heard);
+        let (that, end) = meant();
         let (pointer, last) = (screen::pointer()?, end.unwrap_or(that));
         let window = match &named {
             Some(name) => screen::called(name)?,
@@ -461,6 +497,36 @@ mod tests {
         }
         for said in ["Close Discord", "Close the door", "Make it louder", "Hide the desktop icons", "Mach das Licht aus", "Bring that up tomorrow"] {
             assert_eq!(to_that(&crate::intents::normalize_phrase(said)), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn the_words_and_pictures_where_he_points() {
+        for (said, tool, args) in [
+            ("Copy that", "inspect_screen_or_selection", json!({ "mode": "copy_that" })),
+            ("Jay, copy this please", "inspect_screen_or_selection", json!({ "mode": "copy_that" })),
+            ("Kopier das da", "inspect_screen_or_selection", json!({ "mode": "copy_that" })),
+            ("What does that say?", "read_aloud", json!({ "action": "start", "from": "selection" })),
+            ("Lies das vor", "read_aloud", json!({ "action": "start", "from": "selection" })),
+            ("What's that?", "room_camera", json!({ "action": "on_screen" })),
+            ("Was ist das?", "room_camera", json!({ "action": "on_screen" })),
+        ] {
+            assert_eq!(words_there(&crate::intents::normalize_phrase(said)), Some((tool, args)), "{said}");
+        }
+        for said in ["Copy that file to my desktop", "What's that song?", "What's the time?", "Copy the text of this window"] {
+            assert_eq!(words_there(&crate::intents::normalize_phrase(said)), None, "{said}");
+        }
+        for (said, marked) in [
+            ("translate that", "translate this"),
+            ("translate that into german", "translate this into german"),
+            ("what does that mean", "what does this mean"),
+            ("explain this to me", "explain this to me"),
+            ("was heißt das", "was heißt das hier"),
+            ("was bedeutet das da", "was bedeutet das hier"),
+            ("erkläre mir das hier", "erkläre mir das hier"),
+        ] {
+            assert_eq!(as_marked(said), marked);
+            assert!(crate::kit_voice::selection_ask(marked).is_some(), "{marked}");
         }
     }
 

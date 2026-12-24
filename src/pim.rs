@@ -645,6 +645,9 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
             h += 12;
         } else if suffix.starts_with('a') && h == 12 {
             h = 0;
+        } else if (1..6).contains(&h) && !c[1].starts_with('0') && !suffix.starts_with('a') && !["morning", "früh", "nacht", "night"].iter().any(|w| rest.contains(w)) {
+            // ("The dentist at 3": nobody means the night.)
+            h += 12;
         }
         if let Some(t) = NaiveTime::from_hms_opt(h, m, 0) {
             time = Some(t);
@@ -1202,6 +1205,9 @@ mod tests {
         let at = |s: &str| parse_datetime(s, now).map(|(t, timed)| (t.format("%Y-%m-%d %H:%M").to_string(), timed));
         assert_eq!(at("2026-10-22 15:00"), Some(("2026-10-22 15:00".into(), true)));
         assert_eq!(at("tomorrow 3pm"), Some(("2026-10-22 15:00".into(), true)));
+        for (said, want) in [("tomorrow at 3", "15:00"), ("tomorrow at 5:30", "17:30"), ("tomorrow at 7", "07:00"), ("tomorrow at 03:00", "03:00"), ("tomorrow at 3 am", "03:00"), ("tomorrow at 4 in the morning", "04:00")] {
+            assert_eq!(at(said), Some((format!("2026-10-22 {want}"), true)), "{said}");
+        }
         assert_eq!(at("Friday at 14:30"), Some(("2026-10-23 14:30".into(), true)));
         assert_eq!(at("24.10. 9 Uhr"), Some(("2026-10-24 09:00".into(), true)));
         assert_eq!(at("2026-10-30"), Some(("2026-10-30 00:00".into(), false)));

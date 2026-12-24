@@ -379,14 +379,14 @@ fn unit_secs(word: &str) -> Option<u64> {
 
 /// The span in `w` and the words it stands in: "a minute", "5 minutes", "forty five minutes",
 /// "half an hour", "eine halbe Stunde", "an hour and a half", "two and a half hours", "1 hour
-/// and 30 minutes", "anderthalb Stunden", "a quarter of an hour". Between five seconds and a
-/// day.
+/// and 30 minutes", "a minute thirty", "anderthalb Stunden", "a quarter of an hour". Between
+/// five seconds and a day.
 pub(crate) fn span_in(w: &[&str]) -> Option<(Duration, Range<usize>)> {
     let found = |secs: u64, words: Range<usize>| Some((Duration::from_secs(secs.clamp(5, 24 * 3600)), words));
     for (i, word) in w.iter().enumerate() {
-        if *word == "viertelstunde" {
+        if let Some(secs) = [("viertelstunde", 900), ("dreiviertelstunde", 2700)].iter().find_map(|(name, secs)| (name == word).then_some(*secs)) {
             let from = if i > 0 && matches!(w[i - 1], "eine" | "einer" | "ne") { i - 1 } else { i };
-            return found(900, from..i + 1);
+            return found(secs, from..i + 1);
         }
         let Some(unit) = unit_secs(word) else { continue };
         let back = |k: usize| i.checked_sub(k).map(|j| w[j]);
@@ -399,6 +399,8 @@ pub(crate) fn span_in(w: &[&str]) -> Option<(Duration, Range<usize>)> {
             Some((unit / 2, i - 2))
         } else if matches!(back(1), Some("a" | "an")) && back(2) == Some("of") && back(3) == Some("quarter") {
             Some((unit / 4, if back(4) == Some("a") { i - 4 } else { i - 3 }))
+        } else if matches!(back(1), Some("a" | "an")) && back(2) == Some("of") && back(3) == Some("quarters") && back(4) == Some("three") {
+            Some((unit / 4 * 3, i - 4))
         } else if back(1) == Some("half") && back(2) == Some("a") && back(3) == Some("and") {
             // "Two and a half hours".
             number_ending_at(w, i - 3).map(|(n, from)| (n * unit + unit / 2, from))
@@ -430,6 +432,12 @@ pub(crate) fn span_in(w: &[&str]) -> Option<(Duration, Range<usize>)> {
             if let Some(n) = w.get(next).and_then(|x| number_word(x)) {
                 secs += n * smaller;
                 to = next + 2;
+            }
+        } else if unit > 1 && w.len() == next + 1 {
+            // ("A minute thirty", "an hour and twenty": the next smaller unit goes unsaid.)
+            if let Some(n) = number_word(w[next]).filter(|n| (5..60).contains(n)) {
+                secs += n * unit / 60;
+                to = next + 1;
             }
         }
         return found(secs, from..to);
@@ -516,6 +524,68 @@ fn minutes_after(w: &[&str], at: usize) -> Option<(u32, usize)> {
 /// evening", "noon", "Mitternacht"), and the word after it.
 fn time_said(w: &[&str], i: usize) -> Option<(Said, usize)> {
     let at = |k: usize| w.get(k).copied().unwrap_or("");
+    let (Said { hour, minute, mut late, mut exact }, mut to) = face_said(w, i)?;
+    // The half of the day: "pm", "p.m.", "in the evening", "abends", "am Morgen".
+    let (half, words): (Option<bool>, usize) = match (at(to), at(to + 1), at(to + 2)) {
+        ("am", "morgen" | "vormittag", _) => (Some(false), 2),
+        ("am", "abend" | "nachmittag", _) => (Some(true), 2),
+        ("in", "the", "morning") | ("in", "der", "früh" | "frueh") => (Some(false), 3),
+        ("in", "the", "evening" | "afternoon") => (Some(true), 3),
+        ("at", "night", _) => (Some(hour >= 6 && hour != 12), 2),
+        ("a", "m", _) => (Some(false), 2),
+        ("p", "m", _) => (Some(true), 2),
+        ("this", "morning", _) | ("tomorrow", "morning", _) | ("morgen", "früh" | "frueh", _) => (Some(false), 2),
+        ("this", "evening" | "afternoon", _) | ("heute", "abend" | "nachmittag", _) => (Some(true), 2),
+        ("am" | "morgens" | "früh" | "frueh" | "vormittags", ..) => (Some(false), 1),
+        ("pm" | "tonight" | "abends" | "nachmittags", ..) => (Some(true), 1),
+        ("nachts", ..) => (Some(hour >= 6 && hour != 12), 1),
+        _ => (None, 0),
+    };
+    if half.is_some() {
+        late = half;
+        to += words;
+    }
+    if hour > 23 && !(hour == 24 && minute == 0) {
+        return None;
+    }
+    exact |= hour == 24;
+    Some((Said { hour: hour % 24, minute, late, exact }, to))
+}
+
+/// A sentence whose time of day is said in words, with that time in figures, as the alarms and
+/// the reminders read it: "wake me at half past six" is "wake me at 6:30", "um viertel vor
+/// acht" is "um 7:45". `after`: the words a time stands behind. None: it holds no such time.
+pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
+    // ("Six-thirty" is two words.)
+    let numbers = |word: &str| word.contains('-') && word.split('-').all(|part| number_word(part.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str()).is_some());
+    let raw: Vec<&str> = text.split_whitespace().flat_map(|word| if numbers(word) { word.split('-').collect() } else { vec![word] }).collect();
+    let plain: Vec<String> = raw.iter().map(|word| word.to_lowercase().replace(['\'', '’'], "").trim_matches(|c: char| !c.is_alphanumeric()).to_string()).collect();
+    let w: Vec<&str> = plain.iter().map(String::as_str).collect();
+    let at = |k: usize| w.get(k).copied().unwrap_or("");
+    let letters = |word: &str| word.chars().any(char::is_alphabetic);
+    (1..w.len()).filter(|i| after.contains(&w[i - 1])).find_map(|i| {
+        let next = at(i + 1);
+        // (In figures already; no time of day: "at a time", "um ein Ei zu kochen".)
+        if !letters(at(i)) && !matches!(next, "to" | "past" | "vor" | "nach") && (next.len() != 2 || letters(next)) || matches!(at(i), "a" | "an" | "ein" | "eine" | "einen" | "einem" | "einer") && !matches!(next, "quarter" | "uhr") {
+            return None;
+        }
+        // ("At five to call Max": no minutes before an hour.)
+        let alone = || Some((Said { hour: number_word(at(i)).filter(|hour| (1..=12).contains(hour))? as u32, minute: 0, late: None, exact: false }, i + 1));
+        let (said, to) = face_said(&w, i).or_else(alone)?;
+        // ("For ten minutes" is no time of day.)
+        if said.hour > 23 || unit_secs(at(to)).is_some() {
+            return None;
+        }
+        // (What closes its last word stays: "at half past six, please".)
+        let tail = &raw[to - 1][raw[to - 1].trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
+        let figures = format!("{}:{:02}{tail}", said.hour, said.minute);
+        Some(raw[..i].iter().copied().chain([figures.as_str()]).chain(raw[to..].iter().copied()).collect::<Vec<_>>().join(" "))
+    })
+}
+
+/// The hour and the minutes of `time_said`, before it is told which half of the day is meant.
+fn face_said(w: &[&str], i: usize) -> Option<(Said, usize)> {
+    let at = |k: usize| w.get(k).copied().unwrap_or("");
     let named = |hour: u32, to: usize| Some((Said { hour, minute: 0, late: None, exact: true }, to));
     match at(i) {
         "noon" | "midday" | "mittag" | "mittags" => return named(12, i + 1),
@@ -546,9 +616,9 @@ fn time_said(w: &[&str], i: usize) -> Option<(Said, usize)> {
         (m, "minutes" | "minuten", "to" | "before" | "vor") if number_word(m).is_some_and(|m| (1..60).contains(&m)) => (number_word(m)? as u32, true, i + 3),
         _ => (0, false, i),
     };
-    let (mut hour, mut late, mut to) = hour_at(w, hour_from)?;
+    let (mut hour, late, mut to) = hour_at(w, hour_from)?;
     let mut minute = minute;
-    let mut exact = hour == 0 || hour > 12;
+    let exact = hour == 0 || hour > 12;
     if back {
         // "Quarter to nine", "halb neun": the hour before the one that is named.
         hour = if hour == 0 { 23 } else { hour - 1 };
@@ -570,31 +640,7 @@ fn time_said(w: &[&str], i: usize) -> Option<(Said, usize)> {
             to += words;
         }
     }
-    // The half of the day: "pm", "p.m.", "in the evening", "abends", "am Morgen".
-    let (half, words): (Option<bool>, usize) = match (at(to), at(to + 1), at(to + 2)) {
-        ("am", "morgen" | "vormittag", _) => (Some(false), 2),
-        ("am", "abend" | "nachmittag", _) => (Some(true), 2),
-        ("in", "the", "morning") | ("in", "der", "früh" | "frueh") => (Some(false), 3),
-        ("in", "the", "evening" | "afternoon") => (Some(true), 3),
-        ("at", "night", _) => (Some(hour >= 6 && hour != 12), 2),
-        ("a", "m", _) => (Some(false), 2),
-        ("p", "m", _) => (Some(true), 2),
-        ("this", "morning", _) | ("tomorrow", "morning", _) | ("morgen", "früh" | "frueh", _) => (Some(false), 2),
-        ("this", "evening" | "afternoon", _) | ("heute", "abend" | "nachmittag", _) => (Some(true), 2),
-        ("am" | "morgens" | "früh" | "frueh" | "vormittags", ..) => (Some(false), 1),
-        ("pm" | "tonight" | "abends" | "nachmittags", ..) => (Some(true), 1),
-        ("nachts", ..) => (Some(hour >= 6 && hour != 12), 1),
-        _ => (None, 0),
-    };
-    if half.is_some() {
-        late = half;
-        to += words;
-    }
-    if hour > 23 && !(hour == 24 && minute == 0) {
-        return None;
-    }
-    exact |= hour == 24;
-    Some((Said { hour: hour % 24, minute, late, exact }, to))
+    Some((Said { hour, minute, late, exact }, to))
 }
 
 /// The end of a lock that was given as a time of day ("until eight", "till 8:30", "bis halb
@@ -864,10 +910,43 @@ mod tests {
         for (span, secs) in [("a minute", 60), ("30 seconds", 30), ("half an hour", 1800), ("eine halbe stunde", 1800), ("twenty five minutes", 1500), ("2 hours", 7200), ("einer viertelstunde", 900), ("zweieinhalb stunden", 9000), ("an hour and twenty minutes", 4800)] {
             assert_eq!(duration_in(span), Some(Duration::from_secs(secs)), "{span}");
         }
+        for (span, secs) in [("a minute thirty", 90), ("an hour and twenty", 4800), ("three quarters of an hour", 2700), ("eine dreiviertelstunde", 2700)] {
+            assert_eq!(duration_in(span), Some(Duration::from_secs(secs)), "{span}");
+        }
         assert_eq!(duration_in("the last hour"), None);
         assert_eq!(duration_in("soon"), None);
         assert_eq!(duration_in("3 seconds"), Some(Duration::from_secs(5)), "never shorter than five seconds");
         assert_eq!(duration_in("3 days of 30 hours"), Some(Duration::from_secs(24 * 3600)), "never longer than a day");
+    }
+
+    #[test]
+    fn a_time_said_in_words_is_written_in_figures() {
+        let figures = |said: &str| times_in_figures(said, &["at", "um", "gegen", "for", "für", "auf"]);
+        for (said, want) in [
+            ("Wake me at half past six", "Wake me at 6:30"),
+            ("Wake me at quarter to seven every weekday", "Wake me at 6:45 every weekday"),
+            ("Set an alarm for half seven", "Set an alarm for 7:30"),
+            ("Set an alarm for six-thirty, please", "Set an alarm for 6:30, please"),
+            ("Set the alarm for eight o'clock.", "Set the alarm for 8:00."),
+            ("Set an alarm for 7 30", "Set an alarm for 7:30"),
+            ("Wake me up at 10 to 7", "Wake me up at 6:50"),
+            ("Wake me at seven fifteen tomorrow", "Wake me at 7:15 tomorrow"),
+            ("Wake me at six in the evening", "Wake me at 6:00 in the evening"),
+            ("Weck mich jeden Werktag um halb sieben", "Weck mich jeden Werktag um 6:30"),
+            ("Weck mich um viertel vor acht", "Weck mich um 7:45"),
+            ("Weck mich um dreiviertel acht", "Weck mich um 7:45"),
+            ("Stell den Wecker auf sieben Uhr dreißig", "Stell den Wecker auf 7:30"),
+            ("Weck mich um ein Uhr", "Weck mich um 1:00"),
+            ("Weck mich um halb eins", "Weck mich um 12:30"),
+            ("Remind me at five to call Max", "Remind me at 5:00 to call Max"),
+            ("Erinnere mich um sechs nach Hause zu gehen", "Erinnere mich um 6:00 nach Hause zu gehen"),
+            ("Remind me at home at six to cook", "Remind me at home at 6:00 to cook"),
+        ] {
+            assert_eq!(figures(said).as_deref(), Some(want), "{said}");
+        }
+        for said in ["Wake me at 6:30", "Wake me at 6", "Set a timer for ten minutes", "Remind me at the station", "Erinnere mich, um ein Ei zu kochen", "one at a time", "Set an alarm"] {
+            assert_eq!(figures(said), None, "{said}");
+        }
     }
 
     #[test]

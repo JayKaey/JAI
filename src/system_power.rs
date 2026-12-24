@@ -4,12 +4,16 @@
 //! shows a crimson confirmation card and waits up to 30 s for a clear "yes" (or the card's
 //! button). Only then JAI says goodbye and, 1.2 s later (the goodbye is heard), runs
 //! `shutdown /s /t 0` or `shutdown /r /t 0` hidden. Sleep and lock are harmless and run at once.
+//! With a time ("… in half an hour", "… at 23:00") the order is planned (`later`); a minute
+//! before it is due he says so and shows a card, and then silence means yes.
 //! "Shut down" on its own still quits JAI himself (`intents::SHUTDOWN`); only the PC named as
 //! the object ("my PC", "the computer", "den Rechner") reaches this module.
 
+use crate::later::When;
 use crate::pattern::Regex;
+use serde_json::Value;
 use std::sync::LazyLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 /// How long a shutdown or restart question stays open.
 pub const CONFIRM_WINDOW: Duration = Duration::from_secs(30);
@@ -42,12 +46,10 @@ impl PowerAction {
         }
     }
 
-    /// The double-check question.
-    pub fn question(self) -> &'static str {
-        match self {
-            Self::Restart => "Sir, please confirm: would you like me to restart your PC right now?",
-            _ => "Sir, please confirm: would you like me to shut down your PC right now?",
-        }
+    /// The double-check question. `when`: "right now", "in 30 minutes", "at 23:00".
+    pub fn question(self, when: &str) -> String {
+        let deed = if self == Self::Restart { "restart" } else { "shut down" };
+        format!("Sir, please confirm: would you like me to {deed} your PC {when}?")
     }
 
     /// The confirmation card's main button.
@@ -55,6 +57,36 @@ impl PowerAction {
         match self {
             Self::Restart => "Confirm PC Restart",
             _ => "Confirm PC Shutdown",
+        }
+    }
+
+    /// It ends what Sir does at the PC: planned ahead, it is announced a minute before.
+    pub fn is_announced(self) -> bool {
+        self != Self::Lock
+    }
+
+    /// What JAI says a minute before he does what Sir planned.
+    pub fn announcement(self, left: Duration) -> String {
+        let deed = match self {
+            Self::Shutdown => "shuts down",
+            Self::Restart => "restarts",
+            Self::Sleep => "goes to sleep",
+            Self::Lock => "locks",
+        };
+        match left.as_secs() {
+            0..3 => format!("Your PC {deed} now, as planned, Sir."),
+            secs @ 3..50 => format!("Your PC {deed} in {secs} seconds, Sir."),
+            _ => format!("Your PC {deed} in one minute, Sir."),
+        }
+    }
+
+    /// The order itself, as it is kept until it is due.
+    fn order(self) -> &'static str {
+        match self {
+            Self::Shutdown => "Shut down the PC",
+            Self::Restart => "Restart the PC",
+            Self::Sleep => "Put the PC to sleep",
+            Self::Lock => "Lock the PC",
         }
     }
 
@@ -72,6 +104,7 @@ impl PowerAction {
     pub fn aborted(self) -> &'static str {
         match self {
             Self::Restart => "Restart aborted, Sir.",
+            Self::Sleep => "Your PC stays awake, Sir.",
             _ => "Shutdown aborted, Sir.",
         }
     }
@@ -87,20 +120,97 @@ impl PowerAction {
     }
 }
 
+/// A shutdown or restart Sir was asked about, or something he planned for his PC that is about
+/// to happen.
+pub struct Open {
+    pub action: PowerAction,
+    /// Its card.
+    pub id: String,
+    /// Until when an answer counts.
+    pub closes: Instant,
+    /// The order put off that a yes plans ("shut down the PC in half an hour").
+    pub later: Option<Value>,
+    /// He said yes long ago: silence means yes, and only a clear no calls it off.
+    pub planned: bool,
+}
+
+/// What a sentence means for an `Open` one.
+#[derive(Debug, PartialEq, Eq)]
+pub enum Answer {
+    Lapsed,
+    No,
+    Yes,
+    /// Nothing to do with it, and it stays as it is.
+    Stays,
+    /// Sir moves on: the question is withdrawn.
+    Withdrawn,
+}
+
+impl Open {
+    pub fn answer(&self, text: &str) -> Answer {
+        let again = || {
+            let said = request(text);
+            said.is_some_and(|(action, when)| action == self.action && when.map(|when| when.args(action.order())) == self.later)
+        };
+        if Instant::now() > self.closes {
+            Answer::Lapsed
+        } else if self.planned && !calls_off(text) && !is_plain_yes(text) && !again() {
+            Answer::Stays
+        } else if calls_off(text) || (!self.planned && is_cancellation(text)) {
+            Answer::No
+        } else if is_confirmation(text) || again() {
+            // (The order said again counts: he warned once, and does not lecture twice.)
+            Answer::Yes
+        } else {
+            Answer::Withdrawn
+        }
+    }
+}
+
+/// His words without the name he calls J.A.I. by.
+fn bare(text: &str) -> String {
+    words(text).trim_start_matches("jai ").trim_end_matches(" jai").trim().to_string()
+}
+
+fn is_plain_yes(text: &str) -> bool {
+    let s = bare(text);
+    CONFIRM_WORDS.contains(&s.as_str()) || s.trim_start_matches("yes ").starts_with("confirm")
+}
+
+/// "Cancel the shutdown", "don't shut down the PC", "leave the PC on", "lass den PC an".
+static CALLS_OFF: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(&format!(
+        r"^(?:(?:please|no|actually|jai|bitte|nein) )*(?:(?:cancel|stop|abort|call off|forget|forget about|drop) (?:the |my |that |your )?(?:scheduled |planned )?(?:pc |computer )?(?:shut ?down|restart|reboot)(?: (?:of |for )?{PC})?|(?:don't|dont|do not) (?:(?:shut|turn|switch|power) (?:it|{PC}) (?:down|off)|(?:shut ?down|turn off|switch off|power off|restart|reboot) (?:it|{PC})|(?:put|send) (?:it|{PC}) to sleep)|leave {PC} (?:on|running)|lass {PC} (?:an|laufen)|(?:fahr|fahre|schalt|schalte|mach|mache|starte) {PC} (?:doch )?nicht\b.*|(?:brich|breche|stopp|stoppe) (?:das |den )?(?:herunterfahren|ausschalten|neustart)(?: ab)?|(?:herunterfahren|ausschalten|neustart) abbrechen)$"
+    ))
+    .expect("valid regex")
+});
+
+/// Whether a sentence is a plain no, or calls off what is to become of the PC in so many words.
+fn calls_off(text: &str) -> bool {
+    const STOP: &[&str] = &["stop", "stop it", "stop that", "stopp", "halt", "wait", "warte"];
+    let s = bare(text);
+    NO.contains(&s.as_str()) || STOP.contains(&s.as_str()) || CALLS_OFF.is_match(&s)
+}
+
+/// "Cancel the shutdown", said while nothing is asked: what is planned is called off (`later`).
+pub fn calls_off_plan(text: &str) -> bool {
+    CALLS_OFF.is_match(&bare(text))
+}
+
+const NO: &[&str] = &[
+    "no", "nope", "nah", "nein", "cancel", "cancel it", "abort", "abbrechen", "no thanks", "no thank you", "never mind", "nevermind", "forget it",
+    "vergiss es", "lass es", "lieber nicht", "nein danke", "don't", "dont", "do not", "no don't", "no dont", "no cancel", "nein abbrechen",
+];
+
 /// A bare "yes" or "no" to a shutdown / restart question that has closed: what JAI says
 /// (nothing runs). None for anything else, which is a request of its own.
 pub fn late_answer(action: PowerAction, text: &str) -> Option<String> {
-    let s = words(text);
-    let s = s.trim_start_matches("jai ").trim_end_matches(" jai").trim();
-    if CONFIRM_WORDS.contains(&s) {
+    let s = bare(text);
+    if CONFIRM_WORDS.contains(&s.as_str()) {
         let noun = if action == PowerAction::Restart { "restart" } else { "shutdown" };
         return Some(format!("That {noun} question has lapsed, Sir, so nothing happened."));
     }
-    const NO: &[&str] = &[
-        "no", "nope", "nah", "nein", "cancel", "cancel it", "abort", "abbrechen", "no thanks", "no thank you", "never mind", "nevermind", "forget it",
-        "vergiss es", "lass es", "lieber nicht", "nein danke", "don't", "dont", "do not", "no don't", "no dont", "no cancel", "nein abbrechen",
-    ];
-    NO.contains(&s).then(|| "It's already called off, Sir. Your PC stays as it is.".to_string())
+    NO.contains(&s.as_str()).then(|| "It's already called off, Sir. Your PC stays as it is.".to_string())
 }
 
 /// Lower-case words, punctuation gone, umlauts kept.
@@ -121,7 +231,7 @@ const PC: &str = r"(?:(?:my |by |the |this |your |our |den |meinen |meinem |dem 
 static SHUTDOWN_PC: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
         // ("Shut on my PC": how the recogniser hears "shut down" said quickly.)
-        r"\b(?:shut\s*down|shutdown|shut on|shut off|turn off|switch off|power off|power down)\s+{PC}\b|\b{PC}\s+(?:shut\s*down|shutdown|herunterfahren|runterfahren|ausschalten|abschalten)\b|\b(?:fahr|fahre)\s+{PC}\s+(?:herunter|runter)\b|\b(?:schalt|schalte|mach|mache)\s+{PC}\s+aus\b|\b(?:put|send|set)\s+{PC}\s+(?:to|into|in)\s+(?:shut\s*down|shutdown|power off)(?:\s+mode)?\b"
+        r"\b(?:shut\s*down|shutdown|shut on|shut off|turn off|switch off|power off|power down)\s+{PC}\b|\b(?:shut|turn|switch|power)\s+{PC}\s+(?:down|off)\b|\b{PC}\s+(?:shut\s*down|shutdown|herunterfahren|runterfahren|ausschalten|abschalten)\b|\b(?:fahr|fahre)\s+{PC}\s+(?:herunter|runter)\b|\b(?:schalt|schalte|mach|mache)\s+{PC}\s+aus\b|\b(?:put|send|set)\s+{PC}\s+(?:to|into|in)\s+(?:shut\s*down|shutdown|power off)(?:\s+mode)?\b"
     ))
     .expect("valid shutdown regex")
 });
@@ -155,7 +265,7 @@ pub fn power_request(text: &str) -> Option<PowerAction> {
     let s = words(text);
     // "Should I lock my PC?", "is it safe to restart the computer?": a question, never the deed
     // (2026-11-07: sleep and lock run without a double-check).
-    if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || crate::intents::only_asks(text) {
+    if s.is_empty() || NEGATED.is_match(&s) || EXPLANATION.is_match(&s) || CALLS_OFF.is_match(&s) || crate::intents::only_asks(text) {
         return None;
     }
     let action = if RESTART_PC.is_match(&s) {
@@ -171,6 +281,18 @@ pub fn power_request(text: &str) -> Option<PowerAction> {
     };
     // ("Lock my PC when I leave the room" is a rule for later, not for now.)
     crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_none().then_some(action)
+}
+
+/// The power action Sir asks for, and when, if he names a time ("shut down my PC in half an
+/// hour", "fahr den PC um 23 Uhr herunter").
+pub fn request(text: &str) -> Option<(PowerAction, Option<When>)> {
+    let ahead = crate::later::clause(text).and_then(|found| Some((power_request(&found.rest)?, Some(found.when))));
+    ahead.or_else(|| Some((power_request(text)?, None)))
+}
+
+/// The order put off, as `later` keeps it.
+pub fn put_off(action: PowerAction, when: When) -> Value {
+    when.args(action.order())
 }
 
 /// A whole answer that says yes (the late answer only takes these, not "ok, play music").
@@ -362,6 +484,68 @@ mod tests {
         for t in ["ok play some music", "stop the music", "yes open Spotify", "what's the time?", "restart my PC"] {
             assert_eq!(late_answer(PowerAction::Restart, t), None, "{t}");
         }
+    }
+
+    #[test]
+    fn an_order_for_later_keeps_its_time_and_is_called_off_by_a_clear_no_alone() {
+        for (said, action, when) in [
+            ("Shut down the PC in half an hour", PowerAction::Shutdown, When::In(1800)),
+            ("JAI, turn my PC off in ten minutes please", PowerAction::Shutdown, When::In(600)),
+            ("Fahr den PC in zehn Minuten herunter", PowerAction::Shutdown, When::In(600)),
+            ("Mach den PC in einer halben Stunde aus", PowerAction::Shutdown, When::In(1800)),
+            ("Shut down the PC at 23:00", PowerAction::Shutdown, When::At { hour: 23, minute: 0, either: false, tomorrow: false }),
+            ("Fahr den PC um halb elf herunter", PowerAction::Shutdown, When::At { hour: 10, minute: 30, either: true, tomorrow: false }),
+            ("Starte den PC in zehn Minuten neu", PowerAction::Restart, When::In(600)),
+            ("Restart the PC in five minutes", PowerAction::Restart, When::In(300)),
+            ("Put the PC to sleep in an hour", PowerAction::Sleep, When::In(3600)),
+            ("Lock the PC in five minutes", PowerAction::Lock, When::In(300)),
+        ] {
+            assert_eq!(request(said), Some((action, Some(when))), "{said}");
+        }
+        assert_eq!(request("Shut the PC down"), Some((PowerAction::Shutdown, None)));
+        for said in ["What happens if I shut down the PC in ten minutes?", "Don't shut down the PC in ten minutes", "Cancel the PC shutdown"] {
+            assert_eq!(request(said), None, "{said}");
+        }
+        // Asked first: anything else he says withdraws the question; another time is a new one.
+        let open = |later: Option<When>, planned: bool| Open {
+            action: PowerAction::Shutdown,
+            id: String::new(),
+            closes: Instant::now() + CONFIRM_WINDOW,
+            later: later.map(|when| put_off(PowerAction::Shutdown, when)),
+            planned,
+        };
+        let asked = open(Some(When::In(1800)), false);
+        for (said, means) in [
+            ("Yes", Answer::Yes),
+            ("Shut down the PC in half an hour", Answer::Yes),
+            ("Shut down the PC in ten minutes", Answer::Withdrawn),
+            ("Shut down the PC", Answer::Withdrawn),
+            ("no, don't", Answer::No),
+            ("Play some music", Answer::Withdrawn),
+        ] {
+            assert_eq!(asked.answer(said), means, "{said}");
+        }
+        // Planned and a minute away: what he says of other things does not touch it.
+        let ahead = open(None, true);
+        for (said, means) in [
+            ("Stop the music", Answer::Stays),
+            ("Don't play this song", Answer::Stays),
+            ("Ok play some music", Answer::Stays),
+            ("No", Answer::No),
+            ("JAI, stop", Answer::No),
+            ("Cancel the shutdown", Answer::No),
+            ("Don't shut the PC down", Answer::No),
+            ("Lass den PC an", Answer::No),
+            ("Fahr den PC doch nicht herunter", Answer::No),
+            ("Yes", Answer::Yes),
+            // (The card's two buttons.)
+            ("Yes, confirm.", Answer::Yes),
+            ("No, cancel.", Answer::No),
+            ("Shut down the PC", Answer::Yes),
+        ] {
+            assert_eq!(ahead.answer(said), means, "{said}");
+        }
+        assert_eq!(Open { closes: Instant::now() - Duration::from_secs(1), ..open(None, false) }.answer("Yes"), Answer::Lapsed);
     }
 
     #[test]

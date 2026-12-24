@@ -49,6 +49,8 @@ pub const BLOCK: &str = "kit_later";
 /// How many may wait at once, and how far ahead one may lie.
 const MOST: usize = 20;
 const FARTHEST: i64 = 7 * 86_400;
+/// How long before it is due a shutdown is announced.
+const AHEAD: Span = Span::minutes(1);
 
 // ---------------------------------------------------------------------- the time clause ----
 
@@ -80,7 +82,7 @@ pub struct Clause {
     /// The clause's own words, as words are compared (small letters, no punctuation).
     words: Vec<String>,
     /// It stood first ("in ten minutes show the briefing"): everything after it is put off.
-    leads: bool,
+    pub leads: bool,
 }
 
 const NUMBER: &str = r"\d{1,3}|a|an|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty five|twenty|thirty|forty five|forty|fifty|sixty|ninety|ein|eine|einer|einem|einen|zwei|drei|vier|fünf|sechs|sieben|acht|neun|zehn|elf|zwölf|fünfzehn|fünfundzwanzig|zwanzig|dreißig|fünfundvierzig|vierzig|fünfzig|sechzig|neunzig";
@@ -280,7 +282,15 @@ impl When {
         }
     }
 
-    fn args(self, order: &str) -> Value {
+    /// "in 30 minutes", "at 23:00": as he asks about it.
+    pub fn told(self, now: DateTime<Local>) -> Option<String> {
+        Some(match self {
+            When::In(secs) => format!("in {}", span_words(secs)),
+            When::At { .. } => format!("at {}", clock(self.due(now)?, now)),
+        })
+    }
+
+    pub fn args(self, order: &str) -> Value {
         match self {
             When::In(secs) => json!({"action": "set", "order": order, "in_s": secs}),
             When::At { hour, minute, either, tomorrow } => json!({"action": "set", "order": order, "at": format!("{hour:02}:{minute:02}"), "either": either, "tomorrow": tomorrow}),
@@ -318,7 +328,7 @@ const COURTESY: &[&str] = &["please", "bitte", "sir", "jai", "jay", "thanks", "d
 /// What a German sentence may put between its verb and the clause ("zeig mir um 18:30 …").
 const AFTER_THE_VERB: &[&str] = &["mir", "mal", "uns", "dir", "bitte", "doch"];
 /// The part of a German verb that stands last ("mach das Board in zehn Minuten zu").
-const LAST_PART: &[&str] = &["aus", "an", "auf", "zu", "ab", "ein", "weg", "leiser", "lauter", "hoch", "runter", "stumm", "her"];
+const LAST_PART: &[&str] = &["aus", "an", "auf", "zu", "ab", "ein", "weg", "leiser", "lauter", "hoch", "runter", "herunter", "neu", "weiter", "stumm", "her"];
 /// The longest a clause is, in words ("tomorrow morning at a quarter past six").
 const LONGEST: usize = 8;
 
@@ -550,8 +560,10 @@ fn swallowed(tool: &str, args: &Value, clause: &[String]) -> bool {
     }
     let holds = |value: &str| {
         let words = crate::ear::words(value);
+        // ("Mach um 22 Uhr die Musik aus" is read as "22 Uhr die Musik", closed: its "um" went to the verb.)
+        let begins = clause.len() > 1 && words.len() >= clause.len() && words.starts_with(&clause[1..]);
         // (A song of his that is really called that is what he asked for.)
-        words.windows(clause.len()).any(|window| window == clause) && !(tool == "control_music" && crate::music::quick_lookup(value).is_some())
+        (begins || words.windows(clause.len()).any(|window| window == clause)) && !(tool == "control_music" && crate::music::quick_lookup(value).is_some())
     };
     keys.iter().any(|key| match &args[*key] {
         Value::String(value) => holds(value),
@@ -707,6 +719,10 @@ pub fn command(s: &str) -> Option<Value> {
     if CANCEL_ALL.is_match(s) {
         return Some(json!({"action": "cancel", "which": "all"}));
     }
+    // ("Cancel the shutdown", "leave the PC on": what is planned for the PC itself.)
+    if crate::system_power::calls_off_plan(s) && waiting(|w| w.planned.iter().any(|p| p.power.is_some())) {
+        return Some(json!({"action": "cancel", "which": "power"}));
+    }
     if let Some(c) = CANCEL_NTH.captures(s) {
         // "The second one" is one of these only while their list is fresh in his mind (it
         // was just read out, or one was just put off); "the second scheduled order" always.
@@ -741,9 +757,16 @@ struct Planned {
     /// An order carried out for a while ("make the HUD red for an hour"): the way back that is
     /// due, and the interface as the order made it (`hold`). Held while he runs, never stored.
     back: Option<Box<(crate::undo::Step, crate::interface::InterfaceSettings)>>,
+    /// It is for the PC itself ("shut down the PC at 23:00").
+    power: Option<crate::system_power::PowerAction>,
 }
 
 impl Planned {
+    /// When he begins with it: what ends what Sir does at the PC is announced a minute ahead.
+    fn begins(&self) -> DateTime<Local> {
+        if self.power.is_some_and(|action| action.is_announced()) { self.due - AHEAD } else { self.due }
+    }
+
     /// What is due, as a list tells it.
     fn told(&self) -> String {
         if self.back.is_some() {
@@ -828,7 +851,7 @@ fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(DateTi
             continue;
         }
         match entry {
-            Some((order, due)) if due > now => ahead.push(Planned { key, due, order: order.to_string(), back: None }),
+            Some((order, due)) if due > now => ahead.push(Planned { key, due, order: order.to_string(), back: None, power: crate::system_power::power_request(order) }),
             Some((order, due)) => {
                 crate::kit::remove(KIND, &key);
                 missed.push((due, order.to_string()));
@@ -875,10 +898,10 @@ fn missed_line(missed: &[(DateTime<Local>, String)]) -> Option<String> {
 /// The orders that are due now, in the order they fall due: taken out of the store, to be
 /// carried out as if Sir had just said them (`Jai::run_put_off`). Those that fell due while the
 /// PC slept are not carried out late, as those of a restart are not: what he says of them.
-pub fn fall_due(now: DateTime<Local>) -> (Vec<String>, Option<String>) {
-    let (missed, due): (Vec<Planned>, Vec<Planned>) = take_due(now, false).into_iter().partition(|p| now - p.due > Span::minutes(5));
-    let missed: Vec<_> = missed.into_iter().map(|p| (p.due, p.order)).collect();
-    (due.into_iter().map(|p| p.order).collect(), missed_line(&missed))
+/// What shuts the PC down, restarts it or puts it to sleep comes a minute early (`begins`).
+pub fn fall_due(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Option<String>) {
+    let (missed, due): (Vec<_>, Vec<_>) = take_due(now, false).into_iter().map(|p| (p.due, p.order)).partition(|(due, _)| now - *due > Span::minutes(5));
+    (due, missed_line(&missed))
 }
 
 /// The orders whose time is over ("make the HUD red for an hour"): each with its way back and
@@ -896,10 +919,10 @@ pub fn backs_due(now: DateTime<Local>) -> Vec<(String, crate::undo::Step, crate:
 /// What is due now of the orders (`backs`: false) or of the ends of orders (true): taken out.
 fn take_due(now: DateTime<Local>, backs: bool) -> Vec<Planned> {
     let due: Vec<Planned> = waiting(|w| {
-        if w.planned.first().is_none_or(|next| next.due > now) {
+        if w.planned.first().is_none_or(|next| next.due - AHEAD > now) {
             return Vec::new();
         }
-        let (due, ahead): (Vec<Planned>, Vec<Planned>) = w.planned.drain(..).partition(|p| p.due <= now && p.back.is_some() == backs);
+        let (due, ahead): (Vec<Planned>, Vec<Planned>) = w.planned.drain(..).partition(|p| p.back.is_some() == backs && p.begins() <= now);
         w.planned = ahead;
         due
     });
@@ -956,7 +979,7 @@ pub(crate) fn clock(due: DateTime<Local>, now: DateTime<Local>) -> String {
 
 fn list_text(planned: &[Planned], now: DateTime<Local>) -> String {
     let lines: Vec<String> = planned.iter().enumerate().map(|(k, p)| format!("{}.  {}  \u{00B7}  {}", k + 1, clock(p.due, now), p.told())).collect();
-    format!("{}\n\n\"Cancel the second one\" drops one of them, \"cancel everything scheduled\" all.", lines.join("\n"))
+    lines.join("\n")
 }
 
 /// The block on the board follows what waits, while it is up.
@@ -999,7 +1022,7 @@ async fn hold(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, S
         return Err("That is nothing I could take back by myself, Sir.".to_string());
     }
     if waiting(|w| w.planned.len()) >= MOST {
-        return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep. \"Cancel everything scheduled\" makes room."));
+        return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep."));
     }
     let before = ctx.snapshot();
     let outcome = Box::pin(ctx.execute(&tool, &call)).await;
@@ -1024,7 +1047,7 @@ fn keep_back(order: &str, secs: i64, step: crate::undo::Step, made: crate::inter
     let key = crate::kit::stamp();
     crate::kit::put(KIND, &key, &json!({"order": order, "due_ms": due.timestamp_millis(), "back": true}))?;
     waiting(|w| {
-        w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: Some(Box::new((step, made))) });
+        w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: Some(Box::new((step, made))), power: None });
         w.planned.sort_by_key(|p| p.due);
         w.last_set = Some((key, Instant::now()));
     });
@@ -1057,12 +1080,13 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
             let when = When::of_args(args).ok_or("I did not catch when, Sir.")?;
             let due = when.due(now).ok_or("I did not catch when, Sir.")?;
             if waiting(|w| w.planned.len()) >= MOST {
-                return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep. \"Cancel everything scheduled\" makes room."));
+                return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep."));
             }
             let key = crate::kit::stamp();
             crate::kit::put(KIND, &key, &json!({"order": order, "due_ms": due.timestamp_millis()}))?;
+            let power = crate::system_power::power_request(order);
             waiting(|w| {
-                w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: None });
+                w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: None, power });
                 w.planned.sort_by_key(|p| p.due);
                 w.last_set = Some((key, Instant::now()));
             });
@@ -1079,6 +1103,8 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
                 let planned = &w.planned;
                 let gone: Vec<Planned> = if args["which"] == "all" {
                     planned.clone()
+                } else if args["which"] == "power" {
+                    planned.iter().filter(|p| p.power.is_some()).cloned().collect()
                 } else if args["which"] == "last" {
                     // (The one put off last, not the one that is due last.)
                     planned.iter().max_by(|a, b| a.key.cmp(&b.key)).cloned().into_iter().collect()
@@ -1097,7 +1123,7 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
                 return Err("Nothing is scheduled, Sir.".to_string());
             }
             if gone.is_empty() {
-                return Err("I have no such order waiting, Sir. \"What is scheduled\" tells you the ones I have.".to_string());
+                return Err("I have no such order waiting, Sir.".to_string());
             }
             for p in &gone {
                 crate::kit::remove(KIND, &p.key);
@@ -1391,7 +1417,8 @@ mod tests {
         run_at(&json!({"action": "set", "order": "Play music", "in_s": 60}), now).unwrap();
         run_at(&json!({"action": "set", "order": "close the board", "in_s": 3600}), now).unwrap();
         assert_eq!(fall_due(now + Span::seconds(59)), (vec![], None));
-        assert_eq!(fall_due(now + Span::seconds(121)), (vec!["Play music".to_string(), "open the mixer".to_string()], None));
+        let orders = |(due, told): (Vec<(DateTime<Local>, String)>, Option<String>)| (due.into_iter().map(|(_, order)| order).collect::<Vec<_>>(), told);
+        assert_eq!(orders(fall_due(now + Span::seconds(121))), (vec!["Play music".to_string(), "open the mixer".to_string()], None));
         assert_eq!(fall_due(now + Span::seconds(122)), (vec![], None), "each falls due once");
         assert_eq!((planned().len(), crate::kit::list(KIND).len()), (1, 1));
         // The PC slept past its time: told, not carried out.
@@ -1401,6 +1428,25 @@ mod tests {
         assert!(run_at(&json!({"action": "set", "order": "", "in_s": 60}), now).is_err() && run_at(&json!({"action": "set", "order": "pause"}), now).is_err());
         forget_all();
         crate::kit::close_text(BLOCK);
+    }
+
+    /// The PC's own end is announced: it falls due a minute early, the lock on time.
+    #[test]
+    fn a_planned_shutdown_comes_a_minute_early_and_is_called_off_by_name() {
+        let _dock = crate::hud_dock::test_lock();
+        let _kit = crate::kit::test_lock();
+        forget_all();
+        let now = at(22, 0);
+        let shutdown = crate::system_power::put_off(crate::system_power::PowerAction::Shutdown, When::In(1800));
+        assert!(run_at(&shutdown, now).unwrap().contains("22:30: Shut down the PC"));
+        assert!(command("cancel the shutdown").is_some_and(|args| run_at(&args, now).unwrap().contains("Cancelled, Sir: Shut down the PC at 22:30.")));
+        assert_eq!((command("cancel the shutdown"), command("leave the pc on")), (None, None), "nothing of the kind is planned");
+        run_at(&shutdown, now).unwrap();
+        run_at(&crate::system_power::put_off(crate::system_power::PowerAction::Lock, When::In(1800)), now).unwrap();
+        assert_eq!(fall_due(at(22, 28)), (vec![], None));
+        assert_eq!(fall_due(at(22, 29)), (vec![(at(22, 30), "Shut down the PC".to_string())], None));
+        assert_eq!(fall_due(at(22, 30)), (vec![(at(22, 30), "Lock the PC".to_string())], None));
+        forget_all();
     }
 
     #[test]

@@ -153,6 +153,31 @@ pub fn tesseract_lines(image: &[u8]) -> Result<Vec<(String, [f32; 4])>, String> 
     run_tesseract(image, true).map(|tsv| tsv_lines(&tsv))
 }
 
+/// The same of a piece of the screen, its small words too: tesseract reads letters of thirteen
+/// pixels well when they are twice as large.
+#[cfg(not(windows))]
+pub fn lines(picture: &image::RgbaImage) -> Result<Vec<(String, [f32; 4])>, String> {
+    let (w, h) = picture.dimensions();
+    let k = if w > 2400 { 1 } else { 2 };
+    let grey = image::imageops::resize(&image::imageops::grayscale(picture), w * k, h * k, image::imageops::FilterType::CatmullRom);
+    Ok(tesseract_lines(&pgm(&grey))?.into_iter().map(|(text, place)| (text, place.map(|v| v / k as f32))).collect())
+}
+
+/// A picture as tesseract takes it with the least work: grey, and nothing packed.
+#[cfg(not(windows))]
+pub fn pgm(grey: &image::GrayImage) -> Vec<u8> {
+    let mut out = format!("P5\n{} {}\n255\n", grey.width(), grey.height()).into_bytes();
+    out.extend_from_slice(grey);
+    out
+}
+
+#[cfg(windows)]
+pub fn lines(picture: &image::RgbaImage) -> Result<Vec<(String, [f32; 4])>, String> {
+    let mut bgra = picture.as_raw().clone();
+    bgra.chunks_exact_mut(4).for_each(|px| px.swap(0, 2));
+    native::lines(&bgra, picture.width(), picture.height())
+}
+
 /// Tesseract's TSV (one row a word: level 5, its block, paragraph and line, its box, its
 /// confidence and its text) as lines; words it is unsure of (under 30 of 100) are left out.
 #[cfg(any(not(windows), test))]
@@ -210,10 +235,7 @@ fn run_tesseract(image: &[u8], tsv: bool) -> Result<String, String> {
 /// OCR of a screenshot from KWin.
 #[cfg(not(windows))]
 pub fn ocr_shot(shot: &crate::kde::Shot) -> Result<String, String> {
-    let image = crate::kde::screenshot(shot)?;
-    let mut png = std::io::Cursor::new(Vec::new());
-    image.write_to(&mut png, image::ImageFormat::Png).map_err(|e| e.to_string())?;
-    tesseract(&png.into_inner())
+    tesseract(&pgm(&image::imageops::grayscale(&crate::kde::screenshot(shot)?)))
 }
 
 #[cfg(windows)]
@@ -359,6 +381,7 @@ pub async fn inspect(args: &serde_json::Value, foreground: Option<isize>) -> Res
     match mode.as_str() {
         "selection" | "selected" | "highlighted" | "selected_text" | "selection_text" => selection(foreground).await,
         "clipboard" | "copied" => crate::clipboard::tool(&serde_json::json!({ "action": "read" })).await,
+        "copy_that" => crate::room_camera::copy_words().await,
         "copy_text" | "copy" => copy_text(monitor).await,
         "active_window" | "window" | "app" if monitor.is_none() => read(Scope::ActiveWindow).await,
         _ => match monitor {

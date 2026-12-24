@@ -1072,8 +1072,15 @@ static LIST_REMINDERS: LazyLock<Regex> = LazyLock::new(|| {
 static CANCEL_REMINDERS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?reminders?(?:\s+(?:about|for|to)\s+(.+))?$|^(?:lösche|lösch|entferne)\s+(?:alle\s+)?(?:meine\s+)?erinnerung(?:en)?$")
 });
+/// "Set a timer for ten minutes", "an hour and a half timer", "Pizzatimer auf eine Viertelstunde",
+/// "timer 5 minutes for the pasta": how long is read by `span_in`, which has to take all of it.
 static TIMER: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:set|start|create|make)\s+(?:a\s+|an\s+)?)?(?:(?P<n1>[a-z]+)\s+)?(?:timer|countdown)\s+(?:for\s+|of\s+)?(\d+|a|an|one|two|three|four|five|ten|fifteen|twenty|thirty|forty|fifty|sixty)\s+(seconds?|minutes?|mins?|hours?)$|^(?:(?:set|start)\s+)?(?:a\s+|an\s+)?(\d+)[\s-]*(second|minute|min|hour)s?\s+(?:(?P<n2>[a-z]+)\s+)?(?:timer|countdown)$|^(?:stell|stelle|starte|start)\s+(?:einen\s+|ein\s+)?(?:(?P<n3>[a-zäöüß]+?)[\s-]?)?(?:timer|countdown)\s+(?:auf|für|fuer|von)\s+(\d+|eine|einen|zwei|drei|fünf|zehn|fünfzehn|zwanzig|dreißig)\s+(sekunden?|minuten?|stunden?)$|^timer\s+(\d+)\s+(sekunden?|minuten?|stunden?|seconds?|minutes?)$")
+    const SET: &str = r"(?:(?:set|start|create|make|give|stell|stelle|starte)\s+(?:me\s+|mir\s+)?)?(?:(?:a|an|the|my|another|ein|einen|den|meinen|noch einen)\s+)?";
+    const FOR: &str = r"(?:\s+(?:for|für|fuer)\s+(?:the\s+|my\s+|some\s+|die\s+|den\s+|das\s+|meine\s+|meinen\s+|mein\s+)?(?P<n4>[a-zäöüß]+))?";
+    re(&format!(
+        r"^{SET}(?:(?P<n1>[a-zäöüß]+?)[\s-]?)?(?:timer|countdown)(?:\s+(?:for|of|with|auf|für|fuer|von|mit))?\s+(?P<s1>.+?){FOR}$|^{SET}(?P<s2>.+?)\s+(?:(?P<n2>[a-zäöüß]+?)[\s-]?)?(?:timer|countdown){FOR2}$",
+        FOR2 = FOR.replace("n4", "n5"),
+    ))
 });
 static FOCUS_START: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:start|engage|enter|activate|begin|turn on|switch to|starte|aktiviere)\s+)?(?:a\s+|the\s+|den\s+)?(?:focus|deep work|fokus|konzentration)(?:\s*(?:mode|session|time|modus|zeit))?(?:\s+(?:for|für)\s+(\d+)\s*(?:minutes?|mins?|minuten?))?$|^(?:i need to|let me|ich muss mich)\s+(?:focus|konzentrieren)(?:\s+for\s+(\d+)\s*minutes)?$|^(?:i cant|i cannot|i can not)\s+(?:focus|concentrate)(?:\s+(?:at all|anymore|right now))?$|^(?:(?:its |it is )?time to |let me |lets |i need to |i have to |gotta )?lock in(?:\s+(?:mode|now|time))?$|^i need to concentrate$|^ich kann mich nicht konzentrieren$")
@@ -1191,55 +1198,38 @@ pub(crate) fn spoken_level(words: &str) -> Option<u64> {
     }
 }
 
-/// Small numbers spoken as words, for timers.
-fn small_number(word: &str) -> Option<f64> {
-    Some(match word {
-        "a" | "an" | "one" | "eine" | "einen" => 1.0,
-        "two" | "zwei" => 2.0,
-        "three" | "drei" => 3.0,
-        "four" => 4.0,
-        "five" | "fünf" => 5.0,
-        "ten" | "zehn" => 10.0,
-        "fifteen" | "fünfzehn" => 15.0,
-        "twenty" | "zwanzig" => 20.0,
-        "thirty" | "dreißig" => 30.0,
-        "forty" => 40.0,
-        "fifty" => 50.0,
-        "sixty" => 60.0,
-        n => return n.parse().ok(),
-    })
-}
-
 /// "Set a timer for 5 minutes" → a countdown widget.
 fn timer_command(s: &str) -> Option<Value> {
     let c = TIMER.captures(s)?;
-    // "a 10 minute pasta timer", "stell einen Nudeltimer auf 10 Minuten": the timer's own name.
-    let named = ["n1", "n2", "n3"].iter().find_map(|n| c.name(n)).filter(|n| !matches!(n.as_str(), "a" | "an" | "the" | "my" | "new" | "another" | "kitchen" | "egg" | "countdown" | "den" | "der" | "die" | "das" | "ein" | "einen" | "mein" | "meinen" | "neuen"));
-    let groups: Vec<&str> = c.iter().skip(1).flatten().filter(|m| !["n1", "n2", "n3"].iter().any(|n| c.name(n).is_some_and(|g| g.range() == m.range()))).map(|m| m.as_str()).collect();
-    let (n, unit) = (small_number(groups.first()?)?, *groups.get(1)?);
-    let secs = n * if unit.starts_with("sec") || unit.starts_with("sek") {
-        1.0
-    } else if unit.starts_with('h') || unit.starts_with("stunde") {
-        3600.0
-    } else {
-        60.0
+    // ("A 90-minute timer": the unit may have been taken for the timer's name.)
+    let of = |span: &str| {
+        let words: Vec<&str> = span.split([' ', '-']).filter(|w| !w.is_empty()).collect();
+        crate::listening_lock::span_in(&words).filter(|(_, at)| *at == (0..words.len())).map(|(span, _)| span.as_secs())
     };
-    let label = match secs as u64 {
+    let said = c.name("s1").or(c.name("s2"))?.as_str();
+    let name = |n: &str| c.name(n).map(|n| n.as_str());
+    let (secs, named) = match of(said) {
+        Some(secs) => (secs, ["n1", "n2", "n4", "n5"].into_iter().find_map(name)),
+        None => (of(&format!("{said} {}", name("n2")?))?, name("n5")),
+    };
+    // "a 10 minute pasta timer", "stell einen Nudeltimer auf 10 Minuten": the timer's own name.
+    let named = named.filter(|n| !matches!(*n, "a" | "an" | "the" | "my" | "new" | "another" | "kitchen" | "egg" | "countdown" | "der" | "die" | "das" | "neuen" | "me" | "mich" | "now" | "it"));
+    let label = match secs {
         s if s < 60 => format!("{s} second timer"),
         s if s % 3600 == 0 => format!("{} hour timer", s / 3600),
         s if s % 60 == 0 => format!("{} minute timer", s / 60),
         s => format!("{s} second timer"),
     };
     let (id, label) = match named {
-        Some(name) => (format!("timer_{}", name.as_str()), format!("{} timer", name.as_str())),
-        None => (format!("timer_{}", secs as u64), label),
+        Some(name) => (format!("timer_{name}"), format!("{name} timer")),
+        None => (format!("timer_{secs}"), label),
     };
     Some(json!({
         "id": id,
         "type": "CountdownOrStopwatch",
         "title": label,
         "mode": "countdown",
-        "duration_secs": secs,
+        "duration_secs": secs as f64,
         "running": true,
         "elapsed_ms": 0,
         "alerted": false,
@@ -3401,7 +3391,7 @@ fn how_or_whether(text: &str) -> Option<String> {
     // The PC's power is the brain's double-checked dialogue, never a tool call: the same answer,
     // with what follows the order (2026-11-07 "Should I restart my PC?" reached the model, which
     // asked when to schedule it).
-    if let Some(action) = crate::system_power::power_request(&order) {
+    if let Some((action, _)) = crate::system_power::request(&order) {
         return Some(match asked {
             Asked::How => {
                 let mut letters = order.trim().chars();
@@ -6983,9 +6973,27 @@ mod tests {
             ("Set the timer for 5 minutes", "timer_300", "5 minute timer", 300.0),
             ("Stell den Timer auf 2 Minuten", "timer_120", "2 minute timer", 120.0),
             ("set an egg timer for 4 minutes", "timer_240", "4 minute timer", 240.0),
+            ("Set a timer for 10 minutes for the pasta", "timer_pasta", "pasta timer", 600.0),
+            ("Timer 5 Minuten für die Pizza", "timer_pizza", "pizza timer", 300.0),
+            ("Set a 90 second timer", "timer_90", "90 second timer", 90.0),
+            ("Set a 45-minute timer", "timer_2700", "45 minute timer", 2700.0),
+            ("Set a timer for an hour and a half", "timer_5400", "90 minute timer", 5400.0),
+            ("two and a half hour timer", "timer_9000", "150 minute timer", 9000.0),
+            ("Set a timer for 1 hour 20 minutes", "timer_4800", "80 minute timer", 4800.0),
+            ("Set a timer for one minute thirty", "timer_90", "90 second timer", 90.0),
+            ("Timer for ninety seconds", "timer_90", "90 second timer", 90.0),
+            ("Set a timer for a quarter of an hour", "timer_900", "15 minute timer", 900.0),
+            ("Timer auf eineinhalb Stunden", "timer_5400", "90 minute timer", 5400.0),
+            ("Stell einen Timer auf anderthalb Stunden", "timer_5400", "90 minute timer", 5400.0),
+            ("Timer auf eine Viertelstunde", "timer_900", "15 minute timer", 900.0),
+            ("Stell einen Timer auf eine Dreiviertelstunde", "timer_2700", "45 minute timer", 2700.0),
+            ("Stell einen Timer auf eine halbe Stunde", "timer_1800", "30 minute timer", 1800.0),
         ] {
             let t = tool(said).unwrap_or_else(|| panic!("{said}")).1;
             assert_eq!((t["id"].as_str(), t["title"].as_str(), t["duration_secs"].as_f64()), (Some(id), Some(title), Some(secs)), "{said}");
+        }
+        for said in ["Cancel the 5 minute timer", "How long is left on the timer", "Set a timer", "Set a timer for the pasta", "Set a timer for my birthday"] {
+            assert!(tool(said).is_none_or(|(_, args)| args["duration_secs"].is_null()), "{said}");
         }
         assert_eq!(tool("Focus mode for 45 minutes").unwrap().1, json!({"action": "start", "minutes": 45.0}));
         assert_eq!(tool("Engage focus mode").unwrap().1["minutes"], 25.0);

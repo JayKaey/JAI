@@ -17,7 +17,7 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 
 ## Try saying
 
-- “Jay, set a timer for ten minutes.”
+- “Jay, set a timer for ten minutes for the pasta” or “Jay, shut down the PC in half an hour.” [He asks once and keeps the time](GUIDE.md#pc-power).
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.
   [Thirteen rock shows](GUIDE.md#thirteen-rock-shows) include the CRT in Money for Nothing and the train in Crazy Train,
@@ -28,7 +28,7 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, let me draw on my screen.” [Draw with light](GUIDE.md#the-light-pen) over whatever it shows, by hand or mouse. Rest at the end of a line, a circle or a box, and it is put right.
 - “Jay, open smart home.” [Connect a Shelly, WLED or Home Assistant](GUIDE.md#smart-home), then try “Jay, turn on the desk lamp.”
 - “Jay, start watching.” [He sees you through your webcam](GUIDE.md#room-camera), with no window open, until you say “Jay, stop watching me.” Then ask “How many fingers am I holding up?”, “What do I have in my hand?” or “Was anyone in my room?”
-- Raise your open hand and [steer the PC with it](GUIDE.md#your-hand-on-the-pc): move the pointer, click, scroll, pick up a window and pull it bigger, [turn a hologram in the air](GUIDE.md#holograms-in-your-hand) or say [“put that over there”](GUIDE.md#that-and-there). [Show him your screens once](GUIDE.md#where-your-finger-points), and the pointer goes where you point. Every gesture is [yours to change](GUIDE.md#gestures-of-your-own), and “Jay, when I make a fist, open Spotify” adds one.
+- Raise your open hand and [steer the PC with it](GUIDE.md#your-hand-on-the-pc): move the pointer, click, scroll, pick up a window and pull it bigger, [turn a hologram in the air](GUIDE.md#holograms-in-your-hand) or say [“put that over there”](GUIDE.md#that-and-there) and [“translate that”](GUIDE.md#words-where-you-point). [Show him your screens once](GUIDE.md#where-your-finger-points), and the pointer goes where you point. Every gesture is [yours to change](GUIDE.md#gestures-of-your-own), and “Jay, when I make a fist, open Spotify” adds one.
 - “Jay, show me where my mouse is.” He marks it on the clearest camera. Ask “Where did you last see my mouse?” to check his memory.
 - [Import a private voice](GUIDE.md#private-voice) for spoken replies on your PC.
 - “Jay, it's time to go to bed.” He can close Party Lyrics and quiet active media.

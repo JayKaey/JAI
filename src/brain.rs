@@ -673,9 +673,9 @@ struct BrainInner {
     /// "Can you create a new event?" was answered with "What is it called, and when is it?": the
     /// title known so far, and when JAI asked.
     calendar_pending: StdMutex<Option<(Option<String>, Instant)>>,
-    /// "Shut down my PC" was answered with "please confirm": the action, when JAI asked, and
-    /// the confirmation card's id.
-    power_pending: StdMutex<Option<(crate::system_power::PowerAction, Instant, String)>>,
+    /// "Shut down my PC" was answered with "please confirm", or a shutdown Sir planned is a
+    /// minute away.
+    power_pending: StdMutex<Option<crate::system_power::Open>>,
     /// The shutdown / restart question that lapsed or was passed over, and when: a late "yes"
     /// is told so instead of reaching the model (which offered to restart on its own).
     power_lapsed: StdMutex<Option<(crate::system_power::PowerAction, Instant)>>,
@@ -1197,9 +1197,13 @@ impl Brain {
         // "Set the theme to Arc Cyan, move the orb to the top right and open my schedule": every
         // clause a command of its own. Planned before any single parser takes the sentence for
         // its first clause. (Privacy clauses are the dispatcher's; it sends the rest.)
-        let compound: Option<Vec<crate::compound_planner::Call>> = crate::compound_planner::plan(&text, &crate::intent_engine::ReflexContext::live())
-            .filter(|plan| plan.privacy.is_none() && plan.calls.len() >= 2 && selection_answer.is_none() && put_off.is_none())
-            .map(|plan| plan.calls);
+        // (With the PC's power among them, that one comes last: its words.)
+        let ctx = crate::intent_engine::ReflexContext::live();
+        let compound: Option<(Vec<crate::compound_planner::Call>, Option<String>)> = crate::compound_planner::plan(&text, &ctx)
+            .filter(|plan| plan.privacy.is_none() && plan.calls.len() >= 2)
+            .map(|plan| (plan.calls, None))
+            .or_else(|| crate::compound_planner::before_the_power(&text, &ctx).map(|(calls, power)| (calls, Some(power))))
+            .filter(|_| selection_answer.is_none() && put_off.is_none());
         // Integration questions go to their tool deterministically ("what classes do I have
         // tomorrow", "any new emails", "yes" to "shall I check your timetable?").
         let mut routed: Option<Route> = None;
@@ -1508,9 +1512,14 @@ impl Brain {
         } else if let Some(intent) = fast_intent {
             model_used = "instant".to_string();
             interrupted = self.fast_path(intent, &text, &mut st).await;
-        } else if let Some(steps) = compound {
+        } else if let Some((steps, power)) = compound {
             model_used = "instant".to_string();
-            interrupted = self.fast_path_compound(steps, &text, &mut st).await;
+            let stopped = self.fast_path_compound(steps, &text, &mut st).await;
+            let power = power.filter(|_| !stopped).and_then(|said| Some((self.power_dialogue(&said, events)?, said)));
+            interrupted = match power {
+                Some((intent, said)) => self.fast_path(intent, &said, &mut st).await,
+                None => stopped,
+            };
         } else {
             // An order he does not know (it begins like one, and no rule of his reads it): the
             // closest ones he does know are offered at once, on the board and beside the
@@ -1738,7 +1747,7 @@ impl Brain {
             return false;
         }
         // An open shutdown question takes "stop" / "no" as its answer.
-        if self.power_pending().is_some() {
+        if self.power_pending() {
             return false;
         }
         let text = crate::typos::normalize_user_input_typos(req.text.trim());
@@ -1746,7 +1755,7 @@ impl Brain {
         let ctx = ReflexContext::live();
         // Several commands in one sentence are the full turn's: one reflex must not take the
         // sentence for itself and drop the others.
-        if crate::compound_planner::plan(&text, &ctx).is_some() {
+        if crate::compound_planner::plan(&text, &ctx).is_some() || crate::compound_planner::before_the_power(&text, &ctx).is_some() {
             return false;
         }
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
@@ -1839,24 +1848,35 @@ impl Brain {
         }
     }
 
-    /// The open shutdown / restart question, if it has not timed out.
-    fn power_pending(&self) -> Option<crate::system_power::PowerAction> {
+    /// Whether a shutdown / restart question is open.
+    fn power_pending(&self) -> bool {
         let pending = self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner());
-        pending.as_ref().filter(|(_, asked, _)| asked.elapsed() <= crate::system_power::CONFIRM_WINDOW).map(|(action, _, _)| *action)
+        pending.as_ref().is_some_and(|open| Instant::now() <= open.closes)
     }
 
     /// The HUD's `[ Confirm PC Shutdown ]` / `[ Cancel ]` buttons: the words that answer the open
     /// question, or None when the card no longer belongs to it (answered or timed out).
     pub fn power_card_answer(&self, id: &str, confirm: bool) -> Option<&'static str> {
         let pending = self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner());
-        pending.as_ref().filter(|(_, asked, pid)| pid == id && asked.elapsed() <= crate::system_power::CONFIRM_WINDOW)?;
+        pending.as_ref().filter(|open| open.id == id && Instant::now() <= open.closes)?;
         Some(if confirm { "Yes, confirm." } else { "No, cancel." })
+    }
+
+    /// What Sir planned for his PC is `left` away (`Jai::announce_power`): "no" calls it off,
+    /// "yes" does not wait, and nothing else he says touches it. Its card's id.
+    pub fn power_ahead(&self, action: crate::system_power::PowerAction, left: Duration) -> String {
+        let id = uuid::Uuid::new_v4().to_string();
+        // (A little longer than it takes: its own end answers it with a yes.)
+        let closes = Instant::now() + left + Duration::from_secs(20);
+        *self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::system_power::Open { action, id: id.clone(), closes, later: None, planned: true });
+        id
     }
 
     /// The shutdown / restart double-check. "Shut down my PC" (or "restart", "fahre meinen PC
     /// herunter") asks first and shows the confirmation card; within 30 s "yes" / "confirm" /
     /// "mach es" carries it out after the goodbye, "no" / "cancel" / "stop" / "abbrechen" aborts
-    /// it, and anything else withdraws the question. Sleep and lock run at once.
+    /// it, and anything else withdraws the question. Sleep and lock run at once. With a time
+    /// ("… in half an hour") the yes plans it (`later`), and sleep and lock are planned unasked.
     fn power_dialogue(&self, text: &str, events: &UnboundedSender<BrainEvent>) -> Option<Intent> {
         use crate::system_power::{self as power, PowerAction};
         let card = |id: &str, action: PowerAction, status: &str| {
@@ -1877,31 +1897,41 @@ impl Brain {
             }
         }
         let mut pending = self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((action, asked, id)) = pending.clone() {
-            *pending = None;
-            if asked.elapsed() > power::CONFIRM_WINDOW {
-                card(&id, action, "expired");
-                lapse(action);
-                if let Some(line) = power::late_answer(action, text) {
-                    return Some(Intent::Answer(line));
+        if let Some(open) = pending.take() {
+            let action = open.action;
+            match open.answer(text) {
+                power::Answer::Lapsed => {
+                    card(&open.id, action, "expired");
+                    lapse(action);
+                    if let Some(line) = power::late_answer(action, text) {
+                        return Some(Intent::Answer(line));
+                    }
                 }
-            } else if power::is_cancellation(text) {
-                info!("[POWER] '{text}' cancels the PC {}", action.id());
-                card(&id, action, "cancelled");
-                return Some(Intent::Answer(action.aborted().into()));
-            } else if power::is_confirmation(text) || power::power_request(text) == Some(action) {
-                // (The order said again counts: he warned once, and does not lecture twice.)
-                info!("[POWER] '{text}' confirms the PC {}: running it in {} ms", action.id(), power::FAREWELL_DELAY.as_millis());
-                card(&id, action, "confirmed");
-                self.schedule_power(action, events.clone());
-                return Some(Intent::Answer(action.farewell().into()));
-            } else {
-                info!("[POWER] '{text}' moves on; the PC {} question is withdrawn", action.id());
-                card(&id, action, "cancelled");
-                lapse(action);
+                power::Answer::No => {
+                    info!("[POWER] '{text}' cancels the PC {}", action.id());
+                    card(&open.id, action, "cancelled");
+                    return Some(Intent::Answer(action.aborted().into()));
+                }
+                power::Answer::Yes => {
+                    if let Some(args) = open.later {
+                        info!("[POWER] '{text}' plans the PC {}: {args}", action.id());
+                        card(&open.id, action, "planned");
+                        return Some(Intent::Tool { name: crate::later::TOOL, args });
+                    }
+                    info!("[POWER] '{text}' confirms the PC {}: running it in {} ms", action.id(), power::FAREWELL_DELAY.as_millis());
+                    card(&open.id, action, "confirmed");
+                    self.schedule_power(action, events.clone());
+                    return Some(Intent::Answer(action.farewell().into()));
+                }
+                power::Answer::Stays => *pending = Some(open),
+                power::Answer::Withdrawn => {
+                    info!("[POWER] '{text}' moves on; the PC {} question is withdrawn", action.id());
+                    card(&open.id, action, "cancelled");
+                    lapse(action);
+                }
             }
         }
-        let action = power::power_request(text)?;
+        let (action, when) = power::request(text)?;
         // (Someone else, or whoever sits at another PC of Sir's: only what Sir allowed them.)
         let allowed = match self.inner.tools.caller.guest() {
             Some(name) => crate::accounts::get(&self.inner.config.read(|c| c.memory_db_path.clone()), name).is_some_and(|a| a.here.allows(crate::accounts::POWER)),
@@ -1911,19 +1941,23 @@ impl Brain {
             info!("[POWER] '{text}' for {:?}: not allowed", self.inner.tools.caller);
             return Some(Intent::Answer(crate::admin::NOT_YOURS.into()));
         }
+        let later = when.map(|when| power::put_off(action, when));
         if !action.needs_confirmation() {
-            info!("[POWER] '{text}' → PC {} now", action.id());
+            info!("[POWER] '{text}' → PC {} {}", action.id(), later.as_ref().map_or("now".to_string(), |args| args.to_string()));
+            if let Some(args) = later {
+                return Some(Intent::Tool { name: crate::later::TOOL, args });
+            }
             self.schedule_power(action, events.clone());
             return Some(Intent::Answer(action.farewell().into()));
         }
         let id = uuid::Uuid::new_v4().to_string();
-        *pending = Some((action, Instant::now(), id.clone()));
+        *pending = Some(power::Open { action, id: id.clone(), closes: Instant::now() + power::CONFIRM_WINDOW, later, planned: false });
         drop(pending);
         // With what it would cut short: "Sir, a build is still running (cargo). Shall I shut down regardless?"
-        let question = if crate::platform::hands_off() {
-            action.question().to_string()
-        } else {
-            crate::ask_first::power_question(if action == PowerAction::Restart { "restart" } else { "shut down" }, action.question(), crate::ask_first::unfinished_now())
+        let question = match when.and_then(|when| when.told(chrono::Local::now())) {
+            Some(when) => action.question(&when),
+            None if crate::platform::hands_off() => action.question("right now"),
+            None => crate::ask_first::power_question(if action == PowerAction::Restart { "restart" } else { "shut down" }, &action.question("right now"), crate::ask_first::unfinished_now()),
         };
         card(&id, action, "pending");
         crate::dynamic_popups::spawn(
@@ -1938,9 +1972,9 @@ impl Brain {
             tokio::time::sleep(power::CONFIRM_WINDOW).await;
             let lapsed = {
                 let mut p = brain.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner());
-                if p.as_ref().is_some_and(|(_, _, pid)| *pid == id) { p.take() } else { None }
+                if p.as_ref().is_some_and(|open| open.id == id) { p.take() } else { None }
             };
-            if let Some((action, _, id)) = lapsed {
+            if let Some(power::Open { action, id, .. }) = lapsed {
                 info!("[POWER] No answer within {} s: the PC {} is aborted", power::CONFIRM_WINDOW.as_secs(), action.id());
                 *brain.inner.power_lapsed.lock().unwrap_or_else(|e| e.into_inner()) = Some((action, Instant::now()));
                 let _ = events.send(BrainEvent::PowerCard { id, action: action.id().into(), label: action.card_label().into(), status: "expired".into() });
@@ -2594,7 +2628,7 @@ impl Brain {
         let on_monitor = |s: &str| monitor_in(s).map_or_else(|| "on the other monitor".to_string(), |n| format!("on Monitor {n}"));
         match tool {
             // "Copied, Sir: 12 lines from "Notepad" are on the clipboard.": the count is the news.
-            "inspect_screen_or_selection" if args["mode"] == "copy_text" => Some(out.to_string()),
+            "inspect_screen_or_selection" if args["mode"] == "copy_text" || args["mode"] == "copy_that" => Some(out.to_string()),
             "spawn_native_window" if out.contains("already open") => Some("It's already open, Sir. I've brought it to the front.".into()),
             "spawn_native_window" if args.get("live").is_some() => {
                 let on = monitor_in(out).map(|m| format!(" on Monitor {m}")).unwrap_or_default();
@@ -4180,7 +4214,7 @@ fn fast_before_the_parser(text: &str) -> Option<Fast> {
     }
     // "Shut down my PC": the brain's double-checked power dialogue, with no tool of its own. (Not
     // known here, "shut off my PC" was read another way and closed an app "off my pc".)
-    if crate::system_power::power_request(text).is_some() {
+    if crate::system_power::request(text).is_some() {
         return Some(Fast::Other);
     }
     if crate::intent_engine::is_cancel(text) || crate::ear::about_his_words(text) {

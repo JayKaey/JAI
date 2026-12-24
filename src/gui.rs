@@ -2133,7 +2133,7 @@ impl HudModel {
                             c.status = status;
                         }
                     }
-                    None if status == "pending" => self.push(ChatLine {
+                    None if matches!(status.as_str(), "pending" | "ahead") => self.push(ChatLine {
                         id: id.clone(),
                         who: Speaker::System,
                         pill: None,
@@ -3236,16 +3236,23 @@ fn go_ahead(ui: &mut Ui, yes: &str, tone: Tone, said: &str) -> Option<bool> {
     answer
 }
 
-/// A PC shutdown / restart waiting for Sir's double-check (or just "yes" / "no" within 30 s).
+/// A PC shutdown / restart waiting for Sir's double-check (or just "yes" / "no" within 30 s),
+/// or what he planned for the PC, a minute ahead.
 fn power_card(ui: &mut Ui, p: &Palette, card: &PowerCardView) -> Option<bool> {
-    let restart = card.action == "restart";
-    ui.label(RichText::new(if restart { "Restart this PC now?" } else { "Shut down this PC now?" }).font(bold(13.5)).color(p.alert));
+    let (title, doing) = match card.action.as_str() {
+        "restart" => ("Restart this PC?", "Restarting…"),
+        "sleep" => ("Put this PC to sleep?", "Going to sleep…"),
+        _ => ("Shut down this PC?", "Shutting down…"),
+    };
+    ui.label(RichText::new(title).font(bold(13.5)).color(p.alert));
     ui.add_space(4.0);
     match card.status.as_str() {
         "pending" => return go_ahead(ui, &card.label, Tone::Danger, "Or say “yes” or “no” within 30 seconds."),
+        "ahead" => return go_ahead(ui, &card.label, Tone::Danger, "As planned, within a minute."),
         "confirmed" => {
-            ui.label(RichText::new(if restart { "Restarting…" } else { "Shutting down…" }).color(p.alert));
+            ui.label(RichText::new(doing).color(p.alert));
         }
+        "planned" => muted(ui, "Planned."),
         "expired" => muted(ui, "Timed out, nothing done."),
         _ => muted(ui, "Cancelled."),
     }
@@ -6426,7 +6433,7 @@ impl HudApp {
     /// The left column of system blocks: confirmations, message cards, the latest clip and
     /// JAI's live widgets. Returns whether anything is shown.
     fn system_column(&mut self, ctx: &egui::Context, m: &HudModel, screen: Rect) -> bool {
-        let power: Vec<PowerCardView> = m.messages.iter().filter_map(|l| l.power.clone()).filter(|c| c.status == "pending").collect();
+        let power: Vec<PowerCardView> = m.messages.iter().filter_map(|l| l.power.clone()).filter(|c| matches!(c.status.as_str(), "pending" | "ahead")).collect();
         let cards: Vec<MessageCardView> = m.messages.iter().filter_map(|l| l.card.clone()).filter(|c| c.status == "pending").collect();
         let clip = m.messages.iter().rev().take(6).find_map(|l| l.clip.clone());
         let widgets: Vec<crate::widgets::DynamicWidgetSpec> = self.app.tools().widgets.widgets().into_iter().filter(|w| w.dock == crate::widgets::Dock::Panel).collect();

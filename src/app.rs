@@ -837,8 +837,11 @@ impl Jai {
                     crate::hud_notify::record(&line, false);
                     app.speak_when_free(line, Trigger::System);
                 }
-                for order in due {
-                    app.run_put_off(order).await;
+                for (at, order) in due {
+                    match crate::system_power::power_request(&order).filter(|action| action.is_announced()) {
+                        Some(action) => app.announce_power(action, at),
+                        None => app.run_put_off(order).await,
+                    }
                 }
                 // … and what was to last a while ("make the HUD red for an hour") goes back.
                 for (order, step, made) in crate::later::backs_due(chrono::Local::now()) {
@@ -1017,6 +1020,7 @@ impl Jai {
                 self.emit(HudEvent::ConfigState(self.config_state()));
             }
             AudioEvent::SpeechStarted { barge_in, ptt } => {
+                crate::screen_sense::look_now();
                 // (Whisper is his from here: a video's clip being written along is dropped.)
                 crate::live_subtitles::sir_speaks();
                 crate::speech_gate::sir_speaks();
@@ -1615,6 +1619,35 @@ impl Jai {
         self.emit(HudEvent::Transcript { text: order.clone(), language: "later".into(), source: "planned".into(), wake_word: None, stt_ms: 0, audio_ms: 0 });
         self.dispatch_turn(order, Instant::now(), 0, source);
         self.wait_idle(Duration::from_secs(90)).await;
+    }
+
+    /// What Sir planned for his PC ("shut it down in half an hour") is a minute away: he says
+    /// so, and a card holds the way out. Silence means yes, he has said so already.
+    fn announce_power(&self, action: crate::system_power::PowerAction, due: chrono::DateTime<chrono::Local>) {
+        if !crate::later::may_run_here() {
+            info!("[LATER] The PC's {} fell due: noted, not carried out (a test session leaves the PC alone)", action.id());
+            return;
+        }
+        let left = (due - chrono::Local::now()).to_std().unwrap_or_default();
+        let line = action.announcement(left);
+        info!("[LATER] {line}");
+        crate::hud_notify::record(&line, false);
+        let id = self.inner.brain.power_ahead(action, left);
+        self.emit(HudEvent::PowerCard { id: id.clone(), action: action.id().into(), label: "Now".into(), status: "ahead".into() });
+        crate::dynamic_popups::spawn(
+            crate::dynamic_popups::PopupPayload::QuickConfirmModal { title: "As planned".into(), description: line.clone(), confirm_action_id: id.clone() },
+            Some(left.as_secs_f32().max(1.0)),
+        );
+        self.speak_when_free(line, Trigger::System);
+        let app = self.clone();
+        tokio::spawn(async move {
+            tokio::time::sleep(left).await;
+            // (Nobody called it off: it is carried out as after a yes.)
+            if let Some(yes) = app.inner.brain.power_card_answer(&id, true) {
+                let source = *app.inner.last_source.lock().unwrap_or_else(|e| e.into_inner());
+                app.dispatch_turn(yes.to_string(), Instant::now(), 0, source);
+            }
+        });
     }
 
     /// Waits until the running turn (and its audio) is over, at most `limit`.

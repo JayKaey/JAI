@@ -410,6 +410,10 @@ pub fn route_text(text: &str) -> Option<Route> {
         return verbatim("set_smart_morning_alarm", json!({ "action": "stop" }));
     }
     if has(&lower, &["alarm", "wake me", "weck mich", "wecker"]) {
+        // ("Half past six", "viertel vor acht", "seven fifteen": read as the figures they are.)
+        let figures = crate::listening_lock::times_in_figures(text, &["at", "um", "for", "für", "auf", "gegen"]);
+        let text = figures.as_deref().unwrap_or(text);
+        let lower = text.to_lowercase();
         // ("Cancel the 7 pm alarm": only that one. `days`: what says the day beside the time.)
         let time = |c: regex::Captures, days: &str| -> Option<String> {
             let mut hour: i32 = c[1].parse().ok()?;
@@ -867,6 +871,13 @@ mod tests {
             ("Weck mich am Samstag um 8 Uhr", "08:00", Some("samstag"), None, ""),
             ("Wake me at quarter to 7", "06:45", None, None, ""),
             ("Weck mich um halb 7", "06:30", None, None, ""),
+            ("Weck mich jeden Werktag um halb sieben", "06:30", None, Some("every weekday"), ""),
+            ("Weck mich morgen um halb acht", "07:30", Some("morgen"), None, ""),
+            ("Wake me at quarter to seven every weekday", "06:45", None, Some("every weekday"), ""),
+            ("Set an alarm for six thirty", "06:30", None, None, ""),
+            ("Set the alarm for eight o'clock", "08:00", None, None, ""),
+            ("Wake me up at six tomorrow", "06:00", Some("tomorrow"), None, ""),
+            ("Stell einen Wecker für Samstag um neun", "09:00", Some("samstag"), None, ""),
             ("Set an alarm for 7 tonight", "19:00", None, None, ""),
             ("Set an alarm for 1 tonight", "01:00", None, None, ""),
             ("Set an alarm for 12 am", "00:00", None, None, ""),

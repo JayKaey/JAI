@@ -426,7 +426,9 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     // (reminders, timers and alarms have their own tools).
     let scheduling = matches!(c[1].to_lowercase().as_str(), "schedule" | "plan" | "book")
         && !has_phrase(&lower, &["remind", "reminder", "timer", "alarm", "wecker", "erinner"]);
-    if !says_event && !scheduling {
+    // ("Trag morgen um 3 Zahnarzt ein": that is what a calendar is for.)
+    let entered = c[1].to_lowercase().starts_with("trag") && lower.ends_with(" ein") && lower.contains(" um ");
+    if !says_event && !scheduling && !entered {
         return None;
     }
     let mut body = c[2].to_string();
@@ -501,6 +503,8 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     let title = title.join(" ");
     let title = match kind_word {
         Some(kind) if title.is_empty() && timed => kind,
+        // ("An appointment with the dentist".)
+        Some(kind) if ["with ", "mit "].iter().any(|with| title.to_lowercase().starts_with(with)) => format!("{kind} {title}"),
         _ => title,
     };
     if title.is_empty() {
@@ -565,6 +569,11 @@ mod tests {
         assert_eq!((add.tool, add.args["title"].as_str(), add.args["start_time"].as_str()), ("create_calendar_event", Some("Dentist"), Some(format!("{tomorrow} 15:00").as_str())));
         let add = route_text("Schedule a meeting with Max next Friday at 10 AM").unwrap();
         assert_eq!(add.args["title"], "Meeting with Max");
+        for (said, title) in [("create an appointment with the dentist tomorrow at 3", "Appointment with the dentist"), ("trag morgen um 3 Zahnarzt ein", "Zahnarzt")] {
+            let add = route_text(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((add.args["title"].as_str(), add.args["start_time"].as_str()), (Some(title), Some(format!("{tomorrow} 15:00").as_str())), "{said}");
+        }
+        assert_eq!(tool("trag Milch in die Einkaufsliste ein"), None);
         assert_eq!(tool("do i have any new emails?"), Some("check_unread_emails"));
         // (jai.log, 2026-11-22: it read his inbox and the window stayed.)
         assert_eq!(tool("move the protocol window to my main monitor"), None);

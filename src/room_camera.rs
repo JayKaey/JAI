@@ -18,6 +18,8 @@ mod hands;
 mod log;
 #[path = "room_objects.rs"]
 mod objects;
+#[path = "room_reads.rs"]
+mod reads;
 #[path = "room_remote.rs"]
 mod remote;
 #[path = "room_tapo.rs"]
@@ -57,8 +59,9 @@ use std::{
 };
 use tokio::{runtime::Handle, sync::oneshot};
 use tokio_util::sync::CancellationToken;
+pub use reads::{copy as copy_words, words as pointed_words};
 pub(crate) use tracks::unit;
-pub use that::{at_his_finger, command as at_his_place, heard, points_at};
+pub use that::{as_marked, at_his_finger, command as at_his_place, heard, pointing, points_at};
 pub use tracks::Mark;
 use tracks::{Profiles, Scene, ME};
 pub use vision::Look;
@@ -1281,6 +1284,9 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
     }
     if crate::smart_home::guarded() {
         return Ok(crate::tools::NOT_CARRIED_OUT.into());
+    }
+    if action == "on_screen" {
+        return reads::what(tools).await;
     }
     let target = args["target"].as_str().unwrap_or("").trim().to_lowercase();
     let target = words::subject(&target);

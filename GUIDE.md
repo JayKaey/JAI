@@ -1189,9 +1189,19 @@ is about his own things alone: with none up he says so, and no program is touche
 "Shut down my PC" (or "put my PC into shutdown mode") and "restart the whole system" ask once and
 run on a yes within 30 seconds; anything else said meanwhile calls it off. "Put my PC to sleep"
 and "lock my PC" run straight away. A "yes" that comes after the question has lapsed runs
-nothing, and for two minutes he says that it lapsed and which words start it again. "What
-happens if I restart my PC?" is told what that does (what closes, what is lost), "how do I shut
-down my PC?" the words that do it, and none of these questions starts anything.
+nothing, and for two minutes he says that it lapsed. "What happens if I restart my PC?" is told
+what that does (what closes, what is lost), "how do I shut down my PC?" the words that do it, and
+none of these questions starts anything.
+
+With a time, each of them waits for it: "shut down my PC in half an hour", "put the PC to sleep at
+23:00", "fahr den PC um halb elf herunter", "lock the PC in five minutes". He asks about the time
+you named, and after your yes it stands among what is scheduled. A minute before, he says so and a
+card shows it: "no", "cancel the shutdown", "leave the PC on" or the card's Cancel stop it, "yes"
+does not wait for the minute, and nothing else you say touches it. Saying nothing means yes, for
+you have said it already. If the PC slept or he was off at that time, it is told and not done late.
+
+In a sentence with other orders the PC's power comes last: "set an alarm for 7 and put the PC to
+sleep" sets the alarm first, "close Discord and shut down my PC" closes Discord and then asks.
 
 The quick settings run straight away too: "turn off the Wi-Fi", "Bluetooth on", "airplane mode
 on" (every radio off), "switch to high performance mode" (or balanced, or power saving: Windows'
@@ -2131,6 +2141,20 @@ finger “here” is the screen you are working on: “Bring Discord over here�
 He goes by where your finger rested while you spoke, and by where it was a moment ago if your hand is
 down again. A window that fills its screen fills the other one as well.
 
+### Words where you point
+
+“That” is also the words under your finger: the whole paragraph, in a picture or a video too. Brackets
+close round what he takes.
+
+- “Translate that”, “translate that into Spanish”, “was heißt das?”
+- “What does that mean?”, “explain that”, “sum that up”
+- “Read that to me”, “what does that say?”, “lies das vor”
+- “Copy that” puts the words on the clipboard, also where a page won't let you mark them.
+- “What's that?” is about the picture there. The model that puts pictures into words answers.
+
+Without your finger “translate this”, “explain this” and “read this to me” take the text you have marked,
+and if you have marked none the words under the mouse. All of it is read on this PC.
+
 ### Where your finger points
 
 At first the pointer goes as far as your hand goes. Show him your screens once, and it goes where
@@ -2605,6 +2629,10 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
 
 - **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
   "wake me tomorrow at quarter to 8 with playlist Morning", "weck mich jeden Werktag um halb sieben".
+  A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht".
+- **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
+  tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). Timers take any length and a
+  name: "an hour and a half", "one minute thirty", "ten minutes for the pasta".
   Without a day it rings the next time the clock shows that time. With a playlist the music fades
   in and the morning briefing follows. "Snooze" brings it back in nine minutes with its music and
   what it was for. "Turn off the alarm" ends the one that rings; said at any other time it cancels

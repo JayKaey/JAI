@@ -255,6 +255,30 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     if !(2..=MAX_CLAUSES).contains(&parts.len()) {
         return None;
     }
+    resolved(parts, ctx).filter(|plan| plan.count() >= 2)
+}
+
+/// "Set an alarm for 7 and put the PC to sleep": the orders to carry out first, and the one for
+/// the PC's power, which has a dialogue of its own (`system_power`). None when an order beside
+/// it is none he knows.
+pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, String)> {
+    let text = crate::typos::normalize_user_input_typos(text.trim());
+    let mut parts = clauses(&text);
+    // ("In ten minutes pause the music and lock the PC": the time is said of both.)
+    if !(2..=MAX_CLAUSES).contains(&parts.len()) || crate::later::clause(&text).is_some_and(|found| found.leads) {
+        return None;
+    }
+    let (at, action) = parts.iter().enumerate().find_map(|(at, (clause, _))| Some((at, crate::system_power::request(clause)?.0)))?;
+    // (What follows "restart the PC" is meant for afterwards.)
+    if action == crate::system_power::PowerAction::Restart && at + 1 < parts.len() {
+        return None;
+    }
+    let (power, _) = parts.remove(at);
+    resolved(parts, ctx).filter(|plan| plan.privacy.is_none()).map(|plan| (plan.calls, power))
+}
+
+/// What each clause asks for, or None when one of them is no command on its own.
+fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
     let mut plan = Plan::default();
     let mut stage = 0;
     // A panel opened by a clause is up for the clauses after it: "open the Earth and zoom into
@@ -291,7 +315,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
             }
         }
     }
-    (plan.count() >= 2).then_some(plan)
+    Some(plan)
 }
 
 /// The order a plan's calls run in, as indices into `calls`: stages one after another; within a
@@ -360,6 +384,23 @@ mod tests {
 
     /// "Black and white" names one theme: the sentence is one order with one answer, and a
     /// list that holds the pair is still cut at its other joins.
+    /// 2026-12-24: "set an alarm for 7 and put the PC to sleep" put the PC to sleep and set none.
+    #[test]
+    fn the_orders_beside_the_pcs_power_run_before_it() {
+        let tools = |said: &str| before_the_power(said, &idle()).map(|(calls, power)| (calls.iter().map(|call| call.tool).collect::<Vec<_>>(), power));
+        for (said, first, power) in [
+            ("Set an alarm for 7 and put the PC to sleep", vec!["set_smart_morning_alarm"], "put the PC to sleep"),
+            ("Pause the music, close Discord and shut down my PC in ten minutes.", vec!["control_music", "close_application"], "shut down my PC in ten minutes"),
+            ("Lock my PC and set a timer for ten minutes", vec!["create_or_update_widget"], "Lock my PC"),
+            ("Weck mich um halb sieben und fahr den PC herunter", vec!["set_smart_morning_alarm"], "fahr den PC herunter"),
+        ] {
+            assert_eq!(tools(said), Some((first, power.to_string())), "{said}");
+        }
+        for said in ["Shut down my PC", "Restart the PC and open Discord", "In ten minutes pause the music and lock the PC", "Pause the music and close Discord", "Tell me about Rust and shut down the PC"] {
+            assert_eq!(tools(said), None, "{said}");
+        }
+    }
+
     #[test]
     fn black_and_white_is_one_theme_not_two_orders() {
         for said in ["Switch to the black and white theme", "JAI, make the interface black and white", "Nimm das Schwarz und Weiß Theme"] {

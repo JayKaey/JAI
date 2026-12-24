@@ -100,6 +100,21 @@ pub(crate) async fn selected(ctx: &ToolContext) -> Result<Option<String>, String
     Ok(read.split_once(":\n").map(|(_, text)| text.trim_end_matches("\n…").to_string()).filter(|t| !t.trim().is_empty()))
 }
 
+/// The text "this" means: what his finger points at on the screen, else his selection, else the
+/// words under the mouse.
+async fn meant(ctx: &ToolContext) -> Result<Option<String>, String> {
+    if let Some(words) = crate::room_camera::pointed_words(true).await {
+        return Ok(Some(words));
+    }
+    match selected(ctx).await {
+        Ok(Some(text)) => Ok(Some(text)),
+        none => match crate::room_camera::pointed_words(false).await {
+            Some(words) => Ok(Some(words)),
+            None => none,
+        },
+    }
+}
+
 pub async fn read_aloud(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let read = |part: String, left: usize| {
         if left > 0 {
@@ -122,7 +137,7 @@ pub async fn read_aloud(ctx: &ToolContext, args: &Value) -> Result<String, Strin
             let text = if args["from"] == "clipboard" {
                 Some(crate::clipboard::read().await?).filter(|t| !t.trim().is_empty())
             } else {
-                selected(ctx).await?
+                meant(ctx).await?
             };
             let Some(text) = text else {
                 return Err(if args["from"] == "clipboard" { "Your clipboard holds no text, Sir.".to_string() } else { "Nothing is selected, Sir. Mark the text you want read, then ask again.".to_string() });
@@ -171,8 +186,10 @@ pub fn selection_ask(s: &str) -> Option<String> {
 pub async fn about_selection(ctx: &ToolContext, text: &str, another: Option<String>) -> Option<Result<(String, String), String>> {
     let said = crate::ear::words(text).join(" ");
     let said = said.trim_start_matches("jai ").trim_start_matches("jay ");
-    let ask = selection_ask(said).or(another)?;
-    Some(match selected(ctx).await {
+    // (While he points, "translate that" is about what stands there, not about what was said last.)
+    let marked = crate::room_camera::pointing().then(|| crate::room_camera::as_marked(said));
+    let ask = selection_ask(marked.as_deref().unwrap_or(said)).or(another)?;
+    Some(match meant(ctx).await {
         Ok(Some(selection)) => {
             tracing::info!("[SELECTION] '{}' about {} selected characters", text.trim(), selection.chars().count());
             let selection: String = selection.chars().take(6000).collect();
