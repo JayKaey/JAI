@@ -242,16 +242,23 @@ impl WhatsApp {
         db.query_row(&format!("SELECT {COLUMNS} FROM whatsapp_messages WHERE id = ?1"), params![id], row).ok()
     }
 
-    /// Recent messages, newest first.
-    pub fn recent(&self, filter: Option<&str>, unread_only: bool, limit: usize) -> Vec<WhatsAppMessage> {
+    /// Recent messages, newest first: all, or those of somebody (or a group) as Sir calls them, by
+    /// whole words ("Ben" is not Ruben) or by number.
+    pub fn recent(&self, from: Option<&str>, unread_only: bool, limit: usize) -> Vec<WhatsAppMessage> {
+        let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+        let (said, number) = (from.map(contacts::fold), from.map(digits).filter(|n| n.len() >= 6));
+        let his = |m: &WhatsAppMessage| {
+            said.as_ref().is_none_or(|said| [&m.sender, &m.chat_name].iter().any(|name| fits(said, &contacts::fold(name)) > 0))
+                || number.as_ref().is_some_and(|n| digits(&m.phone).ends_with(n.trim_start_matches('0')))
+        };
         let db = self.db();
-        let like = filter.map(|f| format!("%{}%", f.trim().to_lowercase())).unwrap_or_else(|| "%".into());
         let sql = format!(
-            "SELECT {COLUMNS} FROM whatsapp_messages WHERE incoming = 1 AND source != '{LEFT_OUT}' AND (?1 = 0 OR is_unread = 1)
-             AND (lower(sender) LIKE ?2 OR lower(chat_name) LIKE ?2 OR phone LIKE ?2) ORDER BY timestamp DESC, id DESC LIMIT ?3"
+            "SELECT {COLUMNS} FROM whatsapp_messages WHERE incoming = 1 AND source != '{LEFT_OUT}' AND (?1 = 0 OR is_unread = 1) ORDER BY timestamp DESC, id DESC LIMIT ?2"
         );
         let Ok(mut stmt) = db.prepare(&sql) else { return Vec::new() };
-        stmt.query_map(params![unread_only as i64, like, limit as i64], row).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default()
+        // (SQLite's -1 is "all of them".)
+        let most = if from.is_none() { limit as i64 } else { -1 };
+        stmt.query_map(params![unread_only as i64, most], row).map(|r| r.filter_map(Result::ok).filter(his).take(limit).collect()).unwrap_or_default()
     }
 
     pub fn unread_count(&self) -> usize {
@@ -378,7 +385,9 @@ impl WhatsApp {
             return Ok(Person { name: c.name.clone(), to: c.phone_number.clone() });
         }
         if let Some(m) = self.recent(Some(name), false, 1).into_iter().next() {
-            return Ok(Person { to: self.answer_to(&m).0, name: m.sender });
+            // (Found by the group's name, it is the group that is meant.)
+            let theirs = fits(&contacts::fold(name), &contacts::fold(&m.sender)) > 0;
+            return Ok(Person { to: self.answer_to(&m).0, name: if theirs { m.sender } else { m.chat_name } });
         }
         match (contact, taught) {
             // No number: WhatsApp Desktop asks for the chat.
@@ -1439,6 +1448,12 @@ mod tests {
         book.upsert(&contacts::Contact { name: "Erika Musterfrau".into(), phone_number: "0151 7777777".into(), ..Default::default() }, "+49").unwrap();
         assert_eq!(who("Erika").unwrap().to, "+491517777777");
         assert_eq!((fits("mom", "mama"), fits("mom", "mama handy"), fits("tim", "mustermann mobile"), fits("", "x")), (2, 1, 0, 0));
+        // Repro (eighth review): "Ben" was Ruben, whose message was newer.
+        wa.store("Ben Muster", "Ben Muster", "Hi", "2026-12-01 10:00:00", true, "notification", "n1", "");
+        wa.store("Ruben", "Ruben", "Hello", "2026-12-02 10:00:00", true, "notification", "n2", "");
+        assert_eq!(who("Ben").unwrap().name, "Ben Muster");
+        assert_eq!(wa.recent(Some("ben"), false, 9).len(), 1);
+        assert_eq!(wa.recent(None, false, 1)[0].sender, "Ruben");
     }
 
     /// What the link delivers: who is saved how, messages (announced only while they are new),

@@ -30,7 +30,17 @@ pub fn classify(value: &str) -> Code {
         return Code::Link(v.to_string());
     }
     if let Some(rest) = v.strip_prefix("WIFI:") {
-        let field = |k: &str| rest.split(';').find_map(|p| p.strip_prefix(k)).unwrap_or("").replace("\\;", ";").to_string();
+        // (A backslash makes the sign after it one of the name or the password.)
+        let (mut fields, mut taken) = (vec![String::new()], false);
+        for c in rest.chars() {
+            if c == ';' && !taken {
+                fields.push(String::new());
+            } else if c != '\\' || taken {
+                fields.last_mut().into_iter().for_each(|field| field.push(c));
+            }
+            taken = c == '\\' && !taken;
+        }
+        let field = |k: &str| fields.iter().find_map(|p| p.strip_prefix(k)).unwrap_or("").to_string();
         return Code::Wifi { ssid: field("S:"), password: field("P:"), security: field("T:") };
     }
     if (8..=14).contains(&v.len()) && v.chars().all(|c| c.is_ascii_digit()) {
@@ -142,6 +152,7 @@ mod tests {
     fn codes_are_classified() {
         assert_eq!(classify("https://example.org"), Code::Link("https://example.org".into()));
         assert_eq!(classify("WIFI:S:Stark Tower;T:WPA;P:j4rv1s;;"), Code::Wifi { ssid: "Stark Tower".into(), password: "j4rv1s".into(), security: "WPA".into() });
+        assert_eq!(classify(r#"WIFI:T:WPA;S:The\:Tower;P:a\;b\\c\"d;;"#), Code::Wifi { ssid: "The:Tower".into(), password: r#"a;b\c"d"#.into(), security: "WPA".into() });
         assert_eq!(classify("4006381333931"), Code::Product("4006381333931".into()));
         assert_eq!(classify("hello"), Code::Text("hello".into()));
     }

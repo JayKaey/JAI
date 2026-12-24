@@ -184,10 +184,19 @@ fn fetch(message: &wa::Message, chat: String, sender: String, phone: String, nam
             Ok(bytes) => bytes,
             Err(e) => return tracing::warn!("[WHATSAPP] A {kind} from {name} could not be fetched: {e}"),
         };
-        let path = dir.join(file);
-        if let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)) {
-            return tracing::warn!("[WHATSAPP] A {kind} from {name} could not be kept: {e}");
-        }
+        // (The pictures of an album arrive in the same second: one at a time, each under a name
+        // that is still free.)
+        static KEEPS: Mutex<()> = Mutex::new(());
+        let kept = {
+            let _one = lock(&KEEPS);
+            let (stem, ext) = file.rsplit_once('.').unwrap_or((&file, "bin"));
+            let path = crate::image_viewer::free_name(&dir, stem, ext);
+            std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, bytes)).map(|_| path)
+        };
+        let path = match kept {
+            Ok(path) => path,
+            Err(e) => return tracing::warn!("[WHATSAPP] A {kind} from {name} could not be kept: {e}"),
+        };
         tell(News::Media { chat, sender, phone, name, kind, path, caption });
     });
 }

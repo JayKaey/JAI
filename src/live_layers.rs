@@ -368,15 +368,15 @@ async fn traffic_tool(args: &Value) -> Result<(String, String), String> {
     let radius = num(args, "radius_km").unwrap_or(crate::traffic::NEAR_KM).clamp(2.0, 200.0);
     let jams_only = crate::tools::bool_arg(args, "jams_only").unwrap_or(true);
     let label = if spot.is_here { "you".to_string() } else { spot.name.clone() };
-    let all = if crate::traffic::in_london(spot.lat, spot.lon) {
-        crate::traffic::tfl().await?
+    let (all, silent) = if crate::traffic::in_london(spot.lat, spot.lon) {
+        (crate::traffic::tfl().await?, 0)
     } else if crate::traffic::in_germany(spot.lat, spot.lon) {
         crate::traffic::all_incidents().await?
     } else {
         return Err("I only have live traffic for the German motorways and London's roads, Sir.".into());
     };
     let found = crate::traffic::near(&all, spot.lat, spot.lon, radius);
-    Ok(crate::traffic::area_answer(&label, &found, radius, jams_only))
+    Ok(crate::traffic::area_answer(&label, &found, radius, jams_only, silent))
 }
 
 // ---- weather of other days

@@ -149,7 +149,10 @@ fn thing_key(thing: &str) -> String {
 
 fn kept_place(thing: &str) -> Option<(Value, String)> {
     let key = thing_key(thing);
-    crate::kit::list(PLACE).into_iter().rev().find(|(k, _, _)| *k == key || k.contains(&key) || key.contains(k.as_str())).map(|(_, v, at)| (v, at))
+    // (The thing itself before one like it: "my keys" are not the car keys he spoke of later.)
+    let kept = crate::kit::list(PLACE);
+    let like = |k: &str| k.contains(&key) || key.contains(k);
+    kept.iter().rev().find(|(k, _, _)| *k == key).or_else(|| kept.iter().rev().find(|(k, _, _)| like(k))).map(|(_, v, at)| (v.clone(), at.clone()))
 }
 
 /// "My keys are in the top drawer", "I put the charger behind the TV", "ich habe den Schlüssel
@@ -1367,6 +1370,9 @@ mod tests {
         }
         // The newest place wins; the day is said as he would.
         place(&heard("my keys are on the kitchen table").unwrap()).unwrap();
+        assert!(place(&json!({"action": "where", "thing": "keys"})).unwrap().contains("kitchen table"));
+        // Another thing with that word in its name, told later, is not the thing itself.
+        place(&heard("my car keys are in the red box").unwrap()).unwrap();
         assert!(place(&json!({"action": "where", "thing": "keys"})).unwrap().contains("kitchen table"));
         let now = chrono::NaiveDate::from_ymd_opt(2026, 11, 16).unwrap().and_hms_opt(9, 0, 0).unwrap();
         assert_eq!(when_said("2026-11-15 18:04:00.000", now), "yesterday at 18:04");

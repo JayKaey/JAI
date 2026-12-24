@@ -200,13 +200,19 @@ async fn check(target: &str) -> (Block, String) {
     }
 }
 
-pub async fn run_tool(_tools: &ToolContext, args: &Value) -> Result<String, String> {
+pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let mut hosts: Vec<String> = args["hosts"].as_array().map(|a| a.iter().filter_map(|h| h.as_str().map(|s| s.trim().to_string())).filter(|s| !s.is_empty()).collect()).unwrap_or_default();
     if let Some(h) = args["host"].as_str().filter(|h| !h.trim().is_empty()) {
         hosts.push(h.trim().to_string());
     }
     if hosts.is_empty() {
+        // ("My Minecraft server" is the one in the settings; a bare "my server" the one looked at
+        // last, where there is one.)
         hosts = crate::crash_guard::lock(&LAST).clone();
+        let set = tools.config.read(|c| c.features.minecraft_server.trim().to_string());
+        if !set.is_empty() && (hosts.is_empty() || args["minecraft"] == true) {
+            hosts = vec![set];
+        }
     }
     if hosts.is_empty() {
         return Err("Which server, Sir? I need its address.".into());

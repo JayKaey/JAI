@@ -1397,6 +1397,7 @@ impl ToolContext {
             volume_changes: crate::audio_mixer::changes(),
             volume_undoable: crate::audio_mixer::can_undo(),
             panels: crate::jai_views::open_panels(),
+            file: self.focus.last_file(),
         }
     }
 

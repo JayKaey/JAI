@@ -1195,17 +1195,20 @@ pub async fn is_running(name: &str) -> bool {
         return false;
     }
     let mut wanted = process_names(&query).await;
-    // (Minecraft runs as Java, as the mixer and the screen time know it too.)
-    if query == "minecraft" {
+    // (Minecraft runs as Java, as the mixer and the screen time know it too. Elsewhere than on
+    // Windows the folder that Java lies in tells it from any other program's.)
+    let minecraft = query == "minecraft";
+    if minecraft {
         wanted.push("javaw".to_string());
     }
+    let is_game = |pid: &Pid| crate::vram_guard::game_title(&std::fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default().to_string_lossy(), "java", &[]).is_some();
     tokio::task::spawn_blocking(move || {
         let mut sys = System::new();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
         let own = own_process_tree(&sys);
-        sys.processes().iter().filter(|(pid, _)| !own.contains(pid)).any(|(_, process)| {
+        sys.processes().iter().filter(|(pid, _)| !own.contains(pid)).any(|(pid, process)| {
             let stem = proc_stem(process.name());
-            wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str())))
+            wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str()))) || minecraft && stem == "java" && is_game(pid)
         })
     })
     .await

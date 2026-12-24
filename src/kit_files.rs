@@ -338,13 +338,25 @@ fn explorer_selection() -> Option<(PathBuf, Vec<PathBuf>)> {
 /// as the list of files it is. Its folder is the first item's.
 #[cfg(not(windows))]
 async fn manager_selection(ctx: &ToolContext) -> Result<Option<(PathBuf, Vec<PathBuf>)>, String> {
-    let before = crate::clipboard::read().await.unwrap_or_default();
-    crate::kit_typing::copy_in_his_app(ctx).await?;
-    tokio::time::sleep(Duration::from_millis(250)).await;
-    let out = crate::shell::run_helper(Path::new("wl-paste"), ["--no-newline", "--type", "text/uri-list"], None, &[], Duration::from_secs(3)).await.map_err(|e| format!("wl-paste (wl-clipboard) did not answer: {e}"))?;
-    if !before.is_empty() {
-        let _ = crate::clipboard::write(&before).await;
+    let files = || crate::shell::run_helper(Path::new("wl-paste"), ["--no-newline", "--type", "text/uri-list"], None, &[], Duration::from_secs(3));
+    let (text, copied) = (crate::clipboard::read().await.unwrap_or_default(), files().await.map(|o| o.stdout).unwrap_or_default());
+    // (Where nothing is selected Dolphin copies nothing, and the files he had copied earlier were
+    // taken for the selection: "rename this" renamed one of them. A picture stays where it is.)
+    if !copied.is_empty() {
+        let _ = crate::clipboard::write(" ").await;
     }
+    let asked = crate::kit_typing::copy_in_his_app(ctx).await;
+    tokio::time::sleep(Duration::from_millis(250)).await;
+    let out = files().await.map_err(|e| format!("wl-paste (wl-clipboard) did not answer: {e}"));
+    if !copied.is_empty() {
+        let quiet = std::process::Stdio::null;
+        let list = String::from_utf8_lossy(&copied).into_owned();
+        let _ = tokio::process::Command::new("wl-copy").args(["--type", "text/uri-list", &list]).stdin(quiet()).stdout(quiet()).stderr(quiet()).status().await;
+    } else if !text.is_empty() {
+        let _ = crate::clipboard::write(&text).await;
+    }
+    asked?;
+    let out = out?;
     let items: Vec<PathBuf> = String::from_utf8_lossy(&out.stdout).lines().filter(|l| !l.starts_with('#')).filter_map(path_of_url).collect();
     Ok(items.first().and_then(|p| p.parent()).map(|folder| (folder.to_path_buf(), items.clone())))
 }

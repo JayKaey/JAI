@@ -233,7 +233,9 @@ pub async fn run_tool(args: &Value) -> Result<String, String> {
     if monitors.is_empty() {
         return Err("I can't see a monitor to tile on, Sir.".to_string());
     }
-    let all: Vec<plasma::Window> = plasma::windows().into_iter().filter(|w| !w.is(state::SKIP_TASKBAR)).collect();
+    // (Those on the desktop he looks at: one on another would take him there.)
+    let here = plasma::desktop();
+    let all: Vec<plasma::Window> = plasma::windows().into_iter().filter(|w| !w.is(state::SKIP_TASKBAR) && w.on_desktop(&here)).collect();
     let own = std::process::id();
     // (`hwnd`: the window's place in `all`.)
     let windows: Vec<Candidate> = all

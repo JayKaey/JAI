@@ -403,7 +403,8 @@ pub fn near(incidents: &[Incident], lat: f64, lon: f64, radius_km: f64) -> Vec<(
     out
 }
 
-pub fn area_answer(place: &str, found: &[(Incident, f64)], radius_km: f64, jams_only: bool) -> (String, String) {
+/// What is reported around a place. `silent`: so many motorways did not answer.
+pub fn area_answer(place: &str, found: &[(Incident, f64)], radius_km: f64, jams_only: bool, silent: usize) -> (String, String) {
     let shown: Vec<&(Incident, f64)> = found.iter().filter(|(i, _)| !jams_only || matches!(i.kind, Kind::Jam | Kind::Accident | Kind::Closure)).collect();
     let mut display = format!("Traffic within {radius_km:.0} km of {place}");
     if shown.is_empty() {
@@ -420,7 +421,13 @@ pub fn area_answer(place: &str, found: &[(Incident, f64)], radius_km: f64, jams_
         let more = if rest > 0 { format!(", and {rest} more") } else { String::new() };
         format!("Near {place}, Sir: {}{more}.", join_and(&lines))
     };
-    (display, spoken)
+    match silent {
+        0 => (display, spoken),
+        n => {
+            let gap = if n == 1 { "One motorway did not answer".to_string() } else { format!("{n} motorways did not answer") };
+            (format!("{display}\n{gap}"), format!("{spoken} {gap}."))
+        }
+    }
 }
 
 // ---------------------------------------------------------------------------- fetches ----
@@ -499,8 +506,8 @@ pub async fn tfl() -> Result<Vec<Incident>, String> {
 }
 
 /// Every motorway's warnings and closures, eight at a time (cached, so a second question
-/// within five minutes costs nothing).
-pub async fn all_incidents() -> Result<Vec<Incident>, String> {
+/// within five minutes costs nothing), and how many of the motorways did not answer.
+pub async fn all_incidents() -> Result<(Vec<Incident>, usize), String> {
     use futures_util::stream::{self, StreamExt};
     let roads = roads().await?;
     let results: Vec<Result<Vec<Incident>, String>> = stream::iter(roads.into_iter().map(|r| async move { road_incidents(&r, false).await })).buffer_unordered(8).collect().await;
@@ -517,7 +524,7 @@ pub async fn all_incidents() -> Result<Vec<Incident>, String> {
     }
     let mut seen = std::collections::HashSet::new();
     out.retain(|i| seen.insert(i.id.clone()));
-    Ok(out)
+    Ok((out, failed))
 }
 
 /// What the map shows: everything cached right now (no fetch).
@@ -651,7 +658,9 @@ mod tests {
         // Near Stuttgart: the jam and the accident, not the roadworks or what is far away.
         let found = near(&demo, 48.7758, 9.1829, NEAR_KM);
         assert_eq!(found.iter().map(|(i, _)| i.id.as_str()).collect::<Vec<_>>(), vec!["demo-a81-accident", "demo-a8-jam"]);
-        let (_, spoken) = area_answer("Stuttgart", &found, NEAR_KM, true);
+        let (_, partly) = area_answer("Stuttgart", &[], NEAR_KM, true, 2);
+        assert!(partly.starts_with("Nothing on the roads") && partly.ends_with(" 2 motorways did not answer."), "{partly}");
+        let (_, spoken) = area_answer("Stuttgart", &found, NEAR_KM, true, 0);
         assert!(spoken.starts_with("Near Stuttgart, Sir: an accident on the A81 between Böblingen-Hulb and Sindelfingen-Ost towards Stuttgart, costing about 8 minutes; and a 4 km jam on the A8"), "{spoken}");
         assert_eq!(translate("- Gegenstände auf der Fahrbahn").as_deref(), Some("debris on the road"));
         assert!(in_germany(48.78, 9.18) && !in_germany(51.5, -0.12));

@@ -439,7 +439,8 @@ pub fn route_text(text: &str) -> Option<Route> {
 
     // ---- Flashcards ----
     // Sir's own capitals for the card ("Mitosis", "ATP") and the deck ("Spanish").
-    let original = |part: &str| text.to_lowercase().find(part).and_then(|i| text.get(i..i + part.len())).unwrap_or(part).trim().trim_end_matches(['.', '!']).to_string();
+    let as_said = |at: Option<usize>, part: &str| at.and_then(|i| text.get(i..i + part.len())).unwrap_or(part).trim().trim_end_matches(['.', '!']).to_string();
+    let original = |part: &str| as_said(text.to_lowercase().find(part), part);
     // "Add a flashcard, the front is mitochondria and the back is powerhouse of the cell".
     static CARD_SIDES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:add|create|make|new|neue|erstelle|füge)\s+(?:a\s+|an\s+|eine\s+)?(?:new\s+|neue\s+)?(?:flash\s?card|karteikarte|card)(?:\s+hinzu)?(?:\s+(?:to|in|for|zu|für)\s+(?:my\s+|the\s+|meinem\s+|dem\s+)?([^,:]+?)(?:\s+deck|\s+stapel)?)?\s*[:,]?\s*(?:the\s+|die\s+)?(?:front|question|vorderseite|frage)(?:\s+side)?\s*(?:is|ist|:)?\s+(.+?)\s*[,;]?\s+(?:and\s+|und\s+)?(?:the\s+|die\s+)?(?:back|answer|rückseite|antwort)(?:\s+side)?\s*(?:is|ist|:)?\s+(.+)$"));
     // "Add a card to my biology deck, what is osmosis, water moving through a membrane".
@@ -460,20 +461,23 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Chemistry (before the formula sheet: "molar mass of" is arithmetic, not a formula) ----
+    // (With his own capitals: CoCl2 is a salt, COCl2 a poison gas. It stands last: "composition
+    // of CO" begins with a "co" as well.)
+    let formula = |part: &str| as_said(text.to_lowercase().rfind(part), part);
     if let Some(c) = MOLES.captures(&s) {
         if crate::chem_helper::formula_from(c[2].trim()).is_some() {
-            return verbatim("chemistry_helper", json!({ "action": "moles", "formula": c[2].trim(), "grams": c[1].replace(',', ".").parse::<f64>().ok() }));
+            return verbatim("chemistry_helper", json!({ "action": "moles", "formula": formula(&c[2]), "grams": c[1].replace(',', ".").parse::<f64>().ok() }));
         }
     }
     if let Some(c) = GRAMS.captures(&s) {
         if crate::chem_helper::formula_from(c[2].trim()).is_some() {
-            return verbatim("chemistry_helper", json!({ "action": "grams", "formula": c[2].trim(), "moles": c[1].replace(',', ".").parse::<f64>().ok() }));
+            return verbatim("chemistry_helper", json!({ "action": "grams", "formula": formula(&c[2]), "moles": c[1].replace(',', ".").parse::<f64>().ok() }));
         }
     }
     for (pattern, action) in [(&*MOLAR, "molar_mass"), (&*COMPOSITION, "composition")] {
         if let Some(c) = pattern.captures(&s) {
             if crate::chem_helper::formula_from(c[1].trim()).is_some() {
-                return verbatim("chemistry_helper", json!({ "action": action, "formula": c[1].trim() }));
+                return verbatim("chemistry_helper", json!({ "action": action, "formula": formula(&c[1]) }));
             }
         }
     }
@@ -633,7 +637,8 @@ mod tests {
         }
         expect("Show me the formula for kinetic energy", "lookup_formula", json!({"query": "kinetic energy"}));
         expect("What is the formula for the pq formula?", "lookup_formula", json!({}));
-        expect("What is the molar mass of H2SO4?", "chemistry_helper", json!({"action": "molar_mass", "formula": "h2so4"}));
+        expect("What is the molar mass of H2SO4?", "chemistry_helper", json!({"action": "molar_mass", "formula": "H2SO4"}));
+        expect("What is the molar mass of CoCl2?", "chemistry_helper", json!({"action": "molar_mass", "formula": "CoCl2"}));
         expect("How many moles are 36 grams of water?", "chemistry_helper", json!({"action": "moles", "formula": "water", "grams": 36.0}));
         expect("how many grams are 2 moles of NaCl", "chemistry_helper", json!({"action": "grams", "moles": 2.0}));
         expect("Show shortcuts for this app", "show_app_shortcuts", json!({"app": null}));
@@ -670,7 +675,8 @@ mod tests {
         expect("Mach mir Karteikarten aus meinem letzten Screenshot", "manage_flashcards", json!({"action": "from_screenshot", "deck": null}));
         expect("Zeig mir die Formel für die kinetische Energie", "lookup_formula", json!({}));
         expect("Wie lautet die Formel für die Kettenregel?", "lookup_formula", json!({"query": "kettenregel"}));
-        expect("Molare Masse von Kochsalz", "chemistry_helper", json!({"action": "molar_mass", "formula": "kochsalz"}));
+        expect("Molare Masse von Kochsalz", "chemistry_helper", json!({"action": "molar_mass", "formula": "Kochsalz"}));
+        expect("Composition of CO", "chemistry_helper", json!({"action": "composition", "formula": "CO"}));
         expect("Wie viel Mol sind 36 Gramm Wasser?", "chemistry_helper", json!({"action": "moles", "grams": 36.0}));
         expect("Zeig mir die Tastenkürzel", "show_app_shortcuts", json!({"app": null}));
         expect("Tastenkürzel für Screenshot", "show_app_shortcuts", json!({"query": "screenshot"}));

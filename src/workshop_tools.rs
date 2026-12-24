@@ -276,12 +276,14 @@ pub fn ask_line(calls: &[(String, Value)]) -> String {
     format!("May I {what}, Sir?")
 }
 
-/// Background commands of this job, killed when it stops.
-static BACKGROUND: Mutex<Vec<std::process::Child>> = Mutex::new(Vec::new());
+/// Background commands of this job, killed when it stops with all they started (the shell alone
+/// would leave its server running).
+static BACKGROUND: Mutex<Vec<(std::process::Child, crate::shell::Family)>> = Mutex::new(Vec::new());
 
 /// Ends the commands a job left running in the background.
 pub fn stop_background() {
-    for mut child in std::mem::take(&mut *BACKGROUND.lock().unwrap_or_else(|e| e.into_inner())) {
+    for (mut child, family) in std::mem::take(&mut *BACKGROUND.lock().unwrap_or_else(|e| e.into_inner())) {
+        drop(family);
         let _ = child.kill();
         let _ = child.wait();
     }
@@ -395,13 +397,15 @@ async fn bash(command: &str, folder: &Path, secs: u64, background: bool, logs: &
         let file = std::fs::File::create(&log).map_err(|e| e.to_string())?;
         let mut cmd = std::process::Command::new(program);
         cmd.args(&args).current_dir(folder).stdin(std::process::Stdio::null()).stdout(file.try_clone().map_err(|e| e.to_string())?).stderr(file);
+        #[cfg(unix)]
+        std::os::unix::process::CommandExt::process_group(&mut cmd, 0);
         crate::shell::hide_console_std(&mut cmd);
         let child = cmd.spawn().map_err(|e| format!("{program}: {e}"))?;
         let pid = child.id();
-        BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()).push(child);
+        BACKGROUND.lock().unwrap_or_else(|e| e.into_inner()).push((child, crate::shell::Family(Some(pid))));
         return Ok(format!("Started in the background (process {pid}); its output goes to {}. Read it with read_file.", log.display()));
     }
-    match crate::shell::run_helper(Path::new(program), &args, Some(folder), &[], Duration::from_secs(secs)).await {
+    match crate::shell::run_family(Path::new(program), &args, Some(folder), Duration::from_secs(secs)).await {
         Ok(out) => {
             let code = out.code.map_or_else(|| "none (killed)".to_string(), |c| c.to_string());
             let text = compact(&crate::shell::combine_output(&out.stdout, &out.stderr, 400_000));

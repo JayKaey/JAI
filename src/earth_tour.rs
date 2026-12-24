@@ -45,7 +45,10 @@ pub struct Stop {
 pub fn ocean_of(lat: f64, lon: f64) -> &'static str {
     let lon = earth::wrap_lon(lon);
     if lat >= 0.0 {
-        if (-100.0..=-10.0).contains(&lon) || ((-10.0..=0.0).contains(&lon) && lat > 35.0) {
+        // (Central America leans: its Pacific coast runs from 100° west at 18° north to 85° at 10°.)
+        if (-100.0..=-80.0).contains(&lon) && ((lat < 18.0 && lon < -94.0) || (lat < 14.0 && lon < -87.5) || (lat < 9.0 && lon < -79.0)) {
+            "the eastern Pacific"
+        } else if (-100.0..=-10.0).contains(&lon) || ((-10.0..=0.0).contains(&lon) && lat > 35.0) {
             "the North Atlantic"
         } else if (30.0..=100.0).contains(&lon) && lat < 30.0 {
             "the northern Indian Ocean"
@@ -228,6 +231,8 @@ mod tests {
         assert!(opening(&stops).starts_with("Here's the world right now, Sir. The week's strongest earthquake"));
         assert!(opening(&[]).contains("quiet"));
         assert_eq!(ocean_of(15.0, 88.0), "the northern Indian Ocean");
+        assert_eq!((ocean_of(15.0, -95.0), ocean_of(11.0, -90.0)), ("the eastern Pacific", "the eastern Pacific"));
+        assert_eq!((ocean_of(25.0, -95.0), ocean_of(16.0, -82.0), ocean_of(12.0, -75.0)), ("the North Atlantic", "the North Atlantic", "the North Atlantic"));
         assert_eq!(ocean_of(-20.0, 160.0), "the South Pacific");
         assert_eq!(ocean_of(20.0, 130.0), "the western Pacific");
     }

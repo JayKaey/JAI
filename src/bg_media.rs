@@ -719,7 +719,7 @@ fn run_video(sh: Arc<Shared>, ctx: egui::Context, path: PathBuf, monitor: (u32, 
     let step = Duration::from_secs_f64(every as f64 / info.fps);
     while !sh.stopped() {
         let Ok(mut decoder) = openh264::decoder::Decoder::new() else { return };
-        let (mut begin, mut shown) = (Instant::now(), 0u32);
+        let (mut begin, mut shown, mut read) = (Instant::now(), 0u32, false);
         for id in 1..=info.frames {
             // (The clock stands still while he is not seen.)
             let mut stood = None;
@@ -736,6 +736,7 @@ fn run_video(sh: Arc<Shared>, ctx: egui::Context, path: PathBuf, monitor: (u32, 
             let Ok(Some(sample)) = reader.read_sample(info.video, id) else { continue };
             let packet = annex_b(&sample.bytes, sample.is_sync, &sps, &pps);
             let Ok(Some(yuv)) = decoder.decode(&packet) else { continue };
+            read = true;
             if (id - 1) % every != 0 {
                 continue;
             }
@@ -748,6 +749,12 @@ fn run_video(sh: Arc<Shared>, ctx: egui::Context, path: PathBuf, monitor: (u32, 
                 return;
             }
             sh.show(&ctx, Some(new_img(size, frame_rgba(&yuv, size))), None, 0.0);
+        }
+        // (Ten bits or 4:2:2: a kind of H.264 the decoder does not know. It would read the file
+        // over and over at full speed.)
+        if !read {
+            tracing::warn!("[BACKGROUND] {}: no picture of this video can be decoded", path.display());
+            sh.stop.store(true, Ordering::Relaxed);
         }
     }
 }
@@ -779,7 +786,7 @@ fn run_audio(sh: Arc<Shared>, path: PathBuf, (track, rate, chans, asc): (u32, u3
     let stream = device.build_output_stream(
         &device_config.config(),
         move |out: &mut [f32], _| {
-            if quiet.paused.load(Ordering::Relaxed) {
+            if quiet.idle() {
                 out.fill(0.0);
                 return;
             }
@@ -820,7 +827,7 @@ fn run_audio(sh: Arc<Shared>, path: PathBuf, (track, rate, chans, asc): (u32, u3
     let mut samples: Option<SampleBuffer<f32>> = None;
     while !sh.stopped() {
         // (A second of sound ahead is plenty; the ring stays short.)
-        if lock(&ring).len() > rate as usize * 2 || sh.paused.load(Ordering::Relaxed) {
+        if lock(&ring).len() > rate as usize * 2 || sh.idle() {
             std::thread::sleep(Duration::from_millis(20));
             continue;
         }

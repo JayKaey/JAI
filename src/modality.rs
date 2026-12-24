@@ -224,19 +224,19 @@ pub fn sounds_like_alert(text: &str) -> bool {
 }
 
 static ALERTS_ONLY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?:only|just)\s+(?:speak|talk|answer|reply|respond)?\s*(?:out loud\s+|aloud\s+)?(?:if|when|for|on|with)\s+(?:it\s*is\s+|its\s+|it s\s+|there\s+is\s+|there s\s+|theres\s+)?(?:an?\s+)?(?:alerts?|urgent|emergenc|important|warnings?|critical)|\bnur\s+(?:noch\s+)?(?:bei|für|fuer)\s+(?:alarm|warnung|notf|wichtig|dringend)|\b(?:sprich|rede|antworte)\s+nur\s+(?:laut\s+)?(?:bei|wenn es)\s+(?:alarm|warnung|notf|wichtig|dringend)")
+    re(r"(?:\b(?:only|just)\s+(?:speak|talk|answer|reply|respond)|\b(?:speak|talk|answer|reply|respond)(?:\s+\w+){0,3}?\s+(?:only|just))\s+(?:up\s+|to me\s+)?(?:out loud\s+|aloud\s+)?(?:if|when|for|on|with)\s+(?:it\s*is\s+|its\s+|it s\s+|there\s+is\s+|there s\s+|theres\s+)?(?:an?\s+)?(?:alerts?|urgent|emergenc|important|warnings?|critical)|\bnur\s+(?:noch\s+)?(?:bei|für|fuer)\s+(?:alarm|warnung|notf|wichtig|dringend)|\b(?:sprich|rede|antworte)\s+nur\s+(?:laut\s+)?(?:bei|wenn es)\s+(?:alarm|warnung|notf|wichtig|dringend)")
 });
 static QUIET_NIGHT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(?:be\s+)?(?:quiet|silent)\s+(?:at|during the|in the)\s+night\b|\bnachts\s+(?:leise|still|ruhig|stumm)|\bquiet at night\b")
 });
 static QUIET_FULLSCREEN: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?:mute|quiet|silent)\b.*\b(?:full ?screen|gaming|playing|a game|watching)\b|\b(?:leise|still|stumm)\b.*\b(?:vollbild|spiele|zocke|zocken)\b")
+    re(r"(?:\bmute (?:yourself|your voice)|(?:^(?:(?:jai|please|from now on|just|also|and|then|ok|okay|hey) )*|\b(?:you|please|jai|you to) )(?:be|stay|keep|remain) (?:quiet|silent|mute|muted)|^(?:(?:please|jai) )*(?:mute|quiet|silent) (?:when|while|whenever|during|if|in))\b.*\b(?:full ?screen|gaming|playing|games?|watching)\b|\b(?:sei|bleib|bleibe|dich)(?: bitte)? (?:leise|still|stumm|ruhig)\b.*\b(?:vollbild|spiele|zocke|zocken)\b")
 });
 static EXPLICIT_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\bonly\s+(?:speak|talk|answer out loud|read)\b.*\bwhen\s+i\s+(?:explicitly\s+)?(?:ask|tell)\b|\bonly when (?:explicitly )?asked\b|\bnur\s+(?:sprechen|reden)\s+wenn\s+ich\s+(?:dich\s+)?(?:frage|darum bitte|es sage)")
 });
 static ALWAYS_SPEAK: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\balways\s+(?:answer|talk|speak|reply|respond)(?:\s+(?:out loud|aloud|by voice|to me))?\b|\b(?:speak|talk|answer|reply)\b.*\beven (?:when|if) i (?:type|write)\b|\bspeak (?:all|every) (?:answers|responses|replies)\b|\b(?:antworte|sprich|rede)\s+immer(?:\s+(?:laut|sprechend|mit stimme))?\b|\bimmer\s+(?:laut\s+)?(?:antworten|sprechen|reden)\b|\bauch wenn ich (?:schreibe|tippe)\b")
+    re(r"^(?:(?:please|from now on|jai|hey|ok|okay|and|but|you should|i want you to|can you|could you) )*always\s+(?:answer|talk|speak|reply|respond)\b|\b(?:speak|talk|answer|reply)\b.*\beven (?:when|if) i (?:type|write)\b|\bspeak (?:all|every) (?:answers|responses|replies)\b|\b(?:antworte|sprich|rede)\s+immer(?:\s+(?:laut|sprechend|mit stimme))?\b|\bimmer\s+(?:laut\s+)?(?:antworten|sprechen|reden)\b|\bauch wenn ich (?:schreibe|tippe)\b")
 });
 static TEXT_ONLY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(?:only|just)\s+(?:write|type|text)(?:\s+(?:to me|me|back|in text|in the chat|in chat|from now on|instead|answers|replies))*$|\btext[ -]only\b|\b(?:answer|reply|respond|talk)\s+(?:only\s+)?(?:in|by|via)\s+(?:text|writing|chat)(?:\s+only)?\b|\bsilent mode\b|\bsilence mode\b|\b(?:be\s+)?(?:quiet|silent)\s+and\s+(?:only\s+)?(?:write|type|text)\b|\b(?:dont|don t|do not|stop)\s+(?:talk|talking|speak|speaking)\s+(?:anymore|at all|out loud)\b|\b(?:stop talking|stop speaking)\b.+\b(?:write|text|chat)\b|\bsei\s+(?:leise|still|ruhig)\s+und\s+schreib|\bschreib\w*\s+nur\b|\bnur\s+(?:noch\s+)?(?:schreiben|text|im chat|schriftlich)\b|\bstumm(?:modus|schaltung)\b|\bnicht mehr (?:sprechen|reden)\b")
@@ -271,7 +271,8 @@ pub fn parse_command(text: &str) -> Option<VoiceResponseMode> {
     if EXPLICIT_ONLY.is_match(&s) {
         return custom(Condition::OnlyWhenExplicitlyAsked);
     }
-    if ALWAYS_SPEAK.is_match(&s) {
+    // ("Always reply in text" is the other one.)
+    if ALWAYS_SPEAK.is_match(&s) && !TEXT_ONLY.is_match(&s) {
         return Some(VoiceResponseMode::AlwaysSpeak);
     }
     if MIRROR.is_match(&s) {
@@ -490,7 +491,15 @@ mod tests {
         assert_eq!(p("Only speak out loud if it's an alert or urgent"), Some(CustomCondition("only_on_alerts".into())));
         assert_eq!(p("Be quiet at night"), Some(CustomCondition("quiet_at_night".into())));
         assert_eq!(p("Mute yourself when I'm gaming in fullscreen"), Some(CustomCondition("mute_when_fullscreen_app_active".into())));
-        assert_eq!(p("Open Spotify"), None);
+        for said in ["Please be quiet while I'm watching a film", "mute when I'm playing", "I want you to stay silent when I'm in a game", "Sei leise wenn ich zocke", "From now on, be quiet while I'm gaming", "Okay, just stay silent while I'm watching a film"] {
+            assert_eq!(p(said), Some(CustomCondition("mute_when_fullscreen_app_active".into())), "{said}");
+        }
+        assert_eq!(p("Speak to me only when it's important"), Some(CustomCondition("only_on_alerts".into())));
+        assert_eq!([p("always reply in text"), p("from now on always answer by voice")], [Some(TextOnly), Some(AlwaysSpeak)]);
+        // Orders and talk that only hold the same words.
+        for said in ["Mute Discord while I'm gaming", "The kids should sit down and be quiet while watching TV", "mute what's playing", "Mach Discord stumm während ich zocke", "keep the music quiet while I'm watching", "You always talk too much", "search my mail just for important ones", "Open Spotify"] {
+            assert_eq!(p(said), None, "{said}");
+        }
         assert_eq!(p("Stop talking"), None, "a bare stop only silences the current reply");
         assert_eq!(p("Can you only write the summary into a widget"), None);
         assert_eq!(p("What do you think about text editors?"), None);

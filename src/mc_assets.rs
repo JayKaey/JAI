@@ -90,8 +90,12 @@ fn is_jar(p: &Path) -> bool {
     p.extension().is_some_and(|e| e.eq_ignore_ascii_case("jar"))
 }
 
-/// The numbers in a jar's file name, so `26.3-0.20.1` is `[26, 3, 0, 20, 1]`.
+/// The numbers in a jar's file name, so `26.3-0.20.1` is `[26, 3, 0, 20, 1]`. (None for a weekly
+/// snapshot: the 24 of `24w14a` is a year, and 1.21.8 is newer.)
 fn version_key(stem: &str) -> Vec<u32> {
+    if stem.starts_with(|c: char| c.is_ascii_digit()) && stem.as_bytes().get(2) == Some(&b'w') {
+        return Vec::new();
+    }
     stem.split(|c: char| !c.is_ascii_digit()).filter_map(|n| n.parse().ok()).collect()
 }
 
@@ -786,6 +790,7 @@ mod tests {
         assert_eq!(version_key("26.3-0.20.1"), [26, 3, 0, 20, 1]);
         assert_eq!(version_key("minecraft-1.21.4-client"), [1, 21, 4]);
         assert!(version_key("1.21.4") > version_key("1.21"));
+        assert!(version_key("1.21.8") > version_key("24w14a"), "a snapshot is no newer release");
         assert!(version_key("26.3") > version_key("1.21.11"));
     }
 

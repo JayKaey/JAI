@@ -49,6 +49,10 @@ pub struct Writer {
 pub struct Reader {
     io: ReadHalf<Stream>,
     writer: Writer,
+    /// What came of the next frame, and of a message in parts. Asked for beside a heartbeat
+    /// (`select!`), `recv` may be given up in the middle of either: it goes on there.
+    got: Vec<u8>,
+    message: Option<(u8, Vec<u8>)>,
 }
 
 /// The parts of a `ws://` or `wss://` address.
@@ -173,7 +177,7 @@ fn header(head: &str, name: &str) -> Option<String> {
 fn split(stream: Stream, mask: bool) -> (Reader, Writer) {
     let (read, write) = tokio::io::split(stream);
     let writer = Writer { io: Arc::new(Mutex::new(write)), mask };
-    (Reader { io: read, writer: writer.clone() }, writer)
+    (Reader { io: read, writer: writer.clone(), got: Vec::new(), message: None }, writer)
 }
 
 /// One frame on the wire. Control frames and the last frame of a message carry FIN.
@@ -233,7 +237,6 @@ impl Writer {
 impl Reader {
     /// The next whole message. Pings are answered, pongs dropped, a close is echoed.
     pub async fn recv(&mut self) -> Result<Message, String> {
-        let mut message: Option<(u8, Vec<u8>)> = None;
         loop {
             let (fin, opcode, payload) = self.read_frame().await?;
             match opcode {
@@ -250,7 +253,7 @@ impl Reader {
                     return Ok(Message::Close(code, reason));
                 }
                 OP_CONTINUATION => {
-                    let Some((_, data)) = message.as_mut() else {
+                    let Some((_, data)) = self.message.as_mut() else {
                         return Err("a continuation frame without a message".into());
                     };
                     data.extend_from_slice(&payload);
@@ -259,15 +262,15 @@ impl Reader {
                     }
                 }
                 OP_TEXT | OP_BINARY => {
-                    if message.is_some() {
+                    if self.message.is_some() {
                         return Err("a new message inside a fragmented one".into());
                     }
-                    message = Some((opcode, payload));
+                    self.message = Some((opcode, payload));
                 }
                 other => return Err(format!("unknown frame opcode {other}")),
             }
             if fin {
-                let Some((opcode, data)) = message.take() else { continue };
+                let Some((opcode, data)) = self.message.take() else { continue };
                 return match opcode {
                     OP_TEXT => String::from_utf8(data).map(Message::Text).map_err(|_| "a text frame that is not UTF-8".to_string()),
                     _ => Ok(Message::Binary(data)),
@@ -277,46 +280,43 @@ impl Reader {
     }
 
     async fn read_frame(&mut self) -> Result<(bool, u8, Vec<u8>), String> {
-        let lost = |e: std::io::Error| format!("connection lost: {e}");
-        let mut head = [0u8; 2];
-        self.io.read_exact(&mut head).await.map_err(lost)?;
-        if head[0] & 0x70 != 0 {
-            return Err("a compressed or extended frame (never negotiated)".into());
-        }
-        let fin = head[0] & 0x80 != 0;
-        let opcode = head[0] & 0x0F;
-        let len = match head[1] & 0x7F {
-            126 => {
-                let mut b = [0u8; 2];
-                self.io.read_exact(&mut b).await.map_err(lost)?;
-                u16::from_be_bytes(b) as usize
+        let mut chunk = [0u8; 16384];
+        loop {
+            if let Some(frame) = whole_frame(&mut self.got)? {
+                return Ok(frame);
             }
-            127 => {
-                let mut b = [0u8; 8];
-                self.io.read_exact(&mut b).await.map_err(lost)?;
-                usize::try_from(u64::from_be_bytes(b)).unwrap_or(usize::MAX)
-            }
-            n => n as usize,
-        };
-        if len > MAX_MESSAGE {
-            return Err("message too large".into());
-        }
-        let key = if head[1] & 0x80 != 0 {
-            let mut k = [0u8; 4];
-            self.io.read_exact(&mut k).await.map_err(lost)?;
-            Some(k)
-        } else {
-            None
-        };
-        let mut payload = vec![0u8; len];
-        self.io.read_exact(&mut payload).await.map_err(lost)?;
-        if let Some(k) = key {
-            for (i, b) in payload.iter_mut().enumerate() {
-                *b ^= k[i % 4];
+            match self.io.read(&mut chunk).await.map_err(|e| format!("connection lost: {e}"))? {
+                0 => return Err("connection lost: it was closed".into()),
+                n => self.got.extend_from_slice(&chunk[..n]),
             }
         }
-        Ok((fin, opcode, payload))
     }
+}
+
+/// The first frame of what came, taken out of it; None while it is not all there.
+fn whole_frame(got: &mut Vec<u8>) -> Result<Option<(bool, u8, Vec<u8>)>, String> {
+    let &[first, second, ..] = &got[..] else { return Ok(None) };
+    if first & 0x70 != 0 {
+        return Err("a compressed or extended frame (never negotiated)".into());
+    }
+    // (The length: seven bits of it, or the two or eight bytes that follow.)
+    let more = match second & 0x7F { 126 => 2, 127 => 8, _ => 0 };
+    let Some(long) = got.get(2..2 + more) else { return Ok(None) };
+    let len = if more == 0 { u64::from(second & 0x7F) } else { long.iter().fold(0, |n, b| n << 8 | u64::from(*b)) };
+    let len = usize::try_from(len).ok().filter(|len| *len <= MAX_MESSAGE).ok_or("message too large")?;
+    let masked = second & 0x80 != 0;
+    let from = 2 + more + if masked { 4 } else { 0 };
+    if got.len() < from + len {
+        return Ok(None);
+    }
+    let mut payload = got[from..from + len].to_vec();
+    if masked {
+        for (i, b) in payload.iter_mut().enumerate() {
+            *b ^= got[from - 4 + i % 4];
+        }
+    }
+    got.drain(..from + len);
+    Ok(Some((first & 0x80 != 0, first & 0x0F, payload)))
 }
 
 /// The server side of the handshake, for the tests' local mock gateways: the request head
@@ -376,6 +376,11 @@ mod tests {
             writer.raw(&encode_frame(false, OP_BINARY, &[1, 2], None)).await.unwrap();
             writer.raw(&encode_frame(true, OP_PING, b"beat", None)).await.unwrap();
             writer.raw(&encode_frame(true, OP_CONTINUATION, &[3], None)).await.unwrap();
+            // A frame that comes in two pieces.
+            let slow = encode_frame(true, OP_TEXT, b"in two halves", None);
+            writer.raw(&slow[..5]).await.unwrap();
+            tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+            writer.raw(&slow[5..]).await.unwrap();
             // The client's pong and its (masked) text reach the server unmasked.
             let reply = reader.recv().await.unwrap();
             writer.close(4004, "Authentication failed.").await.unwrap();
@@ -384,6 +389,9 @@ mod tests {
         let (mut reader, writer) = connect(&format!("ws://127.0.0.1:{port}/?v=10&encoding=json")).await.unwrap();
         assert_eq!(reader.recv().await.unwrap(), Message::Text("{\"op\":10}".into()));
         assert_eq!(reader.recv().await.unwrap(), Message::Binary(vec![1, 2, 3]));
+        // (Given up in the middle of it, as beside a heartbeat, it is still read whole.)
+        assert!(tokio::time::timeout(std::time::Duration::from_millis(60), reader.recv()).await.is_err());
+        assert_eq!(reader.recv().await.unwrap(), Message::Text("in two halves".into()));
         writer.send_text("identify").await.unwrap();
         assert_eq!(reader.recv().await.unwrap(), Message::Close(Some(4004), "Authentication failed.".into()));
         assert_eq!(server.await.unwrap(), Message::Text("identify".into()));

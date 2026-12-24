@@ -90,6 +90,8 @@ pub struct Snapshot {
     pub volume_undoable: bool,
     /// The panels that are up (radar, disk map, Earth …), by title.
     pub panels: Vec<&'static str>,
+    /// The file in hand: right after an edit the one that was edited.
+    pub file: Option<std::path::PathBuf>,
 }
 
 /// The one step kept, and since when.
@@ -204,7 +206,8 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.done = "the song is back";
         }
         ("edit_file_surgical" | "create_or_overwrite_file", _) => {
-            step.calls.push(("undo_last_file_edit", json!({})));
+            // (That file, whichever he has looked at since.)
+            step.calls.push(("undo_last_file_edit", after.file.as_ref().map_or(json!({}), |file| json!({ "file_path": file.to_string_lossy() }))));
             step.done = "that edit is undone";
         }
         // The board he took down (a named block is not the board; "no board up" took down nothing).
@@ -538,7 +541,7 @@ mod tests {
     }
 
     fn snapshot() -> Snapshot {
-        Snapshot { interface: InterfaceSettings::default(), windows: Vec::new(), widgets: Vec::new(), volume_changes: 0, volume_undoable: false, panels: Vec::new() }
+        Snapshot { interface: InterfaceSettings::default(), windows: Vec::new(), widgets: Vec::new(), volume_changes: 0, volume_undoable: false, panels: Vec::new(), file: None }
     }
 
     #[test]
@@ -550,6 +553,11 @@ mod tests {
         for (tool, args) in [("notebook", json!({"action": "add"})), ("control_music", json!({"action": "next_track"})), ("reminders", json!({"action": "set"})), ("control_audio_mixer", json!({"action": "list"})), ("scheduled_order", json!({"action": "set"}))] {
             assert!(!has_way_back(tool, &args), "{tool} {args}");
         }
+        // An edit is undone in the file that was edited, not in the one looked at since.
+        let mut after = snapshot();
+        after.file = Some("/home/max/notes.txt".into());
+        let step = way_back("edit_file_surgical", &json!({}), "", &snapshot(), &after).expect("a way back");
+        assert_eq!(step.calls, vec![("undo_last_file_edit", json!({"file_path": "/home/max/notes.txt"}))]);
         // A panel that came up closes again.
         let mut after = snapshot();
         after.panels = vec!["Network radar"];

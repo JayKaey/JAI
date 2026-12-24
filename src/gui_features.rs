@@ -121,7 +121,7 @@ pub(crate) enum TryPlan {
 const SIDE_EFFECTS: &[&str] = &[
     "delete", "remove", "close", "send", "reply", "patch", "restore", "recompile", "shell", "overwrite", "edit", "cleanup", "undo", "forge_tool", "remote_pc", "lifecycle",
     "teleport", "beam", "modify", "create_", "remember", "sandbox", "focus_mode", "window_management", "listening_mode", "modality", "reboot", "spawn_multi", "spawn_coding", "orb_mode",
-    "save_",
+    "save_", "tile_",
 ];
 
 /// The block's id on the board.

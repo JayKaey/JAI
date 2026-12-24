@@ -677,6 +677,21 @@ impl ClauseSplitter {
                 if abbreviations.contains(&word.as_str()) || is_acronym {
                     continue;
                 }
+                // "Am 21. November", "in der 3. Stunde": a German number in its order, no end.
+                if (1..=2).contains(&word.len()) && word.bytes().all(|b| b.is_ascii_digit()) {
+                    let ordered = [
+                        "januar", "jänner", "februar", "märz", "april", "mai", "juni", "juli", "august", "september", "oktober", "november", "dezember", "stunde", "klasse",
+                        "platz", "jahrhundert", "geburtstag", "advent",
+                    ];
+                    let after = buf[i + 1..].trim_start();
+                    let noun: String = after.chars().take_while(|ch| ch.is_alphabetic()).collect::<String>().to_lowercase();
+                    if after.len() > noun.len() && ordered.contains(&noun.as_str()) {
+                        continue;
+                    }
+                    if after.chars().all(char::is_alphabetic) && ordered.iter().any(|o| o.starts_with(&noun)) {
+                        return None; // the word is still being written
+                    }
+                }
             }
             let end = i + c.len_utf8();
             if weak {
@@ -3610,6 +3625,10 @@ mod tests {
         let out = stream(&["The CPU runs at 3.5 GHz ", "and it is 12:30 now, Sir. ", "J.A.I. is ", "online, e.g. fully."]);
         assert_eq!(out[0], "The CPU runs at 3.5 GHz and it is 12:30 now, Sir.");
         assert_eq!(out[1], "J.A.I. is online, e.g. fully.");
+        // A German day and its month are one, also when the month comes a letter at a time.
+        let out = stream(&["Ihr Termin ist am 21. ", "Nov", "ember um zehn. ", "Physik ist in der 3. Stunde."]);
+        assert_eq!(out, ["Ihr Termin ist am 21. November um zehn.", "Physik ist in der 3. Stunde."]);
+        assert_eq!(stream(&["Das Ergebnis ist 21. Damit sind wir fertig."]), ["Das Ergebnis ist 21.", "Damit sind wir fertig."]);
     }
 
     #[test]

@@ -178,7 +178,9 @@ pub async fn patch(args: &Value) -> Result<String, String> {
         let mut out: Vec<&str> = lines[..start - 1].to_vec();
         out.extend(new_text.lines());
         out.extend(&lines[end..]);
-        out.join("\n") + "\n"
+        // (`lines` drops the ends: a file with Windows' ones keeps them.)
+        let ending = if text.contains("\r\n") { "\r\n" } else { "\n" };
+        out.join(ending) + ending
     } else if let Some(content) = args.get("content").and_then(Value::as_str) {
         content.to_string()
     } else {

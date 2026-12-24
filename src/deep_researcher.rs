@@ -27,7 +27,7 @@ pub fn result_links(results: &str, limit: usize) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     LINK.find_iter(results)
         .map(|m| m.as_str().trim_end_matches(['.', ',', ';']).to_string())
-        .filter(|u| !["duckduckgo.", "google.", "bing.com", "youtube.", "facebook.", "instagram.", "tiktok.", "pinterest.", "x.com", "twitter."].iter().any(|b| u.contains(b)))
+        .filter(|u| !["duckduckgo.", "google.", "bing.com", "youtube.", "facebook.", "instagram.", "tiktok.", "pinterest.", "//x.com", "//www.x.com", "twitter."].iter().any(|b| u.contains(b)))
         .filter(|u| seen.insert(u.split('#').next().unwrap_or(u).to_string()))
         .take(limit)
         .collect()
@@ -143,6 +143,8 @@ mod tests {
     fn links_are_distinct_and_useful() {
         let results = "1. Solid-state batteries — https://en.wikipedia.org/wiki/Solid-state_battery\n2. https://www.youtube.com/watch?v=x\n3. (https://www.nature.com/articles/abc). 4. https://en.wikipedia.org/wiki/Solid-state_battery#History";
         assert_eq!(result_links(results, 5), vec!["https://en.wikipedia.org/wiki/Solid-state_battery", "https://www.nature.com/articles/abc"]);
+        // (A name that only ends like a network's is a site of its own.)
+        assert_eq!(result_links("https://www.phoronix.com/news/a https://x.com/someone https://www.vox.com/b", 5), ["https://www.phoronix.com/news/a", "https://www.vox.com/b"]);
         assert_eq!(budget("deep"), (5, 7));
     }
 }

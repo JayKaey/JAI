@@ -451,7 +451,11 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
             Ok(say(&line, &line))
         }
         "homework" | "homework_done" => {
-            let all = tasks(&ctx.pim, today, today + Days::days(14)).await?;
+            // (WebUntis switched off or out of reach: what itslearning holds is still homework.)
+            let (all, why) = tasks_there(&ctx.pim, today, today + Days::days(14)).await;
+            if let (true, Some(why)) = (all.is_empty(), why) {
+                return Err(why);
+            }
             let done: Vec<String> = crate::kit::list(HOMEWORK_DONE).into_iter().map(|(k, _, _)| k).collect();
             let mut open = open_homework(&all, &done);
             let mut spoken = String::new();
@@ -495,16 +499,32 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
                 return Ok(say("No exams in the next three weeks, Sir: nothing to plan.", "No exams in the next three weeks, Sir."));
             }
             if args["action"] == "plan_to_calendar" {
-                let mut added = 0;
+                let (mut added, mut there, mut left, now) = (0, 0, 0, chrono::Local::now().naive_local());
                 for (day, subject, minutes) in &sessions {
                     let start = day.and_hms_opt(STUDY_AT.0, STUDY_AT.1, 0).ok_or("bad time")?;
                     let end = start + Days::minutes(*minutes as i64);
-                    let call = json!({"title": format!("Study: {subject}"), "start_time": start.format("%Y-%m-%d %H:%M").to_string(), "end_time": end.format("%Y-%m-%d %H:%M").to_string()});
+                    let title = format!("Study: {subject}");
+                    // (Not one whose hour is past, nor one that stands there from the last time.)
+                    if start <= now {
+                        continue;
+                    }
+                    left += 1;
+                    if ctx.pim.calendar().events_between(start, end).iter().any(|e| e.title == title) {
+                        there += 1;
+                        continue;
+                    }
+                    let call = json!({"title": title, "start_time": start.format("%Y-%m-%d %H:%M").to_string(), "end_time": end.format("%Y-%m-%d %H:%M").to_string()});
                     if crate::pim::run_tool(ctx, "create_calendar_event", &call).await.is_ok() {
                         added += 1;
                     }
                 }
-                let line = format!("{added} study sessions are in your calendar, Sir, at {}:{:02}.", STUDY_AT.0, STUDY_AT.1);
+                let line = match added {
+                    0 if left == 0 => "The hour for studying is over today, Sir, and no other day is left before the exam.".to_string(),
+                    0 if there == 0 => return Err("Your calendar took none of the study sessions, Sir.".to_string()),
+                    0 => "Your study plan stands in your calendar already, Sir.".to_string(),
+                    1 => format!("One study session more is in your calendar, Sir, at {}:{:02}.", STUDY_AT.0, STUDY_AT.1),
+                    _ => format!("{added} study sessions are in your calendar, Sir, at {}:{:02}.", STUDY_AT.0, STUDY_AT.1),
+                };
                 return Ok(say(&line, &line));
             }
             crate::kit::show_text("study_plan", "STUDY PLAN", &plan_text(&sessions), [420.0, 240.0]);

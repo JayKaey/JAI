@@ -185,6 +185,18 @@ fn is_answer_word(norm: &str) -> bool {
     matches!(first, "yes" | "no" | "nope" | "yep" | "ja" | "nein" | "correct" | "indeed") || norm.contains(" not ") || norm.ends_with(" not") || norm.contains("afraid")
 }
 
+/// Whether a sentence says a word the earlier one did not have, beyond the small ones: "Rome"
+/// after "Paris", "off" after "on".
+fn adds_a_word(s: &str, earlier: &str) -> bool {
+    const SMALL: &[&str] = &[
+        "a", "an", "the", "and", "or", "but", "so", "then", "to", "of", "in", "at", "for", "with", "by", "from", "as", "is", "are", "was", "were", "be", "been", "am", "has", "have", "had", "it", "its", "s", "i",
+        "ve", "m", "ll", "re", "d", "you", "your", "me", "my", "this", "that", "there", "here", "sir", "also", "still", "now", "just", "again", "already", "currently", "right", "well", "very", "quite", "der",
+        "die", "das", "ein", "eine", "und", "ist", "sind", "dein", "deine", "jetzt", "noch",
+    ];
+    let alike = |a: &str, b: &str| a == b || (a.len() > 3 && b.len() > 3 && (a.starts_with(b) || b.starts_with(a)));
+    s.split_whitespace().any(|w| !SMALL.contains(&w) && !earlier.split_whitespace().any(|o| alike(o, w)))
+}
+
 /// Whether `sentence` restates one of `recent` (numbers must match too: "CPU at 20 %" and "CPU at
 /// 45 %" are different facts).
 pub fn is_redundant(sentence: &str, recent: &[String]) -> bool {
@@ -196,7 +208,7 @@ pub fn is_redundant(sentence: &str, recent: &[String]) -> bool {
     let digits = numbers(&s);
     recent.iter().any(|r| {
         let rn = normalize(r);
-        if rn.is_empty() || numbers(&rn) != digits {
+        if rn.is_empty() || numbers(&rn) != digits || adds_a_word(&s, &rn) {
             return false;
         }
         let sim = strsim::jaro_winkler(&s, &rn);
@@ -489,6 +501,16 @@ mod tests {
         assert!(is_redundant("Very good, Sir.", &recent));
         assert!(!is_redundant("Yes, Sir.", &["Yes, Sir.".to_string()]), "answers are never dropped");
         assert!(!is_redundant("Discord is on your second monitor now.", &recent));
+        // Repro (eighth review): one word made it another answer, and he said nothing had changed.
+        for (before, news) in [
+            ("The capital of France is Paris, Sir.", "The capital of Italy is Rome, Sir."),
+            ("The lights in your room are on now, Sir.", "The lights in your room are off now, Sir."),
+            ("Your next lesson is maths in room twelve.", "Your next lesson is physics in room twelve."),
+        ] {
+            assert!(!is_redundant(news, &[before.to_string()]), "{news}");
+            assert!(is_redundant(before, &[before.to_string()]), "{before}");
+        }
+        assert!(is_redundant("The lights in your room are now on, Sir.", &["The lights in your room are on, Sir.".to_string()]));
     }
 
     #[test]

@@ -279,7 +279,16 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         "manage_contacts" => {
             tools.stark.pulse(&["brain", "context", "whatsapp"], false);
             let cc = tools.config.read(|c| c.whatsapp.default_country_code.clone());
-            crate::contacts::tool(&tools.stark.contacts, args, &cc)
+            let (book, said) = (&tools.stark.contacts, args["name"].as_str().unwrap_or("").trim());
+            match book.sounds_like(said).filter(|_| matches!(args["action"].as_str(), Some("delete" | "remove"))) {
+                // (Only what he named is deleted. One that is spelled like it is asked about.)
+                Some(other) => {
+                    tools.focus.note_offer(crate::focus::PendingOffer { tool: name.into(), args: serde_json::json!({ "action": "delete", "name": other.name }), terminate: None });
+                    let line = format!("I have no contact called {said}, Sir. Shall I delete {}?", other.name);
+                    Ok(crate::kit::say(&line, &line))
+                }
+                None => crate::contacts::tool(book, args, &cc),
+            }
         }
         n if crate::omni_inbox::is_tool(n) => crate::omni_inbox::run_tool(tools, n, args).await,
         n if crate::teleport::is_tool(n) => crate::teleport::run_tool(tools, args).await,

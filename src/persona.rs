@@ -123,13 +123,14 @@ pub fn plain_maths(text: &str) -> String {
 }
 
 static SERVICE_CLOSER: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)^(?:and\s+|so\s+)?(?:if (?:there(?:'s|’s| is) anything else|you (?:need|have|want|require|would like) (?:anything|any)(?: else| further| more)?)\b|(?:please\s+)?(?:let me know(?:\s+if\b|\s*[.!]?$)|feel free to\b|don['’]?t hesitate to\b|do not hesitate to\b)|is there anything else\b|(?:i )?hope (?:this|that) helps\b|happy to help\b|how (?:else )?(?:can|may) i (?:assist|help) you\b|i(?:'m| am) here (?:to help|if you need)\b)")
+    // (Only an offer of help: "if you have any leftover rice, fry it" is the answer.)
+    re(r"(?i)^(?:and\s+|so\s+)?(?:if (?:there(?:'s|’s| is) anything else|you (?:need|have|want|require|would like) (?:anything else|any (?:further |more |other |additional )?(?:questions?|help|assistance|information|advice|support)|(?:anything|any)\b[^.!?]*\b(?:let me know|just (?:ask|say|tell me)|feel free|hesitate|happy to help|at your service|i(?:['’]m| am) here)))\b|(?:please\s+)?(?:let me know(?:\s+if\b|\s*[.!]?$)|feel free to\b|don['’]?t hesitate to\b|do not hesitate to\b)|is there anything else\b|(?:i )?hope (?:this|that) helps\b|happy to help\b|how (?:else )?(?:can|may) i (?:assist|help) you\b|i(?:'m| am) here (?:to help|if you need)\b)")
 });
 
 /// A service offer tacked onto a sentence ("I'm sorry to hear it; please let me know if you need
 /// any advice."): the offer goes, the sentence stays (Qwen3.5 2B, 2026-12-10 silent session).
 static TRAILING_OFFER: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)\s*[;,:—–-]\s*(?:and\s+|so\s+)?(?:please\s+)?(?:let me know if\b|feel free to\b|don['’]?t hesitate to\b|do not hesitate to\b|if you need (?:anything|any)\b|i(?:'m| am) here (?:to help|if you need)\b|happy to help\b)[^.!?]*([.!?]?)\s*$")
+    re(r"(?i)\s*[;,:—–-]\s*(?:and\s+|so\s+)?(?:please\s+)?(?:(?:let me know if\b|feel free to\b|don['’]?t hesitate to\b|do not hesitate to\b|if you need any (?:further |more |other |additional )?(?:questions?|help|assistance|information|advice|support)\b|i(?:'m| am) here (?:to help|if you need)\b|happy to help\b)[^.!?]*|if you need anything(?: else| more| further)?(?:\s*,[^.!?]*)?)([.!?]?)\s*$")
 });
 
 /// Praise for the question ("Great question!", "What a good question, Sir."): a chatbot's opener.
@@ -457,6 +458,14 @@ mod tests {
             "I hope this helps!",
         ] {
             assert_eq!(rewrite(closer), "", "{closer}");
+        }
+        for closer in ["If you need anything, just ask.", "If you have any other questions, feel free to ask!", "If you want anything else, Sir, I'm here."] {
+            assert_eq!(rewrite(closer), "", "{closer}");
+        }
+        assert_eq!(rewrite("The build passed, if you need anything else."), "The build passed.");
+        // Repro (eighth review): these are the answer itself.
+        for answer in ["If you have any leftover rice, fry it with an egg.", "If you need any cable longer than five metres, take an active one.", "Close it first, if you have any other program using the camera."] {
+            assert_eq!(rewrite(answer), answer);
         }
         assert_eq!(rewrite("Great question!"), "");
         assert_eq!(rewrite("What a good question, Sir."), "");

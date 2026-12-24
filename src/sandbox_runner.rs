@@ -39,7 +39,7 @@ async fn execute(dir: &Path, code: &str, rust: bool) -> Result<Attempt, String> 
     if rust {
         std::fs::write(dir.join("main.rs"), code).map_err(|e| e.to_string())?;
         let rustc = find_tool("rustc")
-            .or_else(|| crate::apps::home_dir().map(|h| h.join(".cargo").join("bin").join("rustc.exe")).filter(|p| p.is_file()))
+            .or_else(|| crate::apps::home_dir().map(|h| h.join(".cargo/bin").join(if cfg!(windows) { "rustc.exe" } else { "rustc" })).filter(|p| p.is_file()))
             .ok_or("Rust is not installed (rustc not found).")?;
         let exe = dir.join(if cfg!(windows) { "main.exe" } else { "main" });
         let build = run(&rustc, &["-O", "--edition", "2021", "main.rs", "-o", &exe.display().to_string()], Some(dir), Duration::from_secs(120)).await?;

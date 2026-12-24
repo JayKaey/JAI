@@ -260,18 +260,31 @@ impl ContactBook {
         if n.is_empty() || n.eq_ignore_ascii_case("you") || n.eq_ignore_ascii_case("du") {
             return;
         }
-        let known = self.find(n).into_iter().any(|c| c.whatsapp_name.eq_ignore_ascii_case(n) || fold(&c.name) == fold(n));
-        if known && phone.is_none() {
+        let phone = phone.map(|p| normalize_phone(p, default_cc)).filter(|p| !p.is_empty());
+        // (Anybody may call himself Max: one with another number is not the Max who is saved.)
+        let known = self.find(n).into_iter().find(|c| c.whatsapp_name.eq_ignore_ascii_case(n) || fold(&c.name) == fold(n));
+        if known.is_some_and(|c| phone.as_ref().is_none_or(|p| !c.phone_number.is_empty() && c.phone_number != *p)) {
             return;
         }
-        let contact = Contact { name: n.to_string(), whatsapp_name: n.to_string(), phone_number: phone.unwrap_or("").to_string(), ..Contact::default() };
+        // (Whoever is saved under that number keeps the name Sir gave them.)
+        let saved = phone.as_ref().and_then(|p| self.find(p).into_iter().find(|c| c.phone_number == *p));
+        let name = saved.map_or_else(|| n.to_string(), |c| c.name);
+        let contact = Contact { name, whatsapp_name: n.to_string(), phone_number: phone.unwrap_or_default(), ..Contact::default() };
         if let Err(e) = self.upsert(&contact, default_cc) {
             warn!("[CONTACTS] Could not learn WhatsApp sender '{n}': {e}");
         }
     }
 
+    /// The one contact whose name is only like the one said ("Anne" for Anna).
+    pub fn sounds_like(&self, name: &str) -> Option<Contact> {
+        self.resolve(name).ok().filter(|c| !is_called(c, name))
+    }
+
     pub fn delete(&self, name: &str) -> Result<String, String> {
         let target = self.resolve(name)?;
+        if !is_called(&target, name) {
+            return Err(format!("I have no contact called '{}'.", name.trim()));
+        }
         self.db().execute("DELETE FROM contacts WHERE id = ?1", params![target.id]).map_err(|e| e.to_string())?;
         Ok(format!("Deleted the contact {}.", target.name))
     }
@@ -328,6 +341,16 @@ impl ContactBook {
             ([first, second, ..], _) => Err(format!("Several contacts match '{}': {} and {}.", query.trim(), first.name, second.name)),
         }
     }
+}
+
+/// Whether a contact goes by what was said: its name, nickname or WhatsApp name, whole words of
+/// one, or its number.
+fn is_called(contact: &Contact, said: &str) -> bool {
+    let digits = |s: &str| s.chars().filter(char::is_ascii_digit).collect::<String>();
+    let (words, number) = (fold(said), digits(said));
+    let names = [fold(&contact.name), fold(&contact.nickname), fold(&contact.whatsapp_name)];
+    let called = |name: &String| words.split_whitespace().all(|word| name.split_whitespace().any(|w| w == word));
+    (!words.is_empty() && names.iter().any(called)) || (number.len() >= 6 && digits(&contact.phone_number).ends_with(number.trim_start_matches('0')))
 }
 
 pub fn tool_definition() -> Value {
@@ -422,5 +445,16 @@ mod tests {
         assert_eq!(max.phone_number, "+491511234567");
         book.learn_whatsapp_sender("Lena", None, "+49");
         assert_eq!(book.resolve("Lena").unwrap().whatsapp_name, "Lena");
+        // Repro (eighth review): a stranger who calls himself like a saved contact got his number
+        // into that contact, and a push name replaced the name Sir had given.
+        book.learn_whatsapp_sender("Max Mustermann", Some("+4915200000000"), "+49");
+        assert_eq!(book.resolve("Max Mustermann").unwrap().phone_number, "+491511234567");
+        book.learn_whatsapp_sender("mxm", Some("+491511234567"), "+49");
+        assert_eq!(book.resolve("151 1234567").unwrap().name, "Max Mustermann");
+        // A contact that is only spelled alike is not deleted.
+        book.upsert(&Contact { name: "Anna Muster".into(), ..Contact::default() }, "+49").unwrap();
+        assert!(book.delete("Anne Muster").is_err());
+        assert_eq!(book.sounds_like("Anne Muster").unwrap().name, "Anna Muster");
+        assert!(book.sounds_like("Anna").is_none() && book.delete("anna").is_ok() && book.resolve("Anna Muster").is_err());
     }
 }

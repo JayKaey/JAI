@@ -135,7 +135,7 @@ pub fn scan(root: &Path, photos: bool) -> Vec<Group> {
     groups
 }
 
-fn sha256(path: &Path) -> Option<Vec<u8>> {
+pub(crate) fn sha256(path: &Path) -> Option<Vec<u8>> {
     use std::io::Read;
     let mut file = std::fs::File::open(path).ok()?;
     let mut digest = ring::digest::Context::new(&ring::digest::SHA256);

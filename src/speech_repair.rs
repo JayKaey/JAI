@@ -296,10 +296,22 @@ fn corrected(tokens: Vec<String>) -> Vec<String> {
     let mut tokens = tokens;
     let mut from = 1;
     loop {
-        let Some((at, len)) = (from..tokens.len()).find_map(|i| marker_at(&tokens, i).map(|n| (i, n))) else { break };
+        let Some((at, mut len)) = (from..tokens.len()).find_map(|i| marker_at(&tokens, i).map(|n| (i, n))) else { break };
         let left: Vec<String> = tokens[..at].to_vec();
-        // The correction runs to the next correction or the end.
-        let start = at + len;
+        let is_name = |t: &str| t.starts_with(char::is_uppercase) && !t.ends_with(',');
+        // ("Play Thriller, no, Sorry.": a song. The "no, sorry" that corrects nothing is in small letters.)
+        if len > 1 && at + len == tokens.len() && is_name(&tokens[at + len - 1]) && tokens[at + len - 2].ends_with(',') {
+            len -= 1;
+        }
+        // The correction runs to the next correction or the end. ("No, I meant …", "no, actually, …"
+        // is one, however it begins; "no, make that window bigger" is an order, and a name may
+        // begin with such a word: "no, Rather Be".)
+        let mut start = at + len;
+        // ("Nein, lieber nicht" takes it back; the "lieber" is no correction of its own.)
+        let takes_back = |from: usize| TAKEN_BACK.iter().any(|p| tokens.len() >= from + p.len() && tokens[from..].iter().zip(p.iter()).all(|(t, w)| core(t) == *w));
+        while let Some(more) = marker_at(&tokens, start).filter(|n| core(&tokens[start]) != "make" && (*n > 1 || !is_name(&tokens[start])) && !takes_back(start)) {
+            start += more;
+        }
         let end = (start..tokens.len()).find(|&j| j > start && marker_at(&tokens, j).is_some()).unwrap_or(tokens.len());
         let right: Vec<String> = tokens[start..end].iter().filter(|t| !dash(t)).cloned().collect();
         // Dictated words keep their corrections; so does a question about meaning ("what I mean").
@@ -359,6 +371,12 @@ fn applied(mut left: Vec<String>, right: Vec<String>) -> Option<Vec<String>> {
         };
     }
     let first = fix_cores[0].as_str();
+    // "…5 minutes, no, make it 10": the number is the correction, not an order to make something.
+    let figure = |c: &str| is_number(c) || c.starts_with(|c: char| c.is_ascii_digit());
+    let makes = matches!(first, "make" | "mach" | "mache") && fix_cores.len() >= 3 && matches!(fix_cores[1].as_str(), "it" | "that" | "es" | "das");
+    if makes && figure(&fix_cores[2]) && left.iter().any(|t| figure(&core(t))) {
+        return applied(left, right[2..].to_vec());
+    }
     let asks_anew = matches!(first, "please" | "bitte") || (fix_cores.len() >= 2 && matches!((first, fix_cores[1].as_str()), ("can" | "could" | "would", "you") | ("kannst" | "könntest", "du")));
     // A new order: it stands instead of the old one.
     if VERBS.contains(&first) || asks_anew {
@@ -372,6 +390,13 @@ fn applied(mut left: Vec<String>, right: Vec<String>) -> Option<Vec<String>> {
             return Some(out);
         }
     }
+    // A sentence of its own, no other name: "Play Africa by Toto. Actually, I love that song."
+    // (A title that begins so goes on in capitals: "no, We Will Rock You".)
+    let (who, short) = first.split_once(['\'', '’']).map_or((first, false), |(who, _)| (who, true));
+    let speaks = matches!(who, "i" | "it" | "he" | "she" | "they" | "we" | "you" | "there" | "ich" | "es" | "er" | "sie" | "wir" | "du") || short && matches!(who, "that" | "this" | "what" | "who" | "here" | "let");
+    if speaks && fix.get(1).is_some_and(|t| t.starts_with(char::is_lowercase)) {
+        return None;
+    }
     let replace = |left: &[String], p: usize, span: usize| -> Vec<String> {
         let mut out = left[..p].to_vec();
         out.extend(bare.iter().cloned());
@@ -382,10 +407,13 @@ fn applied(mut left: Vec<String>, right: Vec<String>) -> Option<Vec<String>> {
         out.extend(rest.iter().cloned());
         out
     };
-    // A number for a number: "a timer for 5 minutes, no, 10" → "a timer for 10 minutes".
-    if is_number(first) {
-        if let Some(p) = left.iter().rposition(|t| is_number(&core(t))) {
-            return Some(replace(&left, p, fix.len()));
+    // A number for a number: "a timer for 5 minutes, no, 10" → "a timer for 10 minutes", "for 7
+    // tomorrow, no, 7:30 pm" → "for 7:30 pm tomorrow".
+    if figure(first) {
+        if let Some(p) = left.iter().rposition(|t| figure(&core(t))) {
+            const OTHERS: &[&str] = &["tomorrow", "today", "tonight", "on", "in", "at", "for", "to", "and", "with", "from", "until", "every", "next", "this", "morgen", "heute", "am", "um", "im", "für", "mit", "bis", "und"];
+            let own = left[p + 1..].iter().take(fix.len() - 1).take_while(|t| !OTHERS.contains(&core(t).as_str())).count();
+            return Some(replace(&left, p, 1 + own));
         }
     }
     // A word for its opposite: "turn it up, no, down".
@@ -506,6 +534,18 @@ mod tests {
             ("Öffne Discord, nein warte Spotify", "Öffne Spotify"),
             ("Open Visual Studio Code, no, Discord.", "Open Discord."),
             ("Set a timer for 5 minutes, no, 10.", "Set a timer for 10 minutes."),
+            ("Set a timer for 5 minutes, no, make it 10.", "Set a timer for 10 minutes."),
+            ("Set an alarm for 7 tomorrow, no, make it 7:30", "Set an alarm for 7:30 tomorrow"),
+            ("Set an alarm for 7:00 tomorrow, no, 8 pm", "Set an alarm for 8 pm tomorrow"),
+            ("Set a timer for 5 minutes, no, 2 hours", "Set a timer for 2 hours"),
+            ("Play Africa, no, Rather Be", "Play Rather Be"),
+            ("Öffne Spotify, nein, lieber nicht.", "never mind"),
+            ("Öffne Spotify, nein, lieber Discord.", "Öffne Discord."),
+            ("Play Thriller, no, Sorry.", "Play Sorry."),
+            ("Set an alarm for 7, no, make that 7:30.", "Set an alarm for 7:30."),
+            ("Open Discord, no, I meant Spotify.", "Open Spotify."),
+            ("Play Africa, no, We Will Rock You.", "Play We Will Rock You."),
+            ("Open Chrome, no, make that window bigger.", "make that window bigger."),
             ("Set a timer for 5 minutes, no, 10. And play music.", "Set a timer for 10 minutes. And play music."),
             ("Open Chrome, uh, I mean Firefox.", "Open Firefox."),
             ("Is it raining in Berlin, no, Hamburg?", "Is it raining in Hamburg?"),
@@ -575,6 +615,10 @@ mod tests {
             "When I say this card, I mean Discord.",
             "You know what I mean",
             "That's not what I meant.",
+            "Play Africa by Toto. Actually, I love that song.",
+            "Play Thriller, no, sorry.",
+            "Open Chrome. No. Wait.",
+            "Play the new album by Toto. Actually, that's enough.",
             "Do you know what I mean by that?",
             "Play Duran Duran",
             "Play New York, New York",

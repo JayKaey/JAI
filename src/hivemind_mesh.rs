@@ -125,10 +125,13 @@ impl Hivemind {
         stmt.query_map([], Self::row).map(|r| r.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
-    /// A node by name (fuzzy: "the pi", "my minecraft server").
+    /// A node by name (fuzzy: "the pi", "my minecraft server"), or without a name the only one there is.
     pub fn get(&self, name: &str) -> Option<RemoteNode> {
         let n = name.trim().to_lowercase().trim_start_matches("the ").trim_start_matches("my ").to_string();
         let list = self.list();
+        if n.is_empty() {
+            return list.first().filter(|_| list.len() == 1).cloned();
+        }
         if let Some(exact) = list.iter().find(|x| x.name.to_lowercase() == n) {
             return Some(exact.clone());
         }
@@ -448,13 +451,18 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
     }
 }
 
-/// Keeps a log window current until Sir closes it.
+/// Keeps a log window current until Sir closes it, or asks for other logs of that node (they come
+/// into the same window).
 fn stream_logs(tools: ToolContext, node: RemoteNode, command: String, window: String) {
+    static NEWEST: std::sync::Mutex<std::collections::BTreeMap<String, Instant>> = std::sync::Mutex::new(std::collections::BTreeMap::new());
+    let newest = || NEWEST.lock().unwrap_or_else(|e| e.into_inner());
+    let started = Instant::now();
+    newest().insert(window.clone(), started);
     tokio::spawn(async move {
-        let started = Instant::now();
         loop {
             tokio::time::sleep(Duration::from_secs(5)).await;
-            if started.elapsed() > LOG_STREAM_MAX || tools.widgets.find_window_named(&window).is_none() {
+            if newest().get(&window) != Some(&started) || started.elapsed() > LOG_STREAM_MAX
+ || tools.widgets.find_window_named(&window).is_none() {
                 break;
             }
             match ssh(&node, &command).await {
@@ -484,7 +492,9 @@ mod tests {
         assert_eq!(mesh.get("the raspberry pi").map(|n| n.name), Some("Pi5".into()));
         assert_eq!(mesh.get("my minecraft server").map(|n| n.name), Some("Craft".into()));
         assert_eq!(mesh.get("Pi5").unwrap().target(), "pi@192.168.1.50");
+        assert!(mesh.get("").is_none(), "no name, and two of them");
         assert!(mesh.remove("Pi5"));
+        assert_eq!(mesh.get(" ").map(|n| n.name), Some("Craft".into()), "the only one");
         assert_eq!(clean_service("minecraft.service").as_deref(), Some("minecraft.service"));
         assert_eq!(clean_service("x; rm -rf /"), None);
         assert_eq!(varint(300), vec![0xac, 0x02]);

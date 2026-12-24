@@ -28,7 +28,8 @@ macro_rules! re {
 
 re!(CLASS_VERSION, r"class file version (\d+)(?:\.\d+)?");
 re!(MIXIN, r"(?i)Mixin (?:apply|transformation) (?:for mod |of )?(\S+?)(?: failed|:)|from mod (\w[\w-]*)");
-re!(REQUIRES, r"(?im)Mod '([^']+)' \(([\w-]+)\) \S+ requires (?:version )?(.*?)(?:of )?mod '?([\w .-]+?)'?(?: \(|,|!|$)");
+// (Fabric names what is missing by its title, "of mod 'Sodium' (sodium)", or by its id alone.)
+re!(REQUIRES, r"(?im)Mod '([^']+)' \(([\w-]+)\) \S+ requires (?:version )?(.*?)(?:of (?:mod )?|mod )'?([\w .-]+?)'?(?: \(|,|!|$)");
 re!(MISSING_FORGE, r"(?i)Missing or unsupported mandatory dependencies:\s*\n?\s*Mod ID: '?([\w-]+)'?");
 re!(DUPLICATE, r"(?i)duplicate mods?(?: found)?:?\s*(.+)");
 re!(SUSPECTED, r"(?i)Suspected Mods?:\s*(.+)");
@@ -112,22 +113,18 @@ pub(crate) fn instance_roots_from(configured: &str) -> Vec<PathBuf> {
     if !configured.trim().is_empty() {
         roots.push(PathBuf::from(crate::apps::expand_env(configured.trim())));
     }
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-    let home = crate::apps::home_dir();
-    if let Some(a) = &appdata {
-        roots.push(a.join(".minecraft"));
-        for launcher in ["ModrinthApp\\profiles", "PrismLauncher\\instances", ".technic\\modpacks", "com.modrinth.theseus\\profiles"] {
-            if let Ok(rd) = std::fs::read_dir(a.join(launcher)) {
-                roots.extend(rd.flatten().map(|e| e.path()).flat_map(|p| [p.join(".minecraft"), p]));
-            }
-        }
-    }
-    if let Some(h) = &home {
-        for launcher in ["curseforge\\minecraft\\Instances", "AppData\\Roaming\\.feather"] {
-            if let Ok(rd) = std::fs::read_dir(h.join(launcher)) {
-                roots.extend(rd.flatten().map(|e| e.path()));
-            }
-        }
+    // Where programs keep their data: Windows' folder; on Linux the common one and the Flatpaks'.
+    let mut data: Vec<PathBuf> = std::env::var_os("APPDATA").map(PathBuf::from).into_iter().collect();
+    let home = crate::apps::home_dir().unwrap_or_default();
+    data.extend([".local/share", ".var/app/org.prismlauncher.PrismLauncher/data", ".var/app/com.modrinth.ModrinthApp/data"].map(|p| home.join(p)));
+    roots.extend([".minecraft", ".var/app/com.mojang.Minecraft/.minecraft"].map(|p| home.join(p)));
+    roots.extend(data.iter().map(|d| d.join(".minecraft")));
+    let launchers = ["ModrinthApp/profiles", "com.modrinth.theseus/profiles", "PrismLauncher/instances", "multimc/instances", "PolyMC/instances", ".technic/modpacks", "LabyMod/instances"];
+    let folders = data.iter().flat_map(|d| launchers.map(|l| d.join(l))).chain(["curseforge/minecraft/Instances", "AppData/Roaming/.feather"].map(|p| home.join(p)));
+    for instance in folders.filter_map(|f| std::fs::read_dir(f).ok()).flatten().flatten().map(|e| e.path()) {
+        // (The game itself lies one deeper with Prism and MultiMC, and in "overlay" with LabyMod.)
+        roots.extend([".minecraft", "minecraft", "overlay"].map(|p| instance.join(p)));
+        roots.push(instance);
     }
     roots.retain(|r| r.is_dir());
     roots
@@ -381,6 +378,8 @@ mod tests {
         let fabric = "Mod resolution encountered an incompatible mod set!\n - Mod 'Sodium Extra' (sodium-extra) 0.5.4 requires version 0.5.8 or later of mod 'Sodium' (sodium), which is missing!";
         let f = analyse(fabric);
         assert!(f.iter().any(|x| x.problem.starts_with("Sodium Extra needs")), "{f:?}");
+        let f = analyse(" - Mod 'Sodium Extra' (sodium-extra) 0.5.4 requires any version of fabric-api, which is missing!");
+        assert!(f.iter().any(|x| x.problem.contains("fabric-api")), "by its id alone: {f:?}");
         let crash = "---- Minecraft Crash Report ----\nDescription: Ticking entity\n\nSuspected Mods: Create (create)\n";
         assert_eq!(description(crash).as_deref(), Some("Ticking entity"));
         assert!(analyse(crash).iter().any(|x| x.problem.contains("Create")));

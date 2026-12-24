@@ -431,6 +431,14 @@ async fn to_his_app(ctx: &ToolContext) -> Result<(), String> {
             tokio::time::sleep(Duration::from_millis(140)).await;
         }
     }
+    #[cfg(target_os = "linux")]
+    crate::kde::blocking(|| -> Result<(), String> {
+        if crate::plasma::active().is_some_and(|w| w.pid == std::process::id()) {
+            crate::winctl::to_front(&crate::winctl::kde_front().ok_or("I see no app of yours to press that in, Sir.")?)?;
+        }
+        Ok(())
+    })
+    .await??;
     let _ = ctx;
     Ok(())
 }

@@ -660,8 +660,9 @@ fn then_i_do(ui: &mut Ui, steps: &mut Steps, on_a_message: bool) {
         Some((i, by)) => steps.list.swap(i, (i as i32 + by) as usize),
         None => {}
     }
-    if moved.is_some() {
-        steps.editing = None;
+    // (Left in the line, its words were added once more when the protocol was saved.)
+    if moved.is_some() && steps.editing.take().is_some() {
+        steps.typed.clear();
     }
     ui.horizontal_wrapped(|ui| {
         let typed = holo_ui::slot(ui, egui::TextEdit::singleline(&mut steps.typed).hint_text("open Spotify").desired_width(240.0));

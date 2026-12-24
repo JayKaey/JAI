@@ -8,39 +8,13 @@ use crate::github_files::{files, is_program, is_script, plain, runnable};
 use crate::github_find::Project;
 use crate::github_install::{detail, output, share, step};
 use crate::pattern::{re, Regex};
+use crate::shell::Family;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use std::time::Duration;
 
 // ------------------------------------------------------------------------------ commands ----
-
-/// A command and everything it started (cargo's compilers, npm's scripts): ended together when
-/// the installation is stopped, which drops this.
-struct Family(Option<u32>);
-
-impl Family {
-    #[cfg(unix)]
-    fn signal(&self, signal: i32) {
-        if let Some(pid) = self.0 {
-            // SAFETY: plain kill(2) of the process group this module started.
-            unsafe { libc::kill(-(pid as i32), signal) };
-        }
-    }
-}
-
-impl Drop for Family {
-    fn drop(&mut self) {
-        #[cfg(unix)]
-        self.signal(libc::SIGKILL);
-        #[cfg(windows)]
-        if let Some(pid) = self.0 {
-            let mut end = std::process::Command::new("taskkill");
-            crate::shell::hide_console_std(&mut end);
-            let _ = end.args(["/T", "/F", "/PID", &pid.to_string()]).spawn();
-        }
-    }
-}
 
 /// How far a line says its command is: "Receiving objects:  45% (…)", "[123/456] Building",
 /// "Building [====> ] 12/80: serde", pip's "Progress 1024 of 4096".

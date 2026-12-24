@@ -59,7 +59,8 @@ impl Reply {
 #[derive(Clone)]
 pub struct Deck {
     conn: Arc<Mutex<Connection>>,
-    asking: Arc<Mutex<Option<i64>>>,
+    /// The card being asked, and the deck this quiz keeps to (None: every card that is due).
+    asking: Arc<Mutex<Option<(i64, Option<String>)>>>,
 }
 
 fn now() -> i64 {
@@ -181,19 +182,19 @@ impl Deck {
     }
 
     pub fn asking(&self) -> Option<i64> {
-        *self.asking.lock().unwrap_or_else(|e| e.into_inner())
+        self.asking.lock().unwrap_or_else(|e| e.into_inner()).as_ref().map(|(card, _)| *card)
     }
 
-    fn set_asking(&self, id: Option<i64>) {
-        *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = id;
-        ASKING.store(id.is_some(), std::sync::atomic::Ordering::Release);
+    fn set_asking(&self, card: Option<(i64, Option<String>)>) {
+        ASKING.store(card.is_some(), std::sync::atomic::Ordering::Release);
+        *self.asking.lock().unwrap_or_else(|e| e.into_inner()) = card;
         SHOWN.store(false, std::sync::atomic::Ordering::Release);
     }
 
     /// Asks the next due card: the board shows its front. None when nothing is due.
     fn ask_next(&self, deck: Option<&str>, at: i64, lead: &str) -> Option<Reply> {
         let card = self.next_due(deck, at)?;
-        self.set_asking(Some(card.id));
+        self.set_asking(Some((card.id, deck.map(str::to_string))));
         let (due, _) = self.counts(deck, at);
         let board = format!("**{}** — box {} of 5, {due} due\n\n## {}", card.deck, card.level, card.front);
         Some(Reply::say(format!("Card ({} due, box {}): {}", due, card.level, card.front), format!("{lead}{}", card.front)).with_board(board))
@@ -213,6 +214,9 @@ impl Deck {
     pub fn run(&self, args: &Value, at: i64) -> Result<Reply, String> {
         let deck = str_arg(args, &["deck", "subject"]).map(str::trim).filter(|d| !d.is_empty());
         let action = str_arg(args, &["action"]).unwrap_or(if str_arg(args, &["front"]).is_some() { "add" } else if str_arg(args, &["answer"]).is_some() { "answer" } else { "quiz" }).to_lowercase();
+        // (An answer and "skip" name no deck: the quiz goes on with its own.)
+        let own = self.asking.lock().unwrap_or_else(|e| e.into_inner()).as_ref().and_then(|(_, deck)| deck.clone());
+        let deck = deck.or(own.as_deref().filter(|_| matches!(action.as_str(), "next" | "skip" | "answer" | "grade" | "check")));
         match action.as_str() {
             "add" | "create" | "new" => {
                 let front = str_arg(args, &["front", "question", "term"]).ok_or("What goes on the front of the card, Sir?")?;
@@ -457,6 +461,15 @@ mod tests {
         assert!(ruled.line.starts_with("Correct. Box 2 now."), "{ruled:?}");
         let said = run(json!({"action": "due"})).unwrap();
         assert!(said.display.contains("General: 2 cards") && said.display.contains("Biology: 1 cards"), "{said:?}");
+        // A quiz on one deck keeps to it, though a card of another has been due for longer.
+        run(json!({"action": "stop"})).unwrap();
+        for front in ["hola", "adiós"] {
+            deck.run(&json!({"action": "add", "front": front, "back": "a greeting", "deck": "Spanish"}), t + 1).unwrap();
+        }
+        let later = |args: Value| deck.run(&args, t + 2 * RETRY_SECS).unwrap().line;
+        assert_eq!(later(json!({"action": "quiz", "deck": "Spanish"})), "hola");
+        assert_eq!(later(json!({"action": "answer", "correct": true})), "Correct. Box 2 now. Next: adiós");
+        assert!(later(json!({"action": "answer", "correct": true})).contains("last one due"), "the other decks wait");
         assert!(run(json!({"action": "shuffle"})).is_err());
     }
 }

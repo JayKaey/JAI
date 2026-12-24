@@ -53,7 +53,6 @@ fn price(s: &str) -> Option<Price> {
     let c = OFFER.captures(&s)?;
     let count = num(c.name("count").map_or("1", |m| m.as_str()))?;
     let value = |s: &str| s.replace(',', ".").parse::<f64>().ok().or_else(|| num(s).map(f64::from));
-    let size = value(&c["size"])?;
     let (basis, factor) = match &c["unit"] {
         "g" | "gram" | "grams" | "gramm" => ("kg", 0.001),
         "kg" | "kilo" | "kilos" | "kilogram" | "kilograms" | "kilogramm" => ("kg", 1.0),
@@ -65,6 +64,10 @@ fn price(s: &str) -> Option<Price> {
         "" | "pcs" | "pieces" | "items" | "rolls" | "sheets" | "stück" => ("piece", 1.0),
         _ => return None,
     };
+    // ("1,000 ml" and "1.000 g" are a thousand, 1.500 kg is one and a half.)
+    static THOUSAND: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[1-9]\d{0,2}[.,]\d{3}$").unwrap());
+    let small = (factor < 1.0 || basis == "piece") && THOUSAND.is_match(&c["size"]);
+    let size = if small { c["size"].replace(['.', ','], "").parse().ok()? } else { value(&c["size"])? };
     let mut total = value(&c["price"])?;
     let cur = c.name("cur").map_or("", |m| m.as_str());
     if !cur.is_empty() && !c["symbol"].is_empty() {
@@ -141,6 +144,7 @@ mod tests {
         let compare = |s| run(&command(s).unwrap());
         for (s, winner) in [
             ("Which is cheaper, 750 g for €2.59 or 1.2 kg for €3.89?", "1.2 kg"),
+            ("Which is cheaper, 1,000 ml for €2 or 750 ml for €1.80?", "1,000 ml"),
             ("JAI, was ist günstiger, 2 x 500 g für 2,40 oder 750 g für 2,20?", "2 x 500"),
             ("Compare prices 6 x 330 ml for $3 vs. 2 l for $3.20", "6 x 330"),
             ("Which costs less 3 for 4 dollars or 10 for 11 dollars", "10 for"),

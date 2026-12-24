@@ -2038,7 +2038,7 @@ fn shadow_or_server_command(s: &str) -> Option<Intent> {
     static TO_NOTE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|make|put) my last (\S+) (?:thoughts|things i said|lines|ideas) (?:into|in|as|on) (?:a )?note(?: block)?$|^(?:mach|mache) aus meinen letzten (\S+) gedanken (?:eine )?notiz$"));
     static SEARCH: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:search|find|check) (?:my|the) last (?:half hour|30 minutes|thirty minutes) for (.+)$|^(?:durchsuche|such) (?:die )?letzte halbe stunde nach (.+)$"));
     static SERVER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:check|ping) (?:the |my )?(?:minecraft |mc )?(vps |server )(\S+)$|^is (?:the |my )?(?:minecraft |mc )?(vps |server )(\S+) (?:online|up|running)$|^(?:status of|server status) (?:the )?(\S+)$"));
-    static MY_SERVER: LazyLock<Regex> = LazyLock::new(|| re(r"^is my (?:minecraft |mc )?server (?:online|up|running)$|^ist mein (?:minecraft )?server online$"));
+    static MY_SERVER: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:is my|ist mein) (minecraft |mc )?server (?:online|up|running|an)$"));
     let shadow = |args: Value| Some(Intent::Tool { name: "shadow_memory", args });
     if let Some(c) = SAID_AGO.captures(s) {
         let minutes = count_word(capture(&c)?)?;
@@ -2051,8 +2051,8 @@ fn shadow_or_server_command(s: &str) -> Option<Intent> {
     if let Some(c) = SEARCH.captures(s) {
         return shadow(json!({ "action": "search", "query": capture(&c)? }));
     }
-    if MY_SERVER.is_match(s) {
-        return Some(Intent::Tool { name: "server_deck", args: json!({}) });
+    if let Some(c) = MY_SERVER.captures(s) {
+        return Some(Intent::Tool { name: "server_deck", args: if c.get(1).is_some() { json!({ "minecraft": true }) } else { json!({}) } });
     }
     if let Some(c) = SERVER.captures(s) {
         let groups: Vec<&str> = c.iter().skip(1).flatten().map(|m| m.as_str().trim()).collect();
@@ -7579,7 +7579,8 @@ mod tests {
         assert_eq!(tool("Turn my last 5 thoughts into a note block"), Some(("shadow_memory", json!({"action": "to_note", "count": 5}))));
         assert_eq!(tool("search my last half hour for Kaufland"), Some(("shadow_memory", json!({"action": "search", "query": "kaufland"}))));
         assert_eq!(tool("check server play.example.net"), Some(("server_deck", json!({"hosts": ["play.example.net"]}))));
-        assert_eq!(tool("is my minecraft server online"), Some(("server_deck", json!({}))));
+        assert_eq!(tool("is my minecraft server online"), Some(("server_deck", json!({ "minecraft": true }))));
+        assert_eq!(tool("is my server online"), Some(("server_deck", json!({}))));
         assert_eq!(tool("ping vps my.server.com"), Some(("server_deck", json!({"hosts": ["vps:my.server.com"]}))));
     }
 

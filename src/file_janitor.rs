@@ -109,7 +109,14 @@ pub fn plan(folder: &Path) -> Result<Plan, String> {
     let mut moves = Vec::new();
     for (path, size, modified) in files {
         let age = modified.elapsed().map(|d| d.as_secs() / 86_400).unwrap_or(0);
-        let dup = (size > 0).then(|| fingerprint(&path, size)).flatten().is_some_and(|key| seen.insert(key, path.clone()).is_some());
+        let dup = (size > 0).then(|| fingerprint(&path, size)).flatten().is_some_and(|key| match seen.get(&key) {
+            // (Two that only begin alike are two files.)
+            Some(first) => size <= 65_536 || crate::duplicates::sha256(first).is_some_and(|hash| crate::duplicates::sha256(&path) == Some(hash)),
+            None => {
+                seen.insert(key, path.clone());
+                false
+            }
+        });
         let target = if dup { "Duplicates" } else { category(&path, age) };
         let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
         let to = free_name(&folder.join(target), &name, &mut taken);
@@ -215,7 +222,8 @@ impl Janitor {
         *self.pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(p);
         // "Yes" applies it.
         tools.focus.note_offer(crate::focus::PendingOffer { tool: "smart_folder_cleanup".into(), args: json!({ "action": "apply" }), terminate: None });
-        Ok(spoken(md, format!("I'd move {n} files into {folders} folders — {top}. Shall I go ahead?")))
+        let place = folder.file_name().map(|name| format!("In {} ", name.to_string_lossy())).unwrap_or_default();
+        Ok(spoken(md, format!("{place}I'd move {n} files into {folders} folders — {top}. Shall I go ahead?")))
     }
 
     /// `undo_last_cleanup`.
@@ -286,6 +294,12 @@ mod tests {
         for (name, body) in [("a.pdf", "same"), ("a (1).pdf", "same"), ("b.png", "img"), ("c.zip", "zip")] {
             std::fs::write(dir.join(name), body).unwrap();
         }
+        // (Alike in size and in the first 64 KiB, but not the same.)
+        for (name, end) in [("d.mp4", b'1'), ("e.mp4", b'2')] {
+            let mut film = vec![b'0'; 70_000];
+            film.push(end);
+            std::fs::write(dir.join(name), film).unwrap();
+        }
         // Old enough not to be skipped as "just downloaded".
         let old = SystemTime::now() - Duration::from_secs(3600);
         for e in std::fs::read_dir(&dir).unwrap().flatten() {
@@ -295,7 +309,7 @@ mod tests {
         let p = plan(&dir).unwrap();
         let by = summary(&p);
         assert_eq!(by.get("Duplicates"), Some(&1), "{by:?}");
-        assert_eq!(by.get("Images"), Some(&1));
+        assert_eq!((by.get("Images"), by.get("Videos")), (Some(&1), Some(&2)));
         let j = Janitor::new(dir.join("_manifests"));
         // One that came while the plan was on show is not written over.
         let zip = &p.moves.iter().find(|m| m.from.ends_with("c.zip")).unwrap().to;
@@ -303,7 +317,7 @@ mod tests {
         std::fs::write(zip, "newer").unwrap();
         let (moved, failed) = j.apply(&p).unwrap();
         assert_eq!(std::fs::read_to_string(zip).unwrap(), "newer");
-        assert_eq!((moved, failed.len()), (4, 0));
+        assert_eq!((moved, failed.len()), (6, 0));
         assert!(dir.join("Archives").join("c.zip").exists());
         j.undo().unwrap();
         // (Its folder stays with the newer one in it; the others are gone.)

@@ -39,13 +39,17 @@ fn projects_root(tools: &ToolContext) -> PathBuf {
     crate::apps::home_dir().unwrap_or_else(std::env::temp_dir).join("Projects")
 }
 
+/// How the project's own Python is switched on, and its pip.
+const ACTIVATE: &str = if cfg!(windows) { ".venv\\Scripts\\activate" } else { "source .venv/bin/activate" };
+const PIP: &str = if cfg!(windows) { ".venv\\Scripts\\pip" } else { ".venv/bin/pip" };
+
 /// The template's files (relative path, content).
 pub fn files(template: &str, name: &str) -> Vec<(String, String)> {
     let crate_name: String = name.to_lowercase().chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '_' }).collect();
     let readme = |what: &str, run: &str| format!("# {name}\n\n{what}\n\nCreated by J.A.I. on {}.\n\n## Run\n\n```\n{run}\n```\n", chrono::Local::now().format("%d.%m.%Y"));
     match template {
         "PyTorch_CUDA" => vec![
-            ("README.md".into(), readme("A PyTorch project with CUDA.", ".venv\\Scripts\\activate\npip install -r requirements.txt\npython train.py")),
+            ("README.md".into(), readme("A PyTorch project with CUDA.", &format!("{ACTIVATE}\npip install -r requirements.txt\npython train.py"))),
             (".gitignore".into(), ".venv/\n__pycache__/\n*.pt\ncheckpoints/\ndata/\nruns/\n".into()),
             ("requirements.txt".into(), "--extra-index-url https://download.pytorch.org/whl/cu124\ntorch\ntorchvision\nnumpy\ntqdm\nmatplotlib\n".into()),
             (
@@ -119,7 +123,7 @@ if __name__ == "__main__":
             ("shaderpacks/.keep".into(), String::new()),
         ],
         _ => vec![
-            ("README.md".into(), readme("A Python application.", ".venv\\Scripts\\activate\npip install -r requirements.txt\npython main.py")),
+            ("README.md".into(), readme("A Python application.", &format!("{ACTIVATE}\npip install -r requirements.txt\npython main.py"))),
             (".gitignore".into(), ".venv/\n__pycache__/\n*.pyc\n.env\n".into()),
             ("requirements.txt".into(), String::new()),
             ("main.py".into(), format!("\"\"\"{name}.\"\"\"\n\n\ndef main() -> None:\n    print(\"{name} is online.\")\n\n\nif __name__ == \"__main__\":\n    main()\n")),
@@ -186,14 +190,14 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             step(&mut log, "virtual environment (.venv)", python(), &["-m", "venv", ".venv"], &dir, 180).await;
         }
         "Rust_Binary" => {
-            let cargo = find_tool("cargo").or_else(|| crate::apps::home_dir().map(|h| h.join(".cargo").join("bin").join("cargo.exe")).filter(|p| p.is_file()));
+            let cargo = find_tool("cargo").or_else(|| crate::apps::home_dir().map(|h| h.join(".cargo/bin").join(if cfg!(windows) { "cargo.exe" } else { "cargo" })).filter(|p| p.is_file()));
             step(&mut log, "cargo check", cargo, &["check", "-q"], &dir, 300).await;
         }
         _ => {}
     }
     if template == "PyTorch_CUDA" {
         log.push(gpu_check().await);
-        log.push("Install PyTorch: .venv\\Scripts\\pip install -r requirements.txt".into());
+        log.push(format!("Install PyTorch: {PIP} install -r requirements.txt"));
     }
     // VS Code, then onto the chosen monitor.
     let code = find_tool("code").or_else(|| std::env::var_os("LOCALAPPDATA").map(|l| PathBuf::from(l).join("Programs").join("Microsoft VS Code").join("bin").join("code.cmd")).filter(|p| p.is_file()));

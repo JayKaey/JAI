@@ -557,7 +557,7 @@ pub fn stop() -> String {
 pub fn start_it(app: &Installed) {
     let Some((program, args)) = app.start.split_first() else { return };
     #[cfg(not(windows))]
-    let started = if app.windowed { crate::apps::spawn_detached(program, args) } else { crate::apps::in_terminal(program, &["--help".to_string()]) };
+    let started = if app.windowed { crate::apps::spawn_detached(program, args) } else { crate::apps::in_terminal(program, &[args, &["--help".to_string()]].concat()) };
     #[cfg(windows)]
     let started = if app.windowed { crate::platform::open(program) } else { std::process::Command::new("cmd").args(["/c", "start", "", "cmd", "/k", program]).args(args).arg("--help").spawn().map(drop).map_err(|e| e.to_string()) };
     if let Err(e) = started {

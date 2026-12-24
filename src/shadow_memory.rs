@@ -129,9 +129,7 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
     let conn = Connection::open(&db).map_err(|e| e.to_string())?;
     let now = Utc::now();
     let mut lines = window(&conn, now);
-    if matches!(args["action"].as_str(), Some("search" | "to_note")) {
-        leave_the_order_out(&mut lines, now);
-    }
+    leave_the_order_out(&mut lines, now);
     let number = |key: &str, default: f64| args[key].as_f64().or_else(|| args[key].as_str().and_then(|s| s.parse().ok())).unwrap_or(default);
     match args["action"].as_str().unwrap_or("recent") {
         "said_ago" => {

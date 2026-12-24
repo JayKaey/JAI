@@ -119,12 +119,13 @@ fn worlds_folder(db: &Path) -> PathBuf {
     folder(db).join("minecraft")
 }
 
-/// The instance's name for its folder: its own folder, or for a `.minecraft` the one around it
-/// (Prism's "MyPack/.minecraft" is "MyPack"; the vanilla one is "minecraft").
+/// The instance's name for its folder: its own folder, or for the game's folder in it the one
+/// around it (Prism's "MyPack/.minecraft" is "MyPack"; the vanilla one is "minecraft").
 pub fn instance_name(root: &Path) -> String {
     let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_string());
     let own = name(root).unwrap_or_default();
-    let base = if own == ".minecraft" { root.parent().and_then(name).filter(|n| !n.eq_ignore_ascii_case("Roaming")).unwrap_or(own) } else { own };
+    let around = root.parent().filter(|p| crate::apps::home_dir().as_deref() != Some(*p)).and_then(name).filter(|n| !n.eq_ignore_ascii_case("Roaming"));
+    let base = if matches!(own.as_str(), ".minecraft" | "minecraft" | "overlay") { around.unwrap_or(own) } else { own };
     base.trim_start_matches('.').chars().map(|c| if c.is_alphanumeric() || " -_".contains(c) { c } else { '_' }).collect()
 }
 
@@ -155,12 +156,13 @@ fn newest_worlds(into: &Path) -> Option<NaiveDate> {
     std::fs::read_dir(into).into_iter().flatten().flatten().filter_map(|e| world_days(&e.path()).first().copied()).max()
 }
 
-/// Copies the worlds of every instance that has any (each folder once) for `day`, under another
+/// Copies the worlds of every instance that has any (each folder once: LabyMod's instances all
+/// point at the vanilla worlds) for `day`, under another
 /// name first. (instances copied, bytes, what failed).
 pub fn back_up_worlds(roots: &[PathBuf], into: &Path, day: NaiveDate) -> (usize, u64, Vec<String>) {
     let (mut done, mut bytes, mut failed) = (0, 0, Vec::new());
     let mut seen = std::collections::HashSet::new();
-    let roots: Vec<&PathBuf> = roots.iter().filter(|r| r.join("saves").is_dir() && seen.insert(std::fs::canonicalize(r).unwrap_or_else(|_| r.to_path_buf()))).collect();
+    let roots: Vec<&PathBuf> = roots.iter().filter(|r| r.join("saves").is_dir() && seen.insert(std::fs::canonicalize(r.join("saves")).unwrap_or_else(|_| r.to_path_buf()))).collect();
     for root in &roots {
         let mut name = instance_name(root);
         // (Two launchers with a pack of one name: where each lies tells their copies apart.)

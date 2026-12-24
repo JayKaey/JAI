@@ -375,7 +375,8 @@ pub fn command(s: &str) -> Option<Value> {
             r"^(?:(?:lets|let\s+us|can\s+we|i\s+(?:want|would\s+like)\s+to|id\s+like\s+to|lass\s+uns)\s+)?(?:(?:play|start|do|have|begin|spiel(?:en)?|starte|mach(?:en)?)\s+)?(?:(?:an?|another|some|ein(?:en?)?)\s+)?(?:round\s+of\s+|game\s+of\s+|runde\s+)?(?:(?:song|songs|music|musik|lieder)\s*-?\s*(?:quiz|raten|guessing(?:\s+game)?)|guess\s+(?:the|that|my)\s+(?:songs?|tune|music))(?:\s+(?:with|mit)\s+(?:(?:my|the|our|meinen?|meiner|den|der)\s+)?(?:friends?|family|brothers?|sisters?|mum|mom|dad|parents|me|us|mir|uns|freunden?|familie|bruder|schwester|eltern))?(?:\s+(?:with|of|mit)\s+(?P<count>{NUMBER})\s+(?:songs?|rounds?|lieder(?:n)?))?(?:\s+(?:with|from|on|of|mit|aus)\s+(?:(?:my|the|meiner|der)\s+)?(?:playlist\s+(?P<list>.+)|(?P<list2>.+?)\s+playlist))?$|^(?:quiz|test)\s+me\s+(?:on|about|with)\s+(?:(?:my|the)\s+)?(?:songs|music(?:\s+taste)?|playlist\s+(?P<list3>.+)|(?P<list4>.+?)\s+playlist)$"
         ))
     });
-    static END: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end|quit|cancel|finish|stopp|beende)\s+(?:the\s+|this\s+|das\s+)?(?:song|music|songs|musik|lieder)\s*-?\s*(?:quiz|raten)$"));
+    // ("Stop the quiz" gets here only when no quiz of any kind runs.)
+    static END: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:stop|end|quit|cancel|finish|stopp|beende)\s+(?:the\s+|this\s+|das\s+)?(?:(?:song|music|songs|musik|lieder)\s*-?\s*)?(?:quiz|raten)$"));
     // One band's songs: "song quiz with Iron Maiden", "a quiz with my Iron Maiden songs", "quiz me
     // on songs by Iron Maiden".
     static BAND: LazyLock<Regex> = LazyLock::new(|| {
@@ -419,7 +420,10 @@ pub async fn run(args: &Value) -> Result<String, String> {
             let artist = args["artist"].as_str();
             let songs = songs(args["playlist"].as_str(), artist, count as usize, seed)?;
             if songs.len() < FEWEST.min(count as usize) {
-                return Err("I don't know enough songs of yours for a quiz yet, Sir.".to_string());
+                return Err(match artist {
+                    Some(name) => format!("I know only {} of your songs by {}, Sir: too few for a quiz.", songs.len(), songs.first().map_or(name, |song| song.artist.as_str())),
+                    None => "I don't know enough songs of yours for a quiz yet, Sir.".to_string(),
+                });
             }
             if !crate::platform::hands_off() && !crate::live_self_tester::dry() && crate::music::sonora_up().await.is_none() {
                 return Err("Sonora does not answer, so there is nothing to guess, Sir.".to_string());
@@ -434,7 +438,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
             Ok(say(&line, &line))
         }
         "stop" => {
-            let s = lock(&SESSION).take().ok_or("No song quiz is running, Sir.")?;
+            let s = lock(&SESSION).take().ok_or("No quiz is running, Sir.")?;
             hush();
             Ok(say(s.score(), s.score()))
         }
@@ -476,6 +480,7 @@ mod tests {
             ("Mach ein Quiz mit Liedern von Helloween", json!({"action": "start", "artist": "helloween"})),
             ("Songquiz mit Metallica starten", json!({"action": "start", "artist": "metallica"})),
             ("stop the song quiz", json!({"action": "stop"})),
+            ("stop the quiz", json!({"action": "stop"})),
         ] {
             assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(wanted), "{said}");
         }

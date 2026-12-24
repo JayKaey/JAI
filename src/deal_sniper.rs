@@ -42,7 +42,7 @@ pub struct DealSniper {
     conn: Arc<Mutex<Connection>>,
 }
 
-static PRICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{1,2}))?\s*€|€\s*(\d{1,3}(?:\.\d{3})*|\d+)(?:,(\d{1,2}))?").unwrap());
+static PRICE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?\s*€|€\s*(\d{1,3}(?:\.\d{3})+|\d+)(?:,(\d{1,2}))?").unwrap());
 
 /// "1.234,50 € VB" → 1234.5.
 pub fn parse_price(text: &str) -> Option<f64> {
@@ -364,6 +364,7 @@ mod tests {
     fn listings_prices_and_filters() {
         assert_eq!(parse_price("1.234,50 € VB"), Some(1234.5));
         assert_eq!(parse_price("€ 299,00"), Some(299.0));
+        assert_eq!([parse_price("€ 1299,00"), parse_price("€1.299"), parse_price("1299 €")], [Some(1299.0); 3]);
         assert_eq!(parse_price("350 €"), Some(350.0));
         assert!(is_broken("RTX 3080 DEFEKT für Bastler"));
         let html = r#"<article class="aditem" data-adid="42"><div class="aditem-main--top--left">10115 Berlin</div><h2><a class="ellipsis" href="/s-anzeige/rtx-3080/42">Gigabyte RTX 3080 Gaming OC</a></h2><p class="aditem-main--middle--description">Top Zustand</p><p class="aditem-main--middle--price-shipping--price">320 € VB</p></article>

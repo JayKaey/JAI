@@ -147,6 +147,12 @@ impl<'a> Parser<'a> {
 
 /// Evaluates `+ - * / ^ %`, parentheses, `pi`, `e` and sqrt/cbrt/abs/ln/log/sin/cos/tan/round.
 pub fn evaluate(expr: &str) -> Result<f64, String> {
+    // ("10 000" is one number. Any other two with nothing between them were misheard.)
+    static GROUPS: LazyLock<Regex> = LazyLock::new(|| re(r"\b\d{1,3}(?:\s\d{3})+\b"));
+    static APART: LazyLock<Regex> = LazyLock::new(|| re(r"\d\s+[\d.]"));
+    if APART.is_match(&GROUPS.replace_all(expr, "1")) {
+        return Err("two numbers with nothing between them".into());
+    }
     let mut p = Parser::new(expr);
     let v = p.expr()?;
     if p.pos != p.chars.len() {
@@ -171,51 +177,87 @@ pub fn format_number(v: f64) -> String {
 
 // --------------------------------------------------------------------- natural text ----
 
-/// Whisper may write the same quantity as "23", "twenty three" or "twenty-three".
+/// Whisper may write the same quantity as "23", "twenty three" or "twenty-three", a large one as
+/// "5 million" or "two hundred and fifty".
 fn as_digits(s: &str) -> String {
-    fn number(word: &str) -> Option<u32> {
+    fn number(word: &str) -> Option<f64> {
         Some(match word {
-            "zero" | "null" => 0,
-            "thirteen" | "dreizehn" => 13,
-            "fourteen" | "vierzehn" => 14,
-            "sixteen" | "sechzehn" => 16,
-            "seventeen" | "siebzehn" => 17,
-            "eighteen" | "achtzehn" => 18,
-            "nineteen" | "neunzehn" => 19,
-            "seventy" | "siebzig" => 70,
-            "eighty" | "achtzig" => 80,
-            "ninety" | "neunzig" => 90,
-            "thousand" | "tausend" => 1000,
-            "million" => 1000000,
-            // Articles belong to the unit grammar. Leave digits and signs intact.
+            "zero" | "null" => 0.,
+            "thirteen" | "dreizehn" => 13.,
+            "fourteen" | "vierzehn" => 14.,
+            "sixteen" | "sechzehn" => 16.,
+            "seventeen" | "siebzehn" => 17.,
+            "eighteen" | "achtzehn" => 18.,
+            "nineteen" | "neunzehn" => 19.,
+            "seventy" | "siebzig" => 70.,
+            "eighty" | "achtzig" => 80.,
+            "ninety" | "neunzig" => 90.,
+            // Articles belong to the unit grammar.
             "a" | "an" | "ein" | "eine" | "einen" | "einem" => return None,
-            _ if word.starts_with(char::is_alphabetic) => crate::kit_quick::num(word)?,
+            _ if word.starts_with(|c: char| c.is_ascii_digit()) => word.parse().ok()?,
+            _ => f64::from(crate::kit_quick::num(word)?),
+        })
+    }
+    fn scale(word: &str) -> Option<f64> {
+        Some(match word {
+            "hundred" | "hundert" => 1e2,
+            "thousand" | "tausend" => 1e3,
+            "million" | "millionen" => 1e6,
+            "billion" | "milliarde" | "milliarden" => 1e9,
             _ => return None,
         })
     }
-    let mut out = String::with_capacity(s.len());
-    let mut words = s.split_whitespace().peekable();
+    let spelled = |word: &str| word.starts_with(char::is_alphabetic);
+    // What a unit may still follow: "twenty", "fifty".
+    let tens = |word: &str, n: f64| if spelled(word) && (20.0..100.0).contains(&n) && n % 10. == 0. { 10. } else { 0. };
+    let mut words = s
+        .split_whitespace()
+        .flat_map(|word| match word.split_once('-') {
+            Some((a, b)) if spelled(a) && spelled(b) && number(a).is_some() && (number(b).is_some() || scale(b).is_some()) => vec![a, b],
+            _ => vec![word],
+        })
+        .peekable();
+    let mut out: Vec<String> = Vec::new();
     while let Some(word) = words.next() {
-        if !out.is_empty() {
-            out.push(' ');
-        }
-        let (first, next) = word.split_once('-').map_or((word, words.peek().copied()), |(a, b)| (a, Some(b)));
-        let Some(n) = number(first) else {
-            out.push_str(word);
-            continue;
-        };
-        if let (20..=90, Some(unit @ 1..=9)) = (n, next.and_then(number)) {
-            if first == word {
-                words.next();
+        let one = matches!(word, "a" | "an" | "ein" | "eine") && words.peek().is_some_and(|next| scale(next).is_some());
+        // What its thousands and millions make, what came after them, and the most that may
+        // still follow (`last` is the smallest thousand or million so far).
+        let (mut whole, mut rest, mut room, mut last) = match (scale(word), number(word)) {
+            (Some(by), _) if by > 1e2 => (by, 0., by, by),
+            (Some(by), _) => (0., by, by, f64::MAX),
+            _ if one => (0., 1., 0., f64::MAX),
+            (_, Some(n)) => (0., n, tens(word, n), f64::MAX),
+            _ => {
+                out.push(word.to_string());
+                continue;
             }
-            out.push_str(&(n + unit).to_string());
-        } else if first == word {
-            out.push_str(&n.to_string());
-        } else {
-            out.push_str(word);
+        };
+        let mut parts = 1;
+        while let Some(next) = words.peek().copied() {
+            if let Some(by) = scale(next) {
+                if rest <= 0. || rest >= if by == 1e2 { 1e2 } else { 1e3 } || (by > 1e2 && by >= last) {
+                    break;
+                }
+                (whole, rest, last) = if by == 1e2 { (whole, rest * by, last) } else { (whole + rest * by, 0., by) };
+                room = by;
+            } else {
+                let and = room >= 1e2 && matches!(next, "and" | "und");
+                let Some((next, n)) = (if and { words.clone().nth(1) } else { Some(next) }).and_then(|w| Some((w, number(w)?))) else { break };
+                if n < 1. || n >= room || (room == 10. && !spelled(next)) {
+                    break;
+                }
+                if and {
+                    words.next();
+                }
+                rest += n;
+                room = tens(next, n);
+            }
+            words.next();
+            parts += 1;
         }
+        out.push(if parts == 1 && !spelled(word) { word.to_string() } else { format_number(whole + rest) });
     }
-    out
+    out.join(" ")
 }
 
 /// Whether a sum is asked in German, where "1.250" is a thousand and "3,125" a little over three.
@@ -410,7 +452,7 @@ static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| {
 /// "convert 5 miles to km", "100 F in C", "how many grams in 3 pounds".
 pub fn answer_conversion(text: &str) -> Option<String> {
     let lower = text.trim().to_lowercase();
-    let lower = if lower.bytes().any(|b| b.is_ascii_digit()) { fix_commas(&lower, in_german(&lower)) } else { as_digits(&lower) };
+    let lower = as_digits(&fix_commas(&lower, in_german(&lower)));
     let (value, from, to) = if let Some(c) = CONVERT.captures(&lower) {
         (c[1].parse::<f64>().ok()?, c[2].trim().to_string(), c[3].trim().to_string())
     } else {
@@ -878,6 +920,30 @@ mod tests {
         }
     }
 
+    /// "5 million divided by 2" was 25,500,000 and "two hundred plus fifty" 2,150: the two
+    /// numbers of a large one were glued together.
+    #[test]
+    fn large_numbers_in_words() {
+        for (said, comes) in [
+            ("what is 5 million divided by 2", 2_500_000.0),
+            ("two hundred plus fifty", 250.0),
+            ("5 thousand times 2", 10_000.0),
+            ("what's two hundred and fifty times 4", 1000.0),
+            ("a hundred minus thirty three", 67.0),
+            ("2 million 500 thousand minus 1", 2_499_999.0),
+            ("3 thousand 5 hundred plus twenty-three", 3523.0),
+            ("one hundred thousand divided by 10", 10_000.0),
+            ("1.5 million times 2", 3_000_000.0),
+            ("was ist zwei tausend geteilt durch 4", 500.0),
+        ] {
+            let (_, value) = answer_math(said).unwrap_or_else(|| panic!("{said}: {}", to_expression(said, false)));
+            assert!((value - comes).abs() < 1e-6, "{said}: {value}");
+        }
+        assert_eq!(as_digits("five and three or a mile in feet"), "5 and 3 or a mile in feet");
+        assert!(answer_conversion("5 million meters in kilometers").unwrap().contains("5000 kilometres"));
+        assert!(answer_math("5 7 plus 2").is_none());
+    }
+
     #[test]
     fn evaluates_expressions() {
         assert_eq!(evaluate("2+3*4").unwrap(), 14.0);
@@ -892,6 +958,8 @@ mod tests {
         assert_eq!(evaluate("10%3").unwrap(), 1.0);
         assert!(evaluate("1/0").is_err());
         assert!(evaluate("2+").is_err());
+        assert_eq!(evaluate("10 000 / 2").unwrap(), 5000.0);
+        assert!(evaluate("5 1000000 / 2").is_err());
         assert_eq!(format_number(1.0 / 3.0), "0.333333");
         assert_eq!(format_number(36.0), "36");
         assert_eq!(format_number(0.1 + 0.2), "0.3");

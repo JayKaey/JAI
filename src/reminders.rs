@@ -670,8 +670,17 @@ impl ReminderStore {
         self.sync_widget();
     }
 
+    /// Which reminders `said` names: those that hold its words as words of their own ("tea" is not
+    /// in "call the team"); where none does, those that hold it anywhere, if it is a word long
+    /// enough to mean something ("Zahnarzt" in "Zahnarzttermin").
+    fn named(&self, said: &str) -> impl Fn(&str) -> bool {
+        let plain = |s: &str| format!(" {} ", s.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect::<Vec<_>>().join(" "));
+        let (part, words) = (said.trim().to_lowercase(), plain(said));
+        let whole = self.list().into_iter().map(|r| r.text).chain(back_list().into_iter().map(|(_, text)| text)).any(|text| plain(&text).contains(&words));
+        move |text| if whole { plain(text).contains(&words) } else { part.chars().count() > 3 && text.to_lowercase().contains(&part) }
+    }
+
     /// By id, "all", "last"/"next", or words of the text (or, for a repeating one, its days).
-    ///
     pub fn cancel(&self, target: &str) -> Vec<Reminder> {
         let items = self.list();
         let t = target.trim().to_lowercase();
@@ -684,7 +693,8 @@ impl ReminderStore {
         } else if let Ok(id) = t.trim_start_matches('#').parse::<i64>() {
             items.into_iter().filter(|r| r.id == id).collect()
         } else {
-            let by_text: Vec<Reminder> = items.iter().filter(|r| r.text.to_lowercase().contains(&t)).cloned().collect();
+            let named = self.named(&t);
+            let by_text: Vec<Reminder> = items.iter().filter(|r| named(&r.text)).cloned().collect();
             match days_mask(&t) {
                 // ("The Monday one": the one that repeats on exactly those days, else any that does on one of them.)
                 Some(d) if by_text.is_empty() => {
@@ -729,6 +739,11 @@ impl ReminderStore {
             let mut last_minute = started.minute();
             loop {
                 tick.tick().await;
+                // (He starts before he can speak: what fell due while he was off was struck off the
+                // list and told to nobody.)
+                if store.inner.alerts.receiver_count() == 0 {
+                    continue;
+                }
                 let now = Local::now();
                 let due: Vec<Reminder> = store.list().into_iter().filter(|r| r.due_ms <= now.timestamp_millis()).collect();
                 if !due.is_empty() {
@@ -826,11 +841,12 @@ impl ReminderStore {
             }
             "cancel" | "delete" | "remove" => {
                 let target = crate::tools::str_arg(args, &["id", "text", "target"]).unwrap_or("next");
+                let named = self.named(target);
                 let mut removed: Vec<String> = self.cancel(target).into_iter().map(|r| r.text).collect();
                 // (One for when he is back goes by "all" or by words of its text.)
                 let words = target.trim().to_lowercase();
                 for (key, text) in back_list() {
-                    if matches!(words.as_str(), "all" | "alle" | "everything") || (words != "next" && !words.chars().all(|c| c.is_ascii_digit() || c == '#') && text.to_lowercase().contains(&words)) {
+                    if matches!(words.as_str(), "all" | "alle" | "everything") || (words != "next" && !words.chars().all(|c| c.is_ascii_digit() || c == '#') && named(&text)) {
                         crate::kit::remove(BACK_KIND, &key);
                         removed.push(text);
                     }
@@ -1112,6 +1128,20 @@ mod tests {
         let _ = std::fs::remove_file(&path);
     }
 
+    /// He starts before he can speak: what fell due while he was off waits until he can be heard.
+    #[tokio::test]
+    async fn a_missed_reminder_waits_until_somebody_listens() {
+        let store = ReminderStore::in_memory();
+        store.add("feed the cat", Local::now() - ChronoDuration::hours(2));
+        store.start_runtime();
+        tokio::time::sleep(Duration::from_millis(700)).await;
+        assert_eq!(store.list().len(), 1, "nobody could hear it yet");
+        let mut heard = store.subscribe();
+        let said = tokio::time::timeout(Duration::from_secs(3), heard.recv()).await.unwrap().unwrap();
+        assert!(said.contains("while I was offline") && said.contains("feed the cat"), "{said}");
+        assert!(store.list().is_empty());
+    }
+
     #[test]
     fn store_and_tool() {
         let store = ReminderStore::in_memory();
@@ -1123,6 +1153,13 @@ mod tests {
         assert_eq!(store.cancel("cat").len(), 1);
         assert_eq!(store.cancel("all").len(), 1);
         assert!(store.list().is_empty());
+        // "The tea reminder" is not the one about the team, nor the steak.
+        for text in ["make tea", "call the team", "Zahnarzttermin"] {
+            store.tool(&json!({"action": "set", "text": text, "in_minutes": 30})).unwrap();
+        }
+        let gone = |said: &str| store.cancel(said).into_iter().map(|r| r.text).collect::<Vec<_>>();
+        assert_eq!((gone("tea"), gone("tea"), gone("zahnarzt")), (vec!["make tea".to_string()], vec![], vec!["Zahnarzttermin".to_string()]));
+        store.cancel("all");
         // A time with its date is that day, not the next clock time in it.
         let day = Local::now().date_naive() + ChronoDuration::days(3);
         for when in [format!("{}T09:00", day.format("%Y-%m-%d")), format!("{} 9:00", day.format("%d.%m.%Y")), format!("{} at 9am", day.format("%Y-%m-%d"))] {

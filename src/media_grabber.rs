@@ -39,7 +39,10 @@ pub fn seconds(t: &str) -> Option<u64> {
 
 /// yt-dlp arguments for a format and an optional section.
 pub fn ytdlp_args(url: &str, format: &str, dir: &Path, section: Option<(u64, u64)>) -> Vec<String> {
-    let mut a: Vec<String> = vec!["--no-playlist".into(), "--newline".into(), "-P".into(), dir.display().to_string(), "-o".into(), "%(title).120B.%(ext)s".into(), "--print".into(), "after_move:filepath".into()];
+    // (A part has a name of its own: yt-dlp leaves a file alone that is there already.)
+    let at = |s: u64| format!("{}m{:02}", s / 60, s % 60);
+    let name = section.map_or("%(title).120B.%(ext)s".to_string(), |(from, to)| format!("%(title).100B [{}-{}].%(ext)s", at(from), at(to)));
+    let mut a: Vec<String> = vec!["--no-playlist".into(), "--newline".into(), "-P".into(), dir.display().to_string(), "-o".into(), name, "--print".into(), "after_move:filepath".into()];
     match format {
         "mp3" | "wav" => a.extend(["-x".into(), "--audio-format".into(), format.into(), "--audio-quality".into(), "0".into()]),
         _ => a.extend(["-f".into(), "bv*[ext=mp4]+ba[ext=m4a]/b[ext=mp4]/bv*+ba/b".into(), "--merge-output-format".into(), "mp4".into()]),
@@ -294,6 +297,7 @@ mod tests {
         assert_eq!(seconds("01:02:03"), Some(3723));
         assert_eq!(seconds("x"), None);
         let a = ytdlp_args("https://youtu.be/x", "mp3", Path::new("C:/Music"), Some((80, 125)));
+        assert!(a.contains(&"%(title).100B [1m20-2m05].%(ext)s".to_string()), "{a:?}");
         assert!(a.windows(2).any(|w| w[0] == "--audio-format" && w[1] == "mp3"));
         assert!(a.windows(2).any(|w| w[0] == "--download-sections" && w[1] == "*80-125"));
         assert_eq!(a.last().unwrap(), "https://youtu.be/x");

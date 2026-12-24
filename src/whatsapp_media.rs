@@ -123,8 +123,9 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             }
             crate::kit::show_text("whatsapp_document", &format!("WHATSAPP // {}", name.to_uppercase()), &text.chars().take(6000).collect::<String>(), [520.0, 420.0]);
             // (Read out: its beginning; all of it is on the card.)
-            let mut spoken: String = text.split_whitespace().collect::<Vec<_>>().join(" ").chars().take(700).collect();
-            if spoken.len() < text.len() {
+            let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+            let mut spoken: String = flat.chars().take(700).collect();
+            if spoken.len() < flat.len() {
                 if let Some(end) = spoken.rfind(['.', '!', '?']) {
                     spoken.truncate(end + 1);
                 }

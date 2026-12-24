@@ -299,12 +299,14 @@ pub fn find_scene(name: &str) -> Option<SpatialScene> {
     let json = exact.or_else(|| {
         let wanted = name.trim().to_lowercase().replace("profile", "").replace("scene", "").replace("layout", "");
         let wanted = wanted.trim();
+        let words: Vec<&str> = wanted.split_whitespace().filter(|w| w.len() > 2).collect();
         list_scenes()
             .into_iter()
             .map(|(n, _, _)| n)
             .find(|n| {
                 let low = n.to_lowercase();
-                !wanted.is_empty() && (low.contains(wanted) || wanted.split_whitespace().filter(|w| w.len() > 2).all(|w| low.contains(w)))
+                // (Of "my TV" no word is left to look for: that fitted every profile there is.)
+                !wanted.is_empty() && (low.contains(wanted) || !words.is_empty() && words.iter().all(|w| low.contains(w)))
             })
             .and_then(|n| c.query_row("SELECT scene_json FROM spatial_scenes WHERE name = ?1", [n], |r| r.get(0)).optional().ok().flatten())
     })?;
@@ -521,6 +523,8 @@ mod tests {
         };
         store_scene(&mine).unwrap();
         assert_eq!(find_scene("late night coding"), Some(mine.clone()));
+        assert_eq!(find_scene("night coding layout"), Some(mine.clone()));
+        assert_eq!(find_scene("my tv"), None, "no word of it is long enough to look for");
         assert!(list_scenes().iter().any(|(n, builtin, _)| n == "Late Night Coding" && !builtin));
         // A built-in can be neither overwritten nor deleted.
         store_scene(&SpatialScene { name: "Deep Research Matrix".into(), ..mine.clone() }).unwrap();

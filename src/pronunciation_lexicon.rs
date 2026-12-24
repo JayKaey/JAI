@@ -602,7 +602,9 @@ fn dates(s: &str) -> String {
 
 const AMOUNT: &str = r"\d+(?:,\d{3})*(?:[.,]\d+)?";
 const CURRENCY: &str = r"[$£€]|\b(?:EUR|USD|GBP)\b";
-static MONEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?:({CURRENCY})\s?({AMOUNT}))|(?:({AMOUNT})\s?({CURRENCY}))")).unwrap());
+/// "$3.5 million", "$20k", "€2bn".
+const SCALE: &str = r"\s(?:thousand|million|billion|trillion)|k|K|M|mn|bn|B|tn";
+static MONEY: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"(?:({CURRENCY})\s?({AMOUNT})(?:({SCALE})\b)?)|(?:({AMOUNT})\s?({CURRENCY}))")).unwrap());
 static LONE_CURRENCY: LazyLock<Regex> = LazyLock::new(|| Regex::new(CURRENCY).unwrap());
 
 /// A sum as it is said ("$3.50" → "3 dollars and 50 cents"); without an amount just the currency's name.
@@ -629,9 +631,20 @@ fn spoken_money(symbol: &str, amount: &str) -> String {
 
 /// "$3.50", "5€", "30 EUR", "£2" in words.
 fn money(s: &str) -> String {
-    let s = MONEY.replace_all(s, |c: &Captures| match (c.get(1), c.get(2)) {
-        (Some(symbol), Some(amount)) => spoken_money(symbol.as_str(), amount.as_str()),
-        _ => spoken_money(&c[4], &c[3]),
+    let s = MONEY.replace_all(s, |c: &Captures| match (c.get(1), c.get(2), c.get(3)) {
+        // (Not "3 dollars and 50 cents million".)
+        (Some(symbol), Some(amount), Some(scale)) => {
+            let scale = match scale.as_str().trim() {
+                "k" | "K" => "thousand",
+                "M" | "mn" => "million",
+                "B" | "bn" => "billion",
+                "tn" => "trillion",
+                word => word,
+            };
+            format!("{} {scale} {}", amount.as_str(), spoken_money(symbol.as_str(), ""))
+        }
+        (Some(symbol), Some(amount), None) => spoken_money(symbol.as_str(), amount.as_str()),
+        _ => spoken_money(&c[5], &c[4]),
     });
     LONE_CURRENCY.replace_all(&s, |c: &Captures| spoken_money(&c[0], "")).into_owned()
 }
@@ -753,6 +766,8 @@ mod tests {
         assert_eq!(say("Lunch at 12:30. Der Termin ist um 14:20."), "Lunch at half past twelve P M. Der Termin ist um 14 Uhr 20.");
         assert_eq!(say("it took 8h and 1:00:00 total"), "it took 8 hours and 1:00:00 total");
         assert_eq!(say("22°C, 85% load, 30 EUR, 5€ & tips"), "22 degrees Celsius, 85 percent load, 30 ewros, 5 ewros and tips");
+        assert_eq!(say("It cost $3.5 million, not $3.50 or $20k."), "It cost 3.5 million dollars, not 3 dollars and 50 cents or 20 thousand dollars.");
+        assert_eq!(say("They paid €2bn and $5 more."), "They paid 2 billion ewros and 5 dollars more.");
         assert_eq!(say("read/write access, 25 Wh/kg"), "read or write access, 25 Wh/kg");
         assert_eq!(clock(0, 5), "twelve oh five A M");
         assert_eq!(pair_words(1905), "nineteen oh five");

@@ -286,6 +286,9 @@ impl Page {
     // for volume, and read the changed value before saying the command worked.
     fn adjust(&self, action: &str, amount: i64) -> Result<(), String> {
         let volume = matches!(action, "volume" | "set_volume");
+        // (The player's arrow keys go five seconds at a time: "back two seconds" is one of them,
+        // not nothing.)
+        let amount = if action == "seek" && amount != 0 { amount.signum() * amount.abs().max(5) } else { amount };
         let slider = self.slider(volume)?;
         let range = slider.range().filter(|(at, max)| max.is_finite() && *max > 0.0 && at.is_finite());
         let Some((mut at, max)) = range else {

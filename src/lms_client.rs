@@ -215,7 +215,14 @@ impl SessionKeepAliveManager {
         let url = format!("{}/restapi/personal/person/v1", base(cfg));
         match self.get(cfg, password, &url).await {
             Ok(_) => info!("[LMS] Heartbeat: session kept alive"),
-            Err(e) => warn!("[LMS] Heartbeat failed: {e}"),
+            Err(e) => {
+                warn!("[LMS] Heartbeat failed: {e}");
+                // (What was refused once is refused every minute, and that locks an account: the
+                // next real request signs in again.)
+                if e.contains("refused the login") || e.contains("your sign-in once more") {
+                    self.state.lock().await.tokens = None;
+                }
+            }
         }
     }
 }

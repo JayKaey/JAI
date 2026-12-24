@@ -222,7 +222,22 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
 
 // ------------------------------------------------------------------------- voice routes ----
 
-static AMOUNT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d+(?:[.,]\d{1,2})?)\s*(?:€|euros?|eur\b|bucks)|€\s*(\d+(?:[.,]\d{1,2})?)").unwrap());
+static AMOUNT: LazyLock<Regex> = LazyLock::new(|| {
+    const SUM: &str = r"\d{1,3}(?:[.,]\d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?";
+    Regex::new(&format!(r"(?i)({SUM})\s*(?:€|euros?|eur\b|bucks)|€\s*({SUM})")).unwrap()
+});
+/// A price in a question, in a plan or in what somebody else paid: no expense of Sir's.
+static NOT_PAID: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?x)^(?:(?:hey|so|ok|okay|and|well|but|jai|jay|also|und|aber)[\s,]+)*(?:(?:should|shall|would|do|does|did|can|could|will|have|had|may|might)\ (?:i|we|he|she|they|it|my|the)
+          |did\ you|how|what|when|where|why|who|which|is|are|am|was|were|soll|sollte|kann|könnte|darf|habe?\ ich|wie|wann|wo|warum|wer|ist|sind)\b
+          |\b(?:(?:i|we)\ (?:\w+ly\ |just\ )?(?:want|need|have|plan|hope|wish|may|might|will|would|could|can|should|must|intend|am|are|gotta|can't|won't|don't|didn't)\ (?:\w+\ ){0,3}
+            |(?:i|we)'(?:d|ll|m|re)\ (?:\w+\ ){0,4})(?:spend|pay|buy|get|earn|have\ (?:paid|spent|bought))\b
+          |\b(?:if\ i|wenn\ ich|ich\ (?:will|möchte|würde|hätte|werde|könnte|wollte|muss))\b
+          |\b(?:he|she|they|you|(?:my|his|her|their|our|the|mein|meine|sein|seine|ihr|ihre|der|die)\ \w+|er|sie)\ (?:has\ |have\ |had\ |just\ |hat\ |haben\ )?(?:spent|paid|bought|earned|bezahlt|gekauft|verdient)\b",
+    )
+    .unwrap()
+});
 static CLOCK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(\d{1,2})(?:[:.](\d{2}))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?\b").unwrap());
 static URL: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"https?://[^\s"'<>]+"#).unwrap());
 static SPAN: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)from\s+(\d{1,2}:\d{2}(?::\d{2})?)\s+(?:to|until|till|-)\s+(\d{1,2}:\d{2}(?::\d{2})?)").unwrap());
@@ -236,6 +251,13 @@ fn has(lower: &str, phrases: &[&str]) -> bool {
 
 fn words(lower: &str) -> Vec<String> {
     lower.split(|c: char| !c.is_alphanumeric() && c != '\'').filter(|w| !w.is_empty()).map(String::from).collect()
+}
+
+/// "1,200", "12,50" and "1.200,50" in euros: three digits after a separator are thousands.
+fn euros(said: &str) -> Option<f64> {
+    let mut parts: Vec<&str> = said.split(['.', ',']).collect();
+    let cents = if parts.len() > 1 && parts.last()?.len() < 3 { parts.pop()? } else { "0" };
+    format!("{}.{cents}", parts.concat()).parse().ok()
 }
 
 fn verbatim(tool: &'static str, args: Value) -> Option<Route> {
@@ -313,9 +335,16 @@ pub fn route_text(text: &str) -> Option<Route> {
 
     // ---- Project Architect (before Minecraft: "a new minecraft modpack project") ----
     let commands = |verbs: &[&str]| verbs.iter().any(|v| lead.starts_with(v));
-    if has(&lower, &["project", "scaffold", "web app", "modpack", "projekt"])
-        && commands(&["create", "make", "start", "set up", "setup", "spawn", "scaffold", "new ", "build", "open a new", "erstell", "leg ein", "neues"])
-    {
+    // (A new one, and only what a project is called may stand before the word: "start the
+    // projector", "build my project" and "make a note that the project meeting moved to Friday"
+    // each made a folder with a program in it.)
+    static NEW_PROJECT: LazyLock<Regex> = LazyLock::new(|| {
+        let kind = r"(?:(?:new|small|little|simple|quick|empty|fresh|blank|coding|programming|code|software|rust|cargo|python|pytorch|torch|cuda|machine|learning|neural|network|web|website|html|javascript|minecraft|fabric|forge|neoforge|quilt|modpack|game|react|vue|flask|django|java|kotlin|typescript|node|discord|api|cli|console|desktop|opencv|tensorflow|test|demo|neues|neue|kleines|leeres)\s+){0,4}(?:project|projekt|modpack|web\s?app|scaffold)\b";
+        crate::pattern::re(&format!(
+            r"^(?:scaffold\s|spawn\s.*\bproject|(?:create|make|start|set\s?up|build|erstell\w*|leg\w*)\s+(?:(?:me|mir|up)\s+)?(?:a|an|another|ein|eine)\s+{kind}|(?:create|set\s?up|erstell\w*)\s+{kind}|(?:(?:create|make|start|set\s?up|build|open|leg\w*)\s+(?:(?:me|mir|a|the|my|ein|eine)\s+){{0,2}})?(?:new|neues?)\s+{kind})"
+        ))
+    });
+    if NEW_PROJECT.is_match(lead) {
         let name = after(text, &lower, &["called ", "named ", "name it ", "namens "]).map(|s| cut(s, &[" on ", " in ", " with ", " using ", " for ", " as "]).to_string());
         let template = if has(&lower, &["pytorch", "torch", "cuda", "machine learning", "neural"]) {
             "PyTorch_CUDA"
@@ -355,9 +384,17 @@ pub fn route_text(text: &str) -> Option<Route> {
 
     // ---- Minecraft Doctor ----
     if has(&lower, &["minecraft", "modpack", "mc server", "my server crashed"]) {
+        // (Where the command goes is no part of it: "say restarting soon on my minecraft server"
+        // was said to the players with these last words.)
+        static ON_THE_SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\b(?:on|in)\s+(?:(?:my|the|our)\s+)?(?:(?:minecraft|mc)(?:\s+server)?|server)$").unwrap());
+        static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?\b").unwrap());
         let action = if has(&lower, &["who is on", "who's on", "players on", "players online", "server status", "status of", "is my server up", "is the server up", "is my server online", "is the server online"]) {
+            // "Status of the Minecraft server play.example.net": that one, not the one in the settings.
+            if let Some(named) = ADDRESS.find(text) {
+                return verbatim("diagnose_minecraft_or_server", json!({ "action": "status", "log_path_or_command": named.as_str() }));
+            }
             "status"
-        } else if let Some(cmd) = after(text, &lower, &["run the command ", "run command ", "execute "]) {
+        } else if let Some(cmd) = after(text, &lower, &["run the command ", "run command ", "execute "]).map(|c| ON_THE_SERVER.replace(c, "").to_string()).filter(|c| !c.is_empty()) {
             return verbatim("diagnose_minecraft_or_server", json!({ "action": "rcon", "log_path_or_command": cmd }));
         } else if has(&lower, &["crash", "error", "broken", "won't start", "doesn't start", "does not start", "not starting", "won't load", "latest.log", "the log", "diagnose", "fix my", "abgestürzt", "stürzt"]) {
             "diagnose"
@@ -370,21 +407,27 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- Finance Tracker ----
-    let amount = AMOUNT.captures(&lower).and_then(|c| c.get(1).or_else(|| c.get(2)).and_then(|m| m.as_str().replace(',', ".").parse::<f64>().ok()));
+    let amount = AMOUNT.captures(&lower).and_then(|c| c.get(1).or_else(|| c.get(2)).and_then(|m| euros(m.as_str())));
     if let Some(amount) = amount {
-        let category = after(text, &lower, &[" for ", " on "]).map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "));
+        // (Not the price itself: "bought a headset for 40 euros".)
+        let category = after(text, &lower, &[" for ", " on "]).filter(|s| !AMOUNT.is_match(s)).map(|s| s.split_whitespace().take(3).collect::<Vec<_>>().join(" "));
         if has(&lower, &["saving for", "savings goal", "save up for", "goal of", "sparziel"]) {
-            let goal = after(text, &lower, &["saving for ", "save up for ", "goal for ", "goal called "]).map(|s| s.split(" with ").next().unwrap_or(s).to_string());
+            // ("A bike for 300 euros" is the goal "a bike": a new price would be a second goal.)
+            static LOOSE_END: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(?:(?:^|[\s,]+)(?:for|with|of|at|worth|für|mit))*[\s,]*$").unwrap());
+            let goal = after(text, &lower, &["saving for ", "save up for ", "goal for ", "goal called "])
+                .map(|s| LOOSE_END.replace(&AMOUNT.replace(s.split(" with ").next().unwrap_or(s), "").split_whitespace().collect::<Vec<_>>().join(" "), "").into_owned())
+                .filter(|goal| !goal.is_empty());
             return verbatim("manage_finances_and_goals", json!({ "action": "set_goal", "amount_eur": amount, "goal_name": goal }));
         }
         if has(&lower, &["towards", "to my savings", "into my savings", "to the goal", "put aside", "set aside"]) {
             let goal = after(text, &lower, &["towards ", "to my ", "into my "]).map(|s| s.trim_end_matches(" goal").to_string());
             return verbatim("manage_finances_and_goals", json!({ "action": "add_to_goal", "amount_eur": amount, "goal_name": goal }));
         }
-        if has(&lower, &["earned", "got paid", "received", "income", "salary", "pocket money", "taschengeld", "verdient"]) {
+        let paid = !NOT_PAID.is_match(&lower);
+        if paid && has(&lower, &["earned", "got paid", "received", "income", "salary", "pocket money", "taschengeld", "verdient"]) {
             return verbatim("manage_finances_and_goals", json!({ "action": "add_income", "amount_eur": amount, "category": category.clone().unwrap_or_else(|| "income".into()), "description": text }));
         }
-        if has(&lower, &["spent", "spend", "paid", "bought", "expense", "ausgegeben", "bezahlt", "gekauft"]) {
+        if paid && has(&lower, &["spent", "spend", "paid", "bought", "expense", "ausgegeben", "bezahlt", "gekauft"]) {
             return verbatim("manage_finances_and_goals", json!({ "action": "add_expense", "amount_eur": amount, "category": category, "description": text }));
         }
     }
@@ -402,7 +445,8 @@ pub fn route_text(text: &str) -> Option<Route> {
     if has(&lower, &["clean up my", "clean my", "tidy up my", "tidy my", "organize my", "organise my", "sort my", "clean up the", "aufräumen"])
         && has(&lower, &["download", "desktop", "documents", "pictures", "videos", "folder", "files", "ordner", "schreibtisch"])
     {
-        let folder = ["downloads", "desktop", "documents", "pictures", "videos", "music"].iter().find(|f| lower.contains(&f[..f.len() - 1])).copied().unwrap_or("downloads");
+        let folder = ["downloads", "desktop", "documents", "pictures", "videos", "music"].iter().find(|f| lower.contains(&f[..f.len() - 1])).copied();
+        let folder = folder.unwrap_or(if lower.contains("schreibtisch") { "desktop" } else { "downloads" });
         return verbatim("smart_folder_cleanup", json!({ "target_folder": folder, "dry_run_first": true }));
     }
 
@@ -981,6 +1025,26 @@ mod tests {
         assert_eq!(tool("I'm going shopping later"), None);
         let r = route_text("I spent 12,50 euro on pizza").unwrap();
         assert_eq!((r.tool, r.args["action"].as_str(), r.args["amount_eur"].as_f64()), ("manage_finances_and_goals", Some("add_expense"), Some(12.5)));
+        // Repro (eighth review): "1,200 euros" was booked as 200 and "€1,200" as 1.20, and a
+        // price said last was the category.
+        for (said, sum, category) in [
+            ("I spent 1,200 euros on a gaming PC", 1200.0, Some("a gaming PC")),
+            ("I paid €1,200 for the monitor", 1200.0, Some("the monitor")),
+            ("ich habe 1.200,50 Euro bezahlt", 1200.5, None),
+            ("I bought a headset for 40 euros", 40.0, None),
+            ("log that I spent 5 euros on a snack", 5.0, Some("a snack")),
+            ("I'd like you to log that I paid 5 euros to get in", 5.0, None),
+        ] {
+            let r = route_text(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((r.args["action"].as_str(), r.args["amount_eur"].as_f64(), r.args["category"].as_str()), (Some("add_expense"), Some(sum), category), "{said}");
+        }
+        for said in ["Should I spend 500 euros on a new GPU?", "I want to spend 500 euros on a GPU", "did I spend 20 euros on pizza", "I'm going to buy a bike, I'll have paid 300 euros", "my brother bought a game for 40 euros", "what have I paid 40 euros for"] {
+            assert!(route_text(said).is_none_or(|r| r.args["action"] != "add_expense"), "{said}");
+        }
+        for (said, goal) in [("I'm saving for a bike for 300 euros", "a bike"), ("I'm saving for a new GPU with 600 euros", "a new GPU"), ("I'm saving for a 300 euro bike", "a bike")] {
+            assert_eq!(route_text(said).unwrap().args["goal_name"], goal, "{said}");
+        }
+        assert_eq!(route_text("Schreibtisch aufräumen").unwrap().args["target_folder"], "desktop");
         assert_eq!(route_text("clean up my downloads folder").unwrap().args["target_folder"], "downloads");
         let a = route_text("wake me at 6:30 with JaysRock").unwrap();
         assert_eq!((a.tool, a.args["wake_time"].as_str(), a.args["playlist_name"].as_str()), ("set_smart_morning_alarm", Some("06:30"), Some("JaysRock")));
@@ -1005,6 +1069,25 @@ mod tests {
         assert_eq!(tool("I have a stress test at the doctor"), None);
         assert_eq!(tool("I'm learning to plot graphs in python"), None);
         assert_eq!(tool("new rust project called Forge"), Some("spawn_coding_project"));
+        for new in ["make me a small python project", "open a new minecraft modpack project", "erstelle ein neues Projekt namens Forge", "set up a web app called Notes", "scaffold a rust project", "start a new project", "create project Forge", "JAI, build a modpack", "create a new fabric modpack", "make me a react web app", "create a new game project"] {
+            assert_eq!(tool(new), Some("spawn_coding_project"), "{new}");
+        }
+        for other in ["start the projector", "make a note that the project meeting moved to Friday", "build my project", "start project zomboid", "make a note about the project", "open the project folder"] {
+            assert_ne!(tool(other), Some("spawn_coding_project"), "{other}");
+        }
+        let server = |t: &str| route_text(t).map(|r| (r.args["action"].as_str().unwrap_or("").to_string(), r.args["log_path_or_command"].as_str().unwrap_or("").to_string()));
+        for (said, action, rest) in [
+            ("run the command say restarting soon on my minecraft server", "rcon", "say restarting soon"),
+            ("Run command time set day on the Minecraft server.", "rcon", "time set day"),
+            ("on my minecraft server run the command say Hi", "rcon", "say Hi"),
+            ("run the command say hello to minecraft", "rcon", "say hello to minecraft"),
+            ("status of the minecraft server play.example.net", "status", "play.example.net"),
+            ("who's on the minecraft server 10.0.0.5:25566?", "status", "10.0.0.5:25566"),
+            ("who is on my minecraft server", "status", ""),
+            ("status of my minecraft 1.21 server", "status", ""),
+        ] {
+            assert_eq!(server(said), Some((action.to_string(), rest.to_string())), "{said}");
+        }
         // A plain "research X" is left to the HUD board; the dossier is asked for by name.
         assert_eq!(tool("research solid state batteries"), None);
         assert!(matches!(crate::intents::parse("research solid state batteries"), Some(crate::intents::Intent::Tool { name: "hud_board", .. })));

@@ -165,13 +165,31 @@ where
     I: IntoIterator<Item = S>,
     S: AsRef<OsStr>,
 {
+    run_helper_with(program, args, cwd, envs, timeout, false).await
+}
+
+/// `run_helper` for a command that starts others (a shell's line, a build): when its time is up
+/// they end with it. (Only here: `xdg-open` may be stopped, the program it opened may not.)
+pub async fn run_family<I, S>(program: &Path, args: I, cwd: Option<&Path>, timeout: Duration) -> std::io::Result<HelperOutput>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
+    run_helper_with(program, args, cwd, &[], timeout, true).await
+}
+
+async fn run_helper_with<I, S>(program: &Path, args: I, cwd: Option<&Path>, envs: &[(String, String)], timeout: Duration, family: bool) -> std::io::Result<HelperOutput>
+where
+    I: IntoIterator<Item = S>,
+    S: AsRef<OsStr>,
+{
     let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
     #[cfg(windows)]
     if let Some(exe) = quiet::resolve(program) {
         let flag = std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false));
         let _cancel = CancelOnDrop(std::sync::Arc::clone(&flag));
         let (cwd, envs) = (cwd.map(Path::to_path_buf), envs.to_vec());
-        return tokio::task::spawn_blocking(move || quiet::output(&exe, &args, cwd.as_deref(), &envs, timeout, &flag))
+        return tokio::task::spawn_blocking(move || quiet::output(&exe, &args, cwd.as_deref(), &envs, timeout, &flag, family))
             .await
             .map_err(std::io::Error::other)?;
     }
@@ -185,13 +203,68 @@ where
         cmd.current_dir(dir);
     }
     cmd.envs(envs.iter().map(|(k, v)| (k.as_str(), v.as_str())));
+    #[cfg(unix)]
+    if family {
+        std::os::unix::process::CommandExt::process_group(cmd.as_std_mut(), 0);
+    }
     hide_console(&mut cmd);
-    match tokio::time::timeout(timeout, cmd.output()).await {
-        Ok(Ok(out)) => Ok(HelperOutput { code: out.status.code(), stdout: out.stdout, stderr: out.stderr }),
-        Ok(Err(e)) => Err(e),
+    let mut child = cmd.spawn()?;
+    let mut all = Family(child.id().filter(|_| family));
+    let (out, err) = (child.stdout.take(), child.stderr.take());
+    let work = async {
+        let (stdout, stderr) = tokio::try_join!(said(out), said(err))?;
+        Ok(HelperOutput { code: child.wait().await?.code(), stdout, stderr })
+    };
+    match tokio::time::timeout(timeout, work).await {
+        Ok(done) => {
+            all.0 = None;
+            done
+        }
         Err(_) => Err(std::io::Error::new(std::io::ErrorKind::TimedOut, format!("{} timed out", program.display()))),
     }
 }
+
+/// What a helper may say at most: past it its pipe is closed, which ends the program. (A script
+/// that printed in a loop filled the memory with gigabytes.)
+const MOST_SAID: u64 = 256 << 20;
+
+async fn said(stream: Option<impl tokio::io::AsyncRead + Unpin>) -> std::io::Result<Vec<u8>> {
+    use tokio::io::AsyncReadExt;
+    let mut bytes = Vec::new();
+    if let Some(stream) = stream {
+        stream.take(MOST_SAID).read_to_end(&mut bytes).await?;
+    }
+    Ok(bytes)
+}
+
+/// A command and everything it started (cargo's compilers, npm's scripts): ended together when
+/// it is stopped, which drops this (what has ended by itself leaves None in it).
+pub(crate) struct Family(pub(crate) Option<u32>);
+
+impl Family {
+    #[cfg(unix)]
+    pub(crate) fn signal(&self, signal: i32) {
+        if let Some(pid) = self.0 {
+            // SAFETY: plain kill(2) of the process group he started.
+            unsafe { libc::kill(-(pid as i32), signal) };
+        }
+    }
+}
+
+impl Drop for Family {
+    fn drop(&mut self) {
+        #[cfg(unix)]
+        self.signal(libc::SIGKILL);
+        #[cfg(windows)]
+        if let Some(pid) = self.0 {
+            let mut end = std::process::Command::new("taskkill");
+            hide_console_std(&mut end);
+            // (Waited for: it needs the first program still there to find the others.)
+            let _ = end.args(["/T", "/F", "/PID", &pid.to_string()]).status();
+        }
+    }
+}
+
 
 /// `run_helper` for synchronous callers (the TTS thread, telemetry sampling). Outside Windows the
 /// ordinary spawner (killed at the deadline on Linux, not on Windows' fallback).
@@ -203,7 +276,7 @@ where
     let args: Vec<OsString> = args.into_iter().map(|a| a.as_ref().to_os_string()).collect();
     #[cfg(windows)]
     if let Some(exe) = quiet::resolve(program) {
-        return quiet::output(&exe, &args, None, &[], timeout, &std::sync::atomic::AtomicBool::new(false));
+        return quiet::output(&exe, &args, None, &[], timeout, &std::sync::atomic::AtomicBool::new(false), false);
     }
     let mut cmd = std::process::Command::new(program);
     cmd.args(&args).stdin(std::process::Stdio::null());
@@ -568,9 +641,11 @@ pub mod quiet {
     }
 
     /// Runs the helper to its end (or `timeout` / `cancel`, which kill it) and collects stdout and
-    /// stderr while it runs, so a chatty process never stalls on a full pipe.
-    pub fn output(program: &Path, args: &[OsString], cwd: Option<&Path>, envs: &[(String, String)], timeout: Duration, cancel: &AtomicBool) -> io::Result<HelperOutput> {
+    /// stderr while it runs, so a chatty process never stalls on a full pipe. `family`: what it
+    /// started is ended with it.
+    pub fn output(program: &Path, args: &[OsString], cwd: Option<&Path>, envs: &[(String, String)], timeout: Duration, cancel: &AtomicBool, family: bool) -> io::Result<HelperOutput> {
         let mut child = spawn(program, args, cwd, envs, true)?;
+        let mut all = super::Family(Some(child.id()).filter(|_| family));
         let deadline = Instant::now() + timeout;
         let (mut stdout, mut stderr) = (Vec::new(), Vec::new());
         let mut idle = Duration::from_millis(1);
@@ -578,13 +653,16 @@ pub mod quiet {
             let read = child.read_available(&mut stdout, &mut stderr);
             if let Some(code) = child.try_wait()? {
                 child.read_available(&mut stdout, &mut stderr);
+                all.0 = None;
                 return Ok(HelperOutput { code: Some(code), stdout, stderr });
             }
             if cancel.load(Ordering::Acquire) {
+                drop(all);
                 child.kill();
                 return Err(io::Error::new(io::ErrorKind::Interrupted, format!("{} was cancelled", program.display())));
             }
             if Instant::now() >= deadline {
+                drop(all);
                 child.kill();
                 return Err(io::Error::new(io::ErrorKind::TimedOut, format!("{} timed out", program.display())));
             }
@@ -636,6 +714,27 @@ mod tests {
         let res = run(if cfg!(windows) { "Write-Output 'ok'" } else { "echo ok" }).await.unwrap();
         assert_eq!(res.output, "ok");
         assert_eq!(res.exit_code, Some(0));
+    }
+
+    /// A shell's line whose time is up takes the programs it started with it.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_familys_programs_end_with_it() {
+        let note = std::env::temp_dir().join(format!("jai_family_{}", std::process::id()));
+        let line = format!("sleep 60 & echo $! > '{}'; wait", note.display());
+        let end = run_family(Path::new("bash"), ["-c", &line], None, Duration::from_millis(500)).await;
+        assert!(end.is_err_and(|e| e.kind() == std::io::ErrorKind::TimedOut));
+        let pid = std::fs::read_to_string(&note).unwrap().trim().to_string();
+        let _ = std::fs::remove_file(&note);
+        // (Gone, or waiting only to be counted out by its new parent.)
+        let runs = || std::fs::read_to_string(format!("/proc/{pid}/stat")).is_ok_and(|s| !s.contains(") Z "));
+        for _ in 0..40 {
+            if !runs() {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+        panic!("process {pid} goes on");
     }
 
     #[cfg(windows)]

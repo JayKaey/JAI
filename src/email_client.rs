@@ -382,23 +382,25 @@ pub fn resolve_reference(reference: &str, last: &[EmailHeader]) -> Result<u32, S
         return Ok(last[n as usize - 1].uid);
     }
     let ordinal = [("first", 0usize), ("latest", 0), ("newest", 0), ("last", 0), ("top", 0), ("second", 1), ("third", 2), ("fourth", 3), ("fifth", 4)];
-    if r.split_whitespace().count() <= 4 {
-        if let Some((_, i)) = ordinal.iter().find(|(w, _)| r.split_whitespace().any(|x| x == *w)) {
-            if let Some(h) = last.get(*i) {
-                return Ok(h.uid);
-            }
-        }
+    let nth = ordinal.iter().find(|(w, _)| r.split_whitespace().any(|x| x == *w)).map(|(_, i)| *i);
+    let words: Vec<&str> = r
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|w| w.len() > 2 && !["the", "mail", "email", "from", "about", "that", "one", "message"].contains(w) && !ordinal.iter().any(|(o, _)| o == w))
+        .collect();
+    let score = |h: &EmailHeader| {
+        let hay = format!("{} {}", h.subject, h.from).to_lowercase();
+        words.iter().filter(|w| hay.split(|c: char| !c.is_alphanumeric()).any(|x| x.starts_with(**w))).count()
+    };
+    let most = last.iter().map(score).max().unwrap_or(0);
+    // ("The second one from Anna" is the second of hers, newest first.)
+    let mut best: Vec<u32> = last.iter().filter(|h| most > 0 && score(h) == most).map(|h| h.uid).collect();
+    best.sort_unstable_by(|a, b| b.cmp(a));
+    if let Some(uid) = best.get(nth.unwrap_or(0)).or(best.first()) {
+        return Ok(*uid);
     }
-    let words: Vec<&str> = r.split(|c: char| !c.is_alphanumeric()).filter(|w| w.len() > 2 && !["the", "mail", "email", "from", "about", "that", "one", "message"].contains(w)).collect();
-    let best = last
-        .iter()
-        .map(|h| {
-            let hay = format!("{} {}", h.subject, h.from).to_lowercase();
-            (words.iter().filter(|w| hay.contains(**w)).count(), h)
-        })
-        .filter(|(score, _)| *score > 0)
-        .max_by_key(|(score, h)| (*score, h.uid));
-    best.map(|(_, h)| h.uid).ok_or_else(|| "not in the last listing".to_string())
+    // ("The latest from Anna", and none of hers is in the listing: not just the newest.)
+    let named = r.split_whitespace().any(|w| matches!(w, "from" | "about" | "von" | "über"));
+    nth.filter(|_| !named && r.split_whitespace().count() <= 4).and_then(|i| last.get(i)).map(|h| h.uid).ok_or_else(|| "not in the last listing".to_string())
 }
 
 /// The prompt that turns an e-mail into Sir's summary.
@@ -443,5 +445,9 @@ mod tests {
         assert_eq!(resolve_reference("#4521", &last), Ok(4521));
         assert_eq!(resolve_reference("the mail about the trip", &last), Ok(4521));
         assert!(resolve_reference("something else entirely", &last).is_err());
+        // Repro (eighth review): "latest" gave the newest of all, whoever wrote it.
+        assert_eq!(resolve_reference("latest email from Shop", &last), Ok(4400));
+        assert!(resolve_reference("latest email from Max", &last).is_err());
+        assert_eq!(resolve_reference("the latest", &last), Ok(4521));
     }
 }

@@ -288,7 +288,6 @@ impl SttEngine {
         let ready_w = Arc::clone(&ready);
 
         let spawned = std::thread::Builder::new().name("jai-stt".into()).spawn(move || {
-            crate::platform::raise_thread_priority(false);
             crate::models::wait();
             let Some(first) = models.load(&mut settings) else {
                 error!("[STT] No Whisper model could be loaded; voice input is disabled.");
@@ -300,6 +299,9 @@ impl SttEngine {
             };
             ready_w.store(true, Ordering::Release);
             crate::vram_guard::report_stt(true);
+            // (Only now: reading the model with eight threads before all others held up his window
+            // by a second on a busy PC.)
+            crate::platform::raise_thread_priority(false);
 
             // Zero-VRAM standby: the guard sets this to `None` (Drop frees every whisper.cpp
             // buffer) and the next clip or wake-up re-creates it.

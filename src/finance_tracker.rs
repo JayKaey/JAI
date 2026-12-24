@@ -23,9 +23,29 @@ pub struct Finance {
     conn: Arc<Mutex<Connection>>,
 }
 
-/// A category from free text ("pizza" → food).
+/// Whether a keyword stands in the text: a short one as a word of its own ("spent" holds no
+/// "pen"), a longer one also at either end of another ("headphones").
+fn holds(text: &str, word: &str) -> bool {
+    text.match_indices(word).any(|(at, _)| {
+        let rest = &text[at + word.len()..];
+        let opens = !text[..at].ends_with(char::is_alphanumeric);
+        let closes = !rest.strip_prefix('s').unwrap_or(rest).starts_with(char::is_alphanumeric);
+        if word.chars().count() < 5 { opens && closes } else { opens || closes }
+    })
+}
+
+/// A category from free text ("pizza" → food), or else its first word that says something.
 pub fn categorise(raw: &str) -> String {
-    let t = raw.to_lowercase();
+    let t = raw.trim().to_lowercase();
+    known(&t).unwrap_or_else(|| {
+        let mut words = t.split_whitespace().map(|w| w.trim_matches(|c: char| !c.is_alphanumeric()));
+        let plain = |w: &&str| !w.is_empty() && !matches!(*w, "a" | "an" | "the" | "my" | "some" | "new" | "ein" | "eine" | "einen" | "der" | "die" | "das" | "mein" | "meine" | "neue" | "neuen");
+        words.find(plain).unwrap_or("other").to_string()
+    })
+}
+
+/// The category whose name or keyword is in the text.
+fn known(t: &str) -> Option<String> {
     const MAP: &[(&str, &[&str])] = &[
         ("food", &["pizza", "food", "lunch", "dinner", "breakfast", "döner", "doner", "burger", "mcdonald", "restaurant", "snack", "groceries", "essen", "supermarkt", "rewe", "edeka", "lidl", "aldi", "kebab", "coffee", "café", "cafe"]),
         ("games", &["game", "steam", "playstation", "xbox", "nintendo", "minecraft", "skin", "v-bucks", "battle pass", "spiel"]),
@@ -35,15 +55,9 @@ pub fn categorise(raw: &str) -> String {
         ("clothes", &["clothes", "shoes", "jacket", "shirt", "hoodie", "kleidung", "schuhe"]),
         ("school", &["book", "school", "pen", "calculator", "schule", "heft", "stationery"]),
         ("going out", &["cinema", "kino", "party", "club", "concert", "bowling"]),
+        ("other things", &[]),
     ];
-    MAP.iter().find(|(_, words)| words.iter().any(|w| t.contains(w))).map(|(c, _)| c.to_string()).unwrap_or_else(|| {
-        let w = t.split_whitespace().next().unwrap_or("other").trim_matches(|c: char| !c.is_alphanumeric());
-        if w.is_empty() {
-            "other".into()
-        } else {
-            w.to_string()
-        }
-    })
+    MAP.iter().find(|(c, _)| *c == t).or_else(|| MAP.iter().find(|(_, words)| words.iter().any(|w| holds(t, w)))).map(|(c, _)| c.to_string())
 }
 
 fn cents(eur: f64) -> i64 {
@@ -170,7 +184,7 @@ impl Finance {
         let action = str_arg(args, &["action"]).unwrap_or("summary").to_lowercase();
         let amount = num_arg(args, &["amount_eur", "amount"]).map(f64::abs);
         let description = str_arg(args, &["description", "note"]).unwrap_or("").to_string();
-        let category = str_arg(args, &["category"]).map(String::from).unwrap_or_else(|| categorise(&description));
+        let category = str_arg(args, &["category"]).map(String::from).unwrap_or_else(|| known(&description.to_lowercase()).unwrap_or_else(|| "other things".into()));
         match action.as_str() {
             "add_expense" | "expense" | "spent" => {
                 let a = amount.ok_or("How much, Sir?")?;
@@ -237,6 +251,13 @@ mod tests {
     fn ledger_and_goals() {
         assert_eq!(categorise("pizza with friends"), "food");
         assert_eq!(categorise("Steam sale"), "games");
+        // Repro (eighth review): "spent" holds "pen", and "going out" became "going".
+        assert_eq!(known("i spent 40 euros"), None);
+        assert_eq!(categorise("going out"), "going out");
+        assert_eq!(categorise("a new bike"), "bike");
+        assert_eq!(categorise("headphones"), "tech");
+        assert_eq!(categorise("two pens"), "school");
+        assert_eq!(categorise("ramen"), "ramen");
         let f = Finance::in_memory();
         f.add(-12.5, "food", "pizza").unwrap();
         f.add(-7.5, "food", "döner").unwrap();

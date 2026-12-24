@@ -56,16 +56,19 @@ pub fn plain(err: &str) -> Option<String> {
     if has(&["error sending request", "connection reset", "connection closed", "os error 10054", "tls handshake", "invalid certificate", "certificate verify"]) {
         return Some("The connection broke off on the way. It may work on a second try.".to_string());
     }
-    if has(&["access is denied", "os error 5)", "permission denied", "zugriff verweigert"]) {
-        return Some("Windows refused that: access denied. It may need a program that runs as administrator.".to_string());
+    // (The numbers are each system's own: 5 is a refusal on Windows and a failing drive on Linux.)
+    let windows = |numbers: &[&str]| cfg!(windows) && has(numbers);
+    if has(&["access is denied", "permission denied", "zugriff verweigert"]) || windows(&["os error 5)"]) {
+        let said = if cfg!(windows) { "Windows refused that: access denied. It may need a program that runs as administrator." } else { "The system refused that: I am not allowed to do it." };
+        return Some(said.to_string());
     }
-    if has(&["being used by another process", "os error 32)", "sharing violation"]) {
+    if has(&["being used by another process", "sharing violation"]) || windows(&["os error 32)"]) {
         return Some("Another program is using that file right now. Close it there and ask me again.".to_string());
     }
-    if has(&["cannot find the file", "cannot find the path", "os error 2)", "os error 3)", "no such file or directory"]) {
+    if has(&["cannot find the file", "cannot find the path", "os error 2)", "no such file or directory"]) || windows(&["os error 3)"]) {
         return Some("That file or folder is not where I looked for it.".to_string());
     }
-    if has(&["not enough space on the disk", "disk full", "os error 112)"]) {
+    if has(&["not enough space on the disk", "disk full", "no space left on device"]) || windows(&["os error 112)"]) {
         return Some("The drive is full.".to_string());
     }
     // "close_application needs 'app_name'.": the order arrived without the thing it is about.
@@ -95,7 +98,9 @@ mod tests {
             ("error sending request for url (https://example.org/): dns error: No such host is known. (os error 11001)", "could not reach the internet"),
             ("tcp connect error: No connection could be made because the target machine actively refused it. (os error 10061)", "is not running"),
             ("operation timed out", "took too long"),
-            ("Access is denied. (os error 5)", "access denied"),
+            ("Access is denied. (os error 5)", "refused that"),
+            ("Permission denied (os error 13)", if cfg!(windows) { "Windows refused" } else { "The system refused" }),
+            ("No space left on device (os error 28)", "The drive is full"),
             ("The process cannot access the file because it is being used by another process. (os error 32)", "Another program is using that file"),
             ("The system cannot find the file specified. (os error 2)", "not where I looked"),
             ("close_application needs 'app_name'.", "which app you mean"),

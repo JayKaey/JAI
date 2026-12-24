@@ -85,6 +85,8 @@ struct Session {
     german: bool,
     answers: Vec<(String, String)>,
     since: Instant,
+    /// The evening it is about: what is left unfinished is only put away the next time he speaks.
+    day: NaiveDate,
 }
 
 static SESSION: Mutex<Option<Session>> = Mutex::new(None);
@@ -106,13 +108,13 @@ fn show_card(s: &Session) {
     crate::kit::show_text(CARD, "JOURNAL", &text.join("\n\n"), [420.0, 120.0 + 46.0 * s.at as f32]);
 }
 
-/// The answers kept under today's date (after any kept earlier the same day); his last line.
+/// The answers kept under their day (after any kept earlier the same day); his last line.
 fn finish(s: Session) -> String {
     crate::kit::close_text(CARD);
     if s.answers.is_empty() {
         return if s.german { "Nichts aufgeschrieben, Sir." } else { "Nothing kept, Sir." }.to_string();
     }
-    let date = chrono::Local::now().date_naive().format("%Y-%m-%d").to_string();
+    let date = s.day.format("%Y-%m-%d").to_string();
     let mut answers: Vec<Value> = crate::kit::get(KIND, &date).and_then(|v| v["answers"].as_array().cloned()).unwrap_or_default();
     answers.extend(s.answers.iter().map(|(q, a)| json!({"q": q, "a": a})));
     if let Err(why) = crate::kit::put(KIND, &date, &json!({"answers": answers})) {
@@ -192,8 +194,12 @@ pub fn run(args: &Value) -> Result<String, String> {
     let today = chrono::Local::now().date_naive();
     match args["action"].as_str().unwrap_or("") {
         "start" => {
+            let left = lock(&SESSION).take_if(|s| s.since.elapsed() > QUIET);
+            if let Some(left) = left {
+                finish(left);
+            }
             let mut guard = lock(&SESSION);
-            let s = guard.get_or_insert_with(|| Session { at: 0, german: args["german"].as_bool().unwrap_or(false), answers: Vec::new(), since: Instant::now() });
+            let s = guard.get_or_insert_with(|| Session { at: 0, german: args["german"].as_bool().unwrap_or(false), answers: Vec::new(), since: Instant::now(), day: today });
             s.since = Instant::now();
             show_card(s);
             let q = question(s);
@@ -259,6 +265,10 @@ mod tests {
         assert_eq!(heard("skip").as_deref(), Some("Anything on your mind for tomorrow?"));
         assert_eq!(heard("Jay, the dentist at nine.").as_deref(), Some("Thank you, Sir. It's in your journal."));
         assert!(lock(&SESSION).is_none(), "and ended");
+        // Left unfinished in the evening and put away the next day: it belongs to that evening.
+        let evening = NaiveDate::from_ymd_opt(2026, 11, 3).unwrap();
+        finish(Session { at: 1, german: false, answers: vec![("What went well?".into(), "The test.".into())], since: Instant::now(), day: evening });
+        assert_eq!(kept(evening), vec![("What went well?".to_string(), "The test.".to_string())]);
         let today = chrono::Local::now().date_naive();
         assert_eq!(kept(today).iter().map(|(_, a)| a.as_str()).collect::<Vec<_>>(), ["Long, but good. The exam went fine.", "Jay, the dentist at nine."]);
         // A second round the same day adds to it; "that's all" ends it early.

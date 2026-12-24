@@ -125,8 +125,10 @@ impl MacroStore {
             .map_err(|e| e.to_string())
     }
 
+    /// Only the one of exactly that name (`get` takes one that sounds alike: "study mode" would
+    /// have deleted "study time").
     pub fn delete(&self, name: &str) -> bool {
-        let Some(m) = self.get(name) else { return false };
+        let Some(m) = self.list().into_iter().find(|m| normalize(&m.name) == normalize(name)) else { return false };
         self.db().execute("DELETE FROM voice_macros WHERE name = ?1", params![m.name]).map(|n| n > 0).unwrap_or(false)
     }
 
@@ -252,7 +254,7 @@ mod tests {
         assert_eq!(store.match_trigger("JAI, study time!").map(|m| m.name), Some("Study time".into()));
         assert_eq!(store.match_trigger("run the study time macro").map(|m| m.name), Some("Study time".into()));
         assert!(store.match_trigger("open Spotify").is_none());
-        assert!(store.delete("study time"));
+        assert!(!store.delete("study mode") && store.delete("study time"));
         assert!(store.list().is_empty());
     }
 }
