@@ -9,7 +9,7 @@ use crate::chess_engine::{mate_in, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{self as look, arrows, Look, Mark, Pieces, BOARDS, INKS, MOVES, SETS};
 use crate::chess_puzzles::{Puzzle, State};
 use crate::chess_review::{self as review, Class, Review, CLASSES};
-use crate::chess_sounds::{self as sounds, Sound};
+use crate::game_sounds::{self as sounds, Sound};
 use crate::holo::{self, a, mix, Face};
 use crate::holo_motion::bezier;
 use crate::{holo_block, holo_ui};

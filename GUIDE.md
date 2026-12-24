@@ -2124,6 +2124,7 @@ can't be seen for is left out after a while, and he goes on with the next.
   If it stands somewhere else, or you sit elsewhere, two clicks put him right again.
 
 “Forget where my screens are” takes you back to the first way. Nothing is taught beside a game.
+[Target practice](#target-practice) teaches him the same with twenty-four shots.
 
 ### Gestures of your own
 
@@ -2524,11 +2525,27 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   they are. Each folder beside it is another set.
 
 The rules, the evaluation and the search are his own (`chess_engine.rs`), the pieces his own drawings
-(`chess_look.rs`), the sounds and the review his own too (`chess_sounds.rs`, `chess_review.rs`); nothing
+(`chess_look.rs`), the sounds and the review his own too (`game_sounds.rs`, `chess_review.rs`); nothing
 is fetched and nothing leaves the PC. The openings' names (`assets/chess_openings.txt`) and the puzzles
 (`assets/chess_puzzles.txt`) come from Lichess's collections of
 [openings](https://github.com/lichess-org/chess-openings) and [puzzles](https://database.lichess.org/),
 which are in the public domain (CC0).
+
+### Target practice
+
+“Start target practice” (“Starte die Zielübung”) opens a window full of nothing, until you shoot the
+first target in its middle. Then twenty-four of them come up, one in every part of the window: eight
+alone, eight in pairs, eight in threes that drift. Each shows in its ring how long it still stays.
+
+Shoot with a pinch of your hand, moving or still, or with the mouse. A hit is worth 50 points, up to
+75 more in the middle and up to 75 more when it was quick. Each hit in a row is worth a tenth more than
+the last, up to twice as much. “What's my best score at target practice?” tells your best by hand and
+with the mouse; they are kept apart.
+
+With your hand it is also a lesson, for him. Once he has been
+[shown your screens](#where-your-finger-points), every shot tells him where you meant to point, for
+he knows where the target stood. The end of a round says how far off he read your finger in its first
+third and in its last. The window is as large as your screen allows, so that he learns all of it.
 
 ## Everyday helpers
 

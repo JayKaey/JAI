@@ -72,6 +72,7 @@ pub const TOOLS: &[&str] = &[
     crate::youtube::TOOL,
     crate::tones::TOOL,
     crate::drill::TOOL,
+    crate::target_practice::TOOL,
     crate::voice_memos::TOOL,
     crate::journal::TOOL,
     crate::habits::TOOL,
@@ -141,6 +142,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::unit_price::command(original).map(|a| (crate::unit_price::TOOL, a)))
         .or_else(|| crate::finish_together::command(s, original).map(|a| (crate::finish_together::TOOL, a)))
         .or_else(|| crate::drill::command(s).map(|a| (crate::drill::TOOL, a)))
+        .or_else(|| crate::target_practice::command(s).map(|a| (crate::target_practice::TOOL, a)))
         .or_else(|| crate::habits::command(s).map(|a| (crate::habits::TOOL, a)))
         .or_else(|| crate::day_plan::command(s).map(|a| (crate::day_plan::TOOL, a)))
         .or_else(|| crate::read_later::command(s).map(|a| (crate::read_later::TOOL, a)))
@@ -263,6 +265,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::youtube::TOOL => crate::youtube::run(ctx, args).await,
         crate::tones::TOOL => crate::tones::run(args),
         crate::drill::TOOL => crate::drill::run(args),
+        crate::target_practice::TOOL => crate::target_practice::run(args),
         crate::voice_memos::TOOL => crate::voice_memos::run(ctx, args),
         crate::journal::TOOL => crate::journal::run(args),
         crate::habits::TOOL => crate::habits::run(args),
@@ -319,6 +322,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::room_camera::TOOL && matches!(action, "describe" | "recall" | "fingers" | "holding" | "look" | "people" | "history" | "gesture_list"))
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
+            || (name == crate::target_practice::TOOL && action == "best")
             || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL)
             || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
@@ -339,7 +343,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
         || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL | crate::target_practice::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")
@@ -515,6 +519,7 @@ pub fn show(ctx: &eframe::egui::Context) {
     crate::kit_insight::show(ctx);
     crate::changes::show(ctx);
     crate::chess_board::show(ctx);
+    crate::gui_target_practice::show(ctx);
 }
 
 #[cfg(test)]

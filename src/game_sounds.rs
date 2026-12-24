@@ -1,6 +1,7 @@
-//! The sounds of the chess board (2026-12-24): a piece of wood set down on wood, two of them
-//! where one is taken, a note over a check. Each is made here from the few short tones a struck
-//! piece of wood rings in, and played on his own output beside his voice, as `tones` is.
+//! The sounds of his games (2026-12-24). Of the chess board: a piece of wood set down on wood,
+//! two of them where one is taken, a note over a check, each made here from the few short tones a
+//! struck piece of wood rings in. Of target practice: a shot, and what it hits. They are played
+//! on his own output beside his voice, as `tones` is.
 
 use std::f32::consts::TAU;
 use std::sync::Mutex;
@@ -16,6 +17,9 @@ pub enum Sound {
     Ends,
     /// That would leave his king in check.
     Wrong,
+    /// A shot at target practice, and one that hit.
+    Shot,
+    Hit,
 }
 
 /// What sounds now, and how far it is, in samples of `RATE`.
@@ -53,6 +57,9 @@ pub fn mix(out: &mut [f32], rate: u32, clear: bool) -> bool {
 /// `(when, hz, how loud)`: the knocks and the notes of each.
 fn made(sound: Sound) -> Vec<f32> {
     let (knocks, notes): (&[(f32, f32, f32)], &[(f32, f32, f32)]) = match sound {
+        // (`(when, from hz, to hz, how long, how loud)`: light let go falls, what it hits rumbles.)
+        Sound::Shot => return falling(&[(0.0, 1500.0, 240.0, 0.16, 0.12)]),
+        Sound::Hit => return falling(&[(0.0, 1500.0, 240.0, 0.14, 0.09), (0.03, 160.0, 46.0, 0.34, 0.26)]),
         Sound::Moves => (&[(0.0, 290.0, 0.22)], &[]),
         Sound::Takes => (&[(0.0, 470.0, 0.2), (0.035, 250.0, 0.26)], &[]),
         Sound::Castles => (&[(0.0, 290.0, 0.2), (0.11, 255.0, 0.22)], &[]),
@@ -81,13 +88,27 @@ fn made(sound: Sound) -> Vec<f32> {
     out
 }
 
+/// Tones that fall and die away as they do.
+fn falling(tones: &[(f32, f32, f32, f32, f32)]) -> Vec<f32> {
+    let mut out = vec![0.0; (RATE * 0.9) as usize];
+    for (when, from, to, lasts, loud) in tones {
+        let mut turn = 0.0;
+        for (i, s) in out.iter_mut().skip((when * RATE) as usize).enumerate() {
+            let t = i as f32 / RATE;
+            turn = (turn + (to + (from - to) * (-4.0 * t / lasts).exp()) / RATE).fract();
+            *s += ((TAU * turn).sin() + 0.25 * (2.0 * TAU * turn).sin()) * loud * (-2.6 * t / lasts).exp() * (t / 0.002).min(1.0);
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn every_sound_is_short_soft_and_ends_in_silence() {
-        for sound in [Sound::Moves, Sound::Takes, Sound::Castles, Sound::Check, Sound::Becomes, Sound::Ends, Sound::Wrong] {
+        for sound in [Sound::Moves, Sound::Takes, Sound::Castles, Sound::Check, Sound::Becomes, Sound::Ends, Sound::Wrong, Sound::Shot, Sound::Hit] {
             let samples = made(sound);
             let peak = samples.iter().fold(0f32, |most, s| most.max(s.abs()));
             assert!((0.1..0.5).contains(&peak), "{sound:?}: {peak}");

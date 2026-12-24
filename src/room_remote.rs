@@ -695,7 +695,14 @@ async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: Unbounde
             Act::Hush => tools.stark.events.send(StarkEvent::Hush).map(|_| Some("Quiet".into())).map_err(|e| e.to_string()),
             Act::Learn { line, at } => {
                 let screens = monitors::recent();
-                let learnt = known(|now| now.0.learn(*line, *at, &screens).then(|| now.clone()));
+                // (Who shoots at a target means the middle of it.)
+                let meant = crate::target_practice::meant(*at);
+                let learnt = known(|now| {
+                    if let Some(off) = meant.and_then(|at| now.0.off(*line, at, &screens)) {
+                        crate::target_practice::read(off);
+                    }
+                    now.0.learn(*line, meant.unwrap_or(*at), &screens).then(|| now.clone())
+                });
                 learnt.map_or(Ok(None), |now| keep_known(now).map(|_| None))
             }
             Act::Does(deed) => does(&tools, deed).await,

@@ -178,6 +178,11 @@ impl Aim {
         Some(Map { screens: screens.iter().map(rect).collect(), shift: Vec2::from(self.shift), ..map })
     }
 
+    /// How far from `to` he reads a finger that points along `line`.
+    pub fn off(&self, line: Vec2, to: Vec2, screens: &[Monitor]) -> Option<f32> {
+        Some((to - self.map(screens)?.free(line)).length())
+    }
+
     /// Sir pointed along `line` and then clicked at `to`. Whether he knows something new.
     pub fn learn(&mut self, line: Vec2, to: Vec2, screens: &[Monitor]) -> bool {
         let Some(map) = self.map(screens) else { return false };
@@ -698,6 +703,26 @@ mod tests {
         let (better, worst) = desk.misses(&aim);
         assert!(better < 130. && worst < 260., "{better} {worst}");
         assert!(aim.knows().1 > 10 && aim.knows().1 <= CLICKS);
+    }
+
+    #[test]
+    fn a_round_of_target_practice_makes_him_read_the_finger_better() {
+        // The camera was knocked since the rings, and he sits elsewhere: he shoots at 24 targets
+        // all over the main screen.
+        let mut desk = Desk::new();
+        let mut aim = desk.shows();
+        desk = Desk { eyes: [-8., 19., 82.], camera: [6., 1., 0.], turned: [0.05, 0.2], ..desk };
+        let screens = screens();
+        let main = rect(crate::monitors::primary(&screens).unwrap());
+        let targets: Vec<Vec2> = (0..24).map(|i| main.lerp_inside(vec2((i % 6) as f32 + 0.5, (i * 7 % 24 / 6) as f32 + 0.5) / vec2(6., 4.)).to_vec2()).collect();
+        let read = |desk: &mut Desk, aim: &Aim| targets.iter().map(|at| aim.off(desk.points(*at), *at, &screens).unwrap()).sum::<f32>() / 24.;
+        let before = read(&mut desk, &aim);
+        for at in &targets {
+            aim.learn(desk.points(*at), *at, &screens);
+        }
+        let after = read(&mut desk, &aim);
+        println!("a finger read {before:.0} points off, after a round {after:.0}");
+        assert!(after < 0.6 * before && after < 90., "{before} {after}");
     }
 
     #[test]

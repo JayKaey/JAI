@@ -638,6 +638,8 @@ pub fn id_prefix_for(name: &str) -> Option<&'static str> {
         "workout_finance"
     } else if has(&["chess", "schach"]) {
         crate::chess_board::ID
+    } else if has(&["target practice", "zielübung", "zieltraining"]) {
+        crate::gui_target_practice::ID
     } else {
         return None;
     })

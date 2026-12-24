@@ -128,6 +128,7 @@ pub const RELEASES: &[Release] = &[
             new("Your hand is the mouse", "Point, click, double-click, right-click, drag and scroll without touching anything.", "hand_control"),
             new("Pick up windows", "Pinch a window and carry it. Pull your fingers or hands apart to make it bigger.", "hand_control"),
             new("Holograms in your hand", "Pinch a 3D model, the Earth or his mind and turn it in the air. Two hands size it.", "hand_hologram"),
+            new("Target practice", "Shoot targets with a pinch or the mouse. He learns from every shot where your finger points.", "target_practice"),
             new("Put that over there", "Point at a window as you say it, then at a place. “Close that” means the same window.", "hand_that"),
             added("Models spin on", "Give a 3D model a flick, with the mouse or your hand, and it turns on until it comes to rest."),
             better_see("Turn it again and again", "The pointer goes back to where you took hold, so the next pinch finds the model there.", "hand_hologram"),
@@ -1542,6 +1543,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "While your hand steers, point at something he draws and pinch: you hold it, and it turns as your hand moves. Let go in the movement and it spins on. Pull two pinching hands apart, or thumb and two fingers, and it grows. That goes for 3D models, the Earth, his mind, the simulations, the map of a research and pictures you have zoomed into.",
         say: &["Jay, show me a gear in 3D.", "Jay, show me the earth.", "Jay, show me your brain."],
         know: "When you let go, the pointer is back where you took hold: pinch again and turn it further. The same pinch moves a slider, a chess piece or the core on his board. To move the window itself, pinch it by the bar at its top.",
+    },
+    Explanation {
+        id: "target_practice",
+        title: "Target practice",
+        what: "Twenty-four targets float up in a window, first one at a time, in the end three at once and drifting. Shoot them with a pinch of your hand, or with the mouse. A quick hit near the middle counts more, a row of hits more still, and he keeps your best by hand and by mouse.",
+        say: &["Jay, start target practice.", "Jay, what's my best score at target practice?", "Jay, starte die Zielübung."],
+        know: "It teaches him as well: who shoots at a target means its middle, so with every shot he learns where you point when your finger shows him that place. When the round is over he tells how far off he read your finger at first and at the end. For that he has to have been shown your screens once.",
     },
     Explanation {
         id: "hand_that",
