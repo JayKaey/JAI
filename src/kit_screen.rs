@@ -109,9 +109,11 @@ const SCREENS: &str = concat!(
     r"(?:\s+(?:on|to)\s+(?:the|my)\s+(?:left|right)|\s+(?:links|rechts)|\s+(?:but|except)\s+(?:for\s+)?(?:the\s+|my\s+)?(?:main|middle|primary)(?:\s+(?:one|monitor|screen|display))?)?)"
 );
 
+/// A level in figures or in words ("40", "forty five").
+const LEVEL: &str = r"\d{1,3}|[a-zäöüß]+(?:[\s-][a-zäöüß]+)?";
 static BRIGHT_SET: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
-        r"^(?:set\s+|put\s+|turn\s+|stell\s+)?(?:the\s+|my\s+|die\s+)?(?:monitor\s+|screen\s+|display\s+)?(?:brightness|helligkeit)(?:\s+(?:of|on|for|von)\s+(?P<which>{SCREENS}))?\s+(?:to\s+|at\s+|auf\s+)?(?P<n>\d{{1,3}})(?:\s*(?:percent|prozent|%))?$|^(?:set\s+|put\s+|turn\s+)?(?P<which2>{SCREENS})\s+(?:to|at|auf)\s+(?P<n2>\d{{1,3}})(?:\s*(?:percent|prozent|%))?(?:\s+brightness)?$"
+        r"^(?:set\s+|put\s+|turn\s+|stell\s+)?(?:the\s+|my\s+|die\s+)?(?:monitor\s+|screen\s+|display\s+)?(?:brightness|helligkeit)(?:\s+(?:of|on|for|von)\s+(?P<which>{SCREENS}))?\s+(?:to\s+|at\s+|auf\s+)?(?P<n>{LEVEL})(?:\s*(?:percent|prozent|%))?$|^(?:set\s+|put\s+|turn\s+)?(?P<which2>{SCREENS})\s+(?:to|at|auf)\s+(?P<n2>{LEVEL})(?:\s*(?:percent|prozent|%))?(?:\s+brightness)?$|^(?:dim|darken|lower|turn\s+down|brighten|raise|turn\s+up|dimme?)\s+(?P<which3>{SCREENS})\s+(?:down\s+|up\s+)?(?:to|auf)\s+(?P<n3>{LEVEL})(?:\s*(?:percent|prozent|%))?$"
     ))
 });
 static BRIGHT_DIM: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:(?P<dim>dim|darken|dimme?)|(?P<bright>brighten|light\s+up))\s+(?P<which>{SCREENS})$")));
@@ -217,9 +219,12 @@ pub fn brightness_command(s: &str) -> Option<Value> {
     if BRIGHT_FULL.is_match(s) {
         return Some(json!({"action": "set", "level": 100, "monitors": "all"}));
     }
-    if let Some(c) = BRIGHT_SET.captures(s) {
-        let level: u64 = c.name("n").or(c.name("n2"))?.as_str().parse().ok()?;
-        let which = c.name("which").or(c.name("which2")).map_or(Which::All, |m| Which::of(m.as_str()));
+    let level_of = |c: &regex::Captures| {
+        let said = c.name("n").or(c.name("n2")).or(c.name("n3"))?.as_str();
+        said.parse().ok().or_else(|| crate::intents::spoken_level(said))
+    };
+    if let Some((c, level)) = BRIGHT_SET.captures(s).and_then(|c| level_of(&c).map(|level: u64| (c, level))) {
+        let which = c.name("which").or(c.name("which2")).or(c.name("which3")).map_or(Which::All, |m| Which::of(m.as_str()));
         return (level <= 100).then(|| json!({"action": "set", "level": level, "monitors": which.name()}));
     }
     if let Some(c) = BRIGHT_DIM.captures(s) {
@@ -717,6 +722,11 @@ mod tests {
             ("make the right screen brighter", json!({"action": "step", "by": 15, "monitors": "right"})),
             ("dim the monitor on the left", json!({"action": "set", "level": 20, "monitors": "left"})),
             ("light up my portrait monitor", json!({"action": "set", "level": 100, "monitors": "upright"})),
+            // (The one he names, not all of them; and a level said in words.)
+            ("dim the right monitor to 40 percent", json!({"action": "set", "level": 40, "monitors": "right"})),
+            ("turn down the left monitor to thirty five", json!({"action": "set", "level": 35, "monitors": "left"})),
+            ("set the brightness to forty", json!({"action": "set", "level": 40, "monitors": "all"})),
+            ("brightness up", json!({"action": "step", "by": 15, "monitors": "all"})),
         ] {
             assert_eq!(brightness_command(said), Some(want), "{said}");
         }

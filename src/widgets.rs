@@ -2049,7 +2049,7 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({"type": "function", "function": {
             "name": "create_or_update_widget",
-            "description": "Create or change a live widget on your HUD's widget panel. Types: MetricGauge/ProgressBar (value, min, max, unit, or a live source), LiveLineChart/Sparkline (series or source), CountdownOrStopwatch (mode, duration_secs; alerts when done), KeyValueList (items [{key,value}]), DataTable (columns, rows), MarkdownNoteCard (markdown), Checklist (items [{text,done}]), QuickActionButtons (buttons [{label, action: 'jai: <command>' | 'shell: <cmd>' | 'app: <name>' | 'url: <url>'}]), LiveCommandOutput (command, interval_secs). Update: same id with only the changes, or push_value, add_items, check_item, start/pause/reset. \"Open that widget again next time you start\" → id (or \"last\") with keep_at_start true only.",
+            "description": "Create or change a live widget on your HUD's widget panel. Types: MetricGauge/ProgressBar (value, min, max, unit, or a live source), LiveLineChart/Sparkline (series or source), CountdownOrStopwatch (a timer: mode, duration_secs; alerts when done), KeyValueList (items [{key,value}]), DataTable (columns, rows), MarkdownNoteCard (markdown), Checklist (items [{text,done}]), QuickActionButtons (buttons [{label, action: 'jai: <command>' | 'shell: <cmd>' | 'app: <name>' | 'url: <url>'}]), LiveCommandOutput (command, interval_secs). Update: same id with only the changes, or push_value, add_items, check_item, start/pause/reset. \"Open that widget again next time you start\" → id (or \"last\") with keep_at_start true only.",
             "parameters": {"type": "object", "properties": {
                 "id": {"type": "string", "description": "snake_case id; reuse it to update"},
                 "type": {"type": "string", "enum": ["MetricGauge", "ProgressBar", "LiveLineChart", "Sparkline", "CountdownOrStopwatch", "KeyValueList", "DataTable", "MarkdownNoteCard", "Checklist", "QuickActionButtons", "LiveCommandOutput"]},
@@ -2072,7 +2072,7 @@ pub fn tool_definitions() -> Vec<Value> {
         }}),
         json!({"type": "function", "function": {
             "name": "remove_widget",
-            "description": "Remove a widget by id or title ('last' or 'all' allowed).",
+            "description": "Remove a widget (a timer, clock, note or chart) by id or title ('last' or 'all' allowed).",
             "parameters": {"type": "object", "properties": {"id": {"type": "string"}}, "required": ["id"]}
         }}),
         json!({"type": "function", "function": {

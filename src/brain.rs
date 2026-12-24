@@ -4207,6 +4207,54 @@ pub(crate) fn fast_as_said(text: &str) -> Option<Fast> {
     fast_before_the_parser(text).or_else(|| intents::parse_as_said(text).map(Fast::Intent))
 }
 
+/// Whether `order` is one he carries out at once and in which nothing has to be spelled: no
+/// name, no title, no text of Sir's, only words the tool's own definition holds, and figures
+/// that sound like no other ("what time is it?", "volume 20", "cancel the timer"; not "fifteen",
+/// which is heard as "fifty"). A small ear hears such a one as well as the good one
+/// (`Jai::hear_sparing`).
+pub(crate) fn nothing_to_spell(order: &str) -> bool {
+    use std::collections::{HashMap, HashSet};
+    type Words = HashSet<String>;
+    fn add(text: &str, to: &mut Words) {
+        to.extend(text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().any(char::is_alphabetic)).map(str::to_string));
+    }
+    fn strings(value: &Value, to: &mut Words) {
+        match value {
+            Value::String(s) => add(s, to),
+            Value::Array(all) => all.iter().for_each(|v| strings(v, to)),
+            Value::Object(all) => all.values().for_each(|v| strings(v, to)),
+            _ => {}
+        }
+    }
+    let sounds_like_another = |word: &str| match word.parse::<u32>() {
+        Ok(n) => (13..=19).contains(&(n % 100)) || (n % 10 == 0 && (30..=90).contains(&(n % 100))),
+        Err(_) => ["teen", "ty", "ßig", "zig"].iter().any(|end| word.ends_with(end)) || (word.ends_with("zehn") && word != "zehn"),
+    };
+    if order.to_lowercase().split(|c: char| !c.is_alphanumeric()).any(sounds_like_another) {
+        return false;
+    }
+    static OWN: std::sync::LazyLock<HashMap<String, Words>> = std::sync::LazyLock::new(|| {
+        let tool = |def: Value| {
+            let mut own = Words::new();
+            add(&def["function"].to_string(), &mut own);
+            Some((def["function"]["name"].as_str()?.to_string(), own))
+        };
+        tools::definitions_with(Vec::new()).into_iter().filter_map(tool).collect()
+    });
+    let (tool, args) = match fast_as_said(order) {
+        Some(Fast::Intent(Intent::Stop | Intent::Time | Intent::Date)) => return true,
+        Some(Fast::Intent(Intent::Tool { name, args })) => (name, args),
+        Some(Fast::Intent(Intent::Silent(action))) => (action.tool, action.args),
+        Some(Fast::Route(route)) => (route.tool, route.args),
+        _ => return false,
+    };
+    let (mut said, mut asked) = (Words::new(), Words::new());
+    add(order, &mut said);
+    strings(&args, &mut asked);
+    // (A tool of the kit has no definition: nothing Sir said may stand in its arguments.)
+    asked.intersection(&said).all(|word| OWN.get(tool).is_some_and(|own| own.contains(word)))
+}
+
 #[cfg(test)]
 thread_local! {
     /// (Tests: how many whole fast-path passes this thread has made.)
@@ -5200,6 +5248,24 @@ mod tests {
     /// Repro 2026-11-21 (jai.log): "play Back in Black" was answered "Sir, Playing the song 'Back
     /// in Black' on Sonora. Now playing: Back in Black by Back In Black (playing, 0:00 of 3:51,
     /// liked)." He says the song; the player's notes stay in the log.
+    /// Beside a game the small ear's word is enough for an order in which nothing has to be
+    /// spelled; one that holds a name, a title or a text of Sir's goes to the good ear.
+    #[test]
+    fn what_the_small_ear_may_hear_alone() {
+        for plain in [
+            "what time is it", "what's the date today", "volume 20", "louder", "pause", "next song", "mute", "mute yourself", "cancel the timer", "set a timer for five minutes", "take a screenshot",
+            "clip that", "how are my frames", "stop", "wie spät ist es", "lauter", "Pause bitte",
+        ] {
+            assert!(nothing_to_spell(plain), "{plain}: {:?}", fast_as_said(plain).is_some());
+        }
+        for spelled in [
+            "play Painkiller by Judas Priest", "open Musterprogramm", "remind me at 8 to call Max Mustermann", "text Max I'm late", "how tall is the Eiffel Tower", "tell me a story", "search for black holes",
+            "what's the weather in Musterstadt tomorrow", "what is 12 times 14", "add oat milk to my shopping list", "", "volume 40", "set a timer for fifteen minutes", "stell einen Timer auf 50 Minuten",
+        ] {
+            assert!(!nothing_to_spell(spelled), "{spelled}");
+        }
+    }
+
     #[test]
     fn a_started_song_is_said_without_the_players_notes() {
         let sonora = "Playing the song 'Back in Black' on Sonora. Now playing: Back in Black by AC/DC (playing, 0:00 of 3:51, liked).";

@@ -921,9 +921,9 @@ pub fn reading() -> Reading {
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
+        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. hand: how well his hand is seen, why hand control or a gesture does not work. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","hand","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
             "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
             "question":{"type":"string","description":"look: the question, in English."},
@@ -1065,6 +1065,72 @@ async fn fingers(session: &Session) -> Result<String, String> {
         }
     }
     Err("I can't see your hand. Hold it up to the camera.".into())
+}
+
+/// "Do you see my hand?", "why do my gestures not work?": what stands in the way of it, or how
+/// well he sees it.
+async fn hand() -> String {
+    let Some(session) = session() else { return "I'm not watching, Sir. Shall I start watching?".into() };
+    if crate::vram_guard::game_now().is_some() {
+        return "I read no hands beside a game, Sir.".into();
+    }
+    if session.hands_off.load(Ordering::Acquire) {
+        return "Hand control is off, Sir. Shall I turn on hand control?".into();
+    }
+    let looks = session.look(session.desk(), Want { names: false, hands: Hands::All }, 4, false, Duration::from_millis(2500)).await;
+    if looks.is_empty() {
+        return "I get no picture from the camera, Sir.".into();
+    }
+    let seen: Vec<Option<(f32, bool)>> = looks
+        .iter()
+        .map(|sample| {
+            let look = &sample.scene.look;
+            let hand = look.hands.iter().max_by(|a, b| a.size().total_cmp(&b.size()))?;
+            let middle = Rect::from_min_size(Pos2::ZERO, look.size).shrink(hand.size());
+            Some((hand.size() / look.size.x, !middle.contains(hand.palm())))
+        })
+        .collect();
+    let (dark, someone) = (looks.iter().any(|s| s.scene.look.dark), looks.iter().any(|s| !s.scene.look.people.is_empty()));
+    let lately = lock(&steer::LATELY).filter(|(at, ..)| at.elapsed() < Duration::from_secs(900));
+    let line = sight(&seen, someone, dark, lately.map(|(_, had, rate, look)| (had, rate, look)));
+    // (The rings: five on the main screen, four on each other one.)
+    let all = 1 + 4 * crate::monitors::recent().len();
+    match screens_known() {
+        _ if seen.iter().all(Option::is_none) => line,
+        None => format!("{line} I don't know yet where your screens are. Shall I learn where your screens are?"),
+        Some((shown, clicks, _)) if shown * 2 < all && clicks < 10 => format!("{line} I know only {shown} of {all} places on your screens. Shall I learn where your screens are?"),
+        _ => line,
+    }
+}
+
+/// What he says of Sir's hand: in which of these looks he saw it, how large (its palm, as a part
+/// of the picture's width) and whether at the edge. And how it went when it last steered: in how
+/// many of a hundred pictures he had it, how many of them came a second and how long one took (ms).
+fn sight(seen: &[Option<(f32, bool)>], someone: bool, dark: bool, lately: Option<(f32, f32, f32)>) -> String {
+    let there: Vec<(f32, bool)> = seen.iter().copied().flatten().collect();
+    let mut line = match there.len() {
+        0 if dark => "It's too dark to see anything, Sir.",
+        0 if !someone => "I see nobody there, Sir.",
+        0 => "I see you, Sir, but no hand.",
+        n if n < seen.len() => "I see your hand only now and then, Sir.",
+        _ => "Yes, Sir, I see your hand.",
+    }
+    .to_string();
+    if there.iter().any(|(size, _)| *size < 0.04) {
+        line += " It is far from the camera: very small in the picture.";
+    } else if there.iter().any(|(_, edge)| *edge) {
+        line += " It is at the edge of the picture.";
+    }
+    if let Some((had, rate, look)) = lately {
+        // (Read in less than half the time between two pictures, and still so few: the camera gave no more.)
+        let why = match rate < 20. {
+            true if look < 500. / rate => " The light is dim for the camera.",
+            true => " The PC was busy.",
+            false => "",
+        };
+        line += &format!(" When it last steered I had it in {had:.0} of 100 pictures, and {rate:.0} came a second.{why}");
+    }
+    line
 }
 
 /// The part of the picture about a hand: what it holds reaches out of it on every side.
@@ -1406,6 +1472,7 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
                 "Hand control is on, but I'm not watching. Shall I start watching?".to_string()
             });
         }
+        "hand" => return Ok(hand().await),
         "calibrate" => {
             if !crate::gui::windows_supported() {
                 return Err("I learn that at the PC, Sir.".into());

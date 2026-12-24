@@ -145,6 +145,18 @@ fn question(s: &str) -> Option<Value> {
     if said.is(&["can you see me", "can you still see me", "do you see me", "are you able to see me", "siehst du mich", "siehst du mich noch", "kannst du mich sehen"]) {
         return Some(json!({ "action": "people" }));
     }
+    // "Do you see my hand?", "why don't my gestures work?": how well he sees it.
+    const HIS: [&str; 6] = [" my hand ", " my hands ", " my finger ", " meine hand ", " meine hände ", " meinen finger "];
+    let his = Said::of(&format!(" {} ", said.s)).holds(&HIS);
+    // ("Turn off hand control, it's not working" is an order.)
+    let switches = said.any(&["turn", "switch", "schalt", "schalte", "mach", "mache", "disable", "enable", "deactivate", "activate", "deaktiviere", "aktiviere"]) || said.begins(&["stop", "stopp"]);
+    let sees = said.begins(&["do you see", "see", "do you still see", "are you able to see", "how well do you see", "how well can you see", "how good do you see", "why dont you see", "why cant you see", "why do you not see", "siehst du", "wie gut siehst du", "warum siehst du", "wieso siehst du"]);
+    let fails = said.any(&["why", "warum", "wieso", "weshalb", "dont", "doesnt", "isnt", "arent", "wont", "not", "nicht", "stopped"]) && said.any(&["work", "works", "working", "funktioniert", "funktionieren", "geht", "gehen", "klappt", "klappen"])
+        || said.any(&["laggy", "lags", "lagging", "slow", "jerky", "stutters", "stuttering", "ruckelt", "ruckeln", "hakt"]);
+    let control = (said.any(&["gestures", "gesten", "gestensteuerung", "handsteuerung", "handgesten"]) || said.holds(&["hand control", "gesture control", "control the pc with my hand", "control my pc with my hand"])) && !said.any(&["touchpad", "browser", "firefox", "krita", "trackpad", "touchscreen", "mouse", "maus", "phone", "handy"]);
+    if said.words.len() <= 10 && (sees && said.words.len() <= 8 && his && !said.any(&["in", "what", "whats", "was", "hold", "holding", "up"]) || control && fails && !switches) {
+        return Some(json!({ "action": "hand" }));
+    }
     if said.is(&["am i wearing my headset", "am i wearing a headset", "am i wearing my headphones", "am i wearing headphones", "is my headset on", "are my headphones on", "do i have my headset on", "do i have my headphones on", "am i sitting", "am i standing", "am i sitting or standing", "trage ich mein headset", "habe ich mein headset auf", "hab ich mein headset auf", "habe ich kopfhörer auf", "sitze ich", "stehe ich", "sitze oder stehe ich", "sitze ich oder stehe ich"]) {
         return Some(json!({ "action": "people" }));
     }
@@ -235,7 +247,7 @@ fn where_he_points(said: &Said) -> Option<Value> {
     // (A printer, colours and batteries are calibrated too. While the rings stand there, it is them.)
     let hand = said.any(&["hand", "hands", "finger", "fingers", "gesture", "gestures", "pointer", "pointing", "camera", "webcam", "screens", "monitors", "hände", "gesten", "gestensteuerung", "handsteuerung", "zeiger", "kamera", "bildschirme", "monitore"]);
     let other = said.any(&["printer", "bed", "drucker", "druckbett", "filament", "flow", "colour", "color", "colours", "colors", "farben", "battery", "akku", "controller", "joystick", "mouse", "maus", "touchscreen", "phone", "handy"]);
-    let screens = said.holds(&["where my screens are", "where my monitors are", "where my screen is", "where my monitor is", "wo meine bildschirme sind", "wo meine monitore sind", "wo mein bildschirm ist", "wo mein monitor ist"])
+    let screens = said.holds(&["where my screens are", "where your screens are", "where my monitors are", "where my screen is", "where my monitor is", "wo meine bildschirme sind", "wo meine monitore sind", "wo mein bildschirm ist", "wo mein monitor ist"])
         && said.any(&["learn", "remember", "show", "teach", "forget", "lern", "lerne", "merk", "merke", "zeig", "zeige", "vergiss"])
         && !said.holds(&["show me", "zeig mir", "zeige mir"])
         || said.holds(&["show you my screens", "show you my monitors", "zeig dir meine bildschirme", "zeige dir meine bildschirme", "zeig dir meine monitore", "zeige dir meine monitore"]);

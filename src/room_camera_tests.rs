@@ -126,6 +126,18 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Can I change the gestures?", "gesture_list", ""),
         ("Bearbeite meine Gesten", "gesture_list", ""),
         ("Zeig mir meine Gesten", "gesture_list", ""),
+        // How well he sees it.
+        ("Do you see my hand?", "hand", ""),
+        ("Can you see my hands?", "hand", ""),
+        ("Jay, how well do you see my hand?", "hand", ""),
+        ("Why don't you see my hand?", "hand", ""),
+        ("Why don't my gestures work?", "hand", ""),
+        ("The hand control isn't working", "hand", ""),
+        ("Why is the hand control so laggy?", "hand", ""),
+        ("Siehst du meine Hand?", "hand", ""),
+        ("Warum funktioniert die Handsteuerung nicht?", "hand", ""),
+        ("Meine Gesten gehen nicht", "hand", ""),
+        ("Can you see what's in my hand?", "holding", ""),
         ("Let me show you a new gesture", "teach_gesture", ""),
         ("Learn a new gesture", "teach_gesture", ""),
         ("I want to add a gesture", "teach_gesture", ""),
@@ -341,6 +353,21 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
 }
 
 /// What his hands do and what comes of it, in his own words.
+#[test]
+fn he_says_how_well_he_sees_a_hand() {
+    let (near, far, edge) = (Some((0.15, false)), Some((0.02, false)), Some((0.15, true)));
+    assert_eq!(sight(&[near; 4], true, false, None), "Yes, Sir, I see your hand.");
+    assert_eq!(sight(&[near, None, None, near], true, false, None), "I see your hand only now and then, Sir.");
+    assert_eq!(sight(&[None; 4], true, false, None), "I see you, Sir, but no hand.");
+    assert_eq!(sight(&[None; 4], false, false, None), "I see nobody there, Sir.");
+    assert_eq!(sight(&[None; 4], false, true, None), "It's too dark to see anything, Sir.");
+    assert!(sight(&[far; 4], true, false, None).ends_with("very small in the picture."));
+    assert!(sight(&[near, edge], true, false, None).ends_with("at the edge of the picture."));
+    assert_eq!(sight(&[near], true, false, Some((95.6, 29.7, 9.))), "Yes, Sir, I see your hand. When it last steered I had it in 96 of 100 pictures, and 30 came a second.");
+    assert!(sight(&[near], true, false, Some((70., 14., 12.))).ends_with("and 14 came a second. The light is dim for the camera."));
+    assert!(sight(&[near], true, false, Some((70., 14., 60.))).ends_with("and 14 came a second. The PC was busy."));
+}
+
 #[test]
 fn sir_says_a_gesture_and_what_it_does() {
     let one = |hand, way| vec![Step::new(hand, way)];

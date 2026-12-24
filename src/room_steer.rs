@@ -14,7 +14,7 @@ use super::{
 use crate::tools::ToolContext;
 use eframe::egui::{vec2, Pos2, Rect, Vec2};
 use std::{
-    sync::{atomic::Ordering, mpsc, Arc},
+    sync::{atomic::Ordering, mpsc, Arc, Mutex},
     time::{Duration, Instant},
 };
 use tokio::runtime::Handle;
@@ -259,10 +259,16 @@ fn middle(square: usize, size: Vec2) -> Pos2 {
     (vec2((square % 32) as f32 + 0.5, (square / 32) as f32 + 0.5) / vec2(32., 18.) * size).to_pos2()
 }
 
+/// How it went when a hand last steered, for Sir's own question ("do you see my hand?"): when that
+/// was over, in how many of a hundred pictures he had it, and how many of them came a second.
+pub(super) static LATELY: Mutex<Option<(Instant, f32, f32, f32)>> = Mutex::new(None);
+
 /// How it went while his hand steered, for the log: in numbers, for nobody looks at his pictures.
 struct Tally {
     looks: u32,
     seen: u32,
+    /// How many pictures there were when the hand was last in one.
+    until: u32,
     /// Hands, but none that steers.
     others: u32,
     lost: u32,
@@ -282,7 +288,7 @@ struct Tally {
 
 impl Default for Tally {
     fn default() -> Self {
-        Self { looks: 0, seen: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING, hand: 0., face: None }
+        Self { looks: 0, seen: 0, until: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING, hand: 0., face: None }
     }
 }
 
@@ -301,6 +307,7 @@ impl Tally {
         self.lost += u32::from(was && !self.here);
         if let Some((at, hand)) = place {
             self.seen += 1;
+            self.until = self.looks;
             self.hand += hand;
             self.where_.extend_with((at.to_vec2() / size).to_pos2());
         }
@@ -313,11 +320,15 @@ impl Tally {
         if t.looks < 10 {
             return;
         }
+        // (The wait after the hand was taken down is no picture it was missed in.)
+        let share = 100. * t.seen as f32 / t.until.max(1) as f32;
         let (n, seen) = (t.looks as f32, t.seen.max(1) as f32);
+        let rate = (n - 1.) / (t.long.max(1) as f32 / 1000.);
+        *lock(&LATELY) = Some((Instant::now(), share, rate, t.took / n));
         let face = t.face.map_or(String::from("no face"), |face| format!("face {:.2} high at {:.2}, {:.2}", face.height(), face.center().x, face.center().y));
         tracing::info!(
             "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} points large; {face}",
-            t.long as f32 / 1000., t.looks, (n - 1.) / (t.long.max(1) as f32 / 1000.), t.most, t.late, 100. * t.seen as f32 / n, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
+            t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
             t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, t.hand / seen
         );
     }

@@ -71,6 +71,9 @@ fn same_order(understood: &str, said: &str) -> bool {
 /// One clip through the three stages: what each made of it (his name heard, the order).
 struct Stages {
     first: String,
+    /// The recogniser was sure of it, and it is an order with nothing to spell: beside a game
+    /// the scout's word for it is enough (`Jai::heard_enough`).
+    enough: bool,
     plain: Option<String>,
     with_ear: Option<String>,
     again: Option<String>,
@@ -95,12 +98,13 @@ async fn stages(stt: &SttEngine, matcher: &WakeWordMatcher, pcm: &[f32], voiced_
     let leads = with_ear.as_deref().is_some_and(crate::ear::is_order);
     // (As the app decides it: only a first hearing the recogniser was unsure of is heard again.)
     let quality = crate::stt::HeardQuality { avg_logprob: heard.avg_logprob, language_prob: heard.language_prob, no_speech: heard.no_speech };
+    let enough = quality.confident() && plain.as_deref().is_some_and(crate::brain::nothing_to_spell);
     if !leads && crate::ear::worth_hearing_again(&first, quality, &crate::ear::is_order) {
         let second = stt.transcribe_carefully(pcm.to_vec(), voiced_ms, crate::ear::hint()).await?;
         careful_ms = second.stt_ms;
         again = read(&crate::wake::canon(&second.text)).filter(|order| crate::ear::is_order(order));
     }
-    Ok(Stages { first, plain, with_ear, again, careful_ms, first_ms: heard.stt_ms })
+    Ok(Stages { first, enough, plain, with_ear, again, careful_ms, first_ms: heard.stt_ms })
 }
 
 /// `JAI_EAR_MODEL` hears with another model and `JAI_EAR_CPU` keeps it off the graphics card,
@@ -137,6 +141,8 @@ struct Tally {
     with_ear: usize,
     with_second: usize,
     second_hearings: usize,
+    /// Heard well enough by the small ear alone, and how many of these were the order meant.
+    enough: [usize; 2],
     first_ms: Vec<u64>,
     careful_ms: Vec<u64>,
 }
@@ -150,6 +156,8 @@ impl Tally {
         self.plain += usize::from(plain);
         self.with_ear += usize::from(ear);
         self.with_second += usize::from(second);
+        self.enough[0] += usize::from(s.enough);
+        self.enough[1] += usize::from(s.enough && plain);
         self.first_ms.push(s.first_ms);
         if s.careful_ms > 0 {
             self.second_hearings += 1;
@@ -165,14 +173,16 @@ impl Tally {
             s.get(s.len() / 2).copied().unwrap_or(0)
         };
         format!(
-            "{label}: {} clips; the order as it was said: {} as before, {} with his ear, {} with the second hearing too ({} second hearings, median {} ms; first hearing median {} ms)",
+            "{label}: {} clips; the order as it was said: {} as before, {} with his ear, {} with the second hearing too ({} second hearings, median {} ms; first hearing median {} ms); plain orders heard surely: {}, {} of them as said",
             self.clips,
             self.plain,
             self.with_ear,
             self.with_second,
             self.second_hearings,
             median(&self.careful_ms),
-            median(&self.first_ms)
+            median(&self.first_ms),
+            self.enough[0],
+            self.enough[1]
         )
     }
 }

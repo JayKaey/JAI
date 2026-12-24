@@ -214,6 +214,9 @@ pub const RELEASES: &[Release] = &[
             new("One monitor goes dark alone", "“Turn off the left monitor”, “black out the side monitors”. A click on it lights it again.", "screens_off"),
             fixed("The monitor you name", "“Dim the left monitor” dimmed them all, and on KDE monitor 2 and 3 were mixed up."),
             better("Subtitles in time", "Behind a fullscreen film a line came up to half a second late. Now it shows at once."),
+            better_see("A plain order costs no frames", "“What time is it?” in a game is heard beside the graphics card now, and answered sooner.", "game_frames"),
+            new("“Do you see my hand?”", "He tells you how well he does, or what stands in the way of your gestures.", "hand_control"),
+            fixed("One monitor by a number", "\"Dim the right monitor to 40 percent\" dimmed all three. \"To forty\" works as well."),
             better("Steam's downloads count too", "“Tell me when my download is done” waits for what Steam fetches as well."),
             better("Several orders at a time", "“In half an hour pause the music and lock the PC” does both, not only the last one."),
             fixed("The right days in your calendar", "“On 12 May” and “this weekend” are read as those days, not as today or the whole week."),
@@ -1616,7 +1619,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "Your game's frames",
         what: "Ask how your frames are and he counts them for two seconds: the frame rate and its slowest moments. Ask why the game lags and he names what holds it back (the graphics card, its memory, heat, the processor or another program) and what helps. When you close a game he keeps how it ran.",
         say: &["Jay, how are my frames?", "Jay, why is my game lagging?", "Jay, how did my game run?"],
-        know: "Nothing is put into the game or drawn over it. While a game is in front he looks for three seconds a minute and keeps the last ten sessions of each game on this PC. Beside a game he draws less himself, and talk that isn't for him stays off the graphics card. On Windows he only names what holds a game back.",
+        know: "Nothing is put into the game or drawn over it. While a game is in front he looks for three seconds a minute and keeps the last ten sessions of each game on this PC. Beside a game he draws less himself. Talk that isn't for him, and a plain order he heard clearly (\"pause\", \"cancel the timer\"), stay off the graphics card. On Windows he only names what holds a game back.",
     },
     Explanation {
         id: "chess",
@@ -1685,7 +1688,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         id: "hand_control",
         title: "Your hands as mouse and remote",
         what: "Raise your open hand to the camera for a third of a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Thumb and two fingers apart make a window bigger, together smaller; so do two pinching hands. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
-        say: &["Jay, what gestures do you know?", "Jay, turn off gestures.", "Jay, turn on gestures."],
+        say: &["Jay, what gestures do you know?", "Jay, do you see my hand?", "Jay, why don't my gestures work?", "Jay, turn off gestures.", "Jay, turn on gestures."],
         know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
     },
     Explanation {

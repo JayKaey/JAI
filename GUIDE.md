@@ -2103,6 +2103,7 @@ learnt from them, no picture.
 | “What am I doing?”, “What am I wearing?”, “How do I look?” | He looks at you and says so in a sentence. |
 | “What colour is my shirt?”, “Is my door open?”, “What's behind me?” | Any question about the picture. |
 | “Am I alone?”, “Can you see me?”, “Am I wearing my headset?” | Who is there, and how he sees you. |
+| “Do you see my hand?”, “Why don't my gestures work?” | How well he sees it, how it went when it last steered, or what stands in the way. |
 | “What can you see?” | The people and the things in view. |
 | “When did I leave?”, “How long was I away?”, “How long have I been sitting?” | By the clock. |
 | “Was anyone in my room?”, “What did I show you?”, “What did you see today?” | From what he noted. |
@@ -2559,7 +2560,10 @@ frames a second at most and only the small orb moves, by itself; seen on another
 at most 30. While a game runs, talk near the microphone is first heard by the small Whisper model on
 the processor (`stt.rs`, the scout). Only what may be meant for him, a sentence with something like
 his name in it or the answer to a question of his, goes to the large model on the graphics card, so
-orders are understood as well as without a game. A document index waits while a game is on a screen.
+orders are understood as well as without a game. A plain order the small model heard clearly, in which
+no name, title or number has to be told from another like it ("what time is it?", "pause", "cancel the
+timer"), is carried out from that at once: the card stays with the game, and the answer comes sooner.
+A document index waits while a game is on a screen.
 
 "How are my frames?" ("wie viele FPS habe ich?") counts the game's pictures for two seconds and
 tells the frame rate and the slowest hundredth. "Why is my game lagging?" ("warum ruckelt mein

@@ -1164,19 +1164,32 @@ impl Jai {
         });
     }
 
-    /// The words of a clip. Beside a game, speech that is not known to be for him (`his`) is
-    /// heard by the scout on the processor first (`stt::start_scout`), and only where it may be
-    /// for him does the good ear on the card hear it: the frames stay the game's.
+    /// The words of a clip. Beside a game they are heard by the scout on the processor first
+    /// (`stt::start_scout`), and the good ear on the card hears only what may be for him (`his`:
+    /// it is known to be) and was no plain order heard clearly: the frames stay the game's, and
+    /// "what time is it?" is there half a second sooner.
     async fn hear_sparing(&self, pcm: Vec<f32>, speech_ms: u32, his: bool, called_off: Arc<AtomicBool>) -> Result<crate::stt::Transcript, String> {
         let stt = &self.inner.stt;
-        if !his && stt.scouts() {
+        if stt.scouts() {
             match stt.scout(pcm.clone(), speech_ms, Some(Arc::clone(&called_off))).await {
-                Ok(t) if !t.text.is_empty() && !self.may_be_his(&t.text) => return Ok(t),
+                Ok(t) if !t.text.is_empty() && (!his && !self.may_be_his(&t.text) || self.heard_enough(&t, his)) => return Ok(t),
                 _ if called_off.load(Ordering::Acquire) => return Err(crate::stt::CALLED_OFF.into()),
                 _ => {}
             }
         }
         stt.transcribe_ahead(pcm, speech_ms, called_off).await
+    }
+
+    /// Whether the scout was sure of what it heard, and that is an order in which a small ear
+    /// has nothing to spell wrongly, or a plain no to a question of his. (A yes may delete, send
+    /// or shut down something: the good ear hears it too.)
+    fn heard_enough(&self, t: &crate::stt::Transcript, his: bool) -> bool {
+        let quality = crate::stt::HeardQuality { avg_logprob: t.avg_logprob, language_prob: t.language_prob, no_speech: t.no_speech };
+        quality.confident()
+            && match self.wake_command(&t.text) {
+                Some(order) => crate::brain::nothing_to_spell(&order),
+                None => his && (crate::intents::is_negation(&t.text) || crate::brain::nothing_to_spell(&t.text)),
+            }
     }
 
     /// Whether this speech is known to be for him, or is the rest of an order he holds back.

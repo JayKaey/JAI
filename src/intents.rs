@@ -7427,6 +7427,8 @@ mod tests {
         ] {
             assert_eq!(offered_action(question), Some((tool, json!({ "action": action }))), "{question}");
         }
+        assert_eq!(offered_action("Hand control is off, Sir. Shall I turn on hand control?"), Some(("room_camera", json!({ "action": "gestures", "on": true }))));
+        assert_eq!(offered_action("I know only 5 of 13 places on your screens. Shall I learn where your screens are?"), Some(("room_camera", json!({ "action": "calibrate" }))));
     }
 
     #[test]
