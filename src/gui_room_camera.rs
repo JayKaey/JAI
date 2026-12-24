@@ -671,7 +671,8 @@ fn carry_out(args: Value, tools: &ToolContext, rt: &Handle) {
 pub const HAND_TITLE: &str = "J.A.I. hand control";
 const CARD: egui::Vec2 = vec2(196., 252.);
 pub const RING_TITLE: &str = "J.A.I. ring";
-const RING: egui::Vec2 = vec2(340., 230.);
+/// (The ring stands in the middle of it.)
+const RING: egui::Vec2 = vec2(340., 460.);
 
 /// While Sir's hand steers the PC: the hand as he sees it, at the edge of the screen in use. And
 /// while Sir shows him his screens: the ring to point at.
@@ -691,11 +692,14 @@ pub(super) fn hand_card(ctx: &egui::Context) {
         }
     });
     let at = camera::ring().filter(|_| !ctx.embed_viewports()).map(|(at, ..)| at.to_vec2() / ppp);
-    overlay(ctx, RING_TITLE, &RINGS, at.map(|at| Rect::from_min_size((at - vec2(RING.x / 2., 80.)).to_pos2(), RING)), move |ctx, open| {
+    overlay(ctx, RING_TITLE, &RINGS, at.map(|at| Rect::from_min_size((at - RING / 2.).to_pos2(), RING)), move |ctx, open| {
         if let Some((at, closed, count)) = camera::ring() {
             // (Wherever the window ended up: the ring stands where he is to point.)
-            let window = ctx.input(|input| input.viewport().inner_rect).map_or(vec2(RING.x / 2., 80.), |inner| at.to_vec2() / ppp - inner.min.to_vec2());
-            ring(&ctx.layer_painter(egui::LayerId::background()), window.to_pos2(), closed, count, open);
+            let window = ctx.input(|input| input.viewport().inner_rect).map_or(RING / 2., |inner| at.to_vec2() / ppp - inner.min.to_vec2());
+            let screens = crate::monitors::recent();
+            let low = screens.iter().find(|m| Rect::from_min_max(pos2(m.rect[0] as f32, m.rect[1] as f32), pos2(m.rect[2] as f32, m.rect[3] as f32)).contains(at)).is_some_and(|m| at.y * 2. > (m.rect[1] + m.rect[3]) as f32);
+            let (hands, size) = camera::hands_in_view();
+            ring(&ctx.layer_painter(egui::LayerId::background()), window.to_pos2(), closed, count, open, &hands, size, low);
         }
     });
 }
@@ -741,8 +745,11 @@ fn overlay(ctx: &egui::Context, title: &'static str, opened: &Mutex<Option<(Inst
     }
 }
 
-/// The ring Sir holds his fingertip over: it closes while he does.
-fn ring(p: &Painter, at: Pos2, closed: f32, (done, of): (usize, usize), open: f32) {
+/// The ring Sir holds his fingertip over: it closes while he does. Beside it what the camera sees
+/// of his hand, as in a mirror (`size`: how large its picture is): out of that frame it sees
+/// nothing. `low`: the ring stands low on the screen, the words above it.
+#[allow(clippy::too_many_arguments)]
+fn ring(p: &Painter, at: Pos2, closed: f32, (done, of): (usize, usize), open: f32, hands: &[Hand], size: egui::Vec2, low: bool) {
     let t = holo::theme();
     let open = (open / 0.35).clamp(0., 1.);
     let ink = |alpha: f32| holo::a(t.ink(), alpha * open);
@@ -763,10 +770,24 @@ fn ring(p: &Painter, at: Pos2, closed: f32, (done, of): (usize, usize), open: f3
     let dot: Vec<Pos2> = (0..12).map(|n| polar(at, 3., n as f32 / 12. * TAU)).collect();
     light.neon(&dot, true, 2., holo::lit(t.accent(), open), 0.6);
     light.paint(p);
-    let words = Rect::from_center_size(at + vec2(0., wide + 58.), vec2(264., 50.));
+    let way = if low { -1. } else { 1. };
+    let words = Rect::from_center_size(at + vec2(0., way * (wide + 92.)), vec2(264., 118.));
     crate::holo_frame::card(p, words, 0.8, 1.);
-    holo::text(p, words.center_top() + vec2(0., 9.), Align2::CENTER_TOP, Face::Body, "Hold your fingertip over the ring", 14., ink(0.9));
-    holo::text(p, words.center_bottom() - vec2(0., 7.), Align2::CENTER_BOTTOM, Face::Figure, &format!("{} / {of}", (done + 1).min(of)), 12., holo::a(t.accent(), open));
+    let line = if hands.is_empty() { "Your hand is out of the picture" } else { "Hold your fingertip over the ring" };
+    holo::text(p, words.center_top() + vec2(0., 9.), Align2::CENTER_TOP, Face::Body, line, 14., ink(0.9));
+    holo::text(p, words.left_bottom() + vec2(16., -14.), Align2::LEFT_BOTTOM, Face::Figure, &format!("{} / {of}", (done + 1).min(of)), 16., holo::a(t.accent(), open));
+    // What the camera sees.
+    let frame = Rect::from_min_size(words.right_bottom() - vec2(146., 84.), vec2(130., 72.));
+    let size = if size.min_elem() > 1. { size } else { vec2(16., 9.) };
+    p.rect_stroke(frame, 0., (1., ink(0.3)));
+    holo::corner_ticks(p, frame, 8., ink(0.9));
+    let inside = p.with_clip_rect(frame.intersect(p.clip_rect()));
+    let mut light = Light::new(&inside);
+    for hand in hands {
+        let points: Vec<Pos2> = hand.points.iter().map(|at| frame.lerp_inside(vec2(1. - at.x / size.x, at.y / size.y))).collect();
+        bones(&mut light, &points, hand.up, t.accent(), 0.8);
+    }
+    light.paint(&inside);
 }
 
 fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
@@ -995,7 +1016,8 @@ mod tests {
         let frame = stage.frames(3, &mut |ctx| {
             for (i, (closed, count)) in [(0., (0, 13)), (0.55, (4, 13)), (0.95, (12, 13))].into_iter().enumerate() {
                 let p = ctx.layer_painter(egui::LayerId::background());
-                ring(&p, pos2((i as f32 + 0.5) * RING.x, 80.), closed, count, 2.);
+                let (hands, low) = (if i == 1 { vec![] } else { vec![hand(pos2(300. + 340. * i as f32, 380.), 110., [false, true, false, false, false])] }, i == 2);
+                ring(&p, pos2((i as f32 + 0.5) * RING.x, RING.y / 2.), closed, count, 2., &hands, vec2(1280., 720.), low);
             }
         });
         stage.raster(&frame).save("room_ring");

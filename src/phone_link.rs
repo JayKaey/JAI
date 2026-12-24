@@ -756,15 +756,14 @@ mod tests {
         assert_eq!(send(&stark, &torch, Duration::from_millis(100)).await.unwrap_err(), "Your phone isn't connected, Sir.");
         stark.phone.hello(&json!({ "kinds": ["torch", "call"] }));
         // Acked at once: its detail is the answer; refused: said so; silent: not claimed done.
-        let phone = stark.clone();
+        let (phone, first) = (stark.clone(), stark.satellite_last() + 1);
         let answer = tokio::spawn(async move {
             tokio::time::sleep(Duration::from_millis(80)).await;
-            phone.phone.ack(&json!({ "id": 1, "ok": true, "detail": "Torch on." }));
+            phone.phone.ack(&json!({ "id": first, "ok": true, "detail": "Torch on." }));
             tokio::time::sleep(Duration::from_millis(150)).await;
-            phone.phone.ack(&json!({ "id": 2, "ok": false, "detail": "no torch" }));
+            phone.phone.ack(&json!({ "id": first + 1, "ok": false, "detail": "no torch" }));
         });
-        // (A long wait: a busy test machine may leave this thread standing for seconds.)
-        let long = Duration::from_secs(60);
+        let long = Duration::from_secs(10);
         assert_eq!(send(&stark, &torch, long).await.unwrap(), "Torch on.");
         assert_eq!(send(&stark, &torch, long).await.unwrap_err(), "Your phone couldn't do that, Sir: no torch");
         answer.await.unwrap();

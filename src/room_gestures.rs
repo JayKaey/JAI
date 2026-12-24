@@ -59,7 +59,7 @@ pub struct Step {
 }
 
 impl Step {
-    pub fn new(hand: Sign, way: Way) -> Self {
+    pub const fn new(hand: Sign, way: Way) -> Self {
         Self { hand, other: None, way }
     }
 
@@ -308,8 +308,9 @@ pub struct Seen {
     pub knuckles: Vec2,
     pub tip: Vec2,
     pub size: f32,
-    /// All fingers up and the palm to the camera.
-    pub raised: bool,
+    /// How sure the look is of all fingers up. 0 where the palm is not turned to the camera, or
+    /// the hand leans over by more than 53 degrees.
+    pub raised: f32,
     /// The finger is closing to a pinch, or has.
     pub closing: bool,
     /// Where it points, once Sir has shown him his screens (`aim`): the line, and the place on
@@ -331,7 +332,7 @@ impl Seen {
             knuckles: mirrored(roots.to_pos2()),
             tip: mirrored(hand.points[8]),
             size: hand.size().max(1.),
-            raised: open > 0.6 && hand.facing && way.y < -0.8 * way.length(),
+            raised: if hand.facing && way.y < -0.6 * way.length() { open } else { 0. },
             closing: false,
             aim: None,
         }
@@ -343,7 +344,9 @@ impl Seen {
 
     /// One finger points, with the thumb out or not.
     pub fn points(&self) -> bool {
-        self.says[Sign::Point as usize] + self.says[Sign::Corner as usize] > 0.5
+        // (He is shown his screens with a finger that is held still: one a little in doubt
+        // counts. Of 31,000 pictures of a pointing finger 90 in 100 do, over 0.5 it was 85.)
+        self.says[Sign::Point as usize] + self.says[Sign::Corner as usize] > 0.35
     }
 
     /// How sure the look is of a pinch, whichever.
@@ -355,6 +358,10 @@ impl Seen {
 /// How long a raised palm is held before it takes hold, and how soon it silences him.
 const TAKES: u64 = 300;
 const HUSHES: u64 = 250;
+/// How sure he must be of the raised sign: in the first look, in each one after it, on average,
+/// and in the best. A look alone is often in doubt, a third of a second is not: in 87 minutes of
+/// film he sees 83 raised palms so, 65 where every look had to be sure, and is wrong as seldom.
+const RAISED: [f32; 4] = [0.3, 0.2, 0.4, 0.6];
 /// A hand that does nothing lets go after this, one that is gone after a second.
 const RESTS: u64 = 8000;
 const GONE: u64 = 1000;
@@ -374,6 +381,17 @@ pub const MOST: usize = 6;
 
 fn pinches(sign: Sign) -> bool {
     matches!(sign, Sign::Pinch | Sign::PinchMiddle | Sign::Ok)
+}
+
+/// How long a sign that ends has stood to be one held still. Fingers that close click at once
+/// where the first of them pointed; a hand that opens, or is lowered with two of them out, passes
+/// a pinch on its way.
+fn stood(sign: Sign, before: Option<Sign>) -> u64 {
+    match before {
+        _ if !pinches(sign) => RESTED,
+        Some(before) if before == Sign::Point || pinches(before) => 0,
+        _ => 110,
+    }
 }
 
 /// Signs that mean something whatever else the hand does.
@@ -578,6 +596,8 @@ struct Track {
     sums: Sums,
     /// Looks in a row in which a pinch was open.
     open: usize,
+    /// How far the thumb is from the first and from the middle finger while it touches neither.
+    rest: [f32; 2],
     seen: u64,
     size: f32,
     /// The palm, the fingers' roots and the tip of the first one: where they were in the picture,
@@ -630,6 +650,9 @@ impl Track {
     /// The sign it turns to in this look, if it does.
     fn turns(&mut self, now: u64, hand: &Seen, calm: bool) -> Option<Option<Sign>> {
         self.sums.add(now, &hand.says);
+        if hand.pinch() < 0.3 {
+            self.rest.iter_mut().zip([hand.gap, hand.second]).for_each(|(rest, gap)| *rest += (gap.min(1.2) - *rest) * 0.1);
+        }
         if let Some(sign) = self.shown.filter(|sign| pinches(*sign)) {
             // (What it carries does not fall for one bad look.)
             let gap = if sign == Sign::PinchMiddle { hand.second } else { hand.gap };
@@ -643,7 +666,13 @@ impl Track {
         }
         // (The finger that points closes to a click in a moment: it has not to be forgotten first.)
         let closes = surest(&hand.says).filter(|sign| pinches(*sign) && self.shown == Some(Sign::Point)).map(|sign| (sign, self.sums.of[sign as usize]));
-        let (sign, sum) = closes.or(self.sums.best()).filter(|(sign, _)| Some(*sign) != self.shown)?;
+        // (Fingers that close are plain to see, or come together from where they were. A hand that
+        // only looks a little like a pinch, look after look, makes none.)
+        let closed = |sign: Sign| {
+            let (gap, rest) = if sign == Sign::PinchMiddle { (hand.second, self.rest[1]) } else { (hand.gap, self.rest[0]) };
+            hand.pinch() > 0.8 || gap < rest * 0.5
+        };
+        let (sign, sum) = closes.or(self.sums.best()).filter(|(sign, _)| Some(*sign) != self.shown && (!pinches(*sign) || closed(*sign)))?;
         let enough = match sign {
             _ if pinches(sign) => 1.3,
             Sign::Palm | Sign::Point => 1.6,
@@ -684,12 +713,22 @@ struct Going {
     of_late: Vec<(u64, f32)>,
 }
 
+/// The raised sign before it takes hold: since when, where, in how many looks, and how sure he
+/// was of it in all of them together and in the best one.
+struct Rising {
+    since: u64,
+    from: Vec2,
+    looks: usize,
+    sum: f32,
+    most: f32,
+}
+
 #[derive(Default)]
 pub struct Control {
     moves: Arc<Moves>,
     held: bool,
-    /// The raised sign before it takes hold: since when, where, and in how many looks.
-    rising: Option<(u64, Vec2, usize)>,
+    /// The raised sign before it takes hold.
+    rising: Option<Rising>,
     /// The last look with a hand, and the last that did something.
     seen: u64,
     used: u64,
@@ -931,7 +970,7 @@ impl Control {
         let Some(sign) = past.sign else { return };
         if way_of(&past.way) != Way::Still {
             self.moved(now, sign, &past.way, acts);
-        } else if !self.quiet && (!past.moved || !self.may_move(sign, false)) && (pinches(sign) || now - past.since >= RESTED) {
+        } else if !self.quiet && (!past.moved || !self.may_move(sign, false)) && now - past.since >= stood(sign, past.before) {
             self.still(now, sign, past.before, false, acts);
         }
     }
@@ -1200,7 +1239,9 @@ impl Control {
     /// The sign that takes hold goes up and stays there.
     fn rise(&mut self, now: u64, hand: &Seen, speaking: bool, acts: &mut Vec<Act>) {
         let start = self.moves.start;
-        if !(if start == Sign::Palm { hand.raised } else { hand.sign() == Some(start) }) {
+        let [first, each, average, best] = RAISED;
+        let sure = if start == Sign::Palm { hand.raised } else { hand.says[start as usize] };
+        if sure < if self.rising.is_some() { each } else { first } {
             self.rising = None;
             if hand.sign() != Some(start) {
                 self.after = self.after.min(now);
@@ -1210,17 +1251,20 @@ impl Control {
         if now < self.after {
             return;
         }
-        let (since, from, looks) = self.rising.get_or_insert((now, hand.palm, 0));
-        if (hand.palm - *from).length() > hand.size * 0.35 {
-            // (A hand that waves is meant for someone else.)
-            (*since, *from, *looks) = (now, hand.palm, 0);
+        let new = || Rising { since: now, from: hand.palm, looks: 0, sum: 0., most: 0. };
+        let up = self.rising.get_or_insert_with(new);
+        // (A hand that waves is meant for someone else. One he was in doubt about all the while
+        // gets another chance.)
+        if (hand.palm - up.from).length() > hand.size * 0.35 || now.saturating_sub(up.since) > 2 * TAKES {
+            *up = new();
         }
-        *looks += 1;
-        let still = now.saturating_sub(*since);
-        if speaking && still >= HUSHES && *looks >= 2 {
+        (up.looks, up.sum, up.most) = (up.looks + 1, up.sum + sure, up.most.max(sure));
+        let still = now.saturating_sub(up.since);
+        let clear = up.sum >= average * up.looks as f32 && up.most >= best;
+        if speaking && still >= HUSHES && up.looks >= 2 && clear {
             acts.push(Act::Hush);
             (self.rising, self.after) = (None, u64::MAX);
-        } else if !speaking && still >= TAKES && *looks >= 3 {
+        } else if !speaking && still >= TAKES && up.looks >= 3 && clear {
             acts.push(Act::Hold(true));
             (self.held, self.used, self.rising) = (true, now, None);
             (self.fresh, self.quiet) = (true, start != Sign::Palm);
@@ -1360,7 +1404,7 @@ mod tests {
         let far = |touches: bool| if touches { 0.1 } else { 1.2 };
         let (gap, second) = (far(matches!(sign, Some(Sign::Ok | Sign::Pinch))), far(sign == Some(Sign::PinchMiddle)));
         let says = sign.map(Sign::certain).unwrap_or_default();
-        Seen { says, gap, second, palm: at, knuckles: at, tip: at, size: 100., raised: sign == Some(Sign::Palm), closing: false, aim: None }
+        Seen { says, gap, second, palm: at, knuckles: at, tip: at, size: 100., raised: says[Sign::Palm as usize], closing: false, aim: None }
     }
 
     impl Player {
@@ -1448,8 +1492,12 @@ mod tests {
         for sign in [Sign::Fist, Sign::Point, Sign::Pinch] {
             assert!(player.holds(2000, sign, 0., 0.).is_empty());
         }
-        assert!(player.plays(2000, |_| Some(Seen { raised: false, ..seen(Some(Sign::Palm), 0., 0.) })).is_empty());
+        assert!(player.plays(2000, |_| Some(Seen { raised: 0., ..seen(Some(Sign::Palm), 0., 0.) })).is_empty());
         assert!(!player.control.held());
+        // One he is a little in doubt about in most looks does; one that is never clear does not.
+        let doubtful = |clear: f32| move |t: f32| Some(Seen { raised: if (t * 1000.) as u64 % 200 < 40 { clear } else { 0.4 }, ..seen(None, 0., 0.) });
+        assert_eq!(Player::new(Moves::default()).plays(700, doubtful(0.8)), [Act::Hold(true)]);
+        assert!(Player::new(Moves::default()).plays(3000, doubtful(0.5)).is_empty());
         // Down it lets go, after a second in which it may have been missed only.
         let mut player = held();
         assert!(player.plays(900, |_| None).is_empty() && player.control.held());
@@ -1575,6 +1623,23 @@ mod tests {
         player.holds(1000, Sign::Point, 400., 0.);
         assert_eq!(done(pinch(&mut player, Sign::PinchMiddle, 200)), [Act::Does(Deed::RightClick)]);
         assert_eq!(player.control.does(), Some(&Deed::Pointer));
+        // A hand with two fingers out that is lowered passes a pinch on its way. One that closes
+        // them there clicks as well.
+        for (ms, clicks) in [(100, 0), (300, 1)] {
+            player.holds(600, Sign::Two, 400., 0.);
+            let mut acts = player.plays(ms, |_| Some(seen(Some(Sign::Pinch), 400., 0.)));
+            acts.extend(player.plays(400, |_| Some(seen(None, 400., 0.))));
+            assert_eq!(done(acts).iter().filter(|act| **act == Act::Does(Deed::Click)).count(), clicks, "{ms} ms");
+        }
+        // A thumb that lies near the finger looks a little like a pinch and clicks nothing, until
+        // they come together.
+        let doubtful: Says = std::array::from_fn(|i| Sign::Pinch.certain()[i] * 0.6 + Sign::Point.certain()[i] * 0.3);
+        for (gap, clicks) in [(0.5, 0), (0.2, 1)] {
+            player.plays(1000, |_| Some(Seen { gap: 0.7, ..seen(Some(Sign::Point), 400., 0.) }));
+            let mut acts = player.plays(300, |_| Some(Seen { says: doubtful, gap, ..seen(None, 400., 0.) }));
+            acts.extend(player.holds(400, Sign::Point, 400., 0.));
+            assert_eq!(done(acts).iter().filter(|act| **act == Act::Does(Deed::Click)).count(), clicks, "a gap of {gap}");
+        }
     }
 
     /// A hand that points at a place of the desktop, once he knows where Sir's screens are. (Its

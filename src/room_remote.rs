@@ -7,7 +7,7 @@ use crate::plasma as desk;
 use crate::win32 as desk;
 
 use super::{
-    aim::{Aim, Finger, Rings, Shown, Turn, View},
+    aim::{Aim, Finger, Reach, Rings, Shown, Turn, View},
     gestures::{common, Act, Control, Deed, Lesson, Moves, Seen, Step},
     grip::Grip,
     hands::{Hand, Sign},
@@ -15,8 +15,8 @@ use super::{
 };
 use crate::{
     audio_mixer,
-    media::{self, MediaAction},
     monitors::{self, Monitor},
+    music,
     stark::StarkEvent,
     tools::ToolContext,
 };
@@ -41,8 +41,8 @@ pub(super) static HELD: AtomicBool = AtomicBool::new(false);
 const MEANT: Duration = Duration::from_millis(700);
 /// A way of the pointer is gone in so many steps, one every so often: the camera tells of a new
 /// one thirty times a second, and the screen draws more often.
-const STEPS: u8 = 4;
-const EVERY: Duration = Duration::from_millis(8);
+const STEPS: u8 = 7;
+const EVERY: Duration = Duration::from_millis(5);
 
 // ------------------------------------------------------------------------- his own views ----
 
@@ -182,6 +182,8 @@ pub(super) fn teaching() -> bool {
 /// shown it.
 type Known = (Aim, Option<View>);
 static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+/// How far beyond what the camera sees of his hand the pointer goes.
+static REACH: Mutex<Reach> = Mutex::new(Reach::NONE);
 /// Sir shows him his screens: he points at one ring after the other. Since when, and which
 /// screens there are.
 /// (With a watch of its own: he looks as long as they are there.)
@@ -270,17 +272,49 @@ pub(super) struct Remote {
     session: Arc<Session>,
     tools: ToolContext,
     control: Control,
-    /// Where the hand that steers was last, and his other one beside it.
-    place: Option<(Pos2, Option<Pos2>)>,
+    /// Where the hand that steers was last and how large, and his other one beside it.
+    place: Option<(Pos2, f32, Option<Pos2>)>,
     finger: Finger,
-    /// How the room stands in the picture now, how far off that was from the day he was shown the
-    /// screens in the last looks, and what it comes to.
-    view: Option<View>,
-    turns: Vec<Vec2>,
-    turn: Turn,
     /// His hand moved the pointer, and nobody has shown him the screens.
     guessed: bool,
     quick: mpsc::Sender<Act>,
+}
+
+/// How the camera stands: the room in its picture now, how far off that was from the day he was
+/// shown the screens in the last looks, and what it comes to.
+#[derive(Default)]
+struct Stands {
+    view: Option<View>,
+    turns: Vec<Vec2>,
+    turn: Turn,
+}
+
+static STANDS: Mutex<Stands> = Mutex::new(Stands { view: None, turns: Vec::new(), turn: Turn { by: Vec2::ZERO, size: Vec2::ZERO } });
+
+/// The room as it stands in the camera's picture now, beside the one of the day he was shown the
+/// screens. (One picture may have someone in the way: the middle one of three counts.)
+pub(super) fn stands(view: View, size: Vec2) {
+    let by = known(|(_, then)| then.clone()).and_then(|then| then.moved(&view));
+    let now = &mut *lock(&STANDS);
+    if let Some(by) = by {
+        now.turns.push(by * size);
+        if now.turns.len() > 3 {
+            now.turns.remove(0);
+        }
+        let middle = |of: fn(&Vec2) -> f32| {
+            let mut all: Vec<f32> = now.turns.iter().map(of).collect();
+            all.sort_unstable_by(f32::total_cmp);
+            all[all.len() / 2]
+        };
+        let by = Vec2::new(middle(|by| by.x), middle(|by| by.y));
+        // (So little is as good as nothing.)
+        let turn = Turn { by: if by.length() < size.x / 160. { Vec2::ZERO } else { by }, size };
+        if (turn.by - now.turn.by).length() > size.x / 64. {
+            tracing::info!("[camera] It stands elsewhere: the room is {:.0} by {:.0} points off", turn.by.x, turn.by.y);
+        }
+        now.turn = turn;
+    }
+    now.view = Some(view);
 }
 
 /// Sir's hands among those he sees. First the one that steers already, near where it was
@@ -288,7 +322,7 @@ pub(super) struct Remote {
 /// or one that says something rather than one that rests at his chin, the larger first. Then his
 /// other one. A hand nearer to someone else is theirs, and one as low as `floor` is at work on
 /// the desk.
-fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(Pos2, Option<Pos2>)>, floor: f32, start: Sign) -> [Option<&'a Hand>; 2] {
+fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(Pos2, f32, Option<Pos2>)>, floor: f32, start: Sign) -> [Option<&'a Hand>; 2] {
     let whose = |hand: &Hand| {
         let far = |i: &usize| {
             let person = &look.people[*i];
@@ -301,7 +335,7 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
     let says = |hand: &Hand| hand.sign().map_or(0, |sign| if sign == start { 2 } else { u8::from(!common(sign)) });
     let larger = |a: &Hand, b: &Hand| a.size().total_cmp(&b.size());
     let main = match before {
-        Some((before, beside)) => {
+        Some((before, _, beside)) => {
             let far = |hand: &Hand| hand.palm().distance(before);
             mine.iter().filter(|hand| far(hand) < 3. * hand.size() && beside.is_none_or(|beside| far(hand) <= hand.palm().distance(beside))).min_by(|a, b| far(a).total_cmp(&far(b)))
         }
@@ -322,7 +356,8 @@ impl Remote {
         if let Err(e) = std::thread::Builder::new().name("jai-hand".into()).spawn(move || steer(&|what| note(&steered, what), &acts, &slow)) {
             tracing::warn!("[camera] The hand steers nothing: {e}");
         }
-        Self { session, tools, control: Control::default(), place: None, finger: Finger::default(), view: None, turns: Vec::new(), turn: Turn::default(), guessed: false, quick }
+        *lock(&STANDS) = Stands::default();
+        Self { session, tools, control: Control::default(), place: None, finger: Finger::default(), guessed: false, quick }
     }
 
     /// A hand steers, or shows him something.
@@ -335,50 +370,37 @@ impl Remote {
         self.held() || self.control.rising()
     }
 
-    /// How the camera stands: the room in its picture beside the one of the day he was shown the
-    /// screens. (One picture may have someone in the way: the middle one of three counts.)
-    pub fn stands(&mut self, view: View, size: Vec2) {
-        let then = known(|(_, then)| then.clone());
-        if let Some(by) = then.and_then(|then| then.moved(&view)) {
-            self.turns.push(by * size);
-            if self.turns.len() > 3 {
-                self.turns.remove(0);
-            }
-            let middle = |of: fn(&Vec2) -> f32| {
-                let mut all: Vec<f32> = self.turns.iter().map(of).collect();
-                all.sort_unstable_by(f32::total_cmp);
-                all[all.len() / 2]
-            };
-            let by = Vec2::new(middle(|by| by.x), middle(|by| by.y));
-            // (So little is as good as nothing.)
-            let turn = Turn { by: if by.length() < size.x / 160. { Vec2::ZERO } else { by }, size };
-            if (turn.by - self.turn.by).length() > size.x / 64. {
-                tracing::info!("[camera] It stands elsewhere: the room is {:.0} by {:.0} points off", turn.by.x, turn.by.y);
-            }
-            self.turn = turn;
-        }
-        self.view = Some(view);
-    }
-
     pub fn pending(&self) -> bool {
         self.control.pending() || teaching()
     }
 
     pub fn wants_both(&self) -> bool {
-        self.control.wants_both() || teaching()
+        self.control.wants_both() || teaching() && ring().is_none()
+    }
+
+    /// Where the hand that steers was last, and how large it was there.
+    pub fn place(&self) -> Option<(Pos2, f32)> {
+        self.place.filter(|_| self.pending()).map(|(at, size, _)| (at, size))
+    }
+
+    /// Sir's hands among these: the one that steers, and his other one.
+    pub fn his<'a>(&self, look: &Look, hands: &'a [Hand], sir: Option<usize>) -> [Option<&'a Hand>; 2] {
+        // (As low as his chest. One that points already may go lower: down there is the lower
+        // edge of his screens.)
+        let deep = if self.follows() { 3.4 } else { 2.2 };
+        let floor = sir.and_then(|i| look.people.get(i)?.face).map_or(look.size.y * 0.8, |face| face.bottom() + face.height() * deep);
+        his(look, hands, sir, self.place.filter(|_| self.pending()), floor, moves().start)
     }
 
     /// The hands of one picture, taken at `at`.
     pub fn see(&mut self, at: u64, look: &Look, hands: &[Hand], sir: Option<usize>, speaking: bool) {
-        // (As low as his chest.)
-        let floor = sir.and_then(|i| look.people[i].face).map_or(look.size.y * 0.8, |face| face.bottom() + face.height() * 2.2);
         let moves = moves();
-        let [hand, other] = his(look, hands, sir, self.place.filter(|_| self.pending()), floor, moves.start);
-        self.place = hand.map(|hand| (hand.palm(), other.map(Hand::palm))).or(self.place);
+        let [hand, other] = self.his(look, hands, sir);
+        self.place = hand.map(|hand| (hand.palm(), hand.size(), other.map(Hand::palm))).or(self.place);
         let (mut seen, second) = (hand.map(Seen::of), other.map(Seen::of));
         let rings = ring().is_some();
         // (The day he is shown them is the one everything after it is held against.)
-        let turn = if rings { Turn::default() } else { self.turn };
+        let turn = if rings { Turn::default() } else { lock(&STANDS).turn };
         let line = hand.and_then(|hand| self.finger.look(at, hand, sir.and_then(|i| look.people[i].eyes), turn));
         if teaching() {
             // (What he is shown steers nothing.)
@@ -386,7 +408,7 @@ impl Remote {
                 self.let_go();
             }
             if rings {
-                self.shown(at, line.filter(|_| seen.is_some_and(|seen| seen.points())));
+                self.shown(at, line.filter(|_| seen.is_some_and(|seen| seen.points())), hand.is_some());
             } else if let Some((lesson, _)) = lock(&LESSON).as_mut() {
                 lesson.look(at, seen, second);
             }
@@ -395,7 +417,13 @@ impl Remote {
         if let (Some(seen), Some(line), true) = (seen.as_mut(), line, self.control.held()) {
             seen.closing = self.finger.closing;
             let screens = monitors::recent();
-            seen.aim = known(|(aim, _)| aim.map(&screens)).map(|map| (line, map.at(line)));
+            seen.aim = known(|(aim, _)| aim.map(&screens)).map(|map| {
+                let mut reach = lock(&REACH);
+                if let Some((ends, main)) = self.finger.ends(seen.size, look.size, turn).zip(monitors::primary(&screens)) {
+                    reach.follow(at, map.reach(main, ends), map.free(line));
+                }
+                (line, map.at(line, &reach))
+            });
         }
         let mut acts = self.control.learn(at, &moves);
         acts.extend(self.control.update(at, seen, second, speaking));
@@ -412,21 +440,30 @@ impl Remote {
         }
     }
 
-    /// Sir points along `line` at the ring he sees.
-    fn shown(&mut self, now: u64, line: Option<Vec2>) {
+    /// Sir points along `line` at the ring he sees. `here`: his hand is in the picture.
+    fn shown(&mut self, now: u64, line: Option<Vec2>, here: bool) {
         let mut rings = lock(&RINGS);
-        let shown = rings.as_mut().map(|(rings, ..)| rings.look(now, line));
+        let shown = rings.as_mut().map(|(rings, ..)| rings.look(now, line, here));
         if !matches!(shown, Some(Shown::Done | Shown::GaveUp)) {
             return;
         }
         let Some((over, screens, _, _watch)) = rings.take() else { return };
         drop(rings);
+        let (done, of) = over.count();
+        let out = over.left_out() + of - done;
+        tracing::info!("[camera] Sir pointed at {} of {of} rings", of - out);
         let over = over.aim(&screens).filter(|_| shown == Some(Shown::Done));
         crate::gui::refresh();
         let said = match (over, shown) {
             (Some(aim), _) => {
-                (self.turns, self.turn) = (Vec::new(), Turn::default());
-                match keep_known((aim, self.view.clone())) {
+                let view = {
+                    let now = &mut *lock(&STANDS);
+                    (now.turns, now.turn) = (Vec::new(), Turn::default());
+                    now.view.clone()
+                };
+                match keep_known((aim, view)) {
+                    // (`Reach`)
+                    Ok(()) if out > 2 => "I know most of it now, Sir. I couldn't see your hand at the other rings. When you hold it at the edge of my picture, the pointer runs on to them.",
                     Ok(()) if self.session.always.load(Ordering::Acquire) || super::is_open() => "I know where your screens are now, Sir.",
                     Ok(()) => asks(&self.tools, "watch", "I know where your screens are now, Sir. Shall I start watching?"),
                     Err(e) => {
@@ -503,7 +540,7 @@ struct Ahead {
 
 /// So long a way ahead (seconds), a share of it at these speeds: none for a slow hand, all of it
 /// for a quick one.
-const AHEAD: f32 = 0.045;
+const AHEAD: f32 = 0.055;
 const QUICK: std::ops::RangeInclusive<f32> = 400.0..=2000.0;
 
 impl Ahead {
@@ -698,13 +735,17 @@ async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: Unbounde
             Act::Hush => tools.stark.events.send(StarkEvent::Hush).map(|_| Some("Quiet".into())).map_err(|e| e.to_string()),
             Act::Learn { line, at } => {
                 let screens = monitors::recent();
-                // (Who shoots at a target means the middle of it.)
+                // (Who shoots at a target means the middle of it. Where the pointer ran on to, the
+                // finger did not point.)
                 let meant = crate::target_practice::meant(*at);
-                let learnt = known(|now| {
-                    if let Some(off) = meant.and_then(|at| now.0.off(*line, at, &screens)) {
-                        crate::target_practice::read(off);
-                    }
-                    now.0.learn(*line, meant.unwrap_or(*at), &screens).then(|| now.clone())
+                let shown = lock(&REACH).back(meant.unwrap_or(*at));
+                let learnt = shown.and_then(|at| {
+                    known(|now| {
+                        if let Some(off) = meant.and_then(|_| now.0.off(*line, at, &screens)) {
+                            crate::target_practice::read(off);
+                        }
+                        now.0.learn(*line, at, &screens).then(|| now.clone())
+                    })
                 });
                 learnt.map_or(Ok(None), |now| keep_known(now).map(|_| None))
             }
@@ -719,19 +760,40 @@ async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: Unbounde
         match done {
             Ok(Some(what)) => note(&session, &what),
             Ok(None) => {}
-            Err(e) => tracing::info!("[camera] Sir's hand asked for {act:?}: {e}"),
+            Err(e) => {
+                tracing::info!("[camera] Sir's hand asked for {act:?}: {e}");
+                if matches!(act, Act::Does(Deed::PlayPause | Deed::Next | Deed::Previous)) {
+                    note(&session, "No player answers");
+                }
+            }
         }
     }
 }
 
+/// Pauses what plays, and lets the same go on the next time: a video stays a video.
+async fn pause_or_play(tools: &ToolContext) -> Result<(), String> {
+    static PAUSED: Mutex<Option<music::NowPlaying>> = Mutex::new(None);
+    let before = lock(&PAUSED).take();
+    match music::now_playing().await.filter(|now| now.playing) {
+        Some(now) if music::pause_one(&now).await => *lock(&PAUSED) = Some(now),
+        None if match &before { Some(before) => music::resume_unchanged(before).await, None => false } => {}
+        _ => return player(tools, "toggle").await,
+    }
+    Ok(())
+}
+
+/// (As "next song" does it: what plays, and Sonora by its own remote control.)
+async fn player(tools: &ToolContext, action: &str) -> Result<(), String> {
+    tools.music.control(&serde_json::json!({ "action": action })).await.map(|_| ())
+}
+
 /// Does what a gesture is for. Some: what that was.
 async fn does(tools: &ToolContext, deed: &Deed) -> Result<Option<String>, String> {
-    let play = |action| async move { media::execute(action).await.map(|_| ()) };
     let say = |name: &str, words: &str, quiet| tools.stark.events.send(StarkEvent::RunMacro { name: name.into(), steps: vec![words.into()], quiet }).map_err(|e| e.to_string());
     match deed {
-        Deed::PlayPause => play(MediaAction::PlayPause).await?,
-        Deed::Next => play(MediaAction::Next).await?,
-        Deed::Previous => play(MediaAction::Previous).await?,
+        Deed::PlayPause => pause_or_play(tools).await?,
+        Deed::Next => player(tools, "next").await?,
+        Deed::Previous => player(tools, "previous").await?,
         Deed::Yes | Deed::No => {
             let Some(answer) = asked(deed) else { return Ok(None) };
             tracing::info!("[camera] Sir's hand answers: {answer}");
@@ -817,12 +879,12 @@ mod tests {
         assert_eq!(his(&look, &hands, Some(1), None), [Some(1000.), None]);
         // The hand that steers keeps steering though his other one shows more clearly. Out of
         // view for a moment, it does not hand over to the other one far from it.
-        assert_eq!(his(&look, &hands, Some(0), Some((pos2(210., 300.), None))), [Some(200.), Some(420.)]);
-        assert_eq!(his(&look, &hands[..2], Some(0), Some((pos2(210., 300.), None))), [None, None]);
+        assert_eq!(his(&look, &hands, Some(0), Some((pos2(210., 300.), 80., None))), [Some(200.), Some(420.)]);
+        assert_eq!(his(&look, &hands[..2], Some(0), Some((pos2(210., 300.), 80., None))), [None, None]);
         // Nor to the other one close beside it: that one stood there a moment ago.
-        let beside = Some((pos2(300., 270.), Some(pos2(415., 270.))));
+        let beside = Some((pos2(300., 270.), 80., Some(pos2(415., 270.))));
         assert_eq!(his(&look, &hands[..2], Some(0), beside), [None, None]);
-        assert_eq!(his(&look, &hands[..2], Some(0), beside.map(|(steers, _)| (steers, None))), [Some(420.), None]);
+        assert_eq!(his(&look, &hands[..2], Some(0), beside.map(|(steers, size, _)| (steers, size, None))), [Some(420.), None]);
         // Nobody known as Sir: nobody steers. Nobody in view but a hand before the lens: his.
         assert_eq!(his(&look, &hands, None, None), [None, None]);
         let alone = Look { size: look.size, ..Look::default() };

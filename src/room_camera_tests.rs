@@ -156,6 +156,37 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("Forget Max's face", "unlearn", "max"),
         ("Share my camera with Discord", "share", ""),
         ("Teile meine Kamera mit Discord", "share", ""),
+        // On and off, however he puts it.
+        ("Jay, activate room camera", "watch", ""),
+        ("Activate the room camera", "watch", ""),
+        ("Switch on the camera please", "watch", ""),
+        ("Camera on", "watch", ""),
+        ("Turn my webcam back on", "watch", ""),
+        ("Schalte die Kamera wieder ein", "watch", ""),
+        ("Aktiviere die Raumkamera", "watch", ""),
+        ("Stop the camera", "stop", ""),
+        ("Could you stop the camera?", "stop", ""),
+        ("Shut off the camera", "stop", ""),
+        ("Camera off", "stop", ""),
+        ("Disable the room camera", "stop", ""),
+        ("Schalte die Kamera aus", "stop", ""),
+        ("Kamera ausschalten", "stop", ""),
+        ("Start watching my room", "watch", ""),
+        ("Watch my room while I'm gone", "watch", ""),
+        ("Keep an eye on my room", "watch", ""),
+        ("Can you keep an eye on the room while I'm at school?", "watch", ""),
+        ("I want you to watch me from now on", "watch", ""),
+        ("Keep watching me until I tell you to stop", "watch", ""),
+        ("Fang an, mich zu beobachten", "watch", ""),
+        ("Behalte mein Zimmer im Auge, während ich weg bin", "watch", ""),
+        ("Du kannst mich wieder beobachten", "watch", ""),
+        ("Can you not watch me for a bit?", "stop", ""),
+        ("Could you please not look at me right now?", "stop", ""),
+        ("How many fingers is this?", "fingers", ""),
+        ("Did somebody come into my room while I was at school?", "history", "visitors"),
+        ("Turn the camera a bit to the left", "aim", "left"),
+        ("Follow me around", "follow", "me"),
+        ("This is my friend Max, remember him", "learn", "max"),
     ] {
         let (tool, args) = crate::phrasings::route(words).unwrap_or_else(|| panic!("{words} not routed"));
         assert_eq!(tool, TOOL, "{words} {args}");
@@ -267,6 +298,13 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         "ich will nicht mehr zuschauen",
         "share my screen",
         "was machst du gerade",
+        "turn on the camera light",
+        "put the camera on discord",
+        "keep an eye on the download",
+        "watch me play minecraft",
+        "monitor my cpu",
+        "did anyone win while i was playing",
+        "change the sign to open",
     ] {
         assert!(command(&crate::intents::normalize_phrase(text)).is_none(), "{text}: {:?}", command(&crate::intents::normalize_phrase(text)));
     }
@@ -328,6 +366,9 @@ fn sir_says_a_gesture_and_what_it_does() {
         ("Öffne Spotify, wenn ich eine Faust mache", still(&[Fist]), Deed::Order("öffne spotify".into())),
         ("Wenn ich nach links wische, nächstes Lied", one(Palm, Way::Left), Deed::Next),
         ("Wenn ich mit zwei Fingern nach oben wische, mach die Musik lauter", one(Two, Way::Up), Deed::Order("mach die musik lauter".into())),
+        ("Change the fist gesture to pause the music", still(&[Fist]), Deed::Order("pause the music".into())),
+        ("Change the thumbs up gesture to open Spotify", still(&[ThumbUp]), Deed::Order("open spotify".into())),
+        ("Change the swipe left gesture to take a screenshot", one(Palm, Way::Left), Deed::Order("take a screenshot".into())),
     ] {
         let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));
         assert_eq!((tool.as_str(), &args["action"]), (TOOL, &json!("teach_gesture")), "{said}: {args}");
@@ -343,6 +384,12 @@ fn sir_says_a_gesture_and_what_it_does() {
     }
     // The open hand alone takes hold of the PC, and what goes along with a hand needs one that moves.
     assert!(words::gesture("i raise my open hand").is_none());
+    // (He is told so: the order itself is not carried out.)
+    for said in ["Pause the music when I hold up my hand", "When I show you my hand, pause the music", "Pause the music when I hold up my open hand", "Wenn ich die Hand hebe, pausiere die Musik"] {
+        let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));
+        assert_eq!((tool.as_str(), &args["action"]), (TOOL, &json!("teach_gesture")), "{said}: {args}");
+        assert_eq!(words::takes_hold(args["gesture"].as_str().unwrap()), Some(""), "{said}: {args}");
+    }
     assert_eq!(words::deed("scroll", Some(false)), None);
     assert_eq!(begins(), "raise your open hand");
 }

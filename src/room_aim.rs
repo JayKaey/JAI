@@ -110,6 +110,18 @@ impl Finger {
         *near += (nearer - *near) * slow(1500.);
         Some(line(Eyes { at, scale }, finger, *near))
     }
+
+    /// The lines he can point along at all, for the camera sees no hand beyond its picture: with
+    /// the finger at its left and upper edge as he sees them, and at the right and lower one.
+    /// `hand`: how large that is.
+    pub fn ends(&self, hand: f32, size: Vec2, turn: Turn) -> Option<[Vec2; 2]> {
+        let (eyes, near) = (self.eyes?, self.near?);
+        let (at, scale) = turn.back(eyes.at, eyes.scale);
+        // (The palm hangs below the finger.)
+        let edge = |x: f32, y: f32| line(Eyes { at, scale }, turn.back(pos2(x, y), scale).0, near);
+        let side = (hand * 0.8).min(size.x * 0.2);
+        Some([edge(size.x - side, hand * 0.3), edge(side, size.y - (hand * 1.2).min(size.y * 0.3))])
+    }
 }
 
 /// Where the line from his eyes over `finger` ends on the plane the camera stands in, seen from
@@ -145,6 +157,85 @@ pub struct Aim {
     /// The last clicks lay so far off.
     #[serde(skip)]
     late: Vec<Vec2>,
+}
+
+/// What lies beyond the edge of the camera's picture, where no hand is seen. On the main screen
+/// the pointer goes where he points, and no farther than it takes to get to its edges. While the
+/// hand stands at an edge of the picture the pointer runs on, to the screens out there, and it
+/// is back with the finger once it stands on the main screen again.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Reach {
+    /// The middle of the main screen, and how far its edges are from there.
+    from: Vec2,
+    edge: Vec2,
+    /// To the left, to the right, up and down: how far the finger gets as he was shown it, and
+    /// how many times as far the main screen goes, and all of them.
+    gets: [f32; 4],
+    main: [f32; 4],
+    all: [f32; 4],
+    /// How far the pointer has run on (0 to 1).
+    run: [f32; 4],
+    at: u64,
+}
+
+impl Reach {
+    pub const NONE: Self = Self { from: Vec2::ZERO, edge: Vec2::ZERO, gets: [1.; 4], main: [1.; 4], all: [1.; 4], run: [0.; 4], at: 0 };
+    /// So long the pointer takes from the edge of the main screen to that of the last one, and
+    /// back (ms).
+    const RUNS: f32 = 900.;
+    const COMES: f32 = 300.;
+
+    /// Which two ways that is, and how far.
+    fn sides(way: Vec2) -> [(usize, f32); 2] {
+        [(usize::from(way.x > 0.), way.x.abs()), (2 + usize::from(way.y > 0.), way.y.abs())]
+    }
+
+    /// How many times as far the pointer goes on that way. (On the main screen it is the last
+    /// bit to the edge that goes farther: about the middle he points as he was shown.)
+    fn times(&self, way: Vec2) -> Vec2 {
+        let [x, y] = Self::sides(way).map(|(i, far)| {
+            let out = (far / self.gets[i]).min(1.);
+            1. + (self.main[i] - 1.) * out * out + (self.all[i] - self.main[i]) * self.run[i]
+        });
+        vec2(x, y)
+    }
+
+    fn on(&self, at: Vec2) -> Vec2 {
+        self.from + (at - self.from) * self.times(at - self.from)
+    }
+
+    /// The place he was shown for one the pointer stands at. None: it has run on to there.
+    pub fn back(&self, at: Vec2) -> Option<Vec2> {
+        let way = at - self.from;
+        let shown = (0..6).fold(way, |shown, _| way / self.times(shown));
+        Self::sides(way).iter().all(|(i, _)| self.run[*i] < 0.02).then(|| self.from + shown)
+    }
+
+    /// The finger is at `at`, by what he was shown. (`new` counts slowly: the pointer does not
+    /// move because he sits back.)
+    pub fn follow(&mut self, now: u64, new: Self, at: Vec2) {
+        let gone = now.saturating_sub(std::mem::replace(&mut self.at, now));
+        if gone > 1000 || (new.from, new.edge) != (self.from, self.edge) {
+            *self = Self { at: now, ..new };
+            return;
+        }
+        let gone = gone as f32;
+        for (old, new) in [(&mut self.gets, new.gets), (&mut self.main, new.main), (&mut self.all, new.all)] {
+            old.iter_mut().zip(new).for_each(|(old, new)| *old += (new - *old) * (1. - (-gone / 2500.).exp()));
+        }
+        // The pointer runs on where the main screen ends and the finger can go no farther, and
+        // comes back once it stands on the main screen again: there it is where he points. (Up
+        // and down only beside the main screen: nothing stands above it or below.)
+        let stands = self.on(at) - self.from;
+        let beside = stands.x.abs() > self.edge.x - 4.;
+        for (i, way) in Self::sides(at - self.from) {
+            let out = beside && (i < 2 || stands.y.abs() > self.edge.y - 4.);
+            let by = if !out { -gone / Self::COMES } else if way > self.gets[i] * 0.9 { gone / Self::RUNS } else { 0. };
+            self.run[i] = (self.run[i] + by).clamp(0., 1.);
+            // (The way opposite is none any more.)
+            self.run[i ^ 1] = 0.;
+        }
+    }
 }
 
 /// Clicks he remembers, and how near to one another two of them are the same place.
@@ -360,7 +451,7 @@ impl Map {
         if det.abs() < 1e-3 { Vec2::ZERO } else { vec2(by.x * self.y.y - by.y * self.y.x, by.y * self.x.x - by.x * self.x.y) / det }
     }
 
-    fn free(&self, line: Vec2) -> Vec2 {
+    pub fn free(&self, line: Vec2) -> Vec2 {
         let at = self.straight(line) + self.shift;
         let (mut off, mut all) = (Vec2::ZERO, 0.1);
         for (there, by, weight) in &self.off {
@@ -371,8 +462,24 @@ impl Map {
     }
 
     /// Where on the screens the line ends, or the place on them nearest to it.
-    pub fn at(&self, line: Vec2) -> Vec2 {
-        self.within(self.free(line))
+    pub fn at(&self, line: Vec2, reach: &Reach) -> Vec2 {
+        self.within(reach.on(self.free(line)))
+    }
+
+    /// How much farther than he was shown the pointer has to go to get to every edge, while the
+    /// camera sees the finger between the lines `ends`.
+    pub fn reach(&self, main: &Monitor, [first, last]: [Vec2; 2]) -> Reach {
+        let (main, all) = (rect(main), self.screens.iter().fold(Rect::NOTHING, |all, screen| all.union(*screen)));
+        let (from, edge) = (main.center().to_vec2(), main.size() / 2.);
+        let middle = self.back(from - self.from - self.shift);
+        let to = |x: f32, y: f32| self.free(vec2(x, y)) - from;
+        let gets = [-to(first.x, middle.y).x, to(last.x, middle.y).x, -to(middle.x, first.y).y, to(middle.x, last.y).y].map(|gets| gets.max(1.));
+        let times = |edges: Rect, least: [f32; 4], most: f32| -> [f32; 4] {
+            let needs = [from.x - edges.left(), edges.right() - from.x, from.y - edges.top(), edges.bottom() - from.y];
+            std::array::from_fn(|i| (needs[i] / gets[i]).clamp(least[i], most))
+        };
+        let main = times(main, [1.; 4], 2.);
+        Reach { from, edge, gets, main, all: times(all, main, 5.), ..Reach::NONE }
     }
 
     /// The same place, or the one on a screen nearest to it.
@@ -390,17 +497,20 @@ impl Map {
 }
 
 /// How long he points at a ring until it closes, how steadily (centimetres), and how long a ring
-/// waits for him: the first one, and each after it.
+/// waits for him: the first one, each after it, and one where the camera sees no hand of his.
 const HOLDS: u64 = 650;
 const STEADY: f32 = 2.2;
 const WAITS: [u64; 2] = [30_000, 12_000];
+const UNSEEN: u64 = 6_000;
 
 /// Sir shows him where his screens are: he points at one ring after the other.
 pub struct Rings {
     rings: Vec<(String, [f32; 2])>,
-    /// Which one stands there, and how many in a row were left out before it.
+    /// Which one stands there, how many in a row were left out before it, and when a hand was
+    /// there last.
     next: usize,
     missed: usize,
+    hand: u64,
     known: Vec<Pair>,
     /// The line of late, while a finger points.
     late: Vec<(u64, Vec2)>,
@@ -429,7 +539,7 @@ impl Rings {
             let corners = [[0.12, 0.14], [0.88, 0.14], [0.88, 0.86], [0.12, 0.86]];
             m.primary.then_some([0.5, 0.5]).into_iter().chain(corners).map(|at| (m.name.clone(), at))
         });
-        Self { rings: rings.collect(), next: 0, missed: 0, known: Vec::new(), late: Vec::new(), last: (now, None) }
+        Self { rings: rings.collect(), next: 0, missed: 0, hand: now, known: Vec::new(), late: Vec::new(), last: (now, None) }
     }
 
     /// The ring he is to point at: its screen, the part of it, and how far it has closed (0 to 1).
@@ -444,22 +554,31 @@ impl Rings {
         (self.next, self.rings.len())
     }
 
-    /// The next ring, or the end: after the last one, and when he left three in a row out.
+    /// How many he was not shown: the camera saw no finger there.
+    pub fn left_out(&self) -> usize {
+        self.next - self.known.len()
+    }
+
+    /// The next ring, or the end: after the last one, and when he left four in a row out.
     fn on(&mut self, now: u64, shown: Shown) -> Shown {
         self.next += 1;
         self.late.clear();
         self.last.0 = now;
-        match (self.next == self.rings.len() || self.missed >= 3, self.known.len() >= 4) {
+        match (self.next == self.rings.len() || self.missed >= 4, self.known.len() >= 4) {
             (false, _) => shown,
             (true, true) => Shown::Done,
             (true, false) => Shown::GaveUp,
         }
     }
 
-    /// `line`: where he points, while he points.
-    pub fn look(&mut self, now: u64, line: Option<Vec2>) -> Shown {
+    /// `line`: where he points, while he points. `here`: a hand of his is in the picture.
+    pub fn look(&mut self, now: u64, line: Option<Vec2>, here: bool) -> Shown {
+        if here {
+            self.hand = now;
+        }
         // (The camera may not see his finger there: it goes on with the next.)
-        if now.saturating_sub(self.last.0) > WAITS[usize::from(self.next > 0)] {
+        let unseen = self.next > 0 && now.saturating_sub(self.last.0.max(self.hand)) > UNSEEN;
+        if unseen || now.saturating_sub(self.last.0) > WAITS[usize::from(self.next > 0)] {
             self.missed += 1;
             return if self.next == 0 { Shown::GaveUp } else { self.on(now, Shown::Goes) };
         }
@@ -591,7 +710,7 @@ mod tests {
                 let screen = rect(screens.iter().find(|m| m.name == on).unwrap());
                 let at = screen.min.to_vec2() + Vec2::from(part) * screen.size();
                 now += 33;
-                match rings.look(now, Some(self.points(at))) {
+                match rings.look(now, Some(self.points(at)), true) {
                     Shown::Done => return rings.aim(&screens).expect("it fits together"),
                     Shown::GaveUp => panic!("he gave up after {:?}", rings.count()),
                     _ => {}
@@ -606,7 +725,7 @@ mod tests {
             for screen in screens() {
                 for i in 0..81 {
                     let at = rect(&screen).lerp_inside(vec2((i % 9) as f32 / 8., (i / 9) as f32 / 8.)).to_vec2();
-                    off.push((map.at(self.points(at)) - at).length());
+                    off.push((map.at(self.points(at), &Reach::NONE) - at).length());
                 }
             }
             off.sort_unstable_by(f32::total_cmp);
@@ -747,12 +866,12 @@ mod tests {
         let mut now = 0;
         for i in 0..60 {
             now += 33;
-            assert_eq!(rings.look(now, Some(vec2(i as f32, 0.))), Shown::Goes);
+            assert_eq!(rings.look(now, Some(vec2(i as f32, 0.)), true), Shown::Goes);
         }
         let mut stays = |rings: &mut Rings, at: Vec2| {
             (0..60).any(|_| {
                 now += 33;
-                rings.look(now, Some(at)) == Shown::Closed
+                rings.look(now, Some(at), true) == Shown::Closed
             })
         };
         assert!(stays(&mut rings, vec2(90., 10.)));
@@ -760,15 +879,91 @@ mod tests {
         assert!(!stays(&mut rings, vec2(90.5, 10.5)));
         assert!(stays(&mut rings, vec2(70., 0.)));
         assert_eq!(rings.count(), (2, 13));
-        // Nobody points: he goes on to the next ring, and after three he gives up. What little he
+        // Nobody points: he goes on to the next ring, and after four he gives up. What little he
         // was shown is no use.
-        assert_eq!([1000, 13_000, 26_000].map(|later| rings.look(now + later, None)), [Shown::Goes; 3]);
-        assert_eq!(rings.count(), (4, 13));
-        assert_eq!(rings.look(now + 39_000, None), Shown::GaveUp);
+        assert_eq!([1000, 13_000, 26_000, 39_000].map(|later| rings.look(now + later, None, true)), [Shown::Goes; 4]);
+        assert_eq!((rings.count(), rings.left_out()), ((5, 13), 3));
+        assert_eq!(rings.look(now + 52_000, None, true), Shown::GaveUp);
         assert!(rings.aim(&screens).is_none());
         // Nobody there at all: the first ring waits longer, and is the only one.
         let mut rings = Rings::new(0, &screens);
-        assert_eq!([29_000, 31_000].map(|now| rings.look(now, None)), [Shown::Goes, Shown::GaveUp]);
+        assert_eq!([29_000, 31_000].map(|now| rings.look(now, None, false)), [Shown::Goes, Shown::GaveUp]);
+        // His hand is out of the picture at one: that ring does not wait as long.
+        let mut rings = Rings::new(0, &screens);
+        let mut now = 0;
+        while rings.next == 0 {
+            now += 33;
+            rings.look(now, Some(vec2(5., 5.)), true);
+        }
+        assert_eq!([5000, 7000].map(|later| (rings.look(now + later, None, false), rings.next)), [(Shown::Goes, 1), (Shown::Goes, 2)]);
+    }
+
+    #[test]
+    fn the_finger_gets_to_every_edge_though_the_camera_does_not_see_that_far() {
+        // He points with wide ways, low before his chest: at the outer screens his hand is
+        // beyond the edge of the picture, and at their lower edge below it.
+        let (screens, size) = (screens(), vec2(1280., 720.));
+        let eyes = Eyes { at: pos2(640., 170.), scale: 10. };
+        let finger = |at: Vec2| pos2(640. - (at.x - 2360.) * 0.4, 330. + (at.y - 240.) * 0.22);
+        let seen = |at: Pos2| Rect::from_min_size(Pos2::ZERO, size).shrink(60.).contains(at);
+        let mut rings = Rings::new(0, &screens);
+        let mut now = 0;
+        loop {
+            now += 33;
+            let (on, at) = rings.ring().map(|(on, at, _)| (on.to_string(), at)).expect("a ring is left");
+            let screen = rect(screens.iter().find(|m| m.name == on).unwrap());
+            let at = finger(screen.min.to_vec2() + Vec2::from(at) * screen.size());
+            match rings.look(now, seen(at).then(|| line(eyes, at, 3.)), seen(at)) {
+                Shown::Goes | Shown::Closed => {}
+                shown => break assert_eq!(shown, Shown::Done),
+            }
+        }
+        let aim = rings.aim(&screens).unwrap();
+        assert!((5..9).contains(&aim.knows().0), "{:?}", aim.knows());
+        let map = aim.map(&screens).unwrap();
+        // As he was shown it, the outer screens are out of reach but for a strip.
+        let [left, right] = [pos2(1210., 400.), pos2(70., 400.)];
+        let free = |at: Pos2| map.free(line(eyes, at, 3.));
+        assert!(free(left).x > 700. && free(right).x < 4300.);
+        let main = crate::monitors::primary(&screens).unwrap();
+        let hand = Finger { eyes: Some(eyes), near: Some(3.), ..Finger::default() };
+        let new = map.reach(main, hand.ends(85., size, Turn::default()).unwrap());
+        let mut reach = Reach::NONE;
+        let mut now = 5000;
+        let mut points = |at: Pos2, looks: usize| {
+            for _ in 0..looks {
+                now += 33;
+                reach.follow(now, new, free(at));
+            }
+            (map.at(line(eyes, at, 3.), &reach), reach)
+        };
+        // On the main screen the pointer goes where he points, and just before an edge a little
+        // ahead: it gets there though the finger does not.
+        for (at, off) in [(vec2(2360., 960.), 60.), (vec2(1700., 500.), 60.), (vec2(3000., 1300.), 60.), (vec2(3300., 1600.), 100.)] {
+            let (stands, reach) = points(finger(at), 30);
+            assert!((stands - at).length() < off, "{at:?} {stands:?}");
+            assert!((reach.on(reach.back(at).unwrap()) - at).length() < 1.);
+        }
+        assert!(points(pos2(640., 618.), 30).0.y > 1660.);
+        // Beside the edge it stays where he points, as long as he likes (a window's X) …
+        let (stands, reach) = points(finger(vec2(3600., 300.)), 60);
+        assert!((stands - vec2(3600., 300.)).length() < 60. && reach.run == [0.; 4], "{stands:?} {reach:?}");
+        // … and at the edge of the picture it runs on, and gets to the last edge within a second …
+        let (begins, _) = points(right, 1);
+        let (goes, _) = points(right, 14);
+        let (ends, reach) = points(right, 20);
+        assert!(begins.x < 4400. && (4400. ..5900.).contains(&goes.x) && ends.x > 6150., "{begins:?} {goes:?} {ends:?}");
+        // (Nothing is learnt from a click out there.)
+        assert_eq!((reach.back(ends), reach.back(vec2(2000., 960.)).is_some()), (None, true));
+        // … and stays out there while he aims, until the hand is in the middle again.
+        assert!((4400. ..6000.).contains(&points(pos2(200., 400.), 10).0.x));
+        assert!((3650. ..4000.).contains(&points(pos2(440., 400.), 30).0.x));
+        assert!((points(finger(vec2(2360., 960.)), 12).0 - vec2(2360., 960.)).length() < 60.);
+        assert!((points(finger(vec2(3000., 1300.)), 3).0 - vec2(3000., 1300.)).length() < 60.);
+        assert!(points(left, 34).0.x < 60.);
+        // That screen goes farther up and down than the main one: there too.
+        assert!(points(pos2(1210., 622.), 34).0.y > 1860.);
+        assert!(points(finger(vec2(2360., 960.)), 12).1.run == [0.; 4]);
     }
 
     #[test]
@@ -781,7 +976,7 @@ mod tests {
             let Some((on, at, _)) = rings.ring().map(|(on, at, held)| (on.to_string(), at, held)) else { panic!("no end") };
             let screen = rect(screens.iter().find(|m| m.name == on).unwrap());
             let line = (on != "RIGHT").then(|| desk.points(screen.min.to_vec2() + vec2(at[0], at[1]) * screen.size()));
-            match rings.look(now, line) {
+            match rings.look(now, line, line.is_some()) {
                 Shown::Goes | Shown::Closed => {}
                 shown => break shown,
             }

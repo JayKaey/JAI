@@ -22,6 +22,8 @@ mod objects;
 mod reads;
 #[path = "room_remote.rs"]
 mod remote;
+#[path = "room_steer.rs"]
+mod steer;
 #[path = "room_tapo.rs"]
 mod tapo;
 #[path = "room_that.rs"]
@@ -515,6 +517,10 @@ struct Session {
     plays_on: AtomicBool,
     /// The next picture of the webcam is wanted: only then it is decoded.
     wanted: AtomicBool,
+    /// One of Sir's hands is followed in every picture (`steer`): the rest of the room can wait.
+    follows: AtomicBool,
+    /// A question about his hands is under way: they steer nothing meanwhile.
+    asked: AtomicBool,
     /// When the window last showed the pictures (milliseconds of this session).
     shown: AtomicU64,
     /// He can look: the models are loaded.
@@ -535,6 +541,26 @@ impl Session {
 
     fn frame(&self, side: usize) -> Option<Frame> {
         self.frames[side].borrow().clone().filter(|f| f.at.elapsed() < Duration::from_millis(2500))
+    }
+
+    /// The next picture of a camera, newer than `after`.
+    fn next(&self, side: usize, after: Option<Instant>, rt: &Handle) -> Option<Frame> {
+        let mut frames = self.frames[side].clone();
+        self.wanted.store(true, Ordering::Release);
+        rt.block_on(async {
+            let new = frames.wait_for(|f| f.as_ref().is_some_and(|f| after.is_none_or(|after| f.at > after) && f.at.elapsed() < Duration::from_millis(250)));
+            tokio::time::timeout(Duration::from_millis(500), new).await.ok()?.ok()?.clone()
+        })
+    }
+
+    /// The camera that sees Sir at his desk: it reads his hands.
+    fn desk(&self) -> usize {
+        if self.enabled[FRONT] { FRONT } else { ROOM }
+    }
+
+    /// Whether his hands have a say: beside a game they have none.
+    fn hands_steer(&self) -> bool {
+        crate::vram_guard::game_now().is_none() && (remote::teaching() || !self.hands_off.load(Ordering::Acquire))
     }
 
     fn is_shown(&self) -> bool {
@@ -711,6 +737,8 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
         hands_off: AtomicBool::new(setup.hands_off),
         plays_on: AtomicBool::new(setup.plays_on),
         wanted: AtomicBool::new(false),
+        follows: AtomicBool::new(false),
+        asked: AtomicBool::new(false),
         shown: AtomicU64::new(0),
         ready: AtomicBool::new(false),
         blind: AtomicBool::new(false),
@@ -859,6 +887,14 @@ pub fn preview() -> Option<Preview> {
 /// What Sir's hand is doing to the PC right now, for the card at the edge of the screen.
 pub fn doing() -> Option<Doing> {
     remote::HELD.load(Ordering::Acquire).then(|| lock(&session()?.data).doing.clone())?
+}
+
+/// The hands his desk camera sees right now, and how large its picture is.
+pub fn hands_in_view() -> (Vec<Hand>, eframe::egui::Vec2) {
+    session().map_or_else(Default::default, |session| {
+        let (data, desk) = (lock(&session.data), session.desk());
+        (data.hands[desk].clone(), data.scenes[desk].look.size)
+    })
 }
 
 pub fn reading() -> Reading {
@@ -1374,6 +1410,9 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             let steps = words::gesture(&shown).filter(|(_, rest)| rest.is_empty()).map(|(steps, _)| steps);
             let along = steps.as_ref().and_then(|steps| steps.last()).map(|last| last.way.follows());
             let does = if order.is_empty() { Deed::Nothing } else { words::deed(&order, along).ok_or("That's no order I know, Sir.")? };
+            if steps.is_none() && words::takes_hold(&shown).is_some() {
+                return Err("Your open hand is what takes hold of the PC, Sir. It can't mean anything else.".into());
+            }
             let Some(steps) = steps else {
                 if !crate::gui::windows_supported() {
                     return Err("Gestures are shown to me at the PC, Sir.".into());

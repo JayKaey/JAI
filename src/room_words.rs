@@ -6,7 +6,9 @@ use super::{
     hands::Sign,
     objects, vision, ME,
 };
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
+use std::sync::LazyLock;
 
 /// Who or what a name means: "mein Handy" is the phone.
 pub(super) fn subject(name: &str) -> &str {
@@ -109,7 +111,7 @@ fn question(s: &str) -> Option<Value> {
     // "How many fingers am I holding up?" (not how many fingers people have)
     if said.any(&["finger", "fingers", "fingern", "figures"]) {
         let counts = said.begins(&["how many", "how much", "wie viele", "wieviele", "wie viel", "wieviel", "count my fingers", "zähl meine finger", "zähle meine finger", "tell me how many", "guess how many", "can you see how many", "sag mir wie viele", "rate wie viele"]);
-        let shown = said.any(&["holding", "hold", "held", "showing", "show", "see", "up", "count", "halte", "halt", "zeige", "zeig", "siehst", "hoch", "zähl", "zähle"]) && !said.any(&["protocol", "protokoll"]);
+        let shown = said.any(&["holding", "hold", "held", "showing", "show", "see", "up", "count", "this", "these", "that", "halte", "halt", "zeige", "zeig", "siehst", "hoch", "zähl", "zähle", "das"]) && !said.any(&["protocol", "protokoll"]);
         return (counts && (shown || said.words.len() <= 3) && !(said.words.contains(&"figures") && !said.any(&["holding", "up"]))).then(|| json!({ "action": "fingers" }));
     }
     // "What am I holding up?", "what do I have in my hand?"
@@ -156,7 +158,10 @@ fn question(s: &str) -> Option<Value> {
     if said.is(&["how long have i been sitting", "how long am i sitting", "how long have i been sitting at my desk", "how long have i been sitting at my pc", "how long have i been standing", "how long have i been at my desk", "how long have i been at my pc", "how long have i been in my room", "wie lange sitze ich", "wie lange sitze ich schon", "wie lange sitz ich schon", "wie lange stehe ich schon", "wie lange bin ich schon am pc", "wie lange sitze ich schon am pc"]) {
         return recall("sitting");
     }
-    let away = said.holds(&["while i was away", "while i was gone", "while i was out", "während ich weg war", "als ich weg war"]) && said.any(&["anyone", "anybody", "someone", "somebody", "who", "jemand", "wer"]) && !said.any(&["call", "called", "write", "wrote", "message", "messaged", "text", "texted", "email", "angerufen", "geschrieben"]);
+    // (Wherever he was: "… come into my room while I was at school".)
+    let gone = said.holds(&["while i was away", "while i was gone", "while i was out", "während ich weg war", "als ich weg war"])
+        || said.holds(&["while i was ", "while i slept", "während ich ", "als ich "]) && said.any(&["room", "zimmer"]) && said.any(&["come", "came", "enter", "entered", "in", "gekommen", "reingekommen"]);
+    let away = gone && said.any(&["anyone", "anybody", "someone", "somebody", "who", "jemand", "wer"]) && !said.any(&["call", "called", "write", "wrote", "message", "messaged", "text", "texted", "email", "angerufen", "geschrieben"]);
     if away || said.is(&["was anyone in my room", "was anybody in my room", "was someone in my room", "was somebody in my room", "was anyone here", "was someone here", "was anybody here", "who was here", "who was in my room", "did anyone come in", "did someone come in", "did anyone come into my room", "was anyone in my room while i was away", "was anyone in my room while i was gone", "was someone in my room while i was away", "was someone in my room while i was gone", "was anyone here while i was away", "was anyone here while i was gone", "who was in my room while i was gone", "who was in my room while i was away", "war jemand in meinem zimmer", "war jemand hier", "war jemand da", "wer war hier", "wer war in meinem zimmer", "war jemand in meinem zimmer während ich weg war", "war jemand hier während ich weg war", "war jemand da während ich weg war"]) {
         return recall("visitors");
     }
@@ -187,10 +192,36 @@ fn question(s: &str) -> Option<Value> {
     None
 }
 
+/// "Activate the room camera", "camera off", "schalte die Kamera aus": on or off, and nothing
+/// else said.
+fn switched(said: &Said) -> Option<bool> {
+    const CAMERA: [&str; 9] = ["camera", "cameras", "webcam", "webcams", "cam", "tapo", "kamera", "kameras", "raumkamera"];
+    const ON: [&str; 14] = ["on", "start", "activate", "enable", "an", "ein", "einschalten", "anschalten", "aktivieren", "aktiviere", "aktivier", "starten", "starte", "anmachen"];
+    const OFF: [&str; 15] = ["off", "stop", "deactivate", "disable", "aus", "ausschalten", "abschalten", "ausmachen", "deaktivieren", "deaktiviere", "deaktivier", "stoppen", "stoppe", "stopp", "ab"];
+    const REST: [&str; 26] = ["turn", "switch", "shut", "put", "the", "my", "your", "our", "room", "both", "all", "back", "again", "now", "up", "mach", "mache", "schalte", "schalt", "die", "meine", "deine", "beide", "alle", "wieder", "jetzt"];
+    let camera = said.any(&CAMERA) && said.words.iter().all(|word| [&CAMERA[..], &ON, &OFF, &REST].iter().any(|list| list.contains(word)));
+    (camera && said.any(&ON) != said.any(&OFF)).then(|| said.any(&ON))
+}
+
+/// "Start watching my room", "keep an eye on it while I'm gone", "behalte mein Zimmer im Auge".
+fn watched(s: &str) -> bool {
+    static WATCHED: LazyLock<Regex> = LazyLock::new(|| {
+        let when = r"(?: (?:again|now|always|from now on|at all times|all the time|the whole time|for me|until i (?:say stop|tell you to stop)|(?:while|when) i(?:m| am) (?:gone|away|out|outside|asleep|sleeping|not here|not there|at school|at work|eating|downstairs)|while i (?:sleep|eat)))*";
+        let wann = r"(?: (?:wieder|immer|jetzt|ab jetzt|die ganze zeit|für mich|(?:während|solange|wenn) ich (?:weg|nicht da|in der schule|draußen) bin|(?:während|wenn) ich schlafe))*";
+        let mine = "(?:mich|mein zimmer|das zimmer|meinen schreibtisch|den schreibtisch)";
+        re(&format!(
+            "^(?:(?:you can|you may|you should|i want you to|i would like you to|id like you to|could you|would you|always|start|keep|begin|continue)(?: to)? )*(?:watch|watching|observe|observing|guard|monitor|monitoring|(?:keep(?:ing)? )?an eye on|keep your eyes? on|watch(?:ing)? over) (?:me|us|my room|the room|my desk|the desk|my place){when}$\
+             |^(?:(?:beobachte|bewache|überwache) {mine}|(?:behalte|behalt) {mine} im auge|hab ein auge auf {mine}|pass auf {mine} auf|schau mir(?: wieder| immer)? zu){wann}$\
+             |^(?:fang (?:wieder )?an|du kannst|du darfst|du sollst|ich will dass du) {mine}{wann}(?: zu)? (?:beobachten|beobachtest|überwachen|überwachst)$"
+        ))
+    });
+    WATCHED.is_match(s)
+}
+
 /// "Don't watch me any more", however he puts it: rather once too often than not at all.
 fn unwatched(said: &Said) -> bool {
     let english = said.holds(&["watching me", "watch me", "observing me", "observe me", "looking at me", "look at me", "spying on me", "spy on me", "filming me", "film me", "watching my room", "watch my room", "observing my room", "observe my room"])
-        && said.begins(&["stop", "quit", "dont", "do not", "never", "longer", "you dont need to", "you dont have to", "you do not need to", "you do not have to", "you shouldnt", "you should not", "you should stop", "you should no longer", "you can stop", "you may stop", "you may not", "you must not", "you no longer", "youre not allowed", "you are not allowed", "i dont want", "i do not want", "i no longer want", "i dont like", "i want you to stop", "i would like you to stop", "id like you to stop", "i need you to stop"])
+        && said.begins(&["stop", "quit", "dont", "do not", "not", "please not", "could you not", "could you please not", "would you not", "never", "longer", "you dont need to", "you dont have to", "you do not need to", "you do not have to", "you shouldnt", "you should not", "you should stop", "you should no longer", "you can stop", "you may stop", "you may not", "you must not", "you no longer", "youre not allowed", "you are not allowed", "i dont want", "i do not want", "i no longer want", "i dont like", "i want you to stop", "i would like you to stop", "id like you to stop", "i need you to stop"])
         && !said.holds(&["dont stop", "do not stop", "never stop", "never mind", "dont worry", "dont forget", "dont just"]);
     let german = said.holds(&["beobacht", "zuschau", "zuzuschau", "zusieh", "zuseh", "zuzuseh"])
         && said.any(&["mich", "mir", "zimmer"])
@@ -262,6 +293,12 @@ fn order(s: &str) -> Option<Value> {
             return Some(json!({ "action": "videos", "on": !off }));
         }
     }
+    if let Some(on) = switched(&said) {
+        return does(if on { "watch" } else { "stop" });
+    }
+    if watched(s) {
+        return does("watch");
+    }
     let camera = said.any(&["camera", "webcam", "cam", "kamera"]);
     if camera && !said.any(&["screen", "bildschirm", "photo", "picture"]) {
         let others = said.any(&["discord", "zoom", "teams", "obs", "browser", "programs", "apps", "programme", "programmen", "programs", "others"]);
@@ -273,7 +310,7 @@ fn order(s: &str) -> Option<Value> {
     }
     for (before, after) in [
         ("remember this person as ", ""), ("remember this face as ", ""), ("learn this face as ", ""), ("learn this person as ", ""), ("remember him as ", ""), ("remember her as ", ""), ("remember them as ", ""),
-        ("learn ", "s face"), ("remember ", "s face"), ("this is ", " remember his face"), ("this is ", " remember her face"), ("this is ", " remember their face"), ("this is ", " remember this face"),
+        ("learn ", "s face"), ("remember ", "s face"), ("this is ", " remember his face"), ("this is ", " remember her face"), ("this is ", " remember their face"), ("this is ", " remember this face"), ("this is ", " remember him"), ("this is ", " remember her"), ("this is ", " remember them"),
         ("merk dir diese person als ", ""), ("merke dir diese person als ", ""), ("merk dir dieses gesicht als ", ""), ("merk dir das gesicht von ", ""), ("lern das gesicht von ", ""),
         ("das ist ", " merk dir sein gesicht"), ("das ist ", " merk dir ihr gesicht"), ("das ist ", " merk dir das gesicht"),
     ] {
@@ -301,21 +338,17 @@ fn order(s: &str) -> Option<Value> {
     let action = match s {
         "open room camera" | "open the room camera" | "open camera setup" | "open room camera settings" | "open the camera settings" | "open camera settings" | "set up the camera" | "set up my camera" | "open tapo settings"
         | "öffne die raumkamera" | "öffne die kameraeinstellungen" | "kamera einrichten" => "setup",
-        "start watching" | "start watching me" | "i want you to watch me" | "i want you to watch" | "turn on the camera" | "turn the camera on" | "turn on my camera" | "turn on my webcam" | "turn on the webcam" | "kamera an" | "mach die kamera an" | "start watching me again" | "start watching again" | "watch me" | "watch me again" | "keep watching" | "keep watching me" | "keep watching me at all times" | "watch me at all times" | "watch me all the time" | "always watch me" | "always watch"
-        | "you can watch" | "you can watch me" | "you can watch me again" | "you can watch again" | "you may watch me again" | "you can start watching" | "you can start watching me" | "you can start watching me again" | "you can look again" | "you can observe me" | "you can observe me again" | "observe me" | "observe me again" | "observe the room"
-        | "start observing" | "start observing me" | "start observing me again" | "keep an eye on me" | "keep your eyes on me" | "open your eyes" | "watch the room" | "watch over my room" | "start watching the room" | "watch my room" | "start the room camera"
-        | "turn on the room camera" | "turn the room camera on" | "turn on room camera" | "start the tapo camera" | "beobachte das zimmer" | "beobachte mein zimmer" | "beobachte mich" | "beobachte mich wieder" | "beobachte mich immer" | "beobachte mich die ganze zeit" | "du kannst mich wieder beobachten" | "du darfst mich wieder beobachten" | "du darfst mich beobachten" | "schau mir wieder zu" | "schau mir zu"
-        | "schau wieder" | "augen auf" | "öffne deine augen" | "mach die augen auf" | "fang an zu beobachten" | "starte die raumkamera" => "watch",
-        "stop watching" | "turn off the camera" | "turn the camera off" | "turn off my camera" | "turn off my webcam" | "turn off the webcam" | "mach die kamera aus" | "stop watching the room" | "stop the room camera" | "turn off the room camera" | "turn the room camera off" | "turn off room camera" | "stop both cameras" | "stop the cameras" | "stop all cameras"
-        | "dont watch" | "you can stop watching" | "stop observing" | "stop observing the room" | "stop spying" | "look away" | "close your eyes" | "shut your eyes" | "give me some privacy" | "give me privacy" | "i want privacy" | "i need privacy" | "i need some privacy"
-        | "hör auf zu beobachten" | "hoer auf zu beobachten" | "schau mir nicht zu" | "schau mir nicht mehr zu" | "schau mich nicht an" | "schau mich nicht mehr an" | "schau weg" | "guck weg" | "augen zu" | "mach die augen zu" | "schließ die augen" | "schließe deine augen" | "stoppe die raumkamera" | "kamera aus" => "stop",
+        "start watching" | "i want you to watch" | "start watching again" | "keep watching" | "keep watching while im gone" | "keep watching while im away" | "always watch" | "you can watch" | "you can watch again" | "you can start watching" | "you can look again" | "start observing" | "open your eyes"
+        | "schau wieder" | "augen auf" | "öffne deine augen" | "mach die augen auf" | "fang an zu beobachten" => "watch",
+        "stop watching" | "stop watching the room" | "stop watching my desk" | "dont watch" | "dont look" | "you can stop watching" | "stop observing" | "stop observing the room" | "stop spying" | "look away" | "close your eyes" | "shut your eyes" | "give me some privacy" | "give me privacy" | "i want privacy" | "i need privacy" | "i need some privacy"
+        | "hör auf zu beobachten" | "hoer auf zu beobachten" | "schau mir nicht zu" | "schau mir nicht mehr zu" | "schau mich nicht an" | "schau mich nicht mehr an" | "schau weg" | "guck weg" | "augen zu" | "mach die augen zu" | "schließ die augen" | "schließe deine augen" => "stop",
         "show the camera preview" | "show my camera feed" | "show me my camera feed" | "show the camera feed" | "show the room camera" | "show me the room camera" | "show my room camera" | "show me my room camera" | "show me your room camera" | "open your camera" | "show your camera" | "show me your camera" | "öffne deine kamera" | "zeig mir deine kamera" | "show the tapo camera" | "show tapo" | "show me what you see" | "show me what you can see" | "show what you see"
         | "zeig mir die kamera" | "zeig die raumkamera" | "zeig mir was du siehst" => "preview",
         "hide the camera preview" | "hide camera preview" | "close your camera" | "hide your camera" | "schließ deine kamera" | "hide the room camera" | "minimize the camera" | "close the room camera" | "close room camera" | "kamera ausblenden" | "schließ die raumkamera" => "hide",
         "forget object locations" | "clear object locations" | "forget where you saw things" | "vergiss die objektpositionen" => "clear_locations",
         "forget what you saw" | "forget what you have seen" | "forget everything you saw" | "delete what you saw" | "clear your camera memory" | "vergiss was du gesehen hast" => "forget",
         "stop following" | "stop following me" | "stop tracking" | "stop highlighting" | "remove the box" | "stop moving the camera" | "stop looking" | "stop the search" | "folge mir nicht mehr" | "kamera anhalten" => "manual",
-        "are you watching" | "are you watching me" | "are you still watching" | "are you still watching me" | "are you observing me" | "room camera status" | "camera status" | "beobachtest du mich" | "beobachtest du mich noch" | "schaust du mir zu" => "status",
+        "are you watching" | "are you watching me" | "are you still watching" | "are you still watching me" | "are you observing me" | "room camera status" | "camera status" | "is the room camera on" | "beobachtest du mich" | "beobachtest du mich noch" | "schaust du mir zu" => "status",
         "show both cameras" | "show me my cameras" | "show me my camera feeds" | "show my cameras" | "zeig mir meine kameras" | "zeig mir beide kameras" => {
             return Some(json!({ "action": "preview", "overview": true }));
         }
@@ -427,7 +460,7 @@ fn step<'a>(s: &'a str, before: Option<&Step>) -> Option<(Step, &'a str)> {
         (Word::Shows, None) => Way::Still,
         _ => return None,
     };
-    let palm = matches!(way, Way::Left | Way::Right | Way::Up | Way::Down).then_some(Sign::Palm);
+    let palm = (hand || way != Way::Still).then_some(Sign::Palm);
     let other = if both { None } else { same.filter(|_| sign.is_none()).and_then(|step| step.other) };
     let hand = sign.or(same.map(|step| step.hand)).or(palm)?;
     Some((Step { other: both.then_some(hand).or(other), ..Step::new(hand, way) }, end))
@@ -444,7 +477,14 @@ pub(super) fn gesture(s: &str) -> Option<(Vec<Step>, &str)> {
         rest = after;
     }
     // (The open hand alone takes hold of the PC.)
-    (steps != [Step::new(Sign::Palm, Way::Still)]).then_some((steps, rest))
+    (steps != [PALM]).then_some((steps, rest))
+}
+
+const PALM: Step = Step::new(Sign::Palm, Way::Still);
+
+/// "I hold up my hand": how he takes hold of the PC, and what he says after it.
+pub(super) fn takes_hold(s: &str) -> Option<&str> {
+    Some(s).filter(|s| s.starts_with("i ") || s.starts_with("ich ")).and_then(|s| step(s, None)).filter(|(step, _)| *step == PALM).map(|(_, rest)| rest)
 }
 
 /// What a gesture is to do, in his words: something it does by itself, or an order of his that he
@@ -509,10 +549,17 @@ fn taught(s: &str) -> Option<Value> {
     const WHEN: [&str; 12] = ["every time that ", "every time ", "each time ", "as soon as ", "whenever ", "when ", "if ", "jedes mal wenn ", "immer wenn ", "wenn ", "sobald ", "falls "];
     /// The gesture in his words (None: he is about to show it) and what he says after it.
     fn read(said: &str) -> Option<(Option<&str>, &str)> {
-        match gesture(said) {
-            Some((_, rest)) => Some((Some(said[..said.len() - rest.len()].trim_end()), rest)),
+        // (The open hand too, though it can mean nothing else: he is told so.)
+        match gesture(said).map(|(_, rest)| rest).or_else(|| takes_hold(said)) {
+            Some(rest) => Some((Some(said[..said.len() - rest.len()].trim_end()), rest)),
             None => shown(said).map(|rest| (None, rest)),
         }
+    }
+    // "Change the fist gesture to pause the music."
+    static CHANGED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:change|set|switch|make|let) (?:the |my )?(.+?) (?:gesture|sign) (?:to |do )?(.+)$"));
+    if let Some(c) = CHANGED.captures(s) {
+        let shows = if step(&c[1], None).is_some() { "" } else { "show " };
+        return taught(&format!("when i {shows}{} {}", &c[1], &c[2]));
     }
     let (said, mut order) = match WHEN.iter().find_map(|when| s.strip_prefix(when)) {
         Some(said) => read(said)?,
@@ -569,8 +616,10 @@ fn target(s: &str) -> Option<Value> {
     if let Some(target) = ["show me my ", "zeig mir meine ", "zeig mir meinen ", "zeig mir mein "].iter().find_map(|p| s.strip_prefix(p)).map(subject).filter(|target| LYING.contains(target)) {
         return Some(json!({"action":"locate","target":target}));
     }
+    let turned = ["look ", "pan ", "tilt ", "move the camera ", "turn the camera ", "point the camera ", "camera "].iter().find_map(|p| s.strip_prefix(p));
+    let turned = turned.map(|way| ["a little bit ", "a little ", "a bit ", "more ", "to the "].iter().fold(way, |way, small| way.strip_prefix(small).unwrap_or(way)));
     for (direction, german) in [("left", "links"), ("right", "rechts"), ("up", "oben"), ("down", "unten")] {
-        if ["look ", "pan ", "tilt ", "move the camera ", "turn the camera ", "point the camera ", "look to the ", "camera "].iter().any(|p| s.strip_prefix(p) == Some(direction))
+        if turned == Some(direction)
             || ["schau nach ", "schaue nach ", "kamera nach ", "schwenke die kamera nach "].iter().any(|p| s.strip_prefix(p) == Some(german))
         {
             return Some(json!({"action":"aim","target":direction}));
@@ -578,7 +627,7 @@ fn target(s: &str) -> Option<Value> {
     }
     for (prefix, action) in [("follow ", "follow"), ("track ", "follow"), ("folge ", "follow"), ("verfolge ", "follow"), ("look for ", "find"), ("find ", "find"), ("suche ", "find"), ("finde ", "find")] {
         let Some(name) = s.strip_prefix(prefix) else { continue };
-        let name = name.strip_suffix(" live").unwrap_or(name);
+        let name = [" live", " around the room", " around"].iter().find_map(|tail| name.strip_suffix(tail)).unwrap_or(name);
         let explicit = name.strip_suffix(" with the camera").or_else(|| name.strip_suffix(" in the room")).or_else(|| name.strip_suffix(" mit der kamera"));
         let target = subject(explicit.unwrap_or(name));
         let person = target.strip_prefix("person ").is_some_and(|n| n.parse::<u32>().is_ok());

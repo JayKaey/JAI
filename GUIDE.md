@@ -1208,6 +1208,11 @@ If something would be cut short he says so: "Sir, a download is still running. S
 regardless?" "No, when it's done" is an answer: he waits for the download (or the build) and then
 shuts down.
 
+"Turn off the screens" ("schalte die Bildschirme aus") makes all your monitors dark while the PC
+goes on, now or at a time: "in ten minutes", "when the film is over". Moving the mouse or pressing a
+key brings them back, and so does "turn the screens back on". The desktop has one switch for all of
+them, so when you name a single monitor he asks whether all should go dark.
+
 ### When this is done, do that
 
 An order can wait for something to happen instead of a time, said before it or behind it:
@@ -2142,8 +2147,10 @@ Without taking hold first, the open hand silences him while he speaks, and a thu
 answers a question of his. Every other sign that no resting hand makes works without it too: the
 peace sign, three or four fingers, the little finger, the OK sign, the horns and a phone hand.
 
-While a hand steers he reads it in every picture the webcam sends. He weighs a few of them before he
-acts, so one bad picture does nothing, and a clear sign counts within a tenth of a second.
+While a hand steers he reads it in every picture the webcam sends, whatever else he looks at
+meanwhile: a second hand, your face, the room. A hand he loses he looks for at once, first where it
+was and about your head, then to both sides. He weighs a few pictures before he acts, so one bad
+picture does nothing, and a clear sign counts within a tenth of a second.
 
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
@@ -2190,8 +2197,13 @@ At first the pointer goes as far as your hand goes. Show him your screens once, 
 your fingertip is, on every one of them: “Calibrate my hand”, “learn where my screens are”
 (“Kalibriere meine Hand”) or **Show my screens** on the page of your gestures. A ring stands on one
 screen after the other. Hold your fingertip over it, as you see it, until it closes: five rings on
-the main screen, four on each of the others, about half a minute for three. A ring your finger
-can't be seen for is left out after a while, and he goes on with the next.
+the main screen, four on each of the others, about half a minute for three.
+
+Beside the ring a small frame shows your hand as the camera sees it, as in a mirror. When your hand
+is out of that frame he can't see it, and he goes on with the next ring after a few seconds. The
+screens you could not point at are not lost: hold your hand at the edge of the camera's picture, and
+the pointer runs on to them by itself. It is back under your fingertip as soon as your hand is in the
+middle again. On the main screen it always goes just where you point.
 
 - **A quick move** puts the pointer where you point. **A slow one** goes on from there at half the
   speed of your finger, to aim. A pinch without pointing first takes the window your finger is over.

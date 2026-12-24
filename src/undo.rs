@@ -53,7 +53,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "control_audio_mixer" => matches!(action, "set_master" | "change_master" | "mute_master" | "unmute_master" | "set_app" | "set_apps" | "change_app" | "mute_app" | "unmute_app" | "mute_others" | "quiet" | "loud" | "match_app" | "set_all_apps" | "no_sound" | "load_mix"),
         "media_and_volume_control" => matches!(action, "set_volume" | "volume_up" | "volume_down" | "mute" | "unmute"),
         "control_music" => matches!(action, "pause" | "stop_all" | "resume"),
-        "monitor_brightness" => matches!(action, "set" | "step"),
+        "monitor_brightness" => matches!(action, "set" | "step" | "off"),
         "subtitle_place" => action == "set",
         "take_dictation" => action == "start",
         "hud_board" => matches!(action, "close" | "close_board"),
@@ -213,6 +213,10 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.done = "the board is back";
         }
         // The kit (2026-11-13): what it changed is taken back by its own tools.
+        ("monitor_brightness", "off") => {
+            step.calls.push(("monitor_brightness", json!({ "action": "on", "monitors": "all" })));
+            step.done = "the screens are on again";
+        }
         ("monitor_brightness", "set" | "step") => {
             step.calls.push(("monitor_brightness", json!({ "action": "back" })));
             step.done = "the monitors are as bright as they were";
@@ -525,6 +529,7 @@ mod tests {
         assert_eq!(back("type_snippet", json!({"action": "save", "name": "address"})).map(|(calls, _)| calls), Some(vec![("type_snippet", json!({"action": "delete", "name": "address"}))]));
         // Looking takes nothing back, nor does typing.
         assert_eq!(back("notebook", json!({"action": "show"})), None);
+        assert_eq!(back("monitor_brightness", json!({"action": "off", "monitors": "all"})), Some((vec![("monitor_brightness", json!({"action": "on", "monitors": "all"}))], "the screens are on again")));
         assert_eq!(back("monitor_brightness", json!({"action": "status"})), None);
         assert_eq!(back("type_snippet", json!({"action": "type", "name": "address"})), None);
         // Guest mode and tonight's night mode are requests of the moment.

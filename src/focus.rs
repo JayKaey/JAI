@@ -244,6 +244,12 @@ impl FocusTracker {
         self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(OFFER_TTL)))
     }
 
+    /// He has only just asked: a plain yes or no in the next moments answers that, with his name
+    /// or without.
+    pub fn just_asked(&self) -> bool {
+        self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(Duration::from_secs(20))))
+    }
+
     pub fn clear_offer(&self) {
         self.write(|s| s.offer = None);
     }

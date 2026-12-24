@@ -2056,7 +2056,9 @@ impl Jai {
         // He asked "Did you mean …?" (`ask_first`) or offers the orders he does know
         // (`did_you_mean`), and Sir answers ("yes", "no", "the second one"): the answer is
         // his to hear, with or without his name in it.
-        if his && (crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text)) {
+        // ("Shall I …?" is such a question for the next moments.)
+        let offered = || self.tools().focus.just_asked() && (crate::intents::is_affirmation(&transcript.text) || crate::intents::is_negation(&transcript.text));
+        if his && (crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text) || offered()) {
             info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
             crate::hud_lines::settled(&transcript.text);
             self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("answer".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });

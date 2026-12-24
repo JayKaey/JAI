@@ -8,7 +8,11 @@ use ort::{
     session::{Session, SessionOutputs},
     value::Tensor,
 };
-use std::{borrow::Cow, path::Path, sync::LazyLock};
+use std::{
+    borrow::Cow,
+    path::Path,
+    sync::{Arc, LazyLock, Mutex},
+};
 
 /// Where a model lies on Hugging Face (one fixed version), its file here, its size and its
 /// SHA-256.
@@ -192,7 +196,7 @@ pub(super) struct Found {
 
 /// A hand he follows: where it was, which way it went, and in how many looks he has not seen it.
 #[derive(Clone, Copy)]
-struct Held {
+pub(super) struct Held {
     place: Place,
     way: Vec2,
     lost: u8,
@@ -206,15 +210,24 @@ const LOST: u8 = 6;
 
 /// A square of the picture about something, turned so that it stands upright.
 #[derive(Clone, Copy, Debug)]
-struct Place {
+pub(super) struct Place {
     centre: Pos2,
     up: Vec2,
     span: f32,
 }
 
 impl Place {
-    fn upright(centre: Pos2, span: f32) -> Self {
+    pub(super) fn upright(centre: Pos2, span: f32) -> Self {
         Self { centre, up: vec2(0., -1.), span }
+    }
+
+    /// All of a picture.
+    pub(super) fn whole(size: Vec2) -> Self {
+        Self::upright((size * 0.5).to_pos2(), size.max_elem())
+    }
+
+    pub(super) fn rect(&self) -> Rect {
+        Rect::from_center_size(self.centre, Vec2::splat(self.span))
     }
 
     fn near(&self, other: &Self) -> bool {
@@ -233,10 +246,20 @@ pub(super) struct Engine {
     faces: Session,
     identity: Session,
     pose: Session,
+    things: Session,
+    /// (The thread that follows Sir's hand reads with them as well.)
+    pub(super) hands: Arc<Mutex<HandNets>>,
+}
+
+/// What finds and reads hands.
+pub(super) struct HandNets {
     palms: Session,
     hand: Session,
-    things: Session,
 }
+
+/// The hands read in a picture, and where each is.
+#[derive(Default)]
+struct Read(Vec<Hand>, Vec<Held>);
 
 struct Proposal {
     score: f32,
@@ -460,11 +483,20 @@ fn hand(net: &mut Session, image: &ColorImage, place: Place, least: f32) -> ort:
     }
     let points: [Pos2; 21] = std::array::from_fn(|i| crop.at(flat[i * 3], flat[i * 3 + 1]));
     let solid = std::array::from_fn(|i| [solid[i * 3], solid[i * 3 + 1], solid[i * 3 + 2]]);
-    let up = (points[9] - points[0]).normalized();
     let hand = Hand::read(points, &solid, right > 0.5);
-    let reach = Rect::from_points(&points);
-    let span = reach.size().max_elem().max(points[9].distance(points[0]) * 2.) * 1.7;
-    Ok(up.is_finite().then_some((hand, Place { centre: reach.center() + up * span * 0.04, up, span })))
+    // Where to look next is measured along the hand, by the wrist, the palm and the fingers' lower
+    // joints: measured by the finger tips, it grew and shrank with every finger he moved until the
+    // hand was lost.
+    let [wrist, first, middle, ring] = [0, 5, 9, 13].map(|i| points[i].to_vec2());
+    let up = (((first + ring) * 0.5 + middle) * 0.5 - wrist).normalized();
+    let side = vec2(-up.y, up.x);
+    let mut reach = Rect::NOTHING;
+    for i in [0, 1, 2, 3, 5, 6, 9, 10, 13, 14, 17, 18] {
+        let point = points[i].to_vec2();
+        reach.extend_with(pos2(point.dot(side), point.dot(up)));
+    }
+    let centre = (side * reach.center().x + up * (reach.center().y + reach.height() * 0.1)).to_pos2();
+    Ok(up.is_finite().then_some((hand, Place { centre, up, span: reach.size().max_elem() * 2.15 })))
 }
 
 /// The body at `place`, and where to look for it next time. None: there is none.
@@ -490,14 +522,8 @@ impl Engine {
         let open = |i: usize| -> ort::Result<Session> {
             crate::config::lean(Session::builder(env)?).with_intra_threads(1).unwrap_or_else(|e| e.recover()).commit_from_file(dir.join(MODELS[i].1))
         };
-        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, palms: open(4)?, hand: open(5)?, things: open(6)? })
-    }
-
-    /// The hands he is following and nothing else: 4 ms each, so a hand that steers is read in
-    /// every picture. They are looked for again (among `people`) once none is left, and with
-    /// `both` while there is only one.
-    pub(super) fn follow(&mut self, image: &ColorImage, people: &[Person], both: bool, found: &mut Found) -> ort::Result<Vec<Hand>> {
-        self.hands(image, people, if both { 2 } else { 1 }, false, &mut found.hands)
+        let hands = HandNets { palms: open(4)?, hand: open(5)? };
+        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, hands: Arc::new(Mutex::new(hands)) })
     }
 
     /// The faces alone, while a hand steers: they take less than the time to the next picture.
@@ -555,57 +581,20 @@ impl Engine {
                 found.bodies.push(next);
             }
         }
-        let hands = match want.hands {
-            Hands::None => Vec::new(),
-            Hands::Near => self.hands(image, &seen, 2, false, &mut found.hands)?,
-            Hands::All => self.hands(image, &seen, 4, true, &mut found.hands)?,
+        // (In the whole picture a hand across the room is too small to be found: of 98 raised ones
+        // 21, about the head 50 of the 50 whose face he saw. It is searched as well when all are
+        // asked for, or nobody is there but perhaps a hand held into the camera.)
+        let mut about: Vec<Place> = seen.iter().take(3).map(Person::reach).collect();
+        if want.hands == Hands::All || about.is_empty() {
+            about.push(Place::whole(size));
+        }
+        let most = match want.hands {
+            Hands::None => 0,
+            Hands::Near => 2,
+            Hands::All => 4,
         };
+        let hands = if most == 0 { Vec::new() } else { super::lock(&self.hands).read(image, &mut found.hands, &about, |hands| hands.len() >= most)? };
         Ok(Look { size, people: seen, hands, dark: false })
-    }
-
-    /// The hands: those of the last look where they were or where they went on to, then, up to
-    /// `most`, what else shows itself about each head. (In the whole picture a hand across the
-    /// room is too small to be found: of 98 raised ones 21, about the head 50 of the 50 whose
-    /// face he saw.) The whole picture as well when `all` are asked for, or nobody is there but
-    /// perhaps a hand held into the camera.
-    fn hands(&mut self, image: &ColorImage, people: &[Person], most: usize, all: bool, known: &mut Vec<Held>) -> ort::Result<Vec<Hand>> {
-        let (mut read, mut lost) = (Vec::new(), Vec::new());
-        for held in std::mem::take(known) {
-            let on = Place { centre: held.place.centre + held.way, ..held.place };
-            let went = held.way.length() > held.place.span * 0.08;
-            if !self.hand(image, held.place, KNOWN, &mut read)? && !(went && self.hand(image, on, KNOWN, &mut read)?) && held.lost < LOST {
-                lost.push(Held { lost: held.lost + 1, ..held });
-            }
-        }
-        let size = vec2(image.width() as f32, image.height() as f32);
-        let mut about: Vec<Place> = people.iter().take(3).map(Person::reach).collect();
-        if all || about.is_empty() {
-            about.push(Place::upright((size * 0.5).to_pos2(), size.max_elem()));
-        }
-        for place in about {
-            if read.len() < most {
-                for palm in palms(&mut self.palms, image, place)? {
-                    self.hand(image, palm, NEW, &mut read)?;
-                }
-            }
-        }
-        lost.retain(|held| !read.iter().any(|(_, new): &(Hand, Held)| new.place.near(&held.place)));
-        let (hands, places): (Vec<Hand>, Vec<Held>) = read.into_iter().unzip();
-        *known = places;
-        known.append(&mut lost);
-        Ok(hands)
-    }
-
-    /// Reads the hand at `place`, unless it is one he has `read` already. Whether there is one.
-    fn hand(&mut self, image: &ColorImage, place: Place, least: f32, read: &mut Vec<(Hand, Held)>) -> ort::Result<bool> {
-        let known = |place: &Place, read: &[(Hand, Held)]| read.iter().any(|(_, held)| held.place.near(place));
-        if read.len() < 4 && !known(&place, read) {
-            let Some((hand, next)) = hand(&mut self.hand, image, place, least)? else { return Ok(false) };
-            if !known(&next, read) {
-                read.push((hand, Held { place: next, way: next.centre - place.centre, lost: 0 }));
-            }
-        }
-        Ok(true)
     }
 
     /// The things in this part of the picture.
@@ -650,6 +639,47 @@ impl Engine {
     }
 }
 
+impl HandNets {
+    /// The hands he has `known`, each where it was or where it went on to (4 ms each: one that
+    /// steers is read in every picture), then those that show themselves in `places` (9 ms each),
+    /// until these are `enough`.
+    pub(super) fn read(&mut self, image: &ColorImage, known: &mut Vec<Held>, places: &[Place], enough: impl Fn(&[Hand]) -> bool) -> ort::Result<Vec<Hand>> {
+        let (mut read, mut lost) = (Read::default(), Vec::new());
+        for held in std::mem::take(known) {
+            let on = Place { centre: held.place.centre + held.way, ..held.place };
+            let went = held.way.length() > held.place.span * 0.08;
+            if !self.hand(image, held.place, KNOWN, &mut read)? && !(went && self.hand(image, on, KNOWN, &mut read)?) && held.lost < LOST {
+                lost.push(Held { lost: held.lost + 1, ..held });
+            }
+        }
+        for place in places {
+            if enough(&read.0) {
+                break;
+            }
+            for palm in palms(&mut self.palms, image, *place)? {
+                self.hand(image, palm, NEW, &mut read)?;
+            }
+        }
+        lost.retain(|held| !read.1.iter().any(|new| new.place.near(&held.place)));
+        *known = read.1;
+        known.append(&mut lost);
+        Ok(read.0)
+    }
+
+    /// Reads the hand at `place`, unless it is one he has `read` already. Whether there is one.
+    fn hand(&mut self, image: &ColorImage, place: Place, least: f32, read: &mut Read) -> ort::Result<bool> {
+        let known = |place: &Place, read: &Read| read.1.iter().any(|held| held.place.near(place));
+        if read.0.len() < 4 && !known(&place, read) {
+            let Some((hand, next)) = hand(&mut self.hand, image, place, least)? else { return Ok(false) };
+            if !known(&next, read) {
+                read.0.push(hand);
+                read.1.push(Held { place: next, way: next.centre - place.centre, lost: 0 });
+            }
+        }
+        Ok(true)
+    }
+}
+
 impl Person {
     /// Where the whole body stands, though the desk or the edge of the picture hides the lower
     /// half.
@@ -684,11 +714,19 @@ impl Person {
         self.body.as_ref().is_some_and(|body| [15, 16].into_iter().filter_map(|wrist| body.point(wrist)).any(|wrist| head.contains(wrist)))
     }
 
-    /// The part of the picture where a raised hand would be, without his head.
-    pub(super) fn beside(&self, at: Pos2) -> bool {
-        let reach = self.reach();
+    /// Where in a picture of this `size` his hands may be: about his head, and beside that on
+    /// both sides. (A square that would hang out of the picture is moved back into it.)
+    pub(super) fn around(&self, size: Vec2) -> [Place; 3] {
+        let Place { centre, span, .. } = self.reach();
+        let within = |at: f32, long: f32| if span < long { at.clamp(span / 2., long - span / 2.) } else { long / 2. };
+        [0., -0.72, 0.72].map(|by| Place::upright(pos2(within(centre.x + by * span, size.x), within(centre.y, size.y)), span))
+    }
+
+    /// Which of those places (`around`) this one belongs to. None: it is his head, or beyond them.
+    pub(super) fn beside(&self, around: &[Place; 3], at: Pos2) -> Option<usize> {
         let head = self.face.map_or(Rect::NOTHING, |face| face.expand2(face.size() * 0.3));
-        Rect::from_center_size(reach.centre, Vec2::splat(reach.span)).contains(at) && !head.contains(at)
+        let near = |i: &usize| around[*i].centre.distance_sq(at);
+        (0..3).filter(|i| around[*i].rect().contains(at) && !head.contains(at)).min_by(|a, b| near(a).total_cmp(&near(b)))
     }
 
     /// Where a raised hand would be.

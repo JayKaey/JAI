@@ -95,9 +95,74 @@ static BRIGHT_FULL: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:full|maximum|max
 static BRIGHT_STATUS: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:what(?:s|\s+is)\s+(?:the\s+|my\s+)?)?(?:monitor\s+|screen\s+)?brightness$|^how\s+bright\s+(?:are|is)\s+(?:my\s+|the\s+)?(?:monitors?|screens?)$|^wie\s+hell\s+(?:sind|ist)\s+(?:meine\s+|der\s+|die\s+)?(?:bildschirme?|monitore?)$"));
 
+static LIGHT: LazyLock<Regex> = LazyLock::new(|| {
+    let screens = r"(?P<X>(?:the\s+|my\s+|all\s+(?:the\s+|my\s+)?|den\s+|die\s+|meinen?\s+|alle\s+)?(?:left\s+|right\s+|side\s+|other\s+|second(?:ary)?\s+|main\s+|primary\s+|middle\s+|linken?\s+|rechten?\s+|anderen?\s+)?(?:(?:monitors?|screens?|displays?)(?:\s+\d)?|(?:neben|seiten|haupt)?(?:bildschirme?|monitore?)))";
+    let ways = [
+        r"(?:turn|switch|shut|power)\s+off\s+SCREENS",
+        r"(?:turn|switch|shut|power)\s+SCREENS\s+off",
+        r"SCREENS\s+(?:off|aus(?:schalten|machen)?)",
+        r"(?:put|send)\s+SCREENS\s+to\s+sleep",
+        r"(?:schalte?|mache?)\s+SCREENS\s+aus",
+        r"(?P<on1>turn|switch|power)\s+on\s+SCREENS(?:\s+again)?",
+        r"(?P<on2>turn|switch|power)\s+SCREENS\s+(?:back\s+)?on(?:\s+again)?",
+        r"SCREENS\s+(?P<on3>(?:back\s+)?on(?:\s+again)?|(?:wieder\s+)?an(?:schalten|machen)?)",
+        r"(?P<on4>wake)\s+(?:up\s+)?SCREENS",
+        r"(?P<on5>schalte?|mache?)\s+SCREENS\s+(?:wieder\s+)?an",
+    ];
+    let ways: Vec<String> = ways.iter().enumerate().map(|(i, way)| way.replace("SCREENS", &screens.replace('X', &format!("which{i}")))).collect();
+    re(&format!("^(?:{})$", ways.join("|")))
+});
+
+/// "Turn off the screens", "monitors off", "schalte die Bildschirme wieder an".
+fn light_command(s: &str) -> Option<Value> {
+    let c = LIGHT.captures(s)?;
+    let on = (1..=5).any(|i| c.name(&format!("on{i}")).is_some());
+    let which = (0..10).find_map(|i| c.name(&format!("which{i}")))?.as_str();
+    let one = ["left", "right", "link", "recht"].iter().any(|side| which.contains(side)) || Which::of(which) != Which::All;
+    Some(json!({"action": if on { "on" } else { "off" }, "monitors": if one { which } else { "all" }}))
+}
+
+/// Switches the monitors' light off or on, all of them: neither KDE nor Windows darkens one
+/// alone. They come back by themselves once Sir touches the mouse or a key.
+async fn light(on: bool, which: &str) -> Result<String, String> {
+    if !on && which != "all" && crate::monitors::list().len() > 1 {
+        return Ok(say("The monitors' light goes off for all of them or for none.", "They only go dark together, Sir. Shall I turn off all the screens?"));
+    }
+    if crate::platform::hands_off() {
+        return Err("A test session leaves Sir's monitors as they are.".to_string());
+    }
+    let state = if on { "on" } else { "off" };
+    #[cfg(not(windows))]
+    {
+        let done = crate::shell::run_helper(std::path::Path::new("kscreen-doctor"), &["--dpms", state], None, &[], std::time::Duration::from_secs(10)).await;
+        if !done.is_ok_and(|done| done.success()) {
+            return Err("KDE left the monitors as they were, Sir.".to_string());
+        }
+    }
+    #[cfg(windows)]
+    {
+        use windows::Win32::Foundation::{LPARAM, WPARAM};
+        use windows::Win32::UI::Input::KeyboardAndMouse::{mouse_event, MOUSEEVENTF_MOVE};
+        use windows::Win32::UI::WindowsAndMessaging::{SendNotifyMessageW, HWND_BROADCAST, SC_MONITORPOWER, WM_SYSCOMMAND};
+        // SAFETY: a documented broadcast without pointers, which every window hands to Windows; and
+        // a mouse that moves there and back, since Windows wakes the monitors for input alone.
+        unsafe {
+            if on {
+                [1, -1].into_iter().for_each(|by| mouse_event(MOUSEEVENTF_MOVE, by, 0, 0, 0));
+            } else {
+                SendNotifyMessageW(HWND_BROADCAST, WM_SYSCOMMAND, WPARAM(SC_MONITORPOWER as usize), LPARAM(2)).map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    Ok(say(format!("The monitors' light: {state}"), format!("Screens {state}, Sir.")))
+}
+
 /// "Brightness 40 percent", "dim the side monitors", "make the screens brighter", "how bright
 /// are my monitors".
 pub fn brightness_command(s: &str) -> Option<Value> {
+    if let Some(light) = light_command(s) {
+        return Some(light);
+    }
     if BRIGHT_STATUS.is_match(s) {
         return Some(json!({"action": "status"}));
     }
@@ -292,6 +357,9 @@ pub async fn brightness_back() -> bool {
 
 pub async fn brightness(args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("status");
+    if matches!(action, "on" | "off") {
+        return light(action == "on", args["monitors"].as_str().unwrap_or("all")).await;
+    }
     {
         if action == "back" {
             return if brightness_back().await { Ok(say("The monitors are as bright as they were.", "As it was, Sir.")) } else { Err("There is no change of brightness to take back, Sir.".to_string()) };
@@ -589,6 +657,32 @@ mod tests {
         }
         assert_eq!((Which::of("the side monitors"), Which::of("monitor 3"), Which::of("my screens"), Which::of("the main monitor")), (Which::Side, Which::Number(3), Which::All, Which::Main));
         assert!(Which::Side.takes(2, false) && !Which::Side.takes(1, true) && Which::Number(3).takes(3, false) && !Which::Number(3).takes(2, false));
+    }
+
+    #[test]
+    fn the_monitors_go_dark_and_come_back() {
+        let light = |action: &str, monitors: &str| Some(json!({"action": action, "monitors": monitors}));
+        for (said, want) in [
+            ("turn off the screens", light("off", "all")),
+            ("turn off all the screens", light("off", "all")),
+            ("turn the monitors off", light("off", "all")),
+            ("screens off", light("off", "all")),
+            ("put my monitors to sleep", light("off", "all")),
+            ("switch off my left monitor", light("off", "my left monitor")),
+            ("turn off monitor 2", light("off", "monitor 2")),
+            ("schalte die bildschirme aus", light("off", "all")),
+            ("mach den rechten monitor aus", light("off", "den rechten monitor")),
+            ("bildschirm aus", light("off", "all")),
+            ("turn the screens back on", light("on", "all")),
+            ("turn on the screens again", light("on", "all")),
+            ("wake up the monitors", light("on", "all")),
+            ("schalte die monitore wieder an", light("on", "all")),
+        ] {
+            assert_eq!(brightness_command(said), want, "{said}");
+        }
+        for said in ["turn off screen sharing", "turn off the screen reader", "turn off the pc", "turn off the lights", "put the video on the left screen", "turn off the monitor stand light", "keep the screens on"] {
+            assert_eq!(brightness_command(said), None, "{said}");
+        }
     }
 
     #[test]

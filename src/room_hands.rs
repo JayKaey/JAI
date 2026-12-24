@@ -166,7 +166,7 @@ impl Hand {
         let palm = [0, 1, 5, 9, 13, 17].map(|i| (points[i].to_vec2(), vec2(solid[i][0], solid[i][1]) * 100.));
         let middle = palm.iter().fold((Vec2::ZERO, Vec2::ZERO), |sum, p| (sum.0 + p.0 / 6., sum.1 + p.1 / 6.));
         let (both, own) = palm.iter().map(|p| (p.0 - middle.0, p.1 - middle.1)).fold((0., 1e-6), |sum, (flat, real)| (sum.0 + flat.dot(real), sum.1 + real.length_sq()));
-        Self { points, scale: both / own, up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: NET.says(&measures(&points, solid, right)) }
+        Self { points, scale: both / own, up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: says(&measures(&points, solid, right)) }
     }
 
     pub fn fingers(&self) -> usize {
@@ -243,6 +243,12 @@ pub fn measures(points: &[Pos2; 21], solid: &Solid, right: bool) -> [f32; MEASUR
     all
 }
 
+/// What a hand's measures say, sign by sign.
+fn says(measures: &[f32; MEASURES]) -> Says {
+    let all: Vec<Says> = NETS.iter().map(|net| net.says(measures)).collect();
+    std::array::from_fn(|i| all.iter().map(|says| says[i]).sum::<f32>() / all.len() as f32)
+}
+
 /// From the measures to the signs: each measure about its mean, `BETWEEN` sums of them, and of
 /// those one for each sign.
 struct Net {
@@ -252,10 +258,16 @@ struct Net {
     second: Vec<f32>,
 }
 
-static NET: LazyLock<Net> = LazyLock::new(|| {
-    let mut numbers = include_bytes!("../assets/hand_signs.bin").as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b));
-    let mut take = |n: usize| -> Vec<f32> { numbers.by_ref().take(n).collect() };
-    Net { mean: take(MEASURES), dev: take(MEASURES), first: take(BETWEEN * (MEASURES + 1)), second: take((Sign::ALL.len() + 1) * (BETWEEN + 1)) }
+/// Six, each taught from a beginning of its own: together they are wrong less often than any one.
+static NETS: LazyLock<Vec<Net>> = LazyLock::new(|| {
+    let numbers: Vec<f32> = include_bytes!("../assets/hand_signs.bin").as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+    let signs = Sign::ALL.len() + 1;
+    let net = |numbers: &[f32]| {
+        let mut numbers = numbers.iter().copied();
+        let mut take = |n: usize| -> Vec<f32> { numbers.by_ref().take(n).collect() };
+        Net { mean: take(MEASURES), dev: take(MEASURES), first: take(BETWEEN * (MEASURES + 1)), second: take(signs * (BETWEEN + 1)) }
+    };
+    numbers.chunks_exact(2 * MEASURES + BETWEEN * (MEASURES + 1) + signs * (BETWEEN + 1)).map(net).collect()
 });
 
 impl Net {

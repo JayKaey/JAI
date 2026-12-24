@@ -117,6 +117,7 @@ const KNOWN: &[(&str, &str)] = &[
     ("make the screens darker", "monitor display brightness dim down bright"),
     ("how bright are my monitors", "screen display brightness level"),
     ("dim the side monitors", "screen display brightness darker outer"),
+    ("turn off the screens", "monitors displays dark black off sleep"),
     ("brightness {n} percent", "monitor screen display set"),
     ("list my layouts", "desk window arrangement show saved"),
     ("save this layout as {name}", "desk window arrangement keep store setup"),

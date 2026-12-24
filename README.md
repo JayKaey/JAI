@@ -19,6 +19,7 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 
 - “Jay, set a timer for ten minutes for the pasta” or “Jay, shut down the PC in half an hour.” [He asks once and keeps the time](GUIDE.md#pc-power).
 - “Jay, when the download is done, shut down the PC” or “Jay, stop the music after this song.” [He waits for it](GUIDE.md#when-this-is-done-do-that).
+- “Jay, turn off the screens.” They all go dark while the PC goes on, [now or at a time](GUIDE.md#pc-power).
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.
   [Thirteen rock shows](GUIDE.md#thirteen-rock-shows) include the CRT in Money for Nothing and the train in Crazy Train,
