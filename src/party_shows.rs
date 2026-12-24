@@ -63,7 +63,7 @@ macro_rules! concert {
 }
 
 /// Songs with their own staging.
-pub const SHOWS: [Show; 38] = [
+pub const SHOWS: [Show; 50] = [
     Show {
         title: "fairy",
         artist: "johnmichaelhowell",
@@ -136,6 +136,30 @@ pub const SHOWS: [Show; 38] = [
         look(0xFFD8A3, 0xF5FAFF, 0xADCBEA, 0xFF854E, 0x081323, 0x234074, [0x215BCE, 0x68D8FF, 0xFC9E5D], 0x020614, Air::Clear, Type::Wide)),
     concert!("rainbowinthedark", "dio", Spectrum, Flex, Slant, Back,
         look(0xFFF9E9, 0xF8EEFF, 0xC499EF, 0xFF60AC, 0x0A071A, 0x422C84, [0xED2976, 0x4349EB, 0x25E7B3], 0x060414, Air::Haze, Type::Serif)),
+    concert!("painkiller", "judaspriest", Sawblade, Slant, Stomp, Closer,
+        look(0xFFD18A, 0xE4F0FF, 0x8EA6C8, 0xFF7A1E, 0x0A0612, 0x5A1026, [0xFF5A14, 0x6E8CC8, 0xC81E28], 0x0C0716, Air::Grain, Type::Heavy)),
+    concert!("madhouse", "anthrax", Padded, Hinge, Recoil, Back,
+        look(0xFF4B3A, 0xF3EBCB, 0xB5AC8A, 0xC92A20, 0x1A1408, 0x6B6243, [0xE8DDA8, 0x8C8A5A, 0xC92A20], 0x17140C, Air::Grain, Type::Marker)),
+    concert!("nightrider", "venator", Headlight, Glide, Slant, Slide,
+        look(0xFFF3C4, 0xBFE4FF, 0x6D83B8, 0xFF2D4E, 0x04060F, 0x1C2A5E, [0x3A6BFF, 0xFF2D6E, 0x9AD8FF], 0x04060F, Air::Edge, Type::Wide)),
+    concert!("hellbentforleather", "judaspriest", Leather, Stomp, Slant, Closer,
+        look(0xFFF2DC, 0xD9DEE8, 0x8D8F9E, 0xE3261A, 0x0A0505, 0x3A1010, [0xFF6A1A, 0xE3261A, 0xFFC04A], 0x0A0606, Air::Grain, Type::Heavy)),
+    concert!("blackdog", "ledzeppelin", Hound, FollowFocus, Swing, Fade,
+        look(0xFFC255, 0xDDE4EA, 0x8494A6, 0xFFA21E, 0x05070A, 0x24303E, [0x7E93A8, 0xFFA21E, 0x3C4C60], 0x070A0F, Air::Haze, Type::Retro)),
+    concert!("drstein", "helloween", Stitches, Hinge, Stomp, Slide,
+        look(0xC8FF5A, 0xE4F7D4, 0x7FA98A, 0xA04BFF, 0x050A08, 0x1D4636, [0x5CFF6A, 0xA04BFF, 0x36D6C0], 0x070C0E, Air::Haze, Type::Serif)),
+    concert!("samouraidelunivers", "animalize", Katana, Slant, Glide, Slide,
+        look(0xFFF4E6, 0xFFB4A4, 0x9C8FC4, 0xF0322E, 0x0A0614, 0x2A1648, [0xF0322E, 0x6A3FD6, 0xFF9A5C], 0x090616, Air::Clear, Type::Brush)),
+    concert!("tarotwoman", "rainbow", Tarot, Script, Constellation, Fade,
+        look(0xFFE08A, 0xF7ECD2, 0xB49CD8, 0xE8B23C, 0x120820, 0x3B1C5E, [0xE8B23C, 0x7A3FC0, 0xFF7E5C], 0x0D0718, Air::Haze, Type::Serif)),
+    concert!("stonehenge", "spinaltap", Megalith, FollowFocus, Hinge, Fade,
+        look(0xFFE2A0, 0xE8E4DA, 0x97A3A6, 0xFF9A4A, 0x0A0E12, 0x37474A, [0xFF9A4A, 0x5B7F8C, 0x9C6BB0], 0x0B1016, Air::Haze, Type::Serif)),
+    concert!("emeraldsword", "rhapsody", Quest, Script, Glide, Fade,
+        look(0xE9FFD0, 0xFFF0CC, 0xB7C9B2, 0x2FE48A, 0x04120C, 0x12543A, [0x2FE48A, 0xFFC96B, 0x3C7FD6], 0x06120F, Air::Haze, Type::Serif)),
+    concert!("drink", "alestorm", Tavern, Swing, Stomp, Slide,
+        look(0xFFD66B, 0xFFF1D2, 0xC09A6E, 0xE8951E, 0x120803, 0x5A3212, [0xFFB23C, 0x8A4A1E, 0x2E6E86], 0x120A05, Air::Haze, Type::Sign)),
+    concert!("deadskinmask", "slayer", Chainsaw, Recoil, Slant, Closer,
+        look(0xFFD9A6, 0xEFD2AE, 0xB07F5C, 0xB3201A, 0x140804, 0x5C2A14, [0xFF8A2E, 0xB3201A, 0xFFD07A], 0x120804, Air::Grain, Type::Narrow)),
 ];
 
 /// Lamplight on cream paper, blue-green shadows and the red of the recording eye.
@@ -453,6 +477,7 @@ pub(crate) fn squash(text: &str) -> String {
         'ö' | 'ó' | 'ò' | 'ô' | 'ø' => 'o',
         'ü' | 'ú' | 'ù' | 'û' => 'u',
         'é' | 'è' | 'ê' | 'ë' => 'e',
+        'í' | 'ì' | 'î' | 'ï' | 'ı' => 'i',
         other => other,
     }).filter(char::is_ascii_alphanumeric).collect()
 }
@@ -625,6 +650,19 @@ mod tests {
             ("Shout at the Devil", "Motley Crue", Brimstone),
             ("Space Oddity — Remaster", "David Bowie", Weightless),
             ("Rainbow in the Dark", "DIO", Spectrum),
+            ("Painkiller (Remastered 2001)", "Judas Priest", Sawblade),
+            ("Madhouse", "Anthrax", Padded),
+            ("Night Rider", "Venator", Headlight),
+            ("Hell Bent For Leather - Live", "Judas Priest", Leather),
+            ("Black Dog - Remaster", "Led Zeppelin", Hound),
+            ("Dr. Stein", "Helloween", Stitches),
+            ("Samouraï de l’univers", "Animalize", Katana),
+            ("SAMOURAI DE L'UNIVERS", "Animalize", Katana),
+            ("Tarot Woman", "Rainbow", Tarot),
+            ("Stonehenge", "Spın\u{308}al Tap", Megalith),
+            ("Emerald Sword", "Rhapsody Of Fire", Quest),
+            ("Drink", "Alestorm", Tavern),
+            ("Dead Skin Mask", "Slayer", Chainsaw),
         ] {
             let show = of(title, artist).unwrap_or_else(|| panic!("{title} by {artist}"));
             let lead = Kind::Concert(set);

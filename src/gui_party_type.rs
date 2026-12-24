@@ -77,6 +77,28 @@ impl Text {
         [-ys().fold(0.0, f32::min), ys().fold(0.0, f32::max)]
     }
 
+    /// Where a straight line through it (`y` its height in the middle, `fall` how it falls to the
+    /// right) runs through ink: from and to across, letter by letter.
+    pub fn ink(&self, y: f32, fall: f32) -> Vec<[f32; 2]> {
+        let under = |p: Vec2| p.y - fall * p.x - y;
+        let mut all = Vec::new();
+        for (shape, at) in &self.letters {
+            let mut cuts: Vec<f32> = Vec::new();
+            for line in &shape.lines {
+                for (i, p) in line.iter().enumerate() {
+                    let (p, q) = (*at + *p, *at + line[(i + 1) % line.len()]);
+                    let (a, b) = (under(p), under(q));
+                    if (a > 0.0) != (b > 0.0) {
+                        cuts.push(p.x + (q.x - p.x) * a / (a - b));
+                    }
+                }
+            }
+            cuts.sort_by(f32::total_cmp);
+            all.extend(cuts.chunks_exact(2).map(|x| [x[0], x[1]]));
+        }
+        all
+    }
+
     /// Where the top of its letters is between `from` and `to` across, for what stands on them.
     pub fn top(&self, from: f32, to: f32) -> f32 {
         let letters = self.letters.iter().map(|(shape, at)| shape.lines.iter().flatten().fold(Rect::NOTHING, |mut r, p| { r.extend_with((*at + *p).to_pos2()); r }));

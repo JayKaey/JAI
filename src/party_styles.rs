@@ -12,6 +12,17 @@ use std::sync::LazyLock;
 pub enum Concert {
     Marionette, Cinders, MusicTv, Strike, Voltage, Chalk, Express,
     Cabaret, Scanner, Chrome, Brimstone, Weightless, Spectrum,
+    // (Sir's twelve of 2026-12-24.)
+    Sawblade, Padded, Headlight, Leather, Hound, Stitches,
+    Katana, Tarot, Megalith, Quest, Tavern, Chainsaw,
+}
+
+impl Concert {
+    /// Those with lettering of their own (`concert_words`).
+    pub(crate) fn told(self) -> bool {
+        use Concert::*;
+        matches!(self, Sawblade | Padded | Headlight | Leather | Hound | Stitches | Katana | Tarot | Megalith | Quest | Tavern | Chainsaw)
+    }
 }
 
 /// How the words come, stand and go.
@@ -177,7 +188,7 @@ pub enum Kind {
 }
 
 /// Every style, by the name Sir says it by.
-const NAMES: [(Kind, &str); 87] = [
+const NAMES: [(Kind, &str); 99] = [
     (Kind::Reel, "Reel"),
     (Kind::FisheyeVisual, "Fisheye Visual"),
     (Kind::Ship, "Ship"),
@@ -265,6 +276,18 @@ const NAMES: [(Kind, &str); 87] = [
     (Kind::Concert(Concert::Brimstone), "Brimstone"),
     (Kind::Concert(Concert::Weightless), "Weightless"),
     (Kind::Concert(Concert::Spectrum), "Spectrum"),
+    (Kind::Concert(Concert::Sawblade), "Sawblade"),
+    (Kind::Concert(Concert::Padded), "Padded Cell"),
+    (Kind::Concert(Concert::Headlight), "Headlight"),
+    (Kind::Concert(Concert::Leather), "Leather"),
+    (Kind::Concert(Concert::Hound), "Hound"),
+    (Kind::Concert(Concert::Stitches), "Stitches"),
+    (Kind::Concert(Concert::Katana), "Katana"),
+    (Kind::Concert(Concert::Tarot), "Tarot"),
+    (Kind::Concert(Concert::Megalith), "Megalith"),
+    (Kind::Concert(Concert::Quest), "Quest"),
+    (Kind::Concert(Concert::Tavern), "Tavern"),
+    (Kind::Concert(Concert::Chainsaw), "Chainsaw"),
 ];
 
 /// What Sir keeps to see every style in turn, or only those made for the glow.

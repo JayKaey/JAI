@@ -4,7 +4,7 @@ use super::*;
 impl Art<'_> {
     /// A discharge wanders between two fixed terminals. The wide branches
     /// bend slowly, the fine corona travels along them a little faster.
-    fn arc(&mut self, from: Vec2, to: Vec2, seed: usize, colour: Color32, width: f32, power: f32) {
+    pub(super) fn arc(&mut self, from: Vec2, to: Vec2, seed: usize, colour: Color32, width: f32, power: f32) {
         let d = to - from;
         let side = d.normalized().rot90();
         let k = self.t * 2.2 + seed as f32 * 2.37;

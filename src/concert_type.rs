@@ -16,24 +16,39 @@ fn face(set: Concert) -> Face {
         Chrome => Face::WideSlanted,
         Brimstone => Face::Serif,
         Weightless => Face::Plain,
+        Sawblade => Face::HeavySlanted,
+        Padded | Leather => Face::Heavy,
+        Headlight => Face::WideSlanted,
+        Hound => Face::Retro,
+        Stitches | Tarot | Megalith | Quest => Face::Serif,
+        Katana => Face::Brush,
+        Tavern => Face::Sign,
+        Chainsaw => Face::Narrow,
     }
 }
 
 fn capitals(set: Concert) -> bool {
-    !matches!(set, Cinders | Cabaret)
+    !matches!(set, Cinders | Cabaret | Katana)
 }
 
-/// Across an instrumental the artist sits under the title. Give a real
-/// sleeve the whole space, since it already carries its own lettering.
-pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) {
+/// Across an instrumental the artist sits under the title, and the way to the next words under
+/// both: its height is what this gives back. In a told song all three rise to the top and leave
+/// the stage to its hero. Give a real sleeve the whole space, since it already carries its own
+/// lettering.
+pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) -> f32 {
+    let (dots, up) = (cx.half.y * if set == MusicTv { 0.89 } else { 0.55 }, lifted(cx, set));
     if s.album.is_some() {
-        return;
+        return dots;
     }
     let title = breaks::name(s.title);
     let title = if capitals(set) { title.to_uppercase() } else { title.to_owned() };
     let words: Vec<_> = title.split_whitespace().collect();
     let wide = measure(cx);
-    let high = if set == MusicTv { (1.22 * cx.half.y).min(615.) } else { (0.76 * cx.half.y).min(386.) };
+    let high = if set == MusicTv { (1.22 * cx.half.y).min(615.) } else { (0.76 * cx.half.y).min(386.) } * (1. - 0.5 * up);
+    let wide = wide * (1. - 0.4 * up);
+    // (The words' part of the screen is about half of it. A lamp or a shelf keeps its place.)
+    let roof = if matches!(set, Padded | Tavern) { 1. } else { 1.8 };
+    let top = mix(-0.15 * cx.half.y, 0.5 * high - roof * cx.half.y, up);
     let rows = if set == MusicTv && words.len() > 1 {
         let cut = words.len() - 1;
         vec![(0..cut, high * 0.43, -high * 0.39), (cut..cut + 1, high * 0.45, high * 0.15)]
@@ -45,17 +60,19 @@ pub(in super::super) fn heading(cx: &mut Cx, s: &Scene, set: Concert) {
         let name = words[row].join(" ");
         let base = if marker { Face::Marker } else { face(set) };
         let size = size.min(wide / text(base, &name).width.max(0.1));
-        let at = v(0., y - 0.15 * cx.half.y);
+        let at = v(0., y + top);
         let colour = if marker { rgb(cx.look.mark) } else { rgb(cx.look.sung) };
         print(cx, set, &name, base, at, size, colour, None);
     }
     let artist = s.artist.to_uppercase();
-    let size = 53.0_f32.min(wide / text(Face::Wide, &artist).width.max(0.1));
-    let at = v(0., cx.half.y * if set == MusicTv { 0.55 } else { 0.34 });
+    let size = (53. - 15. * up).min(wide / text(Face::Wide, &artist).width.max(0.1));
+    let under = top + 0.5 * high + 34.;
+    let at = v(0., mix(cx.half.y * if set == MusicTv { 0.55 } else { 0.34 }, under, up));
     let colour = if cx.bright() { WHITE } else { rgb(cx.look.past) };
     let mut art = Art { out: &mut cx.out, mid: cx.mid, u: cx.u, t: cx.t, cues: Cues::default() };
     art.label(Face::Wide, &artist, at + v(0., 4.), size, a(BLACK, cx.fade));
     art.label(Face::Wide, &artist, at, size, a(colour, cx.fade));
+    mix(dots, under + 58., up)
 }
 
 fn measure(cx: &Cx) -> f32 {
@@ -115,6 +132,9 @@ pub(in super::super) fn sing(cx: &mut Cx, phrase: usize, set: Concert) {
 
 #[allow(clippy::too_many_arguments)]
 fn print(cx: &mut Cx, set: Concert, name: &str, face: Face, at: Vec2, size: f32, mut colour: Color32, word: Option<(usize, bool)>) {
+    if set.told() {
+        return words::print(cx, set, name, face, at, size, word);
+    }
     let (mid, u, t, fade) = (cx.mid, cx.u, cx.t, cx.fade);
     let (j, hot) = word.unwrap_or((0, true));
     let towards = word.map_or(1., |(i, _)| {

@@ -57,19 +57,15 @@ pub(super) fn card(cx: &mut Cx, s: &Scene) {
     }
     let shows = smooth((cx.t - from) / 0.45) * smooth((next - cx.t) / 0.3);
     cx.fade = shows;
+    let mut y = 448.0;
     match cx.score.backdrop {
         // (The helmet, the arena, the rooftops and the cinema carry their own breaks.)
         Some(Backdrop::Helmet | Backdrop::Jukebox | Backdrop::Rooftops | Backdrop::Cinema) => {}
         Some(Backdrop::Scene(_)) => caption(cx, s),
-        Some(Backdrop::Concert(set)) => concert::heading(cx, s, set),
+        Some(Backdrop::Concert(set)) => y = concert::heading(cx, s, set),
         _ => still(cx, s, cx.t - from),
     }
     let past = rgb(cx.look.past);
-    let y = match cx.score.backdrop {
-        Some(Backdrop::Concert(crate::party_styles::Concert::MusicTv)) => 0.89 * cx.half.y,
-        Some(Backdrop::Concert(_)) => 0.55 * cx.half.y,
-        _ => 448.0,
-    };
     if !s.status.is_empty() {
         cx.line(Face::Bold, s.status, vec2(0.0, y), [40.0, 1.0, 0.0, 0.5], past);
     } else if next < f32::MAX && cx.score.backdrop != Some(Backdrop::Helmet) && s.album.is_none() {

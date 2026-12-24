@@ -19,6 +19,21 @@ mod road;
 mod stage;
 #[path = "concert_space.rs"]
 mod space;
+// (Sir's twelve of 2026-12-24: their lettering and their sets.)
+#[path = "concert_words.rs"]
+mod words;
+#[path = "concert_steel.rs"]
+mod steel;
+#[path = "concert_farm.rs"]
+mod farm;
+#[path = "concert_tales.rs"]
+mod tales;
+#[path = "concert_quest.rs"]
+mod quest;
+#[path = "concert_ship.rs"]
+mod ship;
+#[path = "concert_dark.rs"]
+mod dark;
 
 pub(super) use lettering::{heading, sing};
 
@@ -26,6 +41,36 @@ pub(super) use lettering::{heading, sing};
 struct Cues {
     free: f32,
     peak: f32,
+    /// Where in the line the sung word stands (-1 to 1): eyes follow it.
+    gaze: f32,
+    /// How long the line has been sung (seconds).
+    line: f32,
+    /// How far the song has come, from its start to its last word (0-1).
+    way: f32,
+}
+
+/// How far (0-1) the title has made way for the hero of a told song: across a long instrumental,
+/// once it was read.
+pub(super) fn lifted(cx: &Cx, set: Concert) -> f32 {
+    let done = cx.score.phrases.iter().take_while(|p| p.until <= cx.t).last().map_or(0., |p| p.until);
+    let long = cx.score.next(cx.t).unwrap_or(f32::MAX) - done > 6.;
+    if set.told() && long { smooth((cx.t - done - 1.4) / 1.6) } else { 0. }
+}
+
+fn cues(cx: &Cx, set: Concert) -> Cues {
+    let (f, t, score) = (kit::feel(cx), cx.t, &cx.score);
+    let line = score.phrases[..score.phrases.partition_point(|p| p.from <= t)].last();
+    let gaze = line.map_or(0., |p| {
+        let sung: f32 = score.words[p.first..p.first + p.n].iter().map(|w| smooth((t - w.from + 0.1) / 0.3)).sum();
+        (2. * (sung - 0.5) / p.n.max(1) as f32 - 1.) * smooth((p.until + 0.7 - t) / 0.7)
+    });
+    Cues {
+        free: if set.told() { f.free.min(lifted(cx, set)) } else { f.free },
+        peak: 0.68 * f.parts[2] + f.parts[3] + f.parts[4],
+        gaze,
+        line: line.map_or(99., |p| t - p.from),
+        way: (t / score.words.last().map_or(240., |w| w.to.max(60.))).clamp(0., 1.),
+    }
 }
 
 type Art<'a> = Drawing<'a, Cues>;
@@ -52,6 +97,52 @@ impl Art<'_> {
     fn facing(&mut self, path: &'static str, colour: Color32, side: f32) {
         let (mid, u) = (self.mid, self.u * 100.);
         self.out.word(&super::super::type_::drawn(path), u, colour, Blur::None, &|_, _| Some(STILL), &|p| Some(mid + v(p.x * side, p.y) * u));
+    }
+
+    /// A drawn part at `at`, turned and sized about its own origin, its colour falling from the
+    /// first to the second between those two heights of its own.
+    fn part(&mut self, path: &'static str, at: Vec2, turn: f32, size: Vec2, [from, to]: [f32; 2], [top, low]: [Color32; 2]) {
+        let (mid, u, turn) = (self.at(at), self.u * 100., Rot2::from_angle(turn));
+        self.out.shade = Some(Box::new(move |p: Vec2| blend(top, low, ((100. * p.y - from) / (to - from)).clamp(0., 1.))));
+        self.out.word(&super::super::type_::drawn(path), u * size.abs().max_elem(), WHITE, Blur::None, &|_, _| Some(STILL), &|p| Some(mid + turn * (p * size) * u));
+        self.out.shade = None;
+    }
+
+    /// The same where it was drawn.
+    fn cast(&mut self, path: &'static str, heights: [f32; 2], colours: [Color32; 2]) {
+        self.part(path, Vec2::ZERO, 0., Vec2::splat(1.), heights, colours);
+    }
+
+    /// A round bar along `path`: dark below, lit along its upper side.
+    fn bar<const N: usize>(&mut self, path: [Vec2; N], width: f32, [dark, light]: [Color32; 2]) {
+        self.line(path, width, dark);
+        self.line(path.map(|p| p - v(0., 0.17 * width)), 0.5 * width, blend(dark, light, 0.6));
+        self.line(path.map(|p| p - v(0., 0.25 * width)), 0.17 * width, light);
+    }
+
+    /// The same on both sides of the middle.
+    fn pair(&mut self, path: &'static str, heights: [f32; 2], colours: [Color32; 2]) {
+        self.cast(path, heights, colours);
+        self.part(path, Vec2::ZERO, 0., v(-1., 1.), heights, colours);
+    }
+
+    /// Mist in long banks that drift past.
+    fn mist(&mut self, h: Vec2, [y, high, pace]: [f32; 3], n: usize, c: Color32, seed: u32) {
+        for i in 0..n {
+            let x = (rnd(i, seed) + self.t * pace * (0.6 + 0.8 * rnd(i, seed + 1))).rem_euclid(1.) * 3. - 1.5;
+            let r = v(0.3 + 0.35 * rnd(i, seed + 2), 0.) * h.x + v(0., high * (0.5 + 0.7 * rnd(i, seed + 3)));
+            self.halo(v(x * h.x, y + high * (rnd(i, seed + 4) - 0.5)), r, c);
+        }
+    }
+
+    /// A line of stitches from `a` to `b`: the seam and the threads across it.
+    fn seam(&mut self, a: Vec2, b: Vec2, n: usize, long: f32, width: f32, c: Color32) {
+        let (d, side) = (b - a, (b - a).normalized().rot90() * long);
+        self.line([a, b], width, c);
+        for i in 0..n {
+            let p = a + d * ((i as f32 + 0.5) / n as f32);
+            self.line([p - side, p + side * (0.8 + 0.3 * rnd(i, 3))], width * 1.2, c);
+        }
     }
 
     fn label(&mut self, face: Face, words: &str, at: Vec2, size: f32, c: Color32) {
@@ -138,8 +229,7 @@ pub(super) fn stage(screen: Vec2, set: Concert) -> Vec2 {
 
 pub(super) fn paint(cx: &mut Cx, set: Concert) {
     let half = cx.half;
-    let f = kit::feel(cx);
-    let cues = Cues { free: f.free, peak: 0.68 * f.parts[2] + f.parts[3] + f.parts[4] };
+    let cues = cues(cx, set);
     let mut scene = Art { out: &mut cx.out, mid: cx.mid, u: cx.u, t: cx.t, cues };
     match set {
         Marionette => scene.cemetery(half),
@@ -155,6 +245,18 @@ pub(super) fn paint(cx: &mut Cx, set: Concert) {
         Brimstone => scene.pentagram(half),
         Weightless => scene.orbit(half),
         Spectrum => scene.rainbow(half),
+        Sawblade => scene.saw_rider(half),
+        Headlight => scene.night_ride(half),
+        Leather => scene.fire_road(half),
+        Padded => scene.padded_cell(half),
+        Hound => scene.hound(half),
+        Stitches => scene.laboratory(half),
+        Chainsaw => scene.dead_dusk(half),
+        Katana => scene.star_samurai(half),
+        Tarot => scene.fortune(half),
+        Megalith => scene.megalith(half),
+        Quest => scene.quest(half),
+        Tavern => scene.tavern(half),
     }
     // Subdue the bright parts behind the words without darkening the edges.
     if matches!(set, Brimstone | Chrome | Cinders | Scanner | Strike | Voltage) {
@@ -206,13 +308,22 @@ fn concert_words_fit_and_a_seek_restores_the_picture() {
                 (0..image.width * image.height).map(|i| image.pixel(i % image.width, i / image.width)).collect::<Vec<_>>()
             };
             let at = 4.65;
-            let words = frame(at, true);
-            let mut bounds = Rect::NOTHING;
-            for (i, c) in words.iter().enumerate() {
-                if c.iter().any(|v| *v > 100) {
-                    bounds.extend_with(egui::pos2((i % size.x as usize) as f32, (i / size.x as usize) as f32));
+            let bright = |picture: &[_]| {
+                let mut bounds = Rect::NOTHING;
+                for (i, c) in picture.iter().enumerate() {
+                    let c: &[u8; 3] = c;
+                    if c.iter().any(|v| *v > 100) {
+                        bounds.extend_with(egui::pos2((i % size.x as usize) as f32, (i / size.x as usize) as f32));
+                    }
                 }
+                bounds
+            };
+            if matches!(show.stage, Stage::Concert(set) if set.told()) {
+                // Once it was read, the title of a told song leaves the stage to its hero.
+                let title = bright(&frame(30., true));
+                assert!(title.is_positive() && title.top() > 1. && title.bottom() < 0.45 * size.y, "{} on {size:?}: {title:?}", show.title);
             }
+            let bounds = bright(&frame(at, true));
             assert!(bounds.width() > 0.18 * size.x && bounds.height() > 0.04 * size.y, "{} on {size:?}: {bounds:?}", show.title);
             assert!(Rect::from_min_size(Pos2::ZERO, size).shrink(2.).contains_rect(bounds), "{} on {size:?}: {bounds:?}", show.title);
             let sung = frame(at, false);

@@ -1022,6 +1022,29 @@ through changes of lettering. Pausing, seeking and exporting follow the same son
 To use just the lettering on any song, say “Jay, party lyrics in the Music TV style.”
 “Party lyrics in changing styles” restores the automatic show.
 
+#### Twelve more songs
+
+Each of these has a stage, a hero and lettering of its own. They start as the thirteen above
+do. In a long solo the title moves up and the hero comes closer.
+
+| Song | Artist | What you see | What the sung word does | Lettering |
+| --- | --- | --- | --- | --- |
+| Painkiller | Judas Priest | A winged rider of steel on a dragon with saw blades for wheels, above a burning city | A saw runs along its foot and leaves the cut glowing | Sawblade |
+| Madhouse | Anthrax | A padded cell, a swinging lamp and somebody in a straitjacket | It swells out of the padding | Padded Cell |
+| Nightrider | Venator | A motorcycle on a winding road at night, the city ahead | A headlight runs over it, the tail light draws a line below | Headlight |
+| Hell Bent for Leather | Judas Priest | Three riders side by side between burning fires | It burns, and studs are punched into the strap under it | Leather |
+| Black Dog | Led Zeppelin | The dog in the mist under the moon. Its eyes follow the words | Claws tear it, and paw prints lead on | Hound |
+| Dr. Stein | Helloween | The doctor's laboratory, with his creature between two coils | A current runs over the stitched letters | Stitches |
+| Samouraï de l'univers | Animalize | A samurai before a red sun, among planets and petals | One stroke cuts it in two, and it closes again | Katana |
+| Tarot Woman | Rainbow | A fortune teller, her crystal ball and the wheel of signs | Its card turns over | Tarot |
+| Stonehenge | Spinal Tap | Hooded figures with candles in the ring of stones. In the solo a very small Stonehenge comes down on ropes | It glows from within, and runes light up under it | Megalith |
+| Emerald Sword | Rhapsody | The whole quest as one story: the castle at dawn, the ride, the dark forest, the dragon, the sword in the stone and the way home | It turns to emerald, and a sword is drawn under it | Quest |
+| Drink | Alestorm | A captain in a tavern on a rolling ship. In the refrains the tankards meet | Beer rises in it, with foam on top | Tavern |
+| Dead Skin Mask | Slayer | A man with a chainsaw in front of a Texas sunset | A saw goes through it, and behind it the cut is sewn up | Chainsaw |
+
+The steel rider and the man with the saw are drawn by J.A.I. himself. They are not pictures from
+the album cover or the film.
+
 ### Sounds and music
 
 "Play rain sounds", "brown noise for an hour", "play ocean waves", "white noise" or "spiel

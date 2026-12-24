@@ -94,6 +94,8 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-24",
         name: "Pointing at your screens, gestures of your own and a new chess board",
         entries: &[
+            new("Twelve more songs with their own show", "From Painkiller to Drink, each has a stage, a hero and lettering made for it alone.", "party_lyrics_twelve"),
+            better_see("What the sung word does", "A saw cuts it, a card turns over, beer rises in it or a sword is drawn under it.", "party_lyrics_twelve"),
             new("Show him where your screens are", "Point at a few rings once, and the pointer goes where your fingertip is, on every screen.", "hand_aim"),
             new("He learns how you point", "Your clicks teach him more, and if the camera is turned he sees it and allows for it.", "hand_aim"),
             better_see("Gestures without delay", "He reads your hand in every picture and takes hold in a third of a second.", "hand_control"),
@@ -1667,6 +1669,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Play one of these songs and choose changing styles. Master of Puppets shows the cover from your player. Smoke on the Water lights up a lake, Money for Nothing plays on a CRT, and lightning strikes the electric chair in Ride the Lightning. Watch the coils in High Voltage, the paper plane in Rock ’n’ Roll High School and the wheels in Crazy Train. Girls, Girls, Girls has a neon club stage. Electric Eye scans the words. Sharp Dressed Man follows the red Eliminator coupé. A spark traces the pentagram in Shout at the Devil. An astronaut floats above Earth in Space Oddity. Rainbow in the Dark colours the sky and the lyrics.",
         say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Music TV style.", "Jay, party lyrics in the Spectrum style."],
         know: "Choose the lettering by name to use it on any song. Changing styles brings the scenery back. If the player has no cover for Master of Puppets, strings hang over a field of crosses. The same scenes appear in exported videos.",
+    },
+    Explanation {
+        id: "party_lyrics_twelve",
+        title: "Twelve more songs with their own show",
+        what: "Play one of these songs and choose changing styles. In Painkiller a rider of steel flies on a dragon with saw blades for wheels. Madhouse is a padded cell. Nightrider follows a motorcycle down a road at night, and three riders pass the fires in Hell Bent for Leather. The dog in Black Dog watches the words from the mist. Dr. Stein wakes his creature in the laboratory. A samurai stands before a red sun in Samouraï de l'univers. Every word of Tarot Woman is a card that turns over. In the solo of Stonehenge the stones come down on ropes, rather small. Emerald Sword tells the whole quest, from the castle past the dragon to the way home. Drink is a tavern on a rolling ship. In Dead Skin Mask a man lifts his chainsaw in front of the sunset.",
+        say: &["Jay, party lyrics in changing styles.", "Jay, party lyrics in the Tarot style.", "Jay, party lyrics in the Quest style."],
+        know: "In a long solo the title moves up and the figure comes closer. You can have the lettering on any song by its name: Sawblade, Padded Cell, Headlight, Leather, Hound, Stitches, Katana, Tarot, Megalith, Quest, Tavern and Chainsaw. The steel rider and the man with the saw are drawn by J.A.I. himself. They are not pictures from the album cover or the film.",
     },
     Explanation {
         id: "party_lyrics_deal",

@@ -57,7 +57,7 @@ impl Art<'_> {
 
     /// The flame grows narrower towards the tip, with the hottest core
     /// staying at its source. Neighbouring filaments drift at different rates.
-    fn flame(&mut self, foot: Vec2, w: f32, height: f32, seed: usize) {
+    pub(super) fn flame(&mut self, foot: Vec2, w: f32, height: f32, seed: usize) {
         let (origin, u, t) = (self.at(foot), self.u, self.t * 3.2 + seed as f32 * 7.7);
         let ht = height * (1. + 0.12 * (1.81 * t).sin() + 0.08 * (t * 2.3).cos());
         self.out.net(7, 11, &|x, y| {
@@ -71,7 +71,7 @@ impl Art<'_> {
         });
     }
 
-    fn embers(&mut self, at: Vec2, r: Vec2, n: usize) {
+    pub(super) fn embers(&mut self, at: Vec2, r: Vec2, n: usize) {
         for k in 0..n {
             let f = (rnd(k, 21) + self.t * (0.13 + 0.27 * rnd(k, 43))).fract();
             let pos = at + v(2. * rnd(k, 7) - 1. - f * 0.52, -f) * r + v(14. * (k as f32 + f * 8.).cos(), 0.);

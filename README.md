@@ -20,7 +20,8 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, set a timer for ten minutes.”
 - While Firefox is playing audio, say “Jay, turn down the volume in Firefox.”
 - “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.
-  [Thirteen rock shows](GUIDE.md#thirteen-rock-shows) include the CRT in Money for Nothing and the train in Crazy Train.
+  [Thirteen rock shows](GUIDE.md#thirteen-rock-shows) include the CRT in Money for Nothing and the train in Crazy Train,
+  and [twelve more songs](GUIDE.md#twelve-more-songs) have a hero of their own, such as the knight of Emerald Sword.
 - “Jay, why is my game lagging?” or “Jay, does Elden Ring run on Linux?” [More for games](GUIDE.md#games), chess included: “Jay, let's play chess.”
 - “Jay, mute me in Discord” or “Jay, deafen me in Discord.” [He presses Discord's own buttons](GUIDE.md#discords-own-mute-and-deafen) and still hears you.
 - “Jay, export me this song.” [Keep the full video with music](GUIDE.md#exporting-a-song) in Downloads.
