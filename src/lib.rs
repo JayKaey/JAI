@@ -77,6 +77,7 @@ mod shadow_memory;
 mod streamdeck_bridge;
 mod discord_bridge;
 mod discord_bot;
+mod discord_rpc;
 mod discord_voice;
 mod dualboot;
 mod dualboot_disk;

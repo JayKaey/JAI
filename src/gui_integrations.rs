@@ -115,6 +115,8 @@ pub(super) struct Hub {
     tunnel_token: String,
     /// A newly typed token of JAI's Discord bot (blank = keep the stored one).
     discord_token: String,
+    /// Client id and secret of Sir's own Discord application, newly typed.
+    discord_app: [String; 2],
     /// A newly typed Mapillary client token for street view (blank = keep the stored one).
     mapillary_token: String,
     node_form: [String; 4],
@@ -154,6 +156,7 @@ impl Default for Hub {
             wa_token: String::new(),
             tunnel_token: String::new(),
             discord_token: String::new(),
+            discord_app: Default::default(),
             mapillary_token: String::new(),
             node_form: Default::default(),
             contact_form: Default::default(),
@@ -171,6 +174,28 @@ fn text_field(ui: &mut Ui, value: &mut String, hint: &str) {
 pub(super) fn secret_field(ui: &mut Ui, value: &mut String, stored: bool) -> bool {
     let hint = if stored { "•••••• stored encrypted (type to replace)" } else { "app token / password" };
     crate::holo_ui::slot(ui, egui::TextEdit::singleline(value).password(true).hint_text(hint).desired_width(300.0)).changed()
+}
+
+/// Quick Connections: Sir's own Discord application, by which J.A.I. presses Discord's mute and
+/// deafen. True: take over the one his Stream Deck uses.
+fn own_discord_app(ui: &mut Ui, p: &Palette, typed: &mut [String; 2], stored: bool, result: Option<(bool, String)>) -> bool {
+    ui.add_space(6.0);
+    ui.label(RichText::new("Discord's own mute and deafen").font(bold(12.5)).color(p.text));
+    let [id, secret] = typed;
+    egui::Grid::new("hub_discord_app").num_columns(2).spacing([12.0, 7.0]).show(ui, |ui| {
+        ui.label("Client ID");
+        text_field(ui, id, if stored { "stored (type to replace)" } else { "of an application of your own" });
+        ui.end_row();
+        ui.label("Client secret");
+        secret_field(ui, secret, stored);
+        ui.end_row();
+    });
+    let taken = crate::holo_ui::key(ui, "Use my Stream Deck's").on_hover_text("Takes over the application that OpenDeck's Discord plugin already uses").clicked();
+    if let Some((ok, text)) = result {
+        ui.label(RichText::new(text).font(face(Face::Body, 11.5)).color(if ok { p.accent } else { p.alert }));
+    }
+    muted(ui, "Without it he mutes you by cutting your microphone off from Discord. With it he presses Discord's own mute and deafen. On discord.com/developers open your application's OAuth2 page, copy both here and add http://localhost there as a redirect. Discord asks you once whether he may.");
+    taken
 }
 
 /// Quick Connections: JAI's own Discord account and Away Mode. Needs nothing of the running
@@ -598,6 +623,14 @@ impl Hub {
                 None => note = "Saved, but that is not a bot token: copy it from the Developer Portal's Bot page (Reset Token).".to_string(),
             }
         }
+        if self.discord_app.iter().any(|typed| !typed.trim().is_empty()) {
+            let [id, secret] = &self.discord_app;
+            match crate::discord_rpc::typed(id, secret).map(|own| crate::discord_rpc::keep(app.tools().pim.config().vault(), &own)) {
+                Some(Ok(())) => self.discord_app = Default::default(),
+                Some(Err(e)) => note = format!("Saved, but your Discord application could not be stored: {e}"),
+                None => note = "Saved, but that is not a client ID with its secret: copy both from your application's OAuth2 page.".to_string(),
+            }
+        }
         // The account reconnects with the new token or settings.
         crate::discord_bot::kick();
         // Street view's Mapillary token: sealed in the vault too (never asked for in chat).
@@ -691,6 +724,18 @@ impl Hub {
             tools.stark.whatsapp.unread_count(),
             crate::satellite::pairing_url(app.config()).split("/satellite").next().unwrap_or("")
         ));
+
+        // ---- Discord's own mute and deafen ------------------------------------------------
+        let vault = tools.pim.config().vault();
+        let result = lock(&self.results).get("discord_app").cloned();
+        if own_discord_app(ui, p, &mut self.discord_app, crate::discord_rpc::linked(vault), result) {
+            let taken = match crate::discord_rpc::deck().map(|own| crate::discord_rpc::keep(vault, &own)) {
+                Some(Ok(())) => (true, "Taken over from your Stream Deck.".to_string()),
+                Some(Err(e)) => (false, e),
+                None => (false, "OpenDeck's Discord plugin has no application set up here.".to_string()),
+            };
+            lock(&self.results).insert("discord_app", taken);
+        }
 
         // ---- JAI's own Discord account and Away Mode -------------------------------------
         let bot_stored = tools.pim.config().vault().has_secret(crate::discord_bot::VAULT_SERVICE, crate::vault::TOKEN);
@@ -1295,19 +1340,20 @@ mod tests {
         let _look = crate::holo_theme::look_for_pictures();
         let p = Palette::new(&crate::interface::InterfaceSettings::default());
         for width in [540.0, 400.0] {
-            let (mut bot, mut away, mut token) = (DiscordBotSettings::default(), AwaySettings::default(), String::new());
+            let (mut bot, mut away, mut token, mut own) = (DiscordBotSettings::default(), AwaySettings::default(), String::new(), <[String; 2]>::default());
             let results = Mutex::new(HashMap::new());
             lock(&results).insert("discord_bot", (true, "Send the bot this code as a DM: 123456".to_string()));
-            let mut stage = Stage::new(egui::vec2(width + 80.0, 980.0));
+            let mut stage = Stage::new(egui::vec2(width + 80.0, 1140.0));
             let frame = stage.frames(4, &mut |ctx| {
-                egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(width, 920.0)).show(ctx, |ui| {
+                egui::Window::new("hub").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(width, 1080.0)).show(ctx, |ui| {
+                    own_discord_app(ui, &p, &mut own, false, Some((true, "Taken over from your Stream Deck.".to_string())));
                     account_and_away(ui, &p, &mut bot, &mut away, &mut token, false, &results);
                 });
             });
             stage.raster(&frame).save(&format!("hub_discord_account_{width}"));
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "at {width} px");
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "at {width} px");
-            for shown in ["JAI's Discord account", "Bot token", "Your Discord user id", "Pair my account", "Starts with JAI", "123456", "Presence Intent", "Away Mode", "locked for", "a drive is plugged in"] {
+            for shown in ["Discord's own mute", "Client secret", "Use my Stream Deck's", "Taken over", "JAI's Discord account", "Bot token", "Your Discord user id", "Pair my account", "Starts with JAI", "123456", "Presence Intent", "Away Mode", "locked for", "a drive is plugged in"] {
                 assert!(!frame.find_text(shown).is_empty(), "{shown} is not in the hub at {width} px");
             }
         }

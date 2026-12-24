@@ -79,10 +79,14 @@ fn project_in(storage: &Value) -> Option<PathBuf> {
         .find_map(|w| w["folder"].as_str().and_then(path_of_uri))
 }
 
-/// The folder open in VS Code (its settings under %APPDATA% on Windows, ~/.config elsewhere).
+/// Where programs keep their settings: %APPDATA% on Windows, ~/.config elsewhere.
+pub(crate) fn config_home() -> Option<PathBuf> {
+    std::env::var_os(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }).filter(|d| !d.is_empty()).map(PathBuf::from).or_else(|| crate::apps::home_dir().map(|h| h.join(".config")))
+}
+
+/// The folder open in VS Code.
 pub(crate) fn open_project() -> Result<PathBuf, String> {
-    let config = std::env::var_os(if cfg!(windows) { "APPDATA" } else { "XDG_CONFIG_HOME" }).map(PathBuf::from).or_else(|| crate::apps::home_dir().map(|h| h.join(".config"))).ok_or("VS Code has no project open, Sir.")?;
-    let file = config.join("Code").join("User").join("globalStorage").join("storage.json");
+    let file = config_home().ok_or("VS Code has no project open, Sir.")?.join("Code").join("User").join("globalStorage").join("storage.json");
     let storage: Value = serde_json::from_str(&std::fs::read_to_string(&file).map_err(|_| "VS Code has no project open, Sir.".to_string())?).map_err(|e| e.to_string())?;
     project_in(&storage).filter(|p| p.is_dir()).ok_or_else(|| "VS Code has no project folder open, Sir.".to_string())
 }

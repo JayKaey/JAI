@@ -858,7 +858,9 @@ pub fn parse_rule(s: &str) -> Option<(When, String)> {
     let c = RULE_SUBJECT.captures(rest)?;
     let app = c.name("app")?.as_str().trim_start_matches("the ").trim_start_matches("my ").trim().to_string();
     let order = c.name("order")?.as_str().trim().to_string();
-    (!app.is_empty() && app.split(' ').count() <= 3).then(|| (if c.name("starts").is_some() { When::Starts(app) } else { When::Closes(app) }, order))
+    // (What he does himself is no program: "when I get home, turn on the lights".)
+    let his = matches!(app.split(' ').next(), Some("i" | "we" | "ich" | "wir"));
+    (!app.is_empty() && !his && app.split(' ').count() <= 3).then(|| (if c.name("starts").is_some() { When::Starts(app) } else { When::Closes(app) }, order))
 }
 
 /// "Whenever Minecraft starts, set the music to 20 percent", "every day at 7:30 open my
@@ -1560,6 +1562,7 @@ mod tests {
         assert_eq!(parse_rule("every day at 7 30 open my calendar"), Some((When::At(7, 30), "open my calendar".into())));
         assert_eq!(parse_rule("every day at 9 pm night mode"), Some((When::At(21, 0), "night mode".into())));
         assert_eq!(parse_rule("when is my next lesson"), None);
+        assert_eq!(rule_command("when i get home turn on the lights"), None, "what he does himself is no program");
         assert_eq!(parse_rule("whenever i feel like it"), None);
         // Only an order he knows makes a rule.
         assert_eq!(rule_command("whenever discord starts open the mixer"), Some(json!({"action": "add", "when": {"kind": "starts", "app": "discord"}, "then": "open the mixer"})));

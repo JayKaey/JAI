@@ -19,7 +19,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_MENU,
+    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_MENU,
 };
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_F, VK_F11, VK_RETURN, VK_SHIFT, VK_W};
 use windows::Win32::UI::Shell::{
@@ -707,9 +707,15 @@ pub fn pointer(x: f64, y: f64) -> Result<(), String> {
     mouse(MOUSEEVENTF_MOVE, x, y, 0.)
 }
 
-/// The pointer's left button goes down, or up.
-pub fn button(down: bool) -> Result<(), String> {
-    mouse(if down { MOUSEEVENTF_LEFTDOWN } else { MOUSEEVENTF_LEFTUP }, 0., 0., 0.)
+/// The pointer's left button (or its `right` one) goes down, or up.
+pub fn button(right: bool, down: bool) -> Result<(), String> {
+    let flags = match (right, down) {
+        (false, true) => MOUSEEVENTF_LEFTDOWN,
+        (false, false) => MOUSEEVENTF_LEFTUP,
+        (true, true) => MOUSEEVENTF_RIGHTDOWN,
+        (true, false) => MOUSEEVENTF_RIGHTUP,
+    };
+    mouse(flags, 0., 0., 0.)
 }
 
 /// Turns the wheel, down the page above zero (a notch is 120 of Windows' own).

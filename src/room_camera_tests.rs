@@ -4,7 +4,6 @@ use crate::{
     kit_notes::{self, When},
 };
 use eframe::egui::pos2;
-use hands::Sign;
 use tracks::{Besides, Tracker};
 use vision::{Body, PERSON};
 
@@ -121,6 +120,18 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("What gestures do you know?", "gesture_list", ""),
         ("Welche Gesten gibt es?", "gesture_list", ""),
         ("How do your gestures work?", "gesture_list", ""),
+        ("Show me my gestures", "gesture_list", ""),
+        ("Edit my gestures", "gesture_list", ""),
+        ("I want to customize my hand gestures", "gesture_list", ""),
+        ("Can I change the gestures?", "gesture_list", ""),
+        ("Bearbeite meine Gesten", "gesture_list", ""),
+        ("Zeig mir meine Gesten", "gesture_list", ""),
+        ("Let me show you a new gesture", "teach_gesture", ""),
+        ("Learn a new gesture", "teach_gesture", ""),
+        ("I want to add a gesture", "teach_gesture", ""),
+        ("New gesture", "teach_gesture", ""),
+        ("Ich zeig dir eine neue Geste", "teach_gesture", ""),
+        ("Neue Geste", "teach_gesture", ""),
         ("Remember my face", "learn", "me"),
         ("Merk dir mein Gesicht", "learn", "me"),
         ("Remember this person as Max", "learn", "max"),
@@ -208,6 +219,24 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         "das war eine nette geste",
         "turn off mouse gestures",
         "what hand gestures are rude in japan",
+        "what a nice new gesture",
+        "show me how to add a gesture on my touchpad",
+        "when i make dinner play some music",
+        "when i show you a picture open spotify",
+        "when i hold a meeting mute my microphone",
+        "when i move to the right open spotify",
+        "when i swipe left on my phone nothing happens",
+        "when i swipe left on my touchpad go back",
+        "when i point at the door open spotify",
+        "when i point left go back",
+        "when i draw a card open spotify",
+        "when i do this quest open spotify",
+        "if i give up open spotify",
+        "if i give you the ok shut down my pc",
+        "wenn ich dir das okay gebe öffne spotify",
+        "when i make peace with my brother play some music",
+        "when i make a fist it hurts",
+        "wenn ich mache was ich will",
         "why did you stop watching me",
         "don't worry, you can watch it",
         "don't stop watching me",
@@ -238,7 +267,7 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
     for text in ["stop watching a download", "Look away!", "Close your eyes", "Give me some privacy", "Don't watch me, watch the door!"] {
         assert!(!is_stop(text), "{text}");
     }
-    for action in ["watch", "preview", "follow", "find", "aim", "locate", "clear_locations", "forget", "learn", "unlearn", "gestures", "videos", "share"] {
+    for action in ["watch", "preview", "follow", "find", "aim", "locate", "clear_locations", "forget", "learn", "unlearn", "gestures", "teach_gesture", "videos", "share"] {
         let args = json!({"action":action,"target":"me"});
         assert!(!crate::tools::only_looks(TOOL, &args), "{action}");
         assert!(crate::ask_first::question("watch", TOOL, &args).is_some(), "{action}");
@@ -249,6 +278,51 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
     assert!(crate::smart_home::guarded());
     assert!(crate::kit::acts_for_whoever_speaks(TOOL));
     assert_eq!(crate::hud_dock::id_prefix_for("the room camera"), Some(TOOL));
+}
+
+/// What his hands do and what comes of it, in his own words.
+#[test]
+fn sir_says_a_gesture_and_what_it_does() {
+    let one = |hand, way| vec![Step::new(hand, way)];
+    let both = |hand, way| vec![Step { other: Some(hand), ..Step::new(hand, way) }];
+    let still = |signs: &[Sign]| signs.iter().map(|sign| Step::new(*sign, Way::Still)).collect::<Vec<_>>();
+    use Sign::*;
+    for (said, steps, does) in [
+        ("When I make a fist, open Spotify", still(&[Fist]), Deed::Order("open spotify".into())),
+        ("Open Spotify when I make a fist", still(&[Fist]), Deed::Order("open spotify".into())),
+        ("Whenever I give a thumbs up, start my playlist", still(&[ThumbUp]), Deed::Order("start my playlist".into())),
+        ("Play my playlist when I give a thumbs up", still(&[ThumbUp]), Deed::Order("play my playlist".into())),
+        ("When I show two fists, mute my PC", both(Fist, Way::Still), Deed::Order("mute my pc".into())),
+        ("When I swipe left with two fingers, skip this song", one(Two, Way::Left), Deed::Order("skip this song".into())),
+        ("When I move my hand up, turn the volume up", one(Palm, Way::Up), Deed::Order("turn the volume up".into())),
+        ("When I make a fist and then open my hand, lock the PC", still(&[Fist, Palm]), Deed::Order("lock the pc".into())),
+        ("When I swipe left and then right, take a screenshot", vec![Step::new(Palm, Way::Left), Step::new(Palm, Way::Right)], Deed::Order("take a screenshot".into())),
+        ("When I pinch with my middle finger, right click", still(&[PinchMiddle]), Deed::RightClick),
+        ("When I point up, turn the volume up", still(&[Point]), Deed::Order("turn the volume up".into())),
+        ("Wenn ich nach oben zeige, mach die Musik lauter", still(&[Point]), Deed::Order("mach die musik lauter".into())),
+        ("When I move two fingers, scroll", one(Two, Way::Free), Deed::Scroll),
+        ("When I make the rock sign, do nothing", still(&[Rock]), Deed::Nothing),
+        ("Wenn ich eine Faust mache, öffne Spotify", still(&[Fist]), Deed::Order("öffne spotify".into())),
+        ("Öffne Spotify, wenn ich eine Faust mache", still(&[Fist]), Deed::Order("öffne spotify".into())),
+        ("Wenn ich nach links wische, nächstes Lied", one(Palm, Way::Left), Deed::Next),
+        ("Wenn ich mit zwei Fingern nach oben wische, mach die Musik lauter", one(Two, Way::Up), Deed::Order("mach die musik lauter".into())),
+    ] {
+        let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));
+        assert_eq!((tool.as_str(), &args["action"]), (TOOL, &json!("teach_gesture")), "{said}: {args}");
+        let (read, rest) = words::gesture(args["gesture"].as_str().unwrap_or("")).unwrap_or_else(|| panic!("{said}: {args}"));
+        assert_eq!((read.clone(), rest), (steps, ""), "{said}");
+        assert_eq!(words::deed(args["order"].as_str().unwrap(), Some(read[read.len() - 1].way.follows())), Some(does), "{said}");
+    }
+    // Without a word for it he shows it.
+    for said in ["When I do this, open Spotify", "Open Spotify when I do this", "When I draw a heart in the air, open Spotify", "When I draw the letter Z, open Spotify", "Wenn ich das hier mache, öffne Spotify", "Wenn ich ein Herz zeichne, öffne Spotify"] {
+        let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));
+        assert_eq!((tool.as_str(), &args["action"], &args["gesture"]), (TOOL, &json!("teach_gesture"), &json!(null)), "{said}: {args}");
+        assert!(args["order"].as_str().unwrap().ends_with("spotify"), "{said}: {args}");
+    }
+    // The open hand alone takes hold of the PC, and what goes along with a hand needs one that moves.
+    assert!(words::gesture("i raise my open hand").is_none());
+    assert_eq!(words::deed("scroll", Some(false)), None);
+    assert_eq!(begins(), "raise your open hand");
 }
 
 #[test]
@@ -272,7 +346,6 @@ fn room_camera_protocols_round_trip_and_compose_with_conditions() {
     assert!(!Event::Leave(Some(false)).accepts(Event::Leave(None)));
     assert!(!Event::Sign(Sign::ThumbUp).accepts(Event::Sign(Sign::ThumbDown)));
     for (said, event, then) in [
-        ("whenever I give a thumbs up, start my playlist", Event::Sign(Sign::ThumbUp), "start my playlist"),
         ("whenever someone enters my room, pause the music", Event::Visitor, "pause the music"),
         ("tell me when someone comes into my room", Event::Visitor, "tell me"),
         ("let me know if anyone comes in", Event::Visitor, "tell me"),
@@ -282,7 +355,6 @@ fn room_camera_protocols_round_trip_and_compose_with_conditions() {
         ("Mach die Musik aus, wenn ich das Zimmer verlasse", Event::Leave(None), "mach die musik aus"),
         ("Lock the PC when I leave", Event::Leave(None), "lock the pc"),
         ("When I leave, pause the music", Event::Leave(None), "pause the music"),
-        ("Play my playlist when I give a thumbs up", Event::Sign(Sign::ThumbUp), "play my playlist"),
         ("When I come back, play some music", Event::Return, "play some music"),
         ("Lower the volume whenever someone comes in", Event::Visitor, "lower the volume"),
     ] {
@@ -734,7 +806,7 @@ fn room_camera_departure_requires_clear_valid_views_and_fresh_headset_state() {
 fn hand(up: [bool; 5]) -> Hand {
     let mut points = [pos2(500., 300.); 21];
     points[9] = pos2(500., 220.);
-    Hand { points, up, gap: 1., facing: true }
+    Hand { points, up, gap: 1., second: 1., wide: false, facing: true }
 }
 
 fn view(marks: Vec<Mark>, reading: Reading) -> Preview {

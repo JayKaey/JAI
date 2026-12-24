@@ -91,6 +91,19 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-24",
+        name: "Gestures of your own and Discord's real mute",
+        entries: &[
+            new("Make every gesture your own", "See each one as a drawn hand, change it with a click or show J.A.I. a new one.", "own_gestures"),
+            new("Gestures with several steps", "Signs one after the other, both hands at once, or a shape you draw in the air.", "own_gestures"),
+            new("Gestures by voice", "“When I make a fist, open Spotify” adds one. With “when I do this” you show it to him.", "own_gestures"),
+            new("Your hand is the mouse", "Point, click, double-click, right-click, drag and scroll without touching anything.", "hand_control"),
+            new("Pick up windows", "Pinch a window and carry it. Pull your fingers or hands apart to make it bigger.", "hand_control"),
+            new("Deafen me in Discord", "He presses Discord's own mute and deafen, so your friends see it as well.", "call_mute"),
+            fixed("“Shut up” leaves your music on", "It silences him. Music stops only if he was the one who put it on."),
+        ],
+    },
+    Release {
         date: "2026-12-23",
         name: "Eyes for J.A.I., smoother games and rock shows",
         entries: &[
@@ -1406,10 +1419,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     },
     Explanation {
         id: "call_mute",
-        title: "Mute yourself in a call",
-        what: "He mutes what one program records from your microphone. The others in the call stop hearing you, he still does, and the sound of the call stays as it is.",
-        say: &["Jay, mute me in Discord.", "Jay, unmute me in Discord.", "Jay, mute me in the game."],
-        know: "The program's own mute button does not change. The mute ends with the call, so the next one never starts muted. “Mute my mic” without a place is still his own ear: he stops listening.",
+        title: "Mute and deafen yourself in a call",
+        what: "In Discord he presses its own mute and deafen, so your friends see it there. In any other program he mutes what it records from your microphone. He still hears you either way.",
+        say: &["Jay, mute me in Discord.", "Jay, unmute me in Discord.", "Jay, deafen me in Discord.", "Jay, mute me in the game."],
+        know: "Discord's own keys need a Discord application of yours, once: the one your Stream Deck uses, if you say yes to it, or one entered under Quick Connections. Without it he mutes what Discord records, until the call ends. If he quits, Discord may take his mute back. “Mute my mic” without a place is his own ear: he stops listening.",
     },
     Explanation {
         id: "linux_games",
@@ -1448,10 +1461,17 @@ pub const EXPLANATIONS: &[Explanation] = &[
     },
     Explanation {
         id: "hand_control",
-        title: "Your hand as a remote",
-        what: "Hold an open palm up to the camera for half a second. Then point to move the pointer and pinch to click. Two fingers scroll. Close your hand to pause or play, swipe to the side to skip, and pinch with three fingers up to change the volume. A small card shows what he reads.",
+        title: "Your hands as mouse and remote",
+        what: "Raise your open hand to the camera for half a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Thumb and two fingers apart make a window bigger, together smaller; so do two pinching hands. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
         say: &["Jay, what gestures do you know?", "Jay, turn off gestures.", "Jay, turn on gestures."],
-        know: "It works while he watches and never beside a game. Take your hand down to let go. An open palm also silences him while he speaks, and a thumb up or down answers his question. With others in the room only the hand nearest to you counts.",
+        know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
+    },
+    Explanation {
+        id: "own_gestures",
+        title: "Gestures of your own",
+        what: "The page shows every gesture as the hands that make it, beside what it does. Click one to change the fingers, the movement or the deed. Or show it to the camera: one sign after the other, both hands, a shape in the air. It can click, scroll, carry a window or give any order you could say.",
+        say: &["Jay, edit my gestures.", "Jay, let me show you a new gesture.", "Jay, when I make a fist, open Spotify.", "Jay, when I swipe up, take a screenshot.", "Jay, when I do this, lock the PC."],
+        know: "A gesture has up to six steps, and he waits two and a half seconds for the next one. Changes count at once; Undo and Put the originals back bring the old ones back. A sign that no resting hand makes, like a thumb up, works any time. Every other needs your raised open hand first.",
     },
     Explanation {
         id: "camera_share",
@@ -1617,7 +1637,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "stop_activity",
         title: "Stop, the way you mean it",
-        what: "\"Stop\" ends what J.A.I. just started, else whatever of his runs (his voice, the party lyrics, his rain and beeps, a ringing alarm or a Workshop job), else the music. \"Stop what you're doing\" leaves the music playing; \"stop everything\" stops every player too. \"Shut up\" cuts his voice, and pauses the music when he was not speaking.",
+        what: "\"Stop\" ends what J.A.I. just started, else whatever of his runs (his voice, the party lyrics, his rain and beeps, a ringing alarm or a Workshop job), else the music. \"Stop what you're doing\" leaves the music playing; \"stop everything\" stops every player too. \"Shut up\" cuts his voice and leaves your music on. If he was silent and put the music on himself, it ends that.",
         say: &["Jay, stop.", "Jay, that's enough.", "Alright Jay, it's time to stop.", "Jay, stop what you're doing.", "Jay, stop everything."],
         know: "\"Pause\" and \"stop the music\" are the players' alone, as before. He tells you what stopped and what plays on.",
     },

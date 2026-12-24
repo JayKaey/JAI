@@ -157,10 +157,14 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   pauses, speech recognition runs at normal priority on four threads, the HUD draws at most 30
   frames a second). He never changes another program's volume by himself. Linux reads
   PipeWire's recording streams through `pactl`, Windows the capture sessions.
-- **Mute me in Discord.** "Mute me in Discord", "mute me in the game" or just "mute me" ("schalte
-  mich in Discord stumm") mutes what that program records and nothing else: he still hears you, and
-  the program's own mute button does not change. "Unmute me" ends it, and so does the end of the
-  call. "Mute my mic" without a place is his own ear: he stops listening.
+- **Mute or deafen me in Discord.** "Mute me in Discord" and "deafen me in Discord" ("schalte mich
+  in Discord stumm", "mach mich in Discord taub") press Discord's own mute and deafen, once he is
+  [linked to Discord](#discords-own-mute-and-deafen); "unmute me" and "undeafen me" take it back.
+  In another program ("mute me in the game") he mutes what it records and nothing else: its own
+  mute button does not change, and the mute ends with the call. He still hears you either way.
+  "Mute my mic" without a place is his own ear: he stops listening.
+- **Shut up.** "Shut up" and "be quiet" cut his voice. Your music plays on. Only music he put on
+  himself ends, when you say it while he is silent.
 - **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
   and nothing when nothing did. "Go on" / "weiter" resumes a reply you cut off.
 - **Fewer Sirs.** A reply no longer ends with Sir when one of the last two did.
@@ -2008,26 +2012,54 @@ be told from visitors. A face is kept as numbers in the PC vault. Only teach peo
 
 ### Your hand on the PC
 
-Hold an open palm up to the camera, still, for half a second. A small card at the edge of the
-screen shows your hand as he reads it. Then:
+Raise your open hand to the camera and hold it still for half a second. A small card at the edge of
+the screen shows your hand as he reads it. Then:
 
-| Your hand | The PC |
+| Your hands | The PC |
 |---|---|
-| First finger up | Moves the pointer. Quick moves go far, slow ones aim. |
-| Thumb and first finger together, while pointing | Presses the mouse button. Keep them together to drag. |
-| First and middle finger up | Scrolls: above where you began up, below it down. |
-| Thumb and first finger together, the other three up | Volume, by moving your hand up or down. |
+| First finger up, moving | Moves the pointer. Quick moves go far, slow ones aim. |
+| Thumb and first finger together, and apart again | Clicks. Twice quickly makes a double click. |
+| Thumb and first finger together, then moving | Picks up the window you point at and carries it. Open your fingers to let go. |
+| Thumb and two fingers apart or together | Makes the window bigger or smaller. |
+| Both hands pinching, apart or together | The same with both hands. |
+| Thumb and middle finger together | Right click. Moving with them together drags with the button held. |
+| Two fingers up, moving | Scrolls: above where you began up, below it down. |
+| Three fingers up, moving | Volume, up or down. |
 | Closing the open hand | Pauses or plays. |
 | A quick swipe with the open hand | The next or the last track. |
-| Taking the hand down | Lets go. So does eight seconds of doing nothing. |
+| Taking your hands down | Lets go. So does eight seconds of doing nothing. |
 
-Without taking hold first, an open palm silences him while he speaks, and a thumb up or down
-answers a question of his. A thumb up or down, the peace sign, the OK sign, the horns and a phone
-hand can also start a protocol or a rule of yours: “whenever I give a thumbs up, start my playlist”.
+Without taking hold first, the open hand silences him while he speaks, and a thumb up or down
+answers a question of his. Every other sign that no resting hand makes works without it too: the
+peace sign, three fingers, the OK sign, the horns and a phone hand.
 
-“Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”), and
-“what gestures do you know?” lists them. It rests beside a game. With others in the room, only the
-hand nearest to you counts.
+“Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
+beside a game. With others in the room, only your own hands count.
+
+### Gestures of your own
+
+Every gesture can be changed, and you can add your own. “Edit my gestures” (“Bearbeite meine
+Gesten”) or the key **My gestures** in the Room camera window opens the page: each gesture is drawn
+as the hands that make it, beside what it does.
+
+- **What it does** is the list on its line: a mouse button, the players, an answer to his question,
+  something the PC does along with your hand (the pointer, a window, scrolling, the volume), or
+  **My own order…**, any order you could say.
+- **How it is made**: click the gesture. Choose the hand, add the other hand, choose the movement,
+  or press **Show it to the camera**, make it, and hold still.
+- **Several steps**: a gesture has up to six, one after the other: a fist, then two fingers to the
+  right, then a heart in the air. After each step he waits two and a half seconds for the next.
+- **Shapes** are drawn with any sign, large or small. He knows them again by their form, so a
+  circle and an oval are the same to him, a circle and a triangle are not.
+
+What you change counts at once. **Undo** takes it back step by step, and **Put the originals back**
+restores the list above. The sign that takes hold of the PC and the speed of the pointer are at the
+bottom of the page.
+
+By voice: “When I make a fist, open Spotify”, “take a screenshot when I swipe up”, “when I make a
+fist and then open my hand, lock the PC” or “wenn ich mit zwei Fingern nach links wische, nächstes
+Lied” add a gesture, or give one that is there its new meaning. “Let me show you a new gesture” and
+“when I do this, open Spotify” open the camera for one that has no name.
 
 ### One camera for him and Discord
 
@@ -2148,6 +2180,25 @@ alone, "warn me about memory again" brings it back, "turn off your notifications
 he brings up by himself, and "which warnings are on?" lists them. The rain heads-up, the weather
 warnings and the knock alert stand in the same group. What you asked for yourself (a timer, a
 reminder, a rule of yours) is still said.
+
+## Discord's own mute and deafen
+
+Discord lets another program press its mute and deafen only through a Discord application of yours.
+Set up once, “mute me in Discord” and “deafen me in Discord” are the real thing: your friends see
+the crossed-out microphone or headphones, and Discord's own buttons change with it.
+
+- **With a Stream Deck** that has the Discord plugin on it (OpenDeck, on Linux) there is nothing to
+  set up: he asks once whether he may use the application that plugin has, and a yes is enough. Or
+  press **Use my Stream Deck's** under Quick Connections.
+- **Without one**, make a New Application on discord.com/developers. On its OAuth2 page add the
+  redirect `http://localhost`, copy the Client ID and the Client Secret into **Discord's own mute
+  and deafen** under Quick Connections, and save. The first time you use it, Discord asks whether
+  the application may control your voice settings.
+
+Both values are sealed in the vault. Discord must run on the same PC. While he holds the mute,
+Discord's documentation says that no other application can change it, and that Discord takes it back
+if he quits. Until he is linked, “mute me in Discord” mutes what Discord records from your
+microphone, as it does for any other program.
 
 ## JAI's own Discord account
 

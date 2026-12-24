@@ -1,4 +1,5 @@
-//! A hand, read from its 21 points: which fingers are up, and the sign it makes.
+//! A hand, read from its 21 points: which fingers are up, and the sign it makes. Measured on 327
+//! labelled pictures (HaGRID's) of 18 signs.
 use eframe::egui::{Pos2, Vec2};
 use serde::{Deserialize, Serialize};
 
@@ -10,14 +11,59 @@ pub enum Sign {
     Fist,
     Point,
     Two,
+    Three,
+    /// The thumb and the first two fingers.
+    Grip,
+    /// The thumb and the first finger, at a right angle.
+    Corner,
+    /// The thumb touches the first finger, whatever the others do.
+    Pinch,
+    /// The thumb touches the middle finger, the first one stays up.
+    PinchMiddle,
+    Ok,
     ThumbUp,
     ThumbDown,
-    Ok,
     Rock,
     Call,
 }
 
 impl Sign {
+    pub const ALL: [Self; 14] = [
+        Self::Palm,
+        Self::Fist,
+        Self::Point,
+        Self::Two,
+        Self::Three,
+        Self::Grip,
+        Self::Corner,
+        Self::Pinch,
+        Self::PinchMiddle,
+        Self::Ok,
+        Self::ThumbUp,
+        Self::ThumbDown,
+        Self::Rock,
+        Self::Call,
+    ];
+
+    pub fn name(self) -> &'static str {
+        match self {
+            Self::Palm => "Open hand",
+            Self::Fist => "Fist",
+            Self::Point => "First finger",
+            Self::Two => "Two fingers",
+            Self::Three => "Three fingers",
+            Self::Grip => "Thumb and two fingers",
+            Self::Corner => "L sign",
+            Self::Pinch => "Pinch",
+            Self::PinchMiddle => "Middle finger pinch",
+            Self::Ok => "OK sign",
+            Self::ThumbUp => "Thumb up",
+            Self::ThumbDown => "Thumb down",
+            Self::Rock => "Rock sign",
+            Self::Call => "Phone sign",
+        }
+    }
+
     /// As a protocol's WHEN line has it.
     pub fn words(self) -> &'static str {
         match self {
@@ -25,9 +71,14 @@ impl Sign {
             Self::Fist => "I make a fist",
             Self::Point => "I raise a finger",
             Self::Two => "I show a peace sign",
+            Self::Three => "I show three fingers",
+            Self::Grip => "I show my thumb and two fingers",
+            Self::Corner => "I make an L with my hand",
+            Self::Pinch => "I pinch",
+            Self::PinchMiddle => "I pinch with my middle finger",
+            Self::Ok => "I make an ok sign",
             Self::ThumbUp => "I give a thumbs up",
             Self::ThumbDown => "I give a thumbs down",
-            Self::Ok => "I make an ok sign",
             Self::Rock => "I make the rock sign",
             Self::Call => "I make the phone sign",
         }
@@ -44,6 +95,10 @@ pub struct Hand {
     /// How far apart the tips of the thumb and the first finger are, in hands (`size`): they
     /// touch under 0.3. Infinite where the finger is bent into the palm.
     pub gap: f32,
+    /// The same between the thumb and the middle finger.
+    pub second: f32,
+    /// The thumb stands off from the first finger, as at a right angle.
+    pub wide: bool,
     /// The palm is turned to the camera, not the back of the hand.
     pub facing: bool,
 }
@@ -77,10 +132,15 @@ impl Hand {
         };
         let size = length(way(solid, 0, 9));
         let up = std::array::from_fn(|finger| along(finger) > if finger == 0 { 0.74 } else { 0.33 });
-        let bent = length(way(solid, 0, 8)) < size * 1.05 || length(way(solid, 4, 8)) > size * 0.75;
-        let gap = if bent { f32::INFINITY } else { points[4].distance(points[8]) / points[0].distance(points[9]) };
+        // (A middle finger that the thumb holds down is no pinch: its tip is under 1.2.)
+        let gap = |tip: usize, out: f32| {
+            let bent = length(way(solid, 0, tip)) < size * out || length(way(solid, 4, tip)) > size * 0.75;
+            if bent { f32::INFINITY } else { points[4].distance(points[tip]) / points[0].distance(points[9]) }
+        };
+        let (thumb, first) = (way(solid, 2, 4), way(solid, 5, 8));
+        let wide = dot(thumb, first) < 0.6 * length(thumb) * length(first);
         let (first, last) = (points[5] - points[0], points[17] - points[0]);
-        Self { points, up, gap, facing: (first.x * last.y < first.y * last.x) == right }
+        Self { points, up, gap: gap(8, 1.05), second: gap(12, 1.2), wide, facing: (first.x * last.y < first.y * last.x) == right }
     }
 
     pub fn pinch(&self) -> bool {
@@ -104,16 +164,21 @@ impl Hand {
     }
 
     pub fn sign(&self) -> Option<Sign> {
-        let ([thumb, rest @ ..], pinch) = (self.up, self.pinch());
+        let [thumb, rest @ ..] = self.up;
         Some(match (thumb, rest) {
-            (_, [_, true, true, true]) if pinch => Sign::Ok,
+            (_, [_, true, true, true]) if self.pinch() => Sign::Ok,
+            _ if self.pinch() => Sign::Pinch,
+            (_, [true, ..]) if self.second < 0.3 => Sign::PinchMiddle,
             (_, [true, true, true, true]) => Sign::Palm,
+            (_, [true, true, true, false]) => Sign::Three,
+            (true, [true, true, false, false]) => Sign::Grip,
             (_, [true, true, false, false]) => Sign::Two,
             (_, [true, false, false, true]) => Sign::Rock,
             (true, [false, false, false, true]) => Sign::Call,
-            (_, [true, false, false, false]) if !pinch => Sign::Point,
-            (false, [false, false, false, false]) if !pinch => Sign::Fist,
-            (true, [false, false, false, false]) if !pinch => {
+            (true, [true, false, false, false]) if self.wide => Sign::Corner,
+            (_, [true, false, false, false]) => Sign::Point,
+            (false, [false, false, false, false]) => Sign::Fist,
+            (true, [false, false, false, false]) => {
                 // (Up or down in the picture; a thumb pointing to the side says neither.)
                 let thumb = self.points[4] - self.points[2];
                 if thumb.y.abs() < thumb.x.abs() {

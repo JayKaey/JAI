@@ -4461,6 +4461,10 @@ pub(crate) fn own_sound_order(text: &str) -> Option<(&'static str, Value)> {
 fn precision_music_intent(text: &str) -> Option<Intent> {
     if !integration_router::has_music_language(text) { return None; }
     let normalized = intents::normalize_phrase(text);
+    // ("Play my playlist when I make a fist", "… when I leave the room": not now.)
+    if crate::kit_notes::rule_command(&normalized).is_some() || crate::room_camera::command(&normalized).is_some() {
+        return None;
+    }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus
     // Playlist": one of its songs, chosen at random (`song_name` "random"), not its first.
     static ANY_FROM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(

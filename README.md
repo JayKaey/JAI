@@ -22,11 +22,11 @@ Speech recognition, answers, and the voice all run locally. Setup downloads the 
 - “Jay, start party lyrics.” [Fairy and Back in Black](GUIDE.md#party-lyrics) each have a continuous 3D show.
   [Thirteen rock shows](GUIDE.md#thirteen-rock-shows) include the CRT in Money for Nothing and the train in Crazy Train.
 - “Jay, why is my game lagging?” or “Jay, does Elden Ring run on Linux?” [More for games](GUIDE.md#games), chess included: “Jay, let's play chess.”
-- “Jay, mute me in Discord.” He still hears you, and it ends with the call.
+- “Jay, mute me in Discord” or “Jay, deafen me in Discord.” [He presses Discord's own buttons](GUIDE.md#discords-own-mute-and-deafen) and still hears you.
 - “Jay, export me this song.” [Keep the full video with music](GUIDE.md#exporting-a-song) in Downloads.
 - “Jay, open smart home.” [Connect a Shelly, WLED or Home Assistant](GUIDE.md#smart-home), then try “Jay, turn on the desk lamp.”
 - “Jay, start watching.” [He sees you through your webcam](GUIDE.md#room-camera), with no window open, until you say “Jay, stop watching me.” Then ask “How many fingers am I holding up?”, “What do I have in my hand?” or “Was anyone in my room?”
-- Hold up an open palm and [steer the PC with your hand](GUIDE.md#your-hand-on-the-pc): point, pinch, swipe or close it.
+- Raise your open hand and [steer the PC with it](GUIDE.md#your-hand-on-the-pc): move the pointer, click, scroll, pick up a window and pull it bigger. Every gesture is [yours to change](GUIDE.md#gestures-of-your-own), and “Jay, when I make a fist, open Spotify” adds one.
 - “Jay, show me where my mouse is.” He marks it on the clearest camera. Ask “Where did you last see my mouse?” to check his memory.
 - [Import a private voice](GUIDE.md#private-voice) for spoken replies on your PC.
 - “Jay, it's time to go to bed.” He can close Party Lyrics and quiet active media.

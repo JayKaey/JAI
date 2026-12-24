@@ -1,12 +1,14 @@
-//! Carries out what Sir's hand says (`gestures`): the pointer at once, the players, the volume
-//! and an answer to a question of his one after the other behind it.
+//! Carries out what Sir's hands say (`gestures`), by his own list of gestures: the pointer and
+//! windows at once on a thread of their own, the players, the volume, an answer and his orders
+//! one after the other behind it. And he is shown new gestures here (`teach`).
 #[cfg(not(windows))]
 use crate::plasma as desk;
 #[cfg(windows)]
 use crate::win32 as desk;
 
 use super::{
-    gestures::{Act, Control, Mode, Seen},
+    gestures::{common, nearest, Act, Control, Deed, Lesson, Moves, Seen, Step},
+    grip::Grip,
     hands::{Hand, Sign},
     lock, Event, Look, Session,
 };
@@ -16,26 +18,108 @@ use crate::{
     stark::StarkEvent,
     tools::ToolContext,
 };
-use eframe::egui::Pos2;
+use eframe::egui::{Pos2, Vec2};
 use std::{
+    cmp::Ordering::{self as Order, Equal},
     sync::{
         atomic::{AtomicBool, Ordering},
-        Arc,
+        mpsc::{self, RecvTimeoutError},
+        Arc, Mutex,
     },
     time::{Duration, Instant},
 };
-use tokio::{runtime::Handle, sync::mpsc};
+use tokio::{
+    runtime::Handle,
+    sync::mpsc::{unbounded_channel, UnboundedReceiver, UnboundedSender},
+};
 
 /// A hand holds the PC right now.
 pub(super) static HELD: AtomicBool = AtomicBool::new(false);
 /// How long a thumb stays up or down before it answers a question of his.
 const MEANT: Duration = Duration::from_millis(700);
+/// A way of the pointer is gone in so many steps, one every so often: the camera tells of a new
+/// one thirty times a second, and the screen draws more often.
+const STEPS: u8 = 4;
+const EVERY: Duration = Duration::from_millis(8);
 
-/// What the hand is doing, as the window and the card at the edge of the screen show it.
+// ------------------------------------------------------------------------- his gestures ----
+
+const KEPT: &str = "hand_control";
+static MOVES: Mutex<Option<Arc<Moves>>> = Mutex::new(None);
+
+/// His gestures, as Sir set them.
+pub fn moves() -> Arc<Moves> {
+    let read = || {
+        let mut moves: Moves = crate::kit::get(KEPT, "moves").and_then(|kept| serde_json::from_value(kept).ok()).unwrap_or_default();
+        moves.all.retain(|gesture| !gesture.steps.is_empty());
+        Arc::new(moves)
+    };
+    lock(&MOVES).get_or_insert_with(read).clone()
+}
+
+/// These are his gestures from now on.
+pub fn keep(moves: Moves) -> Result<(), String> {
+    crate::kit::put(KEPT, "moves", &serde_json::json!(moves))?;
+    *lock(&MOVES) = Some(Arc::new(moves));
+    crate::gui::refresh();
+    Ok(())
+}
+
+/// What Sir asked for aloud that the window of his gestures is to show.
+pub enum Edit {
+    /// All of them.
+    List,
+    /// A new one, for this: he is about to show it.
+    Teach(Deed),
+}
+
+static EDIT: Mutex<Option<Edit>> = Mutex::new(None);
+
+pub(super) fn edit(what: Edit) {
+    *lock(&EDIT) = Some(what);
+    crate::gui::refresh();
+}
+
+/// What he asked for, once.
+pub fn to_edit() -> Option<Edit> {
+    lock(&EDIT).take()
+}
+
+/// Sir is showing him a gesture: what he saw of it, and when that was last asked for.
+static LESSON: Mutex<Option<(Lesson, Instant)>> = Mutex::new(None);
+
+/// Sir shows him a gesture from now on, for as long as somebody asks for it (`taught`), or no
+/// longer.
+pub fn teach(on: bool) {
+    *lock(&LESSON) = on.then(|| (Lesson::default(), Instant::now()));
+}
+
+/// What Sir has shown so far, and whether that is all of it. None: he shows nothing, or he is
+/// not seen.
+pub fn taught() -> Option<(Vec<Step>, bool)> {
+    let now = super::session()?.now();
+    let mut lesson = lock(&LESSON);
+    let (lesson, asked) = lesson.as_mut()?;
+    *asked = Instant::now();
+    Some((lesson.steps(), lesson.over(now)))
+}
+
+/// Whether he is being shown one.
+pub(super) fn teaching() -> bool {
+    lock(&LESSON).as_ref().is_some_and(|(_, asked)| asked.elapsed() < Duration::from_secs(2))
+}
+
+// ------------------------------------------------------------------------ whose hand it is ----
+
+/// What his hands are doing, as the window and the card at the edge of the screen show it.
 #[derive(Clone)]
 pub struct Doing {
-    pub mode: Mode,
+    /// What the PC does along with them.
+    pub deed: Option<Deed>,
+    /// A gesture of several steps that has begun: how many are done, and of how many.
+    pub step: Option<(usize, usize)>,
     pub hand: Hand,
+    pub other: Option<Hand>,
     /// What it did last, and when.
     pub last: Option<(String, Instant)>,
 }
@@ -43,15 +127,17 @@ pub struct Doing {
 pub(super) struct Remote {
     session: Arc<Session>,
     control: Control,
-    /// Where the hand that steers was last.
-    place: Option<Pos2>,
-    slow: mpsc::UnboundedSender<Act>,
+    /// Where the hand that steers was last, and his other one beside it.
+    place: Option<(Pos2, Option<Pos2>)>,
+    quick: mpsc::Sender<Act>,
 }
 
-/// Sir's hand among those he sees: the one that steers already, near where it was `before`, else
-/// one that says something rather than one that rests at his chin, the larger first. One nearer
-/// to someone else is theirs, and one as low as `floor` is at work on the desk.
-fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<Pos2>, floor: f32) -> Option<&'a Hand> {
+/// Sir's hands among those he sees. First the one that steers already, near where it was
+/// `before` (one nearer to where his other hand was is that one), else one that shows `start`,
+/// or one that says something rather than one that rests at his chin, the larger first. Then his
+/// other one. A hand nearer to someone else is theirs, and one as low as `floor` is at work on
+/// the desk.
+fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(Pos2, Option<Pos2>)>, floor: f32, start: Sign) -> [Option<&'a Hand>; 2] {
     let whose = |hand: &Hand| {
         let far = |i: &usize| {
             let person = &look.people[*i];
@@ -60,44 +146,72 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<Po
         };
         (0..look.people.len()).min_by(|a, b| far(a).total_cmp(&far(b)))
     };
-    let mine = hands.iter().filter(|hand| hand.palm().y < floor && (look.people.is_empty() || sir.is_some() && whose(hand) == sir));
-    let says = |hand: &Hand| !matches!(hand.sign(), None | Some(Sign::Fist | Sign::Point));
-    match before {
-        Some(before) => {
+    let mine: Vec<&Hand> = hands.iter().filter(|hand| hand.palm().y < floor && (look.people.is_empty() || sir.is_some() && whose(hand) == sir)).collect();
+    let says = |hand: &Hand| hand.sign().map_or(0, |sign| if sign == start { 2 } else { u8::from(!common(sign)) });
+    let larger = |a: &Hand, b: &Hand| a.size().total_cmp(&b.size());
+    let main = match before {
+        Some((before, beside)) => {
             let far = |hand: &Hand| hand.palm().distance(before);
-            mine.filter(|hand| far(hand) < 3. * hand.size()).min_by(|a, b| far(a).total_cmp(&far(b)))
+            mine.iter().filter(|hand| far(hand) < 3. * hand.size() && beside.is_none_or(|beside| far(hand) <= hand.palm().distance(beside))).min_by(|a, b| far(a).total_cmp(&far(b)))
         }
-        None => mine.max_by(|a, b| says(a).cmp(&says(b)).then(a.size().total_cmp(&b.size()))),
-    }
+        None => mine.iter().max_by(|a, b| match says(a).cmp(&says(b)) {
+            Equal => larger(a, b),
+            more => more,
+        }),
+    };
+    let other = mine.iter().filter(|hand| main.is_some_and(|main| !std::ptr::eq(*main, **hand))).max_by(|a, b| -> Order { larger(a, b) });
+    [main.copied(), other.copied()]
 }
 
 impl Remote {
     pub fn new(session: Arc<Session>, tools: ToolContext, rt: &Handle) -> Self {
-        let (slow, acts) = mpsc::unbounded_channel();
-        rt.spawn(carry_out(session.clone(), tools, acts));
-        Self { session, control: Control::default(), place: None, slow }
+        let ((quick, acts), (slow, later)) = (mpsc::channel(), unbounded_channel());
+        rt.spawn(carry_out(session.clone(), tools, later, quick.clone()));
+        let steered = session.clone();
+        if let Err(e) = std::thread::Builder::new().name("jai-hand".into()).spawn(move || steer(&steered, &acts, &slow)) {
+            tracing::warn!("[camera] The hand steers nothing: {e}");
+        }
+        Self { session, control: Control::default(), place: None, quick }
     }
 
+    /// The hands are to be followed in every picture.
     pub fn held(&self) -> bool {
-        self.control.held()
+        self.control.held() || teaching()
     }
 
     pub fn pending(&self) -> bool {
-        self.control.pending()
+        self.control.pending() || teaching()
+    }
+
+    pub fn wants_both(&self) -> bool {
+        self.control.wants_both() || teaching()
     }
 
     /// The hands of one picture, taken at `at`.
     pub fn see(&mut self, at: u64, look: &Look, hands: &[Hand], sir: Option<usize>, speaking: bool) {
         // (As low as his chest.)
         let floor = sir.and_then(|i| look.people[i].face).map_or(look.size.y * 0.8, |face| face.bottom() + face.height() * 2.2);
-        let hand = his(look, hands, sir, self.place.filter(|_| self.control.pending()), floor);
-        self.place = hand.map(Hand::palm).or(self.place);
-        let acts = self.control.update(at, hand.map(Seen::of), speaking);
+        let moves = moves();
+        let [hand, other] = his(look, hands, sir, self.place.filter(|_| self.pending()), floor, moves.start);
+        self.place = hand.map(|hand| (hand.palm(), other.map(Hand::palm))).or(self.place);
+        let (seen, second) = (hand.map(Seen::of), other.map(Seen::of));
+        if teaching() {
+            // (What he is shown steers nothing.)
+            if self.control.held() {
+                self.let_go();
+            }
+            if let Some((lesson, _)) = lock(&LESSON).as_mut() {
+                lesson.look(at, seen, second);
+            }
+            return;
+        }
+        let mut acts = self.control.learn(at, &moves);
+        acts.extend(self.control.update(at, seen, second, speaking));
         self.carry(acts);
         if let Some(hand) = hand.filter(|_| self.control.held()) {
             let mut data = lock(&self.session.data);
-            let doing = data.doing.get_or_insert_with(|| Doing { mode: Mode::Open, hand: hand.clone(), last: None });
-            (doing.mode, doing.hand) = (self.control.mode(), hand.clone());
+            let last = data.doing.take().and_then(|doing| doing.last);
+            data.doing = Some(Doing { deed: self.control.does().cloned(), step: self.control.step(), hand: hand.clone(), other: other.cloned(), last });
             drop(data);
             if !HELD.swap(true, Ordering::AcqRel) {
                 crate::gui::refresh();
@@ -114,45 +228,123 @@ impl Remote {
 
     fn carry(&mut self, acts: Vec<Act>) {
         for act in acts {
-            let done = match act {
-                Act::Hold(true) => {
-                    tracing::info!("[camera] Sir's hand steers the PC");
-                    Ok(())
-                }
-                Act::Hold(false) => {
-                    tracing::info!("[camera] Sir's hand let go of the PC");
+            if let Act::Hold(on) = act {
+                tracing::info!("[camera] {}", if on { "Sir's hand steers the PC" } else { "Sir's hand let go of the PC" });
+                if !on {
                     HELD.store(false, Ordering::Release);
                     lock(&self.session.data).doing = None;
                     crate::gui::refresh();
-                    Ok(())
                 }
-                _ if crate::platform::hands_off() => Ok(()),
-                Act::Move(by) => desk::pointer(by.x.into(), by.y.into()),
-                Act::Press(down) => desk::button(down),
-                Act::Scroll(notches) => desk::wheel(notches.into()),
-                act => self.slow.send(act).map_err(|e| e.to_string()),
-            };
-            if let Err(e) = done {
-                tracing::debug!("[camera] {act:?}: {e}");
+            }
+            if !crate::platform::hands_off() {
+                let _ = self.quick.send(act);
             }
         }
     }
 }
 
-/// The acts that take a moment. The volume follows a quick hand in one step, not in ten.
-async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: mpsc::UnboundedReceiver<Act>) {
+/// The card shows what the hand has just done.
+fn note(session: &Session, what: &str) {
+    if let Some(doing) = &mut lock(&session.data).doing {
+        doing.last = Some((what.to_string(), Instant::now()));
+    }
+}
+
+// ------------------------------------------------------------- the pointer and the windows ----
+
+/// What the hand does to the pointer and to windows. Everything else goes on to `slow`.
+fn steer(session: &Session, acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
+    let mut grip = Grip::default();
+    let (mut way, mut steps) = (Vec2::ZERO, 0);
+    loop {
+        let next = if steps == 0 { acts.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { acts.recv_timeout(EVERY) };
+        let act = match next {
+            Ok(Act::Move(by)) => {
+                (way, steps) = (way + by, STEPS);
+                None
+            }
+            Ok(act) => {
+                // (Where it happens is where the hand is by now.)
+                steps = steps.min(1);
+                Some(act)
+            }
+            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Disconnected) => return,
+        };
+        if steps > 0 {
+            // (Whole points. What is left of one goes with the next way.)
+            let by = (way / f32::from(steps)).round();
+            (way, steps) = (way - by, steps - 1);
+            if by != Vec2::ZERO {
+                if let Err(e) = desk::pointer(by.x.into(), by.y.into()) {
+                    tracing::debug!("[camera] The pointer: {e}");
+                }
+                grip.moved();
+            }
+        }
+        let Some(act) = act else { continue };
+        let done = match &act {
+            Act::Press(down) => desk::button(false, *down),
+            Act::Scroll(notches) => desk::wheel((*notches).into()),
+            Act::Take { carry, pointed } => grip.take(*carry, *pointed),
+            Act::Size(by) => {
+                grip.size(*by);
+                Ok(())
+            }
+            Act::Drop => grip.let_go(),
+            Act::Hold(false) => {
+                grip.rest();
+                Ok(())
+            }
+            Act::Does(deed) if clicks(deed) => {
+                note(session, deed.name());
+                click(*deed == Deed::RightClick).and_then(|_| {
+                    if *deed == Deed::DoubleClick {
+                        std::thread::sleep(Duration::from_millis(60));
+                        return click(false);
+                    }
+                    Ok(())
+                })
+            }
+            act => slow.send(act.clone()).map_err(|e| e.to_string()),
+        };
+        if let Err(e) = done {
+            tracing::info!("[camera] Sir's hand asked for {act:?}: {e}");
+        }
+    }
+}
+
+fn clicks(deed: &Deed) -> bool {
+    matches!(deed, Deed::Click | Deed::DoubleClick | Deed::RightClick)
+}
+
+fn click(right: bool) -> Result<(), String> {
+    desk::button(right, true)?;
+    std::thread::sleep(Duration::from_millis(30));
+    desk::button(right, false)
+}
+
+// ------------------------------------------------------------------------- everything else ----
+
+/// The acts that take a moment, until the session ends. The volume follows a quick hand in one
+/// step, not in ten.
+async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: UnboundedReceiver<Act>, quick: mpsc::Sender<Act>) {
     let mut level: Option<(f32, Instant)> = None;
     let mut next = None;
     loop {
         let act = match next.take() {
             Some(act) => act,
-            None => match acts.recv().await {
-                Some(act) => act,
-                None => return,
+            None => tokio::select! {
+                _ = session.stop.cancelled() => return,
+                act = acts.recv() => match act {
+                    Some(act) => act,
+                    None => return,
+                },
             },
         };
-        let done = match act {
-            Act::Volume(mut by) => {
+        let done = match &act {
+            Act::Volume(by) => {
+                let mut by = *by;
                 while let Ok(more) = acts.try_recv() {
                     match more {
                         Act::Volume(more) => by += more,
@@ -168,50 +360,68 @@ async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: mpsc::Un
                 };
                 let to = (now + by as f32 / 100.).clamp(0., 1.);
                 level = Some((to, Instant::now()));
-                audio_mixer::set_master_volume(to).await.map(|_| format!("Volume {:.0} %", to * 100.))
+                audio_mixer::set_master_volume(to).await.map(|_| Some(format!("Volume {:.0} %", to * 100.)))
             }
-            Act::Toggle => media::execute(MediaAction::PlayPause).await.map(|_| "Pause / play".into()),
-            Act::Next => media::execute(MediaAction::Next).await.map(|_| "Next".into()),
-            Act::Previous => media::execute(MediaAction::Previous).await.map(|_| "Back".into()),
-            Act::Hush => tools.stark.events.send(StarkEvent::Hush).map(|_| "Quiet".into()).map_err(|e| e.to_string()),
-            Act::Sign(sign) => {
-                signed(&session, &tools, sign).await;
-                continue;
-            }
-            Act::Hold(_) | Act::Move(_) | Act::Press(_) | Act::Scroll(_) => continue,
+            Act::Hush => tools.stark.events.send(StarkEvent::Hush).map(|_| Some("Quiet".into())).map_err(|e| e.to_string()),
+            Act::Does(deed) => does(&tools, deed).await,
+            Act::Sign(sign) => match signed(&session, &tools, *sign).await {
+                Some(deed) if clicks(&deed) => quick.send(Act::Does(deed)).map(|_| None).map_err(|e| e.to_string()),
+                Some(deed) => does(&tools, &deed).await,
+                None => Ok(None),
+            },
+            _ => Ok(None),
         };
         match done {
-            Ok(done) => {
-                if let Some(doing) = &mut lock(&session.data).doing {
-                    doing.last = Some((done, Instant::now()));
-                }
-            }
+            Ok(Some(what)) => note(&session, &what),
+            Ok(None) => {}
             Err(e) => tracing::info!("[camera] Sir's hand asked for {act:?}: {e}"),
         }
     }
 }
 
-/// A sign held up: Sir's own rules and protocols for it first. With none, a thumb answers the
-/// question that waits for a yes or a no, once it has been up long enough to be meant.
-async fn signed(session: &Session, tools: &ToolContext, sign: Sign) {
+/// Does what a gesture is for. Some: what that was.
+async fn does(tools: &ToolContext, deed: &Deed) -> Result<Option<String>, String> {
+    let play = |action| async move { media::execute(action).await.map(|_| ()) };
+    let say = |name: &str, words: &str, quiet| tools.stark.events.send(StarkEvent::RunMacro { name: name.into(), steps: vec![words.into()], quiet }).map_err(|e| e.to_string());
+    match deed {
+        Deed::PlayPause => play(MediaAction::PlayPause).await?,
+        Deed::Next => play(MediaAction::Next).await?,
+        Deed::Previous => play(MediaAction::Previous).await?,
+        Deed::Yes | Deed::No => {
+            let Some(answer) = asked(deed) else { return Ok(None) };
+            tracing::info!("[camera] Sir's hand answers: {answer}");
+            say("thumb", answer, false)?;
+        }
+        Deed::Order(order) if !order.trim().is_empty() => {
+            tracing::info!("[camera] Sir's hand gives an order of his");
+            say("gesture", order, !crate::protocols::wants_an_answer(order))?;
+            return Ok(Some(order.clone()));
+        }
+        _ => return Ok(None),
+    }
+    Ok(Some(deed.name().into()))
+}
+
+/// The word a thumb says, while a question waits for it.
+fn asked(deed: &Deed) -> Option<&'static str> {
+    let word = if *deed == Deed::Yes { "yes" } else { "no" };
+    (crate::ask_first::would_answer(word) || crate::workshop::would_answer(word)).then_some(word)
+}
+
+/// A sign held up: Sir's own rules and protocols for it first. With none, what his gestures have
+/// for it. It answers a question only once it has been up long enough to be meant.
+async fn signed(session: &Session, tools: &ToolContext, sign: Sign) -> Option<Deed> {
     if crate::kit_notes::seen(tools, Event::Sign(sign)).await {
-        return;
+        return None;
     }
-    let answer = match sign {
-        Sign::ThumbUp => "yes",
-        Sign::ThumbDown => "no",
-        _ => return,
-    };
-    let asked = || crate::ask_first::would_answer(answer) || crate::workshop::would_answer(answer);
-    if !asked() {
-        return;
+    let moves = moves();
+    let deed = moves.sign(sign).or_else(|| moves.sign(nearest(sign)))?.clone();
+    if matches!(deed, Deed::Yes | Deed::No) {
+        asked(&deed)?;
+        tokio::time::sleep(MEANT).await;
+        lock(&session.data).hands.iter().flatten().any(|hand| hand.sign() == Some(sign)).then_some(())?;
     }
-    tokio::time::sleep(MEANT).await;
-    let still = lock(&session.data).hands.iter().flatten().any(|hand| hand.sign() == Some(sign));
-    if still && asked() {
-        tracing::info!("[camera] Sir's thumb answers: {answer}");
-        let _ = tools.stark.events.send(StarkEvent::RunMacro { name: "thumb".into(), steps: vec![answer.into()], quiet: false });
-    }
+    Some(deed)
 }
 
 #[cfg(test)]
@@ -227,29 +437,37 @@ mod tests {
     fn hand(at: Pos2, size: f32) -> Hand {
         let mut points = [at; 21];
         points[9] = at - vec2(0., size);
-        Hand { points, up: [true; 5], gap: 1., facing: true }
+        Hand { points, up: [true; 5], gap: 1., second: 1., wide: false, facing: true }
     }
 
     #[test]
-    fn only_sirs_own_hand_steers() {
+    fn only_sirs_own_hands_steer() {
         let look = Look { size: vec2(1280., 720.), people: vec![person(300.), person(900.)], ..Look::default() };
         let mut hands = [hand(pos2(1000., 300.), 80.), hand(pos2(420., 300.), 60.), hand(pos2(200., 320.), 50.)];
-        let x = |found: Option<&Hand>| found.map(|h| h.points[0].x);
+        let x = |found: [Option<&Hand>; 2]| found.map(|hand| hand.map(|h| h.points[0].x));
+        let his = |look: &Look, hands: &[Hand], sir, before| x(super::his(look, hands, sir, before, 600., Sign::Palm));
         // The visitor's hand is larger, and stays the visitor's.
-        assert_eq!(x(his(&look, &hands, Some(0), None, 600.)), Some(420.));
-        assert_eq!(x(his(&look, &hands, Some(1), None, 600.)), Some(1000.));
+        assert_eq!(his(&look, &hands, Some(0), None), [Some(420.), Some(200.)]);
+        assert_eq!(his(&look, &hands, Some(1), None), [Some(1000.), None]);
         // The hand that steers keeps steering though his other one shows more clearly. Out of
         // view for a moment, it does not hand over to the other one far from it.
-        assert_eq!(x(his(&look, &hands, Some(0), Some(pos2(210., 300.)), 600.)), Some(200.));
-        assert!(his(&look, &hands[..2], Some(0), Some(pos2(210., 300.)), 600.).is_none());
+        assert_eq!(his(&look, &hands, Some(0), Some((pos2(210., 300.), None))), [Some(200.), Some(420.)]);
+        assert_eq!(his(&look, &hands[..2], Some(0), Some((pos2(210., 300.), None))), [None, None]);
+        // Nor to the other one close beside it: that one stood there a moment ago.
+        let beside = Some((pos2(300., 270.), Some(pos2(415., 270.))));
+        assert_eq!(his(&look, &hands[..2], Some(0), beside), [None, None]);
+        assert_eq!(his(&look, &hands[..2], Some(0), beside.map(|(steers, _)| (steers, None))), [Some(420.), None]);
         // Nobody known as Sir: nobody steers. Nobody in view but a hand before the lens: his.
-        assert!(his(&look, &hands, None, None, 600.).is_none());
+        assert_eq!(his(&look, &hands, None, None), [None, None]);
         let alone = Look { size: look.size, ..Look::default() };
-        assert_eq!(x(his(&alone, &hands, None, None, 600.)), Some(1000.));
+        assert_eq!(his(&alone, &hands, None, None), [Some(1000.), Some(420.)]);
         // His larger hand rests at his chin, or on the desk: the raised one is meant.
         hands[1].up = [false; 5];
-        assert_eq!(x(his(&look, &hands, Some(0), None, 600.)), Some(200.));
+        assert_eq!(his(&look, &hands, Some(0), None), [Some(200.), Some(420.)]);
+        // It takes hold with another sign than the open hand: that one goes first.
+        hands[1].up = [false, true, false, false, true];
+        assert_eq!(x(super::his(&look, &hands, Some(0), None, 600., Sign::Rock)), [Some(420.), Some(200.)]);
         hands[1] = hand(pos2(420., 650.), 60.);
-        assert_eq!(x(his(&look, &hands, Some(0), None, 600.)), Some(200.));
+        assert_eq!(his(&look, &hands, Some(0), None), [Some(200.), None]);
     }
 }

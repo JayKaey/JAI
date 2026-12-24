@@ -1,7 +1,11 @@
 //! What Sir says to his eyes: orders and questions, in English and German, heard right or
 //! nearly so. `s` is always a sentence as `intents::normalize_phrase` leaves it: small letters,
 //! no marks, "whats" for "what's".
-use super::{objects, vision, ME};
+use super::{
+    gestures::{Deed, Step, Way, MOST},
+    hands::Sign,
+    objects, vision, ME,
+};
 use serde_json::{json, Value};
 
 /// Who or what a name means: "mein Handy" is the phone.
@@ -201,13 +205,20 @@ fn order(s: &str) -> Option<Value> {
     if unwatched(&said) {
         return does("stop");
     }
+    if let Some(gesture) = taught(s) {
+        return Some(gesture);
+    }
+    if new_gesture(&said) {
+        return does("teach_gesture");
+    }
     let by_hand = said.holds(&["with my hand", "with hand", "with gestures", "mit der hand", "mit meiner hand", "mit meinen händen", "mit den händen", "mit gesten", "mit handgesten"]) && said.any(&["control", "steuern", "steuer", "steuere", "steuerung", "bedienen"]) && !said.any(&["game", "spiel", "robot", "drone", "drohne"]);
     // (His own gestures. A nice gesture of someone's is none of them, nor are the mouse's.)
     if by_hand || (said.any(&["gestures", "gesten", "gestensteuerung", "handsteuerung", "handgesten"]) || said.holds(&["hand control", "hand gesture", "gesture control"])) && !said.any(&["touchpad", "browser", "firefox", "krita", "trackpad", "touchscreen", "mouse", "maus", "phone", "handy"]) {
         let set = |on: bool| Some(json!({ "action": "gestures", "on": on }));
         let short = |ends: &[&str], begins: &[&str]| said.words.len() <= 6 && (said.words.last().is_some_and(|w| ends.contains(w)) || said.begins(begins));
-        let asks = said.any(&["what", "which", "whats", "show", "list", "explain", "how", "welche", "was", "zeig", "zeige", "erklär", "erkläre", "wie"]);
-        let ours = said.any(&["you", "i", "me", "there", "your", "work", "available", "du", "ich", "mir", "gibt", "deine", "funktioniert", "funktionieren"]);
+        let asks = said.any(&["what", "which", "whats", "show", "list", "explain", "how", "welche", "was", "zeig", "zeige", "erklär", "erkläre", "wie"])
+            || said.any(&["edit", "change", "customise", "customize", "configure", "adjust", "open", "manage", "bearbeite", "bearbeiten", "ändere", "ändern", "anpassen", "einstellen", "öffne", "verwalte"]);
+        let ours = said.any(&["you", "i", "me", "my", "there", "your", "work", "available", "du", "ich", "mir", "meine", "gibt", "deine", "funktioniert", "funktionieren"]);
         return if by_hand && said.any(&["dont", "not", "stop", "nicht"]) || short(&["off", "aus", "ausschalten", "abschalten", "deaktivieren"], &["turn off", "switch off", "disable", "deactivate", "stop", "no more", "more", "deaktiviere", "deaktivier", "stoppe", "stopp"]) {
             set(false)
         } else if by_hand || short(&["on", "an", "ein", "einschalten", "anschalten", "aktivieren"], &["turn on", "switch on", "enable", "activate", "start", "use", "aktiviere", "aktivier", "starte"]) {
@@ -281,6 +292,223 @@ fn order(s: &str) -> Option<Value> {
         _ => return None,
     };
     does(action)
+}
+
+// ---------------------------------------------------------------------------- his gestures ----
+
+/// A word about what his hands do.
+#[derive(Clone, Copy)]
+enum Word {
+    /// He moves them. `true`: it is his hand by that word alone ("i swipe left").
+    Moves(bool),
+    Shows,
+    Sign(Sign),
+    /// Both hands show it.
+    Twice(Sign),
+    /// The verb and the sign in one: "i pinch".
+    Does(Sign),
+    /// To the left, right, up or down.
+    To(usize),
+    Hand,
+    Both,
+    Between,
+}
+
+const WAYS: [Way; 4] = [Way::Left, Way::Right, Way::Up, Way::Down];
+
+const HANDS: &[(Word, &[&str])] = &[
+    (Word::Moves(true), &["swipe", "wipe", "wave", "wische", "wisch", "streiche", "winke"]),
+    (Word::Moves(false), &["move", "bewege", "beweg", "schiebe", "ziehe"]),
+    (Word::Shows, &["make", "show", "give", "do", "form", "hold up", "hold", "raise", "lift", "put up", "put", "use", "mache", "mach", "zeige", "zeig", "gebe", "forme", "hebe", "halte", "hochhalte", "hochhebe", "balle"]),
+    (Word::Does(Sign::Pinch), &["pinch", "pinch my fingers", "pinch my thumb and first finger", "pinch my thumb and index finger", "kneife"]),
+    (Word::Does(Sign::PinchMiddle), &["pinch with my middle finger", "pinch my thumb and middle finger"]),
+    (Word::Does(Sign::Point), &["point", "point up", "point upwards", "point with my finger", "nach oben zeige"]),
+    (Word::Does(Sign::Fist), &["clench my fist", "clench a fist", "close my hand", "close my fist", "die hand schließe", "meine hand schließe"]),
+    (Word::Does(Sign::Palm), &["open my hand", "open my fist", "die hand öffne", "meine hand öffne"]),
+    (Word::Does(Sign::ThumbUp), &["put my thumb up", "den daumen hebe", "den daumen hochhalte", "den daumen hochhebe"]),
+    (Word::Does(Sign::ThumbDown), &["put my thumb down", "den daumen senke"]),
+    (Word::Sign(Sign::Palm), &["open hand", "open palm", "flat hand", "palm", "offene hand", "offenen hand", "flache hand", "flachen hand", "handfläche"]),
+    (Word::Sign(Sign::Fist), &["fist", "closed hand", "faust", "geschlossene hand", "geschlossenen hand"]),
+    (Word::Sign(Sign::Point), &["one finger", "first finger", "index finger", "pointing finger", "finger", "zeigefinger", "ein finger", "einen finger", "einem finger"]),
+    (Word::Sign(Sign::Two), &["two fingers", "peace sign", "victory sign", "zwei finger", "zwei fingern", "peace zeichen", "victory zeichen"]),
+    (Word::Sign(Sign::Three), &["three fingers", "drei finger", "drei fingern"]),
+    (Word::Sign(Sign::Grip), &["thumb and two fingers", "daumen und zwei finger", "daumen und zwei fingern"]),
+    (Word::Sign(Sign::Corner), &["l sign", "l shape", "l with my hand", "l zeichen"]),
+    (Word::Sign(Sign::Pinch), &["pinch", "pinch gesture"]),
+    (Word::Sign(Sign::Ok), &["ok sign", "okay sign", "ok hand sign", "okay hand sign", "ok gesture", "okay gesture", "ok zeichen", "okay zeichen"]),
+    (Word::Sign(Sign::ThumbUp), &["thumbs up", "thumb up", "daumen hoch", "daumen nach oben"]),
+    (Word::Sign(Sign::ThumbDown), &["thumbs down", "thumb down", "daumen runter", "daumen nach unten"]),
+    (Word::Sign(Sign::Rock), &["rock sign", "metal sign", "horns", "devil horns", "rock zeichen", "metal zeichen", "pommesgabel"]),
+    (Word::Sign(Sign::Call), &["phone sign", "call sign", "call me sign", "shaka sign", "telefon zeichen", "telefonzeichen", "anruf zeichen"]),
+    (Word::Twice(Sign::Fist), &["two fists", "both fists", "zwei fäuste", "beide fäuste"]),
+    (Word::Twice(Sign::ThumbUp), &["two thumbs up", "both thumbs up", "beide daumen hoch"]),
+    (Word::Twice(Sign::Palm), &["both hands", "both my hands", "beide hände"]),
+    (Word::To(0), &["left", "to the left", "links", "nach links"]),
+    (Word::To(1), &["right", "to the right", "rechts", "nach rechts"]),
+    (Word::To(2), &["up", "upwards", "upward", "nach oben", "hoch"]),
+    (Word::To(3), &["down", "downwards", "downward", "nach unten", "runter"]),
+    (Word::Both, &["with both hands", "with two hands", "mit beiden händen", "mit zwei händen"]),
+    (Word::Hand, &["hand", "my hand", "the hand", "with my hand", "with one hand", "die hand", "meine hand", "mit der hand", "mit meiner hand", "to the camera", "at the camera", "into the camera", "in the air", "in die kamera", "in der luft"]),
+    (Word::Between, &["a", "an", "the", "my", "you", "with", "to", "ein", "eine", "einen", "einer", "das", "die", "den", "der", "dir", "mit", "meine", "meinen", "meiner", "nach"]),
+];
+
+/// `s` after `phrase`, if it begins with it and that ends where a word does.
+fn after<'a>(s: &'a str, phrase: &str) -> Option<&'a str> {
+    s.strip_prefix(phrase).filter(|rest| rest.is_empty() || rest.starts_with(' ')).map(str::trim_start)
+}
+
+/// One thing his hands do, in his words ("swipe left with two fingers", "eine faust mache"), and
+/// what he says after it. `before`: the step it comes after ("… and then right", "… then a fist").
+fn step<'a>(s: &'a str, before: Option<&Step>) -> Option<(Step, &'a str)> {
+    let mut rest = ["i ", "ich "].iter().find_map(|me| s.strip_prefix(me)).unwrap_or(s);
+    let (mut verb, mut sign, mut to) = (None, None, None);
+    let (mut hand, mut both, mut end) = (false, false, s);
+    loop {
+        let found = HANDS.iter().flat_map(|(word, phrases)| phrases.iter().filter_map(|p| Some((p.len(), *word, after(rest, p)?))));
+        // (The longest fits best. "Pinch" alone is the verb where there is none yet, else the sign.)
+        let Some((_, word, next)) = found.max_by_key(|(long, word, _)| (*long, verb.is_none() == matches!(word, Word::Does(_)))) else { break };
+        match word {
+            Word::Between => {
+                rest = next;
+                continue;
+            }
+            // (A second verb, sign or side begins the order: "… a fist, show me the weather".)
+            Word::Moves(_) | Word::Shows if verb.is_some() => break,
+            Word::Does(_) if verb.is_some() || sign.is_some() => break,
+            Word::Sign(_) | Word::Twice(_) if sign.is_some() => break,
+            Word::To(_) if to.is_some() || matches!(verb, Some(Word::Shows)) => break,
+            Word::Moves(_) | Word::Shows => verb = Some(word),
+            Word::Does(shown) => (verb, sign) = (Some(Word::Shows), Some(shown)),
+            Word::Sign(shown) => sign = Some(shown),
+            Word::Twice(shown) => (sign, both) = (Some(shown), true),
+            Word::To(side) => to = Some(side),
+            Word::Both => both = true,
+            Word::Hand => hand = true,
+        }
+        (rest, end) = (next, next);
+    }
+    let same = before.filter(|_| verb.is_none());
+    let verb = verb.or(same.and(to).map(|_| Word::Moves(true))).or(same.and(sign).map(|_| Word::Shows))?;
+    let way = match (verb, to) {
+        (Word::Moves(swipes), Some(side)) if swipes || hand || sign.is_some() => WAYS[side].clone(),
+        (Word::Moves(_), None) if sign.is_some() => Way::Free,
+        (Word::Shows, None) => Way::Still,
+        _ => return None,
+    };
+    let palm = matches!(way, Way::Left | Way::Right | Way::Up | Way::Down).then_some(Sign::Palm);
+    let other = if both { None } else { same.filter(|_| sign.is_none()).and_then(|step| step.other) };
+    let hand = sign.or(same.map(|step| step.hand)).or(palm)?;
+    Some((Step { other: both.then_some(hand).or(other), ..Step::new(hand, way) }, end))
+}
+
+/// What his hands do one after the other, in his words, and what he says after it.
+pub(super) fn gesture(s: &str) -> Option<(Vec<Step>, &str)> {
+    let (first, mut rest) = Some(s).filter(|s| s.starts_with("i ") || s.starts_with("ich ")).and_then(|s| step(s, None))?;
+    let mut steps = vec![first];
+    while steps.len() < MOST {
+        let next = ["and then ", "then ", "and ", "und dann ", "dann ", "und "].iter().find_map(|and| rest.strip_prefix(and)).and_then(|s| step(s, steps.last()));
+        let Some((next, after)) = next else { break };
+        steps.push(next);
+        rest = after;
+    }
+    // (The open hand alone takes hold of the PC.)
+    (steps != [Step::new(Sign::Palm, Way::Still)]).then_some((steps, rest))
+}
+
+/// What a gesture is to do, in his words: something it does by itself, or an order of his that he
+/// can carry out. `along`: whether the gesture is one the PC goes along with (None: not known yet).
+pub(super) fn deed(order: &str, along: Option<bool>) -> Option<Deed> {
+    let order = order.trim();
+    let bare = ["do a ", "make a ", "do ", "mach einen ", "mache einen ", "mach ", "a "].iter().find_map(|p| order.strip_prefix(p)).unwrap_or(order);
+    let own = match bare {
+        "nothing" | "nothing at all" | "nichts" | "gar nichts" => return Some(Deed::Nothing),
+        "click" | "left click" | "klick" | "klicke" | "linksklick" => Some(Deed::Click),
+        "double click" | "doppelklick" | "doppelklicke" => Some(Deed::DoubleClick),
+        "right click" | "rechtsklick" | "rechtsklicke" => Some(Deed::RightClick),
+        "pause or play" | "play or pause" => Some(Deed::PlayPause),
+        "next song" | "next track" | "nächstes lied" | "nächster song" => Some(Deed::Next),
+        "previous song" | "previous track" | "voriges lied" => Some(Deed::Previous),
+        "say yes" | "sag ja" => Some(Deed::Yes),
+        "say no" | "sag nein" => Some(Deed::No),
+        "scroll" | "scrolling" | "scrolle" | "scrollen" => Some(Deed::Scroll),
+        "drag" | "drag and drop" => Some(Deed::Drag),
+        "volume" | "the volume" | "change the volume" | "control the volume" | "ändere die lautstärke" | "die lautstärke" => Some(Deed::Volume),
+        "move the mouse" | "move my mouse" | "move the pointer" | "move the cursor" | "control the mouse" | "bewege die maus" => Some(Deed::Pointer),
+        "move the window" | "move windows" | "carry the window" | "bewege das fenster" => Some(Deed::Window),
+        "zoom" | "zoom the window" | "resize the window" | "resize windows" | "make the window bigger or smaller" => Some(Deed::Size),
+        _ => None,
+    };
+    // (Some go along with the hand, the others happen at once: a fist cannot scroll.)
+    if let Some(own) = own.filter(|deed| along.is_none_or(|along| deed.suits(if along { &Way::Free } else { &Way::Still }))) {
+        return Some(own);
+    }
+    // (Where he does it, and that is not before the camera: "when I swipe left on my phone …".)
+    const WHERE: [&str; 17] = ["on", "in", "at", "to", "over", "across", "left", "right", "up", "down", "auf", "im", "am", "über", "nach", "links", "rechts"];
+    let elsewhere = order.split(' ').next().is_some_and(|word| WHERE.contains(&word));
+    let carried = || !crate::kit_notes::is_tell_me(order) && (crate::ear::is_order(order) || crate::system_power::power_request(order).is_some());
+    (along != Some(true) && !elsewhere && carried()).then(|| Deed::Order(order.into()))
+}
+
+/// What he says after a gesture he is only about to show: "i do this …", "i draw a heart …".
+fn shown(s: &str) -> Option<&str> {
+    const THIS: [&str; 16] = [
+        "i do this", "i do that", "i do this gesture", "i do this sign", "i make this gesture", "i make this sign", "i show you this", "i show this", "i show you this gesture", "i show this gesture", "i move my hand like this", "i move my hands like this",
+        "ich das mache", "ich das hier mache", "ich diese geste mache", "ich dieses zeichen mache",
+    ];
+    if let Some((_, rest)) = THIS.iter().filter_map(|p| Some((p.len(), after(s, p)?))).max_by_key(|(long, _)| *long) {
+        return Some(rest);
+    }
+    // (The shape is one word: "a big heart", "the letter z".)
+    let (german, s) = after(s, "i draw").map(|rest| (false, rest)).or_else(|| after(s, "ich").map(|rest| (true, rest)))?;
+    let past = |s: &'_ str, words: &[&str]| words.iter().find_map(|word| after(s, word)).map_or(0, |rest| s.len() - rest.len());
+    let s = &s[past(s, &["a", "an", "the", "ein", "eine", "einen", "das", "den"])..];
+    let s = &s[past(s, &["letter", "big", "small", "buchstaben", "großen", "großes", "kleinen", "kleines"])..];
+    let (shape, rest) = s.split_once(' ').unwrap_or((s, ""));
+    if shape.is_empty() || ["picture", "card", "map", "blank", "bild", "karte"].contains(&shape) {
+        return None;
+    }
+    let rest = after(rest, "in the air").or_else(|| after(rest, "in die luft")).unwrap_or(rest);
+    if german { after(rest, "zeichne").or_else(|| after(rest, "male")) } else { Some(rest) }
+}
+
+/// "When I make a fist, open Spotify", "öffne Spotify, wenn ich nach links wische", "when I do
+/// this, lock the PC": a gesture of his, by its words or to be shown, and what it does.
+fn taught(s: &str) -> Option<Value> {
+    const WHEN: [&str; 12] = ["every time that ", "every time ", "each time ", "as soon as ", "whenever ", "when ", "if ", "jedes mal wenn ", "immer wenn ", "wenn ", "sobald ", "falls "];
+    /// The gesture in his words (None: he is about to show it) and what he says after it.
+    fn read(said: &str) -> Option<(Option<&str>, &str)> {
+        match gesture(said) {
+            Some((_, rest)) => Some((Some(said[..said.len() - rest.len()].trim_end()), rest)),
+            None => shown(said).map(|rest| (None, rest)),
+        }
+    }
+    let (said, mut order) = match WHEN.iter().find_map(|when| s.strip_prefix(when)) {
+        Some(said) => read(said)?,
+        None => WHEN.iter().find_map(|when| {
+            let (order, said) = s.rsplit_once(&format!(" {when}"))?;
+            read(said).filter(|(_, rest)| rest.is_empty()).map(|(said, _)| (said, order))
+        })?,
+    };
+    while let Some(rest) = ["and ", "then ", "you should ", "please ", "und ", "dann ", "bitte "].iter().find_map(|lead| order.strip_prefix(lead)) {
+        order = rest;
+    }
+    // (Only what he can carry out: "when I swipe left nothing happens" is talk.)
+    let along = said.and_then(gesture).and_then(|(steps, _)| steps.last().map(|last| last.way.follows()));
+    deed(order, along)?;
+    let mut args = json!({ "action": "teach_gesture", "order": order });
+    if let Some(said) = said {
+        args["gesture"] = said.into();
+    }
+    Some(args)
+}
+
+/// "Let me show you a new gesture", "learn a new gesture", "neue Geste".
+fn new_gesture(said: &Said) -> bool {
+    said.words.len() <= 9
+        && said.any(&["gesture", "geste", "handgeste"])
+        && !said.any(&["touchpad", "trackpad", "mouse", "maus", "nice", "schöne", "what", "which", "was", "welche"])
+        && !said.holds(&["show me", "zeig mir", "zeige mir"])
+        && (said.any(&["learn", "add", "create", "record", "teach", "lern", "lerne", "erstelle", "beibringen", "beibringe", "hinzu"]) || said.any(&["new", "another", "neue", "weitere"]) && (said.words.len() <= 3 || said.any(&["make", "show", "mach", "zeig", "zeige", "zeigen"])) || said.holds(&["show you a gesture", "zeig dir eine geste", "zeige dir eine geste"]))
 }
 
 /// Where a thing is, was, and who or what the camera should turn to.

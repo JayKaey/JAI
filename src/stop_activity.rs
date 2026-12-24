@@ -2,9 +2,10 @@
 //! rain and beeps, a memo, a ringing alarm, the Workshop's job) ends on "stop what you're doing";
 //! that and every player besides on "stop everything". A bare "stop", "that's enough" or "it's
 //! time to stop" is read off what is going on (`decide`): what he started a moment ago first,
-//! else whatever of his runs, the music only where nothing of his does. "Quiet" is his voice, or the music when he was not speaking. His voice
-//! itself is cut by the dispatcher before any of this (`TtsController::stop`), and the turn he
-//! was busy with is cancelled there too.
+//! else whatever of his runs, the music only where nothing of his does. "Shut up" is his voice, or,
+//! when he was not speaking, the music he put on himself: what Sir started plays on (2026-12-24).
+//! His voice itself is cut by the dispatcher before any of this (`TtsController::stop`), and the
+//! turn he was busy with is cancelled there too.
 
 use regex::Regex;
 use serde_json::{json, Value};
@@ -25,7 +26,7 @@ pub enum Scope {
     Media,
     /// Both.
     Everything,
-    /// His voice; the music when he was not speaking.
+    /// His voice; when he was not speaking, the music he put on.
     Speech,
 }
 
@@ -57,6 +58,8 @@ pub struct Going {
     pub his: Vec<&'static str>,
     /// The player that plays ("Spotify").
     pub media: Option<String>,
+    /// It plays because he put it on.
+    pub his_music: bool,
     /// What he started a moment ago, while it still runs.
     pub fresh: Option<Side>,
 }
@@ -66,8 +69,14 @@ const FRESH: Duration = Duration::from_secs(12);
 /// How long the dispatcher's word on his voice holds for the turn it began.
 const HEARD: Duration = Duration::from_secs(5);
 
+/// How long a player may take to begin what he put on.
+const LOADING: Duration = Duration::from_secs(20);
+
 /// What he last started, and when.
 static STARTED: Mutex<Option<(Side, Instant)>> = Mutex::new(None);
+/// The music he put on: when, and the player it was first seen in.
+type Music = Option<(Instant, Option<String>)>;
+static HIS_MUSIC: Mutex<Music> = Mutex::new(None);
 /// Whether he was speaking when the newest turn began, and when it began.
 static SPEAKING: Mutex<Option<(bool, Instant)>> = Mutex::new(None);
 /// The dispatcher's count of turns: one stop to a turn, whichever roads its words take.
@@ -87,7 +96,48 @@ pub fn turn_began(speaking: bool) {
 /// change makes the last start old news.
 pub fn note(tool: &str, args: &Value) {
     if tool != TOOL {
-        *lock(&STARTED) = side_of(tool, args).map(|side| (side, Instant::now()));
+        let side = side_of(tool, args);
+        *lock(&STARTED) = side.map(|side| (side, Instant::now()));
+        if side == Some(Side::Media) && puts_on(args) {
+            *lock(&HIS_MUSIC) = Some((Instant::now(), None));
+            // (Which player it is has to be known before Sir puts something on himself.)
+            if !crate::platform::hands_off() {
+                tokio::spawn(async {
+                    while matches!(*lock(&HIS_MUSIC), Some((at, None)) if at.elapsed() < LOADING) {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                        crate::music::now_playing().await;
+                    }
+                });
+            }
+        } else if matches!(tool, crate::youtube::TOOL | "control_music") && args["action"].as_str().is_some_and(|action| action.starts_with("pause") || action.starts_with("stop")) {
+            paused();
+        }
+    }
+}
+
+/// The players were paused at a word of Sir's: whoever plays them again, it was not him.
+pub fn paused() {
+    *lock(&HIS_MUSIC) = None;
+}
+
+/// Whether a call that starts something playing puts the music on: the next song is still the
+/// music he or Sir put on.
+fn puts_on(args: &Value) -> bool {
+    !matches!(args["action"].as_str(), Some("next" | "previous" | "next_track" | "previous_track" | "prev_track"))
+}
+
+/// What plays now, told by whoever looked.
+pub fn saw(app: Option<&str>) {
+    seen(&mut lock(&HIS_MUSIC), app);
+}
+
+/// His music is his until it ends or another player plays.
+fn seen(his: &mut Music, app: Option<&str>) {
+    match (his.as_mut(), app) {
+        (Some((at, player @ None)), Some(app)) if at.elapsed() < LOADING => *player = Some(app.to_string()),
+        (Some((_, player)), Some(app)) if player.as_deref() == Some(app) => {}
+        (Some((at, None)), None) if at.elapsed() < LOADING => {}
+        _ => *his = None,
     }
 }
 
@@ -116,7 +166,7 @@ pub fn decide(scope: Scope, going: &Going) -> Scope {
             _ if !his && going.media.is_some() => Scope::Media,
             _ => Scope::Jai,
         },
-        Scope::Speech if !going.speaking && going.media.is_some() => Scope::Media,
+        Scope::Speech if !going.speaking && going.his_music => Scope::Media,
         other => other,
     }
 }
@@ -144,7 +194,9 @@ async fn going() -> Going {
     let media = if crate::platform::hands_off() { None } else { crate::music::now_playing().await.filter(|s| s.playing).map(|s| crate::apps::display_name(&s.app)) };
     // (A ringing alarm is what "stop" means first.)
     let fresh = if crate::smart_alarm::ringing() { Some(Side::Jai) } else { lock(&STARTED).filter(|(_, at)| at.elapsed() < FRESH).map(|(side, _)| side) };
-    Going { speaking, his, media, fresh }
+    // (`now_playing` has just told `saw` what plays.)
+    let his_music = media.is_some() && lock(&HIS_MUSIC).is_some();
+    Going { speaking, his, media, his_music, fresh }
 }
 
 /// One stop's result, shared by the roads the same words take in one turn (the dispatcher's
@@ -181,13 +233,23 @@ pub async fn stop(scope: Scope) -> String {
     let mut playing_on = None;
     if matches!(reading, Scope::Media | Scope::Everything) {
         if !crate::platform::hands_off() {
-            let paused = crate::music::stop_everything().await;
-            stopped.extend(paused.sessions.into_iter().chain(paused.windows).fold(Vec::<String>::new(), |mut names, n| {
-                if !names.iter().any(|m| m.eq_ignore_ascii_case(&n)) {
-                    names.push(n);
+            // ("Shut up" is for his own music's player alone.)
+            if scope == Scope::Speech {
+                if let Some(now) = crate::music::now_playing().await.filter(|n| n.playing) {
+                    if crate::music::pause_one(&now).await {
+                        stopped.extend(going.media.clone());
+                    }
                 }
-                names
-            }));
+            } else {
+                let paused = crate::music::stop_everything().await;
+                stopped.extend(paused.sessions.into_iter().chain(paused.windows).fold(Vec::<String>::new(), |mut names, n| {
+                    if !names.iter().any(|m| m.eq_ignore_ascii_case(&n)) {
+                        names.push(n);
+                    }
+                    names
+                }));
+            }
+            paused();
         }
     } else {
         playing_on = going.media.clone();
@@ -291,7 +353,7 @@ mod tests {
     use super::*;
 
     fn going(speaking: bool, his: &[&'static str], media: Option<&str>, fresh: Option<Side>) -> Going {
-        Going { speaking, his: his.to_vec(), media: media.map(str::to_string), fresh }
+        Going { speaking, his: his.to_vec(), media: media.map(str::to_string), his_music: false, fresh }
     }
 
     #[test]
@@ -307,13 +369,37 @@ mod tests {
         assert_eq!(decide(Auto, &going(false, &["the party lyrics"], Some("Spotify"), Some(Side::Jai))), Jai);
         assert_eq!(decide(Auto, &going(false, &["the focus sounds"], Some("Spotify"), Some(Side::Media))), Media);
         assert_eq!(decide(Auto, &going(false, &[], Some("Spotify"), Some(Side::Jai))), Media, "what he started has ended");
-        // "Quiet": his voice, or the music when he was not speaking.
-        assert_eq!(decide(Speech, &going(true, &[], Some("Spotify"), None)), Speech);
-        assert_eq!(decide(Speech, &going(false, &[], Some("Spotify"), None)), Media);
+        // "Shut up": his voice, or the music he put on when he was not speaking. Sir's plays on.
+        let his_music = |speaking| Going { his_music: true, ..going(speaking, &[], Some("Spotify"), None) };
+        assert_eq!(decide(Speech, &his_music(true)), Speech);
+        assert_eq!(decide(Speech, &his_music(false)), Media);
+        assert_eq!(decide(Speech, &going(false, &[], Some("Spotify"), None)), Speech);
+        assert_eq!(decide(Speech, &going(false, &[], Some("Spotify"), Some(Side::Media))), Speech, "he only skipped a song of Sir's");
         assert_eq!(decide(Speech, &going(false, &[], None, None)), Speech);
         // Said outright, it is what was said.
         assert_eq!(decide(Jai, &going(false, &[], Some("Spotify"), None)), Jai);
         assert_eq!(decide(Everything, &going(false, &[], None, None)), Everything);
+    }
+
+    #[test]
+    fn his_music_is_his_until_it_ends_or_another_player_plays() {
+        assert!(puts_on(&json!({"action": "play"})) && puts_on(&json!({"action": "resume"})) && !puts_on(&json!({"action": "next_track"})));
+        let after = |since: Instant, looks: &[Option<&str>]| {
+            let mut his: Music = Some((since, None));
+            looks.iter().for_each(|app| seen(&mut his, *app));
+            his.is_some()
+        };
+        let now = Instant::now();
+        assert!(after(now, &[None, None]), "the player still loads it");
+        assert!(after(now, &[None, Some("spotify"), Some("spotify")]));
+        assert!(!after(now, &[Some("spotify"), None]), "paused: whoever plays it again, it was not him");
+        assert!(!after(now, &[Some("spotify"), Some("firefox")]), "Sir's video");
+        for looks in [&[None][..], &[Some("firefox")]] {
+            assert!(now.checked_sub(LOADING).is_none_or(|long_ago| !after(long_ago, looks)), "it never played: {looks:?}");
+        }
+        let mut sirs: Music = None;
+        seen(&mut sirs, Some("spotify"));
+        assert!(sirs.is_none());
     }
 
     #[test]

@@ -244,8 +244,9 @@ pub fn resolve_one(text: &str, ctx: &ReflexContext) -> Option<(String, Value)> {
 /// list, or any clause is not a command on its own.
 pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // One command (the usual case) costs a substring scan and nothing more.
-    // (A protocol in one sentence holds orders, and is none to carry out now.)
-    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() {
+    // (A protocol in one sentence holds orders, and is none to carry out now; "mute and deafen
+    // me in Discord" is one button there, and no mute of the PC.)
+    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
@@ -410,7 +411,7 @@ mod tests {
         assert_eq!(lanes(&plan.calls).len(), 2, "two stages, one after the other");
         assert_eq!(plan.rest(), "Open the feature lab, then close the feature lab");
         // One command, a list inside one command, small talk: never a compound.
-        for text in ["Play rock and roll", "Remind me to buy milk, eggs and bread", "Switch back to JAI and tell me a joke", "What is the weather like today?"] {
+        for text in ["Play rock and roll", "Remind me to buy milk, eggs and bread", "Switch back to JAI and tell me a joke", "What is the weather like today?", "Mute and deafen me in Discord"] {
             assert_eq!(super::plan(text, &idle()), None, "{text}");
         }
         // Two levels for the mixer are two mixer calls on one lane, in the order they were said.

@@ -21,6 +21,8 @@ use tokio::runtime::Handle;
 const ANYWAY: u64 = 5000;
 /// While a hand steers, everything else is looked at this often.
 const BETWEEN: u64 = 1500;
+/// While a gesture asks for his other hand, it is looked for this often.
+const OTHER: u64 = 300;
 
 /// One camera, as the thread goes by it.
 #[derive(Default)]
@@ -33,6 +35,8 @@ struct Eye {
     looked: u64,
     /// When the next look is due.
     due: u64,
+    /// When his other hand was last looked for.
+    sought: u64,
     taken: Option<Instant>,
     /// The last look at the things: when, and how long it took.
     things: (u64, u64),
@@ -153,12 +157,16 @@ impl Looker {
         let game = crate::vram_guard::game_now().is_some();
         // (A hand he holds up for a question means nothing else.)
         let desk = side == self.desk();
-        let steers = desk && !game && !session.hands_off.load(Ordering::Acquire) && eye.ask.as_ref().is_none_or(|ask| ask.want.hands == Hands::None);
+        let steers = desk && !game && (super::remote::teaching() || !session.hands_off.load(Ordering::Acquire)) && eye.ask.as_ref().is_none_or(|ask| ask.want.hands == Hands::None);
         if desk && !steers {
             self.remote.let_go();
         }
         if steers && self.remote.held() && eye.ask.is_none() && now.saturating_sub(eye.looked) < BETWEEN {
-            let hands = self.engine.follow(&calm(image), &eye.scene.look.people, &mut eye.found)?;
+            let both = self.remote.wants_both() && now.saturating_sub(eye.sought) >= OTHER;
+            if both {
+                eye.sought = now;
+            }
+            let hands = self.engine.follow(&calm(image), &eye.scene.look.people, both, &mut eye.found)?;
             lock(&session.data).hands[side].clone_from(&hands);
             let speaking = self.speaking();
             self.remote.see(at, &eye.scene.look, &hands, eye.scene.sir, speaking);

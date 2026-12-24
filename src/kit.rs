@@ -285,7 +285,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::screenshot::TOOL => crate::screenshot::run(args).await,
         crate::frames::TOOL => crate::frames::run(ctx, args).await,
         crate::chess::TOOL => crate::chess::run(args).await,
-        crate::call_mode::TOOL => crate::call_mode::run(args).await,
+        crate::call_mode::TOOL => crate::call_mode::run(ctx, args).await,
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }

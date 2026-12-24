@@ -719,6 +719,7 @@ mod tests {
 
     #[test]
     fn other_peoples_sentences_are_left_alone() {
+        let _one = crate::flashcards::test_lock();
         for text in [
             "Quiz me on photosynthesis",
             "What is the formula for a good life?",
@@ -755,7 +756,7 @@ mod tests {
         // "Did you have it, Sir?": a plain yes or no, once the answer was told.
         assert_eq!(route("Yes"), None, "nothing was asked yet");
         bench.cards.run(&json!({"action": "reveal"}), 1_800_000_000).unwrap();
-        expect("Yes, Jay.", "manage_flashcards", json!({"action": "answer", "correct": true}));
+        expect("Yes, JAI.", "manage_flashcards", json!({"action": "answer", "correct": true}));
         expect("Nein", "manage_flashcards", json!({"action": "answer", "correct": false}));
         expect("That's enough", "manage_flashcards", json!({"action": "stop"}));
         assert!(bench.live_context().is_some_and(|l| l.contains("Mitosis")));

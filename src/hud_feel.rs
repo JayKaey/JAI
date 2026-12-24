@@ -1247,7 +1247,7 @@ mod tests {
         assert!(take_settings_panel() && !take_settings_panel());
         // The lock needs a voice to lock to.
         set_voice_known(false);
-        assert!(spoken(&json!({"voice_lock": true})).unwrap().contains("learn my voice"));
+        assert!(spoken(&json!({"voice_lock": true})).unwrap().contains("as soon as I know it"));
         // Guests: for a while, with the time Sir names or ten minutes.
         for (text, minutes) in [("guest mode", 10), ("let my friend speak", 10), ("let tom talk to you for half an hour", 30), ("you can listen to my brother too for 2 hours", 120), ("guest mode for 5 minutes", 5)] {
             assert_eq!(command(text), Some(json!({"voice_guest": true, "voice_guest_minutes": minutes})), "{text}");

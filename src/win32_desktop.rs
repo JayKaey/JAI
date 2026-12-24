@@ -9,8 +9,8 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{BOOL, HWND, LPARAM, LRESULT, POINT, RECT, TRUE, WPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::UI::WindowsAndMessaging::{
-    CallNextHookEx, EnumWindows, FindWindowExW, FindWindowW, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, InternalGetWindowText,
-    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostThreadMessageW, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GWL_EXSTYLE, HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, MSG,
+    CallNextHookEx, EnumWindows, FindWindowExW, FindWindowW, GetAncestor, GetClassNameW, GetCursorPos, GetForegroundWindow, GetMessageW, GetWindowLongPtrW, GetWindowRect, GetWindowThreadProcessId, InternalGetWindowText,
+    IsIconic, IsWindow, IsWindowVisible, IsZoomed, PostThreadMessageW, SetParent, SetWindowLongPtrW, SetWindowPos, SetWindowsHookExW, UnhookWindowsHookEx, WindowFromPoint, GA_ROOT, GWL_EXSTYLE, HHOOK, HWND_NOTOPMOST, HWND_TOPMOST, MSG,
     MSLLHOOKSTRUCT, SWP_ASYNCWINDOWPOS, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, SWP_SHOWWINDOW, WH_MOUSE_LL, WM_APP, WM_HOTKEY, WM_LBUTTONDOWN, WM_LBUTTONUP, WM_MBUTTONDOWN, WM_MBUTTONUP, WM_MOUSEMOVE,
     WM_MOUSEWHEEL, WM_RBUTTONDOWN, WM_RBUTTONUP, WS_EX_LAYERED, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TRANSPARENT,
 };
@@ -142,6 +142,23 @@ pub fn cursor() -> Option<(i32, i32)> {
     // SAFETY: a plain query into a struct of ours.
     unsafe { GetCursorPos(&mut p) }.ok()?;
     Some((p.x, p.y))
+}
+
+/// The window at the screen point, as `window_of` tells it.
+pub fn window_at(x: i32, y: i32) -> Option<(isize, [i32; 4], bool)> {
+    // SAFETY: plain queries.
+    window_of(unsafe { GetAncestor(WindowFromPoint(POINT { x, y }), GA_ROOT) }.0)
+}
+
+/// A program's window, where it stands and whether it is maximised. None: it is no window Sir
+/// could move (the desktop, a taskbar, a menu).
+pub fn window_of(hwnd: isize) -> Option<(isize, [i32; 4], bool)> {
+    let window = HWND(hwnd);
+    if shell_class(&class_of(window)) || !crate::win32::app_windows().iter().any(|w| w.hwnd == hwnd) {
+        return None;
+    }
+    // SAFETY: a plain query of a window handle.
+    Some((hwnd, rect_of(window)?, unsafe { IsZoomed(window) }.as_bool()))
 }
 
 /// The classes of the shell's own windows: the desktop and the taskbars. They cover nothing.

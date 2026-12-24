@@ -8,6 +8,8 @@ mod events;
 mod eyes;
 #[path = "room_gestures.rs"]
 mod gestures;
+#[path = "room_grip.rs"]
+mod grip;
 #[path = "room_hands.rs"]
 mod hands;
 #[path = "room_log.rs"]
@@ -34,9 +36,9 @@ use crate::{
 };
 use eframe::egui::{vec2, ColorImage, Pos2, Rect};
 pub use events::{Event, Reading};
-pub use gestures::Mode as HandMode;
-pub use hands::Hand;
-pub use remote::Doing;
+pub use gestures::{Deed, Gesture, Moves, Step, Way, MOST};
+pub use hands::{Hand, Sign};
+pub use remote::{keep as keep_moves, moves, taught, teach, to_edit, Doing, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -248,7 +250,7 @@ impl Mode {
     }
 }
 
-struct Step {
+struct Turn {
     pan: i32,
     tilt: i32,
     issued: Instant,
@@ -291,7 +293,7 @@ pub type News = (chrono::DateTime<chrono::Local>, String);
 struct Live {
     mode: Mode,
     next_move: u64,
-    movement: Option<Step>,
+    movement: Option<Turn>,
     motor: CancellationToken,
     blocked: bool,
     moving: bool,
@@ -348,7 +350,7 @@ impl Live {
     }
 
     fn aim(&mut self, pan: i32, tilt: i32, now: u64) {
-        self.movement = Some(Step { pan, tilt, issued: Instant::now(), cancel: self.motor.clone() });
+        self.movement = Some(Turn { pan, tilt, issued: Instant::now(), cancel: self.motor.clone() });
         self.next_move = now + 950;
     }
 
@@ -396,7 +398,7 @@ impl Live {
         events
     }
 
-    fn take_move(&mut self) -> Option<Step> {
+    fn take_move(&mut self) -> Option<Turn> {
         let step = self.movement.take()?;
         if step.cancel.is_cancelled() || step.issued.elapsed() > Duration::from_secs(1) {
             return None;
@@ -842,18 +844,32 @@ pub fn reading() -> Reading {
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
+        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","teach_gesture","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
             "on":{"type":"boolean","description":"gestures, videos: on or off."},
             "question":{"type":"string","description":"look: the question, in English."},
+            "gesture":{"type":"string","description":"teach_gesture: what his hands do, as he said it: I make a fist, I swipe left with two fingers."},
+            "order":{"type":"string","description":"teach_gesture: what it does, in his words: open spotify, right click, scroll, nothing."},
             "target":{"type":"string","description":"A direction, me, a learned name, a numbered person or a common object. history: left, away, sitting, visitors, shown or today."}
         }}
     }})
 }
 
-const TELL: &str = "You can steer the PC with your hand. Hold your open palm up to the camera for half a second to begin. Then point with one finger to move the pointer and pinch to click. Two fingers scroll. Close your hand to pause or play, swipe to the side to skip, and pinch with the other fingers up to change the volume. Take your hand down to let go.";
+/// How Sir's hands take hold of the PC: "raise your open hand".
+pub fn begins() -> String {
+    moves().start.words().trim_start_matches("I ").replace("my ", "your ")
+}
+
+/// What a gesture is for, as it is read out.
+fn means(does: &Deed) -> String {
+    match does {
+        Deed::Order(order) => format!("\"{order}\""),
+        deed => deed.name().to_lowercase(),
+    }
+}
+
 /// What the hand is held up for is asked in this wording: the model answers it with a thing.
 const HELD: &str = "What is the person holding up or holding in their hand? Answer with the thing alone, in two to six words, for example \"a blue coffee mug\". If the hand is empty, answer \"nothing\".";
 
@@ -1244,7 +1260,14 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         return Ok("Room camera is open.".into());
     }
     if action == "gesture_list" {
-        return Ok(TELL.into());
+        let begin = format!("Your hands steer the PC once you {}.", begins());
+        if crate::gui::windows_supported() {
+            open();
+            remote::edit(Edit::List);
+            return Ok(format!("Here are your gestures. {begin}"));
+        }
+        let all: Vec<String> = moves().all.iter().map(|gesture| format!("- {}: {}", gesture.words(), means(&gesture.does))).collect();
+        return Ok(crate::kit::say(format!("{begin}\n\n{}", all.join("\n")), begin));
     }
     if crate::smart_home::guarded() {
         return Ok(crate::tools::NOT_CARRIED_OUT.into());
@@ -1294,10 +1317,38 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             return Ok(if !on {
                 "Your hands no longer steer the PC.".into()
             } else if watching() {
-                "Hold your open palm up to the camera, and your hand steers the PC.".into()
+                format!("Your hands steer the PC once you {}.", begins())
             } else {
                 "Hand control is on, but I'm not watching. Shall I start watching?".to_string()
             });
+        }
+        "teach_gesture" => {
+            let said = |what: &str| crate::intents::normalize_phrase(args[what].as_str().unwrap_or(""));
+            let (shown, order) = (said("gesture"), said("order"));
+            let steps = words::gesture(&shown).filter(|(_, rest)| rest.is_empty()).map(|(steps, _)| steps);
+            let along = steps.as_ref().and_then(|steps| steps.last()).map(|last| last.way.follows());
+            let does = if order.is_empty() { Deed::Nothing } else { words::deed(&order, along).ok_or("That's no order I know, Sir.")? };
+            let Some(steps) = steps else {
+                if !crate::gui::windows_supported() {
+                    return Err("Gestures are shown to me at the PC, Sir.".into());
+                }
+                choose_webcam(tools).await?;
+                open();
+                start(tools, &rt, Setup::load(vault).always)?;
+                remote::edit(Edit::Teach(does));
+                return Ok("Show it to me, then hold still.".into());
+            };
+            let mut moves = Moves::clone(&moves());
+            let new = Gesture { steps, does };
+            // (Held up on its own it counts at any time, like a thumb.)
+            let alone = matches!(&new.steps[..], [step] if step.other.is_none() && step.way == Way::Still && !gestures::common(step.hand));
+            let line = format!("Noted. {} now means {}{}.", new.words(), means(&new.does), if alone { "" } else { " while your hand steers the PC" });
+            match moves.all.iter_mut().find(|gesture| gesture.steps == new.steps) {
+                Some(old) => old.does = new.does,
+                None => moves.all.push(new),
+            }
+            keep_moves(moves)?;
+            return Ok(line);
         }
         "videos" => {
             let on = args["on"].as_bool().unwrap_or(true);

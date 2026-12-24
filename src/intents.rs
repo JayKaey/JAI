@@ -5061,8 +5061,8 @@ static TERMINATE: LazyLock<Regex> = LazyLock::new(|| {
 
 /// "Yes", "yeah, do that please", "go ahead", "mach das": the answer to an offer.
 pub fn is_affirmation(text: &str) -> bool {
-    let s = normalize(text);
-    !s.is_empty() && AFFIRM.is_match(&s)
+    // (The raw words too: to `normalize` the yes of "Yes, JAI" only leads up to his name.)
+    AFFIRM.is_match(&raw_words(text)) || AFFIRM.is_match(&normalize(text))
 }
 
 /// "No thanks", "nein": the offer is declined.
@@ -7241,7 +7241,7 @@ mod tests {
 
     #[test]
     fn confirmations_and_reply_claims() {
-        for yes in ["Yeah, do that please?", "do it", "Yes please", "Yes", "mach das", "Ja, bitte", "Go ahead", "Sure, JAI"] {
+        for yes in ["Yeah, do that please?", "do it", "Yes please", "Yes", "mach das", "Ja, bitte", "Go ahead", "Sure, JAI", "Yes, JAI.", "Ja, JAI"] {
             assert!(is_affirmation(yes), "{yes}");
         }
         for not in ["Yes, but what about the weather?", "Do it later maybe tomorrow", "Open Spotify"] {

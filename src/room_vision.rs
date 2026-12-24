@@ -478,18 +478,17 @@ impl Engine {
     }
 
     /// The hands he is following and nothing else: 4 ms each, so a hand that steers is read in
-    /// every picture. They are looked for again (among `people`) once none is left.
-    pub(super) fn follow(&mut self, image: &ColorImage, people: &[Person], found: &mut Found) -> ort::Result<Vec<Hand>> {
+    /// every picture. They are looked for again (among `people`) once none is left, and with
+    /// `both` while there is only one.
+    pub(super) fn follow(&mut self, image: &ColorImage, people: &[Person], both: bool, found: &mut Found) -> ort::Result<Vec<Hand>> {
         let mut read = Vec::new();
         for place in std::mem::take(&mut found.hands) {
             self.hand(image, place, &mut read)?;
         }
-        if read.is_empty() {
-            return self.hands(image, people, false, &mut found.hands);
-        }
+        let search = read.is_empty() || both && read.len() < 2;
         let (hands, places) = read.into_iter().unzip();
         found.hands = places;
-        Ok(hands)
+        if search { self.hands(image, people, false, &mut found.hands) } else { Ok(hands) }
     }
 
     pub(super) fn look(&mut self, image: &ColorImage, want: Want, found: &mut Found) -> ort::Result<Look> {

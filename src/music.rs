@@ -2311,6 +2311,7 @@ pub async fn stop_all_active_media() -> MediaStop {
     }
     let started = std::time::Instant::now();
     let report = stop_everything().await;
+    crate::stop_activity::paused();
     info!("[MUSIC] Stop everything in {} ms: {}", started.elapsed().as_millis(), report.describe());
     *last = Some((std::time::Instant::now(), report.clone()));
     report
@@ -2465,12 +2466,16 @@ pub async fn cover(app: &str, title: &str) -> Option<Vec<u8>> {
 
 /// What is playing now (the system's current media session).
 pub async fn now_playing() -> Option<NowPlaying> {
-    sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")))
+    let now = sessions().await.into_iter().max_by_key(|s| (s.playing, s.app.to_lowercase().contains("spotify") || s.app.to_lowercase().contains("sonora")));
+    crate::stop_activity::saw(now.as_ref().filter(|n| n.playing).map(|n| n.app.as_str()));
+    now
 }
 
 /// Pauses the player that plays `what`, and no other.
 pub(crate) async fn pause_one(what: &NowPlaying) -> bool {
-    control_session(Some(what.app.to_lowercase()), SessionOp::Pause).await.is_ok_and(|done| done.is_some_and(|s| !s.playing))
+    let app = what.app.to_lowercase();
+    // (Sonora by its own remote control, as in `stop_everything`.)
+    app.contains("sonora") && pause_sonora().await || control_session(Some(app), SessionOp::Pause).await.is_ok_and(|done| done.is_some_and(|s| !s.playing))
 }
 
 /// "I'm back" may resume only the same item we paused, never the default player.

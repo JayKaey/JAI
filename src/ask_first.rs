@@ -128,6 +128,7 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
         (crate::room_camera::TOOL, "learn") => ("remember the face I see".into(), Vec::new()),
         (crate::room_camera::TOOL, "unlearn") => (format!("forget the face of {}", quoted(&["target"], "that person")), Vec::new()),
         (crate::room_camera::TOOL, "gestures") => (format!("turn hand control {}", if args["on"] == false { "off" } else { "on" }), Vec::new()),
+        (crate::room_camera::TOOL, "teach_gesture") => (format!("have {} do {}", quoted(&["gesture"], "a new gesture"), quoted(&["order"], "what you choose")), Vec::new()),
         (crate::room_camera::TOOL, "videos") => (if args["on"] == false { "let your videos play on when you leave" } else { "pause your video when you leave" }.into(), Vec::new()),
         (crate::room_camera::TOOL, "share") => ("share your camera with other programs".into(), Vec::new()),
         // A model guess can affect real equipment. Hold it even when the

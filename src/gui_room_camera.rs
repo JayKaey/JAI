@@ -1,10 +1,13 @@
-//! Room camera's window: what he sees, what he makes of it drawn over it, and what happened.
-//! And the card that shows Sir's hand while it steers the PC. Both draw apart from the board.
-//! He watches just the same while neither is there.
+//! Room camera's window: what he sees, what he makes of it drawn over it, what happened, and
+//! Sir's gestures (`gestures`). And the card that shows his hand while it steers the PC. Both
+//! draw apart from the board. He watches just the same while neither is there.
+#[path = "gui_room_gestures.rs"]
+mod gestures;
+
 use crate::{
     holo::{self, polar, Face, Light},
     holo_ui as hud,
-    room_camera::{self as camera, Doing, HandMode, Reading, Setup, FRONT, ROOM},
+    room_camera::{self as camera, Deed, Doing, Hand, Reading, Setup, FRONT, ROOM},
     tools::ToolContext,
     vault::Vault,
 };
@@ -35,6 +38,8 @@ struct Panel {
     target: String,
     message: String,
     screens: [Screen; 2],
+    /// The page of his gestures, in the place of the pictures.
+    editor: Option<gestures::Editor>,
 }
 
 /// One camera's part of the window: its picture, and the lines over it, each on its way to where
@@ -61,6 +66,7 @@ impl Panel {
             target: String::new(),
             message: String::new(),
             screens: Default::default(),
+            editor: None,
         }
     }
 
@@ -83,6 +89,13 @@ impl Panel {
     }
 
     fn draw(&mut self, ui: &mut Ui, vault: &Vault, preview: Option<camera::Preview>) -> Option<Value> {
+        if let Some(editor) = &mut self.editor {
+            let order = editor.draw(ui, preview.as_ref(), &mut self.screens);
+            if editor.done {
+                self.editor = None;
+            }
+            return order;
+        }
         match preview {
             Some(preview) => self.live(ui, vault, preview),
             None => self.resting(ui, vault),
@@ -105,6 +118,7 @@ impl Panel {
                     order = Some(json!({"action":"watch"}));
                 }
             }
+            self.gestures(ui);
             super::muted(ui, "He watches until you tell him to stop, with this window closed too.");
         });
         if !self.message.is_empty() {
@@ -112,6 +126,12 @@ impl Panel {
         }
         ui.add_space(6.);
         self.cameras(ui, vault, &devices).or(self.faces(ui)).or(order)
+    }
+
+    fn gestures(&mut self, ui: &mut Ui) {
+        if hud::key(ui, "My gestures").on_hover_text("See, change and add what your hands do.").clicked() {
+            self.editor = Some(gestures::Editor::new());
+        }
     }
 
     fn cameras(&mut self, ui: &mut Ui, vault: &Vault, devices: &[String]) -> Option<Value> {
@@ -215,6 +235,7 @@ impl Panel {
             if hud::key(ui, "Hide").on_hover_text("He watches on.").clicked() {
                 order = Some(json!({"action":"hide"}));
             }
+            self.gestures(ui);
             ui.label(RichText::new(&preview.mode).font(holo::font(Face::Head, 15.)).color(holo::theme().accent()));
         });
         ui.add_space(5.);
@@ -332,7 +353,7 @@ fn readings(ui: &mut Ui, preview: &camera::Preview) {
         super::row(ui, "Others", if preview.guests == 0 { "nobody".into() } else { preview.guests.to_string() });
         let hands: Vec<_> = preview.views.iter().flatten().max_by_key(|view| view.hands.len()).into_iter().flat_map(|view| &view.hands).collect();
         super::row(ui, "Hands", match (&preview.doing, hands.len()) {
-            (Some(doing), _) => format!("steering / {}", mode(doing.mode).0.to_lowercase()),
+            (Some(doing), _) => format!("steering / {}", mode(doing).0.to_lowercase()),
             (None, 0) => "\u{2014}".into(),
             (None, n) => format!("{n} / {} up", hands.iter().map(|hand| hand.fingers()).sum::<usize>()),
         });
@@ -353,14 +374,19 @@ fn readings(ui: &mut Ui, preview: &camera::Preview) {
     });
 }
 
-/// What the hand does in each mode, and what it can do next.
-fn mode(mode: HandMode) -> (&'static str, &'static str) {
-    match mode {
-        HandMode::Open => ("Ready", "Point, pinch, swipe or close"),
-        HandMode::Pointer => ("Pointer", "Pinch to click"),
-        HandMode::Volume => ("Volume", "Move up or down"),
-        HandMode::Scroll => ("Scroll", "Move up or down"),
-    }
+/// What his hands do right now, and how they go on.
+fn mode(doing: &Doing) -> (String, &'static str) {
+    let (name, then) = match (&doing.deed, doing.step) {
+        (Some(Deed::Pointer), _) => ("Pointer", "It follows your hand"),
+        (Some(Deed::Window), _) => ("Window", "Open your fingers to let go"),
+        (Some(Deed::Drag), _) => ("Drag", "Open your fingers to let go"),
+        (Some(Deed::Size), _) => ("Size", "Apart or together"),
+        (Some(Deed::Scroll), _) => ("Scroll", "Move up or down"),
+        (Some(Deed::Volume), _) => ("Volume", "Move up or down"),
+        (_, Some((done, of))) => return (format!("Step {done} of {of}"), "Go on"),
+        _ => ("Ready", "Your hands steer the PC"),
+    };
+    (name.into(), then)
 }
 
 /// The lines of a body: shoulders, arms, trunk, legs (MediaPipe's numbers).
@@ -602,8 +628,12 @@ pub(super) fn show(ctx: &egui::Context, tools: &ToolContext, rt: &Handle) {
             }
             Panel::new(tools.pim.config().vault())
         });
+        if let Some(edit) = camera::to_edit() {
+            panel.editor.get_or_insert_with(gestures::Editor::new).asked(edit);
+        }
         let mut drawn = std::collections::hash_map::DefaultHasher::new();
         (camera::watching(), &panel.message, &panel.names, crate::camera_feed::devices()).hash(&mut drawn);
+        panel.editor.as_ref().map(|editor| (editor.is_shown_one(), Arc::as_ptr(&camera::moves()) as usize)).hash(&mut drawn);
         drawn.finish()
     };
     let (tools, rt) = (tools.clone(), rt.clone());
@@ -691,19 +721,30 @@ fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
     let r = r.shrink(1.);
     crate::holo_frame::card(p, crate::holo_frame::unfolded(r, open), 0.75, 1.);
     let ink = |alpha: f32| holo::a(t.ink(), alpha * ((open - 0.6) / 0.4).max(0.));
-    let (name, next) = mode(doing.mode);
-    holo::text(p, r.min + vec2(14., 13.), Align2::LEFT_TOP, Face::Label, name, 11., holo::a(t.accent(), open));
+    let (name, next) = mode(doing);
+    let name = holo::galley_within(p, Face::Label, &name, 11., holo::a(t.accent(), open), r.width() - 28.);
+    p.galley(r.min + vec2(14., 13.), name, t.accent());
     holo::rule(p, r.min + vec2(14., 32.), pos2(r.right() - 14., r.top() + 32.), ink(0.16));
-    // The hand as in a mirror, always as large.
-    let (hand, middle) = (&doing.hand, pos2(r.center().x, r.top() + 146.));
-    let (palm, scale) = (hand.palm(), 58. / hand.size().max(1.));
-    let points: Vec<Pos2> = hand.points.iter().map(|q| middle + vec2(palm.x - q.x, q.y - palm.y) * scale).collect();
+    // His hands as in a mirror, always as large.
     let mut light = Light::new(p);
-    bones(&mut light, &points, hand.up, t.accent(), 1.8);
-    if doing.mode == HandMode::Pointer && hand.gap < 1. {
-        // How near the thumb is to the click.
-        let near = 1. - (hand.gap / 1.).clamp(0., 1.);
-        light.neon(&[points[4], points[8]], false, 1. + near, holo::lit(if hand.pinch() { t.hot() } else { t.ink() }, 0.3 + 0.7 * near), near);
+    let mut show = |hand: &Hand, x: f32, size: f32| {
+        let (palm, scale, middle) = (hand.palm(), size / hand.size().max(1.), pos2(r.center().x + x, r.top() + 146.));
+        let points: Vec<Pos2> = hand.points.iter().map(|q| middle + vec2(palm.x - q.x, q.y - palm.y) * scale).collect();
+        bones(&mut light, &points, hand.up, t.accent(), if size < 50. { 1.3 } else { 1.8 });
+        if hand.up[1] && hand.gap < 1. {
+            // How near the thumb is to a pinch.
+            let near = 1. - hand.gap.clamp(0., 1.);
+            light.neon(&[points[4], points[8]], false, 1. + near, holo::lit(if hand.pinch() { t.hot() } else { t.ink() }, 0.3 + 0.7 * near), near);
+        }
+    };
+    match &doing.other {
+        Some(other) => {
+            // (Which of them is on his right.)
+            let side = if doing.hand.palm().x < other.palm().x { 42. } else { -42. };
+            show(&doing.hand, side, 36.);
+            show(other, -side, 36.);
+        }
+        None => show(&doing.hand, 0., 58.),
     }
     light.paint(p);
     let done = doing.last.as_ref().filter(|(_, at)| at.elapsed() < Duration::from_secs(2)).map(|(what, _)| what.as_str());
@@ -716,7 +757,7 @@ fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
 mod tests {
     use super::*;
     use crate::{
-        room_camera::{Hand, Look, Mark, Person, Preview, View},
+        room_camera::{Look, Mark, Person, Preview, View},
         visual_ui_verifier::{self as visual, Stage},
     };
 
@@ -736,7 +777,7 @@ mod tests {
                 points[1 + finger * 4 + k] = place(x * (1. + 0.35 * along), y);
             }
         }
-        Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, facing: true }
+        Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, second: 1., wide: false, facing: true }
     }
 
     fn preview(views: [Option<View>; 2]) -> Preview {
@@ -891,28 +932,31 @@ mod tests {
         }
     }
 
-    /// The card in each of the hand's modes, side by side.
+    /// The card while the hand does this and that, side by side.
     #[test]
     fn snapshot_hand_card() {
         let _look = crate::holo_theme::look_for_pictures();
-        let modes = [
-            (HandMode::Open, [true; 5], None),
-            (HandMode::Pointer, [false, true, false, false, false], None),
-            (HandMode::Volume, [false, false, true, true, true], Some("Volume 42 %")),
-            (HandMode::Scroll, [false, true, true, false, false], None),
+        let deeds = [
+            (None, None, [true; 5], None),
+            (Some(Deed::Pointer), None, [false, true, false, false, false], None),
+            (Some(Deed::Volume), None, [false, true, true, true, false], Some("Volume 42 %")),
+            (Some(Deed::Size), None, [true, true, false, false, false], None),
+            (None, Some((1, 3)), [false; 5], None),
         ];
-        let mut stage = Stage::new(vec2(4. * (CARD.x + 16.) + 16., CARD.y + 32.));
+        let mut stage = Stage::new(vec2(5. * (CARD.x + 16.) + 16., CARD.y + 32.));
         let frame = stage.frames(2, &mut |ctx| {
             let p = ctx.layer_painter(egui::LayerId::background());
             p.rect_filled(ctx.screen_rect(), 0., Color32::from_gray(70));
-            for (i, (mode, up, last)) in modes.iter().enumerate() {
+            for (i, (deed, step, up, last)) in deeds.iter().enumerate() {
                 let r = Rect::from_min_size(pos2(16. + i as f32 * (CARD.x + 16.), 16.), CARD);
-                card(&p, r, &Doing { mode: *mode, hand: hand(pos2(600., 300.), 110., *up), last: last.map(|l| (l.to_string(), Instant::now())) }, 2.);
+                let hand = |x: f32| hand(pos2(x, 300.), 110., *up);
+                let doing = Doing { deed: deed.clone(), step: *step, hand: hand(600.), other: (*deed == Some(Deed::Size)).then(|| hand(900.)), last: last.map(|l| (l.to_string(), Instant::now())) };
+                card(&p, r, &doing, 2.);
             }
         });
         stage.raster(&frame).save("hand_card");
         assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
-        for words in ["Ready", "Pinch to click", "Volume 42 %", "Scroll"] {
+        for words in ["Ready", "Pointer", "Volume 42 %", "Apart or together", "Step 1 of 3"] {
             assert!(!frame.find_text(words).is_empty(), "{words}");
         }
     }

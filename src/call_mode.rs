@@ -6,11 +6,14 @@
 //! through `pactl`; Windows: the capture sessions of the audio-session API
 //! (`audio_mixer::recorders`).
 //!
-//! "Mute me in Discord" (tool `call_mute`, 2026-12-23) silences Sir's microphone for that program
-//! alone: J.A.I. still hears him. It ends with the call and is not carried into the next one.
+//! "Mute me in Discord", "deafen me" (tool `call_mute`) press Discord's own two buttons
+//! (`discord_rpc`, 2026-12-24). In any other call, and in Discord until it knows J.A.I., Sir's
+//! microphone is silenced for that program alone; that ends with the call and is not carried into
+//! the next one. J.A.I. hears him either way.
 
 use crate::audio_mixer::{self as mixer, AppSession};
 use crate::crash_guard::lock;
+use crate::discord_rpc;
 use regex::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -189,6 +192,27 @@ async fn watch_mute(muted: Muted, recorders: &[AppSession], gone: &mut u8) {
     }
 }
 
+/// "Deafen me (in Discord)", "undeafen me", "mach mich in Discord taub": Discord's own button.
+fn deafens(s: &str) -> Option<Value> {
+    static ASK: LazyLock<Regex> = LazyLock::new(|| {
+        const CALL: &str = r"(?:discord|(?:the |my |this |our )?(?:discord )?(?:voice )?(?:call|chat))";
+        const ANRUF: &str = r"(?:discord|(?:dem |im )?(?:anruf|gespräch|sprachchat))";
+        let forms = [
+            format!(r"(?:mute (?:me )?and |fully )?(?P<deaf>deafen)(?: and mute)?(?: me| myself)?(?: (?:in |on |for )?{CALL})?"),
+            // (Whisper hears "defend me" and "deaf me": only where the place says what he means.)
+            format!(r"(?P<misheard>defend|deaf|deafened|defen) me (?:in|on) {CALL}"),
+            format!(r"(?:unmute and )?un[- ]?deafen(?: me| myself)?(?: (?:in |on |for )?{CALL})?"),
+            format!(r"(?P<deafe>deafen?) mich(?: (?:in|im|auf) {ANRUF})?"),
+            format!(r"(?:un|ent)[- ]?deafen? mich(?: (?:in|im|auf) {ANRUF})?"),
+            format!(r"(?:schalte?|mache?|stelle?) mich(?: (?:in|im|auf) {ANRUF})? (?:(?P<taub>taub)|nicht mehr taub|wieder hörend)"),
+        ];
+        Regex::new(&format!("^(?:please |bitte )?(?:{})(?: again)?(?: please| bitte)?$", forms.join("|"))).expect("the deafen orders")
+    });
+    let c = ASK.captures(s)?;
+    let on = ["deaf", "misheard", "deafe", "taub"].iter().any(|n| c.name(n).is_some());
+    Some(json!({ "mute": on, "app": "discord", "deaf": on }))
+}
+
 /// "Mute me in Discord", "unmute me", "schalte mich im Anruf stumm": neither Discord's sound nor
 /// J.A.I.'s own ears ("mute my mic" alone is those: `listening_lock`). `s`: any wording of it,
 /// punctuation and all.
@@ -207,6 +231,9 @@ pub fn command(s: &str) -> Option<Value> {
         Regex::new(&format!("^(?:please |bitte )?(?:{})(?: please| bitte)?$", forms.join("|"))).expect("the mute orders")
     });
     let s = crate::intents::normalize_phrase(s);
+    if let Some(order) = deafens(s.trim_end_matches(['?', '.', '!'])) {
+        return Some(order);
+    }
     let c = ASK.captures(s.trim_end_matches(['?', '.', '!']))?;
     let group = |names: &[&str]| names.iter().find_map(|n| c.name(n)).map(|m| m.as_str());
     let mute = matches!(group(&["verb", "way", "wie", "mute"])?, "mute" | "off" | "stumm" | "aus");
@@ -243,15 +270,76 @@ fn meant<'a>(recorders: &'a [AppSession], app: &str, muted_in: &[String], is_gam
     }
 }
 
-pub async fn run(args: &Value) -> Result<String, String> {
-    let (mute, app) = (args["mute"] != false, args["app"].as_str().unwrap_or("").to_lowercase());
+/// Whether an order for `app` ("": where he is) is Discord's, given the `programs` it would silence.
+fn discords(app: &str, programs: &[String]) -> bool {
+    let discord = |name: &str| name.to_lowercase().contains("discord");
+    discord(app) || app.is_empty() && (programs.is_empty() || programs.iter().any(|p| discord(p)))
+}
+
+/// His line once Discord has pressed its button: how it stands then.
+fn pressed(change: &Value, (muted, deaf): (bool, bool)) -> Result<String, String> {
+    let line = match (change["mute"].as_bool(), change["deaf"].as_bool()) {
+        (_, Some(true)) if deaf => "You're deafened in Discord",
+        (Some(true), _) if muted => "You're muted in Discord",
+        (Some(false), _) if !muted => "They can hear you again",
+        (None, Some(false)) if !deaf => "You can hear them again",
+        _ => return Err("Discord didn't take it, Sir.".into()),
+    };
+    let still = if change["mute"].is_null() && !deaf && muted { " You're still muted." } else { "" };
+    Ok(crate::kit::say(format!("{line}.{still}"), format!("{line}, Sir.{still}")))
+}
+
+pub async fn run(tools: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
+    /// With a mute he offers Discord's own button once, not each time.
+    static OFFERED: AtomicBool = AtomicBool::new(false);
+    let (mute, app, deaf) = (args["mute"] != false, args["app"].as_str().unwrap_or("").to_lowercase(), args["deaf"].as_bool());
     if crate::platform::hands_off() {
         return Err("No call is touched in a test session.".into());
     }
-    let recorders = mixer::recorders().await.ok_or("I can't see which programs use your microphone, Sir.")?;
+    let vault = tools.pim.config().vault();
+    // (His yes to "Shall I use your Stream Deck's Discord app?".)
+    if args["link"] == true {
+        discord_rpc::keep(vault, &discord_rpc::deck().ok_or("Your Stream Deck has no Discord app any more, Sir.")?)?;
+    }
+    let recorders = mixer::recorders().await;
     let muted_in: Vec<String> = if mute { Vec::new() } else { muted().into_iter().map(|m| m.app).collect() };
-    let mut programs: Vec<String> = meant(&recorders, &app, &muted_in, crate::vram_guard::is_game_process).into_iter().map(|s| s.name.clone()).collect();
+    let mut programs: Vec<String> = meant(recorders.as_deref().unwrap_or_default(), &app, &muted_in, crate::vram_guard::is_game_process).into_iter().map(|s| s.name.clone()).collect();
     programs.dedup();
+    let mut offer = "";
+    // (What Discord's own button did, only it can undo: "unmute me" beside a browser that listens.)
+    if deaf.is_some() || discords(&app, &programs) || !mute && app.is_empty() && discord_rpc::holds() {
+        let change = match deaf {
+            Some(on) => json!({ "deaf": on }),
+            None if mute => json!({ "mute": true }),
+            None => json!({ "mute": false, "deaf": false }),
+        };
+        if discord_rpc::linked(vault) {
+            match discord_rpc::set(vault, &change).await {
+                Ok(now) => {
+                    // (Discord's button counts from here on, not a mute of his from before.)
+                    for old in muted().into_iter().filter(|m| discords(&m.app, &[])) {
+                        if mixer::mute_recording(&old.app, false).await.is_ok() {
+                            keep(&old.app, None);
+                        }
+                    }
+                    return pressed(&change, now);
+                }
+                Err(e) if deaf.is_some() => return Err(e),
+                Err(e) => warn!("[CALL] Discord's own mute: {e}"),
+            }
+        } else if (deaf.is_some() || mute && !OFFERED.swap(true, Ordering::Relaxed)) && discord_rpc::deck().is_some() {
+            let mut yes = args.clone();
+            yes["link"] = json!(true);
+            tools.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: yes, terminate: None });
+            offer = "Shall I press Discord's own button, with your Stream Deck's Discord app?";
+        }
+        if deaf.is_some() {
+            return if offer.is_empty() { Err("Discord lets only an application of your own do that, Sir. Quick Connections has a place for it.".into()) } else { Ok(crate::kit::say(offer, offer)) };
+        }
+    }
+    if recorders.is_none() {
+        return Err("I can't see which programs use your microphone, Sir.".into());
+    }
     if programs.is_empty() {
         return Err(if app.is_empty() { "No call is using your microphone, Sir.".into() } else { format!("{} isn't using your microphone, Sir.", mixer::called(&app)) });
     }
@@ -261,7 +349,8 @@ pub async fn run(args: &Value) -> Result<String, String> {
         info!("[CALL] Sir is {} in {program}", if mute { "muted" } else { "heard again" });
     }
     let name = if app.is_empty() || app == "game" || app == "spiel" { programs.iter().map(|p| mixer::called(p)).collect::<Vec<_>>().join(" and ") } else { mixer::called(&app) };
-    Ok(if mute { crate::kit::say(format!("You're muted in {name} until you want to be heard again, or the call ends."), format!("You're muted in {name}, Sir.")) } else { crate::kit::say(format!("They hear you in {name} again."), "They can hear you again, Sir.") })
+    let offer = if offer.is_empty() { String::new() } else { format!(" {offer}") };
+    Ok(if mute { crate::kit::say(format!("You're muted in {name} until you want to be heard again, or the call ends.{offer}"), format!("You're muted in {name}, Sir.{offer}")) } else { crate::kit::say(format!("They hear you in {name} again."), "They can hear you again, Sir.") })
 }
 
 #[cfg(test)]
@@ -301,6 +390,27 @@ mod tests {
         for said in ["mute Discord", "mute my mic", "unmute my mic", "Mikro aus", "mute my mic for a sec", "mute my mic on my headset", "turn my mic off for the night", "mach mein Mikro für fünf Minuten aus", "mute me in a bit", "mute me for a minute", "mute my mic for 5 minutes", "mute my mic for the next five minutes", "mute everyone in discord", "did you mute me in discord", "remind me in discord", "mach das licht an"] {
             assert_eq!(ask(said), None, "{said}");
         }
+        for (said, on) in [
+            ("Deafen me in Discord.", true),
+            ("deafen myself", true),
+            ("Deafen me", true),
+            ("Mute and deafen me in the Discord call", true),
+            ("Defend me in Discord", true),
+            ("Undeafen me!", false),
+            ("un-deafen me in discord please", false),
+            ("Mach mich in Discord taub", true),
+            ("Mach mich in Discord nicht mehr taub", false),
+            ("deafe mich", true),
+            ("undeafe mich in Discord", false),
+        ] {
+            assert_eq!(command(said), Some(json!({"mute": on, "app": "discord", "deaf": on})), "{said}");
+            let said = crate::wake::canon(&format!("JAI, {said}"));
+            assert!(matches!(crate::app::Jai::admit(&said), crate::app::Admission::Turn), "{said}");
+            assert_eq!(crate::phrasings::route(&said).map(|(tool, args)| (tool, args["deaf"] == on)), Some((TOOL.to_string(), true)), "{said}");
+        }
+        for said in ["defend me", "deafen the music", "is he deaf in discord", "why did you deafen me", "deaf me"] {
+            assert_eq!(ask(said), None, "{said}");
+        }
         assert!(matches!(crate::app::Jai::admit("mute my mic"), crate::app::Admission::Privacy(_)), "his own ear");
         assert_eq!(crate::phrasings::route("mute discord").map(|(tool, _)| tool).as_deref(), Some("control_audio_mixer"));
         let both = crate::compound_planner::plan("mute me in discord and pause the music", &crate::intent_engine::ReflexContext::default()).expect("two orders");
@@ -313,6 +423,16 @@ mod tests {
         assert_eq!(pick("", &["wine64-preloader"]), [2], "\"unmute me\" is about where he muted him");
         assert_eq!(pick("", &["discord", "wine64-preloader"]), [2, 3], "and about all of it");
         assert_eq!(meant(&recorders[..2], "", &[], |pid| pid == 2).len(), 1, "the voice chat of a game is a call too");
+
+        // Discord's own buttons: where he names it, where it is the call, and where nothing else is.
+        assert!(discords("discord", &[]) && discords("", &names(&["Discord"])) && discords("", &[]));
+        assert!(!discords("game", &names(&["Discord"])) && !discords("", &names(&["wine64-preloader"])) && !discords("zoom", &[]));
+        let line = |change: Value, now| pressed(&change, now).map(|said| said.lines().next().unwrap_or("").to_string());
+        assert_eq!(line(json!({"mute": true}), (true, false)).as_deref(), Ok("You're muted in Discord."));
+        assert_eq!(line(json!({"deaf": true}), (true, true)).as_deref(), Ok("You're deafened in Discord."));
+        assert_eq!(line(json!({"deaf": false}), (true, false)).as_deref(), Ok("You can hear them again. You're still muted."));
+        assert_eq!(line(json!({"mute": false, "deaf": false}), (false, false)).as_deref(), Ok("They can hear you again."));
+        assert!(line(json!({"mute": true}), (false, false)).is_err(), "he never says it is so where it is not");
 
         // (Muted in two programs, each is taken back by itself; meanwhile "unmute my mic" is said of them.)
         let mute = |app: &str| Muted { app: app.into(), known: None, over: false };

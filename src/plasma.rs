@@ -23,6 +23,7 @@ pub mod state {
     pub const FULLSCREEN: u32 = 0x8;
     pub const KEEP_BELOW: u32 = 0x20;
     pub const SKIP_TASKBAR: u32 = 0x1000;
+    pub const MOVABLE: u32 = 0x8000;
     /// (KWin's own word that a window is on every virtual desktop: what the checks read.)
     #[cfg(test)]
     pub const ON_ALL_DESKTOPS: u32 = 0x40;
@@ -235,10 +236,10 @@ pub fn pointer(x: f64, y: f64) -> Result<(), String> {
     fake(|fake| fake.pointer_motion(x, y))
 }
 
-/// The pointer's left button goes down, or up.
-pub fn button(down: bool) -> Result<(), String> {
+/// The pointer's left button (or its `right` one) goes down, or up.
+pub fn button(right: bool, down: bool) -> Result<(), String> {
     const BTN_LEFT: u32 = 0x110;
-    fake(|fake| fake.button(BTN_LEFT, u32::from(down)))
+    fake(|fake| fake.button(BTN_LEFT + u32::from(right), u32::from(down)))
 }
 
 /// Turns the wheel, down the page above zero (a notch is 15 of the protocol's points).
@@ -459,10 +460,12 @@ mod tests {
             pause(20);
         }
         pause(200);
-        button(true).unwrap();
-        pause(100);
-        button(false).unwrap();
-        pause(200);
+        for right in [false, true] {
+            button(right, true).unwrap();
+            pause(100);
+            button(right, false).unwrap();
+            pause(200);
+        }
         wheel(2.).unwrap();
         pause(100);
         wheel(-1.).unwrap();
