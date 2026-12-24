@@ -24,6 +24,8 @@
 # Settings: they hold the phone pairing key and the addresses of the accounts.
 /jai_config.json
 /jai_config.json.*
+# Piece pictures of his own for the chess board: other people's work, never commit.
+/chess-pieces/
 # Clips of Sir's own voice (`voice_clips`) and his voice memos (`voice_memos`): never commit.
 /voice_clips/
 /voice_memos/

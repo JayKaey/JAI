@@ -92,8 +92,16 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-24",
-        name: "Gestures of your own and Discord's real mute",
+        name: "Gestures of your own, Discord's real mute and a new chess board",
         entries: &[
+            new("A chess board as on chess.com", "Its colours, marks and arrows, what each side has taken and every move beside it.", "chess"),
+            new("Eleven chess opponents with their Elo", "From Toby at 250 to J.A.I. at 2200. Pick one from the list, by name or by Elo.", "chess"),
+            new("Chess arrows and marked squares", "Draw them with the right mouse button. Shift, Ctrl and Alt give you other colours.", "chess"),
+            new("Your own chess board", "24 boards or any two colours, and eight sets of pieces or pictures of your own.", "chess"),
+            new("Chess pieces that glide", "At chess.com's speeds, or livelier. Taken pieces fade, and the end is marked on both kings.", "chess"),
+            added("Look back through a chess game", "The arrow keys or a click on a move show the board as it stood then."),
+            added("Chess for two at one PC", "Play a friend beside you. J.A.I. keeps the rules and writes the moves down."),
+            better("J.A.I. plays stronger chess", "He looks much further ahead now, in a second and a half at the most."),
             new("Make every gesture your own", "See each one as a drawn hand, change it with a click or show J.A.I. a new one.", "own_gestures"),
             new("Gestures with several steps", "Signs one after the other, both hands at once, or a shape you draw in the air.", "own_gestures"),
             new("Gestures by voice", "“When I make a fist, open Spotify” adds one. With “when I do this” you show it to him.", "own_gestures"),
@@ -1412,10 +1420,10 @@ pub const EXPLANATIONS: &[Explanation] = &[
     },
     Explanation {
         id: "chess",
-        title: "Chess against J.A.I.",
-        what: "The board opens in a window of its own. Say a move (knight to f3, pawn takes d5, castle short), click it or drag the piece, and he answers. Ask for a hint, take a move back, change the level or resign.",
-        say: &["Jay, let's play chess.", "Jay, play chess on hard.", "Jay, start a new chess game as black."],
-        know: "While it is your turn a legal move needs no name in front of it. A pawn you click to the last rank becomes a queen; say another piece if you want one. He thinks on the processor, for less time beside a game. The game is kept when you close the window or J.A.I.",
+        title: "Chess with J.A.I.",
+        what: "The board opens in a window of its own. Say a move (knight to f3, pawn takes d5, castle short), click it or drag the piece. Beside the board you choose one of eleven opponents by their Elo, or two players at this PC, and how the board and the pieces look and move. The right mouse button draws arrows and marks squares; a click clears them.",
+        say: &["Jay, let's play chess.", "Jay, play chess against a 1200.", "Jay, start a new chess game as black.", "Jay, make the chess board blue.", "Jay, use wooden chess pieces.", "Jay, make the chess pieces move faster."],
+        know: "While it is your turn a legal move needs no name in front of it. The Elo is an estimate on chess.com's scale, from hundreds of games the opponents played among themselves and against Turing's Turochamp, a program with a known rating. J.A.I. thinks on the processor, for less time beside a game, so he plays a little weaker then. The game is kept when you close the window or J.A.I. The pieces are drawn for J.A.I., in chess.com's style; its own pictures are not in here, but the key SETS OF MY OWN takes any set you have.",
     },
     Explanation {
         id: "call_mute",

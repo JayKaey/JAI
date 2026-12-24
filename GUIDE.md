@@ -2377,13 +2377,39 @@ game; Windows shows them to administrators only, and there he only names what ho
 ProtonDB for its players' verdict and Are We Anti-Cheat Yet for whether its anti-cheat allows Linux.
 Only the game's name and its Steam number go out.
 
-"Let's play chess" ("lass uns Schach spielen", "play chess on hard as black") opens a board. Say the
-move ("knight to f3", "pawn takes d5", "castle short", "Springer auf f3", "d2" when he asks which
+"Let's play chess" ("lass uns Schach spielen", "play chess against Ada as black") opens a board. Say
+the move ("knight to f3", "pawn takes d5", "castle short", "Springer auf f3", "d2" when he asks which
 piece), click it or drag the piece. "Give me a hint", "take my move back", "make it harder", "whose
 move is it?" and "I resign" do what they say. While it is your turn a legal move needs no name in
-front of it, for ten minutes after the last one. A click on the last rank makes a queen; say
-"e8 becomes a knight" for another piece. The engine is his own (`chess.rs`): it thinks up to a second
-on the processor, a third of that beside a game. One game is kept, across a restart too.
+front of it, for ten minutes after the last one. One game is kept, across a restart too.
+
+- **Opponents.** NEW GAME lists eleven of them with their Elo, from Toby (250) to J.A.I. himself
+  (2200), and "Two players" for a friend beside you. "Play chess against a 1500" picks the nearest.
+  They differ in how far they look ahead, how much they misjudge a move and how often they overlook
+  the answer to it. The numbers are estimates on chess.com's scale: the opponents were rated by games
+  against each other, with Turing's Turochamp (rated on Lichess) at the lower end and a standard set
+  of 24 test positions at the upper one. Beside a running game J.A.I. thinks a third of a second
+  instead of one and a half, and plays a little weaker.
+- **Arrows and squares.** Drag with the right mouse button for an arrow, right-click for a square;
+  Shift, Ctrl and Alt give other colours. The same mark again removes it, a left click clears all.
+- **Looking back.** The arrow keys, the keys under the moves or a click on a move show the board as it
+  stood then.
+- **The look.** LOOK offers 24 boards: chess.com's in its own colours (Green, Brown, Blue, Walnut,
+  Marble, Icy Sea, Newspaper and more) and J.A.I.'s black glass, or any two colours. There are eight
+  sets of pieces, and switches for the squares' names, a piece's ways and the last move. By voice:
+  "make the chess board blue", "use wooden chess pieces", "turn the board around".
+- **How the pieces move.** At chess.com's speeds: MEDIUM (0.18 s), FAST (0.1 s), SLOW (0.5 s), DYNAMIC
+  or not at all. A taken piece fades as the other arrives. With DYNAMIC it bursts, the marks grow and a
+  king in check shivers. A move that would leave your king in check makes its square blink three times
+  instead. When the game is over each king wears a sign, and paper falls if you won. By voice: "make the
+  chess pieces move faster".
+- **Pieces of your own.** chess.com's piece pictures belong to it, so they are not in here; "Clean" is
+  drawn in that style. SETS OF MY OWN opens a folder for twelve pictures you have (`wk`, `wq`, `wr`,
+  `wb`, `wn`, `wp` and the same with `b`, as PNG, JPEG, WebP or SVG): they stand on the board just as
+  they are. Each folder beside it is another set.
+
+The rules, the evaluation and the search are his own (`chess_engine.rs`), the pieces his own drawings
+(`chess_look.rs`); nothing is fetched and nothing leaves the PC.
 
 ## Everyday helpers
 

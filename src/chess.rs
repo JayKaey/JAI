@@ -1,9 +1,12 @@
-//! Chess against J.A.I. (tool `chess`, 2026-12-23): "play chess with me", then "knight to f3",
-//! "take the bishop", "castle", or a click on the board (`chess_board` draws it). The rules, his
-//! play and the moves in Sir's words are here. He thinks about a second on one core (a third of
-//! that beside a running game) and keeps nothing between his moves; the game itself is kept (kit
-//! store `chess`), so it goes on after a restart.
+//! Chess with J.A.I. (tool `chess`, 2026-12-23): "play chess with me", "play chess against a 1200",
+//! then "knight to f3", "take the bishop", "castle", or a click on the board (`chess_board` draws
+//! it). The game, the moves in Sir's words and his orders are here; the rules and how well each
+//! opponent plays are `chess_engine`. He thinks a second or two on one core (a part of that beside
+//! a running game) and keeps nothing between his moves; the game itself is kept (kit store
+//! `chess`), so it goes on after a restart.
 
+use crate::chess_engine::{square_name, square_of, Kind, Move, Opponent, Position, OPPONENTS};
+use crate::chess_look::{own_sets, BOARDS, MOVES, SETS};
 use crate::kit::say;
 use regex::Regex;
 use serde_json::{json, Value};
@@ -13,568 +16,6 @@ use std::time::{Duration, Instant};
 use Kind::{Bishop, King, Knight, Pawn, Queen, Rook};
 
 pub const TOOL: &str = "chess";
-
-// ------------------------------------------------------------------------------- the rules ----
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Kind {
-    Pawn,
-    Knight,
-    Bishop,
-    Rook,
-    Queen,
-    King,
-}
-
-impl Kind {
-    fn name(self) -> &'static str {
-        ["pawn", "knight", "bishop", "rook", "queen", "king"][self as usize]
-    }
-}
-
-/// From one square to another (a1 is 0, b1 is 1, h8 is 63), and what a pawn becomes there.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Move {
-    pub from: u8,
-    pub to: u8,
-    pub becomes: Option<Kind>,
-}
-
-#[derive(Clone, Debug, PartialEq)]
-pub struct Position {
-    /// What stands on each square, and whether it is White's.
-    pub board: [Option<(Kind, bool)>; 64],
-    /// White moves.
-    pub white: bool,
-    /// Castling still allowed: White's short and long, Black's short and long.
-    castle: [bool; 4],
-    /// The square a pawn has just stepped over.
-    passed: Option<u8>,
-    /// Moves in a row with no pawn moved and nothing taken.
-    quiet: u32,
-    /// Where the black and the white king stand.
-    kings: [u8; 2],
-}
-
-const START: &str = "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w KQkq - 0";
-/// The rook's four ways, then the bishop's.
-const AROUND: [(i8, i8); 8] = [(1, 0), (-1, 0), (0, 1), (0, -1), (1, 1), (1, -1), (-1, 1), (-1, -1)];
-const JUMPS: [(i8, i8); 8] = [(1, 2), (2, 1), (2, -1), (1, -2), (-1, -2), (-2, -1), (-2, 1), (-1, 2)];
-
-fn step(square: u8, (dx, dy): (i8, i8)) -> Option<u8> {
-    let (x, y) = ((square % 8) as i8 + dx, (square / 8) as i8 + dy);
-    ((0..8).contains(&x) && (0..8).contains(&y)).then_some((y * 8 + x) as u8)
-}
-
-/// "e4".
-pub fn square_name(square: u8) -> String {
-    format!("{}{}", (b'a' + square % 8) as char, square / 8 + 1)
-}
-
-fn square_of(name: &str) -> Option<u8> {
-    let b = name.as_bytes();
-    (b.len() == 2 && (b'a'..=b'h').contains(&b[0]) && (b'1'..=b'8').contains(&b[1])).then(|| (b[1] - b'1') * 8 + b[0] - b'a')
-}
-
-impl Position {
-    /// From the first five fields of a FEN line.
-    fn read(fen: &str) -> Option<Self> {
-        let mut f = fen.split_whitespace();
-        let mut p = Self { board: [None; 64], white: true, castle: [false; 4], passed: None, quiet: 0, kings: [0; 2] };
-        for (down, rank) in f.next()?.split('/').enumerate() {
-            let mut x = 0;
-            for c in rank.chars() {
-                if let Some(empty) = c.to_digit(10) {
-                    x += empty as usize;
-                    continue;
-                }
-                let kind = [Pawn, Knight, Bishop, Rook, Queen, King]["pnbrqk".find(c.to_ascii_lowercase())?];
-                let (square, white) = (7usize.checked_sub(down)? * 8 + x, c.is_ascii_uppercase());
-                *p.board.get_mut(square)? = Some((kind, white));
-                if kind == King {
-                    p.kings[usize::from(white)] = square as u8;
-                }
-                x += 1;
-            }
-        }
-        p.white = f.next()? == "w";
-        let castle = f.next()?;
-        p.castle = ['K', 'Q', 'k', 'q'].map(|c| castle.contains(c));
-        p.passed = square_of(f.next()?);
-        p.quiet = f.next().and_then(|n| n.parse().ok()).unwrap_or(0);
-        Some(p)
-    }
-
-    pub fn start() -> Self {
-        Self::read(START).expect("the starting position")
-    }
-
-    /// Whether `white`'s pieces reach `square`.
-    fn attacked(&self, square: u8, white: bool) -> bool {
-        let at = |to: u8| self.board[to as usize].filter(|(_, w)| *w == white).map(|(k, _)| k);
-        let below = if white { -1 } else { 1 };
-        [-1, 1].iter().any(|dx| step(square, (*dx, below)).is_some_and(|to| at(to) == Some(Pawn)))
-            || JUMPS.iter().any(|s| step(square, *s).is_some_and(|to| at(to) == Some(Knight)))
-            || AROUND.iter().enumerate().any(|(i, way)| {
-                let far = if i < 4 { Rook } else { Bishop };
-                let (mut from, mut near) = (square, true);
-                while let Some(to) = step(from, *way) {
-                    if self.board[to as usize].is_some() {
-                        return at(to).is_some_and(|k| k == far || k == Queen || (near && k == King));
-                    }
-                    (from, near) = (to, false);
-                }
-                false
-            })
-    }
-
-    /// The side to move is in check.
-    pub fn check(&self) -> bool {
-        self.attacked(self.king(), !self.white)
-    }
-
-    /// Where the king of the side to move stands.
-    pub fn king(&self) -> u8 {
-        self.kings[usize::from(self.white)]
-    }
-
-    /// The side that has just moved left its own king safe.
-    fn sound(&self) -> bool {
-        !self.attacked(self.kings[usize::from(!self.white)], self.white)
-    }
-
-    /// The moves of the side to move, its king's safety not looked at; `taking`: only what takes
-    /// something or makes a queen.
-    fn moves(&self, taking: bool) -> Vec<Move> {
-        let mut out = Vec::with_capacity(48);
-        for from in 0..64u8 {
-            let Some((kind, _)) = self.board[from as usize].filter(|(_, white)| *white == self.white) else { continue };
-            let (ways, slides): (&[(i8, i8)], bool) = match kind {
-                Pawn => {
-                    self.pawn(from, taking, &mut out);
-                    continue;
-                }
-                Knight => (&JUMPS, false),
-                Bishop => (&AROUND[4..], true),
-                Rook => (&AROUND[..4], true),
-                Queen => (&AROUND, true),
-                King => (&AROUND, false),
-            };
-            for way in ways {
-                let mut at = from;
-                while let Some(to) = step(at, *way) {
-                    let there = self.board[to as usize];
-                    if there.map_or(!taking, |(_, white)| white != self.white) {
-                        out.push(Move { from, to, becomes: None });
-                    }
-                    if there.is_some() || !slides {
-                        break;
-                    }
-                    at = to;
-                }
-            }
-            if kind == King && !taking {
-                self.castling(from, &mut out);
-            }
-        }
-        out
-    }
-
-    fn pawn(&self, from: u8, taking: bool, out: &mut Vec<Move>) {
-        let (up, home, last) = if self.white { (1, 1, 7) } else { (-1, 6, 0) };
-        let mut push = |to: u8| {
-            if to / 8 == last {
-                out.extend([Queen, Knight, Rook, Bishop].map(|k| Move { from, to, becomes: Some(k) }));
-            } else {
-                out.push(Move { from, to, becomes: None });
-            }
-        };
-        let free = |to: &u8| self.board[*to as usize].is_none();
-        if let Some(to) = step(from, (0, up)).filter(free) {
-            if !taking || to / 8 == last {
-                push(to);
-            }
-            if !taking && from / 8 == home {
-                step(to, (0, up)).filter(free).into_iter().for_each(&mut push);
-            }
-        }
-        for dx in [-1, 1] {
-            if let Some(to) = step(from, (dx, up)) {
-                if self.passed == Some(to) || self.board[to as usize].is_some_and(|(_, white)| white != self.white) {
-                    push(to);
-                }
-            }
-        }
-    }
-
-    fn castling(&self, from: u8, out: &mut Vec<Move>) {
-        let side = if self.white { 0 } else { 2 };
-        if !(self.castle[side] || self.castle[side + 1]) || self.attacked(from, !self.white) {
-            return;
-        }
-        let free = |squares: &[u8]| squares.iter().all(|s| self.board[*s as usize].is_none()) && !self.attacked(squares[0], !self.white);
-        if self.castle[side] && free(&[from + 1, from + 2]) {
-            out.push(Move { from, to: from + 2, becomes: None });
-        }
-        if self.castle[side + 1] && free(&[from - 1, from - 2, from - 3]) {
-            out.push(Move { from, to: from - 2, becomes: None });
-        }
-    }
-
-    pub fn legal(&self) -> Vec<Move> {
-        self.moves(false).into_iter().filter(|m| self.after(*m).sound()).collect()
-    }
-
-    /// What `m` takes.
-    fn taken(&self, m: Move) -> Option<Kind> {
-        let passing = || (self.passed == Some(m.to) && self.kind(m.from) == Some(Pawn)).then_some(Pawn);
-        self.kind(m.to).or_else(passing)
-    }
-
-    fn kind(&self, square: u8) -> Option<Kind> {
-        self.board[square as usize].map(|(k, _)| k)
-    }
-
-    pub fn after(&self, m: Move) -> Self {
-        let mut p = self.clone();
-        let Some((kind, white)) = p.board[m.from as usize].take() else { return p };
-        let took = self.taken(m).is_some();
-        if kind == Pawn && self.passed == Some(m.to) {
-            p.board[if white { m.to - 8 } else { m.to + 8 } as usize] = None;
-        }
-        p.board[m.to as usize] = Some((m.becomes.unwrap_or(kind), white));
-        if kind == King {
-            p.kings[usize::from(white)] = m.to;
-            if m.to.abs_diff(m.from) == 2 {
-                let (corner, beside) = if m.to > m.from { (m.from + 3, m.from + 1) } else { (m.from - 4, m.from - 1) };
-                p.board[beside as usize] = p.board[corner as usize].take();
-            }
-        }
-        for (i, (corner, king)) in [(7, 4), (0, 4), (63, 60), (56, 60)].into_iter().enumerate() {
-            p.castle[i] &= m.from != king && m.from != corner && m.to != corner;
-        }
-        p.passed = (kind == Pawn && m.to.abs_diff(m.from) == 16).then_some((m.from + m.to) / 2);
-        p.quiet = if took || kind == Pawn { 0 } else { self.quiet + 1 };
-        p.white = !white;
-        p
-    }
-
-    /// The position as one number (the same for the same position).
-    fn key(&self) -> u64 {
-        let mixed = |n: u64| {
-            let mut z = (n + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15);
-            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
-            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
-            z ^ (z >> 31)
-        };
-        let pieces = self.board.iter().enumerate().filter_map(|(at, piece)| piece.map(|(kind, white)| mixed((at * 12 + kind as usize + if white { 6 } else { 0 }) as u64)));
-        let rights = self.castle.iter().fold(u64::from(self.white), |all, right| all * 2 + u64::from(*right));
-        // (The square stepped over counts only where a pawn stands to take there.)
-        let below = if self.white { -1 } else { 1 };
-        let passed = self.passed.filter(|over| [-1, 1].iter().any(|dx| step(*over, (*dx, below)).is_some_and(|at| self.board[at as usize] == Some((Pawn, self.white)))));
-        pieces.fold(mixed(1_000 + rights * 65 + passed.map_or(64, u64::from)), |all, one| all ^ one)
-    }
-
-    /// Neither side can win with what is left.
-    fn bare(&self) -> bool {
-        let left: Vec<Kind> = self.board.iter().flatten().map(|(k, _)| *k).filter(|k| *k != King).collect();
-        matches!(left[..], [] | [Knight | Bishop])
-    }
-
-    /// "Nf3", "exd5", "O-O", "e8=Q+".
-    fn written(&self, m: Move) -> String {
-        let (kind, after) = (self.kind(m.from).unwrap_or(Pawn), self.after(m));
-        let mut line = if kind == King && m.to.abs_diff(m.from) == 2 {
-            if m.to > m.from { "O-O" } else { "O-O-O" }.to_string()
-        } else {
-            let from = square_name(m.from);
-            let twins: Vec<Move> = self.legal().into_iter().filter(|o| o.to == m.to && o.from != m.from && self.kind(o.from) == Some(kind) && kind != Pawn).collect();
-            let which = match (twins.is_empty(), twins.iter().any(|o| o.from % 8 == m.from % 8)) {
-                _ if kind == Pawn && self.taken(m).is_some() => &from[..1],
-                (true, _) => "",
-                (_, false) => &from[..1],
-                _ => &from[1..],
-            };
-            let letter = ["", "N", "B", "R", "Q", "K"];
-            format!("{}{which}{}{}{}", letter[kind as usize], if self.taken(m).is_some() { "x" } else { "" }, square_name(m.to), m.becomes.map_or(String::new(), |k| format!("={}", letter[k as usize])))
-        };
-        if after.check() {
-            line.push(if after.legal().is_empty() { '#' } else { '+' });
-        }
-        line
-    }
-
-    /// "Knight takes E5", as it is said.
-    fn spoken(&self, m: Move) -> String {
-        let kind = self.kind(m.from).unwrap_or(Pawn);
-        if kind == King && m.to.abs_diff(m.from) == 2 {
-            return if m.to > m.from { "I castle on the king's side" } else { "I castle on the queen's side" }.into();
-        }
-        let to = square_name(m.to).to_uppercase();
-        let name = kind.name();
-        let way = match self.taken(m) {
-            Some(taken) => format!("takes the {} on {to}", taken.name()),
-            None => format!("to {to}"),
-        };
-        format!("{}{} {way}{}", name[..1].to_uppercase(), &name[1..], m.becomes.map_or(String::new(), |k| format!(" and becomes a {}", k.name())))
-    }
-}
-
-// -------------------------------------------------------------------------------- his play ----
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Level {
-    Easy,
-    Normal,
-    Hard,
-}
-
-impl Level {
-    pub const ALL: [(Self, &'static str); 3] = [(Self::Easy, "easy"), (Self::Normal, "normal"), (Self::Hard, "hard")];
-
-    pub fn name(self) -> &'static str {
-        Self::ALL[self as usize].1
-    }
-
-    fn named(name: &str) -> Option<Self> {
-        Self::ALL.iter().find(|(_, n)| *n == name).map(|(level, _)| *level)
-    }
-}
-
-/// What a piece is worth, in hundredths of a pawn.
-const WORTH: [i32; 6] = [100, 320, 330, 500, 900, 0];
-/// What a square adds (the well-known "simplified evaluation" tables): the ranks from the far
-/// side down, the files from the edge to the middle. The last one is the king's once few pieces
-/// are left.
-const SQUARES: [[[i32; 4]; 8]; 7] = [
-    [[0, 0, 0, 0], [50, 50, 50, 50], [10, 10, 20, 30], [5, 5, 10, 25], [0, 0, 0, 20], [5, -5, -10, 0], [5, 10, 10, -20], [0, 0, 0, 0]],
-    [[-50, -40, -30, -30], [-40, -20, 0, 0], [-30, 0, 10, 15], [-30, 5, 15, 20], [-30, 0, 15, 20], [-30, 5, 10, 15], [-40, -20, 0, 5], [-50, -40, -30, -30]],
-    [[-20, -10, -10, -10], [-10, 0, 0, 0], [-10, 0, 5, 10], [-10, 5, 5, 10], [-10, 0, 10, 10], [-10, 10, 10, 10], [-10, 5, 0, 0], [-20, -10, -10, -10]],
-    [[0, 0, 0, 0], [5, 10, 10, 10], [-5, 0, 0, 0], [-5, 0, 0, 0], [-5, 0, 0, 0], [-5, 0, 0, 0], [-5, 0, 0, 0], [0, 0, 0, 5]],
-    [[-20, -10, -10, -5], [-10, 0, 0, 0], [-10, 0, 5, 5], [-5, 0, 5, 5], [-5, 0, 5, 5], [-10, 0, 5, 5], [-10, 0, 0, 0], [-20, -10, -10, -5]],
-    [[-30, -40, -40, -50], [-30, -40, -40, -50], [-30, -40, -40, -50], [-30, -40, -40, -50], [-20, -30, -30, -40], [-10, -20, -20, -20], [20, 20, 0, 0], [20, 30, 10, 0]],
-    [[-50, -40, -30, -20], [-30, -20, -10, 0], [-30, -10, 20, 30], [-30, -10, 30, 40], [-30, -10, 30, 40], [-30, -10, 20, 30], [-30, -30, 0, 0], [-50, -30, -30, -30]],
-];
-/// All pieces but pawns and kings, at the start.
-const FULL: i32 = 6_400;
-const MATE: i32 = 100_000;
-
-impl Position {
-    /// How the side to move stands.
-    fn standing(&self) -> i32 {
-        let place = |table: usize, square: usize, white: bool| {
-            let (x, y) = (square % 8, square / 8);
-            SQUARES[table][if white { 7 - y } else { y }][x.min(7 - x)]
-        };
-        let (mut sum, mut pieces) = (0, [0, 0]);
-        for (at, piece) in self.board.iter().enumerate() {
-            if let Some((kind, white)) = piece.filter(|(k, _)| *k != King) {
-                let worth = WORTH[kind as usize];
-                sum += if white { 1 } else { -1 } * (worth + place(kind as usize, at, white));
-                if kind != Pawn {
-                    pieces[usize::from(white)] += worth;
-                }
-            }
-        }
-        let early = (pieces[0] + pieces[1]).min(FULL);
-        for white in [false, true] {
-            let at = self.kings[usize::from(white)] as usize;
-            sum += if white { 1 } else { -1 } * (place(5, at, white) * early + place(6, at, white) * (FULL - early)) / FULL;
-        }
-        // (Against a bare king the other one comes nearer: that is how the mate is made.)
-        if early < 1_500 && pieces[0] != pieces[1] {
-            let [b, w] = self.kings;
-            let apart = (b % 8).abs_diff(w % 8) + (b / 8).abs_diff(w / 8);
-            sum += (14 - i32::from(apart)) * if pieces[1] > pieces[0] { 5 } else { -5 };
-        }
-        if self.white { sum } else { -sum }
-    }
-}
-
-#[derive(Clone, Copy)]
-struct Known {
-    key: u64,
-    depth: i32,
-    score: i32,
-    /// -1: at most `score`; 0: `score`; 1: at least.
-    bound: i8,
-    best: Option<Move>,
-}
-
-struct Search {
-    until: Instant,
-    over: bool,
-    looked: u64,
-    /// The positions of the game and of the line looked at (a third time is a draw, a second is
-    /// as good as one).
-    line: Vec<u64>,
-    known: Vec<Option<Known>>,
-    /// The quiet moves that refuted a line, by how deep it was.
-    refuted: [[Option<Move>; 2]; 64],
-}
-
-const KNOWN: usize = 1 << 17;
-
-impl Search {
-    fn new(line: Vec<u64>, think: Duration) -> Self {
-        Self { until: Instant::now() + think, over: false, looked: 0, line, known: vec![None; KNOWN], refuted: [[None; 2]; 64] }
-    }
-
-    /// The most promising first: the best known, what takes much with little, what refuted before.
-    fn sort(&self, p: &Position, moves: &mut [Move], first: Option<Move>, ply: usize) {
-        moves.sort_by_cached_key(|m| {
-            let worth = |k: Option<Kind>| k.map_or(0, |k| WORTH[k as usize]);
-            -if Some(*m) == first {
-                1_000_000
-            } else if p.taken(*m).is_some() || m.becomes.is_some() {
-                100_000 + worth(p.taken(*m)) * 10 + worth(m.becomes) - worth(p.kind(m.from)) / 10
-            } else if self.refuted[ply.min(63)].contains(&Some(*m)) {
-                50_000
-            } else {
-                0
-            }
-        });
-    }
-
-    /// One more position looked at; true when his time is up.
-    fn out_of_time(&mut self) -> bool {
-        self.looked += 1;
-        self.over = self.over || (self.looked.is_multiple_of(1024) && Instant::now() >= self.until);
-        self.over
-    }
-
-    /// The exchanges to their end: no position is judged in the middle of one.
-    fn exchanges(&mut self, p: &Position, mut alpha: i32, beta: i32) -> i32 {
-        let standing = p.standing();
-        if self.out_of_time() || standing >= beta {
-            return beta;
-        }
-        alpha = alpha.max(standing);
-        let mut moves = p.moves(true);
-        self.sort(p, &mut moves, None, 63);
-        for m in moves {
-            // (What takes too little to matter is not looked at.)
-            if standing + p.taken(m).map_or(0, |k| WORTH[k as usize]) + m.becomes.map_or(0, |k| WORTH[k as usize]) + 200 < alpha {
-                continue;
-            }
-            let after = p.after(m);
-            if after.sound() {
-                alpha = alpha.max(-self.exchanges(&after, -beta, -alpha));
-                if alpha >= beta {
-                    return beta;
-                }
-            }
-        }
-        alpha
-    }
-
-    fn look(&mut self, p: &Position, depth: i32, ply: i32, mut alpha: i32, beta: i32) -> i32 {
-        if self.out_of_time() {
-            return 0;
-        }
-        let key = p.key();
-        if ply > 0 && (p.quiet >= 100 || p.bare() || self.line.contains(&key)) {
-            return 0;
-        }
-        let check = p.check();
-        let depth = depth + i32::from(check);
-        if depth <= 0 {
-            return self.exchanges(p, alpha, beta);
-        }
-        let slot = key as usize % KNOWN;
-        let known = self.known[slot].filter(|k| k.key == key);
-        if let Some(k) = known.filter(|k| ply > 0 && k.depth >= depth && k.score.abs() < MATE - 500) {
-            if k.bound == 0 || (k.bound > 0 && k.score >= beta) || (k.bound < 0 && k.score <= alpha) {
-                return k.score;
-            }
-        }
-        // (Still too good for the other side after a move given away: not looked at further.)
-        if !check && depth >= 3 && ply > 0 && beta < MATE - 500 && p.standing() >= beta && p.board.iter().flatten().any(|(k, white)| *white == p.white && !matches!(k, Pawn | King)) {
-            let passed = Position { white: !p.white, passed: None, ..p.clone() };
-            if -self.look(&passed, depth - 3, ply + 1, -beta, 1 - beta) >= beta && !self.over {
-                return beta;
-            }
-        }
-        let mut moves = p.moves(false);
-        self.sort(p, &mut moves, known.and_then(|k| k.best), ply as usize);
-        let (began, mut best, mut score, mut tried) = (alpha, None, -MATE * 2, 0);
-        self.line.push(key);
-        for m in moves {
-            let after = p.after(m);
-            if !after.sound() {
-                continue;
-            }
-            tried += 1;
-            let quiet = p.taken(m).is_none() && m.becomes.is_none();
-            // (The first in full; the rest only to show they are no better, late quiet ones less deep.)
-            let less = i32::from(tried > 4 && quiet && depth >= 3 && !check);
-            let mut found = if tried == 1 { alpha + 1 } else { -self.look(&after, depth - 1 - less, ply + 1, -alpha - 1, -alpha) };
-            if found > alpha {
-                found = -self.look(&after, depth - 1, ply + 1, -beta, -alpha);
-            }
-            if self.over {
-                break;
-            }
-            if found > score {
-                (score, best) = (found, Some(m));
-            }
-            alpha = alpha.max(found);
-            if alpha >= beta {
-                if quiet {
-                    let slot = &mut self.refuted[(ply as usize).min(63)];
-                    *slot = [Some(m), slot[0].filter(|o| *o != m)];
-                }
-                break;
-            }
-        }
-        self.line.pop();
-        if self.over {
-            return 0;
-        }
-        if tried == 0 {
-            return if check { ply - MATE } else { 0 };
-        }
-        let bound = if score >= beta { 1 } else if score <= began { -1 } else { 0 };
-        self.known[slot] = Some(Known { key, depth, score, bound, best });
-        score
-    }
-}
-
-/// His move in the last of `line`. `luck` chooses among moves as good as each other (and on
-/// "easy" lets him err).
-fn think(line: &[Position], level: Level, time: Duration, luck: u64) -> Option<Move> {
-    let p = line.last()?;
-    let legal = p.legal();
-    let keys: Vec<u64> = line.iter().map(Position::key).collect();
-    let mut search = Search::new(keys[..keys.len() - 1].to_vec(), time);
-    // The first moves are not always the same, and "easy" errs by a pawn or so.
-    let (opening, easy) = (line.len() <= 6, level == Level::Easy);
-    if easy || opening {
-        let (depth, spread) = if easy { (1, 160) } else { (2, 25) };
-        let mut found = Vec::new();
-        for (i, m) in legal.iter().enumerate() {
-            let score = -search.look(&p.after(*m), depth, 1, -MATE * 2, MATE * 2);
-            if search.over {
-                break;
-            }
-            let random = (luck ^ (i as u64 + 1).wrapping_mul(0x9E37_79B9_7F4A_7C15)).wrapping_mul(0xBF58_476D_1CE4_E5B9) >> 33;
-            found.push((score + (random % spread) as i32, *m));
-        }
-        return found.into_iter().max_by_key(|(score, _)| *score).map(|(_, m)| m).or(legal.first().copied());
-    }
-    let mut best = *legal.first()?;
-    for depth in 1..=if level == Level::Hard { 30 } else { 4 } {
-        let score = search.look(p, depth, 0, -MATE * 2, MATE * 2);
-        if search.over {
-            break;
-        }
-        best = search.known[p.key() as usize % KNOWN].filter(|k| k.key == p.key()).and_then(|k| k.best).filter(|m| legal.contains(m)).unwrap_or(best);
-        if score.abs() > MATE - 500 || legal.len() == 1 {
-            break;
-        }
-    }
-    Some(best)
-}
 
 // --------------------------------------------------------------------------- a move in words ----
 
@@ -632,6 +73,11 @@ fn meant(s: &str, p: &Position) -> Option<Vec<Move>> {
         })
     };
     let castles = words.iter().any(|w| matches!(*w, "castle" | "castles" | "castling" | "rochade" | "rochiere"));
+    // ("A takes d5" and "rook a to d1" name the file; "put a rook on d1" does not.)
+    let a_file = |i: usize| {
+        let next = words.get(i + 1).copied().unwrap_or("");
+        matches!(next, "takes" | "x" | "schlägt") || (i > 0 && piece(words[i - 1]).is_some() && (matches!(next, "to" | "nach" | "auf") || square_of(next).is_some()))
+    };
     let (mut squares, mut mover, mut victim, mut file, mut becomes, mut takes) = (Vec::new(), None, None, None, None, false);
     let (mut long, mut short) = (false, false);
     for (i, word) in words.iter().enumerate() {
@@ -652,7 +98,7 @@ fn meant(s: &str, p: &Position) -> Option<Vec<Move>> {
                 "takes" | "take" | "took" | "captures" | "capture" | "x" | "schlägt" | "schlag" | "schlage" | "nimmt" | "nimm" => takes = true,
                 "long" | "lange" | "lang" | "große" | "queenside" => long = true,
                 "short" | "kurze" | "kurz" | "kleine" | "kingside" => short = true,
-                one if one.len() == 1 && ("b"..="h").contains(&one) || (one == "a" && words.get(i + 1).is_some_and(|n| matches!(*n, "takes" | "x" | "schlägt"))) => file = Some(one.as_bytes()[0] - b'a'),
+                one if one.len() == 1 && ("b"..="h").contains(&one) || (one == "a" && a_file(i)) => file = Some(one.as_bytes()[0] - b'a'),
                 "castle" | "castles" | "castling" | "rochade" | "rochiere" | "side" | "s" | "to" | "too" | "nach" | "auf" | "on" | "onto" | "from" | "von" | "move" | "moves" | "moved" | "put" | "go" | "goes" | "my" | "the" | "your" | "a" | "please" | "bitte" | "and" | "und" | "der"
                 | "die" | "das" | "den" | "dem" | "mein" | "meine" | "meinen" | "deinen" | "deine" | "zieh" | "ziehe" | "setz" | "setze" | "check" | "schach" | "with" | "mit" | "promote" | "promotes" | "becomes" | "wird" | "into" | "zur" | "zum" | "i" | "ich" | "jai" | "jay" => {}
                 _ => return None,
@@ -693,7 +139,10 @@ pub struct Game {
     pub written: Vec<String>,
     /// Sir plays White.
     pub white: bool,
-    pub level: Level,
+    /// Whom he plays; none: both sides are played at this PC.
+    pub who: Option<&'static Opponent>,
+    /// Seen from the other side of the board.
+    pub turned: bool,
     /// He is at his move.
     pub thinking: bool,
     /// How it ended.
@@ -728,7 +177,7 @@ pub fn version() -> u64 {
     CHANGES.load(Ordering::Acquire)
 }
 
-fn changed() {
+pub fn changed() {
     CHANGES.fetch_add(1, Ordering::AcqRel);
     crate::gui::refresh();
 }
@@ -744,16 +193,22 @@ pub fn view<R>(look: impl FnOnce(&Game) -> R) -> Option<R> {
 }
 
 impl Game {
-    fn new(white: bool, level: Level) -> Self {
-        Self { line: vec![Position::start()], moves: Vec::new(), written: Vec::new(), white, level, thinking: false, ended: None, hint: None, asked: Vec::new(), at: Instant::now() }
+    fn new(white: bool, who: Option<&'static Opponent>) -> Self {
+        Self { line: vec![Position::start()], moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, hint: None, asked: Vec::new(), at: Instant::now() }
     }
 
     pub fn now(&self) -> &Position {
         self.line.last().expect("a game has its starting position")
     }
 
+    /// The position after so many moves.
+    pub fn after(&self, moves: usize) -> &Position {
+        &self.line[moves.min(self.moves.len())]
+    }
+
+    /// Whether a move of Sir's is awaited.
     pub fn his_turn(&self) -> bool {
-        self.ended.is_none() && !self.thinking && self.now().white == self.white
+        self.ended.is_none() && !self.thinking && (self.who.is_none() || self.now().white == self.white)
     }
 
     fn play(&mut self, m: Move) {
@@ -772,9 +227,11 @@ impl Game {
         let same = self.line.iter().filter(|o| o.key() == p.key()).count();
         Some(
             if p.legal().is_empty() {
-                match (p.check(), p.white == self.white) {
-                    (true, true) => "Checkmate. A good game, Sir.",
-                    (true, false) => "Checkmate. Well played, Sir.",
+                match (p.check(), self.who.is_some(), p.white == self.white) {
+                    (true, true, true) => "Checkmate. A good game, Sir.",
+                    (true, true, false) => "Checkmate. Well played, Sir.",
+                    (true, false, _) if p.white => "Checkmate: Black wins, Sir.",
+                    (true, false, _) => "Checkmate: White wins, Sir.",
                     _ => "Stalemate: a draw, Sir.",
                 }
             } else if same >= 3 {
@@ -782,7 +239,7 @@ impl Game {
             } else if p.quiet >= 100 {
                 "Fifty moves without a capture or a pawn: a draw, Sir."
             } else if p.bare() {
-                "Neither of us can win with that: a draw, Sir."
+                "Nobody can win with that: a draw, Sir."
             } else {
                 return None;
             }
@@ -790,10 +247,27 @@ impl Game {
         )
     }
 
+    /// Who won, once it is over: White or not; nobody in a draw.
+    pub fn won(&self) -> Option<bool> {
+        self.ended.as_ref()?;
+        let p = self.now();
+        match self.end() {
+            Some(_) => (p.check() && p.legal().is_empty()).then_some(!p.white),
+            // (Given up: by Sir, or between two at this PC by the one to move.)
+            None => Some(!self.who.map_or(p.white, |_| self.white)),
+        }
+    }
+
+    fn castles(&self, m: Move) -> bool {
+        self.now().kind(m.from) == Some(King) && m.to.abs_diff(m.from) == 2
+    }
+
     /// The moves Sir may mean: the one he was asked about ("from d2", "not d2"), or a new one.
     fn fits(&self, said: &str) -> Option<Vec<Move>> {
         let s = as_squares(said);
-        let fits = meant(&s, self.now());
+        // (Asked on which side he castles, "short" or "queenside" is an answer.)
+        let side = || meant(&format!("castle {s}"), self.now()).filter(|ways| ways.len() == 1 && self.asked.contains(&ways[0]) && self.castles(ways[0]));
+        let fits = meant(&s, self.now()).or_else(side);
         let words: Vec<&str> = s.split_whitespace().collect();
         let not = words.iter().any(|w| ["not", "nicht"].contains(w));
         let stands: Vec<Move> = self.asked.iter().copied().filter(|m| words.contains(&square_name(m.from).as_str()) != not).collect();
@@ -803,7 +277,14 @@ impl Game {
     /// The game that was kept.
     fn kept() -> Option<Self> {
         let kept = crate::kit::get(TOOL, "game")?;
-        let mut game = Self::new(kept["white"].as_bool()?, Level::named(kept["level"].as_str()?)?);
+        // (Until 3.41 it was easy, normal or hard.)
+        let who = kept["who"].as_str().or(match kept["level"].as_str() {
+            Some("easy") => Some("Finn"),
+            Some("normal") => Some("Clara"),
+            Some(_) => Some("J.A.I."),
+            None => None,
+        });
+        let mut game = Self::new(kept["white"].as_bool()?, who.and_then(Opponent::named));
         for word in kept["moves"].as_str()?.split_whitespace() {
             let becomes = word.get(4..5).and_then(|k| Some([Knight, Bishop, Rook, Queen]["nbrq".find(k)?]));
             let m = Move { from: square_of(word.get(..2)?)?, to: square_of(word.get(2..4)?)?, becomes };
@@ -817,50 +298,67 @@ impl Game {
     }
 }
 
+/// `now` is written down under `key`. (One writer at a time, each with what holds as its turn
+/// comes: the last word is the newest.)
+pub fn write_down(key: &str, now: impl FnOnce() -> Option<Value>) {
+    static ONE: Mutex<()> = Mutex::new(());
+    let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(Err(e)) = now().map(|now| crate::kit::put(TOOL, key, &now)) {
+        tracing::warn!("[CHESS] The {key} was not kept: {e}");
+    }
+}
+
 /// The game as it stands is written down (it goes on after a restart).
 fn keep() {
-    let kept = view(|g| {
-        let moves: Vec<String> = g.moves.iter().map(|m| square_name(m.from) + &square_name(m.to) + m.becomes.map_or("", |k| ["", "n", "b", "r", "q", ""][k as usize])).collect();
-        json!({ "moves": moves.join(" "), "white": g.white, "level": g.level.name(), "ended": g.ended })
+    write_down("game", || {
+        view(|g| {
+            let moves: Vec<String> = g.moves.iter().map(|m| square_name(m.from) + &square_name(m.to) + m.becomes.map_or("", |k| ["", "n", "b", "r", "q", ""][k as usize])).collect();
+            json!({ "moves": moves.join(" "), "white": g.white, "who": g.who.map(|who| who.name), "ended": g.ended })
+        })
     });
-    if let Some(Err(e)) = kept.map(|kept| crate::kit::put(TOOL, "game", &kept)) {
-        tracing::warn!("[CHESS] The game was not kept: {e}");
-    }
     changed();
 }
 
-/// He thinks on a thread of its own, about a second; beside a running game a third of that, and
-/// only when the game leaves the core free.
-fn thought(line: &[Position], level: Level) -> Option<Move> {
+/// `who` thinks on a thread of its own: J.A.I. himself about a second and a half, the others only
+/// as deep as they look, which is a blink. Beside a running game a part of that, and only when
+/// the game leaves the core free.
+fn thought(line: &[Position], who: &'static Opponent) -> Option<Move> {
     let (line, gaming) = (line.to_vec(), crate::vram_guard::game_now().is_some());
     let luck = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64);
     let work = move || {
         if gaming {
             crate::platform::lower_thread_priority();
         }
-        think(&line, level, Duration::from_millis(if gaming { 350 } else { 1_000 }), luck)
+        who.choose(&line, Duration::from_millis(if gaming { 350 } else { 1_500 }), luck)
     };
     std::thread::Builder::new().name("jai-chess-think".into()).spawn(work).ok()?.join().ok()?
 }
 
 /// He thinks and moves; what he says to it. (Blocks for as long as he thinks.)
 fn reply() -> String {
-    let his = game().as_mut().filter(|g| g.ended.is_none() && !g.thinking && g.now().white != g.white).map(|g| {
+    let his = game().as_mut().filter(|g| g.ended.is_none() && !g.thinking && g.now().white != g.white).and_then(|g| {
+        let who = g.who?;
         g.thinking = true;
-        (g.line.clone(), g.level)
+        Some((g.line.clone(), who))
     });
-    let Some((line, level)) = his else {
+    let Some((line, who)) = his else {
         return view(|g| g.ended.clone()).flatten().unwrap_or_default();
     };
     changed();
-    let found = thought(&line, level);
+    let began = Instant::now();
+    let found = thought(&line, who);
+    // (Sir's own piece has to have come to rest before the answer is seen.)
+    std::thread::sleep(Duration::from_millis(500).saturating_sub(began.elapsed()));
     let said = {
         let mut game = game();
         // (Taken back, given up, or a new game, while he thought.)
         let Some(g) = game.as_mut().filter(|g| g.line == line && g.ended.is_none()) else { return String::new() };
         g.thinking = false;
         let Some(m) = found else { return String::new() };
-        let said = g.now().spoken(m);
+        let mut said = g.now().spoken(m);
+        if who.name != "J.A.I." {
+            said = said.replace("I castle", &format!("{} castles", who.name));
+        }
         g.play(m);
         match &g.ended {
             Some(end) => format!("{said}. {end}"),
@@ -900,30 +398,42 @@ fn show() {
     changed();
 }
 
-/// Another game, the sides turned round.
-pub fn again() {
-    let (white, level) = view(|g| (!g.white, g.level)).unwrap_or((true, Level::Normal));
-    open(Game::new(white, level));
-    reply();
+/// A new game against `who`, or between two at this PC. (Blocks while the other side makes the
+/// first move, if it has White, and returns it.)
+pub fn start(who: Option<&'static Opponent>, white: bool) -> String {
+    open(Game::new(white, who));
+    reply()
 }
 
-pub fn set_level(level: Level) {
+/// From now on Sir plays `who`, in the middle of a game too.
+fn set_opponent(who: &'static Opponent) {
     if let Some(g) = game().as_mut() {
-        g.level = level;
+        g.who = Some(who);
     }
     keep();
+    aside(|| {
+        reply();
+    });
 }
 
-/// Sir's last move and the answer to it are taken back.
+/// The board seen from the other side.
+pub fn turn_round() {
+    if let Some(g) = game().as_mut() {
+        g.turned = !g.turned;
+    }
+    changed();
+}
+
+/// Sir's last move and the answer to it are taken back; between two at this PC the last move.
 pub fn take_back() -> bool {
     {
         let mut game = game();
-        let Some(g) = game.as_mut().filter(|g| g.line.iter().take(g.moves.len()).any(|p| p.white == g.white)) else { return false };
+        let Some(g) = game.as_mut().filter(|g| g.line.iter().take(g.moves.len()).any(|p| p.white == g.white || g.who.is_none())) else { return false };
         loop {
             g.moves.pop();
             g.written.pop();
             g.line.pop();
-            if g.now().white == g.white {
+            if g.now().white == g.white || g.who.is_none() {
                 break;
             }
         }
@@ -937,7 +447,7 @@ pub fn take_back() -> bool {
 /// The move he would play in Sir's place, shown on the board. (Blocks while he thinks.)
 pub fn hint() -> Option<String> {
     let line = view(|g| g.his_turn().then(|| g.line.clone())).flatten()?;
-    let m = thought(&line, Level::Hard)?;
+    let m = thought(&line, OPPONENTS.last()?)?;
     if let Some(g) = game().as_mut().filter(|g| g.line == line) {
         g.hint = Some(m);
     }
@@ -947,7 +457,7 @@ pub fn hint() -> Option<String> {
 
 pub fn resign() {
     if let Some(g) = game().as_mut().filter(|g| g.ended.is_none()) {
-        g.ended = Some("You resigned, Sir.".into());
+        g.ended = Some(if g.who.is_some() { "You resigned, Sir." } else if g.now().white { "White resigned, Sir." } else { "Black resigned, Sir." }.into());
         g.thinking = false;
     }
     keep();
@@ -966,40 +476,146 @@ pub fn would_answer(text: &str) -> bool {
 
 // --------------------------------------------------------------------------------- the orders ----
 
-/// "Play chess with me", "a new game of chess as black", "lass uns Schach spielen", and at the
-/// board "knight to f3", "take my move back", "give me a hint". `s`: the fast path's normalised phrase.
+const BOARD: &[&str] = &["chess", "schach", "chessboard", "schachbrett", "schachpartie", "schachspiel"];
+
+/// The Elo Sir names ("1500", "1500er").
+fn rating(word: &str) -> Option<u32> {
+    word.trim_end_matches("er").parse().ok().filter(|elo| (100..=3_500).contains(elo))
+}
+
+/// Whom Sir wants to play: by name, by Elo ("a 1500", "1200 Elo"), "on hard", or nobody but a
+/// friend beside him ("two"). `words`: of a sentence that is about chess.
+fn wants(words: &[&str]) -> Option<&'static str> {
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let best = OPPONENTS.last()?.name;
+    if has(&["two", "friend", "friends", "brother", "sister", "dad", "mom", "players", "zwei", "zweit", "freund", "freundin", "bruder", "schwester", "spieler"]) {
+        return Some("two");
+    }
+    let named = words.iter().find_map(|w| Opponent::named(w)).or_else(|| words.iter().find_map(|w| rating(w)).map(Opponent::rated));
+    let last = view(|g| g.who).flatten().or(Opponent::named("Clara")).and_then(|now| OPPONENTS.iter().position(|who| who.name == now.name))?;
+    named.map(|who| who.name).or(match () {
+        _ if has(&["hardest", "strongest", "best", "strength", "schwersten", "stärksten", "stärke"]) => Some(best),
+        _ if has(&["easiest", "weakest", "leichtesten", "schwächsten"]) => Some(OPPONENTS[0].name),
+        _ if has(&["stronger", "harder", "stärkeren", "schwereren"]) => Some(OPPONENTS[(last + 1).min(OPPONENTS.len() - 1)].name),
+        _ if has(&["weaker", "easier", "schwächeren", "leichteren"]) => Some(OPPONENTS[last.saturating_sub(1)].name),
+        _ if has(&["easy", "leicht"]) => Some("Finn"),
+        _ if has(&["normal", "mittel"]) => Some("Clara"),
+        _ if has(&["hard", "schwer"]) => Some("Viktor"),
+        _ => None,
+    })
+}
+
+/// "Make the chess board blue", "wooden chess pieces", "das Schachbrett in Braun", "chess
+/// animations off"; `open`: the board stands before him, and "the board" is that one.
+fn looks(words: &[&str], open: bool) -> Option<Value> {
+    const ASK: &[&str] = &[
+        "make", "change", "set", "turn", "switch", "use", "give", "put", "paint", "me", "i", "id", "want", "would", "like", "the", "a", "my", "our", "of", "to", "into", "in", "with", "please", "colour", "color", "colours", "colors", "look", "style", "back", "mach", "mache", "ändere", "stell", "nimm", "gib", "mir",
+        "ich", "möchte", "das", "die", "den", "auf", "aus", "mit", "farbe", "bitte", "chess", "schach", "again", "wieder",
+    ];
+    const PIECES: &[&str] = &["pieces", "figures", "piece", "figuren", "schachfiguren"];
+    const SQUARES: &[&str] = &["board", "chessboard", "squares", "schachbrett", "brett", "felder"];
+    const MOVING: &[&str] = &["animation", "animations", "animationen", "schachanimation", "schachanimationen", "move", "moves", "moving", "bewegung", "bewegen", "slower", "faster", "langsamer", "schneller"];
+    // The words for a look, its set of pieces, its board. (The first whose words are all that is said.)
+    const CALLED: [(&[&str], &str, &str); 28] = [
+        (&["normal", "standard", "default", "neo"], "Clean", "Green"),
+        (&["green", "grün", "grüne", "grünes"], "", "Green"),
+        (&["brown", "braun", "braune", "braunes"], "", "Brown"),
+        (&["wood", "wooden", "holz", "hölzern", "hölzerne"], "Wood", "Wood"),
+        (&["stark", "glass", "glas"], "Stark", "Stark"),
+        (&["black", "dark", "schwarz", "dunkel"], "", "Stark"),
+        (&["blue", "dark", "blau", "blaue", "blaues"], "", "Blue"),
+        (&["purple", "violet", "lila", "violett"], "", "Purple"),
+        (&["red", "rot", "rote", "rotes"], "", "Red"),
+        (&["orange"], "", "Orange"),
+        (&["tan", "beige"], "", "Tan"),
+        (&["light", "grey", "gray", "grau", "graue", "graues"], "", "Light"),
+        (&["sky", "light", "blue", "himmelblau", "hellblau"], "", "Sky"),
+        (&["pink", "rosa", "bubblegum", "bubble", "gum", "candy"], "Candy", "Bubblegum"),
+        (&["8", "bit", "pixel"], "", "8-Bit"),
+        (&["checkers", "dame"], "", "Checkers"),
+        (&["tournament", "turnier"], "", "Tournament"),
+        (&["walnut", "nussbaum", "wood"], "", "Walnut"),
+        (&["burled", "burl", "wood"], "", "Burled Wood"),
+        (&["marble", "marmor"], "Marble", "Marble"),
+        (&["icy", "ice", "sea", "eis"], "Ice", "Icy Sea"),
+        (&["stone", "stein"], "", "Stone"),
+        (&["metal", "metallic", "steel", "metall"], "Metal", "Metal"),
+        (&["gold", "golden", "goldene"], "Metal", ""),
+        (&["sand"], "", "Sand"),
+        (&["parchment", "pergament"], "", "Parchment"),
+        (&["newspaper", "zeitung"], "", "Newspaper"),
+        (&["book", "printed", "buch", "clean", "simple", "einfache"], "Book", ""),
+    ];
+    const SPEEDS: [(&[&str], &str); 5] = [
+        (&["slow", "slower", "slowly", "langsam", "langsame", "langsamer"], "Slow"),
+        (&["fast", "faster", "quick", "quickly", "schnell", "schnelle", "schneller"], "Fast"),
+        (&["medium", "normal", "mittel"], "Medium"),
+        (&["dynamic", "lively", "dynamisch", "dynamische"], "Dynamic"),
+        (&["off", "no", "none", "without", "aus", "ohne", "keine"], "None"),
+    ];
+    let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
+    let known = |said: &&[&str]| has(said) && words.iter().all(|w| [ASK, PIECES, SQUARES, said].iter().any(|list| list.contains(w)) || has(MOVING) && MOVING.contains(w));
+    if !(open || has(BOARD) || words.iter().any(|w| w.starts_with("schach"))) {
+        return None;
+    }
+    if has(MOVING) {
+        // ("Faster" alone may mean anything.)
+        let about = words.iter().any(|w| w.starts_with("animation") || w.starts_with("schach")) || has(PIECES) || has(BOARD);
+        return SPEEDS.iter().find(|(said, _)| about && known(said)).map(|(_, moves)| json!({ "action": "look", "moves": moves }));
+    }
+    let pieces = has(PIECES);
+    let (_, set, squares) = CALLED.iter().find(|(said, ..)| known(said))?;
+    // ("Clean" is a set of its own, and no board.)
+    let set = if has(&["clean", "simple", "einfache"]) { "Clean" } else { set };
+    let name = if pieces { set } else { squares };
+    ((pieces || has(SQUARES)) && !name.is_empty()).then(|| json!({ "action": "look", (if pieces { "pieces" } else { "board" }): name }))
+}
+
+/// "Play chess with me", "a game of chess against a 1200 as black", "lass uns Schach spielen", and
+/// at the board "knight to f3", "take my move back", "give me a hint". `s`: the fast path's
+/// normalised phrase.
 pub fn command(s: &str) -> Option<Value> {
     const ASK: &[&str] = &[
         "play", "start", "begin", "open", "show", "continue", "resume", "new", "another", "game", "match", "round", "board", "of", "a", "an", "the", "our", "my", "let", "lets", "us", "we", "can", "could", "shall", "you", "me", "i", "id", "want", "like", "would", "to", "with", "against", "please", "now",
-        "as", "on", "in", "level", "mode", "white", "black", "easy", "normal", "hard", "again", "spiel", "spiele", "spielen", "wir", "ich", "will", "möchte", "eine", "ein", "partie", "runde", "neue", "neues", "noch", "gegen", "mit", "mich", "mir", "dich", "dir", "uns", "lass", "wollen", "öffne", "zeig",
-        "das", "weiter", "weiterspielen", "als", "weiß", "schwarz", "leicht", "mittel", "schwer", "bitte", "jetzt", "auf",
+        "as", "on", "in", "at", "level", "mode", "white", "black", "easy", "normal", "hard", "again", "spiel", "spiele", "spielen", "wir", "ich", "will", "möchte", "eine", "ein", "einen", "partie", "runde", "neue", "neues", "noch", "gegen", "mit", "mich", "mir", "dich", "dir", "uns", "lass", "wollen",
+        "öffne", "zeig", "das", "weiter", "weiterspielen", "als", "weiß", "schwarz", "leicht", "mittel", "schwer", "bitte", "jetzt", "auf", "zu", "zweit", "den", "der", "die", "einem", "einer", "meinem", "meiner", "meinen", "mein", "hardest", "strongest", "best", "easiest", "weakest", "opponent",
+        "player", "players", "two", "someone", "somebody", "bot", "full", "strength", "your", "elo", "rated", "rating", "friend", "friends", "brother", "sister", "dad", "mom", "gegner", "schwersten", "stärksten", "leichtesten", "schwächsten", "voller", "stärke", "zwei", "spieler", "freund", "freundin",
+        "bruder", "schwester", "jemanden", "stronger", "harder", "weaker", "easier", "stärkeren", "schwereren", "schwächeren", "leichteren", "for", "für",
     ];
-    const BOARD: &[&str] = &["chess", "schach", "chessboard", "schachbrett", "schachpartie", "schachspiel"];
-    let s = s.trim().trim_end_matches(['?', '.', '!']);
+    // ("A 1,500" has lost its comma on the way here.)
+    static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([1-3]) (\d{3})\b").expect("a number"));
+    let s = &*THOUSANDS.replace_all(s.trim().trim_end_matches(['?', '.', '!']), "$1$2");
     let words: Vec<&str> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
-    let level = || {
-        Some(match () {
-            _ if has(&["easy", "easier", "leicht", "leichter"]) => "easy",
-            _ if has(&["normal", "mittel"]) => "normal",
-            _ if has(&["hard", "harder", "schwer", "schwerer"]) => "hard",
-            _ => return None,
-        })
+    if let Some(look) = looks(&words, is_open()) {
+        return Some(look);
+    }
+    let about = has(BOARD);
+    let known = words.iter().all(|w| ASK.contains(w) || BOARD.contains(w) || Opponent::named(w).is_some() || rating(w).is_some());
+    let white = match (has(&["white", "weiß"]), has(&["black", "schwarz"])) {
+        (true, false) => json!(true),
+        (false, true) => json!(false),
+        _ => Value::Null,
     };
-    if has(BOARD) && words.iter().all(|w| ASK.contains(w) || BOARD.contains(w)) {
+    let start = |who: Option<&str>| Some(json!({ "action": "start", "new": has(&["new", "another", "neue", "neues", "noch", "again"]), "white": white, "who": who }));
+    if about && known {
         // (A lone "chess" is no order, nor is "open chess on …": the words above hold no site.)
         let does = has(&["play", "start", "begin", "open", "show", "continue", "resume", "new", "another", "spiel", "spiele", "spielen", "weiterspielen", "öffne", "zeig", "neue", "again", "game", "match", "round", "partie", "runde"]);
-        let white = match (has(&["white", "weiß"]), has(&["black", "schwarz"])) {
-            (true, false) => json!(true),
-            (false, true) => json!(false),
-            _ => Value::Null,
-        };
-        return does.then(|| json!({ "action": "start", "new": has(&["new", "another", "neue", "neues", "noch", "again"]), "white": white, "level": level() }));
+        return if does { start(wants(&words)) } else { None };
+    }
+    let act = |action: &str| Some(json!({ "action": action }));
+    // ("How strong are you at chess?" needs no board; without the word it is about the board.)
+    let asks = s.trim_end_matches(" at chess").trim_end_matches(" in chess").trim_end_matches(" im schach").replace("chess elo", "elo").replace("schach elo", "elo").replace("chess board", "board").replace("schachbrett", "brett");
+    if about || is_open() {
+        match asks.as_str() {
+            "how strong are you" | "how good are you" | "what elo are you" | "what is your elo" | "whats your elo" | "what elo do you play" | "what elo do you have" | "wie stark bist du" | "wie gut bist du" | "welche elo hast du" | "was ist deine elo" => return act("elo"),
+            "turn the board" | "turn the board around" | "turn the board round" | "flip the board" | "dreh das brett" | "dreh das brett um" => return act("turn_round"),
+            _ => {}
+        }
     }
     if !is_open() {
         return None;
     }
-    let act = |action: &str| Some(json!({ "action": action }));
     match s {
         "take that back" | "take it back" | "take my move back" | "take back my move" | "take back my last move" | "undo my move" | "undo my last move" | "nimm den zug zurück" | "nimm meinen zug zurück" | "zug zurück" => return act("back"),
         "give me a hint" | "a hint" | "a hint please" | "hint" | "hint please" | "what should i play" | "what would you play" | "whats my best move" | "what is my best move" | "gib mir einen tipp" | "tipp" | "ein tipp" | "was soll ich ziehen" | "was würdest du ziehen" => return act("hint"),
@@ -1008,8 +624,15 @@ pub fn command(s: &str) -> Option<Value> {
         // (In the middle of a game that is the music's.)
         "play again" | "nochmal" | "noch einmal" if view(|g| g.ended.is_some()).unwrap_or(false) => return Some(json!({ "action": "start", "new": true })),
         "whose move is it" | "whose turn is it" | "is it my move" | "is it my turn" | "wer ist dran" | "bin ich dran" => return act("turn"),
-        "make it easier" | "play easier" | "make it harder" | "play harder" | "mach es leichter" | "mach es schwerer" | "spiel leichter" | "spiel schwerer" => return Some(json!({ "action": "level", "level": level() })),
+        "make it easier" | "play easier" | "mach es leichter" | "spiel leichter" => return Some(json!({ "action": "level", "who": "easier" })),
+        "make it harder" | "play harder" | "mach es schwerer" | "spiel schwerer" => return Some(json!({ "action": "level", "who": "harder" })),
         _ => {}
+    }
+    // ("Play against Ada", "let me play black". "Play 1979" and "play Leo" are the music's.)
+    let who = wants(&words);
+    let against = who.is_some() && has(&["against", "gegen", "elo", "rated", "opponent", "gegner", "bot", "players"]);
+    if known && has(&["play", "spiel", "spiele", "spielen", "against", "gegen"]) && (against || (!white.is_null() && has(&["i", "me", "as", "ich", "als"]))) {
+        return start(who);
     }
     view(|g| g.fits(s).is_some()).unwrap_or(false).then(|| json!({ "action": "move", "text": s }))
 }
@@ -1019,31 +642,60 @@ pub async fn run(args: &Value) -> Result<String, String> {
     tokio::task::spawn_blocking(move || order(&args)).await.map_err(|e| e.to_string())?
 }
 
+/// What he says as a game begins; `first`: the other side's first move, when it has White.
+fn begins(first: &str) -> String {
+    let Some((white, who)) = view(|g| Some((g.white, g.who?))).flatten() else { return "White begins, Sir.".into() };
+    let against = if who.name == "J.A.I." { String::new() } else { format!(" against {}, about {}", who.name, who.elo) };
+    format!("You have {}{against}, Sir. {}", if white { "white" } else { "black" }, if first.is_empty() { "Your move." } else { first })
+}
+
 fn order(args: &Value) -> Result<String, String> {
     let line = |text: &str| Ok(say(text, text));
-    let level = args["level"].as_str().and_then(Level::named);
+    // Whom he asks for: somebody by name or Elo, or (none) a friend beside him.
+    let asked = match args["who"].as_str() {
+        Some("two") => Some(None),
+        Some("easier" | "harder") => None,
+        Some(name) => Some(Some(Opponent::named(name).ok_or_else(|| format!("I know no opponent called {name}, Sir."))?)),
+        None => args["elo"].as_u64().map(|elo| Some(Opponent::rated(elo as u32))),
+    };
     match args["action"].as_str().unwrap_or("") {
         "start" => {
             if game().is_none() {
                 let kept = Game::kept();
                 *game() = kept;
             }
-            let goes_on = view(|g| g.ended.is_none()).unwrap_or(false);
-            if goes_on && args["new"] != true && args["white"].is_null() {
-                if let Some(level) = level {
-                    set_level(level);
-                }
+            // (Another opponent is another game, once this one has begun.)
+            let same = |g: &Game| asked.is_none_or(|who| who.map(|who| who.name) == g.who.map(|who| who.name));
+            if args["new"] != true && args["white"].is_null() && view(|g| g.ended.is_none() && same(g)).unwrap_or(false) {
                 show();
-                if view(|g| !g.thinking && g.now().white != g.white).unwrap_or(false) {
+                if view(|g| g.who.is_some() && !g.thinking && g.now().white != g.white).unwrap_or(false) {
                     return line(&format!("Our game goes on, Sir. {}", reply()));
                 }
-                return line(if view(|g| g.moves.is_empty()) == Some(true) { "You have white, Sir. Your move." } else { "Our game goes on, Sir. It's your move." });
+                return line(&if view(|g| g.moves.is_empty()) == Some(true) { begins("") } else { "Our game goes on, Sir. It's your move.".into() });
             }
-            let (white, old) = view(|g| (!g.white, g.level)).unwrap_or((true, Level::Normal));
-            let white = args["white"].as_bool().unwrap_or(white);
-            open(Game::new(white, level.unwrap_or(old)));
-            if white { line("You have white, Sir. Your move.") } else { line(&format!("You have black, Sir. {}", reply())) }
+            let (white, old) = view(|g| (g.moves.is_empty() == g.white, g.who)).unwrap_or((true, Opponent::named("Clara")));
+            line(&begins(&start(asked.unwrap_or(old), args["white"].as_bool().unwrap_or(white))))
         }
+        "look" => {
+            let mut look = crate::chess_look::look();
+            match [&args["board"], &args["pieces"], &args["moves"]].map(Value::as_str) {
+                [Some(board), ..] => look = look.on(BOARDS.iter().find(|known| known.name.eq_ignore_ascii_case(board)).ok_or_else(|| format!("I have no board called {board}, Sir."))?),
+                [_, Some(set), _] => look.pieces = own_sets().into_iter().chain(SETS.iter().map(|known| known.name.into())).find(|known| known.eq_ignore_ascii_case(set)).ok_or_else(|| format!("I have no pieces called {set}, Sir."))?,
+                [.., Some(moves)] => look.moves = MOVES.iter().find(|(known, _)| known.eq_ignore_ascii_case(moves)).ok_or("They can go slowly, at medium speed, fast, lively or at once, Sir.")?.0.into(),
+                _ => return Err("Which board or pieces, Sir?".into()),
+            }
+            crate::chess_look::set_look(look);
+            line("Done, Sir.")
+        }
+        "turn_round" => {
+            turn_round();
+            line("Turned, Sir.")
+        }
+        "elo" => line(&match view(|g| g.who).flatten() {
+            Some(who) if who.name == "J.A.I." => format!("About {}, Sir.", who.elo),
+            Some(who) => format!("{} plays at about {}, Sir. I play at about {}.", who.name, who.elo, OPPONENTS.last().map_or(0, |best| best.elo)),
+            None => format!("At my best about {}, Sir.", OPPONENTS.last().map_or(0, |best| best.elo)),
+        }),
         "move" => {
             let text = args["text"].as_str().unwrap_or("");
             {
@@ -1062,7 +714,7 @@ fn order(args: &Value) -> Result<String, String> {
                     _ => {
                         let kind = g.now().kind(fits[0].from).filter(|k| fits.iter().all(|m| g.now().kind(m.from) == Some(*k)));
                         let from: Vec<String> = fits.iter().map(|m| square_name(m.from).to_uppercase()).collect();
-                        let ask = format!("Which {}, Sir: from {}?", kind.map_or("piece", Kind::name), from.join(" or "));
+                        let ask = if g.castles(fits[0]) { "King's side or queen's side, Sir?".into() } else { format!("Which {}, Sir: from {}?", kind.map_or("piece", Kind::name), from.join(" or ")) };
                         g.asked = fits;
                         return Err(ask);
                     }
@@ -1079,24 +731,31 @@ fn order(args: &Value) -> Result<String, String> {
             line("A good game, Sir.")
         }
         "level" => {
-            let now = view(|g| g.level).ok_or("We have no game running, Sir.")?;
-            let level = level.unwrap_or(now);
-            set_level(level);
-            line(&format!("I play {} now, Sir.", if level == Level::Normal { "as usual".into() } else { format!("on {}", level.name()) }))
+            let now = view(|g| g.who).ok_or("We have no game running, Sir.")?.and_then(|now| OPPONENTS.iter().position(|who| who.name == now.name)).ok_or("You two play each other, Sir.")?;
+            let next = match args["who"].as_str() {
+                Some("easier") => now.checked_sub(1).ok_or_else(|| format!("Nobody plays weaker than {}, Sir.", OPPONENTS[now].name))?,
+                Some("harder") => Some(now + 1).filter(|next| *next < OPPONENTS.len()).ok_or("That's all I have, Sir.")?,
+                _ => return Err("Easier or harder, Sir?".into()),
+            };
+            set_opponent(&OPPONENTS[next]);
+            line(&format!("You play {} now, Sir, about {}.", if next + 1 == OPPONENTS.len() { "me at my best" } else { OPPONENTS[next].name }, OPPONENTS[next].elo))
         }
-        "turn" => line(&view(|g| match &g.ended {
-            Some(end) => end.clone(),
-            None if g.now().white == g.white => format!("It's your move, Sir: you have {}.", if g.white { "white" } else { "black" }),
-            None => "It's mine, Sir. One moment.".into(),
+        "turn" => line(&view(|g| match (&g.ended, g.who) {
+            (Some(end), _) => end.clone(),
+            (_, None) => format!("It's {}'s move, Sir.", if g.now().white { "White" } else { "Black" }),
+            _ if g.now().white == g.white => format!("It's your move, Sir: you have {}.", if g.white { "white" } else { "black" }),
+            (_, Some(who)) if who.name == "J.A.I." => "It's mine, Sir. One moment.".into(),
+            (_, Some(who)) => format!("It's {}'s, Sir. One moment.", who.name),
         }).unwrap_or_else(|| "We have no game running, Sir.".into())),
         other => Err(format!("The chess board has no action '{other}'.")),
     }
 }
 
-/// A game after `moves` (as they are written), Sir with White or not, for the board's pictures.
+/// A game after `moves` (as they are written), Sir with White or not, against `who` (none: two at
+/// this PC), for the board's pictures.
 #[cfg(test)]
-pub fn for_pictures(moves: &[&str], white: bool) {
-    let mut g = Game::new(white, Level::Normal);
+pub fn for_pictures(moves: &[&str], white: bool, who: Option<&str>) {
+    let mut g = Game::new(white, who.and_then(Opponent::named));
     for one in moves {
         let m = g.now().legal().into_iter().find(|m| g.now().written(*m) == *one).unwrap_or_else(|| panic!("{one} after {:?}", g.written));
         g.play(m);
@@ -1114,56 +773,17 @@ pub fn forget() {
 mod tests {
     use super::*;
 
-    fn count(p: &Position, depth: u32) -> u64 {
-        let moves = p.legal();
-        if depth == 1 { moves.len() as u64 } else { moves.iter().map(|m| count(&p.after(*m), depth - 1)).sum() }
-    }
-
-    /// The numbers of positions the chess world has agreed on: every rule is in them (castling
-    /// through check, en passant with a pin, promotions).
     #[test]
-    fn the_rules_are_those_of_chess() {
-        for (fen, depth, positions) in [
-            (START, 4, 197_281),
-            ("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0", 3, 97_862),
-            ("8/2p5/3p4/KP5r/1R3p1k/8/4P1P1/8 w - - 0", 4, 43_238),
-            ("r3k2r/Pppp1ppp/1b3nbN/nP6/BBP1P3/q4N2/Pp1P2PP/R2Q1RK1 w kq - 0", 3, 9_467),
-            ("rnbq1k1r/pp1Pbppp/2p5/8/2B5/8/PPP1NnPP/RNBQK2R w KQ - 1", 3, 62_379),
-            ("r4rk1/1pp1qppp/p1np1n2/2b1p1B1/2B1P1b1/P1NP1N2/1PP1QPPP/R4RK1 w - - 0", 3, 89_890),
-        ] {
-            assert_eq!(count(&Position::read(fen).unwrap(), depth), positions, "{fen}");
-        }
-        assert!(Position::read("nonsense").is_none());
-    }
-
-    #[test]
-    fn he_finds_the_mate_and_does_not_give_his_queen_away() {
-        let best = |fen: &str, level| square_name(think(&[Position::read(fen).unwrap()], level, Duration::from_secs(20), 7).unwrap().to);
-        // (The opening's random choice is for the first positions of a game: a line of seven is past it.)
-        let mated = |fen: &str, level| {
-            let p = Position::read(fen).unwrap();
-            let m = think(&vec![p.clone(); 7], level, Duration::from_secs(20), 7).unwrap();
-            (p.written(m), m)
-        };
-        assert_eq!(mated("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0", Level::Normal).0, "Ra8#");
-        // (Mate in two: a sacrifice first.)
-        assert_eq!(mated("r5rk/5p1p/5R2/4B3/8/8/7P/7K w - - 0", Level::Normal).0, "Ra6+", "the only mate in three");
-        let hanging = mated("rnb1kbnr/pppp1ppp/8/4p3/4P2q/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0", Level::Normal);
-        assert_eq!(hanging.0, "Nxh4", "the queen stands to be taken");
-        assert!(["e4", "d4", "f3", "c3", "e3", "d3", "c4", "g3"].contains(&best(START, Level::Hard).as_str()));
-        assert!(think(&[Position::read("7k/5Q2/6K1/8/8/8/8/8 b - - 0").unwrap()], Level::Easy, Duration::from_secs(1), 1).is_none(), "stalemate: nothing to play");
-    }
-
-    #[test]
-    fn he_plays_a_whole_game_against_himself_by_the_rules() {
-        let mut game = Game::new(true, Level::Normal);
+    fn a_whole_game_is_played_by_the_rules() {
+        let [careful, careless] = ["Viktor", "Mia"].map(|name| Opponent::named(name).unwrap());
+        let mut game = Game::new(true, Some(careless));
         for turn in 0..300 {
             if game.ended.is_some() {
                 break;
             }
-            let level = if game.now().white { Level::Normal } else { Level::Easy };
-            // (Time enough for the whole depth: the same game on every PC.)
-            let m = think(&game.line, level, Duration::from_secs(20), turn).unwrap();
+            let who = if game.now().white { careful } else { careless };
+            // (Time enough for the whole look ahead: the same game on every PC.)
+            let m = who.choose(&game.line, Duration::from_secs(20), turn).unwrap();
             assert!(game.now().legal().contains(&m), "{} in {:?}", square_name(m.to), game.written);
             game.play(m);
         }
@@ -1172,14 +792,32 @@ mod tests {
 
     #[test]
     fn the_same_position_for_the_third_time_is_a_draw() {
-        let mut game = Game::new(true, Level::Normal);
+        let mut game = Game::new(true, None);
         // (The first time a pawn has just stepped two squares: with nothing to take it, it is the same.)
         for line in "e4 e5 Nf3 Nc6 Ng1 Nb8 Nf3 Nc6 Ng1 Nb8".split(' ') {
             assert_eq!(game.ended, None, "{:?}", game.written);
             let m = game.now().legal().into_iter().find(|m| game.now().written(*m) == line).unwrap();
             game.play(m);
         }
+        assert_eq!(game.won(), None);
         assert!(game.ended.is_some_and(|end| end.contains("third time")));
+    }
+
+    #[test]
+    fn who_has_won_is_known() {
+        let _one = crate::kit::test_lock();
+        let won = |moves: &str, white: bool, who: Option<&str>, gives_up: bool| {
+            for_pictures(&moves.split_whitespace().collect::<Vec<_>>(), white, who);
+            if gives_up {
+                game().as_mut().unwrap().ended = Some("Resigned.".into());
+            }
+            view(Game::won).unwrap()
+        };
+        assert_eq!(won("e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#", false, Some("Clara"), false), Some(true));
+        assert_eq!(won("e4 e5", true, Some("Clara"), false), None, "it goes on");
+        assert_eq!(won("e4 e5", true, Some("Clara"), true), Some(false), "Sir gave up");
+        assert_eq!(won("e4", true, None, true), Some(true), "Black did");
+        forget();
     }
 
     #[test]
@@ -1202,15 +840,92 @@ mod tests {
         }
         assert_eq!(meant("knight to f3", &two).map(|f| f.len()), Some(2), "he asks which");
         // (Asked which one, he hears the square it stands on.)
-        let asked = Game { line: vec![two.clone()], asked: meant("knight to f3", &two).unwrap(), ..Game::new(true, Level::Easy) };
+        let asked = Game { line: vec![two.clone()], asked: meant("knight to f3", &two).unwrap(), ..Game::new(true, None) };
         for (said, from) in [("d2", "d2"), ("The one on H2.", "h2"), ("from dee two", "d2"), ("no, not d2", "h2"), ("nicht h2", "d2")] {
             assert_eq!(asked.fits(said).map(|f| f.iter().map(|m| square_name(m.from)).collect::<Vec<_>>()), Some(vec![from.to_string()]), "{said}");
         }
         assert_eq!((asked.fits("I'm not sure"), asked.fits("not d2 or h2")), (None, None));
         assert_eq!(meant("castle", &castle).map(|f| f.len()), Some(2));
+        let asked = Game { line: vec![castle.clone()], asked: meant("castle", &castle).unwrap(), ..Game::new(true, None) };
+        for (said, line) in [("king side", "O-O"), ("Short.", "O-O"), ("the queen's side, please", "O-O-O"), ("lang", "O-O-O"), ("castle kingside", "O-O"), ("queen takes d7", "Qxd7+")] {
+            assert_eq!(asked.fits(said).map(|f| f.iter().map(|m| castle.written(*m)).collect::<Vec<_>>()), Some(vec![line.to_string()]), "{said}");
+        }
+        assert_eq!((asked.fits("please"), asked.fits("the king is dead")), (None, None));
+        for (said, words) in [("Rochade kurz", "rochade kurz"), ("Kurz.", "kurz"), ("mach kurz das Licht an", "mach das licht an")] {
+            assert_eq!(crate::intents::normalize_phrase(said), words);
+        }
+        let rooks = Position::read("4k3/8/8/8/8/8/4K3/R4R2 w - - 0").unwrap();
+        for (said, line) in [("rook a to d1", "Rad1"), ("Turm a nach d1", "Rad1"), ("rook f d1", "Rfd1"), ("put a rook on g1", "Rg1")] {
+            assert_eq!(meant(&as_squares(said), &rooks).map(|f| f.iter().map(|m| rooks.written(*m)).collect::<Vec<_>>()), Some(vec![line.to_string()]), "{said}");
+        }
         assert_eq!(meant("pawn to e5", &start), Some(vec![]), "a move, but none he can make");
         for said in ["play the next song", "what time is it", "queen", "the king is dead", "take a break", "knight rider", "open the door", "I have 3 apples", "e", "be careful", "rock music", "turn the volume to 4", "take it", ""] {
             assert_eq!(meant(&as_squares(said), &start), None, "{said}");
+        }
+    }
+
+    /// What a sentence comes to on its whole way in, with his name before it.
+    fn routed(said: &str) -> Value {
+        let (tool, args) = crate::phrasings::route(&crate::wake::canon(&format!("JAI, {said}"))).unwrap_or_default();
+        assert_eq!(tool, TOOL, "{said}: {args}");
+        args
+    }
+
+    #[test]
+    fn whom_he_plays_and_how_the_board_looks_is_said() {
+        let _one = crate::kit::test_lock();
+        (forget(), close());
+        for (said, white, who) in [
+            ("play chess with me", Value::Null, None),
+            ("let's play a game of chess", Value::Null, None),
+            ("lass uns eine Partie Schach spielen", Value::Null, None),
+            ("can we play chess", Value::Null, None),
+            ("open the chess board", Value::Null, None),
+            ("start a new chess game as black on easy", json!(false), Some("Finn")),
+            ("play chess on hard", Value::Null, Some("Viktor")),
+            ("play chess against Ada", Value::Null, Some("Ada")),
+            ("play chess against Victor as black", json!(false), Some("Viktor")),
+            ("let's play chess against a 1000", Value::Null, Some("Leo")),
+            ("play chess against a 1,400", Value::Null, Some("Otto")),
+            ("play chess with me at 2000 Elo", Value::Null, Some("Irina")),
+            ("spiel Schach gegen einen 1800er", Value::Null, Some("Viktor")),
+            ("play chess against the strongest opponent", Value::Null, Some("J.A.I.")),
+            ("I want to play chess against a stronger opponent", Value::Null, Some("Otto")),
+            ("Schach gegen einen leichteren Gegner spielen", Value::Null, Some("Leo")),
+            ("start a chess game for two players", Value::Null, Some("two")),
+            ("play chess for two", Value::Null, Some("two")),
+            ("lass uns zu zweit Schach spielen", Value::Null, Some("two")),
+        ] {
+            let args = routed(said);
+            assert_eq!((&args["action"], &args["white"], args["who"].as_str()), (&json!("start"), &white, who), "{said}: {args}");
+        }
+        for (said, args) in [
+            ("make the chess board blue", json!({"action": "look", "board": "Blue"})),
+            ("mach das Schachbrett braun", json!({"action": "look", "board": "Brown"})),
+            ("use wooden chess pieces", json!({"action": "look", "pieces": "Wood"})),
+            ("change the chess pieces to metal", json!({"action": "look", "pieces": "Metal"})),
+            ("can you make the chess board green again?", json!({"action": "look", "board": "Green"})),
+            ("a dark blue chess board please", json!({"action": "look", "board": "Blue"})),
+            ("make the chess board black", json!({"action": "look", "board": "Stark"})),
+            ("give me a light blue chess board", json!({"action": "look", "board": "Sky"})),
+            ("I'd like a burled wood chess board", json!({"action": "look", "board": "Burled Wood"})),
+            ("change the chess board to 8-bit", json!({"action": "look", "board": "8-Bit"})),
+            ("use the clean chess pieces", json!({"action": "look", "pieces": "Clean"})),
+            ("make the chess pieces move faster", json!({"action": "look", "moves": "Fast"})),
+            ("turn the chess animations off", json!({"action": "look", "moves": "None"})),
+            ("mach die Schachfiguren langsamer", json!({"action": "look", "moves": "Slow"})),
+            ("use dynamic chess animations", json!({"action": "look", "moves": "Dynamic"})),
+            ("how strong are you at chess", json!({"action": "elo"})),
+            ("what's your chess elo", json!({"action": "elo"})),
+        ] {
+            assert_eq!(routed(said), args, "{said}");
+            assert!(!crate::intents::beyond_the_question(said, TOOL, &args), "{said}: as a question it would do nothing");
+        }
+        for said in [
+            "what are the rules of chess", "play chess music", "who invented chess", "play the song one night in bangkok from chess", "open chess.com", "knight to f3", "give me a hint", "new game", "make the board blue", "what's your elo", "play against Ada", "turn the board", "who is the best chess player",
+            "make the light blue", "call Mia", "make the chess pieces green",
+        ] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), None, "{said}");
         }
     }
 
@@ -1220,33 +935,45 @@ mod tests {
         crate::kit::clear(TOOL);
         *game() = None;
         close();
-        for (said, white, level) in [("play chess with me", Value::Null, Value::Null), ("let's play a game of chess", Value::Null, Value::Null), ("start a new chess game as black on easy", json!(false), json!("easy")), ("lass uns eine Partie Schach spielen", Value::Null, Value::Null), ("can we play chess", Value::Null, Value::Null), ("open the chess board", Value::Null, Value::Null)] {
-            let (tool, args) = crate::phrasings::route(&crate::wake::canon(&format!("JAI, {said}"))).unwrap_or_default();
-            assert_eq!((tool.as_str(), &args["action"], &args["white"], &args["level"]), (TOOL, &json!("start"), &white, &level), "{said}: {args}");
-        }
-        for said in ["what are the rules of chess", "play chess music", "who invented chess", "play the song one night in bangkok from chess", "open chess.com", "knight to f3", "give me a hint", "new game"] {
-            assert_eq!(command(&crate::intents::normalize_phrase(said)), None, "{said}");
-        }
-        assert!(order(&json!({"action": "start", "new": true, "white": true, "level": "easy"})).unwrap().contains("You have white"));
+        assert!(order(&json!({"action": "start", "new": true, "white": true, "who": "Mia"})).unwrap().contains("You have white against Mia, about 400"));
         assert!(awaits() && would_answer("pawn to e4") && !would_answer("pawn to e5") && !would_answer("the weather is nice") && !would_answer("Before?"));
         // (Asked for again before the first move, it is the same game, not one with the sides turned round.)
         assert!(order(&json!({"action": "start", "new": false})).unwrap().contains("You have white"));
         // (The words of a move come through every reading before it: "knight" is no "night light".)
-        for said in ["knight to f3", "pawn to e4", "e4", "night f3", "Springer auf f3", "give me a hint", "I resign", "take my move back", "whose move is it", "make it harder", "new game"] {
-            let (tool, args) = crate::phrasings::route(&crate::wake::canon(&format!("JAI, {said}"))).unwrap_or_default();
-            assert_eq!(tool, TOOL, "{said}: {args}");
+        for (said, action) in [
+            ("knight to f3", "move"), ("pawn to e4", "move"), ("e4", "move"), ("night f3", "move"), ("Springer auf f3", "move"), ("give me a hint", "hint"), ("I resign", "resign"), ("take my move back", "back"), ("whose move is it", "turn"), ("make it harder", "level"), ("new game", "start"),
+            ("play against Ada", "start"), ("play against a 1500", "start"), ("I want to play black", "start"), ("make the board green", "look"), ("turn the board around", "turn_round"), ("what's your Elo", "elo"),
+        ] {
+            assert_eq!(routed(said)["action"], action, "{said}");
+        }
+        // (His music goes on as it did beside the board.)
+        for said in ["play 1979", "play easy on me", "play best friend", "play Leo", "play black", "play the next song", "turn it up", "make it blue", "faster", "make it slower"] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), None, "{said}");
         }
         assert!(order(&json!({"action": "move", "text": "pawn to e5"})).unwrap_err().contains("not a legal move"));
         let answer = order(&json!({"action": "move", "text": "pawn to e4"})).unwrap();
         assert_eq!(view(|g| (g.moves.len(), g.his_turn())), Some((2, true)), "{answer}");
-        // (After a restart it goes on where it stood.)
+        assert!(order(&json!({"action": "level", "who": "harder"})).unwrap().contains("You play Finn now, Sir, about 600."));
+        assert!(order(&json!({"action": "elo"})).unwrap().contains("Finn plays at about 600"));
+        // (After a restart it goes on where it stood, against the same one.)
         *game() = None;
         assert!(order(&json!({"action": "start", "new": false})).unwrap().contains("goes on"));
-        assert_eq!(view(|g| g.moves.len()), Some(2));
+        assert_eq!(view(|g| (g.moves.len(), g.who.map(|who| who.name))), Some((2, Some("Finn"))));
         assert!(order(&json!({"action": "back"})).is_ok() && order(&json!({"action": "back"})).is_err());
         assert_eq!(view(|g| g.moves.len()), Some(0));
         assert!(order(&json!({"action": "hint"})).is_ok() && view(|g| g.hint.is_some()) == Some(true));
         assert!(order(&json!({"action": "resign"})).is_ok() && !awaits());
+        // (Two at this PC: he moves for neither.)
+        assert!(order(&json!({"action": "start", "who": "two"})).unwrap().contains("White begins"));
+        for said in ["f3", "e5", "g4"] {
+            order(&json!({"action": "move", "text": said})).unwrap();
+        }
+        assert!(order(&json!({"action": "move", "text": "queen to h4"})).unwrap().contains("Checkmate: Black wins, Sir."));
+        assert!(order(&json!({"action": "level", "who": "harder"})).is_err());
+        assert!(order(&json!({"action": "start", "who": "Nobody"})).unwrap_err().contains("no opponent called Nobody"));
+        // (A game kept by 3.41 had a level.)
+        crate::kit::put(TOOL, "game", &json!({"moves": "e2e4 e7e5", "white": true, "level": "hard", "ended": null})).unwrap();
+        assert_eq!(Game::kept().map(|g| (g.moves.len(), g.who.map(|who| who.name))), Some((2, Some("J.A.I."))));
         *game() = None;
         close();
         crate::kit::clear(TOOL);

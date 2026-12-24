@@ -39,6 +39,8 @@ mod change_notifier;
 mod changes;
 mod chess;
 mod chess_board;
+mod chess_engine;
+mod chess_look;
 mod chem_helper;
 mod clipboard;
 mod clipboard_history;

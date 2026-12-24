@@ -3640,7 +3640,7 @@ fn clip_card(ui: &mut Ui, p: &Palette, clip: &ClipCardView) {
 }
 
 /// Opens a file with its default app, or shows it selected in Explorer (`reveal`).
-fn open_path(path: &str, reveal: bool) {
+pub(crate) fn open_path(path: &str, reveal: bool) {
     let path = path.to_string();
     #[cfg(windows)]
     crate::win32::run_detached(move || {

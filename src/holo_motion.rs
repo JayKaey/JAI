@@ -27,6 +27,17 @@ pub fn ease_in_out(t: f32) -> f32 {
     if t < 0.5 { 4.0 * t * t * t } else { 1.0 - (-2.0 * t + 2.0).powi(3) / 2.0 }
 }
 
+/// A browser's `cubic-bezier(x1, y1, x2, y2)` at the time `t`.
+pub fn bezier(t: f32, [x1, y1, x2, y2]: [f32; 4]) -> f32 {
+    let along = |a: f32, b: f32, s: f32| 3.0 * (1.0 - s).powi(2) * s * a + 3.0 * (1.0 - s) * s * s * b + s.powi(3);
+    let (mut low, mut high) = (0.0, 1.0);
+    for _ in 0..16 {
+        let half = (low + high) / 2.0;
+        *(if along(x1, x2, half) < t { &mut low } else { &mut high }) = half;
+    }
+    along(y1, y2, (low + high) / 2.0)
+}
+
 /// The share of the stretch `from..to` that `t` has covered (0 before it, 1 after).
 pub fn phase(t: f32, from: f32, to: f32) -> f32 {
     ((t - from) / (to - from).max(1e-6)).clamp(0.0, 1.0)

@@ -1425,9 +1425,11 @@ fn normalize(text: &str) -> String {
         .collect();
     // German/English fillers anywhere in the sentence ("öffne bitte Discord", "mach mal auf").
     const FILLERS: &[&str] = &["bitte", "please", "mal", "doch", "eben", "kurz", "schnell", "gerade", "einfach"];
+    // ("Rochade kurz", and "kurz" alone where he asked on which side: castling short.)
+    let castling = cleaned.contains("roch") || cleaned.trim() == "kurz";
     let mut s = cleaned
         .split_whitespace()
-        .filter(|w| !FILLERS.contains(w))
+        .filter(|w| !FILLERS.contains(w) || (castling && *w == "kurz"))
         .collect::<Vec<_>>()
         .join(" ");
     s = s.trim_end_matches('.').trim().to_string();
