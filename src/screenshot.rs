@@ -83,20 +83,21 @@ pub fn shoot(of: &str) -> Result<image::RgbaImage, String> {
     }
 }
 
+/// Puts a picture with his screenshots.
+pub fn keep(picture: &image::RgbaImage) -> Result<std::path::PathBuf, String> {
+    let folder = crate::image_viewer::known_folder("Screenshots").unwrap_or_else(|| crate::image_viewer::folder("Pictures").join("Screenshots"));
+    let file = folder.join(format!("Screenshot_{}.png", crate::features::stamp()));
+    std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
+    picture.save(&file).map_err(|e| format!("The screenshot could not be saved: {e}"))?;
+    Ok(file)
+}
+
 pub async fn run(args: &Value) -> Result<String, String> {
     if crate::platform::hands_off() || crate::live_self_tester::dry() {
         return Ok(say("(No screenshots in a scripted session.)", "Got it, Sir."));
     }
     let of = args["of"].as_str().unwrap_or("").to_string();
-    let folder = crate::image_viewer::known_folder("Screenshots").unwrap_or_else(|| crate::image_viewer::folder("Pictures").join("Screenshots"));
-    let file = folder.join(format!("Screenshot_{}.png", crate::features::stamp()));
-    let to = file.clone();
-    let taken = tokio::task::spawn_blocking(move || {
-        let picture = shoot(&of)?;
-        std::fs::create_dir_all(&folder).map_err(|e| e.to_string())?;
-        picture.save(&to).map_err(|e| format!("The screenshot could not be saved: {e}"))
-    });
-    taken.await.map_err(|e| e.to_string())??;
+    let file = tokio::task::spawn_blocking(move || keep(&shoot(&of)?)).await.map_err(|e| e.to_string())??;
     Ok(say(format!("Saved as {}.", file.display()), "Got it, Sir. It is with your screenshots."))
 }
 

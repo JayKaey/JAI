@@ -422,6 +422,28 @@ least), and a moved one slides there quickly instead of jumping.
 Pictures/Screenshots; add "of this window", "of my second monitor" or "of everything". His own
 windows are in it on Linux; Windows leaves them out.
 
+### The light pen
+
+“Let me draw on my screen”, “annotate my screen” or “give me the light pen” (“lass mich auf dem
+Bildschirm zeichnen”) lays a sheet of nothing over the screen you are using, and you draw on it with
+light. Whatever the screen shows goes on beneath it.
+
+- **Draw** with the mouse, or with a pinch while [your hand steers the PC](#your-hand-on-the-pc).
+  **Rest at the end** of a stroke for half a second and it is put right: a level or slanting line, an
+  arrow (a line with a hook at its tip), a circle or an oval, a box, a triangle, a way with straight
+  corners. Writing stays as you wrote it.
+- **The right button** rubs out the stroke under it, **the wheel** makes the pen thicker or thinner.
+  Ctrl+Z or Backspace takes a step back, Del clears, Esc puts the pen away. The strip at the top has
+  six colours and the same as keys. By word: “draw in red”, “a thicker pen”, “undo the last stroke”,
+  “clear the drawing”, “stop drawing”.
+- **“Keep the drawing”** leaves it over your windows while you work on; clicks go through it. “Let me
+  draw on my screen” takes it up again, “clear the drawing” ends it.
+- **“Save the drawing”** puts a picture of the screen with your screenshots.
+- A drawing that went with the pen is back when you open the pen again and take one step back.
+
+On Windows a see-through window lets every click through, so there you draw on a photograph of the
+screen, and only a kept drawing lies over the living one.
+
 JAI starts with an empty HUD. "Open that widget again next time" keeps one for the next
 start; "bring back my windows" reopens what was open last, also after a restart.
 

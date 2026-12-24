@@ -129,6 +129,7 @@ pub const RELEASES: &[Release] = &[
             new("Pick up windows", "Pinch a window and carry it. Pull your fingers or hands apart to make it bigger.", "hand_control"),
             new("Holograms in your hand", "Pinch a 3D model, the Earth or his mind and turn it in the air. Two hands size it.", "hand_hologram"),
             new("Target practice", "Shoot targets with a pinch or the mouse. He learns from every shot where your finger points.", "target_practice"),
+            new("Draw with light on your screen", "Over whatever it shows, by hand or mouse. Rest at a line's end and it is put right.", "light_pen"),
             new("Put that over there", "Point at a window as you say it, then at a place. “Close that” means the same window.", "hand_that"),
             added("Models spin on", "Give a 3D model a flick, with the mouse or your hand, and it turns on until it comes to rest."),
             better_see("Turn it again and again", "The pointer goes back to where you took hold, so the next pinch finds the model there.", "hand_hologram"),
@@ -1572,6 +1573,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Twenty-four targets float up in a window, first one at a time, in the end three at once and drifting. Shoot them with a pinch of your hand, or with the mouse. A quick hit near the middle counts more, a row of hits more still, and he keeps your best by hand and by mouse.",
         say: &["Jay, start target practice.", "Jay, what's my best score at target practice?", "Jay, starte die Zielübung."],
         know: "It teaches him as well: who shoots at a target means its middle, so with every shot he learns where you point when your finger shows him that place. When the round is over he tells how far off he read your finger at first and at the end. For that he has to have been shown your screens once.",
+    },
+    Explanation {
+        id: "light_pen",
+        title: "The light pen",
+        what: "A sheet of nothing lies over your screen, and you draw on it with light: hold the mouse button, or pinch in front of the camera while your hand steers. Whatever the screen shows goes on beneath it. Rest a moment at the end of a stroke and it is put right: a level line, an arrow, a circle, a box, a triangle.",
+        say: &["Jay, let me draw on my screen.", "Jay, draw in red.", "Jay, keep the drawing.", "Jay, stop drawing.", "Jay, lass mich auf dem Bildschirm zeichnen."],
+        know: "The right button rubs out the stroke under it, the wheel makes the pen thicker or thinner, Ctrl+Z takes back and Esc puts the pen away. “Keep the drawing” leaves it over your windows while you work on, and clicks go through it. “Save the drawing” puts a picture of the whole screen with your screenshots. On Windows you draw on a photograph of the screen.",
     },
     Explanation {
         id: "hand_that",
