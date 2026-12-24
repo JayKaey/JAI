@@ -117,7 +117,7 @@ pub const RELEASES: &[Release] = &[
             new("Deafen me in Discord", "He presses Discord's own mute and deafen, so your friends see it as well.", "call_mute"),
             fixed("“Shut up” leaves your music on", "It silences him. Music stops only if he was the one who put it on."),
             better("Far lighter on your PC", "At rest he takes a sixth of the processor time he took and half the graphics power."),
-            better("Quiet behind your windows", "Where they cover him only the small orb moves, for 2 % of one processor core."),
+            better("Quiet behind your windows", "Where they cover him he draws next to nothing, and your graphics card goes idle."),
             better("He begins to speak sooner", "A sentence starts a fifth earlier. After a start his voice is ready in 3 seconds, not 8."),
             better("Less memory", "He needs 400 MB less, and hands back what a busy minute had taken."),
         ],

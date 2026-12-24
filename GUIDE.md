@@ -218,11 +218,11 @@ He stays light: the language engine runs with flash attention and an 8-bit cache
 (`-fa on -ctk q8_0 -ctv q8_0 -b 512 -ub 256`), the router answers greedily under a grammar that
 holds it to the tools it was shown, the speaker and sound recognisers free their memory after ten
 idle minutes, and a window nobody watches draws 2 frames a second. At rest he draws 60 frames a
-second at most, on a 180 Hz screen in every third refresh, and where your windows cover him only
-the small orb moves. Measured on a desktop of three screens (180, 75 and 60 Hz) that is 14 % of
-one processor core instead of 82 % and 20 watts on the graphics card instead of 40, and 2 % of a
-core and an idle card behind windows. Memory that a busy minute had taken goes back to the system
-after a minute's rest.
+second at most, on a 180 Hz screen in every third refresh, and next to nothing where your windows
+cover him: there only the small orb moves, while he talks. Measured with the microphone off on a
+desktop of three screens (180, 75 and 60 Hz) that is 14 % of one processor core instead of 82 %
+and 20 watts on the graphics card instead of 40, and 4 % of a core and an idle card behind
+windows. Memory that a busy minute had taken goes back to the system after a minute's rest.
 
 On GeForce RTX 30 cards Whisper uses flash attention automatically for spoken requests.
 It keeps the same model, languages and audio window. If initialization fails, it retries
