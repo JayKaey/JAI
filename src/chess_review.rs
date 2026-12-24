@@ -143,17 +143,18 @@ pub enum Class {
 }
 use Class::*;
 
-/// Each with its name, its sign and its colour, in chess.com's tones.
+/// Each with its name, its sign ("": `chess_board::badge` draws a picture) and its colour, in
+/// chess.com's tones.
 pub const CLASSES: [(Class, &str, &str, Color32); 10] = [
     (Brilliant, "Brilliant", "!!", Color32::from_rgb(38, 194, 163)),
     (Great, "Great", "!", Color32::from_rgb(116, 155, 191)),
-    (Best, "Best", "★", Color32::from_rgb(129, 182, 76)),
-    (Excellent, "Excellent", "✓", Color32::from_rgb(129, 182, 76)),
-    (Good, "Good", "·", Color32::from_rgb(149, 183, 118)),
-    (Book, "Book", "=", Color32::from_rgb(213, 164, 125)),
+    (Best, "Best", "", Color32::from_rgb(129, 182, 76)),
+    (Excellent, "Excellent", "", Color32::from_rgb(129, 182, 76)),
+    (Good, "Good", "", Color32::from_rgb(149, 183, 118)),
+    (Book, "Book", "", Color32::from_rgb(213, 164, 125)),
     (Inaccuracy, "Inaccuracy", "?!", Color32::from_rgb(247, 198, 49)),
     (Mistake, "Mistake", "?", Color32::from_rgb(255, 164, 89)),
-    (Miss, "Miss", "×", Color32::from_rgb(255, 119, 105)),
+    (Miss, "Miss", "", Color32::from_rgb(255, 119, 105)),
     (Blunder, "Blunder", "??", Color32::from_rgb(250, 65, 45)),
 ];
 
