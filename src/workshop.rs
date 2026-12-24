@@ -23,7 +23,7 @@ use crate::runtime::{LlmRuntime, Phase, Profile};
 use crate::tools::ToolContext;
 use crate::workshop_tools::{self as hands, Done, Gate};
 use futures_util::StreamExt;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

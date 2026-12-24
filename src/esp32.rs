@@ -1,7 +1,7 @@
 //! ESP32 orders. Requests can select hardware, change the design or prepare a
 //! build. No tool call or voice phrase is a flash confirmation.
 use crate::circuits::{self, Recipe, MODULES};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 

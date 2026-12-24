@@ -98,8 +98,8 @@ pub const TOOLS: &[&str] = &[
 ];
 
 /// "What's my next lesson?", "wann ist meine nächste Stunde?": WebUntis, without the model.
-static NEXT_LESSON: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"(?i)^(?:whats|what s|what is|when is|when s|whens|where is|wheres|where s|was ist|wann ist|wo ist|was hab ich|was habe ich)\s+(?:my\s+|the\s+|meine\s+|die\s+)?(?:next|nächste|naechste)\s+(?:lesson|class|period|stunde|unterrichtsstunde|schulstunde)(?:\s+(?:today|tomorrow|heute|morgen))?$|^(?:what|which)\s+(?:lesson|class)\s+(?:do i have|have i got|is)\s+next$")
+static NEXT_LESSON: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(r"(?i)^(?:whats|what s|what is|when is|when s|whens|where is|wheres|where s|was ist|wann ist|wo ist|was hab ich|was habe ich)\s+(?:my\s+|the\s+|meine\s+|die\s+)?(?:next|nächste|naechste)\s+(?:lesson|class|period|stunde|unterrichtsstunde|schulstunde)(?:\s+(?:today|tomorrow|heute|morgen))?$|^(?:what|which)\s+(?:lesson|class)\s+(?:do i have|have i got|is)\s+next$")
         .expect("next lesson pattern")
 });
 

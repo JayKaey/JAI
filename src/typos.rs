@@ -10,7 +10,7 @@
 //! Omitted nouns are repaired too: "add a new in my calendar" reads as "add a new event in my
 //! calendar".
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::LazyLock;
 
 /// Misspelling → word, anywhere in a sentence (lower case).

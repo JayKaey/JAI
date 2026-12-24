@@ -263,7 +263,7 @@ pub fn schedule(title: &str, output: &str) {
 }
 
 fn schedule_entries(output: &str) -> Vec<(String, String)> {
-    static TIMED: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^\s*[-•*]?\s*(\d{1,2}[:.]\d{2})(?:\s*[-–]\s*\d{1,2}[:.]\d{2})?\s*[-–:,]?\s*(.+)$").expect("schedule line"));
+    static TIMED: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"^\s*[-•*]?\s*(\d{1,2}[:.]\d{2})(?:\s*[-–]\s*\d{1,2}[:.]\d{2})?\s*[-–:,]?\s*(.+)$").expect("schedule line"));
     output
         .lines()
         .filter_map(|l| TIMED.captures(l))
@@ -284,14 +284,14 @@ pub fn voice_command(text: &str) -> Option<Value> {
     let s: String = text.to_lowercase().chars().map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { ' ' }).collect();
     let s = s.split_whitespace().filter(|w| !matches!(*w, "jai" | "please" | "bitte" | "sir")).collect::<Vec<_>>().join(" ");
     const POPUP: &str = r"(?:pop-?ups?|pop ups?|popups?|cards?|karten?)";
-    static PIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(&format!(r"^(?:pin|pinne|halte|behalte)\s+(?:that|this|the|it|das|die|den)?\s*(?:{POPUP})?(?:\s+(?:fest|offen))?$")).expect("pin expression")
+    static PIN: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(&format!(r"^(?:pin|pinne|halte|behalte)\s+(?:that|this|the|it|das|die|den)?\s*(?:{POPUP})?(?:\s+(?:fest|offen))?$")).expect("pin expression")
     });
-    static UNPIN: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(&format!(r"^(?:unpin|löse|lös)\s+(?:that|this|the|it|das|die)?\s*(?:{POPUP})?$")).expect("unpin expression")
+    static UNPIN: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(&format!(r"^(?:unpin|löse|lös)\s+(?:that|this|the|it|das|die)?\s*(?:{POPUP})?$")).expect("unpin expression")
     });
-    static DISMISS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(&format!(r"^(?:dismiss|close|clear|hide|remove|schließ|schließe|schliess|entferne)\s+(?:(?:all|the|alle|die|those|these)\s+)*{POPUP}$")).expect("dismiss expression")
+    static DISMISS: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(&format!(r"^(?:dismiss|close|clear|hide|remove|schließ|schließe|schliess|entferne)\s+(?:(?:all|the|alle|die|those|these)\s+)*{POPUP}$")).expect("dismiss expression")
     });
     if s.is_empty() {
         return None;

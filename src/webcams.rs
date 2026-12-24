@@ -16,7 +16,7 @@
 
 use crate::image_viewer::{offline, pixels};
 use crate::tools::{bool_arg, int_arg, str_arg, ToolContext};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -896,10 +896,6 @@ async fn show(tools: &ToolContext, args: &Value, wall_asked: bool) -> Result<Str
 }
 
 // ------------------------------------------------------------------------- Sir's words ----
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid camera regex")
-}
 
 const CAM: &str = r"(?:live ?cams?|web ?cams?|cams?|cameras?|camera feeds?|live feeds?|live streams?|kameras?|livecams?|verkehrskameras?)";
 

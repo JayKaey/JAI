@@ -9,7 +9,7 @@ use crate::config::ConfigStore;
 use crate::party_styles::{self, Kind};
 use crate::protocols::{Step, ORDER};
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{LazyLock, Mutex};

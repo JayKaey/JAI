@@ -8,7 +8,7 @@
 //! a card. Nothing is fetched while offline, in a test or in a dry run.
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 use std::time::Duration;
@@ -18,10 +18,6 @@ const KIND: &str = "feed";
 const EVERY: Duration = Duration::from_secs(60 * 60);
 /// The ids kept per feed, so the store does not grow without end.
 const KEPT_IDS: usize = 200;
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid feed phrase")
-}
 
 static RELEASE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:tell me|let me know|notify me|ping me|alert me) (?:when|if) (?P<n>.+?) (?:ships|releases|publishes|puts out|gets|has|comes out with) (?:a |another )?(?:new |next )?(?:release|version|update)s?$|^(?:watch|follow) (?:the )?releases (?:of|for) (?P<m>.+)$|^sag mir (?:bescheid )?(?:wenn|falls) (?P<g>.+?) (?:ein )?(?:neues )?(?:release|version) (?:hat|veröffentlicht|rausbringt)$")

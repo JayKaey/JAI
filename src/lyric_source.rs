@@ -4,7 +4,7 @@
 //! seconds (Sir, 2026-12-16).
 
 use crate::music_lyrics::clean_title;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::sync::LazyLock;

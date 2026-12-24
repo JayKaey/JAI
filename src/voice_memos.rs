@@ -7,7 +7,7 @@
 
 use crate::kit::say;
 use chrono::{Local, NaiveDate, NaiveDateTime};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};

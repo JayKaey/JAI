@@ -5,7 +5,7 @@
 
 use crate::kit::say;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 

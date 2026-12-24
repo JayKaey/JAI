@@ -7,7 +7,7 @@
 //! one" is the next to read.
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 
@@ -21,10 +21,6 @@ static LATEST: Mutex<Option<String>> = Mutex::new(None);
 
 fn latest() -> std::sync::MutexGuard<'static, Option<String>> {
     LATEST.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("a reading-list phrase")
 }
 
 // -------------------------------------------------------------------------- orders ----

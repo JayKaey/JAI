@@ -2,7 +2,7 @@
 //! create, list, run and delete. `skills/<name>.json` is the canonical store (human-editable);
 //! SQLite mirrors it for usage statistics and fast listing.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

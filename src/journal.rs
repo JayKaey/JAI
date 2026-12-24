@@ -8,7 +8,7 @@
 
 use crate::kit::say;
 use chrono::{Datelike, NaiveDate};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -22,10 +22,6 @@ const QUESTIONS: [[&str; 3]; 2] = [
 ];
 /// Quiet this long, and the questions end with what was said.
 const QUIET: Duration = Duration::from_secs(180);
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a journal phrase")
-}
 
 static START: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:lets|let s|let us)\s+(?:do|write|fill in)|(?:start|open|begin|do)|time\s+for)\s+(?:my|the)\s+(?:journal|diary)(?:\s+(?:now|entry))?$|^(?:journal|diary)\s+time$"));
 static STARTE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:lass\s+uns\s+)?(?:mein(?:en)?\s+|das\s+)?tagebuch\s+(?:schreiben|machen|führen|anfangen)$|^tagebuch\s*zeit$"));

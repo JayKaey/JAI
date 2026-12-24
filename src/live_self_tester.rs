@@ -1063,7 +1063,7 @@ pub fn source_hygiene(src: &Path) -> Option<(f64, Result<String, String>)> {
     let apology = ["lost the", "thread"].join(" ");
     // "… came in while you played; say \"what did I miss\" to hear them": he never tells Sir which
     // words to say (Sir, 2026-12-23). "Just say …" answers his "how do I …?".
-    let teaches = regex::Regex::new(r#"(?:[^I] say|Say|[Tt]ry|[Aa]sk me|[Tt]ell me|[Nn]ame it|for example):? (?:\\"|“|\\u\{201C\})"#).expect("valid hint regex");
+    let teaches = crate::pattern::Regex::new(r#"(?:[^I] say|Say|[Tt]ry|[Aa]sk me|[Tt]ell me|[Nn]ame it|for example):? (?:\\"|“|\\u\{201C\})"#).expect("valid hint regex");
     let (mut files, mut found) = (0usize, Vec::new());
     for path in entries.flatten().map(|e| e.path()).filter(|p| p.extension().is_some_and(|x| x == "rs")) {
         let Ok(text) = std::fs::read_to_string(&path) else { continue };

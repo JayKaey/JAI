@@ -6,7 +6,7 @@
 
 use crate::holo::{self, Face};
 use eframe::egui::{self, pos2, vec2, Color32, FontId, Pos2, Rect, Rounding, Ui};
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};

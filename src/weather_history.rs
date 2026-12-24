@@ -6,7 +6,7 @@
 //! account. The parsers and the sentences are pure; the fetches go through `live_layers`.
 
 use chrono::{Datelike, Duration, Months, NaiveDate, NaiveDateTime, Timelike, Weekday};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::Value;
 use std::sync::LazyLock;
 
@@ -70,10 +70,6 @@ fn weekday_of(word: &str) -> Option<Weekday> {
         "sunday" | "sonntag" => Weekday::Sun,
         _ => return None,
     })
-}
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid weather-history regex")
 }
 
 static PAST_TENSE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:was|were|did|had|been|war|waren|hatte|hatten|gab|regnete|schneite|ago|vor\s+\d+|vor\s+einem|vor\s+einer|last|letzte|letzten|letzter|letztes|vergangene|vergangenen|yesterday|gestern|vorgestern)\b"));

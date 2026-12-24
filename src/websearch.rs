@@ -7,7 +7,7 @@
 //! * the deep reader (`read_webpage`): the top relevant result is fetched, stripped of scripts,
 //!   styles, navigation and footers, and up to 4,500 characters of article text are appended.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use reqwest::header::{HeaderMap, HeaderValue, ACCEPT, ACCEPT_LANGUAGE};
 use reqwest::Client;
 use scraper::{ElementRef, Html, Selector};

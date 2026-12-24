@@ -598,7 +598,7 @@ fn replayable(tool: &str, args: &Value) -> bool {
 /// An elliptical follow-up changes meaning from one conversation to the next.
 /// Don't memorise e.g. "and tomorrow?" as a permanent calendar order.
 pub fn continues_read(text: &str) -> bool {
-    static MORE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+    static MORE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(
         r"^(?:(?:jai|jay|hey|please|bitte) )*(?:what about|how about|and (?:what|how|for|on|in|the|next|last|this|tomorrow|today)|same (?:for|but)|instead (?:for|of)|und (?:was|wie|für|am|in|im|nächste\w*|morgen|heute)|wie siehts? .* aus|das gleiche (?:für|mit))\b"
     ).expect("read follow-ups"));
     let s = crate::ear::words(text).join(" ");

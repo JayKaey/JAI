@@ -14,7 +14,7 @@
 //! his yes carries out the order the offer holds ("end process 4321 discord").
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -23,10 +23,6 @@ use crate::win32::process_name;
 
 /// The system the answers name ("what starts with Linux").
 const OS: &str = if cfg!(windows) { "Windows" } else { "Linux" };
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid PC phrase")
-}
 
 static FROZEN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:is (?:anything|something|an app|a program|an application) (?:frozen|hanging|stuck|not responding)|what(?:'s|s| s| is) (?:frozen|hanging|stuck|not responding)|which (?:app|program|window|application) (?:is )?(?:frozen|hanging|stuck|not responding)|hängt (?:da )?(?:etwas|was|ein programm)|was hängt(?: da)?|welches programm (?:hängt|reagiert nicht))$")

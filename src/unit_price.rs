@@ -1,6 +1,6 @@
 //! Compare packages by what one kilogram, litre, metre or piece actually costs.
 use crate::kit_quick::{num, NUMBER};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 

@@ -20,7 +20,7 @@
 use crate::sat_orbit::{self, Observer, Pass};
 use crate::tools::{str_arg, ToolContext};
 use chrono::{Local, NaiveDate, Utc};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -497,10 +497,6 @@ fn alerts_tool(tools: &ToolContext, args: &Value) -> Result<(String, String), St
 }
 
 // ------------------------------------------------------------------------------ voice ----
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid live-layers regex")
-}
 
 /// The satellite a sentence names, for passes and "where is …": (name to look up, is it the ISS).
 fn satellite_named(s: &str) -> Option<(String, bool)> {

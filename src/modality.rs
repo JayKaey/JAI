@@ -6,7 +6,7 @@
 //! nur"), with the `set_response_modality` tool, or from the HUD's mode selector; every path goes
 //! through [`ModalityStore::set`], whose watch channel keeps the HUD in sync.
 
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -221,10 +221,6 @@ pub fn sounds_like_alert(text: &str) -> bool {
     ["warning", "urgent", "alert", "critical", "danger", "immediately", "emergency", "failed", "overheat", "warnung", "achtung", "dringend"]
         .iter()
         .any(|w| t.contains(w))
-}
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid modality regex")
 }
 
 static ALERTS_ONLY: LazyLock<Regex> = LazyLock::new(|| {

@@ -7,7 +7,7 @@
 //! "Shut down" on its own still quits JAI himself (`intents::SHUTDOWN`); only the PC named as
 //! the object ("my PC", "the computer", "den Rechner") reaches this module.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::LazyLock;
 use std::time::Duration;
 

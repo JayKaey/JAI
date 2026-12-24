@@ -19,7 +19,7 @@
 //!
 //! Verifier and dry runs (and unit tests) never touch a disk: they open a fixed demo drive.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::ffi::OsString;

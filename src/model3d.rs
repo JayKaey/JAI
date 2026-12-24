@@ -30,7 +30,7 @@ use crate::mesh_io::{self, math, AlphaMode, Bounds, Credit, Material, Model, Par
 use crate::procedural_textures::{self as pt, Planet};
 use crate::scene3d::{self, Paint};
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -989,10 +989,6 @@ fn mask(normed: &str, names: &[String]) -> String {
         }
     }
     out
-}
-
-fn re(s: &str) -> Regex {
-    Regex::new(s).expect("valid regex")
 }
 
 /// Lower case, the wake word and politeness gone, "three d" / "3-D" / "3D-Modell" as "3d".

@@ -1,7 +1,7 @@
 //! Pick a video in Sir's own browser. A title can nominate a tab, but only a real
 //! YouTube watch page may receive a player command. No browser profile or history.
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
@@ -23,10 +23,6 @@ pub fn definition() -> Value {
             "topic":{"type":"string"},"exclude":{"type":"string"},"tab":{"type":"string"},"amount":{"type":"integer"},"on":{"type":"boolean"}
         },"required":["action"]}
     }})
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("YouTube order")
 }
 
 static SITE: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:you[ -]?tub(?:e|en)?|u tube|yt)\b"));

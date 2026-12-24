@@ -115,8 +115,8 @@ pub fn forget_all() -> usize {
 
 /// The kit's phrase for it.
 pub fn command(s: &str) -> Option<Value> {
-    static FORGET: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:forget|reset|clear)\s+(?:where\s+(?:the|my|your)\s+(?:windows|blocks)\s+(?:were|are|stood|stand)|(?:the|my|your)\s+(?:window|block)\s+(?:places|positions))$|^vergiss\s+(?:die\s+|deine\s+)?(?:fensterpositionen|fensterplätze|blockpositionen)$").expect("valid regex")
+    static FORGET: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:forget|reset|clear)\s+(?:where\s+(?:the|my|your)\s+(?:windows|blocks)\s+(?:were|are|stood|stand)|(?:the|my|your)\s+(?:window|block)\s+(?:places|positions))$|^vergiss\s+(?:die\s+|deine\s+)?(?:fensterpositionen|fensterplätze|blockpositionen)$").expect("valid regex")
     });
     FORGET.is_match(s.trim()).then(|| json!({ "action": "forget" }))
 }

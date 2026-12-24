@@ -5,7 +5,7 @@
 //! an updater or J.A.I. himself. Each window is asked to close as its close button would; only
 //! `force` ends what stays.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};

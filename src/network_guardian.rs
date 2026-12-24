@@ -4,7 +4,7 @@
 
 use crate::features::{powershell, run, show_window, spoken, str_arg};
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::LazyLock;

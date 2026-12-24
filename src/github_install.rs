@@ -19,7 +19,7 @@ use crate::github_build::{self, run, Built};
 use crate::github_files::{self as release, plain, runnable, Asset, Kind, Release, HERE, SURE};
 use crate::github_find::{self as find, Project};
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::VecDeque;
@@ -35,10 +35,6 @@ const KIND: &str = "github_app";
 const MARK_FILE: &str = ".installed-by-jai";
 /// Lines of output the window keeps.
 const LINES: usize = 200;
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("an installer phrase")
-}
 
 // ------------------------------------------------------------------------ what he shows ----
 

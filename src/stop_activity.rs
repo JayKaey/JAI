@@ -7,7 +7,7 @@
 //! His voice itself is cut by the dispatcher before any of this (`TtsController::stop`), and the
 //! turn he was busy with is cancelled there too.
 
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -322,10 +322,6 @@ fn words(text: &str) -> String {
         w.pop();
     }
     w.join(" ")
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("stop pattern")
 }
 
 /// Everything, his and the players'.

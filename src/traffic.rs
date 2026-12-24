@@ -9,7 +9,7 @@
 //! nor the map ever asks the servers for much.
 
 use crate::crash_guard::lock;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::Value;
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};

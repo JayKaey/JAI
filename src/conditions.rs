@@ -9,7 +9,7 @@ use crate::ear::is_order;
 use crate::kit_notes::{capitalised, is_read_out, is_tell_me, when_of, When};
 use crate::protocols::{Protocol, ProtocolStore, Step};
 use chrono::{Datelike, Timelike};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex};
@@ -17,10 +17,6 @@ use std::time::{Duration, Instant};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid phrase")
 }
 
 // ------------------------------------------------------------------------- conditions ----

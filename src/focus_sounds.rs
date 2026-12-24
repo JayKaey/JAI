@@ -3,7 +3,7 @@
 //! mixes them in). They fade in and out, play an hour unless Sir says how long, step back while
 //! he speaks, and "stop" ends them as it ends the music (`music::stop_all_active_media`).
 
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::f32::consts::TAU;
 use std::sync::{LazyLock, Mutex, MutexGuard};

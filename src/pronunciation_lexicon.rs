@@ -5,7 +5,8 @@
 //! German words stay German: the phonemizer gives them German pronunciation in the same voice;
 //! `is_german_term` adds the places and school words it should recognise.
 
-use regex::{Captures, Regex};
+use crate::pattern::Regex;
+use regex::Captures;
 use std::sync::LazyLock;
 
 pub struct PronunciationLexicon;

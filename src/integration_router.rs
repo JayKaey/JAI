@@ -152,8 +152,8 @@ pub fn calendar_creation_intent(text: &str) -> bool {
 
 /// The title Sir named for a new event ("... called Tharnaz Tamme?").
 pub fn calendar_title(text: &str) -> Option<String> {
-    static TITLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(?i)\b(?:called|named|titled|namens|mit dem titel)\s+["']?([^"'?.!]+)"#).expect("valid calendar title regex")
+    static TITLE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r#"(?i)\b(?:called|named|titled|namens|mit dem titel)\s+["']?([^"'?.!]+)"#).expect("valid calendar title regex")
     });
     let fixed = crate::typos::normalize_user_input_typos(text);
     let title = TITLE.captures(&fixed)?.get(1)?.as_str().trim().to_string();
@@ -409,8 +409,8 @@ pub(crate) fn when_span(tokens: &[&str], now: chrono::NaiveDateTime) -> Option<(
 }
 
 fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
-    static CREATE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^(?:(?:hey|ok|okay)\s+)?(?:jai[,\s]+)?(?:please\s+|bitte\s+|can you\s+|could you\s+|would you\s+|kannst du\s+|könntest du\s+)?(add|put|schedule|create|enter|make|book|set up|plan|note|trag|trage|erstelle|erstell|leg|lege|füge|fuege|setz|setze|notier|notiere|mach|mache)\s+(.+)$")
+    static CREATE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)^(?:(?:hey|ok|okay)\s+)?(?:jai[,\s]+)?(?:please\s+|bitte\s+|can you\s+|could you\s+|would you\s+|kannst du\s+|könntest du\s+)?(add|put|schedule|create|enter|make|book|set up|plan|note|trag|trage|erstelle|erstell|leg|lege|füge|fuege|setz|setze|notier|notiere|mach|mache)\s+(.+)$")
             .expect("valid calendar create regex")
     });
     // "add a new in my calender called test for 15h tommorw": the words spelt right first, so
@@ -431,40 +431,40 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     }
     let mut body = c[2].to_string();
     // "to my (Apple) calendar", "in meinen Kalender ein", "zu meinem Kalender hinzu", wherever.
-    static CAL_PART: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\s*(?:to|in|into|on|onto|zu|in den|in meinen|in meinem|im|zum)\s+(?:my\s+|the\s+|meinen\s+|meinem\s+|den\s+|dem\s+)?(?:apple\s+|icloud\s+|google\s+)?(?:calendar|kalender|calender)(?:\s+(?:ein|hinzu|an))?\b").expect("valid calendar part regex")
+    static CAL_PART: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)\s*(?:to|in|into|on|onto|zu|in den|in meinen|in meinem|im|zum)\s+(?:my\s+|the\s+|meinen\s+|meinem\s+|den\s+|dem\s+)?(?:apple\s+|icloud\s+|google\s+)?(?:calendar|kalender|calender)(?:\s+(?:ein|hinzu|an))?\b").expect("valid calendar part regex")
     });
     body = CAL_PART.replace_all(&body, " ").to_string();
     // "a new calendar event", "einen neuen Termin": the kind of entry, not its title.
-    static KIND: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)^(?:an?\s+|ein(?:en|e)?\s+)?(?:new\s+|neue[nrs]?\s+)?(?:calendar\s+|kalender)?(?:event|entry|appointment|termin|eintrag)\s*(?:for\s+|für\s+|fuer\s+)?").expect("valid calendar kind regex")
+    static KIND: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)^(?:an?\s+|ein(?:en|e)?\s+)?(?:new\s+|neue[nrs]?\s+)?(?:calendar\s+|kalender)?(?:event|entry|appointment|termin|eintrag)\s*(?:for\s+|für\s+|fuer\s+)?").expect("valid calendar kind regex")
     });
     let before_kind = body.trim().to_string();
     // The kind word itself names an event Sir gives no title ("füge einen Termin um 15 Uhr
     // hinzu" is a "Termin" at 15:00).
-    static KIND_WORD: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\b(event|entry|appointment|termin|eintrag)\b").expect("valid calendar kind word regex"));
+    static KIND_WORD: std::sync::LazyLock<crate::pattern::Regex> =
+        std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(event|entry|appointment|termin|eintrag)\b").expect("valid calendar kind word regex"));
     let kind_word = KIND.find(&before_kind).filter(|m| !m.as_str().trim().is_empty()).and_then(|m| KIND_WORD.find(m.as_str())).map(|w| crate::pim::capitalise(w.as_str()));
     body = KIND.replace(&before_kind, "").to_string();
     // "Add a new in my calendar called Test": the kind word left out ("a new", "einen neuen").
     if body == before_kind {
         // Only when the title or the time follows at once ("a new called Test", "a new for
         // tomorrow"): "add new year party" keeps its "new".
-        static KIND_BARE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(r"(?i)^(?:an?\s+|ein(?:en|e)?\s+)?(?:new|neue[nrs]?)\s+(?:one\s+)?((?:called|named|titled|namens|mit dem titel|titel|for|für|fuer|on|at|am|um|tomorrow|today|morgen|heute)\b.*)$")
+        static KIND_BARE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+            crate::pattern::Regex::new(r"(?i)^(?:an?\s+|ein(?:en|e)?\s+)?(?:new|neue[nrs]?)\s+(?:one\s+)?((?:called|named|titled|namens|mit dem titel|titel|for|für|fuer|on|at|am|um|tomorrow|today|morgen|heute)\b.*)$")
                 .expect("valid bare calendar kind regex")
         });
         body = KIND_BARE.replace(&before_kind, "$1").to_string();
     }
     // "all day" / "ganztägig".
-    static ALL_DAY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(?:as an all[- ]day event|all[- ]day|the whole day|whole day|ganztägig|ganztaegig|ganztags|den ganzen tag)\b").expect("valid all-day regex")
+    static ALL_DAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)\b(?:as an all[- ]day event|all[- ]day|the whole day|whole day|ganztägig|ganztaegig|ganztags|den ganzen tag)\b").expect("valid all-day regex")
     });
     let all_day_said = ALL_DAY.is_match(&body);
     body = ALL_DAY.replace_all(&body, " ").to_string();
     // "… called Gym" / "namens Zahnarzt": the title Sir names explicitly (a time may follow it).
-    static NAMED: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\b(?:called|named|titled|with the title|namens|mit dem titel|titel)\s+(.+)$").expect("valid named-title regex")
+    static NAMED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)\b(?:called|named|titled|with the title|namens|mit dem titel|titel)\s+(.+)$").expect("valid named-title regex")
     });
     let (rest, named) = match NAMED.captures(&body) {
         Some(c) => (body[..c.get(0).map_or(0, |m| m.start())].to_string(), Some(c[1].trim_matches(|ch: char| ch == '"' || ch == '\'' || ch == ':').to_string())),
@@ -484,8 +484,8 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     };
     // An end time: "from 3 to 5 pm", "von 15 bis 17 Uhr" (inside the parsed span or after it).
     let end = {
-        static UNTIL: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-            regex::Regex::new(r"(?i)\b(?:to|until|till|bis|-)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm|uhr)?)").expect("valid end-time regex")
+        static UNTIL: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+            crate::pattern::Regex::new(r"(?i)\b(?:to|until|till|bis|-)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm|uhr)?)").expect("valid end-time regex")
         });
         UNTIL.captures(&body).and_then(|c| crate::pim::parse_datetime(&format!("at {}", &c[1]), start)).map(|(t, _)| start.date().and_time(t.time())).filter(|e| *e > start && timed)
     };

@@ -128,8 +128,8 @@ pub fn new_title_line() -> Option<String> {
 /// A song's title as the lyrics are filed under it: without what players add in brackets or
 /// after a dash ("(Official Video)", "[Remastered 2011]", " - Live", " feat. X").
 pub fn clean_title(title: &str) -> String {
-    static EXTRAS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"(?i)\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|remaster(ed)?|live|version|edit|mix|explicit|feat|ft|hd|4k)\b[^\)\]]*[\)\]]|\s+-\s+(remaster(ed)?( \d{4})?|\d{4} remaster(ed)?|live.*|single version|radio edit|mono|stereo)$|\s+(feat\.?|ft\.?)\s+.*$").expect("valid title regex")
+    static EXTRAS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"(?i)\s*[\(\[][^\)\]]*\b(official|video|audio|lyrics?|remaster(ed)?|live|version|edit|mix|explicit|feat|ft|hd|4k)\b[^\)\]]*[\)\]]|\s+-\s+(remaster(ed)?( \d{4})?|\d{4} remaster(ed)?|live.*|single version|radio edit|mono|stereo)$|\s+(feat\.?|ft\.?)\s+.*$").expect("valid title regex")
     });
     let mut t = title.to_string();
     for _ in 0..3 {

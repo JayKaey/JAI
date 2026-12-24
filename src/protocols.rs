@@ -65,8 +65,8 @@ pub fn activating(name: &str) -> String {
 /// Whether a step in his own words is there to be heard (a question, "tell me the weather",
 /// "read my mail"): it is answered aloud. Every other step is carried out without a word.
 pub fn wants_an_answer(order: &str) -> bool {
-    static TELLS: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:please\s+|then\s+|and\s+)?(?:tell\s+me|read|say|give\s+me\s+(?:the|my|a)|brief\s+me|sag\s+mir|lies|nenn\s+mir|gib\s+mir\s+(?:die|den|das|meine))\b").expect("valid regex")
+    static TELLS: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:please\s+|then\s+|and\s+)?(?:tell\s+me|read|say|give\s+me\s+(?:the|my|a)|brief\s+me|sag\s+mir|lies|nenn\s+mir|gib\s+mir\s+(?:die|den|das|meine))\b").expect("valid regex")
     });
     crate::intents::only_asks(order) || TELLS.is_match(&crate::ear::words(order).join(" "))
 }
@@ -75,8 +75,8 @@ pub fn wants_an_answer(order: &str) -> bool {
 /// starts that much later. Nothing else in a protocol waits (Sir, 2026-12-03: everything should
 /// happen immediately, "except if stated in the protocol").
 pub fn pause(order: &str) -> Option<Duration> {
-    static WAIT: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:then |and |dann |und )?(?:wait|warte|pause)(?: for)? (\d+|an?|one|eine?n?) (sec|second|seconds|s|sekunde|sekunden|min|mins|minute|minutes|minuten|hour|hours|stunde|stunden)$").expect("valid regex")
+    static WAIT: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:then |and |dann |und )?(?:wait|warte|pause)(?: for)? (\d+|an?|one|eine?n?) (sec|second|seconds|s|sekunde|sekunden|min|mins|minute|minutes|minuten|hour|hours|stunde|stunden)$").expect("valid regex")
     });
     let words = crate::ear::words(order).join(" ");
     let found = WAIT.captures(&words)?;
@@ -237,8 +237,8 @@ static TRIGGERS: LazyLock<RwLock<TriggerTable>> = LazyLock::new(|| RwLock::new(V
 /// The protocol a whole sentence asks for: "engage the house party protocol", "gaming
 /// protocol", "aktiviere das Gaming-Protokoll", or one of its trigger phrases.
 pub fn match_utterance(normalized: &str) -> Option<String> {
-    static ENGAGE: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(r"^(?:(?:engage|activate|initiate|run|start|execute|begin|launch|aktiviere|aktivier|starte|start|führe|fuehre)\s+)?(?:the\s+|das\s+|den\s+)?(.+?)[\s-]+(?:protocol|protokoll)(?:\s+aus)?$")
+    static ENGAGE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:(?:engage|activate|initiate|run|start|execute|begin|launch|aktiviere|aktivier|starte|start|führe|fuehre)\s+)?(?:the\s+|das\s+|den\s+)?(.+?)[\s-]+(?:protocol|protokoll)(?:\s+aus)?$")
             .expect("valid protocol regex")
     });
     let s = normalized.trim();

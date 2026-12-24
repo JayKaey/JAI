@@ -281,14 +281,14 @@ pub fn delete_all() -> usize {
 
 /// "Back up your memory", "when was the last backup": the kit's phrases for it.
 pub fn command(s: &str) -> Option<Value> {
-    static NOW: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(?:back\s*up\s+(?:your\s+memory|yourself|your\s+data|everything\s+you\s+know)(?:\s+now)?|make\s+a\s+backup(?:\s+now)?|sichere?\s+(?:dein\s+ged(?:ä|ae)chtnis|deine\s+daten|dich)|mach\s+(?:ein|eine)\s+(?:backup|sicherung))$").expect("valid regex")
+    static NOW: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:back\s*up\s+(?:your\s+memory|yourself|your\s+data|everything\s+you\s+know)(?:\s+now)?|make\s+a\s+backup(?:\s+now)?|sichere?\s+(?:dein\s+ged(?:ä|ae)chtnis|deine\s+daten|dich)|mach\s+(?:ein|eine)\s+(?:backup|sicherung))$").expect("valid regex")
     });
-    static STATUS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(?:when\s+was\s+(?:the|your)\s+last\s+backup|(?:show|list)\s+(?:me\s+)?(?:the|your)\s+backups|do\s+you\s+have\s+(?:a\s+)?backups?|is\s+your\s+memory\s+backed\s+up|wann\s+war\s+(?:das|die|dein|deine)\s+letzte\s+(?:backup|sicherung)|zeig\s+(?:mir\s+)?(?:die|deine)\s+(?:backups|sicherungen))$").expect("valid regex")
+    static STATUS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:when\s+was\s+(?:the|your)\s+last\s+backup|(?:show|list)\s+(?:me\s+)?(?:the|your)\s+backups|do\s+you\s+have\s+(?:a\s+)?backups?|is\s+your\s+memory\s+backed\s+up|wann\s+war\s+(?:das|die|dein|deine)\s+letzte\s+(?:backup|sicherung)|zeig\s+(?:mir\s+)?(?:die|deine)\s+(?:backups|sicherungen))$").expect("valid regex")
     });
-    static WORLDS: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(?:back\s*up|save|copy)\s+(?:all\s+)?(?:my|the)\s+(?:minecraft\s+)?(?:worlds|saves)(?:\s+now)?$|^(?:sichere?|speichere?)\s+(?:alle\s+)?(?:meine|die)\s+(?:minecraft[\s-]?)?welten$").expect("valid regex")
+    static WORLDS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:back\s*up|save|copy)\s+(?:all\s+)?(?:my|the)\s+(?:minecraft\s+)?(?:worlds|saves)(?:\s+now)?$|^(?:sichere?|speichere?)\s+(?:alle\s+)?(?:meine|die)\s+(?:minecraft[\s-]?)?welten$").expect("valid regex")
     });
     let s = s.trim();
     if WORLDS.is_match(s) {

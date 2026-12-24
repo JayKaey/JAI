@@ -1,9 +1,10 @@
 //! English synthesis with Chatterbox Nano (Resemble AI, MIT), using the
 //! Masterx Q4 export. Each sentence owns its attention cache and its stop condition.
-use super::{session, Result};
+use super::{both, checked, session, Result};
 use ort::{
-    session::Session,
-    value::{DynValue, Tensor},
+    memory::MemoryInfo,
+    session::{HasSelectedOutputs, OutputSelector, RunOptions, Session, SessionInputValue, SessionOutputs},
+    value::{Shape, Tensor, TensorRefMut},
 };
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -24,7 +25,7 @@ pub(super) struct Prompt {
 
 impl Prompt {
     pub(super) fn make(dir: &Path, sound: &[f32]) -> Result<Self> {
-        let mut net = session(&dir.join("onnx/speech_encoder_q4.onnx"), 4)?;
+        let mut net = session(dir, "onnx/speech_encoder_q4.onnx", 4)?;
         let input = Tensor::from_array(([1usize, sound.len()], sound.to_vec()))?;
         let out = net.run(ort::inputs!["audio_values"=>input])?;
         let read = |k: &str| -> Result<Vec<f32>> { Ok(out[k].try_extract_tensor::<f32>()?.1.to_vec()) };
@@ -223,48 +224,97 @@ pub(super) fn parts(text: &str) -> Option<Vec<&str>> {
     Some(parts)
 }
 
+/// The language model's attention memory: a part for the keys and one for the values of each of
+/// its layers, with a row of places for each head.
+const PARTS: usize = 24;
+const HEADS: usize = 12;
+const HEAD: usize = 64;
+
+/// That memory for one line. The model reads and writes it in place: a fresh copy of it all for
+/// every sound was a quarter of its time.
+struct Memory {
+    places: usize,
+    /// Each part's name and where it stands. `written` owns them.
+    parts: Vec<(String, *mut std::ffi::c_void)>,
+    written: RunOptions<HasSelectedOutputs>,
+}
+
+impl Memory {
+    /// Room for `places`, with what was heard already at the front of each head's row.
+    fn new(heard: &[Vec<f32>], places: usize) -> Result<Self> {
+        let (mut parts, mut written) = (Vec::with_capacity(PARTS), OutputSelector::default());
+        for (i, heard) in heard.iter().enumerate() {
+            let name = format!("{}.{}", i / 2, ["key", "value"][i % 2]);
+            let mut part = vec![0f32; HEADS * places * HEAD];
+            for (row, heard) in part.chunks_exact_mut(places * HEAD).zip(heard.chunks_exact((heard.len() / HEADS).max(1))) {
+                row[..heard.len()].copy_from_slice(heard);
+            }
+            let mut part = Tensor::from_array(([1usize, HEADS, places, HEAD], part))?;
+            parts.push((format!("past_key_values.{name}"), part.data_ptr_mut()));
+            written = written.preallocate(format!("present.{name}"), part);
+        }
+        Ok(Self { places, parts, written: RunOptions::new()?.with_outputs(written) })
+    }
+
+    /// `lang` reads `x` after the `past` places it knows.
+    fn read<'a>(&'a self, lang: &'a mut Session, past: usize, x: Vec<f32>) -> Result<SessionOutputs<'a>> {
+        let len = x.len() / WIDTH;
+        let total = past + len;
+        if total > self.places {
+            return Err("too long a line".into());
+        }
+        let mut inputs: Vec<(String, SessionInputValue)> = Vec::with_capacity(PARTS + 3);
+        for (name, part) in &self.parts {
+            let shape = Shape::new([1, HEADS as i64, self.places as i64, HEAD as i64]);
+            // SAFETY: `written` owns the part, of this very size, for as long as `self` lives. The
+            // model only adds its new places behind those it reads.
+            let part = unsafe { TensorRefMut::<f32>::from_raw(MemoryInfo::default(), *part, shape)? };
+            inputs.push((name.clone(), part.into()));
+        }
+        inputs.push(("inputs_embeds".into(), Tensor::from_array(([1usize, len, WIDTH], x))?.into()));
+        inputs.push(("attention_mask".into(), Tensor::from_array(([1usize, total], vec![1i64; total]))?.into()));
+        inputs.push(("position_ids".into(), Tensor::from_array(([1usize, len], (past as i64..total as i64).collect::<Vec<_>>()))?.into()));
+        Ok(lang.run_with_options(inputs, &self.written)?)
+    }
+}
+
 pub(super) struct Engine {
     bpe: Tokens,
     embed: Session,
     lang: Session,
     decoder: Session,
+    /// The attention memory of the reference clip, which every line begins with: read once, it is
+    /// 50 ms of each line's wait.
+    reference: Vec<Vec<f32>>,
 }
 
 impl Engine {
-    pub(super) fn open(path: &Path, threads: usize) -> Result<Self> {
-        let part = |n: &str, j| session(&path.join(format!("onnx/{n}_q4.onnx")), j);
-        Ok(Self {
-            bpe: Tokens::new(&path.join("tokenizer.json"))?,
-            embed: part("embed_tokens", 1)?,
-            lang: part("language_model", threads)?,
-            decoder: part("conditional_decoder", threads)?,
-        })
+    pub(super) fn open(dir: &Path, threads: usize, profile: &Prompt) -> Result<Self> {
+        let part = |n: &str, j| session(dir, &format!("onnx/{n}_q4.onnx"), j);
+        // (More than nine only keep the language model's small steps waiting for each other.)
+        let (decoder, (mut lang, embed)) = both(|| part("conditional_decoder", threads), || both(|| part("language_model", threads.min(9)), || part("embed_tokens", 1)))?;
+        let clip = Memory::new(&vec![Vec::new(); PARTS], profile.audio.len() / WIDTH)?;
+        let heard = clip.read(&mut lang, 0, profile.audio.clone())?;
+        let reference = clip.parts.iter().map(|(name, _)| Ok(heard[name.replace("past_key_values", "present")].try_extract_tensor::<f32>()?.1.to_vec())).collect::<Result<_>>()?;
+        drop(heard);
+        Ok(Self { bpe: Tokens::new(&checked(dir, "tokenizer.json")?)?, embed, lang, decoder, reference })
     }
 
-    fn emit(&mut self, profile: &Prompt, text: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<i64>> {
+    fn emit(&mut self, text: &str, cancelled: &dyn Fn() -> bool) -> Result<Vec<i64>> {
         let mut ids = self.bpe.tokenize(text);
-        let mut inputs: Vec<(String, DynValue)> = Vec::with_capacity(27);
-        let names: Vec<_> = (0..12).flat_map(|i| [format!("{i}.key"), format!("{i}.value")]).collect();
-        for name in &names {
-            inputs.push((format!("past_key_values.{name}"), Tensor::from_array(([1usize, 12, 0, 64], Vec::<f32>::new()))?.into_dyn()));
-        }
-        let mut total = 0usize;
         let mut generated = Vec::new();
         let letters = text.chars().filter(char::is_ascii_alphabetic).count();
-        for _ in 0..(32 + letters * 4).min(375) {
+        let longest = (32 + letters * 4).min(375);
+        let mut past = self.reference[0].len() / (HEADS * HEAD);
+        let memory = Memory::new(&self.reference, past + ids.len() + longest)?;
+        for _ in 0..longest {
             if cancelled() {
                 return Err("interrupted".into());
             }
-            let embed = self.embed.run(ort::inputs!["input_ids"=>Tensor::from_array(([1usize,ids.len()],ids))?])?;
-            let mut x = if total == 0 { profile.audio.clone() } else { Vec::new() };
-            x.extend_from_slice(embed[0].try_extract_tensor::<f32>()?.1);
-            let len = x.len() / WIDTH;
-            let position = (total as i64..(total + len) as i64).collect::<Vec<i64>>();
-            total += len;
-            inputs.push(("inputs_embeds".into(), Tensor::from_array(([1usize, len, WIDTH], x))?.into_dyn()));
-            inputs.push(("attention_mask".into(), Tensor::from_array(([1usize, total], vec![1i64; total]))?.into_dyn()));
-            inputs.push(("position_ids".into(), Tensor::from_array(([1usize, len], position))?.into_dyn()));
-            let mut out = self.lang.run(inputs)?;
+            let len = ids.len();
+            let embed = self.embed.run(ort::inputs!["input_ids"=>Tensor::from_array(([1usize, len], ids))?])?;
+            let out = memory.read(&mut self.lang, past, embed[0].try_extract_tensor::<f32>()?.1.to_vec())?;
+            past += len;
             let logits = out["logits"].try_extract_tensor::<f32>()?.1;
             let chosen = next_token(logits, &generated)?;
             if chosen == STOP {
@@ -278,10 +328,6 @@ impl Engine {
             }
             generated.push(chosen);
             ids = vec![chosen];
-            inputs = Vec::with_capacity(27);
-            for name in &names {
-                inputs.push((format!("past_key_values.{name}"), out.remove(format!("present.{name}")).ok_or("missing attention cache")?));
-            }
         }
         Err("speech did not finish".into())
     }
@@ -304,17 +350,20 @@ impl Engine {
             } else {
                 part
             };
-            all.extend(self.emit(p, text, cancelled)?);
+            all.extend(self.emit(text, cancelled)?);
         }
         if cancelled() {
             return Err("interrupted".into());
         }
         all.extend([SILENCE; 3]);
-        let out = self.decoder.run(ort::inputs![
+        let mut options = RunOptions::new()?;
+        options.set("memory.enable_memory_arena_shrinkage", "cpu:0")?;
+        let inputs = ort::inputs![
             "speech_tokens"=>Tensor::from_array(([1usize,all.len()],all))?,
             "speaker_embeddings"=>Tensor::from_array(([1usize,192],p.speaker.clone()))?,
             "speaker_features"=>Tensor::from_array(([1usize,p.features.len()/80,80],p.features.clone()))?
-        ])?;
+        ];
+        let out = self.decoder.run_with_options(inputs, &options)?;
         let wave = out[0].try_extract_tensor::<f32>()?.1;
         if !audible(wave) {
             return Err("silent or invalid clause".into());
@@ -403,6 +452,21 @@ mod tests {
         assert!(parts(&"word ".repeat(89)).is_none());
         assert!(parts(&"a".repeat(177)).is_none());
         assert!(parts(&format!("{line} Hör zu.")).is_none());
+    }
+
+    #[test]
+    fn a_lines_memory_begins_with_what_was_heard() {
+        let (places, known) = (3 * HEAD, 2 * HEAD);
+        let heard: Vec<Vec<f32>> = (0..PARTS).map(|p| (0..HEADS * known).map(|i| (p * 10_000 + i + 1) as f32).collect()).collect();
+        let memory = Memory::new(&heard, places / HEAD).unwrap();
+        assert_eq!([&memory.parts[0].0, &memory.parts[PARTS - 1].0], ["past_key_values.0.key", "past_key_values.11.value"]);
+        for ((name, part), heard) in memory.parts.iter().zip(&heard) {
+            // SAFETY: `memory` owns the part, of this very size.
+            let part = unsafe { std::slice::from_raw_parts(part.cast::<f32>(), HEADS * places) };
+            for (row, heard) in part.chunks_exact(places).zip(heard.chunks_exact(known)) {
+                assert!(row[..known] == *heard && row[known..].iter().all(|v| *v == 0.0), "{name}");
+            }
+        }
     }
 
     #[test]

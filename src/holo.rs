@@ -218,6 +218,37 @@ fn glow_colour(t: &Theme) -> impl Fn(f32) -> [f32; 3] {
     }
 }
 
+/// What a glow of some energy looks like, looked up: [`glow_colour`] at 1 - exp(-energy).
+#[derive(Clone)]
+struct GlowTones(std::sync::Arc<[Color32]>);
+
+impl GlowTones {
+    /// Steps to one unit of energy, and the energy from which nothing gets brighter.
+    const FINE: f32 = 256.0;
+    const MOST: usize = 7;
+
+    /// The tones of theme `t` (the last theme's are kept).
+    fn of(t: &Theme) -> Self {
+        static KEPT: std::sync::Mutex<Option<([Color32; 3], GlowTones)>> = std::sync::Mutex::new(None);
+        let key = [t.deep(), t.accent(), t.hot()];
+        let mut kept = KEPT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, tones)) = kept.as_ref().filter(|(colours, _)| *colours == key) {
+            return tones.clone();
+        }
+        let colour = glow_colour(t);
+        let tones = Self((0..Self::MOST * Self::FINE as usize).map(|i| {
+            let [r, g, b] = colour(1.0 - (-(i as f32 + 0.5) / Self::FINE).exp()).map(|c| (c * 255.0) as u8);
+            Color32::from_rgba_premultiplied(r, g, b, 0)
+        }).collect());
+        *kept = Some((key, tones.clone()));
+        tones
+    }
+
+    fn at(&self, energy: f32) -> Color32 {
+        self.0[((energy * Self::FINE) as usize).min(self.0.len() - 1)]
+    }
+}
+
 /// Light from dark to its brightest in [`glow_colour`]'s tones, ready to be added to what is
 /// under it: looked up, for a surface whose thousands of points each shine their own way.
 pub struct Tones([Color32; 129]);
@@ -332,30 +363,75 @@ impl Bloom {
         }
     }
 
+    /// The tight glow: a box of three cells, twice (1 2 3 2 1), both ways.
+    fn tight(&self) -> Vec<f32> {
+        let w = self.w;
+        let five = |out: &mut [f32], [a, b, c, d, e]: [&[f32]; 5]| {
+            for ((((out, a), b), (c, d)), e) in out.iter_mut().zip(a).zip(b).zip(c.iter().zip(d)).zip(e) {
+                *out = (a + e + 2.0 * (b + d) + 3.0 * c) / 9.0;
+            }
+        };
+        // (Two empty cells beside each row and two empty rows above and below.)
+        let mut rows = vec![0.0; (self.h + 4) * w];
+        let mut wide = vec![0.0; w + 4];
+        for (row, out) in self.energy.chunks_exact(w).zip(rows[2 * w..].chunks_exact_mut(w)) {
+            wide[2..w + 2].copy_from_slice(row);
+            five(out, [&wide[..w], &wide[1..], &wide[2..], &wide[3..], &wide[4..]]);
+        }
+        let mut out = vec![0.0; w * self.h];
+        for (y, out) in out.chunks_exact_mut(w).enumerate() {
+            five(out, std::array::from_fn(|k| &rows[(y + k) * w..(y + k + 1) * w]));
+        }
+        out
+    }
+
+    /// The wide glow, on a map of half the cells each way (a quarter of the work: what is this
+    /// soft has nothing finer in it), `w` cells wide: three boxes that spread the light as far as
+    /// three of `radius` cells on the whole map.
+    fn wide(&self) -> (Vec<f32>, usize) {
+        let (w, h) = (self.w.div_ceil(2), self.h.div_ceil(2));
+        let mut half = vec![0.0; w * h];
+        for (y, row) in self.energy.chunks_exact(self.w).enumerate() {
+            for (cell, pair) in half[y / 2 * w..][..w].iter_mut().zip(row.chunks(2)) {
+                *cell += pair.iter().sum::<f32>() / 4.0;
+            }
+        }
+        // (A box of 2r + 1 cells spreads by ((2r + 1)² - 1) / 12; halving and drawing the map
+        // spread it by the rest.)
+        let spread = |r: usize| (r * (r + 1)) as f32 / 3.0;
+        let mut left = (3.0 * spread((self.w.max(self.h) / 26).max(3)) - 0.9) / 4.0;
+        let mut scratch = vec![0.0; half.len()];
+        for pass in (1..=3).rev() {
+            let radius = (0..).take_while(|r| spread(*r) <= left / pass as f32 + 0.34 * spread(1)).last().unwrap_or(0);
+            left -= spread(radius);
+            Self::blur(&mut half, &mut scratch, w, radius, 1);
+        }
+        (half, w)
+    }
+
     /// The glow as a picture: premultiplied light with no alpha (it adds to what is under it).
-    fn image(&mut self, strength: f32) -> egui::ColorImage {
-        let colour = glow_colour(&theme());
-        let mut tight = self.energy.clone();
-        let mut scratch = vec![0.0; tight.len()];
-        Self::blur(&mut tight, &mut scratch, self.w, 1, 2);
-        Self::blur(&mut self.energy, &mut scratch, self.w, (self.w.max(self.h) / 26).max(3), 3);
-        let pixels = tight
-            .iter()
-            .zip(&self.energy)
-            .map(|(n, f)| {
-                let energy = (n * 1.15 + f * 2.6) * strength;
-                // 1 - exp(-energy) is at most energy. All three bytes are zero below this.
-                if energy <= 1.0 / 255.0 {
-                    return Color32::TRANSPARENT;
-                }
-                let [r, g, b] = colour(1.0 - (-energy).exp());
-                Color32::from_rgba_premultiplied((r * 255.0) as u8, (g * 255.0) as u8, (b * 255.0) as u8, 0)
-            })
-            .collect();
+    fn image(&self, strength: f32) -> egui::ColorImage {
+        let (tight, (wide, across)) = (self.tight(), self.wide());
+        let tones = GlowTones::of(&theme());
+        let down = wide.len() / across;
+        let mut pixels = Vec::with_capacity(self.w * self.h);
+        let mut row = vec![0.0; across + 2];
+        for (y, tight) in tight.chunks_exact(self.w).enumerate() {
+            // (Each cell lies a quarter of the way from the middle of its half cell to the next.)
+            let (near, far) = (y / 2, if y % 2 == 0 { (y / 2).saturating_sub(1) } else { (y / 2 + 1).min(down - 1) });
+            for ((cell, a), b) in row[1..].iter_mut().zip(&wide[near * across..][..across]).zip(&wide[far * across..][..across]) {
+                *cell = 0.75 * a + 0.25 * b;
+            }
+            (row[0], row[across + 1]) = (row[1], row[across]);
+            pixels.extend(tight.chunks(2).zip(row.windows(3)).flat_map(|(pair, w)| {
+                let soft = [0.75 * w[1] + 0.25 * w[0], 0.75 * w[1] + 0.25 * w[2]];
+                pair.iter().zip(soft).map(|(n, f)| tones.at((n * 1.15 + f * 2.6) * strength))
+            }));
+        }
         egui::ColorImage { size: [self.w, self.h], pixels }
     }
 
-    pub fn paint(mut self, p: &Painter, strength: f32) {
+    pub fn paint(self, p: &Painter, strength: f32) {
         if strength <= 0.0 || self.energy.iter().all(|e| *e <= 0.0) {
             return;
         }

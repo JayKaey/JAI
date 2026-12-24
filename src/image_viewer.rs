@@ -22,7 +22,7 @@
 use crate::intents::Intent;
 use crate::tools::{str_arg, ToolContext};
 use eframe::egui::ColorImage;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::hash::{Hash, Hasher};
@@ -831,7 +831,7 @@ fn wikipedia_url(query: &str, n: usize) -> String {
 /// image finding "much better"): the picture an encyclopaedia chose for the thing itself. A
 /// huge original comes as Wikimedia's 1280 px rendition.
 pub fn parse_wikipedia(v: &Value) -> Vec<Picture> {
-    static SIZE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"/\d+px-").expect("valid thumbnail size regex"));
+    static SIZE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"/\d+px-").expect("valid thumbnail size regex"));
     let Some(pages) = v["query"]["pages"].as_array() else { return Vec::new() };
     let mut found: Vec<(u64, Picture)> = pages
         .iter()
@@ -1538,10 +1538,6 @@ pub fn reroute_window(args: &Value) -> Option<(&'static str, Value)> {
 }
 
 // ------------------------------------------------------------------------- Sir's words ----
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid media regex")
-}
 
 /// "Show me a picture of the Eiffel Tower", "zeig mir Bilder von Tokio", "open my latest
 /// screenshot", "next picture", "save this picture"; then the cameras' and street view's own

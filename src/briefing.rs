@@ -12,7 +12,7 @@ use crate::reminders::Reminder;
 use crate::tools::ToolContext;
 use crate::webuntis_client::{Lesson, LessonStatus};
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, Timelike};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 use std::time::Duration;

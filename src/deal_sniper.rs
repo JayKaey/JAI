@@ -5,7 +5,7 @@
 use crate::features::{num_arg, show_window, spoken, str_arg};
 use crate::stark::StarkEvent;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use rusqlite::{params, Connection};
 use scraper::{Html, Selector};
 use serde_json::{json, Value};

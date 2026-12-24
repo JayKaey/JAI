@@ -6,7 +6,7 @@
 use crate::features::{safe_name, show_window, spoken, str_arg, user_folder};
 use crate::stark::StarkEvent;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 use tracing::{info, warn};

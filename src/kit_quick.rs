@@ -8,15 +8,11 @@
 
 use crate::kit::say;
 use chrono::{Duration, Local, Months, NaiveDate, NaiveTime, Utc};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
 pub const TOOL: &str = "quick_helper";
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("quick helper pattern")
-}
 
 /// A number in digits or in words, English and German.
 const N: &str = r"\d+|[a-zäöüß]+";

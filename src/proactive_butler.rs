@@ -17,7 +17,7 @@
 use crate::dynamic_popups::PopupPayload;
 use crate::guardian::{Anomaly, Kind, Offer};
 use chrono::{Local, NaiveDate, NaiveDateTime, Timelike};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Seek, SeekFrom};

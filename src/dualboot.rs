@@ -14,7 +14,7 @@
 
 use crate::dualboot_disk::{self as disk, Disk, Facts, Job, GIB, NEEDS};
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};

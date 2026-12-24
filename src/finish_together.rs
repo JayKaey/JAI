@@ -3,7 +3,7 @@
 use crate::day_plan::{self, Item, Kind};
 use crate::kit::say;
 use chrono::{Duration, Local, NaiveDateTime, NaiveTime, TimeZone};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::Instant;

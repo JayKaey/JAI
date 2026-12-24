@@ -13,7 +13,7 @@
 
 use crate::kit::say;
 use chrono::{Datelike, Duration as Days, NaiveDate, NaiveTime};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -24,10 +24,6 @@ pub const HOMEWORK_DONE: &str = "homework_done";
 
 /// His points: key = when he said them, value = {subject, points}.
 pub const GRADES: &str = "grades";
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid school phrase")
-}
 
 const SUBJECT: &str = r"(?P<s>[\p{L}][\p{L} ]{1,30}?)";
 

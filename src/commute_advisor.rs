@@ -192,8 +192,8 @@ pub fn is_tool(name: &str) -> bool {
 
 // ---------------------------------------------------------------------- what to wear ----
 
-static WEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"^(?:do\s+i\s+need|should\s+i\s+(?:take|bring|wear)|will\s+i\s+need)\s+(?:a\s+|an\s+|my\s+)?(?P<item>jacket|coat|umbrella|brolly|raincoat|rain\s+jacket|scarf|gloves|hoodie|sweater|jumper)(?:\s+(?P<when>today|tomorrow))?$|^what\s+should\s+i\s+wear(?:\s+(?P<when2>today|tomorrow))?$|^brauche\s+ich\s+(?:eine\s+|einen\s+|meine\s+|meinen\s+)?(?P<item_de>jacke|regenjacke|schirm|regenschirm|mantel|schal|handschuhe)(?:\s+(?P<when_de>heute|morgen))?$|^was\s+(?:soll|sollte)\s+ich\s+(?:heute\s+|morgen\s+)?anziehen$").expect("wear pattern")
+static WEAR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(r"^(?:do\s+i\s+need|should\s+i\s+(?:take|bring|wear)|will\s+i\s+need)\s+(?:a\s+|an\s+|my\s+)?(?P<item>jacket|coat|umbrella|brolly|raincoat|rain\s+jacket|scarf|gloves|hoodie|sweater|jumper)(?:\s+(?P<when>today|tomorrow))?$|^what\s+should\s+i\s+wear(?:\s+(?P<when2>today|tomorrow))?$|^brauche\s+ich\s+(?:eine\s+|einen\s+|meine\s+|meinen\s+)?(?P<item_de>jacke|regenjacke|schirm|regenschirm|mantel|schal|handschuhe)(?:\s+(?P<when_de>heute|morgen))?$|^was\s+(?:soll|sollte)\s+ich\s+(?:heute\s+|morgen\s+)?anziehen$").expect("wear pattern")
 });
 
 /// "Do I need a jacket?", "should I take an umbrella tomorrow", "was soll ich anziehen":

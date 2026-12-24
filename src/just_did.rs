@@ -15,14 +15,10 @@
 //! (then "it" is that block, as it always was: `hud_dock::touch`), and a question changes
 //! nothing. With nothing recent behind it, an "it" stays what it was.
 
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid phrase")
-}
 
 /// How long "it" means what he just switched.
 pub const MEANT_FOR: Duration = Duration::from_secs(75);

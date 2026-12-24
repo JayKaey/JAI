@@ -6,7 +6,7 @@
 
 use crate::kit::say;
 use chrono::{Duration as Days, Local, NaiveDate, NaiveDateTime, Timelike};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::collections::BTreeSet;
 use std::sync::LazyLock;
@@ -19,10 +19,6 @@ const CARD: &str = "habits";
 const USUAL_FROM: usize = 3;
 /// A nudge comes within this many minutes after the usual time, not at midnight.
 const NUDGE_WINDOW: u32 = 180;
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("a habit phrase")
-}
 
 /// Habit name, then the phrases (cleaned: no "a", "my", "some" …) that mean it.
 const ALIASES: &[(&str, &[&str])] = &[

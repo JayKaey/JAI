@@ -14,7 +14,7 @@ use crate::tools::{bool_arg, str_arg, ToolContext};
 use crate::web_connector::WebConnector;
 use crate::webuntis_client::{self, Auth, WebUntis};
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::{Arc, LazyLock};

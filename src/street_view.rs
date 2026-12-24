@@ -16,7 +16,7 @@
 
 use crate::image_viewer::{offline, pixels};
 use crate::tools::{bool_arg, str_arg, ToolContext};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -643,10 +643,6 @@ async fn locate(tools: &ToolContext, place: &str) -> Result<(f64, f64, String), 
 }
 
 // ------------------------------------------------------------------------- Sir's words ----
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid street view regex")
-}
 
 const SV: &str = r"(?:street ?view|street[- ]level(?: view| photos?| imagery| images?)?|straßenansicht|strassenansicht)";
 

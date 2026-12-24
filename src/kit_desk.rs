@@ -8,15 +8,11 @@
 
 use crate::kit::say;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::path::PathBuf;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid desk phrase")
-}
 
 static COLOUR: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:what|which)\s+colou?r\s+(?:is|s)\s+(?:this|that|it|here|(?:under|at)\s+(?:my|the)\s+(?:mouse|cursor|pointer))$|^whats\s+(?:this|that)\s+colou?r$|^(?:pick|grab|copy|get)\s+(?:this|that|the)\s+colou?r(?:\s+under\s+(?:my|the)\s+(?:mouse|cursor|pointer))?$|^(?:welche|was\s+für\s+eine)\s+farbe\s+(?:ist|hat)\s+(?:das|dies|hier|unter\s+(?:der|meiner)\s+maus)$")

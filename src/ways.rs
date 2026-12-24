@@ -18,7 +18,7 @@
 //! `PEOPLE`), an idea needs its subject's own noun, and what is vague on its own ("that's
 //! enough", "the rest") means an order only while the thing it is about is going on.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::LazyLock;
 

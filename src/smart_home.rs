@@ -2,7 +2,7 @@
 //! An order can name a selection, never an address, token or service.
 
 use crate::vault::{Vault, TOKEN};
-use regex::Regex;
+use crate::pattern::Regex;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

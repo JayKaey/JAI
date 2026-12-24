@@ -28,7 +28,7 @@
 //! scripted session neither reads nor writes it. Every rewrite is logged as `[EAR]`.
 
 use crate::intent_engine::{sound_key, sound_similarity};
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 

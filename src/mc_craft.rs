@@ -1,6 +1,6 @@
 //! Exact crafting recipes in the newest installed Java client. No downloads or game process access.
 use crate::mc_assets::{jars, Zip};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::Value;
 use std::sync::LazyLock;
 

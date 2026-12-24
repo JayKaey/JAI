@@ -62,7 +62,7 @@ fn noise(n: usize) -> Vec<f32> {
 }
 
 fn encoder(dir: &Path) -> Result<Session> {
-    session(&dir.join("fp16/ref_encoder.onnx"), 2)
+    session(dir, "fp16/ref_encoder.onnx", 2)
 }
 pub(super) fn reference(dir: &Path, clips: &[Vec<f32>]) -> Result<Vec<f32>> {
     let mut net = encoder(dir)?;
@@ -83,7 +83,7 @@ pub(super) struct Converter {
 
 impl Converter {
     pub(super) fn open(dir: &Path, threads: usize) -> Result<Self> {
-        Ok(Self { encoder: encoder(dir)?, model: session(&dir.join("fp16/converter.onnx"), threads)? })
+        Ok(Self { encoder: encoder(dir)?, model: session(dir, "fp16/converter.onnx", threads)? })
     }
 
     pub(super) fn convert(&mut self, source: &[f32], target: &[f32]) -> Result<Vec<f32>> {

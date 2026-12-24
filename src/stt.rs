@@ -1508,7 +1508,7 @@ fn collapse_stutters(text: &str) -> String {
 /// also ordinary English ("post", "pass", "on mute") are only corrected when they are the whole
 /// command.
 pub fn normalize_stt_transcript(text: &str) -> String {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     static ANYWHERE: LazyLock<Vec<(Regex, &'static str)>> = LazyLock::new(|| {
         [

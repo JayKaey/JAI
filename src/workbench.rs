@@ -18,7 +18,7 @@
 use crate::features::{spoken, str_arg};
 use crate::integration_router::{Mode, Route};
 use crate::tools::{ToolContext, ToolOutcome};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::path::Path;
 use std::sync::LazyLock;
@@ -300,10 +300,6 @@ fn show(tools: &ToolContext, id: &str, title: &str, said: &str, width: f32, heig
 }
 
 // ------------------------------------------------------------------------- voice routes ----
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("valid workbench route")
-}
 
 fn verbatim(tool: &'static str, args: Value) -> Option<Route> {
     Some(Route { tool, args, mode: Mode::Verbatim })

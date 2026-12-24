@@ -3,12 +3,8 @@
 //! "what's 15 percent of 240", "wie viel ist 12 mal 17", "square root of 2", "convert 5 miles to
 //! km", "100 Fahrenheit in Celsius", "how many grams in 3 pounds".
 
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use std::sync::LazyLock;
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid calc regex")
-}
 
 // ------------------------------------------------------------------------- evaluator ----
 

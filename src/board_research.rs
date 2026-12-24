@@ -17,7 +17,7 @@ use crate::hud_board::{self, Bar, Block, BlockKind, Note, Report, ResearchStatus
 use crate::jai_voice_dsp::Earcon;
 use crate::tools::ToolContext;
 use futures_util::stream::{self, StreamExt};
-use regex::Regex;
+use crate::pattern::Regex;
 use reqwest::{Client, Url};
 use serde_json::{json, Value};
 use std::collections::HashSet;

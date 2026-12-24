@@ -304,8 +304,8 @@ const ROLES: &[(&str, &[(&str, &str)])] = &[
 
 /// "The music app", "die Musik-App", "my chat app", "den Messenger", "my editor", "the code
 /// editor". ("The chat" and "the editor" alone may be his own blocks: not these.)
-static ROLE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"(?i)\b(?:the|my|die|den|der|meine?n?)\s+(?:(?P<music>music|musik)[\s-]?(?:app|player|programm)|(?P<chat>chat[\s-]?(?:app|programm)|messaging\s+app|messenger)|(?P<editor>code\s+editor|editor[\s-]?(?:app|programm))|(?P<my_editor>editor))\b").expect("role pattern")
+static ROLE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(r"(?i)\b(?:the|my|die|den|der|meine?n?)\s+(?:(?P<music>music|musik)[\s-]?(?:app|player|programm)|(?P<chat>chat[\s-]?(?:app|programm)|messaging\s+app|messenger)|(?P<editor>code\s+editor|editor[\s-]?(?:app|programm))|(?P<my_editor>editor))\b").expect("role pattern")
 });
 
 /// Which app plays `role` given the processes running now (lower case, no ".exe").

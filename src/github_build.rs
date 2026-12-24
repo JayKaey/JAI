@@ -7,15 +7,11 @@
 use crate::github_files::{files, is_program, is_script, plain, runnable};
 use crate::github_find::Project;
 use crate::github_install::{detail, output, share, step};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::LazyLock;
 use std::time::Duration;
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a build pattern")
-}
 
 // ------------------------------------------------------------------------------ commands ----
 

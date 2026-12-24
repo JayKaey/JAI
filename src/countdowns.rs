@@ -6,16 +6,12 @@
 
 use crate::kit::say;
 use chrono::NaiveDate;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
 const KIND: &str = "countdowns";
 const CARD: &str = "countdowns";
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a countdown phrase")
-}
 
 static SET: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:start|set(?:\s+up)?|make|add|create)\s+a\s+)?count\s*down\s+(?:to|until|till|for)\s+(?P<what>.+?)(?:\s+(?:on|which\s+is\s+on|is\s+on|at)\s+(?P<date>.+))?$|^(?:zähle?|zähl)\s+(?:die\s+tage\s+)?(?:runter\s+)?bis\s+(?:zu\s+|zum\s+|zur\s+)?(?P<what2>.+?)(?:\s+am\s+(?P<date2>.+))?$|^countdown\s+(?:bis|für)\s+(?:zu\s+|zum\s+|zur\s+)?(?P<what3>.+?)(?:\s+am\s+(?P<date3>.+))?$")

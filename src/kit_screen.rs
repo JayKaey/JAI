@@ -9,7 +9,7 @@
 
 use crate::kit::say;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 
@@ -20,10 +20,6 @@ use crate::kde::blocking as off_thread;
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid phrase")
 }
 
 // -------------------------------------------------------------------------- brightness ----

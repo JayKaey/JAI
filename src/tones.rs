@@ -6,7 +6,7 @@
 
 use crate::kit::say;
 use crate::kit_quick::{num, NUMBER};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::f32::consts::TAU;
 use std::sync::{LazyLock, Mutex, MutexGuard};
@@ -345,10 +345,6 @@ pub fn run(args: &Value) -> Result<String, String> {
         }
         other => Err(format!("tones has no action '{other}' (metronome, morse, decode, intervals, status, stop).")),
     }
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a tones phrase")
 }
 
 /// "A metronome at 120", "faster", "say SOS in Morse", "what does dot dot dot mean", "eight

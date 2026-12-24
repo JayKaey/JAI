@@ -164,6 +164,7 @@ mod lyric_sound;
 mod lyric_clock;
 mod lyric_ear;
 mod object_sizes;
+mod pattern;
 mod pc_audio;
 mod pc_settings;
 mod desktop_backdrop;

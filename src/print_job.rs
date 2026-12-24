@@ -1,7 +1,7 @@
 //! Slicer estimates and a local stock card per filament. Read comments only.
 //! A quote never consumes filament. Only an explicit measurement updates a spool.
 use crate::{kit, printing::Sheet};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::io::{Read, Seek, SeekFrom};
 use std::sync::LazyLock;

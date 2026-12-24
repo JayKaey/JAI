@@ -129,7 +129,7 @@ fn warning_of(what: &str) -> Option<&'static str> {
     if matches!(what.trim_start_matches("my ").trim_start_matches("the "), "" | "pc" | "computer" | "system" | "hardware" | "everything" | "anything") {
         return Some("all");
     }
-    WARNINGS.iter().find(|(_, words)| regex::Regex::new(&format!(r"\b(?:{words})\b")).is_ok_and(|re| re.is_match(what))).map(|(word, _)| *word)
+    WARNINGS.iter().find(|(_, words)| crate::pattern::Regex::new(&format!(r"\b(?:{words})\b")).is_ok_and(|re| re.is_match(what))).map(|(word, _)| *word)
 }
 
 /// "Stop warning me about memory", "turn off the RAM notifications", "warn me about memory
@@ -138,20 +138,20 @@ pub fn command(s: &str) -> Option<Value> {
     use std::sync::LazyLock;
     const NOTICES: &str = r"(?:warnings?|notifications?|alerts?|notices?|warnungen|benachrichtigungen|meldungen)";
     const THE: &str = r"(?:(?:all\s+)?(?:the|your|those|these|deine|die)\s+|all\s+|alle\s+)?";
-    static OFF: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(&format!(
+    static OFF: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(&format!(
             r"^(?:please\s+)?(?:(?:stop|quit)\s+(?:warning|notifying|alerting|telling)\s+me|(?:don t|dont|do not|never)\s+(?:warn|notify|alert|tell)\s+me)(?:\s+(?:about|when|if|of|that)\s+(?P<a>.+?))?(?:\s+(?:anymore|any more))?$|^(?:please\s+)?(?:turn off|switch off|disable|mute|silence|stop|no more)\s+{THE}(?:(?P<b>.+?)\s+)?{NOTICES}$|^(?:please\s+)?(?:turn|switch)\s+{THE}(?:(?P<c>.+?)\s+)?{NOTICES}\s+off$"
         ))
         .expect("warnings off")
     });
-    static ON: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(&format!(
+    static ON: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(&format!(
             r"^(?:please\s+)?(?:warn|notify|alert)\s+me\s+(?:about|when|if|of)\s+(?P<a>.+?)\s+again$|^(?:please\s+)?(?:turn on|switch on|enable|unmute)\s+{THE}(?:(?P<b>.+?)\s+)?{NOTICES}(?:\s+again)?$|^(?:please\s+)?(?:turn|switch)\s+{THE}(?:(?P<c>.+?)\s+)?{NOTICES}\s+(?:back\s+)?on(?:\s+again)?$"
         ))
         .expect("warnings on")
     });
-    static STATUS: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"^(?:which|what)\s+(?:warnings|notifications|alerts)\s+(?:are|do you have)\s+(?:on|off|switched on|switched off|active|muted)$|^what\s+do\s+you\s+warn\s+me\s+about$").expect("warnings status"));
+    static STATUS: LazyLock<crate::pattern::Regex> =
+        LazyLock::new(|| crate::pattern::Regex::new(r"^(?:which|what)\s+(?:warnings|notifications|alerts)\s+(?:are|do you have)\s+(?:on|off|switched on|switched off|active|muted)$|^what\s+do\s+you\s+warn\s+me\s+about$").expect("warnings status"));
     let s = s.trim().trim_end_matches(['?', '.', '!']);
     if STATUS.is_match(s) {
         return Some(json!({"action": "status"}));

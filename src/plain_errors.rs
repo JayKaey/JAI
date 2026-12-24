@@ -2,7 +2,7 @@
 //! answered HTTP 503 Service Unavailable", "close_application needs 'app_name'."); what Sir hears
 //! says what it means for him and, where there is one, what helps.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::LazyLock;
 
 static HTTP_STATUS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:\bhttp(?:\s+(?:status|error))?|\bstatus(?:\s+code)?)[\s:]*([1-5]\d\d)\b").expect("valid regex"));

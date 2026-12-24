@@ -48,8 +48,8 @@ fn clean(s: &str) -> Option<String> {
 /// "AC/DC - Highway to Hell" → ("AC/DC", "Highway to Hell"); "01 - Back in Black" and
 /// "01. Back in Black" lose their track number; "2 Unlimited - No Limit" keeps its artist.
 pub fn from_file_name(path: &Path) -> (String, String) {
-    static NUMBER: std::sync::LazyLock<regex::Regex> =
-        std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:\d{1,3}\s*[.\-)]\s+|\d{2}\s+)").expect("valid track number regex"));
+    static NUMBER: std::sync::LazyLock<crate::pattern::Regex> =
+        std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"^(?:\d{1,3}\s*[.\-)]\s+|\d{2}\s+)").expect("valid track number regex"));
     let stem = path.file_stem().map(|s| s.to_string_lossy().to_string()).unwrap_or_default().replace('_', " ");
     let base = NUMBER.replace(stem.trim(), "").trim().to_string();
     let base = if base.is_empty() { stem.trim().to_string() } else { base };

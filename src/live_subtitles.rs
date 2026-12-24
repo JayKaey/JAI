@@ -249,7 +249,7 @@ fn bar_top(place: Place, top: f32, bottom: f32, height: f32) -> f32 {
 /// "Subtitles to the top", "put the subtitles on monitor 2", "subtitles follow my window",
 /// "where are the subtitles": the kit's phrases for the bar's place.
 pub fn place_command(s: &str) -> Option<serde_json::Value> {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     const BAR: &str = r"(?:the\s+|die\s+)?(?:subtitles?|captions?|subtitle\s+bar|untertitel)";
     static WHERE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(r"^(?:(?:put|move|show|place|set|have|schieb|schiebe|setz|setze|zeig)\s+)?{BAR}\s+(?:(?:to|at|on|in|nach|in\s+die|in\s+der)\s+)?(?:the\s+)?(?P<place>top|bottom|middle|centre|center|oben|unten|mitte)(?:\s+of\s+(?:the|my)\s+screen)?$")).expect("valid regex"));

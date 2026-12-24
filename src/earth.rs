@@ -4785,8 +4785,8 @@ pub fn show_plane(plane: &crate::flight_track::Plane, label: &str, keep: bool, t
 /// building in the world", "die größte Stadt Deutschlands" (Sir, 2026-11-22: JAI should guess
 /// what is meant). The language model names it before the map looks for it.
 pub fn describes_a_place(words: &str) -> bool {
-    static DESCRIBED: LazyLock<regex::Regex> = LazyLock::new(|| {
-        regex::Regex::new(concat!(
+    static DESCRIBED: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+        crate::pattern::Regex::new(concat!(
             r"\b(?:capital|hauptstadt|birthplace|geburtsort|headquarters|hauptsitz)\s+(?:of|von|der|des|city)\b|\bhauptstadt\s+\w+s$",
             r"|\b(?:largest|biggest|tallest|highest|deepest|longest|oldest|smallest|busiest|coldest|hottest|most\s+\w+|famous|größte|grösste|groesste|höchste|hoechste|tiefste|längste|laengste|älteste|aelteste|kleinste|berühmteste)\b.*\b(?:city|cities|town|country|state|mountain|volcano|river|lake|island|building|tower|bridge|desert|ocean|sea|waterfall|airport|stadium|stadt|städte|berg|fluss|insel|gebäude|turm|brücke|wüste|flughafen)\b",
             r"|\bwhere\s+.+\s+(?:was|were|is|are)\s+(?:born|built|made|founded|invented|signed)\b",

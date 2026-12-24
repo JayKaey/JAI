@@ -5,7 +5,7 @@
 
 use crate::widgets::WidgetEngine;
 use chrono::{DateTime, Datelike, Duration as ChronoDuration, Local, NaiveTime, TimeZone, Timelike};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -15,10 +15,6 @@ use tokio::sync::broadcast;
 use tracing::{info, warn};
 
 const WIDGET_ID: &str = "reminders";
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid reminder regex")
-}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Reminder {

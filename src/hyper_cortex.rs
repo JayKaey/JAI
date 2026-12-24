@@ -22,7 +22,7 @@
 use crate::crash_guard::lock;
 use crate::intent_engine::{self, ReasoningGear, ReflexContext};
 use crate::tools::{ToolContext, ToolOutcome};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::Value;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};

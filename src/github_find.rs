@@ -6,17 +6,13 @@
 
 use crate::github_files::{plain, Asset, Release};
 use crate::github_install::step;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::Value;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 /// Below this many stars a project he found by himself is nearly unknown: he asks first.
 const KNOWN: u64 = 100;
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a GitHub pattern")
-}
 
 /// A project as GitHub describes it.
 #[derive(Debug, Clone, Default, PartialEq)]

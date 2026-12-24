@@ -12,7 +12,7 @@
 //! * Its triggers are matched before the model on every later turn, and a correction replaces
 //!   the definition (version + 1, the correction kept) — so the fix is permanent.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};

@@ -12,7 +12,7 @@ use crate::itslearning_bw_sso::{APP_REDIRECT, CLIENT_ID};
 use crate::pim_config::{LmsSettings, PimConfig, LMS};
 use crate::web_connector::{cookie_client, err_chain, host_of, normalize_url, resolve};
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone, Utc};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::Value;
 use std::sync::{Arc, LazyLock};
 use std::time::{Duration, Instant};

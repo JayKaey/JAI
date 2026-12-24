@@ -8,17 +8,13 @@
 //! seconds; what is due then waits in two queues the app empties (`due_alerts`, `due_orders`).
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::{LazyLock, Mutex};
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("games regex")
 }
 
 static ALERTS: Mutex<Vec<String>> = Mutex::new(Vec::new());

@@ -8,7 +8,7 @@
 use crate::chess_engine::{square_name, square_of, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{own_sets, BOARDS, MOVES, SETS};
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard};

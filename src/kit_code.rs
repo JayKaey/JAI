@@ -8,15 +8,11 @@
 //! The project is VS Code's last active folder (its own `storage.json`).
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid code phrase")
-}
 
 static STATUS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:how(?:'s|s| s| is) my (?:project|code|repo)(?: doing)?|(?:show|give) me (?:my |the )?(?:project|repo|git) (?:status|summary)|what(?:'s|s| s| is| have i) (?:changed|done) in my (?:project|repo)(?: today)?|wie steht (?:mein|das) projekt|was hat sich in meinem projekt geändert)$")

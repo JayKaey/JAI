@@ -13,7 +13,7 @@
 
 use crate::lifecycle::{self, Restart, Signal};
 use crate::tools::str_arg;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

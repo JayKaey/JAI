@@ -3,7 +3,7 @@
 //! extremely fast"): one short request to the language model with nothing else in it (no
 //! tools, no history, no prompt of his), the translation shown, said and put on the clipboard.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::LazyLock;
 
 /// The language a word names, in English: "japanese", "Japanisch", "ins Englische" → its name.

@@ -669,18 +669,18 @@ fn contains_word(haystack: &str, needle: &str) -> bool {
     false
 }
 
-static SEND_THAT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(
+static SEND_THAT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(
         r"(?i)^(?:jai[,\s]+)?(?:please\s+|bitte\s+)?(?:send|forward|share|text|schick|schicke|leite)\s+(that|this|it|das|es|the message|that message|the summary|the result|the info|that info|those|these|my homework|the homework|the schedule|my schedule)\s+(?:to\s+|an\s+)?(.+?)\s+(?:on|via|over|through|per|über|bei|in)\s+whats\s?app(?:\s+weiter)?[.!]?$",
     )
     .expect("valid send-that regex")
 });
-static SEND_HIM_THAT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:send|text|schick|schicke)\s+(him|her|them|ihm|ihr)\s+(that|this|it|das|es)\s+(?:on|via|over|per|über)\s+whats\s?app[.!]?$")
+static SEND_HIM_THAT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:send|text|schick|schicke)\s+(him|her|them|ihm|ihr)\s+(that|this|it|das|es)\s+(?:on|via|over|per|über)\s+whats\s?app[.!]?$")
         .expect("valid send-him-that regex")
 });
-static REPLY_THAT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:reply|respond|answer|write back|text back)\s+(?:to\s+)?(?:him|her|them|the sender)(?:\s+on\s+whats\s?app)?\s*(?:that|saying|with|:)\s+(.+?)[.!]?$")
+static REPLY_THAT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:reply|respond|answer|write back|text back)\s+(?:to\s+)?(?:him|her|them|the sender)(?:\s+on\s+whats\s?app)?\s*(?:that|saying|with|:)\s+(.+?)[.!]?$")
         .expect("valid reply regex")
 });
 

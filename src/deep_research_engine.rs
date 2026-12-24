@@ -18,7 +18,7 @@
 use crate::features::{safe_name, spoken, str_arg, user_folder};
 use crate::stark::StarkEvent;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use reqwest::Url;
 use rusqlite::{params, Connection, OptionalExtension};
 use scraper::{ElementRef, Html, Node, Selector};

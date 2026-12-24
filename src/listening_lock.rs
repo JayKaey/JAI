@@ -15,7 +15,7 @@
 //! tell JAI not to listen then the subtitles should [not] show except if I explicitly tell it
 //! to"): `may_show_heard` is asked by everything that writes heard words on the HUD.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};

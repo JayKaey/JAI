@@ -5,7 +5,7 @@
 //! minute, and Sir's "yes" carries it out through the same order Sir would say himself.
 
 use chrono::{Duration as Span, Local, NaiveDateTime, NaiveTime, Timelike};
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 

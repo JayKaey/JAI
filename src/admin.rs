@@ -17,7 +17,7 @@
 
 use crate::accounts::{self, Account};
 use crate::config::ConfigStore;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex, MutexGuard, OnceLock};

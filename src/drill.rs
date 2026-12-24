@@ -8,7 +8,7 @@
 
 use crate::kit::say;
 use crate::kit_quick::{num, NUMBER};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -105,10 +105,6 @@ static SESSION: Mutex<Option<Session>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a drill phrase")
 }
 
 // ------------------------------------------------------------------------- the questions ----

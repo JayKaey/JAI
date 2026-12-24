@@ -309,7 +309,7 @@ impl WakeWordMatcher {
 /// or "z" where the "J" was, and the same vowel ("They", "Day", "Tay", "Chay", "Shay"). Seen in
 /// Sir's voice on 2026-11-12: "They" eleven times, "Day" once.
 pub fn accent_form(word: &str) -> bool {
-    static FORM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"^(?:th|d|t|ch|sh|tsch|dsch|z|dz)(?:ay|ey|ai|ei|ae|aye)$").expect("the accent forms"));
+    static FORM: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"^(?:th|d|t|ch|sh|tsch|dsch|z|dz)(?:ay|ey|ai|ei|ae|aye)$").expect("the accent forms"));
     FORM.is_match(word)
 }
 
@@ -424,7 +424,7 @@ pub fn canon(text: &str) -> String {
     let text = &drop_echo(text);
     static BUILT_IN: std::sync::LazyLock<WakeWordMatcher> = std::sync::LazyLock::new(|| WakeWordMatcher::new(&[], 0.8));
     // Spelt with its stops it is one word wherever it stands ("close J.A.I." → "close JAI").
-    static SPELT: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?i)\bJ\.\s?A\.\s?I\b\.?").expect("the spelt name"));
+    static SPELT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\bJ\.\s?A\.\s?I\b\.?").expect("the spelt name"));
     let text = SPELT.replace_all(text, |c: &regex::Captures| if c[0].ends_with('.') && text[c.get(0).map_or(0, |m| m.end())..].trim().is_empty() { format!("{NAME}.") } else { NAME.to_string() });
     let text = text.as_ref();
     let (m, named_in_order) = BUILT_IN.locate(text);

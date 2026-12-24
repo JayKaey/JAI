@@ -9,17 +9,13 @@
 
 use crate::kit::say;
 use chrono::{Datelike, Duration as Days, NaiveDate};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::time::Duration;
 
 pub const TOOL: &str = "dev_helper";
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a valid developer phrase")
-}
 
 const WHEN: &str = r"today|yesterday|this week|heute|gestern|diese woche";
 static STANDUP: LazyLock<Regex> = LazyLock::new(|| {

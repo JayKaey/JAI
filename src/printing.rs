@@ -1,7 +1,7 @@
 //! Centauri 2 print desk. Model checks and slicing estimates are separate.
 //! There is no printer connection or path for running G-code.
 use crate::{features::user_folder, mesh_io, print_check, print_job};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::fs::File;
 use std::io::{Read, Write};

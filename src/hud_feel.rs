@@ -6,7 +6,7 @@
 //! does lives in its own module.
 
 use chrono::{NaiveDateTime, Timelike};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{LazyLock, Mutex};

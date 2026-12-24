@@ -15,7 +15,7 @@ use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
 use cpal::{FromSample, SampleFormat, SizedSample};
 use ort::session::Session;
 use ort::value::Tensor;
-use regex::Regex;
+use crate::pattern::Regex;
 use ringbuf::{HeapConsumer, HeapProducer, HeapRb};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};

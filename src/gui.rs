@@ -1466,7 +1466,7 @@ fn pace_by_the_screen(ctx: &egui::Context) {
 fn pace(viewport: ViewportId) {
     static DREW: Mutex<(i64, Vec<ViewportId>)> = Mutex::new((0, Vec::new()));
     let mut drew = lock(&DREW);
-    let (refresh, next) = rounds();
+    let (refresh, next, each) = rounds();
     if drew.0 != refresh {
         *drew = (refresh, Vec::new());
     }
@@ -1475,6 +1475,41 @@ fn pace(viewport: ViewportId) {
         *drew = (rounds().0, Vec::new());
     }
     drew.1.push(viewport);
+    let mut began = lock(&BEGAN);
+    let (now, last) = (Instant::now(), began.iter().find(|(window, _)| *window == viewport).map(|(_, at)| *at));
+    began.retain(|(window, at)| *window != viewport && at.elapsed() < Duration::from_secs(5));
+    began.push((viewport, own_refresh(last, now, each)));
+}
+
+/// When the refresh began in which each window last drew, by a train of its own (`own_refresh`).
+static BEGAN: Mutex<Vec<(ViewportId, Instant)>> = Mutex::new(Vec::new());
+
+/// The refresh a window draws in `now`, `each` apart from the one it drew in `last`: a train of its
+/// own. (At rest, a frame in every third refresh, the X server counts by a timer of its own between
+/// the compositor's frames, and by that count a third of his frames came a refresh early.)
+fn own_refresh(last: Option<Instant>, now: Instant, each: Duration) -> Instant {
+    let ago = last.map_or(Duration::ZERO, |at| now.saturating_duration_since(at));
+    now - Duration::from_nanos((ago.as_nanos() % each.as_nanos().max(1)) as u64)
+}
+
+/// The wait to ask egui for, so that `viewport` draws `fps` times a second: every second, third …
+/// refresh of the screen. (egui takes a sixtieth of a second off every wait. Until 2026-12-24
+/// sixty frames a second asked for no wait at all, and at rest he drew all his monitors at every
+/// refresh of a 180 Hz screen: 72 % of a processor core.)
+fn frame_wait(viewport: ViewportId, fps: f32) -> Duration {
+    let ago = lock(&BEGAN).iter().find(|(window, _)| *window == viewport).map_or(Duration::ZERO, |(_, began)| began.elapsed());
+    match until_due(ago, rounds().2, fps) {
+        Some(wait) => wait + Duration::from_secs_f32(1.0 / 60.0),
+        None => Duration::from_secs_f32(1.0 / fps),
+    }
+}
+
+/// How long until what drew in the refresh that began `ago` is due again at `fps`, the refreshes
+/// `each` apart: just inside one of them, so its frames come evenly, and never fewer than asked
+/// for. None: in the very next one, which `pace` waits for.
+fn until_due(ago: Duration, each: Duration, fps: f32) -> Option<Duration> {
+    let every = (1.0 / (fps * each.as_secs_f32()) + 0.1) as u32;
+    (every > 1).then(|| (each * every + each / 8).saturating_sub(ago).max(Duration::from_millis(1)))
 }
 
 /// The window in which Sir holds a button of the mouse down.
@@ -1491,13 +1526,13 @@ fn note_held(held: &mut Option<ViewportId>, here: ViewportId, down: bool) {
 /// wants the card and the compositor more than his rings do (Sir, 2026-12-10: "really laggy").
 /// But for what he has in his hand: at that pace the orb trailed the mouse by a tenth of a
 /// second (Sir, 2026-12-23: "it has a huge delay").
-fn rounds() -> (i64, Duration) {
+fn rounds() -> (i64, Duration, Duration) {
     if !crate::call_mode::in_call() || lock(&HELD).is_some() {
         return refresh_times();
     }
     let each = CALL_FRAME.as_micros() as i64;
     let now = crate::PROCESS_START.elapsed().as_micros() as i64;
-    (now / each, Duration::from_micros((each - now % each) as u64))
+    (now / each, Duration::from_micros((each - now % each) as u64), CALL_FRAME)
 }
 
 const CALL_FRAME: Duration = Duration::from_millis(33);
@@ -1542,13 +1577,14 @@ fn paint_all_waiting(msg: *const std::ffi::c_void) -> bool {
     false
 }
 
-/// When the screen last refreshed (a performance-counter time) and how long until it refreshes
-/// next, from DWM's own clock (`screen_clock`).
+/// When the screen last refreshed (a performance-counter time), how long until it refreshes
+/// next and how far apart its refreshes are, from DWM's own clock (`screen_clock`).
 #[cfg(windows)]
-fn refresh_times() -> (i64, Duration) {
+fn refresh_times() -> (i64, Duration, Duration) {
     let (now, vblank, period, hz) = screen_clock();
     let last = last_refresh(now, vblank, period);
-    (last, Duration::from_secs_f64((last + period - now) as f64 / hz as f64))
+    let time = |ticks: i64| Duration::from_secs_f64(ticks as f64 / hz as f64);
+    (last, time(last + period - now), time(period))
 }
 
 /// On Linux the same from the screen's own refreshes under his board, as the X server counts them
@@ -1558,24 +1594,25 @@ fn refresh_times() -> (i64, Duration) {
 /// frame of his came a refresh late and the next two in one.) While the party lyrics show, those
 /// of their window count, at its monitor's rate.
 #[cfg(not(windows))]
-fn refresh_times() -> (i64, Duration) {
+fn refresh_times() -> (i64, Duration, Duration) {
     let board = || (SHARED.hwnd.load(Ordering::Acquire), 1e6 / f64::from(display_hz().clamp(30.0, 500.0)));
     let (under, rate) = party_view::refreshes_under().unwrap_or_else(board);
     refresh_by(crate::x11::now_us() as f64, crate::x11::refreshes(under, rate), rate)
 }
 
-/// The number of the refresh at or before `now` and the time until the next one (microseconds):
-/// on from the last one the X server `counted` while they come `rate` apart, else in a train
-/// of that rate. (A covered or resting board's refreshes are not the screen's: XWayland counts
-/// those by a timer of its own.)
+/// The number of the refresh at or before `now`, the time until the next one and between two
+/// (microseconds): on from the last one the X server `counted` while they come `rate` apart, else
+/// in a train of that rate. (A covered or resting board's refreshes are not the screen's:
+/// XWayland counts those by a timer of its own.)
 #[cfg(not(windows))]
-fn refresh_by(now: f64, counted: Option<(u64, u64, f64)>, rate: f64) -> (i64, Duration) {
+fn refresh_by(now: f64, counted: Option<(u64, u64, f64)>, rate: f64) -> (i64, Duration, Duration) {
     let (first, phase, period) = match counted {
         Some((number, at, each)) if (each / rate - 1.0).abs() < 0.1 && now - (at as f64) < 1e6 => (number as i64, at as f64, each),
         _ => (0, 0.0, rate),
     };
     let n = ((now - phase) / period).floor();
-    (first + n as i64, Duration::from_nanos((((n + 1.0) * period + phase - now) * 1e3).max(0.0) as u64))
+    let time = |us: f64| Duration::from_nanos((us * 1e3).max(0.0) as u64);
+    (first + n as i64, time((n + 1.0) * period + phase - now), time(rate))
 }
 
 /// The refresh at or before `now` in the train of `period` through DWM's `vblank`, which may
@@ -4062,6 +4099,8 @@ struct HudApp {
     emblem: Core,
     /// While a game covers the board, its small window advances the emblem on its own.
     game_orb: Option<Arc<Mutex<GameOrb>>>,
+    /// The corner orb draws by itself (`GameOrb`): the board under his windows rests meanwhile.
+    orb_alone: bool,
     /// What that orb left when the board took over again: Sir's voice round it, his click on it.
     orb_left: (f32, OrbClick),
     /// The board of blocks (textures).
@@ -4667,6 +4706,7 @@ impl HudApp {
             confirm_delete_skill: None,
             emblem: Core::new(crate::holo_core::resolve(inputs)),
             game_orb: None,
+            orb_alone: false,
             orb_left: (0.0, OrbClick::Nothing),
             board: crate::hud_board::BoardView::default(),
             core: crate::holo_mind::MindView::default(),
@@ -4739,7 +4779,7 @@ impl HudApp {
 
     /// The board has no visible emblem to animate. A game's orb draws independently.
     fn emblem_unseen(&self) -> bool {
-        crate::wallpaper::out_of_sight() && (self.corner_orb.is_home() || crate::wallpaper::game_covers_emblem())
+        crate::wallpaper::out_of_sight() && (self.corner_orb.is_home() || self.orb_alone || crate::wallpaper::game_covers_emblem())
     }
 
     /// He as the desktop's background (`wallpaper`), always: the board's window is handed to the
@@ -5359,9 +5399,6 @@ impl HudApp {
             let lines_top = if frame.dock < 0.5 { crate::hud_lines::top_under(frame.centre, frame.radius) + vec2(0.0, self.clock_room(iface, frame.rest)) } else { pos2(screen.center().x, screen.bottom() - TELEMETRY_H - 110.0) };
             // The music's spectrum is the core's own voice ring (when Sir's voice is not there).
             self.emblem_music = music && frame.dock < 0.5 && self.voice_rim < 0.05;
-            if let Some(next) = music_frame(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_on_screen(), crate::party_lyrics::is_on()) {
-                ctx.request_repaint_after(next);
-            }
             // Under it: the line being sung (lyrics on), else what plays.
             let lyric = crate::hud_feel::lyric_line()
                 .or_else(|| (crate::hud_feel::lyrics() && crate::music_lyrics::none_found()).then(|| "no synced lyrics for this song".to_string()))
@@ -6965,6 +7002,8 @@ impl HudApp {
         // frames while it is out, the pointer over the desktop for one with every move.)
         // (Behind J.A.I.OS's shell nobody ever sees the board: at rest it draws as beside a game.)
         let fps = if self.as_background() { background_fps(fps, active, self.emblem_unseen(), crate::hud_feel::game_in_front() || self.behind_shell) } else { fps };
+        // (The music's spectrum on the emblem keeps him turning, whoever is at the PC.)
+        let fps = fps.max(music_fps(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_on_screen(), crate::party_lyrics::is_on()));
         let beside_game = crate::hud_feel::game_on_screen() && !pointer;
         let fps = if beside_game { fps.min(BESIDE_GAME_FPS) } else { fps };
         // (In a call no more frames than `rounds` lets him draw.)
@@ -6973,13 +7012,11 @@ impl HudApp {
         // beside the lyrics: every frame of the board takes a refresh from them. Only Sir's own
         // drag on the board does.)
         let paced = board_steps_back() && !pointer;
-        let fps = if paced { fps.min(1.0 / BOARD_PAUSE.as_secs_f32()) } else { fps };
+        let fps = if paced { fps.min(BESIDE_GAME_FPS) } else { fps };
         if paced && crate::party_lyrics::is_on() {
             note_pace_beside_party(ctx);
         }
-        // (egui takes a sixtieth of a second off every wait: beside a game it is put back, or
-        // thirty frames a second were sixty.)
-        let next = Duration::from_secs_f32(1.0 / fps + if beside_game { 1.0 / 60.0 } else { 0.0 });
+        let next = frame_wait(ViewportId::ROOT, fps);
         ctx.request_repaint_after(next);
         board_due_in(next);
     }
@@ -6992,8 +7029,8 @@ pub const MAX_FPS: f32 = 180.0;
 /// independently once it reaches its corner.
 const BOARD_PAUSE: Duration = Duration::from_millis(50);
 
-/// The most frames a second he draws while a game is on one of the screens and he is seen beside
-/// it (`BOARD_PAUSE`, less the sixtieth of a second egui takes off).
+/// The most frames a second he draws beside a game or the party lyrics while he is seen
+/// (`BOARD_PAUSE`, less the sixtieth of a second egui takes off).
 const BESIDE_GAME_FPS: f32 = 30.0;
 
 /// How long what moves or happens on the board waits for its next frame while the card is needed
@@ -7044,23 +7081,28 @@ fn note_pace_beside_party(ctx: &egui::Context) {
     }
 }
 
-/// When the music's spectrum on the emblem wants its next frame: never while nobody sees the
-/// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60 a second, half
-/// of that beside a game or the party lyrics (`party`).
-fn music_frame(music: bool, unseen: bool, gaming: bool, party: bool) -> Option<Duration> {
-    (music && !unseen).then(|| if party || gaming { BOARD_PAUSE } else { Duration::from_millis(16) })
+/// The frames a second the music's spectrum on the emblem wants: none while nobody sees the
+/// emblem (`unseen`: windows or a game cover all of it, the orb at home), else 60, half of that
+/// beside a game or the party lyrics (`party`).
+fn music_fps(music: bool, unseen: bool, gaming: bool, party: bool) -> f32 {
+    match (music && !unseen, gaming || party) {
+        (false, _) => 0.0,
+        (true, true) => BESIDE_GAME_FPS,
+        (true, false) => 60.0,
+    }
 }
 
-/// When the corner orb, out, wants the board's next frame: every one while it flies; as smoothly
-/// as the board itself while he listens, thinks, speaks or a search turns its ring (`lively`: at
-/// twenty frames a second its rings went round in steps); as the board at rest while it only
-/// waits or a timer fills its ring; `aside` a game or the party lyrics, a few frames, lively or
-/// not (egui takes 16 ms off every wait: speaking, it drew at every refresh beside the lyrics).
-fn orb_pace(resting: bool, lively: bool, aside: bool) -> Duration {
-    if resting && aside {
-        return BOARD_PAUSE;
+/// The frames a second the corner orb, out, is drawn with: every refresh while it flies; as
+/// smoothly as the emblem while it rests (at twenty frames a second its rings went round in
+/// steps); `aside` a game or the party lyrics, half of that; a few where it only waits or a timer
+/// fills its ring while nobody is at the PC (`lively`: he listens, thinks, speaks or searches).
+fn orb_fps(resting: bool, lively: bool, aside: bool, unwatched: bool) -> f32 {
+    match (resting, aside) {
+        (false, _) => MAX_FPS,
+        (true, _) if unwatched && !lively => UNSEEN_FPS,
+        (true, true) => BESIDE_GAME_FPS,
+        (true, false) => 60.0,
     }
-    Duration::from_millis(if !resting { 8 } else if lively { 16 } else { 33 })
 }
 
 /// The frames a second he draws for nobody (covered, hidden, or no key or pointer for two
@@ -10133,14 +10175,6 @@ fn canvas_drift(ctx: &egui::Context, home: Rect) -> Vec2 {
     vec2(ctx.animate_value_with_time(id.with(0), want.x, 0.6), ctx.animate_value_with_time(id.with(1), want.y, 0.6)).round()
 }
 
-/// The obsidian canvas: `#020408` with a radial vignette of the theme's colour in the centre
-/// (fading to black at the edges) and the 28 px dot matrix at 6 %.
-/// Whether the dot at `offset` from the canvas's own origin (the drift taken out) is one of the
-/// "+" marks: whole grid steps, so a mark stays on its dot as the canvas drifts.
-fn is_cross(offset: Vec2) -> bool {
-    let step = |v: f32| ((v - DOT_SPACING / 2.0) / DOT_SPACING).round() as i64;
-    step(offset.x).rem_euclid(CROSS_EVERY) == 0 && step(offset.y).rem_euclid(CROSS_EVERY) == 0
-}
 
 /// Where the core stands, how large it is at rest, how far it is docked (0-1) and how loud
 /// JAI's voice is (0-1); the HUD says so every frame. It is the origin of the
@@ -10247,28 +10281,78 @@ pub(crate) fn paint_canvas_in(ctx: &egui::Context, media: &[(usize, Rect)]) {
         }
     }
     light.paint(&painter);
-    let mut dots = egui::Mesh::default();
-    let (dot, cross) = (a(ink, DOT_ALPHA), a(ink, CROSS_ALPHA));
-    let centre = home.center() + drift;
-    let mut y = rect.top() + DOT_SPACING / 2.0 + drift.y.rem_euclid(DOT_SPACING) - DOT_SPACING;
-    while y < rect.bottom() {
-        let mut x = rect.left() + DOT_SPACING / 2.0 + drift.x.rem_euclid(DOT_SPACING) - DOT_SPACING;
-        while x < rect.right() {
-            let at = centre + (pos2(x, y) - centre) * zoom;
-            let at = pos2(at.x.round(), at.y.round());
-            let fade = (blocks.iter().map(|(b, _)| b.distance_to_pos(at)).fold(f32::INFINITY, f32::min) / 48.0).clamp(0.0, 1.0);
-            if fade > 0.0 && is_cross(pos2(x, y) - rect.left_top() - drift) {
-                for arm in [vec2(2.0 * CROSS_ARM + 1.0, 1.0), vec2(1.0, 2.0 * CROSS_ARM + 1.0)] {
-                    dots.add_colored_rect(Rect::from_center_size(at + vec2(0.5, 0.5), arm), cross.gamma_multiply(fade));
-                }
-            } else if fade > 0.0 {
-                dots.add_colored_rect(Rect::from_min_size(at, vec2(1.0, 1.0)), dot.gamma_multiply(fade));
+    let blocks: Vec<Rect> = blocks.into_iter().map(|(block, _)| block).collect();
+    painter.add(dot_table(&painter, rect, drift, (home.center() + drift, zoom), &blocks));
+}
+
+/// The dot matrix over `rect`, moved by `drift` and scaled about a point (`scaled`), fading out
+/// before each of `blocks`: strips of one picture of 4 x 4 dots that repeats, a strip for each row
+/// and only as high as its marks. (A square of light for every dot was 20,600 of them across
+/// three monitors, two megabytes built and handed to the card with every frame, until 2026-12-24.)
+fn dot_table(painter: &egui::Painter, rect: Rect, drift: Vec2, scaled: (Pos2, f32), blocks: &[Rect]) -> Shape {
+    const TILE: f32 = DOT_SPACING * CROSS_EVERY as f32;
+    const FADE: f32 = 48.0;
+    let ink = crate::holo::theme().ink();
+    let (ctx, key) = (painter.ctx(), egui::Id::new("jai_dot_tile"));
+    let kept = ctx.data(|d| d.get_temp::<(Color32, egui::TextureHandle)>(key));
+    let tile = kept.filter(|(colour, _)| *colour == ink).map(|(_, tile)| tile).unwrap_or_else(|| {
+        let tile = ctx.load_texture("jai_dot_tile", dot_tile(ink), egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST });
+        ctx.data_mut(|d| d.insert_temp(key, (ink, tile.clone())));
+        tile
+    });
+    let place = |p: Pos2| scaled.0 + (p - scaled.0) * scaled.1;
+    let back = |drift: f32| drift.rem_euclid(TILE) - TILE;
+    let corner = rect.left_top() + vec2(back(drift.x), back(drift.y));
+    let uv = |p: Pos2| ((p - corner) / TILE).to_pos2();
+    let along = |from: f32, to: f32| ((to - from) / DOT_SPACING).ceil() as usize;
+    let (rows, dots) = (along(corner.y, rect.bottom()), along(corner.x, rect.right()));
+    let mut mesh = egui::Mesh::with_texture(tile.id());
+    for row in 0..rows {
+        let y = corner.y + (row as f32 + 0.5) * DOT_SPACING;
+        let arm = if row % CROSS_EVERY as usize == 0 { CROSS_ARM } else { 0.0 };
+        let mut lay = |dots: std::ops::Range<usize>, share: f32| {
+            if dots.is_empty() || share <= 0.0 {
+                return;
             }
-            x += DOT_SPACING;
+            let x = |dot: usize| corner.x + dot as f32 * DOT_SPACING;
+            let (from, to) = (pos2(x(dots.start), y - arm), pos2(x(dots.end), y + 1.0 + arm));
+            mesh.add_rect_with_uv(Rect::from_min_max(place(from), place(to)), Rect::from_min_max(uv(from), uv(to)), Color32::WHITE.gamma_multiply(share));
+        };
+        let near = blocks.iter().any(|block| block.expand(FADE).y_range().contains(place(pos2(corner.x, y)).y));
+        let mut from = 0;
+        for dot in if near { 0..dots } else { 0..0 } {
+            let at = place(pos2(corner.x + (dot as f32 + 0.5) * DOT_SPACING, y));
+            let share = blocks.iter().map(|block| block.distance_to_pos(at)).fold(f32::INFINITY, f32::min) / FADE;
+            if share < 1.0 {
+                lay(from..dot, 1.0);
+                lay(dot..dot + 1, share);
+                from = dot + 1;
+            }
         }
-        y += DOT_SPACING;
+        lay(from..dots, 1.0);
     }
-    painter.add(Shape::mesh(dots));
+    Shape::mesh(mesh)
+}
+
+/// The square of dots that repeats across the canvas, a point to a pixel: the first of them is
+/// the "+" mark.
+fn dot_tile(ink: Color32) -> egui::ColorImage {
+    use crate::holo::a;
+    let (step, arm) = (DOT_SPACING as usize, CROSS_ARM as usize);
+    let side = step * CROSS_EVERY as usize;
+    let mut image = egui::ColorImage::new([side, side], Color32::TRANSPARENT);
+    for y in (step / 2..side).step_by(step) {
+        for x in (step / 2..side).step_by(step) {
+            image[(x, y)] = a(ink, DOT_ALPHA);
+        }
+    }
+    let (at, cross) = (step / 2, a(ink, CROSS_ALPHA));
+    for k in at - arm..=at + arm {
+        (image[(k, at)], image[(at, k)]) = (cross, cross);
+    }
+    // (Its two strokes lie over each other in the middle.)
+    image[(at, at)] = a(ink, 1.0 - (1.0 - CROSS_ALPHA) * (1.0 - CROSS_ALPHA));
+    image
 }
 
 impl eframe::App for HudApp {
@@ -10736,6 +10820,7 @@ impl HudApp {
     /// a click opens the console, a double click brings the board back.
     fn corner_orb_frame(&mut self, ctx: &egui::Context, m: &HudModel, iface: &InterfaceSettings, feed: crate::holo_core::Feed, monitors: &[crate::monitors::Monitor], game_only: bool) {
         use crate::wallpaper::{OrbFrame, OrbPhase, Standing};
+        self.orb_alone = false;
         let (centre, radius, rest) = self.emblem_spot;
         // (In orb mode the floating orb stands out in front already: this one stays home. Nor
         // does it come out when Sir switched it off.)
@@ -10946,11 +11031,15 @@ impl HudApp {
             question: crate::ask_first::pending().map(|(question, _)| question),
             choices: crate::did_you_mean::current().map(|offer| offer.choices.into_iter().map(|c| c.label).collect()).unwrap_or_default(),
         };
-        // Beside a game just its small surface repaints with the voice, not the entire hidden
-        // desktop along with it; what he does with it is carried out in the board's next frame.
+        // While windows or a game cover the emblem just its small surface repaints with the voice,
+        // not the entire hidden desktop along with it (until 2026-12-24 only beside a game: he
+        // drew all his monitors for the orb while the processor thought of the answer); what Sir
+        // does with it is carried out in the board's next frame.
         let mut did = OrbClick::Nothing;
-        let alone = resting && beside_game && iface.animations && crate::wallpaper::game_covers_emblem();
-        if alone {
+        let aside = beside_game || crate::party_lyrics::is_on();
+        let fps = orb_fps(resting || beside_game, talking || progress == Some(None), aside, nobody_watching());
+        self.orb_alone = resting && iface.animations && crate::wallpaper::out_of_sight();
+        if self.orb_alone {
             let (rim, left) = std::mem::replace(&mut self.orb_left, (0.0, OrbClick::Nothing));
             did = left;
             let orb = Arc::new(Mutex::new(GameOrb { core: self.emblem.clone(), meter: self.reactor, rim: iface.voice_rim.then_some(rim), did: OrbClick::Nothing, last: now }));
@@ -10967,7 +11056,7 @@ impl HudApp {
                     ctx.request_repaint_of(ViewportId::ROOT);
                 }
                 crate::live_shots::tick(ctx);
-                ctx.request_repaint_after(BOARD_PAUSE);
+                ctx.request_repaint_after(frame_wait(viewport, fps));
             });
             ctx.request_repaint_of(viewport);
         } else {
@@ -11006,9 +11095,9 @@ impl HudApp {
         if !matches!(did, OrbClick::Nothing | OrbClick::Menu | OrbClick::Drag | OrbClick::Wheel(_)) {
             self.orb_menu = None;
         }
-        // (The board draws on while it is out: `orb_pace`. Where the orb draws by itself, only to
+        // (The board draws on while it is out: `orb_fps`. Where the orb draws by itself, only to
         // follow him to another monitor and to close it promptly after the quiet period.)
-        let next = if alone { Duration::from_millis(250) } else { orb_pace(resting || beside_game, talking || progress == Some(None), beside_game || crate::party_lyrics::is_on()) };
+        let next = if self.orb_alone { Duration::from_millis(250) } else { frame_wait(ViewportId::ROOT, fps) };
         ctx.request_repaint_after(next);
         board_due_in(next);
     }
@@ -11042,8 +11131,8 @@ mod tests {
         assert_eq!(last_refresh(1_050, 900, 100), 1_000);
         assert_eq!(last_refresh(1_050, 1_100, 100), 1_000, "DWM's refresh just ahead");
         assert_eq!(last_refresh(1_050, 9_100, 100), 1_000);
-        let (last, next) = refresh_times();
-        assert!(last > 0 && next <= Duration::from_millis(50), "{next:?}");
+        let (last, next, each) = refresh_times();
+        assert!(last > 0 && next <= each && each <= Duration::from_millis(50), "{next:?} of {each:?}");
     }
 
     /// On Linux the pace counts on from the X server's refreshes under the board while they come
@@ -11055,18 +11144,46 @@ mod tests {
     fn the_refreshes_are_counted_on_from_the_x_servers() {
         let rate = 1e6 / 180.0;
         let us = |d: Duration| d.as_secs_f64() * 1e6;
-        let (n, next) = refresh_by(12_000.0, Some((500, 10_000, rate)), rate);
-        assert!(n == 500 && (us(next) - 3_555.6).abs() < 1.0, "{n} {next:?}");
-        let (n, next) = refresh_by(16_000.0, Some((501, 15_556, rate)), rate);
+        let (n, next, each) = refresh_by(12_000.0, Some((500, 10_000, rate)), rate);
+        assert!(n == 500 && (us(next) - 3_555.6).abs() < 1.0 && (us(each) - rate).abs() < 1.0, "{n} {next:?} {each:?}");
+        let (n, next, _) = refresh_by(16_000.0, Some((501, 15_556, rate)), rate);
         assert!(n == 501 && (us(next) - 5_111.6).abs() < 1.0, "the next one counted: {n} {next:?}");
-        let (n, next) = refresh_by(16_000.0, Some((500, 10_000, rate)), rate);
+        let (n, next, _) = refresh_by(16_000.0, Some((500, 10_000, rate)), rate);
         assert!(n == 501 && (us(next) - 5_111.1).abs() < 1.0, "the next one not yet counted: {n} {next:?}");
+        let (.., each) = refresh_by(16_000.0, Some((500, 10_000, 1.08 * rate)), rate);
+        assert!((us(each) - rate).abs() < 1.0, "a count that is off is no new rate: {each:?}");
         for counted in [Some((7, 10_000, 16_667.0)), Some((500, 10_000, rate)), None] {
-            let (n, next) = refresh_by(2_001_000.0, counted, rate);
+            let (n, next, _) = refresh_by(2_001_000.0, counted, rate);
             assert!(n == 360 && (us(next) - 4_555.6).abs() < 1.0, "off the rate, long ago or none: {n} {next:?}");
         }
-        let (n, next) = refresh_by(16_000.0, Some((7, 10_000, 16_667.0)), rate);
+        let (n, next, _) = refresh_by(16_000.0, Some((7, 10_000, 16_667.0)), rate);
         assert!(n == 2 && (us(next) - 666.7).abs() < 1.0, "XWayland's own timer is no refresh: {n} {next:?}");
+    }
+
+    /// At rest he draws in every third refresh of a 180 Hz screen, each time at the same place in
+    /// it, however long the frame took; at every one of a 60 or 75 Hz screen, as `pace` has it.
+    #[test]
+    fn at_rest_the_board_draws_on_every_third_refresh_of_a_fast_screen() {
+        let ms = |ms: f32| Duration::from_secs_f32(ms / 1000.0);
+        let each = |hz: f32| Duration::from_secs_f32(1.0 / hz);
+        let near = |wait: Option<Duration>, due: f32| assert!(wait.is_some_and(|w| (w.as_secs_f32() * 1000.0 - due).abs() < 0.05), "{wait:?} instead of {due} ms");
+        near(until_due(ms(3.0), each(180.0), 60.0), 1000.0 / 60.0 + 0.69 - 3.0);
+        near(until_due(ms(9.0), each(179.94), 60.0), 1000.0 / 59.98 + 0.69 - 9.0);
+        near(until_due(ms(2.0), each(144.0), 60.0), 1000.0 / 72.0 + 0.87 - 2.0);
+        near(until_due(ms(2.0), each(180.0), UNSEEN_FPS), 500.0 + 0.69 - 2.0);
+        near(until_due(ms(400.0), each(180.0), 60.0), 1.0);
+        for (hz, fps) in [(60.0, 60.0), (75.0, 60.0), (180.0, 180.0), (100.0, 60.0)] {
+            assert_eq!(until_due(ms(3.0), each(hz), fps), None, "{fps} frames a second at {hz} Hz");
+        }
+        near(until_due(ms(3.0), each(60.0), BESIDE_GAME_FPS), 2000.0 / 60.0 + 2.08 - 3.0);
+        // (Woken a little late each time, his frames still come three refreshes apart.)
+        let (start, one) = (Instant::now(), each(180.0));
+        let (mut now, mut last) = (start, own_refresh(None, start, one));
+        for (n, late) in [0.1, 1.9, 0.0, 0.4, 3.0, 0.2].into_iter().enumerate() {
+            now += until_due(now - last, one, 60.0).unwrap() + ms(late);
+            last = own_refresh(Some(last), now, one);
+            assert_eq!(last - start, one * 3 * (n as u32 + 1), "frame {n}");
+        }
     }
 
     /// Probes (on monitor 2 for three seconds, never focused): how often windows draw that each
@@ -11969,6 +12086,42 @@ mod tests {
     /// "More realistic, a bit more rough": the finish is faint (it never hides what is under
     /// it), and the canvas glows in the theme's own colour.
     #[test]
+    fn the_dot_tiles_draw_every_dot_where_it_stands() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let ink = crate::holo::theme().ink();
+        let (rect, drift) = (Rect::from_min_size(Pos2::ZERO, vec2(400.0, 300.0)), vec2(-5.0, 7.0));
+        let block = Rect::from_min_size(pos2(200.0, 100.0), vec2(80.0, 60.0));
+        let mut drawn = Shape::Noop;
+        let _ = egui::Context::default().run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+            drawn = dot_table(&ctx.layer_painter(egui::LayerId::background()), rect, drift, (rect.center(), 1.0), &[block]);
+        });
+        let Shape::Mesh(mesh) = drawn else { panic!("the dots are one mesh") };
+        assert!(mesh.vertices.len() < 4 * 100, "a strip for every row, single dots only by the block: {}", mesh.vertices.len() / 4);
+        let tile = dot_tile(ink);
+        for (x, y) in (0..300).flat_map(|y| (0..400).map(move |x| (x, y))) {
+            let at = pos2(x as f32 + 0.5, y as f32 + 0.5);
+            let over: Vec<f32> = mesh.vertices.chunks_exact(4).filter(|v| Rect::from_min_max(v[0].pos, v[3].pos).contains(at)).map(|v| {
+                let uv = v[0].uv + (at - v[0].pos) / (v[3].pos - v[0].pos) * (v[3].uv - v[0].uv);
+                f32::from(tile[((uv.x * 96.0) as usize % 96, (uv.y * 96.0) as usize % 96)].a()) * f32::from(v[0].color.a()) / 255.0
+            }).collect();
+            assert!(over.len() < 2, "two strips over each other at {at:?}");
+            // (As they were drawn one by one: every 24 points from the drifted corner, each fourth a "+".)
+            let cell = |v: i32, drift: f32| ((v - drift as i32 - 12).rem_euclid(24) + 12) % 24 - 12;
+            let whole = |v: i32, drift: f32| (v - drift as i32 - 12 + 3).rem_euclid(96) < 7;
+            let (dx, dy) = (cell(x, drift.x), cell(y, drift.y));
+            let cross = whole(x, drift.x) && whole(y, drift.y) && (dx == 0 || dy == 0);
+            let share = (block.distance_to_pos(pos2((x - dx) as f32, (y - dy) as f32)) / 48.0).min(1.0);
+            let want = match (dx, dy) {
+                (0, 0) if cross => 0.36,
+                _ if cross => CROSS_ALPHA,
+                (0, 0) => DOT_ALPHA,
+                _ => 0.0,
+            } * 255.0 * share;
+            assert!((over.first().copied().unwrap_or(0.0) - want).abs() < 1.1, "at {x}, {y}: {over:?} instead of {want}");
+        }
+    }
+
+    #[test]
     fn the_display_finish_is_faint_and_the_canvas_takes_the_themes_colour() {
         let grain = grain_image();
         assert_eq!(grain.size, [GRAIN_TILE, GRAIN_TILE]);
@@ -12525,19 +12678,21 @@ mod tests {
         assert_eq!(background_fps(rest, false, false, true), 2.0, "at rest beside a game");
         assert_eq!(background_fps(60.0, true, false, true), 60.0, "spoken to beside a game, on a monitor the game is not on");
         // The music's spectrum asked for 25 frames a second behind a game that covered it.
-        assert_eq!(music_frame(true, true, true, false), None, "a game covers the emblem: no frames for its spectrum");
-        assert_eq!(music_frame(true, true, false, true), None, "a window covers it");
-        assert_eq!(music_frame(true, false, true, false), Some(BOARD_PAUSE));
-        assert_eq!(music_frame(true, false, false, false), Some(Duration::from_millis(16)));
-        assert_eq!(music_frame(true, false, false, true), Some(BOARD_PAUSE), "the party lyrics get the refreshes");
-        assert_eq!(music_frame(false, false, false, true), None);
+        assert_eq!(music_fps(true, true, true, false), 0.0, "a game covers the emblem: no frames for its spectrum");
+        assert_eq!(music_fps(true, true, false, true), 0.0, "a window covers it");
+        assert_eq!(music_fps(true, false, true, false), BESIDE_GAME_FPS);
+        assert_eq!(music_fps(true, false, false, false), 60.0);
+        assert_eq!(music_fps(true, false, false, true), BESIDE_GAME_FPS, "the party lyrics get the refreshes");
+        assert_eq!(music_fps(false, false, false, true), 0.0);
         // The corner orb: every frame in flight; beside a game or the party lyrics their pace,
         // also while he speaks; else smooth while lively.
-        assert_eq!(orb_pace(false, true, true), Duration::from_millis(8));
-        assert_eq!(orb_pace(true, true, true), Duration::from_millis(50), "speaking beside the party lyrics");
-        assert_eq!(orb_pace(true, false, true), Duration::from_millis(50));
-        assert_eq!(orb_pace(true, true, false), Duration::from_millis(16));
-        assert_eq!(orb_pace(true, false, false), Duration::from_millis(33));
+        assert_eq!(orb_fps(false, true, true, false), MAX_FPS);
+        assert_eq!(orb_fps(true, true, true, false), BESIDE_GAME_FPS, "speaking beside the party lyrics");
+        assert_eq!(orb_fps(true, false, true, false), BESIDE_GAME_FPS);
+        assert_eq!(orb_fps(true, true, false, false), 60.0);
+        assert_eq!(orb_fps(true, false, false, false), 60.0);
+        assert_eq!(orb_fps(true, false, false, true), UNSEEN_FPS, "a timer runs while Sir is away");
+        assert_eq!(orb_fps(true, true, false, true), 60.0, "he speaks to Sir across the room");
     }
 
     /// "Move yourself to my second monitor" as the desktop's background: his emblem's spot,

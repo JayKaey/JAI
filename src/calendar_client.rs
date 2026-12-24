@@ -21,7 +21,7 @@
 use crate::pim_config::CalendarSettings;
 use crate::web_connector::{err_chain, normalize_url, resolve};
 use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Utc, Weekday};
-use regex::Regex;
+use crate::pattern::Regex;
 use rusqlite::{params, Connection};
 use std::collections::{HashMap, HashSet};
 use std::path::Path;

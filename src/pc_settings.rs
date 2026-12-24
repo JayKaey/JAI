@@ -7,7 +7,7 @@
 //! A value is always one of the recipe's own (a word of its list, a number in its range) and every
 //! command is a list of arguments, never a shell line, so no sentence can add a command.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::path::{Path, PathBuf};

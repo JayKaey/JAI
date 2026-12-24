@@ -8,7 +8,7 @@
 
 use crate::kit::say;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};

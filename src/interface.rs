@@ -535,8 +535,8 @@ pub fn control_ack(args: &Value, now: &InterfaceSettings) -> String {
 
 // ------------------------------------------------------------ spoken layout commands ----
 
-static ORB_SIZE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-    regex::Regex::new(r"\b(orb|sphere|reactor|globe|kugel|3d core)\b.*?\b(bigger|larger|smaller|tinier|grow|shrink|größer|groesser|kleiner|(\d{2,3})\s*(?:%|percent|prozent))|\b(bigger|larger|smaller|enlarge|shrink|grow|vergrößere|verkleinere)\s+(?:the\s+|my\s+|your\s+|die\s+|den\s+)?(?:3d\s+)?(orb|sphere|reactor|globe|kugel)\b").expect("valid layout regex")
+static ORB_SIZE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+    crate::pattern::Regex::new(r"\b(orb|sphere|reactor|globe|kugel|3d core)\b.*?\b(bigger|larger|smaller|tinier|grow|shrink|größer|groesser|kleiner|(\d{2,3})\s*(?:%|percent|prozent))|\b(bigger|larger|smaller|enlarge|shrink|grow|vergrößere|verkleinere)\s+(?:the\s+|my\s+|your\s+|die\s+|den\s+)?(?:3d\s+)?(orb|sphere|reactor|globe|kugel)\b").expect("valid layout regex")
 });
 
 /// Spoken layout commands on the fast path (`s` = the intent parser's normalised sentence):

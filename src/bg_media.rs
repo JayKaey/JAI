@@ -450,22 +450,22 @@ pub fn apply(s: &mut InterfaceSettings, args: &Value, done: &mut Vec<String>, fa
 
 // ------------------------------------------------------------------------------- phrases ----
 
-static SET_VERB: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:set|use|make|put|change|show|play|load|take|nimm|nutze|setz|setze|stell|stelle|verwende|benutze|mach|zeig|spiel|spiele|lade)\b").expect("valid regex"));
-static BACKGROUND: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:background|wallpaper|backdrop|hintergrund\w*|slideshow|diashow)\b").expect("valid regex"));
+static SET_VERB: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:set|use|make|put|change|show|play|load|take|nimm|nutze|setz|setze|stell|stelle|verwende|benutze|mach|zeig|spiel|spiele|lade)\b").expect("valid regex"));
+static BACKGROUND: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:background|wallpaper|backdrop|hintergrund\w*|slideshow|diashow)\b").expect("valid regex"));
 /// "Remove the background" as the whole order: its media ("the background noise" is none of it).
-static BARE_REMOVE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"^(?:remove|clear|delete|reset|get rid of)\s+(?:the\s+|my\s+|your\s+)?(?:desktop\s+)?background$|^(?:entferne?|lösche?)\s+(?:den\s+|meinen\s+)?hintergrund$").expect("valid regex"));
-static QUOTED: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r#""([^"]+)"|'([^']{3,})'"#).expect("valid regex"));
-static PATH: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r#"(?i)((?:[a-z]:[\\/]|/)[^"]*?)(?:\s+(?:as|on|with|without|for|every|and|then|muted|auf|als|mit|ohne|alle|und)\b|\s*[.!?]?\s*$)"#).expect("valid regex")
+static BARE_REMOVE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"^(?:remove|clear|delete|reset|get rid of)\s+(?:the\s+|my\s+|your\s+)?(?:desktop\s+)?background$|^(?:entferne?|lösche?)\s+(?:den\s+|meinen\s+)?hintergrund$").expect("valid regex"));
+static QUOTED: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r#""([^"]+)"|'([^']{3,})'"#).expect("valid regex"));
+static PATH: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+    crate::pattern::Regex::new(r#"(?i)((?:[a-z]:[\\/]|/)[^"]*?)(?:\s+(?:as|on|with|without|for|every|and|then|muted|auf|als|mit|ohne|alle|und)\b|\s*[.!?]?\s*$)"#).expect("valid regex")
 });
-static FILE: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\b([\w-]+\.(?:png|jpe?g|webp|mp4|m4v|mov|mkv|webm|avi))\b").expect("valid regex"));
-static FOLDER: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?i)\b(?:my |meinem |meinen |dem |the )?(pictures|photos|videos|downloads|desktop|bilder|fotos|schreibtisch)(?:[ -](?:folder|ordner))?\b").expect("valid regex")
+static FILE: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b([\w-]+\.(?:png|jpe?g|webp|mp4|m4v|mov|mkv|webm|avi))\b").expect("valid regex"));
+static FOLDER: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+    crate::pattern::Regex::new(r"(?i)\b(?:my |meinem |meinen |dem |the )?(pictures|photos|videos|downloads|desktop|bilder|fotos|schreibtisch)(?:[ -](?:folder|ordner))?\b").expect("valid regex")
 });
-static MONITOR: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(r"(?i)\b(?:(?:on|auf|for|für)\s+(?:my |the |all |every |meinem |dem |den |allen )?(?:(first|second|third|primary|main|all|every|erste[nr]?|zweite[nr]?|dritte[nr]?|alle[nr]?)\s+)?(?:monitors?|screens?|displays?|bildschirm\w*)(?:\s+(\d))?)").expect("valid regex")
+static MONITOR: LazyLock<crate::pattern::Regex> = LazyLock::new(|| {
+    crate::pattern::Regex::new(r"(?i)\b(?:(?:on|auf|for|für)\s+(?:my |the |all |every |meinem |dem |den |allen )?(?:(first|second|third|primary|main|all|every|erste[nr]?|zweite[nr]?|dritte[nr]?|alle[nr]?)\s+)?(?:monitors?|screens?|displays?|bildschirm\w*)(?:\s+(\d))?)").expect("valid regex")
 });
-static EVERY: LazyLock<regex::Regex> = LazyLock::new(|| regex::Regex::new(r"(?i)\b(?:every|alle)\s+(\d+)\s*(seconds?|secs?|minutes?|mins?|sekunden?|minuten?)\b").expect("valid regex"));
+static EVERY: LazyLock<crate::pattern::Regex> = LazyLock::new(|| crate::pattern::Regex::new(r"(?i)\b(?:every|alle)\s+(\d+)\s*(seconds?|secs?|minutes?|mins?|sekunden?|minuten?)\b").expect("valid regex"));
 
 /// Spoken (or typed) orders for the background media → `configure_interface` arguments. Reads
 /// the sentence as said, because a path has no place in the normalised words.

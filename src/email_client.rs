@@ -6,7 +6,7 @@
 
 use crate::pim_config::EmailSettings;
 use mailparse::{DispositionType, MailHeaderMap, ParsedMail};
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};

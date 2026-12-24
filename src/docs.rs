@@ -10,7 +10,7 @@
 //! Nothing of it leaves the PC. A scripted session and the tests have no index (no database).
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::collections::{HashMap, HashSet};
@@ -28,10 +28,6 @@ static DB: Mutex<Option<String>> = Mutex::new(None);
 
 fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
     m.lock().unwrap_or_else(|e| e.into_inner())
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a document phrase")
 }
 
 /// Where the index is kept. Not called in a scripted session.

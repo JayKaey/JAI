@@ -5,7 +5,7 @@
 //! store.
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -13,10 +13,6 @@ pub const TOOL: &str = "desktop_notes";
 const KIND: &str = "desktop_notes";
 /// A note's card: this and its key.
 const CARD: &str = "note:";
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a desktop note phrase")
-}
 
 static PUT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:put|stick|pin|place|leave|write|make)\s+(?:me\s+)?(?:a\s+)?note\s+(?:on|onto|to)\s+(?:my|the)\s+(?:screen|desktop|monitor)(?:\s+(?:that\s+says|saying))?\s+(?P<text>.+)$|^(?:leg|kleb|pinn?e?|schreib|mach)\s+(?:mir\s+)?(?:eine\s+)?notiz\s+auf\s+(?:den\s+|meinen\s+)?(?:bildschirm|desktop)\s+(?P<text2>.+)$")

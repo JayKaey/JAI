@@ -16,7 +16,7 @@
 use crate::acoustic_radar::AcousticEvent;
 use ort::session::Session;
 use ort::value::Tensor;
-use regex::Regex;
+use crate::pattern::Regex;
 use std::collections::VecDeque;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};

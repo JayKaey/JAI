@@ -7,7 +7,7 @@
 //! `phrasings::route`), and never for what the model's turn looks up first.
 
 use crate::intents::Intent;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 

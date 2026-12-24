@@ -36,13 +36,48 @@ fn directory(cfg: &JaiConfig) -> PathBuf {
     Path::new(&cfg.kokoro_model_path).with_file_name("private_voice")
 }
 
-fn session(path: &Path, threads: usize) -> Result<Session> {
-    Ok(crate::config::lean(Session::builder(crate::config::ort_env()?)?)
+/// One of `MODELS` as it was downloaded, its weights too: a swapped file must never be executed.
+fn checked(dir: &Path, name: &str) -> Result<PathBuf> {
+    let mut known = false;
+    for &(file, size, hash) in MODELS.iter().filter(|m| m.0.trim_end_matches("_data") == name) {
+        let path = dir.join(file);
+        if path.metadata()?.len() != size || installer::sha256(&path)? != hash {
+            return Err(format!("{file} failed its integrity check").into());
+        }
+        known = true;
+    }
+    known.then(|| dir.join(name)).ok_or_else(|| format!("{name} is none of the voice's files").into())
+}
+
+fn session(dir: &Path, name: &str, threads: usize) -> Result<Session> {
+    let plain = Session::builder(crate::config::ort_env()?)?;
+    // The decoder takes hundreds of MB of scratch memory for a line: it keeps them from one step
+    // to the next, and `Engine::speak` has them given back once the line is done.
+    let builder = if name.contains("decoder") { plain.with_memory_pattern(false).unwrap_or_else(|e| e.recover()) } else { crate::config::lean(plain) };
+    Ok(builder
         .with_intra_threads(threads)
         .unwrap_or_else(|e| e.recover())
         .with_config_entry("session.force_spinning_stop", "1")
         .unwrap_or_else(|e| e.recover())
-        .commit_from_file(path)?)
+        // (Nothing runs side by side for this: the processor is one stream of work. It spares the
+        // decoder's thousands of steps being compared with each other for memory to share, four
+        // of the five seconds its opening took.)
+        .with_parallel_execution(true)
+        .unwrap_or_else(|e| e.recover())
+        .with_inter_threads(2)
+        .unwrap_or_else(|e| e.recover())
+        .with_config_entry("session.inter_op.allow_spinning", "0")
+        .unwrap_or_else(|e| e.recover())
+        .commit_from_file(checked(dir, name)?)?)
+}
+
+/// `a` and `b` at the same time: each opens a model of its own.
+fn both<A: Send, B>(a: impl FnOnce() -> Result<A> + Send, b: impl FnOnce() -> Result<B>) -> Result<(A, B)> {
+    std::thread::scope(|scope| {
+        let a = scope.spawn(|| a().map_err(|e| e.to_string()));
+        let b = b();
+        Ok((a.join().map_err(|_| "a model could not be opened")??, b?))
+    })
 }
 
 #[derive(Serialize, Deserialize)]
@@ -142,7 +177,7 @@ impl Voice {
         if !dir.join(PROFILE).is_file() {
             return None;
         }
-        match Self::open(&dir, cfg.tts_thread_count().clamp(1, 9)) {
+        match Self::open(&dir, cfg.tts_thread_count()) {
             Ok(voice) => {
                 info!("[VOICE] Private speech profile ready (local CPU). Mix {:?}", voice.mix());
                 Some(Box::new(voice))
@@ -163,13 +198,6 @@ impl Voice {
         if !profile.valid() {
             return Err("invalid voice profile".into());
         }
-        // Hash each private input once, at load. A swapped ONNX sidecar must never be executed.
-        for &(name, size, hash) in MODELS {
-            let path = dir.join(name);
-            if path.metadata()?.len() != size || installer::sha256(&path)? != hash {
-                return Err(format!("{name} failed its integrity check").into());
-            }
-        }
         let mut stamp = installer::sha256(&path)?;
         let mut lines = BTreeMap::new();
         let replies = dir.join("replies").join(&stamp[..16]);
@@ -187,8 +215,7 @@ impl Voice {
                 lines.insert(name, pcm);
             }
         }
-        let direct = nano::Engine::open(dir, threads)?;
-        let colour = colour::Converter::open(dir, threads)?;
+        let (colour, direct) = both(|| colour::Converter::open(dir, threads.min(9)), || nano::Engine::open(dir, threads, &profile.prompt))?;
         Ok(Self { direct, colour, profile, lines, stamp })
     }
 

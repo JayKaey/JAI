@@ -142,7 +142,7 @@ impl Mood {
 
     /// The mood of a clause, by its cue words and its end. "No errors" is no warning.
     pub fn of(clause: &str) -> Mood {
-        use regex::Regex;
+        use crate::pattern::Regex;
         use std::sync::LazyLock;
         static WARNING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:warning|careful|critical|danger|overheating|too hot|failed|battery (?:is )?low|achtung|vorsicht|warnung|kritisch|fehlgeschlagen)\b").expect("valid mood pattern"));
         static NO_HARM: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:no|nothing|never|without|kein|keine|nichts)\b[^.!?]{0,20}\b(?:warning|critical|danger|failed|warnung|kritisch|fehlgeschlagen)").expect("valid mood pattern"));

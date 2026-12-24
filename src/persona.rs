@@ -3,12 +3,9 @@
 //! log fragments ("Set background opacity lower.", "Opened Spotify.") and slang ("Welp"). The
 //! stream filter rewrites whole sentences before they reach the chat or the voice.
 
-use regex::{Captures, Regex};
+use crate::pattern::{re, Regex};
+use regex::Captures;
 use std::sync::LazyLock;
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid persona regex")
-}
 
 /// "Sir is" → "you are" … (verb forms after a third-person "Sir").
 const THIRD_TO_SECOND: &[(&str, &str)] = &[

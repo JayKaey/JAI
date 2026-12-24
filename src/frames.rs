@@ -12,7 +12,7 @@ use crate::diagnostics::ProcessUsage;
 use crate::kit::say;
 use crate::telemetry::SystemTelemetry;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -22,10 +22,6 @@ pub const TOOL: &str = "game_frames";
 const KEPT: usize = 10;
 /// The share of the processor (%) another program must take to be named.
 const HEAVY: f32 = 20.0;
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("frames regex")
-}
 
 static NOW: LazyLock<Regex> = LazyLock::new(|| {
     re(concat!(

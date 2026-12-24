@@ -17,7 +17,7 @@ use eframe::egui::{
     self, pos2, vec2, Align, Align2, Color32, Frame, Margin, Pos2, Rect, RichText, Rounding, Sense, Stroke, TextFormat, Ui, UiBuilder, Vec2,
     ViewportBuilder, ViewportClass, ViewportCommand, ViewportId,
 };
-use regex::Regex;
+use crate::pattern::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{HashMap, VecDeque};

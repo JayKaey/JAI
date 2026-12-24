@@ -6,7 +6,7 @@
 
 use crate::stark::StarkSystems;
 use crate::tools::ToolContext;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicUsize, Ordering};

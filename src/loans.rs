@@ -1,7 +1,7 @@
 //! Physical items out on loan, in either direction. A return must identify exactly one entry.
 use crate::kit;
 use chrono::Local;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 

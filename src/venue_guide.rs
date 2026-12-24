@@ -12,7 +12,7 @@
 //! the network steps live in `recommend` and `go_here`.
 
 use crate::tools::{str_arg, ToolContext};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use tracing::{info, warn};
@@ -42,10 +42,6 @@ pub fn definitions() -> Vec<Value> {
             }
         }
     })]
-}
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid venue regex")
 }
 
 /// "Where can I take my fiancée for …", "where should we go tonight", "any ideas where to take

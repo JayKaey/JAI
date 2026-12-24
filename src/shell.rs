@@ -1,7 +1,7 @@
 //! Non-blocking shell execution (PowerShell on Windows, Bash elsewhere) with a hard timeout,
 //! captured stdout/stderr, UTF-8 output and a guard against catastrophic commands.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::ffi::{OsStr, OsString};
 use std::path::Path;
 use std::sync::LazyLock;

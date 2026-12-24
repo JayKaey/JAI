@@ -1,7 +1,7 @@
 //! What a change of plans means for things currently happening here. Keep this
 //! separate from power, Away Mode, alarms, and calculations about tomorrow.
 use crate::{audio_mixer, focus_sounds, kit::say, music, party_lyrics, tools::ToolContext};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
@@ -17,10 +17,6 @@ pub fn definition() -> Value {
             "keep_audio":{"type":"boolean"}
         },"required":["action"]}
     }})
-}
-
-fn re(pattern: &str) -> Regex {
-    Regex::new(pattern).expect("a change of plans")
 }
 
 // A present decision, not a quoted phrase, a plan for later or an order for JAI to sleep.

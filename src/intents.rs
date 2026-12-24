@@ -4,7 +4,7 @@
 //! LLM with native tool calling.
 
 use crate::interface::{self, HudLayout, WindowCommand};
-use regex::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 
@@ -1470,10 +1470,6 @@ fn normalize(text: &str) -> String {
         }
     }
     s.trim().to_string()
-}
-
-fn re(p: &str) -> Regex {
-    Regex::new(p).expect("valid intent regex")
 }
 
 /// The fast path's normalisation (fillers, wake word, punctuation), for phrase tables elsewhere.
@@ -7206,6 +7202,8 @@ mod tests {
     /// Sir, 2026-11-26: "he should be able to delete, create and edit his protocols if I tell him to".
     #[test]
     fn protocols_are_made_changed_and_deleted_by_his_word() {
+        // (The triggers are the store's: without one, only what is made is known by name.)
+        let _store = crate::protocols::ProtocolStore::in_memory();
         let order = |action: &str, name: &str| json!({"action": action, "protocol_name": name});
         let with = |mut args: Value, key: &str, value: &str| {
             args[key] = json!(value);

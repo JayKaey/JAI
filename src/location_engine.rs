@@ -15,7 +15,7 @@ use crate::context_graph::{ContextGraph, GeoFix};
 use crate::stark::StarkEvent;
 use crate::tools::{str_arg, ToolContext};
 use chrono::{Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, Timelike};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
 use std::sync::{Arc, LazyLock, Mutex, RwLock};

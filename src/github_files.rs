@@ -5,7 +5,7 @@
 //! line's): `choose` reads the system, the processor and the kind out of each name, and takes the
 //! one with the fewest words that say it is something else.
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 

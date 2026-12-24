@@ -16,7 +16,7 @@
 //! 2. the `espeak-ng` CLI;
 //! 3. a small built-in lexicon + spelling rules (last resort, English rules only).
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::collections::HashMap;
 use std::ffi::{c_char, c_int, c_void, CStr, CString};
 use std::path::{Path, PathBuf};

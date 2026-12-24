@@ -3,7 +3,7 @@
 //! other screenshots, where "show my latest screenshot" finds it.
 
 use crate::kit::say;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 

@@ -14,7 +14,7 @@
 //! the right thing meanwhile, it is taken down at once (`dismiss`). Taking one runs that
 //! order as if he had said it (`pick`, `answer`).
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::collections::HashMap;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};

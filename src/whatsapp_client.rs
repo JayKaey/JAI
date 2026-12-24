@@ -20,7 +20,7 @@ use crate::config::WhatsAppSettings;
 use crate::context_graph::ArtifactKind;
 use crate::contacts;
 use crate::tools::{bool_arg, str_arg, ToolContext};
-use regex::Regex;
+use crate::pattern::Regex;
 use rusqlite::{params, Connection, OpenFlags};
 use serde::Serialize;
 use serde_json::{json, Value};

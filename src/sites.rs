@@ -244,8 +244,8 @@ async fn youtube_channel(name: &str) -> String {
     }
     // sp=EgIQAg%3D%3D: channels only.
     let search = format!("https://www.youtube.com/results?search_query={}&sp=EgIQAg%253D%253D", urlencoding::encode(name.trim()));
-    static CHANNEL: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r#""canonicalBaseUrl":"(/@[^"\\]+|/channel/[A-Za-z0-9_-]+)""#).expect("valid channel regex"));
+    static CHANNEL: LazyLock<crate::pattern::Regex> =
+        LazyLock::new(|| crate::pattern::Regex::new(r#""canonicalBaseUrl":"(/@[^"\\]+|/channel/[A-Za-z0-9_-]+)""#).expect("valid channel regex"));
     if let Ok(r) = get(search).await {
         if let Ok(body) = r.text().await {
             if let Some(c) = CHANNEL.captures(&body) {

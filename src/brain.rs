@@ -4467,7 +4467,7 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
     }
     // "Play a random song from my Focus playlist", "spiel ein zufälliges Lied aus meiner Focus
     // Playlist": one of its songs, chosen at random (`song_name` "random"), not its first.
-    static ANY_FROM: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+    static ANY_FROM: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(
         r"^(?:play|spiel|spiele|put on)\s+(?:me\s+|mir\s+)?(?:a|one|any|some|ein|einen|irgendein|irgendeinen)\s+(?:random\s+|zufälliges\s+|zufälligen\s+|beliebiges\s+)?(?:song|track|lied|titel)\s+(?:from|in|out of|off|aus|von)\s+(?:my\s+|meiner\s+|meine\s+|meinem\s+|der\s+|the\s+|mein\s+)?(?:playlist\s+)?(.+?)(?:\s+playlist)?$"
     ).expect("random entry expression"));
     if let Some(c) = ANY_FROM.captures(&normalized) {
@@ -4475,7 +4475,7 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
     }
     // "Play Back in Black from my playlist JaysRock in Sonora (without using search)",
     // "spiel Thunderstruck aus meiner Playlist Jays Rock": that playlist's own entry.
-    static FROM_PLAYLIST: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+    static FROM_PLAYLIST: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(
         r"^(?:play|spiel|spiele|put on)\s+(?:the song\s+|the track\s+|das lied\s+|den song\s+)?(.+?)\s+(?:from|in|out of|off|aus|von)\s+(?:my|meiner|meine|meinem|der|the|mein)?\s*playlist\s+(.+?)(?:\s+(?:on|in|auf|mit)\s+(spotify|sonora))?(?:\s+(?:without|ohne)\s+(?:(?:using|the|die|der|a)\s+)*(?:search|suche|searching|suchen))?$"
     ).expect("playlist entry expression"));
     if let Some(c) = FROM_PLAYLIST.captures(&normalized) {
@@ -4486,7 +4486,7 @@ fn precision_music_intent(text: &str) -> Option<Intent> {
         return Some(Intent::Tool { name: "control_music", args });
     }
     if let Some(intent @ Intent::Tool { name: "control_music", .. }) = intents::parse_as_said(text) { return Some(intent); }
-    static PLAY: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(
+    static PLAY: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(
         r"^(?:play|spiel|spiele|put on)\s+(?:the song\s+|the track\s+|das lied\s+)?(.+?)(?:\s+(?:on|auf|in)\s+(spotify|sonora))?$"
     ).expect("music request expression"));
     let captures = PLAY.captures(&normalized)?;
@@ -4560,8 +4560,8 @@ impl PseudoCallFilter {
 /// "get_calendar_schedule date_or_range=\"tomorrow\"", "tool_call: check_unread_emails",
 /// "check_school_schedule(target_date='friday')", "recall_memories {\"query\": \"x\"}".
 fn pseudo_call(body: &str, known: &std::collections::HashSet<String>) -> Option<Value> {
-    static PAIR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r#"(\w+)\s*[=:]\s*(?:"([^"]*)"|'([^']*)'|([^\s,)]+))"#).expect("valid pseudo-call argument regex")
+    static PAIR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r#"(\w+)\s*[=:]\s*(?:"([^"]*)"|'([^']*)'|([^\s,)]+))"#).expect("valid pseudo-call argument regex")
     });
     let b = body.trim();
     let b = ["tool_call:", "tool call:", "call:", "function:", "tool:", "calling"].iter().find_map(|p| b.strip_prefix(p)).unwrap_or(b).trim();

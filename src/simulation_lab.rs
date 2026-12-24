@@ -1314,7 +1314,7 @@ fn two_numbers(v: &Value) -> Option<(f64, f64)> {
     if let Some([a, b]) = v.as_array().map(Vec::as_slice) {
         return Some((a.as_f64()?, b.as_f64()?));
     }
-    static NUMBER: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"-?\d+(?:\.\d+)?").expect("valid number regex"));
+    static NUMBER: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"-?\d+(?:\.\d+)?").expect("valid number regex"));
     let text = v.as_str()?.replace('−', "-");
     let mut n = NUMBER.find_iter(&text).filter_map(|m| m.as_str().parse::<f64>().ok());
     Some((n.next()?, n.next()?))
@@ -1518,7 +1518,7 @@ fn configure(sim: &mut Simulation, spec: &str) -> Result<(), String> {
 /// Puts a surface's formula in: "z = x^2 - y^2" or "plot sin(x)*cos(y)"; with none named (or
 /// only words), the ripple sin(√(x²+y²)). Unknown names in the formula become sliders.
 fn set_surface(sim: &mut Simulation, spec: &str) -> Result<(), String> {
-    static Z: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| regex::Regex::new(r"(?:\bz|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*([^,;?!\n]+)").expect("valid surface regex"));
+    static Z: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"(?:\bz|f\s*\(\s*x\s*,\s*y\s*\))\s*=\s*([^,;?!\n]+)").expect("valid surface regex"));
     const LEAD: &[&str] = &[
         "plot", "a", "an", "the", "3d", "3-d", "surface", "of", "show", "me", "simulate", "graph", "draw", "function", "as", "zeig", "zeige", "mir", "eine", "die", "fläche", "oberfläche", "von", "please", "bitte", "visualize", "display", "open", "for", "in", "and", "with", "z", "paraboloid", "saddle",
     ];
@@ -1711,14 +1711,14 @@ pub fn run_tool(lab: &SimulationLab, name: &str, args: &Value) -> Result<String,
 /// "thrown 5 m up" becomes a vertical launch reaching 5 m (v = √(2gh)); "from 5 m" is the launch
 /// height. None when the sentence is not a request to see a simulation.
 /// A plot's span of x: "x from -5 to 5", "range -5..5", "[-5, 5]".
-static RANGE: std::sync::LazyLock<regex::Regex> =
-    std::sync::LazyLock::new(|| regex::Regex::new(r"(?:from|range|between|x\s*∈|von)\s*\[?\s*(-?\d+(?:\.\d+)?)\s*(?:to|\.\.|,|and|bis)\s*(-?\d+(?:\.\d+)?)").expect("valid range regex"));
+static RANGE: std::sync::LazyLock<crate::pattern::Regex> =
+    std::sync::LazyLock::new(|| crate::pattern::Regex::new(r"(?:from|range|between|x\s*∈|von)\s*\[?\s*(-?\d+(?:\.\d+)?)\s*(?:to|\.\.|,|and|bis)\s*(-?\d+(?:\.\d+)?)").expect("valid range regex"));
 
 /// The curves in an order that writes no "f(x) =" ("plot me x^3", "plot sine of x and x cubed",
 /// "zeichne x hoch 3", "graph one over x"): spoken math made symbols, the order's own words left
 /// out. None when no formula of x is left (Sir, 2026-11-26: "plot me x^3" drew a·x² + b·x + c).
 fn spoken_formula(text: &str) -> Option<String> {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     static SPOKEN: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
         [
@@ -1773,7 +1773,7 @@ fn spoken_formula(text: &str) -> Option<String> {
 }
 
 pub fn simulation_request(text: &str, context: &[String]) -> Option<Value> {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     static ASKS: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"(?i)\b(?:simulat\w*|simulier\w*|visuali[sz]\w*|animat\w*|plot\w*|zeichne|darstell\w*)\b|^(?:please\s+)?graph\b|\b(?:show|zeig|zeige|display|open|launch|start|starte|run)\b.*\b(?:simulation|simulator|trajectory|flugbahn|graph|plot|animation|pendulum|pendel|surface|orbits?|solar system|double slit|doppler|ripples?|standing wave|spring|balls|(?:bubble|quick|insertion|selection)\s*sort|sorting(?:\s+algorithm)?|sortieralgorithmus)\b|\bz\s*=\s*\S").expect("valid simulation request regex")
@@ -1911,7 +1911,7 @@ pub fn simulation_request(text: &str, context: &[String]) -> Option<Value> {
 /// thrown 5 m straight up. How fast was it thrown?" (v = √(2gh)), how long it is in the air, and
 /// a drop from a height (t = √(2h/g), impact speed g·t). None for anything else.
 pub fn quick_physics_answer(text: &str) -> Option<String> {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     let l = text.to_lowercase();
     let asks_speed = ["how fast", "what speed", "which speed", "initial speed", "initial velocity", "launch speed", "at what speed", "with what speed", "wie schnell", "welche geschwindigkeit", "mit welcher geschwindigkeit"]
@@ -1966,7 +1966,7 @@ fn trim_number(x: f64) -> String {
 /// simulation is open: `adjust_simulation` with the action "3d" or "2d". A bare order is the
 /// Earth's while it is up, and one that names a map, the Earth or a place is never the lab's.
 pub fn view_order(lab: &SimulationLab, text: &str) -> Option<Value> {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     static OWN: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"\b(?:the|die|den|das)\s+(?:simulations?|sim|simulator|orbits?|planets?|solar\s+system|ripples?|waves?|tank|surface|plot|graph|bahnen|wellen|fläche)\b").expect("valid simulation noun regex")
@@ -1990,7 +1990,7 @@ pub fn view_order(lab: &SimulationLab, text: &str) -> Option<Value> {
 /// the x axis from -5 to 5", "reset the view", "add the point A at 2, 3", "remove g", "g(x) =
 /// cos x", "also plot x^3". The `adjust_simulation` arguments.
 pub fn plot_order(lab: &SimulationLab, text: &str) -> Option<Value> {
-    use regex::Regex;
+    use crate::pattern::Regex;
     use std::sync::LazyLock;
     static ZOOM: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^(?:jai,?\s+)?(?:zoom|zoome)\s+(in|out|rein|raus|hinein|heraus)(?:\s+(?:on|of|in|into|at|auf)\s+(?:the\s+|das\s+|den\s+)?(graph|plot|function|curve|coordinate\s+system|grid|graphen|funktion|koordinatensystem))?$").expect("zoom regex")

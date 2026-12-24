@@ -20,7 +20,7 @@
 
 use crate::tools::{str_arg, ToolContext};
 use eframe::egui::{pos2, vec2, Rect, Vec2};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};

@@ -87,8 +87,8 @@ pub fn clear() -> usize {
 
 /// The kit's phrase for it.
 pub fn command(s: &str) -> Option<serde_json::Value> {
-    static CLEAR: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
-        regex::Regex::new(r"^(?:clear|delete|empty|forget)\s+(?:my\s+|the\s+|all\s+(?:my\s+|the\s+)?)?(?:notifications|notification\s+history)$|^(?:lösche?|leere?)\s+(?:die\s+|meine\s+|alle\s+)?benachrichtigungen$|^benachrichtigungen\s+(?:löschen|leeren)$").expect("valid regex")
+    static CLEAR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"^(?:clear|delete|empty|forget)\s+(?:my\s+|the\s+|all\s+(?:my\s+|the\s+)?)?(?:notifications|notification\s+history)$|^(?:lösche?|leere?)\s+(?:die\s+|meine\s+|alle\s+)?benachrichtigungen$|^benachrichtigungen\s+(?:löschen|leeren)$").expect("valid regex")
     });
     CLEAR.is_match(s.trim()).then(|| serde_json::json!({ "action": "clear" }))
 }

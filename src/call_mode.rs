@@ -14,7 +14,7 @@
 use crate::audio_mixer::{self as mixer, AppSession};
 use crate::crash_guard::lock;
 use crate::discord_rpc;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, Ordering};

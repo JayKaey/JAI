@@ -490,7 +490,7 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
     let poll = config.poll_secs.max(1);
     // The first tick looks at once.
     let mut n: u64 = poll - 1;
-    let (mut away, mut last_idle) = (false, 0u64);
+    let (mut away, mut last_idle, mut give_at) = (false, 0u64, 60);
     loop {
         tick.tick().await;
         n += 1;
@@ -528,6 +528,12 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
             };
             (decision, changed)
         };
+        // What he has freed goes back to the PC: a minute after his start (loading his models
+        // leaves a few hundred MB lying about), every ten minutes from then on, and as a game begins.
+        if (n >= give_at && !busy) || matches!(changed, Some((_, Some(_)))) {
+            give_at = n + 600;
+            tokio::task::spawn_blocking(give_memory_back);
+        }
         if let Some((was, now)) = changed {
             crate::kit_games::on_change(was, now);
         }
@@ -547,6 +553,18 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
         if let Some(reason) = decision {
             flush_with_reason(&reason);
         }
+    }
+}
+
+/// Hands the memory J.A.I. has freed back to the PC: glibc keeps it for what he may ask for next.
+/// (Windows takes it back by itself.)
+fn give_memory_back() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        let started = Instant::now();
+        // SAFETY: glibc's own call, with its own locks, from any thread.
+        unsafe { libc::malloc_trim(0) };
+        tracing::debug!("[MEM] Freed memory handed back in {} ms", started.elapsed().as_millis());
     }
 }
 

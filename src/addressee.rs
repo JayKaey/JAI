@@ -15,7 +15,7 @@
 //! - how it was said: as loud and as fast as Sir speaks to him, or as he speaks to others
 //!   (`Manner`, learnt from Sir's own sentences).
 
-use regex::Regex;
+use crate::pattern::Regex;
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 

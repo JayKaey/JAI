@@ -16,7 +16,7 @@
 
 use crate::kit::say;
 use crate::os_system::Order;
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::LazyLock;
 

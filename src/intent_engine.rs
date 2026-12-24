@@ -17,7 +17,7 @@ use crate::intents::{Intent, SilentAction};
 use crate::tools::ToolContext;
 use crate::workspace_canvas::SpatialWindowKind;
 use aho_corasick::{AhoCorasick, AhoCorasickKind, MatchKind};
-use regex::Regex;
+use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
