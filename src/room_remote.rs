@@ -321,6 +321,11 @@ pub(super) fn stands(view: View, size: Vec2) {
 /// From one picture to the next a hand goes no farther than this, in its own lengths.
 const STEP: f32 = 3.;
 
+/// A hand that tells nothing: at his chin, on his knee.
+fn rests(hand: &Hand) -> bool {
+    hand.sign().is_none_or(|sign| matches!(sign, Sign::Palm | Sign::Fist))
+}
+
 /// Sir's hands among those he sees. First the one that steers already, near where it was
 /// `before`, so many hand lengths off at most (one nearer to where his other hand was is that
 /// one, and so is one that comes up to his face at rest), else one that shows `start`, or one
@@ -346,7 +351,7 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
             let far = |hand: &Hand| hand.palm().distance(before);
             let chin = |hand: &Hand| {
                 let faces = || look.people.iter().filter_map(|person| person.face);
-                hand.sign().is_none_or(|sign| matches!(sign, Sign::Palm | Sign::Fist)) && faces().any(|face| face.center().distance(hand.palm()) < face.height() * 0.5)
+                rests(hand) && faces().any(|face| face.center().distance(hand.palm()) < face.height() * 0.5)
             };
             let near = |hand: &Hand| far(hand) < hand.size() * if chin(hand) { STEP / 2. } else if mine(hand) { reach } else { STEP };
             high().filter(|hand| near(hand) && beside.is_none_or(|beside| far(hand) <= hand.palm().distance(beside))).min_by(|a, b| far(a).total_cmp(&far(b)))
@@ -356,6 +361,11 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
             more => more,
         }),
     };
+    // (A fold of his shirt he takes for a hand now and then, and is never sure of it.)
+    let main = match main {
+        Some(one) if one.sure < 0.7 => high().filter(|hand| mine(hand) && hand.sure > 0.9 && !rests(hand)).max_by(|a, b| -> Order { larger(a, b) }).or(main),
+        _ => main,
+    };
     // (Until one has hold the raised one goes first, whatever his other one at his chin seems to
     // show all the while.)
     let main = match main {
@@ -364,6 +374,16 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
     };
     let other = high().filter(|hand| mine(hand) && main.is_some_and(|main| !std::ptr::eq(main, *hand))).max_by(|a, b| -> Order { larger(a, b) });
     [main, other]
+}
+
+/// The hand that steered and was lost for more than a second may come back anywhere. One of
+/// those `found` that is at rest is his other one.
+fn back<'a>(found: [Option<&'a Hand>; 2], start: Sign) -> [Option<&'a Hand>; 2] {
+    let idle = |hand: &Hand| rests(hand) && Seen::of(hand).starts(start) <= 0.2;
+    match found {
+        [Some(main), other] if idle(main) => [other.filter(|hand| !idle(hand)), Some(main)],
+        found => found,
+    }
 }
 
 impl Remote {
@@ -415,7 +435,9 @@ impl Remote {
         // (The longer it was out of sight, the further it has come: on film every second hand
         // that was lost for half a second is three of its lengths off, and one in ten is six.)
         let reach = STEP + at.saturating_sub(self.placed) as f32 / 125.;
-        his(look, hands, sir, self.place.filter(|_| self.pending()).map(|(at, _, beside)| (at, reach, beside)), self.held(), floor, moves().start)
+        let (before, start) = (self.place.filter(|_| self.pending()).map(|(at, _, beside)| (at, reach, beside)), moves().start);
+        let found = his(look, hands, sir, before, self.held(), floor, start);
+        if before.is_none() && self.control.held() { back(found, start) } else { found }
     }
 
     /// The hands of one picture, taken at `at`.
@@ -948,6 +970,25 @@ mod tests {
         assert_eq!(x(super::his(&look, &hands, Some(0), None, false, 600., Sign::Rock)), [Some(420.), Some(200.)]);
         hands[1] = hand(pos2(420., 650.), 60.);
         assert_eq!(his(&look, &hands, Some(0), None), [Some(200.), None]);
+        // Lost for a while, the hand that steered comes back far from where it was: his fist at
+        // his chin has not taken over meanwhile, however large.
+        hands[1] = hand(pos2(420., 300.), 60.);
+        hands[1].says = Sign::Fist.certain();
+        let returns = |hands: &[Hand]| x(back(super::his(&look, hands, Some(0), None, true, 600., Sign::Palm), Sign::Palm));
+        hands[2].says = Sign::Point.certain();
+        assert_eq!(returns(&hands), [Some(200.), Some(420.)]);
+        hands[2].says = Sign::Fist.certain();
+        assert_eq!(returns(&hands), [None, Some(420.)]);
+        // A fold of his shirt, of which he is never sure, steered: his real hand takes over once
+        // it shows something, and not from a hand he is sure of.
+        let mut hands = [hand(pos2(420., 300.), 60.), hand(pos2(200., 320.), 50.)];
+        (hands[0].sure, hands[1].sure) = (0.5, 0.98);
+        let fold = Some((pos2(420., 300.), 3., None));
+        assert_eq!(his(&look, &hands, Some(0), fold), [Some(420.), Some(200.)]);
+        hands[1].says = Sign::Point.certain();
+        assert_eq!(his(&look, &hands, Some(0), fold), [Some(200.), Some(420.)]);
+        hands[0].sure = 0.8;
+        assert_eq!(his(&look, &hands, Some(0), fold), [Some(420.), Some(200.)]);
     }
 
     /// On a hidden KWin with the two windows of `grip`'s test: "one" of 600x400 stands at 100,100.

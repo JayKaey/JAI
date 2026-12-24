@@ -80,6 +80,9 @@ fn push(text: &str) {
     while lines.len() > 2 {
         lines.pop_front();
     }
+    drop(lines);
+    // (Behind a film the board draws twice a second, and the line would wait for that.)
+    crate::gui::refresh();
 }
 
 /// The lines on show: (text, strength 0-1), the oldest first.
@@ -163,26 +166,35 @@ pub fn show(ctx: &egui::Context, app: &crate::app::Jai, rt: &tokio::runtime::Han
         *lock(&BAR_SINCE) = Some(Instant::now());
         tracing::info!("[SUBTITLES] The bar opens at {:.0},{:.0} ({:.0}x{:.0}) on the monitor at {l},{t}", at.x * ppp, at.y * ppp, width * ppp, height * ppp);
     }
-    ctx.show_viewport_immediate(ViewportId::from_hash_of("jai_subtitles"), builder, |ctx, class| {
+    // (In frames of its own: ten a second, of a bar and not of every monitor.)
+    let id = ViewportId::from_hash_of("jai_subtitles");
+    ctx.request_repaint_of(id);
+    ctx.show_viewport_deferred(id, builder, move |ctx, class| {
         let embedded = class == egui::ViewportClass::Embedded;
         if !BAR_DRAWN.swap(true, Ordering::AcqRel) {
             tracing::info!("[SUBTITLES] The bar draws ({:.0}x{:.0}, {})", ctx.screen_rect().width(), ctx.screen_rect().height(), if embedded { "inside the HUD: it got no window of its own" } else { "in its own window" });
         }
         if embedded {
             paint_embedded(ctx, &shown, size, wrap);
-        } else {
-            paint_bar(ctx, &shown, Some(wrap));
+            return ctx.request_repaint_after(Duration::from_millis(200));
         }
+        let now = if crate::platform::in_test_session() { shown.clone() } else { lines() };
+        if now.is_empty() {
+            return ctx.request_repaint_of(ViewportId::ROOT);
+        }
+        paint_bar(ctx, &now, Some(wrap));
         ctx.request_repaint_after(Duration::from_millis(100));
     });
     // Once its window stands: over everything, clicks pass through it, and it never takes the
     // focus. (Set by hand as well: what a window is asked to be at its creation is not always
     // what it gets.)
-    let stands = lock(&BAR_SINCE).is_some_and(|at| at.elapsed() > Duration::from_millis(400));
-    if stands && lock(&BAR_SINCE).take().is_some() {
+    let Some(since) = *lock(&BAR_SINCE) else { return };
+    if since.elapsed() > Duration::from_millis(400) {
+        *lock(&BAR_SINCE) = None;
         dress();
+    } else {
+        ctx.request_repaint_after(Duration::from_millis(200));
     }
-    ctx.request_repaint_after(Duration::from_millis(200));
 }
 
 // ----------------------------------------------------------------- where the bar stands ----

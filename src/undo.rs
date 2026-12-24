@@ -217,8 +217,8 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
         }
         // The kit (2026-11-13): what it changed is taken back by its own tools.
         ("monitor_brightness", "off") => {
-            step.calls.push(("monitor_brightness", json!({ "action": "on", "monitors": "all" })));
-            step.done = "the screens are on again";
+            step.calls.push(("monitor_brightness", json!({ "action": "on", "monitors": args["monitors"] })));
+            step.done = if args["monitors"] == "all" { "the screens are on again" } else { "it is lit again" };
         }
         ("monitor_brightness", "set" | "step") => {
             step.calls.push(("monitor_brightness", json!({ "action": "back" })));

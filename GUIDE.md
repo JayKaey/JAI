@@ -1211,9 +1211,12 @@ regardless?" "No, when it's done" is an answer: he waits for the download (or th
 shuts down.
 
 "Turn off the screens" ("schalte die Bildschirme aus") makes all your monitors dark while the PC
-goes on, now or at a time: "in ten minutes", "when the film is over". Moving the mouse or pressing a
-key brings them back, and so does "turn the screens back on". The desktop has one switch for all of
-them, so when you name a single monitor he asks whether all should go dark.
+goes on, also "in ten minutes" or "when the film is over". The mouse or a key brings them back, and
+so does "turn the screens back on". One of them goes dark alone when you name it: "turn off the left
+monitor", "black out the side monitors", "turn off all monitors but the main one". The desktop has
+no switch for that, so he lays black over it and turns its brightness down as far as it goes. A
+click on it or "turn the left monitor back on" lights it again, as bright as it was. "When I play,
+turn off the side monitors" does it for every game.
 
 ### When this is done, do that
 
@@ -2143,7 +2146,7 @@ edge of the screen shows your hand as he reads it. Then:
 | Three fingers up, moving | Volume, up or down. |
 | Closing the open hand | Pauses or plays. |
 | A quick swipe with the open hand | The next or the last track. |
-| Taking your hands down | Lets go. So does eight seconds of doing nothing. |
+| Taking your hands down | Lets go after two and a half seconds. So does eight seconds of doing nothing. |
 
 Without taking hold first, the open hand silences him while he speaks, and a thumb up or down
 answers a question of his. Every other sign that no resting hand makes works without it too: the

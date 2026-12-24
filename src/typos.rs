@@ -89,6 +89,9 @@ const PROTECTED: &[&str] = &[
     "commuter", "commuters", "continuum", "dienste", "diensten",
     "telemetrie", "kalendarium", "statistic", "statistik", "montage", "freitagabend", "samstagabend", "sonntagabend",
     "stats", "statue", "statues", "statur", "statut", "stratus", "staus", "states", "stated", "swatch", "feathers", "fetuses",
+    // (2026-12-24: "How's my commute?" asked about the computer, "Habe ich morgen Schule?" about a schedule.)
+    "commute", "compete", "competed", "competes", "compute", "compiler", "composer", "confine", "continual", "convince",
+    "dienst", "featured", "schule", "startups", "statistical", "statutes", "winget",
 ];
 
 /// "add a new in my calendar", "create a new in my kalender": the noun Sir left out.
@@ -499,6 +502,7 @@ mod tests {
             "restore the window", "I had a sundae", "the showdown starts", "the continent is big", "restarted it",
             "every Mondays meeting", "money matters", "open C:/Users/calender.txt", "meet me at 15:00",
             "the united states", "a statue of liberty", "system stats", "a swatch watch", "birds of a feather", "white feathers",
+            "How's my commute?", "Habe ich morgen Schule?", "Who is the composer?", "install it with winget",
         ] {
             assert_eq!(normalize_user_input_typos(untouched), untouched, "{untouched}");
         }

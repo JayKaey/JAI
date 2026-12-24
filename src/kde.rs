@@ -1,6 +1,6 @@
 //! KDE Plasma's own services over the session bus, for J.A.I. on Linux: KWin's screenshots and
-//! window shortcuts, global keys (KGlobalAccel), the screens' brightness (PowerDevil), the lock
-//! screen and notifications. A missing service (another desktop, a test container) is an error
+//! window shortcuts, global keys (KGlobalAccel), the lock screen and
+//! notifications. A missing service (another desktop, a test container) is an error
 //! for the caller to report, never a panic.
 
 use std::collections::HashMap;
@@ -240,45 +240,6 @@ fn spectacle(shot: &Shot) -> Result<image::RgbaImage, String> {
     };
     let _ = std::fs::remove_file(&file);
     picture
-}
-
-// ---------------------------------------------------------------------------- brightness ----
-
-/// A screen PowerDevil dims: its bus name, label ("Built-in screen", the monitor's model),
-/// whether it is the laptop's own, and its brightness out of its maximum.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Screen {
-    pub name: String,
-    pub label: String,
-    pub internal: bool,
-    pub value: i32,
-    pub max: i32,
-}
-
-const BRIGHTNESS: &str = "org.kde.ScreenBrightness";
-
-/// The screens whose brightness KDE controls (the laptop's own and, over DDC/CI, monitors).
-pub fn screens() -> Result<Vec<Screen>, String> {
-    let names: Vec<String> = property(BRIGHTNESS, "/org/kde/ScreenBrightness", BRIGHTNESS, "DisplaysDBusNames")?;
-    names
-        .into_iter()
-        .map(|name| {
-            let path = format!("/org/kde/ScreenBrightness/{name}");
-            let api = "org.kde.ScreenBrightness.Display";
-            Ok(Screen {
-                label: property(BRIGHTNESS, &path, api, "Label")?,
-                internal: property(BRIGHTNESS, &path, api, "IsInternal")?,
-                value: property(BRIGHTNESS, &path, api, "Brightness")?,
-                max: property(BRIGHTNESS, &path, api, "MaxBrightness")?,
-                name,
-            })
-        })
-        .collect()
-}
-
-/// Sets one screen's brightness (0 ..= its maximum) without KDE's on-screen indicator.
-pub fn set_brightness(name: &str, value: i32) -> Result<(), String> {
-    call::<_, ()>(BRIGHTNESS, &format!("/org/kde/ScreenBrightness/{name}"), "org.kde.ScreenBrightness.Display", "SetBrightness", &(value, 1u32))
 }
 
 // ----------------------------------------------------------------- Plasma's wallpaper ----

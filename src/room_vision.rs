@@ -212,12 +212,14 @@ pub(super) struct Found {
     looks: usize,
 }
 
-/// A hand he follows: where it was, which way it went, and in how many looks he has not seen it.
+/// A hand he follows: where it was, which way it went, in how many looks he has not seen it, and
+/// how sure he has been of it in the last ones.
 #[derive(Clone, Copy)]
 pub(super) struct Held {
     place: Place,
     way: Vec2,
     lost: u8,
+    sure: f32,
 }
 
 /// How sure he is of a hand he finds, and of one he knows already: a quick one is a blur.
@@ -514,7 +516,7 @@ fn hand(net: &mut Session, image: &ColorImage, place: Place, least: f32) -> ort:
     }
     let points: [Pos2; 21] = std::array::from_fn(|i| crop.at(flat[i * 3], flat[i * 3 + 1]));
     let solid = std::array::from_fn(|i| [solid[i * 3], solid[i * 3 + 1], solid[i * 3 + 2]]);
-    let hand = Hand::read(points, &solid, right > 0.5);
+    let hand = Hand { sure, ..Hand::read(points, &solid, right > 0.5) };
     // Where to look next is measured along the hand, by the wrist, the palm and the fingers' lower
     // joints: measured by the finger tips, it grew and shrank with every finger he moved until the
     // hand was lost.
@@ -708,9 +710,14 @@ impl HandNets {
         let (net, mut read, mut lost) = (&self.hands[0], Read::default(), Vec::new());
         for held in std::mem::take(known) {
             let on = Place { centre: held.place.centre + held.way, ..held.place };
-            let went = held.way.length() > held.place.span * 0.08;
+            let (went, had) = (held.way.length() > held.place.span * 0.08, read.0.len());
             if !hand_at(net, image, held.place, KNOWN, &mut read)? && !(went && hand_at(net, image, on, KNOWN, &mut read)?) && held.lost < LOST {
                 lost.push(Held { lost: held.lost + 1, ..held });
+            }
+            // (A blurred hand is in doubt for a moment, a fold of his shirt always.)
+            if let Some((hand, now)) = read.0.get_mut(had).zip(read.1.get_mut(had)) {
+                now.sure = held.sure + (now.sure - held.sure) * 0.25;
+                hand.sure = now.sure;
             }
         }
         *known = read.1;
@@ -778,8 +785,8 @@ fn hand_at(net: &Mutex<Session>, image: &ColorImage, place: Place, least: f32, r
     if read.0.len() < 4 && !known(&place, read) {
         let Some((hand, next)) = hand(&mut super::lock(net), image, place, least)? else { return Ok(false) };
         if !known(&next, read) {
+            read.1.push(Held { place: next, way: next.centre - place.centre, lost: 0, sure: hand.sure });
             read.0.push(hand);
-            read.1.push(Held { place: next, way: next.centre - place.centre, lost: 0 });
         }
     }
     Ok(true)

@@ -124,6 +124,8 @@ pub struct Hand {
     /// The palm is turned to the camera, not the back of the hand.
     pub facing: bool,
     pub says: Says,
+    /// How sure he has been of late that it is a hand, of 1.
+    pub sure: f32,
 }
 
 /// The same points in the room (metres), as the net judges them: a finger that points at the
@@ -166,7 +168,7 @@ impl Hand {
         let palm = [0, 1, 5, 9, 13, 17].map(|i| (points[i].to_vec2(), vec2(solid[i][0], solid[i][1]) * 100.));
         let middle = palm.iter().fold((Vec2::ZERO, Vec2::ZERO), |sum, p| (sum.0 + p.0 / 6., sum.1 + p.1 / 6.));
         let (both, own) = palm.iter().map(|p| (p.0 - middle.0, p.1 - middle.1)).fold((0., 1e-6), |sum, (flat, real)| (sum.0 + flat.dot(real), sum.1 + real.length_sq()));
-        Self { points, scale: both / own, up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: says(&measures(&points, solid, right)) }
+        Self { points, scale: both / own, up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: says(&measures(&points, solid, right)), sure: 0. }
     }
 
     pub fn fingers(&self) -> usize {

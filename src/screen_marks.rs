@@ -37,12 +37,13 @@ fn lock<T>(m: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
 
 /// He reads the window at `window`: brackets round it.
 pub fn looking(window: [i32; 4]) {
-    *lock(&MARKS) = Some(Marks { window, lines: Vec::new(), since: Instant::now() });
+    mark(window, Vec::new());
 }
 
 /// His answer is about `lines` of the window at `window`: each is marked.
 pub fn mark(window: [i32; 4], lines: Vec<[i32; 4]>) {
     *lock(&MARKS) = Some(Marks { window, lines, since: Instant::now() });
+    crate::gui::refresh();
 }
 
 /// Draws the marks while there are any (asked every HUD frame).
@@ -73,12 +74,18 @@ pub fn show(ctx: &egui::Context) {
         .with_position(pos2(x, y))
         .with_inner_size(vec2(w, h));
     let stay = stays(&lines).as_secs_f32();
-    ctx.show_viewport_immediate(ViewportId::from_hash_of("jai_screen_marks"), builder, |ctx, class| {
+    // (In frames of its own, not in the board's: sixty a second of a window and not of every monitor.)
+    let id = ViewportId::from_hash_of("jai_screen_marks");
+    ctx.request_repaint_of(id);
+    ctx.show_viewport_deferred(id, builder, move |ctx, class| {
         // (No window of its own to be had: nothing of it inside the HUD.)
         if class == ViewportClass::Embedded {
             return;
         }
         let t = since.elapsed().as_secs_f32();
+        if t > stay {
+            return ctx.request_repaint_of(ViewportId::ROOT);
+        }
         let fade = if cfg!(windows) { 1.0 } else { 1.0 - phase(t, stay - LEAVE, stay) };
         let p = ctx.layer_painter(egui::LayerId::background());
         if lines.is_empty() {
@@ -87,22 +94,29 @@ pub fn show(ctx: &egui::Context) {
             let boxes: Vec<Rect> = lines.iter().map(|&[lx, ly, lw, lh]| Rect::from_min_size(pos2(lx as f32 / ppp - x, ly as f32 / ppp - y), vec2(lw as f32 / ppp, lh as f32 / ppp))).collect();
             underlines(&p, &boxes, t, fade);
         }
-        crate::gui::smooth_frame(ctx);
+        // (Once they are drawn they stand still until they fade.)
+        let drawn = 0.4 + 0.08 * lines.len() as f32;
+        let rest = if t < drawn { 0.0 } else { stay - LEAVE - t };
+        if rest > 0.0 {
+            ctx.request_repaint_after(Duration::from_secs_f32(rest));
+        } else {
+            crate::gui::smooth_frame(ctx);
+        }
     });
     // Once its window stands: over everything, clicks pass through it, and it never takes the
     // focus. (Set by hand as well: what a window is asked to be at its creation is not always what
     // it gets. On Windows it shows nothing until then.)
-    let dress_now = {
-        let mut opened = lock(&OPENED);
-        let (at, dressed) = opened.get_or_insert((Instant::now(), false));
-        let now = !*dressed && at.elapsed() > Duration::from_millis(250);
-        *dressed |= now;
-        now
-    };
-    if dress_now {
-        dress(TITLE);
+    let mut opened = lock(&OPENED);
+    let (at, dressed) = opened.get_or_insert((Instant::now(), false));
+    if *dressed {
+        return;
     }
-    crate::gui::smooth_frame(ctx);
+    *dressed = at.elapsed() > Duration::from_millis(250);
+    if *dressed {
+        dress(TITLE);
+    } else {
+        ctx.request_repaint_after(Duration::from_millis(60));
+    }
 }
 
 fn stays(lines: &[[i32; 4]]) -> Duration {

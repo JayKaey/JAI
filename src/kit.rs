@@ -527,6 +527,7 @@ pub fn show(ctx: &eframe::egui::Context) {
     crate::chess_board::show(ctx);
     crate::gui_target_practice::show(ctx);
     crate::gui_light_pen::show(ctx);
+    crate::dark_screens::show(ctx);
 }
 
 #[cfg(test)]

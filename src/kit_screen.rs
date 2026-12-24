@@ -7,7 +7,9 @@
 //! buttons on the monitor set, not a dark veil over the picture. A monitor that does not
 //! answer on that channel says so. A test and a scripted session read at most, and set nothing.
 
+use crate::dark_screens;
 use crate::kit::say;
+use crate::monitors::Monitor;
 use crate::tools::ToolContext;
 use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
@@ -31,22 +33,30 @@ pub enum Which {
     /// Every monitor but the main one.
     Side,
     Main,
+    Left,
+    Right,
+    /// Those that stand upright.
+    Upright,
     /// By its number (1 = the first in Windows' order, as everywhere in J.A.I.).
     Number(usize),
 }
 
 impl Which {
     fn of(text: &str) -> Which {
-        let t = text.to_lowercase();
+        // ("upright" ends as "right" does.)
+        let t = text.to_lowercase().replace("upright", "portrait");
         let number = t.split(|c: char| !c.is_ascii_digit()).find_map(|d| d.parse::<usize>().ok()).filter(|n| (1..=8).contains(n));
-        if let Some(n) = number {
-            Which::Number(n)
-        } else if ["side", "other", "second", "secondary", "neben", "seiten", "anderen"].iter().any(|w| t.contains(w)) {
-            Which::Side
-        } else if ["main", "primary", "middle", "haupt"].iter().any(|w| t.contains(w)) {
-            Which::Main
-        } else {
-            Which::All
+        let has = |words: &[&str]| words.iter().any(|w| t.contains(w));
+        match number {
+            Some(n) => Which::Number(n),
+            _ if has(&["but ", "except"]) => Which::Side,
+            _ if has(&["left", "link"]) => Which::Left,
+            _ if has(&["right", "recht"]) => Which::Right,
+            _ if has(&["side", "other", "secondary", "neben", "seiten", "anderen"]) => Which::Side,
+            _ if has(&["second"]) => Which::Number(2),
+            _ if has(&["main", "primary", "middle", "haupt", "mittler"]) => Which::Main,
+            _ if has(&["portrait", "vertical"]) => Which::Upright,
+            _ => Which::All,
         }
     }
 
@@ -55,17 +65,27 @@ impl Which {
             Which::All => "all".to_string(),
             Which::Side => "side".to_string(),
             Which::Main => "main".to_string(),
+            Which::Left => "left".to_string(),
+            Which::Right => "right".to_string(),
+            Which::Upright => "upright".to_string(),
             Which::Number(n) => n.to_string(),
         }
     }
 
-    fn takes(self, index: usize, primary: bool) -> bool {
-        match self {
+    /// Their numbers among the monitors that are `there`.
+    fn picks(self, there: &[Monitor]) -> Vec<usize> {
+        let from = |m: &&Monitor| m.rect[0];
+        let (left, right) = (there.iter().min_by_key(from).map(|m| m.index), there.iter().max_by_key(from).map(|m| m.index));
+        let takes = |m: &&Monitor| match self {
             Which::All => true,
-            Which::Side => !primary,
-            Which::Main => primary,
-            Which::Number(n) => n == index,
-        }
+            Which::Side => !m.primary,
+            Which::Main => m.primary,
+            Which::Left => Some(m.index) == left,
+            Which::Right => Some(m.index) == right,
+            Which::Upright => m.height() > m.width(),
+            Which::Number(n) => m.index == n,
+        };
+        there.iter().filter(takes).map(|m| m.index).collect()
     }
 
     fn words(self) -> String {
@@ -73,12 +93,21 @@ impl Which {
             Which::All => "your monitors".to_string(),
             Which::Side => "the side monitors".to_string(),
             Which::Main => "the main monitor".to_string(),
+            Which::Left => "the left monitor".to_string(),
+            Which::Right => "the right monitor".to_string(),
+            Which::Upright => "the upright monitor".to_string(),
             Which::Number(n) => format!("monitor {n}"),
         }
     }
 }
 
-const SCREENS: &str = r"(?:(?:the\s+|my\s+|all\s+(?:the\s+|my\s+)?)?(?:side\s+|other\s+|second(?:ary)?\s+|main\s+|primary\s+|middle\s+)?(?:monitors?|screens?|displays?)(?:\s+\d)?|monitor\s+\d|(?:den\s+|die\s+|meine\s+)?(?:neben|seiten|haupt)?(?:bildschirme?|monitore?))";
+/// Which monitors, as he says it.
+const SCREENS: &str = concat!(
+    r"(?:(?:the\s+|my\s+|all\s+(?:the\s+|my\s+)?|every\s+|den\s+|die\s+|meinen?\s+|alle\s+)?",
+    r"(?:left\s+|right\s+|side\s+|other\s+|second(?:ary)?\s+|main\s+|primary\s+|middle\s+|portrait\s+|upright\s+|vertical\s+|linken?\s+|rechten?\s+|anderen?\s+|mittleren?\s+)?",
+    r"(?:(?:monitors?|screens?|displays?)(?:\s+\d)?|(?:neben|seiten|haupt)?(?:bildschirme?|monitore?))",
+    r"(?:\s+(?:on|to)\s+(?:the|my)\s+(?:left|right)|\s+(?:links|rechts)|\s+(?:but|except)\s+(?:for\s+)?(?:the\s+|my\s+)?(?:main|middle|primary)(?:\s+(?:one|monitor|screen|display))?)?)"
+);
 
 static BRIGHT_SET: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -96,20 +125,21 @@ static BRIGHT_STATUS: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(?:what(?:s|\s+is)\s+(?:the\s+|my\s+)?)?(?:monitor\s+|screen\s+)?brightness$|^how\s+bright\s+(?:are|is)\s+(?:my\s+|the\s+)?(?:monitors?|screens?)$|^wie\s+hell\s+(?:sind|ist)\s+(?:meine\s+|der\s+|die\s+)?(?:bildschirme?|monitore?)$"));
 
 static LIGHT: LazyLock<Regex> = LazyLock::new(|| {
-    let screens = r"(?P<X>(?:the\s+|my\s+|all\s+(?:the\s+|my\s+)?|den\s+|die\s+|meinen?\s+|alle\s+)?(?:left\s+|right\s+|side\s+|other\s+|second(?:ary)?\s+|main\s+|primary\s+|middle\s+|linken?\s+|rechten?\s+|anderen?\s+)?(?:(?:monitors?|screens?|displays?)(?:\s+\d)?|(?:neben|seiten|haupt)?(?:bildschirme?|monitore?)))";
     let ways = [
         r"(?:turn|switch|shut|power)\s+off\s+SCREENS",
         r"(?:turn|switch|shut|power)\s+SCREENS\s+off",
         r"SCREENS\s+(?:off|aus(?:schalten|machen)?)",
         r"(?:put|send)\s+SCREENS\s+to\s+sleep",
-        r"(?:schalte?|mache?)\s+SCREENS\s+aus",
+        r"(?:schalte?|mache?)\s+SCREENS\s+(?:aus|schwarz|dunkel)",
+        r"black\s+out\s+SCREENS",
+        r"make\s+SCREENS\s+(?:black|dark)",
         r"(?P<on1>turn|switch|power)\s+on\s+SCREENS(?:\s+again)?",
         r"(?P<on2>turn|switch|power)\s+SCREENS\s+(?:back\s+)?on(?:\s+again)?",
         r"SCREENS\s+(?P<on3>(?:back\s+)?on(?:\s+again)?|(?:wieder\s+)?an(?:schalten|machen)?)",
         r"(?P<on4>wake)\s+(?:up\s+)?SCREENS",
         r"(?P<on5>schalte?|mache?)\s+SCREENS\s+(?:wieder\s+)?an",
     ];
-    let ways: Vec<String> = ways.iter().enumerate().map(|(i, way)| way.replace("SCREENS", &screens.replace('X', &format!("which{i}")))).collect();
+    let ways: Vec<String> = ways.iter().enumerate().map(|(i, way)| way.replace("SCREENS", &format!("(?P<which{i}>{SCREENS})"))).collect();
     re(&format!("^(?:{})$", ways.join("|")))
 });
 
@@ -117,19 +147,37 @@ static LIGHT: LazyLock<Regex> = LazyLock::new(|| {
 fn light_command(s: &str) -> Option<Value> {
     let c = LIGHT.captures(s)?;
     let on = (1..=5).any(|i| c.name(&format!("on{i}")).is_some());
-    let which = (0..10).find_map(|i| c.name(&format!("which{i}")))?.as_str();
-    let one = ["left", "right", "link", "recht"].iter().any(|side| which.contains(side)) || Which::of(which) != Which::All;
-    Some(json!({"action": if on { "on" } else { "off" }, "monitors": if one { which } else { "all" }}))
+    let which = Which::of((0..12).find_map(|i| c.name(&format!("which{i}")))?.as_str());
+    Some(json!({"action": if on { "on" } else { "off" }, "monitors": which.name()}))
 }
 
-/// Switches the monitors' light off or on, all of them: neither KDE nor Windows darkens one
-/// alone. They come back by themselves once Sir touches the mouse or a key.
+/// Switches the monitors' light off or on. KDE and Windows do that for all of them, which come
+/// back by themselves once Sir touches the mouse or a key; while others stay lit, one is only
+/// made dark (`dark_screens`).
 async fn light(on: bool, which: &str) -> Result<String, String> {
-    if !on && which != "all" && crate::monitors::list().len() > 1 {
-        return Ok(say("The monitors' light goes off for all of them or for none.", "They only go dark together, Sir. Shall I turn off all the screens?"));
-    }
     if crate::platform::hands_off() {
         return Err("A test session leaves Sir's monitors as they are.".to_string());
+    }
+    let (which, there) = (Which::of(which), crate::monitors::list());
+    let numbers = which.picks(&there);
+    let (meant, others): (Vec<Monitor>, Vec<Monitor>) = there.into_iter().partition(|m| numbers.contains(&m.index));
+    if meant.is_empty() {
+        return Err(format!("I see no monitor that is {}, Sir.", which.words()));
+    }
+    let told = |state: &str| match which {
+        Which::All => say(format!("The monitors' light: {state}"), format!("Screens {state}, Sir.")),
+        _ => say(format!("{}: {state}", capitalised(&which.words())), format!("{} {} {state}, Sir.", capitalised(&which.words()), if which == Which::Side { "are" } else { "is" })),
+    };
+    if on {
+        off_thread(move || match which {
+            // (With one that was unplugged meanwhile.)
+            Which::All => dark_screens::give_back(),
+            _ => dark_screens::light(&meant.into_iter().map(|m| m.name).collect::<Vec<_>>()),
+        })
+        .await?;
+    } else if others.iter().any(|m| !dark_screens::is(m)) {
+        off_thread(move || dark_screens::darken(meant)).await?;
+        return Ok(told("off"));
     }
     let state = if on { "on" } else { "off" };
     #[cfg(not(windows))]
@@ -154,7 +202,7 @@ async fn light(on: bool, which: &str) -> Result<String, String> {
             }
         }
     }
-    Ok(say(format!("The monitors' light: {state}"), format!("Screens {state}, Sir.")))
+    Ok(told(state))
 }
 
 /// "Brightness 40 percent", "dim the side monitors", "make the screens brighter", "how bright
@@ -194,43 +242,60 @@ pub struct Level {
     pub percent: Result<u32, String>,
 }
 
-/// Brightness through KDE's PowerDevil (the laptop's panel and DDC/CI monitors), same API as the
-/// Windows channel below.
+/// Brightness as KWin has it for each monitor by its name, the one X11 has for it too (a laptop's
+/// panel, and monitors over DDC/CI), same API as the Windows channel below.
 #[cfg(not(windows))]
-mod ddc {
-    use super::Level;
+pub(crate) mod ddc {
+    use super::{Level, Monitor, Value};
 
-    fn percent(value: i32, max: i32) -> u32 {
-        (value.max(0) as i64 * 100 / i64::from(max.max(1))) as u32
+    fn kscreen(args: &[String]) -> Result<Vec<u8>, String> {
+        let out = std::process::Command::new("kscreen-doctor").args(args).output();
+        out.ok().filter(|out| out.status.success()).map(|out| out.stdout).ok_or_else(|| "KDE did not answer about it".to_string())
     }
 
-    pub fn read() -> Vec<Level> {
-        match crate::kde::screens() {
-            Ok(screens) => screens.iter().enumerate().map(|(i, s)| Level { index: i + 1, primary: i == 0, percent: Ok(percent(s.value, s.max)) }).collect(),
-            Err(e) => vec![Level { index: 1, primary: true, percent: Err(format!("KDE's brightness service did not answer ({e})")) }],
+    /// The monitors that are `there`, each with its brightness in what KDE `told` (0 to 1).
+    pub fn levels(told: &[u8], there: Vec<Monitor>) -> Vec<(Monitor, Result<u32, String>)> {
+        let told: Value = serde_json::from_slice(told).unwrap_or_default();
+        let level = |name: &str| Some((told["outputs"].as_array()?.iter().find(|o| o["name"] == name)?["brightness"].as_f64()? * 100.).round() as u32);
+        there.into_iter().map(|m| { let percent = level(&m.name).ok_or_else(|| "KDE has no brightness for it".to_string()); (m, percent) }).collect()
+    }
+
+    fn now() -> Vec<(Monitor, Result<u32, String>)> {
+        let there = crate::monitors::list();
+        match kscreen(&["-j".to_string()]) {
+            Ok(told) => levels(&told, there),
+            Err(why) => there.into_iter().map(|m| (m, Err(why.clone()))).collect(),
         }
     }
 
-    pub fn set(takes: impl Fn(usize, bool) -> bool, to: impl Fn(u32) -> u32) -> Vec<(usize, Result<(u32, u32), String>)> {
-        let screens = match crate::kde::screens() {
-            Ok(screens) => screens,
-            Err(e) => return vec![(1, Err(format!("KDE's brightness service did not answer ({e})")))],
-        };
-        screens
-            .iter()
-            .enumerate()
-            .filter(|(i, _)| takes(i + 1, *i == 0))
-            .map(|(i, s)| {
-                let before = percent(s.value, s.max);
-                let wanted = to(before).min(100);
-                (i + 1, crate::kde::set_brightness(&s.name, (i64::from(wanted) * i64::from(s.max) / 100) as i32).map(|()| (before, wanted)))
+    pub fn read() -> Vec<Level> {
+        now().into_iter().map(|(m, percent)| Level { index: m.index, primary: m.primary, percent }).collect()
+    }
+
+    /// Sets the monitors of these `numbers` to `to(their percent now)`; each one's percent before
+    /// and after, or why not.
+    pub fn set(numbers: &[usize], to: impl Fn(u32) -> u32) -> Vec<(usize, Result<(u32, u32), String>)> {
+        let mut args = Vec::new();
+        let mut done: Vec<(usize, Result<(u32, u32), String>)> = now()
+            .into_iter()
+            .filter(|(m, _)| numbers.contains(&m.index))
+            .map(|(m, percent)| {
+                (m.index, percent.map(|before| {
+                    let wanted = to(before).min(100);
+                    args.push(format!("output.{}.brightness.{wanted}", m.name));
+                    (before, wanted)
+                }))
             })
-            .collect()
+            .collect();
+        if let Err(why) = if args.is_empty() { Ok(Vec::new()) } else { kscreen(&args) } {
+            done.iter_mut().for_each(|(_, one)| *one = Err(why.clone()));
+        }
+        done
     }
 }
 
 #[cfg(windows)]
-mod ddc {
+pub(crate) mod ddc {
     use super::Level;
     use windows::Win32::Foundation::{BOOL, HANDLE, LPARAM, RECT, TRUE};
     use windows::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
@@ -318,12 +383,12 @@ mod ddc {
             .collect()
     }
 
-    /// Sets the monitors `takes` picks to `to(their percent now)`; each one's percent before
+    /// Sets the monitors of these `numbers` to `to(their percent now)`; each one's percent before
     /// and after, or why not.
-    pub fn set(takes: impl Fn(usize, bool) -> bool, to: impl Fn(u32) -> u32) -> Vec<(usize, Result<(u32, u32), String>)> {
+    pub fn set(numbers: &[usize], to: impl Fn(u32) -> u32) -> Vec<(usize, Result<(u32, u32), String>)> {
         handles()
             .into_iter()
-            .filter(|(index, primary, _)| takes(*index, *primary))
+            .filter(|(index, ..)| numbers.contains(index))
             .map(|(index, _, monitor)| {
                 let done = with_physical(monitor, |h| {
                     let (min, now, max) = range(h)?;
@@ -350,7 +415,7 @@ pub async fn brightness_back() -> bool {
         return false;
     }
     for (index, level) in before {
-        let _ = off_thread(move || ddc::set(|i, _| i == index, |_| level)).await;
+        let _ = off_thread(move || ddc::set(&[index], |_| level)).await;
     }
     true
 }
@@ -383,21 +448,19 @@ pub async fn brightness(args: &Value) -> Result<String, String> {
         if crate::platform::hands_off() {
             return Err("A test session leaves Sir's monitors as they are.".to_string());
         }
-        let which = match args["monitors"].as_str().unwrap_or("all") {
-            "side" => Which::Side,
-            "main" => Which::Main,
-            "all" => Which::All,
-            n => n.parse().map(Which::Number).unwrap_or(Which::All),
-        };
+        let (which, there) = (Which::of(args["monitors"].as_str().unwrap_or("all")), crate::monitors::list());
+        let numbers = which.picks(&there);
+        // (One that is dark is lit first: he wants to see it.)
+        let dark: Vec<String> = there.into_iter().filter(|m| numbers.contains(&m.index) && dark_screens::is(m)).map(|m| m.name).collect();
+        if !dark.is_empty() {
+            off_thread(move || dark_screens::light(&dark)).await?;
+        }
         let (level, by) = (args["level"].as_u64().map(|l| l.min(100) as u32), args["by"].as_i64().unwrap_or(0));
         let done = off_thread(move || {
-            ddc::set(
-                |index, primary| which.takes(index, primary),
-                |now| match level {
-                    Some(level) => level,
-                    None => (now as i64 + by).clamp(5, 100) as u32,
-                },
-            )
+            ddc::set(&numbers, |now| match level {
+                Some(level) => level,
+                None => (now as i64 + by).clamp(5, 100) as u32,
+            })
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -648,6 +711,12 @@ mod tests {
             ("monitors darker", json!({"action": "step", "by": -15, "monitors": "all"})),
             ("brightness down", json!({"action": "step", "by": -15, "monitors": "all"})),
             ("how bright are my monitors", json!({"action": "status"})),
+            ("dim the left monitor", json!({"action": "set", "level": 20, "monitors": "left"})),
+            ("set the left monitor to 40 percent", json!({"action": "set", "level": 40, "monitors": "left"})),
+            ("set the brightness of the right monitor to 40", json!({"action": "set", "level": 40, "monitors": "right"})),
+            ("make the right screen brighter", json!({"action": "step", "by": 15, "monitors": "right"})),
+            ("dim the monitor on the left", json!({"action": "set", "level": 20, "monitors": "left"})),
+            ("light up my portrait monitor", json!({"action": "set", "level": 100, "monitors": "upright"})),
         ] {
             assert_eq!(brightness_command(said), Some(want), "{said}");
         }
@@ -656,7 +725,12 @@ mod tests {
             assert_eq!(brightness_command(said), None, "{said}");
         }
         assert_eq!((Which::of("the side monitors"), Which::of("monitor 3"), Which::of("my screens"), Which::of("the main monitor")), (Which::Side, Which::Number(3), Which::All, Which::Main));
-        assert!(Which::Side.takes(2, false) && !Which::Side.takes(1, true) && Which::Number(3).takes(3, false) && !Which::Number(3).takes(2, false));
+        // Three monitors: the main one in the middle, an upright one to its left.
+        let at = |index, name: &str, rect: [i32; 4]| Monitor { index, name: name.to_string(), rect, work: rect, primary: index == 1 };
+        let there = [at(1, "DP-1", [1080, 187, 3640, 1627]), at(2, "HDMI-A-1", [0, 0, 1080, 1920]), at(3, "DP-2", [3640, 187, 6200, 1627])];
+        for (said, want) in [("all", vec![1, 2, 3]), ("side", vec![2, 3]), ("main", vec![1]), ("left", vec![2]), ("right", vec![3]), ("upright", vec![2]), ("the upright monitor", vec![2]), ("my second monitor", vec![2]), ("all monitors but the main one", vec![2, 3]), ("5", vec![])] {
+            assert_eq!(Which::of(said).picks(&there), want, "{said}");
+        }
     }
 
     #[test]
@@ -668,10 +742,16 @@ mod tests {
             ("turn the monitors off", light("off", "all")),
             ("screens off", light("off", "all")),
             ("put my monitors to sleep", light("off", "all")),
-            ("switch off my left monitor", light("off", "my left monitor")),
-            ("turn off monitor 2", light("off", "monitor 2")),
+            ("switch off my left monitor", light("off", "left")),
+            ("turn off the monitor on the right", light("off", "right")),
+            ("turn off monitor 2", light("off", "2")),
+            ("black out the side monitors", light("off", "side")),
+            ("turn off all monitors but the main one", light("off", "side")),
+            ("make the left screen black", light("off", "left")),
+            ("turn the left monitor back on", light("on", "left")),
+            ("mach den linken bildschirm schwarz", light("off", "left")),
             ("schalte die bildschirme aus", light("off", "all")),
-            ("mach den rechten monitor aus", light("off", "den rechten monitor")),
+            ("mach den rechten monitor aus", light("off", "right")),
             ("bildschirm aus", light("off", "all")),
             ("turn the screens back on", light("on", "all")),
             ("turn on the screens again", light("on", "all")),
@@ -683,6 +763,17 @@ mod tests {
         for said in ["turn off screen sharing", "turn off the screen reader", "turn off the pc", "turn off the lights", "put the video on the left screen", "turn off the monitor stand light", "keep the screens on"] {
             assert_eq!(brightness_command(said), None, "{said}");
         }
+    }
+
+    /// KWin and X11 have the same names for the monitors, but not the same order.
+    #[test]
+    #[cfg(not(windows))]
+    fn a_monitors_brightness_is_found_by_its_name() {
+        let at = |index, name: &str| Monitor { index, name: name.to_string(), rect: [0, 0, 1, 1], work: [0, 0, 1, 1], primary: index == 1 };
+        let told = br#"{"outputs":[{"name":"HDMI-A-1","brightness":0.4},{"name":"DP-2","brightness":1},{"name":"DP-1","brightness":0.75}]}"#;
+        let read = ddc::levels(told, vec![at(1, "DP-1"), at(2, "HDMI-A-1"), at(3, "DP-2"), at(4, "eDP-1")]);
+        assert_eq!(read.iter().map(|(m, level)| (m.index, level.as_ref().ok().copied())).collect::<Vec<_>>(), [(1, Some(75)), (2, Some(40)), (3, Some(100)), (4, None)]);
+        assert!(ddc::levels(b"", vec![at(1, "DP-1")])[0].1.is_err());
     }
 
     #[test]

@@ -368,9 +368,10 @@ const HUSHES: u64 = 250;
 /// and in the best. A look alone is often in doubt, a third of a second is not: in 87 minutes of
 /// film he sees 83 raised palms so, 65 where every look had to be sure, and is wrong as seldom.
 const RAISED: [f32; 4] = [0.3, 0.2, 0.4, 0.6];
-/// A hand that does nothing lets go after this, one that is gone after a second.
+/// A hand that does nothing lets go after this, and one that is gone: in 41 minutes of pointing
+/// on film a second would have been too short 52 times, and this once.
 const RESTS: u64 = 8000;
-const GONE: u64 = 1000;
+const GONE: u64 = 2500;
 /// A hand that stood still for so long has ended its way.
 const RESTED: u64 = 250;
 /// A sign that is held, where the same one can also move: it stays this long.
@@ -541,7 +542,7 @@ impl Aimed {
         self.place = place;
         // (In hands a second, as the hand moves in the air.)
         let speed = by.length() / HAND / (gone as f32 / 1000.).clamp(0.005, 0.2);
-        let Some(at) = self.at.filter(|at| gone <= GONE || (place - *at).length() < HAND / 4.) else {
+        let Some(at) = self.at.filter(|at| gone <= 1000 || (place - *at).length() < HAND / 4.) else {
             self.at = Some(place);
             return self.at;
         };
@@ -1504,9 +1505,9 @@ mod tests {
         let doubtful = |clear: f32| move |t: f32| Some(Seen { raised: if (t * 1000.) as u64 % 200 < 40 { clear } else { 0.4 }, ..seen(None, 0., 0.) });
         assert_eq!(Player::new(Moves::default()).plays(700, doubtful(0.8)), [Act::Hold(true)]);
         assert!(Player::new(Moves::default()).plays(3000, doubtful(0.5)).is_empty());
-        // Down it lets go, after a second in which it may have been missed only.
+        // Down it lets go, once it can no longer have been missed only.
         let mut player = held();
-        assert!(player.plays(900, |_| None).is_empty() && player.control.held());
+        assert!(player.plays(2400, |_| None).is_empty() && player.control.held());
         assert_eq!(player.plays(300, |_| None), [Act::Hold(false)]);
         // Resting in the air it lets go too, and does not take hold again before it was down.
         let mut player = held();
@@ -1717,11 +1718,21 @@ mod tests {
             assert_eq!(player.control.does(), Some(&Deed::Pointer));
             // Whatever ends it, the button comes up.
             player.goes(1000, sign, (250., 0.), (450., 0.));
-            assert_eq!(player.plays(1200, |_| None), [last, Act::Hold(false)]);
+            assert_eq!(player.plays(2600, |_| None), [last, Act::Hold(false)]);
         }
         // From the open hand it is the window in use.
         let mut player = held();
         assert_eq!(done(player.goes(500, Sign::Pinch, (0., 0.), (150., 0.))), [Act::Take { carry: true, pointed: false }]);
+    }
+
+    /// (Turned away from the camera, or before his face: he does not raise his palm again for that.)
+    #[test]
+    fn a_hand_out_of_sight_for_two_seconds_steers_on() {
+        let mut player = held();
+        player.goes(500, Sign::Point, (0., 0.), (100., 0.));
+        assert!(player.plays(2000, |_| None).is_empty());
+        assert!(way(&player.goes(500, Sign::Point, (100., 0.), (300., 0.))).x > 100.);
+        assert_eq!(player.plays(2600, |_| None), [Act::Hold(false)]);
     }
 
     #[test]

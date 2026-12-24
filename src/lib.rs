@@ -58,6 +58,7 @@ mod context;
 mod context_graph;
 mod countdowns;
 mod crash_guard;
+mod dark_screens;
 mod deal_sniper;
 mod deep_research_engine;
 mod deep_researcher;
@@ -1491,6 +1492,8 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     away_mode::start(app.tools().clone(), shutdown.clone());
     // His eyes: he watches on where Sir had him watch.
     room_camera::begin(app.tools());
+    // (A monitor that was dark when he ended without a word.)
+    tokio::task::spawn_blocking(dark_screens::give_back);
     watch_and_tell::start(shutdown.clone());
     kit_notes::start(app.tools().clone(), shutdown.clone());
     habits::start(app.tools().clone(), shutdown.clone());
@@ -1627,6 +1630,7 @@ async fn shutdown_sequence(app: app::Jai, store: ConfigStore, llm: Arc<runtime::
     tray::remove();
     // (Windows that stepped aside for what he showed stand where they stood again.)
     let _ = tokio::task::spawn_blocking(aside::give_back).await;
+    let _ = tokio::task::spawn_blocking(dark_screens::give_back).await;
     // KDE: Plasma's desktop gets Sir's wallpaper back while the board still lies beneath it.
     #[cfg(unix)]
     let _ = kde::blocking(wallpaper::give_back_desktop).await;

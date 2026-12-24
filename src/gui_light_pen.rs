@@ -94,6 +94,11 @@ fn over_everything(title: &'static str, mode: Mode) {
     if mode == Mode::Stays {
         return crate::screen_marks::dress(title);
     }
+    on_top(title);
+}
+
+/// Above all other windows, and not in the task bar.
+pub(crate) fn on_top(title: &str) {
     #[cfg(windows)]
     if let Some(hwnd) = crate::win32::own_window(title) {
         crate::win32_desktop::topmost(hwnd, true);
