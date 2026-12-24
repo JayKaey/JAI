@@ -2459,7 +2459,21 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
 - **Arrows and squares.** Drag with the right mouse button for an arrow, right-click for a square;
   Shift, Ctrl and Alt give other colours. The same mark again removes it, a left click clears all.
 - **Looking back.** The arrow keys, the keys under the moves or a click on a move show the board as it
-  stood then.
+  stood then. Under the moves stands the opening's name, from the first move that has one.
+- **The review.** When a game is over, REVIEW ("review the game", "how did I play?", "zeig mir meine
+  Fehler") has J.A.I.'s own engine judge every position, in about ten seconds for a long game. Each
+  move gets a sign as on chess.com, from Brilliant to Blunder, by how much of its side's chances it gave
+  away: up to 2 % is excellent, 5 % good, 10 % an inaccuracy, 20 % a mistake, more a blunder. Beside the
+  board stand how accurately both sides played, a graph of White's chances (a click goes there), what
+  the move cost and, as a green arrow, the better one. PLAY FROM HERE takes the game up again at the
+  position shown. His judgement is that of a player of about 2200, not of Stockfish.
+- **Games from elsewhere.** Copy a game as text (PGN; chess.com and Lichess offer it under Share) and
+  press Ctrl+V on the board, pick "A game you copied" under NEW GAME, or say "review the game I copied".
+  Your own game waits meanwhile. COPY, or "copy the game", gives yours out in the same form.
+- **Who stands better.** A bar beside the board shows it, always in the review and in a running game when
+  LOOK says so. "Who is winning?" and "what opening is this?" are answered aloud.
+- **Sounds.** Wood on wood for a move, a capture, castling, and a note for check, a new queen and the end,
+  made by J.A.I. himself. LOOK turns them off, and so does "turn the sound effects off".
 - **The look.** LOOK offers 24 boards: chess.com's in its own colours (Green, Brown, Blue, Walnut,
   Marble, Icy Sea, Newspaper and more) and J.A.I.'s black glass, or any two colours. There are eight
   sets of pieces, and switches for the squares' names, a piece's ways and the last move. By voice:
@@ -2475,7 +2489,10 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   they are. Each folder beside it is another set.
 
 The rules, the evaluation and the search are his own (`chess_engine.rs`), the pieces his own drawings
-(`chess_look.rs`); nothing is fetched and nothing leaves the PC.
+(`chess_look.rs`), the sounds and the review his own too (`chess_sounds.rs`, `chess_review.rs`); nothing
+is fetched and nothing leaves the PC. The openings' names (`assets/chess_openings.txt`) come from
+[Lichess's collection](https://github.com/lichess-org/chess-openings), which is in the public domain
+(CC0).
 
 ## Everyday helpers
 

@@ -1432,9 +1432,13 @@ pub fn set_cues(on: bool) {
     CUES_ON.store(on, Ordering::Release);
 }
 
+pub fn cues_on() -> bool {
+    CUES_ON.load(Ordering::Acquire)
+}
+
 /// Whether `kind` may sound now: cues are on and it is not the cue that just played.
 fn cue_due(kind: jai_voice_dsp::Earcon, now: std::time::Instant) -> bool {
-    if !CUES_ON.load(Ordering::Acquire) {
+    if !cues_on() {
         return false;
     }
     let mut last = LAST_CUE.lock().unwrap_or_else(|e| e.into_inner());
@@ -1805,6 +1809,7 @@ where
             // (The metronome, Morse and a workout's beeps share the bed's buffer: `tones`.)
             let beeps = if own { crate::tones::mix(&mut under[..needed], rate, !with_bed) } else { None };
             with_bed |= beeps.is_some();
+            with_bed |= own && crate::chess_sounds::mix(&mut under[..needed], rate, !with_bed);
             let with_memo = own && crate::voice_memos::play_into(&mut memo[..needed], rate);
             if with_memo || beeps == Some(true) {
                 // (His recorded voice and his beeps from the speaker are no order to the microphone.)

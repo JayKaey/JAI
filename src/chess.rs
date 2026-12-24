@@ -7,11 +7,12 @@
 
 use crate::chess_engine::{square_name, square_of, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{own_sets, BOARDS, MOVES, SETS};
+use crate::chess_review::{self, Class, Review};
 use crate::kit::say;
-use crate::pattern::Regex;
+use crate::pattern::{re, Regex};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard};
+use std::sync::{Arc, LazyLock, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 use Kind::{Bishop, King, Knight, Pawn, Queen, Rook};
 
@@ -145,8 +146,15 @@ pub struct Game {
     pub turned: bool,
     /// He is at his move.
     pub thinking: bool,
-    /// How it ended.
+    /// How it ended; and who won: White or not, nobody in a draw.
     pub ended: Option<String>,
+    pub won: Option<bool>,
+    /// A game from elsewhere, to look through: Black's and White's name. It is not kept, and his
+    /// own waits in the store.
+    pub names: Option<[String; 2]>,
+    /// What he found when he looked through it, or that he is at it.
+    pub review: Option<Arc<Review>>,
+    pub judging: bool,
     /// The move he would play in Sir's place.
     pub hint: Option<Move>,
     /// Sir's last move could have been any of these.
@@ -194,7 +202,8 @@ pub fn view<R>(look: impl FnOnce(&Game) -> R) -> Option<R> {
 
 impl Game {
     fn new(white: bool, who: Option<&'static Opponent>) -> Self {
-        Self { line: vec![Position::start()], moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, hint: None, asked: Vec::new(), at: Instant::now() }
+        let line = vec![Position::start()];
+        Self { line, moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, won: None, names: None, review: None, judging: false, hint: None, asked: Vec::new(), at: Instant::now() }
     }
 
     pub fn now(&self) -> &Position {
@@ -204,6 +213,11 @@ impl Game {
     /// The position after so many moves.
     pub fn after(&self, moves: usize) -> &Position {
         &self.line[moves.min(self.moves.len())]
+    }
+
+    /// Every position up to there, the start first.
+    pub fn until(&self, moves: usize) -> &[Position] {
+        &self.line[..=moves.min(self.moves.len())]
     }
 
     /// Whether a move of Sir's is awaited.
@@ -216,9 +230,108 @@ impl Game {
         self.written.push(self.now().written(m));
         self.moves.push(m);
         self.line.push(next);
-        (self.hint, self.at) = (None, Instant::now());
+        (self.hint, self.review, self.at) = (None, None, Instant::now());
         self.asked.clear();
         self.ended = self.end();
+        let p = self.now();
+        self.won = (self.ended.is_some() && p.check() && p.legal().is_empty()).then_some(!p.white);
+    }
+
+    /// Given up, though the board says nothing of it: by Sir, or between two at this PC by the
+    /// one to move.
+    fn given_up(&mut self, how: String) {
+        (self.ended, self.won) = (Some(how), Some(!self.who.map_or(self.now().white, |_| self.white)));
+    }
+
+    /// Who has White or not, by name, and the Elo of one who has one.
+    pub fn player(&self, white: bool) -> (&str, Option<u32>) {
+        match (&self.names, self.who) {
+            (Some(names), _) => (&names[usize::from(white)], None),
+            (None, Some(_)) if white == self.white => ("You", None),
+            (None, Some(who)) => (who.name, Some(who.elo)),
+            _ => (if white { "White" } else { "Black" }, None),
+        }
+    }
+
+    /// The game as text (PGN): chess.com, Lichess and every other chess program read it.
+    pub fn text(&self) -> String {
+        let result = match (&self.ended, self.won) {
+            (None, _) => "*",
+            (_, Some(true)) => "1-0",
+            (_, Some(false)) => "0-1",
+            _ => "1/2-1/2",
+        };
+        let [white, black] = [true, false].map(|side| self.player(side));
+        let mut text = format!("[Event \"Chess with J.A.I.\"]\n[Date \"{}\"]\n", chrono::Local::now().format("%Y.%m.%d"));
+        for (side, (name, elo)) in [("White", white), ("Black", black)] {
+            text += &format!("[{side} \"{}\"]\n", if name == "You" { "Me" } else { name });
+            text += &elo.map_or(String::new(), |elo| format!("[{side}Elo \"{elo}\"]\n"));
+        }
+        text += &format!("[Result \"{result}\"]\n\n");
+        for (i, pair) in self.written.chunks(2).enumerate() {
+            text += &format!("{}. {} ", i + 1, pair.join(" "));
+        }
+        text + result
+    }
+
+    /// A game from such a text, over as far as it was played.
+    fn read(text: &str) -> Result<Self, String> {
+        static BESIDE: LazyLock<Regex> = LazyLock::new(|| re(r"\{[^}]*\}|\([^()]*\)|\$\d+|\d+\.+|\be\.p\."));
+        let (mut game, mut names) = (Self::new(true, None), ["Black".to_string(), "White".to_string()]);
+        let (mut ended, mut moves) = (None, String::new());
+        for line in text.lines().map(str::trim) {
+            let tag = line.strip_prefix('[').filter(|tag| !tag.starts_with('%')).and_then(|tag| tag.trim_end_matches(']').split_once(' '));
+            let Some((tag, value)) = tag else {
+                moves += line.split(';').next().unwrap_or("");
+                moves.push(' ');
+                continue;
+            };
+            // (The next game of a collection.)
+            if !moves.trim().is_empty() {
+                break;
+            }
+            let value = value.trim().trim_matches('"').chars().take(60).collect::<String>();
+            match tag {
+                "White" | "Black" if !value.is_empty() && value != "?" => names[usize::from(tag == "White")] = value,
+                "WhiteElo" | "BlackElo" if rating(&value).is_some() => names[usize::from(tag == "WhiteElo")] += &format!(" ({value})"),
+                "Termination" if value.contains(" won ") || value.contains("draw") => ended = Some(value),
+                "FEN" => return Err("That game begins from a position of its own, Sir. I can only take one from the start.".into()),
+                _ => {}
+            }
+        }
+        // (What is said about a move, and what else could have been played, inside one another.)
+        while let Some(less) = Some(BESIDE.replace_all(&moves, " ").into_owned()).filter(|less| *less != moves) {
+            moves = less;
+        }
+        let plain = |one: &str| one.trim_end_matches(['+', '#', '!', '?']).replace('0', "O").replace('=', "");
+        for one in moves.split_whitespace().take(1_000) {
+            match one {
+                "1-0" | "0-1" | "1/2-1/2" | "*" => {
+                    if game.ended.is_none() {
+                        game.won = (one != "*" && one.len() == 3).then_some(one == "1-0");
+                        game.ended = Some(ended.take().unwrap_or_else(|| match game.won {
+                            Some(true) => "White won, Sir.".into(),
+                            Some(false) => "Black won, Sir.".into(),
+                            None => if one == "*" { "As far as it was played, Sir." } else { "A draw, Sir." }.into(),
+                        }));
+                    }
+                    break;
+                }
+                _ => {
+                    let p = game.now();
+                    let m = p.legal().into_iter().find(|m| plain(&p.written(*m)) == plain(one)).ok_or_else(|| {
+                        if game.moves.is_empty() { "There's no chess game I can read on your clipboard, Sir.".into() } else { format!("I can't follow the game from move {} on, Sir: {one}.", game.moves.len() / 2 + 1) }
+                    })?;
+                    game.play(m);
+                }
+            }
+        }
+        if game.moves.is_empty() {
+            return Err("There's no chess game I can read on your clipboard, Sir.".into());
+        }
+        game.ended.get_or_insert_with(|| "As far as it was played, Sir.".into());
+        game.names = Some(names);
+        Ok(game)
     }
 
     /// How the game is over, if it is.
@@ -245,17 +358,6 @@ impl Game {
             }
             .into(),
         )
-    }
-
-    /// Who won, once it is over: White or not; nobody in a draw.
-    pub fn won(&self) -> Option<bool> {
-        self.ended.as_ref()?;
-        let p = self.now();
-        match self.end() {
-            Some(_) => (p.check() && p.legal().is_empty()).then_some(!p.white),
-            // (Given up: by Sir, or between two at this PC by the one to move.)
-            None => Some(!self.who.map_or(p.white, |_| self.white)),
-        }
     }
 
     fn castles(&self, m: Move) -> bool {
@@ -293,7 +395,9 @@ impl Game {
             }
             game.play(m);
         }
-        game.ended = kept["ended"].as_str().map(str::to_string);
+        if let Some(how) = kept["ended"].as_str().filter(|_| game.ended.is_none()) {
+            game.given_up(how.into());
+        }
         Some(game)
     }
 }
@@ -313,8 +417,8 @@ fn keep() {
     write_down("game", || {
         view(|g| {
             let moves: Vec<String> = g.moves.iter().map(|m| square_name(m.from) + &square_name(m.to) + m.becomes.map_or("", |k| ["", "n", "b", "r", "q", ""][k as usize])).collect();
-            json!({ "moves": moves.join(" "), "white": g.white, "who": g.who.map(|who| who.name), "ended": g.ended })
-        })
+            g.names.is_none().then(|| json!({ "moves": moves.join(" "), "white": g.white, "who": g.who.map(|who| who.name), "ended": g.ended }))
+        })?
     });
     changed();
 }
@@ -394,6 +498,10 @@ fn open(new: Game) {
 
 fn show() {
     OPEN.store(true, Ordering::Release);
+    aside(|| {
+        chess_review::open_book();
+        changed();
+    });
     crate::hud_dock::cancel_close(crate::chess_board::ID);
     changed();
 }
@@ -437,11 +545,103 @@ pub fn take_back() -> bool {
                 break;
             }
         }
-        (g.ended, g.hint, g.thinking) = (None, None, false);
+        (g.ended, g.won, g.hint, g.review, g.thinking, g.judging) = (None, None, None, None, false, false);
         g.asked.clear();
     }
     keep();
     true
+}
+
+/// He looks at the finished game move by move, and the board shows what he finds. (Blocks for
+/// the seconds that takes.)
+pub fn review() -> Option<Arc<Review>> {
+    let (line, moves) = {
+        let mut game = game();
+        let g = game.as_mut().filter(|g| g.ended.is_some() && !g.moves.is_empty() && !g.judging)?;
+        crate::chess_board::show_review();
+        if g.review.is_some() {
+            return g.review.clone();
+        }
+        g.judging = true;
+        (g.line.clone(), g.moves.clone())
+    };
+    changed();
+    let found = Arc::new(chess_review::review(&line, &moves));
+    if let Some(g) = game().as_mut().filter(|g| g.line == line) {
+        (g.judging, g.review) = (false, Some(found.clone()));
+    }
+    changed();
+    Some(found)
+}
+
+/// A game somebody has as text comes on the board, to look through; his own waits meanwhile.
+pub fn bring(text: &str) -> Result<(), String> {
+    let new = Game::read(text)?;
+    *game() = Some(new);
+    show();
+    Ok(())
+}
+
+/// His own game stands on the board again, after one from elsewhere.
+pub fn back_to_own() {
+    let kept = Game::kept().unwrap_or_else(|| Game::new(true, Opponent::named("Clara")));
+    *game() = Some(kept);
+    changed();
+}
+
+/// How the side stands whose move it is not, or is: in Sir's words. (Blocks for a blink.)
+fn stands() -> Option<String> {
+    let now = view(|g| g.now().clone())?;
+    chess_review::look(std::slice::from_ref(&now));
+    let worth = chess_review::worth(&now)?;
+    let mate = crate::chess_engine::mate_in(worth);
+    view(|g| {
+        let (name, _) = g.player(worth > 0);
+        let (has, stands) = if name == "You" { ("have", "stand") } else { ("has", "stands") };
+        match (mate, worth.abs()) {
+            (Some(0), _) => format!("{name} won, Sir."),
+            (Some(moves), _) => format!("{name} {has} mate in {}, Sir.", moves.abs()),
+            (_, ..30) => "It's even, Sir.".into(),
+            (_, 30..100) => format!("{name} {stands} a little better, Sir."),
+            (_, 100..300) => format!("{name} {stands} clearly better, Sir."),
+            _ => format!("{name} should win this, Sir."),
+        }
+    })
+}
+
+/// What he says of a finished game he has looked through.
+fn summary(review: &Review) -> Option<String> {
+    view(|g| {
+        // Sir's side first; between two, White's.
+        let first = g.who.is_none() || g.white;
+        let exact = |white: bool| review.accuracy[usize::from(white)].map(|exact| format!("{:.0} percent", exact));
+        let slips = [(Class::Blunder, "blunder"), (Class::Mistake, "mistake")].map(|(class, one)| {
+            let count = g.line.iter().zip(&review.moves).filter(|(p, seen)| p.white == first && seen.class == class).count();
+            match count {
+                0 => String::new(),
+                1 => format!("one {one}"),
+                many => format!("{many} {one}s"),
+            }
+        });
+        let slips = slips.into_iter().filter(|one| !one.is_empty()).collect::<Vec<_>>().join(" and ");
+        let slips = if slips.is_empty() { "no real mistake".into() } else { slips };
+        let ((mine, _), (other, _)) = (g.player(first), g.player(!first));
+        let theirs = exact(!first).map_or(String::new(), |exact| format!(", {other} at {exact}"));
+        format!("{mine} played at {}{theirs}, with {slips}, Sir.", exact(first).unwrap_or_else(|| "nothing".into()))
+    })
+}
+
+/// Sir plays on from where it stood after so many moves, against whom he plays anyway.
+pub fn from_here(moves: usize) {
+    if let Some(g) = game().as_mut() {
+        let (white, who) = if g.names.is_some() { (g.after(moves).white, Opponent::named("Clara")) } else { (g.white, g.who) };
+        let moves = moves.min(g.moves.len());
+        *g = Game { line: g.line[..=moves].to_vec(), moves: g.moves[..moves].to_vec(), written: g.written[..moves].to_vec(), ..Game::new(white, who) };
+    }
+    keep();
+    aside(|| {
+        reply();
+    });
 }
 
 /// The move he would play in Sir's place, shown on the board. (Blocks while he thinks.)
@@ -457,7 +657,7 @@ pub fn hint() -> Option<String> {
 
 pub fn resign() {
     if let Some(g) = game().as_mut().filter(|g| g.ended.is_none()) {
-        g.ended = Some(if g.who.is_some() { "You resigned, Sir." } else if g.now().white { "White resigned, Sir." } else { "Black resigned, Sir." }.into());
+        g.given_up(if g.who.is_some() { "You resigned, Sir." } else if g.now().white { "White resigned, Sir." } else { "Black resigned, Sir." }.into());
         g.thinking = false;
     }
     keep();
@@ -558,6 +758,14 @@ fn looks(words: &[&str], open: bool) -> Option<Value> {
     if !(open || has(BOARD) || words.iter().any(|w| w.starts_with("schach"))) {
         return None;
     }
+    // ("Chess sounds off", "show the evaluation bar". "Sound off" alone is the PC's.)
+    const WAYS: &[&str] = &["on", "off", "an", "aus", "show", "hide", "mute", "zeig", "without", "no", "ohne"];
+    const SWITCHES: [(&[&str], &str); 2] = [(&["sound", "sounds", "noises", "ton", "töne", "geräusche", "schachtöne", "schachgeräusche"], "sounds"), (&["evaluation", "eval", "bar", "bewertung", "balken"], "bar")];
+    let named = has(BOARD) || has(PIECES) || has(SQUARES) || has(&["evaluation", "eval", "schachtöne", "schachgeräusche"]);
+    let switch = SWITCHES.iter().find(|(said, _)| named && has(said) && has(WAYS) && words.iter().all(|w| [ASK, PIECES, SQUARES, WAYS, said].iter().any(|list| list.contains(w))));
+    if let Some((_, what)) = switch {
+        return Some(json!({ "action": "look", *what: !has(&["off", "aus", "hide", "mute", "without", "no", "ohne"]) }));
+    }
     if has(MOVING) {
         // ("Faster" alone may mean anything.)
         let about = words.iter().any(|w| w.starts_with("animation") || w.starts_with("schach")) || has(PIECES) || has(BOARD);
@@ -612,6 +820,21 @@ pub fn command(s: &str) -> Option<Value> {
             "turn the board" | "turn the board around" | "turn the board round" | "flip the board" | "dreh das brett" | "dreh das brett um" => return act("turn_round"),
             _ => {}
         }
+        static ABOUT: LazyLock<[(Regex, &str); 5]> = LazyLock::new(|| {
+            const GAME: &str = r"(?:the|my|our|this|that|last|chess|\s)*(?:game|match)";
+            [
+                // (Copied from chess.com, say: it comes from the clipboard.)
+                (format!(r"^(?:review|analy[sz]e|show me|load|open|paste|take|look at) {GAME} (?:i copied|(?:from|on|in) (?:my|the) clipboard)$|^(?:zeig|öffne|analysiere|lade) (?:mir )?die (?:kopierte )?(?:partie|schachpartie)(?: aus der zwischenablage| die ich kopiert habe)$"), "bring"),
+                (format!(r"^(?:(?:review|analy[sz]e|go over|look through) {GAME}(?: please| for me)?|(?:game )?review|how (?:did i|well did i) play|(?:show me|what were) my (?:mistakes|blunders)|where did i go wrong|analysiere (?:die|meine|unsere) (?:partie|schachpartie)|wie habe ich gespielt|zeig mir meine fehler)$"), "review"),
+                (r"^(?:who(?:s| is) (?:winning|better|ahead)|who stands better|am i (?:winning|losing|better)|how do i stand|wer (?:gewinnt|steht besser)|wie stehe ich)$".into(), "stands"),
+                (r"^(?:(?:what|which) opening (?:is|was) (?:this|that|it)|whats (?:this|that|the) opening(?: called)?|what is (?:this|that|the) opening(?: called)?|welche eröffnung (?:ist|war) das|wie heißt (?:diese|die) eröffnung)$".into(), "opening"),
+                (format!(r"^(?:copy {GAME}|kopiere? die (?:partie|schachpartie))$"), "copy"),
+            ]
+            .map(|(pattern, action)| (Regex::new(&pattern).expect("chess orders"), action))
+        });
+        if let Some((_, action)) = ABOUT.iter().find(|(pattern, _)| pattern.is_match(&asks)) {
+            return act(action);
+        }
     }
     if !is_open() {
         return None;
@@ -638,7 +861,15 @@ pub fn command(s: &str) -> Option<Value> {
 }
 
 pub async fn run(args: &Value) -> Result<String, String> {
-    let args = args.clone();
+    let mut args = args.clone();
+    match args["action"].as_str() {
+        Some("bring") => args["text"] = json!(crate::clipboard::read().await?),
+        Some("copy") => {
+            crate::clipboard::write(&view(Game::text).ok_or("We have no game running, Sir.")?).await?;
+            return Ok(say("Copied.", "Copied, Sir."));
+        }
+        _ => {}
+    }
     tokio::task::spawn_blocking(move || order(&args)).await.map_err(|e| e.to_string())?
 }
 
@@ -660,7 +891,7 @@ fn order(args: &Value) -> Result<String, String> {
     };
     match args["action"].as_str().unwrap_or("") {
         "start" => {
-            if game().is_none() {
+            if view(|g| g.names.is_none()) != Some(true) {
                 let kept = Game::kept();
                 *game() = kept;
             }
@@ -679,6 +910,8 @@ fn order(args: &Value) -> Result<String, String> {
         "look" => {
             let mut look = crate::chess_look::look();
             match [&args["board"], &args["pieces"], &args["moves"]].map(Value::as_str) {
+                _ if args["sounds"].is_boolean() => look.sounds = args["sounds"] == true,
+                _ if args["bar"].is_boolean() => look.bar = args["bar"] == true,
                 [Some(board), ..] => look = look.on(BOARDS.iter().find(|known| known.name.eq_ignore_ascii_case(board)).ok_or_else(|| format!("I have no board called {board}, Sir."))?),
                 [_, Some(set), _] => look.pieces = own_sets().into_iter().chain(SETS.iter().map(|known| known.name.into())).find(|known| known.eq_ignore_ascii_case(set)).ok_or_else(|| format!("I have no pieces called {set}, Sir."))?,
                 [.., Some(moves)] => look.moves = MOVES.iter().find(|(known, _)| known.eq_ignore_ascii_case(moves)).ok_or("They can go slowly, at medium speed, fast, lively or at once, Sir.")?.0.into(),
@@ -690,6 +923,24 @@ fn order(args: &Value) -> Result<String, String> {
         "turn_round" => {
             turn_round();
             line("Turned, Sir.")
+        }
+        "bring" => {
+            bring(args["text"].as_str().unwrap_or(""))?;
+            line(&review().and_then(|review| summary(&review)).unwrap_or_else(|| "Here it is, Sir.".into()))
+        }
+        "review" => match view(|g| (g.ended.is_some(), g.moves.is_empty(), g.judging)) {
+            None | Some((_, true, _)) => Err("We have no game to look at, Sir.".into()),
+            Some((false, ..)) => Err("This game isn't over yet, Sir.".into()),
+            Some((.., true)) => Err("I'm still looking at it, Sir.".into()),
+            _ => {
+                show();
+                line(&review().and_then(|review| summary(&review)).ok_or("We have no game to look at, Sir.")?)
+            }
+        },
+        "stands" => line(&stands().ok_or("We have no game running, Sir.")?),
+        "opening" => {
+            chess_review::open_book();
+            line(&view(|g| chess_review::opening(&g.line)).flatten().map_or("None I know by name, Sir.".into(), |name| format!("{name}, Sir.")))
         }
         "elo" => line(&match view(|g| g.who).flatten() {
             Some(who) if who.name == "J.A.I." => format!("About {}, Sir.", who.elo),
@@ -799,7 +1050,7 @@ mod tests {
             let m = game.now().legal().into_iter().find(|m| game.now().written(*m) == line).unwrap();
             game.play(m);
         }
-        assert_eq!(game.won(), None);
+        assert_eq!(game.won, None);
         assert!(game.ended.is_some_and(|end| end.contains("third time")));
     }
 
@@ -809,9 +1060,9 @@ mod tests {
         let won = |moves: &str, white: bool, who: Option<&str>, gives_up: bool| {
             for_pictures(&moves.split_whitespace().collect::<Vec<_>>(), white, who);
             if gives_up {
-                game().as_mut().unwrap().ended = Some("Resigned.".into());
+                game().as_mut().unwrap().given_up("Resigned.".into());
             }
-            view(Game::won).unwrap()
+            view(|g| g.won).unwrap()
         };
         assert_eq!(won("e4 e5 Qh5 Nc6 Bc4 Nf6 Qxf7#", false, Some("Clara"), false), Some(true));
         assert_eq!(won("e4 e5", true, Some("Clara"), false), None, "it goes on");
@@ -861,6 +1112,75 @@ mod tests {
         assert_eq!(meant("pawn to e5", &start), Some(vec![]), "a move, but none he can make");
         for said in ["play the next song", "what time is it", "queen", "the king is dead", "take a break", "knight rider", "open the door", "I have 3 apples", "e", "be careful", "rock music", "turn the volume to 4", "take it", ""] {
             assert_eq!(meant(&as_squares(said), &start), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_game_goes_out_as_text_and_comes_in_again() {
+        let _one = crate::kit::test_lock();
+        const MATE: [&str; 7] = ["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"];
+        for_pictures(&MATE, false, Some("Clara"));
+        let text = view(Game::text).unwrap();
+        assert!(text.contains("[White \"Clara\"]\n[WhiteElo \"1200\"]\n[Black \"Me\"]") && text.ends_with("[Result \"1-0\"]\n\n1. e4 e5 2. Qh5 Nc6 3. Bc4 Nf6 4. Qxf7# 1-0"), "{text}");
+        let again = Game::read(&text).unwrap();
+        assert_eq!((again.written.join(" "), again.won, again.player(true).0), (MATE.join(" "), Some(true), "Clara (1200)"));
+        // As chess.com writes one, with the clock after every move; as Lichess does, with what else was possible.
+        let come = Game::read("[Event \"Live Chess\"]\n[White \"mustermann\"]\n[Black \"somebody\"]\n[BlackElo \"1024\"]\n[Result \"0-1\"]\n[Termination \"somebody won by resignation\"]\n\n1. e4 {[%clk 0:09:59.9]} 1... c5 {[%clk 0:09:58]} 2. Nf3 $1 (2. c3 d5 (2... e5 3. d4) 3. exd5) 2... Nc6\n{[%clk 0:09:50]} 3. Bb5! g6 4. 0-0 Bg7 0-1\n\n[Event \"Another\"]\n\n1. d4 *").unwrap();
+        assert_eq!((come.written.join(" ").as_str(), come.won, come.ended.as_deref()), ("e4 c5 Nf3 Nc6 Bb5 g6 O-O Bg7", Some(false), Some("somebody won by resignation")));
+        assert_eq!((come.player(true), come.player(false)), (("mustermann", None), ("somebody (1024)", None)));
+        assert_eq!(Game::read("1.e4 e5 2.Nf3").map(|g| (g.moves.len(), g.won, g.ended.unwrap())), Ok((3, None, "As far as it was played, Sir.".into())));
+        assert_eq!(Game::read("1. d4 d5 1/2-1/2").map(|g| g.ended.unwrap()), Ok("A draw, Sir.".into()));
+        for (text, why) in [("", "no chess game"), ("Buy milk and 3 eggs.", "no chess game"), ("1. e4 e5 2. Ke3 Nc6", "from move 2 on, Sir: Ke3"), ("[FEN \"8/8/8/8/8/8/8/8 w - - 0 1\"]\n1. e4", "a position of its own")] {
+            assert!(Game::read(text).err().unwrap().contains(why), "{text}");
+        }
+        // It stands on the board to look through; his own game is kept meanwhile, and comes back.
+        crate::kit::clear(TOOL);
+        for_pictures(&["d4", "d5"], true, Some("Mia"));
+        keep();
+        bring(&text).unwrap();
+        keep();
+        assert!(!awaits() && view(|g| g.names.is_some()) == Some(true));
+        back_to_own();
+        assert_eq!(view(|g| (g.written.join(" "), g.who.map(|who| who.name))), Some(("d4 d5".into(), Some("Mia"))));
+        bring(&text).unwrap();
+        assert!(order(&json!({"action": "start", "new": false})).unwrap().contains("goes on"), "his own again");
+        // From here on he plays himself, the side whose move it is.
+        bring(&text).unwrap();
+        from_here(5);
+        assert_eq!(view(|g| (g.white, g.names.is_none(), g.ended.is_none(), g.written.len(), g.who.is_some())), Some((false, true, true, 5, true)));
+        forget();
+        close();
+        crate::kit::clear(TOOL);
+    }
+
+    #[test]
+    fn a_finished_game_is_reviewed_by_voice() {
+        let _one = crate::kit::test_lock();
+        for_pictures(&["e4", "e5", "Qh5", "Nc6", "Bc4"], true, Some("Clara"));
+        OPEN.store(true, Ordering::Release);
+        for (said, action) in [
+            ("review the game", "review"), ("analyse my game", "review"), ("how did I play", "review"), ("show me my mistakes", "review"), ("wie habe ich gespielt", "review"), ("analysiere die Partie", "review"), ("who is winning", "stands"), ("wer steht besser", "stands"),
+            ("what opening is this", "opening"), ("welche Eröffnung ist das", "opening"), ("copy the game", "copy"), ("review the game I copied", "bring"),
+        ] {
+            let args = routed(said);
+            assert_eq!(args["action"], action, "{said}");
+            assert!(!crate::intents::beyond_the_question(said, TOOL, &args), "{said}: as a question it would do nothing");
+        }
+        assert!(order(&json!({"action": "review"})).unwrap_err().contains("isn't over yet"));
+        assert!(order(&json!({"action": "opening"})).unwrap().starts_with("King's Pawn Game: Wayward Queen Attack, Sir."));
+        assert!(order(&json!({"action": "stands"})).unwrap().ends_with(", Sir."));
+        assert_eq!(routed("show the evaluation bar"), json!({"action": "look", "bar": true}));
+        order(&json!({"action": "move", "text": "a3"})).unwrap_err();
+        for_pictures(&["e4", "e5", "Qh5", "Nc6", "Bc4", "Nf6", "Qxf7#"], true, Some("Clara"));
+        let said = order(&json!({"action": "review"})).unwrap();
+        assert!(said.starts_with("You played at ") && said.contains(", Clara at ") && said.contains(", with no real mistake, Sir."), "{said}");
+        assert!(view(|g| g.review.is_some() && !g.judging) == Some(true));
+        (forget(), close());
+        // (With the board closed the word "chess" is needed.)
+        assert_eq!(routed("review the chess game")["action"], "review");
+        assert_eq!(routed("analyse the chess game from my clipboard")["action"], "bring");
+        for said in ["review the game", "how did I play", "who is winning", "copy the game"] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), None, "{said}");
         }
     }
 
@@ -917,13 +1237,17 @@ mod tests {
             ("use dynamic chess animations", json!({"action": "look", "moves": "Dynamic"})),
             ("how strong are you at chess", json!({"action": "elo"})),
             ("what's your chess elo", json!({"action": "elo"})),
+            ("turn the chess sounds off", json!({"action": "look", "sounds": false})),
+            ("Schachgeräusche an", json!({"action": "look", "sounds": true})),
+            ("show the chess evaluation bar", json!({"action": "look", "bar": true})),
+            ("hide the chess evaluation bar", json!({"action": "look", "bar": false})),
         ] {
             assert_eq!(routed(said), args, "{said}");
             assert!(!crate::intents::beyond_the_question(said, TOOL, &args), "{said}: as a question it would do nothing");
         }
         for said in [
             "what are the rules of chess", "play chess music", "who invented chess", "play the song one night in bangkok from chess", "open chess.com", "knight to f3", "give me a hint", "new game", "make the board blue", "what's your elo", "play against Ada", "turn the board", "who is the best chess player",
-            "make the light blue", "call Mia", "make the chess pieces green",
+            "make the light blue", "call Mia", "make the chess pieces green", "turn the sound off", "hide the bar", "mute the sound",
         ] {
             assert_eq!(command(&crate::intents::normalize_phrase(said)), None, "{said}");
         }

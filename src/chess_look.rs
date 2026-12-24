@@ -30,11 +30,14 @@ pub struct Look {
     pub ways: bool,
     /// The last move in colour.
     pub last: bool,
+    /// Beside the board: who stands better.
+    pub bar: bool,
+    pub sounds: bool,
 }
 
 impl Default for Look {
     fn default() -> Self {
-        Self { squares: BOARDS[0].squares, stuff: BOARDS[0].stuff, pieces: SETS[0].name.into(), moves: MOVES[0].0.into(), names: true, ways: true, last: true }
+        Self { squares: BOARDS[0].squares, stuff: BOARDS[0].stuff, pieces: SETS[0].name.into(), moves: MOVES[0].0.into(), names: true, ways: true, last: true, bar: false, sounds: true }
     }
 }
 

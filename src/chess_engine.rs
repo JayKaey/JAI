@@ -301,6 +301,15 @@ impl Position {
         pieces.fold(mixed(1_000 + rights * 65 + passed.map_or(64, u64::from)), |all, one| all ^ one)
     }
 
+    /// What the side to move wins by taking on `to`: each side takes with its cheapest piece, and
+    /// only as long as that pays.
+    pub fn wins_on(&self, to: u8) -> i32 {
+        let Some(there) = self.kind(to) else { return 0 };
+        let cost = |m: &Move| self.kind(m.from).map_or(0, |kind| if kind == King { MATE } else { WORTH[kind as usize] });
+        let taking = self.legal().into_iter().filter(|m| m.to == to).min_by_key(cost);
+        taking.map_or(0, |m| (WORTH[there as usize] - self.after(m).wins_on(to)).max(0))
+    }
+
     /// Neither side can win with what is left.
     pub fn bare(&self) -> bool {
         let left: Vec<Kind> = self.board.iter().flatten().map(|(k, _)| *k).filter(|k| *k != King).collect();
@@ -364,7 +373,7 @@ const SQUARES: [[[i32; 4]; 8]; 7] = [
 ];
 /// All pieces but pawns and kings, at the start.
 const FULL: i32 = 6_400;
-const MATE: i32 = 100_000;
+pub const MATE: i32 = 100_000;
 
 /// What a piece of White's is worth on a square, by kind; the last row is the king's once few
 /// pieces are left. (Black's: the square seen from the other side.)
@@ -614,6 +623,66 @@ impl Search {
     }
 }
 
+/// What a position is worth to White in hundredths of a pawn (a mate: `MATE`, less one for each
+/// half-move to it), the best move there, and what it would be worth without that move.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Judged {
+    pub worth: i32,
+    pub best: Option<Move>,
+    pub next: i32,
+}
+
+/// In how many moves it is mate; below nothing by Black.
+pub fn mate_in(worth: i32) -> Option<i32> {
+    let left = MATE - worth.abs();
+    (left < 500).then(|| worth.signum() * ((left + 1) / 2))
+}
+
+/// He who judges positions: what he finds out about one helps him with its neighbours.
+pub struct Judge(Search);
+
+impl Judge {
+    pub fn new() -> Self {
+        Self(Search::new(Vec::new(), Duration::ZERO))
+    }
+
+    pub fn judge(&mut self, p: &Position, time: Duration) -> Judged {
+        let (side, search) = (if p.white { 1 } else { -1 }, &mut self.0);
+        let mut moves = p.legal();
+        let mut found = Judged { worth: if moves.is_empty() && p.check() { -side * MATE } else { 0 }, best: None, next: 0 };
+        if moves.is_empty() || p.bare() {
+            return found;
+        }
+        (search.until, search.over, search.line) = (Instant::now() + time, false, vec![p.key()]);
+        search.sort(p, &mut moves, None, 0);
+        for deep in 0..60 {
+            // The best and the second best: only what may be one of the two is looked at in full.
+            let mut top = [(-MATE * 2, None); 2];
+            for m in &moves {
+                let (after, least) = (p.after(*m), top[1].0);
+                if top[1].1.is_some() && -search.look(&after, deep, 1, -least - 1, -least) <= least {
+                    continue;
+                }
+                let score = -search.look(&after, deep, 1, -MATE * 2, -least);
+                if score > top[0].0 {
+                    top = [(score, Some(*m)), top[0]];
+                } else if score > top[1].0 {
+                    top[1] = (score, Some(*m));
+                }
+            }
+            if search.over {
+                break;
+            }
+            found = Judged { worth: side * top[0].0, best: top[0].1, next: side * top[usize::from(top[1].1.is_some())].0 };
+            moves.sort_by_key(|m| top.iter().position(|(_, of)| *of == Some(*m)).unwrap_or(2));
+            if mate_in(found.worth).is_some() {
+                break;
+            }
+        }
+        found
+    }
+}
+
 /// Someone Sir can play against.
 pub struct Opponent {
     pub name: &'static str,
@@ -760,6 +829,40 @@ mod tests {
             let sensible = plays(who.name, START, 1).unwrap();
             assert!(sensible.len() >= 2, "{} begins with {sensible}", who.name);
         }
+    }
+
+    #[test]
+    fn a_position_is_judged() {
+        let mut judge = Judge::new();
+        let mut judged = |fen: &str| {
+            let p = Position::read(fen).unwrap();
+            let found = judge.judge(&p, Duration::from_millis(400));
+            (found.best.map(|m| p.written(m)), found)
+        };
+        let (best, start) = judged(START);
+        assert!(best.is_some() && start.worth.abs() < 80 && (start.worth - start.next).abs() < 60, "{start:?}");
+        // (White takes the queen, or has much less; and the same with the sides changed.)
+        let (best, hangs) = judged("rnb1kbnr/pppp1ppp/8/4p3/4P2q/5N2/PPPP1PPP/RNBQKB1R w KQkq - 0");
+        assert!(best.as_deref() == Some("Nxh4") && hangs.worth > 600 && hangs.next < 200, "{hangs:?}");
+        let (best, hangs) = judged("rnbqkb1r/pppp1ppp/5n2/4p2Q/4P3/8/PPPP1PPP/RNB1KBNR b KQkq - 0");
+        assert!(best.as_deref() == Some("Nxh5") && hangs.worth < -600 && hangs.next > -200, "{hangs:?}");
+        // A mate, so many moves away, for either side; and what is over.
+        let (best, mate) = judged("6k1/5ppp/8/8/8/8/5PPP/R5K1 w - - 0");
+        assert_eq!((best.as_deref(), mate_in(mate.worth)), (Some("Ra8#"), Some(1)));
+        assert_eq!(mate_in(judged("r5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0").1.worth), Some(-1));
+        assert_eq!(mate_in(judged("r5rk/5p1p/5R2/4B3/8/8/7P/7K w - - 0").1.worth), Some(3));
+        assert_eq!(mate_in(judged("R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0").1.worth), Some(0));
+        assert_eq!(judged("7k/5Q2/6K1/8/8/8/8/8 b - - 0").1, Judged { worth: 0, best: None, next: 0 });
+        assert_eq!((mate_in(300), mate_in(-MATE + 4)), (None, Some(-2)));
+    }
+
+    #[test]
+    fn what_is_won_by_taking_is_counted_to_the_end() {
+        let wins = |fen: &str, on: &str| Position::read(fen).unwrap().wins_on(square_of(on).unwrap());
+        assert_eq!(wins("4k3/8/3p4/4n3/8/8/4R3/4K3 w - - 0", "e5"), 0, "a rook for a knight that is guarded");
+        assert_eq!(wins("4k3/8/8/4n3/8/8/4R3/4K3 w - - 0", "e5"), 320);
+        assert_eq!(wins("4k3/8/3p4/4r3/3P4/8/8/4K3 w - - 0", "e5"), 400, "a pawn for the rook, and it is taken");
+        assert_eq!(wins("4k3/8/8/4n3/8/8/8/4K3 w - - 0", "e5"), 0, "out of reach");
     }
 
     #[test]

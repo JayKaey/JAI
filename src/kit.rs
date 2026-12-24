@@ -320,7 +320,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL)
-            || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo"))
+            || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening"))
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))
             || (name == "code_helper" && crate::kit_code::only_looks(args))
