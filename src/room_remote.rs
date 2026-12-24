@@ -7,6 +7,7 @@ use crate::plasma as desk;
 use crate::win32 as desk;
 
 use super::{
+    aim::{Aim, Finger, Rings, Shown, Turn, View},
     gestures::{common, nearest, Act, Control, Deed, Lesson, Moves, Seen, Step},
     grip::Grip,
     hands::{Hand, Sign},
@@ -15,6 +16,7 @@ use super::{
 use crate::{
     audio_mixer,
     media::{self, MediaAction},
+    monitors::{self, Monitor},
     stark::StarkEvent,
     tools::ToolContext,
 };
@@ -22,7 +24,7 @@ use eframe::egui::{Pos2, Vec2};
 use std::{
     cmp::Ordering::{self as Order, Equal},
     sync::{
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicU32, Ordering},
         mpsc::{self, RecvTimeoutError},
         Arc, Mutex,
     },
@@ -104,9 +106,74 @@ pub fn taught() -> Option<(Vec<Step>, bool)> {
     Some((lesson.steps(), lesson.over(now)))
 }
 
-/// Whether he is being shown one.
+/// Whether he is being shown one, or where Sir's screens are.
 pub(super) fn teaching() -> bool {
-    lock(&LESSON).as_ref().is_some_and(|(_, asked)| asked.elapsed() < Duration::from_secs(2))
+    lock(&LESSON).as_ref().is_some_and(|(_, asked)| asked.elapsed() < Duration::from_secs(2)) || ring().is_some()
+}
+
+// ------------------------------------------------------------------- where his screens are ----
+
+/// What he knows of where Sir points, and how the room stood in the camera's picture as he was
+/// shown it.
+type Known = (Aim, Option<View>);
+static KNOWN: Mutex<Option<Known>> = Mutex::new(None);
+/// Sir shows him his screens: he points at one ring after the other. Since when, and which
+/// screens there are.
+static RINGS: Mutex<Option<(Rings, Vec<Monitor>, Instant)>> = Mutex::new(None);
+/// So long at most, whatever became of the camera.
+const SHOWS: Duration = Duration::from_secs(300);
+/// Points of the picture a point of the desktop has (X11's and KWin's differ on a screen that is
+/// scaled).
+static SCALE: AtomicU32 = AtomicU32::new(0);
+
+/// The scale of the desktop, as his windows find it.
+pub fn scaled(points: f32) {
+    SCALE.store(points.to_bits(), Ordering::Relaxed);
+}
+
+fn known<R>(with: impl FnOnce(&mut Known) -> R) -> R {
+    let kept = |what: &str| crate::kit::get(KEPT, what);
+    let read = || (kept("aim").and_then(|aim| serde_json::from_value(aim).ok()).unwrap_or_default(), kept("view").and_then(|view| serde_json::from_value(view).ok()));
+    with(lock(&KNOWN).get_or_insert_with(read))
+}
+
+/// How many places on his screens Sir has shown him, how many clicks taught him more, and the day
+/// he was shown them. None: he was shown none.
+pub fn screens_known() -> Option<(usize, usize, String)> {
+    known(|(aim, _)| (aim.knows().0 > 0).then(|| (aim.knows().0, aim.knows().1, aim.day.clone())))
+}
+
+fn keep_known(now: Known) -> Result<(), String> {
+    crate::kit::put(KEPT, "aim", &serde_json::json!(now.0))?;
+    crate::kit::put(KEPT, "view", &serde_json::json!(now.1))?;
+    *lock(&KNOWN) = Some(now);
+    crate::gui::refresh();
+    Ok(())
+}
+
+/// He is to know nothing of where Sir's screens are any more: the pointer goes as the hand goes.
+pub fn forget_screens() -> Result<(), String> {
+    keep_known(Known::default())
+}
+
+/// Sir shows him where his screens are, from now on or no longer.
+pub fn calibrate(on: bool) {
+    let screens = monitors::recent();
+    let now = super::session().map_or(0, |session| session.now());
+    let was = std::mem::replace(&mut *lock(&RINGS), on.then(|| (Rings::new(now, &screens), screens, Instant::now())));
+    if on || was.is_some() {
+        crate::gui::refresh();
+    }
+}
+
+/// The ring Sir is to point at: where on the desktop, how far it has closed, and the how manieth
+/// of how many it is.
+pub fn ring() -> Option<(Pos2, f32, (usize, usize))> {
+    let rings = lock(&RINGS);
+    let (rings, screens, _) = rings.as_ref().filter(|(.., since)| since.elapsed() < SHOWS)?;
+    let (on, at, closed) = rings.ring()?;
+    let [l, t, r, b] = screens.iter().find(|screen| screen.name == on)?.rect.map(|v| v as f32);
+    Some((Pos2::new(l + (r - l) * at[0], t + (b - t) * at[1]), closed, rings.count()))
 }
 
 // ------------------------------------------------------------------------ whose hand it is ----
@@ -126,9 +193,18 @@ pub struct Doing {
 
 pub(super) struct Remote {
     session: Arc<Session>,
+    tools: ToolContext,
     control: Control,
     /// Where the hand that steers was last, and his other one beside it.
     place: Option<(Pos2, Option<Pos2>)>,
+    finger: Finger,
+    /// How the room stands in the picture now, how far off that was from the day he was shown the
+    /// screens in the last looks, and what it comes to.
+    view: Option<View>,
+    turns: Vec<Vec2>,
+    turn: Turn,
+    /// His hand moved the pointer, and nobody has shown him the screens.
+    guessed: bool,
     quick: mpsc::Sender<Act>,
 }
 
@@ -166,17 +242,47 @@ fn his<'a>(look: &Look, hands: &'a [Hand], sir: Option<usize>, before: Option<(P
 impl Remote {
     pub fn new(session: Arc<Session>, tools: ToolContext, rt: &Handle) -> Self {
         let ((quick, acts), (slow, later)) = (mpsc::channel(), unbounded_channel());
-        rt.spawn(carry_out(session.clone(), tools, later, quick.clone()));
+        rt.spawn(carry_out(session.clone(), tools.clone(), later, quick.clone()));
         let steered = session.clone();
-        if let Err(e) = std::thread::Builder::new().name("jai-hand".into()).spawn(move || steer(&steered, &acts, &slow)) {
+        if let Err(e) = std::thread::Builder::new().name("jai-hand".into()).spawn(move || steer(&|what| note(&steered, what), &acts, &slow)) {
             tracing::warn!("[camera] The hand steers nothing: {e}");
         }
-        Self { session, control: Control::default(), place: None, quick }
+        Self { session, tools, control: Control::default(), place: None, finger: Finger::default(), view: None, turns: Vec::new(), turn: Turn::default(), guessed: false, quick }
+    }
+
+    /// A hand steers, or shows him something.
+    pub fn held(&self) -> bool {
+        self.control.held() || teaching()
     }
 
     /// The hands are to be followed in every picture.
-    pub fn held(&self) -> bool {
-        self.control.held() || teaching()
+    pub fn follows(&self) -> bool {
+        self.held() || self.control.rising()
+    }
+
+    /// How the camera stands: the room in its picture beside the one of the day he was shown the
+    /// screens. (One picture may have someone in the way: the middle one of three counts.)
+    pub fn stands(&mut self, view: View, size: Vec2) {
+        let then = known(|(_, then)| then.clone());
+        if let Some(by) = then.and_then(|then| then.moved(&view)) {
+            self.turns.push(by * size);
+            if self.turns.len() > 3 {
+                self.turns.remove(0);
+            }
+            let middle = |of: fn(&Vec2) -> f32| {
+                let mut all: Vec<f32> = self.turns.iter().map(of).collect();
+                all.sort_unstable_by(f32::total_cmp);
+                all[all.len() / 2]
+            };
+            let by = Vec2::new(middle(|by| by.x), middle(|by| by.y));
+            // (So little is as good as nothing.)
+            let turn = Turn { by: if by.length() < size.x / 160. { Vec2::ZERO } else { by }, size };
+            if (turn.by - self.turn.by).length() > size.x / 64. {
+                tracing::info!("[camera] It stands elsewhere: the room is {:.0} by {:.0} points off", turn.by.x, turn.by.y);
+            }
+            self.turn = turn;
+        }
+        self.view = Some(view);
     }
 
     pub fn pending(&self) -> bool {
@@ -194,19 +300,31 @@ impl Remote {
         let moves = moves();
         let [hand, other] = his(look, hands, sir, self.place.filter(|_| self.pending()), floor, moves.start);
         self.place = hand.map(|hand| (hand.palm(), other.map(Hand::palm))).or(self.place);
-        let (seen, second) = (hand.map(Seen::of), other.map(Seen::of));
+        let (mut seen, second) = (hand.map(Seen::of), other.map(Seen::of));
+        let rings = ring().is_some();
+        // (The day he is shown them is the one everything after it is held against.)
+        let turn = if rings { Turn::default() } else { self.turn };
+        let line = hand.and_then(|hand| self.finger.look(at, hand, sir.and_then(|i| look.people[i].eyes), turn));
         if teaching() {
             // (What he is shown steers nothing.)
             if self.control.held() {
                 self.let_go();
             }
-            if let Some((lesson, _)) = lock(&LESSON).as_mut() {
+            if rings {
+                self.shown(at, line.filter(|_| seen.is_some_and(|seen| seen.points())));
+            } else if let Some((lesson, _)) = lock(&LESSON).as_mut() {
                 lesson.look(at, seen, second);
             }
             return;
         }
+        if let (Some(seen), Some(line), true) = (seen.as_mut(), line, self.control.held()) {
+            seen.closing = self.finger.closing;
+            let screens = monitors::recent();
+            seen.aim = known(|(aim, _)| aim.map(&screens)).map(|map| (line, map.at(line)));
+        }
         let mut acts = self.control.learn(at, &moves);
         acts.extend(self.control.update(at, seen, second, speaking));
+        self.guessed |= acts.iter().any(|act| matches!(act, Act::Move(_)));
         self.carry(acts);
         if let Some(hand) = hand.filter(|_| self.control.held()) {
             let mut data = lock(&self.session.data);
@@ -217,6 +335,33 @@ impl Remote {
                 crate::gui::refresh();
             }
         }
+    }
+
+    /// Sir points along `line` at the ring he sees.
+    fn shown(&mut self, now: u64, line: Option<Vec2>) {
+        let mut rings = lock(&RINGS);
+        let shown = rings.as_mut().map(|(rings, ..)| rings.look(now, line));
+        if !matches!(shown, Some(Shown::Done | Shown::GaveUp)) {
+            return;
+        }
+        let over = rings.take().and_then(|(rings, screens, _)| rings.aim(&screens)).filter(|_| shown == Some(Shown::Done));
+        drop(rings);
+        crate::gui::refresh();
+        let said = match (over, shown) {
+            (Some(aim), _) => {
+                (self.turns, self.turn) = (Vec::new(), Turn::default());
+                match keep_known((aim, self.view.clone())) {
+                    Ok(()) => "I know where your screens are now, Sir.",
+                    Err(e) => {
+                        tracing::warn!("[camera] Where the screens are could not be kept: {e}");
+                        "I couldn't write that down, Sir."
+                    }
+                }
+            }
+            (None, Some(Shown::Done)) => again(&self.tools, "That didn't fit together, Sir. Shall I show the rings once more?"),
+            _ => again(&self.tools, "I didn't see you point, Sir. Shall I show the rings once more?"),
+        };
+        let _ = self.tools.stark.events.send(StarkEvent::Say(said.into()));
     }
 
     /// The hand has no say: a game runs, Sir switched it off, or it is looked at for a question.
@@ -234,6 +379,7 @@ impl Remote {
                     HELD.store(false, Ordering::Release);
                     lock(&self.session.data).doing = None;
                     crate::gui::refresh();
+                    self.offers();
                 }
             }
             if !crate::platform::hands_off() {
@@ -241,6 +387,21 @@ impl Remote {
             }
         }
     }
+
+    /// The first time his hand has moved the pointer he asks, once and never again, whether Sir
+    /// will show him the screens.
+    fn offers(&mut self) {
+        if std::mem::take(&mut self.guessed) && !crate::platform::hands_off() && screens_known().is_none() && crate::kit::get(KEPT, "offered").is_none() {
+            let _ = crate::kit::put(KEPT, "offered", &serde_json::json!(true));
+            let _ = self.tools.stark.events.send(StarkEvent::Say(again(&self.tools, "Shall I learn where your screens are, Sir?").into()));
+        }
+    }
+}
+
+/// A yes to this question shows him the rings again.
+fn again<'a>(tools: &ToolContext, question: &'a str) -> &'a str {
+    tools.focus.note_offer(crate::focus::PendingOffer { tool: super::TOOL.into(), args: serde_json::json!({ "action": "calibrate" }), terminate: None });
+    question
 }
 
 /// The card shows what the hand has just done.
@@ -253,14 +414,25 @@ fn note(session: &Session, what: &str) {
 // ------------------------------------------------------------- the pointer and the windows ----
 
 /// What the hand does to the pointer and to windows. Everything else goes on to `slow`.
-fn steer(session: &Session, acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
+fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
     let mut grip = Grip::default();
     let (mut way, mut steps) = (Vec2::ZERO, 0);
+    // (Where the pointer stands, once he put it there.)
+    let mut stands: Option<Vec2> = None;
     loop {
         let next = if steps == 0 { acts.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { acts.recv_timeout(EVERY) };
         let act = match next {
             Ok(Act::Move(by)) => {
+                if stands.take().is_some() {
+                    way = Vec2::ZERO;
+                }
                 (way, steps) = (way + by, STEPS);
+                None
+            }
+            Ok(Act::Point(to)) => {
+                // (The first time it is there at once.)
+                (way, steps) = stands.map_or((Vec2::ZERO, 1), |at| (to - at, STEPS));
+                stands = stands.or(Some(to));
                 None
             }
             Ok(act) => {
@@ -275,8 +447,17 @@ fn steer(session: &Session, acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<A
             // (Whole points. What is left of one goes with the next way.)
             let by = (way / f32::from(steps)).round();
             (way, steps) = (way - by, steps - 1);
-            if by != Vec2::ZERO {
-                if let Err(e) = desk::pointer(by.x.into(), by.y.into()) {
+            let went = match &mut stands {
+                Some(at) => {
+                    *at += by;
+                    // (KWin counts in its own points, X11 in those of the screens.)
+                    let scale = if cfg!(windows) { 1. } else { f32::from_bits(SCALE.load(Ordering::Relaxed)).max(1.) };
+                    Some(desk::point((at.x / scale).into(), (at.y / scale).into()))
+                }
+                None => (by != Vec2::ZERO).then(|| desk::pointer(by.x.into(), by.y.into())),
+            };
+            if let Some(went) = went {
+                if let Err(e) = went {
                     tracing::debug!("[camera] The pointer: {e}");
                 }
                 grip.moved();
@@ -293,11 +474,12 @@ fn steer(session: &Session, acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<A
             }
             Act::Drop => grip.let_go(),
             Act::Hold(false) => {
+                stands = None;
                 grip.rest();
                 Ok(())
             }
             Act::Does(deed) if clicks(deed) => {
-                note(session, deed.name());
+                note(deed.name());
                 click(*deed == Deed::RightClick).and_then(|_| {
                     if *deed == Deed::DoubleClick {
                         std::thread::sleep(Duration::from_millis(60));
@@ -363,6 +545,11 @@ async fn carry_out(session: Arc<Session>, tools: ToolContext, mut acts: Unbounde
                 audio_mixer::set_master_volume(to).await.map(|_| Some(format!("Volume {:.0} %", to * 100.)))
             }
             Act::Hush => tools.stark.events.send(StarkEvent::Hush).map(|_| Some("Quiet".into())).map_err(|e| e.to_string()),
+            Act::Learn { line, at } => {
+                let screens = monitors::recent();
+                let learnt = known(|now| now.0.learn(*line, *at, &screens).then(|| now.clone()));
+                learnt.map_or(Ok(None), |now| keep_known(now).map(|_| None))
+            }
             Act::Does(deed) => does(&tools, deed).await,
             Act::Sign(sign) => match signed(&session, &tools, *sign).await {
                 Some(deed) if clicks(&deed) => quick.send(Act::Does(deed)).map(|_| None).map_err(|e| e.to_string()),
@@ -431,13 +618,13 @@ mod tests {
     use eframe::egui::{pos2, vec2, Rect};
 
     fn person(x: f32) -> Person {
-        Person { rect: Rect::from_center_size(pos2(x, 400.), vec2(200., 500.)), score: 0.9, face: Some(Rect::from_center_size(pos2(x, 200.), vec2(80., 100.))), print: Vec::new(), body: None }
+        Person { rect: Rect::from_center_size(pos2(x, 400.), vec2(200., 500.)), score: 0.9, face: Some(Rect::from_center_size(pos2(x, 200.), vec2(80., 100.))), eyes: None, print: Vec::new(), body: None }
     }
 
     fn hand(at: Pos2, size: f32) -> Hand {
         let mut points = [at; 21];
         points[9] = at - vec2(0., size);
-        Hand { points, up: [true; 5], gap: 1., second: 1., wide: false, facing: true }
+        Hand { points, up: [true; 5], gap: 1., second: 1., facing: true, says: Sign::Palm.certain(), ..Hand::default() }
     }
 
     #[test]
@@ -462,12 +649,39 @@ mod tests {
         let alone = Look { size: look.size, ..Look::default() };
         assert_eq!(his(&alone, &hands, None, None), [Some(1000.), Some(420.)]);
         // His larger hand rests at his chin, or on the desk: the raised one is meant.
-        hands[1].up = [false; 5];
+        hands[1].says = Sign::Fist.certain();
         assert_eq!(his(&look, &hands, Some(0), None), [Some(200.), Some(420.)]);
         // It takes hold with another sign than the open hand: that one goes first.
-        hands[1].up = [false, true, false, false, true];
+        hands[1].says = Sign::Rock.certain();
         assert_eq!(x(super::his(&look, &hands, Some(0), None, 600., Sign::Rock)), [Some(420.), Some(200.)]);
         hands[1] = hand(pos2(420., 650.), 60.);
         assert_eq!(his(&look, &hands, Some(0), None), [Some(200.), None]);
+    }
+
+    /// On a hidden KWin with the two windows of `grip`'s test: "one" of 600x400 stands at 100,100.
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "carries a real window: JAI_REAL_PLASMA=1 JAI_REAL_POINTER=1, on a hidden KWin only"]
+    fn he_carries_the_window_he_points_at_to_where_he_points() {
+        assert!(std::env::var_os("JAI_REAL_POINTER").is_some());
+        let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let ((quick, acts), (slow, _later)) = (mpsc::channel(), unbounded_channel());
+        std::thread::spawn(move || steer(&|_| {}, &acts, &slow));
+        let one = || {
+            pause(400);
+            desk::windows().into_iter().find(|w| w.title == "one").expect("one").geometry
+        };
+        let [x, y, w, h] = one();
+        let from = Vec2::new(200., 200.);
+        quick.send(Act::Point(from)).unwrap();
+        quick.send(Act::Take { carry: true, pointed: true }).unwrap();
+        for step in 1..=20 {
+            quick.send(Act::Point(from + Vec2::new(500., 260.) * step as f32 / 20.)).unwrap();
+            pause(33);
+        }
+        quick.send(Act::Drop).unwrap();
+        let there = one();
+        println!("one: {there:?}");
+        assert_eq!(there, [x + 500, y + 260, w, h]);
     }
 }

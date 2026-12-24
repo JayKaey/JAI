@@ -1959,7 +1959,10 @@ none is kept and none is sent. The first start downloads about 98 MB of models
 ([OpenCV's](https://huggingface.co/opencv) and
 [D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. While nothing
 moves he looks every five seconds, else about twice a second; beside a game about once a second.
-He never uses the graphics card for it.
+He never uses the graphics card for it. Which sign a hand shows he learnt from the pictures of
+[HaGRID](https://github.com/hukenovs/hagrid) (its own licence, after CC BY-SA 4.0) and
+[IPN Hand](https://gibranbenitez.github.io/IPN_Hand/) (CC BY 4.0). J.A.I. carries only what he
+learnt from them, no picture.
 
 - **A webcam** he finds himself if it is the only one; else choose it by name in the window. It
   should see your head and your shoulders. Above the monitor you use most is a good place. In the
@@ -2012,8 +2015,8 @@ be told from visitors. A face is kept as numbers in the PC vault. Only teach peo
 
 ### Your hand on the PC
 
-Raise your open hand to the camera and hold it still for half a second. A small card at the edge of
-the screen shows your hand as he reads it. Then:
+Raise your open hand to the camera and hold it still for a third of a second. A small card at the
+edge of the screen shows your hand as he reads it. Then:
 
 | Your hands | The PC |
 |---|---|
@@ -2031,10 +2034,32 @@ the screen shows your hand as he reads it. Then:
 
 Without taking hold first, the open hand silences him while he speaks, and a thumb up or down
 answers a question of his. Every other sign that no resting hand makes works without it too: the
-peace sign, three fingers, the OK sign, the horns and a phone hand.
+peace sign, three or four fingers, the little finger, the OK sign, the horns and a phone hand.
+
+While a hand steers he reads it in every picture the webcam sends. He weighs a few of them before he
+acts, so one bad picture does nothing, and a clear sign counts within a tenth of a second.
 
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
+
+### Where your finger points
+
+At first the pointer goes as far as your hand goes. Show him your screens once, and it goes where
+your fingertip is, on every one of them: “Calibrate my hand”, “learn where my screens are”
+(“Kalibriere meine Hand”) or **Show my screens** on the page of your gestures. A ring stands on one
+screen after the other. Hold your fingertip over it, as you see it, until it closes: five rings on
+the main screen, four on each of the others, about half a minute for three. A ring your finger
+can't be seen for is left out after a while, and he goes on with the next.
+
+- **A quick move** puts the pointer where you point. **A slow one** goes on from there at half the
+  speed of your finger, to aim. A pinch without pointing first takes the window your finger is over.
+- **He goes on learning.** When you click after a quick move he remembers what you meant by that
+  way of pointing. Clicks in one place count together, and he keeps the last forty places.
+- **The camera may move.** He remembers how the room behind you stood in its picture, as light and
+  dark squares and never as a picture. If the camera was turned, he sees how far and allows for it.
+  If it stands somewhere else, or you sit elsewhere, two clicks put him right again.
+
+“Forget where my screens are” takes you back to the first way. Nothing is taught beside a game.
 
 ### Gestures of your own
 

@@ -132,6 +132,15 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("New gesture", "teach_gesture", ""),
         ("Ich zeig dir eine neue Geste", "teach_gesture", ""),
         ("Neue Geste", "teach_gesture", ""),
+        ("Calibrate my hand", "calibrate", ""),
+        ("Can you calibrate the hand gestures?", "calibrate", ""),
+        ("Learn where my screens are", "calibrate", ""),
+        ("Let me show you where my monitors are", "calibrate", ""),
+        ("Kalibriere meine Hand", "calibrate", ""),
+        ("Kalibrier die Gestensteuerung", "calibrate", ""),
+        ("Lerne, wo meine Bildschirme sind", "calibrate", ""),
+        ("Forget where my screens are", "uncalibrate", ""),
+        ("Vergiss die Kalibrierung der Kamera", "uncalibrate", ""),
         ("Remember my face", "learn", "me"),
         ("Merk dir mein Gesicht", "learn", "me"),
         ("Remember this person as Max", "learn", "max"),
@@ -164,6 +173,10 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
     }
     for text in [
         "stop watching ripgrep",
+        "calibrate my 3d printer",
+        "calibrate the colours of my monitors",
+        "show me where my monitors are",
+        "how do i calibrate a camera",
         "show me the webcams in berlin",
         "can i start watching",
         "don't start watching",
@@ -406,7 +419,7 @@ const SIZE: eframe::egui::Vec2 = eframe::egui::vec2(1000., 500.);
 /// Someone about `x` (0 to 1) with this face.
 fn someone(x: f32, print: &[f32]) -> Person {
     let face = Rect::from_center_size(pos2(x * SIZE.x, 180.), vec2(70., 90.));
-    Person { rect: Rect::from_center_size(pos2(x * SIZE.x, 320.), vec2(240., 360.)), score: 0.9, face: Some(face), print: print.to_vec(), body: None }
+    Person { rect: Rect::from_center_size(pos2(x * SIZE.x, 320.), vec2(240., 360.)), score: 0.9, face: Some(face), eyes: None, print: print.to_vec(), body: None }
 }
 
 /// The same with his shoulders at this height (0 to 1) and this broad (in heights).
@@ -806,7 +819,7 @@ fn room_camera_departure_requires_clear_valid_views_and_fresh_headset_state() {
 fn hand(up: [bool; 5]) -> Hand {
     let mut points = [pos2(500., 300.); 21];
     points[9] = pos2(500., 220.);
-    Hand { points, up, gap: 1., second: 1., wide: false, facing: true }
+    Hand { points, up, gap: 1., second: 1., facing: true, ..Hand::default() }
 }
 
 fn view(marks: Vec<Mark>, reading: Reading) -> Preview {

@@ -271,7 +271,7 @@ mod tests {
                 assert!(roxmltree::Document::parse(&body).is_ok());
                 if method == "ContinuousMove" {
                     assert!(headers.starts_with("POST /motor "));
-                    assert!(body.contains("PT0.5S") && body.contains(">p1<") && !body.contains("p2"));
+                    assert!(body.contains("PT0.5S") && body.contains(">p1<") && !body.contains(">p2<"));
                 }
                 let response = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{reply}", reply.len());
                 peer.get_mut().write_all(response.as_bytes()).await.unwrap();

@@ -236,6 +236,11 @@ pub fn pointer(x: f64, y: f64) -> Result<(), String> {
     fake(|fake| fake.pointer_motion(x, y))
 }
 
+/// Puts the pointer at this place of the desktop.
+pub fn point(x: f64, y: f64) -> Result<(), String> {
+    fake(|fake| fake.pointer_motion_absolute(x, y))
+}
+
 /// The pointer's left button (or its `right` one) goes down, or up.
 pub fn button(right: bool, down: bool) -> Result<(), String> {
     const BTN_LEFT: u32 = 0x110;
@@ -470,6 +475,15 @@ mod tests {
         pause(100);
         wheel(-1.).unwrap();
         pause(500);
+        // A place is a place, wherever the pointer was before.
+        for (x, y) in [(300., 700.), (1500., 200.), (960., 540.)] {
+            point(x, y).unwrap();
+            pause(100);
+            button(false, true).unwrap();
+            pause(60);
+            button(false, false).unwrap();
+            pause(500);
+        }
     }
 
     #[test]

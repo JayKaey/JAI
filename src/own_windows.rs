@@ -101,10 +101,10 @@ pub fn lined_up(work: [i32; 4], windows: &[(isize, [i32; 4])]) -> Vec<(isize, [i
 }
 
 /// His windows as windows: all but the board itself and what he lays over the screen (the
-/// corner orb, the subtitles, his marks, Sir's hand).
+/// corner orb, the subtitles, his marks, Sir's hand, the ring he points at).
 pub fn list() -> Vec<OwnWindow> {
     let board = crate::gui::hud_hwnd();
-    let over = [crate::wallpaper::ORB_TITLE, crate::live_subtitles::TITLE, crate::screen_marks::TITLE, crate::gui::HAND_TITLE];
+    let over = [crate::wallpaper::ORB_TITLE, crate::live_subtitles::TITLE, crate::screen_marks::TITLE, crate::gui::HAND_TITLE, crate::gui::RING_TITLE];
     desk::own_windows().into_iter().filter(|w| w.hwnd != board && !over.contains(&w.title.as_str())).collect()
 }
 

@@ -667,20 +667,45 @@ fn carry_out(args: Value, tools: &ToolContext, rt: &Handle) {
 
 pub const HAND_TITLE: &str = "J.A.I. hand control";
 const CARD: egui::Vec2 = vec2(196., 252.);
+pub const RING_TITLE: &str = "J.A.I. ring";
+const RING: egui::Vec2 = vec2(340., 230.);
 
-/// While Sir's hand steers the PC: the hand as he sees it, at the edge of the screen in use.
-/// Clicks go through it, and it draws by itself.
+/// While Sir's hand steers the PC: the hand as he sees it, at the edge of the screen in use. And
+/// while Sir shows him his screens: the ring to point at.
 pub(super) fn hand_card(ctx: &egui::Context) {
-    static OPENED: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
-    let monitor = camera::doing().filter(|_| !ctx.embed_viewports()).and_then(|_| crate::wallpaper::monitor_in_use(&crate::monitors::recent()));
-    let Some(monitor) = monitor else {
-        *lock(&OPENED) = None;
+    static HAND: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    static RINGS: Mutex<Option<(Instant, bool)>> = Mutex::new(None);
+    let ppp = ctx.native_pixels_per_point().unwrap_or(1.).max(0.5);
+    let doing = camera::doing().filter(|_| !ctx.embed_viewports());
+    let at = doing.and_then(|_| crate::wallpaper::monitor_in_use(&crate::monitors::recent())).map(|monitor| {
+        camera::scaled(ppp);
+        let [_, top, right, bottom] = monitor.work.map(|v| v as f32 / ppp);
+        pos2(right - CARD.x - 24., (top + bottom - CARD.y) / 2.)
+    });
+    overlay(ctx, HAND_TITLE, &HAND, at.map(|at| Rect::from_min_size(at, CARD)), |ctx, open| {
+        if let Some(doing) = camera::doing() {
+            card(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), &doing, open);
+        }
+    });
+    let at = camera::ring().filter(|_| !ctx.embed_viewports()).map(|(at, ..)| at.to_vec2() / ppp);
+    overlay(ctx, RING_TITLE, &RINGS, at.map(|at| Rect::from_min_size((at - vec2(RING.x / 2., 80.)).to_pos2(), RING)), move |ctx, open| {
+        if let Some((at, closed, count)) = camera::ring() {
+            // (Wherever the window ended up: the ring stands where he is to point.)
+            let window = ctx.input(|input| input.viewport().inner_rect).map_or(vec2(RING.x / 2., 80.), |inner| at.to_vec2() / ppp - inner.min.to_vec2());
+            ring(&ctx.layer_painter(egui::LayerId::background()), window.to_pos2(), closed, count, open);
+        }
+    });
+}
+
+/// A window over everything, that lets clicks through and draws by itself. `opened`: since when
+/// it is there, and whether it is laid over the others yet.
+fn overlay(ctx: &egui::Context, title: &'static str, opened: &Mutex<Option<(Instant, bool)>>, at: Option<Rect>, draw: impl Fn(&egui::Context, f32) + Send + Sync + 'static) {
+    let Some(at) = at else {
+        *lock(opened) = None;
         return;
     };
-    let ppp = ctx.native_pixels_per_point().unwrap_or(1.).max(0.5);
-    let [_, top, right, bottom] = monitor.work.map(|v| v as f32 / ppp);
     let builder = egui::ViewportBuilder::default()
-        .with_title(HAND_TITLE)
+        .with_title(title)
         .with_decorations(false)
         .with_transparent(true)
         .with_window_type(egui::X11WindowType::Utility)
@@ -689,30 +714,56 @@ pub(super) fn hand_card(ctx: &egui::Context) {
         .with_taskbar(false)
         .with_resizable(false)
         .with_active(false)
-        .with_position(pos2(right - CARD.x - 24., (top + bottom - CARD.y) / 2.))
-        .with_inner_size(CARD);
+        .with_position(at.min)
+        .with_inner_size(at.size());
     let (since, dress_now) = {
-        let mut opened = lock(&OPENED);
+        let mut opened = lock(opened);
         let (at, dressed) = opened.get_or_insert((Instant::now(), false));
         let now = !*dressed && at.elapsed() > Duration::from_millis(250);
         *dressed |= now;
         (*at, now)
     };
-    ctx.show_viewport_deferred(ViewportId::from_hash_of("jai_hand"), builder, move |ctx, class| {
+    ctx.show_viewport_deferred(ViewportId::from_hash_of(title), builder, move |ctx, class| {
         // (No window of its own to be had: nothing of it inside the HUD.)
         if class == egui::ViewportClass::Embedded {
             return;
         }
-        if let Some(doing) = camera::doing() {
-            card(&ctx.layer_painter(egui::LayerId::background()), ctx.screen_rect(), &doing, since.elapsed().as_secs_f32());
-        }
+        draw(ctx, since.elapsed().as_secs_f32());
         ctx.request_repaint_after(Duration::from_millis(33));
     });
     if dress_now {
-        crate::screen_marks::dress(HAND_TITLE);
+        crate::screen_marks::dress(title);
     } else if since.elapsed() < Duration::from_millis(300) {
         ctx.request_repaint_after(Duration::from_millis(60));
     }
+}
+
+/// The ring Sir holds his fingertip over: it closes while he does.
+fn ring(p: &Painter, at: Pos2, closed: f32, (done, of): (usize, usize), open: f32) {
+    let t = holo::theme();
+    let open = (open / 0.35).clamp(0., 1.);
+    let ink = |alpha: f32| holo::a(t.ink(), alpha * open);
+    let wide = 46. + 26. * (1. - open);
+    p.circle_filled(at, wide + 16., holo::a(t.glass(), 0.82 * open));
+    p.circle_stroke(at, wide + 16., (1., ink(0.22)));
+    p.circle_stroke(at, wide, (1., ink(0.6)));
+    for n in 0..60 {
+        let (long, bright) = if n % 15 == 0 { (9., 0.9) } else if n % 5 == 0 { (5., 0.5) } else { (3., 0.25) };
+        let way = n as f32 / 60. * TAU;
+        p.line_segment([polar(at, wide + 4., way), polar(at, wide + 4. + long, way)], (1., ink(bright)));
+    }
+    let mut light = Light::new(p);
+    if closed > 0. {
+        let arc: Vec<Pos2> = (0..=(closed * 72.) as usize).map(|n| polar(at, wide, n as f32 / 72. * TAU - TAU / 4.)).collect();
+        light.neon(&arc, false, 3., holo::lit(t.hot(), open), 1.);
+    }
+    let dot: Vec<Pos2> = (0..12).map(|n| polar(at, 3., n as f32 / 12. * TAU)).collect();
+    light.neon(&dot, true, 2., holo::lit(t.accent(), open), 0.6);
+    light.paint(p);
+    let words = Rect::from_center_size(at + vec2(0., wide + 58.), vec2(264., 50.));
+    crate::holo_frame::card(p, words, 0.8, 1.);
+    holo::text(p, words.center_top() + vec2(0., 9.), Align2::CENTER_TOP, Face::Body, "Hold your fingertip over the ring", 14., ink(0.9));
+    holo::text(p, words.center_bottom() - vec2(0., 7.), Align2::CENTER_BOTTOM, Face::Figure, &format!("{} / {of}", (done + 1).min(of)), 12., holo::a(t.accent(), open));
 }
 
 fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
@@ -734,7 +785,7 @@ fn card(p: &Painter, r: Rect, doing: &Doing, open: f32) {
         if hand.up[1] && hand.gap < 1. {
             // How near the thumb is to a pinch.
             let near = 1. - hand.gap.clamp(0., 1.);
-            light.neon(&[points[4], points[8]], false, 1. + near, holo::lit(if hand.pinch() { t.hot() } else { t.ink() }, 0.3 + 0.7 * near), near);
+            light.neon(&[points[4], points[8]], false, 1. + near, holo::lit(if hand.gap < 0.3 { t.hot() } else { t.ink() }, 0.3 + 0.7 * near), near);
         }
     };
     match &doing.other {
@@ -777,7 +828,7 @@ mod tests {
                 points[1 + finger * 4 + k] = place(x * (1. + 0.35 * along), y);
             }
         }
-        Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, second: 1., wide: false, facing: true }
+        Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, second: 1., facing: true, ..Hand::default() }
     }
 
     fn preview(views: [Option<View>; 2]) -> Preview {
@@ -819,6 +870,7 @@ mod tests {
             rect: Rect::from_min_max(pos2(x - 190., 90.), pos2(x + 190., 720.)),
             score: 0.88,
             face: Some(Rect::from_center_size(pos2(x, 210.), vec2(120., 160.))),
+            eyes: None,
             print: Vec::new(),
             body: None,
         };
@@ -930,6 +982,23 @@ mod tests {
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");
             assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
         }
+    }
+
+    /// The ring he points at: as it stands there, half closed, and the last one, nearly closed.
+    #[test]
+    fn snapshot_the_ring_he_points_at() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let mut stage = Stage::new(vec2(3. * RING.x, RING.y));
+        let frame = stage.frames(3, &mut |ctx| {
+            for (i, (closed, count)) in [(0., (0, 13)), (0.55, (4, 13)), (0.95, (12, 13))].into_iter().enumerate() {
+                let p = ctx.layer_painter(egui::LayerId::background());
+                ring(&p, pos2((i as f32 + 0.5) * RING.x, 80.), closed, count, 2.);
+            }
+        });
+        stage.raster(&frame).save("room_ring");
+        assert_eq!(visual::clipped_text(&frame), Vec::<String>::new());
+        assert_eq!(visual::text_over_text(&frame), Vec::<String>::new());
+        assert!(!frame.find_text("13 / 13").is_empty());
     }
 
     /// The card while the hand does this and that, side by side.

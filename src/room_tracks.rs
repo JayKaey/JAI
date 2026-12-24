@@ -221,7 +221,7 @@ impl Tracker {
             // (Someone the quick look misses: turned away, half behind something.)
             for person in things.iter().filter(|t| t.name == PERSON && t.score > 0.45) {
                 if !look.people.iter().any(|p| overlap(p.rect, person.rect) > 0.25 || p.rect.intersect(person.rect).area() > p.rect.area() * 0.7) {
-                    look.people.push(Person { rect: person.rect, score: person.score, face: None, print: Vec::new(), body: None });
+                    look.people.push(Person { rect: person.rect, score: person.score, face: None, eyes: None, print: Vec::new(), body: None });
                 }
             }
         }

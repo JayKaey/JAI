@@ -110,9 +110,13 @@ mod tests {
 pub fn normal_thread_priority() {
     #[cfg(windows)]
     {
-        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_PRIORITY_NORMAL};
-        // SAFETY: adjusts only the current thread's priority.
-        let _ = unsafe { SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL) };
+        use windows::Win32::System::Threading::{GetCurrentThread, SetThreadPriority, THREAD_MODE_BACKGROUND_END, THREAD_PRIORITY_NORMAL};
+        // SAFETY: adjusts only the current thread's priority. (`lower_thread_priority` is a mode
+        // of its own there, and has to end first.)
+        unsafe {
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_MODE_BACKGROUND_END);
+            let _ = SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_NORMAL);
+        }
     }
     #[cfg(target_os = "linux")]
     {

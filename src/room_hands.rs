@@ -1,13 +1,18 @@
-//! A hand, read from its 21 points: which fingers are up, and the sign it makes. Measured on 327
-//! labelled pictures (HaGRID's) of 18 signs.
-use eframe::egui::{Pos2, Vec2};
+//! A hand, read from its 21 points: which fingers are up, and the sign it makes. The signs he
+//! learnt from 10,200 labelled pictures and 40 films of other people's hands (HaGRID, IPN Hand and
+//! a set of pinches): of 3,450 pictures of people he never saw he reads 91 in 100 right, by rules
+//! about each finger it was 75.
+use eframe::egui::{vec2, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 /// What a hand can say without a word.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Sign {
     Palm,
+    /// The thumb lies in the palm.
+    Four,
     Fist,
     Point,
     Two,
@@ -25,11 +30,18 @@ pub enum Sign {
     ThumbDown,
     Rock,
     Call,
+    Little,
 }
 
+/// How sure he is of each sign, as `Sign::ALL` has them, and last of all that it is none of them.
+/// Together 1.
+pub type Says = [f32; Sign::ALL.len() + 1];
+
 impl Sign {
-    pub const ALL: [Self; 14] = [
+    /// (In the order the signs were learnt in.)
+    pub const ALL: [Self; 16] = [
         Self::Palm,
+        Self::Four,
         Self::Fist,
         Self::Point,
         Self::Two,
@@ -43,11 +55,18 @@ impl Sign {
         Self::ThumbDown,
         Self::Rock,
         Self::Call,
+        Self::Little,
     ];
+
+    /// No doubt about it.
+    pub fn certain(self) -> Says {
+        std::array::from_fn(|i| if i == self as usize { 1. } else { 0. })
+    }
 
     pub fn name(self) -> &'static str {
         match self {
             Self::Palm => "Open hand",
+            Self::Four => "Four fingers",
             Self::Fist => "Fist",
             Self::Point => "First finger",
             Self::Two => "Two fingers",
@@ -61,6 +80,7 @@ impl Sign {
             Self::ThumbDown => "Thumb down",
             Self::Rock => "Rock sign",
             Self::Call => "Phone sign",
+            Self::Little => "Little finger",
         }
     }
 
@@ -68,6 +88,7 @@ impl Sign {
     pub fn words(self) -> &'static str {
         match self {
             Self::Palm => "I raise my open hand",
+            Self::Four => "I show four fingers",
             Self::Fist => "I make a fist",
             Self::Point => "I raise a finger",
             Self::Two => "I show a peace sign",
@@ -81,15 +102,18 @@ impl Sign {
             Self::ThumbDown => "I give a thumbs down",
             Self::Rock => "I make the rock sign",
             Self::Call => "I make the phone sign",
+            Self::Little => "I raise my little finger",
         }
     }
 }
 
 /// The points are MediaPipe's: the wrist (0), then four for each finger from its root to its
 /// tip, the thumb first.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct Hand {
     pub points: [Pos2; 21],
+    /// How many points of the picture a centimetre is where the hand is.
+    pub scale: f32,
     /// The fingers that are up, the thumb first.
     pub up: [bool; 5],
     /// How far apart the tips of the thumb and the first finger are, in hands (`size`): they
@@ -97,10 +121,9 @@ pub struct Hand {
     pub gap: f32,
     /// The same between the thumb and the middle finger.
     pub second: f32,
-    /// The thumb stands off from the first finger, as at a right angle.
-    pub wide: bool,
     /// The palm is turned to the camera, not the back of the hand.
     pub facing: bool,
+    pub says: Says,
 }
 
 /// The same points in the room (metres), as the net judges them: a finger that points at the
@@ -137,14 +160,13 @@ impl Hand {
             let bent = length(way(solid, 0, tip)) < size * out || length(way(solid, 4, tip)) > size * 0.75;
             if bent { f32::INFINITY } else { points[4].distance(points[tip]) / points[0].distance(points[9]) }
         };
-        let (thumb, first) = (way(solid, 2, 4), way(solid, 5, 8));
-        let wide = dot(thumb, first) < 0.6 * length(thumb) * length(first);
         let (first, last) = (points[5] - points[0], points[17] - points[0]);
-        Self { points, up, gap: gap(8, 1.05), second: gap(12, 1.2), wide, facing: (first.x * last.y < first.y * last.x) == right }
-    }
-
-    pub fn pinch(&self) -> bool {
-        self.gap < 0.3
+        // (The palm as the picture has it over the palm as it is, both seen from the camera: how
+        // the hand is turned makes no difference.)
+        let palm = [0, 1, 5, 9, 13, 17].map(|i| (points[i].to_vec2(), vec2(solid[i][0], solid[i][1]) * 100.));
+        let middle = palm.iter().fold((Vec2::ZERO, Vec2::ZERO), |sum, p| (sum.0 + p.0 / 6., sum.1 + p.1 / 6.));
+        let (both, own) = palm.iter().map(|p| (p.0 - middle.0, p.1 - middle.1)).fold((0., 1e-6), |sum, (flat, real)| (sum.0 + flat.dot(real), sum.1 + real.length_sq()));
+        Self { points, scale: both / own, up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: NET.says(&measures(&points, solid, right)) }
     }
 
     pub fn fingers(&self) -> usize {
@@ -163,30 +185,89 @@ impl Hand {
         (sum / 5.).to_pos2()
     }
 
+    /// The sign this one look shows.
     pub fn sign(&self) -> Option<Sign> {
-        let [thumb, rest @ ..] = self.up;
-        Some(match (thumb, rest) {
-            (_, [_, true, true, true]) if self.pinch() => Sign::Ok,
-            _ if self.pinch() => Sign::Pinch,
-            (_, [true, ..]) if self.second < 0.3 => Sign::PinchMiddle,
-            (_, [true, true, true, true]) => Sign::Palm,
-            (_, [true, true, true, false]) => Sign::Three,
-            (true, [true, true, false, false]) => Sign::Grip,
-            (_, [true, true, false, false]) => Sign::Two,
-            (_, [true, false, false, true]) => Sign::Rock,
-            (true, [false, false, false, true]) => Sign::Call,
-            (true, [true, false, false, false]) if self.wide => Sign::Corner,
-            (_, [true, false, false, false]) => Sign::Point,
-            (false, [false, false, false, false]) => Sign::Fist,
-            (true, [false, false, false, false]) => {
-                // (Up or down in the picture; a thumb pointing to the side says neither.)
-                let thumb = self.points[4] - self.points[2];
-                if thumb.y.abs() < thumb.x.abs() {
-                    return None;
-                }
-                if thumb.y < 0. { Sign::ThumbUp } else { Sign::ThumbDown }
-            }
-            _ => return None,
-        })
+        surest(&self.says)
+    }
+}
+
+/// The sign he is surest of, if it is one.
+pub fn surest(says: &Says) -> Option<Sign> {
+    let (best, sure) = says.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1))?;
+    Sign::ALL.get(best).copied().filter(|_| *sure > 0.4)
+}
+
+// ------------------------------------------------------------------------- what he learnt ----
+
+const MEASURES: usize = 110;
+const BETWEEN: usize = 48;
+
+/// What a sign is read by: every point of the hand in the hand's own frame (from the wrist to
+/// the root of the middle finger is up, and one long; a left hand is mirrored), how far the tips
+/// are from each other in the picture and in the room, which way it points, and how far each
+/// finger is stretched.
+pub fn measures(points: &[Pos2; 21], solid: &Solid, right: bool) -> [f32; MEASURES] {
+    let unit = |a: [f32; 3]| a.map(|v| v / length(a));
+    let up = way(solid, 0, 9);
+    let size = length(up);
+    let up = unit(up);
+    let side = way(solid, 17, 5);
+    let across = dot(side, up);
+    let side = unit(std::array::from_fn(|k| side[k] - up[k] * across));
+    let out: [f32; 3] = std::array::from_fn(|k| (side[(k + 1) % 3] * up[(k + 2) % 3] - side[(k + 2) % 3] * up[(k + 1) % 3]) * if right { 1. } else { -1. });
+    let mut all = [0.; MEASURES];
+    let mut rest = all.iter_mut();
+    let mut add = |v: f32| *rest.next().expect("as many as MEASURES") = v;
+    for i in 1..21 {
+        let at = way(solid, 0, i);
+        [side, up, out].into_iter().for_each(|axis| add(dot(at, axis) / size));
+    }
+    let flat = points[0].distance(points[9]).max(points[5].distance(points[17])).max(1e-3);
+    for (a, b) in [(4, 8), (4, 12), (8, 12), (12, 16), (16, 20), (4, 5), (4, 9), (4, 13), (4, 17), (4, 6), (4, 10), (0, 4), (0, 8), (0, 12), (0, 16), (0, 20), (5, 8), (9, 12), (13, 16), (17, 20), (0, 9), (5, 17)] {
+        add(points[a].distance(points[b]) / flat);
+    }
+    let far = |a: usize, b: usize| length(way(solid, a, b)) / size;
+    for (a, b) in [(4, 8), (4, 12), (8, 12), (12, 16), (16, 20), (4, 6), (4, 10), (4, 14), (0, 8), (0, 12), (0, 16), (0, 20)] {
+        add(far(a, b));
+    }
+    // (A thumb that is up and one that is down are the same hand, turned over.)
+    for (a, b) in [(0, 9), (2, 4), (5, 8)] {
+        let to = (points[b] - points[a]).normalized();
+        add(if right { to.x } else { -to.x });
+        add(to.y);
+    }
+    for root in [1, 5, 9, 13, 17] {
+        add(dot(unit(way(solid, 0, root)), unit(way(solid, root, root + 3))));
+        add(far(root, root + 3) / (far(root, root + 1) + far(root + 1, root + 2) + far(root + 2, root + 3)).max(1e-3));
+    }
+    all
+}
+
+/// From the measures to the signs: each measure about its mean, `BETWEEN` sums of them, and of
+/// those one for each sign.
+struct Net {
+    mean: Vec<f32>,
+    dev: Vec<f32>,
+    first: Vec<f32>,
+    second: Vec<f32>,
+}
+
+static NET: LazyLock<Net> = LazyLock::new(|| {
+    let mut numbers = include_bytes!("../assets/hand_signs.bin").as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b));
+    let mut take = |n: usize| -> Vec<f32> { numbers.by_ref().take(n).collect() };
+    Net { mean: take(MEASURES), dev: take(MEASURES), first: take(BETWEEN * (MEASURES + 1)), second: take((Sign::ALL.len() + 1) * (BETWEEN + 1)) }
+});
+
+impl Net {
+    fn says(&self, measures: &[f32; MEASURES]) -> Says {
+        let sum = |weights: &[f32], of: &[f32]| weights.iter().zip(of).map(|(w, v)| w * v).sum::<f32>() + weights[of.len()];
+        let even: Vec<f32> = measures.iter().zip(self.mean.iter().zip(&self.dev)).map(|(v, (mean, dev))| ((v - mean) / dev).clamp(-4., 4.)).collect();
+        let between: Vec<f32> = self.first.chunks_exact(MEASURES + 1).map(|w| sum(w, &even).tanh()).collect();
+        let mut says: Says = std::array::from_fn(|i| sum(&self.second[i * (BETWEEN + 1)..(i + 1) * (BETWEEN + 1)], &between));
+        let most = says.iter().copied().fold(f32::MIN, f32::max);
+        says = says.map(|v| (v - most).exp());
+        let all: f32 = says.iter().sum();
+        // (A hand with no size has no measures.)
+        if all.is_finite() { says.map(|v| v / all) } else { std::array::from_fn(|i| if i == Sign::ALL.len() { 1. } else { 0. }) }
     }
 }

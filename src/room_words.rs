@@ -198,6 +198,28 @@ fn unwatched(said: &Said) -> bool {
     english || german
 }
 
+/// "Calibrate my hand", "learn where my screens are", "vergiss die Kalibrierung der Kamera".
+fn where_he_points(said: &Said) -> Option<Value> {
+    let calibrates = said.words.iter().any(|word| ["calibrat", "recalibrat", "kalibrier"].iter().any(|stem| word.starts_with(stem)));
+    // (A printer, colours and batteries are calibrated too. While the rings stand there, it is them.)
+    let hand = said.any(&["hand", "hands", "finger", "fingers", "gesture", "gestures", "pointer", "pointing", "camera", "webcam", "screens", "monitors", "hände", "gesten", "gestensteuerung", "handsteuerung", "zeiger", "kamera", "bildschirme", "monitore"]);
+    let other = said.any(&["printer", "bed", "drucker", "druckbett", "filament", "flow", "colour", "color", "colours", "colors", "farben", "battery", "akku", "controller", "joystick", "mouse", "maus", "touchscreen", "phone", "handy"]);
+    let screens = said.holds(&["where my screens are", "where my monitors are", "where my screen is", "where my monitor is", "wo meine bildschirme sind", "wo meine monitore sind", "wo mein bildschirm ist", "wo mein monitor ist"])
+        && said.any(&["learn", "remember", "show", "teach", "forget", "lern", "lerne", "merk", "merke", "zeig", "zeige", "vergiss"])
+        && !said.holds(&["show me", "zeig mir", "zeige mir"])
+        || said.holds(&["show you my screens", "show you my monitors", "zeig dir meine bildschirme", "zeige dir meine bildschirme", "zeig dir meine monitore", "zeige dir meine monitore"]);
+    if other || !screens && !(calibrates && (hand || super::remote::ring().is_some())) || said.begins(&["how", "what", "why", "who", "wie", "was", "warum", "wer"]) {
+        return None;
+    }
+    Some(if said.any(&["forget", "reset", "delete", "remove", "undo", "vergiss", "lösche", "lösch", "zurücksetzen"]) {
+        json!({ "action": "uncalibrate" })
+    } else if said.any(&["stop", "cancel", "abort", "quit", "stopp", "stoppe", "abbrechen", "brich"]) {
+        json!({ "action": "calibrate", "on": false })
+    } else {
+        json!({ "action": "calibrate" })
+    })
+}
+
 /// Orders to watch, to stop, to share the camera, to follow hands and to learn faces.
 fn order(s: &str) -> Option<Value> {
     let said = Said::of(s);
@@ -210,6 +232,9 @@ fn order(s: &str) -> Option<Value> {
     }
     if new_gesture(&said) {
         return does("teach_gesture");
+    }
+    if let Some(args) = where_he_points(&said) {
+        return Some(args);
     }
     let by_hand = said.holds(&["with my hand", "with hand", "with gestures", "mit der hand", "mit meiner hand", "mit meinen händen", "mit den händen", "mit gesten", "mit handgesten"]) && said.any(&["control", "steuern", "steuer", "steuere", "steuerung", "bedienen"]) && !said.any(&["game", "spiel", "robot", "drone", "drohne"]);
     // (His own gestures. A nice gesture of someone's is none of them, nor are the mouse's.)
@@ -327,11 +352,13 @@ const HANDS: &[(Word, &[&str])] = &[
     (Word::Does(Sign::Palm), &["open my hand", "open my fist", "die hand öffne", "meine hand öffne"]),
     (Word::Does(Sign::ThumbUp), &["put my thumb up", "den daumen hebe", "den daumen hochhalte", "den daumen hochhebe"]),
     (Word::Does(Sign::ThumbDown), &["put my thumb down", "den daumen senke"]),
-    (Word::Sign(Sign::Palm), &["open hand", "open palm", "flat hand", "palm", "offene hand", "offenen hand", "flache hand", "flachen hand", "handfläche"]),
+    (Word::Sign(Sign::Palm), &["five fingers", "fünf finger", "fünf fingern", "open hand", "open palm", "flat hand", "palm", "offene hand", "offenen hand", "flache hand", "flachen hand", "handfläche"]),
     (Word::Sign(Sign::Fist), &["fist", "closed hand", "faust", "geschlossene hand", "geschlossenen hand"]),
     (Word::Sign(Sign::Point), &["one finger", "first finger", "index finger", "pointing finger", "finger", "zeigefinger", "ein finger", "einen finger", "einem finger"]),
     (Word::Sign(Sign::Two), &["two fingers", "peace sign", "victory sign", "zwei finger", "zwei fingern", "peace zeichen", "victory zeichen"]),
     (Word::Sign(Sign::Three), &["three fingers", "drei finger", "drei fingern"]),
+    (Word::Sign(Sign::Four), &["four fingers", "vier finger", "vier fingern"]),
+    (Word::Sign(Sign::Little), &["little finger", "pinky", "pinky finger", "kleiner finger", "kleinen finger", "kleinem finger"]),
     (Word::Sign(Sign::Grip), &["thumb and two fingers", "daumen und zwei finger", "daumen und zwei fingern"]),
     (Word::Sign(Sign::Corner), &["l sign", "l shape", "l with my hand", "l zeichen"]),
     (Word::Sign(Sign::Pinch), &["pinch", "pinch gesture"]),

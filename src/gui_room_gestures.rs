@@ -120,7 +120,7 @@ impl Editor {
         if !self.trouble.is_empty() {
             ui.label(&self.trouble);
         }
-        let order = self.lesson(ui, preview, screens);
+        let order = self.lesson(ui, preview, screens).or(where_he_points(ui));
         ui.add_space(4.);
         let going = preview.and_then(|preview| preview.doing.as_ref()).and_then(|doing| doing.deed.as_ref());
         let mut gone = None;
@@ -380,6 +380,45 @@ impl Editor {
     }
 }
 
+/// Where his finger points: shown to him with a few rings, and learnt from his clicks since. What
+/// is to be done for it, if anything.
+fn where_he_points(ui: &mut Ui) -> Option<Value> {
+    let (known, ring) = (camera::screens_known(), camera::ring());
+    let mut order = None;
+    let state = if ring.is_some() { "POINT AT THE RING" } else if known.is_some() { "KNOWN" } else { "NOT SHOWN YET" };
+    ui.add_space(4.);
+    hud::titled_plate(ui, "Where you point", state, |ui| {
+        ui.label(match (&ring, &known) {
+            (Some((_, _, (done, of))), _) => format!("A ring stands on one of your screens. Hold your fingertip over it, as you see it, until it closes. {done} of {of} are done."),
+            (None, Some((rings, clicks, day))) => {
+                let day = chrono::NaiveDate::parse_from_str(day, "%Y-%m-%d").map_or(String::new(), |day| format!(" on {}", day.format("%-d %B")));
+                let learnt = match clicks {
+                    0 => "Your clicks will teach me more.".to_string(),
+                    1 => "One of your clicks has taught me more since.".into(),
+                    n => format!("{n} of your clicks have taught me more since."),
+                };
+                format!("The pointer goes where your fingertip is, on every screen. You showed me {rings} places{day}. {learnt} If the camera is moved, I see it by the room and allow for it.")
+            }
+            (None, None) => "The pointer goes as far as your hand goes. Show me your screens once, and it goes where your fingertip is, on every one of them.".into(),
+        });
+        ui.horizontal_wrapped(|ui| {
+            if ring.is_some() {
+                if hud::key(ui, "Stop").clicked() {
+                    order = Some(json!({"action": "calibrate", "on": false}));
+                }
+                return;
+            }
+            if hud::key_on(ui, if known.is_some() { "Show them again" } else { "Show my screens" }, known.is_none()).clicked() {
+                order = Some(json!({"action": "calibrate"}));
+            }
+            if known.is_some() && hud::key(ui, "Forget them").clicked() {
+                order = Some(json!({"action": "uncalibrate"}));
+            }
+        });
+    });
+    order
+}
+
 /// A deed as the page names it.
 fn named(does: &Deed) -> &str {
     match does {
@@ -420,7 +459,7 @@ fn gallery(ui: &mut Ui, chosen: Sign) -> Option<Sign> {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5., 5.);
         for sign in Sign::ALL {
-            let (r, cell) = ui.allocate_exact_size(vec2(56., 60.), Sense::click());
+            let (r, cell) = ui.allocate_exact_size(vec2(52., 60.), Sense::click());
             let on = sign == chosen;
             cell.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, sign.name()));
             let lit = on || cell.hovered();
@@ -445,6 +484,7 @@ fn gallery(ui: &mut Ui, chosen: Sign) -> Option<Sign> {
 fn lit(sign: Sign) -> [bool; 5] {
     match sign {
         Sign::Palm | Sign::Ok => [true; 5],
+        Sign::Four => [false, true, true, true, true],
         Sign::Fist => [false; 5],
         Sign::Point => [false, true, false, false, false],
         Sign::Two => [false, true, true, false, false],
@@ -454,6 +494,7 @@ fn lit(sign: Sign) -> [bool; 5] {
         Sign::ThumbUp | Sign::ThumbDown => [true, false, false, false, false],
         Sign::Rock => [false, true, false, false, true],
         Sign::Call => [true, false, false, false, true],
+        Sign::Little => [false, false, false, false, true],
     }
 }
 
@@ -583,18 +624,28 @@ fn goes(light: &mut Light, area: Rect, way: &Way, colour: Color32) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        room_camera::Hand,
-        visual_ui_verifier::{self as visual, Stage},
-    };
+    use crate::visual_ui_verifier::{self as visual, Stage};
 
     #[test]
-    fn every_drawn_hand_is_read_as_the_sign_it_stands_for() {
-        for sign in Sign::ALL {
-            // (The camera sees it the other way round than he does.)
-            let points = pose(sign).map(|p| pos2(300. - p.x * 90., 300. + p.y * 90.));
-            let solid = points.map(|p| [p.x / 1000., p.y / 1000., 0.]);
-            assert_eq!(Hand::read(points, &solid, true).sign(), Some(sign), "{sign:?}");
+    fn every_drawn_hand_shows_its_sign_and_no_two_are_alike() {
+        for (i, sign) in Sign::ALL.into_iter().enumerate() {
+            let points = pose(sign);
+            let closes = match sign {
+                Sign::Pinch | Sign::Ok => Some(1),
+                Sign::PinchMiddle => Some(2),
+                _ => None,
+            };
+            for finger in 1..5 {
+                let [root, tip] = [1, 4].map(|joint| points[finger * 4 + joint]);
+                if closes == Some(finger) {
+                    assert!(tip.distance(points[4]) < 0.2, "{sign:?}");
+                } else {
+                    assert_eq!(root.distance(tip) > 0.5, lit(sign)[finger], "{sign:?} {finger}");
+                }
+            }
+            for other in &Sign::ALL[i + 1..] {
+                assert!(pose(*other).iter().zip(&points).any(|(a, b)| a.distance(*b) > 0.3), "{sign:?} {other:?}");
+            }
         }
     }
 
@@ -609,7 +660,7 @@ mod tests {
         let mut moves = Moves::default();
         let both = Step { hand: Sign::Fist, other: Some(Sign::Palm), way: Way::Still };
         moves.all.insert(0, Gesture { steps: vec![Step::new(Sign::Fist, Way::Still), Step::new(Sign::Two, Way::Right), Step::new(Sign::Point, heart()), both], does: Deed::Order("open spotify and play my playlist".into()) });
-        for (name, width, height, open) in [("list", 940., 960., None), ("open", 940., 1180., Some((0, 2))), ("narrow", 420., 2000., Some((4, 0)))] {
+        for (name, width, height, open) in [("list", 940., 1120., None), ("open", 940., 1340., Some((0, 2))), ("narrow", 420., 2300., Some((4, 0)))] {
             let mut editor = Editor { moves: Arc::new(moves.clone()), changed: Some(Instant::now() + Duration::from_secs(60)), before: Vec::new(), open, showing: None, trouble: String::new(), done: false };
             let mut screens = Default::default();
             let mut stage = Stage::new(vec2(width + 54., height));

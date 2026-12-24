@@ -92,8 +92,13 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-24",
-        name: "Gestures of your own, Discord's real mute and a new chess board",
+        name: "Pointing at your screens, gestures of your own and a new chess board",
         entries: &[
+            new("Show him where your screens are", "Point at a few rings once, and the pointer goes where your fingertip is, on every screen.", "hand_aim"),
+            new("He learns how you point", "Your clicks teach him more, and if the camera is turned he sees it and allows for it.", "hand_aim"),
+            better_see("Gestures without delay", "He reads your hand in every picture and takes hold in a third of a second.", "hand_control"),
+            better("The right gesture", "In test films, wrong clicks while pointing fell from 33 a minute to under one."),
+            added("Two more hand signs", "Four fingers and the little finger. Give each a deed on the page of your gestures."),
             new("A chess board as on chess.com", "Its colours, marks and arrows, what each side has taken and every move beside it.", "chess"),
             new("Eleven chess opponents with their Elo", "From Toby at 250 to J.A.I. at 2200. Pick one from the list, by name or by Elo.", "chess"),
             new("Chess arrows and marked squares", "Draw them with the right mouse button. Shift, Ctrl and Alt give you other colours.", "chess"),
@@ -1470,9 +1475,16 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "hand_control",
         title: "Your hands as mouse and remote",
-        what: "Raise your open hand to the camera for half a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Thumb and two fingers apart make a window bigger, together smaller; so do two pinching hands. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
+        what: "Raise your open hand to the camera for a third of a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Thumb and two fingers apart make a window bigger, together smaller; so do two pinching hands. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
         say: &["Jay, what gestures do you know?", "Jay, turn off gestures.", "Jay, turn on gestures."],
         know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
+    },
+    Explanation {
+        id: "hand_aim",
+        title: "Where your finger points",
+        what: "Show him your screens once. A ring stands on one after the other: hold your fingertip over it, as you see it, until it closes. From then on a quick move puts the pointer where you point, on every screen, and a slow one aims finer than your finger could. A pinch takes the window your finger is over.",
+        say: &["Jay, calibrate my hand.", "Jay, learn where my screens are.", "Jay, forget where my screens are."],
+        know: "Three screens take about half a minute. A click after a quick move teaches him what you meant by it. If the camera is turned, he sees it by the room behind you. If it stands elsewhere, two clicks put him right. He keeps numbers, never a picture. Without the rings the pointer goes as far as your hand goes.",
     },
     Explanation {
         id: "own_gestures",

@@ -66,7 +66,7 @@ pub mod os_install_view;
 mod radar_view;
 #[path = "gui_room_camera.rs"]
 mod room_view;
-pub use room_view::HAND_TITLE;
+pub use room_view::{HAND_TITLE, RING_TITLE};
 
 #[path = "gui_disk_map.rs"]
 mod disk_map_view;

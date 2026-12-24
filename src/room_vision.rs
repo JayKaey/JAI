@@ -1,7 +1,7 @@
 //! What one look at a picture tells: who is there and how they hold themselves, their hands, and
 //! the things around them. All of it runs on one core of the processor; every point is brought
 //! back to the picture (in its pixels) before anything is made of it.
-use super::hands::Hand;
+use super::{aim::Eyes, hands::Hand};
 use crate::speaker_id::normalised;
 use eframe::egui::{pos2, vec2, Color32, ColorImage, Pos2, Rect, Vec2};
 use ort::{
@@ -99,6 +99,7 @@ pub struct Person {
     pub rect: Rect,
     pub score: f32,
     pub face: Option<Rect>,
+    pub eyes: Option<Eyes>,
     /// The face as numbers, where it was read (`Want::names`) and stands clear enough.
     pub print: Vec<f32>,
     pub body: Option<Body>,
@@ -186,8 +187,22 @@ pub(super) const HEAD: [usize; 2] = [384, 384];
 #[derive(Default)]
 pub(super) struct Found {
     bodies: Vec<Place>,
-    hands: Vec<Place>,
+    hands: Vec<Held>,
 }
+
+/// A hand he follows: where it was, which way it went, and in how many looks he has not seen it.
+#[derive(Clone, Copy)]
+struct Held {
+    place: Place,
+    way: Vec2,
+    lost: u8,
+}
+
+/// How sure he is of a hand he finds, and of one he knows already: a quick one is a blur.
+const NEW: f32 = 0.6;
+const KNOWN: f32 = 0.3;
+/// So many looks a hand he lost is looked for where it was.
+const LOST: u8 = 6;
 
 /// A square of the picture about something, turned so that it stands upright.
 #[derive(Clone, Copy, Debug)]
@@ -434,12 +449,13 @@ fn palms(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Vec
         .collect())
 }
 
-/// The hand at `place`, and where to look for it next time. None: there is none.
-fn hand(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Option<(Hand, Place)>> {
+/// The hand at `place`, and where to look for it next time. None: he is less sure of it than
+/// `least`.
+fn hand(net: &mut Session, image: &ColorImage, place: Place, least: f32) -> ort::Result<Option<(Hand, Place)>> {
     let crop = place.crop(224);
     let out = infer(net, image, crop, 224)?;
     let (flat, sure, right, solid) = (tensor(&out, 0)?, tensor(&out, 1)?[0], tensor(&out, 2)?[0], tensor(&out, 3)?);
-    if sure < 0.6 {
+    if sure < least {
         return Ok(None);
     }
     let points: [Pos2; 21] = std::array::from_fn(|i| crop.at(flat[i * 3], flat[i * 3 + 1]));
@@ -481,14 +497,24 @@ impl Engine {
     /// every picture. They are looked for again (among `people`) once none is left, and with
     /// `both` while there is only one.
     pub(super) fn follow(&mut self, image: &ColorImage, people: &[Person], both: bool, found: &mut Found) -> ort::Result<Vec<Hand>> {
-        let mut read = Vec::new();
-        for place in std::mem::take(&mut found.hands) {
-            self.hand(image, place, &mut read)?;
+        self.hands(image, people, if both { 2 } else { 1 }, false, &mut found.hands)
+    }
+
+    /// The faces alone, while a hand steers: they take less than the time to the next picture.
+    /// Whether they are those of the `people` of the last look, and no others. Then each is where
+    /// it is now.
+    pub(super) fn still_there(&mut self, image: &ColorImage, people: &mut [Person]) -> ort::Result<bool> {
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(image.width() as f32, image.height() as f32));
+        let found = faces(&mut self.faces, image, bounds)?;
+        let same = |person: &Person, face: &Proposal| person.face.is_some_and(|known| known.center().distance(face.rect.center()) < known.height() * 0.8);
+        let (known, whose): (usize, Vec<_>) = (people.iter().filter(|person| person.face.is_some()).count(), found.iter().filter_map(|face| people.iter().position(|person| same(person, face))).collect());
+        if known == 0 || known != found.len() || whose.len() != known {
+            return Ok(false);
         }
-        let search = read.is_empty() || both && read.len() < 2;
-        let (hands, places) = read.into_iter().unzip();
-        found.hands = places;
-        if search { self.hands(image, people, false, &mut found.hands) } else { Ok(hands) }
+        for (i, face) in whose.into_iter().zip(found) {
+            (people[i].face, people[i].eyes) = (Some(face.rect), Eyes::of(&face.points[..5]));
+        }
+        Ok(true)
     }
 
     pub(super) fn look(&mut self, image: &ColorImage, want: Want, found: &mut Found) -> ort::Result<Look> {
@@ -498,7 +524,7 @@ impl Engine {
             *found = Found::default();
             return Ok(Look { size, dark: true, ..Look::default() });
         }
-        let mut seen: Vec<Person> = people(&mut self.people, image, bounds)?.into_iter().map(|p| Person { rect: p.rect, score: p.score, face: None, print: Vec::new(), body: None }).collect();
+        let mut seen: Vec<Person> = people(&mut self.people, image, bounds)?.into_iter().map(|p| Person { rect: p.rect, score: p.score, face: None, eyes: None, print: Vec::new(), body: None }).collect();
         for face in faces(&mut self.faces, image, bounds)?.into_iter().take(6) {
             let at = face.rect.center();
             let whose = seen.iter().enumerate().filter(|(_, p)| p.face.is_none() && p.rect.contains(at)).min_by(|(_, a), (_, b)| a.rect.area().total_cmp(&b.rect.area())).map(|(i, _)| i);
@@ -506,10 +532,10 @@ impl Engine {
                 // A face alone, close to the camera: the head and the shoulders about it.
                 let (w, h) = (face.rect.width(), face.rect.height());
                 let rect = Rect::from_min_max(face.rect.min - vec2(w * 0.8, h * 0.5), face.rect.max + vec2(w * 0.8, h * 1.5)).intersect(bounds);
-                seen.push(Person { rect, score: face.score, face: None, print: Vec::new(), body: None });
+                seen.push(Person { rect, score: face.score, face: None, eyes: None, print: Vec::new(), body: None });
                 seen.len() - 1
             });
-            seen[i].face = Some(face.rect);
+            (seen[i].face, seen[i].eyes) = (Some(face.rect), Eyes::of(&face.points[..5]));
             if let Some(aligned) = Crop::face(&face.points).filter(|_| want.names) {
                 let output = infer(&mut self.identity, image, aligned, 112)?;
                 seen[i].print = normalised(tensor(&output, 0)?.to_vec());
@@ -531,19 +557,25 @@ impl Engine {
         }
         let hands = match want.hands {
             Hands::None => Vec::new(),
-            hands => self.hands(image, &seen, hands == Hands::All, &mut found.hands)?,
+            Hands::Near => self.hands(image, &seen, 2, false, &mut found.hands)?,
+            Hands::All => self.hands(image, &seen, 4, true, &mut found.hands)?,
         };
         Ok(Look { size, people: seen, hands, dark: false })
     }
 
-    /// The hands: those of the last look where they were, then what else shows itself about each
-    /// head. (In the whole picture a hand across the room is too small to be found: of 98 raised
-    /// ones 21, about the head 50 of the 50 whose face he saw.) The whole picture as well when
-    /// one is asked for, or nobody is there but perhaps a hand held into the camera.
-    fn hands(&mut self, image: &ColorImage, people: &[Person], all: bool, known: &mut Vec<Place>) -> ort::Result<Vec<Hand>> {
-        let mut read = Vec::new();
-        for place in std::mem::take(known) {
-            self.hand(image, place, &mut read)?;
+    /// The hands: those of the last look where they were or where they went on to, then, up to
+    /// `most`, what else shows itself about each head. (In the whole picture a hand across the
+    /// room is too small to be found: of 98 raised ones 21, about the head 50 of the 50 whose
+    /// face he saw.) The whole picture as well when `all` are asked for, or nobody is there but
+    /// perhaps a hand held into the camera.
+    fn hands(&mut self, image: &ColorImage, people: &[Person], most: usize, all: bool, known: &mut Vec<Held>) -> ort::Result<Vec<Hand>> {
+        let (mut read, mut lost) = (Vec::new(), Vec::new());
+        for held in std::mem::take(known) {
+            let on = Place { centre: held.place.centre + held.way, ..held.place };
+            let went = held.way.length() > held.place.span * 0.08;
+            if !self.hand(image, held.place, KNOWN, &mut read)? && !(went && self.hand(image, on, KNOWN, &mut read)?) && held.lost < LOST {
+                lost.push(Held { lost: held.lost + 1, ..held });
+            }
         }
         let size = vec2(image.width() as f32, image.height() as f32);
         let mut about: Vec<Place> = people.iter().take(3).map(Person::reach).collect();
@@ -551,25 +583,29 @@ impl Engine {
             about.push(Place::upright((size * 0.5).to_pos2(), size.max_elem()));
         }
         for place in about {
-            if read.len() < if all { 4 } else { 2 } {
+            if read.len() < most {
                 for palm in palms(&mut self.palms, image, place)? {
-                    self.hand(image, palm, &mut read)?;
+                    self.hand(image, palm, NEW, &mut read)?;
                 }
             }
         }
-        let (hands, places) = read.into_iter().unzip();
+        lost.retain(|held| !read.iter().any(|(_, new): &(Hand, Held)| new.place.near(&held.place)));
+        let (hands, places): (Vec<Hand>, Vec<Held>) = read.into_iter().unzip();
         *known = places;
+        known.append(&mut lost);
         Ok(hands)
     }
 
-    fn hand(&mut self, image: &ColorImage, place: Place, read: &mut Vec<(Hand, Place)>) -> ort::Result<()> {
-        let known = |place: &Place, read: &[(Hand, Place)]| read.iter().any(|(_, p)| p.near(place));
+    /// Reads the hand at `place`, unless it is one he has `read` already. Whether there is one.
+    fn hand(&mut self, image: &ColorImage, place: Place, least: f32, read: &mut Vec<(Hand, Held)>) -> ort::Result<bool> {
+        let known = |place: &Place, read: &[(Hand, Held)]| read.iter().any(|(_, held)| held.place.near(place));
         if read.len() < 4 && !known(&place, read) {
-            if let Some((hand, next)) = hand(&mut self.hand, image, place)?.filter(|(_, next)| !known(next, read)) {
-                read.push((hand, next));
+            let Some((hand, next)) = hand(&mut self.hand, image, place, least)? else { return Ok(false) };
+            if !known(&next, read) {
+                read.push((hand, Held { place: next, way: next.centre - place.centre, lost: 0 }));
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     /// The things in this part of the picture.
@@ -648,6 +684,13 @@ impl Person {
         self.body.as_ref().is_some_and(|body| [15, 16].into_iter().filter_map(|wrist| body.point(wrist)).any(|wrist| head.contains(wrist)))
     }
 
+    /// The part of the picture where a raised hand would be, without his head.
+    pub(super) fn beside(&self, at: Pos2) -> bool {
+        let reach = self.reach();
+        let head = self.face.map_or(Rect::NOTHING, |face| face.expand2(face.size() * 0.3));
+        Rect::from_center_size(reach.centre, Vec2::splat(reach.span)).contains(at) && !head.contains(at)
+    }
+
     /// Where a raised hand would be.
     fn reach(&self) -> Place {
         match self.face {
@@ -703,16 +746,22 @@ pub(super) fn calm(image: &ColorImage) -> Cow<'_, ColorImage> {
 /// The brightness of 32 by 18 squares of the picture: what two pictures are compared by before
 /// a look is spent on the second.
 pub(super) fn outline(image: &ColorImage) -> Vec<u8> {
+    squares(image, 32, 18)
+}
+
+/// How bright the picture is in so many squares across and down.
+pub(super) fn squares(image: &ColorImage, wide: usize, high: usize) -> Vec<u8> {
+    const BY: usize = 6;
     let [w, h] = image.size;
-    let mut squares = Vec::with_capacity(32 * 18);
-    for y in 0..18 {
-        for x in 0..32 {
+    let mut squares = Vec::with_capacity(wide * high);
+    for y in 0..high {
+        for x in 0..wide {
             let mut sum = 0u32;
-            for i in 0..64 {
-                let (px, py) = ((x * 8 + i % 8) * w / 256, (y * 8 + i / 8) * h / 144);
+            for i in 0..BY * BY {
+                let (px, py) = ((x * BY + i % BY) * w / (wide * BY), (y * BY + i / BY) * h / (high * BY));
                 sum += u32::from(image.pixels[py * w + px].g());
             }
-            squares.push((sum / 64) as u8);
+            squares.push((sum / (BY * BY) as u32) as u8);
         }
     }
     squares

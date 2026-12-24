@@ -2,6 +2,8 @@
 //! is open, from "start watching" until Sir tells him to stop. The pictures stay in memory. What
 //! is kept are the faces Sir taught him, where things lay last (`objects`) and a line for what
 //! happened (`log`).
+#[path = "room_aim.rs"]
+mod aim;
 #[path = "room_events.rs"]
 mod events;
 #[path = "room_eyes.rs"]
@@ -38,7 +40,7 @@ use eframe::egui::{vec2, ColorImage, Pos2, Rect};
 pub use events::{Event, Reading};
 pub use gestures::{Deed, Gesture, Moves, Step, Way, MOST};
 pub use hands::{Hand, Sign};
-pub use remote::{keep as keep_moves, moves, taught, teach, to_edit, Doing, Edit};
+pub use remote::{keep as keep_moves, moves, ring, scaled, screens_known, taught, teach, to_edit, Doing, Edit};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -844,11 +846,11 @@ pub fn reading() -> Reading {
 
 pub fn definition() -> Value {
     json!({"type":"function","function":{"name":TOOL,
-        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
+        "description":"His eyes: the webcam and a Tapo camera in the room. watch: observe Sir all the time without a window, until stop. fingers: count the fingers he holds up. holding: say what he has in his hand or holds up. look: answer a question about what the camera shows (what is he doing, wearing). people: is he alone, who is here, is he sitting or standing, is his headset on. describe: what can you see. history: when did he leave, how long was he away, who was in the room, what did he show. gestures: control the PC with his hands, on or off. gesture_list: see and edit all his hand gestures. teach_gesture: a hand gesture of his own (make a fist, swipe left, draw a shape) gives an order; without gesture he shows it. calibrate: learn where his screens are, so his finger points at the right place (uncalibrate: forget it). videos: pause a video while he is out of the room, on or off. learn / unlearn: remember or forget a face. share: let Discord use the camera at the same time. Locate opens the clearest live view and highlights an object. Recall its last known location. Never request credentials.",
         "parameters":{"type":"object","required":["action"],"additionalProperties":false,"properties":{
-            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","teach_gesture","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
+            "action":{"type":"string","enum":["setup","watch","preview","hide","status","describe","people","fingers","holding","look","history","gestures","gesture_list","teach_gesture","calibrate","uncalibrate","videos","learn","unlearn","share","aim","follow","find","locate","recall","clear_locations","forget","manual","stop"]},
             "overview":{"type":"boolean","description":"Show both views together in preview."},
-            "on":{"type":"boolean","description":"gestures, videos: on or off."},
+            "on":{"type":"boolean","description":"gestures, videos, calibrate: on or off."},
             "question":{"type":"string","description":"look: the question, in English."},
             "gesture":{"type":"string","description":"teach_gesture: what his hands do, as he said it: I make a fist, I swipe left with two fingers."},
             "order":{"type":"string","description":"teach_gesture: what it does, in his words: open spotify, right click, scroll, nothing."},
@@ -1259,6 +1261,10 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         open();
         return Ok("Room camera is open.".into());
     }
+    if action == "calibrate" && args["on"] == false {
+        remote::calibrate(false);
+        return Ok("Stopped, Sir.".into());
+    }
     if action == "gesture_list" {
         let begin = format!("Your hands steer the PC once you {}.", begins());
         if crate::gui::windows_supported() {
@@ -1321,6 +1327,22 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             } else {
                 "Hand control is on, but I'm not watching. Shall I start watching?".to_string()
             });
+        }
+        "calibrate" => {
+            if !crate::gui::windows_supported() {
+                return Err("I learn that at the PC, Sir.".into());
+            }
+            if crate::vram_guard::game_now().is_some() {
+                return Err("I read no hands beside a game, Sir.".into());
+            }
+            choose_webcam(tools).await?;
+            start(tools, &rt, Setup::load(vault).always)?;
+            remote::calibrate(true);
+            return Ok("Hold your fingertip over each ring.".into());
+        }
+        "uncalibrate" => {
+            remote::forget_screens()?;
+            return Ok("Forgotten. The pointer just follows your hand now.".into());
         }
         "teach_gesture" => {
             let said = |what: &str| crate::intents::normalize_phrase(args[what].as_str().unwrap_or(""));

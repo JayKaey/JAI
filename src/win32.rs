@@ -19,7 +19,7 @@ use windows::Win32::System::Threading::{
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
     SendInput, INPUT, INPUT_0, INPUT_KEYBOARD, INPUT_MOUSE, KEYBDINPUT, KEYBD_EVENT_FLAGS, KEYEVENTF_EXTENDEDKEY, KEYEVENTF_KEYUP,
-    MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_MENU,
+    MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN, MOUSEEVENTF_LEFTUP, MOUSEEVENTF_MOVE, MOUSEEVENTF_RIGHTDOWN, MOUSEEVENTF_RIGHTUP, MOUSEEVENTF_VIRTUALDESK, MOUSEEVENTF_WHEEL, MOUSEINPUT, MOUSE_EVENT_FLAGS, VIRTUAL_KEY, VK_MENU,
 };
 pub use windows::Win32::UI::Input::KeyboardAndMouse::{VK_CONTROL, VK_F, VK_F11, VK_RETURN, VK_SHIFT, VK_W};
 use windows::Win32::UI::Shell::{
@@ -705,6 +705,14 @@ fn mouse(flags: MOUSE_EVENT_FLAGS, x: f64, y: f64, turn: f64) -> Result<(), Stri
 /// Moves the pointer by so many points of the screen (`room_camera`: Sir's hand steers it).
 pub fn pointer(x: f64, y: f64) -> Result<(), String> {
     mouse(MOUSEEVENTF_MOVE, x, y, 0.)
+}
+
+/// Puts the pointer at this place of the desktop.
+pub fn point(x: f64, y: f64) -> Result<(), String> {
+    let [l, t, r, b] = crate::monitors::virtual_bounds(&crate::monitors::recent()).ok_or("no monitor")?.map(f64::from);
+    // (Windows counts from 0 to 65535 across all screens.)
+    let part = |at: f64, from: f64, to: f64| (at - from) * 65535. / (to - from - 1.).max(1.);
+    mouse(MOUSEEVENTF_MOVE | MOUSEEVENTF_ABSOLUTE | MOUSEEVENTF_VIRTUALDESK, part(x, l, r), part(y, t, b), 0.)
 }
 
 /// The pointer's left button (or its `right` one) goes down, or up.
