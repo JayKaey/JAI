@@ -103,6 +103,9 @@ pub const RELEASES: &[Release] = &[
             added("Two more hand signs", "Four fingers and the little finger. Give each a deed on the page of your gestures."),
             new("A chess board as on chess.com", "Its colours, marks and arrows, what each side has taken and every move beside it.", "chess"),
             new("Eleven chess opponents with their Elo", "From Toby at 250 to J.A.I. at 2200. Pick one from the list, by name or by Elo.", "chess"),
+            new("Chess puzzles", "2,991 positions from real games. Find the best move; the next one fits your own puzzle rating.", "chess_puzzles"),
+            added("Chess by the clock", "From one minute a side to thirty, with seconds a move adds if you like. Blitz is five."),
+            added("A chess move made ahead", "Make it while the other side thinks: it is played the moment it is your turn."),
             new("Every chess move judged", "When a game is over: brilliant, best, mistake or blunder, what it cost and what was better.", "chess_review"),
             new("How accurately you played", "Both sides in percent, and a graph of the whole game. A click on it goes there.", "chess_review"),
             new("Bring a game from chess.com", "Copy it there, press Ctrl+V on the board and look through it. Yours goes out the same way.", "chess_review"),
@@ -1448,6 +1451,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "The board opens in a window of its own. Say a move (knight to f3, pawn takes d5, castle short), click it or drag the piece. Beside the board you choose one of eleven opponents by their Elo, or two players at this PC, and how the board and the pieces look and move. The right mouse button draws arrows and marks squares; a click clears them.",
         say: &["Jay, let's play chess.", "Jay, play chess against a 1200.", "Jay, start a new chess game as black.", "Jay, make the chess board blue.", "Jay, use wooden chess pieces.", "Jay, make the chess pieces move faster."],
         know: "While it is your turn a legal move needs no name in front of it. The Elo is an estimate on chess.com's scale, from hundreds of games the opponents played among themselves and against Turing's Turochamp, a program with a known rating. J.A.I. thinks on the processor, for less time beside a game, so he plays a little weaker then. The game is kept when you close the window or J.A.I. The pieces are drawn for J.A.I., in chess.com's style; its own pictures are not in here, but the key SETS OF MY OWN takes any set you have.",
+    },
+    Explanation {
+        id: "chess_puzzles",
+        title: "Chess puzzles",
+        what: "The key PUZZLES puts a position from a real game on the chess board. The other side has just moved, and one line of moves is right: find the first, he answers, find the next. A sign says whether it was right, and a wrong move goes back. Your own game waits meanwhile and comes back with MY GAME.",
+        say: &["Jay, give me a chess puzzle.", "Jay, a harder chess puzzle.", "Jay, what's my chess puzzle rating?"],
+        know: "Your puzzle rating starts at 800 and moves with every puzzle, far at first, so it soon stands where you do. A hint leaves it as it is; a wrong move or the solution costs some. The 2,991 puzzles are a choice from Lichess's free collection, from 400 to 2800, and none comes twice until you have had them all.",
     },
     Explanation {
         id: "chess_review",

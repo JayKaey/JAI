@@ -2467,6 +2467,18 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
   board stand how accurately both sides played, a graph of White's chances (a click goes there), what
   the move cost and, as a green arrow, the better one. PLAY FROM HERE takes the game up again at the
   position shown. His judgement is that of a player of about 2200, not of Stockfish.
+- **Puzzles.** PUZZLES ("give me a chess puzzle", "a harder puzzle", "gib mir ein Schachrätsel") puts a
+  position from a real game on the board: find the best move, then the next. The other side's move opens
+  it. There are 2,991 of them, the next one always near your own puzzle rating, which starts at 800 and
+  moves as ratings do. HINT shows the piece, a second time the move, and leaves the rating as it is; a
+  wrong move or SOLUTION costs some. Where it is mate, any mate counts. "What's my puzzle rating?" is
+  answered aloud, and MY GAME ("back to my game") brings your own game back.
+- **Clocks.** Under NEW GAME you choose one: 1, 3, 5, 10 or 30 minutes a side, 3 with 2 seconds a move or
+  15 with 10. By voice: "play chess with five minutes", "a blitz game of chess". They run once both sides
+  have moved and stand still while the board is closed. Whose time is up has lost; against a bare king it
+  is a draw.
+- **Moves made ahead.** While the other side thinks, make your next move: both squares turn red, and it is
+  played the moment it is your turn, if it can be. A click takes it back.
 - **Games from elsewhere.** Copy a game as text (PGN; chess.com and Lichess offer it under Share) and
   press Ctrl+V on the board, pick "A game you copied" under NEW GAME, or say "review the game I copied".
   Your own game waits meanwhile. COPY, or "copy the game", gives yours out in the same form.
@@ -2490,9 +2502,10 @@ front of it, for ten minutes after the last one. One game is kept, across a rest
 
 The rules, the evaluation and the search are his own (`chess_engine.rs`), the pieces his own drawings
 (`chess_look.rs`), the sounds and the review his own too (`chess_sounds.rs`, `chess_review.rs`); nothing
-is fetched and nothing leaves the PC. The openings' names (`assets/chess_openings.txt`) come from
-[Lichess's collection](https://github.com/lichess-org/chess-openings), which is in the public domain
-(CC0).
+is fetched and nothing leaves the PC. The openings' names (`assets/chess_openings.txt`) and the puzzles
+(`assets/chess_puzzles.txt`) come from Lichess's collections of
+[openings](https://github.com/lichess-org/chess-openings) and [puzzles](https://database.lichess.org/),
+which are in the public domain (CC0).
 
 ## Everyday helpers
 

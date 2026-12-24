@@ -7,6 +7,7 @@
 
 use crate::chess_engine::{square_name, square_of, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{own_sets, BOARDS, MOVES, SETS};
+use crate::chess_puzzles::{self, Puzzle};
 use crate::chess_review::{self, Class, Review};
 use crate::kit::say;
 use crate::pattern::{re, Regex};
@@ -129,6 +130,48 @@ fn meant(s: &str, p: &Position) -> Option<Vec<Move>> {
     Some(fits)
 }
 
+// ------------------------------------------------------------------------------- the clock ----
+
+/// The clocks he can choose: minutes for all of a side's moves, and seconds a move adds.
+pub const CLOCKS: [(u32, u32); 7] = [(1, 0), (3, 0), (3, 2), (5, 0), (10, 0), (15, 10), (30, 0)];
+
+/// The clocks of a game. They run once both sides have moved, and only while the board is there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Clock {
+    pub minutes: u32,
+    pub adds: u32,
+    /// What Black and White had left as the one to move began to think, and since when he does.
+    left: [Duration; 2],
+    since: Option<Instant>,
+}
+
+impl Clock {
+    pub fn new((minutes, adds): (u32, u32)) -> Self {
+        Self { minutes, adds, left: [Duration::from_secs(u64::from(minutes) * 60); 2], since: None }
+    }
+
+    /// "10 min", "3 | 2".
+    pub fn name((minutes, adds): (u32, u32)) -> String {
+        if adds == 0 { format!("{minutes} min") } else { format!("{minutes} | {adds}") }
+    }
+
+    /// The nearest there is to what Sir said ("five minutes", "blitz").
+    fn near(minutes: u32, adds: u32) -> (u32, u32) {
+        *CLOCKS.iter().min_by_key(|(m, a)| (m.abs_diff(minutes), a.abs_diff(adds))).expect("there are clocks")
+    }
+
+    /// `white` stands still, or its side is to move and its time runs.
+    fn left(&self, white: bool, to_move: bool) -> Duration {
+        let ran = self.since.filter(|_| to_move).map_or(Duration::ZERO, |since| since.elapsed());
+        self.left[usize::from(white)].saturating_sub(ran)
+    }
+
+    fn stop(&mut self, white: bool) {
+        self.left[usize::from(white)] = self.left(white, true);
+        self.since = None;
+    }
+}
+
 // -------------------------------------------------------------------------------- the game ----
 
 #[derive(Clone)]
@@ -152,6 +195,9 @@ pub struct Game {
     /// A game from elsewhere, to look through: Black's and White's name. It is not kept, and his
     /// own waits in the store.
     pub names: Option<[String; 2]>,
+    /// The same goes for a puzzle he is to solve.
+    pub puzzle: Option<Puzzle>,
+    pub clock: Option<Clock>,
     /// What he found when he looked through it, or that he is at it.
     pub review: Option<Arc<Review>>,
     pub judging: bool,
@@ -179,6 +225,9 @@ pub fn is_open() -> bool {
 
 pub fn close() {
     OPEN.store(false, Ordering::Release);
+    if let Some(g) = game().as_mut() {
+        g.wait();
+    }
 }
 
 pub fn version() -> u64 {
@@ -203,7 +252,12 @@ pub fn view<R>(look: impl FnOnce(&Game) -> R) -> Option<R> {
 impl Game {
     fn new(white: bool, who: Option<&'static Opponent>) -> Self {
         let line = vec![Position::start()];
-        Self { line, moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, won: None, names: None, review: None, judging: false, hint: None, asked: Vec::new(), at: Instant::now() }
+        Self { line, moves: Vec::new(), written: Vec::new(), white, who, turned: false, thinking: false, ended: None, won: None, names: None, puzzle: None, clock: None, review: None, judging: false, hint: None, asked: Vec::new(), at: Instant::now() }
+    }
+
+    /// One he plays himself: it is kept, and goes on after a restart.
+    pub fn his_own(&self) -> bool {
+        self.names.is_none() && self.puzzle.is_none()
     }
 
     pub fn now(&self) -> &Position {
@@ -222,11 +276,60 @@ impl Game {
 
     /// Whether a move of Sir's is awaited.
     pub fn his_turn(&self) -> bool {
-        self.ended.is_none() && !self.thinking && (self.who.is_none() || self.now().white == self.white)
+        self.ended.is_none() && !self.thinking && (self.who.is_none() && self.puzzle.is_none() || self.now().white == self.white)
+    }
+
+    /// What is left on a side's clock.
+    pub fn left(&self, white: bool) -> Option<Duration> {
+        self.clock.as_ref().map(|clock| clock.left(white, self.now().white == white))
+    }
+
+    pub fn runs(&self) -> bool {
+        self.clock.as_ref().is_some_and(|clock| clock.since.is_some())
+    }
+
+    /// The clock stands still: the board is closed, or the game is over.
+    fn wait(&mut self) {
+        let white = self.now().white;
+        if let Some(clock) = self.clock.as_mut().filter(|clock| clock.since.is_some()) {
+            clock.stop(white);
+        }
+    }
+
+    /// It runs for the one to move, once both have moved.
+    fn run(&mut self) {
+        let goes = self.ended.is_none() && self.moves.len() >= 2 && is_open();
+        if let Some(clock) = self.clock.as_mut().filter(|clock| goes && clock.since.is_none()) {
+            clock.since = Some(Instant::now());
+        }
+    }
+
+    /// Whose time is up has lost, unless the other side has nothing left to mate with. Whether it
+    /// was so just now.
+    fn falls(&mut self) -> bool {
+        let white = self.now().white;
+        if self.ended.is_some() || !self.runs() || self.left(white) > Some(Duration::ZERO) {
+            return false;
+        }
+        self.wait();
+        let alone = self.now().board.iter().flatten().all(|(kind, theirs)| *theirs == white || *kind == King);
+        let name = self.player(white).0.to_string();
+        let whose = if name == "You" { "Your".into() } else { format!("{name}'s") };
+        self.ended = Some(format!("{whose} time is up, Sir.{}", if alone { " A draw: there is nothing left to mate with." } else { "" }));
+        self.won = (!alone).then_some(!white);
+        self.thinking = false;
+        true
     }
 
     fn play(&mut self, m: Move) {
+        let mover = self.now().white;
         let next = self.now().after(m);
+        if let Some(clock) = &mut self.clock {
+            if clock.since.is_some() {
+                clock.stop(mover);
+                clock.left[usize::from(mover)] += Duration::from_secs(u64::from(clock.adds));
+            }
+        }
         self.written.push(self.now().written(m));
         self.moves.push(m);
         self.line.push(next);
@@ -235,16 +338,22 @@ impl Game {
         self.ended = self.end();
         let p = self.now();
         self.won = (self.ended.is_some() && p.check() && p.legal().is_empty()).then_some(!p.white);
+        self.run();
     }
 
     /// Given up, though the board says nothing of it: by Sir, or between two at this PC by the
     /// one to move.
     fn given_up(&mut self, how: String) {
+        self.wait();
         (self.ended, self.won) = (Some(how), Some(!self.who.map_or(self.now().white, |_| self.white)));
     }
 
     /// Who has White or not, by name, and the Elo of one who has one.
     pub fn player(&self, white: bool) -> (&str, Option<u32>) {
+        if let Some(puzzle) = &self.puzzle {
+            // (How hard it was he hears afterwards.)
+            return if white == self.white { ("You", Some(puzzle.score.rating as u32)) } else { ("Puzzle", self.ended.as_ref().map(|_| puzzle.rating)) };
+        }
         match (&self.names, self.who) {
             (Some(names), _) => (&names[usize::from(white)], None),
             (None, Some(_)) if white == self.white => ("You", None),
@@ -397,6 +506,12 @@ impl Game {
         }
         if let Some(how) = kept["ended"].as_str().filter(|_| game.ended.is_none()) {
             game.given_up(how.into());
+            if let Some(won) = kept.get("won") {
+                game.won = won.as_bool();
+            }
+        }
+        if let [minutes, adds, black, white] = kept["clock"].as_array().map(|all| all.iter().filter_map(Value::as_u64).collect::<Vec<_>>()).unwrap_or_default()[..] {
+            game.clock = Some(Clock { left: [black, white].map(Duration::from_millis), ..Clock::new((minutes as u32, adds as u32)) });
         }
         Some(game)
     }
@@ -417,7 +532,8 @@ fn keep() {
     write_down("game", || {
         view(|g| {
             let moves: Vec<String> = g.moves.iter().map(|m| square_name(m.from) + &square_name(m.to) + m.becomes.map_or("", |k| ["", "n", "b", "r", "q", ""][k as usize])).collect();
-            g.names.is_none().then(|| json!({ "moves": moves.join(" "), "white": g.white, "who": g.who.map(|who| who.name), "ended": g.ended }))
+            let clock = g.clock.as_ref().map(|clock| [u64::from(clock.minutes), u64::from(clock.adds), g.left(false).map_or(0, |left| left.as_millis() as u64), g.left(true).map_or(0, |left| left.as_millis() as u64)]);
+            g.his_own().then(|| json!({ "moves": moves.join(" "), "white": g.white, "who": g.who.map(|who| who.name), "ended": g.ended, "won": g.won, "clock": clock }))
         })?
     });
     changed();
@@ -425,15 +541,15 @@ fn keep() {
 
 /// `who` thinks on a thread of its own: J.A.I. himself about a second and a half, the others only
 /// as deep as they look, which is a blink. Beside a running game a part of that, and only when
-/// the game leaves the core free.
-fn thought(line: &[Position], who: &'static Opponent) -> Option<Move> {
+/// the game leaves the core free; and never longer than `most`.
+fn thought(line: &[Position], who: &'static Opponent, most: Duration) -> Option<Move> {
     let (line, gaming) = (line.to_vec(), crate::vram_guard::game_now().is_some());
     let luck = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(1, |t| t.as_nanos() as u64);
     let work = move || {
         if gaming {
             crate::platform::lower_thread_priority();
         }
-        who.choose(&line, Duration::from_millis(if gaming { 350 } else { 1_500 }), luck)
+        who.choose(&line, Duration::from_millis(if gaming { 350 } else { 1_500 }).min(most), luck)
     };
     std::thread::Builder::new().name("jai-chess-think".into()).spawn(work).ok()?.join().ok()?
 }
@@ -443,21 +559,26 @@ fn reply() -> String {
     let his = game().as_mut().filter(|g| g.ended.is_none() && !g.thinking && g.now().white != g.white).and_then(|g| {
         let who = g.who?;
         g.thinking = true;
-        Some((g.line.clone(), who))
+        let clock = g.left(g.now().white).zip(g.clock.as_ref());
+        // (Of his clock he takes for a move what leaves him enough for thirty more.)
+        Some((g.line.clone(), who, clock.map_or(Duration::MAX, |(left, clock)| left / 30 + Duration::from_millis(u64::from(clock.adds) * 800))))
     });
-    let Some((line, who)) = his else {
+    let Some((line, who, most)) = his else {
         return view(|g| g.ended.clone()).flatten().unwrap_or_default();
     };
     changed();
     let began = Instant::now();
-    let found = thought(&line, who);
+    let found = thought(&line, who, most);
     // (Sir's own piece has to have come to rest before the answer is seen.)
-    std::thread::sleep(Duration::from_millis(500).saturating_sub(began.elapsed()));
+    std::thread::sleep(Duration::from_millis(500).min(most.max(Duration::from_millis(120))).saturating_sub(began.elapsed()));
     let said = {
         let mut game = game();
         // (Taken back, given up, or a new game, while he thought.)
         let Some(g) = game.as_mut().filter(|g| g.line == line && g.ended.is_none()) else { return String::new() };
         g.thinking = false;
+        if g.falls() {
+            return g.ended.clone().unwrap_or_default();
+        }
         let Some(m) = found else { return String::new() };
         let mut said = g.now().spoken(m);
         if who.name != "J.A.I." {
@@ -476,18 +597,148 @@ fn reply() -> String {
 
 /// A move made on the board: he answers on it (and aloud only how it ended).
 pub fn play(m: Move) {
-    if let Some(g) = game().as_mut().filter(|g| g.his_turn() && g.now().legal().contains(&m)) {
-        g.play(m);
-    } else {
-        return;
+    {
+        let mut game = game();
+        let Some(g) = game.as_mut().filter(|g| g.his_turn() && g.now().legal().contains(&m)) else { return };
+        if !g.falls() {
+            g.play(m);
+        }
     }
     aside(|| {
+        if view(|g| g.puzzle.is_some()) == Some(true) {
+            tried();
+            return;
+        }
         keep();
         reply();
         if let Some(end) = view(|g| g.ended.clone()).flatten() {
             crate::announcements::say(end);
         }
     });
+}
+
+/// The board looks at the clock as it draws itself; when somebody's time is up the game is over.
+pub fn look_at_the_clock() {
+    if game().as_mut().is_some_and(Game::falls) {
+        aside(|| {
+            keep();
+            crate::announcements::say(view(|g| g.ended.clone()).flatten().unwrap_or_default());
+        });
+    }
+}
+
+// ----------------------------------------------------------------------------- the puzzles ----
+
+/// A puzzle comes on the board, `harder` than his rating by so many steps; the other side's move
+/// opens it. What he says to it. (Blocks for the moment he sees how it stood before.)
+pub fn puzzle(harder: i32) -> Option<String> {
+    let before = view(|g| g.puzzle.clone()).flatten();
+    let new = Puzzle::next(harder, before.as_ref())?;
+    let (line, first) = (vec![new.start.clone()], new.moves[0]);
+    let white = !new.start.white;
+    if let Some(g) = game().as_mut() {
+        g.wait();
+    }
+    keep();
+    *game() = Some(Game { line: line.clone(), thinking: true, puzzle: Some(new), ..Game::new(white, None) });
+    show();
+    std::thread::sleep(Duration::from_millis(700));
+    if let Some(g) = game().as_mut().filter(|g| g.line == line) {
+        g.play(first);
+        g.thinking = false;
+    }
+    changed();
+    Some(format!("{} to move, Sir.", if white { "White" } else { "Black" }))
+}
+
+/// Sir's move in a puzzle: the answer follows to a right one, a wrong one goes back. What he says
+/// to it. (Blocks until it is his turn again.)
+fn tried() -> String {
+    let (line, right, done) = {
+        let mut game = game();
+        let Some(g) = game.as_mut() else { return String::new() };
+        let (at, m, mates) = (g.moves.len(), g.moves.last().copied(), g.won == Some(g.white));
+        let Some((puzzle, m)) = g.puzzle.as_mut().zip(m) else { return String::new() };
+        let right = puzzle.moves.get(at - 1) == Some(&m) || mates;
+        let done = right && (mates || at >= puzzle.moves.len());
+        puzzle.sign = Some((m.to, right));
+        if done || !right {
+            puzzle.settle(done);
+        }
+        g.thinking = true;
+        g.ended = done.then(|| "Solved, Sir.".into());
+        (g.line.clone(), right, done)
+    };
+    changed();
+    if done || !right {
+        keep_score();
+    }
+    if done {
+        return "That's it, Sir.".into();
+    }
+    std::thread::sleep(Duration::from_millis(if right { 450 } else { 800 }));
+    let said = {
+        let mut game = game();
+        // (Another puzzle, or his own game, while he waited.)
+        let Some(g) = game.as_mut().filter(|g| g.line == line) else { return String::new() };
+        g.thinking = false;
+        if right {
+            let answer = g.puzzle.as_ref().and_then(|puzzle| puzzle.moves.get(g.moves.len())).copied();
+            let said = answer.map(|m| format!("Right, Sir. {}.", g.now().spoken(m)));
+            answer.into_iter().for_each(|m| g.play(m));
+            said.unwrap_or_default()
+        } else {
+            g.moves.pop();
+            g.written.pop();
+            g.line.pop();
+            (g.ended, g.won) = (None, None);
+            g.puzzle.iter_mut().for_each(|puzzle| puzzle.sign = None);
+            "Not that one, Sir.".into()
+        }
+    };
+    changed();
+    said
+}
+
+fn keep_score() {
+    if let Some(score) = view(|g| g.puzzle.as_ref().map(|puzzle| puzzle.score.clone())).flatten() {
+        score.keep();
+    }
+}
+
+/// The rest of the puzzle, played for him. What he would have had to play. (Blocks while it goes.)
+pub fn solve() -> Option<String> {
+    let said = {
+        let mut game = game();
+        let g = game.as_mut().filter(|g| g.his_turn())?;
+        let m = *g.puzzle.as_ref()?.moves.get(g.moves.len())?;
+        g.puzzle.iter_mut().for_each(|puzzle| puzzle.settle(false));
+        g.thinking = true;
+        format!("{}, Sir.", g.now().spoken(m).replace("I castle", "Castle"))
+    };
+    keep_score();
+    loop {
+        let more = {
+            let mut game = game();
+            let g = game.as_mut()?;
+            let next = g.puzzle.as_ref().and_then(|puzzle| puzzle.moves.get(g.moves.len())).copied();
+            match next.filter(|_| g.thinking) {
+                Some(m) => g.play(m),
+                None => break,
+            }
+            let more = g.puzzle.as_ref().is_some_and(|puzzle| puzzle.moves.len() > g.moves.len());
+            if !more {
+                (g.thinking, g.ended) = (false, Some("That was the solution, Sir.".into()));
+            }
+            more
+        };
+        changed();
+        if !more {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(900));
+    }
+    Some(said)
 }
 
 fn open(new: Game) {
@@ -498,6 +749,9 @@ fn open(new: Game) {
 
 fn show() {
     OPEN.store(true, Ordering::Release);
+    if let Some(g) = game().as_mut() {
+        g.run();
+    }
     aside(|| {
         chess_review::open_book();
         changed();
@@ -506,10 +760,10 @@ fn show() {
     changed();
 }
 
-/// A new game against `who`, or between two at this PC. (Blocks while the other side makes the
-/// first move, if it has White, and returns it.)
-pub fn start(who: Option<&'static Opponent>, white: bool) -> String {
-    open(Game::new(white, who));
+/// A new game against `who`, or between two at this PC, with a clock or without. (Blocks while the
+/// other side makes the first move, if it has White, and returns it.)
+pub fn start(who: Option<&'static Opponent>, white: bool, clock: Option<(u32, u32)>) -> String {
+    open(Game { clock: clock.map(Clock::new), ..Game::new(white, who) });
     reply()
 }
 
@@ -536,7 +790,9 @@ pub fn turn_round() {
 pub fn take_back() -> bool {
     {
         let mut game = game();
-        let Some(g) = game.as_mut().filter(|g| g.line.iter().take(g.moves.len()).any(|p| p.white == g.white || g.who.is_none())) else { return false };
+        let Some(g) = game.as_mut().filter(|g| g.his_own() && g.line.iter().take(g.moves.len()).any(|p| p.white == g.white || g.who.is_none())) else { return false };
+        // (The time that was thought away stays away.)
+        g.wait();
         loop {
             g.moves.pop();
             g.written.pop();
@@ -547,6 +803,7 @@ pub fn take_back() -> bool {
         }
         (g.ended, g.won, g.hint, g.review, g.thinking, g.judging) = (None, None, None, None, false, false);
         g.asked.clear();
+        g.run();
     }
     keep();
     true
@@ -584,7 +841,8 @@ pub fn bring(text: &str) -> Result<(), String> {
 
 /// His own game stands on the board again, after one from elsewhere.
 pub fn back_to_own() {
-    let kept = Game::kept().unwrap_or_else(|| Game::new(true, Opponent::named("Clara")));
+    let mut kept = Game::kept().unwrap_or_else(|| Game::new(true, Opponent::named("Clara")));
+    kept.run();
     *game() = Some(kept);
     changed();
 }
@@ -644,10 +902,23 @@ pub fn from_here(moves: usize) {
     });
 }
 
-/// The move he would play in Sir's place, shown on the board. (Blocks while he thinks.)
+/// The move he would play in Sir's place, shown on the board; in a puzzle first the piece, then
+/// where it goes. (Blocks while he thinks.)
 pub fn hint() -> Option<String> {
     let line = view(|g| g.his_turn().then(|| g.line.clone())).flatten()?;
-    let m = thought(&line, OPPONENTS.last()?)?;
+    if let Some(g) = game().as_mut() {
+        let at = g.moves.len();
+        if let Some(puzzle) = g.puzzle.as_mut() {
+            let m = *puzzle.moves.get(at)?;
+            puzzle.helped += 1;
+            let whole = puzzle.helped > 1;
+            g.hint = Some(if whole { m } else { Move { to: m.from, becomes: None, ..m } });
+            changed();
+            let now = line.last()?;
+            return Some(if whole { now.spoken(m).replace("I castle", "Castle") } else { format!("The {} on {}", now.kind(m.from).map_or("piece", Kind::name), square_name(m.from).to_uppercase()) });
+        }
+    }
+    let m = thought(&line, OPPONENTS.last()?, Duration::MAX)?;
     if let Some(g) = game().as_mut().filter(|g| g.line == line) {
         g.hint = Some(m);
     }
@@ -656,7 +927,7 @@ pub fn hint() -> Option<String> {
 }
 
 pub fn resign() {
-    if let Some(g) = game().as_mut().filter(|g| g.ended.is_none()) {
+    if let Some(g) = game().as_mut().filter(|g| g.ended.is_none() && g.puzzle.is_none()) {
         g.given_up(if g.who.is_some() { "You resigned, Sir." } else if g.now().white { "White resigned, Sir." } else { "Black resigned, Sir." }.into());
         g.thinking = false;
     }
@@ -788,11 +1059,37 @@ pub fn command(s: &str) -> Option<Value> {
         "as", "on", "in", "at", "level", "mode", "white", "black", "easy", "normal", "hard", "again", "spiel", "spiele", "spielen", "wir", "ich", "will", "möchte", "eine", "ein", "einen", "partie", "runde", "neue", "neues", "noch", "gegen", "mit", "mich", "mir", "dich", "dir", "uns", "lass", "wollen",
         "öffne", "zeig", "das", "weiter", "weiterspielen", "als", "weiß", "schwarz", "leicht", "mittel", "schwer", "bitte", "jetzt", "auf", "zu", "zweit", "den", "der", "die", "einem", "einer", "meinem", "meiner", "meinen", "mein", "hardest", "strongest", "best", "easiest", "weakest", "opponent",
         "player", "players", "two", "someone", "somebody", "bot", "full", "strength", "your", "elo", "rated", "rating", "friend", "friends", "brother", "sister", "dad", "mom", "gegner", "schwersten", "stärksten", "leichtesten", "schwächsten", "voller", "stärke", "zwei", "spieler", "freund", "freundin",
-        "bruder", "schwester", "jemanden", "stronger", "harder", "weaker", "easier", "stärkeren", "schwereren", "schwächeren", "leichteren", "for", "für",
+        "bruder", "schwester", "jemanden", "stronger", "harder", "weaker", "easier", "stärkeren", "schwereren", "schwächeren", "leichteren", "for", "für", "without", "ohne", "no", "clock", "uhr",
     ];
     // ("A 1,500" has lost its comma on the way here.)
     static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b([1-3]) (\d{3})\b").expect("a number"));
     let s = &*THOUSANDS.replace_all(s.trim().trim_end_matches(['?', '.', '!']), "$1$2");
+    // ("With five minutes", "a blitz game": the clock. What is left says whom he plays.)
+    static CLOCK: LazyLock<Regex> = LazyLock::new(|| {
+        let number = r"(\d+|one|two|three|five|ten|fifteen|thirty|eine?|zwei|drei|fünf|zehn|fünfzehn|dreißig)";
+        Regex::new(&format!(r"(?:\b(?:with|on|for|at|mit|auf|für|in|each) (?:a |an |eine[rnm]? )?)?\b(?:{number}[ -]*(?:minutes?|min|minuten?)\b(?: (?:plus|and|und|with|mit) {number}(?: seconds?| sekunden?)?\b)?|(bullet|blitz|rapid)\b)(?: (?:each|per side|jeder|pro seite|clock|uhr))?")).expect("a clock")
+    });
+    let said = Some(s).filter(|_| !s.contains("timer")).and_then(|s| CLOCK.captures(s));
+    let clock = said.as_ref().map(|c| {
+        let number = |i: usize| c.get(i).map(|n| match n.as_str() {
+            "one" | "ein" | "eine" => 1,
+            "two" | "zwei" => 2,
+            "three" | "drei" => 3,
+            "five" | "fünf" => 5,
+            "ten" | "zehn" => 10,
+            "fifteen" | "fünfzehn" => 15,
+            "thirty" | "dreißig" => 30,
+            digits => digits.parse().unwrap_or(5),
+        });
+        let (minutes, adds) = Clock::near(number(1).unwrap_or(match c.get(3).map(|kind| kind.as_str()) {
+            Some("bullet") => 1,
+            Some("blitz") => 5,
+            _ => 10,
+        }), number(2).unwrap_or(0));
+        json!([minutes, adds])
+    });
+    let quick = said.as_ref().is_some_and(|c| c.get(3).is_some());
+    let s = &*said.as_ref().and_then(|c| c.get(0)).map_or(std::borrow::Cow::Borrowed(s), |all| format!("{} {}", s[..all.start()].trim(), s[all.end()..].trim()).trim().to_string().into());
     let words: Vec<&str> = s.split(|c: char| !c.is_alphanumeric()).filter(|w| !w.is_empty()).collect();
     let has = |list: &[&str]| words.iter().any(|w| list.contains(w));
     if let Some(look) = looks(&words, is_open()) {
@@ -805,11 +1102,21 @@ pub fn command(s: &str) -> Option<Value> {
         (false, true) => json!(false),
         _ => Value::Null,
     };
-    let start = |who: Option<&str>| Some(json!({ "action": "start", "new": has(&["new", "another", "neue", "neues", "noch", "again"]), "white": white, "who": who }));
+    let start = |who: Option<&str>| {
+        let new = clock.is_some() || has(&["new", "another", "neue", "neues", "noch", "again"]);
+        Some(match &clock {
+            Some(clock) => json!({ "action": "start", "new": new, "white": white, "who": who, "clock": clock }),
+            None => json!({ "action": "start", "new": new, "white": white, "who": who }),
+        })
+    };
     if about && known {
         // (A lone "chess" is no order, nor is "open chess on …": the words above hold no site.)
-        let does = has(&["play", "start", "begin", "open", "show", "continue", "resume", "new", "another", "spiel", "spiele", "spielen", "weiterspielen", "öffne", "zeig", "neue", "again", "game", "match", "round", "partie", "runde"]);
+        let does = quick || has(&["play", "start", "begin", "open", "show", "continue", "resume", "new", "another", "spiel", "spiele", "spielen", "weiterspielen", "öffne", "zeig", "neue", "again", "game", "match", "round", "partie", "runde"]);
         return if does { start(wants(&words)) } else { None };
+    }
+    // ("A five minute game", "let's play blitz", with the board before him.)
+    if clock.is_some() && is_open() && known && (quick || has(&["game", "match", "round", "partie", "runde"])) {
+        return start(wants(&words));
     }
     let act = |action: &str| Some(json!({ "action": action }));
     // ("How strong are you at chess?" needs no board; without the word it is about the board.)
@@ -820,7 +1127,15 @@ pub fn command(s: &str) -> Option<Value> {
             "turn the board" | "turn the board around" | "turn the board round" | "flip the board" | "dreh das brett" | "dreh das brett um" => return act("turn_round"),
             _ => {}
         }
-        static ABOUT: LazyLock<[(Regex, &str); 5]> = LazyLock::new(|| {
+    }
+    static PUZZLE: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^(?:(?:can|could|shall) (?:you|i|we) |(?:lets|let us|i want|i want to|id like|id like to|ich will|ich möchte|lass uns) )?(?:(?:give|show|bring|get) (?:me|us) |(?:do|solve|play|open|start|try|have) |(?:gib|zeig|mach|stell) mir )?(?:(?:a|an|another|the|some|one|new|next|more|ein|eine|einen|noch|nächste|nächstes|das|die) ){0,3}(?:(harder|more difficult|tougher|schwereres|schwerere)|(easier|simpler|leichteres|leichtere))? ?(chess |schach ?)?(?:puzzles?|tactics?|problems?|rätsel|aufgaben?)(?: (?:now|please|bitte|lösen))?$").expect("a puzzle")
+    });
+    if let Some(asked) = PUZZLE.captures(s).filter(|asked| asked.get(3).is_some() || is_open()) {
+        return Some(json!({ "action": "puzzle", "harder": i32::from(asked.get(1).is_some()) - i32::from(asked.get(2).is_some()) }));
+    }
+    if about || is_open() {
+        static ABOUT: LazyLock<[(Regex, &str); 7]> = LazyLock::new(|| {
             const GAME: &str = r"(?:the|my|our|this|that|last|chess|\s)*(?:game|match)";
             [
                 // (Copied from chess.com, say: it comes from the clipboard.)
@@ -829,6 +1144,8 @@ pub fn command(s: &str) -> Option<Value> {
                 (r"^(?:who(?:s| is) (?:winning|better|ahead)|who stands better|am i (?:winning|losing|better)|how do i stand|wer (?:gewinnt|steht besser)|wie stehe ich)$".into(), "stands"),
                 (r"^(?:(?:what|which) opening (?:is|was) (?:this|that|it)|whats (?:this|that|the) opening(?: called)?|what is (?:this|that|the) opening(?: called)?|welche eröffnung (?:ist|war) das|wie heißt (?:diese|die) eröffnung)$".into(), "opening"),
                 (format!(r"^(?:copy {GAME}|kopiere? die (?:partie|schachpartie))$"), "copy"),
+                (r"^(?:whats|what is|how good is|wie ist|was ist) (?:my|meine) (?:chess )?(?:puzzle |tactics |rätsel)?(?:rating|elo|wertung)$".into(), "puzzle_rating"),
+                (format!(r"^(?:back to|go back to|return to|zurück zu) {GAME}$|^zurück zu (?:meiner|unserer) partie$"), "own"),
             ]
             .map(|(pattern, action)| (Regex::new(&pattern).expect("chess orders"), action))
         });
@@ -842,6 +1159,7 @@ pub fn command(s: &str) -> Option<Value> {
     match s {
         "take that back" | "take it back" | "take my move back" | "take back my move" | "take back my last move" | "undo my move" | "undo my last move" | "nimm den zug zurück" | "nimm meinen zug zurück" | "zug zurück" => return act("back"),
         "give me a hint" | "a hint" | "a hint please" | "hint" | "hint please" | "what should i play" | "what would you play" | "whats my best move" | "what is my best move" | "gib mir einen tipp" | "tipp" | "ein tipp" | "was soll ich ziehen" | "was würdest du ziehen" => return act("hint"),
+        "show me the solution" | "whats the solution" | "what is the solution" | "the solution" | "solution" | "solve it" | "solve it for me" | "zeig mir die lösung" | "was ist die lösung" | "die lösung" if view(|g| g.puzzle.is_some()) == Some(true) => return act("solution"),
         "i resign" | "i give up" | "ich gebe auf" | "you win" | "du hast gewonnen" => return act("resign"),
         "new game" | "another game" | "rematch" | "neues spiel" | "neue partie" | "noch eine partie" | "revanche" => return Some(json!({ "action": "start", "new": true })),
         // (In the middle of a game that is the music's.)
@@ -891,7 +1209,7 @@ fn order(args: &Value) -> Result<String, String> {
     };
     match args["action"].as_str().unwrap_or("") {
         "start" => {
-            if view(|g| g.names.is_none()) != Some(true) {
+            if view(Game::his_own) != Some(true) {
                 let kept = Game::kept();
                 *game() = kept;
             }
@@ -904,8 +1222,23 @@ fn order(args: &Value) -> Result<String, String> {
                 }
                 return line(&if view(|g| g.moves.is_empty()) == Some(true) { begins("") } else { "Our game goes on, Sir. It's your move.".into() });
             }
-            let (white, old) = view(|g| (g.moves.is_empty() == g.white, g.who)).unwrap_or((true, Opponent::named("Clara")));
-            line(&begins(&start(asked.unwrap_or(old), args["white"].as_bool().unwrap_or(white))))
+            let (white, old, clock) = view(|g| (g.moves.is_empty() == g.white, g.who, g.clock.as_ref().map(|clock| (clock.minutes, clock.adds)))).unwrap_or((true, Opponent::named("Clara"), None));
+            // (Another round against the same one is played by the same clock.)
+            let clock = args["clock"].as_array().map_or(clock.filter(|_| asked.is_none() && args["new"] == true), |c| Some(Clock::near(c[0].as_u64()? as u32, c.get(1)?.as_u64()? as u32)));
+            line(&begins(&start(asked.unwrap_or(old), args["white"].as_bool().unwrap_or(white), clock)))
+        }
+        "puzzle" => line(&puzzle(args["harder"].as_i64().unwrap_or(0) as i32).ok_or("I have no puzzle left, Sir.")?),
+        "solution" => line(&solve().ok_or("There is nothing to solve, Sir.")?),
+        "puzzle_rating" => {
+            let score = chess_puzzles::Score::kept();
+            line(&if score.tried == 0 { "You haven't solved one yet, Sir.".into() } else { format!("{:.0}, Sir: {} of {} solved.", score.rating, score.solved, score.tried) })
+        }
+        "own" => {
+            if view(Game::his_own) != Some(true) {
+                back_to_own();
+            }
+            show();
+            line("Here it is, Sir.")
         }
         "look" => {
             let mut look = crate::chess_look::look();
@@ -960,6 +1293,7 @@ fn order(args: &Value) -> Result<String, String> {
                 }
                 let fits = g.fits(text).unwrap_or_default();
                 match fits[..] {
+                    _ if g.falls() => return Err(g.ended.clone().unwrap_or_default()),
                     [m] => g.play(m),
                     [] => return Err(if g.now().check() { "That's not possible, Sir: you're in check." } else { "That's not a legal move, Sir." }.into()),
                     _ => {
@@ -971,16 +1305,21 @@ fn order(args: &Value) -> Result<String, String> {
                     }
                 }
             }
+            if view(|g| g.puzzle.is_some()) == Some(true) {
+                return line(&tried());
+            }
             keep();
             line(&reply())
         }
         "back" if take_back() => line("Taken back, Sir. Your move."),
         "back" => Err("There's no move of yours to take back, Sir.".into()),
         "hint" => hint().map(|m| say(format!("{m}."), format!("{m}, Sir."))).ok_or_else(|| "It's not your move, Sir.".into()),
+        "resign" if view(|g| g.puzzle.is_some()) == Some(true) => line(&solve().ok_or("There is nothing to solve, Sir.")?),
         "resign" => {
             resign();
             line("A good game, Sir.")
         }
+        "level" if view(|g| g.puzzle.is_some()) == Some(true) => line(&puzzle(if args["who"] == "easier" { -1 } else { 1 }).ok_or("I have no puzzle left, Sir.")?),
         "level" => {
             let now = view(|g| g.who).ok_or("We have no game running, Sir.")?.and_then(|now| OPPONENTS.iter().position(|who| who.name == now.name)).ok_or("You two play each other, Sir.")?;
             let next = match args["who"].as_str() {
@@ -1013,6 +1352,38 @@ pub fn for_pictures(moves: &[&str], white: bool, who: Option<&str>) {
     }
     g.at = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or(g.at);
     *game() = Some(g);
+}
+
+/// The puzzle at that place, the other side's move played.
+#[cfg(test)]
+pub fn puzzle_for_pictures(number: usize) -> Vec<Move> {
+    let puzzle = Puzzle::read(number).unwrap();
+    let (white, moves) = (!puzzle.start.white, puzzle.moves.clone());
+    let mut g = Game { line: vec![puzzle.start.clone()], puzzle: Some(puzzle), ..Game::new(white, None) };
+    g.play(moves[0]);
+    *game() = Some(g);
+    moves
+}
+
+/// A clock runs, with so much left for Black and White (in milliseconds), and the other side is at
+/// its move; then it has made it.
+#[cfg(test)]
+pub fn thinks_by_the_clock(clock: (u32, u32), left: [u64; 2]) {
+    OPEN.store(true, Ordering::Release);
+    let mut game = game();
+    let g = game.as_mut().unwrap();
+    g.clock = Some(Clock { left: left.map(Duration::from_millis), ..Clock::new(clock) });
+    g.thinking = g.who.is_some() && g.now().white != g.white;
+    g.run();
+}
+
+#[cfg(test)]
+pub fn answers(written: &str) {
+    let mut game = game();
+    let g = game.as_mut().unwrap();
+    let m = g.now().legal().into_iter().find(|m| g.now().written(*m) == written).unwrap();
+    g.thinking = false;
+    g.play(m);
 }
 
 #[cfg(test)]
@@ -1151,6 +1522,106 @@ mod tests {
         forget();
         close();
         crate::kit::clear(TOOL);
+    }
+
+    #[test]
+    fn a_puzzle_is_solved_move_by_move() {
+        let _one = crate::kit::test_lock();
+        crate::kit::clear(TOOL);
+        for_pictures(&["d4", "d5"], true, Some("Mia"));
+        keep();
+        for (said, harder) in [
+            ("give me a chess puzzle", 0), ("can you show me a chess puzzle", 0), ("let's do some chess puzzles", 0), ("chess tactics", 0), ("a harder chess puzzle please", 1), ("gib mir ein Schachrätsel", 0), ("ein leichteres Schachrätsel", -1),
+        ] {
+            let args = routed(said);
+            assert_eq!((&args["action"], &args["harder"]), (&json!("puzzle"), &json!(harder)), "{said}");
+        }
+        assert_eq!(command("next puzzle"), None, "with no board it may be any riddle");
+        assert!(order(&json!({"action": "puzzle_rating"})).unwrap().contains("haven't solved one yet"));
+        assert!(order(&json!({"action": "puzzle", "harder": 0})).unwrap().contains(" to move, Sir."));
+        assert_eq!((routed("next puzzle"), routed("an easier puzzle")["harder"].clone()), (json!({"action": "puzzle", "harder": 0}), json!(-1)));
+        assert_eq!((routed("what's the solution")["action"].clone(), routed("what's my puzzle rating")["action"].clone(), routed("hint")["action"].clone()), (json!("solution"), json!("puzzle_rating"), json!("hint")));
+        let right = view(|g| g.puzzle.as_ref().unwrap().moves.clone()).unwrap();
+        let state = || view(|g| (g.moves.len(), g.his_turn(), g.puzzle.as_ref().unwrap().state)).unwrap();
+        assert!(awaits() && !view(Game::his_own).unwrap() && view(|g| g.now().white == g.white).unwrap());
+        // A wrong move goes back and counts; the right one is answered, till the last.
+        let wrong = view(|g| g.now().legal().into_iter().find(|m| *m != right[1] && !g.now().after(*m).legal().is_empty())).flatten().unwrap();
+        game().as_mut().unwrap().play(wrong);
+        assert_eq!((tried().as_str(), state()), ("Not that one, Sir.", (1, true, chess_puzzles::State::Failed)));
+        let hint = order(&json!({"action": "hint"})).unwrap();
+        assert!(hint.starts_with("The ") && view(|g| g.hint.is_some_and(|m| m.from == m.to)).unwrap(), "{hint}");
+        order(&json!({"action": "hint"})).unwrap();
+        assert_eq!(view(|g| g.hint).flatten(), Some(right[1]));
+        for at in (1..right.len()).step_by(2) {
+            game().as_mut().unwrap().play(right[at]);
+            let said = tried();
+            assert_eq!(said == "That's it, Sir.", at + 1 == right.len(), "{said}");
+        }
+        assert!(view(|g| g.ended.as_deref() == Some("Solved, Sir.")).unwrap() && !awaits());
+        assert!(order(&json!({"action": "puzzle_rating"})).unwrap().contains("0 of 1 solved"), "the first word on it counts");
+        // The solution is played for him; there is nothing to take back or to resign.
+        order(&json!({"action": "level", "who": "harder"})).unwrap();
+        assert!(!take_back());
+        let right = view(|g| g.puzzle.as_ref().unwrap().moves.len()).unwrap();
+        order(&json!({"action": "resign"})).unwrap();
+        assert_eq!(view(|g| (g.moves.len(), g.ended.clone())), Some((right, Some("That was the solution, Sir.".into()))));
+        // His own game has waited.
+        assert!(order(&json!({"action": "own"})).is_ok() && view(|g| g.written.join(" ")).unwrap() == "d4 d5");
+        (forget(), close());
+        crate::kit::clear(TOOL);
+    }
+
+    #[test]
+    fn a_game_is_played_by_the_clock() {
+        let _one = crate::kit::test_lock();
+        (forget(), close(), crate::kit::clear(TOOL));
+        for (said, clock, who) in [
+            ("play chess with five minutes each", [5, 0], None), ("let's play blitz chess", [5, 0], None), ("play bullet chess against Mia", [1, 0], Some("Mia")), ("start a ten minute chess game", [10, 0], None),
+            ("play chess against Ada with 3 minutes plus 2 seconds", [3, 2], Some("Ada")), ("spiel Schach mit zehn Minuten", [10, 0], None), ("play rapid chess against a 1600", [10, 0], Some("Ada")), ("play chess for half an hour", [0, 0], None),
+        ] {
+            if clock == [0, 0] {
+                assert_eq!(command(&crate::intents::normalize_phrase(said)), None, "{said}");
+                continue;
+            }
+            let args = routed(said);
+            assert_eq!((&args["action"], &args["clock"], args["who"].as_str()), (&json!("start"), &json!(clock), who), "{said}: {args}");
+        }
+        assert_eq!(Clock::name((3, 2)) + ", " + &Clock::name(Clock::near(12, 0)), "3 | 2, 10 min");
+        // It runs once both have moved, stands still while the board is closed, and adds its seconds.
+        order(&json!({"action": "start", "new": true, "white": true, "who": "two", "clock": [3, 2]})).unwrap();
+        let left = |white: bool| view(|g| g.left(white)).flatten().unwrap().as_millis() as i64;
+        let moved = |written: &str| answers(written);
+        assert_eq!((left(true), view(Game::runs)), (180_000, Some(false)));
+        (moved("e4"), moved("e5"));
+        assert_eq!(view(Game::runs), Some(true));
+        std::thread::sleep(Duration::from_millis(60));
+        assert!((179_000..179_950).contains(&left(true)) && left(false) == 180_000, "{}", left(true));
+        moved("Nf3");
+        assert!((181_000..181_950).contains(&left(true)), "{}", left(true));
+        (close(), std::thread::sleep(Duration::from_millis(60)));
+        let still = left(false);
+        assert!(view(Game::runs) == Some(false) && still > 179_900, "{still}");
+        keep();
+        assert_eq!(Game::kept().unwrap().left(false).unwrap().as_millis() as i64, still, "it goes on after a restart");
+        (show(), std::thread::sleep(Duration::from_millis(30)));
+        assert!(left(false) < still);
+        // Whose time is up has lost; against a bare king it is a draw.
+        thinks_by_the_clock((3, 2), [0, 60_000]);
+        assert!(order(&json!({"action": "move", "text": "nc6"})).unwrap_err().starts_with("Black's time is up, Sir."));
+        assert_eq!(view(|g| (g.won, g.runs(), g.his_turn())), Some((Some(true), false, false)));
+        let mut alone = Game { line: vec![Position::read("4k3/8/8/8/8/8/4Q3/4K3 w - -").unwrap()], moves: vec![Move { from: 0, to: 0, becomes: None }; 2], ..Game::new(true, Opponent::named("Mia")) };
+        alone.line = vec![alone.line[0].clone(); 3];
+        alone.clock = Some(Clock { left: [Duration::from_secs(9), Duration::ZERO], ..Clock::new((3, 0)) });
+        alone.run();
+        assert!(alone.falls() && alone.won.is_none() && alone.ended.unwrap().starts_with("Your time is up, Sir. A draw"));
+        // The other side answers within its time, and another round is played by the same clock.
+        order(&json!({"action": "start", "new": true, "white": true, "who": "Mia", "clock": [1, 0]})).unwrap();
+        order(&json!({"action": "move", "text": "e4"})).unwrap();
+        order(&json!({"action": "start", "new": true})).unwrap();
+        assert_eq!(view(|g| (g.who.map(|who| who.name), g.clock.as_ref().map(|clock| clock.minutes))), Some((Some("Mia"), Some(1))));
+        order(&json!({"action": "start", "new": true, "who": "Ada"})).unwrap();
+        assert_eq!(view(|g| g.clock.is_none()), Some(true));
+        (forget(), close(), crate::kit::clear(TOOL));
     }
 
     #[test]

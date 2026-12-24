@@ -41,6 +41,7 @@ mod chess;
 mod chess_board;
 mod chess_engine;
 mod chess_look;
+mod chess_puzzles;
 mod chess_review;
 mod chess_sounds;
 mod chem_helper;

@@ -249,6 +249,26 @@ impl Position {
         self.kind(m.to).or_else(passing)
     }
 
+    /// Every move a side's pieces may make once it is their turn, whatever stands in the way now:
+    /// one made ahead is played only if it can be when the time comes.
+    pub fn ahead(&self, white: bool) -> Vec<Move> {
+        let up = if white { 1 } else { -1 };
+        let from = (0..64u8).filter_map(|s| self.board[s as usize].filter(|(_, theirs)| *theirs == white).map(|(kind, _)| (s, kind)));
+        from.flat_map(|(from, kind)| {
+            let steps = |by: &[(i8, i8)]| by.iter().filter_map(|by| step(from, *by)).collect::<Vec<_>>();
+            let to = match kind {
+                Pawn => steps(&[(0, up), (-1, up), (1, up), (0, 2 * up)][..if from / 8 == if white { 1 } else { 6 } { 4 } else { 3 }]),
+                Knight => steps(&JUMPS),
+                King => [steps(&AROUND), if from == if white { 4 } else { 60 } { steps(&[(2, 0), (-2, 0)]) } else { Vec::new() }].concat(),
+                Bishop => (4..8).flat_map(|way| ray(from, way)).collect(),
+                Rook => (0..4).flat_map(|way| ray(from, way)).collect(),
+                Queen => (0..8).flat_map(|way| ray(from, way)).collect(),
+            };
+            to.into_iter().map(move |to| Move { from, to, becomes: (kind == Pawn && matches!(to / 8, 0 | 7)).then_some(Queen) })
+        })
+        .collect()
+    }
+
     pub fn kind(&self, square: u8) -> Option<Kind> {
         self.board[square as usize].map(|(k, _)| k)
     }
@@ -854,6 +874,17 @@ mod tests {
         assert_eq!(mate_in(judged("R5k1/5ppp/8/8/8/8/5PPP/6K1 b - - 0").1.worth), Some(0));
         assert_eq!(judged("7k/5Q2/6K1/8/8/8/8/8 b - - 0").1, Judged { worth: 0, best: None, next: 0 });
         assert_eq!((mate_in(300), mate_in(-MATE + 4)), (None, Some(-2)));
+    }
+
+    #[test]
+    fn a_move_made_ahead_may_go_wherever_the_piece_can() {
+        let p = Position::start();
+        let to = |from: u8| p.ahead(true).into_iter().filter(|m| m.from == from).map(|m| m.to).collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(to(12), [20, 28, 19, 21].into(), "e2: on by one or two, and either way to take");
+        assert_eq!((to(0).len(), to(1).len(), to(3).len()), (14, 3, 21), "past whatever stands there");
+        assert!(to(4).contains(&6) && p.ahead(false).iter().all(|m| m.from >= 48));
+        let becomes = Position::read("7k/P7/8/8/8/8/8/K7 b - -").unwrap().ahead(true);
+        assert!(becomes.iter().any(|m| m.to == 56 && m.becomes == Some(Queen)));
     }
 
     #[test]

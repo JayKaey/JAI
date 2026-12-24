@@ -4,9 +4,10 @@
 //! there, plays it. With the right button he marks squares and draws arrows. Beside the board he
 //! also chooses whom he plays and how it all looks.
 
-use crate::chess::{self, Game};
+use crate::chess::{self, Clock, Game, CLOCKS};
 use crate::chess_engine::{mate_in, Kind, Move, Opponent, Position, OPPONENTS};
 use crate::chess_look::{self as look, arrows, Look, Mark, Pieces, BOARDS, INKS, MOVES, SETS};
+use crate::chess_puzzles::{Puzzle, State};
 use crate::chess_review::{self as review, Class, Review, CLASSES};
 use crate::chess_sounds::{self as sounds, Sound};
 use crate::holo::{self, a, mix, Face};
@@ -15,6 +16,7 @@ use crate::{holo_block, holo_ui};
 use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Id, Key, Mesh, Modifiers, PointerButton, Pos2, Rect, Response, RichText, Sense, Shape, Stroke, Ui, UiBuilder, Vec2, WidgetInfo, WidgetType};
 use std::f32::consts::{PI, TAU};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
 
 pub const ID: &str = "chess";
 /// How a piece goes: slow, quick, slow. And how a mark of the lively board comes: a little too far.
@@ -28,6 +30,8 @@ const PLAYER: f32 = 46.0;
 const BAR: f32 = 18.0;
 /// A square of the last move, and of the piece taken up; it stands on them at a half.
 const LAST: Color32 = Color32::from_rgb(255, 255, 51);
+/// The two of a move he has made ahead.
+const AHEAD: Color32 = Color32::from_rgb(244, 42, 50);
 
 /// The review was asked for by voice: the window turns to it.
 static TO_REVIEW: AtomicBool = AtomicBool::new(false);
@@ -67,12 +71,16 @@ struct Hand {
     marks: Vec<Mark>,
     /// What he is drawing with the right button.
     draws: Option<Mark>,
+    /// The move he has made while the other side thinks: played as soon as it is his turn.
+    ahead: Option<Move>,
     /// He looks back at the position after so many moves.
     back: Option<usize>,
     /// The game had so many moves when he looked last; and the last of them he dropped there
     /// himself (that piece does not glide).
     seen: usize,
     dropped: Option<usize>,
+    /// Where the game he looked at last began: another beginning is another game.
+    first: Option<u64>,
     /// The board as it was drawn last; since when which pieces are on their way over it, from
     /// where to where, and which are gone.
     stood: Option<Squares>,
@@ -90,6 +98,7 @@ struct Hand {
     /// them: two at this PC; then: a game he has copied), and White, Black or either.
     whom: usize,
     side: Option<bool>,
+    clock: Option<(u32, u32)>,
     /// Why the game he copied is not on the board.
     refused: Option<String>,
 }
@@ -100,13 +109,34 @@ fn body(ui: &mut Ui) {
     holo_block::set_lamp(ID, if g.thinking { holo_block::Lamp::Busy } else { holo_block::Lamp::Rest });
     let id = Id::new("chess_hand");
     let mut hand: Hand = ui.data(|d| d.get_temp(id)).unwrap_or_default();
+    // (A puzzle, or his own game again: nothing glides there from the board before.)
+    if hand.first.replace(g.after(0).key()) != Some(g.after(0).key()) {
+        (hand.stood, hand.seen, hand.over) = (None, usize::MAX, None);
+        if g.puzzle.is_some() {
+            hand.page = Page::Moves;
+        }
+    }
     if hand.seen != g.moves.len() {
         // (What he drew while he thought about his move goes with it, and with the game; what he
         // draws while the other side thinks stays.)
         if !g.his_turn() || g.moves.is_empty() {
             hand.marks.clear();
         }
-        (hand.seen, hand.from, hand.arrives, hand.back) = (g.moves.len(), None, None, None);
+        // (A piece he has in his hand as the other side moves stays there.)
+        let still = hand.from.filter(|from| g.who.is_some() && g.his_turn() && g.now().board[*from as usize].is_some_and(|(_, white)| white == g.white));
+        (hand.seen, hand.from, hand.arrives, hand.back) = (g.moves.len(), still, None, None);
+    }
+    if g.ended.is_some() || g.moves.is_empty() {
+        hand.ahead = None;
+    } else if let Some(m) = hand.ahead.take_if(|_| g.his_turn()) {
+        chess::play(m);
+    }
+    if g.runs() {
+        chess::look_at_the_clock();
+        // (Drawn again as this second ends, or this tenth. egui takes a frame off every wait.)
+        let left = g.left(g.now().white).unwrap_or_default();
+        let step = if left < SHORT { 100 } else { 1_000 };
+        ui.ctx().request_repaint_after(Duration::from_millis(left.as_millis() as u64 % step + 18));
     }
     if TO_REVIEW.swap(false, Ordering::AcqRel) {
         (hand.page, hand.back) = (Page::Review, None);
@@ -132,7 +162,8 @@ fn body(ui: &mut Ui) {
     let ppp = ui.ctx().pixels_per_point();
     // (Where there is no room beside the board, a phone, the column stands under it.)
     let beside = whole.width() > COLUMN + 260.0;
-    let bar = if look.bar || g.review.is_some() { BAR + 6.0 } else { 0.0 };
+    // (In a puzzle it would tell him too much.)
+    let bar = if g.review.is_some() || look.bar && (g.puzzle.is_none() || g.ended.is_some()) { BAR + 6.0 } else { 0.0 };
     let room = (if beside { whole.width() - COLUMN - 16.0 } else { whole.width() } - bar).min(whole.height() - 2.0 * PLAYER);
     // Whole pixels, so that no square is a hair wider than the next.
     let side = ((room * ppp / 8.0).floor() / ppp).max(16.0) * 8.0;
@@ -151,7 +182,10 @@ fn body(ui: &mut Ui) {
     }
     board(ui, &g, &mut hand, squares, &look);
     ui.allocate_new_ui(UiBuilder::new().max_rect(column), |ui| match hand.page {
-        Page::Moves => moves(ui, &g, &mut hand),
+        Page::Moves => match &g.puzzle {
+            Some(puzzle) => solving(ui, &g, puzzle, &mut hand),
+            None => moves(ui, &g, &mut hand),
+        },
         Page::Opponents => opponents(ui, &g, &mut hand, &look),
         Page::Look => looks(ui, &mut hand, look),
         Page::Review => reviewed(ui, &g, &mut hand),
@@ -243,15 +277,21 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     let under = |pos: Option<Pos2>| (0..64u8).find(|s| pos.is_some_and(|pos| at(*s).contains(pos)));
     let shown = hand.back.unwrap_or(g.moves.len());
     let (now, last) = (g.after(shown), shown.checked_sub(1).map(|i| g.moves[i]));
-    let legal = if g.his_turn() && hand.back.is_none() { now.legal() } else { Vec::new() };
-    let mine = |s: u8| !legal.is_empty() && now.board[s as usize].is_some_and(|(_, white)| white == now.white);
+    // (While the other side thinks he may make his next move already.)
+    let early = g.thinking && g.ended.is_none() && g.who.is_some();
+    let legal = match hand.back {
+        None if early => now.ahead(g.white),
+        None if g.his_turn() => now.legal(),
+        _ => Vec::new(),
+    };
+    let mine = |s: u8| !legal.is_empty() && now.board[s as usize].is_some_and(|(_, white)| white == if early { g.white } else { now.white });
     let (time, lively) = (ui.input(|i| i.time), look.moves == "Dynamic");
 
     // The right button: a square marked, or an arrow from one to another.
     let (pressed, released, keys, pointer) = ui.input(|i| (i.pointer.button_pressed(PointerButton::Secondary), i.pointer.button_released(PointerButton::Secondary), i.modifiers, i.pointer.latest_pos()));
     if pressed && touch.contains_pointer() {
         hand.draws = under(pointer).map(|s| Mark { from: s, to: s, ink: 0 });
-        (hand.from, hand.arrives) = (None, None);
+        (hand.from, hand.arrives, hand.ahead) = (None, None, None);
     }
     if let Some(mut mark) = hand.draws.take() {
         mark.to = under(pointer).unwrap_or(mark.to);
@@ -270,6 +310,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
     let (down, held, origin) = ui.input(|i| (i.pointer.button_pressed(PointerButton::Primary), i.pointer.primary_down(), i.pointer.press_origin()));
     if down && touch.contains_pointer() {
         hand.marks.clear();
+        hand.ahead = None;
         let own = under(origin).filter(|s| hand.arrives.is_none() && mine(*s));
         (hand.again, hand.from) = (own.is_some() && own == hand.from, own.or(hand.from));
     }
@@ -283,6 +324,8 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
                 chess::play(m);
             }
             hand.from = None;
+        } else if early && !ways.is_empty() {
+            (hand.ahead, hand.from) = (ways.first().copied(), None);
         } else if let [m] = ways[..] {
             hand.dropped = dropped.then_some(shown + 1);
             hand.from = None;
@@ -292,7 +335,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
             (hand.arrives, hand.took) = (Some(*m), time);
         } else {
             // (It would be one but for his king: the king says so.)
-            if from.is_some_and(|from| now.exposes(from, there)) {
+            if !early && from.is_some_and(|from| now.exposes(from, there)) {
                 hand.blinks = Some(time);
                 if look.sounds {
                     sounds::play(Sound::Wrong);
@@ -369,8 +412,13 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         let red = if lively { 0.4 + 0.15 * (age / 0.5 * TAU).cos() } else if age % 0.5 < 0.25 { 0.5 } else { 0.0 };
         lights.add_colored_rect(at(now.king()), a(Color32::RED, red));
     }
-    for mark in hand.marks.iter().chain(&hand.draws).filter(|m| m.from == m.to) {
+    // (In a puzzle his first advice is a square: the piece that goes.)
+    let piece = g.hint.filter(|m| m.from == m.to).map(|m| Mark { from: m.from, to: m.to, ink: 1 });
+    for mark in hand.marks.iter().chain(&hand.draws).chain(&piece).filter(|m| m.from == m.to) {
         lights.add_colored_rect(at(mark.from), a(INKS[mark.ink][1], 0.8));
+    }
+    for s in hand.ahead.iter().flat_map(|m| [m.from, m.to]) {
+        lights.add_colored_rect(at(s), a(AHEAD, 0.6));
     }
     p.add(Shape::mesh(lights));
     if look.names {
@@ -435,6 +483,10 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
         let size = cell * 0.2;
         badge(&p, corner_of(at(m.to), r, size), size, was.class);
     }
+    if let Some((s, right)) = g.puzzle.as_ref().and_then(|puzzle| puzzle.sign).filter(|_| hand.back.is_none()) {
+        let size = cell * 0.2;
+        badge(&p, corner_of(at(s), r, size), size, if right { Class::Good } else { Class::Blunder });
+    }
 
     if let Some(((kind, white), pos)) = dragged.and_then(|(from, pos)| Some((now.board[from as usize]?, pos))) {
         if let Some(over) = under(Some(pos)).filter(|_| held) {
@@ -473,7 +525,7 @@ fn board(ui: &mut Ui, g: &Game, hand: &mut Hand, r: Rect, look: &Look) {
 
     // It is over: a sign on each king, and paper for Sir when he has won.
     // (A game from elsewhere may have stopped anywhere; and in a review his kings stay bare.)
-    let over = hand.over.filter(|_| hand.back.is_none() && was.is_none() && (g.names.is_none() || g.won.is_some())).map(|at| (time - at) as f32 - takes);
+    let over = hand.over.filter(|_| hand.back.is_none() && was.is_none() && g.puzzle.is_none() && (g.names.is_none() || g.won.is_some())).map(|at| (time - at) as f32 - takes);
     if let Some(age) = over {
         let (won, mate) = (g.won, now.check() && now.legal().is_empty());
         for s in (0..64u8).filter(|s| now.board[*s as usize].is_some_and(|(kind, _)| kind == Kind::King)) {
@@ -586,6 +638,9 @@ fn balance(ui: &Ui, now: &Position, r: Rect, below: bool) {
     holo::text(p, at, anchor, Face::Strong, &review::figure(worth), 9.0, if ahead { t.void() } else { t.ink() });
 }
 
+/// From here on a clock counts tenths, and in red.
+const SHORT: Duration = Duration::from_secs(20);
+
 /// So many seconds paper falls over the board as Sir wins.
 const PAPER: f32 = 3.0;
 
@@ -657,9 +712,21 @@ fn player(ui: &Ui, g: &Game, shown: usize, white: bool, r: Rect, look: &Look, pi
     let written = holo::text(p, pos2(left, r.top() + 5.0), Align2::LEFT_TOP, Face::Strong, name, 15.0, t.ink());
     if let Some(elo) = elo {
         let elo = holo::text(p, pos2(written.right() + 8.0, written.bottom() + 2.5), Align2::LEFT_BOTTOM, Face::Figure, &elo.to_string(), 14.0, t.muted());
-        if g.thinking {
+        if g.thinking && g.puzzle.is_none() {
             holo::text(p, pos2(elo.right() + 12.0, written.center().y), Align2::LEFT_CENTER, Face::Body, "is thinking", 13.0, t.muted());
         }
+    }
+    if let Some(left) = g.left(white) {
+        let (runs, short) = (g.runs() && g.now().white == white, left < SHORT);
+        let seconds = left.as_secs();
+        let text = if short { format!("0:{seconds:02}.{}", left.subsec_millis() / 100) } else { format!("{}:{:02}", seconds / 60, seconds % 60) };
+        let stands = Rect::from_min_size(pos2(r.right() - 82.0, r.center().y - 14.0), vec2(82.0, 28.0));
+        if runs {
+            p.rect_filled(stands, 0.0, if short { t.alert() } else { t.accent() });
+        } else {
+            holo::outline(p, &holo::plate(stands, [0.0; 4]), a(t.ink(), 0.3));
+        }
+        holo::text(p, stands.right_center() - vec2(9.0, 0.0), Align2::RIGHT_CENTER, Face::Head, &text, 17.0, if runs { t.void() } else { t.muted() });
     }
     let ([whites, blacks], ahead) = taken(g, shown);
     let (took, ahead, size) = (if white { whites } else { blacks }, if white { ahead } else { -ahead }, 17.0);
@@ -702,13 +769,20 @@ fn said(ui: &mut Ui, text: &str, face: Face, size: f32, colour: Color32) {
 }
 
 /// Whose move it is, the moves so far (a click on one shows how it stood), what Sir can do.
-fn moves(ui: &mut Ui, g: &Game, hand: &mut Hand) {
-    let t = holo::theme();
+/// The keys over the column: another game, a puzzle or his own game again, the look, the other side.
+fn head(ui: &mut Ui, g: &Game, hand: &mut Hand) {
     ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 5.0;
         if holo_ui::key(ui, "NEW GAME").clicked() {
             hand.page = Page::Opponents;
             hand.whom = g.who.and_then(|now| OPPONENTS.iter().position(|who| who.name == now.name)).unwrap_or(OPPONENTS.len());
             hand.side = Some(!g.white);
+            hand.clock = g.clock.as_ref().map(|clock| (clock.minutes, clock.adds));
+        }
+        if !g.his_own() {
+            own_game(ui);
+        } else if holo_ui::key(ui, "PUZZLES").on_hover_text("Find the best move in a position from a real game").clicked() {
+            next(0);
         }
         if holo_ui::key(ui, "LOOK").clicked() {
             hand.page = Page::Look;
@@ -718,6 +792,84 @@ fn moves(ui: &mut Ui, g: &Game, hand: &mut Hand) {
         }
     });
     ui.add_space(8.0);
+}
+
+/// Another puzzle comes, harder by so many steps.
+fn next(harder: i32) {
+    chess::aside(move || {
+        chess::puzzle(harder);
+    });
+}
+
+/// The puzzle he is at: what he is to find, how he does, and what it was about once it is over.
+fn solving(ui: &mut Ui, g: &Game, puzzle: &Puzzle, hand: &mut Hand) {
+    let t = holo::theme();
+    head(ui, g, hand);
+    let side = if g.white { "White" } else { "Black" };
+    let (status, colour) = match (&g.ended, puzzle.sign) {
+        (Some(end), _) => (end.clone(), t.accent()),
+        _ if hand.back.is_some() => ("An earlier position".into(), t.muted()),
+        (_, Some((_, false))) => ("Not that one".into(), t.alert()),
+        (_, Some(_)) => ("Right, go on".into(), t.accent()),
+        _ => (format!("{side} to move"), t.ink()),
+    };
+    said(ui, &status, Face::Head, 16.0, colour);
+    let about = match &g.ended {
+        Some(_) => puzzle.themes.clone(),
+        None => format!("Find the best move for {side}."),
+    };
+    said(ui, &about, Face::Body, 13.0, t.muted());
+    ui.add_space(6.0);
+    holo_ui::rule(ui);
+    ui.add_space(8.0);
+    // His rating, and what this one did to it; how many he has solved.
+    let score = &puzzle.score;
+    let (r, _) = ui.allocate_exact_size(vec2(ui.available_width(), 50.0), Sense::hover());
+    let row = [("Your puzzle rating", format!("{:.0}", score.rating)), ("Solved", format!("{} of {}", score.solved, score.tried))];
+    for (half, (name, figure)) in [0.0, 0.5].into_iter().zip(row) {
+        let at = r.left_top() + vec2(r.width() * half, 0.0);
+        holo::text(ui.painter(), at, Align2::LEFT_TOP, Face::Body, name, 13.0, t.muted());
+        let figure = holo::text(ui.painter(), at + vec2(0.0, 18.0), Align2::LEFT_TOP, Face::Figure, &figure, 26.0, t.ink());
+        if let Some(change) = puzzle.change.filter(|_| half == 0.0) {
+            holo::text(ui.painter(), pos2(figure.right() + 8.0, figure.center().y), Align2::LEFT_CENTER, Face::Strong, &format!("{change:+}"), 14.0, if change > 0 { t.accent() } else { t.alert() });
+        }
+    }
+    said(ui, &format!("{} in a row, {} at most", score.streak, score.best), Face::Body, 13.0, t.muted());
+    if puzzle.state == State::Solved && puzzle.change.is_none() {
+        said(ui, "Solved with a hint: your rating stays.", Face::Body, 13.0, t.muted());
+    }
+    ui.add_space(10.0);
+    ui.horizontal(|ui| {
+        if holo_ui::key_on(ui, "NEXT", g.ended.is_some()).clicked() {
+            next(0);
+        }
+        for (harder, name) in [(-1, "EASIER"), (1, "HARDER")] {
+            if holo_ui::key(ui, name).clicked() {
+                next(harder);
+            }
+        }
+    });
+    ui.add_enabled_ui(g.his_turn(), |ui| {
+        ui.horizontal(|ui| {
+            if holo_ui::key(ui, "HINT").on_hover_text("The piece that goes; once more, and where to").clicked() {
+                chess::aside(|| {
+                    chess::hint();
+                });
+            }
+            if holo_ui::key(ui, "SOLUTION").clicked() {
+                chess::aside(|| {
+                    chess::solve();
+                });
+            }
+        });
+    });
+    ui.add_space(6.0);
+    back_and_forth(ui, g, hand);
+}
+
+fn moves(ui: &mut Ui, g: &Game, hand: &mut Hand) {
+    let t = holo::theme();
+    head(ui, g, hand);
     let mine = g.who.is_none() || g.now().white == g.white;
     let (status, colour) = match (&g.ended, g.who) {
         _ if hand.refused.is_some() => (hand.refused.clone().unwrap_or_default(), t.alert()),
@@ -750,9 +902,7 @@ fn moves(ui: &mut Ui, g: &Game, hand: &mut Hand) {
                 chess::hint();
             });
         }
-        if g.names.is_some() {
-            own_game(ui);
-        } else if ui.add_enabled_ui(!g.moves.is_empty(), |ui| holo_ui::key(ui, "TAKE BACK")).inner.clicked() {
+        if g.names.is_none() && ui.add_enabled_ui(!g.moves.is_empty(), |ui| holo_ui::key(ui, "TAKE BACK")).inner.clicked() {
             chess::aside(|| {
                 chess::take_back();
             });
@@ -804,6 +954,12 @@ fn list(ui: &mut Ui, g: &Game, hand: &mut Hand) {
         }
     });
     ui.add_space(6.0);
+    back_and_forth(ui, g, hand);
+}
+
+/// The keys that go through the game.
+fn back_and_forth(ui: &mut Ui, g: &Game, hand: &mut Hand) {
+    let shown = hand.back.unwrap_or(g.moves.len());
     ui.horizontal(|ui| {
         for (way, key, tip) in [(2, "|<", "To the start"), (0, "<", "One move back"), (1, ">", "One move on"), (3, ">|", "To the game as it stands")] {
             let there = if way % 2 == 0 { shown > 0 } else { shown < g.moves.len() };
@@ -942,6 +1098,12 @@ fn opponents(ui: &mut Ui, g: &Game, hand: &mut Hand, look: &Look) {
                 hand.side = side;
             }
         }
+        let name = |clock: Option<(u32, u32)>| clock.map_or("No clock".into(), Clock::name);
+        holo_ui::Picker::from_id_salt("chess_clock").width(ui.available_width().min(96.0)).selected_text(name(hand.clock)).show_ui(ui, |ui| {
+            for clock in std::iter::once(None).chain(CLOCKS.map(Some)) {
+                holo_ui::option(ui, &mut hand.clock, clock, name(clock));
+            }
+        });
     });
     ui.horizontal(|ui| {
         if hand.whom > OPPONENTS.len() {
@@ -950,11 +1112,11 @@ fn opponents(ui: &mut Ui, g: &Game, hand: &mut Hand, look: &Look) {
                 ui.ctx().send_viewport_cmd(egui::ViewportCommand::RequestPaste);
             }
         } else if holo_ui::key(ui, "PLAY").clicked() {
-            let (who, side) = (OPPONENTS.get(hand.whom), hand.side);
+            let (who, side, clock) = (OPPONENTS.get(hand.whom), hand.side, hand.clock);
             hand.page = Page::Moves;
             chess::aside(move || {
                 let white = side.unwrap_or_else(|| std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).is_ok_and(|t| t.subsec_micros() % 2 == 0));
-                chess::start(who, white);
+                chess::start(who, white, clock);
             });
         }
         let back = if g.ended.is_none() && !g.moves.is_empty() { "BACK TO THE GAME" } else { "BACK" };
@@ -1376,6 +1538,98 @@ mod tests {
         assert!(figure.center().y < STAGE.y / 2.0, "{figure:?}");
         look::set_look(Look::default());
         chess::forget();
+    }
+
+    /// A puzzle: what he is to find, the piece he is shown, a wrong move, and how it went.
+    #[test]
+    fn a_puzzle_stands_on_the_board() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let _one = crate::kit::test_lock();
+        crate::kit::clear(chess::TOOL);
+        look::set_look(Look::default());
+        let right = chess::puzzle_for_pictures(1_000);
+        let (mut stage, seen) = (Stage::new(STAGE), RefCell::default());
+        let mut window = window(&seen);
+        let frame = stage.frames(STILL, &mut window);
+        picture(&stage, &frame, "panel_chess_puzzle");
+        for text in ["to move", "Find the best move for", "Your puzzle rating", "800", "NEXT", "HINT", "SOLUTION", "MY GAME"] {
+            assert!(!frame.find_text(text).is_empty(), "{text} is not beside the board");
+        }
+        chess::hint();
+        let frame = stage.frames(3, &mut window);
+        picture(&stage, &frame, "panel_chess_puzzle_hint");
+        let until = |what: &dyn Fn(&Game) -> bool| assert!((0..150).any(|_| { std::thread::sleep(Duration::from_millis(20)); chess::view(what) == Some(true) }));
+        let wrong = chess::view(|g| g.now().legal().into_iter().find(|m| *m != right[1])).flatten().unwrap();
+        chess::play(wrong);
+        until(&|g| g.puzzle.as_ref().is_some_and(|puzzle| puzzle.sign.is_some()));
+        let frame = stage.frames(STILL, &mut window);
+        picture(&stage, &frame, "panel_chess_puzzle_wrong");
+        assert!(!frame.find_text("Not that one").is_empty());
+        until(&|g| g.his_turn());
+        for at in (1..right.len()).step_by(2) {
+            chess::play(right[at]);
+            until(&|g| g.ended.is_some() || g.his_turn() && g.moves.len() > at);
+        }
+        let frame = stage.frames(STILL, &mut window);
+        picture(&stage, &frame, "panel_chess_puzzle_solved");
+        assert!(!frame.find_text("Solved, Sir").is_empty() && !frame.find_text("0 of 1").is_empty());
+        chess::forget();
+        crate::kit::clear(chess::TOOL);
+    }
+
+    /// The clocks beside the board; and while the other side thinks, a move made ahead.
+    #[test]
+    fn the_clocks_run_and_a_move_is_made_ahead() {
+        let _look = crate::holo_theme::look_for_pictures();
+        let _one = crate::kit::test_lock();
+        look::set_look(Look::default());
+        chess::for_pictures(&["e4", "e5", "Nf3"], true, Some("Clara"));
+        chess::thinks_by_the_clock((3, 2), [100_500, 9_700]);
+        let (mut stage, seen) = (Stage::new(STAGE), RefCell::default());
+        let mut window = window(&seen);
+        stage.frames(3, &mut window);
+        // (Bc4 before Clara has answered: both squares are red, and nothing is played yet.)
+        stage.click(middle(5), PointerButton::Primary, &mut window);
+        stage.click(middle(26), PointerButton::Primary, &mut window);
+        let frame = stage.frames(3, &mut window);
+        picture(&stage, &frame, "panel_chess_clock");
+        assert!(!frame.find_text("1:4").is_empty() && !frame.find_text("0:09.").is_empty());
+        assert_eq!((seen.borrow().ahead.map(|m| (m.from, m.to)), chess::view(|g| g.moves.len())), (Some((5, 26)), Some(3)));
+        chess::answers("Nc6");
+        stage.frames(3, &mut window);
+        assert_eq!((seen.borrow().ahead, chess::view(|g| g.written.last().cloned()).flatten().as_deref()), (None, Some("Bc4")));
+        // A piece in his hand as the other side moves stays there, and goes where he lets it go.
+        chess::for_pictures(&["e4", "e5", "Nf3"], true, Some("Clara"));
+        chess::thinks_by_the_clock((3, 2), [100_500, 9_700]);
+        stage.frames(3, &mut window);
+        stage.move_pointer(middle(5));
+        stage.frame(&mut window);
+        stage.press(PointerButton::Primary, true);
+        stage.frame(&mut window);
+        stage.move_pointer(middle(19));
+        stage.frame(&mut window);
+        chess::answers("Nc6");
+        stage.frames(2, &mut window);
+        stage.move_pointer(middle(26));
+        stage.frame(&mut window);
+        stage.press(PointerButton::Primary, false);
+        stage.frames(2, &mut window);
+        assert_eq!(chess::view(|g| g.written.last().cloned()).flatten().as_deref(), Some("Bc4"));
+        // One that cannot be made when the time comes is dropped; so is one he clicks away.
+        chess::for_pictures(&["e4", "e5", "Nf3"], true, Some("Clara"));
+        chess::thinks_by_the_clock((3, 2), [100_500, 9_700]);
+        stage.frames(3, &mut window);
+        stage.drag(middle(21), middle(36) - middle(21), 4, &mut window);
+        assert_eq!(seen.borrow().ahead.map(|m| m.to), Some(36));
+        stage.click(middle(44), PointerButton::Primary, &mut window);
+        assert_eq!(seen.borrow().ahead, None);
+        stage.drag(middle(3), middle(39) - middle(3), 4, &mut window);
+        assert_eq!(seen.borrow().ahead.map(|m| m.to), Some(39));
+        chess::answers("Nc6");
+        stage.frames(3, &mut window);
+        assert_eq!((seen.borrow().ahead, chess::view(|g| g.moves.len())), (None, Some(4)), "the queen cannot pass her own pawn");
+        chess::forget();
+        chess::close();
     }
 
     #[test]
