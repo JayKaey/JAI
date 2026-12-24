@@ -1821,6 +1821,15 @@ async fn every_output_mute(muted: bool) {
     }
 }
 
+/// The master volume put back as it was, and every output a mute of his had silenced with it.
+async fn master_back(change: Change) -> Result<Applied, String> {
+    let done = master_apply(change).await?;
+    if !done.after.1 || done.after.1 != done.before.1 {
+        every_output_mute(done.after.1).await;
+    }
+    Ok(done)
+}
+
 /// How long "mute" takes the sound down before the mute, and "unmute" brings it back up.
 const MUTE_FADE: std::time::Duration = std::time::Duration::from_millis(200);
 const MUTE_FADE_STEPS: u32 = 5;
@@ -2116,7 +2125,7 @@ pub async fn restore() -> Result<String, String> {
         return Ok("Everything plays again.".to_string());
     }
     if before.is_empty() {
-        let master = master_apply(Change { mute: Some(false), ..Change::default() }).await?;
+        let master = master_back(Change { mute: Some(false), ..Change::default() }).await?;
         return Ok(format!("Nothing had been turned down by me. The master volume is at {}.", pct(master.after.0)));
     }
     let mut back: Vec<String> = Vec::new();
@@ -2124,7 +2133,7 @@ pub async fn restore() -> Result<String, String> {
         let change = Change { level: Some(level), step: None, mute: Some(muted) };
         match target {
             Target::Master => {
-                master_apply(change).await?;
+                master_back(change).await?;
                 back.push(format!("master volume {}", pct(level)));
             }
             Target::App(session) => {
@@ -2196,7 +2205,7 @@ async fn put_back(levels: Vec<Applied>) -> Result<String, String> {
         let put = Change { level: Some(level), step: None, mute: Some(muted) };
         let said = |name: &str| format!("{name} {}{}", pct(level), if muted { " (muted)" } else { "" });
         if moved.name == "Master" {
-            master_apply(put).await?;
+            master_back(put).await?;
             back.push(said("master volume"));
         } else if apps_apply(vec![moved.name.to_lowercase()], false, put).await.is_ok_and(|hit| !hit.is_empty()) {
             // (An app that has stopped playing since has no level left to put back.)

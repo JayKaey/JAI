@@ -1368,8 +1368,9 @@ impl ToolContext {
         }
     }
 
-    /// A change taken back when the while it was to last is over (`later::backs_due`): of the
-    /// interface only what is still as the change `made` it (what Sir changed since stays his).
+    /// A change taken back, on his word or when the while it was to last is over
+    /// (`later::backs_due`): of the interface only what is still as the change `made` it (what Sir
+    /// changed since stays his).
     pub(crate) async fn take_back(&self, mut step: crate::undo::Step, made: &crate::interface::InterfaceSettings) -> Result<String, String> {
         step.interface = step.interface.and_then(|was| crate::undo::interface_back(&was, made, &self.config.read(|c| c.interface.clone())));
         if !step.takes_something_back() {
@@ -1387,7 +1388,7 @@ impl ToolContext {
             Some(max) => crate::undo::take_within(max),
             None => crate::undo::take(),
         };
-        let Some(step) = step else {
+        let Some(mut step) = step else {
             if within.is_some() {
                 return Err("Nothing of mine to take back: nothing changed on that request.".to_string());
             }
@@ -1397,7 +1398,10 @@ impl ToolContext {
             }
             return Err("Nothing of mine to take back: the last change is too long ago, or there was none.".to_string());
         };
-        self.carry_back(step).await
+        match step.made.take() {
+            Some(made) => self.take_back(step, &made).await,
+            None => self.carry_back(step).await,
+        }
     }
 
     /// Carries out a way back (`undo`): the interface, his windows and widgets, then its calls.

@@ -151,8 +151,13 @@ fn best_match<'a>(items: &'a [LibraryItem], query: &str, kinds: &[ItemKind], art
                 s -= 0.01;
             }
             if let Some(a) = artist.filter(|a| !a.is_empty()) {
-                // The artist confirms (or contradicts) a song of that title.
-                s += if name_score(a, &i.artist) >= 0.85 || compact(&i.artist).contains(&compact(a)) { 0.05 } else { -0.05 };
+                // The artist confirms (or contradicts) a song of that title. Somebody else's is
+                // not the one he asked for, unless the name was only misheard.
+                s += match name_score(a, &i.artist) {
+                    same if same >= 0.85 || compact(&i.artist).contains(&compact(a)) => 0.05,
+                    same if same >= 0.78 || i.artist.is_empty() => -0.05,
+                    _ => -0.2,
+                };
             }
             (i, s)
         })
@@ -1045,7 +1050,13 @@ impl MusicEngine {
             conn.query_row("SELECT value FROM music_preferences WHERE key='player'", [], |r| r.get::<_, String>(0)).ok()
         });
         let preference = if requested == "auto" { preferred.as_deref().unwrap_or("auto") } else { &requested };
-        let player = detect_player(preference).await.id().to_string();
+        // (With no player named, what he pauses or skips is what plays, whatever else is open.)
+        let what_plays = requested == "auto" && matches!(action.as_str(), "pause" | "stop" | "toggle" | "play_pause" | "next" | "next_track" | "skip" | "next_song" | "previous" | "previous_track" | "prev_track" | "back" | "previous_song");
+        let playing = if what_plays { now_playing().await.filter(|now| now.playing) } else { None };
+        let player = match playing {
+            Some(now) => now.app.to_lowercase(),
+            None => detect_player(preference).await.id().to_string(),
+        };
         match action.as_str() {
             "set_preferred_player" => {
                 if !matches!(requested.as_str(), "auto" | "sonora" | "spotify" | "local") { return Err("Choose auto, sonora, spotify or local.".into()); }
@@ -2438,9 +2449,10 @@ async fn session_control(op: SessionOp, player: &str) -> Result<String, String> 
         }
     }
     let hint = match player {
+        "local" => None,
         p if p.contains("spotify") => Some("spotify".to_string()),
         p if p.contains("sonora") => Some("sonora".to_string()),
-        _ => None,
+        p => Some(p.to_string()),
     };
     match control_session(hint, op).await {
         Ok(Some(np)) => Ok(match op {
@@ -3060,6 +3072,20 @@ mod tests {
         // (Sir, 2026-11-21: "play Back in Black" played the copy by "Back In Black".)
         assert_eq!(best_match(&lib, "back in black", &[ItemKind::Track], None).unwrap().0.artist, "AC/DC", "a copy filed under its own title gives way");
         assert_eq!(phonetic("chase rock"), phonetic("jaysrock"));
+        // Somebody else's song of the same title is not the one he asked for; a misheard name is.
+        for (title, his, said, plays) in [
+            ("Hurt", "Nine Inch Nails", "Johnny Cash", false),
+            ("Turn the Page", "Bob Seger", "Metallica", false),
+            ("The Sound of Silence", "Simon & Garfunkel", "Disturbed", false),
+            ("Knockin' on Heaven's Door", "Bob Dylan", "Guns N' Roses", false),
+            ("Painkiller", "Judas Priest", "Judas Breast", true),
+            ("Painkiller", "Judas Priest", "Judas Priest", true),
+            ("One", "Metallica", "Metalica", true),
+            ("Redemption Song", "Bob Marley & The Wailers", "Bob Marley", true),
+            ("Demo 3", "", "Max Mustermann", true),
+        ] {
+            assert_eq!(best_match(&[item(ItemKind::Track, title, his)], title, &[ItemKind::Track], Some(said)).is_some(), plays, "{title} by {said}, his is by {his}: {}", name_score(said, his));
+        }
     }
 
     /// A playlist by a word of its name ("play my rock playlist" played the song "Rock That

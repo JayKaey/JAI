@@ -144,7 +144,7 @@ fn is_junk_file(name: &str) -> bool {
     name.starts_with("~$") || name.eq_ignore_ascii_case("desktop.ini") || name.eq_ignore_ascii_case("thumbs.db")
 }
 
-/// Builds the index on a background thread and refreshes it every 20 minutes.
+/// Builds the index on a background thread and refreshes it every 20 minutes, never beside a game.
 pub fn start() {
     let spawned = std::thread::Builder::new().name("jai-fileindex".into()).spawn(|| {
         crate::platform::lower_thread_priority();
@@ -152,6 +152,9 @@ pub fn start() {
         loop {
             rebuild();
             std::thread::sleep(REINDEX_EVERY);
+            while crate::hud_feel::game_on_screen() {
+                std::thread::sleep(Duration::from_secs(60));
+            }
         }
     });
     if let Err(e) = spawned {

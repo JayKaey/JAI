@@ -274,7 +274,7 @@ pub async fn put_in_place(ctx: &ToolContext, new: &str) -> Result<(), String> {
         let _ = crate::clipboard::write(&before).await;
     }
     pasted?;
-    crate::undo::keep(crate::undo::Step { done: "your text is back as it was", interface: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("press_keys", json!({"keys": "undo_edit"}))] });
+    crate::undo::keep(crate::undo::Step { done: "your text is back as it was", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("press_keys", json!({"keys": "undo_edit"}))] });
     Ok(())
 }
 

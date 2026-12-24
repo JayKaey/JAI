@@ -182,7 +182,7 @@ fn make_way() {
     }
     // (A window of his that is stepping aside itself counts where it is going.)
     let his: Vec<[i32; 4]> = his.iter().map(|w| lock(&AWAY).iter().find(|a| a.window.who == Who::His(w.hwnd)).and_then(|a| a.put).unwrap_or(w.rect)).collect();
-    let moves = plan(&rooms, &his, &others(), &crate::monitors::recent());
+    let moves = plan(&rooms, &his, &others(false), &crate::monitors::recent());
     if moves.is_empty() {
         return;
     }
@@ -193,7 +193,7 @@ fn make_way() {
     }
     send(&moves.iter().map(|a| (a.window.clone(), a.put)).collect::<Vec<_>>());
     // (Where each came to rest is where it was put: some programs take only certain sizes.)
-    let (now, gliding) = (others(), gliding());
+    let (now, gliding) = (others(false), gliding());
     for away in lock(&AWAY).iter_mut().filter(|a| moves.iter().any(|m| m.window.who == a.window.who)) {
         if let (Some(put), Some(at)) = (&mut away.put, now.iter().find(|w| w.who == away.window.who && !w.on_its_way(&gliding))) {
             *put = at.rect;
@@ -213,14 +213,17 @@ fn look() {
         return;
     }
     let (monitors, gliding) = (crate::monitors::recent(), gliding());
-    let now: Vec<Window> = others().into_iter().chain(his.iter().map(|w| Window::his(w.hwnd, w.rect))).collect();
+    // (A window on another of Sir's virtual desktops goes back as well, but not to the front there:
+    // that would take him with it.)
+    let here = others(false);
+    let now: Vec<Window> = others(true).into_iter().chain(his.iter().map(|w| Window::his(w.hwnd, w.rect))).collect();
     // (One that Sir minimised meanwhile goes back as it is: only one he minimised comes up again.)
     let home: Vec<(Window, Option<[i32; 4]>)> = back
         .iter()
         .filter(|a| monitors.iter().any(|m| meets(a.window.rect, m.rect)))
         .filter_map(|a| {
             let w = now.iter().find(|w| w.who == a.window.who && (untouched(a, w) || w.on_its_way(&gliding)))?;
-            Some((Window { minimised: a.put.is_none(), active: a.window.active, ..w.clone() }, Some(a.window.rect)))
+            Some((Window { minimised: a.put.is_none(), active: a.window.active && here.iter().any(|h| h.who == w.who), ..w.clone() }, Some(a.window.rect)))
         })
         .collect();
     tracing::info!("[HUD] {} of {} window(s) go back to where they were", home.len(), back.len());
@@ -342,22 +345,23 @@ pub fn spot(rect: [i32; 4], maximised: bool, taken: &[Rect], monitors: &[&Monito
 
 // ---------------------------------------------------------------- other programs' windows ----
 
-/// Other programs' windows on the virtual desktop Sir sees, the topmost first.
+/// Other programs' windows on the virtual desktop Sir sees (`everywhere`: on all of them), the
+/// topmost first.
 // shortcut: KWin's and XWayland's coordinates are taken as one, as in `wallpaper::covered_share`
 // (true without display scaling); upgrade with the outputs' scale.
 #[cfg(not(windows))]
-fn others() -> Vec<Window> {
+fn others(everywhere: bool) -> Vec<Window> {
     use crate::plasma::state;
     let here = crate::plasma::desktop();
     crate::plasma::windows()
         .into_iter()
-        .filter(|w| w.pid != std::process::id() && !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR) && w.on_desktop(&here))
+        .filter(|w| w.pid != std::process::id() && !w.is(state::KEEP_BELOW) && !w.is(state::SKIP_TASKBAR) && (everywhere || w.on_desktop(&here)))
         .map(|w| Window { rect: ltrb(w.geometry), maximised: w.is(state::MAXIMIZED), minimised: w.is(state::MINIMIZED), fullscreen: w.is(state::FULLSCREEN), active: w.is(state::ACTIVE), who: Who::Other(w.uuid) })
         .collect()
 }
 
 #[cfg(windows)]
-fn others() -> Vec<Window> {
+fn others(_: bool) -> Vec<Window> {
     crate::win32_desktop::other_windows().into_iter().map(|(hwnd, rect, maximised, minimised)| Window { who: Who::Other(hwnd), rect, maximised, minimised, fullscreen: false, active: false }).collect()
 }
 

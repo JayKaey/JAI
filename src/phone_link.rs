@@ -387,7 +387,8 @@ pub fn redirect(name: &str, args: &Value) -> Option<Value> {
     let s = |k: &str| args[k].as_str().map(str::trim).filter(|v| !v.is_empty());
     let action = args["action"].as_str().unwrap_or("");
     let call = match name {
-        "set_smart_morning_alarm" if matches!(action, "" | "set") => {
+        // (The phone's alarms know a time and no day: one for Saturday or every weekday rings here.)
+        "set_smart_morning_alarm" if matches!(action, "" | "set") && s("day").or(s("repeat")).is_none() => {
             let time = match (s("wake_time"), args["in_minutes"].as_f64()) {
                 (Some(t), _) => clock(t)?,
                 (None, Some(m)) if m > 0.0 => (chrono::Local::now() + chrono::Duration::seconds((m * 60.0) as i64)).format("%H:%M").to_string(),

@@ -369,7 +369,7 @@ fn new_name(old: &Path, said: &str) -> Result<String, String> {
 }
 
 fn keep_undo(done: &'static str, args: Value) {
-    crate::undo::keep(crate::undo::Step { done, interface: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("file_helper", args)] });
+    crate::undo::keep(crate::undo::Step { done, interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![("file_helper", args)] });
 }
 
 // -------------------------------------------------------------------------- the orders ----

@@ -150,8 +150,9 @@ fn told() -> Result<(), String> {
     bus.emit_signal(None::<&str>, "/kdeglobals", "org.kde.kconfig.notify", "ConfigChanged", &(changed,)).map_err(|e| e.to_string())
 }
 
-/// What Plasma is to follow: whether it does, and the theme's stored name.
-static ASKED: Mutex<Option<(bool, String)>> = Mutex::new(None);
+/// What Plasma is to follow: whether it does, the theme's stored name, and how often themes had
+/// been saved by then (`theme_store::saves`).
+static ASKED: Mutex<Option<(bool, String, u64)>> = Mutex::new(None);
 
 /// From the HUD's frame: Plasma wears theme `name` (`on`), or gets back what it wore. It acts
 /// when one of the two changed, off the HUD's thread (Plasma's tool takes a moment), one change
@@ -161,17 +162,17 @@ pub fn follow(rt: &tokio::runtime::Handle, on: bool, name: &str) {
         return;
     }
     {
-        let mut asked = ASKED.lock().unwrap_or_else(|e| e.into_inner());
-        if asked.as_ref().is_some_and(|(was, of)| *was == on && of == name) {
+        let (mut asked, saves) = (ASKED.lock().unwrap_or_else(|e| e.into_inner()), crate::theme_store::saves());
+        if asked.as_ref().is_some_and(|(was, of, then)| *was == on && of == name && *then == saves) {
             return;
         }
-        *asked = Some((on, name.to_string()));
+        *asked = Some((on, name.to_string(), saves));
     }
     rt.spawn(async {
         static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
         let _one = ONE.lock().await;
         // (The newest wish, whichever change started this.)
-        let Some((on, name)) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
+        let Some((on, name, _)) = ASKED.lock().unwrap_or_else(|e| e.into_inner()).clone() else { return };
         let scheme = on.then(|| crate::os_look::kde_scheme(&crate::theme_store::resolve(&name)));
         let done = async {
             let steps = plan(scheme.as_deref(), &has().await?);

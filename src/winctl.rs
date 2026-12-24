@@ -117,19 +117,28 @@ fn short_title(title: &str) -> String {
     title.chars().take(60).collect()
 }
 
-fn matches_target(target: &str, process: &str, title: &str) -> bool {
+/// How well a window is the one `target` names: 3 it is that program, 2 its program is called
+/// something like it, 1 its title says it ("close YouTube"), 0 it is not.
+fn fit(target: &str, process: &str, title: &str) -> u8 {
     let t = apps::normalize(target);
+    let (process, compact) = (process.to_lowercase(), t.replace(' ', ""));
     if t.is_empty() {
-        return false;
+        0
+    } else if process == compact || apps::find_spec(&t).is_some_and(|spec| spec.processes.iter().any(|p| process == *p)) {
+        3
+    } else if compact.len() >= 3 && process.contains(&compact) {
+        2
+    } else {
+        u8::from(title.to_lowercase().contains(&t))
     }
-    let process = process.to_lowercase();
-    if let Some(spec) = apps::find_spec(&t) {
-        if spec.processes.iter().any(|p| process == *p) {
-            return true;
-        }
-    }
-    let compact = t.replace(' ', "");
-    (compact.len() >= 3 && process.contains(&compact)) || title.to_lowercase().contains(&t)
+}
+
+/// Of `windows` those that fit best: "minimise Spotify" is Spotify, not the browser whose tab
+/// is about it too.
+fn best<W>(windows: impl IntoIterator<Item = W>, fit: impl Fn(&W) -> u8) -> Vec<W> {
+    let fitting: Vec<(u8, W)> = windows.into_iter().map(|w| (fit(&w), w)).collect();
+    let most = fitting.iter().map(|(fit, _)| *fit).max().unwrap_or(0);
+    fitting.into_iter().filter(|(fit, _)| *fit == most && most > 0).map(|(_, w)| w).collect()
 }
 
 /// The hotkey that toggles an app's own full screen: F11 for browsers, editors, file managers and
@@ -203,7 +212,7 @@ pub fn find_windows(target: &WindowTarget) -> Result<Vec<crate::win32::WindowInf
     let allow_jai = target.names_jai();
     let candidates = || win32::app_windows().into_iter().filter(move |w| allow_jai || !win32::is_jai_window(w));
     let chosen: Vec<win32::WindowInfo> = match target {
-        WindowTarget::Named(t) | WindowTarget::Focus(t) => candidates().filter(|w| matches_target(t, &w.process, &w.title)).collect(),
+        WindowTarget::Named(t) | WindowTarget::Focus(t) => best(candidates(), |w| fit(t, &w.process, &w.title)),
         // (One by its handle: his own too, when Sir's finger is on it.)
         WindowTarget::Handle { id, .. } if win32::is_window(*id) => win32::app_windows().into_iter().filter(|w| w.hwnd == *id).collect(),
         WindowTarget::Handle { .. } => Vec::new(),
@@ -302,7 +311,7 @@ pub use linux::{kde_front, kde_windows, to_front};
 
 #[cfg(not(windows))]
 mod linux {
-    use super::{capitalize, matches_target, none_open, short_title, uses_ctrl_shift_f, WindowAction, WindowTarget};
+    use super::{best, capitalize, fit, none_open, short_title, uses_ctrl_shift_f, WindowAction, WindowTarget};
     use crate::apps::which;
     use crate::plasma::{self, state, Window};
     use std::process::Command;
@@ -319,12 +328,10 @@ mod linux {
             WindowTarget::Active => candidates.filter(|w| !w.is(state::MINIMIZED)).min_by_key(|w| !w.is(state::ACTIVE)).into_iter().collect(),
             // (One by its handle: his own too, when Sir's finger is on it.)
             WindowTarget::Handle { id, .. } if *id != 0 => plasma::windows().into_iter().filter(|w| w.handle() == *id).collect(),
-            _ => candidates
-                .filter(|w| {
-                    let program = w.app_id.rsplit('.').next().unwrap_or_default().to_string();
-                    [w.program(), program, w.resource_name.clone()].iter().any(|name| !name.is_empty() && picks(target, name, &w.title))
-                })
-                .collect(),
+            _ => best(candidates, |w| {
+                let program = w.app_id.rsplit('.').next().unwrap_or_default().to_string();
+                [w.program(), program, w.resource_name.clone()].iter().filter(|name| !name.is_empty()).map(|name| picks(target, name, &w.title)).max().unwrap_or(0)
+            }),
         };
         if chosen.is_empty() {
             return Err(none_open(target));
@@ -463,14 +470,13 @@ mod linux {
         }
     }
 
-    fn picks(target: &WindowTarget, class: &str, title: &str) -> bool {
-        if is_jai(class, title) && !target.names_jai() {
-            return false;
-        }
+    /// How well a window is the one `target` means (`fit`).
+    fn picks(target: &WindowTarget, class: &str, title: &str) -> u8 {
         match wanted(target) {
-            Some((name, exact_title)) if !exact_title.is_empty() => title == exact_title || (!name.is_empty() && matches_target(&name, class, title)),
-            Some((name, _)) => matches_target(&name, class, title),
-            None => true,
+            _ if is_jai(class, title) && !target.names_jai() => 0,
+            Some((_, exact_title)) if !exact_title.is_empty() && title == exact_title => 3,
+            Some((name, _)) => fit(&name, class, title),
+            None => 3,
         }
     }
 
@@ -497,9 +503,9 @@ mod linux {
         let mut list: Vec<&serde_json::Value> = clients.as_array().map(|a| a.iter().collect()).unwrap_or_default();
         // Most recently focused first.
         list.sort_by_key(|c| c["focusHistoryID"].as_i64().unwrap_or(i64::MAX));
-        let client = list
+        let client = best(list, |c| picks(target, c["class"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("")))
             .into_iter()
-            .find(|c| picks(target, c["class"].as_str().unwrap_or(""), c["title"].as_str().unwrap_or("")))
+            .next()
             .ok_or_else(|| format!("No open window matches {}.", target.describe()))?;
         let address = client["address"].as_str().ok_or("The window has no address.")?;
         let is_fullscreen = client["fullscreen"].as_bool().unwrap_or(false) || client["fullscreen"].as_i64().unwrap_or(0) > 0;
@@ -567,10 +573,9 @@ mod linux {
                     None => (id, String::new(), String::new()),
                 }
             }
-            _ => windows
-                .iter()
-                .rev()
-                .find(|(_, class, title)| picks(target, class, title))
+            _ => best(windows.iter().rev(), |(_, class, title)| picks(target, class, title))
+                .into_iter()
+                .next()
                 .cloned()
                 .ok_or_else(|| format!("No open window matches {}.", target.describe()))?,
         };
@@ -650,11 +655,19 @@ mod tests {
 
     #[test]
     fn target_matching_uses_process_aliases_and_titles() {
-        assert!(matches_target("vs code", "code", "main.rs - jai - Visual Studio Code"));
-        assert!(matches_target("spotify", "spotify", "Spotify Premium"));
-        assert!(matches_target("browser", "chrome", "YouTube - Google Chrome"), "the browser alias covers every browser");
-        assert!(matches_target("jai", "msedge", "J.A.I. – jai HUD"));
-        assert!(!matches_target("discord", "chrome", "YouTube"));
+        assert_eq!(fit("vs code", "code", "main.rs - jai - Visual Studio Code"), 3);
+        assert_eq!(fit("spotify", "spotify", "Spotify Premium"), 3);
+        assert_eq!(fit("browser", "chrome", "YouTube - Google Chrome"), 3, "the browser alias covers every browser");
+        assert_eq!(fit("jai", "msedge", "J.A.I. – jai HUD"), 1);
+        assert_eq!(fit("discord", "chrome", "YouTube"), 0);
+        // The program itself goes before one whose name or title only holds the word.
+        let open = [("firefox", "Spotify - Wikipedia"), ("obsidian", "Notes"), ("spotify", "Judas Priest"), ("obs", "OBS Studio"), ("firefox", "YouTube")];
+        let chosen = |target: &str| best(open, |(process, title)| fit(target, process, title));
+        assert_eq!(chosen("Spotify"), [("spotify", "Judas Priest")]);
+        assert_eq!(chosen("OBS"), [("obs", "OBS Studio")]);
+        assert_eq!(chosen("YouTube"), [("firefox", "YouTube")]);
+        assert_eq!(chosen("Firefox").len(), 2);
+        assert!(chosen("Discord").is_empty());
         assert!(uses_ctrl_shift_f("discord") && !uses_ctrl_shift_f("chrome"));
     }
 

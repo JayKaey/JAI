@@ -19,12 +19,13 @@ use crate::pattern::Regex;
 use std::ops::Range;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::{Duration, SystemTime};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ListeningLockState {
     Listening,
-    PausedUntil(Instant),
+    /// (By the clock on the wall, which goes on while the PC sleeps.)
+    PausedUntil(SystemTime),
     LockedUntilWakePhrase,
 }
 
@@ -50,7 +51,7 @@ static SHOW_ASKED: AtomicBool = AtomicBool::new(false);
 pub fn state() -> ListeningLockState {
     let mut s = STATE.lock().unwrap_or_else(|e| e.into_inner());
     if let ListeningLockState::PausedUntil(until) = *s {
-        if Instant::now() >= until {
+        if SystemTime::now() >= until {
             *s = ListeningLockState::Listening;
             // (Whoever looks first finds it over: the app is told once, by `take_lapsed`.)
             LAPSED.store(true, Ordering::Release);
@@ -60,14 +61,18 @@ pub fn state() -> ListeningLockState {
     *s
 }
 
+fn left(until: SystemTime) -> Duration {
+    until.duration_since(SystemTime::now()).unwrap_or_default()
+}
+
 pub fn is_locked() -> bool {
     state() != ListeningLockState::Listening
 }
 
 pub fn apply(cmd: LockCommand) {
     let next = match cmd {
-        LockCommand::Pause(d) => ListeningLockState::PausedUntil(Instant::now() + d),
-        LockCommand::Until(hour, minute) => ListeningLockState::PausedUntil(Instant::now() + time_until(seconds_of_day_now(), hour, minute)),
+        LockCommand::Pause(d) => ListeningLockState::PausedUntil(SystemTime::now() + d),
+        LockCommand::Until(hour, minute) => ListeningLockState::PausedUntil(SystemTime::now() + time_until(seconds_of_day_now(), hour, minute)),
         LockCommand::Lock => ListeningLockState::LockedUntilWakePhrase,
         LockCommand::Resume => ListeningLockState::Listening,
     };
@@ -83,7 +88,7 @@ pub fn apply(cmd: LockCommand) {
 /// a lock without an end ("until you tell me").
 pub fn remaining() -> Option<Duration> {
     match state() {
-        ListeningLockState::PausedUntil(until) => Some(until.saturating_duration_since(Instant::now())),
+        ListeningLockState::PausedUntil(until) => Some(left(until)),
         _ => None,
     }
 }
@@ -116,7 +121,7 @@ pub fn status_line() -> Option<String> {
     match state() {
         ListeningLockState::Listening => None,
         ListeningLockState::PausedUntil(until) => {
-            let left = until.saturating_duration_since(Instant::now()).as_secs();
+            let left = left(until).as_secs();
             let clock = if left >= 3600 { format!("{}:{:02}:{:02}", left / 3600, left % 3600 / 60, left % 60) } else { format!("{}:{:02}", left / 60, left % 60) };
             Some(format!("LISTENING PAUSED ({clock}) — SAY \"YOU CAN LISTEN AGAIN\" TO RESUME"))
         }
@@ -144,7 +149,7 @@ pub fn spoken_state() -> String {
     match state() {
         ListeningLockState::Listening => "I'm listening, Sir.".to_string(),
         ListeningLockState::PausedUntil(until) => {
-            let left = until.saturating_duration_since(Instant::now()).as_secs();
+            let left = left(until).as_secs();
             let span = if left >= 3600 {
                 format!("another {}", span_words(left))
             } else if left >= 120 {
@@ -165,8 +170,7 @@ pub fn how_long() -> String {
     match state() {
         ListeningLockState::Listening => "I'm listening now, Sir.".to_string(),
         ListeningLockState::PausedUntil(until) => {
-            let left = until.saturating_duration_since(Instant::now()).as_secs();
-            let span = span_words(left);
+            let span = span_words(left(until).as_secs());
             // ("Another a minute" is no English.)
             match span.strip_prefix("a ").or_else(|| span.strip_prefix("an ")) {
                 Some(unit) => format!("Another {unit}, Sir."),

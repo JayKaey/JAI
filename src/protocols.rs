@@ -482,7 +482,7 @@ impl ProtocolStore {
             *focus = Some(FocusSession { until_ms: crate::widgets::now_ms() + (minutes * 60_000.0) as i64, previous: previous.clone(), generation });
             previous
         };
-        modality.set(VoiceResponseMode::CustomCondition("only_on_alerts".into()));
+        modality.set_for_now(VoiceResponseMode::CustomCondition("only_on_alerts".into()));
         widgets.create_or_update(&json!({
             "id": "focus_session", "type": "CountdownOrStopwatch", "title": "Focus session", "mode": "countdown",
             "duration_secs": minutes * 60.0, "running": true, "elapsed_ms": 0, "alerted": false, "started_at_ms": crate::widgets::now_ms(),

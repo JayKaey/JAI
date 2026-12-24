@@ -275,7 +275,7 @@ async fn set_as(id: &str, given: &Value, raw: bool) -> Result<String, String> {
         return Err(format!("The desktop did not take it, Sir: it still reads {}.", shown(r, &now)));
     }
     if !raw {
-        crate::undo::keep(crate::undo::Step { done: "the setting is back as it was", interface: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({"action": "set", "id": id, "value": old, "raw": true}))] });
+        crate::undo::keep(crate::undo::Step { done: "the setting is back as it was", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({"action": "set", "id": id, "value": old, "raw": true}))] });
     }
     let line = r.e.done.replace("{}", &shown(r, &new));
     Ok(crate::kit::say(&line, &line))

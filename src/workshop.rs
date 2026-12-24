@@ -1024,7 +1024,7 @@ fn finish(ctx: &ToolContext, job: Job, result: Result<String, String>) {
     });
     crate::announcements::say(spoken(&report));
     if !job.written.is_empty() {
-        crate::undo::keep(crate::undo::Step { done: "your files are back as they were", interface: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({"action": "undo"}))] });
+        crate::undo::keep(crate::undo::Step { done: "your files are back as they were", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: vec![(TOOL, json!({"action": "undo"}))] });
     }
     if status == "DONE" && job.worked.len() >= 2 && !crate::platform::hands_off() && !crate::live_self_tester::dry() {
         let recipe = format!("{} → {}", crate::crash_guard::clip(&job.task, 120), job.worked.join(" · "));

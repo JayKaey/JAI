@@ -18,7 +18,6 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime};
-use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
 
@@ -104,14 +103,8 @@ fn matches_process(process: &str, wanted: &str) -> bool {
     !wanted.is_empty() && (p == wanted || (wanted.len() >= 4 && p.starts_with(wanted)) || versioned)
 }
 
-fn running(system: &System, wanted: &str) -> bool {
-    system.processes().values().any(|p| matches_process(&p.name().to_string_lossy(), wanted))
-}
-
-fn process_list() -> System {
-    let mut system = System::new();
-    system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-    system
+fn running(programs: &[String], wanted: &str) -> bool {
+    programs.iter().any(|name| matches_process(name, wanted))
 }
 
 /// "blender" → "Blender", "obs" → "OBS".
@@ -257,14 +250,12 @@ pub fn live_context() -> String {
 }
 
 /// One look at every watch; the lines of those that happened.
-async fn check(system: &mut System) -> Vec<String> {
+async fn check() -> Vec<String> {
     let watches = lock(&WATCHES).clone();
     if watches.is_empty() {
         return Vec::new();
     }
-    if watches.iter().any(|w| matches!(w.kind, Kind::Closes { .. } | Kind::Starts { .. })) {
-        system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-    }
+    let programs = if watches.iter().any(|w| matches!(w.kind, Kind::Closes { .. } | Kind::Starts { .. })) { crate::platform::programs() } else { Vec::new() };
     let mut said = Vec::new();
     for w in watches {
         if w.since.elapsed() > MAX_AGE {
@@ -273,8 +264,8 @@ async fn check(system: &mut System) -> Vec<String> {
         }
         let done = match &w.kind {
             Kind::Download { dir, waiting, since } => download_done(dir, waiting, *since),
-            Kind::Closes { process } => (!running(system, process)).then(|| format!("{} has closed, Sir.", w.label)),
-            Kind::Starts { process } => running(system, process).then(|| format!("{} is running now, Sir.", w.label)),
+            Kind::Closes { process } => (!running(&programs, process)).then(|| format!("{} has closed, Sir.", w.label)),
+            Kind::Starts { process } => running(&programs, process).then(|| format!("{} is running now, Sir.", w.label)),
             Kind::Online { url } => {
                 if w.last_try.is_some_and(|t| t.elapsed() < ONLINE_EVERY) {
                     None
@@ -301,7 +292,6 @@ pub fn start(stop: CancellationToken) {
         return;
     }
     tokio::spawn(async move {
-        let mut system = System::new();
         let mut tick = tokio::time::interval(Duration::from_secs(3));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
@@ -309,7 +299,7 @@ pub fn start(stop: CancellationToken) {
                 _ = stop.cancelled() => return,
                 _ = tick.tick() => {}
             }
-            for line in check(&mut system).await {
+            for line in check().await {
                 crate::announcements::say(line);
             }
         }
@@ -356,7 +346,7 @@ pub fn intent(s: &str) -> Option<Value> {
         if let Some(name) = rest.strip_suffix(tail) {
             let name = strip_article(name);
             // Only an application that is running: "tell me when the pizza is done" is a timer.
-            if !name.is_empty() && name.split_whitespace().count() <= 3 && running(&process_list(), &wanted(name)) {
+            if !name.is_empty() && name.split_whitespace().count() <= 3 && running(&crate::platform::programs(), &wanted(name)) {
                 return Some(json!({ "action": "closes", "target": name }));
             }
         }
@@ -385,7 +375,7 @@ pub async fn run_tool(_tools: &ToolContext, args: &Value) -> Result<String, Stri
             let closes = action.starts_with("clos") || action == "exits";
             let process = wanted(&target);
             let label = pretty(&target);
-            let is_running = running(&process_list(), &process);
+            let is_running = running(&crate::platform::programs(), &process);
             if closes && !is_running {
                 return Ok(spoken(format!("{label} isn't running"), format!("{label} isn't running, Sir.")));
             }
@@ -486,8 +476,10 @@ mod tests {
         let id = add(Kind::Download { dir: dir.clone(), waiting: waiting.clone(), since }, "your download").unwrap();
         assert_eq!(add(Kind::Download { dir: dir.clone(), waiting, since }, "your download").unwrap(), id);
         assert!(live_context().contains("your download to finish"));
-        let mut system = System::new();
-        assert_eq!(check(&mut system).await.len(), 1, "the waited-for file is gone");
+        assert_eq!(check().await.len(), 1, "the waited-for file is gone");
+        // (This very test is a program that runs; cut to 15 letters on Linux.)
+        let own = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().chars().take(15).collect::<String>();
+        assert!(running(&crate::platform::programs(), &norm(&own)) && !running(&crate::platform::programs(), "nosuchprogram"));
         assert!(live_context().is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }

@@ -1581,7 +1581,8 @@ fn vad_thread(
 
             let rms = band.rms(frame);
             let ptt = controls.ptt_active.load(Ordering::Acquire);
-            if controls.deaf.load(Ordering::Acquire) || (!controls.mic_enabled.load(Ordering::Acquire) && !ptt) {
+            // (With the microphone off the key still talks, and what it said ends as it is let go.)
+            if controls.deaf.load(Ordering::Acquire) || (!controls.mic_enabled.load(Ordering::Acquire) && !ptt && !machine.ptt_held()) {
                 if machine.in_utterance() {
                     machine.reset();
                     let _ = events.send(AudioEvent::Discarded { speech_ms: 0 });

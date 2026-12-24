@@ -370,6 +370,11 @@ impl VadMachine {
         self.phase = VadPhase::Calibrating;
     }
 
+    /// Whether the push-to-talk key was down at the last frame: its release is still to be heard.
+    pub fn ptt_held(&self) -> bool {
+        self.prev_ptt
+    }
+
     /// Drops any partial utterance (e.g. microphone muted).
     pub fn reset(&mut self) {
         self.phase = if self.phase == VadPhase::Calibrating { VadPhase::Calibrating } else { VadPhase::Idle };

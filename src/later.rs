@@ -106,7 +106,7 @@ static AT_EN: LazyLock<Regex> = LazyLock::new(|| {
 /// "um 18:30", "um 18 Uhr 30", "um halb sieben", "um viertel nach sechs", "heute Abend um 8",
 /// "um 8 heute Abend", "morgen früh um 7".
 static AT_DE: LazyLock<Regex> = LazyLock::new(|| {
-    const DAY: &str = "heute abend|heute nachmittag|heute morgen|heute früh|heute mittag|heute|morgen früh|morgen abend|morgen nachmittag|morgen mittag|morgen";
+    const DAY: &str = "heute abend|heute nacht|heute nachmittag|heute morgen|heute früh|heute mittag|heute|morgen früh|morgen abend|morgen nachmittag|morgen mittag|morgen";
     re(&format!(
         r"^(?:(?P<day>{DAY}) )?um (?:(?P<named>mitternacht)|(?P<frac>halb|viertel nach|viertel vor|fünf nach|zehn nach|zwanzig nach|fünf vor|zehn vor|zwanzig vor) (?P<fh>\d{{1,2}}|{HOURS_DE})|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?(?: uhr(?: (?P<m2>\d{{1,2}}))?)?|(?P<hw>{HOURS_DE})(?: uhr(?: (?P<mw>dreißig|fünfzehn|fünfundvierzig|zehn|zwanzig|fünf))?)?)(?: (?P<day2>{DAY}|abends|nachmittags|morgens|früh|mittags))?$"
     ))
@@ -207,7 +207,7 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
     let days = [of("day").unwrap_or(""), of("day2").unwrap_or("")];
     let says = |words: &[&str]| days.iter().any(|day| day.split(' ').any(|d| words.contains(&d)));
     let tomorrow = days.iter().any(|day| day.starts_with("tomorrow") || *day == "morgen" || day.starts_with("morgen "));
-    let evening = says(&["tonight", "evening", "afternoon", "abend", "nachmittag", "abends", "nachmittags"]) || of("ampm") == Some("pm");
+    let evening = says(&["tonight", "evening", "afternoon", "abend", "nachmittag", "nacht", "abends", "nachmittags"]) || of("ampm") == Some("pm");
     let morning = says(&["morning", "früh", "morgens"]) || days.contains(&"heute morgen") || of("ampm") == Some("am");
     let midday = says(&["mittag", "mittags"]);
     // The hour and the minute as they were said, on whichever clock.
@@ -242,14 +242,16 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
         hour += 12;
     }
     let face = (1..=12).contains(&hour) && !written_24;
-    if face && evening && hour < 12 {
+    // ("At 1 tonight", "at 2 am tonight", "um 2 heute Nacht": the small hours, not the afternoon.)
+    let small_hours = of("ampm") == Some("am") || (of("ampm") != Some("pm") && says(&["tonight", "nacht"]) && matches!(hour, 1..=4 | 12));
+    if face && small_hours {
+        hour %= 12;
+    } else if face && evening && hour < 12 {
         hour += 12;
     } else if face && morning && hour == 12 {
         hour = 0;
     } else if face && midday && hour <= 5 {
         hour += 12;
-    } else if face && says(&["tonight"]) && hour == 12 {
-        hour = 0;
     }
     // Said without its half of the day: the next time the clock shows it. For tomorrow that
     // would be anybody's guess; it is taken as it is written, the morning's.
@@ -871,9 +873,12 @@ fn missed_line(missed: &[(DateTime<Local>, String)]) -> Option<String> {
 }
 
 /// The orders that are due now, in the order they fall due: taken out of the store, to be
-/// carried out as if Sir had just said them (`Jai::run_put_off`).
-pub fn fall_due(now: DateTime<Local>) -> Vec<String> {
-    take_due(now, false).into_iter().map(|p| p.order).collect()
+/// carried out as if Sir had just said them (`Jai::run_put_off`). Those that fell due while the
+/// PC slept are not carried out late, as those of a restart are not: what he says of them.
+pub fn fall_due(now: DateTime<Local>) -> (Vec<String>, Option<String>) {
+    let (missed, due): (Vec<Planned>, Vec<Planned>) = take_due(now, false).into_iter().partition(|p| now - p.due > Span::minutes(5));
+    let missed: Vec<_> = missed.into_iter().map(|p| (p.due, p.order)).collect();
+    (due.into_iter().map(|p| p.order).collect(), missed_line(&missed))
 }
 
 /// The orders whose time is over ("make the HUD red for an hour"): each with its way back and
@@ -1186,6 +1191,11 @@ mod tests {
             ("close the board at midnight", "close the board", sure(0, 0)),
             ("Tonight at 8 play music", "play music", sure(20, 0)),
             ("play music at 8 tonight", "play music", sure(20, 0)),
+            ("close the board at 1 tonight", "close the board", sure(1, 0)),
+            ("close the board tonight at 2 am", "close the board", sure(2, 0)),
+            ("close the board at half past twelve tonight", "close the board", sure(0, 30)),
+            ("Schließ das Board heute Nacht um 2", "Schließ das Board", sure(2, 0)),
+            ("Schließ das Board heute Nacht um 11", "Schließ das Board", sure(23, 0)),
             ("play music at 07:30", "play music", sure(7, 30)),
             ("play music tomorrow at 7", "play music", When::At { hour: 7, minute: 0, either: false, tomorrow: true }),
             ("play Back in Black in 10 minutes", "play Back in Black", When::In(600)),
@@ -1380,10 +1390,13 @@ mod tests {
         run_at(&json!({"action": "set", "order": "open the mixer", "in_s": 120}), now).unwrap();
         run_at(&json!({"action": "set", "order": "Play music", "in_s": 60}), now).unwrap();
         run_at(&json!({"action": "set", "order": "close the board", "in_s": 3600}), now).unwrap();
-        assert!(fall_due(now + Span::seconds(59)).is_empty());
-        assert_eq!(fall_due(now + Span::seconds(121)), ["Play music", "open the mixer"]);
-        assert!(fall_due(now + Span::seconds(122)).is_empty(), "each falls due once");
+        assert_eq!(fall_due(now + Span::seconds(59)), (vec![], None));
+        assert_eq!(fall_due(now + Span::seconds(121)), (vec!["Play music".to_string(), "open the mixer".to_string()], None));
+        assert_eq!(fall_due(now + Span::seconds(122)), (vec![], None), "each falls due once");
         assert_eq!((planned().len(), crate::kit::list(KIND).len()), (1, 1));
+        // The PC slept past its time: told, not carried out.
+        let (due, told) = fall_due(now + Span::hours(9));
+        assert!(due.is_empty() && told.is_some_and(|line| line.contains("close the board")) && planned().is_empty());
         // What makes no sense is refused in his words.
         assert!(run_at(&json!({"action": "set", "order": "", "in_s": 60}), now).is_err() && run_at(&json!({"action": "set", "order": "pause"}), now).is_err());
         forget_all();
@@ -1407,7 +1420,7 @@ mod tests {
         assert_eq!(kept, [(at(18, 30), "make the HUD red".to_string())]);
         assert_eq!(planned(), [(at(19, 0), "open the mixer".to_string())], "what is still ahead waits on");
         assert_eq!(crate::kit::list(KIND).len(), 1, "what was missed is out of the store: it is told once");
-        assert!(fall_due(now).is_empty(), "nothing that was missed runs late");
+        assert_eq!(fall_due(now), (vec![], None), "nothing that was missed runs late");
         assert_eq!(missed_line(&missed).as_deref(), Some("While I was off, Sir, 2 orders of yours fell due and were not carried out: \u{201C}Play music\u{201D} at 17:30, and \u{201C}close the board\u{201D} at 18:00."));
         assert_eq!(missed_line(&missed[..1]).as_deref(), Some("While I was off, Sir, an order of yours fell due and was not carried out: \u{201C}Play music\u{201D} at 17:30."));
         assert_eq!(kept_line(&kept).as_deref(), Some("Since I was restarted, Sir, the end of \u{201C}make the HUD red\u{201D} (18:30) is dropped: it stays as it is."));
@@ -1465,14 +1478,14 @@ mod tests {
         let _kit = crate::kit::test_lock();
         forget_all();
         let now = at(17, 0);
-        let step = crate::undo::Step { done: "the theme is as it was", interface: Some(Default::default()), windows: Vec::new(), widgets: Vec::new(), calls: Vec::new() };
+        let step = crate::undo::Step { done: "the theme is as it was", interface: Some(Default::default()), made: None, windows: Vec::new(), widgets: Vec::new(), calls: Vec::new() };
         let said = keep_back("make the HUD red", 3600, step.clone(), Default::default(), "Theme: red.", now).expect("kept");
         assert!(said.starts_with("Theme: red.\nUntil 18:00: then it is as it was.") && said.ends_with("Spoken: For one hour, Sir."), "{said}");
         assert_eq!(planned(), [(at(18, 0), "the end of \u{201C}make the HUD red\u{201D}".to_string())]);
         assert!(run_at(&json!({"action": "list"}), now).unwrap().contains("18:00  \u{00B7}  the end of \u{201C}make the HUD red\u{201D}"));
         assert_eq!(crate::kit::list(KIND)[0].1["back"], true, "the store knows it is an end: a restart drops it");
         // Its time is not an order's: it is never run as if Sir had said it.
-        assert!(fall_due(at(18, 1)).is_empty());
+        assert_eq!(fall_due(at(18, 1)), (vec![], None));
         let due = backs_due(at(18, 1));
         assert_eq!(due.len(), 1);
         assert_eq!((due[0].0.as_str(), &due[0].1), ("make the HUD red", &step));

@@ -410,17 +410,26 @@ pub fn route_text(text: &str) -> Option<Route> {
         return verbatim("set_smart_morning_alarm", json!({ "action": "stop" }));
     }
     if has(&lower, &["alarm", "wake me", "weck mich", "wecker"]) {
-        // ("Cancel the 7 pm alarm": only that one.)
-        let time = |c: regex::Captures| -> Option<String> {
-            let mut hour: u32 = c[1].parse().ok()?;
-            let minute: u32 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
-            if c.get(3).is_some_and(|m| m.as_str().starts_with('p')) && hour < 12 {
+        // ("Cancel the 7 pm alarm": only that one. `days`: what says the day beside the time.)
+        let time = |c: regex::Captures, days: &str| -> Option<String> {
+            let mut hour: i32 = c[1].parse().ok()?;
+            let minute: i32 = c.get(2).and_then(|m| m.as_str().parse().ok()).unwrap_or(0);
+            let half = c.get(3).map_or("", |m| m.as_str());
+            // (Tonight at 1 is the small hours'.)
+            let evening = has(days, &["evening", "afternoon", "abend", "nachmittag"]) || (has(days, &["tonight"]) && hour > 4);
+            if hour < 12 && (half.starts_with('p') || (evening && !half.starts_with('a'))) {
                 hour += 12;
+            } else if hour == 12 && (half.starts_with('a') || has(days, &["tonight"])) {
+                hour = 0;
             }
-            (hour < 24 && minute < 60).then(|| format!("{hour:02}:{minute:02}"))
+            // "Quarter to 7", "half past 6", "halb 7".
+            let before = lower[..c.get(0)?.start()].trim_end();
+            let beside = [("quarter to", -15), ("quarter past", 15), ("half past", 30), ("viertel vor", -15), ("viertel nach", 15), ("halb", -30)];
+            let at = (hour * 60 + minute + beside.iter().find(|(said, _)| before.ends_with(said)).map_or(0, |(_, by)| *by)).rem_euclid(24 * 60);
+            (hour < 24 && minute < 60).then(|| format!("{:02}:{:02}", at / 60, at % 60))
         };
         if has(&lower, &["cancel", "delete", "remove", "turn off", "switch off", "no alarm", "lösch", "stop the alarm", "alarm off", "wecker aus"]) {
-            return verbatim("set_smart_morning_alarm", match CLOCK.captures(&lower).and_then(time) {
+            return verbatim("set_smart_morning_alarm", match CLOCK.captures(&lower).and_then(|c| time(c, &lower)) {
                 Some(at) => json!({ "action": "cancel", "wake_time": at }),
                 None => json!({ "action": "cancel" }),
             });
@@ -441,15 +450,35 @@ pub fn route_text(text: &str) -> Option<Route> {
             return verbatim("set_smart_morning_alarm", json!({ "in_minutes": minutes.round(), "label": label.unwrap_or("") }));
         }
         if let Some(c) = CLOCK.captures(&lower).filter(|_| setting) {
-            let end = c.get(0).map_or(0, |m| m.end());
-            if let Some(at) = time(c) {
+            let (start, end) = c.get(0).map_or((0, 0), |m| (m.start(), m.end()));
+            // "… at 7 on Saturday to call mum": the day stands before the time or right after it.
+            let rest = text.get(end..).unwrap_or("").trim_start();
+            let of_day = |w: &str| {
+                let w = w.trim().trim_matches(',').to_lowercase();
+                matches!(w.as_str(), "on" | "am" | "in" | "the" | "this" | "every" | "each" | "jeden" | "jede" | "and" | "und" | "today" | "heute" | "tonight" | "tomorrow" | "morgen" | "morning" | "früh" | "evening" | "abend" | "abends" | "afternoon" | "nachmittag" | "nachmittags") || crate::reminders::days_mask(&w).is_some()
+            };
+            let (day, rest) = rest.split_at(rest.split_inclusive(' ').take_while(|w| of_day(w.trim_end_matches(['.', '!', '?']))).map(str::len).sum());
+            let days = format!("{} {}", &lower[..start], day.to_lowercase());
+            if let Some(at) = time(c, &days) {
+                let repeat = crate::reminders::days_said(&days);
+                let said = words(&days);
+                // ("Every second Tuesday": the model reads it.)
+                if repeat.is_none() && said.iter().any(|w| matches!(w.as_str(), "every" | "each" | "jeden" | "jede")) {
+                    return None;
+                }
+                let day = said.iter().find(|w| matches!(w.as_str(), "tomorrow" | "morgen") || (w.len() >= 6 && crate::pim::weekday_named(w).is_some()));
                 let playlist = after(text, &lower, &["playlist ", "play ", "with "]).map(|s| s.split_whitespace().next().unwrap_or(s).trim_end_matches(['.', ',']).to_string());
                 let adjust = !has(&lower, &["don't adjust", "do not adjust", "no matter what", "fixed"]);
                 // "… at 7 pm to call mum": what it is for, after the time. ("For school" is
                 // why he gets up, no label: a wake-up stays one.)
-                let rest = text.get(end..).unwrap_or("").trim();
                 let label = ["to remind me to ", "to remind me ", "to ", "um "].iter().find_map(|m| rest.to_lowercase().starts_with(m).then(|| rest.get(m.len()..).unwrap_or("").trim().trim_end_matches(['.', '!', '?']))).filter(|l| !l.is_empty());
-                return verbatim("set_smart_morning_alarm", json!({ "wake_time": at, "adjust_for_cancelled_classes": adjust, "playlist_name": playlist, "label": label.unwrap_or("") }));
+                let mut args = json!({ "wake_time": at, "adjust_for_cancelled_classes": adjust, "playlist_name": playlist, "label": label.unwrap_or("") });
+                if let Some(days) = repeat {
+                    args["repeat"] = json!(crate::reminders::repeat_label(days));
+                } else if let Some(day) = day {
+                    args["day"] = json!(day);
+                }
+                return verbatim("set_smart_morning_alarm", args);
             }
         }
     }
@@ -825,6 +854,28 @@ mod tests {
         let a = args("Set an alarm for 7 pm to call mum.").1;
         assert_eq!((a["wake_time"].as_str(), a["label"].as_str()), (Some("19:00"), Some("call mum")));
         assert_eq!(args("wake me at 6:30 for school").1["label"], "", "why he gets up is no label");
+        // The day he names, and the days it repeats, before the time or after it.
+        for (said, at, day, repeat, label) in [
+            ("Wake me at 6:30 every weekday", "06:30", None, Some("every weekday"), ""),
+            ("Wake me up every weekday at 6:30 with JaysRock", "06:30", None, Some("every weekday"), ""),
+            ("Set an alarm for 9 every Saturday and Sunday", "09:00", None, Some("on weekends"), ""),
+            ("Weck mich jeden Morgen um 7", "07:00", None, Some("every day"), ""),
+            ("Set an alarm for 7 on Saturday.", "07:00", Some("saturday"), None, ""),
+            ("Set an alarm for Saturday at 7 to call mum", "07:00", Some("saturday"), None, "call mum"),
+            ("Wake me tomorrow at 9", "09:00", Some("tomorrow"), None, ""),
+            ("Wake me at 7 tomorrow to call mum", "07:00", Some("tomorrow"), None, "call mum"),
+            ("Weck mich am Samstag um 8 Uhr", "08:00", Some("samstag"), None, ""),
+            ("Wake me at quarter to 7", "06:45", None, None, ""),
+            ("Weck mich um halb 7", "06:30", None, None, ""),
+            ("Set an alarm for 7 tonight", "19:00", None, None, ""),
+            ("Set an alarm for 1 tonight", "01:00", None, None, ""),
+            ("Set an alarm for 12 am", "00:00", None, None, ""),
+            ("Wake me at 7 to walk the dog every evening", "07:00", None, None, "walk the dog every evening"),
+        ] {
+            let a = args(said).1;
+            assert_eq!((a["wake_time"].as_str(), a["day"].as_str(), a["repeat"].as_str(), a["label"].as_str()), (Some(at), day, repeat, Some(label)), "{said}");
+        }
+        assert!(route_text("Wake me every second Tuesday at 7").is_none());
         assert_eq!(args("Cancel the 7 pm alarm").1, json!({"action": "cancel", "wake_time": "19:00"}));
         assert_eq!(args("cancel my alarms").1, json!({"action": "cancel"}));
         assert_eq!(args("snooze the alarm").1, json!({"action": "snooze"}));

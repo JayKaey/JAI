@@ -1145,8 +1145,10 @@ impl WidgetEngine {
     /// The latest widget of the kind Sir named: "the timer", "the note", "the checklist".
     fn of_kind(&self, word: &str) -> Option<String> {
         let word = word.trim().to_lowercase();
+        if word == "timer" {
+            return self.of_kind("countdown").or_else(|| self.of_kind("stopwatch"));
+        }
         let wanted = |kind: &WidgetKind| match word.as_str() {
-            "timer" => matches!(kind, WidgetKind::CountdownOrStopwatch { .. }),
             "countdown" => matches!(kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, .. }),
             "stopwatch" | "stoppuhr" => matches!(kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Stopwatch, .. }),
             "note" | "notiz" => matches!(kind, WidgetKind::MarkdownNoteCard { .. }),
@@ -1172,6 +1174,10 @@ impl WidgetEngine {
             return self.keep_at_start(str_arg(args, &["id", "widget_id", "title"]).unwrap_or("last"), keep);
         }
         normalize_payload(&mut patch);
+        // (A stopwatch is a mode of the timer's widget.)
+        if patch.get("type").is_some_and(|kind| kind == "stopwatch") {
+            patch.entry("mode").or_insert_with(|| json!("stopwatch"));
+        }
         let raw_id = str_arg(args, &["id", "widget_id"]).map(String::from);
         // A request with no type is about a widget that is there ("pause the timer").
         let existing = raw_id
@@ -2246,6 +2252,10 @@ mod tests {
         assert_eq!(e.close_cards(), 1);
         assert!(e.widget("tea").is_none());
         assert!(e.widget("coffee").is_some());
+        // "The timer" is the one that counts down, also beside a newer stopwatch.
+        assert_eq!(e.of_kind("timer").as_deref(), Some("coffee"));
+        e.create_or_update(&json!({"type": "stopwatch", "title": "Run"})).unwrap();
+        assert_eq!((e.of_kind("timer").as_deref(), e.of_kind("stopwatch").as_deref()), (Some("coffee"), Some("run")));
     }
 
     #[test]

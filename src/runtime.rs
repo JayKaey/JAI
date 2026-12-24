@@ -24,6 +24,21 @@ use tokio::sync::watch;
 use tracing::{info, warn};
 
 const MAX_RESTARTS: u32 = 5;
+/// A crash this long after the last begins a new row.
+const CRASHES_APART: Duration = Duration::from_secs(600);
+
+/// The engine's crashes in a row: how many, and when the last was.
+#[derive(Default)]
+struct Crashes(u32, Option<Instant>);
+
+impl Crashes {
+    /// One more: whether it is started again.
+    fn again(&mut self, now: Instant) -> bool {
+        let row = if self.1.is_some_and(|last| now - last < CRASHES_APART) { self.0 } else { 0 };
+        *self = Self(row + 1, Some(now));
+        self.0 <= MAX_RESTARTS
+    }
+}
 /// The prompt a request continues (its `id_slot`): which order a sentence is (`examples`), …
 pub const SLOT_ROUTE: u32 = 0;
 /// … the conversation, …
@@ -245,13 +260,18 @@ impl LlmRuntime {
         };
         let started = Instant::now();
         self.set_status(Phase::Starting, "starting the built-in engine…");
-        if let Err(e) = self.launch(&engine).await {
-            warn!("[LLM] Built-in engine failed: {e}");
-            self.set_status(Phase::Unavailable, format!("built-in engine failed: {e}"));
-            return;
+        match self.launch(&engine).await {
+            Ok(()) => {
+                info!("[LLM] Built-in engine running at {} with '{}' ({} ms)", self.url, model_file(&self.model()), started.elapsed().as_millis());
+                self.set_status(Phase::Ready, self.ready_detail());
+            }
+            // (Looked after all the same: a reboot may bring it up later.)
+            Err(e) => {
+                warn!("[LLM] Built-in engine failed: {e}");
+                self.end_engine();
+                self.set_status(Phase::Unavailable, format!("built-in engine failed: {e}"));
+            }
         }
-        info!("[LLM] Built-in engine running at {} with '{}' ({} ms)", self.url, model_file(&self.model()), started.elapsed().as_millis());
-        self.set_status(Phase::Ready, self.ready_detail());
         self.watchdog(&engine).await;
     }
 
@@ -274,15 +294,24 @@ impl LlmRuntime {
         self.wait_healthy(self.profile.load_window).await
     }
 
+    /// Ends the engine, if one is there.
+    fn end_engine(&self) -> bool {
+        let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() else { return false };
+        let _ = child.kill();
+        let _ = child.wait();
+        true
+    }
+
     /// Restarts the engine if it stops unexpectedly (out of memory, a crash).
     async fn watchdog(&self, engine: &Path) {
-        let mut restarts = 0;
+        let mut crashes = Crashes::default();
         loop {
             tokio::time::sleep(Duration::from_secs(2)).await;
             if self.stopping.load(Ordering::Acquire) {
                 return;
             }
             if self.restarting.load(Ordering::Acquire) {
+                crashes = Crashes::default();
                 continue;
             }
             let Some(exit) = self.exit_status() else { continue };
@@ -290,17 +319,23 @@ impl LlmRuntime {
             if self.stopping.load(Ordering::Acquire) {
                 return;
             }
-            restarts += 1;
-            if restarts > MAX_RESTARTS {
+            if !crashes.again(Instant::now()) {
                 warn!("[LLM] The built-in engine keeps stopping ({exit}); giving up. See {}", self.log_path.display());
+                self.end_engine();
                 self.set_status(Phase::Unavailable, format!("the engine keeps stopping ({exit})"));
-                return;
+                continue;
             }
-            warn!("[LLM] The built-in engine stopped unexpectedly ({exit}); restarting it ({restarts}/{MAX_RESTARTS}).");
+            warn!("[LLM] The built-in engine stopped unexpectedly ({exit}); restarting it ({}/{MAX_RESTARTS}).", crashes.0);
             self.set_status(Phase::Starting, "restarting the built-in engine…");
             match self.launch(engine).await {
                 Ok(()) => self.set_status(Phase::Ready, self.ready_detail()),
-                Err(e) => warn!("[LLM] Restart failed: {e}"),
+                Err(e) => {
+                    warn!("[LLM] Restart failed: {e}");
+                    // (One that never answered is still there: ended, so that the next look finds it.)
+                    if let Some(child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).as_mut() {
+                        let _ = child.kill();
+                    }
+                }
             }
         }
     }
@@ -478,10 +513,7 @@ impl LlmRuntime {
         if self.restarting.swap(true, Ordering::AcqRel) {
             return Err("the engine is already restarting".into());
         }
-        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = child.kill();
-            let _ = child.wait();
-        }
+        self.end_engine();
         self.set_status(Phase::Starting, "rebooting the built-in engine…");
         let result = self.launch(&engine).await;
         match &result {
@@ -501,9 +533,7 @@ impl LlmRuntime {
     /// Stops the engine (also happens automatically when JAI exits).
     pub fn shutdown(&self) {
         self.stopping.store(true, Ordering::Release);
-        if let Some(mut child) = self.child.lock().unwrap_or_else(|e| e.into_inner()).take() {
-            let _ = child.kill();
-            let _ = child.wait();
+        if self.end_engine() {
             info!("[LLM] Language engine stopped.");
         }
     }
@@ -682,6 +712,14 @@ mod tests {
         // (The S21 FE as it reports itself, then what 4, 8 and 12 GB phones report.)
         assert!(phone_lacks_room(5_493_784 * 1024) && phone_lacks_room(3_800_000_000));
         assert!(!phone_lacks_room(7_700_000 * 1024) && !phone_lacks_room(11_500_000 * 1024));
+    }
+
+    #[test]
+    fn he_gives_up_on_crashes_in_a_row_and_not_on_one_now_and_then() {
+        let (start, mut crashes) = (Instant::now(), Crashes::default());
+        assert!((0..20).all(|k| crashes.again(start + CRASHES_APART * k)), "one in ten minutes is no row");
+        let mut crashes = Crashes::default();
+        assert_eq!((0..7).map(|k| crashes.again(start + Duration::from_secs(30) * k)).collect::<Vec<_>>(), [true, true, true, true, true, false, false]);
     }
 
     /// A model is named by where it is fetched from, and kept under its file's name; nothing

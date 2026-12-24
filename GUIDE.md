@@ -1428,7 +1428,10 @@ arduino-cli lib install --no-deps --no-overwrite "Adafruit NeoPixel" "Adafruit_V
 
 "Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
 he changed of his own, for ten minutes after it: a volume, a window or widget of his that opened
-or closed, the look and layout of the HUD, the music he stopped or skipped, a file he edited. One step, the latest; a second "undo that" finds nothing rather than redoing. Nothing of
+or closed, the look and layout of the HUD (what you have set by hand since stays), the music he
+stopped or skipped, a file he edited. One step, the latest; a second "undo that" finds nothing
+rather than redoing. An order you put off that fell due while the PC slept or he was off is not
+carried out late: he tells you of it. Nothing of
 anybody else's (another program's window, a sent message) comes back this way. "What did you just
 do?" tells his last actions as they went, and "what's new?" what this build does that the last one
 did not.
@@ -2578,6 +2581,12 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
 
 ## Reminders, habits and your day
 
+- **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
+  "wake me tomorrow at quarter to 8 with playlist Morning", "weck mich jeden Werktag um halb sieben".
+  Without a day it rings the next time the clock shows that time. With a playlist the music fades
+  in and the morning briefing follows. "Snooze" brings it back in nine minutes with its music and
+  what it was for. "Turn off the alarm" ends the one that rings; said at any other time it cancels
+  them all.
 - **Recurring reminders.** "Every weekday at 7 remind me to take my vitamins", "remind me every
   Monday at 18:00 to put the bins out", "erinnere mich jeden Montag um 18 Uhr an die Mülltonne".
   Every day, weekdays, weekends or named weekdays. "What are my recurring reminders" lists them;

@@ -1408,7 +1408,7 @@ async fn understood(app: &Jai, spoken: &[(&'static str, Vec<(&'static str, Strin
 const WAKE_WORDS: [&str; 10] = ["JAI", "Hey JAI", "JAI, what time is it?", "JAI, open Spotify", "JAI, are you there?", "Okay JAI, play some music", "JAI!", "JAI, show me your core", "JAI, wake up", "JAI, close the board"];
 
 async fn matrix_d(app: &Jai, run: usize) {
-    use crate::listening_lock::{apply, is_locked, state, verdict as heard, ListeningLockState, LockCommand, Verdict};
+    use crate::listening_lock::{apply, is_locked, verdict as heard, LockCommand, Verdict};
     // ---- JAI on every monitor and across all of them ----
     let monitors = crate::monitors::list();
     if monitors.is_empty() {
@@ -1519,10 +1519,7 @@ async fn matrix_d(app: &Jai, run: usize) {
         let result = match Jai::admit("Stop listening for 1 minute.") {
             crate::app::Admission::Privacy(cmd @ LockCommand::Pause(length)) => {
                 apply(cmd);
-                let until = match state() {
-                    ListeningLockState::PausedUntil(until) => until.saturating_duration_since(Instant::now()).as_secs_f64(),
-                    _ => 0.0,
-                };
+                let until = crate::listening_lock::remaining().map_or(0.0, |left| left.as_secs_f64());
                 let ignored = WAKE_WORDS.iter().all(|say| heard(say, true) == Verdict::Ignored);
                 apply(LockCommand::Resume);
                 if length != Duration::from_secs(60) || !(58.0..=60.5).contains(&until) {

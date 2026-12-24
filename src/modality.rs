@@ -355,14 +355,6 @@ impl ModalityStore {
 
     /// Stores and broadcasts a new mode. Returns false when nothing changed.
     pub fn set(&self, mode: VoiceResponseMode) -> bool {
-        {
-            let mut current = self.mode.write().unwrap_or_else(|e| e.into_inner());
-            if *current == mode {
-                return false;
-            }
-            *current = mode.clone();
-        }
-        info!("[MODE] Voice response mode → {}", mode.display());
         if let Some(conn) = &self.conn {
             let raw = serde_json::to_string(&mode).unwrap_or_default();
             if let Err(e) = conn.lock().unwrap_or_else(|e| e.into_inner()).execute(
@@ -373,6 +365,19 @@ impl ModalityStore {
                 warn!("[MODE] Could not persist the voice response mode: {e}");
             }
         }
+        self.set_for_now(mode)
+    }
+
+    /// A mode for a while (a focus session): not stored, so a restart comes back to his own.
+    pub fn set_for_now(&self, mode: VoiceResponseMode) -> bool {
+        {
+            let mut current = self.mode.write().unwrap_or_else(|e| e.into_inner());
+            if *current == mode {
+                return false;
+            }
+            *current = mode.clone();
+        }
+        info!("[MODE] Voice response mode → {}", mode.display());
         self.changes.send_replace(mode);
         true
     }
@@ -489,6 +494,16 @@ mod tests {
         assert_eq!(p("Stop talking"), None, "a bare stop only silences the current reply");
         assert_eq!(p("Can you only write the summary into a widget"), None);
         assert_eq!(p("What do you think about text editors?"), None);
+    }
+
+    #[test]
+    fn a_mode_for_a_while_does_not_outlive_a_restart() {
+        let path = std::env::temp_dir().join(format!("jai-mode-{}.db", uuid::Uuid::new_v4()));
+        let store = ModalityStore::open(&path).unwrap();
+        assert!(store.set(VoiceResponseMode::AlwaysSpeak) && store.set_for_now(VoiceResponseMode::TextOnly));
+        assert_eq!(store.get(), VoiceResponseMode::TextOnly);
+        assert_eq!(ModalityStore::open(&path).unwrap().get(), VoiceResponseMode::AlwaysSpeak);
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]

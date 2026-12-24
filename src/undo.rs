@@ -22,8 +22,9 @@ pub const FRESH: Duration = Duration::from_secs(10 * 60);
 pub struct Step {
     /// Said once it is done: "the volume is back as it was".
     pub done: &'static str,
-    /// The interface as it was before the change.
+    /// The interface as it was before the change, and as the change made it.
     pub interface: Option<InterfaceSettings>,
+    pub made: Option<InterfaceSettings>,
     /// His windows and widgets the change closed, as they stood.
     pub windows: Vec<NativeWindowSpec>,
     pub widgets: Vec<DynamicWidgetSpec>,
@@ -33,7 +34,7 @@ pub struct Step {
 
 impl Step {
     fn empty() -> Self {
-        Step { done: "", interface: None, windows: Vec::new(), widgets: Vec::new(), calls: Vec::new() }
+        Step { done: "", interface: None, made: None, windows: Vec::new(), widgets: Vec::new(), calls: Vec::new() }
     }
 
     pub fn takes_something_back(&self) -> bool {
@@ -63,15 +64,18 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
 /// The interface with what a change made of it put back as it `was`, wherever it still is as
 /// the change `made` it (what Sir changed since stays his). None: nothing of it is left to put back.
 pub fn interface_back(was: &InterfaceSettings, made: &InterfaceSettings, now: &InterfaceSettings) -> Option<InterfaceSettings> {
-    let (Ok(Value::Object(was)), Ok(Value::Object(made)), Ok(Value::Object(mut back))) = (serde_json::to_value(was), serde_json::to_value(made), serde_json::to_value(now)) else { return None };
+    let (Ok(Value::Object(old)), Ok(Value::Object(new)), Ok(Value::Object(mut back))) = (serde_json::to_value(was), serde_json::to_value(made), serde_json::to_value(now)) else { return None };
     let mut changed = false;
-    for (key, value) in was {
-        if made.get(&key) != Some(&value) && back.get(&key) == made.get(&key) {
+    for (key, value) in old {
+        if new.get(&key) != Some(&value) && back.get(&key) == new.get(&key) {
             back.insert(key, value);
             changed = true;
         }
     }
-    changed.then(|| serde_json::from_value(Value::Object(back)).ok()).flatten()
+    // (Not among the saved ones: whether the emblem stands aside.)
+    let orb_aside = if made.orb_aside == now.orb_aside { was.orb_aside } else { now.orb_aside };
+    changed |= orb_aside != now.orb_aside;
+    changed.then(|| serde_json::from_value(Value::Object(back)).ok()).flatten().map(|back: InterfaceSettings| InterfaceSettings { orb_aside, ..back })
 }
 
 /// What JAI looked like around a call: enough to see what it changed of his own.
@@ -168,7 +172,7 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
         } else {
             "the interface is as it was"
         };
-        step.interface = Some(was.clone());
+        (step.interface, step.made) = (Some(was.clone()), Some(is.clone()));
     }
     // What the window shows but the settings do not hold.
     if tool == "configure_interface" {
@@ -561,6 +565,9 @@ mod tests {
         now.hud_palette = "mono".to_string();
         now.opacity = was.opacity;
         assert!(interface_back(&was, &made, &now).is_none(), "nothing of it is left");
+        // The emblem stands aside, which is not saved: called back all the same.
+        let aside = InterfaceSettings { orb_aside: true, ..was.clone() };
+        assert_eq!(interface_back(&was, &aside, &aside), Some(was.clone()));
     }
 
     #[test]

@@ -226,9 +226,16 @@ fn code_tod(code: i64) -> NaiveTime {
     NaiveTime::from_hms_opt(mins / 60 % 24, mins % 60, 0).unwrap_or_default()
 }
 
-static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?:(?:every|each|jeden|jede)\s+(?P<days>[a-zäöüß]+(?:\s*(?:,|and|und|&)\s*[a-zäöüß]+)*)|(?P<d2>daily|täglich|taeglich|werktags|wochentags|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))\s+(?:at|um|gegen)\s+(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?\s*(?P<ampm>a\.?m\.?|p\.?m\.?|uhr|o'?clock)?")
-});
+const DAYS: &str = r"\b(?:(?:every|each|jeden|jede)\s+(?P<days>[a-zäöüß]+(?:\s*(?:,|and|und|&)\s*[a-zäöüß]+)*)|(?:on\s+)?(?P<d2>daily|weekdays|weekends|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays|täglich|taeglich|werktags|wochentags|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))";
+static REPEAT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{DAYS}\s+(?:at|um|gegen)\s+(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?\s*(?P<ampm>a\.?m\.?|p\.?m\.?|uhr|o'?clock)?")));
+
+/// The days of an alarm that repeats: "every weekday", "jeden Samstag", "every morning", "daily".
+pub fn days_said(lower: &str) -> Option<u8> {
+    static SAID: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{DAYS}\b")));
+    let c = SAID.captures(lower)?;
+    let days = c.name("days").or(c.name("d2"))?.as_str();
+    if matches!(days, "morning" | "evening" | "night" | "morgen" | "abend" | "nacht") { Some(127) } else { days_mask(days) }
+}
 
 /// "every weekday at 7 remind me to take my vitamins": (days, time of day, what). None when it
 /// repeats nothing or says no time.
@@ -672,7 +679,13 @@ impl ReminderStore {
                     now + ChronoDuration::seconds((mins * 60.0).round().max(1.0) as i64)
                 } else if let Some(when) = crate::tools::str_arg(args, &["at", "when", "time"]) {
                     let spec = if when.chars().next().is_some_and(|c| c.is_ascii_digit()) { format!("at {when}") } else { when.to_string() };
-                    parse_when(&spec, now).map(|(d, _)| d).ok_or_else(|| format!("I could not understand the time '{when}'."))?
+                    // ("2026-12-25T09:00", "24.12. 18:00", "tomorrow 9:00": a date is read as one.)
+                    let as_date = || {
+                        let (at, _) = crate::pim::parse_datetime(when, now.naive_local()).filter(|(_, timed)| *timed)?;
+                        Local.from_local_datetime(&at).earliest().filter(|at| *at > now)
+                    };
+                    let dated = when.matches(['-', '.']).count() > 1;
+                    dated.then(as_date).flatten().or_else(|| parse_when(&spec, now).map(|(d, _)| d)).or_else(as_date).ok_or_else(|| format!("I could not understand the time '{when}'."))?
                 } else {
                     parse_when(text, now).map(|(d, _)| d).ok_or("reminders(set) needs 'in_minutes' or 'at'.")?
                 };
@@ -828,6 +841,8 @@ mod tests {
         let (mask, tod, what) = parse_repeating("remind me to put the bins out every Monday at 18:00").unwrap();
         assert_eq!((mask, tod.hour(), what.as_str()), (1, 18, "put the bins out"));
         assert_eq!(parse_repeating("every day at 9 remind me to stretch").map(|r| (r.0, r.1.hour())), Some((127, 9)));
+        assert_eq!(parse_repeating("On weekdays at 7 remind me to take my vitamins"), Some((31, NaiveTime::from_hms_opt(7, 0, 0).unwrap(), "take my vitamins".to_string())));
+        assert_eq!([days_said("every weekday"), days_said("jeden samstag und sonntag"), days_said("every morning"), days_said("on fridays"), days_said("every second tuesday"), days_said("on friday")], [Some(31), Some(96), Some(127), Some(16), None, None]);
         assert_eq!(parse_repeating("remind me every Monday and Thursday at 6:30 pm to water the plants").map(|r| (r.0, r.1.hour(), r.1.minute())), Some((9, 18, 30)));
         assert_eq!(parse_repeating("every weekend at 10 am remind me to call Mum").map(|r| (r.0, r.1.hour())), Some((96, 10)));
         let (mask, tod, what) = parse_repeating("Erinnere mich jeden Montag um 18 Uhr an die Mülltonne").unwrap();
@@ -927,6 +942,16 @@ mod tests {
         assert_eq!(store.cancel("cat").len(), 1);
         assert_eq!(store.cancel("all").len(), 1);
         assert!(store.list().is_empty());
+        // A time with its date is that day, not the next clock time in it.
+        let day = Local::now().date_naive() + ChronoDuration::days(3);
+        for when in [format!("{}T09:00", day.format("%Y-%m-%d")), format!("{} 9:00", day.format("%d.%m.%Y")), format!("{} at 9am", day.format("%Y-%m-%d"))] {
+            store.tool(&json!({"action": "set", "text": "the dentist", "at": when})).unwrap();
+            assert_eq!(store.list()[0].due().naive_local(), day.and_hms_opt(9, 0, 0).unwrap(), "{when}");
+            store.cancel("all");
+        }
+        store.tool(&json!({"action": "set", "text": "the dentist", "at": "tomorrow 9:00"})).unwrap();
+        assert_eq!(store.list()[0].due().naive_local(), (Local::now().date_naive() + ChronoDuration::days(1)).and_hms_opt(9, 0, 0).unwrap());
+        store.cancel("all");
         assert_eq!(spoken_in(at(10, 0) + ChronoDuration::seconds(5430), at(10, 0)), "1 hour and 30 minutes");
         assert_eq!(spoken_in(at(10, 1), at(10, 0) + ChronoDuration::milliseconds(1100)), "1 minute");
         assert_eq!(spoken_duration(10), "10 seconds");

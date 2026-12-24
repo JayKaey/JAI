@@ -909,7 +909,41 @@ fn light_of(word: &str, rgb: [u8; 3]) -> String {
 
 pub fn configure(current: &InterfaceSettings, args: &Value) -> Result<Configured, String> {
     let reset = bool_arg(args, "reset") == Some(true);
-    let mut s = if reset { InterfaceSettings::default() } else { current.clone() };
+    // (A look put back is a look: whom he obeys, what he may see and hear, how he speaks to Sir and
+    // when he keeps quiet, the party's settings and Sir's own backgrounds stay as they are.)
+    let kept = current.clone();
+    let mut s = if reset {
+        InterfaceSettings {
+            voice_lock: kept.voice_lock,
+            screen_sense: kept.screen_sense,
+            start_muted: kept.start_muted,
+            address: kept.address,
+            brief_confirmations: kept.brief_confirmations,
+            sound_cues: kept.sound_cues,
+            startup_sequence: kept.startup_sequence,
+            night_mode: kept.night_mode,
+            quiet_from: kept.quiet_from,
+            quiet_until: kept.quiet_until,
+            late_night_hour: kept.late_night_hour,
+            lyrics: kept.lyrics,
+            subtitles: kept.subtitles,
+            subtitles_translate: kept.subtitles_translate,
+            party_style: kept.party_style,
+            party_colours: kept.party_colours,
+            party_effects: kept.party_effects,
+            party_hero: kept.party_hero,
+            party_fairy: kept.party_fairy,
+            bg_mode: kept.bg_mode,
+            bg_media: kept.bg_media,
+            bg_interval: kept.bg_interval,
+            bg_sound: kept.bg_sound,
+            bg_dim: kept.bg_dim,
+            plasma_colours: kept.plasma_colours,
+            ..InterfaceSettings::default()
+        }
+    } else {
+        kept
+    };
     let mut done: Vec<String> = Vec::new();
     let mut failed: Vec<String> = Vec::new();
     if reset {
@@ -1876,8 +1910,10 @@ mod tests {
         let s = apply(json!({"always_on_top": true, "title": "  F.R.I.D.A.Y.  "}));
         assert!(s.always_on_top);
         assert_eq!(s.title, "F.R.I.D.A.Y.");
-        let s = configure(&s, &json!({"reset": true})).unwrap().settings;
-        assert_eq!(s, InterfaceSettings::default());
+        // The look goes back, and nothing but the look.
+        let mine = InterfaceSettings { voice_lock: false, screen_sense: false, address: Some("Boss".into()), quiet_from: 23, party_style: "neon".into(), ..InterfaceSettings::default() };
+        let s = configure(&InterfaceSettings { scale: 1.4, opacity: 60, hud_palette: "mono".into(), title: s.title, ..mine.clone() }, &json!({"reset": true})).unwrap().settings;
+        assert_eq!(s, mine);
     }
 
     #[test]

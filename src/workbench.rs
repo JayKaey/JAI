@@ -111,19 +111,26 @@ impl Workbench {
         });
         let bench = self.clone();
         tokio::spawn(async move {
-            let mut seen = copy_stamp().await;
+            // (`None`: what the clipboard holds is not his to keep. It was there before he was, or
+            // was copied while the history was paused.)
+            let mut seen = None;
             let mut tick = tokio::time::interval(Duration::from_millis(1200));
             loop {
                 tick.tick().await;
-                let now = copy_stamp().await;
-                if now == seen || bench.clips.paused() {
-                    seen = now;
+                if bench.clips.paused() {
+                    seen = None;
                     continue;
                 }
-                seen = now;
-                if let Ok(text) = crate::clipboard::read().await {
+                let now = copy_stamp().await;
+                let new = seen.as_ref().is_some_and(|before| *before != now);
+                #[cfg(windows)]
+                let text = if new { crate::clipboard::read().await.ok() } else { None };
+                #[cfg(not(windows))]
+                let text = new.then_some(&now);
+                if let Some(text) = text {
                     bench.clips.note(&text);
                 }
+                seen = Some(now);
             }
         });
         let bench = self.clone();

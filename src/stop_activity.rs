@@ -148,7 +148,7 @@ fn side_of(tool: &str, args: &Value) -> Option<Side> {
         crate::youtube::TOOL => matches!(action, "play" | "resume" | "next" | "previous" | "another").then_some(Side::Media),
         crate::party_lyrics::TOOL => (action != "stop" && args.get("effects").is_none()).then_some(Side::Jai),
         crate::focus_sounds::TOOL | crate::tones::TOOL | crate::voice_memos::TOOL => matches!(action, "play" | "start" | "morse" | "metronome" | "rounds" | "").then_some(Side::Jai),
-        "control_music" => matches!(action, "play" | "play_from_playlist" | "pick_music" | "resume" | "next_track" | "previous_track" | "welcome_home").then_some(Side::Media),
+        "control_music" => matches!(action, "play" | "start" | "shuffle" | "play_from_playlist" | "play_playlist" | "play_song" | "play_track" | "play_artist" | "play_album" | "pick_music" | "resume" | "next_track" | "previous_track" | "welcome_home").then_some(Side::Media),
         "media_and_volume_control" => matches!(action, "play_pause" | "next_track" | "prev_track").then_some(Side::Media),
         _ => None,
     }
@@ -411,6 +411,7 @@ mod tests {
         assert_eq!(side_of(crate::party_lyrics::TOOL, &json!({})), Some(Side::Jai));
         assert_eq!(side_of(crate::party_lyrics::TOOL, &json!({"action": "stop"})), None);
         assert_eq!(side_of("control_music", &json!({"action": "play", "query": "x"})), Some(Side::Media));
+        assert_eq!(side_of("control_music", &json!({"action": "shuffle", "playlist_name": "x"})), Some(Side::Media));
         assert_eq!(side_of("control_music", &json!({"action": "stop_all"})), None);
         assert_eq!(side_of(crate::focus_sounds::TOOL, &json!({"action": "play", "kind": "rain"})), Some(Side::Jai));
         assert_eq!(side_of("open_application", &json!({"app_name": "discord"})), None);

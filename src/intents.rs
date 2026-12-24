@@ -405,9 +405,9 @@ pub fn orb_mode_command(text: &str) -> Option<Value> {
             args.insert("opacity".into(), json!(value.clamp(0.15, 1.0)));
         }
     } else if s.contains("more transparent") || s.contains("transparenter") {
-        args.insert("opacity".into(), json!("-0.15"));
+        args.insert("opacity".into(), json!("-15"));
     } else if s.contains("less transparent") || s.contains("more opaque") {
-        args.insert("opacity".into(), json!("+0.15"));
+        args.insert("opacity".into(), json!("+15"));
     }
     // Size words only with the orb in orb mode ("make the orb bigger" in the HUD is the layout's).
     if args.is_empty() {
@@ -3931,7 +3931,10 @@ fn interface_command(s: &str) -> Option<Value> {
         return Some(json!({ "always_on_top": true }));
     }
     if HUD_RESET.is_match(s) {
-        return Some(json!({ "reset": true }));
+        // ("Reset the colours": the theme alone, not the size and the layout with it.)
+        let has = |words: &[&str]| words.iter().any(|word| s.contains(word));
+        let colours = has(&["colour", "color", "theme", "farben"]) && !has(&["everything", "alles", "layout", "look", "settings", "einstellungen"]);
+        return Some(if colours { json!({ "theme": "default" }) } else { json!({ "reset": true }) });
     }
     // "Open the interface settings": the HUD's own settings window.
     if HUD_SETTINGS.is_match(s) {
@@ -4819,7 +4822,11 @@ fn music_command(s: &str) -> Option<Intent> {
         return music(json!({ "action": "toggle" }));
     }
     if PAUSE_MUSIC.is_match(s) {
-        return music(json!({ "action": "pause" }));
+        // ("Pause Spotify" is Spotify, whatever else plays.)
+        return music(match ["spotify", "sonora"].into_iter().find(|player| s.contains(player)) {
+            Some(player) => json!({ "action": "pause", "player_preference": player }),
+            None => json!({ "action": "pause" }),
+        });
     }
     if RESUME_MUSIC.is_match(s) {
         return music(json!({ "action": "resume" }));
@@ -7644,6 +7651,9 @@ mod tests {
         assert_eq!(hud("A bit lighter"), Some(json!({"theme": "light"})));
         for text in ["Change the interface back to default", "Change it back to those default", "back to the defaults", "Reset the interface", "Stell alles wieder auf Standard"] {
             assert_eq!(hud(text), Some(json!({"reset": true})), "{text}");
+        }
+        for text in ["Reset the colours", "reset your theme", "Change the colors back to normal", "Farben zurücksetzen"] {
+            assert_eq!(hud(text), Some(json!({"theme": "default"})), "{text}");
         }
         // A bare "close" closes what is up (`close_alone`); quitting needs JAI named.
         assert!(tool("Yeah, close.").is_some_and(|(n, _)| n != "shutdown_jai"));

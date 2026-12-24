@@ -831,7 +831,13 @@ impl Jai {
                     app.emit(HudEvent::Transcript { text: order.clone(), language: "text".into(), source: "chat".into(), wake_word: None, stt_ms: 0, audio_ms: 0 });
                     app.dispatch_turn(order, Instant::now(), 0, InputSource::TextGui);
                 }
-                for order in crate::later::fall_due(chrono::Local::now()) {
+                let (due, missed) = crate::later::fall_due(chrono::Local::now());
+                if let Some(line) = missed {
+                    info!("[LATER] {line}");
+                    crate::hud_notify::record(&line, false);
+                    app.speak_when_free(line, Trigger::System);
+                }
+                for order in due {
                     app.run_put_off(order).await;
                 }
                 // … and what was to last a while ("make the HUD red for an hour") goes back.
@@ -1953,26 +1959,6 @@ impl Jai {
             self.rest_state();
             return;
         }
-        // "Heard: … – do it?" stands on the HUD and Sir says yes: the offered order is his.
-        if !lifecycle::is_sleeping() {
-            if let Some(order) = crate::hud_lines::accept_by_voice(&transcript.text) {
-                info!("[WAKE] Sir confirmed the order on offer: '{order}'");
-                crate::hud_lines::settled(&order);
-                self.emit(HudEvent::Transcript { text: order.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("confirmed".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
-                self.dispatch_turn(order, Instant::now(), transcript.stt_ms, InputSource::Voice);
-                return;
-            }
-            // He asked "Did you mean …?" (`ask_first`) or offers the orders he does know
-            // (`did_you_mean`), and Sir answers ("yes", "no", "the second one"): the answer is
-            // his to hear, with or without his name in it.
-            if crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text) {
-                info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
-                crate::hud_lines::settled(&transcript.text);
-                self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("answer".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
-                self.dispatch_turn(transcript.text.clone(), Instant::now(), transcript.stt_ms, InputSource::Voice);
-                return;
-            }
-        }
         let c = &self.inner.controls;
         let homecoming = crate::ears::is_homecoming_phrase(&transcript.text);
         // Sleep mode: nothing but "wake up" gets through.
@@ -2008,9 +1994,28 @@ impl Jai {
                 tokio::spawn(async move { crate::kit_notes::heard(&tools, crate::sound_sense::Sound::SomeoneElse).await });
             }
         }
-        // The words a protocol waits for after a clap or whatever set it off: no order of their
-        // own, in his voice alone while it is locked to his.
+        // In his voice alone while it is locked to his. (A word as short as "yes" is too short to
+        // tell by, his own as well: it is taken.)
         let his = !lock_on || speech_ms < crate::speaker_id::SHORT_MS || judged.is_none_or(|j| j.his);
+        // "Heard: … – do it?" stands on the HUD and Sir says yes: the offered order is his.
+        if let Some(order) = his.then(|| crate::hud_lines::accept_by_voice(&transcript.text)).flatten() {
+            info!("[WAKE] Sir confirmed the order on offer: '{order}'");
+            crate::hud_lines::settled(&order);
+            self.emit(HudEvent::Transcript { text: order.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("confirmed".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
+            self.dispatch_turn(order, Instant::now(), transcript.stt_ms, InputSource::Voice);
+            return;
+        }
+        // He asked "Did you mean …?" (`ask_first`) or offers the orders he does know
+        // (`did_you_mean`), and Sir answers ("yes", "no", "the second one"): the answer is
+        // his to hear, with or without his name in it.
+        if his && (crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text)) {
+            info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
+            crate::hud_lines::settled(&transcript.text);
+            self.emit(HudEvent::Transcript { text: transcript.text.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("answer".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
+            self.dispatch_turn(transcript.text.clone(), Instant::now(), transcript.stt_ms, InputSource::Voice);
+            return;
+        }
+        // The words a protocol waits for after a clap or whatever set it off: no order of their own.
         if his && crate::conditions::said_next(&transcript.text, u.ended_at) {
             info!("[PROTOCOL] The words one waits for: '{}'", transcript.text);
             crate::hud_lines::settled(&transcript.text);

@@ -40,6 +40,8 @@ pub struct Alarm {
 static RINGING: AtomicBool = AtomicBool::new(false);
 /// The ringing one was snoozed: it says nothing now, it rings again soon.
 static SNOOZED: AtomicBool = AtomicBool::new(false);
+/// What the one that rang last is for, and its music: a snoozed one keeps them.
+static RANG: Mutex<(String, Option<String>)> = Mutex::new((String::new(), None));
 /// How long an alarm rings when nobody stops it.
 const RINGS_FOR: Duration = Duration::from_secs(150);
 /// "Snooze": how long until it rings again.
@@ -79,18 +81,26 @@ pub struct AlarmClock {
     conn: Arc<Mutex<Connection>>,
 }
 
-/// The next day the alarm applies to (today when the time is still ahead).
+/// The next day the alarm applies to (today when the time is still ahead): one of the days
+/// `repeat` names ("weekdays", "every Saturday"), any day where it names none ("once").
 pub fn next_date(wake: NaiveTime, repeat: &str, now: NaiveDateTime) -> NaiveDate {
     let mut d = now.date();
     if d.and_time(wake) <= now + ChronoDuration::seconds(30) {
         d += ChronoDuration::days(1);
     }
-    if repeat == "weekdays" {
-        while matches!(d.weekday(), Weekday::Sat | Weekday::Sun) {
-            d += ChronoDuration::days(1);
-        }
+    let days = crate::reminders::days_mask(repeat).unwrap_or(127);
+    while days >> d.weekday().num_days_from_monday() & 1 == 0 {
+        d += ChronoDuration::days(1);
     }
     d
+}
+
+/// The first day of an alarm set `now` for `day` ("tomorrow", "saturday", "2026-12-26"; empty:
+/// the next time the clock shows it).
+fn first_date(wake: NaiveTime, day: &str, repeat: &str, now: NaiveDateTime) -> NaiveDate {
+    // (From the last minute before that day; for today, from now.)
+    let from = crate::pim::parse_day(day, now.date()).filter(|day| *day > now.date()).map_or(now, |day| day.and_time(NaiveTime::MIN) - ChronoDuration::minutes(1));
+    next_date(wake, if repeat == "once" { day } else { repeat }, from)
 }
 
 /// The shifted wake time when the morning's first lessons are cancelled (None = keep it).
@@ -187,8 +197,8 @@ impl AlarmClock {
         ))
     }
 
-    fn add(&self, wake: NaiveTime, repeat: &str, adjust: bool, playlist: Option<&str>, label: &str) -> Result<Alarm, String> {
-        let date = next_date(wake, repeat, Local::now().naive_local());
+    fn add(&self, wake: NaiveTime, day: &str, repeat: &str, adjust: bool, playlist: Option<&str>, label: &str) -> Result<Alarm, String> {
+        let date = first_date(wake, day, repeat, Local::now().naive_local());
         let db = self.db();
         db.execute(
             "INSERT INTO smart_alarms (wake, repeat, adjust, playlist, date, label) VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
@@ -296,9 +306,11 @@ impl AlarmClock {
                 Ok(spoken(format!("Cancelled {n} alarm(s)."), if n == 0 { "There was no such alarm set, Sir.".to_string() } else { format!("{which}, Sir.") }))
             }
             "snooze" => {
-                SNOOZED.store(hush(), Ordering::Release);
+                let rang = hush();
+                SNOOZED.store(rang, Ordering::Release);
+                let (label, playlist) = if rang { RANG.lock().unwrap_or_else(|e| e.into_inner()).clone() } else { Default::default() };
                 let wake = minutes_from_now(SNOOZE_MIN as f64);
-                self.add(wake, "once", false, None, "")?;
+                self.add(wake, "", "once", false, playlist.as_deref(), &label)?;
                 Ok(spoken(format!("Snoozed until {}.", wake.format("%H:%M")), format!("{SNOOZE_MIN} more minutes, Sir.")))
             }
             "set" | "add" | "create" => {
@@ -308,16 +320,20 @@ impl AlarmClock {
                     None => parse_time(str_arg(args, &["wake_time", "time"]).ok_or("For what time, Sir?")?).ok_or("I didn't catch the time, Sir.")?,
                 };
                 let label = str_arg(args, &["label", "reason", "for"]).unwrap_or("").trim();
-                let repeat = match str_arg(args, &["repeat"]).unwrap_or("once").to_lowercase().as_str() {
-                    r if r.contains("week") || r.contains("school") => "weekdays",
-                    r if r.contains("daily") || r.contains("every") => "daily",
-                    _ => "once",
+                let said = str_arg(args, &["repeat"]).unwrap_or("once").to_lowercase();
+                let days = crate::reminders::days_mask(&said).or((said.contains("week") || said.contains("school")).then_some(31));
+                let repeat = match days {
+                    Some(127) => "daily".to_string(),
+                    Some(31) => "weekdays".to_string(),
+                    Some(days) => crate::reminders::repeat_label(days),
+                    None => "once".to_string(),
                 };
-                // (Only a wake-up waits for the timetable: an alarm at 7 pm or for something is kept.)
-                let morning = label.is_empty() && wake < NaiveTime::from_hms_opt(11, 0, 0).unwrap_or_default() && args.get("in_minutes").is_none();
+                // (Only a wake-up waits for the timetable: an alarm at 7 pm or for something is
+                // kept, and so is one for the weekend too.)
+                let morning = label.is_empty() && wake < NaiveTime::from_hms_opt(11, 0, 0).unwrap_or_default() && args.get("in_minutes").is_none() && days.is_none_or(|days| days & 96 == 0);
                 let adjust = crate::tools::bool_arg(args, "adjust_for_cancelled_classes").unwrap_or(true) && morning;
                 let playlist = str_arg(args, &["playlist_name", "playlist"]);
-                let a = self.add(wake, repeat, adjust, playlist, label)?;
+                let a = self.add(wake, &str_arg(args, &["day", "date"]).unwrap_or("").to_lowercase(), &repeat, adjust, playlist, label)?;
                 let when = if a.date == Local::now().date_naive() { "today".to_string() } else if a.date == Local::now().date_naive() + ChronoDuration::days(1) { "tomorrow".to_string() } else { a.date.format("%A").to_string() };
                 tools.stark.pulse(&["brain", "alarm", "webuntis"], false);
                 Ok(spoken(
@@ -331,8 +347,9 @@ impl AlarmClock {
                         if adjust { format!(", WebUntis checked {DAWN_CHECK_MIN} min before — cancelled first lessons move it later") } else { String::new() }
                     ),
                     format!(
-                        "Alarm set for {} {when}, Sir{}{}{}.",
+                        "Alarm set for {} {}, Sir{}{}{}.",
                         wake.format("%H:%M"),
+                        days.map_or_else(|| if when.starts_with('t') { when.clone() } else { format!("on {when}") }, crate::reminders::repeat_label),
                         if label.is_empty() { String::new() } else { format!(": {label}") },
                         playlist.map(|p| format!(", with {p}")).unwrap_or_default(),
                         if adjust { ". If your first lessons are cancelled, I'll let you sleep in" } else { "" }
@@ -367,6 +384,17 @@ async fn quiet_volume(level: f32) {
     let _ = crate::media::execute(crate::media::MediaAction::SetVolume((level * 100.0).round() as u8)).await;
 }
 
+/// Waits so many seconds while it rings; whether it still does.
+async fn rings_on(secs: u64) -> bool {
+    for _ in 0..secs * 4 {
+        if !ringing() {
+            return false;
+        }
+        tokio::time::sleep(Duration::from_millis(250)).await;
+    }
+    ringing()
+}
+
 /// The alarm tone again and again, until he stops it (`hush`) or it has rung `RINGS_FOR`;
 /// whether he snoozed it.
 async fn sound_until_stopped() -> bool {
@@ -385,6 +413,7 @@ async fn sound_until_stopped() -> bool {
 /// An alarm for something ("call mum", or at 7 pm): the tone until he stops it, then what it is
 /// for. A wake-up: music fading in (or the tone), then the greeting and the morning briefing.
 async fn ring(tools: ToolContext, a: Alarm) {
+    *RANG.lock().unwrap_or_else(|e| e.into_inner()) = (a.label.clone(), a.playlist.clone());
     // "Mute" before bed silenced every output: an alarm is heard all the same.
     if crate::audio_mixer::is_muted().await {
         let _ = crate::audio_mixer::set_master_mute(false).await;
@@ -416,30 +445,32 @@ async fn wake_up(tools: ToolContext, a: Alarm) {
         let out = Box::pin(tools.execute("control_music", &json!({ "action": "play", "playlist_name": p }))).await;
         music = out.success;
         if music {
+            // (It rings until the briefing has been read: "stop" and "turn off the alarm" mean it.)
+            SNOOZED.store(false, Ordering::Release);
+            RINGING.store(true, Ordering::Release);
             let steps = (settings.alarm_fade_secs.clamp(10, 900) / 5).max(1);
             for i in 1..=steps {
-                tokio::time::sleep(Duration::from_secs(5)).await;
+                if !rings_on(5).await {
+                    break;
+                }
                 quiet_volume(0.05 + (target - 0.05) * i as f32 / steps as f32).await;
             }
-        } else {
-            quiet_volume(target).await;
+            let _ = Box::pin(tools.execute("control_music", &json!({ "action": "pause" }))).await;
         }
+        quiet_volume(target).await;
     }
-    // (No music: the tone wakes him; snoozed, the greeting waits for the next ring.)
-    if !music && sound_until_stopped().await {
+    // (No music: the tone wakes him. Snoozed, the greeting waits for the next ring.)
+    let snoozed = if music { SNOOZED.swap(false, Ordering::AcqRel) } else { sound_until_stopped().await };
+    if snoozed {
         return;
     }
     let shift = if a.shifted.is_some_and(|s| s != a.wake) { format!(" I let you sleep in a little: {}.", a.reason) } else { String::new() };
     let greeting = format!("Good morning, Sir. It's {}.{shift}", a.effective().format("%H:%M"));
-    if music {
-        let _ = Box::pin(tools.execute("control_music", &json!({ "action": "pause" }))).await;
-    }
     let briefing = crate::briefing::executive(&tools, Some("morning")).await;
     let briefing = briefing.rsplit("\nSpoken: ").next().unwrap_or(&briefing).chars().take(900).collect::<String>();
     let _ = tools.stark.events.send(StarkEvent::Alert(format!("{greeting} {briefing}")));
-    if music {
-        // Back to the music once the briefing has been read.
-        tokio::time::sleep(Duration::from_secs(40)).await;
+    // Back to the music once the briefing has been read, unless he has stopped it.
+    if music && rings_on(40).await && hush() {
         let _ = Box::pin(tools.execute("control_music", &json!({ "action": "resume" }))).await;
     }
 }
@@ -447,14 +478,15 @@ async fn wake_up(tools: ToolContext, a: Alarm) {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "set_smart_morning_alarm",
-        "description": "Alarms: ring at wake_time (\"06:30\") or in_minutes from now, with a label for what it is for. A morning wake-up checks WebUntis 90 min before (adjust_for_cancelled_classes, default true) and moves later when the first lessons are cancelled; playlist_name fades in (e.g. JaysRock), then the morning briefing is read. Without music the alarm tone rings until Sir says stop. repeat once/weekdays/daily. action list, cancel (wake_time: only that one; while ringing: stops it), snooze.",
+        "description": "Alarms: ring at wake_time (\"06:30\") or in_minutes from now, with a label for what it is for. A morning wake-up checks WebUntis 90 min before (adjust_for_cancelled_classes, default true) and moves later when the first lessons are cancelled; playlist_name fades in (e.g. JaysRock), then the morning briefing is read. Without music the alarm tone rings until Sir says stop. day (\"tomorrow\", \"saturday\") for one time, repeat for weekdays/daily/every saturday. action list, cancel (wake_time: only that one; while ringing: stops it), snooze.",
         "parameters": {"type": "object", "properties": {
             "wake_time": {"type": "string"},
             "in_minutes": {"type": "number"},
             "label": {"type": "string"},
             "adjust_for_cancelled_classes": {"type": "boolean"},
             "playlist_name": {"type": "string"},
-            "repeat": {"type": "string", "enum": ["once", "weekdays", "daily"]},
+            "day": {"type": "string"},
+            "repeat": {"type": "string"},
             "action": {"type": "string", "enum": ["set", "list", "cancel", "snooze"]}
         }}
     }})
@@ -496,9 +528,24 @@ mod tests {
         let friday_night = NaiveDate::from_ymd_opt(2026, 10, 23).unwrap().and_hms_opt(22, 0, 0).unwrap();
         assert_eq!(next_date(wake, "weekdays", friday_night).weekday(), Weekday::Mon);
         let clock = AlarmClock::in_memory();
-        clock.add(wake, "once", true, Some("JaysRock"), "").unwrap();
+        clock.add(wake, "", "once", true, Some("JaysRock"), "").unwrap();
         assert_eq!(clock.list().len(), 1);
         assert_eq!(clock.cancel_all(), 1);
+    }
+
+    #[test]
+    fn an_alarm_rings_on_the_day_he_named() {
+        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        // (A Thursday, half past eight.)
+        let now = NaiveDate::from_ymd_opt(2026, 10, 22).unwrap().and_time(at(8, 30));
+        let first = |wake, day, repeat| first_date(wake, day, repeat, now).day();
+        assert_eq!([first(at(7, 0), "", "once"), first(at(9, 0), "", "once")], [23, 22]);
+        assert_eq!([first(at(9, 0), "tomorrow", "once"), first(at(7, 0), "saturday", "once"), first(at(7, 0), "samstag", "once")], [23, 24, 24]);
+        // ("On Thursday at 7", said on a Thursday after seven: in a week. At 9: today.)
+        assert_eq!([first(at(7, 0), "thursday", "once"), first(at(9, 0), "thursday", "once"), first(at(7, 0), "2026-10-30", "once")], [29, 22, 30]);
+        assert_eq!([first(at(7, 0), "", "every Saturday"), first(at(7, 0), "", "on weekends"), first(at(7, 0), "", "daily")], [24, 24, 23]);
+        let saturday = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap().and_time(at(7, 1));
+        assert_eq!([next_date(at(7, 0), "every Saturday", saturday).day(), next_date(at(7, 0), "on weekends", saturday).day(), next_date(at(7, 0), "weekdays", saturday).day()], [31, 25, 26]);
     }
 
     /// Sir, 2026-11-26: "JAI should be able to set alarms". One for 7 pm is no wake-up (no "good
@@ -507,9 +554,9 @@ mod tests {
     fn alarms_for_any_time_say_what_for_and_cancel_one_by_one() {
         let clock = AlarmClock::in_memory();
         let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
-        let morning = clock.add(at(6, 30), "weekdays", true, None, "").unwrap();
-        let evening = clock.add(at(19, 0), "once", false, None, "").unwrap();
-        let called = clock.add(at(7, 0), "once", false, None, "call mum").unwrap();
+        let morning = clock.add(at(6, 30), "", "weekdays", true, None, "").unwrap();
+        let evening = clock.add(at(19, 0), "", "once", false, None, "").unwrap();
+        let called = clock.add(at(7, 0), "", "once", false, None, "call mum").unwrap();
         assert!(wakes_him(&morning));
         assert!(!wakes_him(&evening), "7 pm is no wake-up");
         assert!(!wakes_him(&called), "an alarm for something is no wake-up, even at 7");

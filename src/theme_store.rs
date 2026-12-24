@@ -3,6 +3,7 @@
 //! saved one, "custom:#RRGGBB" for a bare colour. The colours themselves are `holo_theme`.
 
 use crate::holo_theme::{self, from_hsv, mix, to_hsv, Theme, CUSTOM_PREFIX, DEFAULT_PRESET, PRESETS};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, RwLock};
 
 /// Where saved themes live (next to JAI.exe); mirrored into the memory database.
@@ -84,11 +85,19 @@ pub fn custom_themes() -> Vec<CustomTheme> {
     CUSTOM.read().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
-/// A saved theme by name (any case, "my cyberpunk theme" → "Cyberpunk").
+/// A saved theme by name (any case), or by what it is about ("my cyberpunk theme" → "Cyberpunk",
+/// "the desk theme" → "My Desk").
 pub fn custom(name: &str) -> Option<CustomTheme> {
-    let key = name.trim().to_lowercase();
-    let key = key.trim_start_matches("my ").trim_end_matches(" theme").trim();
-    custom_themes().into_iter().find(|t| t.name.to_lowercase() == key)
+    let bare = |name: &str| name.trim_start_matches("my ").trim_end_matches(" theme").trim().to_string();
+    let (themes, name) = (CUSTOM.read().unwrap_or_else(|e| e.into_inner()), name.trim().to_lowercase());
+    themes.iter().find(|t| t.name.to_lowercase() == name).or_else(|| themes.iter().find(|t| bare(&t.name.to_lowercase()) == bare(&name))).cloned()
+}
+
+/// Grows with every theme that is saved: one saved anew under the name in use is shown at once.
+static SAVES: AtomicU64 = AtomicU64::new(0);
+
+pub fn saves() -> u64 {
+    SAVES.load(Ordering::Relaxed)
 }
 
 /// `base`, or "base 2", "base 3" …: a name no saved theme has yet. (A theme made without a name
@@ -110,6 +119,7 @@ pub fn save_custom(theme: CustomTheme) -> Result<(), String> {
         all.push(theme.clone());
         all.clone()
     };
+    SAVES.fetch_add(1, Ordering::Relaxed);
     let path = store_path();
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         std::fs::create_dir_all(dir).map_err(|e| format!("{}: {e}", dir.display()))?;
@@ -151,7 +161,9 @@ pub fn name_for(word: &str, colour: [u8; 3]) -> String {
 
 /// Fades to the theme `name` stands for; says whether anything changed.
 pub fn follow(name: &str) -> bool {
-    if holo_theme::active_name() == name {
+    static SEEN: AtomicU64 = AtomicU64::new(0);
+    let saves = saves();
+    if SEEN.swap(saves, Ordering::Relaxed) == saves && holo_theme::active_name() == name {
         return false;
     }
     holo_theme::show(name, resolve(name))
