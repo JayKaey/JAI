@@ -369,6 +369,10 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || name == "where_was_i"
         // ("Are you there?" wakes the board: that is the answer.)
         || (name == "hud_board" && args["action"] == "wake")
+        // ("What's in my downloads?": his folder is the answer.)
+        || (name == "open_application" && args["app_name"] == "downloads")
+        // ("How much space do I have left?": the window of his drives is the answer.)
+        || (name == "spawn_native_window" && args["live"] == "drive_space")
         // (Screen time is read; a limit or the coach is set only on an order.)
         || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "break" | "stretch" | "session" | "limits"))
         // ("What's next?", "what did I miss?", "what does your brain look like?": he shows it, and
@@ -959,7 +963,7 @@ impl ToolContext {
             }),
             "whats_new" => Ok(crate::release_notes::spoken()),
             "whats_open" => Ok(self.whats_open()),
-            "timer_left" => Ok(self.timer_left()),
+            "timer_left" => Ok(self.timer_left(&args["name"].as_str().unwrap_or("").to_lowercase())),
             "is_app_running" => match str_arg(&args, &["app_name", "name", "app"]) {
                 Some(app) => {
                     let name = apps::display_name(app);
@@ -1369,9 +1373,13 @@ impl ToolContext {
 
     /// "How long is left on the timer?": the latest timer, or else the latest stopwatch, off the
     /// widgets panel.
-    fn timer_left(&self) -> String {
+    /// `name`: which one ("the pizza timer"); without one of that name, the latest.
+    fn timer_left(&self, name: &str) -> String {
         let now = crate::widgets::now_ms();
-        let clocks: Vec<(i64, Option<i64>)> = self.widgets.widgets().iter().filter_map(|w| crate::widgets::timer_state(&w.kind, now)).collect();
+        let widgets = self.widgets.widgets();
+        let named = |w: &&crate::widgets::DynamicWidgetSpec| w.title.to_lowercase().contains(name);
+        let clocks_of = |all: bool| -> Vec<(i64, Option<i64>)> { widgets.iter().filter(|w| all || named(w)).filter_map(|w| crate::widgets::timer_state(&w.kind, now)).collect() };
+        let clocks = Some(clocks_of(false)).filter(|c| !c.is_empty()).unwrap_or_else(|| clocks_of(true));
         match clocks.iter().rev().find(|(_, left)| left.is_some()).or(clocks.last()) {
             None => "There's no timer on the panel, Sir.".to_string(),
             Some((_, Some(left))) if *left <= 0 => "The timer has finished, Sir.".to_string(),

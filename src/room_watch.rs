@@ -79,7 +79,6 @@ fn pause(cost: u64, pending: bool, shown: bool, game: bool) -> u64 {
 }
 
 pub(super) fn run(session: Arc<Session>, engine: Engine, tools: ToolContext, rt: Handle) {
-    crate::platform::lower_thread_priority();
     *lock(&session.looker) = Some(std::thread::current());
     session.info(if lock(&session.profiles).people.contains_key(ME) { "Watching" } else { "I don't know your face yet." });
     session.ready.store(true, Ordering::Release);
@@ -87,9 +86,18 @@ pub(super) fn run(session: Arc<Session>, engine: Engine, tools: ToolContext, rt:
     if let Err(e) = std::thread::Builder::new().name("jai-fingers".into()).spawn(move || steer::run(his, nets, with, on)) {
         tracing::warn!("[camera] Sir's hands are not followed: {e}");
     }
+    let rests = crate::platform::lowering_can_be_undone();
+    let mut beside = false;
     let mut looker = Looker { session, engine, tools, rt };
     let mut eyes = [Eye::default(), Eye::default()];
     while !looker.session.stop.is_cancelled() {
+        // (Beside a game he looks with what it leaves over. Else he takes his turn as any program
+        // does: at the back of the queue he saw nobody, and no hand, while the PC was at work.)
+        let game = crate::vram_guard::game_now().is_some();
+        if game != beside && (game || rests) {
+            beside = game;
+            if game { crate::platform::lower_thread_priority() } else { crate::platform::normal_thread_priority() }
+        }
         let now = looker.session.now();
         if let Some(ask) = lock(&looker.session.ask).take() {
             let eye = &mut eyes[ask.side];

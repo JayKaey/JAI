@@ -308,8 +308,11 @@ pub fn route_text(text: &str) -> Option<Route> {
     // monitor, never the agenda.
     let explicit_calendar = calendar_word || fuzzy_has(&ws, &["appointments", "appointment", "termine", "termin", "events", "agenda"]);
     let agenda = explicit_calendar || (has_phrase(&lower, &["my plans", "am i free", "busy on"]) && day_phrase(text).is_some());
-    if agenda && asks && !imperative && !has_music_language(text) && !blocks_calendar_read(text) && !crate::intents::is_screen_question(text) {
-        let day = day_phrase(text).unwrap_or_else(|| "today".into());
+    // ("What calendar week is it?" asks for a number.)
+    if agenda && asks && !imperative && !has_music_language(text) && !blocks_calendar_read(text) && !crate::intents::is_screen_question(text) && !lower.contains("calendar week") {
+        // ("When's my next appointment?" looks ahead.)
+        let ahead = ws.iter().any(|w| matches!(w.as_str(), "next" | "when" | "whens" | "when's" | "wann" | "nächster" | "nächste" | "nächsten"));
+        let day = day_phrase(text).unwrap_or_else(|| if ahead { "next 30 days" } else { "today" }.into());
         let specific = has_phrase(&lower, &["when ", "wann ", "what time", "am i free", "busy", "conflict"]);
         return route("get_calendar_schedule", json!({ "date_or_range": day }), if specific { Mode::Phrase } else { Mode::Verbatim });
     }
@@ -322,15 +325,27 @@ pub fn route_text(text: &str) -> Option<Route> {
     if whatsapp && crate::whatsapp_client::order(&crate::intents::normalize_phrase(text), text).is_some() {
         return None;
     }
-    if whatsapp && !sending && (asks || fuzzy_has(&ws, &["messages", "message", "nachrichten", "nachricht", "unread", "new"])) {
+    // His messages are read when he asks for them, not when the talk is about them: "I hate
+    // getting emails from school", "is WhatsApp down?", "how do you say email in German?".
+    static WANTED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"^(?:(?:hey|ok|okay|so|and|please|now|can you|could you|would you|will you|id like(?: you)? to|i want(?: you)? to|i need to|kannst du|könntest du|bitte|mal) )*(?:(?:any|check|read|show|list|see|get|which|whats|what|how many|tell me|give me|let me (?:see|hear)|do (?:i|we) have|have (?:i|we)|did (?:i|we) (?:get|have|receive|miss)|did (?:any|some)(?:one|body)|has (?:any|some)(?:one|body)|who|is there|are there|anything|new|unread|gibt|hab|habe|haben|zeig|zeige|lies|prüf|prüfe|welche|wer|neue|ungelesene|sag mir|wie viele|was)\b|(?:open )?(?:(?:my|the|meine|mein|die|new|unread|latest|last|neue|neuen|ungelesene|ungelesenen) )*(?:e[ -]?mails?|mails?|inbox|gmail|posteingang|whats ?app|messages|nachrichten)(?: messages| nachrichten| check| please| now)*$)")
+    });
+    let wanted = WANTED.is_match(&crate::intents::normalize_phrase(text)) && !text.contains('@') && !has_phrase(&lower, &["spell", "stand for", "stands for", " say ", " mean", "address", "adresse", " tab", "routine", "macro", "protocol", " broken", " down"]);
+    if whatsapp && !sending && wanted && (asks || fuzzy_has(&ws, &["messages", "message", "nachrichten", "nachricht", "unread", "new"])) {
         return route("check_whatsapp_messages", json!({ "unread_only": !lower.contains("recent") && !lower.contains("last") }), Mode::Phrase);
     }
-    let mail = fuzzy_has(&ws, &["email", "emails", "e-mail", "e-mails", "mail", "mails", "inbox", "posteingang", "gmail"]);
+    // (Short ones word for word: "fails", "nails" and "rail" are one letter off.)
+    let mail = ws.iter().any(|w| matches!(w.as_str(), "email" | "e-mail" | "mail" | "mails" | "gmail" | "inbox")) || fuzzy_has(&ws, &["emails", "e-mails", "posteingang"]);
+    // ("Did I get an email from Amazon?": theirs, read or not.)
+    static FROM: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"\b(?:e-?mails?|mails?|anything|was|etwas)\b.*?\b(?:from|von)\s+(?:the\s+|my\s+|der\s+|dem\s+|meiner\s+|meinem\s+)?(?P<who>[^\s?!]*[^\s?!.,](?:\s[^\s?!]*[^\s?!.,]){0,2}?)(?:\s+(?:yet|today|lately|heute|schon|bekommen|gekommen))*[?.!]*$"));
+    if let Some(who) = FROM.captures(&lower).map(|c| c["who"].to_string()).filter(|who| mail && !sending && wanted && !matches!(who.as_str(), "today" | "yesterday" | "this week" | "last week" | "heute" | "gestern" | "him" | "her" | "them" | "ihm" | "ihr" | "ihnen")) {
+        return route("search_emails", json!({ "query": who }), Mode::Phrase);
+    }
     // ("Give me the main points" has no mail in it: "main" only sounds like one.)
-    if mail && !sending && (asks || fuzzy_has(&ws, &["new", "unread", "neue", "ungelesene"])) && !lower.contains("summar") && !lower.contains("main point") {
+    if mail && !sending && wanted && (asks || fuzzy_has(&ws, &["new", "unread", "neue", "ungelesene"])) && !lower.contains("summar") && !lower.contains("main point") {
         return route("check_unread_emails", json!({ "limit": 5 }), Mode::Phrase);
     }
-    if has_phrase(&lower, &["all my messages", "any messages", "any new messages", "check my messages", "neue nachrichten", "all communications", "everything new"]) && !sending {
+    if has_phrase(&lower, &["all my messages", "any messages", "any new messages", "check my messages", "neue nachrichten", "all communications", "everything new", "anything new on discord", "what's new on discord", "whats new on discord"]) && !sending {
         return route("check_all_communications", json!({}), Mode::Phrase);
     }
 
@@ -390,14 +405,18 @@ fn when_word(word: &str) -> bool {
 /// (first, end) token indices with the parsed start (and whether it had a time of day).
 pub(crate) fn when_span(tokens: &[&str], now: chrono::NaiveDateTime) -> Option<(usize, usize, chrono::NaiveDateTime, bool)> {
     let mut best: Option<(usize, usize, chrono::NaiveDateTime, bool)> = None;
+    // (May is a month beside a number: "May 12th", "the 12th of May".)
+    let digit = |i: Option<usize>| i.and_then(|i| tokens.get(i)).is_some_and(|t| t.starts_with(|c: char| c.is_ascii_digit()));
+    let may = |i: usize| tokens[i].trim_end_matches([',', '.']).eq_ignore_ascii_case("may") && (digit(Some(i + 1)) || digit(i.checked_sub(1)) || digit(i.checked_sub(2)));
+    let when = |i: usize| when_word(tokens[i]) || may(i);
     let mut i = 0;
     while i < tokens.len() {
-        if !when_word(tokens[i]) {
+        if !when(i) {
             i += 1;
             continue;
         }
         let mut j = i;
-        while j < tokens.len() && when_word(tokens[j]) {
+        while j < tokens.len() && when(j) {
             j += 1;
         }
         // Inside the run, the longest sub-span that parses ("Room 7 on Friday at 9": the run
@@ -621,6 +640,11 @@ mod tests {
         }
         assert_eq!(tool("trag Milch in die Einkaufsliste ein"), None);
         assert_eq!(tool("do i have any new emails?"), Some("check_unread_emails"));
+        for (said, who) in [("did I get an email from Amazon?", "amazon"), ("any emails from the school", "school"), ("have I got anything by mail from amazon.de?", "amazon.de"), ("habe ich eine Mail von Max Mustermann bekommen?", "max mustermann")] {
+            assert_eq!(route_text(said).map(|r| (r.tool, r.args)), Some(("search_emails", json!({"query": who}))), "{said}");
+        }
+        assert_eq!(tool("any emails from today?"), Some("check_unread_emails"));
+        assert_eq!(tool("anything new on Discord?"), Some("check_all_communications"));
         // (jai.log, 2026-11-22: it read his inbox and the window stayed.)
         assert_eq!(tool("move the protocol window to my main monitor"), None);
         assert_eq!(tool("any new whatsapp messages?"), Some("check_whatsapp_messages"));

@@ -711,7 +711,7 @@ fn normalize_payload(obj: &mut Map<String, Value>) {
 /// Keys of the tool call that are instructions, not spec fields.
 const CONTROL_KEYS: &[&str] = &[
     "push_value", "add_items", "check_item", "uncheck_item", "remove_item", "start", "pause", "reset", "widget_id", "from_last_reply",
-    "duration_minutes", "minutes", "seconds", "hours", "window", "default_type",
+    "duration_minutes", "minutes", "seconds", "hours", "window", "default_type", "add_seconds",
 ];
 
 impl WidgetEngine {
@@ -1195,7 +1195,12 @@ impl WidgetEngine {
             .and_then(|id| self.resolve_id(id))
             .or_else(|| str_arg(args, &["title"]).and_then(|t| self.resolve_id(t)))
             .or_else(|| raw_id.as_deref().filter(|_| !patch.contains_key("type")).and_then(|id| self.of_kind(id)))
-            .and_then(|id| self.widget(&id));
+            .and_then(|id| self.widget(&id))
+            // ("The pizza timer", when there is one timer and it has another name.)
+            .or_else(|| self.of_kind("timer").filter(|_| patch.contains_key("add_seconds")).and_then(|id| self.widget(&id)));
+        if existing.is_none() && patch.contains_key("add_seconds") {
+            return Err("No timer is running.".into());
+        }
         let id = existing
             .as_ref()
             .map(|w| w.id.clone())
@@ -1261,6 +1266,13 @@ impl WidgetEngine {
                 self.remove(id);
             }
             return Ok(format!("Removed all {} widgets.", ids.len()));
+        }
+        if target == "all timers" {
+            let timers: Vec<String> = self.widgets().into_iter().filter(|w| timer_state(&w.kind, now_ms()).is_some_and(|(_, left)| left.is_some())).map(|w| w.id).collect();
+            for id in &timers {
+                self.remove(id);
+            }
+            return if timers.is_empty() { Err("No timer is running.".into()) } else { Ok(format!("Removed {} timers.", timers.len())) };
         }
         let Some(id) = self.resolve_id(target).or_else(|| self.of_kind(target)) else {
             // A note in a window of its own ("add a note … in a new window", then "close the
@@ -1951,6 +1963,13 @@ fn checklist_item(v: &Value, items: &[ChecklistItem]) -> Option<usize> {
 }
 
 fn apply_operations(spec: &mut DynamicWidgetSpec, patch: &Map<String, Value>) {
+    if let (Some(more), WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, duration_secs, running, started_at_ms, elapsed_ms, alerted }) = (patch.get("add_seconds").and_then(Value::as_f64), &mut spec.kind) {
+        // (One that has rung goes on for that long.)
+        if *alerted && more > 0. {
+            (*duration_secs, *elapsed_ms, *alerted, *running, *started_at_ms) = (0., 0, false, true, Some(now_ms()));
+        }
+        *duration_secs = (*duration_secs + more).max(1.);
+    }
     if let Some(v) = patch.get("push_value").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))) {
         match &mut spec.kind {
             WidgetKind::MetricGauge { value, .. } | WidgetKind::ProgressBar { value, .. } => *value = v,
@@ -2123,6 +2142,31 @@ mod tests {
         let left: Vec<String> = e.widgets().into_iter().map(|w| w.kind.type_name().to_string()).collect();
         assert_eq!(left, ["Checklist", "CountdownOrStopwatch"]);
         assert_eq!(e.close_cards(), 0, "nothing more to close");
+    }
+
+    /// "Add two minutes to the timer", and one that has rung goes on for that long.
+    #[test]
+    fn a_timer_is_made_longer_and_all_are_cancelled() {
+        let e = WidgetEngine::in_memory();
+        let left = |e: &WidgetEngine| timer_state(&e.widget("tea").unwrap().kind, now_ms()).unwrap().1.unwrap() / 1000;
+        assert!(e.create_or_update(&json!({"id": "timer", "add_seconds": 60})).is_err(), "none is running");
+        assert!(e.widgets().is_empty());
+        e.create_or_update(&json!({"id": "tea", "type": "CountdownOrStopwatch", "title": "Tea", "mode": "countdown", "duration_secs": 180})).unwrap();
+        for (id, secs, now) in [("timer", 120, 300), ("timer_pizza", -60, 240), ("tea", 60, 300)] {
+            e.create_or_update(&json!({"id": id, "add_seconds": secs})).unwrap();
+            assert!((now - 1..=now).contains(&left(&e)), "{id}: {}", left(&e));
+        }
+        e.modify("tea", false, |w| {
+            if let WidgetKind::CountdownOrStopwatch { running, alerted, .. } = &mut w.kind {
+                (*running, *alerted) = (false, true);
+            }
+        });
+        e.create_or_update(&json!({"id": "timer", "add_seconds": 60})).unwrap();
+        assert!((59..=60).contains(&left(&e)) && matches!(e.widget("tea").unwrap().kind, WidgetKind::CountdownOrStopwatch { running: true, alerted: false, .. }));
+        e.create_or_update(&json!({"type": "Checklist", "title": "Shopping list", "add_items": [{"text": "milk"}]})).unwrap();
+        assert!(e.remove_tool(&json!({"id": "all timers"})).is_ok());
+        assert_eq!(e.widgets().len(), 1, "his list stays");
+        assert!(e.remove_tool(&json!({"id": "all timers"})).is_err());
     }
 
     /// "Check off milk", "the timer": Sir names a kind, not an id. What is not there is said,

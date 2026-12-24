@@ -286,7 +286,7 @@ pub fn command(s: &str) -> Option<Value> {
                 r"|starte?|öffne|mach|beginne?|spiele?|spielen wir|lass uns|lass mich|ich will|ich möchte)\s+)*",
                 r"(?:(?:(?:a|an|some|the|another|one more|my|new|round of|eine?|einen|das|die|den|noch|neue|runde|etwas|ein bisschen)\s+)*{game}",
                 r"|(?:practi[cs]e|train) (?:my )?(?:aim|aiming|pointing|shooting)|shoot (?:at )?(?:some |a few )?targets|(?:zielen|schie(?:ß|ss)en) üben)",
-                r"(?:\s+(?:machen|spielen|starten|öffnen|please|now|again|bitte|jetzt|for me))*$"
+                r"(?:\s+(?:machen|üben|trainieren|spielen|starten|öffnen|please|now|again|bitte|jetzt|for me))*$"
             ),
             game = GAME
         ))
@@ -436,6 +436,7 @@ mod tests {
             ("Starte das Zieltraining", "start"),
             ("Lass uns eine Zielübung machen", "start"),
             ("Lass mich Zielen üben", "start"),
+            ("Ich will ein bisschen Zielschießen üben", "start"),
             ("Stop the target practice", "stop"),
             ("Beende das Zieltraining", "stop"),
             ("What's my best score at target practice?", "best"),

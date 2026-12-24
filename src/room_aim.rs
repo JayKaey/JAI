@@ -207,7 +207,8 @@ impl Reach {
     /// The place he was shown for one the pointer stands at. None: it has run on to there.
     pub fn back(&self, at: Vec2) -> Option<Vec2> {
         let way = at - self.from;
-        let shown = (0..6).fold(way, |shown, _| way / self.times(shown));
+        // (Half a step at a time: near an edge, where it goes twice as far, whole ones swing.)
+        let shown = (0..12).fold(way, |shown, _| (shown + way / self.times(shown)) / 2.);
         Self::sides(way).iter().all(|(i, _)| self.run[*i] < 0.02).then(|| self.from + shown)
     }
 

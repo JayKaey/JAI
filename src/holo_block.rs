@@ -336,7 +336,7 @@ pub fn outline_on(p: &Painter, r: Rect, kind: Outline) {
     let mut light = holo::Light::new(&p);
     light.neon(&[pos2(x, r.top()), pos2(x, r.bottom())], false, holo::px(&p), holo::a(t.hot(), 0.8), 0.7);
     light.paint(&p);
-    p.ctx().request_repaint_after(std::time::Duration::from_millis(16));
+    crate::gui::smooth_frame(p.ctx());
 }
 
 /// One plain sentence in the middle of a block that has nothing to show.

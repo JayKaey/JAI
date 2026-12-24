@@ -1067,7 +1067,7 @@ fn looks(words: &[&str], open: bool) -> Option<Value> {
 pub fn command(s: &str) -> Option<Value> {
     const ASK: &[&str] = &[
         "play", "start", "begin", "open", "show", "continue", "resume", "new", "another", "game", "match", "round", "board", "of", "a", "an", "the", "our", "my", "let", "lets", "us", "we", "can", "could", "shall", "you", "me", "i", "id", "want", "like", "would", "to", "with", "against", "please", "now",
-        "as", "on", "in", "at", "level", "mode", "white", "black", "easy", "normal", "hard", "again", "spiel", "spiele", "spielen", "wir", "ich", "will", "möchte", "eine", "ein", "einen", "partie", "runde", "neue", "neues", "noch", "gegen", "mit", "mich", "mir", "dich", "dir", "uns", "lass", "wollen",
+        "as", "on", "in", "at", "level", "mode", "white", "black", "easy", "normal", "hard", "again", "spiel", "spiele", "spielen", "wir", "ich", "will", "möchte", "eine", "ein", "einen", "partie", "runde", "neue", "neues", "noch", "gegen", "mit", "mich", "mir", "dich", "dir", "uns", "lass", "wollen", "ill", "be", "take", "wanna", "around", "about", "real", "quick", "quickly", "challenge", "nehme", "bin", "kurz",
         "öffne", "zeig", "das", "weiter", "weiterspielen", "als", "weiß", "schwarz", "leicht", "mittel", "schwer", "bitte", "jetzt", "auf", "zu", "zweit", "den", "der", "die", "einem", "einer", "meinem", "meiner", "meinen", "mein", "hardest", "strongest", "best", "easiest", "weakest", "opponent",
         "player", "players", "two", "someone", "somebody", "bot", "full", "strength", "your", "elo", "rated", "rating", "friend", "friends", "brother", "sister", "dad", "mom", "gegner", "schwersten", "stärksten", "leichtesten", "schwächsten", "voller", "stärke", "zwei", "spieler", "freund", "freundin",
         "bruder", "schwester", "jemanden", "stronger", "harder", "weaker", "easier", "stärkeren", "schwereren", "schwächeren", "leichteren", "for", "für", "without", "ohne", "no", "clock", "uhr",
@@ -1140,8 +1140,16 @@ pub fn command(s: &str) -> Option<Value> {
         }
     }
     static PUZZLE: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"^(?:(?:can|could|shall) (?:you|i|we) |(?:lets|let us|i want|i want to|id like|id like to|ich will|ich möchte|lass uns) )?(?:(?:give|show|bring|get) (?:me|us) |(?:do|solve|play|open|start|try|have) |(?:gib|zeig|mach|stell) mir )?(?:(?:a|an|another|the|some|one|new|next|more|ein|eine|einen|noch|nächste|nächstes|das|die) ){0,3}(?:(harder|more difficult|tougher|schwereres|schwerere)|(easier|simpler|leichteres|leichtere))? ?(chess |schach ?)?(?:puzzles?|tactics?|problems?|rätsel|aufgaben?)(?: (?:now|please|bitte|lösen))?$").expect("a puzzle")
+        Regex::new(r"^(?:(?:can|could|shall) (?:you|i|we) |(?:lets|let us|i want|i want to|id like|id like to|ich will|ich möchte|lass uns) )?(?:(?:give|show|bring|get) (?:me|us) |(?:do|solve|play|open|start|try|have) |(?:gib|zeig|mach|stell) mir )?(?:(?:a|an|another|the|some|one|new|next|more|ein|eine|einen|noch|nächste|nächstes|das|die) ){0,3}(?:(harder|hard|difficult|more difficult|tougher|tough|schwereres|schwerere|schweres|schwere)|(easier|easy|simpler|simple|leichteres|leichtere|leichtes|leichte|einfaches))? ?(chess |schach ?)?(?:puzzles?|tactics?|problems?|rätsel|aufgaben?)(?: (?:now|please|bitte|lösen))?$").expect("a puzzle")
     });
+    // ("…, an easy one": said where it stands otherwise.)
+    static ONE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(.*?)(?:an? )?((?:chess |schach ?)(?:puzzle|tactic|problem|rätsel|aufgabe)),? (?:an?|ein) ((?:real(?:ly)? )?(?:easy|hard|difficult|simple|leichtes|schweres|einfaches))(?: one)?$").expect("a puzzle's afterthought"));
+    let turned = ONE.captures(s).map(|c| format!("{}a {} {}", &c[1], &c[3], &c[2]));
+    let s = turned.as_deref().unwrap_or(s);
+    static MY_RATING: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:whats|what is|how good is|show me|tell me|wie ist|was ist|wie hoch ist) (?:my|meine) (?:chess )?(?:puzzle|tactics|rätsel)[ -]?(?:rating|elo|score|wertung)$|^how good am i at (?:chess )?(?:puzzles|tactics)$").expect("a puzzle rating"));
+    if MY_RATING.is_match(s) {
+        return act("puzzle_rating");
+    }
     if let Some(asked) = PUZZLE.captures(s).filter(|asked| asked.get(3).is_some() || is_open()) {
         return Some(json!({ "action": "puzzle", "harder": i32::from(asked.get(1).is_some()) - i32::from(asked.get(2).is_some()) }));
     }
@@ -1548,7 +1556,7 @@ mod tests {
         for_pictures(&["d4", "d5"], true, Some("Mia"));
         keep();
         for (said, harder) in [
-            ("give me a chess puzzle", 0), ("can you show me a chess puzzle", 0), ("let's do some chess puzzles", 0), ("chess tactics", 0), ("a harder chess puzzle please", 1), ("gib mir ein Schachrätsel", 0), ("ein leichteres Schachrätsel", -1),
+            ("give me a chess puzzle", 0), ("give me an easy chess puzzle", -1), ("give me a chess puzzle, an easy one", -1), ("give me a hard chess puzzle", 1), ("can you show me a chess puzzle", 0), ("let's do some chess puzzles", 0), ("chess tactics", 0), ("a harder chess puzzle please", 1), ("gib mir ein Schachrätsel", 0), ("ein leichteres Schachrätsel", -1),
         ] {
             let args = routed(said);
             assert_eq!((&args["action"], &args["harder"]), (&json!("puzzle"), &json!(harder)), "{said}");
@@ -1694,6 +1702,11 @@ mod tests {
         (forget(), close());
         for (said, white, who) in [
             ("play chess with me", Value::Null, None),
+            ("start a chess game, I'll take black", json!(false), None),
+            ("let's play chess, I want to be black", json!(false), None),
+            ("I wanna play chess against someone around 800", Value::Null, Some("Nora")),
+            ("can we play a game of chess real quick", Value::Null, None),
+            ("challenge me to a chess match", Value::Null, None),
             ("let's play a game of chess", Value::Null, None),
             ("lass uns eine Partie Schach spielen", Value::Null, None),
             ("can we play chess", Value::Null, None),

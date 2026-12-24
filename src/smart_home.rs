@@ -636,10 +636,15 @@ fn target(raw: &str, explicit: bool) -> Option<String> {
     }
     let (room, noun) = [" in der ", " in ", " im "].into_iter().find_map(|in_room| raw.split_once(in_room)).map_or(("", raw), |(noun, room)| (article(room), noun));
     if !explicit {
-        if ["edge light", "randlicht", "night light", "nightlight", "nachtlicht", "night mode", "keyboard", "tastatur", "monitor", "screen", "gpu", "cpu", "case fan", "pc fan", "flashlight"]
+        if ["edge light", "randlicht", "night light", "nightlight", "nachtlicht", "night mode", "keyboard", "tastatur", "monitor", "screen", "gpu", "cpu", "processor", "prozessor", "graphics card", "grafikkarte", "case fan", "pc fan", "flashlight"]
             .iter()
             .any(|w| raw.contains(w))
         {
+            return None;
+        }
+        // ("The temperature in Berlin" is the weather's; one in a room of his is a sensor's.)
+        const ROOMS: &[&str] = &["room", "kitchen", "bath", "office", "hall", "garage", "basement", "attic", "cellar", "garden", "house", "flat", "zimmer", "küche", "bad", "büro", "keller", "flur", "garten", "haus", "wohnung"];
+        if !room.is_empty() && ["temperature", "temperatur", "humidity", "luftfeuchtigkeit"].iter().any(|w| noun.ends_with(w)) && !ROOMS.iter().any(|w| room.contains(w)) {
             return None;
         }
         static DEVICE: LazyLock<Regex> = LazyLock::new(|| {
@@ -696,7 +701,13 @@ pub fn command(s: &str) -> Option<Value> {
             }
             return call("status", name);
         }
-        "turn" | "switch" | "schalt" | "schalte" | "mach" | "mache" => {
+        "turn" | "switch" | "put" | "schalt" | "schalte" | "mach" | "mache" => {
+            // "Switch the lights off in the bedroom". (Not "in ten minutes".)
+            for (state, action) in [(" off in ", "off"), (" on in ", "on"), (" aus im ", "off"), (" an im ", "on"), (" aus in ", "off"), (" an in ", "on")] {
+                if let Some((name, room)) = rest.split_once(state).filter(|(_, room)| !["minute", "hour", "second", "stunde", "sekunde"].iter().any(|time| room.contains(time))) {
+                    return call(action, &format!("{} {}", article(room), article(name)));
+                }
+            }
             if let Some((state, name)) = rest.split_once(' ') {
                 if let Some(action) = power(state) {
                     return call(action, name);

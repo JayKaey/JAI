@@ -396,7 +396,7 @@ pub(crate) fn as_url(q: &str) -> Option<String> {
 
 /// "downloads", "documents folder", "Bilder Ordner", … → the user's folder.
 /// Ambiguous words (music, home, …) only count when "folder"/"Ordner" is said explicitly.
-fn known_folder(q: &str) -> Option<PathBuf> {
+pub(crate) fn known_folder(q: &str) -> Option<PathBuf> {
     let markers = ["folder", "ordner", "directory", "verzeichnis"];
     let explicit = markers.iter().any(|m| q.contains(m));
     let word = q

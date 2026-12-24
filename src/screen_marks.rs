@@ -87,7 +87,7 @@ pub fn show(ctx: &egui::Context) {
             let boxes: Vec<Rect> = lines.iter().map(|&[lx, ly, lw, lh]| Rect::from_min_size(pos2(lx as f32 / ppp - x, ly as f32 / ppp - y), vec2(lw as f32 / ppp, lh as f32 / ppp))).collect();
             underlines(&p, &boxes, t, fade);
         }
-        ctx.request_repaint_after(Duration::from_millis(16));
+        crate::gui::smooth_frame(ctx);
     });
     // Once its window stands: over everything, clicks pass through it, and it never takes the
     // focus. (Set by hand as well: what a window is asked to be at its creation is not always what
@@ -102,7 +102,7 @@ pub fn show(ctx: &egui::Context) {
     if dress_now {
         dress(TITLE);
     }
-    ctx.request_repaint_after(Duration::from_millis(16));
+    crate::gui::smooth_frame(ctx);
 }
 
 fn stays(lines: &[[i32; 4]]) -> Duration {

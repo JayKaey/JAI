@@ -698,7 +698,10 @@ fn voice_call(text: &str) -> Option<(&'static str, Value)> {
     }
 
     // ---- traffic.
-    let traffic_word = has(&["traffic", "verkehr", "stau", "staus", "jam", "jams", "congestion", "accident", "accidents", "unfall", "unfälle", "unfaelle", "closure", "closures", "sperrung", "gesperrt", "roadworks", "baustelle", "baustellen"]);
+    // (A "Restaurant" is no "Stau", strawberry jam no traffic, and "what does accident mean?" asks for the word.)
+    let of_the_word = starts_with_any(&s, &["what does", "what is a", "what is an", "whats a", "whats an", "how do you", "how many", "was bedeutet", "was heißt", "wie viele", "wie schreibt man", "wie sagt man"]);
+    let traffic_word = !of_the_word
+        && (has(&["traffic", "verkehr", "congestion", "unfall", "unfälle", "unfaelle", "sperrung", "gesperrt", "roadworks", "baustelle"]) || word(&["stau", "staus", "jams", "accident", "accidents", "closure", "closures"]) || word(&["jam"]) && crate::traffic::normalize_road(&s).is_some());
     let not_roads = has(&["network", "netzwerk", "wifi", "wlan", "router", "website", "server", "internet", "datenverkehr", "bandwidth", "bandbreite", "upload", "download", "port ", "traffic light", "ampel", "data traffic", "web traffic"]);
     if traffic_word && !not_roads {
         let road = crate::traffic::normalize_road(&s);
@@ -757,8 +760,8 @@ fn voice_call(text: &str) -> Option<(&'static str, Value)> {
         return Some(("check_rain_nowcast", args));
     }
 
-    // ---- the weather of other days.
-    weather_for_date(&s)
+    // ---- the weather of other days ("it rained all day yesterday" asks for nothing).
+    weather_for_date(&s).filter(|_| !crate::intents::only_tells(text))
 }
 
 /// "What was the weather in Berlin on 3 May 2020?", "how cold was it last January here?",
@@ -1062,6 +1065,9 @@ mod tests {
         assert_eq!(said("How's the traffic on the A5?"), Some(("check_traffic", json!({"road": "A5"}))));
         assert_eq!(said("Stau auf der A8?"), Some(("check_traffic", json!({"road": "A8"}))));
         assert_eq!(said("Any traffic jams near me?"), Some(("check_traffic", json!({"jams_only": true}))));
+        for other in ["What does restaurant mean, I'm reading a book", "How do you make strawberry jam?", "What is a traffic jam?"] {
+            assert_eq!(said(other), None, "{other}");
+        }
         assert_eq!(said("Gibt es Staus?"), Some(("check_traffic", json!({"jams_only": true}))));
         assert_eq!(said("How is the traffic around Stuttgart?"), Some(("check_traffic", json!({"jams_only": true, "place": "Stuttgart"}))));
         assert_eq!(said("Show me the traffic on the A8."), Some(("open_jai_view", json!({"view": "earth", "action": "show_traffic", "road": "A8"}))));

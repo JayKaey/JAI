@@ -2244,6 +2244,8 @@ mod tests {
                 continue;
             }
             let ctx = context_for(Needs::Nothing);
+            let alone = crate::reasons::order_alone(line);
+            let line = alone.as_deref().unwrap_or(line);
             let plan = crate::compound_planner::plan(line, &ctx);
             let went = match (&plan, crate::compound_planner::resolve_one(line, &ctx)) {
                 (Some(plan), _) => format!("PLAN {}", plan.calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; ")),

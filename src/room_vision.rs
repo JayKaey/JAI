@@ -17,7 +17,7 @@ use std::{
 /// Where a model lies on Hugging Face (one fixed version), its file here, its size and its
 /// SHA-256.
 pub(super) type Model = (&'static str, &'static str, u64, &'static str);
-const MODELS: [Model; 7] = [
+const MODELS: [Model; 8] = [
     (
         "opencv/object_detection_nanodet/resolve/5bfd47077350a726ad440dd7bd1e1e35e8ebcfb2/object_detection_nanodet_2022nov.onnx",
         "object_detection_nanodet_2022nov.onnx",
@@ -61,7 +61,15 @@ const MODELS: [Model; 7] = [
         42123225,
         "372feaa33ac6ba67d7df8589628f6abc395b3c6981c4edc70dfcfe2949751120",
     ),
+    (
+        "Tau-J/RTMPose/resolve/cd4d7095f5cfc9cfc4f46289bee91ea4a1e1d9fd/rtmposev1/onnx_sdk/rtmdet_nano_8xb32-300e_hand-267f9c8f.zip",
+        "rtmdet_nano_8xb32-300e_hand-267f9c8f.zip",
+        3840129,
+        "9c0370a43c02b2fe42b4382aba7383d97cfa3ed35623b655cac4f0c25cfde402",
+    ),
 ];
+/// The net in the last of them, which comes packed.
+const PACKED: &str = "20230831/rtmdet_onnx/rtmdet_nano_8xb32-300e_hand-267f9c8f/end2end.onnx";
 
 /// Fetches what is not here yet.
 pub(super) async fn fetch(dir: &Path, models: &[Model], what: &str, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
@@ -73,7 +81,16 @@ pub(super) async fn fetch(dir: &Path, models: &[Model], what: &str, report: &(dy
 }
 
 pub(super) async fn prepare(dir: &Path, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    fetch(dir, &MODELS, "vision models", report).await.map_err(|_| "Vision models unavailable. Check your connection.".to_string())
+    let (needed, second_finder) = MODELS.split_at(7);
+    fetch(dir, needed, "vision models", report).await.map_err(|e| {
+        tracing::warn!("[camera] {e}");
+        "Vision models unavailable. Check your connection.".to_string()
+    })?;
+    // (Offline after an update that brings it, he looks for hands with the first one alone.)
+    if let Err(e) = fetch(dir, second_finder, "vision models", report).await {
+        tracing::warn!("[camera] No second hand finder yet: {e}");
+    }
+    Ok(())
 }
 
 /// The kinds of things he knows, in the order his detector numbers them (Objects365's), each
@@ -192,6 +209,7 @@ pub(super) const HEAD: [usize; 2] = [384, 384];
 pub(super) struct Found {
     bodies: Vec<Place>,
     hands: Vec<Held>,
+    looks: usize,
 }
 
 /// A hand he follows: where it was, which way it went, and in how many looks he has not seen it.
@@ -248,13 +266,18 @@ pub(super) struct Engine {
     pose: Session,
     things: Session,
     /// (The thread that follows Sir's hand reads with them as well.)
-    pub(super) hands: Arc<Mutex<HandNets>>,
+    pub(super) hands: Arc<HandNets>,
 }
 
 /// What finds and reads hands.
 pub(super) struct HandNets {
-    palms: Session,
-    hand: Session,
+    palms: Mutex<Session>,
+    /// Reads those he knows already, and once more for those he looks for: the hand that steers
+    /// waits for no search.
+    hands: [Mutex<Session>; 2],
+    /// Finds all of a hand where the first sees no palm: from the side, from behind, with a
+    /// finger to the lens. (None: it could not be fetched yet.)
+    whole: Option<Mutex<Session>>,
 }
 
 /// The hands read in a picture, and where each is.
@@ -351,7 +374,7 @@ fn infer<'a>(net: &'a mut Session, image: &ColorImage, crop: Crop, size: usize) 
                 continue;
             }
             let channels = match size {
-                416 => [(b - 103.53) / 57.375, (g - 116.28) / 57.12, (r - 123.675) / 58.395],
+                320 | 416 => [(b - 103.53) / 57.375, (g - 116.28) / 57.12, (r - 123.675) / 58.395],
                 640 => [b, g, r],
                 _ => [r, g, b],
             };
@@ -472,6 +495,14 @@ fn palms(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Vec
         .collect())
 }
 
+/// The hands in `place`, each with room about it for its reader. How they lie is not known.
+fn whole(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Vec<Place>> {
+    let crop = place.crop(320);
+    let out = infer(net, image, crop, 320)?;
+    let hands = tensor(&out, 0)?.chunks_exact(5).filter(|hand| hand[4] > 0.3);
+    Ok(hands.map(|hand| Place::upright(crop.at((hand[0] + hand[2]) / 2., (hand[1] + hand[3]) / 2.), (hand[2] - hand[0]).max(hand[3] - hand[1]) * crop.dx.length() * 1.5)).collect())
+}
+
 /// The hand at `place`, and where to look for it next time. None: he is less sure of it than
 /// `least`.
 fn hand(net: &mut Session, image: &ColorImage, place: Place, least: f32) -> ort::Result<Option<(Hand, Place)>> {
@@ -519,11 +550,12 @@ fn body(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Opti
 impl Engine {
     pub(super) fn load(dir: &Path) -> ort::Result<Self> {
         let env = crate::config::ort_env()?;
-        let open = |i: usize| -> ort::Result<Session> {
-            crate::config::lean(Session::builder(env)?).with_intra_threads(1).unwrap_or_else(|e| e.recover()).commit_from_file(dir.join(MODELS[i].1))
-        };
-        let hands = HandNets { palms: open(4)?, hand: open(5)? };
-        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, hands: Arc::new(Mutex::new(hands)) })
+        let builder = || -> ort::Result<_> { Ok(crate::config::lean(Session::builder(env)?).with_intra_threads(1).unwrap_or_else(|e| e.recover())) };
+        let open = |i: usize| -> ort::Result<Session> { builder()?.commit_from_file(dir.join(MODELS[i].1)) };
+        let packed = std::fs::read(dir.join(MODELS[7].1)).unwrap_or_default();
+        let whole = crate::docs::zip_entry(&packed, PACKED).map(|net| builder()?.commit_from_memory(&net)).transpose()?;
+        let hands = HandNets { palms: Mutex::new(open(4)?), hands: [Mutex::new(open(5)?), Mutex::new(open(5)?)], whole: whole.map(Mutex::new) };
+        Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, hands: Arc::new(hands) })
     }
 
     /// The faces alone, while a hand steers: they take less than the time to the next picture.
@@ -593,7 +625,17 @@ impl Engine {
             Hands::Near => 2,
             Hands::All => 4,
         };
-        let hands = if most == 0 { Vec::new() } else { super::lock(&self.hands).read(image, &mut found.hands, &about, |hands| hands.len() >= most)? };
+        let mut hands = Vec::new();
+        if most > 0 {
+            let nets = &self.hands;
+            hands = nets.known(image, &mut found.hands)?;
+            let enough = |hands: &[Hand]| hands.len() >= most;
+            nets.find(image, &mut found.hands, &mut hands, &about, By::Palm, enough)?;
+            if want.hands == Hands::All {
+                nets.find(image, &mut found.hands, &mut hands, &about, By::Whole(&seen, found.looks), enough)?;
+                found.looks += 1;
+            }
+        }
         Ok(Look { size, people: seen, hands, dark: false })
     }
 
@@ -639,45 +681,108 @@ impl Engine {
     }
 }
 
+/// How a hand is looked for: by its palm (9 ms for a place), or by all of it (10 ms and up to
+/// three readings), which finds one that shows no palm. A face looks like one to that, so it has
+/// to know the people; and the number of the search, for the sides it is tried from in turn.
+#[derive(Clone, Copy)]
+pub(super) enum By<'a> {
+    Palm,
+    Whole(&'a [Person], usize),
+}
+
+impl Held {
+    /// A hand found in an earlier picture joins those he has `known` since: one of these it may
+    /// be, seen again, or a new one.
+    pub(super) fn join(self, known: &mut Vec<Self>) {
+        known.retain(|held| held.lost == 0 || !held.place.near(&self.place));
+        if !known.iter().any(|held| held.place.near(&self.place)) {
+            known.push(self);
+        }
+    }
+}
+
 impl HandNets {
     /// The hands he has `known`, each where it was or where it went on to (4 ms each: one that
-    /// steers is read in every picture), then those that show themselves in `places` (9 ms each),
-    /// until these are `enough`.
-    pub(super) fn read(&mut self, image: &ColorImage, known: &mut Vec<Held>, places: &[Place], enough: impl Fn(&[Hand]) -> bool) -> ort::Result<Vec<Hand>> {
-        let (mut read, mut lost) = (Read::default(), Vec::new());
+    /// steers is read in every picture).
+    pub(super) fn known(&self, image: &ColorImage, known: &mut Vec<Held>) -> ort::Result<Vec<Hand>> {
+        let (net, mut read, mut lost) = (&self.hands[0], Read::default(), Vec::new());
         for held in std::mem::take(known) {
             let on = Place { centre: held.place.centre + held.way, ..held.place };
             let went = held.way.length() > held.place.span * 0.08;
-            if !self.hand(image, held.place, KNOWN, &mut read)? && !(went && self.hand(image, on, KNOWN, &mut read)?) && held.lost < LOST {
+            if !hand_at(net, image, held.place, KNOWN, &mut read)? && !(went && hand_at(net, image, on, KNOWN, &mut read)?) && held.lost < LOST {
                 lost.push(Held { lost: held.lost + 1, ..held });
             }
         }
-        for place in places {
-            if enough(&read.0) {
-                break;
-            }
-            for palm in palms(&mut self.palms, image, *place)? {
-                self.hand(image, palm, NEW, &mut read)?;
-            }
-        }
-        lost.retain(|held| !read.1.iter().any(|new| new.place.near(&held.place)));
         *known = read.1;
         known.append(&mut lost);
         Ok(read.0)
     }
 
-    /// Reads the hand at `place`, unless it is one he has `read` already. Whether there is one.
-    fn hand(&mut self, image: &ColorImage, place: Place, least: f32, read: &mut Read) -> ort::Result<bool> {
-        let known = |place: &Place, read: &Read| read.1.iter().any(|held| held.place.near(place));
-        if read.0.len() < 4 && !known(&place, read) {
-            let Some((hand, next)) = hand(&mut self.hand, image, place, least)? else { return Ok(false) };
-            if !known(&next, read) {
-                read.0.push(hand);
-                read.1.push(Held { place: next, way: next.centre - place.centre, lost: 0 });
+    /// Those that show themselves in `places`, besides the `hands` read in this picture already
+    /// and until there are `enough`.
+    pub(super) fn find(&self, image: &ColorImage, known: &mut Vec<Held>, hands: &mut Vec<Hand>, places: &[Place], by: By, enough: impl Fn(&[Hand]) -> bool) -> ort::Result<()> {
+        let (held, mut lost): (Vec<Held>, Vec<Held>) = std::mem::take(known).into_iter().partition(|held| held.lost == 0);
+        let mut read = Read(std::mem::take(hands), held);
+        for place in places {
+            if enough(&read.0) {
+                break;
+            }
+            match by {
+                By::Palm => {
+                    let found = palms(&mut super::lock(&self.palms), image, *place)?;
+                    for palm in found {
+                        hand_at(&self.hands[1], image, palm, NEW, &mut read)?;
+                    }
+                }
+                By::Whole(people, turn) => {
+                    let up = lost.first().map_or(vec2(0., -1.), |held| held.place.up);
+                    let Some(net) = &self.whole else { continue };
+                    let found = whole(&mut super::lock(net), image, *place)?;
+                    for found in found {
+                        self.turned(image, found, up, turn, people, &mut read)?;
+                    }
+                }
             }
         }
-        Ok(true)
+        lost.retain(|held| !read.1.iter().any(|new| new.place.near(&held.place)));
+        *hands = read.0;
+        *known = read.1;
+        known.append(&mut lost);
+        Ok(())
     }
+
+    /// Reads a hand of which he knows where it is, but not how it lies: first as it lay `before`,
+    /// then upright or turned to a side, two of these in every `turn`. What he makes of it tells
+    /// how it lies, and read so it has to be one, and not the face of one of these `people`.
+    fn turned(&self, image: &ColorImage, found: Place, before: Vec2, turn: usize, people: &[Person], read: &mut Read) -> ort::Result<()> {
+        const SIDES: [Vec2; 5] = [vec2(0., -1.), vec2(1., -1.), vec2(-1., -1.), vec2(1., 0.3), vec2(-1., 0.3)];
+        let there = |place: &Place| place.centre.distance(found.centre) < found.span * 0.4;
+        let is_face = |hand: &Hand| people.iter().filter_map(|person| person.face).any(|face| face.contains(hand.palm()));
+        let others = (0..5).map(|i| SIDES[(i + turn * 2) % 5].normalized()).filter(|up| up.dot(before) < 0.9).take(2);
+        for up in std::iter::once(before).chain(others) {
+            if read.1.iter().any(|held| there(&held.place)) {
+                break;
+            }
+            let tried = hand(&mut super::lock(&self.hands[1]), image, Place { up, ..found }, KNOWN)?;
+            if let Some((_, next)) = tried.filter(|(hand, next)| there(next) && !is_face(hand)) {
+                hand_at(&self.hands[1], image, next, NEW, read)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Reads the hand at `place`, unless it is one he has `read` already. Whether there is one.
+fn hand_at(net: &Mutex<Session>, image: &ColorImage, place: Place, least: f32, read: &mut Read) -> ort::Result<bool> {
+    let known = |place: &Place, read: &Read| read.1.iter().any(|held| held.place.near(place));
+    if read.0.len() < 4 && !known(&place, read) {
+        let Some((hand, next)) = hand(&mut super::lock(net), image, place, least)? else { return Ok(false) };
+        if !known(&next, read) {
+            read.0.push(hand);
+            read.1.push(Held { place: next, way: next.centre - place.centre, lost: 0 });
+        }
+    }
+    Ok(true)
 }
 
 impl Person {

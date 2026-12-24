@@ -74,7 +74,7 @@ static STOP: LazyLock<Regex> = LazyLock::new(|| {
 /// "The party lyrics are too late", "lyrics 200 ms earlier for every song".
 static SHIFT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(&format!(
-        r"(?i)^{NAME}(?:(?:make|move|shift|set|mach|schieb|stell)e?\s+)?(?:the\s+|my\s+|die\s+|den\s+|der\s+|das\s+)?(?:party[\s-]*)?(?:lyrics?|songtexte?|liedtexte?)\s+(?:(?:are|is|come|sind|ist|kommen|kommt)\s+)?(?:(?:by\s+|um\s+)?(?P<ms>\d{{1,4}})\s*(?:ms|milliseconds?|millisekunden?)\s+)?(?P<bit>(?:a\s+)?(?:(?:little\s+)?bit|little|touch)\s+|etwas\s+|ein\s+bisschen\s+)?(?P<how>(?:too\s+|zu\s+)?(?:late|spät|early|früh)|earlier|früher|later|später)(?P<all>\s+(?:for|in|on|bei|für)\s+(?:every|all|jede[mns]?|allen?)(?:\s+(?:the\s+)?(?:songs?|lied|liedern?))?)?$"
+        r"(?i)^{NAME}(?:(?:make|move|shift|set|mach|schieb|stell)e?\s+)?(?:the\s+|my\s+|die\s+|den\s+|der\s+|das\s+)?(?:party[\s-]*)?(?:lyrics?|songtexte?|liedtexte?)\s+(?:(?:are|is|come|sind|ist|kommen|kommt)\s+)?(?:(?:by\s+|um\s+)?(?P<ms>\d{{1,4}})\s*(?:ms|milliseconds?|millisekunden?)\s+)?(?P<bit>(?:a\s+)?(?:(?:little\s+)?bit|little|touch)\s+|etwas\s+|ein\s+bisschen\s+)?(?P<how>lagging(?:\s+behind)?(?:\s+a\s+(?:bit|little))?|behind|delayed|(?:too\s+|zu\s+)?(?:late|spät|early|früh)|earlier|früher|later|später)(?P<all>\s+(?:for|in|on|bei|für)\s+(?:every|all|jede[mns]?|allen?)(?:\s+(?:the\s+)?(?:songs?|lied|liedern?))?)?$"
     ))
     .expect("valid lyrics shift regex")
 });
@@ -124,7 +124,7 @@ fn shift(s: &str) -> Option<Value> {
     let how = c["how"].to_lowercase();
     let ms: i64 = c.name("ms").and_then(|m| m.as_str().parse().ok()).unwrap_or(if c.name("bit").is_some() { 50 } else { 100 });
     // Words that come too late are wanted earlier.
-    let earlier = ["late", "spät", "earlier", "früher"].iter().any(|w| how.ends_with(w));
+    let earlier = how.starts_with("lagging") || ["late", "spät", "earlier", "früher", "behind", "delayed"].iter().any(|w| how.ends_with(w));
     Some(json!({ "action": "shift", "ms": if earlier { ms } else { -ms }, "every_song": c.name("all").is_some() }))
 }
 
@@ -548,7 +548,7 @@ mod tests {
         for (said, action) in [
             ("show party lyrics", "start"), ("Stop the party lyrics.", "stop"), ("Show party lyrics, if no music is playing play JaysRock", "start"), ("turn on party lyrics", "start"), ("party lyrics off", "stop"),
             // (On 3.23.1 "activate party lyrics" took the protocol "party mode", by its likeness.)
-            ("The party lyrics are too late.", "shift"), ("the lyrics are late", "shift"), ("die Songtexte sind zu früh", "shift"), ("make the lyrics a bit earlier", "shift"), ("party lyrics 200 ms later for every song", "shift"), ("der Songtext ist zu spät", "shift"), ("reset the lyrics timing", "reset_shift"), ("show the party lyrics timing", "show_timing"),
+            ("The party lyrics are too late.", "shift"), ("the lyrics are late", "shift"), ("the lyrics are lagging behind", "shift"), ("the lyrics are lagging a bit", "shift"), ("die Songtexte sind zu früh", "shift"), ("make the lyrics a bit earlier", "shift"), ("party lyrics 200 ms later for every song", "shift"), ("der Songtext ist zu spät", "shift"), ("reset the lyrics timing", "reset_shift"), ("show the party lyrics timing", "show_timing"),
             ("Party lyrics in the torque style", "start"), ("next lyrics style", "style"), ("Jay, change the party lyrics style.", "style"), ("party lyrics in all styles", "start"), ("set the party lyrics style to warp", "style"), ("party lyrics colours from the cover", "start"), ("next party lyrics colours", "colours"), ("show the party lyrics in the warp style", "start"), ("Party Lyrics im Stil Fisheye", "start"),
             ("Jay activate party lyrics mode.", "start"), ("activate party lyrics", "start"), ("Jay, deactivate party lyrics mode", "stop"), ("turn the party lyrics off", "stop"),
             ("party lyrics in the neon sign style", "start"), ("Jay, turn off the party lyrics effects.", "effects"), ("party lyrics effects on", "effects"), ("party lyrics without effects", "start"), ("Party-Songtexte ohne Effekte", "start"),

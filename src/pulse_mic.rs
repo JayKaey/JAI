@@ -70,6 +70,15 @@ pub fn sources() -> Option<Vec<Source>> {
     .ok()
 }
 
+/// Every output by the name Plasma's settings give it, or None without a Pulse server.
+pub fn outputs() -> Option<Vec<String>> {
+    within(|| {
+        let list = block_on(client()?.list_sinks()).map_err(|e| e.to_string())?;
+        Ok(list.into_iter().map(|s| s.description.as_ref().unwrap_or(&s.name).to_string_lossy().into_owned()).collect())
+    })
+    .ok()
+}
+
 /// A microphone being heard; dropping it ends the stream.
 pub struct Capture {
     _stream: pulseaudio::RecordStream,

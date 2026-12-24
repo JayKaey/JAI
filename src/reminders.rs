@@ -142,12 +142,39 @@ static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static NAMED_TIME: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?P<day>tomorrow|morgen)?\s*(?:at\s+|um\s+|am\s+)?(?P<name>noon|midday|mittag|mittags|midnight|mitternacht|tonight|heute abend|tomorrow morning|morgen früh|morgen frueh)\b")
+    re(r"\b(?P<day>tomorrow|morgen)?\s*(?:at\s+|um\s+|am\s+)?(?P<name>noon|midday|mittag|mittags|midnight|mitternacht|tonight|heute abend|tomorrow morning|morgen früh|morgen frueh|this (?:afternoon|evening)|heute nachmittag|tomorrow (?:afternoon|evening|night)|morgen (?:nachmittag|abend))\b")
+});
+/// "On January 3", "on the 14th", "am 3. Januar": a day of the calendar. One without its "on"
+/// belongs to the task ("about the May 5th party").
+static ON_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    let month = crate::weather_history::MONTHS;
+    re(&format!(r"\b(?:on|am)\s+(?P<date>(?:the\s+)?(?:{month}\b\.?\s+(?:the\s+)?\d{{1,2}}(?:st|nd|rd|th)?\b|\d{{1,2}}(?:st|nd|rd|th|\.)?\s+(?:of\s+)?{month}\b|\d{{1,2}}(?:(?:st|nd|rd|th)\b|\.(?:\d{{1,2}}\.)?(?:\s|$))))"))
 });
 /// "on Monday", "next Friday", "am Montag", with a part of the day ("Friday evening").
 static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(?:(?:on|am|this|next|coming|nächsten|naechsten|kommenden|diesen)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)(?:\s+(?P<part>morning|afternoon|evening|night|früh|frueh|vormittag|nachmittag|abend|nacht))?\b")
 });
+
+/// The day of the calendar `text` names: its date (the next one, once this year's or this
+/// month's `tod` is over) and where it stands. `another`: he has said tomorrow already.
+fn on_date(text: &str, tod: NaiveTime, now: chrono::NaiveDateTime, another: bool) -> Option<(chrono::NaiveDate, std::ops::Range<usize>)> {
+    let c = ON_DATE.captures(text)?;
+    let mut said = c["date"].trim().replace(" the ", " ");
+    if said.trim_end_matches('.').parse::<u32>().is_ok() {
+        said = format!("the {}th", said.trim_end_matches('.'));
+    }
+    let of_month = said.contains(|c: char| c.is_alphabetic() && !"thestndrd".contains(c)) || said.matches('.').count() > 1;
+    // ("On the 2nd floor" is no day, nor is any number when he has said "tomorrow".)
+    const COUNTED: &str = "floor story storey level shelf row page try attempt time place grade class period lesson street avenue quarter half season episode chapter week round game match one team stock etage stunde klasse platz seite kapitel folge mal reihe versuch gang spiel runde halbzeit woche regal";
+    let next = text[c.get(0)?.end()..].split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or("");
+    if !of_month && (COUNTED.split(' ').any(|noun| noun == next) || another) {
+        return None;
+    }
+    let date = crate::pim::parse_day(&said, now.date())?;
+    let over = if of_month { 12 } else { 1 };
+    let date = if date.and_time(tod) > now { date } else { date.checked_add_months(chrono::Months::new(over))? };
+    Some((date, c.get(0)?.range()))
+}
 
 /// The weekday `text` names: its date, where it stands, and the hour its part of the day gives
 /// (9, or 15 for the afternoon, 19 for the evening).
@@ -231,7 +258,10 @@ fn code_tod(code: i64) -> NaiveTime {
 }
 
 const DAYS: &str = r"\b(?:(?:every|each|jeden|jede)\s+(?P<days>[a-zäöüß]+(?:\s*(?:,|and|und|&)\s*[a-zäöüß]+)*)|(?:on\s+)?(?P<d2>daily|weekdays|weekends|mondays|tuesdays|wednesdays|thursdays|fridays|saturdays|sundays|täglich|taeglich|werktags|wochentags|montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))";
-static REPEAT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{DAYS}\s+(?:at|um|gegen)\s+(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?\s*(?P<ampm>a\.?m\.?|p\.?m\.?|uhr|o'?clock)?")));
+const TIME: &str = r"(?:at|um|gegen)\s+(?P<h>\d{1,2})(?:[:.](?P<m>\d{2}))?\s*(?P<ampm>a\.?m\.?|p\.?m\.?|uhr|o'?clock)?";
+static REPEAT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"{DAYS}(?:\s+(?:in the\s+)?(?P<part>morning|afternoon|evening|night|morgen|nachmittag|abend|nacht)\b)?(?:\s+{TIME})?")));
+/// "Remind me at 5 to leave every day": the time apart from the days.
+static TIME_APART: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"\b{TIME}")));
 
 /// The days of an alarm that repeats: "every weekday", "jeden Samstag", "every morning", "daily".
 pub fn days_said(lower: &str) -> Option<u8> {
@@ -246,20 +276,39 @@ pub fn days_said(lower: &str) -> Option<u8> {
 pub fn parse_repeating(text: &str) -> Option<(u8, NaiveTime, String)> {
     let lower = crate::listening_lock::times_in_figures(text, &["at", "um", "gegen"]).unwrap_or_else(|| text.to_string()).trim().to_lowercase();
     let c = REPEAT.captures(&lower)?;
-    let mask = days_mask(c.name("days").or(c.name("d2"))?.as_str())?;
-    let mut h: u32 = c["h"].parse().ok()?;
+    // ("Tomorrow at 9 about the daily standup", "at 5 to check the weekends schedule": a word of
+    // the task. "On the weekends" and "daily at 9" are days.)
+    static OF_TASK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"\b(?:tomorrow|today|tonight|morgen|heute)\b.*\b(?:about|to|for|of|that|an|ans|zu|dass|wegen)\b.*$|\b(?:(?P<by>\w+) )?(?:the|my|our|your|his|her|their|a|this|that|der|die|das|den|dem|mein\w*|unser\w*)\s*$")
+    });
+    if c.name("d2").is_some() && c.name("h").is_none() && OF_TASK.captures(&lower[..c.get(0)?.start()]).is_some_and(|c| c.name("by").is_none_or(|by| !matches!(by.as_str(), "on" | "at" | "during" | "over" | "an"))) {
+        return None;
+    }
+    let mut rest = lower.clone();
+    rest.replace_range(c.get(0)?.range(), " ");
+    let bare = rest.clone();
+    let apart = if c.name("h").is_none() { TIME_APART.captures(&bare) } else { None };
+    if let Some(time) = apart.as_ref().and_then(|c| c.get(0)) {
+        rest.replace_range(time.range(), " ");
+    }
+    // ("Every evening" is every day's. Without a time it is nine, or its part of the day.)
+    let days = c.name("days").or(c.name("d2"))?.as_str();
+    let part = |word: &str| Some(match word { "morning" | "morgen" => 8, "afternoon" | "nachmittag" => 15, "evening" | "abend" => 19, "night" | "nacht" => 21, _ => return None });
+    let of_day = part(days).or_else(|| part(c.name("part")?.as_str()));
+    let mask = if part(days).is_some() { 127 } else { days_mask(days)? };
+    let c = apart.unwrap_or(c);
+    let hour = c.name("h").map_or("", |h| h.as_str());
+    let mut h: u32 = if hour.is_empty() { of_day.unwrap_or(9) } else { hour.parse().ok()? };
     let m: u32 = c.name("m").map_or(Some(0), |m| m.as_str().parse().ok())?;
     match c.name("ampm").map_or("", |a| a.as_str()).chars().next() {
         Some('p') if h < 12 => h += 12,
         Some('a') if h == 12 => h = 0,
         Some('a') => {}
-        // ("Every day at 3" is the afternoon's.)
-        _ if (1..6).contains(&h) && !c["h"].starts_with('0') => h += 12,
+        // ("Every day at 3" is the afternoon's, "every evening at 7" the evening's.)
+        _ if (1..12).contains(&h) && !hour.starts_with('0') && (h < 6 && of_day != Some(8) || of_day.is_some_and(|part| part > 12)) => h += 12,
         _ => {}
     }
     let tod = NaiveTime::from_hms_opt(h, m, 0)?;
-    let mut rest = lower.clone();
-    rest.replace_range(c.get(0)?.range(), " ");
     let rest = REQUEST.captures(rest.trim())?.name("rest")?.as_str().to_string();
     let message = clean_message(&rest, text);
     Some((mask, tod, if message.is_empty() { "the thing you asked me to remind you about".into() } else { message }))
@@ -285,7 +334,7 @@ pub fn cancel_words(s: &str) -> Option<String> {
 }
 
 static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|set a reminder|set reminder|create a reminder|add a reminder|erinnere mich|erinner mich|erinnere|stell eine erinnerung|erstelle eine erinnerung)\b(?P<rest>.*)$")
+    re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|ping me|(?:don'?t|don t|do not|never) let me forget|make sure (?:that )?i (?:don'?t|don t|do not) forget|set a reminder|set reminder|create a reminder|add a reminder|erinnere mich|erinner mich|erinnere|stell eine erinnerung|erstelle eine erinnerung)\b(?P<rest>.*)$")
 });
 
 /// When a time expression in `text` points to, and the text with that expression removed.
@@ -348,6 +397,10 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
             "noon" | "midday" | "mittag" | "mittags" => (12, false),
             "midnight" | "mitternacht" => (0, true),
             "tonight" | "heute abend" => (20, false),
+            "this evening" => (19, false),
+            "this afternoon" | "heute nachmittag" => (15, false),
+            "tomorrow afternoon" | "morgen nachmittag" => (15, true),
+            "tomorrow evening" | "tomorrow night" | "morgen abend" => (19, true),
             _ => (8, true),
         };
         Some((NaiveTime::from_hms_opt(h, 0, 0)?, tomorrow || c.name("day").is_some(), c.get(0)?.range()))
@@ -360,11 +413,22 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
     if let Some((_, _, span)) = &timed {
         rest.replace_range(span.clone(), &" ".repeat(span.len()));
     }
+    // ("On January 3 at 10", and without a time at 9.)
+    let nine = NaiveTime::from_hms_opt(9, 0, 0)?;
+    if let Some((date, range)) = on_date(&rest, timed.as_ref().map_or(nine, |(time, ..)| *time), now.naive_local(), timed.as_ref().is_some_and(|(_, tomorrow, _)| *tomorrow)) {
+        let time = timed.map_or(nine, |(time, ..)| if either && time.hour() < 6 { time + ChronoDuration::hours(12) } else { time });
+        rest.replace_range(range, " ");
+        return Some((local_at(date, time)?, rest));
+    }
     let day = weekday(&rest, now.date_naive());
     let (mut time, tomorrow) = match timed {
         Some((time, tomorrow, _)) => (time, tomorrow),
         None => (NaiveTime::from_hms_opt(day.as_ref()?.2, 0, 0)?, false),
     };
+    // (This evening, said later than that: in an hour.)
+    if ["tonight", "this evening", "this afternoon", "heute abend", "heute nachmittag"].iter().any(|part| lower.contains(part)) && !tomorrow && day.is_none() && lower.find(|c: char| c.is_ascii_digit()).is_none() && now.time() >= time {
+        return Some((now + ChronoDuration::hours(1), rest));
+    }
     let noon = ChronoDuration::hours(12);
     let mut date = now.date_naive();
     if let Some((on, range, hour)) = &day {
@@ -901,6 +965,28 @@ mod tests {
         assert_eq!(parse_request("remind me on Wednesday at 9 to stretch", now).unwrap().0, on(28, 9));
         assert_eq!(parse_request("remind me next Wednesday to stretch", now).unwrap().0, on(28, 9));
         assert!(parse_request("remind me on Mondays to stretch", now).is_none(), "every Monday is no one day");
+        // A day of the calendar, and a part of one.
+        for (said, due, about) in [
+            ("Remind me on January 3 at 10 to cancel Netflix", (2027, 1, 3, 10), "cancel Netflix"),
+            ("remind me on January 3rd to cancel Netflix", (2027, 1, 3, 9), "cancel Netflix"),
+            ("remind me on March 3rd at 5 pm to call grandma", (2027, 3, 3, 17), "call grandma"),
+            ("remind me at 3 on the 14th to pay rent", (2026, 11, 14, 15), "pay rent"),
+            ("remind me tomorrow at 9 to meet Max on the 2nd floor", (2026, 10, 22, 9), "meet Max on the 2nd floor"),
+            ("remind me at 9 to meet Max on the 2nd floor", (2026, 10, 21, 21), "meet Max on the 2nd floor"),
+            ("remind me on the 30th at 6 pm to pay rent", (2026, 10, 30, 18), "pay rent"),
+            ("Erinnere mich am 3. Januar um 10 Uhr, Netflix zu kündigen", (2027, 1, 3, 10), "Netflix zu kündigen"),
+            ("Erinnere mich am 25. an die Miete", (2026, 10, 25, 9), "die Miete"),
+            ("remind me at 6 pm about the May 5th party", (2026, 10, 21, 18), "the May 5th party"),
+            ("remind me tomorrow evening to pack my bag", (2026, 10, 22, 19), "pack my bag"),
+            ("remind me tomorrow afternoon to call Max", (2026, 10, 22, 15), "call Max"),
+            ("Don't let me forget to feed the cat at 6 p.m.", (2026, 10, 21, 18), "feed the cat"),
+            ("Ping me at 4:30 pm about football practice", (2026, 10, 21, 16), "football practice"),
+        ] {
+            let (is, what) = parse_request(said, now).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!(((is.year(), is.month(), is.day(), is.hour()), what.as_str()), (due, about), "{said}");
+        }
+        assert_eq!(parse_request("remind me this evening to call Max", on(21, 20)).unwrap().0, on(21, 21), "the evening has begun");
+        assert!(parse_request("ping me", now).is_none());
         // The night the clocks go back: 9 tomorrow is still 9 (it was 8, 24 hours on).
         assert_eq!(parse_request("remind me tomorrow at 9 to stand up", on(24, 10)).unwrap().0, on(25, 9));
     }
@@ -921,8 +1007,30 @@ mod tests {
         let (mask, tod, what) = parse_repeating("Erinnere mich jeden Montag um 18 Uhr an die Mülltonne").unwrap();
         assert_eq!((mask, tod.hour(), what.as_str()), (1, 18, "die Mülltonne"));
         assert_eq!(parse_repeating("erinnere mich täglich um 8 Uhr an die Tabletten").map(|r| (r.0, r.1.hour())), Some((127, 8)));
-        for no in ["remind me at 7 to take my vitamins", "every weekday at 7 the train leaves", "remind me every blue moon at 7 to sleep", "every day remind me to smile"] {
+        for no in [
+            "remind me at 7 to take my vitamins",
+            "every weekday at 7 the train leaves",
+            "remind me every blue moon at 7 to sleep",
+            "remind me to water the plants every other sunday",
+            "remind me tomorrow at 9 about the daily standup",
+            "remind me tomorrow at 9 about daily standup",
+            "remind me at 5 to check the weekends schedule",
+        ] {
             assert!(parse_repeating(no).is_none(), "{no}");
+        }
+        // Without a time, and with it somewhere else.
+        for (said, days, hour, what) in [
+            ("Remind me every Sunday to pack my bag", 64, 9, "pack my bag"),
+            ("remind me every Sunday evening to pack my bag", 64, 19, "pack my bag"),
+            ("every morning remind me to take my pill", 127, 8, "take my pill"),
+            ("remind me every night at 10 to brush my teeth", 127, 22, "brush my teeth"),
+            ("remind me at 5 to leave every weekday", 31, 17, "leave"),
+            ("remind me at 7 pm every Sunday to pack my bag", 64, 19, "pack my bag"),
+            ("Erinnere mich jeden Abend an die Tabletten", 127, 19, "die Tabletten"),
+            ("every day remind me to smile", 127, 9, "smile"),
+        ] {
+            let (mask, tod, is) = parse_repeating(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((mask, tod.hour(), is.as_str()), (days, hour, what), "{said}");
         }
     }
 

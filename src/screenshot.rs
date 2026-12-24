@@ -29,7 +29,16 @@ pub fn command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']).trim();
     let s = s.strip_prefix("please ").or_else(|| s.strip_prefix("bitte ")).unwrap_or(s);
     let s = s.strip_suffix(" please").or_else(|| s.strip_suffix(" bitte")).unwrap_or(s);
-    let c = ASK.captures(s)?;
+    // "Screenshot my second monitor", "a quick screenshot for me", "a picture of this window".
+    static LOOSE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:(?:take|make|grab|get|snap)(?: me)? (?:an? )?)?(?:quick )?screen ?shot (?P<of>(?:my|the|this|that|both|all) .+|this|that|it)|(?:take|make|grab|get|snap) (?:an? )?(?:quick )?(?:picture|photo|pic) of (?P<pic>(?:my|the|this) .+))$").expect("the loose screenshot orders"));
+    let s = s.strip_suffix(" for me").unwrap_or(s).replacen("a quick screenshot", "a screenshot", 1);
+    let said = LOOSE.captures(&s).and_then(|c| c.name("of").or(c.name("pic"))).map(|m| m.as_str()).filter(|_| ASK.captures(&s).is_none());
+    let s = match said {
+        Some("this" | "that" | "it") => "screenshot".to_string(),
+        Some(of) => format!("screenshot of {of}"),
+        None => s,
+    };
+    let c = ASK.captures(&s)?;
     let of = ["en", "cap", "de"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
     let words: Vec<&str> = of.split_whitespace().filter(|w| !matches!(*w, "the" | "my" | "this" | "that" | "current" | "active" | "whole" | "entire" | "dem" | "der" | "den" | "meinem" | "meinen" | "diesem" | "ganzen" | "aktuellen" | "aktiven")).collect();
     let said = words.join(" ");
@@ -118,6 +127,11 @@ mod tests {
             ("take a screenshot of this window", Some("window")),
             ("mach einen screenshot vom fenster", Some("window")),
             ("take a screenshot of everything", Some("everything")),
+            ("screenshot my second monitor", Some("second monitor")),
+            ("screenshot this window", Some("window")),
+            ("take a picture of my left screen", Some("left screen")),
+            ("screenshot this", None),
+            ("take a quick screenshot for me", None),
             ("take a screenshot of all my monitors", Some("everything")),
             ("mach einen screenshot von allen bildschirmen", Some("everything")),
             ("take a screenshot of my second monitor", Some("second monitor")),

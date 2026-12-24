@@ -1,18 +1,19 @@
 //! The thread that follows Sir's hands. It is one of its own, so that no look at the room, at a
 //! face or at the things about him makes a pointer in his hand wait. A hand that steers is read
-//! in every picture; one that is lost is looked for in the same picture: where it was, about his
-//! head and on both sides of it, whatever other hand is there.
+//! in every picture and moves what it holds at once. His other one, or one that is lost, is
+//! looked for by a helper on a thread beside it: where it was, about his head and on both sides
+//! of it. Once found, it is read in every picture as well.
 use super::{
     lock,
     remote::{self, Remote},
-    vision::{calm, outline, HandNets, Held, Place},
+    vision::{calm, outline, By, HandNets, Held, Person, Place},
     watch::stirred,
-    Look, Session,
+    Frame, Hand, Look, Session,
 };
 use crate::tools::ToolContext;
 use eframe::egui::{vec2, Pos2, Rect, Vec2};
 use std::{
-    sync::{atomic::Ordering, Arc, Mutex},
+    sync::{atomic::Ordering, mpsc, Arc},
     time::{Duration, Instant},
 };
 use tokio::runtime::Handle;
@@ -21,15 +22,18 @@ use tokio::runtime::Handle;
 /// so long he looks for a hand where something moved.
 const GLANCE: Duration = Duration::from_millis(200);
 const AFTER: u64 = 1200;
-/// While a gesture asks for his other hand, it is looked for this often.
-const OTHER: u64 = 300;
+/// While a gesture asks for his other hand, it is looked for this often: in every third picture.
+const OTHER: u64 = 90;
 /// While his hands have no say, he looks this often whether they have one again.
 const ASIDE: Duration = Duration::from_millis(150);
 
-pub(super) fn run(session: Arc<Session>, nets: Arc<Mutex<HandNets>>, tools: ToolContext, rt: Handle) {
-    crate::platform::lower_thread_priority();
+pub(super) fn run(session: Arc<Session>, nets: Arc<HandNets>, tools: ToolContext, rt: Handle) {
     let remote = Remote::new(session.clone(), tools, &rt);
-    let mut fingers = Fingers { session, nets, remote, rt, known: Vec::new(), taken: None, glanced: Vec::new(), stirred: [0; 3], turn: 0, sought: 0, spoke: None, tally: Tally::default() };
+    let ((ask, asked), (tell, found), helps) = (mpsc::channel(), mpsc::channel(), nets.clone());
+    if let Err(e) = std::thread::Builder::new().name("jai-seeker".into()).spawn(move || seek(&helps, &asked, &tell)) {
+        tracing::warn!("[camera] A hand that is lost is not looked for: {e}");
+    }
+    let mut fingers = Fingers { session, nets, remote, rt, known: Vec::new(), taken: None, glanced: Vec::new(), stirred: [0; 3], ask, found, seeking: false, turns: [0; 2], sought: 0, spoke: None, tally: Tally::default() };
     let mut quick = false;
     while !fingers.session.stop.is_cancelled() {
         let wait = fingers.look().unwrap_or_else(|e| {
@@ -38,19 +42,44 @@ pub(super) fn run(session: Arc<Session>, nets: Arc<Mutex<HandNets>>, tools: Tool
         });
         let follows = fingers.remote.follows();
         fingers.session.follows.store(follows, Ordering::Release);
-        // (A pointer in Sir's hand waits for no compiler.)
+        // (A pointer in Sir's hand waits for no webcam by lamplight.)
         if follows != std::mem::replace(&mut quick, follows) {
-            if quick { crate::platform::normal_thread_priority() } else { crate::platform::lower_thread_priority() }
+            crate::camera_feed::QUICK.store(quick, Ordering::Release);
         }
         std::thread::sleep(wait);
     }
     fingers.remote.let_go();
+    crate::camera_feed::QUICK.store(false, Ordering::Release);
     remote::calibrate(false);
+}
+
+/// A search for a hand that is not followed: in which picture, whom and what he knows in it
+/// already, in which places, and how (`searched`).
+struct Search {
+    frame: Frame,
+    people: Vec<Person>,
+    known: Vec<Held>,
+    hands: Vec<Hand>,
+    places: Vec<Place>,
+    closely: Option<usize>,
+}
+
+/// The helper. It tells of the first new hand each search finds, or that there is none.
+fn seek(nets: &HandNets, asked: &mpsc::Receiver<Search>, tell: &mpsc::Sender<Option<Held>>) {
+    while let Ok(Search { frame, people, mut known, mut hands, places, closely }) = asked.recv() {
+        let (had, by) = (hands.len(), closely.map_or(By::Palm, |turn| By::Whole(&people, turn)));
+        if let Err(e) = nets.find(&calm(&frame.image), &mut known, &mut hands, &places, by, |hands| hands.len() > had) {
+            tracing::warn!("[camera] No hand could be looked for: {e}");
+        }
+        if tell.send(known.get(had).copied().filter(|_| hands.len() > had)).is_err() {
+            break;
+        }
+    }
 }
 
 struct Fingers {
     session: Arc<Session>,
-    nets: Arc<Mutex<HandNets>>,
+    nets: Arc<HandNets>,
     remote: Remote,
     rt: Handle,
     known: Vec<Held>,
@@ -59,8 +88,12 @@ struct Fingers {
     /// places about his head.
     glanced: Vec<u8>,
     stirred: [u64; 3],
-    /// Which of the places is searched next, and when his other hand was last looked for.
-    turn: usize,
+    /// The helper, and whether it is at work. How often in a row it looked for a lost hand, and
+    /// for his other one, and when that was.
+    ask: mpsc::Sender<Search>,
+    found: mpsc::Receiver<Option<Held>>,
+    seeking: bool,
+    turns: [usize; 2],
     sought: u64,
     /// When J.A.I.'s own voice last sounded.
     spoke: Option<Instant>,
@@ -99,31 +132,46 @@ impl Fingers {
         };
         let size = vec2(frame.image.width() as f32, frame.image.height() as f32);
         let around = sir.map(|i| look.people[i].around(size));
-        let both = self.remote.wants_both() && at.saturating_sub(self.sought) >= OTHER;
-        let places = if follows {
-            self.places(size, around, both)
-        } else {
-            let places = self.moved(at, &outline(&frame.image), &look, sir, around, size);
+        let mut places = Vec::new();
+        if !follows {
+            places = self.moved(at, &outline(&frame.image), &look, sir, around, size);
             if places.is_empty() && !self.remote.pending() {
                 return Ok(GLANCE.saturating_sub(began.elapsed()));
             }
-            places
-        };
-        let steers = |hands: &[super::Hand]| self.remote.his(&look, hands, sir)[0].is_some();
-        let enough = |hands: &[super::Hand]| if follows { steers(hands) && (!both || hands.len() > 1) } else { hands.len() > 1 };
-        let hands = lock(&self.nets).read(&calm(&frame.image), &mut self.known, &places, enough)?;
-        let seen = steers(&hands);
-        if both && seen {
-            self.sought = at;
         }
-        if follows && (both || !seen) {
-            self.turn += 1;
+        if let Ok(found) = self.found.try_recv() {
+            self.seeking = false;
+            found.into_iter().for_each(|hand| hand.join(&mut self.known));
         }
+        let image = calm(&frame.image);
         let speaking = self.speaking();
+        let mut hands = self.nets.known(&image, &mut self.known)?;
+        if !follows {
+            // (Nothing waits for him: he looks himself.)
+            self.nets.find(&image, &mut self.known, &mut hands, &places, By::Palm, |hands| hands.len() > 1)?;
+        }
+        let seen = self.remote.his(at, &look, &hands, sir)[0].is_some();
         self.remote.see(at, &look, &hands, sir, speaking);
+        let behind = frame.at.elapsed();
+        let both = seen && hands.len() < 2 && self.remote.wants_both() && at.saturating_sub(self.sought) >= OTHER;
+        if follows && !self.seeking && (!seen || both) {
+            let turn = &mut self.turns[usize::from(both)];
+            let (places, closely) = searched(*turn, size, around, self.remote.place().filter(|_| !both));
+            *turn += 1;
+            if both {
+                self.sought = at;
+            }
+            self.seeking = self.ask.send(Search { frame: frame.clone(), people: look.people.clone(), known: self.known.clone(), hands: hands.clone(), places, closely }).is_ok();
+        }
+        for (turn, found) in self.turns.iter_mut().zip([seen, hands.len() > 1]) {
+            if found {
+                *turn = 0;
+            }
+        }
         if remote::HELD.load(Ordering::Acquire) {
             let gone = after.map_or(0, |after| frame.at.duration_since(after).as_millis() as u64);
-            self.tally.add(gone, began.elapsed(), frame.at.elapsed(), self.remote.place().filter(|_| seen), &look, sir, size);
+            self.tally.others += u32::from(!seen && !hands.is_empty());
+            self.tally.add(gone, began.elapsed(), behind, self.remote.place().filter(|_| seen), &look, sir, size);
         } else {
             self.tally.told();
         }
@@ -138,14 +186,6 @@ impl Fingers {
         self.known.clear();
         self.glanced.clear();
         self.stirred = [0; 3];
-    }
-
-    /// Where a hand that is lost is looked for in this picture, two places at a time: where it
-    /// was and about his head, then on both sides of it. The same for his other hand.
-    fn places(&self, size: Vec2, around: Option<[Place; 3]>, both: bool) -> Vec<Place> {
-        let was = self.remote.place().map(|(at, hand)| Place::upright(at, hand * 7.)).filter(|_| !both);
-        let Some([head, right, left]) = around else { return was.into_iter().chain([Place::whole(size)]).collect() };
-        if self.turn % 2 == 0 { was.into_iter().chain([head]).collect() } else { vec![right, left] }
     }
 
     /// Nothing steers: the places in which something moved a moment ago.
@@ -175,6 +215,25 @@ impl Fingers {
     }
 }
 
+/// Where a hand that is lost is looked for in this `turn`, and how: by its palm where it `was`
+/// and about his head, by all of it where it was, by its palm on both sides of him, by all of it
+/// about his head. His other hand was nowhere: that is looked for about his head and on both
+/// sides. (By all of it is the number of that search, `By::Whole`; by its palm is None.)
+fn searched(turn: usize, size: Vec2, around: Option<[Place; 3]>, was: Option<(Pos2, f32)>) -> (Vec<Place>, Option<usize>) {
+    let was = was.map(|(at, hand)| Place::upright(at, hand * 7.));
+    let closely = Some(turn / 2);
+    let Some([head, right, left]) = around else {
+        let all = Place::whole(size);
+        return if turn % 2 == 0 { (was.into_iter().chain([all]).collect(), None) } else { (vec![was.unwrap_or(all)], closely) };
+    };
+    match turn % 4 {
+        0 => (was.into_iter().chain([head]).collect(), None),
+        1 => (vec![was.unwrap_or(head)], closely),
+        2 => (vec![right, left], None),
+        _ => (vec![if was.is_some() { head } else if turn % 8 < 4 { right } else { left }], closely),
+    }
+}
+
 /// The middle of a square of a picture's outline, in the picture.
 fn middle(square: usize, size: Vec2) -> Pos2 {
     (vec2((square % 32) as f32 + 0.5, (square / 32) as f32 + 0.5) / vec2(32., 18.) * size).to_pos2()
@@ -184,6 +243,8 @@ fn middle(square: usize, size: Vec2) -> Pos2 {
 struct Tally {
     looks: u32,
     seen: u32,
+    /// Hands, but none that steers.
+    others: u32,
     lost: u32,
     here: bool,
     /// From the first picture to the last, the longest wait between two, and how many were long.
@@ -201,7 +262,7 @@ struct Tally {
 
 impl Default for Tally {
     fn default() -> Self {
-        Self { looks: 0, seen: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING, hand: 0., face: None }
+        Self { looks: 0, seen: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING, hand: 0., face: None }
     }
 }
 
@@ -235,8 +296,8 @@ impl Tally {
         let (n, seen) = (t.looks as f32, t.seen.max(1) as f32);
         let face = t.face.map_or(String::from("no face"), |face| format!("face {:.2} high at {:.2}, {:.2}", face.height(), face.center().x, face.center().y));
         tracing::info!(
-            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100, lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} points large; {face}",
-            t.long as f32 / 1000., t.looks, (n - 1.) / (t.long.max(1) as f32 / 1000.), t.most, t.late, 100. * t.seen as f32 / n, t.lost, t.took / n, t.behind / n,
+            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} points large; {face}",
+            t.long as f32 / 1000., t.looks, (n - 1.) / (t.long.max(1) as f32 / 1000.), t.most, t.late, 100. * t.seen as f32 / n, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
             t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, t.hand / seen
         );
     }
@@ -245,7 +306,6 @@ impl Tally {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::room_camera::vision::Person;
     use eframe::egui::pos2;
 
     #[test]

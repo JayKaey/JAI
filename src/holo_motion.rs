@@ -86,13 +86,32 @@ pub fn approach(from: f32, to: f32, dt: f32, secs: f32) -> f32 {
     if (next - to).abs() < 0.002 { to } else { next }
 }
 
-/// A reading (a gauge, a meter, a percentage) that glides to `value` instead of jumping; at
-/// once with the animations off.
+/// A reading (a gauge, a meter, a percentage; 0-1) that glides to `value` instead of jumping; at
+/// once where small things do not move (`gui::small_motion`).
 pub fn glide(ctx: &eframe::egui::Context, id: eframe::egui::Id, value: f32) -> f32 {
-    if !crate::gui::motion_enabled() {
-        return value;
+    let now = ctx.input(|i| i.time);
+    let was = ctx.data(|d| d.get_temp(id)).unwrap_or((value, value, now));
+    let (is, shown) = glided(was, now, value, !crate::gui::small_motion());
+    ctx.data_mut(|d| d.insert_temp(id, is));
+    if shown != value {
+        crate::gui::smooth_frame(ctx);
     }
-    ctx.animate_value_with_time(id, value, LEAVE)
+    shown
+}
+
+/// A reading that left `from` for `to` at the time `at`: what it is at `now`, its value being
+/// `value`, and what is shown. A step too small to be seen is taken at once. (Until 2026-12-24 a
+/// timer's bar, which creeps by a hair with every frame, had a new goal in each of them, and the
+/// board was drawn at every refresh for as long as a timer stood there.)
+fn glided((from, to, at): (f32, f32, f64), now: f64, value: f32, still: bool) -> ((f32, f32, f64), f32) {
+    let shown = from + (to - from) * ((now - at) as f32 / LEAVE).clamp(0.0, 1.0);
+    if still || (value - shown).abs() < 0.004 {
+        ((value, value, now), value)
+    } else if value != to {
+        ((shown, value, now), shown)
+    } else {
+        ((from, to, at), shown)
+    }
 }
 
 /// A title being decoded: the letters up to `progress` (0-1) are final, the next few are
@@ -209,5 +228,25 @@ mod tests {
         }
         assert!(v > 0.98, "{v}");
         assert_eq!(approach(0.999, 1.0, 1.0 / 60.0, LEAVE), 1.0, "it lands, it does not creep");
+    }
+
+    /// 2026-12-24: a timer's bar asked for a frame of all his monitors at every refresh.
+    #[test]
+    fn a_reading_that_creeps_is_shown_as_it_is_and_a_jump_glides() {
+        let mut is = (0.2, 0.2, 0.0);
+        for n in 1..=600 {
+            // (Five minutes on a bar, 180 frames a second.)
+            let (now, value) = (f64::from(n) / 180.0, 0.2 + n as f32 / (180.0 * 300.0));
+            let (next, shown) = glided(is, now, value, false);
+            assert_eq!(shown, value, "nothing left to glide after, so no frame is asked for");
+            is = next;
+        }
+        let from = is.0;
+        let (began, shown) = glided(is, 10.0, 0.9, false);
+        assert_eq!(shown, from, "a jump begins where it stood");
+        let (half, shown) = glided(began, 10.0 + f64::from(LEAVE) * 0.5, 0.9, false);
+        assert!((shown - (from + 0.9) * 0.5).abs() < 0.01, "{shown}");
+        assert_eq!(glided(half, 10.0 + f64::from(LEAVE), 0.9, false).1, 0.9, "it arrives");
+        assert_eq!(glided(is, 10.0, 0.9, true).1, 0.9, "at once where small things stand still");
     }
 }

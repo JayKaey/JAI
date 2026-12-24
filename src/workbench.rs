@@ -440,7 +440,11 @@ pub fn route_text(text: &str) -> Option<Route> {
     // ---- Flashcards ----
     // Sir's own capitals for the card ("Mitosis", "ATP") and the deck ("Spanish").
     let original = |part: &str| text.to_lowercase().find(part).and_then(|i| text.get(i..i + part.len())).unwrap_or(part).trim().trim_end_matches(['.', '!']).to_string();
-    if let Some(c) = CARD_ADD.captures(&s) {
+    // "Add a flashcard, the front is mitochondria and the back is powerhouse of the cell".
+    static CARD_SIDES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:add|create|make|new|neue|erstelle|füge)\s+(?:a\s+|an\s+|eine\s+)?(?:new\s+|neue\s+)?(?:flash\s?card|karteikarte|card)(?:\s+hinzu)?(?:\s+(?:to|in|for|zu|für)\s+(?:my\s+|the\s+|meinem\s+|dem\s+)?([^,:]+?)(?:\s+deck|\s+stapel)?)?\s*[:,]?\s*(?:the\s+|die\s+)?(?:front|question|vorderseite|frage)(?:\s+side)?\s*(?:is|ist|:)?\s+(.+?)\s*[,;]?\s+(?:and\s+|und\s+)?(?:the\s+|die\s+)?(?:back|answer|rückseite|antwort)(?:\s+side)?\s*(?:is|ist|:)?\s+(.+)$"));
+    // "Add a card to my biology deck, what is osmosis, water moving through a membrane".
+    static CARD_QUESTION: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:add|create|make|new|neue|erstelle|füge)\s+(?:a\s+|an\s+|eine\s+)?(?:new\s+|neue\s+)?(?:flash\s?card|karteikarte|card)(?:\s+hinzu)?(?:\s+(?:to|in|for|zu|für)\s+(?:my\s+|the\s+|meinem\s+|dem\s+)?([^,:]+?)(?:\s+deck|\s+stapel)?)?\s*[:,]\s*((?:what|who|when|where|which|why|how|was|wer|wann|wo|wie|warum|welche[rs]?)\b.+?)\s*,\s*(.+)$"));
+    if let Some(c) = CARD_SIDES.captures(&s).or_else(|| CARD_QUESTION.captures(&s)).or_else(|| CARD_ADD.captures(&s)) {
         let deck = c.get(1).map(|m| original(m.as_str()));
         return verbatim("manage_flashcards", json!({ "action": "add", "front": original(&c[2]), "back": original(&c[3]), "deck": deck }));
     }
@@ -615,6 +619,10 @@ mod tests {
     fn every_system_answers_in_english() {
         expect("Add a flashcard: Mitosis means cell division into two identical cells", "manage_flashcards", json!({"action": "add", "front": "Mitosis", "back": "cell division into two identical cells"}));
         expect("JAI, new card to my Biology deck: ATP is the energy currency of the cell.", "manage_flashcards", json!({"action": "add", "front": "ATP", "back": "the energy currency of the cell", "deck": "Biology"}));
+        expect("add a flashcard, the front is mitochondria and the back is powerhouse of the cell", "manage_flashcards", json!({"action": "add", "front": "mitochondria", "back": "powerhouse of the cell"}));
+        expect("new flashcard: front is hund, back is dog", "manage_flashcards", json!({"action": "add", "front": "hund", "back": "dog"}));
+        expect("add a flashcard, question what is 2 plus 2, answer 4", "manage_flashcards", json!({"action": "add", "front": "what is 2 plus 2", "back": "4"}));
+        expect("add a card to my biology deck, what is osmosis, water moving through a membrane", "manage_flashcards", json!({"action": "add", "front": "what is osmosis", "back": "water moving through a membrane", "deck": "biology"}));
         expect("Quiz me on my flashcards", "manage_flashcards", json!({"action": "quiz"}));
         expect("study my biology flashcards", "manage_flashcards", json!({"action": "quiz", "deck": "biology"}));
         expect("How many flashcards are due?", "manage_flashcards", json!({"action": "due"}));

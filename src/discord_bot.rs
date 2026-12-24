@@ -1569,18 +1569,18 @@ pub fn intent(s: &str) -> Option<Value> {
     if has(&["pair my discord", "link my discord", "connect my discord account", "discord pairing", "discord koppeln", "verbinde meinen discord"]) {
         return Some(json!({ "action": "pair" }));
     }
-    let join = has(&["join my call", "join my voice", "join the call", "join me on discord", "join my discord", "come into my call", "come into the call", "get in my call", "hop in my call", "hop into my call", "komm in den call", "komm in meinen call", "komm in den discord", "komm in meinen discord", "tritt dem call bei"]);
+    let join = has(&["join my call", "join my voice", "join the call", "join the voice", "join vc", "hop into the voice", "hop in the voice", "join me on discord", "join my discord", "come into my call", "come into the call", "get in my call", "hop in my call", "hop into my call", "komm in den call", "komm in meinen call", "komm in den discord", "komm in meinen discord", "tritt dem call bei"]);
     if join {
         return Some(json!({ "action": "join" }));
     }
     if in_call {
-        if has(&["leave the call", "leave my call", "leave discord", "hang up", "disconnect from the call", "verlass den call", "verlasse den call", "geh aus dem call", "leg auf"]) {
+        if has(&["leave the call", "leave the voice", "leave vc", "get out of the call", "get out of the voice", "leave my call", "leave discord", "hang up", "disconnect from the call", "verlass den call", "verlasse den call", "geh aus dem call", "leg auf"]) {
             return Some(json!({ "action": "leave" }));
         }
         if has(&["summarise the call", "summarize the call", "sum up the call", "fass den call zusammen", "zusammenfassung vom call"]) {
             return Some(json!({ "action": "summary" }));
         }
-        if has(&["whos in the call", "who is in the call", "who is in my call", "whos in my call", "wer ist im call"]) {
+        if has(&["whos in the call", "whos in the voice", "who is in the voice", "who is in the call", "who is in my call", "whos in my call", "wer ist im call"]) {
             return Some(json!({ "action": "who" }));
         }
         if has(&["what did they say", "what did they just say", "what are they talking about", "was haben sie gesagt", "worüber reden sie"]) {

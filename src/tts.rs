@@ -1489,7 +1489,14 @@ pub fn mirror_level() -> f32 {
     f32::from_bits(MIRROR_LEVEL.load(Ordering::Relaxed))
 }
 
+/// Every output by name. (Linux: the sound server's, as Plasma's settings name them. cpal opens
+/// every ALSA device to list it, and a card's `sysdefault` one that a killed program had left half
+/// set up ended him at his start, with a division by zero in ALSA's own code.)
 pub fn list_output_devices() -> Vec<String> {
+    #[cfg(target_os = "linux")]
+    if let Some(outputs) = crate::pulse_mic::outputs() {
+        return outputs;
+    }
     cpal::default_host()
         .output_devices()
         .map(|it| it.filter_map(|d| d.name().ok()).collect())
@@ -1632,18 +1639,25 @@ impl Output {
     }
 }
 
-/// The output named `pref` (exactly, else the first whose name contains it).
-fn find_output_device(pref: &str) -> Option<(cpal::Device, String)> {
+/// Which of `names` is `pref` (exactly, else the first whose name contains it).
+fn named(names: &[String], pref: &str) -> Option<usize> {
     let p = pref.to_lowercase();
-    let devices: Vec<(cpal::Device, String)> = cpal::default_host()
+    names.iter().position(|n| n.to_lowercase() == p).or_else(|| names.iter().position(|n| n.to_lowercase().contains(&p)))
+}
+
+/// The output named `pref`. (Linux: opened at the sound server's own door; `speaker_thread` puts
+/// the stream on that output.)
+fn find_output_device(pref: &str) -> Option<(cpal::Device, String)> {
+    #[cfg(target_os = "linux")]
+    if let Some(mut outputs) = crate::pulse_mic::outputs() {
+        let at = named(&outputs, pref)?;
+        return Some((cpal::default_host().default_output_device()?, outputs.swap_remove(at)));
+    }
+    let (devices, names): (Vec<cpal::Device>, Vec<String>) = cpal::default_host()
         .output_devices()
-        .map(|it| it.filter_map(|d| d.name().ok().map(|n| (d, n))).collect())
+        .map(|it| it.filter_map(|d| d.name().ok().map(|n| (d, n))).unzip())
         .unwrap_or_default();
-    let hit = devices
-        .iter()
-        .position(|(_, n)| n.to_lowercase() == p)
-        .or_else(|| devices.iter().position(|(_, n)| n.to_lowercase().contains(&p)));
-    devices.into_iter().nth(hit?)
+    devices.into_iter().zip(names.clone()).nth(named(&names, pref)?)
 }
 
 fn select_output_device(preferred: Option<&str>) -> Option<(cpal::Device, String)> {
@@ -1882,6 +1896,9 @@ fn reopen_delay(quick_fails: &mut u32, lived: Duration) -> Duration {
 fn speaker_thread(out: Arc<Output>) {
     out.worker.get_or_init(std::thread::current);
     let mut quick_fails = 0u32;
+    // (Linux: his stream stands on an output Sir chose, not on the default one.)
+    #[cfg(target_os = "linux")]
+    let mut placed = false;
     loop {
         let preferred = out.requested.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let selected = if out.mirror { preferred.as_deref().and_then(find_output_device) } else { select_output_device(preferred.as_deref()) };
@@ -1910,6 +1927,8 @@ fn speaker_thread(out: Arc<Output>) {
         let (producer, consumer) = HeapRb::<f32>::new(rate as usize * 30).split();
         let fault = Arc::new(AtomicBool::new(false));
         let (to, failed) = (Arc::clone(&out), Arc::clone(&fault));
+        #[cfg(target_os = "linux")]
+        let moves = (placed || name != "default").then(crate::audio_mixer::own_streams);
         let stream = match format {
             SampleFormat::F32 => build_output::<f32>(&device, &config, consumer, to, failed),
             SampleFormat::I16 => build_output::<i16>(&device, &config, consumer, to, failed),
@@ -1935,6 +1954,11 @@ fn speaker_thread(out: Arc<Output>) {
             warn!("[TTS] Could not start output on '{name}': {e}");
             out.wait_for_device(Some(Duration::from_secs(2)));
             continue;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(before) = moves {
+            placed = name != "default";
+            crate::audio_mixer::new_stream_on(placed.then(|| name.clone()), before);
         }
         out.device_rate.store(rate, Ordering::Release);
         out.wake();
@@ -1965,6 +1989,37 @@ fn speaker_thread(out: Arc<Output>) {
 #[cfg(test)]
 mod reopen_tests {
     use super::*;
+
+    #[test]
+    fn a_chosen_speaker_is_found_by_its_whole_name_first() {
+        let names = ["Muster Headset Analog Stereo", "Muster Headset", "HDMI Muster"].map(str::to_string);
+        assert_eq!(named(&names, "muster headset"), Some(1), "the whole name before a longer one that holds it");
+        assert_eq!(named(&names, "hdmi"), Some(2));
+        assert_eq!(named(&names, "Speakers (Muster Headset)"), None, "a name of Windows' is none of Linux'");
+        assert_eq!(named(&[], "hdmi"), None);
+    }
+
+    /// Against a real sound server (`JAI_SINKS="name of one output"`): a silent stream goes to that
+    /// output and back to the default one.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore]
+    fn a_stream_goes_to_the_chosen_output_and_back() {
+        let wanted = std::env::var("JAI_SINKS").expect("JAI_SINKS names an output");
+        assert!(list_output_devices().contains(&wanted), "{:?}", list_output_devices());
+        let (device, name) = find_output_device(&wanted).unwrap();
+        assert_eq!(name, wanted);
+        for output in [Some(name), None] {
+            let before = crate::audio_mixer::own_streams();
+            let config = device.default_output_config().unwrap().config();
+            let stream = device.build_output_stream(&config, |data: &mut [f32], _| data.fill(0.0), |_| {}, None).unwrap();
+            stream.play().unwrap();
+            crate::audio_mixer::new_stream_on(output, before);
+            std::thread::sleep(Duration::from_millis(1500));
+            let seen = std::process::Command::new("sh").args(["-c", "pactl list short sink-inputs; pactl list short sinks; pactl get-default-sink"]).output().unwrap();
+            println!("{}", String::from_utf8_lossy(&seen.stdout));
+        }
+    }
 
     #[test]
     fn a_device_change_wakes_the_mirror_and_interrupts_a_retry() {

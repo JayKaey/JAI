@@ -482,7 +482,9 @@ pub(crate) fn month_named(w: &str) -> Option<u32> {
 static ISO_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{4})-(\d{1,2})-(\d{1,2})\b").expect("valid ISO date regex"));
 static DOT_DATE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(\d{1,2})[./](\d{1,2})(?:[./](\d{2,4}))?(?:\.|\b)").expect("valid dotted date regex"));
 static NAMED_DATE: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:(\d{1,2})(?:st|nd|rd|th)?\.?\s+(?:of\s+)?([a-zä]{3,9})\.?|([a-zä]{3,9})\.?\s+(\d{1,2})(?:st|nd|rd|th)?)(?:,?\s+(\d{4}))?\b").expect("valid named date regex")
+    // (The months by name: "on the 5th of June" is no date called "the 5th".)
+    const MONTH: &str = "jan(?:uary|uar)?|feb(?:ruary|ruar)?|march|märz|mar|apr(?:il)?|may|mai|june|juni|jun|july|juli|jul|aug(?:ust)?|sept?(?:ember)?|o[ck]t(?:ober)?|nov(?:ember)?|de[cz](?:ember)?";
+    Regex::new(&format!(r"\b(?:(\d{{1,2}})(?:st|nd|rd|th)?\.?\s+(?:of\s+)?({MONTH})\b\.?|({MONTH})\b\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?)(?:,?\s+(\d{{4}}))?\b")).expect("valid named date regex")
 });
 /// "15:00", "15.30", "3 pm", "15 Uhr", and the European "15h" / "15h30" (group 3 = the "h").
 static TIME: LazyLock<Regex> = LazyLock::new(|| {

@@ -255,7 +255,7 @@ pub(super) fn show_simulations(ctx: &egui::Context, host: &WidgetHost) {
                 crate::hud_dock::forget(&key);
             }
             if !sim.paused {
-                ctx.request_repaint_after(Duration::from_millis(16));
+                super::smooth_frame(ctx);
             }
             continue;
         }
@@ -339,7 +339,11 @@ fn sim_frame(ctx: &egui::Context, class: ViewportClass, host: &WidgetHost, id: &
         super::paint_window_border(ctx);
     }
     // (Beside a game a running simulation slows to four frames a second: the card is the game's.)
-    ctx.request_repaint_after(Duration::from_millis(if sim.paused || crate::hud_feel::game_in_front() { 250 } else { 16 }));
+    if sim.paused || crate::hud_feel::game_in_front() {
+        ctx.request_repaint_after(Duration::from_millis(250));
+    } else {
+        super::smooth_frame(ctx);
+    }
 }
 
 /// The control column's width and the plot canvas inside `avail` (side by side; the controls

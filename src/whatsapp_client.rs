@@ -1260,6 +1260,18 @@ static SEND: LazyLock<Regex> = LazyLock::new(|| {
     .expect("valid send pattern")
 });
 
+/// "Tell mom on WhatsApp I'm almost there", "tell Tim I'm running late on WhatsApp", "text dad
+/// and say I'm done": the same order as `SEND` reads it.
+fn plainly(original: &str) -> Option<String> {
+    static ON_IT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)(?:tell|let|text|message) ((?:my )?[^\s,:]+) (?:know )?(?:on|via|over) whats ?app,? (?:that )?(.+)$").expect("a message with WhatsApp first"));
+    static LAST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)tell ((?:my )?[^\s,:]+),? (?:that )?(.+?) (?:on|via|over) whats ?app[.!]?$").expect("a message with WhatsApp last"));
+    static AND_SAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)(?:text|message|whats ?app) ((?:my )?[^\s,:]+) and (?:tell (?:her|him|them)|let (?:her|him|them) know|say)(?: that)?,? (.+)$").expect("a message told on"));
+    if let Some(c) = ON_IT.captures(original).or_else(|| LAST.captures(original)) {
+        return Some(format!("{}tell {} on WhatsApp that {}", &c[1], &c[2], &c[3]));
+    }
+    AND_SAY.captures(original).map(|c| format!("{}text {} that {}", &c[1], &c[2], &c[3]))
+}
+
 /// Words in a person's place that are none ("tell me that …", "write a note that …").
 const NOBODY: [&str; 34] = [
     "me", "us", "him", "her", "them", "it", "you", "yourself", "everyone", "everybody", "all", "a", "an", "the", "this", "that", "these", "those", "his", "its", "your", "from", "to", "in", "on", "about", "for", "down", "up", "mir",
@@ -1344,7 +1356,8 @@ pub fn order(s: &str, original: &str) -> Option<(&'static str, Value)> {
         let from = c.name("who").and_then(|who| person(who.as_str()));
         return link(json!({"action": "react", "from": from, "emoji": c.name("emoji")?.as_str()}));
     }
-    let c = SEND.captures(original.trim())?;
+    let said = plainly(original.trim());
+    let c = SEND.captures(said.as_deref().unwrap_or(original.trim()))?;
     let said = group(&c, &["who", "who2", "who3", "who4"])?;
     let who = person(&said)?;
     // "Write code that works" writes to no one: a plain "write" or "tell" needs a name (with its

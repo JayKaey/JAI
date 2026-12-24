@@ -405,6 +405,10 @@ impl Way {
         if (self.canon.contains(" may ") || self.canon.contains("voice")) && slots.iter().any(|(name, value)| *name == "name" && NO_GUEST.contains(&value.as_str())) {
             return None;
         }
+        // ("Find the word document about the internship" looks for a file of his.)
+        if self.canon.starts_with("search the page") && slots.iter().any(|(_, value)| ["the word doc", "word doc", "the word file", "word file", "doc ", "document ", "file "].iter().any(|start| value.starts_with(start))) {
+            return None;
+        }
         let mut wording = self.canon.to_string();
         for (name, value) in &slots {
             let value = match *name {
@@ -2195,6 +2199,7 @@ fn more() -> Vec<Way> {
             ],
         ),
         shape("open the text console", &[r"(?:let me |can i )?(?:type|chat|text)(?: something| to you| with you| a message| instead| it| mit dir)+"]),
+        shape("open my downloads", &[r"(?:show|zeig)(?: me| mir)? (?:my|the|meine|die) downloads(?: folder| ordner)?", r"(?:(?:show|let me see)(?: me)? )?whats (?:new )?in (?:my|the) downloads(?: folder)?", r"what did i download(?: today| yesterday| lately)?"]),
     ];
     ways.extend(switch("calm mode", "calm mode off", "ruhigen modus|ruhige modus"));
     // The views of his own that a bare name asks for: "mixer please", "system stats".
@@ -2249,7 +2254,7 @@ fn by_idea() -> Vec<Way> {
         idea("show the lyrics", &["lyrics|songtext|liedtext|song text", "<SHOW>|see|pull|bring|put|want|need|what|was|give me|sing along|mitsingen"], "<NOT>|<STOP>|<OFF>|hide|close|weg|aus"),
         idea("open the mixer", &["mixer|mischpult|audiomixer|lautstärkemixer", "<SHOW>|pull|bring|need|want|give me|see|öffne|zeig"], "<NOT>|<STOP>|close|hide|schließ|schließe|weg|wave link|elgato"),
         idea("set a timer for {span}", &["timer|countdown|wecker", "<SPAN>"], "<TIMER>|sleep|schlaf|<STOP>|<DEL>|cancel|how long|wie lange|left|übrig|remaining|music|musik"),
-        idea("pause the music", &["music|song|track|playback|musik|lied|wiedergabe", "pause|paused|pausiere|pausier|pausieren|on hold|anhalten"], "<NOT>|<SPAN>|resume|continue|unpause|weiter"),
+        idea("pause the music", &["music|song|track|playback|musik|lied|wiedergabe", "pause|paused|pausiere|pausier|pausieren|on hold|anhalten"], "<NOT>|<SPAN>|resume|continue|unpause|weiter|then|dann|after|nach|finish|finishes|ends|over|until|bis|louder|quieter|lauter|leiser|volume|lautstärke|video|film|movie|was"),
         idea("resume the music", &["music|song|track|playback|musik|lied|wiedergabe", "resume|continue|unpause|keep playing|carry on|back on|weiter|weiterspielen|weiterlaufen|fortsetzen|wieder an"], "<NOT>|<SPAN>|next|nächste|nächsten|nächstes|previous|vorherige|different|another|anderes|read|lesen"),
         idea(
             "next song",
@@ -2550,6 +2555,10 @@ mod tests {
             ("remind me in 10 minutes", "set a timer for 10 minutes"),
             ("fire up Spotify", "open spotify"),
             ("I need the mixer", "open the mixer"),
+            ("show me my downloads", "open my downloads"),
+            ("show me what's in my downloads folder", "open my downloads"),
+            ("what's in my downloads folder", "open my downloads"),
+            ("what did I download today", "open my downloads"),
             ("can I see the settings?", "open settings"),
             ("could you tell me where the subtitles are right now", "where are the subtitles"),
             ("I want rule 2 gone", "delete rule 2"),

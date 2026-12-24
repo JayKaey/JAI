@@ -940,6 +940,9 @@ async fn com<R: Send + 'static>(f: impl FnOnce() -> Result<R, String> + Send + '
     crate::kde::blocking(f).await?
 }
 
+#[cfg(target_os = "linux")]
+pub use imp::{new_stream_on, own_streams};
+
 /// PipeWire's PulseAudio layer through `pactl`: its sink inputs are the apps' sessions.
 #[cfg(not(windows))]
 mod imp {
@@ -1092,6 +1095,34 @@ mod imp {
 
     fn inputs() -> Result<Vec<Stream>, String> {
         Ok(streams(&items("sink-inputs")?, "sink"))
+    }
+
+    /// His own streams, by the server's number.
+    #[cfg(target_os = "linux")]
+    pub fn own_streams() -> Vec<u64> {
+        let (Ok(streams), Ok(clients)) = (items("sink-inputs"), items("clients")) else { return Vec::new() };
+        played_by(&streams, &clients, &std::process::id().to_string()).iter().filter_map(|s| s["index"].as_u64()).collect()
+    }
+
+    /// The stream he has just opened (none of `before`) plays on the output called `output`, else
+    /// on the default one. The server lists it a moment after it was opened, and remembers its place.
+    #[cfg(target_os = "linux")]
+    pub fn new_stream_on(output: Option<String>, before: Vec<u64>) {
+        std::thread::spawn(move || {
+            for _ in 0..20 {
+                std::thread::sleep(Duration::from_millis(100));
+                let Some(new) = own_streams().into_iter().find(|s| !before.contains(s)) else { continue };
+                let sink = match &output {
+                    None => Some("@DEFAULT_SINK@".to_string()),
+                    Some(name) => items("sinks").ok().and_then(|all| all.iter().find(|d| d["description"].as_str() == Some(name)).and_then(|d| d["name"].as_str().map(str::to_string))),
+                };
+                match sink.ok_or("it is gone".to_string()).and_then(|sink| pactl(&["move-sink-input", &new.to_string(), &sink])) {
+                    Ok(_) => tracing::info!("[TTS] His voice plays on '{}'", output.as_deref().unwrap_or("the default output")),
+                    Err(e) => tracing::warn!("[TTS] His voice could not be put on '{}': {e}", output.as_deref().unwrap_or("the default output")),
+                }
+                return;
+            }
+        });
     }
 
     fn mute_arg(on: bool) -> &'static str {
@@ -1268,12 +1299,19 @@ mod imp {
         Ok(recorded(&recordings, &items("sink-inputs")?, &items("clients")?, &std::process::id().to_string()))
     }
 
-    pub(super) fn recorded(recordings: &[Value], streams: &[Value], clients: &[Value], pid: &str) -> bool {
+    fn number(v: &Value) -> String {
+        v["index"].as_u64().unwrap_or(u64::MAX).to_string()
+    }
+
+    /// The streams the process `pid` plays. (One that came through ALSA names no process itself:
+    /// its client does.)
+    fn played_by<'a>(streams: &'a [Value], clients: &[Value], pid: &str) -> Vec<&'a Value> {
         let of = |v: &Value| v["properties"]["application.process.id"].as_str() == Some(pid);
-        let number = |v: &Value| v["index"].as_u64().unwrap_or(u64::MAX).to_string();
-        // (A stream that came through ALSA names no process itself: its client does.)
-        let his = |s: &&Value| of(s) || clients.iter().any(|c| of(c) && s["client"].as_str() == Some(&number(c)));
-        streams.iter().filter(his).any(|s| recordings.iter().any(|r| r["properties"]["target.object"].as_str() == Some(&number(s))))
+        streams.iter().filter(|s| of(s) || clients.iter().any(|c| of(c) && s["client"].as_str() == Some(&number(c)))).collect()
+    }
+
+    pub(super) fn recorded(recordings: &[Value], streams: &[Value], clients: &[Value], pid: &str) -> bool {
+        played_by(streams, clients, pid).iter().any(|s| recordings.iter().any(|r| r["properties"]["target.object"].as_str() == Some(&number(s))))
     }
 
     /// Mutes or unmutes what `app` records. What the sound server knows the recording by

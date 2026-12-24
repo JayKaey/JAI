@@ -255,7 +255,7 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     if !(2..=MAX_CLAUSES).contains(&parts.len()) {
         return None;
     }
-    resolved(parts, ctx).filter(|plan| plan.count() >= 2)
+    resolved(parts, ctx).filter(|plan| plan.count() >= 1)
 }
 
 /// "Set an alarm for 7 and put the PC to sleep": the orders to carry out first, and the one for
@@ -285,6 +285,31 @@ pub fn beside_the_power(text: &str) -> Option<String> {
     (!others.is_empty() && others.len() < parts.len()).then(|| others.join(" and "))
 }
 
+/// Verbs that hold for what comes after the "and" as well: "open Discord and Spotify", "put
+/// Discord on the left and Firefox on the right".
+const CARRIED: &[&str] = &["open", "launch", "start", "close", "quit", "kill", "put", "move", "snap", "send", "öffne", "starte", "schließ", "schließe", "beende", "schieb", "schiebe"];
+
+/// Whether `clause`, read with the verb of the one before it, is an order of its own: a program
+/// he knows, a view of his, or a window's place.
+fn carried(verb: &str, clause: &str, found: &Resolved) -> bool {
+    let what = clause[verb.len()..].trim().to_lowercase();
+    !verb.is_empty() && match found {
+        Resolved::Call("open_application" | "close_application", _) => intents::known_app(what.trim_start_matches("the ").trim_start_matches("my ")),
+        Resolved::Call("open_jai_view" | "hud_board", _) => what.split_whitespace().count() <= 4,
+        Resolved::Call("window_management", args) => args["target_window"].is_string(),
+        _ => false,
+    }
+}
+
+/// Whether this call ends of itself after its time.
+fn ends_by_itself(call: Option<&Call>) -> bool {
+    call.is_some_and(|call| matches!((call.tool, call.args["action"].as_str()), ("sleep_timer", Some("set")) | (crate::later::TOOL, Some("for"))))
+}
+
+fn only_stops(clause: &str, ctx: &ReflexContext) -> bool {
+    matches!(resolve(clause, ctx), Some(Resolved::Call(tool, args)) if tool == "stop_activity" || tool == "control_music" && matches!(args["action"].as_str(), Some("pause" | "stop" | "stop_all")))
+}
+
 /// What each clause asks for, or None when one of them is no command on its own.
 fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
     let mut plan = Plan::default();
@@ -292,7 +317,8 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
     // A panel opened by a clause is up for the clauses after it: "open the Earth and zoom into
     // New York" (Sir, 2026-12-03; "zoom into New York" means the Earth only while it is up).
     let (mut up, mut opened) = (intents::PanelsUp::now(), false);
-    for (clause, begins_stage) in parts {
+    let mut verb = String::new();
+    for (mut clause, begins_stage) in parts {
         if begins_stage && !plan.calls.is_empty() {
             stage += 1;
         }
@@ -301,13 +327,26 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
         let found = match (opened.then(|| intents::panel_command(&clause, up)).flatten(), video) {
             (Some(args), _) => Resolved::Call("open_jai_view", args),
             (_, Some(args)) => Resolved::Call(crate::youtube::TOOL, args),
-            _ => resolve(&clause, ctx)?,
+            // "Then stop it" after "let the music run for 15 minutes" says how that ends.
+            _ if ends_by_itself(plan.calls.last()) && only_stops(&clause, ctx) => continue,
+            _ => match resolve(&clause, ctx) {
+                Some(found) => found,
+                None => {
+                    clause = format!("{verb} {clause}");
+                    resolve(&clause, ctx).filter(|found| carried(&verb, &clause, found))?
+                }
+            },
         };
+        if let Some(first) = clause.split_whitespace().map(str::to_lowercase).find(|word| CARRIED.contains(&word.as_str())) {
+            verb = first;
+        }
         match found {
             // The same switch twice in one sentence is one switch; opposite ones are a slip.
             Resolved::Privacy(cmd) if plan.privacy.is_none_or(|known| known == cmd) => plan.privacy = Some(cmd),
             Resolved::Privacy(_) => return None,
             Resolved::Call(tool, _) if needs_confirmation(tool) => return None,
+            // ("I hate this song, skip it": one song is skipped.)
+            Resolved::Call(tool, args) if matches!(tool, "control_music" | "open_jai_view") && plan.calls.last().is_some_and(|last| last.tool == tool && last.args == args) => {}
             Resolved::Call(tool, args) => {
                 let panel = match (tool, args["view"].as_str()) {
                     ("open_jai_view", Some("earth")) => Some(&mut up.earth),
@@ -347,6 +386,25 @@ mod tests {
 
     fn idle() -> ReflexContext {
         ReflexContext::default()
+    }
+
+    #[test]
+    fn a_verb_holds_for_what_comes_after_the_and() {
+        let calls = |said: &str| plan(said, &idle()).map(|p| p.calls.iter().map(|c| format!("{} {}", c.args["action"].as_str().unwrap_or(c.tool), c.args["app_name"].as_str().or(c.args["target_window"].as_str()).unwrap_or(""))).collect::<Vec<_>>());
+        for (said, wanted) in [
+            ("open discord and spotify", ["open_application discord", "open_application spotify"]),
+            ("close steam and discord", ["close_application steam", "close_application discord"]),
+            ("put discord on the left and firefox on the right", ["snap_left discord", "snap_right firefox"]),
+            ("snap discord to the left and steam to the right", ["snap_left discord", "snap_right steam"]),
+            ("send discord to the left and chrome to the right", ["snap_left discord", "snap_right chrome"]),
+        ] {
+            assert_eq!(calls(said), Some(wanted.map(str::to_string).to_vec()), "{said}");
+        }
+        // (No program of that name: the model's.)
+        assert_eq!(calls("open discord and write a nice letter"), None);
+        // One thing said twice is done once, and what ends by itself is not stopped at once.
+        assert_eq!(plan("play music for 30 minutes and then stop it", &idle()).map(|p| p.calls.len()), Some(1));
+        assert_eq!(plan("I hate this song, skip it", &idle()).map(|p| p.calls.len()), Some(1));
     }
 
     /// Sir, 2026-12-03: "JAI, can you open the earth and zoom into New York?" was no compound:

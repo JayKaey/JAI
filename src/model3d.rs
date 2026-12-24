@@ -1058,7 +1058,7 @@ fn subject(raw: &str) -> Option<String> {
 fn open_command(t: &str) -> Option<Value> {
     const VERBS: &str = r"(?:render|draw|build|make|create|model|generate|show|display|bring\s+up|pull\s+up|give|put\s+up|load|open|visuali[sz]e|project|zeig|zeige|zeigt|rendere|bau|baue|erstelle|erstell|mach|mache|generiere|modelliere|öffne|oeffne|lade|stell\s+dar)";
     static OF_3D: LazyLock<Regex> = LazyLock::new(|| {
-        re(&format!(r"^{VERBS}(?:\s+(?:me|us|mir|uns))?(?:\s+up)?\s+(?:a|an|the|some|this|that|another|your\s+own|your|a\s+new|ein|eine|einen|das|den|die|dein\s+eigenes|dein)?\s*3d\s+(?:model|modell|render|rendering|version|view|ansicht|hologram|hologramm|replica|scan)\s+(?:of|von|vom|from)\s+(.+)$"))
+        re(&format!(r"^{VERBS}(?:\s+(?:me|us|mir|uns))?(?:\s+up)?\s+(?:a|an|the|some|this|that|another|your\s+own|your|a\s+new|ein|eine|einen|das|den|die|dein\s+eigenes|dein)?\s*(?:3d\s+(?:model|modell|render|rendering|version|view|ansicht|hologramm?|replica|scan)|hologramm?)\s+(?:of|von|vom|from)\s+(.+)$"))
     });
     // "Show me the model of an eatable apple" (2026-11-09: without "3D" it went to the model).
     static MODEL_OF: LazyLock<Regex> = LazyLock::new(|| {
@@ -1069,7 +1069,7 @@ fn open_command(t: &str) -> Option<Value> {
     static BARE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:a|an|the|ein|das)?\s*3d\s+(?:model|modell)\s+(?:of|von|vom|der|des)\s+(.+)$"));
     static RENDER_ME: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:render|rendere)\s+(?:me|mir)\s+(.+)$"));
     static STUDIO: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:open|show|start|launch|bring\s+up|pull\s+up|öffne|oeffne|starte|zeig|zeige)(?:\s+(?:me|mir))?(?:\s+(?:the|your|my|das|dein|die|den|deine))?\s+(?:3d\s+studio|3d\s+viewer|model\s+viewer|3d\s+model\s+viewer|3d\s+workshop|3d\s+lab|3d\s+werkstatt|3d\s+labor|3d\s+ansicht|modellansicht)$")
+        re(r"^(?:open|show|start|launch|bring\s+up|pull\s+up|öffne|oeffne|starte|zeig|zeige)(?:\s+(?:me|mir))?(?:\s+(?:the|your|my|das|dein|die|den|deine))?\s+(?:3d\s+studio|3d\s+viewer|model\s+viewer|3d\s+model\s+viewer|3d\s+workshop|3d\s+lab|3d\s+werkstatt|hologram|3d\s+model|3d\s+labor|3d\s+ansicht|modellansicht)$")
     });
     static DOWNLOADS: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:open|load|show|render|display|import|view|zeig|zeige|öffne|oeffne|lade|rendere)(?:\s+(?:me|mir))?\s+(?:the|my|that|this|das|die|den|mein|meine|meinen)?\s*(?:3d\s+)?(?:model|file|stl|obj|glb|gltf|modell|datei|stl\s+file|obj\s+file|glb\s+file|model\s+file|3d\s+file|3d\s+datei)\s+(?:i\s+(?:just\s+)?downloaded|(?:in|from)\s+(?:my\s+)?downloads?(?:\s+folder)?|(?:aus|in)\s+(?:meinen|meinem|den)?\s*downloads?(?:\s+ordner)?|(?:das|die|den)\s+ich\s+(?:gerade\s+)?heruntergeladen\s+habe)$")
@@ -1077,7 +1077,8 @@ fn open_command(t: &str) -> Option<Value> {
     if STUDIO.is_match(t) {
         return Some(json!({ "action": "show" }));
     }
-    if DOWNLOADS.is_match(t) {
+    // ("The file I just downloaded" may be anything: `kit_files` opens it.)
+    if DOWNLOADS.is_match(t) && ["3d", "model", "stl", "obj", "glb", "gltf"].iter().any(|kind| t.contains(kind)) {
         return Some(json!({ "path": "downloads" }));
     }
     // ("Make the 3D model bigger" is about the model on show, not one called "model bigger".)
@@ -3262,6 +3263,7 @@ mod tests {
         assert_eq!(args_of("open the 3D studio", false).unwrap()["action"], "show");
         assert_eq!(args_of("öffne das 3D-Studio", false).unwrap()["action"], "show");
         assert_eq!(args_of("show me the model in my downloads", false).unwrap()["path"], "downloads");
+        assert_eq!(args_of("open a hologram of the earth", false).unwrap()["query"], args_of("show me a 3D model of the earth", false).unwrap()["query"]);
         assert_eq!(args_of("open the stl file I just downloaded", false).unwrap()["path"], "downloads");
         assert_eq!(args_of(r"open C:\Users\me\Desktop\suit.glb in 3d", false).unwrap()["path"], r"C:\Users\me\Desktop\suit.glb");
         // Not the studio's.

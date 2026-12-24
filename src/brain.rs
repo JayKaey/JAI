@@ -1043,6 +1043,14 @@ impl Brain {
             }
             None => text,
         };
+        // "Close Discord, it's lagging": the order is what is carried out, not its reason.
+        let text = match crate::reasons::order_alone(&text) {
+            Some(order) => {
+                info!("[NLU] The order in '{text}' is '{order}'");
+                order
+            }
+            None => text,
+        };
         // "Did you mean: create a protocol called 'no think', Sir?" (`ask_first`): yes carries
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
@@ -2634,6 +2642,7 @@ impl Brain {
                 "undo_last_file_edit" if err.contains("no backup") || err.contains("Which file") => "There's nothing of mine to undo there, Sir.".to_string(),
                 "undo_last_action" if err.starts_with("Nothing of mine") || err.contains("no backup") => "There's nothing of mine to take back, Sir.".to_string(),
                 // "Pause the timer", "close the note" with none on the panel.
+                "create_or_update_widget" | "remove_widget" if err.starts_with("No timer is running") => "There's no timer running, Sir.".to_string(),
                 "create_or_update_widget" | "remove_widget" if err.starts_with("A new widget") || err.starts_with("No widget matches") => {
                     format!("There's no {} on the panel, Sir.", args["id"].as_str().unwrap_or("such widget"))
                 }
@@ -2880,9 +2889,10 @@ impl Brain {
                 crate::reminders::spoken_duration(args["duration_secs"].as_f64().unwrap_or(60.0).round() as i64)
             )),
             // "Stop the stopwatch": where it stands, which is why he stopped it.
-            "create_or_update_widget" if args["pause"] == true => {
+            "create_or_update_widget" if args["pause"] == true || args["add_seconds"].is_number() => {
                 let clock = out.split('\'').nth(1).and_then(|id| self.inner.tools.widgets.widget(id)).and_then(|w| crate::widgets::timer_state(&w.kind, crate::widgets::now_ms()));
                 Some(match clock {
+                    Some((_, Some(left))) if args["add_seconds"].is_number() => format!("{} on the timer now, Sir.", crate::reminders::spoken_duration((left + 500) / 1000)),
                     Some((_, Some(left))) => format!("Paused, Sir. {} left.", crate::reminders::spoken_duration(left / 1000)),
                     Some((elapsed, None)) => format!("Stopped at {}, Sir.", crate::reminders::spoken_duration(elapsed / 1000)),
                     None => "Paused, Sir.".into(),
@@ -2900,6 +2910,7 @@ impl Brain {
             "create_or_update_widget" => Some("Done, Sir. It's on your widgets panel.".into()),
             "remove_widget" if out == "Removed all 0 widgets." => Some("There are no widgets on the panel, Sir.".into()),
             "remove_widget" if args["id"] == "all" => Some("Done, Sir. The panel is clear.".into()),
+            "remove_widget" if args["id"] == "all timers" => Some("No timer is running any more, Sir.".into()),
             "remove_widget" => Some("Done, Sir. It's gone.".into()),
             // "- name (title): what it does [used 3x]": the names.
             "list_skills" if out.starts_with("- ") => {

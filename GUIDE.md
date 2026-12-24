@@ -2065,9 +2065,9 @@ about the watching. Its three switches are watching with the window closed, hand
 pausing your video when you leave.
 
 Everything is worked out on this PC, on one core of the processor. Pictures stay in its memory:
-none is kept and none is sent. The first start downloads about 98 MB of models
-([OpenCV's](https://huggingface.co/opencv) and
-[D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. While nothing
+none is kept and none is sent. The first start downloads about 102 MB of models
+([OpenCV's](https://huggingface.co/opencv), [RTMPose's hand finder](https://huggingface.co/Tau-J/RTMPose)
+and [D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. While nothing
 moves he looks every five seconds, else about twice a second; beside a game about once a second.
 He never uses the graphics card for it. Which sign a hand shows he learnt from the pictures of
 [HaGRID](https://github.com/hukenovs/hagrid) (its own licence, after CC BY-SA 4.0) and
@@ -2673,9 +2673,12 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
 - **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
   "wake me tomorrow at quarter to 8 with playlist Morning", "weck mich jeden Werktag um halb sieben".
   A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht".
+  So may a date or your school days: "on January 3rd at 9", "on school days at 6:30". "Cancel my
+  alarm for tomorrow" leaves out that day alone, and "move my alarm to 8" moves the next one.
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
   tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). Timers take any length and a
-  name: "an hour and a half", "one minute thirty", "ten minutes for the pasta".
+  name: "an hour and a half", "one minute thirty", "ten minutes for the pasta". "Add two minutes to
+  the timer" makes one longer, also when it has rung.
   Without a day it rings the next time the clock shows that time. With a playlist the music fades
   in and the morning briefing follows. "Snooze" brings it back in nine minutes with its music and
   what it was for. "Turn off the alarm" ends the one that rings; said at any other time it cancels

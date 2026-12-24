@@ -151,6 +151,19 @@ pub fn lower_thread_priority() {
     }
 }
 
+/// Whether a thread that was lowered can be put back again (`normal_thread_priority`). A stock
+/// Linux lets no program do that.
+pub fn lowering_can_be_undone() -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let mut most = libc::rlimit { rlim_cur: 0, rlim_max: 0 };
+        // SAFETY: fills the struct it is given. (The limit is 20 less the niceness allowed.)
+        unsafe { libc::getrlimit(libc::RLIMIT_NICE, &mut most) == 0 && most.rlim_cur >= 20 }
+    }
+    #[cfg(not(target_os = "linux"))]
+    true
+}
+
 /// `--console`: the live log in the terminal JAI was started from, or else in a new console
 /// window (JAI itself never opens one).
 pub fn open_console() {

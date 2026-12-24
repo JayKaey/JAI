@@ -367,6 +367,18 @@ pub fn command(s: &str) -> Option<Value> {
     if END.is_match(s) {
         return Some(json!({"action": "stop"}));
     }
+    // "I want you to quiz me …", "(kannst du) mich das Einmaleins abfragen".
+    let s = ["i want you to ", "id like you to ", "ich will dass du ", "mich "].iter().find_map(|lead| s.strip_prefix(lead)).unwrap_or(s);
+    // "Quiz me on my 7s", "drill me on the 12s". (From 20 on such numbers are years: "the 80s".)
+    static SEVENS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:quiz|test|drill)\s+me\s+(?:on|in)\s+(?:my|the)\s+(1?\d)s$"));
+    if let Some(table) = SEVENS.captures(s).and_then(|c| c[1].parse::<u32>().ok()).filter(|n| *n >= 2) {
+        return Some(json!({"action": "start", "kind": "times", "table": table}));
+    }
+    // "Ask me ten times table questions": ten of them, not the table of ten.
+    static SO_MANY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:ask|give)\s+me\s+({NUMBER})\s+times\s+tables?\s+(?:questions?|problems?|sums?)$")));
+    if let Some(count) = SO_MANY.captures(s).and_then(|c| num(&c[1])) {
+        return Some(json!({"action": "start", "kind": "times", "count": count}));
+    }
     let (c, maths, german) = STARTS.iter().find_map(|(phrase, maths, german)| Some((phrase.captures(s)?, *maths, *german)))?;
     // ("A times table" is no table of one.)
     let n = |name: &str| c.name(name).map(|m| m.as_str()).filter(|word| !matches!(*word, "a" | "an")).and_then(num);
@@ -446,11 +458,16 @@ mod tests {
     fn a_drill_is_asked_for_in_his_words() {
         for (said, wanted) in [
             ("Quiz me on the 7 times table.", json!({"action": "start", "kind": "times", "table": 7})),
+            ("I want you to quiz me on the nine times table", json!({"action": "start", "kind": "times", "table": 9})),
+            ("quiz me on my 7s", json!({"action": "start", "kind": "times", "table": 7})),
+            ("drill me on the 12s", json!({"action": "start", "kind": "times", "table": 12})),
+            ("kannst du mich das kleine Einmaleins abfragen", json!({"action": "start", "kind": "times", "german": true})),
             ("Test me on the seven times table", json!({"action": "start", "kind": "times", "table": 7})),
             ("Drill me on my times tables", json!({"action": "start", "kind": "times"})),
             ("Let's practise the 12 times table", json!({"action": "start", "kind": "times", "table": 12})),
             ("I want to practice a times table", json!({"action": "start", "kind": "times"})),
             ("Ask me 20 questions on the 8 times table", json!({"action": "start", "kind": "times", "table": 8, "count": 20})),
+            ("Ask me ten times table questions", json!({"action": "start", "kind": "times", "count": 10})),
             ("Quiz me on the times table of 9", json!({"action": "start", "kind": "times", "table": 9})),
             ("Ten mental maths questions", json!({"action": "start", "kind": "maths", "count": 10})),
             ("Give me five mental math problems", json!({"action": "start", "kind": "maths", "count": 5})),

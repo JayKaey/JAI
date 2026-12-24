@@ -209,7 +209,7 @@ fn request_repaint() {
 /// becomes one frame instead of one repaint per event.
 fn request_repaint_soon() {
     if let Some(ctx) = context() {
-        let soon = board_waits().unwrap_or(Duration::from_millis(16));
+        let soon = board_waits().unwrap_or_else(|| frame_wait(ViewportId::ROOT, 60.0));
         ctx.request_repaint_after_for(soon, ViewportId::ROOT);
         board_due_in(soon);
     }
@@ -2591,7 +2591,7 @@ fn row(ui: &mut Ui, key: &str, value: impl Into<String>) -> egui::Response {
 /// A level (0..1) as a row of cells, with ticks at the `markers`' shares.
 fn meter(ui: &mut Ui, fraction: f32, height: f32, fill: Color32, markers: &[(f32, Color32)]) {
     let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), height.max(7.0)), Sense::hover());
-    let shown = ui.ctx().animate_value_with_time(response.id.with("glide"), fraction.clamp(0.0, 1.0), crate::holo_motion::TOUCH);
+    let shown = crate::holo_motion::glide(ui.ctx(), response.id.with("glide"), fraction.clamp(0.0, 1.0));
     holo_kit::cells(ui.painter(), rect, shown, ((rect.width() / 5.0) as usize).max(8), fill, 1.0);
     for (at, colour) in markers {
         let x = holo::snap(rect.left() + rect.width() * at.clamp(0.0, 1.0), holo::ppp(ui.painter()));
@@ -2739,7 +2739,7 @@ impl HudApp {
         crate::plasma_colours::follow(&self.rt, current.plasma_colours, &current.hud_palette);
         let fading = crate::holo_theme::fading();
         if fading {
-            ctx.request_repaint_after(Duration::from_millis(16));
+            smooth_frame(ctx);
         }
         // Every window's colours follow the theme's fade, not only the board.
         let generation = crate::holo_theme::generation();
@@ -3511,7 +3511,11 @@ impl HudApp {
                 self.run_calls(vec![("undo_last_action", serde_json::json!({}))]);
             }
         });
-        ctx.request_repaint_after(Duration::from_millis(if alpha < 1.0 { 16 } else { 250 }));
+        if alpha < 1.0 {
+            smooth_frame(ctx);
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
     }
 
     /// Where part `part` of the tour (`TOUR`) stands on the home screen; None while it shows
@@ -5285,7 +5289,7 @@ impl HudApp {
                     _ => {}
                 }
                 if board_moving {
-                    ctx.request_repaint_after(Duration::from_millis(16));
+                    smooth_frame(ctx);
                 }
             }
             if core_t > 0.0 {
@@ -5294,7 +5298,7 @@ impl HudApp {
                 let active = crate::mind_activity::recent(Instant::now());
                 self.core.show(ui, area, &look, &crate::mind_activity::LAYERS, &active);
                 if core_t < 1.0 {
-                    ctx.request_repaint_after(Duration::from_millis(16));
+                    smooth_frame(ctx);
                 }
             }
 
@@ -7074,6 +7078,20 @@ pub(crate) fn next_frame(ctx: &egui::Context) {
         Some(wait) => ctx.request_repaint_after(wait),
         None => ctx.request_repaint(),
     }
+}
+
+/// Asks for the next of sixty frames a second of something small that moves in this window.
+pub(crate) fn smooth_frame(ctx: &egui::Context) {
+    ctx.request_repaint_after(frame_wait(ctx.viewport_id(), 60.0));
+}
+
+/// Whether small things that change by themselves may move as they do. Not for nobody, and not
+/// beside a game or the party lyrics: a window drawn within the board's frame takes a frame of
+/// all the monitors with each of its own. (2026-12-24: the rolling digits of a timer drew the
+/// board at every refresh for a quarter of each second, and a game beside it lost 5 % of its
+/// frames for as long as the timer stood there.)
+pub(crate) fn small_motion() -> bool {
+    motion_enabled() && board_waits().is_none() && !nobody_watching()
 }
 
 /// Beside the party lyrics, what asked the board for a frame well before `BOARD_PAUSE` (once
@@ -10398,6 +10416,10 @@ impl eframe::App for HudApp {
         if crate::crash_guard::guard("HUD frame", || self.frame(ctx)).is_none() {
             self.last_frame = Instant::now();
             ctx.request_repaint_after(Duration::from_millis(100));
+        }
+        // (Told to quit while this window was still opening: `quit` found nobody to close.)
+        if SHARED.quitting.load(Ordering::Acquire) {
+            ctx.send_viewport_cmd(ViewportCommand::Close);
         }
         frame_stats(started.elapsed(), &frame_parts(Instant::now()));
     }

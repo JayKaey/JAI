@@ -69,8 +69,10 @@ pub fn command(s: &str) -> Option<Value> {
     }
     let c = LOG.captures(s)?;
     // ("I read …" bare is only a log when it is a habit he keeps: "I drank water", not "I think …".)
+    // ("Note that I have to pay Tom" is a note.)
+    let noted = ["note", "write"].iter().any(|w| s.trim_start_matches("please ").starts_with(w));
     let habit = match (c.name("h").or(c.name("g")), c.name("k")) {
-        (Some(h), _) => canon(h.as_str(), true)?,
+        (Some(h), _) => canon(h.as_str(), !noted)?,
         (_, Some(k)) => canon(k.as_str(), false)?,
         _ => return None,
     };
@@ -247,6 +249,14 @@ mod tests {
 
     fn set(days: &[u32]) -> BTreeSet<NaiveDate> {
         days.iter().map(|d| day(*d)).collect()
+    }
+
+    #[test]
+    fn a_note_about_him_is_no_habit() {
+        for said in ["note that i have to pay tom", "note that i owe tom 5 euros", "write down that i need new shoes"] {
+            assert_eq!(command(said), None, "{said}");
+        }
+        assert_eq!(command("log that i fed the fish"), Some(json!({"action": "log", "habit": "fed fish"})));
     }
 
     #[test]

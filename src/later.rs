@@ -522,6 +522,13 @@ static BIDS: LazyLock<Regex> = LazyLock::new(|| {
 /// Each way to part a sentence into what it waits for and the order: as many words as they can
 /// be for a condition that ends it, as few for one that begins it.
 fn onces(text: &str) -> Vec<(Value, String)> {
+    // ("Let the song finish and then pause".)
+    static LET_IT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^((?:.*?\b)?)(?:let|lass) (?:the|this|that|das|den|dieses|diesen) (song|track|video|film|movie|episode|lied) (?:finish|end|play out|run out|zu ende (?:laufen|spielen))(?: first)?,?(?: and| und)? (?:then|dann) (.+)$")
+    });
+    if let Some(c) = LET_IT.captures(text) {
+        return onces(&format!("{}when the {} is over {}", &c[1], &c[2], &c[3]));
+    }
     if !text.split_whitespace().any(|word| ONCE_BEGINS.contains(&word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str())) {
         return Vec::new();
     }
@@ -568,8 +575,9 @@ fn decide_once(text: &str, what: &Value, rest: &str) -> Option<Value> {
         return None;
     }
     // (What a rule of its own reads with the same words: "play X after this song" is queued,
-    // "remind me after the game …" is kept until then.)
-    if matches!(reading(text), Reading::Call(ref tool, ref args) if matches!(tool.as_str(), "games" | "reminders" | "sleep_timer") || matches!(args["action"].as_str(), Some("play_next" | "queue_add"))) {
+    // "stop YouTube after this video" ends its running on, "remind me after the game …" is kept
+    // until then.)
+    if matches!(reading(text), Reading::Call(ref tool, ref args) if matches!(tool.as_str(), "games" | "reminders" | "sleep_timer") || matches!(args["action"].as_str(), Some("play_next" | "queue_add" | "autoplay"))) {
         return None;
     }
     // ("… shut down the PC in ten minutes": the time counts from then.)
@@ -1734,6 +1742,7 @@ mod tests {
             ("When GitHub is back up, open it", "open it", "online"),
             ("Stop the music after this song", "Stop the music", "over"),
             ("After this song stop the music", "stop the music", "over"),
+            ("Let the song finish and then pause the music", "pause the music", "over"),
             ("When the film is over, put the PC to sleep", "put the PC to sleep", "over"),
             ("Mach die Musik nach diesem Lied aus", "Mach die Musik aus", "over"),
             ("When I'm done playing, open the mixer", "open the mixer", "played"),

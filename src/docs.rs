@@ -73,7 +73,7 @@ pub fn pages(path: &Path) -> Result<Vec<String>, String> {
 }
 
 /// One file of a zip archive (a Word document is one): stored or deflated.
-fn zip_entry(zip: &[u8], name: &str) -> Option<Vec<u8>> {
+pub(crate) fn zip_entry(zip: &[u8], name: &str) -> Option<Vec<u8>> {
     let u16_at = |i: usize| Some(u16::from_le_bytes(zip.get(i..i + 2)?.try_into().ok()?) as usize);
     let u32_at = |i: usize| Some(u32::from_le_bytes(zip.get(i..i + 4)?.try_into().ok()?) as usize);
     // The end of the central directory: its signature within the last 64 KiB.
@@ -230,7 +230,7 @@ fn search(conn: &Connection, words: &[String]) -> Vec<(String, String, String)> 
 // ------------------------------------------------------------------- finding by words ----
 
 static FIND: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:where\s+did\s+i\s+(?:write|put|save|keep|note)\s+(?:something\s+|anything\s+|down\s+)?(?:about|on)|(?:find|search\s+for|look\s+for)\s+(?:the\s+|my\s+)?(?:files?|documents?|pdfs?)\s+(?:about|on|with|mentioning|that\s+(?:mentions?|says?|talks?\s+about))|which\s+(?:file|document|pdf)\s+(?:mentions|says|talks\s+about|is\s+about|has)|in\s+which\s+(?:file|document)\s+did\s+i\s+write\s+about)\s+(?P<q>.+)$|^(?:wo\s+habe\s+ich\s+(?:etwas\s+|was\s+)?(?:über|zu|zum|zur)\s+(?P<q2>.+?)\s+(?:geschrieben|gespeichert)|(?:in\s+)?welche(?:r|m)?\s+(?:datei|dokument)\s+(?:steht|stand)\s+(?:etwas\s+|was\s+)?(?:über|zu|zum|zur|von)\s+(?P<q3>.+?)|finde\s+(?:die\s+)?(?:dateien?|dokumente?)\s+(?:über|zu|zum|zur|mit)\s+(?P<q4>.+?))$")
+    re(r"^(?:where\s+did\s+i\s+(?:write|put|save|keep|note)\s+(?:something\s+|anything\s+|down\s+)?(?:about|on)|(?:find|search\s+for|look\s+for)\s+(?:the\s+|my\s+)?(?:word\s+|text\s+)?(?:files?|docs?|documents?|pdfs?)\s+(?:(?:that\s+)?i\s+(?:wrote|made|saved)\s+)?(?:about|on|with|mentioning|that\s+(?:mentions?|says?|talks?\s+about))|(?:find|search\s+for|look\s+for)\s+(?:the\s+|my\s+)?(?:essay|paper|report|presentation|homework)\s+(?:(?:that\s+)?i\s+wrote\s+)?about|which\s+(?:file|document|pdf)\s+(?:mentions|says|talks\s+about|is\s+about|has)|in\s+which\s+(?:file|document)\s+did\s+i\s+write\s+about)\s+(?P<q>.+)$|^(?:wo\s+habe\s+ich\s+(?:etwas\s+|was\s+)?(?:über|zu|zum|zur)\s+(?P<q2>.+?)\s+(?:geschrieben|gespeichert)|(?:in\s+)?welche(?:r|m)?\s+(?:datei|dokument)\s+(?:steht|stand)\s+(?:etwas\s+|was\s+)?(?:über|zu|zum|zur|von)\s+(?P<q3>.+?)|finde\s+(?:die\s+)?(?:dateien?|dokumente?)\s+(?:über|zu|zum|zur|mit)\s+(?P<q4>.+?))$")
 });
 static STATUS: LazyLock<Regex> = LazyLock::new(|| re(r"^how\s+many\s+(?:files|documents)\s+(?:have\s+you|did\s+you)\s+(?:read|learnt|learned|indexed)$|^wie\s+viele\s+(?:dateien|dokumente)\s+(?:hast\s+du|kennst\s+du)(?:\s+gelesen)?$"));
 
@@ -443,6 +443,8 @@ mod tests {
 
         assert_eq!(command("where did i write about the tax return"), Some(json!({"action": "find", "words": "the tax return"})));
         assert_eq!(command("find the files about my exam").map(|a| a["words"].clone()), Some(json!("my exam")));
+        assert_eq!(command("find the word doc i wrote about volcanoes").map(|a| a["words"].clone()), Some(json!("volcanoes")));
+        assert_eq!(command("find my essay about volcanoes").map(|a| a["words"].clone()), Some(json!("volcanoes")));
         assert_eq!(command("wo habe ich etwas über die steuererklärung geschrieben").map(|a| a["words"].clone()), Some(json!("die steuererklärung")));
         assert_eq!(command("how many documents have you read"), Some(json!({"action": "status"})));
         for not in ["where did i put my keys", "find my phone", "find files", "where did i write it"] {

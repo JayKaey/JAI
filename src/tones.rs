@@ -442,7 +442,10 @@ fn parse(s: &str, original: &str, now: Option<What>) -> Option<Value> {
         ))
     });
     static BPM: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:give\s+me|play|start|set|gib\s+mir)\s+)?(?P<bpm>\d{2,3})\s*(?:bpm|beats\s+(?:per|a)\s+minute|schl(?:ä|ae)ge\s+pro\s+minute)$"));
-    if let Some(c) = START.captures(s).or_else(|| BPM.captures(s)) {
+    // "The metronome at ninety", "at one twenty" (120 is said so).
+    static ONE_TWENTY: LazyLock<Regex> = LazyLock::new(|| re(r"\b([12]) (\d{2})\b"));
+    let spelled = s.split_once("metronom").map(|(before, after)| ONE_TWENTY.replace_all(&format!("{before}metronom{}", crate::drill::measurements(after)), "$1$2").into_owned());
+    if let Some(c) = START.captures(s).or_else(|| BPM.captures(s)).or_else(|| START.captures(spelled.as_deref()?)) {
         let mut call = json!({ "action": "metronome" });
         if let Some(bpm) = c.name("bpm").and_then(|m| m.as_str().parse::<u32>().ok()) {
             call["bpm"] = json!(bpm);
@@ -498,6 +501,8 @@ mod tests {
             ("Turn the metronome on", None, json!({"action": "metronome"})),
             ("140 BPM", None, json!({"action": "metronome", "bpm": 140})),
             ("Metronom auf 100", None, json!({"action": "metronome", "bpm": 100})),
+            ("Set the metronome to ninety", None, json!({"action": "metronome", "bpm": 90})),
+            ("metronome at one twenty", None, json!({"action": "metronome", "bpm": 120})),
             ("Mach das Metronom an", None, json!({"action": "metronome"})),
             ("Faster", ticks, json!({"action": "metronome", "step": 10})),
             ("A bit slower.", ticks, json!({"action": "metronome", "step": -5})),

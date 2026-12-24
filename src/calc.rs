@@ -404,7 +404,7 @@ static CONVERT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:(?:please\s+)?(?:convert|change|turn|rechne|umrechnen|wandle)\s+|what(?:'s| is)\s+|whats\s+|how much is\s+|wie ?viel (?:sind|ist)\s+|was sind\s+)?(-?[\d.,]+)\s*([a-zäöüß°²/ €£$]{1,24}?)\s+(?:to|in|into|as|nach|zu)\s+([a-zäöüß°²/ €£$]{1,24}?)(?:\s+(?:um|umrechnen|please|bitte))?[?.!]*$")
 });
 static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+([a-zäöüß°²/ €£$]{1,24}?)\s+(?:are (?:there )?in|are|in|sind in|sind|hat|haben)\s+(?:an?\s+|ein(?:e[rm]?)?\s+)?(-?[\d.,]*)\s*([a-zäöüß°²/ €£$]{1,24}?)[?.!]*$")
+    re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+([a-zäöüß°²/ €£$]{1,24}?)\s+(?:are (?:there )?in|is in|are|is|in|sind in|sind|ist|hat|haben)\s+(?:an?\s+|ein(?:e[rm]?)?\s+)?(-?[\d.,]*)\s*([a-zäöüß°²/ €£$]{1,24}?)[?.!]*$")
 });
 
 /// "convert 5 miles to km", "100 F in C", "how many grams in 3 pounds".
@@ -549,7 +549,10 @@ pub(crate) fn parse_date(phrase: &str, today: chrono::NaiveDate, after: Option<c
     use chrono::{Datelike, NaiveDate};
     let s: String = phrase.to_lowercase().replace(['’', '\''], "").chars().map(|c| if c.is_alphanumeric() || c == '.' || c == '-' { c } else { ' ' }).collect();
     let s = s.split_whitespace().filter(|w| !matches!(*w, "the" | "of" | "dem" | "den" | "der" | "am" | "on" | "zum")).collect::<Vec<_>>().join(" ");
-    let s = s.trim_end_matches('.').trim();
+    // ("Christmas this year", "my birthday on the 12th of May".)
+    static MINE: LazyLock<Regex> = LazyLock::new(|| re(r"^my (?:\w+ )?(?:birthday|anniversary) (?:its |it is |is )?"));
+    let s = MINE.replace(s.trim_end_matches('.').trim(), "");
+    let s = s.strip_suffix(" this year").or(s.strip_suffix(" dieses jahr")).unwrap_or(&s);
     match s {
         "today" | "heute" | "now" => return Some((today, true)),
         "tomorrow" | "morgen" => return today.succ_opt().map(|d| (d, true)),
@@ -692,9 +695,23 @@ fn decimal_places(text: &str) -> Option<(String, usize)> {
     Some((c[1].to_string(), places.min(12)))
 }
 
+/// The question without its manners: "Hey, can you tell me what 17 times 24 is?" → "what is
+/// 17 times 24".
+fn plain_question(text: &str) -> String {
+    static LEAD: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)^(?:(?:hey|so|ok|okay|and|well|now|jai|sir|quick (?:one|question)|please|(?:can|could|would) you(?: please| quickly)?|kannst du(?: mir)?(?: bitte| mal)*|tell me|sag mir|sagen|und|also)[\s,:]+)+")
+    });
+    static TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:[\s,]+(?:again|for me|please|roughly|real quick|quickly|nochmal|bitte))+\s*[?.!]*$"));
+    static WHAT_X_IS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|was)\s+(-?\d.*?)\s+(?:is|are|equals|ist|sind|ergibt)(\s+in\s+.+?)?\s*[?.!]*$"));
+    let plain = TAIL.replace(&LEAD.replace(text.trim(), ""), "").into_owned();
+    WHAT_X_IS.replace(&plain, "what is $1$2").into_owned()
+}
+
 /// Calculation, conversion or a count of days, answered in character; None when the text is
 /// none of them.
 pub fn try_answer(text: &str) -> Option<String> {
+    let plain = plain_question(text);
+    let text = plain.as_str();
     if let Some(line) = answer_dates(text, chrono::Local::now().date_naive()) {
         return Some(line);
     }
@@ -971,6 +988,21 @@ mod tests {
     fn days_said_in_words_and_counts_asked_with_are() {
         assert!(try_answer("What day of the week is the first of January 2030?").unwrap().ends_with("a Tuesday, Sir."));
         assert!(try_answer("What day is the twenty first of March 2030?").unwrap().ends_with("a Thursday, Sir."));
+        assert!(try_answer("What day is Christmas this year?").unwrap().contains("25th of December"));
+        assert!(try_answer("How many days till my birthday, it's on May 12th?").unwrap().contains("12th of May"));
+        // In polite words, and with something behind it.
+        for (said, want) in [
+            ("So what's 9 times 9 again?", "9 times 9 is 81, Sir."),
+            ("Hey, can you tell me what 17 times 24 is?", "17 times 24 is 408, Sir."),
+            ("Can you work out 15 percent of 80?", "15 percent of 80 is 12, Sir."),
+            ("Calculate 45 times 12 for me.", "45 times 12 is 540, Sir."),
+            ("Kannst du mir sagen, was 12 mal 12 ist?", "12 times 12 is 144, Sir."),
+            ("Could you tell me what 5 miles is in kilometers?", "5 miles is 8.047 kilometres, Sir."),
+            ("Can you convert 5 miles to kilometers?", "5 miles is 8.047 kilometres, Sir."),
+            ("How many pounds is 80 kilos?", "80 kilograms is 176.37 pounds, Sir."),
+        ] {
+            assert_eq!(try_answer(said).as_deref(), Some(want), "{said}");
+        }
         assert!(try_answer("Welcher Wochentag ist der erste Mai 2030?").unwrap().ends_with("a Wednesday, Sir."));
         assert_eq!(ordinal_digits("the second of May"), "the 2 of may");
         assert_eq!(ordinal_digits("twenty-first March"), "21 march");

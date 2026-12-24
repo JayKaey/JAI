@@ -231,7 +231,7 @@ const WHO: &str = r"(?P<who>\p{L}[\p{L}.' -]{0,40}?)";
 /// (pattern, German): the orders that keep a birthday; `who` and `date` are captured.
 static BIRTHDAY_SET: LazyLock<Vec<(Regex, bool)>> = LazyLock::new(|| {
     [
-        (r"^(?:remember |note )?(?:that )?{WHO}(?:'s|') birthday is (?:on )?(?P<date>.+)$", false),
+        (r"^(?:(?:please |can you |could you |would you )?(?:remember |note |don'?t forget ))?(?:that )?{WHO}(?:'s|') birthday is (?:on )?(?P<date>.+)$", false),
         (r"^{WHO} has (?:(?:his|her|their) )?birthday on (?P<date>.+)$", false),
         (r"^(?:merk dir,? (?:dass )?)?{WHO} hat am (?P<date>.+?) geburtstag$", true),
         (r"^(?:der )?geburtstag von {WHO} ist am (?P<date>.+)$", true),

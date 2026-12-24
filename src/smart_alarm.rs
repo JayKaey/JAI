@@ -44,6 +44,8 @@ static SNOOZED: AtomicBool = AtomicBool::new(false);
 static RANG: Mutex<(String, Option<String>)> = Mutex::new((String::new(), None));
 /// How long an alarm rings when nobody stops it.
 const RINGS_FOR: Duration = Duration::from_secs(150);
+/// The days on which one that repeats does not ring, in the kit's store: "<id> <date>".
+const SKIPPED: &str = "alarm_skipped";
 /// "Snooze": how long until it rings again.
 const SNOOZE_MIN: i64 = 9;
 
@@ -126,6 +128,16 @@ pub fn shifted_wake(wake: NaiveTime, lessons: &[Lesson]) -> Option<(NaiveTime, S
             (to > wake).then(|| (to, format!("{} cancelled; first real lesson {} at {}", dropped.join(", "), first.display_subject(), first.start.format("%H:%M"))))
         }
         _ => None,
+    }
+}
+
+/// "today", "tomorrow", "on Friday", "on 3 January".
+fn day_word(date: NaiveDate, today: NaiveDate) -> String {
+    match (date - today).num_days() {
+        0 => "today".into(),
+        1 => "tomorrow".into(),
+        2..=6 => date.format("on %A").to_string(),
+        _ => date.format("on %-d %B").to_string(),
     }
 }
 
@@ -217,6 +229,48 @@ impl AlarmClock {
         self.db().execute("UPDATE smart_alarms SET active = 0 WHERE active = 1 AND wake = ?1", params![wake.format("%H:%M").to_string()]).unwrap_or(0)
     }
 
+    /// "Cancel my alarm for tomorrow": the ones of that day (at `at`, if he said a time). One that
+    /// repeats rings again the next time.
+    fn skip(&self, date: NaiveDate, at: Option<NaiveTime>) -> Vec<Alarm> {
+        let skipped = self.on(date, at);
+        for a in &skipped {
+            if a.date == date {
+                self.advance(a);
+            } else if let Err(e) = crate::kit::put(SKIPPED, &format!("{} {date}", a.id), &json!(true)) {
+                warn!("[ALARM] {e}");
+            }
+        }
+        skipped
+    }
+
+    /// The alarms that ring on `date` (at `at`, if he said a time).
+    fn on(&self, date: NaiveDate, at: Option<NaiveTime>) -> Vec<Alarm> {
+        let day = date.weekday().num_days_from_monday();
+        let mine = |a: &Alarm| at.is_none_or(|at| a.wake == at) && (a.date == date || a.repeat != "once" && a.date < date && crate::reminders::days_mask(&a.repeat).unwrap_or(127) >> day & 1 == 1);
+        self.list().into_iter().filter(mine).collect()
+    }
+
+    /// "Move my alarm to 8": the next one (the one at `from`, if he said it), to its next day.
+    /// "Move tomorrow's alarm to 8": the first of that day, that day alone.
+    fn change(&self, from: Option<NaiveTime>, on: Option<NaiveDate>, to: NaiveTime) -> Option<Alarm> {
+        if let Some(date) = on {
+            let a = self.on(date, from).into_iter().min_by_key(|a| a.wake)?;
+            self.skip(date, Some(a.wake));
+            let new = self.add(to, &date.to_string(), "once", false, a.playlist.as_deref(), &a.label).ok()?;
+            return Some(Alarm { date: new.date, ..a });
+        }
+        let a = self.list().into_iter().find(|a| from.is_none_or(|from| a.wake == from))?;
+        let now = Local::now().naive_local();
+        let date = if a.repeat == "once" && a.date > now.date() { a.date } else { next_date(to, &a.repeat, now) };
+        self.db()
+            .execute(
+                "UPDATE smart_alarms SET wake = ?1, date = ?2, shifted = NULL, reason = '' WHERE id = ?3",
+                params![to.format("%H:%M").to_string(), date.format("%Y-%m-%d").to_string(), a.id],
+            )
+            .ok()?;
+        Some(Alarm { date, ..a })
+    }
+
     fn set_shift(&self, id: i64, to: NaiveTime, reason: &str) {
         let _ = self.db().execute("UPDATE smart_alarms SET shifted = ?1, reason = ?2 WHERE id = ?3", params![to.format("%H:%M").to_string(), reason, id]);
     }
@@ -249,6 +303,12 @@ impl AlarmClock {
                 let now = Local::now().naive_local();
                 for a in me.list() {
                     let planned = a.date.and_time(a.wake);
+                    // (He wants none on this day.)
+                    if now >= planned - ChronoDuration::minutes(DAWN_CHECK_MIN) && crate::kit::remove(SKIPPED, &format!("{} {}", a.id, a.date)) {
+                        info!("[ALARM] Not ringing on {}: cancelled for that day", a.date);
+                        me.advance(&a);
+                        continue;
+                    }
                     // Dawn check: are the first lessons cancelled?
                     if a.adjust && a.shifted.is_none() && now >= planned - ChronoDuration::minutes(DAWN_CHECK_MIN) && now < planned {
                         // No school at all that day (holidays, every lesson cancelled): a repeating
@@ -301,9 +361,30 @@ impl AlarmClock {
             "stop" => Ok(spoken("No alarm was ringing.", "No alarm is ringing, Sir.")),
             "cancel" | "delete" | "off" | "remove" => {
                 let at = str_arg(args, &["wake_time", "time"]).and_then(parse_time);
+                let today = Local::now().date_naive();
+                if let Some(date) = str_arg(args, &["day", "date"]).and_then(|day| crate::pim::parse_day(day, today)) {
+                    let skipped = self.skip(date, at);
+                    let day = day_word(date, today);
+                    let Some(first) = skipped.first() else { return Ok(spoken(format!("No alarm is set {day}."), format!("There is no alarm set {day}, Sir."))) };
+                    let again = if skipped.iter().any(|a| a.repeat != "once") { " After that it rings as before." } else { "" };
+                    return Ok(spoken(format!("Cancelled {} alarm(s) {day}.{again}", skipped.len()), format!("The {} alarm is off {day}, Sir.{again}", first.wake.format("%H:%M"))));
+                }
                 let n = at.map_or_else(|| self.cancel_all(), |at| self.cancel_at(at));
                 let which = at.map_or_else(|| "Alarm cancelled".to_string(), |at| format!("The {} alarm is cancelled", at.format("%H:%M")));
                 Ok(spoken(format!("Cancelled {n} alarm(s)."), if n == 0 { "There was no such alarm set, Sir.".to_string() } else { format!("{which}, Sir.") }))
+            }
+            "move" | "change" => {
+                let to = str_arg(args, &["wake_time", "time"]).and_then(parse_time).ok_or("I didn't catch the time, Sir.")?;
+                let from = str_arg(args, &["from"]).and_then(parse_time);
+                let today = Local::now().date_naive();
+                let on = str_arg(args, &["day", "date"]).and_then(|day| crate::pim::parse_day(day, today));
+                let Some(a) = self.change(from, on, to) else { return Ok(spoken("There is no such alarm.", "There is no such alarm set, Sir.")) };
+                let day = day_word(a.date, today);
+                let again = if on.is_some() && a.repeat != "once" { format!(" After that at {} as before.", a.wake.format("%H:%M")) } else { String::new() };
+                Ok(spoken(
+                    format!("Alarm moved from {} to {} ({}).{again}", a.wake.format("%H:%M"), to.format("%H:%M"), a.date.format("%d.%m.")),
+                    format!("The alarm rings at {} {day}, Sir.{again}", to.format("%H:%M")),
+                ))
             }
             "snooze" => {
                 let rang = hush();
@@ -334,7 +415,7 @@ impl AlarmClock {
                 let adjust = crate::tools::bool_arg(args, "adjust_for_cancelled_classes").unwrap_or(true) && morning;
                 let playlist = str_arg(args, &["playlist_name", "playlist"]);
                 let a = self.add(wake, &str_arg(args, &["day", "date"]).unwrap_or("").to_lowercase(), &repeat, adjust, playlist, label)?;
-                let when = if a.date == Local::now().date_naive() { "today".to_string() } else if a.date == Local::now().date_naive() + ChronoDuration::days(1) { "tomorrow".to_string() } else { a.date.format("%A").to_string() };
+                let when = day_word(a.date, Local::now().date_naive());
                 tools.stark.pulse(&["brain", "alarm", "webuntis"], false);
                 Ok(spoken(
                     format!(
@@ -349,7 +430,7 @@ impl AlarmClock {
                     format!(
                         "Alarm set for {} {}, Sir{}{}{}.",
                         wake.format("%H:%M"),
-                        days.map_or_else(|| if when.starts_with('t') { when.clone() } else { format!("on {when}") }, crate::reminders::repeat_label),
+                        days.map_or_else(|| when.clone(), crate::reminders::repeat_label),
                         if label.is_empty() { String::new() } else { format!(": {label}") },
                         playlist.map(|p| format!(", with {p}")).unwrap_or_default(),
                         if adjust { ". If your first lessons are cancelled, I'll let you sleep in" } else { "" }
@@ -487,7 +568,7 @@ pub fn tool_definition() -> Value {
             "playlist_name": {"type": "string"},
             "day": {"type": "string"},
             "repeat": {"type": "string"},
-            "action": {"type": "string", "enum": ["set", "list", "cancel", "snooze"]}
+            "action": {"type": "string", "enum": ["set", "list", "cancel", "move", "snooze"]}
         }}
     }})
 }
@@ -546,6 +627,38 @@ mod tests {
         assert_eq!([first(at(7, 0), "", "every Saturday"), first(at(7, 0), "", "on weekends"), first(at(7, 0), "", "daily")], [24, 24, 23]);
         let saturday = NaiveDate::from_ymd_opt(2026, 10, 24).unwrap().and_time(at(7, 1));
         assert_eq!([next_date(at(7, 0), "every Saturday", saturday).day(), next_date(at(7, 0), "on weekends", saturday).day(), next_date(at(7, 0), "weekdays", saturday).day()], [31, 25, 26]);
+    }
+
+    /// "Cancel my alarm for tomorrow" is that day's alone, "move my alarm to 8" the next one.
+    #[test]
+    fn one_day_is_cancelled_and_an_alarm_is_moved() {
+        let _kit = crate::kit::test_lock();
+        let clock = AlarmClock::in_memory();
+        let at = |h, m| NaiveTime::from_hms_opt(h, m, 0).unwrap();
+        let day = |n| Local::now().date_naive() + ChronoDuration::days(n);
+        let daily = clock.add(at(0, 1), "", "daily", false, None, "").unwrap();
+        let once = clock.add(at(0, 2), &day(3).to_string(), "once", false, None, "call mum").unwrap();
+        assert_eq!(once.date, day(3));
+        // Its next day: it goes on to the one after. A later one is kept in mind until then.
+        assert_eq!(clock.skip(daily.date, None).len(), 1);
+        assert_eq!(clock.list()[0].date, daily.date + ChronoDuration::days(1));
+        let later = daily.date + ChronoDuration::days(5);
+        assert_eq!(clock.skip(later, None).len(), 1);
+        assert!(crate::kit::remove(SKIPPED, &format!("{} {later}", daily.id)));
+        // One that rings once is gone, and another time of that day is another alarm.
+        assert!(clock.skip(day(3), Some(at(5, 0))).is_empty());
+        assert_eq!(clock.skip(day(3), Some(at(0, 2))).len(), 1);
+        assert_eq!(clock.list().iter().map(|a| a.id).collect::<Vec<_>>(), [daily.id]);
+        assert_eq!(clock.change(None, None, at(23, 59)).map(|a| a.id), Some(daily.id));
+        assert_eq!(clock.list()[0].wake, at(23, 59));
+        assert!(clock.change(Some(at(5, 0)), None, at(6, 0)).is_none());
+        // "Move tomorrow's alarm to 8": the daily one stays at its time, and only that day it is
+        // another one's turn.
+        assert!(clock.change(None, Some(day(0) - ChronoDuration::days(1)), at(8, 0)).is_none());
+        assert_eq!(clock.change(None, Some(day(4)), at(8, 0)).map(|a| (a.id, a.date)), Some((daily.id, day(4))));
+        assert!(crate::kit::remove(SKIPPED, &format!("{} {}", daily.id, day(4))));
+        assert_eq!(clock.list().iter().map(|a| (a.wake, a.repeat.as_str())).collect::<Vec<_>>(), [(at(23, 59), "daily"), (at(8, 0), "once")]);
+        assert_eq!([day_word(day(0), day(0)), day_word(day(1), day(0))], ["today", "tomorrow"]);
     }
 
     /// Sir, 2026-11-26: "JAI should be able to set alarms". One for 7 pm is no wake-up (no "good

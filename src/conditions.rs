@@ -376,8 +376,8 @@ pub fn protocol_of(said: &str) -> Option<Protocol> {
     (!p.steps.is_empty()).then_some(p)
 }
 
-/// A spoken or typed sentence only a protocol can keep (a condition, a toggle; any other "when
-/// …, …" is a rule): what `manage_stark_protocol` makes of it.
+/// A spoken or typed sentence only a protocol can keep (a condition, a toggle, a phrase he says for
+/// it; any other "when …, …" is a rule): what `manage_stark_protocol` makes of it.
 pub fn command(original: &str) -> Option<Value> {
     // (Asked first: the orders in it are read by the same parsers, which ask this again.)
     if !OPENS.is_match(original) && !TOGGLES.is_match(original) {
@@ -385,7 +385,7 @@ pub fn command(original: &str) -> Option<Value> {
     }
     let p = protocol_of(original)?;
     let orders = p.steps.iter().chain(&p.next).all(|step| known(&step.words()));
-    (orders && !(p.only_if.is_empty() && p.next.is_empty())).then(|| json!({ "action": "create", "sentence": original }))
+    (orders && !(p.only_if.is_empty() && p.next.is_empty() && p.trigger_phrases.is_empty())).then(|| json!({ "action": "create", "sentence": original }))
 }
 
 /// A name for a protocol he gave none: the words said for it, else what sets it off, else what it

@@ -230,7 +230,10 @@ pub fn command(s: &str) -> Option<Value> {
         ];
         Regex::new(&format!("^(?:please |bitte )?(?:{})(?: please| bitte)?$", forms.join("|"))).expect("the mute orders")
     });
+    // ("… real quick", "… for a sec": no place, and he unmutes himself when he is ready.)
+    static QUICK: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?: (?:real |really )?quick(?:ly)?| real fast| for a (?:sec|second|moment|bit)| (?:mal )?(?:kurz|eben))+$").expect("the hurry"));
     let s = crate::intents::normalize_phrase(s);
+    let s = if s.contains("discord") { QUICK.replace(s.trim_end_matches(['?', '.', '!']), "").into_owned() } else { s };
     if let Some(order) = deafens(s.trim_end_matches(['?', '.', '!'])) {
         return Some(order);
     }
@@ -394,6 +397,9 @@ mod tests {
         }
         for said in ["mute Discord", "mute my mic", "unmute my mic", "Mikro aus", "mute my mic for a sec", "mute my mic on my headset", "turn my mic off for the night", "mach mein Mikro für fünf Minuten aus", "mute me in a bit", "mute me for a minute", "mute my mic for 5 minutes", "mute my mic for the next five minutes", "mute everyone in discord", "did you mute me in discord", "remind me in discord", "mach das licht an"] {
             assert_eq!(ask(said), None, "{said}");
+        }
+        for said in ["mute me on discord real quick", "can you mute me in discord for a second", "mute my mic on discord for a sec"] {
+            assert_eq!(ask(said), Some((true, "discord".to_string())), "{said}");
         }
         for (said, on) in [
             ("Deafen me in Discord.", true),

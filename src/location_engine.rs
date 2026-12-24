@@ -851,6 +851,9 @@ static NEARBY: LazyLock<Regex> = LazyLock::new(|| {
 
 /// Location questions answered from Sir's live position up front (before the generic web search).
 pub fn upfront(text: &str) -> Option<(&'static str, Value)> {
+    if crate::intents::only_tells(text) {
+        return None;
+    }
     let lower = text.to_lowercase();
     let today = Local::now().date_naive();
     let day = match crate::weather_history::parse_when(&lower, today) {

@@ -62,7 +62,7 @@ pub fn command(raw: &str) -> Option<Value> {
         r"^(?:my |meine )?({LABEL})[ -](?:spool|roll|rolle|spule) (?:has |weighs |wiegt |hat |noch |hat noch )?(\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: left| remaining| übrig)?(?:,? (?:empty spool|tare|leerspule)(?: weighs| wiegt)? (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g))?(?: (?:at|kosten?|für|zu) {PER_KG})?$"
     )).unwrap());
     static USE: LazyLock<Regex> = LazyLock::new(|| Regex::new(&format!(
-        r"^(i used|log|ich habe|how much (?:will|does|would|is)|do i have enough for|can i print|was kosten|reichen) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: of)? ({LABEL})(?: cost| verbraucht)?$"
+        r"^(i used|i just used|i printed something with|log|ich habe|how much (?:will|does|would|is)|do i have enough for|can i print|was kosten|reichen) (\d+(?:[.,]\d+)?)\s*(?:grams?|gramm|g)(?: of)? ({LABEL})(?: cost| verbraucht)?$"
     )).unwrap());
     let text = crate::drill::measurements(raw);
     let s = request(&text);
@@ -76,7 +76,7 @@ pub fn command(raw: &str) -> Option<Value> {
         return Some(json!({"action":"set_spool","material":material(&c[1])?,"grams":gross-tare,"eur_kg":rate}));
     }
     let c = USE.captures(s)?;
-    let used = matches!(&c[1], "i used" | "log") || (&c[1] == "ich habe" && s.ends_with("verbraucht"));
+    let used = matches!(&c[1], "i used" | "i just used" | "i printed something with" | "log") || (&c[1] == "ich habe" && s.ends_with("verbraucht"));
     Some(json!({"action":if used {"used"} else {"quote"}, "material":material(&c[3])?,"grams":number(&c[2])?}))
 }
 

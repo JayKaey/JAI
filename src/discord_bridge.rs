@@ -264,8 +264,7 @@ pub async fn discord_mic() -> Option<String> {
 }
 
 fn chat_mix_name() -> Option<String> {
-    use cpal::traits::{DeviceTrait, HostTrait};
-    cpal::default_host().input_devices().ok()?.find_map(|d| d.name().ok().filter(|n| n.to_lowercase().contains("chat mix")))
+    crate::ears::list_input_devices().into_iter().find(|n| n.to_lowercase().contains("chat mix"))
 }
 
 /// The output that reaches the call according to Wave Link's routing (read-only): a channel in

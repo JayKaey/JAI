@@ -942,7 +942,7 @@ pub fn rolling_figures(p: &Painter, id: egui::Id, at: Pos2, text: &str, font: Fo
     let new = p.fonts(|f| figure_galley(f, text, font.clone(), colour));
     let size = new.size();
     let t = ((now - since) / ROLL_SECS) as f32;
-    if t >= 1.0 || !crate::gui::motion_enabled() || old.chars().count() != text.chars().count() {
+    if t >= 1.0 || !crate::gui::small_motion() || old.chars().count() != text.chars().count() {
         p.galley(at, new, colour);
         return size;
     }
@@ -963,7 +963,7 @@ pub fn rolling_figures(p: &Painter, id: egui::Id, at: Pos2, text: &str, font: Fo
             clipped.galley_with_override_text_color(at + vec2(0.0, size.y * (1.0 - e)), new.clone(), colour.gamma_multiply(e));
         }
     }
-    crate::gui::next_frame(ctx);
+    crate::gui::smooth_frame(ctx);
     size
 }
 

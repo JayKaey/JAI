@@ -708,6 +708,13 @@ pub(crate) fn parse_at(text: &str, now: u32) -> Option<LockCommand> {
     if ["call", "discord", "anruf", "the others", "my friends"].iter().any(|w| s.contains(w)) {
         return None;
     }
+    // ("Don't stop listening", "my dad told me to stop listening to drill music": nothing he is
+    // asked for.)
+    static NOT_HIS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(?:don t|dont|do not|never|not)(?: ever| you)? stop listening\b|\b(?:told|tell|tells|asked|said|says|should|(?:when|if) i say)\b.*\bstop listening\b").expect("whom it is said to"));
+    static TO_WHAT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\bstop listening to (?:me|us|my|our|the|this|everything|anything|everyone|what|now|please)\b").expect("what he listens to"));
+    if NOT_HIS.is_match(&s) || s.contains("stop listening to ") && !TO_WHAT.is_match(&s) {
+        return None;
+    }
     let stop = [
         "stop listening",
         "don t listen",

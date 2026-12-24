@@ -342,6 +342,12 @@ impl Seen {
         surest(&self.says)
     }
 
+    /// How clearly it shows `start`, the sign a hand takes hold with. An open one has to be
+    /// raised, and turned to the camera.
+    pub fn starts(&self, start: Sign) -> f32 {
+        if start == Sign::Palm { self.raised } else { self.says[start as usize] }
+    }
+
     /// One finger points, with the thumb out or not.
     pub fn points(&self) -> bool {
         // (He is shown his screens with a finger that is held still: one a little in doubt
@@ -1240,7 +1246,7 @@ impl Control {
     fn rise(&mut self, now: u64, hand: &Seen, speaking: bool, acts: &mut Vec<Act>) {
         let start = self.moves.start;
         let [first, each, average, best] = RAISED;
-        let sure = if start == Sign::Palm { hand.raised } else { hand.says[start as usize] };
+        let sure = hand.starts(start);
         if sure < if self.rising.is_some() { each } else { first } {
             self.rising = None;
             if hand.sign() != Some(start) {

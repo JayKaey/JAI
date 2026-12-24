@@ -458,7 +458,7 @@ pub fn start(stop: CancellationToken) {
 static DOWNLOAD_DONE: LazyLock<Regex> = LazyLock::new(|| {
     const ALL: &str = "(?: (?:all|both|finally|completely|fully))*";
     re(&format!(
-        r"^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:(?:steam |browser )?downloads?|downloading)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:done|finished|completed?|over|ready|through|finishes|finish|completes|ends|end)$|^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:files?|everything|it|its|they|theyre|that|thats|movies?|films?|videos?|games?|updates?)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:downloaded|(?:done|finished) downloading|finishes downloading)$|^after (?:(?:the|my|this|that|these|those|all) )*downloads?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|mein|meine|dieser|diese|alle|beide) )*downloads? (?:(?:komplett|ganz|endlich|vollständig|alle) )*(?:fertig|abgeschlossen|durch|beendet|vorbei|komplett|vollständig)(?: (?:ist|sind|hat|haben))?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|das|mein|meine|alle) )*(?:datei|dateien|alles|er|es|sie|film|video|spiel|spiele|update) (?:(?:fertig|komplett|ganz|vollständig) )*(?:heruntergeladen|runtergeladen|gedownloadet|geladen)(?: (?:ist|sind|hat|haben|wurde|wurden))?$|^nach (?:dem|meinem|den|meinen|diesem) downloads?$"
+        r"^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:(?:steam |browser )?downloads?|downloading)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:done|finished|completed?|over|ready|through|finishes|finish|completes|ends|end)$|^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:files?|everything|it|its|they|theyre|that|thats|movies?|films?|videos?|games?|updates?)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:downloaded|(?:done|finished) downloading|finishes downloading)$|^(?:when|once|after) (?:youre|you are|im|i am) (?:done|finished) downloading$|^after (?:(?:the|my|this|that|these|those|all) )*downloads?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|mein|meine|dieser|diese|alle|beide) )*downloads? (?:(?:komplett|ganz|endlich|vollständig|alle) )*(?:fertig|abgeschlossen|durch|beendet|vorbei|komplett|vollständig)(?: (?:ist|sind|hat|haben))?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|das|mein|meine|alle) )*(?:datei|dateien|alles|er|es|sie|film|video|spiel|spiele|update) (?:(?:fertig|komplett|ganz|vollständig) )*(?:heruntergeladen|runtergeladen|gedownloadet|geladen)(?: (?:ist|sind|hat|haben|wurde|wurden))?$|^nach (?:dem|meinem|den|meinen|diesem) downloads?$"
     ))
 });
 /// "The build is done", "the installation has finished", "das Update fertig ist".
@@ -773,6 +773,8 @@ mod tests {
             ("when the download is done", "download", ""),
             ("when my downloads are all finished", "download", ""),
             ("once it has finished downloading", "download", ""),
+            ("when youre done downloading", "download", ""),
+            ("when you are done downloading", "download", ""),
             ("after the download", "download", ""),
             ("as soon as everything is downloaded", "download", ""),
             ("wenn der download fertig ist", "download", ""),

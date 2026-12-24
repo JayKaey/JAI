@@ -1247,6 +1247,7 @@ pub fn is_own_view(name: &str) -> bool {
             // (2026-11-09: "close the image" force-closed a program called "image".)
             | "image" | "images" | "picture" | "pictures" | "photo" | "photos" | "image viewer" | "bild" | "bilder" | "foto" | "fotos"
             | "3d model" | "3d" | "model" | "3d studio" | "camera" | "cameras" | "live camera" | "webcam" | "webcams" | "street view"
+            | "history" | "history window" | "history panel" | "conversation history" | "system column"
     )
 }
 

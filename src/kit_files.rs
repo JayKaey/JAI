@@ -63,7 +63,7 @@ static NEW_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:make|create|add)\s+(?:a\s+)?new\s+folder(?:\s+here)?(?:\s+(?:called|named)\s+(?P<n>.+?))?(?:\s+here)?$|^(?:make|create)\s+a\s+folder\s+(?:here\s+)?(?:called|named)\s+(?P<n2>.+?)(?:\s+here)?$|^(?:erstelle|erstell|mach|mache|leg|lege)\s+(?:hier\s+)?(?:einen\s+)?neuen\s+ordner(?:\s+(?:namens|mit\s+dem\s+namen)\s+(?P<n3>.+?))?(?:\s+an)?$")
 });
 static LAST_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?P<v>open|show|reveal|find|where\s+is|wheres)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:last|latest|newest|most\s+recent)\s+download(?:ed\s+file)?$|^(?P<v2>open|show\s+me|show)\s+what\s+i\s+(?:just\s+|last\s+)?downloaded$|^(?P<v3>öffne|zeig\s+mir|zeige\s+mir|zeig)\s+(?:meinen\s+|meine\s+|den\s+|die\s+)?(?:letzten|neuesten|letzte|neueste)\s+download$|^(?P<v4>öffne|zeig\s+mir)\s+was\s+ich\s+(?:gerade\s+|zuletzt\s+)?(?:heruntergeladen|runtergeladen)\s+habe$")
+    re(r"^(?P<v>open|show|reveal|find|where\s+is|wheres)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:last|latest|newest|most\s+recent)\s+download(?:ed\s+file)?$|^(?P<v2>open|show\s+me|show)\s+what\s+i\s+(?:just\s+|last\s+)?downloaded$|^(?P<v3>öffne|zeig\s+mir|zeige\s+mir|zeig)\s+(?:meinen\s+|meine\s+|den\s+|die\s+)?(?:letzten|neuesten|letzte|neueste)\s+download$|^(?P<v4>öffne|zeig\s+mir)\s+was\s+ich\s+(?:gerade\s+|zuletzt\s+)?(?:heruntergeladen|runtergeladen)\s+habe$|^(?P<v5>open|show\s+me|show)\s+(?:the|that)\s+(?:last\s+)?(?:thing|file|(?P<kind>pdf|document|picture|photo|image|zip))\s+(?:that\s+)?i\s+(?:just\s+|last\s+)?downloaded(?:\s+(?:earlier|just\s+now|last|(?P<day>today|yesterday)))?$")
 });
 static DUPLICATES: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:find|show|show\s+me|look\s+for|search\s+for|check\s+for|are\s+there|are\s+there\s+any|do\s+i\s+have|do\s+i\s+have\s+any)\s+(?:the\s+|any\s+|all\s+(?:the\s+)?|my\s+)?(?:duplicate|duplicated|double|doubled)\s+(?P<k>files|photos|pictures|images)(?:\s+(?:in|on)\s+(?P<f>.+))?$|^(?:find|look\s+for|search\s+for|check\s+for)\s+(?:the\s+|any\s+)?duplicates(?:\s+(?:in|on)\s+(?P<f2>.+))?$|^(?:finde|find|such|suche|zeig|zeige)\s+(?:mir\s+)?(?:die\s+)?(?:doppelte|doppelten)\s+(?P<k2>dateien|fotos|bilder)(?:\s+(?:in|auf)\s+(?P<f3>.+))?$|^(?:finde|such|suche)\s+(?:nach\s+)?(?:duplikate|duplikaten)(?:\s+(?:in|auf)\s+(?P<f4>.+))?$|^(?:gibt\s+es|hab\s+ich|habe\s+ich)\s+(?:doppelte\s+(?P<k3>dateien|fotos|bilder)|duplikate)(?:\s+(?:in|auf)\s+(?P<f5>.+))?$")
@@ -143,12 +143,28 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
     if COPY_PATH.is_match(s) {
         return Some(json!({"action": "copy_path"}));
     }
+    // "… called school on the desktop", "a new folder in my documents called games".
+    static PLACE_LAST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?P<rest>.+?)\s+(?:on|in|auf|im)\s+(?:my\s+|the\s+|dem\s+|meinem\s+)?(?P<at>desktop|downloads|documents|pictures|music|videos|schreibtisch|dokumente)(?:\s+folder)?$"));
+    static PLACE_FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:make|create|add)\s+(?:a\s+)?(?:new\s+)?|(?:a\s+)?new\s+)folder\s+(?:on|in)\s+(?:my\s+|the\s+)?(?P<at>desktop|downloads|documents|pictures|music|videos)(?:\s+folder)?(?:\s+(?:called|named)\s+(?P<n>.+))?$"));
+    if let Some(c) = PLACE_FIRST.captures(s) {
+        return Some(json!({"action": "new_folder", "name": named(&c, &["n"]).unwrap_or_default(), "at": &c["at"]}));
+    }
+    if let Some((c, folder)) = PLACE_LAST.captures(s).and_then(|c| NEW_FOLDER.captures(c.name("rest")?.as_str()).map(|folder| (c, folder))) {
+        return Some(json!({"action": "new_folder", "name": named(&folder, &["n", "n2", "n3"]).unwrap_or_default(), "at": &c["at"]}));
+    }
     if let Some(c) = NEW_FOLDER.captures(s) {
         return Some(json!({"action": "new_folder", "name": named(&c, &["n", "n2", "n3"]).unwrap_or_default()}));
     }
     if let Some(c) = LAST_DOWNLOAD.captures(s) {
-        let verb = pick(&c, &["v", "v2", "v3", "v4"])?;
-        return Some(json!({"action": "last_download", "reveal": !matches!(verb.as_str(), "open" | "öffne")}));
+        let verb = pick(&c, &["v", "v2", "v3", "v4", "v5"])?;
+        let mut args = json!({"action": "last_download", "reveal": !matches!(verb.as_str(), "open" | "öffne")});
+        if let Some(day) = c.name("day") {
+            args["when"] = json!(day.as_str());
+        }
+        if let Some(kind) = c.name("kind") {
+            args["kind"] = json!(kind.as_str());
+        }
+        return Some(args);
     }
     if let Some(c) = DUPLICATES.captures(s) {
         let photos = pick(&c, &["k", "k2", "k3"]).is_some_and(|k| !matches!(k.as_str(), "files" | "dateien"));
@@ -190,10 +206,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("") {
         "free_space" => free_space(args).await,
         "recent" => recent(args).await,
-        "last_download" => last_download(args["reveal"].as_bool().unwrap_or(false)).await,
+        "last_download" => last_download(args["reveal"].as_bool().unwrap_or(false), args["when"].as_str(), args["kind"].as_str().unwrap_or("")).await,
         "move_back" => move_back(args),
         "remove_folder" => remove_folder(args),
-        "new_folder" => new_folder(ctx, args["name"].as_str().unwrap_or("")).await,
+        "new_folder" => new_folder(ctx, args["name"].as_str().unwrap_or(""), args["at"].as_str()).await,
         "copy_path" => copy_path(ctx).await,
         "rename" => rename(ctx, args["name"].as_str().unwrap_or("")).await,
         "zip" => zip(ctx).await,
@@ -400,8 +416,11 @@ fn move_back(args: &Value) -> Result<String, String> {
     Ok(say(format!("{} is called {} again.", name_of(&from), name_of(&to)), "The old name is back, Sir."))
 }
 
-async fn new_folder(ctx: &ToolContext, said: &str) -> Result<String, String> {
-    let (folder, _) = selection(ctx).await?;
+async fn new_folder(ctx: &ToolContext, said: &str, at: Option<&str>) -> Result<String, String> {
+    let folder = match at.and_then(|at| crate::apps::known_folder(&format!("{at} folder"))) {
+        Some(folder) => folder,
+        None => selection(ctx).await?.0,
+    };
     let name = if said.trim().is_empty() { "New folder".to_string() } else { new_name(Path::new(""), said)? };
     let path = folder.join(&name);
     if path.exists() {
@@ -612,16 +631,28 @@ fn finished_download(name: &str) -> bool {
     !lower.starts_with('.') && lower != "desktop.ini" && ![".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload"].iter().any(|e| lower.ends_with(e))
 }
 
-async fn last_download(reveal: bool) -> Result<String, String> {
+async fn last_download(reveal: bool, when: Option<&str>, kind: &str) -> Result<String, String> {
+    let today = Local::now().date_naive();
+    let day = when.and_then(|when| match when {
+        "today" => Some(today),
+        "yesterday" => today.pred_opt(),
+        _ => None,
+    });
     let folder = crate::disk_map::known_folder("Downloads").ok_or("I can't find your Downloads folder, Sir.")?;
     let newest = std::fs::read_dir(&folder)
         .map_err(|e| format!("I can't read your Downloads folder, Sir: {e}"))?
         .flatten()
-        .filter(|e| finished_download(&e.file_name().to_string_lossy()))
+        .filter(|e| finished_download(&e.file_name().to_string_lossy()) && of_kind(&e.file_name().to_string_lossy(), kind))
         .filter_map(|e| Some((e.metadata().ok().filter(|m| m.is_file())?.modified().ok()?, e.path())))
+        .filter(|(at, _)| day.is_none_or(|day| chrono::DateTime::<Local>::from(*at).date_naive() == day))
         .max_by_key(|(at, _)| *at)
         .map(|(_, path)| path)
-        .ok_or("Your Downloads folder is empty, Sir.")?;
+        .ok_or_else(|| match (when, kind) {
+            (None, "") => "Your Downloads folder is empty, Sir.".to_string(),
+            (None, kind) => format!("There is no {kind} in your Downloads folder, Sir."),
+            (Some(when), "") => format!("Your Downloads folder has nothing from {when}, Sir."),
+            (Some(when), kind) => format!("Your Downloads folder has no {kind} from {when}, Sir."),
+        })?;
     let name = name_of(&newest);
     if tied() {
         return Ok(not_in_a_test(&format!("Would {} {name}", if reveal { "show" } else { "open" })));
@@ -708,7 +739,8 @@ fn of_kind(name: &str, kind: &str) -> bool {
         "pdf" => &["pdf"],
         "presentation" => &["ppt", "pptx", "odp", "key"],
         "spreadsheet" => &["xls", "xlsx", "ods", "csv"],
-        "picture" | "photo" => &PICTURES,
+        "picture" | "photo" | "image" => &PICTURES,
+        "zip" => &["zip", "7z", "rar", "tar", "gz", "xz", "zst"],
         _ => return true,
     };
     list.contains(&ext.as_str())
@@ -932,6 +964,12 @@ mod tests {
         }
         assert_eq!(order("Make a new folder called Exams"), json!({"action": "new_folder", "name": "Exams"}));
         assert_eq!(order("create a new folder here"), json!({"action": "new_folder", "name": ""}));
+        assert_eq!(order("make a new folder called school on the desktop"), json!({"action": "new_folder", "name": "school", "at": "desktop"}));
+        assert_eq!(order("new folder on the desktop called games"), json!({"action": "new_folder", "name": "games", "at": "desktop"}));
+        assert_eq!(order("create a new folder on my desktop"), json!({"action": "new_folder", "name": "", "at": "desktop"}));
+        assert_eq!(order("open the pdf I just downloaded"), json!({"action": "last_download", "reveal": false, "kind": "pdf"}));
+        assert_eq!([of_kind("Report.PDF", "pdf"), of_kind("setup.zip", "pdf"), of_kind("setup.zip", "zip"), of_kind("notes", ""), of_kind("notes", "image")], [true, false, true, true, false]);
+        assert_eq!(order("open the file I downloaded yesterday"), json!({"action": "last_download", "reveal": false, "when": "yesterday"}));
         assert_eq!(order("Erstelle einen neuen Ordner namens Ferien"), json!({"action": "new_folder", "name": "Ferien"}));
         assert_eq!(order("Open what I just downloaded"), json!({"action": "last_download", "reveal": false}));
         assert_eq!(order("Show my last download"), json!({"action": "last_download", "reveal": true}));

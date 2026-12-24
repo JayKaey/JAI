@@ -176,6 +176,16 @@ fn tokens_of(text: &str) -> String {
 /// German ("um 15 Uhr", "schalt um", "dreh dich um.").
 fn filler(tokens: &[String], i: usize) -> bool {
     let c = core(&tokens[i]);
+    // ("To like 30", "in like ten minutes": said by the way.)
+    let by_the_way = || matches!(core(&tokens[i - 1]).as_str(), "to" | "at" | "by" | "in" | "for" | "volume" | "brightness") && tokens.get(i + 1).is_some_and(|next| is_number(&core(next)));
+    // ("Lower the music like 20 percent"; not "it sounds like 20 percent".)
+    let so_much = || {
+        tokens.get(i + 1).is_some_and(|next| is_number(&core(next)) && (next.ends_with('%') || tokens.get(i + 2).is_some_and(|unit| matches!(core(unit).as_str(), "percent" | "%" | "prozent"))))
+            && !matches!(core(&tokens[i - 1]).as_str(), "something" | "sounds" | "sound" | "looks" | "look" | "feels" | "is" | "was" | "seems" | "would" | "id" | "i'd" | "i")
+    };
+    if c == "like" && i > 0 && (by_the_way() || so_much()) {
+        return true;
+    }
     FILLERS.contains(&c.as_str())
         && (c != "um" || ((i == 0 || tokens[i - 1].ends_with(',')) && (i + 1 == tokens.len() || tokens[i].ends_with([',', '.', '…']))))
 }
@@ -449,6 +459,17 @@ mod tests {
 
     fn clean(text: &str) -> String {
         repaired(text).unwrap_or_else(|| text.to_string())
+    }
+
+    #[test]
+    fn a_like_before_a_number_is_said_by_the_way() {
+        assert_eq!(repaired("turn it down to like 30").as_deref(), Some("turn it down to 30"));
+        assert_eq!(repaired("lower the music like 20 percent").as_deref(), Some("lower the music 20 percent"));
+        assert_eq!(repaired("that sounds like 20 percent"), None);
+        assert_eq!(repaired("remind me in like ten minutes").as_deref(), Some("remind me in ten minutes"));
+        for said in ["I'd like 3 apples", "play something like 90s rock", "what is it like in 20 years"] {
+            assert_eq!(repaired(said), None, "{said}");
+        }
     }
 
     #[test]

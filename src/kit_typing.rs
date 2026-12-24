@@ -30,7 +30,7 @@ static TYPED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
 const DICTATION_RESTS: Duration = Duration::from_secs(300);
 
 static DICTATE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:start\s+)?dictat(?:e|ing|ion)(?:\s+(?:on|mode))?$|^take\s+(?:a\s+)?dictation$|^(?:type|write)\s+(?:down\s+)?what\s+i\s+say$|^diktat(?:\s+(?:an|starten|modus))?$|^diktieren?$|^schreib\s+(?:mit|auf\s+was\s+ich\s+sage|was\s+ich\s+sage)$")
+    re(r"^(?:start\s+)?dictat(?:e|ing|ion)(?:\s+(?:on|mode))?$|^take\s+(?:a\s+)?dictation$|^(?:type|write)\s+(?:down\s+)?what\s+i\s+say(?:\s+(?:in|into)\s+(?:this|the|that)\s+.+)?$|^diktat(?:\s+(?:an|starten|modus))?$|^diktieren?$|^schreib\s+(?:mit|auf\s+was\s+ich\s+sage|was\s+ich\s+sage)$")
 });
 static DICTATE_STOP: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:jai|jay)\s+)?(?:(?:stop|end|finish|quit)\s+(?:the\s+)?dictat(?:ing|ion|e)|dictation\s+(?:off|over|done|finished|end)|(?:thats|that\s+is)\s+all\s+for\s+the\s+dictation|diktat\s+(?:beenden|aus|ende|stopp?|fertig)|stopp?\s+(?:das\s+)?diktat|(?:hör|hoer)\s+auf\s+zu\s+(?:diktieren|schreiben))$")
@@ -415,6 +415,7 @@ pub fn keys_command(s: &str) -> Option<Value> {
     }
     let c = FIND_ON_PAGE.captures(s)?;
     let what = c.get(1).or(c.get(2)).or(c.get(3))?.as_str().trim();
+    let what = what.strip_prefix("the word ").unwrap_or(what);
     (!what.is_empty()).then(|| json!({"keys": "find", "text": what}))
 }
 

@@ -267,6 +267,8 @@ pub(crate) fn route(text: &str) -> Option<(String, Value)> {
             None => ("(other)".to_string(), json!({})),
         },
     };
+    let alone = crate::reasons::order_alone(text);
+    let text = alone.as_deref().unwrap_or(text);
     if let Some((_, found)) = crate::brain::another_way(text) {
         return Some(road(&found));
     }

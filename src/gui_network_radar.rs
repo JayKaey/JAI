@@ -14,7 +14,6 @@ use eframe::egui::{
 use std::collections::HashMap;
 use std::net::Ipv4Addr;
 use std::sync::{Arc, LazyLock, Mutex};
-use std::time::Duration;
 use tokio::runtime::Handle;
 
 /// The block's id on the board.
@@ -87,7 +86,7 @@ fn body(ui: &mut Ui, rt: &Handle) {
         crate::gui::refresh();
     }
     crate::holo_block::set_lamp(ID, if busy { crate::holo_block::Lamp::Busy } else { crate::holo_block::Lamp::Good });
-    ui.ctx().request_repaint_after(Duration::from_millis(if busy { 16 } else { 33 }));
+    super::smooth_frame(ui.ctx());
 }
 
 /// Registers the radar while it is open (a window of its own; a block on the board in a session without windows).

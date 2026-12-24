@@ -129,6 +129,32 @@ pub fn watch(device: &str, frames: &mut FrameHandler<'_>) -> Result<(), String> 
     platform::capture(0, Some(device), frames)
 }
 
+/// The pictures have to come quickly, though they are darker for it: a hand steers by them. (By
+/// dim light a webcam exposes longer and sends fewer, unless it is told not to.)
+pub static QUICK: AtomicBool = AtomicBool::new(false);
+
+/// Tells a webcam that may be slow about `QUICK`, and gives it its way back afterwards.
+#[derive(Default)]
+struct Pace {
+    quick: bool,
+    may_be_slow: bool,
+}
+
+impl Pace {
+    fn keep(&mut self, quick: bool, get: impl Fn() -> Option<i32>, set: impl Fn(i32)) {
+        if std::mem::replace(&mut self.quick, quick) == quick {
+            return;
+        }
+        if quick {
+            self.may_be_slow = get() == Some(1);
+        }
+        if self.may_be_slow {
+            tracing::info!("[camera] The webcam {}", if quick { "sends quick pictures, by dim light too" } else { "may take its time again" });
+            set(i32::from(!quick));
+        }
+    }
+}
+
 /// The name of the webcam he shares with other programs (`share`), as they list it.
 pub const SHARED: &str = "J.A.I. Camera";
 
@@ -312,7 +338,17 @@ mod platform {
             let size = current.GetUINT64(&MF_MT_FRAME_SIZE).map_err(|e| e.to_string())?;
             let (width, height) = ((size >> 32) as usize, (size & 0xFFFF_FFFF) as usize);
             let default_stride = current.GetUINT32(&MF_MT_DEFAULT_STRIDE).map(|s| s as i32 as isize).unwrap_or((width * 4) as isize);
+            // KSPROPERTY_CAMERACONTROL_AUTO_EXPOSURE_PRIORITY (ksmedia.h).
+            const PRIORITY: i32 = 19;
+            let control = source.cast::<IAMCameraControl>().ok();
+            let get = || {
+                let (mut value, mut flags) = (0, 0);
+                control.as_ref()?.Get(PRIORITY, &mut value, &mut flags).ok().map(|_| value)
+            };
+            let set = |value| drop(control.as_ref().map(|control| control.Set(PRIORITY, value, CameraControl_Flags_Manual.0)));
+            let mut pace = super::Pace::default();
             loop {
+                pace.keep(super::QUICK.load(super::Ordering::Acquire), get, set);
                 let mut flags = 0u32;
                 let mut sample: Option<IMFSample> = None;
                 reader.ReadSample(stream, 0, None, Some(&mut flags), None, Some(&mut sample)).map_err(|e| e.to_string())?;
@@ -348,6 +384,7 @@ mod platform {
                     break;
                 }
             }
+            pace.keep(false, get, set);
             let _ = source.Shutdown();
         }
         Ok(())
@@ -603,7 +640,16 @@ mod platform {
         let mut on = CAPTURE as i32;
         ioctl(&fd, STREAMON, &mut on).map_err(|e| refused("CAMERA BUSY", e))?;
         let bad = Cell::new(0);
+        // V4L2_CID_EXPOSURE_AUTO_PRIORITY, with VIDIOC_G_CTRL and VIDIOC_S_CTRL.
+        const PRIORITY: i32 = 0x009a_0903;
+        let get = || {
+            let mut value = [PRIORITY, 0];
+            ioctl(&fd, ioc(3, 27, 8), &mut value).ok().map(|_| value[1])
+        };
+        let set = |value| drop(ioctl(&fd, ioc(3, 28, 8), &mut [PRIORITY, value]));
+        let mut pace = super::Pace::default();
         let result = loop {
+            pace.keep(super::QUICK.load(super::Ordering::Acquire), get, set);
             let mut ready = libc::pollfd { fd: fd.as_raw_fd(), events: libc::POLLIN, revents: 0 };
             // SAFETY: one valid pollfd.
             if unsafe { libc::poll(&mut ready, 1, 3000) } <= 0 {
@@ -633,6 +679,7 @@ mod platform {
                 break Err("CAMERA SENDS BAD FRAMES".to_string());
             }
         };
+        pace.keep(false, get, set);
         let _ = ioctl(&fd, STREAMOFF, &mut on);
         result
     }
@@ -673,6 +720,21 @@ mod tests {
         assert_eq!(target(0, 7*3600, -36000, 36000, 7200), Ok(8*3600));
         assert!(target(10, 1, -10, 10, 1).is_err());
         assert!(target(0, 5, 0, 0, 0).is_err());
+    }
+
+    #[test]
+    fn a_webcam_is_quick_while_a_hand_steers_and_as_before_afterwards() {
+        let told = |allowed: i32| {
+            let value = std::cell::Cell::new(allowed);
+            let mut pace = Pace::default();
+            [false, true, true, false, false, true, false].map(|quick| {
+                pace.keep(quick, || Some(value.get()), |v| value.set(v));
+                value.get()
+            })
+        };
+        assert_eq!(told(1), [1, 0, 0, 1, 1, 0, 1]);
+        // One that is never slow is left alone.
+        assert_eq!(told(0), [0; 7]);
     }
 
     #[test]

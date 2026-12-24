@@ -175,6 +175,13 @@ fn said_value(r: &Recipe, s: &str) -> Option<Value> {
 
 /// The recipe an order is for, and the value it names (None: a question about it).
 fn order<'a>(s: &str, os: &str, terminal: &mut dyn FnMut() -> String) -> Option<(&'a Recipe, Option<Value>)> {
+    // ("My friend has his taskbar on the left", "the night light was on all night" ask for
+    // nothing; "my taskbar is on the left, move it up" does.)
+    static TELLS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(?:i (?:think|guess|believe|noticed|see|saw|like|love|hate)\b|(?:(?:my|his|her|their|our|the|mein\w*|sein\w*|unser\w*|der|die|das)\b.*\b(?:is|are|was|were|has|had|shows|showed|uses|ist|sind|war|hat|hatte|zeigt)\b))").expect("statement pattern"));
+    static WANTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:make|set|put|move|turn|switch|change|show|hide|should|shall|must|want|need|please|too|mach\w*|stell\w*|setz\w*|schalt\w*|schieb\w*|soll\w*|zeig|bitte|zu)\b").expect("order pattern"));
+    if TELLS.is_match(s) && !WANTS.is_match(s) {
+        return None;
+    }
     let question = QUESTION.is_match(s);
     let named = |r: &&Recipe| r.subject.is_match(s) && r.aspect.as_ref().is_none_or(|a| a.is_match(s));
     let mut known: Option<String> = None;
@@ -677,6 +684,15 @@ mod tests {
     }
 
     /// Sentences about other things stay with their own routes.
+    #[test]
+    fn what_is_only_told_changes_nothing() {
+        for said in ["my taskbar is at the top at school", "my friend has his taskbar on the left", "the night light was on all night", "I think the night light is on", "my taskbar is hiding itself again"] {
+            assert_eq!(route(said, "kde", ""), None, "{said}");
+        }
+        assert!(route("my taskbar is on the left, move it to the top", "kde", "").is_some());
+        assert!(route("night light on", "kde", "").is_some());
+    }
+
     #[test]
     fn other_orders_are_not_the_atlas() {
         // (His own panels, console and strip: "hide the network panel" hid Sir's taskbar, 2026-12-10.)
