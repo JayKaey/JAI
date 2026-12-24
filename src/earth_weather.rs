@@ -943,7 +943,7 @@ mod tests {
             ("Show me the temperature", Some("get_system_status  ".into())),
             ("Wie wird das Wetter morgen in Tokio?", Some("open_jai_view live weather_on".into())),
             ("What's the weather like this weekend in Rome?", None),
-            ("What's the weather tomorrow?", None),
+            ("What's the weather tomorrow?", Some("get_precise_location_weather  ".into())),
         ] {
             assert_eq!(road(text), want, "{text}");
         }
@@ -971,7 +971,7 @@ mod tests {
         }
         // No place, today, rain or the PC: where they went before.
         for (text, want) in [
-            ("What's the weather tomorrow?", None),
+            ("What's the weather tomorrow?", Some("get_precise_location_weather  ".to_string())),
             ("What's the weather today in Rome?", Some("open_jai_view live weather_on".to_string())),
             ("Will it rain in Rome on Saturday?", Some("open_jai_view live weather_on".into())),
             ("What's the weather there?", earth_does("show_weather")),

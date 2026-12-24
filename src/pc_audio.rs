@@ -280,13 +280,22 @@ fn capture(user: Use) {
 /// it rests and opens again with its next frame: said once per device, not every time).
 static SAID: Mutex<[Option<String>; 2]> = Mutex::new([None, None]);
 
+/// Whether an output of this name is there. (`open` listens to the standard one in place of an
+/// output that is gone; a use to which that would be wrong asks first.)
+pub(crate) fn there(name: &str) -> bool {
+    #[cfg(target_os = "linux")]
+    return crate::audio_mixer::sink_node(name).is_some();
+    #[cfg(not(target_os = "linux"))]
+    crate::tts::list_output_devices().iter().any(|output| output == name)
+}
+
 /// What a capture hands over: something that listens while it lives, the output's name, its
 /// rate, and the mono samples as they come.
-type Opened = (Box<dyn std::any::Any>, String, usize, std::sync::mpsc::Receiver<Vec<f32>>);
+pub(crate) type Opened = (Box<dyn std::any::Any>, String, usize, std::sync::mpsc::Receiver<Vec<f32>>);
 
 /// Windows: an input stream on an output device, WASAPI's loopback: it hears what is played.
 #[cfg(not(target_os = "linux"))]
-fn open(source: &Source) -> Option<Opened> {
+pub(crate) fn open(source: &Source) -> Option<Opened> {
     use cpal::traits::{DeviceTrait, StreamTrait};
     let Some((device, name)) = device_for(source) else {
         tracing::warn!("[AUDIO] No output device to listen to");
@@ -322,7 +331,7 @@ fn open(source: &Source) -> Option<Opened> {
 /// 48 kHz mono on its pipe. (cpal's ALSA cannot listen to an output: on Linux the music was
 /// never heard, and the party lyrics never moved with it, Sir's PC 2026-12-15.)
 #[cfg(target_os = "linux")]
-fn open(source: &Source) -> Option<Opened> {
+pub(crate) fn open(source: &Source) -> Option<Opened> {
     use std::io::Read;
     use std::os::unix::process::CommandExt;
     /// The recorder, stopped when the capture ends.

@@ -4704,7 +4704,7 @@ fn monitor_command(s: &str) -> Option<Intent> {
     None
 }
 
-static WHAT_PLAYING: LazyLock<Regex> = LazyLock::new(|| {
+pub(crate) static WHAT_PLAYING: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:what(?:s| is) (?:playing|this song|that song|the song|this track|on)(?: right now| now)?|what song is (?:this|playing|that)|which song is (?:this|playing)|who sings (?:this|that)|what am i listening to|was läuft(?: gerade)?|welches lied ist das|welcher song ist das|was ist das für ein lied|was höre ich gerade)$")
 });
 static PAUSE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {

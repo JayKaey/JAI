@@ -119,6 +119,11 @@ pub async fn find(song: &Song, early: impl Fn(Lyrics) + Send + Sync) -> Option<L
     Some(best)
 }
 
+/// The songs whose words are kept: each one's `Song::key` and they (`song_quiz`).
+pub fn all_kept() -> Vec<(String, Lyrics)> {
+    crate::kit::list(KEPT).into_iter().filter_map(|(key, value, _)| Some((key, serde_json::from_value(value).ok()?))).collect()
+}
+
 /// Keeps a song's lyrics, as they are now (not where the player told no length: they may be
 /// another version's).
 pub fn keep(song: &Song, lyrics: &Lyrics) {

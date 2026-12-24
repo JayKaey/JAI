@@ -638,11 +638,25 @@ impl Session {
     }
 
     fn usb(self: Arc<Self>, device: String, frames: tokio::sync::watch::Sender<Option<Frame>>) {
+        // (While a hand steers, its pictures go before everything else, as its pointer does. And for
+        // half a minute more: where rtkit has to be asked, that takes a while.)
+        let first = std::cell::Cell::new(None::<Instant>);
+        let goes_first = |steers: bool| {
+            if steers {
+                if first.replace(Some(Instant::now())).is_none() {
+                    crate::platform::raise_thread_priority(false);
+                }
+            } else if first.get().is_some_and(|at| at.elapsed() > Duration::from_secs(30)) {
+                first.set(None);
+                crate::platform::normal_thread_priority();
+            }
+        };
         while !self.stop.is_cancelled() {
             let result = crate::camera_feed::watch(&device, &mut |picture, aim| {
                 if self.stop.is_cancelled() {
                     return false;
                 }
+                goes_first(self.follows.load(Ordering::Acquire));
                 if self.primary == FRONT {
                     let step = lock(&self.data).take_move();
                     if let Some(step) = step {
@@ -657,6 +671,10 @@ impl Session {
                 }
                 true
             });
+            // (The thread goes back to others.)
+            if first.take().is_some() {
+                crate::platform::normal_thread_priority();
+            }
             frames.send_replace(None);
             self.failed(FRONT, result.err().unwrap_or_else(|| "Webcam disconnected".into()));
             for _ in 0..50 {

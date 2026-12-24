@@ -426,7 +426,8 @@ async fn follow() {
                 crate::music::now_playing().await
             }
         };
-        let now = tokio::time::timeout(Duration::from_millis(800), read).await.ok().flatten();
+        // (What a quiz asks for is told by none of his windows.)
+        let now = tokio::time::timeout(Duration::from_millis(800), read).await.ok().flatten().filter(|_| !crate::song_quiz::secret());
         // A missed reply while a player changes state must not flash the waiting screen.
         if party && now.is_none() && previous.is_some() && last_seen.elapsed() < ASKED_FOR_LINE {
             tokio::time::sleep(ASKED_FOR_PARTY).await;

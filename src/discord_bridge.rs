@@ -241,14 +241,27 @@ async fn set_mode(next: CallMode, tools: &ToolContext) -> Result<String, String>
         return Ok(talk);
     }
     if !CAPTURING.swap(true, Ordering::AcqRel) {
-        let device = match tools.config.read(|c| c.discord_listen_source.clone()).filter(|d| !d.trim().is_empty()) {
-            Some(d) => Some(d),
-            None => source_device().await,
-        };
+        let (config, rt) = (tools.config.clone(), handles.rt.clone());
         std::thread::Builder::new()
             .name("jai-discord".into())
             .spawn(move || {
-                crate::crash_guard::supervise("jai-discord", || capture_loop(device.clone()));
+                // (Discord has an output only while it plays something: looked for again as long
+                // as the bridge is on. Asked for once, it stayed deaf for the whole call.)
+                let mut told = false;
+                crate::crash_guard::supervise("jai-discord", || while mode() != CallMode::Off {
+                    // (One that is gone is not listened to: in its place the standard output would
+                    // be, with all that plays there.)
+                    let chosen = config.read(|c| c.discord_listen_source.clone()).filter(|d| !d.trim().is_empty() && crate::pc_audio::there(d));
+                    match chosen.or_else(|| rt.block_on(source_device())) {
+                        Some(device) => capture_loop(device),
+                        None => {
+                            if !std::mem::replace(&mut told, true) {
+                                warn!("[DISCORD] Discord has no audio output right now; I'll retry while the bridge is on");
+                            }
+                            std::thread::sleep(Duration::from_secs(3));
+                        }
+                    }
+                });
                 CAPTURING.store(false, Ordering::Release);
             })
             .map_err(|e| e.to_string())?;
@@ -475,47 +488,29 @@ fn to_mono(data: &[f32], channels: usize) -> Vec<f32> {
 }
 
 /// Loopback-records `device` until the mode goes Off; each utterance goes to Whisper.
-fn capture_loop(device: Option<String>) {
-    use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
-    let Some(name) = device else {
-        warn!("[DISCORD] Discord has no audio output right now; I'll retry while the bridge is on");
+fn capture_loop(device: String) {
+    // (Opened as the subtitles' sound is: cpal finds no output on Linux, and nobody in a call was
+    // ever heard there.)
+    let Some((stream, name, rate, rx)) = crate::pc_audio::open(&crate::pc_audio::Source::Device(device)) else {
         std::thread::sleep(Duration::from_secs(3));
         return;
     };
-    let host = cpal::default_host();
-    let Some(dev) = host.output_devices().ok().and_then(|mut d| d.find(|x| x.name().is_ok_and(|n| n == name))) else {
-        warn!("[DISCORD] Output device '{name}' not found");
-        return;
-    };
-    let Ok(config) = dev.default_output_config() else { return };
-    let (rate, channels) = (config.sample_rate().0 as usize, config.channels() as usize);
-    let (tx, rx) = std::sync::mpsc::channel::<Vec<f32>>();
-    let err = |e: cpal::StreamError| warn!("[DISCORD] Capture: {e}");
-    let stream = match config.sample_format() {
-        cpal::SampleFormat::F32 => dev.build_input_stream(&config.config(), move |d: &[f32], _| { let _ = tx.send(to_mono(d, channels)); }, err, None),
-        cpal::SampleFormat::I16 => dev.build_input_stream(&config.config(), move |d: &[i16], _| {
-            let f: Vec<f32> = d.iter().map(|s| *s as f32 / 32768.0).collect();
-            let _ = tx.send(to_mono(&f, channels));
-        }, err, None),
-        other => {
-            warn!("[DISCORD] Unsupported sample format {other:?}");
-            return;
-        }
-    };
-    let Ok(stream) = stream else {
-        warn!("[DISCORD] Could not open a loopback on '{name}'");
-        return;
-    };
-    if stream.play().is_err() {
-        return;
-    }
-    info!("[DISCORD] Listening to the call on '{name}' ({rate} Hz, {channels} ch, loopback)");
+    info!("[DISCORD] Listening to the call on '{name}' ({rate} Hz, loopback)");
     let mut vad = CallVad::new(rate);
     let frame = vad.frame_len();
     let mut pending: Vec<f32> = Vec::new();
     let mut gate = AntiLoopbackGate::default();
     while mode() != CallMode::Off {
-        let Ok(chunk) = rx.recv_timeout(Duration::from_millis(250)) else { continue };
+        let chunk = match rx.recv_timeout(Duration::from_millis(250)) {
+            Ok(chunk) => chunk,
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            // (The device is gone: opened again, but not at once. One that dies as it starts
+            // would be started over and over.)
+            Err(_) => {
+                std::thread::sleep(Duration::from_secs(2));
+                break;
+            }
+        };
         // Only in converse does his voice reach the call; listening, nothing of the others is lost.
         let speaking = mode() == CallMode::Converse && HANDLES.get().is_some_and(|h| h.tts.is_speaking());
         if !gate.admit(speaking, Instant::now()) {

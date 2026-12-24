@@ -1204,6 +1204,7 @@ impl Jai {
             || crate::chess::awaits()
             || crate::journal::running()
             || crate::drill::running()
+            || crate::song_quiz::running()
     }
 
     /// Whether what the scout wrote down may be for him: his name (`WakeWordMatcher::may_be_named`),
@@ -2152,8 +2153,8 @@ impl Jai {
             self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
             return;
         }
-        // The maths drill: a number Sir says is his answer to the question that waits.
-        if let Some(line) = typed_voice.then(|| crate::drill::heard(&transcript.text)).flatten() {
+        // The maths drill and the song quiz: a number or a song Sir says is his answer.
+        if let Some(line) = typed_voice.then(|| crate::drill::heard(&transcript.text).or_else(|| crate::song_quiz::heard(&transcript.text))).flatten() {
             crate::hud_lines::speech_over();
             crate::hud_lines::settled(&transcript.text);
             self.speak_standalone(&line, true, Trigger::Input(InputSource::Voice));
@@ -2666,8 +2667,9 @@ impl Jai {
             self.speak_standalone(&why, true, Trigger::Input(source));
             return;
         }
-        // The maths drill's answer, typed (a spoken one was taken in `process_utterance`).
-        if let Some(line) = brain.is_none().then(|| crate::drill::heard(&text)).flatten() {
+        // The maths drill's or the song quiz's answer, typed (a spoken one was taken in
+        // `process_utterance`).
+        if let Some(line) = brain.is_none().then(|| crate::drill::heard(&text).or_else(|| crate::song_quiz::heard(&text))).flatten() {
             self.speak_standalone(&line, true, Trigger::Input(source));
             return;
         }

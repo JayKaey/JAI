@@ -1609,30 +1609,37 @@ impl Brain {
                             "web_search" => self.next_ack(&["Let me check, Sir.", "One moment, Sir.", "Checking now, Sir."]),
                             "read_screen" | "inspect_screen_or_selection" => self.next_ack(&["Let me have a look, Sir.", "One moment, Sir."]),
                             "get_precise_location_weather" | "check_ride_and_commute_status" => self.next_ack(&["Checking the sky above you, Sir.", "One moment, Sir.", "Let me look outside, so to speak."]),
-                            // A timetable read out verbatim needs no "one moment" (a slow field system does).
-                            _ if verbatim && !crate::features::is_slow(kind) => String::new(),
                             _ => self.next_ack(&["One moment, Sir.", "Right away, Sir.", "On it, Sir."]),
                         };
-                        if !line.is_empty() {
+                        // (What he reads out himself is there in a moment: a word before it only
+                        // where it is not.)
+                        const LATE: Duration = Duration::from_millis(700);
+                        let mut late = Some(line).filter(|line| !line.is_empty());
+                        if let Some(line) = late.take_if(|_| !verbatim) {
                             st.filler(&line);
                         }
-                        let outcome = tokio::select! {
-                            _ = req.cancel.cancelled() => None,
-                            o = async {
-                                match kind {
-                                    "forge" => self.forge_skill(&text).await,
-                                    "forge_tool" => {
-                                        let previous = self.previous_request(history_mark).await;
-                                        self.forge_native_tool(&text, previous).await
-                                    }
-                                    "skill" => {
-                                        let name = format!("skill_{}", args["name"].as_str().unwrap_or(""));
-                                        Some(self.inner.tools.execute(&name, &args["args"]).await)
-                                    }
-                                    // From the read started ahead when there is one (`hyper_cortex`).
-                                    tool => Some(crate::hyper_cortex::execute(&self.inner.tools, tool, &args).await),
+                        let work = async {
+                            match kind {
+                                "forge" => self.forge_skill(&text).await,
+                                "forge_tool" => {
+                                    let previous = self.previous_request(history_mark).await;
+                                    self.forge_native_tool(&text, previous).await
                                 }
-                            } => o,
+                                "skill" => {
+                                    let name = format!("skill_{}", args["name"].as_str().unwrap_or(""));
+                                    Some(self.inner.tools.execute(&name, &args["args"]).await)
+                                }
+                                // From the read started ahead when there is one (`hyper_cortex`).
+                                tool => Some(crate::hyper_cortex::execute(&self.inner.tools, tool, &args).await),
+                            }
+                        };
+                        tokio::pin!(work);
+                        let outcome = loop {
+                            tokio::select! {
+                                _ = req.cancel.cancelled() => break None,
+                                o = &mut work => break o,
+                                _ = tokio::time::sleep(LATE), if late.is_some() => st.filler(&late.take().unwrap_or_default()),
+                            }
                         };
                         if let Some(outcome) = outcome {
                             self.record_tool(&outcome, &mut st).await;
@@ -2414,7 +2421,8 @@ impl Brain {
                 visible.push(reply);
                 continue;
             }
-            let line = if matches!(*name, crate::youtube::TOOL | crate::situations::TOOL) {
+            // (What he was asked is answered; "Done, Sir." says nothing about the calendar.)
+            let line = if matches!(*name, crate::youtube::TOOL | crate::situations::TOOL) || outcome.success && crate::hyper_cortex::is_read_only(name, args) && (outcome.output.contains("\nSpoken: ") || crate::location_engine::is_tool(name)) {
                 Some(self.read_verbatim(name, &outcome.output).1)
             } else {
                 self.acknowledge(name, args, &outcome)

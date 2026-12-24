@@ -180,6 +180,7 @@ mod speaker_id;
 mod speech_repair;
 mod speech_gate;
 mod call_mode;
+mod song_quiz;
 mod sonora;
 mod situations;
 mod youtube;

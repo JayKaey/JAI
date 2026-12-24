@@ -72,6 +72,7 @@ pub const TOOLS: &[&str] = &[
     crate::youtube::TOOL,
     crate::tones::TOOL,
     crate::drill::TOOL,
+    crate::song_quiz::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
     crate::voice_memos::TOOL,
@@ -143,6 +144,7 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::unit_price::command(original).map(|a| (crate::unit_price::TOOL, a)))
         .or_else(|| crate::finish_together::command(s, original).map(|a| (crate::finish_together::TOOL, a)))
         .or_else(|| crate::drill::command(s).map(|a| (crate::drill::TOOL, a)))
+        .or_else(|| crate::song_quiz::command(s).map(|a| (crate::song_quiz::TOOL, a)))
         .or_else(|| crate::target_practice::command(s).map(|a| (crate::target_practice::TOOL, a)))
         .or_else(|| crate::light_pen::command(s).map(|a| (crate::light_pen::TOOL, a)))
         .or_else(|| crate::habits::command(s).map(|a| (crate::habits::TOOL, a)))
@@ -267,6 +269,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::youtube::TOOL => crate::youtube::run(ctx, args).await,
         crate::tones::TOOL => crate::tones::run(args),
         crate::drill::TOOL => crate::drill::run(args),
+        crate::song_quiz::TOOL => crate::song_quiz::run(args).await,
         crate::target_practice::TOOL => crate::target_practice::run(args),
         crate::light_pen::TOOL => crate::light_pen::run(args).await,
         crate::voice_memos::TOOL => crate::voice_memos::run(ctx, args),
@@ -346,7 +349,7 @@ pub fn stays_inside(name: &str, args: &Value) -> bool {
         || (name == crate::printing::TOOL && matches!(action, "set_spool" | "used"))
         || (name == crate::esp32::TOOL && matches!(action, "select" | "port" | "add" | "omit" | "pin" | "disconnect"))
         || (name == "games" && matches!(action, "after" | "routine" | "forget_routine" | "bedtime" | "watch_download"))
-        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL | crate::target_practice::TOOL | crate::light_pen::TOOL)
+        || matches!(name, "countdowns" | "notebook" | "privacy_board" | "pronunciation_coach" | "say_like" | "known_guest" | "subtitle_place" | "block_places" | "notification_history" | "scheduled_order" | "grades" | "put_away" | "birthdays" | crate::focus_sounds::TOOL | crate::tones::TOOL | crate::drill::TOOL | crate::song_quiz::TOOL | crate::voice_memos::TOOL | crate::journal::TOOL | crate::habits::TOOL | crate::desktop_notes::TOOL | crate::chess::TOOL | crate::target_practice::TOOL | crate::light_pen::TOOL)
         || (name == crate::day_plan::TOOL && action == "accept")
         || (name == crate::read_later::TOOL && matches!(action, "save" | "remove" | "clear"))
         || (name == "accounts" && action == "close")

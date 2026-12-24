@@ -19,6 +19,7 @@ use crate::pattern::Regex;
 use ringbuf::{HeapConsumer, HeapProducer, HeapRb};
 use std::collections::HashMap;
 use std::hash::{DefaultHasher, Hash, Hasher};
+use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicU8, AtomicUsize, Ordering};
 use std::sync::{mpsc, Arc, LazyLock, Mutex, RwLock};
@@ -2499,78 +2500,140 @@ const WARM_PHRASES: &[&str] = &[
     // Executive-initiative openers and the interface/calendar confirmations.
     "Excellent choice, Sir.", "Allow me, Sir.", "Yes, Sir.", "Indeed, Sir.", "Very well, Sir.", "Absolutely, Sir.",
 ];
-const CACHE_LIMIT: usize = 160;
+/// How much of what he said is kept on the disk, and how many of the newest lines in memory.
+const KEPT_BYTES: u64 = 64 << 20;
+const RECENT: usize = 12;
 
-/// Rendered (48 kHz, mastered) clause audio keyed by voice + speed + mood + text.
+/// Rendered (48 kHz, mastered) clause audio, keyed by voice + speed + mood + text: what he says
+/// a second time is kept beside the model, across restarts, and starts at once from then on
+/// (2026-12-24: a quarter of his answers begin with a line he has said before, and making it
+/// took 0.4 to 1.5 s). Only its index is in memory. The file holds no text, only a hash of it:
+/// the renderer's stamp, then for each line its hash, how many samples follow, their own hash
+/// and they themselves (none: it was said, that is all).
+#[derive(Default)]
 struct ClauseCache {
-    map: HashMap<String, Arc<Vec<f32>>>,
-    order: std::collections::VecDeque<String>,
+    file: Option<std::fs::File>,
+    /// Where each kept line's samples begin in the file, how many there are, and their hash.
+    kept: HashMap<u64, (u64, u32, u64)>,
+    once: std::collections::HashSet<u64>,
+    recent: std::collections::VecDeque<(u64, Arc<Vec<f32>>)>,
 }
 
 impl ClauseCache {
-    fn key(voice: &str, speed: f32, mood: jai_voice_dsp::Mood, speech: &str) -> String {
-        format!("{voice}|{}|{speed}|{}|{}|{}|{}|{}|{}", crate::phonemizer::manner(), mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase())
+    fn key(voice: &str, speed: f32, mood: jai_voice_dsp::Mood, speech: &str) -> u64 {
+        Self::hash(format!("{voice}|{}|{speed}|{}|{}|{}|{}|{}|{}", crate::phonemizer::manner(), mood.pitch_st, mood.range, mood.colour, mood.gain_db, mood.pause, speech.trim().to_lowercase()).as_bytes())
+    }
+
+    fn hash(bytes: &[u8]) -> u64 {
+        let mut h = DefaultHasher::new();
+        h.write(bytes);
+        h.finish()
     }
 
     fn cacheable(speech: &str) -> bool {
-        speech.split_whitespace().nth(8).is_none()
+        speech.split_whitespace().nth(14).is_none()
     }
 
-    fn get(&self, key: &str) -> Option<Arc<Vec<f32>>> {
-        self.map.get(key).cloned()
+    fn get(&mut self, key: u64) -> Option<Arc<Vec<f32>>> {
+        if let Some((_, audio)) = self.recent.iter().find(|(k, _)| *k == key) {
+            return Some(Arc::clone(audio));
+        }
+        let (at, samples, hash) = *self.kept.get(&key)?;
+        let mut bytes = vec![0; samples as usize * 4];
+        let file = self.file.as_mut()?;
+        // (Never a line the disk has spoilt: that would be noise in his ears.)
+        if file.seek(SeekFrom::Start(at)).and_then(|_| file.read_exact(&mut bytes)).is_err() || Self::hash(&bytes) != hash {
+            warn!("[TTS] A kept line could not be read; it is made anew.");
+            self.kept.remove(&key);
+            return None;
+        }
+        Some(Arc::new(bytes.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect()))
     }
 
-    fn insert(&mut self, key: String, audio: Arc<Vec<f32>>) {
-        if self.map.insert(key.clone(), audio).is_none() {
-            self.order.push_back(key);
-            while self.order.len() > CACHE_LIMIT {
-                if let Some(old) = self.order.pop_front() {
-                    self.map.remove(&old);
-                }
+    /// He says it now: the second time it is kept.
+    fn said(&mut self, key: u64, audio: &Arc<Vec<f32>>) {
+        if !self.recent.iter().any(|(k, _)| *k == key) {
+            self.recent.push_front((key, Arc::clone(audio)));
+            self.recent.truncate(RECENT);
+        }
+        let again = !self.once.insert(key);
+        self.write(key, if again && !self.kept.contains_key(&key) { audio } else { &[] });
+    }
+
+    fn write(&mut self, key: u64, audio: &[f32]) {
+        let Some(file) = &mut self.file else { return };
+        let samples: Vec<u8> = audio.iter().flat_map(|s| s.to_le_bytes()).collect();
+        let hash = Self::hash(&samples);
+        let record = [&key.to_le_bytes()[..], &(audio.len() as u32).to_le_bytes(), &hash.to_le_bytes(), &samples].concat();
+        // (Appended in one piece; another J.A.I. may write to the same file.)
+        match file.write_all(&record).and_then(|_| file.stream_position()) {
+            Ok(end) if !audio.is_empty() => {
+                self.kept.insert(key, (end - samples.len() as u64, audio.len() as u32, hash));
+            }
+            Ok(_) => {}
+            Err(e) => {
+                warn!("[TTS] What he says is no longer kept on disk ({e}).");
+                self.file = None;
+                self.kept.clear();
             }
         }
     }
 
-    /// The common phrases as rendered last time, kept beside the model: a start (one during a
-    /// game too) plays them at once instead of synthesising them all again.
-    fn load(&mut self, path: &Path, stamp: &str) -> usize {
-        let bytes = std::fs::read(path).unwrap_or_default();
-        let Some((header, _, mut rest)) = next_phrase(&bytes) else { return 0 };
-        if header != stamp {
-            return 0;
+    /// Takes up the lines this renderer made before, else begins a new file. One grown too large
+    /// is written anew with what was said last.
+    fn open(&mut self, path: &Path, stamp: &str) -> std::io::Result<()> {
+        *self = Self::default();
+        let mut last = HashMap::new();
+        if let Ok(file) = std::fs::File::open(path) {
+            let end = file.metadata()?.len();
+            let mut file = std::io::BufReader::new(file);
+            let mut head = vec![0; stamp.len()];
+            if file.read_exact(&mut head).is_ok() && head == stamp.as_bytes() {
+                let (mut at, mut record) = (head.len() as u64, [0; 20]);
+                while file.read_exact(&mut record).is_ok() {
+                    let key = u64::from_le_bytes(record[..8].try_into().unwrap_or_default());
+                    let samples = u32::from_le_bytes(record[8..12].try_into().unwrap_or_default());
+                    let hash = u64::from_le_bytes(record[12..].try_into().unwrap_or_default());
+                    let next = at + 20 + u64::from(samples) * 4;
+                    // (Cut short: he was stopped while he wrote it.)
+                    if next > end {
+                        break;
+                    }
+                    if samples > 0 {
+                        self.kept.insert(key, (at + 20, samples, hash));
+                        file.seek_relative(i64::from(samples) * 4)?;
+                    }
+                    self.once.insert(key);
+                    last.insert(key, at);
+                    at = next;
+                }
+                self.file = Some(std::fs::OpenOptions::new().read(true).append(true).open(path)?);
+                if at == end && end <= KEPT_BYTES {
+                    return Ok(());
+                }
+            }
         }
-        let mut kept = 0;
-        while let Some((key, audio, next)) = next_phrase(rest) {
-            self.insert(key, Arc::new(audio));
-            kept += 1;
-            rest = next;
+        let mut lines: Vec<(u64, u64)> = last.into_iter().map(|(key, at)| (at, key)).collect();
+        lines.sort_unstable();
+        let mut room = KEPT_BYTES / 2;
+        let mut keep: Vec<(u64, Vec<f32>)> = Vec::new();
+        for (_, key) in lines.into_iter().rev() {
+            let bytes = self.kept.get(&key).map_or(0, |(_, samples, _)| u64::from(*samples) * 4);
+            if bytes <= room {
+                room -= bytes;
+                keep.push((key, self.get(key).map(|audio| audio.to_vec()).unwrap_or_default()));
+            }
         }
-        kept
-    }
-
-    fn save(&self, path: &Path, stamp: &str, keys: &[String]) -> std::io::Result<()> {
-        let mut out = Vec::new();
-        let kept = keys.iter().filter_map(|k| Some((k.as_str(), self.map.get(k)?.as_slice())));
-        for (key, audio) in std::iter::once((stamp, &[][..])).chain(kept) {
-            out.extend((key.len() as u32).to_le_bytes());
-            out.extend(key.as_bytes());
-            out.extend((audio.len() as u32).to_le_bytes());
-            out.extend(audio.iter().flat_map(|s| s.to_le_bytes()));
-        }
+        *self = Self::default();
         let part = path.with_extension("part");
-        std::fs::write(&part, out)?;
+        std::fs::write(&part, stamp)?;
+        self.file = Some(std::fs::OpenOptions::new().read(true).append(true).open(&part)?);
+        for (key, audio) in keep.into_iter().rev() {
+            self.once.insert(key);
+            self.write(key, &audio);
+        }
         std::fs::rename(part, path)
     }
-}
-
-/// One phrase of the phrase file: its key, its samples and what follows.
-fn next_phrase(b: &[u8]) -> Option<(String, Vec<f32>, &[u8])> {
-    let n = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
-    let (key, b) = b[4..].split_at_checked(n)?;
-    let m = u32::from_le_bytes(b.get(..4)?.try_into().ok()?) as usize;
-    let (samples, rest) = b[4..].split_at_checked(m.checked_mul(4)?)?;
-    let audio = samples.chunks_exact(4).map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]])).collect();
-    Some((std::str::from_utf8(key).ok()?.to_owned(), audio, rest))
 }
 
 /// Include the actual speaker tables, even if a voice was replaced under its old name.
@@ -2618,7 +2681,8 @@ fn render_clause(
     cancelled: &dyn Fn() -> bool,
 ) -> Option<Arc<Vec<f32>>> {
     let mut key = ClauseCache::cacheable(speech).then(|| ClauseCache::key(voice, speed, mood, speech));
-    if let Some(hit) = key.as_ref().and_then(|k| cache.get(k)) {
+    if let Some((key, hit)) = key.and_then(|k| Some((k, cache.get(k)?))) {
+        cache.said(key, &hit);
         return Some(hit);
     }
     crate::mind_activity::chain(&["pronunciation_lexicon.rs", "phonemizer.rs", "tts.rs", "jai_voice_dsp.rs", "fish_zero_shot_tts.rs"]);
@@ -2673,7 +2737,7 @@ fn render_clause(
     }
     let audio = Arc::new(audio);
     if let Some(key) = key {
-        cache.insert(key, Arc::clone(&audio));
+        cache.said(key, &audio);
     }
     Some(audio)
 }
@@ -2728,10 +2792,8 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
         Engine::None => "unavailable".into(),
     };
 
-    let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
+    let mut cache = ClauseCache::default();
     let phrase_file = Path::new(&cfg.kokoro_model_path).with_file_name("jai_phrases.cache");
-    let mut stamp = String::new();
-    let (mut warm_keys, mut warm_rendered) = (Vec::new(), false);
     let mut warm_voice = String::new();
     let mut warm_next = 0usize;
     let mut started_generation = 0u64;
@@ -2759,8 +2821,7 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                         crate::vram_guard::WorkerAction::Unload => {
                             engine = Engine::None;
                             unloaded = true;
-                            cache.map.clear();
-                            cache.order.clear();
+                            cache = ClauseCache::default();
                             warm_next = 0;
                             crate::vram_guard::report_tts(false);
                             info!("[TTS] Kokoro unloaded (zero-VRAM standby).");
@@ -2785,16 +2846,15 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                 }
                 drop(current);
                 let voice = &warm_voice;
-                let kokoro = matches!(engine, Engine::Kokoro(_));
                 if let Some(phrase) = WARM_PHRASES.get(warm_next) {
                     if warm_next == 0 {
                         if let Engine::Kokoro(k) = &mut engine {
-                            stamp = phrase_stamp(&renderer_stamp(k, voice, &phonemizer), &cfg, crate::fish_zero_shot_tts::profile());
-                            let kept = cache.load(&phrase_file, &stamp);
-                            tracing::debug!("[TTS] {kept} common phrases read from {}", phrase_file.display());
+                            let stamp = phrase_stamp(&renderer_stamp(k, voice, &phonemizer), &cfg, crate::fish_zero_shot_tts::profile());
+                            match cache.open(&phrase_file, &stamp) {
+                                Ok(()) => tracing::debug!("[TTS] {} lines read from {}", cache.kept.len(), phrase_file.display()),
+                                Err(e) => warn!("[TTS] What he says could not be kept on disk: {e}"),
+                            }
                         }
-                        warm_keys.clear();
-                        warm_rendered = false;
                     }
                     warm_next += 1;
                     let speech = normalize_for_speech(phrase);
@@ -2802,17 +2862,10 @@ fn synth_worker(cfg: JaiConfig, inner: Arc<Inner>, rx: &mpsc::Receiver<Job>, eve
                     let mood = jai_voice_dsp::Mood::of(phrase);
                     let speed = f32::from_bits(inner.speed.load(Ordering::Relaxed)) * mood.tempo;
                     let key = ClauseCache::key(voice, speed, mood, &speech);
-                    if !cache.map.contains_key(&key) {
-                        warm_rendered |= render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood, &|| inner.controls.turn_active.load(Ordering::Acquire)).is_some();
-                    }
-                    warm_keys.push(key);
-                    if warm_next == WARM_PHRASES.len() {
-                        tracing::debug!("[TTS] {} common phrases pre-rendered for '{voice}'", WARM_PHRASES.len());
-                        if warm_rendered && kokoro {
-                            if let Err(e) = cache.save(&phrase_file, &stamp, &warm_keys) {
-                                warn!("[TTS] The common phrases could not be kept on disk: {e}");
-                            }
-                        }
+                    if !cache.kept.contains_key(&key) {
+                        // (Kept from the first time: he says these every day.)
+                        cache.once.insert(key);
+                        render_clause(&mut engine, &phonemizer, &mut cache, &speech, voice, speed, mood, &|| inner.controls.turn_active.load(Ordering::Acquire));
                     }
                 }
                 continue;
@@ -3099,24 +3152,69 @@ mod tests {
     #[test]
     fn common_phrases_are_kept_on_disk_for_the_same_renderer() {
         let path = std::env::temp_dir().join(format!("jai_phrases_test_{}.cache", std::process::id()));
-        let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
-        let (yes, done) = (ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, "Yes, Sir?"), ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, "Done, Sir."));
-        cache.insert(yes.clone(), Arc::new(vec![0.25, -0.5, 1.0]));
-        cache.insert(done.clone(), Arc::new(vec![0.125; 3]));
-        cache.save(&path, "build 1", &[yes.clone(), done.clone(), "not rendered".into()]).unwrap();
-        let mut fresh = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
-        assert_eq!(fresh.load(&path, "build 2"), 0, "another renderer's voice is not used");
-        assert!(fresh.map.is_empty());
-        assert_eq!(fresh.load(&path, "build 1"), 2);
-        assert_eq!(fresh.get(&yes).as_deref(), Some(&vec![0.25, -0.5, 1.0]));
-        assert_eq!(fresh.get(&done).as_deref(), Some(&vec![0.125; 3]));
-        // A file cut short keeps what is whole.
+        let _ = std::fs::remove_file(&path);
+        let key = |line| ClauseCache::key("bf_fable", 1.0, jai_voice_dsp::Mood::PLAIN, line);
+        let (yes, done, long) = (key("Yes, Sir?"), key("Done, Sir."), key("Something else."));
+        let audio = |samples: &[f32]| Arc::new(samples.to_vec());
+        let open = |stamp: &str| {
+            let mut cache = ClauseCache::default();
+            cache.open(&path, stamp).unwrap();
+            cache
+        };
+        let mut cache = open("build 1");
+        cache.said(yes, &audio(&[0.25, -0.5, 1.0]));
+        assert!(cache.kept.is_empty(), "said once: only remembered as said");
+        assert!(cache.get(yes).is_some(), "and at hand while it is new");
+        // The second time, a restart later, it is kept.
+        let mut cache = open("build 1");
+        assert!(cache.get(yes).is_none());
+        cache.said(yes, &audio(&[0.25, -0.5, 1.0]));
+        cache.said(done, &audio(&[0.125; 3]));
+        cache.said(done, &audio(&[0.125; 3]));
+        cache.said(yes, &audio(&[0.25, -0.5, 1.0]));
+        let mut cache = open("build 1");
+        assert_eq!(cache.kept.len(), 2);
+        assert_eq!(cache.get(yes).as_deref(), Some(&vec![0.25, -0.5, 1.0]));
+        assert_eq!(cache.get(done).as_deref(), Some(&vec![0.125; 3]));
+        // (Read, then written on: the next line lands at the end.)
+        cache.once.insert(long);
+        cache.said(long, &audio(&[0.75; 4]));
+        cache.recent.clear();
+        assert_eq!(cache.get(long).as_deref(), Some(&vec![0.75; 4]));
+        // A file cut short keeps what is whole, and goes on from there.
         let bytes = std::fs::read(&path).unwrap();
         std::fs::write(&path, &bytes[..bytes.len() - 2]).unwrap();
-        let mut cut = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
-        assert_eq!(cut.load(&path, "build 1"), 1);
+        let mut cache = open("build 1");
+        assert_eq!((cache.kept.len(), cache.get(long)), (2, None));
+        cache.once.insert(long);
+        cache.said(long, &audio(&[0.75; 4]));
+        let mut cache = open("build 1");
+        assert_eq!((cache.kept.len(), cache.get(long).as_deref(), cache.get(yes).as_deref()), (3, Some(&vec![0.75; 4]), Some(&vec![0.25, -0.5, 1.0])));
+        // Spoilt on the disk, a line is made anew and never played.
+        let mut bytes = std::fs::read(&path).unwrap();
+        let last = bytes.len() - 1;
+        bytes[last] ^= 1;
+        std::fs::write(&path, bytes).unwrap();
+        assert_eq!(cache.get(long), None);
+        assert!(!cache.kept.contains_key(&long));
+        assert!(open("build 2").kept.is_empty(), "another renderer's voice is not used");
+        assert!(open("build 1").kept.is_empty(), "nor kept beside the new one");
+        // Grown too large, it goes on with what was said last.
+        let mut cache = open("build 1");
+        let second = audio(&vec![0.5; 48_000 * 8]);
+        for n in 0..50 {
+            cache.once.insert(n);
+            cache.said(n, &second);
+        }
+        cache.recent.clear();
+        cache.said(3, &second);
+        assert!(std::fs::metadata(&path).unwrap().len() > KEPT_BYTES);
+        let mut cache = open("build 1");
+        assert!(std::fs::metadata(&path).unwrap().len() <= KEPT_BYTES / 2 + 4096);
+        assert!(cache.get(3).is_some_and(|a| a == second) && cache.get(49).is_some_and(|a| a == second) && cache.get(4).is_none());
         let _ = std::fs::remove_file(&path);
-        assert_eq!(cut.load(&path, "build 1"), 0, "no file, nothing kept");
+        assert!(open("build 1").kept.is_empty(), "no file, nothing kept");
+        let _ = std::fs::remove_file(&path);
     }
 
     #[test]
@@ -3132,8 +3230,6 @@ mod tests {
         let _ = std::fs::remove_file(path);
         let key = |speed| ClauseCache::key("bf_fable", speed, jai_voice_dsp::Mood::PLAIN, "Done, Sir.");
         assert_ne!(key(1.002), key(1.003));
-        assert!(next_phrase(&u32::MAX.to_le_bytes()).is_none());
-        assert!(next_phrase(&[0, 0, 0, 0, 255, 255, 255, 255]).is_none());
     }
 
     #[test]
@@ -3346,7 +3442,7 @@ mod tests {
         let cfg = JaiConfig::default();
         let kokoro = Kokoro::load(&cfg).expect("Kokoro in models/");
         let (mut engine, phonemizer) = (Engine::Kokoro(Box::new(kokoro)), crate::phonemizer::Phonemizer::new(cfg.espeak_path.as_deref()));
-        let mut cache = ClauseCache { map: HashMap::new(), order: std::collections::VecDeque::new() };
+        let mut cache = ClauseCache::default();
         let lines = [
             ("calm", "Your next meeting is at three, Sir. The room is booked."),
             ("warm", "Good evening, Sir. It's good to have you back."),

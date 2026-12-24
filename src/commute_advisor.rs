@@ -193,7 +193,7 @@ pub fn is_tool(name: &str) -> bool {
 // ---------------------------------------------------------------------- what to wear ----
 
 static WEAR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
-    crate::pattern::Regex::new(r"^(?:do\s+i\s+need|should\s+i\s+(?:take|bring|wear)|will\s+i\s+need)\s+(?:a\s+|an\s+|my\s+)?(?P<item>jacket|coat|umbrella|brolly|raincoat|rain\s+jacket|scarf|gloves|hoodie|sweater|jumper)(?:\s+(?P<when>today|tomorrow))?$|^what\s+should\s+i\s+wear(?:\s+(?P<when2>today|tomorrow))?$|^brauche\s+ich\s+(?:eine\s+|einen\s+|meine\s+|meinen\s+)?(?P<item_de>jacke|regenjacke|schirm|regenschirm|mantel|schal|handschuhe)(?:\s+(?P<when_de>heute|morgen))?$|^was\s+(?:soll|sollte)\s+ich\s+(?:heute\s+|morgen\s+)?anziehen$").expect("wear pattern")
+    crate::pattern::Regex::new(r"^(?:do\s+i\s+need|should\s+i\s+(?:take|bring|wear)|will\s+i\s+need)\s+(?:a\s+|an\s+|my\s+)?(?P<item>jacket|coat|umbrella|brolly|raincoat|rain\s+jacket|scarf|gloves|hoodie|sweater|jumper)(?:\s+(?P<when>today|tomorrow))?$|^what\s+should\s+i\s+wear(?:\s+(?P<when2>today|tomorrow))?$|^brauche\s+ich\s+(?:(?P<when_mid>heute|morgen)\s+)?(?:eine\s+|einen\s+|meine\s+|meinen\s+)?(?P<item_de>jacke|regenjacke|schirm|regenschirm|mantel|schal|handschuhe)(?:\s+(?P<when_de>heute|morgen))?$|^was\s+(?:soll|sollte)\s+ich\s+(?:heute\s+|morgen\s+)?anziehen$").expect("wear pattern")
 });
 
 /// "Do I need a jacket?", "should I take an umbrella tomorrow", "was soll ich anziehen":
@@ -207,7 +207,7 @@ pub fn wear_command(s: &str) -> Option<Value> {
         Some(_) => "warm",
         None => "both",
     };
-    let tomorrow = [c.name("when"), c.name("when2"), c.name("when_de")].into_iter().flatten().any(|m| matches!(m.as_str(), "tomorrow" | "morgen")) || s.contains("morgen anziehen");
+    let tomorrow = [c.name("when"), c.name("when2"), c.name("when_de"), c.name("when_mid")].into_iter().flatten().any(|m| matches!(m.as_str(), "tomorrow" | "morgen")) || s.contains("morgen anziehen");
     Some(json!({"kind": kind, "tomorrow": tomorrow}))
 }
 
@@ -426,6 +426,7 @@ mod tests {
         assert_eq!(heard("What should I wear today"), Some(json!({"kind": "both", "tomorrow": false})));
         assert_eq!(heard("Brauche ich eine Jacke morgen?"), Some(json!({"kind": "warm", "tomorrow": true})));
         assert_eq!(heard("Brauche ich einen Regenschirm?"), Some(json!({"kind": "rain", "tomorrow": false})));
+        assert_eq!(heard("Brauche ich morgen einen Regenschirm?"), Some(json!({"kind": "rain", "tomorrow": true})));
         assert_eq!(heard("Was soll ich morgen anziehen?"), Some(json!({"kind": "both", "tomorrow": true})));
         for said in ["do i need a break", "what should i watch", "brauche ich hilfe"] {
             assert_eq!(heard(said), None, "{said}");

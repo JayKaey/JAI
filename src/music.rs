@@ -1463,7 +1463,7 @@ async fn pipe(body: Value, wait: Duration) -> Result<Value, crate::sonora::Failu
 
 /// Sonora answering on its remote control, started first when it isn't running. Some(true):
 /// started just now (its provider may still be signing in); None: no Sonora answers.
-async fn sonora_up() -> Option<bool> {
+pub(crate) async fn sonora_up() -> Option<bool> {
     let asked = || pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK);
     if asked().await.is_ok() {
         return Some(false);
@@ -1501,6 +1501,39 @@ async fn queue_on_sonora(place: &str, items: &[crate::sonora::Item], fresh: bool
     }
 }
 
+/// One song on Sonora, begun at `from` (`song_quiz`). It may refuse to be sought into while it
+/// still loads.
+pub(crate) async fn play_from(path: &str, from: crate::sonora::Seek) -> Result<(), String> {
+    use crate::sonora::{link_of, seek, Item, QUICK};
+    let fresh = sonora_up().await.ok_or("Sonora does not answer")?;
+    let item = link_of(path).map_or_else(|| Item::Path(path.to_string()), Item::Link);
+    queue_on_sonora("play", &[item], fresh).await.map_err(|e| said(&e))?;
+    let to = seek(from);
+    let mut answer = pipe(to.clone(), QUICK).await;
+    for _ in 0..10 {
+        if answer.is_ok() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        answer = pipe(to.clone(), QUICK).await;
+    }
+    answer.map(|_| ()).map_err(|e| said(&e))
+}
+
+/// Pauses Sonora (`song_quiz`: the excerpt is over).
+pub(crate) async fn rest() {
+    if let Err(e) = pipe(crate::sonora::playback("pause"), crate::sonora::QUICK).await {
+        tracing::debug!("[MUSIC] Sonora was not paused: {e}");
+    }
+}
+
+/// The same, if this song is what it plays.
+pub(crate) async fn rest_of(title: &str) {
+    if sonora_now(Some(title)).await.is_some() {
+        rest().await;
+    }
+}
+
 /// What Sonora plays once it has started (`want`: the song's title, when one was asked for),
 /// asked for up to two seconds.
 async fn sonora_now(want: Option<&str>) -> Option<String> {
@@ -1508,7 +1541,9 @@ async fn sonora_now(want: Option<&str>) -> Option<String> {
         if let Ok(value) = pipe(crate::sonora::playback("current-track"), crate::sonora::QUICK).await {
             let current = &value["current"];
             let title = current["track"]["title"].as_str().unwrap_or("");
-            if current["state"] == "playing" && want.is_none_or(|w| name_score(w, title) >= 0.85) {
+            // ("One" is "One (Remastered 2011)" there.)
+            let named = |w: &str| name_score(w, title).max(name_score(w, &crate::music_lyrics::clean_title(title))) >= 0.85;
+            if current["state"] == "playing" && want.is_none_or(named) {
                 return crate::sonora::describe_current(&value);
             }
         }

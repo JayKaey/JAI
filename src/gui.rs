@@ -7025,8 +7025,8 @@ impl HudApp {
         // drag on the board does.)
         let paced = board_steps_back() && !pointer;
         let fps = if paced { fps.min(BESIDE_GAME_FPS) } else { fps };
-        if paced && crate::party_lyrics::is_on() {
-            note_pace_beside_party(ctx);
+        if paced {
+            note_pace_beside(ctx);
         }
         let next = frame_wait(ViewportId::ROOT, fps);
         ctx.request_repaint_after(next);
@@ -7094,16 +7094,16 @@ pub(crate) fn small_motion() -> bool {
     motion_enabled() && board_waits().is_none() && !nobody_watching()
 }
 
-/// Beside the party lyrics, what asked the board for a frame well before `BOARD_PAUSE` (once
-/// a second at most): such frames take the lyrics' refreshes.
-fn note_pace_beside_party(ctx: &egui::Context) {
+/// Beside a game or the party lyrics, what asked the board for a frame well before `BOARD_PAUSE`
+/// (once a second at most): such frames take their refreshes.
+fn note_pace_beside(ctx: &egui::Context) {
     static LAST: Mutex<(Option<Instant>, Option<Instant>)> = Mutex::new((None, None));
     let now = Instant::now();
     let mut last = lock(&LAST);
     let soon = last.0.replace(now).is_some_and(|at| now - at < BOARD_PAUSE / 2);
     if soon && last.1.is_none_or(|told| now - told >= Duration::from_secs(1)) {
         last.1 = Some(now);
-        debug!("[HUD] Beside the party the board drew again at once: {:?}", ctx.repaint_causes());
+        debug!("[HUD] Beside a game or the party the board drew again at once: {:?}", ctx.repaint_causes());
     }
 }
 

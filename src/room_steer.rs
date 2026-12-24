@@ -2,7 +2,8 @@
 //! face or at the things about him makes a pointer in his hand wait. A hand that steers is read
 //! in every picture and moves what it holds at once. His other one, or one that is lost, is
 //! looked for by a helper on a thread beside it: where it was, about his head and on both sides
-//! of it. Once found, it is read in every picture as well.
+//! of it. (With no hand in the picture he looks along with the helper.) Once found, it is read in
+//! every picture as well.
 use super::{
     lock,
     remote::{self, Remote},
@@ -33,7 +34,10 @@ pub(super) fn run(session: Arc<Session>, nets: Arc<HandNets>, tools: ToolContext
     if let Err(e) = std::thread::Builder::new().name("jai-seeker".into()).spawn(move || seek(&helps, &asked, &tell)) {
         tracing::warn!("[camera] A hand that is lost is not looked for: {e}");
     }
-    let mut fingers = Fingers { session, nets, remote, rt, known: Vec::new(), taken: None, glanced: Vec::new(), stirred: [0; 3], ask, found, seeking: false, turns: [0; 2], sought: 0, spoke: None, tally: Tally::default() };
+    // (A picture that is read late is a pointer that jerks: beside a program on every core a look
+    // took four times as long. The helper keeps to its turn.)
+    crate::platform::raise_thread_priority(false);
+    let mut fingers = Fingers { session, nets, remote, rt, known: Vec::new(), taken: None, glanced: Vec::new(), stirred: [0; 3], ask, found, seeking: false, turns: [0; 3], sought: 0, spoke: None, tally: Tally::default() };
     let mut quick = false;
     while !fingers.session.stop.is_cancelled() {
         let wait = fingers.look().unwrap_or_else(|e| {
@@ -89,11 +93,11 @@ struct Fingers {
     glanced: Vec<u8>,
     stirred: [u64; 3],
     /// The helper, and whether it is at work. How often in a row it looked for a lost hand, and
-    /// for his other one, and when that was.
+    /// for his other one, and when that was; and how often he looked himself.
     ask: mpsc::Sender<Search>,
     found: mpsc::Receiver<Option<Held>>,
     seeking: bool,
-    turns: [usize; 2],
+    turns: [usize; 3],
     sought: u64,
     /// When J.A.I.'s own voice last sounded.
     spoke: Option<Instant>,
@@ -146,24 +150,40 @@ impl Fingers {
         let image = calm(&frame.image);
         let speaking = self.speaking();
         let mut hands = self.nets.known(&image, &mut self.known)?;
+        // The helper looks for the hand that is lost, or for his other one.
+        let helps = |own: &mut Self, hands: &[Hand], other: bool, alone: bool| {
+            let turn = &mut own.turns[usize::from(other)];
+            let (places, closely) = searched(if alone { *turn * 2 + 1 } else { *turn }, size, around, own.remote.place().filter(|_| !other));
+            *turn += 1;
+            own.seeking = own.ask.send(Search { frame: frame.clone(), people: look.people.clone(), known: own.known.clone(), hands: hands.to_vec(), places, closely }).is_ok();
+        };
         if !follows {
             // (Nothing waits for him: he looks himself.)
             self.nets.find(&image, &mut self.known, &mut hands, &places, By::Palm, |hands| hands.len() > 1)?;
+        }
+        // (Nor does anything while no hand is in the picture: he looks by the palm, and the helper
+        // by all of the hand.)
+        let alone = follows && hands.is_empty();
+        if alone {
+            if !self.seeking {
+                helps(self, &hands, false, true);
+            }
+            let (places, _) = searched(self.turns[2] * 2, size, around, self.remote.place());
+            self.turns[2] += 1;
+            let remote = &self.remote;
+            self.nets.find(&image, &mut self.known, &mut hands, &places, By::Palm, |hands| remote.his(at, &look, hands, sir)[0].is_some())?;
         }
         let seen = self.remote.his(at, &look, &hands, sir)[0].is_some();
         self.remote.see(at, &look, &hands, sir, speaking);
         let behind = frame.at.elapsed();
         let both = seen && hands.len() < 2 && self.remote.wants_both() && at.saturating_sub(self.sought) >= OTHER;
-        if follows && !self.seeking && (!seen || both) {
-            let turn = &mut self.turns[usize::from(both)];
-            let (places, closely) = searched(*turn, size, around, self.remote.place().filter(|_| !both));
-            *turn += 1;
+        if follows && !alone && !self.seeking && (!seen || both) {
             if both {
                 self.sought = at;
             }
-            self.seeking = self.ask.send(Search { frame: frame.clone(), people: look.people.clone(), known: self.known.clone(), hands: hands.clone(), places, closely }).is_ok();
+            helps(self, &hands, both, false);
         }
-        for (turn, found) in self.turns.iter_mut().zip([seen, hands.len() > 1]) {
+        for (turn, found) in self.turns.iter_mut().zip([seen, hands.len() > 1, seen]) {
             if found {
                 *turn = 0;
             }

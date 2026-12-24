@@ -18,12 +18,21 @@ pub fn raise_thread_priority(audio: bool) {
     // frames stuttered while he listened, thought or spoke (Sir, 2026-12-05: "on linux he doesnt
     // work as smooth as on windows"). Threads the thread starts inherit it, as Whisper's workers
     // do from the STT thread: above everything else, as `urgent` makes them on Windows. Without
-    // rtkit (or a bus that does not answer within half a second) it stays where it is.
+    // rtkit (or a bus that does not answer within half a second) it stays where it is. Where the
+    // limits of Sir's session allow it (RLIMIT_NICE) nobody has to be asked.
     #[cfg(target_os = "linux")]
     {
-        // SAFETY: gettid has no preconditions.
-        let tid = unsafe { libc::syscall(libc::SYS_gettid) } as u64;
         let nice: i32 = if audio { -11 } else { -10 };
+        // SAFETY: gettid has no preconditions, and the other two read and set the niceness of
+        // threads of this process alone. (Started below normal on purpose, a test run beside
+        // Sir's game, he stays where he was put.)
+        let (tid, below, put) = unsafe {
+            let below = libc::getpriority(libc::PRIO_PROCESS, libc::getpid() as u32) > 0;
+            (libc::syscall(libc::SYS_gettid) as u64, below, !below && libc::setpriority(libc::PRIO_PROCESS, 0, nice) == 0)
+        };
+        if below || put {
+            return;
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let asked = std::thread::Builder::new().name("jai-rtkit".into()).spawn(move || {
             let raised = zbus::blocking::Connection::system()

@@ -171,7 +171,8 @@ pub fn known_command(text: &str) -> bool {
 /// order said another way (`ways`; over a game an order counts only in its own words).
 pub fn order_or_guess(text: &str, gaming: bool) -> (bool, bool) {
     // (In a call or a game "I'm going to the toilet" is told to the friends.)
-    let order = plain_order(text) && !(gaming && crate::situations::command(&crate::intents::normalize_phrase(text), text).is_some());
+    // (And of the weather people talk among themselves.)
+    let order = plain_order(text) && !(gaming && crate::situations::command(&crate::intents::normalize_phrase(text), text).is_some()) && crate::location_engine::plain_question(text).is_none();
     (order, !order && (crate::intents::live_info_query(text).is_some() || (!gaming && crate::brain::another_way(text).is_some())))
 }
 
@@ -194,7 +195,7 @@ fn plain_order(text: &str) -> bool {
 }
 
 /// "Play Highway to Hell", "spiel Back in Black": a play verb and something to play.
-fn music_request(text: &str) -> bool {
+pub(crate) fn music_request(text: &str) -> bool {
     let words = plain_words(text);
     let list: Vec<&str> = words.split_whitespace().filter(|w| !FILLERS.contains(w)).collect();
     matches!(list.first(), Some(&("play" | "spiel" | "spiele" | "shuffle" | "queue"))) && list.len() >= 2

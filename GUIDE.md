@@ -254,9 +254,11 @@ stone pickaxe?" works too. Use the English item name. This covers crafting recip
 stored under the item's own name. Mods, server rules and other versions may differ.
 
 The microphone wakes the listener as each block of sound arrives. He still checks every
-32 ms frame for speech. He loads the three stages of his voice one at a time and keeps
-42 common replies in `models/jai_phrases.cache`. Updates can reuse them when the speech
-code, model and voice are unchanged. Only the built-in phrases go into that file.
+32 ms frame for speech. He loads the three stages of his voice one at a time. What he says
+more than once is kept in `models/jai_phrases.cache` as finished sound (up to 64 MB, the
+sentences of up to fourteen words said last), so a common answer begins without a wait.
+Updates reuse the file while the speech code, model and voice are unchanged. It holds
+sound and a number for each sentence, never the words themselves.
 
 ## Private voice
 
@@ -2510,6 +2512,15 @@ and asks the next; the score, the time and what to practise come at the end. Whi
 number is your answer, "skip" passes a question, "again" repeats it and "stop" ends the drill; any
 other sentence is an order as always. Ten questions unless you name a number (fifty at most), any
 table up to 99, and two quiet minutes end it. "Quiz me on my flashcards" is still the deck.
+
+"Song quiz" ("guess the song", "Liederraten") asks for your own songs (`song_quiz.rs`): he plays
+twelve seconds of one through Sonora, begun at a line where its title is not sung, and you say
+what it is. A point for the song, one more for the band; "is it by Metallica?" earns that one
+alone. "Again" plays it once more, "a hint" tells the band, "skip" passes and "stop" ends it with
+the score. The songs are those whose words you have had on screen, so ones you know, or those of
+a playlist you name ("guess the song with my playlist Rock", "with 5 songs"), or one band's ("song
+quiz with Iron Maiden": a point a song then). While he asks, none of his windows shows the title;
+Sonora's own does.
 
 "Remind me to take breaks" has him suggest standing up after about 50 minutes at the PC without
 a break, and again after the next 50, never in a game, a call or a full-screen presentation;
