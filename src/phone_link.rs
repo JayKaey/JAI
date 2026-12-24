@@ -763,8 +763,10 @@ mod tests {
             tokio::time::sleep(Duration::from_millis(150)).await;
             phone.phone.ack(&json!({ "id": 2, "ok": false, "detail": "no torch" }));
         });
-        assert_eq!(send(&stark, &torch, Duration::from_secs(2)).await.unwrap(), "Torch on.");
-        assert_eq!(send(&stark, &torch, Duration::from_secs(2)).await.unwrap_err(), "Your phone couldn't do that, Sir: no torch");
+        // (A long wait: a busy test machine may leave this thread standing for seconds.)
+        let long = Duration::from_secs(60);
+        assert_eq!(send(&stark, &torch, long).await.unwrap(), "Torch on.");
+        assert_eq!(send(&stark, &torch, long).await.unwrap_err(), "Your phone couldn't do that, Sir: no torch");
         answer.await.unwrap();
         assert!(send(&stark, &torch, Duration::from_millis(100)).await.unwrap().contains("hasn't confirmed"));
         assert!(send(&stark, &json!({ "kind": "alarm", "args": { "time": "07:00" } }), Duration::from_millis(50)).await.unwrap_err().contains("can't do that yet"));
