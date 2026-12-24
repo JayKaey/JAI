@@ -839,9 +839,19 @@ impl Jai {
                 }
                 for (at, order) in due {
                     match crate::system_power::power_request(&order).filter(|action| action.is_announced()) {
-                        Some(action) => app.announce_power(action, at),
-                        None => app.run_put_off(order).await,
+                        Some(action) => {
+                            app.announce_power(action, at);
+                            // ("In half an hour pause the music and shut down the PC.")
+                            if let Some(order) = crate::compound_planner::beside_the_power(&order) {
+                                app.run_put_off(order, false).await;
+                            }
+                        }
+                        None => app.run_put_off(order, false).await,
                     }
+                }
+                // ("Stop the music after this song": the song is over.)
+                for (order, quiet) in crate::later::due_now() {
+                    app.run_put_off(order, quiet).await;
                 }
                 // … and what was to last a while ("make the HUD red for an hour") goes back.
                 for (order, step, made) in crate::later::backs_due(chrono::Local::now()) {
@@ -866,7 +876,7 @@ impl Jai {
                     app.raise_alert(line);
                 }
                 for order in crate::kit_games::due_orders() {
-                    app.run_put_off(order).await;
+                    app.run_put_off(order, false).await;
                 }
             }
         });
@@ -1600,8 +1610,9 @@ impl Jai {
 
     /// An order Sir put off has fallen due (`later`): it runs as if he had just said it, once
     /// he and whatever is running are done. One that is carried out without a word ("pause",
-    /// "close the board") gets a short word first, so that what happens is no surprise.
-    async fn run_put_off(&self, order: String) {
+    /// "close the board") gets a short word first, so that what happens is no surprise; not
+    /// (`quiet`) where he waited for a song's end: the next one would play meanwhile.
+    async fn run_put_off(&self, order: String, quiet: bool) {
         // (A scripted session carries it out only where every tool that reaches outside
         // J.A.I. is noted and left undone; any other test session leaves the PC alone.)
         if !crate::later::may_run_here() {
@@ -1614,7 +1625,7 @@ impl Jai {
         }
         info!("[LATER] Due now: '{order}'");
         crate::hud_notify::record(&format!("As planned: {order}"), false);
-        if crate::later::runs_without_a_word(&order) {
+        if !quiet && crate::later::runs_without_a_word(&order) {
             self.speak_standalone("As planned, Sir.", false, Trigger::System);
             self.wait_idle(Duration::from_secs(10)).await;
         }

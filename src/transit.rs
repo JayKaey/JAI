@@ -572,9 +572,17 @@ pub fn select(i: usize) {
     }
 }
 
-/// The trip "that train" means: the selected row, else the next train on the board.
+/// How long a closed board still tells which train Sir means: he may be sitting in it.
+const REMEMBERED: Duration = Duration::from_secs(2 * 3600);
+
+/// The trip "that train" means: the selected row, else the next train on the board. None of a
+/// board closed hours ago.
 pub fn focused() -> Option<Departure> {
+    let open = is_open();
     let b = board();
+    if !open && !b.demo && b.fetched.is_none_or(|at| at.elapsed() > REMEMBERED) {
+        return None;
+    }
     b.selected_row().cloned().or_else(|| next_train(&b.rows, Utc::now()).and_then(|i| b.rows.get(i).cloned()))
 }
 

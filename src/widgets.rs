@@ -870,6 +870,14 @@ impl WidgetEngine {
         }
     }
 
+    /// Notes the window that shows widget `id` as it stands now: its copy is what the next start
+    /// brings back, with what Sir has ticked and added since.
+    fn recall_its_window(&self, id: &str) {
+        if let Some(window) = self.windows().into_iter().find(|w| w.widgets.iter().any(|shown| shown == id)) {
+            self.recall_window(&window.id);
+        }
+    }
+
     /// "Bring back my windows": every window and widget of the last time something was open
     /// and is not any more: what Sir closed in this session, else what was open when the last
     /// session ended. Their names.
@@ -1086,6 +1094,7 @@ impl WidgetEngine {
         if spec.dock == Dock::Panel && !passing(&spec) {
             self.recall("widget", &spec.id, &Recalled { window: None, widgets: vec![spec.clone()] }, true);
         }
+        self.recall_its_window(&spec.id);
         self.bump();
         Ok(spec)
     }
@@ -1100,6 +1109,7 @@ impl WidgetEngine {
         };
         if save {
             self.persist(&updated);
+            self.recall_its_window(id);
         }
         self.bump();
         Some(updated)
@@ -1686,6 +1696,13 @@ impl WidgetEngine {
         });
     }
 
+    /// In how many seconds the countdown called `name` rings; without a name the next one.
+    pub fn rings_in(&self, name: &str) -> Option<i64> {
+        let now = now_ms();
+        let counts = |w: &&DynamicWidgetSpec| matches!(w.kind, WidgetKind::CountdownOrStopwatch { running: true, .. }) && w.title.to_lowercase().contains(name);
+        self.widgets().iter().filter(counts).filter_map(|w| timer_state(&w.kind, now)?.1).min().map(|ms| (ms + 999) / 1000)
+    }
+
     pub fn timer(&self, id: &str, op: &str) {
         self.modify(id, true, |w| timer_op(&mut w.kind, op));
     }
@@ -2196,6 +2213,32 @@ mod tests {
             let e = WidgetEngine::open(&path).unwrap();
             let back = e.restore_recent().unwrap();
             assert!(!back.contains("Probe") && back.contains("Notes"), "{back}");
+        }
+        let _ = std::fs::remove_file(&path);
+    }
+
+    /// A window that opens at every start brings its list back as Sir left it: what he ticked
+    /// and added after he told it to stay was gone after a restart.
+    #[test]
+    fn a_kept_window_comes_back_with_what_was_ticked_since() {
+        let path = std::env::temp_dir().join(format!("jai_kept_window_{}.db", std::process::id()));
+        let _ = std::fs::remove_file(&path);
+        let id = {
+            let e = WidgetEngine::open(&path).unwrap();
+            e.spawn_window(&json!({"id": "shopping", "title": "Shopping", "widgets": [{"type": "Checklist", "title": "Groceries", "items": ["milk", "bread"]}]})).unwrap();
+            e.keep_at_start("window", true).unwrap();
+            let id = e.windows()[0].widgets[0].clone();
+            e.toggle_item(&id, 0);
+            e.create_or_update(&json!({"id": id, "add_items": [{"text": "tea"}]})).unwrap();
+            id
+        };
+        {
+            let e = WidgetEngine::open(&path).unwrap();
+            assert_eq!(e.windows().len(), 1);
+            match &e.widget(&id).expect("the list is back").kind {
+                WidgetKind::Checklist { items } => assert_eq!(items.iter().map(|i| (i.text.as_str(), i.done)).collect::<Vec<_>>(), [("milk", true), ("bread", false), ("tea", false)]),
+                other => panic!("{other:?}"),
+            }
         }
         let _ = std::fs::remove_file(&path);
     }

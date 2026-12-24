@@ -194,8 +194,12 @@ impl DealSniper {
 
     fn remove(&self, target: &str) -> usize {
         let db = self.db();
-        let id: Option<i64> = target.parse().ok();
-        db.execute("UPDATE price_snipers SET active = 0 WHERE active = 1 AND (id = ?1 OR lower(query) LIKE ?2)", params![id.unwrap_or(-1), format!("%{}%", target.to_lowercase())]).unwrap_or(0)
+        // (By its number, else by its words: "1" is not every search with a 1 in it.)
+        let by_number = target.parse::<i64>().map_or(0, |id| db.execute("UPDATE price_snipers SET active = 0 WHERE active = 1 AND id = ?1", params![id]).unwrap_or(0));
+        if by_number > 0 {
+            return by_number;
+        }
+        db.execute("UPDATE price_snipers SET active = 0 WHERE active = 1 AND lower(query) LIKE ?1", params![format!("%{}%", target.to_lowercase())]).unwrap_or(0)
     }
 
     /// Offers not seen before (and remembers them).
@@ -374,5 +378,9 @@ mod tests {
         assert!(s.fresh(id, &offers).is_empty(), "seen offers are not alerted twice");
         assert_eq!(s.remove("3080"), 1);
         assert_eq!(s.active_count(), 0);
+        // By its number: that one alone, whatever digits the others hold.
+        let lamp = s.add("lamp", 20.0, "both").unwrap();
+        s.add(&format!("rtx {lamp}060 12gb"), 200.0, "both").unwrap();
+        assert_eq!((s.remove(&lamp.to_string()), s.active_count()), (1, 1));
     }
 }

@@ -681,7 +681,9 @@ fn voice_call(text: &str) -> Option<(&'static str, Value)> {
     let next_train = has(&["next train", "my train", "next tram", "next s-bahn", "next u-bahn", "next departure", "nächste bahn", "nächster zug", "nächste zug", "naechste bahn", "naechster zug", "meine bahn", "mein zug", "nächste s-bahn", "nächste abfahrt", "next connection", "nächste verbindung"]);
     if (departures_word && !has(&["flight", "flug", "airport", "flughafen"])) || (next_train && (when || has(&["next", "nächst", "naechst", "leave", "fährt", "faehrt", "kommt"]))) {
         let mut args = json!({ "view": "departures", "action": "show" });
-        if let Some(station) = after_lead(&s, &["from", "at", "for", "in", "ab", "von", "vom", "am", "für", "fuer", "of"]).and_then(|r| place_words(&r)) {
+        // ("Abfahrten am Bahnhof", but "from Frankfurt am Main".)
+        let station = after_lead(&s, &["from", "at", "for", "in", "ab", "von", "vom", "für", "fuer", "of"]).or_else(|| after_lead(&s, &["am"]));
+        if let Some(station) = station.and_then(|r| place_words(&r)) {
             args["station"] = json!(station);
         }
         return Some(("open_jai_view", args));
@@ -1046,6 +1048,7 @@ mod tests {
         assert_eq!(said("Departures from Karlsruhe Hbf."), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Karlsruhe Hbf"}))));
         assert_eq!(said("Show me the departures at Stuttgart Hauptbahnhof."), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Stuttgart Hauptbahnhof"}))));
         assert_eq!(said("Abfahrten in Ulm"), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Ulm"}))));
+        assert_eq!(said("Departures from Frankfurt am Main."), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Frankfurt Am Main"}))));
         assert_eq!(said("When is the next train from Freiburg?"), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Freiburg"}))));
         assert_eq!(said("Show me the trains around Stuttgart."), Some(("open_jai_view", json!({"view": "earth", "action": "show_trains", "place": "Stuttgart"}))));
         assert_eq!(said("Zeig mir die Züge in Helsinki"), Some(("open_jai_view", json!({"view": "earth", "action": "show_trains", "place": "Helsinki"}))));

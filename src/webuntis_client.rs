@@ -349,7 +349,8 @@ impl WebUntis {
         }
     }
 
-    /// A REST call of the WebUntis web client (bearer token fetched when required).
+    /// A REST call of the WebUntis web client (bearer token fetched when required, and again once
+    /// the one it holds has run out).
     async fn rest(&self, cfg: &WebUntisSettings, auth: Auth<'_>, path: &str) -> Result<Value, String> {
         let mut guard = self.session.lock().await;
         let session = self.ensure(&mut guard, cfg, auth, false).await?;
@@ -361,7 +362,7 @@ impl WebUntis {
             }
             let resp = req.send().await.map_err(err_chain)?;
             let status = resp.status().as_u16();
-            if (status == 401 || status == 403) && attempt == 0 && session.bearer.is_none() {
+            if (status == 401 || status == 403) && attempt == 0 {
                 let token = self
                     .http
                     .get(format!("{}/api/token/new", base(cfg)))

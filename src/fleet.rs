@@ -329,6 +329,8 @@ pub async fn client(app: Jai) {
     let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(20)).build() else { return };
     let mut done: Vec<String> = Vec::new();
     let (mut said_offline, mut github_at) = (false, None::<Instant>);
+    // (The last good version runs because the newest did not start: that one is not fetched again by itself.)
+    let fell_back = std::env::current_exe().is_ok_and(|exe| crate::lifecycle::fell_back_from(&exe).is_some());
     loop {
         tokio::time::sleep(EVERY).await;
         let main = app.config().read(|c| c.main_pc.trim().trim_end_matches('/').to_string());
@@ -362,7 +364,7 @@ pub async fn client(app: Jai) {
         };
         // A newer release on GitHub, looked for every half hour: it comes even while Sir's PC
         // is out of reach (this PC still holds its key, so its account was good when last heard).
-        if github_at.is_none_or(|at| at.elapsed() > Duration::from_secs(1800)) {
+        if !fell_back && github_at.is_none_or(|at| at.elapsed() > Duration::from_secs(1800)) {
             github_at = Some(Instant::now());
             let release = http.get(GITHUB_RELEASE).header("User-Agent", "JAI-client").send().await.ok();
             let release = match release {
@@ -395,7 +397,7 @@ pub async fn client(app: Jai) {
         let same_system = answer["os"].as_str().is_none_or(|os| os == std::env::consts::OS);
         // (Never an older one: a PC that took a newer release from GitHub keeps it.)
         let not_older = answer["version"].as_str().is_some_and(|v| version(v) >= version(VERSION));
-        if let Some(build) = answer["build"].as_str().filter(|b| *b != BUILD && !b.is_empty() && same_system && not_older) {
+        if let Some(build) = answer["build"].as_str().filter(|b| *b != BUILD && !b.is_empty() && same_system && not_older && !fell_back) {
             match update(http.get(format!("{main}/api/pc/update")).header("X-JAI-Key", &key), &format!("Sir's PC ({build})")).await {
                 Ok(()) => return,
                 Err(e) => warn!("[FLEET] The new version ({build}) did not come: {e}"),
@@ -451,6 +453,8 @@ async fn update_now() -> String {
 /// be renamed on Windows, not overwritten.)
 async fn update(request: reqwest::RequestBuilder, from: &str) -> Result<(), String> {
     let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+    // (The copy he fell back to stays: the new version takes the place of the one that did not start.)
+    let exe = crate::lifecycle::fell_back_from(&exe).unwrap_or(exe);
     info!("[FLEET] A new version from {from}, this one {VERSION} ({BUILD}): fetching it");
     let bytes = request.timeout(Duration::from_secs(900)).send().await.map_err(|e| e.to_string())?.error_for_status().map_err(|e| e.to_string())?.bytes().await.map_err(|e| e.to_string())?;
     if !runs_here(&bytes) {
@@ -460,6 +464,10 @@ async fn update(request: reqwest::RequestBuilder, from: &str) -> Result<(), Stri
     std::fs::write(&new, &bytes).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     std::fs::set_permissions(&new, std::os::unix::fs::PermissionsExt::from_mode(0o755)).map_err(|e| e.to_string())?;
+    if let Err(e) = starts_here(&new).await {
+        let _ = std::fs::remove_file(&new);
+        return Err(e);
+    }
     let _ = std::fs::remove_file(&old);
     std::fs::rename(&exe, &old).map_err(|e| e.to_string())?;
     if let Err(e) = std::fs::rename(&new, &exe) {
@@ -470,6 +478,19 @@ async fn update(request: reqwest::RequestBuilder, from: &str) -> Result<(), Stri
     crate::lifecycle::signal(crate::lifecycle::Signal::Alert(format!("A new version of me came from {from}: restarting with it.")));
     crate::lifecycle::signal(crate::lifecycle::Signal::Shutdown);
     Ok(())
+}
+
+/// Whether the program at `path` gets as far as its own help: this PC has every library it needs.
+async fn starts_here(path: &std::path::Path) -> Result<(), String> {
+    let mut cmd = tokio::process::Command::new(path);
+    cmd.arg("--help").stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null()).kill_on_drop(true);
+    crate::shell::hide_console(&mut cmd);
+    match tokio::time::timeout(Duration::from_secs(30), cmd.status()).await {
+        Ok(Ok(status)) if status.success() => Ok(()),
+        Ok(Ok(status)) => Err(format!("it does not start on this PC ({status}), so this version stays")),
+        Ok(Err(e)) => Err(format!("it does not start on this PC ({e}), so this version stays")),
+        Err(_) => Err("it does not start on this PC, so this version stays".into()),
+    }
 }
 
 /// Whether bytes are a program for this PC (a Windows executable here, ELF on Linux).
@@ -608,6 +629,15 @@ mod tests {
         assert!(take("erika", "lap00002").is_empty());
         assert!(runs_here(&[b"MZ".as_slice(), &vec![0u8; 1_000_001]].concat()) == cfg!(windows));
         assert!(!runs_here(b"<html>not found</html>"));
+    }
+
+    /// A release whose program does not run on this PC never takes this one's place.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_new_version_is_tried_before_it_takes_his_place() {
+        assert_eq!(starts_here(std::path::Path::new("/usr/bin/true")).await, Ok(()));
+        assert!(starts_here(std::path::Path::new("/usr/bin/false")).await.is_err());
+        assert!(starts_here(std::path::Path::new("/nowhere/jai")).await.is_err());
     }
 
     /// What another PC does reaches the rules once: online, a game started and ended, gone.

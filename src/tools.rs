@@ -730,7 +730,7 @@ impl ToolContext {
             name if crate::discord_bot::is_tool(name) => Box::pin(crate::discord_bot::run_tool(self, &args)).await,
             name if crate::away_mode::is_tool(name) => Box::pin(crate::away_mode::run_tool(self, &args)).await,
             name if crate::phone_link::is_tool(name) => crate::phone_link::run_tool(self, name, &args).await,
-            name if crate::watch_and_tell::is_tool(name) => Box::pin(crate::watch_and_tell::run_tool(self, &args)).await,
+            name if crate::watch_and_tell::is_tool(name) => Box::pin(crate::watch_and_tell::run(&args)).await,
             name if crate::kit::is_tool(name) => Box::pin(crate::kit::run_tool(self, name, &args)).await,
             name if crate::shadow_memory::is_tool(name) => Box::pin(crate::shadow_memory::run_tool(self, &args)).await,
             name if crate::aegis_server_deck::is_tool(name) => Box::pin(crate::aegis_server_deck::run_tool(self, &args)).await,
@@ -863,10 +863,18 @@ impl ToolContext {
                 }
                 None => Err("open_application needs 'app_name'.".into()),
             },
-            "open_website" => sites::open(&args).await.map(|o| {
-                self.focus.note_site(&o.url);
-                o.summary
-            }),
+            "open_website" => {
+                let mut args = args.clone();
+                // (His school's own address: no list of sites holds it.)
+                if args["platform_or_url"] == "itslearning" {
+                    let own = self.pim.config().read(|s| s.lms.base_url.trim().to_string());
+                    args["platform_or_url"] = json!(if own.is_empty() { "https://www.itslearning.com" } else { &own });
+                }
+                sites::open(&args).await.map(|o| {
+                    self.focus.note_site(&o.url);
+                    o.summary
+                })
+            }
             crate::close_apps::TOOL => crate::close_apps::run(&args).await,
             crate::stop_activity::TOOL => crate::stop_activity::run(&args).await,
             "close_application" => match str_arg(&args, &["app_name", "name", "app", "application"]) {

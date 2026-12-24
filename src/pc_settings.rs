@@ -155,7 +155,9 @@ static QUESTION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^(is|are|wh
 fn said_value(r: &Recipe, s: &str) -> Option<Value> {
     if let Some([_, high, _]) = r.e.range {
         // (Kelvin go by the thousand: the 20 of "20 percent warmer" is no value of such a range.)
-        let n = if high >= 1000.0 { THOUSANDS.captures(s).and_then(|c| format!("{}{}", &c[1], &c[2]).parse::<f64>().ok()) } else { NUMBER.captures(s).and_then(|c| c[1].replace(',', ".").parse::<f64>().ok()) };
+        // ("After five minutes": a number in words counts where the setting's unit follows it.)
+        let spelled = || s.split(' ').zip(s.split(' ').skip(1)).find(|(_, unit)| unit.get(..5).is_some_and(|start| r.e.unit.starts_with(start))).and_then(|(n, _)| crate::reminders::number(n));
+        let n = if high >= 1000.0 { THOUSANDS.captures(s).and_then(|c| format!("{}{}", &c[1], &c[2]).parse::<f64>().ok()) } else { NUMBER.captures(s).and_then(|c| c[1].replace(',', ".").parse::<f64>().ok()).or_else(spelled) };
         if let Some(n) = n {
             let n = if r.e.scale < 1.0 && n <= 1.0 { n / r.e.scale } else { n };
             let n = if r.invert.as_ref().is_some_and(|i| i.is_match(s)) { 100.0 - n } else { n };
@@ -659,6 +661,11 @@ mod tests {
         assert_eq!(value("night light temperature 3 500", "kde", "kitty"), Some(json!(3500.0)));
         assert_eq!(value("make night light 20 percent warmer", "kde", "kitty"), Some(json!("-")));
         assert_eq!(value("make the night light cooler", "kde", "kitty"), Some(json!("+")));
+        // How long the PC is left alone, in figures or in words.
+        assert_eq!(value("lock my screen after five minutes", "kde", "kitty"), Some(json!(5.0)));
+        assert_eq!(value("sperr den bildschirm nach zehn minuten", "kde", "kitty"), Some(json!(10.0)));
+        assert_eq!(value("lock my screen after 15 minutes", "kde", "kitty"), Some(json!(15.0)));
+        assert_eq!(value("make the terminal font one size bigger", "kde", "kitty"), Some(json!("+")));
         // "Don't show" hides.
         assert_eq!(value("dont show the title bars of maximized windows", "kde", "kitty"), Some(json!("hidden")));
         assert_eq!(value("zeig die titelleisten maximierter fenster nicht an", "kde", "kitty"), Some(json!("hidden")));

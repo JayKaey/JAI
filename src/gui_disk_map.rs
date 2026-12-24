@@ -172,7 +172,8 @@ fn summary(snap: &Snapshot) -> String {
         Phase::Idle => {}
     }
     if let Some(d) = snap.drive {
-        lines.push(format!("{}: {} used of {}, {} free", d.letter, size(d.used()), size(d.total), size(d.free)));
+        let letter = if d.letter == '/' { "/".to_string() } else { format!("{}:", d.letter) };
+        lines.push(format!("{letter} {} used of {}, {} free", size(d.used()), size(d.total), size(d.free)));
     }
     if let Some(tree) = snap.tree.as_deref() {
         let at = snap.current();

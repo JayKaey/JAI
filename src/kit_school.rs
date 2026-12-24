@@ -49,7 +49,11 @@ static PACK_TEACH: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"^for {SUBJECT} i (?:need|pack|bring|take) (?P<i>.+)$|^für (?P<s2>[\p{{L}}][\p{{L}} ]{{1,30}}?) (?:brauche|packe|nehme) ich (?P<i2>.+?)(?: mit| ein)?$"))
 });
 static HOMEWORK: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:what|which) homework (?:is left|do i have|have i got|is open)|^(?:show|list) (?:me )?my homework$|^welche hausaufgaben (?:habe ich|hab ich|sind offen|muss ich machen)|^zeig(?:e)? (?:mir )?meine hausaufgaben$")
+    const WHEN: &str = r"(?: (?:left|open|due|to do|(?:for |by )?(?:today|tomorrow|this week|next week|monday|tuesday|wednesday|thursday|friday)))*";
+    const WANN: &str = r"(?: (?:noch|auf|offen|zu machen|(?:für |bis )?(?:heute|morgen|diese woche|nächste woche|montag|dienstag|mittwoch|donnerstag|freitag)))*";
+    re(&format!(
+        r"^(?:what|which) homework (?:is left|do (?:i|we) have|have (?:i|we) got|is open|is there)|^(?:do (?:i|we) have|have (?:i|we) got|did (?:i|we) get|is there|are there|got) (?:any |some |more )?homework{WHEN}$|^(?:any |my )?homework{WHEN}$|^(?:whats|what is|what are) (?:my|the) homework{WHEN}$|^(?:show|list|read|tell|check)(?: me)? (?:my|the) homework{WHEN}$|^welche hausaufgaben (?:habe ich|haben wir|hab ich|sind offen|muss ich machen)|^(?:habe|hab|haben) (?:ich|wir) (?:noch |irgendwelche )?hausaufgaben{WANN}$|^(?:gibt es|sind) (?:noch )?hausaufgaben{WANN}$|^was (?:habe|hab|haben) (?:ich|wir) (?:für hausaufgaben )?(?:für morgen |bis morgen )?auf$|^(?:zeig(?:e)? (?:mir )?)?(?:meine )?hausaufgaben{WANN}$"
+    ))
 });
 static HOMEWORK_TICK: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(
@@ -343,7 +347,8 @@ pub fn week_of(today: NaiveDate, next: bool) -> NaiveDate {
 
 /// Monday to Sunday in one block: each day's exams, homework due, appointments, and the school
 /// days without lessons. (the block, one line to say). `events`: (start, title, all day).
-pub fn week_text(monday: NaiveDate, upcoming: bool, periods: &[Period], tasks: &[Task], done: &[String], events: &[(chrono::NaiveDateTime, String, bool)]) -> (String, String) {
+/// `school`: whether WebUntis answered (what it did not say is not said to be nothing).
+pub fn week_text(monday: NaiveDate, upcoming: bool, periods: &[Period], tasks: &[Task], done: &[String], events: &[(chrono::NaiveDateTime, String, bool)], school: bool) -> (String, String) {
     let (mut exams, mut due, mut dates, mut free_days) = (0, 0, 0, Vec::new());
     let mut lines = Vec::new();
     for offset in 0..7 {
@@ -376,11 +381,15 @@ pub fn week_text(monday: NaiveDate, upcoming: bool, periods: &[Period], tasks: &
     let count = |n: usize, one: &str, many: &str| (n > 0).then(|| format!("{} {}", crate::earth::count_word(n).to_lowercase(), if n == 1 { one } else { many }));
     let parts: Vec<String> = [count(exams, "exam", "exams"), count(due, "piece of homework due", "pieces of homework due"), count(dates, "appointment", "appointments")].into_iter().flatten().collect();
     let mut spoken = match parts.as_slice() {
+        [] if !school => "No appointments, Sir.".to_string(),
         [] => "A quiet week, Sir: no exams, no homework due and no appointments.".to_string(),
         _ => format!("{}, Sir: {}.", if upcoming { "Next week" } else { "This week" }, crate::briefing::join_and(&parts)),
     };
     if !free_days.is_empty() {
         spoken.push_str(&format!(" No lessons on {}.", crate::briefing::join_and(&free_days)));
+    }
+    if !school {
+        spoken.push_str(" WebUntis does not answer, so its exams and homework are not in it.");
     }
     (lines.join("\n"), spoken)
 }
@@ -397,19 +406,27 @@ async fn periods(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> Resul
 
 /// WebUntis's exams and homework, and itslearning's assignments, in a range.
 async fn tasks(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> Result<Vec<Task>, String> {
-    let mut out: Vec<Task> = pim
-        .school_tasks(from, to)
-        .await?
-        .into_iter()
-        .map(|t| Task { id: format!("untis:{}", t.id), exam: t.kind == "exam", date: t.date, start: t.start, subject: t.subject, text: t.text })
-        .collect();
+    match tasks_there(pim, from, to).await {
+        (tasks, None) => Ok(tasks),
+        (_, Some(why)) => Err(why),
+    }
+}
+
+/// What there is of `tasks`, and why WebUntis's part is missing, if it is.
+async fn tasks_there(pim: &crate::pim::Pim, from: NaiveDate, to: NaiveDate) -> (Vec<Task>, Option<String>) {
+    let (untis, why) = match pim.school_tasks(from, to).await {
+        Ok(tasks) => (tasks, None),
+        Err(why) => (Vec::new(), Some(why)),
+    };
+    let mut out: Vec<Task> =
+        untis.into_iter().map(|t| Task { id: format!("untis:{}", t.id), exam: t.kind == "exam", date: t.date, start: t.start, subject: t.subject, text: t.text }).collect();
     if let Ok(updates) = pim.course_updates(None).await {
         out.extend(updates.into_iter().filter(|u| u.kind == "assignment").filter_map(|u| {
             let due = u.due?.date();
             (due >= from && due <= to).then(|| Task { id: format!("lms:{}", u.id), exam: false, date: due, start: None, subject: u.course, text: u.title })
         }));
     }
-    Ok(out)
+    (out, why)
 }
 
 pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
@@ -458,13 +475,16 @@ pub async fn school(ctx: &crate::tools::ToolContext, args: &Value) -> Result<Str
         "week" => {
             let monday = week_of(today, args["next"].as_bool().unwrap_or(false));
             let sunday = monday + Days::days(6);
-            let periods = periods(&ctx.pim, monday, sunday).await.unwrap_or_default();
-            let tasks = tasks(&ctx.pim, monday, sunday).await.unwrap_or_default();
+            let periods = periods(&ctx.pim, monday, sunday).await;
+            let (tasks, why) = tasks_there(&ctx.pim, monday, sunday).await;
+            // (Not set up at all is no failure to tell him about every week.)
+            let school = (periods.is_ok() && why.is_none()) || ctx.pim.config().missing(crate::pim_config::WEBUNTIS).is_some();
+            let periods = periods.unwrap_or_default();
             let done: Vec<String> = crate::kit::list(HOMEWORK_DONE).into_iter().map(|(k, _, _)| k).collect();
             let _ = ctx.pim.schedule(monday, sunday).await;
             let (from, to) = (monday.and_hms_opt(0, 0, 0).ok_or("bad day")?, (sunday + Days::days(1)).and_hms_opt(0, 0, 0).ok_or("bad day")?);
             let events: Vec<(chrono::NaiveDateTime, String, bool)> = ctx.pim.calendar().events_between(from, to).into_iter().map(|e| (e.start, e.title, e.all_day)).collect();
-            let (text, spoken) = week_text(monday, monday > today, &periods, &tasks, &done, &events);
+            let (text, spoken) = week_text(monday, monday > today, &periods, &tasks, &done, &events, school);
             crate::kit::show_text("week_ahead", &format!("WEEK // {} – {}", monday.format("%d.%m."), sunday.format("%d.%m.")), &text, [440.0, 520.0]);
             Ok(say(&spoken, &spoken))
         }
@@ -521,6 +541,13 @@ mod tests {
             ("for pe i need my sports kit", json!({"action": "teach_pack", "subject": "sports", "items": "my sports kit"})),
             ("für chemie brauche ich meinen kittel", json!({"action": "teach_pack", "subject": "chemistry", "items": "meinen kittel"})),
             ("what homework is left", json!({"action": "homework"})),
+            ("What homework do I have for tomorrow?", json!({"action": "homework"})),
+            ("do I have any homework left?", json!({"action": "homework"})),
+            ("did we get homework", json!({"action": "homework"})),
+            ("What's my homework?", json!({"action": "homework"})),
+            ("habe ich noch Hausaufgaben auf?", json!({"action": "homework"})),
+            ("was hab ich für morgen auf", json!({"action": "homework"})),
+            ("Hausaufgaben", json!({"action": "homework"})),
             ("maths homework done", json!({"action": "homework_done", "subject": "mathematics"})),
             ("mathe hausaufgaben erledigt", json!({"action": "homework_done", "subject": "mathematics"})),
             ("ich habe die physik hausaufgaben gemacht", json!({"action": "homework_done", "subject": "physics"})),
@@ -535,7 +562,7 @@ mod tests {
         ] {
             assert_eq!(school_command(&crate::intents::normalize_phrase(said)), Some(want.clone()), "{said}");
         }
-        for not in ["what do i need", "the homework of the dog", "for you i need nothing", "my week was long", "what a week"] {
+        for not in ["what do i need", "the homework of the dog", "for you i need nothing", "my week was long", "what a week", "i have to do my homework", "help me with my homework", "remind me to do my homework", "start homework mode"] {
             assert_eq!(school_command(&crate::intents::normalize_phrase(not)), None, "{not}");
         }
     }
@@ -562,17 +589,20 @@ mod tests {
             (d(20).and_hms_opt(9, 0, 0).unwrap(), "Call".to_string(), false),
             (d(21).and_hms_opt(0, 0, 0).unwrap(), "Trip".to_string(), true),
         ];
-        let (text, spoken) = week_text(d(16), false, &periods, &tasks, &["done".to_string()], &events);
+        let (text, spoken) = week_text(d(16), false, &periods, &tasks, &["done".to_string()], &events, true);
         assert_eq!(
             text,
             "Mon 16.11.\nTue 17.11.\n    EXAM  Physics (lesson 2)\nWed 18.11.\n    no lessons\nThu 19.11.\n    DUE   Mathematics: p. 42\nFri 20.11.\n    09:00  Call\n    15:30  Dentist\nSat 21.11.\n    all day  Trip\nSun 22.11."
         );
         assert_eq!(spoken, "This week, Sir: one exam, one piece of homework due and three appointments. No lessons on Wednesday.");
         assert_eq!(text.lines().count(), 13, "seven days, one row each item; it fits the 520 px block");
-        let (quiet, said) = week_text(d(23), true, &periods, &tasks, &[], &[]);
+        let (quiet, said) = week_text(d(23), true, &periods, &tasks, &[], &[], true);
         assert!(quiet.lines().all(|l| !l.starts_with(' ') || l.contains("DUE")), "{quiet}");
         assert_eq!(said, "Next week, Sir: one piece of homework due.");
-        assert_eq!(week_text(d(30), false, &[], &[], &[], &[]).1, "A quiet week, Sir: no exams, no homework due and no appointments.");
+        assert_eq!(week_text(d(30), false, &[], &[], &[], &[], true).1, "A quiet week, Sir: no exams, no homework due and no appointments.");
+        // WebUntis silent: nothing is claimed of it.
+        let unread = week_text(d(30), false, &[], &[], &[], &[], false).1;
+        assert!(unread.starts_with("No appointments, Sir.") && unread.contains("WebUntis does not answer"), "{unread}");
     }
 
     #[test]

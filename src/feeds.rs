@@ -220,21 +220,27 @@ async fn add(url: &str, name: &str) -> Result<String, String> {
     Ok(say(&line, &line))
 }
 
+/// The ids that count as told: every one the feed holds `now` (it may hold more than `KEPT_IDS`:
+/// one left out would be news again), then those it held before.
+fn kept_ids(now: Vec<String>, seen: Vec<String>) -> Vec<String> {
+    let most = KEPT_IDS.max(now.len());
+    let before: Vec<String> = seen.into_iter().filter(|id| !now.contains(id)).collect();
+    now.into_iter().chain(before).take(most).collect()
+}
+
 /// Reads every watched feed once: (name, new items) for those that have something new.
 async fn check() -> Vec<(String, Vec<Item>)> {
     let mut news = Vec::new();
     for (url, mut feed) in stored() {
         let Ok(xml) = get(&url).await else { continue };
         let items = parse(&xml);
-        let mut seen: Vec<String> = feed["seen"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let seen: Vec<String> = feed["seen"].as_array().into_iter().flatten().filter_map(|v| v.as_str().map(str::to_string)).collect();
+        let now: Vec<String> = items.iter().map(|i| i.id.clone()).collect();
         let fresh: Vec<Item> = items.into_iter().filter(|i| !seen.contains(&i.id)).collect();
         if fresh.is_empty() {
             continue;
         }
-        let mut ids: Vec<String> = fresh.iter().map(|i| i.id.clone()).collect();
-        ids.append(&mut seen);
-        ids.truncate(KEPT_IDS);
-        feed["seen"] = json!(ids);
+        feed["seen"] = json!(kept_ids(now, seen));
         let _ = crate::kit::put(KIND, &url, &feed);
         news.push((feed["name"].as_str().unwrap_or("a feed").to_string(), fresh));
     }
@@ -271,6 +277,15 @@ pub fn start(tools: crate::tools::ToolContext, stop: tokio_util::sync::Cancellat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_long_feed_tells_each_entry_once() {
+        let ids = |of: std::ops::Range<usize>| -> Vec<String> { of.map(|n| n.to_string()).collect() };
+        let kept = kept_ids(ids(0..500), ids(1..500));
+        assert!(kept.len() == 500 && ids(0..500).iter().all(|id| kept.contains(id)));
+        let kept = kept_ids(ids(100..110), ids(0..300));
+        assert!(kept.len() == KEPT_IDS && kept[..10] == ids(100..110)[..] && kept[10] == "0");
+    }
 
     const ATOM: &str = r#"<?xml version="1.0" encoding="UTF-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom"><id>tag:github.com,2008:https://github.com/Musterfirma/tool/releases</id>

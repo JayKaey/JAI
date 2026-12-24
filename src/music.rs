@@ -2547,8 +2547,14 @@ pub async fn is_playing() -> bool {
     all.iter().any(|s| s.playing && (player(s) || !all.iter().any(player)))
 }
 
+/// What plays now: for a song the music player's, for a film whatever else plays; else the other.
+pub(crate) async fn playing_now(song: bool) -> Option<NowPlaying> {
+    let all: Vec<NowPlaying> = sessions().await.into_iter().filter(|s| s.playing && !s.title.trim().is_empty()).collect();
+    all.iter().find(|s| crate::music_lyrics::is_music_player(&s.app) == song).or(all.first()).cloned()
+}
+
 /// The media session of one player.
-async fn session_of(app: &str) -> Option<NowPlaying> {
+pub(crate) async fn session_of(app: &str) -> Option<NowPlaying> {
     let app = app.to_lowercase();
     sessions().await.into_iter().find(|s| s.app.to_lowercase().contains(&app))
 }

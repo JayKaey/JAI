@@ -467,8 +467,10 @@ async fn wikipedia_summary(query: &str) -> Option<String> {
     if topic.is_empty() || topic.split_whitespace().count() > 8 {
         return None;
     }
+    // ("Who was …" is English, whatever "was" is in German.)
     let german = lower.chars().any(|c| matches!(c, 'ä' | 'ö' | 'ü' | 'ß'))
-        || ["wer ", "was ", "wie ", "der ", "die ", "das "].iter().any(|w| lower.contains(w));
+        || ["wer ", "was ist ", "was war ", "was sind ", "wie "].iter().any(|w| lower.starts_with(w))
+        || crate::brain::looks_german(&lower);
     let langs = if german { ["de", "en"] } else { ["en", "de"] };
 
     if topic.split_whitespace().count() <= 5 {
@@ -641,9 +643,16 @@ fn decode_ddg_link(raw: &str) -> String {
 
 // --------------------------------------------------------------------------- weather ----
 
-static WEATHER_WORDS: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"\b(?:weather|wetter|forecast|vorhersage|temperature|temperatur|rain|raining|regen|regnet|snow|schnee|sunny|sonnig|grad draußen|degrees outside)\b")
-        .expect("valid weather regex")
+static WEATHER_WORDS: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"\b(?:weather|wetter|forecast|vorhersage|grad draußen|degrees outside)\b").expect("valid weather regex"));
+/// Rain, snow and the like are the weather's only where the question is about now or outside:
+/// not Jon Snow, "Purple Rain" or the temperature water boils at.
+static WEATHER_SIGNS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"\b(?:temperature|temperatur|rain|raining|regen|regnet|snow|snowing|schnee|schneit|sunny|sonnig)\b").expect("valid weather sign regex")
+});
+static WEATHER_ASKED: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:is it|will it|is there|wird es|ist es|gibt es|regnet es|schneit es)\b|\b(?:today|tonight|tomorrow|right now|this week|weekend|outside|outdoors|heute|morgen|jetzt|gerade|draußen|wochenende)\b|\btemperature? (?:in|at) ")
+        .expect("valid weather question regex")
 });
 static WEATHER_PLACE: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b(?:in|for|at|bei|für|fuer|around|near)\s+([\p{L}0-9][\p{L}0-9 .,'\-]{1,48}?)(?:\s+(?:today|tomorrow|tonight|now|right now|this week|heute|morgen|jetzt|gerade|diese woche|aktuell))*\s*$")
@@ -653,7 +662,7 @@ static WEATHER_PLACE: LazyLock<Regex> = LazyLock::new(|| {
 /// The place a weather question is about; "" means "where Sir is" (wttr.in uses the IP).
 fn weather_location(query: &str) -> Option<String> {
     let lower = query.to_lowercase();
-    if !WEATHER_WORDS.is_match(&lower) {
+    if !(WEATHER_WORDS.is_match(&lower) || (WEATHER_SIGNS.is_match(&lower) && WEATHER_ASKED.is_match(&lower))) {
         return None;
     }
     let trimmed = lower.trim_end_matches(['?', '.', '!']).trim().to_string();
@@ -930,6 +939,12 @@ mod tests {
         assert_eq!(weather_location("what's the weather at my current location").as_deref(), Some(""));
         assert_eq!(weather_location("Weather forecast").as_deref(), Some(""));
         assert_eq!(weather_location("Who is the chancellor of Germany"), None);
+        assert_eq!(weather_location("Will it rain in London?").as_deref(), Some("london"));
+        assert_eq!(weather_location("regnet es morgen in Hamburg").as_deref(), Some("hamburg"));
+        assert_eq!(weather_location("temperature in Berlin").as_deref(), Some("berlin"));
+        for other in ["boiling temperature of water in fahrenheit", "who is Jon Snow", "who wrote Purple Rain"] {
+            assert_eq!(weather_location(other), None, "{other}");
+        }
     }
 
     #[test]

@@ -313,21 +313,7 @@ impl CalendarStore {
         if let Some(exact) = all.iter().find(|e| e.uid.to_lowercase() == q) {
             return vec![exact.clone()];
         }
-        let words: Vec<&str> = q.split_whitespace().filter(|w| w.len() > 2).collect();
-        let mut hits: Vec<(usize, CalEvent)> = all
-            .into_iter()
-            .filter_map(|e| {
-                let t = e.title.to_lowercase();
-                let score = if t == q {
-                    100
-                } else if t.contains(&q) || q.contains(&t) {
-                    50
-                } else {
-                    words.iter().filter(|w| t.contains(**w)).count() * 10
-                };
-                (score > 0).then_some((score, e))
-            })
-            .collect();
+        let mut hits: Vec<(usize, CalEvent)> = all.into_iter().map(|e| (title_fit(&e.title.to_lowercase(), &q), e)).filter(|(fit, _)| *fit > 0).collect();
         // Best match first; among equals the next upcoming one.
         hits.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| (a.1.end < now).cmp(&(b.1.end < now))).then_with(|| a.1.start.cmp(&b.1.start)));
         hits.into_iter().map(|(_, e)| e).collect()
@@ -1426,9 +1412,52 @@ fn rewrite_event(ics: &str, ev: &CalEvent) -> Option<String> {
     done.then(|| out.iter().map(|l| fold(l)).collect::<Vec<_>>().join("\r\n") + "\r\n")
 }
 
+/// How well an event's title fits what Sir called it (both in small letters): 100 the same, 50
+/// one holds the other, 10 for each word of his that begins one of its, 0 not at all. By whole
+/// words: "party" is no "Art", and "the" is in every "Mathe".
+fn title_fit(title: &str, said: &str) -> usize {
+    const IDLE: &[&str] = &[
+        "the", "and", "with", "for", "from", "event", "entry", "appointment", "meeting", "der", "die", "das", "den", "dem", "und", "mit", "mein", "meine", "meinen", "termin", "eintrag",
+    ];
+    let edge = |c: Option<char>| c.is_none_or(|c| !c.is_alphanumeric());
+    let edges = |whole: &str, part: &str| -> Vec<(bool, bool)> {
+        whole.match_indices(part).map(|(at, _)| (edge(whole[..at].chars().next_back()), edge(whole[at + part.len()..].chars().next()))).collect()
+    };
+    if title.is_empty() || said.is_empty() {
+        return 0;
+    }
+    if title == said {
+        return 100;
+    }
+    // (His word may be half of a German one: "Zahnarzt", "Zahnarzttermin".)
+    if edges(title, said).iter().any(|(begins, ends)| *begins || *ends) || edges(said, title).contains(&(true, true)) {
+        return 50;
+    }
+    said.split(|c: char| !c.is_alphanumeric()).filter(|w| w.chars().count() > 2 && !IDLE.contains(w) && edges(title, w).iter().any(|(begins, _)| *begins)).count() * 10
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_entry_is_found_by_its_whole_words() {
+        for (title, said, fit) in [
+            ("dentist", "dentist", 100),
+            ("zahnarzttermin", "zahnarzt", 50),
+            ("elternabend", "abend", 50),
+            ("dentist", "the dentist appointment", 50),
+            ("lunch with tom", "meeting with tom", 10),
+            ("mathearbeit", "mathe klausur", 10),
+            ("art", "party", 0),
+            ("party", "art", 0),
+            ("mathe exam", "the dentist", 0),
+            ("meeting with sarah", "meeting with tom", 0),
+            ("", "party", 0),
+        ] {
+            assert_eq!(title_fit(title, said), fit, "'{said}' for '{title}'");
+        }
+    }
 
     fn dt(s: &str) -> NaiveDateTime {
         NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap()

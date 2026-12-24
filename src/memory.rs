@@ -429,7 +429,15 @@ impl MemoryManager {
         let victims = match exact {
             Some(entry) => vec![entry],
             None => {
-                let candidates = self.recall(Some(target), None, 5)?;
+                // (Only one that holds all he named: "my dog's name" is not his sister's.)
+                const IDLE: &[&str] = &["forget", "delete", "remove", "erase", "vergiss", "lösche", "lösch", "where", "when", "which", "how", "wo", "wann", "anymore", "not", "nicht", "mehr", "dass", "his", "her", "am", "im"];
+                let terms: Vec<String> = search_terms(target).into_iter().filter(|t| !IDLE.contains(&t.as_str())).collect();
+                let mut candidates = self.recall(Some(target), None, 50)?;
+                candidates.retain(|m| {
+                    let words = search_words(&format!("{} {}", m.key, m.value));
+                    terms.iter().all(|t| words.iter().any(|w| w.trim_end_matches('s') == t.trim_end_matches('s') || (t.chars().count() >= 4 && w.starts_with(t.as_str()))))
+                });
+                candidates.truncate(5);
                 match candidates.len() {
                     0 => return Ok(DeleteOutcome::NotFound),
                     1 => candidates,
@@ -596,13 +604,15 @@ pub fn conversation_tool_definition() -> Value {
     }})
 }
 
+/// The words of a text, in small letters, as they are searched for.
+fn search_words(text: &str) -> Vec<String> {
+    text.split(|c: char| !c.is_alphanumeric()).map(|t| t.to_lowercase()).filter(|t| t.chars().count() >= 2).collect()
+}
+
 /// Lower-cased alphanumeric search terms without stopwords (safe to quote inside FTS5).
 fn search_terms(query: &str) -> Vec<String> {
-    let mut terms: Vec<String> = query
-        .split(|c: char| !c.is_alphanumeric())
-        .map(|t| t.to_lowercase())
-        .filter(|t| t.chars().count() >= 2 && !STOPWORDS.contains(&t.as_str()))
-        .collect();
+    let mut terms = search_words(query);
+    terms.retain(|t| !STOPWORDS.contains(&t.as_str()));
     terms.dedup();
     terms.truncate(12);
     terms
@@ -718,6 +728,12 @@ mod tests {
         }
         // "sir" appears in several memories → must not mass-delete.
         assert!(matches!(mem.delete("sir").unwrap(), DeleteOutcome::Ambiguous(_)));
+        // What was never stored takes nothing else with it.
+        mem.remember_fact("sister_name", "Sir's sister is called Erika, a teacher.", None, None).unwrap();
+        for never in ["my dog's name", "forget the name of my dog", "tea"] {
+            assert!(matches!(mem.delete(never).unwrap(), DeleteOutcome::NotFound), "{never}");
+        }
+        assert!(matches!(mem.delete("forget my sister's name").unwrap(), DeleteOutcome::Deleted(v) if v[0].key == "sister_name"));
 
         mem.log_turn("user", "JAI, what is the boiling point of tungsten?");
         mem.log_turn("assistant", "Tungsten boils at about 5,900 degrees Celsius, Sir.");

@@ -489,6 +489,17 @@ static TIME: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"\b(\d{1,2})(?:[:.h](\d{2})|(h))?\s*(a\.?m\.?|p\.?m\.?|uhr|o'?clock)?(?:\b|$)").expect("valid time regex")
 });
 
+/// The words in `lower` that name a day with its month ("march 3rd", "3 march 2027").
+pub(crate) fn named_date(lower: &str, today: NaiveDate) -> Option<String> {
+    NAMED_DATE.find_iter(lower).map(|m| m.as_str()).find(|date| parse_day(date, today).is_some()).map(str::to_string)
+}
+
+/// The year a date said without one means: this one, or the next once it is two months past.
+fn year_of(today: NaiveDate, month: u32, day: u32) -> Option<i32> {
+    let this_year = NaiveDate::from_ymd_opt(today.year(), month, day)?;
+    Some(if this_year < today - ChronoDuration::days(60) { today.year() + 1 } else { today.year() })
+}
+
 /// One day: relative words, weekdays (EN/DE), ISO, "22.10.(2026)", "22 October", "Oct 22".
 pub fn parse_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
     let t = text.trim().to_lowercase();
@@ -526,7 +537,10 @@ pub fn parse_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
             _ => ("", ""),
         };
         if let (Ok(d), Some(m)) = (day.parse::<u32>(), month_named(month)) {
-            let year = c.get(5).and_then(|y| y.as_str().parse().ok()).unwrap_or(today.year());
+            let year = match c.get(5).and_then(|y| y.as_str().parse().ok()) {
+                Some(year) => year,
+                None => year_of(today, m, d)?,
+            };
             return NaiveDate::from_ymd_opt(year, m, d);
         }
     }
@@ -536,10 +550,7 @@ pub fn parse_day(text: &str, today: NaiveDate) -> Option<NaiveDate> {
         let year = match c.get(3).map(|y| y.as_str()) {
             Some(y) if y.len() == 2 => 2000 + y.parse::<i32>().ok()?,
             Some(y) => y.parse().ok()?,
-            None => {
-                let this_year = NaiveDate::from_ymd_opt(today.year(), m, d)?;
-                if this_year < today - ChronoDuration::days(60) { today.year() + 1 } else { today.year() }
-            }
+            None => year_of(today, m, d)?,
         };
         return NaiveDate::from_ymd_opt(year, m, d);
     }
@@ -563,14 +574,15 @@ pub fn parse_range(text: Option<&str>, today: NaiveDate) -> DateRange {
     if t.is_empty() {
         return DateRange::day(today, today);
     }
+    if ["weekend", "wochenende"].iter().any(|w| t.contains(w)) {
+        let next = ["next", "nächst", "naechst"].iter().any(|w| t.contains(w));
+        let sat = monday + ChronoDuration::days(if next { 12 } else { 5 });
+        let label = if next { "next weekend" } else { "this weekend" };
+        return DateRange { from: today.max(sat), to: sat + ChronoDuration::days(1), label: label.into() };
+    }
     if ["next week", "nächste woche", "naechste woche", "kommende woche", "following week"].iter().any(|w| t.contains(w)) {
         let from = monday + ChronoDuration::days(7);
         return DateRange { from, to: from + ChronoDuration::days(6), label: "next week".into() };
-    }
-    if ["weekend", "wochenende"].iter().any(|w| t.contains(w)) {
-        let sat = monday + ChronoDuration::days(5);
-        let from = if today > sat { today } else { sat };
-        return DateRange { from, to: monday + ChronoDuration::days(6), label: "this weekend".into() };
     }
     if ["this week", "the week", "current week", "diese woche", "der woche", "rest of the week"].iter().any(|w| t.contains(w)) || t == "week" || t == "woche" {
         return DateRange { from: today, to: monday + ChronoDuration::days(6), label: "the rest of this week".into() };
@@ -632,6 +644,7 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
     };
     let mut time = None;
     let mut rest_words = rest.clone();
+    let has = |words: &[&str]| words.iter().any(|w| rest.contains(w));
     for c in TIME.captures_iter(&rest) {
         let explicit = c.get(2).is_some() || c.get(3).is_some() || c.get(4).is_some();
         let bare = rest.split_whitespace().any(|w| matches!(w, "at" | "um" | "gegen" | "ab" | "from")) || rest.trim() == &c[0];
@@ -645,7 +658,10 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
             h += 12;
         } else if suffix.starts_with('a') && h == 12 {
             h = 0;
-        } else if (1..6).contains(&h) && !c[1].starts_with('0') && !suffix.starts_with('a') && !["morning", "früh", "nacht", "night"].iter().any(|w| rest.contains(w)) {
+        } else if !c[1].starts_with('0') && !suffix.starts_with('a') && ((5..12).contains(&h) && has(&["tonight", "evening", "abend", "afternoon", "nachmittag"]) || (8..12).contains(&h) && has(&["night", "nacht"])) {
+            // ("Tonight at 8", "Friday night at 9".)
+            h += 12;
+        } else if (1..6).contains(&h) && !c[1].starts_with('0') && !suffix.starts_with('a') && !has(&["morning", "früh", "nacht", "night"]) {
             // ("The dentist at 3": nobody means the night.)
             h += 12;
         }
@@ -655,7 +671,6 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
             break;
         }
     }
-    let has = |words: &[&str]| words.iter().any(|w| rest.contains(w));
     let named = if has(&["noon", "mittag"]) && !has(&["afternoon", "nachmittag"]) {
         NaiveTime::from_hms_opt(12, 0, 0)
     } else if has(&["midnight", "mitternacht"]) {
@@ -1197,6 +1212,15 @@ mod tests {
         let span = parse_range(Some("2026-10-22 to 2026-10-24"), today);
         assert_eq!((span.from, span.to), (d("2026-10-22"), d("2026-10-24")));
         assert_eq!(parse_range(None, today).label, "today");
+        for (said, from, to) in [("weekend", "2026-10-24", "2026-10-25"), ("this weekend", "2026-10-24", "2026-10-25"), ("next weekend", "2026-10-31", "2026-11-01")] {
+            let range = parse_range(Some(said), today);
+            assert_eq!((range.from, range.to), (d(from), d(to)), "{said}");
+        }
+        // A date without its year is the one to come.
+        assert_eq!(parse_day("march 3rd", today), Some(d("2027-03-03")));
+        assert_eq!(parse_day("3 october", today), Some(d("2026-10-03")));
+        assert_eq!(named_date("what do i have on 3 march", today).as_deref(), Some("3 march"));
+        assert_eq!(named_date("the next 3 days", today), None);
     }
 
     #[test]
@@ -1207,6 +1231,9 @@ mod tests {
         assert_eq!(at("tomorrow 3pm"), Some(("2026-10-22 15:00".into(), true)));
         for (said, want) in [("tomorrow at 3", "15:00"), ("tomorrow at 5:30", "17:30"), ("tomorrow at 7", "07:00"), ("tomorrow at 03:00", "03:00"), ("tomorrow at 3 am", "03:00"), ("tomorrow at 4 in the morning", "04:00")] {
             assert_eq!(at(said), Some((format!("2026-10-22 {want}"), true)), "{said}");
+        }
+        for (said, want) in [("tonight at 8", "2026-10-21 20:00"), ("tonight at 5", "2026-10-21 17:00"), ("this evening at 7", "2026-10-21 19:00"), ("heute abend um 8", "2026-10-21 20:00"), ("friday night at 9", "2026-10-23 21:00"), ("tomorrow morning at 8", "2026-10-22 08:00"), ("tonight at 20:30", "2026-10-21 20:30")] {
+            assert_eq!(at(said), Some((want.into(), true)), "{said}");
         }
         assert_eq!(at("Friday at 14:30"), Some(("2026-10-23 14:30".into(), true)));
         assert_eq!(at("24.10. 9 Uhr"), Some(("2026-10-24 09:00".into(), true)));

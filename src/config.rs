@@ -756,8 +756,10 @@ impl JaiConfig {
     /// The (possibly migrated) result is written back so the file always reflects reality.
     pub fn load() -> Self {
         let path = Path::new(CONFIG_FILE);
-        let mut cfg = match fs::read_to_string(path) {
-            Ok(raw) => match serde_json::from_str::<JaiConfig>(&raw) {
+        let mut readable = true;
+        // (Read as bytes: a file an editor saved in another encoding is a broken one, not none.)
+        let mut cfg = match fs::read(path) {
+            Ok(raw) => match serde_json::from_slice::<JaiConfig>(raw.strip_prefix(b"\xEF\xBB\xBF").unwrap_or(&raw)) {
                 Ok(cfg) => cfg,
                 Err(e) => {
                     let backup = format!("backups/{CONFIG_FILE}.broken");
@@ -766,8 +768,13 @@ impl JaiConfig {
                     Self::default()
                 }
             },
-            Err(_) => {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
                 info!("No {CONFIG_FILE} found, creating one with defaults.");
+                Self::default()
+            }
+            Err(e) => {
+                error!("{CONFIG_FILE} cannot be read ({e}): it is left as it is, and he runs on the defaults.");
+                readable = false;
                 Self::default()
             }
         };
@@ -782,8 +789,10 @@ impl JaiConfig {
         }
         cfg.migrate();
         cfg.sanitize();
-        if let Err(e) = cfg.save() {
-            warn!("Could not write {CONFIG_FILE}: {e}");
+        if readable {
+            if let Err(e) = cfg.save() {
+                warn!("Could not write {CONFIG_FILE}: {e}");
+            }
         }
         cfg
     }

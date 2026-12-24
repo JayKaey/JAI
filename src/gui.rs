@@ -10730,7 +10730,7 @@ impl HudApp {
             sections.push(("TIMERS", timers));
         }
         // The orders he was told to carry out later ("play music in one minute").
-        let planned: Vec<String> = crate::later::planned().into_iter().take(3).map(|(due, order)| format!("{}  {}", due.format("%H:%M"), order)).collect();
+        let planned: Vec<String> = crate::later::lines(3);
         if !planned.is_empty() {
             sections.push(("PLANNED", planned));
         }

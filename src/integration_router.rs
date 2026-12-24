@@ -77,14 +77,18 @@ pub fn day_phrase(text: &str) -> Option<String> {
         (" day after tomorrow", "day after tomorrow"),
         (" übermorgen", "day after tomorrow"),
         (" uebermorgen", "day after tomorrow"),
+        // (The weekends first: "this weekend" holds "this week".)
+        (" next weekend", "next weekend"),
+        (" nächstes wochenende", "next weekend"),
+        (" nächsten wochenende", "next weekend"),
+        (" weekend", "weekend"),
+        (" wochenende", "weekend"),
         (" next week", "next week"),
         (" nächste woche", "next week"),
         (" naechste woche", "next week"),
         (" this week", "this week"),
         (" diese woche", "this week"),
         (" the week", "this week"),
-        (" weekend", "weekend"),
-        (" wochenende", "weekend"),
         (" tomorrow", "tomorrow"),
         (" tmrw", "tomorrow"),
         (" tommorow", "tomorrow"),
@@ -102,6 +106,10 @@ pub fn day_phrase(text: &str) -> Option<String> {
         return Some("tomorrow".into());
     }
     let today = Local::now().date_naive();
+    // ("March 3rd", "3. März": its month belongs to it.)
+    if let Some(date) = crate::pim::named_date(&lower, today) {
+        return Some(date);
+    }
     for w in words(text) {
         if crate::pim::parse_day(&w, today).is_some() && w.chars().any(|c| c.is_alphabetic() || c == '.' || c == '-') && w.len() >= 3 {
             // "next Friday": keep the "next".
@@ -327,8 +335,16 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
 
     // ---- itslearning ----
-    let lms = has_phrase(&lower, &["itslearning", "its learning", "it's learning"]) || fuzzy_has(&ws, &["homework", "hausaufgaben", "assignments", "worksheets", "arbeitsblätter"]);
-    if lms && (asks || ws.len() <= 4) && !has_phrase(&lower, &["summar", "zusammenfass"]) {
+    static OPEN_IT: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?:open|launch|go to|öffne|geh auf|geh zu) (?:up )?(?:the |my |mein )?its ?learning(?: (?:website|web page|page|site|portal|seite))?$"));
+    if OPEN_IT.is_match(&crate::intents::normalize_phrase(text)) {
+        return route("open_website", json!({"platform_or_url": "itslearning", "action_type": "direct_url"}), Mode::Act);
+    }
+    // (Homework by that word is `kit_school`'s, WebUntis's with it: "I have to do my homework" and
+    // "music while I do my homework" ask for nothing.)
+    static HANDED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"^(?:(?:please|can you|could you) )?(?:what|which|is|are|any|do (?:i|we) have|have (?:i|we)|did (?:i|we|they) |show|check|list|read|tell me|give me|get me|how m|when|new|my |was|welche|wann|gibt|hab|zeig|sag mir|lies|prüf|neue|meine )|^\S+$"));
+    let lms = has_phrase(&lower, &["itslearning", "its learning", "it's learning"]) && (asks || ws.len() <= 4)
+        || fuzzy_has(&ws, &["assignments", "worksheets", "arbeitsblätter"]) && HANDED.is_match(&crate::intents::normalize_phrase(text));
+    if lms && !has_phrase(&lower, &["summar", "zusammenfass"]) {
         return route("check_course_updates", json!({}), Mode::Phrase);
     }
     None
@@ -559,6 +575,36 @@ mod tests {
         assert_eq!(route_text("are any classes cancelled tomorrow").unwrap().args["only_cancellations"], true);
         assert_eq!(route_text("do i have any exams in my classes coming up?").unwrap().args["only_exams"], true);
         assert_eq!(tool("When do I need to leave for school tomorrow?"), None, "commute, not the timetable");
+    }
+
+    /// Homework is asked for at `kit_school`; to have some, to do it or to need music for it asks
+    /// for nothing. His school's page is a page.
+    #[test]
+    fn homework_and_itslearning_are_no_magic_words() {
+        for said in ["I have to do my homework", "play some music while I do my homework", "help me with my homework", "remind me to do my homework", "what homework do I have?", "I have to finish my assignments", "let me do my homework"] {
+            assert_eq!(tool(said), None, "{said}");
+        }
+        for said in ["any new assignments?", "what assignments do I have", "what's new on itslearning", "check itslearning"] {
+            assert_eq!(tool(said), Some("check_course_updates"), "{said}");
+        }
+        for said in ["Open itslearning.", "open my itslearning page", "öffne itslearning"] {
+            assert_eq!(tool(said), Some("open_website"), "{said}");
+        }
+    }
+
+    #[test]
+    fn the_day_a_question_is_about() {
+        for (said, day) in [
+            ("what's in my calendar this weekend?", "weekend"),
+            ("anything on the weekend", "weekend"),
+            ("was habe ich nächstes Wochenende vor", "next weekend"),
+            ("my calendar for next week", "next week"),
+            ("what's planned for the week", "this week"),
+            ("what's on my calendar on March 3rd?", "march 3rd"),
+            ("what do I have on 3 March", "3 march"),
+        ] {
+            assert_eq!(day_phrase(said).as_deref(), Some(day), "{said}");
+        }
     }
 
     #[test]

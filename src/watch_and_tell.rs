@@ -1,22 +1,31 @@
 //! "Tell me when …": JAI keeps an eye on something and speaks up once it happens.
 //!
-//! * download: the browser download running in the Downloads folder finishes (Chrome and Edge
-//!   `.crdownload`, Firefox `.part`, Safari `.download`, Opera `.opdownload`, `.partial`).
+//! * download: what is downloading finishes: the browser's in the Downloads folder (Chrome and
+//!   Edge `.crdownload`, Firefox `.part`, Safari `.download`, Opera `.opdownload`, `.partial`) and
+//!   Steam's; with a target, that Steam game.
 //! * closes / starts: an application exits ("tell me when Blender is done": a render, an export,
-//!   a game's update) or starts.
+//!   a game's update) or starts; work: the build or the installation that runs.
 //! * online: a website answers again ("tell me when GitHub is back up").
+//! * over: the song or film that plays ends; played: he has closed his game.
 //!
 //! A watch speaks once and ends (eight at a time, twelve hours at most). While Sir is away its
 //! line also reaches his phone (`away_mode` relays every alert). Watching only reads: the folder,
 //! the process list, one request to the site every 30 seconds.
+//!
+//! An order can wait for the same things ("when the download is done, shut down the PC"): `later`
+//! reads the sentence with `happening`, keeps the order, and carries it out once the watch says
+//! that it has `happened`.
 
 use crate::crash_guard::lock;
-use crate::tools::{str_arg, ToolContext};
+use crate::kit_games::{self, Game};
+use crate::music::NowPlaying;
+use crate::pattern::{re, Regex};
+use crate::tools::str_arg;
 use serde_json::{json, Value};
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::Mutex;
+use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant, SystemTime};
 use tokio_util::sync::CancellationToken;
 use tracing::info;
@@ -24,18 +33,22 @@ use tracing::info;
 pub const TOOL: &str = "watch_and_tell";
 const MAX_WATCHES: usize = 8;
 const MAX_AGE: Duration = Duration::from_secs(12 * 3600);
+/// … and one an order waits for: as long as an order may lie ahead (`later`).
+const MAX_AGE_OF_ORDERS: Duration = Duration::from_secs(7 * 86_400);
 const PARTIAL: &[&str] = &[".crdownload", ".part", ".partial", ".download", ".opdownload"];
 const ONLINE_EVERY: Duration = Duration::from_secs(30);
+/// How often everything watched is looked at.
+const LOOK_EVERY: Duration = Duration::from_secs(3);
 /// A partial file untouched this long is not downloading (stalled, or a leftover).
 const STALE: Duration = Duration::from_secs(10 * 60);
 
 /// What people call an application → its process ("OBS" → obs64.exe).
 const ALIASES: &[(&str, &str)] = &[
-    ("obs", "obs64"),
-    ("obsstudio", "obs64"),
+    ("obs", if cfg!(windows) { "obs64" } else { "obs" }),
+    ("obsstudio", if cfg!(windows) { "obs64" } else { "obs" }),
     ("word", "winword"),
     ("powerpoint", "powerpnt"),
-    ("minecraft", "javaw"),
+    ("minecraft", if cfg!(windows) { "javaw" } else { "java" }),
     ("vscode", "code"),
     ("visualstudiocode", "code"),
     ("visualstudio", "devenv"),
@@ -51,21 +64,49 @@ const ALIASES: &[(&str, &str)] = &[
 
 #[derive(Debug, Clone, PartialEq)]
 enum Kind {
-    /// The partial files seen when the watch began.
-    Download { dir: PathBuf, waiting: HashSet<PathBuf>, since: SystemTime },
+    /// The partial files seen when the watch began, and the games Steam was fetching.
+    Download { dir: PathBuf, waiting: HashSet<PathBuf>, since: SystemTime, games: Vec<Game> },
+    /// One game of Steam's.
+    Steam(Game),
     Closes { process: String },
     Starts { process: String },
     Online { url: String },
+    /// What plays now: its player and its title.
+    Over { app: String, title: String },
+    /// The game he is in.
+    Played,
 }
 
 #[derive(Debug, Clone)]
 struct Watch {
     id: u64,
     kind: Kind,
-    /// "your download", "Blender", "github.com".
+    /// "your download", "Blender", "github.com", "this song".
     label: String,
     since: Instant,
+    /// Online: when the site was last asked. Over: when its player was first not found.
     last_try: Option<Instant>,
+    /// He asked to be told ("tell me when …").
+    tell: bool,
+    /// The orders that wait for it, by their keys (`later`).
+    orders: Vec<String>,
+}
+
+impl Watch {
+    fn is_old(&self) -> bool {
+        self.since.elapsed() > if self.orders.is_empty() { MAX_AGE } else { MAX_AGE_OF_ORDERS }
+    }
+}
+
+/// What one look at a watch finds, with the line that tells it.
+#[derive(Debug, PartialEq)]
+enum Seen {
+    NotYet,
+    Done(String),
+    /// It does not go on, and may yet.
+    Stuck(String),
+    /// It will not happen any more.
+    Gone(String),
 }
 
 static WATCHES: Mutex<Vec<Watch>> = Mutex::new(Vec::new());
@@ -110,10 +151,11 @@ fn running(programs: &[String], wanted: &str) -> bool {
 /// "blender" → "Blender", "obs" → "OBS".
 fn pretty(name: &str) -> String {
     let n = strip_article(name);
-    if n.chars().count() <= 3 {
-        return n.to_uppercase();
-    }
-    let mut c = n.chars();
+    if n.chars().count() <= 3 { n.to_uppercase() } else { capitalised(n) }
+}
+
+pub(crate) fn capitalised(text: &str) -> String {
+    let mut c = text.chars();
     c.next().map(|f| f.to_uppercase().chain(c).collect()).unwrap_or_default()
 }
 
@@ -172,17 +214,61 @@ fn newest_since(dir: &Path, since: SystemTime) -> Option<(String, u64)> {
         .map(|(_, name, len)| (name, len))
 }
 
-fn download_done(dir: &Path, waiting: &HashSet<PathBuf>, since: SystemTime) -> Option<String> {
+fn download_done(dir: &Path, waiting: &HashSet<PathBuf>, since: SystemTime) -> Seen {
     // Still going: a file it waits for is still being written, or a partial file appeared since
     // (Chrome renames "Unconfirmed 123.crdownload" once it knows the name; a second download).
     if waiting.iter().any(|p| fresh(p)) || active(dir).iter().any(|p| !waiting.contains(p)) {
-        return None;
+        return Seen::NotYet;
     }
-    Some(match newest_since(dir, since) {
-        Some((file, len)) => format!("Your download is finished, Sir: {file}, {}.", size_phrase(len)),
-        None if waiting.iter().any(|p| p.exists()) => "Your download seems stuck, Sir: nothing has arrived for ten minutes.".into(),
-        None => "Your download has stopped, Sir, but there's no finished file; it may have been cancelled.".into(),
-    })
+    match newest_since(dir, since) {
+        // (Another file came, but one it waits for lies there half: only the stuck one is told.)
+        _ if waiting.iter().any(|p| p.exists()) => Seen::Stuck("Your download seems stuck, Sir: nothing has arrived for ten minutes.".into()),
+        Some((file, len)) => Seen::Done(format!("Your download is finished, Sir: {file}, {}.", size_phrase(len))),
+        None => Seen::Gone("Your download has stopped, Sir, but there's no finished file; it may have been cancelled.".into()),
+    }
+}
+
+/// Steam's side of it: every one of `games` is there, or no longer wanted.
+fn games_done(games: &[Game]) -> Seen {
+    let states: Vec<(&Game, Option<bool>)> = games.iter().map(|g| (g, kit_games::downloaded(g))).collect();
+    if states.iter().any(|(_, state)| *state == Some(false)) {
+        return Seen::NotYet;
+    }
+    let there: Vec<String> = states.iter().filter(|(_, state)| *state == Some(true)).map(|(g, _)| kit_games::plain(&g.name)).collect();
+    if there.is_empty() {
+        return Seen::Gone("The download in Steam was cancelled, Sir.".into());
+    }
+    Seen::Done(format!("{} {} finished downloading, Sir.", crate::discord_bot::join_names(&there), if there.len() == 1 { "has" } else { "have" }))
+}
+
+/// The browser's downloads and Steam's together: both are waited for.
+fn downloads_done(dir: &Path, waiting: &HashSet<PathBuf>, since: SystemTime, games: &[Game]) -> Seen {
+    let browser = || download_done(dir, waiting, since);
+    if games.is_empty() {
+        return browser();
+    }
+    match games_done(games) {
+        Seen::NotYet => Seen::NotYet,
+        steam if waiting.is_empty() => steam,
+        _ => browser(),
+    }
+}
+
+/// When what plays (`title` when the watch began) ends: within the next look, or it has (zero).
+/// None: it goes on. Paused in the middle it is not over, paused at its end it is.
+fn ends_in(now: &NowPlaying, title: &str) -> Option<Duration> {
+    let plays = now.title.trim();
+    if plays != title {
+        return (!plays.is_empty()).then_some(Duration::ZERO);
+    }
+    let rate = now.rate.filter(|r| *r > 0.0).unwrap_or(1.0);
+    let since = now.position_at.filter(|_| now.playing).map_or(0.0, |at| at.elapsed().as_secs_f32());
+    let left = (now.length.filter(|l| *l > 0.0)? - now.position? - since * rate).max(0.0) / rate;
+    if !now.playing {
+        return (left < 1.5).then_some(Duration::ZERO);
+    }
+    // (A breath before the end: what comes next does not begin first.)
+    (left <= LOOK_EVERY.as_secs_f32() + 0.5).then(|| Duration::from_secs_f32((left - 0.4).max(0.0)))
 }
 
 /// A website Sir named: (address, how to say it). "github" → github.com.
@@ -206,38 +292,59 @@ async fn reachable(url: &str) -> bool {
     client.get(url).send().await.is_ok_and(|r| r.status().as_u16() < 500)
 }
 
-fn add(kind: Kind, label: &str) -> Result<u64, String> {
+/// Begins a watch, for Sir to be told or for an order that waits (its key).
+fn add(kind: Kind, label: &str, order: Option<&str>) -> Result<u64, String> {
     let mut watches = lock(&WATCHES);
-    watches.retain(|w| w.since.elapsed() < MAX_AGE);
+    watches.retain(|w| !w.is_old());
     // One download watch covers every download (asked twice, it would speak twice).
-    if let Some(existing) = watches.iter().find(|w| w.kind == kind || matches!((&w.kind, &kind), (Kind::Download { .. }, Kind::Download { .. }))) {
-        return Ok(existing.id);
+    let at = match watches.iter().position(|w| w.kind == kind || matches!((&w.kind, &kind), (Kind::Download { .. }, Kind::Download { .. }))) {
+        Some(at) => at,
+        None if watches.len() >= MAX_WATCHES => return Err("I'm already keeping an eye on eight things for you, Sir. Shall I drop one?".into()),
+        None => {
+            info!("[WATCH] {label}");
+            watches.push(Watch { id: NEXT.fetch_add(1, Ordering::Relaxed), kind, label: label.to_string(), since: Instant::now(), last_try: None, tell: false, orders: Vec::new() });
+            watches.len() - 1
+        }
+    };
+    match order {
+        Some(key) => watches[at].orders.push(key.to_string()),
+        None => watches[at].tell = true,
     }
-    if watches.len() >= MAX_WATCHES {
-        return Err("I'm already keeping an eye on eight things for you, Sir. Shall I drop one?".into());
-    }
-    let id = NEXT.fetch_add(1, Ordering::Relaxed);
-    info!("[WATCH] {label}");
-    watches.push(Watch { id, kind, label: label.to_string(), since: Instant::now(), last_try: None });
-    Ok(id)
+    Ok(watches[at].id)
 }
 
-fn remove(id: u64) {
-    lock(&WATCHES).retain(|w| w.id != id);
+/// A watch that has ended, as it stands by now.
+fn take(id: u64) -> Option<Watch> {
+    let mut watches = lock(&WATCHES);
+    let at = watches.iter().position(|w| w.id == id)?;
+    Some(watches.remove(at))
+}
+
+/// The orders of these keys wait no longer: nobody looks for them.
+pub fn forget(keys: &[String]) {
+    let mut watches = lock(&WATCHES);
+    for w in watches.iter_mut() {
+        w.orders.retain(|key| !keys.contains(key));
+    }
+    watches.retain(|w| w.tell || !w.orders.is_empty());
 }
 
 fn describe(w: &Watch) -> String {
     match &w.kind {
         Kind::Download { .. } => "your download to finish".into(),
+        Kind::Steam(_) => format!("{} to finish downloading", w.label),
+        Kind::Closes { .. } if w.label.starts_with("the ") => format!("{} to finish", w.label),
         Kind::Closes { .. } => format!("{} to close", w.label),
         Kind::Starts { .. } => format!("{} to start", w.label),
         Kind::Online { .. } => format!("{} to come back up", w.label),
+        Kind::Over { .. } => format!("{} to end", w.label),
+        Kind::Played => "your game to end".into(),
     }
 }
 
-/// How many downloads he is waiting on (a shutdown would cut them short).
-pub fn downloads_waiting() -> usize {
-    lock(&WATCHES).iter().filter(|w| matches!(w.kind, Kind::Download { .. })).count()
+/// How many downloads run (a shutdown would cut them short).
+pub fn downloads_running() -> usize {
+    active(&crate::features::user_folder("Downloads")).len() + kit_games::downloading().len()
 }
 
 /// The model's live context while something is watched.
@@ -258,29 +365,67 @@ async fn check() -> Vec<String> {
     let programs = if watches.iter().any(|w| matches!(w.kind, Kind::Closes { .. } | Kind::Starts { .. })) { crate::platform::programs() } else { Vec::new() };
     let mut said = Vec::new();
     for w in watches {
-        if w.since.elapsed() > MAX_AGE {
-            remove(w.id);
+        if w.is_old() {
+            crate::later::called_off(&take(w.id).map(|w| w.orders).unwrap_or_default());
             continue;
         }
-        let done = match &w.kind {
-            Kind::Download { dir, waiting, since } => download_done(dir, waiting, *since),
-            Kind::Closes { process } => (!running(&programs, process)).then(|| format!("{} has closed, Sir.", w.label)),
-            Kind::Starts { process } => running(&programs, process).then(|| format!("{} is running now, Sir.", w.label)),
-            Kind::Online { url } => {
-                if w.last_try.is_some_and(|t| t.elapsed() < ONLINE_EVERY) {
-                    None
-                } else {
-                    if let Some(x) = lock(&WATCHES).iter_mut().find(|x| x.id == w.id) {
-                        x.last_try = Some(Instant::now());
-                    }
-                    reachable(url).await.then(|| format!("{} is back up, Sir.", w.label))
-                }
+        let when = |happened: bool, line: String| if happened { Seen::Done(line) } else { Seen::NotYet };
+        let tried = |at: Option<Instant>| {
+            if let Some(x) = lock(&WATCHES).iter_mut().find(|x| x.id == w.id) {
+                x.last_try = at;
             }
         };
-        if let Some(line) = done {
-            remove(w.id);
-            info!("[WATCH] Done: {}", describe(&w));
-            said.push(line);
+        let seen = match &w.kind {
+            Kind::Download { dir, waiting, since, games } => downloads_done(dir, waiting, *since, games),
+            Kind::Steam(game) => games_done(std::slice::from_ref(game)),
+            Kind::Closes { process } if w.label.starts_with("the ") => when(!running(&programs, process), format!("{} is done, Sir.", capitalised(&w.label))),
+            Kind::Closes { process } => when(!running(&programs, process), format!("{} has closed, Sir.", w.label)),
+            Kind::Starts { process } => when(running(&programs, process), format!("{} is running now, Sir.", w.label)),
+            Kind::Online { .. } if w.last_try.is_some_and(|t| t.elapsed() < ONLINE_EVERY) => Seen::NotYet,
+            Kind::Online { url } => {
+                tried(Some(Instant::now()));
+                when(reachable(url).await, format!("{} is back up, Sir.", w.label))
+            }
+            Kind::Over { app, title } => {
+                let now = crate::music::session_of(app).await;
+                let left = match &now {
+                    Some(now) => ends_in(now, title),
+                    // (One answer that did not come is no end of the film: the next look decides.)
+                    None => w.last_try.map(|_| Duration::ZERO),
+                };
+                tried(now.is_none().then(Instant::now));
+                if let Some(left) = left {
+                    tokio::time::sleep(left).await;
+                }
+                when(left.is_some(), format!("{} is over, Sir.", capitalised(&w.label)))
+            }
+            Kind::Played => when(kit_games::playing().is_none(), "Your game is over, Sir.".into()),
+        };
+        match seen {
+            Seen::NotYet => {}
+            Seen::Done(line) => {
+                info!("[WATCH] Done: {}", describe(&w));
+                let Some(w) = take(w.id) else { continue };
+                crate::later::happened(&w.orders, matches!(w.kind, Kind::Over { .. }), chrono::Local::now());
+                said.extend(w.tell.then_some(line));
+            }
+            // (Told once; an order goes on waiting: it may go on.)
+            Seen::Stuck(line) => {
+                let mut watches = lock(&WATCHES);
+                if let Some(x) = watches.iter_mut().find(|x| x.id == w.id) {
+                    said.extend(std::mem::take(&mut x.tell).then_some(line));
+                }
+                watches.retain(|x| x.tell || !x.orders.is_empty());
+            }
+            Seen::Gone(line) => {
+                info!("[WATCH] Gone: {}", describe(&w));
+                let orders = crate::later::called_off(&take(w.id).map(|w| w.orders).unwrap_or_default());
+                if !orders.is_empty() {
+                    said.push(format!("{line} What waited for it is called off: {}.", orders.join("; ")));
+                } else if w.tell {
+                    said.push(line);
+                }
+            }
         }
     }
     said
@@ -292,7 +437,7 @@ pub fn start(stop: CancellationToken) {
         return;
     }
     tokio::spawn(async move {
-        let mut tick = tokio::time::interval(Duration::from_secs(3));
+        let mut tick = tokio::time::interval(LOOK_EVERY);
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
         loop {
             tokio::select! {
@@ -306,6 +451,202 @@ pub fn start(stop: CancellationToken) {
     });
 }
 
+// ------------------------------------------------------------- an order that waits ----
+
+/// "The download is done", "the downloads have finished", "it has finished downloading", "der
+/// Download fertig ist"; after "after" and "nach" the download alone.
+static DOWNLOAD_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    const ALL: &str = "(?: (?:all|both|finally|completely|fully))*";
+    re(&format!(
+        r"^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:(?:steam |browser )?downloads?|downloading)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:done|finished|completed?|over|ready|through|finishes|finish|completes|ends|end)$|^(?:when|once|after|if|as soon as) (?:(?:the|my|this|that|these|those|all|both) )*(?:files?|everything|it|its|they|theyre|that|thats|movies?|films?|videos?|games?|updates?)(?: (?:is|are|has|have))?{ALL}(?: been)? (?:downloaded|(?:done|finished) downloading|finishes downloading)$|^after (?:(?:the|my|this|that|these|those|all) )*downloads?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|mein|meine|dieser|diese|alle|beide) )*downloads? (?:(?:komplett|ganz|endlich|vollständig|alle) )*(?:fertig|abgeschlossen|durch|beendet|vorbei|komplett|vollständig)(?: (?:ist|sind|hat|haben))?$|^(?:wenn|sobald|nachdem|falls) (?:(?:der|die|das|mein|meine|alle) )*(?:datei|dateien|alles|er|es|sie|film|video|spiel|spiele|update) (?:(?:fertig|komplett|ganz|vollständig) )*(?:heruntergeladen|runtergeladen|gedownloadet|geladen)(?: (?:ist|sind|hat|haben|wurde|wurden))?$|^nach (?:dem|meinem|den|meinen|diesem) downloads?$"
+    ))
+});
+/// "The build is done", "the installation has finished", "das Update fertig ist".
+static WORK_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:when|once|after|if|as soon as|wenn|sobald|nachdem|falls) (?:(?:the|my|this|der|die|das|mein|meine|dieser|dieses|diese|system) )*(?P<what>build|compile|compiling|compilation|installation|install|update|updates|kompilieren|aktualisierung) (?:is |are |has |have )?(?:done|finished|completed?|over|ready|through|finishes|completes|fertig(?: ist| sind)?|durch(?: ist)?|abgeschlossen(?: ist)?)$")
+});
+/// "This song is over", "the film ends", "das Lied vorbei ist"; after "after" and "nach" the
+/// song alone.
+static OVER: LazyLock<Regex> = LazyLock::new(|| {
+    const EN: &str = "song|track|tune|video|clip|film|movie|episode|show|podcast";
+    const DE: &str = "lied|song|titel|track|video|clip|film|folge|episode|podcast|serie";
+    re(&format!(
+        r"^(?:when|once|after|if|as soon as) (?:(?:this|the|that|current) )+(?P<en>{EN}) (?:is (?:over|done|finished|through)|has (?:ended|finished)|ends|finishes|stops)$|^after (?:(?:this|the|that|current) )+(?P<en2>{EN}|one)$|^(?:wenn|sobald|nachdem|falls) (?:(?:dieses|dieser|diese|das|der|die|aktuelle|laufende) )+(?P<de>{DE}) (?:(?:vorbei|zu ende|aus|fertig|durch|rum)(?: ist)?|endet|aufhört)$|^nach (?:(?:diesem|dieser|dem|der|aktuellen|laufenden) )+(?P<de2>{DE})$"
+    ))
+});
+/// "I'm done playing", "I stop playing", "after this game", "ich fertig gespielt habe".
+static PLAYED: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:when|once|after|if|as soon as) (?:i am |im |ive |i have |i )(?:done|finished|finish|through|stop|stopped|quit)(?: with)?(?: (?:playing|gaming|the game|this game|my game))(?: .{2,30})?$|^(?:when|once|after|if|as soon as) i (?:close|closed|quit|leave|exit) (?:the|this|my) game$|^(?:when|once|after|if|as soon as) (?:the|this|my) game (?:is (?:over|done|finished|closed)|ends|closes|has (?:ended|closed|finished))$|^after (?:(?:the|this|my) game|gaming|playing)$|^(?:wenn|sobald|nachdem|falls) ich (?:fertig gespielt habe|fertig gezockt habe|mit (?:dem )?(?:spielen|zocken|spiel) fertig bin|aufhöre zu (?:spielen|zocken)|(?:das|mein) spiel (?:schließe|beende|zumache))$|^(?:wenn|sobald|nachdem|falls) (?:das|mein|dieses) spiel (?:(?:vorbei|zu ende|aus|zu|fertig|beendet|geschlossen)(?: ist)?|endet)$|^nach (?:dem|diesem|meinem) (?:spiel|spielen|zocken)$")
+});
+/// "Elden Ring is downloaded", "Hades has finished installing", "Hades heruntergeladen ist".
+static NAMED_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:when|once|after|if|as soon as) (?P<en>.{2,50}?) (?:is |has |has been |is done |is finished |has finished |finishes )(?:downloaded|installed|downloading|installing)$|^(?:when|once|after|if|as soon as) (?:the )?(?P<en2>.{2,50}?) download (?:is |has )?(?:done|finished|over|complete|completed|finishes)$|^(?:wenn|sobald|nachdem|falls) (?P<de>.{2,50}?) (?:fertig )?(?:heruntergeladen|runtergeladen|gedownloadet|geladen|installiert)(?: ist| hat| wurde)?$")
+});
+/// "The timer is done", "my pasta timer rings", "der Timer abgelaufen ist": a timer of his.
+static TIMER: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:when|once|after|if|as soon as) (?:the|my|this|that) (?:(?P<en>\w+(?: \w+)?) )?(?:timer|countdown) (?:is (?:done|over|up|finished|through|out)|(?:has )?(?:ends|ended|rings|rang|finishes|finished|expires|expired|runs out|run out|goes off))$|^after (?:the|my|this|that) (?:(?P<en2>\w+(?: \w+)?) )?(?:timer|countdown)$|^(?:wenn|sobald|nachdem|falls) (?:der|mein|dieser) (?:(?P<de>\w+)[ -])?(?:timer|countdown) (?:(?:abgelaufen|fertig|vorbei|durch|um|aus|zu ende)(?: ist)?|klingelt|abläuft|endet)$|^nach (?:dem|meinem|diesem) (?:(?P<de2>\w+)[ -])?(?:timer|countdown)$")
+});
+/// "The pizza is done", "Blender is done" while no Blender runs: something he cannot watch.
+static OTHER_DONE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:when|once|after|if|as soon as) (?P<en>\S+(?: \S+){0,6}?) is (?:done|finished|over|ready|complete)$|^(?:wenn|sobald|nachdem|falls) (?P<de>\S+(?: \S+){0,6}?) (?:fertig|vorbei|zu ende|durch) ist$")
+});
+
+/// What the words of a condition wait for, as this module's arguments ("when the download is
+/// done", "after this song", "sobald GitHub wieder online ist"); None: they are no condition, or
+/// one that has a rule of its own ("when Discord closes, …" is for every time).
+pub fn happening(words: &str) -> Option<Value> {
+    if DOWNLOAD_DONE.is_match(words) {
+        return Some(json!({"watch": "download"}));
+    }
+    if WORK_DONE.is_match(words) {
+        return Some(json!({"watch": "work", "target": WORK_DONE.captures(words)?["what"].to_string()}));
+    }
+    if let Some(c) = OVER.captures(words) {
+        let en = c.name("en").or(c.name("en2")).map(|m| m.as_str().replace("one", "song"));
+        let what = en.or_else(|| Some(match c.name("de").or(c.name("de2"))?.as_str() { "lied" | "titel" => "song", "folge" | "serie" => "episode", other => other }.to_string()))?;
+        return Some(json!({"watch": "over", "target": what}));
+    }
+    if PLAYED.is_match(words) {
+        return Some(json!({"watch": "played"}));
+    }
+    if let Some(c) = TIMER.captures(words) {
+        let name = ["en", "en2", "de", "de2"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
+        return Some(json!({"watch": "timer", "target": name}));
+    }
+    if let Some(c) = NAMED_DOWNLOAD.captures(words) {
+        let name = c.name("en").or(c.name("en2")).or(c.name("de"))?.as_str();
+        // (Steam's, by its name; else whatever the browser fetches.)
+        return Some(match kit_games::find(strip_article(name)).filter(|g| g.manifest.is_some()) {
+            Some(game) => json!({"watch": "download", "target": kit_games::plain(&game.name)}),
+            None => json!({"watch": "download"}),
+        });
+    }
+    let rest = ["when ", "once ", "after ", "if ", "as soon as ", "wenn ", "sobald ", "nachdem ", "falls "].iter().find_map(|lead| words.strip_prefix(lead))?;
+    if let Some(site) = back_online(rest) {
+        return Some(json!({"watch": "online", "target": site}));
+    }
+    // ("When Discord closes" is a rule for every time: `kit_notes`.)
+    if let Some(app) = finished_program(rest).filter(|_| !rest.ends_with(" closes") && !rest.ends_with(" quits") && !rest.ends_with(" exits") && !rest.ends_with(" is closed") && !rest.ends_with(" beendet ist") && !rest.ends_with(" geschlossen ist")) {
+        return Some(json!({"watch": "closes", "target": app}));
+    }
+    let c = OTHER_DONE.captures(words)?;
+    let what = c.name("en").or(c.name("de"))?.as_str();
+    // (An alarm is asked for by its own name.)
+    (!["alarm", "wecker"].iter().any(|word| what.contains(word))).then(|| json!({"watch": "unknown", "target": what}))
+}
+
+/// "GitHub is back up" → "github".
+fn back_online(rest: &str) -> Option<&str> {
+    const TAILS: &[&str] = &[" is back up", " is back online", " is up again", " is online again", " is reachable again", " works again", " is working again", " wieder online ist", " wieder erreichbar ist", " wieder geht", " wieder funktioniert"];
+    TAILS.iter().find_map(|tail| rest.strip_suffix(tail)).map(strip_article).filter(|name| url_of(name).is_some())
+}
+
+/// "Blender is done" → "blender", while a program of that name runs ("the pizza is done" is a
+/// timer).
+fn finished_program(rest: &str) -> Option<&str> {
+    const TAILS: &[&str] = &[" is done", " is finished", " finishes", " is closed", " closes", " exits", " quits", " has closed", " has finished", " is done rendering", " finished rendering", " is done exporting", " fertig ist", " zu ist", " beendet ist", " geschlossen ist", " sich schließt"];
+    TAILS.iter().find_map(|tail| rest.strip_suffix(tail)).map(strip_article).filter(|name| !name.is_empty() && name.split_whitespace().count() <= 3 && running(&crate::platform::programs(), &wanted(name)))
+}
+
+/// Something to be watched, found where it stands: its words for an order that waits, and what
+/// "it" is in that order ("when Hades is downloaded, start it").
+#[derive(Debug)]
+pub struct Wait {
+    kind: Kind,
+    label: String,
+    /// "when your download is done".
+    pub told: String,
+    pub it: Option<String>,
+}
+
+/// Why there is nothing to wait for, as he says it (without the "Sir").
+#[derive(Debug, PartialEq)]
+pub enum Nothing {
+    /// It has happened already.
+    Already(String),
+    No(String),
+}
+
+/// Looks for what `watch` and `target` name (`happening`).
+pub async fn look(watch: &str, target: &str) -> Result<Wait, Nothing> {
+    let no = |line: String| Err(Nothing::No(line));
+    // ("When everything is done": the downloads that run, else the build or the installation.)
+    let (watch, target) = match (watch, target) {
+        ("unknown", "everything" | "all" | "it" | "that" | "this" | "alles" | "es" | "das") => (if downloads_running() > 0 { "download" } else { "work" }, ""),
+        named => named,
+    };
+    let wait = |kind: Kind, label: &str, told: String, it: Option<String>| Ok(Wait { kind, label: label.to_string(), told, it });
+    match watch {
+        "download" if !target.is_empty() => {
+            let Some(game) = kit_games::find(target).filter(|g| g.manifest.is_some()) else { return no(format!("I can't find a Steam download of {target}")) };
+            let name = kit_games::plain(&game.name);
+            if kit_games::downloaded(&game) == Some(true) {
+                return Err(Nothing::Already(format!("{name} is installed already")));
+            }
+            wait(Kind::Steam(game), &name, format!("when {name} is downloaded"), Some(name.clone()))
+        }
+        "download" => {
+            let dir = crate::features::user_folder("Downloads");
+            let (waiting, games) = (active(&dir), kit_games::downloading());
+            let (label, are) = match (waiting.len(), games.as_slice()) {
+                (0, []) => return no("I see no download in progress, neither in your Downloads folder nor in Steam".into()),
+                (1, []) | (0, [_]) => ("your download", "is"),
+                _ => ("your downloads", "are"),
+            };
+            let it = match games.as_slice() {
+                [] => Some("my last download".to_string()),
+                [one] if waiting.is_empty() => Some(kit_games::plain(&one.name)),
+                _ => None,
+            };
+            wait(Kind::Download { dir, waiting, since: SystemTime::now() - Duration::from_secs(5), games }, label, format!("when {label} {are} done"), it)
+        }
+        "work" => {
+            let programs = crate::platform::programs();
+            let Some((process, what)) = crate::ask_first::busy_with(&programs) else {
+                return no(if target.is_empty() { "I see nothing running that I could wait for".into() } else { format!("I see no {target} running") });
+            };
+            let label = what.replacen("a ", "the ", 1).replacen("an ", "the ", 1);
+            wait(Kind::Closes { process: process.to_string() }, &label, format!("when {label} is done"), None)
+        }
+        "closes" | "starts" => {
+            let (process, label) = (wanted(target), pretty(target));
+            if process.is_empty() {
+                return no("I did not catch which application".into());
+            }
+            match (watch, running(&crate::platform::programs(), &process)) {
+                ("closes", false) => no(format!("{label} isn't running")),
+                ("closes", true) => wait(Kind::Closes { process }, &label, format!("when {label} has closed"), Some(label.clone())),
+                (_, true) => Err(Nothing::Already(format!("{label} is already running"))),
+                (_, false) => wait(Kind::Starts { process }, &label, format!("when {label} starts"), Some(label.clone())),
+            }
+        }
+        "online" => {
+            let Some((url, host)) = url_of(target) else { return no("I did not catch which website".into()) };
+            if reachable(&url).await {
+                return Err(Nothing::Already(format!("{host} is up right now")));
+            }
+            wait(Kind::Online { url }, &host, format!("when {host} is back up"), Some(host.clone()))
+        }
+        "over" => {
+            let what = if target.is_empty() { "song" } else { target };
+            match crate::music::playing_now(matches!(what, "song" | "track" | "tune")).await {
+                Some(now) => wait(Kind::Over { app: now.app.clone(), title: now.title.trim().to_string() }, &format!("this {what}"), format!("when this {what} is over"), None),
+                None => no("Nothing is playing".into()),
+            }
+        }
+        "played" => match kit_games::playing() {
+            Some(_) => wait(Kind::Played, "your game", "when you are done playing".into(), None),
+            None => no("No game is running".into()),
+        },
+        _ => no(format!("I can't tell when {target} is done")),
+    }
+}
+
+/// Watches it for an order that waits (`later`: its key).
+pub fn wait(found: Wait, order: &str) -> Result<(), String> {
+    add(found.kind, &found.label, Some(order)).map(drop)
+}
+
 // ---------------------------------------------------------------------- tool ----
 
 pub fn is_tool(name: &str) -> bool {
@@ -315,10 +656,10 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Keeps an eye on something and tells Sir once it happens. download: the browser download in his Downloads folder finishes. closes: the application `target` exits (a render, an export, a game's update). starts: `target` starts. online: the website `target` answers again. list: what is being watched. cancel: stop watching (`target`, or everything).",
+        "description": "Keeps an eye on something and tells Sir once it happens. download: the download in his browser or in Steam finishes (`target`: one Steam game). closes: the application `target` exits (a render, an export, a game's update). work: the build or installation that runs is done. starts: `target` starts. online: the website `target` answers again. over: the song or film that plays ends. played: his game ends. list: what is being watched. cancel: stop watching (`target`, or everything).",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["download", "closes", "starts", "online", "list", "cancel"]},
-            "target": {"type": "string", "description": "the application or website"}
+            "action": {"type": "string", "enum": ["download", "closes", "work", "starts", "online", "over", "played", "list", "cancel"]},
+            "target": {"type": "string", "description": "the application, website or game"}
         }, "required": ["action"]}
     }})]
 }
@@ -327,73 +668,45 @@ pub fn definitions() -> Vec<Value> {
 /// "sag mir wenn GitHub wieder online ist".
 pub fn intent(s: &str) -> Option<Value> {
     const LEADS: &[&str] = &["tell me when ", "let me know when ", "notify me when ", "ping me when ", "alert me when ", "sag mir wenn ", "sag mir bescheid wenn ", "gib mir bescheid wenn ", "sag bescheid wenn ", "gib bescheid wenn ", "melde dich wenn "];
-    let rest = LEADS.iter().find_map(|l| s.find(l).map(|i| s[i + l.len()..].trim()))?;
+    let Some(rest) = LEADS.iter().find_map(|l| s.find(l).map(|i| s[i + l.len()..].trim())) else {
+        // "When the download is done, tell me."
+        let (what, _) = crate::later::once(s).filter(|(what, rest)| what["watch"] != "unknown" && crate::kit_notes::is_tell_me(rest))?;
+        return Some(json!({ "action": what["watch"], "target": what["target"] }));
+    };
     let rest = rest.trim_end_matches(" jai").trim();
     if ["download", "herunterladen", "heruntergeladen", "runtergeladen"].iter().any(|w| rest.contains(w)) {
         return Some(json!({ "action": "download" }));
     }
-    const ONLINE: &[&str] = &[" is back up", " is back online", " is up again", " is online again", " is reachable again", " works again", " is working again", " wieder online ist", " wieder erreichbar ist", " wieder geht", " wieder funktioniert"];
-    for tail in ONLINE {
-        if let Some(name) = rest.strip_suffix(tail) {
-            let name = strip_article(name);
-            if url_of(name).is_some() {
-                return Some(json!({ "action": "online", "target": name }));
-            }
-        }
+    if let Some(site) = back_online(rest) {
+        return Some(json!({ "action": "online", "target": site }));
     }
-    const CLOSES: &[&str] = &[" is done", " is finished", " finishes", " is closed", " closes", " exits", " quits", " has closed", " has finished", " is done rendering", " finished rendering", " is done exporting", " fertig ist", " zu ist", " beendet ist", " geschlossen ist", " sich schließt"];
-    for tail in CLOSES {
-        if let Some(name) = rest.strip_suffix(tail) {
-            let name = strip_article(name);
-            // Only an application that is running: "tell me when the pizza is done" is a timer.
-            if !name.is_empty() && name.split_whitespace().count() <= 3 && running(&crate::platform::programs(), &wanted(name)) {
-                return Some(json!({ "action": "closes", "target": name }));
-            }
-        }
+    if let Some(app) = finished_program(rest) {
+        return Some(json!({ "action": "closes", "target": app }));
     }
-    None
+    // ("… when this song is over", "… wenn der Build fertig ist".)
+    happening(&format!("when {rest}")).or_else(|| happening(&format!("wenn {rest}"))).filter(|what| what["watch"] != "unknown").map(|what| json!({ "action": what["watch"], "target": what["target"] }))
 }
 
-pub async fn run_tool(_tools: &ToolContext, args: &Value) -> Result<String, String> {
+pub async fn run(args: &Value) -> Result<String, String> {
     let action = args["action"].as_str().unwrap_or("list").to_lowercase();
     let target = str_arg(args, &["target", "app", "application", "name", "site", "url"]).unwrap_or("").trim().to_string();
-    match action.as_str() {
-        "download" => {
-            let dir = crate::features::user_folder("Downloads");
-            let waiting = active(&dir);
-            if waiting.is_empty() {
-                return Ok(spoken("No download in progress in Downloads", "I don't see a download in progress in your Downloads folder, Sir."));
+    let action = match action.as_str() {
+        "close" | "exits" => "closes",
+        "start" => "starts",
+        "back_up" => "online",
+        other => other,
+    };
+    match action {
+        "closes" | "starts" if target.is_empty() => Ok(spoken("Which application?", "Which application, Sir?")),
+        "online" if target.is_empty() => Ok(spoken("Which website?", "Which website, Sir?")),
+        "download" | "closes" | "work" | "starts" | "online" | "over" | "played" => match look(action, &target).await {
+            Err(Nothing::Already(line) | Nothing::No(line)) => Ok(spoken(&line, format!("{line}, Sir."))),
+            Ok(found) => {
+                let told = found.told.clone();
+                add(found.kind, &found.label, None)?;
+                Ok(spoken(format!("Watching: {told}"), if action == "download" { "I'll tell you the moment it's done, Sir.".to_string() } else { format!("I'll tell you {told}, Sir.") }))
             }
-            let n = waiting.len();
-            add(Kind::Download { dir, waiting, since: SystemTime::now() - Duration::from_secs(5) }, "your download")?;
-            Ok(spoken(format!("Watching {n} download(s) in Downloads"), "I'll tell you the moment it's done, Sir."))
-        }
-        "closes" | "close" | "exits" | "starts" | "start" => {
-            if target.is_empty() {
-                return Ok(spoken("Which application?", "Which application, Sir?"));
-            }
-            let closes = action.starts_with("clos") || action == "exits";
-            let process = wanted(&target);
-            let label = pretty(&target);
-            let is_running = running(&crate::platform::programs(), &process);
-            if closes && !is_running {
-                return Ok(spoken(format!("{label} isn't running"), format!("{label} isn't running, Sir.")));
-            }
-            if !closes && is_running {
-                return Ok(spoken(format!("{label} is running"), format!("{label} is already running, Sir.")));
-            }
-            let kind = if closes { Kind::Closes { process } } else { Kind::Starts { process } };
-            add(kind, &label)?;
-            Ok(spoken(format!("Watching for {label} to {}", if closes { "close" } else { "start" }), format!("I'll tell you when {label} {}, Sir.", if closes { "closes" } else { "starts" })))
-        }
-        "online" | "back_up" => {
-            let Some((url, host)) = url_of(&target) else { return Ok(spoken("Which website?", "Which website, Sir?")) };
-            if reachable(&url).await {
-                return Ok(spoken(format!("{host} answers"), format!("{host} is up right now, Sir.")));
-            }
-            add(Kind::Online { url }, &host)?;
-            Ok(spoken(format!("Watching {host} (every 30 s)"), format!("{host} isn't answering. I'll tell you when it's back, Sir.")))
-        }
+        },
         "list" | "status" => {
             let watches = lock(&WATCHES).clone();
             if watches.is_empty() {
@@ -403,15 +716,15 @@ pub async fn run_tool(_tools: &ToolContext, args: &Value) -> Result<String, Stri
             Ok(spoken(format!("Watching: {}", what.join("; ")), format!("I'm waiting for {}, Sir.", crate::discord_bot::join_names(&what))))
         }
         "cancel" | "stop" => {
+            // (What an order waits for is watched on: "cancel everything scheduled" drops those.)
             let mut watches = lock(&WATCHES);
-            let before = watches.len();
-            if target.is_empty() {
-                watches.clear();
-            } else {
-                let t = norm(strip_article(&target));
-                watches.retain(|w| !norm(&w.label).contains(&t) && !(t.contains("download") && matches!(w.kind, Kind::Download { .. })));
+            let t = norm(strip_article(&target));
+            let mut dropped = 0;
+            for w in watches.iter_mut().filter(|w| w.tell && (t.is_empty() || norm(&w.label).contains(&t) || (t.contains("download") && matches!(w.kind, Kind::Download { .. })))) {
+                w.tell = false;
+                dropped += 1;
             }
-            let dropped = before - watches.len();
+            watches.retain(|w| w.tell || !w.orders.is_empty());
             Ok(spoken(format!("Stopped {dropped} watch(es)"), if dropped == 0 { "I wasn't watching that, Sir." } else { "Very well, Sir. I've stopped watching." }))
         }
         other => Err(format!("Unknown watch action '{other}'.")),
@@ -424,11 +737,12 @@ mod tests {
 
     #[test]
     fn applications_and_sites_are_recognised() {
-        assert_eq!(wanted("OBS"), "obs64");
+        let obs = if cfg!(windows) { "obs64" } else { "obs" };
+        assert_eq!(wanted("OBS"), obs);
         assert_eq!(wanted("the Blender"), "blender");
         assert!(matches_process("blender.exe", "blender"));
         assert!(matches_process("HandBrake.Worker.exe", "handbrake"));
-        assert!(matches_process("obs64.exe", &wanted("obs studio")));
+        assert!(matches_process(obs, &wanted("obs studio")));
         assert!(!matches_process("code.exe", "codex"));
         assert!(matches_process("blender.exe", &wanted("Blender 4.2")));
         assert!(!matches_process("steam.exe", ""));
@@ -453,8 +767,91 @@ mod tests {
         assert_eq!(parsed("what time is it"), None);
     }
 
+    #[test]
+    fn what_an_order_waits_for_is_read() {
+        for (words, watch, target) in [
+            ("when the download is done", "download", ""),
+            ("when my downloads are all finished", "download", ""),
+            ("once it has finished downloading", "download", ""),
+            ("after the download", "download", ""),
+            ("as soon as everything is downloaded", "download", ""),
+            ("wenn der download fertig ist", "download", ""),
+            ("sobald alles heruntergeladen ist", "download", ""),
+            ("nach dem download", "download", ""),
+            ("when example quest is downloaded", "download", ""),
+            ("wenn example quest fertig heruntergeladen ist", "download", ""),
+            ("when the build is done", "work", "build"),
+            ("wenn das update fertig ist", "work", "update"),
+            ("when this song is over", "over", "song"),
+            ("after this one", "over", "song"),
+            ("nach diesem lied", "over", "song"),
+            ("wenn der film vorbei ist", "over", "film"),
+            ("after this episode", "over", "episode"),
+            ("when im done playing", "played", ""),
+            ("when i am done playing minecraft", "played", ""),
+            ("after this game", "played", ""),
+            ("when the game is over", "played", ""),
+            ("wenn ich fertig gespielt habe", "played", ""),
+            ("nach dem zocken", "played", ""),
+            ("when github is back up", "online", "github"),
+            ("sobald youtube wieder online ist", "online", "youtube"),
+            ("when the timer is done", "timer", ""),
+            ("when my pasta timer rings", "timer", "pasta"),
+            ("nach dem timer", "timer", ""),
+            ("when the pizza is done", "unknown", "the pizza"),
+            ("once dinner is ready", "unknown", "dinner"),
+            ("wenn die wäsche fertig ist", "unknown", "die wäsche"),
+        ] {
+            let read = happening(words).unwrap_or_else(|| panic!("{words}"));
+            assert_eq!((read["watch"].as_str(), read["target"].as_str().unwrap_or("")), (Some(watch), target), "{words}");
+        }
+        // Rules for every time, timers, times, and what is no condition at all.
+        for words in ["when discord closes", "when i leave the room", "when the alarm is over", "when you are done", "after ten minutes", "when the download", "once upon a time", "if the door is open", "when im back", "after school", "nach hause", "when mom messages me", "when i close spotify"] {
+            assert_eq!(happening(words), None, "{words}");
+        }
+        // Asked to tell, the words before or behind.
+        for said in ["tell me when this song is over", "when this song is over tell me", "sag mir bescheid wenn das lied vorbei ist"] {
+            assert_eq!(intent(said), Some(json!({"action": "over", "target": "song"})), "{said}");
+        }
+        assert_eq!(intent("when the download is done let me know").map(|args| args["action"].clone()), Some(json!("download")));
+    }
+
+    #[test]
+    fn a_song_is_over_at_its_end_and_not_when_it_is_paused() {
+        let song = |playing: bool, position: f32| NowPlaying { app: "player".into(), title: "A Song".into(), playing, position: Some(position), position_at: Some(Instant::now()), length: Some(200.0), rate: Some(1.0), ..Default::default() };
+        assert_eq!(ends_in(&song(true, 60.0), "A Song"), None, "it goes on");
+        assert_eq!(ends_in(&song(false, 60.0), "A Song"), None, "paused in the middle");
+        assert_eq!(ends_in(&song(false, 199.5), "A Song"), Some(Duration::ZERO), "stopped at its end");
+        let soon = ends_in(&song(true, 198.0), "A Song").expect("two seconds before its end");
+        assert!((1.4..1.7).contains(&soon.as_secs_f32()), "a breath before the next one begins: {soon:?}");
+        assert_eq!(ends_in(&NowPlaying { title: "Another".into(), ..song(true, 1.0) }, "A Song"), Some(Duration::ZERO));
+        assert_eq!(ends_in(&NowPlaying { title: String::new(), ..song(true, 1.0) }, "A Song"), None, "a player between two answers");
+        assert_eq!(ends_in(&NowPlaying { length: None, ..song(true, 60.0) }, "A Song"), None, "a stream has no end");
+    }
+
+    #[test]
+    fn steams_downloads_are_waited_for_too() {
+        let dir = std::env::temp_dir().join(format!("jai-watch-{}", uuid::Uuid::new_v4()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let game = |name: &str| Game { name: name.into(), launch: String::new(), appid: None, manifest: Some(dir.join(format!("{name}.acf"))), folder: name.into() };
+        let write = |name: &str, flags: u32, have: u64| std::fs::write(dir.join(format!("{name}.acf")), format!("\"AppState\"\n{{\n\t\"StateFlags\"\t\t\"{flags}\"\n\t\"BytesToDownload\"\t\t\"100\"\n\t\"BytesDownloaded\"\t\t\"{have}\"\n}}\n")).unwrap();
+        let (one, two) = (game("One Example"), game("The Example Game"));
+        write("One Example", 1026, 40);
+        write("The Example Game", 4, 100);
+        assert_eq!(games_done(&[one.clone(), two.clone()]), Seen::NotYet);
+        assert_eq!(downloads_done(&dir, &HashSet::new(), SystemTime::now(), &[one.clone()]), Seen::NotYet);
+        write("One Example", 4, 100);
+        assert_eq!(games_done(&[one.clone(), two.clone()]), Seen::Done("One Example and The Example Game have finished downloading, Sir.".into()));
+        assert_eq!(downloads_done(&dir, &HashSet::new(), SystemTime::now(), &[one.clone()]), Seen::Done("One Example has finished downloading, Sir.".into()));
+        // Cancelled in Steam: its manifest is gone.
+        std::fs::remove_file(dir.join("One Example.acf")).unwrap();
+        assert!(matches!(games_done(&[one]), Seen::Gone(_)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[tokio::test]
     async fn a_download_watch_ends_when_the_partial_file_is_gone() {
+        let _kit = crate::kit::test_lock();
         let dir = std::env::temp_dir().join(format!("jai-watch-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(&dir).unwrap();
         let partial = dir.join("setup.exe.crdownload");
@@ -462,21 +859,32 @@ mod tests {
         let waiting = partials(&dir);
         assert_eq!(waiting.len(), 1);
         let since = SystemTime::now() - Duration::from_secs(5);
-        assert_eq!(download_done(&dir, &waiting, since), None, "still downloading");
+        assert_eq!(download_done(&dir, &waiting, since), Seen::NotYet, "still downloading");
         std::fs::rename(&partial, dir.join("setup.exe")).unwrap();
         std::fs::write(dir.join("setup.exe"), b"the whole file").unwrap();
-        assert_eq!(download_done(&dir, &waiting, since).as_deref(), Some("Your download is finished, Sir: setup.exe, 14 bytes."));
+        assert_eq!(download_done(&dir, &waiting, since), Seen::Done("Your download is finished, Sir: setup.exe, 14 bytes.".into()));
         // Cancelled: the partial file is deleted and nothing finished appears.
         let other = dir.join("big.iso.part");
         std::fs::write(&other, b"x").unwrap();
         let waiting = partials(&dir);
         std::fs::remove_file(&other).unwrap();
-        assert!(download_done(&dir, &waiting, SystemTime::now() + Duration::from_secs(60)).unwrap().contains("cancelled"));
+        assert!(matches!(download_done(&dir, &waiting, SystemTime::now() + Duration::from_secs(60)), Seen::Gone(line) if line.contains("cancelled")));
         // The global list: one watch per thing, described for the model.
-        let id = add(Kind::Download { dir: dir.clone(), waiting: waiting.clone(), since }, "your download").unwrap();
-        assert_eq!(add(Kind::Download { dir: dir.clone(), waiting, since }, "your download").unwrap(), id);
+        let kind = || Kind::Download { dir: dir.clone(), waiting: waiting.clone(), since, games: Vec::new() };
+        let id = add(kind(), "your download", None).unwrap();
+        assert_eq!(add(kind(), "your download", None).unwrap(), id);
         assert!(live_context().contains("your download to finish"));
         assert_eq!(check().await.len(), 1, "the waited-for file is gone");
+        // An order that waits is no request to be told; "stop watching" leaves it alone.
+        add(kind(), "your download", Some("nobody's")).unwrap();
+        add(kind(), "your download", None).unwrap();
+        assert!(run(&json!({"action": "cancel"})).await.unwrap().contains("stopped watching"));
+        assert!(live_context().contains("your download to finish"));
+        assert_eq!(check().await, [] as [&str; 0]);
+        assert_eq!(live_context(), "");
+        add(kind(), "your download", Some("nobody's")).unwrap();
+        forget(&["nobody's".to_string()]);
+        assert_eq!(live_context(), "", "nobody waits for it any more");
         // (This very test is a program that runs; cut to 15 letters on Linux.)
         let own = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().chars().take(15).collect::<String>();
         assert!(running(&crate::platform::programs(), &norm(&own)) && !running(&crate::platform::programs(), "nosuchprogram"));
@@ -499,19 +907,19 @@ mod tests {
         let waiting = active(&dir);
         assert_eq!(waiting, HashSet::from([running.clone()]));
         let since = SystemTime::now() - Duration::from_secs(5);
-        assert_eq!(download_done(&dir, &waiting, since), None);
+        assert_eq!(download_done(&dir, &waiting, since), Seen::NotYet);
         // Chrome names the file once it knows the name: still the same download.
         let named = dir.join("game (1).zip.crdownload");
         std::fs::rename(&running, &named).unwrap();
-        assert_eq!(download_done(&dir, &waiting, since), None, "the renamed partial is still downloading");
+        assert_eq!(download_done(&dir, &waiting, since), Seen::NotYet, "the renamed partial is still downloading");
         std::fs::rename(&named, dir.join("game.zip")).unwrap();
-        assert_eq!(download_done(&dir, &waiting, since).as_deref(), Some("Your download is finished, Sir: game.zip, 4 bytes."), "the leftover does not hold it back");
+        assert_eq!(download_done(&dir, &waiting, since), Seen::Done("Your download is finished, Sir: game.zip, 4 bytes.".into()), "the leftover does not hold it back");
         // A download that stops growing for ten minutes is reported, not waited for all day.
         let stuck = dir.join("movie.mkv.part");
         std::fs::write(&stuck, b"x").unwrap();
         let waiting = active(&dir);
         age(&stuck, 11 * 60);
-        assert_eq!(download_done(&dir, &waiting, SystemTime::now()).as_deref(), Some("Your download seems stuck, Sir: nothing has arrived for ten minutes."));
+        assert_eq!(download_done(&dir, &waiting, since), Seen::Stuck("Your download seems stuck, Sir: nothing has arrived for ten minutes.".into()), "whatever else has arrived");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

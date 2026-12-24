@@ -426,7 +426,8 @@ pub async fn elements_for(name: &str) -> Result<Elements, String> {
     }
     {
         let l = live();
-        for (_, sats) in l.catalogs.values() {
+        // (An old catalogue is left to CelesTrak: a pass is off by minutes after a few days.)
+        for (_, sats) in l.catalogs.values().filter(|(at, _)| at.elapsed() < SAT_FRESH) {
             let found = match norad {
                 Some(id) => sats.iter().find(|s| s.el.norad == id).map(|s| s.el.clone()),
                 None => best_match(sats.iter().map(|s| s.el.clone()).collect(), name),
@@ -477,6 +478,13 @@ pub enum LiveAction {
     /// The road incidents (on a motorway / around a place).
     Traffic { road: Option<String>, place: Option<String> },
     Hide(LiveLayer),
+}
+
+impl LiveAction {
+    /// Whether it takes the camera somewhere (a flight followed until then is let go).
+    pub fn flies(&self) -> bool {
+        matches!(self, LiveAction::FindSatellite(_) | LiveAction::Trains(_) | LiveAction::Train | LiveAction::Traffic { .. })
+    }
 }
 
 /// The Earth's `parse_action` hook: None when the action is not one of ours.

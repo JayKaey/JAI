@@ -5,6 +5,7 @@
 
 use serde_json::Value;
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
 use std::time::Duration;
 
@@ -195,6 +196,9 @@ pub fn lost_line(plane: &Plane) -> String {
 }
 
 static FOLLOWING: Mutex<Option<String>> = Mutex::new(None);
+/// Counts the flights followed: a new one ends the one before, the same aircraft asked for again
+/// too (two watches of it told its landing twice).
+static TURN: AtomicU64 = AtomicU64::new(0);
 
 /// The aircraft (its hex id) being followed.
 pub fn following() -> Option<String> {
@@ -214,16 +218,25 @@ const FIX_SECS: u64 = 2;
 /// he says why). A landing is said too.
 pub fn follow(plane: &Plane, label: String) {
     let hex = plane.hex.clone();
+    let turn = TURN.fetch_add(1, Ordering::AcqRel) + 1;
+    let mine = move || TURN.load(Ordering::Acquire) == turn && following().is_some();
     *FOLLOWING.lock().unwrap_or_else(|e| e.into_inner()) = Some(hex.clone());
     let mut last = plane.clone();
     tokio::spawn(async move {
         let mut misses = 0;
         loop {
             tokio::time::sleep(Duration::from_secs(FIX_SECS)).await;
-            if following().as_deref() != Some(hex.as_str()) || !crate::earth::is_open() {
+            if mine() && !crate::earth::is_open() {
+                stop();
+            }
+            if !mine() {
                 break;
             }
             let seen = crate::earth::get_json(&hex_url(&hex), TIMEOUT).await.ok().and_then(|v| parse_planes(&v).into_iter().next());
+            // (Another place was asked for while the answer was on its way.)
+            if !mine() {
+                break;
+            }
             match seen {
                 Some(plane) => {
                     misses = 0;

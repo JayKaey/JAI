@@ -1201,7 +1201,36 @@ does not wait for the minute, and nothing else you say touches it. Saying nothin
 you have said it already. If the PC slept or he was off at that time, it is told and not done late.
 
 In a sentence with other orders the PC's power comes last: "set an alarm for 7 and put the PC to
-sleep" sets the alarm first, "close Discord and shut down my PC" closes Discord and then asks.
+sleep" sets the alarm first, "close Discord and shut down my PC" closes Discord and then asks. With
+the time in front it is said of all of them: "in half an hour pause the music and lock the PC".
+
+If something would be cut short he says so: "Sir, a download is still running. Shall I shut down
+regardless?" "No, when it's done" is an answer: he waits for the download (or the build) and then
+shuts down.
+
+### When this is done, do that
+
+An order can wait for something to happen instead of a time, said before it or behind it:
+
+- "When the download is done, shut down the PC", "fahr den PC runter, wenn der Download fertig ist":
+  what your browser is fetching into the Downloads folder and what Steam is fetching, all of it.
+- "When Example Quest is downloaded, start it": one Steam game.
+- "Stop the music after this song", "when the film is over, put the PC to sleep": what plays now, in
+  any player. Paused in the middle it is not over.
+- "When I'm done playing, open the mixer", "after this game …": when the game you are in is closed.
+- "When Blender is done …", "when the build is done …", "when the update is finished …": the
+  program, the build or the installation that runs now.
+- "When GitHub is back up, open it": a website that does not answer now.
+- "When the pasta timer is done, play music": one of your running timers.
+- "When everything is done, shut down the PC": the downloads, else the build or the installation.
+
+The whole sentence waits: "pause the music and shut down the PC when the download is done" does
+neither now. He answers with what he waits for and asks nothing more; the PC's end is announced a
+minute before, with the same ways out as above. "What is scheduled?" lists such an order, "cancel
+that" and "cancel everything scheduled" drop it. If there is nothing to wait for (no download, no
+game) he says so and plans nothing. If the download is cancelled, the order is called off and he
+tells you; one that is only stuck he goes on waiting for, seven days at most. A restart of his ends
+the waiting, and he says so. "When Discord closes, mute the music" stays a rule for every time.
 
 The quick settings run straight away too: "turn off the Wi-Fi", "Bluetooth on", "airplane mode
 on" (every radio off), "switch to high performance mode" (or balanced, or power saving: Windows'
@@ -2374,8 +2403,10 @@ plugged in, someone using the PC after you said you were leaving) also reaches y
 from his account. When you're back (you say so, or unlock the PC after an automatic Away Mode) he
 says how long you were gone and what came in; "what did I miss?" goes through it.
 
-"Tell me when my download is done", "tell me when Blender is finished" and "tell me when GitHub is
-back up" are watched until they happen (eight at a time, twelve hours at most).
+"Tell me when my download is done" (the browser's and Steam's), "tell me when Blender is finished",
+"tell me when this song is over" and "tell me when GitHub is back up" are watched until they happen
+(eight at a time, twelve hours at most). An order can wait for the same things ("When this is done,
+do that", under PC power).
 
 ## Tests
 

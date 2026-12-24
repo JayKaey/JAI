@@ -220,13 +220,19 @@ async fn check(pim: &Pim, watchers: &Watchers, key: &str) -> Result<Vec<String>,
         }
     };
     let previous = watchers.snapshot(key);
-    watchers.store(key, &lines);
+    watchers.store(key, &if key == LMS { with_known(&lines, previous.as_deref().unwrap_or_default()) } else { lines.clone() });
     let Some(previous) = previous else {
         info!("[WATCH] {key}: baseline of {} entries recorded", lines.len());
         return Ok(Vec::new());
     };
     let before: HashSet<&String> = previous.iter().collect();
     Ok(lines.iter().filter(|l| !before.contains(l)).filter_map(|l| messages.get(l).cloned()).collect())
+}
+
+/// What itslearning shows now, then what it showed before: it may answer with a part of it only,
+/// and what was known must not be news again.
+fn with_known(now: &[String], before: &[String]) -> Vec<String> {
+    now.iter().chain(before.iter().filter(|id| !now.contains(id))).take(now.len().max(400)).cloned().collect()
 }
 
 /// `manage_schedule_watcher(service_name, interval_minutes)`.
@@ -272,4 +278,16 @@ pub fn tool(pim: &Pim, args: &Value) -> Result<String, String> {
         display_key(&key),
         if key == WEBUNTIS { " (cancelled classes, substitutions, room changes)" } else { "" }
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::with_known;
+
+    #[test]
+    fn a_part_of_the_answer_forgets_nothing() {
+        let ids = |of: &[&str]| -> Vec<String> { of.iter().map(|id| id.to_string()).collect() };
+        assert_eq!(with_known(&ids(&["new", "a"]), &ids(&["a", "b"])), ids(&["new", "a", "b"]));
+        assert_eq!(with_known(&[], &ids(&["a", "b"])), ids(&["a", "b"]));
+    }
 }

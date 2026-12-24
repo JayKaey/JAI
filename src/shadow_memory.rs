@@ -116,11 +116,22 @@ fn listing(lines: &[Line]) -> String {
     lines.iter().map(|l| format!("[{}] {}: {}", l.at.with_timezone(&Local).format("%H:%M:%S"), l.who, l.text)).collect::<Vec<_>>().join("\n")
 }
 
+/// The order being carried out was logged a moment ago as the last thing Sir said: it is no
+/// thought of his, and holds the very words it looks for.
+fn leave_the_order_out(lines: &mut Vec<Line>, now: DateTime<Utc>) {
+    if let Some(at) = lines.iter().rposition(|l| l.who == "Sir").filter(|at| now - lines[*at].at < ChronoDuration::seconds(60)) {
+        lines.remove(at);
+    }
+}
+
 pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let db = tools.config.read(|c| c.memory_db_path.clone());
     let conn = Connection::open(&db).map_err(|e| e.to_string())?;
     let now = Utc::now();
-    let lines = window(&conn, now);
+    let mut lines = window(&conn, now);
+    if matches!(args["action"].as_str(), Some("search" | "to_note")) {
+        leave_the_order_out(&mut lines, now);
+    }
     let number = |key: &str, default: f64| args[key].as_f64().or_else(|| args[key].as_str().and_then(|s| s.parse().ok())).unwrap_or(default);
     match args["action"].as_str().unwrap_or("recent") {
         "said_ago" => {
@@ -180,6 +191,11 @@ mod tests {
         assert_eq!(found[0].text, "remind me to study induction");
         assert_eq!(search(&lines, "kaufland friday").len(), 1);
         assert!(search(&lines, "").is_empty());
+        // (The order that asks is logged before it is carried out.)
+        let mut asked = lines.clone();
+        asked.push(Line { at: now, who: "Sir".into(), text: "search my last half hour for Kaufland".into() });
+        leave_the_order_out(&mut asked, now);
+        assert_eq!(asked.len(), lines.len());
         let block = note_block(&lines, 5).unwrap();
         match &block.kind {
             BlockKind::NoteStack { notes } => {

@@ -137,7 +137,10 @@ pub async fn dictate(text: &str, own_window: bool) -> Result<String, String> {
         _ if own_window => Err("My own window has the keyboard, Sir: click into the app I should type into.".to_string()),
         Dictated::DeleteLast => {
             let Some(n) = lock(&TYPED).pop() else { return Ok("Nothing left to delete".to_string()) };
-            press(Key::Backspace, n).await?;
+            // (`strike` sends at most 400 of one key at a time.)
+            for left in (1..=n).rev().step_by(400) {
+                press(Key::Backspace, left.min(400)).await?;
+            }
             Ok(format!("Deleted {n} characters"))
         }
         Dictated::Type(typed) => {
@@ -170,7 +173,11 @@ pub async fn type_out(text: String) -> Result<usize, String> {
             let v = crate::plasma::key_code("v", &crate::plasma::layout()).ok_or("no V key")?;
             let before = crate::clipboard::read_now().ok();
             crate::clipboard::write_now(&text)?;
-            let pasted = crate::plasma::chord(&[ctrl], v);
+            let mut with = vec![ctrl];
+            if in_terminal() {
+                with.push(crate::plasma::key_code("shift", "us").ok_or("no Shift key")?);
+            }
+            let pasted = crate::plasma::chord(&with, v);
             std::thread::sleep(Duration::from_millis(300));
             if let Some(before) = before {
                 let _ = crate::clipboard::write_now(&before);
@@ -179,6 +186,13 @@ pub async fn type_out(text: String) -> Result<usize, String> {
         })
         .await?
     }
+}
+
+/// Whether a terminal has the keyboard: there it is Ctrl+Shift+V that pastes and Ctrl+Shift+C
+/// that copies (Ctrl+C would end what runs in it).
+#[cfg(not(windows))]
+fn in_terminal() -> bool {
+    crate::plasma::active().is_some_and(|w| crate::close_apps::is_terminal(&w.program().to_lowercase()))
 }
 
 /// A key the kit presses, alone or with Ctrl / Shift / Alt.
@@ -282,7 +296,8 @@ async fn strike(strokes: Vec<Stroke>) -> Result<(), String> {
         crate::kde::blocking(move || {
             let layout = crate::plasma::layout();
             let code = |name: &str| crate::plasma::key_code(name, &layout).ok_or_else(|| format!("no key named {name}"));
-            for s in strokes {
+            for mut s in strokes {
+                s.shift |= s.ctrl && matches!(s.key, Key::V | Key::C) && in_terminal();
                 let key = code(&format!("{:?}", s.key))?;
                 let mut with = Vec::new();
                 for (held, name) in [(s.ctrl, "ctrl"), (s.shift, "shift"), (s.alt, "alt")] {

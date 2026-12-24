@@ -417,10 +417,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
         "wishlist" => wishlist_answer().await,
         "vram" => Ok(vram_report()),
         "watch_download" => {
-            let g = find(game).filter(|g| g.manifest.is_some()).ok_or_else(|| format!("I can't find a Steam download of {game}, Sir."))?;
-            lock(&WATCHED).retain(|w| w.name != g.name);
-            lock(&WATCHED).push(g.clone());
-            Ok(say(format!("Watching the download of {}.", g.name), format!("I'll tell you when {} has finished downloading, Sir.", plain(&g.name))))
+            Box::pin(crate::watch_and_tell::run(&json!({"action": "download", "target": game}))).await
         }
         "download" => Ok(download_answer(game)),
         "bedtime" => {
@@ -437,7 +434,7 @@ pub async fn run(args: &Value) -> Result<String, String> {
 }
 
 /// A name as it is said: without ™ and ®.
-fn plain(name: &str) -> String {
+pub fn plain(name: &str) -> String {
     name.replace(['™', '®', '©'], "")
 }
 
@@ -450,8 +447,6 @@ static SESSION: Mutex<Option<(String, chrono::DateTime<chrono::Local>)>> = Mutex
 static LEFT: Mutex<Option<(String, chrono::DateTime<chrono::Local>)>> = Mutex::new(None);
 /// The day the school-night nudge was last given.
 static NUDGED: Mutex<Option<chrono::NaiveDate>> = Mutex::new(None);
-/// Steam downloads Sir is waiting for.
-static WATCHED: Mutex<Vec<Game>> = Mutex::new(Vec::new());
 
 /// The VRAM guard saw a game start or end.
 pub fn on_change(was: Option<String>, now: Option<String>) {
@@ -521,8 +516,8 @@ fn finish_left(now: chrono::DateTime<chrono::Local>) {
     }
 }
 
-/// Every few seconds from the guard: the end of a closed game's session, the school-night nudge
-/// and the downloads he waits for.
+/// Every few seconds from the guard: the end of a closed game's session and the school-night
+/// nudge.
 pub fn poll() {
     let now = chrono::Local::now();
     finish_left(now);
@@ -530,14 +525,11 @@ pub fn poll() {
     if let Some(line) = nudge_due(now, crate::vram_guard::game_now().is_some() && !free_tomorrow, crate::kit::get("games", "bedtime").and_then(|v| v.as_str().map(str::to_string)), &mut lock(&NUDGED)) {
         alert(line);
     }
-    let mut watched = lock(&WATCHED);
-    watched.retain(|g| {
-        let done = g.manifest.as_deref().and_then(download_state).is_some_and(|(have, all, installed)| installed && have >= all);
-        if done {
-            alert(format!("{} has finished downloading, Sir.", plain(&g.name)));
-        }
-        !done
-    });
+}
+
+/// The game he is in, until 30 s after it closed (`finish_left`).
+pub fn playing() -> Option<String> {
+    lock(&SESSION).as_ref().map(|(game, _)| game.clone())
 }
 
 /// The school-night nudge: once, at or after his time on a Sunday-to-Thursday evening, while a
@@ -660,15 +652,27 @@ fn download_state(manifest: &Path) -> Option<(u64, u64, bool)> {
     Some((num("BytesDownloaded"), num("BytesToDownload"), flags & 4 != 0 && flags & 2 == 0))
 }
 
+/// The Steam games that are not there yet, with the bytes they have and need.
+fn unfinished() -> Vec<(Game, u64, u64)> {
+    let state = |g: Game| {
+        let (have, all, installed) = download_state(g.manifest.as_deref()?)?;
+        (!installed && all > 0).then_some((g, have, all))
+    };
+    library().into_iter().filter_map(state).collect()
+}
+
+/// What Steam is fetching.
+pub fn downloading() -> Vec<Game> {
+    unfinished().into_iter().map(|(g, _, _)| g).collect()
+}
+
+/// Whether a Steam game is there in full; None: Steam no longer knows it (removed, cancelled).
+pub fn downloaded(game: &Game) -> Option<bool> {
+    download_state(game.manifest.as_deref()?).map(|(have, all, installed)| installed && have >= all)
+}
+
 fn download_answer(game: &str) -> String {
-    let busy: Vec<(Game, u64, u64)> = library()
-        .into_iter()
-        .filter(|g| game.is_empty() || names(game, &g.name))
-        .filter_map(|g| {
-            let (have, all, installed) = download_state(g.manifest.as_deref()?)?;
-            (!installed && all > 0).then_some((g, have, all))
-        })
-        .collect();
+    let busy: Vec<(Game, u64, u64)> = unfinished().into_iter().filter(|(g, _, _)| game.is_empty() || names(game, &g.name)).collect();
     let Some((g, have, all)) = busy.first() else {
         return say("No Steam download running.", "Nothing is downloading in Steam, Sir.");
     };

@@ -94,6 +94,11 @@ fn packaged_exe() -> Option<PathBuf> {
     std::env::current_exe().ok().filter(|exe| exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case("JAI.exe")))
 }
 
+/// The program that did not start, when `exe` is the copy he fell back to.
+pub fn fell_back_from(exe: &std::path::Path) -> Option<PathBuf> {
+    exe.file_name().is_some_and(|n| n.eq_ignore_ascii_case(PREV_EXE)).then(|| exe.with_file_name("JAI.exe"))
+}
+
 /// A build's stamp: its length and write time.
 fn build_stamp(exe: &std::path::Path) -> String {
     std::fs::metadata(exe)
@@ -156,7 +161,7 @@ pub fn start_went_well() {
 }
 
 fn current_args() -> Vec<String> {
-    std::env::args().skip(1).filter(|a| !matches!(a.as_str(), "--restarted" | "--quiet-restart")).collect()
+    std::env::args().skip(1).filter(|a| !matches!(a.as_str(), "--restarted" | "--quiet-restart" | "--fallback")).collect()
 }
 
 fn spawn(plan: &Restart) -> Result<(), String> {
@@ -247,6 +252,10 @@ mod tests {
         assert_eq!(tally(&format!("2 {stamp}"), stamp, false), (2, Some(format!("3 {stamp}")), false), "no copy: nothing to hand over to");
         assert_eq!(tally("5 104857600-1700000000", stamp, true), (0, Some(format!("1 {stamp}")), false), "a new build starts its own count");
         assert_eq!(tally("garbage", stamp, true).0, 0);
+        // (The copy knows whose place a new version takes.)
+        let dir = std::path::Path::new("jai");
+        assert_eq!(fell_back_from(&dir.join("JAI.prev.exe")), Some(dir.join("JAI.exe")));
+        assert_eq!(fell_back_from(&dir.join("JAI.exe")), None);
 
         // The copy keeps the build's stamp, so a well-run build is copied once, not on every start.
         let dir = std::env::temp_dir().join(format!("jai_prev_{}", std::process::id()));

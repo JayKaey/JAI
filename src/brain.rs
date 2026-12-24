@@ -1889,7 +1889,7 @@ impl Brain {
         let id = uuid::Uuid::new_v4().to_string();
         // (A little longer than it takes: its own end answers it with a yes.)
         let closes = Instant::now() + left + Duration::from_secs(20);
-        *self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::system_power::Open { action, id: id.clone(), closes, later: None, planned: true });
+        *self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::system_power::Open { action, id: id.clone(), closes, later: None, busy: None, planned: true });
         id
     }
 
@@ -1952,6 +1952,11 @@ impl Brain {
                     self.schedule_power(action, events.clone());
                     return Some(Intent::Answer(action.farewell().into()));
                 }
+                power::Answer::Once(busy) => {
+                    info!("[POWER] '{text}' puts the PC {} off until {busy} is done", action.id());
+                    card(&open.id, action, "planned");
+                    return Some(Intent::Tool { name: crate::later::TOOL, args: json!({"action": "set", "order": action.order(), "once": busy}) });
+                }
                 power::Answer::Stays => *pending = Some(open),
                 power::Answer::Withdrawn => {
                     info!("[POWER] '{text}' moves on; the PC {} question is withdrawn", action.id());
@@ -1960,7 +1965,7 @@ impl Brain {
                 }
             }
         }
-        let (action, when) = power::request(text)?;
+        let (action, later) = power::request(text)?;
         // (Someone else, or whoever sits at another PC of Sir's: only what Sir allowed them.)
         let allowed = match self.inner.tools.caller.guest() {
             Some(name) => crate::accounts::get(&self.inner.config.read(|c| c.memory_db_path.clone()), name).is_some_and(|a| a.here.allows(crate::accounts::POWER)),
@@ -1970,7 +1975,6 @@ impl Brain {
             info!("[POWER] '{text}' for {:?}: not allowed", self.inner.tools.caller);
             return Some(Intent::Answer(crate::admin::NOT_YOURS.into()));
         }
-        let later = when.map(|when| power::put_off(action, when));
         if !action.needs_confirmation() {
             info!("[POWER] '{text}' → PC {} {}", action.id(), later.as_ref().map_or("now".to_string(), |args| args.to_string()));
             if let Some(args) = later {
@@ -1980,14 +1984,13 @@ impl Brain {
             return Some(Intent::Answer(action.farewell().into()));
         }
         let id = uuid::Uuid::new_v4().to_string();
-        *pending = Some(power::Open { action, id: id.clone(), closes: Instant::now() + power::CONFIRM_WINDOW, later, planned: false });
-        drop(pending);
         // With what it would cut short: "Sir, a build is still running (cargo). Shall I shut down regardless?"
-        let question = match when.and_then(|when| when.told(chrono::Local::now())) {
-            Some(when) => action.question(&when),
-            None if crate::platform::hands_off() => action.question("right now"),
-            None => crate::ask_first::power_question(if action == PowerAction::Restart { "restart" } else { "shut down" }, &action.question("right now"), crate::ask_first::unfinished_now()),
-        };
+        let when = later.as_ref().and_then(|args| crate::later::When::of_args(args)?.told(chrono::Local::now()));
+        let work = if when.is_some() || crate::platform::hands_off() { None } else { crate::ask_first::unfinished_now() };
+        let busy = work.as_deref().and_then(crate::ask_first::waits_for);
+        let question = crate::ask_first::power_question(if action == PowerAction::Restart { "restart" } else { "shut down" }, &action.question(when.as_deref().unwrap_or("right now")), work);
+        *pending = Some(power::Open { action, id: id.clone(), closes: Instant::now() + power::CONFIRM_WINDOW, later, busy, planned: false });
+        drop(pending);
         card(&id, action, "pending");
         crate::dynamic_popups::spawn(
             crate::dynamic_popups::PopupPayload::QuickConfirmModal { title: action.card_label().to_string(), description: question.clone(), confirm_action_id: id.clone() },
@@ -2490,8 +2493,8 @@ impl Brain {
         st.grounding.note_tool(&outcome.tool);
         // What Sir asks for at the same time on several days becomes a routine (the action
         // only, never his words; a dry run leaves no trace, and a scripted test session is not
-        // Sir asking: on 2026-11-11 five of its actions stood in his routine log as his).
-        if outcome.success && !crate::live_self_tester::dry() && !crate::platform::in_test_session() {
+        // Sir asking: on 2026-11-11 five of its actions stood in his routine log as his. Nor is a guest.)
+        if outcome.success && self.inner.tools.caller.guest().is_none() && !crate::live_self_tester::dry() && !crate::platform::in_test_session() {
             self.inner.tools.stark.features.bench.routines.note(&outcome.tool, &outcome.args, chrono::Local::now().naive_local());
         }
         if !outcome.success {

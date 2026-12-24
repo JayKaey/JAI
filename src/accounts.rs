@@ -257,9 +257,15 @@ pub fn all(db: &str) -> Vec<Account> {
                 let mut rows = conn.prepare("SELECT data FROM accounts")?;
                 let read = rows.query_map([], |r| r.get::<_, String>(0))?.flatten().filter_map(|j| serde_json::from_str::<Account>(&j).ok()).collect::<Vec<_>>();
                 Ok(read)
-            })
-            .unwrap_or_default();
-        let mut read = read;
+            });
+        // (A read that failed is asked again: remembered, it would say that nobody has an account.)
+        let mut read = match read {
+            Ok(read) => read,
+            Err(e) => {
+                tracing::warn!("[ACCOUNTS] The accounts could not be read: {e}");
+                return Vec::new();
+            }
+        };
         read.sort_by_key(|a| a.created);
         lock(&NAMES).extend(read.iter().map(|a| a.name.to_lowercase()));
         *cache = Some((db.to_string(), read));

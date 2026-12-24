@@ -21,7 +21,7 @@
 
 use crate::pattern::Regex;
 use serde_json::Value;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ffi::OsString;
 use std::path::{Component, Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -293,8 +293,11 @@ pub(crate) fn drive_letter(path: &Path) -> Option<char> {
     (letter.is_ascii_alphabetic() && colon == ':').then(|| letter.to_ascii_uppercase())
 }
 
-/// The path is a whole drive ("D:\").
+/// The path is a whole drive ("D:\", "/").
 fn is_drive_root(path: &Path) -> bool {
+    if cfg!(not(windows)) && path == Path::new("/") {
+        return true;
+    }
     let text = path.to_string_lossy();
     let text = text.strip_prefix(r"\\?\").unwrap_or(&text);
     text.trim_end_matches(['\\', '/']).len() == 2 && drive_letter(path).is_some()
@@ -435,8 +438,10 @@ fn root_name(root: &Path) -> String {
 /// How JAI names the scanned root ("your drive", "your D drive", "your Downloads folder").
 fn spoken_target(root: &Path) -> String {
     if is_drive_root(root) {
-        let letter = drive_letter(root).unwrap_or('C');
-        return if letter == system_drive() { "your drive".to_string() } else { format!("your {letter} drive") };
+        return match drive_letter(root) {
+            Some(letter) if letter != system_drive() => format!("your {letter} drive"),
+            _ => "your drive".to_string(),
+        };
     }
     let name = root_name(root);
     if KNOWN.iter().any(|k| k.eq_ignore_ascii_case(&name)) {
@@ -983,6 +988,23 @@ fn list_dir(dir: &Path, out: &mut Listing) -> Result<(), ListError> {
     Ok(())
 }
 
+/// The mount points in a `mountinfo` that are not on the disk `root` lies on: the kernel's own
+/// (/proc claims 128 terabytes), what lies in memory, other drives. By where a mount comes from,
+/// not by its device number: a btrfs subvolume such as /home has a number of its own.
+fn foreign_mounts(mountinfo: &str, root: &Path) -> HashSet<PathBuf> {
+    let mounts: Vec<(PathBuf, &str)> = mountinfo
+        .lines()
+        .filter_map(|line| {
+            let (mount, from) = line.split_once(" - ")?;
+            // (A space in a path is written "\040".)
+            let point = mount.split(' ').nth(4)?.replace("\\040", " ");
+            Some((PathBuf::from(point), from.split(' ').nth(1)?))
+        })
+        .collect();
+    let own = mounts.iter().filter(|(point, _)| root.starts_with(point)).max_by_key(|(point, _)| point.components().count()).map(|(_, from)| *from);
+    mounts.iter().filter(|(point, from)| point != root && Some(*from) != own).map(|(point, _)| point.clone()).collect()
+}
+
 /// A folder entered and not yet left (the chain from the root to the folder being read).
 struct Open {
     node: Option<u32>,
@@ -1010,6 +1032,8 @@ struct Walker<'a> {
     kept: Vec<(u64, usize)>,
     /// Bytes per file type so far.
     cats: [u64; 8],
+    /// Folders that are another disk's, or none's (`foreign_mounts`): left out.
+    foreign: HashSet<PathBuf>,
 }
 
 impl Walker<'_> {
@@ -1084,6 +1108,10 @@ impl Walker<'_> {
         let mut subfolders = Vec::new();
         for e in listing.entries.iter().filter(|e| e.kind == EntryKind::Dir) {
             let Some(os) = e.os.as_ref() else { continue };
+            let path = here.path.join(os);
+            if self.foreign.contains(&path) {
+                continue;
+            }
             let name = listing.name(e);
             let child = match node {
                 Some(n) if depth < self.opts.keep_depth && self.tree.nodes.len() < self.opts.node_budget => Some(self.tree.add(n, name, Kind::Dir, 0, Category::Other)),
@@ -1093,7 +1121,7 @@ impl Walker<'_> {
                 }
                 None => None,
             };
-            subfolders.push(Step::Enter { path: here.path.join(os), node: child, depth: depth + 1, dev: dev || is_dev_dir(name) });
+            subfolders.push(Step::Enter { path, node: child, depth: depth + 1, dev: dev || is_dev_dir(name) });
         }
         self.stats.dirs += subfolders.len() as u64;
         self.open.push(here);
@@ -1210,6 +1238,7 @@ pub(crate) fn scan(root: &Path, name: &str, opts: &ScanOptions, cancelled: &dyn 
         listing: Listing::default(),
         kept: Vec::new(),
         cats: [0; 8],
+        foreign: foreign_mounts(&std::fs::read_to_string("/proc/self/mountinfo").unwrap_or_default(), root),
     };
     publish(walker.live(started));
     let mut published = Instant::now();
@@ -2180,6 +2209,8 @@ mod tests {
         assert!(parse_target("Downloads", &none, None, 'C').is_err());
         // What the panel and JAI call a root.
         assert!(is_drive_root(Path::new("D:\\")) && is_drive_root(Path::new("d:")) && !is_drive_root(Path::new("D:\\Games")));
+        #[cfg(not(windows))]
+        assert!(is_drive_root(Path::new("/")) && !is_drive_root(Path::new("/home")) && spoken_target(Path::new("/")) == "your drive");
         assert_eq!(drive_letter(Path::new("e:\\x")), Some('E'));
         assert_eq!(drive_letter(Path::new("relative")), None);
         assert_eq!(label_of(Path::new("D:\\")), "D:\\");
@@ -2341,6 +2372,23 @@ mod tests {
         assert_eq!(format_size(scanning.live.stats.bytes), "169 GB");
         assert!(scanning.live.tiles.iter().any(|t| t.name == "Users" && !t.done));
         assert!(!scanning.live.tiles.iter().any(|t| t.name == "Windows"), "Windows is still to come");
+    }
+
+    #[test]
+    fn what_lies_on_another_disk_is_left_out() {
+        let mounts = "29 1 0:26 /@ / rw,relatime shared:1 - btrfs /dev/nvme0n1p2 rw\n\
+            30 29 0:27 /@home /home rw shared:30 - btrfs /dev/nvme0n1p2 rw\n\
+            24 29 0:22 / /proc rw - proc proc rw\n\
+            33 29 0:30 / /tmp rw - tmpfs tmpfs rw\n\
+            52 29 8:1 / /run/media/max/My\\040Drive rw - ext4 /dev/sda1 rw";
+        let left_out = |root: &str| {
+            let mut all: Vec<String> = foreign_mounts(mounts, Path::new(root)).iter().map(|p| p.display().to_string()).collect();
+            all.sort();
+            all
+        };
+        assert_eq!(left_out("/"), ["/proc", "/run/media/max/My Drive", "/tmp"]);
+        assert!(!left_out("/run/media/max/My Drive/Games").contains(&"/run/media/max/My Drive".to_string()), "a scan that begins there");
+        assert!(foreign_mounts("", Path::new("C:\\")).is_empty());
     }
 
     #[test]

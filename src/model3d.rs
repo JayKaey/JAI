@@ -428,20 +428,23 @@ struct Delivery {
 }
 
 /// Shows a model for `job`; false when a newer request or closing the studio came first.
-fn deliver(job: u64, model: Model, d: Delivery) -> bool {
+fn deliver(job: u64, mut model: Model, d: Delivery) -> bool {
     let wire = Arc::new(wire_of(&model, 3000));
     let size_m = model.size_m();
-    let model = Arc::new(model);
     let mut s = studio();
     if s.job != job || !is_open() {
         return false;
     }
-    s.base = Some(model);
     // A downloaded model's own unit is anybody's guess (an apple came 79 cm tall): its size is
     // that of the kind of thing Sir asked for, and is left unsaid for a kind there is no size
     // for. What JAI builds himself (built-in, composed, a planet) knows its own size.
     let downloaded = d.credit.is_some() && d.planet.is_none();
     s.size_m = if downloaded { crate::object_sizes::real_size(&s.query, size_m) } else { Some(size_m) };
+    // (Measuring, saving and the printer's check read the model itself.)
+    if let Some(real) = s.size_m.filter(|_| downloaded && size_m[1] > 0.0) {
+        model.unit_m *= real[1] / size_m[1];
+    }
+    s.base = Some(Arc::new(model));
     s.model_id = next_id();
     s.wire = wire;
     s.planet = d.planet;
@@ -705,6 +708,12 @@ fn triangles_of(part: &Part, keep: impl Fn(usize) -> bool) -> Part {
         }
     }
     out
+}
+
+/// The part an edit is for, by its name; on a model that came in one piece, where such a part is.
+fn target_named(part: &str) -> Result<Target, String> {
+    let known = studio().base.as_ref().is_none_or(|m| !named_parts(m, part).is_empty());
+    if known { Ok(Target::Named(part.to_string())) } else { carve_zone(part).map(Target::Named) }
 }
 
 /// "The helmet" on a model that has no such part: carved out by where a helmet is. The name the
@@ -1540,23 +1549,12 @@ fn edit(args: &Value) -> Result<String, String> {
             continue;
         }
         let part = str_arg(item, "part").map(str::to_string);
-        let target = match &part {
-            Some(p) => {
-                let known = studio().base.as_ref().is_none_or(|m| !named_parts(m, p).is_empty());
-                if known {
-                    Target::Named(p.clone())
-                } else {
-                    // No part of that name: where such a part is, on a model that came in one piece.
-                    match carve_zone(p) {
-                        Ok(name) => Target::Named(name),
-                        Err(why) => {
-                            problems.push(why);
-                            continue;
-                        }
-                    }
-                }
+        let target = match part.as_deref().map_or(Ok(Target::All), target_named) {
+            Ok(target) => target,
+            Err(why) => {
+                problems.push(why);
+                continue;
             }
-            None => Target::All,
         };
         if paints.len() >= 2 && target == Target::All {
             new_edits.push(Edit { target: Target::Primary, change: Change::Paint(paints[0].clone()) });
@@ -1574,18 +1572,24 @@ fn edit(args: &Value) -> Result<String, String> {
         }
     }
     if let Some(g) = args.get("glow").filter(|v| !v.is_null()) {
-        let target = str_arg(args, "part").map_or(Target::All, |p| Target::Named(p.to_string()));
+        let part = str_arg(args, "part");
         let off = g.as_bool() == Some(false) || g.as_str().is_some_and(|s| ["off", "false", "no", "none", "aus"].contains(&s.to_ascii_lowercase().as_str()));
         if off {
-            new_edits.push(Edit { target, change: Change::NoGlow });
+            new_edits.push(Edit { target: part.map_or(Target::All, |p| Target::Named(p.to_string())), change: Change::NoGlow });
             said.push("no glow".into());
         } else {
-            let colour = g.as_str().and_then(|s| scene3d::paints_in(s).into_iter().find_map(|p| match p {
-                Paint::Colour(_, c) => Some(c),
-                Paint::Finish(f) => f.color,
-            }));
-            new_edits.push(Edit { target, change: Change::Glow(colour) });
-            said.push("glowing".into());
+            match part.map_or(Ok(Target::All), target_named) {
+                Ok(target) => {
+                    let colour = g.as_str().and_then(|s| scene3d::paints_in(s).into_iter().find_map(|p| match p {
+                        Paint::Colour(_, c) => Some(c),
+                        Paint::Finish(f) => f.color,
+                    }));
+                    new_edits.push(Edit { target, change: Change::Glow(colour) });
+                    said.push("glowing".into());
+                }
+                Err(why) if problems.contains(&why) => {}
+                Err(why) => problems.push(why),
+            }
         }
     }
     let mut s = studio();
@@ -1717,8 +1721,11 @@ fn measure() -> String {
     };
     let title = s.title.clone();
     let planet = s.planet.is_some();
+    let size = s.size_m;
     drop(s);
-    let size = m.size_m();
+    let Some(size) = size else {
+        return reply(format!("{title}: {} triangles, {} parts. Its file names no real size.", m.triangles(), m.parts.len()), "I don't know how large the real one is, Sir: the file doesn't say.");
+    };
     if planet {
         // Pole to pole (Saturn's rings are not the planet).
         let d = length(size[1]);
@@ -1788,6 +1795,7 @@ async fn export(args: &Value) -> Result<String, String> {
     let format = str_arg(args, "format").unwrap_or("stl").to_ascii_lowercase();
     let size = model.size_m();
     let height = size[1].max(1e-6);
+    let real_size = studio().size_m.is_some();
     let printer = format == "stl";
     // The scale: asked for, a height asked for, or for printing a sensible desk size.
     let asked = num_arg(args, "scale").map(|k| k as f32).filter(|k| *k > 0.0 && *k <= 10.0);
@@ -1815,6 +1823,8 @@ async fn export(args: &Value) -> Result<String, String> {
     };
     let dir = file.parent().map(Path::to_path_buf).unwrap_or_else(export_dir);
     std::fs::create_dir_all(&dir).map_err(|e| format!("I couldn't create {}: {e}", dir.display()))?;
+    // (The save dialog asked before it gave him a file that is there; two in one minute are two files.)
+    let file = if str_arg(args, "folder").is_some_and(|f| f.eq_ignore_ascii_case("ask")) { file } else { crate::kit_files::unique(file) };
     let path = file.clone();
     let fmt = format.clone();
     let out = tokio::task::spawn_blocking(move || match fmt.as_str() {
@@ -1825,14 +1835,16 @@ async fn export(args: &Value) -> Result<String, String> {
     .await
     .map_err(|e| e.to_string())??;
     let tall = length(out.size_m[1]);
-    let ratio = if (scale - 1.0).abs() < 1e-3 {
-        "at 1:1".to_string()
+    let ratio = if !real_size {
+        String::new()
+    } else if (scale - 1.0).abs() < 1e-3 {
+        " at 1:1".to_string()
     } else if scale < 1.0 {
-        format!("at 1:{}", fmt_ratio(1.0 / scale))
+        format!(" at 1:{}", fmt_ratio(1.0 / scale))
     } else {
-        format!("at {}:1", fmt_ratio(scale))
+        format!(" at {}:1", fmt_ratio(scale))
     };
-    let real = if (scale - 1.0).abs() > 1e-3 { format!(" (the real thing is about {})", length(height)) } else { String::new() };
+    let real = if real_size && (scale - 1.0).abs() > 1e-3 { format!(" (the real thing is about {})", length(height)) } else { String::new() };
     let name = out.path.file_name().map(|n| n.to_string_lossy().to_string()).unwrap_or_default();
     info!("[3D] Exported {} triangles to {}", out.triangles, out.path.display());
     let folder = out.path.parent().map(|p| p.display().to_string()).unwrap_or_default();
@@ -1845,8 +1857,8 @@ async fn export(args: &Value) -> Result<String, String> {
         (folder.clone(), last)
     };
     Ok(reply(
-        format!("Saved {name} in {where_}: about {tall} tall {ratio}{real}, {} triangles.", out.triangles),
-        format!("Saved as {} in {said}, Sir: about {tall} tall {ratio}.", format.to_uppercase()),
+        format!("Saved {name} in {where_}: about {tall} tall{ratio}{real}, {} triangles.", out.triangles),
+        format!("Saved as {} in {said}, Sir: about {tall} tall{ratio}.", format.to_uppercase()),
     ))
 }
 
@@ -3539,6 +3551,33 @@ mod tests {
         close();
         assert!(!is_open() && snapshot().scene.is_none());
         out
+    }
+
+    /// A downloaded file's own unit is a guess: he measures and saves by the real thing's size,
+    /// and says no size where he knows none.
+    #[tokio::test]
+    async fn a_downloaded_model_is_measured_by_the_real_thing() {
+        let _g = lock();
+        let download = |query: &str| {
+            let job = begin("A model", "Sketchfab", "", None);
+            studio().query = query.into();
+            let credit = Credit { title: "A model".into(), author: "maker".into(), license: "CC0".into(), source: "Sketchfab".into(), url: String::new() };
+            assert!(deliver(job, one_piece_figure(), Delivery { source: "Sketchfab".into(), credit: Some(credit), ..Delivery::default() }));
+        };
+        download("an apple");
+        let largest = studio().base.as_ref().unwrap().size_m().into_iter().fold(0.0, f32::max);
+        assert!((largest - 0.08).abs() < 1e-4, "{largest}");
+        assert!(measure().contains("8.0 cm"), "{}", measure());
+        download("a flux capacitor");
+        assert!(measure().contains("I don't know how large"), "{}", measure());
+        let args = json!({ "format": "glb", "height_cm": 10 });
+        let saved = export(&args).await.unwrap();
+        assert!(saved.contains("10 cm tall,") && !saved.contains(" at 1"), "{saved}");
+        assert_ne!(saved, export(&args).await.unwrap(), "two saved within a minute are two files");
+        // A glow on a part it has not is no glow.
+        let said = edit(&json!({ "glow": "red", "part": "tail" })).unwrap();
+        assert!(said.contains("can't find a part called \"tail\"") && !said.contains("glowing"), "{said}");
+        close();
     }
 
     #[test]

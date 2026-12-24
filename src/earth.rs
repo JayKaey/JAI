@@ -2644,6 +2644,8 @@ impl Earth {
         (self.tilt, self.tilt_to) = (Tilt::default(), None);
         self.peaks_box = None;
         (self.marker, self.measured) = (None, None);
+        crate::flight_track::stop();
+        self.followed = None;
         (self.path, self.journey, self.menu) = (Vec::new(), None, None);
         // (Offline, the demo's, no pins: the places are Sir's.)
         self.saved = if offline { Vec::new() } else { saved_places() };
@@ -4541,8 +4543,9 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         state().tour = None;
     }
     // Another place to look at ends following a flight.
-    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_) | Action::Journey { .. } | Action::ShowPlaces)
+    if matches!(action, Action::Place(_) | Action::Time(_) | Action::Weather(_) | Action::Home | Action::Locate | Action::Iss | Action::Tour | Action::Mountains(_) | Action::Buildings(_) | Action::Journey { .. } | Action::ShowPlaces | Action::Distance { .. } | Action::Quakes { place: Some(_), .. } | Action::Flights(Some(_)) | Action::Historic { place: Some(_), .. })
         || matches!(&action, Action::Readings(order) if order.flies())
+        || matches!(&action, Action::Live(live) if live.flies())
     {
         crate::flight_track::stop();
     }
@@ -4863,6 +4866,7 @@ pub async fn find(name: &str) {
 /// A spot Sir picked on the map (its right-click menu): marked at once by its coordinates, then
 /// named after the place there once BigDataCloud says (online).
 pub async fn mark_spot(lat: f64, lon: f64) {
+    crate::flight_track::stop();
     {
         let mut st = state();
         st.measured = None;
@@ -4880,6 +4884,7 @@ pub async fn mark_spot(lat: f64, lon: f64) {
 
 /// The map flies to a place and marks it.
 pub(crate) fn mark(hit: &GeoHit) {
+    crate::flight_track::stop();
     let mut st = state();
     st.measured = None;
     st.marker = Some(Marker { name: hit.name.clone(), lat: hit.lat, lon: hit.lon });

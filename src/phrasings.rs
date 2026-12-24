@@ -263,7 +263,7 @@ pub(crate) fn route(text: &str) -> Option<(String, Value)> {
         Fast::Other => match crate::system_power::request(text) {
             // (The PC's power is the brain's double-checked dialogue, with no tool of its own.)
             Some((action, None)) => ("(power)".to_string(), json!({ "action": action.id() })),
-            Some((action, Some(when))) => ("(power)".to_string(), json!({ "action": action.id(), "later": crate::system_power::put_off(action, when) })),
+            Some((action, Some(later))) => ("(power)".to_string(), json!({ "action": action.id(), "later": later })),
             None => ("(other)".to_string(), json!({})),
         },
     };

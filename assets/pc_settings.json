@@ -111,12 +111,12 @@
   },
   {
     "id": "lock.timeout", "os": "kde",
-    "subject": "lock\\w*|screen ?saver|sperr\\w*|bildschirmsperre", "aspect": "idle|inactiv\\w*|timeout|automatic\\w*|by itself|untätig\\w*|inaktiv\\w*|automatisch\\w*|von selbst",
+    "subject": "lock\\w*|screen ?saver|sperr\\w*|bildschirmsperre", "aspect": "idle|inactiv\\w*|timeout|automatic\\w*|by itself|after (?:\\w+ )+minutes?|nach (?:\\w+ )+minuten?|untätig\\w*|inaktiv\\w*|automatisch\\w*|von selbst",
     "range": [1, 120, 5], "unit": "minutes", "up": "later|longer|später|länger", "down": "sooner|earlier|shorter|früher|eher|kürzer",
     "default": "5", "done": "Your screen locks itself after {} now, Sir.",
     "say": ["lock my screen automatically after 10 minutes", "set the screen lock timeout to 15 minutes", "sperr den Bildschirm automatisch nach 5 Minuten"],
     "store": {"kconfig": {"file": "kscreenlockerrc", "group": "Daemon", "key": "Timeout"}},
-    "apply": [["qdbus6", "org.freedesktop.ScreenSaver", "/ScreenSaver", "configure"]]
+    "apply": [["kwriteconfig6", "--file", "kscreenlockerrc", "--group", "Daemon", "--key", "Autolock", "--type", "bool", "true"], ["qdbus6", "org.freedesktop.ScreenSaver", "/ScreenSaver", "configure"]]
   },
   {
     "id": "terminal.font_size", "os": "kde", "app": "kitty",

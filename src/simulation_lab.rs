@@ -2037,8 +2037,13 @@ pub fn plot_order(lab: &SimulationLab, text: &str) -> Option<Value> {
 /// "Set the angle to 60 degrees and double the velocity" while a simulation is open: the
 /// `adjust_simulation` arguments (the instant fast path).
 pub fn voice_adjust(lab: &SimulationLab, text: &str) -> Option<Value> {
-    let sim = lab.find("")?;
     let lower = text.to_lowercase().replace(['?', '!'], "");
+    // ("… of the pendulum": that one of those on show, else the newest.)
+    static OF: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::Regex::new(r"\b(?:of|on|in|for|von|vom|beim|im)\s+(?:(?:the|der|dem|des)\s+)?([\p{L}\- ]+?)\s*(?:\b(?:to|by|auf|um|and|und)\b|[,;.\d]|$)").expect("valid simulation name regex")
+    });
+    let named = OF.captures_iter(&lower).find_map(|c| lab.find(c[1].trim()));
+    let sim = named.or_else(|| lab.find(""))?;
     let names: Vec<&str> = sim.params.iter().map(|p| p.name.as_str()).collect();
     let mut changes = serde_json::Map::new();
     for clause in lower.split([',', ';']).flat_map(|c| c.split(" and ")).flat_map(|c| c.split(" und ")) {
@@ -2301,6 +2306,14 @@ mod tests {
         let quad = lab.launch(SimKind::Function, "a*x^2 + b", None).unwrap();
         assert!(voice_adjust(&lab, "set a timer for 5 minutes").is_none(), "not the slider a");
         assert_eq!(voice_adjust(&lab, "set a to 3").unwrap()["changes"]["a"], 3.0);
+        // The one he names, though another stands in front of it.
+        let swing = lab.launch(SimKind::Pendulum, "", None).unwrap();
+        let throw = lab.launch(SimKind::Projectile, "", None).unwrap();
+        for text in ["set the gravity of the pendulum to 3", "set gravity to 3 on the pendulum"] {
+            assert_eq!(voice_adjust(&lab, text).unwrap()["sim"], json!(swing.id), "{text}");
+        }
+        assert_eq!(voice_adjust(&lab, "set the gravity to 3").unwrap()["sim"], json!(throw.id));
+        assert!(lab.close(&swing.id) && lab.close(&throw.id));
         assert!(lab.close(&quad.id));
         let plot = lab.launch(SimKind::Function, "f(x)=x^2-4; g(x)=sin(x) with derivative, x from -5 to 5", None).unwrap();
         assert_eq!(plot.functions.len(), 2);

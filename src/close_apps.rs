@@ -161,6 +161,12 @@ fn is_called(o: &Open, said: &str) -> bool {
         || strsim::jaro_winkler(&squashed, &o.process) >= 0.88
 }
 
+/// Whether `process` (small letters) is a terminal.
+#[cfg(not(windows))]
+pub fn is_terminal(process: &str) -> bool {
+    is_called(&Open { process: process.to_string(), ..Default::default() }, "terminal")
+}
+
 /// What a call closes and keeps, by index into the programs open.
 #[derive(Debug, Default, PartialEq)]
 pub struct Plan {
@@ -251,9 +257,9 @@ pub async fn run(args: &Value) -> Result<String, String> {
     .await
     .map_err(|e| e.to_string())?;
     let seed = std::hash::BuildHasher::hash_one(&std::collections::hash_map::RandomState::new(), Instant::now());
-    let plan = plan(&open, &keep, random, seed);
+    let mut plan = plan(&open, &keep, random, seed);
     let names_of = |idx: &[usize]| -> Vec<String> { idx.iter().map(|i| open[*i].name.clone()).collect() };
-    let (closing, named, kept_random) = (names_of(&plan.close), names_of(&plan.named), names_of(&plan.random));
+    let (closing, mut named, kept_random) = (names_of(&plan.close), names_of(&plan.named), names_of(&plan.random));
     tracing::info!("[CLOSE APPS] closing {closing:?}, kept {named:?} and at random {kept_random:?}, unknown {:?}, background {background}, force {force}", plan.unknown);
     if crate::platform::hands_off() || crate::live_self_tester::dry() {
         return Ok(report(&closing, &[], &named, &kept_random, &plan.unknown, None));
@@ -262,7 +268,15 @@ pub async fn run(args: &Value) -> Result<String, String> {
     let kept: Vec<String> = plan.named.iter().chain(&plan.random).map(|i| open[*i].process.clone()).collect();
     let refused = close_all(targets, force).await;
     let gone: Vec<String> = closing.iter().filter(|n| !refused.contains(n)).cloned().collect();
-    let behind = if background { Some(close_background(&kept, force).await) } else { None };
+    let behind = if background {
+        // (One he named may live in the tray alone: it stays as well.)
+        let (ended, stayed, spared) = close_background(&kept, &plan.unknown, force).await;
+        plan.unknown.retain(|said| !spared.iter().any(|(s, _)| s == said));
+        named.extend(spared.into_iter().map(|(_, name)| name));
+        Some((ended, stayed))
+    } else {
+        None
+    };
     Ok(report(&gone, &refused, &named, &kept_random, &plan.unknown, behind))
 }
 
@@ -379,8 +393,10 @@ fn lineage(sys: &sysinfo::System) -> std::collections::HashSet<sysinfo::Pid> {
 
 /// The programs running in the background (KDE: those in the system tray; Windows: Sir's own
 /// processes outside the system's folder that he or his login started), by name and processes,
-/// his own, the protected ones and `keep` never among them.
-fn background(keep: &[String]) -> Vec<(String, Vec<u32>)> {
+/// his own, the protected ones and `keep` never among them; and those Sir named to stay
+/// (`said`, normalised): the name he gave and what the program is called.
+#[allow(clippy::type_complexity)]
+fn background(keep: &[String], said: &[String]) -> (Vec<(String, Vec<u32>)>, Vec<(String, String)>) {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
     let mut sys = System::new();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_exe(UpdateKind::OnlyIfNotSet).with_user(UpdateKind::OnlyIfNotSet));
@@ -393,6 +409,7 @@ fn background(keep: &[String]) -> Vec<(String, Vec<u32>)> {
         .filter_map(|item| crate::kde::call::<_, u32>("org.freedesktop.DBus", "/org/freedesktop/DBus", "org.freedesktop.DBus", "GetConnectionUnixProcessID", &(item.split('/').next().unwrap_or(item),)).ok())
         .collect();
     let mut out: Vec<(String, Vec<u32>)> = Vec::new();
+    let mut spared: Vec<(String, String)> = Vec::new();
     for (pid, p) in sys.processes() {
         let name = p.name().to_string_lossy().to_lowercase().trim_end_matches(".exe").to_string();
         // (A script's process is its interpreter's file: its own name counts as well.)
@@ -409,23 +426,37 @@ fn background(keep: &[String]) -> Vec<(String, Vec<u32>)> {
         if !wanted {
             continue;
         }
+        if let Some(found) = spared_by(&name, said) {
+            if !spared.contains(&found) {
+                spared.push(found);
+            }
+            continue;
+        }
         match out.iter_mut().find(|(n, _)| *n == name) {
             Some((_, pids)) => pids.push(pid.as_u32()),
             None => out.push((name, vec![pid.as_u32()])),
         }
     }
-    out
+    (out, spared)
+}
+
+/// The name among `said` (normalised) that means the background program `process`, and what
+/// that program is called.
+fn spared_by(process: &str, said: &[String]) -> Option<(String, String)> {
+    let program = Open { process: process.to_string(), name: name_of(process, "", ""), ..Default::default() };
+    let said = said.iter().find(|said| is_called(&program, said))?;
+    Some((said.clone(), program.name))
 }
 
 /// Closes the background programs (`background`): the names of those that ended and of those
-/// still running (asked, a program may say no).
-async fn close_background(keep: &[String], force: bool) -> (Vec<String>, Vec<String>) {
+/// still running (asked, a program may say no), and what Sir named to stay (`background`).
+async fn close_background(keep: &[String], said: &[String], force: bool) -> (Vec<String>, Vec<String>, Vec<(String, String)>) {
     use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System};
-    let keep = keep.to_vec();
+    let (keep, said) = (keep.to_vec(), said.to_vec());
     tokio::task::spawn_blocking(move || {
-        let found = background(&keep);
+        let (found, spared) = background(&keep, &said);
         if found.is_empty() {
-            return Default::default();
+            return (Vec::new(), Vec::new(), spared);
         }
         end(&found.iter().flat_map(|(_, p)| p.clone()).collect::<Vec<u32>>(), force);
         std::thread::sleep(Duration::from_millis(1500));
@@ -434,7 +465,7 @@ async fn close_background(keep: &[String], force: bool) -> (Vec<String>, Vec<Str
         sys.refresh_processes_specifics(ProcessesToUpdate::Some(&pids), ProcessRefreshKind::new());
         let (stayed, ended): (Vec<_>, Vec<_>) = found.into_iter().partition(|(_, p)| p.iter().any(|p| sys.process(Pid::from_u32(*p)).is_some()));
         let named = |v: Vec<(String, Vec<u32>)>| v.into_iter().map(|(name, _)| name_of(&name, "", "")).collect::<Vec<_>>();
-        (named(ended), named(stayed))
+        (named(ended), named(stayed), spared)
     })
     .await
     .unwrap_or_default()
@@ -586,6 +617,11 @@ mod tests {
         let p = plan(&open, &["photoshop".to_string()], Some(0), 1);
         assert_eq!(p.unknown, vec!["photoshop".to_string()]);
         assert_eq!(p.close.len(), open.len());
+        // One that lives in the tray alone stays as well.
+        assert_eq!(spared_by("discord", &["photoshop".into(), "discord".into()]), Some(("discord".into(), "Discord".into())));
+        assert_eq!(spared_by("steam", &["discord".into()]), None);
+        #[cfg(not(windows))]
+        assert!(is_terminal("konsole") && is_terminal("kitty") && !is_terminal("discord"));
     }
 
     #[test]

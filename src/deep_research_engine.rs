@@ -1027,7 +1027,7 @@ pub fn split_sentences(text: &str) -> Vec<String> {
     out
 }
 
-static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d+(?:[.,]\d+)?)\s*(%|percent|x\b|×|gb|mb|kb|tb|ghz|mhz|ms|µs|ns|fps|w\b|kw|mw|kwh|wh|v\b|mah|km|m\b|cm|mm|nm|kg|g\b|°c|k\b|tokens?|params?|parameters|billion|million|thousand|usd|eur|\$|€|years?|hours?|minutes?|seconds?)?").unwrap());
+static NUMBER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:[.,]\d+)?)\s*(%|percent|x\b|×|gb|mb|kb|tb|ghz|mhz|ms|µs|ns|fps|w\b|kw|mw|kwh|wh|v\b|mah|km|m\b|cm|mm|nm|kg|g\b|°c|k\b|tokens?|params?|parameters|billion|million|thousand|usd|eur|\$|€|years?|hours?|minutes?|seconds?)?").unwrap());
 static YEAR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\b(1[89]\d\d|20\d\d)\b").unwrap());
 
 fn category_of(lower: &str, has_number: bool) -> &'static str {
@@ -1121,7 +1121,10 @@ fn numbers_of(text: &str) -> Vec<(f64, String)> {
         .captures_iter(&text.to_lowercase())
         .filter_map(|c| {
             let unit = c.get(2)?.as_str().trim().to_string();
-            let v = c.get(1)?.as_str().replace(',', ".").parse::<f64>().ok()?;
+            // ("1,500" is a thousand and a half in the English pages he reads, "2,5" a German two and a half.)
+            let number = c.get(1)?.as_str();
+            let grouped = number.split(',').skip(1).all(|part| part.split('.').next().is_some_and(|digits| digits.len() == 3));
+            let v = number.replace(',', if grouped { "" } else { "." }).parse::<f64>().ok()?;
             Some((v, unit))
         })
         .collect()
@@ -2272,6 +2275,11 @@ pub fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_thousand_written_with_a_comma_is_a_thousand() {
+        assert_eq!(numbers_of("needs 1,500 MB, or 2,5 GB and 1500 mb"), [(1500.0, "mb".to_string()), (2.5, "gb".to_string()), (1500.0, "mb".to_string())]);
+    }
 
     #[test]
     fn query_tree_has_10_to_30_queries() {

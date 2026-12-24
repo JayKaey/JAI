@@ -277,6 +277,14 @@ pub fn before_the_power(text: &str, ctx: &ReflexContext) -> Option<(Vec<Call>, S
     resolved(parts, ctx).filter(|plan| plan.privacy.is_none()).map(|plan| (plan.calls, power))
 }
 
+/// The orders beside the one for the PC's power ("pause the music" of "pause the music and shut
+/// down the PC"); None: there are none.
+pub fn beside_the_power(text: &str) -> Option<String> {
+    let parts = clauses(text);
+    let others: Vec<&str> = parts.iter().map(|(clause, _)| clause.as_str()).filter(|clause| crate::system_power::power_request(clause).is_none()).collect();
+    (!others.is_empty() && others.len() < parts.len()).then(|| others.join(" and "))
+}
+
 /// What each clause asks for, or None when one of them is no command on its own.
 fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
     let mut plan = Plan::default();

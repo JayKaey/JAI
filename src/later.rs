@@ -26,6 +26,11 @@
 //!
 //! Only orders the fast path reads can be put off: one that needs the language model would be
 //! guessed at again, minutes later and with nobody there to be asked.
+//!
+//! An order can wait for something to happen instead ("when the download is done, shut down the
+//! PC", "stop the music after this song"; `once`, `wait_for`): `watch_and_tell` looks for it and
+//! says that it has `happened`. Such an order does not outlive a restart: what it waited for is
+//! no longer watched, and he says so.
 
 use crate::brain::Fast;
 use crate::intents::Intent;
@@ -156,7 +161,11 @@ fn unit_secs(unit: &str) -> i64 {
 
 /// The time a clause's words say, when they are a clause and nothing else.
 fn when_of(words: &str) -> Option<(When, Tongue)> {
-    let s = words.replace("a.m", "am").replace("p.m", "pm");
+    let mut s = words.replace("a.m", "am").replace("p.m", "pm");
+    // ("After ten minutes" is in ten minutes.)
+    if let Some(span) = s.strip_prefix("after ").or_else(|| s.strip_prefix("nach ")) {
+        s = format!("in {span}");
+    }
     let s = s.as_str();
     if let Some(c) = SPAN.captures(s) {
         let of = |name: &str| c.name(name).map(|m| m.as_str());
@@ -297,7 +306,7 @@ impl When {
         }
     }
 
-    fn of_args(args: &Value) -> Option<When> {
+    pub(crate) fn of_args(args: &Value) -> Option<When> {
         if let Some(secs) = args["in_s"].as_i64() {
             return (1..=FARTHEST).contains(&secs).then_some(When::In(secs));
         }
@@ -321,7 +330,7 @@ fn toks(text: &str) -> Vec<Tok<'_>> {
 }
 
 /// Words a clause may begin with.
-const BEGINS: &[&str] = &["in", "at", "um", "tonight", "today", "tomorrow", "this", "heute", "morgen"];
+const BEGINS: &[&str] = &["in", "at", "um", "after", "nach", "tonight", "today", "tomorrow", "this", "heute", "morgen"];
 /// What may stand before the order and is no part of it, and what may follow it.
 const ADDRESS: &[&str] = &["jai", "jay", "hey", "ok", "okay", "please", "bitte", "and", "und", "then", "dann", "so", "also", "now"];
 const COURTESY: &[&str] = &["please", "bitte", "sir", "jai", "jay", "thanks", "danke"];
@@ -341,10 +350,18 @@ fn may_hold_a_clause(text: &str) -> bool {
     })
 }
 
+/// "Lock my screen after ten minutes" says how long the PC is left alone first: a setting of the
+/// desktop (`pc_settings`), and nothing is put off.
+pub fn is_idle_setting(text: &str) -> bool {
+    static AFTER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:after|nach)\s+(?:\S+\s+){1,4}?(?:seconds?|minutes?|hours?|sekunden?|minuten?|stunden?)\b"));
+    static LEFT_ALONE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:lock|sleep|standby|suspend|hibernate|screens?|monitors?|displays?|sperr\w*|schlaf\w*|ruhezustand|bildschirme?|monitore?|automatic\w*|automatisch\w*)\b"));
+    AFTER.is_match(text) && LEFT_ALONE.is_match(text)
+}
+
 /// The time clause of a sentence and what is left without it. None: it holds none, or more
 /// than one, or the clause is all there is.
 pub fn clause(text: &str) -> Option<Clause> {
-    if !may_hold_a_clause(text) {
+    if !may_hold_a_clause(text) || is_idle_setting(text) {
         return None;
     }
     let all = toks(text);
@@ -479,6 +496,90 @@ fn clause_in(rest: &str) -> bool {
     (0..all.len()).filter(|from| BEGINS.contains(&all[*from].plain.as_str())).any(|from| (from + 2..=(from + LONGEST).min(all.len())).any(|to| when_of(&joined(from, to)).is_some()))
 }
 
+// ---------------------------------------------------------------------- once it happens ----
+
+/// Words that begin what an order waits for ("when the download is done", "nach diesem Lied"),
+/// and the longest it is, in words.
+const ONCE_BEGINS: &[&str] = &["when", "once", "after", "as", "if", "wenn", "sobald", "nachdem", "nach", "falls"];
+const LONGEST_ONCE: usize = 14;
+
+/// "When the download is done, shut down the PC", "stop the music after this song": what the
+/// order waits for (`watch_and_tell::happening`) and the order without those words. None: there
+/// are no such words, or more than one thing to wait for, or nothing else is said.
+pub fn once(text: &str) -> Option<(Value, String)> {
+    let mut ways = onces(text);
+    // ("When I'm done playing Minecraft shut down the PC": whose the word in the middle is, the
+    // order tells. It begins with what is to be done, or he knows it as it stands.)
+    let order = |begins: bool| ways.iter().position(|(what, rest)| (!begins || BIDS.is_match(rest)) && is_known(what, rest));
+    let order = if ways.len() > 1 { order(true).or_else(|| order(false)).unwrap_or(0) } else { 0 };
+    (order < ways.len()).then(|| ways.swap_remove(order))
+}
+
+static BIDS: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"(?i)^(?:open|close|start|stop|launch|play|pause|resume|skip|shut|turn|switch|put|lock|restart|reboot|power|mute|unmute|set|make|show|hide|move|bring|minimi[sz]e|maximi[sz]e|send|save|cancel|öffne|schließe?|starte?|stoppe?|spiele?|pausiere?|fahre?|schalte?|mache?|sperre?|setze?|zeige?|leg|bring|beende?)\b")
+});
+
+/// Each way to part a sentence into what it waits for and the order: as many words as they can
+/// be for a condition that ends it, as few for one that begins it.
+fn onces(text: &str) -> Vec<(Value, String)> {
+    if !text.split_whitespace().any(|word| ONCE_BEGINS.contains(&word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase().as_str())) {
+        return Vec::new();
+    }
+    let all = toks(text);
+    let first = all.iter().take_while(|t| ADDRESS.contains(&t.plain.as_str())).count();
+    let last = all.len() - all.iter().rev().take_while(|t| COURTESY.contains(&t.plain.as_str())).count();
+    if first + 3 > last || all.len() > 40 {
+        return Vec::new();
+    }
+    let joined = |from: usize, to: usize| all[from..to].iter().map(|t| t.plain.as_str()).collect::<Vec<_>>().join(" ");
+    let mut found: Vec<(usize, Vec<(usize, Value)>)> = (first..last)
+        .filter(|from| ONCE_BEGINS.contains(&all[*from].plain.as_str()))
+        .map(|from| (from, (from + 2..=(from + LONGEST_ONCE).min(last)).filter_map(|to| Some((to, crate::watch_and_tell::happening(&joined(from, to))?))).collect()))
+        .filter(|(_, ends): &(usize, Vec<_>)| !ends.is_empty())
+        .collect();
+    let [(from, ends)] = found.as_mut_slice() else { return Vec::new() };
+    if *from > first {
+        ends.reverse();
+    }
+    // ("When the download is done, then shut down the PC.")
+    let then = |to: usize| if *from == first { all[to..last].iter().take_while(|t| ADDRESS.contains(&t.plain.as_str())).count() } else { 0 };
+    ends.drain(..).map(|(to, what)| (what, rest_of(&all, *from, to + then(to), first, last))).filter(|(_, rest)| !rest.is_empty()).collect()
+}
+
+/// "Start it", "öffne ihn": "it" is what he waits for (the game, the site, the file).
+static IT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(open|start|launch|run|play|öffne|starte|spiele?) (?:it|them|es|ihn|sie)$"));
+
+/// Whether he can carry out every order of `rest`, once `what` has happened.
+fn is_known(what: &Value, rest: &str) -> bool {
+    let it = matches!(what["watch"].as_str(), Some("download" | "online"));
+    let known = |order: &str| {
+        (it && IT.is_match(order))
+            || crate::system_power::power_request(order).is_some()
+            || matches!(reading(order), Reading::Call(ref tool, _) if !matches!(tool.as_str(), TOOL | crate::situations::TOOL | "reminders"))
+    };
+    let clauses = crate::compound_planner::clauses(rest);
+    if clauses.len() < 2 { known(rest) } else { clauses.iter().all(|(clause, _)| known(clause)) }
+}
+
+/// An order that waits for something. All of the sentence waits for it, wherever it is said:
+/// "pause the music and shut down the PC when the download is done".
+fn decide_once(text: &str, what: &Value, rest: &str) -> Option<Value> {
+    if crate::intents::only_asks(rest) || crate::kit_notes::is_tell_me(rest) {
+        return None;
+    }
+    // (What a rule of its own reads with the same words: "play X after this song" is queued,
+    // "remind me after the game …" is kept until then.)
+    if matches!(reading(text), Reading::Call(ref tool, ref args) if matches!(tool.as_str(), "games" | "reminders" | "sleep_timer") || matches!(args["action"].as_str(), Some("play_next" | "queue_add"))) {
+        return None;
+    }
+    // ("… shut down the PC in ten minutes": the time counts from then.)
+    let (rest, wait) = match clause(rest) {
+        Some(Clause { when: When::In(secs), rest, .. }) if crate::system_power::power_request(&rest).is_some() => (rest, secs),
+        _ => (rest.to_string(), 0),
+    };
+    is_known(what, &rest).then(|| if wait > 0 { json!({"action": "set", "order": rest, "once": what, "in_s": wait}) } else { json!({"action": "set", "order": rest, "once": what}) })
+}
+
 // ----------------------------------------------------------------- is it a delayed order ----
 
 thread_local! {
@@ -598,19 +699,22 @@ pub fn order(text: &str) -> Option<Value> {
     if asking() || crate::brain::rewording() {
         return None;
     }
-    // (A time clause first; else a span: "make the HUD red for an hour".)
-    let (found, lasts) = match clause(text) {
-        Some(found) => (found, false),
-        None => (span_clause(text)?, true),
-    };
     if !cfg!(test) {
         if let Some((_, decided, _)) = lock(&DECIDED).iter().find(|(said, _, at)| said == text && at.elapsed() < Duration::from_secs(2)) {
             return decided.clone();
         }
     }
+    // (What it waits for first, then a time clause; else a span: "make the HUD red for an hour".)
     ASKING.with(|asking| asking.set(true));
-    let decided = if lasts { decide_span(text, &found) } else { decide(text, &found) };
+    let decided = if let Some((what, rest)) = once(text) {
+        Some(decide_once(text, &what, &rest))
+    } else if let Some(found) = clause(text) {
+        Some(decide(text, &found))
+    } else {
+        span_clause(text).map(|found| decide_span(text, &found))
+    };
     ASKING.with(|asking| asking.set(false));
+    let decided = decided?;
     if !cfg!(test) {
         let mut known = lock(&DECIDED);
         known.retain(|(said, _, at)| said != text && at.elapsed() < Duration::from_secs(2));
@@ -759,6 +863,9 @@ struct Planned {
     back: Option<Box<(crate::undo::Step, crate::interface::InterfaceSettings)>>,
     /// It is for the PC itself ("shut down the PC at 23:00").
     power: Option<crate::system_power::PowerAction>,
+    /// What it waits for ("when your download is done"; `due` is ages away until then), and how
+    /// many seconds after that it is due.
+    once: Option<(String, i64)>,
 }
 
 impl Planned {
@@ -775,6 +882,20 @@ impl Planned {
             self.order.clone()
         }
     }
+
+    /// When it is due: "18:30", "when your download is done".
+    fn when(&self, now: DateTime<Local>) -> String {
+        match &self.once {
+            Some((told, 0)) => told.clone(),
+            Some((told, wait)) => format!("{} after that, {told}", span_words(*wait)),
+            None => clock(self.due, now),
+        }
+    }
+
+    /// "Play music at 18:30", "shut down the PC when your download is done".
+    fn told_with_time(&self, now: DateTime<Local>) -> String {
+        format!("{}{} {}", self.told(), if self.once.is_some() { "" } else { " at" }, self.when(now))
+    }
 }
 
 /// What waits, as he holds it while he runs (the kit's store holds it across a restart).
@@ -785,15 +906,18 @@ struct Waiting {
     last_set: Option<(String, Instant)>,
     /// When the list was last read out: "cancel the second one" means one of these for a while.
     listed: Option<Instant>,
+    /// Orders whose moment has come (`happened`), and whether it was a song's end: then
+    /// nothing is said before they are carried out.
+    now: Vec<(String, bool)>,
 }
 
 #[cfg(not(test))]
-static WAITING: Mutex<Waiting> = Mutex::new(Waiting { planned: Vec::new(), last_set: None, listed: None });
+static WAITING: Mutex<Waiting> = Mutex::new(Waiting { planned: Vec::new(), last_set: None, listed: None, now: Vec::new() });
 #[cfg(test)]
 thread_local! {
     /// (A test has what waits to itself: other tests ask the fast path about "cancel that"
     /// at the same time.)
-    static WAITING: std::cell::RefCell<Waiting> = const { std::cell::RefCell::new(Waiting { planned: Vec::new(), last_set: None, listed: None }) };
+    static WAITING: std::cell::RefCell<Waiting> = const { std::cell::RefCell::new(Waiting { planned: Vec::new(), last_set: None, listed: None, now: Vec::new() }) };
 }
 
 fn waiting<R>(f: impl FnOnce(&mut Waiting) -> R) -> R {
@@ -813,9 +937,14 @@ fn recently() -> bool {
     waiting(|w| w.listed.is_some_and(|at| at.elapsed() < Duration::from_secs(90)) || w.last_set.as_ref().is_some_and(|(_, at)| at.elapsed() < JUST_NOW))
 }
 
-/// What is planned, the next one first: when it is due, and the order as he said it (for the
-/// HUD: the lines beside the emblem, the dashboard).
-pub fn planned() -> Vec<(DateTime<Local>, String)> {
+/// What is planned, the next one first, as the lines beside the emblem show it: "18:30  Play
+/// music", "shut down the PC when your download is done".
+pub fn lines(most: usize) -> Vec<String> {
+    waiting(|w| w.planned.iter().take(most).map(|p| if p.once.is_some() { p.told_with_time(p.due) } else { format!("{}  {}", p.due.format("%H:%M"), p.told()) }).collect())
+}
+
+#[cfg(test)]
+fn planned() -> Vec<(DateTime<Local>, String)> {
     waiting(|w| w.planned.iter().map(|p| (p.due, p.told())).collect())
 }
 
@@ -824,8 +953,8 @@ pub fn planned() -> Vec<(DateTime<Local>, String)> {
 /// off is not carried out late: it is dropped, and he says so once, when the greeting is over.
 /// So is the end of an order that was to last a while: its way back did not outlive him.
 pub fn load() {
-    let (missed, kept) = load_at(Local::now());
-    let lines: Vec<String> = [missed_line(&missed), kept_line(&kept)].into_iter().flatten().collect();
+    let (missed, kept, unwatched) = load_at(Local::now());
+    let lines: Vec<String> = [missed_line(&missed), kept_line(&kept), unwatched_line(&unwatched)].into_iter().flatten().collect();
     if !lines.is_empty() {
         let line = lines.join(" ");
         tracing::info!("[LATER] {line}");
@@ -838,12 +967,21 @@ pub fn load() {
 }
 
 /// What is still ahead is kept; what fell due meanwhile is taken out of the store and returned
-/// (missed), and so is every end of an order that was to last a while (kept as it is).
-fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(DateTime<Local>, String)>) {
+/// (missed), and so is every end of an order that was to last a while (kept as it is) and
+/// every order that waited for something to happen (its words).
+#[allow(clippy::type_complexity)]
+fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(DateTime<Local>, String)>, Vec<String>) {
+    let mut unwatched: Vec<String> = Vec::new();
     let mut ahead: Vec<Planned> = Vec::new();
     let mut missed: Vec<(DateTime<Local>, String)> = Vec::new();
     let mut kept: Vec<(DateTime<Local>, String)> = Vec::new();
     for (key, value, _) in crate::kit::list(KIND) {
+        // (What he waited for is no longer watched: told as an order he did not carry out.)
+        if let Some(told) = value["once"].as_str() {
+            crate::kit::remove(KIND, &key);
+            unwatched.push(format!("\u{201C}{}\u{201D} {told}", value["order"].as_str().unwrap_or_default()));
+            continue;
+        }
         let entry = value["order"].as_str().zip(value["due_ms"].as_i64().and_then(|ms| Local.timestamp_millis_opt(ms).single()));
         if value["back"] == true {
             crate::kit::remove(KIND, &key);
@@ -851,7 +989,7 @@ fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(DateTi
             continue;
         }
         match entry {
-            Some((order, due)) if due > now => ahead.push(Planned { key, due, order: order.to_string(), back: None, power: crate::system_power::power_request(order) }),
+            Some((order, due)) if due > now => ahead.push(Planned { key, due, order: order.to_string(), back: None, power: crate::system_power::power_request(order), once: None }),
             Some((order, due)) => {
                 crate::kit::remove(KIND, &key);
                 missed.push((due, order.to_string()));
@@ -865,7 +1003,12 @@ fn load_at(now: DateTime<Local>) -> (Vec<(DateTime<Local>, String)>, Vec<(DateTi
     missed.sort_by_key(|(due, _)| *due);
     kept.sort_by_key(|(due, _)| *due);
     waiting(|w| w.planned = ahead);
-    (missed, kept)
+    (missed, kept, unwatched)
+}
+
+/// What he says of the orders whose moment nobody watches for after a restart.
+fn unwatched_line(orders: &[String]) -> Option<String> {
+    (!orders.is_empty()).then(|| format!("Since I was restarted, Sir, I no longer wait to do this: {}.", orders.join("; ")))
 }
 
 /// What he says of the orders whose end a restart dropped: they stay as they are.
@@ -978,7 +1121,7 @@ pub(crate) fn clock(due: DateTime<Local>, now: DateTime<Local>) -> String {
 }
 
 fn list_text(planned: &[Planned], now: DateTime<Local>) -> String {
-    let lines: Vec<String> = planned.iter().enumerate().map(|(k, p)| format!("{}.  {}  \u{00B7}  {}", k + 1, clock(p.due, now), p.told())).collect();
+    let lines: Vec<String> = planned.iter().enumerate().map(|(k, p)| format!("{}.  {}  \u{00B7}  {}", k + 1, p.when(now), p.told())).collect();
     lines.join("\n")
 }
 
@@ -1004,6 +1147,12 @@ pub async fn run_tool(ctx: &crate::tools::ToolContext, args: &Value) -> Result<S
     match args["action"].as_str() {
         Some("for") => hold(ctx, args).await,
         Some("back_now") => back_now(ctx).await,
+        // ("When the timer is done": the time it rings is known.)
+        Some("set") if args["once"]["watch"] == "timer" => {
+            let left = ctx.widgets.rings_in(args["once"]["target"].as_str().unwrap_or("")).ok_or("I see no such timer running, Sir.")?;
+            run(&json!({"action": "set", "order": args["order"], "in_s": left + 1 + args["in_s"].as_i64().unwrap_or(0)}))
+        }
+        Some("set") if args["once"].is_object() => wait_for(args, Local::now()).await,
         _ => run(args),
     }
 }
@@ -1041,13 +1190,126 @@ async fn hold(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, S
     keep_back(&order, secs, step, after.interface, &done, Local::now())
 }
 
+/// "Shut down the PC when the download is done": the order is kept, and `watch_and_tell` looks
+/// for what it waits for. Nothing is asked first, not for the PC's power either: that is
+/// announced a minute before, with its way out (`Jai::announce_power`).
+async fn wait_for(args: &Value, now: DateTime<Local>) -> Result<String, String> {
+    use crate::watch_and_tell::{self as watch, Nothing};
+    let order = args["order"].as_str().unwrap_or("").trim();
+    if order.is_empty() {
+        return Err("And what shall I do then, Sir?".to_string());
+    }
+    if waiting(|w| w.planned.len()) >= MOST {
+        return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep."));
+    }
+    let of = |key: &str| args["once"][key].as_str().unwrap_or("").to_string();
+    let found = match watch::look(&of("watch"), &of("target")).await {
+        Ok(found) => found,
+        // (It has happened already: a yes carries the order out. In German the question would
+        // hold two languages; the PC's power has questions of its own.)
+        Err(Nothing::Already(line)) if !crate::brain::looks_german(order) && !IT.is_match(order) && crate::system_power::power_request(order).is_none() => {
+            let shall = format!("{line}, Sir. Shall I {}?", order.trim_end_matches('.'));
+            return Ok(say(&shall, &shall));
+        }
+        Err(Nothing::Already(line) | Nothing::No(line)) => return Err(format!("{line}, Sir.")),
+    };
+    keep_until(order, args["in_s"].as_i64().unwrap_or(0), found, now)
+}
+
+/// Keeps an order until `found` has happened (and `wait` seconds more).
+fn keep_until(order: &str, wait: i64, found: crate::watch_and_tell::Wait, now: DateTime<Local>) -> Result<String, String> {
+    let clauses: Vec<String> = crate::compound_planner::clauses(order).into_iter().map(|(clause, _)| clause).collect();
+    let order = match IT.captures(order).zip(found.it.as_ref()) {
+        Some((c, it)) => format!("{} {it}", &c[1]),
+        None if clauses.iter().any(|clause| IT.is_match(clause)) && found.it.is_some() => {
+            let it = found.it.as_deref().unwrap_or_default();
+            clauses.iter().map(|clause| IT.captures(clause).map_or(clause.clone(), |c| format!("{} {it}", &c[1]))).collect::<Vec<_>>().join(" and ")
+        }
+        None => order.to_string(),
+    };
+    let (key, told) = (crate::kit::stamp(), found.told.clone());
+    let power = crate::system_power::power_request(&order);
+    // (Kept before the watch begins: it may happen at once.)
+    crate::kit::put(KIND, &key, &json!({"order": order, "once": told}))?;
+    let planned = Planned { key: key.clone(), due: now + Span::days(36_500), order: order.clone(), back: None, power, once: Some((told.clone(), wait)) };
+    let when = planned.when(now);
+    waiting(|w| {
+        w.planned.push(planned);
+        w.last_set = Some((key.clone(), Instant::now()));
+    });
+    if let Err(why) = crate::watch_and_tell::wait(found, &key) {
+        called_off(&[key]);
+        return Err(why);
+    }
+    tracing::info!("[LATER] '{order}' waits: {when}");
+    show_again();
+    let spoken = match power {
+        Some(action) => format!("{}, your PC {}, Sir.", crate::watch_and_tell::capitalised(&when), action.deed()),
+        None => format!("{}, Sir.", crate::watch_and_tell::capitalised(&when)),
+    };
+    Ok(say(format!("Planned {when}: {order}"), spoken))
+}
+
+/// What the orders of these keys waited for has happened. They are carried out now (`due_now`);
+/// what ends what Sir does at the PC, and what is to come some time after, falls due like any
+/// other planned order. `quiet`: a song has ended, and nothing is said over the next one.
+pub fn happened(keys: &[String], quiet: bool, now: DateTime<Local>) {
+    if keys.is_empty() {
+        return;
+    }
+    let gone: Vec<Planned> = waiting(|w| {
+        let mut gone = Vec::new();
+        for key in keys {
+            let Some(at) = w.planned.iter().position(|p| p.key == *key && p.once.is_some()) else { continue };
+            let wait = w.planned[at].once.take().map_or(0, |(_, wait)| wait);
+            if wait == 0 && !w.planned[at].power.is_some_and(|action| action.is_announced()) {
+                let p = w.planned.remove(at);
+                w.now.push((p.order.clone(), quiet));
+                gone.push(p);
+            } else {
+                w.planned[at].due = now + AHEAD.max(Span::seconds(wait));
+            }
+        }
+        w.planned.sort_by_key(|p| p.due);
+        gone
+    });
+    for p in &gone {
+        crate::kit::remove(KIND, &p.key);
+    }
+    show_again();
+}
+
+/// The orders whose moment has come: taken, to be carried out (`Jai::run_put_off`).
+pub fn due_now() -> Vec<(String, bool)> {
+    waiting(|w| std::mem::take(&mut w.now))
+}
+
+/// What the orders of these keys waited for will not happen any more: they are dropped. Their
+/// words.
+pub fn called_off(keys: &[String]) -> Vec<String> {
+    if keys.is_empty() {
+        return Vec::new();
+    }
+    let gone: Vec<Planned> = waiting(|w| {
+        let (gone, kept) = w.planned.drain(..).partition(|p| keys.contains(&p.key));
+        w.planned = kept;
+        gone
+    });
+    for p in &gone {
+        crate::kit::remove(KIND, &p.key);
+        tracing::info!("[LATER] '{}' is dropped: it cannot happen any more", p.order);
+    }
+    show_again();
+    gone.into_iter().map(|p| p.order).collect()
+}
+
 /// Keeps the way back of an order carried out for `secs` (`hold`).
 fn keep_back(order: &str, secs: i64, step: crate::undo::Step, made: crate::interface::InterfaceSettings, done: &str, now: DateTime<Local>) -> Result<String, String> {
     let due = now + Span::seconds(secs);
     let key = crate::kit::stamp();
     crate::kit::put(KIND, &key, &json!({"order": order, "due_ms": due.timestamp_millis(), "back": true}))?;
     waiting(|w| {
-        w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: Some(Box::new((step, made))), power: None });
+        w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: Some(Box::new((step, made))), power: None, once: None });
         w.planned.sort_by_key(|p| p.due);
         w.last_set = Some((key, Instant::now()));
     });
@@ -1086,7 +1348,7 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
             crate::kit::put(KIND, &key, &json!({"order": order, "due_ms": due.timestamp_millis()}))?;
             let power = crate::system_power::power_request(order);
             waiting(|w| {
-                w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: None, power });
+                w.planned.push(Planned { key: key.clone(), due, order: order.to_string(), back: None, power, once: None });
                 w.planned.sort_by_key(|p| p.due);
                 w.last_set = Some((key, Instant::now()));
             });
@@ -1128,9 +1390,10 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
             for p in &gone {
                 crate::kit::remove(KIND, &p.key);
             }
+            crate::watch_and_tell::forget(&gone.iter().map(|p| p.key.clone()).collect::<Vec<_>>());
             show_again();
             tracing::info!("[LATER] Dropped: {}", gone.iter().map(|p| format!("'{}'", p.told())).collect::<Vec<_>>().join(", "));
-            let told = |p: &Planned| format!("{} at {}", p.told(), clock(p.due, now));
+            let told = |p: &Planned| p.told_with_time(now);
             Ok(match gone.as_slice() {
                 [one] => say(format!("No longer planned: {}.", told(one)), format!("Cancelled, Sir: {}.", told(one))),
                 many => say(format!("No longer planned: {}.", many.iter().map(told).collect::<Vec<_>>().join("; ")), if many.len() == 2 { "Both are cancelled, Sir.".to_string() } else { format!("All {} are cancelled, Sir.", many.len()) }),
@@ -1148,7 +1411,7 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
             }
             waiting(|w| w.listed = Some(Instant::now()));
             let text = list_text(&planned, now);
-            let told = |p: &Planned| format!("{} at {}", p.told(), clock(p.due, now));
+            let told = |p: &Planned| p.told_with_time(now);
             let spoken = match planned.as_slice() {
                 [one] => format!("One order, Sir: {}.", told(one)),
                 [first, second] => format!("Two, Sir: {}, and {}.", told(first), told(second)),
@@ -1172,6 +1435,7 @@ pub(crate) fn forget_all() {
         w.planned.clear();
         w.last_set = None;
         w.listed = None;
+        w.now.clear();
     });
     crate::kit::clear(KIND);
 }
@@ -1308,6 +1572,9 @@ mod tests {
             ("Tonight at 8 open the mixer", clock("open the mixer", "20:00", false)),
             ("Can you play music in one minute?", secs("Can you play music", 60)),
             ("mute discord in ten minutes", secs("mute discord", 600)),
+            ("open the mixer after five minutes", secs("open the mixer", 300)),
+            ("After half an hour open the mixer", secs("open the mixer", 1800)),
+            ("Öffne den Mixer nach zehn Minuten", secs("Öffne den Mixer", 600)),
             ("pause in 5 minutes", secs("pause", 300)),
             ("night mode at 22:00", clock("night mode", "22:00", false)),
             ("could you kill that sleep timer in ten minutes", secs("could you kill that sleep timer", 600)),
@@ -1333,6 +1600,9 @@ mod tests {
             "remind me in 10 minutes to check the oven",
             "remind me at 6 pm to call the dentist",
             "stop the music in 20 minutes",
+            "stop the music after 20 minutes",
+            "lock my screen after five minutes",
+            "sperr den Bildschirm automatisch nach 5 Minuten",
             "turn the music off in 20 minutes",
             "mach die Musik in 15 Minuten aus",
             "sleep timer in 30 minutes",
@@ -1437,15 +1707,117 @@ mod tests {
         let _kit = crate::kit::test_lock();
         forget_all();
         let now = at(22, 0);
-        let shutdown = crate::system_power::put_off(crate::system_power::PowerAction::Shutdown, When::In(1800));
+        let shutdown = When::In(1800).args("Shut down the PC");
         assert!(run_at(&shutdown, now).unwrap().contains("22:30: Shut down the PC"));
         assert!(command("cancel the shutdown").is_some_and(|args| run_at(&args, now).unwrap().contains("Cancelled, Sir: Shut down the PC at 22:30.")));
         assert_eq!((command("cancel the shutdown"), command("leave the pc on")), (None, None), "nothing of the kind is planned");
         run_at(&shutdown, now).unwrap();
-        run_at(&crate::system_power::put_off(crate::system_power::PowerAction::Lock, When::In(1800)), now).unwrap();
+        run_at(&When::In(1800).args("Lock the PC"), now).unwrap();
         assert_eq!(fall_due(at(22, 28)), (vec![], None));
         assert_eq!(fall_due(at(22, 29)), (vec![(at(22, 30), "Shut down the PC".to_string())], None));
         assert_eq!(fall_due(at(22, 30)), (vec![(at(22, 30), "Lock the PC".to_string())], None));
+        forget_all();
+    }
+
+    /// "Shut down the PC when the download is done": read wherever the words stand, never taken
+    /// for now, and left alone where a rule of its own reads them.
+    #[test]
+    fn an_order_that_waits_for_something_is_read_with_what_it_waits_for() {
+        for (said, waits, watch) in [
+            ("When the download is done, shut down the PC.", "shut down the PC", "download"),
+            ("When the download is done then shut down my PC please", "shut down my PC", "download"),
+            ("Shut down the PC when the download is done", "Shut down the PC", "download"),
+            ("Fahr den PC runter, wenn der Download fertig ist", "Fahr den PC runter", "download"),
+            ("Sobald der Download fertig ist, fahr den PC herunter", "fahr den PC herunter", "download"),
+            ("Pause the music and shut down the PC when the download is done", "Pause the music and shut down the PC", "download"),
+            ("When the download is done open it", "open it", "download"),
+            ("When GitHub is back up, open it", "open it", "online"),
+            ("Stop the music after this song", "Stop the music", "over"),
+            ("After this song stop the music", "stop the music", "over"),
+            ("When the film is over, put the PC to sleep", "put the PC to sleep", "over"),
+            ("Mach die Musik nach diesem Lied aus", "Mach die Musik aus", "over"),
+            ("When I'm done playing, open the mixer", "open the mixer", "played"),
+            ("when I'm done playing Minecraft shut down the PC", "shut down the PC", "played"),
+            ("open the mixer when I am done playing Minecraft", "open the mixer", "played"),
+            ("When the timer is done, stop the music", "stop the music", "timer"),
+            ("Stop the music when my pasta timer rings", "Stop the music", "timer"),
+            ("When dinner is ready, stop the music", "stop the music", "unknown"),
+        ] {
+            let args = order(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((args["action"].as_str(), args["order"].as_str(), args["once"]["watch"].as_str()), (Some("set"), Some(waits), Some(watch)), "{said}: {args}");
+            assert_eq!(crate::system_power::request(said), None, "{said}: not now");
+        }
+        // (Ten minutes from then.)
+        let args = order("When the download is done, shut down the PC in ten minutes").unwrap();
+        assert_eq!((args["order"].as_str(), args["in_s"].as_i64()), (Some("shut down the PC"), Some(600)));
+        for said in [
+            "Tell me when the download is done",
+            "When the download is done, tell me",
+            "When is the download done?",
+            "Remind me after the game to do my homework",
+            "When Discord closes, mute the music",
+            "When the download is done, what should I do?",
+            "Shut down the PC",
+        ] {
+            assert!(order(said).is_none(), "{said}: {:?}", order(said));
+        }
+    }
+
+    /// Kept, listed, dropped with its watch; carried out when it has happened, the PC's end a
+    /// minute after it was announced; dropped and told when it cannot happen any more.
+    #[tokio::test]
+    async fn an_order_that_waits_is_carried_out_when_it_has_happened() {
+        use crate::watch_and_tell as watch;
+        let _dock = crate::hud_dock::test_lock();
+        let _kit = crate::kit::test_lock();
+        forget_all();
+        let now = at(22, 0);
+        // (This very test is a program that runs; its name is cut to 15 letters on Linux.)
+        let own = std::env::current_exe().unwrap().file_stem().unwrap().to_string_lossy().chars().filter(|c| c.is_alphanumeric()).take(12).collect::<String>();
+        let found = || async { watch::look("closes", &own).await.expect("this test runs") };
+        let told = found().await.told;
+        let key = |order: &str| crate::kit::list(KIND).into_iter().find(|(_, value, _)| value["order"] == order).map(|(key, _, _)| key).unwrap_or_default();
+        let said = keep_until("open the mixer", 0, found().await, now).unwrap();
+        assert!(said.contains(&format!("Planned {told}: open the mixer")) && said.ends_with(", Sir."), "{said}");
+        let said = keep_until("shut down the PC", 0, found().await, now).unwrap();
+        assert!(said.ends_with(", your PC shuts down, Sir."), "{said}");
+        assert_eq!(lines(3), [format!("open the mixer {told}"), format!("shut down the PC {told}")]);
+        assert!(run_at(&json!({"action": "list"}), now).unwrap().contains(&format!("Two, Sir: open the mixer {told}, and shut down the PC {told}.")));
+        assert_eq!((fall_due(now + Span::days(300)), due_now()), ((vec![], None), vec![]), "nothing has happened");
+        // It has: the order now, the PC's end in a minute, announced at once. (The watch ends with
+        // it: `watch_and_tell::check`.)
+        let happened = |orders: &[&str]| {
+            let keys: Vec<String> = orders.iter().map(|order| key(order)).collect();
+            super::happened(&keys, false, now);
+            watch::forget(&keys);
+        };
+        happened(&["open the mixer", "shut down the PC"]);
+        assert_eq!(due_now(), [("open the mixer".to_string(), false)]);
+        assert_eq!(due_now(), [], "once");
+        assert_eq!(fall_due(now), (vec![(at(22, 1), "shut down the PC".to_string())], None));
+        assert!(planned().is_empty() && crate::kit::list(KIND).is_empty());
+        // "It" is what he waited for, and a time counts from then.
+        keep_until("open it", 0, found().await, now).unwrap();
+        assert!(planned()[0].1.starts_with("open ") && planned()[0].1 != "open it", "{:?}", planned());
+        keep_until("lock the PC", 600, found().await, now).unwrap();
+        happened(&["lock the PC"]);
+        assert_eq!((due_now(), fall_due(at(22, 9)), fall_due(at(22, 10))), (vec![], (vec![], None), (vec![(at(22, 10), "lock the PC".to_string())], None)));
+        // Dropped by Sir, and nobody watches for it any more; dropped because it cannot happen.
+        assert!(watch::live_context().contains("to close"));
+        assert!(run_at(&json!({"action": "cancel", "which": "all"}), now).unwrap().contains(&told));
+        assert!(watch::live_context().is_empty(), "{}", watch::live_context());
+        keep_until("open the mixer", 0, found().await, now).unwrap();
+        let gone = [key("open the mixer")];
+        assert_eq!(called_off(&gone), ["open the mixer"]);
+        watch::forget(&gone);
+        assert!(planned().is_empty() && crate::kit::list(KIND).is_empty());
+        // Nothing to wait for: said, and nothing is kept.
+        let args = json!({"action": "set", "order": "open the mixer", "once": {"watch": "closes", "target": "nosuchprogram"}});
+        assert_eq!(wait_for(&args, now).await, Err("Nosuchprogram isn't running, Sir.".to_string()));
+        let args = json!({"action": "set", "order": "open the mixer", "once": {"watch": "starts", "target": own}});
+        assert!(wait_for(&args, now).await.unwrap().contains("Shall I open the mixer?"));
+        assert_eq!(wait_for(&json!({"action": "set", "order": "stop the music", "once": {"watch": "unknown", "target": "the pizza"}}), now).await, Err("I can't tell when the pizza is done, Sir.".to_string()));
+        assert!(planned().is_empty());
         forget_all();
     }
 
@@ -1461,7 +1833,10 @@ mod tests {
         }
         // … and the end of an order that was to last an hour: its way back did not outlive him.
         crate::kit::put(KIND, "4", &json!({"order": "make the HUD red", "due_ms": at(18, 30).timestamp_millis(), "back": true})).unwrap();
-        let (missed, kept) = load_at(now);
+        // … and one that waited for something nobody watches for any more.
+        crate::kit::put(KIND, "5", &json!({"order": "shut down the PC", "once": "when your download is done"})).unwrap();
+        let (missed, kept, unwatched) = load_at(now);
+        assert_eq!(unwatched_line(&unwatched).as_deref(), Some("Since I was restarted, Sir, I no longer wait to do this: \u{201C}shut down the PC\u{201D} when your download is done."));
         assert_eq!(missed, [(at(17, 30), "Play music".to_string()), (at(18, 0), "close the board".to_string())]);
         assert_eq!(kept, [(at(18, 30), "make the HUD red".to_string())]);
         assert_eq!(planned(), [(at(19, 0), "open the mixer".to_string())], "what is still ahead waits on");
@@ -1470,7 +1845,7 @@ mod tests {
         assert_eq!(missed_line(&missed).as_deref(), Some("While I was off, Sir, 2 orders of yours fell due and were not carried out: \u{201C}Play music\u{201D} at 17:30, and \u{201C}close the board\u{201D} at 18:00."));
         assert_eq!(missed_line(&missed[..1]).as_deref(), Some("While I was off, Sir, an order of yours fell due and was not carried out: \u{201C}Play music\u{201D} at 17:30."));
         assert_eq!(kept_line(&kept).as_deref(), Some("Since I was restarted, Sir, the end of \u{201C}make the HUD red\u{201D} (18:30) is dropped: it stays as it is."));
-        assert!(load_at(now) == (Vec::new(), Vec::new()) && missed_line(&[]).is_none() && kept_line(&[]).is_none(), "a second start has nothing to tell");
+        assert!(load_at(now) == (Vec::new(), Vec::new(), Vec::new()) && missed_line(&[]).is_none() && kept_line(&[]).is_none() && unwatched_line(&[]).is_none(), "a second start has nothing to tell");
         forget_all();
     }
 

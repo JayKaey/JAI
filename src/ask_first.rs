@@ -16,7 +16,7 @@
 //! What only looks or reads is never held back (`tools::only_looks`), and a tool that is not
 //! listed here runs as it always did: the list names what a wrong guess would cost him.
 
-use serde_json::Value;
+use serde_json::{json, Value};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
@@ -476,9 +476,7 @@ const BUSY_WITH: &[&str] = &["cargo", "rustc", "gradle", "gradlew", "make", "cma
 /// What a shutdown or restart would cut short, as a clause ("a build is still running (cargo)",
 /// "two downloads are still running", "Report.odt has unsaved changes"); None: nothing.
 pub fn unfinished_work(processes: &[String], downloads: usize, title: Option<&str>) -> Option<String> {
-    let lower: Vec<String> = processes.iter().map(|p| p.to_lowercase().trim_end_matches(".exe").to_string()).collect();
-    if let Some(p) = BUSY_WITH.iter().find(|b| lower.iter().any(|l| l == *b)) {
-        let what = if matches!(*p, "pacman" | "yay" | "paru" | "apt" | "dpkg" | "winget" | "msiexec") { "an installation" } else { "a build" };
+    if let Some((p, what)) = busy_with(processes) {
         return Some(format!("{what} is still running ({p})"));
     }
     if downloads > 0 {
@@ -490,13 +488,29 @@ pub fn unfinished_work(processes: &[String], downloads: usize, title: Option<&st
     unsaved.then(|| format!("{} has unsaved changes", title.trim_start_matches(['*', '\u{25CF}', '•', ' ']).split(" - ").next().unwrap_or("a window").trim_end_matches('*').trim()))
 }
 
+/// The build or the installation that runs: its program, and what it is.
+pub fn busy_with(processes: &[String]) -> Option<(&'static str, &'static str)> {
+    let lower: Vec<String> = processes.iter().map(|p| p.to_lowercase().trim_end_matches(".exe").to_string()).collect();
+    let p = BUSY_WITH.iter().find(|b| lower.iter().any(|l| l == *b))?;
+    Some((p, if matches!(*p, "pacman" | "yay" | "paru" | "apt" | "dpkg" | "winget" | "msiexec") { "an installation" } else { "a build" }))
+}
+
+/// What the clause of `unfinished_work` can be waited for with (`watch_and_tell::look`):
+/// unsaved changes cannot.
+pub fn waits_for(work: &str) -> Option<Value> {
+    if work.contains("is still running (") {
+        return Some(json!({"watch": "work", "target": "that"}));
+    }
+    work.ends_with(" still running").then(|| json!({"watch": "download"}))
+}
+
 /// `unfinished_work` as the PC has it right now (blocking: it looks at the process list).
 pub fn unfinished_now() -> Option<String> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
     let mut sys = System::new();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
     let names: Vec<String> = sys.processes().values().map(|p| p.name().to_string_lossy().to_string()).collect();
-    unfinished_work(&names, crate::watch_and_tell::downloads_waiting(), crate::platform::foreground_title().as_deref())
+    unfinished_work(&names, crate::watch_and_tell::downloads_running(), crate::platform::foreground_title().as_deref())
 }
 
 /// The question before a shutdown or restart: the plain one, or with what it would cut short.

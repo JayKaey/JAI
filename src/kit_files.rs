@@ -347,7 +347,7 @@ fn path_of_url(url: &str) -> Option<PathBuf> {
 }
 
 /// `path`, or "name (2).ext", "name (3).ext" … where it is taken.
-fn unique(path: PathBuf) -> PathBuf {
+pub(crate) fn unique(path: PathBuf) -> PathBuf {
     if !path.exists() {
         return path;
     }

@@ -756,9 +756,10 @@ async fn nearby(tools: &ToolContext, query: &str, radius: f64) -> Result<String,
     if let Some(c) = ROUTE.captures(q) {
         let dest = c[1].trim().trim_end_matches('?').to_string();
         let cfg = tools.config.read(|c| c.location.clone());
-        let target = if ["school", "schule"].iter().any(|w| dest.to_lowercase() == *w) && cfg.school_lat.is_some() {
+        let named = dest.to_lowercase();
+        let target = if (crate::earth::is_school(&dest) || matches!(named.as_str(), "school" | "schule")) && cfg.school_lat.is_some() {
             (cfg.school_lat.unwrap_or(0.0), cfg.school_lon.unwrap_or(0.0), if cfg.school_label.is_empty() { "school".into() } else { cfg.school_label.clone() })
-        } else if ["home", "nach hause", "zuhause"].iter().any(|w| dest.to_lowercase() == *w) && cfg.home_lat.is_some() {
+        } else if (crate::earth::is_home(&dest) || named == "nach hause") && cfg.home_lat.is_some() {
             (cfg.home_lat.unwrap_or(0.0), cfg.home_lon.unwrap_or(0.0), "home".into())
         } else {
             engine.geocode(&dest, Some((fix.lat, fix.lon))).await?
