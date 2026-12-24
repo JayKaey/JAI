@@ -31,7 +31,10 @@ struct Responder {
     /// Sir's own reply text ("" = the standard one).
     reply: String,
     extra_urgent: Vec<String>,
+    /// Whom an auto-reply was tried for, once each.
     replied: Vec<String>,
+    /// Whom one reached.
+    answered: Vec<String>,
     held: Vec<WhatsAppMessage>,
     /// Recent message times per sender (three in a row = urgent).
     bursts: HashMap<String, Vec<Instant>>,
@@ -84,6 +87,7 @@ impl OmniInbox {
             reply: reply.trim().to_string(),
             extra_urgent,
             replied: Vec::new(),
+            answered: Vec::new(),
             held: Vec::new(),
             bursts: HashMap::new(),
         });
@@ -113,7 +117,7 @@ impl OmniInbox {
             r.held.len(),
             if r.held.len() == 1 { "" } else { "s" },
             who.join(", "),
-            if r.replied.is_empty() { String::new() } else { format!("; I auto-replied to {}", r.replied.join(", ")) }
+            if r.answered.is_empty() { String::new() } else { format!("; I auto-replied to {}", r.answered.join(", ")) }
         )
     }
 
@@ -238,7 +242,12 @@ impl OmniInbox {
         }
         let token = tools.pim.config().vault().secret(crate::whatsapp_client::VAULT_SERVICE, crate::vault::TOKEN);
         match tools.stark.whatsapp.send_now(&settings, token, &m.sender, &phone, &text).await {
-            Ok(_) => info!("[INBOX] Auto-replied to {}", m.sender),
+            Ok(_) => {
+                info!("[INBOX] Auto-replied to {}", m.sender);
+                if let Some(r) = self.lock().as_mut() {
+                    r.answered.push(m.sender.clone());
+                }
+            }
             Err(e) => warn!("[INBOX] Auto-reply to {} failed: {e}", m.sender),
         }
     }
@@ -285,7 +294,7 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                     let extra: Vec<String> = args.get("urgent_keywords").and_then(Value::as_array).map(|a| a.iter().filter_map(|v| v.as_str().map(String::from)).collect()).unwrap_or_default();
                     inbox.start(minutes, activity, reply, extra);
                     tools.stark.pulse(&["brain", "whatsapp"], false);
-                    let bridge = !tools.config.read(|c| c.whatsapp.bridge_url.trim().is_empty());
+                    let bridge = crate::whatsapp_link::linked() || !tools.config.read(|c| c.whatsapp.bridge_url.trim().is_empty());
                     Ok(format!(
                         "Auto-responder on for {} while Sir is {activity}: urgent messages reach him at once{}.",
                         human_minutes(minutes),

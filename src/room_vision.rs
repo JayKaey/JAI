@@ -69,7 +69,7 @@ pub(super) async fn fetch(dir: &Path, models: &[Model], what: &str, report: &(dy
 }
 
 pub(super) async fn prepare(dir: &Path, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    fetch(dir, &MODELS, "vision models", report).await.map_err(|_| "Vision models unavailable. Check your connection and start watching again.".to_string())
+    fetch(dir, &MODELS, "vision models", report).await.map_err(|_| "Vision models unavailable. Check your connection.".to_string())
 }
 
 /// The kinds of things he knows, in the order his detector numbers them (Objects365's), each

@@ -99,10 +99,15 @@ pub fn gate(name: &str, args: &Value, folder: &Path) -> Gate {
         }
         "set_setting" => Gate::Ask,
         "jai_tool" => {
-            if crate::tools::only_looks(args["name"].as_str().unwrap_or(""), &args["arguments"]) {
-                Gate::Free
-            } else {
-                Gate::Ask
+            let given = &args["arguments"];
+            match crate::tools::meant(args["name"].as_str().unwrap_or("")).as_str() {
+                "run_shell_command" => command_gate(given["command"].as_str().or(given["cmd"].as_str()).unwrap_or("")),
+                // (A script of the model's own can do anything.)
+                "run_sandbox_calculation_or_script" => Gate::Ask,
+                tool if crate::tools::only_looks(tool, given) => Gate::Free,
+                // (A message, a deletion, the PC's power: "yes to all" was not said of these.)
+                tool if crate::compound_planner::needs_confirmation(tool) => Gate::AlwaysAsk,
+                _ => Gate::Ask,
             }
         }
         "bash" => command_gate(args["command"].as_str().unwrap_or("")),
@@ -111,11 +116,17 @@ pub fn gate(name: &str, args: &Value, folder: &Path) -> Gate {
     }
 }
 
-/// A path that ends outside Sir's home (relative ones are the project's).
+/// The one file a call names, relative ones the project's: what Sir was asked about is what is
+/// read or written, never a file of that name elsewhere.
+fn file_of(raw: &str, folder: &Path) -> PathBuf {
+    crate::file_ops::plain_path(&folder.join(crate::apps::expand_env(raw.trim().trim_matches('"'))))
+}
+
+/// A path that ends outside Sir's home, also by a link that leads out of it.
 fn outside_home(raw: &str, folder: &Path) -> bool {
-    let path = Path::new(raw.trim());
-    let path = if path.is_absolute() { path.to_path_buf() } else { folder.join(path) };
-    crate::apps::home_dir().is_none_or(|home| !path.starts_with(home))
+    let path = file_of(raw, folder);
+    let real = |path: &Path| path.ancestors().find_map(|p| p.canonicalize().ok());
+    crate::apps::home_dir().is_none_or(|home| !path.starts_with(&home) || real(&path).zip(real(&home)).is_none_or(|(path, home)| !path.starts_with(home)))
 }
 
 /// What is hard to take back: asked every time, "yes to all" or not.
@@ -162,7 +173,8 @@ pub fn command_gate(command: &str) -> Gate {
     for quiet in ["2>&1", "2>/dev/null", ">/dev/null", "2>$null", ">$null", "| out-null"] {
         plain = plain.replace(quiet, " ");
     }
-    if ["$(", "`", "<(", ">(", ">", "&&&"].iter().any(|t| plain.contains(t)) || plain.replace("&&", "").contains('&') {
+    // (In PowerShell braces hold code: "where { … }".)
+    if ["$(", "`", "<(", ">(", ">", "&&&"].iter().any(|t| plain.contains(t)) || plain.replace("&&", "").contains('&') || (cfg!(windows) && plain.contains('{')) {
         return Gate::Ask;
     }
     let reads = plain.split(['|', ';', '\n']).flat_map(|p| p.split("&&")).flat_map(|p| p.split("||")).map(str::trim).filter(|p| !p.is_empty()).all(only_reads);
@@ -173,23 +185,36 @@ pub fn command_gate(command: &str) -> Gate {
     }
 }
 
-/// One simple command that only reads.
+/// One simple command that only reads. (With a variable set before it, "GIT_EXTERNAL_DIFF=… git
+/// diff", it may run anything.)
 fn only_reads(part: &str) -> bool {
-    let words: Vec<&str> = part.split_whitespace().skip_while(|w| w.contains('=') && !w.starts_with('-')).collect();
+    /// What `sed -n` prints: a line, a range, the lines that match ("5p", "1,20p", "/fn /p").
+    static PRINTS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r#"^['"]?(?:\d+|\$|/[^/]*/)(?:,\+?(?:\d+|\$|/[^/]*/))?p['"]?$"#).expect("what sed prints"));
+    let words: Vec<&str> = part.split_whitespace().collect();
     let Some(first) = words.first() else { return true };
     let program = first.rsplit(['/', '\\']).next().unwrap_or(first).to_ascii_lowercase();
     let rest = &words[1..];
     if rest.len() == 1 && ["--version", "-v", "--help", "-h"].contains(&rest[0]) {
         return true;
     }
+    // (An option by its letter, also among others, "-uo", or by as much of its name as it needs.)
+    let short = |letter: char| rest.iter().any(|w| w.starts_with('-') && !w.starts_with("--") && w.contains(letter));
+    let long = |options: &[&str]| rest.iter().any(|w| options.iter().any(|option| w.starts_with(option)));
     match program.as_str() {
         "git" => {
             let sub = rest.iter().find(|w| !w.starts_with('-')).copied().unwrap_or("");
+            // (They write a file, run a program, put his changes away or forget the past.)
+            if long(&["--ou", "--op", "--ext-", "-O"]) || (sub == "stash" && !rest.contains(&"list")) || (sub == "reflog" && (rest.contains(&"expire") || rest.contains(&"delete"))) {
+                return false;
+            }
             GIT_READS.contains(&sub) || (["branch", "tag", "remote", "stash"].contains(&sub) && rest.iter().skip(1).all(|w| ["-a", "-v", "-vv", "-l", "--list", "list", "-r", "--all"].contains(w)))
         }
         "find" => !rest.iter().any(|w| ["-exec", "-execdir", "-delete", "-ok", "-okdir", "-fprint", "-fprint0", "-fprintf", "-fls"].contains(w)),
-        "sed" => rest.contains(&"-n") && !rest.iter().any(|w| w.starts_with("-i") || w.starts_with("--in-place")),
-        "sort" => !rest.iter().any(|w| *w == "-o" || w.starts_with("--output")),
+        "sed" => rest.first() == Some(&"-n") && rest.get(1).is_some_and(|script| PRINTS.is_match(script)) && !rest[2..].iter().any(|w| w.starts_with('-')),
+        "sort" => !short('o') && !long(&["--o", "--co"]),
+        "uniq" => rest.iter().filter(|w| !w.starts_with('-')).count() < 2,
+        "tree" => !short('o'),
+        "rg" => !rest.contains(&"--pre") && !long(&["--pre="]),
         p => READERS.contains(&p),
     }
 }
@@ -276,18 +301,19 @@ pub async fn run(ctx: &ToolContext, name: &str, args: &Value, folder: &Path, log
         return Done { ok: true, text: "(Not carried out: this is a test session.)".into(), ..Default::default() };
     }
     let str_of = |k: &str| args[k].as_str().unwrap_or("").to_string();
+    let file = file_of(&str_of("file_path"), folder).display().to_string();
     match name {
         "read_file" => {
             let start = args["start_line"].as_u64().unwrap_or(1).max(1);
             let end = args["end_line"].as_u64().unwrap_or(start + READ_LINES - 1);
-            let a = json!({"file_path": str_of("file_path"), "start_line": start, "end_line": end});
+            let a = json!({"file_path": file, "start_line": start, "end_line": end});
             Done::from(crate::file_ops::read_tool(&a, Some(folder)).await.map(|f| f.text))
         }
         "write_file" | "edit" => {
             let a = if name == "edit" {
-                json!({"file_path": str_of("file_path"), "target_snippet": str_of("old_string"), "replacement_snippet": str_of("new_string"), "replace_all": args["replace_all"].as_bool().unwrap_or(false)})
+                json!({"file_path": file, "target_snippet": str_of("old_string"), "replacement_snippet": str_of("new_string"), "replace_all": args["replace_all"].as_bool().unwrap_or(false)})
             } else {
-                json!({"file_path": str_of("file_path"), "content": str_of("content")})
+                json!({"file_path": file, "content": str_of("content")})
             };
             let written = crate::file_ops::APPROVED
                 .scope(true, async {
@@ -491,6 +517,16 @@ mod tests {
         }
         assert_eq!(command_gate("rm -rf / --no-preserve-root"), Gate::Blocked);
         assert_eq!(command_gate(":(){ :|:& };:"), Gate::Blocked);
+        // What looks like reading and is not.
+        for hidden in [
+            "git stash", "git stash push -u", "git reflog expire --expire=now --all", "git diff --output=x.txt", "git grep -Osh fn", "GIT_EXTERNAL_DIFF=./x git diff", "sort -oout.txt in.txt", "sort -uo out.txt in.txt",
+            "sort --out=x in.txt", "uniq in.txt out.txt", "sed -n 1e./x f", "sed -n '1w out.txt' f", "sed -n s/a/b/ep f", "rg --pre ./x fn", "tree -o out.txt",
+        ] {
+            assert_eq!(command_gate(hidden), Gate::Ask, "{hidden}");
+        }
+        for reads in ["git stash list", "git reflog", "git log --oneline -- src/deleted.rs", "sort -u in.txt | uniq -c", "sed -n '/fn/p' src/lib.rs", "rg --pretty fn"] {
+            assert_eq!(command_gate(reads), Gate::Free, "{reads}");
+        }
     }
 
     /// Reading is free, writing asks, writing outside Sir's home always asks, and one of his own
@@ -503,7 +539,19 @@ mod tests {
         assert_eq!(gate("edit", &json!({"file_path": "src/main.rs"}), &project), Gate::Ask);
         assert_eq!(gate("write_file", &json!({"file_path": if cfg!(windows) { "C:\\Windows\\x.txt" } else { "/etc/x.conf" }}), &project), Gate::AlwaysAsk);
         assert_eq!(gate("jai_tool", &json!({"name": "get_system_status", "arguments": {}}), &project), Gate::Free);
-        assert_eq!(gate("jai_tool", &json!({"name": "send_whatsapp_message", "arguments": {"to": "Max", "message": "hi"}}), &project), Gate::Ask);
+        let his = |name: &str, given: Value| gate("jai_tool", &json!({"name": name, "arguments": given}), &project);
+        assert_eq!(his("send_whatsapp_message", json!({"to": "Max", "message": "hi"})), Gate::AlwaysAsk);
+        assert_eq!(his("send_whatsapp_message", json!({"to": "Max", "message": "hi", "action": "list"})), Gate::AlwaysAsk, "it takes no action");
+        assert_eq!(his("run_sandbox_calculation_or_script", json!({"code_or_task": "print(1)"})), Gate::Ask);
+        for (command, want) in [("ls", Gate::Free), ("cargo test", Gate::Ask), ("sudo pacman -Syu", Gate::AlwaysAsk)] {
+            assert_eq!(his("shell", json!({"command": command, "action": "list"})), want, "{command}");
+        }
+        assert_eq!(his("reminders", json!({"action": "list"})), Gate::Free);
+        // Out of his home by "..", or by a link.
+        for out in ["../../../../../../../../mnt/x.txt", "~/../../mnt/x.txt"] {
+            assert_eq!(gate("write_file", &json!({"file_path": out}), &project), Gate::AlwaysAsk, "{out}");
+        }
+        assert_eq!(gate("write_file", &json!({"file_path": "src/../README.md"}), &project), Gate::Ask);
         assert_eq!(gate("set_setting", &json!({"id": "taskbar.position", "value": "top"}), &project), Gate::Ask);
     }
 

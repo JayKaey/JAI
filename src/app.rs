@@ -422,7 +422,7 @@ impl Jai {
             link: Arc::new(TurnLink::default()),
             barge_in: false,
         };
-        brain.run_turn(req, &self.inner.tts, &events).await;
+        crate::ask_first::GUEST.scope(account.name.clone(), brain.run_turn(req, &self.inner.tts, &events)).await;
         let (mut reply, mut ran) = (String::new(), Vec::new());
         // (What the turn sent; a task it left behind may hold the channel open.)
         while let Ok(event) = heard.try_recv() {
@@ -915,11 +915,14 @@ impl Jai {
                     // The same offer as a card: "yes" and "terminate it" are its buttons. A
                     // telemetry alert comes with its two pips.
                     crate::proactive_butler::show(&crate::proactive_butler::hardware(&anomaly, &message, &offer));
-                    app.tools().focus.note_offer(crate::focus::PendingOffer {
-                        tool: offer.primary.0.to_string(),
-                        args: offer.primary.1,
-                        terminate: offer.terminate,
-                    });
+                    // (A card alone asks nothing: his next "yes" is the answer to something else.)
+                    if anomaly.severity() != crate::speech_gate::Tier::Minor {
+                        app.tools().focus.note_offer(crate::focus::PendingOffer {
+                            tool: offer.primary.0.to_string(),
+                            args: offer.primary.1,
+                            terminate: offer.terminate,
+                        });
+                    }
                     app.emit(HudEvent::Guardian { message: message.clone() });
                     // Minor: the card only; major: when Sir is idle; critical: now (`speech_gate`).
                     if let Some(line) = crate::speech_gate::offer(message, anomaly.severity()) {
@@ -2031,7 +2034,8 @@ impl Jai {
         // tell by, his own as well: it is taken.)
         let his = !lock_on || speech_ms < crate::speaker_id::SHORT_MS || judged.is_none_or(|j| j.his);
         // "Heard: … – do it?" stands on the HUD and Sir says yes: the offered order is his.
-        if let Some(order) = his.then(|| crate::hud_lines::accept_by_voice(&transcript.text)).flatten() {
+        let asked = || crate::ask_first::pending().is_some() || self.tools().focus.asks();
+        if let Some(order) = his.then(|| crate::hud_lines::accept_by_voice(&transcript.text, asked())).flatten() {
             info!("[WAKE] Sir confirmed the order on offer: '{order}'");
             crate::hud_lines::settled(&order);
             self.emit(HudEvent::Transcript { text: order.clone(), language: transcript.language.clone(), source: "voice".into(), wake_word: Some("confirmed".into()), stt_ms: transcript.stt_ms, audio_ms: transcript.audio_ms });
@@ -2833,14 +2837,14 @@ impl Jai {
     /// A fixed line outside of an LLM turn (greeting, alerts, tests), spoken when Sir's reply
     /// mode allows it for `trigger` and always shown in the chat.
     pub fn speak_standalone(&self, text: &str, opens_window: bool, trigger: Trigger) {
-        let generation = self.inner.tts.stop();
+        let (generation, id) = (self.inner.tts.stop(), uuid::Uuid::new_v4().to_string());
         {
             let mut turn = self.turn_lock();
             if let Some(prev) = turn.take() {
                 prev.cancel.cancel();
             }
             *turn = Some(ActiveTurn {
-                id: uuid::Uuid::new_v4().to_string(),
+                id: id.clone(),
                 cancel: CancellationToken::new(),
                 generation,
                 started: Instant::now(),
@@ -2855,13 +2859,7 @@ impl Jai {
             });
         }
         self.inner.controls.turn_active.store(true, Ordering::Release);
-        self.emit(HudEvent::AssistantDone {
-            message_id: uuid::Uuid::new_v4().to_string(),
-            text: text.to_string(),
-            latency_ms: 0,
-            model: "jai".into(),
-            interrupted: false,
-        });
+        self.emit(HudEvent::AssistantDone { message_id: id, text: text.to_string(), latency_ms: 0, model: "jai".into(), interrupted: false });
         if self.tools().modality.gate(trigger, text).speaks() {
             self.inner.tts.speak(text, generation);
         }
@@ -3134,6 +3132,25 @@ impl Jai {
             self.on_brain(BrainEvent::SkillsChanged);
             self.inner.brain.request_prime();
         }
+    }
+
+    /// Sir's request from elsewhere (his phone's page, Discord) and the answer to this very one:
+    /// never the rest of the answer it cut off, nor what he says of his own meanwhile.
+    pub async fn ask(&self, text: &str, limit: Duration) -> Option<String> {
+        let mut events = self.subscribe();
+        self.handle_command(HudCommand::Chat { text: text.to_string() }).await;
+        // (None: "hold on" has no answer.)
+        let Some(id) = self.turn_lock().as_ref().map(|turn| turn.id.clone()) else { return Some(String::new()) };
+        let answer = async {
+            loop {
+                match events.recv().await {
+                    Ok(HudEvent::AssistantDone { message_id, text, .. }) if message_id == id => return Some(text),
+                    Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
+                    Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
+                }
+            }
+        };
+        tokio::time::timeout(limit, answer).await.ok().flatten()
     }
 
     /// Handles a HUD command; the optional return value goes only to the requesting caller.

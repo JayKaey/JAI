@@ -357,6 +357,13 @@ enum Waiting {
 }
 
 static WAITING: Mutex<Option<Waiting>> = Mutex::new(None);
+/// When that question was last asked aloud. A spoken yes is for it for three minutes; after that
+/// Sir may mean another one, and the window's keys or "how far are you?" are left.
+static ASKED: Mutex<Option<Instant>> = Mutex::new(None);
+
+fn asked_lately() -> bool {
+    lock(&WAITING).is_some() && lock(&ASKED).is_some_and(|at| at.elapsed() < Duration::from_secs(180))
+}
 
 static ALL: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"(?i)^\s*(?:(?:yes|yeah|yep|ok(?:ay)?|sure|ja|jo|klar)\b[\s,!.]*)?(?:to\s+(?:all|everything)|for\s+(?:all|everything)|all\s+of\s+(?:it|them)|do\s+(?:it\s+)?all|always|für\s+alles|zu\s+allem|alles|immer)\b").expect("yes to all")
@@ -384,12 +391,12 @@ fn reading(text: &str) -> Option<Answer> {
 
 /// Whether `text` answers a question of the workshop that waits (heard without his name).
 pub fn would_answer(text: &str) -> bool {
-    lock(&WAITING).is_some() && reading(text).is_some()
+    asked_lately() && reading(text).is_some()
 }
 
 /// Sir's spoken answer to a question that waits: what he says back.
 pub fn answer(text: &str) -> Option<String> {
-    let answer = reading(text)?;
+    let answer = reading(text).filter(|_| asked_lately())?;
     let waiting = lock(&WAITING).take()?;
     Some(match waiting {
         Waiting::Job(tx) => {
@@ -427,6 +434,7 @@ pub fn reply(answer: Answer) {
 async fn ask(question: String, asked: Vec<String>) -> Answer {
     let (tx, rx) = oneshot::channel();
     *lock(&WAITING) = Some(Waiting::Job(tx));
+    *lock(&ASKED) = Some(Instant::now());
     set_view(|v| {
         v.question = Some(question.clone());
         v.asked = asked;
@@ -730,6 +738,7 @@ fn start(ctx: &ToolContext, task: &str, folder: Option<PathBuf>, plan_only: bool
     if !model_present(&model) {
         let line = format!("My workshop needs its model first, {}. Shall I fetch it, Sir?", size_words(&model));
         *lock(&WAITING) = Some(Waiting::Fetch { ctx: Box::new(ctx.clone()), task: task.to_string(), folder, plan_only });
+        *lock(&ASKED) = Some(Instant::now());
         set_view(|v| {
             *v = View { task: task.to_string(), question: Some(line.clone()), status: "WAITING FOR YOU".into(), ..View::default() };
         });
@@ -1351,6 +1360,10 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
             Ok("Here is my workshop, Sir.".into())
         }
         "status" => Ok(view(|v| match (v.running, v.steps.last()) {
+            _ if v.question.is_some() && lock(&WAITING).is_some() => {
+                *lock(&ASKED) = Some(Instant::now());
+                format!("I'm waiting for you, Sir. {}", v.question.as_deref().unwrap_or_default())
+            }
             (true, Some(step)) => format!("I'm at step {} of '{}', Sir: {} {}.", v.steps.len(), crate::crash_guard::clip(&v.task, 60), step.kind.to_lowercase(), crate::crash_guard::clip(&step.target, 60)),
             (true, None) => format!("I've just begun '{}', Sir.", crate::crash_guard::clip(&v.task, 60)),
             (false, _) if !v.report.is_empty() => format!("Done, Sir: {}", spoken(&v.report)),

@@ -628,11 +628,13 @@ document.querySelectorAll(".quick button[data-q]").forEach(b => b.onclick = () =
 document.querySelectorAll(".quick button[data-fill]").forEach(b => b.onclick = () => { const t = $("text"); t.value = b.dataset.fill; t.focus(); t.setSelectionRange(t.value.length, t.value.length); });
 
 // ---- hold to talk: the phone's microphone, heard by JAI's own recogniser on the PC --------
-let talk = null;
+let talk = null, press = 0;
 async function talkStart() {
   if (talk || busy) return;
+  const mine = ++press;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true } });
+    if (mine !== press) return stream.getTracks().forEach(x => x.stop());   // let go before it opened
     const ctx = new (window.AudioContext || window.webkitAudioContext)();
     const source = ctx.createMediaStreamSource(stream), node = ctx.createScriptProcessor(4096, 1, 1), chunks = [];
     node.onaudioprocess = (e) => chunks.push(new Float32Array(e.inputBuffer.getChannelData(0)));
@@ -643,6 +645,7 @@ async function talkStart() {
   } catch (e) { add("The microphone is not available here: " + e.message, "push"); }
 }
 async function talkEnd() {
+  press++;
   const t = talk; if (!t) return; talk = null;
   $("talk").classList.remove("live"); $("talk").textContent = "Hold to talk";
   t.node.disconnect(); t.stream.getTracks().forEach(x => x.stop()); t.ctx.close();

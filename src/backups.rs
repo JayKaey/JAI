@@ -160,11 +160,15 @@ fn newest_worlds(into: &Path) -> Option<NaiveDate> {
 pub fn back_up_worlds(roots: &[PathBuf], into: &Path, day: NaiveDate) -> (usize, u64, Vec<String>) {
     let (mut done, mut bytes, mut failed) = (0, 0, Vec::new());
     let mut seen = std::collections::HashSet::new();
-    for root in roots.iter().filter(|r| r.join("saves").is_dir()) {
-        if !seen.insert(std::fs::canonicalize(root).unwrap_or_else(|_| root.clone())) {
-            continue;
+    let roots: Vec<&PathBuf> = roots.iter().filter(|r| r.join("saves").is_dir() && seen.insert(std::fs::canonicalize(r).unwrap_or_else(|_| r.to_path_buf()))).collect();
+    for root in &roots {
+        let mut name = instance_name(root);
+        // (Two launchers with a pack of one name: where each lies tells their copies apart.)
+        if roots.iter().any(|other| other != root && instance_name(other).eq_ignore_ascii_case(&name)) {
+            let place: Vec<char> = root.parent().unwrap_or(root).to_string_lossy().chars().map(|c| if c.is_alphanumeric() { c } else { '_' }).collect();
+            name = format!("{name} ({})", String::from_iter(&place[place.len().saturating_sub(100)..]));
         }
-        let instance = into.join(instance_name(root));
+        let instance = into.join(name);
         let (target, part) = (instance.join(day.format("%Y-%m-%d").to_string()), instance.join(format!("{}.part", day.format("%Y-%m-%d"))));
         let _ = std::fs::remove_dir_all(&part);
         let copied = copy_tree(&root.join("saves"), &part.join("saves")).and_then(|n| {
@@ -389,6 +393,15 @@ mod tests {
         assert!(into.join("My Pack_").join(kept[0].format("%Y-%m-%d").to_string()).join("config").join("mod.toml").is_file());
         assert_eq!(newest_worlds(&into), Some(kept[0]));
         assert!(!into.join("minecraft").read_dir().expect("dir").flatten().any(|e| e.file_name().to_string_lossy().ends_with(".part")), "no half copies left");
+        // Two launchers, one name: two folders, the same ones the next time, in any order.
+        let twins = ["Prism", "Modrinth"].map(|launcher| dir.join(launcher).join("Survival"));
+        for root in &twins {
+            std::fs::create_dir_all(root.join("saves").join("W")).expect("world");
+        }
+        let both = dir.join("both");
+        assert_eq!(back_up_worlds(&twins, &both, first).0, 2);
+        assert_eq!(back_up_worlds(&[twins[1].clone(), twins[0].clone()], &both, first).0, 2);
+        assert_eq!(both.read_dir().expect("dir").count(), 2);
         assert_eq!(command("back up my minecraft worlds"), Some(json!({"action": "worlds"})));
         assert_eq!(command("sichere meine welten"), Some(json!({"action": "worlds"})));
         assert_eq!(command("back up your memory"), Some(json!({"action": "now"})));

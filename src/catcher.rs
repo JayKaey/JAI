@@ -38,7 +38,7 @@ pub fn heard(text: &str, from: &str, mine: bool) -> bool {
         }
     }
     crate::hud_notify::record(&c.line, false);
-    crate::hud_lines::offer_for(&c.order, WAIT);
+    crate::hud_lines::offer_quietly(&c.order, WAIT);
     true
 }
 

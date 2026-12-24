@@ -278,6 +278,10 @@ impl ContactBook {
 
     /// Contacts matching a name, nickname, WhatsApp name, e-mail or number, best first.
     pub fn find(&self, query: &str) -> Vec<Contact> {
+        self.scored(query).into_iter().map(|(_, c)| c).collect()
+    }
+
+    fn scored(&self, query: &str) -> Vec<(f64, Contact)> {
         let q = fold(query);
         let digits: String = query.chars().filter(char::is_ascii_digit).collect();
         if q.is_empty() && digits.len() < 6 {
@@ -309,23 +313,19 @@ impl ContactBook {
             })
             .collect();
         scored.sort_by(|a, b| b.0.total_cmp(&a.0));
-        scored.into_iter().map(|(_, c)| c).collect()
+        scored
     }
 
-    /// The one contact a reference means.
+    /// The one contact a reference means: of several that fit it equally well ("Max" for Max
+    /// Mustermann and Max Muster) the one with that very name, else none.
     pub fn resolve(&self, query: &str) -> Result<Contact, String> {
-        let found = self.find(query);
-        match found.as_slice() {
-            [] => Err(format!("I have no contact called '{}'.", query.trim())),
-            [one] => Ok(one.clone()),
-            [first, second, ..] => {
-                let q = fold(query);
-                if fold(&first.name) == q || first.whatsapp_name.eq_ignore_ascii_case(query.trim()) || fold(&second.name) != q {
-                    Ok(first.clone())
-                } else {
-                    Err(format!("Several contacts match '{}': {} and {}.", query.trim(), first.name, second.name))
-                }
-            }
+        let found = self.scored(query);
+        let alike: Vec<&Contact> = found.iter().take_while(|(score, _)| *score == found[0].0).map(|(_, c)| c).collect();
+        let named: Vec<&Contact> = alike.iter().copied().filter(|c| fold(&c.name) == fold(query)).collect();
+        match (alike.as_slice(), named.as_slice()) {
+            ([], _) => Err(format!("I have no contact called '{}'.", query.trim())),
+            ([one], _) | (_, [one]) => Ok((*one).clone()),
+            ([first, second, ..], _) => Err(format!("Several contacts match '{}': {} and {}.", query.trim(), first.name, second.name)),
         }
     }
 }
@@ -407,6 +407,15 @@ mod tests {
         assert_eq!(book.resolve("Müller").unwrap().email, "mueller@school.de");
         assert_eq!(book.resolve("151 1234567").unwrap().name, "Max Mustermann");
         assert!(book.resolve("Anna").is_err());
+        // Two of that name: neither is picked for him; the full name, or a contact called just that, is.
+        for name in ["Tim Muster", "Tim Beispiel"] {
+            book.upsert(&Contact { name: name.into(), ..Contact::default() }, "+49").unwrap();
+        }
+        assert_eq!(book.resolve("Tim").unwrap_err(), "Several contacts match 'Tim': Tim Beispiel and Tim Muster.");
+        assert!(book.delete("Tim").is_err());
+        assert_eq!(book.resolve("Tim Muster").unwrap().name, "Tim Muster");
+        book.upsert(&Contact { name: "Tim".into(), ..Contact::default() }, "+49").unwrap();
+        assert_eq!(book.resolve("Tim").unwrap().name, "Tim");
         // Updating keeps fields that were not given.
         book.upsert(&Contact { name: "Max Mustermann".into(), whatsapp_name: "Max \u{1F3AE}".into(), ..Contact::default() }, "+49").unwrap();
         let max = book.resolve("Max").unwrap();

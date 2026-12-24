@@ -70,12 +70,18 @@ impl Song {
     }
 }
 
+/// Whether Sonora's current track is `song`: another player may be on somebody else's of the same name.
+fn is_the_track(track: &Value, song: &Song) -> bool {
+    let (by, ours) = (track["artists"].as_array().into_iter().flatten().filter_map(Value::as_str).map(plain).collect::<Vec<_>>(), plain(&song.artist));
+    track["title"] == song.title.as_str() && (ours.is_empty() || by.is_empty() || by.iter().any(|a| !a.is_empty() && (ours.contains(a.as_str()) || a.contains(&ours))))
+}
+
 /// Apple's own times of `song`, if Sonora plays it and has them by now (it looks a song up as it
 /// begins). Blocking.
 pub fn from_sonora(song: &Song) -> Option<Lyrics> {
     let now = crate::sonora::ask(&crate::sonora::playback("current-track"), crate::sonora::QUICK).ok()?;
     let track = &now["current"]["track"];
-    let id = track["id"].as_str().filter(|_| track["title"] == song.title.as_str())?;
+    let id = track["id"].as_str().filter(|_| is_the_track(track, song))?;
     let store = crate::music::library_roots().into_iter().map(|root| root.join("cache.sqlite")).find(|file| file.is_file())?;
     let store = rusqlite::Connection::open_with_flags(store, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY).ok()?;
     store.busy_timeout(Duration::from_millis(300)).ok()?;
@@ -465,6 +471,17 @@ mod tests {
 
     fn song(title: &str, artist: &str, length: f32) -> Song {
         Song { title: title.into(), artist: artist.into(), length: Some(length) }
+    }
+
+    /// Two songs called "Home": the words of one are nobody's business in the other.
+    #[test]
+    fn sonoras_words_are_for_its_own_track() {
+        let track = serde_json::json!({"id": "x", "title": "Night Lamps", "artists": ["Max Mustermann", "Erika Muster"]});
+        assert!(is_the_track(&track, &song("Night Lamps", "Max Mustermann, Erika Muster", 200.0)));
+        assert!(is_the_track(&track, &song("Night Lamps", "Erika Muster", 200.0)));
+        assert!(is_the_track(&track, &song("Night Lamps", "", 200.0)), "a player that names no artist");
+        assert!(!is_the_track(&track, &song("Night Lamps", "Somebody Else", 200.0)));
+        assert!(!is_the_track(&track, &song("Day Lamps", "Max Mustermann", 200.0)));
     }
 
     #[test]

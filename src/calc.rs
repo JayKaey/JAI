@@ -35,13 +35,18 @@ impl<'a> Parser<'a> {
     fn expr(&mut self) -> Result<f64, String> {
         let mut v = self.term()?;
         loop {
-            if self.eat('+') {
-                v += self.term()?;
+            let sign = if self.eat('+') {
+                1.0
             } else if self.eat('-') {
-                v -= self.term()?;
+                -1.0
             } else {
                 return Ok(v);
-            }
+            };
+            let start = self.pos;
+            let by = self.term()?;
+            // ("200 plus 15 percent" is 230: a bare percentage is one of what stands before it.)
+            let share = self.chars[start..self.pos].split_last().is_some_and(|(last, number)| *last == '%' && number.iter().all(|c| c.is_ascii_digit() || *c == '.'));
+            v += sign * if share { v * by } else { by };
         }
     }
 
@@ -213,17 +218,24 @@ fn as_digits(s: &str) -> String {
     out
 }
 
-/// "3,5" (German decimal comma) vs "1,000" (thousands separator).
-fn fix_commas(s: &str) -> String {
-    static THOUSANDS: LazyLock<Regex> = LazyLock::new(|| re(r"(\d),(\d{3})\b"));
+/// Whether a sum is asked in German, where "1.250" is a thousand and "3,125" a little over three.
+fn in_german(text: &str) -> bool {
+    crate::phonemizer::sentence_is_german(text)
+        || text.to_lowercase().split_whitespace().any(|w| matches!(w, "prozent" | "mal" | "geteilt" | "durch" | "weniger" | "hoch" | "wurzel" | "wieviel"))
+}
+
+/// Thousands without their separators, fractions with a point.
+fn fix_commas(s: &str, german: bool) -> String {
+    static COMMAS: LazyLock<Regex> = LazyLock::new(|| re(r"\b[1-9]\d{0,2}(?:,\d{3})+\b"));
+    static POINTS: LazyLock<Regex> = LazyLock::new(|| re(r"\b[1-9]\d{0,2}(?:\.\d{3})+\b"));
     static DECIMAL: LazyLock<Regex> = LazyLock::new(|| re(r"(\d),(\d)"));
-    let s = THOUSANDS.replace_all(s, "$1$2");
+    let s = if german { &POINTS } else { &COMMAS }.replace_all(s, |c: &regex::Captures| c[0].replace(['.', ','], ""));
     DECIMAL.replace_all(&s, "$1.$2").into_owned()
 }
 
 /// Spoken maths → an expression for [`evaluate`].
-fn to_expression(text: &str) -> String {
-    let mut s = format!(" {} ", fix_commas(&text.to_lowercase()));
+fn to_expression(text: &str, german: bool) -> String {
+    let mut s = format!(" {} ", fix_commas(&text.to_lowercase(), german));
     for (from, to) in [
         ("multiplied by", "*"), ("times", "*"), ("mal", "*"), (" x ", " * "), ("×", "*"), ("divided by", "/"), ("geteilt durch", "/"),
         ("durch", "/"), ("over", "/"), ("÷", "/"), ("plus", "+"), (" und ", " + "), ("minus", "-"), ("weniger", "-"),
@@ -241,7 +253,7 @@ static ASK_MATH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:what(?:'s| is)|whats|calculate|compute|how much is|work out|tell me|wie ?viel (?:ist|sind|macht|ergibt)|was (?:ist|ergibt|macht)|rechne|berechne|was sind)\s+(.+?)[?.!]*$")
 });
 static PERCENT_OF: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^([\d.]+)\s*(?:%|percent|prozent)\s*(?:of|von)\s+([\d.]+)$"));
+    LazyLock::new(|| re(r"^([\d.]+)\s*(?:%|percent|prozent)\s*(of|off|von)\s+([\d.]+)$"));
 static ALLOWED: LazyLock<Regex> = LazyLock::new(|| re(r"^[\d\s.+\-*/^%()a-z]+$"));
 static FUNCS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(sqrt|cbrt|abs|ln|log|sin|cos|tan|round|floor|ceil|pi)\b"));
 
@@ -249,10 +261,11 @@ static FUNCS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(sqrt|cbrt|abs|ln|log|si
 pub fn answer_math(text: &str) -> Option<(String, f64)> {
     let lower = text.trim().to_lowercase();
     let body = ASK_MATH.captures(&lower).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_else(|| lower.clone());
-    let expr = to_expression(&body).trim().trim_end_matches(['?', '.', '!', '=']).trim().to_string();
+    let expr = to_expression(&body, in_german(&lower)).trim().trim_end_matches(['?', '.', '!', '=']).trim().to_string();
     if let Some(c) = PERCENT_OF.captures(&expr) {
-        let (p, of): (f64, f64) = (c[1].parse().ok()?, c[2].parse().ok()?);
-        return Some((format!("{} percent of {}", format_number(p), format_number(of)), p / 100.0 * of));
+        let (p, of): (f64, f64) = (c[1].parse().ok()?, c[3].parse().ok()?);
+        let off = &c[2] == "off";
+        return Some((format!("{} percent {} {}", format_number(p), if off { "off" } else { "of" }, format_number(of)), if off { 1.0 - p / 100.0 } else { p / 100.0 } * of));
     }
     // Only real calculations: digits, at least one operator or function, nothing else left over.
     let letters_ok = FUNCS.replace_all(&expr, "").chars().all(|c| !c.is_ascii_alphabetic());
@@ -397,7 +410,7 @@ static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| {
 /// "convert 5 miles to km", "100 F in C", "how many grams in 3 pounds".
 pub fn answer_conversion(text: &str) -> Option<String> {
     let lower = text.trim().to_lowercase();
-    let lower = if lower.bytes().any(|b| b.is_ascii_digit()) { fix_commas(&lower) } else { as_digits(&lower) };
+    let lower = if lower.bytes().any(|b| b.is_ascii_digit()) { fix_commas(&lower, in_german(&lower)) } else { as_digits(&lower) };
     let (value, from, to) = if let Some(c) = CONVERT.captures(&lower) {
         (c[1].parse::<f64>().ok()?, c[2].trim().to_string(), c[3].trim().to_string())
     } else {
@@ -409,7 +422,15 @@ pub fn answer_conversion(text: &str) -> Option<String> {
         return Some(line);
     }
     let (out, from_name, to_name) = convert(value, &from, &to).ok()?;
-    let plural = |n: f64, name: &str| if (n - 1.0).abs() < 1e-9 { name.trim_end_matches('s').to_string() } else { name.to_string() };
+    // ("1 inch", "1 foot", "1 mile per hour".)
+    let plural = |n: f64, name: &str| {
+        let (unit, rest) = name.split_at(name.find(" per ").unwrap_or(name.len()));
+        match unit {
+            _ if (n - 1.0).abs() > 1e-9 => name.to_string(),
+            "inches" => "inch".to_string(),
+            _ => unit.replace("feet", "foot").trim_end_matches('s').to_string() + rest,
+        }
+    };
     // (A temperature to a tenth of a degree: "22.222 degrees" is nothing anyone says.)
     let digits = if to_name.starts_with("degrees") || to_name == "kelvin" { 10.0 } else { 1000.0 };
     Some(format!(
@@ -705,7 +726,7 @@ static EQUATION: LazyLock<Regex> = LazyLock::new(|| {
 /// "3x + 5 = 20" as the parser reads it: words to signs, "3x" → "3*x", "2(x+1)" → "2*(x+1)".
 fn equation_signs(text: &str) -> String {
     static TIMES_X: LazyLock<Regex> = LazyLock::new(|| re(r"(\d|\))\s*(x|\()"));
-    let mut s = format!(" {} ", fix_commas(&text.to_lowercase()));
+    let mut s = format!(" {} ", fix_commas(&text.to_lowercase(), in_german(text)));
     for (from, to) in [
         (" is equal to ", " = "), (" equal to ", " = "), (" equals ", " = "), (" ist gleich ", " = "), (" gleich ", " = "), (" plus ", " + "), (" minus ", " - "),
         (" times ", " * "), (" mal ", " * "), (" divided by ", " / "), (" geteilt durch ", " / "), (" durch ", " / "), ("×", "*"), ("·", "*"), ("−", "-"), ("÷", "/"),
@@ -801,7 +822,7 @@ pub fn tool(expression: &str) -> Result<String, String> {
     if let Some(line) = answer_conversion(expression) {
         return Ok(line.trim_end_matches(", Sir.").to_string());
     }
-    let expr = to_expression(expression);
+    let expr = to_expression(expression, in_german(expression));
     let value = evaluate(expr.trim()).or_else(|e| answer_math(expression).map(|(_, v)| v).ok_or(e))?;
     Ok(format!("{} = {}", expression.trim(), format_number(value)))
 }
@@ -849,6 +870,8 @@ mod tests {
         assert_eq!(evaluate("2^-1").unwrap(), 0.5);
         assert_eq!(evaluate("sqrt(16)+abs(-2)").unwrap(), 6.0);
         assert_eq!(evaluate("50%").unwrap(), 0.5);
+        assert_eq!(evaluate("200 + 3 * 10%").unwrap(), 200.3);
+        assert_eq!(evaluate("200 - 10%3").unwrap(), 199.0);
         assert_eq!(evaluate("10%3").unwrap(), 1.0);
         assert!(evaluate("1/0").is_err());
         assert!(evaluate("2+").is_err());
@@ -865,6 +888,20 @@ mod tests {
         assert_eq!(try_answer("what is the square root of 144").unwrap(), "The square root of 144 is 12, Sir.");
         assert_eq!(try_answer("what is 2 to the power of 10").unwrap(), "2 to the power of 10 is 1024, Sir.");
         assert_eq!(try_answer("1,000 divided by 8").unwrap(), "1000 divided by 8 is 125, Sir.");
+        for (said, want) in [
+            ("what's 200 plus 15 percent", "200 plus 15 % is 230, Sir."),
+            ("what is 80 minus 10 percent", "80 minus 10 % is 72, Sir."),
+            ("what's 15 percent off 240?", "15 percent off 240 is 204, Sir."),
+            ("1,000,000 divided by 8", "1000000 divided by 8 is 125000, Sir."),
+            ("wie viel ist 19 Prozent von 1.250", "19 percent of 1250 is 237.5, Sir."),
+            ("Wie viel ist 1.250 plus 3,125?", "1250 plus 3.125 is 1253.125, Sir."),
+            ("what is 2.125 times 2", "2.125 times 2 is 4.25, Sir."),
+            ("how many cm in an inch", "1 inch is 2.54 centimetres, Sir."),
+            ("how many cm in a foot", "1 foot is 30.48 centimetres, Sir."),
+            ("Wie viel sind 1.000 Meter in Kilometer?", "1000 metres is 1 kilometre, Sir."),
+        ] {
+            assert_eq!(try_answer(said).as_deref(), Some(want), "{said}");
+        }
         assert!(try_answer("What is the meaning of life?").is_none());
         assert!(try_answer("What's the weather in Berlin").is_none());
         assert!(try_answer("Open Spotify").is_none());

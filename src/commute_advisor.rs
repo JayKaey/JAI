@@ -255,7 +255,7 @@ fn capitalise_first(s: &str) -> String {
 /// The `what_to_wear` kit tool: the hours he is out (from now, or 7 to 16 tomorrow).
 pub async fn wear(tools: &ToolContext, args: &Value) -> Result<String, String> {
     let fix = tools.stark.location.current(tools).await?;
-    let (current, hourly) = location_engine::fetch_weather(tools.stark.location.http(), fix.lat, fix.lon).await?;
+    let (current, hourly) = location_engine::fetch_weather(tools.stark.location.http(), fix.lat, fix.lon, 1).await?;
     let now = Local::now().naive_local();
     let tomorrow = args["tomorrow"] == true;
     let (from, to) = if tomorrow {
@@ -296,7 +296,10 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
     let destination = str_arg(args, &["destination", "to", "place"]).unwrap_or("").to_lowercase();
     tools.stark.pulse(&["brain", "commute", "gps"], false);
     let fix = tools.stark.location.current(tools).await?;
-    let (current, hourly) = location_engine::fetch_weather(tools.stark.location.http(), fix.lat, fix.lon).await?;
+    // (Beyond the forecast there is nothing to judge a ride by.)
+    let day = day.max(today);
+    crate::weather_history::check_span(day, day, today)?;
+    let (current, hourly) = location_engine::fetch_weather(tools.stark.location.http(), fix.lat, fix.lon, (day - today).num_days()).await?;
     tools.stark.pulse(&["commute", "webuntis"], false);
     tools.stark.pulse(&["commute", "calendar"], false);
 
@@ -331,20 +334,23 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
 
     // The ride out (now or before the appointment) and the ride back.
     let two_wheels = matches!(mode, "motorcycle" | "bike");
+    // (Another day than today: from nine on.)
+    let from = if day > today { day.and_hms_opt(9, 0, 0).unwrap_or(now) } else { now };
+    let span = if day > today { format!("{} from 9 to 15 o'clock", crate::pim::capitalise(&crate::pim::spoken_day(day, today))) } else { "Next 6 hours".to_string() };
     let (start, back) = match &appointment {
         Some(a) => (a.start - ChronoDuration::minutes(45), a.end.unwrap_or(a.start + ChronoDuration::hours(6))),
-        None => (now, now + ChronoDuration::hours(6)),
+        None => (from, from + ChronoDuration::hours(6)),
     };
     let start = start.max(now);
     let (out_ride, out_thunder) = assess(&hourly, (start <= now + ChronoDuration::minutes(30)).then_some(&current), start, start + ChronoDuration::hours(1));
     let (back_ride, back_thunder) = assess(&hourly, None, back, back + ChronoDuration::hours(1));
-    let (later, later_thunder) = assess(&hourly, None, now, now + ChronoDuration::hours(6));
+    let (later, later_thunder) = assess(&hourly, None, from, from + ChronoDuration::hours(6));
     if two_wheels {
         let v_out = out_ride.verdict(out_thunder);
         let v_back = back_ride.verdict(back_thunder);
         out.push_str(&format!(
             "\nRide out ({}): {}{}.",
-            start.format("%H:%M"),
+            start.format("%a %H:%M"),
             v_out.text(),
             if out_ride.hazards.is_empty() { String::new() } else { format!(" — {}", out_ride.hazards.join(", ")) }
         ));
@@ -356,21 +362,21 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         ));
         if appointment.is_none() {
             out.push_str(&format!(
-                "\nNext 6 hours: up to {:.0}% rain, gusts up to {:.0} km/h, low {:.0}°C ({}).",
+                "\n{span}: up to {:.0}% rain, gusts up to {:.0} km/h, low {:.0}°C ({}).",
                 later.max_rain_pct,
                 later.max_gust_kmh,
                 later.min_temp,
                 later.verdict(later_thunder).text()
             ));
         }
-        if let Some(dry) = hourly.iter().find(|h| h.time > now && h.precip_probability < 25.0 && h.precipitation < 0.1 && h.gusts_kmh < 35.0 && h.time < now + ChronoDuration::hours(12)) {
+        if let Some(dry) = hourly.iter().find(|h| h.time > from && h.precip_probability < 25.0 && h.precipitation < 0.1 && h.gusts_kmh < 35.0 && h.time < from + ChronoDuration::hours(12)) {
             if out_ride.verdict(out_thunder) >= Verdict::Poor {
                 out.push_str(&format!("\nThe next dry, calm window starts around {}.", dry.time.format("%H:%M")));
             }
         }
     } else {
         out.push_str(&format!(
-            "\nNext hours: up to {:.0}% rain, gusts up to {:.0} km/h{}.",
+            "\n{span}: up to {:.0}% rain, gusts up to {:.0} km/h{}.",
             later.max_rain_pct,
             later.max_gust_kmh,
             if later.wet_roads { ", wet roads" } else { "" }

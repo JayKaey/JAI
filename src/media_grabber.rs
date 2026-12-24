@@ -197,7 +197,8 @@ impl MediaJobs {
         if let Some(path) = crate::features::resolve_path(&raw).filter(|p| p.is_file()) {
             let ffmpeg = find_tool("ffmpeg").ok_or("FFmpeg is not installed, Sir.")?;
             let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("clip");
-            let out = dir.join(format!("{stem}_cut.{format}"));
+            // (A second cut of the same film stands beside the first.)
+            let out = crate::image_viewer::free_name(&dir, &format!("{stem}_cut"), &format);
             let mut a: Vec<String> = vec!["-y".into(), "-loglevel".into(), "error".into()];
             if let Some((from, to)) = section {
                 a.extend(["-ss".into(), from.to_string(), "-to".into(), to.to_string()]);

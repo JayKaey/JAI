@@ -14,7 +14,7 @@ use crate::config::LocationSettings;
 use crate::context_graph::{ContextGraph, GeoFix};
 use crate::stark::StarkEvent;
 use crate::tools::{str_arg, ToolContext};
-use chrono::{Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, Timelike};
+use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, Timelike};
 use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::collections::HashMap;
@@ -466,10 +466,11 @@ fn f(v: &Value) -> f64 {
     v.as_f64().unwrap_or(0.0)
 }
 
-/// Open-Meteo for exact coordinates: current conditions and the hourly forecast.
-pub async fn fetch_weather(http: &reqwest::Client, lat: f64, lon: f64) -> Result<(CurrentWeather, Vec<HourWeather>), String> {
+/// Open-Meteo for exact coordinates: current conditions and the hourly forecast, `ahead` days on (two at least).
+pub async fn fetch_weather(http: &reqwest::Client, lat: f64, lon: f64, ahead: i64) -> Result<(CurrentWeather, Vec<HourWeather>), String> {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={lat:.5}&longitude={lon:.5}&current=temperature_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days=3"
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.5}&longitude={lon:.5}&current=temperature_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days={}",
+        (ahead + 1).clamp(3, 16)
     );
     let resp = http.get(url).send().await.map_err(|e| format!("Open-Meteo is not reachable ({e})"))?;
     if !resp.status().is_success() {
@@ -513,13 +514,16 @@ pub async fn weather_report(tools: &ToolContext, hours: usize, day: Option<Naive
     let engine = &tools.stark.location;
     let fix = engine.current(tools).await?;
     tools.stark.pulse(&["brain", "gps"], false);
-    let (current, hourly) = fetch_weather(engine.http(), fix.lat, fix.lon).await?;
     let now = Local::now().naive_local();
     let today = now.date();
+    let (current, hourly) = fetch_weather(engine.http(), fix.lat, fix.lon, day.map_or(0, |d| (d - today).num_days())).await?;
     let window: Vec<&HourWeather> = match day.filter(|d| *d != today) {
         Some(d) => hourly.iter().filter(|h| h.time.date() == d && (6..=22).contains(&h.time.hour())).collect(),
         None => hourly.iter().filter(|h| h.time + ChronoDuration::minutes(59) >= now).take(hours.clamp(1, 48)).collect(),
     };
+    if window.is_empty() {
+        return Err("The forecast doesn't reach that day, Sir.".into());
+    }
     let place = fix.address.clone().unwrap_or_else(|| format!("{:.4}, {:.4}", fix.lat, fix.lon));
     let mut text = format!(
         "Weather at Sir's exact position ({place}; {} ±{:.0} m) from Open-Meteo.\nNow: {:.0}°C (feels like {:.0}°C), {}, wind {:.0} km/h, gusts {:.0} km/h, precipitation {:.1} mm (rain {:.1} mm).",
@@ -571,7 +575,7 @@ pub async fn weather_report(tools: &ToolContext, hours: usize, day: Option<Naive
 pub async fn home_weather(tools: &ToolContext) -> Result<(Home, CurrentWeather, Vec<HourWeather>), String> {
     let engine = &tools.stark.location;
     let home = engine.home(tools).await?;
-    let (current, hourly) = fetch_weather(engine.http(), home.lat, home.lon).await?;
+    let (current, hourly) = fetch_weather(engine.http(), home.lat, home.lon, 0).await?;
     Ok((home, current, hourly))
 }
 
@@ -585,7 +589,6 @@ pub fn sun_times(lat: f64, lon: f64, date: NaiveDate, utc_offset_min: i32) -> Op
 
 /// The same for the sun at a zenith angle (90.833: the horizon; 84: six degrees up, where the golden hour begins).
 pub fn sun_times_at(lat: f64, lon: f64, date: NaiveDate, utc_offset_min: i32, zenith: f64) -> Option<(chrono::NaiveTime, chrono::NaiveTime)> {
-    use chrono::Datelike;
     use std::f64::consts::PI;
     let g = 2.0 * PI / 365.0 * (date.ordinal() as f64 - 0.5);
     let eqtime = 229.18 * (0.000075 + 0.001868 * g.cos() - 0.032077 * g.sin() - 0.014615 * (2.0 * g).cos() - 0.040849 * (2.0 * g).sin());
@@ -848,12 +851,10 @@ static NEARBY: LazyLock<Regex> = LazyLock::new(|| {
 /// Location questions answered from Sir's live position up front (before the generic web search).
 pub fn upfront(text: &str) -> Option<(&'static str, Value)> {
     let lower = text.to_lowercase();
-    let day = if lower.contains("tomorrow") || (lower.contains("morgen") && !lower.contains("heute morgen")) {
-        Some("tomorrow")
-    } else if lower.contains("tonight") || lower.contains("later") || lower.contains("heute") || lower.contains("today") {
-        Some("today")
-    } else {
-        None
+    let today = Local::now().date_naive();
+    let day = match crate::weather_history::parse_when(&lower, today) {
+        Some(crate::weather_history::When::Day(d)) if d > today => Some(if d == today + ChronoDuration::days(1) { "tomorrow".into() } else { d.to_string() }),
+        _ => ["tonight", "later", "heute", "today"].iter().any(|w| lower.contains(w)).then(|| "today".to_string()),
     };
     if RIDE.is_match(text) {
         let mode = if ["motorcycle", "motorbike", "motorrad", "ride", "riding"].iter().any(|w| lower.contains(w)) {
@@ -938,6 +939,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let hours = args.get("forecast_hours").and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(12) as usize;
             let today = Local::now().date_naive();
             let day = str_arg(args, &["day", "date"]).and_then(|d| crate::pim::parse_day(d, today));
+            if let Some(past) = day.filter(|d| *d < today) {
+                return crate::live_layers::run_view(tools, &json!({ "action": "weather_on", "date": past.to_string() })).await;
+            }
             let report = weather_report(tools, hours, day).await?;
             Ok(report.text)
         }
@@ -1115,6 +1119,17 @@ mod tests {
         assert_eq!(upfront("How is the weather for riding my motorcycle right now and later today?").map(|t| t.0), Some("check_ride_and_commute_status"));
         assert_eq!(upfront("When do I need to leave for school tomorrow?").unwrap().1["day"], "tomorrow");
         assert_eq!(upfront("Will it rain later?").map(|t| t.0), Some("get_precise_location_weather"));
+        // The day he names, not "tomorrow" out of "the day after tomorrow".
+        let today = Local::now().date_naive();
+        let on = |said: &str| upfront(said).unwrap().1["day"].as_str().map(str::to_string);
+        let in_two = Some((today + ChronoDuration::days(2)).to_string());
+        assert_eq!(on("Will it rain the day after tomorrow?"), in_two);
+        assert_eq!(on("Wie wird das Wetter übermorgen?"), in_two);
+        assert_eq!(on("Will it rain tomorrow? I want to go out."), Some("tomorrow".into()));
+        assert_eq!(on("Wie wird das Wetter heute Morgen?"), Some("today".into()));
+        assert_eq!(on("What's the weather like?"), None);
+        let saturday = on("Will it rain on Saturday?").unwrap();
+        assert!(saturday == "tomorrow" || saturday.parse::<NaiveDate>().is_ok_and(|d| d.weekday() == chrono::Weekday::Sat && d > today && d <= today + ChronoDuration::days(7)), "{saturday}");
         assert_eq!(upfront("What's the weather in Berlin?"), None, "a named city goes to the web search");
         assert_eq!(upfront("Where is the nearest gas station?").map(|t| t.0), Some("find_nearby_places_or_route"));
         assert_eq!(upfront("Open Spotify"), None);

@@ -1152,6 +1152,8 @@ impl Bot {
                     if unexpected {
                         self.host.voice_tap(None);
                         self.host.notice(format!("Discord: {}", discord_voice::describe_close(code, &reason)));
+                        // (Discord moved the call to another server and has named it already.)
+                        self.maybe_connect_voice();
                     }
                     return;
                 }
@@ -1310,19 +1312,7 @@ struct AppHost {
 
 /// One turn of Sir's (from his DM or his voice in the call) and the reply's text.
 async fn turn(app: &crate::app::Jai, text: &str) -> Option<String> {
-    use crate::hud::{HudCommand, HudEvent};
-    let mut events = app.subscribe();
-    app.handle_command(HudCommand::Chat { text: text.to_string() }).await;
-    let wait = async {
-        loop {
-            match events.recv().await {
-                Ok(HudEvent::AssistantDone { text, model, interrupted, .. }) if model != "jai" || interrupted => return Some(text),
-                Ok(_) | Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
-                Err(tokio::sync::broadcast::error::RecvError::Closed) => return None,
-            }
-        }
-    };
-    tokio::time::timeout(Duration::from_secs(120), wait).await.ok().flatten()
+    app.ask(text, Duration::from_secs(120)).await
 }
 
 impl Host for AppHost {

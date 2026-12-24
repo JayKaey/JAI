@@ -1466,7 +1466,7 @@ fn sniff_extension(bytes: &[u8]) -> &'static str {
 }
 
 /// A file name in `dir` that is not taken yet ("Tokyo.jpg", "Tokyo (2).jpg").
-fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
+pub(crate) fn free_name(dir: &Path, stem: &str, ext: &str) -> PathBuf {
     let first = dir.join(format!("{stem}.{ext}"));
     if !first.exists() {
         return first;

@@ -1164,8 +1164,13 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 to if to.is_empty() => tools.stark.contacts.resolve(&last.sender).ok().map(|c| c.phone_number).unwrap_or_default(),
                 to => to,
             };
+            // (In a group everybody in it reads the answer: the card and his question name the group.)
+            let recipient = match last.group().filter(|_| to.ends_with("@g.us")) {
+                Some(group) => format!("the group {group}"),
+                None => last.sender.clone(),
+            };
             let now = bool_arg(args, "send_immediately").unwrap_or(false) || !settings.ask_before_sending;
-            send_or_card(tools, &last.sender, &to, text, now).await
+            send_or_card(tools, &recipient, &to, text, now).await
         }
         other => Err(format!("Unknown WhatsApp tool '{other}'.")),
     }

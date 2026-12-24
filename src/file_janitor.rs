@@ -142,9 +142,16 @@ impl Janitor {
     fn apply(&self, plan: &Plan) -> Result<(usize, Vec<String>), String> {
         let mut done = Vec::new();
         let mut failed = Vec::new();
+        let mut taken: std::collections::HashSet<PathBuf> = plan.moves.iter().map(|m| m.to.clone()).collect();
         for m in &plan.moves {
-            if let Some(dir) = m.to.parent() {
-                let _ = std::fs::create_dir_all(dir);
+            let mut m = m.clone();
+            if let Some(dir) = m.to.parent().map(Path::to_path_buf) {
+                let _ = std::fs::create_dir_all(&dir);
+                // (A file of that name came since the plan was shown: it stays.)
+                if m.to.exists() {
+                    let name = m.to.file_name().and_then(|n| n.to_str()).unwrap_or("file").to_string();
+                    m.to = free_name(&dir, &name, &mut taken);
+                }
             }
             match std::fs::rename(&m.from, &m.to) {
                 Ok(()) => done.push(m.clone()),
@@ -290,11 +297,17 @@ mod tests {
         assert_eq!(by.get("Duplicates"), Some(&1), "{by:?}");
         assert_eq!(by.get("Images"), Some(&1));
         let j = Janitor::new(dir.join("_manifests"));
+        // One that came while the plan was on show is not written over.
+        let zip = &p.moves.iter().find(|m| m.from.ends_with("c.zip")).unwrap().to;
+        std::fs::create_dir_all(zip.parent().unwrap()).unwrap();
+        std::fs::write(zip, "newer").unwrap();
         let (moved, failed) = j.apply(&p).unwrap();
+        assert_eq!(std::fs::read_to_string(zip).unwrap(), "newer");
         assert_eq!((moved, failed.len()), (4, 0));
         assert!(dir.join("Archives").join("c.zip").exists());
         j.undo().unwrap();
-        assert!(dir.join("c.zip").exists() && !dir.join("Archives").exists());
+        // (Its folder stays with the newer one in it; the others are gone.)
+        assert!(dir.join("c.zip").exists() && std::fs::read_to_string(zip).unwrap() == "newer" && !dir.join("Images").exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

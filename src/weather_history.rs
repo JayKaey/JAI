@@ -117,13 +117,17 @@ fn month_range(year: i32, month: u32, today: NaiveDate) -> Option<When> {
 /// "vorgestern", "last Saturday", "two weeks ago", "last January", "March 2021", "last week",
 /// "letzten Monat". `s` is lowercase.
 pub fn parse_when(s: &str, today: NaiveDate) -> Option<When> {
-    let s = s.replace(',', " ");
-    let s = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    let s = s.replace([',', '?', '!'], " ");
+    // (A full stop belongs to a figure, "3. Mai", not to the last word.)
+    let s = s.split_whitespace().map(|w| if w.contains(char::is_alphabetic) { w.trim_end_matches('.') } else { w }).collect::<Vec<_>>().join(" ");
     let past = PAST_TENSE.is_match(&s);
     // A day without a year: the last one when he asks about the past, else the coming one.
     let year_for = |month: u32, day: u32| -> Option<NaiveDate> {
         let this = NaiveDate::from_ymd_opt(today.year(), month, day)?;
-        if (past && this >= today) || this > today + Duration::days(AHEAD_DAYS) {
+        let next = NaiveDate::from_ymd_opt(today.year() + 1, month, day).filter(|next| !past && *next <= today + Duration::days(AHEAD_DAYS));
+        if next.is_some() {
+            next
+        } else if (past && this >= today) || this > today + Duration::days(AHEAD_DAYS) {
             NaiveDate::from_ymd_opt(today.year() - 1, month, day)
         } else {
             Some(this)
@@ -663,6 +667,12 @@ mod tests {
         // This month so far: cut at yesterday.
         assert_eq!(parse_when("how cold was it in november", t), Some(When::Range { from: day(2026, 11, 1), to: day(2026, 11, 8), label: "November 2026".into() }));
         assert_eq!(parse_when("how cold was it last month", t), Some(When::Range { from: day(2026, 10, 1), to: day(2026, 10, 31), label: "October 2026".into() }));
+        // Around the turn of the year: the January that comes, not the last one.
+        let eve = day(2026, 12, 24);
+        assert_eq!(parse_when("what will the weather be in berlin on 2 january", eve), Some(When::Day(day(2027, 1, 2))));
+        assert_eq!(parse_when("what was the weather on 2 january", eve), Some(When::Day(day(2026, 1, 2))));
+        assert_eq!(parse_when("weather on 20 january", eve), Some(When::Day(day(2026, 1, 20))), "too far ahead to be known");
+        assert_eq!(parse_when("will it rain tomorrow. or not?", eve), Some(When::Day(day(2026, 12, 25))));
         // No date at all, or "may" as a verb.
         assert_eq!(parse_when("what is the weather like", t), None);
         assert_eq!(parse_when("may i ask what the weather is", t), None);

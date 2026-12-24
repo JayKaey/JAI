@@ -154,6 +154,22 @@ pub(crate) fn built_in(name: &str) -> bool {
     NAMES.contains(name)
 }
 
+/// Whether a tool of his takes an action, and so means it: any other one ignores it.
+fn takes_action(name: &str) -> bool {
+    static NAMES: std::sync::LazyLock<std::collections::HashSet<String>> = std::sync::LazyLock::new(|| {
+        let acts = |d: &&Value| d["function"]["parameters"]["properties"].get("action").is_some();
+        definitions_with(Vec::new()).iter().filter(acts).filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect()
+    });
+    NAMES.contains(name) || crate::kit::is_tool(name)
+}
+
+/// The tool of his that a name a model wrote means ("shell": `run_shell_command`).
+pub(crate) fn meant(name: &str) -> String {
+    static NAMES: std::sync::LazyLock<Vec<String>> =
+        std::sync::LazyLock::new(|| definitions_with(Vec::new()).iter().filter_map(|d| d["function"]["name"].as_str().map(String::from)).collect());
+    canonical_tool_name(name, &NAMES).unwrap_or_else(|| name.to_string())
+}
+
 /// Names small models invent for real tools ("open_app", "search_web", "set_timer" …).
 pub(crate) fn canonical_tool_name(name: &str, known: &[String]) -> Option<String> {
     let n = name.trim().to_lowercase().replace(['-', ' ', '.'], "_");
@@ -358,7 +374,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         // ("What's next?", "what did I miss?", "what does your brain look like?": he shows it, and
         // that is the answer.)
         || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| key == "core_kind" || matches!(key.as_str(), "next_now" | "missed") && on == true)))
-        || args["action"].as_str().is_some_and(|action| READ_ACTIONS.iter().any(|read| action == *read || action.strip_prefix(read).is_some_and(|rest| rest.starts_with('_'))))
+        || args["action"].as_str().is_some_and(|action| takes_action(name) && READ_ACTIONS.iter().any(|read| action == *read || action.strip_prefix(read).is_some_and(|rest| rest.starts_with('_'))))
 }
 
 /// The outcome of a call a plain question does not warrant: nothing ran.

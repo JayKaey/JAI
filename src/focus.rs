@@ -239,6 +239,11 @@ impl FocusTracker {
         out
     }
 
+    /// Whether an offer of his waits for that "yes".
+    pub fn asks(&self) -> bool {
+        self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(OFFER_TTL)))
+    }
+
     pub fn clear_offer(&self) {
         self.write(|s| s.offer = None);
     }

@@ -295,6 +295,13 @@ pub struct Held {
     until: Instant,
 }
 
+tokio::task_local! {
+    /// Around the turn of someone other than Sir (`App::guest_turn`): what he asks them waits for
+    /// their answer, and Sir's yes and theirs never meet.
+    pub static GUEST: String;
+}
+static GUESTS: Mutex<std::collections::BTreeMap<String, Held>> = Mutex::new(std::collections::BTreeMap::new());
+
 #[cfg(not(test))]
 static WAITING: Mutex<Option<Held>> = Mutex::new(None);
 #[cfg(test)]
@@ -305,6 +312,13 @@ thread_local! {
 }
 
 fn waiting<R>(f: impl FnOnce(&mut Option<Held>) -> R) -> R {
+    if let Ok(guest) = GUEST.try_with(String::clone) {
+        let mut theirs = lock(&GUESTS);
+        let mut held = theirs.remove(&guest);
+        let out = f(&mut held);
+        theirs.extend(held.map(|held| (guest, held)));
+        return out;
+    }
     #[cfg(not(test))]
     {
         f(&mut lock(&WAITING))
@@ -529,6 +543,21 @@ mod tests {
         assert!(would_answer("do it anyway") && would_answer("mach es trotzdem"), "insisting answers");
         assert!(!insists("don't do it anyway") && !insists("what is the weather"));
         assert!(matches!(answer("do it anyway"), Some(Answer::Yes(h)) if h.tool == "manage_contacts"));
+    }
+
+    /// A guest's yes from the phone never answers what Sir was asked, nor his theirs.
+    #[test]
+    fn a_guests_yes_is_for_the_guests_own_question() {
+        let guest = |name: &str, deed: &dyn Fn() -> Option<Answer>| GUEST.sync_scope(name.to_string(), deed);
+        let asked = |what: &str| json!({ "action": "delete", "name": what });
+        hold("delete my list", "manage_contacts", &asked("Sir's"), "Delete it, Sir?");
+        assert!(guest("Max Mustermann", &|| answer("yes")).is_none(), "nothing was asked of the guest");
+        assert!(guest("Max Mustermann", &|| { assert!(pending().is_none()); None }).is_none());
+        guest("Max Mustermann", &|| { hold("delete mine", "manage_contacts", &asked("Max's"), "Delete it?"); None });
+        assert!(guest("Erika Musterfrau", &|| answer("yes")).is_none(), "another guest");
+        assert!(matches!(answer("yes"), Some(Answer::Yes(h)) if h.args["name"] == "Sir's"), "Sir's question waited for Sir");
+        assert!(answer("yes").is_none());
+        assert!(matches!(guest("Max Mustermann", &|| answer("yes")), Some(Answer::Yes(h)) if h.args["name"] == "Max's"));
     }
 
     #[test]

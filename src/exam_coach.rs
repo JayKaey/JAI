@@ -39,9 +39,12 @@ fn is_stop(text: &str) -> bool {
     ["stop the quiz", "stop the exam", "end the quiz", "end the exam", "cancel the quiz", "quit the quiz", "i'm done", "that's enough", "stop quizzing", "beende das quiz", "hör auf"].iter().any(|p| t.contains(p))
 }
 
-fn is_skip(text: &str) -> bool {
+pub fn is_skip(text: &str) -> bool {
     let t = text.to_lowercase();
-    ["skip", "next question", "i don't know", "no idea", "pass", "keine ahnung", "weiß ich nicht"].iter().any(|p| t.trim_end_matches(['.', '!']) == *p || t.starts_with(p))
+    let t = t.trim().trim_end_matches(['.', '!']);
+    // ("Passive transport needs no energy" is an answer.)
+    matches!(t, "skip" | "skip it" | "skip this one" | "skip that" | "pass" | "überspringen")
+        || ["next question", "i don't know", "no idea", "keine ahnung", "weiß ich nicht"].iter().any(|p| t.strip_prefix(p).is_some_and(|rest| !rest.starts_with(char::is_alphanumeric)))
 }
 
 /// While a quiz runs, Sir's words are his answer.

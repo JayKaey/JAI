@@ -820,10 +820,9 @@ tokio::task_local! {
     pub static APPROVED: bool;
 }
 
-/// Writing here could break Windows, Linux or JAI himself.
-fn check_writable(path: &Path) -> Result<(), String> {
-    // ("~/../../etc/hosts" is /etc/hosts.)
-    let plain = path.components().fold(PathBuf::new(), |mut plain, part| {
+/// A path with its "." and ".." followed ("~/../../etc/hosts" is /etc/hosts).
+pub(crate) fn plain_path(path: &Path) -> PathBuf {
+    path.components().fold(PathBuf::new(), |mut plain, part| {
         match part {
             std::path::Component::ParentDir => {
                 plain.pop();
@@ -832,8 +831,12 @@ fn check_writable(path: &Path) -> Result<(), String> {
             part => plain.push(part),
         }
         plain
-    });
-    let key = same_path_key(&plain);
+    })
+}
+
+/// Writing here could break Windows, Linux or JAI himself.
+fn check_writable(path: &Path) -> Result<(), String> {
+    let key = same_path_key(&plain_path(path));
     let protected: &[&str] = if cfg!(windows) {
         &["c:\\windows", "c:\\program files", "c:\\programdata", "c:\\$recycle.bin", "c:\\system volume information"]
     } else {

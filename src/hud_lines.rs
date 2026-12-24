@@ -234,27 +234,34 @@ pub fn take_fault() -> bool {
 /// How long "Heard: … – do it?" waits for an answer.
 pub const OFFER_FOR: Duration = Duration::from_secs(7);
 
-static OFFER: Mutex<Option<(String, Instant)>> = Mutex::new(None);
+/// The order, since when, and whether it only stands there: nothing was asked aloud.
+static OFFER: Mutex<Option<(String, Instant, bool)>> = Mutex::new(None);
 
 /// An order he knows was heard without his name: the HUD asks, he says nothing.
 pub fn offer(order: &str) {
     let order = order.trim().trim_end_matches(['.', '!']).trim();
     if !order.is_empty() {
-        *lock(&OFFER) = Some((order.to_string(), Instant::now()));
+        *lock(&OFFER) = Some((order.to_string(), Instant::now(), false));
     }
 }
 
 /// An offer that waits longer than `OFFER_FOR` (a long question read aloud first: a disk about
 /// to be changed): its clock starts that much later.
 pub fn offer_for(order: &str, wait: Duration) {
-    *lock(&OFFER) = Some((order.to_string(), Instant::now() + wait.saturating_sub(OFFER_FOR)));
+    *lock(&OFFER) = Some((order.to_string(), Instant::now() + wait.saturating_sub(OFFER_FOR), false));
+}
+
+/// An offer nobody asked for (a message with a date in it): his "yes" to a question of J.A.I.'s
+/// is not meant for it.
+pub fn offer_quietly(order: &str, wait: Duration) {
+    *lock(&OFFER) = Some((order.to_string(), Instant::now() + wait.saturating_sub(OFFER_FOR), true));
 }
 
 /// The offer on screen: the order and how much of its time is left (1 … 0).
 pub fn offered() -> Option<(String, f32)> {
     let mut offer = lock(&OFFER);
     match offer.as_ref() {
-        Some((order, at)) if at.elapsed() < OFFER_FOR => Some((order.clone(), 1.0 - at.elapsed().as_secs_f32() / OFFER_FOR.as_secs_f32())),
+        Some((order, at, _)) if at.elapsed() < OFFER_FOR => Some((order.clone(), 1.0 - at.elapsed().as_secs_f32() / OFFER_FOR.as_secs_f32())),
         Some(_) => {
             *offer = None;
             None
@@ -265,7 +272,7 @@ pub fn offered() -> Option<(String, f32)> {
 
 /// Sir took the offer (its `[ YES ]`, or a spoken yes): the order to carry out.
 pub fn accept() -> Option<String> {
-    let (order, at) = lock(&OFFER).take()?;
+    let (order, at, _) = lock(&OFFER).take()?;
     (at.elapsed() < OFFER_FOR).then_some(order)
 }
 
@@ -274,11 +281,15 @@ pub fn dismiss_offer() {
 }
 
 /// A plain yes to the offer on screen ("yes", "do it", "ja, mach das"): the order to carry out.
-/// Anything else leaves the offer where it is; a plain no takes it away.
-pub fn accept_by_voice(text: &str) -> Option<String> {
+/// Anything else leaves the offer where it is; a plain no takes it away. `asked`: a question of
+/// J.A.I.'s waits for that yes, and comes before an offer made quietly.
+pub fn accept_by_voice(text: &str, asked: bool) -> Option<String> {
     static YES: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:(?:yes|yeah|yep|yup|sure|ok|okay|ja|jo|jep)(?:\s+(?:please|bitte|do\s+it|do\s+that|go\s+ahead|mach\s+das|mach\s+es|mach))?|do\s+it|do\s+that|go\s+ahead|go\s+on|please\s+do|mach\s+das|mach\s+es|mach\s+schon)$").expect("valid yes regex"));
     static NO: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^(?:no|nope|nah|no\s+thanks|don'?t|leave\s+it|never\s+mind|nein|lass\s+(?:es|das))$").expect("valid no regex"));
     let (order, _) = offered()?;
+    if asked && lock(&OFFER).as_ref().is_some_and(|(_, _, quietly)| *quietly) {
+        return None;
+    }
     let said: String = text.to_lowercase().chars().filter(|c| c.is_alphanumeric() || c.is_whitespace() || *c == '\'').collect();
     let said = said.split_whitespace().collect::<Vec<_>>().join(" ");
     if NO.is_match(&said) {
@@ -644,26 +655,30 @@ mod tests {
     fn an_offer_is_taken_by_a_plain_yes_only() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
         dismiss_offer();
-        assert_eq!(accept_by_voice("yes"), None, "nothing is on offer");
+        assert_eq!(accept_by_voice("yes", false), None, "nothing is on offer");
         offer("Open Spotify.");
         assert_eq!(offered().map(|(o, _)| o).as_deref(), Some("Open Spotify"));
-        assert_eq!(accept_by_voice("yes I think the weather is nice"), None);
+        assert_eq!(accept_by_voice("yes I think the weather is nice", false), None);
         assert!(offered().is_some(), "talk leaves the offer where it is");
-        assert_eq!(accept_by_voice("Yes, do it.").as_deref(), Some("Open Spotify"));
+        assert_eq!(accept_by_voice("Yes, do it.", false).as_deref(), Some("Open Spotify"));
         assert!(offered().is_none() && accept().is_none(), "taken once");
         offer("mute discord");
-        assert_eq!(accept_by_voice("No."), None);
+        assert_eq!(accept_by_voice("No.", false), None);
         assert!(offered().is_none(), "a plain no takes it away");
         offer("mute discord");
-        assert_eq!(accept_by_voice("Ja, mach das").as_deref(), Some("mute discord"));
+        assert_eq!(accept_by_voice("Ja, mach das", false).as_deref(), Some("mute discord"));
         offer("upgrade all apps with discover");
-        assert_eq!(accept_by_voice("Yes, install them.").as_deref(), Some("upgrade all apps with discover"));
+        assert_eq!(accept_by_voice("Yes, install them.", false).as_deref(), Some("upgrade all apps with discover"));
         offer("Open Spotify");
-        assert_eq!(accept_by_voice("install it"), None);
+        assert_eq!(accept_by_voice("install it", false), None);
         dismiss_offer();
         // An offer nobody answers lapses.
-        *lock(&OFFER) = Some(("old".into(), Instant::now() - OFFER_FOR - Duration::from_millis(10)));
-        assert!(offered().is_none() && accept_by_voice("yes").is_none());
+        // A message with a date in it came in while he waits for the yes to a question of his own.
+        offer_quietly("add dinner to my calendar", Duration::from_secs(60));
+        assert_eq!(accept_by_voice("yes", true), None);
+        assert_eq!(accept_by_voice("yes", false).as_deref(), Some("add dinner to my calendar"));
+        *lock(&OFFER) = Some(("old".into(), Instant::now() - OFFER_FOR - Duration::from_millis(10), false));
+        assert!(offered().is_none() && accept_by_voice("yes", false).is_none());
     }
 
     #[test]

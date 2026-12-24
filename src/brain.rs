@@ -704,7 +704,11 @@ impl Brain {
     /// A separate conversation for another account or the self-test, sharing the running
     /// model and connection pool. Only the main conversation primes the model.
     pub fn for_caller(&self, caller: crate::accounts::Caller) -> Self {
-        let tools = ToolContext { caller, ..self.inner.tools.clone() };
+        let mut tools = ToolContext { caller, ..self.inner.tools.clone() };
+        if !tools.caller.is_sir() {
+            // (What Sir was offered and what he has in hand is his.)
+            tools.focus = Default::default();
+        }
         Self::without_primer(self.inner.config.clone(), tools, Arc::clone(&self.inner.llm), self.inner.client.clone())
     }
 
@@ -905,7 +909,9 @@ impl Brain {
         self.inner.summary.lock().unwrap_or_else(|e| e.into_inner()).clear();
         *self.inner.calendar_pending.lock().unwrap_or_else(|e| e.into_inner()) = None;
         self.inner.tools.focus.clear_offer();
-        self.inner.tools.stark.graph.clear();
+        if self.inner.tools.caller.is_sir() {
+            self.inner.tools.stark.graph.clear();
+        }
     }
 
     /// The engine was started afresh: the next `prime` has it read both prompts again.
@@ -1041,12 +1047,15 @@ impl Brain {
         // the call out, no drops it. Anything else dropped it just now, and is this turn's
         // order as it stands.
         // Then his workshop's question ("May I edit two files, Sir?"): its answer goes to the job.
-        let workshop_answer = (!dry).then(|| crate::workshop::answer(&text)).flatten();
+        // (Sir's alone: someone else's yes lets nothing be written or run.)
+        let workshop_answer = (sir && !dry).then(|| crate::workshop::answer(&text)).flatten();
         let answered = (!dry && workshop_answer.is_none()).then(|| crate::ask_first::answer(&text)).flatten();
         let step = Instant::now();
         let history_mark = self.inner.history.lock().await.messages.len();
-        // A dry run (the live self-test) decides everything and leaves no trace.
-        if !dry {
+        // A dry run (the live self-test) decides everything and leaves no trace; someone else's
+        // turn leaves none in Sir's log and working memory (`accounts::note` keeps theirs).
+        let kept = sir && !dry;
+        if kept {
             // Off the turn's path: the database may be busy for seconds (3 s seen), the answer must not wait.
             let (memory, typed) = (self.inner.tools.memory.clone(), typed.clone());
             tokio::task::spawn_blocking(move || memory.log_turn("user", &typed));
@@ -1054,12 +1063,14 @@ impl Brain {
         if step.elapsed() > Duration::from_millis(150) {
             warn!("[TURN] History lock + conversation log took {} ms", step.elapsed().as_millis());
         }
-        if !dry {
+        if kept {
             crate::instant_replay::note("Sir", &typed);
             crate::where_was_i::note_asked(&typed);
         }
         // The window Sir was working in before he spoke or typed ("full screen" may mean it).
-        self.inner.tools.focus.capture_foreground().await;
+        if sir {
+            self.inner.tools.focus.capture_foreground().await;
+        }
         // "Explain this", "translate this", "summarise this": about the text Sir has selected
         // there. The request goes to the model with that text, past the fast path (the
         // selection's own words are no orders); with nothing selected he says so.
@@ -1079,7 +1090,9 @@ impl Brain {
             Some((_, Fast::Selection(ask))) => Some(ask.clone()),
             _ => None,
         };
-        let selection_answer: Option<String> = if crate::live_self_tester::dry() {
+        // (What is selected or open on Sir's PC, how he is addressed and his claps: his alone.
+        // Anyone else's request goes on to the tools they may use, or to the model.)
+        let selection_answer: Option<String> = if !kept {
             None
         } else if let Some((chosen, line)) = crate::persona::address_reply(&text) {
             // The answer to the first-use "How would you like me to address you?".
@@ -1133,7 +1146,7 @@ impl Brain {
             }
         };
         // The people and topics he names become the working memory's active ones.
-        if !dry {
+        if kept {
             self.inner.tools.stark.graph.note_turn(&text, &self.inner.tools.stark.contacts);
         }
         // Repeats are only wanted when Sir asks for one (or asks the very same thing again).
@@ -1293,7 +1306,7 @@ impl Brain {
             }
             info!("[CANCEL] '{text}': conversation, offers and working memory cleared");
             Some(Intent::Answer(crate::intent_engine::CANCEL_REPLY.to_string()))
-        } else if crate::ear::about_his_words(&text) {
+        } else if sir && crate::ear::about_his_words(&text) {
             // "When I say this card I mean Discord", "what have you learnt about my
             // pronunciation", "forget how I speak": his ear, taught and asked in so many words.
             self.inner.tools.focus.clear_offer();
@@ -1303,7 +1316,7 @@ impl Brain {
             // orders the model worked out for him (`examples`), listed, taken back, forgotten.
             self.inner.tools.focus.clear_offer();
             Some(Intent::Answer(answer))
-        } else if let Some(answer) = crate::websearch::sources_answer(&text) {
+        } else if let Some(answer) = sir.then(|| crate::websearch::sources_answer(&text)).flatten() {
             // "What are your sources?": the last search's, listed (never a new search).
             Some(Intent::Answer(answer))
         } else if let Some(args) = crate::simulation_lab::view_order(&stark.simlab, &text) {
@@ -1345,6 +1358,9 @@ impl Brain {
             // "Pin that pop-up", "dismiss pop-ups".
             self.inner.tools.focus.clear_offer();
             Some(Intent::Tool { name: "control_popups", args })
+        } else if let Some(route) = self.skipped_question(&text) {
+            routed = Some(route);
+            None
         } else if let Some(action) = silent {
             self.inner.tools.focus.clear_offer();
             Some(Intent::Silent(action))
@@ -1481,7 +1497,7 @@ impl Brain {
         // What a spoken order teaches his ear (`ear`): one that leads somewhere joins Sir's
         // phrase book and is paired with the one that led nowhere moments before; "that's not
         // what I said" takes the last rewrite back. (A dry run teaches nothing.)
-        if req.source == InputSource::Voice && !dry {
+        if req.source == InputSource::Voice && kept {
             if intents::says_misheard(&text) {
                 if let Some(what) = crate::ear::taken_back() {
                     info!("[EAR] Taken back on Sir's word: {what}");
@@ -1532,7 +1548,7 @@ impl Brain {
                 || intents::live_info_query(&text).is_some()
                 || intents::upfront_tool(&text).is_some()
                 || crate::location_engine::upfront(&text).is_some();
-            let offered = !dry && !his_own_business && crate::did_you_mean::looks_like_an_order(&text) && crate::did_you_mean::offer_for(&text);
+            let offered = kept && !his_own_business && crate::did_you_mean::looks_like_an_order(&text) && crate::did_you_mean::offer_for(&text);
             {
                 let mut hist = self.inner.history.lock().await;
                 hist.max_turns = cfg.history_turns;
@@ -1682,12 +1698,14 @@ impl Brain {
         // And it leaves no trace: not in the conversation log, the replay, the anti-repeat
         // memory or the context graph.
         if !reply.is_empty() && !crate::live_self_tester::dry() {
-            self.inner.tools.memory.log_turn("assistant", &reply);
-            crate::instant_replay::note("JAI", &reply);
+            if kept {
+                self.inner.tools.memory.log_turn("assistant", &reply);
+                crate::instant_replay::note("JAI", &reply);
+                self.inner.tools.stark.graph.note_reply(&reply);
+            }
             if !interrupted {
                 self.inner.recent.lock().unwrap_or_else(|e| e.into_inner()).push(&text, &reply);
             }
-            self.inner.tools.stark.graph.note_reply(&reply);
         }
         if !st.gate.stripped().is_empty() {
             info!("[REPEAT] {} repeated sentence(s) left out of this reply", st.gate.stripped().len());
@@ -1751,6 +1769,9 @@ impl Brain {
             return false;
         }
         let text = crate::typos::normalize_user_input_typos(req.text.trim());
+        if self.skipped_question(&text).is_some() {
+            return false;
+        }
         let routing = Instant::now();
         let ctx = ReflexContext::live();
         // Several commands in one sentence are the full turn's: one reflex must not take the
@@ -1870,6 +1891,14 @@ impl Brain {
         let closes = Instant::now() + left + Duration::from_secs(20);
         *self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner()) = Some(crate::system_power::Open { action, id: id.clone(), closes, later: None, planned: true });
         id
+    }
+
+    /// "Skip" while he asks Sir cards or exam questions: the question's, not the song's.
+    fn skipped_question(&self, text: &str) -> Option<Route> {
+        if !crate::exam_coach::is_skip(text) {
+            return None;
+        }
+        crate::exam_coach::route_answer(&self.inner.tools.stark.features.exam, text).or_else(|| crate::features::route_text(text).filter(|_| crate::flashcards::quiz_running()))
     }
 
     /// The shutdown / restart double-check. "Shut down my PC" (or "restart", "fahre meinen PC
@@ -3432,7 +3461,7 @@ impl Brain {
                     // that are close to it stand beside the question.
                     if let Some((name, args, question)) = asked {
                         crate::ask_first::hold(request, &name, &args, &question);
-                        if crate::did_you_mean::current().is_none() {
+                        if self.inner.tools.caller.is_sir() && crate::did_you_mean::current().is_none() {
                             crate::did_you_mean::offer_for(request);
                         }
                         st.say(&question);
@@ -3878,7 +3907,8 @@ Write the updated summary in at most three short English sentences: what Sir ask
         if self.inner.llm.wait_ready(Duration::from_secs(30)).await.is_err() {
             return false; // llm_loop explains the situation
         }
-        let memories = self.inner.tools.memory.list(60).unwrap_or_default();
+        // (What he knows of Sir is not for anyone else's answer.)
+        let memories = if self.inner.tools.caller.is_sir() { self.inner.tools.memory.list(60).unwrap_or_default() } else { Vec::new() };
         let known = memories.iter().map(|m| format!("- {}: {}", m.key, m.value)).collect::<Vec<_>>().join("\n");
         let system = format!(
             "You maintain J.A.I.'s long-term memory about Sir. Sir speaks German or English; everything you write is English.\n\

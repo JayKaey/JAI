@@ -15,7 +15,6 @@
 use crate::accounts::Caller;
 use crate::app::Jai;
 use crate::config::ConfigStore;
-use crate::hud::{HudCommand, HudEvent};
 use crate::location_engine::PhoneSample;
 use serde_json::{json, Value};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, UdpSocket};
@@ -23,7 +22,6 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
-use tokio::sync::broadcast;
 use tracing::{debug, info, warn};
 
 const PAGE: &str = include_str!("../assets/satellite.html");
@@ -474,20 +472,9 @@ fn wants_audio(req: &Request) -> bool {
 }
 
 async fn chat_turn(app: &Jai, text: &str) -> Value {
-    let mut events = app.subscribe();
-    app.handle_command(HudCommand::Chat { text: text.to_string() }).await;
-    let wait = async {
-        loop {
-            match events.recv().await {
-                Ok(HudEvent::AssistantDone { text, model, interrupted, .. }) if model != "jai" || interrupted => return Some(text),
-                Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {}
-                Err(broadcast::error::RecvError::Closed) => return None,
-            }
-        }
-    };
-    match tokio::time::timeout(Duration::from_secs(90), wait).await {
-        Ok(Some(reply)) => json!({ "reply": reply }),
-        _ => json!({ "reply": "", "error": "JAI is still working on it." }),
+    match app.ask(text, Duration::from_secs(90)).await {
+        Some(reply) => json!({ "reply": reply }),
+        None => json!({ "reply": "", "error": "JAI is still working on it." }),
     }
 }
 

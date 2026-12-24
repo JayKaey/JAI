@@ -621,7 +621,10 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                     Some(_) => Ok(()),
                 }
             }
-            Act::Hold(false) => {
+            Act::Hold(on) => {
+                if *on {
+                    that::forget();
+                }
                 (stands, pushes) = (None, false);
                 grip.rest();
                 Ok(())

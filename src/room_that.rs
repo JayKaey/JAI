@@ -68,6 +68,11 @@ pub(super) fn went(by: Option<Vec2>) {
     }
 }
 
+/// The hand took hold again: where its finger pointed before is over.
+pub(super) fn forget() {
+    lock(&TRAIL).clear();
+}
+
 /// Somebody spoke from `began` to `ended`.
 pub fn heard(began: Instant, ended: Instant) {
     *lock(&HEARD) = Some((began, ended));

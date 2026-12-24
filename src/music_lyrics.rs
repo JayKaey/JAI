@@ -249,7 +249,8 @@ fn kept_timing(song: &Song, lyrics: &Lyrics) -> Vec<(f32, f32)> {
 
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn for_export(song: &Song) -> Option<Arc<Lyrics>> {
-    lock(&WORDS).as_ref().filter(|w| !w.joined && w.song == *song)?.found.clone().filter(|l| !l.lines.is_empty())
+    // (Not while better ones are still being asked for: a film keeps what it begins with.)
+    lock(&WORDS).as_ref().filter(|w| w.searched && !w.joined && w.song == *song)?.found.clone().filter(|l| !l.lines.is_empty())
 }
 
 /// Keep the same corrections for every frame even if another song starts. The
@@ -468,7 +469,9 @@ async fn follow() {
         // (Only a music player's songs are looked up: a browser's "track" is as often a video,
         // and its title is nobody's business.)
         let mut line = None;
-        if let Some(song) = track.filter(|t| words && t.playing && is_music_player(&t.app)).map(|t| t.song()) {
+        // (A paused one's too: it may be the one he opened them for, or skipped to.)
+        if let Some(track) = track.filter(|t| words && is_music_player(&t.app)) {
+            let song = track.song();
             let new = lock(&WORDS).as_ref().is_none_or(|w| w.song != song);
             if new {
                 // (A song skipped past takes its search with it: its words never come up late.)
@@ -477,10 +480,11 @@ async fn follow() {
                 }
                 *lock(&SHIFT) = kept_shift(&song);
                 *lock(&WORDS) = Some(Words { song: song.clone(), found: None, searched: false, joined: false, late: Vec::new() });
+                *lock(&LATE_NOW) = None;
                 search = Some(tokio::spawn(look_for(song)));
             }
             let found = lock(&WORDS).as_ref().and_then(|w| w.found.clone());
-            line = found.and_then(|l| line_at(&l.lines, position().0).map(str::to_string));
+            line = found.filter(|_| track.playing).and_then(|l| line_at(&l.lines, position().0).map(str::to_string));
         }
         crate::hud_feel::publish_lyric_line(line);
         tokio::time::sleep(if crate::party_lyrics::is_on() { ASKED_FOR_PARTY } else if words { ASKED_FOR_LINE } else { ASKED_FOR_LIGHT }).await;

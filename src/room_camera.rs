@@ -519,6 +519,8 @@ struct Session {
     shown: AtomicU64,
     /// He can look: the models are loaded.
     ready: AtomicBool,
+    /// They never came: he has the pictures alone, and "start watching" begins anew.
+    blind: AtomicBool,
     profiles: Mutex<Profiles>,
     ask: Mutex<Option<Ask>>,
     data: Mutex<Live>,
@@ -687,6 +689,9 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
         return Err("Choose your camera in Room camera first.".into());
     }
     let mut slot = lock(&SESSION);
+    if let Some(blind) = slot.take_if(|session| session.blind.load(Ordering::Acquire)) {
+        blind.stop.cancel();
+    }
     if let Some(running) = slot.as_ref() {
         running.always.fetch_or(always, Ordering::AcqRel);
         return Ok(running.clone());
@@ -708,6 +713,7 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
         wanted: AtomicBool::new(false),
         shown: AtomicU64::new(0),
         ready: AtomicBool::new(false),
+        blind: AtomicBool::new(false),
         profiles: Mutex::new(Profiles::load(vault)),
         ask: Mutex::new(None),
         data: Mutex::new(data),
@@ -732,8 +738,16 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
             _ = session.stop.cancelled() => return,
             p = vision::prepare(&dir, &report) => p,
         };
+        let events = tools.stark.events.clone();
+        let blind = move |session: &Session, why: &str| {
+            session.blind.store(true, Ordering::Release);
+            session.info(why);
+            if always {
+                let _ = events.send(crate::stark::StarkEvent::Alert(format!("I can't watch, Sir. {why}")));
+            }
+        };
         if let Err(e) = prepared {
-            return session.info(e);
+            return blind(&session, &e);
         }
         let (looking, at, rt) = (session.clone(), dir.clone(), Handle::current());
         // (A thread of its own: it steps behind everything else on the PC for good.)
@@ -741,7 +755,7 @@ fn start(tools: &ToolContext, rt: &Handle, always: bool) -> Result<Arc<Session>,
             Ok(engine) => watch::run(looking, engine, tools, rt),
             Err(e) => {
                 tracing::warn!("[camera] The vision models did not load: {e}");
-                looking.info("Couldn't load the vision models. Live preview only.");
+                blind(&looking, "Couldn't load the vision models. Live preview only.");
             }
         });
         if thread.is_err() {
@@ -1300,7 +1314,7 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         }
         "watch" => {
             choose_webcam(tools).await?;
-            let already = session().is_some_and(|s| s.always.load(Ordering::Acquire));
+            let already = session().is_some_and(|s| s.always.load(Ordering::Acquire) && !s.blind.load(Ordering::Acquire));
             set(vault, |setup| setup.always = true)?;
             start(tools, &rt, true)?;
             return Ok(match (already, Setup::load(vault).usb.is_some() && !shared()) {

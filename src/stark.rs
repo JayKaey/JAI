@@ -115,7 +115,8 @@ impl StarkSystems {
             integrations: IntegrationRegistry::default(),
             features,
             events,
-            outbox: Arc::new(Mutex::new((0, VecDeque::new()))),
+            // (Counted from the time of the start: a page that stayed open takes what comes after a restart.)
+            outbox: Arc::new(Mutex::new((chrono::Utc::now().timestamp() as u64, VecDeque::new()))),
             phone: Default::default(),
         }
     }
@@ -155,7 +156,7 @@ impl StarkSystems {
         id
     }
 
-    /// The highest outbox id so far (0: nothing was ever pushed).
+    /// The highest outbox id so far.
     pub fn satellite_last(&self) -> u64 {
         self.outbox.lock().unwrap_or_else(|e| e.into_inner()).0
     }
@@ -317,8 +318,9 @@ mod tests {
             assert!(node_of(name).is_some(), "{name}");
         }
         let s = StarkSystems::in_memory();
-        s.push_to_satellite("one");
+        let first = s.push_to_satellite("one");
         s.push_to_satellite("two");
-        assert_eq!(s.satellite_since(1), vec![(2, "two".to_string())]);
+        assert_eq!(s.satellite_since(first), vec![(first + 1, "two".to_string())]);
+        assert_eq!(s.satellite_since(40).len(), 2, "a page that counted to 40 before a restart");
     }
 }
