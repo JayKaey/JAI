@@ -625,6 +625,8 @@ mod tests {
         let conn = rusqlite::Connection::open(&path).unwrap();
         let ask = |what: &str| conn.query_row(&format!("PRAGMA {what}"), [], |r| r.get::<_, rusqlite::types::Value>(0)).unwrap();
         assert_eq!(ask("journal_mode = WAL"), rusqlite::types::Value::Text("wal".into()));
+        // (SQLite takes its setting for such a database as it next reads the file.)
+        conn.execute_batch("CREATE TABLE line (said TEXT)").unwrap();
         assert_eq!(ask("synchronous"), rusqlite::types::Value::Integer(1));
         let _ = std::fs::remove_file(path);
     }
