@@ -7,7 +7,7 @@ use crate::features::{spoken, str_arg};
 use crate::stark::StarkEvent;
 use crate::tools::ToolContext;
 use crate::webuntis_client::{Lesson, LessonStatus};
-use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
+use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike};
 use rusqlite::{params, Connection};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(parse_time("7 pm"), NaiveTime::from_hms_opt(19, 0, 0));
         assert_eq!(parse_time("0645"), NaiveTime::from_hms_opt(6, 45, 0));
         let friday_night = NaiveDate::from_ymd_opt(2026, 10, 23).unwrap().and_hms_opt(22, 0, 0).unwrap();
-        assert_eq!(next_date(wake, "weekdays", friday_night).weekday(), Weekday::Mon);
+        assert_eq!(next_date(wake, "weekdays", friday_night).weekday(), chrono::Weekday::Mon);
         let clock = AlarmClock::in_memory();
         clock.add(wake, "", "once", true, Some("JaysRock"), "").unwrap();
         assert_eq!(clock.list().len(), 1);
