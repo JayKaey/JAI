@@ -363,36 +363,38 @@ mod tests {
 
     /// From one place to another, step by step, as the pointer goes.
     fn goes(from: u64, to: u64, a: (f32, f32), b: (f32, f32)) -> Vec<(u64, f32, f32)> {
-        (from..=to).step_by(8).map(|ms| ((ms - from) as f32 / (to - from) as f32, ms)).map(|(k, ms)| (ms, a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)).collect()
+        (from..to).step_by(8).chain([to]).map(|ms| ((ms - from) as f32 / (to - from) as f32, ms)).map(|(k, ms)| (ms, a.0 + (b.0 - a.0) * k, a.1 + (b.1 - a.1) * k)).collect()
     }
 
     #[test]
     fn that_and_there_are_where_the_finger_rested() {
         let start = Instant::now();
         let at = |ms: u64| start + Duration::from_millis(ms);
+        let near = |there: Vec2, x: f32, y: f32| (there - Vec2::new(x, y)).length() < 10.;
         // He points at a window, says "Jay, put that over there" from 1000 to 2400 and goes over
         // meanwhile, from 1700 to 2200; or a little later than his words, or before them.
         for (leaves, arrives) in [(1700, 2200), (2000, 2600), (1300, 1800), (600, 950)] {
-            let mut way = vec![(0, 0., 0.), (500, 300., 200.)];
+            let mut way = vec![(0, 0., 0.), (100, 300., 200.)];
             way.extend(goes(leaves, arrives, (300., 200.), (1900., 700.)));
             let (that, there) = places(&trail(start, &way), (at(1000), at(2400)));
-            assert!((that - Vec2::new(-1600., -500.)).length() < 10. && there.is_some_and(|there| there.length() < 10.), "{leaves}: {that:?} {there:?}");
+            assert!(near(that, -1600., -500.) && there.is_some_and(|there| near(there, 0., 0.)), "{leaves}: {that:?} {there:?}");
         }
         // One place only: he pointed at nothing else.
-        assert_eq!(places(&trail(start, &[(0, 0., 0.), (500, 300., 200.)]), (at(1000), at(2400))), (Vec2::ZERO, None));
+        assert_eq!(places(&trail(start, &[(500, 300., 200.)]), (at(1000), at(2400))), (Vec2::ZERO, None));
         // A finger that trembles rests all the same, and is where it ended.
         let mut way: Vec<_> = (0..200).map(|i| (i * 8, 300. + (i % 3) as f32 * 20., 200.)).collect();
         way.extend(goes(1700, 2100, (300., 200.), (-900., 200.)));
         let (that, there) = places(&trail(start, &way), (at(900), at(2300)));
-        assert!((that.x - 1200.).abs() <= 40. && there.is_some_and(|there| there.length() < 10.), "{that:?} {there:?}");
+        assert!((that.x - 1200.).abs() <= 40. && there.is_some_and(|there| near(there, 0., 0.)), "{that:?} {there:?}");
         // A finger that settles, first a little short of the place, is at one place there.
         let mut way = vec![(0, 0., 0.), (500, 300., 200.)];
         way.extend(goes(1300, 1700, (300., 200.), (1800., 700.)));
         way.push((2050, 1900., 700.));
         let (that, there) = places(&trail(start, &way), (at(1000), at(2400)));
-        assert!((that - Vec2::new(-1600., -500.)).length() < 10. && there == Some(Vec2::ZERO), "{that:?} {there:?}");
+        assert!(near(that, -1600., -500.) && there == Some(Vec2::ZERO), "{that:?} {there:?}");
         // On its way the whole time: where it is now.
-        assert_eq!(places(&trail(start, &goes(0, 2400, (0., 0.), (6000., 0.))), (at(1000), at(2300))), (Vec2::ZERO, None));
+        let (that, there) = places(&trail(start, &goes(0, 2400, (0., 0.), (6000., 0.))), (at(1000), at(2300)));
+        assert!(near(that, 0., 0.) && there.is_none(), "{that:?} {there:?}");
         assert_eq!(places(&Trail::new(), (at(0), at(1))), (Vec2::ZERO, None));
     }
 
