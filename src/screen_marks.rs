@@ -140,16 +140,21 @@ fn tab(p: &Painter, at: Pos2, label: &str, fade: f32) -> Rect {
     r
 }
 
-/// Brackets closing round the window he reads, and his tab at its top-left.
-fn brackets(p: &Painter, frame: Rect, t: f32, fade: f32) {
-    let (accent, _) = colours(fade);
-    // (Drawn, not shown: they close in from a little outside as their arms grow.)
-    let k = ease_out_cubic(phase(t, 0.0, 0.32));
+/// Brackets round a window. (Drawn, not shown: they close in from a little outside as their arms
+/// grow, `k` from 0 to 1.)
+pub fn corners(p: &Painter, frame: Rect, k: f32, colour: Color32) -> Rect {
     let r = frame.shrink(3.0 + (1.0 - k) * 14.0);
     let arm = (r.width().min(r.height()) * 0.12).min(46.0) * k;
     for (at, dx, dy) in [(r.left_top(), 1.0, 1.0), (r.right_top(), -1.0, 1.0), (r.right_bottom(), -1.0, -1.0), (r.left_bottom(), 1.0, -1.0)] {
-        p.add(Shape::line(vec![pos2(at.x + dx * arm, at.y), at, pos2(at.x, at.y + dy * arm)], Stroke::new(2.0_f32, accent)));
+        p.add(Shape::line(vec![pos2(at.x + dx * arm, at.y), at, pos2(at.x, at.y + dy * arm)], Stroke::new(2.0_f32, colour)));
     }
+    r
+}
+
+/// Brackets closing round the window he reads, and his tab at its top-left.
+fn brackets(p: &Painter, frame: Rect, t: f32, fade: f32) {
+    let k = ease_out_cubic(phase(t, 0.0, 0.32));
+    let r = corners(p, frame, k, colours(fade).0);
     if k > 0.6 {
         tab(p, r.left_top() + vec2(8.0, 8.0), "J.A.I. · reading", fade);
     }

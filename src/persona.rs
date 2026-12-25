@@ -227,6 +227,13 @@ pub fn rewrite(text: &str) -> String {
 
 /// "Sir" closing a sentence ("…is playing, Sir.").
 static TRAILING_SIR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i),\s*sir\b([.!?])"));
+/// A line for someone who is not Sir: without the "Sir" it speaks to ("It's five past eight, Sir.").
+pub fn without_sir(line: &str) -> String {
+    static SPOKEN_TO: LazyLock<Regex> = LazyLock::new(|| re(r"(?i),\s*sir\b"));
+    let line = SPOKEN_TO.replace_all(line.trim(), "");
+    line.strip_prefix("Sir, ").map_or_else(|| line.to_string(), capitalise_first)
+}
+
 /// Lines that keep their "Sir": a warning, an offer, a greeting.
 static KEEPS_SIR: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\bshall i\b|\bwould you like\b|\bpardon\b|\bi'?m afraid\b|\badvise\b|\bwarning\b|\bgood (?:morning|afternoon|evening|night)\b|\bwelcome back\b|\bsir, "));
 
@@ -415,6 +422,9 @@ mod tests {
         assert_eq!(thin_sir("I would advise against it, Sir.", true).0, "I would advise against it, Sir.", "a warning");
         assert_eq!(thin_sir("Good evening, Sir.", true).0, "Good evening, Sir.", "a greeting");
         assert_eq!(thin_sir("Sir, the build failed.", true).0, "Sir, the build failed.", "leading Sir is a report");
+        for (line, to_a_friend) in [("It's five past eight, Sir.", "It's five past eight."), ("Sir, that is 168.", "That is 168."), ("Canberra, sir, since 1913.", "Canberra, since 1913."), ("That stays between Sir and me.", "That stays between Sir and me.")] {
+            assert_eq!(super::without_sir(line), to_a_friend);
+        }
     }
 
     use super::*;

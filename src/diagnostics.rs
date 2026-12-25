@@ -293,6 +293,8 @@ pub fn kept_answer(tool: &str, args: &serde_json::Value, result: Result<String, 
     }
     let key = format!("{tool} {args}");
     match result {
+        // (What a friend in a call asked is not written down.)
+        Ok(output) if crate::discord_bridge::unwritten() => Ok(output),
         Ok(output) => {
             let _ = crate::kit::put(KEPT, &key, &serde_json::json!({"output": output, "at": chrono::Local::now().format("%Y-%m-%d %H:%M:%S").to_string()}));
             Ok(output)

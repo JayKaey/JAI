@@ -1,24 +1,28 @@
-//! JAI in Sir's Discord call — only when Sir asks for it, and without touching Elgato Wave Link.
+//! JAI in Sir's Discord call — only when Sir asks for it, and without touching his sound routing.
 //!
 //! * **Listen** ("listen to my Discord call", "hör im Discord mit"): JAI records what Discord
-//!   *plays* — the output device its audio session is on (with Wave Link, the "Voice chat"
-//!   channel), as a WASAPI loopback (`cpal` input stream on an output device). That is only the
-//!   other people in the call: Discord never plays Sir's own voice back, and Sir's microphone is
-//!   not touched. Speech is cut by a call VAD (`CallVad`), transcribed by the same Whisper worker,
-//!   kept for 30 minutes in memory only (never written to disk) and given to the model as live
-//!   context, so "what did they just say?" works.
-//! * **Converse** ("you can talk to them", "du darfst mit ihnen reden"): a second copy of JAI's
-//!   voice plays on an output that reaches Discord's microphone — with Wave Link a channel in the
-//!   Chat Mix, else a virtual cable — while Sir keeps hearing him on his own speaker (the TTS dual
-//!   sink, resampled to that device); a friend who says "JAI, …" gets a short spoken answer. Guests only ever get
-//!   conversation: their words never run a tool (no "shut down Sir's PC" from the call).
+//!   *plays* — the output its audio session is on (with Wave Link, the "Voice chat" channel).
+//!   That is only the other people in the call: Discord never plays Sir's own voice back, and
+//!   Sir's microphone is not touched. Speech is cut by a call VAD (`CallVad`), transcribed by the
+//!   same Whisper worker, kept for 30 minutes in memory only (never written to disk, nor to the
+//!   log: `UNWRITTEN`) and given to the model as live context, so "what did they just say?" works.
+//!   A friend who says his name gets an answer that Sir and the call hear (`answer`). They are
+//!   told what is nobody's secret; what would change something on Sir's PC waits for Sir's own yes
+//!   (`refusal`). What he says to Sir stays between them.
+//! * **Converse** ("you can talk to them", "du darfst mit ihnen reden"): the call hears everything
+//!   he says. On Linux the stream he speaks on is linked to the one Discord records from
+//!   (`pipewire_graph`). On Windows a second copy of his voice plays on an output that reaches
+//!   Discord's microphone — with Wave Link a channel in the Chat Mix, else a virtual cable — while
+//!   Sir keeps hearing him on his own speaker (the TTS dual sink, resampled to that device).
 //!   The output is `discord_call_output` in the config (the HUD's `DISCORD // AUDIO ROUTING`
-//!   injection target); when it is unset JAI finds it once with
+//!   injection target; one Sir picked counts on Linux too); when it is unset JAI finds it once with
 //!   a silent probe (an 18.5 kHz tone at −34 dBFS for 0.4 s on each Wave Link channel, listening for
 //!   it on the Chat Mix) and keeps it. JAI never changes Wave Link's routing, levels or devices.
-//! * **Off** ("stop listening to the call"): the loopback closes and his voice goes back to the
+//! * **Quiet** ("don't talk in the call"): he hears them and says nothing.
+//! * **Off** ("stop listening to the call"): the recording closes and his voice goes back to the
 //!   normal output. Every JAI start begins with Off.
 
+use crate::app::Jai;
 use crate::crash_guard::lock;
 use crate::stt::SttEngine;
 use crate::tools::ToolContext;
@@ -28,9 +32,12 @@ use std::collections::VecDeque;
 use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, OnceLock};
 use std::time::{Duration, Instant};
+use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 pub const TOOL: &str = "discord_call";
+/// Whose account a friend in the call speaks for: none anyone can make (a name has no spaces).
+pub const FRIEND: &str = "a friend in the call";
 /// Lines kept for the live context and "what did they say".
 const KEEP_FOR: Duration = Duration::from_secs(30 * 60);
 const KEEP_LINES: usize = 60;
@@ -42,6 +49,7 @@ pub enum CallMode {
     Off = 0,
     Listen = 1,
     Converse = 2,
+    Quiet = 3,
 }
 
 impl CallMode {
@@ -49,6 +57,7 @@ impl CallMode {
         match v {
             1 => Self::Listen,
             2 => Self::Converse,
+            3 => Self::Quiet,
             _ => Self::Off,
         }
     }
@@ -56,7 +65,7 @@ impl CallMode {
     pub fn label(self) -> &'static str {
         match self {
             Self::Off => "off",
-            Self::Listen => "listening",
+            Self::Listen | Self::Quiet => "listening",
             Self::Converse => "in the call",
         }
     }
@@ -65,23 +74,48 @@ impl CallMode {
 static MODE: AtomicU8 = AtomicU8::new(0);
 /// The capture thread runs (it exits when the mode goes Off).
 static CAPTURING: AtomicBool = AtomicBool::new(false);
-/// A guest's question is being answered (one at a time).
-static ANSWERING: AtomicBool = AtomicBool::new(false);
+/// A friend is being answered (one at a time).
+static ANSWERING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+/// The call hears him right now: all he says, or his answer to a friend.
+static HEARS_HIM: AtomicBool = AtomicBool::new(false);
 static HEARD: Mutex<VecDeque<(Instant, String, String)>> = Mutex::new(VecDeque::new());
+/// A friend said his name and nothing else yet.
+static CALLED: Mutex<Option<Instant>> = Mutex::new(None);
+/// What a friend asked for that is not theirs to order (`refusal`).
+static ASKED: Mutex<Option<(String, Value)>> = Mutex::new(None);
+/// Ends the friend's turn under way: once it is known that Sir has to allow it, the language
+/// model need not find words for it.
+static ENOUGH: Mutex<Option<CancellationToken>> = Mutex::new(None);
+
+tokio::task_local! {
+    /// What is done with a friend's words is not written to the log (`unwritten`).
+    static UNWRITTEN: ();
+}
+
+/// Whether this task works on something said in a call: the log leaves its lines out.
+pub fn unwritten() -> bool {
+    UNWRITTEN.try_with(|_| ()).is_ok()
+}
+
+/// `work` as a task of its own that is left out of the log like the one that starts it.
+pub fn carry<F: std::future::Future>(work: F) -> impl std::future::Future<Output = F::Output> {
+    let theirs = unwritten();
+    async move { if theirs { UNWRITTEN.scope((), work).await } else { work.await } }
+}
 
 struct Handles {
+    app: Jai,
     stt: SttEngine,
     tts: TtsController,
-    tools: ToolContext,
     rt: tokio::runtime::Handle,
 }
 
 static HANDLES: OnceLock<Handles> = OnceLock::new();
 
-/// Gives the bridge Whisper, the voice and the tools (once, at start-up).
-pub fn install(stt: SttEngine, tts: TtsController, tools: ToolContext) {
+/// Gives the bridge J.A.I., Whisper and the voice (once, at start-up).
+pub fn install(app: Jai, stt: SttEngine, tts: TtsController) {
     let rt = tokio::runtime::Handle::current();
-    let _ = HANDLES.set(Handles { stt, tts, tools, rt });
+    let _ = HANDLES.set(Handles { app, stt, tts, rt });
 }
 
 pub fn mode() -> CallMode {
@@ -92,9 +126,17 @@ pub fn mode() -> CallMode {
 pub fn status_label() -> Option<&'static str> {
     match mode() {
         CallMode::Off => None,
-        CallMode::Listen => Some("CALL · LISTENING"),
+        CallMode::Listen | CallMode::Quiet => Some("CALL · LISTENING"),
         CallMode::Converse => Some("CALL · TALKING"),
     }
+}
+
+/// How long the bottom strip shows what was heard in the call.
+const SHOWN: Duration = Duration::from_secs(5);
+
+/// What somebody in the call said a moment ago (the bottom strip shows it: he does hear them).
+pub fn just_heard() -> Option<String> {
+    lock(&HEARD).back().filter(|(at, _, _)| at.elapsed() < SHOWN).map(|(_, _, text)| text.clone())
 }
 
 pub fn is_tool(name: &str) -> bool {
@@ -104,7 +146,7 @@ pub fn is_tool(name: &str) -> bool {
 pub fn definitions() -> Vec<Value> {
     vec![json!({"type": "function", "function": {
         "name": TOOL,
-        "description": "Sir's Discord voice call. action listen: hear the others in the call (transcribed, kept 30 min in memory). converse: also speak into the call and answer friends who address you (chat only, never tools). say: speak Sir's `message` into the call (\"tell the guys in Discord …\"; turns converse on). quiet: stop speaking in the call but keep listening. off: stop. recap: what the others said recently. status. test: speak a test line into the call (and on Sir's speaker). Only when Sir asks for it.",
+        "description": "Sir's Discord voice call. action listen: hear the others in the call (transcribed, kept 30 min in memory) and answer a friend who says his name. converse: the call hears everything he says. say: speak Sir's `message` into the call (\"tell the guys in Discord …\"; turns converse on). quiet: keep listening and say nothing in the call. off: stop. recap: what the others said recently. status. test: speak a test line into the call (and on Sir's speaker). Only when Sir asks for it.",
         "parameters": {"type": "object", "properties": {
             "action": {"type": "string", "enum": ["listen", "converse", "say", "quiet", "off", "recap", "status", "test"]},
             "message": {"type": "string", "description": "say: the words to speak into the call, in Sir's language"}
@@ -125,14 +167,14 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
     let action = args["action"].as_str().unwrap_or("status").to_lowercase();
     match action.as_str() {
         "listen" | "quiet" => {
-            let was = mode();
-            set_mode(CallMode::Listen, tools).await?;
-            let line = if was == CallMode::Converse { "I'll keep quiet in the call, Sir, but I'm still listening." } else { "I'm listening to your call, Sir. Only the others, never your microphone." };
+            let quiet = action == "quiet";
+            set_mode(if quiet { CallMode::Quiet } else { CallMode::Listen }, tools).await?;
+            let line = if quiet { "I'll keep quiet in the call, Sir, but I'm still listening." } else { "I'm listening to your call, Sir: only to the others, never to your microphone. Whoever says my name gets an answer." };
             Ok(spoken(format!("Discord call: listening on {}", source_device().await.unwrap_or_else(|| "?".into())), line))
         }
         "converse" | "talk" => {
             let device = set_mode(CallMode::Converse, tools).await?;
-            Ok(spoken(format!("Discord call: talking through {device}"), "Very good, Sir. I can hear them, and they can hear me. Anyone who says my name gets an answer."))
+            Ok(spoken(format!("Discord call: talking through {device}"), "Very good, Sir. I can hear them, and they hear everything I say."))
         }
         "say" => {
             let Some(message) = say_line(args) else {
@@ -147,19 +189,17 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             Ok(spoken("Discord call: off", "I've left the call, Sir. Nothing more is being heard."))
         }
         "test" => {
-            let handles = HANDLES.get().ok_or("The call bridge isn't ready yet, Sir.")?;
-            let device = talk_device(tools).await?;
-            handles.tts.set_mirror_device(Some(device.clone()));
+            let handles = HANDLES.get().ok_or(NOT_READY)?;
+            let device = into_the_call(tools).await?;
             let generation = handles.tts.generation();
             handles.tts.speak(TEST_LINE, generation);
             handles.tts.finish(generation);
             // Outside a conversation the call hears him for the test only.
             if mode() != CallMode::Converse {
-                let tts = handles.tts.clone();
                 handles.rt.spawn(async move {
                     tokio::time::sleep(Duration::from_secs(8)).await;
                     if mode() != CallMode::Converse {
-                        tts.set_mirror_device(None);
+                        out_of_the_call().await;
                     }
                 });
             }
@@ -175,6 +215,34 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
         }
         _ => Ok(spoken(format!("Discord call: {}", mode().label()), format!("The call bridge is {}, Sir.", mode().label()))),
     }
+}
+
+const NOT_READY: &str = "The call bridge isn't ready yet, Sir.";
+
+/// Lets the call hear him, until `out_of_the_call`; where his voice goes in.
+async fn into_the_call(tools: &ToolContext) -> Result<String, String> {
+    let handles = HANDLES.get().ok_or(NOT_READY)?;
+    #[cfg(target_os = "linux")]
+    if tools.config.read(|c| c.discord_call_output.as_deref().is_none_or(|d| d.trim().is_empty())) {
+        tokio::task::spawn_blocking(crate::pipewire_graph::enter_discord).await.map_err(|e| e.to_string())??;
+        HEARS_HIM.store(true, Ordering::Release);
+        return Ok("Discord".into());
+    }
+    let device = talk_device(tools).await?;
+    // A second sink: the call hears him and Sir's own speaker keeps playing.
+    handles.tts.set_mirror_device(Some(device.clone()));
+    HEARS_HIM.store(true, Ordering::Release);
+    Ok(device)
+}
+
+/// The call no longer hears him.
+async fn out_of_the_call() {
+    if let Some(handles) = HANDLES.get() {
+        handles.tts.set_mirror_device(None);
+    }
+    #[cfg(target_os = "linux")]
+    let _ = tokio::task::spawn_blocking(crate::pipewire_graph::leave_discord).await;
+    HEARS_HIM.store(false, Ordering::Release);
 }
 
 /// The output that reaches the call: the injection target Sir picked, else Wave Link's routing,
@@ -212,6 +280,10 @@ pub fn set_listen_source(config: &crate::config::ConfigStore, device: Option<Str
 
 /// The device the call hears him on right now ("—" when nothing goes in).
 pub fn voice_device() -> String {
+    #[cfg(target_os = "linux")]
+    if crate::pipewire_graph::in_discord() {
+        return "Discord's microphone".into();
+    }
     HANDLES.get().map(|h| h.tts.mirror_device()).unwrap_or_else(|| "—".into())
 }
 
@@ -220,24 +292,23 @@ pub const TEST_LINE: &str = "Testing Stark audio bridge on Discord channel.";
 
 /// Switches the bridge; returns the talk device in Converse.
 async fn set_mode(next: CallMode, tools: &ToolContext) -> Result<String, String> {
-    let handles = HANDLES.get().ok_or("The call bridge isn't ready yet, Sir.")?;
+    let handles = HANDLES.get().ok_or(NOT_READY)?;
     let mut talk = String::new();
     match next {
         CallMode::Converse => {
-            talk = talk_device(tools).await?;
-            // A second sink: the call hears him and Sir's own speaker keeps playing.
-            handles.tts.set_mirror_device(Some(talk.clone()));
+            talk = into_the_call(tools).await?;
             info!("[DISCORD] Talking in the call through '{talk}'");
         }
         _ => {
             if mode() == CallMode::Converse {
-                handles.tts.set_mirror_device(None);
+                out_of_the_call().await;
             }
         }
     }
     MODE.store(next as u8, Ordering::Release);
     if next == CallMode::Off {
         lock(&HEARD).clear();
+        handles.app.forget_friends();
         return Ok(talk);
     }
     if !CAPTURING.swap(true, Ordering::AcqRel) {
@@ -345,18 +416,38 @@ fn remember(text: &str) {
     }
 }
 
+static NAME: LazyLock<crate::wake::WakeWordMatcher> = LazyLock::new(|| crate::wake::WakeWordMatcher::new(&[], 0.8));
+
 /// A friend in the call is talking to JAI: "Hey Jay, …", "okay Jay …", or his name spelt out
-/// ("J.A.I., …"). A bare "Jay, …" in a call is Sir's own nickname more often than his, so
-/// friends greet him.
+/// ("J.A.I., …"). A bare "Jay, …" in a call is Sir's own nickname more often than his
+/// (`for_him`).
 pub fn addressed(text: &str) -> bool {
-    static MATCHER: LazyLock<crate::wake::WakeWordMatcher> = LazyLock::new(|| crate::wake::WakeWordMatcher::new(&[], 0.8));
-    let m = MATCHER.evaluate(text);
+    let m = NAME.evaluate(text);
     if !m.matched {
         return false;
     }
     let first = text.split(|c: char| !c.is_alphanumeric()).find(|w| !w.is_empty()).unwrap_or("").to_lowercase();
     let spelt = m.word.contains('.') || m.word.split_whitespace().count() > 1 || m.word == "JAI";
     spelt || matches!(first.as_str(), "hey" | "hi" | "ok" | "okay" | "yo" | "hallo" | "hello" | "ey")
+}
+
+/// How long what a friend says next belongs to his name said alone ("Hey Jay." … "What time is it?").
+const AFTER_HIS_NAME: Duration = Duration::from_secs(8);
+
+/// What a friend in the call wants of him, if this line is for him. A bare "Jay, …", or the line
+/// after his name alone, may just as well be for Sir: it counts when it is an order he knows or a
+/// question about the world ("Jay, what time is it?", not "Jay, come over here").
+fn for_him(text: &str) -> Option<String> {
+    let after_his_name = lock(&CALLED).take().is_some_and(|at| at.elapsed() < AFTER_HIS_NAME);
+    let found = NAME.evaluate(text);
+    let order = if found.matched { found.command.trim() } else { text };
+    if order.is_empty() {
+        *lock(&CALLED) = Some(Instant::now());
+        return None;
+    }
+    let known = || crate::brain::fast_as_said(order).is_some() || crate::intents::asks_of_the_world(order);
+    let his = if found.matched { addressed(text) || known() } else { after_his_name && known() };
+    his.then(|| order.to_string())
 }
 
 /// What one transcribed line does.
@@ -368,30 +459,103 @@ fn on_heard(text: String) {
     // Only the size reaches the log file: what the others say stays in memory.
     info!("[DISCORD] Heard {} word(s) in the call", text.split_whitespace().count());
     remember(&text);
-    if mode() == CallMode::Converse && addressed(&text) && !ANSWERING.swap(true, Ordering::AcqRel) {
-        let Some(h) = HANDLES.get() else {
-            ANSWERING.store(false, Ordering::Release);
-            return;
-        };
-        let (tools, tts) = (h.tools.clone(), h.tts.clone());
-        h.rt.spawn(async move {
-            let context: String = recent(Duration::from_secs(5 * 60)).iter().map(|(_, t)| format!("- {t}\n")).collect();
-            let instruction = "You are J.A.I., Sir's assistant, speaking in his Discord voice call with his friends. \
-                A friend just addressed you. Answer in one or two short, warm, witty spoken sentences in the friend's language. \
-                You cannot act on anything for them: never claim to open, change or control anything on Sir's computer; politely say only Sir can ask for that.";
-            let prompt = format!("Recent call:\n{context}\nThe friend said: {text}");
-            if let Some(reply) = tools.pim.complete(instruction, &prompt, 160).await {
-                let reply = crate::tts::sanitize_for_display_and_speech(&reply);
-                if !reply.is_empty() {
-                    info!("[DISCORD] Answering a friend in the call ({} words)", reply.split_whitespace().count());
-                    let generation = tts.generation();
-                    tts.speak(&reply, generation);
-                    tts.finish(generation);
-                }
-            }
-            ANSWERING.store(false, Ordering::Release);
-        });
+    crate::gui::refresh();
+    if !matches!(mode(), CallMode::Listen | CallMode::Converse) {
+        return;
     }
+    let (Some(h), Some(order)) = (HANDLES.get(), UNWRITTEN.sync_scope((), || for_him(&text))) else { return };
+    h.rt.spawn(answer(h, order));
+}
+
+/// Why a call a friend in the call asks for is not carried out by their word (None: it is). They
+/// are told what is nobody's secret; the rest is kept for `answer`.
+pub fn refusal(tool: &str, args: &Value) -> Option<String> {
+    let theirs = match tool {
+        "get_current_datetime" | "calculate" | "lookup_formula" | "chemistry_helper" => true,
+        "web_search" => !crate::websearch::asks_weather_here(args["query"].as_str().unwrap_or_default()),
+        "get_precise_location_weather" => names_a_town(args),
+        t if t == crate::light_talk::TOOL || t == crate::unit_price::TOOL => true,
+        // (Not Sir's clipboard, a password, or the golden hour at his home.)
+        t if t == crate::kit_quick::TOOL => !matches!(args["action"].as_str(), Some("clip" | "password" | "golden")),
+        _ => false,
+    };
+    if theirs {
+        return None;
+    }
+    *lock(&ASKED) = Some((tool.to_string(), args.clone()));
+    if let Some(turn) = lock(&ENOUGH).take() {
+        turn.cancel();
+    }
+    Some(crate::admin::NOT_YOURS.into())
+}
+
+/// (Where Sir is is not told: the weather is somewhere's by name.)
+fn names_a_town(args: &Value) -> bool {
+    args["place"].as_str().is_some_and(|place| !place.trim().is_empty() && !crate::live_layers::is_here_word(place.trim()))
+}
+
+/// A friend's question answered: Sir and the call hear it. What only Sir may allow he asks Sir.
+async fn answer(h: &'static Handles, order: String) {
+    // (One at a time; who had to wait longer has moved on.)
+    let Ok(_one) = tokio::time::timeout(Duration::from_secs(12), ANSWERING.lock()).await else { return };
+    lock(&ASKED).take();
+    let enough = CancellationToken::new();
+    *lock(&ENOUGH) = Some(enough.clone());
+    let reply = UNWRITTEN.scope((), h.app.friend_turn(&order, enough)).await;
+    let asked = lock(&ASKED).take();
+    // Sir comes first: his own turn is not cut short.
+    let patience = Instant::now() + Duration::from_secs(20);
+    while h.app.busy() && Instant::now() < patience {
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    if h.app.busy() {
+        return;
+    }
+    let (line, asks) = match asked {
+        Some((tool, args)) => put_to_sir(h.app.tools(), tool, args),
+        None => (crate::persona::without_sir(&crate::tts::sanitize_for_display_and_speech(&reply)), false),
+    };
+    if line.is_empty() || !matches!(mode(), CallMode::Listen | CallMode::Converse) {
+        return;
+    }
+    info!("[DISCORD] Answering a friend in the call ({} words)", line.split_whitespace().count());
+    if let Err(why) = into_the_call(h.app.tools()).await {
+        warn!("[DISCORD] Only Sir hears this answer: {why}");
+    }
+    h.app.speak_standalone(&line, asks, crate::modality::Trigger::Input(crate::modality::InputSource::Voice));
+    // Until it is said, or something else is: what he tells Sir next is not the call's.
+    let said = h.tts.generation();
+    while h.app.busy() && h.tts.generation() == said {
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+    if h.tts.generation() == said {
+        tokio::time::sleep(AntiLoopbackGate::TAIL).await;
+    }
+    if mode() != CallMode::Converse {
+        out_of_the_call().await;
+    }
+}
+
+/// What a friend may ask for and Sir's yes carries out: nothing that deletes, sends, writes or runs.
+const ON_HIS_YES: &[&str] = &[
+    "control_music", "media_and_volume_control", "control_audio_mixer", "open_website", "open_application", "open_jai_view", "create_or_update_widget",
+    crate::youtube::TOOL, crate::party_lyrics::TOOL, crate::song_quiz::TOOL, crate::focus_sounds::TOOL, crate::smart_home::TOOL,
+];
+
+/// What he says to an order that is not a friend's to give, and whether it is a question to Sir,
+/// whose yes carries it out.
+fn put_to_sir(tools: &ToolContext, tool: String, args: Value) -> (String, bool) {
+    if matches!(tool.as_str(), "get_precise_location_weather" | "web_search") {
+        return ("For which town?".into(), false);
+    }
+    if crate::tools::only_looks(&tool, &args) {
+        return ("That stays between Sir and me, I'm afraid.".into(), false);
+    }
+    if !ON_HIS_YES.contains(&tool.as_str()) || crate::ask_first::risk_line(&tool, &args).is_some() {
+        return ("Only Sir can ask me for that, I'm afraid.".into(), false);
+    }
+    tools.focus.note_offer(crate::focus::PendingOffer { tool, args, terminate: None });
+    ("That one needs your word, Sir. Shall I?".into(), true)
 }
 
 // ------------------------------------------------------------------------------- call VAD ----
@@ -500,7 +664,21 @@ fn capture_loop(device: String) {
     let frame = vad.frame_len();
     let mut pending: Vec<f32> = Vec::new();
     let mut gate = AntiLoopbackGate::default();
+    #[cfg(target_os = "linux")]
+    let mut spoke = false;
     while mode() != CallMode::Off {
+        // (Discord opens another stream when Sir changes his microphone or the channel.)
+        #[cfg(target_os = "linux")]
+        if let Some(h) = HANDLES.get().filter(|h| h.tts.is_speaking() != spoke) {
+            spoke = !spoke;
+            if spoke && mode() == CallMode::Converse {
+                h.rt.spawn(async {
+                    if into_the_call(h.app.tools()).await.is_ok() && mode() != CallMode::Converse {
+                        out_of_the_call().await;
+                    }
+                });
+            }
+        }
         let chunk = match rx.recv_timeout(Duration::from_millis(250)) {
             Ok(chunk) => chunk,
             Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
@@ -511,8 +689,8 @@ fn capture_loop(device: String) {
                 break;
             }
         };
-        // Only in converse does his voice reach the call; listening, nothing of the others is lost.
-        let speaking = mode() == CallMode::Converse && HANDLES.get().is_some_and(|h| h.tts.is_speaking());
+        // While his voice reaches the call; otherwise nothing of the others is lost.
+        let speaking = HEARS_HIM.load(Ordering::Acquire) && HANDLES.get().is_some_and(|h| h.tts.is_speaking());
         if !gate.admit(speaking, Instant::now()) {
             pending.clear();
             vad = CallVad::new(rate);
@@ -524,9 +702,9 @@ fn capture_loop(device: String) {
             if let Some((clip, voiced)) = vad.push_frame(&f) {
                 let pcm = crate::dsp::resample(&clip, rate as u32, 16_000);
                 if let Some(h) = HANDLES.get() {
-                    let stt = h.stt.clone();
                     h.rt.spawn(async move {
-                        if let Ok(t) = stt.transcribe(pcm, voiced).await {
+                        let may_be_his = |text: &str| h.app.may_be_named(text) || lock(&CALLED).is_some_and(|at| at.elapsed() < AFTER_HIS_NAME);
+                        if let Ok(t) = h.stt.overhear(pcm, voiced, may_be_his).await {
                             on_heard(t.text);
                         }
                     });
@@ -916,6 +1094,77 @@ mod tests {
     }
 
     #[test]
+    fn a_friend_is_answered_when_the_line_is_for_him() {
+        *lock(&CALLED) = None;
+        for (said, order) in [
+            ("Hey Jay, tell us about sharks.", Some("tell us about sharks")),
+            ("J.A.I., what's the capital of Peru?", Some("what's the capital of peru")),
+            ("Jay, what time is it?", Some("what time is it")),
+            ("Jay, wie spät ist es?", Some("wie spät ist es")),
+            ("Jay, how tall is the Eiffel Tower?", Some("how tall is the eiffel tower")),
+            ("Jay, play some music.", Some("play some music")),
+            // Sir's nickname, or nobody's name at all.
+            ("Jay, come over here.", None),
+            ("Jay, kommst du mit in die nächste Runde?", None),
+            ("What time is it?", None),
+            ("Let's play another round.", None),
+        ] {
+            let got = for_him(said).map(|order| order.to_lowercase().trim_end_matches(['.', '?']).to_string());
+            assert_eq!(got.as_deref(), order, "{said}");
+        }
+        // His name alone, then what they want of him: one line after another.
+        assert_eq!(for_him("Hey Jay."), None);
+        assert_eq!(for_him("What time is it?").as_deref(), Some("What time is it?"));
+        assert_eq!(for_him("What time is it?"), None, "his name counts for one line");
+        assert_eq!(for_him("Hey Jay."), None);
+        assert_eq!(for_him("Are you coming to the next round?"), None, "that was for Sir");
+    }
+
+    #[test]
+    fn a_friend_is_told_what_is_nobodys_secret_and_sir_decides_the_rest() {
+        let asked = |tool: &str, args: Value| {
+            lock(&ASKED).take();
+            let refused = refusal(tool, &args).is_some();
+            assert_eq!(lock(&ASKED).take(), refused.then(|| (tool.to_string(), args)));
+            refused
+        };
+        for (tool, args) in [
+            ("get_current_datetime", json!({})),
+            ("calculate", json!({"expression": "17*23"})),
+            ("web_search", json!({"query": "who built the Eiffel Tower"})),
+            ("web_search", json!({"query": "weather in Rome tomorrow"})),
+            ("get_precise_location_weather", json!({"ask": "weather", "place": "Rome"})),
+            (crate::kit_quick::TOOL, json!({"action": "dice"})),
+        ] {
+            assert!(!asked(tool, args.clone()), "{tool} {args}");
+        }
+        for (tool, args) in [
+            ("get_precise_location_weather", json!({"ask": "weather"})),
+            ("get_precise_location_weather", json!({"ask": "weather", "place": "home"})),
+            ("web_search", json!({"query": "will it snow this weekend"})),
+            (crate::kit_quick::TOOL, json!({"action": "clip", "op": "count"})),
+            ("check_unread_emails", json!({})),
+            ("control_music", json!({"action": "pause"})),
+            ("run_shell_command", json!({"command": "ls"})),
+            ("configure_interface", json!({"voice_lock": false})),
+        ] {
+            assert!(asked(tool, args.clone()), "{tool} {args}");
+        }
+        // (The account of the call reaches this through the door every guest's call goes through.)
+        assert!(crate::admin::guest_refusal("", FRIEND, "calculate", &json!({"expression": "1+1"})).is_none());
+        assert!(crate::accounts::check(FRIEND, true).is_err(), "nobody can sign up as the call");
+        lock(&ASKED).take();
+        assert!(!unwritten() && UNWRITTEN.sync_scope((), unwritten), "what they say is left out of the log");
+    }
+
+    /// His tools run in tasks of their own, and wrote a friend's words into the log from there.
+    #[tokio::test]
+    async fn what_a_friend_says_stays_unwritten_in_the_tasks_it_starts() {
+        let task = || async { tokio::spawn(crate::live_self_tester::carry(async { unwritten() })).await.unwrap() };
+        assert!(UNWRITTEN.scope((), task()).await && !task().await);
+    }
+
+    #[test]
     fn the_probe_hears_its_tone_and_picks_wave_link_channels() {
         let rate = 48_000.0;
         let with_tone: Vec<f32> = tone(48_000, 0.4, PROBE_HZ, 0.02).iter().zip(tone(48_000, 0.4, 300.0, 0.1)).map(|(a, b)| a + b).collect();
@@ -938,6 +1187,7 @@ mod tests {
         assert!(live_context().contains("Bist du heute Abend dabei?") && live_context().contains("not Sir"));
         assert!(live_context().contains("[DISCORD CALL // PEER"), "peers are tagged apart from Sir's microphone");
         assert_eq!(status_label(), Some("CALL · LISTENING"));
+        assert_eq!(just_heard().as_deref(), Some("Bist du heute Abend dabei?"), "the bottom strip shows it for a moment");
         MODE.store(CallMode::Off as u8, Ordering::Release);
         lock(&HEARD).clear();
     }

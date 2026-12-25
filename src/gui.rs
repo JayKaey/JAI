@@ -66,7 +66,7 @@ pub mod os_install_view;
 mod radar_view;
 #[path = "gui_room_camera.rs"]
 mod room_view;
-pub use room_view::{HAND_TITLE, RING_TITLE};
+pub use room_view::{HAND_TITLE, MARK_TITLE, RING_TITLE};
 
 #[path = "gui_disk_map.rs"]
 mod disk_map_view;
@@ -1448,7 +1448,12 @@ fn pace_by_the_screen(ctx: &egui::Context) {
         Arc::new(|ctx| {
             if ctx.output(|o| o.num_completed_passes) == 0 {
                 let here = ctx.viewport_id();
-                note_held(&mut lock(&HELD), here, ctx.input(|i| i.pointer.any_down()));
+                let (down, heard) = ctx.input(|i| (i.pointer.any_down(), !i.events.is_empty()));
+                note_held(&mut lock(&HELD), here, down);
+                // (The pointer over the bare desktop is the board's, and at no window of his.)
+                if heard && (here != ViewportId::ROOT || !crate::wallpaper::in_use()) {
+                    at_it();
+                }
                 // (The board has waited already, before it heard the pointer: `raw_input_hook`.)
                 if here != ViewportId::ROOT {
                     pace(here);
@@ -1522,12 +1527,24 @@ fn note_held(held: &mut Option<ViewportId>, here: ViewportId, down: bool) {
     }
 }
 
+/// When Sir was last at one of his windows (his pointer over it, a key), or one of them moved by
+/// itself.
+static AT_IT: Mutex<Option<Instant>> = Mutex::new(None);
+/// So long after that they still draw as quickly: his opponent's answer at chess, a page that
+/// glides on.
+const QUICK_FOR: Duration = Duration::from_secs(4);
+
+fn at_it() {
+    *lock(&AT_IT) = Some(Instant::now());
+}
+
 /// His windows draw once a refresh; in a call once every `CALL_FRAME` at most: a shared screen
 /// wants the card and the compositor more than his rings do (Sir, 2026-12-10: "really laggy").
-/// But for what he has in his hand: at that pace the orb trailed the mouse by a tenth of a
-/// second (Sir, 2026-12-23: "it has a huge delay").
+/// But not while Sir is at one of them: at that pace the orb trailed the mouse by a tenth of a
+/// second (2026-12-23: "it has a huge delay"), and every window of his answered it 30 to 60 ms
+/// late (2026-12-25, in a call: "most of JAIs windows fell a bit laggy").
 fn rounds() -> (i64, Duration, Duration) {
-    if !crate::call_mode::in_call() || lock(&HELD).is_some() {
+    if !crate::call_mode::in_call() || lock(&HELD).is_some() || lock(&AT_IT).is_some_and(|at| at.elapsed() < QUICK_FOR) {
         return refresh_times();
     }
     let each = CALL_FRAME.as_micros() as i64;
@@ -5992,8 +6009,10 @@ impl HudApp {
         }
         let mut x = rect.right() + 14.0;
         // `CALL · LISTENING` / `CALL · TALKING` while JAI is in Sir's Discord call.
+        // Lit, with their words beside it, for the moments after somebody spoke.
+        let in_call = crate::discord_bridge::just_heard();
         if let Some(call) = crate::discord_bridge::status_label() {
-            let rect = holo_kit::chip(&painter, pos2(x, y), call.trim_start_matches('[').trim_end_matches(']'), t.accent(), false, 1.0);
+            let rect = holo_kit::chip(&painter, pos2(x, y), call, t.accent(), in_call.is_some(), 1.0);
             ui.interact(rect, ui.id().with("hud_call"), Sense::hover()).on_hover_text("JAI hears the others in your Discord call (not your microphone). Say \"stop listening to the call\" to end it.");
             x = rect.right() + 14.0;
         }
@@ -6008,9 +6027,10 @@ impl HudApp {
         let line = |x: &mut f32, face: Face, size: f32, s: &str, colour: Color32| {
             *x = holo::text(&painter, pos2(*x, mid), Align2::LEFT_CENTER, face, s, size, colour).right() + 14.0;
         };
-        // What he said last, inline (fading out with the caption timer).
-        if let Some(said) = m.messages.iter().rev().find(|l| l.who == Speaker::Sir && !l.faded) {
-            let heard = heard_line(&said.text, ((room_right - x).max(0.0) / 6.4) as usize);
+        // What was said in the call a moment ago, else what he said last (fading out with the
+        // caption timer).
+        if let Some(said) = in_call.as_deref().or_else(|| m.messages.iter().rev().find(|l| l.who == Speaker::Sir && !l.faded).map(|l| l.text.as_str())) {
+            let heard = heard_line(said, ((room_right - x).max(0.0) / 6.4) as usize);
             if !heard.is_empty() {
                 line(&mut x, Face::Body, 12.5, &heard, holo::a(t.ink(), 0.75));
             }
@@ -7018,8 +7038,10 @@ impl HudApp {
         let fps = fps.max(music_fps(self.emblem_music, self.emblem_unseen(), crate::hud_feel::game_on_screen(), crate::party_lyrics::is_on()));
         let beside_game = crate::hud_feel::game_on_screen() && !pointer;
         let fps = if beside_game { fps.min(BESIDE_GAME_FPS) } else { fps };
-        // (In a call no more frames than `rounds` lets him draw.)
-        let fps = if crate::call_mode::in_call() && !pointer { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
+        // (In a call as few as `rounds` lets him draw while Sir is elsewhere: at a window of his
+        // the refreshes are for that one.)
+        let at_him = pointer || (attended && !self.as_background());
+        let fps = if crate::call_mode::in_call() && !at_him { fps.min(1.0 / CALL_FRAME.as_secs_f32()) } else { fps };
         // (The music itself keeps him `moving`; and his speaking or thinking gets no more frames
         // beside the lyrics: every frame of the board takes a refresh from them. Only Sir's own
         // drag on the board does.)
@@ -9026,6 +9048,9 @@ fn detached_motion(ctx: &egui::Context) -> WindowMotion {
     let opened = motions.opened(viewport, ctx.cumulative_pass_nr());
     let opening = opened.elapsed().as_secs_f32() / crate::hud_dock::OPEN_ANIM.as_secs_f32();
     let closing = motions.leaving.get(&viewport).map(|(at, _)| (at.elapsed().as_secs_f32() / crate::hud_dock::CLOSE_FADE.as_secs_f32()).min(1.0));
+    if opening < 1.0 || closing.is_some() {
+        at_it();
+    }
     WindowMotion::of((opening < 1.0).then_some(opening), closing)
 }
 
@@ -9408,12 +9433,13 @@ pub(crate) fn set_still(ctx: &egui::Context, still: bool) {
 ///
 /// In, as J.A.R.V.I.S. throws a panel out of himself in the films (Sir, 2026-11-21: "He should
 /// open windows like Jarvis from the iron man movies"): a white-hot spark leaves his core and
-/// draws the leader out to the window (0–170 ms, the board draws it: `LAUNCH_MS`); where it
+/// draws the leader out to the window (0–100 ms, the board draws it: `LAUNCH_MS`); where it
 /// lands, the window's corner that faces him, it throws a line of light along the top edge
-/// (170–300 ms, fast first); the frame unfolds downwards from that line (280–500 ms) with the
+/// (100–200 ms, fast first); the frame unfolds downwards from that line (185–345 ms) with the
 /// corner ticks riding the travelling edge, white-hot and cooling; it flickers once as it
-/// locks (around 505 ms), the content resolves top to bottom behind a scan line (450–610 ms)
-/// and one glow settles on the frame (to 640 ms).
+/// locks (around 347 ms), the content resolves top to bottom behind a scan line (300–420 ms)
+/// and one glow settles on the frame (to 440 ms). (Until 2026-12-25 it took 640 ms, 170 of them
+/// with nothing to see: "most of JAIs windows fell a bit laggy".)
 /// Out, quicker: the frame folds up into the top line and takes its content along (0–170 ms; an
 /// emptied frame was a black pane before the fold: Sir, 2026-12-14), the line runs back into its
 /// corner (160–235 ms) and the corner sparks once.
@@ -9444,15 +9470,15 @@ pub(crate) struct WindowMotion {
     pub flicker: f32,
 }
 
-/// The entrance's beats, in ms of `hud_dock::OPEN_ANIM` (640). Before the first, the spark is on
+/// The entrance's beats, in ms of `hud_dock::OPEN_ANIM` (440). Before the first, the spark is on
 /// its way out of the core: the window shows nothing yet.
-pub(crate) const LAUNCH_MS: f32 = 170.0;
-const IN_LINE: (f32, f32) = (LAUNCH_MS, 300.0);
-const IN_UNFOLD: (f32, f32) = (280.0, 500.0);
-const IN_BRACKETS: (f32, f32) = (270.0, 480.0);
-const IN_LOCK: f32 = 505.0;
-const IN_RESOLVE: (f32, f32) = (450.0, 610.0);
-const IN_SETTLE: (f32, f32) = (470.0, 640.0);
+pub(crate) const LAUNCH_MS: f32 = 100.0;
+const IN_LINE: (f32, f32) = (LAUNCH_MS, 200.0);
+const IN_UNFOLD: (f32, f32) = (185.0, 345.0);
+const IN_BRACKETS: (f32, f32) = (175.0, 330.0);
+const IN_LOCK: f32 = 347.0;
+const IN_RESOLVE: (f32, f32) = (300.0, 420.0);
+const IN_SETTLE: (f32, f32) = (330.0, 440.0);
 /// The exit's beats, in ms of `hud_dock::CLOSE_FADE` (240).
 const OUT_FOLD: (f32, f32) = (0.0, 170.0);
 const OUT_BRACKETS: (f32, f32) = (0.0, 160.0);

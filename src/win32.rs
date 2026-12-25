@@ -696,10 +696,25 @@ pub fn send_chord(modifiers: &[VIRTUAL_KEY], key: VIRTUAL_KEY) -> Result<(), Str
 }
 
 fn mouse(flags: MOUSE_EVENT_FLAGS, x: f64, y: f64, turn: f64) -> Result<(), String> {
-    let mi = MOUSEINPUT { dx: x.round() as i32, dy: y.round() as i32, mouseData: turn.round() as i32 as u32, dwFlags: flags, time: 0, dwExtraInfo: 0 };
+    let mi = MOUSEINPUT { dx: x.round() as i32, dy: y.round() as i32, mouseData: turn.round() as i32 as u32, dwFlags: flags, time: 0, dwExtraInfo: HIS };
     // SAFETY: one valid INPUT with matching element size.
     let sent = unsafe { SendInput(&[INPUT { r#type: INPUT_MOUSE, Anonymous: INPUT_0 { mi } }], std::mem::size_of::<INPUT>() as i32) };
     if sent == 1 { Ok(()) } else { Err("Windows did not take the mouse (is a window with higher rights in front?)".into()) }
+}
+
+/// What J.A.I.'s own doing with the mouse is marked with.
+const HIS: usize = 0x4A_41_49;
+
+/// How many moves of the pointer in the last so many milliseconds were not J.A.I.'s.
+pub fn mouse_moved(within: u32) -> usize {
+    use windows::Win32::UI::Input::KeyboardAndMouse::{GetMouseMovePointsEx, GMMP_USE_DISPLAY_POINTS, MOUSEMOVEPOINT};
+    let Some((x, y)) = crate::win32_desktop::cursor() else { return 0 };
+    // (Left of the first screen Windows counts in unsigned sixteen bits.)
+    let last = MOUSEMOVEPOINT { x: x & 0xFFFF, y: y & 0xFFFF, time: 0, dwExtraInfo: 0 };
+    let mut points = [MOUSEMOVEPOINT::default(); 64];
+    // SAFETY: plain queries into an array of ours, whose length goes with it.
+    let (found, now) = unsafe { (GetMouseMovePointsEx(std::mem::size_of::<MOUSEMOVEPOINT>() as u32, &last, &mut points, GMMP_USE_DISPLAY_POINTS), GetTickCount()) };
+    points.iter().take(found.max(0) as usize).filter(|p| p.dwExtraInfo != HIS && now.wrapping_sub(p.time) < within).count()
 }
 
 /// Moves the pointer by so many points of the screen (`room_camera`: Sir's hand steers it).

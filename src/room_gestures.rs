@@ -215,6 +215,8 @@ pub struct Moves {
     pub all: Vec<Gesture>,
     /// How far the pointer goes for the same way of the hand.
     pub speed: f32,
+    /// A window he lets go of glides to where it was going.
+    pub guess: bool,
 }
 
 impl Default for Moves {
@@ -240,6 +242,7 @@ impl Default for Moves {
                 one(Sign::ThumbDown, Way::Still, Deed::No),
             ],
             speed: 1.,
+            guess: true,
         }
     }
 }

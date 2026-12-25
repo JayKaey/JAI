@@ -444,7 +444,7 @@ pub fn risk(tool: &str, args: &Value) -> Option<String> {
 
 /// The risk as one dry line from what is known of the call, what it deletes or replaces, and
 /// the question his yes answers.
-fn risk_line(tool: &str, args: &Value) -> Option<String> {
+pub(crate) fn risk_line(tool: &str, args: &Value) -> Option<String> {
     let action = args["action"].as_str().unwrap_or("").to_lowercase().replace([' ', '-'], "_");
     let name = ["name", "id", "id_or_key", "title_or_uid", "title", "key", "protocol_name", "node_name", "search_query"].iter().find_map(|k| args[*k].as_str()).map(|s| s.trim().replace('_', " ")).filter(|s| !s.is_empty());
     if tool == "create_or_overwrite_file" {

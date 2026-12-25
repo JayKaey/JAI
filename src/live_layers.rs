@@ -198,7 +198,7 @@ pub async fn spot(args: &Value) -> Result<Spot, String> {
     }
 }
 
-fn is_here_word(p: &str) -> bool {
+pub(crate) fn is_here_word(p: &str) -> bool {
     matches!(p.to_lowercase().as_str(), "here" | "hier" | "me" | "my area" | "my location" | "home" | "zuhause" | "zu hause" | "my town" | "us" | "current location")
 }
 

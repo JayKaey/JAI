@@ -126,6 +126,7 @@ pub fn process_log() -> Vec<Recorded> {
 /// cross `tokio::spawn`: without this a lane of a dry compound would act for real).
 pub fn carry<F: Future>(work: F) -> impl Future<Output = F::Output> {
     let log = DRY_RUN.try_with(Arc::clone).ok();
+    let work = crate::discord_bridge::carry(work);
     async move {
         match log {
             Some(log) => DRY_RUN.scope(log, work).await,

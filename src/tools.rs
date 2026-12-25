@@ -1401,6 +1401,13 @@ impl ToolContext {
         let named = |w: &&crate::widgets::DynamicWidgetSpec| w.title.to_lowercase().contains(name);
         let clocks_of = |all: bool| -> Vec<(i64, Option<i64>)> { widgets.iter().filter(|w| all || named(w)).filter_map(|w| crate::widgets::timer_state(&w.kind, now)).collect() };
         let clocks = Some(clocks_of(false)).filter(|c| !c.is_empty()).unwrap_or_else(|| clocks_of(true));
+        let running: Vec<String> = widgets
+            .iter()
+            .filter_map(|w| crate::widgets::timer_state(&w.kind, now)?.1.filter(|left| *left > 0).map(|left| format!("{} on the {}", spoken_span(left), w.title.to_lowercase())))
+            .collect();
+        if let (true, [first @ .., last]) = (name.is_empty() && running.len() > 1, running.as_slice()) {
+            return format!("{} timers, Sir: {} and {last}.", running.len(), first.join(", "));
+        }
         match clocks.iter().rev().find(|(_, left)| left.is_some()).or(clocks.last()) {
             None => "There's no timer on the panel, Sir.".to_string(),
             Some((_, Some(left))) if *left <= 0 => "The timer has finished, Sir.".to_string(),
@@ -2355,7 +2362,7 @@ fn pc_tool_definitions() -> Vec<Value> {
         }}),
         json!({"type": "function", "function": {
             "name": "timer_left",
-            "description": "\"How long is left on the timer?\", \"how much time is left?\", \"what's the stopwatch at?\": read off the widgets panel. Never work that out yourself.",
+            "description": "\"How long is left on the timer?\", \"what timers are running?\", \"what's the stopwatch at?\": read off the widgets panel. Never work that out yourself.",
             "parameters": {"type": "object", "properties": {}, "required": []}
         }}),
         json!({"type": "function", "function": {

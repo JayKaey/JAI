@@ -696,6 +696,11 @@ fn weather_location(query: &str) -> Option<String> {
     Some(place.replace(" in ", ", "))
 }
 
+/// Whether a search would be answered with the weather where Sir is.
+pub fn asks_weather_here(query: &str) -> bool {
+    weather_location(query).is_some_and(|place| place.is_empty())
+}
+
 async fn weather(query: &str) -> Option<String> {
     let mut place = weather_location(query)?;
     // "What's the weather?" with no place: Sir's home (from memory, else the town JAI found him

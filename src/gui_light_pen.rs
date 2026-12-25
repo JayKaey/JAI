@@ -5,7 +5,7 @@
 use crate::holo::{self, a, mix, Face, Light};
 use crate::light_pen::{self as light_pen, Mode, Pen};
 use crate::{holo_frame, holo_ui as hud, room_camera};
-use eframe::egui::{self, pos2, vec2, Align2, Color32, CursorIcon, Event, Id, Key, Painter, PointerButton, Pos2, Rect, Sense, Ui, ViewportId};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, Event, Id, Key, Painter, PointerButton, Pos2, Rect, Sense, Ui, ViewportId};
 use std::sync::atomic::Ordering;
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
@@ -160,15 +160,14 @@ fn sheet(ui: &mut Ui, mode: Mode) {
         pen.thicker((turned / 240.).exp());
     }
     let pointer = ui.input(|i| i.pointer.hover_pos());
+    if let Some(at) = pointer.filter(|at| !on_strip(*at)) {
+        tip(ui.painter(), at, colour(pen.colour), pen.width, down);
+    }
     if let Some(at) = pointer {
         // (Resting, too, is told from where the pointer is now.)
         pen.moves(at, now);
     }
     drawn(ui, &pen, now);
-    if let Some(at) = pointer.filter(|at| !on_strip(*at)) {
-        ui.ctx().set_cursor_icon(CursorIcon::None);
-        tip(ui.painter(), at, colour(pen.colour), pen.width, down);
-    }
     if !pictured {
         done |= keys(ui, strip, &mut pen);
     }
@@ -248,13 +247,15 @@ fn tube(light: &mut Light, line: &[Pos2], closed: bool, width: f32, colours: &[C
     light.tapered(&points, &shades, false, &widths);
 }
 
-/// The tip of the pen: as wide as its line, or the ring that rubs out.
+/// The tip of the pen, as the mouse pointer: as wide as its line, or the ring that rubs out.
 fn tip(p: &Painter, at: Pos2, colour: Color32, width: f32, rubs: bool) {
     let t = holo::theme();
     let (reach, colour) = if rubs { (12., t.alert()) } else { (width / 2. + 5., colour) };
-    p.circle_stroke(at, reach + 1.5, (1.5, a(t.void(), 0.5)));
-    p.circle_stroke(at, reach, (1.5, colour));
-    p.circle_filled(at, 1.6, t.ink());
+    let (middle, hex) = (reach.ceil() + 4., |c: Color32| crate::interface::hex([c.r(), c.g(), c.b()]));
+    let ring = |r: f32, colour: Color32, alpha: f32| format!(r#"<circle cx="{middle}" cy="{middle}" r="{r}" fill="none" stroke="{}" stroke-opacity="{alpha}" stroke-width="1.5"/>"#, hex(colour));
+    let dot = |r: f32, colour: Color32, alpha: f32| format!(r#"<circle cx="{middle}" cy="{middle}" r="{r}" fill="{}" fill-opacity="{alpha}"/>"#, hex(colour));
+    let drawing = [ring(reach + 1.5, t.void(), 0.5), ring(reach, colour, 1.), dot(2.6, t.void(), 0.5), dot(1.6, t.ink(), 1.)].concat();
+    crate::gui_pointer::show(p, at, 2. * middle, drawing);
 }
 
 /// The strip of keys; whether he is done.

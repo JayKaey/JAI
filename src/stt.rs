@@ -80,12 +80,20 @@ fn discarded(no_speech: f32, logprob: f32) -> bool {
 /// none of them down. 2026-11-13: under "don't listen" every line of a song in the room stood
 /// in jai.log.)
 fn words_for_the_log(text: &str) -> String {
-    if crate::listening_lock::is_locked() {
-        let words = text.split_whitespace().count();
-        format!("({words} word{}, not written down: not listening)", if words == 1 { "" } else { "s" })
+    let why = if NOT_FOR_THE_LOG.get() {
+        "what the others in a call say"
+    } else if crate::listening_lock::is_locked() {
+        "not listening"
     } else {
-        format!("'{text}'")
-    }
+        return format!("'{text}'");
+    };
+    let words = text.split_whitespace().count();
+    format!("({words} word{}, not written down: {why})", if words == 1 { "" } else { "s" })
+}
+
+thread_local! {
+    /// The clip this thread decodes comes from Sir's Discord call: its words stay in memory.
+    static NOT_FOR_THE_LOG: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[derive(Debug, Clone)]
@@ -135,6 +143,8 @@ struct Job {
     /// A second, careful hearing of a clip whose words led nowhere (Some(the names worth
     /// giving the recogniser)): `transcribe_carefully`.
     careful: Option<String>,
+    /// Its words are not written to the log: `transcribe_unwritten`.
+    unwritten: bool,
 }
 
 /// What a transcription that was called off returns.
@@ -353,6 +363,7 @@ impl SttEngine {
                             models.fetch_gpu(&settings);
                         }
                         let unwanted = || job.called_off.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
+                        NOT_FOR_THE_LOG.set(job.unwritten);
                         let hears = |engine: &mut Option<WhisperEngine>, settings: &Settings| match engine.as_mut() {
                             // A head start that was called off while it waited is not decoded at all.
                             _ if unwanted() => Err(CALLED_OFF.into()),
@@ -427,15 +438,16 @@ impl SttEngine {
         self.ready.load(Ordering::Acquire)
     }
 
-    /// Whether speech nobody knows the addressee of goes to the scout first: a game is on a
-    /// screen, and the scout's engine is loaded.
+    /// Whether speech nobody knows the addressee of goes to the scout first: its engine is loaded
+    /// (a game runs), and the game is on a screen or he is in standby, where the good ear would be
+    /// loaded for it.
     pub fn scouts(&self) -> bool {
-        self.scout_ready.load(Ordering::Acquire) && crate::hud_feel::game_on_screen()
+        self.scout_ready.load(Ordering::Acquire) && (crate::hud_feel::game_on_screen() || crate::vram_guard::is_dormant())
     }
 
     /// What the scout makes of a clip: quick and rough, on the processor alone.
     pub async fn scout(&self, pcm: Vec<f32>, voiced_ms: u32, called_off: Option<Arc<AtomicBool>>) -> Result<Transcript, String> {
-        ask(&self.scout, pcm, voiced_ms, called_off, None).await
+        ask(&self.scout, pcm, voiced_ms, called_off, None, false).await
     }
 
     pub fn model_name(&self) -> String {
@@ -445,20 +457,37 @@ impl SttEngine {
     /// `voiced_ms` is the VAD's measure of real speech in the clip; short clips get the strict
     /// hallucination filter ("Thank you." from a cough), long ones keep polite phrases.
     pub async fn transcribe(&self, pcm: Vec<f32>, voiced_ms: u32) -> Result<Transcript, String> {
-        ask(&self.tx, pcm, voiced_ms, None, None).await
+        ask(&self.tx, pcm, voiced_ms, None, None, false).await
+    }
+
+    /// What somebody in Sir's Discord call said: heard as anything else, but not written to the log.
+    pub async fn transcribe_unwritten(&self, pcm: Vec<f32>, voiced_ms: u32) -> Result<Transcript, String> {
+        ask(&self.tx, pcm, voiced_ms, None, None, true).await
+    }
+
+    /// The same where he only listens in: beside a game the scout hears it, and the good ear only
+    /// what `may_be_his`. (Friends talk all evening: every line of theirs would cost the game frames.)
+    pub async fn overhear(&self, pcm: Vec<f32>, voiced_ms: u32, may_be_his: impl Fn(&str) -> bool) -> Result<Transcript, String> {
+        if self.scouts() {
+            let heard = ask(&self.scout, pcm.clone(), voiced_ms, None, None, true).await;
+            if heard.as_ref().is_ok_and(|t| !may_be_his(&t.text)) {
+                return heard;
+            }
+        }
+        self.transcribe_unwritten(pcm, voiced_ms).await
     }
 
     /// A second, careful hearing of a clip whose words led nowhere (`ear`): slower and wider
     /// than the first, with `hint` (the names of Sir's applications and views) after the usual
     /// prompt. What it makes of the clip is only taken when that is an order he knows.
     pub async fn transcribe_carefully(&self, pcm: Vec<f32>, voiced_ms: u32, hint: String) -> Result<Transcript, String> {
-        ask(&self.tx, pcm, voiced_ms, None, Some(hint)).await
+        ask(&self.tx, pcm, voiced_ms, None, Some(hint), false).await
     }
 
     /// A head start: the words so far, transcribed while it is not yet certain that Sir has
     /// finished. `called_off` stops the decode (set it when he carries on).
     pub async fn transcribe_ahead(&self, pcm: Vec<f32>, voiced_ms: u32, called_off: Arc<AtomicBool>) -> Result<Transcript, String> {
-        ask(&self.tx, pcm, voiced_ms, Some(called_off), None).await
+        ask(&self.tx, pcm, voiced_ms, Some(called_off), None, false).await
     }
 
     /// A clip of what the PC plays (16 kHz), for the live subtitles: its words in the language
@@ -467,15 +496,15 @@ impl SttEngine {
     pub fn subtitle(&self, pcm: Vec<f32>, translate: bool) -> Option<(Arc<AtomicBool>, oneshot::Receiver<Result<Transcript, String>>)> {
         let (reply, rx) = oneshot::channel();
         let called_off = Arc::new(AtomicBool::new(false));
-        self.tx.send(Job { pcm, voiced_ms: 0, reply, called_off: Some(Arc::clone(&called_off)), subtitle: Some(translate), careful: None }).ok()?;
+        self.tx.send(Job { pcm, voiced_ms: 0, reply, called_off: Some(Arc::clone(&called_off)), subtitle: Some(translate), careful: None, unwritten: false }).ok()?;
         Some((called_off, rx))
     }
 }
 
 /// Hands a clip to a worker and waits for its words.
-async fn ask(worker: &mpsc::Sender<Job>, pcm: Vec<f32>, voiced_ms: u32, called_off: Option<Arc<AtomicBool>>, careful: Option<String>) -> Result<Transcript, String> {
+async fn ask(worker: &mpsc::Sender<Job>, pcm: Vec<f32>, voiced_ms: u32, called_off: Option<Arc<AtomicBool>>, careful: Option<String>, unwritten: bool) -> Result<Transcript, String> {
     let (reply, rx) = oneshot::channel();
-    worker.send(Job { pcm, voiced_ms, reply, called_off, subtitle: None, careful }).map_err(|_| "speech recognition worker is not running".to_string())?;
+    worker.send(Job { pcm, voiced_ms, reply, called_off, subtitle: None, careful, unwritten }).map_err(|_| "speech recognition worker is not running".to_string())?;
     rx.await.map_err(|_| "speech recognition worker stopped".to_string())?
 }
 
@@ -500,6 +529,7 @@ fn start_scout(cfg: &JaiConfig, settings: &Settings) -> (mpsc::Sender<Job>, Arc<
         loop {
             match rx.recv_timeout(Duration::from_secs(2)) {
                 Ok(job) => {
+                    NOT_FOR_THE_LOG.set(job.unwritten);
                     let heard = engine.as_mut().filter(|_| !job.called_off.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed))).map(|e| {
                         crate::crash_guard::guard("Whisper transcription", || transcribe(e, job.pcm, job.voiced_ms, &settings, &settings.prompt, job.called_off.as_ref()))
                     });
@@ -1830,6 +1860,10 @@ mod tests {
         assert!(!logged.contains("wanderings"));
         apply(LockCommand::Resume);
         assert_eq!(words_for_the_log("You can listen again."), "'You can listen again.'");
+        // What the others in a call say never gets there.
+        NOT_FOR_THE_LOG.set(true);
+        assert_eq!(words_for_the_log("Are you there tonight?"), "(4 words, not written down: what the others in a call say)");
+        NOT_FOR_THE_LOG.set(false);
     }
 
     #[test]

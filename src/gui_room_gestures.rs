@@ -154,6 +154,11 @@ impl Editor {
             if ui.add(hud::Slider::new(&mut speed, 0.3..=3.0).step_by(0.1).text("Pointer speed")).changed() {
                 self.change().speed = speed;
             }
+            ui.add_space(16.);
+            let mut guess = self.moves.guess;
+            if hud::toggle(ui, &mut guess, "Guess where a window goes").changed() {
+                self.change().guess = guess;
+            }
         });
         let soon = if self.showing.is_some() { 33 } else if self.changed.is_some() || preview.is_some() { 120 } else { return order };
         ui.ctx().request_repaint_after(Duration::from_millis(soon));

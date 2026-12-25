@@ -1429,12 +1429,14 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let hours = args.get("forecast_hours").and_then(|v| v.as_u64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(12) as usize;
             let today = Local::now().date_naive();
             let day = str_arg(args, &["day", "date"]).and_then(|d| crate::pim::parse_day(d, today));
+            let place = str_arg(args, &["place"]);
             if let Some(past) = day.filter(|d| *d < today) {
-                return crate::live_layers::run_view(tools, &json!({ "action": "weather_on", "date": past.to_string() })).await;
+                return crate::live_layers::run_view(tools, &json!({ "action": "weather_on", "date": past.to_string(), "place": place })).await;
             }
-            if let Some(ask) = str_arg(args, &["ask"]) {
+            // (A town alone is asked after too: the report below is of where Sir is.)
+            if let Some(ask) = str_arg(args, &["ask"]).or(place.map(|_| "weather")) {
                 let engine = &tools.stark.location;
-                let (lat, lon, place) = match str_arg(args, &["place"]) {
+                let (lat, lon, place) = match place {
                     Some(_) => crate::live_layers::spot(args).await.map(|at| (at.lat, at.lon, Some(format!("in {}", at.name))))?,
                     None => engine.current(tools).await.map(|fix| (fix.lat, fix.lon, None))?,
                 };

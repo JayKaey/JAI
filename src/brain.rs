@@ -2067,7 +2067,9 @@ impl Brain {
             return None;
         }
         // (Also one he only asks about: "that's not what I meant" is said of it.)
-        crate::examples::understood(text, tool, &args);
+        if self.inner.tools.caller.is_sir() {
+            crate::examples::understood(text, tool, &args);
+        }
         if power {
             return self.power_dialogue(order, events, true).map(Ok);
         }
@@ -2684,7 +2686,7 @@ impl Brain {
     fn after_tool(&self, outcome: &ToolOutcome, st: &mut TurnState<'_>) {
         st.last_tool = Some((outcome.tool.clone(), outcome.output.clone()));
         st.grounding.note_tool(&outcome.tool);
-        if outcome.success {
+        if outcome.success && self.inner.tools.caller.is_sir() {
             crate::lists::note(&outcome.tool, &outcome.args);
             crate::amends::note(&outcome.tool, &outcome.args, &outcome.output, &st.req.text);
         }
@@ -3398,7 +3400,8 @@ impl Brain {
         let undone = routed.is_none() && st.last_tool.is_none() && !piece && crate::examples::asks_a_deed(request);
         // An order no tool of his carries out goes to his workshop on Sir's yes, whose coding
         // model does it step by step and asks before each change (`workshop`).
-        if undone && !crate::platform::hands_off() && !crate::live_self_tester::dry() && crate::workshop::takes(cfg) {
+        // (Sir's orders alone: his next yes would start what somebody else asked for.)
+        if undone && self.inner.tools.caller.is_sir() && !crate::platform::hands_off() && !crate::live_self_tester::dry() && crate::workshop::takes(cfg) {
             info!("[WORKSHOP] No tool for '{}': offered to the workshop", crate::crash_guard::clip(request, 80));
             st.say(&crate::workshop::hand_over(request));
             return (model, false);
@@ -3695,7 +3698,7 @@ impl Brain {
                     // (`examples`), and when its own line will do (the one the fast path says
                     // for it) that is his answer: the model is not asked again.
                     if let ([(name, args)], [outcome], true) = (carried.as_slice(), outcomes.as_slice(), from_router && !any_held) {
-                        if outcome.success {
+                        if outcome.success && self.inner.tools.caller.is_sir() {
                             crate::examples::learn(request, name, args);
                         }
                         if let Some((display, spoken)) = self.own_line(name, args, outcome, request) {

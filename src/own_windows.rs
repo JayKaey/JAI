@@ -100,13 +100,17 @@ pub fn lined_up(work: [i32; 4], windows: &[(isize, [i32; 4])]) -> Vec<(isize, [i
         .collect()
 }
 
-/// His windows as windows: all but the board itself and what he lays over the screen (the
-/// corner orb, the subtitles, his marks, Sir's hand, the ring he points at, the light pen, a
-/// monitor that is dark).
+/// What he lays over the screen: the corner orb, the subtitles, his marks, Sir's hand, the ring he
+/// points at, the light pen, a monitor that is dark.
+pub fn laid_over(title: &str) -> bool {
+    let over = [crate::wallpaper::ORB_TITLE, crate::live_subtitles::TITLE, crate::screen_marks::TITLE, crate::gui::HAND_TITLE, crate::gui::RING_TITLE, crate::gui::MARK_TITLE, crate::gui_light_pen::TITLE, crate::gui_light_pen::STAYS];
+    over.contains(&title) || title.starts_with(crate::dark_screens::TITLE)
+}
+
+/// His windows as windows: all but the board itself and what he lays over the screen.
 pub fn list() -> Vec<OwnWindow> {
     let board = crate::gui::hud_hwnd();
-    let over = [crate::wallpaper::ORB_TITLE, crate::live_subtitles::TITLE, crate::screen_marks::TITLE, crate::gui::HAND_TITLE, crate::gui::RING_TITLE, crate::gui_light_pen::TITLE, crate::gui_light_pen::STAYS];
-    desk::own_windows().into_iter().filter(|w| w.hwnd != board && !over.contains(&w.title.as_str()) && !w.title.starts_with(crate::dark_screens::TITLE)).collect()
+    desk::own_windows().into_iter().filter(|w| w.hwnd != board && !laid_over(&w.title)).collect()
 }
 
 /// "Tidy the windows": his windows glide into one grid on the monitor Sir is using. How many.

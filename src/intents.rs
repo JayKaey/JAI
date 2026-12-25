@@ -2065,12 +2065,12 @@ fn discord_call_command(s: &str) -> Option<&'static str> {
     if call && ["don't talk", "dont talk", "do not talk", "stop talking", "be quiet", "keep quiet", "nur zuhören", "nicht mitreden", "red nicht", "rede nicht"].iter().any(|w| s.contains(w)) {
         return Some("quiet");
     }
-    if ["you can talk to them", "talk to them", "talk in the call", "join the conversation", "speak in the call", "you may talk to them", "du darfst mit ihnen reden", "rede mit ihnen", "rede im call", "sprich mit ihnen", "red mit ihnen"].iter().any(|w| s.contains(w)) {
+    if ["you can talk to them", "talk to them", "talk to my friends", "speak to my friends", "rede mit meinen freunden", "sprich mit meinen freunden", "talk in the call", "join the conversation", "speak in the call", "you may talk to them", "du darfst mit ihnen reden", "rede mit ihnen", "rede im call", "sprich mit ihnen", "red mit ihnen"].iter().any(|w| s.contains(w)) {
         return Some("converse");
     }
     // ("I can't hear Discord" and "ich höre Discord nicht" are about the sound, the mixer's.)
     let cannot = ["cant hear", "cannot hear", "can not hear", "dont hear", "do not hear", "couldnt hear", "barely hear", "hardly hear", "scarcely hear", "nicht", "kaum"].iter().any(|w| s.contains(w));
-    if call && !cannot && ["listen", "hear", "hör", "hoer", "mithören", "mithoeren", "zuhören", "zuhoeren"].iter().any(|w| s.contains(w)) && !s.contains("music") && !s.contains("musik") {
+    if call && !cannot && ["listen", "hear", "hör", "hoer", "mithören", "mithoeren", "zuhören", "zuhoeren", "answer my friends", "antworte meinen freunden"].iter().any(|w| s.contains(w)) && !s.contains("music") && !s.contains("musik") {
         return Some("listen");
     }
     if crate::discord_bridge::mode() != crate::discord_bridge::CallMode::Off
@@ -3660,7 +3660,7 @@ fn looked_up(s: &str) -> Option<Intent> {
         return Some(Intent::Tool { name: "control_orb_mode", args: json!({ "action": "status" }) });
     }
     static TIMER_LEFT: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^how\s+(?:long|much\s+time)\s+(?:is\s+|do\s+i\s+have\s+)?(?:still\s+)?(?:left|remaining)(?:\s+on\s+(?:the|my)\s+(?:timer|countdown))?$|^(?:what|whats|what\s+is)\s+(?:the|my)\s+(?:timer|countdown|stopwatch)\s+at$|^how\s+long\s+until\s+(?:the|my)\s+timer\s+(?:goes\s+off|is\s+done|ends|finishes)$|^is\s+(?:the|my)\s+(?:timer|countdown|stopwatch)\s+(?:done|finished|over|up|running|on)$|^ist\s+(?:der|mein)\s+timer\s+(?:fertig|abgelaufen|an)$|^wie\s+lange\s+(?:noch|läuft\s+(?:der|mein)\s+timer\s+noch)$|^wie\s+viel\s+zeit\s+(?:ist\s+|bleibt\s+|habe\s+ich\s+)?(?:noch\s+)?(?:übrig)?$|^wie\s+viel\s+zeit\s+hat\s+(?:der|mein)\s+timer\s+noch$|^was\s+zeigt\s+(?:der|mein|die)\s+(?:timer|stoppuhr)$")
+        re(r"^how\s+(?:long|much\s+time)\s+(?:is\s+|do\s+i\s+have\s+)?(?:still\s+)?(?:left|remaining)(?:\s+on\s+(?:the|my)\s+(?:timer|countdown))?$|^(?:what|whats|what\s+is)\s+(?:the|my)\s+(?:timer|countdown|stopwatch)\s+at$|^how\s+long\s+until\s+(?:the|my)\s+timer\s+(?:goes\s+off|is\s+done|ends|finishes)$|^is\s+(?:the|my)\s+(?:timer|countdown|stopwatch)\s+(?:done|finished|over|up|running|on)$|^ist\s+(?:der|mein)\s+timer\s+(?:fertig|abgelaufen|an)$|^wie\s+lange\s+(?:noch|läuft\s+(?:der|mein)\s+timer\s+noch)$|^wie\s+viel\s+zeit\s+(?:ist\s+|bleibt\s+|habe\s+ich\s+)?(?:noch\s+)?(?:übrig)?$|^wie\s+viel\s+zeit\s+hat\s+(?:der|mein)\s+timer\s+noch$|^was\s+zeigt\s+(?:der|mein|die)\s+(?:timer|stoppuhr)$|^(?:what|which|how\s+many)\s+timers\s+(?:are\s+(?:running|on|set|there|still\s+running)|do\s+i\s+have(?:\s+(?:on|running|set))?|have\s+i\s+set)$|^(?:(?:are|is)\s+(?:there\s+)?|do\s+i\s+have\s+|have\s+i\s+(?:got\s+|set\s+)?)?(?:any|a)\s+timers?(?:\s+(?:still\s+)?(?:running|on|set|going))$|^(?:are\s+there|do\s+i\s+have|have\s+i\s+got)\s+(?:any\s+timers|a\s+timer)$|^(?:show|list|check|read|tell)\s+(?:me\s+)?(?:all\s+)?(?:my|the)\s+timers$|^is\s+(?:the|my)\s+timer\s+still\s+(?:going|running|on)$|^welche\s+timer\s+(?:laufen|habe\s+ich|sind\s+(?:an|gestellt))(?:\s+gerade)?$|^wie\s+viele\s+timer\s+(?:laufen|habe\s+ich)$|^(?:laufen|läuft)\s+(?:gerade\s+|noch\s+)?(?:ein\s+|irgendwelche\s+)?timer$|^zeig(?:e)?\s+(?:mir\s+)?(?:meine|alle|die)\s+timer$")
     });
     if TIMER_LEFT.is_match(s) {
         return Some(Intent::Tool { name: "timer_left", args: json!({}) });
@@ -8007,6 +8007,9 @@ mod tests {
         assert_eq!(call("Hör im Discord mit").as_deref(), Some("listen"));
         assert_eq!(call("you can talk to them").as_deref(), Some("converse"));
         assert_eq!(call("Du darfst mit ihnen reden").as_deref(), Some("converse"));
+        assert_eq!(call("Jay, talk to my friends").as_deref(), Some("converse"));
+        assert_eq!(call("answer my friends in the call").as_deref(), Some("listen"));
+        assert_eq!(call("I want to talk to my friend Max"), None);
         assert_eq!(call("don't talk in the call").as_deref(), Some("quiet"));
         assert_eq!(call("stop listening to the call").as_deref(), Some("off"));
         assert_eq!(call("Hör auf, Discord mitzuhören").as_deref(), Some("off"));
@@ -9307,6 +9310,12 @@ mod tests {
         }
         for text in ["How long is left on the timer?", "How much time is left?", "What's the timer at?", "What is the stopwatch at?", "How long until the timer goes off?", "Is my timer done?", "Is the timer running?", "Ist der Timer an?", "Wie lange noch?", "Wie viel Zeit ist noch übrig?"] {
             assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");
+        }
+        for text in ["What timers are running?", "Which timers do I have?", "How many timers are running?", "Are any timers running?", "Is there a timer running?", "Do I have a timer running?", "Do I have any timers?", "Show my timers.", "List the timers.", "Is my timer still going?", "Welche Timer laufen gerade?", "Läuft noch ein Timer?", "Zeig mir meine Timer."] {
+            assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");
+        }
+        for text in ["Set a timer.", "Is there a timer app?", "Show me a timer.", "What timers does an egg need?"] {
+            assert_ne!(tool(text).map(|t| t.0), Some("timer_left"), "{text}");
         }
         assert_eq!(tool("how much time is left on my pizza timer"), Some(("timer_left", json!({"name": "pizza"}))));
         for (text, id, secs) in [("make the timer five minutes longer", "timer", 300), ("make my pizza timer a minute shorter", "timer_pizza", -60), ("extend the timer five minutes", "timer", 300), ("shorten my pizza timer by two minutes", "timer_pizza", -120), ("cut the timer one minute", "timer", -60), ("add two minutes to the timer", "timer", 120), ("add another minute to my pizza timer", "timer_pizza", 60), ("extend the timer by five minutes", "timer", 300), ("take a minute off the timer", "timer", -60), ("Verlängere den Timer um 5 Minuten", "timer", 300)] {

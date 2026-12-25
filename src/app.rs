@@ -319,8 +319,8 @@ impl Jai {
                 }
             }
         });
-        // Sir's Discord call (off until he asks): Whisper, the voice and the tools for the bridge.
-        crate::discord_bridge::install(app.inner.stt.clone(), app.inner.tts.clone(), app.tools().clone());
+        // Sir's Discord call (off until he asks).
+        crate::discord_bridge::install(app.clone(), app.inner.stt.clone(), app.inner.tts.clone());
         // Whisper writes down Sir's voice memos.
         crate::voice_memos::install(app.inner.stt.clone());
         // JAI's own Discord account (connects once Sir has pasted its token).
@@ -404,9 +404,28 @@ impl Jai {
             crate::accounts::note(&db, &account.name, via, text, &why, &[]);
             return why;
         }
+        let (reply, ran) = self.turn_of(&account.name, text, if via == "voice" { InputSource::Voice } else { InputSource::TextGui }, CancellationToken::new()).await;
+        info!("[ACCOUNTS] {} ({via}): '{text}' → '{reply}'{}", account.name, if ran.is_empty() { String::new() } else { format!(" [{}]", ran.join(", ")) });
+        crate::accounts::note(&db, &account.name, via, text, &reply, &ran);
+        reply
+    }
+
+    /// A friend in Sir's Discord call spoke to him (`discord_bridge`): answered as somebody else's
+    /// turn, on a brain of the call's own, until `cancel` ends it.
+    pub async fn friend_turn(&self, text: &str, cancel: CancellationToken) -> String {
+        self.turn_of(crate::discord_bridge::FRIEND, text, InputSource::Voice, cancel).await.0
+    }
+
+    /// Nothing of what was said in the call stays.
+    pub fn forget_friends(&self) {
+        self.inner.others.lock().unwrap_or_else(|e| e.into_inner()).remove(crate::discord_bridge::FRIEND);
+    }
+
+    /// Somebody else's turn on their own brain: the answer, and the tools it used.
+    async fn turn_of(&self, name: &str, text: &str, source: InputSource, cancel: CancellationToken) -> (String, Vec<String>) {
         let brain = {
             let mut others = self.inner.others.lock().unwrap_or_else(|e| e.into_inner());
-            others.entry(account.name.to_lowercase()).or_insert_with(|| self.inner.brain.for_caller(crate::accounts::Caller::Guest(account.name.clone()))).clone()
+            others.entry(name.to_lowercase()).or_insert_with(|| self.inner.brain.for_caller(crate::accounts::Caller::Guest(name.to_string()))).clone()
         };
         let (events, mut heard) = mpsc::unbounded_channel();
         // (A generation no speech of his ever has: nothing of this turn reaches the speaker.)
@@ -414,15 +433,15 @@ impl Jai {
             text: text.to_string(),
             message_id: uuid::Uuid::new_v4().to_string(),
             generation: u64::MAX,
-            cancel: CancellationToken::new(),
+            cancel,
             started: Instant::now(),
-            source: if via == "voice" { InputSource::Voice } else { InputSource::TextGui },
+            source,
             voice: crate::modality::VoiceGate::Silent,
             quiet: false,
             link: Arc::new(TurnLink::default()),
             barge_in: false,
         };
-        crate::ask_first::GUEST.scope(account.name.clone(), brain.run_turn(req, &self.inner.tts, &events)).await;
+        crate::ask_first::GUEST.scope(name.to_string(), brain.run_turn(req, &self.inner.tts, &events)).await;
         let (mut reply, mut ran) = (String::new(), Vec::new());
         // (What the turn sent; a task it left behind may hold the channel open.)
         while let Ok(event) = heard.try_recv() {
@@ -433,9 +452,7 @@ impl Jai {
                 _ => {}
             }
         }
-        info!("[ACCOUNTS] {} ({via}): '{text}' → '{reply}'{}", account.name, if ran.is_empty() { String::new() } else { format!(" [{}]", ran.join(", ")) });
-        crate::accounts::note(&db, &account.name, via, text, &reply, &ran);
-        reply
+        (reply, ran)
     }
 
     /// An order JAI gives himself whose answer Sir is to hear (the catch-up after a long time
@@ -1181,6 +1198,9 @@ impl Jai {
         let stt = &self.inner.stt;
         if stt.scouts() {
             match stt.scout(pcm.clone(), speech_ms, Some(Arc::clone(&called_off))).await {
+                // (In standby the good ear is not loaded for what nobody can make out. On 2026-12-25,
+                // 21:02 to 21:26, it came and went twelve times beside a game, 823 MB of the card each time.)
+                Ok(t) if t.text.is_empty() && !his && crate::vram_guard::is_dormant() => return Ok(t),
                 Ok(t) if !t.text.is_empty() && (!his && !self.may_be_his(&t.text) || self.heard_enough(&t, his)) => return Ok(t),
                 _ if called_off.load(Ordering::Acquire) => return Err(crate::stt::CALLED_OFF.into()),
                 _ => {}
@@ -1232,10 +1252,15 @@ impl Jai {
             || crate::song_quiz::running()
     }
 
-    /// Whether what the scout wrote down may be for him: his name (`WakeWordMatcher::may_be_named`),
-    /// an order he knows, or words that lift the privacy lock, wake him or answer the Workshop.
-    fn may_be_his(&self, text: &str) -> bool {
+    /// Whether his name may stand in it, however it was spelt.
+    pub fn may_be_named(&self, text: &str) -> bool {
         self.inner.wake.read().unwrap_or_else(|e| e.into_inner()).may_be_named(text)
+    }
+
+    /// Whether what the scout wrote down may be for him: his name, an order he knows, or words
+    /// that lift the privacy lock, wake him or answer the Workshop.
+    fn may_be_his(&self, text: &str) -> bool {
+        self.may_be_named(text)
             || crate::ears::known_command(text)
             || lifecycle::is_wake_up_phrase(text)
             || crate::workshop::would_answer(text)

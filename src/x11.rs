@@ -739,6 +739,28 @@ pub fn primary_screen() -> (i32, i32, f32) {
     (w, h, (dpi.unwrap_or(96.0) / 96.0).clamp(0.5, 4.0))
 }
 
+/// Makes `picture` (`side` pixels square: red, green, blue and alpha, the alpha multiplied in) the
+/// mouse pointer over a window of his, its middle the tip. The compositor moves it, never late.
+pub fn pointer_picture(hwnd: isize, side: u16, picture: &[u8]) -> Option<()> {
+    use x11rb::protocol::render::{ConnectionExt as _, PictType};
+    use x11rb::protocol::xproto::{ChangeWindowAttributesAux, ImageFormat};
+    let X { conn, .. } = x()?;
+    let win = window(hwnd);
+    let formats = conn.render_query_pict_formats().ok()?.reply().ok()?.formats;
+    let argb = formats.iter().find(|f| f.type_ == PictType::DIRECT && f.depth == 32 && (f.direct.alpha_shift, f.direct.alpha_mask, f.direct.red_shift, f.direct.blue_shift) == (24, 0xff, 16, 0))?.id;
+    let bgra: Vec<u8> = picture.chunks_exact(4).flat_map(|p| [p[2], p[1], p[0], p[3]]).collect();
+    let [pixels, gc, source, cursor] = [conn.generate_id().ok()?, conn.generate_id().ok()?, conn.generate_id().ok()?, conn.generate_id().ok()?];
+    conn.create_pixmap(32, pixels, win, side, side).ok()?;
+    conn.create_gc(gc, pixels, &Default::default()).ok()?;
+    conn.put_image(ImageFormat::Z_PIXMAP, pixels, gc, side, side, 0, 0, 0, 32, &bgra).ok()?;
+    conn.render_create_picture(source, pixels, argb, &Default::default()).ok()?;
+    conn.render_create_cursor(cursor, source, side / 2, side / 2).ok()?;
+    let given = conn.change_window_attributes(win, &ChangeWindowAttributesAux::new().cursor(cursor)).ok()?.check();
+    // (The window keeps the pointer for as long as it wears it.)
+    let _ = (conn.free_cursor(cursor).map(drop), conn.render_free_picture(source).map(drop), conn.free_gc(gc).map(drop), conn.free_pixmap(pixels).map(drop), conn.flush());
+    given.ok()
+}
+
 /// Where the pointer is on the screen and whether its left button is held, as XWayland knows
 /// it (true over his own windows, which are X11's).
 pub fn pointer() -> Option<(i32, i32, bool)> {

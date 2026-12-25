@@ -1,7 +1,7 @@
 //! PipeWire: connect *ports*, never a sink or a monitor of the default
 //! device. A disappearing program leaves an unconnected stream, not the mix.
 use super::{same, Audio, NowPlaying, CHANGED, ISOLATE, LOST, SEEK};
-use crate::{kde, media::mpris, party_export::Process};
+use crate::{kde, media::mpris, party_export::Process, pipewire_graph};
 use serde_json::Value;
 use std::io::Read;
 use std::path::PathBuf;
@@ -25,8 +25,7 @@ pub(super) fn file(track: &NowPlaying) -> Option<PathBuf> {
 }
 
 fn graph() -> Result<Vec<Value>, String> {
-    let raw = Command::new("pw-dump").output().map_err(|_| "I need the PipeWire tools to isolate a music player.")?;
-    serde_json::from_slice(&raw.stdout).map_err(|_| ISOLATE.into())
+    pipewire_graph::graph().ok_or_else(|| "I need the PipeWire tools to isolate a music player.".into())
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -58,13 +57,7 @@ fn node(graph: &[Value], pid: u32, name: Option<&str>) -> Option<Node> {
         return None;
     }
     let id = n["id"].as_u64()?;
-    let port = |channel: &str| {
-        graph.iter().find(|item| {
-            let p = &item["info"]["props"];
-            item["type"] == "PipeWire:Interface:Port" && p["node.id"] == id && p["port.direction"] == direction && p["audio.channel"] == channel
-        })?["id"]
-            .as_u64()
-    };
+    let port = |channel: &str| pipewire_graph::port(graph, id, direction, channel);
     Some(Node { id, serial: n["info"]["props"]["object.serial"].as_u64()?, ports: [port("FL")?, port("FR")?] })
 }
 
@@ -154,8 +147,7 @@ pub(super) fn open(_: &tokio::runtime::Handle, track: &NowPlaying) -> Result<Str
         })
         .ok_or(ISOLATE)?;
     for (a, b) in from.ports.into_iter().zip(to.ports) {
-        let done = Command::new("pw-link").args([a.to_string(), b.to_string()]).output().map_err(|_| ISOLATE)?;
-        if !done.status.success() {
+        if !pipewire_graph::link(a, b, true) {
             return Err(ISOLATE.into());
         }
     }

@@ -223,6 +223,9 @@ pub fn refusal(config: &ConfigStore, tool: &str, args: &Value) -> Option<String>
 /// Why an account may not make this call on Sir's main PC (his phone page, its voice there): its
 /// switches for his PC, never a window of his own (None: it may).
 pub fn guest_refusal(db: &str, guest: &str, tool: &str, args: &Value) -> Option<String> {
+    if guest == crate::discord_bridge::FRIEND {
+        return crate::discord_bridge::refusal(tool, args);
+    }
     match accounts::get(db, guest) {
         Some(a) => a.here.refusal(tool, args).or_else(|| window_of(tool, args).filter(|(w, opens)| w.sirs && *opens).map(|_| NOT_YOURS.to_string())),
         None => Some(NOT_YOURS.into()),

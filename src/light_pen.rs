@@ -97,7 +97,8 @@ impl Pen {
         // (A press that went nowhere is a dot.)
         let dot = Rect::from_points(&live.points).size().max_elem() < 3.;
         let ring = || ((0..12).map(|i| live.points[0] + Vec2::angled(i as f32 / 12. * TAU) * 1.5).collect(), true);
-        let one = || if dot { ring() } else { (smooth(&live.points), false) };
+        // (No more points than its bends need: each costs ten layers of light in every frame.)
+        let one = || if dot { ring() } else { (corners(&smooth(&live.points), 0.2), false) };
         let shape = live.right.unwrap_or_else(|| {
             let (line, closed) = one();
             (vec![line], closed)
@@ -531,7 +532,8 @@ mod tests {
     fn he_draws_erases_and_takes_back() {
         let mut pen = new();
         line(&mut pen, pos2(100., 100.), pos2(400., 104.), 0.1);
-        assert!(pen.strokes[0].shape.0[0].len() > 40, "drawn as he drew it");
+        let drawn = &pen.strokes[0].shape.0[0];
+        assert!(drawn[drawn.len() - 1].y - drawn[0].y > 3., "drawn as he drew it: {drawn:?}");
         line(&mut pen, pos2(100., 200.), pos2(400., 204.), 0.6);
         assert_eq!(pen.strokes[1].shape.0[0], [pos2(100., 200.), pos2(400., 200.)], "he rested: a level line");
         // The one under the pen goes, and comes back.

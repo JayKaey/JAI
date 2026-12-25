@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-pub(super) use screen::pointer;
+pub(super) use screen::{in_use, panes, pointer};
 
 type Trail = VecDeque<(Instant, Vec2)>;
 
@@ -41,7 +41,7 @@ pub(super) fn begins() {
     *lock(&START) = None;
     std::thread::spawn(|| {
         let Ok(at) = screen::pointer() else { return };
-        let monitors = monitors::recent().iter().map(|m| m.rect).collect();
+        let monitors = super::grip::screens().iter().map(|m| m.rect).collect();
         let gone = lock(&TRAIL).back().map_or(Vec2::ZERO, |(_, at)| *at);
         *lock(&START) = Some((at - gone, monitors));
     });
@@ -75,7 +75,7 @@ static CORNERED: Mutex<Option<Instant>> = Mutex::new(None);
 
 /// The place on the desktop the hand sends the pointer to, but for a corner in passing.
 pub(super) fn beside_the_corner(at: Vec2) -> Vec2 {
-    let monitors: Vec<[i32; 4]> = monitors::recent().iter().map(|m| m.rect).collect();
+    let monitors: Vec<[i32; 4]> = super::grip::screens().iter().map(|m| m.rect).collect();
     aside(at, &monitors, &mut lock(&CORNERED), Instant::now())
 }
 
@@ -103,6 +103,12 @@ pub(super) fn went(by: Option<Vec2>) -> Vec2 {
         trail.pop_front();
     }
     by
+}
+
+/// Where the pointer stands, as far as the hand has sent it.
+pub(super) fn here() -> Option<Vec2> {
+    let gone = lock(&TRAIL).back().map(|(_, at)| *at)?;
+    lock(&START).as_ref().map(|(start, _)| *start + gone)
 }
 
 /// The hand took hold again: where its finger pointed before is over.
@@ -307,7 +313,7 @@ pub async fn points_at(tool: &str, args: &Value) -> bool {
         let (pointer, last) = (screen::pointer()?, end.unwrap_or(that));
         let window = match &named {
             Some(name) => screen::called(name)?,
-            None => screen::under(pointer + if there { that } else { last }).ok_or("There is no window where you pointed, Sir.")?,
+            None => under(pointer + if there { that } else { last }).ok_or("There is no window where you pointed, Sir.")?,
         };
         Ok((window, pointer + last, end.is_some() || named.is_some()))
     });
@@ -333,8 +339,7 @@ pub async fn at_his_finger(tool: &str, args: &Value) -> Option<Result<String, St
         Deed::Act(action) => winctl::manage(action, target).await,
         Deed::Monitor(monitor) => monitors::move_app(target, monitor).await,
         Deed::There if !moved => Err("You pointed at one place only, Sir.".into()),
-        // shortcut: KWin's points and XWayland's are taken as one, as in `aside::others`.
-        Deed::There => match monitors::recent().into_iter().find(|m| m.contains(place.x as i32, place.y as i32)) {
+        Deed::There => match super::grip::screens().into_iter().find(|m| m.contains(place.x as i32, place.y as i32)) {
             None => Err("There is no monitor where you pointed, Sir.".into()),
             // (One that fills its monitor fills the other one.)
             Some(on) if window.fills => monitors::move_app(target, json!(on.index)).await,
@@ -359,17 +364,26 @@ fn about(at: Vec2, [l, t, r, b]: [i32; 4], [left, top, right, bottom]: [i32; 4])
 }
 
 /// A window of the screen, anybody's.
-struct Found {
-    handle: isize,
+#[derive(Debug, Clone, Default, PartialEq)]
+pub(super) struct Found {
+    pub handle: isize,
     #[cfg(not(windows))]
-    id: String,
-    title: String,
-    program: String,
+    pub id: String,
+    pub title: String,
+    pub program: String,
     /// One of J.A.I.'s.
-    his: bool,
-    rect: [i32; 4],
+    pub his: bool,
+    pub rect: [i32; 4],
     /// Maximised or in full screen.
-    fills: bool,
+    pub fills: bool,
+    /// Nobody may move it (a game or a film in full screen).
+    pub stays: bool,
+}
+
+/// The topmost window there.
+fn under(at: Vec2) -> Option<Found> {
+    let there = |[l, t, r, b]: [i32; 4]| (l..r).contains(&(at.x as i32)) && (t..b).contains(&(at.y as i32));
+    panes().into_iter().find(|w| there(w.rect))
 }
 
 #[cfg(not(windows))]
@@ -383,14 +397,20 @@ mod screen {
 
     fn found(w: Window) -> Found {
         let [x, y, width, height] = w.geometry;
-        Found { handle: w.handle(), program: w.program(), his: w.pid == std::process::id(), rect: [x, y, x + width, y + height], fills: w.is(state::MAXIMIZED | state::FULLSCREEN), title: w.title, id: w.uuid }
+        let stays = w.is(state::FULLSCREEN) || !w.is(state::MOVABLE);
+        Found { handle: w.handle(), program: w.program(), his: w.pid == std::process::id(), rect: [x, y, x + width, y + height], fills: w.is(state::MAXIMIZED | state::FULLSCREEN), stays, title: w.title, id: w.uuid }
     }
 
-    /// The topmost window there (never the desktop, a panel or one of his layers).
-    pub fn under(at: Vec2) -> Option<Found> {
+    /// The windows on this desktop, the topmost first (never the desktop, a panel or one of his
+    /// layers).
+    pub fn panes() -> Vec<Found> {
         let here = plasma::desktop();
-        let there = |[x, y, w, h]: [i32; 4]| (x..x + w).contains(&(at.x as i32)) && (y..y + h).contains(&(at.y as i32));
-        plasma::windows().into_iter().find(|w| !w.is(state::MINIMIZED | state::KEEP_BELOW | state::SKIP_TASKBAR) && !w.his_layer() && w.on_desktop(&here) && there(w.geometry)).map(found)
+        plasma::windows().into_iter().filter(|w| !w.is(state::MINIMIZED | state::KEEP_BELOW | state::SKIP_TASKBAR) && !w.his_layer() && w.on_desktop(&here)).map(found).filter(|w| !w.his || !crate::own_windows::laid_over(&w.title)).collect()
+    }
+
+    /// The window in use.
+    pub fn in_use() -> Option<Found> {
+        plasma::active().filter(|w| !w.is(state::KEEP_BELOW)).map(found)
     }
 
     pub fn called(name: &str) -> Result<Found, String> {
@@ -414,12 +434,19 @@ mod screen {
 
     fn found(w: WindowInfo) -> Option<Found> {
         let ([x, y, width, height], maximised, minimised) = win32::window_state(w.hwnd)?;
-        (!minimised).then_some(Found { handle: w.hwnd, title: w.title, program: w.process, his: w.pid == std::process::id(), rect: [x, y, x + width, y + height], fills: maximised })
+        let rect = [x, y, x + width, y + height];
+        // (One that fills its monitor without being maximised is a game or a film.)
+        let stays = !maximised && monitors::recent().iter().any(|m| m.rect == rect);
+        (!minimised).then_some(Found { handle: w.hwnd, title: w.title, program: w.process, his: w.pid == std::process::id(), rect, fills: maximised, stays })
     }
 
-    pub fn under(at: Vec2) -> Option<Found> {
-        let there = |[l, t, r, b]: [i32; 4]| (l..r).contains(&(at.x as i32)) && (t..b).contains(&(at.y as i32));
-        win32::app_windows().into_iter().filter(|w| w.hwnd != crate::gui::hud_hwnd()).filter_map(found).find(|w| there(w.rect))
+    pub fn panes() -> Vec<Found> {
+        win32::app_windows().into_iter().filter(|w| w.hwnd != crate::gui::hud_hwnd()).filter_map(found).filter(|w| !w.his || !crate::own_windows::laid_over(&w.title)).collect()
+    }
+
+    pub fn in_use() -> Option<Found> {
+        let front = win32::foreground();
+        panes().into_iter().find(|w| w.handle == front)
     }
 
     pub fn called(name: &str) -> Result<Found, String> {

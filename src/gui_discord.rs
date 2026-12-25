@@ -103,8 +103,11 @@ fn body(ui: &mut Ui, tools: &ToolContext, rt: &Handle) {
         ui.end_row();
     });
     ui.add_space(6.0);
-    meter(ui, crate::tts::mirror_level());
-    ui.add_space(6.0);
+    // (On Linux his own stream goes into the call: no copy of it plays anywhere.)
+    if cfg!(not(target_os = "linux")) || target.is_some() {
+        meter(ui, crate::tts::mirror_level());
+        ui.add_space(6.0);
+    }
     if crate::holo_ui::key(ui, "TEST VOICE IN DISCORD").on_hover_text(format!("Says \"{}\" into the call and on your speaker", crate::discord_bridge::TEST_LINE)).clicked() {
         let tools = tools.clone();
         rt.spawn(async move {
@@ -118,8 +121,17 @@ fn body(ui: &mut Ui, tools: &ToolContext, rt: &Handle) {
         ui.add(egui::Label::new(RichText::new(format!("→ {last}")).font(crate::holo::font(Face::Mono, 11.0)).color(strip_ink())).wrap());
     }
     ui.add_space(6.0);
-    ui.label(RichText::new("TIP: Wave Link — add a spare channel (SFX / Aux), turn it up in the Chat Mix and pick it as the injection target.").font(crate::holo::font(Face::Body, 11.0)).color(strip_muted()));
-    ui.label(RichText::new("No Wave Link: route a virtual cable into the microphone Discord uses (e.g. Voicemeeter) and pick the cable's input here.").font(crate::holo::font(Face::Body, 11.0)).color(strip_muted()));
+    let tips: &[&str] = if cfg!(target_os = "linux") {
+        &["With no target picked, his voice goes straight into what Discord records, beside your microphone. Your own sound routing stays as it is."]
+    } else {
+        &[
+            "TIP: Wave Link — add a spare channel (SFX / Aux), turn it up in the Chat Mix and pick it as the injection target.",
+            "No Wave Link: route a virtual cable into the microphone Discord uses (e.g. Voicemeeter) and pick the cable's input here.",
+        ]
+    };
+    for tip in tips {
+        ui.label(RichText::new(*tip).font(crate::holo::font(Face::Body, 11.0)).color(strip_muted()));
+    }
     ui.ctx().request_repaint_after(Duration::from_millis(100));
 }
 

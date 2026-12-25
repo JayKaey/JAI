@@ -156,7 +156,7 @@ pub const CLOSE_FADE: Duration = Duration::from_millis(240);
 /// the corner ticks riding its edge, flickers once as it locks, the content resolves behind a
 /// scan line and one glow settles on the frame (`gui::WindowMotion`).
 /// (Fast first, settling softly: `holo_motion::ARRIVE`.)
-pub const OPEN_ANIM: Duration = Duration::from_millis(640);
+pub const OPEN_ANIM: Duration = Duration::from_millis(440);
 /// How long a block glides to where it was told to go ("move it to the middle").
 pub const GLIDE: Duration = Duration::from_millis(220);
 /// A frame later than this after the one before moves an entrance's start on by the wait: a

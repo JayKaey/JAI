@@ -6,7 +6,7 @@ use crate::holo::{self, a, lit, mix, Face, Light};
 use crate::holo_motion::{ease_out_cubic, ease_out_expo, phase};
 use crate::target_practice::{self as practice, End, Mark, Round, Target, TARGETS};
 use crate::{holo_frame, holo_kit, room_camera};
-use eframe::egui::{self, pos2, vec2, Align2, CursorIcon, Id, Painter, Pos2, Rect, Sense, Ui};
+use eframe::egui::{self, pos2, vec2, Align2, Id, Painter, Pos2, Rect, Sense, Ui};
 use std::f32::consts::TAU;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
@@ -101,15 +101,14 @@ fn body(ui: &mut Ui) {
         light.neon(&[field.center_bottom(), mark.at], false, 1. + 3. * k, lit(t.hot(), k), k);
         light.spark(mark.at, 16. * k + 4., lit(t.hot(), k));
     }
+    light.paint(&p);
     if let Some(at) = pointer {
-        ui.ctx().set_cursor_icon(CursorIcon::None);
         let on = up().any(|target| target.hit_by(field, at, now));
         let colour = if on { t.accent() } else { t.ink() };
-        light.ring(at, 12., 1.4, lit(colour, 0.9));
-        light.ticks(at, 16., 24., 0., TAU, 4, 1.4, lit(colour, 0.9));
-        light.spark(at, 2., lit(colour, 1.));
+        let colour = crate::interface::hex([colour.r(), colour.g(), colour.b()]);
+        let sight = format!(r#"<g fill="none" stroke="{colour}" stroke-width="1.6" stroke-opacity="0.95"><circle cx="26" cy="26" r="12"/><path d="M42 26h8M10 26h-8M26 42v8M26 10v-8"/></g><circle cx="26" cy="26" r="4.5" fill="{colour}" fill-opacity="0.22"/><circle cx="26" cy="26" r="1.8" fill="{colour}"/>"#);
+        crate::gui_pointer::show(&p, at, 52., sight);
     }
-    light.paint(&p);
     marks().for_each(|(mark, age)| said(&p, mark, age));
     if let Some(at) = first.as_ref().map(|first| first.at(field, now) + vec2(0., first.radius + 22.)) {
         holo::text(&p, at, Align2::CENTER_CENTER, Face::Label, if round.is_some() { "Shoot for another round" } else { "Shoot to begin" }, 9., t.ink());

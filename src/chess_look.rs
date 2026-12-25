@@ -359,7 +359,7 @@ fn own_piece(set: &Path, kind: Kind, white: bool, px: usize) -> Option<ColorImag
 }
 
 /// `drawing`, `size` by `size`, as a picture `px` pixels wide.
-fn painted(drawing: &str, size: f32, px: usize) -> ColorImage {
+pub(crate) fn painted(drawing: &str, size: f32, px: usize) -> ColorImage {
     let svg = format!(r#"<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {size} {size}" width="{size}" height="{size}">{drawing}</svg>"#);
     usvg::Tree::from_str(&svg, &usvg::Options::default()).map_or_else(|_| ColorImage::example(), |tree| rendered(&tree, size, px))
 }

@@ -10,6 +10,7 @@ use super::{
     aim::{Aim, Finger, Posture, Reach, Rings, Shown, Turn, View},
     gestures::{common, points, Act, Control, Deed, Lesson, Moves, Points, Seen, Step},
     grip::Grip,
+    guess::Guess,
     hands::{Hand, Sign, PALM},
     lock, that, Event, Look, Session,
 };
@@ -202,7 +203,7 @@ pub fn scaled(points: f32) {
 }
 
 /// Points of the picture in one of those the pointer is set by: KWin counts in its own.
-fn scale() -> f32 {
+pub(super) fn scale() -> f32 {
     if cfg!(windows) { 1. } else { f32::from_bits(SCALE.load(Ordering::Relaxed)).max(1.) }
 }
 
@@ -516,6 +517,11 @@ impl Remote {
 
     /// The hands of one picture, taken at `at`.
     pub fn see(&mut self, at: u64, look: &Look, hands: &[Hand], sir: Option<usize>, speaking: bool) {
+        // (He takes the mouse: it has the PC at once, until he raises his palm again.)
+        if self.control.held() && super::grip::mouse_moves() {
+            tracing::info!("[camera] Sir takes the mouse");
+            return self.let_go();
+        }
         let moves = moves();
         let [hand, other] = self.his(at, look, hands, sir);
         self.still.look(at, hands);
@@ -702,14 +708,19 @@ impl Ahead {
 
 /// What the hand does to the pointer and to windows. Everything else goes on to `slow`.
 fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender<Act>) {
-    let mut grip = Grip::default();
+    let (mut grip, mut guess) = (Grip::default(), Guess::default());
     let (mut way, mut steps, mut ahead) = (Vec2::ZERO, 0, Ahead::default());
     // (Where the pointer stands, once he put it there, and where the hand has it.)
     let (mut stands, mut hand): (Option<Vec2>, Vec2) = (None, Vec2::ZERO);
     let mut pushes = false;
     let mut held: Option<InHand> = None;
     loop {
-        let next = if steps == 0 { acts.recv().map_err(|_| RecvTimeoutError::Disconnected) } else { acts.recv_timeout(EVERY) };
+        let next = match steps {
+            // (What he holds still is going nowhere any more.)
+            0 if guess.waits() => acts.recv_timeout(EVERY * 20),
+            0 => acts.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            _ => acts.recv_timeout(EVERY),
+        };
         let act = match next {
             Ok(Act::Move(by)) => {
                 if stands.take().is_some() {
@@ -734,13 +745,18 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                 None
             }
             Ok(act) => {
-                // (Where it happens is where the hand is by now, no further.)
-                let over = std::mem::take(&mut ahead.by);
+                // (Where it happens is where the hand is by now, no further. What he lets go of
+                // stays where he sees it.)
+                let over = if act == Act::Drop { Vec2::ZERO } else { std::mem::take(&mut ahead.by) };
                 (way, steps) = (way - over, if over == Vec2::ZERO { steps.min(1) } else { 1 });
                 Some(act)
             }
             Err(RecvTimeoutError::Timeout) => None,
-            Err(RecvTimeoutError::Disconnected) => return,
+            Err(RecvTimeoutError::Disconnected) => {
+                guess.ends();
+                grip.rest();
+                return;
+            }
         };
         if steps > 0 {
             // (Whole points. What is left of one goes with the next way.)
@@ -750,11 +766,11 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                 Some(at) => {
                     *at += by;
                     that::went(Some(by / scale()));
-                    let at = that::beside_the_corner(*at / scale());
-                    Some(desk::point(at.x.into(), at.y.into()))
+                    Some(point_at(that::beside_the_corner(*at / scale())))
                 }
                 None => (by != Vec2::ZERO).then(|| {
                     let by = that::went(Some(by)).round();
+                    super::grip::goes(by);
                     desk::pointer(by.x.into(), by.y.into())
                 }),
             };
@@ -765,7 +781,13 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                 grip.moved();
             }
         }
-        let Some(act) = act else { continue };
+        let at = stands.map(|at| at / scale()).or_else(that::here);
+        let Some(act) = act else {
+            if let Some(at) = at {
+                guess.goes(at, grip.stands());
+            }
+            continue;
+        };
         let done = match &act {
             Act::Press(down) => desk::button(false, *down),
             Act::Scroll(notches) => desk::wheel((*notches).into()),
@@ -779,7 +801,10 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                     held = Some(view);
                     if *carry { desk::button(false, true) } else { Ok(()) }
                 }
-                _ => grip.take(*carry, *pointed),
+                _ => {
+                    let at = at.or_else(|| that::pointer().ok().filter(|_| *pointed));
+                    guess.takes(at, *pointed, *carry).map_or(Ok(()), |window| grip.take(&window, *carry, at))
+                }
             },
             Act::Size(by) => match &mut held {
                 Some(InHand { point, size: Some(was), .. }) => desk::wheel((-(by / std::mem::replace(was, *by)).ln() / (*point * NOTCH)).into()),
@@ -791,7 +816,10 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
             Act::Drop => {
                 *lock(&HOLDS) = None;
                 match held.take() {
-                    None => grip.let_go(),
+                    None => {
+                        grip.let_go(guess.lets_go(grip.stands()).as_ref());
+                        Ok(())
+                    }
                     Some(InHand { size: None, from, .. }) => desk::button(false, false).and_then(|_| {
                         // (However far he turned it, the next pinch finds it there again. It sees
                         // the button go up first, or it would turn back with the pointer.)
@@ -799,17 +827,21 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                         std::thread::sleep(Duration::from_millis(30));
                         that::went(None);
                         pushes = false;
-                        desk::point((from.x / scale()).into(), (from.y / scale()).into())
+                        point_at((from / scale()).to_vec2())
                     }),
                     Some(_) => Ok(()),
                 }
             }
             Act::Hold(on) => {
+                (stands, pushes) = (None, false);
                 if *on {
                     that::forget();
+                    grip.ready();
+                    guess.begins();
+                } else {
+                    guess.ends();
+                    grip.rest();
                 }
-                (stands, pushes) = (None, false);
-                grip.rest();
                 Ok(())
             }
             Act::Does(deed) if clicks(deed) => {
@@ -828,6 +860,12 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
             tracing::info!("[camera] Sir's hand asked for {act:?}: {e}");
         }
     }
+}
+
+/// Puts the pointer there, in the desktop's points.
+fn point_at(at: Vec2) -> Result<(), String> {
+    super::grip::puts(at);
+    desk::point(at.x.into(), at.y.into())
 }
 
 fn clicks(deed: &Deed) -> bool {

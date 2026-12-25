@@ -202,8 +202,9 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   late-night remark (off, 1, 2 or 3 am). "Quiet mode on" / "quiet mode off" is night mode by hand.
 - **Call mode** (Settings, Notices): while Discord, Zoom, Teams or a browser meeting records from
   the microphone he says nothing unasked; in any call his own load steps back (the Workshop
-  pauses, speech recognition runs at normal priority on four threads, the HUD draws at most 30
-  frames a second). He never changes another program's volume by himself. Linux reads
+  pauses, speech recognition runs at normal priority on four threads, and what of his windows you
+  are not using draws at most 30 frames a second). He never changes another program's volume by
+  himself. Linux reads
   PipeWire's recording streams through `pactl`, Windows the capture sessions.
 - **Mute or deafen me in Discord.** "Mute me in Discord" and "deafen me in Discord" ("schalte mich
   in Discord stumm", "mach mich in Discord taub") press Discord's own mute and deafen, once he is
@@ -2215,8 +2216,30 @@ the camera: at twenty centimetres it fills half the picture, and in the middle o
 nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three. A hand on its
 way down says nothing, though it closes to a fist as it goes.
 
+Your mouse comes first: move it, and the hand lets go at once. Raise your palm again to go on.
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
+
+### He guesses with you
+
+While you point, brackets close for a moment round the window he thinks you mean: the one most of
+what lies about your finger belongs to. A finger that slips over an edge takes no other window, and
+one that points a little beside a window still means it. While you carry a window, a frame shows
+where it will stand once you open your fingers:
+
+- Opened in a quick movement, they throw it: it flies to the next screen on that way.
+- At the side of a screen it takes that half, near a corner that quarter, at the top the whole
+  screen. An upright screen is halved into top and bottom.
+- A window that filled its screen fills the other one as well. Pulled loose, it has its own size
+  again.
+- Where the windows of a program usually stand he remembers, on this PC only. One you bring to that
+  screen goes there, if you throw it or come near the place.
+- Anywhere else it stays where you left it, wholly on one screen. Sides that nearly touch the edge or
+  another window meet it, also after you made the window larger or smaller, and one that nearly
+  fills the screen fills it.
+
+If he guessed wrong, take the window again right away: this time it stays exactly where you put it. “Guess where
+a window goes” on the page of the gestures switches this off.
 
 ### Holograms in your hand
 
@@ -2456,6 +2479,33 @@ Discord's documentation says that no other application can change it, and that D
 if he quits. Until he is linked, “mute me in Discord” mutes what Discord records from your
 microphone, as it does for any other program.
 
+## Your friends in a Discord call
+
+“Listen to my Discord call” (“Hör im Discord mit”) lets him hear the others, through what Discord
+plays: never your microphone, and only until you say “stop listening to the call” or he starts anew.
+“What did they just say?” then has an answer, and the strip at the bottom shows for a moment what he
+heard.
+
+A friend who says his name gets an answer, which you and the call both hear. “Hey Jay, …” is always
+for him. A bare “Jay, …” may be you, so it counts only for an order he knows or a question about the
+world, and so does what follows his name said alone.
+
+| A friend asks | He |
+|---|---|
+| The time, the weather of a town, a sum, a fact, a joke | tells them. |
+| For music, a video, an app, a website, a timer, louder or quieter | asks you: “That one needs your word, Sir. Shall I?” Only your own yes, into your own microphone, does it. |
+| For your messages, your calendar, where you are | tells them it stays between you and him. |
+| For anything else, such as shutting down the PC | tells them only you can ask for that. |
+
+What he says to you alone the call does not hear. “Talk to my friends” lets it hear everything he
+says, “be quiet in the call” lets him only listen, and “tell the guys in Discord that I'm late” says
+one thing into it.
+
+On Linux his voice goes straight into what Discord records, beside your microphone; your own sound
+routing stays as it is. On Windows it plays on a channel of Wave Link or a virtual cable that
+Discord's microphone hears; the Discord window in the board's Modules menu picks another.
+What he heard he keeps in memory for half an hour and never in a file, not in his log either.
+
 ## JAI's own Discord account
 
 JAI can have a Discord account of his own: a bot you create once.
@@ -2628,8 +2678,9 @@ on the core.
 
 Beside a game J.A.I. gives way without going quiet. Behind a fullscreen game his board draws a few
 frames a second at most and only the small orb moves, by itself; seen on another monitor he draws
-at most 30. While a game runs, talk near the microphone is first heard by the small Whisper model on
-the processor (`stt.rs`, the scout). Only what may be meant for him, a sentence with something like
+at most 30. While a game runs, talk near the microphone, and in a Discord call he listens to, is
+first heard by the small Whisper model on the processor (`stt.rs`, the scout), in standby too, where
+the others are not loaded at all. Only what may be meant for him, a sentence with something like
 his name in it or the answer to a question of his, goes to the large model on the graphics card, so
 orders are understood as well as without a game. A plain order the small model heard clearly, in which
 no name, title or number has to be told from another like it ("what time is it?", "pause", "cancel the

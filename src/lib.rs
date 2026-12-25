@@ -83,6 +83,8 @@ mod weather_history;
 mod shadow_memory;
 mod streamdeck_bridge;
 mod discord_bridge;
+#[cfg(target_os = "linux")]
+mod pipewire_graph;
 mod discord_bot;
 mod discord_rpc;
 mod discord_voice;
@@ -146,6 +148,7 @@ mod formula_sheet;
 mod guardian;
 mod gui;
 mod gui_light_pen;
+mod gui_pointer;
 mod gui_target_practice;
 mod hivemind_mesh;
 mod holo;
@@ -800,9 +803,12 @@ fn init_logging(log_file: &str) {
     // (A decode that was called off makes Whisper log "failed to decode" as an error: it is none.)
     let quiet_call_offs =
         tracing_subscriber::filter::dynamic_filter_fn(|meta, _| !(meta.target().starts_with("whisper_rs") && *meta.level() == tracing::Level::ERROR && stt::just_called_off()));
+    // (What the others in Sir's Discord call say is never written down, nor what he makes of it.)
+    let not_the_calls = tracing_subscriber::filter::dynamic_filter_fn(|_, _| !discord_bridge::unwritten());
     tracing_subscriber::registry()
         .with(filter)
         .with(quiet_call_offs)
+        .with(not_the_calls)
         .with(console_layer)
         .with(file_layer)
         .init();

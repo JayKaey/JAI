@@ -1350,7 +1350,7 @@ impl Host for AppHost {
     }
     fn transcribe(&self, pcm: Vec<f32>, voiced_ms: u32) -> BoxFuture<'static, Option<String>> {
         let stt = self.stt.clone();
-        Box::pin(async move { stt.transcribe(pcm, voiced_ms).await.ok().map(|t| t.text) })
+        Box::pin(async move { stt.transcribe_unwritten(pcm, voiced_ms).await.ok().map(|t| t.text) })
     }
     fn voice_tap(&self, sink: Option<mpsc::UnboundedSender<Audio>>) {
         crate::tts::set_voice_tap(sink.map(|tx| -> crate::tts::VoiceTap {
