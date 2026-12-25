@@ -1545,6 +1545,9 @@ pub enum Action {
     Distance { from: Option<String>, to: String },
     /// "What time is it in Tokyo?": the place shown, its clock read by its own time zone.
     Time(String),
+    /// "What time is it in New York when it's 5 am in Berlin?", "the time difference between
+    /// London and Tokyo": two clocks side by side ("here" is Sir's own).
+    TimeApart { place: String, from: String, at: Option<String> },
     /// "What's the weather there?": the place shown, its weather now, as its card reads it.
     Weather(String),
     /// "Remember this place as the cabin": the place shown (or the middle of the view) kept
@@ -1737,7 +1740,10 @@ pub fn parse_action(args: &Value) -> Result<Action, String> {
         "show_holo" | "holo" | "show_holographic" => Action::Holo,
         "show_place" | "fly_to" | "place" => Action::Place(place.ok_or("show_place needs a place to fly to")?),
         "show_distance" | "distance" | "measure" | "measure_distance" | "how_far" => Action::Distance { from: text("from"), to: text("to").or(place).ok_or("show_distance needs a place (to, and from unless it is his home)")? },
-        "show_time" | "local_time" | "time" | "time_in" => Action::Time(place.ok_or("show_time needs a place")?),
+        "show_time" | "local_time" | "time" | "time_in" => match (place.ok_or("show_time needs a place")?, text("from")) {
+            (place, Some(from)) => Action::TimeApart { place, from, at: text("at") },
+            (place, None) => Action::Time(place),
+        },
         "show_weather" | "weather_there" | "local_weather" => Action::Weather(place.unwrap_or_else(|| "here".into())),
         "save_place" | "remember_place" | "name_place" => Action::SavePlace(place.or(text("name")).ok_or("save_place needs the name to keep the place under")?),
         "forget_place" | "remove_place" | "delete_place" => Action::ForgetPlace(place.or(text("name")).ok_or("forget_place needs the saved place's name")?),
@@ -4653,6 +4659,7 @@ async fn act(action: Action, offline: bool) -> (String, String) {
         Action::Place(name) => show_place(&name, offline).await,
         Action::Distance { from, to } => measure(from, &to, offline).await,
         Action::Time(name) => local_time(&name, offline).await,
+        Action::TimeApart { place, from, at } => time_apart([&place, &from], at.as_deref(), offline).await,
         Action::Weather(name) => weather_there(&name, offline).await,
         Action::SavePlace(name) => save_place(&name),
         Action::ForgetPlace(name) => forget_place(&name),
@@ -4918,29 +4925,74 @@ async fn local_time(name: &str, offline: bool) -> (String, String) {
     }
 }
 
+/// Two places' clocks side by side, each by its own time zone; "here" is Sir's.
+async fn time_apart(names: [&str; 2], at: Option<&str>, offline: bool) -> (String, String) {
+    let mut clocks: [(String, i32); 2] = [("you".into(), Local::now().offset().local_minus_utc()), ("you".into(), Local::now().offset().local_minus_utc())];
+    for (name, clock) in names.iter().zip(&mut clocks) {
+        if *name != "here" {
+            let hit = match place_asked(name, offline).await {
+                Ok(hit) => hit,
+                Err(said) => return said,
+            };
+            let Some(weather) = (if offline { None } else { fetch_weather(hit.lat, hit.lon).await }) else {
+                return ("The time zone could not be read.".into(), "I can't reach the time zones right now, Sir.".into());
+            };
+            *clock = (hit.spoken(), weather.offset_secs);
+        }
+    }
+    let [there, here] = clocks;
+    let shown = format!("{}: {}. {}: {}.", there.0, utc_offset_label(there.1), here.0, utc_offset_label(here.1)).replace("you:", "Here:");
+    (shown, clocks_apart((&there.0, there.1), (&here.0, here.1), at.and_then(|at| chrono::NaiveTime::parse_from_str(at, "%H:%M").ok())))
+}
+
+/// "Tokyo is 8 hours ahead of London, Sir.", or what it is there when it is `at` here. A place
+/// called "you" is Sir's own.
+pub fn clocks_apart(there: (&str, i32), here: (&str, i32), at: Option<chrono::NaiveTime>) -> String {
+    let named = |name: &str| if name == "you" { "here".to_string() } else { format!("in {name}") };
+    if let Some(at) = at {
+        let (then, days) = at.overflowing_add_signed(chrono::Duration::seconds((there.1 - here.1).into()));
+        let day = match days {
+            0 => "",
+            days if days < 0 => " the day before",
+            _ => " the next day",
+        };
+        return format!("When it's {} {}, it's {}{day} {}, Sir.", at.format("%H:%M"), named(here.0), then.format("%H:%M"), named(there.0));
+    }
+    // (He himself is never the one that is ahead: "London is an hour behind you".)
+    let (there, here) = if there.0 == "you" { (here, there) } else { (there, here) };
+    match there.1 - here.1 {
+        0 if here.0 == "you" => format!("{} has the same time as here, Sir.", there.0),
+        0 => format!("{} and {} have the same time, Sir.", there.0, here.0),
+        apart => format!("{} is {} {} {}, Sir.", there.0, span_said(apart), if apart > 0 { "ahead of" } else { "behind" }, here.0),
+    }
+}
+
 /// "It's 03:12 on Friday in Tokyo, Sir: 8 hours ahead of you." `offset` is the place's
 /// UTC offset in seconds, `mine` Sir's.
 pub fn clock_there(now: DateTime<Utc>, offset: i32, mine: i32, place: &str) -> String {
     let at = |secs: i32| now.naive_utc() + chrono::Duration::seconds(secs.into());
     let (there, here) = (at(offset), at(mine));
     let day = if there.date() == here.date() { String::new() } else { format!(" on {}", there.format("%A")) };
-    let apart = offset - mine;
+    let apart = match offset - mine {
+        0 => "the same as here".to_string(),
+        a if a > 0 => format!("{} ahead of you", span_said(a)),
+        a => format!("{} behind you", span_said(a)),
+    };
+    format!("It's {}{day} in {place}, Sir: {apart}.", crate::briefing::spoken_clock(there.time()))
+}
+
+/// So many seconds between two clocks, as said: "8 hours", "an hour and a half".
+fn span_said(apart: i32) -> String {
     let (h, m) = (apart.abs() / 3600, apart.abs() % 3600 / 60);
     let hours = if h == 1 { "an hour".to_string() } else { format!("{h} hours") };
-    let span = match (h, m) {
+    match (h, m) {
         (_, 0) => hours,
         (0, 30) => "half an hour".into(),
         (1, 30) => "an hour and a half".into(),
         (h, 30) => format!("{h} and a half hours"),
         (0, m) => format!("{m} minutes"),
         (_, m) => format!("{hours} and {m} minutes"),
-    };
-    let apart = match apart {
-        0 => "the same as here".to_string(),
-        a if a > 0 => format!("{span} ahead of you"),
-        _ => format!("{span} behind you"),
-    };
-    format!("It's {}{day} in {place}, Sir: {apart}.", crate::briefing::spoken_clock(there.time()))
+    }
 }
 
 /// "What's the weather there?": the place the map shows (or one named), its weather now, as its
@@ -6450,6 +6502,11 @@ mod tests {
         assert_eq!(clock_there(thursday, 9 * 3600, 3600, "Tokyo"), "It's 3:12 on Friday in Tokyo, Sir: 8 hours ahead of you.");
         assert_eq!(clock_there(thursday, -5 * 3600, 3600, "New York"), "It's 13:12 in New York, Sir: 6 hours behind you.");
         assert_eq!(clock_there(thursday, 19_800, 3600, "India"), "It's 23:42 in India, Sir: 4 and a half hours ahead of you.");
+        let nine = chrono::NaiveTime::from_hms_opt(9, 0, 0);
+        assert_eq!(clocks_apart(("Tokyo", 9 * 3600), ("London", 0), None), "Tokyo is 9 hours ahead of London, Sir.");
+        assert_eq!(clocks_apart(("you", 3600), ("London", 0), None), "London is an hour behind you, Sir.");
+        assert_eq!(clocks_apart(("New York", -5 * 3600), ("you", 3600), nine), "When it's 09:00 here, it's 03:00 in New York, Sir.");
+        assert_eq!(clocks_apart(("Tokyo", 9 * 3600), ("New York", -5 * 3600), chrono::NaiveTime::from_hms_opt(20, 0, 0)), "When it's 20:00 in New York, it's 10:00 the next day in Tokyo, Sir.");
         assert_eq!(clock_there(thursday, 2 * 3600, 3600, "Athens"), "It's 20:12 in Athens, Sir: an hour ahead of you.");
         assert_eq!(clock_there(thursday, 3600, 3600, "Paris"), "It's 19:12 in Paris, Sir: the same as here.");
         assert_eq!(clock_there(thursday, 3600, 7 * 3600 + 1800, "Paris"), "It's 19:12 on Thursday in Paris, Sir: 6 and a half hours behind you.");

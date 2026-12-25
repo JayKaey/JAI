@@ -68,6 +68,8 @@ pub enum When {
     /// half past six"), so the morning's or the evening's, whichever comes first. `tomorrow`:
     /// said for tomorrow.
     At { hour: u32, minute: u32, either: bool, tomorrow: bool },
+    /// At this time of a day that was named ("on Sunday at eight", "am 31. Dezember um 20 Uhr").
+    On { day: chrono::NaiveDate, hour: u32, minute: u32 },
 }
 
 /// Whose words a clause is in, where they say ("in einer Minute", "at 7 pm"); digits and
@@ -102,12 +104,16 @@ static SPAN: LazyLock<Regex> = LazyLock::new(|| {
         r"^in (?:(?P<half>half an hour|a half hour|einer halben stunde)|(?P<quarter>a quarter of an hour|a quarter hour|einer viertelstunde|einer viertel stunde)|(?P<three>three quarters of an hour|einer dreiviertelstunde)|(?P<onehalf>anderthalb|eineinhalb) (?P<u0>stunden|minuten)|(?P<nh>{NUMBER}) and a half (?P<uh>minutes|hours)|(?P<ne>zwei|drei|vier|fünf)einhalb (?P<ue>stunden|minuten)|(?P<n>{NUMBER}) (?P<u>{UNIT})(?: (?:and|und) (?:(?P<ahalf>a half)|(?P<n2>{NUMBER}) (?P<u2>seconds?|secs?|minutes?|mins?|sekunden?|minuten?)))?)$"
     ))
 });
+/// A day that is named: "on Sunday", "next Monday evening", "on December 31st", "am Sonntag".
+const NAMED_EN: &str = "(?:on |this |next )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)(?: morning| afternoon| evening| night)?|on (?:the )?[0-9]{1,2}(?:st|nd|rd|th)?(?: of)? (?:january|february|march|april|may|june|july|august|september|october|november|december)|on (?:january|february|march|april|may|june|july|august|september|october|november|december) [0-9]{1,2}(?:st|nd|rd|th)?(?: [0-9]{4})?|on the [0-9]{1,2}(?:st|nd|rd|th)";
+const NAMED_DE: &str = "(?:am |diesen |nächsten |kommenden )?(?:montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)(?: ?(?:morgen|früh|mittag|nachmittag|abend))?|am [0-9]{1,2} (?:januar|februar|märz|april|mai|juni|juli|august|september|oktober|november|dezember)|am (?:january|february|march|april|may|june|july|august|september|october|november|december) [0-9]{1,2}(?:st|nd|rd|th)?(?: [0-9]{4})?";
+
 /// "at 18:30", "at 7 pm", "at half past six", "at quarter to seven", "at six thirty", "at
 /// noon", "tonight at 8", "at 8 tonight", "tomorrow at 7".
 static AT_EN: LazyLock<Regex> = LazyLock::new(|| {
     const DAY: &str = "tonight|this evening|this afternoon|this morning|today|tomorrow morning|tomorrow evening|tomorrow afternoon|tomorrow";
     re(&format!(
-        r"^(?:(?P<day>{DAY}) )?at (?:(?P<named>noon|midday|midnight)|(?P<frac>half past|a quarter past|quarter past|a quarter to|quarter to|five past|ten past|twenty past|twenty five past|five to|ten to|twenty to|twenty five to) (?P<fh>\d{{1,2}}|{HOURS_EN})|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}})| (?P<m2>\d{{2}}))?|(?P<hw>{HOURS_EN})(?: (?P<mw>thirty|fifteen|forty five|ten|twenty|fifty|oh five))?)(?: ?(?P<ampm>am|pm|oclock))?(?: (?P<day2>{DAY}|in the morning|in the evening|in the afternoon))?$"
+        r"^(?:(?P<day>{DAY}|(?P<on>{NAMED_EN})) )?at (?:(?P<named>noon|midday|midnight)|(?P<frac>half past|a quarter past|quarter past|a quarter to|quarter to|five past|ten past|twenty past|twenty five past|five to|ten to|twenty to|twenty five to) (?P<fh>\d{{1,2}}|{HOURS_EN})|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}})| (?P<m2>\d{{2}}))?|(?P<hw>{HOURS_EN})(?: (?P<mw>thirty|fifteen|forty five|ten|twenty|fifty|oh five))?)(?: ?(?P<ampm>am|pm|oclock))?(?: (?P<day2>{DAY}|(?P<on2>{NAMED_EN})|in the morning|in the evening|in the afternoon))?$"
     ))
 });
 /// "um 18:30", "um 18 Uhr 30", "um halb sieben", "um viertel nach sechs", "heute Abend um 8",
@@ -115,7 +121,7 @@ static AT_EN: LazyLock<Regex> = LazyLock::new(|| {
 static AT_DE: LazyLock<Regex> = LazyLock::new(|| {
     const DAY: &str = "heute abend|heute nacht|heute nachmittag|heute morgen|heute früh|heute mittag|heute|morgen früh|morgen abend|morgen nachmittag|morgen mittag|morgen";
     re(&format!(
-        r"^(?:(?P<day>{DAY}) )?um (?:(?P<named>mitternacht)|(?P<frac>halb|viertel nach|viertel vor|fünf nach|zehn nach|zwanzig nach|fünf vor|zehn vor|zwanzig vor) (?P<fh>\d{{1,2}}|{HOURS_DE})|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?(?: uhr(?: (?P<m2>\d{{1,2}}))?)?|(?P<hw>{HOURS_DE})(?: uhr(?: (?P<mw>dreißig|fünfzehn|fünfundvierzig|zehn|zwanzig|fünf))?)?)(?: (?P<day2>{DAY}|abends|nachmittags|morgens|früh|mittags))?$"
+        r"^(?:(?P<day>{DAY}|(?P<on>{NAMED_DE})) )?um (?:(?P<named>mitternacht)|(?P<frac>halb|viertel nach|viertel vor|fünf nach|zehn nach|zwanzig nach|fünf vor|zehn vor|zwanzig vor) (?P<fh>\d{{1,2}}|{HOURS_DE})|(?P<h>\d{{1,2}})(?:[:.](?P<m>\d{{2}}))?(?: uhr(?: (?P<m2>\d{{1,2}}))?)?|(?P<hw>{HOURS_DE})(?: uhr(?: (?P<mw>dreißig|fünfzehn|fünfundvierzig|zehn|zwanzig|fünf))?)?)(?: (?P<day2>{DAY}|(?P<on2>{NAMED_DE})|abends|nachmittags|morgens|früh|mittags))?$"
     ))
 });
 
@@ -218,7 +224,7 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
     let days = [of("day").unwrap_or(""), of("day2").unwrap_or("")];
     let says = |words: &[&str]| days.iter().any(|day| day.split(' ').any(|d| words.contains(&d)));
     let tomorrow = days.iter().any(|day| day.starts_with("tomorrow") || *day == "morgen" || day.starts_with("morgen "));
-    let evening = says(&["tonight", "evening", "afternoon", "abend", "nachmittag", "nacht", "abends", "nachmittags"]) || of("ampm") == Some("pm");
+    let evening = says(&["tonight", "evening", "afternoon", "night", "abend", "nachmittag", "nacht", "abends", "nachmittags"]) || of("ampm") == Some("pm") || days.iter().any(|day| day.ends_with("abend") && !day.ends_with("sonnabend") || day.ends_with("nachmittag"));
     let morning = says(&["morning", "früh", "morgens"]) || days.contains(&"heute morgen") || of("ampm") == Some("am");
     let midday = says(&["mittag", "mittags"]);
     // The hour and the minute as they were said, on whichever clock.
@@ -267,8 +273,25 @@ fn when_of(words: &str) -> Option<(When, Tongue)> {
     // Said without its half of the day: the next time the clock shows it. For tomorrow that
     // would be anybody's guess; it is taken as it is written, the morning's.
     let either = face && !evening && !morning && !midday && !tomorrow;
+    let tongue = if german { Tongue::German } else { Tongue::English };
+    let named = of("on").or(of("on2"));
+    // (At one to five on another day nobody means the night.)
+    if face && !evening && !morning && !midday && !small_hours && (tomorrow || named.is_some()) && hour <= 5 {
+        hour += 12;
+    }
+    if let Some(named) = named {
+        let now = Local::now().naive_local();
+        // ("Montagabend" is Monday, "Sonnabend" is a day.)
+        let named = ["morgen", "früh", "nachmittag", "mittag", "abend"].iter().filter(|_| !named.ends_with("sonnabend")).find_map(|part| named.strip_suffix(part)).unwrap_or(named).trim();
+        let (hour, minute) = (hour.clamp(0, 23) as u32, minute as u32);
+        let day = crate::pim::parse_day(named, now.date())?;
+        // (A Friday's time that is over, said on that Friday, is the next one's; a date's is over.)
+        let weekday = named.split(' ').any(|word| word.len() >= 6 && crate::pim::weekday_named(word).is_some());
+        let over = weekday && day == now.date() && NaiveTime::from_hms_opt(hour, minute, 0)? <= now.time();
+        return Some((When::On { day: if over { day + Span::days(7) } else { day }, hour, minute }, tongue));
+    }
     let when = When::At { hour: hour.clamp(0, 23) as u32, minute: minute as u32, either, tomorrow };
-    Some((when, if german { Tongue::German } else { Tongue::English }))
+    Some((when, tongue))
 }
 
 impl When {
@@ -288,6 +311,7 @@ impl When {
                     })
                     .min()
             }
+            When::On { day, hour, minute } => Local.from_local_datetime(&day.and_hms_opt(hour, minute, 0)?).earliest().filter(|due| *due > now),
         }
     }
 
@@ -295,7 +319,7 @@ impl When {
     pub fn told(self, now: DateTime<Local>) -> Option<String> {
         Some(match self {
             When::In(secs) => format!("in {}", span_words(secs)),
-            When::At { .. } => format!("at {}", clock(self.due(now)?, now)),
+            When::At { .. } | When::On { .. } => format!("at {}", clock(self.due(now)?, now)),
         })
     }
 
@@ -303,6 +327,7 @@ impl When {
         match self {
             When::In(secs) => json!({"action": "set", "order": order, "in_s": secs}),
             When::At { hour, minute, either, tomorrow } => json!({"action": "set", "order": order, "at": format!("{hour:02}:{minute:02}"), "either": either, "tomorrow": tomorrow}),
+            When::On { day, hour, minute } => json!({"action": "set", "order": order, "at": format!("{hour:02}:{minute:02}"), "day": day.to_string()}),
         }
     }
 
@@ -312,6 +337,9 @@ impl When {
         }
         let (hour, minute) = args["at"].as_str()?.split_once(':')?;
         let (hour, minute): (u32, u32) = (hour.parse().ok()?, minute.parse().ok()?);
+        if let Some(day) = args["day"].as_str() {
+            return Some(When::On { day: crate::pim::parse_day(day, Local::now().date_naive())?, hour, minute });
+        }
         (hour < 24 && minute < 60).then_some(When::At { hour, minute, either: args["either"] == true, tomorrow: args["tomorrow"] == true })
     }
 }
@@ -330,7 +358,10 @@ fn toks(text: &str) -> Vec<Tok<'_>> {
 }
 
 /// Words a clause may begin with.
-const BEGINS: &[&str] = &["in", "at", "um", "after", "nach", "tonight", "today", "tomorrow", "this", "heute", "morgen"];
+const BEGINS: &[&str] = &[
+    "in", "at", "um", "after", "nach", "tonight", "today", "tomorrow", "this", "heute", "morgen", "on", "next", "am", "nächsten", "kommenden", "diesen",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag",
+];
 /// What may stand before the order and is no part of it, and what may follow it.
 const ADDRESS: &[&str] = &["jai", "jay", "hey", "ok", "okay", "please", "bitte", "and", "und", "then", "dann", "so", "also", "now"];
 const COURTESY: &[&str] = &["please", "bitte", "sir", "jai", "jay", "thanks", "danke"];
@@ -412,10 +443,81 @@ pub fn clause(text: &str) -> Option<Clause> {
     let [(from, to, when, leads)] = found.as_slice() else { return None };
     let (from, to, when, leads) = (*from, *to, *when, *leads);
     let rest = rest_of(&all, from, to, first, last);
-    if rest.is_empty() || clause_in(&rest) {
+    let again = from > 0 && matches!(all[from - 1].plain.as_str(), "every" | "each" | "jeden" | "jede" | "jedes" | "last" | "first" | "second" | "third" | "other" | "letzten" | "ersten");
+    if rest.is_empty() || clause_in(&rest) || again || other_day(&rest, leads) {
         return None;
     }
     Some(Clause { when, rest, words: crate::ear::words(&joined(from, to)), leads })
+}
+
+/// A day left standing beside the time, which the clause did not take: "every Monday at 8" is a
+/// rule's (`kit_notes`), "on the last Friday of May at 8" is no day he can tell. Never today's.
+fn other_day(rest: &str, leads: bool) -> bool {
+    const DAYS: &str = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:mon|diens|donners|frei|sams|sonn)tags?|mittwochs?";
+    // (A figure alone is no day: "open Discord on monitor 2 at eight".)
+    const MONTHS: &str = "january|february|march|april|may|june|july|august|(?:septem|octo|okto|novem|decem|dezem)ber|januar|februar|märz|mai|juni|juli";
+    static REPEATS: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)\b(?:every|each|jeden|jede|jedes)\s+(?:single\s+|other\s+|second\s+|zweiten\s+)?(?:day|morning|noon|afternoon|evening|night|week|weekday|weekend|month|tag|morgen|abend|nacht|woche|werktag|{DAYS})\b|\b(?:täglich|werktags|(?:on\s+)?weekdays|(?:on\s+)?weekends)\b|^(?:daily|nightly)\b|\b(?:daily|nightly)$")));
+    static LAST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)\b(?:on|am|next|this|nächsten|kommenden)\s+(?:the\s+)?(?:\S+\s+){{0,3}}?(?:{DAYS}|[0-9]{{1,2}}(?:st|nd|rd|th|\.)|(?:{MONTHS})(?:\s+[0-9]{{1,2}})?)$")));
+    static FIRST: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^(?:(?:on|am)\s+)?(?:{DAYS})\b")));
+    REPEATS.is_match(rest) || if leads { FIRST.is_match(rest) } else { LAST.is_match(rest) }
+}
+
+/// An order for a day, or for later, whose hour he did not say ("open Discord tomorrow morning",
+/// "shut down the PC tonight", "play music every Monday", "spiel morgen Musik"): the question for
+/// it, which his answer completes (`missing`). None: it is no such order, or it is understood as
+/// it stands ("add a party on Friday", "show me the weather tomorrow").
+pub(crate) fn hourless(text: &str) -> Option<Value> {
+    const EN: &str = "tonight|this (?:afternoon|evening)|tomorrow(?: morning| afternoon| evening| night)?|every (?:day|morning|afternoon|evening|night|weekday|weekend|monday|tuesday|wednesday|thursday|friday|saturday|sunday)";
+    const DE: &str = "heute (?:nachmittag|abend|nacht)|morgen(?: früh| vormittag| nachmittag| abend)?|jeden (?:tag|morgen|abend|werktag|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)";
+    // (How it is said, and how with its hour: a "{}" stands for that.)
+    static SHAPES: LazyLock<[(Regex, &[&str]); 6]> = LazyLock::new(|| {
+        [
+            (re(r"(?i)^(?P<order>.+?),? (?P<day>later(?: on| today| tonight)?|später)$"), &["<order> {}", "<order> in {}", "<order> at {}"]),
+            (re(&format!("(?i)^(?P<order>.+?),? (?P<day>{NAMED_EN}|{EN})$")), &["<order> <day> {}", "<order> <day> at {}"]),
+            (re(&format!("(?i)^(?P<day>{NAMED_EN}|{EN}),? (?P<order>.+)$")), &["<day> {} <order>", "<day> at {} <order>"]),
+            (re(&format!("(?i)^(?P<order>.+?),? (?P<day>{NAMED_DE}|{DE})$")), &["<order> <day> {}", "<order> <day> um {}"]),
+            (re(&format!("(?i)^(?P<verb>[a-zäöüß]+) (?P<day>{NAMED_DE}|{DE}) (?P<order>.+)$")), &["<verb> <day> {} <order>", "<verb> <day> um {} <order>"]),
+            (re(&format!("(?i)^(?P<day>{NAMED_DE}|{DE}) (?P<order>.+)$")), &["<day> {} <order>", "<day> um {} <order>"]),
+        ]
+    });
+    static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:\w+day|\w+tag|mittwoch|sonnabend)\b"));
+    static AROUND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:hey |ok |okay )?jai[,\s]+|please |bitte )+|[\s,]+(?:please|bitte|jai|sir|thanks|thank you|danke)$|[\s.!]+$"));
+    if asking() || crate::brain::rewording() || crate::intents::only_asks(text) {
+        return None;
+    }
+    // ("Am 31. Dezember": the dot is no sentence's end.)
+    let said = AROUND.replace_all(text.trim(), "").replace(". ", " ");
+    SHAPES.iter().enumerate().find_map(|(shape, (pattern, ways))| {
+        let c = pattern.captures(&said)?;
+        let part = |name: &str| c.name(name).map_or("", |part| part.as_str()).trim();
+        let (day, bare) = (part("day"), format!("{} {}", part("verb"), part("order")));
+        let bare = bare.trim();
+        // (A bare weekday may be a song's, "Blue Monday"; a verb alone is no order, "play tomorrow"; and
+        // "every day at 7:30 open my calendar" has its hour.)
+        if WEEKDAY.is_match(day) || !bare.contains(' ') || clause_in(bare) {
+            return None;
+        }
+        let full = |way: &str| way.replace("<verb>", part("verb")).replace("<day>", day).replace("<order>", part("order"));
+        let probe = full(ways[1]).replace("{}", if shape == 0 { "8 minutes" } else { "8" });
+        let power = crate::system_power::request(&probe).is_some_and(|(_, ahead)| ahead.is_some());
+        let tool = if power || order(&probe).is_some_and(|args| args["action"] == "set") {
+            TOOL
+        } else if crate::kit_notes::rule_command(&crate::intents::normalize_phrase(&probe)).is_some_and(|args| args["action"] == "add") {
+            "whenever_rule"
+        } else {
+            return None;
+        };
+        ASKING.with(|asking| asking.set(true));
+        // (What nobody reads but as a song's name may be one that is called so.)
+        let whole = !power && (understood_whole(&said, bare, &crate::ear::words(day)) || matches!(reading(bare), Reading::Call(tool, args) if tool == "control_music" && args["song_name"].is_string()));
+        ASKING.with(|asking| asking.set(false));
+        let question = match shape {
+            0 => "When, Sir?".to_string(),
+            1 | 2 => format!("At what time {}{}, Sir?", day[..1].to_lowercase(), &day[1..]),
+            _ => "At what time, Sir?".to_string(),
+        };
+        (!whole).then(|| json!({"action": "ask", "question": question, "orders": ways.iter().map(|way| full(way)).collect::<Vec<_>>(), "tool": tool}))
+    })
 }
 
 /// The order as it was said: without the clause (words `from..to`), the address in front and
@@ -428,6 +530,14 @@ fn rest_of(all: &[Tok<'_>], from: usize, to: usize, first: usize, last: usize) -
 /// How long a span said with "for" lasts ("for an hour", "für eine halbe Stunde"), in its tongue.
 fn span_of(words: &str) -> Option<(i64, Tongue)> {
     let rest = words.strip_prefix("for ").or_else(|| words.strip_prefix("für "))?;
+    // ("For the next hour", "für die nächsten zehn Minuten".)
+    let rest = match ["the next ", "the coming ", "die nächsten ", "die nächste "].iter().find_map(|next| rest.strip_prefix(next)) {
+        Some("hour") => "an hour",
+        Some("half hour") => "half an hour",
+        Some("stunde") => "einer stunde",
+        Some(span) => span,
+        None => rest,
+    };
     // ("Für eine halbe Stunde" is what "in einer halben Stunde" says after "in".)
     let rest = format!(" {rest} ").replace(" eine halbe ", " einer halben ").replace(" eine viertelstunde ", " einer viertelstunde ").replace(" eine dreiviertelstunde ", " einer dreiviertelstunde ");
     match when_of(&format!("in {}", rest.trim()))? {
@@ -649,6 +759,7 @@ const NAMES: &[(&str, &[&str])] = &[
     ("move_window_to_monitor", &["app_or_window_name"]),
     ("place_application_window", &["app_name"]),
     ("control_audio_mixer", &["app", "apps", "name"]),
+    ("smart_home", &["target"]),
     ("hud_board", &["target"]),
     ("arrange_jai_window", &["target", "other"]),
     ("remove_widget", &["id"]),
@@ -666,15 +777,17 @@ const NAMES: &[(&str, &[&str])] = &[
 /// Whether a name among `args` holds the clause's words ("music in one minute").
 fn swallowed(tool: &str, args: &Value, clause: &[String]) -> bool {
     let Some((_, keys)) = NAMES.iter().find(|(name, _)| *name == tool) else { return false };
+    // ("Mach um 22 Uhr die Musik aus" is read as "22 Uhr die Musik", closed, and "öffne Discord morgen
+    // früh um 8" as "discord morgen früh 8": their "um" went to the verb.)
+    let kept = |words: &[String]| words.iter().filter(|word| !matches!(word.as_str(), "um" | "at" | "in")).cloned().collect::<Vec<_>>();
+    let clause = kept(clause);
     if clause.is_empty() {
         return false;
     }
     let holds = |value: &str| {
-        let words = crate::ear::words(value);
-        // ("Mach um 22 Uhr die Musik aus" is read as "22 Uhr die Musik", closed: its "um" went to the verb.)
-        let begins = clause.len() > 1 && words.len() >= clause.len() && words.starts_with(&clause[1..]);
+        let words = kept(&crate::ear::words(value));
         // (A song of his that is really called that is what he asked for.)
-        (begins || words.windows(clause.len()).any(|window| window == clause)) && !(tool == "control_music" && crate::music::quick_lookup(value).is_some())
+        words.windows(clause.len()).any(|window| window == clause) && !(tool == "control_music" && crate::music::quick_lookup(value).is_some())
     };
     keys.iter().any(|key| match &args[*key] {
         Value::String(value) => holds(value),
@@ -721,7 +834,7 @@ pub fn order(text: &str) -> Option<Value> {
     } else if let Some(found) = clause(text) {
         Some(decide(text, &found))
     } else {
-        span_clause(text).map(|found| decide_span(text, &found))
+        span_clause(text).map(|found| decide_span(text, &found)).or_else(|| quiet_until(text).map(Some))
     };
     ASKING.with(|asking| asking.set(false));
     let decided = decided?;
@@ -740,10 +853,11 @@ fn decide(text: &str, found: &Clause) -> Option<Value> {
     let rest = found.rest.as_str();
     // A time in a personal update belongs to the speaker. "I'll be back in
     // half an hour" never asks for a media pause half an hour from now.
-    let order = |tool: &str| !matches!(tool, TOOL | crate::situations::TOOL);
-    // A plain question never changes anything, and the PC's power has its own dialogue, with
+    let order = |tool: &str| !matches!(tool, TOOL | crate::situations::TOOL | crate::missing::TOOL);
+    // A plain question never changes anything, what he only tells is no order ("I have a dentist
+    // appointment on Friday at three"), and the PC's power has its own dialogue, with
     // its double check ("shut down my PC in ten minutes" is asked about now, as it always was).
-    if crate::intents::only_asks(text) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
+    if crate::intents::only_asks(text) || crate::compound_planner::clauses(text).iter().all(|(clause, _)| crate::intents::only_tells(clause)) || crate::system_power::power_request(text).is_some() || crate::system_power::power_request(rest).is_some() {
         return None;
     }
     let ctx = crate::intent_engine::ReflexContext::live();
@@ -785,11 +899,27 @@ fn decide_span(text: &str, found: &Clause) -> Option<Value> {
     if crate::intents::only_asks(text) || crate::compound_planner::clauses(&found.rest).len() >= 2 {
         return None;
     }
-    let Reading::Call(tool, args) = reading(&found.rest) else { return None };
-    if tool == TOOL || !crate::undo::has_way_back(&tool, &args) || understood_whole(text, &found.rest, &found.words) {
+    let rest = if HUSH.is_match(found.rest.trim()) { "mute yourself" } else { found.rest.as_str() };
+    let Reading::Call(tool, args) = reading(rest) else { return None };
+    if tool == TOOL || !crate::undo::has_way_back(&tool, &args) || rest == found.rest && understood_whole(text, rest, &found.words) {
         return None;
     }
-    Some(json!({"action": "for", "order": found.rest, "for_s": secs}))
+    Some(json!({"action": "for", "order": rest, "for_s": secs}))
+}
+
+/// "Be quiet", "don't talk": his voice is off as long as he says ("for an hour", "until six").
+static HUSH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:please |bitte )?(?:(?:be|stay|keep|remain) (?:quiet|silent)|shut up|(?:do not|don['’]?t) (?:talk|speak|say (?:anything|a word)|make (?:a|any) (?:sound|noise)s?)|stop (?:talking|speaking)|sei (?:still|leise|ruhig)|sprich nicht|sag nichts)[.!]?$"));
+
+/// "Be quiet until six", "don't talk until tomorrow".
+fn quiet_until(text: &str) -> Option<Value> {
+    static UNTIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[\s,]+)?(?P<hush>.+?)\s+(?:until|till|bis)\s+(?P<end>.+?)[\s.!]*$"));
+    let c = UNTIL.captures(text.trim()).filter(|c| HUSH.is_match(c["hush"].trim()))?;
+    let now = chrono::Local::now().naive_local();
+    let (end, timed) = crate::pim::parse_datetime(&crate::listening_lock::hours_in_figures(&format!("at {}", &c["end"])), now)?;
+    // ("Until tomorrow": till seven in the morning. "Until five", said at six: the next five.)
+    let hours: &[i64] = if !timed { &[7] } else if c["end"].contains("morning") { &[0, 24] } else { &[0, 12, 24] };
+    let secs = hours.iter().map(|hours| (end - now).num_seconds() + hours * 3600).find(|secs| *secs > 60)?;
+    (secs <= 36 * 3600).then(|| json!({"action": "for", "order": "mute yourself", "for_s": secs}))
 }
 
 /// What a sentence asks of the orders that wait, as the arguments of `scheduled_order`: one
@@ -798,7 +928,7 @@ fn decide_span(text: &str, found: &Clause) -> Option<Value> {
 /// `fast_before_the_parser`): "what is scheduled" would otherwise be the calendar's, "cancel
 /// that" the conversation's.
 pub fn route(text: &str) -> Option<Value> {
-    order(text).or_else(|| cancel_just_made(text)).or_else(|| command(&crate::intents::normalize_phrase(text)))
+    order(text).or_else(|| hourless(text)).or_else(|| cancel_just_made(text)).or_else(|| command(&crate::intents::normalize_phrase(text)))
 }
 
 /// "Cancel that", "never mind", "vergiss es" right after an order was put off: that order is
@@ -919,6 +1049,14 @@ struct Waiting {
     /// Orders whose moment has come (`happened`), and whether it was a song's end: then
     /// nothing is said before they are carried out.
     now: Vec<(String, bool)>,
+}
+
+/// The order for a time he put off last, while it waits: its key, its words and when it is due.
+pub fn last_set() -> Option<(String, String, DateTime<Local>)> {
+    waiting(|w| {
+        let (key, _) = w.last_set.as_ref()?;
+        w.planned.iter().find(|p| p.key == *key && p.once.is_none() && p.back.is_none()).map(|p| (p.key.clone(), p.order.clone(), p.due))
+    })
 }
 
 #[cfg(not(test))]
@@ -1121,12 +1259,14 @@ fn span_words(secs: i64) -> String {
     }
 }
 
-/// "18:30", "18:30 tomorrow", "07:00 on Friday": a time of day as it is told from `now`.
+/// "18:30", "18:30 tomorrow", "07:00 on Friday", "20:00 on the 31st of December": a time of day as
+/// it is told from `now`.
 pub(crate) fn clock(due: DateTime<Local>, now: DateTime<Local>) -> String {
     match (due.date_naive() - now.date_naive()).num_days() {
         0 => due.format("%H:%M").to_string(),
         1 => format!("{} tomorrow", due.format("%H:%M")),
-        _ => format!("{} on {}", due.format("%H:%M"), due.format("%A")),
+        2..=6 => format!("{} on {}", due.format("%H:%M"), due.format("%A")),
+        _ => format!("{} on {}", due.format("%H:%M"), crate::calc::spoken_date(due.date_naive(), now.date_naive())),
     }
 }
 
@@ -1157,6 +1297,8 @@ pub async fn run_tool(ctx: &crate::tools::ToolContext, args: &Value) -> Result<S
     match args["action"].as_str() {
         Some("for") => hold(ctx, args).await,
         Some("back_now") => back_now(ctx).await,
+        // ("Open Discord tomorrow morning": at what time?)
+        Some("ask") => crate::missing::run(args),
         // ("When the timer is done": the time it rings is known.)
         Some("set") if args["once"]["watch"] == "timer" => {
             let left = ctx.widgets.rings_in(args["once"]["target"].as_str().unwrap_or("")).ok_or("I see no such timer running, Sir.")?;
@@ -1350,7 +1492,12 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
                 return Err("And what shall I do then, Sir?".to_string());
             }
             let when = When::of_args(args).ok_or("I did not catch when, Sir.")?;
-            let due = when.due(now).ok_or("I did not catch when, Sir.")?;
+            let Some(due) = when.due(now) else { return Ok(say("That time is over.", "That time is already over, Sir.")) };
+            // ("Make it nine": the one he has just put off goes for this one.)
+            if let Some(old) = args["instead"].as_str() {
+                waiting(|w| w.planned.retain(|p| p.key != old));
+                crate::kit::remove(KIND, old);
+            }
             if waiting(|w| w.planned.len()) >= MOST {
                 return Err(format!("{MOST} orders are waiting already, Sir, and that is as many as I keep."));
             }
@@ -1366,7 +1513,7 @@ fn run_at(args: &Value, now: DateTime<Local>) -> Result<String, String> {
             show_again();
             let spoken = match when {
                 When::In(secs) => format!("In {}, Sir.", span_words(secs)),
-                When::At { .. } => format!("At {}, Sir.", clock(due, now)),
+                When::At { .. } | When::On { .. } => format!("At {}, Sir.", clock(due, now)),
             };
             Ok(say(format!("Planned for {}: {order}", clock(due, now)), spoken))
         }
@@ -1463,6 +1610,60 @@ mod tests {
         clause(said).map(|c| (c.rest, c.when))
     }
 
+    /// This time of the named day that comes next.
+    fn on(day: &str, hour: u32, minute: u32) -> When {
+        let now = Local::now();
+        let day = crate::pim::parse_day(day, now.date_naive()).expect("a day");
+        let over = day == now.date_naive() && NaiveTime::from_hms_opt(hour, minute, 0).expect("a time") <= now.time();
+        When::On { day: if over { day + Span::days(7) } else { day }, hour, minute }
+    }
+
+    #[test]
+    fn an_order_for_a_day_without_its_hour_is_asked_about() {
+        let _dock = crate::hud_dock::test_lock();
+        let _kit = crate::kit::test_lock();
+        forget_all();
+        // For a day, and no hour: he is asked for it, and the answer completes the order.
+        for (said, question, answer, order, when) in [
+            ("Open Discord tomorrow morning", "At what time tomorrow morning, Sir?", "at eight", "Open Discord", When::At { hour: 8, minute: 0, either: false, tomorrow: true }),
+            ("play music on Sunday, please", "At what time on Sunday, Sir?", "half past seven", "play music", on("sunday", 7, 30)),
+            ("Close Discord tonight.", "At what time tonight, Sir?", "at nine", "Close Discord", When::At { hour: 21, minute: 0, either: false, tomorrow: false }),
+            ("open the mixer later", "When, Sir?", "in ten minutes", "open the mixer", When::In(600)),
+            ("open the mixer later", "When, Sir?", "at half past nine", "open the mixer", When::At { hour: 9, minute: 30, either: true, tomorrow: false }),
+            ("spiel morgen Musik", "At what time, Sir?", "um acht", "spiel Musik", When::At { hour: 8, minute: 0, either: false, tomorrow: true }),
+            ("Öffne Discord morgen früh", "At what time, Sir?", "um acht", "Öffne Discord", When::At { hour: 8, minute: 0, either: false, tomorrow: true }),
+            ("schließ Discord heute Abend", "At what time, Sir?", "um neun", "schließ Discord", When::At { hour: 21, minute: 0, either: false, tomorrow: false }),
+        ] {
+            let asked = hourless(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!(asked["question"], question, "{said}");
+            let whole = crate::missing::completed(&asked, answer).unwrap_or_else(|| panic!("{said} – {answer}"));
+            assert_eq!(put_off(&whole), Some((order.to_string(), when)), "{whole}");
+        }
+        // What names no hour completes nothing. ("Skip" locked the PC at once.)
+        for said in ["Lock the screen this evening", "shut down the PC tonight", "put the PC to sleep later", "Open Discord tomorrow morning", "play music every Monday"] {
+            let asked = hourless(said).unwrap_or_else(|| panic!("{said}"));
+            for other in ["skip", "Skip that song", "hello", "okay", "yes", "the second one", "I don't know", "what?", "thanks"] {
+                assert_eq!(crate::missing::completed(&asked, other), None, "{said} – {other}");
+            }
+            assert!(crate::missing::completed(&asked, "at nine").is_some(), "{said}");
+        }
+        // What he only tells is no order to be put off.
+        for said in ["I have a dentist appointment on Friday at three", "I have a dentist appointment tomorrow", "I have an exam today at ten", "my appointment is on Friday at three", "we have football practice tonight at six"] {
+            assert_eq!((order(said), hourless(said)), (None, None), "{said}");
+        }
+        assert_eq!(hourless("play music every Monday").map(|asked| asked["tool"].clone()), Some(json!("whenever_rule")));
+        for said in ["every Monday at 8 pm play music", "will I need to wear a jacket next Wednesday", "open my calendar tomorrow", "play Blue Monday", "play tomorrow", "see you tomorrow", "show me the weather tomorrow", "remind me tomorrow to call Max", "add a party on Friday", "what's on TV tonight", "maybe later", "I'll be back later", "let's play tomorrow", "open Discord"] {
+            assert_eq!(hourless(said), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn a_dates_hour_that_is_over_moves_to_no_other_day() {
+        let today = Local::now().date_naive();
+        let Some((When::On { day, .. }, _)) = when_of(&format!("on {} at midnight", today.format("%B %-d")).to_lowercase()) else { panic!("a date") };
+        assert_eq!((day, When::On { day, hour: 0, minute: 0 }.due(Local::now())), (today, None));
+    }
+
     #[test]
     fn a_time_clause_is_read_first_last_and_in_german_after_the_verb() {
         let face = |hour, minute| When::At { hour, minute, either: true, tomorrow: false };
@@ -1498,6 +1699,11 @@ mod tests {
             ("Schließ das Board heute Nacht um 11", "Schließ das Board", sure(23, 0)),
             ("play music at 07:30", "play music", sure(7, 30)),
             ("play music tomorrow at 7", "play music", When::At { hour: 7, minute: 0, either: false, tomorrow: true }),
+            ("play music tomorrow at 3", "play music", When::At { hour: 15, minute: 0, either: false, tomorrow: true }),
+            ("play music on Friday at five", "play music", on("friday", 17, 0)),
+            ("Schließ Discord am Sonnabend um 20 Uhr", "Schließ Discord", on("saturday", 20, 0)),
+            ("open Discord on monitor 2 in 10 minutes", "open Discord on monitor 2", When::In(600)),
+            ("play my Daily Mix in 10 minutes", "play my Daily Mix", When::In(600)),
             ("play Back in Black in 10 minutes", "play Back in Black", When::In(600)),
             // German: first, last, after the verb, before the part of the verb that stands last.
             ("Spiel in einer Minute Musik.", "Spiel Musik", When::In(60)),
@@ -1515,6 +1721,27 @@ mod tests {
             ("spiel morgen früh um 7 Musik", "spiel Musik", When::At { hour: 7, minute: 0, either: false, tomorrow: true }),
         ] {
             assert_eq!(put_off(said), Some((order.to_string(), when)), "{said}");
+        }
+        // A day that is named, before the time or behind it.
+        for (said, order, when) in [
+            ("Close Discord on Sunday at 8 pm", "Close Discord", on("sunday", 20, 0)),
+            ("close Discord at 8 pm on Sunday", "close Discord", on("sunday", 20, 0)),
+            ("play music next Monday at 7", "play music", on("next monday", 7, 0)),
+            ("On Saturday evening at half past six open the mixer", "open the mixer", on("saturday", 18, 30)),
+            ("play music on December 31st at 8 pm", "play music", on("december 31st", 20, 0)),
+            ("play music on the 31st of December at 20:00", "play music", on("december 31st", 20, 0)),
+            ("Schließ Discord am Sonntag um 20 Uhr", "Schließ Discord", on("sunday", 20, 0)),
+            ("spiel am Montag um acht Musik", "spiel Musik", on("monday", 8, 0)),
+            ("spiel Musik am 31. Dezember um 20 Uhr", "spiel Musik", on("december 31st", 20, 0)),
+            ("mach am Freitagabend um 9 den Mixer zu", "mach den Mixer zu", on("friday", 21, 0)),
+        ] {
+            assert_eq!(put_off(said), Some((order.to_string(), when)), "{said}");
+            assert_eq!(When::of_args(&when.args(order)), Some(when), "{said}");
+        }
+        assert_eq!(clock(at(20, 0) + Span::days(9), at(18, 2)).split(" on ").next(), Some("20:00"), "a day farther than a week is told by its date");
+        // A day he can't tell, or one that comes again and again, is never taken for today.
+        for said in ["play music every Monday at 8 pm", "play music at 8 pm every day", "play music on Mondays at 8", "close Discord on weekdays at 8 pm", "open the mixer on the last Friday of May at 8", "spiel jeden Montag um acht Musik"] {
+            assert_eq!(put_off(said), None, "{said}");
         }
         // No clause: no time at all, a span that is no delay, two times, a time and nothing else.
         for said in [
@@ -1896,10 +2123,16 @@ mod tests {
             ("Jay, set Discord to 20 percent for half an hour.", "set discord to 20 percent", 1800),
             ("Jay, show the radar for ten minutes.", "show the radar", 600),
             ("mach das HUD für eine Stunde rot", "mach das hud rot", 3600),
+            ("Jay, show the radar for the next hour.", "show the radar", 3600),
+            ("Jay, be quiet for an hour.", "mute yourself", 3600),
+            ("Jay, don't talk for the next 20 minutes.", "mute yourself", 1200),
         ] {
             assert_eq!(held(said), Some((order.to_string(), secs)), "{said}");
         }
-        for said in ["mute for ten minutes", "Keep the PC awake for two hours", "set a timer for ten minutes", "stop the music in 20 minutes", "search for an hour glass", "what is the weather for the next hour"] {
+        for said in ["Jay, be quiet until tomorrow.", "Jay, don't talk until six."] {
+            assert!(held(said).is_some_and(|(order, secs)| order == "mute yourself" && (60..=36 * 3600).contains(&secs)), "{said}: {:?}", held(said));
+        }
+        for said in ["Jay, be quiet until I ask you.", "mute for ten minutes", "Keep the PC awake for two hours", "set a timer for ten minutes", "stop the music in 20 minutes", "search for an hour glass", "what is the weather for the next hour"] {
             assert_eq!(held(said), None, "{said}");
         }
     }

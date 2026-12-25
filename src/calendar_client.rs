@@ -47,9 +47,14 @@ pub struct CalEvent {
     pub href: String,
     pub etag: String,
     pub recurring: bool,
-    /// "" (in sync), "put" or "delete" (waiting for the server).
+    /// "" (in sync), "put" or "delete" (waiting for the server); a series made here waits with its
+    /// rule: "put FREQ=WEEKLY;BYDAY=MO".
     pub pending: String,
 }
+
+/// How far ahead a series made here is written out.
+/// shortcut: a calendar without a server ends it there; write it on once somebody keeps one so long.
+const SERIES_DAYS: i64 = 400;
 
 impl CalEvent {
     pub fn new(title: &str, start: NaiveDateTime, end: NaiveDateTime, all_day: bool) -> Self {
@@ -67,6 +72,55 @@ impl CalEvent {
             recurring: false,
             pending: String::new(),
         }
+    }
+
+    /// "Every Monday", "every other week", "every weekday": this entry begins a series.
+    pub fn repeats(&mut self, every: &str, until: Option<NaiveDate>) -> Result<(), String> {
+        const CODES: [&str; 7] = ["MO", "TU", "WE", "TH", "FR", "SA", "SU"];
+        let every = every.to_lowercase();
+        let (other, words): (Vec<&str>, Vec<&str>) = every.split(|c: char| !c.is_alphabetic()).partition(|word| matches!(*word, "other" | "second" | "two" | "zwei" | "zweite" | "zweiten"));
+        let other = if other.is_empty() { "" } else { ";INTERVAL=2" };
+        let has = |names: &[&str]| words.iter().any(|word| names.contains(word));
+        let rule = if has(&["month", "months", "monthly", "monat", "monate"]) {
+            "FREQ=MONTHLY".to_string()
+        } else if has(&["year", "years", "yearly", "annually", "jahr", "jahre"]) {
+            "FREQ=YEARLY".to_string()
+        } else {
+            let own = 1 << self.start.weekday().num_days_from_monday();
+            let days = if has(&["week", "weeks", "weekly", "woche", "wochen"]) { own } else { crate::reminders::days_mask(&words.join(" ")).ok_or_else(|| format!("I couldn't read how often: '{every}'."))? };
+            match days {
+                127 => "FREQ=DAILY".to_string(),
+                days => format!("FREQ=WEEKLY;BYDAY={}", (0..7).filter(|day| days >> day & 1 == 1).map(|day| CODES[day]).collect::<Vec<_>>().join(",")),
+            }
+        };
+        self.recurring = true;
+        let until = until.map_or(String::new(), |day| format!(";UNTIL={}{}", day.format("%Y%m%d"), if self.all_day { "" } else { "T235959" }));
+        self.pending = format!("put {rule}{other}{until}");
+        Ok(())
+    }
+
+    /// The rule of a series the server does not know yet.
+    fn rule(&self) -> Option<&str> {
+        self.pending.strip_prefix("put ")
+    }
+
+    /// "every Monday", "every other week": how such a series is told.
+    fn every(&self) -> Option<String> {
+        let rule = self.rule()?;
+        let days = rule.split_once("BYDAY=").map_or(0, |(_, days)| days.split([',', ';']).filter_map(weekday_of).fold(0u8, |mask, day| mask | 1 << day.num_days_from_monday()));
+        let every = match rule.split(['=', ';']).nth(1)? {
+            "DAILY" => "every day".to_string(),
+            "MONTHLY" => format!("every month on the {}", crate::briefing::ordinal(self.start.day())),
+            "YEARLY" => format!("every year on the {} of {}", crate::briefing::ordinal(self.start.day()), self.start.format("%B")),
+            _ if days == 96 => "every weekend".to_string(),
+            _ => crate::reminders::repeat_label(days),
+        };
+        Some(if rule.contains("INTERVAL=2") { every.replacen("every ", "every other ", 1) } else { every })
+    }
+
+    /// The last day of such a series, where it has one.
+    fn until(&self) -> Option<NaiveDate> {
+        NaiveDate::parse_from_str(self.rule()?.split_once("UNTIL=")?.1.get(..8)?, "%Y%m%d").ok()
     }
 
     pub fn overlaps(&self, other: &CalEvent) -> bool {
@@ -260,6 +314,12 @@ impl CalendarStore {
     pub fn save_local(&self, ev: &CalEvent) -> Result<(), String> {
         let conn = self.conn();
         self.upsert(&conn, ev).map(|_| ()).map_err(|e| e.to_string())
+    }
+
+    /// The server has it now: an entry, or every day of a series.
+    fn synced(&self, ev: &CalEvent) -> Result<(), String> {
+        let kept = "UPDATE calendar_events SET source = ?2, href = ?3, etag = ?4, pending = '' WHERE uid = ?1";
+        self.conn().execute(kept, params![ev.uid, ev.source, ev.href, ev.etag]).map(|_| ()).map_err(|e| e.to_string())
     }
 
     fn remove_local(&self, uid: &str) {
@@ -578,15 +638,20 @@ impl CalendarStore {
         let _writer = self.inner.writes.lock().await;
         let pending: Vec<CalEvent> = {
             let conn = self.conn();
-            let Ok(mut stmt) = conn.prepare(&format!("SELECT {} FROM calendar_events WHERE pending != ''", Self::COLUMNS)) else { return 0 };
+            let Ok(mut stmt) = conn.prepare(&format!("SELECT {} FROM calendar_events WHERE pending != '' ORDER BY start", Self::COLUMNS)) else { return 0 };
             stmt.query_map([], Self::row).map(|rows| rows.flatten().collect()).unwrap_or_default()
         };
         let mut pushed = 0;
+        let mut seen = HashSet::new();
         for mut ev in pending {
+            // (Of a series its first day speaks for all.)
+            if !seen.insert(ev.uid.clone()) {
+                continue;
+            }
             match ev.pending.as_str() {
-                "put" => match self.put_event(cfg, token, &mut ev).await {
+                put if put.starts_with("put") => match self.put_event(cfg, token, &mut ev).await {
                     Ok(()) => {
-                        let _ = self.save_local(&ev);
+                        let _ = self.synced(&ev);
                         pushed += 1;
                     }
                     Err(e) => warn!("[CAL] '{}' is still waiting for the server: {e}", ev.title),
@@ -735,8 +800,13 @@ impl CalendarStore {
             ev.end = ev.end.date().and_time(NaiveTime::MIN);
             if ev.end <= ev.start { ev.end = ev.start + ChronoDuration::days(1); }
         }
-        ev.pending = "put".into();
-        self.save_local(&ev)?;
+        if ev.rule().is_none() {
+            ev.pending = "put".into();
+        }
+        let length = ev.end - ev.start;
+        for start in ev.rule().map_or(vec![ev.start], |rule| occurrences(ev.start, rule, ev.start, ev.start + ChronoDuration::days(SERIES_DAYS), &[])) {
+            self.save_local(&CalEvent { start, end: start + length, ..ev.clone() })?;
+        }
         let when = describe_when(&ev);
         let Some(token) = token.filter(|_| Self::caldav_ready(cfg, token)).map(str::to_owned) else {
             return Ok(format!("Added '{}' {when} to the local calendar. iCloud sync is pending until a CalDAV account and password are configured.", ev.title));
@@ -746,11 +816,11 @@ impl CalendarStore {
         let title = ev.title.clone();
         tokio::spawn(async move {
             let _writer = store.inner.writes.lock().await;
-            let pending: bool = store.conn().query_row("SELECT EXISTS(SELECT 1 FROM calendar_events WHERE uid = ?1 AND pending = 'put')", params![ev.uid], |r| r.get(0)).unwrap_or(false);
+            let pending: bool = store.conn().query_row("SELECT EXISTS(SELECT 1 FROM calendar_events WHERE uid = ?1 AND pending LIKE 'put%')", params![ev.uid], |r| r.get(0)).unwrap_or(false);
             if !pending { return; }
             match store.put_event(&cfg, &token, &mut ev).await {
                 Ok(()) => {
-                    if let Err(e) = store.save_local(&ev) {
+                    if let Err(e) = store.synced(&ev) {
                         warn!("[CAL] Remote event saved, but local sync status could not be recorded: {e}");
                     }
                 }
@@ -799,11 +869,15 @@ impl CalendarStore {
         let mut next = ev.clone();
         next.start = start;
         next.end = end;
-        next.all_day = false;
+        // (An entry for a whole day stays one: on another day, or by another name.)
+        next.all_day = ev.all_day && start.time() == NaiveTime::MIN && end > start && (end - start).num_minutes() % (24 * 60) == 0;
         if let Some(t) = title.filter(|t| !t.trim().is_empty()) {
             next.title = t.trim().to_string();
         }
         let when = describe_when(&next);
+        if (next.start, next.end, &next.title) == (ev.start, ev.end, &ev.title) {
+            return Ok(format!("'{}' already stands there: {when}.", ev.title));
+        }
         let remote = token.filter(|_| Self::caldav_ready(cfg, token) && !ev.href.is_empty());
         if let Some(token) = remote {
             let current = self.dav("GET", &ev.href, cfg, token, None, None, &[]).await?;
@@ -826,6 +900,9 @@ impl CalendarStore {
         }
         self.remove_local(&ev.uid);
         self.save_local(&next)?;
+        if (next.start, next.end) == (ev.start, ev.end) {
+            return Ok(format!("'{}' is called '{}' now.", ev.title, next.title));
+        }
         Ok(format!("Moved '{}' to {when}.", next.title))
     }
 }
@@ -845,6 +922,11 @@ pub fn describe_when(ev: &CalEvent) -> String {
 /// 15:00." (24-hour time, as Sir writes it; all-day events: "for Saturday, all day").
 pub fn confirmation(ev: &CalEvent) -> String {
     let day = crate::pim::spoken_day(ev.start.date(), Local::now().date_naive());
+    if let Some(every) = ev.every() {
+        let at = if ev.all_day { String::new() } else { format!(" at {}", ev.start.format("%H:%M")) };
+        let until = ev.until().map_or(String::new(), |last| format!(", until {}", crate::pim::spoken_day(last, Local::now().date_naive())));
+        return format!("Done, Sir. I have scheduled '{}' {every}{at}, for the first time {day}{until}.", ev.title);
+    }
     if ev.all_day {
         return format!("Done, Sir. I have scheduled '{}' for {day}, all day.", ev.title);
     }
@@ -1325,6 +1407,9 @@ fn ics_utc(t: NaiveDateTime) -> String {
 fn time_lines(ev: &CalEvent) -> [String; 2] {
     if ev.all_day {
         [format!("DTSTART;VALUE=DATE:{}", ev.start.format("%Y%m%d")), format!("DTEND;VALUE=DATE:{}", ev.end.format("%Y%m%d"))]
+    } else if ev.rule().is_some() {
+        // (A series keeps its hour on the clock, summer and winter: a local time without a zone.)
+        [format!("DTSTART:{}", ev.start.format("%Y%m%dT%H%M%S")), format!("DTEND:{}", ev.end.format("%Y%m%dT%H%M%S"))]
     } else {
         [format!("DTSTART:{}", ics_utc(ev.start)), format!("DTEND:{}", ics_utc(ev.end))]
     }
@@ -1345,6 +1430,9 @@ pub fn build_vcalendar(ev: &CalEvent) -> String {
         dtend,
         format!("SUMMARY:{}", escape_text(&ev.title)),
     ];
+    if let Some(rule) = ev.rule() {
+        lines.push(format!("RRULE:{rule}"));
+    }
     if !ev.location.trim().is_empty() {
         lines.push(format!("LOCATION:{}", escape_text(ev.location.trim())));
     }
@@ -1415,7 +1503,7 @@ fn rewrite_event(ics: &str, ev: &CalEvent) -> Option<String> {
 /// How well an event's title fits what Sir called it (both in small letters): 100 the same, 50
 /// one holds the other, 10 for each word of his that begins one of its, 0 not at all. By whole
 /// words: "party" is no "Art", and "the" is in every "Mathe".
-fn title_fit(title: &str, said: &str) -> usize {
+pub(crate) fn title_fit(title: &str, said: &str) -> usize {
     const IDLE: &[&str] = &[
         "the", "and", "with", "for", "from", "event", "entry", "appointment", "meeting", "der", "die", "das", "den", "dem", "und", "mit", "mein", "meine", "meinen", "termin", "eintrag",
     ];
@@ -1526,6 +1614,54 @@ mod tests {
         assert_eq!(xml_first(&responses[0], "displayname").as_deref(), Some("Home"));
         assert_eq!(xml_unescape("BEGIN:VEVENT&#13;\nSUMMARY:Tom &amp; Jerry"), "BEGIN:VEVENT\r\nSUMMARY:Tom & Jerry");
         assert!(!has_tag("<C:calendar-data>x</C:calendar-data>", "calendar"));
+    }
+
+    #[tokio::test]
+    async fn a_series_is_written_out_sent_once_and_deleted_whole() {
+        let store = CalendarStore::in_memory();
+        let mut gym = CalEvent::new("Gym", dt("2026-12-28 18:00"), dt("2026-12-28 19:30"), false);
+        gym.repeats("every Monday and Thursday", None).unwrap();
+        let uid = gym.uid.clone();
+        store.create(&CalendarSettings::default(), None, gym.clone()).await.unwrap();
+        let days = |from: &str, to: &str| store.events_between(dt(from), dt(to)).iter().map(|ev| (ev.start, ev.end)).collect::<Vec<_>>();
+        assert_eq!(days("2026-12-28 00:00", "2027-01-05 00:00"), vec![
+            (dt("2026-12-28 18:00"), dt("2026-12-28 19:30")),
+            (dt("2026-12-31 18:00"), dt("2026-12-31 19:30")),
+            (dt("2027-01-04 18:00"), dt("2027-01-04 19:30")),
+        ]);
+        // In summer it is at the same hour, and the server reads the same days out of what it gets.
+        let sent = build_vcalendar(&gym);
+        assert!(sent.contains("RRULE:FREQ=WEEKLY;BYDAY=MO,TH\r\n") && sent.contains("DTSTART:20261228T180000\r\n"), "{sent}");
+        let july = expand(&parse_events(&sent), dt("2027-07-01 00:00"), dt("2027-07-08 00:00"));
+        assert_eq!(july.iter().map(|ev| ev.start).collect::<Vec<_>>(), vec![dt("2027-07-01 18:00"), dt("2027-07-05 18:00")]);
+        assert_eq!(days("2027-07-01 00:00", "2027-07-08 00:00").len(), 2);
+        store.synced(&CalEvent { source: "caldav".into(), href: "https://example.com/gym.ics".into(), ..gym }).unwrap();
+        assert!(store.events_between(dt("2026-12-28 00:00"), dt("2028-01-01 00:00")).iter().all(|ev| ev.pending.is_empty() && ev.source == "caldav" && ev.recurring));
+        store.remove_local(&uid);
+        assert!(!store.has_uid(&uid));
+        for (every, rule, told) in [
+            ("every day", "put FREQ=DAILY", "every day"),
+            ("every weekday", "put FREQ=WEEKLY;BYDAY=MO,TU,WE,TH,FR", "every weekday"),
+            ("every week", "put FREQ=WEEKLY;BYDAY=TU", "every Tuesday"),
+            ("every other week", "put FREQ=WEEKLY;BYDAY=TU;INTERVAL=2", "every other Tuesday"),
+            ("jeden zweiten Freitag", "put FREQ=WEEKLY;BYDAY=FR;INTERVAL=2", "every other Friday"),
+            ("every other weekend", "put FREQ=WEEKLY;BYDAY=SA,SU;INTERVAL=2", "every other weekend"),
+            ("every other day", "put FREQ=DAILY;INTERVAL=2", "every other day"),
+            ("every month", "put FREQ=MONTHLY", "every month on the 5th"),
+            ("every year", "put FREQ=YEARLY", "every year on the 5th of January"),
+        ] {
+            let mut ev = CalEvent::new("Rent", dt("2027-01-05 09:00"), dt("2027-01-05 10:00"), false);
+            ev.repeats(every, None).unwrap();
+            assert_eq!((ev.pending.as_str(), ev.every().as_deref()), (rule, Some(told)), "{every}");
+        }
+        // It ends after the day he names, that day included.
+        let mut camp = CalEvent::new("Camp", dt("2027-07-05 09:00"), dt("2027-07-05 10:00"), false);
+        camp.repeats("every day", dt("2027-07-08 00:00").date().into()).unwrap();
+        store.create(&CalendarSettings::default(), None, camp.clone()).await.unwrap();
+        assert_eq!(days("2027-07-05 00:00", "2027-07-20 00:00").iter().filter(|day| day.0.format("%H").to_string() == "09").count(), 4);
+        assert_eq!(expand(&parse_events(&build_vcalendar(&camp)), dt("2027-07-01 00:00"), dt("2027-08-01 00:00")).len(), 4);
+        assert!(confirmation(&camp).contains("every day at 09:00") && confirmation(&camp).contains(", until ") && confirmation(&camp).contains("8 July"), "{}", confirmation(&camp));
+        assert!(CalEvent::new("x", dt("2027-01-05 09:00"), dt("2027-01-05 10:00"), false).repeats("now and then", None).is_err());
     }
 
     #[tokio::test]

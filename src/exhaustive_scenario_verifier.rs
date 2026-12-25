@@ -2244,8 +2244,10 @@ mod tests {
                 continue;
             }
             let ctx = context_for(Needs::Nothing);
-            let alone = crate::reasons::order_alone(line);
-            let line = alone.as_deref().unwrap_or(line);
+            let as_said = line;
+            let typed = crate::typos::normalize_user_input_typos(line);
+            let alone = crate::reasons::order_alone(&typed);
+            let line = alone.as_deref().unwrap_or(&typed);
             // (In the order of `Brain::run_turn`: the power and "in an hour" before the plan, what
             // is fetched for the model to tell at the very end.)
             let put_off = crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}")).or_else(|| crate::later::route(line).map(|args| format!("later {args}")));
@@ -2275,7 +2277,7 @@ mod tests {
                 let ctx = crate::ears::AddresseeContext { wake_required: true, conversation_open: !call, gaming: call, scene, ..Default::default() };
                 if crate::ears::classify_addressee(line, &ctx).accepted() { "his" } else { "-" }
             });
-            println!("{:<4}{:<4}{line:<52} {went}", meant[0], meant[1]);
+            println!("{:<4}{:<4}{as_said:<52} {went}", meant[0], meant[1]);
         }
     }
 

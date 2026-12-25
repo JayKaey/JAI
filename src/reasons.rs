@@ -28,7 +28,7 @@ static SUBJECT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<what>[\w.+-]+(?
 static IT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:it|that|es)\b"));
 /// Words of a complaint: with one of them it is a reason, whatever a router makes of it.
 static COMPLAINT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"(?i)\b(?:lag\w*|slow|frozen|freez\w*|stuck|crash\w*|annoy\w*|broken|boring|loud|quiet|bright|dark|full|tired|hot|hurts?|nerv\w*|ruckelt|hängt|laut|leise|hell|dunkel|langsam|müde|voll|langweilig)\b")
+    re(r"(?i)\b(?:lag\w*|slow|frozen|freez\w*|stuck|crash\w*|annoy\w*|broken|boring|loud|quiet|bright|dark|full|tired|hot|hurts?|nerv\w*|ruckelt|hängt|laut|leise|hell|dunkel|langsam|müde|voll|langweilig)\b|^i (?:need|want|would like|['’]?d like|feel like) (?:to (?:hear|listen to) )?(?:some )?music$")
 });
 /// Not a mere reason: it asks for something itself, or gives something to keep.
 static ASKS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\?|\b(?:please|bitte|can you|could you|kannst du|remember|remind|forget|tell|write|note|ask|erinner\w*|merk|schreib\w*|sag)\b"));

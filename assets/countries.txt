@@ -1,0 +1,295 @@
+Afghanistan|Afghanistan|Kabul|afghani
+Albania|Albanien|Tirana|lek
+Algeria|Algerien|Algiers|Algerian dinar
+Andorra|Andorra|Andorra la Vella|euro
+Angola|Angola|Luanda|kwanza
+Antigua and Barbuda|Antigua und Barbuda|Saint John's|East Caribbean dollar
+Argentina|Argentinien|Buenos Aires|Argentine peso
+Armenia|Armenien|Yerevan|dram
+Australia|Australien|Canberra|Australian dollar
+Austria|Österreich|Vienna|euro
+Azerbaijan|Aserbaidschan|Baku|manat
+the Bahamas|Bahamas|Nassau|Bahamian dollar
+Bahrain|Bahrain|Manama|Bahraini dinar
+Bangladesh|Bangladesch|Dhaka|taka
+Barbados|Barbados|Bridgetown|Barbadian dollar
+Belarus|Belarus, Weißrussland|Minsk|Belarusian rouble
+Belgium|Belgien|Brussels|euro
+Belize|Belize|Belmopan|Belize dollar
+Benin|Benin|Porto-Novo|West African CFA franc|The capital of Benin is Porto-Novo, Sir, though the government sits in Cotonou.
+Bhutan|Bhutan|Thimphu|ngultrum
+Bolivia|Bolivien|Sucre|boliviano|The constitution names Sucre as Bolivia's capital, Sir. The government sits in La Paz.
+Bosnia and Herzegovina, Bosnia|Bosnien und Herzegowina, Bosnien|Sarajevo|convertible mark
+Botswana|Botsuana, Botswana|Gaborone|pula
+Brazil|Brasilien|Brasília|real
+Brunei|Brunei|Bandar Seri Begawan|Brunei dollar
+Bulgaria|Bulgarien|Sofia|euro
+Burkina Faso|Burkina Faso|Ouagadougou|West African CFA franc
+Burundi|Burundi|Gitega|Burundian franc
+Cambodia|Kambodscha|Phnom Penh|riel
+Cameroon|Kamerun|Yaoundé|Central African CFA franc
+Canada|Kanada|Ottawa|Canadian dollar
+Cape Verde, Cabo Verde|Kap Verde|Praia|Cape Verdean escudo
+the Central African Republic|Zentralafrikanische Republik|Bangui|Central African CFA franc
+Chad|Tschad|N'Djamena|Central African CFA franc
+Chile|Chile|Santiago|Chilean peso
+China|China|Beijing|renminbi
+Colombia|Kolumbien|Bogotá|Colombian peso
+the Comoros|Komoren|Moroni|Comorian franc
+the Republic of the Congo|Republik Kongo|Brazzaville|Central African CFA franc
+the Democratic Republic of the Congo, the DR Congo|Demokratische Republik Kongo|Kinshasa|Congolese franc
+the Congo|Kongo|Kinshasa||There are two, Sir: Kinshasa is the capital of the Democratic Republic of the Congo, Brazzaville that of the Republic of the Congo.
+Costa Rica|Costa Rica|San José|colón
+Croatia|Kroatien|Zagreb|euro
+Cuba|Kuba|Havana|Cuban peso
+Cyprus|Zypern|Nicosia|euro
+the Czech Republic, Czechia|Tschechien, Tschechische Republik|Prague|Czech koruna
+Denmark|Dänemark|Copenhagen|Danish krone
+Djibouti|Dschibuti|Djibouti City|Djiboutian franc
+Dominica|Dominica|Roseau|East Caribbean dollar
+the Dominican Republic|Dominikanische Republik|Santo Domingo|Dominican peso
+East Timor, Timor-Leste|Osttimor|Dili|US dollar
+Ecuador|Ecuador|Quito|US dollar
+Egypt|Ägypten|Cairo|Egyptian pound
+El Salvador|El Salvador|San Salvador|US dollar
+Equatorial Guinea|Äquatorialguinea|Ciudad de la Paz|Central African CFA franc|The capital of Equatorial Guinea is Ciudad de la Paz, Sir, a city still being built. Before that it was Malabo.
+Eritrea|Eritrea|Asmara|nakfa
+Estonia|Estland|Tallinn|euro
+Eswatini, Swaziland|Eswatini, Swasiland|Mbabane|lilangeni
+Ethiopia|Äthiopien|Addis Ababa|birr
+Fiji|Fidschi|Suva|Fijian dollar
+Finland|Finnland|Helsinki|euro
+France|Frankreich|Paris|euro
+Gabon|Gabun|Libreville|Central African CFA franc
+the Gambia|Gambia|Banjul|dalasi
+the state of Georgia|Bundesstaat Georgia|Atlanta
+Georgia|Georgien|Tbilisi|lari|Of Georgia the country it is Tbilisi, Sir; of the American state, Atlanta.
+Germany|Deutschland|Berlin|euro
+Ghana|Ghana|Accra|cedi
+Greece|Griechenland|Athens|euro
+Grenada|Grenada|St. George's|East Caribbean dollar
+Guatemala|Guatemala|Guatemala City|quetzal
+Guinea|Guinea|Conakry|Guinean franc
+Guinea-Bissau|Guinea-Bissau|Bissau|West African CFA franc
+Guyana|Guyana|Georgetown|Guyanese dollar
+Haiti|Haiti|Port-au-Prince|gourde
+Honduras|Honduras|Tegucigalpa|lempira
+Hungary|Ungarn|Budapest|forint
+Iceland|Island|Reykjavík|Icelandic króna
+India|Indien|New Delhi|Indian rupee
+Indonesia|Indonesien|Jakarta|rupiah
+Iran|Iran|Tehran|rial
+Iraq|Irak|Baghdad|Iraqi dinar
+Ireland|Irland|Dublin|euro
+Italy|Italien|Rome|euro
+the Ivory Coast, Côte d'Ivoire|Elfenbeinküste|Yamoussoukro|West African CFA franc|The capital of the Ivory Coast is Yamoussoukro, Sir. Its largest city is Abidjan.
+Jamaica|Jamaika|Kingston|Jamaican dollar
+Japan|Japan|Tokyo|yen
+Jordan|Jordanien|Amman|Jordanian dinar
+Kazakhstan|Kasachstan|Astana|tenge
+Kenya|Kenia|Nairobi|Kenyan shilling
+Kiribati|Kiribati|South Tarawa|Australian dollar
+Kosovo|Kosovo|Pristina|euro
+Kuwait|Kuwait|Kuwait City|Kuwaiti dinar
+Kyrgyzstan|Kirgisistan, Kirgistan|Bishkek|som
+Laos|Laos|Vientiane|kip
+Latvia|Lettland|Riga|euro
+Lebanon|Libanon|Beirut|Lebanese pound
+Lesotho|Lesotho|Maseru|loti
+Liberia|Liberia|Monrovia|Liberian dollar
+Libya|Libyen|Tripoli|Libyan dinar
+Liechtenstein|Liechtenstein|Vaduz|Swiss franc
+Lithuania|Litauen|Vilnius|euro
+Luxembourg|Luxemburg|Luxembourg City|euro
+Madagascar|Madagaskar|Antananarivo|ariary
+Malawi|Malawi|Lilongwe|Malawian kwacha
+Malaysia|Malaysia|Kuala Lumpur|ringgit|The capital of Malaysia is Kuala Lumpur, Sir, though the government sits in Putrajaya.
+the Maldives|Malediven|Malé|rufiyaa
+Mali|Mali|Bamako|West African CFA franc
+Malta|Malta|Valletta|euro
+the Marshall Islands|Marshallinseln|Majuro|US dollar
+Mauritania|Mauretanien|Nouakchott|ouguiya
+Mauritius|Mauritius|Port Louis|Mauritian rupee
+Mexico|Mexiko|Mexico City|Mexican peso
+Micronesia|Mikronesien|Palikir|US dollar
+Moldova|Moldau, Republik Moldau, Moldawien|Chișinău|Moldovan leu
+Monaco|Monaco|Monaco|euro|Monaco is a city-state, Sir: country and capital in one.
+Mongolia|Mongolei|Ulaanbaatar|tögrög
+Montenegro|Montenegro|Podgorica|euro
+Morocco|Marokko|Rabat|Moroccan dirham
+Mozambique|Mosambik|Maputo|metical
+Myanmar, Burma|Myanmar, Birma|Naypyidaw|kyat
+Namibia|Namibia|Windhoek|Namibian dollar
+Nauru|Nauru|Yaren|Australian dollar|Nauru has no official capital, Sir. Its government sits in Yaren.
+Nepal|Nepal|Kathmandu|Nepalese rupee
+the Netherlands, Holland|Niederlande, Holland|Amsterdam|euro|The capital of the Netherlands is Amsterdam, Sir, though the government sits in The Hague.
+New Zealand|Neuseeland|Wellington|New Zealand dollar
+Nicaragua|Nicaragua|Managua|córdoba
+Niger|Niger|Niamey|West African CFA franc
+Nigeria|Nigeria|Abuja|naira
+North Korea|Nordkorea|Pyongyang|North Korean won
+North Macedonia, Macedonia|Nordmazedonien, Mazedonien|Skopje|denar
+Norway|Norwegen|Oslo|Norwegian krone
+Oman|Oman|Muscat|Omani rial
+Pakistan|Pakistan|Islamabad|Pakistani rupee
+Palau|Palau|Ngerulmud|US dollar
+Panama|Panama|Panama City|balboa beside the US dollar
+Papua New Guinea|Papua-Neuguinea|Port Moresby|kina
+Paraguay|Paraguay|Asunción|guaraní
+Peru|Peru|Lima|sol
+the Philippines|Philippinen|Manila|Philippine peso
+Poland|Polen|Warsaw|złoty
+Portugal|Portugal|Lisbon|euro
+Qatar|Katar|Doha|Qatari riyal
+Romania|Rumänien|Bucharest|Romanian leu
+Russia|Russland|Moscow|rouble
+Rwanda|Ruanda|Kigali|Rwandan franc
+Saint Kitts and Nevis, St. Kitts and Nevis|St. Kitts und Nevis|Basseterre|East Caribbean dollar
+Saint Lucia, St. Lucia|St. Lucia|Castries|East Caribbean dollar
+Saint Vincent and the Grenadines, St. Vincent and the Grenadines|St. Vincent und die Grenadinen|Kingstown|East Caribbean dollar
+Samoa|Samoa|Apia|tala
+San Marino|San Marino|San Marino|euro|San Marino's capital has the country's own name, Sir: the City of San Marino.
+São Tomé and Príncipe|São Tomé und Príncipe|São Tomé|dobra
+Saudi Arabia|Saudi-Arabien|Riyadh|Saudi riyal
+Senegal|Senegal|Dakar|West African CFA franc
+Serbia|Serbien|Belgrade|Serbian dinar
+the Seychelles|Seychellen|Victoria|Seychellois rupee
+Sierra Leone|Sierra Leone|Freetown|leone
+Singapore|Singapur|Singapore|Singapore dollar|Singapore is a city-state, Sir: country and capital in one.
+Slovakia|Slowakei|Bratislava|euro
+Slovenia|Slowenien|Ljubljana|euro
+the Solomon Islands|Salomonen|Honiara|Solomon Islands dollar
+Somalia|Somalia|Mogadishu|Somali shilling
+South Africa|Südafrika|Pretoria|rand|South Africa has three, Sir: Pretoria for the government, Cape Town for parliament and Bloemfontein for the courts.
+South Korea, Korea|Südkorea, Korea|Seoul|South Korean won
+South Sudan|Südsudan|Juba|South Sudanese pound
+Spain|Spanien|Madrid|euro
+Sri Lanka|Sri Lanka|Sri Jayawardenepura Kotte|Sri Lankan rupee|The capital of Sri Lanka is Sri Jayawardenepura Kotte, Sir, right beside Colombo, its largest city.
+Sudan|Sudan|Khartoum|Sudanese pound
+Suriname|Suriname, Surinam|Paramaribo|Surinamese dollar
+Sweden|Schweden|Stockholm|Swedish krona
+Switzerland|Schweiz|Bern|Swiss franc
+Syria|Syrien|Damascus|Syrian pound
+Taiwan|Taiwan|Taipei|New Taiwan dollar
+Tajikistan|Tadschikistan|Dushanbe|somoni
+Tanzania|Tansania|Dodoma|Tanzanian shilling
+Thailand|Thailand|Bangkok|baht
+Togo|Togo|Lomé|West African CFA franc
+Tonga|Tonga|Nukuʻalofa|paʻanga
+Trinidad and Tobago|Trinidad und Tobago|Port of Spain|Trinidad and Tobago dollar
+Tunisia|Tunesien|Tunis|Tunisian dinar
+Turkey, Türkiye|Türkei|Ankara|Turkish lira
+Turkmenistan|Turkmenistan|Ashgabat|Turkmen manat
+Tuvalu|Tuvalu|Funafuti|Australian dollar
+Uganda|Uganda|Kampala|Ugandan shilling
+Ukraine|Ukraine|Kyiv|hryvnia
+the United Arab Emirates, the UAE, the Emirates|Vereinigte Arabische Emirate, Emirate|Abu Dhabi|UAE dirham
+the United Kingdom, the UK, Great Britain, Britain|Vereinigtes Königreich, Großbritannien|London|pound sterling
+the United States, the USA, the US, America, the United States of America, the States|USA, Vereinigte Staaten, Vereinigte Staaten von Amerika, Amerika|Washington, D.C.|US dollar
+Uruguay|Uruguay|Montevideo|Uruguayan peso
+Uzbekistan|Usbekistan|Tashkent|Uzbek sum
+Vanuatu|Vanuatu|Port Vila|vatu
+Vatican City, the Vatican|Vatikan, Vatikanstadt|Vatican City|euro|Vatican City is a city-state, Sir: country and capital in one.
+Venezuela|Venezuela|Caracas|bolívar
+Vietnam|Vietnam|Hanoi|dong
+Yemen|Jemen|Sanaa|Yemeni rial
+Zambia|Sambia|Lusaka|Zambian kwacha
+Zimbabwe|Simbabwe|Harare|Zimbabwe Gold
+England|England|London|pound sterling
+Scotland|Schottland|Edinburgh|pound sterling
+Wales|Wales|Cardiff|pound sterling
+Northern Ireland|Nordirland|Belfast|pound sterling
+Greenland|Grönland|Nuuk|Danish krone
+the Faroe Islands|Färöer|Tórshavn|Danish krone
+Puerto Rico|Puerto Rico|San Juan|US dollar
+Alabama|Alabama|Montgomery
+Alaska|Alaska|Juneau
+Arizona|Arizona|Phoenix
+Arkansas|Arkansas|Little Rock
+California|Kalifornien|Sacramento
+Colorado|Colorado|Denver
+Connecticut|Connecticut|Hartford
+Delaware|Delaware|Dover
+Florida|Florida|Tallahassee
+Hawaii|Hawaii|Honolulu
+Idaho|Idaho|Boise
+Illinois|Illinois|Springfield
+Indiana|Indiana|Indianapolis
+Iowa|Iowa|Des Moines
+Kansas|Kansas|Topeka
+Kentucky|Kentucky|Frankfort
+Louisiana|Louisiana|Baton Rouge
+Maine|Maine|Augusta
+Maryland|Maryland|Annapolis
+Massachusetts|Massachusetts|Boston
+Michigan|Michigan|Lansing
+Minnesota|Minnesota|Saint Paul
+Mississippi|Mississippi|Jackson
+Missouri|Missouri|Jefferson City
+Montana|Montana|Helena
+Nebraska|Nebraska|Lincoln
+Nevada|Nevada|Carson City
+New Hampshire|New Hampshire|Concord
+New Jersey|New Jersey|Trenton
+New Mexico|New Mexico|Santa Fe
+New York, New York State|New York|Albany||The capital of the state of New York is Albany, Sir.
+North Carolina|North Carolina|Raleigh
+North Dakota|North Dakota|Bismarck
+Ohio|Ohio|Columbus
+Oklahoma|Oklahoma|Oklahoma City
+Oregon|Oregon|Salem
+Pennsylvania|Pennsylvania, Pennsylvanien|Harrisburg
+Rhode Island|Rhode Island|Providence
+South Carolina|South Carolina|Columbia
+South Dakota|South Dakota|Pierre
+Tennessee|Tennessee|Nashville
+Texas|Texas|Austin
+Utah|Utah|Salt Lake City
+Vermont|Vermont|Montpelier
+Virginia|Virginia|Richmond
+Washington, Washington State|Washington|Olympia||The capital of the state of Washington is Olympia, Sir.
+West Virginia|West Virginia|Charleston
+Wisconsin|Wisconsin|Madison
+Wyoming|Wyoming|Cheyenne
+Baden-Württemberg|Baden-Württemberg|Stuttgart
+Bavaria|Bayern|Munich
+Brandenburg|Brandenburg|Potsdam
+Hesse|Hessen|Wiesbaden
+Lower Saxony|Niedersachsen|Hanover
+Mecklenburg-Western Pomerania, Mecklenburg|Mecklenburg-Vorpommern, Mecklenburg|Schwerin
+North Rhine-Westphalia, NRW|Nordrhein-Westfalen, NRW|Düsseldorf
+Rhineland-Palatinate|Rheinland-Pfalz|Mainz
+the Saarland|Saarland|Saarbrücken
+Saxony|Sachsen|Dresden
+Saxony-Anhalt|Sachsen-Anhalt|Magdeburg
+Schleswig-Holstein|Schleswig-Holstein|Kiel
+Thuringia|Thüringen|Erfurt
+the Burgenland|Burgenland|Eisenstadt
+Carinthia|Kärnten|Klagenfurt
+Lower Austria|Niederösterreich|Sankt Pölten
+Upper Austria|Oberösterreich|Linz
+Styria|Steiermark|Graz
+Tyrol|Tirol|Innsbruck
+Vorarlberg|Vorarlberg|Bregenz
+Andalusia|Andalusien|Seville
+Catalonia|Katalonien|Barcelona
+Alberta|Alberta|Edmonton
+British Columbia|British Columbia|Victoria
+Manitoba|Manitoba|Winnipeg
+New Brunswick|New Brunswick|Fredericton
+Newfoundland and Labrador, Newfoundland|Neufundland|St. John's
+Nova Scotia|Nova Scotia|Halifax
+Ontario|Ontario|Toronto
+Prince Edward Island|Prince Edward Island|Charlottetown
+Quebec|Quebec|Quebec City
+Saskatchewan|Saskatchewan|Regina
+Yukon, the Yukon|Yukon|Whitehorse
+the Northwest Territories|Nordwest-Territorien|Yellowknife
+Nunavut|Nunavut|Iqaluit
+New South Wales|New South Wales|Sydney
+Victoria|Victoria|Melbourne
+Queensland|Queensland|Brisbane
+South Australia|South Australia|Adelaide
+Western Australia|Western Australia|Perth
+Tasmania|Tasmanien|Hobart
+the Northern Territory|Northern Territory|Darwin

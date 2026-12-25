@@ -258,7 +258,7 @@ fn build() -> Index {
         .filter(|known| {
             // (Only a plain other call: an answer, or a call no example shows, may be the fast
             // path reading it out of the context it was learnt in.)
-            let stale = call_of(&known.wording).is_some_and(|call| call != (known.tool.clone(), known.args.clone()));
+            let stale = leans(&known.wording) || call_of(&known.wording).is_some_and(|call| call != (known.tool.clone(), known.args.clone()));
             if stale {
                 crate::kit::remove(KIND, &key(&known.wording));
                 tracing::info!("[EXAMPLES] Forgotten: '{}' is no longer {} {}, the fast path reads it", known.wording, known.tool, known.args);
@@ -632,11 +632,20 @@ pub fn continues_read(text: &str) -> bool {
     s.len() <= 150 && MORE.is_match(&s) && !asks_a_deed(text)
 }
 
+/// "Push it back to four", "tell her I am late": who and what that is only the talk before it says,
+/// and the model, which sees the sentence alone, guesses ("window: show", 2026-12-25).
+fn leans(text: &str) -> bool {
+    let words = crate::ear::words(text);
+    // ("What time is it", "is it going to rain", "I like it when …": that is nothing named before.)
+    let empty = |before: &str| matches!(before, "is" | "was" | "will" | "does" | "did" | "has" | "can" | "could" | "would" | "should" | "when" | "if" | "how" | "that" | "ist" | "wird" | "wie" | "ob" | "wenn");
+    words.iter().any(|w| matches!(w.as_str(), "them" | "him" | "her" | "ihn" | "ihm" | "ihnen")) || words.windows(2).any(|w| matches!(w[1].as_str(), "it" | "es") && !empty(&w[0]))
+}
+
 /// The model worked out what Sir meant and it was carried out: from now on that sentence is
 /// an order he knows, and the nearest example for the ones like it. (Never in a dry run.)
 pub fn learn(wording: &str, tool: &str, args: &Value) {
     let said = key(wording);
-    if said.split(' ').count() < 2 || crate::live_self_tester::dry() || NOT_BY_EXAMPLE.contains(&tool) || continues_read(wording) || unsupported_guess(wording, tool, args) {
+    if said.split(' ').count() < 2 || crate::live_self_tester::dry() || NOT_BY_EXAMPLE.contains(&tool) || continues_read(wording) || leans(wording) || unsupported_guess(wording, tool, args) {
         return;
     }
     let uses = crate::kit::get(KIND, &said).and_then(|kept| kept["uses"].as_u64()).unwrap_or(0) + 1;
@@ -658,7 +667,7 @@ pub fn understood(wording: &str, tool: &str, args: &Value) {
 /// The call of a sentence Sir has said before and the model worked out then, when it may be
 /// replayed without asking the model again.
 pub fn remembered(text: &str) -> Option<(String, Value)> {
-    if continues_read(text) { return None; }
+    if continues_read(text) || leans(text) { return None; }
     let said = key(text);
     let mut index = index();
     let (tool, args) = index.learnt.get(&said).filter(|(tool, args)| replayable(tool, args))?.clone();
@@ -1008,6 +1017,16 @@ mod tests {
         assert_eq!(board("esp32:esp32:esp32s3"), Some(json!("s3")));
         assert!(board("ESP32-S2").is_none());
         assert!(board("ESP32-C3 or C6").is_none());
+    }
+
+    #[test]
+    fn what_only_the_talk_before_explains_is_never_learnt() {
+        for said in ["Push it back to four", "tell her I am late", "put them on the wall", "close it again", "schieb es auf vier", "give it to me"] {
+            assert!(leans(said), "{said}");
+        }
+        for said in ["What time is it in Tokyo?", "is it going to rain", "put the shuffle thing on", "I like it loud", "wie spät ist es", "make the screen bright when it gets dark"] {
+            assert_eq!(leans(said), said == "I like it loud", "{said}");
+        }
     }
 
     /// What the model worked out once is known from then on, replayed without it when that is

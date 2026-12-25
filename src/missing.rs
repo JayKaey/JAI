@@ -32,6 +32,9 @@ const SET: &str = "(?:(?:set|start|create|make|give|stell|stelle|starte|mach|mac
 const TO_REMIND: &str = "remind me to {}";
 const DAY: &str = "(?P<day>today|tomorrow|heute|morgen|(?:on\\s+|am\\s+)?(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:am\\s+)?(?:mon|diens|donners|frei|sams|sonn)tag|(?:am\\s+)?mittwoch)";
 
+/// Asked where a "before" is all he said of the time.
+const BEFORE_WHAT: &str = "Before what, Sir?";
+
 /// (what lacks something, what he asks, the orders the answer completes, their tool)
 static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
     vec![
@@ -48,18 +51,26 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
             "create_or_update_widget",
         ),
         (
-            re(&format!(r"^(?:{SET}{A}(?:alarm|alarm\s+clock|wecker)|wake\s+me(?:\s+up)?|weck(?:e)?\s+mich)(?:\s+(?:for\s+|für\s+)?{DAY})?$")),
+            re(&format!(r"^(?:{SET}{A}(?:new\s+|neuen\s+)?(?:alarm|alarm\s+clock|wecker)|(?:turn|switch)\s+(?:on\s+(?:my|the|an)\s+(?:morning\s+)?alarm|(?:my|the)\s+(?:morning\s+)?alarm\s+on)|wake\s+me(?:\s+up)?|weck(?:e)?\s+mich)(?:\s+(?:for\s+|für\s+)?{DAY})?$")),
             "At what time, Sir?",
             &["wake me up <> {}", "wake me up <> at {}"],
             "set_smart_morning_alarm",
         ),
         (re(r"^(?:remind\s+me|set\s+(?:me\s+)?a\s+reminder|erinnere?\s+mich)$"), "Of what, and when, Sir?", &[TO_REMIND, "remind me {}", "remind me about {}"], "reminders"),
         (
-            re(r"^(?P<a>(?:remind\s+me|erinnere?\s+mich)\s+(?:to|about|of|that|an|ans|daran)\s+.+)$"),
+            re(r"^(?P<a>(?:remind\s+me|erinnere?\s+mich)\s+(?:to|about|of|that|an|ans|daran)\s+.+)$|^(?P<b>(?:don'?t|do\s+not|never)\s+let\s+me\s+forget\s+.+)$"),
             "When, Sir?",
             &["<> {}", "<> at {}", "<> in {}"],
             "reminders",
         ),
+        (
+            re(r"^(?P<a>(?:remind|notify|alert|warn)\s+me\s+(?:(?:an?|one|two|three|five|ten|fifteen|twenty|thirty|\d+|half\s+an)\s+(?:hours?|minutes?|days?|weeks?)|the\s+(?:day|evening|night))\s+before)(?:\s+(?:it|that|then))?$"),
+            BEFORE_WHAT,
+            &["<> {}", "<> my {}"],
+            "reminders",
+        ),
+        // ("Before Christmas" is no time to ring at.)
+        (re(r"^(?:remind\s+me|erinnere?\s+mich)\s+(?:before|vor)\s+.+?\s+(?P<a>(?:to|about|an|ans|daran)\s+.+)$"), "When, Sir?", &["remind me {} <>", "remind me at {} <>", "remind me in {} <>"], "reminders"),
         (
             re(r"^(?:take|make|write|add|start)\s+(?:a|another|me\s+a)\s+(?:quick\s+|new\s+)?note$|^(?:mach|mache|schreib|schreibe)\s+(?:dir\s+|mir\s+)?(?:eine|ne|noch\s+eine)\s+notiz$"),
             "What shall it say, Sir?",
@@ -76,10 +87,29 @@ static LACKS: LazyLock<Vec<(Regex, &str, &[&str], &str)>> = LazyLock::new(|| {
         (re(r"^(?:set|change|adjust|stell|stelle)\s+(?:the|my|die)\s+(?:screen\s+|monitor\s+)?(?:brightness|helligkeit)$"), "To how much, Sir?", &["set the brightness to {}"], "monitor_brightness"),
         (re(r"^(?:change|switch|set)\s+(?:the|my|your)\s+(?:theme|colou?r\s+theme)$"), "To which one, Sir?", &["change the theme to {}", "{} theme"], "configure_interface"),
         (
-            re(r"^(?:add|put)\s+(?:something|an\s+item|one\s+more\s+thing)\s+(?:to|on)\s+(?:my|the)\s+(?P<a>(?:shopping\s+|to\s?do\s+|to-do\s+)?list)$|^(?:setz|setze|schreib|schreibe|pack)\s+(?:etwas|was)\s+auf\s+(?:meine|die)\s+(?P<b>liste|einkaufsliste|to-do-liste)$"),
+            re(r"^(?:add|put)\s+(?:(?:something|an?\s+(?:new\s+)?(?:item|entry|thing)|one\s+more\s+thing|things|items)\s+)?(?:to|on)\s+(?:(?:my|the)\s+)?(?P<a>(?:shopping\s+|grocery\s+|packing\s+|to\s?do\s+|to-do\s+)?list)$|^(?:setz|setze|schreib|schreibe|pack)\s+(?:etwas|was)\s+auf\s+(?:meine|die)\s+(?P<b>liste|einkaufsliste|to-do-liste)$"),
             "What shall I add, Sir?",
             &["add {} to my <>"],
             "create_or_update_widget",
+        ),
+        (
+            re(r"^(?:(?:i\s+(?:want|need|have|would\s+like)\s+to|id\s+like\s+to|lets)\s+)?(?:make|create|start|begin|write|add|open|set\s+up)\s+(?:me\s+)?(?:a|an|another)\s+(?:new\s+|empty\s+)?list$|^(?:a\s+)?new\s+list$|^(?:mach|mache|erstell|erstelle|schreib|schreibe)\s+(?:mir\s+)?(?:eine|ne)\s+(?:neue\s+)?liste$|^neue\s+liste$"),
+            "What shall it be called, Sir?",
+            &["make a list called {}"],
+            "create_or_update_widget",
+        ),
+        (
+            re(r"^(?:clear|empty|wipe|erase|reset|delete|clean\s+up)\s+(?:(?:out\s+)?(?:my|the)\s+)?(?:whole\s+|entire\s+)?(?:calendar|schedule|agenda)(?:\s+(?:clean|empty|completely|entirely|(?:for|of)\s+(?:this|the|next)\s+(?:whole\s+)?(?:month|year)))*$|^(?:cancel|delete|remove|erase|clear|wipe|call\s+off|get\s+rid\s+of)\s+(?:(?:all|an?|my|the|one|of|some)\s+)*(?:(?:appointments?|events?|meetings?|calendar\s+(?:entry|entries|events?|items?|appointments?|meetings?))(?:\s+(?:from|off|on|in|of)\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda))?|(?:everything|something|an\s+entry|entry|entries|data)\s+(?:from|off|on|in|of)\s+(?:(?:my|the)\s+)?(?:calendar|schedule|agenda))$|^(?:lösche|leere|lösch)\s+(?:meinen|den|einen|mein)\s+(?:kalender|termin)$"),
+            "Which appointment, Sir?",
+            &["delete the {} appointment", "delete {}"],
+            "modify_or_delete_calendar_event",
+        ),
+        // ("Move my meeting to nine tomorrow", with several of them.)
+        (
+            re(r"^(?:move|reschedule|shift|postpone|push|verschieb|verschiebe|verleg|verlege)\s+(?:my|the|an|meinen|den)\s+(?:appointment|meeting|event|termin)\s+(?:to|until|till|for|on|auf)\s+(?P<a>.+)$"),
+            "Which appointment, Sir?",
+            &["move the {} appointment to <>"],
+            "modify_or_delete_calendar_event",
         ),
         (re(r"^(?:play|start|put\s+on)\s+(?:a|one\s+of\s+my)\s+playlists?$"), "Which one, Sir?", &["play the playlist {}"], "control_music"),
         (re(r"^(?:open|start|launch)\s+(?:an|a|some)\s+(?:app|application|program|website)$"), "Which one, Sir?", &["open {}"], "open_application"),
@@ -95,7 +125,7 @@ pub fn command(s: &str) -> Option<Value> {
         let named = ["a", "b", "c", "d", "day"].iter().find_map(|n| c.name(n)).map_or("", |m| m.as_str());
         // ("Remind me to call Max at five" says when.)
         let timed = || crate::reminders::parse_request(s, chrono::Local::now()).is_some() || crate::reminders::parse_repeating(s).is_some();
-        if *tool == "reminders" && (UNTIL.is_match(named) || timed()) || *tool == "send_whatsapp_message" && NOBODY.contains(&named) {
+        if *tool == "reminders" && *question != BEFORE_WHAT && (UNTIL.is_match(named) || timed()) || *tool == "send_whatsapp_message" && NOBODY.contains(&named) {
             return None;
         }
         let orders: Vec<String> = orders.iter().map(|order| order.replace("<>", named).split_whitespace().collect::<Vec<_>>().join(" ")).collect();
@@ -121,6 +151,17 @@ pub fn waits() -> bool {
     open().as_ref().is_some_and(|o| o.until > Instant::now())
 }
 
+/// Whether these words only let his question go: "never mind", "no", "forget it".
+pub fn let_go(text: &str) -> bool {
+    waits() && dismissed(text)
+}
+
+fn dismissed(text: &str) -> bool {
+    static DISMISSED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[,\s]+)?(?:(?:just\s+|please\s+)?(?:cancel|forget|drop|leave|scrap)(?:\s+(?:it|that|this))?|(?:just\s+|please\s+)?skip\s+(?:it|that|this)|nothing|nobody|no\s+one|nichts|niemand(?:em)?|vergiss\s+(?:es|das)|abbrechen|lass\s+es)(?:\s+(?:please|sir|jai))?$"));
+    let said = text.trim().trim_end_matches(['.', '!', '?', ',']);
+    crate::intents::is_negation(said) || DISMISSED.is_match(said) || crate::intent_engine::is_cancel(said)
+}
+
 /// Whether these words are the answer he waits for.
 pub fn would_answer(text: &str) -> bool {
     // (Never with the lock held: to read the whole order is to ask every router.)
@@ -138,36 +179,52 @@ pub fn answer(text: &str) -> Option<String> {
     whole(&asked, text)
 }
 
+/// What the answer makes of a question asked for a missing word (the tests of who asks it).
+#[cfg(test)]
+pub(crate) fn completed(args: &Value, answer: &str) -> Option<String> {
+    let orders = args["orders"].as_array()?.iter().filter_map(|order| order.as_str().map(str::to_string)).collect();
+    whole(&Open { orders, tool: args["tool"].as_str()?.to_string(), until: Instant::now() + WAITS }, answer)
+}
+
 fn whole(asked: &Open, text: &str) -> Option<String> {
     // ("For ten minutes", "at seven", "make it ten": the order holds that word itself.)
     static LEAD: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:make\s+it|let(?:'|’)?s\s+say|say|it\s+should\s+(?:be|say))\s+)?(?:for|at|to|about|in|um|auf|für|in|that)?\s*"));
-    static DISMISSED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[,\s]+)?(?:(?:just\s+|please\s+)?(?:cancel|forget|drop|leave|scrap|skip)(?:\s+(?:it|that|this))?|nothing|nobody|no\s+one|nichts|niemand(?:em)?|vergiss\s+(?:es|das)|abbrechen|lass\s+es)(?:\s+(?:please|sir|jai))?$"));
     static QUESTION: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|whats|what's|who|whos|who's|when|where|why|which|how|is|are|do|does|did|can|could|was|wer|wann|wo|warum|welche[rsn]?|wie|kannst)\b"));
-    static ORDER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:open|close|play|pause|stop|start|skip|turn|switch|set|show|hide|tell|read|mute|unmute|remind|wake|öffne|schließ\w*|spiele?|stoppe?|starte|mach|zeige?|stell\w*|schalte?)\s"));
+    static ORDER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:open|close|play|pause|stop|start|skip|turn|switch|set|show|hide|tell|read|mute|unmute|remind|wake|öffne|schließ\w*|spiele?|stoppe?|starte|mach|zeige?|stell\w*|schalte?)(?:\s|$)"));
     let said = text.trim().trim_end_matches(['.', '!', '?', ',']);
-    if said.is_empty() || crate::intents::is_negation(said) || DISMISSED.is_match(said) {
+    if said.is_empty() || dismissed(said) {
         return None;
     }
     // ("Which one, Sir?" – "Open Discord": an order of its own. What a note or a message shall
-    // say may read like one.)
+    // say may read like one. A bare "skip" is the song's.)
     let words_of_his = matches!(asked.tool.as_str(), "notebook" | "send_whatsapp_message");
-    if !words_of_his && (QUESTION.is_match(said) || ORDER.is_match(said) && crate::brain::fast_as_said(said).is_some()) {
+    if !words_of_his && (QUESTION.is_match(said) || ORDER.is_match(said) && (!said.contains(' ') || crate::brain::fast_as_said(said).is_some())) {
+        return None;
+    }
+    // ("Thanks", "hello", "okay", "hmm" answer nothing.)
+    static HUMS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:h+m+|u+h+m*|u+m+|e+r+m*|a+h+|o+h+|ä+h+m*|h[uä]+h*|eh)$"));
+    if !words_of_his && (HUMS.is_match(said) || crate::amends::only_thanks(said) || crate::intents::is_affirmation(said) || crate::light_talk::small(said).is_some()) {
         return None;
     }
     let bare = LEAD.replace(said, "");
     // (Or it still lacks its time: "Of what, and when?", "Call Max." – "When, Sir?")
     let lacks_time = asked.orders.first().is_some_and(|order| order == TO_REMIND);
     let is = |tool: &str| tool == asked.tool || lacks_time && tool == TOOL;
-    let meant = |fast: Option<crate::brain::Fast>| match fast {
-        Some(crate::brain::Fast::Intent(crate::intents::Intent::Tool { name, .. })) => is(name),
+    // ("Thanks" is no part of an order: "lock the screen tonight thanks" lacks its hour as before.)
+    let asks = |args: &Value| args["action"] == "ask";
+    let meant = |order: &str, fast: Option<crate::brain::Fast>| match fast {
+        Some(crate::brain::Fast::Intent(crate::intents::Intent::Tool { name, args })) => is(name) && !asks(&args),
         Some(crate::brain::Fast::Intent(crate::intents::Intent::Silent(action))) => is(&action.tool),
-        Some(crate::brain::Fast::Route(route)) => is(route.tool),
+        Some(crate::brain::Fast::Route(route)) => is(route.tool) && !asks(&route.args),
+        // (The PC's power has a dialogue of its own: "shut down the PC tonight" – "at eleven". What
+        // names no hour completes nothing: "skip" locked the PC at once, 2026-12-25.)
+        Some(crate::brain::Fast::Other) => asked.tool == crate::later::TOOL && crate::system_power::request(order).is_some_and(|(_, ahead)| ahead.is_some()),
         _ => false,
     };
-    let orders: Vec<String> = asked.orders.iter().flat_map(|order| [order.replace("{}", said).replace(" to to ", " to "), order.replace("{}", &bare)]).collect();
+    let orders: Vec<String> = asked.orders.iter().flat_map(|order| [order.replace("{}", said).replace(" to to ", " to ").replace(" the the ", " the "), order.replace("{}", &bare)]).collect();
     // (As it stands first, then put another way: "to forty".)
-    let as_said = orders.iter().find(|order| meant(crate::brain::fast_as_said(order)));
-    as_said.or_else(|| orders.iter().find(|order| meant(crate::brain::another_way(order).map(|(_, fast)| fast)))).cloned()
+    let as_said = orders.iter().find(|order| meant(order, crate::brain::fast_as_said(order)));
+    as_said.or_else(|| orders.iter().find(|order| meant(order, crate::brain::another_way(order).map(|(_, fast)| fast)))).cloned()
 }
 
 #[cfg(test)]
@@ -189,6 +246,7 @@ mod tests {
         for (said, answer, want) in [
             ("Set a timer", "ten minutes", "set a timer for ten minutes"),
             ("Set a timer", "Ten.", "set a timer for Ten minutes"),
+            ("Set a timer", "One minute.", "set a timer for One minute"),
             ("Set a timer for the pizza", "for twelve minutes", "set a pizza timer for twelve minutes"),
             ("Put the pizza on a timer", "make it half an hour", "set a pizza timer for half an hour"),
             ("Stell einen Timer", "zehn Minuten", "set a timer for zehn Minuten"),
@@ -197,7 +255,17 @@ mod tests {
             ("Wake me up tomorrow", "at seven", "wake me up tomorrow at seven"),
             ("Remind me", "to call Max at five", "remind me to call Max at five"),
             ("Remind me to call Max", "at five", "remind me to call max at five"),
+            ("Remind me before Christmas to buy presents", "on Sunday", "remind me on Sunday to buy presents"),
             ("Remind me to call Max", "in ten minutes", "remind me to call max in ten minutes"),
+            ("And remind me an hour before", "the dentist appointment", "remind me an hour before the dentist appointment"),
+            ("remind me the day before it", "my exam", "remind me the day before my exam"),
+            ("Don't let me forget the milk", "at six", "dont let me forget the milk at six"),
+            ("Clear my calendar", "the dentist", "delete the dentist appointment"),
+            ("Cancel everything on my calendar", "the dentist", "delete the dentist appointment"),
+            ("Wipe my calendar clean", "the dentist", "delete the dentist appointment"),
+            ("Move my meeting to nine tomorrow", "the dentist", "move the dentist appointment to nine tomorrow"),
+            ("Make a new alarm", "seven", "wake me up at seven"),
+            ("I need to make a list", "Packing", "make a list called Packing"),
             ("Take a note", "Buy milk.", "note: Buy milk"),
             ("Send Max a message", "I am late", "send max a message: I am late"),
             ("Message Max", "I am late", "send max a message: I am late"),
@@ -226,8 +294,22 @@ mod tests {
         ] {
             assert_eq!(whole(&asked(said).unwrap(), other), None, "{said} – {other}");
         }
+        // Nor do a thanks and the like, of whatever kind the question was.
+        for said in ["Set a timer", "Set an alarm", "Wake me up tomorrow", "Remind me to call Max", "Remind me an hour before", "Set the volume", "Set a sleep timer", "Change the theme", "Add something to my shopping list", "I need to make a list", "Clear my calendar"] {
+            let open = asked(said).unwrap_or_else(|| panic!("{said}"));
+            for other in ["thanks", "Thank you.", "okay", "yes", "what?", "skip", "hello", "hmm", "good", "nothing"] {
+                assert_eq!(whole(&open, other), None, "{said} – {other}");
+            }
+        }
         for whole_or_other in ["remind me to call Max at five", "remind me to call Max tomorrow at five", "remind me to call Max in ten minutes", "remind me to take my vitamins daily", "set a timer for ten minutes", "wake me up at seven", "remind me to call Max when I am back", "message her", "take a break", "what is a timer", "start the game"] {
             assert!(asked(whole_or_other).is_none(), "{whole_or_other}");
+        }
+    }
+
+    #[test]
+    fn a_question_let_go_of_is_no_song_skipped() {
+        for (said, gone) in [("never mind", true), ("Skip it.", true), ("forget it", true), ("no", true), ("skip", false), ("skip this song", false), ("ten minutes", false)] {
+            assert_eq!(dismissed(said), gone, "{said}");
         }
     }
 

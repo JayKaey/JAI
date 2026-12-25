@@ -339,10 +339,14 @@ static SPEECH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:you (?:can|may) )?(?:shut up|be quiet|stop talking|stop speaking|stop yapping)|quiet|hush|shush|sh+|p?sch+t?|ps+t+|zip it|(?:enough|no more) talking|sei (?:still|ruhig|leise)|ruhe|halt die klappe|klappe|(?:hör|hoer) auf zu (?:reden|sprechen)|du kannst aufhören zu (?:reden|sprechen))$")
 });
 
-/// "Hold on", "warte mal": he stops speaking and listens.
+/// "Hold on", "warte mal", "let me think": he stops speaking and listens.
 pub fn told_to_wait(text: &str) -> bool {
     static WAIT: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:wait|hold on|hang on|hold up)(?: (?:a|one) (?:moment|second|sec|minute|min))?|(?:just |give me )?(?:a|one) (?:moment|second|sec)|(?:just|give me) (?:a|one) (?:minute|min)|(?:wart|warte)(?: kurz)?(?: (?:einen|eine|ne) (?:moment|sekunde|minute))?|(?:einen )?moment|sekunde)$")
+        re(concat!(
+            r"^(?:(?:im )?sorry |entschuldigung )?(?:(?:wait|hold on|hang on|hold up)(?: (?:just )?(?:a|one) (?:moment|second|sec|minute|min))?|(?:just |only |give me |give me just )?(?:a|one) (?:quick )?(?:moment|second|sec)|(?:just|give me|give me just) (?:a|one) (?:minute|min)",
+            r"|let me (?:just )?(?:think|check|see)(?: about (?:it|that)| for a (?:moment|second|minute)| first| quickly)?|(?:wart|warte)(?: kurz)?(?: (?:einen|eine|ne) (?:moment|sekunde|minute))?",
+            r"|(?:gib mir )?(?:(?:nur |noch )*(?:einen|ne|eine) )?(?:kurzen |kleinen |kurze |kleine )?(?:moment|sekunde|augenblick)|gib mir (?:eine|ne) minute|lass mich (?:(?:kurz|mal|eben) )*(?:überlegen|nachdenken|nachsehen|nachschauen))$"
+        ))
     });
     WAIT.is_match(&words(text))
 }
@@ -451,10 +455,13 @@ mod tests {
 
     #[test]
     fn he_waits_at_a_word() {
-        for said in ["Wait.", "Jay, hold on.", "okay hang on a second", "Just a moment, please", "One second", "give me a minute", "Warte mal", "Warte kurz", "Moment mal"] {
+        for said in [
+            "Wait.", "Jay, hold on.", "okay hang on a second", "Just a moment, please", "One second", "give me a minute", "Warte mal", "Warte kurz", "Moment mal", "Sorry, one second", "I'm sorry, just a second",
+            "Let me think about it", "Let me check.", "einen Moment bitte", "nur eine Sekunde", "Lass mich kurz überlegen", "gib mir eine Minute",
+        ] {
             assert!(told_to_wait(said), "{said}");
         }
-        for said in ["one", "one minute", "a minute", "give me one", "wait for the download", "hold the window", "wait what", "go on"] {
+        for said in ["one", "one minute", "a minute", "eine Minute", "give me one", "wait for the download", "hold the window", "wait what", "go on", "in a second", "let me see my files", "let me hear it", "sorry"] {
             assert!(!told_to_wait(said), "{said}");
         }
     }

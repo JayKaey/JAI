@@ -180,6 +180,24 @@ async fn gather(ctx: &crate::tools::ToolContext, now: NaiveDateTime) -> Inputs {
     inputs
 }
 
+/// What is still to come today: his calendar and school, his reminders, and what is open on his
+/// to-do list.
+async fn today(ctx: &crate::tools::ToolContext, now: NaiveDateTime) -> Vec<String> {
+    let day = now.date();
+    let (events, _) = ctx.pim.schedule(day, day).await;
+    let lessons = if ctx.pim.config().missing(crate::pim_config::WEBUNTIS).is_none() && !crate::platform::in_test_session() { ctx.pim.lessons(day, day).await.unwrap_or_default() } else { Vec::new() };
+    let mut things = crate::pim::still_today(&events, &lessons, now);
+    things.extend(ctx.reminders.list().into_iter().filter(|r| r.due().date_naive() == day && r.due().naive_local() > now).map(|r| format!("{} at {}", r.text.trim_end_matches('.'), r.due().format("%-H:%M"))));
+    let open: Vec<String> = ctx.widgets.widgets().into_iter().filter(|w| w.title.eq_ignore_ascii_case("To-do list")).find_map(|w| match w.kind {
+        crate::widgets::WidgetKind::Checklist { items } => Some(items.into_iter().filter(|item| !item.done).map(|item| item.text).collect()),
+        _ => None,
+    }).unwrap_or_default();
+    if !open.is_empty() {
+        things.push(format!("on your to-do list {}", crate::briefing::join_and(&open)));
+    }
+    things
+}
+
 pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String, String> {
     let now = Local::now().naive_local();
     if args["action"].as_str() == Some("accept") {
@@ -191,6 +209,18 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
             0 => Ok(say("The plan's blocks are all past.", "Those blocks have all begun already, Sir; nothing left to remind you of.")),
             n => Ok(say(format!("{n} reminder(s) set."), format!("Done, Sir. I have set {n} reminder{} for the plan.", if n == 1 { "" } else { "s" }))),
         };
+    }
+    if args["action"].as_str() == Some("today") {
+        let things = today(ctx, now).await;
+        // (The day is as good as over: nothing to plan any more.)
+        let room = !gaps(&[], starts_at(now)).is_empty() && starts_at(now).date() == now.date();
+        if things.is_empty() && room {
+            ctx.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: json!({"action": "plan"}), terminate: None });
+        }
+        return Ok(match things.as_slice() {
+            [] => say("Nothing stands for today.", if room { "Nothing stands for today, Sir. Shall I plan your day?" } else { "Nothing more for today, Sir." }),
+            things => say(things.join("\n"), format!("Today, Sir: {}.", things.join("; "))),
+        });
     }
     let items = plan(&gather(ctx, now).await, now);
     crate::kit::show_text(CARD, "PLAN // TODAY", &lines(&items), [460.0, 90.0 + 22.0 * items.len().max(2) as f32]);
@@ -205,7 +235,11 @@ pub async fn run(ctx: &crate::tools::ToolContext, args: &Value) -> Result<String
 }
 
 static PLAN: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"^(?:(?:please\s+)?(?:plan|organi[sz]e|structure|schedule)\s+(?:out\s+)?(?:my|the)\s+(?:day|today)|what\s+should\s+i\s+do\s+today|(?:plan|plane|plan\s+mir)\s+(?:meinen|den|mir\s+den)\s+tag|plane\s+meinen\s+tag|tagesplan|mach\s+(?:mir\s+)?(?:einen\s+)?tagesplan|(?:make|give|create)\s+(?:me\s+)?(?:a\s+)?(?:plan|schedule)\s+for\s+(?:my\s+)?today|plan\s+my\s+day\s+for\s+me)$").expect("a day-plan phrase")
+    Regex::new(r"^(?:(?:please\s+)?(?:plan|organi[sz]e|structure|schedule)\s+(?:out\s+)?(?:my|the)\s+(?:day|today)|(?:plan|plane|plan\s+mir)\s+(?:meinen|den|mir\s+den)\s+tag|plane\s+meinen\s+tag|tagesplan|mach\s+(?:mir\s+)?(?:einen\s+)?tagesplan|(?:make|give|create)\s+(?:me\s+)?(?:a\s+)?(?:plan|schedule)\s+for\s+(?:my\s+)?today|plan\s+my\s+day\s+for\s+me)$").expect("a day-plan phrase")
+});
+/// "What do I have to do today?": what really stands there, not a plan of his.
+static STANDS: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(r"^(?:what\s+(?:else\s+)?(?:should\s+i|do\s+i\s+(?:still\s+)?(?:have|need)\s+to)\s+(?:do|get\s+done)\s+today|what\s+(?:still\s+)?needs\s+(?:doing|to\s+(?:be\s+done|get\s+done))\s+today|what(?:'?s|\s+is)\s+(?:still\s+)?left\s+(?:to\s+do\s+)?(?:for\s+)?today|do\s+i\s+(?:still\s+)?(?:have|need)\s+to\s+(?:do|get\s+done)\s+(?:anything|something)(?:\s+else)?\s+today|do\s+i\s+(?:still\s+)?have\s+(?:anything|something|things|much|a\s+lot)\s+(?:else\s+|left\s+)?to\s+do\s+today|what\s+do\s+i\s+still\s+(?:have|need)\s+to\s+(?:do|get\s+done)|what(?:'?s|\s+is)\s+(?:still\s+)?on\s+my\s+plate(?:\s+(?:for\s+)?today)?|is\s+there\s+(?:still\s+)?(?:anything|something)\s+(?:else\s+)?(?:i\s+(?:have|need)\s+to\s+do|(?:left\s+)?to\s+do)\s+today|was\s+(?:muss|soll)\s+ich\s+heute\s+(?:noch\s+)?(?:alles\s+)?(?:machen|tun|erledigen))$").expect("a question for his day")
 });
 static ACCEPT: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(r"^(?:accept|confirm|approve|take)\s+(?:the|my|that)\s+(?:day\s+)?plan$|^(?:accept|confirm)\s+(?:it|that)$|^(?:plan\s+)?(?:annehmen|übernehmen)$|^(?:nimm|übernimm|akzeptiere)\s+(?:den|diesen)\s+(?:tages)?plan$|^(?:den\s+)?plan\s+(?:annehmen|übernehmen|akzeptieren)$").expect("an accept phrase")
@@ -216,6 +250,9 @@ pub fn command(s: &str) -> Option<Value> {
     let s = s.trim();
     if PLAN.is_match(s) {
         return Some(json!({"action": "plan"}));
+    }
+    if STANDS.is_match(s) {
+        return Some(json!({"action": "today"}));
     }
     (ACCEPT.is_match(s) && (!s.ends_with(" it") && !s.ends_with(" that") || !pending().is_empty())).then(|| json!({"action": "accept"}))
 }
@@ -294,7 +331,10 @@ mod tests {
     #[test]
     fn day_plan_orders() {
         let _kit = crate::kit::test_lock();
-        for plan in ["plan my day", "plan the day", "please plan my day", "plane meinen tag", "tagesplan", "what should i do today"] {
+        for asked in ["what should i do today", "what do i have to do today", "what do i still need to do today", "what needs to be done today", "whats left to do today", "do i have anything to do today", "what do i still have to do", "whats on my plate today", "was muss ich heute noch erledigen"] {
+            assert_eq!(command(asked), Some(json!({"action": "today"})), "{asked}");
+        }
+        for plan in ["plan my day", "plan the day", "please plan my day", "plane meinen tag", "tagesplan"] {
             assert_eq!(command(plan), Some(json!({"action": "plan"})), "{plan}");
         }
         assert_eq!(command("accept the plan"), Some(json!({"action": "accept"})));

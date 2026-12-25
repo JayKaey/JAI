@@ -300,14 +300,21 @@ fn average<const N: usize>(nets: &[Net], measures: &[f32; MEASURES]) -> [f32; N]
     std::array::from_fn(|i| all.iter().map(|says| says[i]).sum::<f32>() / all.len() as f32)
 }
 
+/// What the taught nets and his own say together. Of a sign Sir has not shown him (`Own::seen`) his
+/// own know nothing, and call it another: where the taught ones are sure of one, theirs is the say.
+fn together(taught: &Says, his: &Says, seen: u32) -> Says {
+    let new = |i: usize| seen & (1 << i) == 0 && taught[i] > 0.5;
+    let others: f32 = (0..taught.len()).filter(|i| new(*i)).map(|i| taught[i]).sum();
+    std::array::from_fn(|i| if new(i) { taught[i] } else { (taught[i] + OWNS * (1. - others) * his[i]) / (1. + OWNS) })
+}
+
 /// What a hand's measures say, sign by sign, and `Hand::open`.
 fn says(measures: &[f32; MEASURES]) -> (Says, f32) {
     let taught: Says = average(&NETS, measures);
     let open = taught[Sign::Palm as usize] + taught[Sign::Four as usize];
     let own = OWN.read().unwrap_or_else(|e| e.into_inner());
-    let Some(Own { signs, closed }) = &*own else { return (taught, open) };
-    let his: Says = average(signs, measures);
-    let mut says: Says = std::array::from_fn(|i| (taught[i] + OWNS * his[i]) / (1. + OWNS));
+    let Some(Own { signs, closed, seen }) = &*own else { return (taught, open) };
+    let mut says = together(&taught, &average(signs, measures), *seen);
     // (Whether the thumb touches the first finger is what is most often asked of a hand: nets of
     // their own say it, for every sign but those with a bent first finger.)
     let [apart, touches, _] = average::<3>(closed, measures);
@@ -331,6 +338,8 @@ fn says(measures: &[f32; MEASURES]) -> (Says, f32) {
 struct Own {
     signs: Vec<Net>,
     closed: Vec<Net>,
+    /// The signs they were taught: a bit for each.
+    seen: u32,
 }
 
 static OWN: RwLock<Option<Own>> = RwLock::new(None);
@@ -343,7 +352,8 @@ pub fn learnt(file: Option<&Path>) -> bool {
         let numbers: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
         let (count, nets) = numbers.split_first()?;
         let (signs, closed) = nets.split_at_checked(*count as usize * Net::numbers(Sign::ALL.len() + 1))?;
-        let own = Own { signs: Net::all(signs, Sign::ALL.len() + 1), closed: Net::all(closed, 3) };
+        let seen = closed.chunks_exact(Net::numbers(3)).remainder().first().map_or(u32::MAX, |seen| *seen as u32);
+        let own = Own { signs: Net::all(signs, Sign::ALL.len() + 1), closed: Net::all(closed, 3), seen };
         (numbers.iter().all(|v| v.is_finite()) && !own.signs.is_empty() && !own.closed.is_empty()).then_some(own)
     });
     let there = own.is_some();
@@ -392,5 +402,26 @@ impl Net {
         let all: f32 = says.iter().sum();
         // (A hand with no size has no measures. The last thing is none of the others.)
         if all.is_finite() { says.map(|v| v / all) } else { std::array::from_fn(|i| if i + 1 == N { 1. } else { 0. }) }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// His own nets were taught no pinch of the middle finger, and called it a pointing one: from
+    /// 3.64.0 to 3.65.0 no right click of Sir's came through.
+    #[test]
+    fn a_sign_sir_never_showed_is_read_by_the_taught_nets() {
+        let mostly = |sign: Sign, sure: f32| -> Says { sign.certain().map(|v| if v > 0. { sure } else { (1. - sure) / Sign::ALL.len() as f32 }) };
+        let seen = !(1 << Sign::PinchMiddle as u32);
+        let says = |taught, his| together(&taught, &his, seen);
+        assert_eq!(surest(&says(mostly(Sign::PinchMiddle, 0.9), mostly(Sign::Point, 0.95))), Some(Sign::PinchMiddle));
+        // Of one he knows from Sir's hands, and where the others only guess, his own have the say.
+        assert_eq!(surest(&says(mostly(Sign::Two, 0.9), mostly(Sign::Point, 0.95))), Some(Sign::Point));
+        assert_eq!(surest(&says(mostly(Sign::PinchMiddle, 0.45), mostly(Sign::Point, 0.95))), Some(Sign::Point));
+        for all in [says(mostly(Sign::PinchMiddle, 0.9), mostly(Sign::Point, 0.95)), says(mostly(Sign::Two, 0.9), mostly(Sign::Point, 0.95))] {
+            assert!((all.iter().sum::<f32>() - 1.).abs() < 0.01);
+        }
     }
 }

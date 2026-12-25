@@ -11,7 +11,7 @@ use std::sync::LazyLock;
 /// A question of these answered in one sentence; None: it is none of them.
 pub fn answer(text: &str, today: NaiveDate) -> Option<String> {
     let lower = text.trim().trim_end_matches(['?', '.', '!', ' ']).to_lowercase().replace('’', "'");
-    when(&lower, today).or_else(|| sum(&as_digits(&fix_commas(&lower, in_german(&lower))), today))
+    when(&lower, today).or_else(|| until_the_clock(&lower)).or_else(|| sum(&as_digits(&fix_commas(&lower, in_german(&lower))), today))
 }
 
 // ----------------------------------------------------------------------------- sums ----
@@ -21,6 +21,18 @@ fn amount(value: f64, of: &str) -> String {
     let money = ["euro", "€", "dollar", "$", "pound", "£", "franc", "franken", "cent"].iter().any(|unit| of.contains(unit));
     let figure = if money && value.fract().abs() > 1e-9 { format!("{value:.2}") } else { format_number((value * 1000.).round() / 1000.) };
     format!("{figure}{of}")
+}
+
+/// "How long until midnight?", "how many hours till 6 pm?", "wie lange noch bis 18 Uhr?"
+fn until_the_clock(said: &str) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:how (?:long|much time)|how many (?:hours|minutes))(?: (?:is it|is there|are there|do i have|is left|are left|left))?(?: left)?|wie (?:lange|viel zeit|viele (?:stunden|minuten))(?: (?:ist es|sind es|noch|habe ich))*) (?P<until>(?:until|till|to|bis) (?:midnight|noon|midday|mitternacht|mittag|\d{1,2}(?::\d{2})? ?(?:am|pm|a\.m\.?|p\.m\.?|o'?clock|uhr)|\d{1,2}:\d{2}))$")
+    });
+    let hours = crate::listening_lock::times_in_figures(said, &["until", "till", "bis"]).unwrap_or_else(|| said.to_string());
+    let until = ASKED.captures(&hours)?["until"].replacen("to ", "until ", 1);
+    let now = Local::now();
+    let secs = (crate::later::until(&until, now)? - now).num_seconds();
+    Some(format!("{}, Sir.", crate::pim::capitalise(&crate::reminders::spoken_duration((secs + 30) / 60 * 60))))
 }
 
 fn sum(said: &str, today: NaiveDate) -> Option<String> {
@@ -35,7 +47,7 @@ fn sum(said: &str, today: NaiveDate) -> Option<String> {
             format!(r"^(?:add|addiere) {N}( ?%| percent| prozent)? (?:to|zu|and|und) {N}$"),
             format!(r"^(?:subtract|take|subtrahiere|zieh) {N}( ?%| percent| prozent)? (?:away )?(?:from|von) {N}(?: ab)?$"),
             format!(r"^(multiply|multipliziere|divide|teile|dividiere) {N} (?:by|with|mit|durch) {N}$"),
-            r"^(sum|total|average|mean|product|summe|durchschnitt|mittelwert|produkt) (?:of|von|aus) (.+)$".to_string(),
+            r"^(sum|total|average|mean|product|difference|summe|durchschnitt|mittelwert|produkt|differenz) (?:of|between|von|aus|zwischen) (.+)$".to_string(),
             format!(r"^(?:(?:what|which|wie ?viel) (?:percentage|percent|prozent) (?:is|are|sind|ist) {N} (?:out )?(?:of|von)(?: the)? {N}|(?:what|which) (?:percentage|percent) of {N} is {N}|{N} is what (?:percentage|percent) of {N}|{N} (?:out )?(?:of|von) {N} (?:in|as an?) (?:percentage|percent|prozent))$"),
             r"^(?:is|ist) (\d{1,12})(?: an?| eine)? (?:prime(?: number)?|primzahl)$".to_string(),
             r"^(?:(?:factorial of|fakultät von) (\d{1,2})|(\d{1,2}) (?:factorial|fakultät))$".to_string(),
@@ -96,10 +108,11 @@ fn sum(said: &str, today: NaiveDate) -> Option<String> {
             let (name, value) = match text(1) {
                 "product" | "produkt" => ("product", numbers.iter().product()),
                 "sum" | "total" | "summe" => ("sum", numbers.iter().sum()),
+                "difference" | "differenz" => ("difference", (numbers[0] - numbers.get(1).filter(|_| numbers.len() == 2)?).abs()),
                 _ => ("average", numbers.iter().sum::<f64>() / numbers.len() as f64),
             };
             let (last, first) = numbers.split_last()?;
-            Some(format!("The {name} of {} and {} is {}, Sir.", first.iter().map(|n| format_number(*n)).collect::<Vec<_>>().join(", "), format_number(*last), amount(value, "")))
+            Some(format!("The {name} {} {} and {} is {}, Sir.", if name == "difference" { "between" } else { "of" }, first.iter().map(|n| format_number(*n)).collect::<Vec<_>>().join(", "), format_number(*last), amount(value, "")))
         }
         6 => {
             let pair = [(1, 2), (4, 3), (5, 6), (7, 8)].into_iter().find_map(|(part, whole)| Some((figure(part)?, figure(whole)?)));
@@ -224,6 +237,58 @@ pub(crate) fn feast(name: &str, year: i32) -> Option<(&'static str, NaiveDate)> 
     Some((name, date))
 }
 
+/// A feast said as a day, as the date that whoever reads days knows: "remind me on New Year's Eve
+/// to …" is "remind me on December 31st to …". Only in an order or a question about his own days
+/// ("what do people do on New Year's Eve?" stays), and never where the feast belongs to a thing
+/// ("on the Christmas tree", "a present for Christmas").
+pub(crate) fn dated(text: &str, today: NaiveDate) -> Option<String> {
+    static HIS: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"(?i)\b(?:remind|reminders?|alarm|wake|calendar|appointments?|meetings?|events?|schedule|plans?|planned|weather|forecast|snow|rain|sunny|temperature|school|am i|do i|have i|erinner\w*|weck\w*|kalender|termine?|wetter|schnei\w*|regne\w*|geplant|schule|bin ich|habe? ich|muss ich)\b|^(?:(?:please|bitte|jai)[\s,]+)*(?:add|put|open|close|play|start|stop|turn|switch|mute|shut|restart|lock|set|spiele?|öffne|schließe?|starte?|mache?|schalte?)\b")
+    });
+    const THINGS: &str = " party dinner lunch breakfast brunch meal market tree gift gifts present presents shopping show concert song songs music playlist carol carols movie movies film films holiday holidays break card cards cookies decorations lights service special celebration story time game sale list ";
+    if !HIS.is_match(text) {
+        return None;
+    }
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let plain = |word: &str| word.trim_matches(|c: char| !c.is_alphanumeric()).to_lowercase();
+    // ("Did I have any appointments on Christmas Eve?": the last one.)
+    let german = crate::calc::in_german(text);
+    let past = words.iter().any(|word| match plain(word).as_str() {
+        "did" | "was" | "were" | "had" => !german,
+        "war" | "waren" | "hatte" | "hatten" => german,
+        _ => false,
+    });
+    (0..words.len()).find_map(|at| {
+        let before = at.checked_sub(1).map_or(String::new(), |k| plain(words[k]));
+        // ("An alarm for New Year's Day" names the day; "a present for Christmas" does not.)
+        let for_a_day = " alarm wecker weather wetter forecast vorhersage schedule plan plans planned pläne geplant calendar anything something reminder meeting appointment termin ".contains(&format!(" {before} "));
+        let german = match plain(words[at]).as_str() {
+            "on" | "at" | "over" if !matches!(before.as_str(), "put" | "turn" | "switch") => false,
+            // ("An Easter egg" has an article, "an Ostern" a day.)
+            "an" | "zu" if german => true,
+            "for" if for_a_day => false,
+            "für" if for_a_day => true,
+            _ => return None,
+        };
+        let from = at + 1 + usize::from(words.get(at + 1).is_some_and(|word| plain(word) == "the"));
+        let (to, date) = (from + 1..=(from + 5).min(words.len())).rev().filter(|to| !matches!(plain(words[to - 1]).as_str(), "the" | "of" | "on" | "am" | "der" | "die" | "das" | "den" | "dem" | "")).find_map(|to| {
+            let name = words[from..to].join(" ");
+            let name = name.trim_matches(|c: char| !c.is_alphanumeric());
+            let dates = (today.year() - 1..=today.year() + 1).filter_map(|year| feast(name, year)).map(|(_, date)| date);
+            if past { dates.filter(|date| *date <= today).last() } else { dates.into_iter().find(|date| *date >= today) }.map(|date| (to, date))
+        })?;
+        let last = words[to - 1];
+        let tail = &last[last.trim_end_matches(|c: char| !c.is_alphanumeric()).len()..];
+        if tail.is_empty() && words.get(to).is_some_and(|next| THINGS.contains(&format!(" {} ", plain(next)))) {
+            return None;
+        }
+        let day = format!("{} {}", date.format("%B"), crate::briefing::ordinal(date.day()));
+        let year = if crate::pim::parse_day(&day, today) == Some(date) { String::new() } else { format!(" {}", date.year()) };
+        let day = format!("{} {day}{year}{tail}", if german { "am" } else { "on" });
+        Some([&words[..at], &[day.as_str()], &words[to..]].concat().join(" "))
+    })
+}
+
 /// The day a season begins here (`quarter` 0 is spring): Meeus' mean equinoxes and solstices, right
 /// to a quarter of an hour.
 fn season(year: i32, quarter: usize) -> Option<NaiveDate> {
@@ -258,7 +323,107 @@ fn on(date: NaiveDate, today: NaiveDate) -> String {
     }
 }
 
+/// What today is, and where a weekday falls: "what month is it?", "is it Friday?", "when is the next
+/// Friday the 13th?", "how many Saturdays are in March?".
+fn of_today(said: &str, today: NaiveDate) -> Option<String> {
+    const WEEKDAY: &str = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag";
+    static PART: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:what|which|welcher|welches|welchen) (day,? month,? and year|month and year|month|year|monat|jahr)(?: is it| is this| is today| are we in| do we have| ist es| ist das| ist heute| haben wir)",
+            r"|(?:(?:what(?:'s|s| is)|tell me) )?(?:the )?(?:current|present) (day,? month,? and year|month and year|month|year))(?: now| today| currently| gerade| jetzt| heute)*$"
+        ))
+    });
+    static IS_IT: LazyLock<Regex> = LazyLock::new(|| re(r"^(is it|isn'?t it|is today|is this|ist heute|ist es|is tomorrow|ist morgen|was yesterday|war gestern)(?: already| schon| really| actually)? (?:a |the |ein |der )?(.+?)( today| heute| already| now| yet| schon| tomorrow| morgen)*$"));
+    static NTH: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:when(?:'s|s| is| will be)|wann ist) (?:the |der )?(?:next |nächste |nächster )?({WEEKDAY}),?(?: the| der)? (\d{{1,2}})(?:st|nd|rd|th|\.)(?: be)?$")));
+    static COUNT: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^(?:how many|wie ?viele) ({WEEKDAY})(?:s|e)?(?: are(?: there)?| does| do we have| gibt es| hat| has)?(?: in| im)?(?: the month of)? (this month|next month|this year|next year|diesem monat|diesen monat|nächsten monat|diesem jahr|dieses jahr|nächstes jahr|[a-zä]+)(?: (\d{{4}}))?(?: have| has)?$")));
+    static LEFT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:how many|wie ?viele) (days|weeks|tage|wochen) (?:(?:are|do we have) (?:there )?(?:still )?left|are (?:there )?(?:still )?left|left|remain|are remaining|hat|bleiben)(?: (?:in|of|noch))* (?:the |this |der |diese[rs] |das |diesen )?(year|month|jahr|monat)(?: noch)?$"));
+    let named = |date: NaiveDate| format!("{}, {}", date.format("%A"), spoken_date(date, today));
+    if let Some(c) = PART.captures(said) {
+        return Some(match c.get(1).or(c.get(2))?.as_str() {
+            "month" | "monat" => format!("{}, Sir.", today.format("%B")),
+            "year" | "jahr" => format!("{}, Sir.", today.year()),
+            "month and year" => format!("{}, Sir.", today.format("%B %Y")),
+            _ => format!("{} {}, Sir.", named(today), today.year()),
+        });
+    }
+    if let Some(c) = NTH.captures(&crate::calc::ordinal_digits(said)) {
+        let (weekday, day) = (crate::pim::weekday_named(&c[1])?, c[2].parse::<u32>().ok()?);
+        let first = today.with_day(1)?;
+        let date = (0..120).filter_map(|n| first.checked_add_months(chrono::Months::new(n))?.with_day(day)).find(|date| *date >= today && date.weekday() == weekday)?;
+        return Some(format!("The next {} the {} is {}, Sir.", date.format("%A"), crate::briefing::ordinal(day), if date == today { "today".to_string() } else { format!("in {}", date.format("%B %Y")) }));
+    }
+    if let Some(c) = COUNT.captures(said) {
+        let weekday = crate::pim::weekday_named(&c[1])?;
+        let first = today.with_day(1)?;
+        let of_month = |from: NaiveDate| Some((from, from.checked_add_months(chrono::Months::new(1))?, from.format("%B %Y").to_string()));
+        let of_year = |year: i32| Some((NaiveDate::from_ymd_opt(year, 1, 1)?, NaiveDate::from_ymd_opt(year + 1, 1, 1)?, year.to_string()));
+        let (from, until, name) = match &c[2] {
+            "this month" | "diesem monat" | "diesen monat" => of_month(first)?,
+            "next month" | "nächsten monat" => of_month(first.checked_add_months(chrono::Months::new(1))?)?,
+            "this year" | "diesem jahr" | "dieses jahr" => of_year(today.year())?,
+            "next year" | "nächstes jahr" => of_year(today.year() + 1)?,
+            month => {
+                let month = MONTHS.iter().find(|(name, _)| *name == month)?.1;
+                // (A month that is over is next year's.)
+                let year = c.get(3).and_then(|year| year.as_str().parse().ok()).unwrap_or(today.year() + i32::from(month < today.month()));
+                of_month(NaiveDate::from_ymd_opt(year, month, 1)?)?
+            }
+        };
+        let count = from.iter_days().take_while(|date| *date < until).filter(|date| date.weekday() == weekday).count();
+        let count = match count {
+            4 => "four".to_string(),
+            5 => "five".to_string(),
+            n => n.to_string(),
+        };
+        return Some(format!("{name} has {count} {}s, Sir.", NaiveDate::from_isoywd_opt(2026, 1, weekday)?.format("%A")));
+    }
+    if let Some(c) = LEFT.captures(said) {
+        let year = matches!(&c[2], "year" | "jahr");
+        let end = if year { NaiveDate::from_ymd_opt(today.year(), 12, 31)? } else { today.with_day(1)?.checked_add_months(chrono::Months::new(1))?.pred_opt()? };
+        let days = (end - today).num_days();
+        let one = |n: i64, unit: &str| format!("{n} {unit}{}", if n == 1 { "" } else { "s" });
+        let left = match (days, c[1].starts_with('w')) {
+            (0, _) => return Some(format!("None, Sir. Today is the last day of the {}.", if year { "year" } else { "month" })),
+            (days, true) if days >= 7 && days % 7 != 0 => format!("{} and {}", one(days / 7, "week"), one(days % 7, "day")),
+            (days, true) if days >= 7 => one(days / 7, "week"),
+            (days, _) => one(days, "day"),
+        };
+        return Some(format!("{left} after today, Sir."));
+    }
+    let c = IS_IT.captures(said)?;
+    let asked = c[2].trim();
+    let (day, lead) = match &c[1] {
+        "is tomorrow" | "ist morgen" => (today.succ_opt()?, "Tomorrow is"),
+        "was yesterday" | "war gestern" => (today.pred_opt()?, "Yesterday was"),
+        _ if said.ends_with(" tomorrow") || said.ends_with(" morgen") => (today.succ_opt()?, "Tomorrow is"),
+        _ => (today, "It's"),
+    };
+    let told = |yes: bool, day: String| Some(format!("{}, Sir. {lead} {day}.", if yes { "Yes" } else { "No" }));
+    if WEEKDAY.split('|').any(|name| name == asked) {
+        return told(Some(day.weekday()) == crate::pim::weekday_named(asked), named(day));
+    }
+    let weekend = matches!(day.weekday(), Weekday::Sat | Weekday::Sun);
+    match asked {
+        "weekend" | "wochenende" => return told(weekend, day.format("%A").to_string()),
+        "weekday" | "workday" | "wochentag" => return told(!weekend, day.format("%A").to_string()),
+        _ => {}
+    }
+    if let Some(month) = MONTHS.iter().find(|(name, _)| *name == asked) {
+        return told(month.1 == day.month(), named(day));
+    }
+    if let Some((name, date)) = feast(asked, day.year()) {
+        return if date == day { told(true, name.to_string()) } else { when(&format!("when is {asked}"), today).map(|line| format!("No, Sir. {}", line.replace(", Sir", ""))) };
+    }
+    // (Only a day with its number: "is it now?" asks for nothing.)
+    let numbered = crate::calc::ordinal_digits(asked);
+    let date = crate::pim::parse_day(&numbered, day).filter(|_| numbered.starts_with(|first: char| first.is_ascii_digit()) && numbered.contains(char::is_alphabetic) && numbered.split_whitespace().all(|w| w.starts_with(|first: char| first.is_ascii_digit()) || w == "of" || crate::pim::month_named(w).is_some()))?;
+    told(date == day, named(day))
+}
+
 fn when(said: &str, today: NaiveDate) -> Option<String> {
+    if let Some(line) = of_today(said, today) {
+        return Some(line);
+    }
     static WHEN: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"^(?:when(?: exactly)?|(?:on )?(?:what|which) (?:day|date|weekday)|wann(?: genau)?|an welchem tag) (is|are|does|do|will|was|were|did|ist|sind|war|waren|beginnt|fängt|startet|feiert man|wird)\s+(?:the )?(.+?)",
@@ -375,14 +540,55 @@ mod tests {
         ] {
             assert_eq!(answer(said, day(2026, 12, 25)).as_deref(), Some(told), "{said}");
         }
+        for clock in ["How long until midnight?", "how many hours till 6 pm", "Wie lange noch bis 18 Uhr?"] {
+            let line = answer(clock, NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()).unwrap_or_else(|| panic!("{clock}"));
+            assert!(line.ends_with(", Sir.") && line.contains(['h', 'm']), "{line}");
+        }
+        assert_eq!(until_the_clock("how long until dinner"), None);
         for other in ["half an hour", "What's half of my playlist?", "double click", "How old is the Eiffel Tower?", "take 5", "What's the average height of a man?", "add milk to the list", "What's the total?", "divide the screen", "Is 5 enough?"] {
             assert_eq!(answer(other, day(2026, 12, 25)), None, "{other}");
         }
     }
 
     #[test]
+    fn what_today_is_and_where_a_weekday_falls() {
+        let today = day(2026, 12, 25);
+        for (said, told) in [
+            ("What month is it?", "December, Sir."),
+            ("what year is it", "2026, Sir."),
+            ("Is it Friday?", "Yes, Sir."),
+            ("When is the next Friday the 13th?", "The next Friday the 13th is in August 2027, Sir."),
+            ("How many Saturdays are in March 2027?", "March 2027 has four Saturdays, Sir."),
+            ("how many Mondays are there in May 2027", "May 2027 has five Mondays, Sir."),
+            ("How many days are left this year?", "6 days"),
+        ] {
+            assert!(answer(said, today).is_some_and(|line| line.starts_with(told.trim_end_matches("Sir."))), "{said}: {:?}", answer(said, today));
+        }
+        for other in ["is it over", "is it Friday's list", "how many days do I have", "what year was the moon landing", "is it real"] {
+            assert_eq!(answer(other, today), None, "{other}");
+        }
+    }
+
+    #[test]
     fn feasts_seasons_and_months_are_the_calendars() {
         let today = day(2026, 12, 25);
+        for (said, as_a_date) in [
+            ("Remind me on New Year's Eve to buy fireworks", Some("Remind me on December 31st to buy fireworks")),
+            ("Will it snow at Christmas?", Some("Will it snow on December 25th?")),
+            ("set an alarm for New Year's Day at 10", Some("set an alarm on January 1st at 10")),
+            ("Am I free on Easter Monday, Jay?", Some("Am I free on March 29th, Jay?")),
+            ("Was habe ich an Silvester vor?", Some("Was habe ich am December 31st vor?")),
+            ("Any plans for New Year's Eve?", Some("Any plans on December 31st?")),
+            ("Did I have any appointments on Christmas Eve?", Some("Did I have any appointments on December 24th?")),
+            ("Remind me to buy an Easter egg", None),
+            ("Remind me to buy a present for Christmas", None),
+            ("What do people do on New Year's Eve?", None),
+            ("put on Christmas music", None),
+            ("Add a party on Friday at the Christmas market", None),
+            ("remind me to put lights on the Christmas tree", None),
+        ] {
+            assert_eq!(dated(said, today).as_deref(), as_a_date, "{said}");
+        }
         for (said, told) in [
             ("When is Christmas?", "Christmas is today, Sir."),
             ("When is Easter?", "Easter is on Sunday, the 28th of March 2027, Sir."),

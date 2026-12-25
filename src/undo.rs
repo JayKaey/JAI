@@ -56,6 +56,7 @@ pub fn has_way_back(tool: &str, args: &Value) -> bool {
         "monitor_brightness" => matches!(action, "set" | "step" | "off"),
         "subtitle_place" => action == "set",
         "take_dictation" => action == "start",
+        "control_jai_lifecycle" => action == "mute_tts",
         "hud_board" => matches!(action, "close" | "close_board"),
         _ => false,
     }
@@ -224,6 +225,10 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.calls.push(("monitor_brightness", json!({ "action": "back" })));
             step.done = "the monitors are as bright as they were";
         }
+        ("control_jai_lifecycle", "mute_tts") => {
+            step.calls.push(("control_jai_lifecycle", json!({ "action": "unmute_tts" })));
+            step.done = "my voice is back";
+        }
         ("notebook", "add") => {
             step.calls.push(("notebook", json!({ "action": "delete_last" })));
             step.done = "that note is gone";
@@ -252,11 +257,24 @@ pub fn way_back(tool: &str, args: &Value, said: &str, before: &Snapshot, after: 
             step.done = "the subtitles are back where they were";
         }
         // A reminder he just set ("Reminder #7 set …"): cancelled by its number.
-        ("reminders", "set" | "add" | "create") => {
+        ("reminders", "set" | "add" | "create" | "before") => {
             if let Some(id) = said.strip_prefix("Reminder #").and_then(|rest| rest.split(' ').next()).filter(|id| !id.is_empty() && id.chars().all(|c| c.is_ascii_digit())) {
                 step.calls.push(("reminders", json!({ "action": "cancel", "id": id })));
                 step.done = "that reminder is cancelled";
             }
+        }
+        // His alarms, his reminders and his calendar, as they stood before that order.
+        ("set_smart_morning_alarm", action) if !matches!(action, "list" | "snooze" | "stop" | "bring_back") && (said.starts_with("Alarm") || said.starts_with("Cancelled ") && !said.starts_with("Cancelled 0 ")) => {
+            step.calls.push(("set_smart_morning_alarm", json!({ "action": "bring_back" })));
+            step.done = "your alarms are as they were";
+        }
+        ("reminders", "move" | "change" | "reschedule" | "cancel" | "delete" | "remove") if said.starts_with("Reminder #") || said.starts_with("Cancelled ") => {
+            step.calls.push(("reminders", json!({ "action": "bring_back" })));
+            step.done = "your reminders are as they were";
+        }
+        ("create_calendar_event" | "modify_or_delete_calendar_event", _) if action != "bring_back" && crate::pim::changed() => {
+            step.calls.push(("modify_or_delete_calendar_event", json!({ "action": "bring_back" })));
+            step.done = "your calendar is as it was";
         }
         // How he listens: back to the mode before.
         ("set_listening_mode", _) => {
@@ -622,6 +640,21 @@ mod tests {
         // Bringing things back and the undo itself are no steps.
         assert!(way_back("spawn_native_window", &json!({"restore": "recent"}), "", &before, &open).is_none());
         assert!(way_back("undo_last_action", &json!({}), "", &open, &before).is_none());
+        // His alarms and reminders come back as they stood; one that was only asked about changed nothing.
+        let back = |tool: &str, action: &str, said: &str| way_back(tool, &json!({ "action": action }), said, &before, &before).map(|step| (step.calls[0].0, step.calls[0].1["action"].as_str().unwrap().to_string()));
+        for (tool, action, said, there) in [
+            ("set_smart_morning_alarm", "set", "Alarm set for 07:30 tomorrow, Sir.", true),
+            ("set_smart_morning_alarm", "move", "Alarm moved from 07:30 to 08:00 (26.12.).", true),
+            ("set_smart_morning_alarm", "cancel", "Cancelled 1 alarm.", true),
+            ("set_smart_morning_alarm", "cancel", "Cancelled 0 alarms.", false),
+            ("set_smart_morning_alarm", "list", "Alarm: tomorrow at 07:30", false),
+            ("reminders", "move", "Reminder #3 moved to tomorrow at 10:00.", true),
+            ("reminders", "cancel", "Cancelled reminder #3: call Max", true),
+            ("reminders", "cancel", "No reminder like that.", false),
+            ("reminders", "list", "Reminder #3 tomorrow at 10:00: call Max", false),
+        ] {
+            assert_eq!(back(tool, action, said), there.then(|| (tool, "bring_back".to_string())), "{tool} {action} {said}");
+        }
     }
 
     #[test]

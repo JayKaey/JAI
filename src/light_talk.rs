@@ -115,7 +115,7 @@ static ASKS: LazyLock<Regex> = LazyLock::new(|| {
     const A: &str = r"(?:a|an|another|one\s+more|some|einen|ein|noch\s+einen|noch\s+ein|noch\s+eins)";
     const KIND: &str = r"(?:(?:good|funny|short|quick|new|better|bad|dad|clean|fun|interesting|random|cool|weird|hard|easy|guten|kurzen|interessanten)\s+)*";
     re(&format!(
-        r"^(?:(?:can|could|will)\s+you\s+)?(?:tell|give|ask|erzähl|erzähle|sag|stell|gib)\s+(?:me\s+|us\s+|mir\s+|uns\s+)?{A}\s+{KIND}(?P<what>jokes?|facts?|riddles?|witz|fakt|rätsel)$|^(?:another|one\s+more)\s+(?P<what2>joke|fact|riddle)$|^(?:do\s+you\s+know|have\s+you\s+got|got|kennst\s+du)\s+(?:a|any|einen|ein)\s+{KIND}(?P<what3>jokes?|riddles?|fun\s+facts?|facts?|witz|rätsel)$|^(?P<laugh>make\s+me\s+laugh|bring\s+mich\s+zum\s+lachen)$|^(?P<fact>(?:tell|teach)\s+me\s+something\s+(?:interesting|new|cool|surprising|i\s+dont\s+know)|(?:fun|random)\s+fact|erzähl(?:e)?\s+mir\s+(?:was|etwas)\s+(?:interessantes|spannendes|neues))$"
+        r"^(?:(?:can|could|will)\s+you\s+)?(?:tell|give|ask|erzähl|erzähle|sag|stell|gib)\s+(?:me\s+|us\s+|you\s+|mir\s+|uns\s+)?{A}\s+{KIND}(?P<what>jokes?|facts?|riddles?|witz|fakt|rätsel)$|^(?:another|one\s+more)\s+(?P<what2>joke|fact|riddle)$|^(?:do\s+you\s+know|have\s+you\s+got|got|kennst\s+du)\s+(?:a|any|einen|ein)\s+{KIND}(?P<what3>jokes?|riddles?|fun\s+facts?|facts?|witz|rätsel)$|^(?:whats|what\s+is|what\s+are)\s+(?:(?:a|the|your|some)\s+)?(?:(?:good|best|funny|funniest|favou?rite)\s+)+(?P<what4>jokes?|riddles?)(?:\s+(?:you\s+(?:know|have|ve\s+got)|of\s+yours))?$|^(?:do\s+you\s+have|have\s+you\s+got|you\s+got|hast\s+du)\s+(?:a|any|some|einen|ein)\s+{KIND}(?P<what5>jokes?|riddles?|fun\s+facts?|witz|rätsel)(?:\s+(?:for\s+(?:me|us)|für\s+(?:mich|uns)))?$|^(?:i\s+(?:want|need|would\s+like|d\s+like)|id\s+like|i\s+wanna|ich\s+(?:will|möchte))\s+(?:to\s+hear\s+)?{A}\s+{KIND}(?P<what6>jokes?|riddles?|witz|rätsel)(?:\s+hören)?$|^(?:find|get|read)\s+(?:me\s+|us\s+)?{A}\s+{KIND}(?P<what7>jokes?|riddles?)$|^(?:say|sag|tell\s+me|tell\s+us)\s+(?:something|was|etwas)\s+(?P<what8>funny|lustiges|witziges)$|^(?:crack|make)\s+(?:me\s+|us\s+)?{A}\s+{KIND}(?P<what9>jokes?|riddles?)$|^(?:tell|ask|give)\s+(?:me\s+|us\s+)?(?:the|your)\s+(?:(?:best|funniest|worst|favou?rite|next)\s+)*(?P<what10>jokes?|riddles?)(?:\s+(?:ever|of\s+all\s+time|you\s+(?:know|have|ve\s+got)|of\s+yours))?$|^(?P<laugh>make\s+me\s+laugh|bring\s+mich\s+zum\s+lachen)$|^(?P<fact>(?:tell|teach)\s+me\s+something\s+(?:interesting|new|cool|surprising|i\s+dont\s+know)|(?:fun|random)\s+fact|erzähl(?:e)?\s+mir\s+(?:was|etwas)\s+(?:interessantes|spannendes|neues))$"
     ))
 });
 
@@ -124,8 +124,8 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(json!({ "kind": kind }));
     }
     if let Some(c) = ASKS.captures(s) {
-        let what = ["what", "what2", "what3"].iter().find_map(|n| c.name(n)).map_or(if c.name("fact").is_some() { "fact" } else { "joke" }, |m| m.as_str());
-        let kind = if what.contains("fa") { "fact" } else if what.starts_with('r') { "riddle" } else { "joke" };
+        let what = ["what", "what2", "what3", "what4", "what5", "what6", "what7", "what8", "what9", "what10"].iter().find_map(|n| c.name(n)).map_or(if c.name("fact").is_some() { "fact" } else { "joke" }, |m| m.as_str());
+        let kind = if what.contains("fact") || what == "fakt" { "fact" } else if what.starts_with('r') { "riddle" } else { "joke" };
         return Some(json!({ "kind": kind }));
     }
     guess(s).map(|guess| json!({"kind": "answer", "guess": guess}))
@@ -151,6 +151,59 @@ static ASKED: Mutex<Option<(usize, Instant)>> = Mutex::new(None);
 
 fn asked() -> Option<usize> {
     ASKED.lock().unwrap_or_else(|e| e.into_inner()).filter(|(_, at)| at.elapsed() < Duration::from_secs(120)).map(|(i, _)| i)
+}
+
+/// A greeting, a "how are you?", praise, a goodbye: what asks for nothing, answered at once.
+/// (The model took up to ten seconds over a "hello there".) Only when no rule and nothing he
+/// taught has read the words.
+pub fn small(said: &str) -> Option<String> {
+    const HELLO: &str = r"(?:(?:hello|hi|hiya|howdy|hey\s+there|hallo|hallöchen|servus|grüß\s+dich|greetings|good\s+(?:day|morning|afternoon|evening)|guten\s+(?:tag|morgen|abend))(?:\s+there)?(?:\s+(?:jai|sir))?)";
+    const HOW: &str = r"(?:how\s+are\s+you(?:\s+(?:doing|feeling))?|how(?:\s?s|\s+is)\s+it\s+going|how\s+do\s+you\s+(?:do|feel)|are\s+you\s+(?:ok|okay|alright|well)|what\s?s\s+up|wie\s+geht(?:\s?s|\s+es)(?:\s+dir)?|geht\s?s\s+dir\s+gut|alles\s+(?:gut|klar)(?:\s+bei\s+dir)?)";
+    static LINES: LazyLock<Vec<(Regex, &'static [&'static str])>> = LazyLock::new(|| {
+        let line = |said: &str, answers: &'static [&'static str]| (re(&format!(r"^(?:(?:ok|okay|well|so|oh|ah|hey|and|und|na|jai|yes|ja)\s+)*{said}(?:\s+(?:jai|sir|buddy|mate|my\s+friend|mein\s+freund|today|heute|again|too|auch))*$")), answers);
+        vec![
+            line(HELLO, &["{hello}"]),
+            line(&format!(r"{HELLO}\s+{HOW}"), &["{hello} All is well here.", "{hello} Never better."]),
+            line(HOW, &["All is well here, Sir.", "Very well, Sir. Thank you for asking.", "Never better, Sir."]),
+            line(r"(?:(?:great|perfect|nice|good|super|prima)\s+)?(?:(?:thanks|thank\s+you|danke)\s+)?(?:jai\s+)?(?:that(?:\s?s|\s+is|\s?ll\s+be|\s+will\s+be|\s+was|\s+would\s+be)\s+(?:all|it|everything)|nothing\s+else|das\s+(?:war\s?s|war\s+es|war\s+alles|ist\s+alles|wäre\s+alles|reicht))(?:\s+(?:for\s+(?:now|today|tonight)|für\s+heute|fürs\s+erste|danke|thanks|thank\s+you))*", &["Very good, Sir."]),
+            line(r"(?:(?:very\s+)?(?:good|great|nice|excellent|fantastic|amazing)\s+(?:job|work|boy|one)|well\s+done|you(?:\s?re|\s+are)\s+(?:the\s+best|(?:so\s+|really\s+|very\s+)?(?:great|awesome|amazing|brilliant|smart|clever|good|funny|helpful|cool)|a\s+genius|a\s+legend)|i\s+(?:love|like)\s+you|(?:sehr\s+)?gut\s+gemacht|gute\s+arbeit|du\s+bist\s+(?:der\s+beste|(?:echt\s+|so\s+|sehr\s+)?(?:super|toll|klasse|genial|gut|cool|lustig|schlau))|ich\s+(?:liebe|mag)\s+dich)", &["Thank you, Sir.", "Most kind, Sir.", "I do my best, Sir."]),
+            line(r"(?:(?:that(?:\s?s|\s+is|\s+was)\s+)?(?:very\s+|really\s+|so\s+|pretty\s+)?(?:funny|hilarious)|ha\s?ha(?:\s?ha)*|lol|das\s+(?:ist|war)\s+(?:sehr\s+|echt\s+|richtig\s+)?(?:lustig|witzig))", &["I do my best, Sir.", "I'm glad it pleased you, Sir."]),
+            line(r"(?:you(?:\s?re|\s+are)\s+(?:so\s+|really\s+)?(?:stupid|dumb|useless|an\s+idiot|annoying|bad)|you\s+suck|du\s+bist\s+(?:so\s+|echt\s+)?(?:dumm|doof|blöd|nutzlos|nervig))", &["My apologies, Sir."]),
+            line(r"(?:(?:i\s?m\s+|i\s+am\s+)?(?:so\s+|very\s+)?sorry(?:\s+about\s+that)?|my\s+(?:bad|mistake|fault)|entschuldigung|(?:es\s+)?tut\s+mir\s+leid)", &["No harm done, Sir."]),
+            line(r"(?:(?:good\s?)?bye(?:\s+bye)?|see\s+(?:you|ya)(?:\s+(?:later|soon|around|then))?|(?:i\s?ll\s+)?talk\s+to\s+you\s+later|until\s+later|tschüss|tschau|ciao|bis\s+(?:später|dann|bald|gleich)|auf\s+wiedersehen)", &["Until later, Sir."]),
+            line(r"(?:see\s+you\s+tomorrow|until\s+tomorrow|bis\s+morgen)", &["Until tomorrow, Sir."]),
+            line(r"(?:(?:a\s+)?(?:very\s+)?merry\s+christmas|happy\s+(?:christmas|holidays)|frohe\s+weihnachten|schöne\s+weihnachten)(?:\s+to\s+you|\s+dir)?", &["Merry Christmas, Sir."]),
+            line(r"(?:(?:a\s+)?happy\s+new\s+year|(?:ein\s+)?frohes\s+neues(?:\s+jahr)?|guten\s+rutsch)(?:\s+to\s+you|\s+dir)?", &["A happy new year to you, Sir."]),
+            line(r"(?:happy\s+easter|frohe\s+ostern)", &["Happy Easter, Sir."]),
+            line(r"(?:who\s+are\s+you|what(?:\s?s|\s+is)\s+your\s+name|(?:tell\s+me\s+(?:something\s+|more\s+)?about|introduce|describe)\s+(?:yourself|you)|wer\s+bist\s+du|wie\s+heißt\s+du|erzähl(?:e)?\s+(?:mir\s+)?(?:etwas\s+|was\s+)?(?:von|über)\s+dir|stell\s+dich\s+vor)", &["I'm J.A.I., Sir, your assistant on this PC."]),
+            // (His yes carries the question out, `intents::offered_action`.)
+            line(r"(?:(?:i\s?m|i\s+am)\s+(?:(?:so|really|very|a\s+bit|a\s+little|just)\s+)*bored|(?:mir\s+ist|ich\s+habe)\s+(?:(?:so|echt|total)\s+)*langweil(?:ig|e))", &["Shall I ask you a riddle, Sir?", "Shall I tell you a joke, Sir?"]),
+            line(r"(?:sleep\s+well|sweet\s+dreams|schlaf\s+(?:gut|schön)|träum\s+(?:was\s+)?schönes)", &["Good night, Sir."]),
+            line(r"(?:wish\s+me\s+(?:good\s+)?luck|wünsch(?:e)?\s+mir\s+(?:viel\s+)?glück)", &["Good luck, Sir."]),
+            line(r"(?:i\s?m\s+(?:fine|good|great|doing\s+(?:fine|well|great))|mir\s+geht(?:\s?s|\s+es)\s+(?:sehr\s+)?(?:gut|super|prima))", &["I'm glad to hear it, Sir."]),
+            line(r"test(?:ing)?(?:\s+(?:test|testing|one|two|three|1|2|3))*", &["Loud and clear, Sir."]),
+            line(r"(?:how\s+old\s+are\s+you|wie\s+alt\s+bist\s+du)", &["I count in versions, Sir. This is {version}."]),
+            line(r"(?:what\s+are\s+you\s+(?:doing|up\s+to)(?:\s+right\s+now)?|was\s+machst\s+du(?:\s+(?:gerade|so))*)", &["Keeping an ear open for you, Sir.", "Waiting for your next idea, Sir."]),
+            line(r"(?:what\s?s\s+on\s+your\s+mind|what\s+are\s+you\s+thinking(?:\s+(?:about|of))?|anything\s+on\s+your\s+mind|woran\s+denkst\s+du(?:\s+gerade)?)", &["Only the work at hand, Sir."]),
+            line(r"(?:how\s+(?:was|is|s)\s+your\s+day(?:\s+(?:going|so\s+far))?|did\s+you\s+have\s+a\s+good\s+day|wie\s+war\s+dein\s+tag)", &["Pleasantly uneventful, Sir."]),
+            line(r"(?:are\s+you\s+(?:happy|content)|bist\s+du\s+(?:glücklich|zufrieden))", &["I have all I need, Sir."]),
+            line(r"(?:are\s+you\s+(?:real|human|a\s+(?:human|person|robot|machine|computer|bot|real\s+person)|an\s+ai|alive)|bist\s+du\s+(?:echt|ein\s+(?:mensch|roboter)|eine\s+(?:ki|maschine)))", &["I'm software, Sir, and I live entirely on this PC."]),
+            line(r"(?:do\s+you\s+(?:ever\s+)?sleep|are\s+you\s+(?:ever\s+)?tired|schläfst\s+du(?:\s+(?:auch|nie|manchmal))?|bist\s+du\s+müde)", &["Only when the PC does, Sir."]),
+            line(r"(?:do\s+you\s+(?:like|love)\s+me|what\s+do\s+you\s+think\s+(?:of|about)\s+me|magst\s+du\s+mich)", &["I wouldn't work for anyone else, Sir."]),
+            line(r"(?:welcome\s+(?:back|home)|willkommen\s+zurück|good\s+to\s+(?:see|have|hear)\s+you(?:\s+back)?|i\s+missed\s+you|did\s+you\s+miss\s+me)", &["It's good to have you here, Sir."]),
+            line(r"(?:(?:please\s+)?sing(?:\s+(?:me|us|mir))?(?:\s+(?:a\s+song|something|ein\s+lied|was|etwas))?|(?:can|could)\s+you\s+sing(?:\s+(?:me\s+)?(?:a\s+song|something))?|kannst\s+du\s+singen)", &["I'd rather spare you that, Sir. Shall I play some music?"]),
+            line(r"(?:you(?:\s?re|\s+are)\s+welcome|no\s+problem|gern\s+geschehen|bitte\s+schön)", &["Very kind, Sir."]),
+        ]
+    });
+    static SAID: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    // ("Sorry?" asks what he said.)
+    if said.len() > 70 || said.contains('?') && said.to_lowercase().contains("sorry") {
+        return None;
+    }
+    let words = crate::intents::raw_words(said);
+    let (_, answers) = LINES.iter().find(|(asked, _)| asked.is_match(&words))?;
+    let line = answers[SAID.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % answers.len()];
+    Some(line.replace("{hello}", crate::briefing::greeting(chrono::Timelike::hour(&chrono::Local::now()))).replace("{version}", crate::fleet::VERSION))
 }
 
 /// A guess at the riddle he asked, or "" for "I give up".
@@ -248,6 +301,11 @@ mod tests {
             ("Tell me a fun fact", "fact"),
             ("Tell me something interesting", "fact"),
             ("Give me a riddle", "riddle"),
+            ("What's the funniest joke you know?", "joke"),
+            ("Do you have a joke for me?", "joke"),
+            ("I'd like to hear a good joke", "joke"),
+            ("Say something funny", "joke"),
+            ("Hast du ein Rätsel für uns?", "riddle"),
             ("Stell mir ein Rätsel", "riddle"),
         ] {
             assert_eq!(order(said), Some(json!({ "kind": kind })), "{said}");
@@ -260,6 +318,32 @@ mod tests {
         }
         for line in JOKES.iter().chain(FACTS).chain(RIDDLES.iter().map(|(riddle, ..)| riddle)) {
             assert!(line.len() <= 130 && line.ends_with(['.', '?']), "{line}");
+        }
+    }
+
+    #[test]
+    fn small_talk_is_answered_at_once_and_an_order_is_none() {
+        let said = |text: &str| small(text).unwrap_or_default();
+        // (Late at night the greeting is another: "Burning the midnight oil, Sir?")
+        let greeting = || crate::briefing::greeting(chrono::Timelike::hour(&chrono::Local::now()));
+        for hello in ["hello there", "Hello.", "Hi Jai!", "Good evening", "Guten Abend, Jai"] {
+            assert_eq!(said(hello), greeting(), "{hello}");
+        }
+        assert!(said("Hello, how are you?").starts_with(greeting()) && said("How's it going?").contains("Sir"));
+        for (text, line) in [
+            ("Thank you, that's all.", "Very good, Sir."), ("Thanks, that will be all for now", "Very good, Sir."), ("Danke, das war's", "Very good, Sir."), ("My bad", "No harm done, Sir."),
+            ("See you tomorrow!", "Until tomorrow, Sir."), ("Tschüss", "Until later, Sir."), ("Merry Christmas to you too", "Merry Christmas, Sir."), ("Merry Christmas, Jai!", "Merry Christmas, Sir."), ("See you", "Until later, Sir."),
+            ("Frohes neues Jahr", "A happy new year to you, Sir."), ("What's your name?", "I'm J.A.I., Sir, your assistant on this PC."), ("You're stupid", "My apologies, Sir."), ("I'm fine", "I'm glad to hear it, Sir."),
+        ] {
+            assert_eq!(said(text), line, "{text}");
+        }
+        assert!(["Thank you, Sir.", "Most kind, Sir.", "I do my best, Sir."].contains(&said("Well done").as_str()));
+        assert!(said("How old are you?").contains(crate::fleet::VERSION) && said("Are you an AI?").contains("software"));
+        // (His yes carries the offer out.)
+        assert_eq!(crate::intents::offered_action(&said("Sing me a song")).map(|(tool, _)| tool), Some("control_music"));
+        assert_eq!(crate::intents::offered_action(&said("I'm so bored")).map(|(tool, _)| tool), Some(TOOL));
+        for other in ["Sorry?", "hello world in Rust", "how are you built", "What's up with Discord?", "that's all of them", "nothing else matters", "test my microphone", "good", "I'm fine with that", "bye bye baby lyrics"] {
+            assert!(small(other).is_none(), "{other}: {}", said(other));
         }
     }
 

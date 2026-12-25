@@ -793,7 +793,8 @@ fn weather_for_date(s: &str) -> Option<(&'static str, Value)> {
     let rest = words.join(" ");
     let place = after_lead(&rest, &["in", "at", "for", "für", "fuer", "bei", "around", "um", "over", "über"]).and_then(|p| place_words(&p)).filter(|p| {
         let l = p.to_lowercase();
-        !l.contains("weather") && !l.contains("wetter") && wh::parse_when(&l, today).is_none()
+        // (An hour is no place: "will it rain at one pm today?".)
+        !l.contains("weather") && !l.contains("wetter") && wh::parse_when(&l, today).is_none() && !crate::listening_lock::hours_in_figures(&format!("at {l}")).contains(|c: char| c.is_ascii_digit())
     });
     let past = to < today;
     let ahead = from > today + chrono::Duration::days(2);

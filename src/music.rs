@@ -74,6 +74,24 @@ impl NowPlaying {
         let who = if self.artist.is_empty() { String::new() } else { format!(" by {}", self.artist) };
         format!("{}{who} ({}, {})", self.title, player_name(&self.app), if self.playing { "playing" } else { "paused" })
     }
+
+    /// One thing about what plays, as he says it: its "album", its "artist", how "long" it is or
+    /// how much is "left".
+    fn told(&self, ask: &str) -> String {
+        let span = |secs: f32| crate::reminders::spoken_duration(secs.round() as i64);
+        let length = self.length.filter(|secs| *secs >= 1.0);
+        match ask {
+            "album" if self.album.trim().is_empty() => format!("The player names no album for {}, Sir.", self.title),
+            "album" => format!("{} is on {}, Sir.", self.title, self.album.trim()),
+            "artist" if !self.artist.is_empty() => format!("That's {}, Sir.", self.artist),
+            "left" => match (length, self.position) {
+                (Some(length), Some(at)) => format!("{} to go, Sir.", span((length - at - self.position_at.map_or(0.0, |then| if self.playing { then.elapsed().as_secs_f32() } else { 0.0 })).max(0.0))),
+                _ => "The player doesn't say how far it is, Sir.".into(),
+            },
+            "long" => length.map_or_else(|| "The player doesn't say how long it is, Sir.".into(), |length| format!("{} is {} long, Sir.", self.title, span(length))),
+            _ => format!("This is {}, Sir.", self.title),
+        }
+    }
 }
 
 fn player_name(app: &str) -> String {
@@ -666,6 +684,33 @@ pub fn indexed_tracks() -> Vec<IndexedTrack> {
     TRACKS.read().map(|t| t.clone()).unwrap_or_default()
 }
 
+/// Whose a song of his library is ("Hotel California is by the Eagles, Sir"). None: it is not in it.
+pub fn sung_by(title: &str) -> Option<String> {
+    let of = TRACKS.read().ok().and_then(|tracks| artists_of(&tracks, title))?;
+    let named: Vec<String> = of.iter().map(|(artist, _)| artist.clone()).collect();
+    Some(match named.as_slice() {
+        [one] => format!("{} is by {one}, Sir.", of[0].1),
+        many => format!("In your library {} is by {}, Sir.", of[0].1, crate::briefing::join_and(many)),
+    })
+}
+
+/// The artists of the songs with that very title, the one with most of them first (three at most), each
+/// with the title as it is written. (A version's mark is no part of it: "One - Remastered 2011".)
+fn artists_of(tracks: &[IndexedTrack], title: &str) -> Option<Vec<(String, String)>> {
+    let bare = |title: &str| title.split(" - ").next().and_then(|t| t.split(" (").next()).unwrap_or(title).trim().to_string();
+    let want = compact(title);
+    let mut of: Vec<(String, String, usize)> = Vec::new();
+    for t in tracks.iter().filter(|t| !t.artist.is_empty() && !want.is_empty() && (compact(&t.title) == want || compact(&bare(&t.title)) == want)) {
+        match of.iter_mut().find(|(artist, ..)| compact(artist) == compact(&t.artist)) {
+            Some(known) => known.2 += 1,
+            None => of.push((t.artist.clone(), bare(&t.title), 1)),
+        }
+    }
+    of.sort_by_key(|(.., times)| std::cmp::Reverse(*times));
+    of.truncate(3);
+    (!of.is_empty()).then(|| of.into_iter().map(|(artist, title, _)| (artist, title)).collect())
+}
+
 /// Folders that never hold Sir's music (system, games, developer trees, caches).
 fn skip_dir(name: &str) -> bool {
     let n = name.to_lowercase();
@@ -1104,8 +1149,15 @@ impl MusicEngine {
             "stop_all" | "stop_everything" | "pause_all" | "pause_everything" => Ok(stop_all_active_media().await.describe()),
             "resume" | "continue" | "unpause" => session_control(SessionOp::Play, &player).await,
             "toggle" | "play_pause" => session_control(SessionOp::Toggle, &player).await,
-            "next" | "next_track" | "skip" | "next_song" => session_control(SessionOp::Next, &player).await,
-            "previous" | "previous_track" | "prev_track" | "back" | "previous_song" => session_control(SessionOp::Previous, &player).await,
+            "next" | "next_track" | "skip" | "next_song" | "previous" | "previous_track" | "prev_track" | "back" | "previous_song" => {
+                let way = || if action.starts_with('p') || action == "back" { SessionOp::Previous } else { SessionOp::Next };
+                // ("Skip two songs": one after the other.)
+                for _ in 1..args["count"].as_u64().unwrap_or(1).clamp(1, 20) {
+                    session_control(way(), &player).await?;
+                    tokio::time::sleep(Duration::from_millis(350)).await;
+                }
+                session_control(way(), &player).await
+            }
             // Sonora's queue and switches, through its remote control (started when it isn't).
             "queue_show" | "show_queue" | "queue" | "what_is_next" | "up_next" => {
                 sonora_up().await.ok_or(NO_SONORA)?;
@@ -1154,6 +1206,11 @@ impl MusicEngine {
                 let level = args.get("level").or_else(|| args.get("volume")).ok_or("set_volume needs 'level' (0-100, or a step such as \"+10\").")?;
                 crate::audio_mixer::player_volume(level).await
             }
+            // ("How long is this song?", "which album is this?")
+            "what_is_playing" if args["ask"].is_string() => Ok(match now_playing().await {
+                Some(np) => format!("Now playing: {}.\nSpoken: {}", np.describe(), np.told(args["ask"].as_str().unwrap_or(""))),
+                None => "Nothing is playing right now (no active media session).".into(),
+            }),
             "what_is_playing" | "now_playing" | "current" | "status" => {
                 // Sonora says more of what it plays (where in the song, liked, from which playlist).
                 let sonora = match player.as_str() {
@@ -2048,7 +2105,15 @@ const MOODS: &[(&[&str], &str, &[&str])] = &[
 const GENRES: &[&str] = &[
     "jazz", "classical", "rock", "hard rock", "classic rock", "metal", "heavy metal", "thrash metal", "power metal", "death metal", "punk", "pop", "hip hop", "rap", "techno", "house", "electronic", "edm", "dubstep",
     "drum and bass", "country", "blues", "folk", "reggae", "soul", "funk", "disco", "lofi", "ambient", "instrumental", "acoustic", "piano", "guitar", "latin", "salsa", "swing", "gaming", "60s", "70s", "80s", "90s", "2000s",
+    "indie", "indie rock", "indie pop", "alternative", "alternative rock", "punk rock", "progressive rock", "progressive metal", "glam metal", "glam rock", "speed metal", "black metal", "folk metal", "nu metal", "symphonic metal",
+    "metalcore", "hardcore", "hardstyle", "grunge", "new wave", "synthwave", "synthpop", "k-pop", "kpop", "r&b", "rnb", "gospel", "christian", "opera", "trap", "drill", "trance", "deep house", "phonk", "smooth jazz", "bossa nova",
+    "bluegrass", "schlager", "tango", "samba", "flamenco", "afrobeats",
 ];
+
+/// Whether these words name a genre and nothing else.
+pub(crate) fn is_genre(said: &str) -> bool {
+    GENRES.contains(&said)
+}
 
 /// The style a word of his means: "relaxing" is "chill", "jazz" is "jazz". None: no style.
 pub(crate) fn style_of(said: &str) -> Option<&'static str> {
@@ -2903,6 +2968,8 @@ pub fn tool_definition() -> Value {
         "name": "control_music",
         "description": "Sir's music (Spotify, Sonora, every indexed song on his drives). ALWAYS call it to play, pause or skip — never only say you did. play: playlist_name (\"play my playlist JaysRock\"), song_name (+ playlist_name for \"in <playlist>\", + artist_name), artist_name or album_name; pick_music when he leaves the choice to you; stop_all for a bare \"stop\" / \"pause\" (every app); pause (one player), resume, next_track, previous_track, set_volume (0-100, the music player's own volume only: any other app or the PC is control_audio_mixer), what_is_playing, list_playlists, save_alias (playlist_name = alias, uri). Sonora: queue_show, queue_add / play_next (a name as for play), set_shuffle / set_repeat (state on|off / off|all|one), seek (position 90, \"1:30\", \"+30\", \"-10\", \"50%\"), like / unlike the song playing; clear_queue and edit_playlist only say Sonora can't.",
         "parameters": {"type": "object", "properties": {
+            "ask": {"type": "string", "enum": ["album", "artist", "long", "left"], "description": "With what_is_playing: the one thing he asks about the song"},
+            "count": {"type": "integer", "description": "With next_track or previous_track: how many songs"},
             "action": {"type": "string", "enum": ["play", "play_from_playlist", "pick_music", "pause", "stop_all", "resume", "next_track", "previous_track", "set_volume", "what_is_playing", "list_playlists", "save_alias", "set_preferred_player", "welcome_home", "queue_show", "queue_add", "play_next", "set_shuffle", "set_repeat", "seek", "like", "unlike", "clear_queue", "edit_playlist"]},
             "state": {"type": "string"},
             "position": {"type": "string"},
@@ -2933,6 +3000,15 @@ mod tests {
         assert_eq!(playlist_of_style(&items, "80s").as_deref(), Some("80s hits"));
         assert_eq!(playlist_of_style(&items, "jazz"), None, "his player looks for one");
         assert_eq!(playlist_of_style(&items, "pop"), None, "Popcorn is no pop");
+    }
+
+    #[test]
+    fn who_sings_a_song_is_read_from_his_library() {
+        let track = |title: &str, artist: &str| IndexedTrack { title: title.into(), artist: artist.into(), album: String::new(), path: String::new(), playlist: String::new(), source: String::new() };
+        let tracks = [track("One", "U2"), track("One - Remastered 2018", "Metallica"), track("One (Live)", "Metallica"), track("One More Time", "Daft Punk"), track("One", "")];
+        let of = |title: &str| artists_of(&tracks, title).map(|of| of.into_iter().map(|(artist, title)| format!("{artist}: {title}")).collect::<Vec<_>>());
+        assert_eq!(of("one"), Some(vec!["Metallica: One".to_string(), "U2: One".to_string()]));
+        assert_eq!((of("one more time").map(|of| of.len()), of("nothing else"), of("")), (Some(1), None, None));
     }
 
     /// His log of 2026-12-01: five stops in a row said "Stopped Sonora" while it played on. The

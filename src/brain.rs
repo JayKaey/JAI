@@ -55,6 +55,15 @@ const LONG_TOOL_RESULT_LIMIT: usize = 3200;
 /// JAI's goodbye when he quits himself.
 const SIGN_OFF: &str = "Shutting down now. Goodbye, Sir.";
 
+/// How long a timer just set runs, to the second ("2 minutes and 30 seconds").
+fn on_the_clock(secs: i64) -> String {
+    let (whole, rest) = (secs / 60 * 60, secs % 60);
+    if whole == 0 || rest == 0 || secs >= 3600 {
+        return crate::reminders::spoken_duration(secs);
+    }
+    format!("{} and {rest} second{}", crate::reminders::spoken_duration(whole), if rest == 1 { "" } else { "s" })
+}
+
 /// The goodbye, with a good night late in the evening.
 fn sign_off() -> String {
     use chrono::Timelike;
@@ -1039,6 +1048,19 @@ impl Brain {
             }
             None => text,
         };
+        // "Never mind" to "At what time, Sir?": the question goes, and nothing else with it. (The
+        // order planned before it was cancelled, 2026-12-25.) "And eggs", "take off the last one"
+        // right after an order about a list of his: that list is meant (`lists`); "make it eight"
+        // after one that set an alarm: that alarm (`amends`).
+        let his_turn = sir && !crate::live_self_tester::dry();
+        let at_hand = if his_turn && crate::missing::let_go(&text) {
+            Some(Intent::Answer("Very well, Sir.".into()))
+        } else {
+            // (Both are asked every time: anything else he says ends what they go on with, but a thanks.)
+            let widgets = self.inner.tools.widgets.widgets();
+            let both = || (crate::lists::goes_on(&widgets, &text), crate::amends::goes_on(&text, &widgets, &self.inner.tools.reminders.list()));
+            (his_turn && !crate::amends::only_thanks(&text)).then(both).and_then(|(listed, set)| listed.or(set))
+        };
         // "Ten minutes", after he asked "For how long, Sir?" (`missing`): the order with it.
         let text = match (sir && !crate::live_self_tester::dry()).then(|| crate::missing::answer(&text)).flatten() {
             Some(whole) => {
@@ -1229,6 +1251,7 @@ impl Brain {
         // exam is an answer.)
         let put_off: Option<Value> = crate::later::route(&text).filter(|_| {
             selection_answer.is_none()
+                && at_hand.is_none()
                 && stark.macros.match_trigger(&text).is_none()
                 && crate::protocols::his_phrase(&text).is_none()
                 && crate::tool_forge::forge().and_then(|forge| forge.match_utterance(&text)).is_none()
@@ -1243,7 +1266,7 @@ impl Brain {
             .filter(|plan| plan.privacy.is_none() && plan.calls.len() >= 2)
             .map(|plan| (plan.calls, None))
             .or_else(|| crate::compound_planner::before_the_power(&text, &ctx).map(|(calls, power)| (calls, Some(power))))
-            .filter(|_| selection_answer.is_none() && put_off.is_none());
+            .filter(|_| selection_answer.is_none() && at_hand.is_none() && put_off.is_none());
         // Integration questions go to their tool deterministically ("what classes do I have
         // tomorrow", "any new emails", "yes" to "shall I check your timetable?").
         let mut routed: Option<Route> = None;
@@ -1255,6 +1278,9 @@ impl Brain {
         crate::mind_activity::chain(&["intents.rs", "intent_engine.rs", "brain.rs"]);
         let fast_intent = if let Some(answer) = &selection_answer {
             Some(Intent::Answer(answer.clone()))
+        } else if at_hand.is_some() {
+            self.inner.tools.focus.clear_offer();
+            at_hand
         } else if compound.is_some() {
             self.inner.tools.focus.clear_offer();
             None
@@ -1458,6 +1484,8 @@ impl Brain {
         } else if let Some(intent) = self.answer_to_offer(&text).await {
             Some(intent)
         } else if let Some(route) = self.offered_route(&text).await.or_else(|| crate::features::route_text(&text)).or_else(|| integration_router::route_text(&text))
+            // (Whatever else the words are comes first: "when is Easter?".)
+            .or_else(|| self.inner.tools.pim.asked_by_name(&text).filter(|_| intents::parse(&text).is_none()))
             .filter(|route| crate::compound_planner::route_allowed(&text, route.tool)) {
             self.inner.tools.focus.clear_offer();
             info!("[ROUTE] '{text}' → {} ({:?})", route.tool, route.mode);
@@ -1479,8 +1507,8 @@ impl Brain {
             })
         } else {
             // A yes or a no that nothing waits for. (The model took five seconds over a bare "yes"
-            // and answered a question nobody had put, 2026-12-25.)
-            let idle = match intents::bare_answer(&text) {
+            // and answered a question nobody had put, 2026-12-25.) A greeting and the like as well.
+            let idle = match intents::bare_answer(&text).map(String::from).or_else(|| crate::light_talk::small(&text)) {
                 Some(line) if !self.waits_for_a_word().await => Some(line),
                 _ => None,
             };
@@ -1495,6 +1523,7 @@ impl Brain {
                 .or_else(|| crate::simulation_lab::voice_adjust(&stark.simlab, &text).map(|args| Intent::Tool { name: "adjust_simulation", args }))
                 .or_else(|| crate::context_graph::messaging_command(&text, &stark.graph))
                 .or_else(|| intents::parse(&text))
+
                 // "What's up? Can you change the interface to red?": the one command among small talk.
                 .or_else(|| intents::parse_sentences(&text))
                 // "Now this opens your settings.": a misheard wake word in front of a HUD command.
@@ -1507,7 +1536,7 @@ impl Brain {
                     info!("[EXAMPLES] '{text}' is an order learnt from Sir: {name} {args}");
                     Some(Intent::Tool { name: crate::ask_first::lasting_name(&name), args })
                 })
-                .or_else(|| idle.filter(|_| !taught()).map(|line| Intent::Answer(line.into())));
+                .or_else(|| idle.filter(|_| !taught()).map(Intent::Answer));
             // "I want this racket to stop": in words no rule reads, and it can only mean one order.
             let meant = (read.is_none() && !dry && !taught()).then(|| crate::meaning::order(&text)).flatten().and_then(|order| self.as_meant(&text, &order, events));
             match meant {
@@ -1892,7 +1921,7 @@ impl Brain {
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
         // So are his answer to a question that waits, a sentence about what he just did and an
         // order for another PC ("mute Max's PC" mutes Max's), or his microphone in a call.
-        if before_the_sound(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::missing::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
+        if before_the_sound(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::missing::would_answer(&text) || crate::missing::let_go(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
             return false;
         }
         let routed = crate::intent_engine::route(&text, &ctx);
@@ -1932,6 +1961,8 @@ impl Brain {
             // (His next order: a question that waited for a yes and the orders on offer go.)
             crate::ask_first::drop_it();
             crate::did_you_mean::dismiss();
+            crate::amends::forget();
+            crate::lists::forget();
             self.inner.tools.memory.log_turn("user", req.text.trim());
         }
         info!("[REFLEX] '{text}' → {} {} ({stage}, routed in {routed_us} µs, {} ms after it arrived)", action.tool, action.args, req.started.elapsed().as_millis());
@@ -1983,6 +2014,11 @@ impl Brain {
     fn power_pending(&self) -> bool {
         let pending = self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner());
         pending.as_ref().is_some_and(|open| Instant::now() <= open.closes)
+    }
+
+    /// Whether what Sir planned for his PC is about to be done (`power_ahead`).
+    pub fn power_announced(&self) -> bool {
+        self.power_pending() && self.inner.power_pending.lock().unwrap_or_else(|e| e.into_inner()).as_ref().is_some_and(|open| open.planned)
     }
 
     /// The HUD's `[ Confirm PC Shutdown ]` / `[ Cancel ]` buttons: the words that answer the open
@@ -2301,7 +2337,11 @@ impl Brain {
         }
         if intents::is_negation(text) {
             crate::ask_first::drop_it();
-            return focus.take_offer().map(|_| Intent::Answer("Very well, Sir.".into()));
+            // (Or to one he only put in words: "Shall I ask you a riddle, Sir?" The model asked it
+            // again, 2026-12-25.)
+            static OFFERS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)(?:^|[.!?…]\s+)(?:shall\s+(?:i|we)|should\s+i|may\s+i|would\s+you\s+like|do\s+you\s+want|want\s+me\s+to)\b[^.!?]*\?$"));
+            let offered = focus.take_offer().is_some() || self.last_reply().await.is_some_and(|last| OFFERS.is_match(&last));
+            return offered.then(|| Intent::Answer("Very well, Sir.".into()));
         }
         if !intents::is_affirmation(text) {
             return None;
@@ -2644,6 +2684,10 @@ impl Brain {
     fn after_tool(&self, outcome: &ToolOutcome, st: &mut TurnState<'_>) {
         st.last_tool = Some((outcome.tool.clone(), outcome.output.clone()));
         st.grounding.note_tool(&outcome.tool);
+        if outcome.success {
+            crate::lists::note(&outcome.tool, &outcome.args);
+            crate::amends::note(&outcome.tool, &outcome.args, &outcome.output, &st.req.text);
+        }
         // What Sir asks for at the same time on several days becomes a routine (the action
         // only, never his words; a dry run leaves no trace, and a scripted test session is not
         // Sir asking: on 2026-11-11 five of its actions stood in his routine log as his. Nor is a guest.)
@@ -2666,6 +2710,10 @@ impl Brain {
     /// "him" / "that" in a message become the person and the thing the conversation is about.
     async fn prepare_args(&self, tool: &str, args: Value) -> Value {
         let mut args = self.inner.tools.stark.graph.resolve_args(tool, args);
+        // (The entry he means as it stands in the calendar, before he is asked about it.)
+        if tool == "modify_or_delete_calendar_event" && !crate::platform::hands_off() && !crate::live_self_tester::dry() {
+            args = self.inner.tools.pim.naming_the_entry(args).await;
+        }
         if args.get("from_last_reply").and_then(Value::as_bool) != Some(true) {
             return args;
         }
@@ -2871,6 +2919,7 @@ impl Brain {
                         Some(rest) => format!("Your playlists are {}, Sir.", rest.split(". Track index").next().unwrap_or(rest).trim_end_matches('.')),
                         None => first_sentence(out),
                     }),
+                    "what_is_playing" if out.contains("\nSpoken: ") => out.rsplit_once("\nSpoken: ").map(|(_, line)| line.trim().to_string()),
                     "what_is_playing" | "now_playing" => Some(match now_song(out).filter(|_| out.starts_with("Now playing: ")) {
                         Some(song) => format!("This is {song}, Sir."),
                         None => "Nothing is playing at the moment, Sir.".into(),
@@ -3032,15 +3081,13 @@ impl Brain {
                 "Understood, Sir. It stays away when I start.".into()
             }),
             "create_or_update_widget" if args["mode"] == "stopwatch" => Some("Stopwatch running, Sir.".into()),
-            "create_or_update_widget" if args["type"] == "CountdownOrStopwatch" => Some(format!(
-                "Timer set, Sir. {} on the clock.",
-                crate::reminders::spoken_duration(args["duration_secs"].as_f64().unwrap_or(60.0).round() as i64)
-            )),
+            "create_or_update_widget" if args["type"] == "CountdownOrStopwatch" => Some(format!("Timer set, Sir. {} on the clock.", on_the_clock(args["duration_secs"].as_f64().unwrap_or(60.0).round() as i64))),
             // "Stop the stopwatch": where it stands, which is why he stopped it.
-            "create_or_update_widget" if args["pause"] == true || args["add_seconds"].is_number() => {
+            "create_or_update_widget" if args["pause"] == true || args["add_seconds"].is_number() || args["set_seconds"].is_number() => {
                 let clock = out.split('\'').nth(1).and_then(|id| self.inner.tools.widgets.widget(id)).and_then(|w| crate::widgets::timer_state(&w.kind, crate::widgets::now_ms()));
                 Some(match clock {
-                    Some((_, Some(left))) if args["add_seconds"].is_number() => format!("{} on the timer now, Sir.", crate::reminders::spoken_duration((left + 500) / 1000)),
+                    Some((_, Some(_))) if args["set_seconds"].is_number() => format!("{} on the timer now, Sir.", on_the_clock(args["set_seconds"].as_f64().unwrap_or_default().round() as i64)),
+                    Some((_, Some(left))) if args["pause"] != true => format!("{} on the timer now, Sir.", crate::reminders::spoken_duration((left + 500) / 1000)),
                     Some((_, Some(left))) => format!("Paused, Sir. {} left.", crate::reminders::spoken_duration(left / 1000)),
                     Some((elapsed, None)) => format!("Stopped at {}, Sir.", crate::reminders::spoken_duration(elapsed / 1000)),
                     None => "Paused, Sir.".into(),
@@ -3074,7 +3121,7 @@ impl Brain {
             "close_native_window" => Some("Done, Sir. The window is closed.".into()),
             // (Not its coordinates read aloud.)
             "manage_location_settings" if action == "set_home" && out.starts_with("Home set to ") => Some(format!("Noted, Sir: {} is home.", args["address"].as_str().unwrap_or("that"))),
-            "reminders" => Some(self.reminder_ack(args)),
+            "reminders" => Some(out.rsplit_once("\nSpoken: ").map_or_else(|| self.reminder_ack(args), |(_, s)| s.trim().to_string())),
             // The briefing is its own reply.
             "daily_briefing" | "run_executive_briefing" => Some(outcome.output.clone()),
             "focus_mode" if action == "stop" => Some("Focus mode disengaged, Sir. Welcome back.".into()),
@@ -3125,7 +3172,7 @@ impl Brain {
             "configure_productivity_service" if out.contains("\nSpoken: ") => out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()),
             "show_mobile_satellite_instructions" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| first_sentence(out))),
             "control_jai_interface" => Some(crate::interface::control_ack(args, &self.inner.config.read(|c| c.interface.clone()))),
-            "create_calendar_event" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| format!("Done, Sir. {}", first_sentence(out)))),
+            "create_calendar_event" | "modify_or_delete_calendar_event" => Some(out.rsplit_once("\nSpoken: ").map(|(_, s)| s.trim().to_string()).unwrap_or_else(|| format!("Done, Sir. {}", first_sentence(out)))),
             "launch_interactive_simulation" => Some(format!("The {} is running in its own window, Sir.", args["sim_type"].as_str().unwrap_or("simulation").replace('_', " "))),
             "find_files" => {
                 let count = outcome.output.split(' ').next().and_then(|n| n.parse::<usize>().ok()).unwrap_or(0);
@@ -3148,38 +3195,41 @@ impl Brain {
     fn reminder_ack(&self, args: &Value) -> String {
         let now = chrono::Local::now();
         match args["action"].as_str().unwrap_or("set") {
-            "list" => {
-                let items = self.inner.tools.reminders.list();
+            what @ ("list" | "next") => {
+                let items = self.inner.tools.reminders.asked_for(args);
+                let day = args["day"].as_str().map_or(String::new(), |day| format!(" for {}", crate::pim::parse_range(Some(day), now.date_naive()).label));
                 if items.is_empty() {
-                    return "You have no reminders, Sir.".into();
+                    return format!("You have no reminders{day}, Sir.");
+                }
+                if what == "next" {
+                    return format!("Your next reminder, Sir: {} {}.", items[0].text.trim_end_matches('.'), crate::reminders::spoken_when(items[0].due(), now));
                 }
                 let parts: Vec<String> = items
                     .iter()
                     .take(4)
                     .map(|r| format!("{} {}", r.text.trim_end_matches('.'), crate::reminders::spoken_when(r.due(), now)))
                     .collect();
-                format!("You have {} reminder{}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&parts))
+                format!("You have {} reminder{}{day}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&parts))
             }
             "recurring" => {
-                let items: Vec<String> = self.inner.tools.reminders.list().iter().filter(|r| r.repeat != 0).map(|r| format!("{} {}", r.text.trim_end_matches('.'), crate::reminders::repeat_label(r.repeat as u8))).collect();
+                let items: Vec<String> = self.inner.tools.reminders.list().iter().filter(|r| r.repeat != 0).map(|r| format!("{} {}", r.text.trim_end_matches('.'), crate::reminders::repeats(r.repeat))).collect();
                 if items.is_empty() { "You have no recurring reminders, Sir.".into() } else { format!("You have {} recurring reminder{}, Sir: {}.", items.len(), if items.len() == 1 { "" } else { "s" }, join_and(&items)) }
             }
             "cancel" => "Consider it cancelled, Sir.".into(),
-            "set" if args["repeat"].as_u64().is_some_and(|m| m != 0) => {
-                let due = args["due_ms"].as_i64().and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Local, ms).single());
-                let what = crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.'));
-                let days = crate::reminders::repeat_label(args["repeat"].as_u64().unwrap_or(127) as u8);
-                format!("Very good, Sir. I'll remind you {days}{} to {what}.", due.map(|d| format!(" at {}", d.format("%H:%M"))).unwrap_or_default())
-            }
             _ => {
                 let due = args["due_ms"].as_i64().and_then(|ms| chrono::TimeZone::timestamp_millis_opt(&chrono::Local, ms).single());
-                let what = crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.'));
+                // ("Of": what a reminder "two days before Christmas" is about.)
+                let what = args["of"].as_str().map_or_else(|| crate::reminders::addressed_to_sir(args["text"].as_str().unwrap_or("that").trim_end_matches('.')), str::to_string);
+                // ("Don't let me forget the milk": of a thing.)
+                let to = if args["of"].is_string() || crate::reminders::is_thing(&what) { "of" } else { "to" };
+                let repeats = due.and_then(|due| crate::reminders::code_of(&args["repeat"], due)).map(crate::reminders::repeats);
                 match due {
+                    Some(due) if repeats.is_some() => format!("Very good, Sir. I'll remind you {} at {} {to} {what}.", repeats.unwrap_or_default(), due.format("%H:%M")),
                     Some(due) if due - now < chrono::Duration::hours(3) => {
-                        format!("Very good, Sir. I'll remind you in {} to {}.", crate::reminders::spoken_in(due, now), what)
+                        format!("Very good, Sir. I'll remind you in {} {to} {}.", crate::reminders::spoken_in(due, now), what)
                     }
-                    Some(due) => format!("Very good, Sir. I'll remind you {} to {}.", crate::reminders::spoken_when(due, now), what),
-                    None => format!("Noted, Sir. I'll remind you to {what}."),
+                    Some(due) => format!("Very good, Sir. I'll remind you {} {to} {}.", crate::reminders::spoken_when(due, now), what),
+                    None => format!("Noted, Sir. I'll remind you {to} {what}."),
                 }
             }
         }
@@ -4740,7 +4790,9 @@ pub(crate) fn rewording() -> bool {
 }
 
 fn static_route_tool(name: &str) -> Option<&'static str> {
-    const NAMES: &[&str] = &["show_mobile_satellite_instructions", "create_calendar_event", "manage_deep_research", crate::missing::TOOL];
+    // (Without "modify_or_delete_calendar_event" an appointment was deleted unasked, and the model
+    // made up what had become of it: 2026-12-25.)
+    const NAMES: &[&str] = &["show_mobile_satellite_instructions", "create_calendar_event", "modify_or_delete_calendar_event", "open_website", "manage_deep_research", crate::missing::TOOL];
     NAMES.iter().copied().find(|n| *n == name).or_else(|| crate::features::static_name(name))
 }
 
@@ -5442,6 +5494,13 @@ mod tests {
     /// Repro 2026-11-21 (jai.log): "play Back in Black" was answered "Sir, Playing the song 'Back
     /// in Black' on Sonora. Now playing: Back in Black by Back In Black (playing, 0:00 of 3:51,
     /// liked)." He says the song; the player's notes stay in the log.
+    #[test]
+    fn a_timers_length_is_said_to_the_second() {
+        for (secs, said) in [(600, "10 minutes"), (150, "2 minutes and 30 seconds"), (61, "1 minute and 1 second"), (45, "45 seconds"), (5400, "1 hour and 30 minutes"), (3630, "1 hour")] {
+            assert_eq!(on_the_clock(secs), said);
+        }
+    }
+
     /// Beside a game the small ear's word is enough for an order in which nothing has to be
     /// spelled; one that holds a name, a title or a text of Sir's goes to the good ear.
     #[test]

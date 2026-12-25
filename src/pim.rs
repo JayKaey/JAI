@@ -17,7 +17,8 @@ use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTi
 use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::Path;
-use std::sync::{Arc, LazyLock};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, LazyLock, Mutex};
 use std::time::Duration;
 use tokio::sync::broadcast;
 use tracing::{info, warn};
@@ -333,6 +334,183 @@ impl Pim {
     }
 }
 
+/// What "my next meeting" can mean, the first one first: a birthday that lasts the whole day is none
+/// while anything has an hour.
+fn with_hours_first(mut found: Vec<CalEvent>) -> Vec<CalEvent> {
+    if found.iter().any(|e| !e.all_day) {
+        found.retain(|e| !e.all_day);
+    }
+    found.sort_by_key(|e| e.start);
+    found
+}
+
+
+/// The entry that is called so, before one that only shares a word: "Dinner with Max", "Max's birthday".
+fn called<'a>(events: &'a [CalEvent], about: &str, now: NaiveDateTime) -> Option<&'a CalEvent> {
+    let fit = |e: &CalEvent| calendar_client::title_fit(&e.title.to_lowercase(), &about.to_lowercase());
+    events.iter().filter(|e| e.end > now && (about.is_empty() || fit(e) > 0)).min_by_key(|e| (std::cmp::Reverse(fit(e)), e.start))
+}
+
+/// The entry his last order changed: its id as it stands now, and the entry as it was (None: that
+/// order made it).
+static BEFORE: Mutex<Option<(String, Option<CalEvent>)>> = Mutex::new(None);
+/// Whether the order he just carried out is that one. (One that found nothing changed nothing.)
+static CHANGED: AtomicBool = AtomicBool::new(false);
+
+fn stood(was: Option<(String, Option<CalEvent>)>) {
+    CHANGED.store(was.is_some(), Ordering::Release);
+    *BEFORE.lock().unwrap_or_else(|e| e.into_inner()) = was;
+}
+
+/// Whether "undo that" can put the calendar back as it was before the order he just carried out.
+pub fn changed() -> bool {
+    CHANGED.load(Ordering::Acquire)
+}
+
+impl Pim {
+    /// Takes back what his last order did to the calendar.
+    async fn bring_back(&self, (uid, was): (String, Option<CalEvent>)) -> Result<String, String> {
+        let cfg = self.config().read(|s| s.calendar.clone());
+        let token = self.config().token(CALENDAR).filter(|_| cfg.enabled);
+        let (calendar, token) = (self.calendar(), token.as_deref());
+        let is = calendar.find(&uid).into_iter().find(|e| e.uid == uid);
+        match (was, is) {
+            (Some(was), Some(is)) => timed(calendar.reschedule(&cfg, token, &CalEvent { all_day: was.all_day, ..is }, was.start, was.end, Some(&was.title))).await,
+            // (A deleted one is made again, as an entry of its own.)
+            (Some(was), None) => {
+                let again = CalEvent { location: was.location, description: was.description, ..CalEvent::new(&was.title, was.start, was.end, was.all_day) };
+                timed(calendar.create(&cfg, token, again)).await
+            }
+            (None, Some(is)) => timed(calendar.delete(&cfg, token, &is)).await,
+            (None, None) => Err("That entry is gone already.".into()),
+        }
+    }
+
+    /// The entries an order to change or delete one means, the best one first; its day in words (" on
+    /// Friday"); and whether he has to say which: several, and he gave no name ("next").
+    async fn entries_meant(&self, args: &Value) -> Result<(Vec<CalEvent>, String, bool), String> {
+        let query = str_arg(args, &["title_or_uid", "title", "uid", "event"]).ok_or("modify_or_delete_calendar_event needs 'title_or_uid'.")?;
+        let (now, nameless) = (Local::now().naive_local(), query.eq_ignore_ascii_case("next"));
+        let today = now.date();
+        let _ = self.schedule(today - ChronoDuration::days(1), today + ChronoDuration::days(60)).await;
+        // ("My meeting tomorrow", "the dentist on Friday": only that day's.)
+        let day = str_arg(args, &["day"]).map(|day| parse_range(Some(day), today));
+        let mut found = if nameless { self.calendar().events_between(now, now + ChronoDuration::days(60)) } else { self.calendar().find(query) };
+        found.retain(|e| day.as_ref().is_none_or(|day| (day.from..=day.to).contains(&e.start.date())) && (!nameless || e.start > now));
+        if nameless {
+            found = with_hours_first(found);
+        }
+        // ("My three o'clock meeting".)
+        if let Some(at) = str_arg(args, &["at"]).and_then(|at| NaiveTime::parse_from_str(at, "%H:%M").ok()) {
+            let then: Vec<CalEvent> = found.iter().filter(|e| !e.all_day && (e.start.hour() % 12, e.start.minute()) == (at.hour() % 12, at.minute())).cloned().collect();
+            if nameless || !then.is_empty() {
+                found = then;
+            }
+        }
+        let which = nameless && day.is_some() && found.len() > 1;
+        let on = day.map_or(String::new(), |day| format!(" {}", if day.from == day.to { on_day(day.from, today) } else { day.label }));
+        Ok((found, on, which))
+    }
+
+    /// The same order with the entry's own id, and a name to ask by ("Dentist, tomorrow at 15:00"): what
+    /// he is asked about is what goes. With none, or several to choose from, it stays as it was.
+    pub async fn naming_the_entry(&self, mut args: Value) -> Value {
+        if let Ok((found, _, false)) = self.entries_meant(&args).await {
+            if let (Some(e), Some(order)) = (found.first(), args.as_object_mut()) {
+                let day = on_day(e.start.date(), Local::now().date_naive());
+                // (Of a series only the whole can go: he is told so before he says yes.)
+                let name = match (e.recurring, e.all_day) {
+                    (true, _) => format!("{}, every single one of the series", e.title),
+                    (_, true) => format!("{}, {day}", e.title),
+                    _ => format!("{}, {day} at {}", e.title, e.start.format("%-H:%M")),
+                };
+                order.insert("name".into(), json!(name));
+                order.insert("title_or_uid".into(), json!(e.uid));
+                order.remove("day");
+                order.remove("at");
+            }
+        }
+        args
+    }
+
+    /// "When is gym?", "what time is the concert?": an entry asked for by nothing but its name, where one
+    /// is called so. (The model made up an hour, 2026-12-25.)
+    pub fn asked_by_name(&self, text: &str) -> Option<crate::integration_router::Route> {
+        static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+            crate::pattern::re(r"^(?:(?:so|and|und) )?(?:whens|when (?:is|does|do i have)|what (?:time|day) (?:is|does)|wann (?:ist|beginnt|habe ich)|um wie ?viel uhr ist) (?:(?:my|the|our|mein|meine|der|die|das) )?(?:next )?(?P<about>[\w'’ -]{2,40}?)(?: (?:starts?|begins?|on|an))?(?: (?:(?:on|am|this|diesen) )?(?P<day>today|tomorrow|heute|morgen|(?:next |nächsten )?(?:(?:mon|tues|wednes|thurs|fri|satur|sun)day|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch)))?$")
+        });
+        let said = crate::intents::normalize_phrase(text);
+        let c = ASKS.captures(&said)?;
+        let about = &c["about"];
+        // (Somebody's birthday in the calendar is not his own.)
+        if matches!(about, "birthday" | "geburtstag") {
+            return None;
+        }
+        let now = Local::now().naive_local();
+        // (Its title holds the word: "it" names no "Italian class", and "the gym closes" is no "Gym".)
+        let word = if about.chars().count() < 4 { format!(" {about} ") } else { format!(" {about}") };
+        let called_so = |e: &CalEvent| e.end > now && format!(" {} ", crate::ear::words(&e.title).join(" ")).contains(&word);
+        let first = self.calendar().find(about).into_iter().filter(called_so).map(|e| e.start.date()).min()?;
+        // ("When is gym on Monday?" is about that day, and one far ahead about its own.)
+        let when = match c.name("day") {
+            Some(day) => day.as_str().to_string(),
+            None if first > now.date() + ChronoDuration::days(90) => first.to_string(),
+            None => "next 90 days".into(),
+        };
+        Some(crate::integration_router::Route {
+            tool: "get_calendar_schedule",
+            args: json!({ "date_or_range": when, "ask": "when", "about": about }),
+            mode: crate::integration_router::Mode::Verbatim,
+        })
+    }
+
+    /// "Remind me an hour before my dentist appointment": the reminder, set from the calendar's own time
+    /// (`reminders::parse_before`); "before school" from the timetable's.
+    pub async fn remind_before(&self, reminders: &crate::reminders::ReminderStore, args: &Value) -> Result<String, String> {
+        let now = Local::now();
+        let (from, today) = (now.naive_local(), now.date_naive());
+        let about = str_arg(args, &["about"]).unwrap_or("");
+        let day = str_arg(args, &["day"]).map(|day| parse_range(Some(day), today));
+        let on = day.as_ref().map_or(String::new(), |day| format!(" {}", if day.from == day.to { on_day(day.from, today) } else { day.label.clone() }));
+        let of_day = |date: NaiveDate| day.as_ref().is_none_or(|day| (day.from..=day.to).contains(&date));
+        let entry = if matches!(about.to_lowercase().as_str(), "school" | "schule") {
+            let lessons = self.lessons(today, today + ChronoDuration::days(6)).await?;
+            let held = |l: &&webuntis_client::Lesson| l.status != webuntis_client::LessonStatus::Cancelled && of_day(l.date);
+            // (The first lesson of a day is when school begins.)
+            let begins = |l: &&webuntis_client::Lesson| !lessons.iter().filter(held).any(|other| other.date == l.date && other.start < l.start);
+            lessons.iter().filter(held).filter(begins).map(|l| l.date.and_time(l.start)).filter(|at| *at > from).min().map(|at| ("School".to_string(), at, false))
+        } else {
+            let _ = self.schedule(today, today + ChronoDuration::days(60)).await;
+            let mut found = if about.is_empty() { self.calendar().events_between(from, from + ChronoDuration::days(60)) } else { self.calendar().find(about) };
+            found.retain(|e| e.start > from && of_day(e.start.date()));
+            if about.is_empty() {
+                found = with_hours_first(found);
+            }
+            found.into_iter().next().map(|e| (e.title, e.start, e.all_day))
+        };
+        let Some((title, start, whole_day)) = entry else {
+            let line = if about.is_empty() { format!("There is nothing in your calendar{on}, Sir.") } else { format!("I find no {about} in your calendar{on}, Sir.") };
+            return Ok(crate::kit::say(&line, &line));
+        };
+        let clock = start.format("%-H:%M");
+        let when = |day: NaiveDate| match (start.date() - day).num_days() {
+            0 => format!("at {clock}"),
+            _ if whole_day => spoken_day(start.date(), day),
+            _ => format!("{} at {clock}", spoken_day(start.date(), day)),
+        };
+        let minutes = args["in_minutes"].as_i64();
+        let due = crate::reminders::moment_before(start, whole_day, minutes).or_else(|| crate::reminders::moment_before(start, whole_day, None));
+        let Some(due) = due.filter(|due| *due > from) else {
+            let line = format!("{title} is {} at {clock}, Sir: that moment has passed.", on_day(start.date(), today));
+            return Ok(crate::kit::say(&line, &line));
+        };
+        let what = str_arg(args, &["text"]).map_or_else(|| format!("{title} {}", when(due.date())), str::to_string);
+        let due = chrono::TimeZone::from_local_datetime(&Local, &due).earliest().ok_or("invalid due time")?;
+        let set = reminders.tool(&json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis() }))?;
+        Ok(crate::kit::say(set, format!("Very good, Sir. I'll remind you {}: {what}.", crate::reminders::spoken_when(due, now))))
+    }
+}
+
 async fn timed<T>(fut: impl std::future::Future<Output = Result<T, String>>) -> Result<T, String> {
     tokio::time::timeout(SERVICE_TIMEOUT, fut).await.map_err(|_| "the service did not answer in time".to_string())?
 }
@@ -358,6 +536,107 @@ pub fn spoken_day(day: NaiveDate, today: NaiveDate) -> String {
         -1 => "yesterday".into(),
         2..=6 => day.format("%A").to_string(),
         _ => format!("{} {} {}", day.format("%A"), day.day(), day.format("%B")),
+    }
+}
+
+/// "Today", "tomorrow" or "on Saturday".
+fn on_day(day: NaiveDate, today: NaiveDate) -> String {
+    match spoken_day(day, today) {
+        soon if soon == "today" || soon == "tomorrow" => soon,
+        day => format!("on {day}"),
+    }
+}
+
+/// What is still to come today, one by one: "Dentist at 15:00".
+pub fn still_today(events: &[calendar_client::CalEvent], lessons: &[webuntis_client::Lesson], now: NaiveDateTime) -> Vec<String> {
+    let told = his_day(&parse_range(Some("today"), now.date()), &json!({ "ask": "plans" }), events, lessons, now);
+    told.split_once(": ").map_or_else(Vec::new, |(_, things)| things.trim_end_matches('.').split("; ").map(str::to_string).collect())
+}
+
+/// His own day in a sentence: what stands in his calendar and when school is (`ask` "plans"),
+/// what comes next, or whether he is free (`at` a time, or in a `part` of the day).
+fn his_day(range: &DateRange, args: &Value, events: &[calendar_client::CalEvent], lessons: &[webuntis_client::Lesson], now: NaiveDateTime) -> String {
+    let clock = |t: NaiveDateTime| t.format("%-H:%M").to_string();
+    let (one_day, today) = (range.from == range.to, now.date());
+    let when = |at: NaiveDateTime| if one_day { format!("at {}", clock(at)) } else { format!("{} at {}", on_day(at.date(), today), clock(at)) };
+    let held = || lessons.iter().filter(|l| l.status != webuntis_client::LessonStatus::Cancelled);
+    let mut busy: Vec<(NaiveDateTime, NaiveDateTime, &str)> = events.iter().filter(|e| !e.all_day).map(|e| (e.start, e.end, e.title.as_str())).collect();
+    if let (Some(first), Some(last)) = (held().map(|l| l.start).min(), held().map(|l| l.end).max()) {
+        busy.push((range.from.and_time(first), range.from.and_time(last), "school"));
+    }
+    busy.sort();
+    // (What is over by now, and what is not in the part of the day he asks about.)
+    let minutes = |t: &str| t.split_once(':').and_then(|(h, m)| Some(h.parse::<u32>().ok()? * 60 + m.parse::<u32>().ok()?));
+    let hours = match (args["part"].as_str(), args["from"].as_str().and_then(minutes).zip(args["to"].as_str().and_then(minutes))) {
+        (_, Some((from, to))) => from..to,
+        (Some("morning"), _) => 0..12 * 60,
+        (Some("afternoon"), _) => 12 * 60..18 * 60,
+        (Some("evening"), _) => 17 * 60..24 * 60,
+        _ => 0..24 * 60,
+    };
+    busy.retain(|(from, to, _)| *to > now && from.hour() * 60 + from.minute() < hours.end && (to.date() > from.date() || to.hour() * 60 + to.minute() > hours.start));
+    let ask = args["ask"].as_str().unwrap_or("plans");
+    // ("When is my dentist appointment?", "where is my meeting tomorrow?")
+    if let Some(about) = args["about"].as_str() {
+        let Some(e) = called(events, about, now) else {
+            let day = if one_day { format!(" {}", on_day(range.from, today)) } else { String::new() };
+            return if about.is_empty() { format!("There is nothing in your calendar{day}, Sir.") } else { format!("I find no {} in your calendar{day}, Sir.", about.trim()) };
+        };
+        let day = on_day(e.start.date(), today);
+        return match ask {
+            "where" if e.location.trim().is_empty() => format!("{} has no place in your calendar, Sir. It's {day} at {}.", e.title, clock(e.start)),
+            "where" => format!("{}, {day} at {}, Sir.", e.location.trim(), clock(e.start)),
+            _ if e.all_day => format!("{}, {day}, all day, Sir.", e.title),
+            "long" => format!("From {} to {}, Sir.", clock(e.start), clock(e.end)),
+            _ => format!("{}, {day} at {}, Sir.", e.title, clock(e.start)),
+        };
+    }
+    if ask == "next" {
+        return match busy.iter().find(|(from, ..)| *from > now) {
+            Some((from, _, what)) => format!("{}, {} at {}, Sir.", capitalise(what), on_day(from.date(), today), clock(*from)),
+            None => "Nothing is coming up, Sir.".into(),
+        };
+    }
+    let at = args["at"].as_str().and_then(|at| NaiveTime::parse_from_str(at, "%H:%M").ok()).map(|at| range.from.and_time(at));
+    if let Some(at) = at.filter(|_| ask != "plans") {
+        let (free, taken) = if ask == "busy" { ("No", "Yes") } else { ("Yes", "No") };
+        return match busy.iter().find(|(from, to, _)| *from <= at && at < *to) {
+            Some((from, to, what)) => format!("{taken}, Sir: {what} goes from {} to {}.", clock(*from), clock(*to)),
+            None => match busy.iter().find(|(from, ..)| *from > at) {
+                Some((from, _, what)) => format!("{free}, Sir, nothing until {what} at {}.", clock(*from)),
+                None => format!("{free}, Sir, nothing is planned then."),
+            },
+        };
+    }
+    let mut items: Vec<String> = events.iter().filter(|e| e.all_day).map(|e| if one_day { format!("{} all day", e.title) } else { format!("{} {}", e.title, on_day(e.start.date(), today)) }).collect();
+    let whole_days = items.len();
+    items.extend(busy.iter().filter(|(from, to, _)| at.is_none_or(|at| *from <= at && at < *to)).map(|(from, to, what)| if *what == "school" { format!("school from {} to {}", clock(*from), clock(*to)) } else { format!("{what} {}", when(*from)) }));
+    let named = match args["part"].as_str() {
+        Some("evening") if range.label == "today" => "this evening".to_string(),
+        Some(part) if range.label == "today" => format!("this {part}"),
+        Some(part) => format!("{} {part}", range.label),
+        None => range.label.clone(),
+    };
+    let short = |t: &str| t.strip_prefix('0').unwrap_or(t).to_string();
+    let named = match (args["from"].as_str(), args["to"].as_str()) {
+        (Some(from), Some("24:00")) => format!("{named} after {}", short(from)),
+        (Some("00:00"), Some(to)) => format!("{named} before {}", short(to)),
+        (Some(from), Some(to)) => format!("{named} between {} and {}", short(from), short(to)),
+        _ => named,
+    };
+    let more = items.len().saturating_sub(6);
+    items.truncate(6);
+    let listed = format!("{}{}", items.join("; "), if more > 0 { format!("; and {more} more") } else { String::new() });
+    match ask {
+        // (A birthday or a holiday takes no time.)
+        "free" if busy.is_empty() && whole_days > 0 => format!("Yes, Sir, only {listed}."),
+        "free" if items.is_empty() => format!("Yes, Sir, {named} is all yours."),
+        "free" => format!("Not all of it, Sir: {listed}."),
+        "busy" if busy.is_empty() && whole_days > 0 => format!("Not really, Sir, only {listed}."),
+        "busy" if items.is_empty() => format!("No, Sir, {named} is all yours."),
+        "busy" => format!("Yes, Sir: {listed}."),
+        _ if items.is_empty() => format!("Nothing is planned {}{named}, Sir.", if ["today", "tomorrow", "this"].iter().any(|soon| named.starts_with(soon)) { "" } else { "for " }),
+        _ => format!("{}, Sir: {listed}.", capitalise(&named)),
     }
 }
 
@@ -592,7 +871,7 @@ pub fn parse_range(text: Option<&str>, today: NaiveDate) -> DateRange {
     static DAYS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?:next|nächsten|naechsten|kommenden)?\s*(\d{1,2})\s*(?:days|tage)").expect("valid days regex"));
     if let Some(c) = DAYS.captures(&t) {
         let n: i64 = c[1].parse().unwrap_or(1);
-        return DateRange { from: today, to: today + ChronoDuration::days(n.clamp(1, 31) - 1), label: format!("the next {n} days") };
+        return DateRange { from: today, to: today + ChronoDuration::days(n.clamp(1, 92) - 1), label: format!("the next {n} days") };
     }
     for sep in [" to ", " until ", " bis ", " - ", "–", " through "] {
         if let Some((a, b)) = t.split_once(sep) {
@@ -611,7 +890,7 @@ pub fn parse_range(text: Option<&str>, today: NaiveDate) -> DateRange {
 }
 
 /// Whether a time expression names a day ("Friday 10:00", "24.10.") rather than only a time.
-fn has_date(text: &str, today: NaiveDate) -> bool {
+pub(crate) fn has_date(text: &str, today: NaiveDate) -> bool {
     let lower = text.to_lowercase();
     [&*ISO_DATE, &*DOT_DATE, &*NAMED_DATE].iter().any(|re| re.find_iter(&lower).any(|m| parse_day(m.as_str(), today).is_some()))
         || lower.split_whitespace().any(|w| parse_day(w, today).is_some())
@@ -620,12 +899,60 @@ fn has_date(text: &str, today: NaiveDate) -> bool {
 
 /// "Dinner with Max at eight", "das Konzert am Samstag um acht", "practice at six": in the
 /// evening, unless he says otherwise ("at 08:00", "a party at ten in the morning").
-pub fn in_the_evening(at: NaiveDateTime, said: &str) -> NaiveDateTime {
-    static EVENING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:dinner|concert|gig|party|movies?|film|cinema|theat(?:re|er)|opera|abendessen|konzert|kino|oper|feier)\b"));
-    static PRACTICE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:training|practice|rehearsal|\w*probe)\b"));
+pub fn in_the_evening(at: NaiveDateTime, said: &str, now: NaiveDateTime) -> NaiveDateTime {
+    static EVENING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:dinner|table|concert|gig|party|movies?|film|cinema|theat(?:re|er)|opera|abendessen|konzert|kino|oper|feier)\b"));
+    static PRACTICE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:training|practice|rehearsal|gym|workout|sports?|fitness|\w*probe)\b"));
     static MORNING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(?:^|[^:\d])0\d|\d\s*a\.?m\b|\b(?:morning|früh|vormittags?|morgens)\b"));
     let late = ((6..12).contains(&at.hour()) && EVENING.is_match(said) || (6..8).contains(&at.hour()) && PRACTICE.is_match(said)) && !MORNING.is_match(said);
-    at + ChronoDuration::hours(if late { 12 } else { 0 })
+    if !late {
+        return at;
+    }
+    // ("Dinner on Friday at six", said on a Friday noon: that morning is over, its evening is not.)
+    let (evening, lower) = (at + ChronoDuration::hours(12), said.to_lowercase());
+    let sooner = evening - ChronoDuration::days(7);
+    let named = !lower.contains("next") && !lower.contains("nächst") && lower.split(|c: char| !c.is_alphabetic()).any(|w| weekday_named(w) == Some(at.weekday()));
+    if named && sooner.date() == now.date() && sooner > now { sooner } else { evening }
+}
+
+/// Where something that stood at `was` goes on his word: an hour alone keeps its day, a day alone
+/// its hour. An hour without its half is the one nearer to the old one ("make it eight" for a dinner
+/// at seven), and none of the small hours unless `nights` (an alarm).
+pub fn moved(was: NaiveDateTime, raw: &str, now: NaiveDateTime, nights: bool) -> Option<NaiveDateTime> {
+    static HALF: LazyLock<Regex> = LazyLock::new(|| {
+        crate::pattern::re(r"(?i)(?:^|[^:\d])(?:0\d|1[3-9]|2\d)(?:[:.]\d|\s*(?:uhr|h|o.?clock)\b|\s*$)|\d\s*[ap]\.?m\b|\b(?:morning|noon|midday|afternoon|evening|night|tonight|midnight|früh|morgens|vormittags?|mittags?|nachmittags?|abends?|nachts?|mitternacht)\b")
+    });
+    let lower = raw.trim().to_lowercase();
+    // ("8 in the evening": a bare figure in front is the hour.)
+    let hour = lower.split_whitespace().next().is_some_and(|first| first.len() <= 2 && first.chars().all(|c| c.is_ascii_digit())) && !NAMED_DATE.is_match(&lower);
+    let raw = &if hour { format!("at {lower}") } else { raw.to_string() };
+    let (at, timed) = parse_datetime(raw, now)?;
+    let dated = has_date(raw, now.date());
+    let relative = lower.starts_with("in ");
+    if !timed || relative || ISO_DATE.is_match(raw) || HALF.is_match(&NAMED_DATE.replace_all(&lower, " ")) {
+        // ("Friday", said on one whose old hour is over: the next.)
+        let weekday = dated && !NAMED_DATE.is_match(&lower) && lower.split(|c: char| !c.is_alphabetic()).any(|word| weekday_named(word).is_some());
+        return Some(match (dated || relative, timed) {
+            (_, false) => at.date().and_time(was.time()) + ChronoDuration::days(if weekday && at.date().and_time(was.time()) <= now { 7 } else { 0 }),
+            (true, _) => at,
+            (false, _) => was.date().and_time(at.time()),
+        });
+    }
+    let half = ChronoDuration::hours(12);
+    let day = if dated { at.date() } else { was.date() };
+    let then = |time: NaiveTime| {
+        // (From eleven to one is past midnight.)
+        let over = match (was.hour(), time.hour()) {
+            _ if dated => 0,
+            (20.., ..6) => 1,
+            (..6, 20..) => -1,
+            _ => 0,
+        };
+        (day + ChronoDuration::days(over)).and_time(time)
+    };
+    let far = |to: &NaiveDateTime| (*to - day.and_time(was.time())).num_minutes().abs() + if !nights && to.hour() < 6 { 480 } else { 0 };
+    let both = [then(at.time()), then((at + half).time())];
+    let ahead = both.iter().filter(|to| **to > now).min_by_key(|to| far(to));
+    ahead.or_else(|| both.iter().min_by_key(|to| far(to))).copied()
 }
 
 /// A point in time and whether a time of day was given: "2026-10-22 15:00", "tomorrow 3pm",
@@ -704,14 +1031,14 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
     });
     // ("Tonight at 1", "at midnight": the coming night's.)
     let of_night = |d: NaiveDate, t: NaiveTime| d + ChronoDuration::days((t.hour() < 5 && now.hour() >= 5 && d == now.date() && has(&["night", "nacht"])) as i64);
+    // ("Friday at ten", said on a Friday at eleven: the next one.)
+    let over = |d: NaiveDate, t: NaiveTime| d == now.date() && d.and_time(t) <= now && lower.split(|c: char| !c.is_alphanumeric()).any(|w| w.len() >= 6 && weekday_named(w).is_some());
     match (date, time) {
+        (Some(d), Some(t)) if over(d, t) => Some(((d + ChronoDuration::days(7)).and_time(t), true)),
         (Some(d), Some(t)) => Some((of_night(d, t).and_time(t), true)),
         (Some(d), None) => Some((d.and_time(NaiveTime::MIN), false)),
         (None, Some(t)) => Some((of_night(now.date(), t).and_time(t), true)),
-        (None, None) => {
-            let local = Local::now();
-            crate::reminders::parse_when(raw, local).map(|(due, _)| (due.naive_local(), true))
-        }
+        (None, None) => crate::reminders::parse_when(raw, chrono::TimeZone::from_local_datetime(&Local, &now).earliest()?).map(|(due, _)| (due.naive_local(), true)),
     }
 }
 
@@ -776,7 +1103,10 @@ pub fn tool_definitions() -> Vec<Value> {
             "name": "get_calendar_schedule",
             "description": "Sir's calendar (Apple/iCloud CalDAV, iCal feed and offline events) for a day or range, chronological, with time conflicts marked.",
             "parameters": {"type": "object", "properties": {
-                "date_or_range": {"type": "string", "description": "today, tomorrow, this week, next week, a weekday, YYYY-MM-DD, or 'A to B'"}
+                "date_or_range": {"type": "string", "description": "today, tomorrow, this week, next week, a weekday, YYYY-MM-DD, or 'A to B'"},
+                "about": {"type": "string", "description": "The appointment he names: dentist, project meeting"},
+                "ask": {"type": "string", "enum": ["plans", "next", "free", "busy", "when", "where", "long"], "description": "His own day in a sentence, lessons included; when, where, long: one appointment"},
+                "at": {"type": "string", "description": "With free or busy: HH:MM"}
             }, "required": []}
         }}),
         json!({"type": "function", "function": {
@@ -788,6 +1118,8 @@ pub fn tool_definitions() -> Vec<Value> {
                 "all_day": {"type": "boolean", "description": "True for an all-day event; DTEND is the exclusive next day"},
                 "start_time": {"type": "string", "description": "YYYY-MM-DD HH:MM (or 'tomorrow 15:00'); a date alone = all day"},
                 "end_time": {"type": "string", "description": "Optional; default one hour after the start"},
+                "repeat": {"type": "string", "description": "Only when it repeats: every Monday, every day, every weekday, every other week, every month, every year"},
+                "until": {"type": "string", "description": "Optional last day of what repeats: YYYY-MM-DD"},
                 "location": {"type": "string"},
                 "description": {"type": "string"}
             }, "required": ["title", "start_time"]}
@@ -798,7 +1130,9 @@ pub fn tool_definitions() -> Vec<Value> {
             "parameters": {"type": "object", "properties": {
                 "title_or_uid": {"type": "string"},
                 "action": {"type": "string", "enum": ["move", "rename", "delete"]},
+                "day": {"type": "string", "description": "The day it stands on now, if he names it: today, Friday, YYYY-MM-DD"},
                 "new_time": {"type": "string", "description": "New start (YYYY-MM-DD HH:MM, 'Friday 10:00', or a time to keep the day)"},
+                "shift_minutes": {"type": "integer", "description": "Instead of new_time: so many minutes later (earlier: negative)"},
                 "new_end_time": {"type": "string"},
                 "new_title": {"type": "string"}
             }, "required": ["title_or_uid", "action"]}
@@ -947,10 +1281,26 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 let items: Vec<String> = events
                     .iter()
                     .take(6)
-                    .map(|e| if e.all_day { format!("{} all day", e.title) } else { format!("{} at {}", e.title, e.start.format("%-H:%M")) })
+                    .map(|e| {
+                        // (Of several days each with its own.)
+                        let on = if range.from == range.to { String::new() } else { format!(" {}", on_day(e.start.date(), Local::now().date_naive())) };
+                        if e.all_day { format!("{}{on} all day", e.title) } else { format!("{}{on} at {}", e.title, e.start.format("%-H:%M")) }
+                    })
                     .collect();
                 format!("{} you have {} event{}: {}.", capitalise(&range.label), events.len(), if events.len() == 1 { "" } else { "s" }, items.join("; "))
             };
+            // ("What's my schedule tomorrow?", "am I free at four?": his lessons count too.)
+            if let Some(ask) = str_arg(args, &["ask"]) {
+                let lessons = if range.from == range.to && ask != "next" && args["about"].is_null() { pim.lessons(range.from, range.to).await.unwrap_or_default() } else { Vec::new() };
+                let said = his_day(&range, args, &events, &lessons, Local::now().naive_local());
+                if let Some(e) = args["about"].as_str().and_then(|about| called(&events, about, Local::now().naive_local())) {
+                    crate::amends::entry(e, true);
+                }
+                // (One is asked about, of the next three months: not each of its days.)
+                let body = if range.from != range.to && (ask == "next" || !args["about"].is_null()) { said.clone() } else { body };
+                let timetable = if lessons.is_empty() { String::new() } else { format!("\n\nTimetable:\n{}", webuntis_client::schedule_text(&lessons, range.from, range.to, false)) };
+                return Ok(format!("{body}{timetable}{}\nSpoken: {said}", note.map_or(String::new(), |n| format!("\n{n}"))));
+            }
             Ok(match note {
                 Some(n) => format!("{body}\n{n}\nSpoken: {spoken}"),
                 None => format!("{body}\nSpoken: {spoken}"),
@@ -958,6 +1308,7 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         }
         "create_calendar_event" => {
             pim.pulse(&["brain", "calendar"], false);
+            CHANGED.store(false, Ordering::Release);
             let title = str_arg(args, &["title", "name", "summary"]).ok_or("create_calendar_event needs a 'title'.")?;
             let now = Local::now().naive_local();
             let start_raw = str_arg(args, &["start_time", "start", "when", "date"]).ok_or("create_calendar_event needs a 'start_time' (YYYY-MM-DD HH:MM).")?;
@@ -978,6 +1329,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let mut ev = CalEvent::new(title, start, end, all_day);
             ev.location = str_arg(args, &["location", "place", "where"]).unwrap_or("").to_string();
             ev.description = str_arg(args, &["description", "notes", "details"]).unwrap_or("").to_string();
+            if let Some(every) = str_arg(args, &["repeat", "every", "recurrence"]) {
+                ev.repeats(every, str_arg(args, &["until", "repeat_until"]).and_then(|day| parse_day(day, now.date())))?;
+            }
             // (The calendar as it stands now: an event added on the phone an hour ago clashes too.)
             let _ = pim.schedule(start.date(), end.date()).await;
             let overlapping: Vec<CalEvent> = pim.calendar().events_between(ev.start, ev.end).into_iter().filter(|o| o.overlaps(&ev)).collect();
@@ -985,7 +1339,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             let cfg = pim.config().read(|s| s.calendar.clone());
             let token = pim.config().token(CALENDAR).filter(|_| cfg.enabled);
             let spoken = calendar_client::confirmation(&ev) + &calendar_client::clash_line(&overlapping);
-            let mut out = timed(pim.calendar().create(&cfg, token.as_deref(), ev)).await?;
+            let mut out = timed(pim.calendar().create(&cfg, token.as_deref(), ev.clone())).await?;
+            crate::amends::entry(&ev, false);
+            stood(Some((ev.uid.clone(), None)));
             if !clashes.is_empty() {
                 out.push_str(&format!(" Note: it overlaps {}.", clashes.join(", ")));
             }
@@ -996,32 +1352,58 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
         }
         "modify_or_delete_calendar_event" => {
             pim.pulse(&["brain", "calendar"], false);
-            let query = str_arg(args, &["title_or_uid", "title", "uid", "event"]).ok_or("modify_or_delete_calendar_event needs 'title_or_uid'.")?;
-            let today = Local::now().date_naive();
-            let _ = pim.schedule(today - ChronoDuration::days(1), today + ChronoDuration::days(60)).await;
-            let matches = pim.calendar().find(query);
-            let ev = matches.first().cloned().ok_or_else(|| format!("I can't find an event called '{query}' in the calendar."))?;
-            let cfg = pim.config().read(|s| s.calendar.clone());
-            let token = pim.config().token(CALENDAR).filter(|_| cfg.enabled);
             let action = str_arg(args, &["action"]).unwrap_or("move").to_lowercase();
+            CHANGED.store(false, Ordering::Release);
+            if action == "bring_back" {
+                let before = BEFORE.lock().unwrap_or_else(|e| e.into_inner()).take();
+                return pim.bring_back(before.ok_or("There is no change of your calendar to take back.")?).await;
+            }
+            let (matches, on, which) = pim.entries_meant(args).await?;
             let new_time = str_arg(args, &["new_time", "new_start", "time", "start_time"]);
             let new_title = str_arg(args, &["new_title", "title_new", "rename_to"]);
-            if matches!(action.as_str(), "delete" | "remove" | "cancel") || (new_time.is_none() && new_title.is_none()) {
-                if !matches!(action.as_str(), "delete" | "remove" | "cancel") {
-                    return Err("Tell me the new time or the new title for that event.".into());
-                }
-                return timed(pim.calendar().delete(&cfg, token.as_deref(), &ev)).await;
+            let shift = args["shift_minutes"].as_i64().map(ChronoDuration::minutes);
+            let drops = matches!(action.as_str(), "delete" | "remove" | "cancel");
+            // ("Cancel my meeting tomorrow", and there are three: his next words say which.)
+            if which {
+                let named: Vec<String> = matches.iter().take(4).map(|e| if e.all_day { e.title.clone() } else { format!("{} at {}", e.title, e.start.format("%-H:%M")) }).collect();
+                let more = match (new_time, shift) {
+                    (Some(to), _) => format!(" to {}", to.trim_start_matches("at ")),
+                    (_, Some(by)) => format!(" by {} minutes{}", by.num_minutes().abs(), if by.num_minutes() < 0 { " earlier" } else { "" }),
+                    _ => String::new(),
+                };
+                let deed = if drops { "delete" } else { "move" };
+                return crate::missing::run(&json!({
+                    "question": format!("There are {}{on}, Sir: {}. Which one?", matches.len(), crate::briefing::join_and(&named)),
+                    "orders": [format!("{deed} the {{}} appointment{on}{more}"), format!("{deed} {{}}{on}{more}")],
+                    "tool": "modify_or_delete_calendar_event",
+                }));
+            }
+            let Some(ev) = matches.first().cloned() else {
+                let query = str_arg(args, &["title_or_uid", "title", "uid", "event"]).unwrap_or("next");
+                let line = if query.eq_ignore_ascii_case("next") { format!("There is nothing in your calendar{}, Sir.", if args["at"].is_string() && on.is_empty() { " at that hour" } else { &on }) } else { format!("I find no {query} in your calendar{on}, Sir.") };
+                return Ok(crate::kit::say(&line, &line));
+            };
+            let cfg = pim.config().read(|s| s.calendar.clone());
+            let token = pim.config().token(CALENDAR).filter(|_| cfg.enabled);
+            if drops {
+                let gone = timed(pim.calendar().delete(&cfg, token.as_deref(), &ev)).await?;
+                // (A series is not brought back: only this one of its days is known here.)
+                stood(Some((String::new(), Some(ev))).filter(|(_, was)| was.as_ref().is_some_and(|was| !was.recurring)));
+                return Ok(gone);
+            }
+            if new_time.is_none() && new_title.is_none() && shift.is_none() {
+                return Err("Tell me the new time or the new title for that event.".into());
             }
             let (start, end) = match new_time {
+                None if shift.is_some() => (ev.start + shift.unwrap_or_default(), ev.end + shift.unwrap_or_default()),
                 Some(raw) => {
-                    let (t, has_time) = parse_datetime(raw, Local::now().naive_local()).ok_or_else(|| format!("I couldn't read the new time '{raw}'."))?;
-                    // A bare time keeps the event's day; a bare date keeps its time of day.
-                    let start = match (has_date(raw, today), has_time) {
-                        (false, true) => ev.start.date().and_time(t.time()),
-                        (true, false) => t.date().and_time(ev.start.time()),
-                        _ => t,
-                    };
-                    let length = if ev.all_day { ChronoDuration::hours(1) } else { ev.end - ev.start };
+                    // (What lasts all day has no hour of its own yet: "make it three".)
+                    // To another day alone, and it still lasts all day.
+                    let now = Local::now().naive_local();
+                    let still_whole = ev.all_day && parse_datetime(raw, now).is_some_and(|(_, timed)| !timed);
+                    let was = if ev.all_day && !still_whole { ev.start + ChronoDuration::hours(12) } else { ev.start };
+                    let start = moved(was, raw, now, false).ok_or_else(|| format!("I couldn't read the new time '{raw}'."))?;
+                    let length = if ev.all_day && !still_whole { ChronoDuration::hours(1) } else { ev.end - ev.start };
                     let end = str_arg(args, &["new_end_time", "new_end", "end_time"])
                         .and_then(|e| parse_datetime(e, start))
                         .map(|(e, _)| e)
@@ -1031,7 +1413,12 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
                 }
                 None => (ev.start, ev.end),
             };
-            timed(pim.calendar().reschedule(&cfg, token.as_deref(), &ev, start, end, new_title)).await
+            crate::amends::entry(&ev, false);
+            let told = timed(pim.calendar().reschedule(&cfg, token.as_deref(), &ev, start, end, new_title)).await?;
+            if !told.contains(" already stands there") {
+                stood(Some((ev.uid.clone(), Some(ev))));
+            }
+            Ok(told)
         }
         "check_school_schedule" => {
             pim.pulse(&["brain", "webuntis"], false);
@@ -1238,6 +1625,104 @@ mod tests {
     }
 
     #[test]
+    fn a_new_time_lands_where_he_means_it() {
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        // (A Friday.)
+        let now = at("2026-12-25 14:00");
+        for (was, said, nights, want) in [
+            // An hour alone is the one nearer to the old one …
+            ("2026-12-28 19:00", "at 8:00", false, "2026-12-28 20:00"),
+            ("2026-12-28 15:00", "at 4:00", false, "2026-12-28 16:00"),
+            ("2026-12-28 09:00", "at 10:00", false, "2026-12-28 10:00"),
+            ("2026-12-28 09:00", "at 5:00", false, "2026-12-28 17:00"),
+            ("2026-12-26 07:30", "at 8:00", true, "2026-12-26 08:00"),
+            ("2026-12-26 07:30", "at 5:00", true, "2026-12-26 05:00"),
+            ("2026-12-26 22:00", "at 6:30", true, "2026-12-26 18:30"),
+            ("2026-12-28 23:00", "at 1:00", true, "2026-12-29 01:00"),
+            // … one with its half is that hour, a day keeps the hour, both are both.
+            ("2026-12-28 19:00", "at 8 am", false, "2026-12-28 08:00"),
+            ("2026-12-28 19:00", "at 20:30", false, "2026-12-28 20:30"),
+            ("2026-12-28 09:00", "08:15", false, "2026-12-28 08:15"),
+            ("2026-12-28 09:00", "8 in the evening", false, "2026-12-28 20:00"),
+            ("2026-12-28 09:15", "Tuesday", false, "2026-12-29 09:15"),
+            ("2026-12-28 09:15", "Friday", false, "2027-01-01 09:15"),
+            ("2026-12-28 15:00", "Friday at 9:00", false, "2027-01-01 09:00"),
+            ("2026-12-28 19:00", "Friday at 8:00", false, "2027-01-01 20:00"),
+            ("2026-12-28 19:00", "Friday", false, "2026-12-25 19:00"),
+            ("2026-12-28 19:00", "tomorrow at 8:00", false, "2026-12-26 20:00"),
+            ("2026-12-28 09:15", "the 5th of January", false, "2027-01-05 09:15"),
+            ("2026-12-28 09:15", "2026-12-30 07:45", false, "2026-12-30 07:45"),
+            ("2026-12-28 09:15", "in 2 hours", false, "2026-12-25 16:00"),
+            // (Today at eight, said at two: the evening's.)
+            ("2026-12-25 15:00", "at 8:00", false, "2026-12-25 20:00"),
+        ] {
+            assert_eq!(moved(at(was), said, now, nights), Some(at(want)), "{was}, {said}");
+        }
+        assert_eq!(moved(at("2026-12-28 09:15"), "louder", now, false), None);
+    }
+
+    #[tokio::test]
+    async fn a_changed_entry_is_brought_back_as_it_was() {
+        let pim = Pim::in_memory();
+        let day = Local::now().date_naive() + ChronoDuration::days(3);
+        let at = |h| day.and_hms_opt(h, 0, 0).unwrap();
+        let dentist = CalEvent::new("Dentist", at(15), at(16), false);
+        pim.calendar().save_local(&dentist).unwrap();
+        let is = || pim.calendar().events_between(day.and_time(NaiveTime::MIN), (day + ChronoDuration::days(1)).and_time(NaiveTime::MIN)).into_iter().map(|e| (e.title, e.start, e.all_day)).collect::<Vec<_>>();
+        // Moved and called otherwise, deleted, or made by that order.
+        pim.calendar().reschedule(&Default::default(), None, &dentist, at(17), at(18), Some("Doctor")).await.unwrap();
+        assert_eq!(is(), [("Doctor".to_string(), at(17), false)]);
+        pim.bring_back((dentist.uid.clone(), Some(dentist.clone()))).await.unwrap();
+        assert_eq!(is(), [("Dentist".to_string(), at(15), false)]);
+        pim.bring_back((dentist.uid.clone(), None)).await.unwrap();
+        assert!(is().is_empty());
+        pim.bring_back((String::new(), Some(dentist))).await.unwrap();
+        assert_eq!(is(), [("Dentist".to_string(), at(15), false)]);
+        // What lasts all day still does on another day, and not at three.
+        let whole = CalEvent::new("Holiday", at(0), at(0) + ChronoDuration::days(1), true);
+        pim.calendar().save_local(&whole).unwrap();
+        pim.calendar().reschedule(&Default::default(), None, &whole, whole.start, whole.end, Some("Day off")).await.unwrap();
+        assert_eq!(is()[0], ("Day off".to_string(), at(0), true));
+    }
+
+    #[test]
+    fn his_day_in_a_sentence() {
+        let now = NaiveDateTime::parse_from_str("2026-10-21 09:20", "%Y-%m-%d %H:%M").unwrap();
+        let at = |s: &str| NaiveDateTime::parse_from_str(s, "%Y-%m-%d %H:%M").unwrap();
+        let event = |title: &str, from: &str, to: &str, all_day: bool| CalEvent {
+            uid: String::new(), title: title.into(), start: at(from), end: at(to), all_day, location: String::new(), description: String::new(), source: "local".into(), href: String::new(), etag: String::new(), recurring: false, pending: String::new(),
+        };
+        let lesson = |from: &str, to: &str, status| {
+            let time = |s: &str| NaiveTime::parse_from_str(s, "%H:%M").unwrap();
+            webuntis_client::Lesson { date: now.date(), start: time(from), end: time(to), subject: "PH".into(), subject_long: String::new(), teachers: Vec::new(), rooms: Vec::new(), original_rooms: Vec::new(), original_teachers: Vec::new(), status, note: String::new() }
+        };
+        use webuntis_client::LessonStatus::{Cancelled, Regular};
+        let today = parse_range(Some("today"), now.date());
+        let events = [event("Dentist", "2026-10-21 15:00", "2026-10-21 16:00", false), event("Football practice", "2026-10-21 18:00", "2026-10-21 19:30", false)];
+        let lessons = [lesson("07:45", "09:15", Regular), lesson("09:35", "11:05", Regular), lesson("13:15", "14:45", Cancelled)];
+        let said = |args: Value| his_day(&today, &args, &events, &lessons, now);
+        assert_eq!(said(json!({"ask": "plans"})), "Today, Sir: school from 7:45 to 11:05; Dentist at 15:00; Football practice at 18:00.");
+        assert_eq!(still_today(&events, &lessons, now), ["school from 7:45 to 11:05", "Dentist at 15:00", "Football practice at 18:00"]);
+        assert!(still_today(&[], &[], now).is_empty() && still_today(&events[..1], &[], at("2026-10-21 17:00")).is_empty());
+        assert_eq!(said(json!({"ask": "plans", "part": "evening"})), "This evening, Sir: Football practice at 18:00.");
+        assert_eq!(said(json!({"ask": "free", "at": "14:00"})), "Yes, Sir, nothing until Dentist at 15:00.");
+        assert_eq!(said(json!({"ask": "free", "at": "15:30"})), "No, Sir: Dentist goes from 15:00 to 16:00.");
+        assert_eq!(said(json!({"ask": "busy", "at": "10:00"})), "Yes, Sir: school goes from 7:45 to 11:05.");
+        assert_eq!(said(json!({"ask": "next"})), "Dentist, today at 15:00, Sir.");
+        assert_eq!(said(json!({"ask": "when", "about": "dentist"})), "Dentist, today at 15:00, Sir.");
+        assert_eq!(said(json!({"ask": "long", "about": "football practice"})), "From 18:00 to 19:30, Sir.");
+        assert_eq!(said(json!({"ask": "where", "about": "dentist"})), "Dentist has no place in your calendar, Sir. It's today at 15:00.");
+        assert_eq!(said(json!({"ask": "when", "about": "haircut"})), "I find no haircut in your calendar today, Sir.");
+        let two = [event("Max's birthday", "2026-10-21 12:00", "2026-10-21 13:00", false), event("Dinner with Max", "2026-10-21 19:00", "2026-10-21 21:00", false)];
+        assert_eq!(his_day(&today, &json!({"ask": "when", "about": "dinner with Max"}), &two, &[], now), "Dinner with Max, today at 19:00, Sir.");
+        let empty = |day: &str, ask: &str| his_day(&parse_range(Some(day), now.date()), &json!({"ask": ask}), &[], &[], now);
+        assert_eq!((empty("tomorrow", "plans"), empty("saturday", "free"), empty("tomorrow", "busy")), ("Nothing is planned tomorrow, Sir.".to_string(), "Yes, Sir, Saturday is all yours.".to_string(), "No, Sir, tomorrow is all yours.".to_string()));
+        assert_eq!(empty("this week", "plans"), "Nothing is planned for the rest of this week, Sir.");
+        assert_eq!(his_day(&parse_range(Some("tomorrow"), now.date()), &json!({"ask": "free"}), &[event("Grandma's birthday", "2026-10-22 00:00", "2026-10-23 00:00", true)], &[], now), "Yes, Sir, only Grandma's birthday all day.");
+        assert_eq!(his_day(&parse_range(Some("this week"), now.date()), &json!({"ask": "plans"}), &[event("Concert", "2026-10-24 20:00", "2026-10-24 23:00", false)], &[], now), "The rest of this week, Sir: Concert on Saturday at 20:00.");
+    }
+
+    #[test]
     fn date_times() {
         let now = NaiveDateTime::parse_from_str("2026-10-21 18:00", "%Y-%m-%d %H:%M").unwrap();
         let at = |s: &str| parse_datetime(s, now).map(|(t, timed)| (t.format("%Y-%m-%d %H:%M").to_string(), timed));
@@ -1250,9 +1735,11 @@ mod tests {
             assert_eq!(at(said), Some((want.into(), true)), "{said}");
         }
         for (said, hour) in [("dinner with Max at 8", 20), ("Konzert am Samstag um 8:00", 20), ("a party at 10 in the morning", 10), ("the film at 08:00", 8), ("a meeting at 8", 8), ("the operation at 8", 8), ("practice at 6", 18), ("training at 10", 10), ("dinner at 6 am", 6)] {
-            assert_eq!(in_the_evening(parse_datetime(said, now).unwrap().0, said).hour(), hour, "{said}");
+            assert_eq!(in_the_evening(parse_datetime(said, now).unwrap().0, said, now).hour(), hour, "{said}");
         }
         assert_eq!(at("Friday at 14:30"), Some(("2026-10-23 14:30".into(), true)));
+        // (It is Wednesday, six in the evening.)
+        assert_eq!((at("Wednesday at 10"), at("Wednesday at 20:00")), (Some(("2026-10-28 10:00".into(), true)), Some(("2026-10-21 20:00".into(), true))));
         assert_eq!(at("24.10. 9 Uhr"), Some(("2026-10-24 09:00".into(), true)));
         assert_eq!(at("2026-10-30"), Some(("2026-10-30 00:00".into(), false)));
         assert_eq!(at("16:45"), Some(("2026-10-21 16:45".into(), true)));
@@ -1264,6 +1751,36 @@ mod tests {
         assert_eq!(at("Saturday at 3 pm"), Some(("2026-10-24 15:00".into(), true)));
         assert_eq!(at("the 25th at 9"), Some(("2026-10-25 09:00".into(), true)));
         assert_eq!(at("2026-10-25T14:00:00"), Some(("2026-10-25 14:00".into(), true)));
+    }
+
+    #[tokio::test]
+    async fn an_entry_is_named_before_he_is_asked_about_it() {
+        let pim = Pim::in_memory();
+        let day = Local::now().date_naive() + ChronoDuration::days(2);
+        let far = day + ChronoDuration::days(200);
+        for (title, day, hour) in [("Meeting with Max", day, 15), ("Gym", day, 18), ("Dentist", day, 9), ("Italian class", day, 11), ("Grandma's birthday", day, 12), ("School trip", far, 8)] {
+            let start = day.and_hms_opt(hour, 0, 0).unwrap();
+            pim.calendar().save_local(&CalEvent::new(title, start, start + ChronoDuration::hours(1), false)).unwrap();
+        }
+        // What an order says is what the question names and what goes.
+        for (said, name) in [("Cancel my meeting with Max", "Meeting with Max"), ("Delete gym from my calendar", "Gym"), ("cancel my dentist appointment", "Dentist")] {
+            let Some(crate::brain::Fast::Intent(crate::intents::Intent::Tool { name: tool, args })) = crate::brain::fast_as_said(said) else { panic!("{said} goes to the model") };
+            let args = pim.naming_the_entry(args).await;
+            assert!(args["name"].as_str().is_some_and(|told| told.starts_with(name)), "{said}: {args}");
+            let question = crate::ask_first::risk(tool, &args);
+            assert!(question.is_some_and(|q| q.contains(name) && q.ends_with("Shall I delete it?")), "{said}");
+        }
+        let asked = |said: &str| pim.asked_by_name(said).map(|route| (route.args["about"].as_str().unwrap().to_string(), route.args["date_or_range"].as_str().unwrap().to_string()));
+        let (soon, far) = ("next 90 days", far.to_string());
+        for (said, name, when) in [
+            ("When is gym?", "gym", soon), ("when's my dentist", "dentist", soon), ("What time does gym start?", "gym", soon), ("Wann ist Gym?", "gym", soon), ("When is gym on Monday?", "gym", "monday"),
+            ("What time is Italian tomorrow?", "italian", "tomorrow"), ("When is the school trip?", "school trip", &far),
+        ] {
+            assert_eq!(asked(said), Some((name.to_string(), when.to_string())), "{said}");
+        }
+        for said in ["When is Easter?", "when is the concert", "When is it?", "when is gymnastics on TV", "what time is it", "when does the gym close", "when is my birthday", "when does it start"] {
+            assert_eq!(asked(said), None, "{said}");
+        }
     }
 
     #[test]

@@ -100,8 +100,8 @@ static PHRASES: LazyLock<Vec<(Regex, Value)>> = LazyLock::new(|| {
         p(r"^(?:translate\s+(?:the\s+)?subtitles|(?:english\s+subtitles|subtitles\s+in\s+english)|translated\s+subtitles|(?:caption|subtitle)\s+(?:this|that|it)\s+in\s+english|untertitel\s+auf\s+englisch)$", json!({"subtitles": true, "subtitles_translate": true})),
         p(r"^(?:stop\s+translating(?:\s+the\s+subtitles)?|subtitles\s+in\s+the\s+original|original\s+subtitles|h(?:ö|oe)r\s+auf\s+zu\s+(?:ü|ue)bersetzen|nicht\s+mehr\s+(?:ü|ue)bersetzen|untertitel\s+im\s+original|originale?\s+untertitel)$", json!({"subtitles": true, "subtitles_translate": false})),
         // Lyrics.
-        p(r"^(?:(?:show|display|give)\s+(?:me\s+)?(?:the\s+)?lyrics|lyrics(?:\s+on|\s+please)?|sing\s+along|zeig\s+(?:mir\s+)?(?:den\s+)?(?:songtext|liedtext))$", json!({"lyrics": true})),
-        p(r"^(?:(?:hide|stop|close|remove)\s+(?:the\s+)?lyrics|lyrics\s+off|no\s+(?:more\s+)?lyrics|(?:songtext|liedtext)\s+(?:aus|weg|ausblenden)|kein(?:en)?\s+(?:songtext|liedtext)(?:\s+mehr)?)$", json!({"lyrics": false})),
+        p(r"^(?:(?:show|display|give)\s+(?:me\s+)?(?:the\s+)?lyrics|lyrics(?:\s+on|\s+please)?|(?:turn|switch|put)\s+(?:the\s+)?lyrics\s+on|(?:turn|switch|put)\s+on\s+(?:the\s+)?lyrics|what\s+are\s+the\s+(?:lyrics|words)(?:\s+(?:of|to|for)\s+(?:this|the|that)\s+song)?|sing\s+along|zeig\s+(?:mir\s+)?(?:den\s+)?(?:songtext|liedtext))$", json!({"lyrics": true})),
+        p(r"^(?:(?:hide|stop|close|remove)\s+(?:the\s+)?lyrics|lyrics\s+off|(?:turn|switch)\s+(?:the\s+)?lyrics\s+off|(?:turn|switch)\s+off\s+(?:the\s+)?lyrics|no\s+(?:more\s+)?lyrics|(?:songtext|liedtext)\s+(?:aus|weg|ausblenden)|kein(?:en)?\s+(?:songtext|liedtext)(?:\s+mehr)?)$", json!({"lyrics": false})),
         // What he showed while Sir was not looking.
         p(r"^(?:what\s+did\s+i\s+miss|did\s+i\s+miss\s+(?:anything|something)|(?:show|open)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:notifications|notification\s+history|missed\s+notifications)|was\s+habe\s+ich\s+verpasst)$", json!({"missed": true})),
         // His voice.

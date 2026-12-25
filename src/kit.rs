@@ -182,8 +182,9 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         .or_else(|| crate::kit_typing::snippet_command(s, original).map(|a| ("type_snippet", a)))
         .or_else(|| crate::kit_typing::keys_command(s).map(|a| ("press_keys", a)))
         .or_else(|| crate::kit_notes::notebook_command(s, original).map(|a| ("notebook", a)))
-        .or_else(|| crate::kit_notes::place_command(s).map(|a| ("put_away", a)))
+        // (Before the things he put away: "my brother's birthday is on the 20th of April".)
         .or_else(|| crate::kit_notes::birthday_command(original).map(|a| ("birthdays", a)))
+        .or_else(|| crate::kit_notes::place_command(s).map(|a| ("put_away", a)))
         .or_else(|| crate::kit_voice::spell_command(s, original).map(|a| ("spell_word", a)))
         .or_else(|| crate::kit_notes::sleep_command(s).map(|a| ("sleep_timer", a)))
         // ("When I clap twice and say party time, …", before the plain "whenever …, …".)
@@ -227,7 +228,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "take_dictation" => crate::kit_typing::dictation(args),
         "type_snippet" => crate::kit_typing::snippet(ctx, args).await,
         "press_keys" => crate::kit_typing::keys(ctx, args).await,
-        "notebook" if args["action"] == "list" => crate::kit_notes::read_list(&ctx.widgets.widgets(), args["list"].as_str().unwrap_or("Checklist")),
+        "notebook" if args["action"] == "list" || args["action"] == "lists" => crate::kit_notes::read_list(&ctx.widgets.widgets(), args),
         "notebook" => crate::kit_notes::notebook(args),
         "sleep_timer" => crate::kit_notes::sleep_timer(args),
         "whenever_rule" if args["action"] == "insist" => crate::kit_notes::insist(ctx),
@@ -318,9 +319,9 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
 pub fn only_looks(name: &str, args: &Value) -> bool {
     let action = args["action"].as_str().unwrap_or("");
     is_tool(name)
-        && (matches!(action, "show" | "list" | "status" | "check" | "report")
+        && (matches!(action, "show" | "list" | "lists" | "status" | "check" | "report")
             || matches!(name, "evening_recap" | "internet_doctor" | "show_changes" | "hearing_log" | "next_lesson" | "spell_word" | "equation" | "what_to_wear" | crate::news::TOOL)
-            || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when"))
+            || (matches!(name, "put_away" | "birthdays") && matches!(action, "where" | "when" | "coming"))
             || (name == "games" && matches!(action, "playtime" | "craft" | "news" | "free" | "vram" | "download" | "routines" | "unplayed" | "wishlist" | "linux"))
             || (name == "school_day" && crate::kit_school::school_only_looks(args))
             || (name == "pc_helper" && crate::kit_pc::only_looks(args))
@@ -333,7 +334,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::tones::TOOL && matches!(action, "morse" | "decode"))
             || (name == crate::journal::TOOL && matches!(action, "day" | "week"))
             || (name == crate::habits::TOOL && matches!(action, "streak" | "streaks"))
-            || (name == crate::day_plan::TOOL && action == "plan")
+            || (name == crate::day_plan::TOOL && matches!(action, "plan" | "today"))
             || (name == crate::finish_together::TOOL && action == "plan")
             || (name == crate::printing::TOOL && crate::printing::only_looks(action))
             || (name == crate::esp32::TOOL && crate::esp32::only_looks(action))

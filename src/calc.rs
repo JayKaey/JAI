@@ -284,7 +284,7 @@ fn to_expression(text: &str, german: bool) -> String {
         ("to the power of", "^"), ("hoch", "^"), ("squared", "^2"), ("cubed", "^3"), ("quadrat", "^2"),
         ("the square root of", "sqrt "), ("square root of", "sqrt "), ("die wurzel aus", "sqrt "), ("wurzel aus", "sqrt "),
         ("wurzel von", "sqrt "),
-        ("cube root of", "cbrt "), ("percent", "%"), ("prozent", "%"), ("modulo", "%"), ("mod", "%"),
+        ("the cube root of", "cbrt "), ("cube root of", "cbrt "), ("the root of", "sqrt "), ("root of", "sqrt "), ("percent", "%"), ("prozent", "%"), ("modulo", "%"), ("mod", "%"),
     ] {
         s = s.replace(from, to);
     }
@@ -297,7 +297,7 @@ static ASK_MATH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:what(?:'s| is)|whats|calculate|compute|how much is|work out|tell me|wie ?viel (?:ist|sind|macht|ergibt)|was (?:ist|ergibt|macht)|rechne|berechne|was sind)\s+(.+?)[?.!]*$")
 });
 static PERCENT_OF: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^([\d.]+)\s*(?:%|percent|prozent)\s*(of|off|von)\s+([\d.]+)$"));
+    LazyLock::new(|| re(r"^([\d.]+)\s*(?:%|percent|prozent)\s*(of|off(?:\s+of)?|von)\s+([$€£]?)([\d.]+)\s*(dollars?|bucks|euros?|pounds?|[$€£])?$"));
 static ALLOWED: LazyLock<Regex> = LazyLock::new(|| re(r"^[\d\s.+\-*/^%()a-z]+$"));
 static FUNCS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(sqrt|cbrt|abs|ln|log|sin|cos|tan|round|floor|ceil|pi)\b"));
 
@@ -305,11 +305,20 @@ static FUNCS: LazyLock<Regex> = LazyLock::new(|| re(r"\b(sqrt|cbrt|abs|ln|log|si
 pub fn answer_math(text: &str) -> Option<(String, f64)> {
     let lower = text.trim().to_lowercase();
     let body = ASK_MATH.captures(&lower).and_then(|c| c.get(1)).map(|m| m.as_str().to_string()).unwrap_or_else(|| lower.clone());
+    // ("One plus two equals?")
+    static ENDS: LazyLock<Regex> = LazyLock::new(|| re(r"\s+(?:equals?|is|makes|ist|macht|ergibt|gleich)[\s?.!]*$"));
+    let body = ENDS.replace(&body, "");
     let expr = to_expression(&body, in_german(&lower)).trim().trim_end_matches(['?', '.', '!', '=']).trim().to_string();
     if let Some(c) = PERCENT_OF.captures(&expr) {
-        let (p, of): (f64, f64) = (c[1].parse().ok()?, c[3].parse().ok()?);
-        let off = &c[2] == "off";
-        return Some((format!("{} percent {} {}", format_number(p), if off { "off" } else { "of" }, format_number(of)), if off { 1.0 - p / 100.0 } else { p / 100.0 } * of));
+        let (p, of): (f64, f64) = (c[1].parse().ok()?, c[4].parse().ok()?);
+        let off = c[2].starts_with("off");
+        let money = match c.get(5).map_or(&c[3], |m| m.as_str()).chars().next() {
+            Some('$' | 'd' | 'b') => " dollars",
+            Some('€' | 'e') => " euros",
+            Some('£' | 'p') => " pounds",
+            _ => "",
+        };
+        return Some((format!("{} percent {} {}{money}", format_number(p), if off { "off" } else { "of" }, format_number(of)), if off { 1.0 - p / 100.0 } else { p / 100.0 } * of));
     }
     // Only real calculations: digits, at least one operator or function, nothing else left over.
     let letters_ok = FUNCS.replace_all(&expr, "").chars().all(|c| !c.is_ascii_alphabetic());
@@ -324,7 +333,8 @@ pub fn answer_math(text: &str) -> Option<(String, f64)> {
         .replace('^', " to the power of ")
         .replace('+', " plus ")
         .replace(" - ", " minus ")
-        .replace("sqrt", "the square root of");
+        .replace("sqrt", "the square root of")
+        .replace("cbrt", "the cube root of");
     Some((spoken.split_whitespace().collect::<Vec<_>>().join(" "), value))
 }
 
@@ -630,6 +640,17 @@ pub(crate) fn parse_date(phrase: &str, today: chrono::NaiveDate, after: Option<c
         return place(c[2].parse().ok()?, c[1].parse().ok()?, c.get(3).and_then(|y| y.as_str().parse().ok()));
     }
     let spelled = ordinal_digits(s);
+    // ("The 23rd of this month".)
+    static OF_MONTH: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d{1,2})(?:st|nd|rd|th|\.)?\s+(?:in\s+)?(this|next|last|diese[sn]|nächsten|letzten)\s+(?:month|monate?s?)$"));
+    if let Some(c) = OF_MONTH.captures(&spelled) {
+        let (first, one) = (today.with_day(1)?, chrono::Months::new(1));
+        let month = match &c[2] {
+            "next" | "nächsten" => first.checked_add_months(one)?,
+            "last" | "letzten" => first.checked_sub_months(one)?,
+            _ => first,
+        };
+        return month.with_day(c[1].parse().ok()?).map(|date| (date, true));
+    }
     let c = WORDED.captures(&spelled)?;
     let (day, month) = match (c.get(1), c.get(2), c.get(3), c.get(4)) {
         (Some(d), Some(m), _, _) => (d.as_str(), m.as_str()),
@@ -640,8 +661,8 @@ pub(crate) fn parse_date(phrase: &str, today: chrono::NaiveDate, after: Option<c
     place(month, day.parse().ok()?, c.get(5).and_then(|y| y.as_str().parse().ok()))
 }
 
-/// "The first of January", "der zwölfte Mai": a day said in words, as its number.
-fn ordinal_digits(phrase: &str) -> String {
+/// "The first of January", "der zwölfte Mai": a day said in words, as its number ("1th").
+pub(crate) fn ordinal_digits(phrase: &str) -> String {
     const ENGLISH: [&str; 31] = [
         "first", "second", "third", "fourth", "fifth", "sixth", "seventh", "eighth", "ninth", "tenth", "eleventh", "twelfth", "thirteenth", "fourteenth", "fifteenth", "sixteenth", "seventeenth",
         "eighteenth", "nineteenth", "twentieth", "twenty first", "twenty second", "twenty third", "twenty fourth", "twenty fifth", "twenty sixth", "twenty seventh", "twenty eighth", "twenty ninth",
@@ -651,11 +672,11 @@ fn ordinal_digits(phrase: &str) -> String {
     let mut spoken = format!(" {} ", phrase.to_lowercase().replace('-', " "));
     // (The compounds first: "twenty first" is no "first".)
     for (at, word) in ENGLISH.iter().enumerate().rev() {
-        spoken = spoken.replace(&format!(" {word} "), &format!(" {} ", at + 1));
+        spoken = spoken.replace(&format!(" {word} "), &format!(" {}th ", at + 1));
     }
     for (at, word) in GERMAN.iter().enumerate() {
         for ending in ["", "n", "r"] {
-            spoken = spoken.replace(&format!(" {word}{ending} "), &format!(" {} ", at + 1));
+            spoken = spoken.replace(&format!(" {word}{ending} "), &format!(" {}th ", at + 1));
         }
     }
     spoken.trim().to_string()
@@ -673,7 +694,7 @@ pub fn answer_dates(text: &str, today: chrono::NaiveDate) -> Option<String> {
         re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+(days|weeks|tage|wochen)\s+(?:are\s+there\s+|are\s+|is\s+it\s+|sind\s+es\s+)?(?:left\s+|noch\s+)?(?:until|till|to|before|bis zum|bis zu|bis)\s+(.+?)[?.!]*$|^(?:jai\s*,?\s*)?how long\s+(?:is it\s+)?(?:until|till)\s+(.+?)[?.!]*$")
     });
     static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:jai\s*,?\s*)?(?:what|which)\s+(?:day of the week|weekday|day)\s+(?:is|was|will be|will)\s+(?:it\s+on\s+|on\s+)?(.+?)(?:\s+be)?[?.!]*$|^(?:jai\s*,?\s*)?(?:welcher|was für ein)\s+(?:wochentag|tag)\s+(?:ist|war)\s+(?:der\s+|am\s+)?(.+?)[?.!]*$")
+        re(r"^(?:jai\s*,?\s*)?(?:what|which)\s+(?:day of the week|weekday|day)\s+(?:is|was|will be|will)\s+(?:it\s+on\s+|on\s+)?(.+?)(?:\s+be)?[?.!]*$|^(?:jai\s*,?\s*)?(?:welcher|was für ein)\s+(?:wochentag|tag)\s+(?:ist|war)\s+(?:der\s+|am\s+)?(.+?)[?.!]*$|^(?:on\s+)?(?:what|which)\s+(?:day(?:\s+of\s+the\s+week)?|weekday)\s+(?:does|did|will|is)\s+(.+?)\s+(?:fall|land|falls|falling|be)(?:\s+on)?(?:\s+this\s+year)?[?.!]*$|^(?:on\s+)?(?:what|which)\s+(?:day(?:\s+of\s+the\s+week)?|weekday)\s+(?:is|was)\s+(.+?)\s+on[?.!]*$|^auf\s+welchen\s+(?:wochen)?tag\s+(?:fällt|fiel)\s+(?:der\s+|dieses\s+jahr\s+)?(.+?)(?:\s+dieses\s+jahr)?[?.!]*$|^(?:the\s+)?(.+?)\s+is\s+(?:what|which)\s+(?:day(?:\s+of\s+the\s+week)?|weekday)[?.!]*$")
     });
     let lower = text.trim().to_lowercase();
     let count = |days: i64, unit: &str| -> String {
@@ -710,13 +731,27 @@ pub fn answer_dates(text: &str, today: chrono::NaiveDate) -> Option<String> {
             d => format!("{} until {}, Sir.", capitalise(&count(d.abs(), unit)), spoken_date(date, today)),
         });
     }
+    // "Is the 22nd a Wednesday?", "is Christmas on a Friday?"
+    static IS_IT: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:jai\s*,?\s*)?(?:is|ist)\s+(?:der\s+)?(.+?)\s+(?:on\s+a\s+|an?\s+|ein(?:en)?\s+|auf\s+einen\s+)?(monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonntag)[?.!]*$"));
+    let named = |phrase: &str| crate::sums::feast(phrase.trim(), today.year()).is_some();
+    let dated = |c: &regex::Captures| ordinal_digits(&c[1]).contains(|ch: char| ch.is_ascii_digit()) || named(&c[1]);
+    let floor = |phrase: &str| if named(phrase) { today } else { today - chrono::Duration::days(31) };
+    // (Asked on the 5th of January, "the 31st of December" is last week's.)
+    let just_gone = |phrase: &str, (date, said): (chrono::NaiveDate, bool)| (date.with_year(date.year() - 1).filter(|last| !said && *last >= floor(phrase)).unwrap_or(date), said);
+    if let Some((c, (date, _))) = IS_IT.captures(&lower).filter(dated).and_then(|c| parse_date(&c[1], today, Some(floor(&c[1]))).map(|found| just_gone(&c[1], found)).or_else(|| Some((crate::pim::parse_day(ordinal_digits(&c[1]).trim_start_matches("the "), today)?, false))).map(|date| (c, date))) {
+        let yes = crate::pim::weekday_named(&c[2]) == Some(date.weekday());
+        // (Asked on Christmas Day, "the 24th of December" is yesterday and not next year's.)
+        return Some(format!("{}, Sir: {} {} a {}.", if yes { "Yes" } else { "No" }, spoken_date(date, today), if date < today { "was" } else { "is" }, date.format("%A")));
+    }
     let c = WEEKDAY.captures(&lower)?;
-    let phrase = c.get(1).or(c.get(2))?.as_str();
+    let phrase = c.iter().skip(1).flatten().next()?.as_str();
     // ("What day is it today" is the date's own question.)
     if !ordinal_digits(phrase).chars().any(|ch| ch.is_ascii_digit()) && crate::sums::feast(phrase.trim().trim_end_matches(" this year").trim_end_matches(" dieses jahr"), today.year()).is_none() && !matches!(phrase.trim(), "tomorrow" | "morgen" | "yesterday" | "gestern") {
         return None;
     }
-    let (date, _) = parse_date(phrase, today, None)?;
+    // ("What day is Halloween?", asked in December: the next one's.)
+    let next = named(phrase) && !lower.contains(" was ") && !lower.contains(" war ");
+    let (date, _) = parse_date(phrase, today, next.then_some(today))?;
     let weekday = ["Monday", "Tuesday", "Wednesday", "Thursday", "Friday", "Saturday", "Sunday"][date.weekday().num_days_from_monday() as usize];
     Some(format!("{} {} a {weekday}, Sir.", capitalise(&spoken_date(date, today)), if date < today { "was" } else { "is" }))
 }
@@ -742,11 +777,13 @@ fn decimal_places(text: &str) -> Option<(String, usize)> {
 /// 17 times 24".
 fn plain_question(text: &str) -> String {
     static LEAD: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"(?i)^(?:(?:hey|so|ok|okay|and|well|now|jai|sir|quick (?:one|question)|please|(?:can|could|would) you(?: please| quickly)?|kannst du(?: mir)?(?: bitte| mal)*|tell me|sag mir|sagen|und|also)[\s,:]+)+")
+        re(r"(?i)^(?:(?:hey|so|ok|okay|and|well|now|jai|sir|quick (?:one|question)|please|(?:can|could|would) you(?: please| quickly)?|kannst du(?: mir)?(?: bitte| mal)*|tell me|sag mir|sagen|und|also|(?:show|give) me the (?:answer|result)(?: to| for| of)?|(?:what(?:'?s| is) )?the answer (?:to|for)|solve)[\s,:]+)+")
     });
+    // ("Can you do nine plus two?")
+    static DO: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^do\s+((?:\d|(?:one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|twenty|thirty|fifty)\b).*)$"));
     static TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:[\s,]+(?:again|for me|please|roughly|real quick|quickly|nochmal|bitte))+\s*[?.!]*$"));
     static WHAT_X_IS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|was)\s+((?:-?\d|half |double |twice |triple |(?:an?|the) \w+ of -?\d|(?:die |das |ein )?(?:hälfte|doppelte|dreifache|drittel|viertel) ).*?)\s+(?:is|are|equals|ist|sind|ergibt)(\s+in\s+.+?)?\s*[?.!]*$"));
-    let plain = TAIL.replace(&LEAD.replace(text.trim(), ""), "").into_owned();
+    let plain = DO.replace(&TAIL.replace(&LEAD.replace(text.trim(), ""), ""), "$1").into_owned();
     WHAT_X_IS.replace(&plain, "what is $1$2").into_owned()
 }
 
@@ -756,7 +793,7 @@ pub fn try_answer(text: &str) -> Option<String> {
     let plain = plain_question(text);
     let text = plain.as_str();
     let today = chrono::Local::now().date_naive();
-    if let Some(line) = answer_dates(text, today).or_else(|| crate::sums::answer(text, today)) {
+    if let Some(line) = answer_dates(text, today).or_else(|| crate::sums::answer(text, today)).or_else(|| crate::countries::answer(text)) {
         return Some(line);
     }
     if let Some(line) = answer_conversion(text) {
@@ -768,7 +805,9 @@ pub fn try_answer(text: &str) -> Option<String> {
         return Some(sentence(&spoken, &format!("{value:.places$}")));
     }
     let (spoken, value) = answer_math(text)?;
-    Some(sentence(&spoken, &format_number(value)))
+    // ("10 percent off 40 dollars" is money too.)
+    let money = [" dollars", " euros", " pounds"].into_iter().find(|money| spoken.ends_with(money)).unwrap_or("");
+    Some(sentence(&spoken, &(format_number(value) + money)))
 }
 
 /// The answer as a sentence: "The square root of 144 is 12, Sir."
@@ -979,6 +1018,13 @@ mod tests {
             ("what's 200 plus 15 percent", "200 plus 15 % is 230, Sir."),
             ("what is 80 minus 10 percent", "80 minus 10 % is 72, Sir."),
             ("what's 15 percent off 240?", "15 percent off 240 is 204, Sir."),
+            ("10 percent off 40 dollars", "10 percent off 40 dollars is 36 dollars, Sir."),
+            ("what is the root of 625", "The square root of 625 is 25, Sir."),
+            ("what is the cube root of 27", "The cube root of 27 is 3, Sir."),
+            ("one plus two equals", "1 plus 2 is 3, Sir."),
+            ("Can you do nine plus two?", "9 plus 2 is 11, Sir."),
+            ("Show me the answer to 246 plus 654", "246 plus 654 is 900, Sir."),
+            ("What's the difference between 80 and 35?", "The difference between 80 and 35 is 45, Sir."),
             ("1,000,000 divided by 8", "1000000 divided by 8 is 125000, Sir."),
             ("wie viel ist 19 Prozent von 1.250", "19 percent of 1250 is 237.5, Sir."),
             ("Wie viel ist 1.250 plus 3,125?", "1250 plus 3.125 is 1253.125, Sir."),
@@ -1026,6 +1072,15 @@ mod tests {
         assert_eq!(ask("Wie viele Tage bis zum 24.12.?").unwrap(), "48 days until the 24th of December, Sir.");
         assert_eq!(ask("What day of the week is the 24th of December?").unwrap(), "The 24th of December is a Thursday, Sir.");
         assert_eq!(ask("Which weekday was 2026-01-01?").unwrap(), "The 1st of January was a Thursday, Sir.");
+        assert_eq!(ask("What day of the week is Halloween?").unwrap(), "The 31st of October 2027 is a Sunday, Sir.", "the next one");
+        assert_eq!(ask("Is the 24th of December a Thursday?").unwrap(), "Yes, Sir: the 24th of December is a Thursday.");
+        assert_eq!(ask("Is the 22nd a Wednesday?").unwrap(), "No, Sir: the 22nd of November is a Sunday.");
+        let christmas = |said: &str| answer_dates(said, chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap()).unwrap();
+        assert_eq!(christmas("Is the 24th of December a Thursday?"), "Yes, Sir: the 24th of December was a Thursday.");
+        assert_eq!(christmas("Is the 10th of April a Saturday?"), "Yes, Sir: the 10th of April 2027 is a Saturday.");
+        let january = |said: &str| answer_dates(said, chrono::NaiveDate::from_ymd_opt(2027, 1, 5).unwrap()).unwrap();
+        assert_eq!(january("Is the 31st of December a Thursday?"), "Yes, Sir: the 31st of December 2026 was a Thursday.");
+        assert_eq!(january("Is the 31st of January a Sunday?"), "Yes, Sir: the 31st of January is a Sunday.");
         // No dates: none of its business.
         for text in ["how many days are in a week", "how many weeks to learn Rust", "what day is it", "what day is it today", "how many grams in a pound", "how long until dinner"] {
             assert_eq!(ask(text), None, "{text}");
@@ -1085,9 +1140,19 @@ mod tests {
             assert_eq!(try_answer(said).as_deref(), Some(want), "{said}");
         }
         assert!(try_answer("Welcher Wochentag ist der erste Mai 2030?").unwrap().ends_with("a Wednesday, Sir."));
-        assert_eq!(ordinal_digits("the second of May"), "the 2 of may");
-        assert_eq!(ordinal_digits("twenty-first March"), "21 march");
-        assert_eq!(ordinal_digits("zwölften Juni"), "12 juni");
+        assert_eq!(ordinal_digits("the second of May"), "the 2th of may");
+        assert_eq!(ordinal_digits("twenty-first March"), "21th march");
+        assert_eq!(ordinal_digits("zwölften Juni"), "12th juni");
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 25).unwrap();
+        for (said, told) in [
+            ("what day is the 23rd of this month", "Wednesday, Sir."),
+            ("what day is the first of next month", "Friday, Sir."),
+            ("What day does Christmas fall on?", "Friday, Sir."),
+            ("on what day of the week does New Year's Eve fall this year", "Thursday, Sir."),
+            ("Auf welchen Wochentag fällt der 31.12.?", "Thursday, Sir."),
+        ] {
+            assert!(answer_dates(said, today).is_some_and(|line| line.ends_with(told)), "{said}: {:?}", answer_dates(said, today));
+        }
         assert_eq!(try_answer("How many kilometres are 26 miles?").unwrap(), "26 miles is 41.843 kilometres, Sir.");
         assert!(try_answer("How many days are there until the 10th of April 2099?").unwrap().contains("until"));
         // A count of something else is not arithmetic.

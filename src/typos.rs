@@ -341,6 +341,20 @@ pub fn normalize_user_input_typos(text: &str) -> String {
     if let Some(heard) = misheard(text).or_else(|| glued_to_an_app(text)) {
         return normalize_user_input_typos(&heard);
     }
+    // ("At five p. m." is one word; a feast is the date it falls on.)
+    static HALF: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(\d{1,2}(?::\d\d)?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|thirty|forty[ -]five|o['’]?clock)\s*\b([ap])(?:\.\s?|\s+)m\b\.?"));
+    if HALF.is_match(text) {
+        const OPENS: &str = " also and then but please play set open remind turn what when where who how is are can could i it the we she he they there that this do add create put show tell stop pause close start make let if after before send write call wake jai ";
+        return normalize_user_input_typos(&HALF.replace_all(text, |c: &regex::Captures| {
+            // (A stop that also ends the sentence stays: "at 3 p.m. Also play some music".)
+            let next = text[c.get(0).map_or(0, |m| m.end())..].trim_start().split(|ch: char| !ch.is_alphabetic()).next().unwrap_or("");
+            let ends = c[0].ends_with('.') && next.starts_with(char::is_uppercase) && OPENS.contains(&format!(" {} ", next.to_lowercase()));
+            format!("{} {}m{}", &c[1], c[2].to_lowercase(), if ends { "." } else { "" })
+        }));
+    }
+    if let Some(dated) = crate::sums::dated(text, chrono::Local::now().date_naive()) {
+        return normalize_user_input_typos(&dated);
+    }
     let core = core_homophones(text);
     if core != text.split_whitespace().collect::<Vec<_>>().join(" ") {
         return normalize_user_input_typos(&core);
@@ -498,6 +512,14 @@ mod tests {
     fn fuzzy_corrections_stay_narrow() {
         assert_eq!(normalize_user_input_typos("add it to my calendqr"), "add it to my calendar");
         assert_eq!(normalize_user_input_typos("next tuesdya"), "next tuesday");
+        for (said, written) in [
+            ("wake me at five p. m.", "wake me at five pm"),
+            ("remind me at 3 p.m. tomorrow to call Max", "remind me at 3 pm tomorrow to call Max"),
+            ("set an alarm for 7 a.m. Also play some music", "set an alarm for 7 am. Also play some music"),
+            ("the alarm for 4 P.M. Tuesday", "the alarm for 4 pm Tuesday"),
+        ] {
+            assert_eq!(normalize_user_input_typos(said), written, "{said}");
+        }
         for untouched in [
             "restore the window", "I had a sundae", "the showdown starts", "the continent is big", "restarted it",
             "every Mondays meeting", "money matters", "open C:/Users/calender.txt", "meet me at 15:00",

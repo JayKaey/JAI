@@ -373,13 +373,15 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || (name == "open_application" && args["app_name"] == "downloads")
         // ("How much space do I have left?": the window of his drives is the answer.)
         || (name == "spawn_native_window" && args["live"] == "drive_space")
+        // ("What's my next reminder?")
+        || (name == "reminders" && matches!(args["action"].as_str(), Some("next" | "day" | "recurring")))
         // ("Is there an update for you?": he looks, and fetches nothing.)
         || (name == "other_pc" && args["update"] == "check")
         // (Screen time is read; a limit or the coach is set only on an order.)
         || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "break" | "stretch" | "session" | "limits"))
-        // ("What's next?", "what did I miss?", "what does your brain look like?": he shows it, and
-        // that is the answer.)
-        || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| key == "core_kind" || matches!(key.as_str(), "next_now" | "missed") && on == true)))
+        // ("What's next?", "what did I miss?", "what are the lyrics?", "what does your brain look like?": he
+        // shows it, and that is the answer.)
+        || (name == "configure_interface" && args.as_object().is_some_and(|asked| !asked.is_empty() && asked.iter().all(|(key, on)| key == "core_kind" || matches!(key.as_str(), "next_now" | "missed" | "lyrics") && on == true)))
         || args["action"].as_str().is_some_and(|action| takes_action(name) && READ_ACTIONS.iter().any(|read| action == *read || action.strip_prefix(read).is_some_and(|rest| rest.starts_with('_'))))
 }
 
@@ -1134,7 +1136,7 @@ impl ToolContext {
                 None => Err("web_search needs 'query'.".into()),
             },
             "reminders" => {
-                let out = self.reminders.tool(&args);
+                let out = if args["action"] == "before" { self.pim.remind_before(&self.reminders, &args).await } else { self.reminders.tool(&args) };
                 gui::refresh();
                 out
             }
@@ -1168,6 +1170,10 @@ impl ToolContext {
             "read_screen" => screen::read(screen::Scope::parse(str_arg(&args, &["scope", "target"]).unwrap_or("active_window"))).await,
             "inspect_screen_or_selection" => screen::inspect(&args, self.focus.foreground().map(|w| w.handle).filter(|h| *h != 0)).await,
             "control_music" => self.music.control(&args).await.inspect(|_| {
+                // ("The lyrics of …": the song plays with its words.)
+                if args["lyrics"] == true {
+                    crate::hud_feel::set_lyrics(true);
+                }
                 if matches!(str_arg(&args, &["action"]).unwrap_or("play"), "play" | "start" | "resume") {
                     self.focus.note_app("spotify");
                 }

@@ -242,7 +242,7 @@ fn guess(order: &[String], tool: &str, args: &Value) -> Option<(String, Vec<&'st
         ("remove_widget", _) => (format!("remove the widget {}", quoted(&["id", "title"], "you mean")), own(DELETES)),
         ("delete_skill" | "delete_forged_tool", _) => (format!("delete the skill {}", quoted(&["name"], "you mean")), own(DELETES)),
         ("manage_contacts", "delete") => (format!("delete the contact {}", quoted(&["name"], "you mean")), own(DELETES)),
-        ("modify_or_delete_calendar_event", "delete") => (format!("delete the calendar entry {}", quoted(&["title_or_uid", "title"], "you mean")), own(DELETES)),
+        ("modify_or_delete_calendar_event", "delete") => (format!("delete the calendar entry {}", quoted(&["name", "title_or_uid", "title"], "you mean")), own(DELETES)),
         ("reminders", "cancel") => ("cancel that reminder".to_string(), own(DELETES)),
         _ if deletes(tool, action) => {
             // Anything else that deletes, said as plainly as its name allows: "delete memory
@@ -461,10 +461,13 @@ fn risk_line(tool: &str, args: &Value) -> Option<String> {
     let word = |n: &str| n.split('_').any(|p| matches!(p, "delete" | "remove" | "erase" | "wipe" | "purge" | "uninstall"));
     let destroys = if action.is_empty() { word(tool) } else { word(&action) };
     // (The installer asks by itself, and by the program's name.)
-    if !destroys || matches!(tool, "remove_widget" | "github_installer") {
+    // (An appointment nobody has named yet: there is none, or he is asked which of them.)
+    if !destroys || matches!(tool, "remove_widget" | "github_installer") || tool == "modify_or_delete_calendar_event" && name.as_deref().is_some_and(|n| n.eq_ignore_ascii_case("next")) {
         return None;
     }
     Some(match name {
+        // (One appointment comes back with "undo that", a series of them does not.)
+        Some(n) if tool == "modify_or_delete_calendar_event" && !n.ends_with(" of the series") => format!("That deletes '{n}', Sir. Shall I delete it?"),
         Some(n) => format!("That deletes '{n}', Sir, and I keep no copy. Shall I delete it?"),
         None => "That deletes it for good, Sir, and I keep no copy. Shall I delete it?".to_string(),
     })

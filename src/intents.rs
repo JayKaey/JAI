@@ -1067,11 +1067,8 @@ fn volume_phrase(s: &str) -> Option<Value> {
 static BRIEFING: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:good morning|morning|guten morgen|moin|brief me|briefing|daily briefing|morning briefing|evening briefing|executive briefing|morning report|daily report|give me (?:a|my|the) (?:morning |evening |daily |executive )?(?:briefing|rundown|daily update|update)|update me on my day|brief me on my day|what(?:s| is) on (?:today|my agenda|the agenda|for today)|whats the plan for today|was steht heute an|tagesbriefing|gib mir (?:ein|mein) briefing|lagebericht)$")
 });
-static LIST_REMINDERS: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:(?:what are|list|show|read)(?: me)? (?:my|all|the|all my) reminders|(?:do i have )?any reminders(?: today)?|my reminders|reminders|welche erinnerungen habe ich|meine erinnerungen|zeig (?:mir )?meine erinnerungen|(?:what|which) reminders do i have(?: today| set| left| open)?|do i have (?:any )?reminders(?: today| set| left)?|(?:list|show)(?: me)? (?:my )?reminders|habe ich erinnerungen)$")
-});
 static CANCEL_REMINDERS: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?reminders?(?:\s+(?:about|for|to)\s+(.+))?$|^(?:lösche|lösch|entferne)\s+(?:alle\s+)?(?:meine\s+)?erinnerung(?:en)?$")
+    re(r"^(?:cancel|delete|remove|clear)\s+(?:all\s+)?(?:of\s+)?(?:my\s+|the\s+)?reminders?(?:\s+(?:about|for|to)\s+(.+))?$|^(?:cancel|delete|remove|clear|drop)\s+(?:my\s+|the\s+)?(next|last|latest)\s+reminder$|^(?:lösche|lösch|entferne)\s+(?:alle\s+)?(?:meine\s+)?erinnerung(?:en)?$")
 });
 /// "Set a timer for ten minutes", "an hour and a half timer", "Pizzatimer auf eine Viertelstunde",
 /// "timer 5 minutes for the pasta": how long is read by `span_in`, which has to take all of it.
@@ -1202,7 +1199,11 @@ pub(crate) fn spoken_level(words: &str) -> Option<u64> {
 /// "Add two minutes to the timer", "extend my pizza timer by five minutes", "take a minute off
 /// the timer".
 static TIMER_LONGER: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:add|put|give(?: me)?)\s+(?:another\s+|an\s+extra\s+)?(?P<d1>.+?)(?:\s+more)?\s+(?:to|on|onto)\s+(?:the|my)\s+(?:(?P<n1>[a-z]+)\s+)?(?:timer|countdown)$|^(?:extend|lengthen|prolong)\s+(?:the|my)\s+(?:(?P<n2>[a-z]+)\s+)?(?:timer|countdown)\s+by\s+(?:another\s+)?(?P<d2>.+)$|^(?P<less>take|knock|cut)\s+(?P<d3>.+?)\s+(?:off|from)\s+(?:the|my)\s+(?:(?P<n3>[a-z]+)\s+)?(?:timer|countdown)$|^(?:verlängere|verlänger|verlaengere)\s+(?:den|meinen)\s+(?:(?P<n4>[a-zäöüß]+)[\s-]?)?timer\s+um\s+(?P<d4>.+)$")
+    re(r"^(?:add|put|give(?: me)?)\s+(?:another\s+|an\s+extra\s+)?(?P<d1>.+?)(?:\s+more)?\s+(?:to|on|onto)\s+(?:the|my)\s+(?:(?P<n1>[a-z]+)\s+)?(?:timer|countdown)$|^(?:extend|lengthen|prolong)\s+(?:the|my)\s+(?:(?P<n2>[a-z]+)\s+)?(?:timer|countdown)\s+(?:by\s+)?(?:another\s+)?(?P<d2>.+)$|^(?P<less>take|knock|cut)\s+(?P<d3>.+?)\s+(?:off|from)\s+(?:the|my)\s+(?:(?P<n3>[a-z]+)\s+)?(?:timer|countdown)$|^(?P<short>shorten|cut|reduce)\s+(?:the|my)\s+(?:(?P<n5>[a-z]+)\s+)?(?:timer|countdown)\s+(?:by\s+)?(?P<d5>.+)$|^(?:make|set|let)\s+(?:the|my)\s+(?:(?P<n6>[a-z]+)\s+)?(?:timer|countdown)\s+(?:run\s+)?(?P<d6>.+?)\s+(?:(?P<less6>shorter|less)|longer|more)$|^(?:verlängere|verlänger|verlaengere)\s+(?:den|meinen)\s+(?:(?P<n4>[a-zäöüß]+)[\s-]?)?timer\s+um\s+(?P<d4>.+)$")
+});
+
+static TIMER_TO: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:change|move|make|switch|reset)\s+(?:the|my|that|this)\s+(?:(?P<n1>[a-z]+)\s+)?(?:timer|countdown)\s+(?:(?:down|up)\s+)?(?:to\s+)?(?P<d1>.+?)(?:\s+long)?$|^(?:extend|shorten|cut)\s+(?:the|my|that|this)\s+(?:(?P<n3>[a-z]+)\s+)?(?:timer|countdown)\s+(?:(?:down|up)\s+)?to\s+(?P<d3>.+)$|^(?:ändere?|verlängere?|verkürze?)\s+(?:den|meinen)\s+(?:(?P<n2>[a-zäöüß]+)[\s-]?)?timer\s+auf\s+(?P<d2>.+)$")
 });
 
 /// "Set a timer for 5 minutes" → a countdown widget.
@@ -1212,11 +1213,21 @@ fn timer_command(s: &str) -> Option<Value> {
         let words: Vec<&str> = span.split([' ', '-']).filter(|w| !w.is_empty()).collect();
         crate::listening_lock::span_in(&words).filter(|(_, at)| *at == (0..words.len())).map(|(span, _)| span.as_secs())
     };
+    // "Change the timer to fifteen minutes": the one that runs, not a second one.
+    // (Without a span there it may be another order: "extend the timer by five minutes".)
+    let to = TIMER_TO.captures(s).and_then(|c| {
+        let id = c.name("n1").or(c.name("n2")).or(c.name("n3")).map_or("timer".to_string(), |name| format!("timer_{}", name.as_str()));
+        Some(json!({ "id": id, "set_seconds": of(c.name("d1").or(c.name("d2")).or(c.name("d3"))?.as_str())? }))
+    });
+    if to.is_some() {
+        return to;
+    }
     if let Some(c) = TIMER_LONGER.captures(s) {
-        let any = |names: [&str; 4]| names.into_iter().find_map(|n| c.name(n)).map(|m| m.as_str());
-        let secs = of(any(["d1", "d2", "d3", "d4"])?)? as i64;
-        let id = any(["n1", "n2", "n3", "n4"]).map_or("timer".to_string(), |name| format!("timer_{name}"));
-        return Some(json!({ "id": id, "add_seconds": if c.name("less").is_some() { -secs } else { secs } }));
+        let any = |names: [&str; 6]| names.into_iter().find_map(|n| c.name(n)).map(|m| m.as_str());
+        let secs = of(any(["d1", "d2", "d3", "d4", "d5", "d6"])?)? as i64;
+        let id = any(["n1", "n2", "n3", "n4", "n5", "n6"]).map_or("timer".to_string(), |name| format!("timer_{name}"));
+        let less = ["less", "short", "less6"].iter().any(|way| c.name(way).is_some());
+        return Some(json!({ "id": id, "add_seconds": if less { -secs } else { secs } }));
     }
     // ("Could you time 12 minutes for the eggs".)
     let timed = s.strip_prefix("time ").map(|rest| format!("timer for {rest}"));
@@ -1229,12 +1240,7 @@ fn timer_command(s: &str) -> Option<Value> {
     };
     // "a 10 minute pasta timer", "stell einen Nudeltimer auf 10 Minuten": the timer's own name.
     let named = named.filter(|n| !matches!(*n, "a" | "an" | "the" | "my" | "new" | "another" | "kitchen" | "egg" | "countdown" | "der" | "die" | "das" | "neuen" | "me" | "mich" | "now" | "it"));
-    let label = match secs {
-        s if s < 60 => format!("{s} second timer"),
-        s if s % 3600 == 0 => format!("{} hour timer", s / 3600),
-        s if s % 60 == 0 => format!("{} minute timer", s / 60),
-        s => format!("{s} second timer"),
-    };
+    let label = crate::widgets::timer_name(secs);
     let (id, label) = match named {
         Some(name) => (format!("timer_{name}"), format!("{name} timer")),
         None => (format!("timer_{secs}"), label),
@@ -1319,17 +1325,32 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
             return tool("reminders", json!({ "action": "set", "text": what, "due_ms": first.timestamp_millis(), "repeat": mask }));
         }
     }
+    // "Move my reminder to call Max to five."
+    if let Some(args) = crate::amends::reminder_moved(original) {
+        return tool("reminders", args);
+    }
     if crate::reminders::asks_recurring(s) {
         return tool("reminders", json!({ "action": "recurring" }));
+    }
+    if let Some(args) = crate::reminders::parse_before(original, chrono::Local::now()) {
+        return tool("reminders", args);
+    }
+    // "Tell me when it's five": a reminder at that time.
+    static WHEN_ITS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[,\s]+)?(?:please\s+)?(?:tell|remind|alert|notify|warn)\s+me\s+(?:when|once|as\s+soon\s+as)\s+it(?:['’]?s|\s+is)\s+(?P<at>.+?)[.!?\s]*$"));
+    if let Some((due, _)) = WHEN_ITS.captures(original.trim()).and_then(|c| crate::reminders::parse_when(&format!("at {}", &c["at"]), chrono::Local::now())).filter(|(_, rest)| rest.trim().is_empty()) {
+        return tool("reminders", json!({ "action": "set", "due_ms": due.timestamp_millis(), "text": format!("It's {}", due.format("%H:%M")), "of": "the time" }));
+    }
+    if let Some((each, due, what)) = crate::reminders::parse_dated(original, chrono::Local::now()) {
+        return tool("reminders", json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis(), "repeat": each }));
     }
     if let Some((due, what)) = crate::reminders::parse_request(original, chrono::Local::now()) {
         return tool("reminders", json!({ "action": "set", "text": what, "due_ms": due.timestamp_millis() }));
     }
-    if LIST_REMINDERS.is_match(s) {
-        return tool("reminders", json!({ "action": "list" }));
+    if let Some((action, day)) = crate::reminders::asked(s) {
+        return tool("reminders", day.map_or_else(|| json!({ "action": action }), |day| json!({ "action": action, "day": day })));
     }
     if let Some(c) = CANCEL_REMINDERS.captures(s) {
-        let target = c.get(1).map(|m| m.as_str().to_string()).unwrap_or_else(|| if s.contains("all") || s.contains("alle") || s.ends_with('s') || s.ends_with("en") { "all".into() } else { "next".into() });
+        let target = capture(&c).map(str::to_string).unwrap_or_else(|| if s.contains("all") || s.contains("alle") || s.ends_with('s') || s.ends_with("en") { "all".into() } else { "next".into() });
         return tool("reminders", json!({ "action": "cancel", "id": target }));
     }
     if let Some(words) = crate::reminders::cancel_words(s) {
@@ -1443,7 +1464,7 @@ pub(crate) fn without_lost_can(s: &str) -> Option<String> {
     Some(rest.strip_prefix("made ").map_or_else(|| rest.to_string(), |r| format!("make {r}")))
 }
 
-fn normalize(text: &str) -> String {
+pub(crate) fn normalize(text: &str) -> String {
     // Sentence-final punctuation first, so a last filler word ("Yes, please.") is still seen.
     let lower = text.trim().to_lowercase();
     let lower = lower.trim_end_matches(['.', '!', '?', ' ']);
@@ -1686,35 +1707,6 @@ static NOTE_WINDOW_TAIL: LazyLock<Regex> = LazyLock::new(|| {
 /// The way a note that was asked for last names its place ("… on the board").
 static NOTE_PLACE_TAIL: LazyLock<Regex> =
     LazyLock::new(|| re(r"\s+(?:on|onto|to|in|auf|an)\s+(?:the|my|your|das|die|den|dem|mein|meine)\s+(?:board|panel|hud|screen|tafel)$"));
-/// The lists he keeps on the panel; "list" alone only where it can mean nothing else.
-const CHECKLIST_NOUNS: &str = r"(checklist|check list|shopping list|to do list|todo list|to-do list|checkliste|einkaufsliste|todo liste|to-do-liste|aufgabenliste)";
-const ANY_LIST: &str = r"(?:the\s+|my\s+|die\s+|meine\s+|der\s+|meiner\s+)?(checklist|check list|list|shopping list|to do list|todo list|to-do list|checkliste|liste|einkaufsliste|todo liste|to-do-liste|aufgabenliste)";
-/// "Add a checklist with eggs, bread and butter", "start a shopping list", "erstelle eine
-/// Einkaufsliste mit Milch und Eiern".
-static CHECKLIST_NEW: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(r"^(?:add|make|create|start|put up|give me|set up|write|begin|open|erstelle|erstell|mach|mache|leg|lege|schreib|schreibe|starte|öffne)\s+(?:me\s+|mir\s+)?(?:(?:a|an|another|my|the|eine|meine|die)\s+)?(?:new\s+|neue\s+)?{CHECKLIST_NOUNS}(?:\s+(?:with|of|containing|for|saying|mit|für)\s+(.+?))?(?:\s+an)?$"))
-});
-/// "Add milk to the list", "put eggs and bread on my shopping list", "setz Milch auf die Liste".
-static CHECKLIST_ADD: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(r"^(?:add|put|write|stick|setz|setze|schreib|schreibe|füg|füge|pack|nimm)\s+(.+?)\s+(?:to|on|onto|in|auf|zur|zu|an)\s+{ANY_LIST}(?:\s+hinzu)?$"))
-});
-/// "What's on my shopping list?", "read me the to-do list", "was steht auf der Einkaufsliste?".
-static CHECKLIST_READ: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(
-        r"^(?:(?:whats|what\s+is|what\s+do\s+i\s+have|what\s+have\s+i\s+got)\s+(?:still\s+|left\s+)?on|(?:read|tell|show)(?:\s+me)?(?:\s+whats\s+on)?|was\s+(?:steht|ist)(?:\s+noch)?\s+auf|(?:lies|zeig|zeige)(?:\s+mir)?)\s+(?:the\s+|my\s+|die\s+|meine\s+|der\s+|meiner\s+)?{CHECKLIST_NOUNS}(?:\s+vor)?$|^(?:whats|what\s+is)\s+on\s+(?:the|my)\s+list$|^(?:what\s+do\s+i\s+(?:still\s+)?(?:need|have)\s+to\s+buy|was\s+muss\s+ich\s+(?:noch\s+)?(?:ein)?kaufen)$"
-    ))
-});
-/// "Check off milk", "tick eggs off the list", "mark bread as done", "hak Milch ab".
-static CHECKLIST_DONE: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(r"^(?:check off|tick off|cross off|mark off)\s+(.+?)(?:\s+(?:on|from|in)\s+{ANY_LIST})?$|^(?:check|tick|cross|mark|hak|hake|streich|streiche)\s+(.+?)\s+(?:off|ab|durch)(?:\s+(?:the\s+|my\s+)?(?:check\s?list|list))?$|^mark\s+(.+?)\s+as\s+(?:done|complete|completed|finished)$"))
-});
-/// "Uncheck milk".
-static CHECKLIST_UNDONE: LazyLock<Regex> =
-    LazyLock::new(|| re(&format!(r"^(?:uncheck|untick|unmark)\s+(.+?)(?:\s+(?:on|from|in)\s+{ANY_LIST})?$")));
-/// "Remove milk from the list", "nimm Milch von der Liste".
-static CHECKLIST_DROP: LazyLock<Regex> = LazyLock::new(|| {
-    re(&format!(r"^(?:remove|delete|take|drop|streich|streiche|entferne|entfern|lösche|lösch|nimm)\s+(.+?)\s+(?:from|off|von|aus)\s+{ANY_LIST}(?:\s+(?:weg|raus))?$"))
-});
 /// "Show me a CPU chart", "add a RAM graph", "a chart of my GPU temperature", "zeig mir ein CPU
 /// Diagramm": a live line on the panel.
 static WIDGET_CHART: LazyLock<Regex> = LazyLock::new(|| {
@@ -1723,7 +1715,7 @@ static WIDGET_CHART: LazyLock<Regex> = LazyLock::new(|| {
 /// "Remove the timer", "close the note", "delete the CPU chart", "cancel the stopwatch", "Notiz
 /// löschen": what is on the panel, by its kind (and never a program of that name).
 static WIDGET_KIND_REMOVE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:remove|delete|close|dismiss|clear|cancel|hide|get rid of|kill|entferne|entfern|lösche|lösch|schließe|schließ|schliesse)\s+(?:(?:the|my|that|this|your|die|den|das|meine|meinen)\s+)?(?:(.+?)\s+)?(timer|countdown|stopwatch|stoppuhr|note|notiz|checklist|check list|checkliste|shopping list|einkaufsliste|to do list|todo list|to-do list|chart|graph|diagramm|gauge|anzeige)$|^(?:(?:die|den|das|meine|meinen)\s+)?(timer|countdown|stoppuhr|notiz|checkliste|einkaufsliste|diagramm|anzeige)\s+(?:löschen|entfernen|schließen|wegmachen|weg)$|^take\s+(?:the\s+|my\s+|that\s+|this\s+)?(timer|countdown|stopwatch|note|checklist|shopping list|to do list|chart|graph|gauge)\s+away$")
+    re(r"^(?:remove|delete|close|dismiss|clear|cancel|hide|get rid of|kill|entferne|entfern|lösche|lösch|schließe|schließ|schliesse)\s+(?:(?:the|my|that|this|your|die|den|das|meine|meinen)\s+)?(?:(.+?)\s+)?(timer|countdown|stopwatch|stoppuhr|note|notiz|chart|graph|diagramm|gauge|anzeige)$|^(?:(?:die|den|das|meine|meinen)\s+)?(timer|countdown|stoppuhr|notiz|diagramm|anzeige)\s+(?:löschen|entfernen|schließen|wegmachen|weg)$|^take\s+(?:the\s+|my\s+|that\s+|this\s+)?(timer|countdown|stopwatch|note|chart|graph|gauge)\s+away$")
 });
 /// "What's open?", "what's on the board?", "which widgets are open?", "was ist offen?".
 static WHATS_OPEN: LazyLock<Regex> = LazyLock::new(|| {
@@ -1732,7 +1724,7 @@ static WHATS_OPEN: LazyLock<Regex> = LazyLock::new(|| {
 
 /// `body` (words of the normalised sentence) as Sir wrote them after the word `after`: his own
 /// capitals and commas, up to its last word.
-fn as_written(original: &str, after: &str, body: &str) -> String {
+pub(crate) fn as_written(original: &str, after: &str, body: &str) -> String {
     let lower = original.to_lowercase();
     if lower.len() != original.len() {
         return body.to_string();
@@ -1749,31 +1741,6 @@ fn as_written(original: &str, after: &str, body: &str) -> String {
     match start {
         Some(start) if original.is_char_boundary(start) && original.is_char_boundary(at) => original[start..at].to_string(),
         _ => body.to_string(),
-    }
-}
-
-/// "Eggs, bread and butter", as checklist items.
-fn checklist_items(list: &str) -> Vec<Value> {
-    static SEPARATOR: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*[,;&]\s*(?:and\s+|und\s+)?|\s+(?:and|und)\s+").expect("valid list separator"));
-    SEPARATOR.split(list).map(str::trim).filter(|item| !item.is_empty()).map(|item| json!({ "text": item })).collect()
-}
-
-/// A list by the name he gave it: its title.
-fn checklist_title(noun: &str) -> &'static str {
-    match noun {
-        "shopping list" | "einkaufsliste" => "Shopping list",
-        "to do list" | "todo list" | "to-do list" | "todo liste" | "to-do-liste" | "aufgabenliste" => "To-do list",
-        _ => "Checklist",
-    }
-}
-
-/// What goes onto the list a request names.
-fn checklist_add(noun: &str, items: Vec<Value>) -> Value {
-    match checklist_title(noun) {
-        // "The list": the latest one, or a first one.
-        "Checklist" => json!({ "id": "checklist", "default_type": "Checklist", "add_items": items }),
-        // A list of that name: found, or started.
-        title => json!({ "type": "Checklist", "title": title, "add_items": items }),
     }
 }
 
@@ -1846,43 +1813,8 @@ fn widget_sentence(s: &str, text: &str) -> Option<Intent> {
             "markdown": note,
         }));
     }
-    if let Some(c) = CHECKLIST_READ.captures(s) {
-        let list = match c.get(1) {
-            Some(noun) => checklist_title(noun.as_str()),
-            None if s.ends_with("list") => "Checklist",
-            None => "Shopping list",
-        };
-        return Some(Intent::Tool { name: "notebook", args: json!({ "action": "list", "list": list }) });
-    }
-    if let Some(c) = CHECKLIST_NEW.captures(s) {
-        let noun = c.get(1)?.as_str();
-        // ("A shopping list for the party" is empty, "for milk and eggs" is not.)
-        let occasion = |list: &regex::Match| s[..list.start()].trim_end().ends_with(" for") && ["the ", "a ", "my ", "our ", "next ", "tomorrow", "this "].iter().any(|start| list.as_str().starts_with(start)) && !list.as_str().contains([',']) && !list.as_str().contains(" and ");
-        let items = c.get(2).filter(|list| !occasion(list)).map_or_else(Vec::new, |list| checklist_items(&as_written(text, noun, list.as_str())));
-        let mut args = json!({ "type": "Checklist", "title": checklist_title(noun) });
-        if !items.is_empty() {
-            args["add_items"] = json!(items);
-        }
-        return widget(args);
-    }
-    if let Some(c) = CHECKLIST_ADD.captures(s) {
-        let what = c.get(1)?.as_str();
-        // ("Something": he is asked what, `missing`.)
-        if !matches!(what, "it" | "this" | "that" | "them" | "das" | "es" | "sie" | "something" | "an item" | "one more thing" | "etwas" | "was") {
-            let verb = s.split_whitespace().next().unwrap_or("");
-            return widget(checklist_add(c.get(2)?.as_str(), checklist_items(&as_written(text, verb, what))));
-        }
-    }
-    // (Of a list that is there: nothing is started for them.)
-    let on_list = |c: &regex::Captures, group: usize| c.get(group).map_or("checklist", |noun| noun.as_str()).to_string();
-    if let Some(c) = CHECKLIST_DONE.captures(s) {
-        return widget(json!({ "id": on_list(&c, 2), "check_item": c.get(1).or(c.get(3)).or(c.get(4))?.as_str() }));
-    }
-    if let Some(c) = CHECKLIST_UNDONE.captures(s) {
-        return widget(json!({ "id": on_list(&c, 2), "uncheck_item": c.get(1)?.as_str() }));
-    }
-    if let Some(c) = CHECKLIST_DROP.captures(s) {
-        return widget(json!({ "id": on_list(&c, 2), "remove_item": c.get(1)?.as_str() }));
+    if let Some(list) = crate::lists::command(s, text) {
+        return Some(list);
     }
     if let Some((source, title, unit)) = WIDGET_CHART.captures(s).and_then(|c| c.get(1).or(c.get(2))).and_then(|m| live_gauge(m.as_str())) {
         // (Its own title: a gauge of the same reading stays.)
@@ -2652,12 +2584,60 @@ fn panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     // "What time is it in Tokyo?", "wie spät ist es in Tokio?": the place on the Earth, its clock
     // by its own time zone ("what time is it in ten minutes?" names no place).
     static TIME_IN: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:what\s+time\s+is\s+it(?:\s+now)?|(?:whats|what\s+is)\s+the\s+(?:local\s+)?time|(?:the\s+)?local\s+time|wie\s+(?:spät|spaet|viel\s+uhr)\s+ist\s+es(?:\s+gerade|\s+jetzt)?|wieviel\s+uhr\s+ist\s+es)(?:\s+in\s+(.+?)|\s+(there|over\s+there|dort|da|dort\s+drüben))(?:\s+(?:right\s+now|now|gerade|jetzt))?$")
+        re(r"^(?:(?:(?:show|tell|give)\s+me|show|display|check|say|do\s+you\s+know|i\s+need\s+to\s+know|and)\s+)?(?:what\s+time\s+(?:is\s+it|it\s+is)(?:\s+now|\s+right\s+now|\s+currently)?|(?:(?:whats|what\s+is)\s+)?(?:the\s+)?(?:(?:local|current|present|exact|right)\s+)*time(?:\s+now|\s+right\s+now)?|wie\s+(?:spät|spaet|viel\s+uhr)\s+ist\s+es(?:\s+gerade|\s+jetzt)?|wieviel\s+uhr\s+ist\s+es)(?:\s+in\s+(.+?)|\s+(there|over\s+there|dort|da|dort\s+drüben)|\s+on\s+(?P<coast>the\s+(?:east|west)\s+coast))(?:\s+(?:right\s+now|now|at\s+(?:this|the)\s+moment|currently|today|gerade|jetzt))?$|^(?:(?:whats|what\s+is)\s+)?(?:the\s+)?(?:current|local)\s+time\s+(?P<bare>[a-zäöüß]+(?:\s[a-zäöüß]+)?)$")
     });
+    // "What's the time difference between London and Tokyo?", "what time is it in New York when it's
+    // 5 am in Berlin?", "convert 8 am Manila time to New York time": two clocks side by side.
+    static CLOCKS_APART: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        const ASKS: &str = r"(?:(?:whats|what\s+is|tell\s+me|how\s+(?:big|much|large)\s+is|wie\s+groß\s+ist|was\s+ist)\s+)?(?:the\s+|der\s+)?(?:time(?:\s+zone)?\s+difference|difference\s+in\s+time|zeitunterschied|zeitverschiebung)";
+        const IT_IS: &str = r"(?:its|it\s+is|it\s+was|it\s+will\s+be)";
+        [
+            format!(r"^{ASKS}\s+(?:between|from|zwischen|von)\s+(?P<from>.+?)\s+(?:and|to|und|zu|nach)\s+(?P<to>.+)$"),
+            format!(r"^{ASKS}\s+(?:to|with|in|zu|nach)\s+(?P<to>.+)$"),
+            r"^how\s+(?:many\s+hours|far)\s+(?:ahead|behind)\s+is\s+(?P<to>.+?)(?:\s+(?:of|from|to)\s+(?P<from>.+))?$".to_string(),
+            r"^how\s+(?:many\s+hours|far)\s+is\s+(?P<to>.+?)\s+(?:ahead|behind)(?:\s+(?:of\s+)?(?P<from>.+))?$".to_string(),
+            format!(r"^what\s+time\s+(?:is\s+it|will\s+it\s+be|would\s+it\s+be)\s+(?:in\s+(?P<to>.+?)|here)\s+(?:when|if)\s+{IT_IS}\s+(?P<at>.+?)\s+(?:in\s+(?P<from>.+)|here)$"),
+            format!(r"^(?:when|if)\s+{IT_IS}\s+(?P<at>.+?)\s+(?:in\s+(?P<from>.+?)|here)\s+what\s+(?:time\s+(?:is\s+it|will\s+it\s+be|would\s+it\s+be)|is\s+the\s+time)\s+(?:in\s+(?P<to>.+)|here)$"),
+            r"^(?:convert|change|whats|what\s+is)\s+(?P<at>.*?\b(?:am|pm|a\.m\.?|p\.m\.?|oclock|noon|midnight|\d:\d\d))\s+(?:in\s+)?(?P<from>.+?)(?:\s+time)?\s+(?:to|in|into)\s+(?P<to>.+?)\s+time$".to_string(),
+            // ("Convert 9 am CST to EST", "what's 5 pm CET in New York": the hour's zone by its letters.)
+            r"^(?:convert|change|whats|what\s+is|what\s+time\s+is)\s+(?P<at>.*?\b(?:am|pm|oclock|noon|midnight|\d:\d\d))\s+(?P<zone>[a-z]\.?\s?[a-z]\.?\s?[a-z]\.?\s?[a-z]?\.?)(?:\s+time)?\s+(?:to|in|into)\s+(?P<to>.+?)(?:\s+time)?$".to_string(),
+            r"^wie\s+(?:spät|viel\s+uhr)\s+ist\s+es\s+(?:in\s+(?P<to>.+?)|hier)\s+wenn\s+es\s+(?:in\s+(?P<from>.+?)|hier)\s+(?P<at>.+?)\s+ist$".to_string(),
+        ]
+        .iter()
+        .map(|way| re(way))
+        .collect()
+    });
+    if let Some(c) = CLOCKS_APART.iter().find_map(|way| way.captures(s).filter(|c| c.name("zone").is_none_or(|zone| zone_city(zone.as_str()).is_some()))) {
+        let place = |name: &str| match c.name(name).or(c.name("zone").filter(|_| name == "from")).map(|m| m.as_str()) {
+            None | Some("here" | "me" | "us" | "home" | "hier" | "mir" | "uns") => Some("here".to_string()),
+            Some(zone) if zone_city(zone).is_some() => zone_city(zone).map(String::from),
+            Some(place) => (!not_a_place(place) && !NOT_ON_EARTH.is_match(place) && place.split_whitespace().count() <= 4).then(|| spoken_place(text, place)),
+        };
+        let (to, from) = (place("to")?, place("from")?);
+        if to != from {
+            let mut args = json!({ "view": "earth", "action": "show_time", "place": to, "from": from });
+            if let Some(at) = c.name("at") {
+                args["at"] = json!(crate::features::route_text(&format!("wake me up at {}", at.as_str()))?.args["wake_time"].as_str()?);
+            }
+            return Some(args);
+        }
+    }
+    // ("In UTC" is no place, and is worked out without the internet: `utc_asked`.)
+    if utc_asked(s) {
+        return None;
+    }
+    // ("What time is it EST?")
+    static ZONE_NOW: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what\s+time\s+is\s+it|(?:whats|what\s+is)\s+the\s+(?:current\s+)?time)(?:\s+now)?\s+(?P<zone>\S+(?:\s+(?:time|coast))?)(?:\s+now|\s+right\s+now)?$"));
+    if let Some(city) = ZONE_NOW.captures(s).and_then(|c| zone_city(&c["zone"])) {
+        return Some(json!({ "view": "earth", "action": "show_time", "place": city }));
+    }
+    if let Some(place) = TIME_IN.captures(s).and_then(|c| c.name("bare")).map(|m| m.as_str()).filter(|place| !not_a_place(place) && !NOT_ON_EARTH.is_match(place) && !["zone", "right", "now", "please", "is", "for", "on", "at", "today", "tonight", "currently", "exactly", "and", "date", "here", "left", "of", "to", "heute", "gerade", "jetzt"].iter().any(|w| place.split(' ').any(|said| said == *w))) {
+        return Some(json!({ "view": "earth", "action": "show_time", "place": spoken_place(text, place) }));
+    }
     if let Some(c) = TIME_IN.captures(s).filter(|_| crate::later::clause(text).is_none()) {
-        match (c.get(1).map(|m| m.as_str()), c.get(2)) {
+        match (c.get(1).or(c.name("coast")).map(|m| m.as_str()), c.get(2)) {
             (Some(place), _) if !not_a_place(place) && !NOT_ON_EARTH.is_match(place) && place.split_whitespace().count() <= 4 => {
-                return Some(json!({ "view": "earth", "action": "show_time", "place": spoken_place(text, place) }));
+                return Some(json!({ "view": "earth", "action": "show_time", "place": zone_city(place).map_or_else(|| spoken_place(text, place), String::from) }));
             }
             // "What time is it there?" with the Earth up: the place it shows.
             (None, Some(_)) if up.earth => return Some(json!({ "view": "earth", "action": "show_time", "place": "here" })),
@@ -3121,10 +3101,35 @@ fn earth_panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
     TODAY.is_match(s).then(|| earth("show_today"))
 }
 
+/// "What time is it in UTC?", "current GMT time".
+fn utc_asked(s: &str) -> bool {
+    static UTC: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:tell me |give me |show me |and )?(?:what time is it|(?:(?:whats|what is) )?the (?:current |exact |right )?time|time|wie spät ist es|wie viel uhr ist es)(?: right now| now| gerade)?(?: in| at)?|whats|what is|(?:the )?current) (?:the )?(?:utc|gmt|zulu|greenwich mean time|(?:coordinated )?universal time)(?: time)?(?: right now| now)?$")
+    });
+    UTC.is_match(s)
+}
+
+/// The city whose clock a time zone's name means ("eastern time", "the west coast").
+fn zone_city(name: &str) -> Option<&'static str> {
+    let name = &*name.replace(". ", "").replace('.', "");
+    let name = name.trim_start_matches("the ").trim_end_matches(" zone").trim_end_matches(" time").trim_end_matches(" standard").trim_end_matches(" daylight");
+    Some(match name {
+        "eastern" | "est" | "edt" | "east coast" => "New York",
+        "central" | "cst" | "cdt" => "Chicago",
+        "mountain" | "mst" | "mdt" => "Denver",
+        "pacific" | "pst" | "pdt" | "west coast" => "Los Angeles",
+        "central european" | "cet" | "cest" => "Berlin",
+        "british" | "bst" => "London",
+        "japan" | "jst" => "Tokyo",
+        "indian" | "india" => "New Delhi",
+        _ => return None,
+    })
+}
+
 /// A place on the Earth, or something else that follows "go to" ("page two", "sleep", "Discord").
 pub(crate) fn not_a_place(place: &str) -> bool {
     static NOT: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:page|seite|result|tab|slide|step|sleep|bed|standby|desktop|monitor|screen|bildschirm|settings|einstellungen|next|previous|last|first|top|bottom|end|start|beginning|full\s*screen|fullscreen|orb|board|chat|console|it|that|this|there|my\s+(?:desktop|screen|monitor|settings|files?|folder|documents|downloads)|the\s+(?:next|previous|last|first|top|bottom|end|start|beginning|board|chat|orb|console|settings|page|tab|desktop|screen|monitor)\b|\d)")
+        re(r"^(?:(?:an?|another|some|any|each|every)\s.+|page|seite|result|tab|slide|step|sleep|bed|standby|desktop|monitor|screen|bildschirm|settings|einstellungen|next|previous|last|first|top|bottom|end|start|beginning|full\s*screen|fullscreen|orb|board|chat|console|it|that|this|there|my\s+(?:desktop|screen|monitor|settings|files?|folder|documents|downloads)|the\s+(?:next|previous|last|first|top|bottom|end|start|beginning|board|chat|orb|console|settings|page|tab|desktop|screen|monitor)\b|\d)")
     });
     let p = place.trim();
     p.is_empty() || p.split_whitespace().count() > 6 || NOT.is_match(p) || known_app(p)
@@ -3280,7 +3285,7 @@ fn view_named(object: &str, opening: bool) -> Option<&'static str> {
 }
 
 static STOP: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(stop|stopp|halt|enough|cancel|abort|be quiet|quiet|silence|shut up|stop talking|never mind|nevermind|forget it|sei still|sei ruhig|ruhe|still|hör auf|hoer auf|das reicht|abbrechen|schluss|genug|vergiss es|egal|schon gut)$")
+    re(r"^(stop|stopp|halt|enough|cancel|abort|be quiet|quiet|silence|shut up|stop (?:talking|speaking)|never mind|nevermind|forget it|sei still|sei ruhig|ruhe|still|hör auf|hoer auf|das reicht|abbrechen|schluss|genug|vergiss es|egal|schon gut)$")
 });
 /// Quit JAI himself. "Close JAI" arrives as "close" (the trailing name is stripped);
 /// "shut down the computer" deliberately does not match.
@@ -3322,20 +3327,24 @@ pub fn is_memory_command(text: &str) -> bool {
     !s.starts_with("erinnere mich") && !s.starts_with("remind me") && MEMORY_COMMAND.is_match(&s)
 }
 static TIME: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(what time is it|what's the time|whats the time|what is the time|tell me the time|current time|the time|time|wie spät ist es|wie spaet ist es|wie viel uhr ist es|wieviel uhr ist es|wie viel uhr|uhrzeit|was ist die uhrzeit)$")
+    re(r"^(?:what time (?:is it|it is)(?: right)?(?: now| today| currently)?|(?:what's|whats|what is|tell me|give me)(?: the)?(?: current| exact| correct)? time(?: today| currently| at the moment| here)?|(?:the )?(?:current |exact )?time|wie spät ist es|wie spaet ist es|(?:wie viel|wieviel) uhr(?: (?:ist|haben wir)(?: es)?)?|(?:die )?(?:aktuelle )?uhrzeit|(?:was|wie) ist die (?:aktuelle )?uhrzeit)$")
+});
+/// "What's the time and date?"
+static TIME_AND_DATE: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:what's|whats|what is|tell me|give me)(?: the| todays)? |what |the )?(?:current )?(?:time and (?:the |todays )?(?:date|day)|(?:date|day) and (?:the |current )?time)(?: is it| it is)?(?: today| currently)?$")
 });
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(what's the date|whats the date|what is the date|what date is it|what day is it|what day is it today|today's date|todays date|welcher tag ist heute|welches datum haben wir|was ist heute für ein tag|der wievielte ist heute|datum|(?:whats|what is) (?:the date|todays date|today s date)(?: today)?|what day is today|whats today|what is today|(?:the )?date today|welches datum ist heute|was ist heute für ein datum|welcher tag ist es)$")
+    re(r"^(what's the date|whats the date|what is the date|what date is it|what day is it|what day is it today|today's date|todays date|welcher tag ist heute|welches datum haben wir|was ist heute für ein tag|der wievielte ist heute|datum|(?:whats|what is) (?:the date|todays date|today s date)(?: today)?|what day is today|whats today|what is today|(?:the )?date today|welches datum ist heute|was ist heute für ein datum|welcher tag ist es|(?:which|what) (?:day|date) is (?:it )?today|(?:whats|what is) the (?:current|exact) date|(?:tell|give|show) me (?:(?:what )?todays date(?: is)?|the (?:current |exact )?(?:date|day)(?: today)?|what (?:day|date) (?:it is|is it)(?: today)?))$")
 });
 /// "What date is next Friday?", "what day is the 3rd of March?", "welcher Tag ist der 24.12.?".
 static DATE_OF: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:whats|what is|what|which)(?: the)? (?:date|day of the week|day|weekday)(?: is| was)?(?: it)?(?: on)? (.+)$|^(?:welcher|was für ein)(?: wochen)?\s?tag ist (?:der |am )?(.+)$|^welches datum ist (?:am )?(.+)$|^when is (next (?:mon|tues|wednes|thurs|fri|satur|sun)day)$")
+    re(r"^(?:on )?(?:whats|what is|what|which)(?: the)? (?:date|day of the week|day|weekday)(?: of the week)?(?: is| was| will be| does| did| will)?(?: it)?(?: be)?(?: on| for| of)? (.+?)(?: (?:fall|land|be)(?: on)?)?$|^(?:welcher|was für ein)(?: wochen)?\s?tag ist (?:der |am )?(.+)$|^welches datum ist (?:am )?(.+)$|^when is (next (?:mon|tues|wednes|thurs|fri|satur|sun)day)$")
 });
 
 /// The weekday and the date of a day he names: "Friday, the 1st of January, Sir."
 fn date_of(s: &str, today: chrono::NaiveDate) -> Option<String> {
     use chrono::Datelike;
-    let named = DATE_OF.captures(s)?.iter().skip(1).flatten().next()?.as_str();
+    let named = &crate::calc::ordinal_digits(DATE_OF.captures(s)?.iter().skip(1).flatten().next()?.as_str());
     // (Only a day: "what day is the match on Friday" is about the match.)
     let of_a_day = |w: &str| {
         w.starts_with(|c: char| c.is_ascii_digit())
@@ -3462,6 +3471,8 @@ fn held_back(text: &str) -> bool {
         && (ENGLISH.is_match(words) || GERMAN.is_match(words))
         && !words.split_whitespace().any(|w| matches!(w, "but" | "instead" | "aber" | "sondern" | "stattdessen"))
         && !words.contains("make me")
+        // ("Don't make a sound": his voice.)
+        && !VOICE_MUTE.is_match(&normalize(text))
         && !NEXT_START.is_match(words)
         // "Don't make the windows overlap" sets the packer.
         && !WINDOWS_APART.is_match(words)
@@ -3476,7 +3487,7 @@ fn held_back(text: &str) -> bool {
 /// Discord?". A sentence that goes on to an order ("is it open? close it") does not count.
 pub fn only_asks(text: &str) -> bool {
     static ASKING: LazyLock<Regex> = LazyLock::new(|| {
-        re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:is|isn\s?t|are|aren\s?t|am|was|were|did|didn\s?t|does|doesn\s?t|do\s+(?:i|you)|don\s?t\s+(?:i|you)|has|have\s+(?:i|you)|why|what|whats|which|who|whos|whose|when\s+(?:is|are|was|were|did|do|does|will|can|should)|where|wheres|how|hows|should\s+i|shall\s+i|must\s+i|ist|sind|bin|war|waren|hast|hat|hatte|hatten|habe\s+ich|warum|wieso|weshalb|welche|welcher|welches|welchen|wer|wann|wo|wie|läuft|laeuft|soll\s+ich|sollte\s+ich|muss\s+ich|darf\s+ich)\b")
+        re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:is|isn\s?t|are|aren\s?t|am|was|were|did|didn\s?t|does|doesn\s?t|do\s+(?:i|you)|don\s?t\s+(?:i|you)|has|have\s+(?:i|you)|why|what|whats|which|who|whos|whose|when\s+(?:is|are|was|were|did|do|does|will|can|should)|where|wheres|how|hows|will\s+(?:i|it|there|we|he|she|they|the|my)|should\s+i|shall\s+i|must\s+i|ist|sind|bin|war|waren|hast|hat|hatte|hatten|habe\s+ich|warum|wieso|weshalb|welche|welcher|welches|welchen|wer|wann|wo|wie|läuft|laeuft|soll\s+ich|sollte\s+ich|muss\s+ich|darf\s+ich)\b")
     });
     static SUGGESTS: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:(?:jai|hey|ok|okay|so|well|also|sir|uh|um|und|aber|sag\s+mal)\s+)*(?:how\s+about|what\s+about|why\s+don\s?t\s+you|why\s+not|do\s+you\s+mind|wie\s+wäre\s+es|wie\s+waere\s+es|was\s+ist\s+mit|warum\s+nicht)\b")
@@ -3735,10 +3746,10 @@ static VOLUME_SET_PC: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:make|set|turn|put|bring|mach|mache|stell|stelle|setz|setze)\s+(?:the\s+|my\s+|die\s+|meine\s+|mein\s+|den\s+|meinen\s+)?(?:system|pc|computer|master|rechner|audio)\s+(?:to\s+|auf\s+|at\s+|on\s+)?(\d{1,3})\s*(?:%|percent|prozent)\s*(?:loudness|loud|volume|lautstärke|laut)?$")
 });
 static VOLUME_UP: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(volume up|louder|turn it up|turn up the volume|turn the volume up|increase the volume|lauter|mach lauter|mach es lauter|lautstärke hoch|lautstärke erhöhen|ton lauter)$")
+    re(r"^(volume up|louder|play (?:it|this|this song|the song|the music|my music) (?:a (?:bit|little) )?louder|turn it up|turn up the volume|turn the volume up|increase the volume|lauter|mach lauter|mach es lauter|lautstärke hoch|lautstärke erhöhen|ton lauter)$")
 });
 static VOLUME_DOWN: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(volume down|quieter|turn it down|turn down the volume|turn the volume down|decrease the volume|leiser|mach leiser|mach es leiser|lautstärke runter|lautstärke verringern|ton leiser)$")
+    re(r"^(volume down|quieter|play (?:it|this|this song|the song|the music|my music) (?:a (?:bit|little) )?(?:quieter|softer|more quietly)|turn it down|turn down the volume|turn the volume down|decrease the volume|leiser|mach leiser|mach es leiser|lautstärke runter|lautstärke verringern|ton leiser)$")
 });
 static MUTE: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(mute|mute audio|mute the sound|mute sound|ton aus|stumm|stummschalten|stumm schalten|lautlos)$"));
@@ -3754,9 +3765,9 @@ static PREVIOUS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(previous|previous track|previous song|last song|go back a song|play (?:the )?(?:previous|last) (?:track|song|one)(?: again| once more)?|letzter titel|vorheriger titel|vorheriges lied|voriges lied|zurück|spiele? (?:das |den )?(?:letzte|vorherige|vorige)n? (?:lied|song|titel)(?: nochmal| noch mal| noch einmal)?)$")
 });
 static VOICE_LOUDER: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(speak louder|talk louder|speak up|sprich lauter|rede lauter|sei lauter)$"));
+    LazyLock::new(|| re(r"^(?:(?:speak|talk|sprich|rede)(?: up)?(?: (?:a (?:little )?bit|a little|a tad|even|much|etwas|ein bisschen))? (?:louder|loudly|more loudly|lauter)|(?:speak|talk) up(?: a (?:little )?bit| a little)?|sei lauter|raise your voice|(?:youre|you are|your voice is) (?:way |much |far |a (?:little )?bit |a little )?too (?:quiet|soft|low)|i can (?:barely|hardly) hear you|du bist (?:viel |etwas |ein bisschen )?zu leise|ich höre dich (?:kaum|fast nicht))$"));
 static VOICE_QUIETER: LazyLock<Regex> =
-    LazyLock::new(|| re(r"^(speak quieter|speak softer|talk quieter|talk softer|sprich leiser|rede leiser|sei leiser)$"));
+    LazyLock::new(|| re(r"^(?:(?:speak|talk|sprich|rede)(?: (?:a (?:little )?bit|a little|a tad|even|much|more|etwas|ein bisschen))? (?:quieter|softer|lower|quietly|softly|leiser|leise)|sei leiser|(?:lower|keep) your voice(?: down)?|(?:youre|you are|your voice is) (?:way |much |far |a (?:little )?bit |a little )?too loud|(?:dont|do not|stop|no need to) shout(?:ing)?(?: at me)?|du bist (?:viel |etwas |ein bisschen )?zu laut|schrei nicht so)$"));
 static OPEN: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:open up|open|launch|start up|start|run|fire up|öffne|oeffne|öffne mir|starte|start mal|lade)\s+(.+?)$")
 });
@@ -4015,7 +4026,7 @@ static HUD_CHAT: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// First non-empty capture group.
-fn capture<'t>(c: &regex::Captures<'t>) -> Option<&'t str> {
+pub(crate) fn capture<'t>(c: &regex::Captures<'t>) -> Option<&'t str> {
     c.iter().skip(1).flatten().map(|m| m.as_str().trim()).find(|s| !s.is_empty())
 }
 
@@ -4235,7 +4246,7 @@ static SELF_WINDOW: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// Lower-case, punctuation-free, but nothing stripped (unlike `normalize`).
-fn raw_words(text: &str) -> String {
+pub(crate) fn raw_words(text: &str) -> String {
     text.to_lowercase()
         .chars()
         .map(|c| if c.is_alphanumeric() || c == ' ' || c == '-' { c } else { ' ' })
@@ -4799,7 +4810,7 @@ fn monitor_command(s: &str) -> Option<Intent> {
 }
 
 pub(crate) static WHAT_PLAYING: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:what(?:s| is) (?:playing|this song|that song|the song|this track|on)(?: right now| now)?|what song is (?:this|playing|that)|which song is (?:this|playing)|who sings (?:this|that)|what am i listening to|was läuft(?: gerade)?|welches lied ist das|welcher song ist das|was ist das für ein lied|was höre ich gerade)$")
+    re(r"^(?:what(?:s| is) (?:playing|this song|that song|the song|this track|on)(?: right now| now)?|what song is (?:this|playing|that)|which song is (?:this|playing)|(?:song|track) (?:info|information|details|title|name)|who sings (?:this|that)|what am i listening to|(?:identify|name|recogni[sz]e) (?:this|that|the) (?:song|track|tune|music)|(?:find out |tell me |do you know )?what (?:song|track|music) (?:this|that) is|(?:whats|what is) the (?:name|title) of (?:this|that|the) (?:song|track|tune)|was läuft(?: gerade)?|welches lied ist das|welcher song ist das|was ist das für ein lied|was höre ich gerade)$")
 });
 static PAUSE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:pause|stop|halt)\s+(?:the\s+|my\s+)?(?:music|song|track|playback|spotify|sonora|playlist)$|^pause$|^(?:musik|lied|song)\s+(?:pausieren|stoppen|anhalten|aus)$|^(?:pausier|pausiere|stopp|stoppe)\s+(?:die\s+)?musik$|^musik pause$|^pausieren$|^pausiere$|^(?:turn|switch)\s+off\s+(?:the\s+|my\s+)?music$|^(?:turn|switch)\s+(?:the\s+|my\s+)?music\s+off$|^music\s+off$|^(?:mach|mache|schalt|schalte|dreh|drehe)\s+(?:die\s+|meine\s+|das\s+|den\s+)?(?:musik|lied|song|playlist)\s+aus$")
@@ -4829,7 +4840,7 @@ static SHUFFLE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:turn|switch|put)\s+(on|off)\s+(?:the\s+)?shuffle$|^(?:turn|switch|put)\s+(?:the\s+)?shuffle\s+(on|off)$|^shuffle\s+(on|off)$|^(enable|start|disable|stop)\s+shuffl(?:e|ing)$|^(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^(?:mach|schalt|schalte)\s+(?:die\s+)?(?:zufallswiedergabe|shuffle)\s+(an|aus|ein)$|^shuffle(?:\s+(?:the|my)\s+(?:songs|queue|music))?$|^(?:misch|mische)\s+(?:die|meine)\s+(?:songs|lieder|musik|warteschlange)$")
 });
 static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:repeat|loop)\s+(?:this|the|that)\s+(song|track)$|^(?:put|set)\s+(?:this|the)\s+(song|track)\s+on\s+(?:repeat|loop)$|^(?:repeat|loop)\s+(?:the|my|this)\s+(?:playlist|queue|album)$|^(?:repeat|loop)\s+(on|off|all|one)$|^(?:turn|switch)\s+(on|off)\s+(?:repeat|looping)$|^(?:turn|switch)\s+(?:repeat|looping)\s+(on|off)$|^(stop) (?:repeating|looping)$|^(?:wiederhol|wiederhole)\s+(?:das|dieses)\s+(lied)$|^(?:wiederholung|dauerschleife)\s+(an|aus)$|^(?:wiederhol|wiederhole)\s+(?:die|meine)\s+(?:playlist|warteschlange)$")
+    re(r"^(?:repeat|loop)\s+(?:this|the|that)\s+(song|track)$|^(?:put|set)\s+(?:this|the)\s+(song|track)\s+on\s+(?:repeat|loop)$|^(?:repeat|loop)\s+(?:the|my|this)\s+(?:playlist|queue|album)$|^(?:repeat|loop)\s+(on|off|all|one)$|^(?:turn|switch)\s+(on|off)\s+(?:repeat|looping)$|^(?:turn|switch)\s+(?:repeat|looping)\s+(on|off)$|^(stop) (?:repeating|looping)(?: (?:this|the|that|my) (?:song|track|playlist))?$|^(dont|do not) (?:repeat|loop) (?:it|this|that|(?:this|the|that|my) (?:song|track|playlist))(?: again| anymore)?$|^(?:wiederhol|wiederhole)\s+(?:das|dieses)\s+(lied)$|^(?:wiederholung|dauerschleife)\s+(an|aus)$|^(?:wiederhol|wiederhole)\s+(?:die|meine)\s+(?:playlist|warteschlange)$")
 });
 static SEEK_TO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:jump|go|skip|seek|spring|springe|spul|spule)\s+(?:to|zu|auf)\s+(\d{1,2})[ :.](\d{2})$"));
 static RESTART_SONG: LazyLock<Regex> = LazyLock::new(|| {
@@ -4939,7 +4950,7 @@ static PLAY_ANY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^{PLAY_ONLY}\s
 
 /// "Pick some good music", "play something", "surprise me": JAI chooses (executive initiative).
 static PICK_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:pick|choose|select|find)\s+(?:me\s+)?(?:(?:an?|any|another|some|really|good|nice|great|cool|the right|something)\s+)*(?:music|songs?|tunes|playlist|something to listen to)(?:\s+for me)?$|^(?:(?:can we|lets|let s|could you|can you)\s+)?get\s+(?:some|a few)\s+(?:good\s+)?(?:music|tunes|songs)\s+going$|^(?:turn|switch|throw)\s+on\s+some\s+(?:good\s+)?(?:music|tunes|songs)$|^(?:play|put on)\s+(?:me\s+)?(?:something|something good|something nice|something i like|some music|some good music|good music|some songs|some tunes|anything|whatever|(?:an?|any|some)\s+(?:(?:really\s+)?(?:good|nice|great|cool)\s+)?(?:songs?|tunes?|track))$|^surprise me(?:\s+with\s+(?:some\s+)?music)?$|^(?:spiel|leg)\s+(?:mir\s+)?(?:irgendwas|was gutes|etwas gutes|irgendein lied|ein gutes lied|gute musik|irgendeine musik|musik)\s*(?:auf|ab)?$|^(?:such|wähl)\s+(?:mir\s+)?(?:gute\s+)?musik\s+aus$")
+    re(r"^(?:pick|choose|select|find)\s+(?:me\s+)?(?:(?:an?|any|another|some|really|good|nice|great|cool|the right|something)\s+)*(?:music|songs?|tunes|playlist|something to listen to)(?:\s+for me)?$|^(?:i\s+(?:want|need|would\s+like|d\s+like|feel\s+like)|id\s+like|i\s+wanna|im\s+in\s+the\s+mood\s+for)\s+(?:to\s+)?(?:hear(?:ing)?\s+|listen(?:ing)?\s+to\s+)?(?:some\s+|a\s+bit\s+of\s+)?(?:good\s+)?(?:music|songs|tunes)$|^(?:play|put on)\s+(?:me\s+)?(?:something\s+(?:new|else|different|random)|(?:some\s+|an?\s+)?random\s+(?:music|songs?|tracks?|tunes?|playlist)|(?:whatever|anything|something)\s+you\s+(?:like|want|think\s+(?:is\s+)?(?:good|fits))|(?:some\s+)?(?:background\s+music|music\s+in\s+the\s+background))$|^(?:ich\s+(?:will|möchte)\s+(?:etwas\s+)?musik\s+hören)$|^(?:(?:can we|lets|let s|could you|can you)\s+)?get\s+(?:some|a few)\s+(?:good\s+)?(?:music|tunes|songs)\s+going$|^(?:turn|switch|throw)\s+on\s+some\s+(?:good\s+)?(?:music|tunes|songs)$|^(?:play|put on)\s+(?:me\s+)?(?:something|something good|something nice|something i like|some music|some good music|good music|some songs|some tunes|anything|whatever|(?:an?|any|some)\s+(?:(?:really\s+)?(?:good|nice|great|cool)\s+)?(?:songs?|tunes?|track))$|^surprise me(?:\s+with\s+(?:some\s+)?music)?$|^(?:spiel|leg)\s+(?:mir\s+)?(?:irgendwas|was gutes|etwas gutes|irgendein lied|ein gutes lied|gute musik|irgendeine musik|musik)\s*(?:auf|ab)?$|^(?:such|wähl)\s+(?:mir\s+)?(?:gute\s+)?musik\s+aus$")
 });
 
 /// "Play something calm", "put on some jazz", "relaxing music please", "spiel was Ruhiges": a
@@ -4951,12 +4962,89 @@ static STYLE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// The style he wishes for without "play": "I feel like some jazz", "let's hear some indie rock",
+/// "find me some relaxing music", "music from the blues genre".
+fn wished_style(s: &str) -> Option<&'static str> {
+    // (Words that are music's beside "hear" or "music" alone: "I need a house", "I want some pop".)
+    const OTHER_THINGS: &[&str] = &["house", "country", "soul", "swing", "gaming", "guitar", "piano", "pop", "folk", "latin", "ambient", "acoustic", "electronic", "alternative", "christian", "trap", "opera", "hardcore", "drill"];
+    fn any(_: &str) -> bool {
+        true
+    }
+    fn alone(said: &str) -> bool {
+        crate::music::is_genre(said) && !OTHER_THINGS.contains(&said)
+    }
+    type Counts = fn(&str) -> bool;
+    static WISHES: LazyLock<[(Regex, Counts); 4]> = LazyLock::new(|| {
+        const WISH: &str = r"(?:i\s+(?:(?:really\s+)?(?:want|need)|would\s+(?:like|love)|d\s+(?:like|love)|feel\s+like|fancy|could\s+(?:use|do\s+with))|id\s+(?:like|love)|i\s+wanna|im\s+in\s+the\s+mood\s+for|lets|let\s+me|(?:can|could|may)\s+(?:i|we)|ich\s+(?:will|möchte|brauche))";
+        const HEAR: &str = r"(?:(?:to\s+)?(?:hear|listen\s+to|have)|hearing|listening\s+to)";
+        const SOME: &str = r"(?:(?:some|something|a\s+bit\s+of|a\s+little|more|really|very|nice|good|etwas)\s+)*";
+        [
+            (re(&format!(r"^(?:{WISH}\s+(?:{HEAR}\s+)?|(?:find|get|give)\s+(?:me\s+|us\s+)?)?(?:an?\s+)?{SOME}(.+?)\s+(?:music|songs?|tunes|tracks|beats|musik|lieder)(?:\s+hören)?$")), any as Counts),
+            (re(r"^(?:(?:play|put\s+on)\s+(?:me\s+)?)?(?:some\s+)?(?:music|songs|tunes)\s+(?:from|of|in)\s+(?:the\s+)?(?:genre\s+)?(.+?)(?:\s+(?:genre|category|style))?$"), crate::music::is_genre as Counts),
+            (re(&format!(r"^{WISH}\s+{HEAR}\s+{SOME}(.+)$")), crate::music::is_genre as Counts),
+            (re(&format!(r"^(?:{WISH}|find\s+me|get\s+me)\s+{SOME}(.+)$")), alone as Counts),
+        ]
+    });
+    WISHES.iter().find_map(|(wish, counts)| wish.captures(s)?.get(1).map(|m| m.as_str()).filter(|said| counts(said)).and_then(crate::music::style_of))
+}
+
+/// No song's name but any of theirs: "a song", "some good music", "the most popular song".
+static ANY_SONG: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:(?:an?|any|some|one|another|the|more|their|your|ein|irgendein)\s+)*(?:(?:good|great|nice|best|top|most\s+popular|popular|biggest|famous|favou?rite|random|new|newest|latest|recent|old|gutes|neues)\s+)*(?:songs?|tracks?|tunes?|music|album|something|anything|stuff|lied|lieder|musik|etwas|was)$")
+});
+
 /// Music: playlists and songs from Sir's library, pause / resume / skip on the active player,
 /// "what's playing".
 fn music_command(s: &str) -> Option<Intent> {
     let music = |args: Value| Some(Intent::Tool { name: "control_music", args });
     if WHAT_PLAYING.is_match(s) {
         return music(json!({ "action": "what_is_playing" }));
+    }
+    // "Who sings Hotel California?": out of his own library; a song that is not in it is looked up.
+    static WHO_SINGS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:who (?:sings|sang|performs|performed)|(?:who is|whos|who s|what is|whats) the (?:singer|artist|band) (?:of|behind)|which (?:band|artist|singer) (?:sings|sang|plays|made)|wer singt|von wem ist) (?:the song |the track |das lied |den song )?(?P<song>.+)$"));
+    if let Some(line) = WHO_SINGS.captures(s).and_then(|c| crate::music::sung_by(&c["song"])) {
+        return Some(Intent::Answer(line));
+    }
+    // "Which album is this?", "how long is this song?", "how much of this song is left?"
+    static ONE_THING: LazyLock<[(Regex, &str); 4]> = LazyLock::new(|| {
+        [
+            (re(r"^(?:what|which) album (?:is|was) (?:this|that|it)(?: (?:song|track))?(?: (?:from|on|off))?$|^(?:what|which) album is (?:this|that|the) (?:song|track) (?:from|on|off)$|^whats (?:this|the) album(?: called)?$|^(?:von|aus|auf) welchem album ist (?:das|dieses lied|der song)$|^welches album ist das$"), "album"),
+            (re(r"^who (?:is|was) (?:this|that) by$|^who (?:sings|sang|performs) (?:this|that|the) (?:song|track)$|^(?:who is|whos) (?:the|this) (?:artist|band|singer)(?: of (?:this|that) (?:song|track))?$|^(?:what|which) (?:band|artist|singer) is (?:this|that|it)$|^who (?:wrote|made|recorded) (?:this|that|the) (?:song|track)$|^is (?:this|that)(?: song| track)? by .+$|^von wem ist (?:das|dieses|das lied|dieses lied|der song)$|^wer singt (?:das|dieses|das lied|dieses lied|hier|da)$"), "artist"),
+            (re(r"^how much (?:of (?:this|the|that) (?:song|track) is (?:still )?left|time is (?:still )?left (?:in|of|on) (?:this|the|that) (?:song|track)|longer (?:is|does) (?:this|the|that) (?:song|track)(?: (?:go(?: on)?|last|run))?)$|^how long (?:until|till|before) (?:this|the|that) (?:song|track) (?:ends|is over|finishes|is done)$|^wie lange? (?:geht|läuft|dauert) (?:das|dieses|der) (?:lied|song) noch$"), "left"),
+            (re(r"^how long (?:is|does) (?:this|the|that|the current) (?:song|track)(?: (?:go|last|run))?(?: for)?$|^wie lange? (?:ist|geht|dauert) (?:das|dieses|der) (?:lied|song)$"), "long"),
+        ]
+    });
+    if let Some((_, ask)) = ONE_THING.iter().find(|(asked, _)| asked.is_match(s)) {
+        return music(json!({ "action": "what_is_playing", "ask": ask }));
+    }
+    // "I love this song": it may go to his liked songs, on his yes.
+    static LOVES_IT: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:i\s+)?(?:really\s+|just\s+|absolutely\s+)*(?:like|love|dig|enjoy)\s+(?:this|that)\s+(?:song|track|tune|one)(?:\s+(?:so much|a lot|very much))?$|^(?:this|that)(?:s| is)\s+(?:a\s+)?(?:really\s+|such\s+a\s+)?(?:good|great|awesome|amazing|nice|cool|my favou?rite)\s+(?:song|track|tune)$|^ich\s+(?:mag|liebe)\s+(?:das|dieses)\s+lied$|^(?:das|dieses)\s+lied\s+ist\s+(?:echt\s+|richtig\s+|so\s+)?(?:gut|super|toll|geil|klasse)$")
+    });
+    if s.starts_with("like ") {
+        // ("Like this song" is the order.)
+    } else if LOVES_IT.is_match(s) {
+        return Some(Intent::Tool { name: crate::missing::TOOL, args: json!({ "question": "A fine choice. Shall I add it to your liked songs, Sir?", "offer": { "tool": "control_music", "args": { "action": "like" } } }) });
+    }
+    // "What are the lyrics to Hotel California?": the words run with the song, so he offers to play it.
+    static LYRICS_OF: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:show|give|tell|read|find|get|display|pull up|look up|search(?: for)?|what are|whats|what is|zeig|zeige|was ist|wie (?:ist|geht))(?: me| mir)? )?(?:the |der |den )?(?:full |whole )?(?:(?:lyrics|songtext|liedtext) (?:to|of|for|from|von|zu|vom) (?:the )?(?:song |track |lied )?|words (?:to|of) (?:the )?song )(?P<song>.+)$")
+    });
+    static THIS_ONE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:this|that|it|the|its|current|song|track|lied|dies\w*|das|dem|on|off|up|please|window|panel|an|aus|dazu|davon|(?:for|of|to|from|von|zu) (?:this|that|it|the|dies\w*|dem|das))\b|\b(?:on|off) (?:the |my )?(?:screen|monitor)\b|\bplaying\b"));
+    if let Some(song) = LYRICS_OF.captures(s).map(|c| c["song"].to_string()).filter(|song| !THIS_ONE.is_match(song)) {
+        if let Some(Intent::Tool { name: "control_music", mut args }) = music_command(&format!("play the song {song}")).filter(|_| !song.contains(" and ")) {
+            args["lyrics"] = json!(true);
+            let question = format!("The words run with the music, Sir. Shall I play {}?", title_case(args["song_name"].as_str().unwrap_or(&song)));
+            return Some(Intent::Tool { name: crate::missing::TOOL, args: json!({ "question": question, "offer": { "tool": "control_music", "args": args } }) });
+        }
+    }
+    // "Skip two songs", "go back three songs".
+    static SOME_SONGS: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:skip|jump|go|überspring|überspringe|spring|springe)(?: ahead| forward| forwards| over| vor)?(?P<back> back| zurück)?(?: by)?(?: the next| the last| die nächsten)? (?P<n>\d{1,2}) (?:songs|tracks|lieder|titel)(?: ahead| forward| forwards| weiter| vor)?(?P<back_de> back| zurück)?$")
+    });
+    if let Some(c) = SOME_SONGS.captures(&crate::calc::as_digits(s)) {
+        let back = c.name("back").or(c.name("back_de")).is_some();
+        return music(json!({ "action": if back { "previous_track" } else { "next_track" }, "count": c["n"].parse::<u32>().ok()?.clamp(1, 20) }));
     }
     // "List my playlists", "what playlists do I have", "welche Playlists habe ich".
     static LIST_PLAYLISTS: LazyLock<Regex> = LazyLock::new(|| {
@@ -5034,10 +5122,10 @@ fn music_command(s: &str) -> Option<Intent> {
         return music(json!({ "action": "set_shuffle", "state": state }));
     }
     if let Some(c) = REPEAT.captures(s) {
-        let said = (1..=9).find_map(|i| c.get(i)).map_or("all", |m| m.as_str());
+        let said = c.iter().skip(1).flatten().next().map_or("all", |m| m.as_str());
         let state = match said {
             "song" | "track" | "lied" | "one" => "one",
-            "off" | "aus" | "stop" => "off",
+            "off" | "aus" | "stop" | "dont" | "do not" => "off",
             _ => "all",
         };
         return music(json!({ "action": "set_repeat", "state": state }));
@@ -5063,7 +5151,9 @@ fn music_command(s: &str) -> Option<Intent> {
     if PICK_MUSIC.is_match(s) {
         return music(json!({ "action": "pick_music" }));
     }
-    if let Some(style) = STYLE_MUSIC.captures(s).and_then(|c| c.iter().skip(1).flatten().next()).and_then(|m| crate::music::style_of(m.as_str())) {
+    // ("Play heavy metal": a genre by its bare name; a mood's bare name, "play Happy", is a song's.)
+    let genre = || s.strip_prefix("play ").or_else(|| s.strip_prefix("spiel ")).filter(|said| crate::music::is_genre(said));
+    if let Some(style) = STYLE_MUSIC.captures(s).and_then(|c| c.iter().skip(1).flatten().next()).map(|m| m.as_str()).or_else(genre).and_then(crate::music::style_of).or_else(|| wished_style(s)) {
         return music(json!({ "action": "pick_music", "style": style }));
     }
     // "Play X on Spotify / in Sonora": the player, then the rest as usual.
@@ -5106,7 +5196,7 @@ fn music_command(s: &str) -> Option<Intent> {
             }
         }
         if not_a_site(artist) {
-            return if matches!(what, "something" | "some music" | "music" | "songs" | "some songs" | "anything" | "etwas" | "was") {
+            return if ANY_SONG.is_match(what) {
                 music(json!({ "action": "play", "artist_name": artist }))
             } else {
                 music(json!({ "action": "play", "song_name": what, "artist_name": artist }))
@@ -5507,7 +5597,8 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     // "Soll ich Firefox schließen?": he asks himself, he tells nobody to.
     static ASKS_HIMSELF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:soll|sollte|sollen|muss|müsste|darf)\s+ich\b|^(?:should|shall|must)\s+i\b"));
     if ASKS_HIMSELF.is_match(&s) {
-        return None;
+        // ("Should I take my umbrella?": that he can say.)
+        return crate::commute_advisor::wear_command(&s).map(|args| Intent::Tool { name: "what_to_wear", args });
     }
     if let Some(intent) = ultron_retired(&s) {
         return Some(intent);
@@ -5627,6 +5718,13 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     }
     if TIME.is_match(&s) {
         return Some(Intent::Time);
+    }
+    if TIME_AND_DATE.is_match(&s) {
+        let now = chrono::Local::now();
+        return Some(Intent::Answer(format!("It's {} on {}, {}, Sir.", now.format("%H:%M"), now.format("%A"), crate::calc::spoken_date(now.date_naive(), now.date_naive()))));
+    }
+    if utc_asked(&s) {
+        return Some(Intent::Answer(format!("It's {} in UTC, Sir.", chrono::Utc::now().format("%H:%M"))));
     }
     if DATE.is_match(&s) {
         return Some(Intent::Date);
@@ -5778,6 +5876,11 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     }
     // ("Shut down the PC" is the PC, and its double-check is the brain's: never a program.)
     const MACHINE: &[&str] = &["pc", "my pc", "computer", "my computer", "laptop", "rechner", "system", "monitor", "screen", "bildschirm"];
+    // ("Shut down the sound", "shut off the speakers": no program either.)
+    static SOUND_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:close|kill|shut (?:down|off)|terminate) (?:off )?(?:the |my |all )?(?:sounds?|audio|volume|speakers?)$"));
+    if SOUND_OFF.is_match(&s) {
+        return tool("control_audio_mixer", json!({ "action": "mute_master" }));
+    }
     for re in [&*CLOSE, &*CLOSE_DE, &*CLOSE_DE_SUFFIX] {
         if let Some(c) = re.captures(&s) {
             // "Close the Earth, you", "close Spotify for me now": what follows a name is no part
@@ -6177,7 +6280,7 @@ static VRAM_FLUSH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:clear|free|free up|flush|empty|release|unload|clean|clean up|purge)\s+(?:up\s+)?(?:out\s+)?(?:my\s+|the\s+|your\s+|all\s+(?:of\s+)?(?:my\s+|the\s+)?)?(?:vram|gpu memory|video memory|graphics memory|gpu|graphics card)(?:\s+(?:for me|now|again))?$|^(?:get|move|go|stay|step)\s+out\s+of\s+(?:my\s+|the\s+)?(?:vram|gpu|graphics card|video memory|gpu memory)(?:\s+(?:for me|now|for a while))?$|^(?:leave|give me back)\s+(?:my\s+|the\s+)?(?:vram|gpu|graphics card)(?:\s+(?:alone|free|back))?$|^(?:mach|mache|räum|räume|raeum|leere|leer|gib)\s+(?:meinen\s+|meine\s+|den\s+|die\s+|mir\s+(?:den\s+|die\s+)?)?(?:vram|grafikspeicher|grafikkarte|gpu)\s+(?:frei|leer|zurück|zurueck)$")
 });
 static VOICE_MUTE: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:mute yourself|mute your voice|mute tts|turn off your voice|stummschalten dich|schalte deine stimme aus|deine stimme aus)$")
+    re(r"^(?:mute yourself|mute your voice|mute tts|turn off your voice|stummschalten dich|schalte deine stimme aus|deine stimme aus|(?:dont|do not) (?:speak|talk|say (?:anything|a word))(?: any ?more| again| at all| today| until (?:i|further) .+)?|(?:be|stay|keep) (?:quiet|silent) (?:today|from now on|until (?:i|further) .+)|(?:dont|do not) make (?:a|any|another|any more) (?:sound|noise)s?(?: today| until .+)?|from now on (?:be |stay )?(?:quiet|silent|mute)|(?:sprich|rede) nicht(?: mehr)?|sag (?:nichts|kein wort)(?: mehr)?)$")
 });
 static VOICE_UNMUTE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:unmute yourself|unmute your voice|unmute tts|turn your voice (?:back )?on|you can talk again|you may speak again|deine stimme (?:wieder )?an|du darfst wieder sprechen)$")
@@ -6669,7 +6772,12 @@ mod tests {
     fn stop_and_time() {
         assert_eq!(parse("Stop!"), Some(Intent::Stop));
         assert_eq!(parse("JAI, sei still."), Some(Intent::Stop));
-        assert_eq!(parse("What time is it?"), Some(Intent::Time));
+        for said in ["What time is it?", "What's the current time today?", "what is the time right now", "Wie viel Uhr haben wir?"] {
+            assert_eq!(parse(said), Some(Intent::Time), "{said}");
+        }
+        for said in ["What is the current time and date?", "what's the date and time", "What time and day is it?"] {
+            assert!(matches!(parse(said), Some(Intent::Answer(line)) if line.starts_with("It's ") && line.contains(" on ")), "{said}");
+        }
         assert_eq!(parse("Wie spät ist es?"), Some(Intent::Time));
         assert_eq!(parse("Welcher Tag ist heute?"), Some(Intent::Date));
     }
@@ -6687,6 +6795,17 @@ mod tests {
         assert_eq!(tool("Pause the music"), Some(("control_music", json!({"action": "pause"}))));
         assert_eq!(tool("Mach lauter").unwrap().1["action"], "volume_up");
         assert_eq!(tool("Speak louder").unwrap().1["action"], "jai_louder");
+        for (said, name, action) in [
+            ("Speak a bit louder", "media_and_volume_control", "jai_louder"), ("You're too quiet", "media_and_volume_control", "jai_louder"), ("I can barely hear you", "media_and_volume_control", "jai_louder"),
+            ("You're too loud", "media_and_volume_control", "jai_quieter"), ("Lower your voice", "media_and_volume_control", "jai_quieter"), ("Speak quietly", "media_and_volume_control", "jai_quieter"),
+            ("Don't talk until I ask you to", "control_jai_lifecycle", "mute_tts"), ("Do not make any noise", "control_jai_lifecycle", "mute_tts"), ("Be quiet until I say so", "control_jai_lifecycle", "mute_tts"),
+            ("Shut down the sound", "control_audio_mixer", "mute_master"), ("Shut off the sound", "control_audio_mixer", "mute_master"),
+        ] {
+            assert_eq!(tool(said).map(|(name, args)| (name, args["action"].clone())), Some((name, json!(action))), "{said}");
+        }
+        for other in ["Is it too loud in here?", "Don't talk to me about school", "The neighbours are too loud", "Speak German"] {
+            assert!(tool(other).is_none_or(|(_, args)| !["jai_louder", "jai_quieter", "mute_tts", "mute_master"].iter().any(|action| args["action"] == *action)), "{other}");
+        }
     }
 
     #[test]
@@ -7548,6 +7667,25 @@ mod tests {
         assert_eq!(m("Resume the music"), json!({"action": "resume"}));
         assert_eq!(m("Next song"), json!({"action": "next_track"}));
         assert_eq!(m("What's playing?"), json!({"action": "what_is_playing"}));
+        for (said, ask) in [("Which album is this?", "album"), ("What album is this song from?", "album"), ("How long is this song?", "long"), ("How much of this song is left?", "left"), ("Who is this by?", "artist"), ("Who sings this song?", "artist"), ("Wie lange geht das Lied noch?", "left"), ("Von wem ist das?", "artist")] {
+            assert_eq!(m(said), json!({"action": "what_is_playing", "ask": ask}), "{said}");
+        }
+        for (said, style) in [("Play heavy metal", "heavy metal"), ("play jazz", "jazz")] {
+            assert_eq!(m(said), json!({"action": "pick_music", "style": style}), "{said}");
+        }
+        for said in ["I want to hear some music", "Play something new", "play music in the background"] {
+            assert_eq!(m(said), json!({"action": "pick_music"}), "{said}");
+        }
+        for (said, song) in [("What are the lyrics to the song Hotel California?", "hotel california"), ("show me the lyrics of Nightrider by Venator", "nightrider")] {
+            assert!(matches!(parse(said), Some(Intent::Tool { name: crate::missing::TOOL, args }) if args["offer"]["args"]["song_name"] == song && args["offer"]["args"]["lyrics"] == true), "{said}");
+        }
+        for of_this in ["what are the lyrics to this song", "show me the lyrics", "show the lyrics on the second monitor", "what are the words for tree in German"] {
+            assert!(!matches!(parse(of_this), Some(Intent::Tool { name: crate::missing::TOOL, .. })), "{of_this}");
+        }
+        assert!(matches!(parse("I love this song"), Some(Intent::Tool { name: crate::missing::TOOL, args }) if args["offer"]["args"]["action"] == "like"));
+        for (said, action, count) in [("Skip two songs", "next_track", 2), ("skip the next three songs", "next_track", 3), ("Go back 2 songs", "previous_track", 2), ("Überspring zwei Lieder", "next_track", 2)] {
+            assert_eq!(m(said), json!({"action": action, "count": count}), "{said}");
+        }
         assert_eq!(m("Was läuft gerade?"), json!({"action": "what_is_playing"}));
         // Games and websites are not music.
         assert!(tool("Play Minecraft").is_none_or(|(n, _)| n != "control_music"));
@@ -8163,6 +8301,23 @@ mod tests {
         ] {
             assert_eq!(tool(said), Some(("control_music", json!({"action": "pick_music", "style": style}))), "{said}");
         }
+        // (A wish for a style, without "play".)
+        for (said, style) in [("I feel like some jazz", "jazz"), ("Let's hear some indie rock", "indie rock"), ("find me some relaxing music", "chill"), ("I want to listen to some classical music", "classical"), ("play music from the blues genre", "blues"), ("play heavy metal", "heavy metal")] {
+            assert_eq!(tool(said), Some(("control_music", json!({"action": "pick_music", "style": style}))), "{said}");
+        }
+        for (said, args) in [
+            ("play a song by Metallica", json!({"action": "play", "artist_name": "metallica"})),
+            ("play the song Nothing Else Matters by Metallica", json!({"action": "play", "artist_name": "metallica", "song_name": "nothing else matters"})),
+            ("don't repeat this song", json!({"action": "set_repeat", "state": "off"})),
+            ("identify this song", json!({"action": "what_is_playing"})),
+            ("play some random music", json!({"action": "pick_music"})),
+        ] {
+            assert_eq!(tool(said), Some(("control_music", args)), "{said}");
+        }
+        assert_eq!(tool("play it a bit louder").map(|(_, args)| args["action"].clone()), Some(json!("volume_up")));
+        for said in ["I need a house", "I want some country", "I need some sleep", "I feel like some pizza"] {
+            assert!(tool(said).is_none_or(|(name, _)| name != "control_music"), "{said}");
+        }
         for said in ["Play Happy", "play some nights", "Play Rock You Like a Hurricane", "play my playlist JaysRock", "play some loud music"] {
             assert!(tool(said).is_none_or(|(_, args)| args["style"].is_null()), "{said}");
         }
@@ -8602,6 +8757,10 @@ mod tests {
             let d = panel_command(text, none).unwrap_or_else(|| panic!("{text}: not the Earth's"));
             assert_eq!((d["action"].as_str(), d["place"].as_str()), (Some("show_time"), Some(place)), "{text}");
         }
+        for (text, place) in [("What time is it on the east coast?", "New York"), ("What time is it in Pacific time?", "Los Angeles")] {
+            assert_eq!(panel_command(text, none).map(|d| d["place"].clone()), Some(json!(place)), "{text}");
+        }
+        assert!(matches!(parse("What time is it in UTC?"), Some(Intent::Answer(line)) if line.starts_with("It's ") && line.ends_with(" in UTC, Sir.")));
         for text in ["What time is it?", "What time is it in ten minutes?", "What time is it in the game?", "Wie spät ist es?", "What time is it there?"] {
             assert!(panel_command(text, none).is_none_or(|d| d["action"] != "show_time"), "{text}");
         }
@@ -9150,9 +9309,13 @@ mod tests {
             assert_eq!(tool(text), Some(("timer_left", json!({}))), "{text}");
         }
         assert_eq!(tool("how much time is left on my pizza timer"), Some(("timer_left", json!({"name": "pizza"}))));
-        for (text, id, secs) in [("add two minutes to the timer", "timer", 120), ("add another minute to my pizza timer", "timer_pizza", 60), ("extend the timer by five minutes", "timer", 300), ("take a minute off the timer", "timer", -60), ("Verlängere den Timer um 5 Minuten", "timer", 300)] {
+        for (text, id, secs) in [("make the timer five minutes longer", "timer", 300), ("make my pizza timer a minute shorter", "timer_pizza", -60), ("extend the timer five minutes", "timer", 300), ("shorten my pizza timer by two minutes", "timer_pizza", -120), ("cut the timer one minute", "timer", -60), ("add two minutes to the timer", "timer", 120), ("add another minute to my pizza timer", "timer_pizza", 60), ("extend the timer by five minutes", "timer", 300), ("take a minute off the timer", "timer", -60), ("Verlängere den Timer um 5 Minuten", "timer", 300)] {
             assert_eq!(tool(text), Some(("create_or_update_widget", json!({"id": id, "add_seconds": secs}))), "{text}");
         }
+        for (text, id, secs) in [("change the timer to fifteen minutes", "timer", 900), ("make my pizza timer twenty minutes", "timer_pizza", 1200), ("make my timer ten minutes long", "timer", 600), ("extend the timer to half an hour", "timer", 1800), ("Ändere den Timer auf 15 Minuten", "timer", 900)] {
+            assert_eq!(tool(text), Some(("create_or_update_widget", json!({"id": id, "set_seconds": secs}))), "{text}");
+        }
+        assert_eq!(tool("move my reminder to call Max to five").map(|(name, args)| (name, args["action"].clone(), args["id"].clone())), Some(("reminders", json!("move"), json!("call Max"))));
         for text in ["cancel all my timers", "stop the timers", "lösch alle Timer"] {
             assert_eq!(tool(text), Some(("remove_widget", json!({"id": "all timers"}))), "{text}");
         }

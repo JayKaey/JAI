@@ -711,7 +711,7 @@ fn normalize_payload(obj: &mut Map<String, Value>) {
 /// Keys of the tool call that are instructions, not spec fields.
 const CONTROL_KEYS: &[&str] = &[
     "push_value", "add_items", "check_item", "uncheck_item", "remove_item", "start", "pause", "reset", "widget_id", "from_last_reply",
-    "duration_minutes", "minutes", "seconds", "hours", "window", "default_type", "add_seconds",
+    "duration_minutes", "minutes", "seconds", "hours", "window", "default_type", "add_seconds", "set_seconds",
 ];
 
 impl WidgetEngine {
@@ -1162,9 +1162,8 @@ impl WidgetEngine {
             "countdown" => matches!(kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, .. }),
             "stopwatch" | "stoppuhr" => matches!(kind, WidgetKind::CountdownOrStopwatch { mode: TimerMode::Stopwatch, .. }),
             "note" | "notiz" => matches!(kind, WidgetKind::MarkdownNoteCard { .. }),
-            "checklist" | "check list" | "list" | "shopping list" | "to do list" | "todo list" | "to-do list" | "checkliste" | "liste" | "einkaufsliste" | "todo liste" | "to-do-liste" | "aufgabenliste" => {
-                matches!(kind, WidgetKind::Checklist { .. })
-            }
+            // (A list he names is that one, `lists`: "delete my to-do list" is not about the shopping list.)
+            "checklist" | "check list" | "list" | "checkliste" | "liste" => matches!(kind, WidgetKind::Checklist { .. }),
             "chart" | "graph" | "diagramm" => matches!(kind, WidgetKind::LiveLineChart { .. } | WidgetKind::Sparkline { .. }),
             "gauge" | "anzeige" => matches!(kind, WidgetKind::MetricGauge { .. }),
             _ => false,
@@ -1197,9 +1196,16 @@ impl WidgetEngine {
             .or_else(|| raw_id.as_deref().filter(|_| !patch.contains_key("type")).and_then(|id| self.of_kind(id)))
             .and_then(|id| self.widget(&id))
             // ("The pizza timer", when there is one timer and it has another name.)
-            .or_else(|| self.of_kind("timer").filter(|_| patch.contains_key("add_seconds")).and_then(|id| self.widget(&id)));
-        if existing.is_none() && patch.contains_key("add_seconds") {
-            return Err("No timer is running.".into());
+            .or_else(|| self.of_kind("timer").filter(|_| patch.contains_key("add_seconds") || patch.contains_key("set_seconds")).and_then(|id| self.widget(&id)));
+        if existing.is_none() {
+            // ("Make the timer fifteen minutes", with none running: that is a new one.)
+            if let Some(secs) = patch.get("set_seconds").and_then(Value::as_f64).filter(|secs| *secs >= 1.) {
+                let id = raw_id.filter(|id| id != "timer").unwrap_or_else(|| format!("timer_{secs:.0}"));
+                return self.create_or_update(&json!({ "id": id, "type": "CountdownOrStopwatch", "title": timer_name(secs as u64), "mode": "countdown", "duration_secs": secs, "running": true, "started_at_ms": now_ms() }));
+            }
+            if patch.contains_key("add_seconds") {
+                return Err("No timer is running.".into());
+            }
         }
         let id = existing
             .as_ref()
@@ -1244,6 +1250,14 @@ impl WidgetEngine {
             }
         }
         apply_operations(&mut spec, &patch);
+        // (A timer that goes by its length goes by the new one: the next "ten minutes" is another timer.)
+        if let (Some(_), WidgetKind::CountdownOrStopwatch { duration_secs, .. }) = (patch.get("set_seconds"), &spec.kind) {
+            let named = format!("timer_{duration_secs:.0}");
+            if id.strip_prefix("timer_").is_some_and(|n| n.parse::<u64>().is_ok()) && self.widget(&named).is_none() {
+                self.remove(&id);
+                spec.id = named;
+            }
+        }
         let created = existing.is_none();
         let spec = self.upsert(spec)?;
         info!("[WIDGET] {} '{}' ({})", if created { "Created" } else { "Updated" }, spec.id, spec.kind.type_name());
@@ -1953,12 +1967,22 @@ pub fn timer_op(kind: &mut WidgetKind, op: &str) {
 /// The checklist item `v` names: by its place, its text, or a word of it.
 fn checklist_item(v: &Value, items: &[ChecklistItem]) -> Option<usize> {
     match v {
-        Value::Number(n) => n.as_u64().map(|i| i as usize).filter(|i| *i < items.len()),
+        // (Below 0 from its end: -1 is the last one.)
+        Value::Number(n) => n.as_i64().and_then(|i| if i < 0 { items.len().checked_sub(i.unsigned_abs() as usize) } else { usize::try_from(i).ok() }).filter(|i| *i < items.len()),
         Value::String(s) => {
             let s = s.to_lowercase();
             items.iter().position(|i| i.text.to_lowercase() == s).or_else(|| items.iter().position(|i| i.text.to_lowercase().contains(&s)))
         }
         _ => None,
+    }
+}
+
+/// "10 minute timer": what a timer is called that got no name of its own.
+pub fn timer_name(secs: u64) -> String {
+    match secs {
+        s if s >= 60 && s % 3600 == 0 => format!("{} hour timer", s / 3600),
+        s if s >= 60 && s % 60 == 0 => format!("{} minute timer", s / 60),
+        s => format!("{s} second timer"),
     }
 }
 
@@ -1969,6 +1993,13 @@ fn apply_operations(spec: &mut DynamicWidgetSpec, patch: &Map<String, Value>) {
             (*duration_secs, *elapsed_ms, *alerted, *running, *started_at_ms) = (0., 0, false, true, Some(now_ms()));
         }
         *duration_secs = (*duration_secs + more).max(1.);
+    }
+    // ("Make it fifteen": so long from now, and a name that told its length tells the new one.)
+    if let (Some(secs), WidgetKind::CountdownOrStopwatch { mode: TimerMode::Countdown, duration_secs, running, started_at_ms, elapsed_ms, alerted }) = (patch.get("set_seconds").and_then(Value::as_f64).filter(|secs| *secs >= 1.), &mut spec.kind) {
+        if spec.title == timer_name(*duration_secs as u64) {
+            spec.title = timer_name(secs as u64);
+        }
+        (*duration_secs, *elapsed_ms, *alerted, *running, *started_at_ms) = (secs, 0, false, true, Some(now_ms()));
     }
     if let Some(v) = patch.get("push_value").and_then(|v| v.as_f64().or_else(|| v.as_str().and_then(|s| s.parse().ok()))) {
         match &mut spec.kind {
@@ -2163,10 +2194,19 @@ mod tests {
         });
         e.create_or_update(&json!({"id": "timer", "add_seconds": 60})).unwrap();
         assert!((59..=60).contains(&left(&e)) && matches!(e.widget("tea").unwrap().kind, WidgetKind::CountdownOrStopwatch { running: true, alerted: false, .. }));
+        // "Make it fifteen": from now, and one that is called by its length is another one then.
+        e.create_or_update(&json!({"id": "tea", "set_seconds": 900})).unwrap();
+        assert!((899..=900).contains(&left(&e)) && e.widget("tea").unwrap().title == "Tea");
+        e.create_or_update(&json!({"id": "timer_600", "type": "CountdownOrStopwatch", "title": timer_name(600), "mode": "countdown", "duration_secs": 600, "running": true})).unwrap();
+        let told = e.create_or_update(&json!({"id": "timer_600", "set_seconds": 5400})).unwrap();
+        assert!(told.contains("'timer_5400'") && e.widget("timer_600").is_none() && e.widget("timer_5400").unwrap().title == "90 minute timer", "{told}");
         e.create_or_update(&json!({"type": "Checklist", "title": "Shopping list", "add_items": [{"text": "milk"}]})).unwrap();
         assert!(e.remove_tool(&json!({"id": "all timers"})).is_ok());
         assert_eq!(e.widgets().len(), 1, "his list stays");
         assert!(e.remove_tool(&json!({"id": "all timers"})).is_err());
+        // "Make the timer fifteen minutes", with none running, starts one.
+        let told = e.create_or_update(&json!({"id": "timer", "set_seconds": 900})).unwrap();
+        assert!(told.contains("'timer_900'") && matches!(e.widget("timer_900").unwrap().kind, WidgetKind::CountdownOrStopwatch { running: true, duration_secs, .. } if duration_secs == 900.), "{told}");
     }
 
     /// "Check off milk", "the timer": Sir names a kind, not an id. What is not there is said,

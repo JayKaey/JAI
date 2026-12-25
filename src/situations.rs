@@ -525,7 +525,7 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
         }
     }
     let line = if action == "bedtime" { "Sleep well, Sir." } else { "" };
-    Ok(say(if done.is_empty() { "No changes needed.".to_string() } else { done.join(" ") }, line))
+    Ok(say(if !done.is_empty() { done.join(" ") } else if line.is_empty() { "No changes needed.".to_string() } else { line.to_string() }, line))
 }
 
 #[cfg(test)]

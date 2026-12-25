@@ -193,7 +193,7 @@ pub fn is_tool(name: &str) -> bool {
 // ---------------------------------------------------------------------- what to wear ----
 
 static WEAR: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
-    crate::pattern::Regex::new(r"^(?:do\s+i\s+need|should\s+i\s+(?:take|bring|wear)|will\s+i\s+need)\s+(?:a\s+|an\s+|my\s+)?(?P<item>jacket|coat|umbrella|brolly|raincoat|rain\s+jacket|scarf|gloves|hoodie|sweater|jumper)(?:\s+(?P<when>today|tomorrow))?$|^what\s+should\s+i\s+wear(?:\s+(?P<when2>today|tomorrow))?$|^brauche\s+ich\s+(?:(?P<when_mid>heute|morgen)\s+)?(?:eine\s+|einen\s+|meine\s+|meinen\s+)?(?P<item_de>jacke|regenjacke|schirm|regenschirm|mantel|schal|handschuhe)(?:\s+(?P<when_de>heute|morgen))?$|^was\s+(?:soll|sollte)\s+ich\s+(?:heute\s+|morgen\s+)?anziehen$").expect("wear pattern")
+    crate::pattern::Regex::new(r"^(?:(?:do|will)\s+i\s+need|should\s+i\s+(?:take|bring|wear|pack|carry))\s+(?:to\s+(?:take|bring|wear|carry|pack)\s+)?(?:a\s+|an\s+|my\s+|any\s+)?(?:warm\s+|thick\s+|winter\s+)?(?P<item>jacket|coat|clothes|umbrella|brolly|rain\s?coat|waterproofs|rain\s+jacket|scarf|gloves|hoodie|sweater|jumper|hat|beanie)(?:\s+with\s+me)?(?:\s+now)?(?:\s+(?P<when>today|tomorrow))?$|^(?:can|could|should|shall)\s+i\s+(?:wear|go\s+(?:out\s+)?in|put\s+on)\s+(?:my\s+|a\s+)?(?P<light>shorts|sandals|flip\s?flops|t[\s-]?shirt|tee|skirt|dress|short\s+sleeves|summer\s+clothes)(?:\s+outside)?(?:\s+(?P<when3>today|tomorrow))?$|^kann\s+ich\s+(?:(?P<when_mid2>heute|morgen)\s+)?(?:eine\s+|ein\s+|meine\s+)?(?P<light_de>kurze\s+hose|sandalen|t[\s-]?shirt)(?:\s+(?:anziehen|tragen))$|^what\s+should\s+i\s+wear(?:\s+(?P<when2>today|tomorrow))?$|^brauche\s+ich\s+(?:(?P<when_mid>heute|morgen)\s+)?(?:eine\s+|einen\s+|meine\s+|meinen\s+)?(?P<item_de>jacke|regenjacke|schirm|regenschirm|mantel|schal|handschuhe)(?:\s+(?P<when_de>heute|morgen))?$|^was\s+(?:soll|sollte)\s+ich\s+(?:heute\s+|morgen\s+)?anziehen$").expect("wear pattern")
 });
 
 /// "Do I need a jacket?", "should I take an umbrella tomorrow", "was soll ich anziehen":
@@ -202,12 +202,14 @@ pub fn wear_command(s: &str) -> Option<Value> {
     let s = s.trim().trim_end_matches(['?', '.', '!']);
     let c = WEAR.captures(s)?;
     let item = c.name("item").or(c.name("item_de")).map(|m| m.as_str());
+    let light = c.name("light").or(c.name("light_de")).is_some();
     let kind = match item {
-        Some(i) if ["umbrella", "brolly", "raincoat", "rain jacket", "schirm", "regenschirm", "regenjacke"].contains(&i) => "rain",
+        _ if light => "light",
+        Some(i) if ["umbrella", "brolly", "raincoat", "rain coat", "waterproofs", "rain jacket", "schirm", "regenschirm", "regenjacke"].contains(&i) => "rain",
         Some(_) => "warm",
         None => "both",
     };
-    let tomorrow = [c.name("when"), c.name("when2"), c.name("when_de"), c.name("when_mid")].into_iter().flatten().any(|m| matches!(m.as_str(), "tomorrow" | "morgen")) || s.contains("morgen anziehen");
+    let tomorrow = [c.name("when"), c.name("when2"), c.name("when3"), c.name("when_de"), c.name("when_mid"), c.name("when_mid2")].into_iter().flatten().any(|m| matches!(m.as_str(), "tomorrow" | "morgen")) || s.contains("morgen anziehen");
     Some(json!({"kind": kind, "tomorrow": tomorrow}))
 }
 
@@ -220,7 +222,7 @@ fn feels_like(temp: f64, wind_kmh: f64) -> f64 {
     13.12 + 0.6215 * temp - 11.37 * v + 0.3965 * temp * v
 }
 
-/// The answer for the hours he is out: `kind` "warm", "rain" or "both"; `coldest` feels-like °C,
+/// The answer for the hours he is out: `kind` "warm", "rain", "light" (shorts, sandals) or "both"; `coldest` feels-like °C,
 /// `rain` the highest chance (%).
 pub fn wear_answer(kind: &str, coldest: f64, rain: f64) -> String {
     let warm = match coldest {
@@ -236,6 +238,9 @@ pub fn wear_answer(kind: &str, coldest: f64, rain: f64) -> String {
     };
     let why = format!("it feels like {coldest:.0} degrees at the coldest and rain is {rain:.0} percent likely");
     match (kind, warm, wet) {
+        // ("Can I wear shorts today?")
+        ("light", None, None) => format!("By all means, Sir: {why}."),
+        ("light", ..) => format!("I'd advise against it, Sir: {why}."),
         ("warm", Some(w), _) => format!("Yes, Sir, {w}: {why}."),
         ("warm", None, _) => format!("No jacket needed, Sir: {why}."),
         ("rain", _, Some(u)) => format!("Yes, Sir, take {u}: {why}."),
@@ -428,6 +433,9 @@ mod tests {
         assert_eq!(heard("Brauche ich einen Regenschirm?"), Some(json!({"kind": "rain", "tomorrow": false})));
         assert_eq!(heard("Brauche ich morgen einen Regenschirm?"), Some(json!({"kind": "rain", "tomorrow": true})));
         assert_eq!(heard("Was soll ich morgen anziehen?"), Some(json!({"kind": "both", "tomorrow": true})));
+        assert_eq!(heard("Should I take my raincoat?"), Some(json!({"kind": "rain", "tomorrow": false})));
+        assert_eq!(heard("Can I wear sandals tomorrow?"), Some(json!({"kind": "light", "tomorrow": true})));
+        assert_eq!(heard("Kann ich heute eine kurze Hose anziehen?"), Some(json!({"kind": "light", "tomorrow": false})));
         for said in ["do i need a break", "what should i watch", "brauche ich hilfe"] {
             assert_eq!(heard(said), None, "{said}");
         }
@@ -437,6 +445,8 @@ mod tests {
         assert!(wear_answer("rain", 21.0, 20.0).starts_with("No umbrella needed"));
         assert!(wear_answer("both", 2.0, 80.0).starts_with("A warm coat and an umbrella, Sir"));
         assert!(wear_answer("both", 25.0, 0.0).starts_with("T-shirt weather, Sir:"));
+        assert!(wear_answer("light", 21.0, 10.0).starts_with("By all means, Sir: it feels like 21"));
+        assert!(wear_answer("light", 9.0, 10.0).starts_with("I'd advise against it, Sir:") && wear_answer("light", 21.0, 60.0).starts_with("I'd advise"));
         // The wind makes the cold colder; a warm day stays as it is.
         assert!(feels_like(2.0, 30.0) < -2.0 && feels_like(20.0, 30.0) == 20.0 && feels_like(5.0, 2.0) == 5.0);
     }
@@ -450,6 +460,7 @@ mod tests {
             wind_kmh: gust / 2.0,
             gusts_kmh: gust,
             code: 3,
+            ..Default::default()
         }
     }
 

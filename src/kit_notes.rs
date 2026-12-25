@@ -71,22 +71,59 @@ pub fn notebook_command(s: &str, original: &str) -> Option<Value> {
 
 /// What is still open on a list of his ("what's on my shopping list?"): that one, or the latest
 /// where he only says "the list".
-pub fn read_list(widgets: &[crate::widgets::DynamicWidgetSpec], list: &str) -> Result<String, String> {
+pub fn read_list(widgets: &[crate::widgets::DynamicWidgetSpec], args: &Value) -> Result<String, String> {
     use crate::widgets::WidgetKind::Checklist;
+    let list = args["list"].as_str().unwrap_or("Checklist");
     let of = |w: &crate::widgets::DynamicWidgetSpec| match &w.kind {
         Checklist { items } => Some((w.title.clone(), items.clone())),
         _ => None,
     };
+    // ("What lists do I have?")
+    if args["action"] == "lists" {
+        let all: Vec<_> = widgets.iter().filter_map(of).collect();
+        let each: Vec<String> = all
+            .iter()
+            .map(|(title, items)| {
+                let still = match items.iter().filter(|i| !i.done).count() {
+                    _ if items.is_empty() => ", still empty".to_string(),
+                    0 => ", all ticked off".to_string(),
+                    1 => " with one thing".to_string(),
+                    n => format!(" with {n} things"),
+                };
+                format!("the {}{still}", title.to_lowercase())
+            })
+            .collect();
+        return Ok(match all.len() {
+            0 => say("No list yet.", "None yet, Sir."),
+            n => say(each.iter().map(|one| crate::pim::capitalise(one.trim_start_matches("the "))).collect::<Vec<_>>().join("\n"), format!("{}, Sir: {}.", if n == 1 { "One".to_string() } else { n.to_string() }, crate::briefing::join_and(&each))),
+        });
+    }
     let named = widgets.iter().rev().filter_map(of).find(|(title, _)| title.eq_ignore_ascii_case(list));
     let Some((title, items)) = named.or_else(|| widgets.iter().rev().find_map(of).filter(|_| list == "Checklist")) else {
         return Err(format!("There is no {} yet, Sir.", list.to_lowercase()));
     };
+    // ("Is milk on my shopping list?")
+    if let Some(item) = args["item"].as_str() {
+        let wanted = item.to_lowercase();
+        let there = items.iter().filter(|i| i.text.to_lowercase().contains(&wanted)).max_by_key(|i| !i.done);
+        return Ok(match there {
+            Some(i) if i.done => say(format!("[x] {}", i.text), "It was, Sir. It's ticked off."),
+            Some(i) => say(format!("[ ] {}", i.text), "Yes, Sir, it's on there."),
+            None => {
+                let question = "No, Sir. Shall I add it?";
+                crate::ask_first::hold(question, "create_or_update_widget", &json!({ "type": "Checklist", "title": title, "add_items": [{ "text": item }] }), question);
+                say(question, question)
+            }
+        });
+    }
     let open: Vec<&str> = items.iter().filter(|i| !i.done).map(|i| i.text.as_str()).collect();
+    // ("How many things are on it?")
+    let count = if args["count"] == true && open.len() > 1 { format!("{}: ", open.len()) } else { String::new() };
     let spoken = match open.split_last() {
         _ if items.is_empty() => "Nothing is on it, Sir.".to_string(),
         None => "Everything on it is ticked off, Sir.".to_string(),
         Some((one, [])) => format!("Only {one}, Sir."),
-        Some((last, rest)) => format!("{} and {last}, Sir.", rest.join(", ")),
+        Some((last, rest)) => format!("{count}{} and {last}, Sir.", rest.join(", ")),
     };
     let shown: Vec<String> = items.iter().map(|i| format!("{} {}", if i.done { "[x]" } else { "[ ]" }, i.text)).collect();
     Ok(say(format!("{title}\n{}", shown.join("\n")), crate::pim::capitalise(&spoken)))
@@ -273,13 +310,17 @@ static BIRTHDAY_SET: LazyLock<Vec<(Regex, bool)>> = LazyLock::new(|| {
         (r"^(?:merk dir,? (?:dass )?)?{WHO} hat am (?P<date>.+?) geburtstag$", true),
         (r"^(?:der )?geburtstag von {WHO} ist am (?P<date>.+)$", true),
         (r"^{WHO}'? geburtstag ist am (?P<date>.+)$", true),
+        (r"^(?:please |can you )?(?:mark|note|save|remember|enter|put)(?: down)? (?P<date>.+?) as {WHO}(?:'s|') birthday$", false),
+        (r"^(?:please |can you )?(?:add|save|put|note|enter|remember)(?: down)? {WHO}(?:'s|') birthday (?:on |as |for |is |to )+(?P<date>.+?)(?: (?:in|into|on|to) (?:my|the) calendar)?$", false),
+        // ("It's my mother's birthday today": today's date.)
+        (r"^(?:it'?s|it is|today is|today's) {WHO}(?:'s|') birthday(?: today)?$", false),
     ]
     .into_iter()
     .map(|(p, german)| (re(&p.replace("{WHO}", WHO)), german))
     .collect()
 });
 static BIRTHDAY_ASK: LazyLock<Vec<Regex>> = LazyLock::new(|| {
-    [r"^when(?:'s| is) {WHO}(?:'s|') birthday$", r"^when does {WHO} have (?:(?:his|her|their) )?birthday$", r"^when(?:'s| is) the birthday of {WHO}$", r"^wann hat {WHO} geburtstag$", r"^wann ist {WHO}'? geburtstag$", r"^wann ist der geburtstag von {WHO}$"]
+    [r"^when(?:'s| is) {WHO}(?:'s|') birthday$", r"^when does {WHO} have (?:(?:his|her|their) )?birthday$", r"^when(?:'s| is) the birthday of {WHO}$", r"^is {WHO}(?:'s|') birthday (?:on|in) .+$", r"^wann hat {WHO} geburtstag$", r"^wann ist {WHO}'? geburtstag$", r"^wann ist der geburtstag von {WHO}$"]
         .into_iter()
         .map(|p| re(&p.replace("{WHO}", WHO)))
         .collect()
@@ -327,21 +368,51 @@ fn name_as_typed(original: &str, lower: &str, who: regex::Match) -> String {
 }
 
 pub fn birthday_command(original: &str) -> Option<Value> {
+    // ("Whose birthday is it today?", "any birthdays this week?", "wer hat als Nächstes Geburtstag?")
+    static WHOSE: LazyLock<Vec<Regex>> = LazyLock::new(|| {
+        const WHEN: &str = r"(?P<when>today|tomorrow|this week|next week|this month|next month|next|soon|coming up|heute|morgen|diese woche|nächste woche|diesen monat|als nächstes|bald)";
+        [
+            r"^whose birthdays? (?:is|s|are|comes?) (?:it )?{WHEN}$",
+            r"^who has (?:(?:their|a|his|her) )?(?:next )?birthday {WHEN}$",
+            r"^(?:(?:are|is) there |do (?:i|we) have |does (?:anyone|anybody|someone) have (?:a |their )?|is it (?:anyone|anybody|someone)(?:'?s)? )?(?:any(?:one|body)?(?:'?s)? )?(?:upcoming )?birthdays?(?: are)? {WHEN}$",
+            r"^(?:when is|when's|whens|what is|what's|whats|who has) the next birthday$",
+            r"^(?:list|show|show me|tell me|what are|whats|what's|which)(?: all)?(?: (?:my|the|of the))? (?:(?:upcoming|next|coming) )?birthdays?(?: (?:do )?you (?:know|have|remember))?$",
+            r"^wer hat (?:(?:hier|bei uns) )?{WHEN} geburtstag$",
+            r"^hat (?:(?:heute|morgen|bald|diese woche) )?(?:jemand|irgendwer)(?: {WHEN})? geburtstag$",
+            r"^welche geburtstage (?:stehen an|kommen|kennst du|gibt es)$",
+        ]
+        .iter()
+        .map(|p| re(&p.replace("{WHEN}", WHEN)))
+        .collect()
+    });
     let typed = original.trim().trim_end_matches(['?', '!']).trim().replace('’', "'");
     let lower = typed.to_lowercase();
-    let not_a_name = |who: &str| matches!(who.split_whitespace().next().unwrap_or(""), "my" | "your" | "his" | "her" | "their" | "its" | "our" | "the" | "a" | "mein" | "meine" | "dein" | "deine" | "sein" | "seine" | "ihr" | "ihre" | "unser" | "der" | "die" | "das" | "it" | "es");
+    if WHOSE.iter().any(|r| r.is_match(&lower)) {
+        return Some(match days_asked(&lower, chrono::Local::now().date_naive()) {
+            Some((from, to)) => json!({"action": "coming", "from": from, "to": to}),
+            None => json!({"action": "coming"}),
+        });
+    }
+    // ("My brother's birthday": one of his people is kept as "your brother".)
+    static OF_HIS: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:my|our|mein|meine|meines|meiner) (?:(?:little|big|older|younger|elder|best|old|kleiner?|großer?|ältere[rs]?|jüngere[rs]?|beste[rs]?) )?(?:(?:step|grand|half|god)?(?:brother|sister|mother|father|son|daughter|parents)|mum|mom|dad|grandma|grandpa|granny|gran|aunt|uncle|cousin|nephew|niece|wife|husband|girlfriend|boyfriend|friend|partner|dog|cat|teacher|boss|neighbour|neighbor|bruder|schwester|mutter|vater|mama|papa|oma|opa|tante|onkel|cousine|freund|freundin|frau|mann|sohn|tochter|hund|katze)s?$"));
+    let kept_as = |who: regex::Match| match who.as_str().split_once(' ') {
+        Some((_, kin)) if OF_HIS.is_match(who.as_str()) => format!("your {kin}"),
+        _ => name_as_typed(&typed, &lower, who),
+    };
+    let not_a_name = |who: &str| !OF_HIS.is_match(who) && matches!(who.split_whitespace().next().unwrap_or(""), "my" | "your" | "his" | "her" | "their" | "its" | "our" | "the" | "a" | "mein" | "meine" | "dein" | "deine" | "sein" | "seine" | "ihr" | "ihre" | "unser" | "der" | "die" | "das" | "it" | "es");
     for (r, german) in BIRTHDAY_SET.iter() {
         let Some(c) = r.captures(&lower) else { continue };
-        let (who, date) = (c.name("who")?, c.name("date")?.as_str());
+        let (who, date) = (c.name("who")?, c.name("date").map_or("today", |date| date.as_str()));
         if not_a_name(who.as_str()) {
             return None;
         }
-        let (month, day, year) = day_month(date)?;
-        return Some(json!({"action": "set", "name": name_as_typed(&typed, &lower, who), "month": month, "day": day, "year": year, "german": german}));
+        let now = chrono::Local::now().date_naive();
+        let (month, day, year) = if date == "today" { (chrono::Datelike::month(&now), chrono::Datelike::day(&now), None) } else { day_month(date)? };
+        return Some(json!({"action": "set", "name": kept_as(who), "month": month, "day": day, "year": year, "german": german}));
     }
     let c = BIRTHDAY_ASK.iter().find_map(|r| r.captures(&lower))?;
     let who = c.name("who")?;
-    (!not_a_name(who.as_str())).then(|| json!({"action": "when", "name": name_as_typed(&typed, &lower, who)}))
+    (!not_a_name(who.as_str())).then(|| json!({"action": "when", "name": kept_as(who)}))
 }
 
 /// Every kept birthday: (name, month, day, year).
@@ -353,7 +424,7 @@ pub fn birthdays() -> Vec<(String, u32, u32, Option<i32>)> {
 }
 
 /// A kept birthday by name: the same name, or one with a genitive "s" more or less ("Pauls").
-fn birthday_of(name: &str) -> Option<(String, u32, u32, Option<i32>)> {
+pub(crate) fn birthday_of(name: &str) -> Option<(String, u32, u32, Option<i32>)> {
     let want = name.to_lowercase();
     birthdays().into_iter().find(|(n, ..)| {
         let n = n.to_lowercase();
@@ -371,10 +442,61 @@ pub fn birthday_when(today: chrono::NaiveDate, name: &str, month: u32, day: u32,
         n => format!("That's in {n} days"),
     };
     let turns = year.filter(|y| *y < next.year()).map(|y| format!(": {name} turns {}", next.year() - y)).unwrap_or_default();
-    format!("{name}'s birthday is on {}, Sir. {when}{turns}.", next.format("%-d %B"))
+    format!("{}'s birthday is on {}, Sir. {when}{turns}.", crate::pim::capitalise(name), next.format("%-d %B"))
+}
+
+/// "This week", "next month", "tomorrow" in a question about birthdays: the days from today on, the
+/// first and the last. None: the next one alone.
+fn days_asked(lower: &str, today: chrono::NaiveDate) -> Option<(i64, i64)> {
+    use chrono::Datelike;
+    let says = |words: &[&str]| words.iter().any(|w| lower.contains(w));
+    let next = says(&["next ", "nächste"]);
+    if says(&["today", "heute"]) {
+        Some((0, 0))
+    } else if says(&["tomorrow", "morgen"]) {
+        Some((1, 1))
+    } else if says(&["week", "woche"]) {
+        let sunday = 6 - i64::from(today.weekday().num_days_from_monday());
+        Some(if next { (sunday + 1, sunday + 7) } else { (0, sunday) })
+    } else if says(&["month", "monat"]) {
+        let begins = |ahead: u32| {
+            let month = today.month0() + ahead;
+            Some((chrono::NaiveDate::from_ymd_opt(today.year() + (month / 12) as i32, month % 12 + 1, 1)? - today).num_days())
+        };
+        Some(if next { (begins(1)?, begins(2)? - 1) } else { (0, begins(1)? - 1) })
+    } else {
+        None
+    }
+}
+
+/// Who has a birthday on the days `span` (`days_asked`); without one, who has the next.
+fn birthdays_coming(today: chrono::NaiveDate, span: Option<(i64, i64)>, mut people: Vec<(String, u32, u32, Option<i32>)>) -> String {
+    use chrono::Datelike;
+    let on = |p: &(String, u32, u32, Option<i32>)| next_birthday(today, p.1, p.2);
+    people.sort_by_key(on);
+    let Some(next) = people.first().map(on) else { return "I know of no birthdays yet, Sir.".into() };
+    let told = |p: &(String, u32, u32, Option<i32>)| {
+        let when = match (on(p) - today).num_days() {
+            0 => "today".to_string(),
+            1 => "tomorrow".to_string(),
+            _ => format!("on the {} of {}", crate::briefing::ordinal(on(p).day()), on(p).format("%B")),
+        };
+        format!("{} {when}{}", p.0, p.3.filter(|y| *y < on(p).year()).map(|y| format!(", turning {}", on(p).year() - y)).unwrap_or_default())
+    };
+    let hits: Vec<String> = people.iter().filter(|p| span.map_or(on(p) == next, |(from, to)| (from..=to).contains(&(on(p) - today).num_days()))).map(told).collect();
+    if hits.is_empty() {
+        let none = match span { Some((0, 0)) => "Nobody I know of today", Some((1, 1)) => "Nobody I know of tomorrow", _ => "None that I know of" };
+        return format!("{none}, Sir. The next is {}.", told(&people[0]));
+    }
+    format!("{}, Sir.", crate::pim::capitalise(&crate::briefing::join_and(&hits)))
 }
 
 pub fn birthday(args: &Value) -> Result<String, String> {
+    if args["action"] == "coming" {
+        let span = args["from"].as_i64().zip(args["to"].as_i64());
+        let line = birthdays_coming(chrono::Local::now().date_naive(), span, birthdays());
+        return Ok(say(line.clone(), line));
+    }
     let name = args["name"].as_str().unwrap_or("").trim();
     if name.is_empty() {
         return Err("Whose birthday, Sir?".to_string());
@@ -568,6 +690,8 @@ pub enum When {
     Closes(String),
     /// Every day at this hour and minute.
     At(u32, u32),
+    /// On these days of the week (`reminders::days_mask`) at this hour and minute.
+    On(u8, u32, u32),
     /// What the PC of an account does (its name as said: "max", "maxs"; "i" is this PC), as
     /// Sir's PC hears it (`fleet::events`).
     Pc(String, PcEvent),
@@ -584,6 +708,7 @@ impl When {
             When::Starts(app) => format!("whenever {app} starts"),
             When::Closes(app) => format!("whenever {app} closes"),
             When::At(h, m) => format!("every day at {h:02}:{m:02}"),
+            When::On(days, h, m) => format!("{} at {h:02}:{m:02}", crate::reminders::repeat_label(*days)),
             When::Hears(sound) => format!("whenever {}", sound.words()),
             When::Sees(event) => format!("whenever {}", event.words()),
             When::Writes(who) if who.is_empty() => "whenever someone messages me".to_string(),
@@ -612,6 +737,7 @@ impl When {
             When::Starts(app) => json!({"kind": "starts", "app": app}),
             When::Closes(app) => json!({"kind": "closes", "app": app}),
             When::At(h, m) => json!({"kind": "at", "hour": h, "minute": m}),
+            When::On(days, h, m) => json!({"kind": "at", "hour": h, "minute": m, "days": days}),
             When::Pc(who, what) => {
                 let (event, game) = match what {
                     PcEvent::Online => ("online", ""),
@@ -632,7 +758,7 @@ impl When {
         match self {
             When::Starts(app) => format!("{} has just started, Sir.", capitalised(app)),
             When::Closes(app) => format!("{} has just closed, Sir.", capitalised(app)),
-            When::At(h, m) => format!("It is {h:02}:{m:02}, Sir."),
+            When::At(h, m) | When::On(_, h, m) => format!("It is {h:02}:{m:02}, Sir."),
             When::Hears(sound) => sound.news().to_string(),
             When::Sees(event) => event.news().to_string(),
             // (What is said of a message names who really wrote it: `message_line`.)
@@ -657,7 +783,10 @@ impl When {
             "writes" => Some(When::Writes(v["who"].as_str().unwrap_or("").to_string())),
             "starts" => Some(When::Starts(v["app"].as_str()?.to_string())),
             "closes" => Some(When::Closes(v["app"].as_str()?.to_string())),
-            "at" => Some(When::At(v["hour"].as_u64()? as u32, v["minute"].as_u64()? as u32)),
+            "at" => {
+                let (h, m) = (v["hour"].as_u64()? as u32, v["minute"].as_u64()? as u32);
+                Some(v["days"].as_u64().filter(|days| (1..127).contains(days)).map_or(When::At(h, m), |days| When::On(days as u8, h, m)))
+            }
             "pc" => {
                 let game = v["game"].as_str().unwrap_or("").to_string();
                 let what = match v["event"].as_str()? {
@@ -684,6 +813,7 @@ impl When {
             When::Starts(app) => started.iter().any(|p| is_app(app, p)),
             When::Closes(app) => closed.iter().any(|p| is_app(app, p)),
             When::At(h, m) => minute == Some((*h, *m)),
+            When::On(days, h, m) => minute == Some((*h, *m)) && days >> chrono::Datelike::weekday(&chrono::Local::now()).num_days_from_monday() & 1 == 1,
             // (A sound is heard as it happens, `heard`; a message comes in as it does, `wrote`.)
             When::Hears(_) | When::Writes(_) | When::Sees(_) => false,
             When::Pc(who, what) => pcs.iter().any(|(name, done)| {
@@ -783,7 +913,51 @@ static RULE_SUBJECT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?P<app>.+?)\s+(?:(?P<starts>starts|opens|launches|is\s+started|is\s+opened|comes\s+up|is\s+running|startet|aufgeht|geöffnet\s+wird|läuft)|(?P<closes>closes|quits|exits|ends|is\s+closed|shuts\s+down|zugeht|geschlossen\s+wird|beendet\s+wird))\s+(?:then\s+|dann\s+)?(?P<order>.+)$")
 });
 static RULE_I: LazyLock<Regex> = LazyLock::new(|| re(r"^i\s+(?:(?P<starts>start|open|launch|run)|(?P<closes>close|quit|exit|leave))\s+(?P<rest>.+)$"));
-static RULE_DAILY: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:every\s+day|daily|each\s+day|jeden\s+tag|täglich)\s+(?:at|um)\s+(?P<h>\d{1,2})(?:\s*[:.]?\s*(?P<m>\d{2}))?\s*(?P<half>am|pm)?(?:\s+uhr)?\s+(?:then\s+|dann\s+)?(?P<order>.+)$"));
+/// "Every day at 7:30 open my calendar", "play music every Friday evening at 8", "jeden Werktag um
+/// 7 …": the days, the time and the order, which may stand first.
+static RULE_DAILY: LazyLock<[Regex; 3]> = LazyLock::new(|| {
+    const DAY: &str = r"(?:mon|tues|wednes|thurs|fri|satur|sun)days?|(?:mon|diens|donners|frei|sams|sonn)tags?|mittwochs?";
+    let days = format!(r"(?P<days>(?:every|each|jeden|jede)\s+(?:single\s+)?(?:day|week\s?day|work\s?day|week\s?end|school\s?day|tag|werktag|wochentag|schultag|wochenende|{DAY})(?:(?:\s+(?:and|und))?(?:\s+(?:every|jeden))?\s+(?:{DAY}))*|(?:every|each|jeden|jede)\s+(?P<part_of_all>morning|afternoon|evening|night|morgen|nachmittag|abend|nacht)|daily|täglich|werktags|(?:on\s+)?(?:week\s?days|week\s?ends|school\s?days)|on\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days)(?:(?:\s+and)?\s+(?:(?:mon|tues|wednes|thurs|fri|satur|sun)days))*|(?:montags|dienstags|mittwochs|donnerstags|freitags|samstags|sonntags))(?:\s+(?P<part>morning|afternoon|evening|night|morgen|nachmittag|abend))?");
+    const TIME: &str = r"(?:at|um)\s+(?P<h>\d{1,2})(?:\s*[:.]?\s*(?P<m>\d{2}))?\s*(?P<half>am|pm|a\.m\.?|p\.m\.?)?(?:\s+(?:uhr|oclock))?";
+    [
+        re(&format!(r"^{days}\s+{TIME}\s+(?:then\s+|dann\s+)?(?P<order>.+)$")),
+        re(&format!(r"^(?P<order>.+?)\s+{days}\s+{TIME}$")),
+        re(&format!(r"^(?P<order>.+?)\s+{TIME}\s+{days}$")),
+    ]
+});
+
+/// Whether a sentence is a rule of a time that comes again ("every day at 7:30 open my calendar").
+pub fn comes_again(text: &str) -> bool {
+    daily(&crate::intents::normalize(text)).is_some()
+}
+
+/// The rule of a time that comes again: see `RULE_DAILY`.
+fn daily(s: &str) -> Option<(When, String)> {
+    // ("At half past seven", "um acht": in figures.)
+    let s = crate::listening_lock::hours_in_figures(s);
+    let (leads, c) = RULE_DAILY.iter().enumerate().find_map(|(at, rule)| Some((at == 0, rule.captures(&s)?)))?;
+    let (order, said) = (c["order"].trim(), c["days"].to_string());
+    // (An order that stands first has to begin like one; alarms and reminders repeat by themselves.)
+    let first = order.split(' ').next().unwrap_or("");
+    if !leads && (!crate::ears::COMMAND_VERBS.contains(&first) || first.starts_with("remind") || first.starts_with("erinner") || ["alarm", "wecker", "reminder", "erinnerung"].iter().any(|own| order.contains(own))) {
+        return None;
+    }
+    // ("Add gym to my calendar every Monday at six" is an entry, no order of that hour.)
+    if matches!(first, "add" | "put" | "create" | "schedule" | "enter" | "plan" | "book" | "trag" | "trage" | "füg" | "füge" | "erstell" | "erstelle") && ["calendar", "appointment", "meeting", "event", "kalender", "termin"].iter().any(|kept| order.contains(kept)) {
+        return None;
+    }
+    let part = c.name("part_of_all").or(c.name("part")).map_or("", |part| part.as_str());
+    let days = if c.name("part_of_all").is_some() || said.ends_with(" day") || said.ends_with(" tag") { 127 } else { crate::reminders::days_mask(&said.replace("school day", "weekday").replace("schultag", "werktag").replace("single ", "").replace("week day", "weekday").replace("week end", "weekend").replace("work day", "workday"))? };
+    let (mut h, m): (u32, u32) = (c["h"].parse().ok()?, c.name("m").map_or(Some(0), |m| m.as_str().parse().ok())?);
+    let half = c.name("half").map_or("", |half| &half.as_str()[..1]);
+    match (half, part) {
+        ("p", _) | ("", "afternoon" | "evening" | "nachmittag" | "abend") if h < 12 => h += 12,
+        ("", "night" | "nacht") if (6..12).contains(&h) => h += 12,
+        ("a", _) | ("", "night" | "nacht") if h == 12 => h = 0,
+        _ => {}
+    }
+    (h < 24 && m < 60).then(|| (if days == 127 { When::At(h, m) } else { When::On(days, h, m) }, order.to_string()))
+}
 
 /// Someone writes to him on WhatsApp, in the rules' words.
 const WRITES_ME: &str = r"(?:(?:messages|texts|writes|whatsapps)\s+(?:to\s+)?me|sends\s+me\s+(?:a\s+)?(?:message|text|whats\s?app)|mir\s+(?:schreibt|(?:eine\s+nachricht|was)\s+schickt))(?:\s+(?:on|per|bei|auf)\s+whats\s?app)?";
@@ -847,15 +1021,8 @@ fn split_app(rest: &str) -> Option<(String, String)> {
 
 /// The rule in a sentence: when it fires and what is then to be done.
 pub fn parse_rule(s: &str) -> Option<(When, String)> {
-    if let Some(c) = RULE_DAILY.captures(s) {
-        let mut h: u32 = c.name("h")?.as_str().parse().ok()?;
-        let m: u32 = c.name("m").map_or(Some(0), |m| m.as_str().parse().ok())?;
-        match c.name("half").map(|m| m.as_str()) {
-            Some("pm") if h < 12 => h += 12,
-            Some("am") if h == 12 => h = 0,
-            _ => {}
-        }
-        return (h < 24 && m < 60).then(|| (When::At(h, m), c.name("order").map_or("", |m| m.as_str()).trim().to_string()));
+    if let Some(found) = daily(s) {
+        return Some(found);
     }
     // A WhatsApp message, its order behind it or (no "whenever" in front) before it.
     if let Some(found) = RULE_WHEN.captures(s).or_else(|| RULE_IF.captures(s)).and_then(|c| writes_rule(c.get(1)?.as_str())) {
@@ -1346,13 +1513,19 @@ mod tests {
             ("Max hat am 3. März Geburtstag", set(3, 3, None, "Max", true)),
             ("Der Geburtstag von Herr Müller ist am 03.03.1970", set(3, 3, Some(1970), "Herr Müller", true)),
             ("Pauls Geburtstag ist am 1. Mai", set(5, 1, None, "Pauls", true)),
+            ("My brother's birthday is on the 20th of April", set(4, 20, None, "your brother", false)),
+            ("mark the 20th of April as my little sister's birthday", set(4, 20, None, "your little sister", false)),
+            ("Add my brother's birthday on April 20th", set(4, 20, None, "your brother", false)),
         ] {
             assert_eq!(birthday_command(said), want, "{said}");
         }
-        for (said, name) in [("When is Max's birthday?", "Max"), ("when does Anna have her birthday", "Anna"), ("Wann hat Paul Geburtstag?", "Paul"), ("wann ist Thomas' Geburtstag", "Thomas")] {
+        for (said, name) in [("When is Max's birthday?", "Max"), ("when does Anna have her birthday", "Anna"), ("Wann hat Paul Geburtstag?", "Paul"), ("wann ist Thomas' Geburtstag", "Thomas"), ("When is my brother's birthday?", "your brother")] {
             assert_eq!(birthday_command(said), Some(json!({"action": "when", "name": name})), "{said}");
         }
-        for not in ["my birthday is on 3 March", "his birthday is on 3 March", "Max's birthday is on Friday", "Max's birthday is on 31 February", "when is the birthday party", "the birthday cake is in the fridge", "wann hat die Bäckerei geöffnet"] {
+        for (said, day) in [("Whose birthday is it today?", Some(0)), ("who has a birthday tomorrow", Some(1)), ("Who has their birthday next?", None), ("Whose birthdays are coming up?", None), ("whose birthday is coming up", None), ("whose birthday comes next", None), ("when is the next birthday", None), ("Wer hat heute Geburtstag?", Some(0)), ("Wer hat als nächstes Geburtstag?", None), ("Hat morgen jemand Geburtstag?", Some(1)), ("are there any birthdays coming up", None)] {
+            assert_eq!(birthday_command(said), Some(day.map_or(json!({"action": "coming"}), |day| json!({"action": "coming", "from": day, "to": day}))), "{said}");
+        }
+        for not in ["what do people do on birthdays", "my birthday is on 3 March", "his birthday is on 3 March", "Max's birthday is on Friday", "Max's birthday is on 31 February", "when is the birthday party", "the birthday cake is in the fridge", "wann hat die Bäckerei geöffnet"] {
             assert_eq!(birthday_command(not), None, "{not}");
         }
         let day = |y: i32, m: u32, d: u32| chrono::NaiveDate::from_ymd_opt(y, m, d).unwrap();
@@ -1362,6 +1535,16 @@ mod tests {
         assert_eq!(next_birthday(day(2027, 11, 16), 2, 29), day(2028, 2, 29));
         assert_eq!(birthday_when(day(2026, 11, 16), "Max", 3, 3, Some(2008)), "Max's birthday is on 3 March, Sir. That's in 107 days: Max turns 19.");
         assert_eq!(birthday_when(day(2026, 3, 2), "Anna", 3, 3, None), "Anna's birthday is on 3 March, Sir. That's tomorrow.");
+        let known = || vec![("Max".to_string(), 3, 3, Some(2008)), ("your brother".to_string(), 4, 20, None), ("Anna".to_string(), 3, 4, None)];
+        assert_eq!(birthdays_coming(day(2026, 3, 3), Some((0, 0)), known()), "Max today, turning 18, Sir.");
+        assert_eq!(birthdays_coming(day(2026, 3, 3), Some((0, 6)), known()), "Max today, turning 18 and Anna tomorrow, Sir.");
+        assert_eq!(birthdays_coming(day(2026, 3, 10), Some((0, 0)), known()), "Nobody I know of today, Sir. The next is your brother on the 20th of April.");
+        assert_eq!(birthdays_coming(day(2026, 3, 10), None, known()), "Your brother on the 20th of April, Sir.");
+        assert_eq!(birthdays_coming(day(2026, 3, 10), None, Vec::new()), "I know of no birthdays yet, Sir.");
+        // (A Friday.)
+        let asked = |said: &str| days_asked(said, day(2026, 12, 25));
+        assert_eq!((asked("any birthdays this week"), asked("any birthdays next week")), (Some((0, 2)), Some((3, 9))));
+        assert_eq!((asked("who has a birthday this month"), asked("any birthdays next month")), (Some((0, 6)), Some((7, 37))));
 
         let at = |d: u32, h: u32| day(2026, 3, d).and_hms_opt(h, 0, 0).unwrap();
         let people = [("Max".to_string(), 3, 3, Some(2008)), ("Anna".to_string(), 3, 4, None)];
@@ -1594,6 +1777,25 @@ mod tests {
         assert_eq!(parse_rule("every time steam closes then open the mixer"), Some((When::Closes("steam".into()), "open the mixer".into())));
         assert_eq!(parse_rule("every day at 7 30 open my calendar"), Some((When::At(7, 30), "open my calendar".into())));
         assert_eq!(parse_rule("every day at 9 pm night mode"), Some((When::At(21, 0), "night mode".into())));
+        for (said, when, order) in [
+            ("every monday at 8 pm play music", When::On(1, 20, 0), "play music"),
+            ("every weekday at 7 open discord", When::On(31, 7, 0), "open discord"),
+            ("play music every friday evening at 8", When::On(16, 20, 0), "play music"),
+            ("play music every tuesday and thursday at half past six", When::On(10, 6, 30), "play music"),
+            ("play music at 8 pm every day", When::At(20, 0), "play music"),
+            ("turn on night mode every evening at 10", When::At(22, 0), "turn on night mode"),
+            ("turn on night mode every night at 11", When::At(23, 0), "turn on night mode"),
+            ("open discord on weekends at 10", When::On(96, 10, 0), "open discord"),
+            ("jeden montag um acht mach musik an", When::On(1, 8, 0), "mach musik an"),
+        ] {
+            assert_eq!(parse_rule(said), Some((when.clone(), order.into())), "{said}");
+            assert_eq!(When::of(&when.to_json()), Some(when), "{said}");
+        }
+        // (What he tells of, an alarm and a reminder are no rules of the PC's.)
+        for said in ["add gym to my calendar every monday at 6 pm", "i go to school every day at 8", "remind me every day at 8 to eat", "set an alarm every weekday at 7", "what happens every monday at 8"] {
+            assert_eq!(parse_rule(said), None, "{said}");
+        }
+        assert!(When::On(96, 10, 0).words() == "on weekends at 10:00" && When::On(127, 7, 30).fires(&[], &[], Some((7, 30)), &[]) && !When::On(127, 7, 30).fires(&[], &[], Some((7, 31)), &[]));
         assert_eq!(parse_rule("when is my next lesson"), None);
         assert_eq!(rule_command("when i get home turn on the lights"), None, "what he does himself is no program");
         assert_eq!(parse_rule("whenever i feel like it"), None);

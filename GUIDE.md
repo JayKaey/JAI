@@ -1544,7 +1544,7 @@ arduino-cli lib install --no-deps --no-overwrite "Adafruit NeoPixel" "Adafruit_V
 "Undo that" (or "change it back", "put it back", "mach das rückgängig") takes back the last thing
 he changed of his own, for ten minutes after it: a volume, a window or widget of his that opened
 or closed, the look and layout of the HUD (what you have set by hand since stays), the music he
-stopped or skipped, a file he edited. One step, the latest; a second "undo that" finds nothing
+stopped or skipped, a file he edited, an alarm, reminder or appointment. One step, the latest; a second "undo that" finds nothing
 rather than redoing. An order you put off that fell due while the PC slept or he was off is not
 carried out late: he tells you of it. Nothing of
 anybody else's (another program's window, a sent message) comes back this way. "What did you just
@@ -2734,12 +2734,19 @@ Small helpers with no model and no network, in English and German:
 | "What's my uptime", "how long has my PC been on" | how long, and since when |
 | "How much memory is Firefox using", "how much CPU is Discord using" | what that one program takes: its true share of the memory, and of the processor |
 | "What did I just ask you", "was habe ich gerade gesagt" | the last thing he heard from you, word for word |
+| "What lists do I have", "make a list called Packing", "add milk and eggs to my grocery list", "is milk on my list", "how many things are on it", "take off the last one", "do I have a packing list" | lists of any name; the grocery list is the shopping list, a task list the to-do list, and with no name the checklist is meant |
 | "What's on my shopping list", "read me the to-do list", "what did I note yesterday" | what is still open on it; that day's notes |
 | "What did I just download", "was habe ich gerade heruntergeladen" | the newest file in your downloads and how old it is; he offers to open it |
 | "When does the next bus leave", "wann fährt der nächste Bus" | the departures of the nearest stop where buses call (asks Transitous for them) |
 | "Is night light on", "are the subtitles off", "is Bluetooth on" | he looks, and offers to switch on what is off |
+| "How are you", "good night", "thank you", "I'm bored", "sing me a song", "how old are you", "who made you" | small talk, answered at once by himself; a rule, a protocol or anything you taught him goes first |
+| "What's the capital of Canada", "what currency does Japan use", "is Sydney the capital of Australia" | 190 countries and the states and provinces of the USA, Canada, Germany, Austria and Australia, from a table of his own, without the internet |
+| "What time is it in Tokyo", "what's the time difference between London and Tokyo", "convert 9 am CST to EST", "what time is it in New York when it's 8 pm here", "what's the time in UTC" | other places' clocks, side by side with yours or with each other |
+| "Who sings Hotel California" | the artist, out of your own music library; a song that is not in it is looked up |
+| "What are the lyrics to Nightrider" | he offers to play it, with its words on |
 | "Tell me a joke", "give me a riddle", "tell me a fun fact" | one from a hand-picked list, none twice before all were told; "another one" brings the next; your guess, or "I give up", ends the riddle |
 | "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
+| "What day of the week is Halloween", "is the 24th of December a Thursday", "how long until midnight" | a feast is its next one; hours and minutes until a time |
 | "Half of 250", "add 19 percent to 250", "what percentage is 30 of 120", "the average of 4, 8 and 15", "5 feet 11 in centimetres", "is 97 prime" | everyday sums, worked out exactly instead of guessed by the model |
 | "When is Easter", "when does winter start", "when do the clocks change", "how many days does February have", "wann ist Muttertag" | the calendar's own days; moving feasts as they are kept in Germany |
 | "How long does it take to drive from Berlin to Munich", "how long is the drive to Hamburg" | the way by road and its time without traffic (asks OpenStreetMap and OSRM) |
@@ -2767,15 +2774,36 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
 - **Alarms.** "Wake me at 6:30 every weekday", "set an alarm for 7 on Saturday to call Max",
   "wake me tomorrow at quarter to 8 with playlist Morning", "weck mich jeden Werktag um halb sieben".
   A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht".
-  So may a date or your school days: "on January 3rd at 9", "on school days at 6:30". "Cancel my
-  alarm for tomorrow" leaves out that day alone, and "move my alarm to 8" moves the next one.
+  So may a date, a feast or your school days: "on January 3rd at 9", "on New Year's Day at 10", "on
+  school days at 6:30". "Make sure I'm up by six" and "don't let me sleep past seven" set one, "I need
+  to get up at ten" is offered. "Cancel my alarm for tomorrow" and "don't wake me tomorrow" leave out
+  that day alone, and "move my alarm to 8" moves the next one.
+- **Right after it.** What he has just set may be changed by a word: "make it eight", "no, at ten",
+  "an hour later", "make it Friday", "cancel it", "never mind". That goes for an alarm, a reminder, a
+  timer, an appointment and an order put off, for two minutes and until you speak of something else;
+  thanks end nothing. An hour without its half is the one nearer to the old one. "Undo that" brings back
+  a cancelled or moved alarm, reminder or appointment as it stood. By name it works at any time: "move
+  my reminder to call Max to five", "change the timer to fifteen minutes".
 - **What an order lacks.** "Set a timer", "wake me up tomorrow", "remind me to call Max", "send Max a
   message", "take a note": he asks for the one thing that is missing ("For how long, Sir?"), and
   your next words within twenty seconds complete the order, with his name or without. "Never mind",
   a question or another order ends it.
 - **Appointments you tell him of.** "I have a dentist appointment on Friday at three" is offered for
   your calendar and entered on your yes. "Move the training to Friday at half past four", "delete
-  the dentist appointment" and "add lunch with Max from one to half past two" read times in words.
+  the dentist appointment" and "add lunch with Max from one to half past two" read times in words, and
+  the day may stand apart from the hour ("at three with Dr Mueller on Friday"). "Add gym to my
+  calendar every Monday at six" is a series: every day, weekday, other week, month or year, at the
+  same hour in summer and winter; it goes as a whole when he deletes it. "Push my meeting back
+  by an hour" and "cancel my meeting with Lisa and reschedule it for Thursday" move one. Before he
+  deletes one he names it with its day and hour; when several could be meant he names them and asks
+  which, and he never empties a whole calendar.
+- **Your day, told.** "What's my schedule tomorrow", "am I free at four", "am I busy this weekend",
+  "what do I have between one and three pm", "when is my next meeting", "when is my dentist
+  appointment": from your calendar and the timetable together, in one sentence.
+- **An order for another day.** "Open Spotify tomorrow at eight", "on Friday at six play some jazz" is
+  carried out on that day and hour, also when he was started again in between. "Shut down the PC
+  tonight" lacks its hour: he asks for it instead of doing it now. "Every day at 7:30 open my calendar"
+  becomes a rule on the protocols' page.
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
   tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). A day without a time is at
   nine ("tomorrow", "the day after tomorrow", "next week on Friday", "this weekend"), "in the
@@ -2790,23 +2818,34 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
   What you say before it counts: "I have to call Max, remind me at five", "the pizza is in the
   oven, remind me in ten minutes", "I have a dentist appointment tomorrow at three, remind me an
   hour before" (or "the day before": at seven that evening). Dinner, a concert or a film "at
-  eight" is in the evening.
+  eight" is in the evening. "Remind me an hour before my dentist appointment" takes its time from the
+  calendar or the timetable, "a week before Max's birthday" and "two days before Christmas" ring at
+  nine that morning. "Tell me when it's five" is a reminder too.
 - **Recurring reminders.** "Every weekday at 7 remind me to take my vitamins", "remind me every
   Monday at 18:00 to put the bins out", "erinnere mich jeden Montag um 18 Uhr an die Mülltonne".
-  Every day, weekdays, weekends or named weekdays. "What are my recurring reminders" lists them;
+  Every day, weekdays, weekends, named weekdays, a day of the month ("every month on the 1st") or of
+  the year ("every year on March 3rd"). "What are my recurring reminders" lists them;
   "cancel the Monday reminder" or "cancel the vitamins reminder" ends one. The time is a local
   clock time, so it survives the clock change.
+- **Birthdays.** "Max's birthday is on March 3rd", "add my brother's birthday on April 20th", "it's my
+  mother's birthday today" are kept; "when is Max's birthday" and "whose birthdays are coming up" tell
+  them, and he notes one the evening before.
+- **Silence for a while.** "Don't talk for an hour", "be quiet until six" switches his voice off for
+  that long, and he writes instead.
 - **Habits.** "Log that I worked out", "I drank water", "did I work out today", "show my streaks",
   "how long is my reading streak", "ich habe trainiert". After three logs a habit has a usual
   time; if it is still missing then, one gentle line a day (never in a game, a call or Away Mode).
 - **Weather.** "What's the weather?", "will it rain tomorrow?", "how warm is it?", "how windy is it
   this weekend?", "do I need an umbrella?", "brauche ich morgen einen Regenschirm?" are answered
-  from the forecast in one sentence. "Will it rain in New York tomorrow?" takes that place's own
-  forecast and its own day; while the Earth is up it flies there instead.
+  from the forecast in one sentence, and so are "this week", "next week", a day by its date, the UV
+  index, fog, clouds, storms and "should I wear shorts tomorrow?". "Will it rain in New York tomorrow?"
+  takes that place's own forecast and its own day; while the Earth is up it flies there instead.
 - **School.** "Do I have school tomorrow?", "when does school start on Monday?", "when is school
   over?", "what lesson do I have now?", "what do I have next?", "when is my next exam?", "habe ich
   morgen Schule?" are answered from WebUntis's timetable in one sentence. A cancelled lesson does
   not count; after the last one "what do I have next?" tells the next entry of the calendar.
+- **What today holds.** "What do I have to do today?" tells what still stands there: your calendar,
+  school, reminders and the open items of your to-do list. With nothing there he offers to plan the day.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
   gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
   blocks still ahead into reminders.

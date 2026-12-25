@@ -87,6 +87,12 @@ pub fn addressed_to_sir(text: &str) -> String {
         .join(" ")
 }
 
+/// "The milk", "your dentist appointment", "Max's birthday": reminded of, not to.
+pub fn is_thing(what: &str) -> bool {
+    static THING: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:the|your|a|an|his|her|their|some|that|this|\w+['’]s)\s"));
+    THING.is_match(what)
+}
+
 // --------------------------------------------------------------------------- parsing ----
 
 pub(crate) fn number(word: &str) -> Option<f64> {
@@ -261,8 +267,54 @@ pub fn next_occurrence(mask: u8, tod: NaiveTime, now: DateTime<Local>) -> Option
     }).find(|dt| *dt > now)
 }
 
+/// On a day of every month (`month` 0) or of every year: both stand above the time of day in the
+/// same code, with no weekday below it.
+fn date_code(day: u32, month: u32, tod: NaiveTime) -> i64 {
+    repeat_code(0, tod) | (day as i64) << 20 | (month as i64) << 25
+}
+
+fn code_date(code: i64) -> (u32, u32) {
+    ((code >> 20 & 31) as u32, (code >> 25 & 15) as u32)
+}
+
+/// When a repeating reminder rings next.
+fn next_of(code: i64, now: DateTime<Local>) -> Option<DateTime<Local>> {
+    let ((day, month), tod) = (code_date(code), code_tod(code));
+    if day == 0 {
+        return next_occurrence(code as u8, tod, now);
+    }
+    let this_month = now.date_naive().with_day(1)?;
+    (0..=12)
+        .filter_map(|months| {
+            let first = this_month.checked_add_months(chrono::Months::new(months))?;
+            // (The 31st is a shorter month's last day, the 29th of February the 28th.)
+            let date = (0..4).find_map(|less| first.with_day(day - less))?;
+            (month == 0 || date.month() == month).then(|| local_at(date, tod)).flatten()
+        })
+        .find(|at| *at > now)
+}
+
+/// "Every weekday", "every month on the 1st", "every year on the 5th of March".
+pub fn repeats(code: i64) -> String {
+    match code_date(code) {
+        (0, _) => repeat_label(code as u8),
+        (day, 0) => format!("every month on the {}", crate::briefing::ordinal(day)),
+        (day, month) => format!("every year on the {} of {}", crate::briefing::ordinal(day), crate::pim::capitalise(crate::calc::MONTHS[month as usize - 1].0)),
+    }
+}
+
+/// What `repeat` asks for (a mask of weekdays, their names, "month" or "year"), with the day and
+/// the time `due` holds.
+pub fn code_of(repeat: &Value, due: DateTime<Local>) -> Option<i64> {
+    match repeat.as_str().map(str::trim) {
+        Some("year" | "yearly" | "annually" | "every year") => Some(date_code(due.day(), due.month(), due.time())),
+        Some("month" | "monthly" | "every month") => Some(date_code(due.day(), 0, due.time())),
+        _ => repeat.as_u64().map(|mask| mask as u8).or_else(|| days_mask(repeat.as_str()?)).filter(|mask| *mask != 0).map(|mask| repeat_code(mask, due.time())),
+    }
+}
+
 fn code_tod(code: i64) -> NaiveTime {
-    let mins = (code >> 8) as u32;
+    let mins = (code >> 8 & 0xfff) as u32;
     NaiveTime::from_hms_opt(mins / 60 % 24, mins % 60, 0).unwrap_or_default()
 }
 
@@ -323,6 +375,50 @@ pub fn parse_repeating(text: &str) -> Option<(u8, NaiveTime, String)> {
     Some((mask, tod, if message.is_empty() { "the thing you asked me to remind you about".into() } else { message }))
 }
 
+/// "Remind me every year on the 5th of March to buy flowers", "remind me on the 1st of every
+/// month to pay the rent": ("year" or "month", the first time, what).
+pub fn parse_dated(text: &str, now: DateTime<Local>) -> Option<(&'static str, DateTime<Local>, String)> {
+    static FIRST: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:on\s+)?(?:every|each)\s+(?P<day>first|\d{1,2}(?:st|nd|rd|th))\s+(?:day\s+)?of\s+the\s+month\b"));
+    static EACH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:of\s+)?(?:(?:every|each|jede[sn]?)\s+(?P<a>year|month|jahr|monat)|(?P<b>yearly|annually|monthly|jährlich|monatlich))\b"));
+    // It is the order's own beside its date or right after "remind me": "what I pay every month"
+    // is the task.
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)(?:^|\b(?:me|mich|reminder|erinnerung|please|bitte|jai)|\d(?:st|nd|rd|th|\.)?|\b(?:first|{}))[\s,]*$", crate::weather_history::MONTHS)));
+    static BEHIND: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"(?i)^[\s,]*(?:(?:on|at|am|um|the|der|den)\s+)*(?:\d|first|{})", crate::weather_history::MONTHS)));
+    let text = FIRST.replace(text, |c: &regex::Captures| format!("on the {} of every month", if c["day"].eq_ignore_ascii_case("first") { "1st" } else { &c["day"] }));
+    let c = EACH.captures(&text)?;
+    let (before, behind) = (&text[..c.get(0)?.start()], &text[c.get(0)?.end()..]);
+    if !BEFORE.is_match(before) && !BEHIND.is_match(behind) {
+        return None;
+    }
+    let each = if c.name("a").or(c.name("b"))?.as_str().to_lowercase().starts_with('m') { "month" } else { "year" };
+    // ("Every year on March 5th remind me to buy flowers": its date stands first.)
+    static AT_ITS_END: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^[\s,]*(?P<date>.+?)[\s,]+(?P<order>(?:please\s+)?remind\s+me\s.+|(?:bitte\s+)?erinnere?\s+mich\s.+)$"));
+    let said = match AT_ITS_END.captures(behind).filter(|_| before.trim().is_empty()) {
+        Some(c) => format!("{} {}", &c["order"], &c["date"]),
+        None => format!("{} {}", before.trim_end(), behind.trim_start()),
+    };
+    let (due, what) = parse_request(&said, now)?;
+    Some((each, due, what))
+}
+
+/// A question about his reminders: ("list" or "next", the day he asks about).
+pub fn asked(s: &str) -> Option<(&'static str, Option<String>)> {
+    static ASK: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:(?:(?:can you |could you |please )*(?:what are|what|whats|what is|which|when is|whens|list|show|read|check|see|tell me|give me|go through|lets go through|let me see|how many|do i (?:still )?have|have i got|did i (?:set|leave|make)(?: myself)?|are there|open|display)(?: me| us)?(?: out| up| about)?) )?(?:any |all |of |my |the |those |set |pending |upcoming |current |active |remaining )*(?:(?P<next>next )reminder|reminders)(?: (?:do i still have|do i have|did i set|have i set|have i got|are there|are|set|left|open|pending|up|coming up|coming|scheduled|there))*(?P<day>(?: (?:for|on|this|next|later|today|tomorrow|tonight|week|weekend|\w+day))+)?$|^(?:wie viele|welche|was sind|habe ich|gibt es) (?:meine )?(?:noch )?(?:offene |offenen )?erinnerungen(?: habe ich| gibt es| stehen an)?(?P<tag>(?: (?:für|am|heute|morgen|diese|nächste|woche|\w+tag|mittwoch))+)?$")
+    });
+    // ("Did I tell you to remind me of anything today?")
+    static OTHERWISE: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^(?:did i (?:tell|ask) you to remind me (?:of|about) (?:anything|something)|is there (?:anything|something) (?:(?:that )?i should be reminded (?:of|about)|(?:that )?you (?:should|need to|have to|were going to) remind me (?:of|about))|what (?:should|were|do) you (?:going to |have to |supposed to )?remind me (?:of|about)|woran sollst du mich erinnern)(?: (?P<day>today|tomorrow|tonight|this week|heute|morgen))?$")
+    });
+    if let Some(c) = OTHERWISE.captures(s.trim()) {
+        return Some(("list", c.name("day").and_then(|day| crate::integration_router::day_phrase(day.as_str()))));
+    }
+    // ("What are reminders for" asks about something else.)
+    let c = ASK.captures(s.trim()).filter(|_| ![" for", " on", " this", " für", " am"].iter().any(|open| s.trim().ends_with(open)))?;
+    let day = c.name("day").or(c.name("tag")).and_then(|day| crate::integration_router::day_phrase(day.as_str()));
+    Some((if c.name("next").is_some() { "next" } else { "list" }, day))
+}
+
 /// "what are my recurring reminders", "welche wiederkehrenden erinnerungen habe ich".
 pub fn asks_recurring(s: &str) -> bool {
     static ASK: LazyLock<Regex> = LazyLock::new(|| {
@@ -343,7 +439,7 @@ pub fn cancel_words(s: &str) -> Option<String> {
 }
 
 static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|ping me|(?:don'?t|don t|do not|never) let me forget|make sure (?:that )?i (?:don'?t|don t|do not) forget|set a reminder|set reminder|create a reminder|add a reminder|erinnere mich|erinner mich|erinnere|stell eine erinnerung|erstelle eine erinnerung)\b(?P<rest>.*)$")
+    re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|ping me|(?:don'?t|don t|do not|never) let me forget|make sure (?:that )?i (?:don'?t|don t|do not) forget|(?:set|create|add|make|put in|give me)(?: me)?(?: up)?(?: a| another| the)?(?: new)? reminder|erinnere mich|erinner mich|erinnere|stell eine erinnerung|erstelle eine erinnerung)\b(?P<rest>.*)$")
 });
 
 /// Whether the day at `at` is one of the task's: "the tickets for next week", "to pack for
@@ -520,6 +616,14 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
 fn clean_message(rest: &str, original: &str) -> String {
     let mut s = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     s = s.trim_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace()).to_string();
+    // ("Create a reminder for the laundry at 8 pm": for a thing.)
+    static FOR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:for|für)\s+(?:(?:my|the|a|an|our|die|den|das|meine?n?)\s|\p{L}{4,})"));
+    if ["for", "für", "on", "at", "to", "about"].contains(&s.as_str()) {
+        return String::new();
+    }
+    if FOR.is_match(&s) {
+        s = s.split_once(' ').map(|(_, thing)| thing.to_string()).unwrap_or(s);
+    }
 
     for _ in 0..3 {
         for prefix in ["to ", "that ", "about ", "of ", "an ", "daran, ", "daran ", "dass ", "zu ", "please ", "bitte ", "me to ", "mich an ", "mich "] {
@@ -602,7 +706,7 @@ pub fn of_remark(text: &str, now: DateTime<Local>) -> Option<String> {
     static REMARK: LazyLock<Regex> = LazyLock::new(|| {
         re(concat!(
             r"(?i)^(?:(?:jai|hey|okay|ok|oh|so|well|also)[,\s]+)*(?P<what>(?:i|i['’]ve|we|we['’]ve|my|our|the|there|there['’]?s|it|it['’]?s|ich|wir|mein|meine|der|die|das|es|[\w.-]+['’]?s\s+(?:birthday|wedding|party|anniversary|geburtstag|hochzeit|feier))\s.*?)(?P<mark>[,.;])?\s+",
-            r"(?P<so>(?:(?:so|and|then|please|can\s+you|could\s+you|also|und|dann|bitte|kannst\s+du)\s+)*)(?:remind\s+me|erinnere?\s+mich)(?:\s+(?:of|about)\s+(?:it|that|this)|\s+daran)?(?:\s+(?P<when>.+?))?[.!?\s]*$"
+            r"(?P<so>(?:(?:so|and|then|please|can\s+you|could\s+you|also|und|dann|bitte|kannst\s+du)\s+)*)(?:remind\s+me|(?:set|send|create|make)\s+(?:me\s+)?a\s+reminder|erinnere?\s+mich)(?:\s+(?:of|about|for)\s+(?:it|that|this)|\s+daran)?(?:\s+(?P<when>.+?))?[.!?\s]*$"
         ))
     });
     // ("My mom will remind me at five" is told, not asked.)
@@ -638,7 +742,7 @@ pub fn of_remark(text: &str, now: DateTime<Local>) -> Option<String> {
     if let Some(c) = BEFORE.captures(when) {
         // (What he told of has its own time, and the reminder is that much earlier.)
         let (event, timed) = crate::pim::parse_datetime(&crate::listening_lock::hours_in_figures(what), now.naive_local())?;
-        let event = if timed { crate::pim::in_the_evening(event, what) } else { event };
+        let event = if timed { crate::pim::in_the_evening(event, what, now.naive_local()) } else { event };
         let span = c["span"].trim().to_lowercase();
         let due = if matches!(span.as_str(), "the day" | "the evening" | "the night" | "am tag" | "am abend") {
             (event.date() - ChronoDuration::days(1)).and_hms_opt(19, 0, 0)?
@@ -660,6 +764,103 @@ pub fn of_remark(text: &str, now: DateTime<Local>) -> Option<String> {
     }
     let (_, more) = parse_when(when, now)?;
     more.trim().is_empty().then(|| format!("{lead} {when} {}", tail(what)))
+}
+
+/// "Remind me an hour before my dentist appointment", "remind me two days before Christmas to buy a
+/// present": the time hangs on something else. A day or an hour that is known sets the reminder at once,
+/// the rest is looked up in the calendar (`Pim::remind_before`).
+pub fn parse_before(text: &str, now: DateTime<Local>) -> Option<Value> {
+    static ASKED: LazyLock<[Regex; 2]> = LazyLock::new(|| {
+        const SPAN: &str = r"(?P<span>(?:the\s+)?(?:day|evening|night)|(?:an?|one|two|three|four|five|six|seven|ten|half\s+an|half\s+a|a\s+couple\s+of|\d+)\s+(?:minutes?|mins?|hours?|days?|weeks?)(?:\s+and\s+a\s+half)?)";
+        const DAVOR: &str = r"(?P<span>am\s+(?:tag|abend)|(?:(?:ein(?:e|en|er|em)?|zwei|drei|vier|fünf|zehn|\d+)\s+)?(?:halbe\s+)?(?:minuten?|(?:viertel)?stunden?|tage?|wochen?))";
+        [
+            re(&format!(r"(?i)^(?:jai[,\s]+)?(?:(?:please|can\s+you|could\s+you|would\s+you)\s+)*(?:(?:remind|alert|notify|warn)\s+me|let\s+me\s+know|(?:set|give|send)\s+(?:me\s+)?(?:a|another)\s+reminder)(?:\s+(?P<task>(?:to|about|of|that|my|the)\s+.+?))?(?:\s+for)?\s+{SPAN}\s+(?:before|ahead\s+of|prior\s+to)(?:\s+(?P<what>.+?))?(?:,?\s+(?P<then>(?:to|that)\s+.+?))?[.!?\s]*$")),
+            re(&format!(r"(?i)^(?:jai[,\s]+)?(?:bitte\s+)?erinnere?\s+mich\s+(?:bitte\s+)?{DAVOR}\s+vor\s+(?P<what>.+?)(?:,?\s+(?P<then>(?:daran|an|ans)\s+.+?))?[.!?\s]*$")),
+        ]
+    });
+    // ("Before the film starts": the film. "Before I leave" is no time anybody knows.)
+    static STARTS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s+(?:starts?|begins?|beginnt|anfängt|losgeht)$"));
+    static MINE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:my|the|our|an?|next|upcoming|meine[mnr]?|de[mnr]|die|das|einem|unsere[mnr]?|nächsten?)\s+)+"));
+    static CLAUSE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:i|we|he|she|they|you|it|leaves?|ends?|goes|gets?|comes?|arrives?|is|are|ich|wir|er|sie|es|ist)\b"));
+    static THAT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:about|of|to|that|daran|ans?)[\s,]+"));
+    static KIND: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:^|\s*)(?:appointment|event|meeting|termin)$"));
+    static WITH: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:appointment|event|meeting|termin)\s+(?:with|at|mit|bei|beim)\s+(?:the\s+|my\s+|dem\s+|der\s+)?"));
+    static BIRTHDAY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<who>.+?)(?:['’]s?|s)?\s+(?:birthday|geburtstag)$|^geburtstag\s+von\s+(?P<whose>.+)$"));
+    let c = ASKED.iter().find_map(|asked| asked.captures(text.trim()))?;
+    let told = |name: &str| c.name(name).map(|m| m.as_str().trim());
+    let what = STARTS.replace(told("what").unwrap_or(""), "").into_owned();
+    let (mut task, mut about) = (told("then").or(told("task")).map(|task| THAT.replace(task, "").into_owned()), MINE.replace(&what, "").trim().to_string());
+    // ("Remind me about the dentist an hour before it starts".)
+    if matches!(about.to_lowercase().as_str(), "" | "it" | "that" | "this" | "then" | "hand") {
+        about = MINE.replace(&task.take().filter(|_| told("task").is_some_and(|task| ["about ", "of ", "my ", "the "].iter().any(|of| task.to_lowercase().starts_with(of))))?, "").into_owned();
+    }
+    if CLAUSE.is_match(&about) {
+        return None;
+    }
+    let span = told("span")?.to_lowercase();
+    // ("The day before", "am Abend vor": the evening before.)
+    let minutes = if ["day", "evening", "night", "am tag", "am abend"].contains(&span.trim_start_matches("the ")) { None } else { Some(match crate::later::span_secs(&span) { Some(secs) => secs / 60, _ => (parse_when(&format!("in {span}"), now)?.0 - now).num_minutes() }) };
+    let today = now.date_naive();
+    let figures = crate::listening_lock::hours_in_figures(&about);
+    let words: Vec<&str> = figures.split_whitespace().collect();
+    // (A feast, one of the birthdays he was told, a date, an hour: whatever has a day already.)
+    let known = (today.year()..=today.year() + 1)
+        .filter_map(|year| crate::sums::feast(&about, year))
+        .find(|(_, date)| *date >= today)
+        .map(|(name, date)| (name.to_string(), date, None))
+        .or_else(|| {
+            let c = BIRTHDAY.captures(&about)?;
+            let who = c.name("who").or(c.name("whose"))?.as_str();
+            let (name, month, day, _) = crate::kit_notes::birthday_of(who).or_else(|| crate::kit_notes::birthday_of(&format!("your {who}")))?;
+            Some((format!("{name}'s birthday"), crate::kit_notes::next_birthday(today, month, day), None))
+        })
+        .or_else(|| {
+            let (.., at, timed) = crate::integration_router::when_span(&words, now.naive_local()).filter(|(from, to, ..)| *from == 0 && *to == words.len())?;
+            Some((about.clone(), at.date(), timed.then(|| at.time())))
+        });
+    let Some((name, date, hour)) = known else {
+        let day = crate::integration_router::day_phrase(&about);
+        let about = match crate::integration_router::when_span(&words, now.naive_local()) {
+            Some((from, to, ..)) => words[..from].iter().chain(&words[to..]).copied().collect::<Vec<_>>().join(" "),
+            None => about,
+        };
+        let about = KIND.replace(&WITH.replace(&about, ""), "").trim().to_string();
+        let mut args = json!({ "action": "before", "about": about });
+        if let Some(minutes) = minutes {
+            args["in_minutes"] = json!(minutes);
+        }
+        if let Some(day) = day {
+            args["day"] = json!(day);
+        }
+        if let Some(task) = task {
+            args["text"] = json!(task);
+        }
+        return Some(args);
+    };
+    let due = moment_before(date.and_time(hour.unwrap_or(NaiveTime::MIN)), hour.is_none(), minutes)?;
+    let due = Local.from_local_datetime(&due).earliest().filter(|due| *due > now)?;
+    let is = match (date - due.date_naive()).num_days() {
+        _ if hour.is_some() => String::new(),
+        1 => " is tomorrow".to_string(),
+        7 => " is in a week".to_string(),
+        days => format!(" is in {days} days"),
+    };
+    let mut args = json!({ "action": "set", "due_ms": due.timestamp_millis(), "text": task.clone().unwrap_or_else(|| format!("{name}{is}")) });
+    if task.is_none() {
+        args["of"] = json!(name);
+    }
+    Some(args)
+}
+
+/// The moment so many minutes before something, or on the evening before it (None). What takes a whole
+/// day has no hour: that many days before, at nine.
+pub fn moment_before(start: chrono::NaiveDateTime, whole_day: bool, minutes: Option<i64>) -> Option<chrono::NaiveDateTime> {
+    match minutes {
+        Some(minutes) if !whole_day => Some(start - ChronoDuration::minutes(minutes)),
+        Some(minutes) if minutes >= 24 * 60 => (start.date() - ChronoDuration::days(minutes / (24 * 60))).and_hms_opt(9, 0, 0),
+        Some(_) => None,
+        None => (start.date() - ChronoDuration::days(1)).and_hms_opt(19, 0, 0),
+    }
 }
 
 /// A full "remind me …" request: (when, what). None when it is not one or has no time.
@@ -690,6 +891,9 @@ struct Inner {
     alerts: broadcast::Sender<String>,
     widgets: Option<WidgetEngine>,
     next_id: Mutex<i64>,
+    /// What his last order cancelled or moved, as it was (and the words of those for when he is
+    /// back): "undo that" brings it back.
+    before: Mutex<(Vec<Reminder>, Vec<String>)>,
 }
 
 #[derive(Clone)]
@@ -730,7 +934,7 @@ impl ReminderStore {
         let (alerts, _) = broadcast::channel(16);
         let next = items.iter().map(|r| r.id).max().unwrap_or(0) + 1;
         Self {
-            inner: Arc::new(Inner { conn: conn.map(Mutex::new), items: RwLock::new(items), alerts, widgets, next_id: Mutex::new(next) }),
+            inner: Arc::new(Inner { conn: conn.map(Mutex::new), items: RwLock::new(items), alerts, widgets, next_id: Mutex::new(next), before: Mutex::default() }),
         }
     }
 
@@ -790,17 +994,18 @@ impl ReminderStore {
         self.sync_widget();
     }
 
-    /// A repeating reminder that has gone off waits for its next day.
-    fn reschedule(&self, id: i64, due_ms: i64) {
+    /// A repeating reminder that has gone off waits for its next day; one that is moved gets its
+    /// new days too.
+    fn reschedule(&self, id: i64, due_ms: i64, repeat: i64) {
         {
             let mut items = self.inner.items.write().unwrap_or_else(|e| e.into_inner());
             if let Some(r) = items.iter_mut().find(|r| r.id == id) {
-                r.due_ms = due_ms;
+                (r.due_ms, r.repeat) = (due_ms, repeat);
             }
             items.sort_by_key(|r| r.due_ms);
         }
         if let Some(conn) = &self.inner.conn {
-            let _ = conn.lock().unwrap_or_else(|e| e.into_inner()).execute("UPDATE reminders SET due_ms = ?1 WHERE id = ?2", params![due_ms, id]);
+            let _ = conn.lock().unwrap_or_else(|e| e.into_inner()).execute("UPDATE reminders SET due_ms = ?1, repeat = ?2 WHERE id = ?3", params![due_ms, repeat, id]);
         }
         self.sync_widget();
     }
@@ -815,11 +1020,24 @@ impl ReminderStore {
         move |text| if whole { plain(text).contains(&words) } else { part.chars().count() > 3 && text.to_lowercase().contains(&part) }
     }
 
+    /// The reminders a question is about: all of them, those of one `day`, or the "next".
+    pub fn asked_for(&self, args: &Value) -> Vec<Reminder> {
+        let mut items = self.list();
+        if let Some(day) = crate::tools::str_arg(args, &["day"]) {
+            let range = crate::pim::parse_range(Some(day), Local::now().date_naive());
+            items.retain(|r| (range.from..=range.to).contains(&r.due().date_naive()));
+        }
+        if args["action"] == "next" {
+            items.truncate(1);
+        }
+        items
+    }
+
     /// By id, "all", "last"/"next", or words of the text (or, for a repeating one, its days).
-    pub fn cancel(&self, target: &str) -> Vec<Reminder> {
+    fn meant(&self, target: &str) -> Vec<Reminder> {
         let items = self.list();
         let t = target.trim().to_lowercase();
-        let hits: Vec<Reminder> = if t == "all" || t == "alle" || t == "everything" {
+        if t == "all" || t == "alle" || t == "everything" {
             items
         } else if t == "next" || t == "first" {
             items.into_iter().take(1).collect()
@@ -838,12 +1056,46 @@ impl ReminderStore {
                 }
                 _ => by_text,
             }
-        };
-        let ids: Vec<i64> = hits.iter().map(|r| r.id).collect();
-        if !ids.is_empty() {
-            self.delete(&ids);
+        }
+    }
+
+    pub fn cancel(&self, target: &str) -> Vec<Reminder> {
+        let hits = self.meant(target);
+        if !hits.is_empty() {
+            self.delete(&hits.iter().map(|r| r.id).collect::<Vec<_>>());
+            *self.inner.before.lock().unwrap_or_else(|e| e.into_inner()) = (hits.clone(), Vec::new());
         }
         hits
+    }
+
+    /// "Move my reminder to call Max to five": the next one that is meant.
+    fn shift(&self, args: &Value, now: DateTime<Local>) -> Result<String, String> {
+        let target = crate::tools::str_arg(args, &["id", "text", "target"]).unwrap_or("next");
+        let r = self.meant(target).into_iter().next().ok_or_else(|| if self.list().is_empty() { "No reminder is pending.".to_string() } else { format!("No reminder matches '{target}'.") })?;
+        let due = if let Some(ms) = args["due_ms"].as_i64() {
+            Local.timestamp_millis_opt(ms).single()
+        } else if let Some(minutes) = args["by_minutes"].as_i64() {
+            Some(r.due() + ChronoDuration::minutes(minutes))
+        } else {
+            let at = crate::tools::str_arg(args, &["at", "when", "time"]).ok_or("reminders(move) needs 'at' or 'by_minutes'.")?;
+            crate::pim::moved(r.due().naive_local(), at, now.naive_local(), false).and_then(|at| Local.from_local_datetime(&at).earliest())
+        };
+        let due = due.ok_or("I could not understand the time.")?;
+        if due <= now {
+            return Ok("That time is over.\nSpoken: That time is already over, Sir.".into());
+        }
+        // (One that repeats keeps its days; one of a single day or date goes to the new one.)
+        let repeat = match (r.repeat, code_date(r.repeat)) {
+            (0, _) => 0,
+            (code, (0, _)) => repeat_code(if (code as u8).count_ones() == 1 { 1 << due.weekday().num_days_from_monday() } else { code as u8 }, due.time()),
+            (_, (_, month)) => date_code(due.day(), if month == 0 { 0 } else { due.month() }, due.time()),
+        };
+        let due = next_of(repeat, now).filter(|_| repeat != 0).unwrap_or(due);
+        let when = if repeat == 0 { spoken_when(due, now) } else { format!("{} at {}", repeats(repeat), due.format("%H:%M")) };
+        self.reschedule(r.id, due.timestamp_millis(), repeat);
+        *self.inner.before.lock().unwrap_or_else(|e| e.into_inner()) = (vec![r.clone()], Vec::new());
+        info!("[REMIND] #{} '{}' moved to {}", r.id, r.text, due.format("%Y-%m-%d %H:%M"));
+        Ok(format!("Reminder #{} moved to {when}: {}\nSpoken: Very good, Sir. I'll remind you {when} instead.", r.id, r.text))
     }
 
     /// Mirrors the pending reminders into the HUD's "Reminders" widget.
@@ -885,8 +1137,8 @@ impl ReminderStore {
                     let once: Vec<i64> = due.iter().filter(|r| r.repeat == 0).map(|r| r.id).collect();
                     store.delete(&once);
                     for r in &due {
-                        match next_occurrence(r.repeat as u8, code_tod(r.repeat), now).filter(|_| r.repeat != 0) {
-                            Some(next) => store.reschedule(r.id, next.timestamp_millis()),
+                        match next_of(r.repeat, now).filter(|_| r.repeat != 0) {
+                            Some(next) => store.reschedule(r.id, next.timestamp_millis(), r.repeat),
                             None if r.repeat != 0 => store.delete(&[r.id]),
                             None => {}
                         }
@@ -937,13 +1189,10 @@ impl ReminderStore {
                 } else {
                     parse_when(text, now).map(|(d, _)| d).ok_or("reminders(set) needs 'in_minutes' or 'at'.")?
                 };
-                // "repeat": the days (a bit mask or words); it goes off at `due`'s time of day on those days.
-                let mask = args.get("repeat").and_then(|v| v.as_u64().map(|n| n as u8).or_else(|| days_mask(v.as_str()?)));
-                if let Some(mask) = mask.filter(|m| *m != 0) {
-                    let code = repeat_code(mask, due.time());
-                    let first = next_occurrence(mask, due.time(), now).unwrap_or(due);
-                    let r = self.add_repeating(text, first, code);
-                    return Ok(format!("Reminder #{} set {} at {}: {}", r.id, repeat_label(mask), due.format("%H:%M"), r.text));
+                // "repeat": it goes off at `due`'s time of day on those days, or on its date.
+                if let Some(code) = code_of(&args["repeat"], due) {
+                    let r = self.add_repeating(text, next_of(code, now).unwrap_or(due), code);
+                    return Ok(format!("Reminder #{} set {} at {}: {}", r.id, repeats(code), due.format("%H:%M"), r.text));
                 }
                 let r = self.add(text, due);
                 Ok(format!("Reminder #{} set {} (in {}): {}", r.id, spoken_when(due, now), spoken_in(due, now), r.text))
@@ -955,12 +1204,12 @@ impl ReminderStore {
                 Ok(format!("Reminder set for when you are back: {text}"))
             }
             "recurring" => {
-                let items: Vec<String> = self.list().iter().filter(|r| r.repeat != 0).map(|r| format!("#{} {} at {}: {}", r.id, repeat_label(r.repeat as u8), code_tod(r.repeat).format("%H:%M"), r.text)).collect();
+                let items: Vec<String> = self.list().iter().filter(|r| r.repeat != 0).map(|r| format!("#{} {} at {}: {}", r.id, repeats(r.repeat), code_tod(r.repeat).format("%H:%M"), r.text)).collect();
                 if items.is_empty() { Ok("No recurring reminders.".into()) } else { Ok(items.join("\n")) }
             }
-            "list" | "show" => {
-                let items = self.list();
-                let back = back_list();
+            "list" | "show" | "next" => {
+                let items = self.asked_for(args);
+                let back = if args.get("day").is_some() || action == "next" { Vec::new() } else { back_list() };
                 if items.is_empty() && back.is_empty() {
                     return Ok("No reminders are pending.".into());
                 }
@@ -968,11 +1217,28 @@ impl ReminderStore {
                     .iter()
                     .map(|r| match r.repeat {
                         0 => format!("#{} {} (in {}): {}", r.id, spoken_when(r.due(), now), spoken_in(r.due(), now), r.text),
-                        c => format!("#{} {} at {}: {}", r.id, repeat_label(c as u8), code_tod(c).format("%H:%M"), r.text),
+                        c => format!("#{} {} at {}: {}", r.id, repeats(c), code_tod(c).format("%H:%M"), r.text),
                     })
                     .chain(back.iter().map(|(_, text)| format!("When you are back: {text}")))
                     .collect::<Vec<_>>()
                     .join("\n"))
+            }
+            "move" | "change" | "reschedule" => self.shift(args, now),
+            // ("Undo that": what he cancelled or moved last, as it was.)
+            "bring_back" => {
+                let (before, back) = std::mem::take(&mut *self.inner.before.lock().unwrap_or_else(|e| e.into_inner()));
+                for text in &back {
+                    crate::kit::put(BACK_KIND, &crate::kit::stamp(), &json!({ "text": text }))?;
+                }
+                for r in &before {
+                    if self.list().iter().any(|is| is.id == r.id) {
+                        self.reschedule(r.id, r.due_ms, r.repeat);
+                    } else {
+                        self.add_repeating(&r.text, r.due(), r.repeat);
+                    }
+                }
+                let texts: Vec<&str> = before.iter().map(|r| &r.text).chain(&back).map(String::as_str).collect();
+                if texts.is_empty() { Err("No reminder to bring back.".into()) } else { Ok(format!("Back: {}", texts.join("; "))) }
             }
             "cancel" | "delete" | "remove" => {
                 let target = crate::tools::str_arg(args, &["id", "text", "target"]).unwrap_or("next");
@@ -983,6 +1249,7 @@ impl ReminderStore {
                 for (key, text) in back_list() {
                     if matches!(words.as_str(), "all" | "alle" | "everything") || (words != "next" && !words.chars().all(|c| c.is_ascii_digit() || c == '#') && named(&text)) {
                         crate::kit::remove(BACK_KIND, &key);
+                        self.inner.before.lock().unwrap_or_else(|e| e.into_inner()).1.push(text.clone());
                         removed.push(text);
                     }
                 }
@@ -992,7 +1259,7 @@ impl ReminderStore {
                     Ok(format!("Cancelled {} reminder(s): {}", removed.len(), removed.join("; ")))
                 }
             }
-            other => Err(format!("Unknown reminders action '{other}' (set, when_back, list, cancel).")),
+            other => Err(format!("Unknown reminders action '{other}' (set, when_back, list, move, cancel).")),
         }
     }
 }
@@ -1000,14 +1267,16 @@ impl ReminderStore {
 pub fn tool_definition() -> Value {
     json!({"type": "function", "function": {
         "name": "reminders",
-        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'; add repeat 'weekdays' / 'monday' / 'every day' for a recurring one), recurring (list those), when_back (text: said when Sir is back at the PC), list, or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
+        "description": "Reminders for Sir: action set (text + in_minutes, or at 'HH:MM' / 'tomorrow 9:00'; add repeat 'weekdays' / 'monday' / 'every day' / 'month' / 'year' for a recurring one), before (about: an appointment of his, in_minutes: how long before it), recurring (list those), when_back (text: said when Sir is back at the PC), list, next, move (id or words of the text, and at: the new time), or cancel (id, words of the text, 'next' or 'all'). JAI announces them when due.",
         "parameters": {"type": "object", "properties": {
-            "action": {"type": "string", "enum": ["set", "when_back", "list", "recurring", "cancel"]},
+            "action": {"type": "string", "enum": ["set", "before", "when_back", "list", "next", "recurring", "move", "cancel"]},
+            "day": {"type": "string", "description": "With list: today, tomorrow, this week, a weekday"},
             "text": {"type": "string", "description": "What to remind Sir of"},
             "in_minutes": {"type": "number"},
+            "about": {"type": "string", "description": "With before: the appointment, empty for the next one"},
             "at": {"type": "string", "description": "e.g. 18:30, 6 pm, tomorrow 9:00"},
             "id": {"type": "string"},
-            "repeat": {"type": "string", "description": "days it repeats on, e.g. weekdays, monday, every day"}
+            "repeat": {"type": "string", "description": "days it repeats on, e.g. weekdays, monday, every day; month or year for the same date"}
         }, "required": ["action"]}
     }})
 }
@@ -1018,6 +1287,36 @@ mod tests {
 
     fn at(h: u32, m: u32) -> DateTime<Local> {
         Local.with_ymd_and_hms(2026, 10, 21, h, m, 0).unwrap()
+    }
+
+    #[test]
+    fn a_reminder_before_something_takes_its_time_from_it() {
+        let now = at(10, 0);
+        let read = |said: &str| parse_before(said, now);
+        for (said, about, minutes) in [
+            ("Remind me an hour before my dentist appointment", "dentist", Some(60)),
+            ("remind me about my meeting with Max 10 minutes before it starts", "Max", Some(10)),
+            ("set a reminder half an hour before the next meeting", "", Some(30)),
+            ("Remind me the day before my flight", "flight", None),
+            ("Notify me an hour before my dentist appointment", "dentist", Some(60)),
+            ("let me know ten minutes before my meeting", "", Some(10)),
+            ("remind me an hour before school starts", "school", Some(60)),
+            ("Erinnere mich eine Stunde vor meinem Zahnarzttermin", "Zahnarzt", Some(60)),
+        ] {
+            let args = read(said).unwrap_or_else(|| panic!("{said}"));
+            assert_eq!((args["action"].as_str(), args["about"].as_str(), args["in_minutes"].as_i64()), (Some("before"), Some(about), minutes), "{said}: {args}");
+        }
+        let args = read("Remind me to take the papers 30 minutes before my dentist appointment tomorrow").unwrap();
+        assert_eq!((args["text"].as_str(), args["about"].as_str(), args["day"].as_str()), (Some("take the papers"), Some("dentist"), Some("tomorrow")), "{args}");
+        let when = |d: u32, h: u32, m: u32| Local.with_ymd_and_hms(2026, 12, d, h, m, 0).unwrap().timestamp_millis();
+        let args = read("Remind me two days before Christmas to buy a present").unwrap();
+        assert_eq!((args["action"].as_str(), args["text"].as_str(), args["due_ms"].as_i64()), (Some("set"), Some("buy a present"), Some(when(23, 9, 0))), "{args}");
+        let args = read("remind me the evening before Christmas").unwrap();
+        assert_eq!((args["text"].as_str(), args["due_ms"].as_i64()), (Some("Christmas is tomorrow"), Some(when(24, 19, 0))), "{args}");
+        assert_eq!(read("remind me ten minutes before 5 pm").unwrap()["due_ms"].as_i64(), Some(at(16, 50).timestamp_millis()));
+        for other in ["remind me before I leave", "remind me ten minutes before the film ends", "remind me an hour before I have to go", "remind me in an hour to call Max", "remind me to call Max before the film"] {
+            assert_eq!(read(other), None, "{other}");
+        }
     }
 
     #[test]
@@ -1183,6 +1482,48 @@ mod tests {
     }
 
     #[test]
+    fn a_reminder_of_every_month_or_year_and_questions_about_them() {
+        let now = Local.with_ymd_and_hms(2026, 12, 25, 10, 30, 0).unwrap();
+        let dated = |text: &str| parse_dated(text, now).map(|(each, due, what)| (each, due.format("%Y-%m-%d %H:%M").to_string(), what));
+        for (said, each, due, what) in [
+            ("remind me every year on the 5th of March to buy flowers", "year", "2027-03-05 09:00", "buy flowers"),
+            ("Remind me every month on the 1st to pay the rent", "month", "2027-01-01 09:00", "pay the rent"),
+            ("remind me to pay the rent on the 1st of every month at 8 pm", "month", "2027-01-01 20:00", "pay the rent"),
+            ("remind me every first of the month to read the meter", "month", "2027-01-01 09:00", "read the meter"),
+            ("Every year on March 5th remind me to buy flowers", "year", "2027-03-05 09:00", "buy flowers"),
+        ] {
+            assert_eq!(dated(said), Some((each, due.to_string(), what.to_string())), "{said}");
+        }
+        for other in ["remind me tomorrow to check what I pay every month", "remind me every day at 9 to stretch", "remind me tomorrow at 5 to cancel the yearly subscription"] {
+            assert_eq!(dated(other), None, "{other}");
+        }
+        let next = |code: i64| next_of(code, now).unwrap().format("%Y-%m-%d %H:%M").to_string();
+        let nine = NaiveTime::from_hms_opt(9, 0, 0).unwrap();
+        assert_eq!((next(date_code(31, 0, nine)), next(date_code(25, 12, nine)), next(date_code(29, 2, nine))), ("2026-12-31 09:00".into(), "2027-12-25 09:00".into(), "2027-02-28 09:00".into()));
+        assert_eq!((code_tod(date_code(29, 12, nine)), repeats(date_code(5, 3, nine)), repeats(date_code(1, 0, nine)), repeats(repeat_code(31, nine))), (nine, "every year on the 5th of March".to_string(), "every month on the 1st".to_string(), "every weekday".to_string()));
+        let store = ReminderStore::in_memory();
+        store.tool(&json!({"action": "set", "text": "pay the rent", "at": "9:00", "repeat": "month"})).unwrap();
+        assert_ne!(code_date(store.list()[0].repeat).0, 0);
+        for (said, what, day) in [
+            ("whats my next reminder", "next", None),
+            ("how many reminders do i have", "list", None),
+            ("show pending reminders", "list", None),
+            ("what reminders do i have for tomorrow", "list", Some("tomorrow")),
+            ("do i have any reminders today", "list", Some("today")),
+            ("what reminders did i set", "list", None),
+            ("my reminders", "list", None),
+        ] {
+            assert_eq!(asked(said), Some((what, day.map(str::to_string))), "{said}");
+        }
+        for other in ["set a reminder", "delete all my reminders", "reminder", "what are reminders for", "remind me tomorrow"] {
+            assert_eq!(asked(other), None, "{other}");
+        }
+        assert!(is_thing("the milk") && is_thing("Max's birthday") && !is_thing("call Max"));
+        assert_eq!(parse_request("create a reminder for the laundry at 8 pm", now).map(|(_, what)| what).as_deref(), Some("the laundry"));
+        assert_eq!(parse_request("don't let me forget the milk at 6 pm", now).map(|(_, what)| what).as_deref(), Some("the milk"));
+    }
+
+    #[test]
     fn repeating_requests_in_both_orders_and_both_languages() {
         let (mask, tod, what) = parse_repeating("Every weekday at 7 remind me to take my vitamins").unwrap();
         assert_eq!((mask, tod, what.as_str()), (31, NaiveTime::from_hms_opt(7, 0, 0).unwrap(), "take my vitamins"));
@@ -1277,12 +1618,43 @@ mod tests {
         assert!(rec.contains("every weekday at 07:00: take my vitamins") && rec.contains("every Monday at 18:00") && !rec.contains("dentist"), "{rec}");
         // Going off moves it on, it does not delete it.
         let bins = list.iter().find(|r| r.text.contains("bins")).unwrap().clone();
-        store.reschedule(bins.id, bins.due_ms + 7 * 86_400_000);
+        store.reschedule(bins.id, bins.due_ms + 7 * 86_400_000, bins.repeat);
         assert_eq!(store.list().len(), 3);
         assert!(store.cancel("monday").iter().all(|r| r.text.contains("bins")), "by its day");
         assert_eq!(store.cancel("vitamins").len(), 1);
         assert_eq!(store.cancel("dentist").len(), 1);
         assert!(store.list().is_empty());
+    }
+
+    #[test]
+    fn a_reminder_is_moved_and_brought_back() {
+        let _kit = crate::kit::test_lock();
+        let store = ReminderStore::in_memory();
+        let nine = (Local::now().date_naive() + ChronoDuration::days(1)).and_hms_opt(9, 0, 0).unwrap();
+        let at = |h, days| nine.date().and_hms_opt(h, 0, 0).unwrap() + ChronoDuration::days(days);
+        let call = store.add("call Max", Local.from_local_datetime(&nine).earliest().unwrap());
+        let due = |id: i64| store.list().into_iter().find(|r| r.id == id).map(|r| r.due().naive_local());
+        let told = store.tool(&json!({"action": "move", "id": "call max", "at": "at 10:00"})).unwrap();
+        assert!(told.starts_with(&format!("Reminder #{} moved to tomorrow at 10:00: call Max", call.id)) && told.ends_with("Spoken: Very good, Sir. I'll remind you tomorrow at 10:00 instead."), "{told}");
+        store.tool(&json!({"action": "move", "id": "next", "by_minutes": 120})).unwrap();
+        assert_eq!(due(call.id), Some(at(12, 0)));
+        store.tool(&json!({"action": "bring_back"})).unwrap();
+        assert_eq!(due(call.id), Some(at(10, 0)), "as it was before the last order");
+        assert!(store.tool(&json!({"action": "bring_back"})).is_err());
+        assert!(store.tool(&json!({"action": "move", "id": "next", "by_minutes": -100_000})).unwrap().contains("already over"));
+        assert!(store.tool(&json!({"action": "move", "id": "the plants", "at": "at 10:00"})).is_err());
+        // One that repeats: its hour, or its one day.
+        store.tool(&json!({"action": "set", "text": "take my vitamins", "at": "07:00", "repeat": "weekdays"})).unwrap();
+        let told = store.tool(&json!({"action": "move", "id": "vitamins", "at": "at 8:00"})).unwrap();
+        assert!(told.contains("every weekday at 08:00"), "{told}");
+        store.tool(&json!({"action": "set", "text": "put the bins out", "at": "18:00", "repeat": "monday"})).unwrap();
+        assert!(store.tool(&json!({"action": "move", "id": "bins", "at": "Tuesday"})).unwrap().contains("every Tuesday at 18:00"));
+        // Cancelled by mistake.
+        assert_eq!(store.cancel("all").len(), 3);
+        store.tool(&json!({"action": "bring_back"})).unwrap();
+        let mut back: Vec<_> = store.list().into_iter().map(|r| (r.text, r.repeat != 0)).collect();
+        back.sort();
+        assert_eq!(back, [("call Max".to_string(), false), ("put the bins out".to_string(), true), ("take my vitamins".to_string(), true)]);
     }
 
     #[test]

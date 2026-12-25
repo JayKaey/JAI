@@ -2690,8 +2690,9 @@ impl Jai {
             self.speak_standalone(&line, true, Trigger::Input(source));
             return;
         }
-        // "Hold on": he falls silent and listens. ("Go on" has him finish: `intents::resumes_speech`.)
-        if !quiet && brain.is_none() && crate::stop_activity::told_to_wait(&text) {
+        // "Hold on": he falls silent and listens. ("Go on" has him finish: `intents::resumes_speech`.
+        // While he announces the shutdown it stops that: `power_dialogue`.)
+        if !quiet && brain.is_none() && !self.inner.brain.power_announced() && crate::stop_activity::told_to_wait(&text) {
             self.interrupt("told to wait");
             return self.wake_listening("Told to wait");
         }

@@ -1297,6 +1297,8 @@ fn everyday() -> Vec<Way> {
         shape("update yourself", &["update", "do an update", "get (?:an|your(?: new| newest| latest)?) update", "mach ein update"]),
         shape("how long is left on the timer", &["how (?:fast|far|long)(?: is)? (?:the|my) (?:timer|countdown)", "wie (?:weit|lange) (?:ist|geht|läuft) (?:der|mein) (?:timer|countdown)(?: noch)?"]),
         shape("activate party lyrics", &["(?:start|begin|activate|launch|starte|beginne|aktiviere) (?:the|our|my|die|unsere|meine) party", "get (?:the|this|our) party (?:started|going|rolling)", "let the party (?:begin|start)"]),
+        // ("Don't let me sleep past seven", "make sure I'm up by six".)
+        shape("wake me up at {text}", &[r"(?:don'?t|do not|don t) let me (?:over)?sleep (?:past|longer than|beyond|in past|after) (?P<text>.+)", r"make sure (?:that )?(?:i'?m|i m|i am|i get|i wake|i'?ll be) up (?:at|by|before) (?P<text>.+)", r"lass mich nicht länger als (?P<text>.+) schlafen"]),
         // ------------------------------------------------------------------ the volume ----
         shape(
             "set the volume to {n} percent",
@@ -1317,7 +1319,19 @@ fn everyday() -> Vec<Way> {
                 r"(?:a bit |a little |etwas |ein bisschen |much |way |viel )?(?:louder|lauter|more volume|mehr lautstärke)",
                 r"(?:its|it is|thats|that is|this is|das ist|es ist) (?:way |far |much |a bit |a little |viel |etwas |ein bisschen )?(?:too (?:quiet|low|soft)|zu leise)",
                 r"i (?:cant|can not|cannot|can barely|can hardly) hear (?:it|that|this|the music|anything|a thing)(?: properly| well| at all)?",
+                r"(?:increase|raise|boost|turn up|crank up|pump up)(?: up)? (?:the |my )?(?:speakers?|systems?|pcs?|computers?|headphones?|headset) (?:volume|sound|audio)(?: level)?(?: a bit| a little)*",
+                r"(?:increase|raise|boost|turn up|crank up|pump up) (?:the |my )?(?:volume|sound|audio)(?: level)? (?:of|on|for|from|in) (?:the |my )?(?:speakers?|system|pc|computer|headphones?|headset)(?: up)?",
+                r"(?:turn|put|crank)(?: the| my)? (?:speakers?|headphones?|headset|pc|computer) (?:up|louder)(?: a bit| a little)*",
+                r"(?:(?:speakers?|system|pc|computer) )?(?:volume|sound) (?:increase|up|higher|louder)",
             ],
+        ),
+        shape(
+            "turn the music up",
+            &[r"(?:increase|raise|boost|turn up|crank up) (?:the |my )?(?:volume|sound) (?:of|on|for) (?:the |my |this )?(?:current )?(?:music|song|track)(?: up)?", r"(?:increase|raise|boost) (?:the |my )?music(?: volume)?", r"music volume (?:up|higher|increase)"],
+        ),
+        shape(
+            "turn the music down",
+            &[r"(?:decrease|lower|reduce|turn down|cut down|bring down) (?:the |my )?(?:volume|sound) (?:of|on|for) (?:the |my |this )?(?:current )?(?:music|song|track)(?: down)?", r"(?:decrease|lower|reduce) (?:the |my )?music(?: volume)?", r"music volume (?:down|lower|decrease)"],
         ),
         shape(
             "volume down",
@@ -1328,6 +1342,9 @@ fn everyday() -> Vec<Way> {
                 r"(?:volume|sound|audio|lautstärke|ton) (?:down|lower|quieter|runter|niedriger|leiser)(?: a bit| a little| etwas| ein bisschen)*",
                 r"(?:a bit |a little |etwas |ein bisschen |much |way |viel )?(?:quieter|leiser|less volume|weniger lautstärke|not so loud|nicht so laut)",
                 r"(?:its|it is|thats|that is|this is|das ist|es ist) (?:way |far |much |a bit |a little |viel |etwas |ein bisschen )?(?:too loud|zu laut)(?: turn (?:it|the volume) down)?",
+                r"(?:decrease|lower|reduce|drop|cut down|slow down|turn down|bring down|tone down)(?: down)? (?:the |my )?(?:(?:speakers?|systems?|pcs?|computers?|headphones?|headset) )?(?:volume|sound|audio)(?: level)?(?: (?:of|on|for|from|in) (?:the |my )?(?:speakers?|system|pc|computer|headphones?|headset))?(?: a bit| a little)*",
+                r"(?:turn|put|bring)(?: the| my)? (?:speakers?|headphones?|headset|pc|computer) (?:down|quieter|lower)(?: a bit| a little)*",
+                r"(?:(?:speakers?|system|pc|computer) )?(?:volume|sound) (?:decrease|down|lower|quieter)",
             ],
         ),
         shape(
@@ -1338,6 +1355,19 @@ fn everyday() -> Vec<Way> {
                 r"(?:turn|switch|schalte|schalt|mach)(?: the| my| den| die| all)? (?:sound|audio|volume|speakers|ton|lautsprecher) (?:off|aus|stumm|mute)",
                 r"(?:stell|stelle|schalte|schalt|mach)(?: den ton| die lautstärke| alles)? stumm",
                 r"(?:no sound|kein ton|ton aus|make it silent|go silent)",
+                r"(?:mute|silence)(?: the| my| all| all the)? (?:(?:pc|computer|system) )?(?:speakers?|sounds?|volume|audio)(?: (?:on|of|for) (?:the |my )?(?:speakers?|pc|computer|system))?",
+                r"(?:turn|switch|put|set)(?: the| my| all| all the)? (?:(?:pc|computer|system) )?(?:speakers?|sounds?|volume|audio) (?:off|(?:on|to) (?:mute|silent))",
+                r"(?:turn|switch) off(?: the| my| all| all the)? (?:(?:pc|computer|system) )?(?:speakers?|sounds?|volume|audio)",
+                r"set (?:the |my )?(?:pc|computer) (?:to|on) (?:mute|silent)",
+            ],
+        ),
+        shape(
+            "unmute",
+            &[
+                r"unmute(?: the| my)? (?:speakers?|sounds?|volume|audio|pc|computer|system|headphones?)",
+                r"(?:turn|switch|put)(?: the| my)? (?:(?:pc|computer|system) )?(?:speakers?|sounds?|volume|audio)(?: back)? on(?: again)?",
+                r"(?:turn|switch)(?: back)? on(?: the| my)? (?:(?:pc|computer|system) )?(?:speakers?|sounds?|volume|audio)(?: again)?",
+                r"(?:schalte|schalt|mach)(?: den| die| meine)? (?:lautsprecher|ton) (?:wieder )?(?:an|ein)",
             ],
         ),
         // ------------------------------------------------------------------- the music ----
@@ -1401,7 +1431,21 @@ fn everyday() -> Vec<Way> {
             "what time is it",
             &[
                 r"(?:whats|what is|tell me|do you have|do you know|got|give me|sag mir|weißt du|hast du) (?:the )?(?:time|current time|uhrzeit|zeit)(?: is it| right now| now| it is| ist es| gerade)*",
-                r"(?:how late is it|wie spät ist es|wie viel uhr ist es|wieviel uhr ist es|wie spät haben wir|wie viel uhr haben wir|wie spät|what time do we have|have you got the time|can you tell me the time|current time|time check|uhrzeit)",
+                r"(?:how late is it|wie spät ist es|wie viel uhr ist es|wieviel uhr ist es|wie spät haben wir|wie viel uhr haben wir|wie spät|what time do we have|have you got the time|can you tell me the time|(?:the )?current time|the time(?: right now)?|time check|uhrzeit)",
+                r"(?:tell me|say|give me|show me|check|display|let me know|i need to know|do you know|update me on) (?:the |what )?(?:current |exact |right |local )?time(?: it is| is it)?(?: now| right now| today)*",
+            ],
+        )
+        .asks(),
+        shape(
+            "whats the date",
+            &[
+                r"(?:tell me|say|give me|show me|check|display|let me know|i need to know|do you know)(?: whats| what is)? (?:the |todays )?(?:current |exact |full )?date(?: today| now)*",
+                r"(?:(?:tell me|say|show me|let me know|i need to know|do you know) )?(?:what|which) (?:(?:the )?(?:date|day) (?:it is|is today|is it today|today is|is it)|the (?:date|day) is)(?: today| now)*",
+                r"(?:whats|what is) (?:the |todays )?(?:current )?(?:date|day)(?:(?: and| the| month| day| date| year| week)+)?(?: today| now)*",
+                r"today is (?:what|which) (?:date|day)",
+                r"(?:what|which) (?:date|day)(?: of the (?:month|week))? (?:do we have|have we got|are we on|is it)(?: today| now)*",
+                r"(?:sag mir|weißt du|nenn mir) (?:bitte )?(?:das |welches )?(?:heutige |aktuelle )?datum(?: wir haben| ist)?(?: heute)?",
+                r"(?:welchen|den wievielten|welchen wochentag) (?:tag )?haben wir(?: heute)?",
             ],
         )
         .asks(),
@@ -2505,7 +2549,11 @@ mod tests {
             } else {
                 "tom"
             };
-            let text = if way.canon.starts_with("explain ") { "the sleep timer" } else { "the test" };
+            let text = match way.canon {
+                "explain {text}" => "the sleep timer",
+                "wake me up at {text}" => "seven",
+                _ => "the test",
+            };
             let wording = way.canon.replace("{n}", "2").replace("{span}", "20 minutes").replace("{text}", text).replace("{name}", name).replace("{app}", "discord").replace("{then}", "mute the music").replace("{place}", "top").replace("{lang}", "german");
             if crate::brain::fast_as_said(&wording).is_none() && !unread.contains(&wording) {
                 unread.push(wording);
@@ -2557,6 +2605,8 @@ mod tests {
         for (said, wording) in [
             ("could you kill that sleep timer", "cancel the sleep timer"),
             ("i dont need the sleep timer anymore", "cancel the sleep timer"),
+            ("dont let me sleep past seven", "wake me up at seven"),
+            ("make sure i m up by six", "wake me up at six"),
             ("schlaftimer aus", "cancel the sleep timer"),
             ("is my sleep timer still running", "how long is left on the sleep timer"),
             ("How far is my timer?", "how long is left on the timer"),
@@ -2589,6 +2639,18 @@ mod tests {
             ("give me the gist of this", "summarise this"),
             ("could you turn the volume up a bit", "volume up"),
             ("its too loud", "volume down"),
+            ("raise the speaker volume", "volume up"),
+            ("turn my speakers up", "volume up"),
+            ("reduce the volume on my headphones", "volume down"),
+            ("cut down the volume", "volume down"),
+            ("lower the volume of the music", "turn the music down"),
+            ("turn off the speakers", "mute"),
+            ("silence the sounds", "mute"),
+            ("switch the speakers back on", "unmute"),
+            ("tell me the current time", "what time is it"),
+            ("tell me what day it is", "whats the date"),
+            ("today is what date", "whats the date"),
+            ("welchen tag haben wir heute", "whats the date"),
             ("skip this song", "next song"),
             ("remind me in 10 minutes", "set a timer for 10 minutes"),
             ("fire up Spotify", "open spotify"),
@@ -2831,7 +2893,7 @@ mod tests {
         ] {
             assert_eq!(tool(said), name, "{said}");
         }
-        assert_eq!(route("What's planned for tomorrow?").map(|(_, args)| args), Some(serde_json::json!({"date_or_range": "tomorrow"})));
+        assert_eq!(route("What's planned for tomorrow?").map(|(_, args)| args), Some(serde_json::json!({"ask": "plans", "date_or_range": "tomorrow"})));
         for said in ["How full is that glass?", "Show me the camera I should buy.", "What's planned for the new season of that show?"] {
             assert_eq!(route(said), None, "{said}");
         }

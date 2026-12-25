@@ -210,7 +210,7 @@ static CALLS_OFF: LazyLock<Regex> = LazyLock::new(|| {
 fn calls_off(text: &str) -> bool {
     const STOP: &[&str] = &["stop", "stop it", "stop that", "stopp", "halt", "wait", "warte"];
     let s = bare(text);
-    NO.contains(&s.as_str()) || STOP.contains(&s.as_str()) || CALLS_OFF.is_match(&s)
+    NO.contains(&s.as_str()) || STOP.contains(&s.as_str()) || CALLS_OFF.is_match(&s) || crate::stop_activity::told_to_wait(&s)
 }
 
 /// "Cancel the shutdown", said while nothing is asked: what is planned is called off (`later`).
@@ -305,7 +305,8 @@ pub fn power_request(text: &str) -> Option<PowerAction> {
     }
     // ("Lock my PC when I leave the room" is a rule for later, not for now; nor is "shut down my
     // PC when the download is done".)
-    (crate::later::once(text).is_none() && crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_none()).then_some(action)
+    // (Nor "tonight" or "every evening", which he asks the hour of.)
+    (crate::later::once(text).is_none() && crate::kit_notes::parse_rule(&crate::intents::normalize_phrase(text)).is_none() && crate::later::hourless(text).is_none()).then_some(action)
 }
 
 /// The power action Sir asks for, and, if he names a time ("shut down my PC in half an hour",
@@ -575,6 +576,7 @@ mod tests {
             ("Ok play some music", Answer::Stays),
             ("No", Answer::No),
             ("JAI, stop", Answer::No),
+            ("Hold on a second", Answer::No),
             ("Cancel the shutdown", Answer::No),
             ("Don't shut the PC down", Answer::No),
             ("Lass den PC an", Answer::No),

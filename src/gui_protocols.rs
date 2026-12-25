@@ -446,7 +446,7 @@ fn kind(line: &str) -> &'static str {
         Some(When::Hears(_)) => "SOUND",
         Some(When::Sees(_)) => "CAMERA",
         Some(When::Starts(_) | When::Closes(_)) => "PROGRAM",
-        Some(When::At(..)) => "TIME",
+        Some(When::At(..) | When::On(..)) => "TIME",
         Some(When::Pc(..)) => "PC",
         Some(When::Writes(_)) => "MESSAGE",
         None => "?",
