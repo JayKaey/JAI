@@ -92,8 +92,12 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 pub const RELEASES: &[Release] = &[
     Release {
         date: "2026-12-25",
-        name: "Everyday questions at once, and hands that hold what they take",
+        name: "Hand signs of your own, and hands that hold what they take",
         entries: &[
+            new("A hand sign of your own", "Hold up any shape for two seconds: he learns it on the spot, and it does what you like.", "own_signs"),
+            new("Your own way to click", "“Let me show you my right click”, then your sign for it. For any gesture he keeps missing.", "own_signs"),
+            better_see("Show it, then say what it does", "Once he has seen your gesture he asks what it shall do. Your next words are the order.", "own_gestures"),
+            fixed("Rules with two orders", "“Every day at 7 open Discord and play music” played the music at once. Now both wait."),
             new("Your friends in the call", "While he listens to your call, whoever says his name is answered, and you both hear it.", "friends_call"),
             fixed("What they say stays in the call", "His log file held their words, though he promised it would not. Now it doesn't."),
             better("His windows keep up in a call", "The one you are at draws as fast as your screen can. In a call it was thirty times a second."),
@@ -1986,11 +1990,18 @@ pub const EXPLANATIONS: &[Explanation] = &[
         know: "Three screens take about half a minute, and your arm may tremble a little. After the middle come the lower corners: hold your hand so high that the camera sees it there. Beside the ring you see it as the camera does; a ring it can't see your hand at is left out. To get to a screen out there, hold your hand at the edge of the picture: the pointer runs on by itself. Right before the lens a small move goes a long way, so that you still get everywhere. A click after a quick move teaches him what you meant by it. If the camera is turned, he sees it by the room behind you. If it stands elsewhere, two clicks put him right. He keeps numbers, never a picture. Without the rings the pointer goes as far as your finger does: 36 centimetres are the width of the main screen, and a quick move goes farther.",
     },
     Explanation {
+        id: "own_signs",
+        title: "Hand signs of your own",
+        what: "He knows sixteen signs, and you can teach him eight more: any shape of your hand you like. Hold it up and still for two seconds. He learns it on the spot, for either hand, draws it on the page of your gestures and asks what it shall do: any order you could say, or a click.",
+        say: &["Jay, let me make my own gesture.", "Jay, let me show you my right click.", "Jay, make a gesture that opens Discord."],
+        know: "Your signs work at any time, like a thumb up, also while your hand steers the PC. If he takes yours for one of his, press “It's a sign of my own” while you show it. One that looks just like a sign he knows he can't tell apart, and he says so. He keeps numbers and the drawing of the hand on this PC, never a picture. Put the originals back forgets them all.",
+    },
+    Explanation {
         id: "own_gestures",
         title: "Gestures of your own",
         what: "The page shows every gesture as the hands that make it, beside what it does. Click one to change the fingers, the movement or the deed. Or show it to the camera: one sign after the other, both hands, a shape in the air. It can click, scroll, carry a window or give any order you could say.",
         say: &["Jay, edit my gestures.", "Jay, let me show you a new gesture.", "Jay, when I make a fist, open Spotify.", "Jay, when I swipe up, take a screenshot.", "Jay, when I do this, lock the PC."],
-        know: "A gesture has up to six steps, and he waits two and a half seconds for the next one. Changes count at once; Undo and Put the originals back bring the old ones back. A sign that no resting hand makes, like a thumb up, works any time. Every other needs your raised open hand first.",
+        know: "If you haven't said what a new one is for, he asks once he has seen it. A gesture has up to six steps, and he waits two and a half seconds for the next one. Changes count at once; Undo and Put the originals back bring the old ones back. A sign that no resting hand makes, like a thumb up, works any time. Every other needs your raised open hand first.",
     },
     Explanation {
         id: "camera_share",

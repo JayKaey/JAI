@@ -3,7 +3,7 @@
 //! that is held, moved or drawn with, several of them one after the other, with one hand or with
 //! both. Taking the hand down lets go. Only a state machine over what each look saw: it knows no
 //! camera and no PC, so a test can play it a hand.
-use super::hands::{surest, Hand, Says, Sign};
+use super::hands::{surest, Hand, Learning, Says, Shape, Sign};
 use eframe::egui::{vec2, Pos2, Vec2};
 use serde::{Deserialize, Serialize};
 use std::{cmp::Reverse, sync::Arc};
@@ -71,7 +71,7 @@ impl Step {
         }
     }
 
-    fn shows(&self, sign: Sign) -> bool {
+    pub fn shows(&self, sign: Sign) -> bool {
         self.hand == sign || self.other == Some(sign)
     }
 
@@ -217,6 +217,8 @@ pub struct Moves {
     pub speed: f32,
     /// A window he lets go of glides to where it was going.
     pub guess: bool,
+    /// The signs of his own he has shown him.
+    pub shapes: Vec<Shape>,
 }
 
 impl Default for Moves {
@@ -243,6 +245,7 @@ impl Default for Moves {
             ],
             speed: 1.,
             guess: true,
+            shapes: Vec::new(),
         }
     }
 }
@@ -250,6 +253,32 @@ impl Default for Moves {
 impl Moves {
     fn uses(&self, sign: Sign) -> bool {
         self.all.iter().flat_map(|gesture| &gesture.steps).any(|step| step.shows(sign))
+    }
+
+    /// The signs of his own that mean something: the others are drawn, and looked out for by
+    /// nobody.
+    pub fn shapes_in_use(&self) -> Vec<Shape> {
+        self.shapes.iter().filter(|shape| self.uses(shape.sign) || shape.sign == self.start).cloned().collect()
+    }
+
+    /// The sign the next shape he shows him becomes: the first that is none yet, else one that no
+    /// gesture uses any more.
+    pub fn next_own(&self) -> Option<Sign> {
+        let is_free = |sign: &&Sign| !self.uses(**sign) && **sign != self.start;
+        let is_new = |sign: &&Sign| !self.shapes.iter().any(|shape| shape.sign == **sign);
+        Sign::own().iter().filter(is_free).find(is_new).or(Sign::own().iter().find(is_free)).copied()
+    }
+
+    /// The first sign of his own in `steps` that he was never shown.
+    pub fn never_shown(&self, steps: &[Step]) -> Option<Sign> {
+        steps.iter().flat_map(|step| [Some(step.hand), step.other]).flatten().find(|sign| sign.is_own() && !self.shapes.iter().any(|shape| shape.sign == *sign))
+    }
+
+    /// Keeps a shape he has shown him, in the place of what had its sign.
+    pub fn add_shape(&mut self, shape: Shape) {
+        self.shapes.retain(|old| old.sign != shape.sign);
+        self.shapes.push(shape);
+        self.shapes.sort_by_key(|shape| shape.sign as usize);
     }
 
     /// The gesture before this one that is the same: that one is done, this one never.
@@ -445,7 +474,7 @@ fn stood(sign: Sign, before: Option<Sign>) -> u64 {
 
 /// Signs that mean something whatever else the hand does.
 fn always(sign: Sign) -> bool {
-    matches!(sign, Sign::ThumbUp | Sign::ThumbDown | Sign::Rock | Sign::Call)
+    matches!(sign, Sign::ThumbUp | Sign::ThumbDown | Sign::Rock | Sign::Call) || sign.is_own()
 }
 
 /// The sign that this one resembles, for whoever holds up a thumb or a finger too many.
@@ -1515,6 +1544,10 @@ impl Control {
             self.sign = Some((sign, since, true));
             // (The same sign again within two seconds is the one still held, read badly between.)
             if self.told.is_none_or(|(last, at)| last != sign || now.saturating_sub(at) > 2000) {
+                // (What it clicks is what he pointed at before his fingers changed.)
+                if self.held && matches!(self.moves.sign(sign), Some(Deed::Click | Deed::DoubleClick | Deed::RightClick)) {
+                    acts.extend(self.aimed.back(since.saturating_sub(BENDS)));
+                }
                 acts.push(Act::Sign(sign));
             }
         }
@@ -1538,11 +1571,45 @@ pub struct Lesson {
     steps: Vec<(u64, Step)>,
     seen: u64,
     changed: u64,
+    learning: Learning,
+    /// Sir says his sign is none of those he knows, and which of them it looks just like all the
+    /// same.
+    pub anew: bool,
+    pub like: Option<Sign>,
+    /// The sign of his own he has learnt from it.
+    pub shape: Option<Shape>,
 }
 
 impl Lesson {
+    /// Sir says that what he shows is a sign of his own, whatever it looks like.
+    pub fn is_new(&mut self) {
+        *self = Self { anew: true, ..Self::default() };
+    }
+
+    /// How much he has seen of a sign he does not know, of 1.
+    pub fn learns(&self) -> f32 {
+        self.learning.share()
+    }
+
+    /// Before each look: whether he holds a sign that is none he knows. True: he has just learnt
+    /// it. (One new sign for a gesture.)
+    pub fn learn(&mut self, now: u64, hand: &Hand, moves: &Moves) -> bool {
+        if self.shape.is_some() || moves.next_own().is_none() {
+            return false;
+        }
+        self.like = hand.like().filter(|_| self.anew);
+        let Some((since, mut shape)) = self.learning.look(now, hand, self.anew) else { return false };
+        // (One of his own that he shows once more is that one, learnt anew.)
+        let Some(sign) = moves.shapes.iter().find(|old| old.is_like(&shape)).map(|old| old.sign).or_else(|| moves.next_own()) else { return false };
+        shape.sign = sign;
+        // (What he took it for until now was none of it.)
+        self.steps.retain(|(at, _)| *at < since);
+        (self.hands, self.changed, self.shape) = (Default::default(), now, Some(shape));
+        true
+    }
+
     pub fn look(&mut self, now: u64, hand: Option<Seen>, other: Option<Seen>) {
-        let Some(mut hand) = hand else { return };
+        let Some(mut hand) = hand.filter(|_| !self.anew || self.shape.is_some()) else { return };
         self.seen = now;
         // (A thumb that comes and goes makes no new sign.)
         if let Some(shown) = self.hands[0].shown.filter(|shown| hand.sign().map(nearest) == Some(nearest(*shown))) {
@@ -1610,7 +1677,9 @@ impl Lesson {
     /// Whether that was all: his hand is gone, or does nothing more.
     pub fn over(&self, now: u64) -> bool {
         let steps = self.steps();
-        !steps.is_empty() && steps != [Step::new(Sign::Palm, Way::Still)] && (now.saturating_sub(self.seen) > 900 || now.saturating_sub(self.changed) > 1800)
+        let gone = now.saturating_sub(self.seen) > 900;
+        // (While he is still learning a sign, nothing is over.)
+        !steps.is_empty() && steps != [Step::new(Sign::Palm, Way::Still)] && (gone || self.learns() == 0. && now.saturating_sub(self.changed) > 1800)
     }
 }
 
@@ -2366,6 +2435,62 @@ mod tests {
         // New gestures let go of it too: nothing goes on by the old ones.
         player.holds(300, Sign::Three, 0., 0.);
         assert_eq!(player.control.learn(player.now, &Arc::new(Moves::default())), [Act::Hold(false)]);
+    }
+
+    /// A sign of Sir's own: learnt while he holds it up, kept with his gestures, and good for
+    /// whatever he likes, with or without a hold on the PC.
+    #[test]
+    fn a_sign_of_his_own_is_learnt_as_he_shows_it_and_works_like_a_thumb() {
+        // (The nets take it for three fingers, half-heartedly.)
+        let hand = Hand { place: [9.; 24], scale: 10., ..Hand::default() };
+        let shows = |lesson: &mut Lesson, moves: &Moves, from: u64, to: u64, sign: Sign| {
+            let looks = (from..to).step_by(33).filter(|now| {
+                let learnt = lesson.learn(*now, &hand, moves);
+                lesson.look(*now, Some(seen(Some(sign), 0., 0.)), None);
+                learnt
+            });
+            looks.count()
+        };
+        let (mut moves, mut lesson) = (Moves::default(), Lesson::default());
+        assert_eq!(shows(&mut lesson, &moves, 100, 1500, Sign::Three), 0);
+        assert!(lesson.learns() > 0.8 && !lesson.over(1500));
+        assert_eq!(shows(&mut lesson, &moves, 1500, 1640, Sign::Three), 1);
+        // From here on he reads it as that one, and it is all of the gesture.
+        shows(&mut lesson, &moves, 1665, 2400, Sign::Own1);
+        assert!(!lesson.over(2400));
+        shows(&mut lesson, &moves, 2400, 4000, Sign::Own1);
+        assert!(lesson.over(4000));
+        assert_eq!(lesson.steps(), [Step::new(Sign::Own1, Way::Still)]);
+        moves.add_shape(lesson.shape.take().unwrap());
+        // (Nobody looks out for one that means nothing, and its place is free.)
+        assert_eq!((moves.shapes_in_use().len(), moves.next_own()), (0, Some(Sign::Own2)));
+        let with = |sign| [Step::new(Sign::Fist, Way::Still), Step { other: Some(sign), ..Step::new(Sign::Own1, Way::Still) }];
+        assert_eq!((moves.never_shown(&with(Sign::Rock)), moves.never_shown(&with(Sign::Own3))), (None, Some(Sign::Own3)));
+        moves.all.push(still(&[Sign::Own1], "open my browser"));
+        assert_eq!(moves.shapes_in_use().len(), 1);
+        assert_eq!(serde_json::from_str::<Moves>(&serde_json::to_string(&moves).unwrap()).unwrap(), moves);
+        // Shown once more it is the same one, learnt anew. One of those he knows is none of his own.
+        let mut again = Lesson::default();
+        again.is_new();
+        assert!(!again.over(5000));
+        assert_eq!(shows(&mut again, &moves, 5000, 6600, Sign::Own1), 1);
+        assert_eq!(again.shape.map(|shape| shape.sign), Some(Sign::Own1));
+        // With all eight in use the next one waits for a place.
+        moves.all.extend(Sign::own().iter().map(|sign| still(&[*sign], "open my browser")));
+        assert_eq!(moves.next_own(), None);
+        let mut late = Lesson::default();
+        assert_eq!((shows(&mut late, &moves, 100, 3000, Sign::Three), late.learns()), (0, 0.));
+        // Held up it says something by itself, and once.
+        let own = |does: Deed| Gesture { steps: vec![Step::new(Sign::Own1, Way::Still)], does };
+        let mut player = Player::new(Moves { all: vec![own(Deed::PlayPause)], ..Moves::default() });
+        assert_eq!(player.holds(1500, Sign::Own1, 0., 0.), [Act::Sign(Sign::Own1)]);
+        assert_eq!(player.control.moves.sign(Sign::Own1), Some(&Deed::PlayPause));
+        // So it does while the hand steers. What it clicks is what he pointed at before.
+        let mut player = held_with(vec![own(Deed::RightClick)]);
+        player.plays(1000, |_| points_at(Sign::Point, vec2(800., 500.), false));
+        let acts = player.plays(1000, |t| points_at(Sign::Own1, vec2(800. + 900. * t, 500.), false));
+        let [.., Act::Point(at), Act::Sign(Sign::Own1)] = acts[..] else { panic!("{acts:?}") };
+        assert!((at - vec2(800., 500.)).length() < 12., "{at:?}");
     }
 
     #[test]

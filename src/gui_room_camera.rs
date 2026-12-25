@@ -907,7 +907,7 @@ mod tests {
     };
 
     /// A right hand held up, its middle at `at` and `size` tall from the wrist to the knuckles.
-    fn hand(at: Pos2, size: f32, up: [bool; 5]) -> Hand {
+    pub(super) fn hand(at: Pos2, size: f32, up: [bool; 5]) -> Hand {
         let mut points = [at; 21];
         let place = |x: f32, y: f32| at + vec2(x, y) * size;
         points[0] = place(0., 0.55);
@@ -925,7 +925,7 @@ mod tests {
         Hand { points, up, gap: if up[0] { 0.9 } else { 0.2 }, second: 1., facing: true, ..Hand::default() }
     }
 
-    fn preview(views: [Option<View>; 2]) -> Preview {
+    pub(super) fn preview(views: [Option<View>; 2]) -> Preview {
         Preview {
             views,
             highlight: None,

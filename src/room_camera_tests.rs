@@ -149,6 +149,13 @@ fn room_camera_voice_orders_and_mishearings_are_distinct_from_public_webcams_and
         ("New gesture", "teach_gesture", ""),
         ("Ich zeig dir eine neue Geste", "teach_gesture", ""),
         ("Neue Geste", "teach_gesture", ""),
+        ("Let me make my own gesture", "teach_gesture", ""),
+        ("I want to create my own gesture", "teach_gesture", ""),
+        ("I want to be able to create my own gesture", "teach_gesture", ""),
+        ("Make a gesture", "teach_gesture", ""),
+        ("Can I make a custom gesture?", "teach_gesture", ""),
+        ("Ich will eine eigene Geste erstellen", "teach_gesture", ""),
+        ("Lass mich eine eigene Geste machen", "teach_gesture", ""),
         ("Calibrate my hand", "calibrate", ""),
         ("Can you calibrate the hand gestures?", "calibrate", ""),
         ("Learn where my screens are", "calibrate", ""),
@@ -397,6 +404,8 @@ fn sir_says_a_gesture_and_what_it_does() {
         ("Wenn ich eine Faust mache, öffne Spotify", still(&[Fist]), Deed::Order("öffne spotify".into())),
         ("Öffne Spotify, wenn ich eine Faust mache", still(&[Fist]), Deed::Order("öffne spotify".into())),
         ("Wenn ich nach links wische, nächstes Lied", one(Palm, Way::Left), Deed::Next),
+        ("When I make my sign one, open Spotify", still(&[Own1]), Deed::Order("open spotify".into())),
+        ("When I move my sign 2 to the left, skip this song", one(Own2, Way::Left), Deed::Order("skip this song".into())),
         ("Wenn ich mit zwei Fingern nach oben wische, mach die Musik lauter", one(Two, Way::Up), Deed::Order("mach die musik lauter".into())),
         ("Change the fist gesture to pause the music", still(&[Fist]), Deed::Order("pause the music".into())),
         ("Change the thumbs up gesture to open Spotify", still(&[ThumbUp]), Deed::Order("open spotify".into())),
@@ -408,6 +417,22 @@ fn sir_says_a_gesture_and_what_it_does() {
         assert_eq!((read.clone(), rest), (steps, ""), "{said}");
         assert_eq!(words::deed(args["order"].as_str().unwrap(), Some(read[read.len() - 1].way.follows())), Some(does), "{said}");
     }
+    // What he answers to "What shall it do, Sir?" is for the one he has just shown.
+    let asked = json!({ "orders": [format!("when {NEW}, {{}}")], "tool": TOOL });
+    for (answer, order) in [("Open Spotify.", "open spotify"), ("Pause the music", "pause the music"), ("It should take a screenshot", "take a screenshot"), ("Mute", "mute"), ("Right click", "right click"), ("Open Discord and play music", "open discord and play music"), ("Öffne Spotify", "öffne spotify")] {
+        let whole = crate::missing::completed(&asked, answer).unwrap_or_else(|| panic!("{answer} completes nothing"));
+        let (tool, args) = crate::phrasings::route(&whole).unwrap_or_else(|| panic!("{whole} not routed"));
+        assert_eq!((tool.as_str(), &args), (TOOL, &json!({ "action": "teach_gesture", "gesture": NEW, "order": order })), "{answer}");
+    }
+    for other in ["What time is it?", "Hmm.", "Never mind", "I like pizza"] {
+        assert_eq!(crate::missing::completed(&asked, other), None, "{other}");
+    }
+    // His own hand for something his gestures do, and a new one for an order of his.
+    for (said, order) in [("Let me show you my right click", "right click"), ("Learn how I right click", "right click"), ("Ich zeig dir meinen Rechtsklick", "rechtsklick"), ("Make a gesture that opens Discord", "open discord"), ("I want to make my own gesture for opening Spotify", "open spotify"), ("Create a gesture that takes a screenshot", "take a screenshot"), ("Make me a new hand gesture to pause the music", "pause the music")] {
+        let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));
+        assert_eq!((tool.as_str(), &args), (TOOL, &json!({ "action": "teach_gesture", "order": order })), "{said}");
+    }
+    assert!(!crate::phrasings::route("Make me a sign that says welcome").is_some_and(|(tool, _)| tool == TOOL));
     // Without a word for it he shows it.
     for said in ["When I do this, open Spotify", "Open Spotify when I do this", "When I draw a heart in the air, open Spotify", "When I draw the letter Z, open Spotify", "Wenn ich das hier mache, öffne Spotify", "Wenn ich ein Herz zeichne, öffne Spotify"] {
         let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));

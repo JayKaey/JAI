@@ -417,6 +417,14 @@ const HANDS: &[(Word, &[&str])] = &[
     (Word::Sign(Sign::ThumbDown), &["thumbs down", "thumb down", "daumen runter", "daumen nach unten"]),
     (Word::Sign(Sign::Rock), &["rock sign", "metal sign", "horns", "devil horns", "rock zeichen", "metal zeichen", "pommesgabel"]),
     (Word::Sign(Sign::Call), &["phone sign", "call sign", "call me sign", "shaka sign", "telefon zeichen", "telefonzeichen", "anruf zeichen"]),
+    (Word::Sign(Sign::Own1), &["sign 1", "sign one", "zeichen 1", "zeichen eins"]),
+    (Word::Sign(Sign::Own2), &["sign 2", "sign two", "zeichen 2", "zeichen zwei"]),
+    (Word::Sign(Sign::Own3), &["sign 3", "sign three", "zeichen 3", "zeichen drei"]),
+    (Word::Sign(Sign::Own4), &["sign 4", "sign four", "zeichen 4", "zeichen vier"]),
+    (Word::Sign(Sign::Own5), &["sign 5", "sign five", "zeichen 5", "zeichen fünf"]),
+    (Word::Sign(Sign::Own6), &["sign 6", "sign six", "zeichen 6", "zeichen sechs"]),
+    (Word::Sign(Sign::Own7), &["sign 7", "sign seven", "zeichen 7", "zeichen sieben"]),
+    (Word::Sign(Sign::Own8), &["sign 8", "sign eight", "zeichen 8", "zeichen acht"]),
     (Word::Twice(Sign::Fist), &["two fists", "both fists", "zwei fäuste", "beide fäuste"]),
     (Word::Twice(Sign::ThumbUp), &["two thumbs up", "both thumbs up", "beide daumen hoch"]),
     (Word::Twice(Sign::Palm), &["both hands", "both my hands", "beide hände"]),
@@ -561,11 +569,26 @@ fn taught(s: &str) -> Option<Value> {
     const WHEN: [&str; 12] = ["every time that ", "every time ", "each time ", "as soon as ", "whenever ", "when ", "if ", "jedes mal wenn ", "immer wenn ", "wenn ", "sobald ", "falls "];
     /// The gesture in his words (None: he is about to show it) and what he says after it.
     fn read(said: &str) -> Option<(Option<&str>, &str)> {
-        // (The open hand too, though it can mean nothing else: he is told so.)
-        match gesture(said).map(|(_, rest)| rest).or_else(|| takes_hold(said)) {
+        // (The open hand too, though it can mean nothing else: he is told so. And the one he has
+        // just shown, by no word of its own.)
+        match gesture(said).map(|(_, rest)| rest).or_else(|| takes_hold(said)).or_else(|| after(said, super::NEW)) {
             Some(rest) => Some((Some(said[..said.len() - rest.len()].trim_end()), rest)),
             None => shown(said).map(|rest| (None, rest)),
         }
+    }
+    // "Make a gesture that opens Discord": he is about to show it.
+    static MADE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:i want to|i would like to|id like to|lets|let me|can i|help me) )?(?:make|create|add|teach you|learn|show you|record|set up) (?:me )?(?:a|an|my|another) (?:(?:new|own|custom) )*(?:hand gesture|hand sign|gesture) (?:that|which|to|for) (?:will |should |can )?(.+)$"));
+    if let Some(c) = MADE.captures(s) {
+        // ("… that opens Discord", "… for opening Discord".)
+        let (first, rest) = c[1].split_once(' ').unwrap_or((&c[1], ""));
+        let plain = |end: &str| first.strip_suffix(end).map(|stem| format!("{stem} {rest}").trim_end().to_string());
+        let order = [Some(c[1].to_string()), plain("s"), plain("es"), plain("ing"), plain("ing").map(|order| order.replacen(' ', "e ", 1))].into_iter().flatten().find(|order| deed(order, None).is_some())?;
+        return Some(json!({ "action": "teach_gesture", "order": order }));
+    }
+    // "Let me show you my right click": his own hand for something his gestures do.
+    static MINE: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:let me|i want to|i will|ill|can i|ich will|ich möchte|lass mich) )?(?:show you|teach you|learn|ich zeig dir|ich zeige dir|zeig ich dir|dir|lern|lerne) (?:my|how i|how to|how i do a|how i do the|mein|meine|meinen|wie ich|wie ich einen) (.+?)(?: gesture| mache| zeigen| beibringen)*$"));
+    if let Some(does) = MINE.captures(s).and_then(|c| deed(&c[1], None).map(|does| (c[1].to_string(), does))).filter(|(_, does)| !matches!(does, Deed::Order(_) | Deed::Nothing)).map(|(order, _)| order) {
+        return Some(json!({ "action": "teach_gesture", "order": does }));
     }
     // "Change the fist gesture to pause the music."
     static CHANGED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:change|set|switch|make|let) (?:the |my )?(.+?) (?:gesture|sign) (?:to |do )?(.+)$"));
@@ -580,7 +603,7 @@ fn taught(s: &str) -> Option<Value> {
             read(said).filter(|(_, rest)| rest.is_empty()).map(|(said, _)| (said, order))
         })?,
     };
-    while let Some(rest) = ["and ", "then ", "you should ", "please ", "und ", "dann ", "bitte "].iter().find_map(|lead| order.strip_prefix(lead)) {
+    while let Some(rest) = ["and ", "then ", "you should ", "it should ", "it shall ", "please ", "just ", "und ", "dann ", "sie soll ", "bitte "].iter().find_map(|lead| order.strip_prefix(lead)) {
         order = rest;
     }
     // (Only what he can carry out: "when I swipe left nothing happens" is talk.)
@@ -595,11 +618,11 @@ fn taught(s: &str) -> Option<Value> {
 
 /// "Let me show you a new gesture", "learn a new gesture", "neue Geste".
 fn new_gesture(said: &Said) -> bool {
-    said.words.len() <= 9
+    said.words.len() <= 11
         && said.any(&["gesture", "geste", "handgeste"])
-        && !said.any(&["touchpad", "trackpad", "mouse", "maus", "nice", "schöne", "what", "which", "was", "welche"])
+        && !said.any(&["touchpad", "trackpad", "mouse", "maus", "nice", "schöne", "what", "which", "was", "welche", "when", "if", "wenn"])
         && !said.holds(&["show me", "zeig mir", "zeige mir"])
-        && (said.any(&["learn", "add", "create", "record", "teach", "lern", "lerne", "erstelle", "beibringen", "beibringe", "hinzu"]) || said.any(&["new", "another", "neue", "weitere"]) && (said.words.len() <= 3 || said.any(&["make", "show", "mach", "zeig", "zeige", "zeigen"])) || said.holds(&["show you a gesture", "zeig dir eine geste", "zeige dir eine geste"]))
+        && (said.any(&["learn", "add", "create", "record", "teach", "lern", "lerne", "erstelle", "erstellen", "beibringen", "beibringe", "hinzu"]) || said.any(&["new", "another", "own", "custom", "neue", "weitere", "eigene"]) && (said.words.len() <= 3 || said.any(&["make", "show", "mach", "machen", "zeig", "zeige", "zeigen"])) || said.holds(&["make a gesture", "show you a gesture", "mache eine geste", "zeig dir eine geste", "zeige dir eine geste"]))
 }
 
 /// What lies about in a room without a name among the detector's things.

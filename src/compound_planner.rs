@@ -245,14 +245,22 @@ pub fn resolve_one(text: &str, ctx: &ReflexContext) -> Option<(String, Value)> {
     })
 }
 
+/// "Every day at 7 open Discord and play music": the time comes first and is said of both. ("Turn
+/// off the lights and set an alarm every day at 7": of the last one alone.)
+fn one_rule(text: &str) -> bool {
+    let said = crate::intents::normalize(text);
+    crate::kit_notes::rule_command(&said).is_some_and(|rule| rule["then"].as_str().is_some_and(|orders| said.ends_with(orders)))
+}
+
 /// The plan for a sentence of two to six commands, or None when it is one command, too long a
 /// list, or any clause is not a command on its own.
 pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // One command (the usual case) costs a substring scan and nothing more.
     // (A protocol in one sentence holds orders, and is none to carry out now; "mute and deafen
     // me in Discord" is one button there, and no mute of the PC.)
-    // ("I give up, what is it?" is one answer to his riddle.)
-    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) {
+    // ("I give up, what is it?" is one answer to his riddle, and "every day at 7 open Discord and
+    // play music" is one rule: the music played at once, 2026-12-25.)
+    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) || one_rule(text) {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
@@ -506,6 +514,21 @@ mod tests {
         }
         let list = clauses("Open the mixer and switch to the black and white theme and then close it");
         assert_eq!(list, vec![("Open the mixer".to_string(), false), ("switch to the black and white theme".to_string(), false), ("close it".to_string(), true)]);
+    }
+
+    /// (The music played at once, 2026-12-25.)
+    #[test]
+    fn a_rule_for_two_orders_is_one_order() {
+        for (said, then) in [
+            ("Every day at 7 open Discord and play music", "open discord and play music"),
+            ("When I start Minecraft, open Discord and play music", "open discord and play music"),
+            ("Jeden Tag um 7 öffne Discord und spiel Musik", "öffne discord und spiel musik"),
+        ] {
+            assert!(plan(said, &idle()).is_none(), "{said}");
+            let (tool, args) = crate::phrasings::route(said).unwrap_or_else(|| panic!("{said} not routed"));
+            assert_eq!((tool.as_str(), &args["then"]), ("whenever_rule", &json!(then)), "{said}");
+        }
+        assert!(plan("Pause the music and set an alarm every day at 7", &idle()).is_some_and(|plan| plan.count() == 2));
     }
 
     #[test]

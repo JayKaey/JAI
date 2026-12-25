@@ -11,7 +11,7 @@ use super::{
     gestures::{common, points, Act, Control, Deed, Lesson, Moves, Points, Seen, Step},
     grip::Grip,
     guess::Guess,
-    hands::{Hand, Sign, PALM},
+    hands::{Hand, Shape, Sign, PALM},
     lock, that, Event, Look, Session,
 };
 use crate::{
@@ -122,14 +122,25 @@ pub fn moves() -> Arc<Moves> {
     let read = || {
         let mut moves: Moves = crate::kit::get(KEPT, "moves").and_then(|kept| serde_json::from_value(kept).ok()).unwrap_or_default();
         moves.all.retain(|gesture| !gesture.steps.is_empty());
+        looks_out(&moves, None);
         Arc::new(moves)
     };
     lock(&MOVES).get_or_insert_with(read).clone()
 }
 
+/// He looks out for the signs of Sir's own that these gestures have, and for the one he is just
+/// being shown.
+fn looks_out(moves: &Moves, lesson: Option<&Lesson>) {
+    let shown = lesson.and_then(|lesson| lesson.shape.clone());
+    let mut shapes = moves.shapes_in_use();
+    shapes.retain(|old| shown.as_ref().is_none_or(|new| new.sign != old.sign));
+    super::hands::shapes(shapes.into_iter().chain(shown).collect());
+}
+
 /// These are his gestures from now on.
 pub fn keep(moves: Moves) -> Result<(), String> {
     crate::kit::put(KEPT, "moves", &serde_json::json!(moves))?;
+    looks_out(&moves, lock(&LESSON).as_ref().map(|(lesson, _)| lesson));
     *lock(&MOVES) = Some(Arc::new(moves));
     crate::gui::refresh();
     Ok(())
@@ -162,16 +173,38 @@ static LESSON: Mutex<Option<(Lesson, Instant)>> = Mutex::new(None);
 /// longer.
 pub fn teach(on: bool) {
     *lock(&LESSON) = on.then(|| (Lesson::default(), Instant::now()));
+    looks_out(&moves(), None);
 }
 
-/// What Sir has shown so far, and whether that is all of it. None: he shows nothing, or he is
-/// not seen.
-pub fn taught() -> Option<(Vec<Step>, bool)> {
+/// Sir says that the sign he shows is one of his own, whatever it looks like.
+pub fn is_new_sign() {
+    if let Some((lesson, _)) = lock(&LESSON).as_mut() {
+        lesson.is_new();
+    }
+    looks_out(&moves(), None);
+}
+
+/// What Sir has shown so far.
+#[derive(Default)]
+pub struct Taught {
+    pub steps: Vec<Step>,
+    /// That was all of it.
+    pub over: bool,
+    /// How much he has seen of a sign he does not know, of 1, and the sign once he has learnt it.
+    pub learns: f32,
+    pub shape: Option<Shape>,
+    /// Sir says that it is one of his own (`is_new_sign`), and the one it cannot be told from.
+    pub anew: bool,
+    pub like: Option<Sign>,
+}
+
+/// None: he shows nothing, or he is not seen.
+pub fn taught() -> Option<Taught> {
     let now = super::session()?.now();
     let mut lesson = lock(&LESSON);
     let (lesson, asked) = lesson.as_mut()?;
     *asked = Instant::now();
-    Some((lesson.steps(), lesson.over(now)))
+    Some(Taught { steps: lesson.steps(), over: lesson.over(now), learns: lesson.learns(), shape: lesson.shape.clone(), anew: lesson.anew, like: lesson.like })
 }
 
 /// Whether he is being shown one, or where Sir's screens are.
@@ -551,6 +584,9 @@ impl Remote {
             if rings {
                 self.shown(at, stands.filter(|_| hand.is_some_and(points)), hand.is_some());
             } else if let Some((lesson, _)) = lock(&LESSON).as_mut() {
+                if hand.is_some_and(|hand| lesson.learn(at, hand, &moves)) {
+                    looks_out(&moves, Some(lesson));
+                }
                 lesson.look(at, seen, second);
             }
             return;

@@ -34,15 +34,27 @@ pub enum Sign {
     Rock,
     Call,
     Little,
+    // Signs of Sir's own: he shows him their shapes himself (`Shape`).
+    Own1,
+    Own2,
+    Own3,
+    Own4,
+    Own5,
+    Own6,
+    Own7,
+    Own8,
 }
+
+/// How many signs he brings along.
+const TAUGHT: usize = 16;
 
 /// How sure he is of each sign, as `Sign::ALL` has them, and last of all that it is none of them.
 /// Together 1.
 pub type Says = [f32; Sign::ALL.len() + 1];
 
 impl Sign {
-    /// (In the order the signs were learnt in.)
-    pub const ALL: [Self; 16] = [
+    /// (In the order the signs were learnt in, and Sir's own ones after them.)
+    pub const ALL: [Self; TAUGHT + 8] = [
         Self::Palm,
         Self::Four,
         Self::Fist,
@@ -59,7 +71,28 @@ impl Sign {
         Self::Rock,
         Self::Call,
         Self::Little,
+        Self::Own1,
+        Self::Own2,
+        Self::Own3,
+        Self::Own4,
+        Self::Own5,
+        Self::Own6,
+        Self::Own7,
+        Self::Own8,
     ];
+
+    /// Those he brings along, and those Sir can show him.
+    pub fn taught() -> &'static [Self] {
+        &Self::ALL[..TAUGHT]
+    }
+
+    pub fn own() -> &'static [Self] {
+        &Self::ALL[TAUGHT..]
+    }
+
+    pub fn is_own(self) -> bool {
+        self as usize >= TAUGHT
+    }
 
     /// No doubt about it.
     pub fn certain(self) -> Says {
@@ -84,6 +117,14 @@ impl Sign {
             Self::Rock => "Rock sign",
             Self::Call => "Phone sign",
             Self::Little => "Little finger",
+            Self::Own1 => "My sign 1",
+            Self::Own2 => "My sign 2",
+            Self::Own3 => "My sign 3",
+            Self::Own4 => "My sign 4",
+            Self::Own5 => "My sign 5",
+            Self::Own6 => "My sign 6",
+            Self::Own7 => "My sign 7",
+            Self::Own8 => "My sign 8",
         }
     }
 
@@ -106,6 +147,14 @@ impl Sign {
             Self::Rock => "I make the rock sign",
             Self::Call => "I make the phone sign",
             Self::Little => "I raise my little finger",
+            Self::Own1 => "I make my sign 1",
+            Self::Own2 => "I make my sign 2",
+            Self::Own3 => "I make my sign 3",
+            Self::Own4 => "I make my sign 4",
+            Self::Own5 => "I make my sign 5",
+            Self::Own6 => "I make my sign 6",
+            Self::Own7 => "I make my sign 7",
+            Self::Own8 => "I make my sign 8",
         }
     }
 }
@@ -133,6 +182,8 @@ pub struct Hand {
     pub open: f32,
     /// How sure he has been of late that it is a hand, of 1.
     pub sure: f32,
+    /// Where its shape lies among all shapes.
+    pub place: Place,
 }
 
 /// The same points in the room (metres), as the net judges them: a finger that points at the
@@ -166,8 +217,16 @@ impl Hand {
         let scale = scale(plane(&points));
         let gap = |tip: usize| points[4].distance(points[tip]) / (scale * PALM);
         let (first, last) = (points[5] - points[0], points[17] - points[0]);
-        let (says, open) = says(&measures(&points, solid, right, picture));
-        Self { points, scale, up, gap: gap(8), second: gap(12), facing: (first.x * last.y < first.y * last.x) == right, says, open, sure: 0. }
+        let measures = measures(&points, solid, right, picture);
+        let place = SPACE.place(&measures);
+        let (mut says, mut open) = says(&measures);
+        let shapes = SHAPES.read().unwrap_or_else(|e| e.into_inner());
+        if let Some((sign, sure)) = own(&place, &shapes) {
+            says.iter_mut().for_each(|says| *says *= 1. - sure);
+            says[sign as usize] += sure;
+            open *= 1. - sure;
+        }
+        Self { points, scale, up, gap: gap(8), second: gap(12), facing: (first.x * last.y < first.y * last.x) == right, says, open, sure: 0., place }
     }
 
     pub fn fingers(&self) -> usize {
@@ -206,6 +265,36 @@ impl Hand {
     /// The sign this one look shows.
     pub fn sign(&self) -> Option<Sign> {
         surest(&self.says)
+    }
+
+    /// Whether it is a right hand.
+    fn right(&self) -> bool {
+        let (first, last) = (self.points[5] - self.points[0], self.points[17] - self.points[0]);
+        (first.x * last.y < first.y * last.x) == self.facing
+    }
+
+    /// The sign he brings along that this shape lies nearest to, and how far off.
+    fn nearest_known(&self) -> (Sign, f32) {
+        let all = SPACE.known.iter().map(|(sign, at)| (*sign, off(&self.place, at)));
+        all.min_by(|a, b| a.1.total_cmp(&b.1)).expect("he brings some along")
+    }
+
+    /// The sign it is without a doubt, if it is one he knows: its shape says so, or his nets are
+    /// sure and it lies not far from there. (Sir's own thumb up lies 61 off the strangers'.)
+    fn known(&self) -> Option<Sign> {
+        let (nearest, away) = self.nearest_known();
+        if away < NEAR {
+            return Some(nearest);
+        }
+        let sign = self.sign().filter(|sign| self.says[*sign as usize] > 0.6)?;
+        let there = SPACE.known.iter().any(|(known, at)| *known == sign && off(&self.place, at) < 2. * NEAR);
+        (sign.is_own() || there).then_some(sign)
+    }
+
+    /// The sign he brings along that it cannot be told from.
+    pub fn like(&self) -> Option<Sign> {
+        let (sign, away) = self.nearest_known();
+        (away < ALMOST).then_some(sign)
     }
 }
 
@@ -300,9 +389,12 @@ fn average<const N: usize>(nets: &[Net], measures: &[f32; MEASURES]) -> [f32; N]
     std::array::from_fn(|i| all.iter().map(|says| says[i]).sum::<f32>() / all.len() as f32)
 }
 
+/// What a net says of the signs he brings along, and last of all that it is none of them.
+type Says16 = [f32; TAUGHT + 1];
+
 /// What the taught nets and his own say together. Of a sign Sir has not shown him (`Own::seen`) his
 /// own know nothing, and call it another: where the taught ones are sure of one, theirs is the say.
-fn together(taught: &Says, his: &Says, seen: u32) -> Says {
+fn together(taught: &Says16, his: &Says16, seen: u32) -> Says16 {
     let new = |i: usize| seen & (1 << i) == 0 && taught[i] > 0.5;
     let others: f32 = (0..taught.len()).filter(|i| new(*i)).map(|i| taught[i]).sum();
     std::array::from_fn(|i| if new(i) { taught[i] } else { (taught[i] + OWNS * (1. - others) * his[i]) / (1. + OWNS) })
@@ -310,7 +402,16 @@ fn together(taught: &Says, his: &Says, seen: u32) -> Says {
 
 /// What a hand's measures say, sign by sign, and `Hand::open`.
 fn says(measures: &[f32; MEASURES]) -> (Says, f32) {
-    let taught: Says = average(&NETS, measures);
+    let (says, open) = nets(measures);
+    // (The nets know nothing of Sir's own signs.)
+    let mut all = [0.; Sign::ALL.len() + 1];
+    all[..TAUGHT].copy_from_slice(&says[..TAUGHT]);
+    all[Sign::ALL.len()] = says[TAUGHT];
+    (all, open)
+}
+
+fn nets(measures: &[f32; MEASURES]) -> (Says16, f32) {
+    let taught: Says16 = average(&NETS, measures);
     let open = taught[Sign::Palm as usize] + taught[Sign::Four as usize];
     let own = OWN.read().unwrap_or_else(|e| e.into_inner());
     let Some(Own { signs, closed, seen }) = &*own else { return (taught, open) };
@@ -320,7 +421,7 @@ fn says(measures: &[f32; MEASURES]) -> (Says, f32) {
     let [apart, touches, _] = average::<3>(closed, measures);
     let pinch = |i: usize| i == Sign::Pinch as usize || i == Sign::Ok as usize;
     let bent = |i: usize| [Sign::Fist, Sign::PinchMiddle, Sign::ThumbUp, Sign::ThumbDown].iter().any(|sign| *sign as usize == i);
-    let sum = |says: &Says, of: &dyn Fn(usize) -> bool| (0..says.len()).filter(|i| of(*i)).map(|i| says[i]).sum::<f32>();
+    let sum = |says: &Says16, of: &dyn Fn(usize) -> bool| (0..says.len()).filter(|i| of(*i)).map(|i| says[i]).sum::<f32>();
     let (before, rest) = (sum(&says, &pinch), sum(&says, &|i| !pinch(i) && !bent(i)));
     let (more, less) = (before * touches, rest * apart);
     if more + less > 1e-6 {
@@ -349,11 +450,11 @@ const OWNS: f32 = 3.;
 /// Takes what he learnt from Sir's hands from this file, or from none. Whether there is any.
 pub fn learnt(file: Option<&Path>) -> bool {
     let own = file.and_then(|file| std::fs::read(file).ok()).and_then(|bytes| {
-        let numbers: Vec<f32> = bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
+        let numbers = numbers(&bytes);
         let (count, nets) = numbers.split_first()?;
-        let (signs, closed) = nets.split_at_checked(*count as usize * Net::numbers(Sign::ALL.len() + 1))?;
+        let (signs, closed) = nets.split_at_checked(*count as usize * Net::numbers(TAUGHT + 1))?;
         let seen = closed.chunks_exact(Net::numbers(3)).remainder().first().map_or(u32::MAX, |seen| *seen as u32);
-        let own = Own { signs: Net::all(signs, Sign::ALL.len() + 1), closed: Net::all(closed, 3), seen };
+        let own = Own { signs: Net::all(signs, TAUGHT + 1), closed: Net::all(closed, 3), seen };
         (numbers.iter().all(|v| v.is_finite()) && !own.signs.is_empty() && !own.closed.is_empty()).then_some(own)
     });
     let there = own.is_some();
@@ -372,9 +473,12 @@ struct Net {
 
 /// Six, each taught from a beginning of its own: together they are wrong less often than any one.
 static NETS: LazyLock<Vec<Net>> = LazyLock::new(|| {
-    let numbers: Vec<f32> = include_bytes!("../assets/hand_signs.bin").as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect();
-    Net::all(&numbers, Sign::ALL.len() + 1)
+    Net::all(&numbers(include_bytes!("../assets/hand_signs.bin")), TAUGHT + 1)
 });
+
+fn numbers(bytes: &[u8]) -> Vec<f32> {
+    bytes.as_chunks::<4>().0.iter().map(|b| f32::from_le_bytes(*b)).collect()
+}
 
 impl Net {
     /// How many numbers one is that tells so many things apart.
@@ -405,15 +509,198 @@ impl Net {
     }
 }
 
+// ------------------------------------------------------------------------- Sir's own signs ----
+
+/// Where the shape of a hand lies among all shapes: two looks of one sign near each other, two
+/// signs far apart, also signs that nobody ever taught him.
+pub type Place = [f32; 24];
+
+/// A sign of Sir's own, as he showed it.
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
+pub struct Shape {
+    pub sign: Sign,
+    place: Place,
+    /// Its points as he sees his right hand: about the middle of the palm, which is one long.
+    pub points: [[f32; 2]; 21],
+    /// The fingers that are up in it, the thumb first.
+    pub up: [bool; 5],
+}
+
+/// A straight way from the measures of a hand to its place, learnt on 63,000 looks at strangers'
+/// hands: each measure about its mean, and 24 sums of them, those in which 26 signs differ most.
+struct Space {
+    mean: Vec<f32>,
+    dev: Vec<f32>,
+    sums: Vec<f32>,
+    /// Where the signs he knows lie, some of them in two or three ways.
+    known: Vec<(Sign, Place)>,
+}
+
+static SPACE: LazyLock<Space> = LazyLock::new(|| {
+    use Sign::*;
+    /// (By the pictures' own names: call, dislike, fist, four, grip, like, little finger, mute, ok, one, palm, peace, peace inverted, …)
+    const NAMES: [Sign; 26] = [Call, ThumbDown, Fist, Four, Pinch, ThumbUp, Little, Point, Ok, Point, Palm, Two, Two, PinchMiddle, Point, Rock, Palm, Palm, Corner, Three, Grip, Grip, Corner, Corner, Two, Two];
+    let numbers = numbers(include_bytes!("../assets/hand_space.bin"));
+    let (mean, rest) = numbers.split_at(MEASURES);
+    let (dev, rest) = rest.split_at(MEASURES);
+    let (sums, known) = rest.split_at(MEASURES * 24);
+    Space { mean: mean.into(), dev: dev.into(), sums: sums.into(), known: NAMES.into_iter().zip(known.as_chunks().0.iter().copied()).collect() }
+});
+
+impl Space {
+    fn place(&self, measures: &[f32; MEASURES]) -> Place {
+        let even: [f32; MEASURES] = std::array::from_fn(|i| ((measures[i] - self.mean[i]) / self.dev[i]).clamp(-4., 4.));
+        std::array::from_fn(|i| self.sums[i * MEASURES..(i + 1) * MEASURES].iter().zip(&even).map(|(w, v)| w * v).sum())
+    }
+}
+
+fn off(a: &Place, b: &Place) -> f32 {
+    a.iter().zip(b).map(|(a, b)| (a - b) * (a - b)).sum()
+}
+
+/// A look is one of Sir's signs when it lies nearer to it than this, and nearer than to any sign
+/// he knows, by so much. (His other hand's looks at the same sign lie 3 to 24 off, two signs more
+/// than 44.)
+const NEAR: f32 = 48.;
+const CLEARLY: f32 = 12.;
+/// Nearer than this he cannot tell two signs apart. (A fist called a new sign came up seven times
+/// in ten minutes of film: 24 from the one he knows.)
+const ALMOST: f32 = 30.;
+
+impl Shape {
+    /// Whether that is the same sign, shown once more.
+    pub fn is_like(&self, other: &Self) -> bool {
+        off(&self.place, &other.place) < ALMOST
+    }
+}
+
+/// The signs Sir showed him that mean something to him now.
+static SHAPES: RwLock<Vec<Shape>> = RwLock::new(Vec::new());
+
+pub fn shapes(now: Vec<Shape>) {
+    *SHAPES.write().unwrap_or_else(|e| e.into_inner()) = now;
+}
+
+/// Which of them a hand shows, and how sure he is of it.
+fn own(place: &Place, shapes: &[Shape]) -> Option<(Sign, f32)> {
+    let (mut sign, mut near, mut next) = (None, f32::MAX, NEAR);
+    for shape in shapes {
+        let off = off(place, &shape.place);
+        if off < near {
+            (sign, near, next) = (Some(shape.sign), off, next.min(near));
+        } else {
+            next = next.min(off);
+        }
+    }
+    let sign = sign?;
+    let next = SPACE.known.iter().map(|(_, known)| off(place, known)).fold(next, f32::min);
+    let sure = ((next - near) / CLEARLY).clamp(0., 1.);
+    (sure > 0.).then_some((sign, sure))
+}
+
+/// Sir holds up a sign to him that is to be one of his own: what he has seen of it.
+#[derive(Default)]
+pub struct Learning {
+    since: u64,
+    last: u64,
+    looks: Vec<Hand>,
+    missed: usize,
+}
+
+/// So long he has to see it.
+const LEARNS: u64 = 1500;
+
+impl Learning {
+    /// Takes in one look. Some: he knows it now, but for its name, and since when it was held up.
+    /// `anew`: Sir says it is none of those he knows, whatever it looks like.
+    pub fn look(&mut self, now: u64, hand: &Hand, anew: bool) -> Option<(u64, Shape)> {
+        if now.saturating_sub(self.last) > 400 {
+            *self = Self { since: now, ..Self::default() };
+        }
+        self.last = now;
+        let is_new = if anew { hand.like().is_none() } else { hand.known().is_none() };
+        let place = self.place();
+        if !is_new || !self.looks.is_empty() && off(&place, &hand.place) > NEAR {
+            self.missed += 1;
+            if self.missed * 4 > self.looks.len() {
+                *self = Self { since: now, last: now, ..Self::default() };
+            }
+            return None;
+        }
+        self.looks.push(hand.clone());
+        if now - self.since < LEARNS || self.looks.len() < 12 {
+            return None;
+        }
+        // (Drawn as in the look that is most like all of them.)
+        let (place, since) = (self.place(), self.since);
+        let like = std::mem::take(self).looks.into_iter().min_by(|a, b| off(&a.place, &place).total_cmp(&off(&b.place, &place)))?;
+        let (palm, long, side) = (like.palm(), like.long().max(1.), if like.right() { -1. } else { 1. });
+        let points = like.points.map(|p| [(p.x - palm.x) * side / long, (p.y - palm.y) / long]);
+        Some((since, Shape { sign: Sign::Own1, place, points, up: like.up }))
+    }
+
+    /// The middle of what he has seen.
+    fn place(&self) -> Place {
+        std::array::from_fn(|i| self.looks.iter().map(|look| look.place[i]).sum::<f32>() / self.looks.len().max(1) as f32)
+    }
+
+    /// How much of it he has seen, of 1.
+    pub fn share(&self) -> f32 {
+        if self.looks.is_empty() { 0. } else { ((self.last - self.since) as f32 / LEARNS as f32).clamp(0., 1.) }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A sign of Sir's own is a place among all shapes that he held for a moment, away from
+    /// every one that he brings along.
+    #[test]
+    fn a_shape_nobody_knows_is_learnt_in_a_moment_and_told_from_all_the_others() {
+        let hand = |place: Place| Hand { place, scale: 10., ..Hand::default() };
+        let trembles = |place: &Place, n: u64| -> Place { std::array::from_fn(|i| place[i] + (n as f32 * 1.7 + i as f32).sin() * 0.8) };
+        let shows = |place: &Place, anew: bool| {
+            let mut learning = Learning::default();
+            (0..60).find_map(|n| Some((n, learning.look(1000 + n * 33, &hand(trembles(place, n)), anew)?)))
+        };
+        // What he knows is none of Sir's own, and what cannot be told from it neither.
+        for (sign, place) in &SPACE.known {
+            assert_eq!(hand(*place).like(), Some(*sign));
+            assert!(shows(place, false).is_none() && shows(place, true).is_none(), "{sign:?}");
+        }
+        let far = SPACE.known[0].1.map(|v| v * 2.5);
+        assert!(hand(far).nearest_known().1 > NEAR);
+        let (looks, (since, shape)) = shows(&far, false).expect("it is new to him");
+        assert!((45..50).contains(&looks) && since == 1000, "{looks} looks since {since}");
+        assert!(shape.points.iter().flatten().all(|v| v.is_finite()));
+        let shapes = [Shape { sign: Sign::Own3, ..shape }];
+        for n in 100..130 {
+            assert!(matches!(own(&trembles(&far, n), &shapes), Some((Sign::Own3, sure)) if sure > 0.9));
+        }
+        for (sign, place) in &SPACE.known {
+            assert_eq!(own(place, &shapes), None, "{sign:?}");
+        }
+        // A hand on its way from one sign to the next holds none.
+        let mut learning = Learning::default();
+        assert!((0..60).all(|n| learning.look(1000 + n * 33, &hand(far.map(|v| v * (0.4 + 0.05 * n as f32))), false).is_none()));
+    }
+
+    /// The nets name the signs he brings along, and none of Sir's own.
+    #[test]
+    fn what_the_nets_say_leaves_sirs_own_signs_out() {
+        let (says, _) = says(&[0.; MEASURES]);
+        assert!((says.iter().sum::<f32>() - 1.).abs() < 0.01);
+        assert!(Sign::own().iter().all(|sign| sign.is_own() && says[*sign as usize] == 0.));
+        assert!(Sign::ALL.iter().enumerate().all(|(i, sign)| *sign as usize == i) && !Sign::taught().iter().any(|sign| sign.is_own()));
+    }
 
     /// His own nets were taught no pinch of the middle finger, and called it a pointing one: from
     /// 3.64.0 to 3.65.0 no right click of Sir's came through.
     #[test]
     fn a_sign_sir_never_showed_is_read_by_the_taught_nets() {
-        let mostly = |sign: Sign, sure: f32| -> Says { sign.certain().map(|v| if v > 0. { sure } else { (1. - sure) / Sign::ALL.len() as f32 }) };
+        let mostly = |sign: Sign, sure: f32| -> Says16 { std::array::from_fn(|i| if i == sign as usize { sure } else { (1. - sure) / TAUGHT as f32 }) };
+        let surest = |says: &Says16| Sign::ALL.get(says.iter().enumerate().max_by(|a, b| a.1.total_cmp(b.1)).unwrap().0).copied();
         let seen = !(1 << Sign::PinchMiddle as u32);
         let says = |taught, his| together(&taught, &his, seen);
         assert_eq!(surest(&says(mostly(Sign::PinchMiddle, 0.9), mostly(Sign::Point, 0.95))), Some(Sign::PinchMiddle));

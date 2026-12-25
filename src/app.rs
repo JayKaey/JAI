@@ -2782,7 +2782,8 @@ impl Jai {
         // stops right now — the players for "pause", for a bare "stop" whatever is going on —
         // before the turn even queues. The brain's silent command reports the same run (one
         // result per burst).
-        if let Some(scope) = crate::intents::instant_stop(&text) {
+        // (Not where it answers a question of his: "What shall it do, Sir?" "Pause the music.")
+        if let Some(scope) = crate::intents::instant_stop(&text).filter(|_| !crate::missing::would_answer(&text)) {
             if scope == crate::stop_activity::Scope::Media {
                 // (A ringing alarm is what "pause" means first.)
                 crate::smart_alarm::hush();

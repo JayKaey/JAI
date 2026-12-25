@@ -2330,6 +2330,13 @@ as the hands that make it, beside what it does.
   right, then a heart in the air. After each step he waits two and a half seconds for the next.
 - **Shapes** are drawn with any sign, large or small. He knows them again by their form, so a
   circle and an oval are the same to him, a circle and a triangle are not.
+- **A sign of your own**: he brings sixteen signs along and learns up to eight more from you. Show
+  him any shape of your hand and hold it still. If it is none he knows, he has learnt it after two
+  seconds, for either hand, draws it on the page as **My sign 1** and lets you choose what it does.
+  Press **It's a sign of my own** while you show it if he takes it for one of his. Only what looks
+  just like one of them he can't tell apart, and he says so. Your signs work at any time, like a
+  thumb up, also while your hand steers the PC. He keeps numbers and the drawing of the hand on
+  this PC, never a picture.
 
 What you change counts at once. **Undo** takes it back step by step, and **Put the originals back**
 restores the list above. The sign that takes hold of the PC and the speed of the pointer are at the
@@ -2337,8 +2344,13 @@ bottom of the page.
 
 By voice: “When I make a fist, open Spotify”, “take a screenshot when I swipe up”, “when I make a
 fist and then open my hand, lock the PC” or “wenn ich mit zwei Fingern nach links wische, nächstes
-Lied” add a gesture, or give one that is there its new meaning. “Let me show you a new gesture” and
-“when I do this, open Spotify” open the camera for one that has no name.
+Lied” add a gesture, or give one that is there its new meaning. “Let me make my own gesture”
+(“Ich will eine eigene Geste erstellen”), “make a gesture that opens Discord” and “when I do this,
+open Spotify” open the camera for one that has no name. If you haven't said what it is for, he asks
+once he has seen it: “What shall it do, Sir?”, and your next words are the order.
+
+If he keeps missing one of your gestures, show him your own way of doing it: “let me show you my
+right click”, then hold up the sign you like for it.
 
 ### One camera for him and Discord
 

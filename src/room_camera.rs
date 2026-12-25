@@ -48,8 +48,8 @@ use eframe::egui::{vec2, ColorImage, Pos2, Rect};
 pub use events::{Event, Reading};
 pub use gestures::{points, Deed, Gesture, Moves, Step, Way, MOST};
 pub use guess::mark as guessed;
-pub use hands::{Hand, Sign};
-pub use remote::{holds_view, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit};
+pub use hands::{Hand, Shape, Sign};
+pub use remote::{holds_view, is_new_sign, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit, Taught};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -942,6 +942,9 @@ pub fn begins() -> String {
     moves().start.words().trim_start_matches("I ").replace("my ", "your ")
 }
 
+/// The gesture he was shown last, as an order names it.
+const NEW: &str = "i make my new gesture";
+
 /// What a gesture is for, as it is read out.
 fn means(does: &Deed) -> String {
     match does {
@@ -1495,8 +1498,11 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
         "teach_gesture" => {
             let said = |what: &str| crate::intents::normalize_phrase(args[what].as_str().unwrap_or(""));
             let (shown, order) = (said("gesture"), said("order"));
-            let steps = words::gesture(&shown).filter(|(_, rest)| rest.is_empty()).map(|(steps, _)| steps);
-            let along = steps.as_ref().and_then(|steps| steps.last()).map(|last| last.way.follows());
+            // (The one he has just been shown, and asked about.)
+            let newest = || moves().all.iter().rev().find(|gesture| gesture.does == Deed::Nothing).map(|gesture| gesture.steps.clone());
+            let steps = if shown == NEW { newest() } else { words::gesture(&shown).filter(|(_, rest)| rest.is_empty()).map(|(steps, _)| steps) };
+            // (What he was only shown goes the way his deed needs: `Gesture::give`.)
+            let along = steps.as_ref().filter(|_| shown != NEW).and_then(|steps| steps.last()).map(|last| last.way.follows());
             let does = if order.is_empty() { Deed::Nothing } else { words::deed(&order, along).ok_or("That's no order I know, Sir.")? };
             if steps.is_none() && words::takes_hold(&shown).is_some() {
                 return Err("Your open hand is what takes hold of the PC, Sir. It can't mean anything else.".into());
@@ -1512,16 +1518,28 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
                 return Ok("Show it to me, then hold still.".into());
             };
             let mut moves = Moves::clone(&moves());
-            let new = Gesture { steps, does };
+            if let Some(sign) = moves.never_shown(&steps) {
+                tools.focus.note_offer(crate::focus::PendingOffer { tool: TOOL.into(), args: serde_json::json!({ "action": "teach_gesture", "order": args["order"] }), terminate: None });
+                return Ok(format!("I don't know your {} yet, Sir. Shall I learn a new sign for it?", sign.name().trim_start_matches("My ").to_lowercase()));
+            }
+            let mut new = Gesture { steps: steps.clone(), does: Deed::Nothing };
+            new.give(does);
             // (Held up on its own it counts at any time, like a thumb.)
             let alone = matches!(&new.steps[..], [step] if step.other.is_none() && step.way == Way::Still && !gestures::common(step.hand));
             let line = format!("Noted. {} now means {}{}.", new.words(), means(&new.does), if alone { "" } else { " while your hand steers the PC" });
-            match moves.all.iter_mut().find(|gesture| gesture.steps == new.steps) {
-                Some(old) => old.does = new.does,
+            match moves.all.iter_mut().find(|gesture| gesture.steps == steps) {
+                Some(old) => *old = new,
                 None => moves.all.push(new),
             }
             keep_moves(moves)?;
             return Ok(line);
+        }
+        // (He was shown a new gesture, and nobody has said what it is for.)
+        "ask_gesture" => {
+            const QUESTION: &str = "Got it. What shall it do, Sir?";
+            crate::missing::run(&serde_json::json!({ "question": QUESTION, "orders": [format!("when {NEW}, {{}}")], "tool": TOOL }))?;
+            let _ = tools.stark.events.send(crate::stark::StarkEvent::Say(QUESTION.into()));
+            return Ok(QUESTION.into());
         }
         "videos" => {
             let on = args["on"].as_bool().unwrap_or(true);

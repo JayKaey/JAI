@@ -197,8 +197,10 @@ fn whole(asked: &Open, text: &str) -> Option<String> {
     }
     // ("Which one, Sir?" – "Open Discord": an order of its own. What a note or a message shall
     // say may read like one. A bare "skip" is the song's.)
-    let words_of_his = matches!(asked.tool.as_str(), "notebook" | "send_whatsapp_message");
-    if !words_of_his && (QUESTION.is_match(said) || ORDER.is_match(said) && (!said.contains(' ') || crate::brain::fast_as_said(said).is_some())) {
+    let words_of_his = matches!(asked.tool.as_str(), "notebook" | "send_whatsapp_message" | crate::room_camera::TOOL);
+    // (What a gesture shall do is an order too, but never a question: "what time is it?" is his own.)
+    let may_ask = words_of_his && asked.tool != crate::room_camera::TOOL;
+    if !may_ask && QUESTION.is_match(said) || !words_of_his && ORDER.is_match(said) && (!said.contains(' ') || crate::brain::fast_as_said(said).is_some()) {
         return None;
     }
     // ("Thanks", "hello", "okay", "hmm" answer nothing.)

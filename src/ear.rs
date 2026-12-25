@@ -360,6 +360,8 @@ pub fn is_order(text: &str) -> bool {
         || about_his_words(&t)
         || dispatchers_own(&t)
         || crate::brain::another_way(&t).is_some()
+        // ("Open Discord and play music": two of them in one.)
+        || crate::compound_planner::plan(&t, &crate::intent_engine::ReflexContext::live()).is_some()
 }
 
 /// An order the dispatcher carries out itself, before any turn exists (`Jai::admit`): the

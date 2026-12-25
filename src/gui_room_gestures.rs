@@ -5,7 +5,7 @@ use super::{bones, Screen};
 use crate::{
     holo::{self, Face, Light},
     holo_ui as hud,
-    room_camera::{self as camera, Deed, Edit, Gesture, Moves, Sign, Step, Way, MOST},
+    room_camera::{self as camera, Deed, Edit, Gesture, Moves, Shape, Sign, Step, Taught, Way, MOST},
 };
 use eframe::egui::{self, pos2, vec2, Align, Color32, Layout, Pos2, Rect, Sense, Ui, Vec2, WidgetInfo, WidgetType};
 use serde_json::{json, Value};
@@ -37,6 +37,8 @@ struct Showing {
     does: Deed,
     /// The cameras were asked for.
     asked: bool,
+    /// He asked for it aloud, so what it shall do is asked aloud too.
+    aloud: bool,
 }
 
 /// (However he leaves the page, by a key or with the window: nothing of it is lost.)
@@ -55,7 +57,7 @@ impl Editor {
     /// What Sir asked for aloud.
     pub fn asked(&mut self, edit: Edit) {
         if let Edit::Teach(does) = edit {
-            self.show(Some(Showing { which: None, does, asked: false }));
+            self.show(Some(Showing { which: None, does, asked: false, aloud: true }));
         }
     }
 
@@ -103,7 +105,7 @@ impl Editor {
         ui.horizontal_wrapped(|ui| {
             self.done |= hud::key(ui, "Back").clicked();
             if hud::key_on(ui, "New gesture", self.showing.is_none()).clicked() {
-                self.show(Some(Showing { which: None, does: Deed::Nothing, asked: false }));
+                self.show(Some(Showing { which: None, does: Deed::Nothing, asked: false, aloud: false }));
             }
             // (Both may move the gesture he is showing to another place, or away.)
             if !self.before.is_empty() && hud::key(ui, "Undo").clicked() {
@@ -120,7 +122,8 @@ impl Editor {
         if !self.trouble.is_empty() {
             ui.label(&self.trouble);
         }
-        let order = self.lesson(ui, preview, screens).or(where_he_points(ui));
+        let shown = self.showing.is_some().then(camera::taught).flatten().unwrap_or_default();
+        let order = self.lesson(ui, preview, screens, shown).or(where_he_points(ui));
         ui.add_space(4.);
         let going = preview.and_then(|preview| preview.doing.as_ref()).and_then(|doing| doing.deed.as_ref());
         let mut gone = None;
@@ -144,7 +147,7 @@ impl Editor {
             ui.label("Takes hold of the PC");
             let (start, mut speed) = (self.moves.start, self.moves.speed);
             hud::Picker::from_id_salt("start_sign").width(190.).selected_text(start.name()).show_ui(ui, |ui| {
-                for sign in Sign::ALL {
+                for sign in signs(&self.moves.shapes) {
                     if hud::item(ui, sign.name(), sign == start).clicked() {
                         self.change().start = sign;
                     }
@@ -166,12 +169,15 @@ impl Editor {
     }
 
     /// Sir shows a gesture: himself in the camera, and what of it was read so far.
-    fn lesson(&mut self, ui: &mut Ui, preview: Option<&camera::Preview>, screens: &mut [Screen; 2]) -> Option<Value> {
+    fn lesson(&mut self, ui: &mut Ui, preview: Option<&camera::Preview>, screens: &mut [Screen; 2], shown: Taught) -> Option<Value> {
+        let full = self.moves.next_own().is_none();
         let showing = self.showing.as_mut()?;
         let game = crate::vram_guard::game_now().is_some();
         // (Without a picture there is nothing to show it to.)
         let order = (preview.is_none() && !game && !std::mem::replace(&mut showing.asked, true)).then(|| json!({"action":"preview"}));
-        let (steps, over) = camera::taught().unwrap_or_default();
+        let aloud = showing.aloud;
+        let Taught { steps, over, learns, shape, anew, like } = shown;
+        let shapes: Vec<Shape> = shape.iter().chain(self.moves.shapes.iter().filter(|old| shape.as_ref().is_none_or(|new| new.sign != old.sign))).cloned().collect();
         // (What it does may be chosen anew meanwhile.)
         let which = showing.which.filter(|which| *which < self.moves.all.len());
         let does = which.map_or(&showing.does, |which| &self.moves.all[which].does).clone();
@@ -180,7 +186,7 @@ impl Editor {
         hud::titled_plate(ui, &title, "SHOW IT", |ui| {
             let words = match (&does, game) {
                 (_, true) => "Your hands are not read beside a game.".to_string(),
-                (Deed::Nothing, _) => "Show it to the camera with one hand or both, then hold still. Signs one after the other, movements and shapes drawn in the air all count.".into(),
+                (Deed::Nothing, _) => "Show it with one hand or both, then hold still. Signs in a row, movements and shapes drawn in the air all count. A sign that is new to me I learn.".into(),
                 (does, _) => format!("Show the gesture for \u{201c}{}\u{201d}, then hold still.", named(does)),
             };
             ui.label(words);
@@ -188,12 +194,24 @@ impl Editor {
             let width = ui.available_width();
             let read = |ui: &mut Ui| {
                 let (area, _) = ui.allocate_exact_size(vec2(ui.available_width(), 74.), Sense::hover());
-                if steps.is_empty() {
-                    crate::holo_kit::empty(ui.painter(), area, if view.is_some() { "Waiting for your hand" } else { "One moment" }, 1.);
+                let waits = match (view.is_some(), like, learns > 0.) {
+                    (false, ..) => Some("One moment"),
+                    (_, Some(_), _) => Some("Show me one that differs more"),
+                    (.., true) => Some("New to me. Hold it still"),
+                    _ => steps.is_empty().then_some("Waiting for your hand"),
+                };
+                if let Some(waits) = waits {
+                    crate::holo_kit::empty(ui.painter(), area, waits, 1.);
                 } else {
                     let mut light = Light::new(ui.painter());
-                    hands(&mut light, &steps, area, holo::theme().accent());
+                    hands(&mut light, &steps, &shapes, area, holo::theme().accent());
                     light.paint(ui.painter());
+                }
+                if let Some(like) = like {
+                    ui.label(format!("I can't tell it from this one: {}.", like.name().to_lowercase()));
+                } else if learns > 0. {
+                    hud::bar(ui, learns, ui.available_width().min(240.));
+                } else if !steps.is_empty() {
                     ui.label(Gesture { steps: steps.clone(), does: Deed::Nothing }.words());
                 }
             };
@@ -213,13 +231,23 @@ impl Editor {
             } else {
                 read(ui);
             }
+            if full {
+                super::super::muted(ui, format!("All {} signs of your own are in use. One is free again once no gesture has it.", Sign::own().len()));
+            }
             ui.horizontal_wrapped(|ui| {
+                // (Else he takes it for the one it resembles.)
+                if !full && shape.is_none() && hud::key_on(ui, "It's a sign of my own", anew).clicked() && !anew {
+                    camera::is_new_sign();
+                }
                 by_hand = which.is_none() && hud::key(ui, "Choose it by hand instead").clicked();
                 cancelled = hud::key(ui, "Cancel").clicked();
             });
         });
         if over || by_hand {
             self.show(None);
+            if let Some(shape) = shape.filter(|shape| over && steps.iter().any(|step| step.shows(shape.sign))) {
+                self.change().add_shape(shape);
+            }
             let steps = if over { steps } else { vec![Step::new(Sign::Rock, Way::Still)] };
             let same = self.moves.all.iter().position(|gesture| gesture.steps == steps);
             let all = &mut self.change().all;
@@ -233,7 +261,20 @@ impl Editor {
                 all[at].give(does);
             }
             all[at].settle();
+            let asks = aloud && all[at].does == Deed::Nothing;
+            // (He asks about the last one that does nothing.)
+            let at = if asks {
+                all[at..].rotate_left(1);
+                all.len() - 1
+            } else {
+                at
+            };
             self.open = Some((at, 0));
+            if asks {
+                // (His answer is about what is kept.)
+                self.keep(true);
+                return Some(json!({"action":"ask_gesture"}));
+            }
         } else if cancelled {
             self.show(None);
         }
@@ -261,7 +302,7 @@ impl Editor {
             }
             let drawn = Rect::from_min_size(r.min + vec2(8., 1.), vec2((r.width() * 0.42).min(230.), 48.));
             let mut light = Light::new(p);
-            hands(&mut light, &gesture.steps, drawn, if going || open || line.hovered() { t.accent() } else { t.ink() });
+            hands(&mut light, &gesture.steps, &moves.shapes, drawn, if going || open || line.hovered() { t.accent() } else { t.ink() });
             light.paint(p);
             let left = drawn.right() + 12.;
             let words = p.layout(gesture.words(), holo::font(Face::Body, 13.5), if going { t.accent() } else { t.ink() }, r.right() - left - 4.);
@@ -315,7 +356,7 @@ impl Editor {
         }
         ui.horizontal_wrapped(|ui| {
             if hud::key_on(ui, "Show it to the camera", true).clicked() {
-                self.show(Some(Showing { which: Some(which), does: old.does.clone(), asked: false }));
+                self.show(Some(Showing { which: Some(which), does: old.does.clone(), asked: false, aloud: false }));
             }
             for n in (0..old.steps.len()).filter(|_| old.steps.len() > 1) {
                 if hud::key_on(ui, format!("Step {}", n + 1), n == at).clicked() {
@@ -336,7 +377,7 @@ impl Editor {
         let same_step = new.steps.len() == old.steps.len() && std::ptr::eq(step, &old.steps[at]);
         if let Some(changed) = new.steps.get_mut(at).filter(|_| same_step) {
             super::super::muted(ui, format!("Hand: {}", step.hand.name().to_lowercase()));
-            if let Some(sign) = gallery(ui, step.hand) {
+            if let Some(sign) = gallery(ui, step.hand, &moves.shapes) {
                 changed.hand = sign;
             }
             let mut both = step.other.is_some();
@@ -345,7 +386,7 @@ impl Editor {
             }
             if let Some(other) = step.other {
                 super::super::muted(ui, format!("Other hand: {}", other.name().to_lowercase()));
-                if let Some(sign) = ui.push_id("other", |ui| gallery(ui, other)).inner {
+                if let Some(sign) = ui.push_id("other", |ui| gallery(ui, other, &moves.shapes)).inner {
                     changed.other = Some(sign);
                 }
             }
@@ -457,13 +498,18 @@ fn deeds(ui: &mut Ui, does: &Deed) -> Option<Deed> {
     chosen
 }
 
+/// Every sign there is to choose: those he brings along, and Sir's own.
+fn signs(shapes: &[Shape]) -> Vec<Sign> {
+    Sign::taught().iter().copied().chain(shapes.iter().map(|shape| shape.sign)).collect()
+}
+
 /// Every sign as the hand that shows it. Some: he chose this one.
-fn gallery(ui: &mut Ui, chosen: Sign) -> Option<Sign> {
+fn gallery(ui: &mut Ui, chosen: Sign, shapes: &[Shape]) -> Option<Sign> {
     let t = holo::theme();
     let mut picked = None;
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(5., 5.);
-        for sign in Sign::ALL {
+        for sign in signs(shapes) {
             let (r, cell) = ui.allocate_exact_size(vec2(52., 60.), Sense::click());
             let on = sign == chosen;
             cell.widget_info(|| WidgetInfo::selected(WidgetType::SelectableLabel, true, on, sign.name()));
@@ -473,7 +519,7 @@ fn gallery(ui: &mut Ui, chosen: Sign) -> Option<Sign> {
                 ui.painter().rect_stroke(r.shrink(0.5), 0., (1., t.accent()));
             }
             let mut light = Light::new(ui.painter());
-            hands(&mut light, &[Step::new(sign, Way::Still)], r.shrink(4.), if lit { t.accent() } else { t.ink() });
+            hands(&mut light, &[Step::new(sign, Way::Still)], shapes, r.shrink(4.), if lit { t.accent() } else { t.ink() });
             light.paint(ui.painter());
             if cell.on_hover_text(sign.name()).clicked() {
                 picked = Some(sign);
@@ -490,7 +536,6 @@ fn lit(sign: Sign) -> [bool; 5] {
     match sign {
         Sign::Palm | Sign::Ok => [true; 5],
         Sign::Four => [false, true, true, true, true],
-        Sign::Fist => [false; 5],
         Sign::Point => [false, true, false, false, false],
         Sign::Two => [false, true, true, false, false],
         Sign::Three => [false, true, true, true, false],
@@ -500,6 +545,8 @@ fn lit(sign: Sign) -> [bool; 5] {
         Sign::Rock => [false, true, false, false, true],
         Sign::Call => [true, false, false, false, true],
         Sign::Little => [false, false, false, false, true],
+        // (A fist, and one of his own whose shape is gone.)
+        _ => [false; 5],
     }
 }
 
@@ -542,15 +589,16 @@ fn pose(sign: Sign) -> [Pos2; 21] {
     at
 }
 
-fn hand(light: &mut Light, area: Rect, sign: Sign, left: bool, colour: Color32) {
-    let points = pose(sign);
+fn hand(light: &mut Light, area: Rect, sign: Sign, shapes: &[Shape], left: bool, colour: Color32) {
+    let own = shapes.iter().find(|shape| shape.sign == sign);
+    let (points, up) = own.map_or_else(|| (pose(sign), lit(sign)), |shape| (shape.points.map(|[x, y]| pos2(x, y)), shape.up));
     let bounds = Rect::from_points(&points);
-    // (All of one size, whatever the fingers do.)
-    let size = area.height() / 1.95;
+    // (All of one size, whatever the fingers do. One of his own may stand askew.)
+    let size = (area.size() / bounds.size().max(vec2(0.1, 0.1))).min_elem().min(area.height() / 1.95);
     let side = if left { -1. } else { 1. };
     let points = points.map(|p| area.center() + vec2((p.x - bounds.center().x) * side, p.y - bounds.center().y) * size);
     let wide = (size / 22.).clamp(0.9, 1.6);
-    bones(light, &points, lit(sign), colour, wide);
+    bones(light, &points, up, colour, wide);
     // (A fist has no finger up that could be lit: the hand itself is.)
     if sign == Sign::Fist {
         light.neon(&[0, 5, 9, 13, 17].map(|i| points[i]), true, wide * 1.2, holo::lit(colour, 0.9), 0.6);
@@ -564,7 +612,7 @@ fn width(step: &Step) -> f32 {
 }
 
 /// The steps of a gesture from the left to the right: the hands, and which way they go.
-fn hands(light: &mut Light, steps: &[Step], area: Rect, colour: Color32) {
+fn hands(light: &mut Light, steps: &[Step], shapes: &[Shape], area: Rect, colour: Color32) {
     const NEXT: f32 = 0.3;
     let whole = steps.iter().map(width).sum::<f32>() + NEXT * steps.len().saturating_sub(1) as f32;
     let tall = area.height().min(area.width() / whole.max(0.1));
@@ -583,12 +631,12 @@ fn hands(light: &mut Light, steps: &[Step], area: Rect, colour: Color32) {
         }
         // (The other hand stands on the left, as he sees it.)
         if let Some(other) = step.other {
-            hand(light, next(0.85), other, true, colour);
+            hand(light, next(0.85), other, shapes, true, colour);
         }
         if step.way == Way::Apart {
             goes(light, next(0.62), &step.way, colour);
         }
-        hand(light, next(0.85), step.hand, false, colour);
+        hand(light, next(0.85), step.hand, shapes, false, colour);
         if !matches!(step.way, Way::Still | Way::Apart) {
             goes(light, next(0.62), &step.way, colour);
         }
@@ -633,7 +681,7 @@ mod tests {
 
     #[test]
     fn every_drawn_hand_shows_its_sign_and_no_two_are_alike() {
-        for (i, sign) in Sign::ALL.into_iter().enumerate() {
+        for (i, sign) in Sign::taught().iter().copied().enumerate() {
             let points = pose(sign);
             let closes = match sign {
                 Sign::Pinch | Sign::Ok => Some(1),
@@ -648,10 +696,79 @@ mod tests {
                     assert_eq!(root.distance(tip) > 0.5, lit(sign)[finger], "{sign:?} {finger}");
                 }
             }
-            for other in &Sign::ALL[i + 1..] {
+            for other in &Sign::taught()[i + 1..] {
                 assert!(pose(*other).iter().zip(&points).any(|(a, b)| a.distance(*b) > 0.3), "{sign:?} {other:?}");
             }
         }
+    }
+
+    /// A sign nobody taught him: the fingers two by two.
+    fn salute() -> Shape {
+        let mut points = pose(Sign::Palm);
+        for (finger, by) in [(0, -0.12), (1, -0.08), (2, 0.08), (3, 0.12)] {
+            for joint in 1..4 {
+                points[5 + finger * 4 + joint].x += by * joint as f32;
+            }
+        }
+        let (place, points, up) = ([0f32; 24], points.map(|p| [p.x, p.y]), [true; 5]);
+        serde_json::from_value(json!({"sign": "own1", "place": place, "points": points, "up": up})).unwrap()
+    }
+
+    /// He shows a sign that J.A.I. does not know: what stands on the plate meanwhile, and what
+    /// comes of it.
+    #[test]
+    fn snapshot_a_sign_of_his_own_is_learnt_as_he_shows_it() {
+        use super::super::tests::{hand, preview};
+        let _look = crate::holo_theme::look_for_pictures();
+        let image = Arc::new(egui::ColorImage::new([1280, 720], holo::theme().glass()));
+        let look = Arc::new(camera::Look { size: vec2(1280., 720.), ..Default::default() });
+        let steps = vec![Step::new(Sign::Own1, Way::Still)];
+        let editor = || Editor { moves: Arc::default(), changed: Some(Instant::now() + Duration::from_secs(60)), before: Vec::new(), open: None, showing: Some(Showing { which: None, does: Deed::Nothing, asked: true, aloud: true }), trouble: String::new(), done: false };
+        for (name, words, taught) in [
+            ("waits", "Waiting for your hand", (|| Taught::default()) as fn() -> Taught),
+            ("new", "New to me", || Taught { learns: 0.6, ..Taught::default() }),
+            ("like", "I can't tell it from this one: first finger.", || Taught { anew: true, like: Some(Sign::Point), ..Taught::default() }),
+            ("learnt", "My sign 1", || Taught { steps: vec![Step::new(Sign::Own1, Way::Still)], shape: Some(salute()), ..Taught::default() }),
+        ] {
+            for width in [940., 420.] {
+                let mut editor = editor();
+                let mut screens = Default::default();
+                let mut stage = Stage::new(vec2(width + 54., 640.));
+                let frame = stage.frames(4, &mut |ctx| {
+                    egui::Window::new("lesson").title_bar(false).fixed_pos(pos2(20., 20.)).fixed_size(vec2(width, 580.)).show(ctx, |ui| {
+                        let view = camera::View { image: Some(image.clone()), status: "Live".into(), marks: Vec::new(), hands: vec![hand(pos2(700., 420.), 90., [true; 5])], look: look.clone(), sir: None };
+                        assert!(editor.lesson(ui, Some(&preview([None, Some(view)])), &mut screens, taught()).is_none());
+                    });
+                });
+                let name = format!("room_gestures_{name}_{width}");
+                stage.raster(&frame).save(&name);
+                assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");
+                assert_eq!(visual::text_over_text(&frame), Vec::<String>::new(), "{name}");
+                assert!(!frame.find_text(words).is_empty(), "{words} in {name}");
+                assert_eq!(frame.find_text("sign of my own").is_empty(), name.contains("learnt"), "{name}");
+            }
+        }
+        // That was all of it: the gesture stands in his list, its hand is kept, and what it shall
+        // do is asked.
+        // (It was in there before, and another one after it that does nothing yet: his answer is
+        // about this one.)
+        let (mut editor, mut screens) = (editor(), Default::default());
+        let nothing = |steps: &[Step]| Gesture { steps: steps.to_vec(), does: Deed::Nothing };
+        let mut moves = Moves::default();
+        moves.all.insert(0, nothing(&steps));
+        moves.all.push(nothing(&[Step::new(Sign::Rock, Way::Still)]));
+        let many = moves.all.len();
+        editor.moves = Arc::new(moves);
+        let mut asks = Vec::new();
+        Stage::new(vec2(700., 640.)).frames(2, &mut |ctx| {
+            egui::CentralPanel::default().show(ctx, |ui| {
+                asks.extend(editor.lesson(ui, None, &mut screens, Taught { steps: steps.clone(), over: true, shape: Some(salute()), ..Taught::default() }));
+            });
+        });
+        assert_eq!(asks, [json!({"action": "ask_gesture"})]);
+        assert_eq!((editor.moves.shapes.len(), editor.moves.all.len(), editor.moves.all.last()), (1, many, Some(&nothing(&steps))));
+        assert_eq!(editor.open, Some((many - 1, 0)));
+        editor.changed = None;
     }
 
     fn heart() -> Way {
@@ -665,6 +782,8 @@ mod tests {
         let mut moves = Moves::default();
         let both = Step { hand: Sign::Fist, other: Some(Sign::Palm), way: Way::Still };
         moves.all.insert(0, Gesture { steps: vec![Step::new(Sign::Fist, Way::Still), Step::new(Sign::Two, Way::Right), Step::new(Sign::Point, heart()), both], does: Deed::Order("open spotify and play my playlist".into()) });
+        moves.add_shape(salute());
+        moves.all.insert(1, Gesture { steps: vec![Step::new(Sign::Own1, Way::Still)], does: Deed::RightClick });
         for (name, width, height, open) in [("list", 940., 1120., None), ("open", 940., 1340., Some((0, 2))), ("narrow", 420., 2300., Some((4, 0)))] {
             let mut editor = Editor { moves: Arc::new(moves.clone()), changed: Some(Instant::now() + Duration::from_secs(60)), before: Vec::new(), open, showing: None, trouble: String::new(), done: false };
             let mut screens = Default::default();

@@ -13029,9 +13029,11 @@ mod tests {
             let _ = board.frame(input.clone(), draw_board);
             let out = board.frame(input, draw_board);
             let board = board.rasterise(out.shapes, out.pixels_per_point);
-            lock(&DETACHED_MOTIONS).shown.insert(ViewportId::ROOT, (0, opened, Instant::now()));
             let mut snap = crate::ui_snapshot::Snapshot::new(window.size());
             let own = snap.render(1, |ctx| {
+                // (Its clock starts here: drawing the board took a slow machine longer than the spark flies.)
+                let now = Instant::now();
+                lock(&DETACHED_MOTIONS).shown.insert(ViewportId::ROOT, (0, now - Duration::from_millis(ms), now));
                 set_still(ctx, false);
                 egui::CentralPanel::default().frame(Frame::none().fill(block_slate()).inner_margin(Margin::same(14.0))).show(ctx, |ui| {
                     detached_bar(ui, ctx, "launch_probe", "Network radar // who is on the network");
