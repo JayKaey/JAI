@@ -1099,7 +1099,7 @@ static NETWORK: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:am i online|are we online|are we connected|is (?:my |the )?internet (?:working|down|up|ok|okay)|check (?:my |the )?(?:internet|connection|network|wifi|wlan)(?: connection)?|hows? my (?:internet|connection|network|wifi)|how is my (?:internet|connection|network)|what(?:s| is) my (?:public )?ip(?: address)?|ping|(?:(?:show|check|give|tell)(?: me)? (?:the |my )?|(?:whats|what is) (?:the |my )?)?(?:network|internet|connection) status|bin ich online|sind wir online|geht (?:mein |das )?internet|internet check|(?:zeig(?:e)?(?: mir)? (?:den |meinen )?)?netzwerkstatus|wie ist meine verbindung|wie ist mein internet)$")
 });
 static PROCESSES: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:whats slowing (?:down )?my (?:pc|computer|system|machine|laptop)(?: down)?|what is slowing (?:down )?my (?:pc|computer|system|machine|laptop)(?: down)?|why is my (?:pc|computer|system|machine|laptop) (?:so )?(?:slow|laggy|sluggish)|which (?:app|program|process|application)s? (?:uses|use|is using|are using) (?:the most |so much )?(?:cpu|memory|ram|resources)(?: the most)?|what(?:s| is) (?:using|eating|hogging) (?:up )?(?:my |all my |so much |the most )?(?:cpu|memory|ram|resources|pc)(?: right now)?|(?:which|what) (?:app|program|process) is (?:eating|hogging) (?:up )?(?:all )?my (?:cpu|memory|ram|resources|pc)|something is (?:eating|hogging) (?:up )?my (?:cpu|memory|ram|pc)(?: what is it)?|top processes|show (?:me )?the top processes|was (?:verbraucht|frisst|bremst) (?:so viel )?(?:ram|cpu|speicher|leistung|meinen pc)|warum ist mein (?:pc|rechner|computer|laptop) so langsam)$")
+    re(r"^(?:(?:whats|what is|which (?:app|program|process) is) (?:slowing (?:down )?|making )my (?:pc|computer|system|machine|laptop)(?: down| (?:so )?slow| lag)?|what is slowing (?:down )?my (?:pc|computer|system|machine|laptop)(?: down)?|why is my (?:pc|computer|system|machine|laptop) (?:so )?(?:slow|laggy|sluggish)|which (?:app|program|process|application)s? (?:uses|use|is using|are using) (?:the most |so much )?(?:cpu|memory|ram|resources)(?: the most)?|what(?:s| is) (?:using|eating|hogging) (?:up )?(?:my |all my |so much |the most )?(?:cpu|memory|ram|resources|pc)(?: right now)?|(?:which|what) (?:app|program|process) is (?:eating|hogging) (?:up )?(?:all )?my (?:cpu|memory|ram|resources|pc)|something is (?:eating|hogging) (?:up )?my (?:cpu|memory|ram|pc)(?: what is it)?|top processes|show (?:me )?the top processes|was (?:verbraucht|frisst|bremst) (?:so viel )?(?:ram|cpu|speicher|leistung|meinen pc)|warum ist mein (?:pc|rechner|computer|laptop) so langsam)$")
 });
 /// "List my skills", "what skills have you learned", "welche Skills hast du": read out.
 static LIST_SKILLS: LazyLock<Regex> = LazyLock::new(|| {
@@ -1676,6 +1676,12 @@ static CHECKLIST_NEW: LazyLock<Regex> = LazyLock::new(|| {
 static CHECKLIST_ADD: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"^(?:add|put|write|stick|setz|setze|schreib|schreibe|füg|füge|pack|nimm)\s+(.+?)\s+(?:to|on|onto|in|auf|zur|zu|an)\s+{ANY_LIST}(?:\s+hinzu)?$"))
 });
+/// "What's on my shopping list?", "read me the to-do list", "was steht auf der Einkaufsliste?".
+static CHECKLIST_READ: LazyLock<Regex> = LazyLock::new(|| {
+    re(&format!(
+        r"^(?:(?:whats|what\s+is|what\s+do\s+i\s+have|what\s+have\s+i\s+got)\s+(?:still\s+|left\s+)?on|(?:read|tell|show)(?:\s+me)?(?:\s+whats\s+on)?|was\s+(?:steht|ist)(?:\s+noch)?\s+auf|(?:lies|zeig|zeige)(?:\s+mir)?)\s+(?:the\s+|my\s+|die\s+|meine\s+|der\s+|meiner\s+)?{CHECKLIST_NOUNS}(?:\s+vor)?$|^(?:whats|what\s+is)\s+on\s+(?:the|my)\s+list$|^(?:what\s+do\s+i\s+(?:still\s+)?(?:need|have)\s+to\s+buy|was\s+muss\s+ich\s+(?:noch\s+)?(?:ein)?kaufen)$"
+    ))
+});
 /// "Check off milk", "tick eggs off the list", "mark bread as done", "hak Milch ab".
 static CHECKLIST_DONE: LazyLock<Regex> = LazyLock::new(|| {
     re(&format!(r"^(?:check off|tick off|cross off|mark off)\s+(.+?)(?:\s+(?:on|from|in)\s+{ANY_LIST})?$|^(?:check|tick|cross|mark|hak|hake|streich|streiche)\s+(.+?)\s+(?:off|ab|durch)(?:\s+(?:the\s+|my\s+)?(?:check\s?list|list))?$|^mark\s+(.+?)\s+as\s+(?:done|complete|completed|finished)$"))
@@ -1818,6 +1824,14 @@ fn widget_sentence(s: &str, text: &str) -> Option<Intent> {
             "markdown": note,
         }));
     }
+    if let Some(c) = CHECKLIST_READ.captures(s) {
+        let list = match c.get(1) {
+            Some(noun) => checklist_title(noun.as_str()),
+            None if s.ends_with("list") => "Checklist",
+            None => "Shopping list",
+        };
+        return Some(Intent::Tool { name: "notebook", args: json!({ "action": "list", "list": list }) });
+    }
     if let Some(c) = CHECKLIST_NEW.captures(s) {
         let noun = c.get(1)?.as_str();
         // ("A shopping list for the party" is empty, "for milk and eggs" is not.)
@@ -1831,7 +1845,8 @@ fn widget_sentence(s: &str, text: &str) -> Option<Intent> {
     }
     if let Some(c) = CHECKLIST_ADD.captures(s) {
         let what = c.get(1)?.as_str();
-        if !matches!(what, "it" | "this" | "that" | "them" | "das" | "es" | "sie") {
+        // ("Something": he is asked what, `missing`.)
+        if !matches!(what, "it" | "this" | "that" | "them" | "das" | "es" | "sie" | "something" | "an item" | "one more thing" | "etwas" | "was") {
             let verb = s.split_whitespace().next().unwrap_or("");
             return widget(checklist_add(c.get(2)?.as_str(), checklist_items(&as_written(text, verb, what))));
         }
@@ -3085,7 +3100,7 @@ fn earth_panel_args(text: &str, s: &str, up: PanelsUp) -> Option<Value> {
 }
 
 /// A place on the Earth, or something else that follows "go to" ("page two", "sleep", "Discord").
-fn not_a_place(place: &str) -> bool {
+pub(crate) fn not_a_place(place: &str) -> bool {
     static NOT: LazyLock<Regex> = LazyLock::new(|| {
         re(r"^(?:page|seite|result|tab|slide|step|sleep|bed|standby|desktop|monitor|screen|bildschirm|settings|einstellungen|next|previous|last|first|top|bottom|end|start|beginning|full\s*screen|fullscreen|orb|board|chat|console|it|that|this|there|my\s+(?:desktop|screen|monitor|settings|files?|folder|documents|downloads)|the\s+(?:next|previous|last|first|top|bottom|end|start|beginning|board|chat|orb|console|settings|page|tab|desktop|screen|monitor)\b|\d)")
     });
@@ -3095,7 +3110,7 @@ fn not_a_place(place: &str) -> bool {
 
 /// The place as Sir said it ("tokyo" in his words as "Tokyo"); "this area" and "here" are the
 /// point in view, "me" is where he is.
-fn spoken_place(text: &str, place: &str) -> String {
+pub(crate) fn spoken_place(text: &str, place: &str) -> String {
     let p = place.trim();
     let p = p.strip_prefix("the ").unwrap_or(p).trim();
     match p {
@@ -3290,6 +3305,42 @@ static TIME: LazyLock<Regex> = LazyLock::new(|| {
 static DATE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(what's the date|whats the date|what is the date|what date is it|what day is it|what day is it today|today's date|todays date|welcher tag ist heute|welches datum haben wir|was ist heute für ein tag|der wievielte ist heute|datum|(?:whats|what is) (?:the date|todays date|today s date)(?: today)?|what day is today|whats today|what is today|(?:the )?date today|welches datum ist heute|was ist heute für ein datum|welcher tag ist es)$")
 });
+/// "What date is next Friday?", "what day is the 3rd of March?", "welcher Tag ist der 24.12.?".
+static DATE_OF: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:whats|what is|what|which)(?: the)? (?:date|day of the week|day|weekday)(?: is| was)?(?: it)?(?: on)? (.+)$|^(?:welcher|was für ein)(?: wochen)?\s?tag ist (?:der |am )?(.+)$|^welches datum ist (?:am )?(.+)$|^when is (next (?:mon|tues|wednes|thurs|fri|satur|sun)day)$")
+});
+
+/// The weekday and the date of a day he names: "Friday, the 1st of January, Sir."
+fn date_of(s: &str, today: chrono::NaiveDate) -> Option<String> {
+    use chrono::Datelike;
+    let named = DATE_OF.captures(s)?.iter().skip(1).flatten().next()?.as_str();
+    // (Only a day: "what day is the match on Friday" is about the match.)
+    let of_a_day = |w: &str| {
+        w.starts_with(|c: char| c.is_ascii_digit())
+            || matches!(w, "the" | "of" | "on" | "next" | "this" | "coming" | "day" | "after" | "today" | "tomorrow" | "yesterday" | "am" | "nächsten" | "nächster" | "morgen" | "übermorgen" | "gestern")
+            || crate::pim::weekday_named(w).is_some()
+            || crate::pim::month_named(w).is_some()
+    };
+    // ("Friday the 13th", "the Monday after next": the weekday alone would be another day.)
+    let words: Vec<&str> = named.split_whitespace().collect();
+    let more = words.iter().any(|w| *w == "after" || w.starts_with(|c: char| c.is_ascii_digit()));
+    if !words.iter().all(|w| of_a_day(w)) || (more && words.iter().any(|w| crate::pim::weekday_named(w).is_some())) {
+        return None;
+    }
+    let mut day = crate::pim::parse_day(named, today)?;
+    // ("What day was the 3rd of March?": the last one.)
+    if day > today && s.split_whitespace().skip(1).any(|w| matches!(w, "was" | "war")) {
+        // (A weekday was within these seven days, the 31st in the last month that had one.)
+        day = if words.iter().any(|w| crate::pim::weekday_named(w).is_some()) {
+            day - chrono::Duration::days(7)
+        } else {
+            let step = if words.iter().any(|w| crate::pim::month_named(w).is_some()) { 12 } else { 1 };
+            (1..=8).filter_map(|n| day.checked_sub_months(chrono::Months::new(n * step))).find(|d| d.day() == day.day())?
+        };
+    }
+    let year = if day.year() == today.year() { String::new() } else { format!(" {}", day.year()) };
+    Some(format!("{}, the {} of {}{year}, Sir.", day.format("%A"), crate::briefing::ordinal(day.day()), day.format("%B")))
+}
 static STATUS: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(system status|status report|systemstatus|system report|hardware status|run diagnostics|diagnostics|wie geht es dem system|wie geht's dem system|wie gehts dem system|systembericht|cpu usage|gpu temperature|gpu temp|wie warm ist die gpu|auslastung|(?:what s|whats|what is|give me|show me|tell me|check)\s+(?:my\s+|the\s+|a\s+)?(?:system|pc|computer|hardware)\s+(?:status|health|state|report|stats?)|(?:how is|hows|how s)\s+(?:my\s+|the\s+)?(?:system|pc|computer|machine|rig)(?:\s+(?:doing|holding up|running|looking))?|(?:pc|computer|system|hardware)\s+(?:status|health|check|report)|status\s+check|wie ist der systemstatus|wie läuft (?:der pc|das system|mein pc))$")
 });
@@ -3297,6 +3348,16 @@ static STATUS: LazyLock<Regex> = LazyLock::new(|| {
 /// lights and the sound are no programs; they have rules of their own or none.
 static APP_OFF: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|switch|shut)\s+off\s+(.+?)$|^(?:turn|switch|shut)\s+(.+?)\s+off$|^schalte?\s+(.+?)\s+(?:aus|ab)$"));
 static APP_ON: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:turn|switch)\s+(?:back\s+)?on\s+(.+?)$|^(?:turn|switch)\s+(.+?)\s+(?:back\s+)?on$|^schalte?\s+(.+?)\s+(?:wieder\s+)?(?:ein|an)$"));
+
+/// "Restart Discord", "close and reopen Firefox", "starte Discord neu".
+static APP_RESTART: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:restart|relaunch|(?:close|quit)\s+and\s+(?:reopen|restart))\s+(.+?)$|^(?:close|quit)\s+(.+?)\s+and\s+(?:reopen|open|start)\s+it(?:\s+again)?$|^starte?\s+(.+?)\s+neu$")
+});
+
+/// "Reopen the last program I closed", "bring back the window I just closed".
+static APP_REOPEN: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:reopen|bring\s+back|open)\s+(?:the\s+)?(?:last\s+)?(?:app|application|program|window)\s+(?:that\s+)?(?:i\s+)?(?:have\s+)?(?:just\s+|last\s+)?closed(?:\s+again)?$|^(?:reopen|bring\s+back|open)\s+(?:the\s+)?(?:last|recently|just)\s+closed\s+(?:app|application|program|window)(?:\s+again)?$|^(?:reopen|bring\s+back)\s+(?:the\s+)?last\s+(?:app|application|program|window)$|^(?:öffne|starte?|mach)\s+das\s+(?:letzte|zuletzt\s+geschlossene)\s+(?:programm|fenster)\s+(?:wieder|nochmal|noch\s+mal)(?:\s+auf)?$")
+});
 
 fn app_switch(s: &str) -> Option<Intent> {
     const NO_PROGRAMS: &[&str] = &[
@@ -3306,6 +3367,12 @@ fn app_switch(s: &str) -> Option<Intent> {
     let program = |c: regex::Captures<'_>| c.iter().skip(1).flatten().next().map(|m| strip_article(m.as_str())).filter(|name| !NO_PROGRAMS.contains(&name.as_str()) && known_app(name));
     if let Some(app) = APP_OFF.captures(s).and_then(program) {
         return Some(Intent::Tool { name: "close_application", args: json!({ "app_name": app, "force": true }) });
+    }
+    if APP_REOPEN.is_match(s) {
+        return Some(Intent::Tool { name: "open_application", args: json!({ "app_name": crate::apps::LAST_CLOSED }) });
+    }
+    if let Some(app) = APP_RESTART.captures(s).and_then(program) {
+        return Some(Intent::Tool { name: "close_application", args: json!({ "app_name": app, "force": true, "reopen": true }) });
     }
     let app = APP_ON.captures(s).and_then(program)?;
     Some(Intent::Tool { name: "open_application", args: json!({ "app_name": app }) })
@@ -3654,10 +3721,10 @@ static PLAY_PAUSE: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(play|pause|resume|play music|pause music|pause the music|resume music|play pause|musik pausieren|musik pause|pausieren|pausiere|musik weiter|musik fortsetzen|fortsetzen|abspielen|spiel weiter)$")
 });
 static NEXT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(next|next (?:track|song|one)|skip|skip (?:this |that |the )?(?:song|track|one)|nächster titel|nächstes lied|nächster song|nächstes|überspringen|lied überspringen|überspring (?:das|dieses) lied)$")
+    re(r"^(next|next (?:track|song|one)|play (?:the )?next(?: track| song| one)?|skip|skip (?:this |that |the )?(?:song|track|one)|nächster titel|nächstes lied|nächster song|nächstes|überspringen|lied überspringen|überspring (?:das|dieses) lied|spiele? (?:das |den )?nächsten? (?:lied|song|titel))$")
 });
 static PREVIOUS: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(previous|previous track|previous song|last song|go back a song|letzter titel|vorheriger titel|vorheriges lied|voriges lied|zurück)$")
+    re(r"^(previous|previous track|previous song|last song|go back a song|play (?:the )?(?:previous|last) (?:track|song|one)(?: again| once more)?|letzter titel|vorheriger titel|vorheriges lied|voriges lied|zurück|spiele? (?:das |den )?(?:letzte|vorherige|vorige)n? (?:lied|song|titel)(?: nochmal| noch mal| noch einmal)?)$")
 });
 static VOICE_LOUDER: LazyLock<Regex> =
     LazyLock::new(|| re(r"^(speak louder|talk louder|speak up|sprich lauter|rede lauter|sei lauter)$"));
@@ -4739,7 +4806,7 @@ static REPEAT: LazyLock<Regex> = LazyLock::new(|| {
 });
 static SEEK_TO: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:jump|go|skip|seek|spring|springe|spul|spule)\s+(?:to|zu|auf)\s+(\d{1,2})[ :.](\d{2})$"));
 static RESTART_SONG: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:restart|replay)\s+(?:this|the)\s+(?:song|track)$|^(?:start|play)\s+(?:this|the)\s+(?:song|track)\s+(?:over|again|from the (?:start|beginning))$|^(?:spiel|starte)\s+(?:das|dieses)\s+lied\s+(?:nochmal\s+)?von vorne$|^(?:spiel|spiele|mach)\s+(?:das|dieses|den|diesen)(?:\s+(?:lied|song))?\s+(?:nochmal|noch mal|noch einmal)$")
+    re(r"^(?:restart|replay)\s+(?:this|the)\s+(?:song|track)$|^(?:start|play)\s+(?:this|that|the)\s+(?:song|track|one)\s+(?:over|again|once more|from the (?:start|beginning))$|^play\s+(?:it|this|that)\s+(?:again|once more|from the (?:start|beginning))$|^(?:spiel|starte)\s+(?:das|dieses)\s+lied\s+(?:nochmal\s+)?von vorne$|^(?:spiel|spiele|mach)\s+(?:das|dieses|den|diesen)(?:\s+(?:lied|song))?\s+(?:nochmal|noch mal|noch einmal)$")
 });
 static LIKE_SONG: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:like|save|heart|favou?rite)\s+(?:this|the|that)\s+(?:song|track)$|^(?:add|save)\s+(?:this|the|that)\s+(?:song|track)\s+to\s+(?:my\s+)?(?:liked songs|favou?rites|library)$|^(?:like|speicher|speichere)\s+(?:das|dieses)\s+lied$|^(?:dieses|das)\s+lied\s+gefällt mir$")
@@ -4846,6 +4913,15 @@ static PLAY_ANY: LazyLock<Regex> = LazyLock::new(|| re(&format!(r"^{PLAY_ONLY}\s
 /// "Pick some good music", "play something", "surprise me": JAI chooses (executive initiative).
 static PICK_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:pick|choose|select|find)\s+(?:me\s+)?(?:(?:an?|any|another|some|really|good|nice|great|cool|the right|something)\s+)*(?:music|songs?|tunes|playlist|something to listen to)(?:\s+for me)?$|^(?:(?:can we|lets|let s|could you|can you)\s+)?get\s+(?:some|a few)\s+(?:good\s+)?(?:music|tunes|songs)\s+going$|^(?:turn|switch|throw)\s+on\s+some\s+(?:good\s+)?(?:music|tunes|songs)$|^(?:play|put on)\s+(?:me\s+)?(?:something|something good|something nice|something i like|some music|some good music|good music|some songs|some tunes|anything|whatever|(?:an?|any|some)\s+(?:(?:really\s+)?(?:good|nice|great|cool)\s+)?(?:songs?|tunes?|track))$|^surprise me(?:\s+with\s+(?:some\s+)?music)?$|^(?:spiel|leg)\s+(?:mir\s+)?(?:irgendwas|was gutes|etwas gutes|irgendein lied|ein gutes lied|gute musik|irgendeine musik|musik)\s*(?:auf|ab)?$|^(?:such|wähl)\s+(?:mir\s+)?(?:gute\s+)?musik\s+aus$")
+});
+
+/// "Play something calm", "put on some jazz", "relaxing music please", "spiel was Ruhiges": a
+/// mood or a genre (`music::style_of` says which words are one).
+static STYLE_MUSIC: LazyLock<Regex> = LazyLock::new(|| {
+    const SOFT: &str = r"(?:(?:a\s+bit|a\s+little|more|really|very|nice|good|some)\s+)*";
+    re(&format!(
+        r"^(?:play|put\s+on)\s+(?:me\s+)?(?:some|something|anything)\s+{SOFT}(.+?)(?:\s+(?:music|songs?|tunes|tracks|beats|stuff))?$|^(?:play|put\s+on)\s+(?:me\s+)?{SOFT}(.+?)\s+(?:music|songs|tunes|tracks|beats)$|^(?:spiele?|mach)\s+(?:mir\s+)?(?:etwas|was|irgendwas|ein\s+bisschen)\s+(.+?)(?:\s+musik)?(?:\s+an)?$|^(?:spiele?|mach)\s+(?:mir\s+)?(.+?)\s?(?:musik|lieder)(?:\s+an)?$"
+    ))
 });
 
 /// Music: playlists and songs from Sir's library, pause / resume / skip on the active player,
@@ -4959,6 +5035,9 @@ fn music_command(s: &str) -> Option<Intent> {
     }
     if PICK_MUSIC.is_match(s) {
         return music(json!({ "action": "pick_music" }));
+    }
+    if let Some(style) = STYLE_MUSIC.captures(s).and_then(|c| c.iter().skip(1).flatten().next()).and_then(|m| crate::music::style_of(m.as_str())) {
+        return music(json!({ "action": "pick_music", "style": style }));
     }
     // "Play X on Spotify / in Sonora": the player, then the rest as usual.
     if let Some(c) = PLAY_ON_PLAYER.captures(s) {
@@ -5425,6 +5504,13 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     if WHATS_NEW.is_match(&s) {
         return tool("whats_new", json!({}));
     }
+    static MAKER: LazyLock<Regex> = LazyLock::new(|| {
+        re(r"^who\s+(?:made|built|created|programmed|developed|invented|designed|coded|wrote)\s+you$|^who(?:s|\s+is)\s+your\s+(?:creator|maker|developer|inventor|programmer|father)$|^wer\s+hat\s+dich\s+(?:gemacht|gebaut|erschaffen|programmiert|entwickelt|erfunden)$")
+    });
+    if MAKER.is_match(&s) {
+        // (Where his source is kept, his maker is the one who asks.)
+        return Some(Intent::Answer(if crate::self_improve::project_root().is_ok() { "You did, Sir." } else { "JayKaey built me, Sir." }.to_string()));
+    }
     if VERSION_ASK.is_match(&s) {
         let build = crate::fleet::BUILD.split('-').next().unwrap_or_default();
         return Some(Intent::Answer(format!("I'm on version {}, build {build}, Sir.", crate::fleet::VERSION)));
@@ -5505,6 +5591,9 @@ pub fn parse_as_said(text: &str) -> Option<Intent> {
     }
     if DATE.is_match(&s) {
         return Some(Intent::Date);
+    }
+    if let Some(line) = date_of(&s, chrono::Local::now().date_naive()) {
+        return Some(Intent::Answer(line));
     }
     if STATUS.is_match(&s) {
         return tool("get_system_status", json!({}));
@@ -5888,6 +5977,34 @@ static LIVE_INFO: LazyLock<Regex> = LazyLock::new(|| {
     re(r"\b(weather|wetter|forecast|vorhersage|temperature outside|temperature in|temperatur in|regnet es|rain today|news|nachrichten|schlagzeilen|headlines|neuigkeiten|stock price|aktienkurs|aktie von|share price|bitcoin|ethereum|crypto|kurs von|exchange rate|wechselkurs|who won|wer hat gewonnen|score of|spielstand|ergebnis des spiels|bundesliga|champions league|premier league|election results|wahlergebnis)\b")
 });
 
+/// He wants something made up ("write a haiku about rain", "tell me a story about the weather",
+/// "schreib mir ein Gedicht über den Winter"): its subject is nothing to look up.
+pub fn makes_up(text: &str) -> bool {
+    static MAKES_UP: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:please|jai|hey|ok|okay|bitte|now|then|and|(?:can|could|would|will)\s+you|kannst\s+du|könntest\s+du)\s+)*",
+            r"(?:write|compose|make\s+up|invent|think\s+up|come\s+up\s+with|tell|sing|rap|draft|give|schreib|schreibe|erzähl|erzähle|dichte|erfinde|verfass|verfasse|denk\s+dir|sing|singe)\b.*",
+            r"\b(?:haikus?|poems?|rhymes?|limericks?|story|stories|tale|bedtime\s+story|song|lyrics|jokes?|riddles?|essay|speech|sketch|fairy\s?tale|gedichte?|geschichten?|witze?|reime?|lied|rätsel|aufsatz|rede|märchen|haiku)\b"
+        ))
+    });
+    // ("Tell Max the letter came", "give me my letters": only where he asks for one to be written.)
+    static WRITES: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:please|jai|hey|ok|okay|bitte|now|then|and|(?:can|could|would|will)\s+you|kannst\s+du|könntest\s+du|help\s+me|hilf\s+mir)\s+)*",
+            r"(?:write|compose|draft|invent|make\s+up|think\s+up|think\s+of|come\s+up\s+with|give\s+me\s+(?:an?|another|some)|schreib|schreibe|verfass|verfasse|entwirf|denk\s+dir|gib\s+mir\s+(?:eine?|noch\s+eine?))\b.*",
+            r"\b(?:apolog(?:y|ies)|letter|thank\s+you\s+(?:note|card|message)|excuses?|slogans?|motto|toast|invitation|(?:birthday|christmas|new\s+year|wedding|get\s+well)\s+(?:wish|wishes|message|card|greetings?)|dialogue|entschuldigung|ausreden?|einladung|trinkspruch|(?:glück|geburtstags|weihnachts|neujahrs)w(?:ü|u)nsche|spruch|dialog|anschreiben|einen\s+(?:\S+\s+)?brief)\b"
+        ))
+    });
+    // ("Tell me the story of the Titanic", "tell me about the song": those are to be known.)
+    // (So is what he asks to be told: "tell me who won the Song Contest", "give me the top news
+    // stories".)
+    static KNOWN: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:tell|give|sing|write|erzähl|erzähle|sing|singe|schreib|schreibe)\s+(?:(?:me|us|mir|uns|down)\s+)*(?:the|this|that|about|all|who|what|when|where|which|how|why|whether|if|der|die|das|diese[nrs]?|über|von|alle|wer|was|wann|wo|wie|warum|welche[nrs]?|ob)\b|\bnews\s+stor(?:y|ies)\b|\b(?:story|geschichte)\s+(?:of|behind|von|hinter)\b|\babout\s+(?:the|this|that)\s+(?:song|lyrics|poem|story|joke)\b|\b(?:files?|notepad|document|desktop|clipboard|e?mail|message|whatsapp|discord|note|type|save|send|datei|dokument|nachricht|notiz)\b"));
+    // (What he wants sent, saved or opened is an order, not a piece to be read out.)
+    static ORDERED: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:files?|notepad|document|desktop|clipboard|e?mail|whatsapp|discord|type|save|send|datei|dokument|speicher|schick|sende)\b|\b(?:write|schreib|schreibe)\s+(?:down|auf|(?:(?:me|mir)\s+)?(?:an?|eine)\s+(?:quick\s+)?(?:note|reminder|notiz|erinnerung))\b"));
+    let words = raw_words(text);
+    MAKES_UP.is_match(&words) && !KNOWN.is_match(&words) || WRITES.is_match(&words) && !ORDERED.is_match(&words)
+}
+
 /// He tells something and wants nothing looked up: "the weather was so nice yesterday", "I left
 /// my jacket at school", "don't check the news".
 pub fn only_tells(text: &str) -> bool {
@@ -5909,7 +6026,7 @@ pub fn only_tells(text: &str) -> bool {
     });
     static REFUSES: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:no|nope|please|jai|hey|sir)\s+)*(?:don\s?t|do\s+not|never)\s+(?:show|check|tell|read|look|search|get|give|bother)\b"));
     let words = raw_words(text);
-    REFUSES.is_match(&words) || !text.trim_end().ends_with('?') && TELLS.is_match(&words) && !WANTS.is_match(&words) && !only_asks(text)
+    REFUSES.is_match(&words) || makes_up(text) || !text.trim_end().ends_with('?') && TELLS.is_match(&words) && !WANTS.is_match(&words) && !only_asks(text)
 }
 
 /// Questions whose answer depends on live data (weather, news, prices, scores). These always
@@ -6526,6 +6643,19 @@ mod tests {
         for asked in ["weather in Berlin", "The weather for tomorrow please", "news about SpaceX", "I want to know the latest news", "I need the weather for tomorrow", "The weather is bad, show me the rain radar", "It's cold, do I need a jacket", "I told you to check the weather", "How was the weather yesterday?", "I'm going for a ride later"] {
             assert!(!only_tells(asked), "{asked}");
         }
+        // Something made up looks nothing up, whatever it is about.
+        for made in ["Write a haiku about rain.", "Tell me a story about the weather", "Can you write me a short poem about snow tomorrow?", "Schreib mir ein Gedicht über den Winter", "tell me a joke about the news", "Make up a riddle about traffic"] {
+            assert!(makes_up(made) && only_tells(made) && live_info_query(made).is_none(), "{made}");
+        }
+        for made in ["Write a polite apology to my neighbour for the loud music.", "Can you write a letter to my landlord about the broken heating?", "Write a thank you note to my teacher", "Come up with an excuse for being late", "Write a birthday message for my mum", "Schreib mir eine Entschuldigung für meinen Lehrer", "Schreib einen Brief an meine Oma", "Denk dir eine Ausrede aus"] {
+            assert!(makes_up(made) && live_info_query(made).is_none(), "{made}");
+        }
+        for ordered in ["Tell Max the letter came", "Write Max a message that I'm late", "Write a letter into a new document", "Write a note: buy an invitation", "Send Max a birthday message", "Give me my letters", "Write down the excuse"] {
+            assert!(!makes_up(ordered), "{ordered}");
+        }
+        for looked_up in ["Tell me who won the Eurovision Song Contest", "give me the top news stories", "tell me who wrote the song Yesterday", "tell me when that joke was funny", "Write a poem about rain into a new file", "Tell me the story of the Titanic", "tell me the weather", "write down the weather", "Give me a brief summary of the news", "what's the story behind this song", "give me the news", "tell me about that song"] {
+            assert!(!makes_up(looked_up), "{looked_up}");
+        }
     }
 
     #[test]
@@ -7039,7 +7169,8 @@ mod tests {
         );
         assert_eq!(fuzzy("Would you mind opening Spotify"), Some(("open_application", json!({"app_name": "spotify"}))));
         assert_eq!(fuzzy("I'm starting to think about dinner"), None);
-        assert_eq!(fuzzy("Can you start a timer"), None);
+        // (For how long is asked, never guessed.)
+        assert_eq!(fuzzy("Can you start a timer").map(|(tool, _)| tool), Some(crate::missing::TOOL));
     }
 
     /// Repro 2026-11-26 (`--exhaustive`): "Open my browser." was the corpus' slowest order, 1.1 ms
@@ -7495,7 +7626,6 @@ mod tests {
             "Wie ist das Wetter in Berlin?",
             "Create a skill that checks my battery",
             "What do you think about Spotify?",
-            "Erinnere mich morgen an das Meeting",
             "Open the file report.pdf and summarise it",
         ] {
             assert!(parse(text).is_none(), "should not fast-path: {text}");
@@ -7857,6 +7987,65 @@ mod tests {
         let play = tool("Play Back in Black from my JaysRock playlist").unwrap();
         assert_eq!((play.1["song_name"].as_str(), play.1["playlist_name"].as_str()), (Some("back in black"), Some("jaysrock")));
         assert_eq!(tool("Play Thunderstruck by AC/DC").unwrap().1["artist_name"], "ac dc");
+    }
+
+    #[test]
+    fn a_named_day_has_its_date_at_once() {
+        let today = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap(); // a Monday
+        for (said, told) in [
+            ("What date is next Friday?", "Friday, the 25th of December, Sir."),
+            ("What's the date tomorrow?", "Tuesday, the 22nd of December, Sir."),
+            ("What day is the 3rd of March?", "Wednesday, the 3rd of March 2027, Sir."),
+            ("Which weekday is 24 December?", "Thursday, the 24th of December, Sir."),
+            ("Welcher Tag ist der 1.1.2027?", "Friday, the 1st of January 2027, Sir."),
+            ("Was für ein Tag ist übermorgen?", "Wednesday, the 23rd of December, Sir."),
+            ("What day was the 3rd of March?", "Tuesday, the 3rd of March, Sir."),
+            ("What day was the 28th?", "Saturday, the 28th of November, Sir."),
+            ("What day was yesterday?", "Sunday, the 20th of December, Sir."),
+            ("What date was Friday?", "Friday, the 18th of December, Sir."),
+            ("What day was the 31st?", "Saturday, the 31st of October, Sir."),
+        ] {
+            assert_eq!(date_of(&normalize(said), today).as_deref(), Some(told), "{said}");
+        }
+        for said in ["What day is the match on Friday?", "What date is the party?", "What day is it?", "What day is a good day?", "What date is Friday the 13th?", "What date is the Monday after next?"] {
+            assert_eq!(date_of(&normalize(said), today), None, "{said}");
+        }
+    }
+
+    #[test]
+    fn music_by_mood_or_genre() {
+        for (said, style) in [
+            ("Play something calm", "chill"), ("play some relaxing music", "chill"), ("Put on some jazz", "jazz"), ("play Christmas songs", "christmas"), ("Play something a bit heavier", "heavy metal"),
+            ("play some 80s music", "80s"), ("Spiel was Ruhiges", "chill"), ("Spiel Weihnachtsmusik", "christmas"),
+        ] {
+            assert_eq!(tool(said), Some(("control_music", json!({"action": "pick_music", "style": style}))), "{said}");
+        }
+        for said in ["Play Happy", "play some nights", "Play Rock You Like a Hurricane", "play my playlist JaysRock", "play some loud music"] {
+            assert!(tool(said).is_none_or(|(_, args)| args["style"].is_null()), "{said}");
+        }
+    }
+
+    /// "Restart Discord" is one order for a program of his, and nothing else is a program.
+    #[test]
+    fn a_program_is_restarted_by_name() {
+        for said in ["Restart Firefox", "close and reopen Firefox", "quit Firefox and open it again", "Starte Firefox neu"] {
+            let (name, args) = tool(said).unwrap_or_else(|| panic!("{said}"));
+            assert!(name == "close_application" && args["reopen"] == true && args["app_name"] == "firefox", "{said}: {args}");
+        }
+        for said in ["Reopen the last closed program", "bring back the window I just closed", "open the program I closed again", "Öffne das letzte Programm wieder"] {
+            assert_eq!(tool(said), Some(("open_application", json!({"app_name": crate::apps::LAST_CLOSED}))), "{said}");
+        }
+        for said in ["Restart the PC", "restart the timer", "restart this song", "Restart yourself"] {
+            assert!(tool(said).is_none_or(|(_, args)| args["reopen"].is_null()), "{said}");
+        }
+    }
+
+    #[test]
+    fn a_list_and_a_days_notes_are_read_back() {
+        for (said, list) in [("What's on my shopping list?", "Shopping list"), ("Read me the to-do list", "To-do list"), ("What do I need to buy?", "Shopping list"), ("What's on the list?", "Checklist"), ("Was steht auf der Einkaufsliste?", "Shopping list")] {
+            assert_eq!(tool(said), Some(("notebook", json!({"action": "list", "list": list}))), "{said}");
+        }
+        assert_eq!(tool("Add milk to my shopping list").map(|(n, _)| n), Some("create_or_update_widget"));
     }
 
     #[test]

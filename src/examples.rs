@@ -858,7 +858,7 @@ mod tests {
         };
         let talk = [
             "what do you think of pineapple on pizza?", "you are talking nonsense", "how old is the universe", "which is the better film, Iron Man or Iron Man 3?", "whats up?", "explain briefly how a transistor works",
-            "was ist die Hauptstadt von Kanada?", "I am so tired today", "that was a great game yesterday", "do you ever get bored", "thanks, that helped", "why is the sky blue", "you sound different today", "tell me a joke",
+            "was ist die Hauptstadt von Kanada?", "I am so tired today", "that was a great game yesterday", "do you ever get bored", "thanks, that helped", "why is the sky blue", "you sound different today", "tell me about the Romans",
             "how are you today?", "how are you doing today", "wie geht es dir heute?", "I had a long day today",
         ];
         for said in talk {

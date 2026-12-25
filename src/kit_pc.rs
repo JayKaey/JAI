@@ -43,9 +43,13 @@ static STARTUP_OFF_ORDER: LazyLock<Regex> = LazyLock::new(|| re(r"^switch off st
 static REBOOT: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:does|do) (?:windows|linux|my pc|the pc|my computer) (?:need|want) (?:a |to )?restart$|^is a restart (?:pending|needed|due)$|^(?:muss|soll) (?:ich (?:den pc |windows )?|der pc |windows )?neu ?(?:starten|gestartet werden)$")
 });
+/// "What's my uptime?", "how long has my PC been on?", "seit wann läuft mein PC?".
+static UPTIME: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:whats|what is) (?:my |the )?(?:pcs? |computers? |system )?uptime$|^how long (?:has|is) (?:my |the |this )?(?:pc|computer|system) (?:been )?(?:on|running|up)$|^(?:wie lange|seit wann) (?:läuft|ist) (?:mein|der) (?:pc|rechner|computer)(?: schon)?(?: an)?$")
+});
 static END: LazyLock<Regex> = LazyLock::new(|| re(r"^end process (?P<pid>\d{1,7}) (?P<name>[\w.-]+)$"));
 static UPDATES: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:are there |any )?(?:app |program |software )?(?:updates|upgrades) (?:for|of) (?:my )?(?:apps|programs|software)$|^(?:check|look) for (?:app |program |software )?updates$|^(?:which|what) (?:apps|programs) (?:can|need to|should) (?:be )?(?:updated|upgraded)$|^update (?:my |all )?(?:apps|programs)$|^gibt es updates für (?:meine )?(?:apps|programme)$|^(?:aktualisiere|update) (?:meine |alle )?(?:apps|programme)$")
+    re(r"^(?:are there |any )?(?:app |program |software )?(?:updates|upgrades) (?:for|of) (?:my )?(?:apps|programs|software)$|^(?:check|look) for (?:app |program |software )?updates$|^(?:which|what) (?:apps|programs) (?:can|need to|should) (?:be )?(?:updated|upgraded)$|^update (?:my |the |all |all my )?(?:apps|programs|pc|computer|system)$|^are there (?:any )?(?:new )?updates(?: available)?$|^install (?:the |all )?updates$|^gibt es updates für (?:meine )?(?:apps|programme)$|^(?:aktualisiere|update) (?:meine |alle )?(?:apps|programme)$")
 });
 static UPGRADE_ORDER: LazyLock<Regex> = LazyLock::new(|| re(r"^upgrade all apps with (?:winget|discover)$"));
 static MIC: LazyLock<Regex> = LazyLock::new(|| {
@@ -65,7 +69,11 @@ static POWER_PLAN: LazyLock<Regex> = LazyLock::new(|| {
 /// look's "dark mode" is `intents`').
 static SYSTEM_THEME: LazyLock<Regex> = LazyLock::new(|| {
     const W: &str = r"windows|the system|my system|my pc|the pc|my computer|the computer|my apps|the apps|plasma|kde|the desktop|my desktop";
-    re(&format!(r"^(?:switch|turn|set|put|make|change) (?:{W})(?: to| into)? (?:the )?(?P<m>dark|light)(?: mode| theme)?$|^(?:turn on |switch on |enable |use )?(?P<m2>dark|light) (?:mode|theme) (?:for|on|in) (?:{W})$|^(?:mach|mache|schalte?|stell|stelle) (?:windows|das system|den pc|den computer|plasma|kde|den desktop) (?:auf )?(?P<m3>dunkel|hell)(?: um)?$"))
+    re(&format!(r"^(?:switch|turn|set|put|make|change) (?:{W})(?: to| into)? (?:the )?(?P<m>dark|light)(?: mode| theme)?$|^(?:turn on |switch on |enable |use )?(?P<m2>dark|light) (?:mode|theme) (?:for|on|in) (?:{W})$|^(?:mach|mache|schalte?|stell|stelle) (?:windows|das system|den pc|den computer|plasma|kde|den desktop) (?:auf )?(?P<m3>dunkel|hell)(?: um)?$|^(?:turn on|switch on|enable|activate) (?:the )?(?P<m4>dark|light) mode$|^(?P<m5>dark|light) mode on$|^(?P<m6>dunkel|hell)modus (?:an|ein)$|^(?:schalte?|stell|stelle) (?:den )?(?P<m7>dunkel|hell)modus (?:an|ein)$"))
+});
+/// "Turn off dark mode": the other one.
+static THEME_OFF: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^(?:turn off|switch off|disable|deactivate|leave|exit) (?:the )?(?P<m>dark|light) mode$|^(?P<m2>dark|light) mode off$|^(?P<m3>dunkel|hell)modus aus$|^(?:schalte?|stell|stelle) (?:den )?(?P<m4>dunkel|hell)modus aus$")
 });
 
 /// "Keep the PC awake for two hours", "don't let the PC sleep until 6 pm", "keep it awake",
@@ -109,6 +117,9 @@ pub fn command(s: &str) -> Option<Value> {
     }
     if FROZEN.is_match(s) {
         return Some(json!({"action": "frozen"}));
+    }
+    if UPTIME.is_match(s) {
+        return Some(json!({"action": "uptime"}));
     }
     if let Some(c) = PORT.captures(s) {
         let port: u16 = pick(&c, &["p", "p2", "p3"])?.parse().ok()?;
@@ -154,7 +165,10 @@ pub fn command(s: &str) -> Option<Value> {
         return Some(json!({"action": "power_plan", "plan": plan}));
     }
     if let Some(c) = SYSTEM_THEME.captures(s) {
-        return Some(json!({"action": "theme", "dark": matches!(pick(&c, &["m", "m2", "m3"])?.as_str(), "dark" | "dunkel")}));
+        return Some(json!({"action": "theme", "dark": matches!(pick(&c, &["m", "m2", "m3", "m4", "m5", "m6", "m7"])?.as_str(), "dark" | "dunkel")}));
+    }
+    if let Some(c) = THEME_OFF.captures(s) {
+        return Some(json!({"action": "theme", "dark": !matches!(pick(&c, &["m", "m2", "m3", "m4"])?.as_str(), "dark" | "dunkel")}));
     }
     let c = END.captures(s)?;
     Some(json!({"action": "end", "pid": pick(&c, &["pid"])?.parse::<u32>().ok()?, "name": pick(&c, &["name"])?}))
@@ -162,7 +176,7 @@ pub fn command(s: &str) -> Option<Value> {
 
 /// Whether the call only reads (a question may ask for it).
 pub fn only_looks(args: &Value) -> bool {
-    matches!(args["action"].as_str().unwrap_or(""), "frozen" | "port" | "file" | "startup" | "reboot" | "updates" | "mic")
+    matches!(args["action"].as_str().unwrap_or(""), "frozen" | "port" | "file" | "startup" | "reboot" | "updates" | "mic" | "uptime")
 }
 
 /// The microphone checked from the system's side: the block's rows and the one line to say (the
@@ -300,6 +314,13 @@ pub async fn run(args: &Value) -> Result<String, String> {
                     Ok(ask_to_end(*pid, process, &format!("{} are not responding.", names.join(", "))))
                 }
             }
+        }
+        "uptime" => {
+            let secs = sysinfo::System::uptime() as i64;
+            let (since, today) = (chrono::Local::now() - chrono::Duration::seconds(secs), chrono::Local::now().date_naive());
+            let day = if since.date_naive() == today { String::new() } else { format!(" {}", crate::pim::spoken_day(since.date_naive(), today)) };
+            let line = format!("{}, Sir, since{day} {}.", crate::pim::capitalise(&crate::reminders::spoken_duration(secs)), since.format("%-H:%M"));
+            Ok(say(&line, &line))
         }
         "port" => {
             let port = args["port"].as_u64().filter(|p| *p > 0 && *p < 65536).ok_or("Which port, Sir?")? as u16;
@@ -488,6 +509,40 @@ fn set_radios(kind: &str, on: bool) -> Result<usize, String> {
     Ok(switched)
 }
 
+/// Whether the Wi-Fi or the Bluetooth is on, or airplane mode (every radio off). None: no such radio here.
+#[cfg(windows)]
+pub(crate) fn radio_on(kind: &str) -> Option<bool> {
+    use windows::Devices::Radios::{Radio, RadioKind, RadioState};
+    let radios = Radio::GetRadiosAsync().and_then(|op| op.get()).ok()?;
+    let on: Vec<bool> = radios
+        .into_iter()
+        .filter(|r| match (kind, r.Kind()) {
+            ("wifi", Ok(k)) => k == RadioKind::WiFi,
+            ("bluetooth", Ok(k)) => k == RadioKind::Bluetooth,
+            (_, k) => k.is_ok(),
+        })
+        .map(|r| r.State().is_ok_and(|s| s == RadioState::On))
+        .collect();
+    (!on.is_empty()).then(|| on.contains(&true) != (kind == "airplane"))
+}
+
+#[cfg(not(windows))]
+pub(crate) fn radio_on(kind: &str) -> Option<bool> {
+    let read = |dir: &std::path::Path, what: &str| std::fs::read_to_string(dir.join(what)).unwrap_or_default().trim().to_string();
+    let on: Vec<bool> = std::fs::read_dir("/sys/class/rfkill")
+        .ok()?
+        .flatten()
+        .map(|radio| radio.path())
+        .filter(|dir| match kind {
+            "wifi" => read(dir, "type") == "wlan",
+            "bluetooth" => read(dir, "type") == "bluetooth",
+            _ => true,
+        })
+        .map(|dir| read(&dir, "soft") == "0" && read(&dir, "hard") == "0")
+        .collect();
+    (!on.is_empty()).then(|| on.contains(&true) != (kind == "airplane"))
+}
+
 /// Windows' apps and taskbar dark or light, as Settings' "Choose your mode" sets them.
 #[cfg(windows)]
 async fn set_dark(dark: bool) -> Result<(), String> {
@@ -521,6 +576,18 @@ pub(crate) fn tell_windows(area: &str) {
     let named = if area.len() > 1 { LPARAM(area.as_ptr() as isize) } else { LPARAM(0) };
     // SAFETY: the string outlives the call, which waits at most a second for each window.
     let _ = unsafe { SendMessageTimeoutW(HWND_BROADCAST, WM_SETTINGCHANGE, WPARAM(0), named, SMTO_ABORTIFHUNG, 1000, None) };
+}
+
+/// Whether the desktop's colours are dark.
+pub(crate) async fn is_dark() -> Option<bool> {
+    if cfg!(windows) {
+        let light = crate::pc_settings::registry_read(r"HKCU\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", "AppsUseLightTheme").await.ok()?;
+        return Some(light.as_i64()? == 0);
+    }
+    // (By the light of a window's background: a colour scheme may have any name.)
+    let ground = crate::pc_settings::kread("kdeglobals", "Colors:Window", "BackgroundNormal").await.ok()??;
+    let light: Vec<f32> = ground.split(',').filter_map(|part| part.trim().parse().ok()).collect();
+    (light.len() >= 3).then(|| light[0] * 0.3 + light[1] * 0.59 + light[2] * 0.11 < 128.0)
 }
 
 /// Plasma's colours dark or light (Breeze), as System Settings sets them.
@@ -1185,6 +1252,9 @@ mod tests {
             ("Energiesparmodus an", plan("saver")),
             ("switch windows to dark mode", theme(true)),
             ("light mode for the apps", theme(false)),
+            ("turn on dark mode", theme(true)),
+            ("dark mode off", theme(false)),
+            ("Dunkelmodus an", theme(true)),
             ("mach Windows dunkel", theme(true)),
         ] {
             assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(want), "{said}");
@@ -1320,11 +1390,14 @@ mod tests {
 
     #[test]
     fn winget_updates_are_read_from_its_table_in_any_language() {
-        for said in ["are there updates for my apps", "any updates for my programs", "check for app updates", "update my apps", "which apps can be updated", "gibt es updates für meine programme", "aktualisiere alle apps"] {
+        for said in ["are there updates for my apps", "any updates for my programs", "check for app updates", "update my apps", "which apps can be updated", "gibt es updates für meine programme", "aktualisiere alle apps", "update my PC", "are there any updates?", "install the updates"] {
             assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(json!({"action": "updates"})), "{said}");
         }
         for not in ["update me", "any updates", "updates for minecraft"] {
             assert_eq!(command(&crate::intents::normalize_phrase(not)), None, "{not}");
+        }
+        for said in ["What's my uptime?", "How long has my PC been on?", "Seit wann läuft mein PC?"] {
+            assert_eq!(command(&crate::intents::normalize_phrase(said)), Some(json!({"action": "uptime"})), "{said}");
         }
     }
 

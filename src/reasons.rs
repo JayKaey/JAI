@@ -89,7 +89,8 @@ fn only_says_why(why: &str, tool: &str) -> bool {
     let first = clauses.next().map_or(why.to_string(), |(clause, _)| clause);
     let of_first = about(reads(&first));
     static LEST: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:so (?:that )?(?:i|we) (?:don'?t|won'?t|do not) forget|damit (?:ich|wir) (?:es |das )?nicht verg\w+)\b"));
-    (LEST.is_match(&first) || !ASKS.is_match(&first)) && (of_first.as_deref().is_none_or(|other| other == tool) || COMPLAINT.is_match(&first)) && clauses.all(|(clause, _)| about(reads(&clause)).is_none() && !ASKS.is_match(&clause))
+    // (An appointment he tells of is offered for the calendar, and as a reason it is none.)
+    (LEST.is_match(&first) || !ASKS.is_match(&first)) && (of_first.as_deref().is_none_or(|other| other == tool || other == crate::missing::TOOL) || COMPLAINT.is_match(&first)) && clauses.all(|(clause, _)| about(reads(&clause)).is_none() && !ASKS.is_match(&clause))
 }
 
 /// The order in a sentence that holds its reason as well. None: it is no such sentence.
@@ -97,6 +98,10 @@ pub fn order_alone(text: &str) -> Option<String> {
     let said = text.trim().trim_end_matches(['.', '!']);
     if said.len() > 240 || said.ends_with('?') || crate::protocols::his_phrase(said).is_some() {
         return None;
+    }
+    // ("I have to call Max, remind me at five": what he told is what the reminder is for.)
+    if let Some(order) = crate::reminders::of_remark(said, chrono::Local::now()) {
+        return Some(order);
     }
     if let Some(c) = BRIEFLY.captures(said).filter(|c| carried_out(&c["order"], true).is_some()) {
         return Some(c["order"].to_string());

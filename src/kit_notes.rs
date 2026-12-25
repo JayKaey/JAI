@@ -31,6 +31,10 @@ static NOTE_ADD: LazyLock<Regex> = LazyLock::new(|| {
     re(r"(?i)^\s*(?:(?:jai|jay)[,.]?\s+)?(?:please\s+)?(?:note(?:\s+down)?(?:\s+that)?|take\s+a\s+note(?:\s+that)?|make\s+a\s+note(?:\s+of|\s+that)?|write\s+down(?:\s+that)?|jot\s+down|new\s+note|notiere?(?:\s+dir)?(?:,?\s+dass)?|notiz|neue\s+notiz|schreib\s+(?:dir\s+)?auf(?:,?\s+dass)?)\s*[:,]?\s+(?P<text>.+?)\s*$")
 });
 static NOTE_SHOW: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:(?:show|open|read)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:notes|notebook)|(?:my\s+)?notebook|what\s+(?:are|is\s+in)\s+my\s+notes|(?:zeig\s+(?:mir\s+)?)?(?:meine\s+notizen|mein\s+notizbuch))$"));
+/// "What did I note yesterday?", "show me today's notes".
+static NOTE_DAY: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^what\s+(?:did|have)\s+i\s+(?:noted?|write\s+down|written\s+down)\s+(yesterday|today)$|^(?:what\s+are|show|show\s+me|read|read\s+me)\s+(?:my\s+|the\s+)?notes\s+(?:from|of)\s+(yesterday|today)$|^(?:what\s+are|show|show\s+me|read|read\s+me)\s+(yesterday|today)s\s+notes$|^was\s+habe\s+ich\s+(gestern|heute)\s+notiert$")
+});
 static NOTE_SEARCH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^what\s+did\s+i\s+(?:note|write\s+down|jot\s+down)\s+(?:about|on|for)\s+(.+)$|^(?:search|look\s+in|find\s+in)\s+(?:my\s+)?notes\s+(?:for\s+)?(.+)$|^was\s+habe\s+ich\s+(?:zu|über)\s+(.+?)\s+notiert$")
 });
@@ -41,6 +45,10 @@ static NOTE_CLEAR: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:delete|clear|remo
 pub fn notebook_command(s: &str, original: &str) -> Option<Value> {
     if NOTE_SHOW.is_match(s) {
         return Some(json!({"action": "show"}));
+    }
+    if let Some(c) = NOTE_DAY.captures(s) {
+        let day = c.iter().flatten().last()?.as_str();
+        return Some(json!({"action": "show", "day": if matches!(day, "yesterday" | "gestern") { "yesterday" } else { "today" }}));
     }
     if let Some(c) = NOTE_SEARCH.captures(s) {
         return Some(json!({"action": "show", "query": c.get(1).or(c.get(2)).or(c.get(3))?.as_str().trim()}));
@@ -61,16 +69,40 @@ pub fn notebook_command(s: &str, original: &str) -> Option<Value> {
     (text.chars().count() >= 3 && !matches!(crate::ear::words(text).join(" ").as_str(), "that" | "this" | "it" | "down" | "that down" | "this down" | "it down" | "das" | "das auf" | "auf")).then(|| json!({"action": "add", "text": text}))
 }
 
+/// What is still open on a list of his ("what's on my shopping list?"): that one, or the latest
+/// where he only says "the list".
+pub fn read_list(widgets: &[crate::widgets::DynamicWidgetSpec], list: &str) -> Result<String, String> {
+    use crate::widgets::WidgetKind::Checklist;
+    let of = |w: &crate::widgets::DynamicWidgetSpec| match &w.kind {
+        Checklist { items } => Some((w.title.clone(), items.clone())),
+        _ => None,
+    };
+    let named = widgets.iter().rev().filter_map(of).find(|(title, _)| title.eq_ignore_ascii_case(list));
+    let Some((title, items)) = named.or_else(|| widgets.iter().rev().find_map(of).filter(|_| list == "Checklist")) else {
+        return Err(format!("There is no {} yet, Sir.", list.to_lowercase()));
+    };
+    let open: Vec<&str> = items.iter().filter(|i| !i.done).map(|i| i.text.as_str()).collect();
+    let spoken = match open.split_last() {
+        _ if items.is_empty() => "Nothing is on it, Sir.".to_string(),
+        None => "Everything on it is ticked off, Sir.".to_string(),
+        Some((one, [])) => format!("Only {one}, Sir."),
+        Some((last, rest)) => format!("{} and {last}, Sir.", rest.join(", ")),
+    };
+    let shown: Vec<String> = items.iter().map(|i| format!("{} {}", if i.done { "[x]" } else { "[ ]" }, i.text)).collect();
+    Ok(say(format!("{title}\n{}", shown.join("\n")), crate::pim::capitalise(&spoken)))
+}
+
 /// The notes as they stand in the block: the newest first, each with its day and time. With
-/// `query`, only those that hold all its words.
-pub fn notes_text(query: Option<&str>) -> (String, usize) {
+/// `query`, only those that hold all its words; with `day`, only that day's.
+pub fn notes_text(query: Option<&str>, day: Option<&str>) -> (String, usize) {
     let wanted: Vec<String> = query.map(crate::ear::words).unwrap_or_default();
+    let on = day.map(|day| (chrono::Local::now().date_naive() - chrono::Duration::days(i64::from(day == "yesterday"))).to_string());
     let notes: Vec<String> = crate::kit::list(NOTE)
         .into_iter()
         .rev()
-        .filter(|(_, v, _)| {
+        .filter(|(_, v, at)| {
             let text = v["text"].as_str().unwrap_or("").to_lowercase();
-            wanted.iter().all(|w| text.contains(w.as_str()))
+            wanted.iter().all(|w| text.contains(w.as_str())) && on.as_ref().is_none_or(|on| at.starts_with(on.as_str()))
         })
         .map(|(_, v, at)| format!("{}\n    {}", at.get(..16).unwrap_or(&at), v["text"].as_str().unwrap_or("")))
         .collect();
@@ -87,7 +119,7 @@ pub fn notebook(args: &Value) -> Result<String, String> {
             }
             crate::kit::put(NOTE, &crate::kit::stamp(), &json!({"text": text}))?;
             if crate::kit::text_is_up(NOTEBOOK) {
-                crate::kit::show_text(NOTEBOOK, "Notebook // your notes", &notes_text(None).0, [460.0, 440.0]);
+                crate::kit::show_text(NOTEBOOK, "Notebook // your notes", &notes_text(None, None).0, [460.0, 440.0]);
             }
             Ok(say(format!("Noted: {text}"), "Noted, Sir."))
         }
@@ -95,7 +127,7 @@ pub fn notebook(args: &Value) -> Result<String, String> {
             Some((key, v, _)) => {
                 crate::kit::remove(NOTE, &key);
                 if crate::kit::text_is_up(NOTEBOOK) {
-                    crate::kit::show_text(NOTEBOOK, "Notebook // your notes", &notes_text(None).0, [460.0, 440.0]);
+                    crate::kit::show_text(NOTEBOOK, "Notebook // your notes", &notes_text(None, None).0, [460.0, 440.0]);
                 }
                 Ok(say(format!("Deleted the note: {}", v["text"].as_str().unwrap_or("")), "The last note is gone, Sir."))
             }
@@ -107,17 +139,19 @@ pub fn notebook(args: &Value) -> Result<String, String> {
             Ok(say(format!("{n} notes deleted."), if n == 0 { "The notebook was empty, Sir.".to_string() } else { format!("All {n} notes are gone, Sir.") }))
         }
         _ => {
-            let query = args["query"].as_str().filter(|q| !q.trim().is_empty());
-            let (text, n) = notes_text(query);
+            let (query, day) = (args["query"].as_str().filter(|q| !q.trim().is_empty()), args["day"].as_str());
+            let (text, n) = notes_text(query, day);
             if n == 0 {
-                return Ok(match query {
-                    Some(q) => say(format!("No note about \"{q}\"."), format!("I find no note about {q}, Sir.")),
-                    None => say("The notebook is empty.", "Your notebook is empty, Sir."),
+                return Ok(match (query, day) {
+                    (Some(q), _) => say(format!("No note about \"{q}\"."), format!("I find no note about {q}, Sir.")),
+                    (None, Some(day)) => say(format!("No note of {day}."), format!("You noted nothing {day}, Sir.")),
+                    (None, None) => say("The notebook is empty.", "Your notebook is empty, Sir."),
                 });
             }
-            let title = match query {
-                Some(q) => format!("Notebook // about {q}"),
-                None => "Notebook // your notes".to_string(),
+            let title = match (query, day) {
+                (Some(q), _) => format!("Notebook // about {q}"),
+                (None, Some(day)) => format!("Notebook // {day}"),
+                (None, None) => "Notebook // your notes".to_string(),
             };
             crate::kit::show_text(NOTEBOOK, &title, &text, [460.0, 440.0]);
             Ok(say(text, format!("{n} note{}, Sir. On the board.", if n == 1 { "" } else { "s" })))
@@ -1291,10 +1325,10 @@ mod tests {
         assert!(notebook(&json!({"action": "show"})).unwrap().contains("empty"));
         notebook(&json!({"action": "add", "text": "Maths test on Friday"})).unwrap();
         notebook(&json!({"action": "add", "text": "Buy milk"})).unwrap();
-        assert_eq!(notes_text(None).1, 2);
-        let (found, n) = notes_text(Some("maths friday"));
+        assert_eq!(notes_text(None, None).1, 2);
+        let (found, n) = notes_text(Some("maths friday"), None);
         assert!(n == 1 && found.contains("Maths test on Friday"), "{found}");
-        assert!(notes_text(None).0.find("Buy milk") < notes_text(None).0.find("Maths test"), "the newest first");
+        assert!(notes_text(None, None).0.find("Buy milk") < notes_text(None, None).0.find("Maths test"), "the newest first");
         assert!(notebook(&json!({"action": "delete_last"})).unwrap().contains("Buy milk"));
         assert!(notebook(&json!({"action": "clear"})).unwrap().contains("1 notes deleted"));
         assert!(notebook(&json!({"action": "delete_last"})).is_err());

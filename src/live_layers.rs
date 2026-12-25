@@ -679,8 +679,13 @@ fn voice_call(text: &str) -> Option<(&'static str, Value)> {
     // The departures board.
     let departures_word = has(&["departures", "departure board", "departure times", "abfahrten", "abfahrtstafel", "abfahrtszeiten", "abfahrtsplan", "abfahrtsmonitor"]);
     let next_train = has(&["next train", "my train", "next tram", "next s-bahn", "next u-bahn", "next departure", "nächste bahn", "nächster zug", "nächste zug", "naechste bahn", "naechster zug", "meine bahn", "mein zug", "nächste s-bahn", "nächste abfahrt", "next connection", "nächste verbindung"]);
-    if (departures_word && !has(&["flight", "flug", "airport", "flughafen"])) || (next_train && (when || has(&["next", "nächst", "naechst", "leave", "fährt", "faehrt", "kommt"]))) {
+    let bus = word(&["bus", "busses", "buses", "busse", "busabfahrten"]);
+    let next_bus = word(&["next bus", "my bus", "the bus", "nächste bus", "nächster bus", "nächsten bus", "naechste bus", "naechster bus", "mein bus", "der bus"]);
+    if (departures_word && !has(&["flight", "flug", "airport", "flughafen"])) || word(&["busabfahrten"]) || ((next_train || next_bus) && (when || has(&["next", "nächst", "naechst", "leave", "fährt", "faehrt", "kommt"])) && !crate::intents::only_tells(text)) {
         let mut args = json!({ "view": "departures", "action": "show" });
+        if bus {
+            args["kind"] = json!("bus");
+        }
         // ("Abfahrten am Bahnhof", but "from Frankfurt am Main".)
         let station = after_lead(&s, &["from", "at", "for", "in", "ab", "von", "vom", "für", "fuer", "of"]).or_else(|| after_lead(&s, &["am"]));
         if let Some(station) = station.and_then(|r| place_words(&r)) {
@@ -1048,6 +1053,13 @@ mod tests {
     fn trains_and_departures() {
         assert_eq!(said("When's my next train?"), Some(("open_jai_view", json!({"view": "departures", "action": "show"}))));
         assert_eq!(said("Wann fährt meine Bahn?"), Some(("open_jai_view", json!({"view": "departures", "action": "show"}))));
+        for bus in ["When does the next bus leave?", "When's the next bus?", "When does my bus come?", "Wann kommt der nächste Bus?", "Wann fährt der Bus?", "next bus"] {
+            assert_eq!(said(bus), Some(("open_jai_view", json!({"view": "departures", "action": "show", "kind": "bus"}))), "{bus}");
+        }
+        assert_eq!(said("When is the next bus from Stuttgart Hauptbahnhof?"), Some(("open_jai_view", json!({"view": "departures", "action": "show", "kind": "bus", "station": "Stuttgart Hauptbahnhof"}))));
+        for told in ["When does the business open?", "When is the next business day?", "I missed the next bus.", "I'm on the bus", "how many wheels does a bus have", "the bus was late today"] {
+            assert_eq!(said(told), None, "{told}");
+        }
         assert_eq!(said("Departures from Karlsruhe Hbf."), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Karlsruhe Hbf"}))));
         assert_eq!(said("Show me the departures at Stuttgart Hauptbahnhof."), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Stuttgart Hauptbahnhof"}))));
         assert_eq!(said("Abfahrten in Ulm"), Some(("open_jai_view", json!({"view": "departures", "action": "show", "station": "Ulm"}))));

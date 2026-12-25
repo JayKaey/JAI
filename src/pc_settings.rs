@@ -182,7 +182,8 @@ fn order<'a>(s: &str, os: &str, terminal: &mut dyn FnMut() -> String) -> Option<
     if TELLS.is_match(s) && !WANTS.is_match(s) {
         return None;
     }
-    let question = QUESTION.is_match(s);
+    // ("Do not disturb off" is no question.)
+    let question = QUESTION.is_match(s) && !s.starts_with("do not ");
     let named = |r: &&Recipe| r.subject.is_match(s) && r.aspect.as_ref().is_none_or(|a| a.is_match(s));
     let mut known: Option<String> = None;
     let mut terminal = || known.get_or_insert_with(&mut *terminal).clone();
@@ -369,9 +370,21 @@ fn same(now: &Value, new: &Value) -> bool {
     }
 }
 
+/// A moment as KConfig writes it: "2026,12,25,14,30,0".
+fn moment(v: &Value) -> Option<chrono::NaiveDateTime> {
+    let n: Vec<f64> = v.as_str()?.split(',').map(|part| part.trim().parse().ok()).collect::<Option<_>>()?;
+    let [year, month, day, hour, minute, ..] = n[..] else { return None };
+    chrono::NaiveDate::from_ymd_opt(year as i32, month as u32, day as u32)?.and_hms_opt(hour as u32, minute as u32, 0)
+}
+
 /// A value in Sir's words: its choice's, or the number with its unit.
 fn shown(r: &Recipe, v: &Value) -> String {
     let v = if first(v).is_null() { &r.e.default } else { first(v) };
+    // (What holds until a moment is on until then, whichever moment Plasma itself wrote.)
+    if let (Some(until), Some(on)) = (moment(v), r.e.choices.iter().find(|c| moment(&c.2).is_some())) {
+        let off = r.e.choices.iter().find(|c| moment(&c.2).is_none()).unwrap_or(on);
+        return if until > chrono::Local::now().naive_local() { on } else { off }.0.clone();
+    }
     if let Some(c) = r.e.choices.iter().find(|c| same(v, &c.2)) {
         return c.0.clone();
     }
@@ -568,7 +581,7 @@ fn json_set(doc: &mut Value, pointer: &str, value: Value) {
     }
 }
 
-async fn registry_read(key: &str, name: &str) -> Result<Value, String> {
+pub(crate) async fn registry_read(key: &str, name: &str) -> Result<Value, String> {
     match helper("reg", &["query", key, "/v", name]).await {
         Ok(out) => Ok(out.lines().find(|l| l.trim_start().starts_with(name)).and_then(|l| l.split_whitespace().last()).and_then(|hex| u32::from_str_radix(hex.trim_start_matches("0x"), 16).ok()).map_or(Value::Null, |n| json!(n))),
         // (A value never written reads as nothing.)
@@ -726,6 +739,10 @@ mod tests {
         assert_eq!(value_for(r("terminal.opacity", "windows"), &json!(80), &json!(100)).unwrap(), json!(80));
         assert_eq!(shown(kitty, &json!(0.7)), "70 percent opaque");
         assert_eq!(shown(r("taskbar.position", "kde"), &json!(["top", "top"])), "at the top");
+        // Do not disturb holds until a moment, whichever Plasma itself wrote.
+        for (until, reads) in [(json!("2099,1,1,0,0,0"), "on"), (json!("2098,12,25,14,30,12.5"), "on"), (json!("2020,1,1,0,0,0"), "off"), (Value::Null, "off")] {
+            assert_eq!(shown(r("do_not_disturb", "kde"), &until), reads, "{until}");
+        }
         assert!(!plain(&json!("12\nshell /bin/evil")) && !plain(&json!({"a": 1})) && plain(&json!(["top", "bottom"])) && plain(&Value::Null));
     }
 

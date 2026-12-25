@@ -65,6 +65,10 @@ static NEW_FOLDER: LazyLock<Regex> = LazyLock::new(|| {
 static LAST_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?P<v>open|show|reveal|find|where\s+is|wheres)\s+(?:me\s+)?(?:my\s+|the\s+)?(?:last|latest|newest|most\s+recent)\s+download(?:ed\s+file)?$|^(?P<v2>open|show\s+me|show)\s+what\s+i\s+(?:just\s+|last\s+)?downloaded$|^(?P<v3>öffne|zeig\s+mir|zeige\s+mir|zeig)\s+(?:meinen\s+|meine\s+|den\s+|die\s+)?(?:letzten|neuesten|letzte|neueste)\s+download$|^(?P<v4>öffne|zeig\s+mir)\s+was\s+ich\s+(?:gerade\s+|zuletzt\s+)?(?:heruntergeladen|runtergeladen)\s+habe$|^(?P<v5>open|show\s+me|show)\s+(?:the|that)\s+(?:last\s+)?(?:thing|file|(?P<kind>pdf|document|picture|photo|image|zip))\s+(?:that\s+)?i\s+(?:just\s+|last\s+)?downloaded(?:\s+(?:earlier|just\s+now|last|(?P<day>today|yesterday)))?$")
 });
+/// "What did I just download?": told, not opened.
+static TOLD_DOWNLOAD: LazyLock<Regex> = LazyLock::new(|| {
+    re(r"^what\s+(?:did|have)\s+i\s+(?:just\s+|last\s+)?download(?:ed)?(?:\s+last)?(?:\s+(?P<day>today|yesterday))?$|^what(?:s|\s+is|\s+was)\s+(?:my\s+|the\s+)(?:last|latest|newest|most\s+recent)\s+download$|^was\s+(?:habe\s+ich\s+(?:zuletzt\s+)?(?:runter|herunter)geladen|(?:war|ist)\s+mein\s+(?:letzter|neuester)\s+download)$")
+});
 static DUPLICATES: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:find|show|show\s+me|look\s+for|search\s+for|check\s+for|are\s+there|are\s+there\s+any|do\s+i\s+have|do\s+i\s+have\s+any)\s+(?:the\s+|any\s+|all\s+(?:the\s+)?|my\s+)?(?:duplicate|duplicated|double|doubled)\s+(?P<k>files|photos|pictures|images)(?:\s+(?:in|on)\s+(?P<f>.+))?$|^(?:find|look\s+for|search\s+for|check\s+for)\s+(?:the\s+|any\s+)?duplicates(?:\s+(?:in|on)\s+(?P<f2>.+))?$|^(?:finde|find|such|suche|zeig|zeige)\s+(?:mir\s+)?(?:die\s+)?(?:doppelte|doppelten)\s+(?P<k2>dateien|fotos|bilder)(?:\s+(?:in|auf)\s+(?P<f3>.+))?$|^(?:finde|such|suche)\s+(?:nach\s+)?(?:duplikate|duplikaten)(?:\s+(?:in|auf)\s+(?P<f4>.+))?$|^(?:gibt\s+es|hab\s+ich|habe\s+ich)\s+(?:doppelte\s+(?P<k3>dateien|fotos|bilder)|duplikate)(?:\s+(?:in|auf)\s+(?P<f5>.+))?$")
 });
@@ -166,6 +170,13 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
         }
         return Some(args);
     }
+    if let Some(c) = TOLD_DOWNLOAD.captures(s) {
+        let mut args = json!({"action": "last_download", "tell": true});
+        if let Some(day) = c.name("day") {
+            args["when"] = json!(day.as_str());
+        }
+        return Some(args);
+    }
     if let Some(c) = DUPLICATES.captures(s) {
         let photos = pick(&c, &["k", "k2", "k3"]).is_some_and(|k| !matches!(k.as_str(), "files" | "dateien"));
         return Some(json!({"action": "duplicates", "folder": named(&c, &["f", "f2", "f3", "f4", "f5"]).unwrap_or_default(), "photos": photos}));
@@ -186,6 +197,7 @@ pub fn command(s: &str, original: &str) -> Option<Value> {
 pub fn only_looks(args: &Value) -> bool {
     match args["action"].as_str().unwrap_or("") {
         "recent" => !args["open"].as_bool().unwrap_or(false),
+        "last_download" => args["tell"] == true,
         "free_space" => !args["confirmed"].as_bool().unwrap_or(false),
         // (Nothing goes without his click in the window.)
         "duplicates" => true,
@@ -206,6 +218,13 @@ pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     match args["action"].as_str().unwrap_or("") {
         "free_space" => free_space(args).await,
         "recent" => recent(args).await,
+        "last_download" if args["tell"] == true => {
+            let (at, path) = newest_download(args["when"].as_str(), "")?;
+            let ago = crate::earth::spoken_ago((Local::now() - chrono::DateTime::<Local>::from(at)).num_seconds());
+            ctx.focus.note_offer(crate::focus::PendingOffer { tool: "file_helper".into(), args: json!({"action": "last_download", "reveal": false, "when": args["when"]}), terminate: None });
+            let name = name_of(&path);
+            Ok(say(format!("{name}, {ago}\nShall I open it, Sir?"), format!("{name}, {ago}, Sir. Shall I open it?")))
+        }
         "last_download" => last_download(args["reveal"].as_bool().unwrap_or(false), args["when"].as_str(), args["kind"].as_str().unwrap_or("")).await,
         "move_back" => move_back(args),
         "remove_folder" => remove_folder(args),
@@ -643,7 +662,8 @@ fn finished_download(name: &str) -> bool {
     !lower.starts_with('.') && lower != "desktop.ini" && ![".crdownload", ".part", ".partial", ".tmp", ".download", ".opdownload"].iter().any(|e| lower.ends_with(e))
 }
 
-async fn last_download(reveal: bool, when: Option<&str>, kind: &str) -> Result<String, String> {
+/// The newest finished file of his Downloads folder (from that day, of that kind), and when it came.
+fn newest_download(when: Option<&str>, kind: &str) -> Result<(std::time::SystemTime, PathBuf), String> {
     let today = Local::now().date_naive();
     let day = when.and_then(|when| match when {
         "today" => Some(today),
@@ -651,20 +671,23 @@ async fn last_download(reveal: bool, when: Option<&str>, kind: &str) -> Result<S
         _ => None,
     });
     let folder = crate::disk_map::known_folder("Downloads").ok_or("I can't find your Downloads folder, Sir.")?;
-    let newest = std::fs::read_dir(&folder)
+    std::fs::read_dir(&folder)
         .map_err(|e| format!("I can't read your Downloads folder, Sir: {e}"))?
         .flatten()
         .filter(|e| finished_download(&e.file_name().to_string_lossy()) && of_kind(&e.file_name().to_string_lossy(), kind))
         .filter_map(|e| Some((e.metadata().ok().filter(|m| m.is_file())?.modified().ok()?, e.path())))
         .filter(|(at, _)| day.is_none_or(|day| chrono::DateTime::<Local>::from(*at).date_naive() == day))
         .max_by_key(|(at, _)| *at)
-        .map(|(_, path)| path)
         .ok_or_else(|| match (when, kind) {
             (None, "") => "Your Downloads folder is empty, Sir.".to_string(),
             (None, kind) => format!("There is no {kind} in your Downloads folder, Sir."),
             (Some(when), "") => format!("Your Downloads folder has nothing from {when}, Sir."),
             (Some(when), kind) => format!("Your Downloads folder has no {kind} from {when}, Sir."),
-        })?;
+        })
+}
+
+async fn last_download(reveal: bool, when: Option<&str>, kind: &str) -> Result<String, String> {
+    let (_, newest) = newest_download(when, kind)?;
     let name = name_of(&newest);
     if tied() {
         return Ok(not_in_a_test(&format!("Would {} {name}", if reveal { "show" } else { "open" })));
@@ -985,6 +1008,11 @@ mod tests {
         assert_eq!(order("Erstelle einen neuen Ordner namens Ferien"), json!({"action": "new_folder", "name": "Ferien"}));
         assert_eq!(order("Open what I just downloaded"), json!({"action": "last_download", "reveal": false}));
         assert_eq!(order("Show my last download"), json!({"action": "last_download", "reveal": true}));
+        for said in ["What did I just download?", "What was my last download?", "Was habe ich gerade heruntergeladen?"] {
+            assert_eq!(order(said), json!({"action": "last_download", "tell": true}), "{said}");
+            assert!(only_looks(&order(said)), "{said}");
+        }
+        assert_eq!(order("What did I download yesterday?"), json!({"action": "last_download", "tell": true, "when": "yesterday"}));
         assert_eq!(order("öffne meinen letzten Download"), json!({"action": "last_download", "reveal": false}));
         assert_eq!(order("Open the document I had open yesterday"), json!({"action": "recent", "when": "yesterday", "open": true, "kind": "document"}));
         assert_eq!(order("What did I work on this morning?"), json!({"action": "recent", "when": "morning", "open": false, "kind": ""}));

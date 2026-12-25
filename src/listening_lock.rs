@@ -572,8 +572,8 @@ pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
         // ("At five to call Max": no minutes before an hour.)
         let alone = || Some((Said { hour: number_word(at(i)).filter(|hour| (1..=12).contains(hour))? as u32, minute: 0, late: None, exact: false }, i + 1));
         let (said, to) = face_said(&w, i).or_else(alone)?;
-        // ("For ten minutes" is no time of day.)
-        if said.hour > 23 || unit_secs(at(to)).is_some() {
+        // ("For ten minutes", "at one of the cafés" are no time of day.)
+        if said.hour > 23 || unit_secs(at(to)).is_some() || matches!(at(to), "of" | "von" | "point" | "percent" | "prozent") {
             return None;
         }
         // (What closes its last word stays: "at half past six, please".)
@@ -581,6 +581,21 @@ pub(crate) fn times_in_figures(text: &str, after: &[&str]) -> Option<String> {
         let figures = format!("{}:{:02}{tail}", said.hour, said.minute);
         Some(raw[..i].iter().copied().chain([figures.as_str()]).chain(raw[to..].iter().copied()).collect::<Vec<_>>().join(" "))
     })
+}
+
+/// A calendar sentence with its times in figures, both ends of a span as well: "from three to
+/// half past five" is "from 3:00 to 5:30", "dentist at three" is "dentist at 3:00".
+pub(crate) fn hours_in_figures(text: &str) -> String {
+    let words: Vec<&str> = text.split_whitespace().collect();
+    let is = |word: &str, any: &[&str]| any.contains(&word.to_lowercase().as_str());
+    let span = words.iter().position(|w| is(w, &["from", "von"])).and_then(|from| {
+        (from + 2..words.len() - 1).filter(|j| is(words[*j], &["to", "until", "till", "bis"])).find_map(|j| {
+            let end = |part: String, after: &[&str]| times_in_figures(&part, after).unwrap_or(part);
+            let start = end(words[..j].join(" "), &["from", "von"]);
+            start.split_whitespace().last()?.starts_with(|c: char| c.is_ascii_digit()).then(|| format!("{start} {}", end(words[j..].join(" "), &["to", "until", "till", "bis"])))
+        })
+    });
+    span.unwrap_or_else(|| times_in_figures(text, &["at", "um", "gegen"]).unwrap_or_else(|| text.to_string()))
 }
 
 /// The hour and the minutes of `time_said`, before it is told which half of the day is meant.
@@ -953,6 +968,18 @@ mod tests {
         }
         for said in ["Wake me at 6:30", "Wake me at 6", "Set a timer for ten minutes", "Remind me at the station", "Erinnere mich, um ein Ei zu kochen", "one at a time", "Set an alarm"] {
             assert_eq!(figures(said), None, "{said}");
+        }
+        // Both ends of a span, for the calendar.
+        for (said, want) in [
+            ("Training from three to five tomorrow", "Training from 3:00 to 5:00 tomorrow"),
+            ("Training from 15 to 17 tomorrow", "Training from 15 to 17 tomorrow"),
+            ("Training von halb drei bis fünf Uhr", "Training von 2:30 bis 5:00"),
+            ("Dentist tomorrow at quarter to four", "Dentist tomorrow at 3:45"),
+            ("Holiday from Monday to Friday", "Holiday from Monday to Friday"),
+            ("Party on Saturday", "Party on Saturday"),
+            ("from", "from"),
+        ] {
+            assert_eq!(hours_in_figures(said), want, "{said}");
         }
     }
 

@@ -707,7 +707,10 @@ shuffle cannot mix them again, so a list never goes there: where its page does n
 says so. Sonora's window comes up for that moment, and the window you were in gets the keyboard
 back.
 A playlist may be named loosely: "play my rock playlist" takes the one with that word in its name,
-his own before others', then the one he played last. "Play Highway to Hell from my rock playlist"
+his own before others', then the one he played last. A mood or a genre will do as well: "play
+something calm", "some jazz", "Christmas songs", "spiel was Ruhiges" take the playlist of yours
+that is called so ("Quiet evening"), and only where there is none does the player look for one.
+"Play Highway to Hell from my rock playlist"
 plays it as a click on its row in that playlist does: the playlist is what plays, from that song
 on, and nothing goes into the queue (Sonora 0.52: muted, the playlist starts by its page's own
 Play and Sonora skips to the song, back as well as forward where that playlist plays already;
@@ -1265,11 +1268,13 @@ on the desktop.
   - the taskbar: where it stands, hiding itself, height, floating, width, see-through and alignment;
   - the clock's seconds, night light and how warm it is ("make night light warmer"), animations, opening files with one click, and when the screen locks itself;
   - the title bars of maximised windows ("hide the title bars of maximized windows");
-  - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through.
+  - the terminal Plasma starts (kitty or Konsole): its font size, and kitty's see-through;
+  - do not disturb ("turn on do not disturb", "is do not disturb on?"): Plasma's messages wait until you turn it off again.
 - **On Windows:**
   - the taskbar's alignment and hiding itself;
   - the clock's seconds, file extensions and hidden files;
-  - Windows Terminal's font size and see-through.
+  - Windows Terminal's font size and see-through;
+  - do not disturb: Windows' own messages stay away until you turn it off again.
 
 Each setting is a recipe in `assets/pc_settings.json`: where the setting lives, the words for it
 and its values. A new one needs no code. Anything else about the desktop goes to the Workshop,
@@ -2139,7 +2144,7 @@ edge of the screen shows your hand as he reads it. Then:
 | First finger up, moving | Moves the pointer. Quick moves go far, slow ones aim. |
 | Thumb and first finger together, and apart again | Clicks. Twice quickly makes a double click. |
 | Thumb and first finger together, then moving | Picks up the window you point at and carries it. Open your fingers to let go. |
-| Thumb and two fingers apart or together | Makes the window bigger or smaller. |
+| Thumb and first finger held closed for a moment, then opened | The window gets bigger as they open and smaller as they close. Keep them closed for a second, or take the hand away, and it stays as it is. |
 | Both hands pinching, apart or together | The same with both hands. |
 | The same pinches over a hologram | [It is in your hand](#holograms-in-your-hand) instead of the window. |
 | Thumb and middle finger together | Right click. Moving with them together drags with the button held. |
@@ -2156,7 +2161,9 @@ peace sign, three or four fingers, the little finger, the OK sign, the horns and
 While a hand steers he reads it in every picture the webcam sends, whatever else he looks at
 meanwhile: a second hand, your face, the room. A hand he loses he looks for at once, first where it
 was and about your head, then to both sides. He weighs a few pictures before he acts, so one bad
-picture does nothing, and a clear sign counts within a tenth of a second. Your hand may be close to
+picture does nothing, and a clear sign counts within a tenth of a second. As your fingers close the
+pointer goes back to where it stood just before, so you get what you pointed at. The hand that works
+steers: one that lies on the desk in the picture has no say. Your hand may be close to
 the camera: at twenty centimetres it fills half the picture, and in the middle of it he still reads
 nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three.
 
@@ -2201,10 +2208,12 @@ and if you have marked none the words under the mouse. All of it is read on this
 
 ### Where your finger points
 
-At first the pointer goes as far as your hand goes. Show him your screens once, and it goes where
+At first the pointer goes as far as your finger does: 36 centimetres take it across the main screen,
+near the camera or far from it, and a quick move farther. Show him your screens once, and it goes where
 your fingertip is, on every one of them: “Calibrate my hand”, “learn where my screens are”
 (“Kalibriere meine Hand”) or **Show my screens** on the page of your gestures. A ring stands on one
-screen after the other. Hold your fingertip over it, as you see it, until it closes: six rings on
+screen after the other. Point as you always do, he allows for being a hand's breadth off, and each
+screen gets a way of its own. Hold your fingertip over the ring, as you see it, until it closes: six rings on
 the main screen, four on each of the others, about half a minute for three. Your arm may tremble a
 little. While the camera sees no finger that points, the ring tells you.
 
@@ -2679,6 +2688,15 @@ Small helpers with no model and no network, in English and German:
 | "Flip a coin", "roll a d20", "roll two dice", "würfle" | a coin or dice |
 | "Pick a number between 1 and 50", "choose between pizza and pasta" | a random pick |
 | "What day is 100 days from now", "add six weeks to 2 February", "welcher Tag ist in 100 Tagen" | date sums |
+| "What date is next Friday", "what day is the 3rd of March", "welcher Tag ist der 1.1.2027" | the weekday and the date of a day |
+| "Restart Discord", "close and reopen Firefox" | a program of yours closed and opened again |
+| "Reopen the last program I closed", "bring back the window I just closed" | the program you used last that no longer runs |
+| "What's my uptime", "how long has my PC been on" | how long, and since when |
+| "What's on my shopping list", "read me the to-do list", "what did I note yesterday" | what is still open on it; that day's notes |
+| "What did I just download", "was habe ich gerade heruntergeladen" | the newest file in your downloads and how old it is; he offers to open it |
+| "When does the next bus leave", "wann fährt der nächste Bus" | the departures of the nearest stop where buses call (asks Transitous for them) |
+| "Is night light on", "are the subtitles off", "is Bluetooth on" | he looks, and offers to switch on what is off |
+| "Tell me a joke", "give me a riddle", "tell me a fun fact" | one from a hand-picked list, none twice before all were told; your guess, or "I give up", ends the riddle |
 | "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
 | "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
 | "2026 in Roman numerals", "what is MMXXVI in numbers" | Roman numerals both ways, 1 to 3999 |
@@ -2706,14 +2724,28 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
   A time may be said in words anywhere: "half past six", "seven fifteen", "viertel vor acht".
   So may a date or your school days: "on January 3rd at 9", "on school days at 6:30". "Cancel my
   alarm for tomorrow" leaves out that day alone, and "move my alarm to 8" moves the next one.
+- **What an order lacks.** "Set a timer", "wake me up tomorrow", "remind me to call Max", "send Max a
+  message", "take a note": he asks for the one thing that is missing ("For how long, Sir?"), and
+  your next words within twenty seconds complete the order, with his name or without. "Never mind",
+  a question or another order ends it.
+- **Appointments you tell him of.** "I have a dentist appointment on Friday at three" is offered for
+  your calendar and entered on your yes. "Move the training to Friday at half past four", "delete
+  the dentist appointment" and "add lunch with Max from one to half past two" read times in words.
 - **Reminders and timers.** "Remind me at 3" is the next 3 o'clock by day: this afternoon, or
-  tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). Timers take any length and a
+  tomorrow's; the night only if you say so ("at 3 am", "tonight at 1"). A day without a time is at
+  nine ("tomorrow", "the day after tomorrow", "next week on Friday", "this weekend"), "in the
+  evening" at seven. A day that belongs to the task stays there: "remind me tomorrow to book the
+  tickets for next week". Timers take any length and a
   name: "an hour and a half", "one minute thirty", "ten minutes for the pasta". "Add two minutes to
   the timer" makes one longer, also when it has rung.
   Without a day it rings the next time the clock shows that time. With a playlist the music fades
   in and the morning briefing follows. "Snooze" brings it back in nine minutes with its music and
   what it was for. "Turn off the alarm" ends the one that rings; said at any other time it cancels
   them all.
+  What you say before it counts: "I have to call Max, remind me at five", "the pizza is in the
+  oven, remind me in ten minutes", "I have a dentist appointment tomorrow at three, remind me an
+  hour before" (or "the day before": at seven that evening). Dinner, a concert or a film "at
+  eight" is in the evening.
 - **Recurring reminders.** "Every weekday at 7 remind me to take my vitamins", "remind me every
   Monday at 18:00 to put the bins out", "erinnere mich jeden Montag um 18 Uhr an die Mülltonne".
   Every day, weekdays, weekends or named weekdays. "What are my recurring reminders" lists them;
@@ -2722,6 +2754,14 @@ with the calculator, sunrise and sunset with the sun order. The clipboard is Kli
 - **Habits.** "Log that I worked out", "I drank water", "did I work out today", "show my streaks",
   "how long is my reading streak", "ich habe trainiert". After three logs a habit has a usual
   time; if it is still missing then, one gentle line a day (never in a game, a call or Away Mode).
+- **Weather.** "What's the weather?", "will it rain tomorrow?", "how warm is it?", "how windy is it
+  this weekend?", "do I need an umbrella?", "brauche ich morgen einen Regenschirm?" are answered
+  from the forecast in one sentence. "Will it rain in New York tomorrow?" takes that place's own
+  forecast and its own day; while the Earth is up it flies there instead.
+- **School.** "Do I have school tomorrow?", "when does school start on Monday?", "when is school
+  over?", "what lesson do I have now?", "what do I have next?", "when is my next exam?", "habe ich
+  morgen Schule?" are answered from WebUntis's timetable in one sentence. A cancelled lesson does
+  not count; after the last one "what do I have next?" tells the next entry of the calendar.
 - **Plan my day.** Today's events, WebUntis lessons, due reminders and flashcards, with the free
   gaps until 21:00 filled by proposed blocks on a PLAN // TODAY card. "Accept the plan" turns the
   blocks still ahead into reminders.

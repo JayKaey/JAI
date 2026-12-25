@@ -388,7 +388,11 @@ pub fn route_text(text: &str) -> Option<Route> {
         // was said to the players with these last words.)
         static ON_THE_SERVER: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\s*\b(?:on|in)\s+(?:(?:my|the|our)\s+)?(?:(?:minecraft|mc)(?:\s+server)?|server)$").unwrap());
         static ADDRESS: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)\b(?:(?:[a-z0-9-]+\.)+[a-z]{2,}|\d{1,3}(?:\.\d{1,3}){3})(?::\d{1,5})?\b").unwrap());
-        let action = if has(&lower, &["who is on", "who's on", "players on", "players online", "server status", "status of", "is my server up", "is the server up", "is my server online", "is the server online"]) {
+        let fault = has(&lower, &["crash", "error", "broken", "won't start", "doesn't start", "does not start", "not starting", "won't load", "latest.log", "the log", "diagnose", "fix my", "abgestürzt", "stürzt"]);
+        // (What he writes to the players is no question; the address stands between the words.)
+        let up = !fault && !lower.contains("command") && has(&ADDRESS.replace_all(&lower, " ").split_whitespace().collect::<Vec<_>>().join(" "), &["server up", "server online", "server running", "server offline", "server down", "server läuft"])
+            || !fault && lower.contains("server") && has(&lower, &["läuft mein ", "läuft der "]);
+        let action = if up || has(&lower, &["who is on", "who's on", "players on", "players online", "server status", "status of"]) {
             // "Status of the Minecraft server play.example.net": that one, not the one in the settings.
             if let Some(named) = ADDRESS.find(text) {
                 return verbatim("diagnose_minecraft_or_server", json!({ "action": "status", "log_path_or_command": named.as_str() }));
@@ -396,7 +400,7 @@ pub fn route_text(text: &str) -> Option<Route> {
             "status"
         } else if let Some(cmd) = after(text, &lower, &["run the command ", "run command ", "execute "]).map(|c| ON_THE_SERVER.replace(c, "").to_string()).filter(|c| !c.is_empty()) {
             return verbatim("diagnose_minecraft_or_server", json!({ "action": "rcon", "log_path_or_command": cmd }));
-        } else if has(&lower, &["crash", "error", "broken", "won't start", "doesn't start", "does not start", "not starting", "won't load", "latest.log", "the log", "diagnose", "fix my", "abgestürzt", "stürzt"]) {
+        } else if fault {
             "diagnose"
         } else {
             ""
@@ -1082,9 +1086,13 @@ mod tests {
             ("on my minecraft server run the command say Hi", "rcon", "say Hi"),
             ("run the command say hello to minecraft", "rcon", "say hello to minecraft"),
             ("status of the minecraft server play.example.net", "status", "play.example.net"),
+            ("Is my Minecraft server mc.example.net running?", "status", "mc.example.net"),
             ("who's on the minecraft server 10.0.0.5:25566?", "status", "10.0.0.5:25566"),
             ("who is on my minecraft server", "status", ""),
             ("status of my minecraft 1.21 server", "status", ""),
+            ("Läuft mein Minecraft Server?", "status", ""),
+            ("Warum läuft mein Minecraft nicht, es stürzt immer ab", "diagnose", ""),
+            ("run the command say server offline in 5 minutes on my minecraft server", "rcon", "say server offline in 5 minutes"),
         ] {
             assert_eq!(server(said), Some((action.to_string(), rest.to_string())), "{said}");
         }

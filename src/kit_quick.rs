@@ -852,6 +852,11 @@ pub async fn run(args: &Value) -> Result<String, String> {
         "moon" => moon(args, Utc::now()),
         "week" => week(Local::now().date_naive()),
         "sleep" => sleep(args, Local::now().time()),
+        // (What he can tell at once, beside another order: `compound_planner`.)
+        "tell" => match args["line"].as_str().unwrap_or("") {
+            whole if whole.contains("\nSpoken: ") => Ok(whole.to_string()),
+            line => reply(line.to_string()),
+        },
         other => Err(format!("I have no quick helper called {other}, Sir.")),
     }
 }

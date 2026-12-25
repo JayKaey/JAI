@@ -142,8 +142,17 @@ static ABSOLUTE: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 static NAMED_TIME: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?P<day>tomorrow|morgen)?\s*(?:at\s+|um\s+|am\s+)?(?P<name>noon|midday|mittag|mittags|midnight|mitternacht|tonight|heute abend|tomorrow morning|morgen früh|morgen frueh|this (?:afternoon|evening)|heute nachmittag|tomorrow (?:afternoon|evening|night)|morgen (?:nachmittag|abend))\b")
+    re(r"\b(?P<day>tomorrow|morgen)?\s*(?:at\s+|um\s+|am\s+)?(?P<name>noon|midday|mittag|mittags|midnight|mitternacht|tonight|heute abend|tomorrow morning|morgen früh|morgen frueh|this (?:afternoon|evening)|heute nachmittag|tomorrow (?:afternoon|evening|night)|morgen (?:nachmittag|abend)|in the (?:morning|afternoon|evening)|am (?:nachmittag|abend))\b")
 });
+/// A day said another way: "the day after tomorrow", "this weekend", "next week", "next week on
+/// Friday".
+static OTHER_DAY: LazyLock<Regex> = LazyLock::new(|| {
+    const DAY: &str = "monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag";
+    re(&format!(
+        r"\b(?:(?P<two>(?:the\s+)?day\s+after\s+tomorrow|übermorgen|uebermorgen)|(?P<end>(?:(?:at|on|over)\s+the|this)\s+weekend|(?:am|dieses)\s+wochenende)|(?:(?:on\s+|am\s+)?(?P<on>{DAY})\s+)?(?:next\s+week|nächsten?\s+woche)(?:\s+(?:on\s+|am\s+)?(?P<on2>{DAY}))?)\b"
+    ))
+});
+static TOMORROW: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:tomorrow|morgen)\b"));
 /// "On January 3", "on the 14th", "am 3. Januar": a day of the calendar. One without its "on"
 /// belongs to the task ("about the May 5th party").
 static ON_DATE: LazyLock<Regex> = LazyLock::new(|| {
@@ -152,7 +161,7 @@ static ON_DATE: LazyLock<Regex> = LazyLock::new(|| {
 });
 /// "on Monday", "next Friday", "am Montag", with a part of the day ("Friday evening").
 static WEEKDAY: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"\b(?:(?:on|am|this|next|coming|nächsten|naechsten|kommenden|diesen)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)(?:\s+(?P<part>morning|afternoon|evening|night|früh|frueh|vormittag|nachmittag|abend|nacht))?\b")
+    re(r"\b(?:(?:on|am|this|next|coming|nächsten|naechsten|kommenden|diesen)\s+)?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|montag|dienstag|mittwoch|donnerstag|freitag|samstag|sonnabend|sonntag)(?:\s+(?P<part>morning|afternoon|evening|night|früh|frueh|vormittag|nachmittag|abend|nacht|morgen))?\b")
 });
 
 /// The day of the calendar `text` names: its date (the next one, once this year's or this
@@ -179,7 +188,7 @@ fn on_date(text: &str, tod: NaiveTime, now: chrono::NaiveDateTime, another: bool
 /// The weekday `text` names: its date, where it stands, and the hour its part of the day gives
 /// (9, or 15 for the afternoon, 19 for the evening).
 fn weekday(text: &str, today: chrono::NaiveDate) -> Option<(chrono::NaiveDate, std::ops::Range<usize>, u32)> {
-    let c = WEEKDAY.captures(text)?;
+    let c = WEEKDAY.captures_iter(text).find(|c| c.get(0).is_some_and(|m| !of_task(text, &m.range())))?;
     let hour = match c.name("part").map(|p| p.as_str()) {
         Some("afternoon" | "nachmittag") => 15,
         Some("evening" | "night" | "abend" | "nacht") => 19,
@@ -337,9 +346,38 @@ static REQUEST: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:please\s+|bitte\s+|can you\s+|could you\s+|kannst du\s+|kannst du mich\s+)?(?:remind me|ping me|(?:don'?t|don t|do not|never) let me forget|make sure (?:that )?i (?:don'?t|don t|do not) forget|set a reminder|set reminder|create a reminder|add a reminder|erinnere mich|erinner mich|erinnere|stell eine erinnerung|erstelle eine erinnerung)\b(?P<rest>.*)$")
 });
 
+/// Whether the day at `at` is one of the task's: "the tickets for next week", "to pack for
+/// Friday", "about tomorrow's test". ("A reminder for Friday" is for that day.)
+fn of_task(text: &str, at: &std::ops::Range<usize>) -> bool {
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?:^|\s)(?P<by>\S+)\s+(?:for|of|about|after|für|fuer|von|vom|über)\s+(?:the\s+|den\s+|die\s+|das\s+)?$"));
+    text[at.end..].starts_with(['\'', '’'])
+        || BEFORE.captures(&text[..at.start]).is_some_and(|c| !matches!(c["by"].trim_end_matches('s'), "reminder" | "erinnerung" | "alarm" | "wecker" | "timer" | "me" | "mich"))
+}
+
 /// When a time expression in `text` points to, and the text with that expression removed.
 pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
-    let lower = crate::listening_lock::times_in_figures(text, &["at", "um", "gegen"]).unwrap_or_else(|| text.to_string()).to_lowercase();
+    let mut lower = crate::listening_lock::times_in_figures(text, &["at", "um", "gegen"]).unwrap_or_else(|| text.to_string()).to_lowercase();
+    // ("A reminder for tomorrow to call Max": the "for" is the day's.)
+    let with_for = |text: &str, at: std::ops::Range<usize>| at.start - ["for ", "für "].iter().find(|word| text[..at.start].ends_with(**word)).map_or(0, |word| word.len())..at.end;
+    // (A time or a day, and then the task: "at 5 to plan next week".)
+    let in_task = |before: &str| {
+        static TASK: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:to|that|about|of|daran|dass|an|zu)\b"));
+        [&*ABSOLUTE, &*NAMED_TIME, &*TOMORROW, &*WEEKDAY].iter().any(|said| said.find(before).is_some_and(|m| TASK.is_match(&before[m.end()..])))
+    };
+    // The day, whether it is the weekend's, and its hour when no time is said.
+    let mut other = None;
+    if let Some((c, span)) = OTHER_DAY.captures(&lower).and_then(|c| c.get(0).map(|m| m.range()).map(|span| (c, span))).filter(|(_, span)| !of_task(&lower, span) && !in_task(&lower[..span.start]) && !RELATIVE.is_match(&lower)) {
+        let since_monday = now.weekday().num_days_from_monday() as i64;
+        let weekend = c.name("end").is_some();
+        let on = c.name("on").or(c.name("on2")).and_then(|day| crate::pim::weekday_named(day.as_str())).map_or(0, |day| day.num_days_from_monday() as i64);
+        let days = if c.name("two").is_some() { 2 } else if weekend { (5 - since_monday).max(0) } else { 7 - since_monday + on };
+        // ("This weekend", said on a Sunday: its evening.)
+        other = Some((now.date_naive() + ChronoDuration::days(days), weekend, if weekend && since_monday == 6 { 19 } else { 9 }));
+        let span = with_for(&lower, span);
+        lower.replace_range(span, " ");
+    }
+    // ("Freitag Morgen" is Friday's morning.)
+    let of_weekday = |start: usize| lower[..start].split_whitespace().next_back().is_some_and(|w| crate::pim::weekday_named(w).is_some());
     if let Some(c) = RELATIVE.captures(&lower) {
         let mut secs = if c.name("half").is_some() {
             let w = &c["half"];
@@ -378,7 +416,7 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
         let ampm = said("ampm").replace('.', "");
         let of_day = format!("{} {} {} {}", said("day"), said("part"), said("part2"), said("day2"));
         let has = |words: &[&str]| words.iter().any(|w| of_day.contains(w));
-        let mut tomorrow = has(&["tomorrow"]) || [said("day"), said("day2")].iter().any(|d| d.starts_with("morgen"));
+        let mut tomorrow = has(&["tomorrow"]) || [said("day"), said("day2")].iter().any(|d| d.starts_with("morgen")) && !of_weekday(c.get(0)?.start());
         let night = has(&["night", "nacht"]);
         if ampm.starts_with('p') && h < 12 || h < 12 && has(&["evening", "afternoon", "abend", "nachmittag"]) || (5..12).contains(&h) && night {
             h += 12;
@@ -398,20 +436,35 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
             "midnight" | "mitternacht" => (0, true),
             "tonight" | "heute abend" => (20, false),
             "this evening" => (19, false),
-            "this afternoon" | "heute nachmittag" => (15, false),
+            "this afternoon" | "heute nachmittag" | "in the afternoon" | "am nachmittag" => (15, false),
+            "in the evening" | "am abend" => (19, false),
+            "in the morning" => (8, false),
             "tomorrow afternoon" | "morgen nachmittag" => (15, true),
             "tomorrow evening" | "tomorrow night" | "morgen abend" => (19, true),
             _ => (8, true),
         };
         Some((NaiveTime::from_hms_opt(h, 0, 0)?, tomorrow || c.name("day").is_some(), c.get(0)?.range()))
     } else {
-        None
+        // ("Tomorrow" alone is at 9, as a weekday is. "Heute Morgen", "am Morgen" is the morning.)
+        TOMORROW
+            .find_iter(&lower)
+            .find(|m| !of_task(&lower, &m.range()) && !of_weekday(m.start()) && !["heute ", "am ", "guten ", "jeden "].iter().any(|before| lower[..m.start()].ends_with(before)))
+            .and_then(|m| Some((NaiveTime::from_hms_opt(9, 0, 0)?, true, m.range())))
     };
     // The words once the time is out. A weekday among them ("on Monday", "Friday evening") is
     // the day, at 9 (or its part of the day) when no time was said.
     let mut rest = lower.clone();
-    if let Some((_, _, span)) = &timed {
-        rest.replace_range(span.clone(), &" ".repeat(span.len()));
+    let mut timed = timed;
+    let mut on_tomorrow = false;
+    if let Some((_, tomorrow, span)) = &mut timed {
+        on_tomorrow = *tomorrow && ["tomorrow", "morgen"].iter().any(|w| lower[span.clone()].contains(w));
+        let whole = if ["at ", "um ", "gegen "].iter().any(|by| lower[span.start..].starts_with(by)) { span.clone() } else { with_for(&lower, span.clone()) };
+        rest.replace_range(whole.clone(), &" ".repeat(whole.len()));
+        // ("Tomorrow to call Max at 5": the day stands apart from its time.)
+        if let Some(day) = TOMORROW.find(&rest).map(|m| m.range()).filter(|day| !*tomorrow && other.is_none() && rest[..day.start].trim().is_empty() && !of_task(&rest, day)) {
+            rest.replace_range(day, " ");
+            (*tomorrow, on_tomorrow) = (true, true);
+        }
     }
     // ("On January 3 at 10", and without a time at 9.)
     let nine = NaiveTime::from_hms_opt(9, 0, 0)?;
@@ -420,7 +473,8 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
         rest.replace_range(range, " ");
         return Some((local_at(date, time)?, rest));
     }
-    let day = weekday(&rest, now.date_naive());
+    // (Tomorrow is tomorrow, whatever weekday the task names.)
+    let day = other.map(|(date, _, hour)| (date, 0..0, hour)).or_else(|| if on_tomorrow { None } else { weekday(&rest, now.date_naive()) });
     let (mut time, tomorrow) = match timed {
         Some((time, tomorrow, _)) => (time, tomorrow),
         None => (NaiveTime::from_hms_opt(day.as_ref()?.2, 0, 0)?, false),
@@ -438,7 +492,8 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
             either = false;
         }
         date = *on;
-        rest.replace_range(range.clone(), " ");
+        let range = with_for(&rest, range.clone());
+        rest.replace_range(range, " ");
     } else if tomorrow {
         date += ChronoDuration::days(1);
     }
@@ -453,8 +508,10 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
         }
     }
     // (Days on the calendar, not 24 hours each: the clocks may change in between.)
-    if date.and_time(time) <= now.naive_local() && !tomorrow {
-        date += ChronoDuration::days(if day.is_some() { 7 } else { 1 });
+    if date.and_time(time) <= now.naive_local() && (!tomorrow || day.is_some()) {
+        // (A Saturday that is over leaves the weekend its Sunday.)
+        let weekend = other.is_some_and(|(day, weekend, _)| weekend && day.weekday() == chrono::Weekday::Sat);
+        date += ChronoDuration::days(if day.is_some() && !weekend { 7 } else { 1 });
     }
     Some((Local.from_local_datetime(&date.and_time(time)).single()?, rest))
 }
@@ -463,6 +520,7 @@ pub fn parse_when(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, 
 fn clean_message(rest: &str, original: &str) -> String {
     let mut s = rest.split_whitespace().collect::<Vec<_>>().join(" ");
     s = s.trim_matches(|c: char| c == ',' || c == '.' || c == '!' || c == '?' || c.is_whitespace()).to_string();
+
     for _ in 0..3 {
         for prefix in ["to ", "that ", "about ", "of ", "an ", "daran, ", "daran ", "dass ", "zu ", "please ", "bitte ", "me to ", "mich an ", "mich "] {
             if let Some(r) = s.strip_prefix(prefix) {
@@ -537,6 +595,73 @@ pub fn due_when_back() -> Option<String> {
     }
 }
 
+/// "I have to call Max, remind me at five", "the pizza is in the oven, remind me in ten minutes",
+/// "I have a dentist appointment tomorrow at three, remind me an hour before": the same as one
+/// order ("remind me at five to call Max"). None: it is no remark with a reminder behind it.
+pub fn of_remark(text: &str, now: DateTime<Local>) -> Option<String> {
+    static REMARK: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:jai|hey|okay|ok|oh|so|well|also)[,\s]+)*(?P<what>(?:i|i['’]ve|we|we['’]ve|my|our|the|there|there['’]?s|it|it['’]?s|ich|wir|mein|meine|der|die|das|es|[\w.-]+['’]?s\s+(?:birthday|wedding|party|anniversary|geburtstag|hochzeit|feier))\s.*?)(?P<mark>[,.;])?\s+",
+            r"(?P<so>(?:(?:so|and|then|please|can\s+you|could\s+you|also|und|dann|bitte|kannst\s+du)\s+)*)(?:remind\s+me|erinnere?\s+mich)(?:\s+(?:of|about)\s+(?:it|that|this)|\s+daran)?(?:\s+(?P<when>.+?))?[.!?\s]*$"
+        ))
+    });
+    // ("My mom will remind me at five" is told, not asked.)
+    static GOES_ON: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\b(?:to|will|can|could|should|must|would|might|may|not|never|always|dont|don['’]t|doesnt|doesn['’]t|did|didnt|didn['’]t|he|she|they|you|i|we|let|that|who|which|soll|wird|kann|muss)$"));
+    static BEFORE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?P<span>.+?)\s+(?:before|beforehand|earlier|in\s+advance|vorher|davor|früher)(?:\s+(?:that|it|then))?$"));
+    static LATER: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:later(?:\s+on)?|some\s*time|später|nachher)$"));
+    static DO: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:i|we)(?:\s+(?:still\s+)?(?:have|need|want|ought|got)\s+to|\s+(?:must|should|gotta)|['’]ve\s+got\s+to)|(?P<german>ich|wir)\s+(?:muss|müssen|soll|sollte|will|wollte|möchte)(?:\s+noch)?)\s+(?P<do>.+)$"));
+    static HAVE: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:i|we)(?:\s+have(?:\s+got)?|['’]ve\s+got|\s+got)\s+(?:a|an|my|the)\s+(?P<thing>.+)$"));
+    // ("Remind me at eight I have a dentist appointment tomorrow": the "that" is left out.)
+    static THAT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:jai[,\s]+)?(?:please\s+|can\s+you\s+|could\s+you\s+)?remind\s+me\s+(?P<when>.+?),?\s+(?P<what>(?:(?:i|we)\s+(?:have|need|got|must|should)|(?:i|we)['’]ve\s+got|there['’]?s|there\s+(?:is|are))\s.+)$"));
+    if let Some(c) = THAT.captures(text.trim()).filter(|c| parse_when(&c["when"], now).is_some_and(|(_, more)| more.trim().is_empty())) {
+        return Some(format!("Remind me {} that {}", &c["when"], &c["what"]));
+    }
+    let c = REMARK.captures(text.trim())?;
+    let what = c["what"].trim();
+    if c.name("mark").is_none() && c["so"].is_empty() && GOES_ON.is_match(what) || crate::intents::only_asks(what) {
+        return None;
+    }
+    let lower = text.to_lowercase();
+    let german = lower.contains("erinner");
+    let tail = |what: &str| match (DO.captures(what), HAVE.captures(what)) {
+        (Some(c), _) if german => format!("daran, {}", &c["do"]),
+        (Some(c), _) => format!("to {}", &c["do"]),
+        (_, Some(c)) => format!("about the {}", &c["thing"]),
+        _ if german => format!("daran, dass {what}"),
+        _ => format!("that {what}"),
+    };
+    let lead = if german { "Erinnere mich" } else { "Remind me" };
+    let when = c.name("when").map_or("", |w| w.as_str()).trim();
+    if when.is_empty() || LATER.is_match(when) {
+        return Some(format!("{lead} {}", tail(what)));
+    }
+    if let Some(c) = BEFORE.captures(when) {
+        // (What he told of has its own time, and the reminder is that much earlier.)
+        let (event, timed) = crate::pim::parse_datetime(&crate::listening_lock::hours_in_figures(what), now.naive_local())?;
+        let event = if timed { crate::pim::in_the_evening(event, what) } else { event };
+        let span = c["span"].trim().to_lowercase();
+        let due = if matches!(span.as_str(), "the day" | "the evening" | "the night" | "am tag" | "am abend") {
+            (event.date() - ChronoDuration::days(1)).and_hms_opt(19, 0, 0)?
+        } else {
+            event - (parse_when(&format!("in {span}"), now)?.0 - now)
+        };
+        if !timed && due.date() == event.date() || due <= now.naive_local() {
+            return None;
+        }
+        // ("The concert is on Saturday at eight" is told as it was said; "a test on Friday" is
+        // "the test" by then.)
+        let told = if DO.is_match(what) || HAVE.is_match(what) {
+            let at = if timed { format!(" at {}", event.format("%H:%M")) } else { String::new() };
+            format!("{}{at}", tail(&clean_message(&parse_when(what, now)?.1, text)))
+        } else {
+            tail(what)
+        };
+        return Some(format!("Remind me on {} at {} {told}", due.format("%B %-d"), due.format("%H:%M")));
+    }
+    let (_, more) = parse_when(when, now)?;
+    more.trim().is_empty().then(|| format!("{lead} {when} {}", tail(what)))
+}
+
 /// A full "remind me …" request: (when, what). None when it is not one or has no time.
 pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local>, String)> {
     let lower = text.trim().to_lowercase();
@@ -544,6 +669,16 @@ pub fn parse_request(text: &str, now: DateTime<Local>) -> Option<(DateTime<Local
     let rest = c.name("rest")?.as_str();
     let (due, remaining) = parse_when(rest, now)?;
     let message = clean_message(&remaining, text);
+    // ("Remind me what's on my calendar tomorrow": he wants to know it now.)
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|who|whose|where|which|how|was|wer|wo|welche[rsn]?|wie)(?:['’]?s)?\b"));
+    let figures = crate::listening_lock::hours_in_figures(rest);
+    if ASKED.is_match(&message) && !figures.contains(|c: char| c.is_ascii_digit()) {
+        return None;
+    }
+    // (Behind "that" everything is told as he said it, its own times too.)
+    static THAT: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)\s(?:that|dass)\s+(?P<told>.+?)[.!?\s]*$"));
+    let told = THAT.captures(text).map(|c| c["told"].to_string()).filter(|told| crate::listening_lock::hours_in_figures(told).eq_ignore_ascii_case(&message));
+    let message = told.unwrap_or(message);
     Some((due, if message.is_empty() { "the thing you asked me to remind you about".into() } else { message }))
 }
 
@@ -980,6 +1115,46 @@ mod tests {
         assert_eq!(parse_request("remind me on Wednesday at 11 to stretch", now).unwrap().0, on(21, 11));
         assert_eq!(parse_request("remind me on Wednesday at 9 to stretch", now).unwrap().0, on(28, 9));
         assert_eq!(parse_request("remind me next Wednesday to stretch", now).unwrap().0, on(28, 9));
+        // A day without a time is at nine, a part of the day at its hour.
+        for (said, when, what) in [
+            ("remind me tomorrow to call Max", on(22, 9), "call Max"),
+            ("Remind me to call Max tomorrow", on(22, 9), "call Max"),
+            ("Erinnere mich morgen an den Zahnarzt", on(22, 9), "den Zahnarzt"),
+            ("remind me the day after tomorrow to call Max", on(23, 9), "call Max"),
+            ("remind me the day after tomorrow at 5 pm to call Max", on(23, 17), "call Max"),
+            ("Erinnere mich übermorgen um 8 an den Müll", on(23, 8), "den Müll"),
+            ("remind me this weekend to tidy up", on(24, 9), "tidy up"),
+            ("remind me next week to call the bank", on(26, 9), "call the bank"),
+            ("remind me in the evening to water the plants", on(21, 19), "water the plants"),
+            ("remind me in the morning to water the plants", on(22, 8), "water the plants"),
+            ("remind me tomorrow in the evening to water the plants", on(22, 19), "water the plants"),
+        ] {
+            assert_eq!(parse_request(said, now), Some((when, what.to_string())), "{said}");
+        }
+        // The day is the reminder's or the task's: only one is when.
+        for (said, when, what) in [
+            ("remind me tomorrow to call Max at five", on(22, 17), "call Max"),
+            ("remind me tomorrow to book the tickets for next week", on(22, 9), "book the tickets for next week"),
+            ("remind me tomorrow to prepare for Friday", on(22, 9), "prepare for Friday"),
+            ("remind me at five to plan next week", on(21, 17), "plan next week"),
+            ("remind me tonight to pack for Friday", on(21, 20), "pack for Friday"),
+            ("remind me next week on Friday to call the bank", on(30, 9), "call the bank"),
+            ("remind me on Wednesday to pack for tomorrow", on(28, 9), "pack for tomorrow"),
+            ("Erinnere mich Freitag Morgen an den Müll", on(23, 9), "den Müll"),
+            ("Erinnere mich Freitag Morgen um 8 an den Müll", on(23, 8), "den Müll"),
+            ("set a reminder for tomorrow to call Max", on(22, 9), "call Max"),
+            ("set a reminder for Friday to call Max", on(23, 9), "call Max"),
+            ("remind me this weekend at eleven to tidy up", on(24, 11), "tidy up"),
+        ] {
+            assert_eq!(parse_request(said, now), Some((when, what.to_string())), "{said}");
+        }
+        // The weekend that has begun is the one.
+        for (now, when) in [(on(24, 8), on(24, 9)), (on(24, 14), on(25, 9)), (on(25, 10), on(25, 19))] {
+            assert_eq!(parse_request("remind me this weekend to tidy up", now).unwrap().0, when, "{now}");
+        }
+        for (said, why) in [("remind me about tomorrow's test", "whose test it is, not when"), ("remind me to pack my bag for tomorrow", "what the bag is for"), ("remind me to book the tickets for next week", "the tickets' week")] {
+            assert!(parse_request(said, now).is_none(), "{said}: {why}");
+        }
         assert!(parse_request("remind me on Mondays to stretch", now).is_none(), "every Monday is no one day");
         // A day of the calendar, and a part of one.
         for (said, due, about) in [
@@ -1176,6 +1351,48 @@ mod tests {
         assert_eq!(addressed_to_sir("stretch my legs"), "stretch your legs");
         assert_eq!(addressed_to_sir("call me, I'm late for my train."), "call you, you're late for your train.");
         assert_eq!(addressed_to_sir("den Tee"), "den Tee");
+    }
+
+    #[test]
+    fn a_remark_and_remind_me_is_one_order() {
+        let now = Local.with_ymd_and_hms(2026, 10, 21, 10, 0, 0).unwrap(); // a Wednesday
+        for (said, order) in [
+            ("I have to call Max, remind me at five", "Remind me at five to call Max"),
+            ("I need to take out the trash, so remind me tonight.", "Remind me tonight to take out the trash"),
+            ("The pizza is in the oven, remind me in ten minutes", "Remind me in ten minutes that The pizza is in the oven"),
+            ("I have a dentist appointment tomorrow so remind me at eight", "Remind me at eight about the dentist appointment tomorrow"),
+            ("I've got a test on Friday, can you remind me tomorrow?", "Remind me tomorrow about the test on Friday"),
+            ("I have to call Max, remind me later", "Remind me to call Max"),
+            ("Ich muss Max anrufen, erinnere mich um fünf", "Erinnere mich um fünf daran, Max anrufen"),
+        ] {
+            assert_eq!(of_remark(said, now).as_deref(), Some(order), "{said}");
+        }
+        for asked in ["Remind me what's on my calendar tomorrow", "Can you remind me what I have to do tomorrow?"] {
+            assert_eq!(parse_request(asked, now), None, "{asked}");
+        }
+        assert!(parse_request("Remind me at five what to buy", now).is_some());
+        // "An hour before": reckoned from the time of what he told.
+        let earlier = of_remark("I have a dentist appointment tomorrow at three, remind me an hour before", now).unwrap();
+        let (due, what) = parse_request(&earlier, now).unwrap();
+        assert_eq!((due, what.as_str()), (Local.with_ymd_and_hms(2026, 10, 22, 14, 0, 0).unwrap(), "the dentist appointment at 15:00"), "{earlier}");
+        let (due, what) = parse_request(&of_remark("I have a test on Friday, remind me the day before", now).unwrap(), now).unwrap();
+        assert_eq!((due, what.as_str()), (Local.with_ymd_and_hms(2026, 10, 22, 19, 0, 0).unwrap(), "the test"));
+        for (said, when, what) in [("I have to call Max, remind me at five", 17, "call Max"), ("Ich muss Max anrufen, erinnere mich um fünf", 17, "Max anrufen"), ("The pizza is in the oven, remind me at noon", 12, "The pizza is in the oven")] {
+            assert_eq!(parse_request(&of_remark(said, now).unwrap(), now), Some((Local.with_ymd_and_hms(2026, 10, 21, when, 0, 0).unwrap(), what.to_string())), "{said}");
+        }
+        for (said, order) in [
+            ("Max's birthday is on Sunday, remind me the day before", "Remind me on October 24 at 19:00 that Max's birthday is on Sunday"),
+            ("The concert is on Saturday at eight, remind me two hours earlier", "Remind me on October 24 at 18:00 that The concert is on Saturday at eight"),
+            ("Remind me at eight I have a dentist appointment tomorrow", "Remind me at eight that I have a dentist appointment tomorrow"),
+        ] {
+            assert_eq!(of_remark(said, now).as_deref(), Some(order), "{said}");
+        }
+        for (said, day, hour, what) in [("Max's birthday is on Sunday, remind me the day before", 24, 19, "Max's birthday is on Sunday"), ("The concert is on Saturday at eight, remind me two hours earlier", 24, 18, "The concert is on Saturday at eight"), ("Remind me at eight I have a dentist appointment tomorrow", 21, 20, "I have a dentist appointment tomorrow")] {
+            assert_eq!(parse_request(&of_remark(said, now).unwrap(), now), Some((Local.with_ymd_and_hms(2026, 10, day, hour, 0, 0).unwrap(), what.to_string())), "{said}");
+        }
+        for other in ["Remind me what I have to do tomorrow", "Remind me about the thing I have to do", "My mom will remind me at five", "I asked him to remind me at five", "remind me at five to call Max", "Play some music, remind me at five", "I have a test, remind me an hour before", "That reminds me of Max", "I have to call Max, remind me when I'm back"] {
+            assert_eq!(of_remark(other, now), None, "{other}");
+        }
     }
 
     #[test]

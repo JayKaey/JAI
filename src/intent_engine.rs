@@ -320,6 +320,14 @@ pub fn is_follow_up(text: &str) -> bool {
     let w = words(text);
     let w: Vec<&str> = w.iter().map(String::as_str).filter(|x| *x != "jai").collect();
     let joined = w.join(" ");
+    // Small talk stands alone, however short ("how's it going?" was answered with the weather of
+    // the question before it, 2026-12-25).
+    const SMALL_TALK: [&str; 12] = ["how's it going", "how is it going", "what's up", "what's new", "how's life", "how's everything", "how's your day", "wie geht's", "wie gehts", "wie läuft's", "was geht", "was gibt's neues"];
+    // (With nothing behind it that points back: "what's up with that".)
+    const ITS_TAIL: [&str; 20] = ["today", "so", "far", "sir", "with", "you", "going", "then", "man", "buddy", "now", "this", "morning", "evening", "heute", "denn", "so", "bei", "dir", "ihnen"];
+    if SMALL_TALK.iter().any(|said| joined.strip_prefix(said).is_some_and(|rest| rest.is_empty() || rest.starts_with(' ') && rest.split_whitespace().all(|w| ITS_TAIL.contains(&w)))) {
+        return false;
+    }
     if CONTINUATIONS.iter().any(|c| joined == *c || joined.starts_with(&format!("{c} "))) {
         return true;
     }
@@ -1770,12 +1778,12 @@ mod tests {
         assert!(isolate_turn("what is the capital of australia"));
         // A whole question of three words, and one opening with "why", stand alone (each re-read
         // the last exchanges before its answer, 2026-12-01).
-        for alone in ["who wrote Faust?", "why is the sky blue", "who is Einstein", "wer ist Einstein", "how are you today", "tell me a joke"] {
+        for alone in ["who wrote Faust?", "why is the sky blue", "who is Einstein", "wer ist Einstein", "how are you today", "tell me a joke", "How's it going?", "What's up?", "Wie geht's?"] {
             assert!(isolate_turn(alone), "{alone}");
         }
         for follow in [
             "make it bigger", "yes", "full screen", "what about tomorrow?", "and put that in a window", "close this", "do the same for Discord", "why?", "why not", "why did you say Sydney",
-            "how much longer", "who is he", "what about it", "the blue one",
+            "how much longer", "who is he", "what about it", "the blue one", "what's up with that?", "What's new with it?",
         ] {
             assert!(is_follow_up(follow), "{follow}");
         }

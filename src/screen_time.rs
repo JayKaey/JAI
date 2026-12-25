@@ -114,6 +114,28 @@ fn today() -> String {
     chrono::Local::now().format("%Y-%m-%d").to_string()
 }
 
+/// The programs that stood in front lately, the newest last.
+static RECENT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+fn note_recent(app: &str) {
+    let mut recent = RECENT.lock().unwrap_or_else(|e| e.into_inner());
+    recent.retain(|known| known != app);
+    recent.push(app.to_string());
+    let old = recent.len().saturating_sub(12);
+    recent.drain(..old);
+}
+
+/// "Reopen the last program I closed": the one he used last that no longer runs.
+pub async fn last_closed() -> Option<String> {
+    let recent = RECENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    for app in recent.into_iter().rev().filter(|app| !crate::tools::names_jai(app) && crate::intents::known_app(app)) {
+        if !crate::apps::is_running(&app).await {
+            return Some(app);
+        }
+    }
+    None
+}
+
 /// A program's name as Sir knows it ("chrome.exe" → "Chrome", "Code.exe" → "VS Code").
 pub fn app_name(process: &str) -> String {
     let stem = process.trim().trim_end_matches(".exe").trim_end_matches(".EXE");
@@ -230,6 +252,7 @@ impl Tracker {
     /// `fullscreen` says a game or a film covers the screen. The length of the stretch in
     /// seconds when it is time for the coach's card.
     pub fn sample(&self, day: &str, process: &str, idle_secs: u64, fullscreen: bool) -> Option<u64> {
+        note_recent(&app_name(process));
         let mut s = self.state();
         if s.day != day {
             // A new day (or the first sample): yesterday is written, today starts from what

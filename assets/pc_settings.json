@@ -92,6 +92,14 @@
     "apply": [["qdbus6", "org.kde.KWin", "/KWin", "reconfigure"]]
   },
   {
+    "id": "do_not_disturb", "os": "kde",
+    "subject": "(do not|don'?t|dont) disturb( mode)?|dnd( mode)?|nicht[- ]stören([- ]modus)?",
+    "choices": [["off", "off|aus|disable\\w*|deaktivier\\w*|stop\\w*|end|leave|ausschalt\\w*", null], ["on", "on|an|ein|enable\\w*|aktivier\\w*|start\\w*|einschalt\\w*", "2099,1,1,0,0,0"]],
+    "done": "Do not disturb is {} now, Sir.",
+    "say": ["turn on do not disturb", "do not disturb off", "Nicht stören an"],
+    "store": {"kconfig": {"file": "plasmanotifyrc", "group": "DoNotDisturb", "key": "Until"}}
+  },
+  {
     "id": "animations", "os": "kde",
     "subject": "animations?|animationen",
     "choices": [["off", "(turn|switch)\\s+(\\w+\\s+)?off|off|aus|none|no|disable\\w*|instant\\w*|sofort\\w*|ausschalt\\w*", "0"], ["fast", "fast\\w*|quick\\w*|speed (them )?up|schnell\\w*", "0.5"], ["slow", "slow\\w*|langsam\\w*", "2"], ["normal", "normal\\w*|default|standard|back|enable\\w*|anschalt\\w*|einschalt\\w*|(turn|switch)\\s+(\\w+\\s+)?on", "1"]],
@@ -171,6 +179,15 @@
     "done": "Your taskbar is {} now, Sir.",
     "say": ["make my taskbar hide itself", "always show the taskbar", "Taskleiste automatisch ausblenden"],
     "store": "appbar"
+  },
+  {
+    "id": "do_not_disturb", "os": "windows",
+    "subject": "(do not|don'?t|dont) disturb( mode)?|dnd( mode)?|nicht[- ]stören([- ]modus)?",
+    "choices": [["off", "off|aus|disable\\w*|deaktivier\\w*|stop\\w*|end|leave|ausschalt\\w*", 1], ["on", "on|an|ein|enable\\w*|aktivier\\w*|start\\w*|einschalt\\w*", 0]],
+    "default": 1, "done": "Do not disturb is {} now, Sir.",
+    "say": ["turn on do not disturb", "do not disturb off", "Nicht stören an"],
+    "store": {"registry": {"key": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\PushNotifications", "name": "ToastEnabled"}},
+    "apply": [["powershell", "-NoProfile", "-Command", "Restart-Service -Name WpnUserService* -Force"]]
   },
   {
     "id": "files.extensions", "os": "windows",

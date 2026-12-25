@@ -692,6 +692,11 @@ pub fn command(s: &str) -> Option<Value> {
     match verb {
         "is" | "are" | "ist" | "sind" | "check" | "read" | "lies" | "prüfe" | "whats" | "what" | "wie" | "was" => {
             let rest = ["is ", "ist ", "the status of ", "the state of "].into_iter().fold(rest, |s, p| s.strip_prefix(p).unwrap_or(s));
+            // "What is the speed of light", "what color is the light", "what is a fan", "what is light": knowledge, no lamp of his.
+            let asks_what = matches!(verb, "whats" | "what" | "was" | "wie") && (!rest.contains(' ') || ["a ", "an ", "ein ", "eine "].iter().any(|a| rest.starts_with(a)));
+            if !explicit && (asks_what || rest.split(' ').any(|w| matches!(w, "of" | "is" | "are" | "von" | "ist" | "sind"))) {
+                return None;
+            }
             if !explicit && matches!(article(rest), "temperature" | "humidity" | "temperatur" | "luftfeuchtigkeit") {
                 return None;
             }

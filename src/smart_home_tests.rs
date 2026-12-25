@@ -21,6 +21,8 @@ fn smart_home_orders_reach_the_right_tool_in_both_languages() {
         ("Turn on the lights in the kitchen", json!({"action":"on","target":"kitchen lights"})),
         ("Is the desk lamp on?", json!({"action":"status","target":"desk lamp"})),
         ("Sind die Lichter an?", json!({"action":"status","target":"all lights"})),
+        ("What's the living room temperature?", json!({"action":"status","target":"living room temperature"})),
+        ("What is the status of the desk lamp?", json!({"action":"status","target":"desk lamp"})),
         ("Dim the desk lamp to forty five percent", json!({"action":"brightness","target":"desk lamp","percent":45})),
         ("Setze die Küchenlampe auf fünfzig Prozent", json!({"action":"brightness","target":"küchenlampe","percent":50})),
         ("Make the desk lamp red", json!({"action":"color","target":"desk lamp","color":"red"})),
@@ -57,6 +59,10 @@ fn smart_home_never_guesses_a_change_or_claims_pc_controls() {
         "turn off the lamp and the plug",
         "turn the lamp off if i leave",
         "what is the temperature",
+        "what is the speed of light",
+        "what color is the light",
+        "what is a fan",
+        "what is light",
         "play back in black",
     ] {
         assert_eq!(command(&crate::intents::normalize_phrase(words)), None, "{words}");

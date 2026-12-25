@@ -1034,6 +1034,14 @@ impl Brain {
             }
             None => text,
         };
+        // "Ten minutes", after he asked "For how long, Sir?" (`missing`): the order with it.
+        let text = match (sir && !crate::live_self_tester::dry()).then(|| crate::missing::answer(&text)).flatten() {
+            Some(whole) => {
+                info!("[MEANT] '{text}': what he asked for, so '{whole}'");
+                whole
+            }
+            None => text,
+        };
         // His yes to "Shall I build a tool for it?" (he asks before forging one: the owner,
         // 2026-11-21): a tool forged for the order he could not carry out.
         let text = match self.tool_wanted(&text).await {
@@ -1641,8 +1649,16 @@ impl Brain {
                                 _ = tokio::time::sleep(LATE), if late.is_some() => st.filler(&late.take().unwrap_or_default()),
                             }
                         };
-                        if let Some(outcome) = outcome {
-                            self.record_tool(&outcome, &mut st).await;
+                        match outcome {
+                            // Not to be looked up: he answers from what he knows, and says so.
+                            Some(outcome) if kind == "web_search" && !outcome.success => {
+                                report(&outcome, st.events);
+                                st.say("I can't look that up just now, Sir. As far as I know:");
+                                // (Looked up it was: the model answers, and no tool is asked again.)
+                                st.last_tool = (!verbatim).then(|| (outcome.tool.clone(), String::new()));
+                            }
+                            Some(outcome) => self.record_tool(&outcome, &mut st).await,
+                            None => {}
                         }
                     }
                 }
@@ -1797,7 +1813,7 @@ impl Brain {
         // An order with a delay is the full turn's too: "pause in five minutes" is no pause now.
         // So are his answer to a question that waits, a sentence about what he just did and an
         // order for another PC ("mute Max's PC" mutes Max's), or his microphone in a call.
-        if before_the_sound(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
+        if before_the_sound(&text).is_some() || crate::later::route(&text).is_some() || crate::ask_first::would_answer(&text) || crate::workshop::would_answer(&text) || crate::did_you_mean::would_answer(&text) || crate::missing::would_answer(&text) || crate::just_did::follow_up(&text).is_some() || crate::fleet::command(&text).is_some() || crate::phone_link::command(&text, crate::phone_link::app_turn()).is_some() {
             return false;
         }
         let routed = crate::intent_engine::route(&text, &ctx);
@@ -2050,6 +2066,14 @@ impl Brain {
         });
     }
 
+    /// Whether these words are the details of the new event he has asked for (`calendar_dialogue`).
+    pub fn event_waits_for(&self, text: &str) -> bool {
+        let pending = self.inner.calendar_pending.lock().unwrap_or_else(|e| e.into_inner());
+        pending.as_ref().is_some_and(|(title, asked)| {
+            asked.elapsed() < Duration::from_secs(25) && (text.is_empty() || integration_router::calendar_details(text, title.as_deref()).is_some_and(|r| r.tool == "create_calendar_event"))
+        })
+    }
+
     /// Creating a calendar event in conversation. "Can you create a new event in my calendar?"
     /// is a request, never a reason to read the calendar: JAI asks for the details once and
     /// the next answer ("Maths exam on Friday at 9 AM", or just "Friday at 9" once the title is
@@ -2214,6 +2238,7 @@ impl Brain {
             return false;
         }
         let mut hist_msgs: Vec<Value> = vec![json!({ "role": "user", "content": text })];
+        let told = told_at_once(&intent);
         match intent {
             Intent::Stop => {
                 // Playback was already stopped by the dispatcher; no reply, no history.
@@ -2237,18 +2262,8 @@ impl Brain {
                 let _ = st.events.send(BrainEvent::Quick { label, ok: outcome.success });
                 return false;
             }
-            Intent::Time => {
-                let line = format!("It's {}, Sir.", spoken_time(chrono::Local::now()));
-                st.say(&line);
-                hist_msgs.push(json!({ "role": "assistant", "content": line }));
-            }
-            Intent::Date => {
-                let now = chrono::Local::now();
-                let line = format!("Today is {}, the {} of {}, Sir.", now.format("%A"), ordinal(now.format("%-d").to_string().parse().unwrap_or(1)), now.format("%B %Y"));
-                st.say(&line);
-                hist_msgs.push(json!({ "role": "assistant", "content": line }));
-            }
-            Intent::Answer(line) => {
+            Intent::Time | Intent::Date | Intent::Answer(_) => {
+                let line = told.unwrap_or_default();
                 // ("display\nSpoken: words": the chat shows more than is said.)
                 match line.split_once("\nSpoken: ") {
                     Some((display, spoken)) => st.say_display(display, spoken),
@@ -2632,6 +2647,7 @@ impl Brain {
             return Some(match tool {
                 // "No Teams here, Sir. The closest is Steam.": a suggestion, nothing started (the second line is for the model).
                 "open_application" | "find_files" if err.contains(". The closest is ") => err.lines().next().unwrap_or(err).to_string(),
+                "open_application" if args["app_name"] == crate::apps::LAST_CLOSED => with_sir(err),
                 "open_application" => format!("I'm afraid I couldn't find {app} on this machine, Sir."),
                 "close_native_window" => "I don't have a window open at the moment, Sir.".to_string(),
                 "run_forged_tool" => format!("My forged routine failed, Sir: {}", first_sentence(err)),
@@ -2762,6 +2778,7 @@ impl Brain {
                 _ => "Right away, Sir. Opening it.".into(),
             }),
             "open_application" if args["app_name"] == crate::apps::PRIVATE_WINDOW => Some(format!("{}, Sir.", out.trim_end_matches('.'))),
+            "open_application" if args["app_name"] == crate::apps::LAST_CLOSED => Some(with_sir(out)),
             // ("My mail": the app of that kind he found, by its own name.)
             "open_application" if out.starts_with("Started ") => Some(format!("I've started {app}, Sir, but no window of it has come up yet.")),
             "open_application" if out.contains(" installed here.") => Some(format!("Right away, Sir. Opening {}.", out.trim_start_matches("Opened ").split(": the ").next().unwrap_or("it"))),
@@ -2791,6 +2808,7 @@ impl Brain {
             } else {
                 "Done, Sir. Closed.".into()
             }),
+            "close_application" if args["reopen"] == true => Some(format!("Done, Sir. {app} is starting again.")),
             "close_application" => Some(
                 self.next_ack(&["Certainly, Sir. Closing {app}.", "Of course, Sir. {app} has been closed."]).replace("{app}", &app),
             ),
@@ -3140,7 +3158,10 @@ impl Brain {
     /// interrupted).
     async fn llm_loop(&self, cfg: &JaiConfig, request: &str, history_mark: usize, st: &mut TurnState<'_>) -> (String, bool) {
         crate::mind_activity::chain(&["brain.rs", "examples.rs", "runtime.rs"]);
-        let gear = crate::intent_engine::reasoning_gear(request);
+        // A story, a poem, a speech: the whole piece, by the writer's own prompt and with nothing
+        // from before in view.
+        let piece = intents::makes_up(request);
+        let gear = if piece { crate::intent_engine::ReasoningGear::Deep } else { crate::intent_engine::reasoning_gear(request) };
         info!("[GEAR] {gear:?} for '{}'", crate::crash_guard::clip(request, 60));
         let model = crate::runtime::model_file(&cfg.primary_model).trim_end_matches(".gguf").to_string();
         if let Err(status) = self.inner.llm.wait_ready(COLD_START_WINDOW).await {
@@ -3164,14 +3185,14 @@ impl Brain {
         // does with it is a guess and asked about first (2026-11-16: "Yes, sir." after "There
         // are no secondary windows open" closed Firefox).
         let yes_to_his_question = intents::is_affirmation(request) && self.last_reply().await.is_some_and(|r| r.trim_end().ends_with('?'));
-        let system = Self::system_prompt(cfg);
+        let system = if piece { WRITER.to_string() } else { Self::system_prompt(cfg) };
         // (Never sent to the model: for the router's tool lines, and to know a call by its name.)
         let tools = self.inner.tools.definitions();
         let mut announced_slow = false;
         // A new, self-contained request is answered on its own: no earlier turns, no summary of
         // them and no carried-over working memory in the prompt (old actions such as a widget's
         // opacity can never bleed into it). A follow-up sees the last two exchanges.
-        let isolate = crate::intent_engine::isolate_turn(request);
+        let isolate = piece || crate::intent_engine::isolate_turn(request);
         if st.last_tool.is_none() && self.inner.tools.caller.guest().is_none() && crate::situations::indirect(request) {
             let earlier = if isolate { None } else { self.previous_request(history_mark).await };
             let offer = tokio::select! {
@@ -3190,14 +3211,14 @@ impl Brain {
         }
         // The router, unless something was fetched for this turn already (the model then only
         // has to put it into words).
-        let mut routed = if st.last_tool.is_none() { self.route(request, &tools, history_mark, st).await } else { None };
+        let mut routed = if st.last_tool.is_none() && !piece { self.route(request, &tools, history_mark, st).await } else { None };
         if st.req.cancel.is_cancelled() {
             return (model, true);
         }
         // An order nothing carried out: the conversation is told so, in that round's copy of
         // Sir's message only (a model given no tools says it is done).
         const NOTHING_DONE: &str = "(Nothing was done for this: tell Sir in one sentence that you cannot do it.)";
-        let undone = routed.is_none() && st.last_tool.is_none() && crate::examples::asks_a_deed(request);
+        let undone = routed.is_none() && st.last_tool.is_none() && !piece && crate::examples::asks_a_deed(request);
         // An order no tool of his carries out goes to his workshop on Sir's yes, whose coding
         // model does it step by step and asks before each change (`workshop`).
         if undone && !crate::platform::hands_off() && !crate::live_self_tester::dry() && crate::workshop::takes(cfg) {
@@ -3586,9 +3607,14 @@ impl Brain {
             ReasoningGear::Reflex => REFLEX_TOKENS,
             ReasoningGear::Deep => DEEP_TOKENS.max(cfg.max_reply_tokens),
         };
+        let piece = messages.first().is_some_and(|m| m["content"] == WRITER);
         let mut payload = Self::talk_request(cfg, messages, max_tokens);
         payload["stream"] = json!(true);
         payload["temperature"] = json!(crate::intent_engine::talk_temperature(&st.req.text));
+        if piece {
+            // (Beside the conversation, whose prompt stays read.)
+            payload["id_slot"] = json!(crate::runtime::SLOT_SIDE);
+        }
         let tokens = estimate_tokens(payload["messages"].to_string().len());
         if tokens + max_tokens.max(0) as usize > cfg.num_ctx as usize {
             warn!("[LLM] The prompt (≈ {tokens} tokens) overruns the model's window of {}", cfg.num_ctx);
@@ -4178,6 +4204,10 @@ fn skill_name_from(text: &str) -> String {
     }
 }
 
+/// The prompt of a piece he makes up (`intents::makes_up`). Under the persona's "one short
+/// sentence" a story was one sentence (2026-12-24 lab).
+const WRITER: &str = "You write short pieces that are read aloud, in British English unless German is asked for. Write the piece that is asked for, whole, and nothing else: no greeting, no title, no remark before or after it, no markdown. A story has six to ten plain sentences with a beginning, a turn and an end. A poem has short rhyming lines. A letter or a speech is polite and to the point.";
+
 /// What the fast path makes of a sentence without the language model (`fast_as_said`).
 pub(crate) enum Fast {
     /// An order, carried out as it is.
@@ -4557,7 +4587,7 @@ pub(crate) fn rewording() -> bool {
 }
 
 fn static_route_tool(name: &str) -> Option<&'static str> {
-    const NAMES: &[&str] = &["show_mobile_satellite_instructions", "create_calendar_event", "manage_deep_research"];
+    const NAMES: &[&str] = &["show_mobile_satellite_instructions", "create_calendar_event", "manage_deep_research", crate::missing::TOOL];
     NAMES.iter().copied().find(|n| *n == name).or_else(|| crate::features::static_name(name))
 }
 
@@ -5139,6 +5169,17 @@ pub(crate) async fn one_shot(llm: &LlmRuntime, instruction: &str, text: &str, ma
     let answer = content.rsplit_once("</think>").map(|(_, a)| a).unwrap_or(&content).trim().to_string();
     info!("[LLM] One-shot summary in {} ms ({} chars)", started.elapsed().as_millis(), answer.len());
     (!answer.is_empty()).then_some(answer)
+}
+
+/// The answer to a question he needs nobody for: the time, the date, a sum.
+pub(crate) fn told_at_once(intent: &Intent) -> Option<String> {
+    let now = chrono::Local::now();
+    match intent {
+        Intent::Time => Some(format!("It's {}, Sir.", spoken_time(now))),
+        Intent::Date => Some(format!("Today is {}, the {} of {}, Sir.", now.format("%A"), ordinal(now.format("%-d").to_string().parse().unwrap_or(1)), now.format("%B %Y"))),
+        Intent::Answer(line) => Some(line.clone()),
+        _ => None,
+    }
 }
 
 fn ordinal(day: u32) -> String {

@@ -1215,6 +1215,9 @@ pub async fn is_running(name: &str) -> bool {
     .unwrap_or(false)
 }
 
+/// The name that stands for the program Sir closed last (`screen_time::last_closed`).
+pub const LAST_CLOSED: &str = "last closed program";
+
 /// Closes an application: graceful first, then (if `force`) terminate survivors.
 pub async fn close(name: &str, force: bool) -> Result<String, String> {
     let query = normalize(name);

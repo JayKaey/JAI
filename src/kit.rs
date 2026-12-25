@@ -73,6 +73,9 @@ pub const TOOLS: &[&str] = &[
     crate::tones::TOOL,
     crate::drill::TOOL,
     crate::song_quiz::TOOL,
+    crate::states::TOOL,
+    crate::missing::TOOL,
+    crate::light_talk::TOOL,
     crate::target_practice::TOOL,
     crate::light_pen::TOOL,
     crate::voice_memos::TOOL,
@@ -208,6 +211,12 @@ pub fn command(s: &str, original: &str) -> Option<(&'static str, Value)> {
         // (Putting an order off is not asked here: `later::order` reads the whole sentence,
         // before every other rule. These are the list and the orders that drop one.)
         .or_else(|| crate::later::command(s).map(|a| (crate::later::TOOL, a)))
+        // ("Is <any switch of his> on?")
+        .or_else(|| crate::states::command(s).map(|a| (crate::states::TOOL, a)))
+        // ("Tell me a joke", "a riddle", and the answer to it.)
+        .or_else(|| crate::light_talk::command(s).map(|a| (crate::light_talk::TOOL, a)))
+        // ("Set a timer": he asks for how long.)
+        .or_else(|| crate::missing::command(s).map(|a| (crate::missing::TOOL, a)))
         // ("Install <anything>" after everything that knows what it installs.)
         .or_else(|| crate::github_install::by_name_alone(s, original).map(|a| (crate::github_install::TOOL, a)))
 }
@@ -218,6 +227,7 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         "take_dictation" => crate::kit_typing::dictation(args),
         "type_snippet" => crate::kit_typing::snippet(ctx, args).await,
         "press_keys" => crate::kit_typing::keys(ctx, args).await,
+        "notebook" if args["action"] == "list" => crate::kit_notes::read_list(&ctx.widgets.widgets(), args["list"].as_str().unwrap_or("Checklist")),
         "notebook" => crate::kit_notes::notebook(args),
         "sleep_timer" => crate::kit_notes::sleep_timer(args),
         "whenever_rule" if args["action"] == "insist" => crate::kit_notes::insist(ctx),
@@ -295,6 +305,9 @@ pub async fn run_tool(ctx: &ToolContext, name: &str, args: &Value) -> Result<Str
         crate::frames::TOOL => crate::frames::run(ctx, args).await,
         crate::chess::TOOL => crate::chess::run(args).await,
         crate::call_mode::TOOL => crate::call_mode::run(ctx, args).await,
+        crate::states::TOOL => crate::states::run(ctx, args).await,
+        crate::missing::TOOL => crate::missing::run(args),
+        crate::light_talk::TOOL => crate::light_talk::run(args),
         other => Err(format!("The kit has no tool called '{other}'.")),
     }
 }
@@ -329,7 +342,7 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
             || (name == crate::party_lyrics::TOOL && action == "export_status")
             || (name == crate::loans::TOOL && action == "history")
             || (name == crate::target_practice::TOOL && action == "best")
-            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL)
+            || matches!(name, crate::unit_price::TOOL | crate::docs::TOOL | crate::frames::TOOL | crate::states::TOOL | crate::missing::TOOL | crate::light_talk::TOOL)
             || (name == crate::chess::TOOL && matches!(action, "hint" | "turn" | "elo" | "review" | "stands" | "opening" | "puzzle" | "solution" | "puzzle_rating"))
             || (name == crate::kit_quick::TOOL && crate::kit_quick::only_looks(args))
             || (name == crate::whatsapp_media::TOOL && matches!(action, "show" | "read"))

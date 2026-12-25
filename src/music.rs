@@ -1057,7 +1057,10 @@ impl MusicEngine {
             Some(now) => now.app.to_lowercase(),
             None => detect_player(preference).await.id().to_string(),
         };
+        let named = song.or(playlist).or(artist).or(album).is_some();
+        let style = str_arg(args, &["style", "mood", "genre"]).filter(|_| !named).map(|said| style_of(said).unwrap_or(said));
         match action.as_str() {
+            "play" | "pick_music" | "play_something" if style.is_some() => self.play_style(style.unwrap_or_default(), &player).await,
             "set_preferred_player" => {
                 if !matches!(requested.as_str(), "auto" | "sonora" | "spotify" | "local") { return Err("Choose auto, sonora, spotify or local.".into()); }
                 let conn = self.inner.conn.as_ref().ok_or("Music preference storage is unavailable.")?;
@@ -1265,6 +1268,17 @@ impl MusicEngine {
                 "INSERT INTO music_preferences(key,value) VALUES(?1,?2) ON CONFLICT(key) DO UPDATE SET value=excluded.value",
                 params![key, value],
             );
+        }
+    }
+
+    /// "Play something calm", "some jazz": a playlist of his that is called so, else the best one
+    /// his player finds.
+    async fn play_style(&self, style: &str, player: &str) -> Result<String, String> {
+        let engine = self.clone();
+        let items = tokio::task::spawn_blocking(move || engine.library()).await.map_err(|e| e.to_string())?;
+        match playlist_of_style(&items, style) {
+            Some(own) => self.play(None, Some(&own), None, None, player).await,
+            None => search_and_play(&format!("{style} music"), &format!("{style} music"), "playlist", player).await,
         }
     }
 
@@ -2013,6 +2027,48 @@ fn playback_matches(item: &LibraryItem, members: &[LibraryItem], before: Option<
     }
 }
 
+/// The styles he asks for by a mood: what he may say, what his player is asked for, and what a
+/// playlist of his is called by then.
+const MOODS: &[(&[&str], &str, &[&str])] = &[
+    (
+        &["calm", "calmer", "relaxing", "relaxed", "chill", "chilled", "chilling", "soft", "softer", "slow", "slower", "mellow", "peaceful", "soothing", "gentle", "ruhiges", "ruhige", "ruhigeres", "entspanntes", "entspannte", "entspannende", "entspannendes", "langsames"],
+        "chill",
+        &["calm", "chill", "relax", "quiet", "sleep", "soft", "slow", "acoustic", "ballad", "ruhig", "entspann"],
+    ),
+    (&["sad", "sadder", "melancholic", "trauriges", "traurige"], "sad", &["sad", "melanch", "traurig"]),
+    (&["happy", "happier", "cheerful", "upbeat", "uplifting", "fröhliches", "fröhliche"], "happy", &["happy", "upbeat", "cheer", "laune", "fröhlich"]),
+    (&["energetic", "fast", "faster", "aggressive", "workout", "gym", "training", "schnelles", "schnelleres"], "workout", &["workout", "gym", "training", "energy", "power", "fast"]),
+    (&["heavy", "heavier", "hard", "harder", "hartes", "härteres", "heftiges"], "heavy metal", &["heavy", "metal", "hard"]),
+    (&["party", "dance"], "party", &["party", "dance"]),
+    (&["romantic", "love", "romantisches", "romantische"], "romantic", &["love", "romantic"]),
+    (&["epic", "cinematic", "episches"], "epic", &["epic", "cinematic", "soundtrack"]),
+    (&["christmas", "christmassy", "xmas", "weihnachts", "weihnachtliches"], "christmas", &["christmas", "xmas", "weihnacht"]),
+];
+/// The styles that are called what they are.
+const GENRES: &[&str] = &[
+    "jazz", "classical", "rock", "hard rock", "classic rock", "metal", "heavy metal", "thrash metal", "power metal", "death metal", "punk", "pop", "hip hop", "rap", "techno", "house", "electronic", "edm", "dubstep",
+    "drum and bass", "country", "blues", "folk", "reggae", "soul", "funk", "disco", "lofi", "ambient", "instrumental", "acoustic", "piano", "guitar", "latin", "salsa", "swing", "gaming", "60s", "70s", "80s", "90s", "2000s",
+];
+
+/// The style a word of his means: "relaxing" is "chill", "jazz" is "jazz". None: no style.
+pub(crate) fn style_of(said: &str) -> Option<&'static str> {
+    let said = said.trim().to_lowercase().replace("lo-fi", "lofi").replace("lo fi", "lofi").replace("hip-hop", "hip hop");
+    let genre = GENRES.iter().find(|genre| **genre == said || said == format!("{genre}s")).copied();
+    genre.or_else(|| MOODS.iter().find(|(words, style, _)| words.contains(&said.as_str()) || *style == said).map(|(_, style, _)| *style))
+}
+
+/// A playlist of his that is called by a style: "Chill evening" for "chill".
+fn playlist_of_style(items: &[LibraryItem], style: &str) -> Option<String> {
+    let called: &[&str] = MOODS.iter().find(|(_, name, _)| *name == style).map_or(std::slice::from_ref(&style), |(_, _, called)| called);
+    let lists = || items.iter().filter(|item| matches!(item.kind, ItemKind::Playlist | ItemKind::LocalPlaylist));
+    // (A short word is a word of its own: "pop" is not "Popcorn"; a long one may go on: "Entspannung".)
+    let holds = |name: &str, word: &str| {
+        let name = format!(" {} ", crate::ear::words(name).join(" "));
+        name.contains(&format!(" {word} ")) || name.contains(&format!(" {word}s ")) || (word.len() >= 5 && name.contains(&format!(" {word}")))
+    };
+    called.iter().find_map(|word| lists().find(|list| holds(&list.name, word))).map(|list| list.name.clone())
+}
+
 async fn search_and_play(query: &str, expected_title: &str, kind: &'static str, player: &str) -> Result<String, String> {
     // Sonora's own search through its remote control: its best hit of that kind plays.
     if player == "sonora" {
@@ -2029,10 +2085,14 @@ async fn search_and_play(query: &str, expected_title: &str, kind: &'static str, 
             return done;
         }
     }
+    // (A list, an album or an artist is confirmed by another song than the one that played before.)
+    let before = session_of(player).await.filter(|s| s.playing).map(|s| s.title);
+    let before = &before;
     let confirmed = move || async move {
         for _ in 0..12 {
             tokio::time::sleep(Duration::from_millis(400)).await;
-            if let Some(now) = session_of(player).await.filter(|s| s.playing && name_score(expected_title, &s.title) >= 0.85) {
+            let right = |s: &NowPlaying| if kind == "song" { name_score(expected_title, &s.title) >= 0.85 } else { before.as_ref() != Some(&s.title) };
+            if let Some(now) = session_of(player).await.filter(|s| s.playing && right(s)) {
                 return Some(now);
             }
         }
@@ -2850,6 +2910,7 @@ pub fn tool_definition() -> Value {
             "playlist_name": {"type": "string"},
             "artist_name": {"type": "string"},
             "album_name": {"type": "string"},
+            "style": {"type": "string", "description": "A mood or genre with nothing named: calm, happy, jazz, christmas"},
             "player_preference": {"type": "string", "enum": ["auto", "spotify", "sonora", "local"]},
             "level": {"type": "integer"},
             "uri": {"type": "string"}
@@ -2860,6 +2921,19 @@ pub fn tool_definition() -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_mood_finds_his_own_playlist_first() {
+        for (said, style) in [("calm", "chill"), ("Relaxing", "chill"), ("ruhiges", "chill"), ("jazz", "jazz"), ("ballads", ""), ("lo-fi", "lofi"), ("weihnachts", "christmas"), ("heavier", "heavy metal"), ("nights", "")] {
+            assert_eq!(style_of(said).unwrap_or_default(), style, "{said}");
+        }
+        let list = |name: &str, kind| LibraryItem { kind, name: name.into(), uri: String::new(), artist: String::new(), source: "" };
+        let items = [list("Chill", ItemKind::Track), list("JaysRock", ItemKind::Playlist), list("Quiet evening", ItemKind::Playlist), list("80s hits", ItemKind::LocalPlaylist), list("Popcorn", ItemKind::Playlist)];
+        assert_eq!(playlist_of_style(&items, "chill").as_deref(), Some("Quiet evening"), "a playlist, by any of the mood's words");
+        assert_eq!(playlist_of_style(&items, "80s").as_deref(), Some("80s hits"));
+        assert_eq!(playlist_of_style(&items, "jazz"), None, "his player looks for one");
+        assert_eq!(playlist_of_style(&items, "pop"), None, "Popcorn is no pop");
+    }
 
     /// His log of 2026-12-01: five stops in a row said "Stopped Sonora" while it played on. The
     /// claim came from a pause posted to its window, which no player confirms. A player paused

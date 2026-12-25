@@ -246,7 +246,8 @@ pub fn plan(text: &str, ctx: &ReflexContext) -> Option<Plan> {
     // One command (the usual case) costs a substring scan and nothing more.
     // (A protocol in one sentence holds orders, and is none to carry out now; "mute and deafen
     // me in Discord" is one button there, and no mute of the PC.)
-    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() {
+    // ("I give up, what is it?" is one answer to his riddle.)
+    if clauses(text).len() < 2 || crate::conditions::command(text).is_some() || crate::call_mode::command(text).is_some() || crate::light_talk::would_answer(text) {
         return None;
     }
     // JAI's own words spelt right first, as a single command gets them ("close your car").
@@ -310,6 +311,12 @@ fn only_stops(clause: &str, ctx: &ReflexContext) -> bool {
     matches!(resolve(clause, ctx), Some(Resolved::Call(tool, args)) if tool == "stop_activity" || tool == "control_music" && matches!(args["action"].as_str(), Some("pause" | "stop" | "stop_all")))
 }
 
+/// What he can tell at once ("what time is it?"), as a call like the others.
+fn told(clause: &str) -> Option<Resolved> {
+    let line = crate::brain::told_at_once(&intents::parse(clause)?)?;
+    Some(Resolved::Call(crate::kit_quick::TOOL, json!({ "action": "tell", "line": line })))
+}
+
 /// What each clause asks for, or None when one of them is no command on its own.
 fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
     let mut plan = Plan::default();
@@ -332,8 +339,14 @@ fn resolved(parts: Vec<(String, bool)>, ctx: &ReflexContext) -> Option<Plan> {
             _ => match resolve(&clause, ctx) {
                 Some(found) => found,
                 None => {
-                    clause = format!("{verb} {clause}");
-                    resolve(&clause, ctx).filter(|found| carried(&verb, &clause, found))?
+                    let with_verb = format!("{verb} {clause}");
+                    match resolve(&with_verb, ctx).filter(|found| carried(&verb, &with_verb, found)) {
+                        Some(found) => {
+                            clause = with_verb;
+                            found
+                        }
+                        None => told(&clause)?,
+                    }
                 }
             },
         };
@@ -410,6 +423,18 @@ mod tests {
     /// Sir, 2026-12-03: "JAI, can you open the earth and zoom into New York?" was no compound:
     /// "zoom into New York" means the Earth only while it is up, and it was not up yet. A panel
     /// a clause opens is up for the clauses after it; without it the words stay nobody's.
+    /// (2026-12-24: "what's the weather and what time is it" waited eleven seconds for the model.)
+    #[test]
+    fn a_question_he_answers_at_once_is_part_of_a_plan() {
+        let calls = |said: &str| plan(said, &idle()).map(|p| p.calls.iter().map(|c| (c.tool, c.args["line"].as_str().unwrap_or("").to_string())).collect::<Vec<_>>());
+        let both = calls("What's the weather and what time is it?").expect("two questions");
+        assert!(both.len() == 2 && both[0].0 == "get_precise_location_weather" && both[1].0 == "quick_helper" && both[1].1.starts_with("It's "), "{both:?}");
+        assert!(calls("Pause the music and tell me what 12 times 12 is").expect("an order and a sum")[1].1.contains("144"));
+        for one in ["Set a timer for one minute and 30 seconds", "What time is it and why do you ask", "Tell me a story and what time it is there"] {
+            assert_eq!(calls(one), None, "{one}");
+        }
+    }
+
     #[test]
     fn a_panel_opened_in_the_sentence_is_up_for_the_rest_of_it() {
         // (No other test has the Earth up meanwhile.)

@@ -70,6 +70,10 @@ impl Stop {
     pub fn has_trains(&self) -> bool {
         self.modes.iter().any(|m| is_train(m))
     }
+
+    pub fn has_buses(&self) -> bool {
+        self.modes.iter().any(|m| m == "BUS")
+    }
 }
 
 /// The geocoder's and the map's stops (`/geocode`, `/reverse-geocode`, `/map/stops`). A
@@ -104,9 +108,16 @@ pub fn home_station(stops: &[Stop], lat: f64, lon: f64) -> Option<Stop> {
     pool.into_iter().filter(|s| dist(s) <= nearest + 1.0).max_by(|a, b| a.importance.total_cmp(&b.importance)).cloned()
 }
 
-/// A named station from the geocoder: the first with trains among the first five, else the first.
-pub fn named_station(stops: &[Stop]) -> Option<Stop> {
-    stops.iter().take(5).find(|s| s.has_trains()).or(stops.first()).cloned()
+/// A named station from the geocoder: the first with trains (or buses) among the first five, else
+/// the first.
+pub fn named_station(stops: &[Stop], bus: bool) -> Option<Stop> {
+    stops.iter().take(5).find(|s| if bus { s.has_buses() } else { s.has_trains() }).or(stops.first()).cloned()
+}
+
+/// The bus stop Sir means by "the next bus": the nearest one.
+pub fn bus_stop(stops: &[Stop], lat: f64, lon: f64) -> Option<Stop> {
+    let dist = |s: &Stop| crate::live_layers::km((lat, lon), (s.lat, s.lon));
+    stops.iter().filter(|s| s.has_buses()).min_by(|a, b| dist(a).total_cmp(&dist(b))).cloned()
 }
 
 // ------------------------------------------------------------------------- departures ----
@@ -202,8 +213,12 @@ pub fn parse_stoptimes(v: &Value) -> Vec<Departure> {
     out
 }
 
-/// What the board lists: trains and trams first; buses only where nothing runs on rails.
-pub fn board_rows(all: &[Departure]) -> Vec<Departure> {
+/// What the board lists: trains and trams first; buses only where nothing runs on rails, or where
+/// Sir asked for the bus.
+pub fn board_rows(all: &[Departure], bus: bool) -> Vec<Departure> {
+    if bus {
+        return all.iter().filter(|d| !is_rail(&d.mode)).cloned().collect();
+    }
     let rail: Vec<Departure> = all.iter().filter(|d| is_rail(&d.mode)).cloned().collect();
     if rail.len() >= 3 {
         rail
@@ -514,6 +529,8 @@ pub struct Board {
     pub stop: Option<Stop>,
     /// What Sir named ("Karlsruhe Hbf"), or None for the station near him.
     pub asked: Option<String>,
+    /// He asked for the bus, not for the train.
+    pub bus: bool,
     pub rows: Vec<Departure>,
     pub fetched: Option<Instant>,
     /// "23:06:12".
@@ -622,7 +639,7 @@ fn store(stop: Stop, result: Result<Vec<Departure>, String>) {
     let keep = b.selected_row().map(|d| d.trip_id.clone());
     match result {
         Ok(all) => {
-            b.rows = board_rows(&all);
+            b.rows = board_rows(&all, b.bus);
             b.error = None;
             b.selected = keep.and_then(|id| b.rows.iter().position(|d| d.trip_id == id));
         }
@@ -642,22 +659,23 @@ async fn departures(stop_id: &str) -> Result<Vec<Departure>, String> {
 }
 
 /// A station by name (biased towards Sir when he is known).
-pub async fn find_station(name: &str, near: Option<(f64, f64)>) -> Result<Stop, String> {
+pub async fn find_station(name: &str, near: Option<(f64, f64)>, bus: bool) -> Result<Stop, String> {
     let bias = near.map(|(lat, lon)| format!("&place={lat:.4},{lon:.4}")).unwrap_or_default();
     let url = format!("{TRANSITOUS}/geocode?text={}&type=STOP{bias}", urlencoding::encode(name.trim()));
-    named_station(&parse_stops(&crate::live_layers::get_json(&url).await?)).ok_or_else(|| format!("I couldn't find a station called '{name}', Sir."))
+    named_station(&parse_stops(&crate::live_layers::get_json(&url).await?), bus).ok_or_else(|| format!("I couldn't find a station called '{name}', Sir."))
 }
 
-/// The station near a point.
-pub async fn station_near(lat: f64, lon: f64) -> Result<Stop, String> {
-    for half in [0.03, 0.08] {
+/// The station (or the bus stop) near a point.
+pub async fn station_near(lat: f64, lon: f64, bus: bool) -> Result<Stop, String> {
+    for half in if bus { [0.01, 0.05] } else { [0.03, 0.08] } {
         let url = format!("{TRANSITOUS}/map/stops?min={:.4},{:.4}&max={:.4},{:.4}", lat - half, lon - half * 1.5, lat + half, lon + half * 1.5);
         let stops = parse_stops(&crate::live_layers::get_json(&url).await?);
-        if let Some(s) = home_station(&stops, lat, lon).filter(|s| s.has_trains() || half > 0.05) {
+        let found = if bus { bus_stop(&stops, lat, lon) } else { home_station(&stops, lat, lon).filter(|s| s.has_trains() || half > 0.05) };
+        if let Some(s) = found {
             return Ok(s);
         }
     }
-    Err("I couldn't find a station near you, Sir.".into())
+    Err(format!("I couldn't find a {} near you, Sir.", if bus { "bus stop" } else { "station" }))
 }
 
 /// The trains in a box (rail only).
@@ -695,11 +713,12 @@ pub async fn open_board(args: &Value) -> Result<String, String> {
         return Ok("Refreshing the departures\nSpoken: Refreshing the board, Sir.".into());
     }
     let asked = crate::tools::str_arg(args, &["station", "name", "place", "stop", "from"]).map(str::trim).filter(|s| !s.is_empty() && !matches!(s.to_lowercase().as_str(), "here" | "hier" | "me" | "my station")).map(str::to_string);
+    let bus = args["kind"] == "bus";
     let tz = local_offset();
     let now = Utc::now();
     if crate::live_layers::offline() {
         let stop = demo_stop(asked.as_deref());
-        let rows = demo_departures(now);
+        let rows = board_rows(&demo_departures(now), bus);
         let spoken = next_answer(&stop.name, &rows, now, &tz);
         let display = board_text(&stop.name, &rows, &tz);
         {
@@ -713,18 +732,18 @@ pub async fn open_board(args: &Value) -> Result<String, String> {
     // Open at once with "searching…"; the answer follows.
     {
         let mut b = board();
-        if b.asked != asked || b.stop.is_none() {
-            *b = Board { asked: asked.clone(), loading: true, ..Board::default() };
+        if b.asked != asked || b.bus != bus || b.stop.is_none() {
+            *b = Board { asked: asked.clone(), bus, loading: true, ..Board::default() };
         }
     }
     set_open(true);
     crate::gui::refresh();
     let here = crate::live_layers::here().await.ok();
     let stop = match &asked {
-        Some(name) => find_station(name, here.as_ref().map(|h| (h.lat, h.lon))).await,
+        Some(name) => find_station(name, here.as_ref().map(|h| (h.lat, h.lon)), bus).await,
         None => match &here {
-            Some(h) => station_near(h.lat, h.lon).await,
-            None => Err("I don't know where you are, Sir. From which station?".into()),
+            Some(h) => station_near(h.lat, h.lon, bus).await,
+            None => Err(format!("I don't know where you are, Sir. From which {}?", if bus { "bus stop" } else { "station" })),
         },
     };
     let stop = match stop {
@@ -791,6 +810,7 @@ pub fn demo_departures(now: DateTime<Utc>) -> Vec<Departure> {
         row("U6", "SUBWAY", "Gerlingen", 9, 0, "3", false),
         row("ICE 594", "HIGHSPEED_RAIL", "Berlin Hbf", 14, 6, "16", false),
         row("RB 17a", "REGIONAL_RAIL", "Pforzheim Hbf", 21, 0, "4", false),
+        row("42", "BUS", "Schlossplatz", 23, 1, "A", false),
     ]
 }
 
@@ -852,7 +872,7 @@ mod tests {
     fn the_board_prefers_rails_and_the_demo_has_a_next_train() {
         let now = utc("2026-11-08T23:00:00Z");
         let rows = demo_departures(now);
-        assert_eq!(board_rows(&rows).len(), rows.len());
+        assert_eq!((board_rows(&rows, false).len(), board_rows(&rows, true).len()), (rows.len() - 1, 1), "rails first, the bus alone where he asks for it");
         let tz = FixedOffset::east_opt(3600).unwrap();
         let spoken = next_answer("Stuttgart Hbf", &rows, now, &tz);
         assert!(spoken.starts_with("The next train from Stuttgart Hbf is the S2 to Schorndorf at 00:03, in 5 minutes from platform 102, running 2 minutes late"), "{spoken}");
@@ -860,7 +880,7 @@ mod tests {
         for d in &mut buses {
             d.mode = "BUS".into();
         }
-        assert_eq!(board_rows(&buses).len(), rows.len());
+        assert_eq!(board_rows(&buses, false).len(), rows.len());
         assert!(next_answer("Halt", &buses, now, &tz).starts_with("The next bus"));
         assert_eq!(next_answer("Halt", &[], now, &tz), "Nothing more is leaving Halt at the moment, Sir.");
         // The trip number stays on the board.
@@ -878,7 +898,8 @@ mod tests {
         ]);
         let stops = parse_stops(&v);
         assert_eq!(stops.len(), 2);
-        assert_eq!(named_station(&stops).unwrap().name, "Ulm Hbf");
+        assert_eq!(named_station(&stops, false).unwrap().name, "Ulm Hbf");
+        assert_eq!(bus_stop(&stops, 48.3990, 9.9833).unwrap().name, "Ulm ZOB", "the nearest with buses");
         // The map's platforms ask through their station; the main station beats a halt nearby.
         let map = json!([
             {"name": "Heidehofstraße", "stopId": "de-DELFI_de:08111:6122:3:4", "lat": 48.7792, "lon": 9.1901, "modes": ["BUS"], "importance": 0.0007},

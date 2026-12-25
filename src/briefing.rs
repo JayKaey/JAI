@@ -160,7 +160,7 @@ pub fn startup_line(hour: u32, seed: usize) -> String {
     format!("{} {}", hello[seed % hello.len()], STATUS[seed / hello.len() % STATUS.len()])
 }
 
-fn ordinal(day: u32) -> String {
+pub(crate) fn ordinal(day: u32) -> String {
     let suffix = match (day % 10, day % 100) {
         (1, 11) | (2, 12) | (3, 13) => "th",
         (1, _) => "st",

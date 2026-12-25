@@ -104,7 +104,13 @@ static LEADING_PUNCT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[.,;:]+\s
 
 const META_WORDS: &[&str] = &["note", "notes", "translation", "translated", "meta", "internal", "aside", "ooc", "answered", "varied"];
 const META_COLON_WORDS: &[&str] = &["action", "actions", "tool", "cmd", "command", "system", "instruction", "instructions", "response", "context"];
-const STAGE_VERBS: &[&str] = &["sighs", "chuckles", "laughs", "coughs", "pauses", "smiles", "nods", "beeps", "whirs", "grins", "winks", "ahem"];
+/// What a stage direction begins with ("*clears throat*"). Anything else between stars is what is
+/// said: a film's title, a foreign word ("I recommend *The Matrix*" once lost its film).
+const STAGE_VERBS: &[&str] = &[
+    "sighs", "sigh", "sighing", "chuckles", "chuckling", "laughs", "laughing", "coughs", "pauses", "pausing", "smiles", "smiling", "nods", "nodding", "beeps", "beep", "beeping", "whirs", "whirring", "grins", "grinning",
+    "winks", "ahem", "clears", "adjusts", "raises", "tilts", "leans", "gestures", "bows", "shrugs", "rolls", "whispers", "hums", "humming", "blinks", "glances", "scoffs", "snorts", "exhales", "inhales", "breathes",
+    "taps", "waves", "turns", "straightens", "ponders", "typing", "räuspert", "seufzt", "lacht", "lächelt", "nickt", "zwinkert", "schmunzelt", "grinst", "hustet", "flüstert",
+];
 
 /// A separator nobody sees is a space: a language model now and then writes a zero-width
 /// space where a space belongs, and "in Berlin" was shown and spoken as "inBerlin" (silent
@@ -305,7 +311,7 @@ fn star_span(buf: &str, i: usize, last: bool) -> MetaSpan {
     match body.find('*') {
         Some(p) if p <= 120 && line.is_none_or(|n| p < n) && !body[..p].ends_with(char::is_whitespace) => {
             let inner = body[..p].trim();
-            let stage = inner.contains(char::is_whitespace) || STAGE_VERBS.contains(&inner.to_lowercase().as_str());
+            let stage = inner.split_whitespace().next().is_some_and(|first| STAGE_VERBS.contains(&first.trim_end_matches(['.', ',', '…']).to_lowercase().as_str()));
             MetaSpan::Closed(i + 1 + p + 1, if stage { String::new() } else { inner.to_string() })
         }
         _ if line.is_some() || body.len() > 120 || last => MetaSpan::Closed(i + 1, String::new()),
@@ -3411,6 +3417,7 @@ mod tests {
         assert_eq!(streamed, clean);
         assert_eq!(sanitize_for_display_and_speech("[CMD: open spotify] Opening Spotify, Sir."), "Opening Spotify, Sir.");
         assert_eq!(sanitize_for_display_and_speech("The ratio is 3 * 4 (roughly)."), "The ratio is 3 * 4 (roughly).");
+        assert_eq!(sanitize_for_display_and_speech("I recommend *The Grand Budapest Hotel*, Sir. *Smiles warmly.* It is *buenos días* there."), "I recommend The Grand Budapest Hotel, Sir. It is buenos días there.");
     }
 
     /// His real voice in its three stages (skipped where the model is not on disk): a mood's

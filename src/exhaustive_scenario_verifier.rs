@@ -2246,8 +2246,12 @@ mod tests {
             let ctx = context_for(Needs::Nothing);
             let alone = crate::reasons::order_alone(line);
             let line = alone.as_deref().unwrap_or(line);
+            // (In the order of `Brain::run_turn`: the power and "in an hour" before the plan, what
+            // is fetched for the model to tell at the very end.)
+            let put_off = crate::system_power::request(line).map(|asked| format!("(the PC's power) {asked:?}")).or_else(|| crate::later::route(line).map(|args| format!("later {args}")));
             let plan = crate::compound_planner::plan(line, &ctx);
             let went = match (&plan, crate::compound_planner::resolve_one(line, &ctx)) {
+                _ if put_off.is_some() => put_off.unwrap_or_default(),
                 (Some(plan), _) => format!("PLAN {}", plan.calls.iter().map(|call| format!("{} {}", call.tool, call.args)).collect::<Vec<_>>().join(" ; ")),
                 (None, Some((tool, args))) => format!("{tool} {args}"),
                 (None, None) => match crate::intents::parse(&crate::typos::normalize_user_input_typos(line)) {
@@ -2255,7 +2259,15 @@ mod tests {
                     Some(crate::intents::Intent::Time) => "(the time)".to_string(),
                     Some(crate::intents::Intent::Date) => "(the date)".to_string(),
                     Some(crate::intents::Intent::Answer(answer)) => format!("(answered) {answer}"),
-                    _ => "-> dialogue state or the language model".to_string(),
+                    _ if crate::anti_repeat::explicit_repeat_requested(line) => "(his last reply again)".to_string(),
+                    _ if crate::translate::parse(line).is_some() => "(translated by the model)".to_string(),
+                    _ => match crate::location_engine::upfront(line)
+                        .or_else(|| Some(("web_search", json!({ "query": crate::intents::live_info_query(line)? }))))
+                        .or_else(|| crate::intents::upfront_tool(line))
+                    {
+                        Some((tool, args)) => format!("{tool} {args}, put into words by the model"),
+                        None => "-> THE LANGUAGE MODEL".to_string(),
+                    },
                 },
             };
             let meant = [false, true].map(|call| {

@@ -574,6 +574,10 @@ impl Engine {
         let packed = std::fs::read(dir.join(MODELS[7].1)).unwrap_or_default();
         let whole = crate::docs::zip_entry(&packed, PACKED).map(|net| builder()?.commit_from_memory(&net)).transpose()?;
         let hands = HandNets { palms: Mutex::new(open(4)?), hands: [Mutex::new(open(5)?), Mutex::new(open(5)?)], whole: whole.map(Mutex::new) };
+        // (Taught on Sir's own hands: numbers that are his, and stay on this PC.)
+        if !cfg!(test) && super::hands::learnt(Some(&dir.join("my_hands.bin"))) {
+            tracing::info!("[camera] He knows Sir's own hands");
+        }
         Ok(Self { people: open(0)?, faces: open(1)?, identity: open(2)?, pose: open(3)?, things: open(6)?, hands: Arc::new(hands) })
     }
 

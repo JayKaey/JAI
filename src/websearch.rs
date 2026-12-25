@@ -117,14 +117,20 @@ pub async fn search(query: &str) -> Result<String, String> {
     // Two engines at once, their results taken in turn (one blocked or thin leaves the other).
     let (wiki, ddg, bing, weather) = tokio::join!(wiki_lookup, duckduckgo(&asked), bing(&asked), weather(query));
     let results = interleave(
-        ddg.unwrap_or_else(|e| {
-            warn!("[TOOL] DuckDuckGo search failed: {e}");
-            Vec::new()
-        }),
-        bing.unwrap_or_else(|e| {
-            warn!("[TOOL] Bing search failed: {e}");
-            Vec::new()
-        }),
+        on_topic(
+            &asked,
+            ddg.unwrap_or_else(|e| {
+                warn!("[TOOL] DuckDuckGo search failed: {e}");
+                Vec::new()
+            }),
+        ),
+        on_topic(
+            &asked,
+            bing.unwrap_or_else(|e| {
+                warn!("[TOOL] Bing search failed: {e}");
+                Vec::new()
+            }),
+        ),
     );
 
     let mut out = String::new();
@@ -154,6 +160,30 @@ pub async fn search(query: &str) -> Result<String, String> {
         note_sources(out.trim());
         Ok(out.trim().to_string())
     }
+}
+
+/// What of one engine's results has to do with the question. Where most of them share no word with
+/// it, the page is a decoy as Bing hands to programs ("who won the second world war" found a
+/// marketplace's boats, 2026-12-24): nothing of it is used.
+fn on_topic(query: &str, results: Vec<SearchResult>) -> Vec<SearchResult> {
+    let asked = crate::deep_research_engine::terms(query);
+    if asked.is_empty() {
+        return results;
+    }
+    let all = results.len();
+    let kept: Vec<SearchResult> = results
+        .into_iter()
+        .filter(|r| {
+            let text = format!("{} {} {}", r.title, r.snippet, r.url).to_lowercase();
+            let words = crate::deep_research_engine::terms(&text);
+            asked.iter().any(|w| if w.chars().count() < 4 { words.contains(w) } else { text.contains(w.as_str()) })
+        })
+        .collect();
+    if kept.len() * 2 < all {
+        warn!("[TOOL] {all} web results left out: they have nothing to do with the question");
+        return Vec::new();
+    }
+    kept
 }
 
 /// Two engines' results in turn, each page once (its address without a trailing slash).
@@ -451,6 +481,10 @@ pub fn extract_readable(html: &str, max_chars: usize) -> Page {
 
 // ------------------------------------------------------------------------- Wikipedia ----
 
+/// Wikipedia answers programs that say what they are, and sends one that calls itself a browser
+/// away (429).
+const HONEST: &str = "JAI/3 desktop assistant";
+
 async fn wikipedia_summary(query: &str) -> Option<String> {
     let lower = query.to_lowercase();
     let mut topic = lower.as_str();
@@ -493,14 +527,16 @@ async fn wikipedia_summary(query: &str) -> Option<String> {
     for lang in langs {
         let Ok(resp) = HTTP
             .get(format!("https://{lang}.wikipedia.org/w/api.php"))
-            .query(&[("action", "query"), ("list", "search"), ("srsearch", topic), ("srlimit", "1"), ("format", "json"), ("utf8", "1")])
+            .header(reqwest::header::USER_AGENT, HONEST)
+            .query(&[("action", "query"), ("list", "search"), ("srsearch", topic), ("srlimit", "4"), ("format", "json"), ("utf8", "1")])
             .send()
             .await
         else {
             continue;
         };
         let Ok(json) = resp.json::<Value>().await else { continue };
-        if let Some(title) = json["query"]["search"][0]["title"].as_str() {
+        let titles: Vec<&str> = json["query"]["search"].as_array().into_iter().flatten().filter_map(|found| found["title"].as_str()).collect();
+        if let Some(title) = meant(topic, &titles) {
             if let Some(summary) = rest_summary(lang, &title.replace(' ', "_")).await {
                 return Some(summary);
             }
@@ -509,10 +545,19 @@ async fn wikipedia_summary(query: &str) -> Option<String> {
     None
 }
 
+/// The article a question is about: the first one whose title stands in it word for word ("how
+/// tall is the Eiffel Tower" finds Gustave Eiffel first), or else the first. (A single word
+/// further down is no name: "who invented the light bulb" finds Light as well.)
+fn meant<'a>(question: &str, titles: &[&'a str]) -> Option<&'a str> {
+    let words = |text: &str| text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect::<Vec<_>>();
+    let asked = words(question);
+    titles.iter().find(|title| words(title).len() > 1 && words(title).iter().all(|word| asked.contains(word))).or(titles.first()).copied()
+}
+
 async fn rest_summary(lang: &str, title: &str) -> Option<String> {
     let mut url = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/api/rest_v1/page/summary/")).ok()?;
     url.path_segments_mut().ok()?.pop_if_empty().push(title);
-    let resp = HTTP.get(url).header("Accept", "application/json").send().await.ok()?;
+    let resp = HTTP.get(url).header(reqwest::header::USER_AGENT, HONEST).header("Accept", "application/json").send().await.ok()?;
     if !resp.status().is_success() {
         return None;
     }
@@ -832,6 +877,26 @@ fn truncate(s: &str, max: usize) -> String {
 mod tests {
     use super::*;
 
+    /// `JAI_ASK="who won the last world cup"`: what each source says to it, asked for real.
+    #[tokio::test]
+    #[ignore]
+    async fn what_the_web_says() {
+        for ask in std::env::var("JAI_ASK").expect("JAI_ASK").split('|') {
+            let begun = std::time::Instant::now();
+            let (wiki, ddg, bing) = (wikipedia_summary(ask).await, duckduckgo(ask).await, bing(ask).await);
+            println!("* {ask}: {} ms\n  wiki {wiki:?}\n  ddg {:?}\n  bing {:?}", begun.elapsed().as_millis(), ddg.map(|r| on_topic(ask, r)), bing.map(|r| on_topic(ask, r)));
+        }
+    }
+
+    #[test]
+    fn a_question_is_about_the_article_it_names() {
+        assert_eq!(meant("how tall is the eiffel tower", &["Gustave Eiffel", "Eiffel Tower", "Tower"]), Some("Eiffel Tower"));
+        assert_eq!(meant("who won the last football world cup", &["FIFA World Cup", "2026 FIFA World Cup knockout stage"]), Some("FIFA World Cup"));
+        assert_eq!(meant("wie hoch ist der kölner dom?", &["Kölner Dom"]), Some("Kölner Dom"));
+        assert_eq!(meant("who invented the light bulb", &["Incandescent light bulb", "Light"]), Some("Incandescent light bulb"));
+        assert_eq!(meant("anything", &[]), None);
+    }
+
     #[test]
     fn decodes_html_and_urls() {
         let page = extract_readable("<p>Hello &amp; welcome to &quot;<b>J.A.I.</b>&quot; &lt;World&gt;, the finest butler!</p>", 500);
@@ -880,6 +945,13 @@ mod tests {
         let r = |url: &str| SearchResult { title: url.into(), url: url.into(), snippet: String::new() };
         let both = interleave(vec![r("https://a.org"), r("https://example.org/two"), r("https://c.org")], bing);
         assert_eq!(both.iter().map(|r| r.url.as_str()).collect::<Vec<_>>(), ["https://a.org", "https://www.frankfurt-airport.com/en.html", "https://example.org/two", "https://c.org"]);
+
+        // A decoy page is left out whole, a stray result alone.
+        let page = |titles: &[&str]| titles.iter().map(|t| SearchResult { title: t.to_string(), url: "https://example.org/x".into(), snippet: String::new() }).collect::<Vec<_>>();
+        assert!(on_topic("who won the second world war", page(&["Boats for sale", "A frog's song", "World of Warcraft quests"])).is_empty());
+        assert_eq!(on_topic("who won the second world war", page(&["World War II", "Who won WW2", "Boats for sale"])).len(), 2);
+        assert_eq!(on_topic("wer hat gestern in der Bundesliga gewonnen", page(&["Bundesligaspiele von gestern"])).len(), 1);
+        assert_eq!(on_topic("what is it", page(&["Anything"])).len(), 1);
 
         let result = "Wikipedia: Frankfurt Airport is …\n\nWeb results:\n1. Frankfurt Airport — Germany's largest (and busiest) airport. (https://www.frankfurt-airport.com/en.html)\n2. Two — x (https://example.org/two)\n\nPage extract from https://example.org/two:\ntext";
         assert_eq!(sources_of(result), [("Wikipedia".to_string(), String::new()), ("Frankfurt Airport".into(), "https://www.frankfurt-airport.com/en.html".into()), ("Two".into(), "https://example.org/two".into())]);

@@ -941,8 +941,8 @@ mod tests {
             ("Zeig die Weltuhren", earth_does("show_world_clocks")),
             ("Show me the temperatures", Some("thermal_advisor  status".into())),
             ("Show me the temperature", Some("get_system_status  ".into())),
-            ("Wie wird das Wetter morgen in Tokio?", Some("open_jai_view live weather_on".into())),
-            ("What's the weather like this weekend in Rome?", None),
+            ("Wie wird das Wetter morgen in Tokio?", Some("get_precise_location_weather  ".into())),
+            ("What's the weather like this weekend in Rome?", Some("get_precise_location_weather  ".into())),
             ("What's the weather tomorrow?", Some("get_precise_location_weather  ".into())),
         ] {
             assert_eq!(road(text), want, "{text}");

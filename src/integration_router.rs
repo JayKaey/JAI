@@ -204,7 +204,7 @@ pub fn explicit_school_request(text: &str) -> bool {
 pub fn capability_topic(text: &str) -> Option<&'static str> {
     let lower = text.to_lowercase();
     let s = lower.trim().trim_end_matches(['?', '.', '!']);
-    if ["what can you do", "list all your features", "list your features", "all your capabilities", "what are your features",
+    if ["what can you do", "show me what you can do", "what are you able to do", "what can i ask you", "was du alles kannst", "list all your features", "list your features", "all your capabilities", "what are your features",
         "what are your capabilities", "was kannst du", "zeige alle funktionen"].iter().any(|p| s.contains(p)) {
         return Some("all");
     }
@@ -275,7 +275,7 @@ pub fn route_text(text: &str) -> Option<Route> {
 
     // ---- calendar: adding an event ----
     let calendar_word = fuzzy_has(&ws, &["calendar", "kalender", "calender", "calandar"]);
-    if let Some(r) = calendar_create(text, calendar_word) {
+    if let Some(r) = calendar_create(text, calendar_word).or_else(|| calendar_change(text)).or_else(|| calendar_statement(text)) {
         return Some(r);
     }
 
@@ -314,7 +314,8 @@ pub fn route_text(text: &str) -> Option<Route> {
     let explicit_calendar = calendar_word || fuzzy_has(&ws, &["appointments", "appointment", "termine", "termin", "events", "agenda"]);
     let agenda = explicit_calendar || (has_phrase(&lower, &["my plans", "am i free", "busy on"]) && day_phrase(text).is_some());
     // ("What calendar week is it?" asks for a number.)
-    if agenda && asks && !imperative && !has_music_language(text) && !blocks_calendar_read(text) && !crate::intents::is_screen_question(text) && !lower.contains("calendar week") {
+    // ("Remind me at eight that I have a dentist appointment tomorrow".)
+    if agenda && asks && !imperative && crate::reminders::parse_request(text, Local::now()).is_none() && !has_music_language(text) && !blocks_calendar_read(text) && !crate::intents::is_screen_question(text) && !lower.contains("calendar week") {
         // ("When's my next appointment?" looks ahead.)
         let ahead = ws.iter().any(|w| matches!(w.as_str(), "next" | "when" | "whens" | "when's" | "wann" | "nächster" | "nächste" | "nächsten"));
         let day = day_phrase(text).unwrap_or_else(|| if ahead { "next 30 days" } else { "today" }.into());
@@ -350,6 +351,13 @@ pub fn route_text(text: &str) -> Option<Route> {
     if mail && !sending && wanted && (asks || fuzzy_has(&ws, &["new", "unread", "neue", "ungelesene"])) && !lower.contains("summar") && !lower.contains("main point") {
         return route("check_unread_emails", json!({ "limit": 5 }), Mode::Phrase);
     }
+    // ("Did anyone message me?", "read my last message".)
+    static MESSAGES: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(r"^(?:(?:do i have|have i got|are there|is there|got) (?:any )?(?:new |unread )?messages?|did (?:any ?one|some ?one|any ?body) (?:message|text|write(?: to)?|contact) me|(?:has|have) (?:any ?one|any ?body) (?:messaged|texted|written(?: to)?|contacted) me|(?:read|show)(?: me)?(?: out)? (?:my |the )?(?:new |latest |last |unread )?messages?|hat mir (?:jemand|wer)(?: was| etwas)? geschrieben|(?:lies|zeig)(?: mir)? (?:meine (?:neuen |letzten )?|die neuen |die letzten )nachrichten(?: vor)?)(?: today| lately| yet| heute)?$")
+    });
+    if MESSAGES.is_match(&crate::intents::normalize_phrase(text)) {
+        return route("check_all_communications", json!({}), Mode::Phrase);
+    }
     if has_phrase(&lower, &["all my messages", "any messages", "any new messages", "check my messages", "neue nachrichten", "all communications", "everything new", "anything new on discord", "what's new on discord", "whats new on discord"]) && !sending {
         return route("check_all_communications", json!({}), Mode::Phrase);
     }
@@ -381,6 +389,72 @@ fn calendar_create(text: &str, calendar_word: bool) -> Option<Route> {
         }
         sentences.iter().find_map(|s| calendar_create_sentence(s, calendar_word || fuzzy_has(&words(s), &["calendar", "kalender", "calender", "calandar"])))
     })
+}
+
+/// What an entry of the calendar is called by its kind.
+const APPOINTMENT: &str = r"appointment|event|meeting|calendar\s+entry|termin";
+/// What people have at a time, said without the word "appointment".
+const ENGAGEMENT: &str = r"dentist|doctors?|haircut|interview|exam|test|contest|competition|tournament|lesson|training|practice|rehearsal|game|match|party|date|flight|concert|call|zahnarzt|arzt|friseur|klausur|prüfung|arbeit|unterricht|probe|spiel|feier|konzert|flug|turnier";
+
+/// "Delete the dentist appointment", "move my dentist appointment to four", "verschieb den
+/// Zahnarzttermin auf Freitag um drei".
+fn calendar_change(text: &str) -> Option<Route> {
+    static CHANGE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        const LEAD: &str = r"(?:(?:hey|ok|okay)\s+)?(?:jai[,\s]+)?(?:please\s+|bitte\s+|can\s+you\s+|could\s+you\s+|kannst\s+du\s+)?";
+        const THE: &str = r"(?:(?:the|my|that|den|meinen|das|mein|die|meine)\s+)?";
+        crate::pattern::re(&format!(
+            r"(?i)^{LEAD}(?:(?P<drop>delete|remove|cancel|erase|lösche?|entferne?|streiche?)\s+{THE}(?P<what>.+?)|(?:move|reschedule|shift|postpone|push|verschiebe?|verlege?)\s+{THE}(?P<moved>.+?)\s+(?:back\s+)?(?:to|until|till|auf)\s+(?P<when>.+))$"
+        ))
+    });
+    static KIND: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(&format!(r"(?i)\s*(?:{APPOINTMENT})$")));
+    static ENGAGED: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(&format!(r"(?i)(?:^|\s)(?:{ENGAGEMENT})$")));
+    let fixed = crate::listening_lock::hours_in_figures(text);
+    let c = CHANGE.captures(fixed.trim().trim_end_matches(['.', '!', '?']))?;
+    let said = c.name("what").or_else(|| c.name("moved"))?.as_str();
+    // ("The dentist appointment on Friday": the day is not in its name.)
+    let words: Vec<&str> = said.split_whitespace().collect();
+    let now = Local::now().naive_local();
+    let bare = when_span(&words, now).map_or_else(|| said.to_string(), |(a, b, ..)| words[..a].iter().chain(&words[b..]).copied().collect::<Vec<_>>().join(" "));
+    let name = KIND.replace(&bare, "").trim().to_string();
+    let which = name.split_whitespace().next().unwrap_or("").to_lowercase();
+    // (Which one, "the appointment" and "all appointments" do not say.)
+    if name.is_empty() || matches!(which.as_str(), "all" | "every" | "any" | "each" | "next" | "last" | "first" | "alle" | "jeden" | "nächsten" | "letzten") {
+        return None;
+    }
+    let says_event = KIND.is_match(&bare);
+    if c.name("drop").is_some() {
+        return says_event.then(|| route("modify_or_delete_calendar_event", json!({"title_or_uid": name, "action": "delete"}), Mode::Act)).flatten();
+    }
+    // ("To four": at four.)
+    let when = c["when"].trim();
+    let at = crate::listening_lock::hours_in_figures(&format!("at {when}"));
+    let when = if at[3..].starts_with(|c: char| c.is_ascii_digit()) { at } else { when.to_string() };
+    if !says_event && !ENGAGED.is_match(&bare) {
+        return None;
+    }
+    crate::pim::parse_datetime(&when, now)?;
+    route("modify_or_delete_calendar_event", json!({"title_or_uid": name, "action": "move", "new_time": when}), Mode::Act)
+}
+
+/// "I have a dentist appointment tomorrow at three", "ich habe morgen um drei einen
+/// Zahnarzttermin": he offers to enter it (and does so on a yes).
+fn calendar_statement(text: &str) -> Option<Route> {
+    static HAVE: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(&format!(r"(?i)^(?:jai[,\s]+)?(?:i\s+have|i['’]?ve\s+got|i\s+got|ich\s+habe?)\s+(?P<what>.*?\b(?:a|an|my|einen|ein|eine|meinen?|meine)\s+(?:\S+\s+){{0,3}}?(?:{APPOINTMENT}|{ENGAGEMENT}|\S+(?:termin|arbeit|probe|prüfung|klausur|unterricht|training|ballspiel|heimspiel|feier|konzert|turnier))(?:\s.*)?|(?:(?:today|tomorrow|tonight|heute|morgen|(?:on|am|at|um|this|next|heute|morgen)\s+\S+)\s+){{0,2}}(?:\S+\s+)?(?:dinner|lunch|brunch|training|practice|rehearsal|lessons?|abendessen|mittagessen|unterricht|probe)(?:\s.*)?)$"))
+    });
+    // ("… so remind me at eight": the reminder is what he asks for.)
+    static ASKS: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| crate::pattern::re(r"(?i)\?|\b(?:remind|erinner|wake\s+me|weck|alarm|timer)"));
+    if ASKS.is_match(text) {
+        return None;
+    }
+    let what = HAVE.captures(text.trim().trim_end_matches(['.', '!']))?["what"].to_string();
+    let entry = calendar_create_sentence(&format!("add {what} to my calendar"), true)?.args;
+    // (With no day and no time there is nothing to enter.)
+    let words: Vec<String> = crate::listening_lock::hours_in_figures(&what).split_whitespace().map(str::to_string).collect();
+    let (a, b, at, _) = when_span(&words.iter().map(String::as_str).collect::<Vec<_>>(), Local::now().naive_local())?;
+    let evening = if entry["start_time"].as_str()?.ends_with(&at.format("%H:%M").to_string()) { "" } else { " in the evening" };
+    let question = format!("Shall I enter \"{}\", {}{evening}, in your calendar, Sir?", entry["title"].as_str()?, words[a..b].join(" "));
+    route(crate::missing::TOOL, json!({"question": question, "offer": {"tool": "create_calendar_event", "args": entry}}), Mode::Act)
 }
 
 /// A word that can be part of a date or time: digits ("3", "16:00", "25th", "22.10."), day and
@@ -456,6 +530,12 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
     // "add a new in my calender called test for 15h tommorw": the words spelt right first, so
     // "tomorrow" is a date and never part of the title.
     let fixed = crate::typos::normalize_user_input_typos(text);
+    // ("Dentist tomorrow at three", "from three to five": the times in figures.)
+    let mut fixed = crate::listening_lock::hours_in_figures(&fixed);
+    // ("New appointment: dentist tomorrow at three", "Neuer Termin Zahnarzt morgen um drei".)
+    if ["new ", "a new ", "neuer ", "neuen ", "ein neuer ", "einen neuen "].iter().any(|new| fixed.to_lowercase().starts_with(new)) {
+        fixed.insert_str(0, "add ");
+    }
     let clean = fixed.trim().trim_end_matches(['.', '!', '?']).trim();
     let c = CREATE.captures(clean)?;
     let lower = clean.to_lowercase();
@@ -541,6 +621,9 @@ fn calendar_create_sentence(text: &str, calendar_word: bool) -> Option<Route> {
         title.pop();
     }
     let title = title.join(" ");
+    // ("Dinner with Max at eight".)
+    let evening = |at| crate::pim::in_the_evening(at, &format!("{title} {body}"));
+    let (start, end) = if timed { (evening(start), end.map(evening)) } else { (start, end) };
     let title = match kind_word {
         Some(kind) if title.is_empty() && timed => kind,
         // ("An appointment with the dentist".)
@@ -586,6 +669,43 @@ mod tests {
 
     fn tool(text: &str) -> Option<&'static str> {
         route_text(text).map(|r| r.tool)
+    }
+
+    #[test]
+    fn an_entry_is_moved_deleted_and_offered() {
+        let args = |text: &str| route_text(text).map(|r| (r.tool, r.args));
+        const CHANGE: &str = "modify_or_delete_calendar_event";
+        for (said, name) in [("Delete the dentist appointment", "dentist"), ("cancel my dentist appointment on Friday", "dentist"), ("Lösche den Zahnarzttermin", "Zahnarzt"), ("remove the project meeting", "project")] {
+            assert_eq!(args(said), Some((CHANGE, json!({"title_or_uid": name, "action": "delete"}))), "{said}");
+        }
+        for (said, name, when) in [
+            ("move the dentist appointment to four", "dentist", "at 4:00"),
+            ("Move my dentist appointment to Friday at 3", "dentist", "Friday at 3"),
+            ("reschedule the training to tomorrow", "training", "tomorrow"),
+            ("Verschieb den Zahnarzttermin auf Freitag um drei", "Zahnarzt", "Freitag um 3:00"),
+        ] {
+            assert_eq!(args(said), Some((CHANGE, json!({"title_or_uid": name, "action": "move", "new_time": when}))), "{said}");
+        }
+        let at = |said: &str| args(said).filter(|(tool, _)| *tool == "create_calendar_event").map(|(_, args)| (args["title"].as_str().unwrap_or("").to_string(), args["all_day"] == true)).unwrap_or_else(|| panic!("{said}"));
+        assert_eq!(at("Add an event lunch at one of the cafés on Friday"), ("Lunch at one of the cafés".to_string(), true));
+        for not_one in ["move the window to the left", "move my alarm to 7", "delete the file", "cancel the timer", "cancel the meeting", "delete all appointments", "move Discord to the second monitor", "delete the event log"] {
+            assert!(args(not_one).is_none_or(|(tool, _)| tool != CHANGE), "{not_one}");
+        }
+        // What he tells of himself is offered, not carried out and not looked up.
+        for (said, title, at) in [("I have a dentist appointment tomorrow at three", "Dentist appointment", "15:00"), ("I've got a maths test on Friday", "Maths test", "00:00"), ("I have a haircut at 5 pm", "Haircut", "17:00")] {
+            let (tool, args) = args(said).expect(said);
+            assert_eq!((tool, args["offer"]["tool"].as_str()), (crate::missing::TOOL, Some("create_calendar_event")), "{said}");
+            assert_eq!(args["offer"]["args"]["title"], title, "{said}");
+            assert!(args["offer"]["args"]["start_time"].as_str().is_some_and(|t| t.ends_with(at)) && args["question"].as_str().is_some_and(|q| q.starts_with("Shall I enter")), "{said}: {args}");
+        }
+        for (said, title, at) in [("I have dinner with Max on Friday at eight", "Dinner with Max", "20:00"), ("I have football practice tomorrow at five", "Football practice", "17:00"), ("I have a concert on Saturday at eight", "Concert", "20:00"), ("Ich habe am Freitag um sechs Training", "Training", "18:00")] {
+            let (_, args) = args(said).filter(|(tool, _)| *tool == crate::missing::TOOL).unwrap_or_else(|| panic!("{said}"));
+            let entry = &args["offer"]["args"];
+            assert!(entry["title"] == title && entry["start_time"].as_str().is_some_and(|t| t.ends_with(at)), "{said}: {entry}");
+        }
+        for talk in ["I have no time for training tomorrow", "I have dinner ready", "I have to go to practice tomorrow", "I have a dentist appointment tomorrow so remind me at eight", "I have an update to install tonight", "Ich habe ein Beispiel für morgen", "I have a question about tomorrow", "Do I have an appointment tomorrow?", "I have a headache", "I had a dentist appointment yesterday", "I have a game"] {
+            assert!(args(talk).is_none_or(|(tool, _)| tool != crate::missing::TOOL), "{talk}");
+        }
     }
 
     #[test]
@@ -650,6 +770,10 @@ mod tests {
         }
         assert_eq!(tool("any emails from today?"), Some("check_unread_emails"));
         assert_eq!(tool("anything new on Discord?"), Some("check_all_communications"));
+        for said in ["Did anyone message me?", "Do I have new messages?", "Read my last message", "Hat mir jemand geschrieben?"] {
+            assert_eq!(tool(said), Some("check_all_communications"), "{said}");
+        }
+        assert_eq!(route_text("Zeig mir die Nachrichten"), None, "the news");
         // (jai.log, 2026-11-22: it read his inbox and the window stayed.)
         assert_eq!(tool("move the protocol window to my main monitor"), None);
         assert_eq!(tool("any new whatsapp messages?"), Some("check_whatsapp_messages"));
@@ -729,6 +853,8 @@ mod tests {
         }
         assert_eq!(tool("what events do I have today?"), Some("get_calendar_schedule"));
         assert_eq!(tool("am I free on Friday?"), Some("get_calendar_schedule"));
+        assert_eq!(tool("remind me what's in my calendar tomorrow"), Some("get_calendar_schedule"));
+        assert_eq!(tool("remind me at eight that I have a dentist appointment tomorrow"), None, "a reminder");
     }
 
     #[test]
@@ -762,6 +888,20 @@ mod tests {
         assert!(a["start_time"].as_str().unwrap().ends_with("09:00"));
         let a = add("Erstelle einen Termin ganztägig am Sonntag namens Familienfest");
         assert_eq!((a["title"].as_str(), a["all_day"].as_bool()), (Some("Familienfest"), Some(true)));
+        // Times said in words, and an entry that begins with what it is.
+        for (said, title, start, end) in [
+            ("Add an event dentist tomorrow at three", "Dentist", "15:00", None),
+            ("Put dentist in my calendar tomorrow at half past nine", "Dentist", "09:30", None),
+            ("Add an event training from three to five tomorrow", "Training", "15:00", Some("17:00")),
+            ("Add an event party tomorrow at eight in the evening", "Party", "20:00", None),
+            ("Trag morgen um drei Zahnarzt ein", "Zahnarzt", "15:00", None),
+            ("Neuer Termin: Zahnarzt morgen um halb vier", "Zahnarzt", "15:30", None),
+            ("New appointment dentist tomorrow at quarter to four", "Dentist", "15:45", None),
+        ] {
+            let a = add(said);
+            assert_eq!((a["title"].as_str(), a["start_time"].as_str()), (Some(title), Some(format!("{} {start}", day(1)).as_str())), "{said}: {a}");
+            assert_eq!((a["all_day"].as_bool(), a["end_time"].as_str()), (Some(false), end.map(|end| format!("{} {end}", day(1))).as_deref()), "{said}: {a}");
+        }
         // Without a date there is nothing to add: JAI asks instead.
         assert!(route_text("Add a new event to my calendar").is_none_or(|r| r.tool != "create_calendar_event"));
     }

@@ -396,7 +396,7 @@ const KEYS: &[Keys] = &[
         done: "Reloaded.",
     },
     Keys { phrase: r"^(?:select\s+all|select\s+everything|alles\s+(?:markieren|auswählen))$", name: "select_all", strokes: &[stroke(Key::A, true, false, false, 1)], done: "All selected." },
-    Keys { phrase: r"^(?:paste\s+(?:it|that)|paste\s+(?:it\s+)?here|füg\s+(?:es|das)\s+ein|einfügen)$", name: "paste", strokes: &[stroke(Key::V, true, false, false, 1)], done: "Pasted." },
+    Keys { phrase: r"^(?:paste\s+(?:it|that)|paste\s+(?:what|the\s+last\s+thing)\s+i\s+(?:just\s+)?copied|paste\s+(?:it\s+)?here|füg\s+(?:es|das)\s+ein|einfügen)$", name: "paste", strokes: &[stroke(Key::V, true, false, false, 1)], done: "Pasted." },
     // (Also how a rewritten selection is taken back: "undo that" after "fix the grammar of this".)
     Keys { phrase: r"^(?:press\s+(?:control|ctrl|strg)\s+z|undo\s+(?:my|the)\s+(?:typing|edit))$", name: "undo_edit", strokes: &[stroke(Key::Z, true, false, false, 1)], done: "Undone." },
     Keys { phrase: r"^(?:press|hit)\s+(?:the\s+)?enter(?:\s+key)?$|^enter\s+drücken$|^drück\s+enter$", name: "enter", strokes: &[stroke(Key::Enter, false, false, false, 1)], done: "Enter." },

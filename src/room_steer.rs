@@ -28,6 +28,9 @@ const AFTER: u64 = 1200;
 const OTHER: u64 = 90;
 /// While his hands have no say, he looks this often whether they have one again.
 const ASIDE: Duration = Duration::from_millis(150);
+/// The webcam stays quick for so long after a hand: one that is told something else every few
+/// seconds flickers.
+const STAYS: Duration = Duration::from_secs(60);
 
 pub(super) fn run(session: Arc<Session>, nets: Arc<HandNets>, tools: ToolContext, rt: Handle) {
     let remote = Remote::new(session.clone(), tools, &rt);
@@ -39,7 +42,7 @@ pub(super) fn run(session: Arc<Session>, nets: Arc<HandNets>, tools: ToolContext
     // took four times as long. The helper keeps to its turn.)
     crate::platform::raise_thread_priority(false);
     let mut fingers = Fingers { session, nets, remote, rt, known: Vec::new(), taken: None, glanced: Vec::new(), stirred: [0; 3], ask, found, seeking: false, turns: [0; 3], sought: 0, spoke: None, tally: Tally::default() };
-    let mut quick = false;
+    let mut steered: Option<Instant> = None;
     while !fingers.session.stop.is_cancelled() {
         let wait = fingers.look().unwrap_or_else(|e| {
             tracing::warn!("[camera] The hands could not be read: {e}");
@@ -48,9 +51,8 @@ pub(super) fn run(session: Arc<Session>, nets: Arc<HandNets>, tools: ToolContext
         let follows = fingers.remote.follows();
         fingers.session.follows.store(follows, Ordering::Release);
         // (A pointer in Sir's hand waits for no webcam by lamplight.)
-        if follows != std::mem::replace(&mut quick, follows) {
-            crate::camera_feed::QUICK.store(quick, Ordering::Release);
-        }
+        steered = if follows { Some(Instant::now()) } else { steered };
+        crate::camera_feed::QUICK.store(steered.is_some_and(|at| at.elapsed() < STAYS), Ordering::Release);
         std::thread::sleep(wait);
     }
     fingers.remote.let_go();

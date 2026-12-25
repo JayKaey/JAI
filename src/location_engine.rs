@@ -167,6 +167,11 @@ pub struct CurrentWeather {
     pub code: i64,
     pub wind_kmh: f64,
     pub gusts_kmh: f64,
+    pub humidity: f64,
+    /// The time there.
+    pub time: NaiveDateTime,
+    /// "in Berlin": where it is not Sir's own place.
+    pub place: Option<String>,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -469,7 +474,7 @@ fn f(v: &Value) -> f64 {
 /// Open-Meteo for exact coordinates: current conditions and the hourly forecast, `ahead` days on (two at least).
 pub async fn fetch_weather(http: &reqwest::Client, lat: f64, lon: f64, ahead: i64) -> Result<(CurrentWeather, Vec<HourWeather>), String> {
     let url = format!(
-        "https://api.open-meteo.com/v1/forecast?latitude={lat:.5}&longitude={lon:.5}&current=temperature_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days={}",
+        "https://api.open-meteo.com/v1/forecast?latitude={lat:.5}&longitude={lon:.5}&current=temperature_2m,relative_humidity_2m,apparent_temperature,precipitation,rain,weather_code,wind_speed_10m,wind_gusts_10m&hourly=temperature_2m,precipitation_probability,precipitation,wind_speed_10m,wind_gusts_10m,weather_code&timezone=auto&forecast_days={}",
         (ahead + 1).clamp(3, 16)
     );
     let resp = http.get(url).send().await.map_err(|e| format!("Open-Meteo is not reachable ({e})"))?;
@@ -486,6 +491,9 @@ pub async fn fetch_weather(http: &reqwest::Client, lat: f64, lon: f64, ahead: i6
         code: c["weather_code"].as_i64().unwrap_or(-1),
         wind_kmh: f(&c["wind_speed_10m"]),
         gusts_kmh: f(&c["wind_gusts_10m"]),
+        humidity: f(&c["relative_humidity_2m"]),
+        time: c["time"].as_str().and_then(|t| NaiveDateTime::parse_from_str(t, "%Y-%m-%dT%H:%M").ok()).unwrap_or_else(|| Local::now().naive_local()),
+        place: None,
     };
     let h = &v["hourly"];
     let times = h["time"].as_array().cloned().unwrap_or_default();
@@ -858,28 +866,98 @@ fn day_asked(lower: &str) -> Option<String> {
     }
 }
 
+/// What may stand round a question about the weather that asks for nothing else.
+const WHEN_ASKED: [&str; 49] = [
+    "like", "outside", "here", "right", "now", "currently", "at", "the", "moment", "later", "on", "for", "this", "next", "morning", "afternoon", "evening", "today", "tonight", "tomorrow", "weekend",
+    "monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday", "draußen", "hier", "gerade", "jetzt", "später", "heute", "morgen", "früh", "am", "für", "vormittag", "nachmittag",
+    "abend", "wochenende", "montag", "dienstag", "mittwoch", "donnerstag", "freitag", "samstag", "sonntag",
+];
+
+/// Words that make it no place there is a forecast for: a time ("in two hours", "Rome soon"),
+/// something he does ("for riding"), a unit.
+const NO_PLACE: &str = " hour hours minute minutes day days week weeks night noon midnight winter summer spring autumn half two three four five six seven eight nine ten twenty thirty couple few soon shortly yesterday riding driving cycling running hiking swimming walking work school bed space celsius fahrenheit general degrees grad room rooms kitchen garage cellar fridge oven zimmer raum küche keller stunde stunden minuten tagen woche nacht mittag früh sommer frühling herbst bald gleich gestern vorgestern übermorgen nächste nächsten arbeit ";
+
+/// The same question without the place it names, and that place ("… in Berlin tomorrow").
+fn elsewhere(text: &str, s: &str) -> Option<(String, String)> {
+    let words: Vec<&str> = s.split_whitespace().collect();
+    // (What he wears "for dinner" or "at Max's" is for no place.)
+    let his = words.contains(&"i") || words.contains(&"ich");
+    (1..words.len()).rev().filter(|at| matches!(words[*at], "in" | "near" | "bei") || !his && matches!(words[*at], "for" | "at" | "für")).find_map(|at| {
+        let after = &words[at + 1..];
+        // (Up to where only a time follows: "Frankfurt am Main" is one name, "Rome tomorrow" is not.
+        // German goes on behind it: "wird es in Berlin regnen", "brauche ich in Berlin eine Jacke".)
+        const GOES_ON: [&str; 13] = ["ein", "eine", "einen", "meine", "meinen", "regnen", "schneien", "anziehen", "kalt", "warm", "heiß", "windig", "stürmisch"];
+        let goes_on = (1..after.len()).find(|i| GOES_ON.contains(&after[*i])).unwrap_or(after.len());
+        let long = (0..goes_on).find(|from| after[*from..goes_on].iter().all(|w| WHEN_ASKED.contains(w) || *w == "in")).unwrap_or(goes_on);
+        let place = after[..long].join(" ");
+        // ("In my room", "in der Küche", "in 20 minutes".)
+        let no_place = matches!(after.first(), Some(&("my" | "your" | "our" | "his" | "her" | "their" | "that" | "a" | "an" | "der" | "dem" | "den" | "die" | "das" | "ein" | "einem" | "einer" | "meinem" | "meiner" | "unserem")))
+            // ("At the beach", "for the party"; "in the Netherlands" is one.)
+            || after.first() == Some(&"the") && !matches!(after.get(1), Some(&("netherlands" | "hague" | "bahamas" | "maldives" | "philippines" | "alps" | "highlands" | "uk" | "us" | "usa")))
+            || after[..long].iter().any(|w| NO_PLACE.contains(&format!(" {w} ")));
+        if long == 0 || long > 4 || no_place || place.chars().any(|c| c.is_ascii_digit()) || crate::intents::not_a_place(&place) {
+            return None;
+        }
+        Some(([&words[..at], &after[long..]].concat().join(" "), crate::intents::spoken_place(text, &place)))
+    })
+}
+
+/// The coming weekend, or what is left of this one.
+fn weekend(today: NaiveDate) -> Vec<NaiveDate> {
+    let saturday = today + ChronoDuration::days(5 - i64::from(today.weekday().num_days_from_monday()));
+    [saturday, saturday + ChronoDuration::days(1)].into_iter().filter(|day| *day >= today).collect()
+}
+
 /// A question about the weather that asks for nothing else, as the weather tool's arguments: he
-/// answers it himself, at once ("what's the weather tomorrow?", "will it rain this evening?").
+/// answers it himself, at once ("what's the weather tomorrow?", "will it rain in Rome this evening?").
 pub fn plain_question(text: &str) -> Option<Value> {
-    const WHEN: &str = r"(?: (?:like|outside|out there|here|right now|now|currently|at the moment|later(?: on)?|for|on|this|next|morning|afternoon|evening|today|tonight|tomorrow|(?:mon|tues|wednes|thurs|fri|satur|sun)day|draußen|hier|gerade|jetzt|später|heute|morgen|früh|am|für|vormittag|nachmittag|abend|(?:mon|diens|donners|frei|sams|sonn)tag|mittwoch))*$";
     static ASKED: LazyLock<Vec<(Regex, &str)>> = LazyLock::new(|| {
-        let asks = |said: &str| Regex::new(&format!("^(?:(?:and|so|hey|okay|ok|und) )?(?:{said}){WHEN}")).expect("a question about the weather");
+        let when = WHEN_ASKED.join("|");
+        // (<wann>: German puts the time in the middle.)
+        const SOON: &str = r"(?: (?:heute|morgen|jetzt|gerade)(?: (?:früh|abend|vormittag|nachmittag))?| am (?:wochenende|abend|nachmittag|\w+tag))?";
+        let asks = |said: &str| Regex::new(&format!("^(?:(?:and|so|hey|okay|ok|und) )?(?:{})(?: (?:in the|{when}))*$", said.replace("<wann>", SOON))).expect("a question about the weather");
         vec![
             (asks(r"(?:whats|what is|hows|how is|tell me|give me|check) (?:the |my |todays |tomorrows )?(?:weather(?: forecast| report)?|forecast)|(?:how|what) will the weather be|(?:how|what)(?: is|s) the weather (?:going to|gonna) be|(?:the )?weather(?: forecast)?|(?:wie ist|wie wird|wies) (?:denn )?(?:das )?wetter|wetter"), "weather"),
-            (asks(r"(?:will it|is it going to|is it gonna) rain|is it raining|will it be raining|wird es(?: heute| morgen)? regnen|regnet es"), "rain"),
-            (asks(r"(?:will it|is it going to|is it gonna) snow|is it snowing|wird es(?: heute| morgen)? schneien|schneit es"), "snow"),
-            (asks(r"(?:whats|what is) the temperature|how (?:cold|warm|hot|chilly) (?:is it|will it be|is it going to be)|wie (?:kalt|warm|heiß) (?:ist|wird) es"), "temperature"),
+            (asks(r"(?:will it|is it going to|is it gonna) rain|is it raining|will it be raining|wird es<wann> regnen|regnet es"), "rain"),
+            (asks(r"(?:will it|is it going to|is it gonna) snow|is it snowing|wird es<wann> schneien|schneit es"), "snow"),
+            (asks(r"(?:whats|what is|what will) the temperature(?: be)?|how (?:cold|warm|hot|chilly) (?:is it|will it be|is it going to be|does it get|will it get)|(?:is it|will it be|is it going to be) (?:very |really |that )?(?:cold|warm|hot|chilly|freezing)|wie (?:kalt|warm|heiß) (?:ist|wird) es|(?:ist|wird) es<wann> (?:kalt|warm|heiß)"), "temperature"),
+            (asks(r"(?:how strong |what |whats |how )is the wind(?: speed)?|(?:is it|will it be|is it going to be|how) (?:very |really |that )?(?:windy|stormy)(?: is it| will it be| is it going to be)?|(?:ist|wird) es<wann> (?:windig|stürmisch)|wie windig (?:ist|wird) es"), "wind"),
+            (asks(r"(?:whats|what is|how high is) the humidity|how humid is it|wie hoch ist die luftfeuchtigkeit"), "humidity"),
+            (asks(r"(?:do|should|will|must) i (?:need|take|bring|pack)(?: to (?:take|bring|pack))? (?:an |a |my )?(?:umbrella|raincoat|rain jacket)|brauche ich<wann> (?:einen |eine |meinen |meine )?(?:regenschirm|schirm|regenjacke)"), "umbrella"),
+            (asks(r"(?:do|should|will|must) i (?:need|take|bring|pack|wear)(?: to (?:take|bring|pack|wear))? (?:a |my )?(?:warm |thick |winter )?(?:jacket|coat|scarf|gloves|jumper|sweater|hoodie)|what (?:should|do|shall) i (?:need to )?wear|brauche ich<wann> (?:eine |meine |einen |meinen )?(?:warme |warmen |dicke |dicken )?(?:jacke|mantel|schal|handschuhe)|was (?:soll|sollte) ich<wann> anziehen"), "clothes"),
         ]
     });
-    let s = crate::intents::normalize_phrase(text);
+    let s = crate::intents::normalize_phrase(text).replace("out there", "outside");
     // (Without a word more it is the PC's.)
     if matches!(s.as_str(), "whats the temperature" | "what is the temperature") {
         return None;
     }
-    let ask = ASKED.iter().find(|(asked, _)| asked.is_match(&s))?.1;
+    // ("Should I take an umbrella to Berlin?")
+    let s = if s.contains(" i take ") || s.contains(" i bring ") || s.contains(" i pack ") { s.replacen(" to ", " in ", 1) } else { s };
+    let (s, place) = elsewhere(text, &s).map_or((s.clone(), None), |(rest, place)| (rest, Some(place)));
+    let ask = match ASKED.iter().find(|(asked, _)| asked.is_match(&s))?.1 {
+        // (Of where he is it is his own day's: `commute_advisor::wear_command`.)
+        "umbrella" | "clothes" if place.is_none() => return None,
+        "umbrella" => "rain",
+        "clothes" => "weather",
+        ask => ask,
+    };
+    // (With the Earth open a place's weather is shown on it.)
+    if place.is_some() && crate::earth::is_open() {
+        return None;
+    }
     let mut args = json!({ "ask": ask });
-    if let Some(day) = day_asked(&text.to_lowercase()) {
+    if let Some(place) = place.filter(|p| !matches!(p.as_str(), "here" | "home" | "my school" | "my location")) {
+        args["place"] = json!(place);
+    }
+    if s.contains("weekend") || s.contains("wochenende") {
+        args["day"] = json!("weekend");
+    } else if let Some(day) = day_asked(&s) {
         args["day"] = json!(day);
+    }
+    // (How humid it will be the forecast does not say.)
+    if ask == "humidity" && args["day"].as_str().is_some_and(|day| day != "today") {
+        return None;
     }
     let part = [("tonight", "tonight"), ("afternoon", "afternoon"), ("nachmittag", "afternoon"), ("evening", "evening"), ("abend", "evening"), ("vormittag", "morning"), ("morgen früh", "morning"), ("morning", "morning")];
     if let Some((_, part)) = part.iter().find(|(said, _)| s.contains(said)) {
@@ -889,7 +967,7 @@ pub fn plain_question(text: &str) -> Option<Value> {
     let says = |said: &[&str]| said.iter().any(|w| s.contains(w));
     if args.get("day").is_none() && args.get("part").is_none() && says(&["is it raining", "is it snowing", "regnet es", "schneit es"]) {
         args["tense"] = json!("now");
-    } else if says(&["will it be", "going to be", "wird es", "later"]) {
+    } else if says(&["will it be", "going to be", "it get", "wird es", "later", "temperature be"]) {
         args["tense"] = json!("later");
     }
     Some(args)
@@ -936,11 +1014,27 @@ fn answer((ask, tense): (&str, Option<&str>), now: NaiveDateTime, day: NaiveDate
     let range = if lo.round() == hi.round() { format!("about {}", degrees(lo)) } else { format!("{} to {}", degrees(lo), degrees(hi)) };
     let is_now = day == today && part.is_none();
     let only_now = tense == Some("now");
+    let there = current.place.as_deref().unwrap_or("outside");
+    let when = current.place.as_ref().map_or(when.clone(), |place| format!("{when} {place}"));
     Some(match ask {
         "temperature" if is_now && tense != Some("later") => match (current.apparent - current.temperature).abs() >= 3. {
-            true => format!("It's {} degrees outside and feels like {}, Sir.", degrees(current.temperature), degrees(current.apparent)),
-            false => format!("It's {} degrees outside, Sir.", degrees(current.temperature)),
+            true => format!("It's {} degrees {there} and feels like {}, Sir.", degrees(current.temperature), degrees(current.apparent)),
+            false => format!("It's {} degrees {there}, Sir.", degrees(current.temperature)),
         },
+        "humidity" => format!("The air {there} is at {:.0} percent humidity, Sir.", current.humidity),
+        "wind" => {
+            let now_only = is_now && tense != Some("later");
+            let most = |of: fn(&HourWeather) -> f64| window.iter().map(|h| of(h)).fold(0., f64::max);
+            let (blows, gusts) = if now_only { (current.wind_kmh, current.gusts_kmh) } else { (most(|h| h.wind_kmh), most(|h| h.gusts_kmh)) };
+            let how = match gusts {
+                g if g >= 75. => "Stormy",
+                g if g >= 50. => "Windy",
+                g if g >= 30. => "A bit of wind",
+                _ => "Hardly any wind",
+            };
+            let (at, up_to) = if now_only { (there, "") } else { (when.as_str(), "up to ") };
+            format!("{how} {at}, Sir: {up_to}{blows:.0} kilometres an hour, with gusts of {up_to}{gusts:.0}.")
+        }
         "temperature" => format!("{range} degrees {when}, Sir."),
         "snow" if is_now && snows(current.code) => "It's snowing right now, Sir.".into(),
         "snow" => match window.iter().find(|h| snows(h.code) && h.precip_probability >= 30. && !(only_now && h.time <= now)) {
@@ -973,7 +1067,7 @@ fn answer((ask, tense): (&str, Option<&str>), now: NaiveDateTime, day: NaiveDate
                 other => format!("with {other}"),
             };
             if is_now {
-                format!("It's {} degrees {} outside, Sir. Up to {} {when}, {rest}.", degrees(current.temperature), sky(current.code), degrees(hi.max(current.temperature)))
+                format!("It's {} degrees {} {there}, Sir. Up to {} today, {rest}.", degrees(current.temperature), sky(current.code), degrees(hi.max(current.temperature)))
             } else {
                 let mut skies: Vec<i64> = window.iter().map(|h| h.code).collect();
                 skies.sort_unstable();
@@ -1043,10 +1137,12 @@ pub fn tool_definitions() -> Vec<Value> {
     vec![
         json!({"type": "function", "function": {
             "name": "get_precise_location_weather",
-            "description": "Hyper-local weather at Sir's exact position (live phone GPS, else home, else IP) from Open-Meteo: now plus the hourly forecast (rain probability, precipitation, wind, gusts). Use it for any weather question without a named city.",
+            "description": "Hyper-local weather at Sir's exact position (live phone GPS, else home, else IP) from Open-Meteo: now plus the hourly forecast (rain probability, precipitation, wind, gusts). With place and ask: one sentence about the weather in a named town.",
             "parameters": {"type": "object", "properties": {
                 "forecast_hours": {"type": "integer", "description": "Hours ahead (default 12)"},
-                "day": {"type": "string", "description": "today, tomorrow, a weekday or YYYY-MM-DD for a whole day"}
+                "day": {"type": "string", "description": "today, tomorrow, weekend, a weekday or YYYY-MM-DD for a whole day"},
+                "place": {"type": "string", "description": "A town elsewhere"},
+                "ask": {"type": "string", "enum": ["weather", "rain", "snow", "temperature", "wind", "humidity"]}
             }, "required": []}
         }}),
         json!({"type": "function", "function": {
@@ -1080,10 +1176,25 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             }
             if let Some(ask) = str_arg(args, &["ask"]) {
                 let engine = &tools.stark.location;
-                let fix = engine.current(tools).await?;
-                let day = day.unwrap_or(today);
-                let (current, hourly) = fetch_weather(engine.http(), fix.lat, fix.lon, (day - today).num_days()).await?;
-                return answer((ask, str_arg(args, &["tense"])), Local::now().naive_local(), day, str_arg(args, &["part"]), &current, &hourly).ok_or_else(|| "The forecast doesn't reach that day, Sir.".into());
+                let (lat, lon, place) = match str_arg(args, &["place"]) {
+                    Some(_) => crate::live_layers::spot(args).await.map(|at| (at.lat, at.lon, Some(format!("in {}", at.name))))?,
+                    None => engine.current(tools).await.map(|fix| (fix.lat, fix.lon, None))?,
+                };
+                // (A place far away has a day of its own: "tomorrow" in Tokyo is Tokyo's.)
+                let said = str_arg(args, &["day"]);
+                let days = |at: NaiveDate| match said {
+                    Some("weekend") => weekend(at),
+                    Some("today" | "tomorrow") => day.map(|day| day + (at - today)).into_iter().collect(),
+                    _ => day.into_iter().collect::<Vec<_>>(),
+                };
+                let ahead = days(today).last().map_or(0, |last| (*last - today).num_days()) + i64::from(place.is_some());
+                let (current, hourly) = fetch_weather(engine.http(), lat, lon, ahead).await.map(|(current, hourly)| (CurrentWeather { place, ..current }, hourly))?;
+                let now = if current.place.is_some() { current.time } else { Local::now().naive_local() };
+                let days = Some(days(now.date())).filter(|days| !days.is_empty()).unwrap_or_else(|| vec![now.date()]);
+                let lines: Option<Vec<String>> = days.iter().map(|day| answer((ask, str_arg(args, &["tense"])), now, *day, str_arg(args, &["part"]), &current, &hourly)).collect();
+                // (Both days of a weekend: he says "Sir" once.)
+                let told = |lines: Vec<String>| lines.iter().enumerate().map(|(i, line)| if i == 0 { line.clone() } else { line.replace(", Sir", "") }).collect::<Vec<_>>().join(" ");
+                return lines.map(told).ok_or_else(|| "The forecast doesn't reach that day, Sir.".into());
             }
             let report = weather_report(tools, hours, day).await?;
             Ok(report.text)
@@ -1296,6 +1407,14 @@ mod tests {
             assert_eq!(answer(("rain", tense), at(5, 15), at(5, 0).date(), None, &raining, &wet).as_deref(), Some("It's raining right now, Sir, until about 17 o'clock."));
         }
         assert_eq!(answer(("weather", None), at(5, 23), at(5, 0).date(), None, &cold, &dry).as_deref(), Some("It's 3 degrees and overcast outside, Sir. Up to 6 today, and it should stay dry."), "late in the evening the night counts");
+        // Somewhere else, and the wind.
+        let rome = CurrentWeather { place: Some("in Rome".into()), wind_kmh: 12., gusts_kmh: 33., humidity: 71., ..cold.clone() };
+        let rome = |ask: &str, day: u32| answer((ask, None), now, at(day, 0).date(), None, &rome, &wet).unwrap();
+        assert_eq!(rome("weather", 5), "It's 3 degrees and overcast in Rome, Sir. Up to 6 today, with rain most likely from about 15 o'clock.");
+        assert_eq!(rome("rain", 6), "Yes, Sir, tomorrow in Rome from about 9 o'clock, at 60 percent.");
+        assert_eq!(rome("wind", 5), "A bit of wind in Rome, Sir: 12 kilometres an hour, with gusts of 33.");
+        assert_eq!(rome("wind", 6), "Hardly any wind tomorrow in Rome, Sir: up to 0 kilometres an hour, with gusts of up to 0.");
+        assert_eq!(rome("humidity", 5), "The air in Rome is at 71 percent humidity, Sir.");
     }
 
     #[test]
@@ -1316,10 +1435,48 @@ mod tests {
             ("Is it going to snow tonight?", ["snow", "today", "tonight"]),
             ("How cold is it outside right now?", ["temperature", "", ""]),
             ("Wie kalt ist es draußen?", ["temperature", "", ""]),
+            ("Is it cold outside?", ["temperature", "", ""]),
+            ("How hot does it get today?", ["temperature", "today", ""]),
+            ("What will the temperature be tomorrow?", ["temperature", "tomorrow", ""]),
+            ("Will it be windy tomorrow?", ["wind", "tomorrow", ""]),
+            ("How windy is it?", ["wind", "", ""]),
+            ("Wird es morgen windig?", ["wind", "tomorrow", ""]),
+            ("What's the humidity right now?", ["humidity", "", ""]),
+            ("Is it going to snow this weekend?", ["snow", "weekend", ""]),
+            ("Wie wird das Wetter am Wochenende?", ["weather", "weekend", ""]),
         ] {
             assert_eq!(plain(said), Some(asked.map(str::to_string)), "{said}");
         }
-        for other in ["What's the weather in Berlin?", "What's the temperature?", "Do I need an umbrella?", "What's the temperature of my CPU?", "How is the weather for riding my motorcycle?", "Will it rain in the next hour?", "What was the weather yesterday?", "It rained all day yesterday."] {
+        // Somewhere else: that place's numbers.
+        let there = |said: &str| plain_question(said).map(|a| ["ask", "place", "day"].map(|key| a[key].as_str().unwrap_or("").to_string()));
+        for (said, asked) in [
+            ("What's the weather in Berlin?", ["weather", "Berlin", ""]),
+            ("weather in berlin", ["weather", "Berlin", ""]),
+            ("Will it rain in New York tomorrow?", ["rain", "New York", "tomorrow"]),
+            ("What's the weather tomorrow in Rome?", ["weather", "Rome", "tomorrow"]),
+            ("What's the forecast for tomorrow in Rome?", ["weather", "Rome", "tomorrow"]),
+            ("How warm is it in Rome right now?", ["temperature", "Rome", ""]),
+            ("Wie ist das Wetter in Hamburg?", ["weather", "Hamburg", ""]),
+            ("What's the weather like this weekend in Rome?", ["weather", "Rome", "weekend"]),
+            ("What's the weather at home?", ["weather", "", ""]),
+            ("What's the weather in Frankfurt am Main tomorrow?", ["weather", "Frankfurt am Main", "tomorrow"]),
+            ("Do I need an umbrella in Stuttgart tomorrow?", ["rain", "Stuttgart", "tomorrow"]),
+            ("Should I take an umbrella to Berlin?", ["rain", "Berlin", ""]),
+            ("What should I wear in Hamburg tomorrow?", ["weather", "Hamburg", "tomorrow"]),
+            ("Wird es morgen in Berlin regnen?", ["rain", "Berlin", "tomorrow"]),
+            ("Brauche ich morgen in Frankfurt am Main eine Jacke?", ["weather", "Frankfurt am Main", "tomorrow"]),
+            ("Wird es in Berlin morgen regnen?", ["rain", "Berlin", "tomorrow"]),
+            ("Brauche ich in Berlin am Wochenende eine Jacke?", ["weather", "Berlin", "weekend"]),
+            ("What's the weather in the Netherlands?", ["weather", "Netherlands", ""]),
+        ] {
+            assert_eq!(there(said), Some(asked.map(str::to_string)), "{said}");
+        }
+        for (today, left) in [((2026, 12, 24), 2), ((2026, 12, 26), 2), ((2026, 12, 27), 1), ((2026, 12, 28), 2)] {
+            let days = weekend(NaiveDate::from_ymd_opt(today.0, today.1, today.2).unwrap());
+            assert!(days.len() == left && days.iter().all(|d| matches!(d.weekday(), chrono::Weekday::Sat | chrono::Weekday::Sun)), "{days:?}");
+        }
+        for other in ["How hot is it in my room?", "What's the temperature in the server room?", "What's the temperature?", "Do I need an umbrella?", "What's the temperature of my CPU?", "How is the weather for riding my motorcycle?", "Will it rain in the next hour?", "Will it rain in two hours?", "Will it rain in half an hour?", "Will it be cold at night?", "Will it rain in Rome soon?",
+            "Wie wird das Wetter in Berlin übermorgen?", "Weather in Berlin yesterday", "What's the weather at work?", "Wie warm ist es in der Küche?", "What was the weather yesterday?", "It rained all day yesterday."] {
             assert_eq!(plain(other), None, "{other}");
         }
         assert_eq!(upfront("When do I need to leave for school tomorrow?").unwrap().1["day"], "tomorrow");

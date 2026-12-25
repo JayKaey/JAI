@@ -53,19 +53,56 @@ fn held(at: Vec2, monitors: &[[i32; 4]]) -> Vec2 {
     monitors.iter().map(on).min_by(|a, b| (*a - at).length().total_cmp(&(*b - at).length())).unwrap_or(at)
 }
 
-/// The hand sent the pointer so far on. (None: to a new place, so where it was is of no use.)
-pub(super) fn went(by: Option<Vec2>) {
+/// So far the pointer keeps out of an outer corner of the desktop, and so long: KDE opens its
+/// overview there, and a hand in passing does not ask for that. One that stays does.
+const CORNER: f32 = 3.;
+const STAYS: Duration = Duration::from_millis(700);
+
+/// Where a pointer goes that the hand sends to `at`, `since` it stands in a corner.
+fn aside(at: Vec2, monitors: &[[i32; 4]], since: &mut Option<Instant>, now: Instant) -> Vec2 {
+    let on = |at: Vec2| monitors.iter().any(|[l, t, r, b]| (*l as f32..*r as f32).contains(&at.x) && (*t as f32..*b as f32).contains(&at.y));
+    // (The way out: away from the side where the desktop ends.)
+    let out = |way: Vec2| [way, -way].into_iter().find(|way| !on(at - *way * CORNER));
+    let (Some(x), Some(y)) = (out(Vec2::X), out(Vec2::Y)) else {
+        *since = None;
+        return at;
+    };
+    if now.duration_since(*since.get_or_insert(now)) < STAYS { at + (x + y) * CORNER } else { at }
+}
+
+/// Since when the hand holds the pointer in a corner.
+static CORNERED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The place on the desktop the hand sends the pointer to, but for a corner in passing.
+pub(super) fn beside_the_corner(at: Vec2) -> Vec2 {
+    let monitors: Vec<[i32; 4]> = monitors::recent().iter().map(|m| m.rect).collect();
+    aside(at, &monitors, &mut lock(&CORNERED), Instant::now())
+}
+
+/// The hand sends the pointer so far on, and so far it goes. (None: to a new place, so where it
+/// was is of no use.)
+pub(super) fn went(by: Option<Vec2>) -> Vec2 {
     let (mut trail, now) = (lock(&TRAIL), Instant::now());
     if by.is_none() {
         trail.clear();
         *lock(&START) = None;
     }
-    let at = trail.back().map_or(Vec2::ZERO, |(_, at)| *at) + by.unwrap_or_default();
-    let at = lock(&START).as_ref().map_or(at, |(start, monitors)| held(*start + at, monitors) - *start);
+    let was = trail.back().map_or(Vec2::ZERO, |(_, at)| *at);
+    let mut by = by.unwrap_or_default();
+    let mut at = was + by;
+    if let Some((start, monitors)) = lock(&START).as_ref() {
+        let stands = held(*start + at, monitors);
+        let aside = aside(stands, monitors, &mut lock(&CORNERED), now);
+        at = aside - *start;
+        if aside != stands {
+            by = at - was;
+        }
+    }
     trail.push_back((now, at));
     while trail.get(1).is_some_and(|(then, _)| now.duration_since(*then) > KEPT) {
         trail.pop_front();
     }
+    by
 }
 
 /// The hand took hold again: where its finger pointed before is over.
@@ -455,6 +492,13 @@ mod tests {
             assert_eq!(held(sent.into(), &desk), Vec2::from(comes), "{sent:?}");
         }
         assert_eq!(held(Vec2::new(5., 5.), &[]), Vec2::new(5., 5.));
+        // (Where the desktop ends on two sides KDE has its hot corners: a hand in passing is kept
+        // out of them, one that stays there gets in.)
+        for (sent, comes) in [((0., 0.), (3., 3.)), ((0., 500.), (0., 500.)), ((1080., 240.), (1080., 240.)), ((6199., 300.), (6196., 303.)), ((1., 1919.), (4., 1916.)), ((900., 900.), (900., 900.))] {
+            let (mut since, now) = (None, Instant::now());
+            assert_eq!(aside(sent.into(), &desk, &mut since, now), Vec2::from(comes), "{sent:?}");
+            assert_eq!(aside(sent.into(), &desk, &mut since, now + STAYS), Vec2::from(sent), "{sent:?} for good");
+        }
     }
 
     #[test]

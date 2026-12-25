@@ -313,7 +313,7 @@ pub struct Seen {
     pub raised: f32,
     /// The finger is closing to a pinch, or has.
     pub closing: bool,
-    /// Where it points, once Sir has shown him his screens.
+    /// Where it points.
     pub aim: Option<Points>,
 }
 
@@ -324,23 +324,24 @@ pub struct Points {
     pub line: Vec2,
     pub to: Vec2,
     pub hand: f32,
+    /// Sir has shown him his screens. Until then the place is a guess, and only the way from one
+    /// to the next counts.
+    pub known: bool,
 }
 
 impl Seen {
     pub fn of(hand: &Hand) -> Self {
         let mirrored = |p: Pos2| vec2(-p.x, p.y);
         let way = hand.points[9] - hand.points[0];
-        let roots = [5, 9, 13, 17].map(|i| hand.points[i].to_vec2() / 4.).into_iter().fold(Vec2::ZERO, |sum, root| sum + root);
-        let open = hand.says[Sign::Palm as usize] + hand.says[Sign::Four as usize];
         Self {
             says: hand.says,
             gap: hand.gap,
             second: hand.second,
             palm: mirrored(hand.palm()),
-            knuckles: mirrored(roots.to_pos2()),
+            knuckles: mirrored(hand.roots()),
             tip: mirrored(hand.points[8]),
-            size: hand.size().max(1.),
-            raised: if hand.facing && way.y < -0.6 * way.length() { open } else { 0. },
+            size: hand.long(),
+            raised: if hand.facing && way.y < -0.6 * way.length() { hand.open } else { 0. },
             closing: false,
             aim: None,
         }
@@ -355,7 +356,6 @@ impl Seen {
     pub fn starts(&self, start: Sign) -> f32 {
         if start == Sign::Palm { self.raised } else { self.says[start as usize] }
     }
-
 
     /// How sure the look is of a pinch, whichever.
     fn pinch(&self) -> f32 {
@@ -384,6 +384,12 @@ const GONE: u64 = 2500;
 const RESTED: u64 = 250;
 /// A sign that is held, where the same one can also move: it stays this long.
 const HELD: u64 = 500;
+/// The thumb and the finger measure how large something is once they have stood so long, or when a
+/// pinch that was held as long opens to them, until so much later. (A finger that points with the
+/// thumb out looks the same for a moment, most of all right after a click.)
+const MEASURES: u64 = 600;
+const OPENS: u64 = 700;
+const BARELY: f32 = 1.1;
 /// From one step of a gesture to the next, and how long one that is done waits where a longer one
 /// begins as it does.
 const NEXT: u64 = 2500;
@@ -393,6 +399,23 @@ const SHAPE: usize = 32;
 const ALIKE: f32 = 0.9;
 /// Steps a gesture has at most.
 pub const MOST: usize = 6;
+
+/// What speaks for a pinch: fingertips that come together count so much beside the look itself, and
+/// one begins with them no farther apart than this (in hands), once so much spoke for it.
+const NEARS: f32 = 0.7;
+const CLOSE: f32 = 0.42;
+const CLOSES: f32 = 1.5;
+/// It ends when less than this does, and one that carries something after so long (milliseconds).
+const OPEN: f32 = 0.4;
+const CARRIES: u64 = 100;
+/// Fingers that made something smaller and stay closed for so long let go of it.
+const RELEASES: u64 = 1000;
+/// How soon fingertips that lie close to each other without touching are taken for that.
+const FALLS: f32 = 0.06;
+/// So far a hand goes to have moved (in its lengths): at first more, since a quick click is often
+/// made on the way.
+const SMALL: f32 = 0.16;
+const FIRST: f32 = 0.6;
 
 fn pinches(sign: Sign) -> bool {
     matches!(sign, Sign::Pinch | Sign::PinchMiddle | Sign::Ok)
@@ -520,11 +543,13 @@ impl Steady {
     }
 }
 
-/// The pointer, once he knows where Sir's screens are: a quick way ends where Sir points, and a
-/// slow one goes on from there, finer than his finger could.
+/// The pointer: a quick way ends where Sir points, and a slow one goes on from there, finer than
+/// his finger could. As long as he does not know where the screens are, it goes as far as the
+/// finger does, and farther with a quick one, as a mouse does.
 #[derive(Default)]
 struct Aimed {
     steady: Steady,
+    known: bool,
     /// Where the hand has it, and where it stands.
     place: Vec2,
     at: Option<Vec2>,
@@ -533,7 +558,13 @@ struct Aimed {
     quick: Option<Vec2>,
     /// The last quick way: when it ended, and along which line he pointed then.
     ended: Option<(u64, Vec2)>,
+    /// Where it stood of late.
+    past: Vec<(u64, Vec2)>,
 }
+
+/// A finger bends for so long before it touches the thumb (milliseconds), and takes the pointer
+/// along.
+const BENDS: u64 = 110;
 
 /// So far a slow hand takes the pointer, for each of its lengths (points of the desktop): finer
 /// than it points, where that goes farther. Sir's own way of pointing goes 320, and there the
@@ -541,11 +572,20 @@ struct Aimed {
 const SLOW: f32 = 300.;
 
 impl Aimed {
+    /// It goes there, or so far.
+    fn goes(&mut self, to: Vec2) -> Act {
+        let before = self.at.replace(to).unwrap_or(to);
+        if self.known { Act::Point(to) } else { Act::Move(to - before) }
+    }
+
     /// Where the pointer goes, if it does. `stands`: it is to stay, whatever the hand does.
-    fn step(&mut self, now: u64, Points { line, to, hand }: Points, stands: bool) -> Option<Vec2> {
+    fn step(&mut self, now: u64, Points { line, to, hand, known }: Points, stands: bool) -> Option<Act> {
         let gone = now.saturating_sub(std::mem::replace(&mut self.seen, now));
         if gone > RESTED {
             self.steady = Steady::default();
+        }
+        if known != self.known || !known && gone > RESTED {
+            (self.known, self.at) = (known, None);
         }
         let first = self.steady.at.is_none();
         let place = self.steady.step(now, to, hand).0;
@@ -554,8 +594,7 @@ impl Aimed {
         // (In hands a second, as the hand moves in the air.)
         let speed = by.length() / hand / (gone as f32 / 1000.).clamp(0.005, 0.2);
         let Some(at) = self.at.filter(|at| gone <= 1000 || (place - *at).length() < hand / 4.) else {
-            self.at = Some(place);
-            return self.at;
+            return Some(self.goes(place)).filter(|_| known);
         };
         if speed > 1. {
             self.quick = self.quick.or(Some(place - by));
@@ -568,9 +607,18 @@ impl Aimed {
         }
         let (slow, quick) = ((SLOW / hand).min(1.), ((speed - 0.3) / 1.2).clamp(0., 1.));
         let along = at + by * (slow + (1. - slow) * quick);
-        let goes = along + (place - along) * quick * (1. - (-(gone as f32) / 120.).exp());
-        self.at = Some(goes);
-        (goes != at).then_some(goes)
+        let goes = if known { along + (place - along) * quick * (1. - (-(gone as f32) / 120.).exp()) } else { along + by * ((speed - 1.5) / 3.5).clamp(0., 1.) };
+        self.past.retain(|(then, _)| now - then <= 500);
+        self.past.push((now, goes));
+        (goes != at).then(|| self.goes(goes))
+    }
+
+    /// Back to where it stood before the finger bent to a pinch that began then, if that was
+    /// elsewhere.
+    fn back(&mut self, then: u64) -> Option<Act> {
+        let (_, before) = *self.past.iter().rev().find(|(at, _)| at + BENDS <= then).or(self.past.first())?;
+        let went = self.at.is_some_and(|at| (at - before).length() > 10.);
+        went.then(|| self.goes(before))
     }
 }
 
@@ -612,10 +660,15 @@ struct Track {
     /// The sign before this one.
     before: Option<Sign>,
     sums: Sums,
-    /// Looks in a row in which a pinch was open.
-    open: usize,
+    /// Since when a pinch has been open, and since when fingers have been closing to one.
+    open: Option<u64>,
+    closes: Option<u64>,
+    /// Until when fingers that open again measure something: they were held closed that long.
+    opens: u64,
     /// How far the thumb is from the first and from the middle finger while it touches neither.
     rest: [f32; 2],
+    /// How much of a pinch there was in the looks themselves of late.
+    told: [f32; 2],
     seen: u64,
     size: f32,
     /// The palm, the fingers' roots and the tip of the first one: where they were in the picture,
@@ -652,8 +705,11 @@ impl Track {
         (self.last, self.seen) = (points, now);
         let past = self.turns(now, hand, calm).map(|shows| {
             let past = Past { sign: self.shown, since: self.since, before: self.before, way: self.way.drain(..).map(|(_, p)| p).collect(), moved: self.moved };
+            if matches!(past.sign, Some(Sign::Pinch | Sign::Ok)) && !past.moved && now - past.since >= MEASURES {
+                self.opens = now + OPENS;
+            }
             self.before = self.shown.or(self.before);
-            (self.shown, self.since, self.open) = (shows, now, 0);
+            (self.shown, self.since, self.open) = (shows, now, None);
             (self.from, self.moved) = (self.at[KNUCKLES], false);
             past
         });
@@ -661,21 +717,47 @@ impl Track {
         self.way.push((now, self.at[if matches!(self.shown, Some(Sign::Point | Sign::Corner)) { TIP } else { PALM }]));
         // (Two fingers that close for a moment click, also while the hand still moves.)
         let far = (self.at[KNUCKLES] - self.from).length();
-        self.moved |= far > if self.shown.is_some_and(pinches) && now - self.since < 250 { 0.6 } else { 0.2 };
+        self.moved |= far > if self.shown.is_some_and(pinches) && now - self.since < 250 { FIRST } else { SMALL };
         past
+    }
+
+    /// How much speaks for a pinch in this look, for the first finger's or the middle one's: what
+    /// the look is taken for, and fingertips that came together from where they were. (One alone
+    /// says little: a finger that points at the camera hides the thumb, and a quick click is a
+    /// blur in half of its looks.)
+    fn touches(&self, hand: &Seen, middle: bool) -> f32 {
+        let of = |sign: Sign| hand.says[sign as usize];
+        let (says, gap) = if middle { (of(Sign::PinchMiddle), hand.second) } else { (of(Sign::Pinch) + of(Sign::Ok), hand.gap) };
+        let rest = self.rest[usize::from(middle)].min(0.4);
+        let near = ((rest * 0.75 - gap) / (rest * 0.35).max(0.01)).clamp(0., 1.);
+        // (They say something of a hand that pointed, and beside looks that were taken for one.)
+        let points = self.shown.is_some_and(|sign| sign == Sign::Point || pinches(sign));
+        let told = if points { (self.told[usize::from(middle)] + says).min(1.) } else { 0. };
+        says + NEARS * near * told * (1. - of(Sign::Fist) - of(Sign::Point) - says).max(0.)
     }
 
     /// The sign it turns to in this look, if it does.
     fn turns(&mut self, now: u64, hand: &Seen, calm: bool) -> Option<Option<Sign>> {
-        self.sums.add(now, &hand.says);
+        let touch = [false, true].map(|middle| self.touches(hand, middle));
+        let looks = [hand.says[Sign::Pinch as usize] + hand.says[Sign::Ok as usize], hand.says[Sign::PinchMiddle as usize]];
+        self.told.iter_mut().zip(looks).for_each(|(told, says)| *told = (*told + says) * 0.8);
+        self.closes = if touch[0].max(touch[1]) > 0.3 { self.closes.or(Some(now)) } else { None };
+        let mut says = hand.says;
+        says[Sign::Pinch as usize] = (touch[0] - says[Sign::Ok as usize]).min(1.2);
+        says[Sign::PinchMiddle as usize] = touch[1].min(1.2);
+        self.sums.add(now, &says);
+        // (How far they are apart while they touch not: a moment in which they do changes little.)
         if hand.pinch() < 0.3 {
-            self.rest.iter_mut().zip([hand.gap, hand.second]).for_each(|(rest, gap)| *rest += (gap.min(1.2) - *rest) * 0.1);
+            for (rest, gap) in self.rest.iter_mut().zip([hand.gap, hand.second]) {
+                let off = gap.min(1.2) - *rest;
+                *rest += off * if off > 0. { 0.15 } else { FALLS };
+            }
         }
         if let Some(sign) = self.shown.filter(|sign| pinches(*sign)) {
-            // (What it carries does not fall for one bad look.)
-            let gap = if sign == Sign::PinchMiddle { hand.second } else { hand.gap };
-            self.open = if hand.pinch() > if gap < 0.5 { 0.3 } else { 0.7 } { 0 } else { self.open + 1 };
-            return (self.open > usize::from(self.moved)).then(|| {
+            // (What it carries does not fall for a bad look or two.)
+            let open = touch[usize::from(sign == Sign::PinchMiddle)] < OPEN;
+            self.open = if open { self.open.or(Some(now)) } else { None };
+            return self.open.is_some_and(|since| now - since >= if self.moved || calm { CARRIES } else { 30 }).then(|| {
                 // (One that was only read badly for a moment is not closed a second time.)
                 self.sums = Sums { at: now, ..Sums::default() };
                 [Sign::Pinch, Sign::PinchMiddle, Sign::Ok].into_iter().for_each(|sign| self.sums.of[sign as usize] = -1.5);
@@ -683,17 +765,16 @@ impl Track {
             });
         }
         // (The finger that points closes to a click in a moment: it has not to be forgotten first.)
-        let closes = surest(&hand.says).filter(|sign| pinches(*sign) && self.shown == Some(Sign::Point)).map(|sign| (sign, self.sums.of[sign as usize]));
-        // (Fingers that close are plain to see, or come together from where they were. A hand that
-        // only looks a little like a pinch, look after look, makes none.)
-        let closed = |sign: Sign| {
-            let (gap, rest) = if sign == Sign::PinchMiddle { (hand.second, self.rest[1]) } else { (hand.gap, self.rest[0]) };
-            hand.pinch() > 0.8 || gap < rest * 0.5
-        };
-        let (sign, sum) = closes.or(self.sums.best()).filter(|(sign, _)| Some(*sign) != self.shown && (!pinches(*sign) || closed(*sign)))?;
+        let closes = [Sign::Pinch, Sign::PinchMiddle].into_iter().zip(touch).filter(|(_, touch)| *touch > 0.5 && self.shown == Some(Sign::Point)).max_by(|a, b| a.1.total_cmp(&b.1));
+        let (sign, sum) = closes.map(|(sign, _)| (sign, self.sums.of[sign as usize])).or(self.sums.best()).filter(|(sign, _)| Some(*sign) != self.shown)?;
+        // (Fingers that are apart touch not, whatever the look is taken for.)
+        if pinches(sign) && if sign == Sign::PinchMiddle { hand.second } else { hand.gap } > CLOSE {
+            return None;
+        }
         let enough = match sign {
-            _ if pinches(sign) => 1.1,
+            _ if pinches(sign) => CLOSES,
             Sign::Palm | Sign::Point => 1.6,
+            Sign::Grip | Sign::Corner if now < self.opens => BARELY,
             _ if calm => 2.6,
             _ => 2.,
         };
@@ -719,7 +800,6 @@ struct Going {
     from: f32,
     then: u64,
     steady: Steady,
-    place: Option<Vec2>,
     /// How high it was in the last look, and until when it drops.
     high: f32,
     falls: u64,
@@ -729,6 +809,8 @@ struct Going {
     size: f32,
     /// The sizes of the last moments.
     of_late: Vec<(u64, f32)>,
+    /// When the fingers were last apart.
+    apart: u64,
 }
 
 /// The raised sign before it takes hold: since when, where, in how many looks, and how sure he
@@ -770,10 +852,12 @@ pub struct Control {
     /// A gesture that is done, where a longer one begins as it does: it waits until then.
     waiting: Option<(usize, u64)>,
     going: Option<Going>,
+    /// Until when hands that close again go on with what they have just sized.
+    again: u64,
     /// The hand moved the pointer since it took hold.
     pointed: bool,
     aimed: Aimed,
-    clicked: Option<u64>,
+    clicked: Option<(u64, Vec2)>,
     /// After a click the pointer stands until then, unless the hand goes on from there.
     calm: Option<(u64, Vec2)>,
 }
@@ -835,6 +919,13 @@ impl Control {
         *self = Self { moves: self.moves.clone(), told: self.told, ..Self::default() };
     }
 
+    /// The hand that steered is the other one from now on: each goes on from where it was.
+    pub fn changes_hands(&mut self) {
+        self.hands.swap(0, 1);
+        self.quiet = true;
+        self.aimed.steady = Steady::default();
+    }
+
     /// `other`: Sir's second hand. `speaking`: J.A.I. is talking. `now` in milliseconds.
     pub fn update(&mut self, now: u64, hand: Option<Seen>, other: Option<Seen>, speaking: bool) -> Vec<Act> {
         let mut acts = Vec::new();
@@ -851,11 +942,19 @@ impl Control {
             return acts;
         }
         let going = self.going.is_some();
-        let hand = self.read(hand);
+        let hand = self.read(hand, false);
         let past = self.hands[0].look(now, &hand, going);
+        // (Fingers that held on to something measure nothing as they open.)
+        if (going || self.spent) && past.as_ref().is_some_and(|past| past.sign.is_some_and(pinches)) {
+            self.hands[0].opens = 0;
+        }
+        if past.is_some() && self.hands[0].shown.is_some_and(pinches) && self.does() == Some(&Deed::Pointer) {
+            acts.extend(self.aimed.back(self.hands[0].closes.unwrap_or(now)));
+        }
         let mut joined = false;
-        if let Some(other) = other.map(|other| self.read(other)) {
-            joined = self.hands[1].look(now, &other, false).is_some();
+        if let Some(other) = other.map(|other| self.read(other, true)) {
+            let holds = self.going.as_ref().is_some_and(|going| self.last(going.which).other.is_some());
+            joined = self.hands[1].look(now, &other, holds).is_some();
         } else if now.saturating_sub(self.hands[1].seen) > 500 {
             self.hands[1] = Track::default();
         }
@@ -867,6 +966,13 @@ impl Control {
         self.sweeps(now, &mut acts);
         if let (Some(way), Some(sign)) = (self.hands[0].rested(now), self.hands[0].shown) {
             self.moved(now, sign, &way, &mut acts);
+        }
+        // (A click that waited for what the fingers may measure, once the hand goes on instead:
+        // where the pointer has stood for it.)
+        if self.hands[0].moved && now < self.hands[0].opens {
+            if let Some((which, _)) = self.waiting.take() {
+                self.fire(now, which, &mut acts);
+            }
         }
         self.follow(now, &hand, &mut acts);
         if let Some((which, _)) = self.waiting.filter(|(_, until)| now >= *until && !self.goes_on(now)) {
@@ -883,12 +989,14 @@ impl Control {
     }
 
     /// A hand as his gestures have it: a sign none of them uses is the one it resembles, and
-    /// fingers that go apart and together are one sign all the while.
-    fn read(&self, mut hand: Seen) -> Seen {
-        let spread = self.going.as_ref().map(|going| self.last(going.which)).filter(|step| step.way == Way::Spread).map(|step| step.hand);
+    /// fingers that go apart and together are one sign all the while. (Closed ones look like a
+    /// fist as often as not, from the side: what they hold they hold on to.)
+    fn read(&self, mut hand: Seen, other: bool) -> Seen {
+        let going = self.going.as_ref().map(|going| self.last(going.which)).and_then(|step| Some((&step.way, if other { step.other? } else { step.hand })));
         for sign in Sign::ALL {
-            let is = match spread {
-                Some(spread) if matches!(sign, Sign::Grip | Sign::Corner | Sign::Two | Sign::Point | Sign::Pinch | Sign::PinchMiddle | Sign::Ok) => spread,
+            let is = match going {
+                Some((Way::Spread, spread)) if matches!(sign, Sign::Grip | Sign::Corner | Sign::Two | Sign::Three | Sign::Point | Sign::Pinch | Sign::PinchMiddle | Sign::Ok) => spread,
+                Some((_, holds)) if sign == Sign::Fist && pinches(holds) => holds,
                 _ if self.moves.uses(sign) => sign,
                 _ => nearest(sign),
             };
@@ -946,12 +1054,17 @@ impl Control {
         }
         let (whole, begun): (Vec<usize>, Vec<usize>) = steps.into_iter().partition(|i| self.next(*i).is_none());
         let whole = whole.into_iter().max_by_key(|i| (self.moves.all[*i].steps.len(), self.last(*i).other.is_some(), Reverse(*i)));
+        let opens = self.opens(now);
         let joins = |which: usize| {
             let shown = self.hands[0].shown.filter(|_| self.last(which).other.is_none() && self.second(now).is_some());
             shown.is_some_and(|sign| !self.awaits(|_, step| step.other.is_some() && step.shows(sign)).is_empty())
         };
         match whole {
-            Some(which) if begun.is_empty() && !joins(which) => self.fire(now, which, acts),
+            Some(which) if begun.is_empty() && !joins(which) && !opens => self.fire(now, which, acts),
+            Some(which) if opens => {
+                self.waiting = Some((which, self.hands[0].opens));
+                self.calm = Some((self.hands[0].opens, self.hands[0].at[KNUCKLES]));
+            }
             Some(which) => self.waiting = Some((which, LONGER + if begun.is_empty() { self.hands[0].since } else { now })),
             None => self.waiting = self.waiting.map(|(which, _)| (which, now + LONGER)),
         }
@@ -962,7 +1075,7 @@ impl Control {
         self.waiting = None;
         let mut deed = self.moves.all[which].does.clone();
         if matches!(deed, Deed::Click | Deed::RightClick) {
-            if let (Some((_, line)), Some(at)) = (self.aimed.ended.take().filter(|(ended, _)| now - ended <= 4000), self.aimed.at) {
+            if let (Some((_, line)), Some(at)) = (self.aimed.ended.take().filter(|(ended, _)| self.aimed.known && now - ended <= 4000), self.aimed.at) {
                 acts.push(Act::Learn { line, at });
             }
         }
@@ -970,7 +1083,9 @@ impl Control {
             // (A desktop allows 400 ms for the second click, Windows 500, and makes one of the
             // two itself. A hand may take its time.)
             const PAIRS: u64 = if cfg!(windows) { 500 } else { 400 };
-            let since = self.clicked.replace(now).map(|at| now - at);
+            // (Two of them at one place.)
+            let at = self.aimed.at.unwrap_or_default();
+            let since = self.clicked.replace((now, at)).filter(|(_, before)| (at - *before).length() < 60.).map(|(then, _)| now - then);
             if since.is_some_and(|since| since <= 900) {
                 self.clicked = None;
             }
@@ -1080,10 +1195,14 @@ impl Control {
     /// The PC goes along with the hands, while their signs are those of a gesture that has it.
     fn follow(&mut self, now: u64, hand: &Seen, acts: &mut Vec<Act>) {
         let second = self.second(now);
-        let fitting = self.hands[0].shown.map(|main| self.awaits(|_, step| step.way.follows() && step.fits(main, second))).unwrap_or_default();
         let on = self.going.as_ref().map(|going| going.which);
-        let can = |i: &usize| on == Some(*i) || !self.spent && self.begins(*i, hand);
-        let want = fitting.into_iter().filter(can).max_by_key(|i| (self.last(*i).other.is_some(), self.moves.all[*i].steps.len(), Reverse(*i)));
+        let can = |i: &usize| if on == Some(*i) { !self.left(now) } else { (!self.spent || self.last(*i).other.is_some()) && self.begins(now, *i) };
+        let want = |main: Sign| {
+            let fitting = self.awaits(|_, step| step.way.follows() && step.fits(main, second));
+            fitting.into_iter().filter(can).max_by_key(|i| (self.last(*i).other.is_some(), self.moves.all[*i].steps.len(), Reverse(*i)))
+        };
+        // (Until the thumb and the finger measure something, the finger points.)
+        let want = self.hands[0].shown.and_then(|main| want(main).or(matches!(main, Sign::Grip | Sign::Corner).then(|| want(Sign::Point)).flatten()));
         if on != want {
             self.leave(now, acts);
             // (A pinch that has done its work does no more, unless the other hand joins it.)
@@ -1091,47 +1210,74 @@ impl Control {
                 self.begin(now, which, hand, acts);
             }
         }
-        let Some(mut going) = self.going.take() else { return };
+        let Some(mut going) = self.going.take() else {
+            // (The pointer waits for what a pinch turns out to be, and goes on from there.)
+            if let Some(aim) = hand.aim.filter(|_| self.hands[0].shown.is_some_and(pinches)) {
+                self.aimed.step(now, aim, true);
+            }
+            return;
+        };
         self.goes(now, &mut going, hand, acts);
         self.going = Some(going);
     }
 
-    fn begins(&self, which: usize, hand: &Seen) -> bool {
-        let step = self.last(which);
+    /// Whether fingers that were held closed for long have just opened, to measure something.
+    fn opens(&self, now: u64) -> bool {
+        now < self.hands[0].opens && !self.awaits(|_, step| step.way == Way::Spread).is_empty()
+    }
+
+    /// The hand went away from what its fingers measure, and points again, or they have been
+    /// closed for a while.
+    fn left(&self, now: u64) -> bool {
+        let Some(going) = self.going.as_ref().filter(|going| self.last(going.which).way == Way::Spread) else { return false };
+        now - going.apart > RELEASES || (self.hands[0].at[KNUCKLES] - self.hands[0].from).length() > if going.size == 1. { 0.3 } else { 0.6 }
+    }
+
+    fn begins(&self, now: u64, which: usize) -> bool {
+        let (step, hand) = (self.last(which), &self.hands[0]);
         match step.way {
-            // (The same sign held still says something else: moving it decides.)
-            Way::Free => self.hands[0].moved || self.awaits(|_, other| other.way == Way::Still && (other.hand, other.other) == (step.hand, step.other)).is_empty(),
-            Way::Spread => hand.gap.is_finite(),
-            // (A hand that rests in view with its fingers closed joins nothing.)
-            _ => self.hands[1].since + LONGER >= self.hands[0].since,
+            // (The same sign held still says something else, also where that was just done and
+            // waits for more: moving it decides.)
+            Way::Free => hand.moved || {
+                let next = |(gesture, (done, _)): (&Gesture, &(usize, u64))| gesture.steps.get(done % gesture.steps.len().max(1)).is_some_and(|other| other.way == Way::Still && (other.hand, other.other) == (step.hand, step.other));
+                !self.moves.all.iter().zip(&self.done).any(next)
+            },
+            Way::Spread => !hand.moved && (now < hand.opens || now - hand.since >= MEASURES),
+            // (A hand that rests in view with its fingers closed joins nothing. Two that sized
+            // something a moment ago go on with it.)
+            _ => self.hands[1].since + 3 * LONGER >= hand.since || now < self.again,
         }
     }
 
     fn begin(&mut self, now: u64, which: usize, hand: &Seen, acts: &mut Vec<Act>) {
-        if let Some(Points { to, .. }) = hand.aim.filter(|_| !self.pointed && self.moves.all[which].does == Deed::Window) {
+        if let Some(Points { to, .. }) = hand.aim.filter(|aim| aim.known && !self.pointed && self.moves.all[which].does == Deed::Window) {
             // (The window he reaches for, not the one in use.)
-            self.aimed = Aimed { at: Some(to), place: to, seen: now, ..Aimed::default() };
+            self.aimed = Aimed { known: true, at: Some(to), place: to, seen: now, ..Aimed::default() };
             self.pointed = true;
             acts.push(Act::Point(to));
         }
         match self.moves.all[which].does {
             Deed::Drag => acts.push(Act::Press(true)),
             Deed::Window => acts.push(Act::Take { carry: true, pointed: self.pointed }),
-            Deed::Size => acts.push(Act::Take { carry: false, pointed: self.pointed }),
+            Deed::Size => acts.push(Act::Take { carry: false, pointed: self.pointed && now >= self.again }),
             _ => {}
         }
         let high = self.hands[0].at[PALM].y;
+        let opens = now < self.hands[0].opens && self.last(which).way == Way::Spread;
         let from = match self.last(which).way {
+            // (From where they touched.)
+            Way::Spread if opens => 0.1,
             Way::Spread => hand.gap.min(1.6),
             Way::Apart => self.apart(),
             _ => high,
         };
         (self.quiet, self.used) = (true, now);
-        if self.done[which].0 > 0 {
+        if self.done[which].0 > 0 || opens {
             // (The longer gesture came true, not the one that waited for it.)
             self.waiting = None;
         }
-        self.going = Some(Going { which, from, then: now, steady: Steady::default(), place: None, high, falls: 0, value: 0., turned: 0, owed: 0., size: 1., of_late: Vec::new() });
+        let steady = Steady { at: opens.then_some((now, Vec2::ZERO)), ..Steady::default() };
+        self.going = Some(Going { which, from, then: now, steady, high, falls: 0, value: 0., turned: 0, owed: 0., size: 1., of_late: Vec::new(), apart: now });
     }
 
     /// From one palm to the other. (And a little more: from hands that touch, the first
@@ -1146,25 +1292,14 @@ impl Control {
         let dt = now.saturating_sub(std::mem::replace(&mut going.then, now)).min(200) as f32 / 1000.;
         let fell = high - std::mem::replace(&mut going.high, high);
         if matches!(does, Deed::Pointer | Deed::Window | Deed::Drag) {
-            let points = *does == Deed::Pointer;
-            let (place, speed) = going.steady.step(now, self.hands[0].at[KNUCKLES], 1.);
-            let by = place - going.place.replace(place).unwrap_or(place);
-            if self.calm.is_some_and(|(until, at)| now >= until || (place - at).length() > 0.15) {
+            // (What he carries stays where it is as the fingers open.)
+            let stands = self.hands[0].open.is_some() || *does == Deed::Pointer && hand.closing;
+            if self.calm.is_some_and(|(until, at)| now >= until || (self.hands[0].at[KNUCKLES] - at).length() > 0.15) {
                 self.calm = None;
             }
-            if let Some(aim) = hand.aim {
-                if let Some(at) = self.aimed.step(now, aim, self.calm.is_some() || points && hand.closing) {
-                    self.pointed = true;
-                    acts.push(Act::Point(at));
-                }
-            } else if by != Vec2::ZERO && self.calm.is_none() {
-                // As with a mouse: slow is fine, quick goes far.
-                let by = by * (380. + 1100. * (speed / 5.).min(1.)) * self.moves.speed;
-                if by.length() >= 3. {
-                    self.clicked = None;
-                }
+            if let Some(went) = hand.aim.and_then(|aim| self.aimed.step(now, aim, self.calm.is_some() || stands)) {
                 self.pointed = true;
-                acts.push(Act::Move(by));
+                acts.push(went);
             }
             return;
         }
@@ -1185,7 +1320,14 @@ impl Control {
                 }
                 going.from - high
             }
-            Way::Spread if hand.gap.is_finite() => (hand.gap.min(1.6) - going.from) * 2.3,
+            Way::Spread => {
+                if hand.gap > CLOSE {
+                    going.apart = now;
+                }
+                // (A finger that only points on that way changes no window's size.)
+                let off = hand.gap.min(1.6) - going.from;
+                (off.abs() - 0.1).max(0.).copysign(off) * 2.3
+            }
             Way::Apart if self.hands[1].seen == now => 2. * (self.apart() / going.from).ln(),
             _ => going.value,
         };
@@ -1229,14 +1371,22 @@ impl Control {
             Deed::Drag => acts.push(Act::Press(false)),
             Deed::Window => acts.push(Act::Drop),
             Deed::Size => {
-                // (The fingers spread as the hand opens to let go: that is no part of it.)
+                // (The fingers spread, or the hands part, as they open to let go: that is no part
+                // of it.)
                 let meant = going.of_late.iter().rev().find(|(at, _)| now - at >= 200).or(going.of_late.first());
-                if let Some((_, size)) = meant.filter(|(_, size)| self.last(going.which).way == Way::Spread && *size != going.size) {
+                if let Some((_, size)) = meant.filter(|(_, size)| *size != going.size) {
                     acts.push(Act::Size(*size));
                 }
                 acts.push(Act::Drop);
+                self.again = now + 1000;
             }
             _ => {}
+        }
+        // (Fingers that stayed closed are done with the size, and stay a pinch that has done its
+        // work: as they open they neither click nor pull the window large again.)
+        if self.last(going.which).way == Way::Spread && now - going.apart > RELEASES {
+            (self.hands[0].shown, self.hands[0].moved, self.spent) = (Some(Sign::Pinch), true, true);
+            return;
         }
         self.spent = self.hands[0].shown.is_some_and(|sign| pinches(sign) && self.last(going.which).shows(sign));
     }
@@ -1425,7 +1575,9 @@ mod tests {
         let far = |touches: bool| if touches { 0.1 } else { 1.2 };
         let (gap, second) = (far(matches!(sign, Some(Sign::Ok | Sign::Pinch))), far(sign == Some(Sign::PinchMiddle)));
         let says = sign.map(Sign::certain).unwrap_or_default();
-        Seen { says, gap, second, palm: at, knuckles: at, tip: at, size: 100., raised: says[Sign::Palm as usize], closing: false, aim: None }
+        // (He was not shown his screens.)
+        let aim = Some(Points { line: at / 10., to: at * 7., hand: 700., known: false });
+        Seen { says, gap, second, palm: at, knuckles: at, tip: at, size: 100., raised: says[Sign::Palm as usize], closing: false, aim }
     }
 
     impl Player {
@@ -1666,7 +1818,7 @@ mod tests {
     /// A hand that points at a place of the desktop, once he knows where Sir's screens are. (Its
     /// line is a thousandth of it here.)
     fn points_at(sign: Sign, to: Vec2, closing: bool) -> Option<Seen> {
-        Some(Seen { closing, aim: Some(Points { line: to / 1000., to, hand: 800. }), ..seen(Some(sign), to.x / 8., to.y / 8.) })
+        Some(Seen { closing, aim: Some(Points { line: to / 1000., to, hand: 800., known: true }), ..seen(Some(sign), to.x / 8., to.y / 8.) })
     }
 
     /// However far a hand's way goes on the desktop, one that is held up trembles the pointer by
@@ -1674,7 +1826,7 @@ mod tests {
     #[test]
     fn the_pointer_is_as_calm_and_as_quick_for_a_hand_right_before_the_camera() {
         for hand in [250., 330., 800., 2000.] {
-            let at = |sign: Sign, to: Vec2| Some(Seen { aim: Some(Points { line: to / 1000., to, hand }), ..seen(Some(sign), to.x / hand * 100., to.y / hand * 100.) });
+            let at = |sign: Sign, to: Vec2| Some(Seen { aim: Some(Points { line: to / 1000., to, hand, known: true }), ..seen(Some(sign), to.x / hand * 100., to.y / hand * 100.) });
             let mut player = held();
             let (first, there) = (vec2(400., 300.), vec2(400. + hand * 1.5, 300. + hand * 0.5));
             player.plays(500, |_| at(Sign::Point, first));
@@ -1812,7 +1964,7 @@ mod tests {
         // The thumb and the first finger, with the second one up.
         let grip = |gap: f32| Some(Seen { gap, ..seen(Some(if gap < 0.3 { Sign::Pinch } else { Sign::Grip }), 0., 0.) });
         let mut player = held();
-        assert_eq!(player.plays(400, |_| grip(0.4)), [Act::Take { carry: false, pointed: false }]);
+        assert_eq!(player.plays(800, |_| grip(0.4)), [Act::Take { carry: false, pointed: false }]);
         // A hand that only stands there changes nothing.
         assert!(player.plays(1000, |t| grip(0.4 + 0.03 * (t * 50.).sin())).is_empty());
         let larger = last(&player.plays(600, |t| grip(0.4 + 0.8 * t))).unwrap();
@@ -1845,12 +1997,92 @@ mod tests {
         assert!((0.4..0.65).contains(&smaller), "{smaller}");
         // One of them opens: it stays as it is, and the other hand does not carry it away.
         player.other = Some(seen(Some(Sign::Palm), -50., 0.));
-        assert_eq!(done(player.goes(600, Sign::Pinch, (50., 0.), (250., 0.))), [Act::Drop]);
+        let ends = done(player.goes(600, Sign::Pinch, (50., 0.), (250., 0.)));
+        assert!(ends.last() == Some(&Act::Drop) && !ends.iter().any(|act| matches!(act, Act::Take { .. })), "{ends:?}");
+        assert!((last(&ends).unwrap_or(smaller) - smaller).abs() < 0.03, "{smaller} {ends:?}");
+        // Seen from the side a closed hand is a fist: it still holds.
+        let mut player = held();
+        assert_eq!(both(&mut player, 200, 3., 3.), [Act::Take { carry: false, pointed: false }]);
+        player.other = Some(seen(Some(Sign::Fist), -150., 0.));
+        assert_eq!(player.holds(400, Sign::Pinch, 150., 0.), []);
+        // Hands that open and close again go on with the same window, though the pointer stands
+        // elsewhere by now.
+        player.other = Some(seen(Some(Sign::Point), -150., 0.));
+        assert_eq!(done(player.holds(400, Sign::Point, 150., 0.)), [Act::Drop]);
+        assert_eq!(done(both(&mut player, 200, 3., 3.)), [Act::Take { carry: false, pointed: false }]);
         // A hand that rests in view with its fingers closed is no part of anything.
         let mut player = held();
         player.other = Some(seen(Some(Sign::Pinch), -300., 100.));
-        player.holds(1000, Sign::Palm, 0., 0.);
+        player.holds(2500, Sign::Palm, 0., 0.);
         assert_eq!(done(player.goes(600, Sign::Pinch, (0., 0.), (200., 0.))), [Act::Take { carry: true, pointed: false }]);
+        // Nor is a fist beside a window he carries.
+        player.other = Some(seen(Some(Sign::Fist), -300., 100.));
+        assert_eq!(done(player.goes(900, Sign::Pinch, (200., 0.), (400., 0.))), []);
+    }
+
+    /// Thumb and finger held together for a moment, and then opened: they take the window, and it
+    /// grows from the size it has.
+    #[test]
+    fn fingers_that_were_held_closed_size_the_window_as_they_open() {
+        let sizes = |acts: &[Act]| acts.iter().filter_map(|act| if let Act::Size(size) = act { Some(*size) } else { None }).collect::<Vec<_>>();
+        let opens = |to: f32| move |t: f32| {
+            let gap = 0.1 + (to - 0.1) * t;
+            Some(Seen { gap, ..seen(Some(if gap < 0.3 { Sign::Pinch } else { Sign::Grip }), 0., 0.) })
+        };
+        let mut player = held();
+        player.holds(400, Sign::Point, 0., 0.);
+        assert_eq!(done(player.holds(900, Sign::Pinch, 0., 0.)), []);
+        let acts = done(player.plays(500, opens(0.9)));
+        assert!(matches!(acts[..], [Act::Take { carry: false, .. }, ..]) && !acts.iter().any(|act| matches!(act, Act::Does(_) | Act::Drop)), "{acts:?}");
+        // It grows from where it is, and leaps nowhere.
+        let grew = sizes(&acts);
+        assert!(grew[0] < 1.25 && grew.windows(2).all(|two| two[1] >= two[0] - 0.01 && two[1] < two[0] * 1.35) && *grew.last().unwrap() > 1.5, "{grew:?}");
+        // They close, and stay closed: he let go of it, and as they open that is no click.
+        assert_eq!(player.holds(2500, Sign::Pinch, 0., 0.).last(), Some(&Act::Drop));
+        assert_eq!(done([player.plays(300, opens(0.9)), player.holds(600, Sign::Point, 0., 0.)].concat()), []);
+        // Fingers that were closed for no longer than a click are a click, however they open.
+        let mut player = held();
+        player.holds(400, Sign::Point, 0., 0.);
+        player.holds(200, Sign::Pinch, 0., 0.);
+        assert_eq!(done(player.plays(500, opens(0.9))), [Act::Does(Deed::Click)]);
+        // The middle finger's is the other button, however long it was held.
+        let mut player = held();
+        player.holds(400, Sign::Point, 0., 0.);
+        player.holds(900, Sign::PinchMiddle, 0., 0.);
+        assert_eq!(done(player.plays(500, |t| Some(Seen { gap: 1.2, second: 0.1 + t, ..seen(Some(Sign::Grip), 0., 0.) }))), [Act::Does(Deed::RightClick)]);
+        // Held for long and gone on at once: the click is where the finger pointed.
+        let mut player = held();
+        player.holds(400, Sign::Point, 0., 0.);
+        player.holds(800, Sign::Pinch, 0., 0.);
+        let acts = [player.holds(100, Sign::Point, 0., 0.), player.goes(400, Sign::Point, (0., 0.), (200., 0.))].concat();
+        let click = acts.iter().position(|act| *act == Act::Does(Deed::Click)).unwrap();
+        assert!(way(&acts[..click]).length() < 20. && way(&acts[click..]).x > 200., "{acts:?}");
+    }
+
+    /// Two hands are in view and the other one goes on: its pointer, and what the first one holds.
+    #[test]
+    fn nothing_leaps_when_the_other_hand_goes_on() {
+        let mut player = held();
+        player.holds(400, Sign::Point, 0., 0.);
+        player.control.changes_hands();
+        assert_eq!(way(&player.holds(400, Sign::Point, 700., 300.)), Vec2::ZERO);
+        // From there it goes on as always.
+        assert!(way(&player.goes(300, Sign::Point, (700., 300.), (800., 300.))).x > 100.);
+        // So it is where he knows the screens, and the other finger points somewhere else.
+        let points = |x: f32| move |_: f32| Some(Seen { aim: Some(Points { line: Vec2::ZERO, to: vec2(x, 500.), hand: 700., known: true }), ..seen(Some(Sign::Point), x, 0.) });
+        let mut player = held();
+        assert_eq!(player.plays(400, points(400.)).last(), Some(&Act::Point(vec2(400., 500.))));
+        player.control.changes_hands();
+        assert_eq!(player.plays(400, points(1900.)), []);
+    }
+
+    #[test]
+    fn two_clicks_at_two_places_are_no_double_click() {
+        let click = |player: &mut Player, x: f32| [player.holds(400, Sign::Point, x, 0.), player.holds(200, Sign::Pinch, x, 0.), player.holds(100, Sign::Point, x, 0.)].concat();
+        let mut player = held();
+        assert_eq!(done([click(&mut player, 0.), click(&mut player, 0.)].concat()), [Act::Does(Deed::Click), Act::Does(Deed::DoubleClick)]);
+        let mut player = held();
+        assert_eq!(done([click(&mut player, 0.), player.goes(200, Sign::Point, (0., 0.), (200., 0.)), click(&mut player, 200.)].concat()), [Act::Does(Deed::Click), Act::Does(Deed::Click)]);
     }
 
     #[test]

@@ -13,7 +13,7 @@ use crate::runtime::LlmRuntime;
 use crate::tools::{bool_arg, str_arg, ToolContext};
 use crate::web_connector::WebConnector;
 use crate::webuntis_client::{self, Auth, WebUntis};
-use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, NaiveTime, Weekday};
+use chrono::{Datelike, Duration as ChronoDuration, Local, NaiveDate, NaiveDateTime, NaiveTime, Timelike, Weekday};
 use crate::pattern::Regex;
 use serde_json::{json, Value};
 use std::path::Path;
@@ -618,6 +618,16 @@ fn has_date(text: &str, today: NaiveDate) -> bool {
         || ["day after tomorrow", "übermorgen"].iter().any(|w| lower.contains(w))
 }
 
+/// "Dinner with Max at eight", "das Konzert am Samstag um acht", "practice at six": in the
+/// evening, unless he says otherwise ("at 08:00", "a party at ten in the morning").
+pub fn in_the_evening(at: NaiveDateTime, said: &str) -> NaiveDateTime {
+    static EVENING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:dinner|concert|gig|party|movies?|film|cinema|theat(?:re|er)|opera|abendessen|konzert|kino|oper|feier)\b"));
+    static PRACTICE: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)\b(?:training|practice|rehearsal|\w*probe)\b"));
+    static MORNING: LazyLock<Regex> = LazyLock::new(|| crate::pattern::re(r"(?i)(?:^|[^:\d])0\d|\d\s*a\.?m\b|\b(?:morning|früh|vormittags?|morgens)\b"));
+    let late = ((6..12).contains(&at.hour()) && EVENING.is_match(said) || (6..8).contains(&at.hour()) && PRACTICE.is_match(said)) && !MORNING.is_match(said);
+    at + ChronoDuration::hours(if late { 12 } else { 0 })
+}
+
 /// A point in time and whether a time of day was given: "2026-10-22 15:00", "tomorrow 3pm",
 /// "Friday at 14:30", "22.10. 9 Uhr", "in 2 hours", RFC 3339.
 pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, bool)> {
@@ -692,10 +702,12 @@ pub fn parse_datetime(text: &str, now: NaiveDateTime) -> Option<(NaiveDateTime, 
         // "tomorrow at 3": the day word among other words.
         day_words.split_whitespace().find_map(|w| parse_day(w, now.date()))
     });
+    // ("Tonight at 1", "at midnight": the coming night's.)
+    let of_night = |d: NaiveDate, t: NaiveTime| d + ChronoDuration::days((t.hour() < 5 && now.hour() >= 5 && d == now.date() && has(&["night", "nacht"])) as i64);
     match (date, time) {
-        (Some(d), Some(t)) => Some((d.and_time(t), true)),
+        (Some(d), Some(t)) => Some((of_night(d, t).and_time(t), true)),
         (Some(d), None) => Some((d.and_time(NaiveTime::MIN), false)),
-        (None, Some(t)) => Some((now.date().and_time(t), true)),
+        (None, Some(t)) => Some((of_night(now.date(), t).and_time(t), true)),
         (None, None) => {
             let local = Local::now();
             crate::reminders::parse_when(raw, local).map(|(due, _)| (due.naive_local(), true))
@@ -1234,8 +1246,11 @@ mod tests {
         for (said, want) in [("tomorrow at 3", "15:00"), ("tomorrow at 5:30", "17:30"), ("tomorrow at 7", "07:00"), ("tomorrow at 03:00", "03:00"), ("tomorrow at 3 am", "03:00"), ("tomorrow at 4 in the morning", "04:00")] {
             assert_eq!(at(said), Some((format!("2026-10-22 {want}"), true)), "{said}");
         }
-        for (said, want) in [("tonight at 8", "2026-10-21 20:00"), ("tonight at 5", "2026-10-21 17:00"), ("this evening at 7", "2026-10-21 19:00"), ("heute abend um 8", "2026-10-21 20:00"), ("friday night at 9", "2026-10-23 21:00"), ("tomorrow morning at 8", "2026-10-22 08:00"), ("tonight at 20:30", "2026-10-21 20:30")] {
+        for (said, want) in [("tonight at 1", "2026-10-22 01:00"), ("at midnight", "2026-10-22 00:00"), ("tonight at 8", "2026-10-21 20:00"), ("tonight at 5", "2026-10-21 17:00"), ("this evening at 7", "2026-10-21 19:00"), ("heute abend um 8", "2026-10-21 20:00"), ("friday night at 9", "2026-10-23 21:00"), ("tomorrow morning at 8", "2026-10-22 08:00"), ("tonight at 20:30", "2026-10-21 20:30")] {
             assert_eq!(at(said), Some((want.into(), true)), "{said}");
+        }
+        for (said, hour) in [("dinner with Max at 8", 20), ("Konzert am Samstag um 8:00", 20), ("a party at 10 in the morning", 10), ("the film at 08:00", 8), ("a meeting at 8", 8), ("the operation at 8", 8), ("practice at 6", 18), ("training at 10", 10), ("dinner at 6 am", 6)] {
+            assert_eq!(in_the_evening(parse_datetime(said, now).unwrap().0, said).hour(), hour, "{said}");
         }
         assert_eq!(at("Friday at 14:30"), Some(("2026-10-23 14:30".into(), true)));
         assert_eq!(at("24.10. 9 Uhr"), Some(("2026-10-24 09:00".into(), true)));

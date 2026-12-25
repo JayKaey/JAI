@@ -613,6 +613,8 @@ enum Reading {
 
 fn reading(text: &str) -> Reading {
     let of = |found: &Fast| match found {
+        // (An order that lacks something is none to put off: "remind me to call Max" – at five.)
+        Fast::Intent(Intent::Tool { name, .. }) if *name == crate::missing::TOOL => Reading::Nothing,
         Fast::Intent(Intent::Tool { name, args }) => Reading::Call(name.to_string(), args.clone()),
         Fast::Intent(Intent::Silent(action)) => Reading::Call(action.tool.to_string(), action.args.clone()),
         Fast::Intent(Intent::Stop) => Reading::Call("(stop)".to_string(), json!({})),
@@ -1625,7 +1627,7 @@ mod tests {
             "is the board still open at 6 pm?",
             "should I close the board in ten minutes?",
             // No order without the clause: the language model's, as before.
-            "tell me a joke in ten minutes",
+            "tell me about Rome in ten minutes",
             "in ten minutes I have to leave",
             "at 7 pm there is a show on TV",
             "the train leaves in ten minutes",

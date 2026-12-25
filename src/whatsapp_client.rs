@@ -1275,8 +1275,13 @@ fn plainly(original: &str) -> Option<String> {
     static ON_IT: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)(?:tell|let|text|message) ((?:my )?[^\s,:]+) (?:know )?(?:on|via|over) whats ?app,? (?:that )?(.+)$").expect("a message with WhatsApp first"));
     static LAST: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)tell ((?:my )?[^\s,:]+),? (?:that )?(.+?) (?:on|via|over) whats ?app[.!]?$").expect("a message with WhatsApp last"));
     static AND_SAY: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)(?:text|message|whats ?app) ((?:my )?[^\s,:]+) and (?:tell (?:her|him|them)|let (?:her|him|them) know|say)(?: that)?,? (.+)$").expect("a message told on"));
+    // ("Tell Max I'm late": what is told begins with someone.)
+    static TOLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"(?i)^((?:please |can you |could you )?)tell ((?:my )?[^\s,:]+) ((?:i|we|he|she|they)(?:['’]?(?:m|ll|ve|re|s|d))? .+)$").expect("a message told"));
     if let Some(c) = ON_IT.captures(original).or_else(|| LAST.captures(original)) {
         return Some(format!("{}tell {} on WhatsApp that {}", &c[1], &c[2], &c[3]));
+    }
+    if let Some(c) = TOLD.captures(original).filter(|c| person(&c[2]).is_some()) {
+        return Some(format!("{}tell {} that {}", &c[1], &c[2], &c[3]));
     }
     AND_SAY.captures(original).map(|c| format!("{}text {} that {}", &c[1], &c[2], &c[3]))
 }
@@ -1533,6 +1538,8 @@ mod tests {
             ("Write my mom that I'll be home late", "mom", "I'll be home late"),
             ("Tell Tim on WhatsApp that I'm on my way.", "tim", "I'm on my way"),
             ("text tim that the game starts at eight", "tim", "The game starts at eight"),
+            ("Tell Tim I'm late", "tim", "I'm late"),
+            ("tell mom we'll be there at six", "mom", "We'll be there at six"),
             ("Message Tim I'm on my way", "tim", "I'm on my way"),
             ("Jai, write Max Mustermann: see you at 5", "max mustermann", "See you at 5"),
             ("Send mom a message saying happy birthday", "mom", "Happy birthday"),
