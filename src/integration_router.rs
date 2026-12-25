@@ -244,6 +244,9 @@ pub fn route_text(text: &str) -> Option<Route> {
     if let Some(args) = crate::location_engine::plain_question(text) {
         return route("get_precise_location_weather", args, Mode::Verbatim);
     }
+    if let Some(args) = crate::location_engine::drive_asked(text) {
+        return route("find_nearby_places_or_route", args, Mode::Verbatim);
+    }
     let asks = fuzzy_has(&ws, QUESTION) || lower.trim_end().ends_with('?');
     let imperative = ws.first().is_some_and(|w| ACTION_VERBS.contains(&w.as_str())) || (ws.first().is_some_and(|w| w == "jai") && ws.get(1).is_some_and(|w| ACTION_VERBS.contains(&w.as_str())));
 

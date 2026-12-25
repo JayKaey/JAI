@@ -73,7 +73,24 @@ entry of your own under Windows' Run key, so Task Manager's Startup page shows i
 ## How he understands you
 
 Most orders never reach the language model: his own rules read them in a few milliseconds, in
-English, in German and as they are misheard. An order no rule reads is carried out by example.
+English, in German and as they are misheard. An order no rule reads is first taken by its meaning.
+A small model of sentences inside him turns what you said into a point, in five milliseconds on one
+core, and looks which of the 7,000 wordings he knows of his 880 orders lie near it, and how near 800
+sentences of plain talk do. The one order that is clearly nearest is carried out as if you
+had said it in his own words: "freeze the song for a sec" pauses the music. The words are checked
+beside it, because a point tells left from right badly: a "not", a "never", a complaint, another
+number or name, two orders in one sentence or an order and its opposite keep him from guessing. What
+no word takes back he asks about first ("Shall I …, Sir?"), the PC's power always. Measured on
+2026-12-25 on sentences written anew: of 130 orders 54 done rightly at once and 3 wrongly, the
+others went on as before; of 170 sentences that are no orders, half of them made to sound like
+one, 3 were taken for one. The model is
+[MiniLM](https://huggingface.co/sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2)
+(Apache 2.0), cut down to English and German and to 33 MB; what tells an order from talk was learnt from the
+sentences of [MASSIVE](https://github.com/alexa/massive) (CC BY 4.0) and
+[Tatoeba](https://tatoeba.org) (CC0). The first start after an update that brings new wordings spends about a
+minute of one core on them, once.
+
+What is near no order at all goes straight to the conversation. The rest is carried out by example.
 He looks up the orders he knows that are nearest to the sentence (several hundred, each with
 the call that carries it out) and the tools whose own words the sentence shares, shows the
 model those few, and the model writes the one call for the sentence or says that it is none;
@@ -86,6 +103,28 @@ Several orders in one sentence run side by side ("open the earth and zoom into N
 panel one of them opens is up for the ones after it), and orders said one right after another
 all happen: the next one stops his voice, never the work of the one before. Asked to open a
 window, he opens it and says that it is open, nothing more.
+
+A question of common knowledge (how high, how old, when, who, which is the largest …) is looked up at
+Wikipedia while you still speak: only the words of the question go there, and never one about
+yourself, your files, your PC or your day. He reads the sentences that tell it before he answers.
+Where none surely does (it has to hold every word that was asked, the kind of figure, the date or
+the name, and stand in the article of the thing itself), he still reads the nearest ones when you
+asked for a measure or for how things are now, and answers everything else from memory, at once:
+there such lines mislead a small model as often as they help it. Measured on 2026-12-25 on 150 such
+questions: from memory alone he told 126 rightly, this way 137.
+
+What can be read out he reads out himself, in a fifth of a second and without the model, which garbles
+figures now and then: when somebody was born or died, where, and how old they are; when a war began and
+ended; how high, long or deep a thing is; how many people live in a place; who won a World Cup, a
+championship or a song contest in the year you name. A figure is told only as the thing's own: never
+its north face's, its navigable stretch's, that of the region around a city or one of long ago. Checked
+on 2026-12-25 on 750 heights, lengths, numbers of people and winners; what is not clear he leaves to
+the model, together with the lines.
+
+A question that hangs on the one before it is asked with its name. After "who painted the Mona
+Lisa?" "when was he born?" asks when Leonardo da Vinci was born, after "how tall is the Eiffel
+Tower?" "and the Zugspitze?" asks how tall that is. A "yes" or an "okay" when nothing waits for one
+gets a short word back, at once.
 
 He learns your wording. An order the model worked out and carried out is kept with its call;
 the next time you say it he needs no model and does it at once (music, volume, programs,
@@ -1654,7 +1693,7 @@ on another PC sends no orders anywhere but in Sir's admin mode (see Admin): aske
 PC, it says it can't. It always runs
 the version Sir's PC runs (a newer one is fetched at once and started; Sir's own PC updates only
 when he says "update yourself", which fetches GitHub's newest release on any PC and restarts with
-it). Every half hour it also looks at GitHub's newest release and takes it by itself when it is
+it; "is there an update for you?" only looks, and offers it). Every half hour it also looks at GitHub's newest release and takes it by itself when it is
 newer, even while Sir's PC is off, as long as its account's key was good when Sir's PC last
 answered (the release's `JAI.exe` or `jai-linux`); it never goes back to an older version. It shows
 in the accounts list with its version and its
@@ -2165,7 +2204,8 @@ picture does nothing, and a clear sign counts within a tenth of a second. As you
 pointer goes back to where it stood just before, so you get what you pointed at. The hand that works
 steers: one that lies on the desk in the picture has no say. Your hand may be close to
 the camera: at twenty centimetres it fills half the picture, and in the middle of it he still reads
-nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three.
+nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three. A hand on its
+way down says nothing, though it closes to a fist as it goes.
 
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
@@ -2692,12 +2732,17 @@ Small helpers with no model and no network, in English and German:
 | "Restart Discord", "close and reopen Firefox" | a program of yours closed and opened again |
 | "Reopen the last program I closed", "bring back the window I just closed" | the program you used last that no longer runs |
 | "What's my uptime", "how long has my PC been on" | how long, and since when |
+| "How much memory is Firefox using", "how much CPU is Discord using" | what that one program takes: its true share of the memory, and of the processor |
+| "What did I just ask you", "was habe ich gerade gesagt" | the last thing he heard from you, word for word |
 | "What's on my shopping list", "read me the to-do list", "what did I note yesterday" | what is still open on it; that day's notes |
 | "What did I just download", "was habe ich gerade heruntergeladen" | the newest file in your downloads and how old it is; he offers to open it |
 | "When does the next bus leave", "wann fährt der nächste Bus" | the departures of the nearest stop where buses call (asks Transitous for them) |
 | "Is night light on", "are the subtitles off", "is Bluetooth on" | he looks, and offers to switch on what is off |
-| "Tell me a joke", "give me a riddle", "tell me a fun fact" | one from a hand-picked list, none twice before all were told; your guess, or "I give up", ends the riddle |
+| "Tell me a joke", "give me a riddle", "tell me a fun fact" | one from a hand-picked list, none twice before all were told; "another one" brings the next; your guess, or "I give up", ends the riddle |
 | "What week is it", "welche Kalenderwoche haben wir" | the calendar week (ISO 8601) and its Monday and Sunday |
+| "Half of 250", "add 19 percent to 250", "what percentage is 30 of 120", "the average of 4, 8 and 15", "5 feet 11 in centimetres", "is 97 prime" | everyday sums, worked out exactly instead of guessed by the model |
+| "When is Easter", "when does winter start", "when do the clocks change", "how many days does February have", "wann ist Muttertag" | the calendar's own days; moving feasts as they are kept in Germany |
+| "How long does it take to drive from Berlin to Munich", "how long is the drive to Hamburg" | the way by road and its time without traffic (asks OpenStreetMap and OSRM) |
 | "255 in hex", "0xff in decimal", "37 in binary" | a programmer's calculator |
 | "2026 in Roman numerals", "what is MMXXVI in numbers" | Roman numerals both ways, 1 to 3999 |
 | "Subnet for 192.168.1.0/24" | network, broadcast, host range and count |

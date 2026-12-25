@@ -260,6 +260,10 @@ pub fn anticipate(tools: &ToolContext, heard: &str) -> Anticipation {
     let domains = intent_engine::domains(&intent_engine::canonical(heard));
     let tier = tier(heard, &ReflexContext::live());
     let route = crate::features::route_text(heard).or_else(|| crate::integration_router::route_text(heard));
+    // (A question of common knowledge is looked up while Sir is still being heard out.)
+    if let Some(question) = crate::intents::fact_asked(heard).filter(|question| route.is_none() && !cfg!(test) && !tools.stark.contacts.asked_after(question)) {
+        tokio::spawn(async move { crate::websearch::known_fact(&question).await });
+    }
     let fetching = route.and_then(|r| speculate(tools, r.tool, &r.args).then_some(r.tool));
     let anticipation = Anticipation { domains, tier, fetching };
     debug!(
@@ -687,7 +691,7 @@ mod tests {
         for reflex in ["Move your orb to the left", "Close the HUD board", "Pause", "Set the volume to 40 percent", "Open Spotify"] {
             assert_eq!(tier(reflex, &ctx), Tier::Reflex, "{reflex}");
         }
-        for tactical in ["What's the capital of France?", "Tell me a joke"] {
+        for tactical in ["What's the capital of France?", "Tell me about jazz"] {
             assert_eq!(tier(tactical, &ctx), Tier::Tactical, "{tactical}");
         }
         for deep in ["Explain in detail how a transformer works", "Think carefully about whether I should buy a new GPU"] {

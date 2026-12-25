@@ -116,7 +116,9 @@ mod flashcards;
 mod fleet;
 mod flight_track;
 mod translate;
+mod fact_line;
 mod focus;
+mod follow_up;
 mod focus_sounds;
 mod frames;
 mod game_sounds;
@@ -260,6 +262,7 @@ mod location_engine;
 mod macros;
 mod media;
 mod media_grabber;
+mod meaning;
 mod memory;
 mod mind_activity;
 mod missing;
@@ -328,6 +331,7 @@ mod stark;
 mod stop_activity;
 mod street_view;
 mod stt;
+mod sums;
 mod stress_tester;
 mod study_assistant;
 mod system_power;
@@ -365,6 +369,7 @@ mod whatsapp_link;
 mod where_was_i;
 mod wake_pc;
 mod widgets;
+mod wikipedia;
 mod window_commands;
 mod window_drill;
 mod window_physics;
@@ -1006,6 +1011,7 @@ pub fn run() -> ExitCode {
         let models = std::path::Path::new(&models).parent().unwrap_or(std::path::Path::new("models"));
         speaker_id::set_models_dir(models);
         sound_sense::set_models_dir(models);
+        meaning::set_models_dir(models);
         hud_feel::set_voice_known(speaker_id::known(&db).is_some());
         // What he has learnt about how Sir's words reach him: kept beside it. (A scripted
         // session learns for its own run only and reads nothing of Sir's.)
@@ -1569,6 +1575,7 @@ async fn start(cli: &Cli, cfg: JaiConfig) -> Started {
     tokio::task::spawn_blocking(|| {
         intents::warm_up();
         examples::warm_up();
+        meaning::warm_up();
         let _ = tts::normalize_for_speech("Warm-up: 5 GB at 40°C, e.g. J.A.I.");
         let _ = shell::blocked_reason("echo warm-up");
     });

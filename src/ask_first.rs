@@ -509,7 +509,7 @@ pub fn unfinished_now() -> Option<String> {
     use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
     let mut sys = System::new();
     sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-    let names: Vec<String> = sys.processes().values().map(|p| p.name().to_string_lossy().to_string()).collect();
+    let names: Vec<String> = crate::diagnostics::programs(&sys).map(|(_, p)| p.name().to_string_lossy().to_string()).collect();
     unfinished_work(&names, crate::watch_and_tell::downloads_running(), crate::platform::foreground_title().as_deref())
 }
 

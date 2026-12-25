@@ -94,6 +94,24 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-25",
         name: "Everyday questions at once, and hands that hold what they take",
         entries: &[
+            new("He knows what you mean", "“Freeze the song for a sec”, “heads or tails, you decide”: any wording does it, at once.", "meaning"),
+            new("Facts from Wikipedia", "“How high is the Zugspitze?”, “who painted the Mona Lisa?”: looked up while you speak.", "facts"),
+            better_see("Read out, not retold", "Dates, heights and numbers of people come straight from the article, in a fifth of a second.", "facts"),
+            better_see("A question goes on", "“When was he born?”, “and the Zugspitze?”, “something with rice”: he knows what you mean.", "facts"),
+            new("Sums and days, worked out", "“Half of 250”, “19 percent on top of 80”, “when is Easter?”: exact, and at once.", "sums"),
+            added("How long the drive takes", "“How long does it take to drive from Berlin to Munich?”: by road, with the kilometres."),
+            fixed("Closing one program closed others", "“Close Chrome” could end Discord or Steam while Chrome wasn't even running. Never again."),
+            fixed("What uses your memory", "He counted a program once for each of its threads: “118 gigabytes”. Now it is right."),
+            added("What one program uses", "“How much memory is Firefox using?”: its true share, and how busy it keeps the processor."),
+            added("Who won it?", "“Who won the World Cup in 2014?”: read out of the article on that year's, never guessed."),
+            added("What did I just ask you?", "He reads back the last thing he heard from you, word for word."),
+            fixed("“And tomorrow?” in a long talk", "After some twenty questions he no longer knew what the next one hung on. Now he does."),
+            better("“Another one”", "After a joke, a fact or a riddle it brings the next one of its kind, not the next song."),
+            better("“Okay” and “yes”", "Said when nothing waits for them, they no longer set him thinking for five seconds."),
+            added("Is there an update for you?", "He looks on GitHub, and fetches it only when you say yes."),
+            better("Small steps and small questions", "“A tiny bit louder”, “one tab to the right”, “how full are my drives?”: done at once."),
+            fixed("A hand on its way down", "Lowering your raised hand closed it to a fist, and your music paused. Not any more."),
+            fixed("The first order after a start", "His small ear could take half a minute over it. The large one takes over once it is there."),
             better_see("Pinches he used to miss", "He also sees your fingertips come together, so a click counts near the camera too.", "hand_control"),
             better_see("Windows stay in your hand", "Closed fingers that look like a fist still hold it, and nothing leaps as you let go.", "hand_control"),
             better_see("A window's size with one hand", "Hold thumb and finger closed a moment, then open them: it grows from the size it has.", "hand_control"),
@@ -1663,6 +1681,27 @@ pub const RELEASES: &[Release] = &[
 
 /// The explanations, by id.
 pub const EXPLANATIONS: &[Explanation] = &[
+    Explanation {
+        id: "meaning",
+        title: "Orders by their meaning",
+        what: "An order need not be worded the way he knows it. A small model of sentences inside him compares what you said with the thousands of ways he knows of saying his orders, in English and in German, and does the one you mean: \"freeze the song for a sec\" pauses the music. What no word takes back he asks about first.",
+        say: &["Jay, freeze the song for a sec.", "Jay, grab a picture of what's on my display right now.", "Jay, let me wave the pointer around with my fingers."],
+        know: "It takes a few thousandths of a second, and nothing leaves the PC. After the update he spends about a minute in the background on it, once. \"That's not what I meant\" takes such an order back, and that sentence is never read so again.",
+    },
+    Explanation {
+        id: "facts",
+        title: "Facts from Wikipedia",
+        what: "A question of common knowledge (how high, how old, when, who, which is the largest) is looked up at Wikipedia while you still speak. Where an article tells it he goes by that, and a date, a height or a number of people he reads out word for word; else he answers from what he knows himself. Ask on with \"when was he born?\" or \"and the Zugspitze?\": he puts the name back in and looks that up as well.",
+        say: &["Jay, how high is the Zugspitze?", "Jay, who painted the Mona Lisa?", "Jay, when did the Titanic sink?"],
+        know: "Only the words of such a question go to Wikipedia, and it takes about half a second. A question about yourself, your files or your day stays on the PC.",
+    },
+    Explanation {
+        id: "sums",
+        title: "Sums and days, worked out",
+        what: "The sums of every day are worked out instead of guessed by the language model: halves, thirds and doubles, percentages up and down, the average of a few numbers, a bill split between friends, feet and inches, spoons and cups. So are the calendar's own days: Easter, Mother's Day, the first day of summer, when the clocks change, which years are leap years.",
+        say: &["Jay, what's a third of 90?", "Jay, what percentage is 30 of 120?", "Jay, how much is 5 feet 11 in centimetres?", "Jay, when is Easter?", "Jay, when do the clocks change?"],
+        know: "It needs no internet and takes no time. Moving feasts are told as they are kept in Germany, so Father's Day is Ascension Day.",
+    },
     Explanation {
         id: "school_hours",
         title: "When school starts, and what comes next",

@@ -85,7 +85,9 @@ pub fn bare(s: &str) -> String {
             s = format!("{left}{}", &s[frame.len()..]);
         }
         for tail in TAIL {
-            if let Some(rest) = s.strip_suffix(tail) {
+            // ("One tab to the right" is no "…, right?".)
+            let points = |rest: &str| *tail == " right" && [" the", " to", " tab", " one", " further"].iter().any(|before| rest.ends_with(before));
+            if let Some(rest) = s.strip_suffix(tail).filter(|rest| !points(rest)) {
                 s = rest.to_string();
             }
         }
@@ -650,8 +652,8 @@ fn first_half() -> Vec<Way> {
             ],
         ),
         // ---------------------------------------------------------------------- keys ----
-        shape("next tab", &[r"(?:go to |switch to |jump to |move to |show |open |give me |geh zum |geh auf den |wechsle zum |wechsel zum |zum )?<ART>(?:next|following|nächsten|nächste|nächster) <TAB>", r"<TAB> (?:forward|right|weiter|vor|nach rechts)", r"(?:one |a |einen |ein )?<TAB> (?:to the right|over|further|forward|weiter|vor|nach rechts)", r"(?:go |switch |move |geh |wechsle )?(?:one |a |einen )?<TAB> (?:forward|ahead|further|weiter|vor)", r"next one in (?:the |my )?browser"]),
-        shape("previous tab", &[r"(?:go to |switch to |jump to |move to |go back to |show |open |give me |geh zum |geh auf den |wechsle zum |wechsel zum |zum )?<ART>(?:previous|last|prior|former|vorherigen|vorherige|vorigen|vorige|letzten|letzte) <TAB>", r"<TAB> (?:back|backward|backwards|left|zurück|nach links)", r"(?:go |switch |move |geh |wechsle )?(?:back )?(?:one |a |einen |ein )?<TAB>(?: back| backwards| to the left| zurück| nach links)", r"(?:the )?<TAB> before(?: this one)?"]),
+        shape("next tab", &[r"(?:go to |switch to |jump to |move to |show |open |give me |geh zum |geh auf den |wechsle zum |wechsel zum |zum )?<ART>(?:next|following|nächsten|nächste|nächster) <TAB>", r"<TAB> (?:forward|right|weiter|vor|nach rechts)", r"(?:one |1 |a |einen |ein )?<TAB> (?:to the right|over|further|forward|weiter|vor|nach rechts)", r"(?:go |switch |move |geh |wechsle )?(?:one |a |einen )?<TAB> (?:forward|ahead|further|weiter|vor)", r"next one in (?:the |my )?browser"]),
+        shape("previous tab", &[r"(?:go to |switch to |jump to |move to |go back to |show |open |give me |geh zum |geh auf den |wechsle zum |wechsel zum |zum )?<ART>(?:previous|last|prior|former|vorherigen|vorherige|vorigen|vorige|letzten|letzte) <TAB>", r"<TAB> (?:back|backward|backwards|left|zurück|nach links)", r"(?:go |switch |move |geh |wechsle )?(?:back )?(?:one |1 |a |einen |ein )?<TAB>(?: back| backwards| to the left| zurück| nach links)", r"(?:the )?<TAB> before(?: this one)?"]),
         shape("new tab", &[r"(?:open|open up|make|create|give me|start|add|öffne|mach|erstelle)(?: me| mir)?(?: up)?(?: a| an| ein| einen| another| noch einen)?(?: new| fresh| blank| empty| neuen| neues| weiteren| leeren)? <TAB>(?: auf)?", r"(?:new|another|fresh|blank|neuer|neuen|noch ein|noch einen) <TAB>", r"<TAB> (?:new|neu)"]),
         shape("reopen the closed tab", &[r"(?:reopen|restore|bring back|get back|recover|undo|unclose|reöffne) <ART>(?:last |just |recently |zuletzt |gerade )?(?:closed |geschlossenen )?<TAB>(?: i (?:just )?closed| that i (?:just )?closed| again| back)*", r"(?:open|öffne|mach|hol|stell)(?: mir)? <ART>(?:last |zuletzt |gerade |letzten )?(?:closed |geschlossenen )?<TAB>(?: i (?:just )?closed| that i (?:just )?closed)?(?: again| back| back up| wieder| wieder auf| zurück| wieder her| nochmal auf)+", r"(?:open|öffne|mach)(?: mir)? <ART>(?:last |just |zuletzt |gerade )?(?:closed|geschlossenen) <TAB>(?: wieder| auf| again| wieder auf)*", r"i (?:just )?closed (?:a|that|the|the wrong) <TAB>(?: by accident| by mistake| accidentally)?(?: bring it back| open it again| reopen it| get it back)?"]),
         shape("scroll down", &[r"(?:scroll|go|move|scrolle|scroll mal|geh)(?: the page| it| this| this page| further| more| weiter| on)? (?:down|downwards|lower|further down|runter|nach unten|hinunter|abwärts|weiter runter|weiter nach unten)", r"(?:down|runter|nach unten|weiter runter)(?: a page| the page| scrollen)?", r"(?:scroll|scrollen)(?: nach unten| runter)", r"(?:page|seite) (?:down|runter|nach unten)"]),
@@ -1685,8 +1687,9 @@ fn more() -> Vec<Way> {
             "next tab",
             &[
                 r"(?:give me |go to |switch to |show |open )?<ART><TAB> (?:to the right|on the right|after this|after this one|right of this one|to the right of this one|rechts daneben|rechts|danach)",
-                r"(?:go|jump|move|switch|skip|geh|spring|wechsle)(?: on| over)? (?:one |a |einen |ein )?<TAB> (?:ahead|forward|further|over|to the right|weiter|vor|nach rechts)",
+                r"(?:go|jump|move|switch|skip|geh|spring|wechsle)(?: on| over)? (?:one |1 |a |einen |ein )?<TAB> (?:ahead|forward|further|over|to the right|weiter|vor|nach rechts)",
                 r"(?:move on|go on|go|jump|switch) to <ART><TAB> (?:after|following|to the right of) (?:this|this one|the current one)",
+                r"(?:hop|go|jump|move|switch|skip|flip|geh|spring|wechsle)(?: one| 1| a| einen| ein)? <TAB>(?: over)?(?: to the| nach)? (?:right|rechts)",
             ],
         ),
         shape(
@@ -1694,6 +1697,7 @@ fn more() -> Vec<Way> {
             &[
                 r"(?:give me |show me |go to |switch to |show |open )?<ART><TAB> (?:before|to the left|on the left|left of this one|to the left of this one|before this|before this one|davor|links daneben|links)",
                 r"(?:go|jump|switch|move) to <ART><TAB> (?:on|to) the left",
+                r"(?:hop|go|jump|move|switch|skip|flip|geh|spring|wechsle)(?: one| 1| a| einen| ein)? <TAB>(?: over)?(?: to the| nach)? (?:left|links)",
                 r"(?:wechsle|wechsel|geh|spring) (?:zum|auf den|in den) <TAB> (?:davor|links|vorher|links daneben)",
             ],
         ),
@@ -2171,6 +2175,40 @@ fn more() -> Vec<Way> {
         shape(
             "close the windows you opened",
             &[r"(?:close|shut|kill|hide|get rid of|clear|dismiss|remove) (?:the |all the )?(?:stuff|things|everything) (?:you (?:opened|made|created|put up|showed|have open|just opened)|that you (?:opened|made|created|put up))"],
+        ),
+        // (Everyday questions no rule of theirs read as he asks them, 2026-12-25.)
+        shape(
+            "how much disk space is left",
+            &[
+                r"how (?:full|empty) (?:is|are) <ART>(?:hard |ssd )?(?:drives?|disks?|ssds?|storage|pc)",
+                r"how much (?:free |empty )?(?:space|storage|room)(?: is| do i have| have i got)?(?: still)?(?: left| free| remaining)? (?:on|in) <ART>(?:hard |ssd )?(?:drives?|disks?|ssds?|storage|pc|computer)",
+                r"how much (?:free|empty) (?:disk |drive |storage )?(?:space|storage) (?:do i have|have i got|is there)(?: left)?",
+                r"(?:disk|drive|free|storage) space",
+                r"wie voll (?:ist|sind) <ART>(?:festplatten?|laufwerke?|ssds?|speicher)",
+                r"wie viel (?:freien )?(?:speicher|platz|speicherplatz) (?:ist|habe ich|hab ich)(?: noch)?(?: frei| übrig)?(?: auf <ART>(?:festplatten?|laufwerke?n?|ssds?|pc|rechner))?(?: noch)?(?: frei| übrig)?",
+            ],
+        ),
+        shape(
+            "show my screen time",
+            &[
+                r"how much screen ?time (?:did i have|have i had|do i have|did i get)(?: so far)?(?: today)?",
+                r"how long (?:was i|have i been) (?:on|at|using|in front of) <ART>(?:pc|computer|screen)(?: for)? today",
+                r"wie viel bildschirmzeit (?:hatte|habe) ich(?: heute)?",
+                r"wie lange (?:war|bin|sitze) ich heute(?: schon)? (?:am|vor dem) (?:pc|computer|rechner|bildschirm)",
+            ],
+        ),
+        shape("which program uses the most CPU", &[r"(?:whats|what is|whos|who is) (?:using|eating|hogging|taking)(?: up)?(?: all of| all)? <ART>(?:processor|cpu)(?: power| time)?(?: right)?", r"was (?:frisst|braucht|belastet) <ART>(?:prozessor|cpu)(?: so)?"]),
+        shape("any appointments today", &[r"(?:do i have|have i got|is there) (?:anything|something|plans|any plans|stuff)(?: planned| on| scheduled| going on| coming up)?(?: for)? today", r"(?:whats|what is) (?:planned|scheduled) (?:for )?today", r"habe ich heute (?:etwas|was|irgendwas|irgendetwas) (?:vor|geplant)"]),
+        shape("any appointments tomorrow", &[r"(?:do i have|have i got|is there) (?:anything|something|plans|any plans|stuff)(?: planned| on| scheduled| going on| coming up)?(?: for)? tomorrow", r"(?:whats|what is) (?:planned|scheduled) (?:for )?tomorrow", r"habe ich morgen (?:etwas|was|irgendwas|irgendetwas) (?:vor|geplant)"]),
+        shape("show the room camera", &[r"(?:show me|show|let me see|zeig mir|zeig|zeige) <ART>(?:(?:web|room) ?)?(?:camera|kamera)(?: picture| view| feed| image|bild)?"]),
+        shape("stop repeating", &[r"(?:stop|quit) (?:repeating|looping) (?:(?:this|the|that)(?: same)? (?:song|track|one)|this)", r"hör auf <ART>(?:lied|song|titel) zu wiederholen", r"(?:wiederhol|wiederhole) <ART>(?:lied|song|titel) nicht(?: mehr| weiter)?"]),
+        shape(
+            "turn on shuffle",
+            &[
+                r"(?:play|spiel|spiele) (?:them|these|those|it|(?:the|these|my) (?:songs|tracks|playlist)|this playlist|sie|die|die lieder|die songs) (?:in )?(?:a )?(?:random|zufällig|zufälliger)(?: order| reihenfolge)?",
+                r"(?:in )?(?:random order|zufälliger reihenfolge)",
+                r"(?:mix|shake|jumble) (?:up )?<ART>(?:songs|tracks|music|playlist)(?: up)?",
+            ],
         ),
         shape("zoom out", &[r"(?:zoom|zoome)(?: mal)?(?: ein bisschen| etwas| ein stück| a bit| a little)? (?:out|raus|heraus|weiter raus)"]),
         shape("previous tab", &[r"(?:go|switch|move|jump|geh|wechsle) back (?:one |a )?<TAB>"]),
@@ -2776,6 +2814,27 @@ mod tests {
         assert_eq!(crate::apps::find_spec("sound settings").map(|s| s.id), Some("sound_settings"));
         assert_eq!(crate::apps::find_spec("the Wi-Fi settings").map(|s| s.id), Some("network_settings"));
         assert_eq!(crate::apps::find_spec("settings").map(|s| s.id), Some("settings"));
+        // Everyday questions and small orders as he asks them.
+        for (said, name) in [
+            ("How much space is left on my drives?", "spawn_native_window"),
+            ("Wie voll ist meine Festplatte?", "spawn_native_window"),
+            ("How much screen time did I have today?", "screen_time_report"),
+            ("How long was I on the PC today?", "screen_time_report"),
+            ("What's using my processor?", "top_processes"),
+            ("Do I have anything planned today?", "get_calendar_schedule"),
+            ("Habe ich morgen etwas vor?", "get_calendar_schedule"),
+            ("Show me the camera.", "room_camera"),
+            ("Stop repeating this song.", "control_music"),
+            ("Play these in a random order.", "control_music"),
+            ("Hop one tab over to the right.", "press_keys"),
+            ("Mach es ein kleines bisschen lauter.", "control_audio_mixer"),
+        ] {
+            assert_eq!(tool(said), name, "{said}");
+        }
+        assert_eq!(route("What's planned for tomorrow?").map(|(_, args)| args), Some(serde_json::json!({"date_or_range": "tomorrow"})));
+        for said in ["How full is that glass?", "Show me the camera I should buy.", "What's planned for the new season of that show?"] {
+            assert_eq!(route(said), None, "{said}");
+        }
         // What already went its way stays there.
         for (said, name) in [("Jay, show me a sine wave.", "launch_interactive_simulation"), ("Jay, hide yourself.", "configure_interface"), ("Jay closed the earth.", "hud_board")] {
             assert_eq!(tool(said), name, "{said}");

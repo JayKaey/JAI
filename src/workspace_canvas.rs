@@ -1587,7 +1587,7 @@ fn want_hardware() {
                 let t0 = Instant::now();
                 let ping = std::net::TcpStream::connect_timeout(&target, Duration::from_millis(1500)).ok().map(|_| t0.elapsed().as_secs_f32() * 1000.0);
                 sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_memory());
-                let mut procs: Vec<(String, f32)> = sys.processes().values().map(|p| (p.name().to_string_lossy().into_owned(), p.memory() as f32 / 1_048_576.0)).collect();
+                let mut procs: Vec<(String, f32)> = crate::diagnostics::programs(&sys).map(|(_, p)| (p.name().to_string_lossy().into_owned(), p.memory() as f32 / 1_048_576.0)).collect();
                 procs.sort_by(|a, b| b.1.partial_cmp(&a.1).unwrap_or(std::cmp::Ordering::Equal));
                 procs.truncate(6);
                 let mut d = hw();

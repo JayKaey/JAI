@@ -357,6 +357,26 @@ pub fn is_follow_up(text: &str) -> bool {
     demonstrative || (w.len() <= 3 && !whole_question)
 }
 
+/// What he adds to his last question ("something with rice", "for two people", "and in
+/// Spanish?"), with it. Asked as one it is answered anew; beside the old answer a small model
+/// gives that one once more.
+pub fn adds_to(question: &str, request: &str) -> Option<String> {
+    const ADDS: &[&str] = &[
+        "something", "anything", "with", "without", "but", "or", "for", "in", "from", "under", "rather", "maybe", "preferably", "and", "etwas", "was", "irgendwas", "mit", "ohne", "aber", "oder", "für", "aus", "unter",
+        "lieber", "vielleicht", "am", "im", "und", "auf",
+    ];
+    let w = words(request);
+    let asked = question.trim_end().ends_with('?') || words(question).first().is_some_and(|w| matches!(w.as_str(), "what" | "what's" | "who" | "where" | "when" | "which" | "how" | "why" | "recommend" | "suggest" | "tell" | "give" | "name" | "was" | "wer" | "wo" | "wann" | "welche" | "wie" | "warum" | "empfiehl"));
+    // ("Was ist die Hauptstadt?", "in which year …?" and "am I …?" ask on their own.)
+    let own = w.get(1).is_some_and(|next| {
+        let next = next.as_str();
+        matches!(next, "which" | "what" | "whom" | "whose" | "i") || next.starts_with("welche") || w[0] == "was" && !matches!(next, "mit" | "ohne" | "für" | "aus" | "zum" | "zu" | "mir")
+    });
+    let small = (2..=6).contains(&w.len()) && ADDS.contains(&w[0].as_str()) && !own;
+    let points_back = w.iter().any(|w| REFERENTIAL.contains(&w.as_str()) || matches!(w.as_str(), "else" | "again" | "more" | "shorter" | "longer" | "that" | "this" | "you" | "why" | "das" | "mehr" | "nochmal" | "du"));
+    (asked && small && !points_back && words(question).len() <= 24).then(|| format!("{} {}", question.trim(), request.trim()))
+}
+
 /// A new, self-contained request: the model sees only this turn.
 pub fn isolate_turn(text: &str) -> bool {
     !is_follow_up(text)
@@ -669,7 +689,7 @@ pub async fn spawn_topic_knowledge_workspace(tools: &ToolContext, topic: &str) -
         use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System};
         let mut sys = System::new();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-        let found = sys.processes().values().any(|p| p.name().to_string_lossy().to_lowercase().replace(' ', "").contains(&needle));
+        let found = crate::diagnostics::programs(&sys).any(|(_, p)| p.name().to_string_lossy().to_lowercase().replace(' ', "").contains(&needle));
         found
     })
     .await
@@ -1786,6 +1806,16 @@ mod tests {
             "how much longer", "who is he", "what about it", "the blue one", "what's up with that?", "What's new with it?",
         ] {
             assert!(is_follow_up(follow), "{follow}");
+        }
+        // What he adds to his question is asked with it; what points back at the answer is not.
+        assert_eq!(adds_to("What should I cook tonight?", "Something with rice.").as_deref(), Some("What should I cook tonight? Something with rice."));
+        assert_eq!(adds_to("How do you say good morning?", "And in Spanish?").as_deref(), Some("How do you say good morning? And in Spanish?"));
+        assert_eq!(adds_to("Was soll ich heute kochen?", "Etwas ohne Fleisch.").as_deref(), Some("Was soll ich heute kochen? Etwas ohne Fleisch."));
+        for (before, then) in [("What should I cook tonight?", "Something else."), ("Tell me about whales.", "And why is that?"), ("Play some music.", "Something with guitars."), ("What should I cook?", "Yes please.")] {
+            assert_eq!(adds_to(before, then), None, "{then}");
+        }
+        for alone in ["Was ist die Hauptstadt von Kanada?", "In which year did it end?", "In welchem Jahr war das?", "Am I late?", "For whom is it?", "Was kostet ein Kilo Gold?"] {
+            assert_eq!(adds_to("How tall is the Eiffel Tower?", alone), None, "{alone}");
         }
         let msg = |role: &str| json!({ "role": role, "content": "x" });
         let history = vec![msg("user"), msg("assistant"), msg("user"), msg("tool"), msg("assistant"), msg("user"), msg("assistant"), msg("user")];

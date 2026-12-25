@@ -96,8 +96,9 @@ struct Index {
     rare: f32,
     /// The learnt orders by their words alone: call and all.
     learnt: HashMap<String, (String, Value)>,
-    /// What was last learnt or replayed, and when ("that's not what I meant").
-    last: Option<(String, Instant)>,
+    /// What was last learnt, replayed or found by its meaning, with its call, and when ("that's
+    /// not what I meant").
+    last: Option<(String, Instant, (String, Value))>,
 }
 
 static INDEX: LazyLock<Mutex<Index>> = LazyLock::new(|| Mutex::new(build()));
@@ -209,7 +210,7 @@ fn nearness(a: &HashMap<u64, f32>, b: &HashMap<u64, f32>) -> f32 {
 // ------------------------------------------------------------------------- the seeds ----
 
 /// What the fast path does with a sentence, when that is a call.
-fn call_of(say: &str) -> Option<(String, Value)> {
+pub(crate) fn call_of(say: &str) -> Option<(String, Value)> {
     let (tool, args) = match crate::brain::fast_as_said(say)? {
         Fast::Intent(Intent::Tool { name, args }) => (name.to_string(), args),
         Fast::Intent(Intent::Silent(action)) => (action.tool.to_string(), action.args),
@@ -218,6 +219,11 @@ fn call_of(say: &str) -> Option<(String, Value)> {
     };
     // (A call too long to show is no example.)
     (!NOT_BY_EXAMPLE.contains(&tool.as_str()) && args.to_string().len() <= 220).then_some((tool, args))
+}
+
+/// Every sentence the fast path reads, with its call, for `meaning`.
+pub fn seeds() -> Vec<(String, String, Value)> {
+    index().entries.iter().filter(|e| !e.known.learnt).map(|e| (e.known.wording.clone(), e.known.tool.clone(), e.known.args.clone())).collect()
 }
 
 /// An order's wording with its blanks filled, so that the fast path reads it.
@@ -309,6 +315,8 @@ pub struct Brief {
     named: bool,
     /// The tools that may be meant, the likeliest first (some have no schema: the fast path's own).
     pub tools: Vec<String>,
+    /// By what it means, the sentence is no order at all (`meaning`).
+    talk: bool,
 }
 
 /// The router's message for a sentence: the tools that may be meant, orders he knows of those
@@ -316,8 +324,17 @@ pub struct Brief {
 /// that is near the sentence, or by its own words (name, arguments, description) holding the
 /// sentence's. `defs`: every tool's schema (`ToolContext::definitions`).
 pub fn brief(text: &str, defs: &[Value]) -> Brief {
+    let reading = crate::meaning::read(text);
+    // (Before the index is held: the fast path is asked what each wording calls.)
+    let meant: Vec<(f32, Known)> = reading
+        .iter()
+        .flat_map(|reading| &reading.nearest)
+        .filter_map(|n| call_of(&n.say).map(|(tool, args)| (as_by_words(n.near), Known { wording: n.wording.clone(), tool, args, learnt: false })))
+        .collect();
     let index = index();
-    let ranked = index.ranked(text);
+    let mut ranked = index.ranked(text);
+    ranked.extend(meant.iter().map(|(near, known)| (*near, known)));
+    ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
     let best = ranked.first().map_or(0.0, |(near, _)| *near);
     let mut likely: Vec<(f32, &str)> = Vec::new();
     for (near, known) in ranked.iter().take_while(|(near, _)| *near >= FAINT_ORDER) {
@@ -366,7 +383,14 @@ pub fn brief(text: &str, defs: &[Value]) -> Brief {
     let said = crate::ear::words(text);
     let bearers = |word: &str| defs.iter().filter(|d| d["function"]["name"].as_str().is_some_and(|name| name.split('_').any(|w| w == word))).count();
     let named = likely.first().is_some_and(|(_, tool)| tool.split('_').any(|word| word.len() >= 4 && said.iter().any(|w| w == word) && bearers(word) <= 3));
-    Brief { message, best, likely: likely.first().map_or(0.0, |(score, _)| score.min(1.0)), named, tools: likely.into_iter().map(|(_, tool)| tool.to_string()).collect() }
+    let talk = reading.is_some_and(|reading| reading.is_talk());
+    Brief { message, best, likely: likely.first().map_or(0.0, |(score, _)| score.min(1.0)), named, tools: likely.into_iter().map(|(_, tool)| tool.to_string()).collect(), talk }
+}
+
+/// How near two sentences are in meaning, on the scale of their words: 0.9 is the same thing,
+/// 0.5 only the same subject.
+fn as_by_words(near: f32) -> f32 {
+    ((near - 0.4) / 0.5).clamp(0.0, 1.0)
 }
 
 /// A tool's line in the brief. One with dozens of arguments (the interface's has forty-six)
@@ -472,6 +496,9 @@ impl Brief {
     /// of his is near go straight to the conversation. A question may be worth it: what the
     /// router then calls for it may only read (the turn's own check).
     pub fn worth_routing(&self, text: &str) -> bool {
+        if self.talk {
+            return false;
+        }
         // What begins with a word of talking is the conversation's unless a tool plainly is
         // meant ("tell me a joke" shared its "tell me" with an order and came back as a rule
         // for when he hears a joke; "tell me what is on my calendar" is a rule's anyway).
@@ -591,7 +618,7 @@ fn fit(text: &str, (tool, args): (String, Value), defs: &[Value]) -> Option<(Str
 
 // --------------------------------------------------------------------------- the learnt ----
 
-fn replayable(tool: &str, args: &Value) -> bool {
+pub(crate) fn replayable(tool: &str, args: &Value) -> bool {
     !NOT_BY_EXAMPLE.contains(&tool) && (EVERYDAY.contains(&tool) || crate::tools::only_looks(tool, args) || crate::tools::stays_inside(tool, args))
 }
 
@@ -620,7 +647,12 @@ pub fn learn(wording: &str, tool: &str, args: &Value) {
     let mut index = index();
     index.drop_learnt(wording);
     index.add(Known { wording: wording.trim().to_string(), tool: tool.to_string(), args: args.clone(), learnt: true }, "");
-    index.last = Some((said, Instant::now()));
+    index.last = Some((said, Instant::now(), (tool.to_string(), args.clone())));
+}
+
+/// An order found by its meaning is carried out: "that's not what I meant" is about it.
+pub fn understood(wording: &str, tool: &str, args: &Value) {
+    index().last = Some((key(wording), Instant::now(), (tool.to_string(), args.clone())));
 }
 
 /// The call of a sentence Sir has said before and the model worked out then, when it may be
@@ -633,7 +665,7 @@ pub fn remembered(text: &str) -> Option<(String, Value)> {
     if unsupported_guess(text, &tool, &args) || tool == crate::printing::TOOL && !crate::print_job::names_spool(text, &args) {
         return None;
     }
-    index.last = Some((said, Instant::now()));
+    index.last = Some((said, Instant::now(), (tool.clone(), args.clone())));
     Some((tool, args))
 }
 
@@ -666,16 +698,15 @@ fn unsupported_guess(text: &str, tool: &str, args: &Value) -> bool {
 /// The sentence it was, if there was one.
 fn take_back() -> Option<String> {
     let mut index = index();
-    let (said, _) = index.last.take().filter(|(_, at)| at.elapsed() < TAKE_BACK)?;
-    if let Some((tool, args)) = index.learnt.get(&said) {
-        let _ = crate::kit::put(REFUSED, &said, &json!({ "tool": tool, "args": args }));
-    }
+    let (said, _, (tool, args)) = index.last.take().filter(|(_, at, _)| at.elapsed() < TAKE_BACK)?;
+    let _ = crate::kit::put(REFUSED, &said, &json!({ "tool": tool, "args": args }));
     crate::kit::remove(KIND, &said);
-    index.drop_learnt(&said).then_some(said)
+    index.drop_learnt(&said);
+    Some(said)
 }
 
 /// Whether Sir took this very call back for this very sentence.
-fn refused(text: &str, tool: &str, args: &Value) -> bool {
+pub fn refused(text: &str, tool: &str, args: &Value) -> bool {
     crate::kit::get(REFUSED, &key(text)).is_some_and(|was| was["tool"] == tool && was["args"] == *args)
 }
 
@@ -692,7 +723,7 @@ pub fn command(text: &str) -> Option<String> {
     let any = |phrases: &[&str]| phrases.iter().any(|p| said == *p || said.strip_prefix(p).is_some_and(|rest| rest.starts_with(' ')));
     if any(&["thats not what i meant", "that is not what i meant", "that was wrong", "that was the wrong thing", "das meinte ich nicht", "das habe ich nicht gemeint", "das war falsch"]) {
         return Some(match take_back() {
-            Some(order) => format!("Forgotten, Sir: \"{order}\" means nothing to me again. Say it another way, or tell me what it should do."),
+            Some(order) => format!("My mistake, Sir. \"{order}\" won't do that again."),
             None => "I have learnt nothing just now that I could take back, Sir.".to_string(),
         });
     }

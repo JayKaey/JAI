@@ -1157,6 +1157,7 @@ impl Jai {
                 }
                 let wake = app.inner.wake.read().unwrap_or_else(|e| e.into_inner()).evaluate(&t.text);
                 if wake.matched && !wake.command.trim().is_empty() && !crate::listening_lock::is_locked() && !lifecycle::is_sleeping() {
+                    crate::meaning::wake();
                     crate::hyper_cortex::anticipate(app.tools(), &wake.command);
                 }
             }

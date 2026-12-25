@@ -208,6 +208,11 @@ fn resolve_any(clause: &str, ctx: &ReflexContext) -> Option<Resolved> {
         })
         .or_else(|| of(intents::parse(clause)))
         .or_else(|| intents::ui_layout_command(clause).map(call("control_jai_interface")))
+        // ("How much screen time did I have today": said another way than the rule that fetches it.)
+        .or_else(|| match crate::brain::another_way(clause)?.1 {
+            crate::brain::Fast::Route(route) => Some(Resolved::Call(route.tool, route.args)),
+            _ => None,
+        })
 }
 
 /// A schedule route only for words that mean the schedule (never a playlist called "classes").

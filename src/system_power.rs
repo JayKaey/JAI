@@ -48,14 +48,20 @@ impl PowerAction {
 
     /// The double-check question. `when`: "right now", "in 30 minutes", "at 23:00".
     pub fn question(self, when: &str) -> String {
-        let deed = if self == Self::Restart { "restart" } else { "shut down" };
-        format!("Sir, please confirm: would you like me to {deed} your PC {when}?")
+        let deed = match self {
+            Self::Shutdown => "shut down your PC",
+            Self::Restart => "restart your PC",
+            Self::Sleep => "put your PC to sleep",
+            Self::Lock => "lock your PC",
+        };
+        format!("Sir, please confirm: would you like me to {deed} {when}?")
     }
 
     /// The confirmation card's main button.
     pub fn card_label(self) -> &'static str {
         match self {
             Self::Restart => "Confirm PC Restart",
+            Self::Sleep => "Confirm PC Sleep",
             _ => "Confirm PC Shutdown",
         }
     }

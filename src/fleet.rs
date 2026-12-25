@@ -105,6 +105,18 @@ pub fn command(s: &str) -> Option<Value> {
     if SELF_UPDATE.is_match(s) && !crate::os_system::is_jaios() {
         return Some(json!({ "update": true }));
     }
+    // "Is there an update for you?", "are you up to date?", "gibt es eine neue Version von dir?":
+    // he looks, and takes it only on a yes.
+    static ASKS: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"(?i)^(?:(?:hey\s+)?(?:jai|jay)[\s,]+)?(?:(?:is|are) there (?:an? |any )?(?:new(?:er)? )?(?:updates?|versions?)(?: out| available)? (?:for|of) (?:you|yourself|jai)|are you (?:still )?(?:up[ -]to[ -]date|the (?:newest|latest) version)|",
+            r"check for (?:an? |any )?(?:new )?(?:updates?|versions?) (?:for|of) (?:yourself|you|jai)|do you (?:need|have) an update|bist du (?:noch )?(?:aktuell|auf dem neuesten stand)|gibt es (?:ein(?:e|en)? )?(?:neue(?:re|res|s)? )?(?:update|version) (?:für|von) (?:dir|dich|jai))$"
+        ))
+        .expect("regex")
+    });
+    if ASKS.is_match(s) {
+        return Some(json!({ "update": "check" }));
+    }
     if let Some(c) = WAKE.captures(s) {
         let word = c.name("word").or(c.name("word2"))?.as_str().to_lowercase();
         return (!NOT_A_NAME.contains(&word.as_str())).then(|| json!({ "wake": true, "names": names_in(&word) }));
@@ -132,11 +144,12 @@ pub fn is_client(main_pc: &str) -> bool {
 /// own, which alone sends orders; nothing on his PC obeys another PC).
 pub async fn run(ctx: &ToolContext, args: &Value) -> Result<String, String> {
     let (db, main) = ctx.config.read(|c| (c.memory_db_path.clone(), c.main_pc.clone()));
+    let look = args["update"] == "check";
     if ctx.caller.guest().is_some() {
-        return Err(if args["update"] == true { "Only Sir updates me." } else { "Only Sir controls other PCs." }.into());
+        return Err(if look || args["update"] == true { "Only Sir updates me." } else { "Only Sir controls other PCs." }.into());
     }
-    if args["update"] == true {
-        return Ok(update_now().await);
+    if look || args["update"] == true {
+        return Ok(update_now(look).await);
     }
     if args["wake"] == true {
         let names: Vec<String> = serde_json::from_value(args["names"].clone()).unwrap_or_default();
@@ -423,8 +436,9 @@ fn release_of(v: &Value) -> Option<(String, String)> {
 }
 
 /// "Update yourself": the newest release on GitHub when it is newer than this version, fetched
-/// in the background and started (`update`); the answer comes at once.
-async fn update_now() -> String {
+/// in the background and started (`update`); the answer comes at once. `look`: only whether there
+/// is one, fetched on a yes.
+async fn update_now(look: bool) -> String {
     let Ok(http) = reqwest::Client::builder().timeout(Duration::from_secs(20)).build() else { return say("I cannot reach GitHub just now.", "I cannot reach GitHub just now, Sir.") };
     let release = match http.get(GITHUB_RELEASE).header("User-Agent", "JAI-client").send().await {
         Ok(r) => r.json::<Value>().await.ok().as_ref().and_then(release_of),
@@ -434,6 +448,10 @@ async fn update_now() -> String {
     let number = tag.trim_start_matches('v').to_string();
     if !newer(&tag) {
         return say(format!("{VERSION} is my newest version."), format!("I am my newest version already, Sir: {VERSION}."));
+    }
+    if look {
+        crate::hud_lines::offer("update yourself");
+        return say(format!("Version {number} is out; I am {VERSION}."), format!("Version {number} is out, Sir. Shall I fetch it?"));
     }
     // (A test, a scripted session or a dry run never puts another program in place of this one.)
     if cfg!(test) || crate::platform::in_test_session() || crate::live_self_tester::dry() {
@@ -567,6 +585,10 @@ mod tests {
             assert_eq!(command(said), Some(json!({ "update": true })), "{said}");
             let (tool, args) = crate::phrasings::route(&crate::wake::canon(said)).unwrap_or_else(|| panic!("{said}: the model"));
             assert_eq!((tool.as_str(), &args), ("other_pc", &json!({ "update": true })), "{said}");
+        }
+        for said in ["Is there an update for you?", "is there a new version of you", "are you up to date", "Bist du aktuell?", "Gibt es eine neue Version von dir?", "check for updates for yourself"] {
+            assert_eq!(command(said), Some(json!({ "update": "check" })), "{said}");
+            assert_eq!(crate::phrasings::route(&crate::wake::canon(said)), Some(("other_pc".to_string(), json!({ "update": "check" }))), "{said}");
         }
         for said in ["update", "update the page", "update my apps", "update firefox", "check for updates", "update the system", "aktualisiere die Seite", "update the system on Max's PC", "install the newest version of firefox"] {
             assert_ne!(command(said), Some(json!({ "update": true })), "{said}");

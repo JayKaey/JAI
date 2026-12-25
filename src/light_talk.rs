@@ -120,12 +120,30 @@ static ASKS: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 pub fn command(s: &str) -> Option<Value> {
+    if let Some(kind) = again(s) {
+        return Some(json!({ "kind": kind }));
+    }
     if let Some(c) = ASKS.captures(s) {
         let what = ["what", "what2", "what3"].iter().find_map(|n| c.name(n)).map_or(if c.name("fact").is_some() { "fact" } else { "joke" }, |m| m.as_str());
         let kind = if what.contains("fa") { "fact" } else if what.starts_with('r') { "riddle" } else { "joke" };
         return Some(json!({ "kind": kind }));
     }
     guess(s).map(|guess| json!({"kind": "answer", "guess": guess}))
+}
+
+/// What he told last, a joke, a fact or a riddle, and when.
+static TOLD: Mutex<Option<(&'static str, Instant)>> = Mutex::new(None);
+
+/// "Another one", "noch einer" right after a joke: one more of its kind. (Else it is the next song.)
+pub fn again(said: &str) -> Option<&'static str> {
+    static ANOTHER: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:(?:ok|okay|haha|ha|yes|good|nice|great|ja|gut|and|und)\s+)*(?:(?:(?:can|could)\s+you\s+)?(?:tell|give)\s+(?:me|us)\s+|erzähle?\s+(?:mir|uns)\s+)?",
+            r"(?:another(?:\s+one)?|one\s+more|(?:a\s+)?(?:new|better|different)\s+one|noch\s+(?:einen|einer|eins|eine|ein))$"
+        ))
+    });
+    let told = (*TOLD.lock().unwrap_or_else(|e| e.into_inner())).filter(|(_, at)| at.elapsed() < Duration::from_secs(120));
+    told.filter(|_| ANOTHER.is_match(&crate::intents::normalize_phrase(said).replace(',', ""))).map(|(kind, _)| kind)
 }
 
 /// The riddle he asked, until it is solved or a while has passed.
@@ -168,6 +186,9 @@ pub fn waits() -> bool {
 
 pub fn run(args: &Value) -> Result<String, String> {
     let kind = args["kind"].as_str().unwrap_or("joke");
+    if let Some(told) = ["joke", "fact", "riddle"].into_iter().find(|told| *told == kind) {
+        *TOLD.lock().unwrap_or_else(|e| e.into_inner()) = Some((told, Instant::now()));
+    }
     let line = match kind {
         "fact" => FACTS[next(kind, FACTS.len())].to_string(),
         "riddle" => {
@@ -246,6 +267,15 @@ mod tests {
     fn a_riddle_waits_for_its_answer() {
         let _alone = crate::kit::test_lock();
         assert!(!would_answer("a piano"), "nothing asked");
+        // One more of what he told last, and of nothing where he told nothing.
+        *TOLD.lock().unwrap() = None;
+        assert_eq!(order("Another one"), None);
+        for (first, more, kind) in [("Tell me a joke", "Another one.", "joke"), ("Tell me a fun fact", "Haha, tell me another one!", "fact"), ("Give me a riddle", "Noch eins, bitte", "riddle")] {
+            run(&order(first).unwrap()).unwrap();
+            assert_eq!(order(more), Some(json!({ "kind": kind })), "{more}");
+            assert!(again("next song").is_none() && again("another coffee").is_none());
+        }
+        (*TOLD.lock().unwrap(), *ASKED.lock().unwrap()) = (None, None);
         let ask = |i: usize| *ASKED.lock().unwrap() = Some((i, Instant::now()));
         let said = |text: &str| run(&order(text).unwrap_or_else(|| panic!("{text}: {}", crate::intents::normalize_phrase(text)))).unwrap();
         ask(0);

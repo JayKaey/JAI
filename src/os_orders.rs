@@ -285,7 +285,8 @@ async fn missing(names: &[String]) -> Vec<String> {
 
 pub async fn run(args: &Value) -> Result<String, String> {
     if !crate::os_system::is_jaios() {
-        return Err(crate::os_system::NOT_HERE.into());
+        // ("Are there updates?" on any other system: his programs'.)
+        return if args["action"] == "check" { crate::kit_pc::run(&json!({"action": "updates"})).await } else { Err(crate::os_system::NOT_HERE.into()) };
     }
     match args["action"].as_str().unwrap_or("") {
         "check" => {

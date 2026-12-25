@@ -145,11 +145,26 @@ pub const CALLED_OFF: &str = "called off: Sir carried on";
 /// callback a pointer of the wrong type, so the flag is passed directly.)
 unsafe extern "C" fn called_off_callback(data: *mut std::ffi::c_void) -> bool {
     // SAFETY: `data` is `Arc::as_ptr` of an `Arc<AtomicBool>` that outlives `WhisperState::full`.
-    let off = !data.is_null() && unsafe { &*(data as *const AtomicBool) }.load(Ordering::Relaxed);
+    let off = !data.is_null() && unsafe { &*(data as *const AtomicBool) }.load(Ordering::Relaxed) || overtaken();
     if off {
         CALLED_OFF_AT.store(crate::ears::now_ms().max(1), Ordering::Relaxed);
     }
     off
+}
+
+/// The card's engine has loaded and waits (`Models::fetch_gpu`).
+static CARD_WAITS: AtomicBool = AtomicBool::new(false);
+
+thread_local! {
+    /// This thread hears on the processor for as long as the card's engine takes to load.
+    static STANDS_IN: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Whether the clip being decoded on this thread's processor is better heard on the card, which
+/// is ready now. (The first order after a start took 28 s on a busy PC, 2026-12-24. whisper.cpp
+/// asks from the thread that called it.)
+fn overtaken() -> bool {
+    STANDS_IN.get() && CARD_WAITS.load(Ordering::Relaxed)
 }
 
 /// When a decode was last called off (`ears::now_ms`; 0: never).
@@ -310,6 +325,16 @@ impl SttEngine {
             let mut epoch = crate::vram_guard::flush_epoch();
             let mut retry_at: Option<Instant> = None;
             let (all_threads, mut calm) = (settings.threads, false);
+            // The card's engine, once it has loaded: it takes over, unless he went to sleep
+            // meanwhile.
+            let card_arrives = |models: &mut Models, engine: &mut Option<WhisperEngine>, settings: &mut Settings| {
+                if let Some((card, card_settings)) = models.arrived() {
+                    if engine.is_some() && models.wants_gpu(true) {
+                        models.in_use(&card);
+                        (*engine, *settings) = (Some(card), card_settings);
+                    }
+                }
+            };
             loop {
                 match rx.recv_timeout(Duration::from_millis(250)) {
                     Ok(job) => {
@@ -324,40 +349,43 @@ impl SttEngine {
                             engine = models.load(&mut settings);
                             crate::vram_guard::report_stt(engine.is_some());
                         }
-                        let result = match engine.as_mut() {
+                        let unwanted = || job.called_off.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
+                        let hears = |engine: &mut Option<WhisperEngine>, settings: &Settings| match engine.as_mut() {
                             // A head start that was called off while it waited is not decoded at all.
-                            _ if job.called_off.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed)) => Err(CALLED_OFF.into()),
+                            _ if unwanted() => Err(CALLED_OFF.into()),
                             // A panic inside whisper.cpp's bindings fails this clip only; the
                             // model is re-created for the next one (its state may be torn).
                             Some(e) => {
                                 // (A video's words are never urgent: only Sir's raise the thread.)
                                 let _urgent = (boost && !calm && job.subtitle.is_none()).then(crate::platform::urgent);
                                 crate::crash_guard::guard("Whisper transcription", || match job.subtitle {
-                                    Some(translate) => subtitle_pass(e, &job.pcm, translate, &settings, job.called_off.as_ref()),
+                                    Some(translate) => subtitle_pass(e, &job.pcm, translate, settings, job.called_off.as_ref()),
                                     None => match &job.careful {
-                                        Some(hint) => transcribe_carefully(e, &job.pcm, job.voiced_ms, &settings, hint),
-                                        None => transcribe(e, job.pcm, job.voiced_ms, &settings, &settings.prompt, job.called_off.as_ref()),
+                                        Some(hint) => transcribe_carefully(e, &job.pcm, job.voiced_ms, settings, hint),
+                                        None => transcribe(e, job.pcm.clone(), job.voiced_ms, settings, &settings.prompt, job.called_off.as_ref()),
                                     },
                                 })
                                 .unwrap_or_else(|| {
-                                    engine = None;
+                                    *engine = None;
                                     Err("speech recognition failed on this clip".into())
                                 })
                             }
                             None => Err("speech recognition model could not be re-loaded".into()),
                         };
+                        card_arrives(&mut models, &mut engine, &mut settings);
+                        STANDS_IN.set(models.coming.is_some());
+                        let mut result = hears(&mut engine, &settings);
+                        // The card's engine came meanwhile: it hears the clip in a fraction of the
+                        // time the processor still wants.
+                        if STANDS_IN.replace(false) && !unwanted() && matches!(&result, Err(e) if e == CALLED_OFF) {
+                            card_arrives(&mut models, &mut engine, &mut settings);
+                            result = hears(&mut engine, &settings);
+                        }
                         let _ = job.reply.send(result);
                         last_job = Instant::now();
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
-                        // The card's engine has loaded: it takes over, unless he went to sleep
-                        // meanwhile.
-                        if let Some((card, card_settings)) = models.arrived() {
-                            if engine.is_some() && models.wants_gpu(true) {
-                                models.in_use(&card);
-                                (engine, settings) = (Some(card), card_settings);
-                            }
-                        }
+                        card_arrives(&mut models, &mut engine, &mut settings);
                         match engine.as_ref().map(|e| e.gpu) {
                             // The card is no longer his: off it at once, its memory freed first.
                             Some(true) if !models.wants_gpu(true) => {
@@ -564,7 +592,9 @@ impl Models {
         let (paths, flash_attn, mut settings) = (self.gpu.clone(), self.flash_attn, settings.clone());
         let spawned = std::thread::Builder::new().name("jai-stt-card".into()).spawn(move || {
             let engine = WhisperEngine::on_card(&paths, flash_attn, &mut settings);
+            let loaded = engine.is_some();
             let _ = tx.send(engine.map(|e| (e, settings)));
+            CARD_WAITS.store(loaded, Ordering::Relaxed);
         });
         if spawned.is_ok() {
             self.coming = Some(rx);
@@ -578,6 +608,7 @@ impl Models {
             return None;
         }
         self.coming = None;
+        CARD_WAITS.store(false, Ordering::Relaxed);
         let done = got.ok().flatten();
         if done.is_none() {
             warn!("[STT] Whisper could not run on the graphics card: it hears on the CPU from now on.");
@@ -995,16 +1026,14 @@ fn run_full(
         None if s.dynamic_ctx => params.set_audio_ctx(audio_ctx_for(audio.len(), if words_over_room_db(audio) < NOISY_ROOM_DB { s.min_ctx.max(NOISY_MIN_CTX) } else { s.min_ctx })),
         None => {}
     }
-    if let Some(flag) = called_off {
-        // SAFETY: the callback only reads the flag, and the caller's `Arc` keeps it alive until
-        // `full` below has returned (the parameters do not outlive that call).
-        unsafe {
-            params.set_abort_callback(Some(called_off_callback));
-            params.set_abort_callback_user_data(Arc::as_ptr(flag) as *mut std::ffi::c_void);
-        }
+    // SAFETY: the callback only reads the flag, and the caller's `Arc` keeps it alive until
+    // `full` below has returned (the parameters do not outlive that call).
+    unsafe {
+        params.set_abort_callback(Some(called_off_callback));
+        params.set_abort_callback_user_data(called_off.map_or(std::ptr::null_mut(), |flag| Arc::as_ptr(flag) as *mut std::ffi::c_void));
     }
     let decoded = state.full(params, audio);
-    if called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    if called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) || decoded.is_err() && overtaken() {
         return Err(CALLED_OFF.into());
     }
     decoded.map_err(|e| format!("whisper failed: {e}"))?;
@@ -1060,7 +1089,7 @@ fn subtitle_pass(engine: &mut WhisperEngine, pcm: &[f32], translate: bool, s: &S
     }
     let state = &mut engine.state;
     let decoded = state.full(params, pcm);
-    if called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) {
+    if called_off.is_some_and(|flag| flag.load(Ordering::Relaxed)) || decoded.is_err() && overtaken() {
         return Err(CALLED_OFF.into());
     }
     decoded.map_err(|e| format!("whisper failed: {e}"))?;

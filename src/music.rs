@@ -268,7 +268,7 @@ async fn detect_player(preference: &str) -> Player {
         system.refresh_processes_specifics(sysinfo::ProcessesToUpdate::All, sysinfo::ProcessRefreshKind::new());
         let mut sonora = false;
         let mut spotify = false;
-        for process in system.processes().values() {
+        for (_, process) in crate::diagnostics::programs(&system) {
             let name = process.name().to_string_lossy().to_lowercase();
             sonora |= matches!(name.as_str(), "sonora" | "sonora.exe");
             spotify |= matches!(name.as_str(), "spotify" | "spotify.exe");

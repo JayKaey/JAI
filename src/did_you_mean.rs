@@ -15,7 +15,7 @@
 //! order as if he had said it (`pick`, `answer`).
 
 use crate::pattern::Regex;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
 use std::time::{Duration, Instant};
 
@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 pub const STANDS: Duration = Duration::from_secs(20);
 /// How many orders are offered at most.
 pub const MOST: usize = 3;
+/// How near in meaning an order must be to be offered (0 … 1).
+const CLOSE: f32 = 0.65;
 
 /// One of the orders offered.
 #[derive(Debug, Clone, PartialEq)]
@@ -406,13 +408,12 @@ pub fn closest(said: &str) -> Vec<Choice> {
 
 /// `closest`, each with how close it is (up to 2: all of what he said, all of its own words).
 fn ranked(said: &str) -> Vec<(f32, Choice)> {
+    // By what the sentence means ("the gesture settings" are "show my gestures"), and by its words.
+    let meant = crate::meaning::read(said).filter(|reading| !reading.is_talk()).map(|reading| reading.nearest).unwrap_or_default();
+    let mut ranked: Vec<(f32, Choice)> = meant.into_iter().filter(|n| n.near >= CLOSE).map(|n| (n.near * 2.0, Choice { label: label(&n.say), order: n.say })).collect();
     let words = telling(said);
     let all: f32 = words.iter().map(|w| weight(w)).sum();
-    if words.is_empty() || all < 1.0 {
-        return Vec::new();
-    }
-    let mut ranked: Vec<(f32, Choice)> = Vec::new();
-    for known in ORDERS.iter() {
+    for known in ORDERS.iter().filter(|_| all >= 1.0) {
         let shared: f32 = words.iter().filter(|w| known.own.contains(w) || known.other.contains(w)).map(|w| weight(w)).sum();
         let of_its_own = known.nouns.iter().filter(|w| words.contains(w)).count() as f32 / known.nouns.len().max(1) as f32;
         let of_his = shared / all;
@@ -425,6 +426,8 @@ fn ranked(said: &str) -> Vec<(f32, Choice)> {
         ranked.push((of_his + of_its_own, Choice { label: label(&order), order }));
     }
     ranked.sort_by(|a, b| b.0.total_cmp(&a.0));
+    let mut seen = HashSet::new();
+    ranked.retain(|(_, choice)| seen.insert(crate::ear::words(&choice.order)));
     let best = ranked.first().map_or(0.0, |(score, _)| *score);
     ranked.into_iter().filter(|(score, _)| *score >= best - 0.6).take(MOST).collect()
 }

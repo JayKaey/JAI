@@ -2,7 +2,7 @@
 //! of guesses:
 //! * DuckDuckGo (HTML endpoint, falling back to Lite when the first serves a bot check): the
 //!   top five results (title, URL, snippet), parsed with `scraper`;
-//! * Wikipedia: REST summary of the topic, or of the best hit of the search API;
+//! * Wikipedia (`wikipedia.rs`): what its best articles say to the question;
 //! * wttr.in for weather questions (live observation + today/tomorrow);
 //! * the deep reader (`read_webpage`): the top relevant result is fetched, stripped of scripts,
 //!   styles, navigation and footers, and up to 4,500 characters of article text are appended.
@@ -85,6 +85,69 @@ impl Recent {
 static SEARCHED: Recent = Recent::new();
 static PAGES: Recent = Recent::new();
 
+/// What Wikipedia tells about the question he is answering, for the one search that asks for it
+/// next: (question, lines).
+static AHEAD: std::sync::Mutex<Option<(String, String)>> = std::sync::Mutex::new(None);
+
+/// What Wikipedia has for a question of common knowledge (`known_fact`).
+pub enum Known {
+    Nothing,
+    /// Sentences that help, for the search he then makes.
+    Lines,
+    /// The answer itself, in one sentence.
+    Told(String),
+}
+
+/// What Wikipedia tells about a question of common knowledge (`fact_asked`): the answer, or lines
+/// kept for the search he then makes, where they surely tell it or help all the same
+/// (`wikipedia::lines_help`). Asked ahead while Sir is still being heard out, and never waited for
+/// longer than a moment.
+pub async fn known_fact(question: &str) -> Known {
+    const WAITS: Duration = Duration::from_millis(1500);
+    static TOLD: Recent = Recent::new();
+    static SAID: Recent = Recent::new();
+    static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+    let _one = ONE.lock().await;
+    let key = question.to_lowercase();
+    let told = match TOLD.get(&key) {
+        Some(told) if told.is_empty() => return Known::Nothing,
+        Some(told) => told,
+        // (The turn after the look-ahead does not wait for it a second time; a later one asks anew.)
+        None if crate::wikipedia::silent() => return Known::Nothing,
+        None => {
+            let Ok(found) = tokio::time::timeout(WAITS, crate::wikipedia::answers(question)).await else {
+                crate::wikipedia::too_late();
+                return Known::Nothing;
+            };
+            let Some(found) = found else {
+                // (It has nothing on that, or did not answer.)
+                if !crate::wikipedia::silent() {
+                    TOLD.put(&key, "");
+                }
+                return Known::Nothing;
+            };
+            info!("[TOOL] Wikipedia on '{question}': {}", if found.line.is_some() { "told" } else if found.sure { "known" } else { "not surely" });
+            // (What is news as well has the search engines, where it does not surely tell it.)
+            if !found.sure && (!crate::wikipedia::lines_help(question) || crate::intents::live_info_query(question).is_some()) {
+                TOLD.put(&key, "");
+                return Known::Nothing;
+            }
+            if let Some(line) = &found.line {
+                SAID.put(&key, line);
+            }
+            let told = format!("Wikipedia: {}", found.text);
+            TOLD.put(&key, &told);
+            told
+        }
+    };
+    if let Some(line) = SAID.get(&key) {
+        note_sources(&told);
+        return Known::Told(line);
+    }
+    *AHEAD.lock().unwrap_or_else(|e| e.into_inner()) = Some((key, told));
+    Known::Lines
+}
+
 pub async fn search(query: &str) -> Result<String, String> {
     let _searching = SEARCHING.engage();
     let query = query
@@ -95,7 +158,8 @@ pub async fn search(query: &str) -> Result<String, String> {
         return Err("The search query is empty.".into());
     }
     let key = query.to_lowercase();
-    if let Some(kept) = SEARCHED.get(&key) {
+    let ahead = AHEAD.lock().unwrap_or_else(|e| e.into_inner()).take_if(|(asked, _)| *asked == key).map(|(_, told)| told);
+    if let Some(kept) = ahead.or_else(|| SEARCHED.get(&key)) {
         info!("[TOOL] Web search: '{query}' (read in the last 15 minutes)");
         note_sources(&kept);
         return Ok(kept);
@@ -111,11 +175,20 @@ pub async fn search(query: &str) -> Result<String, String> {
         if wants_weather {
             None
         } else {
-            wikipedia_summary(query).await
+            crate::wikipedia::answers(query).await
         }
     };
     // Two engines at once, their results taken in turn (one blocked or thin leaves the other).
-    let (wiki, ddg, bing, weather) = tokio::join!(wiki_lookup, duckduckgo(&asked), bing(&asked), weather(query));
+    // Where Wikipedia tells a fact that was asked, nobody waits for them.
+    let engines = async { tokio::join!(duckduckgo(&asked), bing(&asked), weather(query)) };
+    tokio::pin!(wiki_lookup, engines);
+    let (wiki, (ddg, bing, weather)) = tokio::select! {
+        wiki = &mut wiki_lookup => match wiki {
+            Some(found) if found.sure && crate::intents::fact_asked(query).is_some() => (Some(found.text), (Ok(Vec::new()), Ok(Vec::new()), None)),
+            wiki => (wiki.map(|found| found.text), engines.await),
+        },
+        engines = &mut engines => (wiki_lookup.await.map(|found| found.text), engines),
+    };
     let results = interleave(
         on_topic(
             &asked,
@@ -479,100 +552,6 @@ pub fn extract_readable(html: &str, max_chars: usize) -> Page {
     Page { title, text }
 }
 
-// ------------------------------------------------------------------------- Wikipedia ----
-
-/// Wikipedia answers programs that say what they are, and sends one that calls itself a browser
-/// away (429).
-const HONEST: &str = "JAI/3 desktop assistant";
-
-async fn wikipedia_summary(query: &str) -> Option<String> {
-    let lower = query.to_lowercase();
-    let mut topic = lower.as_str();
-    for prefix in [
-        "who is ", "who was ", "what is ", "what was ", "what are ", "tell me about ", "wer ist ",
-        "wer war ", "was ist ", "was war ", "was sind ", "erzähl mir von ", "erzähle mir über ",
-        "erkläre mir ", "erkläre ", "search for ", "suche nach ", "search ", "suche ",
-    ] {
-        if let Some(rest) = topic.strip_prefix(prefix) {
-            topic = rest.trim();
-        }
-    }
-    let topic = topic.trim_matches(|c: char| !c.is_alphanumeric()).trim();
-    if topic.is_empty() || topic.split_whitespace().count() > 8 {
-        return None;
-    }
-    // ("Who was …" is English, whatever "was" is in German.)
-    let german = lower.chars().any(|c| matches!(c, 'ä' | 'ö' | 'ü' | 'ß'))
-        || ["wer ", "was ist ", "was war ", "was sind ", "wie "].iter().any(|w| lower.starts_with(w))
-        || crate::brain::looks_german(&lower);
-    let langs = if german { ["de", "en"] } else { ["en", "de"] };
-
-    if topic.split_whitespace().count() <= 5 {
-        let title: String = topic
-            .split_whitespace()
-            .map(|w| {
-                let mut c = w.chars();
-                c.next().map(|f| f.to_uppercase().collect::<String>() + c.as_str()).unwrap_or_default()
-            })
-            .collect::<Vec<_>>()
-            .join("_")
-            .replace(['?', '#', '/', '%'], "");
-        for lang in langs {
-            if let Some(summary) = rest_summary(lang, &title).await {
-                return Some(summary);
-            }
-        }
-    }
-    // Not a page title: ask the search API for the best article.
-    for lang in langs {
-        let Ok(resp) = HTTP
-            .get(format!("https://{lang}.wikipedia.org/w/api.php"))
-            .header(reqwest::header::USER_AGENT, HONEST)
-            .query(&[("action", "query"), ("list", "search"), ("srsearch", topic), ("srlimit", "4"), ("format", "json"), ("utf8", "1")])
-            .send()
-            .await
-        else {
-            continue;
-        };
-        let Ok(json) = resp.json::<Value>().await else { continue };
-        let titles: Vec<&str> = json["query"]["search"].as_array().into_iter().flatten().filter_map(|found| found["title"].as_str()).collect();
-        if let Some(title) = meant(topic, &titles) {
-            if let Some(summary) = rest_summary(lang, &title.replace(' ', "_")).await {
-                return Some(summary);
-            }
-        }
-    }
-    None
-}
-
-/// The article a question is about: the first one whose title stands in it word for word ("how
-/// tall is the Eiffel Tower" finds Gustave Eiffel first), or else the first. (A single word
-/// further down is no name: "who invented the light bulb" finds Light as well.)
-fn meant<'a>(question: &str, titles: &[&'a str]) -> Option<&'a str> {
-    let words = |text: &str| text.to_lowercase().split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).map(String::from).collect::<Vec<_>>();
-    let asked = words(question);
-    titles.iter().find(|title| words(title).len() > 1 && words(title).iter().all(|word| asked.contains(word))).or(titles.first()).copied()
-}
-
-async fn rest_summary(lang: &str, title: &str) -> Option<String> {
-    let mut url = reqwest::Url::parse(&format!("https://{lang}.wikipedia.org/api/rest_v1/page/summary/")).ok()?;
-    url.path_segments_mut().ok()?.pop_if_empty().push(title);
-    let resp = HTTP.get(url).header(reqwest::header::USER_AGENT, HONEST).header("Accept", "application/json").send().await.ok()?;
-    if !resp.status().is_success() {
-        return None;
-    }
-    let json = resp.json::<Value>().await.ok()?;
-    if json.get("type").and_then(Value::as_str) == Some("disambiguation") {
-        return None;
-    }
-    let extract = json.get("extract").and_then(Value::as_str)?;
-    if extract.len() <= 40 {
-        return None;
-    }
-    let name = json.get("title").and_then(Value::as_str).unwrap_or(title);
-    Some(format!("{name}: {}", truncate(extract, 1100)))
-}
-
 // ------------------------------------------------------------------------ DuckDuckGo ----
 
 pub(crate) async fn duckduckgo(query: &str) -> Result<Vec<SearchResult>, String> {
@@ -865,14 +844,6 @@ pub fn whole_sentences(snippet: &str) -> String {
     }
 }
 
-fn truncate(s: &str, max: usize) -> String {
-    if s.chars().count() <= max {
-        s.to_string()
-    } else {
-        whole_sentences(&s.chars().take(max).collect::<String>())
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -883,18 +854,9 @@ mod tests {
     async fn what_the_web_says() {
         for ask in std::env::var("JAI_ASK").expect("JAI_ASK").split('|') {
             let begun = std::time::Instant::now();
-            let (wiki, ddg, bing) = (wikipedia_summary(ask).await, duckduckgo(ask).await, bing(ask).await);
+            let (wiki, ddg, bing) = (crate::wikipedia::answers(ask).await, duckduckgo(ask).await, bing(ask).await);
             println!("* {ask}: {} ms\n  wiki {wiki:?}\n  ddg {:?}\n  bing {:?}", begun.elapsed().as_millis(), ddg.map(|r| on_topic(ask, r)), bing.map(|r| on_topic(ask, r)));
         }
-    }
-
-    #[test]
-    fn a_question_is_about_the_article_it_names() {
-        assert_eq!(meant("how tall is the eiffel tower", &["Gustave Eiffel", "Eiffel Tower", "Tower"]), Some("Eiffel Tower"));
-        assert_eq!(meant("who won the last football world cup", &["FIFA World Cup", "2026 FIFA World Cup knockout stage"]), Some("FIFA World Cup"));
-        assert_eq!(meant("wie hoch ist der kölner dom?", &["Kölner Dom"]), Some("Kölner Dom"));
-        assert_eq!(meant("who invented the light bulb", &["Incandescent light bulb", "Light"]), Some("Incandescent light bulb"));
-        assert_eq!(meant("anything", &[]), None);
     }
 
     #[test]

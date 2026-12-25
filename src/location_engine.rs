@@ -737,6 +737,73 @@ pub fn minutes_text(secs: f64) -> String {
     }
 }
 
+/// A place he names: his school, his home, or what the map finds (the one near `near` first).
+async fn named_place(tools: &ToolContext, said: &str, near: (f64, f64)) -> Result<(f64, f64, String), String> {
+    let cfg = tools.config.read(|c| c.location.clone());
+    let named = said.to_lowercase();
+    if (crate::earth::is_school(said) || matches!(named.as_str(), "school" | "schule")) && cfg.school_lat.is_some() {
+        Ok((cfg.school_lat.unwrap_or(0.0), cfg.school_lon.unwrap_or(0.0), if cfg.school_label.is_empty() { "school".into() } else { cfg.school_label }))
+    } else if named == "work" {
+        Err("Nobody has told me where you work yet, Sir.".into())
+    } else if crate::earth::is_home(said) || matches!(named.as_str(), "nach hause" | "hause") {
+        cfg.home_lat.zip(cfg.home_lon).map(|(lat, lon)| (lat, lon, "home".into())).ok_or_else(|| "I don't know your home address yet, Sir.".into())
+    } else {
+        tools.stark.location.geocode(said, Some(near)).await
+    }
+}
+
+/// "How long does it take to drive from Berlin to Munich?", as the route tool's arguments.
+/// (Without the word "drive" it is the globe's: the way through the air.)
+pub fn drive_asked(text: &str) -> Option<Value> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(concat!(
+            r"^(?:(?:and|so|und) )?(?:how (?:long|far) (?:is (?:the|a) (?:drive|car ride|car trip)|(?:does|would|will) it take (?:(?:me|us|you|one) )?to (?:drive|get by car)|do (?:i|we|you) (?:(?:need|have) to )?drive)",
+            r"|(?:whats|what is) the driving (?:time|distance)|wie (?:lange|weit) (?:fährt man|fahre ich|fahren wir|dauert (?:die|eine) (?:auto)?fahrt|ist die fahrt|braucht man mit dem auto)(?: mit dem auto)?)",
+            r" (?:(?:from|von|between) (.+?) )?(?:to|nach|bis|zur|and|und) (.+?)(?: (?:from|von) (.+?))?(?: (?:by car|with the car|mit dem auto|today|tonight|tomorrow|now|heute|morgen|jetzt))*$"
+        ))
+        .expect("a question about a drive")
+    });
+    let s = crate::intents::normalize_phrase(text);
+    let c = ASKED.captures(&s)?;
+    let from = c.get(1).or(c.get(3)).map(|m| m.as_str()).filter(|from| !crate::earth::means_me(from) && *from != "my place");
+    // (Where he works nobody has told him, and that is what he says.)
+    let to = match &c[2] {
+        "hause" => "home",
+        "work" | "my work" | "the office" | "my office" | "arbeit" | "die arbeit" => return Some(json!({ "drive_to": "work" })),
+        to => to,
+    };
+    // (The way to school is the commute's.)
+    if crate::earth::is_school(to) || matches!(to, "school" | "schule") || crate::intents::not_a_place(to) || from.is_some_and(crate::intents::not_a_place) {
+        return None;
+    }
+    let mut args = json!({ "drive_to": crate::intents::spoken_place(text, to) });
+    if let Some(from) = from {
+        args["from"] = json!(crate::intents::spoken_place(text, from));
+    }
+    Some(args)
+}
+
+/// How long the drive takes and how far it is, in one sentence.
+async fn drive(tools: &ToolContext, from: Option<&str>, to: &str) -> Result<String, String> {
+    let engine = &tools.stark.location;
+    // (Two towns he names need no place of his own.)
+    let here = match from {
+        Some(from) if crate::earth::is_home(from) || crate::earth::is_school(from) => named_place(tools, from, (0., 0.)).await.map(|at| (at.0, at.1))?,
+        Some(from) => engine.geocode(from, None).await.map(|at| (at.0, at.1))?,
+        None => engine.current(tools).await.map(|fix| (fix.lat, fix.lon))?,
+    };
+    let target = named_place(tools, to, here).await?;
+    let (secs, metres) = driving(engine.http(), here, (target.0, target.1)).await.ok_or("I can't reach the route planner just now, Sir.")?;
+    Ok(drive_told(from, to, secs, metres))
+}
+
+fn drive_told(from: Option<&str>, to: &str, secs: f64, metres: f64) -> String {
+    let step = if secs > 5400. { 300. } else { 60. };
+    let time = crate::reminders::spoken_duration(((secs / step).round().max(1.) * step) as i64);
+    let far = if metres < 10_000. { format!("{:.1}", metres / 1000.) } else { format!("{:.0}", metres / 1000.) };
+    format!("About {time} without traffic, Sir: {far} kilometres{} to {to}.", from.map(|from| format!(" from {from}")).unwrap_or_default())
+}
+
 async fn nearby(tools: &ToolContext, query: &str, radius: f64) -> Result<String, String> {
     let engine = &tools.stark.location;
     let fix = engine.current(tools).await?;
@@ -762,16 +829,7 @@ async fn nearby(tools: &ToolContext, query: &str, radius: f64) -> Result<String,
     }
     // "How far is it to Freiburg?", "route to school".
     if let Some(c) = ROUTE.captures(q) {
-        let dest = c[1].trim().trim_end_matches('?').to_string();
-        let cfg = tools.config.read(|c| c.location.clone());
-        let named = dest.to_lowercase();
-        let target = if (crate::earth::is_school(&dest) || matches!(named.as_str(), "school" | "schule")) && cfg.school_lat.is_some() {
-            (cfg.school_lat.unwrap_or(0.0), cfg.school_lon.unwrap_or(0.0), if cfg.school_label.is_empty() { "school".into() } else { cfg.school_label.clone() })
-        } else if (crate::earth::is_home(&dest) || named == "nach hause") && cfg.home_lat.is_some() {
-            (cfg.home_lat.unwrap_or(0.0), cfg.home_lon.unwrap_or(0.0), "home".into())
-        } else {
-            engine.geocode(&dest, Some((fix.lat, fix.lon))).await?
-        };
+        let target = named_place(tools, c[1].trim().trim_end_matches('?'), (fix.lat, fix.lon)).await?;
         let crow = haversine_m(fix.lat, fix.lon, target.0, target.1);
         let drive = driving(engine.http(), (fix.lat, fix.lon), (target.0, target.1)).await;
         let mut text = format!("{} is {} away as the crow flies, to the {}.", target.2, spoken_distance(crow), bearing(fix.lat, fix.lon, target.0, target.1));
@@ -1150,8 +1208,10 @@ pub fn tool_definitions() -> Vec<Value> {
             "description": "Around Sir's live position: 'where am I' (street address), nearby places (petrol stations, restaurants, supermarkets, pharmacies, cafés … or any name) within radius_meters, or distance and driving time to a destination ('how far is it to Freiburg', 'route to school').",
             "parameters": {"type": "object", "properties": {
                 "query": {"type": "string"},
-                "radius_meters": {"type": "integer"}
-            }, "required": ["query"]}
+                "radius_meters": {"type": "integer"},
+                "drive_to": {"type": "string", "description": "How long the drive to this place takes, instead of a query"},
+                "from": {"type": "string", "description": "With drive_to: the place the drive starts (default: where he is)"}
+            }, "required": []}
         }}),
         json!({"type": "function", "function": {
             "name": "manage_location_settings",
@@ -1200,6 +1260,9 @@ pub async fn run_tool(tools: &ToolContext, name: &str, args: &Value) -> Result<S
             Ok(report.text)
         }
         "find_nearby_places_or_route" => {
+            if let Some(to) = str_arg(args, &["drive_to"]) {
+                return drive(tools, str_arg(args, &["from"]), to).await;
+            }
             let query = str_arg(args, &["query", "place", "destination"]).unwrap_or("where am i");
             let radius = args.get("radius_meters").and_then(|v| v.as_f64().or_else(|| v.as_str()?.parse().ok())).unwrap_or(3000.0);
             nearby(tools, query, radius).await
@@ -1494,6 +1557,29 @@ mod tests {
         assert!(saturday == "tomorrow" || saturday.parse::<NaiveDate>().is_ok_and(|d| d.weekday() == chrono::Weekday::Sat && d > today && d <= today + ChronoDuration::days(7)), "{saturday}");
         assert_eq!(upfront("What's the weather in Berlin?"), None, "a named city goes to the web search");
         assert_eq!(upfront("Where is the nearest gas station?").map(|t| t.0), Some("find_nearby_places_or_route"));
+        for (said, from, to) in [
+            ("How long does it take to drive from Berlin to Munich?", Some("Berlin"), "Munich"),
+            ("How long is the drive to Hamburg?", None, "Hamburg"),
+            ("How long would it take me to drive to Hamburg?", None, "Hamburg"),
+            ("What's the driving time between Paris and Rome?", Some("Paris"), "Rome"),
+            ("Wie lange fährt man von Hamburg nach Berlin?", Some("Hamburg"), "Berlin"),
+            ("Wie lange fährt man mit dem Auto nach Berlin?", None, "Berlin"),
+            ("How long does it take to drive to Berlin from Hamburg?", Some("Hamburg"), "Berlin"),
+            ("How long does it take to drive to Berlin tomorrow?", None, "Berlin"),
+            ("How long does it take to drive to Hamburg from here?", None, "Hamburg"),
+            ("How long does it take to drive from home to Munich?", Some("home"), "Munich"),
+            ("Wie lange fahre ich nach Hause?", None, "home"),
+            ("How long does it take to drive to work?", None, "work"),
+            ("Wie lange fahre ich zur Arbeit?", None, "work"),
+        ] {
+            let args = drive_asked(said).unwrap_or_default();
+            assert_eq!((args["from"].as_str(), args["drive_to"].as_str()), (from, Some(to)), "{said}");
+        }
+        for other in ["How long does it take to boil an egg?", "How far is Paris?", "How long does it take to drive to school?", "Wie lange fahre ich zur Schule?", "How long do I have to drive?", "How long does it take to fly from London to New York?"] {
+            assert_eq!(drive_asked(other), None, "{other}");
+        }
+        assert_eq!(drive_told(Some("Berlin"), "Munich", 20_930., 584_730.), "About 5 hours and 50 minutes without traffic, Sir: 585 kilometres from Berlin to Munich.");
+        assert_eq!(drive_told(None, "Hamburg", 1_490., 8_430.), "About 25 minutes without traffic, Sir: 8.4 kilometres to Hamburg.");
         assert_eq!(upfront("Open Spotify"), None);
         assert_eq!(upfront("What's my CPU temperature?"), None);
         assert_eq!(upfront("How far is the moon?"), None);

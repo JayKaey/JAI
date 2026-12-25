@@ -179,7 +179,7 @@ pub fn format_number(v: f64) -> String {
 
 /// Whisper may write the same quantity as "23", "twenty three" or "twenty-three", a large one as
 /// "5 million" or "two hundred and fifty".
-fn as_digits(s: &str) -> String {
+pub(crate) fn as_digits(s: &str) -> String {
     fn number(word: &str) -> Option<f64> {
         Some(match word {
             "zero" | "null" => 0.,
@@ -261,13 +261,13 @@ fn as_digits(s: &str) -> String {
 }
 
 /// Whether a sum is asked in German, where "1.250" is a thousand and "3,125" a little over three.
-fn in_german(text: &str) -> bool {
+pub(crate) fn in_german(text: &str) -> bool {
     crate::phonemizer::sentence_is_german(text)
         || text.to_lowercase().split_whitespace().any(|w| matches!(w, "prozent" | "mal" | "geteilt" | "durch" | "weniger" | "hoch" | "wurzel" | "wieviel"))
 }
 
 /// Thousands without their separators, fractions with a point.
-fn fix_commas(s: &str, german: bool) -> String {
+pub(crate) fn fix_commas(s: &str, german: bool) -> String {
     static COMMAS: LazyLock<Regex> = LazyLock::new(|| re(r"\b[1-9]\d{0,2}(?:,\d{3})+\b"));
     static POINTS: LazyLock<Regex> = LazyLock::new(|| re(r"\b[1-9]\d{0,2}(?:\.\d{3})+\b"));
     static DECIMAL: LazyLock<Regex> = LazyLock::new(|| re(r"(\d),(\d)"));
@@ -288,7 +288,9 @@ fn to_expression(text: &str, german: bool) -> String {
     ] {
         s = s.replace(from, to);
     }
-    as_digits(&s.replace(['?', '!', ','], " "))
+    // ("2 to the 10th".)
+    static NTH: LazyLock<Regex> = LazyLock::new(|| re(r"\bto the (\d+)(?:st|nd|rd|th)(?: power)?\b"));
+    as_digits(&NTH.replace_all(&s, "^ $1").replace(['?', '!', ','], " "))
 }
 
 static ASK_MATH: LazyLock<Regex> = LazyLock::new(|| {
@@ -371,6 +373,8 @@ const UNITS: &[Unit] = &[
     Unit { names: &["gal", "gallon", "gallons", "us gallon", "us gallons"], display: "US gallons", dim: Dim::Volume, factor: 3.785_411_784 },
     Unit { names: &["pint", "pints", "uk pint", "uk pints"], display: "pints", dim: Dim::Volume, factor: 0.568_261_25 },
     Unit { names: &["cup", "cups", "tasse", "tassen"], display: "cups", dim: Dim::Volume, factor: 0.236_588 },
+    Unit { names: &["tsp", "teaspoon", "teaspoons", "teelöffel"], display: "teaspoons", dim: Dim::Volume, factor: 0.005 },
+    Unit { names: &["tbsp", "tablespoon", "tablespoons", "esslöffel"], display: "tablespoons", dim: Dim::Volume, factor: 0.015 },
     Unit { names: &["fl oz", "fluid ounce", "fluid ounces"], display: "fluid ounces", dim: Dim::Volume, factor: 0.029_573_53 },
     Unit { names: &["s", "sec", "second", "seconds", "sekunde", "sekunden"], display: "seconds", dim: Dim::Time, factor: 1.0 },
     Unit { names: &["min", "minute", "minutes", "minuten"], display: "minutes", dim: Dim::Time, factor: 60.0 },
@@ -443,7 +447,7 @@ pub fn convert(value: f64, from: &str, to: &str) -> Result<(f64, &'static str, &
 }
 
 static CONVERT: LazyLock<Regex> = LazyLock::new(|| {
-    re(r"^(?:jai\s*,?\s*)?(?:(?:please\s+)?(?:convert|change|turn|rechne|umrechnen|wandle)\s+|what(?:'s| is)\s+|whats\s+|how much is\s+|wie ?viel (?:sind|ist)\s+|was sind\s+)?(-?[\d.,]+)\s*([a-zäöüß°²/ €£$]{1,24}?)\s+(?:to|in|into|as|nach|zu)\s+([a-zäöüß°²/ €£$]{1,24}?)(?:\s+(?:um|umrechnen|please|bitte))?[?.!]*$")
+    re(r"^(?:jai\s*,?\s*)?(?:(?:please\s+)?(?:convert|change|turn|rechne|umrechnen|wandle)\s+|what(?:'s| is)\s+|whats\s+|how (?:much|long|far|heavy|big) (?:is|are)\s+|wie ?(?:viel|lang|schwer|weit) (?:sind|ist)\s+|was (?:sind|ist)\s+)?(-?[\d.,]+|an?\b|eine?\b)\s*([a-zäöüß°²/ €£$]{1,24}?)\s+(?:to|in|into|as|nach|zu)\s+([a-zäöüß°²/ €£$]{1,24}?)(?:\s+(?:um|umrechnen|please|bitte))?[?.!]*$")
 });
 static HOW_MANY: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:jai\s*,?\s*)?(?:how many|wie ?viele?)\s+([a-zäöüß°²/ €£$]{1,24}?)\s+(?:are (?:there )?in|is in|are|is|in|sind in|sind|ist|hat|haben)\s+(?:an?\s+|ein(?:e[rm]?)?\s+)?(-?[\d.,]*)\s*([a-zäöüß°²/ €£$]{1,24}?)[?.!]*$")
@@ -454,7 +458,7 @@ pub fn answer_conversion(text: &str) -> Option<String> {
     let lower = text.trim().to_lowercase();
     let lower = as_digits(&fix_commas(&lower, in_german(&lower)));
     let (value, from, to) = if let Some(c) = CONVERT.captures(&lower) {
-        (c[1].parse::<f64>().ok()?, c[2].trim().to_string(), c[3].trim().to_string())
+        (if c[1].starts_with(char::is_alphabetic) { 1.0 } else { c[1].parse::<f64>().ok()? }, c[2].trim().to_string(), c[3].trim().to_string())
     } else {
         let c = HOW_MANY.captures(&lower)?;
         let v = if c[2].is_empty() { 1.0 } else { c[2].parse::<f64>().ok()? };
@@ -558,16 +562,12 @@ fn money(value: f64, from: &str, to: &str, today: chrono::NaiveDate) -> Option<S
 
 // ---------------------------------------------------------------------------- dates ----
 
-const MONTHS: [(&str, u32); 26] = [
+pub(crate) const MONTHS: [(&str, u32); 27] = [
     ("january", 1), ("february", 2), ("march", 3), ("april", 4), ("may", 5), ("june", 6), ("july", 7), ("august", 8), ("september", 9), ("october", 10),
     ("november", 11), ("december", 12), ("januar", 1), ("februar", 2), ("märz", 3), ("maerz", 3), ("mai", 5), ("juni", 6), ("juli", 7), ("oktober", 10),
-    ("dezember", 12), ("jan", 1), ("feb", 2), ("aug", 8), ("sept", 9), ("dec", 12),
+    ("dezember", 12), ("jänner", 1), ("jan", 1), ("feb", 2), ("aug", 8), ("sept", 9), ("dec", 12),
 ];
 /// Days everybody calls by name: (name, month, day).
-const NAMED_DAYS: [(&str, u32, u32); 12] = [
-    ("christmas eve", 12, 24), ("christmas day", 12, 25), ("christmas", 12, 25), ("new years eve", 12, 31), ("new years day", 1, 1), ("new year", 1, 1), ("halloween", 10, 31),
-    ("valentines day", 2, 14), ("heiligabend", 12, 24), ("weihnachten", 12, 25), ("silvester", 12, 31), ("neujahr", 1, 1),
-];
 
 /// "the 3rd of March", "the 10th of April 2027".
 pub(crate) fn spoken_date(date: chrono::NaiveDate, today: chrono::NaiveDate) -> String {
@@ -616,8 +616,9 @@ pub(crate) fn parse_date(phrase: &str, today: chrono::NaiveDate, after: Option<c
             }
         }
     };
-    if let Some((_, month, day)) = NAMED_DAYS.iter().find(|(name, _, _)| s == *name) {
-        return place(*month, *day, None);
+    if crate::sums::feast(s, today.year()).is_some() {
+        let floor = after.unwrap_or(NaiveDate::MIN);
+        return (today.year()..=today.year().max(floor.year()) + 1).filter_map(|year| crate::sums::feast(s, year)).map(|(_, date)| date).find(|date| *date >= floor).map(|date| (date, false));
     }
     static ISO: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d{4})-(\d{1,2})-(\d{1,2})$"));
     static DOTTED: LazyLock<Regex> = LazyLock::new(|| re(r"^(\d{1,2})\.\s?(\d{1,2})\.?\s?(\d{4})?$"));
@@ -712,7 +713,7 @@ pub fn answer_dates(text: &str, today: chrono::NaiveDate) -> Option<String> {
     let c = WEEKDAY.captures(&lower)?;
     let phrase = c.get(1).or(c.get(2))?.as_str();
     // ("What day is it today" is the date's own question.)
-    if !ordinal_digits(phrase).chars().any(|ch| ch.is_ascii_digit()) && !NAMED_DAYS.iter().any(|(name, _, _)| phrase.replace('\'', "").contains(name)) && !matches!(phrase.trim(), "tomorrow" | "morgen" | "yesterday" | "gestern") {
+    if !ordinal_digits(phrase).chars().any(|ch| ch.is_ascii_digit()) && crate::sums::feast(phrase.trim().trim_end_matches(" this year").trim_end_matches(" dieses jahr"), today.year()).is_none() && !matches!(phrase.trim(), "tomorrow" | "morgen" | "yesterday" | "gestern") {
         return None;
     }
     let (date, _) = parse_date(phrase, today, None)?;
@@ -744,7 +745,7 @@ fn plain_question(text: &str) -> String {
         re(r"(?i)^(?:(?:hey|so|ok|okay|and|well|now|jai|sir|quick (?:one|question)|please|(?:can|could|would) you(?: please| quickly)?|kannst du(?: mir)?(?: bitte| mal)*|tell me|sag mir|sagen|und|also)[\s,:]+)+")
     });
     static TAIL: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)(?:[\s,]+(?:again|for me|please|roughly|real quick|quickly|nochmal|bitte))+\s*[?.!]*$"));
-    static WHAT_X_IS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|was)\s+(-?\d.*?)\s+(?:is|are|equals|ist|sind|ergibt)(\s+in\s+.+?)?\s*[?.!]*$"));
+    static WHAT_X_IS: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:what|was)\s+((?:-?\d|half |double |twice |triple |(?:an?|the) \w+ of -?\d|(?:die |das |ein )?(?:hälfte|doppelte|dreifache|drittel|viertel) ).*?)\s+(?:is|are|equals|ist|sind|ergibt)(\s+in\s+.+?)?\s*[?.!]*$"));
     let plain = TAIL.replace(&LEAD.replace(text.trim(), ""), "").into_owned();
     WHAT_X_IS.replace(&plain, "what is $1$2").into_owned()
 }
@@ -754,7 +755,8 @@ fn plain_question(text: &str) -> String {
 pub fn try_answer(text: &str) -> Option<String> {
     let plain = plain_question(text);
     let text = plain.as_str();
-    if let Some(line) = answer_dates(text, chrono::Local::now().date_naive()) {
+    let today = chrono::Local::now().date_naive();
+    if let Some(line) = answer_dates(text, today).or_else(|| crate::sums::answer(text, today)) {
         return Some(line);
     }
     if let Some(line) = answer_conversion(text) {
@@ -987,6 +989,17 @@ mod tests {
         ] {
             assert_eq!(try_answer(said).as_deref(), Some(want), "{said}");
         }
+        for (said, want) in [
+            ("Convert a mile to kilometers.", "1 mile is 1.609 kilometres, Sir."),
+            ("How long is 90 minutes in hours?", "90 minutes is 1.5 hours, Sir."),
+            ("How many teaspoons are in a tablespoon?", "1 tablespoon is 3 teaspoons, Sir."),
+            ("What is 2 to the 10th?", "2 to the power of 10 is 1024, Sir."),
+            ("Can you tell me what half of 250 is?", "Half of 250 is 125, Sir."),
+            ("Was die Hälfte von 90 ist?", "Half of 90 is 45, Sir."),
+        ] {
+            assert_eq!(try_answer(said).as_deref(), Some(want), "{said}");
+        }
+        assert!(try_answer("What is a mile in the sky?").is_none() && try_answer("How long is a film in minutes?").is_none());
         assert!(try_answer("What is the meaning of life?").is_none());
         assert!(try_answer("What's the weather in Berlin").is_none());
         assert!(try_answer("Open Spotify").is_none());

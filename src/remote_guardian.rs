@@ -73,7 +73,7 @@ pub fn start(app: Jai, shutdown: CancellationToken) {
             system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new().with_cpu().with_memory());
             let mut running = HashMap::new();
             let mut rows = Vec::new();
-            for (pid, process) in system.processes() {
+            for (pid, process) in crate::diagnostics::programs(&system) {
                 let name = process.name().to_string_lossy().to_string();
                 let plain = name.to_lowercase().trim_end_matches(".exe").to_string();
                 if matches!(plain.as_str(), "cargo" | "rustc" | "python" | "python3" | "ffmpeg" | "curl" | "wget" | "robocopy" | "node") {

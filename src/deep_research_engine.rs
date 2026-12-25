@@ -983,7 +983,7 @@ pub struct Candidate {
     pub confidence: f32,
 }
 
-const STOPWORDS: [&str; 64] = [
+pub const STOPWORDS: [&str; 64] = [
     "the", "and", "for", "with", "that", "this", "from", "are", "was", "were", "been", "have", "has", "had", "into", "than", "then", "they", "their",
     "them", "which", "while", "will", "would", "could", "should", "about", "also", "more", "most", "such", "some", "what", "when", "where", "there",
     "these", "those", "only", "other", "over", "under", "between", "after", "before", "because", "each", "many", "much", "very", "your", "you",
@@ -1001,7 +1001,9 @@ pub fn terms(text: &str) -> Vec<String> {
 
 /// Sentence split on . ! ? followed by a capital, a digit or a quote (abbreviations kept).
 pub fn split_sentences(text: &str) -> Vec<String> {
-    const ABBREV: [&str; 14] = ["e.g", "i.e", "etc", "vs", "dr", "mr", "mrs", "fig", "no", "approx", "al", "inc", "ltd", "cf"];
+    const ABBREV: [&str; 27] = [
+        "e.g", "i.e", "etc", "vs", "dr", "mr", "mrs", "fig", "no", "approx", "al", "inc", "ltd", "cf", "art", "st", "jr", "sr", "bzw", "ca", "nr", "usw", "prof", "chr", "jh", "z.b", "d.h",
+    ];
     let chars: Vec<char> = text.chars().collect();
     let mut out = Vec::new();
     let mut start = 0;
@@ -1011,7 +1013,9 @@ pub fn split_sentences(text: &str) -> Vec<String> {
         if matches!(c, '.' | '!' | '?') && i + 2 < chars.len() && chars[i + 1].is_whitespace() {
             let next = chars[i + 2];
             let word: String = chars[start..i].iter().rev().take_while(|ch| !ch.is_whitespace()).collect::<Vec<_>>().into_iter().rev().collect();
-            let abbrev = ABBREV.contains(&word.to_lowercase().trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '.')) || (word.chars().count() == 1 && c == '.');
+            // ("Seit dem 19. März": a day of a month. "(c. 1604)": a word of one letter.)
+            let bare = word.trim_matches(|ch: char| !ch.is_alphanumeric() && ch != '.');
+            let abbrev = ABBREV.contains(&bare.to_lowercase().as_str()) || c == '.' && (bare.chars().count() == 1 || bare.len() == 2 && bare.bytes().all(|b| b.is_ascii_digit()));
             if !abbrev && (next.is_uppercase() || next.is_ascii_digit() || matches!(next, '"' | '“' | '(' | '[')) {
                 let s: String = chars[start..=i].iter().collect();
                 out.push(s.trim().to_string());

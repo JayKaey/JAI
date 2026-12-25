@@ -195,6 +195,19 @@ impl ContactBook {
         stmt.query_map([], row).map(|rows| rows.filter_map(Result::ok).collect()).unwrap_or_default()
     }
 
+    /// Whether a question is about someone he knows ("how old is Max?"), and none for an
+    /// encyclopaedia. (With another name beside his it is someone else: "who was Max Weber?")
+    pub fn asked_after(&self, question: &str) -> bool {
+        let words: Vec<&str> = question.split(|c: char| !c.is_alphanumeric()).filter(|word| !word.is_empty()).collect();
+        let german = crate::wikipedia::german(question);
+        self.list().iter().any(|friend| {
+            let name = friend.name.to_lowercase();
+            let his = |word: &str| word.chars().count() > 2 && name.split_whitespace().any(|part| part == word.to_lowercase());
+            let other = |at: usize| at > 0 && words.get(at).is_some_and(|word| word.starts_with(char::is_uppercase) && !his(word));
+            words.iter().enumerate().any(|(at, word)| his(word) && (german || !other(at + 1) && !other(at.saturating_sub(1))))
+        })
+    }
+
     pub fn get(&self, id: i64) -> Option<Contact> {
         self.db().query_row(&format!("SELECT {COLUMNS} FROM contacts WHERE id = ?1"), params![id], row).optional().ok().flatten()
     }
@@ -418,6 +431,18 @@ mod tests {
         assert_eq!(normalize_phone("0049 151 2345678", "+49"), "+491512345678");
         assert_eq!(normalize_phone("+44 (20) 7946-0958", "+49"), "+442079460958");
         assert!(looks_like_phone("+49 151 2345678") && !looks_like_phone("Max"));
+    }
+
+    #[test]
+    fn a_question_about_a_friend_is_none_for_an_encyclopaedia() {
+        let book = ContactBook::in_memory();
+        book.upsert(&Contact { name: "Max Mustermann".into(), ..Contact::default() }, "+49").unwrap();
+        for his in ["How old is Max", "When is Max's birthday", "Who is Max Mustermann", "who is max", "Wer ist Max", "Wann hat Max Geburtstag"] {
+            assert!(book.asked_after(his), "{his}");
+        }
+        for other in ["Who was Max Weber", "How tall is the Eiffel Tower", "Wer hat das Telefon erfunden"] {
+            assert!(!book.asked_after(other), "{other}");
+        }
     }
 
     #[test]

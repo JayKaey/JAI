@@ -829,7 +829,7 @@ fn names(who: &str) -> String {
 
 /// Whether `name` is exactly what a program J.A.I. knows of is called (a built-in one by its
 /// name or one of its other names, or an installed one).
-fn known_app(name: &str) -> bool {
+pub(crate) fn known_app(name: &str) -> bool {
     crate::apps::find_spec(name).is_some_and(|spec| spec.id == name || spec.display.eq_ignore_ascii_case(name) || spec.aliases.contains(&name)) || crate::appindex::is_known(name)
 }
 

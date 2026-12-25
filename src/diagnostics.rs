@@ -90,6 +90,22 @@ pub fn top_processes() -> Vec<ProcessUsage> {
     processes_beside(|_| false)
 }
 
+/// The running programs. On Linux `sysinfo` lists every thread as a process of its own beside its
+/// program: with the program's whole memory (llama-server "held 118 gigabytes", 2026-12-25), and
+/// under a name of its own ("Chrome_IOThread" is a thread of Discord: closing Chrome would have
+/// ended Discord).
+pub fn programs(system: &System) -> impl Iterator<Item = (&sysinfo::Pid, &sysinfo::Process)> {
+    system.processes().iter().filter(|(_, program)| program.thread_kind().is_none())
+}
+
+/// The memory a program takes, in bytes. (Linux tells its share of what it has in common with
+/// others: added up, a browser's dozens of processes each counted the same pages as their own.)
+pub fn memory(pid: &sysinfo::Pid, program: &sysinfo::Process) -> u64 {
+    let told = std::fs::read_to_string(format!("/proc/{pid}/smaps_rollup")).unwrap_or_default();
+    let share = told.lines().find_map(|line| line.strip_prefix("Pss:")?.trim().trim_end_matches(" kB").parse::<u64>().ok());
+    share.map_or_else(|| program.memory(), |kb| kb * 1024)
+}
+
 /// As `top_processes`, without the processes `skip` knows by their id.
 pub fn processes_beside(skip: impl Fn(u32) -> bool) -> Vec<ProcessUsage> {
     let mut sys = System::new();
@@ -99,14 +115,14 @@ pub fn processes_beside(skip: impl Fn(u32) -> bool) -> Vec<ProcessUsage> {
     sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
     let cores = std::thread::available_parallelism().map(|n| n.get()).unwrap_or(1) as f32;
     let mut groups: HashMap<String, ProcessUsage> = HashMap::new();
-    for (pid, p) in sys.processes() {
+    for (pid, p) in programs(&sys) {
         let name = p.name().to_string_lossy().trim_end_matches(".exe").to_string();
         if name.is_empty() || skip(pid.as_u32()) || matches!(name.to_lowercase().as_str(), "system idle process" | "idle" | "system" | "registry" | "memory compression") {
             continue;
         }
         let g = groups.entry(name.to_lowercase()).or_insert(ProcessUsage { name, cpu_pct: 0.0, memory_mb: 0.0, count: 0 });
         g.cpu_pct += p.cpu_usage() / cores;
-        g.memory_mb += p.memory() as f64 / 1_048_576.0;
+        g.memory_mb += memory(pid, p) as f64 / 1_048_576.0;
         g.count += 1;
     }
     groups.into_values().collect()
@@ -132,6 +148,15 @@ pub fn processes_report(list: &[ProcessUsage], limit: usize) -> String {
         by_cpu.iter().take(limit).map(fmt).collect::<Vec<_>>().join("; "),
         by_mem.iter().take(limit).map(fmt).collect::<Vec<_>>().join("; ")
     )
+}
+
+/// "How much memory is Firefox using?": what that one program takes, as `apps::uses` read it.
+pub fn spoken_use(name: &str, used: Option<(f32, u64)>) -> String {
+    let Some((cpu, memory)) = used else { return format!("{name} isn't running, Sir.") };
+    let megabytes = memory as f64 / 1_048_576.0;
+    let memory = if megabytes >= 1000. { format!("{:.1} gigabytes", megabytes / 1024.) } else { format!("{megabytes:.0} megabytes") };
+    let cpu = if cpu < 1. { "next to nothing".to_string() } else { format!("{cpu:.0} percent") };
+    format!("{name} is using {memory} of memory and {cpu} of the processor, Sir.")
 }
 
 /// "Chrome is using the most CPU at 23 percent, and the most memory at 3.1 gigabytes."
@@ -187,8 +212,8 @@ pub fn tool_definitions() -> Vec<serde_json::Value> {
         }}),
         serde_json::json!({"type": "function", "function": {
             "name": "top_processes",
-            "description": "Which programs use the most CPU and memory right now (for 'why is my PC slow').",
-            "parameters": {"type": "object", "properties": {"limit": {"type": "integer"}}, "required": []}
+            "description": "Which programs use the most CPU and memory right now (for 'why is my PC slow'), or how much memory one program is using (app_name).",
+            "parameters": {"type": "object", "properties": {"app_name": {"type": "string"}, "limit": {"type": "integer"}}, "required": []}
         }}),
     ]
 }
@@ -315,6 +340,21 @@ mod tests {
         assert!(processes_report(&list, 3).starts_with("Top CPU: chrome (23.0% CPU, 3200 MB, 18 processes)"));
         assert_eq!(spoken_from_report(&processes_report(&list, 3)), spoken_processes(&list));
         assert!(!top_processes().is_empty(), "this machine runs processes");
+        assert_eq!(spoken_use("Firefox", Some((3.2, 1_610_612_736))), "Firefox is using 1.5 gigabytes of memory and 3 percent of the processor, Sir.");
+        assert_eq!(spoken_use("Firefox", Some((0.2, 314_572_800))), "Firefox is using 300 megabytes of memory and next to nothing of the processor, Sir.");
+        assert_eq!(spoken_use("Firefox", None), "Firefox isn't running, Sir.");
+        // A thread is no program, whatever it is called.
+        let (tell, told) = std::sync::mpsc::channel::<()>();
+        let thread = std::thread::Builder::new().name("Chrome_IOThread".into()).spawn(move || told.recv().ok()).unwrap();
+        let mut system = System::new();
+        system.refresh_processes_specifics(ProcessesToUpdate::Some(&[sysinfo::get_current_pid().unwrap()]), ProcessRefreshKind::new());
+        system.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
+        assert!(programs(&system).any(|(pid, _)| pid.as_u32() == std::process::id()));
+        let me = std::process::id();
+        let of_mine = |pid: &sysinfo::Pid| std::path::Path::new(&format!("/proc/{me}/task/{pid}")).exists() && pid.as_u32() != me;
+        assert!(!programs(&system).any(|(pid, _)| of_mine(pid)));
+        drop(tell);
+        thread.join().unwrap();
         assert!(spoken_network("OFFLINE: x").contains("offline"));
         assert_eq!(spoken_network("Online. Latency: Cloudflare 14 ms, Google 20 ms."), "We're online, Sir, with a latency of 14 milliseconds. The details are in the chat.");
     }

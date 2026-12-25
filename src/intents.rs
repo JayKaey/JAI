@@ -962,6 +962,7 @@ fn volume_phrase(s: &str) -> Option<Value> {
             "off" | "aus" => switched = Some(false),
             "an" => switched = Some(true),
             "bit" | "little" | "slightly" | "tad" | "touch" | "etwas" | "bisschen" | "wenig" | "leicht" => step = Some(5),
+            "tiny" | "teeny" | "kleines" | "klein" if matches!(words.get(i + 1), Some(&("bit" | "bisschen" | "wenig"))) => {}
             "lot" | "much" | "way" | "far" | "viel" | "deutlich" => step = Some(20),
             "%" | "percent" | "prozent" | "points" | "punkte" => percent = true,
             "max" | "maximum" | "full" | "voll" | "volle" | "maximal" if level.is_none() => level = Some(100),
@@ -1360,6 +1361,21 @@ fn assistant_command(s: &str, original: &str) -> Option<Intent> {
     if PROCESSES.is_match(s) {
         return tool("top_processes", json!({}));
     }
+    // "How much memory is Firefox using?" (The language model made up a figure, 2026-12-25.)
+    static ONE_PROGRAM: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^how much (?:of my )?(?:memory|ram|cpu|processor(?: time)?) (?:is|are|does|do) (?:the )?(.+?) (?:currently )?(?:using|use|eating|eat|taking|take|consuming|consume|holding|hold)(?: up)?(?: right now| at the moment| currently)?$",
+            r"|^wie viel (?:arbeitsspeicher|speicher|ram|cpu|prozessor) (?:brauchs?t|verbrauchs?t|nutzt|benutzt|frisst|belegs?t) (?:der |die |das )?(.+?)(?: im moment| gerade)?$"
+        ))
+    });
+    // ("How much memory does a photo take" is no question about this PC.)
+    let running_now = |name: &str| s.contains(&format!(" is {name} ")) && name.split(' ').count() < 4 && !["a ", "an ", "my ", "this ", "that "].iter().any(|word| format!("{name} ").starts_with(word)) && name != "it";
+    match ONE_PROGRAM.captures(s).and_then(|c| capture(&c)) {
+        Some("my pc" | "my computer" | "my system" | "pc" | "computer" | "mein pc" | "i" | "we") => return tool("get_system_status", json!({"reading": reading_asked(s)})),
+        Some("du") => return tool("top_processes", json!({"app_name": "you"})),
+        Some(name) if known_app(name) || matches!(name, "minecraft" | "sonora") || crate::tools::names_jai(name) || running_now(name) => return tool("top_processes", json!({"app_name": name})),
+        _ => {}
+    }
     if LIST_SKILLS.is_match(s) {
         return tool("list_skills", json!({}));
     }
@@ -1446,6 +1462,12 @@ fn normalize(text: &str) -> String {
         .collect::<Vec<_>>()
         .join(" ");
     s = s.trim_end_matches('.').trim().to_string();
+    // ("Ein kleines bisschen", "a tiny bit": a bit.)
+    for (little, bit) in [("kleines bisschen", "bisschen"), ("klein bisschen", "bisschen"), ("klein wenig", "wenig"), ("tiny bit", "bit"), ("teeny bit", "bit")] {
+        if s.contains(little) {
+            s = s.replace(little, bit);
+        }
+    }
     // His name as a sentence of its own, as Sir types it in the console ("JAI. Span over all
     // three monitors."): the full stop kept it from being taken for the address it is.
     for lead in ["hey jai. ", "ok jai. ", "okay jai. ", "jai. "] {
@@ -3666,6 +3688,11 @@ fn looked_up(s: &str) -> Option<Intent> {
     }
 }
 
+/// "Open it" and nothing else.
+pub fn opens_it(text: &str) -> bool {
+    matches!(normalize_phrase(text).as_str(), "open it" | "open it up" | "open that" | "open this" | "open them" | "öffne es" | "öffne das" | "öffne sie" | "mach es auf" | "mach das auf")
+}
+
 /// "More", "weniger" with nothing else said: the word to ask back with.
 pub fn bare_comparative(text: &str) -> Option<&'static str> {
     match raw_words(text).trim_start_matches("jai ").trim_end_matches(" please").trim_end_matches(" bitte") {
@@ -5212,6 +5239,18 @@ pub fn is_affirmation(text: &str) -> bool {
     AFFIRM.is_match(&raw_words(text)) || AFFIRM.is_match(&normalize(text))
 }
 
+/// What he says to a yes or a no that answers nothing. (Not to "open it" and "show me": those
+/// want something.)
+pub fn bare_answer(text: &str) -> Option<&'static str> {
+    const DEEDS: &[&str] = &["do", "go", "make", "proceed", "mach", "los", "lets"];
+    let words = raw_words(text);
+    let has = |of: &[&str]| words.split(' ').any(|word| of.contains(&word));
+    if !is_affirmation(text) && !is_negation(text) || has(&["open", "show"]) {
+        return None;
+    }
+    Some(if has(DEEDS) { "What shall I do, Sir?" } else { "Very well, Sir." })
+}
+
 /// "No thanks", "nein": the offer is declined.
 pub fn is_negation(text: &str) -> bool {
     // Raw words: `normalize` would read "no thanks" as "thanks".
@@ -6039,6 +6078,69 @@ pub fn live_info_query(text: &str) -> Option<String> {
     Some(text.trim().trim_end_matches(['?', '.', '!']).trim().to_string())
 }
 
+/// What makes a question one about Sir, the PC or what was said before.
+static HIS_OWN: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"\b(?:i|im|ive|id|me|my|mine|we|us|our|ours|you|your|yours|yourself|he|him|his|she|her|hers|it|its|they|them|their|this|that|these|those|here|today|tonight|tomorrow|yesterday|now|left|next|ich|mir|mich|mein\w*|wir|uns|unser\w*|",
+        r"du|dir|dich|dein\w*|er|ihn|ihm|sie|ihr\w*|hier|heute|morgen|gestern|gerade|jetzt|noch|dies\w*|davon|nächste\w*|files?|folders?|tabs?|windows?|disk|drives?|storage|space|screens?|monitors?|battery|volume|songs?|playlists?|queue|",
+        r"timers?|alarms?|reminders?|appointments?|events?|homework|lessons?|class(?:es)?|exams?|tests?|e?mails?|messages?|notes?|ram|cpu|gpu|vram|fps|ping|pc|computer|wifi|wlan|downloads?|updates?|programs?|apps?|processes|room|camera|webcam|",
+        r"fingers?|dateien?|ordner|fenster|platz|speicher|bildschirme?|akku|lautstärke|lieder|wecker|erinnerungen?|termine?|hausaufgaben?|stunden?|prüfungen?|nachrichten?|notizen?|programme?|weather|wetter|temperature|temperatur|",
+        r"chats?|channel|discord|percent|prozent|plus|minus|times|mal|euros?|dollars?|pounds?|until|bis|using|online|running|installed|at home|läuft|zuhause)\b"
+    ))
+});
+
+/// A question about the world, not about Sir or the PC: no tool of his answers it.
+pub fn asks_of_the_world(text: &str) -> bool {
+    static WHY: LazyLock<Regex> = LazyLock::new(|| re(r"(?i)^(?:(?:hey|ok|okay|so|and|also|now|well|jai|jay|sir|und)[\s,]+)*(?:why|how come|warum|wieso|weshalb)\b"));
+    // ("What can I cook with rice and eggs": the router offered him his own commands with "rice".)
+    static COOKED: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:and |so |und )?(?:what|was) (?:can|could|should|shall|kann|könnte|soll|sollte) (?:i|we|ich|wir) (?:\w+ ){0,4}(?:cook|bake|make|kochen|backen|machen)\b.*\b(?:with|from|mit|aus)\b|^(?:what|was) (?:can|could|kann|könnte) (?:i|we|ich|wir) (?:mit|with) .+ (?:cook|bake|make|kochen|backen|machen)$"));
+    // ("What can I do against a cold": the router offered him a jacket.)
+    static REMEDY: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?:and |so |und )?(?:what (?:can|could|should|do) (?:i|you|we) (?:do|take|eat|drink|use) (?:against|for|about|when|if)|what (?:helps|works|is good|is best)|how (?:do|can|could) (?:i|you|we) (?:get rid of|cure|treat|stop)|was (?:hilft|tun)|was (?:kann|soll|könnte) (?:ich|man)) ",
+            r".*\b(?:colds?|flu|head ?aches?|migraines?|cough\w*|fever|throat|hiccups?|stomach\w*|nausea|sunburn|burns?|cramps?|pain|\w*aches?|insomnia|allerg\w*|hangover|acne|pimples?|blisters?|bites?|itch\w*|bruises?|",
+            r"erkältung|schnupfen|husten|fieber|grippe|\w*schmerzen|\w*weh|übelkeit|schluckauf|sonnenbrand|muskelkater|\w*krämpfe|allergie|kater|pickel|\w*stiche?)\b"
+        ))
+    });
+    // (Nor about a program: "why is Discord so slow?".)
+    !raw_words(text).split(' ').any(crate::kit_notes::known_app) && (fact_asked(text).is_some() || COOKED.is_match(&raw_words(text)) || REMEDY.is_match(&raw_words(text)) || WHY.is_match(text.trim()) && !HIS_OWN.is_match(&raw_words(text)) && !only_tells(text))
+}
+
+/// A question of common knowledge whose answer is a figure, a date or a name ("how tall is the
+/// Eiffel Tower", "wer hat das Telefon erfunden"), from its question word on. A small model tells
+/// one in four of them wrongly from memory, so they are looked up. None: it is about something of
+/// Sir's own, or points at what was said before.
+pub fn fact_asked(text: &str) -> Option<String> {
+    static ASKED: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"(?i)^(?:(?:hey|ok|okay|so|and|also|now|well|jai|jay|sir|please|bitte|und|sag mal|tell me|sag mir|do you know|weißt du|can you tell me|could you tell me|kannst du mir sagen)[\s,]+)*",
+            r"((?:(?:when|(?:in )?(?:what|which) year) (?:was|were|did|is|will|does)|(?:wann|in welchem jahr) (?:wurden?|war|waren|ist|sind|hat|haben|fand|begann|endete|starb|kam|wird)",
+            r"|who (?:won|wins|wrote|invented|discovered|painted|founded|built|directed|sang|sings|composed|created|designed|made|owns|leads|runs|rules|killed|voiced|(?:is|was|were|are) \S+)",
+            r"|(?:where|in (?:what|which) (?:country|city|town|state)) (?:was|were|did)|wo (?:wurden?|war|starb|lebte|fand)",
+            r"|wer (?:erfand|schrieb|gewann|malte|gründete|baute|entdeckte|singt|sang|komponierte|regiert|(?:ist|war|waren|hat) \S+)",
+            r"|how (?:tall|high|long|far|big|deep|old|fast|heavy|many|much|large|wide|hot|cold)|wie (?:hoch|groß|lange?|weit|tief|alt|schnell|schwer|viele?|breit|heiß|kalt)",
+            r"|(?:what|which)(?:'s|’s| is| was| are| were)? (?:the )?(?:[\w-]+ ){0,3}?(?:capital|population|currency|height|length|depth|age|size|distance|speed|president|king|queen|chancellor|symbol|[a-z]{3,}est|most)",
+            r"|(?:was|welche[rs]?) (?:ist|war|sind) (?:der|die|das) (?:hauptstadt|einwohnerzahl|währung|höhe|länge|tiefe|entfernung|[a-zäöüß]{3,}ste[nrs]?|größte[nrs]?)",
+            // ("Hauptstadt von Kanada", said alone.)
+            r"|(?:the |die )?(?:capital|population|currency|hauptstadt|einwohnerzahl|währung) (?:of|von|der|des))\b.{3,})$"
+        ))
+    });
+    // ("Tell me more about Neil Armstrong": somebody or something with a name.)
+    static ABOUT: LazyLock<Regex> = LazyLock::new(|| {
+        re(concat!(
+            r"^(?i:(?:(?:hey|ok|okay|so|and|also|now|well|jai|jay|sir|please|bitte|und|can you|could you|kannst du)[\s,]+)*)(?i:tell me|what (?:do|can) you (?:know|tell me)|erzähle? mir|was weißt du)",
+            r"(?i:(?: (?:please|bitte|mehr|etwas|was|more|something|some|a|little|bit))*) (?i:(about|über|von)) ((?i:(?:the|den|die|das|der|dem) )?[A-ZÄÖÜ].*)$"
+        ))
+    });
+    let text = text.trim().trim_end_matches(['?', '.', '!', ' ']);
+    if let Some(about) = ABOUT.captures(text) {
+        let lead = if about[1].eq_ignore_ascii_case("about") { "Tell me about" } else { "Erzähl mir über" };
+        return (!HIS_OWN.is_match(&raw_words(&about[2])) && about[2].split_whitespace().count() <= 6).then(|| format!("{lead} {}", &about[2]));
+    }
+    let question = ASKED.captures(text)?.get(1)?.as_str();
+    (!HIS_OWN.is_match(&raw_words(question)) && !only_tells(text)).then(|| question.to_string())
+}
+
 // ---- Semantic & phonetic fallback ----------------------------------------------------------
 // `parse` only takes whole, unambiguous commands. `resolve_fuzzy` runs when it found nothing and
 // catches the natural, indirect or misheard forms of a few high-value actions anywhere in the
@@ -6624,6 +6726,41 @@ mod tests {
         assert!(!is_memory_command("What do you remember about physics?"));
         assert_eq!(parse("Vergiss es"), Some(Intent::Stop));
         assert_eq!(parse("Never mind"), Some(Intent::Stop));
+    }
+
+    #[test]
+    fn a_question_of_common_knowledge_is_looked_up_and_one_of_his_own_is_not() {
+        for (said, asked) in [
+            ("JAI, how tall is the Eiffel Tower?", "how tall is the Eiffel Tower"),
+            ("Do you know who painted the Mona Lisa?", "who painted the Mona Lisa"),
+            ("What's the capital of Australia?", "What's the capital of Australia"),
+            ("Wann wurde die Berliner Mauer gebaut?", "Wann wurde die Berliner Mauer gebaut"),
+            ("Wer hat das Telefon erfunden?", "Wer hat das Telefon erfunden"),
+            ("Was ist die Hauptstadt von Kanada?", "Was ist die Hauptstadt von Kanada"),
+            ("Wer hat Faust geschrieben?", "Wer hat Faust geschrieben"),
+            ("Who is Albert Einstein?", "Who is Albert Einstein"),
+            ("Where was Leonardo da Vinci born?", "Where was Leonardo da Vinci born"),
+            ("In which city did Mozart live?", "In which city did Mozart live"),
+            ("Tell me more about Neil Armstrong.", "Tell me about Neil Armstrong"),
+            ("Kannst du mir etwas über die Beatles erzählen?", ""),
+        ] {
+            assert_eq!(fact_asked(said).unwrap_or_default(), asked, "{said}");
+        }
+        assert!(asks_of_the_world("Why is the sky blue?") && asks_of_the_world("Und warum ist der Himmel abends rot?") && asks_of_the_world("Wer hat Faust geschrieben?"));
+        assert!(asks_of_the_world("What can I cook with rice and eggs?") && asks_of_the_world("How fast is light?") && !asks_of_the_world("What can I make louder?"));
+        assert!(asks_of_the_world("What can I do against a cold?") && asks_of_the_world("What can I do against a cold? And against a headache?") && asks_of_the_world("Was hilft gegen Kopfschmerzen?"));
+        assert!(asks_of_the_world("Hauptstadt von Kanada") && !asks_of_the_world("What can I do about the noise?") && !asks_of_the_world("How do I stop the music?"));
+        assert!(!asks_of_the_world("How much memory is Firefox using?") && !asks_of_the_world("Who is online?") && !asks_of_the_world("How many programs are running?"));
+        for (said, line) in [("yes", Some("Very well, Sir.")), ("No thanks.", Some("Very well, Sir.")), ("Okay", Some("Very well, Sir.")), ("do it", Some("What shall I do, Sir?")), ("mach das", Some("What shall I do, Sir?")), ("Open it.", None), ("show me", None), ("Yes, open it", None), ("play something", None)] {
+            assert_eq!(bare_answer(said), line, "{said}");
+        }
+        assert!(!asks_of_the_world("Why is my PC so slow?") && !asks_of_the_world("Why is Discord so slow?") && !asks_of_the_world("Who wrote me?") && !asks_of_the_world("What's a good film?"));
+        for said in [
+            "How old am I?", "How many tabs are open?", "When is my next lesson?", "How long does the timer run?", "How much is 20 percent of 80?", "How far is it to Berlin?", "Who are you?", "How cold is it outside?",
+            "Where did I put my keys?", "Who is calling?", "Wer hat angerufen?", "Wer ist da?", "Who is in the chat?", "Tell me about your day.", "Tell me about the weather.", "Wie voll ist mein Speicher?", "Wann habe ich Schule?", "Wie spät ist es?", "How are you?", "What do you think of pineapple on pizza?", "I know how tall the Eiffel Tower is.", "Tell me a joke",
+        ] {
+            assert_eq!(fact_asked(said), None, "{said}");
+        }
     }
 
     #[test]
@@ -7265,6 +7402,12 @@ mod tests {
         assert_eq!(name("Am I online?"), Some("network_status"));
         assert_eq!(name("What's my IP address"), Some("network_status"));
         assert_eq!(name("What's slowing down my PC?"), Some("top_processes"));
+        for (said, program) in [("How much memory is Firefox using?", "firefox"), ("How much RAM does Discord use?", "discord"), ("Wie viel Speicher braucht Firefox?", "firefox"), ("How much memory are you using?", "you"), ("How much memory is Pondwriter using right now?", "pondwriter")] {
+            assert_eq!(parse(said).and_then(|intent| match intent { Intent::Tool { name: "top_processes", args } => args["app_name"].as_str().map(String::from), _ => None }).as_deref(), Some(program), "{said}");
+        }
+        assert_eq!(name("How much memory is my PC using?"), Some("get_system_status"));
+        assert_ne!(name("How much memory does a photo take?"), Some("top_processes"));
+        assert!(opens_it("Open it.") && opens_it("Öffne es") && !opens_it("open it in Firefox"));
         assert_eq!(name("Warum ist mein PC so langsam?"), Some("top_processes"));
         assert_eq!(tool("Speak a bit faster").unwrap().1["action"], "jai_faster");
         assert_eq!(tool("Speak with an American accent").unwrap().1, json!({"action": "set_jai_accent", "accent": "american"}));

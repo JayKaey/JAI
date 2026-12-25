@@ -1187,12 +1187,24 @@ async fn process_names(query: &str) -> Vec<String> {
     wanted
 }
 
-/// "Is Firefox open?": a process of that name, whatever its windows do. JAI's own tree (his
-/// runtime, his tunnels) does not count.
+/// "Is Firefox open?": a process of that name, whatever its windows do.
 pub async fn is_running(name: &str) -> bool {
+    processes_of(name, false).await.is_some()
+}
+
+/// What a running program takes: its share of the whole processor in percent, and its memory in
+/// bytes. None: it does not run.
+pub async fn uses(name: &str) -> Option<(f32, u64)> {
+    processes_of(name, true).await
+}
+
+/// A program's processes, and what they take where that is asked for (`measured`: half a second).
+/// JAI's own tree (his runtime, his tunnels) counts only where he is asked about himself.
+async fn processes_of(name: &str, measured: bool) -> Option<(f32, u64)> {
+    let himself = crate::tools::names_jai(name);
     let query = normalize(name);
     if query.is_empty() {
-        return false;
+        return None;
     }
     let mut wanted = process_names(&query).await;
     // (Minecraft runs as Java, as the mixer and the screen time know it too. Elsewhere than on
@@ -1204,15 +1216,26 @@ pub async fn is_running(name: &str) -> bool {
     let is_game = |pid: &Pid| crate::vram_guard::game_title(&std::fs::read_link(format!("/proc/{pid}/exe")).unwrap_or_default().to_string_lossy(), "java", &[]).is_some();
     tokio::task::spawn_blocking(move || {
         let mut sys = System::new();
-        sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
-        let own = own_process_tree(&sys);
-        sys.processes().iter().filter(|(pid, _)| !own.contains(pid)).any(|(pid, process)| {
+        let kind = if measured { ProcessRefreshKind::new().with_cpu().with_memory() } else { ProcessRefreshKind::new() };
+        sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
+        if measured {
+            std::thread::sleep(Duration::from_millis(500));
+            sys.refresh_processes_specifics(ProcessesToUpdate::All, kind);
+        }
+        let (own, me) = (own_process_tree(&sys), sysinfo::get_current_pid().ok());
+        let cores = std::thread::available_parallelism().map_or(1, |n| n.get()) as f32;
+        let its = crate::diagnostics::programs(&sys).filter(|(pid, process)| {
             let stem = proc_stem(process.name());
-            wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str()))) || minecraft && stem == "java" && is_game(pid)
-        })
+            if himself || own.contains(pid) {
+                return himself && (Some(**pid) == me || process.parent() == me && matches!(stem.as_str(), "llama-server" | "cloudflared"));
+            }
+            !stem.contains("crashpad") && wanted.iter().any(|w| stem == *w || (w.len() >= 4 && stem.starts_with(w.as_str()))) || minecraft && stem == "java" && is_game(pid)
+        });
+        its.map(|(pid, process)| (process.cpu_usage() / cores, if measured { crate::diagnostics::memory(pid, process) } else { 0 })).reduce(|a, b| (a.0 + b.0, a.1 + b.1))
     })
     .await
-    .unwrap_or(false)
+    .ok()
+    .flatten()
 }
 
 /// The name that stands for the program Sir closed last (`screen_time::last_closed`).
@@ -1255,11 +1278,10 @@ pub async fn close(name: &str, force: bool) -> Result<String, String> {
         let mut sys = System::new();
         sys.refresh_processes_specifics(ProcessesToUpdate::All, ProcessRefreshKind::new());
         let protected_tree = own_process_tree(&sys);
-        let candidates: Vec<(Pid, String)> = sys
-            .processes()
-            .iter()
+        // (Chromium's crash handler runs beside every program built on it: it is no Chrome.)
+        let candidates: Vec<(Pid, String)> = crate::diagnostics::programs(&sys)
             .map(|(pid, p)| (*pid, proc_stem(p.name())))
-            .filter(|(pid, stem)| !protected_tree.contains(pid) && !PROTECTED.contains(&stem.as_str()))
+            .filter(|(pid, stem)| !protected_tree.contains(pid) && !PROTECTED.contains(&stem.as_str()) && !stem.contains("crashpad"))
             .collect();
         let exact: Vec<Pid> = candidates
             .iter()

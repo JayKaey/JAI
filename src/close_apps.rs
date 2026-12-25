@@ -410,7 +410,7 @@ fn background(keep: &[String], said: &[String]) -> (Vec<(String, Vec<u32>)>, Vec
         .collect();
     let mut out: Vec<(String, Vec<u32>)> = Vec::new();
     let mut spared: Vec<(String, String)> = Vec::new();
-    for (pid, p) in sys.processes() {
+    for (pid, p) in crate::diagnostics::programs(&sys) {
         let name = p.name().to_string_lossy().to_lowercase().trim_end_matches(".exe").to_string();
         // (A script's process is its interpreter's file: its own name counts as well.)
         let file = p.exe().and_then(|e| e.file_stem()).map(|s| s.to_string_lossy().to_lowercase()).unwrap_or_default();

@@ -679,6 +679,8 @@ struct Track {
     way: Vec<(u64, Vec2)>,
     from: Vec2,
     moved: bool,
+    /// How fast it goes down (hands a second).
+    falls: f32,
 }
 
 /// What a hand did under a sign it no longer shows.
@@ -688,6 +690,7 @@ struct Past {
     before: Option<Sign>,
     way: Vec<Vec2>,
     moved: bool,
+    down: bool,
 }
 
 impl Track {
@@ -697,14 +700,18 @@ impl Track {
         let points = [hand.palm, hand.knuckles, hand.tip];
         self.size = if self.size == 0. { hand.size } else { self.size + (hand.size - self.size) * 0.2 };
         // (One that was lost goes on from where it comes back: nothing leaps.)
-        if now.saturating_sub(self.seen) < RESTED {
+        let gone = now.saturating_sub(self.seen);
+        if gone < RESTED {
             for (at, (to, last)) in self.at.iter_mut().zip(points.into_iter().zip(self.last)) {
                 *at += (to - last) / self.size;
             }
+            let by = (hand.palm.y - self.last[PALM].y) / self.size * 1000. / gone.max(10) as f32;
+            self.falls += (by - self.falls) * (gone as f32 / 80.).min(1.);
         }
         (self.last, self.seen) = (points, now);
         let past = self.turns(now, hand, calm).map(|shows| {
-            let past = Past { sign: self.shown, since: self.since, before: self.before, way: self.way.drain(..).map(|(_, p)| p).collect(), moved: self.moved };
+            let down = self.goes_down();
+            let past = Past { sign: self.shown, since: self.since, before: self.before, way: self.way.drain(..).map(|(_, p)| p).collect(), moved: self.moved, down };
             if matches!(past.sign, Some(Sign::Pinch | Sign::Ok)) && !past.moved && now - past.since >= MEASURES {
                 self.opens = now + OPENS;
             }
@@ -719,6 +726,12 @@ impl Track {
         let far = (self.at[KNUCKLES] - self.from).length();
         self.moved |= far > if self.shown.is_some_and(pinches) && now - self.since < 250 { FIRST } else { SMALL };
         past
+    }
+
+    /// It is being taken down: a hand closes on that way, and means nothing by it. (One that
+    /// clicks dips a little.)
+    fn goes_down(&self) -> bool {
+        self.falls > if self.shown.is_some_and(pinches) { 2. } else { 1. } || self.shown == Some(Sign::Fist) && self.at[KNUCKLES].y - self.from.y > 0.7
     }
 
     /// How much speaks for a pinch in this look, for the first finger's or the middle one's: what
@@ -1104,7 +1117,7 @@ impl Control {
         let Some(sign) = past.sign else { return };
         if way_of(&past.way) != Way::Still {
             self.moved(now, sign, &past.way, acts);
-        } else if !self.quiet && (!past.moved || !self.may_move(sign, false)) && now - past.since >= stood(sign, past.before) {
+        } else if !self.quiet && !past.down && (!past.moved || !self.may_move(sign, false)) && now - past.since >= stood(sign, past.before) {
             self.still(now, sign, past.before, false, acts);
         }
     }
@@ -1114,7 +1127,7 @@ impl Control {
     fn keeps(&mut self, now: u64, joined: bool, acts: &mut Vec<Act>) {
         let hand = &self.hands[0];
         let (since, moved, before, said) = (hand.since, hand.moved, hand.before, self.quiet);
-        let Some(sign) = hand.shown.filter(|_| !said || joined) else { return };
+        let Some(sign) = hand.shown.filter(|_| (!said || joined) && !hand.goes_down()) else { return };
         if !self.may_move(sign, self.second(now).is_some()) || !pinches(sign) && !moved && now - since >= HELD {
             self.quiet = true;
             self.still(now, sign, before, said, acts);
@@ -1731,6 +1744,14 @@ mod tests {
             player.plays(66, |_| Some(seen(badly, 0., 0.)));
             assert!(player.holds(500, Sign::Fist, 0., 0.).is_empty(), "{badly:?}");
         }
+        // One that is taken down closes on its way, and lies on the desk like that.
+        player.holds(400, Sign::Palm, 0., 0.);
+        player.goes(100, Sign::Palm, (0., 0.), (0., 25.));
+        let mut acts = player.goes(300, Sign::Fist, (0., 25.), (0., 160.));
+        acts.extend(player.holds(900, Sign::Fist, 0., 160.));
+        assert!(acts.is_empty(), "{acts:?}");
+        player.holds(400, Sign::Palm, 0., 160.);
+        assert_eq!(player.holds(300, Sign::Fist, 0., 160.), pause);
         // A hand that relaxes from pointing closes too: that is no fist.
         player.holds(400, Sign::Palm, 0., 0.);
         player.holds(400, Sign::Point, 0., 0.);

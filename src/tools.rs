@@ -373,6 +373,8 @@ pub fn only_looks(name: &str, args: &Value) -> bool {
         || (name == "open_application" && args["app_name"] == "downloads")
         // ("How much space do I have left?": the window of his drives is the answer.)
         || (name == "spawn_native_window" && args["live"] == "drive_space")
+        // ("Is there an update for you?": he looks, and fetches nothing.)
+        || (name == "other_pc" && args["update"] == "check")
         // (Screen time is read; a limit or the coach is set only on an order.)
         || (name == "screen_time_report" && matches!(args["action"].as_str().unwrap_or("today"), "today" | "week" | "break" | "stretch" | "session" | "limits"))
         // ("What's next?", "what did I miss?", "what does your brain look like?": he shows it, and
@@ -1190,6 +1192,10 @@ impl ToolContext {
             "undo_last_file_edit" => self.after_file_write(file_ops::undo_tool(&args, self.focus.last_file()).await, &args),
             "search_conversation" => memory::conversation_tool(&self.memory, &args),
             "network_status" => Ok(diagnostics::network_status(&self.monitor.latest()).await),
+            "top_processes" if args["app_name"].is_string() => {
+                let name = args["app_name"].as_str().unwrap_or_default();
+                Ok(diagnostics::spoken_use(&if names_jai(name) { "J.A.I.".to_string() } else { apps::display_name(name) }, apps::uses(name).await))
+            }
             "top_processes" => {
                 let limit = args.get("limit").and_then(Value::as_u64).unwrap_or(5).clamp(1, 15) as usize;
                 tokio::task::spawn_blocking(diagnostics::top_processes)

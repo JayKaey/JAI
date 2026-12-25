@@ -239,8 +239,12 @@ fn about_sir(words: &[String]) -> bool {
 /// notes of its own). German beside it: `brain` ends his message with the reply language.
 fn notes(time: &str, request: &str, lines: &str, game: Option<(String, std::time::Duration)>) -> String {
     if lines.is_empty() && game.is_none() {
-        let german = if crate::brain::german_requested(request) { " Sir asked for German: answer in German." } else { "" };
-        return format!("(It is {time}.{german})");
+        if crate::brain::german_requested(request) {
+            return format!("(It is {time}. Sir asked for German: answer in German.)");
+        }
+        // (A question about the world has no use for the time, and at 8:26 "Wer hat Faust
+        // geschrieben?" was answered with the date; 124 of 150 right without it, 123 with it.)
+        return if crate::intents::asks_of_the_world(request) { String::new() } else { format!("(It is {time}.)") };
     }
     let mut playing = String::new();
     if let Some((game, played)) = game {
@@ -262,7 +266,8 @@ mod tests {
     #[test]
     fn a_plain_question_carries_one_short_line() {
         let time = "Wednesday 2 December 2026, 00:40";
-        assert_eq!(notes(time, "what is the capital of Australia", "", None), "(It is Wednesday 2 December 2026, 00:40.)");
+        assert_eq!(notes(time, "what do you think of whales", "", None), "(It is Wednesday 2 December 2026, 00:40.)");
+        assert!(notes(time, "What is the capital of Australia?", "", None).is_empty() && notes(time, "Wer hat Faust geschrieben?", "", None).is_empty());
         assert!(notes(time, "antworte auf Deutsch: wie spät ist es", "", None).ends_with("answer in German.)"));
         let block = notes(time, "what's my name", "What you know about Sir:\n- name: Max Mustermann\n", None);
         assert!(block.starts_with("LIVE SYSTEM CONTEXT") && block.contains("\nTime: Wednesday 2 December 2026, 00:40\nReply language: British English only\n"), "{block}");

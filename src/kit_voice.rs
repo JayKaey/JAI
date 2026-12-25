@@ -162,6 +162,12 @@ static ASK_SELECTION: LazyLock<Regex> = LazyLock::new(|| {
     ))
 });
 
+/// Whether a sentence speaks of the text he has marked.
+pub fn names_the_selection(text: &str) -> bool {
+    static NAMES: LazyLock<Regex> = LazyLock::new(|| re(r"\b(?:selected|selection|highlighted|marked|markiert(?:e[nrs]?)?|markierung|ausgewählte?[nrs]?|auswahl)\b"));
+    NAMES.is_match(&text.to_lowercase())
+}
+
 /// What "explain this" / "translate this" / "summarise this" asks of the text Sir has
 /// selected, as the request's first line (None: no such request).
 pub fn selection_ask(s: &str) -> Option<String> {
@@ -304,7 +310,13 @@ static HEAR_SHOW: LazyLock<Regex> = LazyLock::new(|| {
 });
 
 /// "What did you just hear?": he says the last thing he heard and what he took it for.
-static HEAR_LAST: LazyLock<Regex> = LazyLock::new(|| re(r"^(?:what\s+did\s+you\s+(?:just\s+)?(?:hear|understand)|what\s+was\s+the\s+last\s+thing\s+you\s+heard|was\s+hast\s+du\s+(?:gerade\s+)?(?:gehört|verstanden))$"));
+static HEAR_LAST: LazyLock<Regex> = LazyLock::new(|| {
+    re(concat!(
+        r"^(?:what\s+did\s+you\s+(?:just\s+)?(?:hear|understand)|what\s+was\s+the\s+last\s+thing\s+you\s+heard|was\s+hast\s+du\s+(?:gerade\s+)?(?:gehört|verstanden)",
+        r"|what\s+did\s+i\s+(?:just\s+|last\s+)?(?:say|ask|tell)(?:\s+you)?(?:\s+to\s+do|\s+about|\s+for|\s+last)?(?:\s+just\s+now)?|what\s+was\s+(?:my\s+last\s+(?:question|order|request|command|sentence)|the\s+last\s+thing\s+i\s+(?:said|asked|told)(?:\s+you)?)",
+        r"|was\s+habe?\s+ich\s+(?:dich\s+|dir\s+)?(?:gerade\s+|zuletzt\s+)?(?:gesagt|gefragt)|was\s+war\s+meine\s+letzte\s+(?:frage|anweisung))$"
+    ))
+});
 
 pub fn hearing_command(s: &str) -> Option<Value> {
     if HEAR_LAST.is_match(s) {
@@ -1200,13 +1212,15 @@ mod tests {
 
     #[test]
     fn he_is_asked_what_he_heard_in_plain_words() {
-        for said in ["what did you just hear", "what did you hear", "what did you understand", "was hast du verstanden", "was hast du gerade gehört"] {
+        for said in ["what did you just hear", "what did you hear", "what did you understand", "was hast du verstanden", "was hast du gerade gehört", "what did i just ask you to do", "what did i just say", "what was my last question", "was habe ich gesagt"] {
             assert_eq!(hearing_command(said), Some(json!({"action": "last"})), "{said}");
         }
         for said in ["hearing log", "show me the hearing log", "what have you heard lately", "hörprotokoll"] {
             assert_eq!(hearing_command(said), Some(json!({"action": "show"})), "{said}");
         }
-        assert_eq!(hearing_command("did you hear that"), None);
+        for other in ["did you hear that", "what did i say about the ponds", "what did i do wrong"] {
+            assert_eq!(hearing_command(other), None, "{other}");
+        }
     }
 
     #[test]
