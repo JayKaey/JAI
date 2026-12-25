@@ -773,7 +773,13 @@ fn ring(p: &Painter, at: Pos2, closed: f32, (done, of): (usize, usize), open: f3
     let way = if low { -1. } else { 1. };
     let words = Rect::from_center_size(at + vec2(0., way * (wide + 92.)), vec2(264., 118.));
     crate::holo_frame::card(p, words, 0.8, 1.);
-    let line = if hands.is_empty() { "Your hand is out of the picture" } else { "Hold your fingertip over the ring" };
+    let line = match (hands.iter().any(camera::points), hands.is_empty()) {
+        (true, _) => "Hold your fingertip over the ring",
+        // (Low down it leaves the picture at the bottom.)
+        (false, true) if low => "Hold your hand higher",
+        (false, true) => "Your hand is out of the picture",
+        (false, false) => "Point at it with one finger",
+    };
     holo::text(p, words.center_top() + vec2(0., 9.), Align2::CENTER_TOP, Face::Body, line, 14., ink(0.9));
     holo::text(p, words.left_bottom() + vec2(16., -14.), Align2::LEFT_BOTTOM, Face::Figure, &format!("{} / {of}", (done + 1).min(of)), 16., holo::a(t.accent(), open));
     // What the camera sees.

@@ -44,7 +44,7 @@ use crate::{
 };
 use eframe::egui::{vec2, ColorImage, Pos2, Rect};
 pub use events::{Event, Reading};
-pub use gestures::{Deed, Gesture, Moves, Step, Way, MOST};
+pub use gestures::{points, Deed, Gesture, Moves, Step, Way, MOST};
 pub use hands::{Hand, Sign};
 pub use remote::{holds_view, keep as keep_moves, moves, ring, scaled, screens_known, stays, takes_hold, taught, teach, to_edit, Doing, Edit};
 use serde::{Deserialize, Serialize};

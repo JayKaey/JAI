@@ -91,6 +91,22 @@ const fn fixed(title: &'static str, what: &'static str) -> Entry {
 /// Every change, newest first.
 pub const RELEASES: &[Release] = &[
     Release {
+        date: "2026-12-25",
+        name: "Hands close to the camera and a calm pointer",
+        entries: &[
+            better_see("Hands close to the camera", "Right before the lens, or half out of the picture, your hand is found and its sign read.", "hand_control"),
+            better_see("Near or far, it points the same", "Your palm tells him how near your hand is: he knows in centimetres where your finger is.", "hand_aim"),
+            better_see("Every edge from right before the lens", "Close to the camera he sees little of the room, and the pointer still gets everywhere.", "hand_aim"),
+            better_see("A calm and quick pointer", "It follows a slow finger at once and hardly trembles, however close your hand is.", "hand_aim"),
+            better_see("Your screens want showing once more", "What he kept before were no centimetres. He asks you after your hand has steered.", "hand_aim"),
+            better_see("Rings from the bottom up", "Held where the camera sees it at the lower corners, your hand is seen at all of them.", "hand_aim"),
+            fixed("Rings that would not close", "They asked you to hold your finger stiller than an arm in the air can. Now they don't."),
+            better_see("The ring says what is missing", "It tells you when the camera sees no hand, or a hand and no finger that points.", "hand_aim"),
+            fixed("The pointer slid away by itself", "Whenever he misjudged how near your hand is, and when you moved your head. Now it rests."),
+            better("Your raised hand takes hold", "One blurred picture no longer starts the third of a second over again."),
+        ],
+    },
+    Release {
         date: "2026-12-24",
         name: "Pointing at your screens, gestures of your own and a new chess board",
         entries: &[
@@ -1689,7 +1705,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "Your hands as mouse and remote",
         what: "Raise your open hand to the camera for a third of a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Thumb and two fingers apart make a window bigger, together smaller; so do two pinching hands. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
         say: &["Jay, what gestures do you know?", "Jay, do you see my hand?", "Jay, why don't my gestures work?", "Jay, turn off gestures.", "Jay, turn on gestures."],
-        know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
+        know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. Your hand may be as close to the camera as twenty centimetres; in the middle of its picture he reads it best. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
     },
     Explanation {
         id: "hand_hologram",
@@ -1771,9 +1787,9 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "hand_aim",
         title: "Where your finger points",
-        what: "Show him your screens once. A ring stands on one after the other: hold your fingertip over it, as you see it, until it closes. From then on a quick move puts the pointer where you point, on every screen, and a slow one aims finer than your finger could. A pinch takes the window your finger is over.",
+        what: "Show him your screens once. A ring stands on one after the other: hold your fingertip over it, as you see it, until it closes. From then on a quick move puts the pointer where you point, on every screen, near the camera or far from it, and with a slow one you aim. A pinch takes the window your finger is over.",
         say: &["Jay, calibrate my hand.", "Jay, learn where my screens are.", "Jay, forget where my screens are."],
-        know: "Three screens take about half a minute. Beside the ring you see your hand as the camera sees it; a ring it can't see your hand at is left out. To get to a screen out there, hold your hand at the edge of the picture: the pointer runs on by itself. A click after a quick move teaches him what you meant by it. If the camera is turned, he sees it by the room behind you. If it stands elsewhere, two clicks put him right. He keeps numbers, never a picture. Without the rings the pointer goes as far as your hand goes.",
+        know: "Three screens take about half a minute, and your arm may tremble a little. After the middle come the lower corners: hold your hand so high that the camera sees it there. Beside the ring you see it as the camera does; a ring it can't see your hand at is left out. To get to a screen out there, hold your hand at the edge of the picture: the pointer runs on by itself. Right before the lens a small move goes a long way, so that you still get everywhere. A click after a quick move teaches him what you meant by it. If the camera is turned, he sees it by the room behind you. If it stands elsewhere, two clicks put him right. He keeps numbers, never a picture. Without the rings the pointer goes as far as your hand goes.",
     },
     Explanation {
         id: "own_gestures",

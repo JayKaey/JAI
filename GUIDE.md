@@ -2156,7 +2156,9 @@ peace sign, three or four fingers, the little finger, the OK sign, the horns and
 While a hand steers he reads it in every picture the webcam sends, whatever else he looks at
 meanwhile: a second hand, your face, the room. A hand he loses he looks for at once, first where it
 was and about your head, then to both sides. He weighs a few pictures before he acts, so one bad
-picture does nothing, and a clear sign counts within a tenth of a second.
+picture does nothing, and a clear sign counts within a tenth of a second. Your hand may be close to
+the camera: at twenty centimetres it fills half the picture, and in the middle of it he still reads
+nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three.
 
 “Turn off gestures” and “turn on gestures” switch it (“Schalte die Gestensteuerung aus”). It rests
 beside a game. With others in the room, only your own hands count.
@@ -2202,17 +2204,28 @@ and if you have marked none the words under the mouse. All of it is read on this
 At first the pointer goes as far as your hand goes. Show him your screens once, and it goes where
 your fingertip is, on every one of them: “Calibrate my hand”, “learn where my screens are”
 (“Kalibriere meine Hand”) or **Show my screens** on the page of your gestures. A ring stands on one
-screen after the other. Hold your fingertip over it, as you see it, until it closes: five rings on
-the main screen, four on each of the others, about half a minute for three.
+screen after the other. Hold your fingertip over it, as you see it, until it closes: six rings on
+the main screen, four on each of the others, about half a minute for three. Your arm may tremble a
+little. While the camera sees no finger that points, the ring tells you.
 
-Beside the ring a small frame shows your hand as the camera sees it, as in a mirror. When your hand
-is out of that frame he can't see it, and he goes on with the next ring after a few seconds. The
-screens you could not point at are not lost: hold your hand at the edge of the camera's picture, and
-the pointer runs on to them by itself. It is back under your fingertip as soon as your hand is in the
-middle again. On the main screen it always goes just where you point.
+After the middle of your main screen come its lower corners. Hold your hand so high that the camera
+sees it there, and it sees you point at all the others. Beside the ring a small frame shows your
+hand as the camera sees it, as in a mirror. When your hand is out of that frame he can't see it, and
+he goes on with the next ring after a few seconds. The screens you could not point at are not lost:
+hold your hand at the edge of the camera's picture, and the pointer runs on to them by itself. It is
+back under your fingertip as soon as your hand is in the middle again.
 
-- **A quick move** puts the pointer where you point. **A slow one** goes on from there at half the
-  speed of your finger, to aim. A pinch without pointing first takes the window your finger is over.
+- **Near or far is the same to him.** Your palm tells him how near your hand is, so he knows where
+  your finger is in centimetres, and a hand that comes closer points where it did. Right before the
+  camera he sees only a small part of the room. A small move goes a long way then, so that you
+  still get to every edge of your main screen.
+
+- **A quick move** puts the pointer where you point. With **a slow one** you aim: the pointer is calm
+  then, and where the smallest movement would take it far, as with a hand close to the camera, it
+  goes less far. A pinch without pointing first takes the window your finger is over.
+- **It stays where it is** while your finger rests, also when you nod or turn your head. If you hold
+  your finger before the thing you mean, your head makes no difference at all. If you look at the
+  thing over your fingertip, he sees that by the rings and counts where you look from.
 - **He goes on learning.** When you click after a quick move he remembers what you meant by that
   way of pointing. Clicks in one place count together, and he keeps the last forty places.
 - **The camera may move.** He remembers how the room behind you stood in its picture, as light and

@@ -7,8 +7,8 @@ use crate::plasma as desk;
 use crate::win32 as desk;
 
 use super::{
-    aim::{Aim, Finger, Reach, Rings, Shown, Turn, View},
-    gestures::{common, Act, Control, Deed, Lesson, Moves, Seen, Step},
+    aim::{Aim, Finger, Posture, Reach, Rings, Shown, Turn, View, PALM},
+    gestures::{common, points, Act, Control, Deed, Lesson, Moves, Points, Seen, Step},
     grip::Grip,
     hands::{Hand, Sign},
     lock, that, Event, Look, Session,
@@ -112,6 +112,8 @@ fn view(size: bool) -> Result<Option<InHand>, ()> {
 // ------------------------------------------------------------------------- his gestures ----
 
 const KEPT: &str = "hand_control";
+/// What he was shown of the screens, in centimetres (`Aim`).
+const SCREENS: &str = "screens";
 static MOVES: Mutex<Option<Arc<Moves>>> = Mutex::new(None);
 
 /// His gestures, as Sir set them.
@@ -206,7 +208,7 @@ fn scale() -> f32 {
 
 fn known<R>(with: impl FnOnce(&mut Known) -> R) -> R {
     let kept = |what: &str| crate::kit::get(KEPT, what);
-    let read = || (kept("aim").and_then(|aim| serde_json::from_value(aim).ok()).unwrap_or_default(), kept("view").and_then(|view| serde_json::from_value(view).ok()));
+    let read = || (kept(SCREENS).and_then(|aim| serde_json::from_value(aim).ok()).unwrap_or_default(), kept("view").and_then(|view| serde_json::from_value(view).ok()));
     with(lock(&KNOWN).get_or_insert_with(read))
 }
 
@@ -217,7 +219,7 @@ pub fn screens_known() -> Option<(usize, usize, String)> {
 }
 
 fn keep_known(now: Known) -> Result<(), String> {
-    crate::kit::put(KEPT, "aim", &serde_json::json!(now.0))?;
+    crate::kit::put(KEPT, SCREENS, &serde_json::json!(now.0))?;
     crate::kit::put(KEPT, "view", &serde_json::json!(now.1))?;
     *lock(&KNOWN) = Some(now);
     crate::gui::refresh();
@@ -454,28 +456,26 @@ impl Remote {
         let rings = ring().is_some();
         // (The day he is shown them is the one everything after it is held against.)
         let turn = if rings { Turn::default() } else { lock(&STANDS).turn };
-        let line = hand.and_then(|hand| self.finger.look(at, hand, sir.and_then(|i| look.people[i].eyes), turn));
+        let stands = hand.map(|hand| self.finger.look(at, hand, sir.and_then(|i| look.people[i].eyes), look.size, turn));
         if teaching() {
             // (What he is shown steers nothing.)
             if self.control.held() {
                 self.let_go();
             }
             if rings {
-                self.shown(at, line.filter(|_| seen.is_some_and(|seen| seen.points())), hand.is_some());
+                self.shown(at, stands.filter(|_| hand.is_some_and(points)), hand.is_some());
             } else if let Some((lesson, _)) = lock(&LESSON).as_mut() {
                 lesson.look(at, seen, second);
             }
             return;
         }
-        if let (Some(seen), Some(line), true) = (seen.as_mut(), line, self.control.held()) {
+        if let (Some(seen), Some(stands), true) = (seen.as_mut(), stands, self.control.held()) {
             seen.closing = self.finger.closing;
             let screens = monitors::recent();
-            seen.aim = known(|(aim, _)| aim.map(&screens)).map(|map| {
-                let mut reach = lock(&REACH);
-                if let Some((ends, main)) = self.finger.ends(seen.size, look.size, turn).zip(monitors::primary(&screens)) {
-                    reach.follow(at, map.reach(main, ends), map.free(line));
-                }
-                (line, map.at(line, &reach))
+            seen.aim = known(|(aim, _)| aim.map(&screens)).zip(monitors::primary(&screens)).map(|(map, main)| {
+                let (line, mut reach) = (map.line(stands), lock(&REACH));
+                reach.follow(at, self.finger.reach(&map, main, look.size, turn), map.free(line));
+                Points { line, to: map.at(line, &reach), hand: (PALM * map.far() * reach.times().max_elem()).max(1.) }
             });
         }
         let mut acts = self.control.learn(at, &moves);
@@ -493,10 +493,10 @@ impl Remote {
         }
     }
 
-    /// Sir points along `line` at the ring he sees. `here`: his hand is in the picture.
-    fn shown(&mut self, now: u64, line: Option<Vec2>, here: bool) {
+    /// Sir points at the ring he sees (`Rings::look`). `here`: his hand is in the picture.
+    fn shown(&mut self, now: u64, stands: Option<Posture>, here: bool) {
         let mut rings = lock(&RINGS);
-        let shown = rings.as_mut().map(|(rings, ..)| rings.look(now, line, here));
+        let shown = rings.as_mut().map(|(rings, ..)| rings.look(now, stands, here));
         if !matches!(shown, Some(Shown::Done | Shown::GaveUp)) {
             return;
         }
@@ -558,9 +558,12 @@ impl Remote {
     /// The first time his hand has moved the pointer he asks, once and never again, whether Sir
     /// will show him the screens.
     fn offers(&mut self) {
-        if std::mem::take(&mut self.guessed) && !crate::platform::hands_off() && screens_known().is_none() && crate::kit::get(KEPT, "offered").is_none() {
-            let _ = crate::kit::put(KEPT, "offered", &serde_json::json!(true));
-            let _ = self.tools.stark.events.send(StarkEvent::Say(asks(&self.tools, "calibrate", "Shall I learn where your screens are, Sir?").into()));
+        if std::mem::take(&mut self.guessed) && !crate::platform::hands_off() && screens_known().is_none() && crate::kit::get(KEPT, "asked").is_none() {
+            let _ = crate::kit::put(KEPT, "asked", &serde_json::json!(true));
+            // (Shown to him before 3.63.0: kept as "aim".)
+            let before = crate::kit::get(KEPT, "aim").is_some_and(|aim| aim["pairs"][0].is_object());
+            let question = if before { "I can tell how near your hand is now, Sir. Shall I learn your screens anew?" } else { "Shall I learn where your screens are, Sir?" };
+            let _ = self.tools.stark.events.send(StarkEvent::Say(asks(&self.tools, "calibrate", question).into()));
         }
     }
 }

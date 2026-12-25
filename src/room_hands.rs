@@ -145,8 +145,8 @@ fn length(a: [f32; 3]) -> f32 {
 }
 
 impl Hand {
-    /// `right`: it is a right hand.
-    pub fn read(points: [Pos2; 21], solid: &Solid, right: bool) -> Self {
+    /// `right`: it is a right hand. `picture`: how large the picture is it was seen in.
+    pub fn read(points: [Pos2; 21], solid: &Solid, right: bool, picture: Vec2) -> Self {
         // How far a finger goes on the way the hand points: 1 straight on, under 0 bent back.
         // Measured on 230 labelled pictures of 15 signs: a finger that is up is over 0.4 (the
         // thumb over 0.78), one that is not is under 0.25 (the thumb under 0.7).
@@ -163,12 +163,7 @@ impl Hand {
             if bent { f32::INFINITY } else { points[4].distance(points[tip]) / points[0].distance(points[9]) }
         };
         let (first, last) = (points[5] - points[0], points[17] - points[0]);
-        // (The palm as the picture has it over the palm as it is, both seen from the camera: how
-        // the hand is turned makes no difference.)
-        let palm = [0, 1, 5, 9, 13, 17].map(|i| (points[i].to_vec2(), vec2(solid[i][0], solid[i][1]) * 100.));
-        let middle = palm.iter().fold((Vec2::ZERO, Vec2::ZERO), |sum, p| (sum.0 + p.0 / 6., sum.1 + p.1 / 6.));
-        let (both, own) = palm.iter().map(|p| (p.0 - middle.0, p.1 - middle.1)).fold((0., 1e-6), |sum, (flat, real)| (sum.0 + flat.dot(real), sum.1 + real.length_sq()));
-        Self { points, scale: both / own, up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: says(&measures(&points, solid, right)), sure: 0. }
+        Self { points, scale: scale(&points), up, gap: gap(8, 1.05), second: gap(12, 1.2), facing: (first.x * last.y < first.y * last.x) == right, says: says(&measures(&points, solid, right, picture)), sure: 0. }
     }
 
     pub fn fingers(&self) -> usize {
@@ -201,14 +196,35 @@ pub fn surest(says: &Says) -> Option<Sign> {
 
 // ------------------------------------------------------------------------- what he learnt ----
 
-const MEASURES: usize = 110;
-const BETWEEN: usize = 48;
+/// A palm that lies flat, in centimetres: the wrist, the root of the thumb, of the first finger,
+/// of the middle one, of the ring finger and of the last.
+const FLAT: [(usize, Vec2); 6] = [(0, Vec2::ZERO), (1, vec2(2.3, 2.2)), (5, vec2(1.7, 9.7)), (9, vec2(0., 9.5)), (13, vec2(-1.5, 8.6)), (17, vec2(-2.8, 7.))];
+
+/// How many points of the picture a centimetre is at a hand. However the palm is turned, one way
+/// across it lies along the picture and is as long in there as it is: that in which it is longest.
+fn scale(points: &[Pos2; 21]) -> f32 {
+    let palm = FLAT.map(|(i, flat)| (points[i].to_vec2(), flat));
+    let middle = palm.iter().fold((Vec2::ZERO, Vec2::ZERO), |sum, p| (sum.0 + p.0 / 6., sum.1 + p.1 / 6.));
+    let (mut xx, mut xy, mut yy, mut x, mut y) = (0., 0., 0., Vec2::ZERO, Vec2::ZERO);
+    for (seen, flat) in palm.map(|p| (p.0 - middle.0, p.1 - middle.1)) {
+        (xx, xy, yy) = (xx + flat.x * flat.x, xy + flat.x * flat.y, yy + flat.y * flat.y);
+        (x, y) = (x + seen * flat.x, y + seen * flat.y);
+    }
+    // (The straight way that takes the one to the other best, and the greater of its two scales.)
+    let det = xx * yy - xy * xy;
+    let (x, y) = ((x * yy - y * xy) / det, (y * xx - x * xy) / det);
+    let (half, turned) = ((x.length_sq() + y.length_sq()) / 2., x.x * y.y - x.y * y.x);
+    (half + (half * half - turned * turned).max(0.).sqrt()).sqrt()
+}
+
+const MEASURES: usize = 118;
+const BETWEEN: usize = 96;
 
 /// What a sign is read by: every point of the hand in the hand's own frame (from the wrist to
 /// the root of the middle finger is up, and one long; a left hand is mirrored), how far the tips
-/// are from each other in the picture and in the room, which way it points, and how far each
-/// finger is stretched.
-pub fn measures(points: &[Pos2; 21], solid: &Solid, right: bool) -> [f32; MEASURES] {
+/// are from each other in the picture and in the room, which way it points, how far each finger
+/// is stretched, and what of it stands out of the picture.
+pub fn measures(points: &[Pos2; 21], solid: &Solid, right: bool, picture: Vec2) -> [f32; MEASURES] {
     let unit = |a: [f32; 3]| a.map(|v| v / length(a));
     let up = way(solid, 0, 9);
     let size = length(up);
@@ -241,6 +257,11 @@ pub fn measures(points: &[Pos2; 21], solid: &Solid, right: bool) -> [f32; MEASUR
     for root in [1, 5, 9, 13, 17] {
         add(dot(unit(way(solid, 0, root)), unit(way(solid, root, root + 3))));
         add(far(root, root + 3) / (far(root, root + 1) + far(root + 1, root + 2) + far(root + 2, root + 3)).max(1e-3));
+    }
+    // (Where the picture ends his reader guesses: 0 well inside it, 1 well beyond its edge.)
+    for i in [0, 4, 8, 12, 16, 20, 5, 17] {
+        let inside = points[i].x.min(picture.x - points[i].x).min(points[i].y.min(picture.y - points[i].y));
+        add((0.5 - inside / flat / 0.3).clamp(0., 1.));
     }
     all
 }

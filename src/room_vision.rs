@@ -246,6 +246,17 @@ impl Place {
         Self::upright((size * 0.5).to_pos2(), size.max_elem())
     }
 
+    /// All of a picture as from twice as far: a hand right before the camera is no palm to its
+    /// finder otherwise (of those that fill the picture it found 39 in a hundred, so 77).
+    pub(super) fn wide(size: Vec2) -> Self {
+        Self::upright((size * 0.5).to_pos2(), size.max_elem() * 2.)
+    }
+
+    /// Whether another place shows much the same.
+    pub(super) fn like(&self, other: &Self) -> bool {
+        self.near(other) && (0.75..1.33).contains(&(self.span / other.span))
+    }
+
     pub(super) fn rect(&self) -> Rect {
         Rect::from_center_size(self.centre, Vec2::splat(self.span))
     }
@@ -370,7 +381,13 @@ fn infer<'a>(net: &'a mut Session, image: &ColorImage, crop: Crop, size: usize) 
     for y in 0..size {
         for x in 0..size {
             let index = y * size + x;
-            let [r, g, b] = pixel(image, crop.at(x as f32, y as f32));
+            let mut at = crop.at(x as f32, y as f32);
+            if size == 224 {
+                // (Beyond the edge of the picture a hand goes on, for its reader: cut off by the
+                // black there, its fingers were read as bent. A palm is found better before black.)
+                at = at.clamp(Pos2::ZERO, pos2(image.width() as f32 - 1.01, image.height() as f32 - 1.01));
+            }
+            let [r, g, b] = pixel(image, at);
             if pixels {
                 input[index * 3..index * 3 + 3].copy_from_slice(&[r / 255., g / 255., b / 255.]);
                 continue;
@@ -516,7 +533,7 @@ fn hand(net: &mut Session, image: &ColorImage, place: Place, least: f32) -> ort:
     }
     let points: [Pos2; 21] = std::array::from_fn(|i| crop.at(flat[i * 3], flat[i * 3 + 1]));
     let solid = std::array::from_fn(|i| [solid[i * 3], solid[i * 3 + 1], solid[i * 3 + 2]]);
-    let hand = Hand { sure, ..Hand::read(points, &solid, right > 0.5) };
+    let hand = Hand { sure, ..Hand::read(points, &solid, right > 0.5, vec2(image.width() as f32, image.height() as f32)) };
     // Where to look next is measured along the hand, by the wrist, the palm and the fingers' lower
     // joints: measured by the finger tips, it grew and shrank with every finger he moved until the
     // hand was lost.
@@ -709,9 +726,14 @@ impl HandNets {
     pub(super) fn known(&self, image: &ColorImage, known: &mut Vec<Held>) -> ort::Result<Vec<Hand>> {
         let (net, mut read, mut lost) = (&self.hands[0], Read::default(), Vec::new());
         for held in std::mem::take(known) {
-            let on = Place { centre: held.place.centre + held.way, ..held.place };
+            // (Where it was, where it was going, and when it is missed for the first time with half
+            // as much room again about it: of a hundred short misses 28 are none then.)
             let (went, had) = (held.way.length() > held.place.span * 0.08, read.0.len());
-            if !hand_at(net, image, held.place, KNOWN, &mut read)? && !(went && hand_at(net, image, on, KNOWN, &mut read)?) && held.lost < LOST {
+            let on = if went { Place { centre: held.place.centre + held.way, ..held.place } } else { held.place };
+            let found = hand_at(net, image, held.place, KNOWN, &mut read)?
+                || went && hand_at(net, image, on, KNOWN, &mut read)?
+                || held.lost == 0 && hand_at(net, image, Place { span: on.span * 1.5, ..on }, KNOWN, &mut read)?;
+            if !found && held.lost < LOST {
                 lost.push(Held { lost: held.lost + 1, ..held });
             }
             // (A blurred hand is in doubt for a moment, a fold of his shirt always.)

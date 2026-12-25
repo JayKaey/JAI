@@ -313,9 +313,17 @@ pub struct Seen {
     pub raised: f32,
     /// The finger is closing to a pinch, or has.
     pub closing: bool,
-    /// Where it points, once Sir has shown him his screens (`aim`): the line, and the place on
-    /// the desktop.
-    pub aim: Option<(Vec2, Vec2)>,
+    /// Where it points, once Sir has shown him his screens.
+    pub aim: Option<Points>,
+}
+
+/// Where a hand points (`room_aim`): along which line, at which place on the desktop, and how far
+/// that goes on while the hand goes as far as it is long.
+#[derive(Clone, Copy)]
+pub struct Points {
+    pub line: Vec2,
+    pub to: Vec2,
+    pub hand: f32,
 }
 
 impl Seen {
@@ -348,17 +356,17 @@ impl Seen {
         if start == Sign::Palm { self.raised } else { self.says[start as usize] }
     }
 
-    /// One finger points, with the thumb out or not.
-    pub fn points(&self) -> bool {
-        // (He is shown his screens with a finger that is held still: one a little in doubt
-        // counts. Of 31,000 pictures of a pointing finger 90 in 100 do, over 0.5 it was 85.)
-        self.says[Sign::Point as usize] + self.says[Sign::Corner as usize] > 0.35
-    }
 
     /// How sure the look is of a pinch, whichever.
     fn pinch(&self) -> f32 {
         [Sign::Pinch, Sign::PinchMiddle, Sign::Ok].into_iter().map(|sign| self.says[sign as usize]).sum()
     }
+}
+
+/// One finger points, with the thumb out or not: he is shown his screens with it. One that is out
+/// while the ring finger is not does, whatever sign the hand is taken for.
+pub fn points(hand: &Hand) -> bool {
+    hand.says[Sign::Point as usize] + hand.says[Sign::Corner as usize] > 0.35 || hand.up[1] && !hand.up[3]
 }
 
 /// How long a raised palm is held before it takes hold, and how soon it silences him.
@@ -480,8 +488,8 @@ fn way_of(way: &[Vec2]) -> Way {
     Way::Drawn(shape(way))
 }
 
-/// The One Euro filter: calm while the hand is still, close behind it when it is quick (13 ms
-/// at half a hand a second, 7 ms at two). What is left of its trembling moves nothing.
+/// The One Euro filter: calm while the hand is still, close behind it when it is quick (50 ms
+/// at half a hand a second, 17 at two). What is left of its trembling moves nothing.
 #[derive(Default)]
 struct Steady {
     at: Option<(u64, Vec2)>,
@@ -490,11 +498,12 @@ struct Steady {
 }
 
 /// A hand that rests trembles as far as this (in hands).
-const TREMBLES: f32 = 0.006;
+const TREMBLES: f32 = 0.004;
 
 impl Steady {
-    /// Where the hand is, and how fast it moves (hands a second).
-    fn step(&mut self, now: u64, to: Vec2) -> (Vec2, f32) {
+    /// Where the hand is, and how fast it moves (hands a second). `hand`: how long it is, in
+    /// what the places are measured by.
+    fn step(&mut self, now: u64, to: Vec2, hand: f32) -> (Vec2, f32) {
         let Some((then, before)) = self.at else {
             (self.at, self.rest) = (Some((now, to)), to);
             return (to, 0.);
@@ -502,11 +511,11 @@ impl Steady {
         let dt = (now.saturating_sub(then) as f32 / 1000.).clamp(0.005, 0.2);
         let share = |cutoff: f32| 1. / (1. + 1. / (std::f32::consts::TAU * cutoff * dt));
         self.speed += ((to - before) / dt - self.speed) * share(1.5);
-        let speed = self.speed.length();
-        let place = before + (to - before) * share(0.5 + 4. * (speed - 0.3).max(0.));
+        let speed = self.speed.length() / hand;
+        let place = before + (to - before) * share(1.5 + 4. * (speed - 0.1).max(0.));
         self.at = Some((now, place));
-        let off = place - self.rest;
-        self.rest += off * (1. - TREMBLES / off.length().max(TREMBLES));
+        let (off, still) = (place - self.rest, TREMBLES * hand);
+        self.rest += off * (1. - still / off.length().max(still));
         (self.rest, speed)
     }
 }
@@ -526,37 +535,39 @@ struct Aimed {
     ended: Option<(u64, Vec2)>,
 }
 
-/// As long on the desktop as a hand's way in the air is, about (points).
-const HAND: f32 = 800.;
+/// So far a slow hand takes the pointer, for each of its lengths (points of the desktop): finer
+/// than it points, where that goes farther. Sir's own way of pointing goes 320, and there the
+/// pointer is where his finger is; right before the camera it is 1000 and more.
+const SLOW: f32 = 300.;
 
 impl Aimed {
     /// Where the pointer goes, if it does. `stands`: it is to stay, whatever the hand does.
-    fn step(&mut self, now: u64, (line, to): (Vec2, Vec2), stands: bool) -> Option<Vec2> {
+    fn step(&mut self, now: u64, Points { line, to, hand }: Points, stands: bool) -> Option<Vec2> {
         let gone = now.saturating_sub(std::mem::replace(&mut self.seen, now));
         if gone > RESTED {
             self.steady = Steady::default();
         }
         let first = self.steady.at.is_none();
-        let place = self.steady.step(now, to / HAND).0 * HAND;
+        let place = self.steady.step(now, to, hand).0;
         let by = if first { Vec2::ZERO } else { place - self.place };
         self.place = place;
         // (In hands a second, as the hand moves in the air.)
-        let speed = by.length() / HAND / (gone as f32 / 1000.).clamp(0.005, 0.2);
-        let Some(at) = self.at.filter(|at| gone <= 1000 || (place - *at).length() < HAND / 4.) else {
+        let speed = by.length() / hand / (gone as f32 / 1000.).clamp(0.005, 0.2);
+        let Some(at) = self.at.filter(|at| gone <= 1000 || (place - *at).length() < hand / 4.) else {
             self.at = Some(place);
             return self.at;
         };
         if speed > 1. {
             self.quick = self.quick.or(Some(place - by));
-        } else if speed < 0.25 && self.quick.take().is_some_and(|from| (place - from).length() > HAND / 4.) {
+        } else if speed < 0.25 && self.quick.take().is_some_and(|from| (place - from).length() > hand * 0.4) {
             // (Less is the shake of a pinch.)
             self.ended = Some((now, line));
         }
         if stands {
             return None;
         }
-        let quick = ((speed - 0.2) / 0.8).clamp(0., 1.);
-        let along = at + by * (0.45 + 0.55 * quick);
+        let (slow, quick) = ((SLOW / hand).min(1.), ((speed - 0.3) / 1.2).clamp(0., 1.));
+        let along = at + by * (slow + (1. - slow) * quick);
         let goes = along + (place - along) * quick * (1. - (-(gone as f32) / 120.).exp());
         self.at = Some(goes);
         (goes != at).then_some(goes)
@@ -681,7 +692,7 @@ impl Track {
         };
         let (sign, sum) = closes.or(self.sums.best()).filter(|(sign, _)| Some(*sign) != self.shown && (!pinches(*sign) || closed(*sign)))?;
         let enough = match sign {
-            _ if pinches(sign) => 1.3,
+            _ if pinches(sign) => 1.1,
             Sign::Palm | Sign::Point => 1.6,
             _ if calm => 2.6,
             _ => 2.,
@@ -728,6 +739,7 @@ struct Rising {
     looks: usize,
     sum: f32,
     most: f32,
+    missed: bool,
 }
 
 #[derive(Default)]
@@ -1096,7 +1108,7 @@ impl Control {
     }
 
     fn begin(&mut self, now: u64, which: usize, hand: &Seen, acts: &mut Vec<Act>) {
-        if let Some((_, to)) = hand.aim.filter(|_| !self.pointed && self.moves.all[which].does == Deed::Window) {
+        if let Some(Points { to, .. }) = hand.aim.filter(|_| !self.pointed && self.moves.all[which].does == Deed::Window) {
             // (The window he reaches for, not the one in use.)
             self.aimed = Aimed { at: Some(to), place: to, seen: now, ..Aimed::default() };
             self.pointed = true;
@@ -1135,7 +1147,7 @@ impl Control {
         let fell = high - std::mem::replace(&mut going.high, high);
         if matches!(does, Deed::Pointer | Deed::Window | Deed::Drag) {
             let points = *does == Deed::Pointer;
-            let (place, speed) = going.steady.step(now, self.hands[0].at[KNUCKLES]);
+            let (place, speed) = going.steady.step(now, self.hands[0].at[KNUCKLES], 1.);
             let by = place - going.place.replace(place).unwrap_or(place);
             if self.calm.is_some_and(|(until, at)| now >= until || (place - at).length() > 0.15) {
                 self.calm = None;
@@ -1195,7 +1207,7 @@ impl Control {
                 }
             }
             Deed::Size => {
-                let (value, _) = going.steady.step(now, vec2(going.value, 0.));
+                let (value, _) = going.steady.step(now, vec2(going.value, 0.), 1.);
                 let size = (value.x * 0.5).exp().clamp(0.2, 5.);
                 going.of_late.retain(|(at, _)| now - at <= 400);
                 going.of_late.push((now, size));
@@ -1248,7 +1260,9 @@ impl Control {
         let start = self.moves.start;
         let [first, each, average, best] = RAISED;
         let sure = hand.starts(start);
-        if sure < if self.rising.is_some() { each } else { first } {
+        let bad = sure < if self.rising.is_some() { each } else { first };
+        // (One bad look is none.)
+        if bad && !self.rising.as_mut().is_some_and(|up| !std::mem::replace(&mut up.missed, true)) {
             self.rising = None;
             if hand.sign() != Some(start) {
                 self.after = self.after.min(now);
@@ -1258,7 +1272,7 @@ impl Control {
         if now < self.after {
             return;
         }
-        let new = || Rising { since: now, from: hand.palm, looks: 0, sum: 0., most: 0. };
+        let new = || Rising { since: now, from: hand.palm, looks: 0, sum: 0., most: 0., missed: false };
         let up = self.rising.get_or_insert_with(new);
         // (A hand that waves is meant for someone else. One he was in doubt about all the while
         // gets another chance.)
@@ -1267,7 +1281,7 @@ impl Control {
         }
         (up.looks, up.sum, up.most) = (up.looks + 1, up.sum + sure, up.most.max(sure));
         let still = now.saturating_sub(up.since);
-        let clear = up.sum >= average * up.looks as f32 && up.most >= best;
+        let clear = !bad && up.sum >= average * up.looks as f32 && up.most >= best;
         if speaking && still >= HUSHES && up.looks >= 2 && clear {
             acts.push(Act::Hush);
             (self.rising, self.after) = (None, u64::MAX);
@@ -1652,7 +1666,32 @@ mod tests {
     /// A hand that points at a place of the desktop, once he knows where Sir's screens are. (Its
     /// line is a thousandth of it here.)
     fn points_at(sign: Sign, to: Vec2, closing: bool) -> Option<Seen> {
-        Some(Seen { closing, aim: Some((to / 1000., to)), ..seen(Some(sign), to.x / 8., to.y / 8.) })
+        Some(Seen { closing, aim: Some(Points { line: to / 1000., to, hand: 800. }), ..seen(Some(sign), to.x / 8., to.y / 8.) })
+    }
+
+    /// However far a hand's way goes on the desktop, one that is held up trembles the pointer by
+    /// next to nothing, a quick way ends where it points, and a slow one goes no farther than it.
+    #[test]
+    fn the_pointer_is_as_calm_and_as_quick_for_a_hand_right_before_the_camera() {
+        for hand in [250., 330., 800., 2000.] {
+            let at = |sign: Sign, to: Vec2| Some(Seen { aim: Some(Points { line: to / 1000., to, hand }), ..seen(Some(sign), to.x / hand * 100., to.y / hand * 100.) });
+            let mut player = held();
+            let (first, there) = (vec2(400., 300.), vec2(400. + hand * 1.5, 300. + hand * 0.5));
+            player.plays(500, |_| at(Sign::Point, first));
+            // (It trembles by a hundredth of its length, as hands on film do.)
+            let shakes = |to: Vec2, t: f32| to + vec2((t * 190.).sin(), (t * 170.).cos()) * hand * 0.01;
+            let rests = places(&player.plays(1000, |t| at(Sign::Point, shakes(first, t))));
+            let most = rests.windows(2).map(|two| (two[1] - two[0]).length()).fold(0., f32::max);
+            assert!(most < 2., "{most} points in a look, {hand} a hand");
+            player.plays(400, |t| at(Sign::Point, first + (there - first) * t));
+            let ended = places(&player.plays(330, |_| at(Sign::Point, there)));
+            let ended = *ended.last().unwrap();
+            assert!((ended - there).length() < hand * 0.08, "{ended:?} for {there:?}, {hand} a hand");
+            player.plays(600, |_| at(Sign::Point, there));
+            let slow = places(&player.plays(2000, |t| at(Sign::Point, there + vec2(hand * 0.25 * t, 0.))));
+            let by = slow.last().unwrap().x - slow[0].x;
+            assert!((hand.min(300.) * 0.15..hand.min(330.) * 0.26).contains(&by), "{by} points, {hand} a hand");
+        }
     }
 
     fn places(acts: &[Act]) -> Vec<Vec2> {

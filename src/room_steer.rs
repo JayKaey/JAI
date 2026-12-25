@@ -5,6 +5,7 @@
 //! of it. (With no hand in the picture he looks along with the helper.) Once found, it is read in
 //! every picture as well.
 use super::{
+    hands::{surest, Sign},
     lock,
     remote::{self, Remote},
     vision::{calm, outline, By, HandNets, Held, Person, Place},
@@ -173,7 +174,8 @@ impl Fingers {
             let remote = &self.remote;
             self.nets.find(&image, &mut self.known, &mut hands, &places, By::Palm, |hands| remote.his(at, &look, hands, sir)[0].is_some())?;
         }
-        let seen = self.remote.his(at, &look, &hands, sir)[0].is_some();
+        let steers = self.remote.his(at, &look, &hands, sir)[0];
+        let seen = steers.is_some();
         self.remote.see(at, &look, &hands, sir, speaking);
         let behind = frame.at.elapsed();
         let both = seen && hands.len() < 2 && self.remote.wants_both() && at.saturating_sub(self.sought) >= OTHER;
@@ -191,7 +193,7 @@ impl Fingers {
         if remote::HELD.load(Ordering::Acquire) {
             let gone = after.map_or(0, |after| frame.at.duration_since(after).as_millis() as u64);
             self.tally.others += u32::from(!seen && !hands.is_empty());
-            self.tally.add(gone, began.elapsed(), behind, self.remote.place().filter(|_| seen), &look, sir, size);
+            self.tally.add(gone, began.elapsed(), behind, steers, &look, sir, size);
         } else {
             self.tally.told();
         }
@@ -216,14 +218,19 @@ impl Fingers {
             if look.people.is_empty() && !look.dark && stirred(&before, now, |_| true) {
                 self.stirred[0] = at;
             }
-            return if look.people.is_empty() && self.stirred[0] > 0 && at.saturating_sub(self.stirred[0]) < AFTER { vec![Place::whole(size)] } else { Vec::new() };
+            return if look.people.is_empty() && self.stirred[0] > 0 && at.saturating_sub(self.stirred[0]) < AFTER { vec![Place::whole(size), Place::wide(size)] } else { Vec::new() };
         };
         for (i, last) in self.stirred.iter_mut().enumerate() {
             if stirred(&before, now, |square| person.beside(&around, middle(square, size)) == Some(i)) {
                 *last = at;
             }
         }
-        around.into_iter().zip(self.stirred).filter(|(_, last)| *last > 0 && at.saturating_sub(*last) < AFTER).map(|(place, _)| place).collect()
+        let places = around.into_iter().zip(self.stirred).filter(|(_, last)| *last > 0 && at.saturating_sub(*last) < AFTER).map(|(place, _)| place);
+        let mut places = apart(places);
+        if !places.is_empty() {
+            places.push(Place::wide(size));
+        }
+        places
     }
 
     fn speaking(&mut self) -> bool {
@@ -238,20 +245,32 @@ impl Fingers {
 /// Where a hand that is lost is looked for in this `turn`, and how: by its palm where it `was`
 /// and about his head, by all of it where it was, by its palm on both sides of him, by all of it
 /// about his head. His other hand was nowhere: that is looked for about his head and on both
-/// sides. (By all of it is the number of that search, `By::Whole`; by its palm is None.)
+/// sides. By its palm it is looked for right before the camera as well. (By all of it is the
+/// number of that search, `By::Whole`; by its palm is None.)
 fn searched(turn: usize, size: Vec2, around: Option<[Place; 3]>, was: Option<(Pos2, f32)>) -> (Vec<Place>, Option<usize>) {
     let was = was.map(|(at, hand)| Place::upright(at, hand * 7.));
     let closely = Some(turn / 2);
     let Some([head, right, left]) = around else {
         let all = Place::whole(size);
-        return if turn % 2 == 0 { (was.into_iter().chain([all]).collect(), None) } else { (vec![was.unwrap_or(all)], closely) };
+        return if turn % 2 == 0 { (apart(was.into_iter().chain([all, Place::wide(size)])), None) } else { (vec![was.unwrap_or(all)], closely) };
     };
     match turn % 4 {
-        0 => (was.into_iter().chain([head]).collect(), None),
+        0 => (apart(was.into_iter().chain([head, Place::wide(size)])), None),
         1 => (vec![was.unwrap_or(head)], closely),
-        2 => (vec![right, left], None),
+        2 => (apart([right, left, Place::wide(size)]), None),
         _ => (vec![if was.is_some() { head } else if turn % 8 < 4 { right } else { left }], closely),
     }
+}
+
+/// These places, without those that show much the same as one before them (before a large face
+/// both sides of him are the whole picture).
+fn apart(places: impl IntoIterator<Item = Place>) -> Vec<Place> {
+    places.into_iter().fold(Vec::new(), |mut some, place| {
+        if !some.iter().any(|one: &Place| one.like(&place)) {
+            some.push(place);
+        }
+        some
+    })
 }
 
 /// The middle of a square of a picture's outline, in the picture.
@@ -280,21 +299,35 @@ struct Tally {
     /// What a look took, and how far behind the picture he was at its end (milliseconds).
     took: f32,
     behind: f32,
-    /// Where the palm was, in parts of the picture, and how large it was.
+    /// Where the palm was, in parts of the picture, and how large the hand was, look by look.
     where_: Rect,
-    hand: f32,
+    sizes: Vec<f32>,
+    /// How far the palm went from one look to the next, in lengths of the hand, and from where.
+    ways: Vec<f32>,
+    palm: Option<Pos2>,
+    /// How often he read which sign. The last: none.
+    signs: [u32; Sign::ALL.len() + 1],
     face: Option<Rect>,
 }
 
 impl Default for Tally {
     fn default() -> Self {
-        Self { looks: 0, seen: 0, until: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING, hand: 0., face: None }
+        Self {
+            looks: 0, seen: 0, until: 0, others: 0, lost: 0, here: false, long: 0, most: 0, late: 0, took: 0., behind: 0., where_: Rect::NOTHING,
+            sizes: Vec::new(), ways: Vec::new(), palm: None, signs: Default::default(), face: None,
+        }
     }
+}
+
+/// The value so far up in `v` (0 to 1), once it is sorted.
+fn at_share(v: &mut [f32], share: f32) -> f32 {
+    v.sort_unstable_by(f32::total_cmp);
+    v.get((v.len() as f32 * share) as usize).copied().unwrap_or(0.)
 }
 
 impl Tally {
     #[allow(clippy::too_many_arguments)]
-    fn add(&mut self, gone: u64, took: Duration, behind: Duration, place: Option<(Pos2, f32)>, look: &Look, sir: Option<usize>, size: Vec2) {
+    fn add(&mut self, gone: u64, took: Duration, behind: Duration, hand: Option<&Hand>, look: &Look, sir: Option<usize>, size: Vec2) {
         if self.looks > 0 {
             self.long += gone;
             self.most = self.most.max(gone);
@@ -303,20 +336,23 @@ impl Tally {
         self.looks += 1;
         self.took += took.as_secs_f32() * 1000.;
         self.behind += behind.as_secs_f32() * 1000.;
-        let was = std::mem::replace(&mut self.here, place.is_some());
+        let was = std::mem::replace(&mut self.here, hand.is_some());
         self.lost += u32::from(was && !self.here);
-        if let Some((at, hand)) = place {
+        let before = std::mem::replace(&mut self.palm, hand.map(Hand::palm));
+        if let Some(hand) = hand {
             self.seen += 1;
             self.until = self.looks;
-            self.hand += hand;
-            self.where_.extend_with((at.to_vec2() / size).to_pos2());
+            self.sizes.push(hand.size());
+            self.ways.extend(before.map(|before| hand.palm().distance(before) / hand.size().max(1.)));
+            self.signs[surest(&hand.says).map_or(Sign::ALL.len(), |sign| sign as usize)] += 1;
+            self.where_.extend_with((hand.palm().to_vec2() / size).to_pos2());
         }
         self.face = sir.and_then(|i| look.people[i].face).map(|face| Rect::from_min_max((face.min.to_vec2() / size).to_pos2(), (face.max.to_vec2() / size).to_pos2())).or(self.face);
     }
 
     /// It is over: one line about it.
     fn told(&mut self) {
-        let t = std::mem::take(self);
+        let mut t = std::mem::take(self);
         if t.looks < 10 {
             return;
         }
@@ -326,10 +362,14 @@ impl Tally {
         let rate = (n - 1.) / (t.long.max(1) as f32 / 1000.);
         *lock(&LATELY) = Some((Instant::now(), share, rate, t.took / n));
         let face = t.face.map_or(String::from("no face"), |face| format!("face {:.2} high at {:.2}, {:.2}", face.height(), face.center().x, face.center().y));
+        let (sizes, ways) = ([0.05, 0.5, 0.95].map(|share| at_share(&mut t.sizes, share)), [0.25, 0.5, 0.9].map(|share| at_share(&mut t.ways, share)));
+        let mut signs: Vec<(u32, String)> = t.signs.iter().enumerate().map(|(i, n)| (*n, Sign::ALL.get(i).map_or("none".into(), |sign| format!("{sign:?}")))).collect();
+        signs.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
+        let signs: Vec<String> = signs.iter().take(5).filter(|(n, _)| *n > 0).map(|(n, sign)| format!("{sign} {:.0}", 100. * *n as f32 / seen)).collect();
         tracing::info!(
-            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} points large; {face}",
+            "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it; signs of 100: {}; {face}",
             t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,
-            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, t.hand / seen
+            t.where_.min.x, t.where_.max.x, t.where_.min.y, t.where_.max.y, sizes[0], sizes[2], sizes[1], ways[0], ways[1], ways[2], t.ways.iter().filter(|way| **way > 1.).count(), signs.join(", ")
         );
     }
 }
@@ -358,6 +398,13 @@ mod tests {
         // All of the picture belongs to one of them, but for his head.
         let head = face.expand2(face.size() * 0.3);
         assert!((0..32 * 18).map(|square| middle(square, size)).all(|at| head.contains(at) || person.beside(&around, at).is_some()));
+        // (Right before the camera it fills the picture: it is looked for as from farther off,
+        // and in no place twice.)
+        for (around, was) in [(None, None), (None, Some((pos2(600., 600.), 300.))), (Some(around), None), (Some(around), Some((pos2(600., 600.), 300.)))] {
+            let (places, closely) = searched(0, size, around, was);
+            assert!(closely.is_none() && places.iter().any(|place| place.like(&Place::wide(size))));
+            assert!((1..places.len()).all(|i| !places[..i].iter().any(|before| before.like(&places[i]))));
+        }
         // Someone far off fills no picture: beyond his reach nothing counts.
         let small = Person { face: Some(Rect::from_center_size(pos2(300., 200.), vec2(30., 40.))), ..person };
         assert_eq!(small.beside(&small.around(size), pos2(900., 300.)), None);
