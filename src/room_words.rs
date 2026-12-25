@@ -602,8 +602,18 @@ fn new_gesture(said: &Said) -> bool {
         && (said.any(&["learn", "add", "create", "record", "teach", "lern", "lerne", "erstelle", "beibringen", "beibringe", "hinzu"]) || said.any(&["new", "another", "neue", "weitere"]) && (said.words.len() <= 3 || said.any(&["make", "show", "mach", "zeig", "zeige", "zeigen"])) || said.holds(&["show you a gesture", "zeig dir eine geste", "zeige dir eine geste"]))
 }
 
+/// What lies about in a room without a name among the detector's things.
+const UNNAMED: [(&str, &str); 22] = [
+    ("blanket", "blanket"), ("pillow", "pillow"), ("jacket", "jacket"), ("hoodie", "hoodie"), ("sweater", "sweater"), ("towel", "towel"), ("sock", "sock"), ("socks", "pair of socks"),
+    ("charger", "phone charger"), ("lighter", "lighter"), ("notebook", "paper notebook"), ("flashlight", "flashlight"), ("screwdriver", "screwdriver"),
+    ("decke", "blanket"), ("kissen", "pillow"), ("jacke", "jacket"), ("pullover", "sweater"), ("handtuch", "towel"), ("socken", "pair of socks"), ("ladegerät", "phone charger"), ("feuerzeug", "lighter"), ("taschenlampe", "flashlight"),
+];
+
 /// Where a thing is, was, and who or what the camera should turn to.
 fn target(s: &str) -> Option<Value> {
+    // (What the detector has no name for he looks for himself.)
+    let unnamed = |target: &str| UNNAMED.iter().find(|(word, _)| *word == target)
+        .map(|(_, thing)| json!({"action":"look","target":"room","question":format!("Is there a {thing} in this picture? If so, say in one short sentence where it is. If not, answer: I can't see it.")}));
     for (before, after, action) in [
         ("stop tracking ", "", "manual"), ("stop following ", "", "manual"), ("stop highlighting ", "", "manual"),
         ("show me where ", " is", "locate"), ("show me where is ", "", "locate"), ("show where ", " is", "locate"),
@@ -621,12 +631,18 @@ fn target(s: &str) -> Option<Value> {
             if objects::known(target) && !(target == "screen" && matches!(before, "do you see " | "see " | "siehst du ")) {
                 return Some(json!({"action":action,"target":target}));
             }
+            if let Some(look) = matches!(action, "locate" | "recall").then(|| unnamed(target)).flatten() {
+                return Some(look);
+            }
         }
     }
     // "Show me my keyboard": what lies about in his room and is nothing on his screens.
     const LYING: [&str; 16] = ["keyboard", "headphones", "remote", "key", "wallet", "glasses", "backpack", "handbag", "cup", "bottle", "scissors", "hat", "shoes", "gloves", "umbrella", "pen"];
-    if let Some(target) = ["show me my ", "zeig mir meine ", "zeig mir meinen ", "zeig mir mein "].iter().find_map(|p| s.strip_prefix(p)).map(subject).filter(|target| LYING.contains(target)) {
-        return Some(json!({"action":"locate","target":target}));
+    if let Some(target) = ["show me my ", "zeig mir meine ", "zeig mir meinen ", "zeig mir mein "].iter().find_map(|p| s.strip_prefix(p)).map(subject) {
+        let known = LYING.contains(&target).then(|| json!({"action":"locate","target":target}));
+        if let Some(order) = known.or_else(|| unnamed(target)) {
+            return Some(order);
+        }
     }
     let turned = ["look ", "pan ", "tilt ", "move the camera ", "turn the camera ", "point the camera ", "camera "].iter().find_map(|p| s.strip_prefix(p));
     let turned = turned.map(|way| ["a little bit ", "a little ", "a bit ", "more ", "to the "].iter().fold(way, |way, small| way.strip_prefix(small).unwrap_or(way)));

@@ -4,7 +4,8 @@
 //! processor: `runtime`); what JAI may hold there are his ears and his voice. Whenever Sir puts
 //! him to sleep or signs off, or he has been idle for 30 minutes, the Whisper and Kokoro
 //! workers drop their engines (`Option::take` → `Drop` frees every whisper.cpp / ONNX Runtime
-//! buffer, CPU or GPU) on their next idle tick.
+//! buffer, CPU or GPU) on their next idle tick. In a standby he falls into by himself his small
+//! ear and his voice stay in the PC's memory while there is plenty and no game runs (`STAYS`).
 //!
 //! While dormant only the light Silero VAD and a global hotkey (`Alt+J`; a KDE shortcut on
 //! Linux) are alive. A hotkey, the standby button (HUD, orb, tray) or Sir talking to JAI wakes
@@ -28,6 +29,9 @@ use tracing::info;
 /// A worker that served a job while dormant (Sir spoke in standby) keeps its engine this long
 /// before dropping it again, so a conversation does not reload Whisper on every sentence.
 const DORMANT_LINGER: Duration = Duration::from_secs(30);
+/// The PC must have this much memory free for his small ear and his voice to be loaded in a
+/// standby of his own, and half of it for them to stay.
+const AMPLE: u64 = 8 << 30;
 /// After a failed re-load a worker waits this long before trying again on its own.
 pub const RELOAD_BACKOFF: Duration = Duration::from_secs(30);
 /// While JAI is awake his ears and his voice stay loaded this long after the last word:
@@ -101,6 +105,8 @@ pub struct VramGuardState {
     pub stt_loaded: bool,
     pub tts_loaded: bool,
     pub flushes: u64,
+    /// The standby is one he fell into by himself (idle), not one Sir asked for.
+    by_himself: bool,
     pub config: VramGuardConfig,
 }
 
@@ -117,6 +123,7 @@ impl VramGuardState {
             stt_loaded: true,
             tts_loaded: true,
             flushes: 0,
+            by_himself: false,
             config: VramGuardConfig::default(),
         }
     }
@@ -134,6 +141,9 @@ impl VramGuardState {
 pub static GUARD: LazyLock<Arc<Mutex<VramGuardState>>> = LazyLock::new(|| Arc::new(Mutex::new(VramGuardState::new())));
 /// Fast flags for the audio workers (no lock on their hot paths).
 static DORMANT: AtomicBool = AtomicBool::new(false);
+/// In this standby his small ear and his voice stay loaded: only the card is given back, and his
+/// first answer waits for nothing.
+static STAYS: AtomicBool = AtomicBool::new(false);
 static FLUSH_EPOCH: AtomicU64 = AtomicU64::new(0);
 
 /// The running game and how long it has run.
@@ -157,7 +167,8 @@ pub fn start(cfg: &JaiConfig, controls: Arc<AudioControls>) {
     if config.enabled {
         info!("[VRAM] Guard armed: his ears and voice leave the GPU after {} s idle.", config.idle_secs);
     }
-    tokio::spawn(watchdog(controls, config));
+    // (A voice on the card has nothing to stay for.)
+    tokio::spawn(watchdog(controls, config, !(cfg!(windows) && cfg.tts_gpu)));
 }
 
 /// The morning warm-up: Sir's first word of each day is kept (minutes after midnight); ten
@@ -268,7 +279,7 @@ pub fn worker_action(loaded: bool, seen_epoch: &mut u64, last_job: Instant, retr
     let epoch = flush_epoch();
     let fresh_flush = epoch != *seen_epoch;
     *seen_epoch = epoch;
-    let dormant = is_dormant();
+    let dormant = is_dormant() && !STAYS.load(Ordering::Acquire);
     if loaded && dormant && (fresh_flush || last_job.elapsed() >= DORMANT_LINGER) {
         WorkerAction::Unload
     } else if !loaded && !dormant && retry_at.is_none_or(|t| Instant::now() >= t) {
@@ -300,8 +311,14 @@ pub fn flush_all_vram_now() {
 }
 
 pub fn flush_with_reason(reason: &str) {
+    STAYS.store(false, Ordering::Release);
+    stand_by(reason, false);
+}
+
+fn stand_by(reason: &str, by_himself: bool) {
     {
         let mut g = guard();
+        g.by_himself = by_himself;
         g.power = VramPowerState::ZeroVramDormant;
         g.last_flush = Some((Instant::now(), reason.to_string()));
         g.flushes += 1;
@@ -309,7 +326,7 @@ pub fn flush_with_reason(reason: &str) {
     // The STT/TTS workers drop their engines on their next idle tick (≤ 250 ms).
     DORMANT.store(true, Ordering::Release);
     FLUSH_EPOCH.fetch_add(1, Ordering::AcqRel);
-    info!("[VRAM] Zero-VRAM standby ({reason}): Whisper and Kokoro leave the GPU.");
+    info!("[VRAM] Zero-VRAM standby ({reason}): Whisper and Kokoro leave the GPU{}.", if STAYS.load(Ordering::Acquire) { "; the small ear and the voice stay in memory" } else { "" });
     crate::gui::refresh();
 }
 
@@ -484,7 +501,7 @@ fn came_back(away: bool, last_idle: u64, idle: u64) -> (bool, bool) {
     }
 }
 
-async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
+async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig, may_stay: bool) {
     let mut sys = GameScan::default();
     let mut tick = tokio::time::interval(Duration::from_secs(1));
     let poll = config.poll_secs.max(1);
@@ -528,6 +545,9 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
             };
             (decision, changed)
         };
+        if decision.is_some() || (is_dormant() && guard().by_himself) {
+            STAYS.store(may_stay && found.is_none() && free_memory() >= if STAYS.load(Ordering::Acquire) { AMPLE / 2 } else { AMPLE }, Ordering::Release);
+        }
         // What he has freed goes back to the PC: a minute after his start (loading his models
         // leaves a few hundred MB lying about), every ten minutes from then on, and as a game begins.
         if (n >= give_at && !busy) || matches!(changed, Some((_, Some(_)))) {
@@ -551,9 +571,16 @@ async fn watchdog(controls: Arc<AudioControls>, config: VramGuardConfig) {
             wake("Sir is back at the PC");
         }
         if let Some(reason) = decision {
-            flush_with_reason(&reason);
+            stand_by(&reason, true);
         }
     }
+}
+
+/// The memory the PC has free (bytes).
+fn free_memory() -> u64 {
+    let mut system = sysinfo::System::new();
+    system.refresh_memory();
+    system.available_memory()
 }
 
 /// Hands the memory J.A.I. has freed back to the PC: glibc keeps it for what he may ask for next.
@@ -715,6 +742,17 @@ mod tests {
         let later = Some(Instant::now() + RELOAD_BACKOFF);
         assert_eq!(worker_action(false, &mut tts_epoch, recent, later), WorkerAction::Keep);
         assert!(badge().0.starts_with("VRAM: ACTIVE"));
+
+        // A standby of his own with memory to spare: what is loaded stays, and what a game had
+        // sent away comes back. One that Sir asks for frees all of it, also after the other.
+        STAYS.store(true, Ordering::Release);
+        stand_by("test", true);
+        assert!(is_dormant());
+        assert_eq!(worker_action(true, &mut stt_epoch, recent, None), WorkerAction::Keep);
+        assert_eq!(worker_action(false, &mut stt_epoch, recent, None), WorkerAction::Reload);
+        flush_with_reason("test");
+        assert_eq!(worker_action(true, &mut stt_epoch, recent, None), WorkerAction::Unload);
+        wake("test");
     }
 
     #[test]

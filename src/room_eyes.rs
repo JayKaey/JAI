@@ -74,7 +74,8 @@ async fn running(cfg: &JaiConfig, dir: &Path) -> Result<Arc<LlmRuntime>, String>
     if system.available_memory() < NEEDS + (1 << 30) {
         return Err("too little free memory".into());
     }
-    let sight = dir.join(SIGHT.1).to_string_lossy().into_owned();
+    // (The engine runs in its own folder.)
+    let sight = crate::runtime::absolute(&dir.join(SIGHT.1)).to_string_lossy().into_owned();
     let args = ["--no-webui", "--reasoning", "off", "-fa", "on", "--image-max-tokens", "256", "--mmproj", &sight].map(String::from).to_vec();
     let game = crate::vram_guard::game_now().is_some();
     let voice = Profile::voice(cfg);

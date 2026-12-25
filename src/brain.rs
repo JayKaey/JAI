@@ -2343,7 +2343,7 @@ impl Brain {
             let offered = focus.take_offer().is_some() || self.last_reply().await.is_some_and(|last| OFFERS.is_match(&last));
             return offered.then(|| Intent::Answer("Very well, Sir.".into()));
         }
-        if !intents::is_affirmation(text) {
+        if !focus.taken_up(text) {
             return None;
         }
         if let Some(offer) = focus.take_offer() {

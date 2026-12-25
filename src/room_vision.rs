@@ -17,7 +17,7 @@ use std::{
 /// Where a model lies on Hugging Face (one fixed version), its file here, its size and its
 /// SHA-256.
 pub(super) type Model = (&'static str, &'static str, u64, &'static str);
-const MODELS: [Model; 8] = [
+const MODELS: [Model; 9] = [
     (
         "opencv/object_detection_nanodet/resolve/5bfd47077350a726ad440dd7bd1e1e35e8ebcfb2/object_detection_nanodet_2022nov.onnx",
         "object_detection_nanodet_2022nov.onnx",
@@ -67,8 +67,16 @@ const MODELS: [Model; 8] = [
         3840129,
         "9c0370a43c02b2fe42b4382aba7383d97cfa3ed35623b655cac4f0c25cfde402",
     ),
+    // The larger of Google's two hand readers. It takes twice as long, and is wrong half as often
+    // about how far the thumb is from the finger.
+    (
+        "madihoang0310/rfy-hand-landmarker-full-onnx/resolve/68bff5eed59728fbb0346f243c2ba0fbf5f58ca9/hand_landmarks_detector_full.onnx",
+        "hand_landmarks_detector_full.onnx",
+        10903307,
+        "df3a290ce352688c66a9783a77b0567966abbfddee4673bac90e0e035cbf3aa2",
+    ),
 ];
-/// The net in the last of them, which comes packed.
+/// The net in the last but one of them, which comes packed.
 const PACKED: &str = "20230831/rtmdet_onnx/rtmdet_nano_8xb32-300e_hand-267f9c8f/end2end.onnx";
 
 /// Fetches what is not here yet.
@@ -81,14 +89,16 @@ pub(super) async fn fetch(dir: &Path, models: &[Model], what: &str, report: &(dy
 }
 
 pub(super) async fn prepare(dir: &Path, report: &(dyn Fn(String) + Sync)) -> Result<(), String> {
-    let (needed, second_finder) = MODELS.split_at(7);
+    let (needed, better) = MODELS.split_at(7);
     fetch(dir, needed, "vision models", report).await.map_err(|e| {
         tracing::warn!("[camera] {e}");
         "Vision models unavailable. Check your connection.".to_string()
     })?;
-    // (Offline after an update that brings it, he looks for hands with the first one alone.)
-    if let Err(e) = fetch(dir, second_finder, "vision models", report).await {
-        tracing::warn!("[camera] No second hand finder yet: {e}");
+    // (Offline after an update that brings them, he finds and reads hands with the others alone.)
+    for model in better {
+        if let Err(e) = fetch(dir, std::slice::from_ref(model), "vision models", report).await {
+            tracing::warn!("[camera] He does without {} for now: {e}", model.1);
+        }
     }
     Ok(())
 }
@@ -566,6 +576,42 @@ fn body(net: &mut Session, image: &ColorImage, place: Place) -> ort::Result<Opti
     Ok(Some((body, next)))
 }
 
+/// How long this thread has worked so far, whatever else runs beside it. (Windows counts that in
+/// steps too coarse for one look: there it is the clock on the wall.)
+fn worked() -> std::time::Duration {
+    #[cfg(unix)]
+    {
+        let mut time = libc::timespec { tv_sec: 0, tv_nsec: 0 };
+        if unsafe { libc::clock_gettime(libc::CLOCK_THREAD_CPUTIME_ID, &mut time) } == 0 {
+            return std::time::Duration::new(time.tv_sec as u64, time.tv_nsec as u32);
+        }
+    }
+    static START: std::sync::LazyLock<std::time::Instant> = std::sync::LazyLock::new(std::time::Instant::now);
+    START.elapsed()
+}
+
+/// Whether this processor reads a hand with that net in less than half the time to the next
+/// picture. (One look in time settles it: a busy PC only makes others slow.)
+fn keeps_up(net: ort::Result<Session>) -> bool {
+    let Ok(mut net) = net else { return false };
+    let picture = ColorImage::new([224, 224], Color32::GRAY);
+    let crop = Place { centre: pos2(112., 112.), up: vec2(0., -1.), span: 224. }.crop(224);
+    let mut look = || {
+        let began = worked();
+        infer(&mut net, &picture, crop, 224).is_ok().then(|| worked() - began)
+    };
+    let mut best = std::time::Duration::MAX;
+    for _ in 0..40 {
+        let Some(took) = look() else { return false };
+        best = best.min(took);
+        if best.as_millis() < 14 {
+            break;
+        }
+    }
+    tracing::info!("[camera] The larger hand reader takes {:.1} ms a look", best.as_secs_f32() * 1000.);
+    best.as_millis() < 14
+}
+
 impl Engine {
     pub(super) fn load(dir: &Path) -> ort::Result<Self> {
         let env = crate::config::ort_env()?;
@@ -573,7 +619,8 @@ impl Engine {
         let open = |i: usize| -> ort::Result<Session> { builder()?.commit_from_file(dir.join(MODELS[i].1)) };
         let packed = std::fs::read(dir.join(MODELS[7].1)).unwrap_or_default();
         let whole = crate::docs::zip_entry(&packed, PACKED).map(|net| builder()?.commit_from_memory(&net)).transpose()?;
-        let hands = HandNets { palms: Mutex::new(open(4)?), hands: [Mutex::new(open(5)?), Mutex::new(open(5)?)], whole: whole.map(Mutex::new) };
+        let reader = if keeps_up(open(8)) { 8 } else { 5 };
+        let hands = HandNets { palms: Mutex::new(open(4)?), hands: [Mutex::new(open(reader)?), Mutex::new(open(reader)?)], whole: whole.map(Mutex::new) };
         // (Taught on Sir's own hands: numbers that are his, and stay on this PC.)
         if !cfg!(test) && super::hands::learnt(Some(&dir.join("my_hands.bin"))) {
             tracing::info!("[camera] He knows Sir's own hands");

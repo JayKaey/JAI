@@ -417,8 +417,16 @@ const FALLS: f32 = 0.06;
 const SMALL: f32 = 0.16;
 const FIRST: f32 = 0.6;
 
+/// Fingers that measure something go so far within half a second (in hands).
+const SLOWLY: f32 = 0.15;
+
 fn pinches(sign: Sign) -> bool {
     matches!(sign, Sign::Pinch | Sign::PinchMiddle | Sign::Ok)
+}
+
+/// A finger that points, with the thumb out or not.
+fn aims(sign: Sign) -> bool {
+    matches!(sign, Sign::Point | Sign::Grip | Sign::Corner)
 }
 
 /// How long a sign that ends has stood to be one held still. Fingers that close click at once
@@ -427,7 +435,7 @@ fn pinches(sign: Sign) -> bool {
 fn stood(sign: Sign, before: Option<Sign>) -> u64 {
     match before {
         _ if !pinches(sign) => RESTED,
-        Some(before) if before == Sign::Point || pinches(before) => 0,
+        Some(before) if aims(before) || pinches(before) => 0,
         _ => 110,
     }
 }
@@ -669,6 +677,10 @@ struct Track {
     rest: [f32; 2],
     /// How much of a pinch there was in the looks themselves of late.
     told: [f32; 2],
+    /// How far the thumb and the first finger were apart in the last moments.
+    gaps: Vec<(u64, f32)>,
+    /// Where the hand stands, and since when.
+    stands: (u64, Vec2),
     seen: u64,
     size: f32,
     /// The palm, the fingers' roots and the tip of the first one: where they were in the picture,
@@ -709,6 +721,13 @@ impl Track {
             self.falls += (by - self.falls) * (gone as f32 / 80.).min(1.);
         }
         (self.last, self.seen) = (points, now);
+        // (The way from an open hand or a fist to another sign measures nothing.)
+        let whole = matches!(self.shown, Some(Sign::Palm | Sign::Four | Sign::Fist));
+        self.gaps.retain(|(at, _)| !whole && now - at <= 800);
+        self.gaps.push((now, hand.gap.min(1.6)));
+        if (self.at[KNUCKLES] - self.stands.1).length() > SMALL {
+            self.stands = (now, self.at[KNUCKLES]);
+        }
         let past = self.turns(now, hand, calm).map(|shows| {
             let down = self.goes_down();
             let past = Past { sign: self.shown, since: self.since, before: self.before, way: self.way.drain(..).map(|(_, p)| p).collect(), moved: self.moved, down };
@@ -747,6 +766,21 @@ impl Track {
         let points = self.shown.is_some_and(|sign| sign == Sign::Point || pinches(sign));
         let told = if points { (self.told[usize::from(middle)] + says).min(1.) } else { 0. };
         says + NEARS * near * told * (1. - of(Sign::Fist) - of(Sign::Point) - says).max(0.)
+    }
+
+    /// From how far apart the thumb and the finger of a hand that stands still have been going
+    /// slowly together, or farther apart: they measure something. (Those of a hand that points
+    /// with the thumb out keep their distance.)
+    fn measures(&self, now: u64) -> Option<f32> {
+        let mean = |from: u64, to: u64| {
+            let part = || self.gaps.iter().filter(|(at, _)| (from..to).contains(&(now - at))).map(|(_, gap)| *gap);
+            (part().count() >= 2).then(|| part().sum::<f32>() / part().count() as f32)
+        };
+        let (was, half, is) = (mean(500, 800)?, mean(200, 350)?, mean(0, 100)?);
+        let steady = (0.2..0.85).contains(&((half - was) / (is - was)));
+        // (Nor after a click, until the way of the fingers there is forgotten.)
+        let stands = now - self.stands.0 >= MEASURES && !(self.before.is_some_and(pinches) && now - self.since < 800);
+        ((is - was).abs() > SLOWLY && steady && stands).then_some(was)
     }
 
     /// The sign it turns to in this look, if it does.
@@ -883,6 +917,11 @@ impl Control {
     /// What the PC does along with the hand.
     pub fn does(&self) -> Option<&Deed> {
         self.going.as_ref().map(|going| &self.moves.all[going.which].does)
+    }
+
+    /// Whether both hands do it.
+    pub fn both(&self) -> bool {
+        self.going.as_ref().is_some_and(|going| self.last(going.which).other.is_some())
     }
 
     /// The gesture of several steps that has come furthest: how many are done, and of how many.
@@ -1255,7 +1294,7 @@ impl Control {
                 let next = |(gesture, (done, _)): (&Gesture, &(usize, u64))| gesture.steps.get(done % gesture.steps.len().max(1)).is_some_and(|other| other.way == Way::Still && (other.hand, other.other) == (step.hand, step.other));
                 !self.moves.all.iter().zip(&self.done).any(next)
             },
-            Way::Spread => !hand.moved && (now < hand.opens || now - hand.since >= MEASURES),
+            Way::Spread => !hand.moved && now < hand.opens || hand.measures(now).is_some(),
             // (A hand that rests in view with its fingers closed joins nothing. Two that sized
             // something a moment ago go on with it.)
             _ => self.hands[1].since + 3 * LONGER >= hand.since || now < self.again,
@@ -1280,7 +1319,7 @@ impl Control {
         let from = match self.last(which).way {
             // (From where they touched.)
             Way::Spread if opens => 0.1,
-            Way::Spread => hand.gap.min(1.6),
+            Way::Spread => self.hands[0].measures(now).unwrap_or(hand.gap.min(1.6)),
             Way::Apart => self.apart(),
             _ => high,
         };
@@ -1288,6 +1327,9 @@ impl Control {
         if self.done[which].0 > 0 || opens {
             // (The longer gesture came true, not the one that waited for it.)
             self.waiting = None;
+        }
+        if self.last(which).way == Way::Spread {
+            self.hands[0].from = self.hands[0].at[KNUCKLES];
         }
         let steady = Steady { at: opens.then_some((now, Vec2::ZERO)), ..Steady::default() };
         self.going = Some(Going { which, from, then: now, steady, high, falls: 0, value: 0., turned: 0, owed: 0., size: 1., of_late: Vec::new(), apart: now });
@@ -1985,10 +2027,12 @@ mod tests {
         // The thumb and the first finger, with the second one up.
         let grip = |gap: f32| Some(Seen { gap, ..seen(Some(if gap < 0.3 { Sign::Pinch } else { Sign::Grip }), 0., 0.) });
         let mut player = held();
-        assert_eq!(player.plays(800, |_| grip(0.4)), [Act::Take { carry: false, pointed: false }]);
-        // A hand that only stands there changes nothing.
-        assert!(player.plays(1000, |t| grip(0.4 + 0.03 * (t * 50.).sin())).is_empty());
-        let larger = last(&player.plays(600, |t| grip(0.4 + 0.8 * t))).unwrap();
+        // A hand that only stands there points with the thumb out, and takes nothing.
+        assert_eq!(done([player.plays(800, |_| grip(0.4)), player.plays(1000, |t| grip(0.4 + 0.03 * (t * 50.).sin()))].concat()), []);
+        assert_eq!(player.control.does(), Some(&Deed::Pointer));
+        let acts = done(player.plays(600, |t| grip(0.4 + 0.8 * t)));
+        assert_eq!(acts[0], Act::Take { carry: false, pointed: false });
+        let larger = last(&acts).unwrap();
         player.plays(300, |_| grip(1.2));
         assert!((1.8..2.6).contains(&larger), "{larger}");
         // Together they make it smaller, even where they touch.
@@ -1999,7 +2043,18 @@ mod tests {
         let ends = player.plays(300, |t| Some(Seen { gap: 0.4 + t, ..seen(Some(Sign::Palm), 0., 0.) }));
         assert!((0.95..1.05).contains(&last(&ends).unwrap_or(1.)), "{ends:?}");
         assert_eq!(ends.last(), Some(&Act::Drop));
-
+        // Where the hand pointed before is no matter.
+        let mut player = held();
+        player.plays(600, |t| Some(Seen { gap: 0.8, ..seen(Some(Sign::Grip), 300. * t, 0.) }));
+        let mut there = |ms: u64, from: f32, to: f32| player.plays(ms, |t| Some(Seen { gap: from + (to - from) * t, ..seen(Some(Sign::Grip), 300., 0.) }));
+        assert_eq!(done(there(900, 0.8, 0.8)), []);
+        let acts = done([there(700, 0.8, 0.35), there(500, 0.35, 0.35)].concat());
+        assert!(matches!(acts[..], [Act::Take { carry: false, .. }, Act::Size(_), ..]) && !acts.contains(&Act::Drop) && last(&acts).unwrap() < 0.75, "{acts:?}");
+        // Fingers that close and open at once click, with the thumb out as well.
+        let mut player = held();
+        player.plays(1500, |_| Some(Seen { gap: 0.6, ..seen(Some(Sign::Grip), 0., 0.) }));
+        player.holds(200, Sign::Pinch, 0., 0.);
+        assert_eq!(done(player.plays(1500, |_| Some(Seen { gap: 0.6, ..seen(Some(Sign::Grip), 0., 0.) }))), [Act::Does(Deed::Click)]);
         // Both hands, each with a pinch.
         let mut player = held();
         let both = |player: &mut Player, ms: u64, from: f32, to: f32| {

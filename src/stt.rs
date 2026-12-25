@@ -348,6 +348,9 @@ impl SttEngine {
                         if engine.is_none() {
                             engine = models.load(&mut settings);
                             crate::vram_guard::report_stt(engine.is_some());
+                        } else if engine.as_ref().is_some_and(|e| !e.gpu) {
+                            // (Woken a moment ago: the card's engine comes while the small ear hears.)
+                            models.fetch_gpu(&settings);
                         }
                         let unwanted = || job.called_off.as_ref().is_some_and(|flag| flag.load(Ordering::Relaxed));
                         let hears = |engine: &mut Option<WhisperEngine>, settings: &Settings| match engine.as_mut() {
@@ -386,17 +389,6 @@ impl SttEngine {
                     }
                     Err(mpsc::RecvTimeoutError::Timeout) => {
                         card_arrives(&mut models, &mut engine, &mut settings);
-                        match engine.as_ref().map(|e| e.gpu) {
-                            // The card is no longer his: off it at once, its memory freed first.
-                            Some(true) if !models.wants_gpu(true) => {
-                                drop(engine.take());
-                                engine = models.load(&mut settings);
-                                crate::vram_guard::report_stt(engine.is_some());
-                            }
-                            // The card has room again: back onto it.
-                            Some(false) => models.fetch_gpu(&settings),
-                            _ => {}
-                        }
                         let action = crate::vram_guard::worker_action(engine.is_some(), &mut epoch, last_job, retry_at);
                         let changed = crate::vram_guard::apply_worker_action(&mut engine, action, || models.load(&mut settings));
                         match action {
@@ -408,6 +400,17 @@ impl SttEngine {
                         }
                         if changed || action == crate::vram_guard::WorkerAction::Reload {
                             crate::vram_guard::report_stt(engine.is_some());
+                        }
+                        match engine.as_ref().map(|e| e.gpu) {
+                            // The card is no longer his: off it at once, its memory freed first.
+                            Some(true) if !models.wants_gpu(true) => {
+                                drop(engine.take());
+                                engine = models.load(&mut settings);
+                                crate::vram_guard::report_stt(engine.is_some());
+                            }
+                            // The card has room again: back onto it.
+                            Some(false) => models.fetch_gpu(&settings),
+                            _ => {}
                         }
                     }
                     Err(mpsc::RecvTimeoutError::Disconnected) => break,
@@ -562,9 +565,9 @@ struct Models {
 
 impl Models {
     /// `on_gpu`: where it runs now. Onto the card only with room for itself; never off it for
-    /// room (it would see-saw).
+    /// room (it would see-saw). In standby the card is given back.
     fn wants_gpu(&self, on_gpu: bool) -> bool {
-        self.gpu_allowed && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
+        self.gpu_allowed && !crate::vram_guard::is_dormant() && card().is_some_and(|(_, free)| on_gpu || free >= self.gpu_need_mb)
     }
 
     /// The engine to hear with at once: the CPU's, ready in about a second as before (the card's

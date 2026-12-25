@@ -241,7 +241,21 @@ pub fn changed() {
 
 /// Off the window's thread: he thinks there, and the store is on a disk.
 pub fn aside(work: impl FnOnce() + Send + 'static) {
-    let _ = std::thread::Builder::new().name("jai-chess".into()).spawn(work);
+    let _thread = std::thread::Builder::new().name("jai-chess".into()).spawn(work);
+    #[cfg(test)]
+    ASIDE.lock().unwrap_or_else(|e| e.into_inner()).extend(_thread.ok());
+}
+
+/// What the tests before this one still have him do.
+#[cfg(test)]
+static ASIDE: Mutex<Vec<std::thread::JoinHandle<()>>> = Mutex::new(Vec::new());
+
+/// A game for the board's pictures, once nothing of an earlier test can change it any more.
+#[cfg(test)]
+fn set_up(g: Game) {
+    let before = std::mem::take(&mut *ASIDE.lock().unwrap_or_else(|e| e.into_inner()));
+    before.into_iter().for_each(|thread| drop(thread.join()));
+    *game() = Some(g);
 }
 
 /// The game as it stands.
@@ -1370,7 +1384,7 @@ pub fn for_pictures(moves: &[&str], white: bool, who: Option<&str>) {
         g.play(m);
     }
     g.at = Instant::now().checked_sub(Duration::from_secs(2)).unwrap_or(g.at);
-    *game() = Some(g);
+    set_up(g);
 }
 
 /// The puzzle at that place, the other side's move played.
@@ -1380,7 +1394,7 @@ pub fn puzzle_for_pictures(number: usize) -> Vec<Move> {
     let (white, moves) = (!puzzle.start.white, puzzle.moves.clone());
     let mut g = Game { line: vec![puzzle.start.clone()], puzzle: Some(puzzle), ..Game::new(white, None) };
     g.play(moves[0]);
-    *game() = Some(g);
+    set_up(g);
     moves
 }
 

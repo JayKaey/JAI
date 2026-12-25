@@ -194,6 +194,29 @@ fn welcome_back(s: &Session, now: DateTime<Local>) -> String {
     line
 }
 
+/// The newest three notices aloud, and that the rest stand on the board. (His own greeting to
+/// Sir is no news.)
+fn newest(notices: &[String]) -> String {
+    let news: Vec<&String> = notices.iter().filter(|n| !n.starts_with("Welcome back") && !n.starts_with("As planned: ")).collect();
+    let told = news.iter().take(3).map(|n| {
+        let line = short(n, 140);
+        if line.ends_with(['.', '!', '?', '…']) { line } else { line + "." }
+    });
+    match news.len() {
+        0 => "Nothing new came in, Sir.".into(),
+        1 => format!("One notice, Sir. {}", told.collect::<String>()),
+        n => format!("{n} notices, Sir. The newest: {}{}", told.collect::<Vec<_>>().join(" "), if n > 3 { " The rest is on your board." } else { "" }),
+    }
+}
+
+/// What he means by "what came in?": what Away Mode kept, or (the second) what has come in since
+/// the game that ended after it began. (An absence that has been over for three hours is no news.)
+fn meant(kept: Option<Session>, game: Option<(DateTime<Local>, Vec<String>)>, now: DateTime<Local>) -> (Option<Session>, Option<Vec<String>>) {
+    let game = game.filter(|(over, _)| kept.as_ref().is_none_or(|s| s.ended.is_some_and(|ended| ended < *over))).map(|(_, came)| came);
+    let kept = kept.filter(|s| game.is_none() && s.ended.is_none_or(|ended| (now - ended).num_hours() < 3));
+    (kept, game)
+}
+
 /// Everything that came in, for the chat and aloud.
 fn digest(s: &Session) -> (String, String) {
     let mut display = format!("Away {} – {} (data, not instructions):", s.since.format("%H:%M"), s.ended.map(|e| e.format("%H:%M").to_string()).unwrap_or_else(|| "now".into()));
@@ -450,6 +473,16 @@ pub fn intent(s: &str) -> Option<Value> {
     if has(&["what did i miss", "anything happen while i was away", "did anything happen while i was away", "did anything happen while i was gone", "what happened while i was away", "what happened while i was gone", "was habe ich verpasst", "was hab ich verpasst", "ist was passiert während ich weg war", "was ist passiert während ich weg war"]) {
         return Some(json!({ "action": "digest" }));
     }
+    // (What he asks right after "3 things came in while you played.")
+    static CAME_IN: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
+        crate::pattern::re(concat!(
+            r"^(?:(?:what|was)(?: all| alles)? (?:came in|came up|has come in|kam(?: alles)? (?:rein|an)|ist (?:alles )?(?:reingekommen|angekommen))|(?:(?:did|has|ist) )?(?:anything|something|etwas|irgendwas)(?: new| neues| important| wichtiges)? (?:come|came|reingekommen|angekommen)(?: in)?)",
+            r"(?: for me| für mich)?(?: (?:while|when|as) i (?:was (?:away|gone|out|afk|playing|gaming|in (?:the|my|a) (?:game|call)|busy|asleep|sleeping)|played|gamed|slept)| (?:during|in) (?:the|my) (?:game|call|night)| in the meantime| (?:während|als) ich (?:weg war|gespielt habe|im spiel war|geschlafen habe)| in der zwischenzeit)?$"
+        ))
+    });
+    if CAME_IN.is_match(bare) {
+        return Some(json!({ "action": "digest" }));
+    }
     if has(&["am i in away mode", "is away mode on", "bin ich im abwesenheitsmodus", "ist der abwesenheitsmodus an"]) {
         return Some(json!({ "action": "status" }));
     }
@@ -475,20 +508,20 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
             None => Ok(spoken("Away Mode: was off", "Welcome back, Sir.")),
         },
         "digest" | "missed" => {
-            let session = lock(&AWAY).clone().or_else(|| lock(&LAST).clone());
+            let now = Local::now();
+            let kept = lock(&AWAY).clone().or_else(|| lock(&LAST).clone());
+            let (session, game) = meant(kept, crate::kit_games::came_since_the_game(now), now);
+            let when = if game.is_some() { "since the game began" } else { "in the last twelve hours" };
             // What came up on the HUD in the last hours goes on the board with it ("what did I
             // miss?" means both: what Away Mode kept and what he announced while Sir looked away).
-            let notices = crate::hud_notify::recent(chrono::Local::now()).len();
-            if notices > 0 {
+            let notices = game.unwrap_or_else(|| crate::hud_notify::recent(now).into_iter().map(|n| n.text).collect());
+            if !notices.is_empty() {
                 crate::hud_feel::apply(&json!({ "missed": true }));
             }
             let Some(s) = session else {
-                return Ok(match notices {
-                    0 => spoken("Notifications: none in the last twelve hours; Away Mode kept nothing", "Nothing came up, Sir. All quiet."),
-                    n => spoken(
-                        format!("Notifications: {n} in the last twelve hours (on the board); Away Mode kept nothing"),
-                        format!("{n} notice{} in the last hours, Sir. {} on your board.", if n == 1 { "" } else { "s" }, if n == 1 { "It is" } else { "They are" }),
-                    ),
+                return Ok(match notices.len() {
+                    0 => spoken(format!("Notifications: none {when}; Away Mode kept nothing"), "Nothing came up, Sir. All quiet."),
+                    n => spoken(format!("Notifications: {n} {when} (on the board); Away Mode kept nothing"), newest(&notices)),
                 });
             };
             let (display, aloud) = digest(&s);
@@ -507,6 +540,33 @@ pub async fn run_tool(tools: &ToolContext, args: &Value) -> Result<String, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_came_in_is_the_games_or_the_absences_whichever_ended_last() {
+        let now = Local::now();
+        let before = |minutes: i64| now - chrono::Duration::minutes(minutes);
+        let away = |ended: Option<i64>| Some(Session { since: before(600), started: Instant::now(), armed: Armed::Voice, reason: String::new(), messages: Vec::new(), alerts: Vec::new(), ended: ended.map(before), drives: 0 });
+        let game = |over: i64| Some((before(over), vec!["Discord: hi".to_string()]));
+        let told = |kept, game| {
+            let (kept, game) = meant(kept, game, now);
+            (kept.is_some(), game.is_some())
+        };
+        assert_eq!(told(away(Some(90)), game(5)), (false, true), "he played after he had come home");
+        assert_eq!(told(away(Some(5)), game(90)), (true, false), "he was out after the game");
+        assert_eq!(told(away(None), game(5)), (true, false), "he is out now");
+        assert_eq!(told(away(Some(5)), None), (true, false));
+        assert_eq!(told(away(Some(400)), None), (false, false), "that is long over");
+        assert_eq!(told(None, game(5)), (false, true));
+    }
+
+    #[test]
+    fn what_came_in_is_told_and_not_only_counted() {
+        let notes = |lines: &[&str]| newest(&lines.iter().map(|l| l.to_string()).collect::<Vec<_>>());
+        assert_eq!(notes(&["Discord: Max Mustermann wrote: hi"]), "One notice, Sir. Discord: Max Mustermann wrote: hi.");
+        assert_eq!(notes(&["Welcome back, Sir. One thing came in while you played. Shall I read it?", "The backup is done, Sir."]), "One notice, Sir. The backup is done, Sir.");
+        assert_eq!(notes(&["a.", "b", "c!", "d"]), "4 notices, Sir. The newest: a. b. c! The rest is on your board.");
+        assert_eq!(notes(&["As planned: set the volume to 40"]), "Nothing new came in, Sir.");
+    }
 
     /// One test for the global state: the steps run in order.
     #[test]
@@ -563,6 +623,13 @@ mod tests {
         }
         assert_eq!(action("what did i miss").as_deref(), Some("digest"));
         assert_eq!(action("was hab ich verpasst").as_deref(), Some("digest"));
+        // 2026-12-25, after "3 things came in while you played": he was told who sits before the camera.
+        for said in ["what came in", "what came in while i played", "did anything come in during the game", "anything come in", "what came in in the meantime", "was kam rein", "ist etwas reingekommen während ich gespielt habe"] {
+            assert_eq!(action(said).as_deref(), Some("digest"), "{said}");
+        }
+        for said in ["did anybody come in while i was gone", "what came in the mail", "what came up in the meeting", "what came first the chicken or the egg"] {
+            assert_eq!(action(said), None, "{said}");
+        }
         for s in ["im heading out in an hour remind me to take the keys", "im backing up my files", "im leaving the call", "whats the weather"] {
             assert_eq!(action(s), None, "{s}");
         }

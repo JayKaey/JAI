@@ -873,6 +873,10 @@ impl Jai {
                 // Games: after-game reminders, the school-night nudge, a download done; a game's
                 // routine when it starts.
                 for line in crate::kit_games::due_alerts() {
+                    // ("2 things came in while you played. Shall I read them?")
+                    if line.ends_with('?') {
+                        app.tools().focus.note_offer(crate::focus::PendingOffer { tool: crate::away_mode::TOOL.into(), args: serde_json::json!({ "action": "digest" }), terminate: None });
+                    }
                     app.raise_alert(line);
                 }
                 for order in crate::kit_games::due_orders() {
@@ -1046,6 +1050,10 @@ impl Jai {
                 // Sir is speaking: the desktop and the media session are read now, so the turn
                 // that follows finds them in memory.
                 crate::hyper_cortex::prefetch_context();
+                // (Words over him, or with the key held, are for him: his good ear loads now.)
+                if crate::vram_guard::is_dormant() && (ptt || barge_in && crate::vram_guard::game_now().is_none()) {
+                    crate::vram_guard::wake("words over him");
+                }
                 // Sir is still finishing his thought: pull back the turn his first words started.
                 let withdrawn = self.withdraw_unanswered_turn();
                 // (Whether the words are for him is known once they are heard, in
@@ -2075,7 +2083,7 @@ impl Jai {
         // (`did_you_mean`), and Sir answers ("yes", "no", "the second one"): the answer is
         // his to hear, with or without his name in it.
         // ("Shall I …?" is such a question for the next moments.)
-        let offered = || self.tools().focus.just_asked() && (crate::intents::is_affirmation(&transcript.text) || crate::intents::is_negation(&transcript.text));
+        let offered = || self.tools().focus.just_asked() && (self.tools().focus.taken_up(&transcript.text) || crate::intents::is_negation(&transcript.text));
         if his && (crate::ask_first::would_answer(&transcript.text) || crate::workshop::would_answer(&transcript.text) || crate::did_you_mean::would_answer(&transcript.text) || crate::chess::would_answer(&transcript.text) || crate::missing::would_answer(&transcript.text) || crate::light_talk::would_answer(&transcript.text) || self.inner.brain.event_waits_for(&transcript.text) || offered()) {
             info!("[WAKE] Sir answers what he was asked: '{}'", transcript.text);
             crate::hud_lines::settled(&transcript.text);
@@ -2210,7 +2218,7 @@ impl Jai {
                         let text = crate::wake::canon(&again.text);
                         let second = crate::ear::read(&text, true, &crate::ear::is_order);
                         let led = second.as_ref().map_or_else(|| text.clone(), |r| r.text.clone());
-                        if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_order) && !crate::ear::second_hearing_fits(&transcript.text, &led) {
+                        if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_order) && !crate::ear::second_hearing_fits(&transcript.text, &led) && !(over_him && crate::stop_activity::silences(&led)) {
                             info!("[EAR] Heard again, carefully: '{led}' does not sound like '{}' (or takes something away): the first hearing stands", transcript.text);
                         } else if !text.is_empty() && crate::ear::leads_somewhere(&led, &crate::ear::is_order) {
                             info!("[EAR] Heard again, carefully: '{}' is '{led}'", transcript.text);
@@ -2386,6 +2394,15 @@ impl Jai {
         }
         if lock_on {
             match (&judged, &voice) {
+                // Whoever tells him to be quiet while he speaks: he is, and nothing else comes of it.
+                (Some(j), _) if !j.his && u.barge_in && crate::stop_activity::silences(if wake.matched { &wake.command } else { &transcript.text }) => {
+                    info!("[VOICE LOCK] Told to be quiet in a voice that is not surely Sir's (likeness {:.2}): he is", j.score);
+                    crate::speech_gate::hush();
+                    crate::hud_lines::speech_over();
+                    self.interrupt("told to be quiet");
+                    self.rest_state();
+                    return;
+                }
                 // A bare media word is carried out where its clip is too short to judge: "Pause."
                 // in 384 ms came out at a likeness of 0.10, the same voice at 0.58 with his name
                 // before it (jai.log 2026-11-21).

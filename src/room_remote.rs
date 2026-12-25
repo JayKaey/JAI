@@ -367,6 +367,13 @@ impl Still {
         }
     }
 
+    /// Whether it joins what his other hand does: one that has been lying there for so long
+    /// (milliseconds) does not, whatever its fingers seem to show, unless it has part in it already.
+    fn joins(&self, now: u64, hand: &Hand, part: bool) -> bool {
+        const LAIN: u64 = 3000;
+        part || self.long(now, hand) < LAIN
+    }
+
     /// How long this hand has been lying where it is (milliseconds).
     fn long(&self, now: u64, hand: &Hand) -> u64 {
         self.near(hand).map(|i| &self.0[i]).filter(|spot| spot.at.distance(hand.palm()) <= hand.scale * Self::LIES).map_or(0, |spot| now.saturating_sub(spot.since))
@@ -524,7 +531,8 @@ impl Remote {
             None if at.saturating_sub(self.placed) > 1000 => self.place = None,
             None => {}
         }
-        let (mut seen, second) = (hand.map(Seen::of), other.map(Seen::of));
+        let second = other.filter(|hand| self.still.joins(at, hand, self.control.both() || teaching())).map(Seen::of);
+        let mut seen = hand.map(Seen::of);
         let rings = ring().is_some();
         // (The day he is shown them is the one everything after it is held against.)
         let turn = if rings { Turn::default() } else { lock(&STANDS).turn };
@@ -1098,6 +1106,9 @@ mod tests {
             still.look(now, &[hand(760. + shakes, 640., 13., Sign::Point), hand(300. + now as f32 * 0.1, 400., 30., Sign::Point)]);
         }
         assert!(still.long(3000, &lying) > 2900 && still.long(3000, &hand(597., 400., 30., Sign::Point)) < 900);
+        // One that has been lying there joins nothing the other one does, if it has no part in it
+        // already. One that comes to it does.
+        assert!(!still.joins(3100, &lying, false) && still.joins(3100, &lying, true) && still.joins(3100, &hand(597., 400., 30., Sign::Pinch), false));
         let his = |hands: &[Hand], before: (f32, f32), gone: u64, busy: bool| {
             let before = Some((pos2(before.0, before.1), STEP + gone as f32 / 125., None));
             x(super::his(&look, hands, None, before, true, 720., Sign::Palm, &|hand| still.long(3000, hand), gone, busy))

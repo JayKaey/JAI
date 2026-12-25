@@ -164,12 +164,9 @@ impl Objects {
     pub fn recall(&self, label: &str) -> String {
         if let Some(p) = self.last.get(label) {
             if let Some(at) = DateTime::<Utc>::from_timestamp(p.time, 0) {
-                return format!(
-                    "I last saw the {label} on the {} camera, {}, on {}.",
-                    camera(p.camera),
-                    p.where_in_view,
-                    at.with_timezone(&Local).format("%d %b at %H:%M:%S")
-                );
+                let at = at.with_timezone(&Local);
+                let day = crate::weather_history::spoken_day(at.date_naive(), Local::now().date_naive());
+                return format!("I last saw the {label} on the {} camera, {}, {day} at {}.", camera(p.camera), p.where_in_view, at.format("%H:%M"));
             }
         }
         format!("I have no confirmed location for the {label} yet.")

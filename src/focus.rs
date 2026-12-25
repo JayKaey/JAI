@@ -239,6 +239,22 @@ impl FocusTracker {
         out
     }
 
+    /// Whether Sir's words take the offer up: a yes, or what he offered to read said back ("Shall
+    /// I read them?" – "Read them to me", "What were they?").
+    pub fn taken_up(&self, text: &str) -> bool {
+        // ("What was that?" and a bare "tell me" are about it only right after he has asked.)
+        static READS: std::sync::LazyLock<[crate::pattern::Regex; 2]> = std::sync::LazyLock::new(|| {
+            [
+                r"(?:read|tell|show)(?: me)? (?:them|those)(?: out| all| aloud| to me)*|what (?:were|are) (?:they|those|these|the (?:\w+ )?things)|lies sie(?: mir)?(?: vor)?|was (?:waren|sind) (?:das|es|sie)",
+                r"(?:read|tell|show)(?: me)?(?: it| that)?(?: out| all| aloud| to me)*|what (?:was|is) (?:it|that|the (?:\w+ )?thing)|lies (?:es|das)(?: mir)?(?: vor)?|was (?:war|ist) (?:das|es)",
+            ]
+            .map(|words| crate::pattern::re(&format!("^(?:ja[iy] )?(?:(?:yes|yeah|ok|okay|sure|ja) )?(?:{words})(?: please| bitte| sir)?$")))
+        });
+        let reads = |within: Duration| self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(within) && o.value.tool == crate::away_mode::TOOL));
+        let words = crate::intents::raw_words(text);
+        crate::intents::is_affirmation(text) || reads(OFFER_TTL) && READS[0].is_match(&words) || reads(Duration::from_secs(20)) && READS[1].is_match(&words)
+    }
+
     /// Whether an offer of his waits for that "yes".
     pub fn asks(&self) -> bool {
         self.read(|s| s.offer.as_ref().is_some_and(|o| o.fresh(OFFER_TTL)))
@@ -427,6 +443,24 @@ mod tests {
         );
         f.forget_app("discord");
         assert_eq!(f.focused_app(), None);
+    }
+
+    #[test]
+    fn what_he_offers_to_read_is_taken_up_in_its_own_words() {
+        let f = FocusTracker::new();
+        let offer = |tool: &str| PendingOffer { tool: tool.into(), args: serde_json::json!({}), terminate: None };
+        assert!(!f.taken_up("Read them."), "nothing is offered");
+        f.note_offer(offer(crate::away_mode::TOOL));
+        for said in ["Yes", "Read them.", "Yes, read them to me", "Jay, tell me", "What were they?", "What are the two things?", "Show them, please", "Lies sie vor", "Was war das?"] {
+            assert!(f.taken_up(said), "{said}");
+        }
+        for said in ["No", "Read the news", "Show me the board", "What are you?", "Tell me a joke", "What is this?"] {
+            assert!(!f.taken_up(said), "{said}");
+        }
+        f.write(|s| s.offer = s.offer.take().map(|o| Stamped { at: Instant::now() - Duration::from_secs(60), ..o }));
+        assert!(f.taken_up("Read them.") && !f.taken_up("What was that?") && !f.taken_up("Read it"), "a minute later only what can mean nothing else");
+        f.note_offer(offer("open_website"));
+        assert!(f.taken_up("Yes") && !f.taken_up("Read them."), "another offer takes a yes alone");
     }
 
     #[test]

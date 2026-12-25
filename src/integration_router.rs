@@ -365,7 +365,7 @@ pub fn route_text(text: &str) -> Option<Route> {
     }
     // ("Did anyone message me?", "read my last message".)
     static MESSAGES: std::sync::LazyLock<crate::pattern::Regex> = std::sync::LazyLock::new(|| {
-        crate::pattern::re(r"^(?:(?:do i have|have i got|are there|is there|got) (?:any )?(?:new |unread )?messages?|did (?:any ?one|some ?one|any ?body) (?:message|text|write(?: to)?|contact) me|(?:has|have) (?:any ?one|any ?body) (?:messaged|texted|written(?: to)?|contacted) me|(?:read|show)(?: me)?(?: out)? (?:my |the )?(?:new |latest |last |unread )?messages?|hat mir (?:jemand|wer)(?: was| etwas)? geschrieben|(?:lies|zeig)(?: mir)? (?:meine (?:neuen |letzten )?|die neuen |die letzten )nachrichten(?: vor)?)(?: today| lately| yet| heute)?$")
+        crate::pattern::re(r"^(?:(?:do i have|have i got|are there|is there|got) (?:any )?(?:new |unread )?messages?|did (?:any|some) ?(?:one|body) (?:message|text|write(?: to)?|contact) me|(?:who )?(?:has|have)(?: any ?one| any ?body| some ?one)? (?:messaged|texted|written(?: to)?|contacted) me|who (?:messaged|texted|wrote(?: to)?|contacted) me|wer hat mir geschrieben|(?:read|show)(?: me)?(?: out)? (?:my |the )?(?:new |latest |last |unread )?messages?|hat mir (?:jemand|wer)(?: was| etwas)? geschrieben|(?:lies|zeig)(?: mir)? (?:meine (?:neuen |letzten )?|die neuen |die letzten )nachrichten(?: vor)?)(?: today| lately| yet| heute)?$")
     });
     if MESSAGES.is_match(&crate::intents::normalize_phrase(text)) {
         return route("check_all_communications", json!({}), Mode::Phrase);
@@ -1248,7 +1248,7 @@ mod tests {
         }
         assert_eq!(tool("any emails from today?"), Some("check_unread_emails"));
         assert_eq!(tool("anything new on Discord?"), Some("check_all_communications"));
-        for said in ["Did anyone message me?", "Do I have new messages?", "Read my last message", "Hat mir jemand geschrieben?"] {
+        for said in ["Did anyone message me?", "Do I have new messages?", "Read my last message", "Hat mir jemand geschrieben?", "Who wrote to me?", "Who has texted me today?", "Did somebody message me?", "Wer hat mir geschrieben?"] {
             assert_eq!(tool(said), Some("check_all_communications"), "{said}");
         }
         assert_eq!(route_text("Zeig mir die Nachrichten"), None, "the news");

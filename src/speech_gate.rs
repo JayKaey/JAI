@@ -29,11 +29,12 @@ pub struct Moment {
     pub fullscreen: bool,
     pub night: bool,
     pub talking: bool,
+    pub hushed: bool,
 }
 
 /// Why he keeps quiet now (None: he may speak).
 pub fn quiet_reason(m: &Moment) -> Option<&'static str> {
-    [(m.game, "a game"), (m.call, "a call"), (m.focus, "a focus session"), (m.fullscreen, "a full-screen app"), (m.night, "the night"), (m.talking, "Sir talking")].into_iter().find(|(on, _)| *on).map(|(_, why)| why)
+    [(m.game, "a game"), (m.call, "a call"), (m.focus, "a focus session"), (m.fullscreen, "a full-screen app"), (m.night, "the night"), (m.talking, "Sir talking"), (m.hushed, "Sir's word")].into_iter().find(|(on, _)| *on).map(|(_, why)| why)
 }
 
 /// Sir spoke this long ago (ms since epoch), the focus session and the turn, as the app's tick
@@ -41,6 +42,11 @@ pub fn quiet_reason(m: &Moment) -> Option<&'static str> {
 static SIR_SPOKE: AtomicI64 = AtomicI64::new(0);
 static FOCUS: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
+/// When he was last told to be quiet, and when he last said what he had held.
+static HUSHED: AtomicI64 = AtomicI64::new(0);
+static TOLD: AtomicI64 = AtomicI64::new(0);
+/// Told to be quiet, he keeps his remarks to himself for this long.
+const HUSH_SECS: i64 = 300;
 /// Sir talks for this long after his last words started.
 const TALK_SECS: i64 = 6;
 /// Idle (no key, no mouse) this long counts as "next idle" for a held line.
@@ -50,6 +56,16 @@ pub const ABSENT_SECS: u64 = 300;
 
 pub fn sir_speaks() {
     SIR_SPOKE.store(Local::now().timestamp(), Ordering::Release);
+}
+
+/// He was told to be quiet while he spoke.
+pub fn hush() {
+    HUSHED.store(Local::now().timestamp(), Ordering::Release);
+}
+
+/// Whether he said what he had held within the last minute.
+pub fn just_told() -> bool {
+    Local::now().timestamp() - TOLD.load(Ordering::Acquire) < 60
 }
 
 /// The app's tick: the focus session and the turn.
@@ -66,6 +82,7 @@ pub fn moment() -> Moment {
         fullscreen: crate::platform::foreground_is_fullscreen(),
         night: crate::hud_feel::night_active(),
         talking: Local::now().timestamp() - SIR_SPOKE.load(Ordering::Acquire) < TALK_SECS || BUSY.load(Ordering::Acquire),
+        hushed: Local::now().timestamp() - HUSHED.load(Ordering::Acquire) < HUSH_SECS,
     }
 }
 
@@ -129,7 +146,7 @@ pub fn combine(lines: &[String]) -> Option<String> {
 /// The held lines as one, once Sir may be spoken to again (idle, nothing quiet holds). Called by
 /// the app's tick. While he is away for good the lines wait for `return_line`.
 pub fn due(idle: Option<u64>) -> Option<String> {
-    due_in(idle, fit_to_speak())
+    due_in(idle, fit_to_speak()).inspect(|_| TOLD.store(Local::now().timestamp(), Ordering::Release))
 }
 
 fn due_in(idle: Option<u64>, fit: bool) -> Option<String> {
@@ -235,7 +252,7 @@ mod tests {
     }
 
     #[test]
-    fn he_keeps_quiet_for_each_of_the_six_reasons_and_speaks_otherwise() {
+    fn he_keeps_quiet_for_each_of_the_seven_reasons_and_speaks_otherwise() {
         assert_eq!(quiet_reason(&Moment::default()), None);
         for (m, why) in [
             (Moment { game: true, ..Moment::default() }, "a game"),
@@ -244,9 +261,14 @@ mod tests {
             (Moment { fullscreen: true, ..Moment::default() }, "a full-screen app"),
             (Moment { night: true, ..Moment::default() }, "the night"),
             (Moment { talking: true, ..Moment::default() }, "Sir talking"),
+            (Moment { hushed: true, ..Moment::default() }, "Sir's word"),
         ] {
             assert_eq!(quiet_reason(&m), Some(why));
         }
+        hush();
+        assert!(moment().hushed);
+        HUSHED.store(Local::now().timestamp() - HUSH_SECS, Ordering::Release);
+        assert!(!moment().hushed, "for five minutes");
     }
 
     #[test]

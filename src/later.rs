@@ -510,13 +510,15 @@ pub(crate) fn hourless(text: &str) -> Option<Value> {
         ASKING.with(|asking| asking.set(true));
         // (What nobody reads but as a song's name may be one that is called so.)
         let whole = !power && (understood_whole(&said, bare, &crate::ear::words(day)) || matches!(reading(bare), Reading::Call(tool, args) if tool == "control_music" && args["song_name"].is_string()));
+        // ("Moon phase tonight" asks about tonight: nothing is to be done at an hour.)
+        let looks = matches!(reading(bare), Reading::Call(tool, args) if crate::tools::only_looks(&tool, &args)) && !crate::did_you_mean::looks_like_an_order(bare);
         ASKING.with(|asking| asking.set(false));
         let question = match shape {
             0 => "When, Sir?".to_string(),
             1 | 2 => format!("At what time {}{}, Sir?", day[..1].to_lowercase(), &day[1..]),
             _ => "At what time, Sir?".to_string(),
         };
-        (!whole).then(|| json!({"action": "ask", "question": question, "orders": ways.iter().map(|way| full(way)).collect::<Vec<_>>(), "tool": tool}))
+        (!whole && !looks).then(|| json!({"action": "ask", "question": question, "orders": ways.iter().map(|way| full(way)).collect::<Vec<_>>(), "tool": tool}))
     })
 }
 
@@ -1652,7 +1654,7 @@ mod tests {
             assert_eq!((order(said), hourless(said)), (None, None), "{said}");
         }
         assert_eq!(hourless("play music every Monday").map(|asked| asked["tool"].clone()), Some(json!("whenever_rule")));
-        for said in ["every Monday at 8 pm play music", "will I need to wear a jacket next Wednesday", "open my calendar tomorrow", "play Blue Monday", "play tomorrow", "see you tomorrow", "show me the weather tomorrow", "remind me tomorrow to call Max", "add a party on Friday", "what's on TV tonight", "maybe later", "I'll be back later", "let's play tomorrow", "open Discord"] {
+        for said in ["Moon phase tonight", "golden hour tomorrow", "Mondphase heute Nacht", "every Monday at 8 pm play music", "will I need to wear a jacket next Wednesday", "open my calendar tomorrow", "play Blue Monday", "play tomorrow", "see you tomorrow", "show me the weather tomorrow", "remind me tomorrow to call Max", "add a party on Friday", "what's on TV tonight", "maybe later", "I'll be back later", "let's play tomorrow", "open Discord"] {
             assert_eq!(hourless(said), None, "{said}");
         }
     }

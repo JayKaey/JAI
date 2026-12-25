@@ -211,6 +211,9 @@ pub async fn stop(scope: Scope) -> String {
         return line.clone();
     }
     let going = going().await;
+    if going.speaking {
+        crate::speech_gate::hush();
+    }
     let reading = decide(scope, &going);
     tracing::info!("[STOP] {scope:?} read as {reading:?} ({going:?})");
     let mut stopped: Vec<String> = Vec::new();
@@ -339,6 +342,12 @@ static SPEECH: LazyLock<Regex> = LazyLock::new(|| {
     re(r"^(?:(?:you (?:can|may) )?(?:shut up|be quiet|stop talking|stop speaking|stop yapping)|quiet|hush|shush|sh+|p?sch+t?|ps+t+|zip it|(?:enough|no more) talking|sei (?:still|ruhig|leise)|ruhe|halt die klappe|klappe|(?:hör|hoer) auf zu (?:reden|sprechen)|du kannst aufhören zu (?:reden|sprechen))$")
 });
 
+/// Whether words said over him can only mean that he is to be quiet.
+pub fn silences(text: &str) -> bool {
+    let s = words(text);
+    SPEECH.is_match(&s) || matches!(&*s, "stop" | "stopp" | "halt" | "enough" | "silence" | "genug" | "schluss")
+}
+
 /// "Hold on", "warte mal", "let me think": he stops speaking and listens.
 pub fn told_to_wait(text: &str) -> bool {
     static WAIT: LazyLock<Regex> = LazyLock::new(|| {
@@ -362,6 +371,16 @@ mod tests {
 
     fn going(speaking: bool, his: &[&'static str], media: Option<&str>, fresh: Option<Side>) -> Going {
         Going { speaking, his: his.to_vec(), media: media.map(str::to_string), his_music: false, fresh }
+    }
+
+    #[test]
+    fn words_that_only_ask_for_quiet_are_told_from_other_stops() {
+        for said in ["JAI, Shut up", "Jay. Shut up.", "be quiet", "Stop!", "stop talking, please", "Sei still!", "psst", "okay, enough"] {
+            assert!(silences(said), "{said}");
+        }
+        for said in ["stop everything", "stop the music", "stop the timer", "Jay's shark", "shut down the PC", "shut up the shop", "stop watching me", ""] {
+            assert!(!silences(said), "{said}");
+        }
     }
 
     #[test]

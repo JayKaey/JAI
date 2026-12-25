@@ -445,6 +445,8 @@ static SESSION: Mutex<Option<(String, chrono::DateTime<chrono::Local>)>> = Mutex
 /// The game that closed and when: its session ends in `poll` 30 s later, unless it starts again
 /// (a launcher handing over to its game).
 static LEFT: Mutex<Option<(String, chrono::DateTime<chrono::Local>)>> = Mutex::new(None);
+/// The last game: from when to when he played, and what the kit itself put on screen meanwhile.
+static PLAYED: Mutex<Option<(chrono::DateTime<chrono::Local>, chrono::DateTime<chrono::Local>, Vec<String>)>> = Mutex::new(None);
 /// The day the school-night nudge was last given.
 static NUDGED: Mutex<Option<chrono::NaiveDate>> = Mutex::new(None);
 
@@ -493,18 +495,32 @@ fn finish(game: &str, at: chrono::DateTime<chrono::Local>) {
         let _ = crate::kit::remove("games", "after");
         alert(format!("The game is over, Sir. You asked me to remind you: {}.", after.join("; and ")));
     }
-    // Welcome back: what came in while he played.
-    let came = came_in(&crate::hud_notify::recent(at), since..=at, &std::mem::take(&mut *lock(&OWN)));
-    if came > 0 {
-        alert(format!("Welcome back, Sir. {came} thing{} came in while you played.", if came == 1 { "" } else { "s" }));
+    // Welcome back: what came in while he played. (Not on top of what he has just told, nor when
+    // he was told to be quiet: then it stands on the board alone.)
+    let own = std::mem::take(&mut *lock(&OWN));
+    let came = came_in(&crate::hud_notify::recent(at), since..=at, &own).len();
+    *lock(&PLAYED) = Some((since, at, own));
+    if came > 0 && crate::speech_gate::fit_to_speak() && !crate::speech_gate::just_told() {
+        alert(welcome(came));
     }
+}
+
+/// When the last game ended, and what has come in since it began (the newest first).
+pub fn came_since_the_game(now: chrono::DateTime<chrono::Local>) -> Option<(chrono::DateTime<chrono::Local>, Vec<String>)> {
+    let (since, over, own) = lock(&PLAYED).clone()?;
+    Some((over, came_in(&crate::hud_notify::recent(now), since..=now, &own)))
+}
+
+fn welcome(came: usize) -> String {
+    let (things, them) = if came == 1 { ("One thing".to_string(), "it") } else { (format!("{came} things"), "them") };
+    format!("Welcome back, Sir. {things} came in while you played. Shall I read {them}?")
 }
 
 /// Notes that came in while he played: not the kit's own lines, not a routine's "As planned: …"
 /// (app.rs `run_put_off`).
-fn came_in(notes: &[crate::hud_notify::Note], played: std::ops::RangeInclusive<chrono::DateTime<chrono::Local>>, own: &[String]) -> usize {
+fn came_in(notes: &[crate::hud_notify::Note], played: std::ops::RangeInclusive<chrono::DateTime<chrono::Local>>, own: &[String]) -> Vec<String> {
     // shortcut: J.A.I.'s other notices (a Discord call, a backup) still count; carry their origin into hud_notify::record if he minds.
-    notes.iter().filter(|n| played.contains(&n.at) && !own.contains(&n.text) && !n.text.starts_with("As planned: ")).count()
+    notes.iter().filter(|n| played.contains(&n.at) && !own.contains(&n.text) && !n.text.starts_with("As planned: ")).map(|n| n.text.clone()).collect()
 }
 
 /// A game gone 30 s is over: its session ends at the moment it closed.
@@ -1266,7 +1282,9 @@ not a row
             note("Discord: Max Mustermann wrote to JAI: earlier", 0),
         ];
         // Played from 20:01 to 20:40: one message came in; the news and the routine are the kit's own.
-        assert_eq!(came_in(&notes, at(1)..=at(40), &[news]), 1);
+        assert_eq!(came_in(&notes, at(1)..=at(40), &[news]), ["Discord: Max Mustermann wrote to JAI: hi"]);
+        assert_eq!(welcome(1), "Welcome back, Sir. One thing came in while you played. Shall I read it?");
+        assert_eq!(welcome(3), "Welcome back, Sir. 3 things came in while you played. Shall I read them?");
     }
 
     #[test]

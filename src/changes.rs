@@ -94,6 +94,16 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-25",
         name: "Everyday questions at once, and hands that hold what they take",
         entries: &[
+            better_see("A sharper look at your hand", "A larger hand reader: your fingertips jitter less, and more of your clicks come through.", "hand_control"),
+            fixed("Pointing with the thumb out", "It took hold of the window and stopped the pointer. Now only slow fingers size a window."),
+            fixed("A hand that rests on the desk", "It could join in as a second pinching hand. After three seconds of rest it has no say."),
+            fixed("“What am I holding?”", "The model that names it could not be loaded since 3.41.0. Now it can, and he names far more."),
+            better_see("Things he has no name for", "“Where is my blanket?”, “show me my jacket”: he looks at the picture and tells you.", "room_objects"),
+            fixed("“Shut up”, the first time", "Over his own voice he misheard it and talked on. Now it stops him, whoever says it."),
+            better("Quiet means quiet", "Told to be quiet, he keeps his remarks to himself for five minutes. Timers still speak."),
+            better("His first answer after a rest", "His voice and his ear stay in memory while there is plenty. Before, he loaded them anew."),
+            better("What came in while you played", "He offers to read it: “yes”, “read them” or “what came in?” tells the newest."),
+            fixed("“Moon phase tonight”", "He asked you for the hour. Now he simply tells it."),
             new("Your day, told", "“What's on tomorrow?”, “am I free at four?”, “when's my dentist appointment?”: at once.", "his_day"),
             new("An order for another day", "“Shut down the PC on Friday at ten”, “music every Monday at eight”: kept until then.", "orders_by_day"),
             new("Lists of any name", "“Make a packing list”, “put socks on it”, “are socks on my list?”: as many as you like.", "lists"),
@@ -1847,8 +1857,8 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "room_objects",
         title: "Find an object on camera",
-        what: "Show me opens the clearest live view and outlines the object. Track keeps looking as it moves. Ask where he last saw it to check the saved location without starting a camera.",
-        say: &["Jay, show me where my mouse is.", "Jay, track my mouse.", "Jay, where did you last see my phone?", "Jay, stop watching.", "Jay, forget object locations."],
+        what: "Show me opens the clearest live view and outlines the object. Track keeps looking as it moves. Ask where he last saw it to check the saved location without starting a camera. What he has no name for, a blanket or a jacket, he looks for in the picture and tells you where it lies.",
+        say: &["Jay, show me where my mouse is.", "Jay, where is my blanket?", "Jay, track my mouse.", "Jay, where did you last see my phone?", "Jay, stop watching.", "Jay, forget object locations."],
         know: "He knows 365 kinds of everyday things. Only the last confirmed camera, place and time of each kind are saved, on this PC. He cannot tell which of two similar mice is yours. Stop watching keeps the last locations.",
     },
     Explanation {
@@ -1861,7 +1871,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
     Explanation {
         id: "hand_control",
         title: "Your hands as mouse and remote",
-        what: "Raise your open hand to the camera for a third of a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Hold thumb and finger closed for a moment and then open them: the window gets bigger, and smaller as they close. Two pinching hands do the same. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
+        what: "Raise your open hand to the camera for a third of a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Open thumb and finger slowly while your hand stands still: the window gets bigger, and smaller as they close. Two pinching hands do the same. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
         say: &["Jay, what gestures do you know?", "Jay, do you see my hand?", "Jay, why don't my gestures work?", "Jay, turn off gestures.", "Jay, turn on gestures."],
         know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. Your hand may be as close to the camera as twenty centimetres; in the middle of its picture he reads it best. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
     },

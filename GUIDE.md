@@ -211,8 +211,9 @@ Like the butler of the films, he speaks up only when it matters and steps back o
   In another program ("mute me in the game") he mutes what it records and nothing else: its own
   mute button does not change, and the mute ends with the call. He still hears you either way.
   "Mute my mic" without a place is his own ear: he stops listening.
-- **Shut up.** "Shut up" and "be quiet" cut his voice. Your music plays on. Only music he put on
-  himself ends, when you say it while he is silent.
+- **Shut up.** "Shut up" and "be quiet" cut his voice, whoever says it. Your music plays on. Only music
+  he put on himself ends, when you say it while he is silent. For the next five minutes he keeps his
+  own remarks to himself; reminders, timers and alarms still speak.
 - **Up for a moment.** "I'm going to the toilet" or "I'm gonna eat something": a video waits for
   you, your music plays on. "I'm back" starts the video again.
 - **Welcome back.** After five minutes or more away he gives one line of what changed meanwhile,
@@ -272,7 +273,10 @@ second at most, on a 180 Hz screen in every third refresh, and next to nothing w
 cover him: there only the small orb moves, while he talks. Measured with the microphone off on a
 desktop of three screens (180, 75 and 60 Hz) that is 14 % of one processor core instead of 82 %
 and 20 watts on the graphics card instead of 40, and 4 % of a core and an idle card behind
-windows. Memory that a busy minute had taken goes back to the system after a minute's rest.
+windows. Memory that a busy minute had taken goes back to the system after a minute's rest. After
+half an hour without a word to him he gives the graphics card back. His small ear and his voice stay
+in memory while there is plenty (8 GB free as he goes to rest, never less than 4) and no game
+runs, so that his first answer waits for nothing.
 
 On GeForce RTX 30 cards Whisper uses flash attention automatically for spoken requests.
 It keeps the same model, languages and audio window. If initialization fails, it retries
@@ -2114,9 +2118,11 @@ about the watching. Its three switches are watching with the window closed, hand
 pausing your video when you leave.
 
 Everything is worked out on this PC, on one core of the processor. Pictures stay in its memory:
-none is kept and none is sent. The first start downloads about 102 MB of models
-([OpenCV's](https://huggingface.co/opencv), [RTMPose's hand finder](https://huggingface.co/Tau-J/RTMPose)
-and [D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. While nothing
+none is kept and none is sent. The first start downloads about 113 MB of models
+([OpenCV's](https://huggingface.co/opencv), [RTMPose's hand finder](https://huggingface.co/Tau-J/RTMPose),
+[MediaPipe's larger hand reader](https://huggingface.co/madihoang0310/rfy-hand-landmarker-full-onnx)
+and [D-FINE](https://huggingface.co/onnx-community/dfine_s_obj365-ONNX)) and checks them. The larger
+hand reader is used where one look takes it less than 16 ms, else the small one. While nothing
 moves he looks every five seconds, else about twice a second; beside a game about once a second.
 He never uses the graphics card for it. Which sign a hand shows he learnt from the pictures of
 [HaGRID](https://github.com/hukenovs/hagrid) (its own licence, after CC BY-SA 4.0) and
@@ -2155,6 +2161,7 @@ learnt from them, no picture.
 | “Forget what you saw” | Clears what he noted and where he saw things. |
 | “Where did you last see my phone?” | The last sure sighting: which camera, where and when. |
 | “Show me where my mouse is” | Opens the clearest view and marks it. |
+| “Where is my blanket?”, “Show me my jacket” | For what his detector has no name for he looks at the picture himself and says where it lies. |
 | “Track my mouse”, “Follow me”, “Follow person two” | Keeps it marked. A camera with a motor turns after it. |
 | “Look left”, “Schau nach unten”, “Find my bottle with the camera” | Aims the camera or searches with it. |
 
@@ -2183,7 +2190,7 @@ edge of the screen shows your hand as he reads it. Then:
 | First finger up, moving | Moves the pointer. Quick moves go far, slow ones aim. |
 | Thumb and first finger together, and apart again | Clicks. Twice quickly makes a double click. |
 | Thumb and first finger together, then moving | Picks up the window you point at and carries it. Open your fingers to let go. |
-| Thumb and first finger held closed for a moment, then opened | The window gets bigger as they open and smaller as they close. Keep them closed for a second, or take the hand away, and it stays as it is. |
+| Thumb and first finger opened or closed slowly, the hand held still | The window gets bigger as they open and smaller as they close, also after they were closed for a moment. Keep them closed for a second, or take the hand away, and it stays as it is. |
 | Both hands pinching, apart or together | The same with both hands. |
 | The same pinches over a hologram | [It is in your hand](#holograms-in-your-hand) instead of the window. |
 | Thumb and middle finger together | Right click. Moving with them together drags with the button held. |
@@ -2201,8 +2208,9 @@ While a hand steers he reads it in every picture the webcam sends, whatever else
 meanwhile: a second hand, your face, the room. A hand he loses he looks for at once, first where it
 was and about your head, then to both sides. He weighs a few pictures before he acts, so one bad
 picture does nothing, and a clear sign counts within a tenth of a second. As your fingers close the
-pointer goes back to where it stood just before, so you get what you pointed at. The hand that works
-steers: one that lies on the desk in the picture has no say. Your hand may be close to
+pointer goes back to where it stood just before, so you get what you pointed at. Your thumb may
+stand off while you point. The hand that works steers: one that lies on the desk in the picture has
+no say, and after three seconds of rest it is no second pinching hand either. Your hand may be close to
 the camera: at twenty centimetres it fills half the picture, and in the middle of it he still reads
 nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three. A hand on its
 way down says nothing, though it closes to a fist as it goes.
@@ -2481,7 +2489,8 @@ friends' Discord and WhatsApp messages are kept for you (a Discord DM gets the a
 once), and every alert (a reminder, the Guardian, an urgent WhatsApp, a finished download, a drive
 plugged in, someone using the PC after you said you were leaving) also reaches your phone as a DM
 from his account. When you're back (you say so, or unlock the PC after an automatic Away Mode) he
-says how long you were gone and what came in; "what did I miss?" goes through it.
+says how long you were gone and what came in; "what did I miss?" goes through it. After a game he says
+how many things came in and offers to read them: "yes", "read them" or "what came in?" does it.
 
 "Tell me when my download is done" (the browser's and Steam's), "tell me when Blender is finished",
 "tell me when this song is over" and "tell me when GitHub is back up" are watched until they happen
