@@ -13,7 +13,7 @@ use std::sync::atomic::Ordering;
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-pub(super) use screen::{in_use, panes, pointer};
+pub(super) use screen::{hide, in_use, panes, pointer};
 
 type Trail = VecDeque<(Instant, Vec2)>;
 
@@ -421,6 +421,11 @@ mod screen {
         let _ = plasma::set_state(&window.id, state::ACTIVE, true);
         crate::aside::put(window.id.clone(), window.rect, to);
     }
+
+    /// Out of sight, or back.
+    pub fn hide(window: &Found, hidden: bool) {
+        let _ = plasma::set_state(&window.id, if hidden { state::MINIMIZED } else { state::ACTIVE }, true);
+    }
 }
 
 #[cfg(windows)]
@@ -456,6 +461,10 @@ mod screen {
     pub fn put(window: &Found, to: [i32; 4]) {
         crate::aside::put(window.handle, window.rect, to);
         win32::focus(window.handle);
+    }
+
+    pub fn hide(window: &Found, hidden: bool) {
+        win32::show_window(window.handle, if hidden { win32::WindowCmd::Minimize } else { win32::WindowCmd::Restore });
     }
 }
 

@@ -289,32 +289,40 @@ impl Held {
         }
         let &(_, at) = self.way.back()?;
         let here = on(at)?;
-        let flies = thrown(&self.way, now).filter(|_| opens).and_then(|way| next(here, at, way, screens));
-        let on = flies.unwrap_or(here);
+        if let Some(on) = thrown(&self.way, now).filter(|_| opens).and_then(|way| next(here, at, way, screens)) {
+            return Some(self.sent(on));
+        }
+        let (fills, usual) = self.known(here);
+        if fills {
+            return Some(Goal { rect: here.work, part: Part::Whole });
+        }
+        if let Some(part) = part(here, at) {
+            return Some(part);
+        }
+        let near = |place: &[i32; 4]| (middle(*place) - middle(rect)).length() < 0.12 * Vec2::new(here.width() as f32, here.height() as f32).length();
+        let place = usual.filter(near).unwrap_or_else(|| settled(rect, here.work, &self.others));
+        (place != rect).then_some(Goal { rect: place, part: Part::Own })
+    }
+
+    /// On a screen it has come to from another one: whether it fills that one too, and its usual
+    /// place there.
+    fn known(&self, on: &Monitor) -> (bool, Option<[i32; 4]>) {
         let came = self.from.as_ref().is_some_and(|from| *from != on.name);
-        let own = |rect| Some(Goal { rect, part: Part::Own });
-        let usual = self.usual.iter().filter(|usual| usual.on == on.name && usual.times > 1.5).max_by(|a, b| a.times.total_cmp(&b.times)).filter(|_| came);
+        let usual = self.usual.iter().filter(|usual| came && usual.on == on.name && usual.times > 1.5).max_by(|a, b| a.times.total_cmp(&b.times));
         // (What filled one screen fills the next.)
-        if came && (self.pane.fills || usual.is_some_and(|usual| usual.at.is_none())) {
-            return Some(Goal { rect: on.work, part: Part::Whole });
+        let fills = came && self.pane.fills || usual.is_some_and(|usual| usual.at.is_none());
+        (fills, usual.and_then(|usual| usual.at).map(|at| settled(shifted(at, on.rect, 1), on.work, &[])))
+    }
+
+    /// Where it comes to on a screen it is sent to: its usual place there, else the middle.
+    fn sent(&self, on: &Monitor) -> Goal {
+        let ([left, top, right, bottom], [l, t, r, b]) = (on.work, self.pane.rect);
+        let (w, h) = ((r - l).min(right - left), (b - t).min(bottom - top));
+        let (x, y) = ((left + right - w) / 2, (top + bottom - h) / 2);
+        match self.known(on) {
+            (true, _) => Goal { rect: on.work, part: Part::Whole },
+            (_, usual) => Goal { rect: usual.unwrap_or([x, y, x + w, y + h]), part: Part::Own },
         }
-        if flies.is_none() {
-            if let Some(part) = part(here, at) {
-                return Some(part);
-            }
-        }
-        let near = |place: [i32; 4]| (middle(place) - middle(rect)).length() < 0.12 * Vec2::new(on.width() as f32, on.height() as f32).length();
-        let place = usual.and_then(|usual| usual.at).map(|at| settled(shifted(at, on.rect, 1), on.work, &[]));
-        if let Some(place) = place.filter(|place| flies.is_some() || near(*place)) {
-            return own(place);
-        }
-        if flies.is_some() {
-            let [left, top, right, bottom] = on.work;
-            let (w, h) = ((rect[2] - rect[0]).min(right - left), (rect[3] - rect[1]).min(bottom - top));
-            let (x, y) = ((left + right - w) / 2, (top + bottom - h) / 2);
-            return own([x, y, x + w, y + h]);
-        }
-        Some(settled(rect, on.work, &self.others)).filter(|to| *to != rect).and_then(own)
     }
 }
 
@@ -394,6 +402,22 @@ fn show(mark: Option<Mark>) {
     }
 }
 
+/// What a swipe does to a window.
+#[derive(Debug, PartialEq)]
+pub(super) enum Sent {
+    To(Goal),
+    /// Out of sight, or back.
+    Hidden(bool),
+}
+
+/// A window he swiped out of the way: which way, with the pointer where, and the window as it was.
+struct Swept {
+    way: Vec2,
+    at: Vec2,
+    pane: Found,
+    hidden: bool,
+}
+
 #[derive(Default)]
 pub(super) struct Guess {
     meant: Meant,
@@ -403,6 +427,8 @@ pub(super) struct Guess {
     held: Option<Held>,
     /// The last window he put somewhere, when, and whether it went on to where that was guessed.
     put: Option<(Instant, Found, bool)>,
+    /// What he swiped out of the way since the hand took hold, the last one last.
+    swept: Vec<Swept>,
 }
 
 impl Guess {
@@ -490,6 +516,34 @@ impl Guess {
         Some(pane)
     }
 
+    /// He swipes at `at`: the window there goes to the next screen on that side, and without one
+    /// out of sight. The swipe back, the pointer still there, brings back the last one.
+    pub fn aside(&mut self, at: Vec2, way: Vec2) -> Option<(Found, Sent)> {
+        if let Some(last) = self.swept.pop_if(|last| last.way == -way && (last.at - at).length() < STIRS) {
+            if last.hidden {
+                return Some((last.pane, Sent::Hidden(false)));
+            }
+            let pane = super::that::panes().into_iter().find(|pane| pane.handle == last.pane.handle)?;
+            let part = if last.pane.fills { Part::Whole } else { Part::Own };
+            return Some((pane, self.sends(last.pane, part)));
+        }
+        let pane = self.takes(Some(at), true, true)?;
+        let (held, screens, there) = (self.held.take()?, screens(), middle(pane.rect));
+        let here = screens.iter().min_by(|a, b| off(a.rect, there).total_cmp(&off(b.rect, there)))?;
+        let goal = next(here, there, way, &screens).map(|on| held.sent(on));
+        self.swept.push(Swept { way, at, pane: pane.clone(), hidden: goal.is_none() });
+        let sent = goal.map_or(Sent::Hidden(true), |goal| self.sends(Found { rect: goal.rect, ..pane.clone() }, goal.part));
+        Some((pane, sent))
+    }
+
+    /// The window goes to its `rect` there.
+    fn sends(&mut self, pane: Found, part: Part) -> Sent {
+        let goal = Goal { rect: pane.rect, part };
+        self.put = Some((Instant::now(), Found { fills: part == Part::Whole, ..pane }, false));
+        show(Some(Mark { rect: goal.rect, goes: true }));
+        Sent::To(goal)
+    }
+
     /// He lets go of it: where it goes to, if it is not to stay there.
     pub fn lets_go(&mut self, stands: Option<[i32; 4]>) -> Option<Goal> {
         let (now, mut held) = (Instant::now(), self.held.take()?);
@@ -547,6 +601,53 @@ mod tests {
 
     fn part_of(goal: Option<Goal>) -> Option<Part> {
         goal.map(|goal| goal.part)
+    }
+
+    /// On a hidden KWin of two monitors (1920x1080 each, side by side) with two windows of 600x400
+    /// there, "one" at 100,100 under "two" at 400,300: what KWin does with them is read back.
+    #[cfg(not(windows))]
+    #[test]
+    #[ignore = "throws real windows about: JAI_REAL_PLASMA=1 JAI_REAL_POINTER=1, on a hidden KWin only"]
+    fn a_swipe_sends_real_windows_aside_and_back() {
+        use crate::plasma::{self as desk, state};
+        assert!(std::env::var_os("JAI_REAL_POINTER").is_some());
+        let pause = |ms| std::thread::sleep(Duration::from_millis(ms));
+        let (mut guess, mut grip) = (Guess::default(), super::super::grip::Grip::default());
+        grip.ready();
+        desk::point(500., 400.).unwrap();
+        pause(600);
+        let mut swipes = |way: Vec2| {
+            let at = Vec2::new(500., 400.);
+            let (pane, sent) = guess.aside(at, way).expect("a window there");
+            match sent {
+                Sent::To(goal) => {
+                    grip.take(&pane, true, Some(at)).unwrap();
+                    grip.let_go(Some(&goal));
+                }
+                Sent::Hidden(hidden) => super::super::that::hide(&pane, hidden),
+            }
+            pause(900);
+            pane.title
+        };
+        let stands = |title: &str| {
+            let window = desk::windows().into_iter().find(|window| window.title.contains(title)).unwrap();
+            (window.geometry, window.is(state::MINIMIZED))
+        };
+        let (one, two) = (stands("one").0, stands("two").0);
+        let beside = [1920 + (1920 - two[2]) / 2, (1080 - two[3]) / 2, two[2], two[3]];
+        // The one on top goes to the middle of the next screen, and comes back.
+        assert!(swipes(Vec2::RIGHT).contains("two"));
+        assert_eq!((stands("two"), stands("one")), ((beside, false), (one, false)));
+        assert!(swipes(Vec2::LEFT).contains("two"));
+        assert_eq!(stands("two"), (two, false));
+        // No screen lies on that side: out of sight, and back.
+        assert!(swipes(Vec2::LEFT).contains("two"));
+        assert!(stands("two").1);
+        assert!(swipes(Vec2::RIGHT).contains("two"));
+        assert_eq!(stands("two"), (two, false));
+        // One after the other, and back in turn.
+        assert_eq!([Vec2::RIGHT, Vec2::RIGHT, Vec2::LEFT, Vec2::LEFT].map(|way| swipes(way).contains("two")), [true, false, false, true]);
+        assert_eq!((stands("two"), stands("one")), ((two, false), (one, false)));
     }
 
     #[test]

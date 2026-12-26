@@ -184,6 +184,8 @@ pub struct Hand {
     pub sure: f32,
     /// Where its shape lies among all shapes.
     pub place: Place,
+    /// How sure the nets are that the thumb touches the first finger, and the middle one.
+    pub closed: [f32; 2],
 }
 
 /// The same points in the room (metres), as the net judges them: a finger that points at the
@@ -219,14 +221,15 @@ impl Hand {
         let (first, last) = (points[5] - points[0], points[17] - points[0]);
         let measures = measures(&points, solid, right, picture);
         let place = SPACE.place(&measures);
-        let (mut says, mut open) = says(&measures, &place);
+        let (mut says, mut open, mut closed) = says(&measures, &place);
         let shapes = SHAPES.read().unwrap_or_else(|e| e.into_inner());
         if let Some((sign, sure)) = own(&place, &shapes) {
             says.iter_mut().for_each(|says| *says *= 1. - sure);
             says[sign as usize] += sure;
             open *= 1. - sure;
+            closed = closed.map(|closed| closed * (1. - sure));
         }
-        Self { points, scale, up, gap: gap(8), second: gap(12), facing: (first.x * last.y < first.y * last.x) == right, says, open, sure: 0., place }
+        Self { points, scale, up, gap: gap(8), second: gap(12), facing: (first.x * last.y < first.y * last.x) == right, says, open, sure: 0., place, closed }
     }
 
     pub fn fingers(&self) -> usize {
@@ -400,26 +403,27 @@ fn together(taught: &Says16, his: &Says16, seen: u32) -> Says16 {
     std::array::from_fn(|i| if new(i) { taught[i] } else { (taught[i] + OWNS * (1. - others) * his[i]) / (1. + OWNS) })
 }
 
-/// What a hand's measures say, sign by sign, and `Hand::open`.
-fn says(measures: &[f32; MEASURES], place: &Place) -> (Says, f32) {
-    let (says, open) = nets(measures, place);
+/// What a hand's measures say, sign by sign, `Hand::open` and `Hand::closed`.
+fn says(measures: &[f32; MEASURES], place: &Place) -> (Says, f32, [f32; 2]) {
+    let (says, open, closed) = nets(measures, place);
     // (The nets know nothing of Sir's own signs.)
     let mut all = [0.; Sign::ALL.len() + 1];
     all[..TAUGHT].copy_from_slice(&says[..TAUGHT]);
     all[Sign::ALL.len()] = says[TAUGHT];
-    (all, open)
+    (all, open, closed)
 }
 
-fn nets(measures: &[f32; MEASURES], place: &Place) -> (Says16, f32) {
+fn nets(measures: &[f32; MEASURES], place: &Place) -> (Says16, f32, [f32; 2]) {
     let taught: Says16 = average(&NETS, measures);
     let open = taught[Sign::Palm as usize] + taught[Sign::Four as usize];
     let own = OWN.read().unwrap_or_else(|e| e.into_inner());
-    let Some((own, knows)) = own.as_ref().map(|own| (own, own.knows(place))).filter(|(_, knows)| *knows > 0.) else { return (taught, open) };
+    let touching = [taught[Sign::Pinch as usize] + taught[Sign::Ok as usize], taught[Sign::PinchMiddle as usize]];
+    let Some((own, knows)) = own.as_ref().map(|own| (own, own.knows(place))).filter(|(_, knows)| *knows > 0.) else { return (taught, open, touching) };
     let Own { signs, closed, seen, .. } = own;
     let mut says = together(&taught, &average(signs, measures), *seen);
     // (Whether the thumb touches the first finger is what is most often asked of a hand: nets of
     // their own say it, for every sign but those with a bent first finger.)
-    let [apart, touches, _] = average::<3>(closed, measures);
+    let [apart, touches, middle] = average::<3>(closed, measures);
     let pinch = |i: usize| i == Sign::Pinch as usize || i == Sign::Ok as usize;
     let bent = |i: usize| [Sign::Fist, Sign::PinchMiddle, Sign::ThumbUp, Sign::ThumbDown].iter().any(|sign| *sign as usize == i);
     let sum = |says: &Says16, of: &dyn Fn(usize) -> bool| (0..says.len()).filter(|i| of(*i)).map(|i| says[i]).sum::<f32>();
@@ -431,7 +435,8 @@ fn nets(measures: &[f32; MEASURES], place: &Place) -> (Says16, f32) {
     }
     says.iter_mut().zip(taught).for_each(|(says, taught)| *says = taught + (*says - taught) * knows);
     let his = says[Sign::Palm as usize] + says[Sign::Four as usize];
-    (says, his.clamp(open, 2. * open))
+    let mixed = |taught: f32, his: f32| taught + (his - taught) * knows;
+    (says, his.clamp(open, 2. * open), [mixed(touching[0], touches), mixed(touching[1], middle)])
 }
 
 /// What he learnt from Sir's own hands: nets as those he brings along, and some that only say
@@ -461,6 +466,7 @@ impl Own {
 }
 
 static OWN: RwLock<Option<Own>> = RwLock::new(None);
+
 /// How much his own nets count beside the taught ones.
 const OWNS: f32 = 3.;
 
@@ -722,7 +728,7 @@ mod tests {
     /// The nets name the signs he brings along, and none of Sir's own.
     #[test]
     fn what_the_nets_say_leaves_sirs_own_signs_out() {
-        let (says, _) = says(&[0.; MEASURES], &[0.; 24]);
+        let (says, ..) = says(&[0.; MEASURES], &[0.; 24]);
         assert!((says.iter().sum::<f32>() - 1.).abs() < 0.01);
         assert!(Sign::own().iter().all(|sign| sign.is_own() && says[*sign as usize] == 0.));
         assert!(Sign::ALL.iter().enumerate().all(|(i, sign)| *sign as usize == i) && !Sign::taught().iter().any(|sign| sign.is_own()));

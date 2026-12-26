@@ -411,22 +411,27 @@ const passes = () => {{
 workspace.cursorPosChanged.connect(passes);
 passes();
 
+const freed = (it) => {{
+  if (!it.fills) return;
+  it.fills = false;
+  it.w.tile = null;
+  if (it.w.maximizeMode) it.w.setMaximize(false, false);
+}};
 const grow = (to, now) => {{
   const {{ w, is }} = held;
   if (write(is) === write(to)) return;
-  if (held.fills) {{
-    held.fills = false;
-    w.tile = null;
-    if (w.maximizeMode) w.setMaximize(false, false);
-  }}
+  freed(held);
   const next = (from, to) => now || Math.abs(to - from) < 2 ? to : (from + to) / 2;
   place(w, held.is = {{ x: next(is.x, to.x), y: next(is.y, to.y), width: next(is.width, to.width), height: next(is.height, to.height) }});
 }};
 
-const goes = ({{ w, fills, waits }}, goal) => {{
-  const part = goal.split(" ")[0], to = read(goal.slice(part.length + 1));
+const goes = (it, goal) => {{
+  const {{ w, fills, waits }} = it, part = goal.split(" ")[0], to = read(goal.slice(part.length + 1));
   if (part === "Stay") return;
-  if (part === "Own") return glide(w, to, () => {{}});
+  if (part === "Own") {{
+    freed(it);
+    return glide(w, to, () => {{}});
+  }}
   const x = to.x + to.width / 2, y = to.y + to.height / 2;
   if (part === "Whole" && (fills || waits)) {{
     const screen = workspace.screens.find((s) => inside(s.geometry, x, y));
@@ -739,6 +744,13 @@ mod tests {
         carry(&mut grip, [2900., 10.], [900., 400.], Some(Goal { rect: [0, 0, 1920, 1080], part: Part::Whole }));
         let one = now();
         assert!(one.is(state::MAXIMIZED) && one.geometry == [0, 0, 1920, 1080]);
+        // Swept aside, the pointer goes nowhere: it is a window of its own size there, and whole again here.
+        for (goal, whole, stands) in [(own([2500, 200, 2500 + w, 200 + h]), false, [2500, 200, w, h]), (Goal { rect: [0, 0, 1920, 1080], part: Part::Whole }, true, [0, 0, 1920, 1080])] {
+            grip.take(&found(), true, Some(Vec2::new(900., 10.))).unwrap();
+            grip.let_go(Some(&goal));
+            let one = now();
+            assert_eq!((one.is(state::MAXIMIZED), one.geometry), (whole, stands));
+        }
         carry(&mut grip, [900., 10.], [700., 300.], None);
         let one = now();
         assert!(!one.is(state::MAXIMIZED));

@@ -2225,7 +2225,8 @@ edge of the screen shows your hand as he reads it. Then:
 | Two fingers up, moving | Scrolls: above where you began up, below it down. |
 | Three fingers up, moving | Volume, up or down. |
 | Closing the open hand | Pauses or plays. |
-| A quick swipe with the open hand | The next or the last track. |
+| Swinging the open hand to the left or right | The window you point at flies out of the way, to the next screen on that side. Where there is none it goes out of sight. Swing back, and it is where it was. |
+| Swinging the open hand up or down | The page goes on by about a screenful, the way your hand goes, as on a phone. |
 | Taking your hands down | Lets go after two and a half seconds. So does eight seconds of doing nothing. |
 
 Without taking hold first, the open hand silences him while he speaks, and a thumb up or down
@@ -2237,7 +2238,10 @@ meanwhile: a second hand, your face, the room. A hand he loses he looks for at o
 was and about your head, then to both sides. He weighs a few pictures before he acts, so one bad
 picture does nothing, and a clear sign counts within a tenth of a second. As your fingers close the
 pointer goes back to where it stood just before, so you get what you pointed at. Your thumb may
-stand off while you point. The hand that works steers: one that lies on the desk in the picture has
+stand off while you point, or lie beside the finger: the nearer it rests, the longer he looks before
+he takes it for a pinch. A swipe begins with an open hand that stands still for a moment, and a flick
+of the wrist is enough, for he goes by your fingertips. The way back counts for nothing. The hand
+that works steers: one that lies on the desk in the picture has
 no say, and after three seconds of rest it is no second pinching hand either. Your hand may be close to
 the camera: at twenty centimetres it fills half the picture, and in the middle of it he still reads
 nine signs of ten. Near an edge, where part of the hand is cut off, it is two of three. A hand on its
@@ -2367,7 +2371,8 @@ as the hands that make it, beside what it does.
 
 What you change counts at once. **Undo** takes it back step by step, and **Put the originals back**
 restores the list above. The sign that takes hold of the PC and the speed of the pointer are at the
-bottom of the page.
+bottom of the page. A list you changed before there were swipes gets those four once, but for one
+that means something already.
 
 By voice: “When I make a fist, open Spotify”, “take a screenshot when I swipe up”, “when I make a
 fist and then open my hand, lock the PC” or “wenn ich mit zwei Fingern nach links wische, nächstes

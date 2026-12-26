@@ -204,6 +204,7 @@ impl Fingers {
             self.tally.others += u32::from(!seen && !hands.is_empty());
             self.tally.add(gone, began.elapsed(), behind, steers, &look, sir, size);
             self.tally.does(self.remote.does());
+            self.remote.struck.drain(..).for_each(|deed| self.tally.strikes(deed));
         } else {
             self.tally.told();
         }
@@ -366,16 +367,24 @@ impl Tally {
 
     fn does(&mut self, does: Option<(&Deed, bool)>) {
         let name = does.filter(|(deed, _)| **deed != Deed::Pointer).map(|(deed, both)| format!("{}{}", deed.name(), if both { " by both hands" } else { "" }));
-        let now = name.map(|name| {
-            self.did.iter().position(|(before, ..)| *before == name).unwrap_or_else(|| {
-                self.did.push((name, 0, 0));
-                self.did.len() - 1
-            })
-        });
+        let now = name.map(|name| self.line(name));
         if let Some(i) = now {
             (self.did[i].1, self.did[i].2) = (self.did[i].1 + u32::from(self.does != now), self.did[i].2 + 1);
         }
         self.does = now;
+    }
+
+    /// A click or a swipe: it is done at once.
+    fn strikes(&mut self, deed: &str) {
+        let i = self.line(deed.into());
+        self.did[i].1 += 1;
+    }
+
+    fn line(&mut self, name: String) -> usize {
+        self.did.iter().position(|(before, ..)| *before == name).unwrap_or_else(|| {
+            self.did.push((name, 0, 0));
+            self.did.len() - 1
+        })
     }
 
     /// It is over: one line about it.
@@ -394,7 +403,8 @@ impl Tally {
         let mut signs: Vec<(u32, String)> = t.signs.iter().enumerate().map(|(i, n)| (*n, Sign::ALL.get(i).map_or("none".into(), |sign| format!("{sign:?}")))).collect();
         signs.sort_by_key(|(n, _)| std::cmp::Reverse(*n));
         let signs: Vec<String> = signs.iter().take(5).filter(|(n, _)| *n > 0).map(|(n, sign)| format!("{sign} {:.0}", 100. * *n as f32 / seen)).collect();
-        let did: String = t.did.iter().map(|(deed, times, looks)| format!("; {deed} {times} times, {:.1} s", *looks as f32 / rate)).collect();
+        let lasted = |looks: u32| if looks > 0 { format!(", {:.1} s", looks as f32 / rate) } else { String::new() };
+        let did: String = t.did.iter().map(|(deed, times, looks)| format!("; {deed} {times} times{}", lasted(*looks))).collect();
         tracing::info!(
             "[camera] In numbers: {:.1} s, {} pictures ({:.0} a second, the longest wait {} ms, {} over 80), the hand in {:.0} of 100 (in {:.0} others alone), lost {} times; a look {:.0} ms, {:.0} ms behind the picture; the palm at {:.2} to {:.2} across and {:.2} to {:.2} down, {:.0} to {:.0} points large, mostly {:.0}; it goes {:.3}, {:.3} and {:.2} of its length a picture (in 25, 50 and 90 of 100), {} times more than all of it; signs of 100: {}; {face}",
             t.long as f32 / 1000., t.looks, rate, t.most, t.late, share, 100. * t.others as f32 / n, t.lost, t.took / n, t.behind / n,

@@ -1038,10 +1038,10 @@ mod tests {
             ..Protocol::default()
         }));
         form().said = ("Saved.".into(), false);
-        let mut stage = Stage::new(egui::vec2(940.0, 700.0));
+        let mut stage = Stage::new(egui::vec2(940.0, 740.0));
         let draw = |stage: &mut Stage, name: &str| {
             let frame = stage.frames(4, &mut |ctx| {
-                egui::Window::new("protocols").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(900.0, 660.0)).show(ctx, |ui| body(ui, &desk_with(&store, &acoustic)));
+                egui::Window::new("protocols").title_bar(false).fixed_pos(egui::pos2(20.0, 20.0)).fixed_size(egui::vec2(900.0, 700.0)).show(ctx, |ui| body(ui, &desk_with(&store, &acoustic)));
             });
             stage.raster(&frame).save(name);
             assert_eq!(visual::clipped_text(&frame), Vec::<String>::new(), "{name}");

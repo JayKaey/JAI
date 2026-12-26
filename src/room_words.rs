@@ -569,8 +569,8 @@ pub(super) fn takes_hold(s: &str) -> Option<&str> {
 }
 
 /// What a gesture is to do, in his words: something it does by itself, or an order of his that he
-/// can carry out. `along`: whether the gesture is one the PC goes along with (None: not known yet).
-pub(super) fn deed(order: &str, along: Option<bool>) -> Option<Deed> {
+/// can carry out. `way`: how the gesture ends (None: not known yet).
+pub(super) fn deed(order: &str, way: Option<&Way>) -> Option<Deed> {
     let order = order.trim();
     let bare = ["do a ", "make a ", "do ", "mach einen ", "mache einen ", "mach ", "a "].iter().find_map(|p| order.strip_prefix(p)).unwrap_or(order);
     let own = match bare {
@@ -583,7 +583,10 @@ pub(super) fn deed(order: &str, along: Option<bool>) -> Option<Deed> {
         "previous song" | "previous track" | "voriges lied" => Some(Deed::Previous),
         "say yes" | "sag ja" => Some(Deed::Yes),
         "say no" | "sag nein" => Some(Deed::No),
-        "scroll" | "scrolling" | "scrolle" | "scrollen" => Some(Deed::Scroll),
+        "scroll" | "scrolling" | "scrolle" | "scrollen" => Some(if way.is_some_and(|way| Deed::Page.suits(way)) { Deed::Page } else { Deed::Scroll }),
+        "scroll a page" | "scroll one page" | "turn the page" | "scrolle eine seite" | "blättere" | "blättere um" => Some(Deed::Page),
+        "move the window aside" | "move windows aside" | "push the window away" | "move the window out of the way" | "schieb das fenster weg" | "schiebe das fenster weg" | "schieb das fenster zur seite"
+        | "schiebe das fenster zur seite" => Some(Deed::Aside),
         "drag" | "drag and drop" => Some(Deed::Drag),
         "volume" | "the volume" | "change the volume" | "control the volume" | "ändere die lautstärke" | "die lautstärke" => Some(Deed::Volume),
         "move the mouse" | "move my mouse" | "move the pointer" | "move the cursor" | "control the mouse" | "bewege die maus" => Some(Deed::Pointer),
@@ -592,14 +595,14 @@ pub(super) fn deed(order: &str, along: Option<bool>) -> Option<Deed> {
         _ => None,
     };
     // (Some go along with the hand, the others happen at once: a fist cannot scroll.)
-    if let Some(own) = own.filter(|deed| along.is_none_or(|along| deed.suits(if along { &Way::Free } else { &Way::Still }))) {
+    if let Some(own) = own.filter(|deed| way.is_none_or(|way| deed.suits(way))) {
         return Some(own);
     }
     // (Where he does it, and that is not before the camera: "when I swipe left on my phone …".)
     const WHERE: [&str; 17] = ["on", "in", "at", "to", "over", "across", "left", "right", "up", "down", "auf", "im", "am", "über", "nach", "links", "rechts"];
     let elsewhere = order.split(' ').next().is_some_and(|word| WHERE.contains(&word));
     let carried = || !crate::kit_notes::is_tell_me(order) && (crate::ear::is_order(order) || crate::system_power::power_request(order).is_some());
-    (along != Some(true) && !elsewhere && carried()).then(|| Deed::Order(order.into()))
+    (!way.is_some_and(Way::follows) && !elsewhere && carried()).then(|| Deed::Order(order.into()))
 }
 
 /// What he says after a gesture he is only about to show: "i do this …", "i draw a heart …".
@@ -668,8 +671,8 @@ fn taught(s: &str) -> Option<Value> {
         order = rest;
     }
     // (Only what he can carry out: "when I swipe left nothing happens" is talk.)
-    let along = said.and_then(gesture).and_then(|(steps, _)| steps.last().map(|last| last.way.follows()));
-    deed(order, along)?;
+    let way = said.and_then(gesture).and_then(|(steps, _)| steps.last().map(|last| last.way.clone()));
+    deed(order, way.as_ref())?;
     let mut args = json!({ "action": "teach_gesture", "order": order });
     if let Some(said) = said {
         args["gesture"] = said.into();

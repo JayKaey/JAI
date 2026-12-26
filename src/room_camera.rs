@@ -1528,8 +1528,8 @@ pub async fn run(tools: &ToolContext, args: &Value) -> Result<String, String> {
             let newest = || moves().all.iter().rev().find(|gesture| gesture.does == Deed::Nothing).map(|gesture| gesture.steps.clone());
             let steps = if shown == NEW { newest() } else { words::gesture(&shown).filter(|(_, rest)| rest.is_empty()).map(|(steps, _)| steps) };
             // (What he was only shown goes the way his deed needs: `Gesture::give`.)
-            let along = steps.as_ref().filter(|_| shown != NEW).and_then(|steps| steps.last()).map(|last| last.way.follows());
-            let does = if order.is_empty() { Deed::Nothing } else { words::deed(&order, along).ok_or("That's no order I know, Sir.")? };
+            let way = steps.as_ref().filter(|_| shown != NEW).and_then(|steps| steps.last()).map(|last| &last.way);
+            let does = if order.is_empty() { Deed::Nothing } else { words::deed(&order, way).ok_or("That's no order I know, Sir.")? };
             if steps.is_none() && words::takes_hold(&shown).is_some() {
                 return Err("Your open hand is what takes hold of the PC, Sir. It can't mean anything else.".into());
             }

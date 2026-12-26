@@ -94,6 +94,9 @@ pub const RELEASES: &[Release] = &[
         date: "2026-12-26",
         name: "A word is enough to put an order right",
         entries: &[
+            new("A swipe clears the way", "Swing your open hand aside: the window there flies to the next screen, or out of sight.", "hand_swipe"),
+            new("A swipe turns the page", "Swing it up or down, and the page goes on by a screenful, as on a phone.", "hand_swipe"),
+            better_see("Pinches he reads surely", "He weighs several looks: far fewer clicks you didn't mean, and more of yours count.", "hand_control"),
             better("Both hands hold on", "Size a window with both hands as fast as you like: he no longer loses it on the way."),
             fixed("A resting hand stays out of it", "Lying in view, it could turn a move into a resize. Now only a hand that joins in counts."),
             fixed("Windows half off the screen", "Your hands couldn't size one whose middle was outside. Now they can."),
@@ -1939,7 +1942,7 @@ pub const EXPLANATIONS: &[Explanation] = &[
         title: "Your hands as mouse and remote",
         what: "Raise your open hand to the camera for a third of a second. Then one finger moves the pointer and a pinch clicks, or carries the window you point at when you move. Open thumb and finger slowly while your hand stands still: the window gets bigger, and smaller as they close. Two pinching hands do the same. A pinch with the middle finger right-clicks, two fingers scroll, three set the volume. A small card shows what he reads.",
         say: &["Jay, what gestures do you know?", "Jay, do you see my hand?", "Jay, why don't my gestures work?", "Jay, turn off gestures.", "Jay, turn on gestures."],
-        know: "Close your hand to pause or play, swipe to the side to skip, take your hands down to let go. Your hand may be as close to the camera as twenty centimetres; in the middle of its picture he reads it best. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
+        know: "Close your hand to pause or play, take your hands down to let go. Your hand may be as close to the camera as twenty centimetres; in the middle of its picture he reads it best. It works while he watches and never beside a game. The open hand also silences him while he speaks, and a thumb up or down answers his question. With others in the room only your own hands count.",
     },
     Explanation {
         id: "friends_call",
@@ -1947,6 +1950,13 @@ pub const EXPLANATIONS: &[Explanation] = &[
         what: "Once you tell him to listen to your call, he hears the others through what Discord plays, never your microphone. A friend who says his name gets an answer that you and the call hear: the time, the weather of a town, a sum, a joke, a question about the world. What would do something on your PC he puts to you first, and only your own yes does it. Your messages, your day and where you are he tells nobody.",
         say: &["Jay, listen to my Discord call.", "Jay, talk to my friends.", "Jay, what did they just say?", "Jay, stop listening to the call."],
         know: "“Talk to my friends” lets the call hear everything he says; “be quiet in the call” lets him only listen. On Linux his voice goes straight into what Discord records, beside your microphone, and your sound routing stays as it is. What he heard he keeps in memory for half an hour, never in a file. He listens only when you ask, and forgets it all when you stop him.",
+    },
+    Explanation {
+        id: "hand_swipe",
+        title: "A swipe of your open hand",
+        what: "While your hand steers, hold it open and still for a moment, then swing it to the left or right: the window you point at flies to the next screen on that side. Where there is none it goes out of sight. Swing back, and it is where it was. Up or down turns the page, the way your hand goes, as on a phone.",
+        say: &["Jay, turn on gestures.", "Jay, edit my gestures.", "Jay, when I swipe left, move the window aside."],
+        know: "A flick of the wrist is enough: he goes by your fingertips. The way back counts for nothing. If you have changed your list of gestures before, the four swipes are added to it once, but for one that means something already. On the page of the gestures you can change them or take them out.",
     },
     Explanation {
         id: "hand_windows",

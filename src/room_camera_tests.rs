@@ -415,6 +415,9 @@ fn sir_says_a_gesture_and_what_it_does() {
         ("When I point up, turn the volume up", still(&[Point]), Deed::Order("turn the volume up".into())),
         ("Wenn ich nach oben zeige, mach die Musik lauter", still(&[Point]), Deed::Order("mach die musik lauter".into())),
         ("When I move two fingers, scroll", one(Two, Way::Free), Deed::Scroll),
+        ("When I swipe up, scroll", one(Palm, Way::Up), Deed::Page),
+        ("When I swipe left, move the window out of the way", one(Palm, Way::Left), Deed::Aside),
+        ("Wenn ich nach rechts wische, schieb das Fenster weg", one(Palm, Way::Right), Deed::Aside),
         ("When I make the rock sign, do nothing", still(&[Rock]), Deed::Nothing),
         ("Wenn ich eine Faust mache, öffne Spotify", still(&[Fist]), Deed::Order("öffne spotify".into())),
         ("Öffne Spotify, wenn ich eine Faust mache", still(&[Fist]), Deed::Order("öffne spotify".into())),
@@ -430,7 +433,7 @@ fn sir_says_a_gesture_and_what_it_does() {
         assert_eq!((tool.as_str(), &args["action"]), (TOOL, &json!("teach_gesture")), "{said}: {args}");
         let (read, rest) = words::gesture(args["gesture"].as_str().unwrap_or("")).unwrap_or_else(|| panic!("{said}: {args}"));
         assert_eq!((read.clone(), rest), (steps, ""), "{said}");
-        assert_eq!(words::deed(args["order"].as_str().unwrap(), Some(read[read.len() - 1].way.follows())), Some(does), "{said}");
+        assert_eq!(words::deed(args["order"].as_str().unwrap(), Some(&read[read.len() - 1].way)), Some(does), "{said}");
     }
     // What he answers to "What shall it do, Sir?" is for the one he has just shown.
     let asked = json!({ "orders": [format!("when {NEW}, {{}}")], "tool": TOOL });
@@ -462,7 +465,7 @@ fn sir_says_a_gesture_and_what_it_does() {
         assert_eq!((tool.as_str(), &args["action"]), (TOOL, &json!("teach_gesture")), "{said}: {args}");
         assert_eq!(words::takes_hold(args["gesture"].as_str().unwrap()), Some(""), "{said}: {args}");
     }
-    assert_eq!(words::deed("scroll", Some(false)), None);
+    assert_eq!(words::deed("scroll", Some(&Way::Still)), None);
     assert_eq!(begins(), "raise your open hand");
 }
 

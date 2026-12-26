@@ -8,9 +8,9 @@ use crate::win32 as desk;
 
 use super::{
     aim::{Aim, Finger, Posture, Reach, Rings, Shown, Turn, View},
-    gestures::{common, points, Act, Control, Deed, Lesson, Moves, Points, Seen, Step},
+    gestures::{common, points, Act, Control, Deed, Lesson, Moves, Points, Seen, Step, Way},
     grip::Grip,
-    guess::Guess,
+    guess::{Guess, Sent},
     hands::{Hand, Shape, Sign, PALM},
     lock, that, Event, Look, Session,
 };
@@ -56,6 +56,10 @@ const STAYS: f32 = -1.;
 static HOLDS: Mutex<Option<bool>> = Mutex::new(None);
 /// Points of the wheel in a notch of it, as egui counts them.
 const NOTCH: f32 = 40.;
+/// A swipe rolls the page on by so many notches of the wheel: each time by this share of what is
+/// left of them, and by a twentieth of one at least.
+const PAGE: f32 = 8.;
+const ROLLS: f32 = 0.035;
 
 /// A view says of itself that a hand can take hold of it where the pointer is, and how much a
 /// point of the wheel enlarges it (the logarithm; 0 for what has no size).
@@ -120,7 +124,7 @@ static MOVES: Mutex<Option<Arc<Moves>>> = Mutex::new(None);
 /// His gestures, as Sir set them.
 pub fn moves() -> Arc<Moves> {
     let read = || {
-        let mut moves: Moves = crate::kit::get(KEPT, "moves").and_then(|kept| serde_json::from_value(kept).ok()).unwrap_or_default();
+        let mut moves = crate::kit::get(KEPT, "moves").and_then(|kept| serde_json::from_value::<Moves>(kept).ok()).unwrap_or_default().with_swipes();
         moves.all.retain(|gesture| !gesture.steps.is_empty());
         looks_out(&moves, None);
         Arc::new(moves)
@@ -315,6 +319,8 @@ pub(super) struct Remote {
     finger: Finger,
     /// His hand moved the pointer, and nobody has shown him the screens.
     guessed: bool,
+    /// What his hands did in one stroke (a click, a swipe) since somebody counted it.
+    pub struck: Vec<&'static str>,
     quick: mpsc::Sender<Act>,
 }
 
@@ -519,7 +525,7 @@ impl Remote {
             tracing::warn!("[camera] The hand steers nothing: {e}");
         }
         *lock(&STANDS) = Stands::default();
-        Self { session, tools, control: Control::default(), place: None, placed: 0, still: Still::default(), finger: Finger::default(), guessed: false, quick }
+        Self { session, tools, control: Control::default(), place: None, placed: 0, still: Still::default(), finger: Finger::default(), guessed: false, struck: Vec::new(), quick }
     }
 
     /// A hand steers, or shows him something.
@@ -697,6 +703,12 @@ impl Remote {
                     self.offers();
                 }
             }
+            self.struck.extend(match &act {
+                Act::Does(deed) => Some(deed.name()),
+                Act::Aside(_) => Some(Deed::Aside.name()),
+                Act::Page(_) => Some(Deed::Page.name()),
+                _ => None,
+            });
             if !crate::platform::hands_off() {
                 let _ = self.quick.send(act);
             }
@@ -771,13 +783,17 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
     let (mut stands, mut hand): (Option<Vec2>, Vec2) = (None, Vec2::ZERO);
     let mut pushes = false;
     let mut held: Option<InHand> = None;
+    let mut rolls = 0f32;
     loop {
         let next = match steps {
+            0 if rolls != 0. => acts.recv_timeout(EVERY),
             // (What he holds still is going nowhere any more.)
             0 if guess.waits() => acts.recv_timeout(EVERY * 20),
             0 => acts.recv().map_err(|_| RecvTimeoutError::Disconnected),
             _ => acts.recv_timeout(EVERY),
         };
+        // (Whatever the hand does next holds the page.)
+        rolls = if next.is_ok() { 0. } else { rolls };
         let act = match next {
             Ok(Act::Move(by)) => {
                 if stands.take().is_some() {
@@ -808,7 +824,13 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                 (way, steps) = (way - over, if over == Vec2::ZERO { steps.min(1) } else { 1 });
                 Some(act)
             }
-            Err(RecvTimeoutError::Timeout) => None,
+            Err(RecvTimeoutError::Timeout) => {
+                if rolls != 0. {
+                    let by = (rolls.abs() * ROLLS).max(0.05).min(rolls.abs()).copysign(rolls);
+                    rolls = if desk::wheel(by.into()).is_ok() { rolls - by } else { 0. };
+                }
+                None
+            }
             Err(RecvTimeoutError::Disconnected) => {
                 guess.ends();
                 grip.rest();
@@ -900,6 +922,29 @@ fn steer(note: &dyn Fn(&str), acts: &mpsc::Receiver<Act>, slow: &UnboundedSender
                     grip.rest();
                 }
                 Ok(())
+            }
+            Act::Page(way) => {
+                note(Deed::Page.name());
+                // (It goes with the hand, as a page goes with a finger.)
+                rolls = if *way == Way::Up { PAGE } else { -PAGE };
+                Ok(())
+            }
+            Act::Aside(way) => {
+                note(Deed::Aside.name());
+                let way = match way {
+                    Way::Left => Vec2::LEFT,
+                    Way::Right => Vec2::RIGHT,
+                    Way::Up => Vec2::UP,
+                    _ => Vec2::DOWN,
+                };
+                match at.or_else(|| that::pointer().ok()).and_then(|at| Some((at, guess.aside(at, way)?))) {
+                    Some((at, (window, Sent::To(goal)))) => grip.take(&window, true, Some(at)).map(|_| grip.let_go(Some(&goal))),
+                    Some((_, (window, Sent::Hidden(hidden)))) => {
+                        that::hide(&window, hidden);
+                        Ok(())
+                    }
+                    None => Err("there is no window".into()),
+                }
             }
             Act::Does(deed) if clicks(deed) => {
                 note(deed.name());
